@@ -1,0 +1,335 @@
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "clock.h"
+
+/* Tempo do emulador: ciclos do ARM9 (67,03 MHz). O barramento e o ARM7 andam a metade disso (33,51 MHz). */
+enum { SCREEN_W = 256, SCREEN_H = 192, LINE_CYCLES = 4260, LINES = 263, FRAME_CYCLES = LINE_CYCLES * LINES, ARM9_HZ = 67027964, HBLANK_AT = 3072 };
+/* Botões (1 = apertado). X e Y ficam no registrador EXTKEYIN do ARM7. */
+enum { KEY_A = 1 << 0, KEY_B = 1 << 1, KEY_SELECT = 1 << 2, KEY_START = 1 << 3, KEY_RIGHT = 1 << 4, KEY_LEFT = 1 << 5,
+       KEY_UP = 1 << 6, KEY_DOWN = 1 << 7, KEY_R = 1 << 8, KEY_L = 1 << 9, KEY_X = 1 << 10, KEY_Y = 1 << 11 };
+enum { MODE_USR = 0x10, MODE_FIQ = 0x11, MODE_IRQ = 0x12, MODE_SVC = 0x13, MODE_ABT = 0x17, MODE_UND = 0x1B, MODE_SYS = 0x1F };
+enum { F_N = 1u << 31, F_Z = 1u << 30, F_C = 1u << 29, F_V = 1u << 28, F_Q = 1u << 27, F_I = 1u << 7, F_F = 1u << 6, F_T = 1u << 5 };
+/* Bits do IE/IF */
+enum { IRQ_VBLANK = 0, IRQ_HBLANK = 1, IRQ_VCOUNT = 2, IRQ_TIMER0 = 3, IRQ_DMA0 = 8, IRQ_KEYPAD = 12, IRQ_GBASLOT = 13, IRQ_IPCSYNC = 16,
+       IRQ_IPCSEND = 17, IRQ_IPCRECV = 18, IRQ_CARDDONE = 19, IRQ_CARDIREQ = 20, IRQ_GXFIFO = 21, IRQ_LID = 22, IRQ_SPI = 23, IRQ_WIFI = 24 };
+
+struct NDS;
+
+/* ---------------- processador (ARM7TDMI e ARM946E-S) ---------------- */
+typedef struct Cpu {
+  uint32_t r[16];                 /* r[15] não é usado: o pc fica em `pc` (endereço da instrução em execução) */
+  uint32_t pc, cpsr, spsr;
+  uint32_t bank_sp[6], bank_lr[6], bank_spsr[6]; /* 0 usr/sys, 1 fiq, 2 irq, 3 svc, 4 abt, 5 und */
+  uint32_t fiq_r8[5], usr_r8[5];
+  bool is9, halted, irq_line, branched, retry, iw_active;
+  uint32_t iw_flags;              /* IntrWait em andamento: bits esperados */
+  int cyc;                        /* ciclos (do próprio processador) gastos pela instrução em andamento */
+  int64_t time;                   /* tempo local em ciclos do ARM9 */
+  int undefined_count;
+  uint32_t last_undef_pc, last_undef_op;
+  struct NDS *nds;
+  /* só o ARM9: coprocessador 15 */
+  uint32_t cp_ctrl, cp_itcm, cp_dtcm;
+  uint32_t itcm_size, dtcm_base, dtcm_size; /* regiões virtuais já decodificadas (0 = desligada) */
+  uint32_t itcm_rsize, dtcm_rsize;  /* o mesmo para leituras: no modo de carga (bits 17 e 19 do controle) só as escritas vão para a TCM */
+  bool itcm_on, dtcm_on;
+  uint32_t vec_base;              /* 0 ou 0xFFFF0000 */
+} Cpu;
+
+/* ---------------- periféricos ---------------- */
+typedef struct {
+  uint32_t sad, dad, cnt;         /* registradores como o programa os escreveu */
+  uint32_t s, d, n;               /* valores de trabalho */
+  bool active;
+} Dma;
+
+typedef struct {
+  uint16_t reload, cnt;
+  uint32_t start_val;
+  int64_t t0;                     /* instante em que o contador valia start_val */
+  int shift;                      /* log2 do divisor do prescaler, em ciclos do ARM9 */
+  bool on, cascade;
+} Timer;
+
+typedef struct { uint32_t q[16]; int rd, wr, cnt; uint32_t last; } Fifo;
+
+enum { SAVE_NONE, SAVE_EEPROM_TINY, SAVE_EEPROM, SAVE_FLASH, SAVE_FRAM };
+
+/* canais de som (ARM7) */
+typedef struct {
+  uint32_t cnt, sad, len;
+  uint16_t tmr, pnt;
+  bool on;
+  int64_t acc;                    /* ciclos até a próxima amostra */
+  uint32_t pos;                   /* posição no dado, em amostras */
+  int32_t cur;                    /* amostra atual (16 bits com sinal) */
+  int32_t adpcm_pred, adpcm_idx, adpcm_loop_pred, adpcm_loop_idx;
+  uint32_t adpcm_hdr_done;
+  uint16_t lfsr;
+  int psg_pos;
+} SpuChan;
+
+typedef struct {
+  SpuChan ch[16];
+  uint16_t cnt, bias;
+  uint8_t cap_cnt[2];
+  uint32_t cap_dad[2], cap_len[2];
+  uint32_t cap_pos[2];
+  int64_t acc;                    /* ciclos até a próxima amostra de 32,7 kHz */
+  double rs_phase;                /* reamostragem para 44100 Hz */
+  int32_t prev_l, prev_r, cur_l, cur_r;
+  float hp_l, hp_r;
+  int16_t buf[2 * 4096];          /* amostras estéreo (44100 Hz) produzidas desde a última retirada */
+  int nbuf;
+  uint8_t raw[0x120];             /* registradores 0x04000400-0x0400051F como foram escritos */
+} Spu;
+
+/* Wi-Fi: sem rede, mas com o hardware que a biblioteca WM do ARM7 inicializa e confere */
+typedef struct {
+  uint16_t io[0x800];             /* registradores 0x000-0xFFF (16 bits) */
+  uint16_t ram[0x1000];           /* RAM de 8 KB em 0x4000-0x5FFF */
+  uint8_t bb[0x100];              /* chip de banda base */
+  uint32_t rf[0x40];              /* chip de rádio */
+  uint16_t random;
+} Wifi;
+
+/* ---------------- 3D ---------------- */
+typedef struct { double x, y, z, w, s, t, r, g, b; } CV; /* vértice no espaço de recorte */
+struct Poly;
+
+typedef struct {
+  int32_t proj[16], pos[16], vec[16], tex[16];
+  int32_t clip[16];
+  bool clip_dirty;
+  int32_t pos_stack[32][16], vec_stack[32][16];
+  int32_t proj_stack[16], tex_stack[16];
+  int sp;                         /* ponteiro das pilhas de posição/vetor */
+  int mode;
+  /* comandos empacotados da FIFO */
+  uint32_t pack;
+  int pack_n, cur_cmd, need, pn;
+  uint32_t cmd_param[32];
+  /* escrita direta nas portas de comando */
+  int dcmd, dpn;
+  uint32_t dparam[32];
+  /* atributos */
+  uint32_t polyattr, polyattr_next, texparam, pltt_base;
+  uint32_t dif_amb, spe_emi, light_color[4];
+  int32_t light_dir[4][3];
+  uint8_t shine[128];
+  int vr, vg, vb;                 /* cor atual, 5 bits por canal */
+  uint32_t cur_c;
+  int32_t tex_s_raw, tex_t_raw;
+  int32_t vx, vy, vz;
+  uint32_t vtx_kind;
+  bool in_begin;
+  int strip_parity;
+  CV pvx[4];
+  int npv;
+  int viewport[4];
+  uint32_t gxstat;
+  bool swap_pending, fifo_activity;
+  uint32_t disp3dcnt;
+  uint32_t clear_color, clear_depth, fog_color, fog_offset;
+  uint8_t fog_table[32];
+  uint16_t toon[32];
+  uint16_t edge[8];
+  uint8_t alpha_ref;
+  int32_t pos_result[4], vec_result[3];
+  /* listas de polígonos: [0] sendo montada, [1] para renderizar */
+  struct Poly *list[2];
+  int npoly[2];
+  uint32_t swapflags[2];
+} Gpu3D;
+
+/* ---------------- máquina ---------------- */
+typedef struct NDS {
+  Cpu c9, c7;
+  int64_t now;                    /* tempo global (ciclos do ARM9) */
+  int64_t ev[24];
+  /* ---- memória ---- */
+  uint8_t ram[0x400000], wram[0x8000], wram7[0x10000], itcm[0x8000], dtcm[0x4000];
+  uint8_t bios9[0x8000], bios7[0x4000];
+  uint8_t pal[0x800], oam[0x800];
+  uint8_t vram[0xA4000];
+  uint8_t vramcnt[9], wramcnt;
+  /* tabelas de páginas da VRAM (16 KB por página) */
+  uint8_t *pg_bga[32], *pg_bgb[8], *pg_obja[16], *pg_objb[8], *pg_lcdc[41], *pg_arm7[16];
+  uint8_t *pg_tex[32];            /* 4 espaços de 128 KB, em páginas de 16 KB */
+  uint8_t *pg_texpal[6];          /* 6 espaços de 16 KB */
+  uint8_t *pg_bgxa[4], *pg_objxa, *pg_bgxb[4], *pg_objxb; /* paletas estendidas (8 KB por espaço) */
+  uint8_t *rom;
+  size_t rom_size;
+  uint8_t rom_hdr[0x200];
+  char sav_path[1024];
+  int lock_fd;                    /* trava do save (-1 = sem trava) */
+  bool lock_busy;                 /* a carga falhou porque outra janela já usa este save */
+  ClockCfg clock;                 /* relógio do console: do PC ou um horário específico que segue andando (clock.h) */
+  int64_t clock_now;              /* se diferente de zero, é o "agora" (segundos desde 1970) em vez de time(): só os testes usam */
+  uint8_t profile;                /* perfil 1 a 4: muda o último byte do endereço MAC do aparelho (0 vale 1) */
+  /* ---- entrada ---- */
+  uint16_t keys;
+  bool pen;
+  int pen_x, pen_y;
+  /* ---- interrupções, DMA, temporizadores ---- */
+  uint32_t ie[2], iflag[2], ime[2];
+  Dma dma[2][4];
+  Timer timer[2][4];
+  uint32_t dma_fill[4];
+  Fifo fifo[2];                   /* [0] ARM9 -> ARM7, [1] ARM7 -> ARM9 */
+  uint16_t fifocnt[2], ipcsync[2]; /* por processador (0 = ARM9, 1 = ARM7) */
+  uint16_t exmem, dispstat[2], vcount_cmp[2];
+  uint16_t keycnt[2];
+  uint8_t postflg[2];
+  uint16_t powcnt1, powcnt2;
+  uint16_t rcnt;
+  /* matemática */
+  uint16_t divcnt, sqrtcnt;
+  uint64_t div_num, div_den, div_res, div_rem, sqrt_param;
+  uint32_t sqrt_res;
+  /* ---- vídeo ---- */
+  int line;                       /* VCOUNT */
+  int64_t line_start;
+  bool frame_ready;
+  bool reset_requested;           /* o jogo chamou o SWI 0 (SoftReset): quem roda o jogo reinicia a máquina */
+  uint16_t mosaic_bg[2][4][256];  /* linha de cada fundo que o mosaico vertical repete nas linhas seguintes do bloco */
+  uint8_t eng_io[2][0x70];
+  uint32_t dispcapcnt;
+  uint32_t mmem_fifo_data;
+  uint32_t fb[2][SCREEN_W * SCREEN_H];   /* [0] = engine A, [1] = engine B (ARGB) */
+  uint16_t line3d_valid;
+  int32_t ref_x[2][2], ref_y[2][2];      /* pontos de referência internos (BG2, BG3) por engine */
+  uint16_t mosaic_cnt;
+  Gpu3D g3;
+  uint32_t fb3d[SCREEN_W * SCREEN_H];    /* saída do 3D: ARGB com alfa de 5 bits em 0..31 no byte alto */
+  bool fb3d_valid;
+  /* ---- cartucho ---- */
+  uint32_t romctrl, aux_spicnt;
+  uint8_t romcmd[8];
+  uint32_t card_pos, card_total, card_data;
+  uint8_t aux_data;
+  bool card_word_ready, card_busy;
+  int card_cmd;
+  uint32_t card_chip_id;
+  int64_t card_next;
+  uint8_t *save;
+  size_t save_size;
+  int save_type;
+  bool save_dirty;
+  int save_state, save_cmd, save_addr_bytes, save_addr_n;
+  uint32_t save_addr;
+  bool save_wren, save_hold;
+  int save_jedec;
+  /* ---- SPI do ARM7 ---- */
+  uint16_t spicnt;
+  uint8_t spidata;
+  uint8_t fw[0x40000];
+  uint32_t fw_addr; int fw_state, fw_cmd, fw_an; bool fw_wel;
+  int tsc_ctrl, tsc_pos; uint16_t tsc_val;
+  int pm_reg, pm_state; uint8_t pm_regs[8];
+  /* RTC */
+  uint8_t rtc_io, rtc_in; int rtc_bit, rtc_n, rtc_cmd, rtc_out_n;
+  uint8_t rtc_out[8], rtc_status1, rtc_status2;
+  bool rtc_cs, rtc_clk;
+  uint8_t rtc_sio;
+  uint8_t rtc_buf[8]; int rtc_len, rtc_pos;
+  /* ---- som ---- */
+  Spu spu;
+  /* ---- diversos ---- */
+  Wifi wifi;
+} NDS;
+
+/* mem.c */
+bool nds_load(NDS *n, const char *rom_path, const char *sav_path);
+bool nds_load_profile(NDS *n, const char *rom_path, const char *sav_path, int profile); /* como nds_load, com o perfil de 1 a 4 */
+void nds_save(NDS *n);
+void nds_free(NDS *n);
+uint32_t bus9_rd8(NDS *n, uint32_t a);
+uint32_t bus9_rd16(NDS *n, uint32_t a);
+uint32_t bus9_rd32(NDS *n, uint32_t a);
+void bus9_wr8(NDS *n, uint32_t a, uint32_t v);
+void bus9_wr16(NDS *n, uint32_t a, uint32_t v);
+void bus9_wr32(NDS *n, uint32_t a, uint32_t v);
+uint32_t bus7_rd8(NDS *n, uint32_t a);
+uint32_t bus7_rd16(NDS *n, uint32_t a);
+uint32_t bus7_rd32(NDS *n, uint32_t a);
+void bus7_wr8(NDS *n, uint32_t a, uint32_t v);
+void bus7_wr16(NDS *n, uint32_t a, uint32_t v);
+void bus7_wr32(NDS *n, uint32_t a, uint32_t v);
+uint32_t dma_rd(NDS *n, int cpu, uint32_t a, int size); /* acesso de DMA: sem TCM */
+void dma_wr(NDS *n, int cpu, uint32_t a, uint32_t v, int size);
+void vram_remap(NDS *n);
+uint32_t nds_fetch32(Cpu *c, uint32_t a);
+uint32_t nds_fetch16(Cpu *c, uint32_t a);
+/* sys.c */
+void nds_run_frame(NDS *n);
+void nds_set_keys(NDS *n, uint16_t keys);
+void keypad_irq_check(NDS *n, int cpu, uint16_t old_cnt, uint16_t old_keys);
+void nds_set_touch(NDS *n, bool down, int x, int y);
+void nds_raise_irq(NDS *n, int cpu, int bit);
+void irq_update(NDS *n);
+void nds_boot(NDS *n);
+void nds_event_set(NDS *n, int id, int64_t when);
+void dma_ctrl_write(NDS *n, int cpu, int ch);
+void dma_trigger(NDS *n, int cpu, int timing);
+void timer_write_ctrl(NDS *n, int cpu, int t, uint16_t v);
+uint16_t timer_read(NDS *n, int cpu, int t);
+void timer_write_reload(NDS *n, int cpu, int t, uint16_t v);
+uint32_t ipc_fifo_recv(NDS *n, int cpu);
+void ipc_fifo_send(NDS *n, int cpu, uint32_t v);
+void ipc_fifocnt_write(NDS *n, int cpu, uint16_t v);
+void ipc_sync_write(NDS *n, int cpu, uint16_t v);
+void div_start(NDS *n);
+void sqrt_start(NDS *n);
+void nds_halt(NDS *n, int cpu);
+uint16_t nds_crc16(const uint8_t *p, size_t len, uint16_t init);
+/* cpu.c */
+void cpu_reset(Cpu *c, NDS *n, bool is9);
+void cpu_run(Cpu *c, int64_t until);
+void cpu_set_mode(Cpu *c, uint32_t mode);
+void cpu_set_cpsr(Cpu *c, uint32_t v);
+void cpu9_cp15_changed(Cpu *c);
+uint32_t cp15_read(Cpu *c, int opc1, int crn, int crm, int opc2);
+void cp15_write(Cpu *c, int opc1, int crn, int crm, int opc2, uint32_t v);
+/* bios.c */
+bool bios_swi(Cpu *c, int num);
+void bios_init(NDS *n);
+/* cart.c */
+void cart_init(NDS *n);
+void cart_romctrl_write(NDS *n, uint32_t v);
+uint32_t cart_data_read(NDS *n);
+void cart_event(NDS *n);
+uint8_t auxspi_data(NDS *n, uint8_t v);
+void auxspi_ctrl(NDS *n, uint16_t v);
+uint8_t spi_write(NDS *n, uint8_t v, int device, bool hold);
+void rtc_write(NDS *n, uint16_t v);
+uint16_t rtc_read(NDS *n);
+void fw_init(NDS *n);
+void save_flush(NDS *n);
+/* ppu.c */
+void ppu_render_line(NDS *n, int y);
+void ppu_vblank(NDS *n);
+/* gpu3d.c */
+void g3_init(NDS *n);
+void g3_free(NDS *n);
+void g3_fifo_write(NDS *n, uint32_t v);
+void g3_cmd_write(NDS *n, int cmd, uint32_t v);
+uint32_t g3_read(NDS *n, uint32_t a);
+void g3_write(NDS *n, uint32_t a, uint32_t v, uint32_t mask);
+void g3_vblank(NDS *n);
+void g3_render(NDS *n);
+/* spu.c */
+void wifi_reset(NDS *n);
+uint16_t wifi_read(NDS *n, uint32_t a);
+void wifi_write(NDS *n, uint32_t a, uint16_t v);
+
+void spu_reset(NDS *n);
+void spu_tick(NDS *n, int64_t when);
+uint32_t spu_read(NDS *n, uint32_t off, int size);
+void spu_write(NDS *n, uint32_t off, uint32_t v, int size);
+
+/* ids dos eventos */
+enum { EV_LINE, EV_HBLANK, EV_TIMER9, EV_TIMER7 = EV_TIMER9 + 4, EV_SPU = EV_TIMER7 + 4, EV_CART, EV_GX, EV_COUNT };

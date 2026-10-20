@@ -1,0 +1,1906 @@
+/* Testes do motor do Nintendo DS sem janela e sem ROM de jogo: processadores ARM7/ARM9 (programas montados à mão em
+ * engine_progs.h), memória, interrupções, temporizadores, DMA, IPC, matemática, SPI (save, firmware, toque, relógio), cartucho,
+ * BIOS simulado, vídeo 2D, 3D e som. Cada seção usa uma máquina nova (reset()). */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "../src/nds.h"
+#include "engine_progs.h"
+
+static int fails;
+#define CHECK(cond, msg) do { if (!(cond)) { printf("FALHOU: %s\n", msg); fails++; } else printf("ok: %s\n", msg); } while (0)
+
+static NDS G;
+#define A9 (&G.c9)
+#define A7 (&G.c7)
+
+static void reset(void) {
+  if (G.g3.list[0]) g3_free(&G);
+  memset(&G, 0, sizeof G);
+  g3_init(&G);
+  cpu_reset(A9, &G, true);
+  cpu_reset(A7, &G, false);
+  A9->cpsr = A7->cpsr = MODE_SYS; /* interrupções ligadas no processador */
+  A9->cp_ctrl = 0x00057078 | (1u << 13); /* TCM ligadas, como o BIOS deixa; as regiões são configuradas por cada teste */
+  cpu9_cp15_changed(A9);
+  bios_init(&G);
+  for (int i = 0; i < EV_COUNT; i++) G.ev[i] = INT64_MAX;
+  G.ev[EV_LINE] = LINE_CYCLES;
+  G.ev[EV_HBLANK] = HBLANK_AT;
+  spu_reset(&G);
+  wifi_reset(&G);
+  fw_init(&G);
+  G.wramcnt = 3;
+  G.exmem = 0xE880;
+  G.powcnt1 = 0x820F;
+  G.sav_path[0] = 0;
+  irq_update(&G);
+}
+
+static void put_arm(Cpu *c, uint32_t addr, const uint32_t *w, int n) {
+  for (int i = 0; i < n; i++) { if (c->is9) bus9_wr32(&G, addr + 4 * i, w[i]); else bus7_wr32(&G, addr + 4 * i, w[i]); }
+}
+static void put_thumb(Cpu *c, uint32_t addr, const uint16_t *w, int n) {
+  for (int i = 0; i < n; i++) { if (c->is9) bus9_wr16(&G, addr + 2 * i, w[i]); else bus7_wr16(&G, addr + 2 * i, w[i]); }
+}
+#define LOAD_ARM(c, addr, prog) put_arm(c, addr, prog, (int)(sizeof prog / 4))
+#define LOAD_THUMB(c, addr, prog) put_thumb(c, addr, prog, (int)(sizeof prog / 2))
+static void start(Cpu *c, uint32_t pc, bool thumb) {
+  c->pc = pc;
+  c->cpsr = (c->cpsr & ~F_T) | (thumb ? F_T : 0);
+  c->halted = false;
+}
+static void run(Cpu *c, int64_t cycles) { c->time = 0; cpu_run(c, cycles); }
+static void step(Cpu *c, int n) { for (int i = 0; i < n; i++) cpu_run(c, c->time + 1); }
+static uint32_t rd9(uint32_t a) { return bus9_rd32(&G, a); }
+static uint32_t rd7(uint32_t a) { return bus7_rd32(&G, a); }
+
+/* roda o mesmo programa ARM num dos processadores e devolve o processador */
+static Cpu *exec_arm(bool is9, uint32_t addr, const uint32_t *prog, int words, int64_t cycles) {
+  Cpu *c = is9 ? A9 : A7;
+  put_arm(c, addr, prog, words);
+  start(c, addr, false);
+  run(c, cycles);
+  return c;
+}
+#define EXEC(is9, addr, prog, cycles) exec_arm(is9, addr, prog, (int)(sizeof prog / 4), cycles)
+
+static void cpu_tests(void) {
+  puts("== ARMv5: CLZ, saturação, multiplicações de 16 bits");
+  reset();
+  A9->r[1] = 0x00010000; A9->r[3] = 0; A9->r[5] = 0xFFFFFFFF;
+  EXEC(true, 0x02000000, P_clz, 100);
+  CHECK(A9->r[0] == 15 && A9->r[2] == 32 && A9->r[4] == 0, "CLZ: 15 para 0x00010000, 32 para zero, 0 para 0xFFFFFFFF");
+  reset();
+  A7->r[1] = 0x00010000;
+  EXEC(false, 0x02000000, P_clz, 100);
+  CHECK(A7->undefined_count >= 1 && A7->last_undef_pc == 0x02000000, "o ARM7 (ARMv4) não tem CLZ: instrução indefinida");
+
+  reset();
+  A9->r[1] = 0x7FFFFFFF; A9->r[2] = 1; A9->r[4] = 0x80000000; A9->r[5] = 1; A9->r[10] = 5; A9->r[11] = 0x60000000;
+  EXEC(true, 0x02000000, P_qarith, 200);
+  CHECK(A9->r[0] == 0x7FFFFFFF && (A9->r[9] & F_Q), "QADD satura em +MAX e liga o flag Q");
+  CHECK(A9->r[3] == 0x80000000, "QSUB satura em -MAX");
+  CHECK(A9->r[6] == 0x7FFFFFFF && (A9->r[12] & F_Q), "QDADD: o dobro satura e a soma também");
+  reset();
+  A9->r[1] = 10; A9->r[2] = 3; A9->r[4] = 10; A9->r[5] = 3; A9->r[10] = 1; A9->r[11] = 2;
+  EXEC(true, 0x02000000, P_qarith, 200);
+  CHECK(A9->r[0] == 13 && A9->r[3] == 7 && A9->r[6] == 5 && !(A9->r[12] & F_Q), "sem estouro: valores exatos e Q desligado");
+
+  reset();
+  A9->r[1] = 0xFFFE0003; A9->r[2] = 0x00050004; A9->r[7] = 0x00010000; A9->r[8] = 0x00004000; A9->r[10] = 5;
+  EXEC(true, 0x02000000, P_smul, 200);
+  CHECK(A9->r[0] == 12 && A9->r[3] == 15 && A9->r[4] == (uint32_t)-8 && A9->r[5] == (uint32_t)-10, "SMULBB/BT/TB/TT escolhem as metades certas, com sinal");
+  CHECK(A9->r[6] == 16384 && A9->r[9] == 16389, "SMULWB e SMLAWB: 32x16 bits, desloca 16");
+  reset();
+  A9->r[1] = 0x7FFF; A9->r[2] = 0x7FFF; A9->r[3] = 0x7FFFFFFF; A9->r[7] = 3; A9->r[8] = 0xFFFE; A9->r[5] = 10; A9->r[6] = 0;
+  EXEC(true, 0x02000000, P_smla_q, 200);
+  CHECK(A9->r[0] == 0xBFFF0000 && (A9->r[4] & F_Q), "SMLABB: estouro da soma liga o Q e o resultado dá a volta");
+  CHECK(A9->r[5] == 4 && A9->r[6] == 0, "SMLALBB acumula em 64 bits (10 + 3*-2 = 4)");
+
+  puts("== ARMv5: LDRD/STRD, BLX, interworking");
+  reset();
+  EXEC(true, 0x02000000, P_ldrd, 200);
+  CHECK(A9->r[6] == 0x11 && A9->r[7] == 0x22 && rd9(0x02000800) == 0x11 && rd9(0x02000804) == 0x22, "STRD e LDRD movem dois registradores consecutivos");
+
+  reset();
+  LOAD_THUMB(A9, 0x02000100, P_blx_reg_thumb);
+  EXEC(true, 0x02000000, P_blx_reg, 400);
+  CHECK(A9->r[0] == 7 && A9->r[1] == 5 && !(A9->cpsr & F_T), "BLX registrador chama Thumb, o BX LR volta ao ARM");
+  reset();
+  LOAD_THUMB(A9, 0x02000100, P_blx_reg_thumb);
+  EXEC(true, 0x02000000, P_blx_imm, 400);
+  CHECK(A9->r[0] == 7 && A9->r[1] == 9 && !(A9->cpsr & F_T), "BLX imediato (ARM -> Thumb) e retorno");
+  reset();
+  put_arm(A9, 0x02000100, P_blx_thumb_to_arm_target, (int)(sizeof P_blx_thumb_to_arm_target / 4));
+  put_thumb(A9, 0x02000000, P_blx_thumb_to_arm, (int)(sizeof P_blx_thumb_to_arm / 2));
+  start(A9, 0x02000000, true);
+  run(A9, 400);
+  CHECK(A9->r[0] == 42 && A9->r[2] == 3 && (A9->cpsr & F_T), "BLX imediato (Thumb -> ARM), e o BX LR devolve para o Thumb");
+  reset();
+  put_thumb(A7, 0x02000000, P_blx_thumb_to_arm, (int)(sizeof P_blx_thumb_to_arm / 2));
+  start(A7, 0x02000000, true);
+  run(A7, 100);
+  CHECK(A7->undefined_count >= 1, "o ARM7 não tem o BLX imediato do Thumb");
+
+  reset();
+  bus9_wr32(&G, 0x02000800, 0x02000101);
+  put_arm(A9, 0x02000000, P_ldr_pc, (int)(sizeof P_ldr_pc / 4));
+  start(A9, 0x02000000, false);
+  step(A9, 2);
+  CHECK((A9->cpsr & F_T) && A9->pc == 0x02000100, "ARM9: LDR pc com bit 0 ligado troca para Thumb");
+  reset();
+  bus7_wr32(&G, 0x02000800, 0x02000101);
+  put_arm(A7, 0x02000000, P_ldr_pc, (int)(sizeof P_ldr_pc / 4));
+  start(A7, 0x02000000, false);
+  step(A7, 2);
+  CHECK(!(A7->cpsr & F_T) && A7->pc == 0x02000100, "ARM7: LDR pc não troca de estado");
+  reset();
+  bus9_wr32(&G, 0x02000800, 0x02000200);
+  put_thumb(A9, 0x02000000, P_thumb_pop_pc, (int)(sizeof P_thumb_pop_pc / 2));
+  start(A9, 0x02000000, true);
+  step(A9, 3);
+  CHECK(!(A9->cpsr & F_T) && A9->pc == 0x02000200, "ARM9: POP {pc} com bit 0 desligado vai para o ARM");
+  reset();
+  bus7_wr32(&G, 0x02000800, 0x02000200);
+  put_thumb(A7, 0x02000000, P_thumb_pop_pc, (int)(sizeof P_thumb_pop_pc / 2));
+  start(A7, 0x02000000, true);
+  step(A7, 3);
+  CHECK((A7->cpsr & F_T) && A7->pc == 0x02000200, "ARM7: POP {pc} continua em Thumb");
+
+  puts("== LDM/STM com a base na lista, LDRH desalinhado");
+  reset(); bus7_wr32(&G, 0x02000800, 0xAAAA0001); bus7_wr32(&G, 0x02000804, 0xBBBB0002);
+  EXEC(false, 0x02000000, P_ldm_wb, 100);
+  CHECK(A7->r[0] == 0xAAAA0001 && A7->r[1] == 0xBBBB0002, "ARM7: LDM com a base na lista e writeback: vale o valor carregado");
+  reset(); bus9_wr32(&G, 0x02000800, 0xAAAA0001); bus9_wr32(&G, 0x02000804, 0xBBBB0002);
+  EXEC(true, 0x02000000, P_ldm_wb, 100);
+  CHECK(A9->r[0] == 0x02000808 && A9->r[1] == 0xBBBB0002, "ARM9: a base não é a última da lista, então o writeback vale");
+  reset();
+  EXEC(false, 0x02000000, P_stm_wb, 100);
+  CHECK(rd7(0x02000800) == 0x55 && rd7(0x02000804) == 0x02000808 && A7->r[2] == 0x02000808, "ARM7: STM guarda a base nova quando ela não é a primeira da lista");
+  reset();
+  EXEC(true, 0x02000000, P_stm_wb, 100);
+  CHECK(rd9(0x02000800) == 0x55 && rd9(0x02000804) == 0x02000800 && A9->r[2] == 0x02000808, "ARM9: STM sempre guarda a base antiga");
+  reset(); bus7_wr16(&G, 0x02000800, 0xAABB);
+  EXEC(false, 0x02000000, P_ldrh_odd, 100);
+  CHECK(A7->r[0] == 0xBB0000AA && A7->r[1] == 0xFFFFFFAA, "ARM7: LDRH desalinhado gira o byte; LDRSH vira LDRSB");
+  reset(); bus9_wr16(&G, 0x02000800, 0xAABB);
+  EXEC(true, 0x02000000, P_ldrh_odd, 100);
+  CHECK(A9->r[0] == 0xAABB && A9->r[1] == 0xFFFFAABB, "ARM9: LDRH/LDRSH desalinhados ignoram o bit 0");
+
+  puts("== laço simples e custo de tempo");
+  reset();
+  EXEC(true, 0x02000000, P_add_loop, 2000);
+  CHECK(A9->r[0] == 55 && A9->r[1] == 0, "laço com SUBS/BNE soma 10+9+...+1 = 55");
+  CHECK(A9->time >= 2000, "o processador consome o tempo que lhe dão");
+  reset();
+  Cpu *x = EXEC(false, 0x02000000, P_add_loop, 2000);
+  CHECK(x->r[0] == 55, "o ARM7 executa o mesmo laço");
+  reset();
+  A9->cyc = 0;
+  put_arm(A9, 0x02000000, P_add_loop, (int)(sizeof P_add_loop / 4));
+  start(A9, 0x02000000, false);
+  run(A9, 10000);
+  int64_t t9 = A9->time;
+  reset();
+  put_arm(A7, 0x02000000, P_add_loop, (int)(sizeof P_add_loop / 4));
+  start(A7, 0x02000000, false);
+  uint32_t r0_7 = 0;
+  A7->time = 0; cpu_run(A7, 10000); r0_7 = A7->r[0];
+  CHECK(t9 >= 10000 && A7->time >= 10000 && r0_7 == 55, "os dois processadores rodam o mesmo laço por 10000 ciclos");
+
+  puts("== coprocessador 15: TCM, identificação e espera por interrupção");
+  reset();
+  EXEC(true, 0x02000000, P_cp15_tcm, 200);
+  CHECK(A9->dtcm_base == 0x00800000 && A9->dtcm_size == 0x4000 && A9->itcm_size == 0x02000000, "MCR configura a DTCM (16 KB em 0x00800000) e a ITCM (região de 32 MB)");
+  CHECK(A9->r[1] == 0x0080000A && A9->r[2] == 0x41059461, "MRC devolve a região da DTCM e o ID do ARM946E-S");
+  bus9_wr32(&G, 0x00800004, 0x12345678);
+  bus9_wr32(&G, 0x00000100, 0xCAFEF00D);
+  CHECK(rd9(0x00800004) == 0x12345678 && rd9(0x02000004) != 0x12345678 && G.dtcm[4] == 0x78, "a DTCM responde no endereço configurado e não toca na memória principal");
+  CHECK(rd9(0x00000100) == 0xCAFEF00D && rd9(0x01FF8100) == 0xCAFEF00D && G.itcm[0x100] == 0x0D, "a ITCM espelha a cada 32 KB dentro da região");
+  CHECK(rd7(0x00800004) == 0, "o ARM7 não enxerga a TCM do ARM9");
+
+  reset();
+  EXEC(true, 0x02000000, P_wfi, 200);
+  CHECK(A9->halted && A9->r[1] == 0, "MCR c7,c0,4 (esperar interrupção) para o ARM9");
+  G.ie[0] = 1 << IRQ_VBLANK;
+  nds_raise_irq(&G, 0, IRQ_VBLANK);
+  CHECK(!A9->halted, "uma interrupção habilitada acorda o processador mesmo com IME desligado");
+  run(A9, 200);
+  CHECK(A9->r[1] == 1, "e a execução continua depois da instrução de espera");
+
+  puts("== interrupções: vetor do BIOS, ponteiro do jogo, retorno");
+  reset();
+  A9->cp_dtcm = 0x027E000A; cpu9_cp15_changed(A9);
+  bus9_wr32(&G, 0x027E3FFC, 0x02000400);
+  A9->bank_sp[2] = 0x023F0000;
+  LOAD_ARM(A9, 0x02000400, P_irq_handler);
+  bus9_wr32(&G, 0x02000F00, 0);
+  G.ie[0] = 1 << IRQ_VBLANK; G.ime[0] = 1;
+  put_arm(A9, 0x02000000, P_idle, (int)(sizeof P_idle / 4));
+  start(A9, 0x02000000, false);
+  run(A9, 50);
+  nds_raise_irq(&G, 0, IRQ_VBLANK);
+  CHECK(A9->irq_line, "IME ligado e IE&IF não nulo = linha de interrupção do ARM9");
+  run(A9, 400);
+  CHECK(rd9(0x02000F00) == 1 && !(G.iflag[0] & 1), "ARM9: o BIOS chamou o tratador (ponteiro na DTCM+0x3FFC) uma vez e o IF foi limpo");
+  CHECK((A9->cpsr & 0x1F) == MODE_SYS && !(A9->cpsr & F_I), "e voltou ao modo sistema com interrupções ligadas");
+  reset();
+  A9->cp_dtcm = 0x027E000A; cpu9_cp15_changed(A9);
+  bus9_wr32(&G, 0x027E3FFC, 0x02000400); A9->bank_sp[2] = 0x023F0000;
+  LOAD_ARM(A9, 0x02000400, P_irq_handler);
+  G.ie[0] = 1; G.ime[0] = 1; A9->cpsr |= F_I;
+  put_arm(A9, 0x02000000, P_idle, (int)(sizeof P_idle / 4)); start(A9, 0x02000000, false);
+  nds_raise_irq(&G, 0, IRQ_VBLANK);
+  run(A9, 400);
+  CHECK(rd9(0x02000F00) == 0 && (G.iflag[0] & 1), "com o bit I do CPSR ligado a interrupção fica pendente");
+  A9->cpsr &= ~F_I;
+  run(A9, 400);
+  CHECK(rd9(0x02000F00) == 1, "e é atendida assim que o I desliga");
+  reset();
+  bus7_wr32(&G, 0x0380FFFC, 0x02000400);
+  A7->bank_sp[2] = 0x023F0000;
+  LOAD_ARM(A7, 0x02000400, P_irq_handler);
+  G.ie[1] = 1 << IRQ_VBLANK; G.ime[1] = 1;
+  put_arm(A7, 0x02000000, P_idle, (int)(sizeof P_idle / 4));
+  start(A7, 0x02000000, false);
+  run(A7, 50);
+  nds_raise_irq(&G, 1, IRQ_VBLANK);
+  run(A7, 400);
+  CHECK(rd7(0x02000F00) == 1 && !(G.iflag[1] & 1), "ARM7: o BIOS chama o tratador guardado em 0x0380FFFC");
+
+  puts("== BIOS simulado: IntrWait espera o aviso e repete a instrução");
+  reset();
+  A9->cp_dtcm = 0x027E000A; cpu9_cp15_changed(A9);
+  bus9_wr32(&G, 0x027E3FFC, 0x02000400); A9->bank_sp[2] = 0x023F0000;
+  LOAD_ARM(A9, 0x02000400, P_irq_handler);
+  bus9_wr32(&G, 0x027E3FF8, 0);
+  EXEC(true, 0x02000000, P_swi_intrwait, 300);
+  CHECK(A9->halted && A9->r[5] != 99 && G.ime[0] == 1, "IntrWait: liga o IME, para a CPU e fica esperando");
+  bus9_wr32(&G, 0x027E3FF8, 1);
+  G.ie[0] = 1;
+  nds_raise_irq(&G, 0, IRQ_VBLANK);
+  run(A9, 600);
+  CHECK(A9->r[5] == 99 && rd9(0x027E3FF8) == 0, "com o bit no aviso do BIOS a espera termina e o bit é consumido");
+  reset();
+  bus7_wr32(&G, 0x0380FFFC, 0x02000400); A7->bank_sp[2] = 0x023F0000;
+  LOAD_ARM(A7, 0x02000400, P_irq_handler);
+  EXEC(false, 0x02000000, P_swi_intrwait, 300);
+  CHECK(A7->halted && A7->r[5] != 99, "ARM7: IntrWait espera");
+  bus7_wr32(&G, 0x0380FFF8, 1); G.ie[1] = 1;
+  nds_raise_irq(&G, 1, IRQ_VBLANK);
+  run(A7, 600);
+  CHECK(A7->r[5] == 99 && rd7(0x0380FFF8) == 0, "ARM7: o aviso fica em 0x0380FFF8");
+}
+
+
+/* ---------------- registradores e periféricos ---------------- */
+
+#define W9(a, v) bus9_wr32(&G, a, v)
+#define W9H(a, v) bus9_wr16(&G, a, v)
+#define W9B(a, v) bus9_wr8(&G, a, v)
+#define W7(a, v) bus7_wr32(&G, a, v)
+#define W7H(a, v) bus7_wr16(&G, a, v)
+#define W7B(a, v) bus7_wr8(&G, a, v)
+
+static void memory_tests(void) {
+  puts("== mapa de memória");
+  reset();
+  W9(0x02000010, 0xDEADBEEF);
+  CHECK(rd9(0x02400010) == 0xDEADBEEF && rd9(0x02C00010) == 0xDEADBEEF && rd7(0x02800010) == 0xDEADBEEF, "memória principal: 4 MB espelhados, visíveis pelos dois processadores");
+  W9H(0x02000020, 0x1234); W9B(0x02000022, 0x56); W9B(0x02000023, 0x78);
+  CHECK(rd9(0x02000020) == 0x78561234, "escritas de 16 e 8 bits compõem a palavra (pequena-endian)");
+
+  G.wramcnt = 0;
+  W9(0x03000004, 0x11111111);
+  CHECK(rd9(0x03000004) == 0x11111111 && rd9(0x03008004) == 0x11111111, "WRAM compartilhada, modo 0: 32 KB do ARM9, espelhados");
+  CHECK(rd7(0x03000004) != 0x11111111, "no modo 0 o ARM7 enxerga só a sua WRAM privada");
+  W7(0x03800010, 0x22222222);
+  CHECK(rd7(0x03000010) == 0x22222222 && rd7(0x03810010) == 0x22222222, "WRAM do ARM7 (64 KB): espelha em 0x03800000 e, no modo 0, também em 0x03000000");
+  G.wramcnt = 1;
+  W9(0x03000000, 0xAAAA5555);
+  G.wramcnt = 2;
+  CHECK(rd7(0x03000000) == 0xAAAA5555, "modo 1 dá ao ARM9 a segunda metade; no modo 2 o ARM7 enxerga essa metade em 0x03000000");
+  G.wramcnt = 3;
+  CHECK(rd9(0x03000000) == 0, "modo 3: o ARM9 não enxerga a WRAM compartilhada (lê zero)");
+  W7(0x03007FFC, 0x77777777);
+  CHECK(rd7(0x03007FFC) == 0x77777777 && rd7(0x03707FFC) == 0x77777777, "modo 3: o ARM7 usa os 32 KB inteiros, espelhados até 0x037FFFFF");
+  W9(0x03000000, 0x99999999);
+  CHECK(rd7(0x03000000) == 0, "escrita do ARM9 sem WRAM é ignorada");
+
+  W9H(0x05000002, 0x001F);
+  CHECK(bus9_rd16(&G, 0x05000002) == 0x001F && bus9_rd16(&G, 0x05000802) == 0x001F, "paleta: 2 KB espelhados");
+  W9B(0x05000004, 0xFF);
+  CHECK(bus9_rd16(&G, 0x05000004) == 0, "escrita de 8 bits na paleta é ignorada");
+  W9H(0x07000004, 0x1234);
+  CHECK(bus9_rd16(&G, 0x07000004) == 0x1234 && bus9_rd16(&G, 0x07000804) == 0x1234, "OAM: 2 KB espelhados");
+  CHECK(rd9(0x08000000) == 0xFFFFFFFF && bus9_rd8(&G, 0x0A000000) == 0xFF, "slot do GBA vazio lê 0xFF");
+
+  puts("== TCM: modo de carga");
+  reset();
+  cp15_write(A9, 0, 9, 1, 0, 0x0200000A);          /* DTCM em 0x02000000, 16 KB, por cima da RAM */
+  W9(0x02000000, 0x11111111);
+  A9->cp_ctrl |= 1u << 17; cpu9_cp15_changed(A9);   /* modo de carga da DTCM */
+  CHECK(rd9(0x02000000) == 0, "modo de carga: a leitura ignora a DTCM e enxerga a memória por baixo");
+  W9(0x02000000, 0x22222222);
+  CHECK(rd9(0x02000000) == 0, "e a escrita vai para a DTCM, sem tocar a memória por baixo");
+  A9->cp_ctrl &= ~(1u << 17); cpu9_cp15_changed(A9);
+  CHECK(rd9(0x02000000) == 0x22222222, "fora do modo de carga a DTCM mostra o que foi escrito");
+  A9->cp_itcm = 0xC; A9->cp_ctrl |= 1u << 19; cpu9_cp15_changed(A9);
+  W9(0x00000010, 0x33333333);
+  CHECK(rd9(0x00000010) == 0, "modo de carga da ITCM: leitura de dados também ignora a ITCM");
+  A9->cp_ctrl &= ~(1u << 19); cpu9_cp15_changed(A9);
+  CHECK(rd9(0x00000010) == 0x33333333, "e a escrita tinha ido para ela");
+
+  puts("== VRAM: bancos A-I e suas visões");
+  reset();
+  W9B(0x04000240, 0x80);                      /* banco A em LCDC */
+  W9(0x06800000, 0x11223344);
+  CHECK(G.vram[0] == 0x44 && G.vram[3] == 0x11 && rd9(0x06800000) == 0x11223344, "LCDC: o banco A aparece em 0x06800000");
+  W9B(0x04000240, 0x81);                      /* A como fundo do motor A, deslocamento 0 */
+  CHECK(rd9(0x06000000) == 0x11223344 && rd9(0x06800000) == 0, "MST 1: o banco A passa para os fundos do motor A e sai do LCDC");
+  W9B(0x04000240, 0x89);                      /* deslocamento 1 */
+  CHECK(rd9(0x06020000) == 0x11223344 && rd9(0x06000000) == 0, "deslocamento 1: 0x06020000");
+  W9B(0x04000241, 0x8A);                      /* B como objetos do motor A, deslocamento 1 */
+  W9(0x06420004, 0x55667788);
+  CHECK(G.vram[0x20004] == 0x88 && rd9(0x06420004) == 0x55667788, "banco B como OBJ do motor A (0x06400000 + 0x20000)");
+  W9B(0x04000242, 0x82);                      /* C para o ARM7 */
+  W9B(0x04000243, 0x8A);                      /* D para o ARM7, deslocamento 1 */
+  W7(0x06000008, 0xC0C0C0C0); W7(0x06020008, 0xD0D0D0D0);
+  CHECK(G.vram[0x40008] == 0xC0 && G.vram[0x60008] == 0xD0 && rd7(0x06000008) == 0xC0C0C0C0 && rd7(0x06020008) == 0xD0D0D0D0, "C e D mapeados no ARM7 (0x06000000 e 0x06020000)");
+  CHECK(bus7_rd8(&G, 0x04000240) == 3, "VRAMSTAT do ARM7 mostra C e D no ARM7");
+  W9B(0x04000244, 0x80); W9B(0x04000245, 0x80); W9(0x06880000, 0xE0E0E0E0); W9(0x06890000, 0xF0F0F0F0);
+  CHECK(G.vram[0x80000] == 0xE0 && G.vram[0x90000] == 0xF0, "E e F em LCDC (0x06880000 e 0x06890000)");
+  W9B(0x04000240, 0x83);
+  CHECK(G.pg_tex[0] == &G.vram[0] && G.pg_tex[7] == &G.vram[7 * 0x4000], "MST 3: A é o espaço de textura 0");
+  W9B(0x04000241, 0x8B);
+  CHECK(G.pg_tex[8] == &G.vram[0x20000], "B com deslocamento 1 é o espaço de textura 1");
+  W9B(0x04000244, 0x83);
+  CHECK(G.pg_texpal[0] == &G.vram[0x80000] && G.pg_texpal[3] == &G.vram[0x80000 + 3 * 0x4000], "E como paleta de textura (4 espaços de 16 KB)");
+  W9B(0x04000244, 0x84);
+  CHECK(G.pg_bgxa[0] == &G.vram[0x80000] && G.pg_bgxa[3] == &G.vram[0x80000 + 3 * 0x2000], "E como paleta estendida de fundos do motor A (4 x 8 KB)");
+  W9B(0x04000245, 0x85);
+  CHECK(G.pg_objxa == &G.vram[0x90000], "F como paleta estendida de objetos do motor A");
+  W9B(0x04000248, 0x81); W9B(0x04000249, 0x81);
+  W9(0x06200000, 0x48484848); W9(0x06208000, 0x49494949);
+  CHECK(G.vram[0x98000] == 0x48 && G.vram[0xA0000] == 0x49, "H e I como fundos do motor B (0x06200000 e 0x06208000)");
+  W9B(0x04000249, 0x83);
+  CHECK(G.pg_objxb == &G.vram[0xA0000], "I como paleta estendida de objetos do motor B");
+  W9B(0x04000240, 0);
+  CHECK(rd9(0x06000000) == 0 && rd9(0x06800000) == 0, "banco desligado não aparece em lugar nenhum");
+  W9(0x06A00000, 0x5555);
+  CHECK(rd9(0x06A00000) == 0, "endereços de VRAM sem banco leem zero e a escrita é ignorada");
+}
+
+
+static void idle_both(void) {
+  put_arm(A9, 0x02000000, P_idle, (int)(sizeof P_idle / 4));
+  start(A9, 0x02000000, false);
+  start(A7, 0x02000000, false);
+}
+
+static void empty_list_tests(void) {
+  puts("== LDM/STM com lista vazia (ARMv5 x ARMv4)");
+  static const uint32_t target[] = {0xE3A06007, 0xEAFFFFFE};      /* mov r6, #7 ; b . */
+  reset();
+  W9(0x02000A00, 0x02000020);
+  put_arm(A9, 0x02000020, target, 2);
+  EXEC(true, 0x02000000, P_ldm_empty, 300);
+  CHECK(A9->r[5] == 1 && A9->r[6] == 0 && A9->r[2] == 0x02000A40, "ARM9: LDM com lista vazia não carrega o PC; só a base anda 0x40");
+  reset();
+  W7(0x02000A00, 0x02000020);
+  put_arm(A7, 0x02000020, target, 2);
+  EXEC(false, 0x02000000, P_ldm_empty, 300);
+  CHECK(A7->r[6] == 7 && A7->r[5] == 0 && A7->r[2] == 0x02000A40, "ARM7: LDM com lista vazia carrega o R15 da memória e a base anda 0x40");
+  reset();
+  EXEC(true, 0x02000000, P_stm_empty, 300);
+  CHECK(rd9(0x02000B00) == 0 && A9->r[2] == 0x02000B40, "ARM9: STM com lista vazia não grava nada e a base anda 0x40");
+  reset();
+  EXEC(false, 0x02000000, P_stm_empty, 300);
+  CHECK(rd7(0x02000B00) == 0x02000010 && A7->r[2] == 0x02000B40, "ARM7: STM com lista vazia grava o PC + 12");
+}
+
+static void irq_ipc_tests(void) {
+  puts("== interrupções (IME/IE/IF)");
+  reset();
+  W9(0x04000210, 1u << IRQ_VBLANK);
+  nds_raise_irq(&G, 0, IRQ_VBLANK);
+  CHECK(rd9(0x04000214) & 1, "o evento liga o bit no IF");
+  CHECK(!A9->irq_line, "IME desligado: a linha de IRQ do processador fica baixa");
+  W9(0x04000208, 1);
+  CHECK(A9->irq_line, "IME e IE ligados com IF pendente: linha de IRQ alta");
+  W9(0x04000214, 1);
+  CHECK(!(rd9(0x04000214) & 1) && !A9->irq_line, "escrever 1 no IF apaga o bit e baixa a linha");
+  nds_raise_irq(&G, 1, IRQ_TIMER0);
+  CHECK(!(rd9(0x04000214) & (1u << IRQ_TIMER0)) && (rd7(0x04000214) & (1u << IRQ_TIMER0)), "o IF de cada processador é independente");
+  W9(0x04000210, 0);
+  nds_raise_irq(&G, 0, IRQ_HBLANK);
+  CHECK(!A9->irq_line, "IE zerado: sem IRQ mesmo com IF pendente");
+
+  puts("== IPC: sincronização e FIFO");
+  reset();
+  W7H(0x04000180, 0x4000);                    /* ARM7 habilita a IRQ de sincronização */
+  W9H(0x04000180, 0x0500 | 0x2000);           /* ARM9 manda 5 e pede a IRQ no outro lado */
+  CHECK((bus7_rd16(&G, 0x04000180) & 0xF) == 5, "o dado do IPCSYNC de um lado aparece nos 4 bits baixos do outro");
+  CHECK(rd7(0x04000214) & (1u << IRQ_IPCSYNC), "bit 13 com a IRQ habilitada no destino liga o IF 16");
+  nds_raise_irq(&G, 0, 0); G.iflag[1] = 0;
+  W9H(0x04000180, 0x0700);
+  CHECK(!(G.iflag[1] & (1u << IRQ_IPCSYNC)), "sem o bit 13 não há IRQ");
+  CHECK(((bus7_rd16(&G, 0x04000180) >> 8) & 0xF) == 0, "o dado enviado pelo ARM9 não aparece na parte de saída do ARM7");
+
+  reset();
+  W9H(0x04000184, 0x8000); W7H(0x04000184, 0x8000);
+  CHECK((bus9_rd16(&G, 0x04000184) & 0x303) == 0x101 && (bus7_rd16(&G, 0x04000184) & 0x303) == 0x101, "FIFOs vazias: envio vazio (bit 0) e recepção vazia (bit 8) nos dois lados");
+  W9(0x04000188, 0x11111111); W9(0x04000188, 0x22222222);
+  CHECK(!(bus7_rd16(&G, 0x04000184) & 0x100) && !(bus9_rd16(&G, 0x04000184) & 1), "depois do envio a recepção do outro lado e o envio deste lado deixam de estar vazios");
+  CHECK(rd7(0x04100000) == 0x11111111 && rd7(0x04100000) == 0x22222222, "FIFO preserva a ordem");
+  CHECK(rd7(0x04100000) == 0x22222222 && (bus7_rd16(&G, 0x04000184) & 0x4000), "ler FIFO vazia devolve o último valor e liga o erro (bit 14)");
+  W7H(0x04000184, 0xC000);
+  CHECK(!(bus7_rd16(&G, 0x04000184) & 0x4000), "escrever 1 no bit 14 apaga o erro");
+  for (int i = 0; i < 16; i++) W9(0x04000188, 0x100 + i);
+  CHECK(bus9_rd16(&G, 0x04000184) & 0x2, "16 palavras: FIFO de envio cheia (bit 1)");
+  CHECK(bus7_rd16(&G, 0x04000184) & 0x200, "e a de recepção do outro lado cheia (bit 9)");
+  W9(0x04000188, 0xDEAD);
+  CHECK(bus9_rd16(&G, 0x04000184) & 0x4000, "envio com FIFO cheia liga o erro e descarta a palavra");
+  CHECK(rd7(0x04100000) == 0x100, "a primeira palavra continua sendo a da frente");
+  W9H(0x04000184, 0x8008);
+  CHECK(bus9_rd16(&G, 0x04000184) & 1, "bit 3 esvazia a FIFO de envio");
+
+  reset();
+  W7H(0x04000184, 0x8400); W9H(0x04000184, 0x8004);
+  CHECK(G.iflag[0] & (1u << IRQ_IPCSEND), "habilitar a IRQ de 'envio vazio' com a FIFO vazia a dispara");
+  G.iflag[0] = 0;
+  W9(0x04000188, 0x1234);
+  CHECK(G.iflag[1] & (1u << IRQ_IPCRECV), "a primeira palavra recebida dispara a IRQ de 'recepção não vazia'");
+  (void)rd7(0x04100000);
+  CHECK(G.iflag[0] & (1u << IRQ_IPCSEND), "esvaziar a FIFO dispara a IRQ de 'envio vazio' no remetente");
+}
+
+static void timer_dma_tests(void) {
+  puts("== temporizadores");
+  reset();
+  W9H(0x04000100, 0xF000);
+  W9H(0x04000102, 0x0080);
+  A9->time = 512;
+  CHECK(timer_read(&G, 0, 0) == 0xF000 + 256, "prescaler 1: um passo a cada 2 ciclos do ARM9");
+  W9H(0x04000106, 0x0081);
+  W9H(0x04000104, 0x0000);
+  W9H(0x04000106, 0x0081);
+  A9->time = 512 + 128 * 10;
+  CHECK(timer_read(&G, 0, 1) == 10, "prescaler 64: um passo a cada 128 ciclos");
+  W9H(0x0400010A, 0x0082); W9H(0x04000108, 0);
+  W9H(0x0400010A, 0x0082);
+  A9->time += 512 * 7;
+  CHECK(timer_read(&G, 0, 2) == 7, "prescaler 256: um passo a cada 512 ciclos");
+  W9H(0x0400010E, 0x0083); W9H(0x0400010C, 0);
+  W9H(0x0400010E, 0x0083);
+  A9->time += 2048 * 3;
+  CHECK(timer_read(&G, 0, 3) == 3, "prescaler 1024: um passo a cada 2048 ciclos");
+  W9H(0x0400010E, 0x0003);
+  A9->time += 99999;
+  CHECK(timer_read(&G, 0, 3) == 3, "temporizador desligado congela o valor");
+
+  reset();
+  idle_both();
+  W9H(0x04000100, (uint16_t)(0xFFFF - 99)); W9H(0x04000102, 0x00C0);    /* 100 passos de 2 ciclos, com IRQ */
+  W9H(0x04000104, (uint16_t)(0xFFFF - 9));  W9H(0x04000106, 0x00C4);    /* conta estouros do anterior, a cada 10 */
+  W9H(0x04000108, 0xFFFF);                  W9H(0x0400010A, 0x00C0);    /* período 1 passo = 2 ciclos */
+  nds_run_frame(&G);
+  CHECK(G.iflag[0] & (1u << (IRQ_TIMER0 + 0)), "o estouro liga o IF do temporizador 0");
+  CHECK(G.iflag[0] & (1u << (IRQ_TIMER0 + 1)), "em cascata, o temporizador 1 estoura a cada 10 estouros do 0");
+  uint16_t t1 = timer_read(&G, 0, 1);
+  CHECK(t1 == 0xFFF6 + (G.now / 200) % 10, "o contador em cascata avançou exatamente um passo por estouro do temporizador 0");
+  G.iflag[0] = 0;
+
+  reset();
+  idle_both();
+  W7H(0x04000100, 0xFFF0); W7H(0x04000102, 0x00C0);
+  nds_run_frame(&G);
+  CHECK((G.iflag[1] & (1u << IRQ_TIMER0)) && !(G.iflag[0] & (1u << IRQ_TIMER0)), "os temporizadores do ARM7 são separados dos do ARM9");
+
+  puts("== DMA");
+  reset();
+  W9(0x02000800, 0x11111111); W9(0x02000804, 0x22222222); W9(0x02000808, 0x33333333); W9(0x0200080C, 0x44444444);
+  W9(0x040000B0, 0x02000800); W9(0x040000B4, 0x02000900); W9(0x040000B8, 4 | (1u << 26) | (1u << 31));
+  CHECK(rd9(0x02000900) == 0x11111111 && rd9(0x0200090C) == 0x44444444, "DMA imediato de 32 bits copia 4 palavras");
+  CHECK(!(rd9(0x040000B8) & (1u << 31)), "o bit de habilitação é apagado ao terminar");
+  W9(0x02000A00, 0xEEEEEEEE); W9(0x02000A04, 0xEEEEEEEE);
+  W9(0x040000BC, 0x02000800); W9(0x040000C0, 0x02000A00); W9(0x040000C4, 3 | (1u << 31));
+  CHECK(rd9(0x02000A00) == 0x11111111 && rd9(0x02000A04) == 0xEEEE2222, "DMA de 16 bits move só 3 meias-palavras");
+  W9(0x040000C8, 0x02000800); W9(0x040000CC, 0x02000A10); W9(0x040000D0, 2 | (1u << 21) | (1u << 26) | (1u << 31));
+  CHECK(rd9(0x02000A10) == 0x11111111 && rd9(0x02000A0C) == 0x22222222, "destino decrescente escreve de cima para baixo");
+  W9(0x040000D4, 0x02000800); W9(0x040000D8, 0x02000B00); W9(0x040000DC, 4 | (2u << 23) | (1u << 26) | (1u << 31));
+  CHECK(rd9(0x02000B00) == 0x11111111 && rd9(0x02000B0C) == 0x11111111, "origem fixa repete a mesma palavra");
+
+  /* o DMA não enxerga a memória fortemente acoplada: com a DTCM sobre a RAM, a CPU lê a DTCM e o DMA lê a RAM */
+  reset();
+  cp15_write(A9, 0, 9, 1, 0, 0x0200000A);          /* DTCM em 0x02000000, 16 KB */
+  W9(0x02000000, 0xAAAAAAAA);
+  W9(0x040000B0, 0x02000000); W9(0x040000B4, 0x02100000); W9(0x040000B8, 1 | (1u << 26) | (1u << 31));
+  CHECK(rd9(0x02000000) == 0xAAAAAAAA && rd9(0x02100000) == 0, "DMA lê a RAM por baixo da DTCM");
+
+  reset();
+  idle_both();
+  W9(0x02000800, 0xCAFE0001); W9(0x02000900, 0);
+  W9(0x040000B0, 0x02000800); W9(0x040000B4, 0x02000900); W9(0x040000B8, 1 | (1u << 26) | (1u << 27) | (1u << 30) | (1u << 31));
+  CHECK(rd9(0x02000900) == 0, "DMA no VBlank não copia na hora");
+  nds_run_frame(&G);
+  CHECK(rd9(0x02000900) == 0xCAFE0001, "copia quando o quadro chega ao VBlank");
+  CHECK(G.iflag[0] & (1u << IRQ_DMA0), "bit 30 liga o IF do canal");
+  CHECK(!(rd9(0x040000B8) & (1u << 31)), "sem repetição o canal se desabilita");
+  W9(0x02000800, 0xCAFE0002);
+  nds_run_frame(&G);
+  CHECK(rd9(0x02000900) == 0xCAFE0001, "e não dispara no quadro seguinte");
+
+  reset();
+  idle_both();
+  W9(0x02000800, 0xCAFE0001);
+  W9(0x040000B0, 0x02000800); W9(0x040000B4, 0x02000900);
+  W9(0x040000B8, 1 | (3u << 21) | (2u << 23) | (1u << 25) | (1u << 26) | (1u << 27) | (1u << 31));
+  nds_run_frame(&G);
+  W9(0x02000800, 0xCAFE0002);
+  nds_run_frame(&G);
+  CHECK(rd9(0x02000900) == 0xCAFE0002 && (rd9(0x040000B8) & (1u << 31)), "repetição com recarga do destino: dispara a cada VBlank e o canal continua habilitado");
+
+  reset();
+  idle_both();
+  W9(0x02000800, 0xCAFE0001); W9(0x02000804, 0xCAFE0002);
+  W9(0x040000B0, 0x02000800); W9(0x040000B4, 0x02000900);
+  W9(0x040000B8, 1 | (1u << 25) | (1u << 26) | (1u << 27) | (1u << 31));
+  nds_run_frame(&G); nds_run_frame(&G);
+  CHECK(rd9(0x02000900) == 0xCAFE0001 && rd9(0x02000904) == 0xCAFE0002, "repetição sem recarga: origem e destino continuam de onde pararam");
+
+  reset();
+  W7(0x02000800, 0x01020304); W7(0x02000804, 0x05060708);
+  W7(0x040000B0, 0x02000800); W7(0x040000B4, 0x02000900); W7(0x040000B8, 3 | (1u << 31));
+  CHECK(rd7(0x02000900) == 0x01020304 && rd7(0x02000904) == 0x00000708, "DMA imediato do ARM7 (16 bits, 3 unidades)");
+  CHECK(!(rd7(0x040000B8) & (1u << 31)), "e o canal do ARM7 também se desabilita");
+}
+
+static void div64(uint16_t mode, uint64_t num, uint64_t den) {
+  W9H(0x04000280, mode);
+  W9(0x04000290, (uint32_t)num); W9(0x04000294, (uint32_t)(num >> 32));
+  W9(0x04000298, (uint32_t)den); W9(0x0400029C, (uint32_t)(den >> 32));
+}
+static uint64_t div_q(void) { return rd9(0x040002A0) | (uint64_t)rd9(0x040002A4) << 32; }
+static uint64_t div_r(void) { return rd9(0x040002A8) | (uint64_t)rd9(0x040002AC) << 32; }
+
+static void math_input_tests(void) {
+  puts("== divisão e raiz quadrada");
+  reset();
+  div64(0, 100, 7);
+  CHECK(div_q() == 14 && div_r() == 2, "100 / 7 = 14 resto 2 (32 bits)");
+  div64(0, (uint32_t)-100, 7);
+  CHECK((int64_t)div_q() == -14 && (int64_t)div_r() == -2, "-100 / 7 = -14 resto -2 (quociente trunca para zero)");
+  div64(1, 0x100000000ull, 3);
+  CHECK(div_q() == 0x55555555 && div_r() == 1, "modo 1: numerador de 64 bits, divisor de 32");
+  div64(2, 0x200000005ull, 0x100000000ull);
+  CHECK(div_q() == 2 && div_r() == 5, "modo 2: 64 / 64 bits");
+  div64(0, 123, 0);
+  CHECK((rd9(0x04000280) & 0x4000) && rd9(0x040002A0) == 0xFFFFFFFF && div_r() == 123, "divisão por zero: flag no DIVCNT, quociente -1, resto = numerador");
+  div64(0, (uint32_t)-5, 0);
+  CHECK(rd9(0x040002A0) == 1, "divisão por zero com numerador negativo dá quociente +1");
+  div64(0, 123, 0);
+  CHECK(div_q() == 0x00000000FFFFFFFFull, "32 bits, por zero: quociente -1 com a palavra alta zerada (como documentado; não conferido num aparelho)");
+  div64(0, (uint32_t)-123, 0);
+  CHECK(div_q() == 0xFFFFFFFF00000001ull && div_r() == (uint64_t)-123, "32 bits, por zero, negativo: quociente +1 com a palavra alta toda ligada, resto com sinal");
+  div64(0, 123, 555ull << 32);
+  CHECK(!(rd9(0x04000280) & 0x4000) && div_q() == 0xFFFFFFFFull, "32 bits: divisor com só a palavra baixa zerada divide por zero mas não liga o flag de erro");
+  div64(1, 0x600000000ull | 123, 0);
+  CHECK((rd9(0x04000280) & 0x4000) && div_q() == ~0ull && div_r() == (0x600000000ull | 123), "64 / 32 por zero: quociente -1 de 64 bits e resto = numerador");
+  div64(0, 7, 2);
+  CHECK(!(rd9(0x04000280) & 0x4000) && div_q() == 3, "o flag de divisão por zero é limpo na divisão seguinte");
+  div64(0, 0x80000000u, 0xFFFFFFFFu);
+  CHECK(rd9(0x040002A0) == 0x80000000 && div_r() == 0, "INT_MIN / -1 não estoura e devolve 0x80000000");
+
+  W9H(0x040002B0, 0); W9(0x040002B8, 144); W9(0x040002BC, 0);
+  CHECK(rd9(0x040002B4) == 12, "raiz de 144 = 12");
+  W9(0x040002B8, 150);
+  CHECK(rd9(0x040002B4) == 12, "raiz de 150 = 12 (trunca)");
+  W9(0x040002B8, 0xFFFFFFFF);
+  CHECK(rd9(0x040002B4) == 65535, "raiz de 0xFFFFFFFF = 65535");
+  W9H(0x040002B0, 1); W9(0x040002B8, 0); W9(0x040002BC, 1);
+  CHECK(rd9(0x040002B4) == 0x10000, "modo 64 bits: raiz de 2^32 = 65536");
+
+  puts("== teclas, X/Y, caneta, tampa");
+  reset();
+  CHECK(bus9_rd16(&G, 0x04000130) == 0x3FF && bus7_rd16(&G, 0x04000136) == 0x7F, "sem nada apertado: KEYINPUT = 0x3FF e EXTKEYIN = 0x7F");
+  nds_set_keys(&G, KEY_A | KEY_L | KEY_X);
+  CHECK((bus9_rd16(&G, 0x04000130) & 0x3FF) == (0x3FF & ~(KEY_A | KEY_L)), "A e L zeram seus bits (apertado = 0)");
+  CHECK(bus7_rd16(&G, 0x04000136) == 0x7E, "X vai para o bit 0 do EXTKEYIN, não para o KEYINPUT");
+  nds_set_keys(&G, KEY_Y);
+  CHECK(bus7_rd16(&G, 0x04000136) == 0x7D && (bus9_rd16(&G, 0x04000130) & 0x3FF) == 0x3FF, "Y vai para o bit 1");
+  nds_set_keys(&G, 0);
+  nds_set_touch(&G, true, 10, 20);
+  CHECK(bus7_rd16(&G, 0x04000136) == 0x3F, "caneta na tela zera o bit 6");
+  nds_set_touch(&G, false, 0, 0);
+  CHECK(bus7_rd16(&G, 0x04000136) == 0x7F, "e soltar a caneta devolve o bit");
+
+  reset();
+  W9H(0x04000132, 0x4000 | KEY_A);
+  nds_set_keys(&G, KEY_B);
+  CHECK(!(G.iflag[0] & (1u << IRQ_KEYPAD)), "KEYCNT (OU): tecla fora da máscara não dispara");
+  nds_set_keys(&G, KEY_A);
+  CHECK(G.iflag[0] & (1u << IRQ_KEYPAD), "tecla da máscara dispara a IRQ 12");
+  G.iflag[0] = 0;
+  W9H(0x04000132, 0xC000 | KEY_A | KEY_B);
+  nds_set_keys(&G, 0); nds_set_keys(&G, KEY_A);
+  CHECK(!(G.iflag[0] & (1u << IRQ_KEYPAD)), "KEYCNT (E): só uma das teclas não dispara");
+  nds_set_keys(&G, KEY_A | KEY_B);
+  CHECK(G.iflag[0] & (1u << IRQ_KEYPAD), "KEYCNT (E): as duas juntas disparam");
+}
+
+static void rtc_send(uint8_t b) {
+  for (int i = 0; i < 8; i++) {
+    int bit = (b >> i) & 1;
+    rtc_write(&G, 0x14 | bit);              /* seleção + saída + dado, relógio baixo */
+    rtc_write(&G, 0x14 | 2 | bit);          /* borda de subida: o relógio amostra o bit */
+  }
+}
+static uint8_t rtc_recv(void) {
+  uint8_t b = 0;
+  for (int i = 0; i < 8; i++) {
+    rtc_write(&G, 0x04);                    /* entrada, relógio baixo: o chip apresenta o bit (o NitroSDK lê aqui) */
+    b |= (uint8_t)((rtc_read(&G) & 1) << i);
+    rtc_write(&G, 0x04 | 2);                /* subida: só então o próximo bit */
+  }
+  return b;
+}
+static int unbcd(uint8_t v) { return (v >> 4) * 10 + (v & 15); }
+
+static void rtc_spi_tests(void) {
+  puts("== relógio (RTC)");
+  reset();
+  G.rtc_status1 = 0x02;
+  rtc_write(&G, 0x04); rtc_send(0x86);
+  CHECK(rtc_recv() == 0x02, "registrador de status 1 lê o modo de 24 horas");
+  rtc_write(&G, 0);
+  rtc_write(&G, 0x04); rtc_send(0x06); rtc_send(0x0A);
+  rtc_write(&G, 0);
+  rtc_write(&G, 0x04); rtc_send(0x86);
+  CHECK(rtc_recv() == 0x0A, "escrever o status 1 (comando 0x06 + byte) e ler de volta");
+  rtc_write(&G, 0);
+  G.rtc_status1 = 0x02;
+  { /* o bit lido não pode andar com a subida do relógio nem chegar um bit atrasado (o jogo recebia 0x26 como 0x4C e achava a data inválida) */
+    rtc_write(&G, 0x04); rtc_send(0x86);
+    rtc_write(&G, 0x04);
+    int antes = rtc_read(&G) & 1;
+    rtc_write(&G, 0x04 | 2);
+    CHECK((rtc_read(&G) & 1) == antes && antes == 0, "status 1 (0x02): o bit 0 chega na descida do relógio e fica estável na subida");
+    rtc_write(&G, 0x04);
+    CHECK((rtc_read(&G) & 1) == 1, "status 1 (0x02): o bit 1 chega na descida seguinte");
+    rtc_write(&G, 0);
+  }
+  rtc_write(&G, 0x04); rtc_send(0xA6);
+  time_t t0 = time(NULL);
+  uint8_t d[7];
+  for (int i = 0; i < 7; i++) d[i] = rtc_recv();
+  time_t t1 = time(NULL);
+  rtc_write(&G, 0);
+  struct tm a, b;
+  localtime_r(&t0, &a); localtime_r(&t1, &b);
+  CHECK(unbcd(d[0]) == a.tm_year % 100 && unbcd(d[1]) == a.tm_mon + 1 && (unbcd(d[2]) == a.tm_mday || unbcd(d[2]) == b.tm_mday), "data e hora em BCD: ano, mês e dia do relógio do computador");
+  CHECK(d[3] == a.tm_wday || d[3] == b.tm_wday, "dia da semana 0-6 (domingo = 0)");
+  CHECK((unbcd(d[4] & 0x3F) == a.tm_hour || unbcd(d[4] & 0x3F) == b.tm_hour) && ((d[4] >> 6) & 1) == (a.tm_hour >= 12 || b.tm_hour >= 12), "hora de 24 horas com o bit PM (bit 6)");
+  CHECK((unbcd(d[5]) == a.tm_min || unbcd(d[5]) == b.tm_min) && unbcd(d[6]) < 60, "minuto e segundo válidos");
+  {
+    G.clock = (ClockCfg){true, 5 * 3600}; G.clock_now = 1709211909; /* horário específico: 5 h à frente de 2024-02-29 13:05:09 */
+    rtc_write(&G, 0x04); rtc_send(0xA6);
+    for (int i = 0; i < 7; i++) d[i] = rtc_recv();
+    rtc_write(&G, 0);
+    CHECK(d[0] == 0x24 && d[1] == 0x02 && d[2] == 0x29 && d[3] == 4 && d[4] == (0x18 | 0x40) && d[5] == 0x05 && d[6] == 0x09, "horário específico: ano 24, 29/02, quinta (4), 18:05:09 com o bit PM");
+    G.clock = (ClockCfg){true, 12 * 3600};
+    rtc_write(&G, 0x04); rtc_send(0xA6);
+    for (int i = 0; i < 7; i++) d[i] = rtc_recv();
+    rtc_write(&G, 0);
+    CHECK(d[1] == 0x03 && d[2] == 0x01 && d[3] == 5 && d[4] == 0x01 && d[5] == 0x05, "+12 h passa da meia-noite: 1º de março de 2024, sexta (5), 01:05, sem o bit PM");
+    G.clock_now += 3 * 3600 + 55 * 60; /* o tempo real anda: o relógio também */
+    rtc_write(&G, 0x04); rtc_send(0xE6);
+    uint8_t h3[3];
+    for (int i = 0; i < 3; i++) h3[i] = rtc_recv();
+    rtc_write(&G, 0);
+    CHECK(h3[0] == 0x05 && h3[1] == 0x00, "...e o horário específico segue andando com o tempo real (01:05 + 3h55 = 05:00)");
+    G.clock = (ClockCfg){true, -13 * 3600 - 5 * 60 - 9}; G.clock_now = 1709211909;
+    rtc_write(&G, 0x04); rtc_send(0xE6);
+    for (int i = 0; i < 3; i++) h3[i] = rtc_recv();
+    rtc_write(&G, 0);
+    CHECK(h3[0] == 0 && h3[1] == 0 && h3[2] == 0, "deslocamento negativo: meia-noite em ponto");
+    setenv("TZ", "UTC+3", 1); tzset();
+    G.clock = (ClockCfg){false, 0}; /* relógio do PC: hora local (UTC-3) */
+    rtc_write(&G, 0x04); rtc_send(0xE6);
+    for (int i = 0; i < 3; i++) h3[i] = rtc_recv();
+    rtc_write(&G, 0);
+    unsetenv("TZ"); tzset();
+    CHECK(h3[0] == 0x10 && h3[1] == 0x05 && h3[2] == 0x09, "relógio do PC: a hora local do computador (13:05:09 UTC vira 10:05:09 em UTC-3)");
+    G.clock_now = 0;
+    G.clock = (ClockCfg){false, 0};
+  }
+}
+
+static uint8_t spi_dev(int dev, uint8_t v, bool hold) { return spi_write(&G, v, dev, hold); }
+static int tsc_read(uint8_t ctrl) {
+  spi_dev(2, ctrl, true);
+  int hi = spi_dev(2, 0, true);
+  int lo = spi_dev(2, 0, false);
+  return (hi << 5) | (lo >> 3);
+}
+
+static void spi_tests(void) {
+  puts("== SPI: tela de toque");
+  reset();
+  CHECK(tsc_read(0xD1) == 0 && tsc_read(0x91) == 0xFFF, "sem toque: X lê 0 e Y lê 0xFFF");
+  nds_set_touch(&G, true, 128, 96);
+  CHECK(tsc_read(0xD1) == 128 * 16 + 8 && tsc_read(0x91) == 96 * 16 + 8, "com toque: leitura = pixel * 16 + 8, igual à calibração do firmware");
+  nds_set_touch(&G, true, 0, 0);
+  CHECK(tsc_read(0xD1) == 8 && tsc_read(0x91) == 8, "canto superior esquerdo");
+  nds_set_touch(&G, true, 255, 191);
+  CHECK(tsc_read(0xD1) == 255 * 16 + 8 && tsc_read(0x91) == 191 * 16 + 8, "canto inferior direito");
+  nds_set_touch(&G, false, 0, 0);
+
+  /* o mesmo caminho pelos registradores do ARM7 */
+  nds_set_touch(&G, true, 64, 32);
+  W7H(0x040001C0, 0x8000 | 0x0200 | 0x0800);
+  W7H(0x040001C2, 0xD1);
+  W7H(0x040001C2, 0);
+  int hi = bus7_rd16(&G, 0x040001C2) & 0xFF;
+  W7H(0x040001C0, 0x8000 | 0x0200);
+  W7H(0x040001C2, 0);
+  int lo = bus7_rd16(&G, 0x040001C2) & 0xFF;
+  CHECK(((hi << 5) | (lo >> 3)) == 64 * 16 + 8, "SPICNT/SPIDATA do ARM7: sequência de 3 bytes devolve o valor de X");
+  CHECK(!(bus7_rd16(&G, 0x040001C0) & 0x80), "transferência concluída: bit de ocupado zerado");
+
+  puts("== SPI: firmware");
+  reset();
+  spi_dev(1, 0x9F, true);
+  CHECK(spi_dev(1, 0, true) == 0x20 && spi_dev(1, 0, true) == 0x40 && spi_dev(1, 0, false) == 0x12, "identificador JEDEC do firmware: 20 40 12");
+  spi_dev(1, 0x03, true); spi_dev(1, 0x03, true); spi_dev(1, 0xFE, true); spi_dev(1, 0x00, true);
+  CHECK(spi_dev(1, 0, true) == 5 && spi_dev(1, 0, true) == 0 && spi_dev(1, 0, false) == 0, "leitura das configurações do usuário: versão 5");
+  uint16_t crc = nds_crc16(G.fw + 0x3FE00, 0x70, 0xFFFF);
+  CHECK(G.fw[0x3FE72] == (crc & 0xFF) && G.fw[0x3FE73] == (crc >> 8), "as configurações do usuário têm o CRC16 certo (a BIOS e o SDK conferem)");
+  CHECK(nds_crc16((const uint8_t *)"123456789", 9, 0xFFFF) == 0x4B37, "CRC16 do DS (MODBUS): '123456789' = 0x4B37");
+  spi_dev(1, 0x05, true);
+  CHECK(spi_dev(1, 0, false) == 0, "status: sem escrita habilitada");
+  spi_dev(1, 0x0A, true); spi_dev(1, 0x03, true); spi_dev(1, 0xF0, true); spi_dev(1, 0x00, true); spi_dev(1, 0x11, false);
+  spi_dev(1, 0x03, true); spi_dev(1, 0x03, true); spi_dev(1, 0xF0, true); spi_dev(1, 0x00, true);
+  CHECK(spi_dev(1, 0, false) == 0xFF, "página escrita sem WREN é ignorada");
+  spi_dev(1, 0x06, false);
+  spi_dev(1, 0x05, true);
+  CHECK(spi_dev(1, 0, false) == 2, "WREN liga o bit WEL do status");
+  spi_dev(1, 0x0A, true); spi_dev(1, 0x03, true); spi_dev(1, 0xF0, true); spi_dev(1, 0x00, true); spi_dev(1, 0x11, true); spi_dev(1, 0x22, false);
+  spi_dev(1, 0x03, true); spi_dev(1, 0x03, true); spi_dev(1, 0xF0, true); spi_dev(1, 0x00, true);
+  CHECK(spi_dev(1, 0, true) == 0x11 && spi_dev(1, 0, false) == 0x22, "com WREN, a escrita de página vale e pode ser lida de volta");
+  spi_dev(1, 0x05, true);
+  CHECK(spi_dev(1, 0, false) == 0, "a escrita desliga o WEL");
+}
+
+/* ---------------- Wi-Fi ---------------- */
+
+static uint16_t wr16(uint32_t a) { return (uint16_t)bus7_rd16(&G, a); }
+
+static void wifi_tests(void) {
+  puts("== Wi-Fi (sem rede)");
+  reset();
+  G.powcnt2 = 1;
+  W7H(0x04808018, 0x1234);
+  CHECK(wr16(0x04808000) == 0 && wr16(0x04808018) == 0, "com a energia do Wi-Fi desligada (POWCNT2 bit 1), os registradores leem zero e ignoram escritas");
+  G.powcnt2 = 3;
+  CHECK(wr16(0x04808000) == 0xC340 && wr16(0x04800000) == 0xC340, "ID do chip (DS Lite) em 0x04808000 e no espelho 0x04800000");
+  W7H(0x04808000, 0x1111);
+  CHECK(wr16(0x04808000) == 0xC340, "o ID é só de leitura");
+  W7H(0x04808006, 0xFFFF); W7H(0x0480802A, 0xFFFF); W7H(0x04808018, 0xFFFF); W7H(0x04808132, 0xFFFF);
+  CHECK(wr16(0x04808006) == 0x003F && wr16(0x0480802A) == 0x07FF && wr16(0x04808018) == 0xFFFF && wr16(0x04808132) == 0x8FFF, "registradores com máscara: só os bits escrevíveis ficam (a biblioteca WL confere isso)");
+  W7H(0x04804010, 0xBEEF);
+  CHECK(wr16(0x04804010) == 0xBEEF && wr16(0x0480C010) == 0xBEEF && wr16(0x04806010) == 0, "RAM de 8 KB em 0x04804000, espelhada em 0x0480C000; a faixa seguinte é vazia");
+  CHECK(wr16(0x04802000) == 0xFFFF, "a faixa entre os registradores e a RAM lê 0xFFFF");
+
+  /* banda base: escrever 0x5000|índice grava o valor de 0x0480815A; ler 0x6000|índice devolve em 0x0480815C */
+  W7H(0x0480815A, 0xA5); W7H(0x04808158, 0x5001);
+  W7H(0x04808158, 0x6001);
+  CHECK(wr16(0x0480815E) == 0 && wr16(0x0480815C) == 0xA5, "banda base: escrita e leitura de um registrador comum, sem ocupação");
+  W7H(0x04808158, 0x6000);
+  CHECK(wr16(0x0480815C) == 0x6D, "o registrador 0 da banda base é a identificação (0x6D)");
+  W7H(0x0480815A, 0xFF); W7H(0x04808158, 0x5000); W7H(0x04808158, 0x6000);
+  CHECK(wr16(0x0480815C) == 0x6D, "e registradores fixos da banda base ignoram escrita");
+  W7H(0x0480815A, 0x77); W7H(0x04808158, 0x5013); W7H(0x04808158, 0x6013);
+  CHECK(wr16(0x0480815C) == 0x77, "o 0x13 não é fixo e guarda o valor");
+
+  /* interrupções: IF zera escrevendo 1 */
+  G.wifi.io[0x010 >> 1] = 0x00C1;
+  W7H(0x04808010, 0x0041);
+  CHECK(wr16(0x04808010) == 0x0080, "W_IF: escrever 1 apaga o bit");
+
+  puts("== firmware: bloco de configuração do Wi-Fi");
+  CHECK(G.fw[0x2C] == 0x38 && G.fw[0x2D] == 0x01, "tamanho do bloco: 0x138");
+  uint16_t crc = nds_crc16(G.fw + 0x2C, 0x138, 0);
+  CHECK(G.fw[0x2A] == (crc & 0xFF) && G.fw[0x2B] == (crc >> 8), "CRC16 do bloco (semente 0) no endereço 0x2A: a biblioteca WL se declara em erro fatal se não conferir");
+  CHECK(G.fw[0x40] == 3 && G.fw[0x3C] == 0xFE && G.fw[0x3D] == 0x3F, "chip de rádio tipo 3 e canais 1-13 habilitados");
+}
+
+/* ---------------- memória de backup ---------------- */
+
+static void sv_ctrl(bool hold) { auxspi_ctrl(&G, 0xA000 | (hold ? 0x40 : 0)); }
+static uint8_t sv(uint8_t b, bool hold) { sv_ctrl(hold); return auxspi_data(&G, b); }
+static void sv_cmd3(uint8_t cmd, uint32_t addr, bool hold) {
+  sv(cmd, true); sv((uint8_t)(addr >> 16), true); sv((uint8_t)(addr >> 8), true); sv((uint8_t)addr, hold);
+}
+static void sv_wren(void) { sv(0x06, false); }
+static uint8_t sv_peek(uint32_t addr) { sv_cmd3(0x03, addr, true); return sv(0, false); }
+
+static char tmpdir[256];
+static void make_tmpdir(void) {
+  if (tmpdir[0]) return;
+  const char *base = getenv("TMPDIR");
+  snprintf(tmpdir, sizeof tmpdir, "%s/nds_test_XXXXXX", base && *base ? base : "/tmp");
+  if (!mkdtemp(tmpdir)) { perror("mkdtemp"); exit(2); }
+}
+static void tmp_path(char *out, size_t n, const char *name) { make_tmpdir(); snprintf(out, n, "%s/%s", tmpdir, name); }
+static void write_file(const char *path, const void *data, size_t len) {
+  FILE *f = fopen(path, "wb");
+  if (!f || fwrite(data, 1, len, f) != len) { perror(path); exit(2); }
+  fclose(f);
+}
+
+static void save_tests(void) {
+  puts("== memória de backup (Flash de 512 KB)");
+  reset();
+  cart_init(&G);
+  CHECK(G.save_type == SAVE_FLASH && G.save_size == 0x80000, "sem arquivo de save: Flash de 512 KB, tudo 0xFF");
+  sv(0x9F, true);
+  CHECK(sv(0, true) == 0x20 && sv(0, true) == 0x40 && sv(0, false) == 0x12, "RDID: 20 40 12");
+  sv(0x05, true);
+  CHECK(sv(0, false) == 0, "status: WEL desligado");
+  sv_cmd3(0x0A, 0x100, true); sv(0x12, true); sv(0x34, false);
+  CHECK(sv_peek(0x100) == 0xFF, "escrita sem WREN é ignorada");
+  sv_wren();
+  sv(0x05, true);
+  CHECK(sv(0, false) == 2, "WREN liga o bit WEL");
+  sv_cmd3(0x0A, 0x100, true); sv(0x12, true); sv(0x34, false);
+  CHECK(sv_peek(0x100) == 0x12 && sv_peek(0x101) == 0x34 && sv_peek(0x102) == 0xFF, "página escrita (0x0A) e lida de volta");
+  sv(0x05, true);
+  CHECK(sv(0, false) == 0, "terminar a escrita desliga o WEL");
+
+  /* regressão do Black: o jogo solta o 'hold' no AUXSPICNT antes de mandar o último byte; esse byte ainda pertence à transação */
+  sv_wren();
+  sv_cmd3(0x0A, 0x200, true); sv(0xAB, true);
+  sv_ctrl(false); auxspi_data(&G, 0xCD);
+  CHECK(sv_peek(0x200) == 0xAB && sv_peek(0x201) == 0xCD, "último byte enviado depois de soltar o 'hold' ainda é gravado");
+
+  sv_wren(); sv_cmd3(0x02, 0x300, true); sv(0x0F, false);
+  sv_wren(); sv_cmd3(0x02, 0x300, true); sv(0xF0, false);
+  CHECK(sv_peek(0x300) == 0x00, "programação de página (0x02) faz E bit a bit com o conteúdo, como a Flash de verdade");
+  sv_wren(); sv_cmd3(0x0A, 0x300, true); sv(0xF0, false);
+  CHECK(sv_peek(0x300) == 0xF0, "0x0A sobrescreve o byte (inclusive trocando bits de 0 para 1, o que 0x02 não faz)");
+  sv_wren(); sv_cmd3(0x0A, 0x600, true); sv(0x12, true); sv(0x34, false);
+  sv_wren(); sv_cmd3(0x0A, 0x600, true); sv(0x56, false);
+  CHECK(sv_peek(0x600) == 0x56 && sv_peek(0x601) == 0x34, "regressão do Diamond: 0x0A parcial não apaga o resto da página (o jogo grava rodapés no meio de páginas com dados)");
+  sv_wren(); sv_cmd3(0xDB, 0x300, false);
+  CHECK(sv_peek(0x300) == 0xFF && sv_peek(0x2FF) == 0xFF, "apagar página (0xDB)");
+
+  sv_wren(); sv_cmd3(0x0A, 0x10005, true); sv(0x66, false);
+  sv_wren(); sv_cmd3(0x0A, 0x20005, true); sv(0x77, false);
+  sv_wren(); sv_cmd3(0xD8, 0x10000, false);
+  CHECK(sv_peek(0x10005) == 0xFF && sv_peek(0x20005) == 0x77, "apagar setor (0xD8) limpa 64 KB e preserva o resto");
+  sv_cmd3(0x0B, 0x20005, true); sv(0, true);
+  CHECK(sv(0, false) == 0x77, "leitura rápida (0x0B) tem um byte de espera");
+  sv_cmd3(0x03, 0x7FFFF, true); sv(0, true);
+  CHECK(sv(0, false) == G.save[0], "a leitura sequencial dá a volta no fim da Flash");
+  sv_wren(); sv(0xC7, false);
+  CHECK(sv_peek(0x20005) == 0xFF, "apagar tudo (0xC7)");
+  free(G.save);
+
+  puts("== save: arquivo, tipo por tamanho, EEPROM");
+  char path[512];
+  tmp_path(path, sizeof path, "jogo.sav");
+  reset();
+  snprintf(G.sav_path, sizeof G.sav_path, "%s", path);
+  cart_init(&G);
+  sv_wren(); sv_cmd3(0x0A, 0x500, true); sv(0x5A, false);
+  CHECK(G.save_dirty, "escrita marca o save como sujo");
+  save_flush(&G);
+  uint8_t *file = malloc(0x80000);
+  FILE *f = fopen(path, "rb");
+  size_t got = f ? fread(file, 1, 0x80000, f) : 0;
+  if (f) fclose(f);
+  char tmp[600];
+  snprintf(tmp, sizeof tmp, "%s.tmp", path);
+  CHECK(got == 0x80000 && file[0x500] == 0x5A && !G.save_dirty && access(tmp, F_OK) != 0, "save_flush grava o arquivo inteiro de forma atômica (sem .tmp sobrando)");
+  free(G.save);
+  reset();
+  snprintf(G.sav_path, sizeof G.sav_path, "%s", path);
+  cart_init(&G);
+  CHECK(sv_peek(0x500) == 0x5A && !G.save_dirty, "um novo cart_init recarrega o arquivo");
+  sv_wren(); sv_cmd3(0x0A, 0x500, true); sv(0x6B, false);
+  snprintf(G.sav_path, sizeof G.sav_path, "%s/nao/existe/jogo.sav", tmpdir);
+  save_flush(&G);
+  CHECK(G.save_dirty, "se o disco falha, o save continua sujo para tentar de novo");
+  free(G.save); free(file);
+
+  static const struct { size_t size; int type; const char *what; } kinds[] = {
+    {512, SAVE_EEPROM_TINY, "512 B: EEPROM pequena"}, {8192, SAVE_EEPROM, "8 KB: EEPROM"}, {32768, SAVE_FRAM, "32 KB: FRAM"},
+    {65536, SAVE_EEPROM, "64 KB: EEPROM"}, {262144, SAVE_FLASH, "256 KB: Flash"}, {1048576, SAVE_FLASH, "1 MB: Flash"} };
+  for (size_t i = 0; i < sizeof kinds / sizeof *kinds; i++) {
+    uint8_t *buf = malloc(kinds[i].size);
+    memset(buf, 0xFF, kinds[i].size);
+    tmp_path(path, sizeof path, "tipo.sav");
+    write_file(path, buf, kinds[i].size);
+    free(buf);
+    reset();
+    snprintf(G.sav_path, sizeof G.sav_path, "%s", path);
+    cart_init(&G);
+    CHECK(G.save_type == kinds[i].type && G.save_size == kinds[i].size, kinds[i].what);
+    free(G.save);
+  }
+
+  tmp_path(path, sizeof path, "eeprom.sav");
+  uint8_t *e = malloc(65536); memset(e, 0xFF, 65536); write_file(path, e, 65536); free(e);
+  reset();
+  snprintf(G.sav_path, sizeof G.sav_path, "%s", path);
+  cart_init(&G);
+  sv_wren(); sv(0x02, true); sv(0x12, true); sv(0x34, true); sv(0x99, false);
+  sv(0x03, true); sv(0x12, true); sv(0x34, true);
+  CHECK(sv(0, false) == 0x99, "EEPROM de 64 KB: endereço de 2 bytes");
+  free(G.save);
+
+  tmp_path(path, sizeof path, "tiny.sav");
+  e = malloc(512); memset(e, 0xFF, 512); write_file(path, e, 512); free(e);
+  reset();
+  snprintf(G.sav_path, sizeof G.sav_path, "%s", path);
+  cart_init(&G);
+  sv_wren(); sv(0x0A, true); sv(0x05, true); sv(0x77, false);
+  sv(0x03, true); sv(0x05, true);
+  CHECK(sv(0, false) == 0xFF, "EEPROM de 512 B: a escrita 0x0A usa o bit A8 e não altera o endereço 0x005");
+  sv(0x0B, true); sv(0x05, true);
+  CHECK(sv(0, false) == 0x77, "e a leitura 0x0B (A8 = 1) encontra o byte em 0x105");
+  free(G.save);
+}
+
+/* ---------------- Slot-1: leitura da ROM ---------------- */
+
+static uint32_t rom_word(const uint8_t *rom, uint32_t a) { uint32_t v; memcpy(&v, rom + a, 4); return v; }
+
+static void card_start(const uint8_t cmd[8], unsigned block) {
+  memcpy(G.romcmd, cmd, 8);
+  cart_romctrl_write(&G, 0x80000000u | (block << 24));
+}
+/* leva a transferência até o fim, devolvendo as palavras lidas */
+static int card_run(uint32_t *out, int max) {
+  int n = 0;
+  while (G.card_busy && n < max) {
+    G.now = G.ev[EV_CART];
+    cart_event(&G);
+    if (G.card_word_ready) out[n++] = cart_data_read(&G);
+  }
+  return n;
+}
+
+static void cart_tests(void) {
+  puts("== Slot-1: comandos da ROM");
+  reset();
+  size_t rs = 2u << 20;
+  uint8_t *rom = malloc(rs);
+  for (size_t i = 0; i < rs; i++) rom[i] = (uint8_t)(i * 7 + (i >> 8) * 13 + 3);
+  G.rom = rom; G.rom_size = rs;
+  cart_init(&G);
+  CHECK(G.card_chip_id == 0x000001C2, "ID do chip: fabricante 0xC2, capacidade (2 MB - 1) no byte 1");
+  uint32_t w[256];
+  static const uint8_t b7[8] = {0xB7, 0x00, 0x01, 0x00, 0x00, 0, 0, 0};
+  card_start(b7, 1);
+  CHECK(G.romctrl & 0x80000000u, "ROMCTRL fica ocupado enquanto lê");
+  int n = card_run(w, 256);
+  CHECK(n == 128 && w[0] == rom_word(rom, 0x10000) && w[127] == rom_word(rom, 0x101FC), "B7: 0x200 bytes a partir do endereço pedido");
+  CHECK(!(G.romctrl & 0x80000000u) && !G.card_busy, "ao fim, o bit de ocupado é apagado");
+
+  static const uint8_t b7wrap[8] = {0xB7, 0x00, 0x01, 0x0F, 0x00, 0, 0, 0};
+  card_start(b7wrap, 1);
+  n = card_run(w, 256);
+  CHECK(n == 128 && w[0] == rom_word(rom, 0x10F00) && w[64] == rom_word(rom, 0x10000), "B7: a leitura dá a volta a cada 4 KB");
+
+  static const uint8_t b7low[8] = {0xB7, 0x00, 0x00, 0x10, 0x00, 0, 0, 0};
+  card_start(b7low, 1);
+  n = card_run(w, 256);
+  CHECK(n == 128 && w[0] == rom_word(rom, 0x8000), "B7 abaixo de 0x8000 devolve a área segura (0x8000 em diante)");
+
+  static const uint8_t c90[8] = {0x90, 0, 0, 0, 0, 0, 0, 0};
+  card_start(c90, 7);
+  n = card_run(w, 8);
+  CHECK(n == 1 && w[0] == 0x000001C2, "comando 0x90 devolve o ID do chip (bloco de 4 bytes)");
+
+  static const uint8_t c00[8] = {0};
+  card_start(c00, 1);
+  n = card_run(w, 256);
+  CHECK(n == 128 && w[0] == rom_word(rom, 0) && w[64] == rom_word(rom, 0x100) && w[127] == rom_word(rom, 0x1FC), "comando 0x00 lê o cabeçalho");
+
+  G.exmem &= ~0x800u;
+  auxspi_ctrl(&G, 0x4000);
+  card_start(b7, 1);
+  card_run(w, 256);
+  CHECK((G.iflag[0] & (1u << IRQ_CARDDONE)) && !(G.iflag[1] & (1u << IRQ_CARDDONE)), "IRQ 19 vai para o ARM9 quando ele é o dono do slot");
+  G.iflag[0] = 0;
+  G.exmem |= 0x800u;
+  card_start(b7, 1);
+  card_run(w, 256);
+  CHECK(G.iflag[1] & (1u << IRQ_CARDDONE), "e para o ARM7 quando o bit 11 do EXMEMCNT é 1");
+
+  /* DMA ligado ao slot: uma palavra por pedido do cartão */
+  G.exmem &= ~0x800u;
+  W9(0x040000B0, 0x04100010); W9(0x040000B4, 0x02200000);
+  W9(0x040000B8, 128 | (2u << 23) | (1u << 26) | (5u << 27) | (1u << 31));
+  card_start(b7, 1);
+  for (int i = 0; i < 300 && G.card_busy; i++) { G.now = G.ev[EV_CART]; cart_event(&G); }
+  CHECK(rd9(0x02200000) == rom_word(rom, 0x10000) && rd9(0x022001FC) == rom_word(rom, 0x101FC), "DMA com disparo do cartão (modo 5) copia o bloco inteiro");
+  free(G.save);
+  free(rom);
+  G.rom = NULL;
+}
+
+/* ---------------- boot direto ---------------- */
+
+static void boot_tests(void) {
+  puts("== boot direto (sem BIOS)");
+  uint8_t rom[0x10000];
+  memset(rom, 0, sizeof rom);
+  memcpy(rom + 0x0C, "TEST", 4);
+  uint32_t hdr[8] = {0x4000, 0x02000800, 0x02000800, (uint32_t)sizeof P_boot9, 0x5000, 0x037F8000, 0x037F8000, (uint32_t)sizeof P_boot7};
+  memcpy(rom + 0x20, hdr, sizeof hdr);
+  memcpy(rom + 0x4000, P_boot9, sizeof P_boot9);
+  memcpy(rom + 0x5000, P_boot7, sizeof P_boot7);
+  char path[512], sav[512];
+  tmp_path(path, sizeof path, "teste.nds");
+  tmp_path(sav, sizeof sav, "teste.sav");
+  write_file(path, rom, sizeof rom);
+  remove(sav);
+  if (G.g3.list[0]) g3_free(&G);
+  CHECK(nds_load(&G, path, sav), "nds_load aceita a ROM sintética");
+  CHECK(rd9(0x02000800) == P_boot9[0] && rd7(0x037F8000) == P_boot7[0], "os binários do ARM9 e do ARM7 são copiados para o endereço de carga (o do ARM7 vai para a WRAM dele)");
+  CHECK(A9->pc == 0x02000800 && A7->pc == 0x037F8000, "cada processador começa no seu ponto de entrada");
+  CHECK(G.wramcnt == 3 && A9->dtcm_base == 0x03000000 && A9->dtcm_size == 0x4000 && A9->r[13] == 0x03002F7C, "estado do firmware: WRAM compartilhada com o ARM7, DTCM de 16 KB em 0x03000000 e pilha do ARM9 dentro dela");
+  CHECK(rd9(0x027FFE0C) == 0x54534554 && rd7(0x027FFE0C) == 0x54534554, "cabeçalho da ROM em 0x027FFE00, visível aos dois processadores");
+  CHECK(rd9(0x027FF800) == G.card_chip_id, "ID do chip na memória principal (o SDK confere)");
+  CHECK(bus9_rd8(&G, 0x027FFC86) == 'P' && bus9_rd8(&G, 0x027FFC80) == 5, "configurações do usuário do firmware em 0x027FFC80");
+  CHECK(bus9_rd8(&G, 0x027FFC80 + 0x58) == 0x08 && bus9_rd8(&G, 0x027FFC80 + 0x5C) == 16, "calibração da tela de toque copiada junto");
+  nds_run_frame(&G);
+  CHECK(rd9(0x02000F00) == 0x12345678, "o programa do ARM9 executou");
+  CHECK(rd7(0x02000F04) == 0x9ABCDEF0, "o programa do ARM7 executou");
+  nds_free(&G);
+
+  uint8_t bad[0x4000];
+  memset(bad, 0, sizeof bad);
+  write_file(path, bad, sizeof bad);
+  CHECK(!nds_load(&G, path, sav), "arquivo que não é uma ROM de DS é recusado");
+  write_file(path, bad, 100);
+  CHECK(!nds_load(&G, path, sav), "arquivo pequeno demais é recusado");
+}
+
+
+/* ---------------- vídeo 2D ---------------- */
+
+enum { RED = 0xFFFF0000, GREEN = 0xFF00FF00, BLUE = 0xFF0000FF, WHITE = 0xFFFFFFFF, BLACK = 0xFF000000 };
+#define PIX(e, x, y) (G.fb[e][(y) * SCREEN_W + (x)])
+
+static void line_of(int y) { ppu_render_line(&G, y); }
+
+/* motor A com o banco A como memória dos fundos (0x06000000) e o banco B como memória dos objetos (0x06400000) */
+static void ppu_reset(void) {
+  reset();
+  W9B(0x04000240, 0x81);
+  W9B(0x04000241, 0x82);
+  W9H(0x05000000, 0x7C00);                     /* pano de fundo azul */
+  W9H(0x05000002, 0x001F);                     /* cor 1 do fundo: vermelho */
+  W9H(0x05000004, 0x03E0);                     /* cor 2: verde */
+  W9H(0x05000202, 0x03E0);                     /* cor 1 do objeto: verde */
+  W9H(0x05000204, 0x001F);                     /* cor 2 do objeto: vermelho */
+}
+static void fill_tile4(uint32_t base, int tile, uint8_t idx) {
+  for (int i = 0; i < 32; i++) W9B(base + tile * 32 + i, idx | idx << 4);
+}
+
+static void ppu_tests(void) {
+  puts("== vídeo 2D: fundos de texto");
+  ppu_reset();
+  fill_tile4(0x06000000, 1, 1);
+  W9H(0x06000800, 1);                           /* mapa em 0x800: primeiro bloco usa o tile 1 */
+  W9(0x04000000, 0x00010100);
+  W9H(0x04000008, 0x0100);
+  line_of(0);
+  CHECK(PIX(0, 0, 0) == RED && PIX(0, 7, 0) == RED && PIX(0, 8, 0) == BLUE, "BG0 4 bits: o tile 1 pinta 8 pixels de vermelho; o tile 0 é transparente e deixa o pano de fundo");
+  W9H(0x04000010, 4);
+  line_of(0);
+  CHECK(PIX(0, 3, 0) == RED && PIX(0, 4, 0) == BLUE, "rolagem horizontal de 4 pixels");
+  W9H(0x04000010, 0);
+
+  /* tile 2: só o primeiro pixel de cada linha; tile 3: só a primeira linha */
+  for (int r = 0; r < 8; r++) W9B(0x06000000 + 2 * 32 + r * 4, 0x01);
+  for (int i = 0; i < 4; i++) W9B(0x06000000 + 3 * 32 + i, 0x11);
+  W9H(0x06000800, 2);
+  line_of(0);
+  CHECK(PIX(0, 0, 0) == RED && PIX(0, 1, 0) == BLUE, "o primeiro nibble é o pixel da esquerda");
+  W9H(0x06000800, 2 | 0x400);
+  line_of(0);
+  CHECK(PIX(0, 0, 0) == BLUE && PIX(0, 7, 0) == RED, "espelhamento horizontal");
+  W9H(0x06000800, 3);
+  line_of(0); line_of(7);
+  CHECK(PIX(0, 0, 0) == RED && PIX(0, 0, 7) == BLUE, "tile com só a linha 0 pintada");
+  W9H(0x06000800, 3 | 0x800);
+  line_of(0); line_of(7);
+  CHECK(PIX(0, 0, 0) == BLUE && PIX(0, 0, 7) == RED, "espelhamento vertical");
+
+  /* paleta do mapa: 4 bits altos escolhem o banco de 16 cores */
+  W9H(0x05000020 + 2, 0x03E0);
+  W9H(0x06000800, 1 | (1 << 12));
+  line_of(0);
+  CHECK(PIX(0, 0, 0) == GREEN, "banco de paleta 1 vem do mapa");
+
+  /* 256 cores */
+  for (int i = 0; i < 64; i++) W9B(0x06000000 + 4 * 64 + i, 2);
+  W9H(0x06000800, 4);
+  W9H(0x04000008, 0x0180);
+  line_of(0);
+  CHECK(PIX(0, 0, 0) == GREEN && PIX(0, 7, 0) == GREEN && PIX(0, 8, 0) == BLUE, "fundo de 256 cores");
+
+  puts("== vídeo 2D: mosaico");
+  ppu_reset();
+  fill_tile4(0x06000000, 1, 1);
+  for (int i = 0; i < 4; i++) W9B(0x06000000 + 3 * 32 + i, 0x11); /* tile 3: só a linha 0 pintada */
+  W9H(0x06000800, 3); W9H(0x06000840, 3);                           /* tiles 3 nas duas primeiras linhas do mapa */
+  W9(0x04000000, 0x00010100);
+  W9H(0x04000008, 0x0100);
+  for (int y = 0; y < 12; y++) line_of(y);
+  CHECK(PIX(0, 0, 0) == RED && PIX(0, 0, 1) == BLUE && PIX(0, 0, 8) == RED, "sem mosaico: cada linha é a sua (só a linha 0 de cada tile é vermelha)");
+  W9H(0x04000008, 0x0140);                   /* BG0 com mosaico... */
+  W9H(0x0400004C, 0x0030);                   /* ...vertical de 4 linhas (valor 3 nos bits 4-7) */
+  for (int y = 0; y < 12; y++) line_of(y);
+  CHECK(PIX(0, 0, 0) == RED && PIX(0, 0, 1) == RED && PIX(0, 0, 3) == RED, "mosaico vertical: as linhas 1 a 3 repetem a linha 0 do bloco");
+  CHECK(PIX(0, 0, 4) == BLUE && PIX(0, 0, 7) == BLUE, "...o bloco seguinte começa na linha 4, que no tile é transparente");
+  CHECK(PIX(0, 0, 8) == RED && PIX(0, 0, 11) == RED, "...e o terceiro bloco (linhas 8 a 11) repete a linha 8, a primeira de outro tile");
+  W9H(0x04000008, 0x0100);                   /* mosaico desligado no BG: a configuração do registrador não vale */
+  for (int y = 0; y < 12; y++) line_of(y);
+  CHECK(PIX(0, 0, 1) == BLUE, "sem o bit de mosaico no BG0, o registrador é ignorado");
+  W9H(0x0400004C, 0);
+
+  puts("== vídeo 2D: modos de exibição e brilho");
+  ppu_reset();
+  fill_tile4(0x06000000, 1, 1);
+  W9H(0x06000800, 1);
+  W9H(0x04000008, 0x0100);
+  W9(0x04000000, 0x00010100 | 0x80);
+  line_of(0);
+  CHECK(PIX(0, 0, 0) == WHITE, "bit 7 do DISPCNT (tela em branco forçado) mostra branco");
+  W9(0x04000000, 0x00000100);
+  line_of(0);
+  CHECK(PIX(0, 0, 0) == WHITE, "modo de exibição 0 mostra branco");
+  W9(0x04000000, 0x00010100);
+  G.powcnt1 &= ~2u;
+  line_of(0);
+  CHECK(PIX(0, 0, 0) == BLACK && PIX(0, 100, 0) == BLACK, "motor A desligado no POWCNT1: preto");
+  G.powcnt1 |= 2u;
+
+  W9H(0x0400006C, 0x4000 | 8);
+  line_of(0);
+  CHECK(PIX(0, 0, 0) == 0xFFFF7F7F && PIX(0, 100, 0) == 0xFF7F7FFF, "brilho mestre para cima, 8/16: vermelho puro vira 255,127,127");
+  W9H(0x0400006C, 0x8000 | 8);
+  line_of(0);
+  CHECK(PIX(0, 0, 0) == 0xFF800000 && PIX(0, 100, 0) == 0xFF000080, "brilho mestre para baixo, 8/16: 255 vira 128");
+  W9H(0x0400006C, 0x4000 | 16);
+  line_of(0);
+  CHECK(PIX(0, 0, 0) == WHITE && PIX(0, 100, 0) == WHITE, "brilho mestre 16/16 para cima: branco");
+  W9H(0x0400006C, 0);
+
+  puts("== vídeo 2D: efeitos de mistura");
+  ppu_reset();
+  fill_tile4(0x06000000, 1, 1);
+  for (int i = 0; i < 32; i++) W9H(0x06000800 + 2 * i, 1);
+  W9H(0x04000008, 0x0100);
+  W9(0x04000000, 0x00010100);
+  W9H(0x04000050, 0x0001 | 0x0040 | 0x2000);   /* BG0 sobre o pano de fundo, mistura alfa */
+  W9H(0x04000052, 8 | (8 << 8));
+  line_of(0);
+  CHECK(PIX(0, 0, 0) == 0xFF7B007B, "mistura alfa 8/16 + 8/16 de vermelho e azul: (15, 0, 15)");
+  W9H(0x04000052, 16 | (0 << 8));
+  line_of(0);
+  CHECK(PIX(0, 0, 0) == RED, "alfa 16/0: só a camada de cima");
+  W9H(0x04000050, 0x0001 | 0x0080);            /* clarear */
+  W9H(0x04000054, 16);
+  line_of(0);
+  CHECK(PIX(0, 0, 0) == WHITE, "clarear 16/16 o BG0: branco");
+  W9H(0x04000050, 0x0001 | 0x00C0);            /* escurecer */
+  line_of(0);
+  CHECK(PIX(0, 0, 0) == BLACK, "escurecer 16/16 o BG0: preto");
+  W9H(0x04000050, 0x0002 | 0x0080);            /* o efeito mira outro fundo: o BG0 fica intacto */
+  line_of(0);
+  CHECK(PIX(0, 0, 0) == RED, "o efeito só vale para a camada marcada no BLDCNT");
+
+  puts("== vídeo 2D: janelas");
+  W9H(0x04000050, 0);
+  W9(0x04000000, 0x00010100 | 0x2000);          /* janela 0 ligada */
+  W9H(0x04000040, (10 << 8) | 20);              /* x de 10 a 20 */
+  W9H(0x04000044, (0 << 8) | 192);
+  W9H(0x04000048, 0x0020);                      /* dentro da janela 0: nenhum fundo */
+  W9H(0x0400004A, 0x003F);                      /* fora: tudo */
+  line_of(5);
+  CHECK(PIX(0, 9, 5) == RED && PIX(0, 10, 5) == BLUE && PIX(0, 19, 5) == BLUE && PIX(0, 20, 5) == RED, "a janela 0 esconde o BG0 em [10, 20)");
+  W9H(0x04000044, (100 << 8) | 192);
+  line_of(5);
+  CHECK(PIX(0, 15, 5) == RED, "fora do intervalo vertical a janela não vale");
+
+  puts("== vídeo 2D: objetos");
+  ppu_reset();
+  fill_tile4(0x06400000, 0, 1);
+  W9(0x04000000, 0x00011000 | 0x10);            /* objetos ligados, mapeamento 1D */
+  W9H(0x07000000, 10);                          /* atributo 0: y = 10, quadrado */
+  W9H(0x07000002, 20);                          /* atributo 1: x = 20, tamanho 8x8 */
+  W9H(0x07000004, 0);                           /* atributo 2: tile 0, paleta 0 */
+  for (int i = 1; i < 128; i++) W9H(0x07000000 + 8 * i, 0x200);   /* os outros 127 desligados */
+  line_of(10); line_of(17); line_of(18); line_of(9);
+  CHECK(PIX(0, 20, 10) == GREEN && PIX(0, 27, 10) == GREEN && PIX(0, 28, 10) == BLUE && PIX(0, 19, 10) == BLUE, "objeto 8x8 em (20, 10)");
+  CHECK(PIX(0, 20, 17) == GREEN && PIX(0, 20, 18) == BLUE && PIX(0, 20, 9) == BLUE, "e ocupa exatamente 8 linhas");
+  W9H(0x07000002, 20 | 0x1000);
+  W9H(0x07000004, 0);
+  for (int r = 0; r < 8; r++) W9B(0x06400000 + 32 * 1 + r * 4, 0x01);
+  W9H(0x07000004, 1);
+  line_of(10);
+  CHECK(PIX(0, 27, 10) == GREEN && PIX(0, 20, 10) == BLUE, "espelhamento horizontal do objeto: o pixel 0 do tile vai para x = 27");
+
+  /* prioridade entre objeto e fundo: com a mesma prioridade o objeto fica na frente */
+  fill_tile4(0x06000000, 1, 1);
+  for (int i = 0; i < 64; i++) W9H(0x06000800 + 2 * i, 1);
+  W9H(0x04000008, 0x0100);
+  W9(0x04000000, 0x00011000 | 0x10 | 0x0100);
+  W9H(0x07000002, 20);
+  W9H(0x07000004, 0);
+  line_of(10);
+  CHECK(PIX(0, 20, 10) == GREEN, "objeto e BG0 com prioridade 0: o objeto vence");
+  W9H(0x07000004, 1 << 10);
+  line_of(10);
+  CHECK(PIX(0, 20, 10) == RED, "objeto com prioridade 1 fica atrás do BG0 de prioridade 0");
+  W9H(0x07000004, 1 << 10); W9H(0x04000008, 0x0102);
+  line_of(10);
+  CHECK(PIX(0, 20, 10) == GREEN, "BG0 com prioridade 2: o objeto de prioridade 1 passa na frente");
+  /* dois objetos na mesma posição: com a mesma prioridade vale o de menor índice no OAM; com prioridade menor vale o outro */
+  fill_tile4(0x06400000, 2, 2);
+  W9H(0x07000008, 10); W9H(0x0700000A, 20); W9H(0x0700000C, 2 | (1 << 10));
+  line_of(10);
+  CHECK(PIX(0, 20, 10) == GREEN, "objetos de mesma prioridade: o de menor índice no OAM fica na frente");
+  W9H(0x0700000C, 2);
+  line_of(10);
+  CHECK(PIX(0, 20, 10) == RED, "o objeto de prioridade numericamente menor passa na frente mesmo com índice maior");
+  W9H(0x07000008, 0x200);
+  W9H(0x07000004, 0);
+  W9H(0x05000200 + 17 * 2, 0x7FFF);              /* cor 17 da paleta de objetos: branco */
+  W9H(0x07000000, 10 | 0x2000);                  /* 256 cores: o tile 0 passa a ter 64 bytes, e a primeira linha é 0x11 */
+  line_of(10);
+  CHECK(PIX(0, 20, 10) == WHITE, "objeto de 256 cores indexa a paleta inteira (cor 0x11)");
+}
+
+static void ppu_other_tests(void) {
+  puts("== vídeo 2D: fundo afim, VRAM direta e motor B");
+  ppu_reset();
+  W9(0x04000000, 0x00010402);                   /* modo 2, BG2 ligado: afim */
+  W9H(0x0400000C, 0x0100);                      /* BG2CNT: base do mapa em 0x800, caracteres em 0, 128x128 */
+  for (int i = 0; i < 64; i++) W9B(0x06000000 + 64 + i, 2);   /* tile 1 inteiro na cor 2 (verde) */
+  W9B(0x06000800, 1);
+  W9H(0x04000020, 0x100); W9H(0x04000022, 0); W9H(0x04000024, 0); W9H(0x04000026, 0x100);
+  W9(0x04000028, 0); W9(0x0400002C, 0);
+  ppu_vblank(&G);
+  line_of(0);
+  CHECK(PIX(0, 0, 0) == GREEN && PIX(0, 7, 0) == GREEN && PIX(0, 8, 0) == BLUE, "BG2 afim com PA = PD = 1,0: um tile de 8x8");
+  W9H(0x04000020, 0x80); W9H(0x04000026, 0x80);
+  ppu_vblank(&G);
+  line_of(0);
+  CHECK(PIX(0, 15, 0) == GREEN && PIX(0, 16, 0) == BLUE, "PA = PD = 0,5 amplia por dois");
+
+  ppu_reset();
+  W9B(0x04000240, 0x80);                        /* banco A em LCDC para escrever os pixels */
+  W9H(0x06800000 + 3 * 512 + 10, 0x03E0);
+  W9B(0x04000240, 0x80);
+  W9(0x04000000, 0x00020000);                   /* modo de exibição 2: bitmap direto do banco A */
+  line_of(3); line_of(4);
+  CHECK(PIX(0, 5, 3) == GREEN && PIX(0, 0, 3) == BLACK && PIX(0, 5, 4) == BLACK, "exibição direta da VRAM: RGB555 do banco A");
+
+  ppu_reset();
+  W9B(0x04000248, 0x81);                        /* banco H = fundos do motor B */
+  W9H(0x05000400, 0x7C00); W9H(0x05000402, 0x001F);
+  for (int i = 0; i < 32; i++) W9B(0x06200000 + 32 + i, 0x11);
+  W9H(0x06200800, 1);
+  W9(0x04001000, 0x00010100);
+  W9H(0x04001008, 0x0100);
+  line_of(0);
+  CHECK(PIX(1, 0, 0) == RED && PIX(1, 8, 0) == BLUE, "motor B desenha na própria memória e paleta (0x05000400)");
+  CHECK(PIX(0, 0, 0) == WHITE, "e não mexe no motor A (modo de exibição 0: branco)");
+}
+
+
+/* ---------------- 3D ---------------- */
+
+#define G3(cmd, v) W9(0x04000400 + 4 * (cmd), (v))
+#define OP_MTX_MODE 0x10
+#define OP_PUSH 0x11
+#define OP_POP 0x12
+#define OP_IDENTITY 0x15
+#define OP_SCALE 0x1B
+#define OP_TRANS 0x1C
+#define OP_COLOR 0x20
+#define OP_TEXCOORD 0x22
+#define OP_VTX16 0x23
+#define OP_POLYATTR 0x29
+#define OP_TEXIMAGE 0x2A
+#define OP_BEGIN 0x40
+#define OP_END 0x41
+#define OP_SWAP 0x50
+#define OP_VIEWPORT 0x60
+#define OP_BOX_TEST 0x70
+#define OP_POS_TEST 0x71
+
+static const uint32_t ATTR_BOTH = 0xC0 | (31u << 16), ATTR_FRONT = 0x80 | (31u << 16), ATTR_BACK = 0x40 | (31u << 16);
+
+static void g3_setup(void) {
+  reset();
+  W9(0x04000350, 0);                            /* fundo transparente */
+  W9(0x04000354, 0x7FFF);
+  G3(OP_MTX_MODE, 0); G3(OP_IDENTITY, 0);       /* projeção */
+  G3(OP_MTX_MODE, 2); G3(OP_IDENTITY, 0);       /* posição */
+  G3(OP_VIEWPORT, 0 | 0 << 8 | 255 << 16 | 191u << 24);
+}
+static void vtx(int x, int y, int z) { G3(OP_VTX16, (uint32_t)(x & 0xFFFF) | (uint32_t)(y & 0xFFFF) << 16); G3(OP_VTX16, (uint32_t)(z & 0xFFFF)); }
+/* triângulo grande no meio da tela: (-0.5,-0.5), (0.5,-0.5), (0,0.5) com z dado; sentido anti-horário no espaço de recorte = frente */
+static void tri(uint32_t attr, uint32_t color, int z, bool reversed) {
+  G3(OP_POLYATTR, attr);
+  G3(OP_COLOR, color);
+  G3(OP_BEGIN, 0);
+  vtx(-0x800, -0x800, z);
+  if (reversed) { vtx(0, 0x800, z); vtx(0x800, -0x800, z); }
+  else { vtx(0x800, -0x800, z); vtx(0, 0x800, z); }
+  G3(OP_END, 0);
+}
+static void g3_frame(void) { G3(OP_SWAP, 0); g3_vblank(&G); }
+static uint32_t px3(int x, int y) { return G.fb3d[y * 256 + x]; }
+static int alpha3(int x, int y) { return (int)(px3(x, y) >> 24); }
+static uint16_t col3(int x, int y) { return (uint16_t)(px3(x, y) & 0x7FFF); }
+static bool near555(uint16_t a, uint16_t b, int tol) {
+  for (int s = 0; s <= 10; s += 5) { int d = (int)((a >> s) & 31) - (int)((b >> s) & 31); if (d < -tol || d > tol) return false; }
+  return true;
+}
+static int pos_test(int x, int y, int z, int out[4]) {
+  G3(OP_POS_TEST, (uint32_t)(x & 0xFFFF) | (uint32_t)(y & 0xFFFF) << 16);
+  G3(OP_POS_TEST, (uint32_t)(z & 0xFFFF));
+  for (int i = 0; i < 4; i++) out[i] = (int32_t)rd9(0x04000620 + 4 * i);
+  return out[3];
+}
+
+static void gpu3d_tests(void) {
+  puts("== 3D: geometria");
+  g3_setup();
+  int r[4];
+  G3(OP_TRANS, 1 << 12); G3(OP_TRANS, 2 << 12); G3(OP_TRANS, 4 << 12);
+  G3(OP_SCALE, 2 << 12); G3(OP_SCALE, 2 << 12); G3(OP_SCALE, 2 << 12);
+  pos_test(1 << 12, 1 << 12, 1 << 12, r);
+  CHECK(r[0] == 3 << 12 && r[1] == 4 << 12 && r[2] == 6 << 12 && r[3] == 1 << 12, "MTX_TRANS seguido de MTX_SCALE: (1,1,1) vira (2,2,2) + (1,2,4) = (3,4,6) (a escala age primeiro)");
+  g3_setup();
+  G3(OP_TRANS, 1 << 12); G3(OP_TRANS, 0); G3(OP_TRANS, 0);
+  G3(OP_PUSH, 0);
+  G3(OP_TRANS, 1 << 12); G3(OP_TRANS, 0); G3(OP_TRANS, 0);
+  pos_test(0, 0, 0, r);
+  CHECK(r[0] == 2 << 12, "duas translações somam");
+  G3(OP_POP, 1);
+  pos_test(0, 0, 0, r);
+  CHECK(r[0] == 1 << 12, "MTX_POP volta à matriz salva por MTX_PUSH");
+  CHECK(!(rd9(0x04000600) & 0x8000), "sem erro de pilha até aqui");
+  G3(OP_POP, 1);
+  CHECK(rd9(0x04000600) & 0x8000, "POP com a pilha vazia liga o erro do GXSTAT (bit 15)");
+  CHECK(((rd9(0x04000600) >> 24) & 6) == 6, "GXSTAT: FIFO vazia e abaixo da metade (bits 25 e 26)");
+
+  g3_setup();
+  G3(OP_BOX_TEST, 0xF800u | 0xF800u << 16); G3(OP_BOX_TEST, 0xF800u | 0x1000u << 16); G3(OP_BOX_TEST, 0x1000u | 0x1000u << 16);
+  CHECK(rd9(0x04000600) & 2, "BOX_TEST: caixa dentro do volume de visão");
+  G3(OP_BOX_TEST, 0x5000u | 0x5000u << 16); G3(OP_BOX_TEST, 0x5000u | 0x1000u << 16); G3(OP_BOX_TEST, 0x1000u | 0x1000u << 16);
+  CHECK(!(rd9(0x04000600) & 2), "BOX_TEST: caixa fora do volume");
+
+  puts("== 3D: rasterização");
+  g3_setup();
+  W9(0x04000350, 0x7C00 | (31u << 16));
+  g3_frame();
+  CHECK(px3(0, 0) >> 24 == 31 && col3(0, 0) == 0x7C00 && col3(255, 191) == 0x7C00, "sem polígonos, a camada 3D é a cor de fundo (alfa 31)");
+  g3_setup();
+  g3_frame();
+  CHECK(alpha3(10, 10) == 0, "fundo com alfa 0 é transparente");
+
+  g3_setup();
+  tri(ATTR_BOTH, 0x001F, 0, false);
+  g3_frame();
+  CHECK(alpha3(128, 100) == 31 && col3(128, 100) == 0x001F, "triângulo vermelho cobre o centro");
+  CHECK(alpha3(70, 60) == 0 && alpha3(60, 140) == 0 && alpha3(128, 150) == 0, "e deixa o resto transparente");
+  CHECK(alpha3(70, 140) == 31 && alpha3(185, 140) == 31, "pontos perto da base do triângulo estão dentro");
+
+  g3_setup();
+  tri(ATTR_FRONT, 0x001F, 0, false);
+  g3_frame();
+  CHECK(alpha3(128, 100) == 31, "face da frente (anti-horário no espaço de recorte) é desenhada");
+  g3_setup();
+  tri(ATTR_FRONT, 0x001F, 0, true);
+  g3_frame();
+  CHECK(alpha3(128, 100) == 0, "face de trás é descartada quando só a frente é pedida");
+  g3_setup();
+  tri(ATTR_BACK, 0x001F, 0, true);
+  g3_frame();
+  CHECK(alpha3(128, 100) == 31, "e desenhada quando só o verso é pedido");
+  g3_setup();
+  tri(ATTR_BACK, 0x001F, 0, false);
+  g3_frame();
+  CHECK(alpha3(128, 100) == 0, "verso pedido: a face da frente some");
+
+  g3_setup();
+  tri(ATTR_BOTH, 0x001F, 0x800, false);
+  tri(ATTR_BOTH, 0x03E0, -0x800, false);
+  g3_frame();
+  CHECK(col3(128, 100) == 0x03E0, "teste de profundidade: o triângulo mais perto (verde) vence mesmo desenhado depois");
+  g3_setup();
+  tri(ATTR_BOTH, 0x03E0, -0x800, false);
+  tri(ATTR_BOTH, 0x001F, 0x800, false);
+  g3_frame();
+  CHECK(col3(128, 100) == 0x03E0, "e o mais longe (vermelho) não sobrescreve o que está na frente");
+
+  g3_setup();
+  W9(0x04000060, 0x08);                          /* mistura alfa ligada */
+  W9(0x04000350, 0x03E0 | (31u << 16));
+  tri(0xC0 | (16u << 16), 0x001F, 0, false);
+  g3_frame();
+  {
+    uint16_t c = col3(128, 100);
+    CHECK((c & 31) >= 14 && (c & 31) <= 18 && ((c >> 5) & 31) >= 12 && ((c >> 5) & 31) <= 16, "polígono translúcido (alfa 16/31) mistura vermelho com o fundo verde");
+  }
+  CHECK(alpha3(128, 100) == 31, "e a camada continua opaca onde o fundo era opaco");
+  g3_setup();
+  W9(0x04000060, 0x08);
+  tri(0xC0 | (16u << 16), 0x001F, 0, false);
+  g3_frame();
+  CHECK(alpha3(128, 100) > 0 && alpha3(128, 100) < 31, "sobre fundo transparente o alfa do polígono fica na camada 3D (para misturar com o 2D)");
+
+  puts("== 3D: texturas e FIFO empacotada");
+  g3_setup();
+  W9B(0x04000240, 0x80);
+  for (int t = 0; t < 8; t++) for (int s = 0; s < 8; s++) W9H(0x06800000 + (t * 8 + s) * 2, s < 4 ? 0x83E0 : 0xFC00);
+  W9B(0x04000240, 0x83);
+  W9(0x04000060, 0x01);
+  G3(OP_TEXIMAGE, 7u << 26);
+  G3(OP_POLYATTR, ATTR_BOTH);
+  G3(OP_COLOR, 0x7FFF);
+  G3(OP_BEGIN, 0);
+  G3(OP_TEXCOORD, 0); vtx(-0x800, -0x800, 0);
+  G3(OP_TEXCOORD, 128); vtx(0x800, -0x800, 0);
+  G3(OP_TEXCOORD, 64u | 128u << 16); vtx(0, 0x800, 0);
+  G3(OP_END, 0);
+  g3_frame();
+  CHECK(near555(col3(90, 140), 0x03E0, 1) && near555(col3(170, 140), 0x7C00, 1), "textura de cor direta 8x8: metade esquerda verde, direita azul, interpolada pelos vértices");
+  g3_setup();
+  W9(0x04000060, 0x01);
+  G3(OP_TEXIMAGE, 7u << 26);
+  W9B(0x04000240, 0x80);
+  for (int i = 0; i < 64; i++) W9H(0x06800000 + i * 2, 0x03E0);   /* alfa 0: texels transparentes */
+  W9B(0x04000240, 0x83);
+  tri(ATTR_BOTH, 0x7FFF, 0, false);
+  g3_frame();
+  CHECK(alpha3(128, 100) == 0, "texel com o bit de alfa zerado não é desenhado");
+
+  g3_setup();
+  /* o mesmo triângulo vermelho, mas pela FIFO de comandos empacotados (GXFIFO): 4 comandos por palavra, depois os parâmetros */
+  W9(0x04000400, OP_POLYATTR | OP_COLOR << 8 | OP_BEGIN << 16 | (uint32_t)OP_VTX16 << 24);
+  W9(0x04000400, ATTR_BOTH); W9(0x04000400, 0x001F); W9(0x04000400, 0);
+  W9(0x04000400, 0xF800F800u); W9(0x04000400, 0);
+  W9(0x04000400, OP_VTX16 | OP_VTX16 << 8 | OP_END << 16 | (uint32_t)OP_SWAP << 24);
+  W9(0x04000400, 0xF8000800u); W9(0x04000400, 0);
+  W9(0x04000400, 0x08000000u); W9(0x04000400, 0);
+  W9(0x04000400, 0);
+  g3_vblank(&G);
+  CHECK(alpha3(128, 100) == 31 && col3(128, 100) == 0x001F, "comandos empacotados: 4 comandos por palavra seguidos dos seus parâmetros");
+}
+
+/* ---------------- som ---------------- */
+
+static void spu_setup(void) {
+  reset();
+  idle_both();
+  W7H(0x04000500, 0x807F);                      /* som ligado, volume mestre 127 */
+  for (int i = 0; i < 16; i++) W7(0x02000800 + 4 * i, 0);
+  static const uint8_t wave[16] = {0x40, 0x40, 0xC0, 0xC0, 0x40, 0x40, 0xC0, 0xC0, 0x40, 0x40, 0xC0, 0xC0, 0x40, 0x40, 0xC0, 0xC0};
+  for (int i = 0; i < 16; i++) W7B(0x02000800 + i, wave[i]);
+}
+static void spu_channel(int ch, uint32_t cnt, uint32_t sad, uint16_t tmr, uint16_t pnt, uint32_t len) {
+  uint32_t b = 0x04000400 + 16 * ch;
+  W7(b + 4, sad); W7H(b + 8, tmr); W7H(b + 10, pnt); W7(b + 12, len); W7(b, cnt);
+}
+static int peak(int ch_lr, int from) {
+  int p = 0;
+  for (int i = from; i < G.spu.nbuf; i++) { int v = G.spu.buf[2 * i + ch_lr]; if (v < 0) v = -v; if (v > p) p = v; }
+  return p;
+}
+
+static void spu_tests(void) {
+  puts("== som (SPU)");
+  spu_setup();
+  nds_run_frame(&G);
+  CHECK(G.spu.nbuf > 0 && peak(0, 0) == 0 && peak(1, 0) == 0, "sem canais tocando: silêncio, mas o mixer produz amostras");
+  int silent = G.spu.nbuf;
+  CHECK(silent > 530 && silent < 546, "192 linhas (817920 ciclos = 12,2 ms) produzem cerca de 538 amostras a 44100 Hz");
+
+  spu_setup();
+  spu_channel(0, 127 | (64u << 16) | (1u << 27) | (1u << 31), 0x02000800, 0xFC00, 0, 4);
+  nds_run_frame(&G);
+  int full_l = peak(0, 100), full_r = peak(1, 100);
+  CHECK(full_l > 2000 && full_r > 2000 && abs(full_l - full_r) < full_l / 8, "canal PCM8 em loop, pan central: onda quadrada audível e igual nos dois lados");
+
+  /* calibração do tom: o timer do canal conta a 16,757 MHz (metade do clock do ARM7); onda de 4 amostras por ciclo com
+   * período de 1024 contagens por amostra = 16756991 / 1024 / 4 = 4091 Hz */
+  spu_setup();
+  spu_channel(0, 127 | (64u << 16) | (1u << 27) | (1u << 31), 0x02000800, 0xFC00, 0, 4);
+  nds_run_frame(&G);
+  {
+    int cross = 0, first = -1, last = -1;
+    for (int i = 100; i + 1 < G.spu.nbuf; i++) {
+      int a = G.spu.buf[2 * i], b = G.spu.buf[2 * (i + 1)];
+      if ((a < 0) != (b < 0)) { cross++; if (first < 0) first = i; last = i; }
+    }
+    double hz = cross > 2 ? (cross - 1) / 2.0 * 44100.0 / (last - first) : 0;
+    CHECK(hz > 4091 * 0.95 && hz < 4091 * 1.05, "calibração do tom: onda quadrada de 4 amostras por ciclo a 1024 contagens soa a cerca de 4091 Hz");
+  }
+
+  spu_setup();
+  spu_channel(0, 64 | (64u << 16) | (1u << 27) | (1u << 31), 0x02000800, 0xFC00, 0, 4);
+  nds_run_frame(&G);
+  int half_l = peak(0, 100);
+  CHECK(half_l > full_l * 40 / 100 && half_l < full_l * 60 / 100, "volume 64 de 127 dá cerca de metade da amplitude");
+
+  spu_setup();
+  spu_channel(0, 127 | (0u << 16) | (1u << 27) | (1u << 31), 0x02000800, 0xFC00, 0, 4);
+  nds_run_frame(&G);
+  CHECK(peak(0, 100) > 2000 && peak(1, 100) < peak(0, 100) / 20, "pan 0: só o lado esquerdo");
+  spu_setup();
+  spu_channel(0, 127 | (127u << 16) | (1u << 27) | (1u << 31), 0x02000800, 0xFC00, 0, 4);
+  nds_run_frame(&G);
+  CHECK(peak(1, 100) > 2000 && peak(0, 100) < peak(1, 100) / 20, "pan 127: só o lado direito");
+
+  spu_setup();
+  spu_channel(0, 127 | (64u << 16) | (2u << 27) | (1u << 31), 0x02000800, 0xFFF0, 0, 4);
+  nds_run_frame(&G);
+  CHECK(!(bus7_rd32(&G, 0x04000400) & 0x80000000u), "no modo de uma execução o canal se desliga sozinho ao fim do dado (bit 31 zera)");
+  spu_setup();
+  spu_channel(0, 127 | (64u << 16) | (1u << 27) | (1u << 31), 0x02000800, 0xFC00, 0, 4);
+  nds_run_frame(&G);
+  CHECK(bus7_rd32(&G, 0x04000400) & 0x80000000u, "em loop o bit 31 continua ligado");
+
+  spu_setup();
+  W7H(0x04000500, 0x0000);                      /* mestre desligado */
+  spu_channel(0, 127 | (64u << 16) | (1u << 27) | (1u << 31), 0x02000800, 0xFC00, 0, 4);
+  nds_run_frame(&G);
+  CHECK(peak(0, 0) == 0 && peak(1, 0) == 0, "com o bit 15 do SOUNDCNT desligado, nada sai");
+
+  spu_setup();
+  spu_channel(8, 127 | (64u << 16) | (4u << 24) | (3u << 29) | (1u << 31), 0, 0xFF00, 0, 0);
+  nds_run_frame(&G);
+  {
+    int pos = 0, neg = 0;
+    for (int i = 100; i < G.spu.nbuf; i++) { if (G.spu.buf[2 * i] > 3000) pos++; if (G.spu.buf[2 * i] < -3000) neg++; }
+    CHECK(pos > 20 && neg > 20, "canal 8 em modo PSG (onda quadrada, duty 50%): oscila entre positivo e negativo");
+  }
+  spu_setup();
+  W7B(0x02000800, 0); W7B(0x02000801, 0); W7B(0x02000802, 0); W7B(0x02000803, 0);   /* cabeçalho: predição 0, índice 0 */
+  for (int i = 0; i < 12; i++) W7B(0x02000804 + i, 0x44);
+  spu_channel(0, 127 | (64u << 16) | (1u << 27) | (2u << 29) | (1u << 31), 0x02000800, 0xFC00, 1, 4);
+  nds_run_frame(&G);
+  CHECK(peak(0, 100) > 0, "canal ADPCM com nibbles positivos produz som");
+}
+
+/* ---------------- BIOS simulado ---------------- */
+
+static void swi9(int num, uint32_t r0, uint32_t r1, uint32_t r2) {
+  A9->r[0] = r0; A9->r[1] = r1; A9->r[2] = r2;
+  bios_swi(A9, num);
+}
+static void put_bytes(uint32_t a, const uint8_t *p, int n) { for (int i = 0; i < n; i++) W9B(a + i, p[i]); }
+static bool bytes_are(uint32_t a, const uint8_t *p, int n) { for (int i = 0; i < n; i++) if (bus9_rd8(&G, a + i) != p[i]) return false; return true; }
+
+static void bios_tests(void) {
+  puts("== BIOS simulado: chamadas SWI");
+  reset();
+  swi9(0x09, 100, 7, 0);
+  CHECK(A9->r[0] == 14 && A9->r[1] == 2 && A9->r[3] == 14, "Div 100 / 7: quociente 14, resto 2, |quociente| em r3");
+  swi9(0x09, (uint32_t)-100, 7, 0);
+  CHECK((int32_t)A9->r[0] == -14 && (int32_t)A9->r[1] == -2 && A9->r[3] == 14, "Div -100 / 7");
+  swi9(0x0D, 144, 0, 0);
+  CHECK(A9->r[0] == 12, "Sqrt 144 = 12");
+  swi9(0x0D, 0xFFFFFFFFu, 0, 0);
+  CHECK(A9->r[0] == 65535, "Sqrt 0xFFFFFFFF = 65535");
+  put_bytes(0x02000900, (const uint8_t *)"123456789", 9);
+  swi9(0x0E, 0xFFFF, 0x02000900, 9);
+  CHECK(A9->r[0] == 0x4B37, "GetCRC16 de '123456789' com semente 0xFFFF = 0x4B37");
+
+  reset();
+  for (int i = 0; i < 8; i++) W9(0x02000900 + 4 * i, 0x01010101u * (i + 1));
+  swi9(0x0B, 0x02000900, 0x02000A00, 3);
+  CHECK(rd9(0x02000A00) == 0x01010101 && bus9_rd16(&G, 0x02000A04) == 0x0202 && rd9(0x02000A08) == 0, "CpuSet 16 bits: 3 meias-palavras");
+  swi9(0x0B, 0x02000900, 0x02000B00, 3 | 1u << 26);
+  CHECK(rd9(0x02000B00) == 0x01010101 && rd9(0x02000B08) == 0x03030303 && rd9(0x02000B0C) == 0, "CpuSet 32 bits: 3 palavras");
+  swi9(0x0B, 0x02000900, 0x02000C00, 4 | 1u << 24 | 1u << 26);
+  CHECK(rd9(0x02000C00) == 0x01010101 && rd9(0x02000C0C) == 0x01010101, "CpuSet em modo de preenchimento repete a primeira palavra");
+  swi9(0x0C, 0x02000900, 0x02000D00, 5);
+  CHECK(rd9(0x02000D00) == 0x01010101 && rd9(0x02000D1C) == 0x08080808, "CpuFastSet arredonda a contagem para múltiplos de 8 palavras");
+
+  puts("== BIOS simulado: descompressão");
+  static const uint8_t lz[] = {0x10, 0x08, 0x00, 0x00, 0x20, 'A', 'B', 0x30, 0x01};
+  put_bytes(0x02001000, lz, sizeof lz);
+  swi9(0x11, 0x02001000, 0x02001100, 0);
+  CHECK(bytes_are(0x02001100, (const uint8_t *)"ABABABAB", 8), "LZ77 (WRAM): literais seguidos de cópia sobreposta");
+  static const uint8_t lz1[] = {0x10, 0x08, 0x00, 0x00, 0x40, 'A', 0x40, 0x00};
+  put_bytes(0x02001200, lz1, sizeof lz1);
+  swi9(0x11, 0x02001200, 0x02001300, 0);
+  CHECK(bytes_are(0x02001300, (const uint8_t *)"AAAAAAAA", 8), "LZ77 com deslocamento 1 repete o último byte");
+  W9B(0x04000240, 0x80);
+  swi9(0x12, 0x02001000, 0x06800000, 0);
+  CHECK(bytes_are(0x06800000, (const uint8_t *)"ABABABAB", 8), "LZ77 (VRAM, escritas de 16 bits): mesmo resultado");
+  swi9(0x12, 0x02001200, 0x06800100, 0);
+  CHECK(bytes_are(0x06800100, (const uint8_t *)"AAAAAAAA", 8), "LZ77 (VRAM) com cópia que lê o byte recém-escrito ainda pendente");
+
+  static const uint8_t rl[] = {0x30, 0x08, 0x00, 0x00, 0x82, 'X', 0x02, 'a', 'b', 'c'};
+  put_bytes(0x02001400, rl, sizeof rl);
+  swi9(0x14, 0x02001400, 0x02001500, 0);
+  CHECK(bytes_are(0x02001500, (const uint8_t *)"XXXXXabc", 8), "RLE: sequência repetida e sequência literal");
+  swi9(0x15, 0x02001400, 0x06800200, 0);
+  CHECK(bytes_are(0x06800200, (const uint8_t *)"XXXXXabc", 8), "RLE (VRAM)");
+
+  static const uint8_t hf[] = {0x28, 0x04, 0x00, 0x00, 0x01, 0xC0, 'A', 'B', 0x00, 0x00, 0x00, 0x60};
+  put_bytes(0x02001600, hf, sizeof hf);
+  swi9(0x13, 0x02001600, 0x02001700, 0);
+  CHECK(rd9(0x02001700) == 0x41424241, "Huffman de 8 bits com árvore de dois símbolos: bits 0110 -> A B B A");
+
+  static const uint8_t bu[] = {0xB1, 0, 0, 0, 0x01, 0x00, 0x01, 0x04, 0, 0, 0, 0};
+  put_bytes(0x02001800, bu, 1);
+  put_bytes(0x02001810, bu + 4, 8);
+  swi9(0x10, 0x02001800, 0x02001900, 0x02001810);
+  CHECK(rd9(0x02001900) == 0x10110001, "BitUnPack 1 -> 4 bits por elemento");
+
+  static const uint8_t df[] = {0x81, 0x04, 0x00, 0x00, 1, 1, 1, 1};
+  put_bytes(0x02001A00, df, sizeof df);
+  swi9(0x16, 0x02001A00, 0x02001B00, 0);
+  CHECK(rd9(0x02001B00) == 0x04030201, "Diff8 (WRAM): soma acumulada 1,2,3,4");
+  swi9(0x17, 0x02001A00, 0x06800300, 0);
+  CHECK(bus9_rd16(&G, 0x06800300) == 0x0201 && bus9_rd16(&G, 0x06800302) == 0x0403, "Diff8 (VRAM)");
+  static const uint8_t d16[] = {0x82, 0x04, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01};
+  put_bytes(0x02001C00, d16, sizeof d16);
+  swi9(0x18, 0x02001C00, 0x02001D00, 0);
+  CHECK(rd9(0x02001D00) == 0x02000100, "Diff16: soma acumulada em meias-palavras");
+
+  puts("== BIOS simulado: tabelas do som (ARM7)");
+  A7->r[0] = 0;
+  bios_swi(A7, 0x1A);
+  CHECK(A7->r[0] == 0, "GetSineTable(0) = 0");
+  A7->r[0] = 1;
+  bios_swi(A7, 0x1A);
+  CHECK(A7->r[0] == 0x324, "GetSineTable(1) = 0x324");
+  A7->r[0] = 0;
+  bios_swi(A7, 0x1B);
+  CHECK(A7->r[0] == 0, "GetPitchTable(0) = 0");
+  A7->r[0] = 723;
+  bios_swi(A7, 0x1C);
+  CHECK(A7->r[0] == 127, "GetVolumeTable no topo da curva = 127");
+  A7->r[0] = 0;
+  bios_swi(A7, 0x1C);
+  CHECK(A7->r[0] == 0, "GetVolumeTable(0) = 0 (silêncio)");
+}
+
+/* ---------------- revisão: falhas encontradas lendo o código e rodando com ASan/UBSan ---------------- */
+
+static long file_size(const char *path) {
+  FILE *f = fopen(path, "rb");
+  if (!f) return -1;
+  fseek(f, 0, SEEK_END);
+  long n = ftell(f);
+  fclose(f);
+  return n;
+}
+
+static void review_tests(void) {
+  puts("== 3D: contorno de aresta enorme");
+  g3_setup();
+  G3(OP_SCALE, 0x7FFFFFFF); G3(OP_SCALE, 0x1000); G3(OP_SCALE, 0x1000); /* x vezes 524288: as arestas saem muito além da tela */
+  G3(OP_POLYATTR, 0xC0);                                              /* alfa 0 = só o contorno */
+  G3(OP_COLOR, 0x7FFF);
+  G3(OP_BEGIN, 0);
+  vtx(-0x800, 0, 0); vtx(0x800, 0, 0); vtx(0, 0x800, 0);
+  G3(OP_END, 0);
+  g3_frame();
+  CHECK(alpha3(10, 96) == 31 && alpha3(128, 96) == 31 && alpha3(250, 96) == 31, "aresta horizontal que atravessa a tela e passa de milhões de pixels: a linha é desenhada inteira dentro da tela, sem buracos");
+
+  puts("== registradores escritos por 8 ou 16 bits");
+  reset();
+  W9H(0x04000380, 0x0001); W9H(0x04000382, 0x0002); W9H(0x04000384, 0x0003);
+  CHECK(G.g3.toon[0] == 1 && G.g3.toon[1] == 2 && G.g3.toon[2] == 3, "tabela do toon em 16 bits: cada entrada fica com o seu valor (escrever uma não zera a vizinha)");
+  W9H(0x04000330, 0x1111); W9H(0x04000332, 0x2222);
+  CHECK(G.g3.edge[0] == 0x1111 && G.g3.edge[1] == 0x2222, "cores de borda em 16 bits: idem");
+  W9(0x04000360, 0x04030201); W9B(0x04000361, 9);
+  CHECK(G.g3.fog_table[0] == 1 && G.g3.fog_table[1] == 9 && G.g3.fog_table[2] == 3 && G.g3.fog_table[3] == 4, "tabela de neblina: escrita de 1 byte muda só aquele byte");
+  W9(0x04000354, 0x7FFF); W9H(0x04000356, 0x1234);
+  CHECK(G.g3.clear_depth == 0x7FFF, "escrever a outra metade (CLRIMAGE_OFFSET) não zera o CLEAR_DEPTH");
+  g3_setup();
+  G3(OP_MTX_MODE, 2);
+  W9H(0x04000440, 0);
+  G3(OP_TRANS, 1 << 12); G3(OP_TRANS, 0); G3(OP_TRANS, 0);
+  int r[4];
+  pos_test(0, 0, 0, r);
+  CHECK(r[0] == 1 << 12, "a porta de comando só aceita palavra inteira: escrita de 16 bits em MTX_MODE é ignorada (o modo seguiu em 2)");
+  G3(0x72, 0x040);
+  CHECK((rd9(0x04000630) & 0xFFFF) == 512, "VEC_TEST pela porta direta 0x040005C8: (64,0,0) com a matriz de vetores identidade dá 512");
+
+  reset();
+  W9H(0x04000180, 0x0500);
+  CHECK((bus7_rd16(&G, 0x04000180) & 0xF) == 5, "IPCSYNC: o ARM9 escreve 5 nos bits de saída");
+  W9B(0x04000180, 0x00);
+  CHECK((bus7_rd16(&G, 0x04000180) & 0xF) == 5, "escrita de 1 byte na metade baixa (só leitura) não apaga os bits de saída");
+  W9H(0x04000184, 0x0004);
+  W9B(0x04000185, 0x80);
+  CHECK((G.fifocnt[0] & 4) && (G.fifocnt[0] & 0x8000), "IPCFIFOCNT: ligar a FIFO por byte (bit 15) mantém o bit 2 já ligado");
+  reset();
+  auxspi_ctrl(&G, 0xA040);
+  W9B(0x040001A1, 0xA0);
+  CHECK(G.aux_spicnt & 0x40, "AUXSPICNT: escrever só o byte alto não apaga o bit de retenção (bit 6)");
+
+  reset();
+  W9H(0x04000204, 0xE880);
+  W9B(0x04000205, 0xE8);
+  CHECK((G.exmem & 0xFF) == 0x80, "EXMEMCNT: escrever só o byte alto não apaga o byte baixo");
+  W7H(0x040001C0, 0x8900);
+  W7B(0x040001C0, 0x01);
+  CHECK((G.spicnt & 0x8900) == 0x8900, "SPICNT: escrever só o byte baixo (velocidade) não desliga a interface, a retenção nem o dispositivo");
+  reset();
+  G.powcnt2 = 3;
+  W7H(0x04804000, 0x1234);
+  W7B(0x04804000, 0xAB);
+  CHECK(bus7_rd16(&G, 0x04804000) == 0x12AB, "Wi-Fi: escrita de 8 bits na RAM do chip junta com o conteúdo da RAM");
+
+  puts("== teclado: IRQ só na borda");
+  reset();
+  W9H(0x04000132, 0x4000 | KEY_A);
+  nds_set_keys(&G, KEY_A);
+  CHECK(G.iflag[0] & (1u << IRQ_KEYPAD), "apertar a tecla da máscara dispara a IRQ");
+  G.iflag[0] = 0;
+  nds_set_keys(&G, KEY_A);
+  nds_set_keys(&G, KEY_A | KEY_B);
+  CHECK(!(G.iflag[0] & (1u << IRQ_KEYPAD)), "a tecla segue apertada nos quadros seguintes: sem nova IRQ");
+  nds_set_keys(&G, 0);
+  nds_set_keys(&G, KEY_A);
+  CHECK(G.iflag[0] & (1u << IRQ_KEYPAD), "soltar e apertar de novo dispara outra vez");
+  reset();
+  nds_set_keys(&G, KEY_A);
+  W9H(0x04000132, 0x4000 | KEY_A);
+  CHECK(G.iflag[0] & (1u << IRQ_KEYPAD), "ligar a IRQ com a tecla já apertada dispara na hora");
+
+  puts("== save com tamanho inválido");
+  char path[512], aside[600];
+  tmp_path(path, sizeof path, "estranho.sav");
+  snprintf(aside, sizeof aside, "%s.invalido", path);
+  uint8_t *odd = malloc(0x8007A);
+  memset(odd, 0x11, 0x8007A);
+  write_file(path, odd, 0x8007A); /* 512 KB + o rodapé de 122 bytes que o DeSmuME põe nos seus .sav */
+  free(odd);
+  reset();
+  snprintf(G.sav_path, sizeof G.sav_path, "%s", path);
+  cart_init(&G);
+  CHECK(G.save_size == 0x80000 && G.save[0] == 0xFF && G.save_type == SAVE_FLASH, "tamanho que o DS não tem: o jogo começa com um save vazio de 512 KB");
+  CHECK(access(path, F_OK) != 0 && file_size(aside) == 0x8007A, "e o arquivo original foi guardado ao lado, inteiro, em vez de apagado");
+  sv_wren(); sv_cmd3(0x0A, 0x10, true); sv(0x42, false);
+  save_flush(&G);
+  CHECK(file_size(path) == 0x80000 && file_size(aside) == 0x8007A, "o save novo vai para o caminho de sempre e o guardado continua intacto");
+  free(G.save);
+
+  puts("== duas janelas com o mesmo save");
+  {
+    static NDS A, B;
+    tmp_path(path, sizeof path, "minimo.nds");
+    uint8_t *mini = calloc(1, 0x4000);
+    mini[0x21] = 0x02; mini[0x24] = 0x00; mini[0x27] = 0x02; mini[0x2B] = 0x02; mini[0x2C] = 0x10; /* ARM9: 16 bytes em 0x200, vai para 0x02000000 */
+    write_file(path, mini, 0x4000);
+    free(mini);
+    char sv_file[600];
+    tmp_path(sv_file, sizeof sv_file, "dupla.sav");
+    g3_free(&G);
+    memset(&G, 0, sizeof G);
+    CHECK(nds_load(&A, path, sv_file), "a primeira janela abre o jogo");
+    CHECK(!nds_load(&B, path, sv_file), "a segunda, com o mesmo save, é recusada (o progresso de uma não apaga o da outra)");
+    CHECK(B.lock_busy, "e fica marcada como ocupada, para a casca mostrar o aviso");
+    char sv2[600];
+    tmp_path(sv2, sizeof sv2, "dupla-perfil2.sav");
+    CHECK(nds_load_profile(&B, path, sv2, 2), "um save de outro perfil abre ao mesmo tempo");
+    CHECK(B.fw[0x3B] == 2 && nds_crc16(B.fw + 0x2C, 0x138, 0) == (B.fw[0x2A] | B.fw[0x2B] << 8), "o perfil 2 muda o último byte do MAC e o CRC do firmware continua certo");
+    nds_free(&B);
+    CHECK(A.fw[0x3B] == 1, "o perfil 1 mantém o MAC de sempre (nenhum save existente é tratado como de outro aparelho)");
+    nds_free(&A);
+    CHECK(nds_load(&B, path, sv_file), "com a primeira fechada, o save fica livre");
+    nds_free(&B);
+    CHECK(nds_load_profile(&B, path, sv2, 9) && B.fw[0x3B] == 1, "perfil fora de 1 a 4 vira 1");
+    nds_free(&B);
+  }
+
+  puts("== ROM e chamadas do BIOS com dados fora do esperado");
+  tmp_path(path, sizeof path, "cabecalho.nds");
+  uint8_t *hdr = calloc(1, 0x4000);
+  hdr[0x20] = 0xF0; hdr[0x21] = 0xFF; hdr[0x22] = 0xFF; hdr[0x23] = 0xFF; /* ARM9 em 0xFFFFFFF0 */
+  hdr[0x2C] = 0x20;                                                        /* com 0x20 bytes: a soma dá a volta em 32 bits */
+  write_file(path, hdr, 0x4000);
+  free(hdr);
+  g3_free(&G); /* nds_load começa zerando a máquina inteira: libera antes o que reset() alocou */
+  CHECK(!nds_load(&G, path, "/dev/null"), "cabeçalho cujo ARM9 passa do fim do arquivo (a soma dá a volta em 32 bits) é recusado");
+
+  reset();
+  for (int i = 0; i < 16; i++) W9B(0x02000900 + i, 0xAA);
+  W9H(0x02000F00, 4); W9B(0x02000F02, 0); W9B(0x02000F03, 8); W9(0x02000F04, 0);
+  swi9(0x10, 0x02000900, 0x02001000, 0x02000F00);
+  CHECK(bus9_rd32(&G, 0x02001000) == 0, "BitUnPack com largura de origem 0 volta sem travar e sem escrever");
+  W9(0x02001000, 0xAAAAAAAA); W9(0x02001100, 0xBBBBBBBB);
+  W9(0x02001200, 0x00000020 | (16u << 8)); /* Huffman: tipo 2, tamanho 16, 0 bits por dado */
+  swi9(0x13, 0x02001200, 0x02001300, 0);
+  CHECK(bus9_rd32(&G, 0x02001300) == 0, "Huffman com 0 bits por dado volta sem travar e sem escrever");
+
+  /* árvore sem nenhuma folha, numa memória toda zerada: nenhum nó por onde o laço passe marca uma folha, então sem limite ele não termina */
+  reset();
+  W9(0x02001400, 0x00000028 | (1u << 8)); /* Huffman: tipo 2, 8 bits por dado, 1 byte de saída */
+  W9B(0x02001404, 1);                     /* árvore de (1+1)*2 = 4 bytes, todos zero */
+  swi9(0x13, 0x02001400, 0x02001500, 0);
+  CHECK(bus9_rd32(&G, 0x02001500) == 0 && A9->r[0] - 0x02001400 < 400, "Huffman cuja árvore não tem folha alcançável desiste logo (poucas palavras lidas) em vez de varrer a memória inteira");
+
+  reset();
+  uint64_t before = (uint64_t)G.now;
+  swi9(0x00, 0, 0, 0);
+  CHECK(G.reset_requested, "SWI 0 (SoftReset) pede o reinício da máquina");
+  nds_run_frame(&G);
+  CHECK((uint64_t)G.now == before, "com o pedido de reinício pendente o quadro não anda (quem roda o jogo reinicia)");
+
+  puts("== vídeo 2D: bit 15 da cor de paleta");
+  ppu_reset();
+  fill_tile4(0x06000000, 1, 1);
+  W9H(0x06000800, 1);
+  W9(0x04000000, 0x00010100);
+  W9H(0x04000008, 0x0100);
+  W9H(0x05000002, 0x8000);
+  line_of(0);
+  CHECK(PIX(0, 0, 0) == BLACK, "cor 0x8000 numa paleta é preto (o bit 15 não conta), não a marca de transparente que mostraria o pano de fundo");
+
+  puts("== som: fundo de escala depois de uma média negativa");
+  spu_setup();
+  for (int i = 0; i < 8; i++) W7H(0x02000800 + 2 * i, 0x8000);
+  spu_channel(0, 127 | (64u << 16) | (1u << 27) | (1u << 29) | (1u << 31), 0x02000800, 0xFC00, 0, 4);
+  spu_channel(1, 127 | (64u << 16) | (1u << 27) | (1u << 29) | (1u << 31), 0x02000800, 0xFC00, 0, 4);
+  for (int f = 0; f < 6; f++) { nds_run_frame(&G); G.spu.nbuf = 0; }
+  for (int i = 0; i < 8; i++) W7H(0x02000800 + 2 * i, 0x7FFF);
+  nds_run_frame(&G);
+  int hi = -32768, worst_drop = 0;
+  for (int i = 0; i < G.spu.nbuf; i++) {
+    int v = G.spu.buf[2 * i];
+    if (v > hi) hi = v;
+    if (i && G.spu.buf[2 * (i - 1)] - v > worst_drop) worst_drop = G.spu.buf[2 * (i - 1)] - v;
+  }
+  CHECK(hi == 32767 && worst_drop < 2000, "a saída é presa em 16 bits em vez de dar a volta (estalo) quando o sinal salta de -fundo para +fundo");
+}
+
+int main(void) {
+  cpu_tests();
+  memory_tests();
+  empty_list_tests();
+  irq_ipc_tests();
+  timer_dma_tests();
+  math_input_tests();
+  rtc_spi_tests();
+  spi_tests();
+  wifi_tests();
+  save_tests();
+  cart_tests();
+  boot_tests();
+  ppu_tests();
+  ppu_other_tests();
+  gpu3d_tests();
+  spu_tests();
+  bios_tests();
+  review_tests();
+  if (tmpdir[0]) { char cmd[300]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", tmpdir); if (system(cmd) != 0) perror("rm"); }
+  printf(fails ? "\n%d FALHA(S)\n" : "\ntodos os testes passaram\n", fails);
+  return fails != 0;
+}

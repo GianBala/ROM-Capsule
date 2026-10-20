@@ -1,0 +1,497 @@
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/file.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "nds.h"
+
+/* Agenda de eventos, interrupções, DMA, temporizadores, IPC, divisão/raiz e a carga/partida da ROM. */
+
+enum { SLICE = 128 };
+#define EV_NONE INT64_MAX
+
+void nds_event_set(NDS *n, int id, int64_t when) { n->ev[id] = when; }
+
+/* ---------------- interrupções ---------------- */
+
+void irq_update(NDS *n) {
+  for (int cpu = 0; cpu < 2; cpu++) {
+    Cpu *c = cpu ? &n->c7 : &n->c9;
+    bool pend = (n->ie[cpu] & n->iflag[cpu]) != 0;
+    c->irq_line = n->ime[cpu] && pend;
+    if (pend && c->halted) { c->halted = false; if (c->time < n->now) c->time = n->now; }
+  }
+}
+
+void nds_raise_irq(NDS *n, int cpu, int bit) {
+  n->iflag[cpu] |= 1u << bit;
+  irq_update(n);
+}
+
+void nds_halt(NDS *n, int cpu) {
+  Cpu *c = cpu ? &n->c7 : &n->c9;
+  if (!(n->ie[cpu] & n->iflag[cpu])) c->halted = true;
+}
+
+/* ---------------- entrada ---------------- */
+
+/* a condição do KEYCNT: interrupção ligada e os botões escolhidos apertados (qualquer um, ou todos se o bit 15 estiver ligado) */
+static bool keypad_cond(uint16_t cnt, uint16_t keys) {
+  if (!(cnt & 0x4000)) return false;
+  uint16_t sel = cnt & 0x3FF, k = keys & 0x3FF;
+  return (cnt & 0x8000) ? (sel && (k & sel) == sel) : (k & sel) != 0;
+}
+
+/* a interrupção vem na borda: quando a condição passa de falsa para verdadeira, não a cada quadro em que ela continua verdadeira */
+void keypad_irq_check(NDS *n, int cpu, uint16_t old_cnt, uint16_t old_keys) {
+  if (keypad_cond(n->keycnt[cpu], n->keys) && !keypad_cond(old_cnt, old_keys)) nds_raise_irq(n, cpu, IRQ_KEYPAD);
+}
+
+void nds_set_keys(NDS *n, uint16_t keys) {
+  uint16_t old = n->keys;
+  n->keys = keys & 0xFFF;
+  for (int cpu = 0; cpu < 2; cpu++) keypad_irq_check(n, cpu, n->keycnt[cpu], old);
+}
+
+void nds_set_touch(NDS *n, bool down, int x, int y) {
+  n->pen = down;
+  n->pen_x = x < 0 ? 0 : x > 255 ? 255 : x;
+  n->pen_y = y < 0 ? 0 : y > 191 ? 191 : y;
+}
+
+/* ---------------- DMA ---------------- */
+
+static void dma_run(NDS *n, int cpu, int ch, uint32_t max_units) {
+  Dma *d = &n->dma[cpu][ch];
+  Cpu *c = cpu ? &n->c7 : &n->c9;
+  uint32_t cnt = d->cnt;
+  int size = (cnt & (1u << 26)) ? 4 : 2;
+  int sc = (cnt >> 23) & 3, dc = (cnt >> 21) & 3;
+  uint32_t units = d->n < max_units ? d->n : max_units;
+  uint32_t s = d->s, dd = d->d;
+  for (uint32_t i = 0; i < units; i++) {
+    uint32_t v = dma_rd(n, cpu, s, size);
+    dma_wr(n, cpu, dd, v, size);
+    if (sc == 0 || sc == 3) s += size; else if (sc == 1) s -= size;
+    if (dc == 0 || dc == 3) dd += size; else if (dc == 1) dd -= size;
+  }
+  d->s = s;
+  d->d = dd;
+  d->n -= units;
+  c->time += (int64_t)units * 2;
+  if (d->n) return;
+  int timing = cpu == 0 ? (cnt >> 27) & 7 : (cnt >> 28) & 3;
+  if (cnt & (1u << 30)) nds_raise_irq(n, cpu, IRQ_DMA0 + ch);
+  if ((cnt & (1u << 25)) && timing != 0) { /* repetir: recarrega a contagem (e o destino, se pedido) */
+    uint32_t mask = cpu == 0 ? 0x1FFFFF : (ch == 3 ? 0xFFFF : 0x3FFF);
+    d->n = cnt & mask;
+    if (!d->n) d->n = mask + 1;
+    if (dc == 3) d->d = d->dad;
+  } else {
+    d->active = false;
+    d->cnt &= ~(1u << 31);
+  }
+}
+
+void dma_ctrl_write(NDS *n, int cpu, int ch) {
+  Dma *d = &n->dma[cpu][ch];
+  uint32_t cnt = d->cnt;
+  if (!(cnt & (1u << 31))) { d->active = false; return; }
+  if (d->active) return; /* já em andamento: só atualiza os campos */
+  d->active = true;
+  d->s = d->sad;
+  d->d = d->dad;
+  uint32_t mask = cpu == 0 ? 0x1FFFFF : (ch == 3 ? 0xFFFF : 0x3FFF);
+  d->n = cnt & mask;
+  if (!d->n) d->n = mask + 1;
+  int timing = cpu == 0 ? (cnt >> 27) & 7 : (cnt >> 28) & 3;
+  if (timing == 0) dma_run(n, cpu, ch, 0xFFFFFFFF);
+  else if (cpu == 0 && timing == 7) dma_run(n, cpu, ch, 0xFFFFFFFF); /* o 3D executa os comandos na hora: a FIFO nunca enche */
+}
+
+void dma_trigger(NDS *n, int cpu, int timing) {
+  for (int ch = 0; ch < 4; ch++) {
+    Dma *d = &n->dma[cpu][ch];
+    if (!d->active) continue;
+    int t = cpu == 0 ? (d->cnt >> 27) & 7 : (d->cnt >> 28) & 3;
+    if (t != timing) continue;
+    bool cart = (cpu == 0 && t == 5) || (cpu == 1 && t == 2);
+    dma_run(n, cpu, ch, cart ? 1 : 0xFFFFFFFF);
+  }
+}
+
+/* ---------------- temporizadores ---------------- */
+
+static const int PRESCALE[4] = {1, 7, 9, 11}; /* log2 do divisor em ciclos do ARM9 (o relógio do barramento é metade) */
+
+static int64_t timer_overflow_time(const Timer *tm) {
+  return tm->t0 + ((int64_t)(0x10000 - tm->start_val) << tm->shift);
+}
+
+static void timer_schedule(NDS *n, int cpu, int t) {
+  Timer *tm = &n->timer[cpu][t];
+  int id = (cpu ? EV_TIMER7 : EV_TIMER9) + t;
+  n->ev[id] = (tm->on && !tm->cascade) ? timer_overflow_time(tm) : EV_NONE;
+}
+
+uint16_t timer_read(NDS *n, int cpu, int t) {
+  Timer *tm = &n->timer[cpu][t];
+  if (!tm->on || tm->cascade) return (uint16_t)tm->start_val;
+  int64_t now = cpu ? n->c7.time : n->c9.time;
+  int64_t v = tm->start_val + ((now - tm->t0) >> tm->shift);
+  return (uint16_t)(v > 0xFFFF ? 0xFFFF : v);
+}
+
+void timer_write_reload(NDS *n, int cpu, int t, uint16_t v) { n->timer[cpu][t].reload = v; }
+
+void timer_write_ctrl(NDS *n, int cpu, int t, uint16_t v) {
+  Timer *tm = &n->timer[cpu][t];
+  int64_t now = cpu ? n->c7.time : n->c9.time;
+  if (tm->on && !tm->cascade) tm->start_val = timer_read(n, cpu, t);
+  bool was = tm->on;
+  tm->cnt = v & 0xC7;
+  tm->shift = PRESCALE[v & 3];
+  tm->cascade = (v & 4) && t > 0;
+  tm->on = (v & 0x80) != 0;
+  if (tm->on && !was) tm->start_val = tm->reload;
+  tm->t0 = now;
+  timer_schedule(n, cpu, t);
+}
+
+static void timer_overflow(NDS *n, int cpu, int t, int64_t when) {
+  Timer *tm = &n->timer[cpu][t];
+  tm->start_val = tm->reload;
+  tm->t0 = when;
+  if (tm->cnt & 0x40) nds_raise_irq(n, cpu, IRQ_TIMER0 + t);
+  if (t < 3) {
+    Timer *nx = &n->timer[cpu][t + 1];
+    if (nx->on && nx->cascade) {
+      if (++nx->start_val > 0xFFFF) timer_overflow(n, cpu, t + 1, when);
+    }
+  }
+  timer_schedule(n, cpu, t);
+}
+
+/* ---------------- IPC ---------------- */
+
+void ipc_sync_write(NDS *n, int cpu, uint16_t v) {
+  n->ipcsync[cpu] = (n->ipcsync[cpu] & ~0x4F00) | (v & 0x4F00);
+  if ((v & 0x2000) && (n->ipcsync[cpu ^ 1] & 0x4000)) nds_raise_irq(n, cpu ^ 1, IRQ_IPCSYNC);
+}
+
+void ipc_fifocnt_write(NDS *n, int cpu, uint16_t v) {
+  uint16_t old = n->fifocnt[cpu];
+  Fifo *send = &n->fifo[cpu], *recv = &n->fifo[cpu ^ 1];
+  if (v & 8) { /* esvazia a fila de envio */
+    send->rd = send->wr = send->cnt = 0;
+    if (n->fifocnt[cpu] & 4) nds_raise_irq(n, cpu, IRQ_IPCSEND);
+  }
+  if (v & 0x4000) n->fifocnt[cpu] &= ~0x4000;
+  n->fifocnt[cpu] = (n->fifocnt[cpu] & ~0x8404) | (v & 0x8404);
+  if (!(old & 4) && (v & 4) && send->cnt == 0) nds_raise_irq(n, cpu, IRQ_IPCSEND);
+  if (!(old & 0x400) && (v & 0x400) && recv->cnt > 0) nds_raise_irq(n, cpu, IRQ_IPCRECV);
+}
+
+void ipc_fifo_send(NDS *n, int cpu, uint32_t v) {
+  if (!(n->fifocnt[cpu] & 0x8000)) return;
+  Fifo *f = &n->fifo[cpu];
+  if (f->cnt >= 16) { n->fifocnt[cpu] |= 0x4000; return; }
+  f->q[f->wr] = v;
+  f->wr = (f->wr + 1) & 15;
+  f->cnt++;
+  if (f->cnt == 1 && (n->fifocnt[cpu ^ 1] & 0x400)) nds_raise_irq(n, cpu ^ 1, IRQ_IPCRECV);
+}
+
+uint32_t ipc_fifo_recv(NDS *n, int cpu) {
+  Fifo *f = &n->fifo[cpu ^ 1];
+  if (!(n->fifocnt[cpu] & 0x8000)) return f->cnt ? f->q[f->rd] : f->last;
+  if (f->cnt == 0) { n->fifocnt[cpu] |= 0x4000; return f->last; }
+  uint32_t v = f->q[f->rd];
+  f->last = v;
+  f->rd = (f->rd + 1) & 15;
+  f->cnt--;
+  if (f->cnt == 0 && (n->fifocnt[cpu ^ 1] & 4)) nds_raise_irq(n, cpu ^ 1, IRQ_IPCSEND);
+  return v;
+}
+
+/* ---------------- divisão e raiz quadrada ---------------- */
+
+void div_start(NDS *n) {
+  int mode = n->divcnt & 3;
+  int64_t num, den;
+  if (mode == 0) { num = (int32_t)n->div_num; den = (int32_t)n->div_den; }
+  else if (mode == 1) { num = (int64_t)n->div_num; den = (int32_t)n->div_den; }
+  else { num = (int64_t)n->div_num; den = (int64_t)n->div_den; }
+  n->divcnt &= ~0x4000;
+  int64_t q, r;
+  if (den == 0) {
+    /* comportamento do divisor segundo a documentação e outros emuladores (não conferido num aparelho): o flag de erro só liga com o divisor
+     * de 64 bits inteiro zerado; no modo de 32 bits a palavra alta do quociente vem invertida */
+    if (n->div_den == 0) n->divcnt |= 0x4000;
+    q = num < 0 ? 1 : -1;
+    r = num;
+    if (mode == 0) q ^= (int64_t)0xFFFFFFFF00000000ull;
+  } else if (num == INT64_MIN && den == -1) {
+    q = INT64_MIN; r = 0;
+  } else if (mode == 0 && num == INT32_MIN && den == -1) {
+    q = 0x80000000LL; r = 0;
+  } else {
+    q = num / den;
+    r = num % den;
+  }
+  n->div_res = (uint64_t)q;
+  n->div_rem = (uint64_t)r;
+}
+
+void sqrt_start(NDS *n) {
+  uint64_t v = (n->sqrtcnt & 1) ? n->sqrt_param : (uint32_t)n->sqrt_param;
+  uint64_t r = 0, bit = 1ull << 62;
+  while (bit > v) bit >>= 2;
+  while (bit) {
+    if (v >= r + bit) { v -= r + bit; r = (r >> 1) + bit; }
+    else r >>= 1;
+    bit >>= 2;
+  }
+  n->sqrt_res = (uint32_t)r;
+}
+
+/* ---------------- linhas de vídeo ---------------- */
+
+static void dispstat_line(NDS *n) {
+  for (int cpu = 0; cpu < 2; cpu++) {
+    uint16_t *ds = &n->dispstat[cpu];
+    uint16_t cmp = (uint16_t)(((*ds >> 8) & 0xFF) | ((*ds & 0x80) << 1));
+    bool match = n->line == cmp;
+    *ds = (*ds & ~7) | (n->line >= 192 && n->line != 262 ? 1 : 0) | (match ? 4 : 0);
+    if (match && (*ds & 0x20)) nds_raise_irq(n, cpu, IRQ_VCOUNT);
+  }
+}
+
+static void ev_line(NDS *n, int64_t when) {
+  n->line_start = when;
+  n->line = (n->line + 1) % LINES;
+  n->ev[EV_LINE] = when + LINE_CYCLES;
+  n->ev[EV_HBLANK] = when + HBLANK_AT;
+  dispstat_line(n);
+  if (n->line < SCREEN_H) {
+    ppu_render_line(n, n->line);
+  } else if (n->line == SCREEN_H) {
+    ppu_vblank(n);
+    g3_vblank(n);
+    for (int cpu = 0; cpu < 2; cpu++) {
+      if (n->dispstat[cpu] & 8) nds_raise_irq(n, cpu, IRQ_VBLANK);
+      dma_trigger(n, cpu, 1);
+    }
+    n->frame_ready = true;
+  }
+}
+
+static void ev_hblank(NDS *n) {
+  n->ev[EV_HBLANK] = EV_NONE;
+  for (int cpu = 0; cpu < 2; cpu++) {
+    n->dispstat[cpu] |= 2;
+    if (n->dispstat[cpu] & 0x10) nds_raise_irq(n, cpu, IRQ_HBLANK);
+  }
+  if (n->line < SCREEN_H) dma_trigger(n, 0, 2);
+}
+
+static void dispatch(NDS *n, int id, int64_t when) {
+  if (id == EV_LINE) ev_line(n, when);
+  else if (id == EV_HBLANK) ev_hblank(n);
+  else if (id >= EV_TIMER9 && id < EV_TIMER9 + 4) timer_overflow(n, 0, id - EV_TIMER9, when);
+  else if (id >= EV_TIMER7 && id < EV_TIMER7 + 4) timer_overflow(n, 1, id - EV_TIMER7, when);
+  else if (id == EV_SPU) spu_tick(n, when);
+  else if (id == EV_CART) cart_event(n);
+  else if (id == EV_GX) { if (n->g3.gxstat & 0xC0000000u) nds_raise_irq(n, 0, IRQ_GXFIFO); }
+}
+
+static void run_slice(NDS *n) {
+  int64_t next = EV_NONE;
+  for (int i = 0; i < EV_COUNT; i++) if (n->ev[i] < next) next = n->ev[i];
+  int64_t target = n->now + SLICE;
+  if (next < target) target = next;
+  if (target <= n->now) target = n->now + 1;
+  cpu_run(&n->c9, target);
+  cpu_run(&n->c7, target);
+  n->now = target;
+  if (n->g3.fifo_activity) { /* os comandos de geometria já foram executados; a FIFO "esvazia" um pouco depois da última escrita */
+    n->g3.fifo_activity = false;
+    n->ev[EV_GX] = n->now + 3000;
+  }
+  for (;;) {
+    int best = -1;
+    int64_t bt = EV_NONE;
+    for (int i = 0; i < EV_COUNT; i++) if (n->ev[i] <= n->now && n->ev[i] < bt) { bt = n->ev[i]; best = i; }
+    if (best < 0) break;
+    n->ev[best] = EV_NONE;
+    dispatch(n, best, bt);
+  }
+}
+
+void nds_run_frame(NDS *n) {
+  n->frame_ready = false;
+  while (!n->frame_ready && !n->reset_requested) run_slice(n);
+}
+
+/* ---------------- ROM, partida direta e liberação ---------------- */
+
+static uint16_t crc16(const uint8_t *p, size_t len, uint16_t crc) {
+  static const uint16_t t[8] = {0xC0C1, 0xC181, 0xC301, 0xC601, 0xCC01, 0xD801, 0xF001, 0xA001};
+  for (size_t i = 0; i < len; i++) {
+    crc ^= p[i];
+    for (int j = 0; j < 8; j++) crc = (crc & 1) ? (crc >> 1) ^ 0xA001 : crc >> 1;
+  }
+  (void)t;
+  return crc;
+}
+
+uint16_t nds_crc16(const uint8_t *p, size_t len, uint16_t init) { return crc16(p, len, init); }
+
+/* o BIOS escreve cada binário pelo barramento do próprio processador: o do ARM7 pode ir para a WRAM dele (ex.: 0x037F8000) */
+static void load_binary(NDS *n, bool arm9, uint32_t rom_off, uint32_t addr, uint32_t size) {
+  for (uint32_t i = 0; i < size; i++) {
+    uint32_t b = rom_off + i < n->rom_size ? n->rom[rom_off + i] : 0;
+    if (arm9) bus9_wr8(n, addr + i, b); else bus7_wr8(n, addr + i, b);
+  }
+}
+
+static uint32_t rd32le(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+
+void nds_boot(NDS *n) {
+  const uint8_t *h = n->rom_hdr;
+  uint32_t a9_rom = rd32le(h + 0x20), a9_entry = rd32le(h + 0x24), a9_ram = rd32le(h + 0x28), a9_size = rd32le(h + 0x2C);
+  uint32_t a7_rom = rd32le(h + 0x30), a7_entry = rd32le(h + 0x34), a7_ram = rd32le(h + 0x38), a7_size = rd32le(h + 0x3C);
+  cpu_reset(&n->c9, n, true);
+  cpu_reset(&n->c7, n, false);
+  bios_init(n);
+  n->wramcnt = 3; /* o BIOS entrega os 32 KB compartilhados ao ARM7: os jogos usam 0x037F8000 como memória do ARM7, separada da WRAM própria dele */
+  load_binary(n, true, a9_rom, a9_ram, a9_size);
+  load_binary(n, false, a7_rom, a7_ram, a7_size);
+  /* cabeçalho e dados que o BIOS deixa na memória principal (espelhada em 0x027FFxxx) */
+  memcpy(&n->ram[0x3FFE00], h, 0x170);
+  uint32_t id = n->card_chip_id;
+  memcpy(&n->ram[0x3FF800], &id, 4);
+  memcpy(&n->ram[0x3FF804], &id, 4);
+  memcpy(&n->ram[0x3FF808], h + 0x15E, 2);
+  memcpy(&n->ram[0x3FF80A], h + 0x6C, 2);
+  n->ram[0x3FF850] = 0x35; n->ram[0x3FF851] = 0x58;
+  n->ram[0x3FF880] = 7; n->ram[0x3FF884] = 6;
+  memcpy(&n->ram[0x3FFC00], &id, 4);
+  memcpy(&n->ram[0x3FFC04], &id, 4);
+  memcpy(&n->ram[0x3FFC08], h + 0x15E, 2);
+  memcpy(&n->ram[0x3FFC0A], h + 0x6C, 2);
+  n->ram[0x3FFC10] = 0x35; n->ram[0x3FFC11] = 0x58;
+  n->ram[0x3FFC30] = 0xFF; n->ram[0x3FFC31] = 0xFF;
+  n->ram[0x3FFC40] = 1;
+  memcpy(&n->ram[0x3FFC80], &n->fw[0x3FE00], 0x70);
+
+  Cpu *c = &n->c9;
+  c->cp_dtcm = 0x0300000A; c->cp_itcm = 0x20; /* DTCM de 16 KB em 0x03000000, ITCM de 32 MB: o estado em que o firmware entrega o jogo */
+  c->cp_ctrl = 0x00052078; /* TCM e vetores altos ligados, caches e MPU desligados */
+  cpu9_cp15_changed(c);
+  c->cpsr = MODE_SYS | F_I | F_F;
+  c->r[12] = c->r[14] = a9_entry;
+  c->r[13] = 0x03002F7C;
+  c->bank_sp[2] = 0x03003F80;
+  c->bank_sp[3] = 0x03003FC0;
+  c->pc = a9_entry;
+  c = &n->c7;
+  c->cpsr = MODE_SYS | F_I | F_F;
+  c->r[12] = c->r[14] = a7_entry;
+  c->r[13] = 0x0380FD80;
+  c->bank_sp[2] = 0x0380FF80;
+  c->bank_sp[3] = 0x0380FFC0;
+  c->pc = a7_entry;
+
+  n->rtc_status1 = 0x02; /* modo de 24 horas */
+  n->exmem = 0xE880;
+  n->powcnt1 = 0x820F;
+  n->powcnt2 = 1;
+  n->postflg[0] = n->postflg[1] = 1;
+  n->fifocnt[0] = n->fifocnt[1] = 0;
+  n->line = 0;
+  n->line_start = 0;
+  n->now = 0;
+  for (int i = 0; i < EV_COUNT; i++) n->ev[i] = EV_NONE;
+  n->ev[EV_LINE] = LINE_CYCLES;
+  n->ev[EV_HBLANK] = HBLANK_AT;
+  spu_reset(n);
+  wifi_reset(n);
+  vram_remap(n);
+  irq_update(n);
+}
+
+/* Dois processos com o mesmo save se atropelam: o que gravar por último apaga o progresso do outro. Uma trava (flock) num arquivo
+ * ao lado do save deixa só um por vez; se a trava não puder ser criada ou o sistema de arquivos não suportar, segue sem ela. */
+static bool save_lock(NDS *n) {
+  n->lock_fd = -1;
+  if (!n->sav_path[0]) return true;
+  char lp[1100];
+  snprintf(lp, sizeof lp, "%s.lock", n->sav_path);
+  int fd = open(lp, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+  if (fd < 0) return true;
+  if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+    bool busy = errno == EWOULDBLOCK;
+    close(fd);
+    if (busy) {
+      n->lock_busy = true;
+      fprintf(stderr, "%s: outra janela deste jogo já está usando este save; feche-a ou abra esta com --perfil 2\n", n->sav_path);
+    }
+    return !busy;
+  }
+  n->lock_fd = fd;
+  return true;
+}
+
+bool nds_load(NDS *n, const char *rom_path, const char *sav_path) { return nds_load_profile(n, rom_path, sav_path, 1); }
+
+bool nds_load_profile(NDS *n, const char *rom_path, const char *sav_path, int profile) {
+  memset(n, 0, sizeof *n);
+  n->lock_fd = -1;
+  n->profile = (uint8_t)(profile >= 1 && profile <= 4 ? profile : 1);
+  int fd = open(rom_path, O_RDONLY);
+  if (fd < 0) { perror(rom_path); return false; }
+  struct stat st;
+  if (fstat(fd, &st) != 0 || st.st_size < 0x4000) { fprintf(stderr, "%s: ROM inválida\n", rom_path); close(fd); return false; }
+  n->rom_size = (size_t)st.st_size;
+  n->rom = mmap(NULL, n->rom_size, PROT_READ, MAP_PRIVATE, fd, 0);
+  close(fd);
+  if (n->rom == MAP_FAILED) { n->rom = NULL; perror("mmap"); return false; }
+  memcpy(n->rom_hdr, n->rom, 0x200);
+  uint32_t a9_size = rd32le(n->rom_hdr + 0x2C), a9_rom = rd32le(n->rom_hdr + 0x20);
+  if ((uint64_t)a9_rom + a9_size > n->rom_size || a9_size == 0) {
+    fprintf(stderr, "%s: não parece uma ROM de Nintendo DS\n", rom_path);
+    munmap(n->rom, n->rom_size);
+    n->rom = NULL;
+    return false;
+  }
+  snprintf(n->sav_path, sizeof n->sav_path, "%s", sav_path);
+  if (!save_lock(n)) {
+    munmap(n->rom, n->rom_size);
+    n->rom = NULL;
+    return false;
+  }
+  g3_init(n);
+  fw_init(n);
+  cart_init(n);
+  nds_boot(n);
+  return true;
+}
+
+void nds_save(NDS *n) { save_flush(n); }
+
+void nds_free(NDS *n) {
+  save_flush(n);
+  g3_free(n);
+  if (n->rom) munmap(n->rom, n->rom_size);
+  free(n->save);
+  if (n->lock_fd > 0) close(n->lock_fd); /* 0 é o estado de uma máquina que nunca foi carregada */
+  n->rom = NULL;
+  n->save = NULL;
+  n->lock_fd = -1;
+}

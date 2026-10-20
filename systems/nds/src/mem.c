@@ -1,0 +1,634 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "nds.h"
+
+/* Mapa de memória e registradores de E/S dos dois processadores. */
+
+static inline uint32_t LD(const uint8_t *p, int size) {
+  if (size == 4) { uint32_t v; memcpy(&v, p, 4); return v; }
+  if (size == 2) { uint16_t v; memcpy(&v, p, 2); return v; }
+  return *p;
+}
+static inline void ST(uint8_t *p, uint32_t v, int size) {
+  if (size == 4) memcpy(p, &v, 4);
+  else if (size == 2) { uint16_t h = (uint16_t)v; memcpy(p, &h, 2); }
+  else *p = (uint8_t)v;
+}
+
+/* ---------------- VRAM ---------------- */
+
+static const struct { uint32_t off, size; } BANK[9] = {{0, 0x20000}, {0x20000, 0x20000}, {0x40000, 0x20000}, {0x60000, 0x20000},
+                                                        {0x80000, 0x10000}, {0x90000, 0x4000}, {0x94000, 0x4000}, {0x98000, 0x8000}, {0xA0000, 0x4000}};
+
+static void map_pages(uint8_t **tbl, int tbl_n, int page, uint8_t *base, int pages) {
+  for (int i = 0; i < pages; i++)
+    if (page + i >= 0 && page + i < tbl_n) tbl[page + i] = base + i * 0x4000;
+}
+
+void vram_remap(NDS *n) {
+  memset(n->pg_bga, 0, sizeof n->pg_bga); memset(n->pg_bgb, 0, sizeof n->pg_bgb);
+  memset(n->pg_obja, 0, sizeof n->pg_obja); memset(n->pg_objb, 0, sizeof n->pg_objb);
+  memset(n->pg_lcdc, 0, sizeof n->pg_lcdc); memset(n->pg_arm7, 0, sizeof n->pg_arm7);
+  memset(n->pg_tex, 0, sizeof n->pg_tex); memset(n->pg_texpal, 0, sizeof n->pg_texpal);
+  memset(n->pg_bgxa, 0, sizeof n->pg_bgxa); memset(n->pg_bgxb, 0, sizeof n->pg_bgxb);
+  n->pg_objxa = n->pg_objxb = NULL;
+  for (int b = 0; b < 9; b++) {
+    uint8_t cnt = n->vramcnt[b];
+    if (!(cnt & 0x80)) continue;
+    int mst = cnt & 7, ofs = (cnt >> 3) & 3;
+    uint8_t *base = n->vram + BANK[b].off;
+    int pages = BANK[b].size >> 14;
+    if (mst == 0) { map_pages(n->pg_lcdc, 41, BANK[b].off >> 14, base, pages); continue; }
+    switch (b) {
+    case 0: case 1:
+      if (mst == 1) map_pages(n->pg_bga, 32, ofs * 8, base, 8);
+      else if (mst == 2) map_pages(n->pg_obja, 16, (ofs & 1) * 8, base, 8);
+      else if (mst == 3) map_pages(n->pg_tex, 32, ofs * 8, base, 8);
+      break;
+    case 2: case 3:
+      if (mst == 1) map_pages(n->pg_bga, 32, ofs * 8, base, 8);
+      else if (mst == 2) map_pages(n->pg_arm7, 16, (ofs & 1) * 8, base, 8);
+      else if (mst == 3) map_pages(n->pg_tex, 32, ofs * 8, base, 8);
+      else if (mst == 4 && b == 2) map_pages(n->pg_bgb, 8, 0, base, 8);
+      else if (mst == 4 && b == 3) map_pages(n->pg_objb, 8, 0, base, 8);
+      break;
+    case 4:
+      if (mst == 1) map_pages(n->pg_bga, 32, 0, base, 4);
+      else if (mst == 2) map_pages(n->pg_obja, 16, 0, base, 4);
+      else if (mst == 3) map_pages(n->pg_texpal, 6, 0, base, 4);
+      else if (mst == 4) for (int i = 0; i < 4; i++) n->pg_bgxa[i] = base + i * 0x2000;
+      break;
+    case 5: case 6: {
+      int pg = (ofs & 1) + (ofs >> 1) * 4;
+      if (mst == 1) map_pages(n->pg_bga, 32, pg, base, 1);
+      else if (mst == 2) map_pages(n->pg_obja, 16, pg, base, 1);
+      else if (mst == 3) map_pages(n->pg_texpal, 6, pg, base, 1);
+      else if (mst == 4) { int s = (ofs & 1) ? 2 : 0; n->pg_bgxa[s] = base; n->pg_bgxa[s + 1] = base + 0x2000; }
+      else if (mst == 5) n->pg_objxa = base;
+      break;
+    }
+    case 7:
+      if (mst == 1) map_pages(n->pg_bgb, 8, 0, base, 2);
+      else if (mst == 2) for (int i = 0; i < 4; i++) n->pg_bgxb[i] = base + i * 0x2000;
+      break;
+    case 8:
+      if (mst == 1) map_pages(n->pg_bgb, 8, 2, base, 1);
+      else if (mst == 2) map_pages(n->pg_objb, 8, 0, base, 1);
+      else if (mst == 3) n->pg_objxb = base;
+      break;
+    }
+  }
+}
+
+static inline uint8_t *page_ptr(uint8_t *const *tbl, uint32_t off) { return tbl[off >> 14] ? tbl[off >> 14] + (off & 0x3FFF) : NULL; }
+
+static uint32_t vram9_read(NDS *n, uint32_t a, int size) {
+  uint8_t *p;
+  switch ((a >> 21) & 7) {
+  case 0: p = page_ptr(n->pg_bga, a & 0x7FFFF); break;
+  case 1: p = page_ptr(n->pg_bgb, a & 0x1FFFF); break;
+  case 2: p = page_ptr(n->pg_obja, a & 0x3FFFF); break;
+  case 3: p = page_ptr(n->pg_objb, a & 0x1FFFF); break;
+  default: p = (a & 0x1FFFFF) < 0xA4000 ? page_ptr(n->pg_lcdc, a & 0x1FFFFF) : NULL; break;
+  }
+  return p ? LD(p, size) : 0;
+}
+
+static void vram9_write(NDS *n, uint32_t a, uint32_t v, int size) {
+  uint8_t *p;
+  switch ((a >> 21) & 7) {
+  case 0: p = page_ptr(n->pg_bga, a & 0x7FFFF); break;
+  case 1: p = page_ptr(n->pg_bgb, a & 0x1FFFF); break;
+  case 2: p = page_ptr(n->pg_obja, a & 0x3FFFF); break;
+  case 3: p = page_ptr(n->pg_objb, a & 0x1FFFF); break;
+  default: p = (a & 0x1FFFFF) < 0xA4000 ? page_ptr(n->pg_lcdc, a & 0x1FFFFF) : NULL; break;
+  }
+  if (p) ST(p, v, size);
+}
+
+/* ---------------- registradores do ARM9 ---------------- */
+
+static uint32_t sign28(uint32_t v) { return (uint32_t)((int32_t)(v << 4) >> 4); }
+
+static uint32_t eng_r32(NDS *n, int e, uint32_t off) {
+  uint32_t v;
+  memcpy(&v, &n->eng_io[e][off], 4);
+  return v;
+}
+
+static void eng_ref_update(NDS *n, int e, uint32_t off) {
+  if (off == 0x28 || off == 0x2C) { n->ref_x[e][0] = (int32_t)sign28(eng_r32(n, e, 0x28)); n->ref_y[e][0] = (int32_t)sign28(eng_r32(n, e, 0x2C)); }
+  if (off == 0x38 || off == 0x3C) { n->ref_x[e][1] = (int32_t)sign28(eng_r32(n, e, 0x38)); n->ref_y[e][1] = (int32_t)sign28(eng_r32(n, e, 0x3C)); }
+}
+
+static uint32_t io9_r32(NDS *n, uint32_t a) {
+  uint32_t off = a & 0xFFFFFF;
+  if (off < 0x70 || (off >= 0x1000 && off < 0x1070)) {
+    int e = off >= 0x1000;
+    uint32_t o = off & 0xFFF;
+    if (!e && o == 0x04) return n->dispstat[0] | (n->line << 16);
+    if (!e && o == 0x60) return n->g3.disp3dcnt;
+    if (!e && o == 0x64) return n->dispcapcnt;
+    if (e && o == 0x04) return 0;
+    if (o >= 0x68 && o < 0x6C) return 0;
+    return eng_r32(n, e, o);
+  }
+  switch (off) {
+  case 0xB0 ... 0xDF: {
+    int ch = (off - 0xB0) / 12, f = (off - 0xB0) % 12;
+    Dma *d = &n->dma[0][ch];
+    return f == 0 ? d->sad : f == 4 ? d->dad : d->cnt;
+  }
+  case 0xE0: case 0xE4: case 0xE8: case 0xEC: return n->dma_fill[(off - 0xE0) >> 2];
+  case 0x100: case 0x104: case 0x108: case 0x10C: {
+    int t = (off - 0x100) >> 2;
+    return timer_read(n, 0, t) | (uint32_t)n->timer[0][t].cnt << 16;
+  }
+  case 0x130: return (~n->keys & 0x3FF) | (uint32_t)n->keycnt[0] << 16;
+  case 0x180: return ((n->ipcsync[1] >> 8) & 0xF) | (n->ipcsync[0] & 0x4F00);
+  case 0x184: {
+    uint16_t v = n->fifocnt[0] & 0x8404;
+    v |= n->fifo[0].cnt == 0 ? 1 : 0;
+    v |= n->fifo[0].cnt == 16 ? 2 : 0;
+    v |= n->fifo[1].cnt == 0 ? 0x100 : 0;
+    v |= n->fifo[1].cnt == 16 ? 0x200 : 0;
+    v |= n->fifocnt[0] & 0x4000;
+    return v;
+  }
+  case 0x1A0: return n->aux_spicnt | (uint32_t)n->aux_data << 16;
+  case 0x1A4: return n->romctrl;
+  case 0x1A8: return LD(&n->romcmd[0], 4);
+  case 0x1AC: return LD(&n->romcmd[4], 4);
+  case 0x204: return n->exmem;
+  case 0x208: return n->ime[0];
+  case 0x210: return n->ie[0];
+  case 0x214: return n->iflag[0];
+  case 0x240: return n->vramcnt[0] | n->vramcnt[1] << 8 | n->vramcnt[2] << 16 | (uint32_t)n->vramcnt[3] << 24;
+  case 0x244: return n->vramcnt[4] | n->vramcnt[5] << 8 | n->vramcnt[6] << 16 | n->wramcnt << 24;
+  case 0x248: return n->vramcnt[7] | n->vramcnt[8] << 8;
+  case 0x280: return n->divcnt;
+  case 0x290: return (uint32_t)n->div_num;
+  case 0x294: return (uint32_t)(n->div_num >> 32);
+  case 0x298: return (uint32_t)n->div_den;
+  case 0x29C: return (uint32_t)(n->div_den >> 32);
+  case 0x2A0: return (uint32_t)n->div_res;
+  case 0x2A4: return (uint32_t)(n->div_res >> 32);
+  case 0x2A8: return (uint32_t)n->div_rem;
+  case 0x2AC: return (uint32_t)(n->div_rem >> 32);
+  case 0x2B0: return n->sqrtcnt;
+  case 0x2B4: return n->sqrt_res;
+  case 0x2B8: return (uint32_t)n->sqrt_param;
+  case 0x2BC: return (uint32_t)(n->sqrt_param >> 32);
+  case 0x300: return n->postflg[0];
+  case 0x304: return n->powcnt1;
+  default: break;
+  }
+  if (off >= 0x320 && off < 0x700) return g3_read(n, off);
+  if ((off & 0xF00000) == 0x100000) {
+    if ((off & 0xFFFFF) == 0) return ipc_fifo_recv(n, 0);
+    if ((off & 0xFFFFF) == 0x10) return cart_data_read(n);
+  }
+  return 0;
+}
+
+static void io9_w32(NDS *n, uint32_t a, uint32_t v, uint32_t mask) {
+  uint32_t off = a & 0xFFFFFF;
+  if (off < 0x70 || (off >= 0x1000 && off < 0x1070)) {
+    int e = off >= 0x1000;
+    uint32_t o = off & 0xFFF;
+    if (!e && o == 0x04) { /* DISPSTAT (os 3 bits de flag são só de leitura) e o VCOUNT é só de leitura */
+      if (mask & 0xFFFF) n->dispstat[0] = (n->dispstat[0] & ~(mask & 0xFFB8)) | (v & mask & 0xFFB8);
+      return;
+    }
+    if (!e && o == 0x60) { n->g3.disp3dcnt = (n->g3.disp3dcnt & ~mask) | (v & mask); return; }
+    if (!e && o == 0x64) { n->dispcapcnt = (n->dispcapcnt & ~mask) | (v & mask); return; }
+    if (o == 0x68 && e == 0) { n->mmem_fifo_data = v; return; }
+    uint32_t cur = eng_r32(n, e, o), nv = (cur & ~mask) | (v & mask);
+    memcpy(&n->eng_io[e][o], &nv, 4);
+    eng_ref_update(n, e, o);
+    return;
+  }
+  switch (off) {
+  case 0xB0 ... 0xDF: {
+    int ch = (off - 0xB0) / 12, f = (off - 0xB0) % 12;
+    Dma *d = &n->dma[0][ch];
+    if (f == 0) d->sad = (d->sad & ~mask) | (v & mask & 0x0FFFFFFF);
+    else if (f == 4) d->dad = (d->dad & ~mask) | (v & mask & 0x0FFFFFFF);
+    else {
+      d->cnt = (d->cnt & ~mask) | (v & mask);
+      if (mask & 0xFF000000) dma_ctrl_write(n, 0, ch);
+    }
+    return;
+  }
+  case 0xE0: case 0xE4: case 0xE8: case 0xEC: {
+    uint32_t *p = &n->dma_fill[(off - 0xE0) >> 2];
+    *p = (*p & ~mask) | (v & mask);
+    return;
+  }
+  case 0x100: case 0x104: case 0x108: case 0x10C: {
+    int t = (off - 0x100) >> 2;
+    if (mask & 0xFFFF) timer_write_reload(n, 0, t, (uint16_t)v);
+    if (mask & 0xFFFF0000) timer_write_ctrl(n, 0, t, (uint16_t)(v >> 16));
+    return;
+  }
+  case 0x130:
+    if (mask & 0xFFFF0000) { uint16_t old = n->keycnt[0]; n->keycnt[0] = (n->keycnt[0] & ~(mask >> 16)) | ((v & mask) >> 16); keypad_irq_check(n, 0, old, n->keys); }
+    return;
+  case 0x180: if (mask & 0xFFFF) ipc_sync_write(n, 0, (uint16_t)((n->ipcsync[0] & ~mask) | (v & mask))); return;
+  case 0x184: if (mask & 0xFFFF) ipc_fifocnt_write(n, 0, (uint16_t)(((n->fifocnt[0] & 0x8404) & ~mask) | (v & mask))); return;
+  case 0x188: if (mask == 0xFFFFFFFF) ipc_fifo_send(n, 0, v); return;
+  case 0x1A0:
+    if (mask & 0xFFFF) auxspi_ctrl(n, (uint16_t)((n->aux_spicnt & ~mask) | (v & mask)));
+    if (mask & 0xFF0000) auxspi_data(n, (uint8_t)(v >> 16));
+    return;
+  case 0x1A4: cart_romctrl_write(n, (n->romctrl & ~mask) | (v & mask)); return;
+  case 0x1A8: case 0x1AC:
+    for (int i = 0; i < 4; i++) if (mask & (0xFFu << (8 * i))) n->romcmd[(off - 0x1A8) + i] = (uint8_t)(v >> (8 * i));
+    return;
+  case 0x204: if (mask & 0xFFFF) n->exmem = (uint16_t)(((n->exmem & ~mask) | (v & mask)) & 0xE8FF) | 0x6000; return;
+  case 0x208: n->ime[0] = (n->ime[0] & ~mask) | (v & mask & 1); irq_update(n); return;
+  case 0x210: n->ie[0] = (n->ie[0] & ~mask) | (v & mask); irq_update(n); return;
+  case 0x214: n->iflag[0] &= ~(v & mask); irq_update(n); return;
+  case 0x240: case 0x244: case 0x248: {
+    uint32_t base = off - 0x240;
+    for (int i = 0; i < 4; i++) {
+      if (!(mask & (0xFFu << (8 * i)))) continue;
+      uint8_t b = (uint8_t)(v >> (8 * i));
+      uint32_t idx = base + i;
+      if (idx <= 2 + 1) { n->vramcnt[idx] = b & 0x9F; }
+      else if (idx == 4) n->vramcnt[4] = b & 0x9F;
+      else if (idx == 5) n->vramcnt[5] = b & 0x9F;
+      else if (idx == 6) n->vramcnt[6] = b & 0x9F;
+      else if (idx == 7) { n->wramcnt = b & 3; }
+      else if (idx == 8) n->vramcnt[7] = b & 0x9F;
+      else if (idx == 9) n->vramcnt[8] = b & 0x9F;
+    }
+    vram_remap(n);
+    return;
+  }
+  case 0x280: n->divcnt = (n->divcnt & ~(mask & 3)) | (v & mask & 3); div_start(n); return;
+  case 0x290: n->div_num = (n->div_num & ~(uint64_t)mask) | (v & mask); div_start(n); return;
+  case 0x294: n->div_num = (n->div_num & ~((uint64_t)mask << 32)) | ((uint64_t)(v & mask) << 32); div_start(n); return;
+  case 0x298: n->div_den = (n->div_den & ~(uint64_t)mask) | (v & mask); div_start(n); return;
+  case 0x29C: n->div_den = (n->div_den & ~((uint64_t)mask << 32)) | ((uint64_t)(v & mask) << 32); div_start(n); return;
+  case 0x2B0: n->sqrtcnt = (n->sqrtcnt & ~(mask & 1)) | (v & mask & 1); sqrt_start(n); return;
+  case 0x2B8: n->sqrt_param = (n->sqrt_param & ~(uint64_t)mask) | (v & mask); sqrt_start(n); return;
+  case 0x2BC: n->sqrt_param = (n->sqrt_param & ~((uint64_t)mask << 32)) | ((uint64_t)(v & mask) << 32); sqrt_start(n); return;
+  case 0x300: if (mask & 0xFF) n->postflg[0] = (n->postflg[0] & 1) | (v & 3); return;
+  case 0x304: n->powcnt1 = (n->powcnt1 & ~(mask & 0xFFFF)) | (v & mask & 0x820F); return;
+  default: break;
+  }
+  if (off >= 0x320 && off < 0x700) { g3_write(n, off, v, mask); return; }
+}
+
+static uint32_t io9_read(NDS *n, uint32_t a, int size) {
+  uint32_t v = io9_r32(n, a & ~3u);
+  if (size != 4) { v >>= (a & 3) * 8; v = size == 2 ? v & 0xFFFF : v & 0xFF; }
+  return v;
+}
+
+static void io9_write(NDS *n, uint32_t a, uint32_t v, int size) {
+  int sh = (a & 3) * 8;
+  if (size == 4) { io9_w32(n, a & ~3u, v, 0xFFFFFFFF); return; }
+  uint32_t m = size == 2 ? 0xFFFFu : 0xFFu;
+  /* o registrador de comandos de geometria só aceita palavras inteiras; o resto aceita qualquer largura */
+  io9_w32(n, a & ~3u, (v & m) << sh, m << sh);
+}
+
+/* ---------------- registradores do ARM7 ---------------- */
+
+static uint32_t io7_r32(NDS *n, uint32_t a) {
+  uint32_t off = a & 0xFFFFFF;
+  switch (off) {
+  case 0x004: return n->dispstat[1] | (n->line << 16);
+  case 0xB0 ... 0xDF: {
+    int ch = (off - 0xB0) / 12, f = (off - 0xB0) % 12;
+    Dma *d = &n->dma[1][ch];
+    return f == 0 ? d->sad : f == 4 ? d->dad : d->cnt;
+  }
+  case 0x100: case 0x104: case 0x108: case 0x10C: {
+    int t = (off - 0x100) >> 2;
+    return timer_read(n, 1, t) | (uint32_t)n->timer[1][t].cnt << 16;
+  }
+  case 0x130: return (~n->keys & 0x3FF) | (uint32_t)n->keycnt[1] << 16;
+  case 0x134: {
+    uint32_t ext = 0x7F;
+    if (n->keys & KEY_X) ext &= ~1u;
+    if (n->keys & KEY_Y) ext &= ~2u;
+    if (n->pen) ext &= ~0x40u;
+    return n->rcnt | ext << 16;
+  }
+  case 0x138: return rtc_read(n);
+  case 0x180: return ((n->ipcsync[0] >> 8) & 0xF) | (n->ipcsync[1] & 0x4F00);
+  case 0x184: {
+    uint16_t v = n->fifocnt[1] & 0x8404;
+    v |= n->fifo[1].cnt == 0 ? 1 : 0;
+    v |= n->fifo[1].cnt == 16 ? 2 : 0;
+    v |= n->fifo[0].cnt == 0 ? 0x100 : 0;
+    v |= n->fifo[0].cnt == 16 ? 0x200 : 0;
+    v |= n->fifocnt[1] & 0x4000;
+    return v;
+  }
+  case 0x1A0: return n->aux_spicnt | (uint32_t)n->aux_data << 16;
+  case 0x1A4: return n->romctrl;
+  case 0x1A8: return LD(&n->romcmd[0], 4);
+  case 0x1AC: return LD(&n->romcmd[4], 4);
+  case 0x1C0: return n->spicnt | (uint32_t)n->spidata << 16;
+  case 0x204: return n->exmem;
+  case 0x208: return n->ime[1];
+  case 0x210: return n->ie[1];
+  case 0x214: return n->iflag[1];
+  case 0x240: return ((n->vramcnt[2] & 0x87) == 0x82 ? 1 : 0) | ((n->vramcnt[3] & 0x87) == 0x82 ? 2 : 0) | (uint32_t)n->wramcnt << 8;
+  case 0x300: return n->postflg[1];
+  case 0x304: return n->powcnt2;
+  default: break;
+  }
+  if (off >= 0x400 && off < 0x520) return spu_read(n, off - 0x400, 4);
+  if ((off & 0xF00000) == 0x100000) {
+    if ((off & 0xFFFFF) == 0) return ipc_fifo_recv(n, 1);
+    if ((off & 0xFFFFF) == 0x10) return cart_data_read(n);
+  }
+  return 0;
+}
+
+static void io7_w32(NDS *n, uint32_t a, uint32_t v, uint32_t mask) {
+  uint32_t off = a & 0xFFFFFF;
+  switch (off) {
+  case 0x004: if (mask & 0xFFFF) n->dispstat[1] = (n->dispstat[1] & ~(mask & 0xFFB8)) | (v & mask & 0xFFB8); return;
+  case 0xB0 ... 0xDF: {
+    int ch = (off - 0xB0) / 12, f = (off - 0xB0) % 12;
+    Dma *d = &n->dma[1][ch];
+    if (f == 0) d->sad = (d->sad & ~mask) | (v & mask & (ch == 0 ? 0x07FFFFFF : 0x0FFFFFFF));
+    else if (f == 4) d->dad = (d->dad & ~mask) | (v & mask & (ch == 3 ? 0x0FFFFFFF : 0x07FFFFFF));
+    else {
+      d->cnt = (d->cnt & ~mask) | (v & mask);
+      if (mask & 0xFF000000) dma_ctrl_write(n, 1, ch);
+    }
+    return;
+  }
+  case 0x100: case 0x104: case 0x108: case 0x10C: {
+    int t = (off - 0x100) >> 2;
+    if (mask & 0xFFFF) timer_write_reload(n, 1, t, (uint16_t)v);
+    if (mask & 0xFFFF0000) timer_write_ctrl(n, 1, t, (uint16_t)(v >> 16));
+    return;
+  }
+  case 0x130:
+    if (mask & 0xFFFF0000) { uint16_t old = n->keycnt[1]; n->keycnt[1] = (n->keycnt[1] & ~(mask >> 16)) | ((v & mask) >> 16); keypad_irq_check(n, 1, old, n->keys); }
+    return;
+  case 0x134: if (mask & 0xFFFF) n->rcnt = (uint16_t)((n->rcnt & ~mask) | (v & mask)); return;
+  case 0x138: if (mask & 0xFFFF) rtc_write(n, (uint16_t)((n->rtc_io & ~mask) | (v & mask))); return;
+  case 0x180: if (mask & 0xFFFF) ipc_sync_write(n, 1, (uint16_t)((n->ipcsync[1] & ~mask) | (v & mask))); return;
+  case 0x184: if (mask & 0xFFFF) ipc_fifocnt_write(n, 1, (uint16_t)(((n->fifocnt[1] & 0x8404) & ~mask) | (v & mask))); return;
+  case 0x188: if (mask == 0xFFFFFFFF) ipc_fifo_send(n, 1, v); return;
+  case 0x1A0:
+    if (mask & 0xFFFF) auxspi_ctrl(n, (uint16_t)((n->aux_spicnt & ~mask) | (v & mask)));
+    if (mask & 0xFF0000) auxspi_data(n, (uint8_t)(v >> 16));
+    return;
+  case 0x1A4: cart_romctrl_write(n, (n->romctrl & ~mask) | (v & mask)); return;
+  case 0x1A8: case 0x1AC:
+    for (int i = 0; i < 4; i++) if (mask & (0xFFu << (8 * i))) n->romcmd[(off - 0x1A8) + i] = (uint8_t)(v >> (8 * i));
+    return;
+  case 0x1C0:
+    if (mask & 0xFFFF) {
+      n->spicnt = (uint16_t)((n->spicnt & ~(mask & 0xCF03u)) | (v & mask & 0xCF03u));
+    }
+    if (mask & 0xFF0000) {
+      int dev = (n->spicnt >> 8) & 3;
+      bool hold = (n->spicnt & 0x800) != 0;
+      if (!(n->spicnt & 0x8000)) return;
+      n->spidata = spi_write(n, (uint8_t)(v >> 16), dev, hold);
+      if (n->spicnt & 0x4000) nds_raise_irq(n, 1, IRQ_SPI);
+    }
+    return;
+  case 0x204: return; /* só o ARM9 manda aqui */
+  case 0x208: n->ime[1] = (n->ime[1] & ~mask) | (v & mask & 1); irq_update(n); return;
+  case 0x210: n->ie[1] = (n->ie[1] & ~mask) | (v & mask); irq_update(n); return;
+  case 0x214: n->iflag[1] &= ~(v & mask); irq_update(n); return;
+  case 0x300:
+    if (mask & 0xFF) n->postflg[1] = (n->postflg[1] & 1) | (v & 1);
+    if (mask & 0xFF00) { /* HALTCNT */
+      unsigned m = (v >> 14) & 3;
+      if (m == 2 || m == 3) nds_halt(n, 1);
+    }
+    return;
+  case 0x304: n->powcnt2 = (n->powcnt2 & ~(mask & 0xFFFF)) | (v & mask & 3); return;
+  default: break;
+  }
+  if (off >= 0x400 && off < 0x520) {
+    /* os registradores de som são escritos por largura: repassa o dado como foi enviado */
+    int sh = 0;
+    uint32_t m = mask;
+    while (m && !(m & 1)) { m >>= 1; sh++; }
+    int size = m == 0xFFFFFFFF ? 4 : m == 0xFFFF ? 2 : 1;
+    spu_write(n, off - 0x400 + sh / 8, (v & mask) >> sh, size);
+    return;
+  }
+}
+
+/* Wi-Fi (0x04800000-0x0480FFFF): cada acesso toca só os registradores de 16 bits que cobre, e só com a energia ligada no POWCNT2 */
+static bool is_wifi(uint32_t a) { return (a & 0xFFFFFF) >= 0x800000; }
+
+static uint32_t wifi_bus_read(NDS *n, uint32_t a, int size) {
+  if (!(n->powcnt2 & 2)) return 0;
+  if (size == 4) return wifi_read(n, a & ~3u) | (uint32_t)wifi_read(n, (a & ~3u) + 2) << 16;
+  uint32_t v = wifi_read(n, a & ~1u);
+  return size == 2 ? v : (v >> ((a & 1) * 8)) & 0xFF;
+}
+
+static void wifi_bus_write(NDS *n, uint32_t a, uint32_t v, int size) {
+  if (!(n->powcnt2 & 2)) return;
+  if (size == 4) { wifi_write(n, a & ~3u, (uint16_t)v); wifi_write(n, (a & ~3u) + 2, (uint16_t)(v >> 16)); return; }
+  if (size == 2) { wifi_write(n, a & ~1u, (uint16_t)v); return; }
+  /* escrita de 8 bits: o hardware só aceita 16 bits; junta com o que já está lá */
+  uint32_t ra = a & 0x7FFE;
+  uint16_t old = ra >= 0x4000 && ra < 0x6000 ? n->wifi.ram[(ra & 0x1FFE) >> 1] : ra < 0x1000 ? n->wifi.io[ra >> 1] : 0;
+  wifi_write(n, a & ~1u, (a & 1) ? (uint16_t)((old & 0xFF) | v << 8) : (uint16_t)((old & 0xFF00) | (v & 0xFF)));
+}
+
+static uint32_t io7_read(NDS *n, uint32_t a, int size) {
+  if (is_wifi(a)) return wifi_bus_read(n, a, size);
+  uint32_t v = io7_r32(n, a & ~3u);
+  if (size != 4) { v >>= (a & 3) * 8; v = size == 2 ? v & 0xFFFF : v & 0xFF; }
+  return v;
+}
+
+static void io7_write(NDS *n, uint32_t a, uint32_t v, int size) {
+  int sh = (a & 3) * 8;
+  if (is_wifi(a)) { wifi_bus_write(n, a, v, size); return; }
+  if (size == 4) { io7_w32(n, a & ~3u, v, 0xFFFFFFFF); return; }
+  uint32_t m = size == 2 ? 0xFFFFu : 0xFFu;
+  io7_w32(n, a & ~3u, (v & m) << sh, m << sh);
+}
+
+/* ---------------- barramento do ARM9 (sem as memórias fortemente acopladas) ---------------- */
+
+static uint8_t *wram9_ptr(NDS *n, uint32_t a) {
+  switch (n->wramcnt) {
+  case 0: return &n->wram[a & 0x7FFF];
+  case 1: return &n->wram[0x4000 + (a & 0x3FFF)];
+  case 2: return &n->wram[a & 0x3FFF];
+  default: return NULL;
+  }
+}
+
+static uint32_t mem9_read(NDS *n, uint32_t a, int size) {
+  switch (a >> 24) {
+  case 2: { uint32_t v = LD(&n->ram[a & 0x3FFFFF], size); return v; }
+  case 3: { uint8_t *p = wram9_ptr(n, a); return p ? LD(p, size) : 0; }
+  case 4: return io9_read(n, a, size);
+  case 5: return LD(&n->pal[a & 0x7FF], size);
+  case 6: return vram9_read(n, a, size);
+  case 7: return LD(&n->oam[a & 0x7FF], size);
+  case 8: case 9: return size == 4 ? 0xFFFFFFFF : size == 2 ? 0xFFFF : 0xFF;
+  case 0xA: return 0xFF;
+  case 0xFF: if (a >= 0xFFFF0000) return LD(&n->bios9[a & 0x7FFF], size); return 0;
+  default: return 0;
+  }
+}
+
+static void mem9_write(NDS *n, uint32_t a, uint32_t v, int size) {
+  switch (a >> 24) {
+  case 2: ST(&n->ram[a & 0x3FFFFF], v, size); break;
+  case 3: { uint8_t *p = wram9_ptr(n, a); if (p) ST(p, v, size); break; }
+  case 4: io9_write(n, a, v, size); break;
+  case 5: if (size > 1) ST(&n->pal[a & 0x7FF], v, size); break;
+  case 6: vram9_write(n, a, v, size); break;
+  case 7: if (size > 1) ST(&n->oam[a & 0x7FF], v, size); break;
+  default: break;
+  }
+}
+
+uint32_t bus9_rd32(NDS *n, uint32_t a) {
+  a &= ~3u;
+  Cpu *c = &n->c9;
+  if (a - c->dtcm_base < c->dtcm_rsize) return LD(&n->dtcm[(a - c->dtcm_base) & 0x3FFC], 4);
+  if (a < c->itcm_rsize) return LD(&n->itcm[a & 0x7FFC], 4);
+  return mem9_read(n, a, 4);
+}
+uint32_t bus9_rd16(NDS *n, uint32_t a) {
+  a &= ~1u;
+  Cpu *c = &n->c9;
+  if (a - c->dtcm_base < c->dtcm_rsize) return LD(&n->dtcm[(a - c->dtcm_base) & 0x3FFE], 2);
+  if (a < c->itcm_rsize) return LD(&n->itcm[a & 0x7FFE], 2);
+  return mem9_read(n, a, 2);
+}
+uint32_t bus9_rd8(NDS *n, uint32_t a) {
+  Cpu *c = &n->c9;
+  if (a - c->dtcm_base < c->dtcm_rsize) return n->dtcm[(a - c->dtcm_base) & 0x3FFF];
+  if (a < c->itcm_rsize) return n->itcm[a & 0x7FFF];
+  return mem9_read(n, a, 1);
+}
+void bus9_wr32(NDS *n, uint32_t a, uint32_t v) {
+  a &= ~3u;
+  Cpu *c = &n->c9;
+  if (a - c->dtcm_base < c->dtcm_size) { ST(&n->dtcm[(a - c->dtcm_base) & 0x3FFC], v, 4); return; }
+  if (a < c->itcm_size) { ST(&n->itcm[a & 0x7FFC], v, 4); return; }
+  mem9_write(n, a, v, 4);
+}
+void bus9_wr16(NDS *n, uint32_t a, uint32_t v) {
+  a &= ~1u;
+  Cpu *c = &n->c9;
+  if (a - c->dtcm_base < c->dtcm_size) { ST(&n->dtcm[(a - c->dtcm_base) & 0x3FFE], v, 2); return; }
+  if (a < c->itcm_size) { ST(&n->itcm[a & 0x7FFE], v, 2); return; }
+  mem9_write(n, a, v, 2);
+}
+void bus9_wr8(NDS *n, uint32_t a, uint32_t v) {
+  Cpu *c = &n->c9;
+  if (a - c->dtcm_base < c->dtcm_size) { n->dtcm[(a - c->dtcm_base) & 0x3FFF] = (uint8_t)v; return; }
+  if (a < c->itcm_size) { n->itcm[a & 0x7FFF] = (uint8_t)v; return; }
+  mem9_write(n, a, v, 1);
+}
+
+/* ---------------- barramento do ARM7 ---------------- */
+
+static uint8_t *wram7_ptr(NDS *n, uint32_t a) {
+  if (a & 0x00800000) return &n->wram7[a & 0xFFFF];
+  switch (n->wramcnt) {
+  case 0: return &n->wram7[a & 0xFFFF];
+  case 1: return &n->wram[a & 0x3FFF];
+  case 2: return &n->wram[0x4000 + (a & 0x3FFF)];
+  default: return &n->wram[a & 0x7FFF];
+  }
+}
+
+static uint32_t mem7_read(NDS *n, uint32_t a, int size) {
+  switch (a >> 24) {
+  case 0: return a < 0x4000 ? LD(&n->bios7[a], size) : 0;
+  case 2: return LD(&n->ram[a & 0x3FFFFF], size);
+  case 3: return LD(wram7_ptr(n, a), size);
+  case 4: return io7_read(n, a, size);
+  case 6: { uint8_t *p = page_ptr(n->pg_arm7, a & 0x3FFFF); return p ? LD(p, size) : 0; }
+  case 8: case 9: return size == 4 ? 0xFFFFFFFF : size == 2 ? 0xFFFF : 0xFF;
+  case 0xA: return 0xFF;
+  default: return 0;
+  }
+}
+
+static void mem7_write(NDS *n, uint32_t a, uint32_t v, int size) {
+  switch (a >> 24) {
+  case 2: ST(&n->ram[a & 0x3FFFFF], v, size); break;
+  case 3: ST(wram7_ptr(n, a), v, size); break;
+  case 4: io7_write(n, a, v, size); break;
+  case 6: { uint8_t *p = page_ptr(n->pg_arm7, a & 0x3FFFF); if (p) ST(p, v, size); break; }
+  default: break;
+  }
+}
+
+uint32_t bus7_rd32(NDS *n, uint32_t a) { return mem7_read(n, a & ~3u, 4); }
+uint32_t bus7_rd16(NDS *n, uint32_t a) { return mem7_read(n, a & ~1u, 2); }
+uint32_t bus7_rd8(NDS *n, uint32_t a) { return mem7_read(n, a, 1); }
+void bus7_wr32(NDS *n, uint32_t a, uint32_t v) { mem7_write(n, a & ~3u, v, 4); }
+void bus7_wr16(NDS *n, uint32_t a, uint32_t v) { mem7_write(n, a & ~1u, v, 2); }
+void bus7_wr8(NDS *n, uint32_t a, uint32_t v) { mem7_write(n, a, v, 1); }
+
+/* acesso de DMA: passa pelo barramento, mas não enxerga as memórias fortemente acopladas */
+uint32_t dma_rd(NDS *n, int cpu, uint32_t a, int size) {
+  a &= ~(uint32_t)(size - 1);
+  return cpu == 0 ? mem9_read(n, a, size) : mem7_read(n, a, size);
+}
+void dma_wr(NDS *n, int cpu, uint32_t a, uint32_t v, int size) {
+  a &= ~(uint32_t)(size - 1);
+  if (cpu == 0) mem9_write(n, a, v, size); else mem7_write(n, a, v, size);
+}
+
+/* ---------------- busca de instruções ---------------- */
+
+uint32_t nds_fetch32(Cpu *c, uint32_t a) {
+  NDS *n = c->nds;
+  a &= ~3u;
+  if (c->is9) {
+    if (a < c->itcm_rsize) return LD(&n->itcm[a & 0x7FFC], 4);
+    switch (a >> 24) {
+    case 2: return LD(&n->ram[a & 0x3FFFFC], 4);
+    case 0xFF: if (a >= 0xFFFF0000) return LD(&n->bios9[a & 0x7FFC], 4); break;
+    default: break;
+    }
+    return mem9_read(n, a, 4);
+  }
+  switch (a >> 24) {
+  case 0: if (a < 0x4000) return LD(&n->bios7[a], 4); return 0;
+  case 2: return LD(&n->ram[a & 0x3FFFFC], 4);
+  default: return mem7_read(n, a, 4);
+  }
+}
+
+uint32_t nds_fetch16(Cpu *c, uint32_t a) {
+  NDS *n = c->nds;
+  a &= ~1u;
+  if (c->is9) {
+    if (a < c->itcm_rsize) return LD(&n->itcm[a & 0x7FFE], 2);
+    switch (a >> 24) {
+    case 2: return LD(&n->ram[a & 0x3FFFFE], 2);
+    case 0xFF: if (a >= 0xFFFF0000) return LD(&n->bios9[a & 0x7FFE], 2); break;
+    default: break;
+    }
+    return mem9_read(n, a, 2);
+  }
+  switch (a >> 24) {
+  case 0: if (a < 0x4000) return LD(&n->bios7[a], 2); return 0;
+  case 2: return LD(&n->ram[a & 0x3FFFFE], 2);
+  default: return mem7_read(n, a, 2);
+  }
+}

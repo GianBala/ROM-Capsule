@@ -1,0 +1,404 @@
+#include <SDL.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "frontend.h"
+#include "icon.h"
+#include "game.h"
+#include "layout.h"
+#include "menu.h"
+#include "nds.h"
+#include "resample.h"
+#include "settings.h"
+
+static bool log_touch; /* --log-touch: imprime cada mudança da caneta (usado para testar o mouse numa janela de verdade) */
+
+/* A tela de cima é o motor A quando o bit 15 de POWCNT1 está ligado; o ajuste "trocar as telas" inverte isso. */
+static const uint32_t *screen_fb(const NDS *g, bool top, bool swap) {
+  bool a_on_top = ((g->powcnt1 & 0x8000) != 0) != swap;
+  return g->fb[top == a_on_top ? 0 : 1];
+}
+
+static void write_ppm(const NDS *g, const char *path) {
+  FILE *f = fopen(path, "wb");
+  if (!f) { perror(path); return; }
+  fprintf(f, "P6\n%d %d\n255\n", SCREEN_W, 2 * SCREEN_H);
+  for (int s = 0; s < 2; s++) {
+    const uint32_t *fb = screen_fb(g, s == 0, false);
+    for (int i = 0; i < SCREEN_W * SCREEN_H; i++) { fputc(fb[i] >> 16, f); fputc(fb[i] >> 8, f); fputc(fb[i], f); }
+  }
+  fclose(f);
+}
+
+typedef struct { int frame, hold; uint16_t mask; } Press;
+typedef struct { int frame, hold, x, y; } Touch;
+typedef struct { int frame; const char *path; } Shot;
+
+static int headless(NDS *g, int frames, Press *p, int np, Touch *t, int nt, Shot *s, int ns) {
+  uint16_t keys = 0;
+  for (int f = 0; f < frames; f++) {
+    for (int i = 0; i < np; i++) {
+      if (f == p[i].frame) keys |= p[i].mask;
+      if (f == p[i].frame + p[i].hold) keys &= ~p[i].mask;
+    }
+    for (int i = 0; i < nt; i++) {
+      if (f == t[i].frame) nds_set_touch(g, true, t[i].x, t[i].y);
+      if (f == t[i].frame + t[i].hold) nds_set_touch(g, false, 0, 0);
+    }
+    nds_set_keys(g, keys);
+    nds_run_frame(g);
+    if (g->reset_requested) { fprintf(stderr, "o jogo pediu reinício no quadro %d (sem janela, segue com o estado atual)\n", f); g->reset_requested = false; }
+    g->spu.nbuf = 0;
+    for (int i = 0; i < ns; i++) if (f == s[i].frame) write_ppm(g, s[i].path);
+  }
+  fprintf(stderr, "ran %d frames, arm9 pc=%08X arm7 pc=%08X undefined=%d/%d\n", frames, g->c9.pc, g->c7.pc, g->c9.undefined_count, g->c7.undefined_count);
+  return 0;
+}
+
+/* A caneta do DS é o botão esquerdo do mouse: só começa um toque dentro da tela de baixo e, enquanto o botão estiver apertado,
+ * acompanha o mouse (preso à borda se ele sair da tela). sx/sy convertem a posição da janela em pixels do renderizador. */
+typedef struct { bool down; int x, y; } Pen;
+
+static void pen_event(Pen *p, const SDL_Event *e, const Rect *bot, double sx, double sy) {
+  if (e->type == SDL_MOUSEBUTTONDOWN && e->button.button == SDL_BUTTON_LEFT) {
+    int x, y;
+    if (layout_touch(bot, (int)(e->button.x * sx), (int)(e->button.y * sy), false, &x, &y)) { p->down = true; p->x = x; p->y = y; }
+  } else if (e->type == SDL_MOUSEMOTION && p->down) {
+    layout_touch(bot, (int)(e->motion.x * sx), (int)(e->motion.y * sy), true, &p->x, &p->y);
+  } else if (e->type == SDL_MOUSEBUTTONUP && e->button.button == SDL_BUTTON_LEFT) {
+    p->down = false;
+  }
+}
+
+/* Desenha as duas telas conforme o ajuste de disposição. */
+static void draw_screens(SDL_Renderer *ren, SDL_Texture *tex, const NDS *g, const Settings *s, const ScreenRects *r) {
+  static uint32_t frame[SCREEN_W * SCREEN_H * 2];
+  memcpy(frame, screen_fb(g, true, s->swap), sizeof(uint32_t) * SCREEN_W * SCREEN_H);
+  memcpy(frame + SCREEN_W * SCREEN_H, screen_fb(g, false, s->swap), sizeof(uint32_t) * SCREEN_W * SCREEN_H);
+  SDL_UpdateTexture(tex, NULL, frame, SCREEN_W * 4);
+  SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+  SDL_RenderClear(ren);
+  SDL_Rect st = {0, 0, SCREEN_W, SCREEN_H}, sb = {0, SCREEN_H, SCREEN_W, SCREEN_H};
+  SDL_Rect dt = {r->top.x, r->top.y, r->top.w, r->top.h}, db = {r->bot.x, r->bot.y, r->bot.w, r->bot.h};
+  SDL_RenderCopy(ren, tex, &st, &dt);
+  SDL_RenderCopy(ren, tex, &sb, &db);
+}
+
+static int clock_menu_mode(const NDS *g) { (void)g; return CLOCK_ON; }
+static const char *clock_menu_note(void) { return NULL; }
+static void clock_engine_apply(NDS *g, const ClockCfg *old, const ClockCfg *now) { (void)old; g->clock = *now; }
+
+/* Tamanho inicial da janela: a maior escala inteira que cabe na área útil do monitor (deixando espaço para a barra de título). */
+static int auto_scale(int layout) {
+  SDL_Rect r;
+  if (SDL_GetDisplayUsableBounds(0, &r) != 0) return 2;
+  int lw = layout == LAYOUT_HORIZONTAL ? 512 : 256, lh = layout == LAYOUT_HORIZONTAL ? 192 : 384;
+  int s = (r.w - 40) / lw < (r.h - 90) / lh ? (r.w - 40) / lw : (r.h - 90) / lh;
+  return s < 1 ? 1 : s > 4 ? 4 : s;
+}
+
+static void apply_size(SDL_Window *win, int layout, int scale) {
+  int lw = layout == LAYOUT_HORIZONTAL ? 512 : 256, lh = layout == LAYOUT_HORIZONTAL ? 192 : 384;
+  SDL_SetWindowSize(win, lw * scale, lh * scale);
+}
+
+static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int max_frames, const char *config_arg) {
+  /* ID da janela (antes do SDL_Init, que é quando o SDL lê isso) = pokemon-<jogo>.desktop, para a barra de tarefas achar o ícone */
+  SDL_setenv("SDL_VIDEO_WAYLAND_WMCLASS", GAME_ID, 0);
+  SDL_setenv("SDL_VIDEO_X11_WMCLASS", GAME_ID, 0);
+  if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS | SDL_INIT_GAMECONTROLLER) != 0) {
+    fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
+    return 1;
+  }
+  SDL_SetHint(SDL_HINT_APP_NAME, GAME_NAME);
+  SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
+  char cfg_buf[1100];
+  const char *cfg_path = config_arg ? config_arg : default_config_path(cfg_buf, sizeof cfg_buf);
+  Settings cfg;
+  settings_defaults(&cfg);
+  if (cfg_path) settings_load(&cfg, cfg_path);
+  ClockCfg applied = cfg.clock; /* o relógio que o motor está usando */
+  if (g_clock_cli) { /* --clock vale só nesta sessão: o arquivo continua com o que estava */
+    cfg.clock_keep = cfg.clock;
+    cfg.clock = (ClockCfg){true, clock_offset_for(g_clock_cli_target, (int64_t)time(NULL))};
+    cfg.clock_temp = true;
+  }
+  clock_engine_apply(g, &applied, &cfg.clock);
+  applied = cfg.clock;
+  if (scale <= 0) scale = auto_scale(cfg.layout);
+  int lw = cfg.layout == LAYOUT_HORIZONTAL ? 512 : 256, lh = cfg.layout == LAYOUT_HORIZONTAL ? 192 : 384;
+  SDL_Window *win = SDL_CreateWindow(window_title(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, lw * scale, lh * scale, SDL_WINDOW_RESIZABLE);
+  if (win) {
+    SDL_SetWindowMinimumSize(win, 320, 360); /* o menu de remapeamento (13 ações) precisa de 342 pixels de altura */
+    SDL_Surface *ic = SDL_CreateRGBSurfaceWithFormatFrom((void *)ICON_RGBA, 64, 64, 32, 64 * 4, SDL_PIXELFORMAT_RGBA32);
+    if (ic) { SDL_SetWindowIcon(win, ic); SDL_FreeSurface(ic); }
+  }
+  SDL_Renderer *ren = win ? SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED) : NULL;
+  if (!ren) { fprintf(stderr, "SDL window/renderer: %s\n", SDL_GetError()); return 1; }
+  SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
+  SDL_Texture *tex_sharp = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, SCREEN_W, 2 * SCREEN_H);
+  SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
+  SDL_Texture *tex_smooth = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, SCREEN_W, 2 * SCREEN_H);
+  SDL_Cursor *cur_arrow = SDL_GetDefaultCursor(), *cur_cross = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_CROSSHAIR);
+
+  SDL_AudioSpec want = {.freq = 44100, .format = AUDIO_S16SYS, .channels = 2, .samples = 512}, have;
+  SDL_AudioDeviceID dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+  if (dev) SDL_PauseAudioDevice(dev, 0);
+  else fprintf(stderr, "audio disabled: %s\n", SDL_GetError());
+
+  Menu menu;
+  bool menu_ok = menu_init(&menu, ren);
+  menu.clock_mode = clock_menu_mode(g);
+  menu.clock_note = clock_menu_note();
+  if (!menu_ok) fprintf(stderr, "menu desativado: %s\n", SDL_GetError());
+
+  bool running = true, in_menu = false, turbo_on = false, turbo_was_down = false, kb_turbo = false;
+  uint16_t kb = 0, blocked = 0; /* blocked: botões do controle que estavam apertados ao sair do menu, ignorados até soltar */
+  Pen pen = {false, 0, 0};
+  int last_layout = cfg.layout;
+  double prev_spd = 1.0;
+  int skip = 0, dirty_frames = 0;
+  Resampler rs;
+  resampler_reset(&rs);
+  unsigned long nframes = 0;
+  Uint32 started = SDL_GetTicks();
+  Uint64 freq = SDL_GetPerformanceFrequency(), next = SDL_GetPerformanceCounter();
+  const double frame_s = (double)FRAME_CYCLES / ARM9_HZ;
+  while (running) {
+    int ww, wh, winw, winh;
+    SDL_GetRendererOutputSize(ren, &ww, &wh);
+    SDL_GetWindowSize(win, &winw, &winh);
+    ScreenRects rect = layout_compute(cfg.layout, cfg.smooth, ww, wh);
+    double px_per_win_x = winw ? (double)ww / winw : 1.0, px_per_win_y = winh ? (double)wh / winh : 1.0;
+    if (log_touch) {
+      static int lw_, lh_, lww_, lwh_;
+      if (ww != lw_ || wh != lh_ || winw != lww_ || winh != lwh_) fprintf(stderr, "janela %dx%d (renderizador %dx%d): tela de toque em %d,%d %dx%d\n", winw, winh, ww, wh, rect.bot.x, rect.bot.y, rect.bot.w, rect.bot.h);
+      lw_ = ww; lh_ = wh; lww_ = winw; lwh_ = winh;
+    }
+    SDL_Event e;
+    while (SDL_PollEvent(&e)) {
+      if (e.type == SDL_QUIT) running = false;
+      else if (e.type == SDL_CONTROLLERDEVICEADDED) pad_add(e.cdevice.which);
+      else if (e.type == SDL_CONTROLLERDEVICEREMOVED) pad_remove(e.cdevice.which);
+      else if (in_menu) {
+        MenuResult r = menu_event(&menu, &cfg, &e, cfg_path, pad_count() > 0);
+        if (menu.volume_changed && dev) {
+          static int16_t beep[2 * 4410];
+          int n = make_beep(beep, 4410, cfg.volume);
+          SDL_ClearQueuedAudio(dev);
+          SDL_QueueAudio(dev, beep, n * 4);
+        }
+        menu.volume_changed = false;
+        if (cfg.layout != last_layout) { apply_size(win, cfg.layout, auto_scale(cfg.layout)); last_layout = cfg.layout; }
+        if (r == MR_CLOCK) { clock_engine_apply(g, &applied, &cfg.clock); applied = cfg.clock; }
+        if (r == MR_QUIT) running = false;
+        if (r == MR_RESUME) {
+          bool dummy;
+          in_menu = false;
+          kb = 0; kb_turbo = false; turbo_on = false; turbo_was_down = false; prev_spd = 1.0; pen.down = false;
+          resampler_reset(&rs);
+          blocked = pad_poll(&cfg, &dummy);
+          next = SDL_GetPerformanceCounter();
+          if (dev) SDL_ClearQueuedAudio(dev);
+        }
+      } else if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
+        if (!menu_ok) { running = false; continue; }
+        in_menu = true;
+        menu_open(&menu);
+        nds_set_keys(g, 0);
+        nds_set_touch(g, false, 0, 0);
+        pen.down = false;
+        nds_save(g);
+        if (dev) SDL_ClearQueuedAudio(dev); /* o dispositivo segue ligado: o menu toca um bipe ao mexer no volume */
+      } else if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) {
+        bool down = e.type == SDL_KEYDOWN;
+        SDL_Scancode k = e.key.keysym.scancode;
+        int a = key_action(&cfg, k);
+        if (down && !e.key.repeat && k == SDL_SCANCODE_F11)
+          SDL_SetWindowFullscreen(win, (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN_DESKTOP) ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+        else if (a == ACT_TURBO) kb_turbo = down;
+        else if (a >= 0) kb = down ? (kb | ACT_MASK[a]) : (kb & ~ACT_MASK[a]);
+      } else if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONUP) {
+        pen_event(&pen, &e, &rect.bot, px_per_win_x, px_per_win_y);
+      } else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+        pen.down = false; /* o botão pode ter sido solto fora da janela, sem que o SDL avise */
+      }
+    }
+    /* cursor em cruz sobre a tela de toque */
+    {
+      int mx, my, tx, ty;
+      SDL_GetMouseState(&mx, &my);
+      bool over = layout_touch(&rect.bot, (int)(mx * px_per_win_x), (int)(my * px_per_win_y), false, &tx, &ty);
+      SDL_SetCursor(over && !in_menu ? cur_cross : cur_arrow);
+    }
+    SDL_Texture *tex = cfg.smooth ? tex_smooth : tex_sharp;
+    if (in_menu) { /* jogo pausado: mostra o último quadro escurecido com o menu por cima */
+      draw_screens(ren, tex, g, &cfg, &rect);
+      menu_draw(ren, &menu, &cfg, pad_count() > 0, ww, wh);
+      SDL_RenderPresent(ren);
+      SDL_Delay(16);
+      continue;
+    }
+
+    bool pad_turbo;
+    uint16_t pm = pad_poll(&cfg, &pad_turbo);
+    blocked &= pm;
+    nds_set_keys(g, kb | (pm & ~blocked));
+    if (log_touch) {
+      static Pen last;
+      if (pen.down != last.down || (pen.down && (pen.x != last.x || pen.y != last.y))) fprintf(stderr, "touch %s %d %d\n", pen.down ? "down" : "up", pen.x, pen.y);
+      last = pen;
+    }
+    nds_set_touch(g, pen.down, pen.x, pen.y);
+    turbo_on = turbo_update(cfg.turbo_toggle, kb_turbo || pad_turbo, &turbo_was_down, turbo_on);
+    double spd = speed_factor(&cfg, turbo_on);
+
+    nds_run_frame(g);
+    if (g->reset_requested) { /* L+R+Start+Select nos jogos: o jogo chama o SoftReset do BIOS, que reinicia o aparelho com o mesmo cartão e save */
+      nds_free(g);
+      if (!nds_load_profile(g, rom, sav, g_profile)) { running = false; continue; }
+      clock_engine_apply(g, &applied, &cfg.clock); /* o motor novo começa sem o relógio do menu */
+      kb = 0; kb_turbo = false; pen.down = false; blocked = 0;
+      resampler_reset(&rs);
+      if (dev) SDL_ClearQueuedAudio(dev);
+      continue;
+    }
+    apply_volume(g->spu.buf, g->spu.nbuf, cfg.volume);
+    if (g->save_dirty) { if (++dirty_frames >= 60) { nds_save(g); dirty_frames = 0; } } /* a Flash é escrita aos poucos: grava no disco quando assenta (cerca de 1 s) */
+    else dirty_frames = 0;
+    if (max_frames && ++nframes >= (unsigned long)max_frames) running = false;
+    else if (!max_frames) nframes++;
+    /* em velocidades altas desenha só parte dos quadros: o vídeo não precisa de mais que ~100 por segundo */
+    int every = isfinite(spd) ? (int)(spd / 2) : 8;
+    if (++skip >= (every < 1 ? 1 : every)) {
+      skip = 0;
+      draw_screens(ren, tex, g, &cfg, &rect);
+      if (spd != 1.0 && menu_ok) {
+        char hud[32];
+        speed_hud(spd, hud, sizeof hud);
+        hud_draw(ren, &menu, hud, ww, wh);
+      }
+      SDL_RenderPresent(ren);
+    }
+
+    if (!isfinite(spd)) { /* Máx: sem limite de velocidade e sem som (não existe um tom que faça sentido) */
+      if (dev && isfinite(prev_spd)) SDL_ClearQueuedAudio(dev);
+    } else if (dev) {
+      if ((spd == 1.0) != (prev_spd == 1.0) || !isfinite(prev_spd)) resampler_reset(&rs);
+      if (spd == 1.0) {
+        SDL_QueueAudio(dev, g->spu.buf, g->spu.nbuf * 4);
+      } else { /* o som acompanha a velocidade (mais agudo e rápido no turbo, mais grave e lento na câmera lenta) */
+        static int16_t out[2 * 4096];
+        int n = resampler_run(&rs, g->spu.buf, g->spu.nbuf, spd, out, 4096);
+        SDL_QueueAudio(dev, out, n * 4);
+      }
+      /* o áudio é o relógio: espera a fila baixar para ~3 quadros de som normais (uns 50 ms) */
+      Uint32 limit = spd >= 1 ? 40 : 40 + (Uint32)(2000.0 / (60.0 * spd)), t0 = SDL_GetTicks();
+      Uint32 target = (Uint32)(4 * fmax(3 * 740, 3 * 737 / spd));
+      while (SDL_GetQueuedAudioSize(dev) > target && SDL_GetTicks() - t0 < limit) SDL_Delay(1);
+    } else {
+      next += (Uint64)(frame_s / spd * freq);
+      Uint64 now = SDL_GetPerformanceCounter();
+      if (next > now) SDL_Delay((Uint32)((next - now) * 1000 / freq));
+      else next = now;
+    }
+    prev_spd = spd;
+    g->spu.nbuf = 0;
+  }
+  nds_save(g);
+  fprintf(stderr, "[%s] %lu frames in %.1f s = %.2f fps\n", SDL_GetCurrentVideoDriver(), nframes, (SDL_GetTicks() - started) / 1000.0,
+          nframes * 1000.0 / (SDL_GetTicks() - started + 1));
+  pads_close();
+  menu_free(&menu);
+  if (dev) SDL_CloseAudioDevice(dev);
+  SDL_FreeCursor(cur_cross);
+  SDL_DestroyTexture(tex_sharp);
+  SDL_DestroyTexture(tex_smooth);
+  SDL_DestroyRenderer(ren);
+  SDL_DestroyWindow(win);
+  SDL_Quit();
+  return 0;
+}
+
+static void usage(void) {
+  fprintf(stderr,
+          "usage: " GAME_BIN " ROM.nds [--scale N] [--save FILE] [--config FILE] [--perfil N] [--clock AAAA-MM-DDTHH:MM]\n"
+          "       " GAME_BIN " ROM.nds --headless --frames N [--press FRAME:BUTTON[:HOLD]]... [--touch FRAME:X:Y[:HOLD]]... [--shot FRAME:FILE.ppm]...\n"
+          "--perfil N (1 a 4): outro save, para abrir duas copias do mesmo jogo ao mesmo tempo (ex.: trocar Pokemon entre elas).\n"
+          "--clock AAAA-MM-DDTHH:MM: relogio do console so nesta sessao (nao vai para o arquivo; no Game Boy Color muda o contador do save).\n"
+          "Esc abre o menu (disposicao das telas, remapear teclas/botoes, turbo, volume). F11 = tela cheia.\n"
+          "A tela de baixo e a tela de toque: clique e arraste com o botao esquerdo do mouse.\n"
+          "padrao: setas, Z=A, X=B, S=X, A=Y, Q=L, W=R, Enter=Start, Backspace=Select, Tab=turbo; controle: d-pad/analogico,\n"
+          "        botao da direita=A, de baixo=B, de cima=X, da esquerda=Y, LB/RB=L/R, Start, Back=Select, gatilho direito=turbo\n");
+}
+
+int main(int argc, char **argv) {
+  const char *rom = NULL, *sav = NULL, *config = NULL;
+  int profile = 1;
+  int scale = 0, frames = 0;
+  bool hl = false;
+  static Press press[4096]; int np = 0;
+  static Touch touch[1024]; int nt = 0;
+  static Shot shot[128]; int ns = 0;
+  for (int i = 1; i < argc; i++) {
+    const char *a = argv[i];
+    if (!strcmp(a, "--headless")) hl = true;
+    else if (!strcmp(a, "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
+    else if (!strcmp(a, "--scale") && i + 1 < argc) scale = atoi(argv[++i]);
+    else if (!strcmp(a, "--save") && i + 1 < argc) sav = argv[++i];
+    else if (!strcmp(a, "--config") && i + 1 < argc) config = argv[++i];
+    else if (!strcmp(a, "--clock") && i + 1 < argc) {
+      if (!parse_clock_arg(argv[++i], &g_clock_cli_target)) { fprintf(stderr, "--clock espera AAAA-MM-DDTHH:MM (2000 a 2099)\n"); return 2; }
+      g_clock_cli = true;
+    } else if (!strcmp(a, "--perfil") && i + 1 < argc) {
+      profile = atoi(argv[++i]);
+      if (profile < 1 || profile > 4) { fprintf(stderr, "--perfil vai de 1 a 4\n"); return 2; }
+    }
+    else if (!strcmp(a, "--log-touch")) log_touch = true;
+    else if (!strcmp(a, "--press") && i + 1 < argc && np < 4096) {
+      char name[16]; int f, h = 5;
+      if (sscanf(argv[++i], "%d:%15[a-z]:%d", &f, name, &h) < 2) { usage(); return 2; }
+      uint16_t m = 0;
+      m = button_by_name(name);
+      if (!m) { fprintf(stderr, "unknown button '%s'\n", name); return 2; }
+      press[np++] = (Press){f, h, m};
+    } else if (!strcmp(a, "--touch") && i + 1 < argc && nt < 1024) {
+      int f, x, y, h = 6;
+      if (sscanf(argv[++i], "%d:%d:%d:%d", &f, &x, &y, &h) < 3) { usage(); return 2; }
+      touch[nt++] = (Touch){f, h, x, y};
+    } else if (!strcmp(a, "--shot") && i + 1 < argc && ns < 128) {
+      char *arg = argv[++i], *c = strchr(arg, ':');
+      if (!c) { usage(); return 2; }
+      *c = 0;
+      shot[ns++] = (Shot){atoi(arg), c + 1};
+    } else if (a[0] != '-' && !rom) rom = a;
+    else { usage(); return 2; }
+  }
+  if (!rom) { usage(); return 2; }
+
+  char sav_buf[1024];
+  if (!sav) {
+    const char *base = strrchr(rom, '/');
+    snprintf(sav_buf, sizeof sav_buf, "%s.sav", base ? base + 1 : rom);
+    sav = sav_buf;
+  }
+  char sav_prof[1100];
+  profile_path(sav_prof, sizeof sav_prof, sav, profile);
+  sav = sav_prof;
+  g_profile = profile;
+  static NDS g; /* grande: fora da pilha */
+  if (!nds_load_profile(&g, rom, sav, profile)) {
+    if (g.lock_busy && !hl) busy_message(profile);
+    return 1;
+  }
+  if (hl && g_clock_cli) {
+    ClockCfg pc = {false, 0}, cli = {true, clock_offset_for(g_clock_cli_target, (int64_t)time(NULL))};
+    clock_engine_apply(&g, &pc, &cli);
+  }
+  int rc = hl ? headless(&g, frames, press, np, touch, nt, shot, ns) : window_loop(&g, rom, sav, scale, frames, config);
+  nds_free(&g);
+  return rc;
+}

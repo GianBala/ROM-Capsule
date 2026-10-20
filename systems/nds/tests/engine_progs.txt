@@ -1,0 +1,181 @@
+# Programas de teste do motor (ARM/Thumb), montados por scripts/gen-test-progs.py (precisa do pacote keystone-engine) em tests/engine_progs.h.
+# Formato: "## nome modo endereço" e depois o assembly. Modos: arm, thumb. Todo programa termina num laço infinito.
+
+## clz arm 0x02000000
+  clz r0, r1
+  clz r2, r3
+  clz r4, r5
+  b .
+
+## qarith arm 0x02000000
+  mov r8, #0
+  msr cpsr_f, r8
+  qadd r0, r1, r2
+  mrs r9, cpsr
+  qsub r3, r4, r5
+  qdadd r6, r10, r11
+  mrs r12, cpsr
+  b .
+
+## smul arm 0x02000000
+  smulbb r0, r1, r2
+  smulbt r3, r1, r2
+  smultb r4, r1, r2
+  smultt r5, r1, r2
+  smulwb r6, r7, r8
+  smlawb r9, r7, r8, r10
+  b .
+
+## smla_q arm 0x02000000
+  mov r0, #0
+  msr cpsr_f, r0
+  smlabb r0, r1, r2, r3
+  mrs r4, cpsr
+  smlalbb r5, r6, r7, r8
+  b .
+
+## ldrd arm 0x02000000
+  ldr r4, =0x02000800
+  mov r2, #0x11
+  mov r3, #0x22
+  strd r2, [r4]
+  ldrd r6, [r4]
+  b .
+  .ltorg
+
+## blx_reg arm 0x02000000
+  ldr r3, =0x02000101
+  blx r3
+  mov r1, #5
+  b .
+  .ltorg
+
+## blx_reg_thumb thumb 0x02000100
+  movs r0, #7
+  bx lr
+
+## blx_imm arm 0x02000000
+  blx 0x02000100
+  mov r1, #9
+  b .
+
+## blx_thumb_to_arm thumb 0x02000000
+  blx 0x02000100
+  movs r2, #3
+here:
+  b here
+
+## blx_thumb_to_arm_target arm 0x02000100
+  mov r0, #42
+  bx lr
+
+## ldr_pc arm 0x02000000
+  ldr r0, =0x02000800
+  ldr pc, [r0]
+  .ltorg
+
+## thumb_pop_pc thumb 0x02000000
+  ldr r0, =0x02000800
+  mov sp, r0
+  pop {pc}
+  .ltorg
+
+## arm_target arm 0x02000200
+  mov r5, #77
+  b .
+
+## ldm_wb arm 0x02000000
+  ldr r0, =0x02000800
+  .word 0xE8B00003
+  b .
+  .ltorg
+
+## stm_wb arm 0x02000000
+  ldr r1, =0x02000800
+  mov r0, #0x55
+  stmia r1!, {r0, r1}
+  mov r2, r1
+  b .
+  .ltorg
+
+## ldrh_odd arm 0x02000000
+  ldr r4, =0x02000801
+  ldrh r0, [r4]
+  ldrsh r1, [r4]
+  b .
+  .ltorg
+
+## add_loop arm 0x02000000
+  mov r0, #0
+  mov r1, #10
+loop:
+  add r0, r0, r1
+  subs r1, r1, #1
+  bne loop
+  b .
+
+## cp15_tcm arm 0x02000000
+  ldr r0, =0x0080000a
+  mcr p15, 0, r0, c9, c1, 0
+  mov r0, #0x20
+  mcr p15, 0, r0, c9, c1, 1
+  mrc p15, 0, r1, c9, c1, 0
+  mrc p15, 0, r2, c0, c0, 0
+  b .
+  .ltorg
+
+## wfi arm 0x02000000
+  mov r0, #0
+  mcr p15, 0, r0, c7, c0, 4
+  mov r1, #1
+  b .
+
+## irq_handler arm 0x02000400
+  mov r1, #1
+  ldr r2, =0x02000F00
+  ldr r3, [r2]
+  add r3, r3, r1
+  str r3, [r2]
+  ldr r0, =0x04000214
+  mov r1, #1
+  str r1, [r0]
+  bx lr
+  .ltorg
+
+## idle arm 0x02000000
+  mov r0, #0
+  b .
+
+## swi_intrwait arm 0x02000000
+  mov r0, #1
+  mov r1, #1
+  swi #0x040000
+  mov r5, #99
+  b .
+
+## boot9 arm 0x02000800
+  ldr r0, =0x02000F00
+  ldr r1, =0x12345678
+  str r1, [r0]
+  b .
+  .ltorg
+
+## boot7 arm 0x02380000
+  ldr r0, =0x02000F04
+  ldr r1, =0x9ABCDEF0
+  str r1, [r0]
+  b .
+  .ltorg
+
+## ldm_empty arm 0x02000000
+  ldr r2, =0x02000A00
+  .word 0xE8B20000
+  mov r5, #1
+  b .
+  .ltorg
+
+## stm_empty arm 0x02000000
+  ldr r2, =0x02000B00
+  .word 0xE8A20000
+  b .
+  .ltorg

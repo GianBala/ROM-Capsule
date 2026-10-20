@@ -227,7 +227,7 @@ static void exec(GB *g) {
     }
     else if ((op & 0xC7) == 0xC6) { uint8_t n = fetch(g); alu(g, (op >> 3) & 7, n); }
     else if ((op & 0xC7) == 0xC7) { idle(g); push16(g, g->pc); g->pc = op & 0x38; }
-    else g->illegal_op = op; /* D3 DB DD E3 E4 EB EC ED F4 FC FD */
+    else { g->illegal_op = op; g->ime = false; g->pc--; } /* D3 DB DD E3 E4 EB EC ED F4 FC FD: o aparelho trava, repetindo o opcode sem atender interrupções */
   }
 }
 

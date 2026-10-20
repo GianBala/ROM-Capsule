@@ -231,6 +231,12 @@ int main(void) {
         {"JR e", {0x18, 2}, 0, 3}, {"JR NZ (salta)", {0x20, 2}, 0, 3}, {"JR NZ (não salta)", {0x20, 2}, FZ, 2},
         {"JP nn", {0xC3, 0x10, 0xC0}, 0, 4}, {"JP NZ (salta)", {0xC2, 0x10, 0xC0}, 0, 4}, {"JP NZ (não salta)", {0xC2, 0x10, 0xC0}, FZ, 3}, {"JP (HL)", {0xE9}, 0, 1},
         {"CALL nn", {0xCD, 0x10, 0xC0}, 0, 6}, {"CALL NZ (não salta)", {0xC4, 0x10, 0xC0}, FZ, 3},
+  puts("== opcode ilegal");
+  load(0x13, 2, 0x03);
+  g.wram[0] = 0xD3; g.pc = 0xC000; g.ime = true; g.halted = false;
+  cpu_step(&g); cpu_step(&g);
+  CHECK(g.pc == 0xC000 && !g.ime && g.illegal_op == 0xD3, "opcode ilegal: o aparelho trava no mesmo endereço e desliga as interrupções");
+
         {"RET", {0xC9}, 0, 4}, {"RET NZ (salta)", {0xC0}, 0, 5}, {"RET NZ (não salta)", {0xC0}, FZ, 2}, {"RETI", {0xD9}, 0, 4}, {"RST 38", {0xFF}, 0, 4},
         {"PUSH BC", {0xC5}, 0, 4}, {"POP BC", {0xC1}, 0, 3}, {"ADD SP,e", {0xE8, 1}, 0, 4}, {"LD HL,SP+e", {0xF8, 1}, 0, 3}, {"LD SP,HL", {0xF9}, 0, 2},
         {"LD (HL),n", {0x36, 0}, 0, 3}, {"INC (HL)", {0x34}, 0, 3}, {"LDH (n),A", {0xE0, 0x80}, 0, 3}, {"LD (nn),A", {0xEA, 0, 0xD0}, 0, 4},

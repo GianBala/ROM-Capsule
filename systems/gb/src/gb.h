@@ -1,0 +1,96 @@
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "link.h"
+
+enum { SCREEN_W = 160, SCREEN_H = 144, T_PER_FRAME = 70224 };
+enum { JOY_RIGHT = 1, JOY_LEFT = 2, JOY_UP = 4, JOY_DOWN = 8, JOY_A = 16, JOY_B = 32, JOY_SELECT = 64, JOY_START = 128 };
+enum { FZ = 0x80, FN = 0x40, FH = 0x20, FC = 0x10 };
+
+typedef struct {
+  bool on, dac, len_en, sweep_en, sweep_neg;
+  int freq, shadow, len, vol, env_period, env_timer, env_dir;
+  int timer, pos, duty, level, sweep_period, sweep_shift, sweep_timer;
+  uint16_t lfsr;
+} Chan;
+
+typedef struct {
+  uint8_t regs[0x30]; /* FF10-FF3F; wave RAM is regs[0x20..0x2F] */
+  Chan ch[4];
+  bool power;
+  int fs_timer, fs_step, sample_acc;
+  float prev_l, prev_r, hp_l, hp_r;
+  int16_t buf[2 * 2048]; /* stereo samples produced since the last drain */
+  int nbuf;
+} APU;
+
+/* Cabo link (serial.c): o estado de SB e SC num instante do tempo do link, para responder ao par pelo instante que ele pede. */
+enum { SER_HIST = 16 };
+typedef struct { uint64_t t; uint8_t sb; bool armed; } SerState;
+
+typedef struct GB {
+  uint8_t r[8]; /* B C D E H L (unused) A */
+  uint8_t f;
+  uint16_t sp, pc;
+  bool ime, halted;
+  int ei_delay;
+  uint8_t illegal_op;
+
+  uint8_t *rom;
+  size_t rom_size;
+  unsigned rom_banks, rom_bank;
+  int mbc;            /* 3 = MBC3, 5 = MBC5 */
+  bool mbc_rumble;    /* MBC5 com vibração: o bit 3 do banco de RAM não é banco */
+  uint8_t *sram;
+  size_t sram_size;
+  unsigned ram_bank;
+  bool ram_en, sram_dirty;
+  char sav_path[1024];
+  int lock_fd;        /* trava do save (-1 = sem trava) */
+  Link link;                      /* conexão com outro jogo (link.h); link_init é chamado pela casca */
+  bool link_waiting;              /* o motor parou porque o par ainda não chegou ao tempo que a janela W permite */
+  bool lock_busy;     /* a carga falhou porque outra janela já usa este save */
+
+  uint8_t vram[0x2000], wram[0x2000], oam[0xA0], hram[0x7F], io[0x80], ie;
+  uint8_t joy;
+  uint16_t sysclk;
+  int serial_cnt;
+  bool ser_linked, ser_master, ser_slave; /* cabo link (serial.c) */
+  uint64_t ser_t0, ser_end, ser_slave_end, ser_polled;
+  uint8_t ser_slave_in;
+  SerState ser_hist[SER_HIST], ser_peer[SER_HIST];
+  int ser_hn, ser_pn;
+  uint64_t dots;      /* tempo emulado, em ciclos de 4,19 MHz (o relógio do link) */
+
+  int ppu_dot, ppu_mode, win_line, frame_cycles;
+  bool stat_line, frame_ready;
+  uint32_t fb[SCREEN_W * SCREEN_H];
+  APU apu;
+} GB;
+
+/* bus.c */
+bool gb_load(GB *g, const char *rom_path, const char *sav_path);
+void gb_save(GB *g);
+void gb_free(GB *g);
+uint8_t gb_read(GB *g, uint16_t a);
+void gb_write(GB *g, uint16_t a, uint8_t v);
+void gb_tick(GB *g, int mcycles);
+void gb_run_frame(GB *g);
+void gb_set_joy(GB *g, uint8_t mask, bool down);
+/* serial.c */
+void serial_sb_write(GB *g, uint8_t v);
+void serial_sc_write(GB *g, uint8_t v);
+bool serial_link_step(GB *g); /* true: o par ainda não chegou ao tempo permitido, parar e tentar de novo */
+/* cpu.c */
+int cpu_step(GB *g);
+/* ppu.c */
+void ppu_tick(GB *g);
+void ppu_lcdc_write(GB *g, uint8_t old, uint8_t v);
+void ppu_stat_update(GB *g);
+/* apu.c */
+void apu_reset(GB *g);
+void apu_tick(GB *g);
+uint8_t apu_read(GB *g, uint16_t a);
+void apu_write(GB *g, uint16_t a, uint8_t v);

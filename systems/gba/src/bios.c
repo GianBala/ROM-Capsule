@@ -32,39 +32,128 @@ static inline uint32_t rd8(GBA *g, uint32_t a) { return bus_read8(g, a); }
 static inline uint32_t rd16(GBA *g, uint32_t a) { return bus_read16(g, a); }
 static inline uint32_t rd32(GBA *g, uint32_t a) { return bus_read32(g, a); }
 
+/* ---- tempo das chamadas ----
+ * A BIOS por software gasta o que a referência gasta: um custo fixo de entrada e saída (45 ciclos mais as esperas da região do código que chamou), e, nas rotinas que o aparelho
+ * executa de verdade, o tempo do laço. O código da BIOS roda sem espera, então só os dados da RAM e da ROM pesam. */
+static inline int wsn(const GBA *g, const uint8_t *t, uint32_t a) { uint32_t r = a >> 24; return r < 16 ? t[r] : 0; }
+static int swi_overhead(const GBA *g) {
+  bool th = g->cpsr & F_T;
+  return 45 + wsn(g, g->ws_n16, g->pc) + wsn(g, th ? g->ws_n16 : g->ws_n32, g->pc) + wsn(g, th ? g->ws_s16 : g->ws_s32, g->pc);
+}
+/* leitura e gravação avulsas de 8 e 16 bits (a espera é a mesma) e de 32 bits; ler custa um ciclo interno a mais */
+static inline int c_ld(const GBA *g, uint32_t a) { return 2 + wsn(g, g->ws_n16, a); }
+static inline int c_ld32(const GBA *g, uint32_t a) { return 2 + wsn(g, g->ws_n32, a); }
+static inline int c_st(const GBA *g, uint32_t a) { return 1 + wsn(g, g->ws_n16, a); }
+static inline int c_ldm(const GBA *g, uint32_t a, int n) { return wsn(g, g->ws_s32, a) - wsn(g, g->ws_n32, a) + n * (1 + wsn(g, g->ws_s32, a)) + 1; }
+static inline int c_stm(const GBA *g, uint32_t a, int n) { return c_ldm(g, a, n) - 1; }
+/* a descompressão roda no contexto de quem chamou: com o código na ROM e a pré-busca ligada, os acessos à RAM passam pelo buffer de pré-busca como os da CPU */
+static inline int stall_ram(GBA *g, uint32_t a, int w) { return (a >> 24) < 8 ? cpu_prefetch_stall(g, w) : w; }
+static inline int s_ld(GBA *g, uint32_t a, int bytes) { return stall_ram(g, a, 2 + wsn(g, bytes == 4 ? g->ws_n32 : g->ws_n16, a)); }
+static inline int s_st(GBA *g, uint32_t a) { return stall_ram(g, a, 1 + wsn(g, g->ws_n16, a)); }
+
+static int clz32(uint32_t x) { return x ? __builtin_clz(x) : 32; }
+
+/* O laço de divisão da BIOS gasta 13 ciclos por bit do quociente. */
 static void div_result(GBA *g, int32_t num, int32_t den) {
+  int loops = clz32((uint32_t)den) - clz32((uint32_t)num);
+  g->extra_cycles += 4 + 13 * (loops < 1 ? 1 : loops) + 7;
   if (den == 0) { g->r[0] = num < 0 ? (uint32_t)-1 : 1; g->r[1] = num; g->r[3] = 1; return; }
   if (num == INT32_MIN && den == -1) { g->r[0] = 0x80000000; g->r[1] = 0; g->r[3] = 0x80000000; return; }
   int32_t q = num / den, r = num % den;
   g->r[0] = q; g->r[1] = r; g->r[3] = q < 0 ? -q : q;
 }
 
-static int32_t arctan_poly(int32_t i) {
-  int32_t a = -((i * i) >> 14);
-  int32_t b = ((0xA9 * a) >> 14) + 0x390;
-  b = ((b * a) >> 14) + 0x91C;
-  b = ((b * a) >> 14) + 0xFB6;
-  b = ((b * a) >> 14) + 0x16AA;
-  b = ((b * a) >> 14) + 0x2081;
-  b = ((b * a) >> 14) + 0x3651;
-  b = ((b * a) >> 14) + 0xA2F9;
-  return (i * b) >> 16;
+/* a multiplicação do ARM7TDMI gasta 1 a 4 ciclos conforme o operando */
+static int mul_wait(int32_t r) {
+  if ((r & 0xFFFFFF00) == 0xFFFFFF00 || !(r & 0xFFFFFF00)) return 1;
+  if ((r & 0xFFFF0000) == 0xFFFF0000 || !(r & 0xFFFF0000)) return 2;
+  if ((r & 0xFF000000) == 0xFF000000 || !(r & 0xFF000000)) return 3;
+  return 4;
 }
 
+/* Série de ArcTan da BIOS: uma multiplicação de 32 bits por termo (que pode estourar, e o aparelho trunca), e o tempo de cada uma vai para a conta. */
+static int32_t mul32(int32_t x, int32_t y) { return (int32_t)((uint32_t)x * (uint32_t)y); }
+static int32_t arctan_poly(GBA *g, int32_t i) {
+  int c = 37 + mul_wait(mul32(i, i));
+  int32_t a = -(mul32(i, i) >> 14);
+  c += mul_wait(mul32(0xA9, a));
+  int32_t b = (mul32(0xA9, a) >> 14) + 0x390;
+  static const int32_t k[] = {0x91C, 0xFB6, 0x16AA, 0x2081, 0x3651, 0xA2F9};
+  for (int j = 0; j < 6; j++) { c += mul_wait(mul32(b, a)); b = (mul32(b, a) >> 14) + k[j]; }
+  g->extra_cycles += c;
+  return mul32(i, b) >> 16;
+}
+
+static int32_t div14(int32_t a, int32_t b) { /* (a << 14) / b sem o estouro de INT_MIN / -1 */
+  int32_t n = (int32_t)((uint32_t)a << 14);
+  return b == -1 ? (int32_t)(0u - (uint32_t)n) : n / b;
+}
+
+/* ArcTan2 como a BIOS: reduz ao primeiro octante e usa a série de ArcTan do quociente. */
+static int32_t arctan2(GBA *g, int32_t x, int32_t y) {
+  if (!y) { g->extra_cycles += 11; return x >= 0 ? 0 : 0x8000; }
+  if (!x) { g->extra_cycles += 11; return y >= 0 ? 0x4000 : 0xC000; }
+  if (y >= 0) {
+    if (x >= 0) { if (x >= y) return arctan_poly(g, div14(y, x)); }
+    else if (-x >= y) return arctan_poly(g, div14(y, x)) + 0x8000;
+    return 0x4000 - arctan_poly(g, div14(x, y));
+  }
+  if (x <= 0) { if (-x > -y) return arctan_poly(g, div14(y, x)) + 0x8000; }
+  else if (x >= -y) return arctan_poly(g, div14(y, x)) + 0x10000;
+  return 0xC000 - arctan_poly(g, div14(x, y));
+}
+
+/* Tempo do laço de Sqrt da BIOS (aproximações sucessivas por bisseção). */
+static int sqrt_cycles(uint32_t x) {
+  if (!x) return 53;
+  int c = 15;
+  uint32_t upper = x, bound = 1;
+  while (bound < upper) { upper >>= 1; bound <<= 1; c += 6; }
+  for (;;) {
+    c += 6;
+    upper = x;
+    uint32_t accum = 0, lower = bound;
+    for (;;) {
+      c += 5;
+      uint32_t old = lower;
+      if (lower <= upper >> 1) lower <<= 1;
+      if (old >= upper >> 1) break;
+    }
+    for (;;) {
+      c += 8;
+      accum <<= 1;
+      if (upper >= lower) { accum++; upper -= lower; }
+      if (lower == bound) break;
+      lower >>= 1;
+    }
+    uint32_t old_bound = bound;
+    bound = (bound + accum) >> 1;
+    if (bound >= old_bound) break;
+  }
+  return c;
+}
+
+/* CpuSet e CpuFastSet são código ARM de verdade na BIOS: o tempo é o do laço (cada unidade compara, lê, grava e desvia de volta, 3 ciclos) mais a parte fixa de cada variante, medida no
+ * mesmo laço da referência. O custo fixo de entrada e saída (swi_overhead) já foi cobrado. */
 static void cpu_set(GBA *g) {
   uint32_t src = g->r[0], dst = g->r[1], ctl = g->r[2];
   uint32_t n = ctl & 0x1FFFFF;
   bool fill = ctl & (1u << 24), word = ctl & (1u << 26);
+  int fixed, unit;
   if (word) {
     src &= ~3u; dst &= ~3u;
     uint32_t v = rd32(g, src);
     for (uint32_t i = 0; i < n; i++) { bus_write32(g, dst + 4 * i, fill ? v : rd32(g, src + 4 * i)); }
+    unit = fill ? 5 + c_stm(g, dst, 1) : 6 + c_ldm(g, src, 1) + c_stm(g, dst, 1);
+    fixed = fill ? 46 + c_ldm(g, src, 1) - 2 : 46;
   } else {
     src &= ~1u; dst &= ~1u;
     uint32_t v = rd16(g, src);
     for (uint32_t i = 0; i < n; i++) { bus_write16(g, dst + 2 * i, fill ? v : rd16(g, src + 2 * i)); }
+    unit = fill ? 5 + c_st(g, dst) : 6 + c_ld(g, src) + c_st(g, dst);
+    fixed = fill ? 50 + c_ld(g, src) - 2 : 45;
   }
-  g->extra_cycles += 2 * (int)n;
+  g->extra_cycles += fixed + (int)n * unit;
 }
 
 static void cpu_fast_set(GBA *g) {
@@ -73,7 +162,8 @@ static void cpu_fast_set(GBA *g) {
   bool fill = ctl & (1u << 24);
   uint32_t v = rd32(g, src);
   for (uint32_t i = 0; i < n; i++) bus_write32(g, dst + 4 * i, fill ? v : rd32(g, src + 4 * i));
-  g->extra_cycles += (int)n;
+  int unit = fill ? 5 + c_stm(g, dst, 8) : 6 + c_ldm(g, src, 8) + c_stm(g, dst, 8);
+  g->extra_cycles += (fill ? 56 + c_ld32(g, src) : 48) + (int)(n / 8) * unit;
 }
 
 /* Saída em fluxo, como a BIOS: WRAM grava bytes; a variante VRAM junta dois bytes e grava a
@@ -86,30 +176,41 @@ static void sink_put(Sink *s, uint32_t b) {
   else if (s->dst & 1) { bus_write16(s->g, s->dst ^ 1, s->hw | b << 8); }
   else s->hw = b;
   s->dst++;
-  s->g->extra_cycles++;
 }
 
+/* O tempo do LZ77 é o do laço da BIOS: 14 por volta, 18 a mais por bloco, 10 por byte copiado, mais os acessos à memória. */
 static void lz77(GBA *g, bool vram) {
   uint32_t src = g->r[0];
   Sink s = {g, g->r[1], vram, 0};
   uint32_t remaining = rd32(g, src) >> 8;
+  int cyc = 20 + s_ld(g, src, 4);
   src += 4;
   while (remaining) {
-    uint32_t flags = rd8(g, src++);
+    uint32_t flags = rd8(g, src);
+    cyc += 14 + s_ld(g, src, 1);
+    src++;
     for (int i = 0; i < 8 && remaining; i++, flags <<= 1) {
+      cyc += 14 + 18;
       if (flags & 0x80) {
-        uint32_t b0 = rd8(g, src++), b1 = rd8(g, src++);
+        uint32_t b0 = rd8(g, src), b1 = rd8(g, src + 1);
+        cyc += 2 * s_ld(g, src, 1);
+        src += 2;
         uint32_t len = (b0 >> 4) + 3, from = s.dst - (((b0 & 15) << 8) | b1) - 1;
-        for (; len && remaining; len--, remaining--, from++) {
-          uint32_t b = vram ? (rd16(g, from & ~1u) >> ((from & 1) * 8)) & 0xFF : rd8(g, from);
-          sink_put(&s, b);
+        for (; len; len--, from++) {
+          cyc += 10;
+          if (!remaining) break;
+          remaining--;
+          if (vram) { cyc += s_ld(g, from, 1) + ((s.dst & 1) ? s_st(g, s.dst) : 0) + 4; sink_put(&s, (rd16(g, from & ~1u) >> ((from & 1) * 8)) & 0xFF); }
+          else { cyc += s_ld(g, from, 1) + s_st(g, s.dst); sink_put(&s, rd8(g, from)); }
         }
       } else {
+        cyc += s_ld(g, src, 1) + (vram ? ((s.dst & 1) ? s_st(g, s.dst) : 0) : s_st(g, s.dst));
         sink_put(&s, rd8(g, src++));
         remaining--;
       }
     }
   }
+  g->extra_cycles += cyc;
   g->r[0] = src; g->r[1] = s.dst; g->r[3] = 0;
 }
 
@@ -218,7 +319,7 @@ static void ram_reset(GBA *g) {
 
 /* true = a instrução termina normalmente; false = repetir (esperando uma interrupção) */
 bool bios_swi(GBA *g, int num) {
-  g->extra_cycles += 40;
+  g->extra_cycles += swi_overhead(g);
   g->bios_open = 0xE3A02004; /* última instrução buscada pelo BIOS depois de uma chamada SWI */
   switch (num) {
   case 0x00: { /* SoftReset */
@@ -249,14 +350,16 @@ bool bios_swi(GBA *g, int num) {
   }
   case 0x06: div_result(g, (int32_t)g->r[0], (int32_t)g->r[1]); return true;
   case 0x07: div_result(g, (int32_t)g->r[1], (int32_t)g->r[0]); return true;
-  case 0x08: { uint32_t v = g->r[0], r = (uint32_t)sqrt((double)v); while ((uint64_t)r * r > v) r--; while ((uint64_t)(r + 1) * (r + 1) <= v) r++; g->r[0] = r; return true; }
-  case 0x09: g->r[0] = (uint32_t)arctan_poly((int32_t)g->r[0]); return true;
-  case 0x0A: {
-    double a = atan2((double)(int32_t)g->r[1], (double)(int32_t)g->r[0]);
-    if (a < 0) a += 2 * PI;
-    g->r[0] = (uint32_t)lrint(a / (2 * PI) * 65536.0) & 0xFFFF;
+  case 0x08: { /* Sqrt: o resultado é a raiz inteira; o tempo é o do laço de aproximações da BIOS */
+    uint32_t v = g->r[0], r = (uint32_t)sqrt((double)v);
+    while ((uint64_t)r * r > v) r--;
+    while ((uint64_t)(r + 1) * (r + 1) <= v) r++;
+    g->extra_cycles += sqrt_cycles(v);
+    g->r[0] = r;
     return true;
   }
+  case 0x09: g->r[0] = (uint32_t)arctan_poly(g, (int32_t)g->r[0]); return true;
+  case 0x0A: g->r[0] = (uint16_t)arctan2(g, (int32_t)g->r[0], (int32_t)g->r[1]); return true;
   case 0x0B: cpu_set(g); return true;
   case 0x0C: cpu_fast_set(g); return true;
   case 0x0D: g->r[0] = 0xBAAE187F; return true;

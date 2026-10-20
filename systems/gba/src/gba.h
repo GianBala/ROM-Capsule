@@ -144,6 +144,7 @@ void dma_trigger(GBA *g, int timing);                  /* 1 = VBlank, 2 = HBlank
 void dma_sound(GBA *g, int fifo);                      /* o FIFO A (0) ou B (1) pediu mais amostras */
 /* cpu.c */
 int cpu_step(GBA *g);
+int cpu_prefetch_stall(GBA *g, int wait); /* parte da espera de um acesso fora da ROM que o buffer de pré-busca absorve (cpu.c) */
 void cpu_reset(GBA *g);
 void cpu_irq(GBA *g);
 void cpu_set_mode(GBA *g, uint32_t mode);

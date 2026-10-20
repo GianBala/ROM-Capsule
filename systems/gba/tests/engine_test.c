@@ -328,6 +328,29 @@ int main(void) {
     }
   }
 
+  puts("== BIOS: tempo das chamadas (valores medidos no mGBA)");
+  { /* a chamada roda a partir da IWRAM: 1 da busca, 45 de entrada e saída e o que a rotina gasta */
+    static const struct { const char *nome; int swi; uint32_t r0, r1, r2; int ciclos; } T[] = {
+      {"Div 100 / 7 (4 passos de 13 ciclos)", 6, 100, 7, 0, 109},
+      {"CpuSet: 3 palavras copiadas", 0x0B, 0x03001000, 0x03002000, 3 | 1u << 26, 119},
+      {"CpuFastSet: preenche 16 palavras", 0x0C, 0x03001000, 0x03002000, 16 | 1u << 24, 130},
+      {"Sqrt de 65536", 8, 65536, 0, 0, 227},
+      {"ArcTan2(4096, 2048)", 0x0A, 4096, 2048, 0, 111},
+      {"GetBiosChecksum (custo fixo)", 0x0D, 0, 0, 0, 46},
+    };
+    for (unsigned k = 0; k < sizeof T / sizeof T[0]; k++) {
+      reset();
+      bus_write32(&g, 0x03000000, 0xEF000000u | (uint32_t)T[k].swi << 16);
+      cpu_set_cpsr(&g, 0x1F);
+      g.r[0] = T[k].r0; g.r[1] = T[k].r1; g.r[2] = T[k].r2;
+      g.pc = 0x03000000;
+      int total = cpu_step(&g) + g.extra_cycles;
+      char msg[96]; snprintf(msg, sizeof msg, "%s: %d ciclos", T[k].nome, T[k].ciclos);
+      if (total != T[k].ciclos) printf("obtido %d\n", total);
+      CHECK(total == T[k].ciclos, msg);
+    }
+  }
+
   puts("== barramento sem nada (open bus)");
   reset();
   cpu_set_cpsr(&g, 0x1F | F_I | F_F);

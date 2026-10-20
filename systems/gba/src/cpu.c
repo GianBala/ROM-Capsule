@@ -53,7 +53,7 @@ void cpu_reset(GBA *g) {
  * Com o buffer de pré-busca ligado e o código na ROM, as esperas de dados fora da ROM e dos ciclos internos são em parte absorvidas pela busca adiantada. */
 static inline int ws_of(const uint8_t *t, uint32_t a) { uint32_t r = a >> 24; return r < 16 ? t[r] : 0; }
 
-static int prefetch_stall(GBA *g, int wait) {
+int cpu_prefetch_stall(GBA *g, int wait) {
   uint32_t fr = g->pc >> 24;
   if (fr < 8 || fr > 15 || !g->prefetch) return wait;
   uint32_t pc = g->pc + (thumb(g) ? 4 : 8), dist = g->last_prefetch_pc - pc;
@@ -66,7 +66,7 @@ static int prefetch_stall(GBA *g, int wait) {
   wait -= g->ws_n16[fr] - s; /* este acesso era N e virou S */
   return wait - stall;       /* as próximas buscas sequenciais já estão no buffer */
 }
-static inline int data_stall(GBA *g, uint32_t a, int w) { return (a >> 24) < 8 ? prefetch_stall(g, w) : w; }
+static inline int data_stall(GBA *g, uint32_t a, int w) { return (a >> 24) < 8 ? cpu_prefetch_stall(g, w) : w; }
 /* leitura: o acesso, o ciclo interno e a espera; escrita: o acesso e a espera */
 static inline uint32_t ld8(GBA *g, uint32_t a) { g->cyc += data_stall(g, a, 2 + ws_of(g->ws_n16, a)); return bus_read8(g, a); }
 static inline uint32_t ld16(GBA *g, uint32_t a) { g->cyc += data_stall(g, a, 2 + ws_of(g->ws_n16, a)); return bus_read16(g, a); }
@@ -80,7 +80,7 @@ static inline uint32_t ldr_shalf(GBA *g, uint32_t a) { return (a & 1) ? (uint32_
 /* depois de um acesso a dados ou de uma multiplicação a busca seguinte é N, não S */
 static inline void seq_break(GBA *g) { g->cyc += g->fetch_n - g->fetch_s; }
 /* ciclos internos (multiplicação): passam pelo buffer de pré-busca */
-static inline void internal(GBA *g, int w) { g->cyc += prefetch_stall(g, w); }
+static inline void internal(GBA *g, int w) { g->cyc += cpu_prefetch_stall(g, w); }
 /* LDM/STM/PUSH/POP: a primeira palavra custa N e as outras S (o primeiro acesso já está no 1 + S da busca); lista vazia transfere 16 palavras */
 static void multi_cost(GBA *g, uint32_t a, int n, bool load, bool empty) {
   uint32_t r = a >> 24;

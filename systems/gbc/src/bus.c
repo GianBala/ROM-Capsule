@@ -79,7 +79,7 @@ bool gb_load(GB *g, const char *rom_path, const char *sav_path) {
   g->pc = 0x100;
   g->sp = 0xFFFE;
   if (g->cgb) { /* estado depois da BIOS do Game Boy Color: A = 0x11 é como o jogo sabe que está num Color */
-    g->r[7] = 0x11; g->f = 0x80;
+    g->r[7] = 0x11; g->f = 0x80; g->hdma_len = 0x7F; g->bcps = 0x80;
     g->r[0] = 0x00; g->r[1] = 0x00; g->r[2] = 0xFF; g->r[3] = 0x56; g->r[4] = 0x00; g->r[5] = 0x0D;
     for (int i = 0; i < 64; i += 2) { g->bgpal[i] = g->objpal[i] = 0xFF; g->bgpal[i + 1] = g->objpal[i + 1] = 0x7F; } /* branco */
   } else { /* estado depois da BIOS do Game Boy original */
@@ -87,8 +87,8 @@ bool gb_load(GB *g, const char *rom_path, const char *sav_path) {
     g->r[0] = 0x00; g->r[1] = 0x13; g->r[2] = 0x00; g->r[3] = 0xD8; g->r[4] = 0x01; g->r[5] = 0x4D;
   }
   g->sysclk = 0xABCC;
-  g->io[0x00] = 0x30; g->io[0x02] = 0x7E; g->io[0x07] = 0xF8; g->io[0x0F] = 0x01;
-  g->io[0x40] = 0x91; g->io[0x41] = 0x85; g->io[0x47] = 0xFC; g->io[0x48] = 0xFF; g->io[0x49] = 0xFF;
+  g->io[0x00] = g->cgb ? 0x30 : 0x00; g->io[0x02] = 0x7E; g->io[0x46] = 0xFF; g->io[0x07] = 0xF8; g->io[0x0F] = 0x01;
+  g->io[0x40] = 0x91; g->io[0x41] = 0x85; g->io[0x47] = 0xFC; if (!g->cgb) g->io[0x48] = g->io[0x49] = 0xFF;
   /* o vídeo logo depois da BIOS, em pleno VBlank: o Color na linha 144 (faltam 20 pontos), o original no fim da linha 153 (LY já lê 0, faltam 56) */
   g->ppu_mode = 1;
   g->ppu_phase = 3;
@@ -162,13 +162,16 @@ static inline void tima_inc(GB *g) {
   if (++g->io[0x05] == 0) g->tima_state = 1;
 }
 
+/* Registradores que respondem: os do Game Boy original e, no modo Color, os do Color. Os outros de FF00-FF7F leem 0xFF e ignoram escritas. */
+static bool io_known(const GB *g, uint8_t r) {
+  if ((r <= 0x07 && r != 0x03) || r == 0x0F || (r >= 0x10 && r <= 0x4B)) return true;
+  if (!g->cgb) return false;
+  return r == 0x4D || r == 0x4F || (r >= 0x51 && r <= 0x56) || (r >= 0x68 && r <= 0x6C) || r == 0x70 || r == 0x72 || r == 0x73 || (r >= 0x75 && r <= 0x77);
+}
+
 static uint8_t io_read(GB *g, uint16_t a) {
   uint8_t r = a & 0xFF;
-  if (!g->cgb) {
-    switch (r) { /* registradores que só existem no Color: no Game Boy original leem 0xFF */
-    case 0x4C ... 0x4D: case 0x4F ... 0x56: case 0x68 ... 0x6C: case 0x70: case 0x72 ... 0x77: return 0xFF;
-    }
-  }
+  if (!io_known(g, r)) return 0xFF;
   switch (r) {
   case 0x00: {
     uint8_t sel = g->io[0] & 0x30, v = 0x0F;
@@ -202,11 +205,7 @@ static uint8_t io_read(GB *g, uint16_t a) {
 
 static void io_write(GB *g, uint16_t a, uint8_t v) {
   uint8_t r = a & 0xFF;
-  if (!g->cgb) {
-    switch (r) {
-    case 0x4C ... 0x4D: case 0x4F ... 0x56: case 0x68 ... 0x6C: case 0x70: case 0x72 ... 0x77: return;
-    }
-  }
+  if (!io_known(g, r)) return;
   switch (r) {
   case 0x00: g->io[0] = v & 0x30; break;
   case 0x01: g->io[1] = v; serial_sb_write(g, v); break;

@@ -34,7 +34,7 @@ typedef struct GB {
   uint8_t r[8]; /* B C D E H L (unused) A */
   uint8_t f;
   uint16_t sp, pc;
-  bool ime, halted;
+  bool ime, halted, halt_bug;
   int ei_delay;
   uint8_t illegal_op;
 
@@ -57,6 +57,10 @@ typedef struct GB {
   uint8_t joy;
   uint16_t sysclk;
   int serial_cnt;
+  int mc;             /* ciclos de máquina emulados (só cresce; cpu_step devolve a diferença) */
+  uint8_t tima_state; /* estouro do TIMA: 0 normal, 1 = TIMA lê 0 e a recarga está pendente, 2 = acabou de recarregar (escritas no TIMA valem só em 0 e em 1) */
+  uint16_t dma_src;   /* DMA de OAM (FF46): endereço do próximo byte */
+  int dma_left, dma_wait; /* bytes que faltam (0 = parado) e ciclos de máquina até o primeiro byte */
   bool ser_linked, ser_master, ser_slave; /* cabo link (serial.c) */
   uint64_t ser_t0, ser_end, ser_slave_end, ser_polled;
   uint8_t ser_slave_in;
@@ -65,6 +69,8 @@ typedef struct GB {
   uint64_t dots;      /* tempo emulado, em ciclos de 4,19 MHz (o relógio do link) */
 
   int ppu_dot, ppu_mode, win_line, frame_cycles;
+  int ppu_ly, ppu_phase, ppu_mode0_dot; /* linha interna (0-153), fase da linha (0 varredura de OAM, 1 desenho, 2 HBlank, 3 VBlank) e o ponto em que o desenho acaba */
+  bool lyc_flag;                       /* bit de coincidência do STAT, guardado (muda com a linha e com a escrita do LYC) */
   bool stat_line, frame_ready;
   uint32_t fb[SCREEN_W * SCREEN_H];
   APU apu;
@@ -76,6 +82,8 @@ void gb_save(GB *g);
 void gb_free(GB *g);
 uint8_t gb_read(GB *g, uint16_t a);
 void gb_write(GB *g, uint16_t a, uint8_t v);
+uint8_t gb_cpu_read(GB *g, uint16_t a);       /* o que a CPU vê: com o bloqueio da VRAM e da OAM pelo vídeo e os conflitos de barramento do DMA de OAM */
+void gb_cpu_write(GB *g, uint16_t a, uint8_t v);
 void gb_tick(GB *g, int mcycles);
 void gb_run_frame(GB *g);
 void gb_set_joy(GB *g, uint8_t mask, bool down);
@@ -88,7 +96,8 @@ int cpu_step(GB *g);
 /* ppu.c */
 void ppu_tick(GB *g);
 void ppu_lcdc_write(GB *g, uint8_t old, uint8_t v);
-void ppu_stat_update(GB *g);
+void ppu_stat_write(GB *g, uint8_t v);
+void ppu_lyc_write(GB *g, uint8_t v);
 /* apu.c */
 void apu_reset(GB *g);
 void apu_tick(GB *g);

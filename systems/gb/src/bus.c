@@ -70,11 +70,14 @@ bool gb_load(GB *g, const char *rom_path, const char *sav_path) {
   g->r[7] = 0x01; g->f = 0xB0;
   g->r[0] = 0x00; g->r[1] = 0x13; g->r[2] = 0x00; g->r[3] = 0xD8; g->r[4] = 0x01; g->r[5] = 0x4D;
   g->sysclk = 0xABCC;
-  g->io[0x00] = 0x30; g->io[0x02] = 0x7E; g->io[0x07] = 0xF8; g->io[0x0F] = 0x01;
+  g->io[0x00] = 0x00; g->io[0x02] = 0x7E; g->io[0x46] = 0xFF; g->io[0x07] = 0xF8; g->io[0x0F] = 0x01;
   g->io[0x40] = 0x91; g->io[0x41] = 0x85; g->io[0x47] = 0xFC; g->io[0x48] = 0xFF; g->io[0x49] = 0xFF;
+  /* o vídeo logo depois da BIOS, em pleno VBlank: no fim da linha 153 (LY já lê 0, faltam 56 pontos) */
   g->ppu_mode = 1;
-  g->io[0x44] = 0x91;
-  g->ppu_dot = 0;
+  g->ppu_phase = 3;
+  g->ppu_ly = 154;
+  g->io[0x44] = 0;
+  g->ppu_dot = 448 - 56;
   for (int i = 0; i < SCREEN_W * SCREEN_H; i++) g->fb[i] = 0xFFFFFFFF;
   apu_reset(g);
   return true;
@@ -103,7 +106,24 @@ void gb_free(GB *g) {
   g->lock_fd = -1;
 }
 
+/* O sinal do timer é o bit do contador escolhido pelo TAC, ligado pelo bit de habilitação; o TIMA anda quando ele cai. */
+static const uint8_t tac_bit[4] = {9, 3, 5, 7};
+static inline bool timer_sig(const GB *g) {
+  uint8_t tac = g->io[0x07];
+  return (tac & 4) && ((g->sysclk >> tac_bit[tac & 3]) & 1);
+}
+/* Estouro: o TIMA fica 0 por um ciclo de máquina e só então recebe o TMA, com o pedido de interrupção. */
+static inline void tima_inc(GB *g) {
+  if (++g->io[0x05] == 0) g->tima_state = 1;
+}
+
+/* Registradores que existem no Game Boy original: o resto de FF00-FF7F não responde (lê 0xFF e ignora escritas). */
+static bool io_known(uint8_t r) {
+  return (r <= 0x07 && r != 0x03) || r == 0x0F || (r >= 0x10 && r <= 0x4B);
+}
+
 static uint8_t io_read(GB *g, uint16_t a) {
+  if (!io_known(a & 0xFF)) return 0xFF;
   switch (a & 0xFF) {
   case 0x00: {
     uint8_t sel = g->io[0] & 0x30, v = 0x0F;
@@ -115,7 +135,7 @@ static uint8_t io_read(GB *g, uint16_t a) {
   case 0x0F: return g->io[0x0F] | 0xE0;
   case 0x41: {
     bool on = g->io[0x40] & 0x80;
-    return 0x80 | (g->io[0x41] & 0x78) | (g->io[0x44] == g->io[0x45] ? 4 : 0) | (on ? g->ppu_mode : 0);
+    return 0x80 | (g->io[0x41] & 0x78) | (g->lyc_flag ? 4 : 0) | (on ? g->ppu_mode : 0);
   }
   case 0x10 ... 0x3F: return apu_read(g, a);
   default: return g->io[a & 0x7F];
@@ -123,6 +143,7 @@ static uint8_t io_read(GB *g, uint16_t a) {
 }
 
 static void io_write(GB *g, uint16_t a, uint8_t v) {
+  if (!io_known(a & 0xFF)) return;
   switch (a & 0xFF) {
   case 0x00: g->io[0] = v & 0x30; break;
   case 0x01: g->io[1] = v; serial_sb_write(g, v); break;
@@ -130,15 +151,27 @@ static void io_write(GB *g, uint16_t a, uint8_t v) {
     g->io[2] = v | 0x7E;
     serial_sc_write(g, v);
     break;
-  case 0x04: g->sysclk = 0; break;
+  case 0x04: { bool sig = timer_sig(g); g->sysclk = 0; if (sig) tima_inc(g); break; } /* zerar o contador pode derrubar o sinal do timer */
+  case 0x05:
+    if (g->tima_state == 2) break; /* no ciclo da recarga o TIMA é o TMA e não aceita escrita */
+    g->tima_state = 0;             /* escrever no ciclo em que ele lê 0 cancela a recarga e a interrupção */
+    g->io[0x05] = v;
+    break;
+  case 0x06:
+    g->io[0x06] = v;
+    if (g->tima_state == 2) g->io[0x05] = v; /* no ciclo da recarga o TIMA acompanha o TMA */
+    break;
+  case 0x07: { bool sig = timer_sig(g); g->io[0x07] = v | 0xF8; if (sig && !timer_sig(g)) tima_inc(g); break; }
   case 0x0F: g->io[0x0F] = v & 0x1F; break;
   case 0x40: { uint8_t old = g->io[0x40]; g->io[0x40] = v; ppu_lcdc_write(g, old, v); break; }
-  case 0x41: g->io[0x41] = v & 0x78; ppu_stat_update(g); break;
+  case 0x41: ppu_stat_write(g, v); break;
   case 0x44: break;
-  case 0x45: g->io[0x45] = v; ppu_stat_update(g); break;
-  case 0x46: /* OAM DMA, done instantly */
-    for (int i = 0; i < 0xA0; i++) g->oam[i] = gb_read(g, (v << 8) + i);
+  case 0x45: ppu_lyc_write(g, v); break;
+  case 0x46: /* DMA de OAM: o primeiro byte sai dois ciclos depois e cada um leva um ciclo; os conflitos de barramento valem desde a escrita */
     g->io[0x46] = v;
+    g->dma_src = (v >= 0xE0 ? v & 0xDF : v) << 8;
+    g->dma_left = 0xA0;
+    g->dma_wait = 2;
     break;
   case 0x10 ... 0x3F: apu_write(g, a, v); break;
   default: g->io[a & 0x7F] = v;
@@ -195,33 +228,77 @@ void gb_write(GB *g, uint16_t a, uint8_t v) {
   }
 }
 
+/* Barramentos do DMA de OAM: ROM, SRAM e WRAM dividem o barramento principal (0 = fora de conflito) e a VRAM tem o seu. */
+static int dma_bus(uint16_t a) {
+  switch (a >> 13) {
+  case 0: case 1: case 2: case 3: case 5: case 6: return 1;
+  case 4: return 2;
+  default: return 0;
+  }
+}
+static bool dma_blocks(const GB *g, uint16_t a) {
+  if (!g->dma_left) return false;
+  if (a >= 0xFE00 && a < 0xFF00) return true;
+  int b = dma_bus(g->dma_src);
+  return b && b == dma_bus(a);
+}
+
+/* O que a CPU enxerga: durante o DMA de OAM o barramento da origem e a própria OAM ficam fora (leem 0xFF e as escritas se perdem); a VRAM
+ * não aceita acesso no desenho (modo 3) e a OAM não aceita na varredura nem no desenho. */
+uint8_t gb_cpu_read(GB *g, uint16_t a) {
+  if (dma_blocks(g, a)) return 0xFF;
+  if (g->io[0x40] & 0x80) {
+    if (a >= 0x8000 && a < 0xA000 && g->ppu_phase == 1) return 0xFF;
+    if (a >= 0xFE00 && a < 0xFEA0 && g->ppu_phase < 2) return 0xFF;
+  }
+  return gb_read(g, a);
+}
+
+void gb_cpu_write(GB *g, uint16_t a, uint8_t v) {
+  if (dma_blocks(g, a)) return;
+  if (g->io[0x40] & 0x80) {
+    if (a >= 0x8000 && a < 0xA000 && g->ppu_phase == 1) return;
+    if (a >= 0xFE00 && a < 0xFEA0 && g->ppu_phase < 2) return;
+  }
+  gb_write(g, a, v);
+}
+
 void gb_set_joy(GB *g, uint8_t mask, bool down) {
   if (down && !(g->joy & mask)) g->io[0x0F] |= 0x10;
   if (down) g->joy |= mask;
   else g->joy &= ~mask;
 }
 
-void gb_tick(GB *g, int mcycles) {
-  static const uint8_t tac_bit[4] = {9, 3, 5, 7};
-  for (int i = 0; i < mcycles; i++) {
-    uint16_t old = g->sysclk;
-    g->sysclk += 4;
-    uint8_t tac = g->io[0x07];
-    if (tac & 4) {
-      int b = tac_bit[tac & 3];
-      if (((old >> b) & 1) && !((g->sysclk >> b) & 1) && ++g->io[0x05] == 0) {
-        g->io[0x05] = g->io[0x06];
-        g->io[0x0F] |= 4;
-      }
-    }
-    if (g->serial_cnt && --g->serial_cnt == 0) {
-      g->io[0x01] = 0xFF;
-      g->io[0x02] &= 0x7F;
-      g->io[0x0F] |= 8;
-    }
-    ppu_tick(g);
-    apu_tick(g);
+/* Um ciclo de máquina = 4 ciclos de 4,19 MHz: timer, DMA de OAM, serial, vídeo e áudio andam juntos. */
+static void mstep(GB *g) {
+  g->mc++;
+  bool sig = timer_sig(g);
+  g->sysclk += 4;
+  if (g->tima_state == 2) g->tima_state = 0;
+  else if (g->tima_state == 1) {
+    g->io[0x05] = g->io[0x06];
+    g->io[0x0F] |= 4;
+    g->tima_state = 2;
   }
+  if (sig && !timer_sig(g)) tima_inc(g);
+  if (g->serial_cnt && --g->serial_cnt == 0) {
+    g->io[0x01] = 0xFF;
+    g->io[0x02] &= 0x7F;
+    g->io[0x0F] |= 8;
+  }
+  if (g->dma_left) {
+    if (g->dma_wait) g->dma_wait--;
+    else {
+      g->oam[0xA0 - g->dma_left] = gb_read(g, g->dma_src++);
+      g->dma_left--;
+    }
+  }
+  ppu_tick(g);
+  apu_tick(g);
+}
+
+void gb_tick(GB *g, int mcycles) {
+  for (int i = 0; i < mcycles; i++) mstep(g);
   g->frame_cycles += mcycles * 4;
   g->dots += (uint64_t)mcycles * 4;
 }
@@ -231,6 +308,6 @@ void gb_run_frame(GB *g) {
   g->frame_cycles = 0;
   while (!g->frame_ready && g->frame_cycles < 2 * T_PER_FRAME) {
     if (g->link.enabled && serial_link_step(g)) return; /* esperando o outro jogo (cabo link) */
-    gb_tick(g, cpu_step(g));
+    cpu_step(g);
   }
 }

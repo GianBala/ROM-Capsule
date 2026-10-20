@@ -2,8 +2,10 @@
  * Três jeitos de uma ROM dizer o resultado:
  *   SERIAL  imprime pela porta serial e termina com "Passed" ou "Failed" (Blargg);
  *   FIB     executa LD B,B ao terminar, com B,C,D,E,H,L = 3,5,8,13,21,34 se passou (Mooneye, SameSuite);
- *   SHOT    a tela, depois de certo tempo, tem de ser igual à imagem de referência (hash FNV-1a dos pixels RGB da PNG do autor).
+ *   SHOT    a tela, depois de certo tempo, tem de ser igual à imagem de referência (hash FNV-1a dos pixels RGB da PNG do autor);
+ *   SRAM    o resultado que as ROMs de som de Blargg deixam na RAM do cartucho: A000 = 0 e o texto "Passed" em A004.
  * Uso: gbc_roms [--only TEXTO] [--dump PASTA]   (--dump grava a tela final de cada teste, um .ppm por teste, em PASTA) */
+#define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,7 +14,7 @@
 #include "game.h"
 #include "../src/gb.h"
 
-typedef enum { SERIAL, FIB, SHOT } Kind;
+typedef enum { SERIAL, FIB, SHOT, SRAM } Kind;
 typedef struct { int frame, hold; uint8_t mask; } Key;
 typedef struct {
   const char *path;
@@ -39,6 +41,18 @@ static const Test TESTS[] = {
     {BL "cpu_instrs/individual/10-bit ops.gb", SERIAL, 30},
     {BL "cpu_instrs/individual/11-op a,(hl).gb", SERIAL, 40},
     {BL "instr_timing/instr_timing.gb", SERIAL, 10},
+    {BL "cgb_sound/rom_singles/01-registers.gb", SRAM, 40},
+    {BL "cgb_sound/rom_singles/02-len ctr.gb", SRAM, 40},
+    {BL "cgb_sound/rom_singles/03-trigger.gb", SRAM, 40},
+    {BL "cgb_sound/rom_singles/04-sweep.gb", SRAM, 40},
+    {BL "cgb_sound/rom_singles/05-sweep details.gb", SRAM, 40},
+    {BL "cgb_sound/rom_singles/06-overflow on trigger.gb", SRAM, 40},
+    {BL "cgb_sound/rom_singles/07-len sweep period sync.gb", SRAM, 40},
+    {BL "cgb_sound/rom_singles/08-len ctr during power.gb", SRAM, 40},
+    {BL "cgb_sound/rom_singles/09-wave read while on.gb", SRAM, 40},
+    {BL "cgb_sound/rom_singles/10-wave trigger while on.gb", SRAM, 40},
+    {BL "cgb_sound/rom_singles/11-regs after power.gb", SRAM, 40},
+    {BL "cgb_sound/rom_singles/12-wave.gb", SRAM, 40},
     {BL "halt_bug.gb", SHOT, 5, 0x303CA999A88CFF5CULL},
     {"build/gbc-tests/cgb-acid2/cgb-acid2.gbc", SHOT, 5, 0x746C181DBC689B42ULL},
     {"build/gbc-tests/dmg-acid2/dmg-acid2.gb", SHOT, 5, 0x86DDCD28C5517AA0ULL},
@@ -123,7 +137,10 @@ static bool run(const Test *t, int idx, const char *dump, char *why, size_t why_
       g.apu.nbuf = 0;
       if (t->kind == SERIAL && (strstr(g.serial_log, "Passed") || strstr(g.serial_log, "Failed"))) break;
     }
-    if (t->kind == SERIAL) {
+    if (t->kind == SRAM) {
+      ok = g.sram && g.sram[0] == 0 && memmem(g.sram + 4, g.sram_size - 4, "Passed", 6);
+      snprintf(why, why_n, "A000 = %02X, texto: %.40s", g.sram ? g.sram[0] : 0xEE, g.sram ? (const char *)g.sram + 4 : "(sem RAM)");
+    } else if (t->kind == SERIAL) {
       ok = strstr(g.serial_log, "Passed") != NULL;
       snprintf(why, why_n, "serial: %s", g.serial_n ? (g.serial_n > 60 ? g.serial_log + g.serial_n - 60 : g.serial_log) : "(vazio)");
     } else {

@@ -2,8 +2,10 @@
  * O motor só conhece MBC3 e MBC5, então cada ROM é copiada para um arquivo temporário com o tipo de cartucho trocado para MBC3 com RAM.
  * Duas formas de uma ROM dizer o resultado:
  *   FIB   executa LD B,B ao terminar, com B,C,D,E,H,L = 3,5,8,13,21,34 se passou (Mooneye);
- *   SHOT  a tela, depois de certo tempo, tem de ser igual à imagem de referência (hash FNV-1a dos pixels RGB da PNG do autor).
+ *   SHOT  a tela, depois de certo tempo, tem de ser igual à imagem de referência (hash FNV-1a dos pixels RGB da PNG do autor);
+ *   SRAM  o resultado que as ROMs de som de Blargg deixam na RAM do cartucho: A000 = 0 e o texto "Passed" em A004.
  * Uso: gb_roms [--only TEXTO] */
+#define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,7 +14,7 @@
 #include "game.h"
 #include "../src/gb.h"
 
-typedef enum { FIB, SHOT } Kind;
+typedef enum { FIB, SHOT, SRAM } Kind;
 typedef struct {
   const char *path;
   Kind kind;
@@ -23,6 +25,18 @@ typedef struct {
 #define MN "build/gbc-tests/mooneye-test-suite/acceptance/"
 static const Test TESTS[] = {
     {"build/gbc-tests/dmg-acid2/dmg-acid2.gb", SHOT, 5, 0x86DDCD28C5517AA0ULL},
+    /* Blargg dmg_sound: o 10 (disparo da onda tocando) falha também no mGBA e fica de fora. */
+    {"build/gbc-tests/blargg/dmg_sound/rom_singles/01-registers.gb", SRAM, 40, 0},
+    {"build/gbc-tests/blargg/dmg_sound/rom_singles/02-len ctr.gb", SRAM, 40, 0},
+    {"build/gbc-tests/blargg/dmg_sound/rom_singles/03-trigger.gb", SRAM, 40, 0},
+    {"build/gbc-tests/blargg/dmg_sound/rom_singles/04-sweep.gb", SRAM, 40, 0},
+    {"build/gbc-tests/blargg/dmg_sound/rom_singles/05-sweep details.gb", SRAM, 40, 0},
+    {"build/gbc-tests/blargg/dmg_sound/rom_singles/06-overflow on trigger.gb", SRAM, 40, 0},
+    {"build/gbc-tests/blargg/dmg_sound/rom_singles/07-len sweep period sync.gb", SRAM, 40, 0},
+    {"build/gbc-tests/blargg/dmg_sound/rom_singles/08-len ctr during power.gb", SRAM, 40, 0},
+    {"build/gbc-tests/blargg/dmg_sound/rom_singles/09-wave read while on.gb", SRAM, 40, 0},
+    {"build/gbc-tests/blargg/dmg_sound/rom_singles/11-regs after power.gb", SRAM, 40, 0},
+    {"build/gbc-tests/blargg/dmg_sound/rom_singles/12-wave write while on.gb", SRAM, 40, 0},
     /* Mooneye (acceptance): os 60 que o motor passa (o mGBA passa 57 no original): temporização por ciclo de máquina de CALL, JP, RET, RST,
      * ADD SP,e; timer (borda do DIV, recarga do TIMA); DMA de OAM; EI; interrupções do STAT; bits não usados dos registradores. Os que
      * falham no mGBA também (outro modelo de aparelho, como dmg0, mgb e sgb, ou detalhes que nenhum dos dois cobre) ficam de fora. */
@@ -99,6 +113,12 @@ static bool run(const Test *t, char *why, size_t why_n) {
     for (int f = 0; f < frames; f++) {
       gb_run_frame(&g);
       g.apu.nbuf = 0;
+    }
+    if (t->kind == SRAM) {
+      ok = g.sram && g.sram[0] == 0 && memmem(g.sram + 4, g.sram_size - 4, "Passed", 6);
+      snprintf(why, why_n, "A000 = %02X, texto: %.40s", g.sram ? g.sram[0] : 0xEE, g.sram ? (const char *)g.sram + 4 : "(sem RAM)");
+      gb_free(&g);
+      return ok;
     }
     uint64_t h = screen_hash(&g);
     ok = h == t->hash;

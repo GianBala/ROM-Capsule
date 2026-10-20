@@ -151,7 +151,7 @@ static void io_write(GB *g, uint16_t a, uint8_t v) {
     g->io[2] = v | 0x7E;
     serial_sc_write(g, v);
     break;
-  case 0x04: { bool sig = timer_sig(g); g->sysclk = 0; if (sig) tima_inc(g); break; } /* zerar o contador pode derrubar o sinal do timer */
+  case 0x04: { bool sig = timer_sig(g), fs = (g->sysclk >> (APU_DBL(g) ? 13 : 12)) & 1; g->sysclk = 0; if (sig) tima_inc(g); if (fs) apu_div_event(g); break; } /* zerar o contador pode derrubar o sinal do timer e do sequenciador do som */
   case 0x05:
     if (g->tima_state == 2) break; /* no ciclo da recarga o TIMA é o TMA e não aceita escrita */
     g->tima_state = 0;             /* escrever no ciclo em que ele lê 0 cancela a recarga e a interrupção */
@@ -273,7 +273,10 @@ void gb_set_joy(GB *g, uint8_t mask, bool down) {
 static void mstep(GB *g) {
   g->mc++;
   bool sig = timer_sig(g);
+  int fsb = APU_DBL(g) ? 13 : 12;
+  bool fs = (g->sysclk >> fsb) & 1;
   g->sysclk += 4;
+  if (fs && !((g->sysclk >> fsb) & 1)) apu_div_event(g);
   if (g->tima_state == 2) g->tima_state = 0;
   else if (g->tima_state == 1) {
     g->io[0x05] = g->io[0x06];

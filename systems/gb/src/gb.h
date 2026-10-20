@@ -8,19 +8,23 @@
 enum { SCREEN_W = 160, SCREEN_H = 144, T_PER_FRAME = 70224 };
 enum { JOY_RIGHT = 1, JOY_LEFT = 2, JOY_UP = 4, JOY_DOWN = 8, JOY_A = 16, JOY_B = 32, JOY_SELECT = 64, JOY_START = 128 };
 enum { FZ = 0x80, FN = 0x40, FH = 0x20, FC = 0x10 };
+#define APU_CGB 0              /* o som segue o Color (1) ou o Game Boy original (0) */
+#define APU_DBL(g) 0  /* velocidade dupla: o sequenciador usa o bit 13 do DIV */
 
 typedef struct {
-  bool on, dac, len_en, sweep_en, sweep_neg;
-  int freq, shadow, len, vol, env_period, env_timer, env_dir;
+  bool on, dac, len_en, env_run, env_dir, sweep_on, sweep_neg, sweep_used;
+  int freq, shadow, len, vol, env_period, env_timer;
   int timer, pos, duty, level, sweep_period, sweep_shift, sweep_timer;
+  int sample, age; /* canal 3: a amostra vigente e há quantos ciclos a onda leu a RAM pela última vez */
   uint16_t lfsr;
 } Chan;
 
 typedef struct {
   uint8_t regs[0x30]; /* FF10-FF3F; wave RAM is regs[0x20..0x2F] */
   Chan ch[4];
-  bool power;
-  int fs_timer, fs_step, sample_acc;
+  bool power, skip;   /* skip: ao ligar o som com o bit do DIV alto, o primeiro passo do sequenciador é pulado */
+  int frame;          /* último passo do sequenciador de quadros (0-7) */
+  int sample_acc;
   float prev_l, prev_r, hp_l, hp_r;
   int16_t buf[2 * 2048]; /* stereo samples produced since the last drain */
   int nbuf;
@@ -103,3 +107,5 @@ void apu_reset(GB *g);
 void apu_tick(GB *g);
 uint8_t apu_read(GB *g, uint16_t a);
 void apu_write(GB *g, uint16_t a, uint8_t v);
+void apu_div_event(GB *g);          /* o bit do DIV que clica o sequenciador de quadros caiu */
+uint8_t apu_pcm(const GB *g, int which); /* PCM12 (0) e PCM34 (1) do Color */

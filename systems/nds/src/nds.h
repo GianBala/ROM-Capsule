@@ -97,7 +97,7 @@ typedef struct {
 } Wifi;
 
 /* ---------------- 3D ---------------- */
-typedef struct { double x, y, z, w, s, t, r, g, b; } CV; /* vértice no espaço de recorte */
+struct Vtx;
 struct Poly;
 
 typedef struct {
@@ -115,34 +115,39 @@ typedef struct {
   /* escrita direta nas portas de comando */
   int dcmd, dpn;
   uint32_t dparam[32];
-  /* atributos */
-  uint32_t polyattr, polyattr_next, texparam, pltt_base;
-  uint32_t dif_amb, spe_emi, light_color[4];
-  int32_t light_dir[4][3];
+  /* atributos e estado do vértice (os valores são os do aparelho: cores de 5 bits, normais de 10, coordenadas de textura em 12.4) */
+  uint32_t polyattr, polyattr_next, cur_polyattr, texparam, pltt_base;
+  uint8_t mat_dif[3], mat_amb[3], mat_spe[3], mat_emi[3], light_color[4][3];
+  bool use_shine;
+  int16_t light_dir[4][3], normal[3];
+  int32_t spec_recip[4];
   uint8_t shine[128];
-  int vr, vg, vb;                 /* cor atual, 5 bits por canal */
-  uint32_t cur_c;
-  int32_t tex_s_raw, tex_t_raw;
-  int32_t vx, vy, vz;
-  uint32_t vtx_kind;
-  bool in_begin;
-  int strip_parity;
-  CV pvx[4];
-  int npv;
-  int viewport[4];
+  uint8_t vcol[3];
+  int16_t cur_vtx[3], tc[2], raw_tc[2];
+  int polymode, vnum_in_poly, consecutive;
+  struct Vtx *tvtx;               /* quatro vértices de trabalho do polígono em montagem */
+  struct Poly *last_strip;
+  uint32_t viewport[6];
+  uint32_t zero_dot_w;            /* limite de W do registrador 0x04000610 */
   uint32_t gxstat;
   bool swap_pending, fifo_activity;
+  uint32_t flush_attr;            /* parâmetro do SWAP_BUFFERS: bit 0 ordenação manual, bit 1 buffer de W */
   uint32_t disp3dcnt;
-  uint32_t clear_color, clear_depth, fog_color, fog_offset;
+  uint32_t clear_color, clear_depth, clear_off, fog_color, fog_offset;
   uint8_t fog_table[32];
   uint16_t toon[32];
   uint16_t edge[8];
   uint8_t alpha_ref;
   int32_t pos_result[4], vec_result[3];
-  /* listas de polígonos: [0] sendo montada, [1] para renderizar */
-  struct Poly *list[2];
-  int npoly[2];
-  uint32_t swapflags[2];
+  /* memória de vértices e de polígonos (duas bancadas): [cur] sendo montada, a outra é a que se renderiza */
+  struct Vtx *vram[2];
+  struct Poly *pram[2];
+  int cur_bank, nvert, npoly, nopaque;
+  struct Poly **rlist;            /* polígonos a renderizar, em ordem */
+  int nrender;
+  uint32_t rdisp, ralpha_ref, rclear_color, rclear_depth, rclear_off, rfog_color, rfog_offset;
+  uint8_t rfog_table[32];
+  uint16_t rtoon[32], redge[8];
 } Gpu3D;
 
 /* ---------------- máquina ---------------- */

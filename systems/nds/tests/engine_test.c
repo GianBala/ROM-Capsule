@@ -18,7 +18,7 @@ static NDS G;
 #define A7 (&G.c7)
 
 static void reset(void) {
-  if (G.g3.list[0]) g3_free(&G);
+  if (G.g3.vram[0]) g3_free(&G);
   memset(&G, 0, sizeof G);
   g3_init(&G);
   cpu_reset(A9, &G, true);
@@ -1052,7 +1052,7 @@ static void boot_tests(void) {
   tmp_path(sav, sizeof sav, "teste.sav");
   write_file(path, rom, sizeof rom);
   remove(sav);
-  if (G.g3.list[0]) g3_free(&G);
+  if (G.g3.vram[0]) g3_free(&G);
   CHECK(nds_load(&G, path, sav), "nds_load aceita a ROM sintética");
   CHECK(rd9(0x02000800) == P_boot9[0] && rd7(0x037F8000) == P_boot7[0], "os binários do ARM9 e do ARM7 são copiados para o endereço de carga (o do ARM7 vai para a WRAM dele)");
   CHECK(A9->pc == 0x02000800 && A7->pc == 0x037F8000, "cada processador começa no seu ponto de entrada");
@@ -1706,6 +1706,28 @@ static long file_size(const char *path) {
 }
 
 static void review_tests(void) {
+  puts("== 3D: recorte e limite de polígonos");
+  g3_setup();
+  for (int i = 0; i < 2100; i++) { /* terreno fora da tela: recortado pelos seis planos, não ocupa vaga na lista de 2.048 polígonos */
+    G3(OP_POLYATTR, ATTR_BOTH);
+    G3(OP_COLOR, 0x03E0);
+    G3(OP_BEGIN, 0);
+    vtx(0x7000, 0, 0); vtx(0x7800, 0, 0); vtx(0x7400, 0x800, 0);
+    G3(OP_END, 0);
+  }
+  tri(ATTR_BOTH, 0x001F, 0, false);
+  g3_frame();
+  CHECK(alpha3(128, 100) == 31 && col3(128, 100) == 0x001F, "2100 polígonos fora da tela não enchem a lista: o triângulo enviado depois aparece");
+  CHECK(!(G.g3.disp3dcnt & (1u << 13)), "e o excesso de polígonos/vértices (bit 13 do DISP3DCNT) não foi ligado");
+  g3_setup();
+  G3(OP_POLYATTR, ATTR_BOTH);
+  G3(OP_COLOR, 0x001F);
+  G3(OP_BEGIN, 0);
+  vtx(-0x800, -0x800, 0); vtx(0x6000, -0x800, 0); vtx(0, 0x800, 0); /* cruza o plano da direita: o pedaço de dentro é desenhado */
+  G3(OP_END, 0);
+  g3_frame();
+  CHECK(alpha3(128, 100) == 31, "polígono que cruza um plano lateral é recortado e a parte visível aparece");
+
   puts("== 3D: contorno de aresta enorme");
   g3_setup();
   G3(OP_SCALE, 0x7FFFFFFF); G3(OP_SCALE, 0x1000); G3(OP_SCALE, 0x1000); /* x vezes 524288: as arestas saem muito além da tela */
@@ -1715,7 +1737,7 @@ static void review_tests(void) {
   vtx(-0x800, 0, 0); vtx(0x800, 0, 0); vtx(0, 0x800, 0);
   G3(OP_END, 0);
   g3_frame();
-  CHECK(alpha3(10, 96) == 31 && alpha3(128, 96) == 31 && alpha3(250, 96) == 31, "aresta horizontal que atravessa a tela e passa de milhões de pixels: a linha é desenhada inteira dentro da tela, sem buracos");
+  CHECK(alpha3(10, 95) == 31 && alpha3(128, 95) == 31 && alpha3(250, 95) == 31, "aresta horizontal que atravessa a tela e passa de milhões de pixels: depois do recorte a linha (a última linha do polígono, y = 95) é desenhada inteira, sem buracos");
 
   puts("== registradores escritos por 8 ou 16 bits");
   reset();
@@ -1859,6 +1881,24 @@ static void review_tests(void) {
   CHECK(G.reset_requested, "SWI 0 (SoftReset) pede o reinício da máquina");
   nds_run_frame(&G);
   CHECK((uint64_t)G.now == before, "com o pedido de reinício pendente o quadro não anda (quem roda o jogo reinicia)");
+
+  puts("== vídeo 2D: camada 3D e mistura");
+  /* camada 3D opaca sobre um alvo 2 com coeficiente 0: o pixel 3D opaco fica como está (a mistura vale o alfa do pixel 3D, 31 = opaco) */
+  ppu_reset();
+  fill_tile4(0x06000000, 1, 2);                   /* a camada de baixo é verde */
+  for (int i = 0; i < 32; i++) W9H(0x06000800 + 2 * i, 1);
+  W9(0x04000000, 0x00010100 | 0x08 | 0x200);     /* BG0 é o 3D, BG1 é de texto */
+  W9H(0x0400000A, 0x0100);                        /* BG1: mapa em 0x800 */
+  W9H(0x04000008, 0x0000);
+  for (int x = 0; x < 256; x++) G.fb3d[x] = (31u << 24) | 63u;       /* 3D: vermelho opaco na linha 0 */
+  G.fb3d_valid = true;
+  W9H(0x04000050, 0x0001 | 0x0040 | 0x0200);      /* BG0 alvo 1, alfa, BG1 alvo 2 */
+  W9H(0x04000052, 0 | (16 << 8));                 /* EVA = 0, EVB = 16 */
+  line_of(0);
+  CHECK(PIX(0, 0, 0) == 0xFFFF0000, "3D opaco sobre alvo 2 com EVA = 0 continua vermelho (a mistura vale o alfa 31 do pixel 3D, não o BLDALPHA)");
+  for (int x = 0; x < 256; x++) G.fb3d[x] = (15u << 24) | 63u;       /* alfa 15: mistura 16/32 com o fundo de texto */
+  line_of(0);
+  CHECK(PIX(0, 0, 0) == 0xFF827D00, "3D com alfa 15 sobre alvo 2: (63 * 16 + 0 * 16 + 16) >> 5 = 32 de vermelho e 31 de verde, a mistura com a camada de baixo");
 
   puts("== vídeo 2D: bit 15 da cor de paleta");
   ppu_reset();

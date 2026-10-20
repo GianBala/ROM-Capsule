@@ -202,7 +202,11 @@ static void io9_w32(NDS *n, uint32_t a, uint32_t v, uint32_t mask) {
       if (mask & 0xFFFF) n->dispstat[0] = (n->dispstat[0] & ~(mask & 0xFFB8)) | (v & mask & 0xFFB8);
       return;
     }
-    if (!e && o == 0x60) { n->g3.disp3dcnt = (n->g3.disp3dcnt & ~mask) | (v & mask); return; }
+    if (!e && o == 0x60) { /* DISP3DCNT: os bits 12 e 13 só são limpos escrevendo 1 neles (e não são gravados) */
+      uint32_t old = n->g3.disp3dcnt, nv = (old & ~mask) | (v & mask);
+      n->g3.disp3dcnt = (nv & 0x4FFF) | (old & 0x3000 & ~(v & mask & 0x3000));
+      return;
+    }
     if (!e && o == 0x64) { n->dispcapcnt = (n->dispcapcnt & ~mask) | (v & mask); return; }
     if (o == 0x68 && e == 0) { n->mmem_fifo_data = v; return; }
     uint32_t cur = eng_r32(n, e, o), nv = (cur & ~mask) | (v & mask);

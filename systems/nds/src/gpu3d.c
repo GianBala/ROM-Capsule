@@ -1,3 +1,17 @@
+/* Motor 3D do Nintendo DS: geometria e rasterizador por software.
+ *
+ * Este arquivo foi escrito lendo o código do melonDS (GPU3D.cpp, GPU3D_Soft.h e GPU3D_Soft.cpp, commit 906e9eb) e contém trechos traduzidos dele de C++ para C e adaptados
+ * a este motor, entre eles a configuração das arestas (slope_setup), o reaproveitamento de vértices das tiras de quadriláteros e partes da rasterização por linha.
+ * É, portanto, uma obra derivada do melonDS (https://github.com/melonDS-emu/melonDS):
+ *
+ *   Copyright 2016-2026 melonDS team (o código original)
+ *   Copyright (C) 2026 GianBala (a tradução e as adaptações para o ROM Capsule; arquivo modificado em 2026)
+ *
+ * This file is part of ROM Capsule. ROM Capsule is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published
+ * by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License (the LICENSE file) for more details.
+ */
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -7,14 +21,27 @@
 
 /* Motor 3D: comandos de geometria (executados na hora, sem modelar o tempo da FIFO) e rasterizador por software. */
 
-enum { MAX_POLYS = 2048 };
+enum { MAX_POLYS = 2048, MAX_VERTS = 6144 };
 
-typedef struct { float x, y, z, w, s, t, r, g, b; } RV;
+/* Vértice e polígono como o aparelho os guarda: posição de recorte inteira, cor de 5 bits em 20.12 (para o recorte interpolar), coordenadas de
+ * textura em 12.4, posição final de tela inteira e cor final de 9 bits. */
+typedef struct Vtx {
+  int32_t pos[4];
+  int32_t col[3];
+  int16_t tc[2];
+  bool clipped;
+  int32_t fx, fy;
+  int32_t fcol[3];
+} Vtx;
+
 typedef struct Poly {
-  int nv;
   uint32_t attr, tex, pltt;
-  RV v[10];
-  float ymin;
+  int nv;
+  Vtx *v[10];
+  bool facing, translucent, shadow_mask, shadow, degenerate, wbuf;
+  int vtop, vbot, ytop, ybot, xtop, xbot;
+  uint32_t sortkey;
+  int32_t fz[10], fw[10];
 } Poly;
 
 /* ---------------- matrizes (20.12) ---------------- */
@@ -60,23 +87,325 @@ static void mtx_mult(Gpu3D *g, const int32_t *s) {
 static inline int32_t sx10(uint32_t v) { return (int32_t)(v << 22) >> 22; }
 static inline int32_t sx16(uint32_t v) { return (int16_t)v; }
 
+/* os produtos do aparelho são de 32 bits e dão a volta */
+static inline int32_t wrap(int64_t v) { return (int32_t)(uint32_t)(uint64_t)v; }
+
 void g3_init(NDS *n) {
   Gpu3D *g = &n->g3;
   memset(g, 0, sizeof *g);
-  g->list[0] = calloc(MAX_POLYS, sizeof(Poly));
-  g->list[1] = calloc(MAX_POLYS, sizeof(Poly));
+  for (int b = 0; b < 2; b++) {
+    g->vram[b] = calloc(MAX_VERTS, sizeof(Vtx));
+    g->pram[b] = calloc(MAX_POLYS, sizeof(Poly));
+  }
+  g->rlist = calloc(MAX_POLYS, sizeof(Poly *));
+  g->tvtx = calloc(4, sizeof(Vtx));
   memcpy(g->proj, IDENT, 64); memcpy(g->pos, IDENT, 64); memcpy(g->vec, IDENT, 64); memcpy(g->tex, IDENT, 64);
   memcpy(g->clip, IDENT, 64);
   memcpy(g->proj_stack, IDENT, 64); memcpy(g->tex_stack, IDENT, 64);
-  g->viewport[0] = 0; g->viewport[1] = 0; g->viewport[2] = 255; g->viewport[3] = 191;
-  g->polyattr = g->polyattr_next = 0x001F0000;
-  g->vr = g->vg = g->vb = 31;
+  g->viewport[0] = 0; g->viewport[1] = 191; g->viewport[2] = 255; g->viewport[3] = 0; g->viewport[4] = 256; g->viewport[5] = 192;
+  g->polyattr = g->polyattr_next = g->cur_polyattr = 0x001F0000;
+  g->vcol[0] = g->vcol[1] = g->vcol[2] = 31;
+  g->zero_dot_w = 0xFFFFFF;
+  g->clear_color = 0x3F000000;
+  g->clear_depth = 0x7FFF;
 }
 
 void g3_free(NDS *n) {
-  free(n->g3.list[0]);
-  free(n->g3.list[1]);
-  n->g3.list[0] = n->g3.list[1] = NULL;
+  Gpu3D *g = &n->g3;
+  for (int b = 0; b < 2; b++) { free(g->vram[b]); free(g->pram[b]); g->vram[b] = NULL; g->pram[b] = NULL; }
+  free(g->rlist);
+  free(g->tvtx);
+  g->rlist = NULL;
+  g->tvtx = NULL;
+}
+
+/* ---------------- iluminação ---------------- */
+
+/* A conta do aparelho, bit a bit: o vetor normal passa pela matriz de vetores em 1.0.10, o produto escalar descarta 9 bits antes de somar, o
+ * difuso é truncado em 20 bits antes de entrar na cor, o especular usa uma tabela de brilho (ou o quadrado do vetor intermediário) e o ambiente é
+ * um deslocamento simples. */
+static void calc_lighting(Gpu3D *g) {
+  if ((g->texparam >> 30) == 2) {
+    g->tc[0] = (int16_t)(g->raw_tc[0] + (((int64_t)g->normal[0] * g->tex[0] + (int64_t)g->normal[1] * g->tex[4] + (int64_t)g->normal[2] * g->tex[8]) >> 21));
+    g->tc[1] = (int16_t)(g->raw_tc[1] + (((int64_t)g->normal[0] * g->tex[1] + (int64_t)g->normal[1] * g->tex[5] + (int64_t)g->normal[2] * g->tex[9]) >> 21));
+  }
+  int32_t nt[3];
+  for (int k = 0; k < 3; k++) {
+    int32_t sum = wrap((int64_t)g->normal[0] * g->vec[k] + (int64_t)g->normal[1] * g->vec[4 + k] + (int64_t)g->normal[2] * g->vec[8 + k]);
+    nt[k] = (int32_t)((uint32_t)sum << 9) >> 21;
+  }
+  uint32_t buf[3] = {(uint32_t)g->mat_emi[0] << 14, (uint32_t)g->mat_emi[1] << 14, (uint32_t)g->mat_emi[2] << 14};
+  for (int i = 0; i < 4; i++) {
+    if (!(g->cur_polyattr & (1u << i))) continue;
+    int32_t dot = ((g->light_dir[i][0] * nt[0]) >> 9) + ((g->light_dir[i][1] * nt[1]) >> 9) + ((g->light_dir[i][2] * nt[2]) >> 9);
+    int32_t shine;
+    if (dot > 0) {
+      int32_t dd = (int32_t)((uint32_t)dot << 21) >> 21; /* difuso: 11 bits com sinal, produtos truncados a 20 bits antes de somar */
+      for (int c = 0; c < 3; c++) buf[c] += (uint32_t)(g->mat_dif[c] * g->light_color[i][c] * dd) & 0xFFFFF;
+      dot += nt[2]; /* especular: o vetor intermediário, ao quadrado em 10 bits */
+      dot = (int32_t)((uint32_t)dot << 21) >> 21;
+      dot = ((dot * dot) >> 10) & 0x3FF;
+      shine = ((dot * g->spec_recip[i]) >> 8) - (1 << 9);
+      if (shine < 0) shine = 0;
+      else {
+        shine = (int32_t)((uint32_t)shine << 18) >> 18;
+        if (shine < 0) shine = 0;
+        else if (shine > 0x1FF) shine = 0x1FF;
+      }
+    } else shine = 0;
+    if (g->use_shine) shine = g->shine[shine >> 2] << 1;
+    for (int c = 0; c < 3; c++) buf[c] += ((uint32_t)(g->mat_spe[c] * shine) + ((uint32_t)g->mat_amb[c] << 9)) * g->light_color[i][c];
+  }
+  for (int c = 0; c < 3; c++) g->vcol[c] = (buf[c] >> 14) > 31 ? 31 : (uint8_t)(buf[c] >> 14);
+}
+
+/* ---------------- recorte ---------------- */
+
+/* Ponto onde o segmento vin->vout cruza o plano `comp` (|x| = w, do lado `plane`), com os atributos interpolados em inteiros. */
+static void clip_seg(Vtx *out, const Vtx *vin, const Vtx *vout, int comp, int plane) {
+  int32_t num32 = vin->pos[3] - plane * vin->pos[comp];
+  int64_t num = num32;
+  int32_t den = (int32_t)(num - ((int64_t)vout->pos[3] - plane * vout->pos[comp]));
+#define LERP(dst, a, b) ((den) ? (dst)((a) + (((int64_t)((b) - (a)) * num) / den)) : (dst)(a))
+  for (int k = 0; k < 4; k++)
+    if (k != comp) out->pos[k] = (int32_t)LERP(int32_t, vin->pos[k], vout->pos[k]);
+  out->pos[comp] = plane * out->pos[3];
+  for (int k = 0; k < 3; k++) out->col[k] = (int32_t)LERP(int32_t, vin->col[k], vout->col[k]);
+  for (int k = 0; k < 2; k++) out->tc[k] = (int16_t)LERP(int16_t, vin->tc[k], vout->tc[k]);
+#undef LERP
+  out->clipped = true;
+}
+
+/* Recorta contra um plano (primeiro o lado positivo, depois o negativo). Um polígono que cruza o plano distante some, a menos que o atributo
+ * peça os que o cruzam. */
+static int clip_plane(Vtx *v, int n, int comp, int start, uint32_t attr) {
+  Vtx tmp[10];
+  int c = start;
+  if (start == 2) { tmp[0] = v[0]; tmp[1] = v[1]; }
+  for (int i = start; i < n; i++) {
+    int prev = i - 1, next = i + 1;
+    if (prev < 0) prev = n - 1;
+    if (next >= n) next = 0;
+    Vtx vt = v[i];
+    if (vt.pos[comp] > vt.pos[3]) {
+      if (comp == 2 && !(attr & (1u << 12))) return 0;
+      if (v[prev].pos[comp] <= v[prev].pos[3]) { clip_seg(&tmp[c], &vt, &v[prev], comp, 1); c++; }
+      if (v[next].pos[comp] <= v[next].pos[3]) { clip_seg(&tmp[c], &vt, &v[next], comp, 1); c++; }
+    } else tmp[c++] = vt;
+  }
+  n = c;
+  c = start;
+  for (int i = start; i < n; i++) {
+    int prev = i - 1, next = i + 1;
+    if (prev < 0) prev = n - 1;
+    if (next >= n) next = 0;
+    Vtx vt = tmp[i];
+    if (vt.pos[comp] < -vt.pos[3]) {
+      if (tmp[prev].pos[comp] >= -tmp[prev].pos[3]) { clip_seg(&v[c], &vt, &tmp[prev], comp, -1); c++; }
+      if (tmp[next].pos[comp] >= -tmp[next].pos[3]) { clip_seg(&v[c], &vt, &tmp[next], comp, -1); c++; }
+    } else v[c++] = vt;
+  }
+  for (int i = 0; i < c; i++)
+    for (int k = 0; k < 3; k++) { v[i].col[k] &= ~0xFFF; v[i].col[k] += 0xFFF; }
+  return c;
+}
+
+/* ---------------- vértices e polígonos ---------------- */
+
+static void submit_polygon(Gpu3D *g) {
+  Vtx cv[10];
+  Vtx *reused[2] = {NULL, NULL};
+  int clipstart = 0, lastpolyverts = 0;
+  int nverts = (g->polymode & 1) ? 4 : 3;
+  Vtx *t = g->tvtx;
+  uint32_t attr = g->cur_polyattr;
+
+  /* descarte pela face: o vetor normal da face no espaço de recorte, reduzido de 4 em 4 bits até caber em 32 bits */
+  int64_t nx = ((int64_t)(t[0].pos[1] - t[1].pos[1]) * (t[2].pos[3] - t[1].pos[3])) - ((int64_t)(t[0].pos[3] - t[1].pos[3]) * (t[2].pos[1] - t[1].pos[1]));
+  int64_t ny = ((int64_t)(t[0].pos[3] - t[1].pos[3]) * (t[2].pos[0] - t[1].pos[0])) - ((int64_t)(t[0].pos[0] - t[1].pos[0]) * (t[2].pos[3] - t[1].pos[3]));
+  int64_t nz = ((int64_t)(t[0].pos[0] - t[1].pos[0]) * (t[2].pos[1] - t[1].pos[1])) - ((int64_t)(t[0].pos[1] - t[1].pos[1]) * (t[2].pos[0] - t[1].pos[0]));
+  while ((((nx >> 31) ^ (nx >> 63)) != 0) || (((ny >> 31) ^ (ny >> 63)) != 0) || (((nz >> 31) ^ (nz >> 63)) != 0)) { nx >>= 4; ny >>= 4; nz >>= 4; }
+  int64_t dot = (int64_t)t[1].pos[0] * nx + (int64_t)t[1].pos[1] * ny + (int64_t)t[1].pos[3] * nz;
+  bool facing = dot <= 0;
+  if (dot < 0 && !(attr & (1u << 7))) { g->last_strip = NULL; return; }
+  if (dot > 0 && !(attr & (1u << 6))) { g->last_strip = NULL; return; }
+
+  /* em tiras o polígono pode ficar com os dois últimos vértices (já recortados) do anterior, se forem do mesmo tipo e inteiros */
+  Poly *ls = g->last_strip;
+  if (g->polymode >= 2 && ls) {
+    int id0, id1;
+    if (g->polymode == 2) { id0 = (g->consecutive & 1) ? 2 : 0; id1 = (g->consecutive & 1) ? 1 : 2; lastpolyverts = 3; }
+    else { id0 = 3; id1 = 2; lastpolyverts = 4; }
+    if (ls->nv == lastpolyverts && !ls->v[id0]->clipped && !ls->v[id1]->clipped) {
+      reused[0] = ls->v[id0];
+      reused[1] = ls->v[id1];
+      cv[0] = *reused[0];
+      cv[1] = *reused[1];
+      clipstart = 2;
+    }
+  }
+  for (int i = clipstart; i < nverts; i++) cv[i] = t[i];
+
+  /* recorta: Z, depois Y, depois X */
+  nverts = clip_plane(cv, nverts, 2, clipstart, attr);
+  if (nverts) nverts = clip_plane(cv, nverts, 1, clipstart, attr);
+  if (nverts) nverts = clip_plane(cv, nverts, 0, clipstart, attr);
+  if (nverts == 0) { g->last_strip = NULL; return; }
+
+  /* a memória de polígonos e a de vértices têm limite: o excesso é descartado e liga o bit 13 do DISP3DCNT */
+  if (g->npoly >= MAX_POLYS || g->nvert + nverts > MAX_VERTS) {
+    g->last_strip = NULL;
+    g->disp3dcnt |= 1u << 13;
+    return;
+  }
+
+  /* posição de tela inteira: W de 24 bits, divisão de 32 bits (W > 0xFFFF perde 1 bit), resultado nos 9 e 8 bits baixos */
+  for (int i = clipstart; i < nverts; i++) {
+    Vtx *v = &cv[i];
+    v->pos[3] &= 0x00FFFFFF;
+    uint32_t px, py, w = (uint32_t)v->pos[3];
+    if (w == 0) { px = 0; py = 0; }
+    else {
+      px = (uint32_t)v->pos[0] + w;
+      py = (uint32_t)(-v->pos[1]) + w;
+      uint32_t den = w;
+      if (w > 0xFFFF) { px >>= 1; py >>= 1; den >>= 1; }
+      den <<= 1;
+      px = ((px * g->viewport[4]) / den) + g->viewport[0];
+      py = ((py * g->viewport[5]) / den) + g->viewport[3];
+    }
+    v->fx = px & 0x1FF;
+    v->fy = py & 0xFF;
+  }
+
+  /* ponto de profundidade zero: todos os vértices na mesma posição de tela e com W acima do limite do registrador 0x04000610 */
+  if (!(attr & (1u << 13))) {
+    bool zerodot = true, allbehind = true;
+    for (int i = 0; i < nverts; i++) {
+      if (cv[i].fx != cv[0].fx || cv[i].fy != cv[0].fy) { zerodot = false; break; }
+      if ((uint32_t)cv[i].pos[3] <= g->zero_dot_w) { allbehind = false; break; }
+    }
+    if (zerodot && allbehind) { g->last_strip = NULL; return; }
+  }
+
+  /* o polígono de verdade */
+  Poly *p = &g->pram[g->cur_bank][g->npoly++];
+  memset(p, 0, sizeof *p);
+  p->attr = attr;
+  p->tex = g->texparam;
+  p->pltt = g->pltt_base;
+  p->facing = facing;
+  uint32_t texfmt = (g->texparam >> 26) & 7, alpha = (attr >> 16) & 31;
+  p->translucent = texfmt == 1 || texfmt == 6 || (alpha > 0 && alpha < 31);
+  p->shadow_mask = (attr & 0x3F000030) == 0x30;
+  p->shadow = (attr & 0x30) == 0x30 && !p->shadow_mask;
+  if (!p->translucent) g->nopaque++;
+  Vtx *vram = g->vram[g->cur_bank];
+  if (g->last_strip && clipstart > 0) {
+    if (nverts == lastpolyverts) { p->v[0] = reused[0]; p->v[1] = reused[1]; }
+    else {
+      vram[g->nvert] = *reused[0];
+      p->v[0] = &vram[g->nvert];
+      vram[g->nvert + 1] = *reused[1];
+      p->v[1] = &vram[g->nvert + 1];
+      g->nvert += 2;
+    }
+    p->nv += 2;
+  }
+  for (int i = clipstart; i < nverts; i++) {
+    Vtx *v = &vram[g->nvert++];
+    *v = cv[i];
+    p->v[i] = v;
+    p->nv++;
+    for (int k = 0; k < 3; k++) {
+      v->fcol[k] = v->col[k] >> 12;
+      if (v->fcol[k]) v->fcol[k] = (v->fcol[k] << 4) + 0xF;
+    }
+  }
+
+  /* limites do polígono, e o tamanho de W que normaliza W e Z */
+  int vtop = 0, vbot = 0, ytop = 192, ybot = 0, xtop = 256, xbot = 0;
+  uint32_t wsize = 0;
+  for (int i = 0; i < nverts; i++) {
+    Vtx *v = p->v[i];
+    if (v->fy < ytop) { xtop = v->fx; ytop = v->fy; vtop = i; }
+    if (v->fy > ybot || (v->fy == ybot && v->fx > xbot)) { xbot = v->fx; ybot = v->fy; vbot = i; }
+    uint32_t w = (uint32_t)v->pos[3];
+    if (w == 0) p->degenerate = true;
+    while ((w >> wsize) && wsize < 32) wsize += 4;
+  }
+  p->vtop = vtop; p->vbot = vbot; p->ytop = ytop; p->ybot = ybot; p->xtop = xtop; p->xbot = xbot;
+  if (ybot > 192) p->degenerate = true;
+  p->sortkey = ((uint32_t)ybot << 8) | (uint32_t)ytop;
+  if (p->translucent) p->sortkey |= 0x10000;
+  p->wbuf = g->flush_attr & 2;
+  for (int i = 0; i < nverts; i++) {
+    Vtx *v = p->v[i];
+    int32_t w, wshifted;
+    if (wsize < 16) { w = v->pos[3] << (16 - wsize); wshifted = w >> (16 - wsize); }
+    else { w = v->pos[3] >> (wsize - 16); wshifted = w << (wsize - 16); }
+    int32_t z;
+    if (g->flush_attr & 2) z = wshifted;
+    else if (v->pos[3]) z = (int32_t)(((((int64_t)v->pos[2] * 0x4000) / v->pos[3]) + 0x3FFF) * 0x200);
+    else z = 0x7FFE00;
+    if (z < 0) z = 0;
+    else if (z > 0xFFFFFF) z = 0xFFFFFF;
+    p->fz[i] = z;
+    p->fw[i] = w;
+  }
+  g->last_strip = g->polymode >= 2 ? p : NULL;
+}
+
+static void submit_vertex(Gpu3D *g) {
+  if (g->clip_dirty) clip_update(g);
+  const int32_t *m = g->clip;
+  int64_t x = g->cur_vtx[0], y = g->cur_vtx[1], z = g->cur_vtx[2];
+  Vtx *v = &g->tvtx[g->vnum_in_poly];
+  v->pos[0] = (int32_t)((x * m[0] + y * m[4] + z * m[8] + (int64_t)0x1000 * m[12]) >> 12);
+  v->pos[1] = (int32_t)((x * m[1] + y * m[5] + z * m[9] + (int64_t)0x1000 * m[13]) >> 12);
+  v->pos[2] = (int32_t)((x * m[2] + y * m[6] + z * m[10] + (int64_t)0x1000 * m[14]) >> 12);
+  v->pos[3] = (int32_t)((x * m[3] + y * m[7] + z * m[11] + (int64_t)0x1000 * m[15]) >> 12);
+  for (int k = 0; k < 3; k++) v->col[k] = (int32_t)(((uint32_t)g->vcol[k] << 12) + 0xFFF);
+  if ((g->texparam >> 30) == 3) { /* coordenadas de textura geradas pelo vértice */
+    v->tc[0] = (int16_t)(((x * g->tex[0] + y * g->tex[4] + z * g->tex[8]) >> 24) + g->raw_tc[0]);
+    v->tc[1] = (int16_t)(((x * g->tex[1] + y * g->tex[5] + z * g->tex[9]) >> 24) + g->raw_tc[1]);
+  } else { v->tc[0] = g->tc[0]; v->tc[1] = g->tc[1]; }
+  v->clipped = false;
+  g->vnum_in_poly++;
+  Vtx *tv = g->tvtx;
+  switch (g->polymode) {
+  case 0:
+    if (g->vnum_in_poly == 3) { g->vnum_in_poly = 0; submit_polygon(g); g->consecutive++; }
+    break;
+  case 1:
+    if (g->vnum_in_poly == 4) { g->vnum_in_poly = 0; submit_polygon(g); g->consecutive++; }
+    break;
+  case 2: /* tira de triângulos: a ordem dos dois primeiros vértices alterna */
+    if (g->consecutive & 1) {
+      Vtx tmp = tv[1]; tv[1] = tv[0]; tv[0] = tmp;
+      g->vnum_in_poly = 2;
+      submit_polygon(g);
+      g->consecutive++;
+      tv[1] = tv[2];
+    } else if (g->vnum_in_poly == 3) {
+      g->vnum_in_poly = 2;
+      submit_polygon(g);
+      g->consecutive++;
+      tv[0] = tv[1];
+      tv[1] = tv[2];
+    }
+    break;
+  default: /* tira de quadriláteros */
+    if (g->vnum_in_poly == 4) {
+      Vtx tmp = tv[3]; tv[3] = tv[2]; tv[2] = tmp;
+      g->vnum_in_poly = 2;
+      submit_polygon(g);
+      g->consecutive++;
+      tv[0] = tv[3];
+      tv[1] = tv[2];
+    }
+    break;
+  }
 }
 
 static const uint8_t NPARAMS[0x73] = {
@@ -91,162 +420,6 @@ static bool valid_cmd(int c) {
   return false;
 }
 
-/* ---------------- iluminação ---------------- */
-
-static int c5of(uint32_t v, int sh) { return (v >> sh) & 31; }
-
-static void do_normal(Gpu3D *g, uint32_t p) {
-  int32_t nv[3] = {sx10(p) , sx10(p >> 10), sx10(p >> 20)};
-  /* para o espaço da câmera pela matriz de vetores (1.0.9 x 20.12 >> 12) */
-  int32_t nx = (int32_t)(((int64_t)nv[0] * g->vec[0] + (int64_t)nv[1] * g->vec[4] + (int64_t)nv[2] * g->vec[8]) >> 12);
-  int32_t ny = (int32_t)(((int64_t)nv[0] * g->vec[1] + (int64_t)nv[1] * g->vec[5] + (int64_t)nv[2] * g->vec[9]) >> 12);
-  int32_t nz = (int32_t)(((int64_t)nv[0] * g->vec[2] + (int64_t)nv[1] * g->vec[6] + (int64_t)nv[2] * g->vec[10]) >> 12);
-  uint32_t attr = g->in_begin ? g->polyattr : g->polyattr_next;
-  int r = c5of(g->spe_emi, 16), gg = c5of(g->spe_emi, 21), b = c5of(g->spe_emi, 26);
-  for (int i = 0; i < 4; i++) {
-    if (!(attr & (1u << i))) continue;
-    int32_t *L = g->light_dir[i];
-    int64_t dot = -((int64_t)L[0] * nx + (int64_t)L[1] * ny + (int64_t)L[2] * nz);
-    int dl = dot > 0 ? (dot >> 10 > 255 ? 255 : (int)(dot >> 10)) : 0;
-    /* brilho especular: vetor intermediário entre a luz e o olhar (0,0,-1) */
-    int32_t hx = L[0] / 2, hy = L[1] / 2, hz = (L[2] - 0x200) / 2;
-    int64_t hd = -((int64_t)hx * nx + (int64_t)hy * ny + (int64_t)hz * nz);
-    int sl = 0;
-    if (hd > 0) {
-      double x = (double)(hd >> 10) / 255.0;
-      if (x > 1) x = 1;
-      double s = 2 * x * x - 1;
-      sl = s > 0 ? (int)(s * 255) : 0;
-    }
-    if (g->spe_emi & 0x8000) sl = g->shine[sl >> 1];
-    uint32_t lc = g->light_color[i];
-    int lr = c5of(lc, 0), lg = c5of(lc, 5), lb = c5of(lc, 10);
-    r += lr * c5of(g->dif_amb, 16) / 31 + (lr * c5of(g->dif_amb, 0) * dl) / (31 * 256) + (lr * c5of(g->spe_emi, 0) * sl) / (31 * 256);
-    gg += lg * c5of(g->dif_amb, 21) / 31 + (lg * c5of(g->dif_amb, 5) * dl) / (31 * 256) + (lg * c5of(g->spe_emi, 5) * sl) / (31 * 256);
-    b += lb * c5of(g->dif_amb, 26) / 31 + (lb * c5of(g->dif_amb, 10) * dl) / (31 * 256) + (lb * c5of(g->spe_emi, 10) * sl) / (31 * 256);
-  }
-  g->vr = r > 31 ? 31 : r; g->vg = gg > 31 ? 31 : gg; g->vb = b > 31 ? 31 : b;
-}
-
-/* ---------------- vértices e polígonos ---------------- */
-
-
-
-static void emit_poly(NDS *n, CV *in, int cnt) {
-  Gpu3D *g = &n->g3;
-  if (g->npoly[0] >= MAX_POLYS || cnt < 3) return;
-  uint32_t attr = g->polyattr;
-  /* recorte contra os planos próximo e distante */
-  CV buf[2][12];
-  int cur = 0, nv = cnt;
-  memcpy(buf[0], in, sizeof(CV) * cnt);
-  for (int plane = 0; plane < 2; plane++) {
-    CV *src = buf[cur], *dst = buf[cur ^ 1];
-    int m = 0;
-    for (int i = 0; i < nv; i++) {
-      CV a = src[i], b = src[(i + 1) % nv];
-      double da = plane == 0 ? a.z + a.w : a.w - a.z, db = plane == 0 ? b.z + b.w : b.w - b.z;
-      bool ia = da >= 0, ib = db >= 0;
-      if (ia && m < 11) dst[m++] = a;
-      if (ia != ib && m < 11) {
-        double t = da / (da - db);
-        CV c;
-        c.x = a.x + (b.x - a.x) * t; c.y = a.y + (b.y - a.y) * t; c.z = a.z + (b.z - a.z) * t; c.w = a.w + (b.w - a.w) * t;
-        c.s = a.s + (b.s - a.s) * t; c.t = a.t + (b.t - a.t) * t;
-        c.r = a.r + (b.r - a.r) * t; c.g = a.g + (b.g - a.g) * t; c.b = a.b + (b.b - a.b) * t;
-        dst[m++] = c;
-      }
-    }
-    cur ^= 1;
-    nv = m;
-    if (nv < 3) return;
-  }
-  /* polígonos que cruzam o plano distante são descartados, salvo se o atributo mandar desenhá-los */
-  CV *v = buf[cur];
-  /* ponto de vista -> tela */
-  Poly *p = &g->list[0][g->npoly[0]];
-  int vx1 = g->viewport[0], vy1 = g->viewport[1], vx2 = g->viewport[2], vy2 = g->viewport[3];
-  double vw = vx2 - vx1 + 1, vh = vy2 - vy1 + 1;
-  p->nv = nv > 10 ? 10 : nv;
-  float ymin = 1e9f;
-  for (int i = 0; i < p->nv; i++) {
-    double w = v[i].w < 1e-6 ? 1e-6 : v[i].w;
-    RV *o = &p->v[i];
-    o->x = (float)(vx1 + (v[i].x / w + 1.0) * 0.5 * vw);
-    o->y = (float)((191 - vy2) + (1.0 - v[i].y / w) * 0.5 * vh);
-    o->z = (float)((v[i].z / w + 1.0) * 0.5);
-    o->w = (float)w;
-    o->s = (float)v[i].s; o->t = (float)v[i].t;
-    o->r = (float)v[i].r; o->g = (float)v[i].g; o->b = (float)v[i].b;
-    if (o->y < ymin) ymin = o->y;
-  }
-  /* orientação: horário na tela = frente */
-  double area = 0;
-  for (int i = 0; i < p->nv; i++) {
-    RV *a = &p->v[i], *b = &p->v[(i + 1) % p->nv];
-    area += (double)a->x * b->y - (double)b->x * a->y;
-  }
-  bool front = area < 0;
-  bool draw_front = attr & 0x80, draw_back = attr & 0x40;
-  if (area == 0) return;
-  if (front ? !draw_front : !draw_back) return;
-  p->attr = attr;
-  p->tex = g->texparam;
-  p->pltt = g->pltt_base;
-  p->ymin = ymin;
-  g->npoly[0]++;
-}
-
-static void add_vertex(NDS *n) {
-  Gpu3D *g = &n->g3;
-  if (g->clip_dirty) clip_update(g);
-  const int32_t *m = g->clip;
-  int64_t x = g->vx, y = g->vy, z = g->vz;
-  CV v;
-  v.x = (double)((x * m[0] + y * m[4] + z * m[8] + (int64_t)0x1000 * m[12]) >> 12) / 4096.0;
-  v.y = (double)((x * m[1] + y * m[5] + z * m[9] + (int64_t)0x1000 * m[13]) >> 12) / 4096.0;
-  v.z = (double)((x * m[2] + y * m[6] + z * m[10] + (int64_t)0x1000 * m[14]) >> 12) / 4096.0;
-  v.w = (double)((x * m[3] + y * m[7] + z * m[11] + (int64_t)0x1000 * m[15]) >> 12) / 4096.0;
-  /* coordenadas de textura (12.4) */
-  int mode = (g->texparam >> 30) & 3;
-  double s = g->tex_s_raw, t = g->tex_t_raw;
-  if (mode == 1) {
-    const int32_t *tm = g->tex;
-    s = ((double)g->tex_s_raw * tm[0] + (double)g->tex_t_raw * tm[4] + 16.0 * tm[8] + 16.0 * tm[12]) / 4096.0;
-    t = ((double)g->tex_s_raw * tm[1] + (double)g->tex_t_raw * tm[5] + 16.0 * tm[9] + 16.0 * tm[13]) / 4096.0;
-  }
-  v.s = s / 16.0; v.t = t / 16.0;
-  v.r = g->vr ? g->vr * 2 + 1 : 0; v.g = g->vg ? g->vg * 2 + 1 : 0; v.b = g->vb ? g->vb * 2 + 1 : 0;
-  int kind = g->vtx_kind;
-  if (kind == 0) { /* triângulos */
-    g->pvx[g->npv++] = v;
-    if (g->npv == 3) { CV q[3] = {g->pvx[0], g->pvx[1], g->pvx[2]}; emit_poly(n, q, 3); g->npv = 0; }
-  } else if (kind == 1) { /* quadriláteros */
-    g->pvx[g->npv++] = v;
-    if (g->npv == 4) { CV q[4] = {g->pvx[0], g->pvx[1], g->pvx[2], g->pvx[3]}; emit_poly(n, q, 4); g->npv = 0; }
-  } else if (kind == 2) { /* tira de triângulos */
-    g->pvx[g->npv++] = v;
-    if (g->npv == 3) {
-      CV q[3];
-      if (g->strip_parity) { q[0] = g->pvx[1]; q[1] = g->pvx[0]; q[2] = g->pvx[2]; }
-      else { q[0] = g->pvx[0]; q[1] = g->pvx[1]; q[2] = g->pvx[2]; }
-      emit_poly(n, q, 3);
-      g->pvx[0] = g->pvx[1];
-      g->pvx[1] = g->pvx[2];
-      g->npv = 2;
-      g->strip_parity ^= 1;
-    }
-  } else { /* tira de quadriláteros */
-    g->pvx[g->npv++] = v;
-    if (g->npv == 4) {
-      CV q[4] = {g->pvx[0], g->pvx[1], g->pvx[3], g->pvx[2]};
-      emit_poly(n, q, 4);
-      g->pvx[0] = g->pvx[2];
-      g->pvx[1] = g->pvx[3];
-      g->npv = 2;
-    }
-  }
-}
 
 /* ---------------- comandos ---------------- */
 
@@ -353,60 +526,74 @@ static void exec_cmd(NDS *n, int cmd, const uint32_t *p) {
     mtx_mult(g, m);
     break;
   }
-  case 0x20: g->cur_c = p[0] & 0x7FFF; g->vr = p[0] & 31; g->vg = (p[0] >> 5) & 31; g->vb = (p[0] >> 10) & 31; break;
-  case 0x21: do_normal(g, p[0]); break;
-  case 0x22: g->tex_s_raw = sx16(p[0]); g->tex_t_raw = sx16(p[0] >> 16); break;
-  case 0x23: g->vx = sx16(p[0]); g->vy = sx16(p[0] >> 16); g->vz = sx16(p[1]); add_vertex(n); break;
-  case 0x24: g->vx = sx10(p[0]) * 64; g->vy = sx10(p[0] >> 10) * 64; g->vz = sx10(p[0] >> 20) * 64; add_vertex(n); break;
-  case 0x25: g->vx = sx16(p[0]); g->vy = sx16(p[0] >> 16); add_vertex(n); break;
-  case 0x26: g->vx = sx16(p[0]); g->vz = sx16(p[0] >> 16); add_vertex(n); break;
-  case 0x27: g->vy = sx16(p[0]); g->vz = sx16(p[0] >> 16); add_vertex(n); break;
+  case 0x20: g->vcol[0] = p[0] & 31; g->vcol[1] = (p[0] >> 5) & 31; g->vcol[2] = (p[0] >> 10) & 31; break;
+  case 0x21:
+    g->normal[0] = (int16_t)(sx10(p[0])); g->normal[1] = (int16_t)(sx10(p[0] >> 10)); g->normal[2] = (int16_t)(sx10(p[0] >> 20));
+    calc_lighting(g);
+    break;
+  case 0x22:
+    g->raw_tc[0] = (int16_t)p[0]; g->raw_tc[1] = (int16_t)(p[0] >> 16);
+    if ((g->texparam >> 30) == 1) {
+      g->tc[0] = (int16_t)(wrap((int64_t)g->raw_tc[0] * g->tex[0] + (int64_t)g->raw_tc[1] * g->tex[4] + g->tex[8] + g->tex[12]) >> 12);
+      g->tc[1] = (int16_t)(wrap((int64_t)g->raw_tc[0] * g->tex[1] + (int64_t)g->raw_tc[1] * g->tex[5] + g->tex[9] + g->tex[13]) >> 12);
+    } else { g->tc[0] = g->raw_tc[0]; g->tc[1] = g->raw_tc[1]; }
+    break;
+  case 0x23: g->cur_vtx[0] = (int16_t)p[0]; g->cur_vtx[1] = (int16_t)(p[0] >> 16); g->cur_vtx[2] = (int16_t)p[1]; submit_vertex(g); break;
+  case 0x24: g->cur_vtx[0] = (int16_t)((p[0] & 0x3FF) << 6); g->cur_vtx[1] = (int16_t)((p[0] & 0xFFC00) >> 4); g->cur_vtx[2] = (int16_t)((p[0] & 0x3FF00000) >> 14); submit_vertex(g); break;
+  case 0x25: g->cur_vtx[0] = (int16_t)p[0]; g->cur_vtx[1] = (int16_t)(p[0] >> 16); submit_vertex(g); break;
+  case 0x26: g->cur_vtx[0] = (int16_t)p[0]; g->cur_vtx[2] = (int16_t)(p[0] >> 16); submit_vertex(g); break;
+  case 0x27: g->cur_vtx[1] = (int16_t)p[0]; g->cur_vtx[2] = (int16_t)(p[0] >> 16); submit_vertex(g); break;
   case 0x28:
-    g->vx += (int32_t)(sx10(p[0])) ;
-    g->vy += (int32_t)(sx10(p[0] >> 10));
-    g->vz += (int32_t)(sx10(p[0] >> 20));
-    add_vertex(n);
+    g->cur_vtx[0] = (int16_t)(g->cur_vtx[0] + sx10(p[0])); g->cur_vtx[1] = (int16_t)(g->cur_vtx[1] + sx10(p[0] >> 10)); g->cur_vtx[2] = (int16_t)(g->cur_vtx[2] + sx10(p[0] >> 20));
+    submit_vertex(g);
     break;
   case 0x29: g->polyattr_next = p[0]; break;
   case 0x2A: g->texparam = p[0]; break;
   case 0x2B: g->pltt_base = p[0] & 0x1FFF; break;
   case 0x30:
-    g->dif_amb = p[0];
-    if (p[0] & 0x8000) { g->vr = p[0] & 31; g->vg = (p[0] >> 5) & 31; g->vb = (p[0] >> 10) & 31; }
+    for (int k = 0; k < 3; k++) { g->mat_dif[k] = (p[0] >> (5 * k)) & 31; g->mat_amb[k] = (p[0] >> (16 + 5 * k)) & 31; }
+    if (p[0] & 0x8000) for (int k = 0; k < 3; k++) g->vcol[k] = g->mat_dif[k];
     break;
-  case 0x31: g->spe_emi = p[0]; break;
+  case 0x31:
+    for (int k = 0; k < 3; k++) { g->mat_spe[k] = (p[0] >> (5 * k)) & 31; g->mat_emi[k] = (p[0] >> (16 + 5 * k)) & 31; }
+    g->use_shine = p[0] & 0x8000;
+    break;
   case 0x32: {
-    int idx = p[0] >> 30;
-    int32_t v[3] = {sx10(p[0]), sx10(p[0] >> 10), sx10(p[0] >> 20)};
-    for (int k = 0; k < 3; k++)
-      g->light_dir[idx][k] = (int32_t)(((int64_t)v[0] * g->vec[k] + (int64_t)v[1] * g->vec[4 + k] + (int64_t)v[2] * g->vec[8 + k]) >> 12);
+    int l = p[0] >> 30;
+    int16_t d[3] = {(int16_t)sx10(p[0]), (int16_t)sx10(p[0] >> 10), (int16_t)sx10(p[0] >> 20)};
+    for (int k = 0; k < 3; k++) {
+      int32_t sum = wrap((int64_t)d[0] * g->vec[k] + (int64_t)d[1] * g->vec[4 + k] + (int64_t)d[2] * g->vec[8 + k]);
+      g->light_dir[l][k] = (int16_t)((int32_t)((uint32_t)(-(sum >> 12)) << 21) >> 21); /* descarta 12 bits, nega, estende o sinal de 11 bits */
+    }
+    int32_t sum2 = wrap((int64_t)d[0] * g->vec[2] + (int64_t)d[1] * g->vec[6] + (int64_t)d[2] * g->vec[10]);
+    int32_t den = -((int32_t)((uint32_t)sum2 << 9) >> 21) + (1 << 9);
+    g->spec_recip[l] = den == 0 ? 0 : (1 << 18) / den;
     break;
   }
-  case 0x33: g->light_color[p[0] >> 30] = p[0] & 0x7FFF; break;
+  case 0x33: { int l = p[0] >> 30; for (int k = 0; k < 3; k++) g->light_color[l][k] = (p[0] >> (5 * k)) & 31; break; }
   case 0x34:
     for (int i = 0; i < 32; i++) for (int k = 0; k < 4; k++) g->shine[i * 4 + k] = (uint8_t)(p[i] >> (8 * k));
     break;
   case 0x40:
-    g->vtx_kind = p[0] & 3;
-    g->npv = 0;
-    g->strip_parity = 0;
-    g->polyattr = g->polyattr_next;
-    g->in_begin = true;
+    g->polymode = p[0] & 3;
+    g->vnum_in_poly = 0;
+    g->consecutive = 0;
+    g->last_strip = NULL;
+    g->cur_polyattr = g->polyattr_next;
     break;
-  case 0x41:
-    g->in_begin = false; break;
-  case 0x50: /* SWAP_BUFFERS */
-    {
-      Poly *t = g->list[0]; g->list[0] = g->list[1]; g->list[1] = t;
-      g->npoly[1] = g->npoly[0];
-      g->npoly[0] = 0;
-      g->swapflags[1] = p[0];
-      g->swap_pending = true;
-      g->npv = 0;
-    }
+  case 0x41: break;
+  case 0x50: /* SWAP_BUFFERS: a montagem atual vai para a renderização no próximo VBlank */
+    g->flush_attr = p[0] & 3;
+    g->swap_pending = true;
+    g->vnum_in_poly = 0;
     break;
-  case 0x60:
-    g->viewport[0] = p[0] & 0xFF; g->viewport[1] = (p[0] >> 8) & 0xFF; g->viewport[2] = (p[0] >> 16) & 0xFF; g->viewport[3] = p[0] >> 24;
+  case 0x60: /* o eixo Y da viewport é invertido */
+    g->viewport[0] = p[0] & 0xFF;
+    g->viewport[1] = (191 - ((p[0] >> 8) & 0xFF)) & 0xFF;
+    g->viewport[2] = (p[0] >> 16) & 0xFF;
+    g->viewport[3] = (191 - (p[0] >> 24)) & 0xFF;
+    g->viewport[4] = (g->viewport[2] - g->viewport[0] + 1) & 0x1FF;
+    g->viewport[5] = (g->viewport[1] - g->viewport[3] + 1) & 0xFF;
     break;
   case 0x70: box_test(n, p); break;
   case 0x71: {
@@ -481,7 +668,7 @@ uint32_t g3_read(NDS *n, uint32_t a) {
     uint32_t v = (g->gxstat & 0x8002) | (g->sp & 31) << 8 | 0x06000000 | (g->gxstat & 0xC0000000);
     return v;
   }
-  if (off == 0x604) return (uint32_t)g->npoly[0] | (uint32_t)0 << 16;
+  if (off == 0x604) return (uint32_t)g->npoly | (uint32_t)g->nvert << 16; /* polígonos e vértices na lista em montagem */
   if (off >= 0x620 && off < 0x630) return (uint32_t)g->pos_result[(off - 0x620) >> 2];
   if (off >= 0x630 && off < 0x638) {
     int i = (off - 0x630) >> 1;
@@ -516,7 +703,11 @@ void g3_write(NDS *n, uint32_t a, uint32_t v, uint32_t mask) {
   switch (off) {
   case 0x340: g->alpha_ref = (uint8_t)(((g->alpha_ref & ~mask) | (v & mask)) & 31); return;
   case 0x350: g->clear_color = (g->clear_color & ~mask) | (v & mask); return;
-  case 0x354: g->clear_depth = ((g->clear_depth & ~mask) | (v & mask)) & 0x7FFF; return;
+  case 0x354:
+    g->clear_depth = ((g->clear_depth & ~mask) | (v & mask)) & 0x7FFF;
+    g->clear_off = ((g->clear_off & ~(mask >> 16)) | ((v >> 16) & (mask >> 16))) & 0xFFFF;
+    return;
+  case 0x610: g->zero_dot_w = (v & mask & 0x7FFF) * 0x200 + 0x1FF; return;
   case 0x358: g->fog_color = (g->fog_color & ~mask) | (v & mask); return;
   case 0x35C: g->fog_offset = ((g->fog_offset & ~mask) | (v & mask)) & 0x7FFF; return;
   case 0x600:
@@ -542,9 +733,16 @@ void g3_write(NDS *n, uint32_t a, uint32_t v, uint32_t mask) {
 
 /* ---------------- rasterização ---------------- */
 
-typedef struct { float z; uint8_t r, g, b, a, id, flags; } Pix; /* flags: 1 = polígono opaco, 2 = fog */
+/* Três buffers de 258 x 194 (uma moldura de 1 ponto em volta serve à marcação de bordas e ao teste dos vizinhos), cada um com duas camadas: a de
+ * cima e, sob ela, o que o anti-serrilhado e a translucidez precisam. Cor: R | G << 8 | B << 16 (6 bits) | alfa << 24; atributo: bits 0-3 aresta/
+ * cobertura (bit 0 esquerda, 1 direita, 2 topo, 3 base), 8-12 cobertura, 15 névoa, 16-21 ID translúcido, 22 pixel translúcido, 24-29 ID opaco. */
+enum { SW = 258, SH = 194, BUFSZ = SW * SH, FIRSTPX = SW + 1 };
+#define COV_FLAG ((int32_t)0x80000000)
+static uint32_t cbuf[BUFSZ * 2], zbuf[BUFSZ * 2], abuf[BUFSZ * 2];
+static uint8_t stencil[256 * 2];
+static bool prev_shadow_mask;
 
-static Pix pix[SCREEN_W * SCREEN_H];
+/* ---- texturas ---- */
 
 static inline uint8_t *texp(NDS *n, uint32_t off) {
   off &= 0x7FFFF;
@@ -559,297 +757,805 @@ static inline uint16_t palp(NDS *n, uint32_t off) {
   return p ? (uint16_t)(p[off & 0x3FFF] | p[(off & 0x3FFF) + 1] << 8) : 0;
 }
 
-/* devolve a cor 0..63 por canal e alfa 0..31 de um texel */
-static void tex_sample(NDS *n, uint32_t tex, uint32_t pltt, float sf, float tf, int *r, int *g, int *b, int *a) {
-  int fmt = (tex >> 26) & 7;
-  int sw = 8 << ((tex >> 20) & 7), th = 8 << ((tex >> 23) & 7);
-  if (!(sf > -1e6f && sf < 1e6f)) sf = 0; /* também cobre NaN */
-  if (!(tf > -1e6f && tf < 1e6f)) tf = 0;
-  int s = (int)floorf(sf), t = (int)floorf(tf);
-  if (tex & 0x10000) { if (tex & 0x40000) { int blk = s / sw; s &= sw - 1; if ((s | 0) >= 0 && (blk & 1) && 1) s = sw - 1 - s; } else s &= sw - 1; }
-  else s = s < 0 ? 0 : s >= sw ? sw - 1 : s;
-  if (tex & 0x20000) { if (tex & 0x80000) { int blk = t / th; t &= th - 1; if ((blk & 1) && 1) t = th - 1 - t; } else t &= th - 1; }
-  else t = t < 0 ? 0 : t >= th ? th - 1 : t;
-  uint32_t base = (tex & 0xFFFF) * 8u;
-  uint32_t pbase = fmt == 2 ? pltt * 8u : pltt * 16u;
-  uint16_t c = 0;
-  int al = 31;
-  bool c0t = tex & 0x20000000;
-  switch (fmt) {
-  case 0: *r = *g = *b = 63; *a = 31; return;
-  case 1: { uint8_t d = texp8(n, base + t * sw + s); c = palp(n, pbase + (d & 31) * 2); int a3 = d >> 5; al = (a3 << 2) + (a3 >> 1); break; }
-  case 2: { uint8_t d = texp8(n, base + (t * sw + s) / 4); int idx = (d >> (2 * (s & 3))) & 3; if (idx == 0 && c0t) { *a = 0; *r = *g = *b = 0; return; } c = palp(n, pbase + idx * 2); break; }
-  case 3: { uint8_t d = texp8(n, base + (t * sw + s) / 2); int idx = (s & 1) ? d >> 4 : d & 15; if (idx == 0 && c0t) { *a = 0; *r = *g = *b = 0; return; } c = palp(n, pbase + idx * 2); break; }
-  case 4: { uint8_t d = texp8(n, base + t * sw + s); if (d == 0 && c0t) { *a = 0; *r = *g = *b = 0; return; } c = palp(n, pbase + d * 2); break; }
-  case 5: {
-    uint32_t blk = (uint32_t)(t >> 2) * (sw >> 2) + (s >> 2);
-    uint32_t daddr = base + blk * 4 + (t & 3);
-    uint8_t d = texp8(n, daddr);
-    int idx = (d >> (2 * (s & 3))) & 3;
-    uint32_t iaddr = 0x20000 + ((base & 0x1FFFF) >> 1) + blk * 2 + (base >= 0x40000 ? 0x20000 : 0);
-    uint16_t info = texp16(n, iaddr);
-    uint32_t po = pltt * 16u + (uint32_t)(info & 0x3FFF) * 4;
-    int mode = info >> 14;
+/* cor RGB555 e alfa de 5 bits de um texel; s e t em 12.4 */
+static void tex_lookup(NDS *n, uint32_t tp, uint32_t pltt, int16_t s, int16_t t, uint16_t *color, uint8_t *alpha) {
+  uint32_t addr = (tp & 0xFFFF) << 3;
+  int32_t w = 8 << ((tp >> 20) & 7), h = 8 << ((tp >> 23) & 7);
+  s >>= 4;
+  t >>= 4;
+  if (tp & (1u << 16)) {
+    if (tp & (1u << 18)) s = (s & w) ? (int16_t)((w - 1) - (s & (w - 1))) : (int16_t)(s & (w - 1));
+    else s &= w - 1;
+  } else s = s < 0 ? 0 : s >= w ? (int16_t)(w - 1) : s;
+  if (tp & (1u << 17)) {
+    if (tp & (1u << 19)) t = (t & h) ? (int16_t)((h - 1) - (t & (h - 1))) : (int16_t)(t & (h - 1));
+    else t &= h - 1;
+  } else t = t < 0 ? 0 : t >= h ? (int16_t)(h - 1) : t;
+  uint8_t alpha0 = (tp & (1u << 29)) ? 0 : 31;
+  switch ((tp >> 26) & 7) {
+  case 1: { /* A3I5 */
+    uint8_t px = texp8(n, addr + t * w + s);
+    *color = palp(n, (pltt << 4) + ((px & 0x1F) << 1));
+    *alpha = ((px >> 3) & 0x1C) + (px >> 6);
+    break;
+  }
+  case 2: { /* 4 cores */
+    uint8_t px = texp8(n, addr + ((t * w + s) >> 2));
+    px = (px >> ((s & 3) << 1)) & 3;
+    *color = palp(n, (pltt << 3) + (px << 1));
+    *alpha = px == 0 ? alpha0 : 31;
+    break;
+  }
+  case 3: { /* 16 cores */
+    uint8_t px = texp8(n, addr + ((t * w + s) >> 1));
+    px = (s & 1) ? px >> 4 : px & 15;
+    *color = palp(n, (pltt << 4) + (px << 1));
+    *alpha = px == 0 ? alpha0 : 31;
+    break;
+  }
+  case 4: { /* 256 cores */
+    uint8_t px = texp8(n, addr + t * w + s);
+    *color = palp(n, (pltt << 4) + (px << 1));
+    *alpha = px == 0 ? alpha0 : 31;
+    break;
+  }
+  case 5: { /* comprimida: blocos de 4x4 com 2 bits por texel e a descrição do bloco no espaço 1 */
+    addr += (uint32_t)((t & 0x3FC) * (w >> 2)) + (s & 0x3FC);
+    addr += t & 3;
+    addr &= 0x7FFFF;
+    uint32_t slot1 = 0x20000 + ((addr & 0x1FFFC) >> 1);
+    if (addr >= 0x40000) slot1 += 0x10000;
+    uint8_t val = 0;
+    if (!(addr >= 0x20000 && addr < 0x40000)) val = texp8(n, addr) >> (2 * (s & 3));
+    uint16_t info = texp16(n, slot1);
+    uint32_t po = (pltt << 4) + ((info & 0x3FFF) << 2);
     uint16_t c0 = palp(n, po), c1 = palp(n, po + 2);
-    if (idx == 0) c = c0;
-    else if (idx == 1) c = c1;
-    else if (mode == 0) { if (idx == 2) c = palp(n, po + 4); else { *a = 0; *r = *g = *b = 0; return; } }
-    else if (mode == 1) {
-      if (idx == 2) { int rr = ((c0 & 31) + (c1 & 31)) / 2, gg = (((c0 >> 5) & 31) + ((c1 >> 5) & 31)) / 2, bb = (((c0 >> 10) & 31) + ((c1 >> 10) & 31)) / 2; c = (uint16_t)(rr | gg << 5 | bb << 10); }
-      else { *a = 0; *r = *g = *b = 0; return; }
-    } else if (mode == 2) c = palp(n, po + idx * 2);
-    else {
-      int wa = idx == 2 ? 5 : 3, wb = 8 - wa;
-      int rr = ((c0 & 31) * wa + (c1 & 31) * wb) / 8, gg = (((c0 >> 5) & 31) * wa + ((c1 >> 5) & 31) * wb) / 8, bb = (((c0 >> 10) & 31) * wa + ((c1 >> 10) & 31) * wb) / 8;
-      c = (uint16_t)(rr | gg << 5 | bb << 10);
+    uint32_t r0 = c0 & 0x1F, g0 = c0 & 0x3E0, b0 = c0 & 0x7C00, r1 = c1 & 0x1F, g1 = c1 & 0x3E0, b1 = c1 & 0x7C00;
+    switch (val & 3) {
+    case 0: *color = c0; *alpha = 31; break;
+    case 1: *color = c1; *alpha = 31; break;
+    case 2:
+      if ((info >> 14) == 1) *color = (uint16_t)(((r0 + r1) >> 1) | (((g0 + g1) >> 1) & 0x3E0) | (((b0 + b1) >> 1) & 0x7C00));
+      else if ((info >> 14) == 3) *color = (uint16_t)(((r0 * 5 + r1 * 3) >> 3) | (((g0 * 5 + g1 * 3) >> 3) & 0x3E0) | (((b0 * 5 + b1 * 3) >> 3) & 0x7C00));
+      else *color = palp(n, po + 4);
+      *alpha = 31;
+      break;
+    default:
+      if ((info >> 14) == 2) { *color = palp(n, po + 6); *alpha = 31; }
+      else if ((info >> 14) == 3) { *color = (uint16_t)(((r0 * 3 + r1 * 5) >> 3) | (((g0 * 3 + g1 * 5) >> 3) & 0x3E0) | (((b0 * 3 + b1 * 5) >> 3) & 0x7C00)); *alpha = 31; }
+      else { *color = 0; *alpha = 0; }
+      break;
     }
     break;
   }
-  case 6: { uint8_t d = texp8(n, base + t * sw + s); c = palp(n, pbase + (d & 7) * 2); al = d >> 3; break; }
-  default: { uint16_t d = texp16(n, base + (t * sw + s) * 2); if (!(d & 0x8000)) { *a = 0; *r = *g = *b = 0; return; } c = d; break; }
+  case 6: { /* A5I3 */
+    uint8_t px = texp8(n, addr + t * w + s);
+    *color = palp(n, (pltt << 4) + ((px & 7) << 1));
+    *alpha = px >> 3;
+    break;
   }
-  int rr = c & 31, gg = (c >> 5) & 31, bb = (c >> 10) & 31;
-  *r = rr ? rr * 2 + 1 : 0; *g = gg ? gg * 2 + 1 : 0; *b = bb ? bb * 2 + 1 : 0;
-  *a = al;
+  default: /* cor direta */
+    *color = texp16(n, addr + ((t * w + s) << 1));
+    *alpha = (*color & 0x8000) ? 31 : 0;
+    break;
+  }
 }
 
-static inline void toon_color(const Gpu3D *g, int r6, int *r, int *gg, int *b) {
-  uint16_t t = g->toon[(r6 >> 1) & 31];
-  int rr = t & 31, g5 = (t >> 5) & 31, bb = (t >> 10) & 31;
-  *r = rr ? rr * 2 + 1 : 0; *gg = g5 ? g5 * 2 + 1 : 0; *b = bb ? bb * 2 + 1 : 0;
+/* ---- teste de profundidade ---- */
+
+static bool depth_eq_z(int32_t dz, int32_t z) { return (uint32_t)(dz - z + 0x200) <= 0x400; }
+static bool depth_eq_w(int32_t dz, int32_t z) { return (uint32_t)(dz - z + 0xFF) <= 0x1FE; }
+static bool depth_lt(int32_t dz, int32_t z) { return z < dz; }
+/* o de frente sobre um pixel opaco de costas passa também com profundidade igual */
+static bool depth_lt_front(int32_t dz, int32_t z, uint32_t dattr) { return (dattr & 0x00400010) == 0x10 ? z <= dz : z < dz; }
+
+/* ---- interpolação (X dentro do trecho e Y ao longo das arestas) ---- */
+
+typedef struct {
+  int32_t x0, x1, xdiff, x;
+  int shift;
+  bool linear, wbuffer;
+  int32_t xrecip_z, w0n, w0d, w1d;
+  uint32_t yfactor;
+  int dir; /* 1: ao longo de uma aresta (Y); 0: dentro do trecho (X) */
+} Interp;
+
+static void interp_setup(Interp *I, int dir, int32_t x0, int32_t x1, int32_t w0, int32_t w1, bool wbuffer) {
+  I->dir = dir;
+  I->x0 = x0; I->x1 = x1; I->xdiff = x1 - x0; I->wbuffer = wbuffer;
+  I->xrecip_z = I->xdiff != 0 ? (1 << 22) / I->xdiff : 0;
+  uint32_t mask = dir ? 0x7E : 0x7F;
+  I->linear = w0 == w1 && !(w0 & mask) && !(w1 & mask);
+  if (dir) { I->w0n = w0 >> 1; I->w0d = (w0 + ((w0 & ~w1) & 1)) >> 1; I->w1d = w1 >> 1; I->shift = 9; }
+  else { I->w0n = w0; I->w0d = w0; I->w1d = w1; I->shift = 8; }
+  I->x = 0;
+  I->yfactor = 0;
 }
 
-typedef struct { float x, z, w, invw, sw_, tw_, r, g, b; } Edge;
+static void interp_setx(Interp *I, int32_t x) {
+  x -= I->x0;
+  I->x = x;
+  if (I->xdiff != 0 && (!I->linear || I->wbuffer)) {
+    uint32_t num = (uint32_t)(x * I->w0n) << I->shift;
+    uint32_t den = (uint32_t)(x * I->w0d) + (uint32_t)((I->xdiff - x) * I->w1d);
+    I->yfactor = den == 0 ? 0 : num / den;
+  }
+}
 
-static void shade_pixel(NDS *n, const Poly *p, int x, int y, float z, float w, float s, float t, float r, float gc, float b, bool wbuf, bool translucent_pass) {
-  Gpu3D *g = &n->g3;
-  uint32_t dcnt = g->disp3dcnt;
-  int alpha = (p->attr >> 16) & 31;
-  int pr = (int)r, pg = (int)gc, pb = (int)b;
-  pr = pr > 63 ? 63 : pr < 0 ? 0 : pr;
-  pg = pg > 63 ? 63 : pg < 0 ? 0 : pg;
-  pb = pb > 63 ? 63 : pb < 0 ? 0 : pb;
-  int mode = (p->attr >> 4) & 3;
-  int tr = 63, tg = 63, tb = 63, ta = 31;
-  bool textured = ((p->tex >> 26) & 7) != 0 && (dcnt & 1);
-  if (textured) tex_sample(n, p->tex, p->pltt, s, t, &tr, &tg, &tb, &ta);
-  int fr, fg, fb, fa;
-  if (mode == 2) { /* toon / highlight */
-    int cr, cg, cb;
-    toon_color(g, pr, &cr, &cg, &cb);
-    if (dcnt & 2) { fr = (tr * pr) / 63 + cr; fg = (tg * pr) / 63 + cg; fb = (tb * pr) / 63 + cb; if (fr > 63) fr = 63; if (fg > 63) fg = 63; if (fb > 63) fb = 63; }
-    else if (textured) { fr = tr * cr / 63; fg = tg * cg / 63; fb = tb * cb / 63; }
-    else { fr = cr; fg = cg; fb = cb; }
-    fa = textured ? (ta * alpha) / 31 : alpha;
-  } else if (textured && mode == 1) { /* decal */
-    fr = (tr * ta + pr * (31 - ta)) / 31; fg = (tg * ta + pg * (31 - ta)) / 31; fb = (tb * ta + pb * (31 - ta)) / 31;
-    fa = alpha;
-  } else if (textured) { /* modulação */
-    fr = tr * pr / 63; fg = tg * pg / 63; fb = tb * pb / 63;
-    fa = (ta * alpha) / 31;
-  } else { fr = pr; fg = pg; fb = pb; fa = alpha; }
-  if (fa == 0) return;
-  if ((dcnt & 4) && fa <= g->alpha_ref) return;
-  Pix *px = &pix[y * SCREEN_W + x];
-  bool equal = p->attr & 0x4000;
-  float pz = z;
-  (void)w; (void)wbuf;
-  if (equal) { if (fabsf(pz - px->z) > 0.004f) return; }
-  else if (pz > px->z) return;
-  bool blend = (dcnt & 8) && fa < 31;
-  int id = (p->attr >> 24) & 63;
-  if (blend && px->a > 0) {
-    int a = fa + 1;
-    px->r = (uint8_t)((fr * a + px->r * (32 - a)) >> 5);
-    px->g = (uint8_t)((fg * a + px->g * (32 - a)) >> 5);
-    px->b = (uint8_t)((fb * a + px->b * (32 - a)) >> 5);
-    if (fa > px->a) px->a = (uint8_t)fa;
-    if (p->attr & 0x800) { px->z = pz; }
+static int32_t interp_val(const Interp *I, int32_t y0, int32_t y1) {
+  if (I->xdiff == 0 || y0 == y1) return y0;
+  if (!I->linear) {
+    if (y0 < y1) return y0 + (int32_t)(((uint32_t)(y1 - y0) * I->yfactor) >> I->shift);
+    return y1 + (int32_t)(((uint32_t)(y0 - y1) * ((1u << I->shift) - I->yfactor)) >> I->shift);
+  }
+  if (y0 < y1) return y0 + (int32_t)((int64_t)(y1 - y0) * I->x / I->xdiff);
+  return y1 + (int32_t)((int64_t)(y0 - y1) * (I->xdiff - I->x) / I->xdiff);
+}
+
+static int32_t interp_z(const Interp *I, int32_t z0, int32_t z1) {
+  if (I->xdiff == 0 || z0 == z1) return z0;
+  if (I->wbuffer) {
+    if (z0 < z1) return z0 + (int32_t)(((int64_t)(z1 - z0) * I->yfactor) >> I->shift);
+    return z1 + (int32_t)(((int64_t)(z0 - z1) * ((1u << I->shift) - I->yfactor)) >> I->shift);
+  }
+  int32_t base, disp, factor;
+  if (z0 < z1) { base = z0; disp = z1 - z0; factor = I->x; }
+  else { base = z1; disp = z0 - z1; factor = I->xdiff - I->x; }
+  if (I->dir) {
+    int sh = 0;
+    while (disp > 0x3FF) { disp >>= 1; sh++; }
+    return base + (int32_t)((((int64_t)disp * factor * I->xrecip_z) >> 22) << sh);
+  }
+  disp >>= 9;
+  return base + (int32_t)(((int64_t)disp * factor * I->xrecip_z) >> 13);
+}
+
+/* ---- arestas ---- */
+
+typedef struct {
+  int side; /* 0 esquerda, 1 direita */
+  int32_t increment;
+  bool negative, xmajor;
+  Interp interp;
+  int32_t x0, xmin, xmax, xlen, ylen, dx, y, xcov_incr;
+} Slope;
+
+static int32_t slope_xval(const Slope *S) {
+  int32_t r = S->negative ? S->x0 - (S->dx >> 18) : S->x0 + (S->dx >> 18);
+  if (r < S->xmin) r = S->xmin;
+  else if (r > S->xmax) r = S->xmax;
+  return r;
+}
+
+static int32_t slope_dummy(Slope *S, int32_t x0, bool wbuffer) {
+  S->dx = 0; S->x0 = x0; S->xmin = x0; S->xmax = x0; S->increment = 0; S->xmajor = false; S->negative = false; S->xcov_incr = 0;
+  interp_setup(&S->interp, 1, 0, 0, 0, 0, wbuffer);
+  interp_setx(&S->interp, 0);
+  return x0;
+}
+
+static int32_t slope_setup(Slope *S, int32_t x0, int32_t x1, int32_t y0, int32_t y1, int32_t w0, int32_t w1, int32_t y, bool wbuffer) {
+  S->x0 = x0;
+  S->y = y;
+  if (x1 > x0) { S->xmin = x0; S->xmax = x1 - 1; S->negative = false; }
+  else if (x1 < x0) { S->xmin = x1; S->xmax = x0 - 1; S->negative = true; }
+  else { S->xmin = x0; S->xmax = S->xmin; S->negative = false; }
+  S->xlen = S->xmax + 1 - S->xmin;
+  S->ylen = y1 - y0;
+  if (S->ylen == 0) S->increment = 0;
+  else if (S->ylen == S->xlen && S->xlen != 1) S->increment = 0x40000;
+  else {
+    int32_t yrecip = (1 << 18) / S->ylen;
+    S->increment = (x1 - x0) * yrecip;
+    if (S->increment < 0) S->increment = -S->increment;
+  }
+  S->xmajor = S->increment > 0x40000;
+  if (S->side) {
+    if (S->xmajor) S->dx = S->negative ? (0x20000 + 0x40000) : (S->increment - 0x20000);
+    else if (S->increment != 0) S->dx = S->negative ? 0x40000 : 0;
+    else S->dx = 0;
   } else {
-    px->r = (uint8_t)fr; px->g = (uint8_t)fg; px->b = (uint8_t)fb;
-    px->a = (uint8_t)(blend ? fa : 31);
-    if (!blend || (p->attr & 0x800)) px->z = pz;
-    if (!blend) { px->id = (uint8_t)id; px->flags = (uint8_t)(1 | ((p->attr & 0x8000) ? 2 : 0)); }
+    if (S->xmajor) S->dx = S->negative ? ((S->increment - 0x20000) + 0x40000) : 0x20000;
+    else if (S->increment != 0) S->dx = S->negative ? 0x40000 : 0;
+    else S->dx = 0;
   }
-  (void)translucent_pass;
+  S->dx += (y - y0) * S->increment;
+  int32_t x = slope_xval(S);
+  int off = (S->increment >= 0x40000) && (S->side ^ S->negative);
+  interp_setup(&S->interp, 1, y0 - off, y1 - off, w0, w1, wbuffer);
+  interp_setx(&S->interp, y);
+  if (S->xmajor) S->xcov_incr = (S->ylen << 10) / S->xlen;
+  return x;
 }
 
-/* trecho da aresta a->b que cai dentro da tela, como parâmetros t0..t1 (Liang-Barsky); false se não cai nenhum. Vértices quase no plano da
- * câmera dão coordenadas enormes (ou NaN): convertê-las para inteiro seria indefinido, então só o trecho visível chega ao laço. */
-static bool edge_on_screen(const RV *a, const RV *b, double *t0, double *t1) {
-  if (!(fabsf(a->x) < 1e9f && fabsf(a->y) < 1e9f && fabsf(b->x) < 1e9f && fabsf(b->y) < 1e9f)) return false; /* também cobre NaN */
-  /* em double: com coordenadas de milhões de pixels, a precisão de um float (2 a 4 pixels) deixaria buracos na linha */
-  double dx = (double)b->x - a->x, dy = (double)b->y - a->y;
-  double pp[4] = {-dx, dx, -dy, dy}, qq[4] = {a->x, SCREEN_W - 1 - (double)a->x, a->y, SCREEN_H - 1 - (double)a->y};
-  *t0 = 0;
-  *t1 = 1;
-  for (int i = 0; i < 4; i++) {
-    if (pp[i] == 0) { if (qq[i] < 0) return false; continue; }
-    double r = qq[i] / pp[i];
-    if (pp[i] < 0) { if (r > *t1) return false; if (r > *t0) *t0 = r; }
-    else { if (r < *t0) return false; if (r < *t1) *t1 = r; }
-  }
-  return *t0 <= *t1;
+static int32_t slope_step(Slope *S) {
+  S->dx += S->increment;
+  S->y++;
+  int32_t x = slope_xval(S);
+  interp_setx(&S->interp, S->y);
+  return x;
 }
 
-static void raster_poly(NDS *n, const Poly *p, bool wbuf, bool trans) {
-  int nv = p->nv;
-  int alpha = (p->attr >> 16) & 31;
-  float ymin = 1e9f, ymax = -1e9f;
-  for (int i = 0; i < nv; i++) { if (p->v[i].y < ymin) ymin = p->v[i].y; if (p->v[i].y > ymax) ymax = p->v[i].y; }
-  if (ymin < -65536.0f) ymin = -65536.0f;
-  if (ymax > 65536.0f) ymax = 65536.0f;
-  int y0 = (int)ceilf(ymin - 0.5f), y1 = (int)ceilf(ymax - 0.5f) - 1;
-  if (y0 < 0) y0 = 0;
-  if (y1 > SCREEN_H - 1) y1 = SCREEN_H - 1;
-  if (alpha == 0) { /* só o contorno do polígono */
-    for (int i = 0; i < nv; i++) {
-      const RV *a = &p->v[i], *b = &p->v[(i + 1) % nv];
-      double t0, t1;
-      if (!edge_on_screen(a, b, &t0, &t1)) continue;
-      double ex = (double)b->x - a->x, ey = (double)b->y - a->y;
-      int steps = (int)((t1 - t0) * fmax(fabs(ex), fabs(ey))) + 1;
-      for (int k = 0; k <= steps; k++) {
-        double f = t0 + (t1 - t0) * k / steps;
-        int x = (int)(a->x + ex * f), y = (int)(a->y + ey * f);
-        if (x < 0 || y < 0 || x >= SCREEN_W || y >= SCREEN_H) continue;
-        float z = (float)(a->z + (b->z - a->z) * f);
-        Pix *px = &pix[y * SCREEN_W + x];
-        if (z > px->z) continue;
-        px->r = (uint8_t)a->r; px->g = (uint8_t)a->g; px->b = (uint8_t)a->b; px->a = 31; px->z = z;
-        px->id = (uint8_t)((p->attr >> 24) & 63); px->flags = 1;
-      }
+/* comprimento (em pontos) e cobertura da aresta na linha atual; `swapped` quando esquerda e direita trocaram de lugar */
+static void slope_edge(const Slope *S, bool swapped, int32_t *length, int32_t *coverage) {
+  if (S->xmajor) {
+    if (!swapped || S->side) {
+      if (S->side ^ S->negative) *length = (S->dx >> 18) - ((S->dx - S->increment) >> 18);
+      else *length = ((S->dx + S->increment) >> 18) - (S->dx >> 18);
     }
-    return;
+    int32_t startx = S->dx >> 18;
+    if (S->negative) startx = S->xlen - startx;
+    if (S->side) startx = startx - *length + 1;
+    int32_t startcov = (((startx << 10) + 0x1FF) * S->ylen) / S->xlen;
+    *coverage = (int32_t)((1u << 31) | ((uint32_t)(startcov & 0x3FF) << 12) | (S->xcov_incr & 0x3FF));
+    if (swapped) *length = 1;
+  } else {
+    *length = 1;
+    if (S->increment == 0) *coverage = swapped ? 0 : 31;
+    else {
+      int32_t cov = ((S->dx >> 9) + (S->increment >> 10)) >> 4;
+      if ((cov >> 5) != (S->dx >> 18)) cov = 31;
+      cov &= 0x1F;
+      if (swapped) { if (S->side ^ S->negative) cov = 0x1F - cov; }
+      else if (!(S->side ^ S->negative)) cov = 0x1F - cov;
+      *coverage = cov;
+    }
   }
-  for (int y = y0; y <= y1; y++) {
-    float yc = y + 0.5f;
-    float xl = 1e9f, xr = -1e9f;
-    /* atributos nas duas pontas do trecho, em (1/w): [0]=1/w [1]=s/w [2]=t/w [3]=r [4]=g [5]=b [6]=z */
-    float al[7] = {0}, ar[7] = {0};
-    for (int i = 0; i < nv; i++) {
-      const RV *a = &p->v[i], *b = &p->v[(i + 1) % nv];
-      if ((a->y <= yc && b->y > yc) || (b->y <= yc && a->y > yc)) {
-        float f = (yc - a->y) / (b->y - a->y);
-        float x = a->x + (b->x - a->x) * f;
-        float ia = 1.0f / a->w, ib = 1.0f / b->w;
-        float v[7] = {ia + (ib - ia) * f, a->s * ia + (b->s * ib - a->s * ia) * f, a->t * ia + (b->t * ib - a->t * ia) * f,
-                      a->r + (b->r - a->r) * f, a->g + (b->g - a->g) * f, a->b + (b->b - a->b) * f, a->z + (b->z - a->z) * f};
-        if (x < xl) { xl = x; memcpy(al, v, sizeof v); }
-        if (x > xr) { xr = x; memcpy(ar, v, sizeof v); }
+}
+
+typedef struct {
+  Poly *poly;
+  Slope l, r;
+  int32_t xl, xr;
+  uint32_t curvl, curvr, nextvl, nextvr;
+} RPoly;
+
+static void setup_left(RPoly *rp, int32_t y) {
+  Poly *p = rp->poly;
+  while (y >= p->v[rp->nextvl]->fy && rp->curvl != (uint32_t)p->vbot) {
+    rp->curvl = rp->nextvl;
+    if (p->facing) { rp->nextvl = rp->curvl + 1; if (rp->nextvl >= (uint32_t)p->nv) rp->nextvl = 0; }
+    else { rp->nextvl = rp->curvl - 1; if ((int32_t)rp->nextvl < 0) rp->nextvl = p->nv - 1; }
+  }
+  rp->xl = slope_setup(&rp->l, p->v[rp->curvl]->fx, p->v[rp->nextvl]->fx, p->v[rp->curvl]->fy, p->v[rp->nextvl]->fy, p->fw[rp->curvl], p->fw[rp->nextvl], y, p->wbuf);
+}
+
+static void setup_right(RPoly *rp, int32_t y) {
+  Poly *p = rp->poly;
+  while (y >= p->v[rp->nextvr]->fy && rp->curvr != (uint32_t)p->vbot) {
+    rp->curvr = rp->nextvr;
+    if (p->facing) { rp->nextvr = rp->curvr - 1; if ((int32_t)rp->nextvr < 0) rp->nextvr = p->nv - 1; }
+    else { rp->nextvr = rp->curvr + 1; if (rp->nextvr >= (uint32_t)p->nv) rp->nextvr = 0; }
+  }
+  rp->xr = slope_setup(&rp->r, p->v[rp->curvr]->fx, p->v[rp->nextvr]->fx, p->v[rp->curvr]->fy, p->v[rp->nextvr]->fy, p->fw[rp->curvr], p->fw[rp->nextvr], y, p->wbuf);
+}
+
+static void setup_poly(RPoly *rp, Poly *p) {
+  uint32_t nv = p->nv, vtop = p->vtop, vbot = p->vbot;
+  rp->poly = p;
+  rp->l.side = 0;
+  rp->r.side = 1;
+  rp->curvl = vtop;
+  rp->curvr = vtop;
+  if (p->facing) {
+    rp->nextvl = rp->curvl + 1; if (rp->nextvl >= nv) rp->nextvl = 0;
+    rp->nextvr = rp->curvr - 1; if ((int32_t)rp->nextvr < 0) rp->nextvr = nv - 1;
+  } else {
+    rp->nextvl = rp->curvl - 1; if ((int32_t)rp->nextvl < 0) rp->nextvl = nv - 1;
+    rp->nextvr = rp->curvr + 1; if (rp->nextvr >= nv) rp->nextvr = 0;
+  }
+  if (p->ybot == p->ytop) { /* polígono de uma linha só: do ponto mais à esquerda ao mais à direita */
+    vtop = 0; vbot = 0;
+    uint32_t i = 1;
+    if (p->v[i]->fx < p->v[vtop]->fx) vtop = i;
+    if (p->v[i]->fx > p->v[vbot]->fx) vbot = i;
+    i = nv - 1;
+    if (p->v[i]->fx < p->v[vtop]->fx) vtop = i;
+    if (p->v[i]->fx > p->v[vbot]->fx) vbot = i;
+    rp->curvl = vtop; rp->nextvl = vtop;
+    rp->curvr = vbot; rp->nextvr = vbot;
+    rp->xl = slope_dummy(&rp->l, p->v[rp->curvl]->fx, p->wbuf);
+    rp->xr = slope_dummy(&rp->r, p->v[rp->curvr]->fx, p->wbuf);
+  } else {
+    setup_left(rp, p->ytop);
+    setup_right(rp, p->ytop);
+  }
+}
+
+/* ---- pixel ---- */
+
+static uint32_t alpha_blend(uint32_t dispcnt, uint32_t src, uint32_t dst, uint32_t alpha) {
+  uint32_t dalpha = dst >> 24;
+  if (dalpha == 0) return src;
+  uint32_t sr = src & 63, sg = (src >> 8) & 63, sb = (src >> 16) & 63;
+  if (dispcnt & 8) {
+    uint32_t dr = dst & 63, dg = (dst >> 8) & 63, db = (dst >> 16) & 63;
+    alpha++;
+    sr = (sr * alpha + dr * (32 - alpha)) >> 5;
+    sg = (sg * alpha + dg * (32 - alpha)) >> 5;
+    sb = (sb * alpha + db * (32 - alpha)) >> 5;
+    alpha--;
+  }
+  if (alpha > dalpha) dalpha = alpha;
+  return sr | sg << 8 | sb << 16 | dalpha << 24;
+}
+
+static uint32_t render_pixel(NDS *n, const Poly *p, uint8_t vr, uint8_t vg, uint8_t vb, int16_t s, int16_t t) {
+  Gpu3D *g = &n->g3;
+  uint32_t dc = g->rdisp;
+  uint32_t blendmode = (p->attr >> 4) & 3, polyalpha = (p->attr >> 16) & 31;
+  bool wire = polyalpha == 0;
+  uint32_t r, gg, b, a;
+  if (blendmode == 2) {
+    if (dc & 2) { vg = vr; vb = vr; } /* highlight: todas as componentes do vértice viram o vermelho */
+    else { /* toon: a cor do vértice é substituída pela da tabela */
+      uint16_t tc = g->rtoon[vr >> 1];
+      vr = (tc << 1) & 0x3E; if (vr) vr++;
+      vg = (tc >> 4) & 0x3E; if (vg) vg++;
+      vb = (tc >> 9) & 0x3E; if (vb) vb++;
+    }
+  }
+  if ((dc & 1) && ((p->tex >> 26) & 7) != 0) {
+    uint16_t tcol; uint8_t ta;
+    tex_lookup(n, p->tex, p->pltt, s, t, &tcol, &ta);
+    uint32_t tr = (tcol << 1) & 0x3E, tg = (tcol >> 4) & 0x3E, tb = (tcol >> 9) & 0x3E;
+    if (tr) tr++;
+    if (tg) tg++;
+    if (tb) tb++;
+    if (blendmode & 1) { /* decalque */
+      if (ta == 0) { r = vr; gg = vg; b = vb; }
+      else if (ta == 31) { r = tr; gg = tg; b = tb; }
+      else { r = (tr * ta + vr * (31 - ta)) >> 5; gg = (tg * ta + vg * (31 - ta)) >> 5; b = (tb * ta + vb * (31 - ta)) >> 5; }
+      a = polyalpha;
+    } else { /* modulação */
+      r = ((tr + 1) * (vr + 1u) - 1) >> 6;
+      gg = ((tg + 1) * (vg + 1u) - 1) >> 6;
+      b = ((tb + 1) * (vb + 1u) - 1) >> 6;
+      a = ((ta + 1u) * (polyalpha + 1) - 1) >> 5;
+    }
+  } else { r = vr; gg = vg; b = vb; a = polyalpha; }
+  if (blendmode == 2 && (dc & 2)) { /* highlight: soma a cor da tabela */
+    uint16_t tc = g->rtoon[vr >> 1];
+    uint32_t xr = (tc << 1) & 0x3E, xg = (tc >> 4) & 0x3E, xb = (tc >> 9) & 0x3E;
+    if (xr) xr++;
+    if (xg) xg++;
+    if (xb) xb++;
+    r += xr; gg += xg; b += xb;
+    if (r > 63) r = 63;
+    if (gg > 63) gg = 63;
+    if (b > 63) b = 63;
+  }
+  if (wire) a = 31;
+  return (r & 0xFF) | (gg & 0xFF) << 8 | (b & 0xFF) << 16 | a << 24;
+}
+
+static void plot_translucent(Gpu3D *g, uint32_t addr, uint32_t color, int64_t z, uint32_t polyattr, bool shadow) {
+  uint32_t dattr = abuf[addr];
+  uint32_t attr = (polyattr & 0xE0F0) | ((polyattr >> 8) & 0xFF0000) | (1u << 22) | (dattr & 0xFF001F0F);
+  if (shadow) { /* sombras: os pixels opacos também entram na comparação de IDs */
+    if (dattr & (1u << 22)) { if ((dattr & 0x007F0000) == (attr & 0x007F0000)) return; }
+    else if ((dattr & 0x3F000000) == (polyattr & 0x3F000000)) return;
+  } else if ((dattr & 0x007F0000) == (attr & 0x007F0000)) return; /* translúcidos do mesmo ID não se misturam */
+  if (!(dattr & (1u << 15))) attr &= ~(1u << 15);
+  color = alpha_blend(g->rdisp, color, cbuf[addr], color >> 24);
+  if (z != -1) zbuf[addr] = (uint32_t)z;
+  cbuf[addr] = color;
+  abuf[addr] = attr;
+}
+
+typedef bool (*DepthFn)(int32_t dz, int32_t z, uint32_t dattr);
+static bool df_eq_z(int32_t dz, int32_t z, uint32_t da) { (void)da; return depth_eq_z(dz, z); }
+static bool df_eq_w(int32_t dz, int32_t z, uint32_t da) { (void)da; return depth_eq_w(dz, z); }
+static bool df_lt(int32_t dz, int32_t z, uint32_t da) { (void)da; return depth_lt(dz, z); }
+static bool df_lt_front(int32_t dz, int32_t z, uint32_t da) { return depth_lt_front(dz, z, da); }
+
+/* Uma linha de um polígono: as três partes (aresta esquerda, miolo, aresta direita) e quais pontos das arestas entram. */
+typedef struct {
+  Gpu3D *g;
+  NDS *n;
+  Poly *poly;
+  uint32_t polyattr;
+  DepthFn depth;
+  Interp ix;
+  int32_t zl, zr;
+  int32_t rl, gl, bl, rr, gr, br, sl, tl, sr, tr;
+} Span;
+
+/* um ponto do polígono (parte `part`: 0 esquerda, 1 miolo, 2 direita) */
+static void plot_point(Span *sp, int32_t x, int32_t y, int edge, int part, int32_t edgecov, int32_t *xcov) {
+  Gpu3D *g = sp->g;
+  Poly *poly = sp->poly;
+  uint32_t addr = FIRSTPX + y * SW + x;
+  uint32_t dattr = abuf[addr];
+  if (poly->shadow) {
+    uint8_t st = stencil[256 * (y & 1) + x];
+    if (!st) return;
+    if (!(st & 1)) addr += BUFSZ;
+    if (!(st & 2)) dattr &= ~0xFu;
+  }
+  interp_setx(&sp->ix, x);
+  int32_t z = interp_z(&sp->ix, sp->zl, sp->zr);
+  if (!sp->depth((int32_t)zbuf[addr], z, dattr)) {
+    if (!(dattr & 0xF) || addr >= BUFSZ) return;
+    addr += BUFSZ;
+    dattr = abuf[addr];
+    if (!sp->depth((int32_t)zbuf[addr], z, dattr)) return;
+  }
+  uint32_t vr = interp_val(&sp->ix, sp->rl, sp->rr), vg = interp_val(&sp->ix, sp->gl, sp->gr), vb = interp_val(&sp->ix, sp->bl, sp->br);
+  int16_t s = (int16_t)interp_val(&sp->ix, sp->sl, sp->sr), t = (int16_t)interp_val(&sp->ix, sp->tl, sp->tr);
+  uint32_t color = render_pixel(sp->n, poly, vr >> 3, vg >> 3, vb >> 3, s, t);
+  uint32_t alpha = color >> 24;
+  if (alpha <= g->ralpha_ref) return;
+  if (alpha == 31) {
+    uint32_t attr = sp->polyattr | edge;
+    if (part == 1) {
+      if ((g->rdisp & 16) && (attr & 0xF)) {
+        attr |= 0x1Fu << 8; /* cobertura total, para não aparecerem linhas pretas */
+        if (addr < BUFSZ) { cbuf[addr + BUFSZ] = cbuf[addr]; zbuf[addr + BUFSZ] = zbuf[addr]; abuf[addr + BUFSZ] = abuf[addr]; }
+      }
+    } else if (g->rdisp & 16) { /* anti-serrilhado: todas as arestas são desenhadas, com a cobertura calculada */
+      int32_t cov = edgecov;
+      if (cov & COV_FLAG) {
+        if (part == 0) { cov = *xcov >> 5; if (cov > 31) cov = 31; }
+        else { cov = 0x1F - (*xcov >> 5); if (cov < 0) cov = 0; }
+        *xcov += edgecov & 0x3FF;
+      }
+      attr |= (uint32_t)cov << 8;
+      if (addr < BUFSZ) { cbuf[addr + BUFSZ] = cbuf[addr]; zbuf[addr + BUFSZ] = zbuf[addr]; abuf[addr + BUFSZ] = abuf[addr]; }
+    }
+    zbuf[addr] = (uint32_t)z;
+    cbuf[addr] = color;
+    abuf[addr] = attr;
+  } else {
+    int64_t zz = z;
+    if (!(poly->attr & (1u << 11))) zz = -1;
+    plot_translucent(g, addr, color, zz, sp->polyattr, poly->shadow);
+    if ((dattr & 0xF) && addr < BUFSZ) plot_translucent(g, addr + BUFSZ, color, zz, sp->polyattr, poly->shadow);
+  }
+}
+
+/* parte comum da linha de um polígono (ou da máscara de sombra): posição das pontas, regras de preenchimento das arestas e atributos nas pontas */
+typedef struct {
+  int32_t xstart, xend, wl, wr, zl, zr;
+  bool l_fill, r_fill;
+  int32_t l_len, r_len, l_cov, r_cov;
+  const Slope *ss, *se;
+  const Vtx *vlcur, *vlnext, *vrcur, *vrnext;
+  bool swapped;
+} Ends;
+
+static void line_ends(RPoly *rp, int32_t y, Ends *E, uint32_t dispcnt) {
+  Poly *p = rp->poly;
+  uint32_t polyalpha = (p->attr >> 16) & 31;
+  bool wire = polyalpha == 0;
+  if (p->ytop != p->ybot) {
+    if (y >= p->v[rp->nextvl]->fy && rp->curvl != (uint32_t)p->vbot) setup_left(rp, y);
+    if (y >= p->v[rp->nextvr]->fy && rp->curvr != (uint32_t)p->vbot) setup_right(rp, y);
+  }
+  E->xstart = rp->xl;
+  E->xend = rp->xr;
+  E->wl = interp_val(&rp->l.interp, p->fw[rp->curvl], p->fw[rp->nextvl]);
+  E->wr = interp_val(&rp->r.interp, p->fw[rp->curvr], p->fw[rp->nextvr]);
+  E->zl = interp_z(&rp->l.interp, p->fz[rp->curvl], p->fz[rp->nextvl]);
+  E->zr = interp_z(&rp->r.interp, p->fz[rp->curvr], p->fz[rp->nextvr]);
+  /* aresta direita vertical é empurrada 1 ponto para a esquerda */
+  if (rp->r.increment == 0 && (rp->l.increment != 0 || E->xstart != E->xend) && E->xend != 0) E->xend--;
+  bool always = (dispcnt & ((1 << 4) | (1 << 5))) || (polyalpha < 31 && (dispcnt & 8)) || wire;
+  const Vtx *vlnext, *vrnext;
+  if (E->xstart > E->xend) { /* esquerda e direita trocadas: desenha ao contrário */
+    E->swapped = true;
+    E->vlcur = p->v[rp->curvr]; E->vlnext = p->v[rp->nextvr]; E->vrcur = p->v[rp->curvl]; E->vrnext = p->v[rp->nextvl];
+    E->ss = &rp->r; E->se = &rp->l;
+    slope_edge(&rp->r, true, &E->l_len, &E->l_cov);
+    slope_edge(&rp->l, true, &E->r_len, &E->r_cov);
+    int32_t t = E->xstart; E->xstart = E->xend; E->xend = t;
+    t = E->wl; E->wl = E->wr; E->wr = t;
+    t = E->zl; E->zl = E->zr; E->zr = t;
+    vlnext = E->vlnext; vrnext = E->vrnext;
+    if (always) { E->l_fill = true; E->r_fill = true; }
+    else {
+      E->l_fill = (rp->r.negative || !rp->r.xmajor) || (y == p->ybot - 1 && rp->r.xmajor && vlnext->fx != vrnext->fx);
+      E->r_fill = (!rp->l.negative && rp->l.xmajor) || (!(rp->l.negative && rp->l.xmajor) && rp->r.increment == 0) ||
+                  (y == p->ybot - 1 && rp->l.xmajor && vlnext->fx != vrnext->fx);
+    }
+  } else {
+    E->swapped = false;
+    E->vlcur = p->v[rp->curvl]; E->vlnext = p->v[rp->nextvl]; E->vrcur = p->v[rp->curvr]; E->vrnext = p->v[rp->nextvr];
+    E->ss = &rp->l; E->se = &rp->r;
+    slope_edge(&rp->l, false, &E->l_len, &E->l_cov);
+    slope_edge(&rp->r, false, &E->r_len, &E->r_cov);
+    vlnext = E->vlnext; vrnext = E->vrnext;
+    if (always) { E->l_fill = true; E->r_fill = true; }
+    else {
+      E->l_fill = ((rp->l.negative || !rp->l.xmajor) || (y == p->ybot - 1 && rp->l.xmajor && vlnext->fx != vrnext->fx)) ||
+                  (rp->l.increment == rp->r.increment && E->xstart + E->l_len == E->xend + 1);
+      E->r_fill = (!rp->r.negative && rp->r.xmajor) || rp->r.increment == 0 || (y == p->ybot - 1 && rp->r.xmajor && vlnext->fx != vrnext->fx);
+    }
+  }
+}
+
+static void render_poly_line(NDS *n, RPoly *rp, int32_t y) {
+  Gpu3D *g = &n->g3;
+  Poly *poly = rp->poly;
+  Span sp;
+  sp.g = g; sp.n = n; sp.poly = poly;
+  sp.polyattr = poly->attr & 0x3F008000;
+  if (!poly->facing) sp.polyattr |= 1u << 4;
+  uint32_t polyalpha = (poly->attr >> 16) & 31;
+  bool wire = polyalpha == 0;
+  if (poly->attr & (1u << 14)) sp.depth = poly->wbuf ? df_eq_w : df_eq_z;
+  else sp.depth = poly->facing ? df_lt_front : df_lt;
+  prev_shadow_mask = false;
+  Ends E;
+  line_ends(rp, y, &E, g->rdisp);
+  const Interp *is = &E.ss->interp, *ie = &E.se->interp;
+  sp.rl = interp_val(is, E.vlcur->fcol[0], E.vlnext->fcol[0]); sp.gl = interp_val(is, E.vlcur->fcol[1], E.vlnext->fcol[1]); sp.bl = interp_val(is, E.vlcur->fcol[2], E.vlnext->fcol[2]);
+  sp.sl = interp_val(is, E.vlcur->tc[0], E.vlnext->tc[0]); sp.tl = interp_val(is, E.vlcur->tc[1], E.vlnext->tc[1]);
+  sp.rr = interp_val(ie, E.vrcur->fcol[0], E.vrnext->fcol[0]); sp.gr = interp_val(ie, E.vrcur->fcol[1], E.vrnext->fcol[1]); sp.br = interp_val(ie, E.vrcur->fcol[2], E.vrnext->fcol[2]);
+  sp.sr = interp_val(ie, E.vrcur->tc[0], E.vrnext->tc[0]); sp.tr = interp_val(ie, E.vrcur->tc[1], E.vrnext->tc[1]);
+  sp.zl = E.zl; sp.zr = E.zr;
+  int yedge = 0;
+  if (y == poly->ytop) yedge = 4;
+  else if (y == poly->ybot - 1) yedge = 8;
+  int32_t x = E.xstart;
+  interp_setup(&sp.ix, 0, E.xstart, E.xend + 1, E.wl, E.wr, poly->wbuf);
+  if (x < 0) x = 0;
+  int32_t xlimit, xcov = 0;
+  /* parte 1: aresta esquerda */
+  xlimit = E.xstart + E.l_len;
+  if (xlimit > E.xend + 1) xlimit = E.xend + 1;
+  if (xlimit > 256) xlimit = 256;
+  if (E.l_cov & COV_FLAG) { xcov = (E.l_cov >> 12) & 0x3FF; if (xcov == 0x3FF) xcov = 0; }
+  if (!E.l_fill) x = xlimit;
+  else for (; x < xlimit; x++) plot_point(&sp, x, y, yedge | 1, 0, E.l_cov, &xcov);
+  /* parte 2: miolo */
+  xlimit = E.xend - E.r_len + 1;
+  if (xlimit > E.xend + 1) xlimit = E.xend + 1;
+  if (xlimit > 256) xlimit = 256;
+  if (wire && !yedge) { if (xlimit > x) x = xlimit; }
+  else for (; x < xlimit; x++) plot_point(&sp, x, y, yedge, 1, 0, &xcov);
+  /* parte 3: aresta direita */
+  xlimit = E.xend + 1;
+  if (xlimit > 256) xlimit = 256;
+  if (E.r_cov & COV_FLAG) { xcov = (E.r_cov >> 12) & 0x3FF; if (xcov == 0x3FF) xcov = 0; }
+  if (E.r_fill) for (; x < xlimit; x++) plot_point(&sp, x, y, yedge | 2, 2, E.r_cov, &xcov);
+  rp->xl = slope_step(&rp->l);
+  rp->xr = slope_step(&rp->r);
+}
+
+/* Máscara de sombra: nada é desenhado; onde o teste de profundidade falha o estêncil é marcado (bit 0 pelo pixel de cima, bit 1 pelo de baixo). */
+static void render_shadow_mask_line(NDS *n, RPoly *rp, int32_t y) {
+  Gpu3D *g = &n->g3;
+  Poly *poly = rp->poly;
+  uint32_t polyalpha = (poly->attr >> 16) & 31;
+  bool wire = polyalpha == 0;
+  DepthFn depth;
+  if (poly->attr & (1u << 14)) depth = poly->wbuf ? df_eq_w : df_eq_z;
+  else depth = poly->facing ? df_lt_front : df_lt;
+  if (!prev_shadow_mask) memset(&stencil[256 * (y & 1)], 0, 256);
+  prev_shadow_mask = true;
+  Ends E;
+  line_ends(rp, y, &E, g->rdisp);
+  if (wire) polyalpha = 31;
+  if (polyalpha <= g->ralpha_ref) return;
+  int yedge = 0;
+  if (y == poly->ytop) yedge = 4;
+  else if (y == poly->ybot - 1) yedge = 8;
+  int32_t x = E.xstart;
+  Interp ix;
+  interp_setup(&ix, 0, E.xstart, E.xend + 1, E.wl, E.wr, poly->wbuf);
+  if (x < 0) x = 0;
+  int32_t xlimit;
+#define MARK(X) do { uint32_t addr = FIRSTPX + y * SW + (X); interp_setx(&ix, X); int32_t z = interp_z(&ix, E.zl, E.zr); uint32_t da = abuf[addr]; \
+    if (!depth((int32_t)zbuf[addr], z, da)) stencil[256 * (y & 1) + (X)] = 1; \
+    if (da & 0xF) { addr += BUFSZ; if (!depth((int32_t)zbuf[addr], z, abuf[addr])) stencil[256 * (y & 1) + (X)] |= 2; } } while (0)
+  xlimit = E.xstart + E.l_len;
+  if (xlimit > E.xend + 1) xlimit = E.xend + 1;
+  if (xlimit > 256) xlimit = 256;
+  if (!E.l_fill) x = xlimit;
+  else for (; x < xlimit; x++) MARK(x);
+  xlimit = E.xend - E.r_len + 1;
+  if (xlimit > E.xend + 1) xlimit = E.xend + 1;
+  if (xlimit > 256) xlimit = 256;
+  if (wire && !yedge) { if (xlimit > x) x = xlimit; }
+  else for (; x < xlimit; x++) MARK(x);
+  xlimit = E.xend + 1;
+  if (xlimit > 256) xlimit = 256;
+  if (E.r_fill) for (; x < xlimit; x++) MARK(x);
+#undef MARK
+  rp->xl = slope_step(&rp->l);
+  rp->xr = slope_step(&rp->r);
+}
+
+/* ---- passe final: borda, névoa, anti-serrilhado ---- */
+
+static uint32_t fog_density(const Gpu3D *g, uint32_t addr) {
+  uint32_t z = zbuf[addr], id, frac;
+  if (z < g->rfog_offset) { id = 0; frac = 0; }
+  else {
+    z -= g->rfog_offset;
+    z = (z >> 2) << ((g->rdisp >> 8) & 15);
+    id = z >> 17;
+    if (id >= 32) { id = 32; frac = 0; }
+    else frac = z & 0x1FFFF;
+  }
+  uint8_t tab[34];
+  tab[0] = g->rfog_table[0] & 0x7F;
+  for (int i = 0; i < 32; i++) tab[i + 1] = g->rfog_table[i] & 0x7F;
+  tab[33] = g->rfog_table[31] & 0x7F;
+  uint32_t d = ((uint32_t)tab[id] * (0x20000 - frac) + (uint32_t)tab[id + 1] * frac) >> 17;
+  if (d >= 127) d = 128;
+  return d;
+}
+
+static void final_pass(Gpu3D *g, int y) {
+  uint32_t dc = g->rdisp;
+  if (dc & 32) { /* marcação de bordas: só nos pixels de cima, comparando o ID opaco e a profundidade com os quatro vizinhos */
+    for (int x = 0; x < 256; x++) {
+      uint32_t a = FIRSTPX + y * SW + x, attr = abuf[a];
+      if (!(attr & 0xF)) continue;
+      uint32_t id = attr >> 24, z = zbuf[a];
+      if (((id != (abuf[a - 1] >> 24)) && z < zbuf[a - 1]) || ((id != (abuf[a + 1] >> 24)) && z < zbuf[a + 1]) ||
+          ((id != (abuf[a - SW] >> 24)) && z < zbuf[a - SW]) || ((id != (abuf[a + SW] >> 24)) && z < zbuf[a + SW])) {
+        uint16_t ec = g->redge[id >> 3];
+        uint32_t er = (ec << 1) & 0x3E, eg = (ec >> 4) & 0x3E, eb = (ec >> 9) & 0x3E;
+        if (er) er++;
+        if (eg) eg++;
+        if (eb) eb++;
+        cbuf[a] = er | eg << 8 | eb << 16 | (cbuf[a] & 0xFF000000u);
+        abuf[a] = (abuf[a] & 0xFFFFE0FF) | 0x1000; /* a cobertura do anti-serrilhado se perde */
       }
     }
-    if (xl > xr) continue;
-    if (xl < -65536.0f || xr > 65536.0f) { if (xl < -65536.0f) xl = -65536.0f; if (xr > 65536.0f) xr = 65536.0f; if (xl > xr) continue; }
-    int xa = (int)ceilf(xl - 0.5f), xb = (int)ceilf(xr - 0.5f) - 1;
-    if (xb < xa && xr - xl > 0.001f) continue;
-    if (xb < xa) xb = xa; /* polígono muito fino: pelo menos um ponto */
-    if (xa < 0) xa = 0;
-    if (xb > SCREEN_W - 1) xb = SCREEN_W - 1;
-    float span = xr - xl;
-    for (int x = xa; x <= xb; x++) {
-      if (x < 0 || x >= SCREEN_W) continue;
-      float f = span > 1e-6f ? ((x + 0.5f) - xl) / span : 0;
-      if (f < 0) f = 0;
-      if (f > 1) f = 1;
-      float v[7];
-      for (int k = 0; k < 7; k++) v[k] = al[k] + (ar[k] - al[k]) * f;
-      float w = 1.0f / (v[0] > 1e-9f ? v[0] : 1e-9f); /* o 1/w interpolado entre extremos muito diferentes pode zerar por cancelamento */
-      shade_pixel(n, p, x, y, v[6], w, v[1] * w, v[2] * w, v[3], v[4], v[5], wbuf, trans);
+  }
+  if (dc & 128) { /* névoa nos dois pixels de cima (o anti-serrilhado precisa dos dois) */
+    bool fogcolor = !(dc & 64);
+    uint32_t fr = (g->rfog_color << 1) & 0x3E, fg = (g->rfog_color >> 4) & 0x3E, fb = (g->rfog_color >> 9) & 0x3E, fa = (g->rfog_color >> 16) & 31;
+    if (fr) fr++;
+    if (fg) fg++;
+    if (fb) fb++;
+    for (int x = 0; x < 256; x++) {
+      uint32_t a = FIRSTPX + y * SW + x, attr = abuf[a];
+      for (int layer = 0; layer < 2; layer++) {
+        if (layer) { if (!(attr & 0xF)) break; a += BUFSZ; attr = abuf[a]; }
+        if (!(attr & (1u << 15))) continue;
+        uint32_t d = fog_density(g, a), c = cbuf[a];
+        uint32_t sr = c & 63, sg = (c >> 8) & 63, sb = (c >> 16) & 63, sa = (c >> 24) & 31;
+        if (fogcolor) { sr = (fr * d + sr * (128 - d)) >> 7; sg = (fg * d + sg * (128 - d)) >> 7; sb = (fb * d + sb * (128 - d)) >> 7; }
+        sa = (fa * d + sa * (128 - d)) >> 7;
+        cbuf[a] = sr | sg << 8 | sb << 16 | sa << 24;
+        if (layer == 0) attr = abuf[a];
+      }
     }
+  }
+  if (dc & 16) { /* anti-serrilhado: as arestas marcadas se misturam com o que está embaixo, pela cobertura */
+    for (int x = 0; x < 256; x++) {
+      uint32_t a = FIRSTPX + y * SW + x, attr = abuf[a];
+      if (!(attr & 0xF)) continue;
+      uint32_t cov = (attr >> 8) & 0x1F;
+      if (cov == 0x1F) continue;
+      if (cov == 0) { cbuf[a] = cbuf[a + BUFSZ]; continue; }
+      uint32_t t = cbuf[a], b = cbuf[a + BUFSZ];
+      uint32_t tr = t & 63, tg = (t >> 8) & 63, tb = (t >> 16) & 63, ta = (t >> 24) & 31;
+      uint32_t br = b & 63, bg = (b >> 8) & 63, bb = (b >> 16) & 63, ba = (b >> 24) & 31;
+      cov++;
+      if (ba > 0) { tr = (tr * cov + br * (32 - cov)) >> 5; tg = (tg * cov + bg * (32 - cov)) >> 5; tb = (tb * cov + bb * (32 - cov)) >> 5; }
+      ta = (ta * cov + ba * (32 - cov)) >> 5;
+      cbuf[a] = tr | tg << 8 | tb << 16 | ta << 24;
+    }
+  }
+}
+
+static void clear_buffers(NDS *n) {
+  Gpu3D *g = &n->g3;
+  uint32_t clearz = ((g->rclear_depth & 0x7FFF) * 0x200) + 0x1FF;
+  uint32_t polyid = g->rclear_color & 0x3F000000;
+  /* a moldura da tela recebe o ID de limpeza, para a marcação de bordas */
+  for (int x = 0; x < SW; x++) { cbuf[x] = 0; zbuf[x] = clearz; abuf[x] = polyid; }
+  for (int x = SW; x < SW * 193; x += SW) {
+    cbuf[x] = 0; zbuf[x] = clearz; abuf[x] = polyid;
+    cbuf[x + 257] = 0; zbuf[x + 257] = clearz; abuf[x + 257] = polyid;
+  }
+  for (int x = SW * 193; x < SW * 194; x++) { cbuf[x] = 0; zbuf[x] = clearz; abuf[x] = polyid; }
+  if (g->rdisp & (1u << 14)) { /* imagem de fundo: cor nos espaços de textura 2 e profundidade no 3, com deslocamento */
+    uint8_t xoff = g->rclear_off & 0xFF, yoff = (g->rclear_off >> 8) & 0xFF;
+    for (int y = 0; y < SW * 192; y += SW) {
+      uint8_t xo = xoff;
+      for (int x = 0; x < 256; x++) {
+        uint16_t v2 = texp16(n, 0x40000 + (yoff << 9) + (xo << 1)), v3 = texp16(n, 0x60000 + (yoff << 9) + (xo << 1));
+        uint32_t r = (v2 << 1) & 0x3E, gg = (v2 >> 4) & 0x3E, b = (v2 >> 9) & 0x3E;
+        if (r) r++;
+        if (gg) gg++;
+        if (b) b++;
+        uint32_t a = FIRSTPX + y + x;
+        cbuf[a] = r | gg << 8 | b << 16 | ((v2 & 0x8000) ? 0x1F000000u : 0);
+        zbuf[a] = ((v3 & 0x7FFF) * 0x200) + 0x1FF;
+        abuf[a] = polyid | (v3 & 0x8000);
+        xo++;
+      }
+      yoff++;
+    }
+  } else {
+    uint32_t cc = g->rclear_color;
+    uint32_t r = (cc << 1) & 0x3E, gg = (cc >> 4) & 0x3E, b = (cc >> 9) & 0x3E, al = (cc >> 16) & 31;
+    if (r) r++;
+    if (gg) gg++;
+    if (b) b++;
+    uint32_t color = r | gg << 8 | b << 16 | al << 24;
+    polyid |= cc & 0x8000;
+    for (int y = 0; y < SW * 192; y += SW)
+      for (int x = 0; x < 256; x++) { uint32_t a = FIRSTPX + y + x; cbuf[a] = color; zbuf[a] = clearz; abuf[a] = polyid; }
   }
 }
 
 void g3_render(NDS *n) {
   Gpu3D *g = &n->g3;
-  uint32_t cc = g->clear_color;
-  int cr = cc & 31, cg_ = (cc >> 5) & 31, cb = (cc >> 10) & 31, ca = (cc >> 16) & 31, cid = (cc >> 24) & 63;
-  float cz = (g->clear_depth & 0x7FFF) / 32767.0f;
-  for (int i = 0; i < SCREEN_W * SCREEN_H; i++) {
-    pix[i] = (Pix){cz, (uint8_t)(cr ? cr * 2 + 1 : 0), (uint8_t)(cg_ ? cg_ * 2 + 1 : 0), (uint8_t)(cb ? cb * 2 + 1 : 0), (uint8_t)ca, (uint8_t)cid, (uint8_t)((cc & 0x8000) ? 2 : 0)};
+  clear_buffers(n);
+  static RPoly rps[MAX_POLYS];
+  int j = 0;
+  for (int i = 0; i < g->nrender; i++) {
+    if (g->rlist[i]->degenerate) continue;
+    setup_poly(&rps[j++], g->rlist[i]);
   }
-  bool wbuf = g->swapflags[1] & 2;
-  bool manual = g->swapflags[1] & 1;
-  int np = g->npoly[1];
-  Poly *list = g->list[1];
-  /* opacos primeiro, na ordem de envio */
-  for (int i = 0; i < np; i++) {
-    int a = (list[i].attr >> 16) & 31;
-    if (a == 31 || a == 0 || !(g->disp3dcnt & 8)) raster_poly(n, &list[i], wbuf, false);
-  }
-  /* translúcidos: por Y, a menos que a ordenação seja manual */
-  const Poly *tl[MAX_POLYS];
-  int nt = 0;
-  for (int i = 0; i < np; i++) {
-    int a = (list[i].attr >> 16) & 31;
-    if (a != 31 && a != 0 && (g->disp3dcnt & 8)) tl[nt++] = &list[i];
-  }
-  if (!manual && nt > 1) {
-    /* ordenação estável por Y mínimo */
-    for (int i = 1; i < nt; i++) {
-      const Poly *k = tl[i];
-      int j = i - 1;
-      while (j >= 0 && tl[j]->ymin > k->ymin) { tl[j + 1] = tl[j]; j--; }
-      tl[j + 1] = k;
-    }
-  }
-  for (int i = 0; i < nt; i++) raster_poly(n, tl[i], wbuf, true);
-  /* neblina */
-  if (g->disp3dcnt & 0x40) {
-    int shift = (g->disp3dcnt >> 8) & 15;
-    float step = (float)(0x80000 >> shift) / 16777215.0f;
-    float off = (g->fog_offset * 0x200) / 16777215.0f;
-    uint32_t fc = g->fog_color;
-    int fr = (fc & 31) * 2, fgc = ((fc >> 5) & 31) * 2, fb = ((fc >> 10) & 31) * 2;
-    for (int i = 0; i < SCREEN_W * SCREEN_H; i++) {
-      Pix *px = &pix[i];
-      if (!(px->flags & 2)) continue;
-      float d = (px->z - off) / step;
-      int dens;
-      if (d <= 0) dens = g->fog_table[0] & 127;
-      else if (d >= 31) dens = g->fog_table[31] & 127;
-      else { int k = (int)d; float f = d - k; dens = (int)((g->fog_table[k] & 127) * (1 - f) + (g->fog_table[k + 1] & 127) * f); }
-      if (dens > 127) dens = 127;
-      px->r = (uint8_t)((px->r * (128 - dens) + fr * dens) >> 7);
-      px->g = (uint8_t)((px->g * (128 - dens) + fgc * dens) >> 7);
-      px->b = (uint8_t)((px->b * (128 - dens) + fb * dens) >> 7);
-    }
-  }
-  /* contorno dos objetos */
-  if (g->disp3dcnt & 0x20) {
-    static Pix tmp[SCREEN_W * SCREEN_H];
-    memcpy(tmp, pix, sizeof pix);
-    for (int y = 0; y < SCREEN_H; y++)
-      for (int x = 0; x < SCREEN_W; x++) {
-        const Pix *p0 = &tmp[y * SCREEN_W + x];
-        if (!(p0->flags & 1)) continue;
-        static const int dx[4] = {-1, 1, 0, 0}, dy[4] = {0, 0, -1, 1};
-        for (int k = 0; k < 4; k++) {
-          int xx = x + dx[k], yy = y + dy[k];
-          if (xx < 0 || yy < 0 || xx >= SCREEN_W || yy >= SCREEN_H) continue;
-          const Pix *p1 = &tmp[yy * SCREEN_W + xx];
-          if (p1->id != p0->id && p0->z <= p1->z) {
-            uint16_t ec = g->edge[p0->id >> 3];
-            Pix *o = &pix[y * SCREEN_W + x];
-            int r = ec & 31, gg = (ec >> 5) & 31, b = (ec >> 10) & 31;
-            o->r = (uint8_t)(r ? r * 2 + 1 : 0); o->g = (uint8_t)(gg ? gg * 2 + 1 : 0); o->b = (uint8_t)(b ? b * 2 + 1 : 0);
-            o->a = 31;
-            break;
-          }
-        }
+  for (int y = 0; y < 192; y++) {
+    for (int i = 0; i < j; i++) {
+      Poly *p = rps[i].poly;
+      if (y >= p->ytop && (y < p->ybot || (y == p->ytop && p->ybot == p->ytop))) {
+        if (p->shadow_mask) render_shadow_mask_line(n, &rps[i], y);
+        else render_poly_line(n, &rps[i], y);
       }
+    }
+    if (y > 0) final_pass(g, y - 1);
   }
-  /* saída: 6 bits por canal (R | G << 8 | B << 16) e o alfa de 5 bits no byte alto */
-  for (int i = 0; i < SCREEN_W * SCREEN_H; i++) {
-    const Pix *px = &pix[i];
-    n->fb3d[i] = (uint32_t)px->a << 24 | (uint32_t)(px->b & 63) << 16 | (uint32_t)(px->g & 63) << 8 | (px->r & 63);
-  }
+  final_pass(g, 191);
+  for (int y = 0; y < 192; y++) memcpy(&n->fb3d[y * 256], &cbuf[FIRSTPX + y * SW], 256 * sizeof(uint32_t));
   n->fb3d_valid = true;
 }
 
+/* No VBlank: se houve SWAP_BUFFERS a lista montada passa a ser a renderizada (opacos primeiro, depois os translúcidos; cada grupo em ordem
+ * estável pela chave Y, a não ser que o troca-buffers peça a ordem manual dos translúcidos); os registradores são copiados na hora. */
 void g3_vblank(NDS *n) {
   Gpu3D *g = &n->g3;
-  if (!g->swap_pending) return;
+  if (!(n->powcnt1 & 0x0C)) { g->swap_pending = false; return; }
+  uint32_t dcnt = g->disp3dcnt & 0x4FFF;
+  bool regs_same = g->rdisp == dcnt && g->ralpha_ref == (uint32_t)((dcnt & 4) ? g->alpha_ref : 0) && g->rclear_color == g->clear_color &&
+                   ((g->rclear_depth ^ g->clear_depth) & 0x7FFF) == 0 && g->rclear_off == g->clear_off && g->rfog_color == g->fog_color &&
+                   g->rfog_offset == (g->fog_offset & 0x7FFF) * 0x200 && !memcmp(g->rfog_table, g->fog_table, 32) && !memcmp(g->rtoon, g->toon, 64) &&
+                   !memcmp(g->redge, g->edge, 16);
+  if (g->swap_pending) {
+    Poly *list = g->pram[g->cur_bank];
+    if (g->npoly) {
+      int io = 0, it = g->nopaque;
+      for (int i = 0; i < g->npoly; i++) {
+        if (list[i].translucent) g->rlist[it++] = &list[i];
+        else g->rlist[io++] = &list[i];
+      }
+      int nsort = (g->flush_attr & 1) ? g->nopaque : g->npoly;
+      /* ordenação estável: os opacos (que vêm antes) e depois os translúcidos pela chave */
+      for (int i = 1; i < nsort; i++) {
+        Poly *k = g->rlist[i];
+        int jj = i - 1;
+        while (jj >= 0 && g->rlist[jj]->sortkey > k->sortkey) { g->rlist[jj + 1] = g->rlist[jj]; jj--; }
+        g->rlist[jj + 1] = k;
+      }
+    }
+    g->nrender = g->npoly;
+    g->cur_bank ^= 1;
+    g->nvert = 0;
+    g->npoly = 0;
+    g->nopaque = 0;
+    regs_same = false;
+  }
   g->swap_pending = false;
-  if (n->powcnt1 & 0x0C) g3_render(n);
+  if (regs_same && n->fb3d_valid) return;
+  g->rdisp = dcnt;
+  g->ralpha_ref = (dcnt & 4) ? g->alpha_ref : 0;
+  g->rclear_color = g->clear_color;
+  g->rclear_depth = g->clear_depth;
+  g->rclear_off = g->clear_off;
+  g->rfog_color = g->fog_color;
+  g->rfog_offset = (g->fog_offset & 0x7FFF) * 0x200;
+  memcpy(g->rfog_table, g->fog_table, 32);
+  memcpy(g->rtoon, g->toon, 64);
+  memcpy(g->redge, g->edge, 16);
+  g3_render(n);
 }

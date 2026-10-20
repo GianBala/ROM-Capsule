@@ -1452,6 +1452,8 @@ static void gpu3d_tests(void) {
   CHECK(rd9(0x04000600) & 2, "BOX_TEST: caixa dentro do volume de visão");
   G3(OP_BOX_TEST, 0x5000u | 0x5000u << 16); G3(OP_BOX_TEST, 0x5000u | 0x1000u << 16); G3(OP_BOX_TEST, 0x1000u | 0x1000u << 16);
   CHECK(!(rd9(0x04000600) & 2), "BOX_TEST: caixa fora do volume");
+  G3(OP_BOX_TEST, 0xE000u | 0xE000u << 16); G3(OP_BOX_TEST, 0xE000u | 0x4000u << 16); G3(OP_BOX_TEST, 0x4000u | 0x4000u << 16);
+  CHECK(!(rd9(0x04000600) & 2), "BOX_TEST: a caixa que envolve o volume inteiro sem que nenhuma face o toque dá falso (as seis faces são recortadas, como na referência)");
 
   puts("== 3D: rasterização");
   g3_setup();
@@ -1859,6 +1861,12 @@ static void review_tests(void) {
   CHECK(r[0] == 1 << 12, "a porta de comando só aceita palavra inteira: escrita de 16 bits em MTX_MODE é ignorada (o modo seguiu em 2)");
   G3(0x72, 0x040);
   CHECK((rd9(0x04000630) & 0xFFFF) == 512, "VEC_TEST pela porta direta 0x040005C8: (64,0,0) com a matriz de vetores identidade dá 512");
+  G3(OP_MTX_MODE, 2); G3(OP_IDENTITY, 0);
+  G3(0x1A, 2 << 12); for (int i = 0; i < 3; i++) G3(0x1A, 0);
+  G3(0x1A, 2 << 12); for (int i = 0; i < 3; i++) G3(0x1A, 0);
+  G3(0x1A, 2 << 12);
+  G3(0x72, 0x1FF);
+  CHECK((rd9(0x04000630) & 0xFFFF) == 0xFFF0, "VEC_TEST fora de -1,0..1,0: com o bit 12 ligado os três de cima também ligam (0x1FF0 vira 0xFFF0, como na referência)");
 
   reset();
   W9H(0x04000180, 0x0500);

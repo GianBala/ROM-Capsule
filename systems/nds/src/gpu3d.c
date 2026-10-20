@@ -423,30 +423,32 @@ static bool valid_cmd(int c) {
 
 /* ---------------- comandos ---------------- */
 
+/* BOX_TEST: os oito cantos da caixa passam pela matriz de recorte e cada uma das seis faces é recortada pelo mesmo algoritmo do desenho (com o plano
+ * distante decidido pelo atributo corrente); basta uma face deixar algum vértice dentro do volume. A caixa que envolve o volume inteiro, sem que
+ * nenhuma face o toque, dá falso. Largura, altura e profundidade somam em 16 bits, como no aparelho. */
 static void box_test(NDS *n, const uint32_t *p) {
   Gpu3D *g = &n->g3;
   if (g->clip_dirty) clip_update(g);
-  int64_t x0 = sx16(p[0]), y0 = sx16(p[0] >> 16), z0 = sx16(p[1]);
-  int64_t w = sx16(p[1] >> 16), h = sx16(p[2]), d = sx16(p[2] >> 16);
-  double cx[8], cy[8], cz[8], cw[8];
+  int16_t x0 = (int16_t)p[0], y0 = (int16_t)(p[0] >> 16), z0 = (int16_t)p[1];
+  int16_t x1 = (int16_t)(x0 + (int16_t)(p[1] >> 16)), y1 = (int16_t)(y0 + (int16_t)p[2]), z1 = (int16_t)(z0 + (int16_t)(p[2] >> 16));
+  const int16_t cx[8] = {x0, x1, x1, x0, x0, x0, x1, x1}, cy[8] = {y0, y0, y1, y1, y1, y0, y0, y1}, cz[8] = {z0, z0, z0, z0, z1, z1, z1, z1};
+  static const uint8_t FACE[6][4] = {{0, 1, 2, 3}, {4, 5, 6, 7}, {0, 3, 4, 5}, {1, 2, 7, 6}, {0, 1, 6, 5}, {2, 3, 4, 7}};
+  Vtx cube[8];
+  memset(cube, 0, sizeof cube);
+  const int32_t *m = g->clip;
   for (int i = 0; i < 8; i++) {
-    int64_t x = x0 + ((i & 1) ? w : 0), y = y0 + ((i & 2) ? h : 0), z = z0 + ((i & 4) ? d : 0);
-    const int32_t *m = g->clip;
-    cx[i] = (double)(x * m[0] + y * m[4] + z * m[8] + (int64_t)0x1000 * m[12]);
-    cy[i] = (double)(x * m[1] + y * m[5] + z * m[9] + (int64_t)0x1000 * m[13]);
-    cz[i] = (double)(x * m[2] + y * m[6] + z * m[10] + (int64_t)0x1000 * m[14]);
-    cw[i] = (double)(x * m[3] + y * m[7] + z * m[11] + (int64_t)0x1000 * m[15]);
+    int64_t x = cx[i], y = cy[i], z = cz[i];
+    for (int k = 0; k < 4; k++) cube[i].pos[k] = (int32_t)((x * m[k] + y * m[4 + k] + z * m[8 + k] + (int64_t)0x1000 * m[12 + k]) >> 12);
   }
-  bool vis = true;
-  for (int pl = 0; pl < 6 && vis; pl++) {
-    bool all_out = true;
-    for (int i = 0; i < 8; i++) {
-      double dd = pl == 0 ? cx[i] + cw[i] : pl == 1 ? cw[i] - cx[i] : pl == 2 ? cy[i] + cw[i] : pl == 3 ? cw[i] - cy[i] : pl == 4 ? cz[i] + cw[i] : cw[i] - cz[i];
-      if (dd >= 0) { all_out = false; break; }
-    }
-    if (all_out) vis = false;
+  g->gxstat &= ~2u;
+  for (int f = 0; f < 6; f++) {
+    Vtx face[10];
+    for (int k = 0; k < 4; k++) face[k] = cube[FACE[f][k]];
+    int nv = clip_plane(face, 4, 2, 0, g->cur_polyattr);
+    if (nv) nv = clip_plane(face, nv, 1, 0, g->cur_polyattr);
+    if (nv) nv = clip_plane(face, nv, 0, 0, g->cur_polyattr);
+    if (nv > 0) { g->gxstat |= 2u; return; }
   }
-  g->gxstat = (g->gxstat & ~2u) | (vis ? 2u : 0);
 }
 
 static void exec_cmd(NDS *n, int cmd, const uint32_t *p) {
@@ -618,7 +620,7 @@ static void exec_cmd(NDS *n, int cmd, const uint32_t *p) {
     int32_t v[3] = {sx10(p[0]), sx10(p[0] >> 10), sx10(p[0] >> 20)};
     for (int k = 0; k < 3; k++) {
       int32_t r = (int32_t)(((int64_t)v[0] * g->vec[k] + (int64_t)v[1] * g->vec[4 + k] + (int64_t)v[2] * g->vec[8 + k]) >> 9);
-      g->vec_result[k] = r;
+      g->vec_result[k] = (int16_t)(((uint32_t)r & 0x1000) ? ((uint32_t)r | 0xF000) : (uint32_t)r); /* bit 12 ligado: os de cima também (como a referência; fora de -1,0..1,0 o resultado é indefinido) */
     }
     break;
   }

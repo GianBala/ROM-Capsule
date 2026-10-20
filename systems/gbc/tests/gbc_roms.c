@@ -25,6 +25,7 @@ typedef struct {
 
 #define BL "build/gbc-tests/blargg/"
 #define SS "build/gbc-tests/same-suite/dma/"
+#define MN "build/gbc-tests/mooneye-test-suite/acceptance/"
 static const Test TESTS[] = {
     {BL "cpu_instrs/individual/01-special.gb", SERIAL, 20},
     {BL "cpu_instrs/individual/02-interrupts.gb", SERIAL, 20},
@@ -49,6 +50,26 @@ static const Test TESTS[] = {
     {SS "gdma_addr_mask.gb", FIB, 5},
     {SS "hdma_lcd_off.gb", FIB, 5},
     {SS "hdma_mode0.gb", FIB, 5},
+    /* Mooneye (acceptance): os 58 que o motor passa (o mGBA passa 55 no Color): temporização por ciclo de máquina de CALL, JP, RET, RST,
+     * ADD SP,e; timer (borda do DIV, recarga do TIMA); DMA de OAM; EI; interrupções do STAT. Os que falham no mGBA também (outro modelo
+     * de aparelho, como dmg0, mgb e sgb, ou detalhes que nenhum dos dois cobre) ficam de fora. */
+    {MN "add_sp_e_timing.gb", FIB, 3}, {MN "bits/mem_oam.gb", FIB, 3}, {MN "bits/reg_f.gb", FIB, 3}, {MN "boot_div-dmgABCmgb.gb", FIB, 3},
+    {MN "boot_regs-dmgABC.gb", FIB, 3}, {MN "call_cc_timing.gb", FIB, 3}, {MN "call_cc_timing2.gb", FIB, 3}, {MN "call_timing.gb", FIB, 3},
+    {MN "call_timing2.gb", FIB, 3}, {MN "di_timing-GS.gb", FIB, 3}, {MN "div_timing.gb", FIB, 3}, {MN "ei_sequence.gb", FIB, 3},
+    {MN "ei_timing.gb", FIB, 3}, {MN "halt_ime0_ei.gb", FIB, 3}, {MN "halt_ime0_nointr_timing.gb", FIB, 3}, {MN "halt_ime1_timing.gb", FIB, 3},
+    {MN "halt_ime1_timing2-GS.gb", FIB, 3}, {MN "if_ie_registers.gb", FIB, 3}, {MN "instr/daa.gb", FIB, 3},
+    {MN "interrupts/ie_push.gb", FIB, 3}, {MN "intr_timing.gb", FIB, 3}, {MN "jp_cc_timing.gb", FIB, 3}, {MN "jp_timing.gb", FIB, 3},
+    {MN "ld_hl_sp_e_timing.gb", FIB, 3}, {MN "oam_dma/basic.gb", FIB, 3}, {MN "oam_dma/reg_read.gb", FIB, 3},
+    {MN "oam_dma/sources-GS.gb", FIB, 3}, {MN "oam_dma_restart.gb", FIB, 3}, {MN "oam_dma_timing.gb", FIB, 3}, {MN "pop_timing.gb", FIB, 3},
+    {MN "ppu/intr_1_2_timing-GS.gb", FIB, 3}, {MN "ppu/intr_2_0_timing.gb", FIB, 3}, {MN "ppu/intr_2_mode0_timing.gb", FIB, 3},
+    {MN "ppu/intr_2_mode3_timing.gb", FIB, 3}, {MN "ppu/intr_2_oam_ok_timing.gb", FIB, 3}, {MN "ppu/stat_irq_blocking.gb", FIB, 3},
+    {MN "ppu/stat_lyc_onoff.gb", FIB, 3}, {MN "ppu/vblank_stat_intr-GS.gb", FIB, 3}, {MN "push_timing.gb", FIB, 3},
+    {MN "rapid_di_ei.gb", FIB, 3}, {MN "ret_cc_timing.gb", FIB, 3}, {MN "ret_timing.gb", FIB, 3}, {MN "reti_intr_timing.gb", FIB, 3},
+    {MN "reti_timing.gb", FIB, 3}, {MN "rst_timing.gb", FIB, 3}, {MN "timer/div_write.gb", FIB, 3}, {MN "timer/rapid_toggle.gb", FIB, 3},
+    {MN "timer/tim00.gb", FIB, 3}, {MN "timer/tim00_div_trigger.gb", FIB, 3}, {MN "timer/tim01.gb", FIB, 3},
+    {MN "timer/tim01_div_trigger.gb", FIB, 3}, {MN "timer/tim10.gb", FIB, 3}, {MN "timer/tim10_div_trigger.gb", FIB, 3},
+    {MN "timer/tim11.gb", FIB, 3}, {MN "timer/tim11_div_trigger.gb", FIB, 3}, {MN "timer/tima_reload.gb", FIB, 3},
+    {MN "timer/tima_write_reloading.gb", FIB, 3}, {MN "timer/tma_write_reloading.gb", FIB, 3},
 };
 
 static uint64_t screen_hash(const GB *g) {

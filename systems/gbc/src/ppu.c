@@ -6,24 +6,55 @@ enum { LCDC = 0x40, STAT = 0x41, SCY = 0x42, SCX = 0x43, LY = 0x44, LYC = 0x45, 
 
 static const uint32_t SHADE[4] = {0xFFFFFFFF, 0xFFAAAAAA, 0xFF555555, 0xFF000000};
 
-void ppu_stat_update(GB *g) {
+/* Linha de interrupção do STAT: sobe quando uma das fontes habilitadas passa a valer, e só uma subida pede a interrupção (uma fonte que já
+ * mantinha a linha alta bloqueia as outras). O bit de coincidência do LYC é guardado, não calculado na hora: ele muda um passo depois do modo. */
+static bool stat_line(const GB *g) {
   uint8_t stat = g->io[STAT];
-  bool on = g->io[LCDC] & 0x80;
-  bool line = on && (((g->io[LY] == g->io[LYC]) && (stat & 0x40)) || (g->ppu_mode == 0 && (stat & 0x08)) ||
-                     (g->ppu_mode == 1 && (stat & 0x10)) || (g->ppu_mode == 2 && (stat & 0x20)));
-  if (line && !g->stat_line) g->io[0x0F] |= 2;
-  g->stat_line = line;
+  return (g->lyc_flag && (stat & 0x40)) || (g->ppu_mode == 0 && (stat & 0x08)) || (g->ppu_mode == 1 && (stat & 0x10)) ||
+         (g->ppu_mode == 2 && (stat & 0x20));
 }
 
+static inline void stat_edge(GB *g, bool before) {
+  if (!before && stat_line(g)) g->io[0x0F] |= 2;
+}
+
+/* Escrever no STAT. No Game Boy original a escrita liga por um ciclo todas as fontes: se a linha estava baixa e o vídeo está em HBlank, VBlank
+ * ou coincidindo, sai uma interrupção. */
+void ppu_stat_write(GB *g, uint8_t v) {
+  bool before = stat_line(g);
+  g->io[STAT] = v & 0x78;
+  if (!(g->io[LCDC] & 0x80) || g->cgb) return;
+  if (!before && (g->ppu_phase >= 2 || g->lyc_flag)) g->io[0x0F] |= 2;
+}
+
+void ppu_lyc_write(GB *g, uint8_t v) {
+  bool before = stat_line(g);
+  g->io[LYC] = v;
+  if (g->io[LCDC] & 0x80) {
+    g->lyc_flag = v == g->io[LY];
+    stat_edge(g, before);
+  }
+}
+
+/* Ligar a tela começa a linha 0 sem a varredura de OAM: o STAT mostra o modo 0 até o desenho começar, 75 pontos depois da escrita. */
 void ppu_lcdc_write(GB *g, uint8_t old, uint8_t v) {
-  if ((old ^ v) & 0x80) {
-    g->ppu_dot = 0;
+  if (!(old & 0x80) && (v & 0x80)) {
+    bool before = stat_line(g);
+    g->ppu_ly = 0;
+    g->io[LY] = 0;
+    g->ppu_phase = 0;
+    g->ppu_dot = 5;
+    g->win_line = 0;
+    g->ppu_mode = 0;
+    g->lyc_flag = g->io[LYC] == 0;
+    stat_edge(g, before);
+  } else if ((old & 0x80) && !(v & 0x80)) {
+    g->ppu_phase = 2;
+    g->ppu_mode = 0;
+    g->ppu_ly = 0;
     g->io[LY] = 0;
     g->win_line = 0;
-    g->ppu_mode = (v & 0x80) ? 2 : 0;
-    if (!(v & 0x80))
-      for (int i = 0; i < SCREEN_W * SCREEN_H; i++) g->fb[i] = SHADE[0];
-    ppu_stat_update(g);
+    for (int i = 0; i < SCREEN_W * SCREEN_H; i++) g->fb[i] = g->cgb ? 0xFFFFFFFFu : SHADE[0];
   }
 }
 
@@ -111,32 +142,80 @@ static void render_line(GB *g) {
   }
 }
 
+/* Sprites da linha (no máximo 10): cada um acrescenta 6 pontos ao desenho. */
+static int line_sprites(const GB *g, int ly) {
+  int h = (g->io[LCDC] & 4) ? 16 : 8, n = 0;
+  for (int i = 0; i < 40 && n < 10; i++) {
+    int y = g->oam[i * 4] - 16;
+    if (ly >= y && ly < y + h) n++;
+  }
+  return n;
+}
+
+/* Um passo de `dots` pontos (4 em velocidade normal, 2 em dupla). A linha tem 456 pontos: varredura de OAM até o 80, desenho por
+ * 172 + 6 por sprite + (SCX & 7) e o resto em HBlank. Nas linhas 144 a 153 o modo é 1; a linha 153 mostra LY = 153 só pelos 8 primeiros
+ * pontos e LY = 0 pelo resto, e a linha 0 começa depois dela. */
 void ppu_tick(GB *g, int dots) {
   if (!(g->io[LCDC] & 0x80)) return;
   g->ppu_dot += dots;
-  uint8_t *ly = &g->io[LY];
-  if (*ly < 144) {
-    if (g->ppu_dot == 80) g->ppu_mode = 3;
-    else if (g->ppu_dot == 252) {
+  for (;;) {
+    bool before;
+    switch (g->ppu_phase) {
+    case 0: /* varredura de OAM */
+      if (g->ppu_dot < 80) return;
+      before = stat_line(g);
+      g->ppu_phase = 1;
+      g->ppu_mode = 3;
+      g->ppu_mode0_dot = 80 + 172 + line_sprites(g, g->ppu_ly) * 6 + (g->io[SCX] & 7);
+      stat_edge(g, before);
+      break;
+    case 1: /* desenho */
+      if (g->ppu_dot < g->ppu_mode0_dot) return;
+      before = stat_line(g);
       render_line(g);
+      g->ppu_phase = 2;
       g->ppu_mode = 0;
-      ppu_stat_update(g);
       if (g->hdma_on) gb_hdma_block(g); /* uma transferência de HBlank leva um bloco de 16 bytes por linha */
+      stat_edge(g, before);
+      break;
+    case 2: /* HBlank */
+      if (g->ppu_dot < 456) return;
+      g->ppu_dot -= 456;
+      before = stat_line(g);
+      g->ppu_ly++;
+      g->io[LY] = g->ppu_ly;
+      if (g->ppu_ly < 144) {
+        g->ppu_phase = 0;
+        g->ppu_mode = 2;
+      } else {
+        g->ppu_phase = 3;
+        g->ppu_mode = 1;
+        g->frame_ready = true;
+        if (!before && (g->io[STAT] & 0x20)) g->io[0x0F] |= 2; /* o VBlank também dispara a fonte de OAM do STAT, se habilitada */
+        g->io[0x0F] |= 1;
+      }
+      stat_edge(g, before);
+      before = stat_line(g);
+      g->lyc_flag = g->io[LYC] == g->io[LY];
+      stat_edge(g, before);
+      break;
+    default: { /* VBlank */
+      int len = g->ppu_ly == 153 ? 8 : g->ppu_ly == 154 ? 448 : 456;
+      if (g->ppu_dot < len) return;
+      g->ppu_dot -= len;
+      before = stat_line(g);
+      g->ppu_ly++;
+      if (g->ppu_ly == 155) {
+        g->ppu_ly = 0;
+        g->win_line = 0;
+        g->ppu_phase = 0;
+        g->ppu_mode = 2;
+      }
+      g->io[LY] = g->ppu_ly == 154 ? 0 : g->ppu_ly;
+      g->lyc_flag = g->io[LYC] == g->io[LY];
+      stat_edge(g, before);
+      break;
     }
-  }
-  if (g->ppu_dot >= 456) {
-    g->ppu_dot = 0;
-    if (++*ly == 144) {
-      g->ppu_mode = 1;
-      g->io[0x0F] |= 1;
-      g->frame_ready = true;
-    } else if (*ly == 154) {
-      *ly = 0;
-      g->win_line = 0;
-      g->ppu_mode = 2;
-    } else if (*ly < 144) {
-      g->ppu_mode = 2;
     }
-    ppu_stat_update(g);
   }
 }

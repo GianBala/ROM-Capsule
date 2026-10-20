@@ -223,6 +223,101 @@ int main(void) {
   int p = g.ppu_dot; gb_tick(&g, 1);
   CHECK(g.ppu_dot - p == 2, "um ciclo de máquina em velocidade dupla avança o vídeo 2 ciclos (4 na velocidade normal)");
 
+  puts("== temporização por ciclo de máquina");
+  load(0x00, 2, 0, true);
+  {
+    static const struct { const char *nome; uint8_t code[3]; uint8_t f; int ciclos; } I[] = {
+        {"NOP", {0x00}, 0, 1}, {"LD BC,nn", {0x01, 0, 0xD0}, 0, 3}, {"INC BC", {0x03}, 0, 2}, {"ADD HL,BC", {0x09}, 0, 2}, {"LD (nn),SP", {0x08, 0, 0xD0}, 0, 5},
+        {"JR e", {0x18, 2}, 0, 3}, {"JR NZ (salta)", {0x20, 2}, 0, 3}, {"JR NZ (não salta)", {0x20, 2}, FZ, 2},
+        {"JP nn", {0xC3, 0x10, 0xC0}, 0, 4}, {"JP NZ (salta)", {0xC2, 0x10, 0xC0}, 0, 4}, {"JP NZ (não salta)", {0xC2, 0x10, 0xC0}, FZ, 3}, {"JP (HL)", {0xE9}, 0, 1},
+        {"CALL nn", {0xCD, 0x10, 0xC0}, 0, 6}, {"CALL NZ (não salta)", {0xC4, 0x10, 0xC0}, FZ, 3},
+        {"RET", {0xC9}, 0, 4}, {"RET NZ (salta)", {0xC0}, 0, 5}, {"RET NZ (não salta)", {0xC0}, FZ, 2}, {"RETI", {0xD9}, 0, 4}, {"RST 38", {0xFF}, 0, 4},
+        {"PUSH BC", {0xC5}, 0, 4}, {"POP BC", {0xC1}, 0, 3}, {"ADD SP,e", {0xE8, 1}, 0, 4}, {"LD HL,SP+e", {0xF8, 1}, 0, 3}, {"LD SP,HL", {0xF9}, 0, 2},
+        {"LD (HL),n", {0x36, 0}, 0, 3}, {"INC (HL)", {0x34}, 0, 3}, {"LDH (n),A", {0xE0, 0x80}, 0, 3}, {"LD (nn),A", {0xEA, 0, 0xD0}, 0, 4},
+        {"RLC B", {0xCB, 0x00}, 0, 2}, {"BIT 0,(HL)", {0xCB, 0x46}, 0, 3}, {"RLC (HL)", {0xCB, 0x06}, 0, 4},
+    };
+    for (unsigned i = 0; i < sizeof I / sizeof *I; i++) {
+      memcpy(g.wram, I[i].code, 3);
+      g.pc = 0xC000; g.f = I[i].f; g.sp = 0xDFF0; g.ime = false; g.halted = false; g.r[4] = 0xD0; g.r[5] = 0;
+      char msg[64]; snprintf(msg, sizeof msg, "%s leva %d ciclos de máquina", I[i].nome, I[i].ciclos);
+      CHECK(gb_step(&g) == I[i].ciclos, msg);
+    }
+  }
+  /* timer: o TIMA estoura para 0, lê 0 por um ciclo e só então recebe o TMA, com a interrupção; escrever no TIMA ainda no ciclo do 0 cancela tudo */
+  load(0x00, 2, 0, true);
+  g.io[0x40] = 0; g.io[0x0F] = 0;
+  g.io[0x07] = 0x05; g.sysclk = 0x0C; g.io[0x05] = 0xFF; g.io[0x06] = 0x23;
+  gb_tick(&g, 1);
+  CHECK(R(0xFF05) == 0 && !(g.io[0x0F] & 4), "TIMA estoura: lê 0 por um ciclo e a interrupção ainda não saiu");
+  gb_tick(&g, 1);
+  CHECK(R(0xFF05) == 0x23 && (g.io[0x0F] & 4), "no ciclo seguinte recebe o TMA e pede a interrupção");
+  W(0xFF05, 0x99); CHECK(R(0xFF05) == 0x23, "no ciclo da recarga uma escrita no TIMA é ignorada");
+  W(0xFF06, 0x77); CHECK(R(0xFF05) == 0x77, "no ciclo da recarga o TIMA acompanha uma escrita no TMA");
+  g.io[0x0F] = 0; g.io[0x05] = 0xFF; g.sysclk = 0x0C; g.tima_state = 0; gb_tick(&g, 1);
+  W(0xFF05, 0x55); gb_tick(&g, 3);
+  CHECK(R(0xFF05) == 0x55 && !(g.io[0x0F] & 4), "escrever no TIMA enquanto lê 0 cancela a recarga e a interrupção");
+  g.io[0x05] = 0x10; g.sysclk = 0x08; W(0xFF04, 0);
+  CHECK(R(0xFF05) == 0x11 && g.sysclk == 0, "zerar o DIV com o bit do timer em 1 derruba o sinal e conta um tique");
+  g.io[0x05] = 0x20; g.sysclk = 0x08; W(0xFF07, 0x01);
+  CHECK(R(0xFF05) == 0x21, "desligar o timer com o sinal em 1 também conta um tique");
+  /* EI depois de EI: a interrupção entra logo depois do segundo, e um IE sobrescrito pelo próprio empilhamento cancela o despacho */
+  load(0x00, 2, 0, true);
+  g.io[0x40] = 0;
+  static const uint8_t ei_ei[] = {0xFB, 0xFB, 0x00};
+  memcpy(g.wram, ei_ei, sizeof ei_ei);
+  g.pc = 0xC000; g.sp = 0xDFF0; g.ime = false; g.ie = 1; g.io[0x0F] = 1;
+  gb_step(&g); int ime1 = g.ime; gb_step(&g); int ime2 = g.ime; gb_step(&g);
+  CHECK(!ime1 && ime2 && g.pc == 0x0040, "EI; EI: o segundo EI não adia; o despacho vem logo depois dele");
+  g.pc = 0x0200; g.sp = 0x0000; g.ime = true; g.ie = 1; g.io[0x0F] = 1;
+  gb_step(&g);
+  CHECK(g.pc == 0 && (g.io[0x0F] & 1) && g.ie == 0x02, "o byte alto do PC empilhado em IE apaga o pedido: despacho cancelado, PC = 0 e IF fica");
+  /* DMA de OAM: o primeiro byte sai 2 ciclos depois da escrita, um por ciclo; no meio, a origem e a OAM não respondem e a HRAM sim */
+  load(0x00, 2, 0, true);
+  g.io[0x40] = 0;
+  for (int i = 0; i < 0xA0; i++) { g.wram[0x100 + i] = 0x40 + i; g.oam[i] = 0; }
+  g.hram[0] = 0x5A;
+  W(0xFF46, 0xC1);
+  gb_tick(&g, 2);
+  CHECK(g.oam[0] == 0 && gb_cpu_read(&g, 0xC000) == 0xFF && gb_cpu_read(&g, 0xFE00) == 0xFF && gb_cpu_read(&g, 0xFF80) == 0x5A,
+        "DMA de OAM: antes do primeiro byte, a WRAM e a OAM leem 0xFF e a HRAM responde");
+  gb_cpu_write(&g, 0xC000, 0x11); CHECK(g.wram[0] != 0x11, "...e a escrita na origem se perde");
+  gb_tick(&g, 1);
+  CHECK(g.oam[0] == 0x40 && g.dma_left == 0x9F, "o primeiro byte sai no terceiro ciclo");
+  gb_tick(&g, 158);
+  CHECK(g.dma_left == 1 && gb_cpu_read(&g, 0xC000) == 0xFF, "no ciclo do último byte o barramento ainda está tomado");
+  gb_tick(&g, 1);
+  CHECK(g.dma_left == 0 && g.oam[0x9F] == 0x40 + 0x9F && gb_cpu_read(&g, 0xC000) == g.wram[0] && gb_cpu_read(&g, 0xFE00) == 0x40, "terminado, tudo volta a responder e a OAM tem os 160 bytes");
+  load(0x00, 2, 0, true);
+  g.io[0x40] = 0; g.rom[0x1234] = 0xAB;
+  W(0xFF46, 0xC1);
+  CHECK(gb_cpu_read(&g, 0x1234) == 0xAB, "no Color a WRAM tem o seu barramento: a ROM continua respondendo durante o DMA da WRAM");
+  load(0x00, 2, 0, false);
+  g.io[0x40] = 0; g.rom[0x1234] = 0xAB;
+  W(0xFF46, 0xC1);
+  CHECK(gb_cpu_read(&g, 0x1234) == 0xFF, "no original a ROM e a WRAM dividem o barramento: a ROM lê 0xFF durante o DMA da WRAM");
+  /* vídeo: com a tela ligada, o modo 3 começa 75 pontos depois e dura 172 + (SCX & 7) pontos; nele a VRAM não responde, e a OAM só no HBlank e no VBlank */
+  load(0x00, 2, 0, true);
+  W(0xFF40, 0x00); g.vram[0] = 0x77; g.oam[0] = 0x66;
+  W(0xFF40, 0x91);
+  gb_tick(&g, 18);
+  CHECK(g.ppu_mode == 0 && (R(0xFF41) & 3) == 0 && g.ppu_phase == 0, "ligar a tela: o STAT mostra o modo 0 até o desenho começar");
+  CHECK(gb_cpu_read(&g, 0x8000) == 0x77 && gb_cpu_read(&g, 0xFE00) == 0xFF, "...mas a OAM já não responde (varredura)");
+  gb_tick(&g, 1);
+  CHECK(g.ppu_mode == 3 && gb_cpu_read(&g, 0x8000) == 0xFF && gb_cpu_read(&g, 0xFE00) == 0xFF, "75 pontos depois: modo 3, com a VRAM e a OAM fora");
+  gb_cpu_write(&g, 0x8000, 0x11); CHECK(g.vram[0] == 0x77, "a escrita na VRAM no modo 3 se perde");
+  gb_tick(&g, 42);
+  CHECK(g.ppu_mode == 3, "o desenho dura 172 pontos");
+  gb_tick(&g, 1);
+  CHECK(g.ppu_mode == 0 && gb_cpu_read(&g, 0x8000) == 0x77 && gb_cpu_read(&g, 0xFE00) == 0x66, "...e o HBlank devolve a VRAM e a OAM");
+  W(0xFF40, 0x00); W(0xFF43, 3); W(0xFF40, 0x91);
+  gb_tick(&g, 62); CHECK(g.ppu_mode == 3, "SCX & 7 = 3 prolonga o desenho: ainda modo 3 um ciclo antes");
+  gb_tick(&g, 1); CHECK(g.ppu_mode == 0, "...e o HBlank vem 3 pontos depois");
+  W(0xFF40, 0x00); W(0xFF43, 0); W(0xFF40, 0x91);
+  g.ppu_phase = 3; g.ppu_mode = 1; g.ppu_ly = 152; g.io[0x44] = 152; g.ppu_dot = 452;
+  gb_tick(&g, 1); CHECK(R(0xFF44) == 153, "linha 153: LY lê 153...");
+  gb_tick(&g, 1); CHECK(R(0xFF44) == 153, "...pelos 8 primeiros pontos");
+  gb_tick(&g, 1); CHECK(R(0xFF44) == 0 && g.ppu_mode == 1, "...e depois lê 0 enquanto o VBlank ainda dura");
+  gb_tick(&g, 112); CHECK(g.ppu_phase == 0 && g.ppu_mode == 2 && R(0xFF44) == 0, "a linha 0 começa 448 pontos depois");
   puts("== porta de infravermelho");
   load(0x00, 2, 0, true);
   W(0xFF56, 0xC1);

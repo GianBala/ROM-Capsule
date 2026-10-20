@@ -80,7 +80,11 @@ typedef struct GB {
   uint16_t hdma_src, hdma_dst;
   uint8_t hdma_len;   /* blocos de 16 bytes que faltam, menos 1 (os 7 bits baixos de FF55; 0x7F depois de acabar) */
   bool hdma_on;       /* transferência de HBlank em andamento */
-  int stall;          /* ciclos de máquina em que a CPU ficou parada por DMA */
+  int stall;          /* ciclos de máquina em que a CPU ficou parada por DMA (HDMA/GDMA) */
+  int mc;             /* ciclos de máquina emulados (só cresce; cpu_step devolve a diferença) */
+  uint8_t tima_state; /* estouro do TIMA: 0 normal, 1 = TIMA lê 0 e a recarga está pendente, 2 = acabou de recarregar (escritas no TIMA valem só em 0 e em 1) */
+  uint16_t dma_src;   /* DMA de OAM (FF46): endereço do próximo byte */
+  int dma_left, dma_wait; /* bytes que faltam (0 = parado) e ciclos de máquina até o primeiro byte */
 
   uint8_t vram[0x4000], wram[0x8000], oam[0xA0], hram[0x7F], io[0x80], ie;
   uint8_t joy;
@@ -95,6 +99,8 @@ typedef struct GB {
   int serial_n;
 
   int ppu_dot, ppu_mode, win_line, frame_cycles, apu_phase;
+  int ppu_ly, ppu_phase, ppu_mode0_dot; /* linha interna (0-153), fase da linha (0 varredura de OAM, 1 desenho, 2 HBlank, 3 VBlank) e o ponto em que o desenho acaba */
+  bool lyc_flag;                       /* bit de coincidência do STAT, guardado (muda com a linha e com a escrita do LYC) */
   uint64_t dots;      /* tempo emulado, em ciclos de 4,19 MHz (não depende da velocidade da CPU) */
   bool stat_line, frame_ready;
   uint32_t fb[SCREEN_W * SCREEN_H];
@@ -107,7 +113,10 @@ void gb_save(GB *g);
 void gb_free(GB *g);
 uint8_t gb_read(GB *g, uint16_t a);
 void gb_write(GB *g, uint16_t a, uint8_t v);
+uint8_t gb_cpu_read(GB *g, uint16_t a);       /* o que a CPU vê: com o bloqueio da VRAM e da OAM pelo vídeo e os conflitos de barramento do DMA de OAM */
+void gb_cpu_write(GB *g, uint16_t a, uint8_t v);
 void gb_tick(GB *g, int mcycles);
+void gb_stall(GB *g);                         /* a CPU espera o DMA de VRAM (HDMA/GDMA) terminar */
 int gb_step(GB *g); /* uma instrução (mais a parada de DMA) e o tempo que ela leva; devolve os ciclos de máquina */
 void gb_run_frame(GB *g);
 void gb_set_joy(GB *g, uint8_t mask, bool down);
@@ -121,7 +130,8 @@ int cpu_step(GB *g);
 /* ppu.c */
 void ppu_tick(GB *g, int dots);
 void ppu_lcdc_write(GB *g, uint8_t old, uint8_t v);
-void ppu_stat_update(GB *g);
+void ppu_stat_write(GB *g, uint8_t v);
+void ppu_lyc_write(GB *g, uint8_t v);
 /* apu.c */
 void apu_reset(GB *g);
 void apu_tick(GB *g);

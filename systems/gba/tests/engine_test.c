@@ -337,11 +337,25 @@ int main(void) {
     g.r[0] = 0x02000200; g.r[1] = 0x03000400; bios_swi(&g, 0x11);
     CHECK(!memcmp(g.iwram + 0x400, "abcabcabc", 9), "LZ77 descomprime com referência para trás");
     g.r[0] = 0x02000200; g.r[1] = 0x06000000; bios_swi(&g, 0x12);
-    CHECK(!memcmp(g.vram, "abcabcabc", 9), "LZ77 para a VRAM (escritas de 16 bits)");
+    CHECK(!memcmp(g.vram, "abcabcab", 8) && g.vram[8] != 'c', "LZ77 para a VRAM: meias-palavras; o byte final em endereço par fica sem gravar");
     static const uint8_t rl[] = {0x30, 0x06, 0x00, 0x00, 0x81, 0x55, 0x01, 0xAA, 0xBB}; /* 4x 0x55 e 2 bytes brutos */
     for (size_t i = 0; i < sizeof rl; i++) bus_write8(&g, 0x02000300 + i, rl[i]);
     g.r[0] = 0x02000300; g.r[1] = 0x03000500; bios_swi(&g, 0x14);
     CHECK(g.iwram[0x500] == 0x55 && g.iwram[0x503] == 0x55 && g.iwram[0x504] == 0xAA && g.iwram[0x505] == 0xBB, "RLUnComp: repetição e bytes brutos");
+    CHECK(g.iwram[0x506] == 0 && g.iwram[0x507] == 0, "RLUnComp: completa a saída com zeros até múltiplo de 4 (a BIOS grava palavras)");
+    /* LZ77 para a VRAM: a referência a distância 1 lê o byte ainda pendente, que ficou com o conteúdo antigo da memória */
+    static const uint8_t lz1[] = {0x10, 0x04, 0x00, 0x00, 0x40, 'a', 0x00, 0x00}; /* 'a' e cópia de 3 a distância 1 */
+    for (size_t i = 0; i < sizeof lz1; i++) bus_write8(&g, 0x02000380 + i, lz1[i]);
+    bus_write16(&g, 0x06000000, 0x3344); bus_write16(&g, 0x06000002, 0);
+    g.r[0] = 0x02000380; g.r[1] = 0x06000000; bios_swi(&g, 0x12);
+    CHECK(g.vram[0] == 'a' && g.vram[1] == 0x44 && g.vram[2] == 0x44 && g.vram[3] == 0x00, "LZ77 VRAM: distância 1 lê o byte pendente da memória, não do que está sendo montado");
+    /* Huffman de 8 bits, duas folhas (0x11 = bit 0, 0x22 = bit 1); a saída sai em blocos inteiros de 32 bits */
+    static const uint8_t hf[] = {0x28, 0x05, 0x00, 0x00, 0x01, 0xC0, 0x11, 0x22, 0x00, 0x00, 0x00, 0x60};
+    for (size_t i = 0; i < sizeof hf; i++) bus_write8(&g, 0x02000300 + i, hf[i]);
+    memset(g.iwram + 0x600, 0xEE, 16);
+    g.r[0] = 0x02000300; g.r[1] = 0x03000600; bios_swi(&g, 0x13);
+    static const uint8_t hx[] = {0x11, 0x22, 0x22, 0x11, 0x11, 0x11, 0x11, 0x11, 0xEE};
+    CHECK(!memcmp(g.iwram + 0x600, hx, sizeof hx), "Huffman: bits da esquerda para a direita, tamanho 5 grava 2 blocos de 32 bits");
   }
   bus_write16(&g, 0x02000400, 0x100); bus_write16(&g, 0x02000402, 0x100); bus_write16(&g, 0x02000404, 0);
   g.r[0] = 0x02000400; g.r[1] = 0x03000600; g.r[2] = 1; g.r[3] = 2; bios_swi(&g, 0x0F);

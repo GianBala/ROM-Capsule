@@ -76,73 +76,82 @@ static void cpu_fast_set(GBA *g) {
   g->extra_cycles += (int)n;
 }
 
-static void write_out(GBA *g, uint32_t dst, const uint8_t *out, uint32_t n, bool vram) {
-  if (vram) {
-    for (uint32_t i = 0; i < n; i += 2) bus_write16(g, dst + i, out[i] | (i + 1 < n ? out[i + 1] << 8 : 0));
-  } else {
-    for (uint32_t i = 0; i < n; i++) bus_write8(g, dst + i, out[i]);
-  }
-  g->extra_cycles += (int)n;
+/* Saída em fluxo, como a BIOS: WRAM grava bytes; a variante VRAM junta dois bytes e grava a
+ * meia-palavra, por isso uma referência de volta (LZ77) para o byte ainda pendente lê o conteúdo
+ * antigo da memória, e um byte final em endereço par fica sem gravar. */
+typedef struct { GBA *g; uint32_t dst; bool vram; uint32_t hw; } Sink;
+
+static void sink_put(Sink *s, uint32_t b) {
+  if (!s->vram) bus_write8(s->g, s->dst, b);
+  else if (s->dst & 1) { bus_write16(s->g, s->dst ^ 1, s->hw | b << 8); }
+  else s->hw = b;
+  s->dst++;
+  s->g->extra_cycles++;
 }
 
 static void lz77(GBA *g, bool vram) {
-  uint32_t src = g->r[0], dst = g->r[1], size = rd32(g, src) >> 8;
+  uint32_t src = g->r[0];
+  Sink s = {g, g->r[1], vram, 0};
+  uint32_t remaining = rd32(g, src) >> 8;
   src += 4;
-  uint8_t *out = calloc(size + 4, 1);
-  uint32_t n = 0;
-  while (n < size) {
+  while (remaining) {
     uint32_t flags = rd8(g, src++);
-    for (int i = 7; i >= 0 && n < size; i--) {
-      if (flags & (1u << i)) {
+    for (int i = 0; i < 8 && remaining; i++, flags <<= 1) {
+      if (flags & 0x80) {
         uint32_t b0 = rd8(g, src++), b1 = rd8(g, src++);
-        uint32_t len = (b0 >> 4) + 3, disp = (((b0 & 15) << 8) | b1) + 1;
-        for (uint32_t k = 0; k < len && n < size; k++, n++) out[n] = n >= disp ? out[n - disp] : 0;
+        uint32_t len = (b0 >> 4) + 3, from = s.dst - (((b0 & 15) << 8) | b1) - 1;
+        for (; len && remaining; len--, remaining--, from++) {
+          uint32_t b = vram ? (rd16(g, from & ~1u) >> ((from & 1) * 8)) & 0xFF : rd8(g, from);
+          sink_put(&s, b);
+        }
       } else {
-        out[n++] = rd8(g, src++);
+        sink_put(&s, rd8(g, src++));
+        remaining--;
       }
     }
   }
-  write_out(g, dst, out, size, vram);
-  g->r[0] = src; g->r[1] = dst + size; g->r[3] = 0;
-  free(out);
+  g->r[0] = src; g->r[1] = s.dst; g->r[3] = 0;
 }
 
+/* O RL completa o total até múltiplo de 4 bytes com zeros (a BIOS grava palavras inteiras). */
 static void rl_uncomp(GBA *g, bool vram) {
-  uint32_t src = g->r[0], dst = g->r[1], size = rd32(g, src) >> 8;
+  uint32_t src = g->r[0];
+  Sink s = {g, g->r[1], vram, 0};
+  uint32_t remaining = rd32(g, src & ~3u) >> 8, pad = (4 - remaining) & 3;
   src += 4;
-  uint8_t *out = calloc(size + 4, 1);
-  uint32_t n = 0;
-  while (n < size) {
+  while (remaining) {
     uint32_t flag = rd8(g, src++), len = flag & 0x7F;
-    if (flag & 0x80) { len += 3; uint8_t v = rd8(g, src++); for (uint32_t k = 0; k < len && n < size; k++) out[n++] = v; }
-    else { len += 1; for (uint32_t k = 0; k < len && n < size; k++) out[n++] = rd8(g, src++); }
+    if (flag & 0x80) { uint32_t v = rd8(g, src++); for (len += 3; len && remaining; len--, remaining--) sink_put(&s, v); }
+    else for (len += 1; len && remaining; len--, remaining--) sink_put(&s, rd8(g, src++));
   }
-  write_out(g, dst, out, size, vram);
-  free(out);
+  /* um tamanho ímpar na VRAM deixa pad ≥ 1: o primeiro zero fecha a meia-palavra pendente */
+  while (pad--) sink_put(&s, 0);
+  g->r[0] = src; g->r[1] = s.dst;
 }
 
+/* Blocos de 32 bits gravados inteiros, como a BIOS; larguras que não dividem 32 não fazem nada. */
 static void huff_uncomp(GBA *g) {
-  uint32_t src = g->r[0], dst = g->r[1], hdr = rd32(g, src), size = hdr >> 8;
-  int bits = hdr & 0xF;
-  uint32_t tree = src + 4, tsize = rd8(g, tree), data = src + 4 + (tsize + 1) * 2;
-  uint8_t *out = calloc(size + 4, 1);
-  uint32_t n = 0, node = tree + 1, word = 0;
-  int nbit = 0, cur = 0, curbits = 0;
-  while (n < size) {
-    if (!nbit) { word = rd32(g, data); data += 4; nbit = 32; }
-    int bit = (word >> 31) & 1;
-    word <<= 1; nbit--;
-    uint32_t nv = rd8(g, node), next = (node & ~1u) + (nv & 0x3F) * 2 + 2 + bit;
-    bool leaf = bit ? (nv & 0x40) : (nv & 0x80);
-    if (!leaf) { node = next; continue; }
-    uint32_t v = rd8(g, next);
-    node = tree + 1;
-    cur |= (int)(v << curbits);
-    curbits += bits;
-    if (curbits >= 8) { out[n++] = cur & 0xFF; cur >>= 8; curbits -= 8; }
+  uint32_t src = g->r[0] & ~3u, dst = g->r[1], hdr = rd32(g, src), remaining = hdr >> 8;
+  uint32_t bits = hdr & 0xF;
+  if (!bits) bits = 8;
+  if (32 % bits || bits == 1) return;
+  uint32_t tree = src + 5, data = src + 5 + (rd8(g, src + 4) * 2 + 1);
+  uint32_t node = tree, block = 0;
+  uint32_t seen = 0;
+  while ((int32_t)remaining > 0) {
+    uint32_t stream = rd32(g, data);
+    data += 4;
+    for (int i = 0; i < 32 && (int32_t)remaining > 0; i++, stream <<= 1) {
+      uint32_t nv = rd8(g, node), next = (node & ~1u) + (nv & 0x3F) * 2 + 2, v;
+      if (stream & 0x80000000u) { if (nv & 0x40) v = rd8(g, next + 1); else { node = next + 1; continue; } }
+      else { if (nv & 0x80) v = rd8(g, next); else { node = next; continue; } }
+      block |= (v & ((1u << bits) - 1)) << seen;
+      seen += bits;
+      node = tree;
+      if (seen == 32) { bus_write32(g, dst, block); dst += 4; remaining -= 4; seen = 0; block = 0; }
+    }
   }
-  write_out(g, dst, out, size, false);
-  free(out);
+  g->r[0] = data; g->r[1] = dst;
 }
 
 static void bit_unpack(GBA *g) {
@@ -164,13 +173,11 @@ static void bit_unpack(GBA *g) {
 }
 
 static void diff_unfilter(GBA *g, bool half, bool vram) {
-  uint32_t src = g->r[0], dst = g->r[1], size = rd32(g, src) >> 8;
+  uint32_t src = g->r[0] & ~3u, n = rd32(g, src) >> 8;
+  Sink s = {g, g->r[1], vram || half, 0};
   src += 4;
-  uint8_t *out = calloc(size + 4, 1);
-  if (!half) { uint8_t v = 0; for (uint32_t i = 0; i < size; i++) { v += rd8(g, src + i); out[i] = v; } }
-  else { uint16_t v = 0; for (uint32_t i = 0; i + 1 < size; i += 2) { v += rd16(g, src + i); out[i] = v; out[i + 1] = v >> 8; } }
-  write_out(g, dst, out, size, vram || half);
-  free(out);
+  if (!half) { uint8_t v = 0; for (uint32_t i = 0; i < (vram ? (n + 1) & ~1u : n); i++) { v += rd8(g, src + i); sink_put(&s, v); } }
+  else { uint16_t v = 0; for (uint32_t i = 0; i < n; i += 2) { v += rd16(g, src + i); sink_put(&s, v & 0xFF); sink_put(&s, v >> 8); } }
 }
 
 static void affine_set(GBA *g, bool bg) {

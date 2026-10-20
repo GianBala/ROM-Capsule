@@ -218,32 +218,36 @@ int main(void) {
   CHECK(rd32(0x03000200) == 0x11111111, "origem e destino de palavra são alinhados em 4");
 
   puts("== temporizadores");
+  /* ler o contador devolve o valor de 2 ciclos antes (como o aparelho e a referência); o prescaler acompanha o relógio da máquina, então os passos caem em múltiplos do divisor */
   reset();
   bus_write16(&g, 0x04000100, 0xFFF0);
   bus_write16(&g, 0x04000102, 0x00C0);
   gba_advance(&g, 8);
-  CHECK(rd16(0x04000100) == 0xFFF8, "prescaler 1: 8 ciclos = 8 passos");
+  CHECK(rd16(0x04000100) == 0xFFF6, "prescaler 1: 8 ciclos = 8 passos, lidos com 2 ciclos de atraso");
   gba_advance(&g, 8);
-  CHECK(rd16(0x04000100) == 0xFFF0 && (g.io[0x202] & 0x08), "estouro: recarrega e levanta a interrupção do temporizador 0");
+  CHECK(rd16(0x04000100) == 0xFFEE && (g.io[0x202] & 0x08), "estouro: recarrega e levanta a interrupção do temporizador 0 (a leitura logo depois lê reload - 2)");
   reset();
   bus_write16(&g, 0x04000100, 0x0000);
   bus_write16(&g, 0x04000102, 0x0081); /* prescaler 64 */
   gba_advance(&g, 63);
-  CHECK(rd16(0x04000100) == 0, "prescaler 64: 63 ciclos ainda não contam");
+  CHECK(rd16(0x04000100) == 0 && g.timer[0].counter == 0, "prescaler 64: 63 ciclos ainda não contam");
   gba_advance(&g, 1);
-  CHECK(rd16(0x04000100) == 1, "prescaler 64: o 64º ciclo conta um");
+  CHECK(g.timer[0].counter == 1 && rd16(0x04000100) == 0, "prescaler 64: o 64º ciclo conta um, mas a leitura ainda mostra o valor anterior");
+  gba_advance(&g, 2);
+  CHECK(rd16(0x04000100) == 1, "...e 2 ciclos depois a leitura alcança");
   reset();
-  bus_write16(&g, 0x04000102, 0x0082); /* prescaler 256 */
-  gba_advance(&g, 255);
-  CHECK(rd16(0x04000100) == 0, "prescaler 256: 255 ciclos ainda não contam");
+  gba_advance(&g, 100);
+  bus_write16(&g, 0x04000102, 0x0082); /* prescaler 256, ligado no ciclo 100: o primeiro passo cai no ciclo 256, não 256 ciclos depois */
+  gba_advance(&g, 155);
+  CHECK(g.timer[0].counter == 0, "prescaler 256, ligado no ciclo 100: 155 ciclos depois ainda não contou");
   gba_advance(&g, 1);
-  CHECK(rd16(0x04000100) == 1, "prescaler 256: o 256º ciclo conta um");
+  CHECK(g.timer[0].counter == 1, "...o passo cai no múltiplo de 256 do relógio da máquina");
   reset();
   bus_write16(&g, 0x04000102, 0x0083); /* prescaler 1024 */
   gba_advance(&g, 1023);
-  CHECK(rd16(0x04000100) == 0, "prescaler 1024: 1023 ciclos ainda não contam");
+  CHECK(g.timer[0].counter == 0, "prescaler 1024: 1023 ciclos ainda não contam");
   gba_advance(&g, 1);
-  CHECK(rd16(0x04000100) == 1, "prescaler 1024: o 1024º ciclo conta um");
+  CHECK(g.timer[0].counter == 1, "prescaler 1024: o 1024º ciclo conta um");
   reset();
   bus_write16(&g, 0x04000100, 0xFFFF);
   bus_write16(&g, 0x04000102, 0x0080);
@@ -256,7 +260,7 @@ int main(void) {
   gba_advance(&g, 40);
   bus_write16(&g, 0x04000102, 0x0000);
   gba_advance(&g, 40);
-  CHECK(rd16(0x04000100) == 40, "desligado, o temporizador para");
+  CHECK(g.timer[0].counter == 40, "desligado, o temporizador para");
 
   puts("== CPU");
   reset();

@@ -101,6 +101,15 @@ static const uint16_t IO_RMASK[0x200] = {
   1] = 0x5FFF, [0x208 >> 1] = 0x0001, [0x300 >> 1] = 0x0001
 };
 
+/* Ler o contador devolve o valor de 2 ciclos antes (um temporizador de prescaler 1 recém-ligado lê reload - 2); os encadeados não têm esse atraso. */
+static uint32_t timer_read(GBA *g, int t) {
+  static const int shift[4] = {0, 6, 8, 10};
+  uint32_t c = io16(g, 0x102 + 4 * t), v = g->timer[t].counter;
+  if (!(c & 0x80) || ((c & 4) && t > 0)) return v;
+  int s = shift[c & 3], back = s == 0 ? 2 : g->timer[t].acc <= 1 ? 1 : 0; /* passos do prescaler nos últimos 2 ciclos */
+  return (v - (uint32_t)back) & 0xFFFF;
+}
+
 static uint8_t io_r8_reg(GBA *g, uint32_t off) {
   if (off >= 0x60 && off < 0xA8) return apu_read8(g, off);
   switch (off) {
@@ -116,8 +125,8 @@ static uint8_t io_r8_reg(GBA *g, uint32_t off) {
   case 0x128: return sio_read_cnt(g);
   case 0x130: return ~g->keys & 0xFF;
   case 0x131: return (~g->keys >> 8) & 0x03;
-  case 0x100: case 0x104: case 0x108: case 0x10C: return g->timer[(off - 0x100) >> 2].counter & 0xFF;
-  case 0x101: case 0x105: case 0x109: case 0x10D: return g->timer[(off - 0x100) >> 2].counter >> 8;
+  case 0x100: case 0x104: case 0x108: case 0x10C: return timer_read(g, (off - 0x100) >> 2) & 0xFF;
+  case 0x101: case 0x105: case 0x109: case 0x10D: return timer_read(g, (off - 0x100) >> 2) >> 8;
   default: break;
   }
   if (off >= 0xB0 && off < 0xE0) { /* DMA: endereços e contagem só de escrita */
@@ -184,9 +193,12 @@ static void io_w8(GBA *g, uint32_t off, uint8_t v) {
     int t = (off - 0x100) >> 2, r = (off - 0x100) & 3;
     if (r < 2) { g->io[off] = v; g->timer[t].reload = io16(g, 0x100 + 4 * t); return; }
     if (r == 2) {
-      bool was = g->io[off] & 0x80;
+      static const int shift[4] = {0, 6, 8, 10};
+      uint8_t old = g->io[off];
       g->io[off] = v;
-      if ((v & 0x80) && !was) { g->timer[t].counter = g->timer[t].reload; g->timer[t].acc = 0; }
+      /* o prescaler acompanha o relógio da máquina: os passos caem em múltiplos do divisor, sejam quais forem o instante em que o temporizador foi ligado */
+      if ((v & 0x80) && !(old & 0x80)) { g->timer[t].counter = g->timer[t].reload; g->timer[t].acc = (int)(g->cycles & ((1u << shift[v & 3]) - 1)); }
+      else if ((v & 0x80) && ((v ^ old) & 3)) g->timer[t].acc = (int)(g->cycles & ((1u << shift[v & 3]) - 1));
       return;
     }
     g->io[off] = v;

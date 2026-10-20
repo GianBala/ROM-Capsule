@@ -15,4 +15,10 @@ M = [
  ('sio-sem-filho', 'src/serial.c', 'finish_multi(g, g->sio_parent_send, p.multi ? p.send : 0xFFFF);', 'finish_multi(g, g->sio_parent_send, p.send);'),
  ('sio-interrupcao', 'src/serial.c', '  if (rd16(g, SIOCNT) & 0x4000) gba_raise_irq(g, IRQ_SERIAL);\n}', '}'),
  ('sio-relogio-externo', 'src/serial.c', '  if (multi_mode(g) || (cnt & 1)) {', '  if (1) {'),
+ ('som-9bits-preso', 'src/apu.c', 'l = (l + bias > 0x3FF ? 0x3FF : l + bias < 0 ? 0 : l + bias) - bias;', 'l = (l + bias > 0x7FF ? 0x7FF : l + bias < 0 ? 0 : l + bias) - bias;'),
+ ('som-psg-volume', 'src/apu.c', 'int shift = 4 - (hl & 3);', 'int shift = 3 - (hl & 3);'),
+ ('som-ram-reset-bias', 'src/apu.c', '  a->master_on = false;\n  a->regs[0x89 - 0x60] = 0x02;', '  a->master_on = false;'),
+ ('onda-posicao-sem-limite', 'src/apu.c', 'a->wave_pos = (a->wave_pos + 1) & 63;', 'a->wave_pos++;'),
+ ('bg-tile-so-64k', 'src/ppu.c', 'static inline uint8_t vtile(const GBA *g, uint32_t a) { return a < 0x10000 ? g->vram[a] : 0; }', 'static inline uint8_t vtile(const GBA *g, uint32_t a) { return a < 0x18000 ? g->vram[a] : 0; }'),
+ ('bg-mapa-da-vram-inteira', 'src/ppu.c', 'uint32_t e = r16(g->vram, block + (ty * 32 + tx) * 2);', 'uint32_t e = r16(g->vram, (block + (ty * 32 + tx) * 2) & 0xFFFF);'),
 ]

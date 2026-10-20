@@ -1,0 +1,564 @@
+/* Testes do motor sem janela e sem ROM de jogo, com cartuchos sintéticos: modo Color (bancos de VRAM e WRAM, paletas, atributos,
+ * prioridade de sprites, HDMA, velocidade dupla), cartuchos (sem MBC, MBC1, MBC3, relógio) e saves. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "game.h"
+#include "../src/gb.h"
+
+static int fails;
+#define CHECK(cond, msg) do { if (!(cond)) { printf("FALHOU: %s\n", msg); fails++; } else printf("ok: %s\n", msg); } while (0)
+#define W(a, v) gb_write(&g, a, v)
+#define R(a) gb_read(&g, a)
+
+static GB g;
+
+/* ---- cabo link: dois motores no mesmo processo, ligados por um socketpair ---- */
+#include <fcntl.h>
+#include <sys/socket.h>
+static GB LA, LB;
+/* SB = byte; SC = modo; espera o bit 7 do SC cair; guarda o SB lido em C000; fica parado. */
+#define SER_PROG(byte, sc) 0x3E, byte, 0xE0, 0x01, 0x3E, sc, 0xE0, 0x02, 0xF0, 0x02, 0xE6, 0x80, 0x20, 0xFA, 0xF0, 0x01, 0xEA, 0x00, 0xC0, 0x18, 0xFE
+static const uint8_t SER_PROG_MASTER[] = {SER_PROG(0x42, 0x81)};
+static const uint8_t SER_PROG_SLAVE[] = {SER_PROG(0x99, 0x80)};
+static const uint8_t SER_PROG_IDLE[] = {0x3E, 0x99, 0xE0, 0x01, 0x18, 0xFE}; /* SB = 0x99 e para: nunca arma o escravo */
+
+static void load_prog(GB *m, const uint8_t *code, size_t n, const char *tag) {
+  char rom[160];
+  snprintf(rom, sizeof rom, "/tmp/" GAME_BIN "_link_%s_%d.gb", tag, (int)getpid());
+  uint8_t *d = calloc(2, 0x4000);
+  memcpy(d + 0x100, code, n);
+  d[0x147] = 0x13;
+  FILE *f = fopen(rom, "wb"); fwrite(d, 0x4000, 2, f); fclose(f); free(d);
+  gb_free(m);
+  memset(m, 0, sizeof *m);
+  if (!gb_load(m, rom, "")) { puts("gb_load falhou"); exit(2); }
+  remove(rom);
+}
+
+static void connect_pair(GB *a, GB *b) {
+  int sv[2];
+  if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, sv) != 0) { perror("socketpair"); exit(2); }
+  link_init(&a->link, GAME_GEN, "Jogo A", 1, GAME_LINK_WINDOW);
+  link_init(&b->link, GAME_GEN, "Jogo B", 2, GAME_LINK_WINDOW);
+  link_attach(&a->link, sv[0], 0, true);
+  link_attach(&b->link, sv[1], 0, false);
+  for (int i = 0; i < 6; i++) { link_poll(&a->link, a->dots); link_poll(&b->link, b->dots); }
+}
+static void run_pair(GB *a, GB *b, int rounds) { for (int i = 0; i < rounds; i++) { gb_run_frame(a); gb_run_frame(b); } }
+static char ROMF[96], SAVF[96]; /* um par de arquivos por processo */
+
+/* Cartucho de banks bancos de 16 KiB; o conteúdo em 0x200 de cada banco é o número dele. Em 0x100: JR -2 (a CPU fica parada ali). */
+static void load(int type, int banks, int ramcode, bool cgb) {
+  uint8_t *d = calloc(banks, 0x4000);
+  for (int b = 0; b < banks; b++) { d[b * 0x4000 + 0x200] = b & 0xFF; d[b * 0x4000 + 0x201] = b >> 8; }
+  d[0x100] = 0x18; d[0x101] = 0xFE;
+  d[0x143] = cgb ? 0x80 : 0; d[0x147] = type; d[0x149] = ramcode;
+  FILE *f = fopen(ROMF, "wb"); fwrite(d, 0x4000, banks, f); fclose(f); free(d);
+  gb_free(&g); /* solta a trava do save do cartucho anterior (e grava o que estava pendente) */
+  remove(SAVF);
+  memset(&g, 0, sizeof g);
+  if (!gb_load(&g, ROMF, SAVF)) { puts("gb_load falhou"); exit(2); }
+}
+static void put_code(int at, const uint8_t *code, int n) { memcpy(&g.rom[at], code, n); }
+static int bank_at_4000(void) { return R(0x4200) | R(0x4201) << 8; }
+static void run_frame(void) { gb_run_frame(&g); g.apu.nbuf = 0; }
+static void set_bgpal(int pal, int col, unsigned rgb555) { W(0xFF68, 0x80 | (pal * 8 + col * 2)); W(0xFF69, rgb555 & 0xFF); W(0xFF69, rgb555 >> 8); }
+static void set_objpal(int pal, int col, unsigned rgb555) { W(0xFF6A, 0x80 | (pal * 8 + col * 2)); W(0xFF6B, rgb555 & 0xFF); W(0xFF6B, rgb555 >> 8); }
+static uint32_t px(int x, int y) { return g.fb[y * SCREEN_W + x]; }
+static void tile_row(int bank, int tile, int row, uint8_t lo, uint8_t hi) { g.vram[bank * 0x2000 + tile * 16 + row * 2] = lo; g.vram[bank * 0x2000 + tile * 16 + row * 2 + 1] = hi; }
+#define MAP(i, v) (g.vram[0x1800 + (i)] = (v))
+#define ATTR(i, v) (g.vram[0x2000 + 0x1800 + (i)] = (v))
+static void sprite(int i, int y, int x, int tile, int attr) { W(0xFE00 + i * 4, y); W(0xFE01 + i * 4, x); W(0xFE02 + i * 4, tile); W(0xFE03 + i * 4, attr); }
+
+int main(void) {
+  snprintf(ROMF, sizeof ROMF, "/tmp/" GAME_BIN "_engine_test_%d.gbc", (int)getpid());
+  snprintf(SAVF, sizeof SAVF, "/tmp/" GAME_BIN "_engine_test_%d.sav", (int)getpid());
+  puts("== arranque");
+  load(0x00, 2, 0, true);
+  CHECK(g.cgb && g.r[7] == 0x11, "cabeçalho com o bit 7 de 0x143: modo Color, A = 0x11 como a BIOS do Color deixa");
+  load(0x00, 2, 0, false);
+  CHECK(!g.cgb && g.r[7] == 0x01, "sem o bit: Game Boy original, A = 0x01");
+  CHECK(R(0xFF4D) == 0xFF && R(0xFF4F) == 0xFF && R(0xFF68) == 0xFF && R(0xFF70) == 0xFF, "registradores do Color leem 0xFF no Game Boy original");
+  W(0xFF4F, 1); W(0xFF70, 3);
+  CHECK(g.vbk == 0 && g.svbk == 0, "...e a escrita neles é ignorada");
+
+  puts("== bancos de VRAM e WRAM");
+  load(0x00, 2, 0, true);
+  W(0x8000, 0x11); W(0xFF4F, 1);
+  CHECK(R(0xFF4F) == 0xFF, "VBK lê 0xFF com o banco 1 (bits altos sempre 1)");
+  CHECK(R(0x8000) == 0x00, "banco 1 da VRAM é outro espaço");
+  W(0x8000, 0x22); W(0xFF4F, 0);
+  CHECK(R(0x8000) == 0x11 && R(0xFF4F) == 0xFE, "o banco 0 guardou o seu valor");
+  for (int b = 1; b <= 7; b++) { W(0xFF70, b); W(0xD000, 0x40 + b); }
+  W(0xFF70, 5); CHECK(R(0xD000) == 0x45 && R(0xFF70) == 0xFD, "WRAM: o banco 5 em D000 tem o que foi escrito nele");
+  W(0xFF70, 0); CHECK(R(0xD000) == 0x41, "SVBK = 0 vale o banco 1");
+  W(0xC123, 0x99); W(0xFF70, 6);
+  CHECK(R(0xC123) == 0x99, "C000-CFFF é o banco 0 e não muda com o SVBK");
+  CHECK(R(0xE123) == 0x99 && R(0xF000) == 0x46, "o eco (E000-FDFF) espelha C000-DDFF com o banco atual");
+  W(0xFE00, 0xAB); CHECK(R(0xFE00) == 0xAB, "OAM continua igual");
+
+  puts("== paletas");
+  load(0x00, 2, 0, true);
+  W(0xFF68, 0x82); W(0xFF69, 0x1F); W(0xFF69, 0x7C); W(0xFF69, 0xE0);
+  CHECK(g.bgpal[2] == 0x1F && g.bgpal[3] == 0x7C && g.bgpal[4] == 0xE0, "BCPD com autoincremento grava em sequência");
+  CHECK(R(0xFF68) == (0x80 | 5 | 0x40), "BCPS avançou para 5 (bit 6 lê 1)");
+  W(0xFF68, 0x02); CHECK(R(0xFF69) == 0x1F && R(0xFF69) == 0x1F && (R(0xFF68) & 0x3F) == 2, "ler BCPD não avança o índice");
+  W(0xFF69, 0x55); CHECK((R(0xFF68) & 0x3F) == 2 && g.bgpal[2] == 0x55, "sem autoincremento o índice fica parado");
+  W(0xFF68, 0xBF); W(0xFF69, 0x12); CHECK((R(0xFF68) & 0xBF) == 0x80, "depois do índice 63 volta ao 0");
+  W(0xFF6A, 0x80); W(0xFF6B, 0x34); W(0xFF6B, 0x12);
+  CHECK(g.objpal[0] == 0x34 && g.objpal[1] == 0x12 && g.ocps == 0x82, "paleta de sprites (OCPS/OCPD) igual");
+  CHECK(g.bgpal[0] == 0xFF && g.bgpal[1] == 0x7F && g.objpal[2] == 0xFF, "depois da BIOS as paletas estão brancas");
+
+  puts("== tela no modo Color");
+  load(0x00, 2, 0, true);
+  set_bgpal(1, 0, 0x001F); set_bgpal(0, 1, 0x03E0); set_bgpal(2, 0, 0x0010); set_bgpal(0, 2, 0x7C00);
+  ATTR(0, 1); /* mapa (0,0) vazio, paleta 1 */
+  run_frame();
+  CHECK(px(0, 0) == 0xFFFF0000 && px(8, 0) == 0xFFFFFFFF, "cor 0 da paleta 1 (RGB555 001F = vermelho); outro tile usa a paleta 0 (branco)");
+  ATTR(0, 2); run_frame();
+  CHECK(px(0, 0) == 0xFF840000, "5 bits viram 8 como (x << 3) | (x >> 2): 16 vira 132");
+  tile_row(0, 1, 0, 0x80, 0x00); /* tile 1, linha 0: só o pixel da esquerda */
+  MAP(0, 1); ATTR(0, 0); run_frame();
+  CHECK(px(0, 0) == 0xFF00FF00 && px(1, 0) == 0xFFFFFFFF, "pixel de cor 1 da paleta 0 (verde) só na esquerda do tile");
+  ATTR(0, 0x20); run_frame();
+  CHECK(px(7, 0) == 0xFF00FF00 && px(0, 0) == 0xFFFFFFFF, "atributo bit 5: espelha em X");
+  ATTR(0, 0x40); run_frame();
+  CHECK(px(0, 7) == 0xFF00FF00 && px(0, 0) == 0xFFFFFFFF, "atributo bit 6: espelha em Y");
+  tile_row(1, 1, 0, 0x00, 0x80); /* o mesmo tile 1 no banco 1: pixel de cor 2 */
+  ATTR(0, 0x08); run_frame();
+  CHECK(px(0, 0) == 0xFF0000FF, "atributo bit 3: os dados do tile vêm do banco 1 da VRAM");
+
+  puts("== sprites no modo Color");
+  load(0x00, 2, 0, true);
+  set_objpal(0, 1, 0x001F); set_objpal(1, 1, 0x7C00);
+  for (int r = 0; r < 8; r++) tile_row(0, 2, r, 0xFF, 0x00);
+  W(0xFF40, 0x93);
+  sprite(0, 16, 8 + 10, 2, 0); sprite(1, 16, 8 + 6, 2, 1);
+  run_frame();
+  CHECK(px(11, 0) == 0xFFFF0000 && px(7, 0) == 0xFF0000FF, "sobrepostos: vence o de menor índice na OAM, mesmo com X maior");
+  load(0x00, 2, 0, false);
+  W(0xFF48, 0x04); W(0xFF49, 0x0C); W(0xFF40, 0x93);
+  for (int r = 0; r < 8; r++) tile_row(0, 2, r, 0xFF, 0x00);
+  sprite(0, 16, 8 + 10, 2, 0); sprite(1, 16, 8 + 6, 2, 0x10);
+  run_frame();
+  CHECK(px(11, 0) == 0xFF000000 && px(7, 0) == 0xFF000000 && px(15, 0) == 0xFFAAAAAA, "Game Boy original: vence o de menor X (OBP1 aqui = preto; OBP0 = cinza)");
+
+  load(0x00, 2, 0, true);
+  set_objpal(0, 1, 0x001F); set_bgpal(0, 1, 0x03E0);
+  for (int r = 0; r < 8; r++) { tile_row(0, 2, r, 0xFF, 0x00); tile_row(0, 1, r, 0xFF, 0x00); }
+  MAP(0, 1); ATTR(0, 0x80);
+  W(0xFF40, 0x93);
+  sprite(0, 16, 8, 2, 0);
+  run_frame();
+  CHECK(px(0, 0) == 0xFF00FF00, "atributo de fundo bit 7: o fundo (cor != 0) fica na frente do sprite");
+  W(0xFF40, 0x92); run_frame();
+  CHECK(px(0, 0) == 0xFFFF0000, "bit 0 do LCDC desligado no Color: sprites sempre na frente");
+  W(0xFF40, 0x93); ATTR(0, 0); sprite(0, 16, 8, 2, 0x80); run_frame();
+  CHECK(px(0, 0) == 0xFF00FF00, "atributo do sprite bit 7: fundo (cor != 0) na frente");
+  sprite(0, 16, 8 + 8, 2, 0x80); run_frame();
+  CHECK(px(8, 0) == 0xFFFF0000, "onde o fundo é cor 0 o sprite aparece mesmo com o bit 7");
+
+  puts("== HDMA");
+  load(0x00, 2, 0, true);
+  for (int i = 0; i < 48; i++) W(0xC000 + i, 0x10 + i);
+  W(0xFF51, 0xC0); W(0xFF52, 0x0F); W(0xFF53, 0x60 | 0x00); W(0xFF54, 0x07); /* bits baixos/altos ignorados */
+  W(0xFF55, 0x01); /* GDMA de 2 blocos */
+  CHECK(R(0x8000) == 0x10 && R(0x801F) == 0x2F && R(0x8020) == 0, "GDMA copia 32 bytes de C000 para 8000 (endereços mascarados)");
+  CHECK(R(0xFF55) == 0xFF, "terminou: FF55 lê 0xFF");
+  CHECK(g.stall == 16, "a CPU fica parada 8 ciclos de máquina por bloco");
+  g.stall = 0;
+  W(0xFF4F, 1); W(0xFF51, 0xC0); W(0xFF52, 0x20); W(0xFF53, 0x00); W(0xFF54, 0x00); W(0xFF55, 0x00);
+  CHECK(R(0x8000) == 0x30 && g.vram[0x2000] == 0x30, "vai para o banco de VRAM selecionado");
+  W(0xFF4F, 0);
+  W(0xFF51, 0xC0); W(0xFF52, 0x00); W(0xFF53, 0x01); W(0xFF54, 0x00); /* destino 8100 */
+  W(0xFF55, 0x83);        /* HDMA: 4 blocos, um por HBlank */
+  CHECK(g.hdma_on && R(0xFF55) == 0x03 && R(0x8100) == 0, "HDMA de HBlank não copia na hora (fora do HBlank)");
+  while (g.io[0x44] >= 100) gb_step(&g);
+  while (g.io[0x44] < 2) gb_step(&g);
+  CHECK(R(0xFF55) == 0x01 && R(0x8100) == 0x10 && R(0x8110) == 0x20 && R(0x8120) == 0, "um bloco por linha: depois de 2 linhas, 2 blocos e FF55 = 1");
+  W(0xFF55, 0x00);
+  CHECK(!g.hdma_on && R(0xFF55) == 0x80, "escrever 0 cancela; FF55 passa a ler 0x80 | o que foi escrito");
+  while (g.io[0x44] < 6) gb_step(&g);
+  CHECK(R(0x8120) == 0, "cancelada, não copia mais");
+
+  load(0x00, 2, 0, true);
+  for (int i = 0; i < 32; i++) W(0xC000 + i, 0x80 + i);
+  W(0xFF51, 0xC0); W(0xFF52, 0x00); W(0xFF53, 0x00); W(0xFF54, 0x00);
+  W(0xFF40, 0x11); /* tela desligada: conta como HBlank para o HDMA */
+  W(0xFF55, 0x81);
+  CHECK(R(0x8000) == 0x80 && R(0x800F) == 0x8F && R(0x8010) == 0 && R(0xFF55) == 0x00, "HDMA começado com a tela desligada leva um bloco na hora (2 blocos pedidos, 1 falta)");
+  W(0xFF55, 0x00);
+  load(0x00, 2, 0, true);
+  for (int i = 0; i < 16; i++) W(0xC000 + i, 0x90 + i);
+  W(0xFF51, 0xC0); W(0xFF52, 0x00); W(0xFF53, 0x00); W(0xFF54, 0x00);
+  while (g.io[0x44] >= 100) gb_step(&g);
+  while (g.ppu_mode != 0) gb_step(&g);
+  W(0xFF55, 0x80);
+  CHECK(R(0x8000) == 0x90 && R(0xFF55) == 0xFF, "começado em pleno HBlank, leva o bloco daquela linha na hora");
+
+  puts("== velocidade dupla");
+  load(0x00, 2, 0, true);
+  static const uint8_t two_stops[] = {0x10, 0x00, 0x10, 0x00, 0x18, 0xFE};
+  put_code(0x100, two_stops, sizeof two_stops);
+  gb_step(&g);
+  CHECK(!g.dbl, "STOP sem a troca armada não muda a velocidade");
+  g.pc = 0x102; W(0xFF4D, 1);
+  CHECK(R(0xFF4D) == 0x7F, "KEY1 lê o bit 0 armado e o bit 7 da velocidade atual");
+  int c = gb_step(&g);
+  CHECK(g.dbl && R(0xFF4D) == 0xFE && c >= 2000, "STOP armado troca para velocidade dupla (leva ~2050 ciclos)");
+  g.pc = 0x102; W(0xFF4D, 1); gb_step(&g);
+  CHECK(!g.dbl && R(0xFF4D) == 0x7E, "e uma segunda troca volta ao normal");
+  g.pc = 0x104;
+  run_frame(); uint64_t d0 = g.dots; run_frame();
+  uint64_t normal = g.dots - d0;
+  g.pc = 0x102; W(0xFF4D, 1); gb_step(&g);
+  run_frame(); d0 = g.dots; run_frame();
+  CHECK(g.dbl && llabs((long long)normal - T_PER_FRAME) <= 12 && llabs((long long)(g.dots - d0) - T_PER_FRAME) <= 12,
+        "vídeo segue o relógio fixo: um quadro dura 70224 ciclos nas duas velocidades");
+  int p = g.ppu_dot; gb_tick(&g, 1);
+  CHECK(g.ppu_dot - p == 2, "um ciclo de máquina em velocidade dupla avança o vídeo 2 ciclos (4 na velocidade normal)");
+
+  puts("== porta de infravermelho");
+  load(0x00, 2, 0, true);
+  W(0xFF56, 0xC1);
+  CHECK((R(0xFF56) & 0xC1) == 0xC1 && (R(0xFF56) & 2) == 2, "RP guarda os bits 0, 6 e 7; sem outro aparelho o bit 1 lê 1 (nenhuma luz)");
+
+  puts("== sem MBC e MBC1");
+  load(0x00, 2, 0, false);
+  W(0x2000, 1); W(0x4000, 3);
+  CHECK(bank_at_4000() == 1, "sem MBC: nada muda de banco");
+  load(0x03, 64, 0x03, false);
+  CHECK(g.mbc == 1 && bank_at_4000() == 1, "tipo 0x03 é MBC1; liga no banco 1");
+  W(0x2000, 0); CHECK(bank_at_4000() == 1, "MBC1: banco 0 vira 1");
+  W(0x2000, 0x1F); W(0x4000, 1); CHECK(bank_at_4000() == 0x3F, "MBC1: 5 bits do registrador baixo + 2 do alto (aqui só 64 bancos)");
+  W(0x6000, 1); CHECK(R(0x0200) == 0x20, "MBC1 modo 1: o banco alto também vale em 0000-3FFF");
+  W(0x6000, 0); CHECK(R(0x0200) == 0, "MBC1 modo 0: 0000-3FFF é sempre o banco 0");
+  W(0x0000, 0x0A); W(0x6000, 1); W(0x4000, 2); W(0xA000, 0x77); W(0x4000, 0); W(0xA000, 0x66); W(0x4000, 2);
+  CHECK(R(0xA000) == 0x77, "MBC1 modo 1: o registrador alto escolhe o banco de RAM");
+
+  puts("== MBC3 e MBC30");
+  load(0x13, 128, 0x03, false);
+  W(0x2000, 0); CHECK(bank_at_4000() == 1, "MBC3: banco 0 vira 1");
+  W(0x2000, 0xC5); CHECK(bank_at_4000() == 0x45, "MBC3 de até 2 MiB: 7 bits");
+  load(0x13, 256, 0x03, false);
+  W(0x2000, 0xC5); CHECK(bank_at_4000() == 0xC5, "MBC30 (4 MiB): 8 bits");
+
+  puts("== relógio do MBC3");
+  load(0x10, 128, 0x03, true);
+  g.rtc.wall = false; g.rtc.last = g.dots;
+  CHECK(g.rtc.present, "tipo 0x10 tem relógio");
+  W(0x0000, 0x0A);
+  W(0x4000, 0x08); W(0xA000, 0xFF); W(0x4000, 0x09); W(0xA000, 0xFF); W(0x4000, 0x0A); W(0xA000, 0xFF); W(0x4000, 0x0B); W(0xA000, 0x12); W(0x4000, 0x0C); W(0xA000, 0xFF);
+  W(0x6000, 0); W(0x6000, 1);
+  W(0x4000, 0x08); int s = R(0xA000); W(0x4000, 0x09); int m = R(0xA000); W(0x4000, 0x0A); int h = R(0xA000);
+  W(0x4000, 0x0B); int dl = R(0xA000); W(0x4000, 0x0C); int dh = R(0xA000);
+  CHECK(s == 0x3F && m == 0x3F && h == 0x1F && dl == 0x12 && dh == 0xC1, "bits válidos: 6 (S, M), 5 (H), 8 (DL), bits 0, 6 e 7 (DH)");
+  W(0x4000, 0x0C); W(0xA000, 0); W(0x4000, 0x09); W(0xA000, 59); W(0x4000, 0x0A); W(0xA000, 23); W(0x4000, 0x0B); W(0xA000, 255);
+  W(0x4000, 0x08); W(0xA000, 58);
+  g.dots += DOTS_PER_SEC / 2;
+  W(0x6000, 0); W(0x6000, 1);
+  CHECK(R(0xA000) == 58, "meio segundo depois o segundo ainda é 58");
+  g.dots += DOTS_PER_SEC / 2;
+  CHECK(R(0xA000) == 58, "sem travar (latch) de novo, o valor lido não muda");
+  W(0x6000, 0); W(0x6000, 1);
+  CHECK(R(0xA000) == 59, "0 e depois 1 em 6000 trava o relógio: 1 s depois, 59");
+  g.dots += DOTS_PER_SEC;
+  W(0x6000, 0); W(0x6000, 1);
+  W(0x4000, 0x08); s = R(0xA000); W(0x4000, 0x09); m = R(0xA000); W(0x4000, 0x0A); h = R(0xA000); W(0x4000, 0x0B); dl = R(0xA000); W(0x4000, 0x0C); dh = R(0xA000);
+  CHECK(s == 0 && m == 0 && h == 0 && dl == 0 && dh == 0x01, "59 s, 59 min, 23 h do dia 255 viram 00:00:00 do dia 256 (bit 8 do dia em DH)");
+  W(0x4000, 0x0B); W(0xA000, 255); W(0x4000, 0x0C); W(0xA000, 0x01); W(0x4000, 0x0A); W(0xA000, 23); W(0x4000, 0x09); W(0xA000, 59); W(0x4000, 0x08); W(0xA000, 59);
+  g.dots += DOTS_PER_SEC;
+  W(0x6000, 0); W(0x6000, 1); W(0x4000, 0x0C);
+  CHECK(R(0xA000) == 0x80, "dia 511, 23:59:59 + 1 s: estouro (bit 7 de DH) e dia 0");
+  g.dots += 2 * DOTS_PER_SEC * 86400LL;
+  W(0x6000, 0); W(0x6000, 1);
+  CHECK(R(0xA000) == 0x80, "o estouro fica ligado até o jogo apagar");
+  W(0x4000, 0x0C); W(0xA000, 0x40); W(0x4000, 0x08); W(0xA000, 10);
+  g.dots += 5 * DOTS_PER_SEC;
+  W(0x6000, 0); W(0x6000, 1);
+  CHECK(R(0xA000) == 10, "parado (bit 6 de DH): o relógio não anda");
+
+  load(0x10, 128, 0x03, true);
+  g.rtc.wall = false; g.rtc.last = g.dots;
+  W(0x0000, 0x0A);
+  W(0x4000, 0x0A); W(0xA000, 5); W(0x4000, 0x09); W(0xA000, 62); W(0x4000, 0x08); W(0xA000, 63);
+  g.dots += DOTS_PER_SEC;
+  W(0x6000, 0); W(0x6000, 1);
+  W(0x4000, 0x08); s = R(0xA000); W(0x4000, 0x09); m = R(0xA000);
+  CHECK(s == 0 && m == 62, "segundos passam de 63 para 0 sem 'vai um' (o vai-um só vem do 59)");
+  W(0x4000, 0x09); W(0xA000, 60); W(0x4000, 0x0A); W(0xA000, 24); W(0x4000, 0x08); W(0xA000, 59);
+  g.dots += DOTS_PER_SEC;
+  W(0x6000, 0); W(0x6000, 1);
+  W(0x4000, 0x08); s = R(0xA000); W(0x4000, 0x09); m = R(0xA000); W(0x4000, 0x0A); h = R(0xA000);
+  CHECK(s == 0 && m == 61 && h == 24, "minuto 60 com segundos em 59: o minuto sobe para 61 (hora fora da faixa continua sem 'vai um')");
+  W(0x4000, 0x08); W(0xA000, 10);
+  g.dots += DOTS_PER_SEC * 7 / 10;
+  W(0x4000, 0x09); W(0xA000, 1); /* escrever os minutos não mexe na fração do segundo */
+  g.dots += DOTS_PER_SEC * 4 / 10;
+  W(0x6000, 0); W(0x6000, 1); W(0x4000, 0x08);
+  CHECK(R(0xA000) == 11, "fração do segundo: 0,7 s + escrita em M + 0,4 s = passou 1 s");
+  W(0x4000, 0x08); W(0xA000, 20);
+  g.dots += DOTS_PER_SEC * 7 / 10;
+  W(0xA000, 30); /* escrever os segundos zera a fração */
+  g.dots += DOTS_PER_SEC * 4 / 10;
+  W(0x6000, 0); W(0x6000, 1);
+  CHECK(R(0xA000) == 30, "fração do segundo: 0,7 s + escrita em S + 0,4 s = ainda não passou 1 s");
+
+  puts("== save com o relógio");
+  load(0x10, 128, 0x03, true);
+  g.rtc.last = time(NULL);
+  W(0x0000, 0x0A);
+  W(0x4000, 0x0C); W(0xA000, 0x00); W(0x4000, 0x08); W(0xA000, 5); W(0x4000, 0x09); W(0xA000, 2); W(0x4000, 0x0A); W(0xA000, 1); W(0x4000, 0x0B); W(0xA000, 7);
+  W(0x4000, 0); W(0xA123, 0x5A);
+  W(0x0000, 0x00); /* desligar a RAM grava o save */
+  uint8_t sv[0x8000 + 64];
+  FILE *f = fopen(SAVF, "rb"); size_t n = f ? fread(sv, 1, sizeof sv, f) : 0; if (f) fclose(f);
+  CHECK(n == 0x8000 + 48 && sv[0x123] == 0x5A, "o save tem os 32 KiB da RAM mais 48 bytes do relógio");
+  char tmpf[200]; snprintf(tmpf, sizeof tmpf, "%s.tmp", SAVF);
+  FILE *tf = fopen(tmpf, "rb");
+  CHECK(!tf && !g.sram_dirty && !g.rtc.dirty, "o save é gravado em arquivo temporário e trocado por rename(): nenhum .tmp sobra");
+  if (tf) fclose(tf);
+  W(0x0000, 0x0A); W(0xA124, 1); snprintf(g.sav_path, sizeof g.sav_path, "/nao/existe/pasta/x.sav"); W(0x0000, 0x00);
+  CHECK(g.sram_dirty, "se não consegue gravar, o save continua pendente (nada é dado como gravado)");
+  snprintf(g.sav_path, sizeof g.sav_path, "%s", SAVF); W(0x0000, 0x0A); W(0xA124, 1); W(0x0000, 0x00);
+  CHECK(!g.sram_dirty, "...e grava quando o problema passa");
+  {
+    char dir[200]; snprintf(dir, sizeof dir, "%s.d", SAVF); mkdir(dir, 0700); /* o .tmp grava, mas o rename para cima de uma pasta falha */
+    W(0x0000, 0x0A); W(0xA124, 2); snprintf(g.sav_path, sizeof g.sav_path, "%s", dir); W(0x0000, 0x00);
+    CHECK(g.sram_dirty, "se a gravação chega ao fim mas a troca por rename() falha, o save continua pendente");
+    char tmp2[210]; snprintf(tmp2, sizeof tmp2, "%s.tmp", dir);
+    CHECK(access(tmp2, F_OK) != 0, "...e o arquivo temporário não fica para trás");
+    rmdir(dir); snprintf(g.sav_path, sizeof g.sav_path, "%s", SAVF); W(0x0000, 0x0A); W(0xA124, 1); W(0x0000, 0x00);
+  }
+  CHECK(sv[0x8000] >= 5 && sv[0x8000] <= 7 && sv[0x8004] == 2 && sv[0x8008] == 1 && sv[0x800C] == 7, "S, M, H, DL em 4 bytes cada (little-endian)");
+  uint64_t ts = 0; for (int i = 7; i >= 0; i--) ts = ts << 8 | sv[0x8000 + 40 + i];
+  CHECK(llabs((long long)ts - (long long)time(NULL)) <= 2, "no fim, a hora do computador (64 bits)");
+  gb_free(&g);
+  ts -= 3725; /* o save é de 1 h 2 min 5 s atrás */
+  for (int i = 0; i < 8; i++) sv[0x8000 + 40 + i] = ts >> (8 * i);
+  f = fopen(SAVF, "wb"); fwrite(sv, 1, 0x8000 + 48, f); fclose(f);
+  memset(&g, 0, sizeof g);
+  gb_load(&g, ROMF, SAVF);
+  W(0x0000, 0x0A); W(0x6000, 0); W(0x6000, 1);
+  W(0x4000, 0x0A); h = R(0xA000); W(0x4000, 0x09); m = R(0xA000); W(0x4000, 0x08); s = R(0xA000);
+  CHECK(h == 2 && m == 4 && s >= sv[0x8000] + 5 && s <= sv[0x8000] + 9, "reabrir soma o tempo que passou desde o save (1:02:05 + 1:02:05 = 2:04:10)");
+  W(0x4000, 0); CHECK(R(0xA123) == 0x5A, "a RAM volta do save");
+  gb_free(&g);
+  sv[0x8000 + 16] = 0x40; /* DH parado */
+  f = fopen(SAVF, "wb"); fwrite(sv, 1, 0x8000 + 48, f); fclose(f);
+  memset(&g, 0, sizeof g);
+  gb_load(&g, ROMF, SAVF);
+  W(0x0000, 0x0A); W(0x6000, 0); W(0x6000, 1); W(0x4000, 0x0A);
+  CHECK(R(0xA000) == 1, "relógio parado no save não anda enquanto o jogo esteve fechado");
+  gb_free(&g);
+  load(0x13, 128, 0x03, true);
+  W(0x0000, 0x0A); W(0xA000, 1); W(0x0000, 0);
+  f = fopen(SAVF, "rb"); n = f ? fread(sv, 1, sizeof sv, f) : 0; if (f) fclose(f);
+  CHECK(n == 0x8000, "cartucho sem relógio: o save continua só com a RAM");
+
+  puts("== porta serial");
+  load(0x00, 2, 0, true);
+  W(0xFF01, 'O'); W(0xFF02, 0x81); W(0xFF01, 'K'); W(0xFF02, 0x81);
+  CHECK(!strcmp(g.serial_log, "OK"), "os bytes enviados ficam num registro (é como as ROMs de teste dão o resultado)");
+
+  puts("== HALT com IME desligado");
+  load(0x00, 2, 0, true);
+  static const uint8_t halt_code[] = {0x76, 0x3C, 0x18, 0xFE}; /* HALT; INC A; JR -2 */
+  put_code(0x100, halt_code, sizeof halt_code);
+  g.ie = 1; g.io[0x0F] = 1; g.ime = false; g.r[7] = 0;
+  gb_step(&g); gb_step(&g);
+  CHECK(g.r[7] == 1 && g.pc == 0x101, "interrupção pendente com IME desligado: HALT não pára, e o byte seguinte é lido sem avançar o PC");
+  gb_step(&g);
+  CHECK(g.r[7] == 2 && g.pc == 0x102, "...então ele é executado duas vezes (o 'halt bug')");
+
+  puts("== relógio: diferença do menu (rtc_shift)");
+  {
+    load(0x10, 128, 0x03, true);
+    g.rtc.wall = false; g.rtc.last = (int64_t)g.dots; g.rtc.sub = 0; /* o tempo só anda com os ciclos: o teste não depende do relógio do computador */
+    W(0x0000, 0x0A);
+#define RSET(s, m, h, d, dh) do { W(0x4000, 0x08); W(0xA000, s); W(0x4000, 0x09); W(0xA000, m); W(0x4000, 0x0A); W(0xA000, h); W(0x4000, 0x0B); W(0xA000, d); W(0x4000, 0x0C); W(0xA000, dh); } while (0)
+#define RGET(reg) (W(0x6000, 0), W(0x6000, 1), W(0x4000, 0x08 + (reg)), R(0xA000))
+    RSET(0, 30, 10, 5, 0);
+    g.rtc.dirty = false;
+    rtc_shift(&g, 7200);
+    CHECK(RGET(2) == 12 && RGET(1) == 30 && RGET(0) == 0 && RGET(3) == 5, "+2 h: 10:30 vira 12:30, no mesmo dia");
+    CHECK(g.rtc.dirty, "...e o relógio fica marcado para gravar no save");
+    rtc_shift(&g, -3600);
+    CHECK(RGET(2) == 11 && RGET(1) == 30, "-1 h: 12:30 vira 11:30");
+    RSET(0, 0, 23, 5, 0);
+    rtc_shift(&g, 7200);
+    CHECK(RGET(2) == 1 && RGET(3) == 6, "+2 h às 23:00 do dia 5: 01:00 do dia 6");
+    RSET(0, 30, 0, 6, 0);
+    rtc_shift(&g, -3600);
+    CHECK(RGET(2) == 23 && RGET(1) == 30 && RGET(3) == 5, "-1 h às 00:30 do dia 6: 23:30 do dia 5");
+    RSET(0, 10, 0, 0, 0);
+    rtc_shift(&g, -7200);
+    CHECK(RGET(0) == 0 && RGET(1) == 0 && RGET(2) == 0 && RGET(3) == 0, "o contador não volta antes de 0");
+    RSET(0, 0, 0, 5, 1); /* dia 261 (bit 8 ligado) */
+    rtc_shift(&g, 10 * 86400);
+    CHECK(RGET(3) == ((261 + 10) & 255) && (RGET(4) & 1) == 1, "+10 dias: o bit 8 do contador de dias acompanha");
+    RSET(0, 0, 0, 7, 0);
+    rtc_shift(&g, 0);
+    CHECK(RGET(3) == 7, "diferença zero não muda nada");
+    RSET(5, 5, 5, 5, 0x40); /* parado */
+    rtc_shift(&g, 3600);
+    CHECK(RGET(2) == 5 && RGET(0) == 5, "com o relógio parado (bit 6 de DH) a diferença é ignorada");
+    W(0x0000, 0x00);
+#undef RSET
+#undef RGET
+    load(0x13, 128, 0x03, true);
+    rtc_shift(&g, 3600);
+    CHECK(!g.rtc.present && !g.rtc.dirty, "cartucho sem relógio: rtc_shift não faz nada");
+  }
+
+  puts("== relógio: alinhamento com o console (rtc_align)");
+  {
+    /* o padrão de bytes do FixTime (banco 0 do jogo): início em D1DC..D1DF (dia, hora, minuto, segundo), contador em hRTC*, resultado em hHours... */
+    static const uint8_t fixtime[] = {
+      0xF0, 0x93, 0x4F, 0xFA, 0xDF, 0xD1, 0x81, 0xD6, 0x3C, 0x30, 0x02, 0xC6, 0x3C, 0xE0, 0x9A, 0x3F,
+      0xF0, 0x92, 0x4F, 0xFA, 0xDE, 0xD1, 0x89, 0xD6, 0x3C, 0x30, 0x02, 0xC6, 0x3C, 0xE0, 0x98, 0x3F,
+      0xF0, 0x91, 0x4F, 0xFA, 0xDD, 0xD1, 0x89, 0xD6, 0x18, 0x30, 0x02, 0xC6, 0x18, 0xE0, 0x96, 0x3F,
+      0xF0, 0x90, 0x4F, 0xFA, 0xDC, 0xD1, 0x89, 0xEA, 0xF2, 0xD1, 0xC9};
+    load(0x10, 128, 0x03, true);
+    g.rtc.wall = false; g.rtc.last = (int64_t)g.dots; g.rtc.sub = 0;
+    CHECK(!rtc_can_align(&g), "sem o código do FixTime no jogo, não há como alinhar (jogo de outra série)");
+    load(0x10, 128, 0x03, true);
+    g.rtc.wall = false; g.rtc.last = (int64_t)g.dots; g.rtc.sub = 0;
+    put_code(0x300, fixtime, sizeof fixtime);
+    CHECK(rtc_can_align(&g) && g.rtc.start_addr[0] == 0xD1DC && g.rtc.start_addr[1] == 0xD1DD && g.rtc.start_addr[2] == 0xD1DE && g.rtc.start_addr[3] == 0xD1DF,
+          "acha onde o jogo guarda o início do relógio lendo o código dele");
+    W(0x0000, 0x0A);
+#define RSET(s, m, h, d, dh) do { W(0x4000, 0x08); W(0xA000, s); W(0x4000, 0x09); W(0xA000, m); W(0x4000, 0x0A); W(0xA000, h); W(0x4000, 0x0B); W(0xA000, d); W(0x4000, 0x0C); W(0xA000, dh); } while (0)
+#define RGET2(i) (g.rtc.reg[(i)])
+#define START(d, h, m, s) do { W(0xD1DC, d); W(0xD1DD, h); W(0xD1DE, m); W(0xD1DF, s); } while (0)
+    ClockFields tf = {2026, 10, 18, 2, 16}; /* domingo */
+    int64_t target = clock_from_fields(&tf) + 23, real = 1000000;
+    g.clock_now = real;
+    g.clock = (ClockCfg){true, target - real}; /* horário específico: não depende do fuso do computador que roda o teste */
+    /* conta do jogo escrita à parte: segundo do dia e dia da semana a partir do contador e do início, com o vai um entre os campos */
+#define GAME(dow, sod) do { int _s = g.wram[0x1000 + 0x1DF] + g.rtc.reg[0], _c = _s >= 60; _s -= _c * 60; int _m = g.wram[0x1000 + 0x1DE] + g.rtc.reg[1] + _c; _c = _m >= 60; _m -= _c * 60; \
+      int _h = g.wram[0x1000 + 0x1DD] + g.rtc.reg[2] + _c; _c = _h >= 24; _h -= _c * 24; int _d = (g.wram[0x1000 + 0x1DC] + g.rtc.reg[3] + _c) & 255; dow = _d % 7; sod = _h * 3600 + _m * 60 + _s; } while (0)
+    int dow, sod;
+    RSET(41, 57, 6, 0, 0); START(0, 9, 59, 59); /* o Gold do usuário: o jogo mostrava 16:57:40, e o console 02:16:23 de domingo */
+    g.rtc.last = (int64_t)g.dots; g.rtc.align_t = 0; rtc_align(&g);
+    GAME(dow, sod);
+    CHECK(dow == 0 && sod == 2 * 3600 + 16 * 60 + 23, "o relógio do jogo passa a mostrar o horário do console (domingo 02:16:23)");
+    CHECK(g.rtc.dirty, "...e o contador corrigido fica marcado para gravar no save");
+    g.rtc.dirty = false; g.rtc.align_t = 0; rtc_align(&g);
+    CHECK(!g.rtc.dirty, "já alinhado: conferir de novo não mexe no contador");
+    g.rtc.reg[0] = g.rtc.reg[0] < 59 ? g.rtc.reg[0] + 1 : g.rtc.reg[0] - 1; /* o jogo fica 1 s fora */
+    g.rtc.dirty = false; g.rtc.align_t = 0; rtc_align(&g);
+    CHECK(!g.rtc.dirty, "1 s de diferença está dentro da tolerância: não mexe (o segundo da conferência não é erro)");
+    START(0, 9, 59, 59); RSET(42, 57, 6, 0, 0);
+    g.rtc.last = (int64_t)g.dots; g.rtc.align_t = 0; rtc_align(&g); GAME(dow, sod);
+    CHECK(dow == 0 && sod == 2 * 3600 + 16 * 60 + 23, "contador e início novos: alinha de novo ao console");
+    RSET(0, 0, 10, 10, 0); START(5, 0, 0, 0); g.rtc.last = (int64_t)g.dots; /* o jogo mostra segunda 10:00, à frente do console (domingo 02:16:23) */
+    g.rtc.align_t = 0; rtc_align(&g); GAME(dow, sod);
+    CHECK(dow == 0 && sod == 2 * 3600 + 16 * 60 + 23 && g.rtc.reg[3] < 10, "jogo à frente: recua o contador pelo caminho mais curto (o dia do contador diminui)");
+    RSET(0, 30, 23, 0, 0); START(0, 5, 0, 0); g.rtc.last = (int64_t)g.dots; /* 23:30 + 05:00 passa da meia-noite: o "vai um" chega ao dia */
+    g.rtc.align_t = 0; rtc_align(&g); GAME(dow, sod);
+    CHECK(dow == 0 && sod == 2 * 3600 + 16 * 60 + 23, "o 'vai um' da hora para o dia entra na conta do jogo");
+    RSET(0, 0, 0, 0, 0); START(0, 9, 59, 59); g.rtc.last = (int64_t)g.dots; /* contador no zero e o jogo precisa voltar no tempo */
+    g.rtc.align_t = 0; rtc_align(&g); GAME(dow, sod);
+    CHECK(dow == 0 && sod == 2 * 3600 + 16 * 60 + 23, "o contador não volta antes de 0: avança o que falta da semana");
+    g.clock = (ClockCfg){true, target + 3 * 86400 + 7200 - real}; /* quarta 04:16:23 */
+    g.rtc.align_t = 0; rtc_align(&g); GAME(dow, sod);
+    CHECK(dow == 3 && sod == 4 * 3600 + 16 * 60 + 23, "horário específico: o dia da semana também acompanha (quarta 04:16:23)");
+    g.clock = (ClockCfg){true, target - real};
+    START(0, 0, 0, 0); RSET(0, 0, 10, 3, 0); g.rtc.last = (int64_t)g.dots;
+    g.rtc.align_t = 0; rtc_align(&g);
+    CHECK(RGET2(2) == 10 && RGET2(3) == 3, "início todo zero: o jogo ainda não acertou o relógio, não mexe no contador");
+    START(0, 9, 59, 59); RSET(0, 0, 10, 3, 0x40); /* parado */
+    g.rtc.align_t = 0; rtc_align(&g);
+    CHECK(RGET2(2) == 10 && RGET2(3) == 3, "relógio parado (bit 6 de DH): não mexe");
+    W(0x0000, 0x00);
+#undef RSET
+#undef START
+#undef GAME
+#undef RGET2
+  }
+
+  puts("== cabo link (dois motores no mesmo processo)");
+  {
+    load_prog(&LA, SER_PROG_MASTER, sizeof SER_PROG_MASTER, "a");
+    load_prog(&LB, SER_PROG_SLAVE, sizeof SER_PROG_SLAVE, "b");
+    connect_pair(&LA, &LB);
+    CHECK(link_connected(&LA.link) && link_connected(&LB.link), "os dois motores se conectam pelo socketpair");
+    run_pair(&LA, &LB, 12);
+    CHECK(LA.wram[0] == 0x99 && LB.wram[0] == 0x42, "mestre e escravo trocam os bytes: o mestre recebe 0x99 e o escravo 0x42");
+    CHECK((LA.io[0x0F] & 8) && (LB.io[0x0F] & 8), "os dois recebem a interrupção serial");
+    CHECK(!(LA.io[2] & 0x80) && !(LB.io[2] & 0x80), "o bit 7 do SC cai nos dois no fim da transferência");
+    uint64_t ta = link_time(&LA.link, LA.dots), tb = link_time(&LB.link, LB.dots);
+    CHECK((ta > tb ? ta - tb : tb - ta) <= 3 * LA.link.window, "o lockstep mantém os dois a no máximo uma janela e pouco de distância");
+    CHECK(!LA.ser_master && !LB.ser_slave, "nenhuma transferência fica pendente");
+
+    load_prog(&LA, SER_PROG_MASTER, sizeof SER_PROG_MASTER, "a");
+    load_prog(&LB, SER_PROG_IDLE, sizeof SER_PROG_IDLE, "b");
+    connect_pair(&LA, &LB);
+    run_pair(&LA, &LB, 12);
+    CHECK(LA.wram[0] == 0xFF, "escravo desarmado: o mestre recebe 0xFF (linha no nível alto)");
+    CHECK(LB.io[1] == 0x99 && !(LB.io[0x0F] & 8), "...e o outro lado não recebe nada nem interrupção");
+
+    load_prog(&LA, SER_PROG_MASTER, sizeof SER_PROG_MASTER, "a");
+    load_prog(&LB, SER_PROG_MASTER, sizeof SER_PROG_MASTER, "b");
+    connect_pair(&LA, &LB);
+    run_pair(&LA, &LB, 12);
+    CHECK(LA.wram[0] == 0xFF && LB.wram[0] == 0xFF, "dois mestres ao mesmo tempo: nenhum troca nada (os dois recebem 0xFF)");
+
+    load_prog(&LA, SER_PROG_MASTER, sizeof SER_PROG_MASTER, "a");
+    load_prog(&LB, SER_PROG_SLAVE, sizeof SER_PROG_SLAVE, "b");
+    connect_pair(&LA, &LB);
+    gb_run_frame(&LA); gb_run_frame(&LB);               /* a transferência começou, mas ainda não terminou */
+    CHECK(LA.ser_master && LA.wram[0] == 0, "no meio da transferência o mestre ainda espera");
+    link_close(&LB.link, NULL);                          /* o cabo é puxado */
+    for (int i = 0; i < 8; i++) gb_run_frame(&LA);
+    CHECK(LA.wram[0] == 0xFF && !LA.ser_master && !link_connected(&LA.link), "cabo puxado no meio: o mestre termina como sem par (0xFF) e não trava");
+    CHECK(strstr(LA.link.notice, "encerrada") || strstr(LA.link.notice, "fechado"), "...com um aviso para a tela");
+
+    load_prog(&LA, SER_PROG_IDLE, sizeof SER_PROG_IDLE, "a");
+    load_prog(&LB, SER_PROG_IDLE, sizeof SER_PROG_IDLE, "b");
+    connect_pair(&LA, &LB);
+    uint64_t t0 = LA.dots;
+    run_pair(&LA, &LB, 800); /* sem processos separados, cada chamada anda uma janela W e devolve a vez ao outro */
+    CHECK(LA.dots - t0 > 20 * T_PER_FRAME && LB.dots > 20 * T_PER_FRAME, "dois jogos parados rodam conectados por mais de 20 quadros sem travar");
+    LB.link.window = LA.link.window;
+    gb_run_frame(&LA); gb_run_frame(&LA); gb_run_frame(&LA); /* só o A anda: o B não responde */
+    CHECK(LA.link_waiting, "se o par para de responder, este lado espera na janela (link_waiting) em vez de correr sozinho");
+    link_close(&LA.link, NULL); link_close(&LB.link, NULL);
+    gb_free(&LA); gb_free(&LB);
+  }
+
+  puts("== trava do save (duas janelas)");
+  load(0x13, 128, 0x03, true);
+  {
+    static GB b;
+    CHECK(!gb_load(&b, ROMF, SAVF) && b.lock_busy, "a segunda janela com o mesmo save é recusada e marcada como ocupada");
+    char outro[200];
+    snprintf(outro, sizeof outro, "%s.perfil2", SAVF);
+    CHECK(gb_load(&b, ROMF, outro) && !b.lock_busy, "um save de outro perfil abre ao mesmo tempo");
+    gb_free(&b);
+    remove(outro);
+    snprintf(outro, sizeof outro, "%s.perfil2.lock", SAVF);
+    remove(outro);
+  }
+  gb_free(&g);
+  {
+    static GB b;
+    CHECK(gb_load(&b, ROMF, SAVF) && !b.lock_busy, "com a primeira janela fechada, o save fica livre");
+    gb_free(&b);
+  }
+  {
+    char lk[200];
+    snprintf(lk, sizeof lk, "%s.lock", SAVF);
+    remove(lk);
+  }
+
+  remove(ROMF); remove(SAVF);
+  printf("\n%s: %d falha(s)\n", fails ? "FALHOU" : "tudo certo", fails);
+  return fails != 0;
+}

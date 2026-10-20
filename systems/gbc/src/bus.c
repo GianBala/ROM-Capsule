@@ -1,0 +1,371 @@
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/file.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "gb.h"
+
+static void fail(const char *msg, const char *path) { fprintf(stderr, "error: %s: %s\n", msg, path); }
+
+/* Trava o save com flock() num arquivo ao lado (<save>.lock): duas janelas com o mesmo save gravariam uma por cima da outra e o progresso
+ * de uma se perderia. false só quando outra janela já tem a trava; qualquer outro erro (pasta sem permissão...) abre sem trava. */
+static bool save_lock(GB *g) {
+  g->lock_fd = -1;
+  char lp[sizeof g->sav_path + 8];
+  snprintf(lp, sizeof lp, "%s.lock", g->sav_path);
+  int fd = open(lp, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+  if (fd < 0) return true;
+  if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+    bool busy = errno == EWOULDBLOCK;
+    close(fd);
+    if (busy) {
+      g->lock_busy = true;
+      fprintf(stderr, "%s: outra janela deste jogo já está usando este save; feche-a ou abra esta com --perfil 2\n", g->sav_path);
+    }
+    return !busy;
+  }
+  g->lock_fd = fd;
+  return true;
+}
+
+bool gb_load(GB *g, const char *rom_path, const char *sav_path) {
+  memset(g, 0, sizeof *g);
+  g->lock_fd = -1;
+  FILE *f = fopen(rom_path, "rb");
+  if (!f) { fail("cannot open ROM", rom_path); return false; }
+  fseek(f, 0, SEEK_END);
+  long n = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  if (n < 0x150 || n > (8 << 20)) { fclose(f); fail("not a Game Boy ROM", rom_path); return false; }
+  g->rom = malloc(n);
+  if (fread(g->rom, 1, n, f) != (size_t)n) { fclose(f); fail("short read", rom_path); return false; }
+  fclose(f);
+  g->rom_size = n;
+  g->rom_banks = n / 0x4000;
+  if (g->rom_banks & (g->rom_banks - 1)) { fail("ROM size is not a power of two banks", rom_path); return false; }
+
+  /* ponytail: sem MBC, MBC1, MBC3 (com e sem relógio) e MBC5; MBC2, MBC6, MBC7, HuC e câmera ficam de fora até algum jogo precisar.
+   * Pokémon Gold/Silver/Crystal são MBC3 com relógio; MBC1 e sem MBC existem para as ROMs de teste. */
+  uint8_t type = g->rom[0x147];
+  g->mbc = type == 0x00 ? 0 : type <= 0x03 ? 1 : type >= 0x0F && type <= 0x13 ? 3 : type >= 0x19 && type <= 0x1E ? 5 : -1;
+  g->mbc_rumble = type >= 0x1C && type <= 0x1E;
+  if (g->mbc < 0) { fprintf(stderr, "error: unsupported cartridge type 0x%02X (only no-MBC, MBC1, MBC3 and MBC5)\n", type); return false; }
+  g->rtc.present = type == 0x0F || type == 0x10;
+  g->rtc.wall = true;
+  g->rtc.last = time(NULL);
+  g->cgb = g->rom[0x143] & 0x80;
+  static const size_t ram_sizes[] = {0, 0x800, 0x2000, 0x8000, 0x20000, 0x10000};
+  g->sram_size = g->rom[0x149] < 6 ? ram_sizes[g->rom[0x149]] : 0;
+  if (g->sram_size) {
+    g->sram = calloc(1, g->sram_size);
+    snprintf(g->sav_path, sizeof g->sav_path, "%s", sav_path);
+    if (!save_lock(g)) { free(g->rom); free(g->sram); g->rom = g->sram = NULL; return false; }
+    FILE *s = fopen(g->sav_path, "rb");
+    if (s) {
+      if (fread(g->sram, 1, g->sram_size, s) == g->sram_size && g->rtc.present) {
+        uint8_t foot[48];
+        rtc_load_footer(g, foot, fread(foot, 1, sizeof foot, s));
+      }
+      fclose(s);
+    }
+  }
+
+  g->rom_bank = 1;
+  g->mbc1_b1 = 1;
+  g->pc = 0x100;
+  g->sp = 0xFFFE;
+  if (g->cgb) { /* estado depois da BIOS do Game Boy Color: A = 0x11 é como o jogo sabe que está num Color */
+    g->r[7] = 0x11; g->f = 0x80;
+    g->r[0] = 0x00; g->r[1] = 0x00; g->r[2] = 0xFF; g->r[3] = 0x56; g->r[4] = 0x00; g->r[5] = 0x0D;
+    for (int i = 0; i < 64; i += 2) { g->bgpal[i] = g->objpal[i] = 0xFF; g->bgpal[i + 1] = g->objpal[i + 1] = 0x7F; } /* branco */
+  } else { /* estado depois da BIOS do Game Boy original */
+    g->r[7] = 0x01; g->f = 0xB0;
+    g->r[0] = 0x00; g->r[1] = 0x13; g->r[2] = 0x00; g->r[3] = 0xD8; g->r[4] = 0x01; g->r[5] = 0x4D;
+  }
+  g->sysclk = 0xABCC;
+  g->io[0x00] = 0x30; g->io[0x02] = 0x7E; g->io[0x07] = 0xF8; g->io[0x0F] = 0x01;
+  g->io[0x40] = 0x91; g->io[0x41] = 0x85; g->io[0x47] = 0xFC; g->io[0x48] = 0xFF; g->io[0x49] = 0xFF;
+  g->ppu_mode = 1;
+  g->io[0x44] = 0x91;
+  g->ppu_dot = 0;
+  for (int i = 0; i < SCREEN_W * SCREEN_H; i++) g->fb[i] = 0xFFFFFFFF;
+  apu_reset(g);
+  return true;
+}
+
+/* Grava num arquivo temporário e troca pelo save com rename(): o Pokémon Gold/Silver/Crystal desliga a RAM a cada menu que abre,
+ * então o save é regravado o tempo todo e uma queda no meio da gravação não pode deixar um arquivo pela metade. */
+void gb_save(GB *g) {
+  if (!g->sram || !(g->sram_dirty || g->rtc.dirty)) return;
+  char tmp[sizeof g->sav_path + 8];
+  snprintf(tmp, sizeof tmp, "%s.tmp", g->sav_path);
+  FILE *f = fopen(tmp, "wb");
+  if (!f) { fail("cannot write save", tmp); return; }
+  bool ok = fwrite(g->sram, 1, g->sram_size, f) == g->sram_size;
+  if (ok && g->rtc.present) {
+    uint8_t foot[48];
+    rtc_footer(g, foot);
+    ok = fwrite(foot, 1, sizeof foot, f) == sizeof foot;
+  }
+  ok = fflush(f) == 0 && fsync(fileno(f)) == 0 && ok;
+  ok = fclose(f) == 0 && ok;
+  if (!ok || rename(tmp, g->sav_path) != 0) { fail("cannot write save", g->sav_path); remove(tmp); return; }
+  g->sram_dirty = g->rtc.dirty = false;
+}
+
+void gb_free(GB *g) {
+  gb_save(g);
+  free(g->rom);
+  free(g->sram);
+  g->rom = g->sram = NULL;
+  if (g->lock_fd > 0) close(g->lock_fd); /* 0 é o estado de uma máquina que nunca foi carregada */
+  g->lock_fd = -1;
+}
+
+/* WRAM: C000-CFFF é o banco 0; D000-DFFF é o banco SVBK (0 vale 1). O eco (E000-FDFF) cai nos mesmos bytes. */
+static inline uint8_t *wram_at(GB *g, uint16_t a) {
+  return &g->wram[(a & 0x1000) ? (g->svbk ? g->svbk : 1) * 0x1000 + (a & 0xFFF) : a & 0xFFF];
+}
+
+static void hdma_regs_write(GB *g, uint8_t reg, uint8_t v) {
+  switch (reg) {
+  case 0x51: g->hdma_src = v << 8 | (g->hdma_src & 0xFF); break;
+  case 0x52: g->hdma_src = (g->hdma_src & 0xFF00) | (v & 0xF0); break;
+  case 0x53: g->hdma_dst = (v & 0x1F) << 8 | (g->hdma_dst & 0xFF); break;
+  case 0x54: g->hdma_dst = (g->hdma_dst & 0x1F00) | (v & 0xF0); break;
+  }
+}
+
+/* 16 bytes da origem para a VRAM do banco atual. A CPU fica parada 8 ciclos de máquina (16 em velocidade dupla). */
+void gb_hdma_block(GB *g) {
+  for (int i = 0; i < 16; i++) g->vram[g->vbk * 0x2000 + ((g->hdma_dst + i) & 0x1FFF)] = gb_read(g, g->hdma_src + i);
+  g->hdma_src += 16;
+  g->hdma_dst = (g->hdma_dst + 16) & 0x1FFF;
+  if (g->hdma_len-- == 0) { g->hdma_on = false; g->hdma_len = 0x7F; }
+  g->stall += g->dbl ? 16 : 8;
+}
+
+static uint8_t io_read(GB *g, uint16_t a) {
+  uint8_t r = a & 0xFF;
+  if (!g->cgb) {
+    switch (r) { /* registradores que só existem no Color: no Game Boy original leem 0xFF */
+    case 0x4C ... 0x4D: case 0x4F ... 0x56: case 0x68 ... 0x6C: case 0x70: case 0x72 ... 0x77: return 0xFF;
+    }
+  }
+  switch (r) {
+  case 0x00: {
+    uint8_t sel = g->io[0] & 0x30, v = 0x0F;
+    if (!(sel & 0x10)) v &= ~(g->joy & 0x0F);
+    if (!(sel & 0x20)) v &= ~(g->joy >> 4);
+    return 0xC0 | sel | v;
+  }
+  case 0x04: return g->sysclk >> 8;
+  case 0x0F: return g->io[0x0F] | 0xE0;
+  case 0x41: {
+    bool on = g->io[0x40] & 0x80;
+    return 0x80 | (g->io[0x41] & 0x78) | (g->io[0x44] == g->io[0x45] ? 4 : 0) | (on ? g->ppu_mode : 0);
+  }
+  case 0x10 ... 0x3F: return apu_read(g, a);
+  case 0x4C: case 0x51 ... 0x54: return 0xFF;
+  case 0x4D: return 0x7E | g->dbl << 7 | (g->io[0x4D] & 1);
+  case 0x4F: return 0xFE | g->vbk;
+  case 0x55: return (g->hdma_on ? 0 : 0x80) | g->hdma_len;
+  case 0x56: return (g->io[0x56] & 0xC1) | 0x3E; /* sem outro Game Boy na frente do infravermelho: bit 1 = 1 (nenhuma luz) */
+  case 0x68: return g->bcps | 0x40;
+  case 0x69: return g->bgpal[g->bcps & 0x3F];
+  case 0x6A: return g->ocps | 0x40;
+  case 0x6B: return g->objpal[g->ocps & 0x3F];
+  case 0x6C: return 0xFE | (g->io[0x6C] & 1);
+  case 0x70: return 0xF8 | g->svbk;
+  case 0x75: return 0x8F | (g->io[0x75] & 0x70);
+  case 0x76: case 0x77: return 0; /* PCM12/PCM34: saída digital dos canais, não emulada */
+  default: return g->io[r & 0x7F];
+  }
+}
+
+static void io_write(GB *g, uint16_t a, uint8_t v) {
+  uint8_t r = a & 0xFF;
+  if (!g->cgb) {
+    switch (r) {
+    case 0x4C ... 0x4D: case 0x4F ... 0x56: case 0x68 ... 0x6C: case 0x70: case 0x72 ... 0x77: return;
+    }
+  }
+  switch (r) {
+  case 0x00: g->io[0] = v & 0x30; break;
+  case 0x01: g->io[1] = v; serial_sb_write(g, v); break;
+  case 0x02:
+    g->io[2] = v | 0x7E;
+    if ((v & 0x81) == 0x81 && g->serial_n < (int)sizeof g->serial_log - 1) g->serial_log[g->serial_n++] = g->io[1];
+    serial_sc_write(g, v);
+    break;
+  case 0x04: g->sysclk = 0; break;
+  case 0x0F: g->io[0x0F] = v & 0x1F; break;
+  case 0x40: { uint8_t old = g->io[0x40]; g->io[0x40] = v; ppu_lcdc_write(g, old, v); break; }
+  case 0x41: g->io[0x41] = v & 0x78; ppu_stat_update(g); break;
+  case 0x44: break;
+  case 0x45: g->io[0x45] = v; ppu_stat_update(g); break;
+  case 0x46: /* OAM DMA, done instantly */
+    for (int i = 0; i < 0xA0; i++) g->oam[i] = gb_read(g, (v << 8) + i);
+    g->io[0x46] = v;
+    break;
+  case 0x10 ... 0x3F: apu_write(g, a, v); break;
+  case 0x4D: g->io[0x4D] = v & 1; break; /* arma a troca de velocidade; ela acontece no próximo STOP */
+  case 0x4F: g->vbk = v & 1; break;
+  case 0x51 ... 0x54: hdma_regs_write(g, r, v); break;
+  case 0x55:
+    g->hdma_len = v & 0x7F;
+    if (g->hdma_on && !(v & 0x80)) { g->hdma_on = false; break; } /* cancela a transferência de HBlank; FF55 passa a mostrar o que foi escrito */
+    if (v & 0x80) {
+      g->hdma_on = true;
+      if (g->ppu_mode == 0) gb_hdma_block(g); /* com a tela desligada, ou começando em pleno HBlank, já leva o bloco desta linha */
+    } else {
+      for (int n = g->hdma_len + 1; n > 0; n--) gb_hdma_block(g); /* GDMA: tudo de uma vez, com a CPU parada */
+    }
+    break;
+  case 0x56: g->io[0x56] = v & 0xC1; break;
+  case 0x68: g->bcps = v & 0xBF; break;
+  case 0x69:
+    g->bgpal[g->bcps & 0x3F] = v;
+    if (g->bcps & 0x80) g->bcps = 0x80 | ((g->bcps + 1) & 0x3F);
+    break;
+  case 0x6A: g->ocps = v & 0xBF; break;
+  case 0x6B:
+    g->objpal[g->ocps & 0x3F] = v;
+    if (g->ocps & 0x80) g->ocps = 0x80 | ((g->ocps + 1) & 0x3F);
+    break;
+  case 0x6C: break; /* OPRI: só a BIOS mexe; num jogo Color a prioridade dos sprites é a ordem na OAM */
+  case 0x70: g->svbk = v & 7; break;
+  case 0x75: g->io[0x75] = v & 0x70; break;
+  case 0x76: case 0x77: break;
+  default: g->io[r & 0x7F] = v;
+  }
+}
+
+uint8_t gb_read(GB *g, uint16_t a) {
+  switch (a >> 12) {
+  case 0: case 1: case 2: case 3: return g->rom[(g->rom_bank0 & (g->rom_banks - 1)) * 0x4000 + a];
+  case 4: case 5: case 6: case 7: return g->rom[(g->rom_bank & (g->rom_banks - 1)) * 0x4000 + (a - 0x4000)];
+  case 8: case 9: return g->vram[g->vbk * 0x2000 + (a & 0x1FFF)];
+  case 0xA: case 0xB:
+    if (!g->ram_en) return 0xFF;
+    if (g->rtc.present && g->ram_bank >= 8 && g->ram_bank <= 0xC) return rtc_read(g, g->ram_bank - 8);
+    if (!g->sram || g->ram_bank * 0x2000u >= g->sram_size) return 0xFF;
+    return g->sram[(g->ram_bank * 0x2000 + (a & 0x1FFF)) % g->sram_size];
+  case 0xC: case 0xD: case 0xE: return *wram_at(g, a);
+  default:
+    if (a < 0xFE00) return *wram_at(g, a);
+    if (a < 0xFEA0) return g->oam[a - 0xFE00];
+    if (a < 0xFF00) return 0xFF;
+    if (a < 0xFF80) return io_read(g, a);
+    if (a < 0xFFFF) return g->hram[a - 0xFF80];
+    return g->ie;
+  }
+}
+
+static void mbc1_update(GB *g) {
+  g->rom_bank = (g->mbc1_b2 << 5 | g->mbc1_b1) & (g->rom_banks - 1);
+  g->rom_bank0 = g->mbc1_mode ? (g->mbc1_b2 << 5) & (g->rom_banks - 1) : 0;
+  g->ram_bank = g->mbc1_mode ? g->mbc1_b2 : 0;
+}
+
+/* MBC3 comum: 7 bits de banco (até 2 MiB). MBC30 (Pokémon Crystal japonês, 4 MiB): 8 bits. */
+static unsigned mbc3_mask(const GB *g) { return g->rom_banks > 128 ? 0xFF : 0x7F; }
+
+void gb_write(GB *g, uint16_t a, uint8_t v) {
+  switch (a >> 12) {
+  case 0: case 1:
+    if (!g->mbc) break;
+    g->ram_en = (v & 0x0F) == 0x0A;
+    if (!g->ram_en) gb_save(g);
+    break;
+  case 2: /* MBC5: 8 bits baixos do banco (o banco 0 pode ser mapeado); MBC3: 7 bits, 0 vira 1; MBC1: 5 bits, 0 vira 1 */
+    if (g->mbc == 5) g->rom_bank = (g->rom_bank & 0x100) | v;
+    else if (g->mbc == 3) g->rom_bank = (v & mbc3_mask(g)) ? (v & mbc3_mask(g)) : 1;
+    else if (g->mbc == 1) { g->mbc1_b1 = (v & 0x1F) ? (v & 0x1F) : 1; mbc1_update(g); }
+    break;
+  case 3: /* MBC5: bit 8 do banco */
+    if (g->mbc == 5) g->rom_bank = (g->rom_bank & 0xFF) | ((v & 1) << 8);
+    else if (g->mbc == 3) g->rom_bank = (v & mbc3_mask(g)) ? (v & mbc3_mask(g)) : 1;
+    else if (g->mbc == 1) { g->mbc1_b1 = (v & 0x1F) ? (v & 0x1F) : 1; mbc1_update(g); }
+    break;
+  case 4: case 5:
+    if (g->mbc == 5) g->ram_bank = v & (g->mbc_rumble ? 0x07 : 0x0F);
+    else if (g->mbc == 3) g->ram_bank = v;
+    else if (g->mbc == 1) { g->mbc1_b2 = v & 3; mbc1_update(g); }
+    break;
+  case 6: case 7:
+    if (g->mbc == 3 && g->rtc.present) rtc_latch_write(g, v);
+    else if (g->mbc == 1) { g->mbc1_mode = v & 1; mbc1_update(g); }
+    break;
+  case 8: case 9: g->vram[g->vbk * 0x2000 + (a & 0x1FFF)] = v; break;
+  case 0xA: case 0xB:
+    if (!g->ram_en) break;
+    if (g->rtc.present && g->ram_bank >= 8 && g->ram_bank <= 0xC) { rtc_write(g, g->ram_bank - 8, v); break; }
+    if (!g->sram || g->ram_bank * 0x2000u >= g->sram_size) break;
+    g->sram[(g->ram_bank * 0x2000 + (a & 0x1FFF)) % g->sram_size] = v;
+    g->sram_dirty = true;
+    break;
+  case 0xC: case 0xD: case 0xE: *wram_at(g, a) = v; break;
+  default:
+    if (a < 0xFE00) *wram_at(g, a) = v;
+    else if (a < 0xFEA0) g->oam[a - 0xFE00] = v;
+    else if (a < 0xFF00) break;
+    else if (a < 0xFF80) io_write(g, a, v);
+    else if (a < 0xFFFF) g->hram[a - 0xFF80] = v;
+    else g->ie = v;
+  }
+}
+
+void gb_set_joy(GB *g, uint8_t mask, bool down) {
+  if (down && !(g->joy & mask)) g->io[0x0F] |= 0x10;
+  if (down) g->joy |= mask;
+  else g->joy &= ~mask;
+}
+
+/* Um ciclo de máquina dura 4 ciclos de 4,19 MHz, ou 2 em velocidade dupla. Timer e CPU andam com a CPU; vídeo e áudio
+ * seguem o relógio fixo, então em velocidade dupla recebem metade dos ciclos por ciclo de máquina. */
+void gb_tick(GB *g, int mcycles) {
+  static const uint8_t tac_bit[4] = {9, 3, 5, 7};
+  int dots = g->dbl ? 2 : 4;
+  for (int i = 0; i < mcycles; i++) {
+    uint16_t old = g->sysclk;
+    g->sysclk += 4;
+    uint8_t tac = g->io[0x07];
+    if (tac & 4) {
+      int b = tac_bit[tac & 3];
+      if (((old >> b) & 1) && !((g->sysclk >> b) & 1) && ++g->io[0x05] == 0) {
+        g->io[0x05] = g->io[0x06];
+        g->io[0x0F] |= 4;
+      }
+    }
+    if (g->serial_cnt && --g->serial_cnt == 0) {
+      g->io[0x01] = 0xFF;
+      g->io[0x02] &= 0x7F;
+      g->io[0x0F] |= 8;
+    }
+    ppu_tick(g, dots);
+    if (!g->dbl || (g->apu_phase ^= 1)) apu_tick(g);
+  }
+  g->frame_cycles += mcycles * dots;
+  g->dots += mcycles * dots;
+}
+
+int gb_step(GB *g) {
+  int c = cpu_step(g) + g->stall;
+  g->stall = 0;
+  gb_tick(g, c);
+  return c;
+}
+
+void gb_run_frame(GB *g) {
+  g->frame_ready = false;
+  g->frame_cycles = 0;
+  while (!g->frame_ready && g->frame_cycles < 2 * T_PER_FRAME) {
+    if (g->link.enabled && serial_link_step(g)) return; /* esperando o outro jogo (cabo link) */
+    gb_step(g);
+  }
+}

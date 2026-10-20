@@ -1,0 +1,23 @@
+"""Mutações do motor gbc (arquivo -> texto exato antes/depois; src/<arq> vale para systems/gbc/src ou common/src). Rodar: common/scripts/mutation-check.py gbc"""
+M = [
+ ('save-trava', 'src/bus.c', 'if (flock(fd, LOCK_EX | LOCK_NB) != 0) {', 'if (0) {'),
+ ('save-ocupado', 'src/bus.c', '      g->lock_busy = true;\n', ''),
+ ('save-pendente', 'src/bus.c', '{ fail("cannot write save", g->sav_path); remove(tmp); return; }\n  g->sram_dirty = g->rtc.dirty = false;', '{ fail("cannot write save", g->sav_path); remove(tmp); }\n  g->sram_dirty = g->rtc.dirty = false;'),
+ ('rtc-shift-parado', 'src/rtc.c', '  if (r->reg[4] & 0x40) return; /* parado: o tempo não anda, a diferença também não vale */\n', ''),
+ ('rtc-shift-piso', 'src/rtc.c', '    if (t < 0) t = 0;\n', ''),
+ ('rtc-shift-sujo', 'src/rtc.c', '    r->reg[3] = days & 255; r->reg[4] = (r->reg[4] & 0xFE) | (days >> 8);\n  }\n  r->dirty = true;\n}', '    r->reg[3] = days & 255; r->reg[4] = (r->reg[4] & 0xFE) | (days >> 8);\n  }\n}'),
+ ('rtc-shift-sem-relogio', 'src/rtc.c', 'if (!r->present || n == 0) return;', 'if (n == 0) return;'),
+ ('alinha-tolerancia', 'src/rtc.c', 'if (diff > -2 && diff < 2) return;', 'if (diff == 0) return;'),
+ ('alinha-caminho-curto', 'src/rtc.c', '  if (diff > 302400) diff -= 604800; /* o caminho mais curto: de -3,5 a +3,5 dias */\n', ''),
+ ('alinha-volta-semana', 'src/rtc.c', 'if (diff < 0 && have + diff < 0) diff += 604800;', 'if (0) diff += 604800;'),
+ ('alinha-vai-um-dia', 'src/rtc.c', 'int day = (d0 + r->reg[3] + c) & 255;', 'int day = (d0 + r->reg[3]) & 255;'),
+ ('alinha-inicio-zero', 'src/rtc.c', 'if (!(d0 | h0 | m0 | s0)) return false;', 'if (0) return false;'),
+ ('alinha-padrao', 'src/rtc.c', '0xF0, -1, 0x4F, 0xFA, -1, -1, 0x89, 0xD6, 0x18, 0x30, 0x02, 0xC6, 0x18, 0xE0, -1, 0x3F, /* horas */', '0xF0, -1, 0x4F, 0xFA, -1, -1, 0x89, 0xD6, 0x19, 0x30, 0x02, 0xC6, 0x18, 0xE0, -1, 0x3F, /* horas */'),
+ ('alinha-banco-wram', 'src/rtc.c', 'return g->wram[a - 0xC000]; }', 'return g->wram[a - 0xB000]; }'),
+ ('serial-sem-escravo', 'src/serial.c', 'complete(g, p.armed ? p.sb : 0xFF, lt);', 'complete(g, p.sb, lt);'),
+ ('serial-armado', 'src/serial.c', 'static bool is_armed(const GB *g) { return (g->io[2] & 0x81) == 0x80; }', 'static bool is_armed(const GB *g) { return (g->io[2] & 0x80) != 0; }'),
+ ('serial-byte-do-mestre', 'src/serial.c', 'complete(g, g->ser_slave_in, lt);', 'complete(g, 0, lt);'),
+ ('serial-poll-parado', 'src/serial.c', ' || link_blocked(l, g->dots)) { g->ser_polled = lt;', ') { g->ser_polled = lt;'),
+ ('serial-interrupcao', 'src/serial.c', '  g->io[0x0F] |= 8; /* interrupção serial */\n', ''),
+ ('serial-bit7', 'src/serial.c', '  g->io[2] &= 0x7F;\n  g->io[0x0F] |= 8;', '  g->io[0x0F] |= 8;'),
+]

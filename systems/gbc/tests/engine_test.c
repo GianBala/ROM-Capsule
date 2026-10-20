@@ -232,7 +232,7 @@ int main(void) {
   CHECK(g.ppu_dot - p == 2, "um ciclo de máquina em velocidade dupla avança o vídeo 2 ciclos (4 na velocidade normal)");
 
   puts("== opcode ilegal");
-  load(0x13, 2, 0x03);
+  load(0x13, 2, 0x03, true);
   g.wram[0] = 0xD3; g.pc = 0xC000; g.ime = true; g.halted = false;
   cpu_step(&g); cpu_step(&g);
   CHECK(g.pc == 0xC000 && !g.ime && g.illegal_op == 0xD3, "opcode ilegal: o aparelho trava no mesmo endereço e desliga as interrupções");

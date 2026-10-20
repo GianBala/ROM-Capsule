@@ -1,0 +1,40 @@
+#pragma once
+/* Parte do frontend (janela SDL) que não depende do aparelho; o resto fica em main_single.c (Game Boy, GBC e GBA) e em systems/nds/src/main.c. */
+#include <SDL.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "machine.h"
+#include "settings.h"
+
+extern const Buttons ACT_MASK[ACT_COUNT]; /* máscara do aparelho de cada ação (0 para o turbo) */
+Buttons button_by_name(const char *name);  /* --press: "a", "start"... -> máscara; 0 se o aparelho não tem o botão */
+int key_action(const Settings *s, SDL_Scancode k); /* ação do teclado para uma tecla, ou -1 */
+
+/* Controles (SDL_GameController). Teclado e controles somam o estado. */
+enum { MAX_PADS = 4 };
+void pad_add(int device_index);
+void pad_remove(SDL_JoystickID id);
+int pad_count(void);
+SDL_GameController *pad_at(int i); /* o controle aberto no lugar i (0 a MAX_PADS-1), ou NULL */
+void pads_close(void);
+Buttons pad_poll(const Settings *s, bool *turbo); /* botões apertados em qualquer controle; *turbo = entrada do turbo */
+
+bool turbo_update(bool toggle, bool down, bool *was_down, bool on);
+double speed_factor(const Settings *s, bool turbo_on); /* 1 sem turbo, INFINITY = sem limite */
+void speed_hud(double spd, char *out, size_t n);
+void apply_volume(int16_t *buf, int frames, int volume);
+int make_beep(int16_t *out, int max_frames, int volume); /* bipe de 100 ms no volume escolhido; devolve os quadros estéreo escritos */
+
+/* Perfil (--perfil N): cada perfil tem o seu save. */
+extern int g_profile;
+void profile_path(char *out, size_t n, const char *path, int profile);
+const char *window_title(void);
+void busy_message(int profile); /* o save já está aberto em outra janela */
+const char *default_config_path(char *buf, size_t n);
+
+/* --clock AAAA-MM-DDTHH:MM: relógio do console só nesta sessão. */
+extern bool g_clock_cli;
+extern int64_t g_clock_cli_target;
+bool parse_clock_arg(const char *a, int64_t *naive);

@@ -1,0 +1,173 @@
+/* Parte do frontend que não depende do aparelho: controles, turbo, volume, perfil, título da janela, --clock. */
+#include "frontend.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "game.h"
+
+/* Máscara do aparelho de cada ação remapeável (ACT_TURBO, a última, não é um botão do aparelho). */
+#define ACT_MASK_OF(a, key, name, scan, pad, mask) mask,
+const Buttons ACT_MASK[ACT_COUNT] = {BUTTONS(ACT_MASK_OF) 0};
+
+Buttons button_by_name(const char *name) {
+#define BUTTON_NAMED(a, key, ...) if (!strcmp(name, key)) return ACT_MASK[ACT_##a];
+  BUTTONS(BUTTON_NAMED)
+#undef BUTTON_NAMED
+  return 0;
+}
+
+/* Controles (SDL_GameController: Xbox, PlayStation, 8BitDo...). Teclado e controles somam o estado. */
+static SDL_GameController *pads[MAX_PADS];
+
+int g_profile = 1;
+bool g_clock_cli;
+int64_t g_clock_cli_target;
+
+int key_action(const Settings *s, SDL_Scancode k) {
+  for (int a = 0; a < ACT_COUNT; a++)
+    if (s->key[a] == k) return a;
+  return -1;
+}
+
+void pad_add(int device_index) {
+  if (!SDL_IsGameController(device_index) || SDL_GameControllerFromInstanceID(SDL_JoystickGetDeviceInstanceID(device_index))) return;
+  for (int i = 0; i < MAX_PADS; i++) {
+    if (pads[i]) continue;
+    pads[i] = SDL_GameControllerOpen(device_index);
+    if (pads[i]) fprintf(stderr, "controle conectado: %s\n", SDL_GameControllerName(pads[i]));
+    return;
+  }
+}
+
+void pad_remove(SDL_JoystickID id) {
+  for (int i = 0; i < MAX_PADS; i++) {
+    if (pads[i] && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pads[i])) == id) {
+      SDL_GameControllerClose(pads[i]);
+      pads[i] = NULL;
+    }
+  }
+}
+
+SDL_GameController *pad_at(int i) { return pads[i]; }
+
+int pad_count(void) {
+  int n = 0;
+  for (int i = 0; i < MAX_PADS; i++) n += pads[i] != NULL;
+  return n;
+}
+
+static bool pad_active(SDL_GameController *c, int code) {
+  if (code == PAD_NONE) return false;
+  if (code == PAD_LTRIG) return SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > STICK_DEAD;
+  if (code == PAD_RTRIG) return SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > STICK_DEAD;
+  return SDL_GameControllerGetButton(c, (SDL_GameControllerButton)code);
+}
+
+/* Botões do aparelho pressionados em qualquer controle, segundo o mapeamento; *turbo = entrada do turbo.
+ * O analógico esquerdo sempre funciona como direcional, além do que estiver mapeado. */
+Buttons pad_poll(const Settings *s, bool *turbo) {
+  Buttons m = 0;
+  *turbo = false;
+  for (int i = 0; i < MAX_PADS; i++) {
+    SDL_GameController *c = pads[i];
+    if (!c) continue;
+    int lx = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTX), ly = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTY);
+    if (lx > STICK_DEAD) m |= ACT_MASK[ACT_RIGHT];
+    if (lx < -STICK_DEAD) m |= ACT_MASK[ACT_LEFT];
+    if (ly < -STICK_DEAD) m |= ACT_MASK[ACT_UP];
+    if (ly > STICK_DEAD) m |= ACT_MASK[ACT_DOWN];
+    for (int a = 0; a < ACT_COUNT - 1; a++)
+      if (pad_active(c, s->pad[a])) m |= ACT_MASK[a];
+    if (pad_active(c, s->pad[ACT_TURBO])) *turbo = true;
+  }
+  return m;
+}
+
+/* Estado do turbo. Segurar: vale enquanto o botão está apertado. Alternar: cada clique (borda de subida) inverte. */
+bool turbo_update(bool toggle, bool down, bool *was_down, bool on) {
+  bool r = toggle ? (down && !*was_down ? !on : on) : down;
+  *was_down = down;
+  return r;
+}
+
+/* Velocidade em múltiplos do normal: 1 sem turbo, INFINITY = sem limite (o mais rápido possível). */
+double speed_factor(const Settings *s, bool turbo_on) {
+  return !turbo_on ? 1.0 : s->turbo_speed > 0 ? s->turbo_speed : INFINITY;
+}
+
+void speed_hud(double spd, char *out, size_t n) {
+  char t[24];
+  turbo_speed_label(isinf(spd) ? 0 : spd, t, sizeof t);
+  snprintf(out, n, "%s %s", spd < 1 ? "<<" : ">>", t);
+}
+
+/* Volume do jogo, aplicado no áudio do APU antes de qualquer reamostragem. */
+void apply_volume(int16_t *buf, int frames, int volume) {
+  if (volume >= 100) return;
+  float g = volume_gain(volume);
+  for (int i = 0; i < 2 * frames; i++) buf[i] = (int16_t)(buf[i] * g);
+}
+
+/* Bipe curto (100 ms, 440 Hz) no volume escolhido, para ouvir o ajuste enquanto o jogo está pausado no menu.
+ * A amplitude-base é parecida com a dos picos da música do jogo. Devolve quantos quadros estéreo escreveu. */
+int make_beep(int16_t *out, int max_frames, int volume) {
+  int n = 4410 < max_frames ? 4410 : max_frames;
+  float amp = 8000.0f * volume_gain(volume);
+  for (int i = 0; i < n; i++) {
+    float env = fminf(1.0f, fminf(i, n - 1 - i) / 441.0f); /* sobe e desce em 10 ms, sem estalo */
+    out[2 * i] = out[2 * i + 1] = (int16_t)(sinf(2 * 3.14159265f * 440.0f * i / 44100.0f) * amp * env);
+  }
+  return n;
+}
+
+void profile_path(char *out, size_t n, const char *path, int profile) {
+  if (profile <= 1) { snprintf(out, n, "%s", path); return; }
+  const char *slash = strrchr(path, '/'), *dot = strrchr(slash ? slash : path, '.');
+  snprintf(out, n, "%.*s-perfil%d%s", (int)(dot ? dot - path : (long)strlen(path)), path, profile, dot ? dot : "");
+}
+
+const char *window_title(void) {
+  static char t[96];
+  if (g_profile > 1) snprintf(t, sizeof t, "%s (perfil %d)", GAME_NAME, g_profile);
+  else snprintf(t, sizeof t, "%s", GAME_NAME);
+  return t;
+}
+
+/* O save já está aberto em outra janela: sem janela própria o SDL ainda mostra uma caixa de mensagem (a mesma frase vai para o terminal). */
+void busy_message(int profile) {
+  int other = profile % 4 + 1;
+  char msg[640];
+  snprintf(msg, sizeof msg,
+           "Este jogo já está aberto com o save do perfil %d.\n\n"
+           "Para abrir uma segunda cópia (por exemplo, para trocar Pokémon entre duas cópias do mesmo jogo), use outro perfil:\n"
+           "  ./jogar --perfil %d\n"
+           "No AppImage: botão direito no ícone > \"Abrir perfil %d\", ou rode o arquivo com --perfil %d.",
+           profile, other, other, other);
+  SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, GAME_NAME, msg, NULL);
+}
+
+bool parse_clock_arg(const char *a, int64_t *naive) {
+  ClockFields f;
+  char extra;
+  if (sscanf(a, "%d-%d-%dT%d:%d%c", &f.year, &f.month, &f.day, &f.hour, &f.minute, &extra) != 5) return false;
+  if (f.year < CLOCK_MIN_YEAR || f.year > CLOCK_MAX_YEAR || f.month < 1 || f.month > 12 || f.day < 1 || f.day > clock_days_in_month(f.year, f.month) ||
+      f.hour < 0 || f.hour > 23 || f.minute < 0 || f.minute > 59) return false;
+  *naive = clock_from_fields(&f);
+  return true;
+}
+
+const char *default_config_path(char *buf, size_t n) {
+  char *dir = SDL_GetPrefPath("", GAME_DIR); /* ~/.local/share/<jogo>-native/, a mesma pasta dos saves */
+  if (!dir) return NULL;
+  snprintf(buf, n, "%ssettings.cfg", dir);
+  SDL_free(dir);
+  return buf;
+}
+
+void pads_close(void) {
+  for (int i = 0; i < MAX_PADS; i++) if (pads[i]) SDL_GameControllerClose(pads[i]);
+}

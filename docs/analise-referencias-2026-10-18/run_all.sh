@@ -40,6 +40,9 @@ for f in "1:texto" "2:afins" "4:estendidos e bitmap" "17:texto + janelas" "33:te
 #        +1024 sombras, +2048 contorno, +4096 ortogonal, +65536 recorte nos seis planos, +131072 matriz de textura e os quatro modos de transformação das coordenadas, +262144 operações aleatórias na pilha e nas matrizes de posição e vetor, +524288 variantes do comando de vértice: VTX_10, XY, XZ, YZ e DIFF)
 for f in "8192:14 polígonos, cor de vértice" "8448:3 polígonos, cor de vértice" "8449:textura" "8450:translucidez" "8452:iluminação" "8456:toon" "8464:bordas" "8480:névoa" "8512:anti-serrilhado" "8576:tiras" "8704:teste de alfa" "9216:sombras" "10240:contorno" "12288:ortogonal" "73728:recorte nos seis planos" "$((131072+8192+1+4)):matriz de textura, modos de transformação 0 a 3" "$((262144+8192+4)):pilha e matrizes de posição e vetor" "$((524288+8192+1+4)):variantes do comando de vértice, com textura e luz"; do
   fam DS3D "${f#*:}" "${f%%:*}" fuzz_ds3d_mel fuzz_ds3d_ours idle.nds; done
+# DS 3D: BOX_TEST, POS_TEST, VEC_TEST e matrizes de resultado depois de matrizes aleatórias (compara os registradores lidos, não imagens)
+d="$T/DS_box3d"; rm -rf "$d"; mkdir -p "$d"; "$B/box3d_mel" "$B/idle.nds" 1 "$N" "$d"; "$B/box3d_ours" "$B/idle.nds" 1 "$N" "$d"
+printf "%-4s %-46s            : " DS3D "BOX/POS/VEC_TEST e matrizes de resultado"; python3 "$H/cmpbox.py" "$d" "$N"
 # Som. Razão de RMS nosso/referência (1,000 = mesmo nível) e correlação do espectro; o estado fixo é um tom único, os demais são sorteados.
 # GBA (1-8 canais 1-4, 16/32 FIFO A/B, 128 volumes e mistura sorteados, 512 sem envelope, 2048 estado fixo: quadrada de 440 Hz)
 aud() { local sys=$1 label=$2 fam=$3 ref=$4 ours=$5 rom=$6 ro=$7 rr=$8 frames=${9:-30} d="$T/a_$1_$3"; rm -rf "$d"; mkdir -p "$d"

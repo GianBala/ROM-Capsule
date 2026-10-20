@@ -1430,6 +1430,22 @@ static void gpu3d_tests(void) {
   G3(OP_POP, 1);
   CHECK(rd9(0x04000600) & 0x8000, "POP com a pilha vazia liga o erro do GXSTAT (bit 15)");
   CHECK(((rd9(0x04000600) >> 24) & 6) == 6, "GXSTAT: FIFO vazia e abaixo da metade (bits 25 e 26)");
+  pos_test(1 << 12, 1 << 12, 1 << 12, r);
+  CHECK(r[0] == 0 && r[1] == 0 && r[2] == 0 && ((rd9(0x04000600) >> 8) & 31) == 31,
+        "o POP sem nada empilhado dá a volta no ponteiro (0 - 1 = 63) e carrega a entrada 31, que ninguém gravou: matriz zerada, ponteiro 31, como na referência");
+  g3_setup();
+  for (int i = 0; i < 31; i++) G3(OP_PUSH, 0);
+  CHECK(!(rd9(0x04000600) & 0x8000) && ((rd9(0x04000600) >> 8) & 31) == 31, "31 PUSH cabem na pilha de posição sem erro");
+  G3(OP_PUSH, 0);
+  CHECK((rd9(0x04000600) & 0x8000) && ((rd9(0x04000600) >> 8) & 31) == 0, "o 32º PUSH liga o erro e o ponteiro (6 bits) passa de 31 para 32: os 5 de baixo leem 0");
+  W9(0x04000600, 0x8000);
+  CHECK(!(rd9(0x04000600) & 0x8000), "escrever 1 no bit 15 do GXSTAT reconhece o erro");
+  G3(OP_MTX_MODE, 0); G3(OP_PUSH, 0);
+  CHECK((rd9(0x04000600) >> 13 & 1) && !(rd9(0x04000600) & 0x8000), "PUSH na projeção: o nível 1 aparece no bit 13 do GXSTAT");
+  G3(OP_PUSH, 0);
+  CHECK((rd9(0x04000600) & 0x8000) && !(rd9(0x04000600) >> 13 & 1), "um segundo PUSH na projeção liga o erro e o ponteiro de 1 bit volta a 0");
+  G3(OP_PUSH, 0); W9(0x04000600, 0x8000);
+  CHECK(!(rd9(0x04000600) >> 13 & 1), "reconhecer o erro zera o ponteiro da pilha de projeção");
 
   g3_setup();
   G3(OP_BOX_TEST, 0xF800u | 0xF800u << 16); G3(OP_BOX_TEST, 0xF800u | 0x1000u << 16); G3(OP_BOX_TEST, 0x1000u | 0x1000u << 16);

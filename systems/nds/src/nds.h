@@ -110,7 +110,7 @@ typedef struct {
   bool clip_dirty;
   int32_t pos_stack[32][16], vec_stack[32][16];
   int32_t proj_stack[16], tex_stack[16];
-  int sp;                         /* ponteiro das pilhas de posição/vetor */
+  int sp, proj_sp, tex_sp;        /* ponteiros das pilhas: 6 bits na de posição/vetor (32 entradas, a de índice 31 só existe como erro) e 1 bit nas de projeção e textura */
   int mode;
   /* comandos empacotados da FIFO */
   uint32_t pack;

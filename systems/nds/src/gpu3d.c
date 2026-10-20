@@ -453,22 +453,32 @@ static void exec_cmd(NDS *n, int cmd, const uint32_t *p) {
   Gpu3D *g = &n->g3;
   switch (cmd) {
   case 0x10: g->mode = p[0] & 3; break;
+  /* Pilhas como o aparelho: o ponteiro de posição/vetor tem 6 bits e o acesso usa os 5 de baixo, então empilhar, desempilhar, salvar e restaurar
+   * além do limite ligam o erro (GXSTAT bit 15) mas ainda leem ou gravam a entrada, e o ponteiro dá a volta. As de projeção e textura têm um
+   * nível só; salvar e restaurar nelas não usam o ponteiro. */
   case 0x11: /* MTX_PUSH */
-    if (g->mode == 0) { memcpy(g->proj_stack, g->proj, 64); }
-    else if (g->mode == 3) { memcpy(g->tex_stack, g->tex, 64); }
+    if (g->mode == 0) { if (g->proj_sp > 0) g->gxstat |= 0x8000; memcpy(g->proj_stack, g->proj, 64); g->proj_sp = (g->proj_sp + 1) & 1; }
+    else if (g->mode == 3) { if (g->tex_sp > 0) g->gxstat |= 0x8000; memcpy(g->tex_stack, g->tex, 64); g->tex_sp = (g->tex_sp + 1) & 1; }
     else {
-      if (g->sp >= 31) g->gxstat |= 0x8000;
-      else { memcpy(g->pos_stack[g->sp], g->pos, 64); memcpy(g->vec_stack[g->sp], g->vec, 64); g->sp++; }
+      if (g->sp > 30) g->gxstat |= 0x8000;
+      memcpy(g->pos_stack[g->sp & 31], g->pos, 64); memcpy(g->vec_stack[g->sp & 31], g->vec, 64);
+      g->sp = (g->sp + 1) & 63;
     }
     break;
   case 0x12: { /* MTX_POP */
     int k = (int32_t)(p[0] << 26) >> 26; /* inteiro de 6 bits com sinal */
-    if (g->mode == 0) { memcpy(g->proj, g->proj_stack, 64); g->clip_dirty = true; }
-    else if (g->mode == 3) memcpy(g->tex, g->tex_stack, 64);
-    else {
-      int ns = g->sp - k;
-      if (ns < 0 || ns > 30) g->gxstat |= 0x8000;
-      else { g->sp = ns; memcpy(g->pos, g->pos_stack[ns], 64); memcpy(g->vec, g->vec_stack[ns], 64); g->clip_dirty = true; }
+    if (g->mode == 0) {
+      if (g->proj_sp == 0) g->gxstat |= 0x8000;
+      g->proj_sp = (g->proj_sp - 1) & 1;
+      memcpy(g->proj, g->proj_stack, 64); g->clip_dirty = true;
+    } else if (g->mode == 3) {
+      if (g->tex_sp == 0) g->gxstat |= 0x8000;
+      g->tex_sp = (g->tex_sp - 1) & 1;
+      memcpy(g->tex, g->tex_stack, 64);
+    } else {
+      g->sp = (g->sp - k) & 63;
+      if (g->sp > 30) g->gxstat |= 0x8000;
+      memcpy(g->pos, g->pos_stack[g->sp & 31], 64); memcpy(g->vec, g->vec_stack[g->sp & 31], 64); g->clip_dirty = true;
     }
     break;
   }
@@ -476,16 +486,14 @@ static void exec_cmd(NDS *n, int cmd, const uint32_t *p) {
     int idx = p[0] & 31;
     if (g->mode == 0) memcpy(g->proj_stack, g->proj, 64);
     else if (g->mode == 3) memcpy(g->tex_stack, g->tex, 64);
-    else if (idx >= 31) g->gxstat |= 0x8000;
-    else { memcpy(g->pos_stack[idx], g->pos, 64); memcpy(g->vec_stack[idx], g->vec, 64); }
+    else { if (idx > 30) g->gxstat |= 0x8000; memcpy(g->pos_stack[idx], g->pos, 64); memcpy(g->vec_stack[idx], g->vec, 64); }
     break;
   }
   case 0x14: { /* MTX_RESTORE */
     int idx = p[0] & 31;
     if (g->mode == 0) { memcpy(g->proj, g->proj_stack, 64); g->clip_dirty = true; }
     else if (g->mode == 3) memcpy(g->tex, g->tex_stack, 64);
-    else if (idx >= 31) g->gxstat |= 0x8000;
-    else { memcpy(g->pos, g->pos_stack[idx], 64); memcpy(g->vec, g->vec_stack[idx], 64); g->clip_dirty = true; }
+    else { if (idx > 30) g->gxstat |= 0x8000; memcpy(g->pos, g->pos_stack[idx], 64); memcpy(g->vec, g->vec_stack[idx], 64); g->clip_dirty = true; }
     break;
   }
   case 0x15: mtx_store_both(g, IDENT, true); break;
@@ -665,7 +673,7 @@ uint32_t g3_read(NDS *n, uint32_t a) {
   uint32_t off = a & 0xFFFF;
   if (off == 0x320) return 0;
   if (off == 0x600) {
-    uint32_t v = (g->gxstat & 0x8002) | (g->sp & 31) << 8 | 0x06000000 | (g->gxstat & 0xC0000000);
+    uint32_t v = (g->gxstat & 0x8002) | (g->sp & 31) << 8 | (g->proj_sp & 1) << 13 | 0x06000000 | (g->gxstat & 0xC0000000);
     return v;
   }
   if (off == 0x604) return (uint32_t)g->npoly | (uint32_t)g->nvert << 16; /* polígonos e vértices na lista em montagem */
@@ -711,7 +719,7 @@ void g3_write(NDS *n, uint32_t a, uint32_t v, uint32_t mask) {
   case 0x358: g->fog_color = (g->fog_color & ~mask) | (v & mask); return;
   case 0x35C: g->fog_offset = ((g->fog_offset & ~mask) | (v & mask)) & 0x7FFF; return;
   case 0x600:
-    if (v & mask & 0x8000) g->gxstat &= ~0x8000u;
+    if (v & mask & 0x8000) { g->gxstat &= ~0x8000u; g->proj_sp = g->tex_sp = 0; } /* reconhecer o erro também zera os ponteiros de projeção e textura */
     g->gxstat = (g->gxstat & ~(mask & 0xC0000000u)) | (v & mask & 0xC0000000u);
     if (v & mask & 0xC0000000u) nds_raise_irq(n, 0, IRQ_GXFIFO);
     return;

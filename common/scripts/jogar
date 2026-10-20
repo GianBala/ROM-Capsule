@@ -1,0 +1,8 @@
+#!/bin/sh
+# Abre o jogo da pasta de onde foi chamado (Pokemon-<Jogo>/jogar é um link para este arquivo); compila se precisar.
+# Outra ROM: ROM=/caminho/outra ./jogar. Opções extras vão direto ao programa (ex.: ./jogar --scale 3).
+here="$(cd "$(dirname "$0")" && pwd)"
+rom_env="${ROM:-}"
+. "$here/game.conf"
+make -s -C "$here/.." GAME="${here##*/Pokemon-}" build || exit 1
+exec "$here/build/$BIN" "${rom_env:-$here/rom/$ROM}" "$@"

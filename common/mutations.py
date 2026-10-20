@@ -1,0 +1,26 @@
+"""Mutações dos arquivos comuns (common/src). Uma entrada com um 5º item (conjunto de sistemas) só vale para esses sistemas; sem ele, vale para todos
+(a suíte de cada sistema tem de pegá-la). Rodar: common/scripts/mutation-check.py <sistema>"""
+M = [
+ ('dia-cabe-no-mes', 'src/clock.c', 'if (f->day > dim) f->day = dim;', 'if (0) f->day = dim;'),
+ ('faixa-2099', 'src/clock.c', 'hi = 4102444800 - 1;', 'hi = 4102444800 + 86400 * 365;'),
+ ('fevereiro-bissexto', 'src/clock.c', 'return month == 2 && year % 4 == 0 ? 29 : d[month - 1];', 'return month == 2 && year % 4 == 1 ? 29 : d[month - 1];'),
+ ('relogio-fuso-do-pc', 'src/clock.c', 'return real + tm.tm_gmtoff;', 'return real;'),
+ ('relogio-offset-sinal', 'src/clock.c', 'if (c->set) return (int64_t)((uint64_t)real + (uint64_t)c->offset);', 'if (c->set) return (int64_t)((uint64_t)real - (uint64_t)c->offset);'),
+ ('volta-do-ano', 'src/clock.c', 'wrap(f->year + d, CLOCK_MIN_YEAR, CLOCK_MAX_YEAR)', 'wrap(f->year + d, CLOCK_MIN_YEAR, CLOCK_MAX_YEAR + 1)'),
+ ('settings-relogio-faixa', 'src/settings.c', 'if (s->clock.set && !clock_cfg_ok(&s->clock, (int64_t)time(NULL))) s->clock = (ClockCfg){false, 0};', 'if (0) s->clock = (ClockCfg){false, 0};'),
+ ('settings-relogio-sessao', 'src/settings.c', 'const ClockCfg *ck = s->clock_temp ? &s->clock_keep : &s->clock;', 'const ClockCfg *ck = &s->clock;'),
+ ('menu-relogio-escondido', 'src/menu.c', 'if (item == MI_CLOCK && m->clock_mode == CLOCK_HIDDEN) return false;', 'if (item == MI_CLOCK && 0) return false;'),
+ ('menu-relogio-offset', 'src/menu.c', 'clock_offset_for(clock_from_fields(&m->draft), (int64_t)time(NULL))', 'clock_offset_for(clock_from_fields(&m->draft), 0)'),
+ ('menu-relogio-sessao', 'src/menu.c', '      s->clock_temp = false;\n', ''),
+ ('link-anfitriao', 'src/link.c', '    l->fd = c;\n    l->host = true;\n', '    l->fd = c;\n', {'gbc', 'gb', 'gba'}),
+ ('link-fila-cheia', 'src/link.c', 'if (l->qn == LINK_QUEUE) {', 'if (l->qn > LINK_QUEUE) {', {'gbc', 'gb', 'gba'}),
+ ('link-janela', 'src/link.c', 'link_time(l, local_now) >= l->peer_t + l->window;', 'link_time(l, local_now) > l->peer_t + l->window;', {'gbc', 'gb', 'gba'}),
+ ('link-magia', 'src/link.c', 'm.magic != LINK_MAGIC || m.version != LINK_VERSION) { link_close(l, "Mensagem inválida', 'm.version != LINK_VERSION) { link_close(l, "Mensagem inválida', {'gbc', 'gb', 'gba'}),
+ ('link-ocupado-lixo', 'src/link.c', '      while (recv(c, &lixo, sizeof lixo, MSG_DONTWAIT) > 0) {}', '', {'gbc', 'gb', 'gba'}),
+ ('link-pasta-modo', 'src/link.c', 'st.st_uid != getuid() || (st.st_mode & 077))', 'st.st_uid != getuid() || (st.st_mode & 0))', {'gbc', 'gb', 'gba'}),
+ ('link-tempo-limite-pausa', 'src/link.c', '!l->peer_paused && now - l->last_rx_ms > LINK_TIMEOUT_MS', 'now - l->last_rx_ms > LINK_TIMEOUT_MS', {'gbc', 'gb', 'gba'}),
+ ('link-tempo-pra-tras', 'src/link.c', '  case LINK_TIME: if (m->t > l->peer_t) l->peer_t = m->t; return;', '  case LINK_TIME: l->peer_t = m->t; return;', {'gbc', 'gb', 'gba'}),
+ ('perfil-1', 'src/frontend.c', 'if (profile <= 1) { snprintf(out, n, "%s", path); return; }', 'if (profile <= 0) { snprintf(out, n, "%s", path); return; }'),
+ ('perfil-ponto-pasta', 'src/frontend.c', "*dot = strrchr(slash ? slash : path, '.');", "*dot = strrchr(path, '.');"),
+ ('perfil-titulo', 'src/frontend.c', 'if (g_profile > 1) snprintf(t, sizeof t, "%s (perfil %d)", GAME_NAME, g_profile);', 'if (0) snprintf(t, sizeof t, "%s (perfil %d)", GAME_NAME, g_profile);'),
+]

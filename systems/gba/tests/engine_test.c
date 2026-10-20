@@ -654,6 +654,14 @@ int main(void) {
   CHECK((g.io[0xC7] & 0x80) && g.apu.fifo[0][0] == 1 && g.apu.fifo[0][15] == 16, "...na ordem certa, e o canal continua ligado");
   apu_timer_overflow(&g, 0);
   CHECK(g.apu.fifo_cnt[0] == 31 || g.apu.fifo_cnt[0] == 32 || g.apu.fifo_cnt[0] == 15, "com a fila entre 16 e 32 o ciclo segue sem estourar a capacidade");
+  reset();
+  apu_reset(&g);
+  apu_write8(&g, 0x70, 0x80); apu_write8(&g, 0x73, 0x20); apu_write8(&g, 0x74, 0xFF); apu_write8(&g, 0x75, 0x87); /* canal de onda ligado, volume 100%, frequência alta, dispara */
+  for (int i = 0; i < 40; i++) { apu_step(&g, 100000); g.apu.nbuf = 0; }
+  CHECK(g.apu.wave_pos >= 0 && g.apu.wave_pos < 64, "a posição do canal de onda dá a volta (um contador que só cresce estouraria um int)");
+  reset();
+  apu_write8(&g, 0x84, 0x80);
+  apu_write8(&g, 0x82, 0x04); apu_write8(&g, 0x83, 0x03);
   apu_write8(&g, 0x84, 0x00);
   g.apu.nbuf = 0; g.apu.prev_l = g.apu.prev_r = g.apu.hp_l = g.apu.hp_r = 0;
   apu_step(&g, 100000);

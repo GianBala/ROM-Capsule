@@ -177,7 +177,7 @@ static void psg_tick4(APU *a) {
       } else if (i == 2) {
         int p = period_t(c, i);
         c->timer += p > 0 ? p : 2;
-        a->wave_pos++;
+        a->wave_pos = (a->wave_pos + 1) & 63; /* só os 6 bits baixos valem (32 ou 64 amostras); um contador que só cresce estouraria depois de uns 17 minutos */
       } else {
         int p = period_t(c, i);
         c->timer += p > 0 ? p : 4;

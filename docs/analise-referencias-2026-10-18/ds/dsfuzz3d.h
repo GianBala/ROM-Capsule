@@ -3,7 +3,7 @@
 #define DSFUZZ3D_H
 #include <stdint.h>
 #include <stdlib.h>
-enum { D_TEX = 1, D_ALPHA = 2, D_LIGHT = 4, D_TOON = 8, D_EDGE = 16, D_FOG = 32, D_AA = 64, D_STRIP = 128, D_FEW = 256, D_ATEST = 512, D_SHADOW = 1024, D_WIRE = 2048, D_ORTHO = 4096, D_CULLBOTH = 8192, D_NOBLEND = 16384, D_CLEARA = 32768, D_CLIP = 65536, D_TEXMAT = 131072, D_MTX = 262144 };
+enum { D_TEX = 1, D_ALPHA = 2, D_LIGHT = 4, D_TOON = 8, D_EDGE = 16, D_FOG = 32, D_AA = 64, D_STRIP = 128, D_FEW = 256, D_ATEST = 512, D_SHADOW = 1024, D_WIRE = 2048, D_ORTHO = 4096, D_CULLBOTH = 8192, D_NOBLEND = 16384, D_CLEARA = 32768, D_CLIP = 65536, D_TEXMAT = 131072, D_MTX = 262144, D_VTX = 524288 };
 typedef void (*demit_fn)(void *ctx, uint32_t addr, int size, uint32_t val);
 static uint32_t ds_s;
 static uint32_t ds_rnd(void) { ds_s ^= ds_s << 13; ds_s ^= ds_s >> 17; ds_s ^= ds_s << 5; return ds_s; }
@@ -96,9 +96,9 @@ static void dsfuzz3d(uint32_t seed, int fam, demit_fn E, void *c) {
     CMD(0x29, attr);
     if (fam & D_TEX) {
       uint32_t fmt = 1 + ds_rnd() % 7; if (fmt > 7) fmt = 7;
-      uint32_t tex = ((ds_rnd() % 0x4000) & ~7u) | ((ds_rnd() & 3) << 16) | ((ds_rnd() & 3) << 18) | ((ds_rnd() % 4) << 20) | ((ds_rnd() % 4) << 23) | (fmt << 26) | ((ds_rnd() & 1) << 29) | ((fam & D_TEXMAT) ? (ds_rnd() % 4) << 30 : 0);
+      uint32_t tex = ((ds_rnd() % 0x8000) & ~7u) | ((ds_rnd() & 3) << 16) | ((ds_rnd() & 3) << 18) | ((ds_rnd() % 8) << 20) | ((ds_rnd() % 8) << 23) | (fmt << 26) | ((ds_rnd() & 1) << 29) | ((fam & D_TEXMAT) ? (ds_rnd() % 4) << 30 : 0);
       CMD(0x2A, tex);
-      CMD(0x2B, ds_rnd() % 0x400);
+      CMD(0x2B, ds_rnd() % 0x1000);                /* base da paleta: os 64 KB do banco E */
     }
     if (fam & D_MTX) for (int k = ds_rnd() % 4; k > 0; k--) dmtx_op(E, c);
     int kind = (fam & D_STRIP) ? ds_rnd() % 4 : ds_rnd() % 2;
@@ -127,7 +127,14 @@ static void dsfuzz3d(uint32_t seed, int fam, demit_fn E, void *c) {
       CMD(0x20, ds_rnd() & 0x7FFF);
       if (fam & (D_LIGHT | D_TEXMAT)) CMD(0x21, ds_rnd() & 0x3FFFFFFF);
       if (fam & D_TEX) CMD(0x22, ((ds_rnd() % 0x400) << 16) | (ds_rnd() % 0x400));
-      CMD(0x23, ((uint32_t)(py[v] & 0xFFFF) << 16) | (uint32_t)(px[v] & 0xFFFF)); CMD(0x23, (uint32_t)(pz[v] & 0xFFFF));
+      uint32_t xy = ((uint32_t)(py[v] & 0xFFFF) << 16) | (uint32_t)(px[v] & 0xFFFF);
+      int vk = (fam & D_VTX) ? ds_rnd() % 6 : 0; /* variantes do comando de vértice; as que omitem uma coordenada repetem a do vértice anterior */
+      if (vk == 0) { CMD(0x23, xy); CMD(0x23, (uint32_t)(pz[v] & 0xFFFF)); }
+      else if (vk == 1) CMD(0x24, (uint32_t)((px[v] >> 6) & 0x3FF) | (uint32_t)((py[v] >> 6) & 0x3FF) << 10 | (uint32_t)((pz[v] >> 6) & 0x3FF) << 20);
+      else if (vk == 2) CMD(0x25, xy);
+      else if (vk == 3) CMD(0x26, (uint32_t)(px[v] & 0xFFFF) | (uint32_t)(pz[v] & 0xFFFF) << 16);
+      else if (vk == 4) CMD(0x27, (uint32_t)(py[v] & 0xFFFF) | (uint32_t)(pz[v] & 0xFFFF) << 16);
+      else CMD(0x28, ds_rnd() & 0x3FFFFFFF);
     }
     CMD(0x41, 0);
   }

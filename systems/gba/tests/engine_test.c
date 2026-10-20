@@ -303,7 +303,19 @@ int main(void) {
   g.halted = false; bios_swi(&g, 2);
   CHECK(g.halted, "Halt para a CPU");
 
+  /* RegisterRamReset com o bit de vídeo: matrizes de BG2 e BG3 em identidade (PA = PD = 0x100), o resto zero */
+  reset();
+  memset(g.io + 0x20, 0x55, 0x20);
+  g.r[0] = 0x80; bios_swi(&g, 1);
+  {
+    #define IO16(m, o) ((m).io[(o)] | (m).io[(o) + 1] << 8)
+    CHECK(IO16(g, 0x20) == 0x100 && IO16(g, 0x26) == 0x100 && IO16(g, 0x30) == 0x100 && IO16(g, 0x36) == 0x100 &&
+          IO16(g, 0x22) == 0 && IO16(g, 0x24) == 0 && IO16(g, 0x32) == 0 && IO16(g, 0x34) == 0, "RegisterRamReset: matrizes de BG2 e BG3 em identidade, o resto do vídeo zerado");
+  }
   puts("== vídeo");
+  sio_load(&SA, "matriz");
+  CHECK(IO16(SA, 0x20) == 0x100 && IO16(SA, 0x26) == 0x100 && IO16(SA, 0x30) == 0x100 && IO16(SA, 0x36) == 0x100 && IO16(SA, 0x22) == 0 && IO16(SA, 0x24) == 0,
+        "ao carregar o jogo, as matrizes de BG2 e BG3 já estão em identidade (FireRed e LeafGreen dependem disso na conversa com o Oak)");
   reset();
   g.io[0] = 0x80;
   ppu_render_line(&g, 5);

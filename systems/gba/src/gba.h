@@ -6,7 +6,7 @@
 #include "clock.h"
 #include "link.h"
 
-enum { SCREEN_W = 240, SCREEN_H = 160, LINE_CYCLES = 1232, FRAME_CYCLES = 280896, CPU_HZ = 16777216 };
+enum { SCREEN_W = 240, SCREEN_H = 160, LINE_CYCLES = 1232, HDRAW_CYCLES = 1008, FRAME_CYCLES = 280896, CPU_HZ = 16777216 };
 /* Bits do KEYINPUT (1 = apertado, na máscara que o resto do programa usa) */
 enum { KEY_A = 1 << 0, KEY_B = 1 << 1, KEY_SELECT = 1 << 2, KEY_START = 1 << 3, KEY_RIGHT = 1 << 4,
        KEY_LEFT = 1 << 5, KEY_UP = 1 << 6, KEY_DOWN = 1 << 7, KEY_R = 1 << 8, KEY_L = 1 << 9 };

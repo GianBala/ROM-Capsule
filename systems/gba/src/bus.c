@@ -116,7 +116,7 @@ static uint8_t io_r8_reg(GBA *g, uint32_t off) {
   case 0x04: {
     uint8_t v = g->io[4] & 0x38;
     if (g->vcount >= 160 && g->vcount <= 226) v |= 1;
-    if (g->ppu_cycle >= 960) v |= 2;
+    if (g->ppu_cycle >= HDRAW_CYCLES) v |= 2;
     if (g->vcount == g->io[5]) v |= 4;
     return v;
   }
@@ -425,7 +425,7 @@ void gba_advance(GBA *g, int cycles) {
   apu_step(g, cycles);
   g->ppu_cycle += cycles;
   for (;;) {
-    if (g->ppu_cycle >= 960 && !(g->flags_hblank)) {
+    if (g->ppu_cycle >= HDRAW_CYCLES && !(g->flags_hblank)) {
       g->flags_hblank = true;
       if (g->vcount < 160) { ppu_render_line(g, g->vcount); dma_trigger(g, 2); }
       if (g->io[4] & 0x10) gba_raise_irq(g, IRQ_HBLANK);
@@ -452,7 +452,7 @@ void gba_run_frame(GBA *g) {
     if (g->halted) {
       uint32_t ie = io16(g, 0x200), flags = io16(g, 0x202);
       if (ie & flags) { g->halted = false; continue; }
-      int dist = (g->flags_hblank ? LINE_CYCLES : 960) - g->ppu_cycle;
+      int dist = (g->flags_hblank ? LINE_CYCLES : HDRAW_CYCLES) - g->ppu_cycle;
       c = dist < 1 ? 1 : dist > 512 ? 512 : dist;
     } else {
       c = cpu_step(g);

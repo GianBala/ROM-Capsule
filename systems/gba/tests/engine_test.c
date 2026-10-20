@@ -217,6 +217,15 @@ int main(void) {
   bus_write32(&g, 0x040000D4, 0x02000002); bus_write32(&g, 0x040000D8, 0x03000203); bus_write32(&g, 0x040000DC, 1 | 0x84000000u);
   CHECK(rd32(0x03000200) == 0x11111111, "origem e destino de palavra são alinhados em 4");
 
+  puts("== linha de vídeo");
+  reset();
+  gba_advance(&g, 1007);
+  CHECK(!(rd16(0x04000004) & 2) && rd16(0x04000006) == 0, "HBlank: a linha tem 1007 ciclos de desenho");
+  gba_advance(&g, 1);
+  CHECK((rd16(0x04000004) & 2) && rd16(0x04000006) == 0, "...o flag sobe no ciclo 1008");
+  gba_advance(&g, 224);
+  CHECK(!(rd16(0x04000004) & 2) && rd16(0x04000006) == 1, "...e a linha seguinte começa no ciclo 1232");
+
   puts("== temporizadores");
   /* ler o contador devolve o valor de 2 ciclos antes (como o aparelho e a referência); o prescaler acompanha o relógio da máquina, então os passos caem em múltiplos do divisor */
   reset();

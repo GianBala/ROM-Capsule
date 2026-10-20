@@ -11,7 +11,9 @@
 static inline uint32_t r16(const uint8_t *m, uint32_t o) { return m[o] | m[o + 1] << 8; }
 static inline uint32_t pal(const GBA *g, uint32_t idx) { return r16(g->pal, idx * 2) & 0x7FFF; }
 static inline int s16(uint32_t v) { return (int16_t)v; }
+/* os mapas dos fundos em blocos leem a VRAM inteira (um mapa que passa de 0x10000 lê a VRAM de sprites), mas o dado dos tiles só vem dos 64 KB de baixo: o resto lê zero */
 static inline uint8_t vb(const GBA *g, uint32_t a) { return a < 0x18000 ? g->vram[a] : 0; }
+static inline uint8_t vtile(const GBA *g, uint32_t a) { return a < 0x10000 ? g->vram[a] : 0; }
 
 static uint32_t rgb(uint32_t c) {
   uint32_t r = (c & 31) << 3, gr = ((c >> 5) & 31) << 3, b = ((c >> 10) & 31) << 3;
@@ -39,9 +41,9 @@ static void text_bg(GBA *g, int bg, int y, uint32_t *out) {
     if (e & 0x400) px = 7 - px;
     if (e & 0x800) py = 7 - py;
     uint32_t tile = e & 0x3FF, idx;
-    if (c256) idx = vb(g, chr + tile * 64 + py * 8 + px);
+    if (c256) idx = vtile(g, chr + tile * 64 + py * 8 + px);
     else {
-      uint8_t b = vb(g, chr + tile * 32 + py * 4 + (px >> 1));
+      uint8_t b = vtile(g, chr + tile * 32 + py * 4 + (px >> 1));
       idx = (px & 1) ? b >> 4 : b & 15;
       if (idx) idx += (e >> 12) * 16;
     }
@@ -64,7 +66,7 @@ static bool affine_sample(GBA *g, int kind, uint32_t cnt, int32_t ax, int32_t ay
     if (cnt & 0x2000) { tx &= size - 1; ty &= size - 1; }
     else if (tx < 0 || ty < 0 || tx >= size || ty >= size) return false;
     uint32_t tile = vb(g, scr + (ty >> 3) * (size >> 3) + (tx >> 3));
-    uint32_t c = vb(g, chr + tile * 64 + (ty & 7) * 8 + (tx & 7));
+    uint32_t c = vtile(g, chr + tile * 64 + (ty & 7) * 8 + (tx & 7));
     *v = c ? OPQ | pal(g, c) : 0;
     return true;
   }

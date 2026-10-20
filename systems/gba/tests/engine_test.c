@@ -340,6 +340,19 @@ int main(void) {
   g.io[0] = 0x04; g.vram[0xA000 + 6] = 5; g.pal[10] = 0x1F; g.pal[11] = 0x00; /* modo 4, página 1 */
   g.io[0] = 0x14; g.ref_x[0] = 0; g.ref_y[0] = 0; ppu_render_line(&g, 0);
   CHECK(px(3, 0) == 0xFFFF0000 && px(2, 0) == 0xFF000000, "modo 4: página 1 pela matriz (índice 0 é transparente)");
+  /* os fundos só leem dado de tile nos 64 KB de baixo da VRAM; o mapa, porém, lê a VRAM inteira */
+  reset();
+  g.io[1] = 0x01; g.io[8] = 0x0C;          /* modo 0, fundo 0, tiles em 0xC000 */
+  g.pal[2] = 0x1F; g.pal[3] = 0x00;        /* cor 1 = vermelho */
+  g.vram[0] = 0xFF; g.vram[1] = 0x03;      /* mapa (0,0) = tile 0x3FF: 0xC000 + 0x3FF * 32 = 0x13FE0, na VRAM de sprites */
+  g.vram[0x13FE0] = 0x11;
+  ppu_render_line(&g, 0);
+  CHECK(px(0, 0) == 0xFF000000, "tile de fundo em 0x10000 ou mais (VRAM de sprites): lê zero, fica transparente");
+  g.io[9] = 0x5F; g.io[0x10] = 0; g.io[0x11] = 1; /* mapa no bloco 31 com 512 de largura, rolado 256: o 2º bloco do mapa começa em 0x10000 */
+  g.io[8] = 0x00;
+  g.vram[0] = 0; g.vram[1] = 0; g.vram[32] = 0x11; g.vram[0x10000] = 0x01; /* mapa (32,0) = tile 1, nos 64 KB de cima */
+  ppu_render_line(&g, 0);
+  CHECK(px(0, 0) == 0xFFFF0000, "o mapa de um fundo que passa de 0x10000 lê a VRAM de sprites");
   reset();
   g.io[1] = 0x01; /* modo 0, fundo 0 */
   g.vram[32] = 0x01;                       /* tile 1, linha 0: pixel 0 usa a cor 1 */

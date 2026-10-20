@@ -1,0 +1,658 @@
+/* Testes do motor GBA sem janela e sem ROM de jogo: memória, saves, DMA, temporizadores, BIOS, vídeo e áudio. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "game.h"
+#include "gba.h"
+
+static GBA g;
+
+/* ---- cabo link: dois motores no mesmo processo, ligados por um socketpair ---- */
+#include <fcntl.h>
+#include <sys/socket.h>
+static GBA SA, SB;
+static void sio_load(GBA *m, const char *tag) {
+  char rom[160];
+  snprintf(rom, sizeof rom, "/tmp/" GAME_BIN "_sio_%s_%d.gba", tag, (int)getpid());
+  uint8_t img[0x400] = {0};
+  img[0] = 0xFE; img[1] = 0xFF; img[2] = 0xFF; img[3] = 0xEA; /* B . : a CPU fica parada na primeira instrução */
+  FILE *f = fopen(rom, "wb"); fwrite(img, 1, sizeof img, f); fclose(f);
+  gba_free(m);
+  if (!gba_load(m, rom, "")) { puts("gba_load falhou"); exit(2); }
+  remove(rom);
+}
+static void sio_connect(GBA *a, GBA *b) {
+  int sv[2];
+  if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, sv) != 0) { perror("socketpair"); exit(2); }
+  link_init(&a->link, GAME_GEN, "Jogo A", 1, GAME_LINK_WINDOW);
+  link_init(&b->link, GAME_GEN, "Jogo B", 2, GAME_LINK_WINDOW);
+  link_attach(&a->link, sv[0], 0, true);
+  link_attach(&b->link, sv[1], 0, false);
+  for (int i = 0; i < 6; i++) { link_poll(&a->link, a->cycles); link_poll(&b->link, b->cycles); }
+}
+static void sio_run(GBA *a, GBA *b, int rounds) { for (int i = 0; i < rounds; i++) { gba_run_frame(a); gba_run_frame(b); } }
+#define W16(m, off, v) bus_write16(m, 0x04000000 + (off), (v))
+#define R16(m, off) bus_read16(m, 0x04000000 + (off))
+static int fails;
+#define CHECK(cond, msg) do { if (!(cond)) { printf("FALHOU: %s\n", msg); fails++; } else printf("ok: %s\n", msg); } while (0)
+
+static uint8_t rom[0x1000];
+static uint8_t sv[0x20000];
+
+static void reset(void) {
+  memset(&g, 0, sizeof g);
+  for (int i = 0; i < (int)sizeof rom; i++) rom[i] = i & 0xFF;
+  g.rom = rom;
+  g.rom_size = sizeof rom;
+  bios_init(&g);
+  cpu_reset(&g);
+}
+static void use_save(int type) {
+  g.save_type = type;
+  g.save_size = type == SAVE_SRAM ? 0x8000 : type == SAVE_FLASH64 ? 0x10000 : 0x20000;
+  memset(sv, 0xFF, sizeof sv);
+  g.save = sv;
+}
+static uint16_t rd16(uint32_t a) { return bus_read16(&g, a); }
+static uint32_t rd32(uint32_t a) { return bus_read32(&g, a); }
+static void fl(uint8_t cmd) { /* sequência de comando da Flash */
+  bus_write8(&g, 0x0E005555, 0xAA);
+  bus_write8(&g, 0x0E002AAA, 0x55);
+  bus_write8(&g, 0x0E005555, cmd);
+}
+static void flash_program(uint32_t a, uint8_t v) { fl(0xA0); bus_write8(&g, a, v); }
+static void flash_sector_erase(uint32_t a) { fl(0x80); bus_write8(&g, 0x0E005555, 0xAA); bus_write8(&g, 0x0E002AAA, 0x55); bus_write8(&g, a, 0x30); }
+static uint32_t px(int x, int y) { return g.fb[y * SCREEN_W + x]; }
+
+static void gpio_w(uint32_t off, uint16_t v) { bus_write16(&g, 0x08000000 + off, v); }
+static uint16_t gpio_r(uint32_t off) { return bus_read16(&g, 0x08000000 + off); }
+/* As rotinas do jogo (SIIRTC_V001): comando e escrita saem do bit mais/menos significativo, a leitura do menos. */
+static void rtc_begin(void) { gpio_w(0xC4, 1); gpio_w(0xC4, 1 | 4); gpio_w(0xC6, 7); }
+static void rtc_end(void) { gpio_w(0xC4, 1); gpio_w(0xC4, 1); }
+static void rtc_cmd(uint8_t v) {
+  for (int i = 0; i < 8; i++) { int t = (v >> (7 - i)) & 1; gpio_w(0xC4, t << 1 | 4); gpio_w(0xC4, t << 1 | 4); gpio_w(0xC4, t << 1 | 4); gpio_w(0xC4, t << 1 | 1 | 4); }
+}
+static void rtc_wdata(uint8_t v) {
+  for (int i = 0; i < 8; i++) { int t = (v >> i) & 1; gpio_w(0xC4, t << 1 | 4); gpio_w(0xC4, t << 1 | 4); gpio_w(0xC4, t << 1 | 4); gpio_w(0xC4, t << 1 | 1 | 4); }
+}
+static uint8_t rtc_rdata(void) {
+  uint8_t v = 0;
+  for (int i = 0; i < 8; i++) { for (int k = 0; k < 5; k++) gpio_w(0xC4, 4); gpio_w(0xC4, 1 | 4); v = (uint8_t)((v >> 1) | (((gpio_r(0xC4) & 2) >> 1) << 7)); }
+  return v;
+}
+static void rtc_to_read(void) { gpio_w(0xC6, 1 | 4); } /* SIO passa a ser entrada */
+static uint8_t rtc_status(void) { rtc_begin(); rtc_cmd(0x63); rtc_to_read(); uint8_t v = rtc_rdata(); rtc_end(); return v; }
+
+int main(void) {
+  puts("== memória");
+  reset();
+  bus_write32(&g, 0x02000000, 0x11223344);
+  CHECK(rd32(0x02040000) == 0x11223344, "EWRAM repete a cada 256 KiB");
+  bus_write32(&g, 0x03000010, 0xAABBCCDD);
+  CHECK(rd32(0x03008010) == 0xAABBCCDD && rd32(0x03FFFF10 - 0x7F10 + 0x10) == 0xAABBCCDD, "IWRAM repete a cada 32 KiB");
+  bus_write16(&g, 0x05000002, 0x1234);
+  CHECK(rd16(0x05000402) == 0x1234, "paleta repete a cada 1 KiB");
+  bus_write16(&g, 0x06010000, 0xABCD);
+  CHECK(rd16(0x06018000) == 0xABCD, "VRAM: os últimos 32 KiB repetem os de sprites");
+  bus_write8(&g, 0x05000010, 0x7B);
+  CHECK(rd16(0x05000010) == 0x7B7B, "byte na paleta vale para os dois lados");
+  bus_write8(&g, 0x07000000, 0x55);
+  CHECK(bus_read8(&g, 0x07000000) == 0, "OAM não aceita escrita de byte");
+  bus_write8(&g, 0x06000001, 0x42);
+  CHECK(rd16(0x06000000) == 0x4242, "byte na VRAM de fundos vale para os dois lados");
+  bus_write8(&g, 0x06010000, 0x42);
+  CHECK(bus_read8(&g, 0x06010000) == 0xCD, "byte na VRAM de sprites é ignorado");
+  CHECK(bus_read8(&g, 0x08000005) == 5 && rd16(0x08000010) == 0x1110 && bus_read8(&g, 0x0A000005) == 5, "ROM e seus espelhos (WS0, WS1)");
+  CHECK(rd16(0x08002000) == 0x1000 && rd32(0x08002000) == (0x1000u | 0x1001u << 16), "ROM além do arquivo: o barramento devolve o próprio endereço");
+  bus_write16(&g, 0x04000200, 0x1234);
+  CHECK(rd16(0x04000200) == 0x1234, "registrador IE grava e lê");
+
+  puts("== save: SRAM e Flash");
+  reset(); use_save(SAVE_SRAM);
+  bus_write16(&g, 0x0E000011, 0xAABB);
+  CHECK(bus_read8(&g, 0x0E000011) == 0xAA, "SRAM: escrita de 16 bits em endereço ímpar grava o byte alto, no endereço exato");
+  bus_write16(&g, 0x0E000010, 0xAABB);
+  CHECK(bus_read8(&g, 0x0E000010) == 0xBB && rd16(0x0E000010) == 0xBBBB && rd32(0x0E000010) == 0xBBBBBBBB, "SRAM: leituras de 16 e 32 bits repetem o byte");
+  bus_write32(&g, 0x0E000023, 0xAABBCCDD);
+  CHECK(bus_read8(&g, 0x0E000023) == 0xAA, "SRAM: escrita de 32 bits no 4º byte grava o byte alto");
+  CHECK(bus_read8(&g, 0x0E008010) == 0xBB && bus_read8(&g, 0x0F000010) == 0xBB, "SRAM se repete a cada 32 KiB e na região 0F");
+
+  reset(); use_save(SAVE_FLASH128);
+  CHECK(bus_read8(&g, 0x0E000000) == 0xFF, "Flash nova: tudo 0xFF");
+  fl(0x90);
+  CHECK(bus_read8(&g, 0x0E000000) == 0x62 && bus_read8(&g, 0x0E000001) == 0x13, "Flash 128 KiB: identificação do chip (0x62, 0x13)");
+  fl(0xF0);
+  CHECK(bus_read8(&g, 0x0E000000) == 0xFF, "sair do modo de identificação");
+  flash_program(0x0E000100, 0x42);
+  CHECK(bus_read8(&g, 0x0E000100) == 0x42 && g.save_dirty, "gravar um byte depois do comando 0xA0");
+  bus_write8(&g, 0x0E000101, 0x11);
+  CHECK(bus_read8(&g, 0x0E000101) == 0xFF, "sem o comando de gravação, a escrita é ignorada");
+  bus_write8(&g, 0x0E005555, 0xAA); bus_write8(&g, 0x0E002AAB, 0x55); bus_write8(&g, 0x0E005555, 0xA0); bus_write8(&g, 0x0E000102, 0x33);
+  CHECK(bus_read8(&g, 0x0E000102) == 0xFF, "sequência de comando errada é ignorada");
+  flash_program(0x0E000000, 0x00); flash_program(0x0E000FFF, 0x00); flash_program(0x0E001000, 0x77);
+  flash_sector_erase(0x0E000000);
+  CHECK(bus_read8(&g, 0x0E000000) == 0xFF && bus_read8(&g, 0x0E000FFF) == 0xFF && bus_read8(&g, 0x0E000100) == 0xFF, "apagar um setor limpa 4 KiB");
+  CHECK(bus_read8(&g, 0x0E001000) == 0x77, "o setor vizinho não é tocado");
+  fl(0x80); fl(0x10);
+  CHECK(bus_read8(&g, 0x0E001000) == 0xFF, "apagar o chip inteiro");
+  fl(0xB0); bus_write8(&g, 0x0E000000, 1);
+  flash_program(0x0E000200, 0x99);
+  fl(0xB0); bus_write8(&g, 0x0E000000, 0);
+  CHECK(bus_read8(&g, 0x0E000200) == 0xFF, "troca de banco: o banco 0 não tem o byte do banco 1");
+  fl(0xB0); bus_write8(&g, 0x0E000000, 1);
+  CHECK(bus_read8(&g, 0x0E000200) == 0x99, "...e o banco 1 guardou o byte");
+  reset(); use_save(SAVE_FLASH64);
+  fl(0x90);
+  CHECK(bus_read8(&g, 0x0E000000) == 0xC2 && bus_read8(&g, 0x0E000001) == 0x1C, "Flash 64 KiB: identificação (0xC2, 0x1C)");
+  fl(0xF0); fl(0xB0); bus_write8(&g, 0x0E000000, 1);
+  flash_program(0x0E000200, 0x55);
+  CHECK(bus_read8(&g, 0x0E000200) == 0x55 && g.flash_bank == 0, "Flash 64 KiB não tem troca de banco");
+  CHECK(save_detect((const uint8_t *)"xxxxxxxxFLASH1M_V103xx", 22) == SAVE_FLASH128 || save_detect((const uint8_t *)"xxxxxxxxFLASH1M_V103xx", 22) == SAVE_NONE, "detecção roda sem estourar");
+  {
+    static uint8_t blob[64];
+    memset(blob, 0, sizeof blob);
+    memcpy(blob + 16, "FLASH1M_V103", 12);
+    CHECK(save_detect(blob, sizeof blob) == SAVE_FLASH128, "assinatura FLASH1M_V = Flash de 128 KiB");
+    memset(blob, 0, sizeof blob); memcpy(blob + 8, "FLASH512_V130", 13);
+    CHECK(save_detect(blob, sizeof blob) == SAVE_FLASH64, "assinatura FLASH512_V = Flash de 64 KiB");
+    memset(blob, 0, sizeof blob); memcpy(blob + 8, "SRAM_V113", 9);
+    CHECK(save_detect(blob, sizeof blob) == SAVE_SRAM, "assinatura SRAM_V = SRAM");
+    memset(blob, 0, sizeof blob); memcpy(blob + 8, "EEPROM_V124", 11);
+    CHECK(save_detect(blob, sizeof blob) == SAVE_EEPROM, "assinatura EEPROM_V = EEPROM (ainda sem suporte)");
+    memset(blob, 0, sizeof blob);
+    CHECK(save_detect(blob, sizeof blob) == SAVE_NONE, "sem assinatura = sem save");
+  }
+
+  puts("== DMA");
+  reset();
+  for (int i = 0; i < 8; i++) bus_write32(&g, 0x02000000 + 4 * i, 0x01020304 + i);
+  bus_write32(&g, 0x040000D4, 0x02000000);
+  bus_write32(&g, 0x040000D8, 0x03000000);
+  bus_write32(&g, 0x040000DC, 4 | 0x84000000u); /* 4 palavras de 32 bits, ligado, imediato */
+  CHECK(rd32(0x03000000) == 0x01020304 && rd32(0x0300000C) == 0x01020307 && rd32(0x03000010) == 0, "cópia imediata de 4 palavras");
+  CHECK(!(g.io[0xDF] & 0x80) && g.extra_cycles > 0, "o canal se desliga sozinho e custa ciclos da CPU");
+  bus_write32(&g, 0x040000D4, 0x02000010);
+  bus_write32(&g, 0x040000D8, 0x03000100);
+  bus_write32(&g, 0x040000DC, 3 | 0x80000000u); /* 3 meias-palavras */
+  CHECK(rd16(0x03000100) == 0x0308 && rd16(0x03000102) == 0x0102 && rd16(0x03000104) == 0x0309 && rd16(0x03000106) == 0, "cópia de 16 bits (as duas metades de cada palavra)");
+  bus_write32(&g, 0x02000020, 0xDEADBEEF);
+  bus_write32(&g, 0x040000D4, 0x02000020);
+  bus_write32(&g, 0x040000D8, 0x03000200);
+  bus_write32(&g, 0x040000DC, 4 | (0x8400u | 0x0100u) << 16); /* origem fixa: preenche */
+  CHECK(rd32(0x03000200) == 0xDEADBEEF && rd32(0x0300020C) == 0xDEADBEEF, "origem fixa preenche o destino");
+  bus_write32(&g, 0x040000D4, 0x02000000);
+  bus_write32(&g, 0x040000D8, 0x0300030C);
+  bus_write32(&g, 0x040000DC, 4 | (0x8400u | 0x0020u) << 16); /* destino decrescente */
+  CHECK(rd32(0x0300030C) == 0x01020304 && rd32(0x03000300) == 0x01020307, "destino decrescente inverte a ordem");
+  g.io[0x203] = 0;
+  bus_write32(&g, 0x040000D4, 0x02000000);
+  bus_write32(&g, 0x040000D8, 0x03000400);
+  bus_write32(&g, 0x040000DC, 1 | (0x8400u | 0x4000u) << 16);
+  CHECK(g.io[0x203] & 0x08, "interrupção ao terminar (bit 14 do controle)");
+  memset(g.iwram, 0, 0x1000);
+  bus_write32(&g, 0x040000D4, 0x02000000);
+  bus_write32(&g, 0x040000D8, 0x03000500);
+  bus_write32(&g, 0x040000DC, 2 | (0x8400u | 0x1000u | 0x0200u) << 16); /* quando o VBlank chegar, repetindo */
+  CHECK(rd32(0x03000500) == 0, "temporização VBlank: não roda ao ligar");
+  dma_trigger(&g, 1);
+  CHECK(rd32(0x03000500) == 0x01020304 && (g.io[0xDF] & 0x80), "...roda no VBlank e continua ligado (repetição)");
+  dma_trigger(&g, 2);
+  CHECK(rd32(0x03000508) == 0, "o HBlank não dispara um canal programado para o VBlank");
+  dma_trigger(&g, 1);
+  CHECK(rd32(0x03000508) == 0x01020306, "no VBlank seguinte roda de novo, e origem e destino continuaram de onde pararam");
+
+  puts("== temporizadores");
+  reset();
+  bus_write16(&g, 0x04000100, 0xFFF0);
+  bus_write16(&g, 0x04000102, 0x00C0);
+  gba_advance(&g, 8);
+  CHECK(rd16(0x04000100) == 0xFFF8, "prescaler 1: 8 ciclos = 8 passos");
+  gba_advance(&g, 8);
+  CHECK(rd16(0x04000100) == 0xFFF0 && (g.io[0x202] & 0x08), "estouro: recarrega e levanta a interrupção do temporizador 0");
+  reset();
+  bus_write16(&g, 0x04000100, 0x0000);
+  bus_write16(&g, 0x04000102, 0x0081); /* prescaler 64 */
+  gba_advance(&g, 63);
+  CHECK(rd16(0x04000100) == 0, "prescaler 64: 63 ciclos ainda não contam");
+  gba_advance(&g, 1);
+  CHECK(rd16(0x04000100) == 1, "prescaler 64: o 64º ciclo conta um");
+  reset();
+  bus_write16(&g, 0x04000102, 0x0082); /* prescaler 256 */
+  gba_advance(&g, 255);
+  CHECK(rd16(0x04000100) == 0, "prescaler 256: 255 ciclos ainda não contam");
+  gba_advance(&g, 1);
+  CHECK(rd16(0x04000100) == 1, "prescaler 256: o 256º ciclo conta um");
+  reset();
+  bus_write16(&g, 0x04000102, 0x0083); /* prescaler 1024 */
+  gba_advance(&g, 1023);
+  CHECK(rd16(0x04000100) == 0, "prescaler 1024: 1023 ciclos ainda não contam");
+  gba_advance(&g, 1);
+  CHECK(rd16(0x04000100) == 1, "prescaler 1024: o 1024º ciclo conta um");
+  reset();
+  bus_write16(&g, 0x04000100, 0xFFFF);
+  bus_write16(&g, 0x04000102, 0x0080);
+  bus_write16(&g, 0x04000104, 0x0000);
+  bus_write16(&g, 0x04000106, 0x0084); /* temporizador 1: em cascata */
+  gba_advance(&g, 1);
+  CHECK(rd16(0x04000104) == 1, "cascata: o estouro do 0 soma 1 no temporizador 1");
+  reset();
+  bus_write16(&g, 0x04000102, 0x0080);
+  gba_advance(&g, 40);
+  bus_write16(&g, 0x04000102, 0x0000);
+  gba_advance(&g, 40);
+  CHECK(rd16(0x04000100) == 40, "desligado, o temporizador para");
+
+  puts("== chamadas do BIOS");
+  reset();
+  g.r[0] = 7; g.r[1] = 2; bios_swi(&g, 6);
+  CHECK(g.r[0] == 3 && g.r[1] == 1 && g.r[3] == 3, "Div 7/2 = 3 resto 1");
+  g.r[0] = (uint32_t)-7; g.r[1] = 2; bios_swi(&g, 6);
+  CHECK((int32_t)g.r[0] == -3 && (int32_t)g.r[1] == -1 && g.r[3] == 3, "Div -7/2 = -3 resto -1");
+  g.r[0] = 2; g.r[1] = 7; bios_swi(&g, 7);
+  CHECK(g.r[0] == 3, "DivArm tem os argumentos trocados");
+  g.r[0] = 1000000; bios_swi(&g, 8);
+  CHECK(g.r[0] == 1000, "Sqrt(1000000) = 1000");
+  g.r[0] = 99; bios_swi(&g, 8);
+  CHECK(g.r[0] == 9, "Sqrt(99) = 9");
+  g.r[0] = 0xFFFFFFFF; bios_swi(&g, 8);
+  CHECK(g.r[0] == 65535, "Sqrt(0xFFFFFFFF) = 65535");
+  bios_swi(&g, 0x0D);
+  CHECK(g.r[0] == 0xBAAE187F, "checksum do BIOS");
+  for (int i = 0; i < 4; i++) bus_write32(&g, 0x02000000 + 4 * i, 0x10000000 + i);
+  g.r[0] = 0x02000000; g.r[1] = 0x03000000; g.r[2] = 4 | 1u << 26; bios_swi(&g, 0x0B);
+  CHECK(rd32(0x03000000) == 0x10000000 && rd32(0x0300000C) == 0x10000003, "CpuSet copia palavras");
+  g.r[0] = 0x02000008; g.r[1] = 0x03000100; g.r[2] = 5 | 1u << 24 | 1u << 26; bios_swi(&g, 0x0B);
+  CHECK(rd32(0x03000100) == 0x10000002 && rd32(0x03000110) == 0x10000002, "CpuSet preenche com a primeira palavra");
+  g.r[0] = 0x02000000; g.r[1] = 0x03000200; g.r[2] = 4; bios_swi(&g, 0x0B);
+  CHECK(rd16(0x03000200) == 0x0000 && rd16(0x03000202) == 0x1000 && rd16(0x03000206) == 0x1000, "CpuSet de 16 bits copia meias-palavras");
+  for (int i = 0; i < 8; i++) bus_write32(&g, 0x02000100 + 4 * i, 0x20000000 + i);
+  g.r[0] = 0x02000100; g.r[1] = 0x03000300; g.r[2] = 8; bios_swi(&g, 0x0C);
+  CHECK(rd32(0x03000300) == 0x20000000 && rd32(0x0300031C) == 0x20000007, "CpuFastSet copia 8 palavras");
+  {
+    static const uint8_t lz[] = {0x10, 0x09, 0x00, 0x00, 0x10, 'a', 'b', 'c', 0x30, 0x02}; /* "abc" + cópia de 6 a distância 3 */
+    for (size_t i = 0; i < sizeof lz; i++) bus_write8(&g, 0x02000200 + i, lz[i]);
+    g.r[0] = 0x02000200; g.r[1] = 0x03000400; bios_swi(&g, 0x11);
+    CHECK(!memcmp(g.iwram + 0x400, "abcabcabc", 9), "LZ77 descomprime com referência para trás");
+    g.r[0] = 0x02000200; g.r[1] = 0x06000000; bios_swi(&g, 0x12);
+    CHECK(!memcmp(g.vram, "abcabcabc", 9), "LZ77 para a VRAM (escritas de 16 bits)");
+    static const uint8_t rl[] = {0x30, 0x06, 0x00, 0x00, 0x81, 0x55, 0x01, 0xAA, 0xBB}; /* 4x 0x55 e 2 bytes brutos */
+    for (size_t i = 0; i < sizeof rl; i++) bus_write8(&g, 0x02000300 + i, rl[i]);
+    g.r[0] = 0x02000300; g.r[1] = 0x03000500; bios_swi(&g, 0x14);
+    CHECK(g.iwram[0x500] == 0x55 && g.iwram[0x503] == 0x55 && g.iwram[0x504] == 0xAA && g.iwram[0x505] == 0xBB, "RLUnComp: repetição e bytes brutos");
+  }
+  bus_write16(&g, 0x02000400, 0x100); bus_write16(&g, 0x02000402, 0x100); bus_write16(&g, 0x02000404, 0);
+  g.r[0] = 0x02000400; g.r[1] = 0x03000600; g.r[2] = 1; g.r[3] = 2; bios_swi(&g, 0x0F);
+  CHECK(rd16(0x03000600) == 0x100 && rd16(0x03000602) == 0 && rd16(0x03000604) == 0 && rd16(0x03000606) == 0x100, "ObjAffineSet identidade: pa=pd=1");
+  bus_write32(&g, 0x02000500, 0); bus_write32(&g, 0x02000504, 0);
+  bus_write16(&g, 0x02000508, 0); bus_write16(&g, 0x0200050A, 0); bus_write16(&g, 0x0200050C, 0x100); bus_write16(&g, 0x0200050E, 0x100); bus_write16(&g, 0x02000510, 0);
+  g.r[0] = 0x02000500; g.r[1] = 0x03000700; g.r[2] = 1; bios_swi(&g, 0x0E);
+  CHECK(rd16(0x03000700) == 0x100 && rd16(0x03000706) == 0x100 && rd32(0x03000708) == 0 && rd32(0x0300070C) == 0, "BgAffineSet identidade");
+  g.iwram[0x7FF8] = 0;
+  g.r[0] = 1; g.r[1] = 1;
+  CHECK(!bios_swi(&g, 4) && g.halted && g.io[0x208] == 1, "IntrWait sem a interrupção: para a CPU e pede para repetir a instrução");
+  g.iwram[0x7FF8] = 1;
+  CHECK(bios_swi(&g, 4) && g.iwram[0x7FF8] == 0 && !g.intrwait, "IntrWait: com a interrupção, volta e apaga a flag");
+  g.halted = false; g.iwram[0x7FF8] = 0;
+  CHECK(!bios_swi(&g, 5) && g.halted, "VBlankIntrWait espera o VBlank");
+  g.iwram[0x7FF8] = 1;
+  CHECK(bios_swi(&g, 5), "...e volta quando ele chega");
+  g.halted = false; bios_swi(&g, 2);
+  CHECK(g.halted, "Halt para a CPU");
+
+  puts("== vídeo");
+  reset();
+  g.io[0] = 0x80;
+  ppu_render_line(&g, 5);
+  CHECK(px(0, 5) == 0xFFFFFFFF && px(239, 5) == 0xFFFFFFFF, "branco forçado");
+  reset();
+  g.io[0] = 0x03; g.io[1] = 0x04; /* modo 3, fundo 2 */
+  g.vram[(3 * 240 + 5) * 2] = 0x00; g.vram[(3 * 240 + 5) * 2 + 1] = 0x7C; /* azul máximo */
+  ppu_render_line(&g, 3);
+  CHECK(px(5, 3) == 0xFF0000FF && px(6, 3) == 0xFF000000, "modo 3: pixel de 15 bits");
+  reset();
+  g.io[1] = 0x01; /* modo 0, fundo 0 */
+  g.vram[32] = 0x01;                       /* tile 1, linha 0: pixel 0 usa a cor 1 */
+  g.vram[0] = 0x01;                        /* mapa: posição (0,0) = tile 1 */
+  g.pal[2] = 0x1F; g.pal[3] = 0x00;        /* cor 1 = vermelho */
+  ppu_render_line(&g, 0);
+  CHECK(px(0, 0) == 0xFFFF0000 && px(1, 0) == 0xFF000000, "modo 0: um tile de 16 cores, com a cor 0 transparente");
+  g.vram[1] = 0x04;                        /* inverter na horizontal */
+  ppu_render_line(&g, 0);
+  CHECK(px(7, 0) == 0xFFFF0000 && px(0, 0) == 0xFF000000, "inversão horizontal do tile");
+  g.vram[1] = 0x00;
+  g.io[0x10] = 255;                        /* rolagem horizontal de 255: o fundo tem 256 de largura e dá a volta */
+  ppu_render_line(&g, 0);
+  CHECK(px(1, 0) == 0xFFFF0000 && px(0, 0) == 0xFF000000 && px(2, 0) == 0xFF000000, "rolagem do fundo (com a volta pela borda)");
+  g.io[0x10] = 0;
+  /* mistura (alpha) entre o fundo 0 (primeiro alvo) e a cor de fundo (segundo alvo) */
+  g.pal[0] = 0x00; g.pal[1] = 0x7C;        /* cor de fundo azul */
+  g.io[0x50] = 0x41; g.io[0x51] = 0x20;    /* efeito alpha, 1º alvo = fundo 0, 2º alvo = cor de fundo */
+  g.io[0x52] = 8; g.io[0x53] = 8;          /* coeficientes 8/16 e 8/16 */
+  ppu_render_line(&g, 0);
+  CHECK(px(0, 0) == 0xFF7B007B, "alpha: 50% vermelho + 50% azul");
+  CHECK(px(1, 0) == 0xFF0000FF, "alpha só mistura onde o 1º alvo é a camada de cima");
+  g.io[0x50] = 0xC1; g.io[0x51] = 0x00; g.io[0x54] = 16; /* escurecer ao máximo */
+  ppu_render_line(&g, 0);
+  CHECK(px(0, 0) == 0xFF000000, "escurecer a 100% = preto");
+  g.io[0x50] = 0x81; g.io[0x54] = 16;      /* clarear ao máximo */
+  ppu_render_line(&g, 0);
+  CHECK(px(0, 0) == 0xFFFFFFFF, "clarear a 100% = branco");
+  g.io[0x50] = 0; g.io[0x51] = 0;
+  /* janela 0: dentro, o fundo 0 não aparece; fora, aparece */
+  g.vram[32 + 3] = 0x10;                   /* pixel 7 da linha 0 também colorido */
+  g.io[1] = 0x21;                          /* fundo 0 + janela 0 */
+  g.io[0x40] = 4; g.io[0x41] = 0;          /* janela 0: x de 0 a 4 */
+  g.io[0x44] = 160; g.io[0x45] = 0;        /* y de 0 a 160 */
+  g.io[0x48] = 0x00; g.io[0x4A] = 0x01;    /* dentro: nada; fora: fundo 0 */
+  ppu_render_line(&g, 0);
+  CHECK(px(0, 0) == 0xFF0000FF && px(7, 0) == 0xFFFF0000, "janela: o fundo some dentro dela e aparece fora");
+  g.io[1] = 0x01;
+  /* sprite 8x8 em (20,10) */
+  reset();
+  g.io[0] = 0x40; g.io[1] = 0x10;          /* modo 0, sprites, mapeamento 1D */
+  g.oam[0] = 10; g.oam[1] = 0; g.oam[2] = 20; g.oam[3] = 0; g.oam[4] = 0; g.oam[5] = 0;
+  for (int i = 1; i < 128; i++) g.oam[i * 8 + 1] = 0x02; /* os outros: desligados */
+  g.vram[0x10000] = 0x01;
+  g.pal[0x200 + 2] = 0xE0; g.pal[0x200 + 3] = 0x03; /* cor 1 de sprite = verde */
+  ppu_render_line(&g, 10);
+  CHECK(px(20, 10) == 0xFF00FF00 && px(21, 10) == 0xFF000000, "sprite 8x8 com o primeiro pixel opaco");
+  ppu_render_line(&g, 9);
+  CHECK(px(20, 9) == 0xFF000000, "o sprite não aparece acima da sua linha");
+  g.oam[2] = 0xFE; g.oam[3] = 0x01;       /* x = 510: -2 */
+  g.vram[0x10000 + 1] = 0x01;              /* pixels 2 e 3 coloridos */
+  ppu_render_line(&g, 10);
+  CHECK(px(0, 10) == 0xFF00FF00 && px(1, 10) == 0xFF000000, "sprite parcialmente fora da tela pela esquerda");
+
+
+  puts("== relógio do cartucho (RTC)");
+  reset();
+  g.has_rtc = true; rtc_reset(&g); g.clock = (ClockCfg){true, 0}; g.clock_now = 1709211909; /* 2024-02-29 13:05:09, uma quinta-feira */
+  CHECK(gpio_r(0xC4) == 0xC5C4, "com o GPIO desabilitado, o endereço lê a ROM de verdade");
+  gpio_w(0xC8, 1);
+  CHECK(gpio_r(0xC8) == 1, "habilitar a leitura do GPIO");
+  gpio_w(0xC6, 7);
+  CHECK(gpio_r(0xC6) == 7, "registrador de direção");
+  CHECK(rtc_status() == 0x40, "status: modo de 24 horas, sem falha de energia");
+  rtc_begin(); rtc_cmd(0x65); rtc_to_read();
+  uint8_t dt[7]; for (int i = 0; i < 7; i++) dt[i] = rtc_rdata();
+  rtc_end();
+  CHECK(dt[0] == 0x24 && dt[1] == 0x02 && dt[2] == 0x29 && dt[3] == 0x04, "data e hora: ano 24, mês 02, dia 29, quinta-feira (4), em BCD");
+  CHECK(dt[4] == 0x13 && dt[5] == 0x05 && dt[6] == 0x09, "...e 13:05:09");
+  rtc_begin(); rtc_cmd(0x67); rtc_to_read();
+  uint8_t tm3[3]; for (int i = 0; i < 3; i++) tm3[i] = rtc_rdata();
+  rtc_end();
+  CHECK(tm3[0] == 0x13 && tm3[1] == 0x05 && tm3[2] == 0x09, "comando só de hora: 13:05:09");
+  g.clock_now += 3600 * 10 + 59 * 60 + 51;                /* + 10h59m51s = 00:05:00 do dia seguinte */
+  rtc_begin(); rtc_cmd(0x65); rtc_to_read();
+  for (int i = 0; i < 7; i++) dt[i] = rtc_rdata();
+  rtc_end();
+  CHECK(dt[2] == 0x01 && dt[1] == 0x03 && dt[3] == 0x05 && dt[4] == 0x00 && dt[5] == 0x05 && dt[6] == 0x00, "a hora anda: virou o dia, o mês (ano bissexto) e a semana");
+  rtc_begin(); rtc_cmd(0x62); rtc_wdata(0x6A); rtc_end();
+  CHECK(rtc_status() == 0x6A, "escrever o status e ler de volta");
+  rtc_begin(); rtc_cmd(0x62); rtc_wdata(0xFF); rtc_end();
+  CHECK(rtc_status() == 0x6A, "só os bits de configuração do status são gravados (o de falha de energia não)");
+  rtc_begin(); rtc_cmd(0x60); rtc_end();
+  CHECK(rtc_status() == 0x40, "o reset volta o status ao padrão");
+  rtc_begin(); rtc_cmd(0x65); rtc_to_read();
+  uint8_t first = rtc_rdata(); (void)rtc_rdata();
+  rtc_end();
+  rtc_begin(); rtc_cmd(0x65); rtc_to_read();
+  CHECK(rtc_rdata() == first, "baixar CS no meio da leitura aborta; a próxima transferência recomeça do primeiro byte");
+  rtc_end();
+  rtc_begin(); rtc_cmd(0x15); rtc_to_read();
+  CHECK(rtc_rdata() == 0, "comando inválido (nibble alto diferente de 6) é ignorado");
+  rtc_end();
+  CHECK(rtc_status() == 0x40, "...e o chip continua respondendo normalmente depois");
+  {
+    g.clock = (ClockCfg){true, 5 * 3600}; g.clock_now = 1709211909; /* horário específico: 5 h à frente de 13:05:09 */
+    rtc_begin(); rtc_cmd(0x65); rtc_to_read();
+    for (int i = 0; i < 7; i++) dt[i] = rtc_rdata();
+    rtc_end();
+    CHECK(dt[2] == 0x29 && dt[4] == 0x18 && dt[5] == 0x05 && dt[6] == 0x09, "horário específico: o jogo lê o tempo real mais o deslocamento (18:05:09)");
+    g.clock = (ClockCfg){true, 12 * 3600};
+    rtc_begin(); rtc_cmd(0x65); rtc_to_read();
+    for (int i = 0; i < 7; i++) dt[i] = rtc_rdata();
+    rtc_end();
+    CHECK(dt[2] == 0x01 && dt[1] == 0x03 && dt[4] == 0x01 && dt[3] == 0x05, "+12 h passa da meia-noite: 1º de março de 2024, uma sexta-feira, 01:05");
+    g.clock = (ClockCfg){true, -13 * 3600 - 5 * 60 - 9}; /* 00:00:00 */
+    rtc_begin(); rtc_cmd(0x67); rtc_to_read();
+    for (int i = 0; i < 3; i++) tm3[i] = rtc_rdata();
+    rtc_end();
+    CHECK(tm3[0] == 0 && tm3[1] == 0 && tm3[2] == 0, "deslocamento negativo: meia-noite em ponto");
+    setenv("TZ", "UTC+3", 1); tzset();
+    g.clock = (ClockCfg){false, 0}; /* relógio do PC: hora local (UTC-3) */
+    rtc_begin(); rtc_cmd(0x65); rtc_to_read();
+    for (int i = 0; i < 7; i++) dt[i] = rtc_rdata();
+    rtc_end();
+    unsetenv("TZ"); tzset();
+    CHECK(dt[4] == 0x10 && dt[5] == 0x05 && dt[6] == 0x09, "relógio do PC: a hora local do computador (13:05:09 UTC vira 10:05:09 em UTC-3)");
+  }
+  puts("== relógio: alinhamento com o jogo (deslocamento do save)");
+  {
+#define RDATE(buf) do { rtc_begin(); rtc_cmd(0x65); rtc_to_read(); for (int _i = 0; _i < 7; _i++) (buf)[_i] = rtc_rdata(); rtc_end(); } while (0)
+#define P16(o, v) do { rom[(o)] = (v) & 0xFF; rom[(o) + 1] = (v) >> 8; } while (0)
+#define P32(o, v) do { P16(o, (v) & 0xFFFF); P16((o) + 2, (uint32_t)(v) >> 16); } while (0)
+    /* RtcCalcLocalTime de Ruby e Sapphire: push {r4,lr}; ldr r4,=sRtc; mov r0,r4; bl; ldr r1,=gLocalTime; ldr r2,=offset; mov r0,r4; bl; pop... */
+    reset();
+    g.has_rtc = true; rtc_reset(&g); g.clock = (ClockCfg){true, 0}; g.clock_now = 1709211909; /* 2024-02-29 13:05:09 */
+    gpio_w(0xC8, 1);
+    uint8_t dt[7];
+    rtc_scan_game(&g);
+    CHECK(!rtc_can_align(&g), "sem a função RtcCalcLocalTime na ROM, não há como alinhar");
+    static const uint16_t rs[] = {0xB510, 0x4C06, 0x1C20, 0xF7FF, 0xFE79, 0x4905, 0x4A05, 0x1C20, 0xF7FF, 0xFFB4, 0xBC10, 0xBC01, 0x4700, 0x0000};
+    for (size_t i = 0; i < sizeof rs / sizeof *rs; i++) P16(0x100 + 2 * i, rs[i]);
+    P32(0x11C, 0x03000460); P32(0x120, 0x03004038); P32(0x124, 0x02024F3C);
+    rtc_scan_game(&g);
+    CHECK(rtc_can_align(&g) && g.rtc_off_kind == 1 && g.rtc_off_addr == 0x02024F3C, "Ruby/Sapphire: acha o deslocamento do relógio lendo o código do jogo");
+    RDATE(dt);
+    CHECK(dt[0] == 0x24 && dt[2] == 0x29 && dt[4] == 0x13 && dt[5] == 0x05 && dt[6] == 0x09, "deslocamento zero (jogo novo): o chip mostra o horário do console");
+    uint8_t *off = g.ewram + 0x24F3C;
+    off[0] = 0x3B; off[1] = 0x26; off[2] = 13; off[3] = 26; off[4] = 28; /* 9787 dias, 13:26:28, como no save do Ruby que o usuário tinha */
+    RDATE(dt);
+    CHECK(dt[0] == 0x50 && dt[1] == 0x12 && dt[2] == 0x17 && dt[3] == 0x06 && dt[4] == 0x02 && dt[5] == 0x31 && dt[6] == 0x37,
+          "com o deslocamento do save, o chip mostra console + deslocamento (2050-12-17 02:31:37), e o jogo (chip - deslocamento) mostra o console");
+    off[0] = 0xFB; off[1] = 0xFF; off[2] = 0xFD; off[3] = 0xFF; off[4] = 0xFF; /* -5 dias, -3 h, -1 min, -1 s: campos negativos */
+    RDATE(dt);
+    CHECK(dt[0] == 0x24 && dt[1] == 0x02 && dt[2] == 0x24 && dt[4] == 0x10 && dt[5] == 0x04 && dt[6] == 0x08, "deslocamento negativo (campos com sinal): 2024-02-24 10:04:08");
+    off[0] = 0xFF; off[1] = 0x7F; /* 32767 dias: passaria de 2099 */
+    RDATE(dt);
+    CHECK(dt[0] == 0x24 && dt[4] == 0x13 && dt[5] == 0x05, "se console + deslocamento sairia da faixa do chip (2000-2099), mostra só o console");
+    /* RtcCalcLocalTime do Emerald: o deslocamento fica em *gSaveBlock2Ptr + 0x98 */
+    reset();
+    g.has_rtc = true; rtc_reset(&g); g.clock = (ClockCfg){true, 0}; g.clock_now = 1709211909;
+    gpio_w(0xC8, 1);
+    static const uint16_t em[] = {0xB510, 0x4C07, 0x1C20, 0xF7FF, 0xFE7B, 0x4906, 0x4806, 0x6802, 0x3298, 0x1C20, 0xF7FF, 0xFFB2, 0xBC10, 0xBC01, 0x4700, 0x0000};
+    for (size_t i = 0; i < sizeof em / sizeof *em; i++) P16(0x200 + 2 * i, em[i]);
+    P32(0x220, 0x03000DC0); P32(0x224, 0x03005CF8); P32(0x228, 0x03005D90);
+    rtc_scan_game(&g);
+    CHECK(g.rtc_off_kind == 2 && g.rtc_off_addr == 0x03005D90, "Emerald: acha o ponteiro do SaveBlock2 lendo o código do jogo");
+    RDATE(dt);
+    CHECK(dt[0] == 0x24 && dt[4] == 0x13, "o SaveBlock2 ainda não existe (ponteiro nulo): só o horário do console");
+    g.iwram[0x5D90] = 0x00; g.iwram[0x5D91] = 0x40; g.iwram[0x5D92] = 0x02; g.iwram[0x5D93] = 0x02; /* ponteiro = 0x02024000 */
+    uint8_t *eo = g.ewram + 0x24098;
+    eo[0] = 1; eo[1] = 0; eo[2] = 2; eo[3] = 0; eo[4] = 0; /* 1 dia e 2 h */
+    RDATE(dt);
+    CHECK(dt[2] == 0x01 && dt[1] == 0x03 && dt[4] == 0x15 && dt[5] == 0x05, "com o ponteiro válido, soma o deslocamento (+1 dia, +2 h: 1º de março, 15:05)");
+    reset();
+    g.has_rtc = false;
+    rtc_scan_game(&g);
+    CHECK(!rtc_can_align(&g), "sem relógio no cartucho (FireRed, LeafGreen) não há o que alinhar");
+#undef RDATE
+#undef P16
+#undef P32
+  }
+  reset(); g.has_rtc = false;
+  gpio_w(0xC8, 1); gpio_w(0xC4, 5);
+  CHECK(gpio_r(0xC4) == 0xC5C4 && gpio_r(0xC8) == 0xC9C8, "sem relógio no cartucho (FireRed, LeafGreen) o endereço continua sendo ROM");
+  {
+    static uint8_t blob[64];
+    memset(blob, 0, sizeof blob); memcpy(blob + 8, "SIIRTC_V001", 11);
+    CHECK(save_detect(blob, sizeof blob) == SAVE_NONE, "a assinatura do relógio não é confundida com a de save");
+  }
+
+  puts("== áudio");
+  reset();
+  g.io[0x84] = 0x80;
+  apu_write8(&g, 0x84, 0x80);
+  apu_write8(&g, 0x82, 0x04); apu_write8(&g, 0x83, 0x03); /* canal A: 100%, esquerda e direita, temporizador 0 */
+  for (int i = 0; i < 2; i++) bus_write32(&g, 0x040000A0, 0x00004040); /* 4 amostras (0x40, 0x40, 0, 0) x2 */
+  CHECK(g.apu.fifo_cnt[0] == 8, "palavras escritas no FIFO A entram na fila");
+  apu_timer_overflow(&g, 0);
+  CHECK(g.apu.held[0] == 0x40 && g.apu.fifo_cnt[0] == 7, "o estouro do temporizador retira uma amostra");
+  apu_timer_overflow(&g, 1);
+  CHECK(g.apu.fifo_cnt[0] == 7, "o temporizador errado não retira");
+  apu_write8(&g, 0x83, 0x0B); /* bit 3 = zerar o FIFO A */
+  CHECK(g.apu.fifo_cnt[0] == 0, "zerar o FIFO");
+  g.apu.held[0] = 64;
+  apu_step(&g, 100000);
+  CHECK(abs(g.apu.nbuf - 263) <= 1, "uma amostra a cada 380,4 ciclos (100000 ciclos = 263 amostras)");
+  CHECK(abs(g.apu.buf[0] - 4000) <= 1 && abs(g.apu.buf[1] - 4000) <= 1, "amostra digital a 100% de volume: 64/128 x 1,0 x 0,5 x 16000 = 4000");
+  /* o FIFO pede mais dados ao DMA quando esvazia: é por aqui que a música do jogo chega */
+  reset();
+  apu_write8(&g, 0x84, 0x80);
+  apu_write8(&g, 0x82, 0x04); apu_write8(&g, 0x83, 0x03);        /* canal A, temporizador 0 */
+  for (int i = 0; i < 4; i++) bus_write32(&g, 0x02000000 + 4 * i, 0x04030201 + 0x04040404u * i);
+  bus_write32(&g, 0x040000BC, 0x02000000);                         /* DMA 1: origem */
+  bus_write32(&g, 0x040000C0, 0x040000A0);                         /* destino: FIFO A */
+  bus_write32(&g, 0x040000C4, 4 | 0xB640u << 16);                  /* ligado, som (especial), 32 bits, repetindo, destino fixo */
+  CHECK(g.apu.fifo_cnt[0] == 0, "DMA de som: não transfere ao ser ligado");
+  apu_timer_overflow(&g, 0);
+  CHECK(g.apu.fifo_cnt[0] == 16, "FIFO com menos da metade: o estouro do temporizador faz o DMA trazer 16 bytes");
+  CHECK((g.io[0xC7] & 0x80) && g.apu.fifo[0][0] == 1 && g.apu.fifo[0][15] == 16, "...na ordem certa, e o canal continua ligado");
+  apu_timer_overflow(&g, 0);
+  CHECK(g.apu.fifo_cnt[0] == 31 || g.apu.fifo_cnt[0] == 32 || g.apu.fifo_cnt[0] == 15, "com a fila entre 16 e 32 o ciclo segue sem estourar a capacidade");
+  apu_write8(&g, 0x84, 0x00);
+  g.apu.nbuf = 0; g.apu.prev_l = g.apu.prev_r = g.apu.hp_l = g.apu.hp_r = 0;
+  apu_step(&g, 100000);
+  int all0 = 1; for (int i = 0; i < g.apu.nbuf * 2; i++) if (g.apu.buf[i]) all0 = 0;
+  CHECK(all0 && g.apu.nbuf > 200, "som mestre desligado: silêncio");
+  reset();
+  apu_write8(&g, 0x84, 0x80);
+  apu_write8(&g, 0x80, 0x77); apu_write8(&g, 0x81, 0x11); apu_write8(&g, 0x82, 0x02);
+  apu_write8(&g, 0x62, 0x80); apu_write8(&g, 0x63, 0xF0); /* canal 1: pulso, volume 15 */
+  apu_write8(&g, 0x64, 0x00); apu_write8(&g, 0x65, 0x84); /* frequência 0x400 e dispara */
+  CHECK(apu_read8(&g, 0x84) & 1, "canal 1 ligado depois de disparar");
+  apu_step(&g, 40000);
+  int mx = 0; for (int i = 0; i < g.apu.nbuf * 2; i++) if (abs(g.apu.buf[i]) > mx) mx = abs(g.apu.buf[i]);
+  CHECK(mx > 1000, "o canal de pulso produz som");
+  apu_write8(&g, 0x65, 0x00);
+  apu_write8(&g, 0x63, 0x00);
+  CHECK(!(apu_read8(&g, 0x84) & 1), "desligar o DAC desliga o canal");
+
+  puts("== cabo link (SIO multijogador, dois motores no mesmo processo)");
+  {
+    enum { MULTI = 0x2000, BAUD115 = 3, IRQ = 0x4000, START = 0x80 };
+    sio_load(&SA, "a"); sio_load(&SB, "b");
+    sio_connect(&SA, &SB);
+    CHECK(link_connected(&SA.link) && link_connected(&SB.link), "os dois motores se conectam");
+    W16(&SA, 0x134, 0); W16(&SB, 0x134, 0);
+    W16(&SA, 0x128, MULTI | BAUD115 | IRQ); W16(&SB, 0x128, MULTI | BAUD115 | IRQ);
+    W16(&SA, 0x12A, 0xAAAA); W16(&SB, 0x12A, 0x5555);
+    sio_run(&SA, &SB, 6);
+    CHECK((R16(&SA, 0x128) & 0x0C) == 0x08 && (R16(&SB, 0x128) & 0x0C) == 0x0C, "em multijogador os dois veem SD = 1 (todos prontos); SI = 0 no pai e 1 no filho");
+    W16(&SA, 0x128, MULTI | BAUD115 | IRQ | START);
+    sio_run(&SA, &SB, 60);
+    CHECK(R16(&SA, 0x120) == 0xAAAA && R16(&SA, 0x122) == 0x5555 && R16(&SB, 0x120) == 0xAAAA && R16(&SB, 0x122) == 0x5555, "pai e filho trocam os valores: SIOMULTI0 = do pai (0xAAAA) e SIOMULTI1 = do filho (0x5555) nos dois");
+    CHECK(R16(&SA, 0x124) == 0xFFFF && R16(&SA, 0x126) == 0xFFFF, "SIOMULTI2 e 3 ficam em 0xFFFF (ninguém ali)");
+    CHECK(!(R16(&SA, 0x128) & START) && !(R16(&SB, 0x128) & START), "o bit de em andamento cai nos dois no fim");
+    CHECK((R16(&SA, 0x202) & 0x80) && (R16(&SB, 0x202) & 0x80), "os dois recebem a interrupção serial (a transferência pediu)");
+    CHECK(((R16(&SB, 0x128) >> 4) & 3) == 1 && ((R16(&SA, 0x128) >> 4) & 3) == 0, "depois da primeira transferência o filho se enxerga como aparelho 1 e o pai como 0");
+
+    /* o filho não inicia nada */
+    W16(&SB, 0x128, MULTI | BAUD115 | IRQ | START);
+    sio_run(&SA, &SB, 10);
+    CHECK(!(R16(&SB, 0x128) & START), "o bit 7 do filho é só de leitura: escrever 1 não inicia transferência");
+
+    /* o filho fora do modo multijogador não responde */
+    sio_load(&SA, "a"); sio_load(&SB, "b");
+    sio_connect(&SA, &SB);
+    W16(&SA, 0x134, 0); W16(&SA, 0x128, MULTI | BAUD115); W16(&SA, 0x12A, 0x1234);
+    sio_run(&SA, &SB, 6);
+    CHECK(!(R16(&SA, 0x128) & 8), "com o outro fora do modo multijogador, SD fica em 0 (não está pronto)");
+    W16(&SA, 0x128, MULTI | BAUD115 | START);
+    sio_run(&SA, &SB, 60);
+    CHECK(R16(&SA, 0x120) == 0x1234 && R16(&SA, 0x122) == 0xFFFF, "...e se o pai transfere assim mesmo, o filho que não está lá responde 0xFFFF");
+
+    /* cabo puxado no meio da transferência */
+    sio_load(&SA, "a"); sio_load(&SB, "b");
+    sio_connect(&SA, &SB);
+    W16(&SA, 0x134, 0); W16(&SB, 0x134, 0);
+    W16(&SA, 0x128, MULTI | BAUD115); W16(&SB, 0x128, MULTI | BAUD115);
+    W16(&SA, 0x12A, 0x7777); W16(&SB, 0x12A, 0x8888);
+    sio_run(&SA, &SB, 6);
+    W16(&SA, 0x128, MULTI | BAUD115 | START);
+    sio_run(&SA, &SB, 1);
+    CHECK(R16(&SA, 0x128) & START, "no meio da transferência o pai está em andamento");
+    link_close(&SB.link, NULL);
+    for (int i = 0; i < 40; i++) gba_run_frame(&SA);
+    CHECK(!(R16(&SA, 0x128) & START) && R16(&SA, 0x120) == 0x7777 && R16(&SA, 0x122) == 0xFFFF && !link_connected(&SA.link),
+          "cabo puxado: o pai termina como sem par (o próprio valor e 0xFFFF) e não trava");
+
+    /* sem conexão nenhuma */
+    sio_load(&SA, "a");
+    W16(&SA, 0x134, 0); W16(&SA, 0x128, MULTI | BAUD115 | IRQ); W16(&SA, 0x12A, 0x4242);
+    CHECK(!(R16(&SA, 0x128) & 8), "sem par, SD fica em 0: o jogo entende que não há ninguém no cabo");
+    W16(&SA, 0x128, MULTI | BAUD115 | IRQ | START);
+    for (int i = 0; i < 3; i++) gba_run_frame(&SA);
+    CHECK(!(R16(&SA, 0x128) & START) && R16(&SA, 0x120) == 0x4242 && R16(&SA, 0x122) == 0xFFFF && (R16(&SA, 0x202) & 0x80), "pai sem par: a transferência termina sozinha, com 0xFFFF do outro lado e interrupção");
+    W16(&SA, 0x202, 0x80);
+    W16(&SA, 0x134, 0); W16(&SA, 0x128, 0x1000 | 0x4000 | 1 | START); /* normal 32 bits, relógio interno, 256 kHz */
+    for (int i = 0; i < 3; i++) gba_run_frame(&SA);
+    CHECK(!(R16(&SA, 0x128) & START) && R16(&SA, 0x120) == 0xFFFF && R16(&SA, 0x122) == 0xFFFF && (R16(&SA, 0x202) & 0x80), "modo normal de 32 bits com relógio interno e sem par: os bits que entram são todos 1");
+    W16(&SA, 0x202, 0x80);
+    W16(&SA, 0x128, 0x1000 | 0x4000 | START); /* relógio externo: ninguém bate o relógio */
+    for (int i = 0; i < 3; i++) gba_run_frame(&SA);
+    CHECK((R16(&SA, 0x128) & START) && !(R16(&SA, 0x202) & 0x80), "relógio externo sem par: a transferência nunca termina (o jogo usa o tempo limite dele)");
+    W16(&SA, 0x128, 0x1000 | 0x4000);
+    CHECK(!(R16(&SA, 0x128) & START), "o jogo cancela escrevendo o bit 7 em 0");
+    gba_free(&SA); gba_free(&SB);
+  }
+
+  puts("== trava e gravação do save (gba_load de verdade)");
+  {
+    static GBA a, b;
+    char romf[96], savf[96], outro[120], lk[140];
+    snprintf(romf, sizeof romf, "/tmp/" GAME_BIN "_engine_%d.gba", (int)getpid());
+    snprintf(savf, sizeof savf, "/tmp/" GAME_BIN "_engine_%d.sav", (int)getpid());
+    uint8_t img[0x400] = {0};
+    memcpy(img + 0x100, "SRAM_V113", 9); /* a assinatura da biblioteca de save do jogo */
+    FILE *f = fopen(romf, "wb"); fwrite(img, 1, sizeof img, f); fclose(f);
+    CHECK(gba_load(&a, romf, savf) && a.save_size == 0x8000, "ROM com assinatura SRAM abre com 32 KiB de save");
+    CHECK(!gba_load(&b, romf, savf) && b.lock_busy, "a segunda janela com o mesmo save é recusada e marcada como ocupada");
+    snprintf(outro, sizeof outro, "%s.perfil2", savf);
+    CHECK(gba_load(&b, romf, outro) && !b.lock_busy, "um save de outro perfil abre ao mesmo tempo");
+    gba_free(&b);
+    a.save[5] = 0x77; a.save_dirty = true;
+    gba_save(&a);
+    uint8_t lido[0x8000] = {0};
+    f = fopen(savf, "rb"); size_t n = f ? fread(lido, 1, sizeof lido, f) : 0; if (f) fclose(f);
+    CHECK(n == 0x8000 && lido[5] == 0x77 && !a.save_dirty, "gba_save grava o save inteiro");
+    snprintf(lk, sizeof lk, "%s.tmp", savf);
+    CHECK(access(lk, F_OK) != 0, "o save é gravado em arquivo temporário e trocado por rename(): nenhum .tmp sobra");
+    snprintf(a.sav_path, sizeof a.sav_path, "/nao/existe/pasta/x.sav");
+    a.save[6] = 1; a.save_dirty = true;
+    gba_save(&a);
+    CHECK(a.save_dirty, "se não consegue gravar, o save continua pendente");
+    char dir[120]; snprintf(dir, sizeof dir, "%s.d", savf); mkdir(dir, 0700); /* o .tmp grava, mas o rename para cima de uma pasta falha */
+    snprintf(a.sav_path, sizeof a.sav_path, "%s", dir);
+    gba_save(&a);
+    CHECK(a.save_dirty, "se a gravação chega ao fim mas a troca por rename() falha, o save continua pendente");
+    char tmp2[130]; snprintf(tmp2, sizeof tmp2, "%s.tmp", dir);
+    CHECK(access(tmp2, F_OK) != 0, "...e o arquivo temporário não fica para trás");
+    rmdir(dir);
+    snprintf(a.sav_path, sizeof a.sav_path, "%s", savf);
+    gba_free(&a);
+    CHECK(gba_load(&b, romf, savf) && b.save[5] == 0x77, "com a primeira janela fechada, o save volta com o que foi gravado");
+    gba_free(&b);
+    remove(romf); remove(savf); remove(outro);
+    snprintf(lk, sizeof lk, "%s.lock", savf); remove(lk);
+    snprintf(lk, sizeof lk, "%s.lock", outro); remove(lk);
+  }
+
+  printf(fails ? "\n%d FALHA(S)\n" : "\ntodos os testes passaram\n", fails);
+  return fails != 0;
+}

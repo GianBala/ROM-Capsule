@@ -1,0 +1,172 @@
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "clock.h"
+#include "link.h"
+
+enum { SCREEN_W = 240, SCREEN_H = 160, LINE_CYCLES = 1232, FRAME_CYCLES = 280896, CPU_HZ = 16777216 };
+/* Bits do KEYINPUT (1 = apertado, na máscara que o resto do programa usa) */
+enum { KEY_A = 1 << 0, KEY_B = 1 << 1, KEY_SELECT = 1 << 2, KEY_START = 1 << 3, KEY_RIGHT = 1 << 4,
+       KEY_LEFT = 1 << 5, KEY_UP = 1 << 6, KEY_DOWN = 1 << 7, KEY_R = 1 << 8, KEY_L = 1 << 9 };
+enum { MODE_USR = 0x10, MODE_FIQ = 0x11, MODE_IRQ = 0x12, MODE_SVC = 0x13, MODE_ABT = 0x17, MODE_UND = 0x1B, MODE_SYS = 0x1F };
+enum { F_N = 1u << 31, F_Z = 1u << 30, F_C = 1u << 29, F_V = 1u << 28, F_I = 1u << 7, F_F = 1u << 6, F_T = 1u << 5 };
+/* Bits do IE/IF */
+enum { IRQ_VBLANK = 1 << 0, IRQ_HBLANK = 1 << 1, IRQ_VCOUNT = 1 << 2, IRQ_TIMER0 = 1 << 3, IRQ_SERIAL = 1 << 7,
+       IRQ_DMA0 = 1 << 8, IRQ_KEYPAD = 1 << 12, IRQ_GAMEPAK = 1 << 13 };
+/* Tipos de save */
+enum { SAVE_NONE, SAVE_SRAM, SAVE_FLASH64, SAVE_FLASH128, SAVE_EEPROM };
+
+typedef struct {
+  uint32_t src, dst, count;       /* valores de trabalho (já travados) */
+  bool active;
+} Dma;
+
+typedef struct {
+  uint16_t reload, counter;
+  int acc;                        /* ciclos acumulados dentro de um passo do prescaler */
+} Timer;
+
+/* Canais de som do PSG: a mesma lógica do Game Boy, com o relógio 4x mais rápido */
+typedef struct {
+  bool on, dac, len_en, sweep_en, sweep_neg;
+  int freq, shadow, len, vol, env_period, env_timer, env_dir;
+  int timer, pos, duty, sweep_period, sweep_shift, sweep_timer;
+  uint16_t lfsr;
+} Chan;
+
+typedef struct {
+  Chan ch[4];
+  uint8_t wave[2][16];            /* duas bancadas de 32 amostras de 4 bits */
+  uint8_t regs[0x30];             /* registradores 0x60-0x8F como o programa os escreveu */
+  bool master_on;
+  int fs_timer, fs_step, cyc16, wave_pos;
+  int64_t sample_acc;
+  int8_t fifo[2][32];
+  int fifo_rd[2], fifo_cnt[2];
+  int8_t held[2];                 /* última amostra retirada de cada FIFO */
+  float prev_l, prev_r, hp_l, hp_r;
+  int16_t buf[2 * 4096];          /* amostras estéreo produzidas desde a última retirada */
+  int nbuf;
+} APU;
+
+/* Relógio de tempo real do cartucho (S-3511A), ligado por 3 pinos: SCK (bit 0), SIO (bit 1) e CS (bit 2). */
+typedef struct {
+  int phase;               /* 0 ocioso, 1 recebendo o comando, 2 entregando dados, 3 recebendo dados */
+  int bits, byte, nbytes;  /* progresso da transferência */
+  uint8_t cmd, in, pins, sio, status;
+  uint8_t out[8];
+} Rtc;
+
+/* Cabo link (serial.c): o SIOMLT_SEND e o modo multijogador num instante do tempo do link, para responder ao par pelo instante que ele pede. */
+enum { SIO_HIST = 16 };
+typedef struct { uint64_t t; uint16_t send; bool multi; } SioState;
+
+typedef struct GBA {
+  /* ---- CPU ---- */
+  uint32_t r[16];                 /* r[15] não é usado: o pc fica em `pc` (endereço da instrução em execução) */
+  uint32_t pc, cpsr, spsr;
+  uint32_t bank_sp[6], bank_lr[6], bank_spsr[6]; /* 0 usr/sys, 1 fiq, 2 irq, 3 svc, 4 abt, 5 und */
+  uint32_t fiq_r8[5], usr_r8[5];
+  bool halted, branched, retry, intrwait;   /* branched: a instrução escreveu no pc; retry: repetir a instrução (SWI esperando) */
+  int cyc;                        /* ciclos gastos pela instrução em andamento */
+  uint64_t cycles;                /* tempo emulado em ciclos de 16,78 MHz (o relógio do link) */
+  bool sio_linked, sio_parent, sio_child, sio_had_xfer, sio_last_multi; /* cabo link (serial.c) */
+  uint64_t sio_t0, sio_end, sio_polled, sio_nolink_end;
+  uint16_t sio_parent_send, sio_child_send, sio_last_send;
+  SioState sio_hist[SIO_HIST], sio_peer[SIO_HIST];
+  int sio_hn, sio_pn;
+  int extra_cycles;               /* DMA e afins que roubam tempo da CPU */
+  uint32_t next_seq_pc;
+  uint32_t bios_open;             /* o que ler o BIOS de fora devolve: a última instrução que o BIOS buscou */
+  uint32_t last_data_end;
+  int undefined_count;
+
+  /* ---- memória ---- */
+  uint8_t bios[0x4000], ewram[0x40000], iwram[0x8000], io[0x400], pal[0x400], vram[0x18000], oam[0x400];
+  uint8_t *rom;
+  size_t rom_size;
+  uint8_t *save;
+  size_t save_size;
+  int save_type;
+  bool save_dirty;
+  char sav_path[1024];
+  int lock_fd;        /* trava do save (-1 = sem trava) */
+  Link link;                      /* conexão com outro jogo (link.h); link_init é chamado pela casca */
+  bool link_waiting;              /* o motor parou porque o par ainda não chegou ao tempo que a janela W permite */
+  bool lock_busy;     /* a carga falhou porque outra janela já usa este save */
+  /* máquina de estados da Flash */
+  int flash_state, flash_bank;
+  bool flash_id_mode, flash_erase_armed, flash_write_armed, flash_bank_armed;
+
+  /* ---- periféricos ---- */
+  Dma dma[4];
+  Timer timer[4];
+  uint16_t keys;                  /* teclas apertadas (bit = 1 apertado) */
+  int ppu_cycle, vcount;
+  bool frame_ready, flags_hblank;
+  int wait_n[4], wait_s[3];       /* ciclos de espera da ROM: N por região (0,1,2 e SRAM), S por região (0,1,2) */
+  bool prefetch;
+  int32_t ref_x[2], ref_y[2];     /* pontos de referência internos dos fundos afins (BG2 e BG3) */
+  uint32_t fb[SCREEN_W * SCREEN_H];
+  APU apu;
+  uint16_t rtc_gpio[3];           /* dados, direção e controle do GPIO do cartucho (0x080000C4, C6 e C8) */
+  bool has_rtc;                   /* a ROM traz a biblioteca do relógio (Ruby, Sapphire, Emerald) */
+  int rtc_off_kind;               /* 0 = não achamos a conta do relógio do jogo; 1 = o deslocamento tem endereço fixo; 2 = fica em *ponteiro + 0x98 (Emerald) */
+  uint32_t rtc_off_addr;          /* o endereço do deslocamento (tipo 1) ou do ponteiro para o SaveBlock2 (tipo 2) */
+  Rtc rtc;
+  ClockCfg clock;                 /* relógio do console: do PC ou um horário específico que segue andando (clock.h) */
+  int64_t clock_now;              /* se diferente de zero, é o "agora" (segundos desde 1970) em vez de time(): só os testes usam */
+} GBA;
+
+/* bus.c */
+bool gba_load(GBA *g, const char *rom_path, const char *sav_path);
+void gba_save(GBA *g);
+void gba_free(GBA *g);
+void gba_run_frame(GBA *g);
+void gba_advance(GBA *g, int cycles);
+void gba_set_keys(GBA *g, uint16_t pressed);
+void gba_raise_irq(GBA *g, uint16_t bits);
+uint32_t bus_read8(GBA *g, uint32_t a);
+uint32_t bus_read16(GBA *g, uint32_t a);
+uint32_t bus_read32(GBA *g, uint32_t a);
+void bus_write8(GBA *g, uint32_t a, uint8_t v);
+void bus_write16(GBA *g, uint32_t a, uint16_t v);
+void bus_write32(GBA *g, uint32_t a, uint32_t v);
+int bus_cost(GBA *g, uint32_t a, int bytes, bool seq); /* ciclos de um acesso */
+void dma_trigger(GBA *g, int timing);                  /* 1 = VBlank, 2 = HBlank */
+void dma_sound(GBA *g, int fifo);                      /* o FIFO A (0) ou B (1) pediu mais amostras */
+/* cpu.c */
+int cpu_step(GBA *g);
+void cpu_reset(GBA *g);
+void cpu_irq(GBA *g);
+void cpu_set_mode(GBA *g, uint32_t mode);
+void cpu_set_cpsr(GBA *g, uint32_t v);
+/* ppu.c */
+void ppu_render_line(GBA *g, int y);
+/* apu.c */
+void apu_reset(GBA *g);
+void apu_step(GBA *g, int cycles);
+uint8_t apu_read8(GBA *g, uint32_t off);
+void apu_write8(GBA *g, uint32_t off, uint8_t v);
+void apu_fifo_push(GBA *g, int which, uint32_t word);
+void apu_timer_overflow(GBA *g, int timer);
+/* bios.c */
+bool bios_swi(GBA *g, int num); /* false = repetir a instrução (esperando uma interrupção) */
+void bios_init(GBA *g);
+/* serial.c */
+uint8_t sio_read_cnt(GBA *g);  /* SIOCNT (byte baixo) como o jogo lê */
+void sio_written(GBA *g);       /* depois de uma escrita nos registradores 0x120-0x135 */
+void sio_nolink_done(GBA *g);   /* fim de uma transferência sem par */
+bool sio_link_step(GBA *g);     /* true: o par ainda não chegou ao tempo permitido, parar e tentar de novo */
+/* rtc.c */
+void rtc_reset(GBA *g);
+void rtc_scan_game(GBA *g);                              /* acha, no código do jogo, onde ele guarda o deslocamento entre o relógio do cartucho e o dele */
+bool rtc_can_align(const GBA *g);
+uint16_t rtc_gpio_read16(GBA *g, uint32_t off);        /* off = 0xC4, 0xC6 ou 0xC8 */
+void rtc_gpio_write16(GBA *g, uint32_t off, uint16_t v);
+/* save.c */
+uint8_t save_read8(GBA *g, uint32_t addr);
+void save_write8(GBA *g, uint32_t addr, uint8_t v);
+int save_detect(const uint8_t *rom, size_t size);

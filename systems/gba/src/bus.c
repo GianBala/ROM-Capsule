@@ -418,6 +418,25 @@ static void timers_step(GBA *g, int cycles) {
 }
 
 /* ---------------- relógio da máquina ---------------- */
+/* Na linha em desenho o vídeo lê a VRAM em encaixes fixos de 32 ciclos e a CPU espera um encaixe livre. Aqui, quais encaixes cada fundo usa: tiles de 4 e 8 bits (modos de texto), afins A2 e A3, bitmap B. */
+enum { VS_A2 = 0x100, VS_A3 = 0x200, VS_B = 0x400 };
+static unsigned stall_mask(const GBA *g) {
+  uint32_t d = io16(g, 0);
+  if (d & 0x80) return 0;
+  unsigned m = 0;
+  int mode = d & 7;
+  for (int bg = 0; bg < 4; bg++) {
+    if (!(d & (0x100u << bg))) continue;
+    bool c256 = io16(g, 8 + 2 * bg) & 0x80;
+    if (mode == 0 || (mode == 1 && bg < 2)) m |= (c256 ? 0x010u : 0x011u) << bg;
+    else if (mode == 1 && bg == 2) m |= VS_A2;
+    else if (mode == 2 && bg == 2) m |= VS_A2;
+    else if (mode == 2 && bg == 3) m |= VS_A3;
+    else if (mode >= 3 && mode <= 5 && bg == 2) m |= VS_B;
+  }
+  return m;
+}
+
 void gba_advance(GBA *g, int cycles) {
   g->cycles += (uint64_t)cycles;
   if (g->sio_nolink_end && g->cycles >= g->sio_nolink_end) sio_nolink_done(g);
@@ -427,12 +446,14 @@ void gba_advance(GBA *g, int cycles) {
   for (;;) {
     if (g->ppu_cycle >= HDRAW_CYCLES && !(g->flags_hblank)) {
       g->flags_hblank = true;
+      g->vstall_mask = 0;
       if (g->vcount < 160) { ppu_render_line(g, g->vcount); dma_trigger(g, 2); }
       if (g->io[4] & 0x10) gba_raise_irq(g, IRQ_HBLANK);
     } else if (g->ppu_cycle >= LINE_CYCLES) {
       g->ppu_cycle -= LINE_CYCLES;
       g->flags_hblank = false;
       if (++g->vcount == 228) g->vcount = 0;
+      if (g->vcount < 160) g->vstall_mask = stall_mask(g);
       if (g->vcount == 0) { ref_update(g, 0); ref_update(g, 1); }
       if (g->vcount == 160) {
         if (g->io[4] & 0x08) gba_raise_irq(g, IRQ_VBLANK);

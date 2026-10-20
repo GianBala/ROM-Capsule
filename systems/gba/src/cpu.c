@@ -67,16 +67,43 @@ int cpu_prefetch_stall(GBA *g, int wait) {
   return wait - stall;       /* as próximas buscas sequenciais já estão no buffer */
 }
 static inline int data_stall(GBA *g, uint32_t a, int w) { return (a >> 24) < 8 ? cpu_prefetch_stall(g, w) : w; }
+/* CPU e vídeo na VRAM durante o desenho: quantos ciclos a mais até um encaixe livre (`wait` já cobrados; `extra` = encaixes livres a pular, 1 nos acessos de 32 bits). */
+static int vram_stall(GBA *g, int wait, int extra) {
+  enum { T4 = 0x011, T8 = 0x010, A2 = 0x100, A3 = 0x200, B = 0x400 };
+  static const uint16_t lut[32] = {
+      T4 | A3, T4 << 1 | A3, T4 << 2 | A2, T4 << 3 | A2 | B, T4 | A3, T4 << 1 | A3, T4 << 2 | A2, T4 << 3 | A2 | B,
+      A3, A3, A2, A2 | B, T8 | A3, T8 << 1 | A3, T8 << 2 | A2, T8 << 3 | A2 | B,
+      A3, A3, A2, A2 | B, T4 | A3, T4 << 1 | A3, T4 << 2 | A2, T4 << 3 | A2 | B,
+      A3, A3, A2, A2 | B, T8 | A3, T8 << 1 | A3, T8 << 2 | A2, T8 << 3 | A2 | B};
+  int until = HDRAW_CYCLES - g->ppu_cycle, period = -until & 0x1F, stall = until;
+  for (int i = 0; i < 16; i++) {
+    if (lut[(period + i) & 0x1F] & g->vstall_mask) continue;
+    if (!extra) { stall = i; break; }
+    extra--;
+  }
+  stall -= wait;
+  return stall < 0 ? 0 : stall;
+}
+/* acessos de 16 e 32 bits só disputam a parte dos fundos (64 KB, ou 80 KB nos modos de bitmap); os de 8 bits, qualquer endereço de VRAM */
+static inline int vram_extra(GBA *g, uint32_t a, int bytes, int wait) {
+  if (!g->vstall_mask || (a >> 24) != 6) return 0;
+  if (bytes > 1 && (a & 0x1FFFF) >= ((g->io[0] & 7) >= 3 ? 0x14000u : 0x10000u)) return 0;
+  if (bytes == 1 && (g->io[0] & 7) >= 3 && (a & 0x1FFFF & 0x1C000) == 0x18000) return 0; /* o vão dos modos de bitmap lê zero sem esperar */
+  return vram_stall(g, wait, bytes == 4);
+}
+/* a gravação de 8 bits na parte dos objetos da VRAM é ignorada e não disputa o barramento */
+static inline bool obj_ignored8(const GBA *g, uint32_t a) { return (a >> 24) == 6 && (a & 0x1FFFF) >= ((g->io[0] & 7) >= 3 ? 0x14000u : 0x10000u); }
 /* leitura: o acesso, o ciclo interno e a espera; escrita: o acesso e a espera */
-static inline uint32_t ld8(GBA *g, uint32_t a) { g->cyc += data_stall(g, a, 2 + ws_of(g->ws_n16, a)); return bus_read8(g, a); }
-static inline uint32_t ld16(GBA *g, uint32_t a) { g->cyc += data_stall(g, a, 2 + ws_of(g->ws_n16, a)); return bus_read16(g, a); }
-static inline uint32_t ld32(GBA *g, uint32_t a) { g->cyc += data_stall(g, a, 2 + ws_of(g->ws_n32, a)); return bus_read32(g, a); }
-static inline void st8(GBA *g, uint32_t a, uint32_t v) { g->cyc += data_stall(g, a, 1 + ws_of(g->ws_n16, a)); bus_write8(g, a, v); }
-static inline void st16(GBA *g, uint32_t a, uint32_t v) { g->cyc += data_stall(g, a, 1 + ws_of(g->ws_n16, a)); bus_write16(g, a, v); }
-static inline void st32(GBA *g, uint32_t a, uint32_t v) { g->cyc += data_stall(g, a, 1 + ws_of(g->ws_n32, a)); bus_write32(g, a, v); }
+static inline uint32_t ld8(GBA *g, uint32_t a) { int w = ws_of(g->ws_n16, a); g->cyc += data_stall(g, a, 2 + w + vram_extra(g, a, 1, w)); return bus_read8(g, a); }
+static inline uint32_t ld16(GBA *g, uint32_t a) { int w = ws_of(g->ws_n16, a); g->cyc += data_stall(g, a, 2 + w + vram_extra(g, a, 2, w)); return bus_read16(g, a); }
+static inline uint32_t ld32(GBA *g, uint32_t a) { int w = ws_of(g->ws_n32, a); g->cyc += data_stall(g, a, 2 + w + vram_extra(g, a, 4, w)); return bus_read32(g, a); }
+static inline void st8(GBA *g, uint32_t a, uint32_t v) { int w = ws_of(g->ws_n16, a); g->cyc += data_stall(g, a, 1 + w + (obj_ignored8(g, a) ? 0 : vram_extra(g, a, 1, w))); bus_write8(g, a, v); }
+static inline void st16(GBA *g, uint32_t a, uint32_t v) { int w = ws_of(g->ws_n16, a); g->cyc += data_stall(g, a, 1 + w + vram_extra(g, a, 2, w)); bus_write16(g, a, v); }
+static inline void st32(GBA *g, uint32_t a, uint32_t v) { int w = ws_of(g->ws_n32, a); g->cyc += data_stall(g, a, 1 + w + vram_extra(g, a, 4, w)); bus_write32(g, a, v); }
 static inline uint32_t ldr_word(GBA *g, uint32_t a) { return ror32(ld32(g, a), (a & 3) * 8); }
 static inline uint32_t ldr_half(GBA *g, uint32_t a) { return ror32(ld16(g, a), (a & 1) * 8); }
-static inline uint32_t ldr_shalf(GBA *g, uint32_t a) { return (a & 1) ? (uint32_t)(int8_t)ld8(g, a) : (uint32_t)(int16_t)ld16(g, a); }
+/* LDRSH num endereço ímpar lê só o byte (com sinal), mas o acesso é de 16 bits */
+static inline uint32_t ldr_shalf(GBA *g, uint32_t a) { uint32_t v = ld16(g, a); return (a & 1) ? (uint32_t)(int8_t)(v >> 8) : (uint32_t)(int16_t)v; }
 /* depois de um acesso a dados ou de uma multiplicação a busca seguinte é N, não S */
 static inline void seq_break(GBA *g) { g->cyc += g->fetch_n - g->fetch_s; }
 /* ciclos internos (multiplicação): passam pelo buffer de pré-busca */
@@ -85,7 +112,11 @@ static inline void internal(GBA *g, int w) { g->cyc += cpu_prefetch_stall(g, w);
 static void multi_cost(GBA *g, uint32_t a, int n, bool load, bool empty) {
   uint32_t r = a >> 24;
   int s = r < 16 ? g->ws_s32[r] : 0, w = s - (r < 16 ? g->ws_n32[r] : 0);
-  w += empty ? s + 16 : n * (1 + s);
+  if (r == 6 && g->vstall_mask && !empty) { /* VRAM em desenho: cada palavra pode esperar um encaixe livre (a espera acumulada já conta contra a do encaixe) */
+    for (int i = 0; i < n; i++) { w++; w += vram_extra(g, a + 4 * (uint32_t)i, 4, w); w++; }
+  } else {
+    w += empty ? s + 16 : n * (1 + s);
+  }
   if (load) w++;
   g->cyc += data_stall(g, a, w);
 }

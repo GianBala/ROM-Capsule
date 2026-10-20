@@ -110,6 +110,7 @@ typedef struct GBA {
   uint16_t keys;                  /* teclas apertadas (bit = 1 apertado) */
   int ppu_cycle, vcount;
   bool frame_ready, flags_hblank;
+  unsigned vstall_mask;           /* quais buscas do vídeo disputam a VRAM com a CPU na linha em desenho (bus.c: stall_mask); zero no HBlank e na tela em branco forçado */
   uint8_t ws_n16[16], ws_s16[16], ws_n32[16], ws_s32[16]; /* esperas (ciclos além de 1) por região, 16 e 32 bits, N e S; a ROM e a SRAM seguem o WAITCNT */
   bool prefetch;
   int32_t ref_x[2], ref_y[2];     /* pontos de referência internos dos fundos afins (BG2 e BG3) */

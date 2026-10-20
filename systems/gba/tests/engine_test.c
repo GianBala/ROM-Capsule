@@ -328,6 +328,27 @@ int main(void) {
     }
   }
 
+  puts("== CPU: acesso à VRAM durante o desenho (valores medidos no mGBA)");
+  { /* a CPU espera um encaixe livre da busca do vídeo; depende dos fundos ligados e da posição na linha */
+    static const struct { uint16_t dispcnt; uint32_t instr; int fase, ciclos; } T[] = {
+      {0x0F00, 0xE5910000, 0, 4}, {0x0F00, 0xE5910000, 3, 8}, {0x0F00, 0xE5910000, 11, 16}, {0x0F00, 0xE5910000, 19, 9},
+      {0x0501, 0xE1D100B0, 2, 6}, {0x0501, 0xE1D100B0, 3, 5}, {0x0501, 0xE1D100B0, 4, 4}, {0x0402, 0xE5D10000, 2, 5}, {0x0402, 0xE5D10000, 3, 4},
+    };
+    for (unsigned k = 0; k < sizeof T / sizeof T[0]; k++) {
+      reset();
+      bus_write16(&g, 0x04000000, T[k].dispcnt); bus_write16(&g, 0x04000008, 0x80);
+      gba_advance(&g, 1232);
+      gba_advance(&g, T[k].fase);
+      bus_write32(&g, 0x03000000, T[k].instr);
+      cpu_set_cpsr(&g, 0x1F | 0xC0);
+      g.r[1] = 0x06000100; g.pc = 0x03000000;
+      int total = cpu_step(&g);
+      char msg[96]; snprintf(msg, sizeof msg, "modo/fundos %04X, instrução %08X, %d ciclos depois do início da linha: %d ciclos", T[k].dispcnt, T[k].instr, T[k].fase, T[k].ciclos);
+      if (total != T[k].ciclos) printf("obtido %d\n", total);
+      CHECK(total == T[k].ciclos, msg);
+    }
+  }
+
   puts("== BIOS: tempo das chamadas (valores medidos no mGBA)");
   { /* a chamada roda a partir da IWRAM: 1 da busca, 45 de entrada e saída e o que a rotina gasta */
     static const struct { const char *nome; int swi; uint32_t r0, r1, r2; int ciclos; } T[] = {

@@ -224,6 +224,7 @@ static void arm_psr(GBA *g, uint32_t op) {
   if (op & (1u << 18)) mask |= 0x00FF0000;
   if (op & (1u << 17)) mask |= 0x0000FF00;
   if (op & (1u << 16)) mask |= 0x000000FF;
+  mask &= 0xF00000FF; /* os bits 8 a 27 do PSR não existem no ARM7TDMI */
   if (R) {
     if ((g->cpsr & 0x1F) != MODE_USR && (g->cpsr & 0x1F) != MODE_SYS) g->spsr = (g->spsr & ~mask) | (val & mask);
   } else {

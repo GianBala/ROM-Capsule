@@ -205,7 +205,9 @@ void apu_tick(GB *g) {
   /* DC-blocking high-pass, like the console's output capacitor */
   float ol = l - a->prev_l + 0.996f * a->hp_l, or_ = r - a->prev_r + 0.996f * a->hp_r;
   a->prev_l = l; a->prev_r = r; a->hp_l = ol; a->hp_r = or_;
-  a->buf[a->nbuf * 2] = (int16_t)(ol * 14000.0f);
-  a->buf[a->nbuf * 2 + 1] = (int16_t)(or_ * 14000.0f);
+  /* ganho escolhido para o nível do mGBA na mesma cena (RMS 0,31 -> 1,0 e pico de 28.951 de 32.767 no título do Red); satura em vez de estourar */
+  float xl = ol * 46200.0f, xr = or_ * 46200.0f;
+  a->buf[a->nbuf * 2] = (int16_t)(xl > 32767 ? 32767 : xl < -32768 ? -32768 : xl);
+  a->buf[a->nbuf * 2 + 1] = (int16_t)(xr > 32767 ? 32767 : xr < -32768 ? -32768 : xr);
   a->nbuf++;
 }

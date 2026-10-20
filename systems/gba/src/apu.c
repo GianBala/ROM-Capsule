@@ -232,7 +232,8 @@ static void make_sample(APU *a) {
   float ol = l - a->prev_l + 0.996f * a->hp_l, orr = r - a->prev_r + 0.996f * a->hp_r;
   a->prev_l = l; a->prev_r = r; a->hp_l = ol; a->hp_r = orr;
   if (a->nbuf >= 4096) return;
-  float xl = ol * 16000.0f, xr = orr * 16000.0f;
+  /* ganho escolhido para o nível do mGBA na mesma cena (RMS 0,30 -> 1,0; o mGBA leva um canal de PCM cheio a 74% do fundo de escala) */
+  float xl = ol * 52800.0f, xr = orr * 52800.0f;
   a->buf[a->nbuf * 2] = (int16_t)(xl > 32767 ? 32767 : xl < -32768 ? -32768 : xl);
   a->buf[a->nbuf * 2 + 1] = (int16_t)(xr > 32767 ? 32767 : xr < -32768 ? -32768 : xr);
   a->nbuf++;

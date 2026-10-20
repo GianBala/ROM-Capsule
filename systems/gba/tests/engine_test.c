@@ -603,7 +603,8 @@ int main(void) {
   g.apu.held[0] = 64;
   apu_step(&g, 100000);
   CHECK(abs(g.apu.nbuf - 263) <= 1, "uma amostra a cada 380,4 ciclos (100000 ciclos = 263 amostras)");
-  CHECK(abs(g.apu.buf[0] - 4000) <= 1 && abs(g.apu.buf[1] - 4000) <= 1, "amostra digital a 100% de volume: 64/128 x 1,0 x 0,5 x 16000 = 4000");
+  /* um canal de PCM cheio (128) satura só somado a outro: 128/128 x 0,5 x 52800 = 26400, abaixo dos 32767 */
+  CHECK(abs(g.apu.buf[0] - 13200) <= 1 && abs(g.apu.buf[1] - 13200) <= 1, "amostra digital a 100% de volume: 64/128 x 1,0 x 0,5 x 52800 = 13200");
   /* o FIFO pede mais dados ao DMA quando esvazia: é por aqui que a música do jogo chega */
   reset();
   apu_write8(&g, 0x84, 0x80);

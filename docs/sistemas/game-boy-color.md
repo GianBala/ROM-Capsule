@@ -1,0 +1,96 @@
+# Game Boy Color (Gold, Silver e Crystal)
+
+O motor do Game Boy Color está em `systems/gbc/src/`. É o motor do Game Boy original acrescido do modo Color, do relógio do cartucho
+(MBC3 com timer), de mais tipos de cartucho e da prova com ROMs de terceiros. A CPU é a mesma SM83, e por isso este motor roda também
+cartuchos de Game Boy original (é com ele que as ROMs de teste de DMG rodam).
+
+## Os jogos
+
+| Jogo | Cabeçalho (0x143) | Cartucho | Dados em `~/.local/share/` |
+| --- | --- | --- | --- |
+| Pokémon Gold | 0x80 (Color ou original) | MBC3 + relógio + bateria, 2 MiB, RAM de 32 KiB | `pokegold-native/` |
+| Pokémon Silver | 0x80 | igual | `pokesilver-native/` |
+| Pokémon Crystal | 0xC0 (só Color) | igual | `pokecrystal-native/` |
+
+O motor liga o modo Color quando o cabeçalho tem o bit 7. Sem ele, roda como Game Boy original.
+
+## O que o modo Color acrescentou
+
+| Área | O que faz |
+| --- | --- |
+| Arranque | A = 0x11 (é como o jogo sabe que está num Color) e paletas brancas |
+| Memória | VRAM com 2 bancos (FF4F); WRAM com 8 bancos (FF70, 0 vale 1; C000–CFFF fixo; o eco segue o banco) |
+| Vídeo | atributos de tile no banco 1 da VRAM (paleta 0–7, banco do tile, espelho em X e em Y, fundo na frente); 8 paletas de fundo e 8 de sprites em RGB555 (FF68–FF6B, com autoincremento); sprites com prioridade só pela ordem na OAM; o bit 0 do LCDC só tira a prioridade do fundo |
+| DMA | GDMA (copia tudo na hora) e HDMA (um bloco de 16 bytes por HBlank, na hora se começar em HBlank ou com a tela desligada); a CPU fica parada 8 ciclos de máquina por bloco |
+| Velocidade | KEY1 mais STOP troca para velocidade dupla (2050 ciclos de máquina); timer e CPU dobram, vídeo e som seguem o relógio fixo, então um quadro continua com 70224 ciclos |
+| Outros | porta de infravermelho (sem aparelho na frente), registradores só do Color leem 0xFF no modo original, halt bug |
+| Cartuchos | sem MBC, MBC1, MBC3 (com relógio nos tipos 0x0F e 0x10; MBC3 de 4 MiB usa 8 bits de banco) e MBC5; outros são recusados |
+| Cor | de 5 para 8 bits por `(x << 3) \| (x >> 2)`, a conta das imagens de referência dos testes |
+
+## Relógio e save (`rtc.c`)
+
+O relógio do MBC3 guarda os cinco contadores crus do chip e segue a regra real de "vai um" (detalhes em
+[../data-e-hora.md](../data-e-hora.md)). O `.sav` tem a RAM de 32 KiB mais 48 bytes no fim (5 registradores, 5 travados e o `time()` de 64
+bits; aceita também o formato de 44 bytes com `time()` de 32 bits). Ao reabrir, soma o tempo que passou desde o save.
+
+A gravação é atômica (`.tmp` + `fsync` + `rename`), porque Gold, Silver e Crystal desligam a RAM a cada menu que abrem e o save é regravado o
+tempo todo: uma queda no meio não pode deixar o arquivo pela metade. Há trava `flock` ao lado do save.
+
+O motor ainda **alinha o contador do relógio com o horário do console**, achando no código do jogo a rotina `FixTime` (ver
+[../data-e-hora.md](../data-e-hora.md)).
+
+## Módulos (`systems/gbc/src/`)
+
+Os mesmos do Game Boy (`cpu.c`, `bus.c`, `ppu.c`, `apu.c`, `serial.c`, `gb.h`) com o modo Color, mais `rtc.c` (relógio do MBC3 e alinhamento com
+o console) e `machine.h`/`machine_hooks.h`. O `apu.c` é idêntico ao do Game Boy original. `cpu.c` ganha a velocidade dupla e o halt bug; `bus.c`
+(371 linhas contra 236) traz o mapa de memória do Color, o HDMA e os tipos de cartucho.
+
+## Testes
+
+| Teste | O que cobre | Checagens |
+| --- | --- | --- |
+| `input_test` (comum com o Game Boy) | controles, remapeamento, menu, turbo, volume, configurações, perfil, relógio, cartuchos | 255 |
+| `engine_test` | modo Color, DMA, velocidade dupla, MBC1/MBC3/MBC30, relógio (vai-um, fração do segundo, valores fora da faixa), save com relógio gravado de forma atômica, halt bug, alinhamento do contador | 126 |
+| `link_test` (comum) | camada da conexão | 36 |
+| `make test-roms` (`gbc_roms`) | 23 ROMs do pacote [c-sp/game-boy-test-roms](https://github.com/c-sp/game-boy-test-roms) v7.0 (SHA-256 do zip fixo em `systems/gbc/scripts/fetch-gbc-tests.sh`) | 23 de 23 |
+
+As 23 ROMs: Blargg `cpu_instrs` (11), `instr_timing` e `halt_bug`; `cgb-acid2` e `dmg-acid2`; `mbc3-tester`; `rtc3test` (básico, faixas e
+escritas dentro do segundo); SameSuite `dma` (4).
+
+Total de `make test SYS=gbc`: 417. Mutação: 42 defeitos (prioridade de sprite, HDMA, vai-um do relógio, SVBK, paleta, halt bug, STOP, espelho, cor,
+alinhamento do relógio...), todos pegos; três deles passavam nos testes unitários e ganharam checagens (HDMA imediato, valores fora da faixa,
+fração do segundo).
+
+## Critérios usados para criar este motor
+
+- **Reaproveitar o motor do Game Boy original**: a CPU é a mesma, então o trabalho novo ficou no modo Color, no relógio e na prova.
+- **Provar com terceiros, não só com testes próprios**: 23 ROMs de teste (Blargg, Matt Currie, SameSuite) passam; as de som (`dmg_sound`,
+  `cgb_sound`) e de temporização fina (`mem_timing`, Mooneye) não foram usadas.
+- **Relógio com a regra real do chip** (contadores crus), porque os jogos dependem de valores fora da faixa em alguns casos e de "vai um" exato.
+- **O que o jogador vê é o critério**: o relógio foi corrigido depois que o jogo mostrou a hora errada ([data-e-hora.md](../data-e-hora.md)).
+- **Salvar de forma atômica**, porque a RAM é regravada o tempo todo.
+
+## Verificado em jogo
+
+- **Gold:** introdução, novo jogo com o acerto do relógio, quarto, salvar, CONTINUE, cozinha com a mãe, New Bark Town, laboratório do Elm,
+  escolha do Cyndaquil, Rota 29 e uma batalha com um Pidgey selvagem (transição, sprites coloridos, barras de HP, Tackle); troca real
+  Gold↔Gold; relógio alinhado com o PC.
+- **Silver e Crystal:** introdução (a do Crystal tem o Suicune), novo jogo, quarto, salvar e CONTINUE ("SUNDAY DAY 10:00" no Silver); o relógio
+  do Crystal foi alinhado e conferido.
+- Os três aguentaram 60000 quadros (cerca de 17 minutos de jogo) de botões apertados ao acaso, sem opcode ilegal.
+- AppImages: a ROM embutida tem o mesmo SHA-1 da original; entre 58,9 e 59,3 quadros por segundo em janela real.
+
+**A armadilha que mais custou tempo:** Gold, Silver e Crystal guardam a pilha de janelas dos menus na RAM do cartucho. O executor de teste
+salvava o estado do motor sem a SRAM; ao recarregar com um menu aberto, o jogo mostrou "No windows available for popping." Parecia defeito
+do motor e era do teste. Estados de teste precisam incluir a SRAM.
+
+## Limitações
+
+- O som não foi ouvido, e as ROMs de teste de som não foram usadas.
+- O vídeo é desenhado por linha com a duração fixa do modo 3: sem bloqueio de acesso à VRAM e à OAM, sem temporização por ciclo.
+- Silver e Crystal não foram jogados além do quarto; batalha só foi vista no Gold. Nenhum jogo foi terminado.
+- ROMs só de Game Boy original rodam em tons de cinza, sem as paletas automáticas que o Color aplica.
+- Sem Time Capsule nem Mystery Gift (o link só troca Pokémon entre duas janelas da mesma geração).
+- Nenhum controle físico foi testado.
+
+- **Defeitos reproduzidos em revisão independente (18/10/2026), ainda abertos:** os mesmos do Game Boy (R1, R2, R3, C05, C09, C10, C11, C16, C17) e o rodapé de relógio inválido com deslocamento indefinido (C15). Detalhes e prioridade em [../defeitos-conhecidos.md](../defeitos-conhecidos.md).

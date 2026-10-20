@@ -1,0 +1,103 @@
+# Lições aprendidas
+
+Os problemas abaixo apareceram na construção, custaram tempo e já estão corrigidos. Cada um traz o sintoma, a causa, o conserto e a lição.
+Os defeitos de cada motor estão também nas páginas de [sistemas/](sistemas/); aqui estão reunidos por tema, para quem for repetir o trabalho.
+
+## Método: como não se enganar
+
+| Lição | De onde veio |
+| --- | --- |
+| **Validar o periférico com o que o jogo manda, não só com testes do mesmo autor.** Logar cada comando e cada borda de sinal que o jogo envia | o RTC do DS foi implementado duas vezes errado: no formato da GBA e depois lido um bit atrasado; os dois testes passavam porque seguiam a mesma suposição do código |
+| **Validar o que o jogador vê.** Comparar a hora do jogo com `date`, olhar a imagem | o relógio do GBC e do GBA entregava a hora certa ao chip, mas os jogos mostram uma conta própria |
+| **Verificação sem a comparação certa não vale.** Uma verificação antiga dizia que o relógio do Ruby "mostrou a hora do PC (10:00 AM)", mas 10:00 AM é o padrão da tela de acertar o relógio | correção em [data-e-hora.md](data-e-hora.md) |
+| **Um script de verificação não pode reaproveitar a saída de execuções anteriores.** O `capturas.sh` mantinha as imagens antigas e dizia "IGUAIS" com o jogo falhando; hoje apaga tudo no começo, exige as 60 imagens e sai com erro | revisão independente de 18/10 |
+| **Teste o comando documentado numa árvore sem artefatos.** `make GAME=Red` só gerava o `game.h` porque o primeiro alvo do Makefile era o `game.h` | revisão independente de 18/10 |
+| **Sanitizadores com os vazamentos ligados, em todos os sistemas.** O DS foi revisado com ASan/UBSan/LSan; Game Boy, Color e GBA só foram rodados sob sanitizadores depois, e ali apareceram vazamentos e comportamento indefinido | revisão independente de 18/10 |
+| **Valide os carregadores com arquivos truncados e de tamanho extremo.** Nem as suítes nem o fuzz do relógio os cobriam; uma ROM de 0x150 bytes derruba o GB e o GBC | revisão independente de 18/10 |
+| **Um teste que passa de primeira merece desconfiança.** Planta-se defeito de propósito | no Game Boy original, três defeitos plantados derrubaram só 4 verificações; no GBC, três dos 12 defeitos passavam e ganharam testes |
+| **Mutação precisa de base que passa e de recusa explícita.** Sem a base, um teste que já falhava fazia todo defeito parecer "pego"; sem recusar texto que não existe mais, nove mutações passaram em silêncio | o harness de mutação (nove estavam desatualizadas até a unificação) |
+| **Mutação precisa de tempo limite e de leitura tolerante da saída.** Um defeito que trava o laço trava o teste; saída com stdout e stderr misturados quebrava UTF-8 | verificação do DS |
+| **Teste de "laço que não termina" deve medir o consumo**, não só o fim | a leitura de memória fora da RAM acabava achando um byte que encerrava o laço |
+| **Contar com a saída padrão apenas.** Misturar stdout e stderr junta linhas e subconta | uma contagem de 427 checagens no GBA era na verdade 428 |
+| **Uma refatoração que não devia mudar o desenho prova-se pelo hash das capturas**, não a olho | unificação do código: 60 capturas idênticas antes, durante e depois |
+| **Roteiro de teste também erra.** Parecia defeito do motor e era o roteiro: toques que digitavam espaços nas teclas vazias do teclado de nomes; estado salvo sem a SRAM mostrando "No windows available for popping." | DS e GBC |
+| **Antes de culpar o motor, ler o código do jogo.** A troca "nunca conectava" porque faltava a Pokédex, os dois jogadores tinham de chegar quase juntos e a mesa da sala exigia virar o personagem | conexão entre janelas |
+| **Compare com uma referência em cenas variadas, não só hashes de cenas fixas.** As 60 capturas de referência (quadros 400, 900 e 1399) nunca passam pela conversa do Oak nem pela introdução de Black/White: ficavam iguais enquanto o Oak sumia no FireRed e as figuras saíam pretas em Black/White. Comparar com o mGBA e o melonDS em centenas de cenas achou os dois em uma tarde | revisão de fidelidade de 18/10 ([revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md)) |
+| **Um hash de referência garante que nada mudou, não que está certo.** O hash do título do SoulSilver (quadro 900) guardava o Lugia quase ausente; só uma comparação com o melonDS mostrou. Gere as referências a partir de uma fonte externa, ou confira a imagem uma vez antes de congelar o hash | revisão de fidelidade de 18/10 |
+| **Limite de lista silencioso esconde objetos que dependem da posição.** A lista de 2.048 polígonos do DS enchia com terreno fora da tela e descartava, sem aviso, os polígonos enviados depois (jogador e NPCs). Quando um limite descarta em silêncio, conte o que entra e compare com a referência | revisão de fidelidade de 18/10 |
+| **"Verificado" sem comparar o desenho com algo é só "não travou".** As fichas diziam que o Oak do FireRed e o 3D da introdução do Black estavam verificados | revisão de fidelidade de 18/10 |
+| **Para medir o quanto um emulador se parece com outro, aplique o mesmo estado aleatório aos dois.** Cenas de jogo cobrem pouco; escrever a mesma sequência de registradores e VRAM numa ROM ociosa deu, em horas, a distância exata de cada recurso (2D idêntico, 3D com 0,6% a 3% de diferença, bitmap do GBA com matriz errada). Restrinja as famílias para isolar a causa; estados degenerados (mapa cruzando 64 KB, quadrilátero côncavo) dão diferenças que jogo nenhum exercita | análise de referências de 18/10 ([analise-referencias-2026-10-18/](analise-referencias-2026-10-18/README.md)) |
+| **Valide a referência antes de acusar o motor.** O mGBA abriu o Red em modo Super Game Boy (imagem de 256x224), o Yellow em modo Color, com volume 0; o melonDS começou à meia-noite de 1/1/2000. Quatro vezes a diferença era da referência | revisão de fidelidade de 18/10 |
+| **Leia o código de saída do executor.** O modo sem janela aceita 256 apertos e 64 capturas e sai com a mensagem de uso se passarem; um script que só procurava diferenças dizia "0 diferenças" | revisão de fidelidade de 18/10 |
+| **Comentário "medido no aparelho" sem aparelho é afirmação falsa.** Escrever "documentado, não conferido num aparelho" | revisão do DS |
+
+## Empacotamento e desktop
+
+| Sintoma | Causa | Correção |
+| --- | --- | --- |
+| a classe da janela continuava com o nome do binário | o SDL lê `SDL_VIDEO_X11_WMCLASS` durante o `SDL_Init`, não na criação da janela | definir as variáveis antes do `SDL_Init` |
+| `SDL_HINT_APP_ID` não compila | é do SDL3 | no SDL2, `SDL_VIDEO_X11_WMCLASS` e `SDL_VIDEO_WAYLAND_WMCLASS` |
+| o tema de ícones não achava o ícone instalado | um `icon-theme.cache` antigo vale enquanto `hicolor` não for mais nova; `gtk-update-icon-cache` falha sem `index.theme` | `touch` na pasta `hicolor` |
+| `xprop -name` mostrava a classe `mutter-x11-frames` | pega a moldura de decoração, não a janela | achar a janela filha com `xwininfo -root -tree` e usar `xprop -id` |
+| o heredoc do `AppRun` terminava antes da hora | o script de empacotamento escreve um `AppRun` que tem outro heredoc | delimitadores diferentes (`'APPRUN'` por fora) |
+| `Text file busy` ao refazer um AppImage | o arquivo estava aberto ou montado (`--appimage-mount` esquecido) | fechar o jogo ou encerrar o processo (por PID) e repetir |
+| os quatro ícones das fontes diferiam dos outros 16 | tinham sido gerados por uma versão mais antiga do `gen-icon.py` e nunca regerados | um só script, regerado para todos |
+| ícones de Gold, SoulSilver, White 2 e Blue sumiam sobre fundo claro | arredondamento sem contorno | contorno duplo e `icon-check` |
+
+## Interface e entrada
+
+| Sintoma | Causa | Correção |
+| --- | --- | --- |
+| mensagem sobreposta à última opção do menu | posições calculadas de baixo para cima com número fixo de linhas | calcular de cima para baixo (título, itens, mensagem, dicas; altura = itens + 6 linhas) |
+| Select do controle abria o menu e atrapalhava o jogo | Select é botão do jogo em vários títulos | só o Esc abre o menu |
+| o botão que confirmou o menu virava ação no jogo | continuava apertado ao voltar | ignorar os botões que estavam apertados ao sair do menu até soltarem |
+| espera de áudio terminava cedo na câmera lenta | o limite de espera (40 ms) era menor que um quadro lento | escalar o limite e o tamanho da fila com a velocidade |
+| gatilho "apertado pela metade" no teste | no SDL o repouso do gatilho é o valor mínimo (-32768), não 0 | soltar o gatilho virtual em -32768 |
+| o teste quebrou ao plugar um controle de verdade | supunha que o primeiro controle aberto era o virtual | só abrir dispositivos virtuais (`SDL_JoystickIsVirtual`) |
+| o reamostrador contava amostras erradas | aceita até 4096 quadros por chamada | alimentar um bloco por quadro de vídeo (cerca de 735) |
+| testes em paralelo colidiam | o `input_test` usava um arquivo fixo em `/tmp` | um arquivo por processo |
+| `strdup` e `M_PI` indefinidos | `-std=c11` estrito não declara extensões POSIX | `SDL_strdup` e uma constante (o projeto usa `gnu11`) |
+
+## Emulação
+
+| Sistema | Sintoma | Causa e correção |
+| --- | --- | --- |
+| Game Boy | tabela de máscaras de leitura do APU deslocada 1 byte; NR43 lido no registrador errado | erro de indexação (NR43 é o byte 0x12 a partir de FF10); conferir endereço por endereço e testar com o jogo tocando |
+| Game Boy | o Yellow era recusado | cartucho MBC5 (0x1B); acrescentado o MBC5, e uma ROM sintética de 8 MiB prova o bit 8 do banco |
+| Game Boy Color | `No windows available for popping` depois de salvar | o estado de teste não incluía a SRAM, onde o jogo guarda a pilha de janelas |
+| GBA | `cmp` com Rd = r15 e S desviava errado | copiar SPSR para CPSR nesse caso |
+| GBA | save em SRAM/Flash gravava no lugar errado | escrita de 16 ou 32 bits no cartucho grava o byte exato, com o valor deslocado |
+| GBA | IRQ de teclas disparava sozinha | avaliar KEYCNT só quando o byte alto é escrito |
+| GBA | som estourava ou distorcia | acumulador `int64` e `apu_step` em fatias de 64 ciclos |
+| DS | tela branca em todos os jogos | WRAMCNT = 0 no boot; os jogos usam a WRAM em `0x037F8000` no ARM7 |
+| DS | save corrompido, jogo começa em NEW GAME | o comando `0x0A` da Flash apagava a página; deve só sobrescrever os bytes enviados |
+| DS | toque ignorado | CRC das configurações do usuário errado no firmware sintético |
+| DS | "A communication error has occurred" | biblioteca WL sem chip Wi-Fi e CRC16 do firmware errado |
+| DS | registrador de 16 bits escrito como palavra apagava a vizinha | máscara de bytes do acesso em todo registrador |
+| DS | estado salvo do depurador dava comportamento absurdo | estado mutável em `static` (o SPU); estado antigo depois de mudar a struct |
+
+## Relógio
+
+| Sintoma | Causa | Correção |
+| --- | --- | --- |
+| o jogo de Game Boy Color mostrava hora errada com "Igual ao PC" | o jogo soma um "início" guardado no save ao contador | o motor acha o `FixTime` na ROM e corrige o contador |
+| o jogo de GBA mostrava hora errada | o jogo mostra `chip − deslocamento` | o chip diz horário do console mais o deslocamento |
+| Cartão de Treinador do DS com "Jan. 01, 2000" | o RTC era lido um bit atrasado | o chip entrega o bit na descida do relógio |
+| estouro com deslocamentos enormes | soma com sinal | aritmética sem sinal e teste de regressão |
+
+## Conexão entre janelas
+
+| Sintoma | Causa | Correção |
+| --- | --- | --- |
+| a rota automática nunca achava uma porta | o estado da busca era só (x, y), que se repete entre mapas | a chave inclui o identificador do mapa |
+| portas não eram detectadas | esperar pouco depois de andar | esperar pelo menos 40 quadros para o mapa novo carregar |
+| a busca estourava a memória | busca irrestrita no mapa inteiro | restringir aos mapas permitidos |
+| o personagem andava para o lugar errado no GBA | o primeiro passo numa direção nova só vira o personagem | um toque extra a cada mudança de direção |
+
+## Trabalho com o código
+
+- Editar **um** lugar: um defeito do motor é corrigido em `systems/<sistema>/src`; um do menu, relógio, configurações ou link em `common/src`. Na
+  época das 20 cópias, o `rsync --delete` apagava edições feitas num irmão.
+- Não usar `make clean` por reflexo: apaga o `appimagetool` e as ROMs de teste baixadas.
+- Ao conferir saves por hash, rodar o `sha256sum -c` de dentro de `~/.local/share` (os caminhos são relativos).
+- Um teste de unidade que simula um periférico deve reproduzir a **ordem das operações** do jogo, não só os valores.

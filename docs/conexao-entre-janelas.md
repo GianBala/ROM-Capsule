@@ -1,0 +1,112 @@
+# Conexão entre janelas (troca de Pokémon)
+
+Quando duas janelas de jogos da **mesma geração** estão abertas, elas simulam o cabo link dos consoles, e o jogador pode trocar Pokémon
+entre elas. Vale para Game Boy, Game Boy Color e Game Boy Advance. O DS não tem a conexão: o Wi-Fi e o infravermelho dele não são simuláveis
+nem verificáveis aqui, e o código foi removido.
+
+## Como usar
+
+1. Abra um jogo e, noutra janela, abra o mesmo jogo com `--perfil 2` (no AppImage: botão direito no ícone, "Abrir perfil 2"). Cada perfil
+   tem o seu save. Também funciona com dois jogos diferentes da mesma geração (Red e Blue, por exemplo), mas só jogos iguais foram trocados
+   de verdade (ver [Verificação](#verificação)).
+2. A conexão vem ligada (menu: "Cabo link"). O título da janela mostra o estado: "aguardando outro jogo" ou "conectado com <jogo>".
+3. Dentro do jogo, vá ao local de troca (Cable Club, sala de troca, balcão da troca) nas duas janelas e siga o fluxo da geração (abaixo).
+4. `--no-link` desliga a conexão naquela janela; `--link` a liga e vale mais que o arquivo de configurações.
+
+## Desenho
+
+**Ponto de encontro.** Cada geração tem um socket Unix em `$XDG_RUNTIME_DIR/pokemon-native/link-<geração>.sock` (tipo `SOCK_SEQPACKET`,
+pasta com permissão 0700, só o mesmo usuário, um único par; o terceiro a se conectar recebe `BUSY` com o nome de quem já está lá). Uma das
+janelas abre o ponto de encontro e fica esperando (é o "pai" do cabo no GBA); a outra se conecta. Nada passa pela rede.
+
+**Geração.** O código não compara ROM nem versão: o critério é só a geração (`SYS_GEN` do sistema, que vira `GAME_GEN` em `game.h`):
+
+| Geração | Jogos | Janela W |
+| --- | --- | --- |
+| `gb1` | Red, Blue, Yellow | 2048 pontos de 4,19 MHz |
+| `gb2` | Gold, Silver, Crystal | 2048 pontos de 4,19 MHz |
+| `gba3` | Ruby, Sapphire, Emerald, FireRed, LeafGreen | 1024 ciclos de 16,78 MHz |
+
+Gerações diferentes nunca se conectam (nomes de socket diferentes). Se o par é aceitável para o jogo (por exemplo Ruby e FireRed trocarem)
+é decisão do próprio jogo.
+
+**Mensagens.** Tamanho fixo (`LinkMsg`, para o `SOCK_SEQPACKET` preservar as fronteiras; qualquer outro tamanho derruba a conexão), com
+magia `PKLN` e versão 1. Tipos: `HELLO` (nome do jogo e perfil), `TIME`, `PAUSE`, `RESUME`, `BYE`, `BUSY`; a partir de 16, mensagens do
+aparelho (serial, SIO), que vão para uma fila de 64 posições. Se a fila encher (o aparelho não consome), a conexão cai em vez de perder
+evento. Sem notícias do par por 10 s, a conexão cai por tempo limite (salvo se o par estiver em pausa).
+
+**Passos travados (lockstep).** As duas máquinas contam o tempo na mesma unidade (ciclos) a partir do instante da conexão. Cada uma só
+avança enquanto o seu tempo for menor que o último tempo informado pelo par mais a janela W. Todo evento do aparelho (por exemplo, o
+mestre começar a transferir um byte) demora mais que W para chegar ao outro lado (a duração é de pelo menos 2W), então quem recebe nunca já
+passou do instante em que o evento precisa valer. O motor para (`link_waiting`) quando o par ainda não chegou, e o laço espera sem desenhar.
+O tempo informado é publicado a cada W/2 (ou na hora, quando a máquina está bloqueada).
+
+**Pausa.** Com o menu aberto, a janela avisa `PAUSE`; o par espera e não conta o tempo limite. O texto "Aguardando o outro jogo (menu aberto)"
+aparece na outra janela.
+
+**Avisos.** Conectou, desconectou e "Conexão perdida" aparecem por 3 s no canto da janela e no título.
+
+### Game Boy e Game Boy Color (`systems/gb*/src/serial.c`)
+
+A porta serial (`SB` e `SC`) conversa com o par. Um lado é o **mestre** (relógio interno, `SC = 0x81`) e o outro o **escravo** (relógio externo,
+`SC = 0x80`); cada transferência troca um byte nos dois sentidos e termina com a interrupção serial.
+
+- O mestre manda `SER_START{t0, byte, duração}`. O escravo olha o próprio estado em t0: se estava armado, recebe o byte e completa em
+  t0 + duração; se não estava, nada acontece.
+- Cada lado manda `SER_STATE{t, SB, armado}` sempre que escreve em SB ou SC. Quando o mestre completa, usa o que o par tinha em t0: armado, devolve o
+  SB dele; senão, `0xFF` (a linha fica no nível alto, como no aparelho sem cabo).
+- Dois mestres ao mesmo tempo: nenhum troca nada, os dois leem `0xFF`. Cabo puxado no meio vira "sem par". Sem o par, uma transferência de
+  mestre termina sozinha em 4096 pontos com `SB = 0xFF`.
+
+### Game Boy Advance (`systems/gba/src/serial.c`)
+
+Os jogos trocam e lutam pelo modo multijogador de 16 bits do SIO (`SIOCNT`, `SIOMULTI0..3`, IRQ no bit 14): o pai começa a transferência;
+no fim, `SIOMULTI0` tem o valor do pai e `SIOMULTI1` o do filho (`0xFFFF` onde ninguém respondeu). O pai é a janela que abriu o ponto de
+encontro; a outra é o filho 1. Mensagens `SIO_START{t0, valor, duração}` e `SIO_STATE{t, valor, em-multijogador}`; sem par, uma
+transferência como pai termina sozinha (tudo 1) e como filho nunca termina.
+
+## O que o jogo exige (descoberto no jogo real, não é defeito do motor)
+
+Em todas as gerações, a conexão só "pega" quando o próprio jogo está num ponto de troca nas duas janelas ao mesmo tempo. Foi aqui que mais
+tempo se perdeu: parecia que o motor não conectava, e era o jogo recusando.
+
+1. **Primeira geração (Red, Blue, Yellow).** O atendente do Cable Club só funciona com a **Pokédex** (sem ela: "We're making preparations.
+   Please wait."). Depois do "Welcome", o jogo tenta cerca de 90 quadros (mestre `SC = 0x81` e escravo `SC = 0x80` por quadro): os **dois
+   jogadores precisam falar com o atendente quase juntos**, senão aparece "This area is reserved for 2 friends...". Em seguida: aviso de
+   salvar → "Where would you like to go?" → TRADE CENTER. Na sala o jogo não abre o menu sozinho: cada jogador vira para a mesa (o mestre
+   para a direita, o escravo para a esquerda) e aperta A; depois, A no Pokémon → STATS/TRADE → "will be traded" → animação → "Take good care of...".
+2. **Segunda geração (Gold, Silver, Crystal).** A recepcionista só abre depois de um **evento da história** (flag de evento `0x1F`; sem ele:
+   "TRADE MACHINE is being adjusted"). Ordem: A na recepcionista → "Would you like to trade?" (YES) → "Please wait." (precisa do outro lado
+   quase junto) → aviso de salvar → "Please come in" → sala. Cada jogador anda até o **próprio banco** (o da esquerda: esquerda e cima três
+   vezes e vira para a direita; o outro: direita duas vezes, cima três vezes e vira para a esquerda), A na mesa → tela de troca → A no
+   Pokémon → STATS/TRADE → "Trade X for Y?" YES → animação → "Trade completed!".
+3. **Terceira geração (GBA).** O balcão da troca só abre com a **Pokédex** (vem do Prof. Birch depois de vencer a May na Rota 103 e voltar ao
+   laboratório; antes: "undergoing inspections"), e a **troca exige pelo menos dois Pokémon**. Depois do aviso de salvar, o líder vê "Start
+   link with 2 players" e o outro "Awaiting linkup..."; na sala, cada avatar anda até o lado da cadeira (o primeiro passo numa direção nova
+   só vira o personagem). Para testar, um Pokémon extra pode ser clonado na RAM, e o apelido de um dos lados mudado para identificar a troca.
+
+## Verificação
+
+| Geração | Teste automático | Jogo real |
+| --- | --- | --- |
+| GB | `link_test` (sockets de verdade, lockstep, pausa, tempo limite, mensagens inválidas, lixo aleatório; 36 checagens), programas sintéticos no `engine_test`, mutação | **Red↔Red**: a troca completou; espécie, apelido e treinador trocaram de lado nos dois processos |
+| GBC | idem | **Gold↔Gold**: "Trade completed!"; os dois saves foram regravados com o Pokémon trocado |
+| GBA | idem (SIO multijogador) | **Ruby↔Ruby**: "Bye-bye, ...! / Take good care of ...!" nos dois lados; o Pokémon de cada processo foi para o outro |
+| DS | não se aplica | não implementado |
+
+Também há `make GAME=<Jogo> e2e-link` (Xephyr): abre duas janelas (perfis 1 e 2), confere que as duas mostram "conectado com ..." e que
+fechar uma faz a outra voltar a "aguardando outro jogo". Passa em Red, Gold e Ruby.
+
+**Não verificado.** Combinações de jogos diferentes (Gold↔Crystal, Ruby↔Sapphire, Ruby↔FireRed, Red↔Blue) usam o mesmo socket, mas a
+aceitação depende do jogo e não foi testada. Time Capsule (segunda geração) e Mystery Gift ficaram de fora. Batalhas por cabo não foram
+testadas. As trocas reais foram feitas com jogos novos criados para o teste (saves numa pasta de rascunho), nunca com os saves do usuário.
+
+## Defeitos e lições
+
+- **"A troca nunca conecta" não era do motor.** Na primeira geração faltava a Pokédex, os dois jogadores precisam chegar quase juntos e a mesa
+  da sala exige virar o personagem; na terceira, a Pokédex e dois Pokémon. Antes de culpar o motor, ler o código do jogo.
+- **BFS de rota precisa do mapa na chave.** Os scripts de teste que andam pelos jogos erraram por usar só (x, y) como estado: as coordenadas se
+  repetem entre mapas e portas nunca eram detectadas. A chave precisa incluir o identificador do mapa e a detecção de porta precisa esperar o
+  mapa novo carregar (pelo menos 40 quadros).
+- **Eventos de história bloqueiam a rota** (a mãe intercepta na saída norte de Littleroot, a May bloqueia a saída sul de Oldale): é preciso
+  passar pelos diálogos primeiro.

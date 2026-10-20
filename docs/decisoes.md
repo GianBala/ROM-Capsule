@@ -1,0 +1,61 @@
+# Registro de decisões
+
+Cada decisão importante, com a alternativa descartada e o motivo. A mais recente prevalece: o usuário reabre decisões quando quer, e a de
+18/10/2026 (unificar o código) substituiu a anterior (cópia por jogo).
+
+## Produto
+
+| Decisão | Alternativa descartada | Motivo |
+| --- | --- | --- |
+| Escrever os emuladores em C com SDL2 | usar um emulador pronto (mGBA, SameBoy) | controle total do código, binário pequeno (cerca de 90 KB no começo) e uma base própria testável |
+| Um AppImage por jogo, com a ROM embutida | pedir o caminho da ROM ou abrir um seletor na primeira execução | clique e jogue, sem configuração; o custo é não poder distribuir o arquivo |
+| Embutir só a `libSDL2` | embutir também X11, áudio e libc | AppImage pequeno; o SDL carrega os drivers do sistema |
+| O AppImage se integra sozinho ao desktop a cada execução | exigir um instalador ou o AppImageLauncher | ícone certo na barra e na pasta sem passo extra; o custo é escrever em `~/.local/share` (reversível: PKG-09) |
+| Configurações e saves em `~/.local/share/<DIR>/` | `~/.config` | uma pasta só para saves e configurações, a que o `SDL_GetPrefPath` já entrega |
+| Só o Esc abre o menu | abrir também com o Select do controle | o Select é botão do jogo (pedido do usuário) |
+| Som acompanha a velocidade (o tom muda) | esticar o tempo preservando o tom | simples, exato e previsível; esticar sem mudar o tom exigiria um algoritmo bem mais complexo |
+| Turbo padrão 4x e "Máx" sem som | Máx como padrão | Máx não tem velocidade definida, então não há tom que faça sentido |
+| Volume com curva quadrática, em passos de 10 | curva linear | 50% soa como "metade" e não como "quase tudo" |
+| Fonte bitmap embutida, gerada de uma TTF livre | `SDL_ttf` | sem dependência nova e sem arquivo de fonte para empacotar |
+| O mouse é a caneta do DS | exigir tela sensível ao toque | pedido do usuário; funciona em qualquer monitor |
+
+## Motores
+
+| Decisão | Alternativa descartada | Motivo |
+| --- | --- | --- |
+| Tempo por instrução com PPU por linha (Game Boy e Color) | precisão de ciclo | os jogos de Pokémon funcionam; o custo de ciclo seria trabalho sem ganho aqui |
+| BIOS simulada (HLE) no GBA e no DS; estado pós-boot no Game Boy | exigir arquivos de BIOS | nada a fornecer nem a distribuir |
+| Reaproveitar o motor do Game Boy no Color | motor separado do zero | a CPU é a mesma; o trabalho novo ficou no modo Color, no relógio e na prova |
+| Motores GBA e DS novos | adaptar o motor SM83 | outras CPUs, outros barramentos, outros periféricos |
+| Relógio do jogo alinhado achando o código dele na ROM (padrões de bytes) | tabela de endereços por jogo | vale para Gold, Silver e Crystal, e para Ruby, Sapphire e Emerald, sem tabela para manter |
+| Wi-Fi do DS fictício, sem rede | simular rede | não é verificável aqui; só o que a biblioteca do jogo confere |
+| Sem conexão entre janelas no DS | tentar Wi-Fi local | Wi-Fi e infravermelho não são simuláveis nem verificáveis aqui; o código foi removido |
+| 3D do DS por software, aproximado | GPU | portável e testável sem janela; as aproximações estão listadas como limitação |
+| Não usar o REA para a engenharia reversa das ROMs | analisar as ROMs com o REA | o REA não cobre a CPU SM83 nem ROMs `.gb` (rejeitou o arquivo como formato não suportado) |
+
+## Estrutura do código
+
+| Decisão | Alternativa descartada | Motivo |
+| --- | --- | --- |
+| **Unificar o código (18/10/2026):** um motor por sistema, código comum, uma pasta enxuta por jogo | manter 20 cópias do motor replicadas por `replicate.py` | a duplicação só custava trabalho repetido (531 arquivos e 138.673 linhas viraram 69 e 18.179) sem benefício para o jogador; a independência que importava era a de **execução** (save, configuração, perfil, ícone, atalho) e foi mantida |
+| Manter as 20 pastas `Pokemon-<Jogo>/` no mesmo lugar | mover para `games/<Jogo>/` | as 37 entradas `.desktop` do usuário apontam para `Pokemon-<Jogo>/dist/*.AppImage` |
+| `game.conf` (sintaxe de shell) lido pelo Makefile e pelos scripts | `game.h` escrito à mão por jogo e `replicate.py` com regex | uma fonte da verdade; `game.h` é gerado, nunca editado |
+| `machine.h` com a tabela de botões (`BUTTONS`) e flags `HAS_LINK`/`HAS_SCREENS` | `#if` espalhado pelo código comum; arquivos de configurações e menu por sistema | `settings.c` e `menu.c` ficaram iguais nos quatro sistemas; o que difere está num lugar só |
+| `main_single.c` compartilhado por Game Boy, Color e GBA, com `machine_hooks.h` | um `main.c` por sistema | as diferenças eram só tipos, o jeito de rodar um quadro, salvar e ler o relógio |
+| O DS mantém o `main.c` e reaproveita `frontend.c` | forçar o DS no `main_single.c` | o DS tem duas telas, toque e reinício da máquina; o laço é outro, mas os auxiliares (controles, turbo, perfil) são comuns |
+| Deixar os núcleos do Game Boy e do Color separados | fundi-los num motor só | o Color é um superconjunto, mas fundir mexe em três jogos já verificados e muda os tipos de cartucho aceitos; fica como trabalho futuro |
+| Um conjunto de testes por sistema, não por jogo | rodar a suíte em cada um dos 20 jogos | o motor é o mesmo; o jogo de referência do sistema só fornece o `game.h` |
+| `input_test` compartilhado entre Game Boy e Color; os de GBA e DS próprios | um teste único para todos | os de GBA e DS testam botões que o Game Boy não tem; fundir seria reescrever |
+| Downloads de ROMs de teste e do `appimagetool` em `build/` na raiz, compartilhados | um por jogo | evita 20 cópias e 20 downloads |
+
+## Processo
+
+| Decisão | Alternativa descartada | Motivo |
+| --- | --- | --- |
+| Verificação por mutação, com a base obrigada a passar e `RECUSADA` contando como falha | confiar nos testes que passam | testes que passam de primeira escondem lacunas; mutações com texto desatualizado passavam em silêncio |
+| Capturas determinísticas com hash como impressão digital do comportamento | comparar imagens a olho | prova que uma refatoração não mudou o que os jogos desenham |
+| Validar periféricos com o que o jogo manda (logar) | validar só com testes escritos pelo autor | o RTC do DS foi implementado duas vezes errado por isso |
+| Contar como verificado só o que foi executado | contar o que "deve funcionar" | cada documento separa verificado, derivado do código e não verificado |
+| ROMs de teste de terceiros baixadas para `build/` com SHA-256 fixo | versioná-las | licenças variadas e o rockwrestler sem licença declarada |
+| Um `.gitignore` na raiz bloqueando ROM, AppImage, `build/`, `dist/`, saves | um por pasta | uma regra só; conferido num espelho com `git init` |
+| Conventional Commits, um commit por unidade de trabalho | commits grandes | histórico legível (aplica-se quando houver repositório) |

@@ -1,0 +1,223 @@
+# Testes e verificação
+
+Este documento descreve como o projeto é verificado, como rodar cada verificação, o que cada uma prova e o que continua sem verificação.
+A regra que vale em tudo: **relatar o que foi teste automático, o que foi jogo real e o que não foi verificado, sem misturar.** Um teste
+que passa de primeira merece desconfiança; por isso existe a verificação por mutação.
+
+## Os níveis
+
+| Nível | O que é | O que prova | O que não prova |
+| --- | --- | --- | --- |
+| 1. Testes do motor | programas e cartuchos sintéticos, sem ROM de jogo nem janela | a semântica de cada peça (CPU, memória, DMA, save, relógio...) conforme o autor a entendeu | que o aparelho real se comporta assim |
+| 2. ROMs de terceiros | Blargg, Matt Currie, SameSuite, jsmolka, rockwrestler | que a emulação concorda com quem já a conferiu num aparelho | jogos específicos |
+| 3. Capturas determinísticas | 1400 quadros sem janela de cada jogo, hash das imagens | que uma mudança não alterou o que os jogos desenham | que o que desenham está certo (só que não mudou) |
+| 4. Jogo real | executar o jogo (sem janela, com um executor que injeta botões e salva quadros, ou em janela) e olhar | que o jogo funciona até aquele ponto | o resto do jogo |
+| 5. Janela real | Xephyr + python-xlib com a janela de verdade | que perfil, link e toque funcionam no laço da janela | som, controle físico |
+| 6. Mutação | planta defeitos conhecidos numa cópia e confere que algum teste falha | que os testes de verdade detectam o defeito | defeitos que ninguém imaginou |
+
+Nunca foram verificados por uma pessoa: o som (só medido por números), os controles físicos (só o controle virtual do SDL) e a aparência do ícone
+na barra de tarefas. Nenhum motor foi comparado com um aparelho real.
+
+## Como rodar
+
+```sh
+make test                  # nível 1: as suítes dos 4 sistemas (SYS=nds para uma só)
+make test-roms             # nível 2: ROMs de terceiros (baixa na primeira vez; SYS= para uma só)
+make fuzz-clock            # fuzz do relógio e das configurações sob ASan/UBSan
+make all-games             # compila os 20 (precisa antes das capturas)
+make capturas DEST=/tmp/cap BASE=docs/referencia     # nível 3: compara com a referência
+common/scripts/mutation-check.py gb                  # nível 6 (gb, gbc, gba, nds); filtro opcional por nome
+make GAME=Red e2e-perfil e2e-link                    # nível 5 (PYTHON=/caminho/do/venv/bin/python)
+make GAME=Diamond e2e                                # nível 5: toque do mouse no DS
+make docs-check                                      # links, âncoras e tabelas desta documentação
+```
+
+## Nível 1: as suítes do motor
+
+`make test SYS=<sistema>` compila e roda três executáveis (o terceiro só nos sistemas com conexão entre janelas). Contagens de 18/10/2026:
+
+| Sistema | `input_test` | `engine_test` | `link_test` | Total |
+| --- | --- | --- | --- | --- |
+| Game Boy | 255 | 27 | 36 | 318 |
+| Game Boy Color | 255 | 126 | 36 | 417 |
+| Game Boy Advance | 234 | 158 | 36 | 428 |
+| Nintendo DS | 279 | 391 | — | 670 |
+
+- **`input_test`**: controle virtual do SDL (`SDL_JoystickAttachVirtual`) e eventos simulados; remapeamento, menu (incluindo "Data e hora"),
+  turbo, volume, reamostrador de áudio, configurações (leitura tolerante, gravação), perfil, relógio e, no Game Boy e Color, o carregamento
+  dos tipos de cartucho. Inclui o `main` real (`#include "main_single.c"`) para alcançar as funções do frontend. Roda sem janela
+  (`SDL_VIDEODRIVER=dummy`) e só abre dispositivos virtuais, para não quebrar com um controle de verdade plugado.
+- **`engine_test`**: o motor com cartuchos e programas sintéticos. No DS, programas ARM/Thumb escritos à mão em
+  `systems/nds/tests/engine_progs.txt`; no GBA e no Color, ROMs montadas na hora. Cada seção usa uma máquina nova.
+- **`link_test`** (`common/tests/link_test.c`): a camada da conexão com sockets Unix de verdade: encontro, lockstep, pausa, tempo limite,
+  mensagens inválidas e lixo aleatório.
+- Os testes escrevem arquivos temporários com nome único por processo (um arquivo fixo em `/tmp` fez testes em paralelo colidirem).
+
+Uma saída com mensagens como `error: unsupported cartridge type 0x00` ou `error: cannot write save` é **esperada**: são os próprios testes
+provocando o erro. O que conta é a linha final (`todos os testes passaram`) e o código de saída.
+
+**Como contar as checagens.** Cada checagem imprime `ok: <descrição>` ou `FALHOU: <descrição>`. Conte com a saída padrão apenas
+(`./build/gba/engine_test 2>/dev/null | grep -c '^ok:'`): misturar stdout e stderr pode juntar duas linhas e subcontar uma.
+
+## Nível 2: ROMs de terceiros
+
+| Sistema | Pacote | Itens | Resultado |
+| --- | --- | --- | --- |
+| Game Boy Color (e DMG, que o motor Color roda) | [c-sp/game-boy-test-roms](https://github.com/c-sp/game-boy-test-roms) v7.0; SHA-256 do zip fixo | Blargg `cpu_instrs` (11), `instr_timing`, `halt_bug`; `cgb-acid2`, `dmg-acid2`; `mbc3-tester`; `rtc3test` (3); SameSuite `dma` (4) | 23 de 23 |
+| Game Boy Advance | [jsmolka/gba-tests](https://github.com/jsmolka/gba-tests) (MIT) | arm, thumb, memory, bios, save none, sram, flash64, flash128, unsafe | todas passam |
+| Nintendo DS | rockwrestler ([RockPolish/rockwrestler](https://github.com/RockPolish/rockwrestler), commit b0067a06) | testes de CPU, memória, VRAM, TCM, DMA... | 23 de 23 |
+
+As ROMs são baixadas por `systems/<sistema>/scripts/fetch-*-tests.sh` para `build/<sistema>-tests/` com o SHA-256 conferido (se não bater, o
+arquivo é apagado e o script falha) e nunca entram no repositório. O rockwrestler não tem licença declarada, por isso só existe em `build/`.
+Não há ROM de terceiros para o Game Boy original puro (rodam no motor do Color) nem outra útil para o DS (a lista do GameTechWiki estava
+bloqueada pelo Cloudflare). As ROMs de som (`dmg_sound`, `cgb_sound`) e de temporização fina (Mooneye, `mem_timing`) não foram usadas.
+
+## Sanitizadores (ASan, UBSan, LeakSanitizer)
+
+- **DS:** na revisão de 17/10, as suítes, a ROM de teste e os nove jogos passaram sob ASan/UBSan/LeakSanitizer sem acesso fora dos limites nem vazamento.
+- **Game Boy, Color e GBA:** as suítes não tinham sido rodadas com sanitizadores. Uma revisão independente de 18/10 as rodou: com `ASAN_OPTIONS=detect_leaks=0` as 11
+  suítes passam; com os vazamentos ligados, o `input_test` do Game Boy falha (7.340.032 bytes vazados nas falhas de carga, C16). Não há aprovação completa com
+  sanitizadores nesses sistemas, e os executores de reprodução acharam comportamento indefinido que as suítes não cobrem
+  ([defeitos-conhecidos.md](defeitos-conhecidos.md)).
+- Para repetir: compile as suítes com `-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all` e rode **sem** desligar a detecção de vazamentos.
+
+## Fuzz do relógio e das configurações
+
+`make fuzz-clock` compila `common/tests/fuzz_clock.c` com `-fsanitize=address,undefined` e roda 50.000 casos por sistema: datas, passos de campo,
+deslocamentos enormes e arquivos de configuração aleatórios, conferindo as invariantes (data sempre dentro de 2000–2099, dia dentro do mês,
+leitura tolerante). Achou um estouro com deslocamentos enormes (corrigido com aritmética sem sinal e um teste de regressão).
+
+## Nível 3: capturas determinísticas
+
+`common/scripts/capturas.sh DESTINO [BASE]` (ou `make capturas`) roda cada um dos 20 jogos sem janela por 1400 quadros, apertando Start (quadro
+300), A (500), A (800) e Start (1000), e grava três imagens PPM (quadros 400, 900 e 1399). O `SHA256SUMS` com os 60 hashes é a impressão digital do
+comportamento. Saves e configurações vão para `DESTINO`, nunca para os do usuário.
+
+**O script não aprova por imagens velhas.** No começo ele apaga imagens, logs, saves, configurações e hashes de execuções anteriores em `DESTINO`; se
+algum jogo não tiver binário ou ROM, sair com erro ou não deixar as três imagens, ele sai com código 1 e **não** gera os hashes. (Uma versão anterior mantinha as
+imagens antigas e podia dizer "IGUAIS" com o jogo falhando; corrigido em 18/10/2026 depois de apontado numa revisão independente.)
+
+- A referência está em [referencia/SHA256SUMS](referencia/SHA256SUMS). `make capturas DEST=/tmp/cap BASE=docs/referencia` roda tudo e diz
+  "IGUAIS" ou lista os hashes que mudaram.
+- É determinística: o mesmo resultado em execuções feitas horas depois (os relógios não entram nesses quadros).
+- **Quando a referência deve mudar:** uma mudança que altera de propósito o que um jogo desenha (por exemplo, um conserto de vídeo) muda os hashes
+  daquele jogo. Confira as imagens e só então regere a referência: rode `make capturas DEST=/tmp/cap` (numa pasta fora do projeto, porque as 60
+  imagens ocupam vários MiB) e copie só o `/tmp/cap/SHA256SUMS` para `docs/referencia/`.
+- Os hashes só valem para as ROMs listadas em [jogos.md](jogos.md#as-roms-usadas).
+- Foi esta verificação que provou que a unificação do código (de 20 cópias para um motor por sistema) não mudou nada: as 60 capturas ficaram
+  idênticas antes, durante e depois.
+
+## Nível 6: verificação por mutação
+
+`common/scripts/mutation-check.py <sistema> [filtro]` planta defeitos conhecidos numa cópia mínima do código (Makefile, `common/`, o sistema e o
+jogo de referência), compila, roda as suítes e diz, para cada defeito, "pego" (algum teste falhou, o build quebrou ou os testes travaram) ou
+"ESCAPOU" (nenhum teste falhou).
+
+- **As listas:** `systems/<sistema>/mutations.py` (defeitos no motor) e `common/mutations.py` (nos arquivos comuns: relógio, configurações, menu,
+  link, perfil). Cada entrada é `(nome, arquivo, texto antes, texto depois)`. Uma entrada de `common/mutations.py` com um quinto item (conjunto de
+  sistemas) só vale para esses (o link, por exemplo, só para `gb`, `gbc` e `gba`); sem ele, vale para todos e cada suíte tem de pegá-la.
+- **O arquivo `src/<x>`** vale para `systems/<sistema>/src/<x>` ou, se não existir lá, `common/src/<x>`.
+- **A troca é exata:** o texto antes precisa aparecer **uma única vez**. Se o código mudar e o texto sumir, a mutação é `RECUSADA` (conta como
+  falha), em vez de passar em silêncio. Nove mutações antigas estavam assim, sem que ninguém notasse, até a unificação.
+- **A base tem de passar:** antes de tudo, o harness roda a base sem defeito; se ela falhar, nenhuma mutação vale (código de saída 2). Sem
+  isso, um teste que já falhava faria todo defeito parecer "pego".
+- **Tempo limite:** cada suíte tem 120 s; um defeito que trava o laço (por exemplo, BitUnPack com largura 0) conta como "pego (os testes travaram)".
+- **Contagens de 18/10/2026:** Game Boy 33, Color 42, GBA 37 e DS 65 defeitos, todos pegos. **Ressalva:** "pego (o build quebrou)" conta como pego; se um
+  mutante simplesmente não compila, a contagem superestima a detecção por testes (separar mutante inválido de defeito detectado é trabalho futuro).
+
+**Como acrescentar uma mutação:** ache o trecho que um teste deveria proteger, escreva a troca que o quebra, rode
+`common/scripts/mutation-check.py <sistema> <nome>` e confira que o resultado é "pego por: <teste>". Se escapar, o que falta é um teste, não a
+mutação.
+
+## Nível 5: janelas reais
+
+Precisam de `Xephyr` e `python-xlib` num venv (`PYTHON=/caminho/do/venv/bin/python`). Cada teste abre o seu servidor X, injeta eventos e
+confere o que a janela mostra, com `HOME`, `XDG_DATA_HOME` e `XDG_RUNTIME_DIR` desviados para não tocar nos saves do usuário.
+
+| Alvo | O que confere | Jogos em que passou |
+| --- | --- | --- |
+| `e2e-perfil` | abre o mesmo jogo duas vezes com o mesmo save: a segunda janela mostra a caixa de aviso; com `--perfil 2` abre normal, com "(perfil 2)" no título (e "conectado" nos sistemas com link) | Red, Crystal, Ruby, Diamond |
+| `e2e-link` | duas janelas (perfis 1 e 2) se conectam e mostram "conectado com ..."; fechar uma faz a outra voltar a "aguardando outro jogo" | Red, Gold, Ruby |
+| `e2e` (DS) | o clique do mouse na tela de baixo vira o toque que o jogo registra (`touch down`, `touch up` com as coordenadas) | Diamond |
+
+## Verificação do AppImage
+
+Para cada AppImage gerado (feito em 18/10/2026 para os 20):
+
+1. `--appimage-extract` e comparar o SHA-256 da ROM embutida (`usr/share/<binário>/rom.*`) com o da ROM original;
+2. rodar sem janela com `HOME`, `XDG_DATA_HOME` e `XDG_RUNTIME_DIR` desviados e `SDL_VIDEODRIVER=dummy`:
+   `<AppImage> --headless --frames 300 --save /tmp/x.sav --shot 299:/tmp/x.ppm` deve imprimir a linha final sem `illegal_op` nem `undefined`;
+3. conferir os saves reais do usuário por hash antes e depois (`sha256sum -c` a partir de `~/.local/share`);
+4. com janela: abrir a partir de outra pasta, conferir a janela (`xwininfo -root -tree`, `xprop -id <janela> WM_NAME WM_CLASS _NET_WM_ICON`) e o
+   ícone (`gio info -a metadata::custom-icon`, `desktop-file-validate`).
+
+## Critérios de aceitação medidos (Pokémon Red, na criação)
+
+Referência para comparar ao repetir com outra ROM de Game Boy; os números são de 15–16/10/2026 e variam com a máquina.
+
+| Verificação | Resultado |
+| --- | --- |
+| núcleo roda o jogo (`--headless --frames 2200` com capturas) | sem opcode ilegal; tela de copyright, luta de abertura, título e o diálogo do Prof. Oak |
+| velocidade | 59,0 quadros por segundo em janela real (AppImage 58,6 a 59,0); cerca de 2700 sem janela; acima de 1000 no turbo Máx |
+| som (por dados) | 37,0 s para 2200 quadros; mudo antes da música; RMS cerca de 1800; sem corte |
+| entrada, menu, remapeamento, turbo, volume | testes automáticos; três defeitos introduzidos de propósito foram detectados |
+| laço real da janela | 180 quadros: normal 3,1 s; 2x 1,7 s; 0,5x 5,8 s; 16x 1,2 s; toque no modo Alternar 1,7 s contra 3,0 s no modo Segurar |
+| som acelerado | 2x e 4x: correlação 1,0000 com a decimação ideal; 0,5x: tom exatamente pela metade |
+| volume | energia a 80, 50 e 30%: 0,642, 0,254 e 0,091 do nível de 100% (esperado 0,64, 0,25 e 0,09); 0% sem som |
+| janela | título "Pokémon Red", classe `pokemon-red`, ícone 64x64 |
+| layout do menu | cabe em 320x288; acentos corretos (desenhado com renderizador de software em três tamanhos) |
+
+## Teste diferencial contra as referências
+
+Além dos níveis acima, há um teste **diferencial** (18/10/2026): o mesmo estado de vídeo aleatório (registradores, VRAM, OAM e, no DS, comandos de geometria) é aplicado ao nosso motor e ao mGBA ou ao melonDS, rodando uma ROM ociosa, e as imagens
+são comparadas. Ele mede a distância por recurso e é o critério de aceitação sugerido para igualar os motores às referências; as ferramentas e os resultados estão em [analise-referencias-2026-10-18/](analise-referencias-2026-10-18/README.md),
+e os catálogos em [analise-melonds-2026-10-18.md](analise-melonds-2026-10-18.md) e [analise-mgba-2026-10-18.md](analise-mgba-2026-10-18.md).
+Os testes Mooneye (75 ROMs) também foram rodados no mGBA para separar as lacunas reais (o mGBA passa, o nosso não: 32 em DMG e 30 em CGB) dos testes de outros modelos de aparelho.
+
+## Matriz do que foi verificado
+
+Legenda: ✓ verificado; — não verificado; n/a não se aplica. "Introdução" = chegou à introdução, ao título ou ao controle do personagem;
+"Troca" = troca real entre duas janelas.
+
+| Jogo | AppImage | Introdução | Salvar e continuar | Batalha | Relógio igual ao PC | Troca | Imagem × referência |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Red | ✓ | ✓ | ✓ | — | n/a | ✓ | ✓ mGBA |
+| Blue | ✓ | ✓ | ✓ | — | n/a | — | ✓ mGBA |
+| Yellow | ✓ | ✓ | ✓ | — | n/a | — | ✓ mGBA (cinza) |
+| Gold | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ mGBA |
+| Silver | ✓ | ✓ | ✓ | — | — | — | ✓ mGBA |
+| Crystal | ✓ | ✓ | ✓ | — | ✓ | — | ✓ mGBA |
+| FireRed | ✓ | ✓ | ✓ | ✓ | n/a | — | **F1** |
+| LeafGreen | ✓ | ✓ | ✓ | — | n/a | — | **F1** |
+| Ruby | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ mGBA |
+| Sapphire | ✓ | ✓ | ✓ | — | só pela ROM | — | ✓ mGBA |
+| Emerald | ✓ | ✓ | ✓ | — | só pela ROM | — | ✓ mGBA |
+| Diamond | ✓ | ✓ | ✓ | — | ✓ | n/a | **F5** |
+| Pearl | ✓ | ✓ | ✓ (save antigo) | — | — | n/a | ✓ melonDS (F5 provável) |
+| Platinum | ✓ | ✓ | — | — | — | n/a | ✓ melonDS (F5 provável) |
+| HeartGold | ✓ | ✓ | — | — | — | n/a | ✓ melonDS (F5 provável) |
+| SoulSilver | ✓ | ✓ | — | — | — | n/a | **F5** (título) |
+| Black | ✓ | ✓ | ✓ | — | — | n/a | **F2** |
+| White | ✓ | ✓ | — | — | — | n/a | **F2** |
+| Black 2 | ✓ | ✓ | ✓ | — | — | n/a | **F2** |
+| White 2 | ✓ | ✓ | — | — | — | n/a | **F2** |
+
+"Gravou" (já sem uso na tabela): salvou pelo menu do jogo, mas o CONTINUE depois de reabrir não foi anotado. "Imagem × referência": a imagem concorda com o mGBA (Game Boy, Color, GBA) ou com o melonDS (DS) nas cenas exercitadas pela revisão de [revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md); **F1**, **F2** e **F5** são os defeitos de imagem achados lá (aberto; F5 só foi visto no Diamond e no título do SoulSilver, e é provável nos demais jogos de DS com cidades). Red, Blue e Yellow: save real do usuário; FireRed a Emerald: save criado no jogo por roteiro e aberto nos dois motores; Pearl: save de outra sessão (não criado agora). "Só pela ROM": o endereço do deslocamento do relógio foi achado na ROM e testado em memória sintética, mas o jogo não foi rodado até mostrar a hora.
+"AppImage" significa: gerado, ROM embutida conferida e executado sem janela. "Batalha" é uma batalha jogada pelo jogador (a luta de abertura do Oak não conta).
+
+## Ferramentas de depuração fora do produto
+
+Durante a construção foram usadas ferramentas que **não** estão no repositório (viviam numa pasta de rascunho): executores interativos de cada
+motor (um comando por linha: rodar N quadros, apertar botão, tocar a tela, salvar captura, ler memória, salvar e carregar estado), um
+desmontador SM83 mínimo, instrumentações do motor que logam tudo o que o jogo manda a um periférico (foi assim que se achou o formato do RTC do DS),
+e roteiros que andam pelo jogo com busca em largura. Duas lições valem para quem recriá-las:
+
+- o **estado salvo** de teste precisa incluir a SRAM e refazer-se a cada mudança na struct do motor (estado antigo dá comportamento absurdo);
+- a busca de rota precisa do **identificador do mapa na chave** do estado, e a detecção de porta precisa esperar o mapa carregar.
+
+## O que nenhuma verificação cobre
+
+Carregadores de ROM e de save com arquivos truncados, tamanhos extremos e falhas de E/S (as suítes e o fuzz não os cobrem; ver
+[defeitos-conhecidos.md](defeitos-conhecidos.md)); velocidades mínima e máxima do frontend (0,1x); som ouvido por uma pessoa; controle físico; a aparência do ícone no desktop; outras distribuições Linux e versões mais antigas da glibc; jogos
+terminados do começo ao fim; recursos que o motor não tem (Wi-Fi e infravermelho do DS, EEPROM e sensor solar do GBA, Super Game Boy); comparação
+com aparelhos reais. Veja [limitacoes-e-futuro.md](limitacoes-e-futuro.md).

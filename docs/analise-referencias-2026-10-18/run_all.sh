@@ -1,27 +1,61 @@
 #!/bin/bash
-# run_all.sh [SEMENTES]: roda todas as famílias de cada sistema (motor do projeto x referência) e imprime a tabela de diferenças.
+# run_all.sh [SEMENTES]: roda todas as famílias de cada sistema (motor do projeto x referência) e imprime a tabela de diferenças (vídeo) e de níveis (som).
+# TH (padrão 0) é o limiar de cmp.py: com 0, "iguais" quer dizer pixel a pixel idênticos; as famílias com mistura de cores usam TH=8 (ver a nota de cada uma).
 H=$(cd "$(dirname "$0")" && pwd); B=${OUT:-$H/bin}; N=${1:-60}; T=${TMP:-$H/out}; mkdir -p "$T"
 fam() { # sistema rotulo família  (executor_ref executor_nosso rom flags_cmp)
   local sys=$1 label=$2 fam=$3 ref=$4 ours=$5 rom=$6 d="$T/$1_$3"; rm -rf "$d"; mkdir -p "$d"
   "$B/$ref" "$B/$rom" "$fam" 1 "$N" "$d"; "$B/$ours" "$B/$rom" "$fam" 1 "$N" "$d"
-  printf "%-4s %-46s fam %6d: " "$sys" "$label" "$fam"; python3 "$H/cmp.py" "$d" 1 "$N" | sed 's/; piores.*//'
+  printf "%-4s %-46s fam %7d: " "$sys" "$label" "$fam"; python3 "$H/cmp.py" "$d" 1 "$N" "${TH:-0}" | sed 's/; piores.*//'
 }
-# GBA (bits: 1 texto, 2 afim, 4 bitmap, 8 sprites, 16 janelas, 32 mistura, 64 mosaico, 256 sprites afins, 512 modo OBJ, 2048 256 cores,
-#       4096 matriz identidade, 8192/16384/32768 modo 3/4/5, 65536 sem fundos, 131072 10 sprites, 262144 sem quebra 2D)
+# GBA (bits: 1 texto, 2 afim, 4 bitmap, 8 sprites, 16 janelas, 32 mistura, 64 mosaico, 128 janela de OBJ, 256 sprites afins, 512 modo OBJ, 2048 256 cores,
+#       4096 matriz identidade, 8192/16384/32768 modo 3/4/5, 65536 sem fundos, 131072 10 sprites, 262144 sem quebra 2D, 524288 sprites sempre 1º alvo,
+#       1048576 sem espelhamento horizontal, 2097152 mapa pode cruzar os 64 KB da VRAM)
 fam GBA "fundos de texto" 1 fuzz_mgba fuzz_ours idle.gba; fam GBA "fundos afins" 2 fuzz_mgba fuzz_ours idle.gba
-fam GBA "texto + janelas" 16 fuzz_mgba fuzz_ours idle.gba; fam GBA "texto + mistura" 32 fuzz_mgba fuzz_ours idle.gba; fam GBA "texto + mosaico" 64 fuzz_mgba fuzz_ours idle.gba
-fam GBA "modo 3, identidade" $((4+8192+4096)) fuzz_mgba fuzz_ours idle.gba; fam GBA "modo 3, matriz aleatória (G3)" $((4+8192)) fuzz_mgba fuzz_ours idle.gba
+fam GBA "texto e afim com o mapa cruzando 64 KB" $((1+2097152)) fuzz_mgba fuzz_ours idle.gba; fam GBA "afim com o mapa cruzando 64 KB" $((2+2097152)) fuzz_mgba fuzz_ours idle.gba
+fam GBA "texto + janelas, sem espelhamento horizontal" $((16+1048576)) fuzz_mgba fuzz_ours idle.gba
+fam GBA "texto + janelas (o mGBA erra o tile espelhado cortado)" 16 fuzz_mgba fuzz_ours idle.gba
+TH=8 fam GBA "texto + mistura (nosso 5 bits, mGBA 8 bits: <= 1 nível)" 32 fuzz_mgba fuzz_ours idle.gba
+fam GBA "texto + mosaico" 64 fuzz_mgba fuzz_ours idle.gba
+fam GBA "modo 3, identidade" $((4+8192+4096)) fuzz_mgba fuzz_ours idle.gba; fam GBA "modo 3, matriz aleatória" $((4+8192)) fuzz_mgba fuzz_ours idle.gba
+fam GBA "modo 4, matriz aleatória" $((4+16384)) fuzz_mgba fuzz_ours idle.gba; fam GBA "modo 5, matriz aleatória" $((4+32768)) fuzz_mgba fuzz_ours idle.gba
 fam GBA "10 sprites sem quebra 2D" $((8+65536+131072+262144)) fuzz_mgba fuzz_ours idle.gba; fam GBA "10 sprites com quebra 2D" $((8+65536+131072)) fuzz_mgba fuzz_ours idle.gba
 fam GBA "10 sprites 256 cores, sem quebra 2D" $((8+2048+65536+131072+262144)) fuzz_mgba fuzz_ours idle.gba
-fam GBA "128 sprites (limite de ciclos)" $((8+65536+262144)) fuzz_mgba fuzz_ours idle.gba; fam GBA "modo 3 + 10 sprites (G1)" $((4+8192+4096+8+131072+262144)) fuzz_mgba fuzz_ours idle.gba
-# Game Boy / Color (1 fundo, 2 janela, 4 sprites, 8 sprites 8x16, 16 CGB, 32 rolagem, 64 10 sprites)
-fam GB "fundo + rolagem + janela" $((1+2+32)) fuzz_mgba_gb fuzz_ours_dmg idle_dmg.gb; fam GB "fundo + 10 sprites 8x8" $((1+4+64)) fuzz_mgba_gb fuzz_ours_dmg idle_dmg.gb
-fam GB "fundo + 40 sprites" $((1+4)) fuzz_mgba_gb fuzz_ours_dmg idle_dmg.gb
+fam GBA "10 sprites afins + modos de OBJ + mosaico" $((8+65536+131072+256+512+1024+2048)) fuzz_mgba fuzz_ours idle.gba
+fam GBA "128 sprites (limite de ciclos)" $((8+65536+262144)) fuzz_mgba fuzz_ours idle.gba; fam GBA "modo 3 + 10 sprites" $((4+8192+4096+8+131072+262144)) fuzz_mgba fuzz_ours idle.gba
+TH=8 fam GBA "sprites + janela de OBJ + mistura (o mGBA escurece o que não é alvo)" $((8+65536+131072+128+32)) fuzz_mgba fuzz_ours idle.gba
+TH=8 fam GBA "sprites + janela de OBJ, sprites sempre 1º alvo" $((8+65536+131072+128+32+524288)) fuzz_mgba fuzz_ours idle.gba
+# Game Boy / Color (o DMG usa os tons 0/85/170/255 e o mGBA 0/82/173/255: diferença de 3 níveis em todo pixel cinza, por isso TH=8 nas famílias do DMG)
+# (1 fundo, 2 janela, 4 sprites, 8 sprites 8x16, 16 CGB, 32 rolagem, 64 10 sprites, 128 paletas, 256 sem sprite atrás do fundo)
+TH=8 fam GB "fundo + rolagem + janela" $((1+2+32)) fuzz_mgba_gb fuzz_ours_dmg idle_dmg.gb; TH=8 fam GB "fundo + 10 sprites 8x8" $((1+4+64)) fuzz_mgba_gb fuzz_ours_dmg idle_dmg.gb
+TH=8 fam GB "fundo + 40 sprites (o mGBA erra o sprite atrás do fundo)" $((1+4)) fuzz_mgba_gb fuzz_ours_dmg idle_dmg.gb
+TH=8 fam GB "fundo + 40 sprites, sem sprite atrás do fundo" $((1+4+256)) fuzz_mgba_gb fuzz_ours_dmg idle_dmg.gb
 fam GBC "fundo + rolagem + janela" $((16+1+2+32)) fuzz_mgba_gb fuzz_ours_cgb idle_cgb.gb; fam GBC "fundo + 10 sprites 8x16" $((16+1+4+8+64)) fuzz_mgba_gb fuzz_ours_cgb idle_cgb.gb
-fam GBC "fundo + 40 sprites" $((16+1+4)) fuzz_mgba_gb fuzz_ours_cgb idle_cgb.gb
-# DS 2D (1 texto, 2 afim, 4 estendido, 8 sprites, 16 janelas, 32 mistura, 64 mosaico, 128 brilho, 256 10 sprites, 512 sem fundos, 8192 sem quebra 2D)
-for f in "1:texto" "2:afins" "4:estendidos e bitmap" "17:texto + janelas" "33:texto + mistura" "65:texto + mosaico" "129:texto + brilho principal" "$((8+256+512+8192)):10 sprites"; do
+fam GBC "fundo + 40 sprites (o mGBA erra o sprite atrás do fundo)" $((16+1+4)) fuzz_mgba_gb fuzz_ours_cgb idle_cgb.gb
+fam GBC "fundo + 40 sprites, sem sprite atrás do fundo" $((16+1+4+256)) fuzz_mgba_gb fuzz_ours_cgb idle_cgb.gb
+# DS 2D (1 texto, 2 afim, 4 estendido, 8 sprites, 16 janelas, 32 mistura, 64 mosaico, 128 brilho, 256 10 sprites, 512 sem fundos, 1024 256 cores, 2048 sprites afins,
+#        4096 modos de OBJ, 8192 sem quebra 2D)
+for f in "1:texto" "2:afins" "4:estendidos e bitmap" "17:texto + janelas" "33:texto + mistura" "65:texto + mosaico" "129:texto + brilho principal" "$((8+256+512+8192)):10 sprites" "$((8+256+512+1024+2048+4096)):10 sprites afins, 256 cores, modos de OBJ"; do
   fam DS2D "${f#*:}" "${f%%:*}" fuzz_ds2d_mel fuzz_ds2d_ours idle.nds; done
-# DS 3D (base 8192 = ambos os lados; +256 = 3 polígonos; +1 textura, +2 alfa, +4 iluminação, +16 bordas, +32 névoa, +64 AA, +128 tiras)
-for f in "8192:14 polígonos, cor de vértice" "8448:3 polígonos, cor de vértice" "8449:textura" "8450:translucidez" "8452:iluminação" "8464:bordas" "8480:névoa" "8512:anti-serrilhado" "8576:tiras"; do
+# DS 3D (base 8192 = ambos os lados; +256 = 3 polígonos; +1 textura, +2 alfa, +4 iluminação, +8 toon, +16 bordas, +32 névoa, +64 AA, +128 tiras, +512 teste de alfa,
+#        +1024 sombras, +2048 contorno, +4096 ortogonal, +65536 recorte nos seis planos)
+for f in "8192:14 polígonos, cor de vértice" "8448:3 polígonos, cor de vértice" "8449:textura" "8450:translucidez" "8452:iluminação" "8456:toon" "8464:bordas" "8480:névoa" "8512:anti-serrilhado" "8576:tiras" "8704:teste de alfa" "9216:sombras" "10240:contorno" "12288:ortogonal" "73728:recorte nos seis planos"; do
   fam DS3D "${f#*:}" "${f%%:*}" fuzz_ds3d_mel fuzz_ds3d_ours idle.nds; done
+# Som. Razão de RMS nosso/referência (1,000 = mesmo nível) e correlação do espectro; o estado fixo é um tom único, os demais são sorteados.
+# GBA (1-8 canais 1-4, 16/32 FIFO A/B, 128 volumes e mistura sorteados, 512 sem envelope, 2048 estado fixo: quadrada de 440 Hz)
+aud() { local sys=$1 label=$2 fam=$3 ref=$4 ours=$5 rom=$6 ro=$7 rr=$8 frames=${9:-30} d="$T/a_$1_$3"; rm -rf "$d"; mkdir -p "$d"
+  "$B/$ref" "$B/$rom" "$fam" 1 "$N" "$d" "$frames" 2>/dev/null; "$B/$ours" "$B/$rom" "$fam" 1 "$N" "$d" "$frames"
+  printf "%-4s %-46s fam %7d: " "$sys" "$label" "$fam"; python3 "$H/cmp_audio.py" "$d" 1 "$N" "$ro" "$rr"; }
+aud SOM-GBA "estado fixo: quadrada 440 Hz" 2049 afuzz_mgba afuzz_ours idle.gba 44100 32768
+aud SOM-GBA "canal de onda (sem envelope)" $((4+512)) afuzz_mgba afuzz_ours idle.gba 44100 32768
+aud SOM-GBA "quadrada 1 (sem envelope)" $((1+512)) afuzz_mgba afuzz_ours idle.gba 44100 32768
+aud SOM-GBA "FIFO A e B" 48 afuzz_mgba afuzz_ours idle.gba 44100 32768
+aud SOM-GBA "todos os canais e FIFOs, volumes sorteados (sem envelope)" $((63+512+128)) afuzz_mgba afuzz_ours idle.gba 44100 32768
+# DS (1 PCM8, 2 PCM16, 4 ADPCM, 8 PSG, 16 ruído, 32 mestre sorteado, 256 seno de 512 Hz); o melonDS entrega 48000 Hz
+for f in "256:seno de 512 Hz (PCM16)" "1:PCM8" "2:PCM16" "4:ADPCM" "8:PSG" "16:ruído" "$((63)):todos os formatos, volumes sorteados"; do
+  aud SOM-DS "${f#*:}" "${f%%:*}" dsafuzz_mel dsafuzz_ours idle.nds 44100 48000; done
+# Game Boy e Color: estados fixos (1 canal 1, 2 canal 3, 4 canal 4, 8 canal 2 com envelope); o mGBA entrega 131072 Hz
+gaud() { local label=$1 fam=$2 model=$3 ours=$4 rom=$5 d="$T/a_GB_${2}_$3"; rm -rf "$d"; mkdir -p "$d"
+  "$B/gafuzz_mgba" "$B/$rom" "$fam" "$d/m_1.raw" 60 "$model" 2>/dev/null; "$B/$ours" "$B/$rom" "$fam" "$d/o_1.raw" 60
+  printf "%-4s %-46s fam %7d: " "SOM-$model" "$label" "$fam"; python3 "$H/cmp_audio.py" "$d" 1 1 44100 131072; }
+for f in "1:canal 1, quadrada de 440 Hz" "2:canal 3, onda" "4:canal 4, ruído"; do
+  gaud "${f#*:}" "${f%%:*}" DMG gafuzz_ours_dmg idle_dmg.gb; gaud "${f#*:}" "${f%%:*}" CGB gafuzz_ours_cgb idle_cgb.gb; done

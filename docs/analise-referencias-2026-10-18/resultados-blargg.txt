@@ -1,17 +1,19 @@
-# Blargg: tela final (quadro 3500) do motor do Color contra a do mGBA. Diferença = fração de pixels com mais de 24/255; imagem igual (<=0,5%) = mesmo texto de resultado.
-  13.44%  cgb_sound/cgb_sound.gb
+# Blargg: tela final (quadro 3500) de cada ROM contra a do mGBA, em 20/10/2026 (depois da APU reescrita e da temporização por ciclo de máquina).
+# Diferença = fração de pixels com mais de 24/255; imagem igual (<=0,5%) = mesmo texto de resultado. resultados-blargg-antes.txt tem a medida de 18/10/2026.
+# --- motor do Game Boy (DMG): 0 de 58 ROMs com tela diferente
+   0.00%  cgb_sound/cgb_sound.gb
    0.00%  cgb_sound/rom_singles/01-registers.gb
    0.00%  cgb_sound/rom_singles/02-len ctr.gb
-   6.21%  cgb_sound/rom_singles/03-trigger.gb
-   4.83%  cgb_sound/rom_singles/04-sweep.gb
-   3.67%  cgb_sound/rom_singles/05-sweep details.gb
+   0.00%  cgb_sound/rom_singles/03-trigger.gb
+   0.00%  cgb_sound/rom_singles/04-sweep.gb
+   0.00%  cgb_sound/rom_singles/05-sweep details.gb
    0.00%  cgb_sound/rom_singles/06-overflow on trigger.gb
-   5.59%  cgb_sound/rom_singles/07-len sweep period sync.gb
+   0.00%  cgb_sound/rom_singles/07-len sweep period sync.gb
    0.00%  cgb_sound/rom_singles/08-len ctr during power.gb
-  13.67%  cgb_sound/rom_singles/09-wave read while on.gb
+   0.00%  cgb_sound/rom_singles/09-wave read while on.gb
    0.00%  cgb_sound/rom_singles/10-wave trigger while on.gb
    0.00%  cgb_sound/rom_singles/11-regs after power.gb
-   3.74%  cgb_sound/rom_singles/12-wave.gb
+   0.00%  cgb_sound/rom_singles/12-wave.gb
    0.00%  cpu_instrs/cpu_instrs.gb
    0.00%  cpu_instrs/individual/01-special.gb
    0.00%  cpu_instrs/individual/02-interrupts.gb
@@ -24,32 +26,91 @@
    0.00%  cpu_instrs/individual/09-op r,r.gb
    0.00%  cpu_instrs/individual/10-bit ops.gb
    0.00%  cpu_instrs/individual/11-op a,(hl).gb
-   3.46%  dmg_sound/dmg_sound.gb
+   0.00%  dmg_sound/dmg_sound.gb
    0.00%  dmg_sound/rom_singles/01-registers.gb
    0.00%  dmg_sound/rom_singles/02-len ctr.gb
-   6.21%  dmg_sound/rom_singles/03-trigger.gb
-   4.83%  dmg_sound/rom_singles/04-sweep.gb
-   3.67%  dmg_sound/rom_singles/05-sweep details.gb
+   0.00%  dmg_sound/rom_singles/03-trigger.gb
+   0.00%  dmg_sound/rom_singles/04-sweep.gb
+   0.00%  dmg_sound/rom_singles/05-sweep details.gb
    0.00%  dmg_sound/rom_singles/06-overflow on trigger.gb
-   5.59%  dmg_sound/rom_singles/07-len sweep period sync.gb
-   1.78%  dmg_sound/rom_singles/08-len ctr during power.gb
-  14.68%  dmg_sound/rom_singles/09-wave read while on.gb
-   0.86%  dmg_sound/rom_singles/10-wave trigger while on.gb
-   4.30%  dmg_sound/rom_singles/11-regs after power.gb
-   1.71%  dmg_sound/rom_singles/12-wave write while on.gb
+   0.00%  dmg_sound/rom_singles/07-len sweep period sync.gb
+   0.00%  dmg_sound/rom_singles/08-len ctr during power.gb
+   0.00%  dmg_sound/rom_singles/09-wave read while on.gb
+   0.00%  dmg_sound/rom_singles/10-wave trigger while on.gb
+   0.00%  dmg_sound/rom_singles/11-regs after power.gb
+   0.00%  dmg_sound/rom_singles/12-wave write while on.gb
    0.00%  halt_bug.gb
    0.00%  instr_timing/instr_timing.gb
    0.00%  interrupt_time/interrupt_time.gb
-   6.62%  mem_timing-2/mem_timing.gb
-   8.21%  mem_timing-2/rom_singles/01-read_timing.gb
-   1.60%  mem_timing-2/rom_singles/02-write_timing.gb
-  16.52%  mem_timing-2/rom_singles/03-modify_timing.gb
-   8.21%  mem_timing/individual/01-read_timing.gb
-   1.60%  mem_timing/individual/02-write_timing.gb
-  16.52%  mem_timing/individual/03-modify_timing.gb
-   1.96%  mem_timing/mem_timing.gb
-   0.61%  oam_bug/oam_bug.gb
-   3.92%  oam_bug/rom_singles/1-lcd_sync.gb
+   0.00%  mem_timing-2/mem_timing.gb
+   0.00%  mem_timing-2/rom_singles/01-read_timing.gb
+   0.00%  mem_timing-2/rom_singles/02-write_timing.gb
+   0.00%  mem_timing-2/rom_singles/03-modify_timing.gb
+   0.00%  mem_timing/individual/01-read_timing.gb
+   0.00%  mem_timing/individual/02-write_timing.gb
+   0.00%  mem_timing/individual/03-modify_timing.gb
+   0.00%  mem_timing/mem_timing.gb
+   0.00%  oam_bug/oam_bug.gb
+   0.00%  oam_bug/rom_singles/1-lcd_sync.gb
+   0.00%  oam_bug/rom_singles/2-causes.gb
+   0.00%  oam_bug/rom_singles/3-non_causes.gb
+   0.00%  oam_bug/rom_singles/4-scanline_timing.gb
+   0.00%  oam_bug/rom_singles/5-timing_bug.gb
+   0.00%  oam_bug/rom_singles/6-timing_no_bug.gb
+   0.00%  oam_bug/rom_singles/7-timing_effect.gb
+   0.00%  oam_bug/rom_singles/8-instr_effect.gb
+# --- motor do Color: 7 de 58 ROMs com tela diferente
+   0.00%  cgb_sound/cgb_sound.gb
+   0.00%  cgb_sound/rom_singles/01-registers.gb
+   0.00%  cgb_sound/rom_singles/02-len ctr.gb
+   0.00%  cgb_sound/rom_singles/03-trigger.gb
+   0.00%  cgb_sound/rom_singles/04-sweep.gb
+   0.00%  cgb_sound/rom_singles/05-sweep details.gb
+   0.00%  cgb_sound/rom_singles/06-overflow on trigger.gb
+   0.00%  cgb_sound/rom_singles/07-len sweep period sync.gb
+   0.00%  cgb_sound/rom_singles/08-len ctr during power.gb
+   0.00%  cgb_sound/rom_singles/09-wave read while on.gb
+   0.00%  cgb_sound/rom_singles/10-wave trigger while on.gb
+   0.00%  cgb_sound/rom_singles/11-regs after power.gb
+   0.00%  cgb_sound/rom_singles/12-wave.gb
+   0.00%  cpu_instrs/cpu_instrs.gb
+   0.00%  cpu_instrs/individual/01-special.gb
+   0.00%  cpu_instrs/individual/02-interrupts.gb
+   0.19%  cpu_instrs/individual/03-op sp,hl.gb
+   0.00%  cpu_instrs/individual/04-op r,imm.gb
+   0.00%  cpu_instrs/individual/05-op rp.gb
+   0.11%  cpu_instrs/individual/06-ld r,r.gb
+   0.00%  cpu_instrs/individual/07-jr,jp,call,ret,rst.gb
+   0.00%  cpu_instrs/individual/08-misc instrs.gb
+   0.00%  cpu_instrs/individual/09-op r,r.gb
+   0.00%  cpu_instrs/individual/10-bit ops.gb
+   0.35%  cpu_instrs/individual/11-op a,(hl).gb
+   1.85%  dmg_sound/dmg_sound.gb
+   0.00%  dmg_sound/rom_singles/01-registers.gb
+   0.00%  dmg_sound/rom_singles/02-len ctr.gb
+   0.00%  dmg_sound/rom_singles/03-trigger.gb
+   0.00%  dmg_sound/rom_singles/04-sweep.gb
+   0.00%  dmg_sound/rom_singles/05-sweep details.gb
+   0.00%  dmg_sound/rom_singles/06-overflow on trigger.gb
+   0.00%  dmg_sound/rom_singles/07-len sweep period sync.gb
+   1.78%  dmg_sound/rom_singles/08-len ctr during power.gb
+  14.63%  dmg_sound/rom_singles/09-wave read while on.gb
+   0.86%  dmg_sound/rom_singles/10-wave trigger while on.gb
+   4.30%  dmg_sound/rom_singles/11-regs after power.gb
+   1.41%  dmg_sound/rom_singles/12-wave write while on.gb
+   0.00%  halt_bug.gb
+   0.00%  instr_timing/instr_timing.gb
+   1.25%  interrupt_time/interrupt_time.gb
+   0.00%  mem_timing-2/mem_timing.gb
+   0.00%  mem_timing-2/rom_singles/01-read_timing.gb
+   0.00%  mem_timing-2/rom_singles/02-write_timing.gb
+   0.00%  mem_timing-2/rom_singles/03-modify_timing.gb
+   0.00%  mem_timing/individual/01-read_timing.gb
+   0.00%  mem_timing/individual/02-write_timing.gb
+   0.00%  mem_timing/individual/03-modify_timing.gb
+   0.00%  mem_timing/mem_timing.gb
+   0.00%  oam_bug/oam_bug.gb
+   0.00%  oam_bug/rom_singles/1-lcd_sync.gb
    0.00%  oam_bug/rom_singles/2-causes.gb
    0.00%  oam_bug/rom_singles/3-non_causes.gb
    0.00%  oam_bug/rom_singles/4-scanline_timing.gb

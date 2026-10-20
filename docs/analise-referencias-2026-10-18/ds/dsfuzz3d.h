@@ -3,7 +3,7 @@
 #define DSFUZZ3D_H
 #include <stdint.h>
 #include <stdlib.h>
-enum { D_TEX = 1, D_ALPHA = 2, D_LIGHT = 4, D_TOON = 8, D_EDGE = 16, D_FOG = 32, D_AA = 64, D_STRIP = 128, D_FEW = 256, D_ATEST = 512, D_SHADOW = 1024, D_WIRE = 2048, D_ORTHO = 4096, D_CULLBOTH = 8192, D_NOBLEND = 16384, D_CLEARA = 32768 };
+enum { D_TEX = 1, D_ALPHA = 2, D_LIGHT = 4, D_TOON = 8, D_EDGE = 16, D_FOG = 32, D_AA = 64, D_STRIP = 128, D_FEW = 256, D_ATEST = 512, D_SHADOW = 1024, D_WIRE = 2048, D_ORTHO = 4096, D_CULLBOTH = 8192, D_NOBLEND = 16384, D_CLEARA = 32768, D_CLIP = 65536 };
 typedef void (*demit_fn)(void *ctx, uint32_t addr, int size, uint32_t val);
 static uint32_t ds_s;
 static uint32_t ds_rnd(void) { ds_s ^= ds_s << 13; ds_s ^= ds_s >> 17; ds_s ^= ds_s << 5; return ds_s; }
@@ -70,8 +70,10 @@ static void dsfuzz3d(uint32_t seed, int fam, demit_fn E, void *c) {
     int kind = (fam & D_STRIP) ? ds_rnd() % 4 : ds_rnd() % 2;
     CMD(0x40, kind);
     int32_t zb = -(0x700 + (int32_t)(ds_rnd() % 0x2400));
+    if (fam & D_CLIP) zb = -(0x100 + (int32_t)(ds_rnd() % 0x2800)); /* polígonos que cruzam o volume de visão (e o plano próximo) */
     if (fam & D_ORTHO) zb = (int32_t)(ds_rnd() % 0x1600) - 0xB00;
     int32_t lim = (fam & D_ORTHO) ? 0x1000 : (-zb) * 8 / 10;
+    if (fam & D_CLIP) lim *= 4;
     int32_t cx = (int32_t)(ds_rnd() % (2 * lim / 2 + 1)) - lim / 2, cy = (int32_t)(ds_rnd() % (2 * lim / 2 + 1)) - lim / 2;
     int32_t R = lim / 3 + (int32_t)(ds_rnd() % (lim / 3 + 1));
     int32_t px[8], py[8], pz[8]; int nv = 3;

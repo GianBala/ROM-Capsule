@@ -3,7 +3,7 @@
 #define PPUFUZZ_H
 #include <stdint.h>
 #include <stdlib.h>
-enum { F_TEXT = 1, F_AFFINE = 2, F_BITMAP = 4, F_OBJ = 8, F_WIN = 16, F_BLEND = 32, F_MOSAIC = 64, F_OBJWIN = 128, F_OAFF = 256, F_OMODE = 512, F_OMOS = 1024, F_O256 = 2048, F_IDENT = 4096, F_M3 = 8192, F_M4 = 16384, F_M5 = 32768, F_NOBG = 65536, F_FEW = 131072, F_NOWRAP = 262144 };
+enum { F_TEXT = 1, F_AFFINE = 2, F_BITMAP = 4, F_OBJ = 8, F_WIN = 16, F_BLEND = 32, F_MOSAIC = 64, F_OBJWIN = 128, F_OAFF = 256, F_OMODE = 512, F_OMOS = 1024, F_O256 = 2048, F_IDENT = 4096, F_M3 = 8192, F_M4 = 16384, F_M5 = 32768, F_NOBG = 65536, F_FEW = 131072, F_NOWRAP = 262144, F_OBJT1 = 524288, F_NOHFLIP = 1048576, F_CROSS = 2097152 };
 typedef void (*emit_fn)(void *ctx, uint32_t addr, int size, uint32_t val);
 static uint32_t pf_s;
 static uint32_t pf_pick(uint32_t n);
@@ -29,6 +29,7 @@ static void ppufuzz(uint32_t seed, int fam, emit_fn E, void *c) {
     if (!(fam & F_BITMAP) && i >= 0x2000 && i < 0x4000) { /* screenblocks 16..31: entradas de mapa de texto válidas (tile < 512) */
       uint32_t e0 = (pf_rnd() % 512) | ((pf_rnd() & 3) << 10) | ((pf_rnd() & 15) << 12), e1 = (pf_rnd() % 512) | ((pf_rnd() & 3) << 10) | ((pf_rnd() & 15) << 12);
       w = e0 | e1 << 16;
+      if (fam & F_NOHFLIP) w &= ~0x04000400u; /* sem espelhamento horizontal: o mGBA desenha errado um tile espelhado cortado pela borda de uma janela */
     }
     E(c, 0x06000000 + 4 * i, 4, w);
   }
@@ -62,7 +63,7 @@ static void ppufuzz(uint32_t seed, int fam, emit_fn E, void *c) {
   }
   uint32_t mosaicbit = (fam & F_MOSAIC) ? 0x40 : 0;
   for (int b = 0; b < 4; b++) {
-    uint32_t cnt = (pf_rnd() & 3) | ((pf_rnd() % 2) << 2) | (mosaicbit && (pf_rnd() & 1) ? 0x40 : 0) | ((pf_rnd() & 1) << 7) | ((16 + pf_rnd() % 12) << 8) | ((pf_rnd() & 1) << 13) | ((pf_rnd() & 3) << 14);
+    uint32_t cnt = (pf_rnd() & 3) | ((pf_rnd() % 2) << 2) | (mosaicbit && (pf_rnd() & 1) ? 0x40 : 0) | ((pf_rnd() & 1) << 7) | ((16 + pf_rnd() % ((fam & F_CROSS) ? 16 : 12)) << 8) | ((pf_rnd() & 1) << 13) | ((pf_rnd() & 3) << 14);
     E(c, 0x04000008 + 2 * b, 2, cnt);
     E(c, 0x04000010 + 4 * b, 2, pf_rnd() & 0x1FF);
     E(c, 0x04000012 + 4 * b, 2, pf_rnd() & 0x1FF);
@@ -83,7 +84,7 @@ static void ppufuzz(uint32_t seed, int fam, emit_fn E, void *c) {
   E(c, 0x04000048, 2, pf_rnd() & 0x3F3F);
   E(c, 0x0400004A, 2, pf_rnd() & 0x3F3F);
   E(c, 0x0400004C, 2, (fam & F_MOSAIC) ? (pf_rnd() & 0xFFFF) : 0);
-  if (fam & F_BLEND) { E(c, 0x04000050, 2, pf_rnd() & 0x3FFF); E(c, 0x04000052, 2, pf_rnd() & 0x1F1F); E(c, 0x04000054, 2, pf_rnd() & 0x1F); }
+  if (fam & F_BLEND) { E(c, 0x04000050, 2, (pf_rnd() & 0x3FFF) | ((fam & F_OBJT1) ? 0x10 : 0)); /* F_OBJT1: sprites sempre primeiro alvo (o mGBA escurece sprites que não são alvo quando a janela de OBJ está ligada) */ E(c, 0x04000052, 2, pf_rnd() & 0x1F1F); E(c, 0x04000054, 2, pf_rnd() & 0x1F); }
   else { E(c, 0x04000050, 2, 0); }
   E(c, 0x04000000, 2, dc);
 }

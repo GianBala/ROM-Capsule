@@ -15,7 +15,7 @@ static void dsfuzz2d(uint32_t seed, int fam, demit_fn E, void *c) {
   W16(0x04000304, 0x8203);                 /* LCD + motor A + motor B, A na tela de cima */
   W8(0x04000240, 0x81); W8(0x04000241, 0x82);   /* banco A: fundos do motor A; banco B: sprites do motor A */
   int mode = 0; if (fam & T_AFF) mode = 1 + d2_rnd() % 2; if (fam & T_EXT) mode = 3 + d2_rnd() % 3;
-  uint32_t lay = d2_rnd() & 0xF; if (!lay) lay = 1u << (d2_rnd() % 4); if (fam & T_NOBG) lay = 0;
+  uint32_t lay = d2_rnd() & 0xF; if (!lay) lay = 1u << (d2_rnd() % 4); if (fam & T_NOBG) lay = 0; if (getenv("D2_LAYERS")) lay = strtoul(getenv("D2_LAYERS"), 0, 0) & 15;
   uint32_t dc = mode | ((d2_rnd() & 1) << 4) | (lay << 8) | 0x10000u;
   if (fam & T_OBJ) dc |= 1u << 12;
   if (fam & T_WIN) dc |= (d2_rnd() & 3) << 13;

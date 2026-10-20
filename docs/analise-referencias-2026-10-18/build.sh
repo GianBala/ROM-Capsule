@@ -16,5 +16,13 @@ for g in 3d 2d; do
   cc -O2 -w -DGENHDR="\"dsfuzz$g.h\"" -DGEN=dsfuzz$g -I"$PN/systems/nds/src" -I"$PN/common/src" -I"$PN/build/gen/Diamond" -I"$H/ds" "$H/ds/fuzz_ds_ours.c" "${NDS_SRC[@]}" "$PN/common/src/clock.c" -lm -o "$OUT/fuzz_ds${g}_ours"
   g++ -O2 -std=c++17 -DARCHITECTURE_x86_64=1 -DGENHDR="\"dsfuzz$g.h\"" -DGEN=dsfuzz$g -I"$MELON/src/src" -I"$MELON/src/src/teakra/include" -I"$MELON/build/src" -I"$H/ds" "$H/ds/fuzz_ds_mel.cpp" "$MELON/build/src/libcore.a" "$MELON/build/src/teakra/src/libteakra.a" -lpthread -lm -o "$OUT/fuzz_ds${g}_mel"
 done
+# som: GBA (afuzz), Game Boy e Color (gafuzz) e DS (dsafuzz)
+cc -O2 -w $D $M "$H/gba/afuzz_mgba.c" $L -o "$OUT/afuzz_mgba" -I"$H/gba"
+cc -O2 -w -I"$PN/systems/gba/src" -I"$PN/common/src" -I"$PN/build/gen/FireRed" -I"$H/gba" "$H/gba/afuzz_ours.c" "$PN"/systems/gba/src/{apu,bios,bus,cpu,ppu,save,serial,rtc}.c "$PN"/common/src/{clock,link}.c -lm -o "$OUT/afuzz_ours"
+cc -O2 -w $D $M "$H/gb/gafuzz_mgba.c" $L -o "$OUT/gafuzz_mgba" -I"$H/gb"
+cc -O2 -w -I"$PN/systems/gb/src" -I"$PN/common/src" -I"$PN/build/gen/Red" -I"$H/gb" "$H/gb/gafuzz_ours.c" "$PN"/systems/gb/src/*.c "$PN"/common/src/{clock,link}.c -lm -o "$OUT/gafuzz_ours_dmg"
+cc -O2 -w -I"$PN/systems/gbc/src" -I"$PN/common/src" -I"$PN/build/gen/Gold" -I"$H/gb" "$H/gb/gafuzz_ours.c" "$PN"/systems/gbc/src/*.c "$PN"/common/src/{clock,link}.c -lm -o "$OUT/gafuzz_ours_cgb"
+g++ -O2 -std=c++17 -DARCHITECTURE_x86_64=1 -I"$MELON/src/src" -I"$MELON/src/src/teakra/include" -I"$MELON/build/src" -I"$H/ds" "$H/ds/dsafuzz_mel.cpp" "$MELON/build/src/libcore.a" "$MELON/build/src/teakra/src/libteakra.a" -lpthread -lm -o "$OUT/dsafuzz_mel"
+cc -O2 -w -I"$PN/systems/nds/src" -I"$PN/common/src" -I"$PN/build/gen/Diamond" -I"$H/ds" "$H/ds/dsafuzz_ours.c" "${NDS_SRC[@]}" "$PN/common/src/clock.c" -lm -o "$OUT/dsafuzz_ours"
 python3 "$H/mk_idle.py" "$OUT"
 echo "executores em $OUT"

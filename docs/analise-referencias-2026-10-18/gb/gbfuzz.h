@@ -2,7 +2,7 @@
 #ifndef GBFUZZ_H
 #define GBFUZZ_H
 #include <stdint.h>
-enum { G_BG = 1, G_WIN = 2, G_OBJ = 4, G_TALL = 8, G_CGB = 16, G_SCROLL = 32, G_FEW = 64, G_PAL = 128 };
+enum { G_BG = 1, G_WIN = 2, G_OBJ = 4, G_TALL = 8, G_CGB = 16, G_SCROLL = 32, G_FEW = 64, G_PAL = 128, G_NOPRIO = 256 };
 typedef void (*gemit_fn)(void *ctx, uint32_t addr, uint8_t val);
 static uint32_t gf_s;
 static uint32_t gf_rnd(void) { gf_s ^= gf_s << 13; gf_s ^= gf_s >> 17; gf_s ^= gf_s << 5; return gf_s; }
@@ -24,6 +24,7 @@ static void gbfuzz(uint32_t seed, int fam, gemit_fn E, void *c) {
     if (k == 0) v = (fam & G_OBJ) ? (uint8_t)(16 + gf_rnd() % 144) : 0;
     if (k == 1) v = (uint8_t)(8 + gf_rnd() % 160);
     if (k == 3 && cgb) v &= 0xFF; else if (k == 3) v &= 0xF0;
+    if (k == 3 && (fam & G_NOPRIO)) v &= 0x7F; /* sem o bit de fundo-na-frente: o mGBA deixa um sprite de menor prioridade aparecer onde o de maior prioridade está atrás do fundo */
     if ((fam & G_FEW) && i >= 40) v = 0;
     E(c, 0xFE00 + i, v);
   }

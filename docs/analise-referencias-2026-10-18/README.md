@@ -1,4 +1,6 @@
-# Ferramentas da análise de referências (18/10/2026)
+# Ferramentas da análise de referências (18/10/2026, ampliadas em 20/10/2026)
+
+Em 20/10/2026 as ferramentas ganharam o teste diferencial **de som** (GBA, Game Boy e Color, DS), as famílias que isolam os defeitos das próprias referências e os resultados "depois" ([conformidade-2026-10-20.md](../conformidade-2026-10-20.md)); os arquivos `*-antes.txt` guardam as medidas de 18/10.
 
 Executores usados em [../analise-melonds-2026-10-18.md](../analise-melonds-2026-10-18.md) e [../analise-mgba-2026-10-18.md](../analise-mgba-2026-10-18.md). **Não fazem parte do produto**: são diagnóstico.
 A ideia é um **teste diferencial**: a mesma sequência de escritas nos registradores de vídeo vai para o emulador de referência e para o nosso motor (rodando uma ROM ociosa, que só gira
@@ -13,7 +15,7 @@ W/melon_ref/     src/ (clone do melonDS) e build/ (cmake -DBUILD_QT_SDL=OFF ...,
 
 ```sh
 MGBA=W/ref MELON=W/melon_ref ./build.sh      # compila os executores em ./bin e gera as ROMs ociosas (mk_idle.py)
-./run_all.sh 60                              # 60 sementes por família; imprime a tabela (o resultado de referência está em resultados-fuzz.txt)
+./run_all.sh 60                              # 60 sementes por família; imprime a tabela de vídeo e de som (o resultado de referência está em resultados-fuzz.txt)
 ```
 
 `build.sh` usa o código do projeto em `~/Documents/Code/Pokemon-Native` (`PN=` para outro caminho). Os executores do nosso motor são compilados **direto das fontes** de `systems/*/src`, então medem o que está no repositório.
@@ -31,14 +33,20 @@ isola a causa de uma diferença (por exemplo, sprites sem fundos, sem quebra de 
 | `gba/ppufuzz.h`, `gba/fuzz_mgba.c`, `gba/fuzz_ours.c` | GBA: gerador de estados, executor do mGBA e do nosso motor (`PF_LAYERS=0xN` força as camadas de fundo) |
 | `gb/gbfuzz.h`, `gb/fuzz_mgba_gb.c`, `gb/fuzz_ours_gb.c` | Game Boy e Color (modelo DMG ou CGB conforme a família) |
 | `ds/dsfuzz2d.h`, `ds/dsfuzz3d.h`, `ds/fuzz_ds_mel.cpp`, `ds/fuzz_ds_ours.c` | DS: 2D do motor A e 3D (comandos de geometria); o executor do melonDS implementa a camada `Platform` mínima |
+| `gba/afuzz.h`, `gba/afuzz_mgba.c`, `gba/afuzz_ours.c` | GBA, **som**: estados de PSG e FIFOs (canais 1 a 4, FIFO A e B, volumes e mistura sorteados, sem envelope, estado fixo); cada semente grava 30 quadros de áudio dos dois lados |
+| `gb/gafuzz.h`, `gb/gafuzz_mgba.c`, `gb/gafuzz_ours.c` | Game Boy e Color, **som**: um canal por vez em estado fixo (quadrada de 440 Hz, onda, ruído, envelope) |
+| `ds/dsafuzz.h`, `ds/dsafuzz_mel.cpp`, `ds/dsafuzz_ours.c` | DS, **som**: canais de PCM8, PCM16, ADPCM, PSG e ruído com dados aleatórios em memória, e um seno de 512 Hz; o melonDS entrega 48000 Hz |
+| `cmp_audio.py` | razão de RMS (nosso / referência) e correlação do espectro em bandas; a referência passa pelo passa-altas de 28 Hz do nosso motor |
 | `mooneye_mgba.c` | roda ROMs Mooneye no mGBA (modelo DMG ou CGB) e diz passou ou falhou pelos registradores (3, 5, 8, 13, 21 e 34 em `ld b,b`) |
 | `mk_idle.py` | gera as ROMs ociosas (`idle.gba`, `idle_dmg.gb`, `idle_cgb.gb`, `idle.nds`) |
 | `cmp.py` | compara as imagens `m_N.ppm` (referência) e `o_N.ppm` (nosso) |
-| `resultados-fuzz.txt`, `resultados-mooneye.txt`, `resultados-blargg.txt` | resultados de referência desta análise |
+| `resultados-fuzz.txt`, `resultados-mooneye.txt`, `resultados-blargg.txt` | resultados de 20/10/2026 (`*-antes.txt`: os de 18/10/2026) |
 
 ## Cuidados
 
 - O executor do melonDS escreve no FIFO de geometria e **roda quadros no meio** para o FIFO de 256 entradas esvaziar (o CPU real esperaria); o nosso motor executa os comandos na hora.
 - O viewport precisa ser definido (o gerador 3D já o faz): sem ele o melonDS não desenha nada.
-- Estados degenerados (mapa de BG de texto cruzando os 64 KB da VRAM do GBA, quadriláteros côncavos no 3D) dão diferenças que nenhum jogo exercita; os geradores já os evitam.
+- Quadriláteros côncavos no 3D dão diferenças que nenhum jogo exercita; o gerador os evita. O mapa de BG cruzando os 64 KB da VRAM do GBA agora também é igual (família `F_CROSS`).
+- Os tons do DMG diferem em 3 níveis (85/170 contra 82/173): as famílias do Game Boy usam o limiar 8. As famílias de mistura de cores do GBA também (5 bits contra 8).
+- Som: o `cmp_audio.py` precisa do `numpy`; a referência do GBA é de 32768 Hz, a do Game Boy 131072 Hz e a do DS 48000 Hz; para um tom único o espectro em bandas não vale (vale a frequência dominante, impressa).
 - Os testes Mooneye e Blargg vêm de `make test-roms` (pasta `build/gbc-tests/`).

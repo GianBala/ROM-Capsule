@@ -1,36 +1,73 @@
-# Resultado de referência (18/10/2026): 60 sementes por família. 'iguais' = menos de 0,1% dos pixels com diferença maior que 8/255 em algum canal.
-GBA  fundos de texto                                fam      1: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
-GBA  fundos afins                                   fam      2: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
-GBA  texto + janelas                                fam     16: 60 sementes: iguais (<0,1%) 57, diferentes (>=0,1%) 3; média 0.02%; pior 0.64%
-GBA  texto + mistura                                fam     32: 60 sementes: iguais (<0,1%) 58, diferentes (>=0,1%) 2; média 0.11%; pior 6.23%
-GBA  texto + mosaico                                fam     64: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
-GBA  modo 3, identidade                             fam  12292: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
-GBA  modo 3, matriz aleatória (G3)                 fam   8196: 60 sementes: iguais (<0,1%) 29, diferentes (>=0,1%) 31; média 51.64%; pior 99.99%
-GBA  10 sprites sem quebra 2D                       fam 458760: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
-GBA  10 sprites com quebra 2D                       fam 196616: 60 sementes: iguais (<0,1%) 52, diferentes (>=0,1%) 8; média 0.31%; pior 6.20%
-GBA  10 sprites 256 cores, sem quebra 2D            fam 460808: 60 sementes: iguais (<0,1%) 46, diferentes (>=0,1%) 14; média 1.05%; pior 11.40%
-GBA  128 sprites (limite de ciclos)                 fam 327688: 60 sementes: iguais (<0,1%) 47, diferentes (>=0,1%) 13; média 0.07%; pior 0.50%
-GBA  modo 3 + 10 sprites (G1)                       fam 405516: 60 sementes: iguais (<0,1%) 5, diferentes (>=0,1%) 55; média 5.02%; pior 16.45%
-GB   fundo + rolagem + janela                       fam     35: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
-GB   fundo + 10 sprites 8x8                         fam     69: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.07%
-GB   fundo + 40 sprites                             fam      5: 60 sementes: iguais (<0,1%) 54, diferentes (>=0,1%) 6; média 0.05%; pior 0.23%
-GBC  fundo + rolagem + janela                       fam     51: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
-GBC  fundo + 10 sprites 8x16                        fam     93: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.07%
-GBC  fundo + 40 sprites                             fam     21: 60 sementes: iguais (<0,1%) 58, diferentes (>=0,1%) 2; média 0.02%; pior 0.18%
-DS2D texto                                          fam      1: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
-DS2D afins                                          fam      2: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
-DS2D estendidos e bitmap                            fam      4: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
-DS2D texto + janelas                                fam     17: 60 sementes: iguais (<0,1%) 57, diferentes (>=0,1%) 3; média 0.03%; pior 1.19%
-DS2D texto + mistura                                fam     33: 60 sementes: iguais (<0,1%) 47, diferentes (>=0,1%) 13; média 3.45%; pior 42.57%
-DS2D texto + mosaico                                fam     65: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
-DS2D texto + brilho principal                       fam    129: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
-DS2D 10 sprites                                     fam   8968: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
-DS3D 14 polígonos, cor de vértice                 fam   8192: 60 sementes: iguais (<0,1%) 0, diferentes (>=0,1%) 60; média 3.05%; pior 7.10%
-DS3D 3 polígonos, cor de vértice                  fam   8448: 60 sementes: iguais (<0,1%) 3, diferentes (>=0,1%) 57; média 0.87%; pior 3.71%
-DS3D textura                                        fam   8449: 60 sementes: iguais (<0,1%) 17, diferentes (>=0,1%) 43; média 0.57%; pior 2.74%
-DS3D translucidez                                   fam   8450: 60 sementes: iguais (<0,1%) 9, diferentes (>=0,1%) 51; média 0.61%; pior 1.95%
-DS3D iluminação                                   fam   8452: 60 sementes: iguais (<0,1%) 7, diferentes (>=0,1%) 53; média 2.02%; pior 9.84%
-DS3D bordas                                         fam   8464: 60 sementes: iguais (<0,1%) 3, diferentes (>=0,1%) 57; média 0.86%; pior 3.48%
-DS3D névoa                                         fam   8480: 60 sementes: iguais (<0,1%) 4, diferentes (>=0,1%) 56; média 2.36%; pior 10.30%
-DS3D anti-serrilhado                                fam   8512: 60 sementes: iguais (<0,1%) 2, diferentes (>=0,1%) 58; média 0.87%; pior 3.62%
-DS3D tiras                                          fam   8576: 60 sementes: iguais (<0,1%) 9, diferentes (>=0,1%) 51; média 0.82%; pior 3.69%
+# Resultado de 20/10/2026 (run_all.sh 60): 60 sementes por família. Vídeo: 'iguais' = menos de 0,1% dos pixels com diferença acima do limiar TH (0 = pixel a pixel; 8 só onde a linha diz: mistura de cores em 5 contra 8 bits, tons do DMG).
+# Som: razão de RMS nosso/referência (1,000 = mesmo nível) e correlação do espectro; para um tom único o espectro em bandas não vale (vale a frequência dominante).
+# resultados-fuzz-antes.txt tem as medidas de 18/10/2026 (limiar 8, sem som).
+GBA  fundos de texto                                fam       1: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+GBA  fundos afins                                   fam       2: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+GBA  texto e afim com o mapa cruzando 64 KB         fam 2097153: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+GBA  afim com o mapa cruzando 64 KB                 fam 2097154: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+GBA  texto + janelas, sem espelhamento horizontal   fam 1048592: 60 sementes: iguais (<0,1%) 59, diferentes (>=0,1%) 1; média 0.01%; pior 0.64%
+GBA  texto + janelas (o mGBA erra o tile espelhado cortado) fam      16: 60 sementes: iguais (<0,1%) 57, diferentes (>=0,1%) 3; média 0.02%; pior 0.64%
+GBA  texto + mistura (nosso 5 bits, mGBA 8 bits: <= 1 nível) fam      32: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+GBA  texto + mosaico                                fam      64: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+GBA  modo 3, identidade                             fam   12292: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+GBA  modo 3, matriz aleatória                      fam    8196: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+GBA  modo 4, matriz aleatória                      fam   16388: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+GBA  modo 5, matriz aleatória                      fam   32772: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+GBA  10 sprites sem quebra 2D                       fam  458760: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+GBA  10 sprites com quebra 2D                       fam  196616: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+GBA  10 sprites 256 cores, sem quebra 2D            fam  460808: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+GBA  10 sprites afins + modos de OBJ + mosaico      fam  200456: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+GBA  128 sprites (limite de ciclos)                 fam  327688: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+GBA  modo 3 + 10 sprites                            fam  405516: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+GBA  sprites + janela de OBJ + mistura (o mGBA escurece o que não é alvo) fam  196776: 60 sementes: iguais (<0,1%) 59, diferentes (>=0,1%) 1; média 0.08%; pior 4.61%
+GBA  sprites + janela de OBJ, sprites sempre 1º alvo fam  721064: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+GB   fundo + rolagem + janela                       fam      35: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+GB   fundo + 10 sprites 8x8                         fam      69: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.07%
+GB   fundo + 40 sprites (o mGBA erra o sprite atrás do fundo) fam       5: 60 sementes: iguais (<0,1%) 54, diferentes (>=0,1%) 6; média 0.05%; pior 0.23%
+GB   fundo + 40 sprites, sem sprite atrás do fundo fam     261: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+GBC  fundo + rolagem + janela                       fam      51: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+GBC  fundo + 10 sprites 8x16                        fam      93: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.07%
+GBC  fundo + 40 sprites (o mGBA erra o sprite atrás do fundo) fam      21: 60 sementes: iguais (<0,1%) 58, diferentes (>=0,1%) 2; média 0.02%; pior 0.18%
+GBC  fundo + 40 sprites, sem sprite atrás do fundo fam     277: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2D texto                                          fam       1: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2D afins                                          fam       2: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2D estendidos e bitmap                            fam       4: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2D texto + janelas                                fam      17: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2D texto + mistura                                fam      33: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2D texto + mosaico                                fam      65: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2D texto + brilho principal                       fam     129: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2D 10 sprites                                     fam    8968: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2D 10 sprites afins, 256 cores, modos de OBJ      fam    7944: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS3D 14 polígonos, cor de vértice                 fam    8192: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS3D 3 polígonos, cor de vértice                  fam    8448: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS3D textura                                        fam    8449: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS3D translucidez                                   fam    8450: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS3D iluminação                                   fam    8452: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS3D toon                                           fam    8456: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS3D bordas                                         fam    8464: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS3D névoa                                         fam    8480: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS3D anti-serrilhado                                fam    8512: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS3D tiras                                          fam    8576: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS3D teste de alfa                                  fam    8704: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS3D sombras                                        fam    9216: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS3D contorno                                       fam   10240: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS3D ortogonal                                      fam   12288: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS3D recorte nos seis planos                        fam   73728: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+SOM-GBA estado fixo: quadrada 440 Hz                   fam    2049: razão RMS nosso/ref: mediana 0.996, mín 0.996, máx 0.996; espectro: média 0.884, mín 0.884; freq. dominante da 1ª semente: nosso 440 Hz, ref 440 Hz
+SOM-GBA canal de onda (sem envelope)                   fam     516: razão RMS nosso/ref: mediana 1.000, mín 0.977, máx 1.032; espectro: média 0.990, mín 0.924; freq. dominante da 1ª semente: nosso 1092 Hz, ref 1093 Hz
+SOM-GBA quadrada 1 (sem envelope)                      fam     513: razão RMS nosso/ref: mediana 0.995, mín 0.979, máx 1.010; espectro: média 0.944, mín 0.608; freq. dominante da 1ª semente: nosso 95 Hz, ref 95 Hz
+SOM-GBA FIFO A e B                                     fam      48: razão RMS nosso/ref: mediana 0.999, mín 0.992, máx 1.014; espectro: média 0.995, mín 0.984; freq. dominante da 1ª semente: nosso 4124 Hz, ref 3681 Hz
+SOM-GBA todos os canais e FIFOs, volumes sorteados (sem envelope) fam     703: razão RMS nosso/ref: mediana 0.997, mín 0.940, máx 1.019; espectro: média 0.997, mín 0.988; freq. dominante da 1ª semente: nosso 100 Hz, ref 100 Hz
+SOM-DS seno de 512 Hz (PCM16)                         fam     256: razão RMS nosso/ref: mediana 1.000, mín 1.000, máx 1.000; espectro: média 0.996, mín 0.996; freq. dominante da 1ª semente: nosso 513 Hz, ref 514 Hz
+SOM-DS PCM8                                           fam       1: razão RMS nosso/ref: mediana 1.036, mín 1.022, máx 1.047; espectro: média 0.999, mín 0.995; freq. dominante da 1ª semente: nosso 1344 Hz, ref 1344 Hz
+SOM-DS PCM16                                          fam       2: razão RMS nosso/ref: mediana 1.037, mín 1.022, máx 1.052; espectro: média 0.999, mín 0.997; freq. dominante da 1ª semente: nosso 1251 Hz, ref 317 Hz
+SOM-DS ADPCM                                          fam       4: razão RMS nosso/ref: mediana 1.027, mín 1.010, máx 1.040; espectro: média 0.996, mín 0.989; freq. dominante da 1ª semente: nosso 22 Hz, ref 85 Hz
+SOM-DS PSG                                            fam       8: razão RMS nosso/ref: mediana 1.042, mín 1.013, máx 1.067; espectro: média 0.997, mín 0.984; freq. dominante da 1ª semente: nosso 4190 Hz, ref 4504 Hz
+SOM-DS ruído                                         fam      16: razão RMS nosso/ref: mediana 1.043, mín 1.042, máx 1.046; espectro: média 1.000, mín 1.000; freq. dominante da 1ª semente: nosso 848 Hz, ref 486 Hz
+SOM-DS todos os formatos, volumes sorteados           fam      63: razão RMS nosso/ref: mediana 1.036, mín 1.000, máx 1.063; espectro: média 0.998, mín 0.994; freq. dominante da 1ª semente: nosso 765 Hz, ref 748 Hz
+SOM-DMG canal 1, quadrada de 440 Hz                    fam       1: razão RMS nosso/ref: mediana 1.009, mín 1.009, máx 1.009; espectro: média 0.887, mín 0.887; freq. dominante da 1ª semente: nosso 439 Hz, ref 440 Hz
+SOM-CGB canal 1, quadrada de 440 Hz                    fam       1: razão RMS nosso/ref: mediana 1.009, mín 1.009, máx 1.009; espectro: média 0.894, mín 0.894; freq. dominante da 1ª semente: nosso 439 Hz, ref 440 Hz
+SOM-DMG canal 3, onda                                  fam       2: razão RMS nosso/ref: mediana 1.003, mín 1.003, máx 1.003; espectro: média 0.830, mín 0.830; freq. dominante da 1ª semente: nosso 3299 Hz, ref 3298 Hz
+SOM-CGB canal 3, onda                                  fam       2: razão RMS nosso/ref: mediana 1.003, mín 1.003, máx 1.003; espectro: média 0.829, mín 0.829; freq. dominante da 1ª semente: nosso 3299 Hz, ref 3298 Hz
+SOM-DMG canal 4, ruído                                fam       4: razão RMS nosso/ref: mediana 1.018, mín 1.018, máx 1.018; espectro: média 1.000, mín 1.000; freq. dominante da 1ª semente: nosso 1382 Hz, ref 1382 Hz
+SOM-CGB canal 4, ruído                                fam       4: razão RMS nosso/ref: mediana 1.018, mín 1.018, máx 1.018; espectro: média 1.000, mín 1.000; freq. dominante da 1ª semente: nosso 1382 Hz, ref 1382 Hz

@@ -37,8 +37,8 @@ fam GBC "fundo + 40 sprites, sem sprite atrás do fundo" $((16+1+4+256)) fuzz_mg
 for f in "1:texto" "2:afins" "4:estendidos e bitmap" "17:texto + janelas" "33:texto + mistura" "65:texto + mosaico" "129:texto + brilho principal" "$((8+256+512+8192)):10 sprites" "$((8+256+512+1024+2048+4096)):10 sprites afins, 256 cores, modos de OBJ"; do
   fam DS2D "${f#*:}" "${f%%:*}" fuzz_ds2d_mel fuzz_ds2d_ours idle.nds; done
 # DS 3D (base 8192 = ambos os lados; +256 = 3 polígonos; +1 textura, +2 alfa, +4 iluminação, +8 toon, +16 bordas, +32 névoa, +64 AA, +128 tiras, +512 teste de alfa,
-#        +1024 sombras, +2048 contorno, +4096 ortogonal, +65536 recorte nos seis planos, +131072 matriz de textura e os quatro modos de transformação das coordenadas)
-for f in "8192:14 polígonos, cor de vértice" "8448:3 polígonos, cor de vértice" "8449:textura" "8450:translucidez" "8452:iluminação" "8456:toon" "8464:bordas" "8480:névoa" "8512:anti-serrilhado" "8576:tiras" "8704:teste de alfa" "9216:sombras" "10240:contorno" "12288:ortogonal" "73728:recorte nos seis planos" "$((131072+8192+1+4)):matriz de textura, modos de transformação 0 a 3"; do
+#        +1024 sombras, +2048 contorno, +4096 ortogonal, +65536 recorte nos seis planos, +131072 matriz de textura e os quatro modos de transformação das coordenadas, +262144 operações aleatórias na pilha e nas matrizes de posição e vetor)
+for f in "8192:14 polígonos, cor de vértice" "8448:3 polígonos, cor de vértice" "8449:textura" "8450:translucidez" "8452:iluminação" "8456:toon" "8464:bordas" "8480:névoa" "8512:anti-serrilhado" "8576:tiras" "8704:teste de alfa" "9216:sombras" "10240:contorno" "12288:ortogonal" "73728:recorte nos seis planos" "$((131072+8192+1+4)):matriz de textura, modos de transformação 0 a 3" "$((262144+8192+4)):pilha e matrizes de posição e vetor"; do
   fam DS3D "${f#*:}" "${f%%:*}" fuzz_ds3d_mel fuzz_ds3d_ours idle.nds; done
 # Som. Razão de RMS nosso/referência (1,000 = mesmo nível) e correlação do espectro; o estado fixo é um tom único, os demais são sorteados.
 # GBA (1-8 canais 1-4, 16/32 FIFO A/B, 128 volumes e mistura sorteados, 512 sem envelope, 2048 estado fixo: quadrada de 440 Hz)

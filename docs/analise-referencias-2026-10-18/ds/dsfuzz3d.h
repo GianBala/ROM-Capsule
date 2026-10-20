@@ -3,7 +3,7 @@
 #define DSFUZZ3D_H
 #include <stdint.h>
 #include <stdlib.h>
-enum { D_TEX = 1, D_ALPHA = 2, D_LIGHT = 4, D_TOON = 8, D_EDGE = 16, D_FOG = 32, D_AA = 64, D_STRIP = 128, D_FEW = 256, D_ATEST = 512, D_SHADOW = 1024, D_WIRE = 2048, D_ORTHO = 4096, D_CULLBOTH = 8192, D_NOBLEND = 16384, D_CLEARA = 32768, D_CLIP = 65536, D_TEXMAT = 131072 };
+enum { D_TEX = 1, D_ALPHA = 2, D_LIGHT = 4, D_TOON = 8, D_EDGE = 16, D_FOG = 32, D_AA = 64, D_STRIP = 128, D_FEW = 256, D_ATEST = 512, D_SHADOW = 1024, D_WIRE = 2048, D_ORTHO = 4096, D_CULLBOTH = 8192, D_NOBLEND = 16384, D_CLEARA = 32768, D_CLIP = 65536, D_TEXMAT = 131072, D_MTX = 262144 };
 typedef void (*demit_fn)(void *ctx, uint32_t addr, int size, uint32_t val);
 static uint32_t ds_s;
 static uint32_t ds_rnd(void) { ds_s ^= ds_s << 13; ds_s ^= ds_s >> 17; ds_s ^= ds_s << 5; return ds_s; }
@@ -11,6 +11,33 @@ static uint32_t ds_rnd(void) { ds_s ^= ds_s << 13; ds_s ^= ds_s >> 17; ds_s ^= d
 #define W16(a, v) E(c, (a), 2, (uint32_t)(v))
 #define W8(a, v) E(c, (a), 1, (uint32_t)(v))
 #define CMD(cmd, v) W32(0x04000400 + 4 * (cmd), (v))
+/* uma operação aleatória sobre a matriz de posição (modo 1) ou de posição e vetores (modo 2): pilha, carga, multiplicação, escala e translação */
+static void dmtx_op(demit_fn E, void *c) {
+  int32_t m[16];
+  CMD(0x10, 1 + ds_rnd() % 2);
+  int op = ds_rnd() % 13;
+  if (op >= 5 && op <= 9) { /* matriz próxima da identidade: diagonal 0,75 a 1,25, rotação e translação pequenas */
+    for (int i = 0; i < 16; i++) m[i] = (i % 5 == 0) ? 0x1000 : 0;
+    for (int i = 0; i < 3; i++) m[i * 5] = 0xC00 + ds_rnd() % 0x800;
+    for (int r = 0; r < 3; r++) for (int k = 0; k < 3; k++) if (r != k) m[r * 4 + k] = (int32_t)(ds_rnd() % 0x601) - 0x300;
+    for (int k = 0; k < 3; k++) m[12 + k] = (int32_t)(ds_rnd() % 0x1001) - 0x800;
+    if (ds_rnd() % 8 == 0) for (int k = 0; k < 3; k++) m[k * 4 + 3] = (int32_t)(ds_rnd() % 0x101) - 0x80; /* coluna w não trivial */
+  }
+  switch (op) {
+  case 0: CMD(0x15, 0); break;
+  case 1: case 2: CMD(0x11, 0); break;
+  case 3: CMD(0x12, ds_rnd() % 3); break;
+  case 4: CMD(0x13, ds_rnd() % 31); CMD(0x14, ds_rnd() % 31); break;
+  case 5: for (int i = 0; i < 16; i++) CMD(0x16, (uint32_t)m[i]); break;
+  case 6: for (int r = 0; r < 4; r++) for (int k = 0; k < 3; k++) CMD(0x17, (uint32_t)m[r * 4 + k]); break;
+  case 7: for (int i = 0; i < 16; i++) CMD(0x18, (uint32_t)m[i]); break;
+  case 8: for (int r = 0; r < 4; r++) for (int k = 0; k < 3; k++) CMD(0x19, (uint32_t)m[r * 4 + k]); break;
+  case 9: for (int r = 0; r < 3; r++) for (int k = 0; k < 3; k++) CMD(0x1A, (uint32_t)m[r * 4 + k]); break;
+  case 10: for (int i = 0; i < 3; i++) CMD(0x1B, 0x800 + ds_rnd() % 0x1000); break;
+  case 11: for (int i = 0; i < 3; i++) CMD(0x1C, (uint32_t)((int32_t)(ds_rnd() % 0x1801) - 0xC00)); break;
+  default: CMD(0x14, ds_rnd() % 31); break;
+  }
+}
 static void dsfuzz3d(uint32_t seed, int fam, demit_fn E, void *c) {
   ds_s = seed * 2654435761u ^ 0xC2B2AE35u; if (!ds_s) ds_s = 1; for (int i = 0; i < 6; i++) ds_rnd();
   W16(0x04000304, 0x820F);                       /* LCD + motor A + 3D (renderização e geometria), A na tela de cima */
@@ -73,6 +100,7 @@ static void dsfuzz3d(uint32_t seed, int fam, demit_fn E, void *c) {
       CMD(0x2A, tex);
       CMD(0x2B, ds_rnd() % 0x400);
     }
+    if (fam & D_MTX) for (int k = ds_rnd() % 4; k > 0; k--) dmtx_op(E, c);
     int kind = (fam & D_STRIP) ? ds_rnd() % 4 : ds_rnd() % 2;
     CMD(0x40, kind);
     int32_t zb = -(0x700 + (int32_t)(ds_rnd() % 0x2400));

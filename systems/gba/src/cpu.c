@@ -44,20 +44,51 @@ void cpu_reset(GBA *g) {
   g->bank_sp[2] = 0x03007FA0; /* irq */
   g->bank_sp[3] = 0x03007FE0; /* svc */
   g->pc = 0x08000000;
-  g->next_seq_pc = 0;
+  g->last_prefetch_pc = 0;
   g->halted = false;
 }
 
-/* ---- acesso à memória com custo ---- */
-static inline uint32_t ld8(GBA *g, uint32_t a, bool seq) { g->cyc += bus_cost(g, a, 1, seq); return bus_read8(g, a); }
-static inline uint32_t ld16(GBA *g, uint32_t a, bool seq) { g->cyc += bus_cost(g, a, 2, seq); return bus_read16(g, a); }
-static inline uint32_t ld32(GBA *g, uint32_t a, bool seq) { g->cyc += bus_cost(g, a, 4, seq); return bus_read32(g, a); }
-static inline void st8(GBA *g, uint32_t a, uint32_t v, bool seq) { g->cyc += bus_cost(g, a, 1, seq); bus_write8(g, a, v); }
-static inline void st16(GBA *g, uint32_t a, uint32_t v, bool seq) { g->cyc += bus_cost(g, a, 2, seq); bus_write16(g, a, v); }
-static inline void st32(GBA *g, uint32_t a, uint32_t v, bool seq) { g->cyc += bus_cost(g, a, 4, seq); bus_write32(g, a, v); }
-static inline uint32_t ldr_word(GBA *g, uint32_t a, bool seq) { return ror32(ld32(g, a, seq), (a & 3) * 8); }
-static inline uint32_t ldr_half(GBA *g, uint32_t a, bool seq) { return ror32(ld16(g, a, seq), (a & 1) * 8); }
-static inline uint32_t ldr_shalf(GBA *g, uint32_t a, bool seq) { return (a & 1) ? (uint32_t)(int8_t)ld8(g, a, seq) : (uint32_t)(int16_t)ld16(g, a, seq); }
+/* ---- tempo ----
+ * Cada instrução custa 1 + a espera S da sua busca; o que ela acrescenta fica por conta de cada formato (desvio: recarregar o pipeline; acesso a dados e multiplicação: a busca seguinte deixa de ser sequencial, então + N - S).
+ * Com o buffer de pré-busca ligado e o código na ROM, as esperas de dados fora da ROM e dos ciclos internos são em parte absorvidas pela busca adiantada. */
+static inline int ws_of(const uint8_t *t, uint32_t a) { uint32_t r = a >> 24; return r < 16 ? t[r] : 0; }
+
+static int prefetch_stall(GBA *g, int wait) {
+  uint32_t fr = g->pc >> 24;
+  if (fr < 8 || fr > 15 || !g->prefetch) return wait;
+  uint32_t pc = g->pc + (thumb(g) ? 4 : 8), dist = g->last_prefetch_pc - pc;
+  int max_loads = 8, prev = 0;
+  if (dist < 16) { prev = (int)(dist >> 1); max_loads -= prev; }
+  int s = g->ws_s16[fr], stall = s + 1, loads = 1;
+  while (stall < wait && loads < max_loads) { stall += s; loads++; }
+  g->last_prefetch_pc = pc + 2 * (uint32_t)(loads + prev - 1);
+  if (stall > wait) wait = stall;
+  wait -= g->ws_n16[fr] - s; /* este acesso era N e virou S */
+  return wait - stall;       /* as próximas buscas sequenciais já estão no buffer */
+}
+static inline int data_stall(GBA *g, uint32_t a, int w) { return (a >> 24) < 8 ? prefetch_stall(g, w) : w; }
+/* leitura: o acesso, o ciclo interno e a espera; escrita: o acesso e a espera */
+static inline uint32_t ld8(GBA *g, uint32_t a) { g->cyc += data_stall(g, a, 2 + ws_of(g->ws_n16, a)); return bus_read8(g, a); }
+static inline uint32_t ld16(GBA *g, uint32_t a) { g->cyc += data_stall(g, a, 2 + ws_of(g->ws_n16, a)); return bus_read16(g, a); }
+static inline uint32_t ld32(GBA *g, uint32_t a) { g->cyc += data_stall(g, a, 2 + ws_of(g->ws_n32, a)); return bus_read32(g, a); }
+static inline void st8(GBA *g, uint32_t a, uint32_t v) { g->cyc += data_stall(g, a, 1 + ws_of(g->ws_n16, a)); bus_write8(g, a, v); }
+static inline void st16(GBA *g, uint32_t a, uint32_t v) { g->cyc += data_stall(g, a, 1 + ws_of(g->ws_n16, a)); bus_write16(g, a, v); }
+static inline void st32(GBA *g, uint32_t a, uint32_t v) { g->cyc += data_stall(g, a, 1 + ws_of(g->ws_n32, a)); bus_write32(g, a, v); }
+static inline uint32_t ldr_word(GBA *g, uint32_t a) { return ror32(ld32(g, a), (a & 3) * 8); }
+static inline uint32_t ldr_half(GBA *g, uint32_t a) { return ror32(ld16(g, a), (a & 1) * 8); }
+static inline uint32_t ldr_shalf(GBA *g, uint32_t a) { return (a & 1) ? (uint32_t)(int8_t)ld8(g, a) : (uint32_t)(int16_t)ld16(g, a); }
+/* depois de um acesso a dados ou de uma multiplicação a busca seguinte é N, não S */
+static inline void seq_break(GBA *g) { g->cyc += g->fetch_n - g->fetch_s; }
+/* ciclos internos (multiplicação): passam pelo buffer de pré-busca */
+static inline void internal(GBA *g, int w) { g->cyc += prefetch_stall(g, w); }
+/* LDM/STM/PUSH/POP: a primeira palavra custa N e as outras S (o primeiro acesso já está no 1 + S da busca); lista vazia transfere 16 palavras */
+static void multi_cost(GBA *g, uint32_t a, int n, bool load, bool empty) {
+  uint32_t r = a >> 24;
+  int s = r < 16 ? g->ws_s32[r] : 0, w = s - (r < 16 ? g->ws_n32[r] : 0);
+  w += empty ? s + 16 : n * (1 + s);
+  if (load) w++;
+  g->cyc += data_stall(g, a, w);
+}
 
 /* ---- flags e ALU ---- */
 static inline void set_nz(GBA *g, uint32_t r) { g->cpsr = (g->cpsr & ~(F_N | F_Z)) | (r & F_N) | (r == 0 ? F_Z : 0); }
@@ -138,9 +169,8 @@ static uint32_t shift_reg(int type, uint32_t v, uint32_t amt, int *carry) {
 /* Escrita no pc por instrução de dados: alinha conforme o estado e marca desvio. */
 static inline void jump(GBA *g, uint32_t target) {
   g->pc = target & (thumb(g) ? ~1u : ~3u);
-  g->cyc += 2;
+  g->cyc += 2 + ws_of(thumb(g) ? g->ws_n16 : g->ws_n32, g->pc) + ws_of(thumb(g) ? g->ws_s16 : g->ws_s32, g->pc); /* o pipeline se enche de novo: uma busca N e uma S */
   g->branched = true;
-  g->next_seq_pc = ~0u; /* depois de um desvio o próximo acesso não é sequencial */
 }
 
 /* Operações de dados com o resultado de uma operação lógica ou aritmética (usado por ARM e Thumb) */
@@ -180,9 +210,8 @@ void cpu_irq(GBA *g) {
   g->cpsr = (g->cpsr & ~F_T) | F_I;
   g->pc = 0x18;
   g->halted = false;
-  g->cyc += 3;
+  g->cyc += 2; /* o pipeline se enche de novo na BIOS, sem espera */
   g->branched = true;
-  g->next_seq_pc = ~0u;
 }
 
 /* =================== ARM =================== */
@@ -278,8 +307,9 @@ static void arm_multiply(GBA *g, uint32_t op) {
   uint32_t vs = g->r[rs];
   if (!(op & (1u << 23))) { /* MUL / MLA */
     uint32_t r = g->r[rm] * vs;
-    g->cyc += mul_cycles(vs, true);
-    if (op & (1u << 21)) { r += g->r[rn]; g->cyc += 1; }
+    internal(g, mul_cycles(vs, true) + ((op & (1u << 21)) ? 1 : 0));
+    if (op & (1u << 21)) r += g->r[rn];
+    seq_break(g);
     g->r[rd] = r;
     if (s) set_nz(g, r);
     return;
@@ -289,8 +319,9 @@ static void arm_multiply(GBA *g, uint32_t op) {
   uint64_t r;
   if (sgn) r = (uint64_t)((int64_t)(int32_t)g->r[rm] * (int64_t)(int32_t)vs);
   else r = (uint64_t)g->r[rm] * vs;
-  if (acc) { r += ((uint64_t)g->r[rdhi] << 32) | g->r[rdlo]; g->cyc += 1; }
-  g->cyc += mul_cycles(vs, sgn) + 1;
+  if (acc) r += ((uint64_t)g->r[rdhi] << 32) | g->r[rdlo];
+  internal(g, mul_cycles(vs, sgn) + 1 + (acc ? 1 : 0));
+  seq_break(g);
   g->r[rdlo] = (uint32_t)r;
   g->r[rdhi] = (uint32_t)(r >> 32);
   if (s) { g->cpsr = (g->cpsr & ~(F_N | F_Z)) | ((r >> 63) ? F_N : 0) | (r == 0 ? F_Z : 0); }
@@ -306,15 +337,16 @@ static void arm_single(GBA *g, uint32_t op) {
   uint32_t wb = U ? base + off : base - off;
   uint32_t addr = P ? wb : base;
   if (L) {
-    uint32_t v = B ? ld8(g, addr, false) : ldr_word(g, addr, false);
-    g->cyc += 1;
+    uint32_t v = B ? ld8(g, addr) : ldr_word(g, addr);
+    seq_break(g);
     if ((!P || W) && rn != rd) g->r[rn] = wb;
     if (rd == 15) jump(g, v);
     else g->r[rd] = v;
   } else {
     uint32_t v = rd == 15 ? g->pc + 12 : g->r[rd];
-    if (B) st8(g, addr, v, false);
-    else st32(g, addr, v, false);
+    if (B) st8(g, addr, v);
+    else st32(g, addr, v);
+    seq_break(g);
     if (!P || W) g->r[rn] = wb;
   }
 }
@@ -328,16 +360,17 @@ static void arm_half(GBA *g, uint32_t op) {
   uint32_t addr = P ? wb : base;
   if (L) {
     uint32_t v;
-    g->cyc += 1;
-    if (sh == 1) v = ldr_half(g, addr, false);
-    else if (sh == 2) v = (uint32_t)(int8_t)ld8(g, addr, false);
-    else v = ldr_shalf(g, addr, false);
+    if (sh == 1) v = ldr_half(g, addr);
+    else if (sh == 2) v = (uint32_t)(int8_t)ld8(g, addr);
+    else v = ldr_shalf(g, addr);
+    seq_break(g);
     if ((!P || W) && rn != rd) g->r[rn] = wb;
     if (rd == 15) jump(g, v);
     else g->r[rd] = v;
   } else {
     uint32_t v = rd == 15 ? g->pc + 12 : g->r[rd];
-    st16(g, addr, v, false);
+    st16(g, addr, v);
+    seq_break(g);
     if (!P || W) g->r[rn] = wb;
   }
 }
@@ -354,12 +387,12 @@ static void arm_block(GBA *g, uint32_t op) {
   if (empty) rlist = 1u << 15;
   bool pc_in = rlist & (1u << 15), user = S && !(L && pc_in);
   uint32_t addr = start;
-  bool first = true;
   int lowest = __builtin_ctz(rlist);
+  multi_cost(g, start, n, L, empty);
   for (int i = 0; i < 16; i++) {
     if (!(rlist & (1u << i))) continue;
     if (L) {
-      uint32_t v = ld32(g, addr, !first);
+      uint32_t v = bus_read32(g, addr);
       if (i == 15) { if (S) cpu_set_cpsr(g, g->spsr); jump(g, v); }
       else if (user) user_reg_write(g, i, v);
       else g->r[i] = v;
@@ -369,21 +402,19 @@ static void arm_block(GBA *g, uint32_t op) {
       else if (i == rn && W && i != lowest) v = final;
       else if (user) v = user_reg_read(g, i);
       else v = g->r[i];
-      st32(g, addr, v, !first);
+      bus_write32(g, addr, v);
     }
     addr += 4;
-    first = false;
   }
-  if (L) g->cyc += 1;
+  seq_break(g);
   if (W && !(L && (rlist & (1u << rn)))) g->r[rn] = final;
 }
 
 static void arm_swap(GBA *g, uint32_t op) {
   bool B = op & (1u << 22);
   uint32_t addr = g->r[(op >> 16) & 15], src = g->r[op & 15], v;
-  if (B) { v = ld8(g, addr, false); st8(g, addr, src, true); }
-  else { v = ldr_word(g, addr, false); st32(g, addr, src, true); }
-  g->cyc += 1;
+  if (B) { v = ld8(g, addr); st8(g, addr, src); }
+  else { v = ldr_word(g, addr); st32(g, addr, src); }
   g->r[(op >> 12) & 15] = v;
 }
 
@@ -448,7 +479,7 @@ static void thumb_alu(GBA *g, int opc, int rd, uint32_t rs) {
   case 10: add_cc(g, a, ~rs, 1, true); return;
   case 11: add_cc(g, a, rs, 0, true); return;
   case 12: r = a | rs; break;
-  case 13: r = a * rs; g->cyc += mul_cycles(a, true); break;
+  case 13: r = a * rs; internal(g, mul_cycles(a, true)); seq_break(g); break;
   case 14: r = a & ~rs; break;
   default: r = ~rs; break;
   }
@@ -501,8 +532,8 @@ static void thumb_exec(GBA *g, uint32_t op) {
     }
     if ((op & 0xF800) == 0x4800) { /* formato 6: ldr rd, [pc, #imm] */
       uint32_t addr = ((g->pc + 4) & ~2u) + ((op & 0xFF) << 2);
-      g->r[(op >> 8) & 7] = ldr_word(g, addr, false);
-      g->cyc += 1;
+      g->r[(op >> 8) & 7] = ldr_word(g, addr);
+      seq_break(g);
       return;
     }
     {
@@ -510,39 +541,43 @@ static void thumb_exec(GBA *g, uint32_t op) {
       int rd = op & 7;
       if (!(op & (1u << 9))) { /* formato 7: carga e gravação com registrador */
         bool L = op & (1u << 11), B = op & (1u << 10);
-        if (L) { g->r[rd] = B ? ld8(g, addr, false) : ldr_word(g, addr, false); g->cyc += 1; }
-        else if (B) st8(g, addr, g->r[rd], false);
-        else st32(g, addr, g->r[rd], false);
+        if (L) g->r[rd] = B ? ld8(g, addr) : ldr_word(g, addr);
+        else if (B) st8(g, addr, g->r[rd]);
+        else st32(g, addr, g->r[rd]);
       } else { /* formato 8: meia-palavra e bytes com sinal */
         switch ((op >> 10) & 3) {
-        case 0: st16(g, addr, g->r[rd], false); break;
-        case 1: g->r[rd] = (uint32_t)(int8_t)ld8(g, addr, false); g->cyc += 1; break;
-        case 2: g->r[rd] = ldr_half(g, addr, false); g->cyc += 1; break;
-        default: g->r[rd] = ldr_shalf(g, addr, false); g->cyc += 1; break;
+        case 0: st16(g, addr, g->r[rd]); break;
+        case 1: g->r[rd] = (uint32_t)(int8_t)ld8(g, addr); break;
+        case 2: g->r[rd] = ldr_half(g, addr); break;
+        default: g->r[rd] = ldr_shalf(g, addr); break;
         }
       }
+      seq_break(g);
     }
     return;
   case 3: { /* formato 9: carga e gravação com deslocamento imediato */
     bool B = op & (1u << 12), L = op & (1u << 11);
     uint32_t off = (op >> 6) & 31, addr = g->r[(op >> 3) & 7] + (B ? off : off << 2);
     int rd = op & 7;
-    if (L) { g->r[rd] = B ? ld8(g, addr, false) : ldr_word(g, addr, false); g->cyc += 1; }
-    else if (B) st8(g, addr, g->r[rd], false);
-    else st32(g, addr, g->r[rd], false);
+    if (L) g->r[rd] = B ? ld8(g, addr) : ldr_word(g, addr);
+    else if (B) st8(g, addr, g->r[rd]);
+    else st32(g, addr, g->r[rd]);
+    seq_break(g);
     return;
   }
   case 4:
     if (!(op & (1u << 12))) { /* formato 10: meia-palavra com deslocamento */
       uint32_t addr = g->r[(op >> 3) & 7] + (((op >> 6) & 31) << 1);
       int rd = op & 7;
-      if (op & (1u << 11)) { g->r[rd] = ldr_half(g, addr, false); g->cyc += 1; }
-      else st16(g, addr, g->r[rd], false);
+      if (op & (1u << 11)) g->r[rd] = ldr_half(g, addr);
+      else st16(g, addr, g->r[rd]);
+      seq_break(g);
     } else { /* formato 11: relativo ao SP */
       uint32_t addr = g->r[13] + ((op & 0xFF) << 2);
       int rd = (op >> 8) & 7;
-      if (op & (1u << 11)) { g->r[rd] = ldr_word(g, addr, false); g->cyc += 1; }
-      else st32(g, addr, g->r[rd], false);
+      if (op & (1u << 11)) g->r[rd] = ldr_word(g, addr);
+      else st32(g, addr, g->r[rd]);
+      seq_break(g);
     }
     return;
   case 5:
@@ -560,17 +595,19 @@ static void thumb_exec(GBA *g, uint32_t op) {
       bool L = op & (1u << 11), R = op & (1u << 8);
       uint32_t list = op & 0xFF;
       int n = __builtin_popcount(list) + (R ? 1 : 0);
-      bool first = true;
       if (!L) {
         uint32_t addr = g->r[13] - 4 * n;
         g->r[13] = addr;
-        for (int i = 0; i < 8; i++) if (list & (1u << i)) { st32(g, addr, g->r[i], !first); addr += 4; first = false; }
-        if (R) st32(g, addr, g->r[14], !first);
+        multi_cost(g, addr, n, false, false);
+        for (int i = 0; i < 8; i++) if (list & (1u << i)) { bus_write32(g, addr, g->r[i]); addr += 4; }
+        if (R) bus_write32(g, addr, g->r[14]);
+        seq_break(g);
       } else {
         uint32_t addr = g->r[13];
-        for (int i = 0; i < 8; i++) if (list & (1u << i)) { g->r[i] = ld32(g, addr, !first); addr += 4; first = false; }
-        g->cyc += 1;
-        if (R) { uint32_t v = ld32(g, addr, !first); addr += 4; g->r[13] = addr; jump(g, v); return; }
+        multi_cost(g, addr, n, true, false);
+        for (int i = 0; i < 8; i++) if (list & (1u << i)) { g->r[i] = bus_read32(g, addr); addr += 4; }
+        seq_break(g);
+        if (R) { uint32_t v = bus_read32(g, addr); addr += 4; g->r[13] = addr; jump(g, v); return; }
         g->r[13] = addr;
       }
       return;
@@ -581,24 +618,26 @@ static void thumb_exec(GBA *g, uint32_t op) {
     if (!(op & (1u << 12))) { /* formato 15: carga e gravação múltiplas */
       int rb = (op >> 8) & 7;
       uint32_t list = op & 0xFF, addr = g->r[rb];
-      bool L = op & (1u << 11), first = true;
+      bool L = op & (1u << 11);
       if (list == 0) { /* lista vazia: transfere só o pc e soma 0x40 */
-        if (L) jump(g, ld32(g, addr, false));
-        else st32(g, addr, g->pc + 6, false);
+        multi_cost(g, addr, 0, L, true);
+        seq_break(g);
+        if (L) jump(g, bus_read32(g, addr));
+        else bus_write32(g, addr, g->pc + 6);
         g->r[rb] = addr + 0x40;
         return;
       }
       int n = __builtin_popcount(list);
       uint32_t final = addr + 4 * n;
       int lowest = __builtin_ctz(list);
+      multi_cost(g, addr, n, L, false);
+      seq_break(g);
       for (int i = 0; i < 8; i++) {
         if (!(list & (1u << i))) continue;
-        if (L) g->r[i] = ld32(g, addr, !first);
-        else st32(g, addr, (i == rb && i != lowest) ? final : g->r[i], !first);
+        if (L) g->r[i] = bus_read32(g, addr);
+        else bus_write32(g, addr, (i == rb && i != lowest) ? final : g->r[i]);
         addr += 4;
-        first = false;
       }
-      if (L) g->cyc += 1;
       if (!(L && (list & (1u << rb)))) g->r[rb] = final;
       return;
     }
@@ -639,24 +678,21 @@ int cpu_step(GBA *g) {
   g->cyc = 0;
   g->branched = false;
   if (irq_pending(g)) { cpu_irq(g); return g->cyc; }
-  uint32_t pc = g->pc;
-  bool seq = pc == g->next_seq_pc;
+  uint32_t pc = g->pc, size;
   if (pc < 0x3FF8) g->bios_open = bus_read32(g, pc + 8); /* executando dentro do BIOS: a pré-busca é o que se vê de fora */
-  uint32_t size;
   if (thumb(g)) {
     size = 2;
-    g->cyc += bus_cost(g, pc, 2, seq);
+    g->fetch_s = ws_of(g->ws_s16, pc); g->fetch_n = ws_of(g->ws_n16, pc);
+    g->cyc = 1 + g->fetch_s;
     thumb_exec(g, bus_read16(g, pc));
   } else {
     size = 4;
-    g->cyc += bus_cost(g, pc, 4, seq);
+    g->fetch_s = ws_of(g->ws_s32, pc); g->fetch_n = ws_of(g->ws_n32, pc);
+    g->cyc = 1 + g->fetch_s;
     uint32_t op = bus_read32(g, pc);
     if (cond_ok(g, op >> 28)) arm_exec(g, op);
   }
-  if (g->retry) { g->retry = false; g->next_seq_pc = ~0u; return g->cyc; } /* a instrução se repete (SWI esperando uma interrupção) */
-  if (!g->branched) {
-    g->pc = pc + size;
-    g->next_seq_pc = g->pc;
-  }
+  if (g->retry) { g->retry = false; return g->cyc; } /* a instrução se repete (SWI esperando uma interrupção) */
+  if (!g->branched) g->pc = pc + size;
   return g->cyc;
 }

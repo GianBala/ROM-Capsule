@@ -48,6 +48,7 @@ static void reset(void) {
   for (int i = 0; i < (int)sizeof rom; i++) rom[i] = i & 0xFF;
   g.rom = rom;
   g.rom_size = sizeof rom;
+  waits_reset(&g);
   bios_init(&g);
   cpu_reset(&g);
 }
@@ -277,6 +278,43 @@ int main(void) {
   bus_write16(&g, 0x03000002, 0x2222); bus_write16(&g, 0x03000004, 0x1111);
   CHECK(bus_read32(&g, 0x01000000) == 0x22221111u, "em Thumb dentro da IWRAM (pc alinhado em 4) são as duas metades em pc + 4 e pc + 2");
   g.pc = 0x02000000;
+  puts("== CPU: tempo das instruções (valores medidos no mGBA)");
+  { /* o programa fica na ROM em 0x08000800; custo acumulado de n passos, com WAITCNT 0 (sem pré-busca) e 0x4317 (esperas 3/1 e pré-busca) */
+    static const struct { const char *nome; bool thumb; uint32_t r1, r3; int n; uint32_t w[4]; int c0, c1; } T[] = {
+      {"ADD x4 (ARM)", 0, 0, 0, 4, {0xE2800001, 0xE2800001, 0xE2800001}, 24, 16},
+      {"LDR da IWRAM", 0, 0x03000100, 0, 2, {0xE5911000, 0xE2800001}, 16, 8},
+      {"LDR da EWRAM", 0, 0x02000100, 0, 2, {0xE5911000, 0xE2800001}, 21, 8},
+      {"LDR da ROM", 0, 0x08000100, 0, 2, {0xE5911000, 0xE2800001}, 23, 17},
+      {"LDRB da VRAM", 0, 0x06000100, 0, 2, {0xE5D11000, 0xE2800001}, 16, 8},
+      {"STR na paleta", 0, 0x05000100, 0, 2, {0xE5811000, 0xE2800001}, 16, 8},
+      {"MUL", 0, 0, 0x12345678, 2, {0xE0010193, 0xE2800001}, 15, 8},
+      {"LDM de 4 da IWRAM", 0, 0x03000100, 0, 2, {0xE89100F0, 0xE2800001}, 19, 8},
+      {"STM de 3 para a EWRAM", 0, 0x02000100, 0, 2, {0xE8810007, 0xE2800001}, 32, 17},
+      {"B", 0, 0, 0, 2, {0xEA000000, 0xE2800001}, 26, 18},
+      {"LDR x4 da IWRAM", 0, 0x03000100, 0, 4, {0xE5910000, 0xE5910000, 0xE5910000, 0xE5910000}, 40, 16},
+      {"ADD x4 (Thumb)", 1, 0, 0, 4, {0x30013001, 0x30013001}, 12, 8},
+      {"LDR da EWRAM (Thumb)", 1, 0x02000100, 0, 2, {0x30016808}, 15, 4},
+      {"LDR da IWRAM (Thumb)", 1, 0x03000100, 0, 2, {0x30016808}, 10, 4},
+      {"LDR da ROM (Thumb)", 1, 0x08000100, 0, 2, {0x30016808}, 17, 13},
+      {"MUL (Thumb)", 1, 0, 0x12345678, 2, {0x30014348}, 9, 4},
+      {"PUSH e POP (Thumb)", 1, 0, 0, 3, {0xB4073001, 0xBC07}, 20, 6},
+      {"B (Thumb)", 1, 0, 0, 2, {0xE0003001, 0x3001E7FF}, 14, 10},
+    };
+    for (unsigned k = 0; k < sizeof T / sizeof T[0]; k++) for (int w = 0; w < 2; w++) {
+      reset();
+      for (int i = 0; i < 4; i++) memcpy(rom + 0x800 + 4 * i, &T[k].w[i], 4);
+      bus_write16(&g, 0x04000204, w ? 0x4317 : 0);
+      cpu_set_cpsr(&g, 0x1F | (T[k].thumb ? F_T : 0));
+      g.r[1] = T[k].r1; g.r[3] = T[k].r3;
+      g.pc = 0x08000800;
+      int total = 0;
+      for (int i = 0; i < T[k].n; i++) { total += cpu_step(&g); }
+      char msg[96]; snprintf(msg, sizeof msg, "%s com WAITCNT %s: %d ciclos", T[k].nome, w ? "0x4317" : "0", w ? T[k].c1 : T[k].c0);
+      if (total != (w ? T[k].c1 : T[k].c0)) printf("obtido %d\n", total);
+      CHECK(total == (w ? T[k].c1 : T[k].c0), msg);
+    }
+  }
+
   bus_write16(&g, 0x02000004, 0x5678);
   CHECK(bus_read32(&g, 0x01000000) == 0x56785678u, "em Thumb na EWRAM é a metade em pc + 4 repetida");
   cpu_set_cpsr(&g, 0x1F | F_I | F_F);

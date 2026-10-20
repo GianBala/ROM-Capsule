@@ -36,30 +36,34 @@ static uint32_t rom16(GBA *g, uint32_t o) {
 }
 
 /* ---------------- ciclos ---------------- */
+/* Esperas por região (o byte alto do endereço): valores do aparelho, com a ROM e a SRAM vindo do WAITCNT. */
+void waits_reset(GBA *g) {
+  static const uint8_t n16[16] = {0, 0, 2, 0, 0, 0, 0, 0, 4, 4, 4, 4, 4, 4, 4, 0}, n32[16] = {0, 0, 5, 0, 0, 1, 1, 0, 7, 7, 9, 9, 13, 13, 9, 0};
+  static const uint8_t s16[16] = {0, 0, 2, 0, 0, 0, 0, 0, 2, 2, 4, 4, 8, 8, 4, 0}, s32[16] = {0, 0, 5, 0, 0, 1, 1, 0, 5, 5, 9, 9, 17, 17, 9, 0};
+  memcpy(g->ws_n16, n16, 16); memcpy(g->ws_n32, n32, 16); memcpy(g->ws_s16, s16, 16); memcpy(g->ws_s32, s32, 16);
+}
 static void update_waits(GBA *g) {
-  static const int ntab[4] = {4, 3, 2, 8};
+  static const int ntab[4] = {4, 3, 2, 8}, stab[3][2] = {{2, 1}, {4, 1}, {8, 1}};
   uint32_t w = io16(g, 0x204);
-  g->wait_n[3] = ntab[w & 3];
-  g->wait_n[0] = ntab[(w >> 2) & 3]; g->wait_s[0] = (w & 0x10) ? 1 : 2;
-  g->wait_n[1] = ntab[(w >> 5) & 3]; g->wait_s[1] = (w & 0x80) ? 1 : 4;
-  g->wait_n[2] = ntab[(w >> 8) & 3]; g->wait_s[2] = (w & 0x400) ? 1 : 8;
+  for (int r = 14; r <= 15; r++) { /* SRAM e o espelho: barramento de 8 bits, o acesso de 32 bits custa dois de 16 mais um */
+    g->ws_n16[r] = g->ws_s16[r] = ntab[w & 3];
+    g->ws_n32[r] = g->ws_s32[r] = 2 * ntab[w & 3] + 1;
+  }
+  for (int k = 0; k < 3; k++) { /* regiões 8-9, A-B e C-D (espera 0, 1 e 2 da ROM) */
+    int n = ntab[(w >> (k == 0 ? 2 : k == 1 ? 5 : 8)) & 3], s = stab[k][(w >> (k == 0 ? 4 : k == 1 ? 7 : 10)) & 1];
+    for (int r = 8 + 2 * k; r <= 9 + 2 * k; r++) {
+      g->ws_n16[r] = n; g->ws_s16[r] = s;
+      g->ws_n32[r] = n + 1 + s; g->ws_s32[r] = 2 * s + 1;
+    }
+  }
   g->prefetch = w & 0x4000;
 }
 
+/* Custo de um acesso avulso (o DMA): 1 ciclo mais a espera N ou S da região. */
 int bus_cost(GBA *g, uint32_t a, int bytes, bool seq) {
-  switch (a >> 24) {
-  case 2: return bytes == 4 ? 6 : 3;
-  case 5: case 6: return bytes == 4 ? 2 : 1;
-  case 8: case 9: case 10: case 11: case 12: case 13: {
-    int r = ((a >> 24) - 8) >> 1;
-    int n = g->wait_n[r], s = g->wait_s[r];
-    if (g->prefetch && seq) return bytes == 4 ? 2 : 1; /* o buffer de pré-busca esconde a espera nos acessos em sequência */
-    if (bytes == 4) return (seq ? 1 + s : 1 + n) + 1 + s;
-    return seq ? 1 + s : 1 + n;
-  }
-  case 14: case 15: return 1 + g->wait_n[3];
-  default: return 1;
-  }
+  uint32_t r = a >> 24;
+  if (r >= 16) return 1;
+  return 1 + (bytes == 4 ? (seq ? g->ws_s32[r] : g->ws_n32[r]) : (seq ? g->ws_s16[r] : g->ws_n16[r]));
 }
 
 /* ---------------- registradores de I/O ---------------- */
@@ -514,6 +518,7 @@ void gba_save(GBA *g) {
   ok = fflush(f) == 0 && fsync(fileno(f)) == 0 && ok;
   ok = fclose(f) == 0 && ok;
   if (!ok || rename(tmp, g->sav_path) != 0) { fprintf(stderr, "error: cannot write save: %s\n", g->sav_path); remove(tmp); return; }
+  waits_reset(g);
   g->save_dirty = false;
 }
 

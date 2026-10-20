@@ -20,6 +20,7 @@ enum { SAVE_NONE, SAVE_SRAM, SAVE_FLASH64, SAVE_FLASH128, SAVE_EEPROM };
 
 typedef struct {
   uint32_t src, dst, count;       /* valores de trabalho (já travados) */
+  uint32_t latch;                 /* o último dado transferido: fontes sem leitura (BIOS e endereços sem nada) devolvem isto */
   bool active;
 } Dma;
 
@@ -78,7 +79,10 @@ typedef struct GBA {
   SioState sio_hist[SIO_HIST], sio_peer[SIO_HIST];
   int sio_hn, sio_pn;
   int extra_cycles;               /* DMA e afins que roubam tempo da CPU */
-  uint32_t next_seq_pc;
+  uint32_t dma_bus, dma_bus_pc;   /* o barramento durante o DMA e, para a instrução seguinte à que o disparou (dma_bus_pc), nas leituras sem nada */
+  bool in_dma;
+  uint32_t last_prefetch_pc;      /* até onde o buffer de pré-busca da ROM já buscou (cpu.c: prefetch_stall) */
+  int fetch_s, fetch_n;           /* espera S e N da busca da instrução em andamento (região do pc, 16 ou 32 bits) */
   uint32_t bios_open;             /* o que ler o BIOS de fora devolve: a última instrução que o BIOS buscou */
   uint32_t last_data_end;
   int undefined_count;
@@ -106,7 +110,7 @@ typedef struct GBA {
   uint16_t keys;                  /* teclas apertadas (bit = 1 apertado) */
   int ppu_cycle, vcount;
   bool frame_ready, flags_hblank;
-  int wait_n[4], wait_s[3];       /* ciclos de espera da ROM: N por região (0,1,2 e SRAM), S por região (0,1,2) */
+  uint8_t ws_n16[16], ws_s16[16], ws_n32[16], ws_s32[16]; /* esperas (ciclos além de 1) por região, 16 e 32 bits, N e S; a ROM e a SRAM seguem o WAITCNT */
   bool prefetch;
   int32_t ref_x[2], ref_y[2];     /* pontos de referência internos dos fundos afins (BG2 e BG3) */
   uint32_t fb[SCREEN_W * SCREEN_H];
@@ -134,7 +138,8 @@ uint32_t bus_read32(GBA *g, uint32_t a);
 void bus_write8(GBA *g, uint32_t a, uint8_t v);
 void bus_write16(GBA *g, uint32_t a, uint16_t v);
 void bus_write32(GBA *g, uint32_t a, uint32_t v);
-int bus_cost(GBA *g, uint32_t a, int bytes, bool seq); /* ciclos de um acesso */
+int bus_cost(GBA *g, uint32_t a, int bytes, bool seq); /* ciclos de um acesso (DMA) */
+void waits_reset(GBA *g);
 void dma_trigger(GBA *g, int timing);                  /* 1 = VBlank, 2 = HBlank */
 void dma_sound(GBA *g, int fifo);                      /* o FIFO A (0) ou B (1) pediu mais amostras */
 /* cpu.c */

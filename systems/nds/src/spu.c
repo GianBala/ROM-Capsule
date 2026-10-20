@@ -20,6 +20,7 @@ static uint32_t rd32le(const uint8_t *r, int o) { uint32_t v; memcpy(&v, r + o, 
 
 void spu_reset(NDS *n) {
   memset(&n->spu, 0, sizeof n->spu);
+  n->spu.raw[0x105] = 0x02; /* SOUNDBIAS = 0x200, como o BIOS deixa */
   n->ev[EV_SPU] = MIX_PERIOD;
 }
 
@@ -105,12 +106,55 @@ static void chan_advance(NDS *n, int ch) {
   }
 }
 
+/* O canal 1 dá o período da captura 0 e o canal 3 o da captura 1: o mesmo registrador de timer, recarregado a cada amostra gravada. */
+static void cap_flush(NDS *n, int i) {
+  SpuCap *c = &n->spu.cap[i];
+  uint32_t dad = r32(0x110 + 8 * i) & 0x07FFFFFC, len = (uint32_t)(r16(0x114 + 8 * i)) << 2;
+  if (!len) len = 4;
+  for (int k = 0; k < 4; k++) {
+    uint32_t w;
+    memcpy(&w, c->fifo + 4 * c->rpos, 4);
+    bus7_wr32(n, dad + c->woff, w);
+    c->rpos = (c->rpos + 1) & 3;
+    c->level = c->level >= 4 ? c->level - 4 : 0;
+    c->woff += 4;
+    if (c->woff >= len) { c->woff = 0; break; }
+  }
+}
+
+static void cap_run(NDS *n, int i, int32_t sample) {
+  SpuCap *c = &n->spu.cap[i];
+  if (!(c->cnt & 0x80)) return;
+  uint32_t reload = r16(0x18 + 0x20 * i), len = (uint32_t)(r16(0x114 + 8 * i)) << 2;
+  if (!len) len = 4;
+  bool b8 = c->cnt & 8;
+  uint32_t size = b8 ? 1 : 2;
+  c->timer += MIX_PERIOD / 4; /* o timer do som anda a cada 4 ciclos do ARM9 */
+  while (c->timer >> 16) {
+    c->timer = reload + (c->timer - 0x10000);
+    if (b8) c->fifo[c->wpos] = (uint8_t)(sample >> 8);
+    else { int16_t v = (int16_t)sample; memcpy(c->fifo + c->wpos, &v, 2); }
+    c->wpos = (c->wpos + size) & 15;
+    c->level += size;
+    if (c->level >= 16) cap_flush(n, i);
+    c->pos += size;
+    if (c->pos >= len) {
+      if (c->level >= 4) cap_flush(n, i);
+      if (c->cnt & 4) { c->cnt &= 0x7F; n->spu.raw[0x108 + i] = c->cnt; return; } /* uma vez só */
+      c->pos = 0;
+    }
+  }
+}
+
 void spu_tick(NDS *n, int64_t when) {
   Spu *s = &n->spu;
   n->ev[EV_SPU] = when + MIX_PERIOD;
   uint16_t scnt = r16(0x100);
   int64_t lsum = 0, rsum = 0;
   if (scnt & 0x8000) {
+    int64_t lmix = 0, rmix = 0;
+    int64_t out[4] = {0, 0, 0, 0}; /* saída dos canais 1 e 3 (antes do pan) e o pan de cada um, para a saída direta */
+    int pan13[2] = {0, 0};
     for (int ch = 0; ch < 16; ch++) {
       SpuChan *c = &s->ch[ch];
       if (!c->on) continue;
@@ -124,18 +168,41 @@ void spu_tick(NDS *n, int64_t when) {
       if (vol == 127) vol = 128;
       if (pan == 127) pan = 128;
       int64_t v = ((int64_t)c->cur * vol) >> 7 >> SH[shift];
-      lsum += (v * (128 - pan)) >> 7;
-      rsum += (v * pan) >> 7;
+      if (ch == 1 || ch == 3) { out[ch / 2] = v; pan13[ch / 2] = pan; }
+      if ((ch == 1 && (scnt & 0x1000)) || (ch == 3 && (scnt & 0x2000))) continue; /* fora da mistura: o canal só sai pela saída direta ou pela captura */
+      lmix += (v * (128 - pan)) >> 7;
+      rmix += (v * pan) >> 7;
+    }
+    /* captura de som: grava a mistura, antes do volume geral */
+    cap_run(n, 0, lmix > 32767 ? 32767 : lmix < -32768 ? -32768 : (int32_t)lmix);
+    cap_run(n, 1, rmix > 32767 ? 32767 : rmix < -32768 ? -32768 : (int32_t)rmix);
+    /* a saída de cada lado é a mistura, o canal 1, o canal 3 ou os dois; o canal direto pesa um oitavo do que pesaria na mistura */
+    switch (scnt & 0x0300) {
+    case 0x0000: lsum = lmix; break;
+    case 0x0100: lsum = (out[0] * (128 - pan13[0])) >> 10; break;
+    case 0x0200: lsum = (out[1] * (128 - pan13[1])) >> 10; break;
+    default: lsum = ((out[0] * (128 - pan13[0])) >> 10) + ((out[1] * (128 - pan13[1])) >> 10); break;
+    }
+    switch (scnt & 0x0C00) {
+    case 0x0000: rsum = rmix; break;
+    case 0x0400: rsum = (out[0] * pan13[0]) >> 10; break;
+    case 0x0800: rsum = (out[1] * pan13[1]) >> 10; break;
+    default: rsum = ((out[0] * pan13[0]) >> 10) + ((out[1] * pan13[1]) >> 10); break;
     }
     int mv = scnt & 127;
     if (mv == 127) mv = 128;
     lsum = (lsum * mv) >> 7;
     rsum = (rsum * mv) >> 7;
-    if (lsum > 32767) lsum = 32767;
-    if (lsum < -32768) lsum = -32768;
-    if (rsum > 32767) rsum = 32767;
-    if (rsum < -32768) rsum = -32768;
   }
+  /* SOUNDBIAS soma o nível de repouso (0x200 não muda nada); o alto-falante desligado no POWCNT2 dá silêncio */
+  int64_t bias = ((int64_t)(r16(0x104) & 0x3FF) << 6) - 0x8000;
+  lsum += bias;
+  rsum += bias;
+  if (!(n->powcnt2 & 1)) lsum = rsum = 0;
+  if (lsum > 32767) lsum = 32767;
+  if (lsum < -32768) lsum = -32768;
+  if (rsum > 32767) rsum = 32767;
+  if (rsum < -32768) rsum = -32768;
   /* reamostragem linear de 32,7 kHz para 44,1 kHz */
   s->prev_l = s->cur_l; s->prev_r = s->cur_r;
   s->cur_l = (int32_t)lsum; s->cur_r = (int32_t)rsum;
@@ -178,6 +245,16 @@ void spu_write(NDS *n, uint32_t off, uint32_t v, int size) {
       n->spu.raw[o] = b;
       if (!was && (b & 0x80)) chan_start(n, ch);
       else if (was && !(b & 0x80)) n->spu.ch[ch].on = false;
+    } else if (o == 0x108 || o == 0x109) { /* SNDCAPxCNT: o bit 7 liga e começa do início; o bit 0 (somar o canal) só vale ligado */
+      SpuCap *c = &n->spu.cap[o - 0x108];
+      if ((b & 0x80) && !(c->cnt & 0x80)) {
+        c->timer = r16(0x18 + 0x20 * (o - 0x108));
+        c->pos = c->wpos = c->rpos = c->woff = c->level = 0;
+      }
+      b &= 0x8F;
+      if (!(b & 0x80)) b &= ~1;
+      c->cnt = b;
+      n->spu.raw[o] = b;
     } else n->spu.raw[o] = b;
   }
 }

@@ -72,12 +72,16 @@ typedef struct {
   int psg_pos;
 } SpuChan;
 
+/* captura de som (SNDCAP0 grava o lado esquerdo da mistura, SNDCAP1 o direito): as amostras vão à memória de 4 palavras por vez */
+typedef struct {
+  uint8_t cnt;                    /* SNDCAPxCNT; o bit 7 vale enquanto grava */
+  uint8_t fifo[16];
+  uint32_t timer, pos, wpos, rpos, woff, level;
+} SpuCap;
+
 typedef struct {
   SpuChan ch[16];
-  uint16_t cnt, bias;
-  uint8_t cap_cnt[2];
-  uint32_t cap_dad[2], cap_len[2];
-  uint32_t cap_pos[2];
+  SpuCap cap[2];
   int64_t acc;                    /* ciclos até a próxima amostra de 32,7 kHz */
   double rs_phase;                /* reamostragem para 44100 Hz */
   int32_t prev_l, prev_r, cur_l, cur_r;

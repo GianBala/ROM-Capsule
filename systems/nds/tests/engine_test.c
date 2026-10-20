@@ -36,6 +36,7 @@ static void reset(void) {
   G.wramcnt = 3;
   G.exmem = 0xE880;
   G.powcnt1 = 0x820F;
+  G.powcnt2 = 1; /* alto-falantes ligados, como o BIOS deixa */
   G.sav_path[0] = 0;
   irq_update(&G);
 }
@@ -1613,6 +1614,45 @@ static void spu_tests(void) {
   spu_channel(0, 127 | (64u << 16) | (1u << 27) | (2u << 29) | (1u << 31), 0x02000800, 0xFC00, 1, 4);
   nds_run_frame(&G);
   CHECK(peak(0, 100) > 0, "canal ADPCM com nibbles positivos produz som");
+
+  spu_setup();
+  spu_channel(0, 127 | (64u << 16) | (1u << 27) | (1u << 31), 0x02000800, 0xFC00, 0, 4);
+  G.powcnt2 = 0;
+  nds_run_frame(&G);
+  CHECK(peak(0, 0) == 0 && peak(1, 0) == 0, "alto-falantes desligados (POWCNT2 bit 0): silêncio");
+  G.powcnt2 = 1;
+
+  /* canal 1 fora da mistura (bit 12 do SOUNDCNT) só sai pela saída direta (bits 8-9 e 10-11), com um oitavo do peso da mistura */
+  spu_setup();
+  spu_channel(1, 127 | (64u << 16) | (1u << 27) | (1u << 31), 0x02000800, 0xFC00, 0, 4);
+  nds_run_frame(&G);
+  int mix_l = peak(0, 100);
+  spu_setup();
+  W7H(0x04000500, 0x807F | 0x1000);
+  spu_channel(1, 127 | (64u << 16) | (1u << 27) | (1u << 31), 0x02000800, 0xFC00, 0, 4);
+  nds_run_frame(&G);
+  CHECK(peak(0, 100) == 0 && peak(1, 100) == 0, "canal 1 fora da mistura e saída pela mistura: silêncio");
+  spu_setup();
+  W7H(0x04000500, 0x807F | 0x1000 | 0x0100 | 0x0400);
+  spu_channel(1, 127 | (64u << 16) | (1u << 27) | (1u << 31), 0x02000800, 0xFC00, 0, 4);
+  nds_run_frame(&G);
+  int dir_l = peak(0, 100), dir_r = peak(1, 100);
+  CHECK(dir_l > 0 && dir_r > 0 && dir_l * 6 < mix_l && dir_l * 10 > mix_l, "saída direta do canal 1 (esquerda e direita): cerca de um oitavo da mistura");
+
+  /* captura 0: grava a mistura do lado esquerdo na memória, 8 bits, uma vez só, no ritmo do timer do canal 1 */
+  spu_setup();
+  spu_channel(0, 127 | (64u << 16) | (1u << 27) | (1u << 31), 0x02000800, 0xFC00, 0, 4);
+  W7H(0x04000418, 0xFC00);                      /* timer do canal 1: 1024 contagens por amostra */
+  W7(0x04000510, 0x02000900);
+  W7H(0x04000514, 4);                           /* 4 palavras */
+  for (int i = 0; i < 20; i++) W7B(0x02000900 + i, 0x55);
+  W7B(0x04000508, 0x80 | 0x08 | 0x04);          /* liga, 8 bits, uma vez só */
+  nds_run_frame(&G);
+  bool cap_ok = true, cap_any = false;
+  for (int i = 0; i < 16; i++) { uint8_t b = (uint8_t)bus7_rd8(&G, 0x02000900 + i); if (b != 0x20 && b != 0xE0) cap_ok = false; if (b != 0x55) cap_any = true; }
+  CHECK(cap_any && cap_ok, "captura de som 8 bits: a mistura do canal (+-8192 com pan central) cai na memória como +-32");
+  CHECK(!(bus7_rd8(&G, 0x04000508) & 0x80), "a captura de uma vez só se desliga sozinha ao fim");
+  CHECK(bus7_rd8(&G, 0x02000910) == 0x55 && bus7_rd8(&G, 0x02000913) == 0x55, "...e não passa do fim do bloco de 4 palavras");
 }
 
 /* ---------------- BIOS simulado ---------------- */

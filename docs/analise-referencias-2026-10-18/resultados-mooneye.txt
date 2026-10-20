@@ -1,0 +1,78 @@
+# Mooneye (75 ROMs de acceptance) em 18/10/2026. Colunas: teste | nosso GB (DMG) | mGBA DMG | nosso GBC | mGBA CGB.  Passou = P, falhou = F.
+# Falha só no nosso = o mGBA passa e o nosso não (lacuna real).  Falha nos dois = teste de outro modelo de aparelho (dmg0, mgb, sgb, S...), sem lacuna.
+add_sp_e_timing.gb                           F P F P  só-no-nosso
+bits/mem_oam.gb                              P P P P  
+bits/reg_f.gb                                P P P P  
+bits/unused_hwio-GS.gb                       F P F F  só-no-nosso
+boot_div-S.gb                                F F F F  nos-dois
+boot_div-dmg0.gb                             F F F F  nos-dois
+boot_div-dmgABCmgb.gb                        F F F F  nos-dois
+boot_div2-S.gb                               F F F F  nos-dois
+boot_hwio-S.gb                               F F F F  nos-dois
+boot_hwio-dmg0.gb                            F F F F  nos-dois
+boot_hwio-dmgABCmgb.gb                       F P F F  só-no-nosso
+boot_regs-dmg0.gb                            F F F F  nos-dois
+boot_regs-dmgABC.gb                          P P P P  
+boot_regs-mgb.gb                             F F F F  nos-dois
+boot_regs-sgb.gb                             F F F F  nos-dois
+boot_regs-sgb2.gb                            F F F F  nos-dois
+call_cc_timing.gb                            F P F P  só-no-nosso
+call_cc_timing2.gb                           F P F P  só-no-nosso
+call_timing.gb                               F P F P  só-no-nosso
+call_timing2.gb                              F P F P  só-no-nosso
+di_timing-GS.gb                              P P P P  
+div_timing.gb                                P P P P  
+ei_sequence.gb                               F P F P  só-no-nosso
+ei_timing.gb                                 P P P P  
+halt_ime0_ei.gb                              P P P P  
+halt_ime0_nointr_timing.gb                   P P P P  
+halt_ime1_timing.gb                          P P P P  
+halt_ime1_timing2-GS.gb                      P P P P  
+if_ie_registers.gb                           P P P P  
+instr/daa.gb                                 P P P P  
+interrupts/ie_push.gb                        F P F P  só-no-nosso
+intr_timing.gb                               P P P P  
+jp_cc_timing.gb                              F P F P  só-no-nosso
+jp_timing.gb                                 F P F P  só-no-nosso
+ld_hl_sp_e_timing.gb                         F P F P  só-no-nosso
+oam_dma/basic.gb                             P P P P  
+oam_dma/reg_read.gb                          P P P P  
+oam_dma/sources-GS.gb                        F P F P  só-no-nosso
+oam_dma_restart.gb                           F P F P  só-no-nosso
+oam_dma_start.gb                             F F F F  nos-dois
+oam_dma_timing.gb                            F P F P  só-no-nosso
+pop_timing.gb                                F P F P  só-no-nosso
+ppu/hblank_ly_scx_timing-GS.gb               F F F F  nos-dois
+ppu/intr_1_2_timing-GS.gb                    P P P P  
+ppu/intr_2_0_timing.gb                       P P P P  
+ppu/intr_2_mode0_timing.gb                   F P F P  só-no-nosso
+ppu/intr_2_mode0_timing_sprites.gb           F F F F  nos-dois
+ppu/intr_2_mode3_timing.gb                   F P F P  só-no-nosso
+ppu/intr_2_oam_ok_timing.gb                  F P F P  só-no-nosso
+ppu/lcdon_timing-GS.gb                       F F F F  nos-dois
+ppu/lcdon_write_timing-GS.gb                 F F F F  nos-dois
+ppu/stat_irq_blocking.gb                     P P P P  
+ppu/stat_lyc_onoff.gb                        F P F P  só-no-nosso
+ppu/vblank_stat_intr-GS.gb                   F P F P  só-no-nosso
+push_timing.gb                               F F F F  nos-dois
+rapid_di_ei.gb                               P P P P  
+ret_cc_timing.gb                             F P F P  só-no-nosso
+ret_timing.gb                                F P F P  só-no-nosso
+reti_intr_timing.gb                          P P P P  
+reti_timing.gb                               F P F P  só-no-nosso
+rst_timing.gb                                F P F P  só-no-nosso
+serial/boot_sclk_align-dmgABCmgb.gb          F F F F  nos-dois
+timer/div_write.gb                           P P P P  
+timer/rapid_toggle.gb                        F F F F  nos-dois
+timer/tim00.gb                               P P P P  
+timer/tim00_div_trigger.gb                   F P F P  só-no-nosso
+timer/tim01.gb                               P P P P  
+timer/tim01_div_trigger.gb                   F P F P  só-no-nosso
+timer/tim10.gb                               P P P P  
+timer/tim10_div_trigger.gb                   F P F P  só-no-nosso
+timer/tim11.gb                               P P P P  
+timer/tim11_div_trigger.gb                   F P F P  só-no-nosso
+timer/tima_reload.gb                         F P F P  só-no-nosso
+timer/tima_write_reloading.gb                F P F P  só-no-nosso
+timer/tma_write_reloading.gb                 F P F P  só-no-nosso
+# nosso GB: 25/75; mGBA DMG: 57/75; nosso GBC: 25/75; mGBA CGB: 55/75

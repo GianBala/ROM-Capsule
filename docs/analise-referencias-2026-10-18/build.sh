@@ -1,0 +1,20 @@
+#!/bin/bash
+# build.sh: compila os executores. Variáveis: MGBA (pasta com mgba/ e build/libmgba.a), MELON (pasta com build/ do melonDS), PN (este projeto), OUT (saída).
+set -e
+H=$(cd "$(dirname "$0")" && pwd); PN=${PN:-$HOME/Documents/Code/Pokemon-Native}; OUT=${OUT:-$H/bin}; mkdir -p "$OUT"
+: "${MGBA:?defina MGBA (ex.: W/ref)}" "${MELON:?defina MELON (ex.: W/melon_ref)}"
+D="-DENABLE_VFS -DENABLE_VFS_FD -DENABLE_DIRECTORIES -DENABLE_DEBUGGERS -DM_CORE_GB -DM_CORE_GBA -DUSE_PTHREADS -D_GNU_SOURCE"
+M="-I$MGBA/mgba/include -I$MGBA/build/include"; L="$MGBA/build/libmgba.a -lm -lpthread"
+cc -O2 $D $M "$H/gba/fuzz_mgba.c" $L -o "$OUT/fuzz_mgba" -I"$H/gba"
+cc -O2 $D $M "$H/gb/fuzz_mgba_gb.c" $L -o "$OUT/fuzz_mgba_gb" -I"$H/gb"
+cc -O2 $D $M "$H/mooneye_mgba.c" $L -o "$OUT/mooneye_mgba"
+cc -O2 -I"$PN/systems/gba/src" -I"$PN/common/src" -I"$PN/build/gen/FireRed" -I"$H/gba" "$H/gba/fuzz_ours.c" "$PN"/systems/gba/src/{apu,bios,bus,cpu,ppu,save,serial,rtc}.c "$PN"/common/src/{clock,link}.c -lm -o "$OUT/fuzz_ours"
+cc -O2 -w -I"$PN/systems/gb/src" -I"$PN/common/src" -I"$PN/build/gen/Red" -I"$H/gb" "$H/gb/fuzz_ours_gb.c" "$PN"/systems/gb/src/*.c "$PN"/common/src/{clock,link}.c -lm -o "$OUT/fuzz_ours_dmg"
+cc -O2 -w -I"$PN/systems/gbc/src" -I"$PN/common/src" -I"$PN/build/gen/Gold" -I"$H/gb" "$H/gb/fuzz_ours_gb.c" "$PN"/systems/gbc/src/*.c "$PN"/common/src/{clock,link}.c -lm -o "$OUT/fuzz_ours_cgb"
+NDS_SRC=("$PN"/systems/nds/src/{bios,cart,cpu,gpu3d,mem,ppu,spu,sys,wifi}.c)
+for g in 3d 2d; do
+  cc -O2 -w -DGENHDR="\"dsfuzz$g.h\"" -DGEN=dsfuzz$g -I"$PN/systems/nds/src" -I"$PN/common/src" -I"$PN/build/gen/Diamond" -I"$H/ds" "$H/ds/fuzz_ds_ours.c" "${NDS_SRC[@]}" "$PN/common/src/clock.c" -lm -o "$OUT/fuzz_ds${g}_ours"
+  g++ -O2 -std=c++17 -DARCHITECTURE_x86_64=1 -DGENHDR="\"dsfuzz$g.h\"" -DGEN=dsfuzz$g -I"$MELON/src/src" -I"$MELON/src/src/teakra/include" -I"$MELON/build/src" -I"$H/ds" "$H/ds/fuzz_ds_mel.cpp" "$MELON/build/src/libcore.a" "$MELON/build/src/teakra/src/libteakra.a" -lpthread -lm -o "$OUT/fuzz_ds${g}_mel"
+done
+python3 "$H/mk_idle.py" "$OUT"
+echo "executores em $OUT"

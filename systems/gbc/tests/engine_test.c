@@ -168,11 +168,11 @@ int main(void) {
   for (int i = 0; i < 48; i++) W(0xC000 + i, 0x10 + i);
   W(0xFF51, 0xC0); W(0xFF52, 0x0F); W(0xFF53, 0x60 | 0x00); W(0xFF54, 0x07); /* bits baixos/altos ignorados */
   W(0xFF55, 0x01); /* GDMA de 2 blocos */
+  CHECK(g.stall == 16, "a CPU fica parada 8 ciclos de máquina por bloco");
+  gb_stall(&g); /* os bytes passam enquanto a CPU espera */
   CHECK(R(0x8000) == 0x10 && R(0x801F) == 0x2F && R(0x8020) == 0, "GDMA copia 32 bytes de C000 para 8000 (endereços mascarados)");
   CHECK(R(0xFF55) == 0xFF, "terminou: FF55 lê 0xFF");
-  CHECK(g.stall == 16, "a CPU fica parada 8 ciclos de máquina por bloco");
-  g.stall = 0;
-  W(0xFF4F, 1); W(0xFF51, 0xC0); W(0xFF52, 0x20); W(0xFF53, 0x00); W(0xFF54, 0x00); W(0xFF55, 0x00);
+  W(0xFF4F, 1); W(0xFF51, 0xC0); W(0xFF52, 0x20); W(0xFF53, 0x00); W(0xFF54, 0x00); W(0xFF55, 0x00); gb_stall(&g);
   CHECK(R(0x8000) == 0x30 && g.vram[0x2000] == 0x30, "vai para o banco de VRAM selecionado");
   W(0xFF4F, 0);
   W(0xFF51, 0xC0); W(0xFF52, 0x00); W(0xFF53, 0x01); W(0xFF54, 0x00); /* destino 8100 */
@@ -190,7 +190,7 @@ int main(void) {
   for (int i = 0; i < 32; i++) W(0xC000 + i, 0x80 + i);
   W(0xFF51, 0xC0); W(0xFF52, 0x00); W(0xFF53, 0x00); W(0xFF54, 0x00);
   W(0xFF40, 0x11); /* tela desligada: conta como HBlank para o HDMA */
-  W(0xFF55, 0x81);
+  W(0xFF55, 0x81); gb_stall(&g);
   CHECK(R(0x8000) == 0x80 && R(0x800F) == 0x8F && R(0x8010) == 0 && R(0xFF55) == 0x00, "HDMA começado com a tela desligada leva um bloco na hora (2 blocos pedidos, 1 falta)");
   W(0xFF55, 0x00);
   load(0x00, 2, 0, true);
@@ -198,8 +198,16 @@ int main(void) {
   W(0xFF51, 0xC0); W(0xFF52, 0x00); W(0xFF53, 0x00); W(0xFF54, 0x00);
   while (g.io[0x44] >= 100) gb_step(&g);
   while (g.ppu_mode != 0) gb_step(&g);
-  W(0xFF55, 0x80);
+  W(0xFF55, 0x80); gb_stall(&g);
   CHECK(R(0x8000) == 0x90 && R(0xFF55) == 0xFF, "começado em pleno HBlank, leva o bloco daquela linha na hora");
+
+  load(0x00, 2, 0, true);
+  for (int i = 0; i < 16; i++) W(0xC000 + i, 0xA0 + i);
+  W(0xFF51, 0xC0); W(0xFF52, 0x00); W(0xFF53, 0x00); W(0xFF54, 0x00);
+  while (g.io[0x44] >= 100) gb_step(&g);
+  while (g.ppu_phase != 1) gb_step(&g);
+  W(0xFF55, 0x00); gb_stall(&g);
+  CHECK(R(0x8000) == 0 && R(0xFF55) == 0xFF, "GDMA durante o desenho (modo 3): os bytes que caem nele se perdem, como uma escrita da CPU");
 
   puts("== velocidade dupla");
   load(0x00, 2, 0, true);
@@ -223,6 +231,12 @@ int main(void) {
   int p = g.ppu_dot; gb_tick(&g, 1);
   CHECK(g.ppu_dot - p == 2, "um ciclo de máquina em velocidade dupla avança o vídeo 2 ciclos (4 na velocidade normal)");
 
+  puts("== opcode ilegal");
+  load(0x13, 2, 0x03);
+  g.wram[0] = 0xD3; g.pc = 0xC000; g.ime = true; g.halted = false;
+  cpu_step(&g); cpu_step(&g);
+  CHECK(g.pc == 0xC000 && !g.ime && g.illegal_op == 0xD3, "opcode ilegal: o aparelho trava no mesmo endereço e desliga as interrupções");
+
   puts("== temporização por ciclo de máquina");
   load(0x00, 2, 0, true);
   {
@@ -231,12 +245,6 @@ int main(void) {
         {"JR e", {0x18, 2}, 0, 3}, {"JR NZ (salta)", {0x20, 2}, 0, 3}, {"JR NZ (não salta)", {0x20, 2}, FZ, 2},
         {"JP nn", {0xC3, 0x10, 0xC0}, 0, 4}, {"JP NZ (salta)", {0xC2, 0x10, 0xC0}, 0, 4}, {"JP NZ (não salta)", {0xC2, 0x10, 0xC0}, FZ, 3}, {"JP (HL)", {0xE9}, 0, 1},
         {"CALL nn", {0xCD, 0x10, 0xC0}, 0, 6}, {"CALL NZ (não salta)", {0xC4, 0x10, 0xC0}, FZ, 3},
-  puts("== opcode ilegal");
-  load(0x13, 2, 0x03);
-  g.wram[0] = 0xD3; g.pc = 0xC000; g.ime = true; g.halted = false;
-  cpu_step(&g); cpu_step(&g);
-  CHECK(g.pc == 0xC000 && !g.ime && g.illegal_op == 0xD3, "opcode ilegal: o aparelho trava no mesmo endereço e desliga as interrupções");
-
         {"RET", {0xC9}, 0, 4}, {"RET NZ (salta)", {0xC0}, 0, 5}, {"RET NZ (não salta)", {0xC0}, FZ, 2}, {"RETI", {0xD9}, 0, 4}, {"RST 38", {0xFF}, 0, 4},
         {"PUSH BC", {0xC5}, 0, 4}, {"POP BC", {0xC1}, 0, 3}, {"ADD SP,e", {0xE8, 1}, 0, 4}, {"LD HL,SP+e", {0xF8, 1}, 0, 3}, {"LD SP,HL", {0xF9}, 0, 2},
         {"LD (HL),n", {0x36, 0}, 0, 3}, {"INC (HL)", {0x34}, 0, 3}, {"LDH (n),A", {0xE0, 0x80}, 0, 3}, {"LD (nn),A", {0xEA, 0, 0xD0}, 0, 4},

@@ -85,6 +85,7 @@ typedef struct GB {
   uint8_t hdma_len;   /* blocos de 16 bytes que faltam, menos 1 (os 7 bits baixos de FF55; 0x7F depois de acabar) */
   bool hdma_on;       /* transferência de HBlank em andamento */
   int stall;          /* ciclos de máquina em que a CPU ficou parada por DMA (HDMA/GDMA) */
+  int hdma_left;      /* bytes do bloco em andamento que ainda não passaram */
   int mc;             /* ciclos de máquina emulados (só cresce; cpu_step devolve a diferença) */
   uint8_t tima_state; /* estouro do TIMA: 0 normal, 1 = TIMA lê 0 e a recarga está pendente, 2 = acabou de recarregar (escritas no TIMA valem só em 0 e em 1) */
   uint16_t dma_src;   /* DMA de OAM (FF46): endereço do próximo byte */

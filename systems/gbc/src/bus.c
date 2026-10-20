@@ -142,13 +142,19 @@ static void hdma_regs_write(GB *g, uint8_t reg, uint8_t v) {
   }
 }
 
-/* 16 bytes da origem para a VRAM do banco atual. A CPU fica parada 8 ciclos de máquina (16 em velocidade dupla). */
+/* Um bloco de 16 bytes da origem para a VRAM do banco atual. A CPU fica parada 8 ciclos de máquina (16 em velocidade dupla) e os bytes
+ * passam nesse tempo, 2 por ciclo de máquina (1 em velocidade dupla), então um byte que cai no desenho (modo 3) é perdido como numa escrita da CPU. */
 void gb_hdma_block(GB *g) {
-  for (int i = 0; i < 16; i++) g->vram[g->vbk * 0x2000 + ((g->hdma_dst + i) & 0x1FFF)] = gb_read(g, g->hdma_src + i);
-  g->hdma_src += 16;
-  g->hdma_dst = (g->hdma_dst + 16) & 0x1FFF;
+  g->hdma_left += 16;
   if (g->hdma_len-- == 0) { g->hdma_on = false; g->hdma_len = 0x7F; }
   g->stall += g->dbl ? 16 : 8;
+}
+
+static void hdma_byte(GB *g) {
+  uint8_t v = gb_read(g, g->hdma_src++);
+  if (!((g->io[0x40] & 0x80) && g->ppu_phase == 1)) g->vram[g->vbk * 0x2000 + (g->hdma_dst & 0x1FFF)] = v;
+  g->hdma_dst = (g->hdma_dst + 1) & 0x1FFF;
+  g->hdma_left--;
 }
 
 /* O sinal do timer é o bit do contador escolhido pelo TAC, ligado pelo bit de habilitação; o TIMA anda quando ele cai. */
@@ -423,7 +429,8 @@ static void mstep(GB *g, int dots) {
       g->dma_left--;
     }
   }
-  ppu_tick(g, dots);
+  if (g->dbl) { if (g->hdma_left) hdma_byte(g); ppu_tick(g, dots); }
+  else { /* 2 bytes por ciclo de máquina */ if (g->hdma_left) hdma_byte(g); if (g->hdma_left) hdma_byte(g); ppu_tick(g, 4); }
   if (!g->dbl || (g->apu_phase ^= 1)) apu_tick(g);
 }
 

@@ -95,6 +95,12 @@ int main(void) {
   W(0x0000, 0x0A);
   CHECK(R(0xA123) == 0x5A && R(0xA124) == 1, "a RAM volta do save");
 
+  puts("== opcode ilegal");
+  load(0x13, 2, 0x03);
+  g.wram[0] = 0xD3; g.pc = 0xC000; g.ime = true; g.halted = false;
+  cpu_step(&g); cpu_step(&g);
+  CHECK(g.pc == 0xC000 && !g.ime && g.illegal_op == 0xD3, "opcode ilegal: o aparelho trava no mesmo endereço e desliga as interrupções");
+
   puts("== temporização por ciclo de máquina");
   load(0x13, 2, 0x03);
   {

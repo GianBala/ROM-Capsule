@@ -1710,6 +1710,18 @@ static void bios_tests(void) {
   A7->r[0] = 0;
   bios_swi(A7, 0x1C);
   CHECK(A7->r[0] == 0, "GetVolumeTable(0) = 0 (silêncio)");
+  A7->r[0] = 3;
+  bios_swi(A7, 0x1A);
+  CHECK(A7->r[0] == 0x96A, "GetSineTable(3) = 0x96A (32767 * sen, arredondado)");
+  /* a tabela é a mantissa do volume: o driver de som divide por 1, 2, 4 ou 16 conforme a faixa do índice, em passos de 0,1 dB (6 dB = 60 passos = metade) */
+  static const struct { int idx, val; } VT[] = {{1, 1}, {482, 127}, {483, 32}, {500, 39}, {600, 124}, {602, 126}, {603, 64}, {663, 64}, {700, 98}, {722, 126}, {723, 127}};
+  bool vt_ok = true;
+  for (unsigned i = 0; i < sizeof VT / sizeof VT[0]; i++) {
+    A7->r[0] = VT[i].idx;
+    bios_swi(A7, 0x1C);
+    if (A7->r[0] != (uint32_t)VT[i].val) { vt_ok = false; printf("  GetVolumeTable(%d) = %u, esperado %d\n", VT[i].idx, A7->r[0], VT[i].val); }
+  }
+  CHECK(vt_ok, "GetVolumeTable: mantissa por faixa (a cada 60 passos a amplitude cai à metade e o divisor dobra)");
 }
 
 /* ---------------- revisão: falhas encontradas lendo o código e rodando com ASan/UBSan ---------------- */

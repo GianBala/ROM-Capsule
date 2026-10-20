@@ -254,18 +254,23 @@ bool bios_swi(Cpu *c, int num) {
   case 0x17: diff_unfilter(c, 1); break;
   case 0x18: diff_unfilter(c, 2); break;
   case 0x1A:
-    if (!c->is9) c->r[0] = (uint32_t)lround(32768.0 * sin(c->r[0] * 3.14159265358979323846 / 128.0)); /* GetSineTable (0..63) */
+    if (!c->is9) c->r[0] = (uint32_t)lround(32767.0 * sin(c->r[0] * 3.14159265358979323846 / 128.0)); /* GetSineTable (0..63) */
     break;
   case 0x1B:
     if (!c->is9) c->r[0] = (uint32_t)lround(65536.0 * (pow(2.0, (c->r[0] % 768) / 768.0) - 1.0)); /* GetPitchTable */
     break;
   case 0x1C:
     if (!c->is9) {
-      /* GetVolumeTable: curva logarítmica de 724 passos (índice 723 = volume máximo, 127) */
+      /* GetVolumeTable: o índice é 723 + decibéis em passos de 0,1 dB (723 = volume máximo, 127). A tabela entrega a mantissa do volume: o
+       * driver de som escolhe o divisor do canal pela faixa do índice (1 de 663 em diante, 2 de 603, 4 de 483, 16 abaixo) e o volume é mantissa / divisor.
+       * No topo de três faixas (602, 662, 722) o aparelho dá 126 onde a conta dá 127. */
       int i = (int)c->r[0];
       if (i > 723) i = 723;
-      double db = (i - 723) / 723.0 * 96.0; /* atenuação em dB */
-      c->r[0] = i <= 0 ? 0 : (uint32_t)lround(127.0 * pow(10.0, db / 20.0));
+      int div = i >= 663 ? 1 : i >= 603 ? 2 : i >= 483 ? 4 : 16;
+      int v = i < 0 ? 0 : (int)floor(128.0 * pow(10.0, (i - 723) / 200.0) * div + 0.5);
+      if (v > 127) v = 127;
+      if (i == 602 || i == 662 || i == 722) v = 126;
+      c->r[0] = (uint32_t)v;
     }
     break;
   default: break; /* RegisterRamReset, SoundBias, SoftReset e afins: sem efeito */

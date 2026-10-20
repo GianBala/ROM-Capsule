@@ -328,7 +328,7 @@ void ppu_render_line(GBA *g, int y) {
     if (obj_semi && secnd) { /* sprite semitransparente: mistura com a camada de baixo, se for um alvo */
       eff = 1; first = true;
     } else if (!(mask & 0x20)) eff = 0;
-    if (eff == 1 && first && secnd) {
+    if (eff == 1 && first && secnd && tl != 5) { /* o fundo de tela no topo não tem camada abaixo para misturar */
       uint32_t r = ((top & 31) * eva + (second & 31) * evb) >> 4, gg = (((top >> 5) & 31) * eva + ((second >> 5) & 31) * evb) >> 4,
                b = (((top >> 10) & 31) * eva + ((second >> 10) & 31) * evb) >> 4;
       out = (r > 31 ? 31 : r) | (gg > 31 ? 31 : gg) << 5 | (b > 31 ? 31 : b) << 10;

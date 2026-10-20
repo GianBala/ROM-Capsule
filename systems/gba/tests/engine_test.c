@@ -451,6 +451,11 @@ int main(void) {
     g.io[0x4D] = 0x01;                       /* mosaico de sprite: 2 pixels na horizontal */
     ppu_render_line(&g, 10);
     CHECK(GREEN(20, 10) && GREEN(21, 10) && !GREEN(22, 10), "mosaico de sprite: o bloco de 2 pixels repete o primeiro");
+    reset();
+    g.pal[0] = 0x00; g.pal[1] = 0x7C;        /* só a cor de fundo (azul), alpha com ela mesma nos dois alvos */
+    g.io[0x50] = 0x60; g.io[0x51] = 0x20; g.io[0x52] = 16; g.io[0x53] = 16;
+    ppu_render_line(&g, 0);
+    CHECK(px(0, 0) == 0xFF0000FF, "alpha: a cor de fundo no topo não tem camada abaixo e não se mistura consigo mesma");
 #undef OFF_ALL
 #undef GREEN
   }

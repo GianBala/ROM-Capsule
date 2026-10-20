@@ -300,6 +300,61 @@ static uint32_t composite(uint32_t c1, uint32_t f1, uint32_t c2, uint32_t f2, ui
   return c1;
 }
 
+/* Captura de tela (só o motor A): grava no banco de destino, que precisa estar mapeado como LCDC. A fonte A é a saída do motor 2D ou do 3D,
+ * qualquer que seja o modo de exibição; a fonte B é o banco de VRAM do DISPCNT (também só se for LCDC). */
+static bool lcdc_bank(const NDS *n, int b) { return (n->vramcnt[b] & 0x87) == 0x80; }
+
+static void capture_line(NDS *n, uint32_t dispcnt, int y, const uint32_t *line) {
+  uint32_t cc = n->dispcapcnt;
+  if (cc & 0x80000000) {
+    int sz = (cc >> 20) & 3;
+    int cw = sz == 0 ? 128 : 256, chh = sz == 0 ? 128 : sz == 1 ? 64 : sz == 2 ? 128 : 192;
+    if (y < chh) {
+      int bank = (cc >> 16) & 3;
+      if (!lcdc_bank(n, bank)) return;
+      uint32_t woff = ((cc >> 18) & 3) * 0x8000u;
+      int ea = cc & 31, eb = (cc >> 8) & 31;
+      if (ea > 16) ea = 16;
+      if (eb > 16) eb = 16;
+      int src = (cc >> 29) & 3;
+      uint16_t a[256], aA[256], bsrc[256];
+      /* fonte A: a saída 3D (com o alfa dela) ou a do motor 2D (sempre com alfa) em 5 bits por canal */
+      for (int x = 0; x < cw; x++) {
+        uint32_t v = (cc & (1u << 24)) ? (n->fb3d_valid ? n->fb3d[y * 256 + x] : 0) : (line[x] | 0xFF000000u);
+        a[x] = (uint16_t)(((v >> 1) & 31) | ((v >> 9) & 31) << 5 | ((v >> 17) & 31) << 10);
+        aA[x] = (v >> 24) != 0;
+      }
+      memset(bsrc, 0, sizeof bsrc);
+      int rb = (dispcnt >> 18) & 3;
+      if (src != 0 && lcdc_bank(n, rb)) {
+        /* no modo de exibição 2 o deslocamento de leitura não vale */
+        uint32_t roff = (((dispcnt >> 16) & 3) == 2 ? 0 : ((cc >> 26) & 3) * 0x8000u) + (uint32_t)y * 512;
+        for (int x = 0; x < cw; x++) {
+          uint32_t o = (roff + x * 2) & 0x1FFFF;
+          bsrc[x] = (uint16_t)(n->vram[rb * 0x20000 + o] | n->vram[rb * 0x20000 + o + 1] << 8);
+        }
+      }
+      uint8_t *d = n->vram + bank * 0x20000;
+      for (int x = 0; x < cw; x++) {
+        uint16_t r;
+        if (src == 0) r = a[x] | (aA[x] ? 0x8000 : 0);
+        else if (src == 1) r = bsrc[x];
+        else { /* A + B: cada fonte só conta onde o seu alfa é 1 */
+          int ra = a[x] & 31, ga = (a[x] >> 5) & 31, ba = (a[x] >> 10) & 31, rb2 = bsrc[x] & 31, gb = (bsrc[x] >> 5) & 31, bb = (bsrc[x] >> 10) & 31;
+          int wa = aA[x] ? ea : 0, wb = (bsrc[x] & 0x8000) ? eb : 0;
+          int rr = (ra * wa + rb2 * wb + 8) >> 4, gg = (ga * wa + gb * wb + 8) >> 4, bl = (ba * wa + bb * wb + 8) >> 4;
+          if (rr > 31) rr = 31;
+          if (gg > 31) gg = 31;
+          if (bl > 31) bl = 31;
+          r = (uint16_t)(rr | gg << 5 | bl << 10 | (((ea > 0 && aA[x]) || (eb > 0 && (bsrc[x] & 0x8000))) ? 0x8000 : 0));
+        }
+        uint32_t o = (woff + (uint32_t)y * cw * 2 + x * 2) & 0x1FFFF;
+        d[o] = (uint8_t)r; d[o + 1] = (uint8_t)(r >> 8);
+      }
+    }
+  }
+}
+
 static void render_engine_line(NDS *n, int e, int y) {
   Eng g;
   g.n = n;
@@ -317,17 +372,16 @@ static void render_engine_line(NDS *n, int e, int y) {
   uint32_t *dst = &n->fb[e][y * SCREEN_W];
   bool powered = (n->powcnt1 & 1) && (n->powcnt1 & (e ? 0x200 : 2));
   int dmode = (g.dispcnt >> 16) & (e ? 1 : 3);
-  uint32_t line[256]; /* 6 bits por canal, sem marca */
-  bool have_line = false;
-  if (!powered) { for (int x = 0; x < 256; x++) dst[x] = e ? 0xFFFFFFFFu : 0xFF000000u; return; } /* o motor desligado dá preto (A) ou branco (B) */
-  if (dmode == 0) { for (int x = 0; x < 256; x++) dst[x] = 0xFFFFFFFFu; return; } /* tela desligada: branco, sem brilho mestre */
-  if (g.dispcnt & 0x80) { for (int x = 0; x < 256; x++) line[x] = 0x3F3F3F; have_line = true; }
-  else if (dmode == 2 && e == 0) {
-    int b = (g.dispcnt >> 18) & 3;
-    const uint8_t *p = n->vram + b * 0x20000 + y * 512;
-    for (int x = 0; x < 256; x++) { uint16_t c = (uint16_t)(p[2 * x] | p[2 * x + 1] << 8); line[x] = (c & 31) << 1 | (uint32_t)((c >> 4) & 0x3E) << 8 | (uint32_t)((c >> 9) & 0x3E) << 16; }
-    have_line = true;
-  } else if (dmode == 3 && e == 0) { for (int x = 0; x < 256; x++) line[x] = 0; have_line = true; }
+  uint32_t line[256]; /* saída do motor 2D, 6 bits por canal, sem marca */
+  if (!powered) { /* o motor desligado dá preto (A) ou branco (B) */
+    for (int x = 0; x < 256; x++) dst[x] = e ? 0xFFFFFFFFu : 0xFF000000u;
+    if (e == 0) { memset(line, 0, sizeof line); capture_line(n, g.dispcnt, y, line); }
+    return;
+  }
+  /* a captura usa a saída do motor 2D mesmo quando a tela mostra a VRAM */
+  bool need2d = dmode == 1 || (e == 0 && (n->dispcapcnt & 0x80000000) && !(n->dispcapcnt & (1u << 24)));
+  bool have_line = !need2d;
+  if (need2d && (g.dispcnt & 0x80)) { for (int x = 0; x < 256; x++) line[x] = 0x3F3F3F; have_line = true; }
 
   if (!have_line) {
     int mode = g.dispcnt & 7;
@@ -449,52 +503,23 @@ static void render_engine_line(NDS *n, int e, int y) {
     }
   }
 
-  /* captura de tela (só o motor A) */
-  if (e == 0 && (n->dispcapcnt & 0x80000000)) {
-    uint32_t cc = n->dispcapcnt;
-    int sz = (cc >> 20) & 3;
-    int cw = sz == 0 ? 128 : 256, chh = sz == 0 ? 128 : sz == 1 ? 64 : sz == 2 ? 128 : 192;
-    if (y < chh) {
-      int bank = (cc >> 16) & 3;
-      uint32_t woff = ((cc >> 18) & 3) * 0x8000u;
-      int ea = cc & 31, eb = (cc >> 8) & 31;
-      if (ea > 16) ea = 16;
-      if (eb > 16) eb = 16;
-      int src = (cc >> 29) & 3;
-      uint16_t a[256], aA[256], bsrc[256];
-      /* fonte A: a saída 3D (com o alfa dela) ou a do motor 2D (sempre com alfa) em 5 bits por canal */
-      for (int x = 0; x < cw; x++) {
-        uint32_t v = (cc & (1u << 24)) ? (n->fb3d_valid ? n->fb3d[y * 256 + x] : 0) : (line[x] | 0xFF000000u);
-        a[x] = (uint16_t)(((v >> 1) & 31) | ((v >> 9) & 31) << 5 | ((v >> 17) & 31) << 10);
-        aA[x] = (v >> 24) != 0;
-      }
-      if (src != 0) {
-        int rb = (g.dispcnt >> 18) & 3;
-        uint32_t roff = ((cc >> 26) & 3) * 0x8000u + (uint32_t)y * 512;
-        for (int x = 0; x < cw; x++) {
-          uint32_t o = (roff + x * 2) & 0x1FFFF;
-          bsrc[x] = (uint16_t)(n->vram[rb * 0x20000 + o] | n->vram[rb * 0x20000 + o + 1] << 8);
-        }
-      }
-      uint8_t *d = n->vram + bank * 0x20000;
-      for (int x = 0; x < cw; x++) {
-        uint16_t r;
-        if (src == 0) r = a[x] | (aA[x] ? 0x8000 : 0);
-        else if (src == 1) r = bsrc[x];
-        else { /* A + B: cada fonte só conta onde o seu alfa é 1 */
-          int ra = a[x] & 31, ga = (a[x] >> 5) & 31, ba = (a[x] >> 10) & 31, rb2 = bsrc[x] & 31, gb = (bsrc[x] >> 5) & 31, bb = (bsrc[x] >> 10) & 31;
-          int wa = aA[x] ? ea : 0, wb = (bsrc[x] & 0x8000) ? eb : 0;
-          int rr = (ra * wa + rb2 * wb + 8) >> 4, gg = (ga * wa + gb * wb + 8) >> 4, bl = (ba * wa + bb * wb + 8) >> 4;
-          if (rr > 31) rr = 31;
-          if (gg > 31) gg = 31;
-          if (bl > 31) bl = 31;
-          r = (uint16_t)(rr | gg << 5 | bl << 10 | (((ea > 0 && aA[x]) || (eb > 0 && (bsrc[x] & 0x8000))) ? 0x8000 : 0));
-        }
-        uint32_t o = (woff + (uint32_t)y * cw * 2 + x * 2) & 0x1FFFF;
-        d[o] = (uint8_t)r; d[o + 1] = (uint8_t)(r >> 8);
-      }
+  /* o modo de exibição escolhe o que vai à tela: a saída 2D, a VRAM (só se for LCDC; lida antes de a captura da linha gravar) ou a FIFO (não há: preto) */
+  uint32_t vline[256];
+  const uint32_t *shown = line;
+  if (dmode == 2 && e == 0) {
+    int b = (g.dispcnt >> 18) & 3;
+    const uint8_t *p = n->vram + b * 0x20000 + y * 512;
+    for (int x = 0; x < 256; x++) {
+      uint16_t c = lcdc_bank(n, b) ? (uint16_t)(p[2 * x] | p[2 * x + 1] << 8) : 0;
+      vline[x] = (c & 31) << 1 | (uint32_t)((c >> 4) & 0x3E) << 8 | (uint32_t)((c >> 9) & 0x3E) << 16;
     }
+    shown = vline;
+  } else if (dmode == 3 && e == 0) {
+    memset(vline, 0, sizeof vline);
+    shown = vline;
   }
+  if (e == 0) capture_line(n, g.dispcnt, y, line);
+  if (dmode == 0) { for (int x = 0; x < 256; x++) dst[x] = 0xFFFFFFFFu; return; } /* tela desligada: branco, sem brilho mestre */
 
   /* brilho mestre */
   uint16_t mb = reg16(g.io, 0x6C);
@@ -502,7 +527,7 @@ static void render_engine_line(NDS *n, int e, int y) {
   if (f > 16) f = 16;
   int bm = (mb >> 14) & 3;
   for (int x = 0; x < 256; x++) {
-    uint32_t c = line[x];
+    uint32_t c = shown[x];
     if (bm == 1) c = bright_up(c, f, 0);
     else if (bm == 2) c = bright_down(c, f, 15);
     dst[x] = to_argb(c);

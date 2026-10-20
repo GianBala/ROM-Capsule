@@ -1190,6 +1190,24 @@ static void ppu_tests(void) {
   CHECK(PIX(0, 0, 0) == WHITE && PIX(0, 100, 0) == WHITE, "brilho mestre 16/16 para cima: branco");
   W9H(0x0400006C, 0);
 
+  puts("== vídeo 2D: captura de tela");
+  ppu_reset();
+  W9B(0x04000243, 0x80);                      /* banco D em LCDC (0x06860000) */
+  W9H(0x05000000, 0x001F);                    /* pano de fundo vermelho */
+  W9H(0x06860000, 0x7C00);                    /* o que a VRAM já tem: azul */
+  W9(0x04000000, 0x000E0000);                 /* modo 2: a tela mostra o banco D (bits 18-19 = 3), nenhuma camada ligada */
+  W9(0x04000064, 0x80000000 | 3 << 16 | 3 << 20 | 16);   /* captura 256x192 no banco D, fonte A (saída do motor 2D) com EVA = 16 */
+  line_of(0);
+  CHECK(PIX(0, 0, 0) == BLUE, "modo 2: a tela mostra a VRAM lida antes da captura da mesma linha");
+  CHECK(bus9_rd16(&G, 0x06860000) == 0x801F, "a captura grava a saída do motor 2D (vermelho, alfa 1) mesmo com a tela mostrando a VRAM, não lixo");
+  line_of(0);
+  CHECK(PIX(0, 0, 0) == RED, "a linha seguinte mostra o que a captura gravou");
+  W9B(0x04000243, 0);                         /* banco D fora de LCDC: a captura não grava e a tela mostra preto */
+  W9H(0x06860000, 0x7C00);
+  line_of(0);
+  CHECK(PIX(0, 0, 0) == BLACK, "banco fora de LCDC no modo 2: preto");
+  W9(0x04000064, 0);
+
   puts("== vídeo 2D: efeitos de mistura");
   ppu_reset();
   fill_tile4(0x06000000, 1, 1);

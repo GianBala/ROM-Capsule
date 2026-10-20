@@ -52,9 +52,7 @@ void apu_reset(GBA *g) {
   APU *a = &g->apu;
   memset(a, 0, sizeof *a);
   a->ch[3].lfsr = 0x7FFF;
-  a->master_on = true;
-  a->regs[0x84 - 0x60] = 0x80;
-  a->regs[0x89 - 0x60] = 0x02; /* SOUNDBIAS = 0x200 */
+  a->regs[0x89 - 0x60] = 0x02; /* SOUNDBIAS = 0x200; o som começa desligado (SOUNDCNT_X = 0) e o jogo o liga */
 }
 
 /* RegisterRamReset com o bit dos registradores de som: tudo zerado (o som desliga) e o SOUNDBIAS volta a 0x200; a RAM de onda fica */

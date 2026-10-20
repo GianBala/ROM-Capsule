@@ -258,6 +258,53 @@ int main(void) {
   cpu_step(&g);
   CHECK(g.pc == 0x03000012, "...e sem a condição segue para a próxima instrução");
 
+  puts("== CPU: MSR");
+  reset();
+  cpu_set_cpsr(&g, 0x1F | F_I | F_F);
+  g.pc = 0x03000000;
+  bus_write32(&g, 0x03000000, 0xE328F4FF);   /* MSR CPSR_f, #0xFF000000 */
+  cpu_step(&g);
+  CHECK((g.cpsr & 0xF0000000u) == 0xF0000000u && (g.cpsr & 0x0FFFFF00u) == 0, "MSR grava só os quatro flags: os bits 8 a 27 do PSR não existem no ARM7TDMI");
+
+  puts("== barramento sem nada (open bus)");
+  reset();
+  cpu_set_cpsr(&g, 0x1F | F_I | F_F);
+  g.pc = 0x03000000;
+  bus_write32(&g, 0x03000008, 0xDEADBEEF);
+  CHECK(bus_read32(&g, 0x01000000) == 0xDEADBEEF && bus_read32(&g, 0x10000000) == 0xDEADBEEF && bus_read32(&g, 0x00004000) == 0xDEADBEEF, "endereço sem nada (ARM): devolve a palavra em pc + 8, a pré-busca");
+  CHECK(bus_read16(&g, 0x01000002) == 0xDEAD && bus_read8(&g, 0x01000001) == 0xBE, "...e as leituras de 16 e 8 bits pegam a parte certa");
+  cpu_set_cpsr(&g, 0x1F | F_I | F_F | F_T);
+  bus_write16(&g, 0x03000002, 0x2222); bus_write16(&g, 0x03000004, 0x1111);
+  CHECK(bus_read32(&g, 0x01000000) == 0x22221111u, "em Thumb dentro da IWRAM (pc alinhado em 4) são as duas metades em pc + 4 e pc + 2");
+  g.pc = 0x02000000;
+  bus_write16(&g, 0x02000004, 0x5678);
+  CHECK(bus_read32(&g, 0x01000000) == 0x56785678u, "em Thumb na EWRAM é a metade em pc + 4 repetida");
+  cpu_set_cpsr(&g, 0x1F | F_I | F_F);
+  g.pc = 0x03000000;
+
+  puts("== registradores de E/S: leitura");
+  bus_write16(&g, 0x04000010, 0x1234);       /* BG0HOFS só de escrita */
+  CHECK(bus_read16(&g, 0x04000010) == 0xBEEF, "registrador só de escrita lê o que está no barramento, não o que foi gravado");
+  CHECK(bus_read16(&g, 0x04000066) == 0 && bus_read16(&g, 0x040000B8) == 0, "registradores sem leitura (DMAxCNT_L e os vãos do som) leem zero");
+  bus_write16(&g, 0x04000000, 0xFFFF);
+  CHECK(bus_read16(&g, 0x04000000) == 0xFFF7, "DISPCNT: o bit 3 não existe");
+  bus_write16(&g, 0x04000008, 0xFFFF);
+  CHECK(bus_read16(&g, 0x04000008) == 0xDFFF, "BG0CNT: o bit 13 não existe");
+  bus_write16(&g, 0x04000048, 0xFFFF);
+  CHECK(bus_read16(&g, 0x04000048) == 0x3F3F, "WININ guarda 6 bits por janela");
+  bus_write16(&g, 0x04000102, 0xFFFF);
+  CHECK(bus_read16(&g, 0x04000102) == 0x00C7, "TM0CNT_H: só os bits 0-2, 6 e 7");
+
+  puts("== VRAM nos modos de bitmap");
+  reset();
+  bus_write16(&g, 0x04000000, 0x0000);
+  bus_write16(&g, 0x06010000, 0xABCD);
+  CHECK(bus_read16(&g, 0x06018000) == 0xABCD, "modo 0: 0x06018000 espelha 0x06010000");
+  bus_write16(&g, 0x04000000, 0x0003);
+  CHECK(bus_read16(&g, 0x06018000) == 0 && bus_read16(&g, 0x0601C000) == bus_read16(&g, 0x06014000), "modo 3: 0x18000 a 0x1BFFF não respondem (leem zero) e o resto do espelho segue o da área de sprites");
+  bus_write16(&g, 0x06018000, 0x1111);
+  CHECK(bus_read16(&g, 0x06010000) == 0xABCD, "...e a escrita ali se perde");
+
   puts("== chamadas do BIOS");
   reset();
   g.r[0] = 7; g.r[1] = 2; bios_swi(&g, 6);

@@ -15,6 +15,8 @@ static inline void put32(uint8_t *p, uint32_t v) { p[0] = v; p[1] = v >> 8; p[2]
 static inline uint32_t io16(const GBA *g, uint32_t off) { return le16(&g->io[off]); }
 static inline uint32_t io32(const GBA *g, uint32_t off) { return le32(&g->io[off]); }
 static inline uint32_t vram_off(uint32_t a) { uint32_t o = a & 0x1FFFF; return o >= 0x18000 ? o - 0x8000 : o; }
+/* nos modos de bitmap (3 a 5) o primeiro quarto do espelho da VRAM (0x18000 a 0x1BFFF) não responde: lê zero e ignora escritas */
+static inline bool vram_hole(const GBA *g, uint32_t a) { return (g->io[0] & 7) >= 3 && (a & 0x1C000) == 0x18000; }
 
 void gba_raise_irq(GBA *g, uint16_t bits) {
   uint32_t f = io16(g, 0x202) | bits;
@@ -61,7 +63,41 @@ int bus_cost(GBA *g, uint32_t a, int bytes, bool seq) {
 }
 
 /* ---------------- registradores de I/O ---------------- */
-static uint8_t io_r8(GBA *g, uint32_t off) {
+static uint32_t open_bus(GBA *g);
+
+/* Leitura dos registradores de E/S: cada meia palavra é lida do que foi gravado (IO_REG, só os bits que o aparelho devolve), vale zero (IO_ZERO) ou devolve o que estava no barramento (IO_OPEN: registradores só de escrita e endereços sem registrador).
+ * As máscaras vieram do teste diferencial de registradores (docs/analise-referencias-2026-10-18/gba/iomask_*.c): grava 0xFFFF, lê de volta. Os de leitura dinâmica têm máscara 0xFFFF e o seu próprio tratamento. */
+enum { IO_OPEN, IO_ZERO, IO_REG };
+#define K(o, k) [(o) >> 1] = (k)
+static const uint8_t IO_KIND[0x200] = {
+  K(0x000, IO_REG), K(0x004, IO_REG), K(0x006, IO_REG), K(0x008, IO_REG), K(0x00A, IO_REG), K(0x00C, IO_REG), K(0x00E, IO_REG), K(0x048, IO_REG),
+  K(0x04A, IO_REG), K(0x050, IO_REG), K(0x052, IO_REG), K(0x060, IO_REG), K(0x062, IO_REG), K(0x064, IO_REG), K(0x066, IO_ZERO), K(0x068, IO_REG),
+  K(0x06A, IO_ZERO), K(0x06C, IO_REG), K(0x06E, IO_ZERO), K(0x070, IO_REG), K(0x072, IO_REG), K(0x074, IO_REG), K(0x076, IO_ZERO), K(0x078, IO_REG),
+  K(0x07A, IO_ZERO), K(0x07C, IO_REG), K(0x07E, IO_ZERO), K(0x080, IO_REG), K(0x082, IO_REG), K(0x084, IO_REG), K(0x086, IO_ZERO), K(0x088, IO_REG),
+  K(0x08A, IO_ZERO), K(0x08C, IO_REG), K(0x090, IO_REG), K(0x092, IO_REG), K(0x094, IO_REG), K(0x096, IO_REG), K(0x098, IO_REG), K(0x09A, IO_REG),
+  K(0x09C, IO_REG), K(0x09E, IO_REG), K(0x0B8, IO_ZERO), K(0x0BA, IO_REG), K(0x0C4, IO_ZERO), K(0x0C6, IO_REG), K(0x0D0, IO_ZERO), K(0x0D2, IO_REG),
+  K(0x0DC, IO_ZERO), K(0x0DE, IO_REG), K(0x100, IO_REG), K(0x102, IO_REG), K(0x104, IO_REG), K(0x106, IO_REG), K(0x108, IO_REG), K(0x10A, IO_REG),
+  K(0x10C, IO_REG), K(0x10E, IO_REG), K(0x120, IO_REG), K(0x122, IO_REG), K(0x124, IO_REG), K(0x126, IO_REG), K(0x128, IO_REG), K(0x12A, IO_REG),
+  K(0x130, IO_REG), K(0x132, IO_REG), K(0x134, IO_REG), K(0x136, IO_ZERO), K(0x140, IO_REG), K(0x142, IO_ZERO), K(0x150, IO_REG), K(0x152, IO_REG),
+  K(0x154, IO_REG), K(0x156, IO_REG), K(0x158, IO_REG), K(0x15A, IO_ZERO), K(0x200, IO_REG), K(0x202, IO_REG), K(0x204, IO_REG), K(0x206, IO_ZERO),
+  K(0x208, IO_REG), K(0x300, IO_REG), K(0x302, IO_ZERO)
+};
+#undef K
+static const uint16_t IO_RMASK[0x200] = {
+  [0x000 >> 1] = 0xFFF7, [0x004 >> 1] = 0xFFFF, [0x006 >> 1] = 0xFFFF, [0x008 >> 1] = 0xDFFF, [0x00A >> 1] = 0xDFFF, [0x00C >> 1] = 0xFFFF, [0x00E >>
+  1] = 0xFFFF, [0x048 >> 1] = 0x3F3F, [0x04A >> 1] = 0x3F3F, [0x050 >> 1] = 0x3FFF, [0x052 >> 1] = 0x1F1F, [0x060 >> 1] = 0x007F, [0x062 >> 1] =
+  0xFFC0, [0x064 >> 1] = 0x4000, [0x068 >> 1] = 0xFFC0, [0x06C >> 1] = 0x4000, [0x070 >> 1] = 0x00E0, [0x072 >> 1] = 0xE000, [0x074 >> 1] = 0x4000,
+  [0x078 >> 1] = 0xFF00, [0x07C >> 1] = 0x40FF, [0x080 >> 1] = 0xFF77, [0x082 >> 1] = 0x770F, [0x084 >> 1] = 0x00FF, [0x088 >> 1] = 0xC3FE, [0x08C >>
+  1] = 0x0000, [0x090 >> 1] = 0xFFFF, [0x092 >> 1] = 0xFFFF, [0x094 >> 1] = 0xFFFF, [0x096 >> 1] = 0xFFFF, [0x098 >> 1] = 0xFFFF, [0x09A >> 1] =
+  0xFFFF, [0x09C >> 1] = 0xFFFF, [0x09E >> 1] = 0xFFFF, [0x0BA >> 1] = 0xF7E0, [0x0C6 >> 1] = 0xF7E0, [0x0D2 >> 1] = 0xF7E0, [0x0DE >> 1] = 0xFFE0,
+  [0x100 >> 1] = 0xFFFF, [0x102 >> 1] = 0x00C7, [0x104 >> 1] = 0xFFFF, [0x106 >> 1] = 0x00C7, [0x108 >> 1] = 0xFFFF, [0x10A >> 1] = 0x00C7, [0x10C >>
+  1] = 0xFFFF, [0x10E >> 1] = 0x00C7, [0x120 >> 1] = 0xFFFF, [0x122 >> 1] = 0xFFFF, [0x124 >> 1] = 0xFFFF, [0x126 >> 1] = 0xFFFF, [0x128 >> 1] =
+  0xFFFF, [0x12A >> 1] = 0xFFFF, [0x130 >> 1] = 0xFFFF, [0x132 >> 1] = 0xC3FF, [0x134 >> 1] = 0xFFFF, [0x140 >> 1] = 0x0000, [0x150 >> 1] = 0x0000,
+  [0x152 >> 1] = 0x0000, [0x154 >> 1] = 0x0000, [0x156 >> 1] = 0x0000, [0x158 >> 1] = 0x0000, [0x200 >> 1] = 0xFFFF, [0x202 >> 1] = 0xFFFF, [0x204 >>
+  1] = 0x5FFF, [0x208 >> 1] = 0x0001, [0x300 >> 1] = 0x0001
+};
+
+static uint8_t io_r8_reg(GBA *g, uint32_t off) {
   if (off >= 0x60 && off < 0xA8) return apu_read8(g, off);
   switch (off) {
   case 0x04: {
@@ -85,6 +121,14 @@ static uint8_t io_r8(GBA *g, uint32_t off) {
     if (r < 10) return 0;
   }
   return g->io[off];
+}
+
+static uint8_t io_r8(GBA *g, uint32_t off) {
+  switch (IO_KIND[off >> 1]) {
+  case IO_OPEN: return (open_bus(g) >> ((off & 3) * 8)) & 0xFF;
+  case IO_ZERO: return 0;
+  default: return io_r8_reg(g, off) & (IO_RMASK[off >> 1] >> ((off & 1) * 8));
+  }
 }
 
 static void dma_run(GBA *g, int ch);
@@ -149,50 +193,68 @@ static void io_w8(GBA *g, uint32_t off, uint8_t v) {
 }
 
 /* ---------------- barramento ---------------- */
+
+/* O que um endereço sem nada devolve: a última coisa que o processador buscou (a pré-busca), como no aparelho e no mGBA. Em ARM é a palavra em pc + 8;
+ * em Thumb depende da região do código (as duas metades em pc + 4 e pc + 2). */
+static uint32_t code_word(GBA *g, uint32_t a) {
+  int r = a >> 24;
+  return r == 2 || r == 3 || r == 5 || r == 6 || r == 7 || (r >= 8 && r <= 13) ? bus_read32(g, a & ~3u) : 0xDEADBEEFu;
+}
+static uint32_t open_bus(GBA *g) {
+  uint32_t pc = g->pc;
+  if (!(g->cpsr & F_T)) return code_word(g, pc + 8);
+  uint32_t n1 = (code_word(g, (pc + 4) & ~3u) >> (((pc + 4) & 2) * 8)) & 0xFFFF, n0 = (code_word(g, (pc + 2) & ~3u) >> (((pc + 2) & 2) * 8)) & 0xFFFF;
+  switch (pc >> 24) {
+  case 0: case 7: return n1 << 16 | n0;
+  case 3: return (pc & 2) ? n1 << 16 | n0 : n1 | n0 << 16;
+  default: return n1 | n1 << 16;
+  }
+}
+
 uint32_t bus_read8(GBA *g, uint32_t a) {
   switch (a >> 24) {
-  case 0: return a < 0x4000 ? (g->pc < 0x4000 ? g->bios[a] : (g->bios_open >> ((a & 3) * 8)) & 0xFF) : 0;
+  case 0: return a < 0x4000 ? (g->pc < 0x4000 ? g->bios[a] : (g->bios_open >> ((a & 3) * 8)) & 0xFF) : (open_bus(g) >> ((a & 3) * 8)) & 0xFF;
   case 2: return g->ewram[a & 0x3FFFF];
   case 3: return g->iwram[a & 0x7FFF];
-  case 4: return (a & 0xFFFFFF) < 0x400 ? io_r8(g, a & 0x3FF) : 0;
+  case 4: return (a & 0xFFFFFF) < 0x400 ? io_r8(g, a & 0x3FF) : (open_bus(g) >> ((a & 3) * 8)) & 0xFF;
   case 5: return g->pal[a & 0x3FF];
-  case 6: return g->vram[vram_off(a)];
+  case 6: return vram_hole(g, a) ? 0 : g->vram[vram_off(a)];
   case 7: return g->oam[a & 0x3FF];
   case 8: case 9: case 10: case 11: case 12: case 13: return rom8(g, a & 0x1FFFFFF);
   case 14: case 15: return save_read8(g, a);
-  default: return 0;
+  default: return (open_bus(g) >> ((a & 3) * 8)) & 0xFF;
   }
 }
 
 uint32_t bus_read16(GBA *g, uint32_t a) {
   a &= ~1u;
   switch (a >> 24) {
-  case 0: return a < 0x4000 ? (g->pc < 0x4000 ? le16(&g->bios[a]) : (g->bios_open >> ((a & 2) * 8)) & 0xFFFF) : 0;
+  case 0: return a < 0x4000 ? (g->pc < 0x4000 ? le16(&g->bios[a]) : (g->bios_open >> ((a & 2) * 8)) & 0xFFFF) : (open_bus(g) >> ((a & 2) * 8)) & 0xFFFF;
   case 2: return le16(&g->ewram[a & 0x3FFFF]);
   case 3: return le16(&g->iwram[a & 0x7FFF]);
-  case 4: return io_r8(g, a & 0x3FF) | io_r8(g, (a & 0x3FF) + 1) << 8;
+  case 4: return (a & 0xFFFFFF) < 0x400 ? io_r8(g, a & 0x3FF) | io_r8(g, (a & 0x3FF) + 1) << 8 : (open_bus(g) >> ((a & 2) * 8)) & 0xFFFF;
   case 5: return le16(&g->pal[a & 0x3FF]);
-  case 6: return le16(&g->vram[vram_off(a)]);
+  case 6: return vram_hole(g, a) ? 0 : le16(&g->vram[vram_off(a)]);
   case 7: return le16(&g->oam[a & 0x3FF]);
   case 8: case 9: case 10: case 11: case 12: case 13: return rom16(g, a & 0x1FFFFFF);
   case 14: case 15: return save_read8(g, a) * 0x0101u;
-  default: return 0;
+  default: return (open_bus(g) >> ((a & 2) * 8)) & 0xFFFF;
   }
 }
 
 uint32_t bus_read32(GBA *g, uint32_t a) {
   a &= ~3u;
   switch (a >> 24) {
-  case 0: return a < 0x4000 ? (g->pc < 0x4000 ? le32(&g->bios[a]) : g->bios_open) : 0;
+  case 0: return a < 0x4000 ? (g->pc < 0x4000 ? le32(&g->bios[a]) : g->bios_open) : open_bus(g);
   case 2: return le32(&g->ewram[a & 0x3FFFF]);
   case 3: return le32(&g->iwram[a & 0x7FFF]);
-  case 4: { uint32_t o = a & 0x3FF; return (a & 0xFFFFFF) < 0x400 ? io_r8(g, o) | io_r8(g, o + 1) << 8 | io_r8(g, o + 2) << 16 | (uint32_t)io_r8(g, o + 3) << 24 : 0; }
+  case 4: { uint32_t o = a & 0x3FF; return (a & 0xFFFFFF) < 0x400 ? io_r8(g, o) | io_r8(g, o + 1) << 8 | io_r8(g, o + 2) << 16 | (uint32_t)io_r8(g, o + 3) << 24 : open_bus(g); }
   case 5: return le32(&g->pal[a & 0x3FF]);
-  case 6: return le32(&g->vram[vram_off(a)]);
+  case 6: return vram_hole(g, a) ? 0 : le32(&g->vram[vram_off(a)]);
   case 7: return le32(&g->oam[a & 0x3FF]);
   case 8: case 9: case 10: case 11: case 12: case 13: { uint32_t o = a & 0x1FFFFFF; return rom16(g, o) | rom16(g, o + 2) << 16; }
   case 14: case 15: return save_read8(g, a) * 0x01010101u;
-  default: return 0;
+  default: return open_bus(g);
   }
 }
 
@@ -206,7 +268,7 @@ void bus_write8(GBA *g, uint32_t a, uint8_t v) {
   case 3: g->iwram[a & 0x7FFF] = v; break;
   case 4: if ((a & 0xFFFFFF) < 0x400) { io_w8(g, a & 0x3FF, v); sio_hook(g, a & 0x3FF, 1); } break;
   case 5: put16(&g->pal[a & 0x3FE], v * 0x0101u); break;                                  /* o byte vale para os dois lados */
-  case 6: { uint32_t o = vram_off(a); if (!obj_vram(g, o)) put16(&g->vram[o & ~1u], v * 0x0101u); break; } /* na área de sprites é ignorado */
+  case 6: { uint32_t o = vram_off(a); if (!vram_hole(g, a) && !obj_vram(g, o)) put16(&g->vram[o & ~1u], v * 0x0101u); break; } /* na área de sprites é ignorado */
   case 7: break;                                                                          /* OAM não aceita bytes */
   case 8: case 9: case 10: case 11: case 12: case 13: if (g->has_rtc && (a & 0x1FFFFFF) >= 0xC4 && (a & 0x1FFFFFF) < 0xCA && !(a & 1)) rtc_gpio_write16(g, a & 0x1FFFFFE, v); break;
   case 14: case 15: save_write8(g, a, v); break;
@@ -222,7 +284,7 @@ void bus_write16(GBA *g, uint32_t a, uint16_t v) {
   case 3: put16(&g->iwram[a & 0x7FFF], v); break;
   case 4: if ((a & 0xFFFFFF) < 0x400) { io_w8(g, a & 0x3FF, v); io_w8(g, (a & 0x3FF) + 1, v >> 8); sio_hook(g, a & 0x3FF, 2); } break;
   case 5: put16(&g->pal[a & 0x3FF], v); break;
-  case 6: put16(&g->vram[vram_off(a)], v); break;
+  case 6: if (!vram_hole(g, a)) put16(&g->vram[vram_off(a)], v); break;
   case 7: put16(&g->oam[a & 0x3FF], v); break;
   case 8: case 9: case 10: case 11: case 12: case 13: if (g->has_rtc && (a & 0x1FFFFFF) >= 0xC4 && (a & 0x1FFFFFF) < 0xCA) rtc_gpio_write16(g, a & 0x1FFFFFF, v); break;
   case 14: case 15: save_write8(g, orig, v >> ((orig & 1) * 8)); break;
@@ -240,7 +302,7 @@ void bus_write32(GBA *g, uint32_t a, uint32_t v) {
     if ((a & 0xFFFFFF) < 0x400) { uint32_t o = a & 0x3FF; for (int i = 0; i < 4; i++) io_w8(g, o + i, v >> (8 * i)); sio_hook(g, o, 4); }
     break;
   case 5: put32(&g->pal[a & 0x3FF], v); break;
-  case 6: put32(&g->vram[vram_off(a)], v); break;
+  case 6: if (!vram_hole(g, a)) put32(&g->vram[vram_off(a)], v); break;
   case 7: put32(&g->oam[a & 0x3FF], v); break;
   case 8: case 9: case 10: case 11: case 12: case 13:
     if (g->has_rtc && (a & 0x1FFFFFF) >= 0xC4 && (a & 0x1FFFFFF) < 0xCA) { rtc_gpio_write16(g, a & 0x1FFFFFF, v); if ((a & 0x1FFFFFF) + 2 < 0xCA) rtc_gpio_write16(g, (a & 0x1FFFFFF) + 2, v >> 16); }
@@ -434,6 +496,9 @@ bool gba_load(GBA *g, const char *rom_path, const char *sav_path) {
   apu_reset(g);
   g->io[0x21] = g->io[0x27] = g->io[0x31] = g->io[0x37] = 0x01; /* BG2PA/PD e BG3PA/PD = 0x100: como o BIOS deixa; sem isso os fundos afins do FireRed e do LeafGreen ficam vazios */
   g->io[0x130] = 0xFF;
+  g->io[0] = 0x80; /* DISPCNT: o BIOS entrega a tela em branco forçado */
+  g->io[0x300] = 1; /* POSTFLG */
+  g->io[0x135] = 0x80; /* RCNT = 0x8000 */
   update_waits(g);
   return true;
 }

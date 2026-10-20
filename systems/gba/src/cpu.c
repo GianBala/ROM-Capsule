@@ -605,7 +605,7 @@ static void thumb_exec(GBA *g, uint32_t op) {
       uint32_t cond = (op >> 8) & 15;
       if (cond == 15) { if (!bios_swi(g, op & 0xFF)) g->retry = true; return; }
       if (cond == 14) { g->undefined_count++; return; }
-      if (cond_ok(g, cond)) jump(g, g->pc + 4 + (uint32_t)((int32_t)(int8_t)(op & 0xFF) << 1));
+      if (cond_ok(g, cond)) jump(g, g->pc + 4 + (uint32_t)((int32_t)(int8_t)(op & 0xFF) * 2)); /* sem deslocar um valor negativo: indefinido em C */
       return;
     }
   default:

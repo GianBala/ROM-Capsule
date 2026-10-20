@@ -246,6 +246,18 @@ int main(void) {
   gba_advance(&g, 40);
   CHECK(rd16(0x04000100) == 40, "desligado, o temporizador para");
 
+  puts("== CPU");
+  reset();
+  cpu_set_cpsr(&g, 0x1F | F_T | F_Z); /* modo sistema, Thumb, Z ligado */
+  g.pc = 0x03000010;
+  bus_write16(&g, 0x03000010, 0xD0F8);   /* BEQ com deslocamento -8: o alvo é pc + 4 - 16 */
+  cpu_step(&g);
+  CHECK(g.pc == 0x03000004, "salto condicional Thumb para trás (deslocamento negativo)");
+  g.pc = 0x03000010;
+  cpu_set_cpsr(&g, 0x1F | F_T);
+  cpu_step(&g);
+  CHECK(g.pc == 0x03000012, "...e sem a condição segue para a próxima instrução");
+
   puts("== chamadas do BIOS");
   reset();
   g.r[0] = 7; g.r[1] = 2; bios_swi(&g, 6);

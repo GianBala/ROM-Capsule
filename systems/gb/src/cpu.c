@@ -109,7 +109,7 @@ static void exec(GB *g) {
   if (op >= 0x40 && op < 0x80) {
     if (op == 0x76) {
       if (!(g->ie & g->io[0x0F] & 0x1F)) g->halted = true;
-      else if (!g->ime) g->halt_bug = true;
+      else if (!g->ime && !g->ei_delay) g->halt_bug = true; /* um EI logo antes já vale: a interrupção pendente é atendida depois do HALT, que não faz nada */
     } else {
       set_r(g, (op >> 3) & 7, get_r(g, op & 7));
     }

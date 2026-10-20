@@ -237,6 +237,15 @@ int main(void) {
   cpu_step(&g); cpu_step(&g);
   CHECK(g.pc == 0xC000 && !g.ime && g.illegal_op == 0xD3, "opcode ilegal: o aparelho trava no mesmo endereço e desliga as interrupções");
 
+  puts("== EI seguido de HALT");
+  load(0x13, 2, 0x03, true);
+  g.wram[0] = 0xFB; g.wram[1] = 0x76; g.wram[2] = 0x00;
+  g.pc = 0xC000; g.ime = false; g.ei_delay = 0; g.halted = false; g.halt_bug = false; g.ie = 0x01; g.io[0x0F] = 0x01; g.sp = 0xDFF0;
+  cpu_step(&g); cpu_step(&g);
+  CHECK(!g.halted && !g.halt_bug && g.pc == 0xC002, "EI e HALT com interrupção pendente: o HALT não para nem repete o byte seguinte");
+  cpu_step(&g);
+  CHECK(g.pc == 0x0040 && g.wram[0x1FEE] == 0x02 && g.wram[0x1FEF] == 0xC0, "...e a interrupção é atendida logo depois do HALT, voltando para o byte seguinte a ele");
+
   puts("== temporização por ciclo de máquina");
   load(0x00, 2, 0, true);
   {

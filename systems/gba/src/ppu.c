@@ -49,40 +49,69 @@ static void text_bg(GBA *g, int bg, int y, uint32_t *out) {
   }
 }
 
-/* ---- fundos afins (rotação e escala) ---- */
-static void affine_bg(GBA *g, int bg, int y, uint32_t *out) {
+/* ---- fundos afins: de blocos (modos 1 e 2) e de bitmap (modos 3 a 5) ---- */
+/* O fundo 2 dos modos bitmap também passa pela matriz (PA, PB, PC, PD) e pelo ponto de referência; fora da imagem fica transparente.
+ * Mosaico: na vertical a referência volta (y % altura) linhas, na horizontal o pixel do começo do bloco vale para o bloco inteiro. Como o mGBA,
+ * se o começo do bloco cai fora da imagem o pixel fica transparente e o bloco recomeça no pixel seguinte, e nos fundos de blocos o mosaico
+ * horizontal só age a partir de largura 3. */
+enum { AFF_TILES = 0, AFF_MODE3 = 3, AFF_MODE4 = 4, AFF_MODE5 = 5 };
+
+static bool affine_sample(GBA *g, int kind, uint32_t cnt, int32_t ax, int32_t ay, uint32_t *v) {
+  int32_t tx = ax >> 8, ty = ay >> 8;
+  if (kind == AFF_TILES) {
+    uint32_t chr = ((cnt >> 2) & 3) * 0x4000, scr = ((cnt >> 8) & 31) * 0x800;
+    int size = 128 << (cnt >> 14);
+    if (cnt & 0x2000) { tx &= size - 1; ty &= size - 1; }
+    else if (tx < 0 || ty < 0 || tx >= size || ty >= size) return false;
+    uint32_t tile = vb(g, scr + (ty >> 3) * (size >> 3) + (tx >> 3));
+    uint32_t c = vb(g, chr + tile * 64 + (ty & 7) * 8 + (tx & 7));
+    *v = c ? OPQ | pal(g, c) : 0;
+    return true;
+  }
+  uint32_t page = (kind != AFF_MODE3 && (r16(g->io, 0) & 0x10)) ? 0xA000 : 0;
+  int w = kind == AFF_MODE5 ? 160 : 240, h = kind == AFF_MODE5 ? 128 : 160;
+  if (tx < 0 || ty < 0 || tx >= w || ty >= h) return false;
+  if (kind == AFF_MODE4) { uint32_t i = g->vram[page + ty * 240 + tx]; *v = i ? OPQ | pal(g, i) : 0; }
+  else *v = OPQ | (r16(g->vram, page + (ty * w + tx) * 2) & 0x7FFF);
+  return true;
+}
+
+static void affine_layer(GBA *g, int bg, int y, uint32_t *out, int kind) {
   uint32_t cnt = r16(g->io, 0x08 + 2 * bg);
   uint32_t m = bg == 2 ? 0x20 : 0x30;
   int pa = s16(r16(g->io, m)), pb = s16(r16(g->io, m + 2)), pc = s16(r16(g->io, m + 4)), pd = s16(r16(g->io, m + 6));
   int idx = bg - 2;
   int32_t rx = g->ref_x[idx], ry = g->ref_y[idx];
+  bool mos = cnt & 0x40;
   int mh = 1;
-  if (cnt & 0x40) { uint32_t mo = r16(g->io, 0x4C); mh = (mo & 15) + 1; }
-  uint32_t chr = ((cnt >> 2) & 3) * 0x4000, scr = ((cnt >> 8) & 31) * 0x800;
-  int size = 128 << (cnt >> 14);
-  bool wrap = cnt & 0x2000;
-  for (int x = 0; x < SCREEN_W; x++) {
-    int xx = (cnt & 0x40) ? x - x % mh : x;
-    int32_t tx = (rx + pa * xx) >> 8, ty = (ry + pc * xx) >> 8;
-    out[x] = 0;
-    if (wrap) { tx &= size - 1; ty &= size - 1; }
-    else if (tx < 0 || ty < 0 || tx >= size || ty >= size) continue;
-    uint32_t tile = vb(g, scr + (ty >> 3) * (size >> 3) + (tx >> 3));
-    uint32_t c = vb(g, chr + tile * 64 + (ty & 7) * 8 + (tx & 7));
-    out[x] = c ? OPQ | pal(g, c) : 0;
+  if (mos) {
+    uint32_t mo = r16(g->io, 0x4C);
+    int mv = ((mo >> 4) & 15) + 1;
+    mh = (mo & 15) + 1;
+    rx -= (y % mv) * pb; ry -= (y % mv) * pd;
   }
-  g->ref_x[idx] += pb;
-  g->ref_y[idx] += pd;
+  bool hmos = mos && (kind != AFF_TILES || mh >= 3);
+  int wait = 0;
+  uint32_t held = 0;
+  for (int x = 0; x < SCREEN_W; x++) {
+    int32_t ax = rx + pa * x, ay = ry + pc * x;
+    uint32_t v;
+    out[x] = 0;
+    if (hmos && wait > 0) { wait--; out[x] = held; continue; }
+    if (!affine_sample(g, kind, cnt, ax, ay, &v)) continue;
+    if (hmos) { held = v; wait = mh - 1; }
+    out[x] = v;
+  }
 }
 
-/* ---- modos de bitmap ---- */
-static void bitmap_bg(GBA *g, int mode, int y, uint32_t *out) {
-  uint32_t dc = r16(g->io, 0), page = (dc & 0x10) ? 0xA000 : 0;
-  for (int x = 0; x < SCREEN_W; x++) {
-    out[x] = 0;
-    if (mode == 3) out[x] = OPQ | (r16(g->vram, (y * 240 + x) * 2) & 0x7FFF);
-    else if (mode == 4) { uint32_t i = g->vram[page + y * 240 + x]; if (i) out[x] = OPQ | pal(g, i); }
-    else if (x < 160 && y < 128) out[x] = OPQ | (r16(g->vram, page + (y * 160 + x) * 2) & 0x7FFF);
+/* o ponto de referência avança uma linha (PB, PD) em toda linha desenhada dos modos afins e de bitmap, com o fundo ligado */
+static void affine_step(GBA *g, uint32_t dc) {
+  if ((dc & 7) == 0) return;
+  for (int b = 2; b < 4; b++) {
+    if (!(dc & (0x100 << b))) continue;
+    uint32_t m = b == 2 ? 0x20 : 0x30;
+    g->ref_x[b - 2] += s16(r16(g->io, m + 2));
+    g->ref_y[b - 2] += s16(r16(g->io, m + 6));
   }
 }
 
@@ -173,16 +202,17 @@ void ppu_render_line(GBA *g, int y) {
   case 0: for (int b = 0; b < 4; b++) if (dc & (0x100 << b)) { bg_on[b] = true; text_bg(g, b, y, bgl[b]); } break;
   case 1:
     for (int b = 0; b < 2; b++) if (dc & (0x100 << b)) { bg_on[b] = true; text_bg(g, b, y, bgl[b]); }
-    if (dc & 0x400) { bg_on[2] = true; affine_bg(g, 2, y, bgl[2]); }
+    if (dc & 0x400) { bg_on[2] = true; affine_layer(g, 2, y, bgl[2], AFF_TILES); }
     break;
   case 2:
-    for (int b = 2; b < 4; b++) if (dc & (0x100 << b)) { bg_on[b] = true; affine_bg(g, b, y, bgl[b]); }
+    for (int b = 2; b < 4; b++) if (dc & (0x100 << b)) { bg_on[b] = true; affine_layer(g, b, y, bgl[b], AFF_TILES); }
     break;
   default:
-    if (dc & 0x400) { bg_on[2] = true; bitmap_bg(g, mode, y, bgl[2]); }
+    if (dc & 0x400) { bg_on[2] = true; affine_layer(g, 2, y, bgl[2], mode); }
     break;
   }
   if (dc & 0x1000) objects(g, y, obj, objwin);
+  affine_step(g, dc);
 
   uint32_t bldcnt = r16(g->io, 0x50), eva = r16(g->io, 0x52) & 31, evb = (r16(g->io, 0x52) >> 8) & 31, evy = r16(g->io, 0x54) & 31;
   uint32_t winin = r16(g->io, 0x48), winout = r16(g->io, 0x4A);

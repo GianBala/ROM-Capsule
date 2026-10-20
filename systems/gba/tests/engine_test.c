@@ -322,9 +322,24 @@ int main(void) {
   CHECK(px(0, 5) == 0xFFFFFFFF && px(239, 5) == 0xFFFFFFFF, "branco forçado");
   reset();
   g.io[0] = 0x03; g.io[1] = 0x04; /* modo 3, fundo 2 */
+  g.io[0x21] = 0x01; g.io[0x27] = 0x01; /* matriz identidade (PA = PD = 0x100), como o BIOS deixa */
+  g.ref_y[0] = 3 << 8;                  /* a linha 3 parte do ponto de referência já avançado três linhas */
   g.vram[(3 * 240 + 5) * 2] = 0x00; g.vram[(3 * 240 + 5) * 2 + 1] = 0x7C; /* azul máximo */
   ppu_render_line(&g, 3);
   CHECK(px(5, 3) == 0xFF0000FF && px(6, 3) == 0xFF000000, "modo 3: pixel de 15 bits");
+  reset();
+  g.io[0] = 0x03; g.io[1] = 0x04; /* modo 3 com a matriz do fundo 2: PA = 2 (cada pixel da tela pula dois da imagem) */
+  g.io[0x20] = 0x00; g.io[0x21] = 0x02; g.io[0x26] = 0x00; g.io[0x27] = 0x01;
+  g.vram[(0 * 240 + 4) * 2] = 0x1F; g.vram[(0 * 240 + 4) * 2 + 1] = 0x00; /* vermelho no pixel 4 */
+  g.vram[(0 * 240 + 6) * 2] = 0x00; g.vram[(0 * 240 + 6) * 2 + 1] = 0x7C; /* azul no pixel 6 */
+  ppu_render_line(&g, 0);
+  CHECK(px(2, 0) == 0xFFFF0000 && px(3, 0) == 0xFF0000FF && px(200, 0) == 0xFF000000, "modo 3: o fundo 2 passa pela matriz (PA = 2 pula pixels) e o que cai fora da imagem é transparente");
+  g.ref_x[0] = 4 << 8; g.ref_y[0] = 0;       /* ponto de referência: a imagem começa no pixel 4 */
+  ppu_render_line(&g, 0);
+  CHECK(px(0, 0) == 0xFFFF0000 && px(1, 0) == 0xFF0000FF, "modo 3: o ponto de referência desloca a imagem");
+  g.io[0] = 0x04; g.vram[0xA000 + 6] = 5; g.pal[10] = 0x1F; g.pal[11] = 0x00; /* modo 4, página 1 */
+  g.io[0] = 0x14; g.ref_x[0] = 0; g.ref_y[0] = 0; ppu_render_line(&g, 0);
+  CHECK(px(3, 0) == 0xFFFF0000 && px(2, 0) == 0xFF000000, "modo 4: página 1 pela matriz (índice 0 é transparente)");
   reset();
   g.io[1] = 0x01; /* modo 0, fundo 0 */
   g.vram[32] = 0x01;                       /* tile 1, linha 0: pixel 0 usa a cor 1 */

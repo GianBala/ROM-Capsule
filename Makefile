@@ -1,0 +1,128 @@
+# Pokemon-Native: um motor por sistema (systems/), código comum (common/) e uma pasta por jogo (Pokemon-<Jogo>/: game.conf, assets, ROM).
+#   make GAME=Red             compila Pokemon-Red/build/pokered
+#   make GAME=Red run         compila e abre (ROM=arquivo e ARGS="--scale 3" são opcionais)
+#   make GAME=Red appimage    monta Pokemon-Red/dist/PokemonRed.AppImage (com a ROM embutida; uso pessoal, não distribua)
+#   make GAME=Red icon        refaz o ícone a partir de assets/<bin>-src.png
+#   make appimages            os AppImages de todos os jogos
+#   make test                 testes de todos os sistemas (sem ROM de jogo); make test SYS=nds só de um
+#   make test-roms            ROMs de teste de terceiros (baixa na primeira vez); SYS=<sistema> para um só
+#   make fuzz-clock SYS=gb    fuzz do relógio e do arquivo de configurações sob ASan/UBSan
+#   make capturas DEST=pasta [BASE=pasta]   60 capturas sem janela dos 20 jogos (com BASE, compara os hashes)
+#   make docs-check           confere os links e as tabelas da documentação
+#   make GAME=Red e2e-perfil  janelas de verdade sob Xephyr (precisa do python-xlib: PYTHON=/venv/bin/python)
+CC      ?= gcc
+CFLAGS  ?= -O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter
+SDL     := $(shell pkg-config --cflags --libs sdl2)
+PYTHON  ?= python3
+SYSTEMS := gb gbc gba nds
+GAMES   := $(sort $(patsubst Pokemon-%/game.conf,%,$(wildcard Pokemon-*/game.conf)))
+
+# SYS=<sistema> escolhe o jogo de referência do sistema (testes); GAME=<Jogo> escolhe o sistema pelo game.conf.
+ifdef GAME
+.DEFAULT_GOAL := build   # `make GAME=Red` compila o jogo
+include Pokemon-$(GAME)/game.conf
+SYS := $(SYSTEM)
+else ifdef SYS
+GAME := $(shell sed -n 's/^SYS_REF *:= *//p' systems/$(SYS)/system.mk)
+include Pokemon-$(GAME)/game.conf
+endif
+
+ifdef SYS
+include systems/$(SYS)/system.mk
+NAME    := $(subst ",,$(NAME))
+ROM     := $(subst ",,$(ROM))
+GDIR    := Pokemon-$(GAME)
+ROMPATH := $(or $(ROMFILE),$(GDIR)/rom/$(ROM))
+GENDIR  := build/gen/$(GAME)
+T       := build/$(SYS)
+INC     := -Icommon/src -Isystems/$(SYS)/src -I$(GENDIR) -I$(GDIR)
+SYS_SRC := $(wildcard systems/$(SYS)/src/*.c)
+COMMON_SRC := common/src/clock.c common/src/resample.c common/src/settings.c common/src/menu.c common/src/frontend.c \
+              $(if $(SYS_GEN),common/src/link.c common/src/main_single.c)
+SRC     := $(SYS_SRC) $(COMMON_SRC)
+HDR     := $(wildcard systems/$(SYS)/src/*.h common/src/*.h) $(GENDIR)/game.h $(GDIR)/icon.h
+# o motor não depende do SDL: testes e ROMs de teste rodam sem janela
+INPUT_TEST := $(or $(SYS_INPUT_TEST),systems/$(SYS)/tests/input_test.c)
+ENGINE  := $(filter-out %/main.c %/main_single.c %/frontend.c %/menu.c %/settings.c %/resample.c %/layout.c,$(SRC))
+
+# game.h: a identidade do jogo (e a geração do link, nos sistemas que têm) vem do game.conf e do system.mk
+$(GENDIR)/game.h: $(GDIR)/game.conf systems/$(SYS)/system.mk
+	@mkdir -p $(GENDIR)
+	@{ echo '#pragma once'; \
+	   echo '/* Gerado pelo Makefile a partir de $(GDIR)/game.conf e systems/$(SYS)/system.mk. Não editar. */'; \
+	   printf '#define GAME_NAME "%s"       /* título da janela */\n' "$$(printf '%s' '$(NAME)' | sed 's/é/\\xc3\\xa9/g')"; \
+	   echo '#define GAME_ID "$(ID)"                 /* ID da janela (WM_CLASS) e do .desktop */'; \
+	   echo '#define GAME_DIR "$(DIR)"             /* pasta de dados: ~/.local/share/<GAME_DIR> */'; \
+	   echo '#define GAME_BIN "$(BIN)"             /* nome do executável (build/<GAME_BIN>) */'; \
+	   $(if $(SYS_GEN),echo '#define GAME_GEN "$(SYS_GEN)"                 /* geração do jogo: só jogos da mesma geração se conectam (link.h) */'; \
+	   echo '#define GAME_LINK_WINDOW $(SYS_LINK_WINDOW)            /* janela W do sincronismo */';) \
+	 } > $@
+
+# ---- o jogo ----
+$(GDIR)/build/$(BIN): $(SRC) $(HDR)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(INC) $(SRC) -o $@ $(SDL) -lm
+build: $(GDIR)/build/$(BIN)
+run: build
+	$(GDIR)/build/$(BIN) "$(ROMPATH)" $(ARGS)
+appimage:
+	common/scripts/appimage.sh $(GAME)
+icon:
+	cd $(GDIR) && $(PYTHON) ../common/scripts/gen-icon.py
+icon-check:
+	cd $(GDIR) && $(PYTHON) ../common/scripts/gen-icon.py --check
+
+# ---- testes (um conjunto por sistema; o jogo de referência só fornece o game.h) ----
+# controles, remapeamento, menu, turbo e configurações (controle virtual do SDL + eventos simulados; sem janela)
+$(T)/input_test: $(INPUT_TEST) $(SRC) $(HDR)
+	@mkdir -p $(T)
+	$(CC) $(CFLAGS) -Wno-unused-function $(INC) $(INPUT_TEST) $(filter-out %/main.c %/main_single.c,$(SRC)) -o $@ $(SDL) -lm
+# motor com cartuchos/programas sintéticos: sem janela e sem ROM de jogo
+$(T)/engine_test: systems/$(SYS)/tests/engine_test.c $(ENGINE) $(HDR)
+	@mkdir -p $(T)
+	$(CC) $(CFLAGS) $(INC) systems/$(SYS)/tests/engine_test.c $(ENGINE) -o $@ -lm
+# conexão entre janelas (link.c): sockets de verdade, lockstep, pausa, tempo limite, mensagens inválidas e lixo aleatório
+$(T)/link_test: common/tests/link_test.c common/src/link.c $(HDR)
+	@mkdir -p $(T)
+	$(CC) $(CFLAGS) $(INC) common/tests/link_test.c common/src/link.c -o $@
+# ROMs de teste de terceiros
+$(T)/%_roms: systems/$(SYS)/tests/%_roms.c $(ENGINE) $(HDR)
+	@mkdir -p $(T)
+	$(CC) $(CFLAGS) -Wno-missing-field-initializers $(INC) $< $(ENGINE) -o $@ -lm
+# fuzz do relógio e do arquivo de configurações sob ASan/UBSan (invariantes das datas e do arquivo)
+$(T)/fuzz_clock: common/tests/fuzz_clock.c common/src/clock.c common/src/settings.c $(HDR)
+	@mkdir -p $(T)
+	$(CC) -O1 -g -std=gnu11 -Wall -fsanitize=address,undefined -fno-sanitize-recover=undefined $(INC) common/tests/fuzz_clock.c common/src/clock.c common/src/settings.c -o $@ $(SDL) -lm
+
+test-sys: $(addprefix $(T)/,$(SYS_TESTS))
+	@set -e; for t in $(SYS_TESTS); do echo "== $(SYS): $$t"; ./$(T)/$$t; done
+test-roms-sys: $(addprefix $(T)/,$(SYS_ROM_TESTS))
+	@set -e; $(if $(SYS_ROM_FETCH),$(SYS_ROM_FETCH);) for t in $(SYS_ROM_TESTS); do echo "== $(SYS): $$t"; ./$(T)/$$t $(SYS_ROM_ARGS); done
+fuzz-clock-sys: $(T)/fuzz_clock
+	ASAN_OPTIONS=detect_leaks=0 ./$(T)/fuzz_clock 1 50000
+
+# ---- janelas de verdade (Xephyr + python-xlib) ----
+e2e-perfil: build
+	$(PYTHON) common/tests/e2e_perfil.py $(GDIR)/build/$(BIN) "$(ROMPATH)"
+e2e-link: build
+	$(PYTHON) common/tests/e2e_link.py $(GDIR)/build/$(BIN) "$(ROMPATH)"
+e2e: build
+	$(PYTHON) systems/$(SYS)/tests/e2e_touch.py $(GDIR)/build/$(BIN) "$(ROMPATH)" "$(NAME)"
+endif
+
+# ---- todos os sistemas / todos os jogos ----
+test:
+	@if [ -n "$(SYS)" ]; then $(MAKE) --no-print-directory SYS=$(SYS) test-sys; else for s in $(SYSTEMS); do $(MAKE) --no-print-directory SYS=$$s test-sys || exit 1; done; fi
+test-roms:
+	@if [ -n "$(SYS)" ]; then $(MAKE) --no-print-directory SYS=$(SYS) test-roms-sys; else for s in $(SYSTEMS); do $(MAKE) --no-print-directory SYS=$$s test-roms-sys || exit 1; done; fi
+fuzz-clock:
+	@if [ -n "$(SYS)" ]; then $(MAKE) --no-print-directory SYS=$(SYS) fuzz-clock-sys; else for s in $(SYSTEMS); do $(MAKE) --no-print-directory SYS=$$s fuzz-clock-sys || exit 1; done; fi
+capturas:
+	common/scripts/capturas.sh "$(or $(DEST),build/capturas)" $(BASE)
+docs-check:
+	common/scripts/verifica-docs.py
+all-games:
+	@for g in $(GAMES); do $(MAKE) --no-print-directory GAME=$$g build || exit 1; done
+appimages:
+	@for g in $(GAMES); do common/scripts/appimage.sh $$g || exit 1; done
+.PHONY: test test-roms fuzz-clock capturas docs-check all-games appimages build run appimage icon icon-check test-sys test-roms-sys fuzz-clock-sys e2e-perfil e2e-link e2e

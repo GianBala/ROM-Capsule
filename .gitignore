@@ -1,0 +1,19 @@
+# Nunca versionar: o AppImage (traz a ROM embutida), a ROM do jogo, binários e saves (vale para a raiz e para cada Pokemon-<Jogo>/)
+dist/
+*.AppImage
+rom/
+*.[gG][bB]
+*.[gG][bB][cC]
+*.[gG][bB][aA]
+*.[nN][dD][sS]
+*.zip
+*.7z
+*.rar
+# build (inclui o appimagetool e as ROMs de teste baixadas) e capturas de tela de teste
+build/
+*.ppm
+# saves e arquivos auxiliares do save (.lock, .tmp, .invalido)
+*.sav
+*.sav.*
+*.dsv
+__pycache__/

@@ -318,6 +318,7 @@ uint8_t spi_write(NDS *n, uint8_t v, int device, bool hold);
 void rtc_write(NDS *n, uint16_t v);
 uint16_t rtc_read(NDS *n);
 void fw_init(NDS *n);
+uint32_t cart_chip_id(uint64_t rom_size);
 void save_flush(NDS *n);
 /* ppu.c */
 void ppu_render_line(NDS *n, int y);

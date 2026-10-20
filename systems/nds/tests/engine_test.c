@@ -998,6 +998,8 @@ static void cart_tests(void) {
   G.rom = rom; G.rom_size = rs;
   cart_init(&G);
   CHECK(G.card_chip_id == 0x000001C2, "ID do chip: fabricante 0xC2, capacidade (2 MB - 1) no byte 1");
+  CHECK(cart_chip_id(3u << 20) == 0x000003C2 && cart_chip_id(512u << 10) == 0x000100C2 && cart_chip_id(256u << 20) == 0x0000FFC2 && cart_chip_id(512u << 20) == 0x0000FEC2,
+        "ID do chip sobre o tamanho arredondado para potência de 2: 3 MB conta como 4, 256 MB = 0xFF, 512 MB = 0xFE, abaixo de 1 MB = 0x100");
   uint32_t w[256];
   static const uint8_t b7[8] = {0xB7, 0x00, 0x01, 0x00, 0x00, 0, 0, 0};
   card_start(b7, 1);
@@ -1072,6 +1074,7 @@ static void boot_tests(void) {
   CHECK(G.wramcnt == 3 && A9->dtcm_base == 0x03000000 && A9->dtcm_size == 0x4000 && A9->r[13] == 0x03002F7C, "estado do firmware: WRAM compartilhada com o ARM7, DTCM de 16 KB em 0x03000000 e pilha do ARM9 dentro dela");
   CHECK(rd9(0x027FFE0C) == 0x54534554 && rd7(0x027FFE0C) == 0x54534554, "cabeçalho da ROM em 0x027FFE00, visível aos dois processadores");
   CHECK(rd9(0x027FF800) == G.card_chip_id, "ID do chip na memória principal (o SDK confere)");
+  CHECK(rd9(0x027FF868) == 0x3FE00, "endereço das configurações do usuário no firmware em 0x027FF868");
   CHECK(bus9_rd8(&G, 0x027FFC86) == 'P' && bus9_rd8(&G, 0x027FFC80) == 5, "configurações do usuário do firmware em 0x027FFC80");
   CHECK(bus9_rd8(&G, 0x027FFC80 + 0x58) == 0x08 && bus9_rd8(&G, 0x027FFC80 + 0x5C) == 16, "calibração da tela de toque copiada junto");
   nds_run_frame(&G);

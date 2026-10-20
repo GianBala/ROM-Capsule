@@ -231,9 +231,17 @@ static void save_set_aside(NDS *n) {
   }
 }
 
+/* ID do chip: fabricante 0xC2 e capacidade no byte 1, sobre o tamanho arredondado para potência de 2 (1 a 128 MB: MB - 1;
+ * acima disso 0x100 - quantidade de 256 MB, como 0xFF para 256 MB e 0xFE para 512 MB; abaixo de 1 MB, só homebrew, também 0x100 - 0). */
+uint32_t cart_chip_id(uint64_t rom_size) {
+  uint64_t sz = 1;
+  while (sz < rom_size) sz <<= 1;
+  uint32_t cap = (sz >= (1u << 20) && sz <= (128u << 20)) ? (uint32_t)(sz >> 20) - 1 : 0x100 - (uint32_t)(sz >> 28);
+  return 0x000000C2 | (cap << 8);
+}
+
 void cart_init(NDS *n) {
-  uint32_t mb = (uint32_t)(n->rom_size >> 20);
-  n->card_chip_id = 0x000000C2 | (((mb ? mb - 1 : 0) & 0xFF) << 8);
+  n->card_chip_id = cart_chip_id(n->rom_size);
   /* tipo e tamanho do save: pelo arquivo, se existir; senão Flash de 512 KB (o de todos os jogos de Pokémon do DS) */
   size_t sz = 0x80000;
   FILE *f = fopen(n->sav_path, "rb");

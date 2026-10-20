@@ -382,6 +382,10 @@ void nds_boot(NDS *n) {
   memcpy(&n->ram[0x3FF80A], h + 0x6C, 2);
   n->ram[0x3FF850] = 0x35; n->ram[0x3FF851] = 0x58;
   n->ram[0x3FF880] = 7; n->ram[0x3FF884] = 6;
+  { uint32_t user_off = (uint32_t)(n->fw[0x20] | n->fw[0x21] << 8) << 3; /* onde as configurações do usuário estão no firmware */
+    memcpy(&n->ram[0x3FF868], &user_off, 4);
+    memcpy(&n->ram[0x3FF874], &n->fw[0x26], 2); /* CRC16 dos dados/gráficos */
+    memcpy(&n->ram[0x3FF876], &n->fw[0x04], 2); } /* CRC16 do código da interface e do Wi-Fi */
   memcpy(&n->ram[0x3FFC00], &id, 4);
   memcpy(&n->ram[0x3FFC04], &id, 4);
   memcpy(&n->ram[0x3FFC08], h + 0x15E, 2);

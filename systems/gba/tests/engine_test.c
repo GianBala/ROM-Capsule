@@ -206,6 +206,17 @@ int main(void) {
   dma_trigger(&g, 1);
   CHECK(rd32(0x03000508) == 0x01020306, "no VBlank seguinte roda de novo, e origem e destino continuaram de onde pararam");
 
+  /* leitura do DMA: o aparelho só lê de EWRAM para cima; a ROM sempre avança; endereços desalinhados são alinhados */
+  reset();
+  for (int i = 0; i < 4; i++) bus_write32(&g, 0x02000000 + 4 * i, 0x11111111u * (i + 1));
+  bus_write32(&g, 0x040000D4, 0x02000000); bus_write32(&g, 0x040000D8, 0x03000000); bus_write32(&g, 0x040000DC, 2 | 0x84000000u);
+  bus_write32(&g, 0x040000D4, 0x00000100); bus_write32(&g, 0x040000D8, 0x03000010); bus_write32(&g, 0x040000DC, 2 | 0x84000000u);
+  CHECK(rd32(0x03000010) == 0x22222222 && rd32(0x03000014) == 0x22222222, "fonte na BIOS: não há leitura, vale o último dado transferido");
+  bus_write32(&g, 0x040000D4, 0x08000001); bus_write32(&g, 0x040000D8, 0x03000100); bus_write32(&g, 0x040000DC, 2 | (0x8400u | 0x0080u) << 16);
+  CHECK(rd32(0x03000100) == 0x03020100 && rd32(0x03000104) == 0x07060504, "fonte na ROM com 'decrementar' avança do mesmo jeito (e o endereço desalinhado é alinhado)");
+  bus_write32(&g, 0x040000D4, 0x02000002); bus_write32(&g, 0x040000D8, 0x03000203); bus_write32(&g, 0x040000DC, 1 | 0x84000000u);
+  CHECK(rd32(0x03000200) == 0x11111111, "origem e destino de palavra são alinhados em 4");
+
   puts("== temporizadores");
   reset();
   bus_write16(&g, 0x04000100, 0xFFF0);
@@ -267,17 +278,6 @@ int main(void) {
   cpu_step(&g);
   CHECK((g.cpsr & 0xF0000000u) == 0xF0000000u && (g.cpsr & 0x0FFFFF00u) == 0, "MSR grava só os quatro flags: os bits 8 a 27 do PSR não existem no ARM7TDMI");
 
-  puts("== barramento sem nada (open bus)");
-  reset();
-  cpu_set_cpsr(&g, 0x1F | F_I | F_F);
-  g.pc = 0x03000000;
-  bus_write32(&g, 0x03000008, 0xDEADBEEF);
-  CHECK(bus_read32(&g, 0x01000000) == 0xDEADBEEF && bus_read32(&g, 0x10000000) == 0xDEADBEEF && bus_read32(&g, 0x00004000) == 0xDEADBEEF, "endereço sem nada (ARM): devolve a palavra em pc + 8, a pré-busca");
-  CHECK(bus_read16(&g, 0x01000002) == 0xDEAD && bus_read8(&g, 0x01000001) == 0xBE, "...e as leituras de 16 e 8 bits pegam a parte certa");
-  cpu_set_cpsr(&g, 0x1F | F_I | F_F | F_T);
-  bus_write16(&g, 0x03000002, 0x2222); bus_write16(&g, 0x03000004, 0x1111);
-  CHECK(bus_read32(&g, 0x01000000) == 0x22221111u, "em Thumb dentro da IWRAM (pc alinhado em 4) são as duas metades em pc + 4 e pc + 2");
-  g.pc = 0x02000000;
   puts("== CPU: tempo das instruções (valores medidos no mGBA)");
   { /* o programa fica na ROM em 0x08000800; custo acumulado de n passos, com WAITCNT 0 (sem pré-busca) e 0x4317 (esperas 3/1 e pré-busca) */
     static const struct { const char *nome; bool thumb; uint32_t r1, r3; int n; uint32_t w[4]; int c0, c1; } T[] = {
@@ -315,6 +315,17 @@ int main(void) {
     }
   }
 
+  puts("== barramento sem nada (open bus)");
+  reset();
+  cpu_set_cpsr(&g, 0x1F | F_I | F_F);
+  g.pc = 0x03000000;
+  bus_write32(&g, 0x03000008, 0xDEADBEEF);
+  CHECK(bus_read32(&g, 0x01000000) == 0xDEADBEEF && bus_read32(&g, 0x10000000) == 0xDEADBEEF && bus_read32(&g, 0x00004000) == 0xDEADBEEF, "endereço sem nada (ARM): devolve a palavra em pc + 8, a pré-busca");
+  CHECK(bus_read16(&g, 0x01000002) == 0xDEAD && bus_read8(&g, 0x01000001) == 0xBE, "...e as leituras de 16 e 8 bits pegam a parte certa");
+  cpu_set_cpsr(&g, 0x1F | F_I | F_F | F_T);
+  bus_write16(&g, 0x03000002, 0x2222); bus_write16(&g, 0x03000004, 0x1111);
+  CHECK(bus_read32(&g, 0x01000000) == 0x22221111u, "em Thumb dentro da IWRAM (pc alinhado em 4) são as duas metades em pc + 4 e pc + 2");
+  g.pc = 0x02000000;
   bus_write16(&g, 0x02000004, 0x5678);
   CHECK(bus_read32(&g, 0x01000000) == 0x56785678u, "em Thumb na EWRAM é a metade em pc + 4 repetida");
   cpu_set_cpsr(&g, 0x1F | F_I | F_F);

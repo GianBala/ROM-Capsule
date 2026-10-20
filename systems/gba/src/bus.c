@@ -140,8 +140,9 @@ static void dma_run(GBA *g, int ch);
 static void dma_enable(GBA *g, int ch) {
   Dma *d = &g->dma[ch];
   uint32_t base = 0xB0 + 12 * ch, ctrl = io16(g, base + 10);
-  d->src = io32(g, base) & (ch == 0 ? 0x07FFFFFF : 0x0FFFFFFF);
-  d->dst = io32(g, base + 4) & (ch == 3 ? 0x0FFFFFFF : 0x07FFFFFF);
+  uint32_t align = (ctrl & (1 << 10)) ? ~3u : ~1u;
+  d->src = io32(g, base) & (ch == 0 ? 0x07FFFFFE : 0x0FFFFFFE) & align;
+  d->dst = io32(g, base + 4) & (ch == 3 ? 0x0FFFFFFE : 0x07FFFFFE) & align;
   uint32_t n = io16(g, base + 8) & (ch == 3 ? 0xFFFF : 0x3FFF);
   d->count = n ? n : (ch == 3 ? 0x10000 : 0x4000);
   d->active = true;
@@ -206,6 +207,7 @@ static uint32_t code_word(GBA *g, uint32_t a) {
 }
 static uint32_t open_bus(GBA *g) {
   uint32_t pc = g->pc;
+  if (g->in_dma || pc == g->dma_bus_pc) return g->dma_bus; /* durante o DMA, e na instrução logo depois da que o disparou, vale o último dado transferido */
   if (!(g->cpsr & F_T)) return code_word(g, pc + 8);
   uint32_t n1 = (code_word(g, (pc + 4) & ~3u) >> (((pc + 4) & 2) * 8)) & 0xFFFF, n0 = (code_word(g, (pc + 2) & ~3u) >> (((pc + 2) & 2) * 8)) & 0xFFFF;
   switch (pc >> 24) {
@@ -215,12 +217,15 @@ static uint32_t open_bus(GBA *g) {
   }
 }
 
+/* Além dos 0x400 bytes de registradores a E/S lê zero, menos o controle de memória interno em 0x04xx0800, que vale 0x0D000020 e se repete a cada 64 KB. */
+static uint32_t io_beyond8(uint32_t a) { return (a & 0xFFFC) == 0x0800 ? (0x0D000020u >> ((a & 3) * 8)) & 0xFF : 0; }
+
 uint32_t bus_read8(GBA *g, uint32_t a) {
   switch (a >> 24) {
   case 0: return a < 0x4000 ? (g->pc < 0x4000 ? g->bios[a] : (g->bios_open >> ((a & 3) * 8)) & 0xFF) : (open_bus(g) >> ((a & 3) * 8)) & 0xFF;
   case 2: return g->ewram[a & 0x3FFFF];
   case 3: return g->iwram[a & 0x7FFF];
-  case 4: return (a & 0xFFFFFF) < 0x400 ? io_r8(g, a & 0x3FF) : (open_bus(g) >> ((a & 3) * 8)) & 0xFF;
+  case 4: return (a & 0xFFFFFF) < 0x400 ? io_r8(g, a & 0x3FF) : io_beyond8(a);
   case 5: return g->pal[a & 0x3FF];
   case 6: return vram_hole(g, a) ? 0 : g->vram[vram_off(a)];
   case 7: return g->oam[a & 0x3FF];
@@ -236,7 +241,7 @@ uint32_t bus_read16(GBA *g, uint32_t a) {
   case 0: return a < 0x4000 ? (g->pc < 0x4000 ? le16(&g->bios[a]) : (g->bios_open >> ((a & 2) * 8)) & 0xFFFF) : (open_bus(g) >> ((a & 2) * 8)) & 0xFFFF;
   case 2: return le16(&g->ewram[a & 0x3FFFF]);
   case 3: return le16(&g->iwram[a & 0x7FFF]);
-  case 4: return (a & 0xFFFFFF) < 0x400 ? io_r8(g, a & 0x3FF) | io_r8(g, (a & 0x3FF) + 1) << 8 : (open_bus(g) >> ((a & 2) * 8)) & 0xFFFF;
+  case 4: return (a & 0xFFFFFF) < 0x400 ? io_r8(g, a & 0x3FF) | io_r8(g, (a & 0x3FF) + 1) << 8 : io_beyond8(a) | io_beyond8(a + 1) << 8;
   case 5: return le16(&g->pal[a & 0x3FF]);
   case 6: return vram_hole(g, a) ? 0 : le16(&g->vram[vram_off(a)]);
   case 7: return le16(&g->oam[a & 0x3FF]);
@@ -252,7 +257,7 @@ uint32_t bus_read32(GBA *g, uint32_t a) {
   case 0: return a < 0x4000 ? (g->pc < 0x4000 ? le32(&g->bios[a]) : g->bios_open) : open_bus(g);
   case 2: return le32(&g->ewram[a & 0x3FFFF]);
   case 3: return le32(&g->iwram[a & 0x7FFF]);
-  case 4: { uint32_t o = a & 0x3FF; return (a & 0xFFFFFF) < 0x400 ? io_r8(g, o) | io_r8(g, o + 1) << 8 | io_r8(g, o + 2) << 16 | (uint32_t)io_r8(g, o + 3) << 24 : open_bus(g); }
+  case 4: { uint32_t o = a & 0x3FF; return (a & 0xFFFFFF) < 0x400 ? io_r8(g, o) | io_r8(g, o + 1) << 8 | io_r8(g, o + 2) << 16 | (uint32_t)io_r8(g, o + 3) << 24 : io_beyond8(a) | io_beyond8(a + 1) << 8 | io_beyond8(a + 2) << 16 | (uint32_t)io_beyond8(a + 3) << 24; }
   case 5: return le32(&g->pal[a & 0x3FF]);
   case 6: return vram_hole(g, a) ? 0 : le32(&g->vram[vram_off(a)]);
   case 7: return le32(&g->oam[a & 0x3FF]);
@@ -326,14 +331,24 @@ static void dma_run(GBA *g, int ch) {
   bool sound = timing == 3 && (ch == 1 || ch == 2);
   if (sound) { n = 4; word = true; dstc = 2; }
   int unit = word ? 4 : 2;
-  int cost = 2;
+  int cost = 0;
+  g->in_dma = true;
   for (uint32_t i = 0; i < n; i++) {
-    if (word) bus_write32(g, d->dst, bus_read32(g, d->src));
-    else bus_write16(g, d->dst, bus_read16(g, d->src));
+    if (d->src >= 0x02000000) { /* abaixo disso (BIOS, endereços sem nada) não há leitura: vale o último dado */
+      d->latch = word ? bus_read32(g, d->src) : bus_read16(g, d->src) * 0x10001u;
+    }
+    if (word) bus_write32(g, d->dst, d->latch);
+    else bus_write16(g, d->dst, d->latch >> (8 * (d->dst & 2)));
+    g->dma_bus = d->latch;
     cost += bus_cost(g, d->src, unit, i > 0) + bus_cost(g, d->dst, unit, i > 0);
-    d->src += (uint32_t)(srcc == 0 || srcc == 3 ? unit : srcc == 1 ? -unit : 0);
+    uint32_t sr = d->src >> 24;
+    int soff = sr >= 8 && sr <= 13 ? unit : srcc == 0 || srcc == 3 ? unit : srcc == 1 ? -unit : 0; /* uma fonte na ROM sempre avança */
+    d->src += (uint32_t)soff;
     d->dst += (uint32_t)(dstc == 0 || dstc == 3 ? unit : dstc == 1 ? -unit : 0);
   }
+  g->in_dma = false;
+  g->dma_bus_pc = g->pc + (g->cpsr & F_T ? 2 : 4);
+  if (n && ((d->src - unit) >> 24 < 8 || (d->dst - unit) >> 24 < 8)) cost += 2; /* o canal leva mais 2 ciclos para soltar o barramento, salvo entre ROM e SRAM */
   g->extra_cycles += cost;
   if (ctrl & (1 << 14)) gba_raise_irq(g, IRQ_DMA0 << ch);
   if (repeat && timing != 0) {
@@ -341,7 +356,7 @@ static void dma_run(GBA *g, int ch) {
       uint32_t c = io16(g, base + 8) & (ch == 3 ? 0xFFFF : 0x3FFF);
       d->count = c ? c : (ch == 3 ? 0x10000 : 0x4000);
     }
-    if (dstc == 3) d->dst = io32(g, base + 4) & (ch == 3 ? 0x0FFFFFFF : 0x07FFFFFF);
+    if (dstc == 3) d->dst = io32(g, base + 4) & (ch == 3 ? 0x0FFFFFFE : 0x07FFFFFE) & (word ? ~3u : ~1u);
   } else {
     g->io[base + 11] &= 0x7F; /* sem repetição: o canal se desliga */
     d->active = false;
@@ -503,6 +518,7 @@ bool gba_load(GBA *g, const char *rom_path, const char *sav_path) {
   g->io[0] = 0x80; /* DISPCNT: o BIOS entrega a tela em branco forçado */
   g->io[0x300] = 1; /* POSTFLG */
   g->io[0x135] = 0x80; /* RCNT = 0x8000 */
+  waits_reset(g);
   update_waits(g);
   return true;
 }
@@ -518,7 +534,6 @@ void gba_save(GBA *g) {
   ok = fflush(f) == 0 && fsync(fileno(f)) == 0 && ok;
   ok = fclose(f) == 0 && ok;
   if (!ok || rename(tmp, g->sav_path) != 0) { fprintf(stderr, "error: cannot write save: %s\n", g->sav_path); remove(tmp); return; }
-  waits_reset(g);
   g->save_dirty = false;
 }
 

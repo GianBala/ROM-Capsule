@@ -839,11 +839,10 @@ void g3_render(NDS *n) {
         }
       }
   }
-  /* saída: RGB555 + alfa de 5 bits no byte alto */
+  /* saída: 6 bits por canal (R | G << 8 | B << 16) e o alfa de 5 bits no byte alto */
   for (int i = 0; i < SCREEN_W * SCREEN_H; i++) {
     const Pix *px = &pix[i];
-    uint32_t r5 = px->r >> 1, g5 = px->g >> 1, b5 = px->b >> 1;
-    n->fb3d[i] = (uint32_t)px->a << 24 | (b5 << 10 | g5 << 5 | r5);
+    n->fb3d[i] = (uint32_t)px->a << 24 | (uint32_t)(px->b & 63) << 16 | (uint32_t)(px->g & 63) << 8 | (px->r & 63);
   }
   n->fb3d_valid = true;
 }

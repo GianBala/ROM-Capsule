@@ -9,8 +9,8 @@
 #include "nds.h"
 
 enum { BOOT_FRAMES = 90, HOLD = 4, GAP = 8, RUN_FRAMES = 240 };
-/* FNV-1a da tela de cima com só "OK": fundo cinza e o texto no canto (a ROM é fixada por SHA-256 em scripts/fetch-nds-tests.sh) */
-static const uint32_t OK_SCREEN = 0x767978FEu;
+/* FNV-1a da tela de cima com só "OK" (cores de 6 bits expandidas para 8): fundo cinza e o texto no canto (a ROM é fixada por SHA-256 em scripts/fetch-nds-tests.sh) */
+static const uint32_t OK_SCREEN = 0xEFDE9E12u;
 
 static const struct { const char *category; int index; int tests; const char *names[11]; } SUITES[] = {
   {"ARMv4", 0, 1, {"condition codes"}},

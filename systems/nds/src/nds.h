@@ -195,7 +195,8 @@ typedef struct NDS {
   int64_t line_start;
   bool frame_ready;
   bool reset_requested;           /* o jogo chamou o SWI 0 (SoftReset): quem roda o jogo reinicia a máquina */
-  uint16_t mosaic_bg[2][4][256];  /* linha de cada fundo que o mosaico vertical repete nas linhas seguintes do bloco */
+  uint8_t win_active[2][2];       /* por motor e janela: bit 0 = faixa de linhas, bit 1 = faixa de colunas; o estado passa de uma linha e de um quadro para o seguinte */
+  uint32_t mosaic_bg[2][4][256];  /* linha de cada fundo que o mosaico vertical repete nas linhas seguintes do bloco */
   uint8_t eng_io[2][0x70];
   uint32_t dispcapcnt;
   uint32_t mmem_fifo_data;
@@ -204,7 +205,7 @@ typedef struct NDS {
   int32_t ref_x[2][2], ref_y[2][2];      /* pontos de referência internos (BG2, BG3) por engine */
   uint16_t mosaic_cnt;
   Gpu3D g3;
-  uint32_t fb3d[SCREEN_W * SCREEN_H];    /* saída do 3D: ARGB com alfa de 5 bits em 0..31 no byte alto */
+  uint32_t fb3d[SCREEN_W * SCREEN_H];    /* saída do 3D: 6 bits por canal (R | G << 8 | B << 16) e alfa de 5 bits em 0..31 no byte alto */
   bool fb3d_valid;
   /* ---- cartucho ---- */
   uint32_t romctrl, aux_spicnt;
@@ -311,6 +312,7 @@ void fw_init(NDS *n);
 void save_flush(NDS *n);
 /* ppu.c */
 void ppu_render_line(NDS *n, int y);
+void ppu_update_windows(NDS *n, int line); /* no começo de cada linha, também nas de VBlank */
 void ppu_vblank(NDS *n);
 /* gpu3d.c */
 void g3_init(NDS *n);

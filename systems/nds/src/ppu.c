@@ -4,7 +4,11 @@
 
 /* Os dois motores 2D (A em cima/embaixo conforme POWCNT1, B o outro): renderizados linha a linha. */
 
-enum { T = 0x8000 }; /* cor transparente na linha de um fundo */
+/* Pixel de uma camada: 0 = transparente; senão OP | cor de 6 bits por canal (R | G << 8 | B << 16), como a camada guarda a cor no aparelho.
+ * Uma cor de 15 bits entra com o canal x 2; o bit 15 de uma entrada de paleta vira o bit 0 do verde (o 3D já fabrica as suas cores de 6 bits). */
+typedef uint32_t Px;
+enum { T = 0, OP = 0x80000000u };
+static inline Px px15(uint16_t c) { return OP | (uint32_t)(c & 31) << 1 | (uint32_t)(((c >> 4) & 0x3E) | ((c >> 15) & 1)) << 8 | (uint32_t)((c >> 9) & 0x3E) << 16; }
 
 typedef struct { uint8_t *const *tbl; uint32_t mask; } Vm; /* visão da VRAM: tabela de páginas + máscara de endereço */
 
@@ -20,8 +24,7 @@ static inline uint16_t vm16(const Vm *v, uint32_t off) {
   return (uint16_t)(p[off & 0x3FFF] | p[(off & 0x3FFF) + 1] << 8);
 }
 
-/* o bit 15 de uma cor de paleta não conta (e 0x8000 sozinho seria confundido com a marca de transparente T) */
-static inline uint16_t pal16(const uint8_t *pal, uint32_t idx) { return (uint16_t)((pal[idx * 2] | pal[idx * 2 + 1] << 8) & 0x7FFF); }
+static inline Px pal16(const uint8_t *pal, uint32_t idx) { return px15((uint16_t)(pal[idx * 2] | pal[idx * 2 + 1] << 8)); }
 
 static inline uint32_t reg32(const uint8_t *io, int off) { uint32_t v; memcpy(&v, io + off, 4); return v; }
 static inline uint16_t reg16(const uint8_t *io, int off) { return (uint16_t)(io[off] | io[off + 1] << 8); }
@@ -36,7 +39,7 @@ typedef struct {
 
 /* ---------------- fundos de texto ---------------- */
 
-static void draw_text(Eng *g, int bg, int y, uint16_t *out) {
+static void draw_text(Eng *g, int bg, int y, Px *out) {
   uint16_t cnt = reg16(g->io, 0x08 + 2 * bg);
   uint32_t cbase = ((cnt >> 2) & 15) * 0x4000u, sbase = ((cnt >> 8) & 31) * 0x800u;
   if (g->e == 0) { cbase += ((g->dispcnt >> 24) & 7) * 0x10000u; sbase += ((g->dispcnt >> 27) & 7) * 0x10000u; }
@@ -60,13 +63,13 @@ static void draw_text(Eng *g, int bg, int y, uint16_t *out) {
     if (m & 0x800) ty = 7 - ty;
     for (int i = tx0; i < 8 && x < 256; i++, x++) {
       int tx = (m & 0x400) ? 7 - i : i;
-      uint16_t col = T;
+      Px col = T;
       if (c256) {
         uint8_t idx = vm8(&g->bg, cbase + tile * 64u + ty * 8 + tx);
         if (idx) {
           if (ext) {
             uint8_t *xpg = xp[slot];
-            col = xpg ? (uint16_t)((xpg[(pal * 256 + idx) * 2] | xpg[(pal * 256 + idx) * 2 + 1] << 8) & 0x7FFF) : 0;
+            col = xpg ? px15((uint16_t)(xpg[(pal * 256 + idx) * 2] | xpg[(pal * 256 + idx) * 2 + 1] << 8)) : OP;
           } else col = pal16(g->pal, idx);
         }
       } else {
@@ -81,7 +84,7 @@ static void draw_text(Eng *g, int bg, int y, uint16_t *out) {
 
 /* ---------------- fundos afins, estendidos e bitmaps ---------------- */
 
-static void draw_affine(Eng *g, int bg, int y, uint16_t *out, int kind) {
+static void draw_affine(Eng *g, int bg, int y, Px *out, int kind) {
   /* kind: 0 afim comum (mapa de 8 bits), 1 estendido com mapa de 16 bits, 2 bitmap de 256 cores, 3 bitmap direto, 4 bitmap grande */
   NDS *n = g->n;
   uint16_t cnt = reg16(g->io, 0x08 + 2 * bg);
@@ -103,7 +106,7 @@ static void draw_affine(Eng *g, int bg, int y, uint16_t *out, int kind) {
   uint8_t *const *xp = g->e == 0 ? n->pg_bgxa : n->pg_bgxb;
   for (int x = 0; x < 256; x++) {
     int32_t tx = (rx + pa * x) >> 8, ty = (ry + pc * x) >> 8;
-    uint16_t col = T;
+    Px col = T;
     if (tx < 0 || ty < 0 || tx >= w || ty >= h) {
       if (!wrap) { out[x] = T; continue; }
       tx &= w - 1;
@@ -124,7 +127,7 @@ static void draw_affine(Eng *g, int bg, int y, uint16_t *out, int kind) {
         if (ext) {
           uint8_t *xpg = xp[bg];
           int pi = (m >> 12) * 256 + i;
-          col = xpg ? (uint16_t)((xpg[pi * 2] | xpg[pi * 2 + 1] << 8) & 0x7FFF) : 0;
+          col = xpg ? px15((uint16_t)(xpg[pi * 2] | xpg[pi * 2 + 1] << 8)) : OP;
         } else col = pal16(g->pal, i);
       }
       break;
@@ -136,7 +139,7 @@ static void draw_affine(Eng *g, int bg, int y, uint16_t *out, int kind) {
     }
     case 3: {
       uint16_t p = vm16(&g->bg, sbase + ((uint32_t)ty * w + tx) * 2);
-      if (p & 0x8000) col = p & 0x7FFF;
+      if (p & 0x8000) col = px15(p & 0x7FFF);
       break;
     }
     default: {
@@ -151,7 +154,7 @@ static void draw_affine(Eng *g, int bg, int y, uint16_t *out, int kind) {
 
 /* ---------------- objetos ---------------- */
 
-typedef struct { uint16_t c; uint8_t pri, flags; /* 1 semitransparente, 2 bitmap com alfa */ uint8_t alpha; bool valid; } ObjPx;
+typedef struct { Px c; uint8_t pri, flags; /* 1 semitransparente, 2 bitmap com alfa */ uint8_t alpha; bool valid; } ObjPx;
 
 static const uint8_t OBJ_W[3][4] = {{8, 16, 32, 64}, {16, 32, 32, 64}, {8, 8, 16, 32}};
 static const uint8_t OBJ_H[3][4] = {{8, 16, 32, 64}, {8, 8, 16, 32}, {16, 32, 32, 64}};
@@ -200,7 +203,7 @@ static void draw_objs(Eng *g, int y, ObjPx *op, uint8_t *objwin) {
         tx = (a1 & 0x1000) ? w - 1 - px : px;
         ty = (a1 & 0x2000) ? h - 1 - dy : dy;
       }
-      uint16_t col;
+      Px col;
       uint8_t flags = 0, alpha = 0;
       if (mode == 3) { /* bitmap */
         uint32_t addr;
@@ -209,9 +212,10 @@ static void draw_objs(Eng *g, int y, ObjPx *op, uint8_t *objwin) {
           int dim = (g->dispcnt & 0x20) ? 256 : 128;
           addr = ((uint32_t)(tile / (dim / 8)) * 8 + ty) * dim * 2 + ((tile & (dim / 8 - 1)) * 8 + tx) * 2;
         }
+        if (!palbank) continue; /* alfa 0: o objeto bitmap não aparece */
         uint16_t p = vm16(&g->obj, addr);
         if (!(p & 0x8000)) continue;
-        col = p & 0x7FFF;
+        col = px15(p & 0x7FFF);
         alpha = palbank + 1;
         flags = 2;
       } else {
@@ -222,7 +226,7 @@ static void draw_objs(Eng *g, int y, ObjPx *op, uint8_t *objwin) {
         if (c256) {
           uint8_t idx = vm8(&g->obj, addr + (ty & 7) * 8 + (tx & 7));
           if (!idx) continue;
-          if (ext) col = xpal ? (uint16_t)((xpal[(palbank * 256 + idx) * 2] | xpal[(palbank * 256 + idx) * 2 + 1] << 8) & 0x7FFF) : 0;
+          if (ext) col = xpal ? px15((uint16_t)(xpal[(palbank * 256 + idx) * 2] | xpal[(palbank * 256 + idx) * 2 + 1] << 8)) : OP;
           else col = pal16(objpal, idx);
         } else {
           uint8_t b = vm8(&g->obj, addr + (ty & 7) * 4 + ((tx & 7) >> 1));
@@ -233,26 +237,67 @@ static void draw_objs(Eng *g, int y, ObjPx *op, uint8_t *objwin) {
         if (mode == 1) flags = 1;
       }
       if (mode == 2) { objwin[x] = 1; continue; }
-      if (!op[x].valid || pri < op[x].pri) op[x] = (ObjPx){col & 0x7FFF, (uint8_t)pri, flags, alpha, true};
+      if (!op[x].valid || pri < op[x].pri) op[x] = (ObjPx){col, (uint8_t)pri, flags, alpha, true};
     }
   }
 }
 
 /* ---------------- composição ---------------- */
 
-static inline int c5(uint16_t c, int sh) { return (c >> sh) & 31; }
-static inline uint16_t mix(uint16_t a, uint16_t b, int wa, int wb, int den) {
-  int r = (c5(a, 0) * wa + c5(b, 0) * wb) / den, gr = (c5(a, 5) * wa + c5(b, 5) * wb) / den, bl = (c5(a, 10) * wa + c5(b, 10) * wb) / den;
-  if (r > 31) r = 31;
-  if (gr > 31) gr = 31;
-  if (bl > 31) bl = 31;
-  return (uint16_t)(r | gr << 5 | bl << 10);
+/* Cores de 6 bits por canal (R | G << 8 | B << 16); a camada de cima e a de baixo de cada ponto trazem uma marca com a camada de onde vêm:
+ * 1 << n = fundo n, 0x10 = objeto, 0x20 = pano de fundo, 0x40 | alfa = camada 3D, 0x80 = objeto semitransparente (modo 1 do objeto) e
+ * 0xC0 | alfa = objeto bitmap com alfa. É por elas que se decide a mistura. */
+static inline uint32_t ch6(uint32_t c, int sh) { return (c >> sh) & 63; }
+static inline uint32_t pack6(uint32_t r, uint32_t g, uint32_t b) { return (r > 63 ? 63 : r) | (g > 63 ? 63 : g) << 8 | (b > 63 ? 63 : b) << 16; }
+
+/* mistura com coeficientes de 0 a 16 (alvos do BLDCNT) e de 5 bits (alfa do 3D: eva + evb = 32), arredondando */
+static inline uint32_t blend4(uint32_t a, uint32_t b, uint32_t eva, uint32_t evb) {
+  return pack6((ch6(a, 0) * eva + ch6(b, 0) * evb + 8) >> 4, (ch6(a, 8) * eva + ch6(b, 8) * evb + 8) >> 4, (ch6(a, 16) * eva + ch6(b, 16) * evb + 8) >> 4);
+}
+static inline uint32_t blend5(uint32_t a, uint32_t b, uint32_t eva) {
+  uint32_t evb = 32 - eva;
+  return pack6((ch6(a, 0) * eva + ch6(b, 0) * evb + 16) >> 5, (ch6(a, 8) * eva + ch6(b, 8) * evb + 16) >> 5, (ch6(a, 16) * eva + ch6(b, 16) * evb + 16) >> 5);
+}
+/* brilho: o que sobe soma (63 - c) * fator e o que desce subtrai c * fator, com viés de arredondamento (8 e 7 nos efeitos, 0 e 15 no brilho mestre) */
+static inline uint32_t bright_up(uint32_t c, uint32_t f, uint32_t bias) {
+  uint32_t r = ch6(c, 0), g = ch6(c, 8), b = ch6(c, 16);
+  return pack6(r + (((63 - r) * f + bias) >> 4), g + (((63 - g) * f + bias) >> 4), b + (((63 - b) * f + bias) >> 4));
+}
+static inline uint32_t bright_down(uint32_t c, uint32_t f, uint32_t bias) {
+  uint32_t r = ch6(c, 0), g = ch6(c, 8), b = ch6(c, 16);
+  return pack6(r - ((r * f + bias) >> 4), g - ((g * f + bias) >> 4), b - ((b * f + bias) >> 4));
 }
 
-static inline uint32_t to_argb(uint16_t c) {
-  uint32_t r = c & 31, g = (c >> 5) & 31, b = (c >> 10) & 31;
-  r = (r << 3) | (r >> 2); g = (g << 3) | (g >> 2); b = (b << 3) | (b >> 2);
-  return 0xFF000000u | r << 16 | g << 8 | b;
+/* de 6 para 8 bits por canal: os dois bits de cima se repetem embaixo */
+static inline uint32_t to_argb(uint32_t c6) {
+  uint32_t r = c6 & 63, g = (c6 >> 8) & 63, b = (c6 >> 16) & 63;
+  return 0xFF000000u | ((r << 2) | (r >> 4)) << 16 | ((g << 2) | (g >> 4)) << 8 | ((b << 2) | (b >> 4));
+}
+
+/* A cor final de um ponto: o efeito de cor decidido pelas marcas das duas camadas de cima (v. acima) e pela máscara de janela. */
+static uint32_t composite(uint32_t c1, uint32_t f1, uint32_t c2, uint32_t f2, uint32_t wm, uint32_t bldcnt, uint32_t eva, uint32_t evb, uint32_t evy) {
+  uint32_t target2 = (f2 & 0x80) ? 0x1000 : (f2 & 0x40) ? 0x0100 : f2 << 8;
+  int effect = 0;
+  if ((f1 & 0x80) && (bldcnt & target2)) { /* objeto semitransparente ou bitmap com alfa sobre um alvo 2 */
+    effect = 1;
+    if (f1 & 0x40) { eva = f1 & 0x1F; evb = 16 - eva; }
+  } else if ((f1 & 0x40) && (bldcnt & target2)) { /* camada 3D sobre um alvo 2: mistura com o alfa do pixel 3D */
+    effect = 4;
+  } else {
+    if (f1 & 0x80) f1 = 0x10;
+    else if (f1 & 0x40) f1 = 0x01;
+    if ((bldcnt & f1) && (wm & 0x20)) {
+      effect = (bldcnt >> 6) & 3;
+      if (effect == 1 && !(bldcnt & target2)) effect = 0;
+    }
+  }
+  switch (effect) {
+  case 1: return blend4(c1, c2, eva, evb);
+  case 2: return bright_up(c1, evy, 8);
+  case 3: return bright_down(c1, evy, 7);
+  case 4: { uint32_t a = (f1 & 0x1F) + 1; return a == 32 ? c1 : blend5(c1, c2, a); }
+  }
+  return c1;
 }
 
 static void render_engine_line(NDS *n, int e, int y) {
@@ -272,21 +317,21 @@ static void render_engine_line(NDS *n, int e, int y) {
   uint32_t *dst = &n->fb[e][y * SCREEN_W];
   bool powered = (n->powcnt1 & 1) && (n->powcnt1 & (e ? 0x200 : 2));
   int dmode = (g.dispcnt >> 16) & (e ? 1 : 3);
-  uint16_t line[256];
+  uint32_t line[256]; /* 6 bits por canal, sem marca */
   bool have_line = false;
-  if (!powered) { for (int x = 0; x < 256; x++) dst[x] = 0xFF000000; return; }
-  if (g.dispcnt & 0x80) { for (int x = 0; x < 256; x++) line[x] = 0x7FFF; have_line = true; }
-  else if (dmode == 0) { for (int x = 0; x < 256; x++) line[x] = 0x7FFF; have_line = true; }
+  if (!powered) { for (int x = 0; x < 256; x++) dst[x] = e ? 0xFFFFFFFFu : 0xFF000000u; return; } /* o motor desligado dá preto (A) ou branco (B) */
+  if (dmode == 0) { for (int x = 0; x < 256; x++) dst[x] = 0xFFFFFFFFu; return; } /* tela desligada: branco, sem brilho mestre */
+  if (g.dispcnt & 0x80) { for (int x = 0; x < 256; x++) line[x] = 0x3F3F3F; have_line = true; }
   else if (dmode == 2 && e == 0) {
     int b = (g.dispcnt >> 18) & 3;
     const uint8_t *p = n->vram + b * 0x20000 + y * 512;
-    for (int x = 0; x < 256; x++) line[x] = (uint16_t)(p[2 * x] | p[2 * x + 1] << 8) & 0x7FFF;
+    for (int x = 0; x < 256; x++) { uint16_t c = (uint16_t)(p[2 * x] | p[2 * x + 1] << 8); line[x] = (c & 31) << 1 | (uint32_t)((c >> 4) & 0x3E) << 8 | (uint32_t)((c >> 9) & 0x3E) << 16; }
     have_line = true;
   } else if (dmode == 3 && e == 0) { for (int x = 0; x < 256; x++) line[x] = 0; have_line = true; }
 
   if (!have_line) {
     int mode = g.dispcnt & 7;
-    static uint16_t bgl[4][256];
+    static Px bgl[4][256];
     ObjPx op[256];
     uint8_t objwin[256];
     uint8_t a3d[256];
@@ -297,7 +342,7 @@ static void render_engine_line(NDS *n, int e, int y) {
     for (int b = 0; b < 4; b++) bgpri[b] = reg16(g.io, 0x08 + 2 * b) & 3;
     for (int b = 0; b < 4; b++) {
       if (!on[b]) continue;
-      uint16_t *out = bgl[b];
+      Px *out = bgl[b];
       if (b == 0 && is3d) {
         int hofs = reg16(g.io, 0x10) & 0x1FF;
         for (int x = 0; x < 256; x++) {
@@ -305,7 +350,7 @@ static void render_engine_line(NDS *n, int e, int y) {
           uint32_t p = sx < 256 && n->fb3d_valid ? n->fb3d[y * 256 + sx] : 0;
           uint8_t al = p >> 24;
           a3d[x] = al;
-          out[x] = al ? (uint16_t)(p & 0x7FFF) : T;
+          out[x] = al ? OP | (p & 0x3F3F3F) : T;
         }
         continue;
       }
@@ -346,7 +391,8 @@ static void render_engine_line(NDS *n, int e, int y) {
     memset(objwin, 0, sizeof objwin);
     bool obj_on = (g.dispcnt >> 12) & 1;
     if (obj_on || (g.dispcnt & 0x8000)) draw_objs(&g, y, op, objwin);
-    /* janelas */
+    /* janelas: cada uma vale onde a faixa de linhas e a de colunas estão ligadas; a de linhas liga na linha de cima e desliga na de baixo
+     * (ppu_update_windows) e a de colunas liga e desliga ao longo da linha, mantendo o estado de uma linha para a seguinte */
     uint8_t wmask[256];
     bool w0 = g.dispcnt & 0x2000, w1 = g.dispcnt & 0x4000, wo = g.dispcnt & 0x8000;
     if (w0 || w1 || wo) {
@@ -355,15 +401,14 @@ static void render_engine_line(NDS *n, int e, int y) {
       if (wo) for (int x = 0; x < 256; x++) if (objwin[x]) wmask[x] = (winout >> 8) & 0x3F;
       for (int k = 1; k >= 0; k--) {
         if (!(k ? w1 : w0)) continue;
-        uint16_t hh = reg16(g.io, 0x40 + 2 * k), vv = reg16(g.io, 0x44 + 2 * k);
-        int x1 = hh >> 8, x2 = hh & 0xFF, y1 = vv >> 8, y2 = vv & 0xFF;
-        bool iny = y1 <= y2 ? (y >= y1 && y < y2) : (y >= y1 || y < y2);
-        if (!iny) continue;
+        uint16_t hh = reg16(g.io, 0x40 + 2 * k);
+        int x1 = hh >> 8, x2 = hh & 0xFF;
+        uint8_t *act = &n->win_active[e][k];
         uint8_t m = (winin >> (8 * k)) & 0x3F;
         for (int x = 0; x < 256; x++) {
-          bool inx = x1 <= x2 ? (x >= x1 && x < x2) : (x >= x1 || x < x2);
-          if (x2 == 0 && x1 == 0) inx = false;
-          if (inx) wmask[x] = m;
+          if (x == x2) *act &= ~2;
+          else if (x == x1) *act |= 2;
+          if (*act == 3) wmask[x] = m;
         }
       }
     } else memset(wmask, 0x3F, sizeof wmask);
@@ -372,8 +417,7 @@ static void render_engine_line(NDS *n, int e, int y) {
     if (eva > 16) eva = 16;
     if (evb > 16) evb = 16;
     if (evy > 16) evy = 16;
-    int effect = (bldcnt >> 6) & 3;
-    uint16_t backdrop = pal16(g.pal, 0) & 0x7FFF;
+    Px backdrop = pal16(g.pal, 0);
     /* camadas na ordem de desenho: por prioridade, objeto antes dos fundos de mesmo nível */
     int ord_t[8], ord_p[8], no = 0;
     for (int p = 0; p < 4; p++) {
@@ -382,49 +426,26 @@ static void render_engine_line(NDS *n, int e, int y) {
     }
     for (int x = 0; x < 256; x++) {
       uint8_t wm = wmask[x];
-      int top = -1, second = -1; /* 0-3 fundos, 4 objeto, 5 pano de fundo */
-      uint16_t tc = backdrop, sc = backdrop;
-      uint8_t tflags = 0, talpha = 0;
-      for (int i = 0; i < no; i++) {
+      uint32_t c1 = backdrop & 0xFFFFFF, f1 = 0x20, c2 = 0, f2 = 0;
+      int found = 0;
+      for (int i = 0; i < no && found < 2; i++) {
         int t = ord_t[i];
-        uint16_t c;
+        uint32_t c, f;
         if (t == 4) {
           if (!op[x].valid || op[x].pri != ord_p[i] || !(wm & 0x10)) continue;
-          c = op[x].c;
+          c = op[x].c & 0xFFFFFF;
+          f = (op[x].flags & 2) ? 0xC0 | op[x].alpha : (op[x].flags & 1) ? 0x80 : 0x10;
         } else {
           if (!(wm & (1 << t))) continue;
-          c = bgl[t][x];
-          if (c == T) continue;
+          if (!(bgl[t][x] & OP)) continue;
+          c = bgl[t][x] & 0xFFFFFF;
+          f = (t == 0 && is3d) ? 0x40 | a3d[x] : 1u << t;
         }
-        if (top < 0) {
-          top = t; tc = c;
-          if (t == 4) { tflags = op[x].flags; talpha = op[x].alpha; }
-          /* a camada de baixo só importa quando há mistura */
-          bool want2 = (t == 4 && tflags) || (t == 0 && is3d && a3d[x] < 31) || (effect == 1 && (wm & 0x20) && ((bldcnt >> t) & 1));
-          if (!want2) break;
-        } else { second = t; sc = c; break; }
+        if (found == 0) { c1 = c; f1 = f; } else { c2 = c; f2 = f; }
+        found++;
       }
-      if (top < 0) { top = 5; tc = backdrop; }
-      if (second < 0) { second = 5; sc = backdrop; }
-      uint16_t res = tc;
-      bool t1 = (bldcnt >> top) & 1, t2 = (bldcnt >> (8 + second)) & 1;
-      if (top == 0 && is3d && a3d[x] < 31 && a3d[x] > 0) { /* alfa do 3D */
-        res = mix(tc, sc, a3d[x] + 1, 31 - a3d[x], 32);
-      } else if (top == 4 && (tflags & 1) && t2) res = mix(tc, sc, eva, evb, 16);
-      else if (top == 4 && (tflags & 2) && t2) { int a = talpha > 16 ? 16 : talpha; res = mix(tc, sc, a, 16 - a, 16); }
-      else if ((wm & 0x20) && t1 && effect) {
-        if (effect == 1) { if (t2) res = mix(tc, sc, eva, evb, 16); }
-        else if (effect == 2) {
-          int r = c5(tc, 0), gr = c5(tc, 5), bl = c5(tc, 10);
-          r += ((31 - r) * evy) >> 4; gr += ((31 - gr) * evy) >> 4; bl += ((31 - bl) * evy) >> 4;
-          res = (uint16_t)(r | gr << 5 | bl << 10);
-        } else {
-          int r = c5(tc, 0), gr = c5(tc, 5), bl = c5(tc, 10);
-          r -= (r * evy) >> 4; gr -= (gr * evy) >> 4; bl -= (bl * evy) >> 4;
-          res = (uint16_t)(r | gr << 5 | bl << 10);
-        }
-      }
-      line[x] = res;
+      if (found == 1) { c2 = backdrop & 0xFFFFFF; f2 = 0x20; } /* só um objeto ou fundo: a camada de baixo é o pano de fundo */
+      line[x] = composite(c1, f1, c2, f2, wm, bldcnt, eva, evb, evy);
     }
   }
 
@@ -440,9 +461,13 @@ static void render_engine_line(NDS *n, int e, int y) {
       if (ea > 16) ea = 16;
       if (eb > 16) eb = 16;
       int src = (cc >> 29) & 3;
-      uint16_t a[256], bsrc[256];
-      if (cc & (1u << 24)) { for (int x = 0; x < cw; x++) { uint32_t p = n->fb3d_valid ? n->fb3d[y * 256 + x] : 0; a[x] = (uint16_t)(p & 0x7FFF); } }
-      else memcpy(a, line, sizeof a);
+      uint16_t a[256], aA[256], bsrc[256];
+      /* fonte A: a saída 3D (com o alfa dela) ou a do motor 2D (sempre com alfa) em 5 bits por canal */
+      for (int x = 0; x < cw; x++) {
+        uint32_t v = (cc & (1u << 24)) ? (n->fb3d_valid ? n->fb3d[y * 256 + x] : 0) : (line[x] | 0xFF000000u);
+        a[x] = (uint16_t)(((v >> 1) & 31) | ((v >> 9) & 31) << 5 | ((v >> 17) & 31) << 10);
+        aA[x] = (v >> 24) != 0;
+      }
       if (src != 0) {
         int rb = (g.dispcnt >> 18) & 3;
         uint32_t roff = ((cc >> 26) & 3) * 0x8000u + (uint32_t)y * 512;
@@ -454,29 +479,46 @@ static void render_engine_line(NDS *n, int e, int y) {
       uint8_t *d = n->vram + bank * 0x20000;
       for (int x = 0; x < cw; x++) {
         uint16_t r;
-        if (src == 0) r = a[x];
+        if (src == 0) r = a[x] | (aA[x] ? 0x8000 : 0);
         else if (src == 1) r = bsrc[x];
-        else r = mix(a[x], bsrc[x], ea, eb, 16);
+        else { /* A + B: cada fonte só conta onde o seu alfa é 1 */
+          int ra = a[x] & 31, ga = (a[x] >> 5) & 31, ba = (a[x] >> 10) & 31, rb2 = bsrc[x] & 31, gb = (bsrc[x] >> 5) & 31, bb = (bsrc[x] >> 10) & 31;
+          int wa = aA[x] ? ea : 0, wb = (bsrc[x] & 0x8000) ? eb : 0;
+          int rr = (ra * wa + rb2 * wb + 8) >> 4, gg = (ga * wa + gb * wb + 8) >> 4, bl = (ba * wa + bb * wb + 8) >> 4;
+          if (rr > 31) rr = 31;
+          if (gg > 31) gg = 31;
+          if (bl > 31) bl = 31;
+          r = (uint16_t)(rr | gg << 5 | bl << 10 | (((ea > 0 && aA[x]) || (eb > 0 && (bsrc[x] & 0x8000))) ? 0x8000 : 0));
+        }
         uint32_t o = (woff + (uint32_t)y * cw * 2 + x * 2) & 0x1FFFF;
-        d[o] = (uint8_t)r; d[o + 1] = (uint8_t)((r >> 8) | 0x80);
+        d[o] = (uint8_t)r; d[o + 1] = (uint8_t)(r >> 8);
       }
     }
   }
 
   /* brilho mestre */
   uint16_t mb = reg16(g.io, 0x6C);
-  int f = mb & 31;
+  uint32_t f = mb & 31;
   if (f > 16) f = 16;
   int bm = (mb >> 14) & 3;
   for (int x = 0; x < 256; x++) {
-    uint32_t c = to_argb(line[x]);
-    if (bm == 1 || bm == 2) {
-      int r = (c >> 16) & 255, gg = (c >> 8) & 255, b = c & 255;
-      if (bm == 1) { r += ((255 - r) * f) >> 4; gg += ((255 - gg) * f) >> 4; b += ((255 - b) * f) >> 4; }
-      else { r -= (r * f) >> 4; gg -= (gg * f) >> 4; b -= (b * f) >> 4; }
-      c = 0xFF000000u | r << 16 | gg << 8 | b;
+    uint32_t c = line[x];
+    if (bm == 1) c = bright_up(c, f, 0);
+    else if (bm == 2) c = bright_down(c, f, 15);
+    dst[x] = to_argb(c);
+  }
+}
+
+void ppu_update_windows(NDS *n, int line) {
+  line &= 0xFF;
+  for (int e = 0; e < 2; e++) {
+    if (!((n->powcnt1 & 1) && (n->powcnt1 & (e ? 0x200 : 2)))) continue;
+    for (int k = 0; k < 2; k++) {
+      uint16_t vv = reg16(n->eng_io[e], 0x44 + 2 * k);
+      uint8_t *act = &n->win_active[e][k];
+      if (line == (vv & 0xFF)) *act &= ~1;
+      else if (line == (vv >> 8)) *act |= 1;
     }
-    dst[x] = c;
   }
 }
 

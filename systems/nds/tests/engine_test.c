@@ -1077,7 +1077,9 @@ static void boot_tests(void) {
 
 /* ---------------- vídeo 2D ---------------- */
 
-enum { RED = 0xFFFF0000, GREEN = 0xFF00FF00, BLUE = 0xFF0000FF, WHITE = 0xFFFFFFFF, BLACK = 0xFF000000 };
+/* o motor 2D põe cada canal de 5 bits em 6 (x2) e o final em 8 repetindo os 2 bits de cima: 31 vira 62 e depois 251; só o branco forçado e a tela
+ * desligada chegam a 255 (63 de 6 bits) */
+enum { RED = 0xFFFB0000, GREEN = 0xFF00FB00, BLUE = 0xFF0000FB, WHITE = 0xFFFFFFFF, BLACK = 0xFF000000 };
 #define PIX(e, x, y) (G.fb[e][(y) * SCREEN_W + (x)])
 
 static void line_of(int y) { ppu_render_line(&G, y); }
@@ -1179,10 +1181,10 @@ static void ppu_tests(void) {
 
   W9H(0x0400006C, 0x4000 | 8);
   line_of(0);
-  CHECK(PIX(0, 0, 0) == 0xFFFF7F7F && PIX(0, 100, 0) == 0xFF7F7FFF, "brilho mestre para cima, 8/16: vermelho puro vira 255,127,127");
+  CHECK(PIX(0, 0, 0) == 0xFFFB7D7D && PIX(0, 100, 0) == 0xFF7D7DFB, "brilho mestre para cima, 8/16 (63 - c) * 8 / 16 sem viés: vermelho puro vira 251,125,125");
   W9H(0x0400006C, 0x8000 | 8);
   line_of(0);
-  CHECK(PIX(0, 0, 0) == 0xFF800000 && PIX(0, 100, 0) == 0xFF000080, "brilho mestre para baixo, 8/16: 255 vira 128");
+  CHECK(PIX(0, 0, 0) == 0xFF7D0000 && PIX(0, 100, 0) == 0xFF00007D, "brilho mestre para baixo, 8/16, com viés 15: 62 vira 31 (125)");
   W9H(0x0400006C, 0x4000 | 16);
   line_of(0);
   CHECK(PIX(0, 0, 0) == WHITE && PIX(0, 100, 0) == WHITE, "brilho mestre 16/16 para cima: branco");
@@ -1197,7 +1199,7 @@ static void ppu_tests(void) {
   W9H(0x04000050, 0x0001 | 0x0040 | 0x2000);   /* BG0 sobre o pano de fundo, mistura alfa */
   W9H(0x04000052, 8 | (8 << 8));
   line_of(0);
-  CHECK(PIX(0, 0, 0) == 0xFF7B007B, "mistura alfa 8/16 + 8/16 de vermelho e azul: (15, 0, 15)");
+  CHECK(PIX(0, 0, 0) == 0xFF7D007D, "mistura alfa 8/16 + 8/16 de vermelho e azul: (62 * 8 + 62 * 8 + 8) >> 4 = 31 de 6 bits");
   W9H(0x04000052, 16 | (0 << 8));
   line_of(0);
   CHECK(PIX(0, 0, 0) == RED, "alfa 16/0: só a camada de cima");
@@ -1219,9 +1221,12 @@ static void ppu_tests(void) {
   W9H(0x04000044, (0 << 8) | 192);
   W9H(0x04000048, 0x0020);                      /* dentro da janela 0: nenhum fundo */
   W9H(0x0400004A, 0x003F);                      /* fora: tudo */
+  for (int y = 0; y <= 5; y++) ppu_update_windows(&G, y); /* a faixa de linhas liga na linha de cima (0) e fica ligada */
   line_of(5);
   CHECK(PIX(0, 9, 5) == RED && PIX(0, 10, 5) == BLUE && PIX(0, 19, 5) == BLUE && PIX(0, 20, 5) == RED, "a janela 0 esconde o BG0 em [10, 20)");
   W9H(0x04000044, (100 << 8) | 192);
+  G.win_active[0][0] = 0; /* uma janela nova começa desligada: só liga quando a linha chega a Y1 */
+  for (int y = 0; y <= 5; y++) ppu_update_windows(&G, y);
   line_of(5);
   CHECK(PIX(0, 15, 5) == RED, "fora do intervalo vertical a janela não vale");
 
@@ -1271,7 +1276,7 @@ static void ppu_tests(void) {
   W9H(0x05000200 + 17 * 2, 0x7FFF);              /* cor 17 da paleta de objetos: branco */
   W9H(0x07000000, 10 | 0x2000);                  /* 256 cores: o tile 0 passa a ter 64 bytes, e a primeira linha é 0x11 */
   line_of(10);
-  CHECK(PIX(0, 20, 10) == WHITE, "objeto de 256 cores indexa a paleta inteira (cor 0x11)");
+  CHECK(PIX(0, 20, 10) == 0xFFFBFBFB, "objeto de 256 cores indexa a paleta inteira (cor 0x11: o branco de uma paleta é 62 de 6 bits, 251)");
 }
 
 static void ppu_other_tests(void) {
@@ -1357,7 +1362,8 @@ static void tri(uint32_t attr, uint32_t color, int z, bool reversed) {
 static void g3_frame(void) { G3(OP_SWAP, 0); g3_vblank(&G); }
 static uint32_t px3(int x, int y) { return G.fb3d[y * 256 + x]; }
 static int alpha3(int x, int y) { return (int)(px3(x, y) >> 24); }
-static uint16_t col3(int x, int y) { return (uint16_t)(px3(x, y) & 0x7FFF); }
+/* a saída 3D tem 6 bits por canal; col3 a mostra em 5 bits (o bit baixo some) para comparar com as cores de 15 bits dos testes */
+static uint16_t col3(int x, int y) { uint32_t p = px3(x, y); return (uint16_t)(((p & 63) >> 1) | (((p >> 8) & 63) >> 1) << 5 | (((p >> 16) & 63) >> 1) << 10); }
 static bool near555(uint16_t a, uint16_t b, int tol) {
   for (int s = 0; s <= 10; s += 5) { int d = (int)((a >> s) & 31) - (int)((b >> s) & 31); if (d < -tol || d > tol) return false; }
   return true;
@@ -1862,7 +1868,7 @@ static void review_tests(void) {
   W9H(0x04000008, 0x0100);
   W9H(0x05000002, 0x8000);
   line_of(0);
-  CHECK(PIX(0, 0, 0) == BLACK, "cor 0x8000 numa paleta é preto (o bit 15 não conta), não a marca de transparente que mostraria o pano de fundo");
+  CHECK(PIX(0, 0, 0) == 0xFF000400, "cor 0x8000 numa paleta é opaca (verde de 6 bits = 1 pelo bit 15, que vira o bit baixo do verde), não a marca de transparente que mostraria o pano de fundo");
 
   puts("== som: fundo de escala depois de uma média negativa");
   spu_setup();

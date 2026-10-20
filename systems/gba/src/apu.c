@@ -237,7 +237,7 @@ static void make_sample(APU *a) {
     l = psg_l;
     r = psg_r;
     for (int f = 0; f < 2; f++) {
-      int s = (a->held[f] << 2) >> !((hl >> (2 + f)) & 1);
+      int s = (a->held[f] * 4) >> !((hl >> (2 + f)) & 1);
       if (hh & (f ? 0x20 : 0x02)) l += s;
       if (hh & (f ? 0x10 : 0x01)) r += s;
     }

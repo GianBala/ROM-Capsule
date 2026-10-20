@@ -3,7 +3,7 @@
 #define DSFUZZ3D_H
 #include <stdint.h>
 #include <stdlib.h>
-enum { D_TEX = 1, D_ALPHA = 2, D_LIGHT = 4, D_TOON = 8, D_EDGE = 16, D_FOG = 32, D_AA = 64, D_STRIP = 128, D_FEW = 256, D_ATEST = 512, D_SHADOW = 1024, D_WIRE = 2048, D_ORTHO = 4096, D_CULLBOTH = 8192, D_NOBLEND = 16384, D_CLEARA = 32768, D_CLIP = 65536 };
+enum { D_TEX = 1, D_ALPHA = 2, D_LIGHT = 4, D_TOON = 8, D_EDGE = 16, D_FOG = 32, D_AA = 64, D_STRIP = 128, D_FEW = 256, D_ATEST = 512, D_SHADOW = 1024, D_WIRE = 2048, D_ORTHO = 4096, D_CULLBOTH = 8192, D_NOBLEND = 16384, D_CLEARA = 32768, D_CLIP = 65536, D_TEXMAT = 131072 };
 typedef void (*demit_fn)(void *ctx, uint32_t addr, int size, uint32_t val);
 static uint32_t ds_s;
 static uint32_t ds_rnd(void) { ds_s ^= ds_s << 13; ds_s ^= ds_s >> 17; ds_s ^= ds_s << 5; return ds_s; }
@@ -49,6 +49,12 @@ static void dsfuzz3d(uint32_t seed, int fam, demit_fn E, void *c) {
     int32_t P[16] = {0x1000, 0, 0, 0, 0, 0x1000, 0, 0, 0, 0, -4306, -0x1000, 0, 0, -1680, 0};
     for (int i = 0; i < 16; i++) CMD(0x18, (uint32_t)P[i]);
   }
+  if (fam & D_TEXMAT) { /* matriz de textura: escala, rotação e translação aleatórias (parâmetros em 1.19.12) */
+    CMD(0x10, 3); CMD(0x15, 0);
+    for (int i = 0; i < 3; i++) CMD(0x1B, 0x400 + ds_rnd() % 0x1800);
+    for (int i = 0; i < 9; i++) CMD(0x1A, (uint32_t)((int32_t)(ds_rnd() % 0x2001) - 0x1000));
+    for (int i = 0; i < 3; i++) CMD(0x1C, (uint32_t)((int32_t)(ds_rnd() % 0x8001) - 0x4000));
+  }
   CMD(0x10, 1); CMD(0x15, 0);
   /* luzes e material */
   CMD(0x30, (ds_rnd() & 0x7FFF) | (ds_rnd() & 0x8000) | ((ds_rnd() & 0x7FFF) << 16));
@@ -63,7 +69,7 @@ static void dsfuzz3d(uint32_t seed, int fam, demit_fn E, void *c) {
     CMD(0x29, attr);
     if (fam & D_TEX) {
       uint32_t fmt = 1 + ds_rnd() % 7; if (fmt > 7) fmt = 7;
-      uint32_t tex = ((ds_rnd() % 0x4000) & ~7u) | ((ds_rnd() & 3) << 16) | ((ds_rnd() & 3) << 18) | ((ds_rnd() % 4) << 20) | ((ds_rnd() % 4) << 23) | (fmt << 26) | ((ds_rnd() & 1) << 29) | ((ds_rnd() % 2) ? 0 : 0);
+      uint32_t tex = ((ds_rnd() % 0x4000) & ~7u) | ((ds_rnd() & 3) << 16) | ((ds_rnd() & 3) << 18) | ((ds_rnd() % 4) << 20) | ((ds_rnd() % 4) << 23) | (fmt << 26) | ((ds_rnd() & 1) << 29) | ((fam & D_TEXMAT) ? (ds_rnd() % 4) << 30 : 0);
       CMD(0x2A, tex);
       CMD(0x2B, ds_rnd() % 0x400);
     }
@@ -91,7 +97,7 @@ static void dsfuzz3d(uint32_t seed, int fam, demit_fn E, void *c) {
     for (int v = 0; v < nv; v++) {
       pz[v] = zb + (int32_t)(ds_rnd() % 0x180) - 0xC0; if (fam & D_ORTHO) pz[v] = zb;
       CMD(0x20, ds_rnd() & 0x7FFF);
-      if (fam & D_LIGHT) CMD(0x21, ds_rnd() & 0x3FFFFFFF);
+      if (fam & (D_LIGHT | D_TEXMAT)) CMD(0x21, ds_rnd() & 0x3FFFFFFF);
       if (fam & D_TEX) CMD(0x22, ((ds_rnd() % 0x400) << 16) | (ds_rnd() % 0x400));
       CMD(0x23, ((uint32_t)(py[v] & 0xFFFF) << 16) | (uint32_t)(px[v] & 0xFFFF)); CMD(0x23, (uint32_t)(pz[v] & 0xFFFF));
     }

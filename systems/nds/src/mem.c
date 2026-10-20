@@ -287,8 +287,44 @@ static void io9_w32(NDS *n, uint32_t a, uint32_t v, uint32_t mask) {
   if (off >= 0x320 && off < 0x700) { g3_write(n, off, v, mask); return; }
 }
 
+
+/* Bits legíveis de cada registrador de E/S (por meia palavra), medidos contra o melonDS: os de escrita apenas leem zero e os demais só devolvem os bits que existem.
+ * Cada faixa vale do deslocamento `lo` ao `hi`, de 2 em 2 bytes. */
+typedef struct { uint16_t lo, hi, mask; } IoRMask;
+static const IoRMask IO9_RMASK[] = {
+  {0x010, 0x046, 0}, {0x04C, 0x04E, 0}, {0x050, 0x050, 0x3FFF}, {0x052, 0x052, 0x1F1F}, {0x054, 0x05E, 0}, {0x064, 0x064, 0x1F1F}, {0x066, 0x066, 0xEF3F}, {0x06C, 0x06C, 0xC01F}, {0x06E, 0x06E, 0},
+  {0x1000, 0x1000, 0xFFF7}, {0x1002, 0x1002, 0xC0B1}, {0x1010, 0x1046, 0}, {0x104C, 0x104E, 0}, {0x1050, 0x1050, 0x3FFF}, {0x1052, 0x1052, 0x1F1F}, {0x1054, 0x1066, 0}, {0x106C, 0x106C, 0xC01F}, {0x106E, 0x106E, 0},
+  {0x0B0, 0x0B6, 0}, {0x0BC, 0x0C2, 0}, {0x0C8, 0x0CE, 0}, {0x0D4, 0x0DA, 0},   /* SAD e DAD dos DMAs: só escrita */
+  {0x1A8, 0x1AE, 0},                                                            /* comando da ROM */
+  {0x240, 0x240, 0x9B9B}, {0x242, 0x242, 0x9F9F}, {0x244, 0x244, 0x9F87}, {0x246, 0x246, 0x039F}, {0x248, 0x248, 0x8383}, /* bancos de VRAM: só os bits que existem em cada um */
+  {0x330, 0x33E, 0}, {0x380, 0x3BE, 0},                                         /* cor da borda e tabela do toon: só escrita */
+};
+static const IoRMask IO7_RMASK[] = {
+  {0x504, 0x504, 0x03FF}, {0x502, 0x502, 0}, {0x506, 0x506, 0}, {0x50A, 0x51E, 0},
+  {0x0B0, 0x0B6, 0}, {0x0BC, 0x0C2, 0}, {0x0C8, 0x0CE, 0}, {0x0D4, 0x0DA, 0}, /* SAD e DAD dos DMAs: só escrita */
+};
+static uint32_t io_rmask32(const IoRMask *t, size_t n, uint32_t off) {
+  uint32_t m = 0xFFFFFFFF;
+  for (size_t i = 0; i < n; i++)
+    for (int h = 0; h < 2; h++) {
+      uint32_t o = off + 2 * h;
+      if (o >= t[i].lo && o <= t[i].hi) m = (m & ~(0xFFFFu << (16 * h))) | ((uint32_t)t[i].mask << (16 * h));
+    }
+  return m;
+}
+/* Os 16 canais do SPU: o controle (SOUNDxCNT) só tem os bits que existem; fonte, período, laço e tamanho são só de escrita. */
+static uint32_t io7_rmask(uint32_t off) {
+  uint32_t m = io_rmask32(IO7_RMASK, sizeof IO7_RMASK / sizeof *IO7_RMASK, off);
+  if (off >= 0x400 && off < 0x500) {
+    uint32_t f = off & 0xF;
+    m = f == 0 ? 0xFF7F837Fu : 0;
+  }
+  if (off == 0x500) m = 0x0000BF7Fu | (m & 0xFFFF0000u);
+  return m;
+}
+
 static uint32_t io9_read(NDS *n, uint32_t a, int size) {
-  uint32_t v = io9_r32(n, a & ~3u);
+  uint32_t v = io9_r32(n, a & ~3u) & io_rmask32(IO9_RMASK, sizeof IO9_RMASK / sizeof *IO9_RMASK, a & 0xFFFFFC);
   if (size != 4) { v >>= (a & 3) * 8; v = size == 2 ? v & 0xFFFF : v & 0xFF; }
   return v;
 }
@@ -453,7 +489,7 @@ static void wifi_bus_write(NDS *n, uint32_t a, uint32_t v, int size) {
 
 static uint32_t io7_read(NDS *n, uint32_t a, int size) {
   if (is_wifi(a)) return wifi_bus_read(n, a, size);
-  uint32_t v = io7_r32(n, a & ~3u);
+  uint32_t v = io7_r32(n, a & ~3u) & io7_rmask(a & 0xFFFFFC);
   if (size != 4) { v >>= (a & 3) * 8; v = size == 2 ? v & 0xFFFF : v & 0xFF; }
   return v;
 }

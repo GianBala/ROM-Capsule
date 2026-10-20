@@ -421,6 +421,18 @@ static void irq_ipc_tests(void) {
   nds_raise_irq(&G, 0, IRQ_HBLANK);
   CHECK(!A9->irq_line, "IE zerado: sem IRQ mesmo com IF pendente");
 
+  puts("== registradores de E/S: leitura (medida contra o melonDS)");
+  reset();
+  bus9_wr16(&G, 0x04000010, 0xFFFF); bus9_wr16(&G, 0x04000050, 0xFFFF); bus9_wr16(&G, 0x04000052, 0xFFFF); bus9_wr16(&G, 0x0400006C, 0xFFFF);
+  CHECK(bus9_rd16(&G, 0x04000010) == 0 && bus9_rd16(&G, 0x04000050) == 0x3FFF && bus9_rd16(&G, 0x04000052) == 0x1F1F && bus9_rd16(&G, 0x0400006C) == 0xC01F,
+        "registradores só de escrita (rolagem dos fundos) leem zero; BLDCNT, BLDALPHA e MASTER_BRIGHT só devolvem os bits que existem");
+  bus9_wr32(&G, 0x040000B0, 0x02000100); bus9_wr32(&G, 0x040000B4, 0x02000200);
+  CHECK(bus9_rd32(&G, 0x040000B0) == 0 && bus9_rd32(&G, 0x040000B4) == 0, "endereços de origem e destino do DMA leem zero");
+  bus9_wr8(&G, 0x04000240, 0xFF); bus9_wr8(&G, 0x04000244, 0xFF); bus9_wr8(&G, 0x04000248, 0xFF);
+  CHECK(bus9_rd8(&G, 0x04000240) == 0x9B && bus9_rd8(&G, 0x04000244) == 0x87 && bus9_rd8(&G, 0x04000248) == 0x83, "VRAMCNT: cada banco só tem os seus bits (A: 9B, E: 87, H: 83)");
+  bus7_wr32(&G, 0x04000400, 0xFFFFFFFF); bus7_wr32(&G, 0x04000404, 0xFFFFFFFF);
+  CHECK(bus7_rd32(&G, 0x04000400) == 0xFF7F837Fu && bus7_rd32(&G, 0x04000404) == 0, "canal de som: o controle devolve os bits que existem e o endereço da fonte lê zero");
+
   puts("== IPC: sincronização e FIFO");
   reset();
   W7H(0x04000180, 0x4000);                    /* ARM7 habilita a IRQ de sincronização */

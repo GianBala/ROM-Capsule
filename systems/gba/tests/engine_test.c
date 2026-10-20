@@ -393,6 +393,67 @@ int main(void) {
   g.vram[0x10000 + 1] = 0x01;              /* pixels 2 e 3 coloridos */
   ppu_render_line(&g, 10);
   CHECK(px(0, 10) == 0xFF00FF00 && px(1, 10) == 0xFF000000, "sprite parcialmente fora da tela pela esquerda");
+  { /* regras de sprite que os jogos exercitam menos: tudo isto bate com o mGBA no teste diferencial */
+#define OFF_ALL(from) for (int i = (from); i < 128; i++) g.oam[i * 8 + 1] = 0x02
+#define GREEN(x, y) (px((x), (y)) == 0xFF00FF00)
+    reset();
+    g.io[0] = 0x00; g.io[1] = 0x10;          /* modo 0, sprites, mapeamento 2D */
+    OFF_ALL(1);
+    g.pal[0x200 + 2] = 0xE0; g.pal[0x200 + 3] = 0x03;
+    g.oam[0] = 10; g.oam[1] = 0x40; g.oam[2] = 20; g.oam[4] = 31; /* 16x8, tile 31 */
+    g.vram[0x10000] = 0x01;                  /* tile 0: a coluna 31 + 1 dá a volta para a coluna 0 da MESMA linha de tiles */
+    ppu_render_line(&g, 10);
+    CHECK(GREEN(28, 10) && !GREEN(20, 10), "mapeamento 2D: a coluna do tile dá a volta dentro das 32 colunas");
+    reset();
+    g.io[0] = 0x00; g.io[1] = 0x10; OFF_ALL(1);
+    g.pal[0x200 + 2] = 0xE0; g.pal[0x200 + 3] = 0x03;
+    g.oam[0] = 10; g.oam[1] = 0x20; g.oam[2] = 20; g.oam[4] = 3; /* 256 cores, tile 3 */
+    g.vram[0x10000 + 2 * 32] = 0x01;
+    ppu_render_line(&g, 10);
+    CHECK(GREEN(20, 10), "256 cores em 2D: o bit 0 do número do tile é ignorado (o tile 3 lê o 2)");
+    for (int hblank_free = 0; hblank_free < 2; hblank_free++) { /* orçamento de ciclos: 1210 (954 com o bit 5) */
+      reset();
+      g.io[0] = 0x40 | (hblank_free ? 0x20 : 0); g.io[1] = 0x10; OFF_ALL(6);
+      g.pal[0x200 + 2] = 0xE0; g.pal[0x200 + 3] = 0x03;
+      g.vram[0x10000 + 36 * 32] = 0x01;      /* o centro (32,32) do sprite afim de 64x64 */
+      g.vram[0x10000 + 32] = 0x01;
+      for (int i = 0; i < 5; i++) { /* cinco afins duplos de 64x64, 264 ciclos cada; matriz zerada: o sprite inteiro mostra o texel central */
+        g.oam[i * 8] = 0; g.oam[i * 8 + 1] = 0x03; g.oam[i * 8 + 2] = i < 4 ? 0 : 100; g.oam[i * 8 + 3] = 0xC0;
+      }
+      g.oam[5 * 8] = 64; g.oam[5 * 8 + 1] = 0; g.oam[5 * 8 + 2] = 232; g.oam[5 * 8 + 4] = 1; /* 8x8 depois deles */
+      ppu_render_line(&g, 64);
+      CHECK(GREEN(60, 64), "o orçamento de ciclos cobre os primeiros sprites afins");
+      CHECK(GREEN(180, 64) == !hblank_free, hblank_free ? "com o bit 5 (954 ciclos), o 5º sprite afim já não cabe" : "sem o bit 5 (1210 ciclos), o 5º sprite afim cabe");
+      CHECK(!GREEN(232, 64), "esgotado o orçamento, o resto da OAM não é desenhado");
+    }
+    reset();
+    g.io[0] = 0x03; g.io[1] = 0x10; OFF_ALL(1); /* modo 3, sem fundo 2: só sprites */
+    g.pal[0x200 + 2] = 0xE0; g.pal[0x200 + 3] = 0x03;
+    g.oam[0] = 10; g.oam[2] = 20; g.oam[4] = 5;
+    g.vram[0x10000 + 5 * 32] = 0x01; g.vram[0x14000] = 0x01;
+    ppu_render_line(&g, 10);
+    CHECK(!GREEN(20, 10), "modo bitmap: sprite com tile abaixo de 512 não aparece");
+    g.oam[4] = 0x00; g.oam[5] = 0x02;        /* tile 512 */
+    ppu_render_line(&g, 10);
+    CHECK(GREEN(20, 10), "modo bitmap: o tile 512 lê a VRAM de sprites a partir de 0x10000 + 512 * 32");
+    reset();
+    g.io[0] = 0x40; g.io[1] = 0x11; OFF_ALL(2); /* fundo 0 e sprites */
+    g.vram[32] = 0x01; g.vram[0] = 0x01; g.pal[2] = 0x1F; g.pal[3] = 0x00; /* fundo 0: pixel (0,0) vermelho, prioridade 0 */
+    g.pal[0x200 + 2] = 0xE0; g.pal[0x200 + 3] = 0x03;
+    g.oam[0] = 0; g.oam[4] = 2; g.oam[5] = 0x04; g.vram[0x10000 + 2 * 32] = 0x01;  /* sprite 0: verde, prioridade 1 */
+    g.oam[8] = 0; g.oam[12] = 3;             /* sprite 1: transparente neste pixel, prioridade 0 */
+    ppu_render_line(&g, 0);
+    CHECK(GREEN(0, 0), "pixel transparente de sprite de prioridade maior rebaixa o número de prioridade do que já estava ali");
+    reset();
+    g.io[0] = 0x40; g.io[1] = 0x10; OFF_ALL(1);
+    g.pal[0x200 + 2] = 0xE0; g.pal[0x200 + 3] = 0x03;
+    g.oam[0] = 10; g.oam[1] = 0x10; g.oam[2] = 20; g.vram[0x10000] = 0x01; /* mosaico ligado no sprite */
+    g.io[0x4D] = 0x01;                       /* mosaico de sprite: 2 pixels na horizontal */
+    ppu_render_line(&g, 10);
+    CHECK(GREEN(20, 10) && GREEN(21, 10) && !GREEN(22, 10), "mosaico de sprite: o bloco de 2 pixels repete o primeiro");
+#undef OFF_ALL
+#undef GREEN
+  }
 
 
   puts("== relógio do cartucho (RTC)");

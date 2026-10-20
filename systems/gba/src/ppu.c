@@ -116,62 +116,126 @@ static void affine_step(GBA *g, uint32_t dc) {
 }
 
 /* ---- sprites ---- */
+static bool in_win(uint32_t h, uint32_t v, int x, int y);
+
 typedef struct { uint16_t color; uint8_t prio, flags; } ObjPx; /* flags: 1 = opaco, 2 = semitransparente */
 
-static const uint8_t OBJ_W[3][4] = {{8, 16, 32, 64}, {16, 32, 32, 64}, {8, 8, 16, 32}};
-static const uint8_t OBJ_H[3][4] = {{8, 16, 32, 64}, {8, 8, 16, 32}, {16, 32, 32, 64}};
+static const uint8_t OBJ_W[4][4] = {{8, 16, 32, 64}, {16, 32, 32, 64}, {8, 8, 16, 32}, {0, 0, 0, 0}};
+static const uint8_t OBJ_H[4][4] = {{8, 16, 32, 64}, {8, 8, 16, 32}, {16, 32, 32, 64}, {0, 0, 0, 0}};
 
-static void objects(GBA *g, int y, ObjPx *line, uint8_t *objwin) {
-  uint32_t dc = r16(g->io, 0);
-  uint32_t base = (dc & 7) >= 3 ? 0x14000 : 0x10000;
-  bool one_d = dc & 0x40;
+/* índice de cor do pixel (lx, ly) do sprite. No mapeamento 1D os tiles são sequenciais; no 2D a página tem 32 tiles por linha e a coluna dá a volta
+ * dentro da linha. Em 256 cores e mapeamento 2D o bit 0 do tile é ignorado. A VRAM de sprites começa em 0x10000 também nos modos bitmap. */
+static uint32_t obj_texel(const GBA *g, uint32_t tile, bool c256, bool one_d, int w, int lx, int ly) {
+  int step = c256 ? 2 : 1;
+  uint32_t t = tile & 1023, n;
+  if (c256 && !one_d) t &= ~1u;
+  if (one_d) n = t + (ly >> 3) * (w >> 3) * step + (lx >> 3) * step;
+  else n = (((t >> 5) + (ly >> 3)) & 31) * 32 + (((t & 31) + (lx >> 3) * step) & 31);
+  uint32_t a = 0x10000 + ((n * 32) & 0x7FFF);
+  if (c256) return g->vram[a + (ly & 7) * 8 + (lx & 7)];
+  uint8_t b = g->vram[a + (ly & 7) * 4 + ((lx & 7) >> 1)];
+  return (lx & 1) ? b >> 4 : b & 15;
+}
+
+/* um pixel do sprite na camada de sprites. Um pixel transparente de um sprite de prioridade mais alta também rebaixa o número de prioridade do que já
+ * estava ali (como o aparelho e o mGBA). */
+static void obj_plot(const GBA *g, ObjPx *line, uint8_t *objwin, const uint8_t *owok, int x, uint32_t idx, int objmode, int prio, int palbank, bool c256) {
+  if (x < 0 || x >= SCREEN_W) return;
+  if (objmode == 2) {
+    if (!owok || !owok[x]) return; /* a janela de OBJ só existe com o bit 15 ligado e fora das janelas 0 e 1, que têm precedência */
+    if (idx) objwin[x] = 1;
+    else if ((line[x].flags & 1) && prio < line[x].prio) { line[x].prio = prio; line[x].flags = 1; }
+    return;
+  }
+  if (idx) {
+    if (!(line[x].flags & 1) || prio < line[x].prio) {
+      line[x].color = pal(g, 256 + (c256 ? idx : palbank * 16 + idx));
+      line[x].prio = prio;
+      line[x].flags = 1 | (objmode == 1 ? 2 : 0);
+    }
+  } else if ((line[x].flags & 1) && prio < line[x].prio) {
+    line[x].prio = prio;
+    line[x].flags = 1 | (objmode == 1 ? 2 : 0);
+  }
+}
+
+static void objects(GBA *g, int y, ObjPx *line, uint8_t *objwin, const uint8_t *owok) {
+  uint32_t dc = r16(g->io, 0), mo = r16(g->io, 0x4C);
+  bool one_d = dc & 0x40, bitmap = (dc & 7) >= 3;
+  int mosh = ((mo >> 8) & 15) + 1, mosv = ((mo >> 12) & 15) + 1;
+  int budget = (dc & 0x20) ? 954 : 1210, last = 0; /* orçamento de ciclos da linha: cada entrada da OAM custa 2 e cada sprite que entra custa a sua largura */
   for (int i = 0; i < 128; i++) {
     uint32_t a0 = r16(g->oam, i * 8), a1 = r16(g->oam, i * 8 + 2), a2 = r16(g->oam, i * 8 + 4);
-    bool affine = a0 & 0x100;
+    bool affine = a0 & 0x100, dbl = affine && (a0 & 0x200);
     if (!affine && (a0 & 0x200)) continue;
-    uint32_t shape = a0 >> 14, size = a1 >> 14, mode = (a0 >> 10) & 3;
-    if (shape == 3 || mode == 3) continue;
-    int w = OBJ_W[shape][size], h = OBJ_H[shape][size], bw = w, bh = h;
-    if (affine && (a0 & 0x200)) { bw *= 2; bh *= 2; }
-    int sy = a0 & 0xFF, sx = a1 & 0x1FF;
-    if (sy >= 160) sy -= 256;
-    if (sx >= 240) sx -= 512;
-    if (y < sy || y >= sy + bh) continue;
+    int shape = a0 >> 14, size = a1 >> 14, objmode = (a0 >> 10) & 3;
+    int w = OBJ_W[shape][size], h = OBJ_H[shape][size], bw = w << dbl, bh = h << dbl;
+    int sx = (int)((uint32_t)a1 << 23) >> 23, ry = a0 & 0xFF, cycles;
+    if (affine) { cycles = 8 + bw * 2; if (sx < 0) cycles += sx; }
+    else { cycles = w - 2; if (sx < 0) { if (sx + w < 0) continue; cycles += sx >> 1; } }
+    if (ry >= 160 && ry + bh < 256) continue;
+    if ((a1 & 0x1FF) >= 240 && (a1 & 0x1FF) + bw < 512) continue;
+    int sy = ry; if (sy + bh > 256) sy -= 256;
+    int endy = sy + bh;
+    budget -= 2 * (i - last); last = i;
+    if (budget <= 0) break;
+    if (y < sy || y >= endy) continue;
+    int ly = y;
+    bool mos = a0 & 0x1000;
+    if (mos && mosv > 1) { /* mosaico vertical do sprite: a linha de cima do bloco */
+      ly = y - y % mosv;
+      if (ly < sy && sy < 160) ly = sy;
+      if (ly >= (endy & 0xFF)) ly = endy - 1;
+    }
     bool c256 = a0 & 0x2000;
     int prio = (a2 >> 10) & 3, palbank = a2 >> 12;
     uint32_t tile = a2 & 0x3FF;
-    int pa = 0, pb = 0, pc = 0, pd = 0;
-    if (affine) {
-      uint32_t o = ((a1 >> 9) & 31) * 32;
-      pa = s16(r16(g->oam, o + 6)); pb = s16(r16(g->oam, o + 14)); pc = s16(r16(g->oam, o + 22)); pd = s16(r16(g->oam, o + 30));
-    }
-    for (int cx = 0; cx < bw; cx++) {
-      int x = sx + cx;
-      if (x < 0 || x >= SCREEN_W) continue;
-      int tx, ty;
-      if (affine) {
-        int dx = cx - bw / 2, dy = (y - sy) - bh / 2;
-        tx = ((pa * dx + pb * dy) >> 8) + w / 2;
-        ty = ((pc * dx + pd * dy) >> 8) + h / 2;
-        if (tx < 0 || ty < 0 || tx >= w || ty >= h) continue;
-      } else {
-        tx = (a1 & 0x1000) ? w - 1 - cx : cx;
-        ty = (a1 & 0x2000) ? h - 1 - (y - sy) : y - sy;
+    if (bitmap && tile < 512) continue; /* nos modos bitmap os tiles de 0 a 511 pertencem ao bitmap: o sprite não aparece */
+    int in_y = ly - ry;
+    if (!affine) {
+      if (ry + h - 256 >= 0) in_y += 256;
+      if (a1 & 0x2000) in_y = h - in_y - 1;
+      int ox = sx >= 0 ? sx : 0, cond = sx + w;
+      if (mos && cond % mosh) cond += mosh - cond % mosh;
+      if (cond > SCREEN_W) cond = SCREEN_W;
+      bool hf = a1 & 0x1000;
+      int in_x = ox - sx, xo = 1;
+      if (hf) { in_x = w - in_x - 1; xo = -1; }
+      for (; ox < cond; ox++, in_x += xo) {
+        int lx = in_x;
+        if (mos && mosh > 1) { lx = in_x - xo * (ox % mosh); if (lx < 0) lx = 0; else if (lx > w - 1) lx = w - 1; }
+        obj_plot(g, line, objwin, owok, ox, obj_texel(g, tile, c256, one_d, w, lx, in_y), objmode, prio, palbank, c256);
       }
-      int step = c256 ? 2 : 1;
-      uint32_t tn = one_d ? tile + (ty >> 3) * (w >> 3) * step + (tx >> 3) * step : tile + (ty >> 3) * 32 + (tx >> 3) * step;
-      uint32_t addr = base + ((tn * 32) & 0x7FFF);
-      uint32_t idx;
-      if (c256) idx = vb(g, addr + (ty & 7) * 8 + (tx & 7));
-      else { uint8_t b = vb(g, addr + (ty & 7) * 4 + ((tx & 7) >> 1)); idx = (tx & 1) ? b >> 4 : b & 15; }
-      if (!idx) continue;
-      if (mode == 2) { objwin[x] = 1; continue; }
-      if (!(line[x].flags & 1) || prio < line[x].prio) {
-        line[x].color = pal(g, 256 + (c256 ? idx : palbank * 16 + idx));
-        line[x].prio = prio;
-        line[x].flags = 1 | (mode == 1 ? 2 : 0);
-      }
+      budget -= cycles;
+      continue;
     }
+    /* sprite afim: a matriz tem 4 parâmetros de 16 bits espalhados pela OAM; as coordenadas da textura andam por PA e PC a cada pixel */
+    uint32_t mo_ = ((a1 >> 9) & 31) * 32;
+    int pa = s16(r16(g->oam, mo_ + 6)), pb = s16(r16(g->oam, mo_ + 14)), pc = s16(r16(g->oam, mo_ + 22)), pd = s16(r16(g->oam, mo_ + 30));
+    if (in_y < 0) in_y += 256;
+    int ox = sx >= 0 ? sx : 0, in_x = ox - sx, cond = sx + bw;
+    if (cond > SCREEN_W) cond = SCREEN_W;
+    int mh = 1;
+    if (mos) { mh = mosh; if (cond != SCREEN_W && cond % mh) cond += mh - cond % mh; }
+    int32_t xa = pa * (in_x - 1 - (bw >> 1)) + pb * (in_y - (bh >> 1)) + (w << 7);
+    int32_t ya = pc * (in_x - 1 - (bw >> 1)) + pd * (in_y - (bh >> 1)) + (h << 7);
+    /* pula os primeiros pixels que caem fora da textura (a mesma aproximação do mGBA: um salto pela divisão) */
+    if (pa) {
+      if ((xa >> 8) < 0) { int32_t d = (-xa - 1) / pa; xa += pa * d; ya += pc * d; ox += d; in_x += d; }
+      else if ((xa >> 8) >= w) { int32_t d = ((w << 8) - xa) / pa; xa += pa * d; ya += pc * d; ox += d; in_x += d; }
+    }
+    if (pc) {
+      if ((ya >> 8) < 0) { int32_t d = (-ya - 1) / pc; xa += pa * d; ya += pc * d; ox += d; in_x += d; }
+      else if ((ya >> 8) >= h) { int32_t d = ((h << 8) - ya) / pc; xa += pa * d; ya += pc * d; ox += d; in_x += d; }
+    }
+    int lx = xa >> 8, lyy = ya >> 8;
+    for (; ox >= 0 && ox < cond; ox++, in_x++) {
+      xa += pa; ya += pc;
+      if (mh <= 1 || ox % mh == 0) { lx = xa >> 8; lyy = ya >> 8; }
+      if (lx < 0 || lx >= w || lyy < 0 || lyy >= h) { if (mh > 1) continue; break; }
+      obj_plot(g, line, objwin, owok, ox, obj_texel(g, tile, c256, one_d, w, lx, lyy), objmode, prio, palbank, c256);
+    }
+    budget -= cycles;
   }
 }
 
@@ -211,12 +275,15 @@ void ppu_render_line(GBA *g, int y) {
     if (dc & 0x400) { bg_on[2] = true; affine_layer(g, 2, y, bgl[2], mode); }
     break;
   }
-  if (dc & 0x1000) objects(g, y, obj, objwin);
+  uint32_t winin = r16(g->io, 0x48), winout = r16(g->io, 0x4A);
+  uint32_t w0h = r16(g->io, 0x40), w1h = r16(g->io, 0x42), w0v = r16(g->io, 0x44), w1v = r16(g->io, 0x46);
+  static uint8_t owok[SCREEN_W];
+  if (dc & 0x8000)
+    for (int x = 0; x < SCREEN_W; x++) owok[x] = !(((dc & 0x2000) && in_win(w0h, w0v, x, y)) || ((dc & 0x4000) && in_win(w1h, w1v, x, y)));
+  if (dc & 0x1000) objects(g, y, obj, objwin, (dc & 0x8000) ? owok : NULL);
   affine_step(g, dc);
 
   uint32_t bldcnt = r16(g->io, 0x50), eva = r16(g->io, 0x52) & 31, evb = (r16(g->io, 0x52) >> 8) & 31, evy = r16(g->io, 0x54) & 31;
-  uint32_t winin = r16(g->io, 0x48), winout = r16(g->io, 0x4A);
-  uint32_t w0h = r16(g->io, 0x40), w1h = r16(g->io, 0x42), w0v = r16(g->io, 0x44), w1v = r16(g->io, 0x46);
   bool use_win = dc & 0xE000;
   int prio[4];
   for (int b = 0; b < 4; b++) prio[b] = r16(g->io, 0x08 + 2 * b) & 3;

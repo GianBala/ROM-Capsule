@@ -30,7 +30,7 @@ Cada decisão importante, com a alternativa descartada e o motivo. A mais recent
 | Relógio do jogo alinhado achando o código dele na ROM (padrões de bytes) | tabela de endereços por jogo | vale para Gold, Silver e Crystal, e para Ruby, Sapphire e Emerald, sem tabela para manter |
 | Wi-Fi do DS fictício, sem rede | simular rede | não é verificável aqui; só o que a biblioteca do jogo confere |
 | Sem conexão entre janelas no DS | tentar Wi-Fi local | Wi-Fi e infravermelho não são simuláveis nem verificáveis aqui; o código foi removido |
-| 3D do DS por software, aproximado | GPU | portável e testável sem janela; as aproximações estão listadas como limitação |
+| 3D do DS por software (começou aproximado em `float`; refeito em aritmética inteira em 20/10/2026) | GPU | portável e testável sem janela; hoje dá 0 pixels de diferença contra o melonDS nos testes |
 | Não usar o REA para a engenharia reversa das ROMs | analisar as ROMs com o REA | o REA não cobre a CPU SM83 nem ROMs `.gb` (rejeitou o arquivo como formato não suportado) |
 
 ## Estrutura do código
@@ -59,3 +59,8 @@ Cada decisão importante, com a alternativa descartada e o motivo. A mais recent
 | ROMs de teste de terceiros baixadas para `build/` com SHA-256 fixo | versioná-las | licenças variadas e o rockwrestler sem licença declarada |
 | Um `.gitignore` na raiz bloqueando ROM, AppImage, `build/`, `dist/`, saves | um por pasta | uma regra só; conferido num espelho com `git init` |
 | Conventional Commits, um commit por unidade de trabalho | commits grandes | histórico legível (aplica-se quando houver repositório) |
+| **Conformidade (20/10/2026):** reimplementar o comportamento medido, usando o mGBA e o melonDS só como oráculo do teste diferencial | portar o código deles | licenças copyleft (MPL-2.0 e GPL-3.0) e o projeto ainda não tem LICENSE; o oráculo viabiliza a reescrita sem copiar |
+| Onde a referência erra, ficar com o aparelho e **registrar a divergência** (janela com tile cortado, sprite atrás do fundo, sprites escurecidos com a janela de OBJ, início do ruído) | copiar o defeito | o objetivo é o jogo se parecer com o jogo; cada divergência foi medida e está em [conformidade-2026-10-20.md](conformidade-2026-10-20.md#divergências-de-propósito) |
+| Não modelar a temporização do barramento e dos caches do DS (DS-27) | igualar o tempo de carregamento do melonDS | deixaria o jogo mais lento sem mudar o que se vê; decisão do usuário |
+| Medir o som com o mesmo passa-altas dos dois lados | comparar o sinal bruto | a referência entrega o nível médio do conversor; sem o filtro um sinal com envelope parece 20% mais baixo |
+| Rodar os motores novos sob ASan e UBSan com os jogos, além das suítes | só as suítes | achou dois comportamentos indefinidos (um deles em código novo) que os testes não pegavam |

@@ -34,14 +34,14 @@ make docs-check                                      # links, âncoras e tabelas
 
 ## Nível 1: as suítes do motor
 
-`make test SYS=<sistema>` compila e roda três executáveis (o terceiro só nos sistemas com conexão entre janelas). Contagens de 18/10/2026:
+`make test SYS=<sistema>` compila e roda três executáveis (o terceiro só nos sistemas com conexão entre janelas). Contagens de 20/10/2026:
 
 | Sistema | `input_test` | `engine_test` | `link_test` | Total |
 | --- | --- | --- | --- | --- |
-| Game Boy | 255 | 27 | 36 | 318 |
-| Game Boy Color | 255 | 126 | 36 | 417 |
-| Game Boy Advance | 234 | 158 | 36 | 428 |
-| Nintendo DS | 279 | 391 | — | 670 |
+| Game Boy | 255 | 85 | 36 | 376 |
+| Game Boy Color | 255 | 185 | 36 | 476 |
+| Game Boy Advance | 234 | 182 | 36 | 452 |
+| Nintendo DS | 279 | 408 | — | 687 |
 
 - **`input_test`**: controle virtual do SDL (`SDL_JoystickAttachVirtual`) e eventos simulados; remapeamento, menu (incluindo "Data e hora"),
   turbo, volume, reamostrador de áudio, configurações (leitura tolerante, gravação), perfil, relógio e, no Game Boy e Color, o carregamento
@@ -63,14 +63,15 @@ provocando o erro. O que conta é a linha final (`todos os testes passaram`) e o
 
 | Sistema | Pacote | Itens | Resultado |
 | --- | --- | --- | --- |
-| Game Boy Color (e DMG, que o motor Color roda) | [c-sp/game-boy-test-roms](https://github.com/c-sp/game-boy-test-roms) v7.0; SHA-256 do zip fixo | Blargg `cpu_instrs` (11), `instr_timing`, `halt_bug`; `cgb-acid2`, `dmg-acid2`; `mbc3-tester`; `rtc3test` (3); SameSuite `dma` (4) | 23 de 23 |
+| Game Boy Color | [c-sp/game-boy-test-roms](https://github.com/c-sp/game-boy-test-roms) v7.0; SHA-256 do zip fixo | Blargg `cpu_instrs` (11), `instr_timing`, `halt_bug`, `dmg_sound` e `cgb_sound`; `cgb-acid2`, `dmg-acid2`; `mbc3-tester`; `rtc3test` (3); SameSuite `dma` (4); Mooneye (os que o motor passa: 60 de 75 em CGB) | 95 de 95 |
+| Game Boy (DMG) | as mesmas ROMs, cada uma copiada com o tipo de cartucho trocado para MBC3 (`gb_roms`, desde 20/10/2026) | `dmg-acid2`, Blargg (`cpu_instrs`, `instr_timing`, `halt_bug`, `mem_timing`, `oam_bug`, `interrupt_time`, `dmg_sound`) e Mooneye (60 de 75 passam; o mGBA passa 57) | 72 de 72 |
 | Game Boy Advance | [jsmolka/gba-tests](https://github.com/jsmolka/gba-tests) (MIT) | arm, thumb, memory, bios, save none, sram, flash64, flash128, unsafe | todas passam |
 | Nintendo DS | rockwrestler ([RockPolish/rockwrestler](https://github.com/RockPolish/rockwrestler), commit b0067a06) | testes de CPU, memória, VRAM, TCM, DMA... | 23 de 23 |
 
 As ROMs são baixadas por `systems/<sistema>/scripts/fetch-*-tests.sh` para `build/<sistema>-tests/` com o SHA-256 conferido (se não bater, o
 arquivo é apagado e o script falha) e nunca entram no repositório. O rockwrestler não tem licença declarada, por isso só existe em `build/`.
-Não há ROM de terceiros para o Game Boy original puro (rodam no motor do Color) nem outra útil para o DS (a lista do GameTechWiki estava
-bloqueada pelo Cloudflare). As ROMs de som (`dmg_sound`, `cgb_sound`) e de temporização fina (Mooneye, `mem_timing`) não foram usadas.
+Não há outra ROM útil de terceiros para o DS (a lista do GameTechWiki estava bloqueada pelo Cloudflare); para o DS e para o GBA o teste diferencial contra o melonDS e o mGBA (abaixo) faz esse papel. Cada ROM de Mooneye que o mGBA passa também passa no nosso motor (0 lacunas; ver
+[analise-referencias-2026-10-18/resultados-mooneye.txt](analise-referencias-2026-10-18/resultados-mooneye.txt)); as ROMs que só falham no nosso motor Color são seis `dmg_sound` rodando como Color e o `interrupt_time`, em que o nosso passa e o mGBA falha.
 
 ## Sanitizadores (ASan, UBSan, LeakSanitizer)
 
@@ -79,6 +80,8 @@ bloqueada pelo Cloudflare). As ROMs de som (`dmg_sound`, `cgb_sound`) e de tempo
   suítes passam; com os vazamentos ligados, o `input_test` do Game Boy falha (7.340.032 bytes vazados nas falhas de carga, C16). Não há aprovação completa com
   sanitizadores nesses sistemas, e os executores de reprodução acharam comportamento indefinido que as suítes não cobrem
   ([defeitos-conhecidos.md](defeitos-conhecidos.md)).
+- **Rodada de 20/10/2026 (depois de reescrever vídeo, som e temporização):** as suítes dos quatro sistemas passam sob ASan e UBSan (vazamentos desligados), e os 20 jogos rodam 1.400 quadros sem erro; Diamond, Platinum, HeartGold, SoulSilver, Black, White 2, FireRed, Red e Crystal rodaram também 5.000 quadros
+  com A apertado em ritmo fixo, sem erro. A rodada achou dois comportamentos indefinidos, ambos corrigidos: o salto condicional Thumb para trás (C02, antigo) e um deslocamento de byte negativo no mixer novo do GBA. **Não** foi rodada com os vazamentos ligados.
 - Para repetir: compile as suítes com `-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all` e rode **sem** desligar a detecção de vazamentos.
 
 ## Fuzz do relógio e das configurações
@@ -122,7 +125,7 @@ jogo de referência), compila, roda as suítes e diz, para cada defeito, "pego" 
 - **A base tem de passar:** antes de tudo, o harness roda a base sem defeito; se ela falhar, nenhuma mutação vale (código de saída 2). Sem
   isso, um teste que já falhava faria todo defeito parecer "pego".
 - **Tempo limite:** cada suíte tem 120 s; um defeito que trava o laço (por exemplo, BitUnPack com largura 0) conta como "pego (os testes travaram)".
-- **Contagens de 18/10/2026:** Game Boy 33, Color 42, GBA 37 e DS 65 defeitos, todos pegos. **Ressalva:** "pego (o build quebrou)" conta como pego; se um
+- **Contagens de 20/10/2026:** Game Boy 39, Color 48, GBA 43 e DS 72 defeitos, todos pegos (a reescrita dos motores tornou três mutações do DS obsoletas, `RECUSADA`, e foram refeitas; 25 mutações novas cobrem o código novo). **Ressalva:** "pego (o build quebrou)" conta como pego; se um
   mutante simplesmente não compila, a contagem superestima a detecção por testes (separar mutante inválido de defeito detectado é trabalho futuro).
 
 **Como acrescentar uma mutação:** ache o trecho que um teste deveria proteger, escreva a troca que o quebra, rode
@@ -169,10 +172,12 @@ Referência para comparar ao repetir com outra ROM de Game Boy; os números são
 
 ## Teste diferencial contra as referências
 
-Além dos níveis acima, há um teste **diferencial** (18/10/2026): o mesmo estado de vídeo aleatório (registradores, VRAM, OAM e, no DS, comandos de geometria) é aplicado ao nosso motor e ao mGBA ou ao melonDS, rodando uma ROM ociosa, e as imagens
-são comparadas. Ele mede a distância por recurso e é o critério de aceitação sugerido para igualar os motores às referências; as ferramentas e os resultados estão em [analise-referencias-2026-10-18/](analise-referencias-2026-10-18/README.md),
-e os catálogos em [analise-melonds-2026-10-18.md](analise-melonds-2026-10-18.md) e [analise-mgba-2026-10-18.md](analise-mgba-2026-10-18.md).
-Os testes Mooneye (75 ROMs) também foram rodados no mGBA para separar as lacunas reais (o mGBA passa, o nosso não: 32 em DMG e 30 em CGB) dos testes de outros modelos de aparelho.
+Além dos níveis acima, há um teste **diferencial** (18/10/2026, ampliado em 20/10/2026): o mesmo estado aleatório é aplicado ao nosso motor e ao mGBA ou ao melonDS, rodando uma ROM ociosa, e as saídas são comparadas. **Vídeo:** registradores, VRAM, OAM e, no DS, comandos de geometria; limiar 0 = pixel a pixel.
+**Som:** registradores de som e dados em memória; razão de RMS e correlação do espectro (a referência passa pelo mesmo passa-altas do nosso motor). Ele mede a distância por recurso e é o critério de aceitação para igualar os motores às referências; as ferramentas e os resultados estão em
+[analise-referencias-2026-10-18/](analise-referencias-2026-10-18/README.md), os catálogos em [analise-melonds-2026-10-18.md](analise-melonds-2026-10-18.md) e [analise-mgba-2026-10-18.md](analise-mgba-2026-10-18.md) e o resumo do que foi igualado em [conformidade-2026-10-20.md](conformidade-2026-10-20.md).
+**Resultado de 20/10/2026:** 0 pixels de diferença (60 sementes por família) em todas as famílias de 2D e 3D do DS, de fundos, bitmap e sprites do GBA e de fundo, rolagem e janela do Game Boy e do Color; as exceções são defeitos do próprio mGBA e os tons do DMG ([divergências](conformidade-2026-10-20.md#divergências-de-propósito)).
+Os testes Mooneye (75 ROMs) foram rodados também no mGBA: nosso motor 60 de 75 (DMG e CGB), mGBA 57 e 55, **0** testes que o mGBA passa e o nosso não (eram 32 e 30).
+Também há a comparação de **cenas de jogo** com busca do melhor deslocamento de quadros (ver o documento de conformidade).
 
 ## Matriz do que foi verificado
 
@@ -187,22 +192,22 @@ Legenda: ✓ verificado; — não verificado; n/a não se aplica. "Introdução"
 | Gold | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ mGBA |
 | Silver | ✓ | ✓ | ✓ | — | — | — | ✓ mGBA |
 | Crystal | ✓ | ✓ | ✓ | — | ✓ | — | ✓ mGBA |
-| FireRed | ✓ | ✓ | ✓ | ✓ | n/a | — | **F1** |
-| LeafGreen | ✓ | ✓ | ✓ | — | n/a | — | **F1** |
+| FireRed | ✓ | ✓ | ✓ | ✓ | n/a | — | ✓ mGBA (F1 corrigido) |
+| LeafGreen | ✓ | ✓ | ✓ | — | n/a | — | ✓ mGBA (F1 corrigido) |
 | Ruby | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ mGBA |
 | Sapphire | ✓ | ✓ | ✓ | — | só pela ROM | — | ✓ mGBA |
 | Emerald | ✓ | ✓ | ✓ | — | só pela ROM | — | ✓ mGBA |
-| Diamond | ✓ | ✓ | ✓ | — | ✓ | n/a | **F5** |
-| Pearl | ✓ | ✓ | ✓ (save antigo) | — | — | n/a | ✓ melonDS (F5 provável) |
-| Platinum | ✓ | ✓ | — | — | — | n/a | ✓ melonDS (F5 provável) |
-| HeartGold | ✓ | ✓ | — | — | — | n/a | ✓ melonDS (F5 provável) |
-| SoulSilver | ✓ | ✓ | — | — | — | n/a | **F5** (título) |
-| Black | ✓ | ✓ | ✓ | — | — | n/a | **F2** |
-| White | ✓ | ✓ | — | — | — | n/a | **F2** |
-| Black 2 | ✓ | ✓ | ✓ | — | — | n/a | **F2** |
-| White 2 | ✓ | ✓ | — | — | — | n/a | **F2** |
+| Diamond | ✓ | ✓ | ✓ | — | ✓ | n/a | ✓ melonDS (F5 corrigido) |
+| Pearl | ✓ | ✓ | ✓ (save antigo) | — | — | n/a | ✓ melonDS |
+| Platinum | ✓ | ✓ | — | — | — | n/a | ✓ melonDS |
+| HeartGold | ✓ | ✓ | — | — | — | n/a | ✓ melonDS |
+| SoulSilver | ✓ | ✓ | — | — | — | n/a | ✓ melonDS (F5 corrigido) |
+| Black | ✓ | ✓ | ✓ | — | — | n/a | ✓ melonDS (F2 corrigido) |
+| White | ✓ | ✓ | — | — | — | n/a | ✓ melonDS (F2 corrigido) |
+| Black 2 | ✓ | ✓ | ✓ | — | — | n/a | ✓ melonDS (F2 corrigido) |
+| White 2 | ✓ | ✓ | — | — | — | n/a | ✓ melonDS (F2 corrigido) |
 
-"Gravou" (já sem uso na tabela): salvou pelo menu do jogo, mas o CONTINUE depois de reabrir não foi anotado. "Imagem × referência": a imagem concorda com o mGBA (Game Boy, Color, GBA) ou com o melonDS (DS) nas cenas exercitadas pela revisão de [revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md); **F1**, **F2** e **F5** são os defeitos de imagem achados lá (aberto; F5 só foi visto no Diamond e no título do SoulSilver, e é provável nos demais jogos de DS com cidades). Red, Blue e Yellow: save real do usuário; FireRed a Emerald: save criado no jogo por roteiro e aberto nos dois motores; Pearl: save de outra sessão (não criado agora). "Só pela ROM": o endereço do deslocamento do relógio foi achado na ROM e testado em memória sintética, mas o jogo não foi rodado até mostrar a hora.
+"Gravou" (já sem uso na tabela): salvou pelo menu do jogo, mas o CONTINUE depois de reabrir não foi anotado. "Imagem × referência": a imagem concorda com o mGBA (Game Boy, Color, GBA) ou com o melonDS (DS) nas cenas exercitadas pela revisão de [revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md); F1, F2 e F5 foram os defeitos de imagem achados lá e estão **corrigidos** (20/10/2026); desde então os nove jogos de DS, os cinco de GBA e Red, Blue e Yellow foram recomparados com busca de deslocamento de quadros (ver [conformidade-2026-10-20.md](conformidade-2026-10-20.md#cenas-de-jogo)). Red, Blue e Yellow: save real do usuário; FireRed a Emerald: save criado no jogo por roteiro e aberto nos dois motores; Pearl: save de outra sessão (não criado agora). "Só pela ROM": o endereço do deslocamento do relógio foi achado na ROM e testado em memória sintética, mas o jogo não foi rodado até mostrar a hora.
 "AppImage" significa: gerado, ROM embutida conferida e executado sem janela. "Batalha" é uma batalha jogada pelo jogador (a luta de abertura do Oak não conta).
 
 ## Ferramentas de depuração fora do produto

@@ -32,9 +32,9 @@ Todo o estado do console mora na struct `NDS` (só três buffers de rascunho do 
 | `sys.c` | boot direto sem BIOS, temporizadores, DMA, interrupções, FIFO de IPC entre as CPUs, divisor e raiz quadrada por hardware, e o avanço de um quadro |
 | `bios.c` | BIOS simulada (HLE): as chamadas SWI que os jogos usam (descompressão, CRC16, divisão, BitUnPack, Huffman...) |
 | `cart.c` | cartão (leitura da ROM por comando), save Flash por SPI, firmware sintético, o controlador de toque (TSC) e o relógio (RTC) no barramento SPI |
-| `ppu.c` | os dois motores 2D (A e B): fundos de texto, afins e estendidos, objetos, janelas, efeitos de cor e brilho mestre |
-| `gpu3d.c` | motor 3D por software: comandos de geometria, pilha de matrizes, recorte, rasterizador com textura e transparência |
-| `spu.c` | 16 canais de som (PCM, ADPCM, ruído, PSG) com volume e pan |
+| `ppu.c` | os dois motores 2D (A e B) em 6 bits por canal como o aparelho: fundos de texto, afins e estendidos, objetos, janelas com estado por linha, mistura com o alfa do pixel 3D, efeitos de cor e brilho mestre, modos de exibição (2D, VRAM) e a captura de tela |
+| `gpu3d.c` | motor 3D por software em **aritmética inteira**, como o aparelho: comandos de geometria, pilhas de matrizes, iluminação bit a bit, recorte nos seis planos, rasterizador com interpolação de W, textura (inclusive 4x4), translucidez, sombras, bordas, névoa, anti-serrilhado, W-buffer |
+| `spu.c` | 16 canais de som (PCM, ADPCM, ruído, PSG) com volume e pan; captura de som (as duas unidades gravam a mistura na memória, como o driver de som do NitroSDK usa para o eco), saída direta dos canais 1 e 3, SOUNDBIAS e silêncio pelo POWCNT2 |
 | `wifi.c` | o chip Wi-Fi sem rede: só o que a biblioteca WL dos jogos confere ao iniciar |
 | `layout.c/.h` | posição das duas telas e conversão do mouse em ponto de toque |
 | `main.c` | janela, as duas texturas, mouse como caneta, menu, turbo, volume, reinício da máquina |
@@ -82,10 +82,10 @@ O DS não usa `machine_hooks.h` nem o `main_single.c`: tem o seu `main.c` (duas 
 | Teste | O que cobre | Checagens |
 | --- | --- | --- |
 | `input_test` | teclado, controle, remapeamento, menu, turbo, configurações, disposição das duas telas e conversão do mouse em toque (controle virtual do SDL e eventos simulados) | 279 |
-| `engine_test` | CPU ARMv4 e ARMv5 com programas escritos à mão (`systems/nds/tests/engine_progs.txt`, montados em `engine_progs.h` por `systems/nds/scripts/gen-test-progs.py`), memória e TCM, `LDM`/`STM` vazios, IRQ e IPC, temporizadores e DMA, divisão e raiz, RTC e SPI, Wi-Fi e firmware, save, cartão, boot, 2D, 3D, som e BIOS | 391 |
+| `engine_test` | CPU ARMv4 e ARMv5 com programas escritos à mão (`systems/nds/tests/engine_progs.txt`, montados em `engine_progs.h` por `systems/nds/scripts/gen-test-progs.py`), memória e TCM, `LDM`/`STM` vazios, IRQ e IPC, temporizadores e DMA, divisão e raiz, RTC e SPI, Wi-Fi e firmware, save, cartão, boot, 2D, 3D, som e BIOS | 408 |
 | `make test-roms` (`nds_roms`) | ROM de teste de terceiros: rockwrestler (SHA-256 fixo em `systems/nds/scripts/fetch-nds-tests.sh`; baixada para `build/`, nunca versionada; sem licença declarada) | 23 de 23 |
 | `make GAME=Diamond e2e` | Xephyr e python-xlib: o clique do mouse na tela de baixo vira o toque que o jogo registra | passa no Diamond |
-| `common/scripts/mutation-check.py nds` | 65 defeitos (divisão por zero, prescaler, FIFO, DMA, CLZ, Flash, toque, CRC do firmware, Wi-Fi, TCM, `LDM` vazio, boot da WRAM, prioridade de objetos, 3D, som, BIOS, mapa do toque, registradores escritos por byte, IRQ do teclado, tamanho e trava do save, RTC...) | todos pegos |
+| `common/scripts/mutation-check.py nds` | 72 defeitos (divisão por zero, prescaler, FIFO, DMA, CLZ, Flash, toque, CRC do firmware, Wi-Fi, TCM, `LDM` vazio, boot da WRAM, prioridade de objetos, 3D, som, BIOS, mapa do toque, registradores escritos por byte, IRQ do teclado, tamanho e trava do save, RTC, captura de tela, tabela de volume do BIOS, captura de som...) | todos pegos |
 
 `engine_progs.h` já está pronto no projeto; só para regerá-lo (depois de mudar `engine_progs.txt`) é preciso o módulo Python `keystone`
 (`pip install keystone-engine`, num venv).
@@ -125,7 +125,7 @@ mutação tem tempo limite.
 | som com estalo | conversão para 16 bits sem prender o valor | clip depois do filtro passa-altas |
 | cor de paleta com o bit 15 virava a marca de transparente | buraco no fundo | máscara `0x7FFF` |
 | BitUnPack com largura 0 e Huffman sem folha alcançável | laço infinito no emulador | validação das larguras e limite de passos |
-| 3D com aresta de milhões de pixels, 1/w zerado e matrizes absurdas | conversão indefinida, linha com buracos, NaN na textura | recorte da aresta em double, 1/w limitado, acumuladores sem sinal, 64 bits |
+| 3D com aresta de milhões de pixels, 1/w zerado e matrizes absurdas | conversão indefinida, linha com buracos, NaN na textura | recorte da aresta em double, 1/w limitado, acumuladores sem sinal, 64 bits (o 3D foi refeito em 20/10/2026 em aritmética inteira; os testes dessas entradas foram mantidos) |
 | RTC no formato errado e lido um bit atrasado | ver [../data-e-hora.md](../data-e-hora.md) | formato do S-35199A01 e bit entregue na descida do relógio |
 
 **A armadilha de teste que custou tempo:** os toques de um robô no teclado de nomes do Black digitavam espaços nas teclas em branco, e isso pareceu
@@ -137,23 +137,22 @@ defeito do motor; era o roteiro de teste. Evite tocar as teclas vazias ao varrer
 - O toque funciona nas interfaces das gerações 4 e 5 (no Diamond, o botão YES e a bola de Poké; no Black, a introdução e o teclado de nomes).
 - Salvar e continuar foi verificado no Diamond (quarto), no Black e no Black 2. O Cartão de Treinador do Diamond mostra a data do PC num jogo novo.
 - O 3D foi visto no quarto do Diamond e na introdução e em Nuvema do Black.
-- Velocidade sem janela: cerca de 150 a 250 quadros por segundo em cenas 3D (o gargalo era o compositor 2D).
+- Velocidade sem janela: cerca de 220 quadros por segundo em Diamond e Black 2 (medida em 20/10/2026 com o 3D em aritmética inteira, rodando ao lado de outras tarefas; o jogo precisa de 60).
 
 ## Limitações
 
-- **Som:** nunca foi ouvido por uma pessoa; só há verificações numéricas. As tabelas de seno, altura e volume da BIOS do ARM7 são aproximadas.
+- **Som:** nunca foi ouvido por uma pessoa; foi medido contra o melonDS (Diamond 1,03 e Black 2 0,97 do nível; seno de 512 Hz exatamente igual; PCM8, PCM16, ADPCM, PSG e ruído 1,01 a 1,07, a diferença é o reamostrador). As tabelas de seno, altura e volume da BIOS do ARM7 são por fórmula e
+  **iguais** às do BIOS livre do melonDS (o seno em `round(32767·sen)`, a altura em `65536·(2^(i/768) − 1)` e o volume como mantissa por faixa); não foram conferidas contra um dump do BIOS real.
 - **Cobertura de jogo:** salvar e continuar não foi verificado no HeartGold, SoulSilver, Platinum, White e White 2 (o Pearl continuou de um save de outra sessão). No HeartGold o
   menu Start não abre no quarto, **como no melonDS** (comportamento do jogo). Platinum e Pearl precisaram de toques manuais durante a verificação.
-- **Revisão de fidelidade (18/10/2026):** a comparação com o melonDS achou o defeito F2 (silhuetas pretas nas introduções de Black, White, Black 2 e White 2), o F5 (a lista de 2.048 polígonos enche com terreno fora da tela e jogador e NPCs somem em Twinleaf Town; o Lugia do título do SoulSilver quase não aparece), a névoa do 3D ligada pelo bit errado
-  (F4, derivado do código) e o som 14 dB mais baixo (F3); ver [revisao-fidelidade-2026-10-18.md](../revisao-fidelidade-2026-10-18.md).
-- **Tempo:** sem cache nem temporização precisa do barramento; carregamentos são mais lentos que no aparelho e surgem artefatos passageiros (uma faixa de
-  ruído na tela de baixo nos fades do título de Black e White 2).
-- **3D aproximado:** iluminação, anti-serrilhado, polígonos de sombra, modos 2 e 3 de geração de textura e a ordem pelo W-buffer são aproximações; o
-  modo 3 da FIFO de exibição não existe.
+- **Fidelidade (20/10/2026):** o 3D e o 2D são iguais aos do melonDS (0 pixels de diferença em 15 famílias de 3D e 9 de 2D, e cenas de jogo dos nove jogos com a fase da animação como única diferença); os defeitos F2, F4, F5 e o som baixo (F3) da revisão de 18/10 foram corrigidos, e o título de Black, White, Black 2 e White 2
+  deixou de ter lixo na tela de baixo (captura de tela no modo de exibição da VRAM); ver [../conformidade-2026-10-20.md](../conformidade-2026-10-20.md).
+- **Tempo:** sem cache nem temporização do barramento; a abertura do jogo chega cerca de 25 quadros antes do que no melonDS (o jogo carrega mais depressa; sem efeito visível além disso). Sem a FIFO de comandos do 3D com tempo (`GXSTAT` constante).
+- **3D:** sem o modo 3 da FIFO de exibição e sem a fonte B da captura de tela pela memória principal (nenhum jogo de Pokémon os usa).
 - **Hardware que não existe:** o Wi-Fi não tem rede, o microfone é fictício, os recursos extras do DSi são ignorados; não há troca entre janelas.
 - **Reinício:** o reinício por SWI 0 reinicia tudo do zero (RAM zerada), enquanto o aparelho preserva parte da RAM; foi testado com uma ROM mínima sob ASan e
   o combo L+R+Start+Select foi conferido por `verifica-reset.sh` (Diamond).
-- **ROMs de teste:** só uma de terceiros (rockwrestler) serviu.
+- **ROMs de teste:** só uma de terceiros (rockwrestler) serviu; o teste diferencial contra o melonDS (vídeo e som) fez o papel das que faltam.
 - Nenhum controle físico foi testado.
 
-- **Defeitos reproduzidos em revisão independente (18/10/2026), ainda abertos:** cabeçalho do ARM7 sem validação (C04), backup `.invalido99` sobrescrito (C06), escrita de um byte nos timers que apaga o outro byte (C12), overflow assinado no `SMLALxy` (C14), alpha do 3D perdido sem mistura (G4), janela mínima que corta as telas (G5), além de R2, R3 e C17. Detalhes e prioridade em [../defeitos-conhecidos.md](../defeitos-conhecidos.md).
+- **Defeitos reproduzidos em revisão independente (18/10/2026), ainda abertos:** cabeçalho do ARM7 sem validação (C04), backup `.invalido99` sobrescrito (C06), escrita de um byte nos timers que apaga o outro byte (C12), overflow assinado no `SMLALxy` (C14), janela mínima que corta as telas (G5), além de R2, R3 e C17. Detalhes e prioridade em [../defeitos-conhecidos.md](../defeitos-conhecidos.md).

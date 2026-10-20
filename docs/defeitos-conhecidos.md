@@ -6,6 +6,7 @@ correção recomendada e o código de cada reprodução estão nos relatórios c
 - [analise-2026-10-18.md](analise-2026-10-18.md): problemas gerais (R1–R7) e gráficos (G1–G5);
 - [analise-codigo-2026-10-18.md](analise-codigo-2026-10-18.md): 17 grupos de defeitos de motor (C01–C17) e outras lacunas;
 - [evidencias-2026-10-18/](evidencias-2026-10-18/): os executores de reprodução e o `resultados.txt`.
+- [conformidade-2026-10-20.md](conformidade-2026-10-20.md): o que foi corrigido em 20/10/2026 (F1 a F5, G1, G3, C09 a C11, C13 e quase todos os catálogos de fidelidade), com as medidas.
 
 Os executores são **diagnósticos, não testes de aprovação**: erros de sanitizador e tempos esgotados são o resultado esperado no código atual. Não use
 `reproduzir.py` como critério de integração contínua. Os 22 resultados foram reproduzidos de novo, com o mesmo resultado, ao preparar esta
@@ -24,11 +25,12 @@ P3 = manutenção ou impacto secundário.
 
 | Estado | Itens |
 | --- | --- |
-| Corrigidos | R4 (capturas aprovavam execução que falhou), R5 (`make GAME=<Jogo>` não compilava), R7 (documentos ausentes) |
-| Abertos, P2 (prioridade revisada) | R1, R3, C04, C05, C08, C09, C10 |
-| Abertos, P3 (prioridade revisada) | R2, R6, C01, C02, C03, C06, C07, C11–C17, G1, G3, G4, G5 e as lacunas |
+| Corrigidos (18/10) | R4 (capturas aprovavam execução que falhou), R5 (`make GAME=<Jogo>` não compilava), R7 (documentos ausentes) |
+| **Corrigidos (20/10, ver [conformidade-2026-10-20.md](conformidade-2026-10-20.md))** | **F1, F2, F3, F4, F5** (o que o jogador via), G1, G3, C02, C09, C10, C11 (a temporização do Game Boy e do Color por ciclo de máquina: Mooneye de 25 para 60 de 75), C13; **parcial:** C08 (o som e o vídeo do `RegisterRamReset` já reiniciam; SIO, DMA e timers não) |
+| Deixou de se aplicar | G4 (o 3D foi refeito segundo o melonDS; 0 de diferença na família de translucidez) |
+| Abertos, P2 (prioridade revisada) | R1, R3, C04, C05, C08 (restante) |
+| Abertos, P3 (prioridade revisada) | R2, R6, C01, C03, C06, C07, C12, C14–C17, G5 e as lacunas |
 | Contestado | G2 (o motor segue mGBA e Tonc; ver a validação) |
-| Abertos, vistos pelo jogador (revisão de fidelidade de 18/10) | **F1** (GBA: Oak e Pokémon não desenhados em FireRed e LeafGreen), **F2** (DS: silhuetas pretas nas introduções de Black/White), **F5** (DS: jogador e NPCs somem em Twinleaf Town; Lugia do título do SoulSilver), F3 (som 10 a 14 dB baixo), F4 (névoa do 3D pelo bit errado, derivado do código); ver a seção abaixo |
 
 ## Problemas gerais (primeira revisão)
 
@@ -52,8 +54,8 @@ P3 = manutenção ou impacto secundário.
 | G4 | P2 | DS | a transparência do 3D é perdida quando a mistura interna está desligada: o alpha vira 31 | `gpu3d.c:670` |
 | G5 | P2 | DS | com a janela no tamanho mínimo (320x360) as telas são cortadas (12 pixels por borda na vertical, 96 na horizontal) | `main.c:135`, `layout.c:14–23` |
 
-Conhecido e diferente: a faixa de ruído nos fades do título de Black e White 2 continua sem causa demonstrada; o W-buffer é ignorado no teste
-de profundidade do 3D (`gpu3d.c:656`).
+**Estado em 20/10/2026:** G1 e G3 estão corrigidos (sprites e fundos de bitmap reescritos); G4 deixou de se aplicar (3D refeito); G2 segue contestado; G5 segue aberto. A "faixa de ruído nos fades do título de Black e White 2", sem causa até 18/10, era a captura de tela do DS lendo
+uma linha de 2D que não tinha sido calculada (achada e corrigida em 20/10: os fades batem com o melonDS); o W-buffer do 3D agora é respeitado.
 
 ## Motores e persistência (segunda revisão)
 
@@ -77,10 +79,13 @@ de profundidade do 3D (`gpu3d.c:656`).
 | C16 | P3 | GB, GBC, GBA | falhas de carga deixam a ROM alocada: o `input_test` do GB sob LeakSanitizer vaza 7.340.032 bytes em sete alocações |
 | C17 | P2 | vários | `malloc`/`calloc` sem conferência (`bus.c`, `bios.c`, `gpu3d.c`); com `calloc` retornando NULL, a descompressão RLE do GBA escreve num ponteiro nulo |
 
+**Estado em 20/10/2026:** C02 (salto Thumb para trás) deixou de deslocar um valor negativo; C09 (STAT), C10 (`EI`) e C11 (DIV e TAC) foram resolvidos pela temporização por ciclo de máquina do Game Boy e do Color, com os testes Mooneye correspondentes (`intr_2_*`, `ei_sequence`, `ie_push`, `tim*`, `div_write`, `tima_*`) passando; C13 (`wave_pos` do GBA) agora dá a volta em 64 amostras;
+C08 está parcial. Os demais seguem como estavam.
+
 ## Revisão de fidelidade (18/10/2026)
 
-Achados da comparação com o mGBA e o melonDS, em [revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md): são diferenças que o **jogador vê ou ouve**, não robustez de código. Os três primeiros (F1, F2 e F5)
-têm correção testada em [revisao-fidelidade-2026-10-18/patches/](revisao-fidelidade-2026-10-18/patches/), **não aplicada**.
+Achados da comparação com o mGBA e o melonDS, em [revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md): são diferenças que o **jogador vê ou ouve**, não robustez de código. **Todos foram corrigidos em 20/10/2026** (a coluna "Onde" é o código de 18/10); o que mudou
+e as medidas estão em [conformidade-2026-10-20.md](conformidade-2026-10-20.md).
 
 | ID | P | Sistema | Sintoma | Onde |
 | --- | --- | --- | --- | --- |
@@ -90,13 +95,14 @@ têm correção testada em [revisao-fidelidade-2026-10-18/patches/](revisao-fide
 | F3 | P2 | todos | o som sai 10 a 14 dB mais baixo que no mGBA e no melonDS (pico de −11,6 dBFS no Game Boy contra −1,1) | `apu.c:208–236` e equivalentes |
 | F4 | P2 | DS | derivado do código, sem cena que o mostre: a névoa do 3D liga pelo bit 6 de `DISP3DCNT` (modo) em vez do bit 7 (habilita) | `gpu3d.c:798` |
 
-Também esclarecido: o menu Start do HeartGold não abrir no quarto acontece igual no melonDS (comportamento do jogo, não defeito). Os 60 hashes de referência das capturas **não** pegavam F1, F2 nem F5 (o do título do SoulSilver, quadro 900, até guardava a tela errada); com as correções só esse hash muda.
+Também esclarecido: o menu Start do HeartGold não abrir no quarto acontece igual no melonDS (comportamento do jogo, não defeito). Os 60 hashes de referência das capturas **não** pegavam F1, F2 nem F5 (o do título do SoulSilver, quadro 900, até guardava a tela errada). Depois das correções a referência foi regenerada depois de conferir as imagens;
+mudaram os de Red e Blue (quadro 400, agora iguais aos do mGBA), do SoulSilver e dos títulos de Black, White, Black 2 e White 2 (a tela de baixo tinha lixo).
 
 ## Catálogos de referência (melonDS e mGBA)
 
 Duas análises de 18/10/2026 compararam o código e o comportamento dos quatro motores com o melonDS e o mGBA e catalogaram as diferenças com medida e prioridade. Elas **não são
 defeitos reproduzidos em jogo** (a não ser onde dizem), e sim a lista do que falta para o motor se comportar como a referência. Os itens que já tinham ID aqui ficam com o mesmo
-nome; os novos têm IDs próprios:
+nome; os novos têm IDs próprios. **Em 20/10 quase todos foram feitos**: o estado de cada um está no começo dos dois documentos.
 
 | Documento | Itens | Os de maior peso (P1) |
 | --- | --- | --- |
@@ -129,6 +135,7 @@ nome; os novos têm IDs próprios:
 - **Game Boy, Color e GBA:** as suítes **não** foram rodadas com sanitizadores antes de 18/10. Sob ASan/UBSan com os vazamentos desligados (`ASAN_OPTIONS=detect_leaks=0`)
   as 11 suítes passam; com os vazamentos ligados, o `input_test` do Game Boy falha por C16. Por isso **não** há aprovação completa com sanitizadores
   nesses três sistemas.
+- **Rodada de 20/10/2026:** depois de reescrever os motores, as suítes dos quatro sistemas e os 20 jogos (1.400 quadros; nove deles com 5.000) passam sob ASan e UBSan com os vazamentos desligados; ela achou e corrigiu C02 e um deslocamento de byte negativo no mixer novo do GBA. Com os vazamentos ligados não foi rodada.
 - **Fuzz do relógio e das configurações:** 50.000 casos por sistema (200.000) passam sob ASan/UBSan; ele não cobre os carregadores de ROM e de save.
 - O compilador também aponta, com `-fanalyzer`, avisos de ponteiros nulos possíveis em alocações: sete no relatório e oito na minha execução (GCC 13.3, `-O1`), todos em `gba/bios.c` (não são defeitos independentes).
 
@@ -138,9 +145,9 @@ nome; os novos têm IDs próprios:
 
 1. Carregamento de ROM e de save: R1, C04, C05, C06, C16, C17 (validar, propagar falhas, liberar o que foi alocado).
 2. Gravação e trava: R3, R2 (aviso ao usuário) e, junto, a implementação comum de persistência.
-3. Interrupções e reset com teste de hardware: C10 (`ei_sequence`), C09 (STAT), C08 (RegisterRamReset, começando por F1), C07.
+3. Interrupções e reset com teste de hardware: ~~C10 (`ei_sequence`), C09 (STAT)~~ (feitos), C08 (RegisterRamReset: falta SIO, DMA e timers), C07.
 4. Travamentos e aritmética indefinida: C01, C02, C03, C13, C14, C15.
-5. Temporizadores e áudio: C11 (guiado pelos testes Mooneye `timer/*`), C12, R6.
-6. Gráficos: **F1, F2 e F5 primeiro** (vistos no começo do jogo; patches prontos), depois G1, G3, G5, F4 (e G4 depois de confirmar com uma cena real) e F3 (ganho do som).
+5. Temporizadores e áudio: ~~C11~~ (feito), C12, R6.
+6. Gráficos: ~~F1 a F5, G1, G3~~ (feitos em 20/10); falta G5.
 7. Rodar as suítes sob sanitizadores **com** vazamentos, e acrescentar os executores desta revisão e da validação como testes de regressão que falham hoje.
 8. Só então ampliar a afirmação de compatibilidade (salvar e reabrir, batalha, troca em cada jogo).

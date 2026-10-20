@@ -6,6 +6,27 @@ cataloga as diferenças, mede o que cada uma custa e propõe a ordem.
 **Referência:** mGBA (repositório oficial, commit `9660a66`), núcleos GB e GBA compilados como biblioteca, sem janela, **sem BIOS** (a mesma inicialização direta que o nosso motor usa). Licença **MPL-2.0**
 (copyleft por arquivo; ver o fim deste documento). É um emulador de terceiros, não o aparelho, mas é o que mais se aproxima dele nesta família: passa 57 dos 75 testes Mooneye em modo DMG e 55 em modo CGB.
 
+## Estado em 20/10/2026
+
+**Tudo o que tinha teste ou medida foi feito**: ver [conformidade-2026-10-20.md](conformidade-2026-10-20.md). O resto do documento descreve os motores **como estavam em 18/10**.
+
+| Itens | Estado |
+| --- | --- |
+| GB-01 a GB-06 (STAT, timer, `EI`, ciclo de máquina, DMA de OAM, E/S não usada) | **feitos**: Mooneye de 25 para **60 de 75** nos dois motores (mGBA: 57 e 55), 0 lacunas |
+| GB-07, GB-08 (APU, `mem_timing`, `oam_bug`) | **feitos**: as 58 ROMs de Blargg dão a mesma tela do mGBA no motor do Game Boy |
+| GB-11 | **feito** (1,003 a 1,018 do nível do mGBA) |
+| GB-09 | tons do DMG mantidos (85/170, como o `dmg-acid2`); **SGB e paleta de Color para jogos DMG: decisão de produto do usuário** |
+| GB-10 | decisão do usuário (fora do escopo dos seis jogos) |
+| GB-12 | as duas referências falham também (outro modelo de aparelho) |
+| GBA-01 a GBA-07, GBA-09, GBA-11 | **feitos**; GBA-09 (dado de tile só nos 64 KB de baixo) e GBA-11 (som em 9 bits, 0,995 a 1,000) com 0 de diferença |
+| GBA-08 | a diferença é **defeito do mGBA** (tile parcialmente coberto pela borda de uma janela); não replicado |
+| GBA-10 | `SoundBias` já era um no-op como no mGBA; `SoundDriverGetJumpList` é impossível sem as rotinas do BIOS |
+| GBA-12 | não feito (nenhum teste falha; cenas em ±5 quadros) |
+| GBA-13 | compatível nos dois sentidos |
+
+Defeitos do **próprio mGBA** que o teste diferencial achou e o nosso motor **não** copia: sprite com prioridade de fundo aparecendo atrás dele (GB e GBC), sprites que não são alvo da mistura escurecidos com a janela de OBJ ligada (GBA) e tile cortado pela borda de janela (GBA);
+a lista com as famílias que as isolam está em [conformidade-2026-10-20.md](conformidade-2026-10-20.md#divergências-de-propósito).
+
 ## Resumo
 
 - **Imagem do Game Boy e do Color: exata.** Fundo, rolagem e janela dão imagem **idêntica em 60 de 60** estados aleatórios nos dois motores; os sprites diferem em no máximo 0,23% dos pixels, em poucos estados.

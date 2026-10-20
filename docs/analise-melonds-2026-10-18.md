@@ -7,6 +7,22 @@ e propõe a ordem de correção. A análise dos outros sistemas, com o mGBA, est
 **Referência:** melonDS (repositório oficial, commit `906e9eb` de 24/08/2026), só o núcleo, BIOS livre, renderizador 3D por software, sem JIT. É um emulador de terceiros, não o aparelho: onde ele mesmo
 anota "TODO" ou "checkme" (a regra de culling, a conversão de cores), igualar o melonDS não prova igualar o aparelho.
 
+## Estado em 20/10/2026
+
+**Quase tudo foi feito**: ver [conformidade-2026-10-20.md](conformidade-2026-10-20.md) (como foi medido e as divergências). O resto do documento descreve o motor **como estava em 18/10**; as colunas "O que o nosso faz" e os números abaixo são dessa data.
+
+| Itens | Estado |
+| --- | --- |
+| DS-01 a DS-10, DS-12 a DS-22 (geometria, rasterizador, bordas, névoa, AA, sombras, limpeza) | **feitos** (3D refeito em aritmética inteira): 0 de diferença em 15 famílias do teste diferencial |
+| DS-23 a DS-26 (6 bits, mistura com o alfa do 3D, mistura e brilho com arredondamento, janelas) | **feitos**: 0 de diferença em todas as famílias de 2D |
+| DS-29 | **feito**: a causa era a tabela `GetVolumeTable` do BIOS (devolvia amplitude, deve devolver a mantissa do volume); Diamond de 0,38 para 1,03 do nível do melonDS |
+| DS-30 | **feito** (captura de som, saída direta dos canais 1 e 3, SOUNDBIAS, silêncio pelo POWCNT2); o Diamond usa a captura. Sem teste diferencial próprio |
+| DS-28 | equivale para os nove jogos (tipo 6 na tabela do melonDS = Flash de 512 KB = o padrão do nosso motor); não suporta outros jogos |
+| DS-11 | não feito (só tempo) |
+| DS-27 | não feito de propósito: deixaria o carregamento mais lento sem mudar o que se vê |
+
+Achado novo na comparação com jogos (não estava aqui): a **captura de tela** no modo de exibição da VRAM usava uma linha de 2D nunca calculada, e o título de Black, White, Black 2 e White 2 saía com lixo na tela de baixo.
+
 ## Resumo
 
 - O **2D** do nosso DS já é praticamente o do melonDS: texto, afim, estendido, bitmap, sprites (normais, afins, 256 cores, janela de OBJ), janelas, mosaico e brilho principal dão **imagem idêntica em 60 de 60

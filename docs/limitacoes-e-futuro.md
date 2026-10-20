@@ -10,7 +10,7 @@ O que o projeto **não** faz, o que **não** foi verificado e o que seria o pró
 
 | Item | Situação |
 | --- | --- |
-| Som ouvido por uma pessoa | só há verificações numéricas (nível RMS, pico, ausência de corte, correlação com a referência decimada, calibração de tons no DS) |
+| Som ouvido por uma pessoa | só há verificações numéricas (razão de RMS e espectro contra o mGBA e o melonDS, pico, ausência de corte, calibração de tons no DS) |
 | Controle físico | só o controle virtual do SDL; um controle real foi reconhecido pelo SDL em um teste, mas nenhum botão real foi apertado |
 | Aparência do ícone na barra de tarefas, na pasta e na área de trabalho | os arquivos e atributos foram conferidos, a aparência não foi vista |
 | Outras distribuições Linux e glibc mais antiga | só o Zorin OS 18 (Ubuntu 24.04, glibc 2.39) |
@@ -34,10 +34,10 @@ O que o projeto **não** faz, o que **não** foi verificado e o que seria o pró
 
 | Sistema | Limitação |
 | --- | --- |
-| Game Boy | sem Color nem Super Game Boy; sem relógio do cartucho nem halt bug; STOP como NOP; sem bloqueio de acesso à VRAM e à OAM; tempo por instrução |
-| Game Boy Color | mesmas de tempo e vídeo; sem as paletas automáticas que o Color aplica a ROMs só de Game Boy original; sem ROMs de teste de som (`dmg_sound`, `cgb_sound`) nem de temporização (Mooneye, `mem_timing`); sem Time Capsule nem Mystery Gift |
-| Game Boy Advance | sem EEPROM nem sensor solar; temporização por instrução, sem suíte de temporização; batalha, HBlank, clima e sprites afins só vistos em jogo no FireRed; escritas no RTC ignoradas (exceto o status) |
-| Nintendo DS | sem cache nem temporização precisa do barramento (carregamentos mais lentos que no aparelho e uma faixa de ruído passageira na tela de baixo nos fades do título de Black e White 2); 3D aproximado (iluminação, anti-serrilhado, polígonos de sombra, modos 2 e 3 de geração de textura, ordem pelo W-buffer; sem o modo 3 da FIFO de exibição); tabelas de seno, altura e volume da BIOS do ARM7 aproximadas; Wi-Fi sem rede, microfone fictício, recursos do DSi ignorados; reinício por SWI 0 zera a RAM (o aparelho preserva parte); tamanho do save de Black 2 e White 2 presumido |
+| Game Boy | só MBC3 e MBC5; sem Color nem Super Game Boy (os tons do DMG são 0/85/170/255, os do mGBA 0/82/173/255); sem relógio do cartucho; STOP como NOP. A CPU, o timer, o DMA de OAM, o STAT e o bloqueio da VRAM e da OAM são por ciclo de máquina (Mooneye 60 de 75; o mGBA passa 57) |
+| Game Boy Color | sem as paletas automáticas que o Color aplica a ROMs só de Game Boy original; sem Time Capsule nem Mystery Gift; MBC1, 3 e 5 apenas. Mooneye 60 de 75 (o mGBA 55) |
+| Game Boy Advance | sem EEPROM nem sensor solar; temporização simplificada (prefetch, esperas e DMA sem tempo de barramento: as cenas ficam em ±5 quadros do mGBA); sem `SoundDriverGetJumpList` (precisa das rotinas do BIOS); batalha, HBlank, clima e sprites afins só vistos em jogo no FireRed; escritas no RTC ignoradas (exceto o status) |
+| Nintendo DS | sem cache nem temporização do barramento (o jogo chega à abertura cerca de 25 quadros antes do melonDS: não é perda para o jogador); sem a FIFO de comandos do 3D com tempo, sem o modo 3 da FIFO de exibição e sem a fonte B da captura de tela pela memória principal; tabelas de seno, altura e volume da BIOS do ARM7 por fórmula (iguais às do BIOS livre do melonDS; não conferidas contra um dump do BIOS real); Wi-Fi sem rede, microfone fictício, recursos do DSi ignorados; reinício por SWI 0 zera a RAM (o aparelho preserva parte); save de Flash de 512 KB para os nove jogos (como a tabela do melonDS) |
 
 ## Fora do escopo
 
@@ -53,13 +53,13 @@ Em ordem aproximada de valor para o jogador:
 1. **Completar a verificação em jogo** dos jogos marcados com "—" na matriz: salvar e continuar em todos, uma batalha em cada sistema e o relógio no
    Silver, Sapphire, Emerald e em mais um jogo de DS.
 2. **Ouvir o som** e, se preciso, ajustar volume e tabelas (DS); testar com um controle físico.
-3. **ROMs de teste que faltam:** `dmg_sound` e `cgb_sound` (som), Mooneye e `mem_timing` (temporização do Game Boy), uma suíte de temporização do GBA.
+3. **ROMs de teste que faltam:** uma suíte de temporização do GBA (as de som e de temporização do Game Boy já são usadas: `dmg_sound`, `cgb_sound`, Mooneye, `mem_timing`).
 4. **Fundir os núcleos do Game Boy e do Color** num motor só, com o modo Color ligado pelo cabeçalho. Ganho: cerca de 1.200 linhas a menos e um motor só para
    as ROMs de teste. Risco: mexe em Red, Blue e Yellow (já verificados) e muda os tipos de cartucho aceitos pelo motor do Game Boy (MBC1 e sem MBC
    passariam a ser aceitos). Critério para fazer: capturas idênticas para os três jogos e os testes de cartucho atualizados de propósito.
 5. **Unificar os testes de controles de GBA e DS** com os do Game Boy numa suíte guiada pela tabela `BUTTONS` (hoje só Game Boy e Color compartilham).
 6. **Conexão entre jogos diferentes** (Gold↔Crystal, Ruby↔Sapphire, Ruby↔FireRed) e batalhas por cabo; Time Capsule.
-7. **Precisão do DS:** temporização do barramento (acabaria com a faixa de ruído nos fades) e 3D mais fiel.
+7. **Precisão do DS:** temporização do barramento e dos caches (decisão do usuário: deixaria o carregamento mais lento) e a FIFO de comandos do 3D com tempo. O 3D já é igual ao do melonDS nos testes.
 8. **EEPROM do GBA** (se algum jogo futuro a usar) e Super Game Boy.
 9. **Repositório git:** o `git init` já foi feito (branch `main`, arquivos no índice, nenhum commit ainda); falta o primeiro commit, em Conventional Commits e
    um por unidade de trabalho. O `.gitignore` da raiz foi conferido num espelho. Se houver integração contínua, ela pode rodar `make test`, `make test-roms`, `make fuzz-clock` e `make capturas BASE=docs/referencia`.

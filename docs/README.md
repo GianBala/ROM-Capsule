@@ -64,14 +64,18 @@ estado do código em 18 de outubro de 2026.
 - [validacao-das-analises-2026-10-18.md](validacao-das-analises-2026-10-18.md): validação independente dos achados (confirmado, com ressalva, contestado) e das mudanças de código, com
   reproduções próprias em [validacao-2026-10-18/](validacao-2026-10-18/).
 
-**Revisão de fidelidade (18/10/2026)**
-- [revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md): comparação da imagem, do save e do som dos 20 jogos com o mGBA e o melonDS; dois defeitos de imagem visíveis (F1 no GBA, F2 no DS) com correção testada e não aplicada.
-- [revisao-fidelidade-2026-10-18/](revisao-fidelidade-2026-10-18/README.md): executores, roteiros e patches para reproduzir.
-- [analise-melonds-2026-10-18.md](analise-melonds-2026-10-18.md): catálogo das diferenças do motor do DS em relação ao melonDS (30 itens, com medida e prioridade) e o plano para igualá-lo.
-- [analise-mgba-2026-10-18.md](analise-mgba-2026-10-18.md): o mesmo para o Game Boy, o Color e o GBA em relação ao mGBA (25 itens), incluindo os testes Mooneye e Blargg.
-- [analise-referencias-2026-10-18/](analise-referencias-2026-10-18/README.md): o teste diferencial (estados de vídeo aleatórios nos dois motores), os executores e os resultados.
+**Conformidade com as referências (20/10/2026)**
+- [conformidade-2026-10-20.md](conformidade-2026-10-20.md): o que foi corrigido nos quatro motores para ficar igual ao mGBA e ao melonDS (F1 a F5 e os catálogos DS-01 a DS-30 e GB/GBA), como foi medido (teste diferencial de vídeo e de som, Mooneye, Blargg, cenas de jogo), as divergências **de propósito**
+  (defeitos das próprias referências) e o que **não** foi feito.
 
-Os relatórios descrevem o código como estava no momento da revisão; o que mudou depois está em [defeitos-conhecidos.md](defeitos-conhecidos.md).
+**Revisão de fidelidade (18/10/2026)**
+- [revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md): comparação da imagem, do save e do som dos 20 jogos com o mGBA e o melonDS; os defeitos F1 a F5 achados nela foram **corrigidos em 20/10/2026** (ver o documento de conformidade).
+- [revisao-fidelidade-2026-10-18/](revisao-fidelidade-2026-10-18/README.md): executores, roteiros e patches para reproduzir.
+- [analise-melonds-2026-10-18.md](analise-melonds-2026-10-18.md): catálogo das diferenças do motor do DS em relação ao melonDS (30 itens, com medida e prioridade) e o plano para igualá-lo; o estado em 20/10 está no começo.
+- [analise-mgba-2026-10-18.md](analise-mgba-2026-10-18.md): o mesmo para o Game Boy, o Color e o GBA em relação ao mGBA (25 itens), incluindo os testes Mooneye e Blargg; o estado em 20/10 está no começo.
+- [analise-referencias-2026-10-18/](analise-referencias-2026-10-18/README.md): o teste diferencial (estados aleatórios de vídeo e de som nos dois motores), os executores e os resultados (antes e depois).
+
+Os relatórios descrevem o código como estava no momento da revisão; o que mudou depois está em [defeitos-conhecidos.md](defeitos-conhecidos.md) e em [conformidade-2026-10-20.md](conformidade-2026-10-20.md).
 
 **Dados de referência**
 - [referencia/SHA256SUMS](referencia/SHA256SUMS): os 60 hashes das capturas dos 20 jogos (ver [testes-e-verificacao.md](testes-e-verificacao.md#nível-3-capturas-determinísticas)).

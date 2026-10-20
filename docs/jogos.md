@@ -122,12 +122,12 @@ Os três coexistem: atalhos, ícones, classes de janela, pastas de dados e saves
 **Pokémon FireRed.** O jogo mais jogado do GBA: sem relógio.
 - Verificado: boot, logo, batalha de abertura, título, controles, Oak, quarto, cozinha, Pallet Town, laboratório, escolha do Bulbasaur, apelido
   e batalha contra o rival; save Flash de 131072 bytes e CONTINUE ao reabrir; 59,75 quadros por segundo em janela real.
-- **Defeito F1 ([revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md)):** na fala do Oak o personagem e o Pokémon **não são desenhados** (as matrizes de BG2/BG3 começam em 0); correção testada, não aplicada. Salvar dentro do jogo e continuar foi repetido, nos dois sentidos, com o mGBA.
+- **Defeito F1 ([revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md)), corrigido em 20/10/2026:** na fala do Oak o personagem e o Pokémon não eram desenhados (as matrizes de BG2/BG3 começavam em 0); as cenas de jogo agora diferem no máximo 0,08% do mGBA. Salvar dentro do jogo e continuar foi repetido, nos dois sentidos, com o mGBA.
 - Não verificado: troca real (o socket é o mesmo do Ruby).
 
 **Pokémon LeafGreen.** Cópia do FireRed.
 - Verificado: título, Oak e batalha de abertura; 59,81 quadros por segundo; jogo novo, salvar dentro do jogo e continuar, nos dois sentidos com o mGBA (revisão de fidelidade).
-- **Defeito F1 ([revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md)):** o mesmo do FireRed (Oak e Pokémon não desenhados); a ficha anterior dava o Oak como verificado, mas o desenho nunca foi comparado com uma referência.
+- **Defeito F1 ([revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md)), corrigido em 20/10/2026:** o mesmo do FireRed (Oak e Pokémon não desenhados); a ficha anterior dava o Oak como verificado, mas o desenho nunca tinha sido comparado com uma referência.
 - Não verificado: nada além da abertura e do começo do jogo.
 
 **Pokémon Ruby.** Primeiro dos jogos com relógio (S-3511A): sem o RTC o jogo avisava que eventos com relógio não ocorreriam. Versão 1.2.
@@ -155,7 +155,7 @@ e o som de outra forma) e o que foi visto em jogo.
 - Verificado: introdução e controle do personagem; toque (botão YES, bola de Poké); 3D no quarto; salvar no quarto e CONTINUE; um jogo novo mostra
   no Cartão de Treinador a data do PC ("ADVENTURE STARTED Oct. 18, 2026"); reinício por L+R+Start+Select; janelas reais (perfil e toque) sob Xephyr.
 - Observação: saves criados antes de 18/10/2026 mostram a data de início "Jan. 01, 2000" (defeito do RTC já corrigido).
-- **Defeito F5 ([revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md)):** em Twinleaf Town o jogador e os NPCs somem em partes do mapa (a lista de polígonos do 3D enche com terreno fora da tela); correção testada, não aplicada.
+- **Defeito F5 ([revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md)), corrigido em 20/10/2026:** em Twinleaf Town o jogador e os NPCs sumiam em partes do mapa (a lista de polígonos do 3D enchia com terreno fora da tela); a cena da porta é idêntica à do melonDS.
 
 **Pokémon Pearl, Platinum.** Mesmo motor.
 - Verificado: chegam à introdução ou ao controle do personagem com as duas telas; precisaram de toques manuais na verificação.
@@ -164,19 +164,19 @@ e o som de outra forma) e o que foi visto em jogo.
 
 **Pokémon HeartGold, SoulSilver.**
 - Verificado: chegam à introdução ou ao controle do personagem.
-- **Defeito F5 ([revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md)):** no SoulSilver o Lugia 3D do título quase não aparece (34,7% de diferença contra o melonDS); o mesmo defeito faz sumir jogador e NPCs no Diamond. O hash de referência atual do título do SoulSilver guarda essa tela errada.
+- **Defeito F5 ([revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md)), corrigido em 20/10/2026:** no SoulSilver o Lugia 3D do título quase não aparecia (34,7% de diferença contra o melonDS); o mesmo defeito fazia sumir jogador e NPCs no Diamond. O hash de referência do título foi regerado depois de conferir a imagem.
 - Revisão de fidelidade ([revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md)): o jogo novo chega ao quarto, nos dois motores, e as cenas coincidem com as do melonDS (41 e 42 de 46). **O menu Start não abrir no quarto também acontece no melonDS: é comportamento do jogo, não defeito do motor.**
 - Não verificado: salvar e continuar.
 
 **Pokémon Black, White.** Quinta geração, com mais 3D e a ROM de 256 MiB.
 - Verificado (Black): introdução, teclado de nomes por toque, 3D na introdução e em Nuvema, salvar e CONTINUE. White: introdução.
-- **Defeito F2 ([revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md)):** na introdução as figuras (Juniper, o Pokémon, os protagonistas) saem como silhuetas pretas; correção testada, não aplicada. O mundo depois da introdução coincide com o melonDS.
+- **Defeito F2 ([revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md)), corrigido em 20/10/2026:** na introdução as figuras (Juniper, o Pokémon, os protagonistas) saíam como silhuetas pretas. Também foi achada e corrigida a tela de baixo do título (o Pokémon lendário) saindo com lixo, por causa da captura de tela no modo de exibição da VRAM. O mundo depois da introdução coincide com o melonDS.
 - Não verificado (White): salvar e continuar.
 - Artefato conhecido no Black: uma faixa de ruído passageira na tela de baixo nos fades do título (sem cache nem temporização do barramento).
 
 **Pokémon Black 2, White 2.** ROM de 512 MiB, os maiores AppImages (137 MiB).
 - Verificado (Black 2): salvar e CONTINUE. White 2: introdução.
-- **Defeito F2 ([revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md)):** o mesmo de Black e White (silhuetas pretas na introdução).
+- **Defeito F2 ([revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md)), corrigido em 20/10/2026:** o mesmo de Black e White (silhuetas pretas na introdução e lixo na tela de baixo do título).
 - Não verificado (White 2): salvar e continuar. O tamanho do save dos dois foi presumido como Flash de 512 KB (funcionou).
 - Artefato conhecido no White 2: a mesma faixa de ruído passageira nos fades do título.
 

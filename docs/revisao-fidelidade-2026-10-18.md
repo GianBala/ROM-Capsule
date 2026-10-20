@@ -4,18 +4,20 @@ Revisão pedida em 18/10/2026: procurar, principalmente, o que o jogador sente d
 resto do essencial) e que venha de réplica errada do aparelho. Ela é **complementar** às duas revisões independentes e à
 [validação delas](validacao-das-analises-2026-10-18.md), que miraram robustez do código; aqui a pergunta é "o jogo se parece com o jogo?".
 
-**Resultado:** quatro diferenças que o jogador notaria (mais um achado de código ainda não visto em cena), das quais **três** são defeitos de imagem com correção já testada (**nenhuma foi aplicada ao
+> **Atualização de 20/10/2026:** F1 a F5 foram **corrigidos** (e muito além deles: os catálogos das duas análises de referência foram quase todos fechados). O que foi feito, as medidas e o que ficou de propósito diferente estão em [conformidade-2026-10-20.md](conformidade-2026-10-20.md). O texto abaixo é o da revisão de 18/10.
+
+**Resultado:** quatro diferenças que o jogador notaria (mais um achado de código ainda não visto em cena), das quais **três** são defeitos de imagem com correção já testada (**em 18/10 nenhuma tinha sido aplicada ao
 código**: a revisão não pediu correções; os patches estão em [revisao-fidelidade-2026-10-18/patches/](revisao-fidelidade-2026-10-18/patches/)).
 Fora isso, a imagem dos 20 jogos coincide com a das referências nas cenas exercitadas, os saves vão e voltam entre o nosso motor e o
 mGBA, e os 20 jogos rodaram sob sanitizadores sem erro novo.
 
 | ID | Sistema | O que o jogador vê | Causa | Estado |
 | --- | --- | --- | --- | --- |
-| F1 | GBA | **FireRed e LeafGreen:** na conversa com o Oak (e nas imagens grandes da introdução) o personagem e o Pokémon **não aparecem** | as matrizes de BG2 e BG3 (`PA`, `PD`) começam em 0 em vez de 0x100 (identidade), e o fundo afim fica vazio | aberto; correção testada: 34 de 62 pontos com diferença viram 0 de 62 |
-| F2 | DS | **Black, White, Black 2 e White 2:** na introdução (Prof. Juniper, os protagonistas, o Pokémon) as figuras saem como **silhuetas pretas** | o compositor usa os coeficientes de mistura (`BLDALPHA` = 0) para um pixel 3D opaco; o aparelho usa o alfa do próprio pixel 3D | aberto; correção testada: cenas iguais ao melonDS de 10 para 20 (Black), 11 para 23 (Black 2) |
-| F5 | DS | **Diamond:** o jogador e os NPCs **somem** em partes de Twinleaf Town (relato do usuário: ao redor da casa inferior esquerda); no **SoulSilver** o Lugia do título quase não aparece | o terreno que está fora da tela enche a lista de 2.048 polígonos (2.048 contra 316 na referência) e os polígonos enviados depois, o jogador e os NPCs, são descartados | aberto; correção testada: a lista cai para ~330 e os personagens voltam |
-| F3 | GB, GBC, GBA, DS | o som sai **10 a 14 dB mais baixo** que no mGBA e no melonDS (mesmo conteúdo, envelope e espectro iguais) | ganho final do mixer escolhido baixo (pico de −11,6 dBFS no Game Boy contra −1,1 dBFS no mGBA) | aberto; sem correção testada (decisão de projeto) |
-| F4 | DS | (**derivado do código, sem cena que o mostre**) a névoa do 3D liga pelo bit errado de `DISP3DCNT` | `gpu3d.c:798` testa o bit 6 (modo da névoa) em vez do bit 7 (habilita) | aberto; correção não testada |
+| F1 | GBA | **FireRed e LeafGreen:** na conversa com o Oak (e nas imagens grandes da introdução) o personagem e o Pokémon **não aparecem** | as matrizes de BG2 e BG3 (`PA`, `PD`) começam em 0 em vez de 0x100 (identidade), e o fundo afim fica vazio | **corrigido em 20/10/2026** ([conformidade-2026-10-20.md](conformidade-2026-10-20.md)) |
+| F2 | DS | **Black, White, Black 2 e White 2:** na introdução (Prof. Juniper, os protagonistas, o Pokémon) as figuras saem como **silhuetas pretas** | o compositor usa os coeficientes de mistura (`BLDALPHA` = 0) para um pixel 3D opaco; o aparelho usa o alfa do próprio pixel 3D | **corrigido em 20/10/2026** ([conformidade-2026-10-20.md](conformidade-2026-10-20.md)) |
+| F5 | DS | **Diamond:** o jogador e os NPCs **somem** em partes de Twinleaf Town (relato do usuário: ao redor da casa inferior esquerda); no **SoulSilver** o Lugia do título quase não aparece | o terreno que está fora da tela enche a lista de 2.048 polígonos (2.048 contra 316 na referência) e os polígonos enviados depois, o jogador e os NPCs, são descartados | **corrigido em 20/10/2026** ([conformidade-2026-10-20.md](conformidade-2026-10-20.md)) |
+| F3 | GB, GBC, GBA, DS | o som sai **10 a 14 dB mais baixo** que no mGBA e no melonDS (mesmo conteúdo, envelope e espectro iguais) | ganho final do mixer escolhido baixo (pico de −11,6 dBFS no Game Boy contra −1,1 dBFS no mGBA) | **corrigido em 20/10/2026** ([conformidade-2026-10-20.md](conformidade-2026-10-20.md)) |
+| F4 | DS | (**derivado do código, sem cena que o mostre**) a névoa do 3D liga pelo bit errado de `DISP3DCNT` | `gpu3d.c:798` testa o bit 6 (modo da névoa) em vez do bit 7 (habilita) | **corrigido em 20/10/2026** ([conformidade-2026-10-20.md](conformidade-2026-10-20.md)) |
 
 Prioridade sugerida: F1, F2 e F5 **P1** (aparecem na primeira meia hora de jogo; o conserto é de poucas linhas; dos 60 hashes de referência só muda um, o do título do SoulSilver, e muda porque a tela
 de hoje está errada); F3 **P2** (ajuste de ganho que o jogador também consegue compensar no volume do sistema).

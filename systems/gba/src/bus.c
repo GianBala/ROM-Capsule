@@ -432,7 +432,6 @@ bool gba_load(GBA *g, const char *rom_path, const char *sav_path) {
   cpu_reset(g);
   bios_init(g);
   apu_reset(g);
-  put16(&g->io[0x88], 0x0200); /* SOUNDBIAS */
   g->io[0x21] = g->io[0x27] = g->io[0x31] = g->io[0x37] = 0x01; /* BG2PA/PD e BG3PA/PD = 0x100: como o BIOS deixa; sem isso os fundos afins do FireRed e do LeafGreen ficam vazios */
   g->io[0x130] = 0xFF;
   update_waits(g);

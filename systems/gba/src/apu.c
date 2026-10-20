@@ -54,6 +54,19 @@ void apu_reset(GBA *g) {
   a->ch[3].lfsr = 0x7FFF;
   a->master_on = true;
   a->regs[0x84 - 0x60] = 0x80;
+  a->regs[0x89 - 0x60] = 0x02; /* SOUNDBIAS = 0x200 */
+}
+
+/* RegisterRamReset com o bit dos registradores de som: tudo zerado (o som desliga) e o SOUNDBIAS volta a 0x200; a RAM de onda fica */
+void apu_ram_reset(GBA *g) {
+  APU *a = &g->apu;
+  memset(a->regs, 0, sizeof a->regs);
+  memset(a->ch, 0, sizeof a->ch);
+  a->ch[3].lfsr = 0x7FFF;
+  a->fifo_rd[0] = a->fifo_rd[1] = a->fifo_cnt[0] = a->fifo_cnt[1] = 0;
+  a->held[0] = a->held[1] = 0;
+  a->master_on = false;
+  a->regs[0x89 - 0x60] = 0x02;
 }
 
 uint8_t apu_read8(GBA *g, uint32_t off) {
@@ -205,37 +218,40 @@ void apu_timer_overflow(GBA *g, int timer) {
   }
 }
 
+/* A mistura em unidades de 9 bits, como o aparelho: cada canal de onda vale 0 a 15 e entra multiplicado por 8, o volume do lado (1 a 8) e o do PSG
+ * (1/4, 1/2 ou 1/1 do total, em deslocamentos de 4, 3 e 2); cada FIFO entra com 8 bits multiplicados por 4 (volume cheio) ou por 2. A soma sai
+ * presa em 9 bits em volta do SOUNDBIAS, e cada unidade vale 48 no nosso 16 bits. */
 static void make_sample(APU *a) {
-  float l = 0, r = 0;
+  int l = 0, r = 0;
   if (a->master_on) {
     uint8_t cl = R(a, 0x80), ch = R(a, 0x81), hl = R(a, 0x82), hh = R(a, 0x83);
-    float psg_l = 0, psg_r = 0;
+    int psg_l = 0, psg_r = 0;
     for (int i = 0; i < 4; i++) {
-      float s = ch_out(a, i) / 15.0f;
+      int s = ch_out(a, i);
       if (ch & (0x10 << i)) psg_l += s;
       if (ch & (1 << i)) psg_r += s;
     }
-    static const float PSGV[4] = {0.25f, 0.5f, 1.0f, 1.0f};
-    float pv = PSGV[hl & 3] * 0.25f;
-    psg_l *= (((cl >> 4) & 7) + 1) / 8.0f * pv;
-    psg_r *= ((cl & 7) + 1) / 8.0f * pv;
-    float dl = 0, dr = 0;
+    int shift = 4 - (hl & 3);
+    psg_l = ((psg_l << 3) * (((cl >> 4) & 7) + 1)) >> shift;
+    psg_r = ((psg_r << 3) * ((cl & 7) + 1)) >> shift;
+    l = psg_l;
+    r = psg_r;
     for (int f = 0; f < 2; f++) {
-      float s = a->held[f] / 128.0f * ((hl >> (2 + f)) & 1 ? 1.0f : 0.5f);
-      if (hh & (f ? 0x20 : 0x02)) dl += s;
-      if (hh & (f ? 0x10 : 0x01)) dr += s;
+      int s = (a->held[f] << 2) >> !((hl >> (2 + f)) & 1);
+      if (hh & (f ? 0x20 : 0x02)) l += s;
+      if (hh & (f ? 0x10 : 0x01)) r += s;
     }
-    l = (psg_l + dl) * 0.5f;
-    r = (psg_r + dr) * 0.5f;
+    int bias = (R(a, 0x88) | R(a, 0x89) << 8) & 0x3FF;
+    l = (l + bias > 0x3FF ? 0x3FF : l + bias < 0 ? 0 : l + bias) - bias;
+    r = (r + bias > 0x3FF ? 0x3FF : r + bias < 0 ? 0 : r + bias) - bias;
   }
   /* filtro passa-alta que tira o nível contínuo, como o capacitor de saída do aparelho */
-  float ol = l - a->prev_l + 0.996f * a->hp_l, orr = r - a->prev_r + 0.996f * a->hp_r;
-  a->prev_l = l; a->prev_r = r; a->hp_l = ol; a->hp_r = orr;
+  float fl = (float)l * 48.0f, fr = (float)r * 48.0f;
+  float ol = fl - a->prev_l + 0.996f * a->hp_l, orr = fr - a->prev_r + 0.996f * a->hp_r;
+  a->prev_l = fl; a->prev_r = fr; a->hp_l = ol; a->hp_r = orr;
   if (a->nbuf >= 4096) return;
-  /* ganho escolhido para o nível do mGBA na mesma cena (RMS 0,30 -> 1,0; o mGBA leva um canal de PCM cheio a 74% do fundo de escala) */
-  float xl = ol * 52800.0f, xr = orr * 52800.0f;
-  a->buf[a->nbuf * 2] = (int16_t)(xl > 32767 ? 32767 : xl < -32768 ? -32768 : xl);
-  a->buf[a->nbuf * 2 + 1] = (int16_t)(xr > 32767 ? 32767 : xr < -32768 ? -32768 : xr);
+  a->buf[a->nbuf * 2] = (int16_t)(ol > 32767 ? 32767 : ol < -32768 ? -32768 : ol);
+  a->buf[a->nbuf * 2 + 1] = (int16_t)(orr > 32767 ? 32767 : orr < -32768 ? -32768 : orr);
   a->nbuf++;
 }
 

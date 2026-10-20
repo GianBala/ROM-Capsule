@@ -206,7 +206,7 @@ static void ram_reset(GBA *g) {
   if (f & 8) memset(g->vram, 0, sizeof g->vram);
   if (f & 16) memset(g->oam, 0, sizeof g->oam);
   if (f & 0x80) { memset(g->io, 0, 0x60); g->io[0] = 0x80; g->io[0x21] = g->io[0x27] = g->io[0x31] = g->io[0x37] = 0x01; } /* registradores de vídeo: tela em branco forçado; matrizes de BG2 e BG3 em identidade (PA = PD = 0x100) */
-  if (f & 0x40) { memset(&g->io[0x60], 0, 0x48); g->io[0x88] = 0x00; g->io[0x89] = 0x02; }
+  if (f & 0x40) apu_ram_reset(g);
 }
 
 /* true = a instrução termina normalmente; false = repetir (esperando uma interrupção) */

@@ -147,6 +147,7 @@ void cpu_set_cpsr(GBA *g, uint32_t v);
 void ppu_render_line(GBA *g, int y);
 /* apu.c */
 void apu_reset(GBA *g);
+void apu_ram_reset(GBA *g);
 void apu_step(GBA *g, int cycles);
 uint8_t apu_read8(GBA *g, uint32_t off);
 void apu_write8(GBA *g, uint32_t off, uint8_t v);

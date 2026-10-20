@@ -616,8 +616,30 @@ int main(void) {
   g.apu.held[0] = 64;
   apu_step(&g, 100000);
   CHECK(abs(g.apu.nbuf - 263) <= 1, "uma amostra a cada 380,4 ciclos (100000 ciclos = 263 amostras)");
-  /* um canal de PCM cheio (128) satura só somado a outro: 128/128 x 0,5 x 52800 = 26400, abaixo dos 32767 */
-  CHECK(abs(g.apu.buf[0] - 13200) <= 1 && abs(g.apu.buf[1] - 13200) <= 1, "amostra digital a 100% de volume: 64/128 x 1,0 x 0,5 x 52800 = 13200");
+  /* a mistura é em unidades de 9 bits, como o mGBA: o byte do FIFO entra x 4 (volume cheio) e cada unidade vale 48 no 16 bits */
+  CHECK(abs(g.apu.buf[0] - 12288) <= 1 && abs(g.apu.buf[1] - 12288) <= 1, "amostra digital a 100% de volume: 64 x 4 unidades x 48 = 12288");
+  reset();
+  apu_reset(&g);
+  apu_write8(&g, 0x84, 0x80);
+  apu_write8(&g, 0x82, 0x0C); apu_write8(&g, 0x83, 0x33);        /* A e B a 100%, nos dois lados */
+  g.apu.held[0] = g.apu.held[1] = 127;
+  g.apu.nbuf = 0; g.apu.prev_l = g.apu.prev_r = g.apu.hp_l = g.apu.hp_r = 0;
+  apu_step(&g, 1000);
+  CHECK(g.apu.buf[0] == 24528, "dois canais de PCM cheios somam 1016 unidades e saem presos nas 511 do 9 bits (x 48 = 24528)");
+  reset();
+  apu_reset(&g);
+  apu_write8(&g, 0x84, 0x80);
+  apu_write8(&g, 0x80, 0x77); apu_write8(&g, 0x81, 0x22);        /* volume mestre 7/7, canal 2 nos dois lados */
+  apu_write8(&g, 0x82, 0x02);                                      /* PSG a 100% */
+  apu_write8(&g, 0x68, 0x80); apu_write8(&g, 0x69, 0xF0);          /* quadrada de 50%, volume 15 sem envelope */
+  apu_write8(&g, 0x6C, 0xD6); apu_write8(&g, 0x6D, 0x86);          /* 1750 (440 Hz) e dispara */
+  g.apu.nbuf = 0; g.apu.prev_l = g.apu.prev_r = g.apu.hp_l = g.apu.hp_r = 0;
+  apu_step(&g, 1000000);
+  int jump = 0; /* o degrau da quadrada (o filtro passa-alta só come 0,4% do nível anterior por amostra) */
+  for (int i = 2000; i < g.apu.nbuf; i++) { int d = abs(g.apu.buf[2 * i] - g.apu.buf[2 * i - 2]); if (d > jump) jump = d; }
+  CHECK(jump > 11400 && jump < 11650, "canal de onda no volume 15, mestre 7/7, PSG 100%: 15 x 8 x 8 >> 2 = 240 unidades x 48 = 11520 de degrau");
+  apu_ram_reset(&g);
+  CHECK(apu_read8(&g, 0x84) == 0 && apu_read8(&g, 0x80) == 0 && apu_read8(&g, 0x89) == 0x02 && apu_read8(&g, 0x88) == 0, "RegisterRamReset do som: registradores zerados, som desligado e SOUNDBIAS = 0x200");
   /* o FIFO pede mais dados ao DMA quando esvazia: é por aqui que a música do jogo chega */
   reset();
   apu_write8(&g, 0x84, 0x80);

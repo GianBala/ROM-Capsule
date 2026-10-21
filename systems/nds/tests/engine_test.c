@@ -1145,6 +1145,12 @@ static void ppu_tests(void) {
   CHECK(PIX(0, 0, 9) == BLUE && PIX(0, 0, 10) == RED && PIX(0, 0, 11) == RED,
         "a linha é desenhada no começo do HBlank: o que o programa escreve logo depois do início da linha 10 já vale para ela, não só para a 11");
   W9H(0x05000000, 0x7C00);                      /* o pano de fundo volta a ser azul */
+  W9(0x04000000, 0x00010100 | 6);
+  line_of(0);
+  CHECK(PIX(0, 0, 0) == BLUE, "modo 6: o BG0 só existe como camada 3D, o fundo de texto não aparece (só o bitmap grande no BG2)");
+  W9(0x04000000, 0x00010100 | 7);
+  line_of(0);
+  CHECK(PIX(0, 0, 0) == RED, "modo 7: só os fundos de texto 0 e 1");
   W9(0x04000000, 0x00010100);
   W9H(0x04000010, 4);
   line_of(0);

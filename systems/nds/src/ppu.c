@@ -95,7 +95,7 @@ static void draw_affine(Eng *g, int bg, int y, Px *out, int kind) {
   int size = cnt >> 14;
   int w, h;
   if (kind == 0 || kind == 1) w = h = 128 << size;
-  else if (kind == 4) { w = size & 1 ? 1024 : 512; h = size & 1 ? 512 : 1024; }
+  else if (kind == 4) { static const int lw[4] = {512, 1024, 512, 512}, lh[4] = {1024, 512, 256, 512}; w = lw[size]; h = lh[size]; } /* bitmap grande: 512x1024, 1024x512, 512x256, 512x512 */
   else { static const int bw[4] = {128, 256, 512, 512}, bh[4] = {128, 256, 256, 512}; w = bw[size]; h = bh[size]; }
   uint32_t sbase = ((cnt >> 8) & 31) * 0x800u, cbase = ((cnt >> 2) & 15) * 0x4000u;
   if (g->e == 0) { cbase += ((g->dispcnt >> 24) & 7) * 0x10000u; sbase += ((g->dispcnt >> 27) & 7) * 0x10000u; }
@@ -459,9 +459,12 @@ static void render_engine_line(NDS *n, int e, int y) {
           uint16_t c = reg16(g.io, 0x08 + 2 * b);
           draw_affine(&g, b, y, out, (c & 0x80) ? ((c & 4) ? 3 : 2) : 1);
         } break;
-      default:
-        if (b == 0) draw_text(&g, 0, y, out);
-        else if (b == 2) draw_affine(&g, 2, y, out, 4);
+      case 6: /* só o bitmap grande no BG2 (e o 3D no BG0, já tratado acima) */
+        if (b == 2) draw_affine(&g, 2, y, out, 4);
+        else for (int x = 0; x < 256; x++) out[x] = T;
+        break;
+      default: /* modo 7: só os fundos de texto 0 e 1 */
+        if (b < 2) draw_text(&g, b, y, out);
         else for (int x = 0; x < 256; x++) out[x] = T;
         break;
       }

@@ -57,7 +57,7 @@ o console) e `machine.h`/`machine_hooks.h`. O `apu.c` é idêntico ao do Game Bo
 As 95 ROMs: as 23 de antes (Blargg `cpu_instrs` (11), `instr_timing` e `halt_bug`; `cgb-acid2` e `dmg-acid2`; `mbc3-tester`; `rtc3test`; SameSuite `dma` (4)), mais as ROMs de som de Blargg (`dmg_sound`, `cgb_sound`, conferidas pelo resultado que deixam na RAM do cartucho) e os testes Mooneye que o motor passa
 (60 de 75 em modo CGB; o mGBA passa 55 e nenhuma ROM que ele passa falta ao nosso motor).
 
-Total de `make test SYS=gbc`: 480. Mutação: 52 defeitos (prioridade de sprite, HDMA, vai-um do relógio, SVBK, paleta, halt bug, STOP, espelho, cor,
+Total de `make test SYS=gbc`: 482. Mutação: 53 defeitos (prioridade de sprite, HDMA, vai-um do relógio, SVBK, paleta, halt bug, STOP, espelho, cor,
 alinhamento do relógio, temporização do timer, do DMA e do STAT...), todos pegos; três deles passavam nos testes unitários e ganharam checagens (HDMA imediato, valores fora da faixa,
 fração do segundo).
 

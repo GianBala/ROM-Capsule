@@ -34,11 +34,14 @@ isola a causa de uma diferença (por exemplo, sprites sem fundos, sem quebra de 
 | --- | --- |
 | `gba/ppufuzz.h`, `gba/fuzz_mgba.c`, `gba/fuzz_ours.c` | GBA: gerador de estados, executor do mGBA e do nosso motor (`PF_LAYERS=0xN` força as camadas de fundo) |
 | `gb/gbfuzz.h`, `gb/fuzz_mgba_gb.c`, `gb/fuzz_ours_gb.c` | Game Boy e Color (modelo DMG ou CGB conforme a família) |
-| `ds/dsfuzz2d.h`, `ds/dsfuzz3d.h`, `ds/fuzz_ds_mel.cpp`, `ds/fuzz_ds_ours.c` | DS: 2D do motor A e 3D (comandos de geometria); o executor do melonDS implementa a camada `Platform` mínima |
+| `ds/dsfuzz2d.h`, `ds/dsfuzz3d.h`, `ds/fuzz_ds_mel.cpp`, `ds/fuzz_ds_ours.c` | DS: 2D do motor A e 3D (comandos de geometria); o executor do melonDS implementa a camada `Platform` mínima; com `-DDS2D_B` o mesmo gerador compila para o **motor B** (a tela de baixo; `build.sh` gera `fuzz_ds2db_*`, `run_all.sh` imprime as linhas `DS2DB`) |
 | `gba/afuzz.h`, `gba/afuzz_mgba.c`, `gba/afuzz_ours.c` | GBA, **som**: estados de PSG e FIFOs (canais 1 a 4, FIFO A e B, volumes e mistura sorteados, sem envelope, estado fixo); cada semente grava 30 quadros de áudio dos dois lados |
 | `gb/gafuzz.h`, `gb/gafuzz_mgba.c`, `gb/gafuzz_ours.c` | Game Boy e Color, **som**: um canal por vez em estado fixo (quadrada de 440 Hz, onda, ruído, envelope) |
 | `ds/dsafuzz.h`, `ds/dsafuzz_mel.cpp`, `ds/dsafuzz_ours.c` | DS, **som**: canais de PCM8, PCM16, ADPCM, PSG e ruído com dados aleatórios em memória, e um seno de 512 Hz; o melonDS entrega 48000 Hz |
 | `cmp_audio.py` | razão de RMS (nosso / referência) e correlação do espectro em bandas; a referência passa pelo passa-altas de 28 Hz do nosso motor |
+| `gba/rastprog.h`, `gba/rast_*`, `gba/rast_all.sh` | (21/10/2026) GBA, **efeito raster**: o mesmo programa ARM dos dois lados escreve um registrador de vídeo X ciclos depois de cada mudança de VCOUNT; `rast_all.sh` varre X de 0 a 1200 (`RASPH_O=3` alinha a fase do laço; limiar 9 na mistura) |
+| `gba/winv*`, `gba/bgen*` | (21/10/2026) GBA: 12 cenários da janela vertical (trinco) e 27 do fundo ligado no meio do quadro, medidos com o cache de linhas do mGBA derrotado (escrevendo `BG3HOFS`) |
+| `gba/dmarast.h`, `gba/dmar_*` | (21/10/2026) GBA: raster por **DMA de HBlank**, 17 alvos |
 | `mooneye_mgba.c` | roda ROMs Mooneye no mGBA (modelo DMG ou CGB) e diz passou ou falhou pelos registradores (3, 5, 8, 13, 21 e 34 em `ld b,b`) |
 | `mk_idle.py` | gera as ROMs ociosas (`idle.gba`, `idle_dmg.gb`, `idle_cgb.gb`, `idle.nds`) |
 | `cmp.py` | compara as imagens `m_N.ppm` (referência) e `o_N.ppm` (nosso) |

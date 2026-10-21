@@ -26,6 +26,8 @@ São rascunhos: servem para repetir a medida, não como interface estável.
 | --- | --- |
 | `cpugen_gb.h`, `cpu_gb_*.c`, `cmpgb.py`, `gbdet.py`, `rgb.sh`, `progprint.c` | programas SM83 aleatórios, com a contagem de ciclos de cada passo |
 | `hdgen.h`, `hd_*.c`, `hdcmp.py` | HDMA e GDMA do Color |
+| `hdl.h`, `hdl_*.c`, `hdt_*.c` | (21/10/2026) progresso do HDMA **por linha** (`HD_L`, `HD_N`, `HD_HB`) e as escritas da CPU em `FF40`, `FF4F` e `FF51`–`FF55` de um jogo, com quadro, LY e modo do PPU |
+| `vb_*.c`, `it_*.c` | (21/10/2026) o instante (em ciclos de 4,19 MHz) de cada entrada nos vetores `0x40`, `0x48` e `0x50` e de cada ligar e desligar do LCD; e `(pc, opcode, tempo, ciclos de máquina)` de cada instrução numa janela de tempo |
 | `io_gb_*.c`, `iocmp_gb.py` | leitura dos registradores de E/S depois de escrever padrões |
 | `runsuite.py`, `anasuite*.py`, `runmealy.py`, `showrom.py`, `shot_*.c`, `trace_*.c`, `sram_mgba.c` | as baterias de ROMs de teste de terceiros (**não incluídas**: Gambatte e Mealybug Tearoom são GPLv2; baixe-as em `suites/`): dígito esperado no nome do arquivo, telas finais nos dois lados |
 

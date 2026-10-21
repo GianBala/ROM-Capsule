@@ -41,6 +41,10 @@ Os defeitos de cada motor estão também nas páginas de [sistemas/](sistemas/);
 | **A referência também tem defeitos: filtre o gerador antes de acusar o motor.** O melonDS não gira o `LDRH` desalinhado, grava o valor errado em `STM` com a base na lista, lê PC + 8 com deslocamento por registrador e só implementa a captura dos mixers; o mGBA dobra +1 ciclo em alguns acessos à SRAM. Cada um foi documentado e o gerador passou a evitá-lo | segunda revisão |
 | **Um harness de DS que lê pelo barramento da CPU não vê o que o DMA escreveu.** A DTCM em 0x03000000 esconde a WRAM compartilhada: 100 de 100 sementes "diferentes" eram o harness; leia pelo acesso de DMA | segunda revisão |
 | **Escrever 8 bits na VRAM do DS nem sempre vale.** O harness gravava a VRAM de 8 em 8 bits e os dois lados tratam o caso de forma diferente: grave em 16 bits | segunda revisão |
+| **Um medidor de instante tem fase própria.** O laço que escreve um registrador X ciclos depois do VCOUNT roda 3 ciclos adiantado ou atrasado num emulador e no outro; a primeira medida parecia um defeito de renderização. Alinhe a fase (`RASPH_O`) antes de acusar o motor | terceira revisão |
+| **O cache da referência pode esconder o que você quer medir.** O mGBA reaproveita a linha anterior quando nenhum registrador que ele acompanha mudou, e um fundo ligado no meio do quadro deixa pixels velhos; escrever um registrador inócuo entre as linhas obriga o redesenho | terceira revisão |
+| **Um save gravado no meio do "Saving…" é inválido, e um save pré-existente muda a linha do tempo.** O melonDS foi parado durante a gravação do White 2 e o nosso motor, ao abrir o arquivo, começou um jogo novo; rode até a mensagem sumir e apague o `.sav` de trabalho antes de cada tentativa | terceira revisão |
+| **Calibre com o aparelho quando a referência é só um emulador.** O `DIV` inicial do Color no mGBA (`0x2F`) falha o Mooneye; os testes de aparelho real do Gambatte deram `0x1EAC` (os vizinhos `0x1EA8` e `0x1EB0` falham). Um conserto pode revelar uma lacuna que o erro escondia (o canal 2 do APU) | terceira revisão |
 
 ## Empacotamento e desktop
 

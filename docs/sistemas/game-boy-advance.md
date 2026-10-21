@@ -53,8 +53,8 @@ RB = L e R, Back = Select, gatilho direito = turbo.
 | `link_test` (comum) | camada da conexão | 36 |
 | `make test-roms` (`gba_roms`) | 9 ROMs de [jsmolka/gba-tests](https://github.com/jsmolka/gba-tests) (MIT), baixadas por `systems/gba/scripts/fetch-gba-tests.sh` com SHA-256 fixo: arm, thumb, memory, bios, save none, sram, flash64, flash128 e unsafe | todas passam (`r12 == 0`, pc estável, tela escrita) |
 
-Total de `make test SYS=gba`: 529 verificações. Mutação: 53 defeitos plantados, todos pegos (depois de acrescentar testes para as lacunas que
-apareceram e mutações para o código novo do som e do vídeo).
+Total de `make test SYS=gba`: 588 verificações. Mutação: 73 defeitos plantados, todos pegos (depois de acrescentar testes para as lacunas que
+apareceram e mutações para o código novo do som e do vídeo; a terceira revisão, de 21/10/2026, acrescentou 20: a recarga do ponto de referência por eixo, a janela vertical e o fundo ligado no meio do quadro).
 
 ## Critérios usados para criar este motor
 

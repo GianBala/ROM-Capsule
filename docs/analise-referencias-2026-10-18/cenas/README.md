@@ -10,5 +10,11 @@ Foram feitos para ficar numa pasta `fid/` ao lado de `ref/` (mGBA, com `mref`) e
 | `walkcmp.sh JOGO SISTEMA SAVE SEMENTE QUADROS` | passeio aleatório determinístico a partir de uma cópia do save (`walk.py`, `walkds.py` geram os apertos) |
 | `newgame_ds.sh JOGO QUADROS` e `mash_ds.py` | roteiro de "jogo novo" do DS (Start e A apertados, toque em "sem informações") |
 | `sbs.py JOGO QUADRO [saida.png]` | imagem lado a lado: nossa, da referência e a máscara de diferença |
+| `frames_ours.c`, `frames_mgba.c` | Game Boy e Color: roda com **1 quadro por quadro mesmo com o LCD desligado**, como o mGBA (o `gb_run_frame` do produto leva 2), para a comparação por quadro cair no mesmo instante do jogo; só medição |
+| `continuar_ds.sh JOGO PASTA [QUADROS]` | DS: continua um save nas **três combinações** (nosso grava e nosso lê, nosso grava e o melonDS lê, o melonDS grava e nosso lê) só com `A` e `Start`; `PASTA` tem `o_save.sav` e `m_save.sav`; precisa de `SCR` (a pasta com `melon_ref/`) |
+| `salvar_hgss.sh JOGO` | HeartGold ou SoulSilver: jogo novo, sair do quarto, falar com a mãe, salvar pelo menu de toque nos dois motores e continuar nas três combinações |
+| `mash2.py N [ATÉ]` | como `mash_ds.py`, mas o toque alterna entre pontos de botões da tela de baixo (Sim, Menino, Menina, OK do teclado e o centro); serviu ao Platinum |
 
 **Nunca aponte para os saves reais**: sempre uma cópia (`SAVE=`). Rode `make all-games` antes, para o binário ser o do código atual.
+
+Lições do salvar e continuar no DS (21/10/2026, [conformidade-2026-10-21.md](../../conformidade-2026-10-21.md#salvar-no-jogo-e-continuar-nos-jogos-de-ds)): apague o `.sav` de trabalho antes de cada tentativa; rode até o "Saving…" sumir; botões direcionais com 20 quadros e toques de 15 a 20; confira o quadro em que cada menu aparece com **as mesmas entradas** (cada `A` extra muda o resto da linha do tempo); no White 2 o nome com mais de 4 dígitos é recusado.

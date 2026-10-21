@@ -34,14 +34,16 @@ make docs-check                                      # links, âncoras e tabelas
 
 ## Nível 1: as suítes do motor
 
-`make test SYS=<sistema>` compila e roda três executáveis (o terceiro só nos sistemas com conexão entre janelas). Contagens de 20/10/2026:
+`make test SYS=<sistema>` compila e roda três executáveis (o terceiro só nos sistemas com conexão entre janelas). Contagens de 21/10/2026 (depois da terceira revisão; linhas `ok:` de `make test`):
 
 | Sistema | `input_test` | `engine_test` | `link_test` | Total |
 | --- | --- | --- | --- | --- |
-| Game Boy | 255 | 85 | 36 | 376 |
-| Game Boy Color | 255 | 185 | 36 | 476 |
-| Game Boy Advance | 234 | 182 | 36 | 452 |
-| Nintendo DS | 279 | 408 | — | 687 |
+| Game Boy | 255 | 88 | 36 | 379 |
+| Game Boy Color | 255 | 191 | 36 | 482 |
+| Game Boy Advance | 234 | 318 | 36 | 588 |
+| Nintendo DS | 279 | 438 | — | 717 |
+
+(Os totais que os documentos de cada sistema traziam, 529 no GBA e 715 no DS, e a tabela antiga desta página, 452 e 687, estavam desatualizados: a diferença de 8 e 2 já existia **antes** da terceira revisão e bate com os dois últimos commits de teste da segunda, `a06592a` e `7e19bbc`. A terceira revisão acrescentou 51 verificações ao GBA e 2 ao Color.)
 
 - **`input_test`**: controle virtual do SDL (`SDL_JoystickAttachVirtual`) e eventos simulados; remapeamento, menu (incluindo "Data e hora"),
   turbo, volume, reamostrador de áudio, configurações (leitura tolerante, gravação), perfil, relógio e, no Game Boy e Color, o carregamento
@@ -125,6 +127,7 @@ jogo de referência), compila, roda as suítes e diz, para cada defeito, "pego" 
 - **A base tem de passar:** antes de tudo, o harness roda a base sem defeito; se ela falhar, nenhuma mutação vale (código de saída 2). Sem
   isso, um teste que já falhava faria todo defeito parecer "pego".
 - **Tempo limite:** cada suíte tem 120 s; um defeito que trava o laço (por exemplo, BitUnPack com largura 0) conta como "pego (os testes travaram)".
+- **Contagens de 21/10/2026 (depois da terceira revisão):** Game Boy 41, Color 53, GBA 73 e DS 89 defeitos (**256** ao todo), todos pegos por teste (a terceira revisão acrescentou 20 do GBA, da recarga do ponto de referência por eixo, da janela vertical e do fundo ligado no meio do quadro, e 1 do Color, o `DIV` inicial).
 - **Contagens de 20/10/2026 (depois da segunda revisão):** Game Boy 41, Color 52, GBA 53 e DS 89 defeitos (235 ao todo), todos pegos (a segunda revisão acrescentou mutações para o código novo e, no caminho, achou um teste do canal de onda do GBA que não ligava o som, então a mutação escapava, e o custo errado do acesso de 32 bits à SRAM) (a reescrita dos motores tornou três mutações do DS obsoletas, `RECUSADA`, e foram refeitas; 25 mutações novas cobrem o código novo). **Ressalva:** "pego (o build quebrou)" conta como pego; se um
   mutante simplesmente não compila, a contagem superestima a detecção por testes (separar mutante inválido de defeito detectado é trabalho futuro).
 
@@ -202,15 +205,16 @@ Legenda: ✓ verificado; — não verificado; n/a não se aplica. "Introdução"
 | Emerald | ✓ | ✓ | ✓ | — | só pela ROM | — | ✓ mGBA |
 | Diamond | ✓ | ✓ | ✓ | — | ✓ | n/a | ✓ melonDS (F5 corrigido) |
 | Pearl | ✓ | ✓ | ✓ (save antigo) | — | — | n/a | ✓ melonDS |
-| Platinum | ✓ | ✓ | — | — | — | n/a | ✓ melonDS |
-| HeartGold | ✓ | ✓ | — | — | — | n/a | ✓ melonDS |
-| SoulSilver | ✓ | ✓ | — | — | — | n/a | ✓ melonDS (F5 corrigido) |
+| Platinum | ✓ | ✓ | ✓ (3 combinações com o melonDS) | — | — | n/a | ✓ melonDS |
+| HeartGold | ✓ | ✓ | ✓ (3 combinações com o melonDS) | — | — | n/a | ✓ melonDS |
+| SoulSilver | ✓ | ✓ | ✓ (3 combinações com o melonDS) | — | — | n/a | ✓ melonDS (F5 corrigido) |
 | Black | ✓ | ✓ | ✓ | — | — | n/a | ✓ melonDS (F2 corrigido) |
-| White | ✓ | ✓ | — | — | — | n/a | ✓ melonDS (F2 corrigido) |
+| White | ✓ | ✓ | ✓ (3 combinações com o melonDS) | ✓ roteiro (comparação inconclusiva) | — | n/a | ✓ melonDS (F2 corrigido) |
 | Black 2 | ✓ | ✓ | ✓ | — | — | n/a | ✓ melonDS (F2 corrigido) |
-| White 2 | ✓ | ✓ | — | — | — | n/a | ✓ melonDS (F2 corrigido) |
+| White 2 | ✓ | ✓ | ✓ (3 combinações com o melonDS) | — | — | n/a | ✓ melonDS (F2 corrigido) |
 
 "Gravou" (já sem uso na tabela): salvou pelo menu do jogo, mas o CONTINUE depois de reabrir não foi anotado. "Imagem × referência": a imagem concorda com o mGBA (Game Boy, Color, GBA) ou com o melonDS (DS) nas cenas exercitadas pela revisão de [revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md); F1, F2 e F5 foram os defeitos de imagem achados lá e estão **corrigidos** (20/10/2026); desde então os nove jogos de DS, os cinco de GBA e Red, Blue e Yellow foram recomparados com busca de deslocamento de quadros (ver [conformidade-2026-10-20.md](conformidade-2026-10-20.md#cenas-de-jogo)). Red, Blue e Yellow: save real do usuário; FireRed a Emerald: save criado no jogo por roteiro e aberto nos dois motores; Pearl: save de outra sessão (não criado agora). "Só pela ROM": o endereço do deslocamento do relógio foi achado na ROM e testado em memória sintética, mas o jogo não foi rodado até mostrar a hora.
+"3 combinações com o melonDS" (21/10/2026): o nosso motor grava o save pelo menu do jogo e o nosso o abre; o nosso grava e o melonDS abre; o melonDS grava e o nosso abre; nos três o jogo continua do ponto salvo (ver [conformidade-2026-10-21.md](conformidade-2026-10-21.md#salvar-no-jogo-e-continuar-nos-jogos-de-ds)). "Batalha ✓ roteiro": a luta contra o Cheren foi jogada por roteiro nos dois motores, mas a comparação de imagens é inconclusiva (o RNG da batalha diverge).
 "AppImage" significa: gerado, ROM embutida conferida e executado sem janela. "Batalha" é uma batalha jogada pelo jogador (a luta de abertura do Oak não conta).
 
 ## Ferramentas de depuração fora do produto

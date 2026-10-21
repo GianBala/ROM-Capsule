@@ -3,6 +3,8 @@
 # resultados-fuzz-antes.txt tem as medidas de 18/10/2026 (limiar 8, sem som).
 # Linhas novas da segunda revisão: DS2D (mosaico e janela de OBJ, paleta estendida), DS3D (matriz de textura, pilha e matrizes, variantes de vértice, BOX/POS/VEC_TEST), DSCAP (captura de tela), DSRAS e DSTIM (efeito raster e tempo da linha),
 # DSCAPS (captura de som: memória idêntica bit a bit) e DSTMR (temporizadores: IF e controle idênticos; o contador só a poucas contagens). Nas linhas de captura e de BOX/POS/VEC_TEST 'iguais' é a memória ou o registrador.
+# Atualizado em 21/10/2026 (terceira revisão, run_all.sh 60 de novo): todas as linhas acima ficaram idênticas byte a byte; linhas novas: DS2DB (2D do motor B, a tela de baixo: 11 famílias, 60 sementes, 0 pixels de diferença).
+# Com 300 sementes (run_all.sh 300) tudo continua igual, salvo os defeitos do mGBA já registrados; a família de mistura de cores do GBA (limiar 8) teve 2 de 300 sementes acima do limiar, com diferença de até 9 níveis de 255 (5 bits contra 8): rast_all.sh usa o limiar 9.
 GBA  fundos de texto                                fam       1: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 GBA  fundos afins                                   fam       2: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 GBA  texto e afim com o mapa cruzando 64 KB         fam 2097153: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
@@ -46,6 +48,17 @@ DS2D 10 sprites + janelas 0, 1 e de OBJ             fam    8984: 60 sementes: ig
 DS2D texto + paleta estendida                       fam   16385: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 DS2D fundos estendidos + paleta estendida           fam   16388: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 DS2D 10 sprites afins, 256 cores, paleta estendida  fam   24328: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2DB texto                                          fam       1: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2DB afins                                          fam       2: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2DB estendidos e bitmap                            fam       4: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2DB texto + janelas                                fam      17: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2DB texto + mistura                                fam      33: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2DB texto + mosaico                                fam      65: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2DB texto + brilho principal                       fam     129: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2DB 10 sprites                                     fam    8968: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2DB 10 sprites afins, 256 cores, modos de OBJ      fam    7944: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2DB 10 sprites com mosaico de OBJ e de BG          fam    9032: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2DB 10 sprites + janelas 0, 1 e de OBJ             fam    8984: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 DS3D 14 polígonos, cor de vértice                 fam    8192: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 DS3D 3 polígonos, cor de vértice                  fam    8448: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 DS3D textura                                        fam    8449: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%

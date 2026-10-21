@@ -1,7 +1,7 @@
-# Guia da revisão de conformidade com as referências (para uma terceira revisão)
+# Guia da revisão de conformidade com as referências (para uma quarta revisão)
 
-Este guia explica **tudo o que foi feito** nas duas revisões de conformidade de 20/10/2026, **como** foi feito e **quais parâmetros** considerar se o usuário pedir uma terceira. Quem for continuar (outra conversa,
-outra pessoa) deve conseguir retomar só com ele, com [conformidade-2026-10-20.md](conformidade-2026-10-20.md) (os resultados) e com a pasta [analise-referencias-2026-10-18/](analise-referencias-2026-10-18/README.md) (as ferramentas).
+Este guia explica **tudo o que foi feito** nas três revisões de conformidade (as duas de 20/10/2026 e a de 21/10/2026), **como** foi feito e **quais parâmetros** considerar se o usuário pedir uma quarta. Quem for continuar (outra conversa,
+outra pessoa) deve conseguir retomar só com ele, com [conformidade-2026-10-20.md](conformidade-2026-10-20.md) e [conformidade-2026-10-21.md](conformidade-2026-10-21.md) (os resultados) e com a pasta [analise-referencias-2026-10-18/](analise-referencias-2026-10-18/README.md) (as ferramentas).
 
 ## 1. Para que serve e como ler
 
@@ -16,9 +16,10 @@ outra pessoa) deve conseguir retomar só com ele, com [conformidade-2026-10-20.m
 | --- | --- | --- | --- |
 | 1 (20/10/2026) | "preencher essas lacunas nos 4 consoles e garantir 100% de conformidade com a nossa referência" | vídeo (2D, 3D, sprites, janelas), som, temporização por ciclo de máquina do Game Boy e Color, APU, ROMs de teste de terceiros, cenas de jogo | 0 pixels de diferença nas famílias de vídeo (menos defeitos do mGBA e tons do DMG), Mooneye 60 de 75, som a 0,995 a 1,018 do nível da referência |
 | 2 (20/10/2026) | "tirando as divergências de propósito, mais uma revisão para garantir que os códigos estão parelhos com as referências" | CPU e ciclos por instrução, memória e E/S, DMA, temporizadores, BIOS, 3D (testes de caixa, pilhas), captura de tela e de som, instante de desenho da linha, objetos pré-desenhados, mosaico, modos de fundo, mixer | ver [a seção da segunda revisão](conformidade-2026-10-20.md#segunda-revisão-20102026); 46 commits |
+| 3 (21/10/2026) | "a terceira revisão de conformidade ... para garantir que a experiência de quem joga seja a mesma" | efeito raster do GBA (escrita de registrador em X ciclos de cada linha), janela vertical, fundo ligado no meio do quadro, DMA de HBlank, motor B do DS, HDMA por linha e interrupções do Game Boy, `DIV` do Color, salvar e continuar nos cinco jogos de DS que faltavam | ver [conformidade-2026-10-21.md](conformidade-2026-10-21.md); 4 correções, 5 commits de ferramentas e testes |
 
-Números finais (21/10/2026): `make test` 379 (GB), 480 (GBC), 529 (GBA) e 715 (DS) verificações; `make test-roms` GB 72/72, GBC 95/95, DS 23/23, GBA todas; capturas dos 20 jogos **IGUAIS** à referência; ASan e UBSan limpos nos testes, nos 20 jogos
-(1.400 quadros) e em 9 jogos com 5.000 quadros de apertos aleatórios; mutação com 235 defeitos plantados (GB 41, GBC 52, GBA 53, DS 89), **todos pegos**; `make docs-check` com 0 problemas.
+Números finais (21/10/2026, depois da terceira revisão): `make test` 379 (GB), 482 (GBC), 588 (GBA) e 717 (DS) verificações; `make test-roms` GB 72/72, GBC 95/95, DS 23/23, GBA todas; capturas dos 20 jogos **IGUAIS** à referência; ASan e UBSan limpos nos testes e nos 20 jogos
+(3.000 quadros nos de Game Boy e Color, 1.400 nos de GBA e DS, com entradas aleatórias); mutação com 256 defeitos plantados (GB 41, GBC 53, GBA 73, DS 89), **todos pegos por teste** (nenhum só por build quebrado); `make docs-check` com 0 problemas. (Os números da segunda revisão eram 379, 480, 529 e 715, e 235 defeitos, GB 41, GBC 52, GBA 53, DS 89.)
 
 ## 3. Regras de trabalho do usuário (valem sempre)
 
@@ -106,6 +107,9 @@ Baixadas por scripts do próprio projeto (`systems/*/scripts/fetch-*.sh`, com SH
 | Programas aleatórios de CPU | ARM, Thumb, SM83 e ARMv5; compara registradores, memória e **ciclos** a cada passo | [cpu/](analise-referencias-2026-10-18/cpu/README.md) |
 | DMA, temporizadores, E/S, BIOS | mesmo estado aplicado nos dois lados; compara resultado, ciclos, IF | [cpu/](analise-referencias-2026-10-18/cpu/README.md), `ds/tmr*`, `cmptmr.py` |
 | Programas dentro do emulador | um laço do ARM9 (copiado para a ITCM) mede o período da linha e do HBlank, ou escreve BG0HOFS e a OAM X ciclos depois de cada mudança de VCOUNT | `mk_timing.py`, `mk_raster.py`, `ds/tim*`, `ds/ras*`, `cmptim.py` |
+| Efeito raster do GBA (21/10) | o mesmo programa ARM na IWRAM dos dois lados escreve um registrador de vídeo X ciclos depois de cada mudança de VCOUNT (X de 0 a 1200); vale também com DMA de HBlank | `gba/rastprog.h`, `gba/rast_*`, `gba/dmar*`, `gba/winv*`, `gba/bgen*` |
+| HDMA por linha, interrupções e instruções do Game Boy (21/10) | progresso do HDMA a cada linha; instante de cada entrada nos vetores de interrupção; instrução por instrução com o tempo; comparação por quadro com 1 quadro mesmo com o LCD desligado | `cpu/gb/hdl*`, `hdt_*`, `vb_*`, `it_*`, `cenas/frames_*` |
+| Salvar e continuar no DS (21/10) | cada motor grava o save pelo menu do jogo com a mesma linha do tempo; o save de cada um abre nos dois | `cenas/continuar_ds.sh`, `cenas/salvar_hgss.sh`, `cenas/mash2.py` |
 | ROMs de terceiros | Mooneye, Blargg, acid2, jsmolka, rockwrestler; Gambatte e Mealybug só medidos | `make test-roms`, `mooneye_mgba.c`, `gb/runsuite.py` |
 | Cenas de jogo | as mesmas entradas nos dois lados; para cada quadro nosso, o melhor quadro da referência numa janela de ±150 (DS e GBA) ou ±120 (GB) | [cenas/](analise-referencias-2026-10-18/cenas/) (`cmp_ds.sh`, `cmp_game.sh`, `walkcmp.sh`, `newgame_ds.sh`, `sbs.py`) |
 | Testes de unidade | codificam os valores medidos na referência | `systems/*/tests/engine_test.c` |
@@ -154,6 +158,10 @@ Baixadas por scripts do próprio projeto (`systems/*/scripts/fetch-*.sh`, com SH
 | Sanitizadores | ressincronize `asan_tree` com `rsync` antes; compile cada jogo com `CFLAGS` dos sanitizadores; `detect_leaks=0` nos jogos longos |
 | Contagem de testes | os totais da documentação são as linhas `ok:` de `make test SYS=<sistema>` (some `engine_test`, `input_test`, `link_test`) |
 | Jogos | o nome da ROM tem espaços: sempre entre aspas (`"$ROM"`) |
+| GBA (raster) | a fase do laço do medidor difere em 3 ciclos entre o mGBA e o nosso motor (`RASPH_O=3`); o cache de linhas sujas do mGBA deixa pixels velhos (escreva `BG3HOFS` entre as linhas para forçar o redesenho) |
+| `mref` | a janela de busca padrão é de **±6** quadros (`--win`); os documentos falam em ±120 e ±150: passe `--win` |
+| Game Boy | `gb_run_frame` com o LCD desligado dura 2 quadros (o mGBA, 1): para comparar por quadro use `cenas/frames_ours.c` |
+| Save do DS | rode até o "Saving…" sumir (um save gravado no meio é incompleto e o jogo o trata como inválido) e **apague o `.sav` de trabalho antes de cada tentativa** (com um save, o roteiro cai em "Continue" e a linha do tempo muda) |
 
 ## 7. O que foi coberto e o que não foi
 
@@ -163,15 +171,15 @@ Legenda: **igual** = 0 de diferença medido; **±** = diferença conhecida e exp
 | --- | --- | --- | --- |
 | CPU e ciclos | igual em programas SM83; Mooneye 60/75; Gambatte medido (± nas bordas de sub-ciclo) | igual (ciclos, esperas, pré-busca) | igual (6.000 programas, ± defeitos do melonDS); **sem** cache e barramento (DS-27, decisão: não fazer) |
 | Memória e E/S | igual (DMG; CGB ± simplificações do mGBA) | igual | máscaras de leitura iguais; ± registradores iniciais (AUXSPICNT, ROMCTRL, matriz de recorte) e `DIVCNT`/`SQRTCNT` (decisão: igualar depois) |
-| DMA | HDMA e GDMA igual | igual (95% das configurações plausíveis; o resto, DMA de contagem 0) | 1.498/1.500 e 1.500/1.500; ± custo de barramento |
+| DMA | HDMA e GDMA igual; progresso do HDMA por linha igual (15 casos de HBlank); ± 8 contra ~7,5 ciclos por bloco; Gambatte `hdma`: 10 discordâncias em *speed change* e *wraps* | igual (95% das configurações plausíveis; o resto, DMA de contagem 0); raster por DMA de HBlank igual (17 alvos); **não** medido: DMA espalhado no tempo | 1.498/1.500 e 1.500/1.500; ± custo de barramento |
 | Temporizadores | igual (Mooneye) | 6.500/6.500 | IF e controle idênticos; contadores a poucas contagens |
-| Vídeo 2D | igual (± defeito do mGBA) | igual (± defeitos do mGBA) | igual; linha no HBlank, latch do `DISPCNT`, objetos pré-desenhados, mosaico de OBJ |
+| Vídeo 2D | igual (± defeito do mGBA) | igual (± defeitos do mGBA); instante de desenho da linha igual ao ciclo (raster de 14 registradores, X de 0 a 1200); janela vertical e fundo ligado no meio do quadro iguais | igual; linha no HBlank, latch do `DISPCNT`, objetos pré-desenhados, mosaico de OBJ; **motor B** igual (11 famílias × 30 sementes) |
 | Vídeo 3D | não se aplica | não se aplica | igual (18 famílias, BOX/POS/VEC_TEST, pilhas); ± FIFO e `GXSTAT` com tempo (DS-11) |
 | Captura de tela | não se aplica | não se aplica | igual (fonte B pela VRAM); **não**: fonte B pela FIFO da memória principal e modo de exibição 3 (decisão: igualar depois) |
 | Som | igual em nível (1,003 a 1,018); APU e Blargg iguais | nível 0,995 a 1,000; ± início do ruído | captura bit a bit; mixer, partida de canal e PSG iguais; ± reamostrador |
 | BIOS | não se aplica | igual (custo e resultado) | **não** comparado (o BIOS livre do melonDS não é oráculo) |
-| Saves | os saves reais abrem no mGBA; save e continuar verificados | ida e volta com o mGBA nos 5 jogos | Flash de 512 KB; continuar verificado só em parte (ver [conformidade](conformidade-2026-10-20.md#não-verificado)) |
-| Cenas de jogo | Red, Blue, Yellow, Gold, Silver, Crystal: poucos quadros acima de 0,5% (transições) | 0,00% em todos os pontos | 45 de 55 pontos em 0,00%; o resto até 1,01% (fase de animação) |
+| Saves | os saves reais abrem no mGBA; save e continuar verificados | ida e volta com o mGBA nos 5 jogos | Flash de 512 KB; salvar e continuar verificados nos nove jogos; nos cinco últimos (HeartGold, SoulSilver, White, White 2, Platinum) nas **três combinações** com o melonDS ([conformidade-2026-10-21.md](conformidade-2026-10-21.md#salvar-no-jogo-e-continuar-nos-jogos-de-ds)) |
+| Cenas de jogo | Red, Blue, Yellow, Gold, Silver, Crystal: poucos quadros acima de 0,5% (transições); **Crystal 640/641** (caixa "Boy/Girl"): fase do ciclo de 3 quadros do mapa, não resolvido | 0,00% em todos os pontos | 45 de 55 pontos em 0,00%; o resto até 1,01% (fase de animação); batalha do White: inconclusiva (RNG) |
 | Som ouvido, aparelho real, jogos até o fim | **não** | **não** | **não** |
 
 ## 8. Divergências de propósito e defeitos das referências
@@ -181,6 +189,7 @@ A lista completa, com os números, está em [conformidade-2026-10-20.md](conform
 - **Defeitos do mGBA que não foram copiados:** tile espelhado cortado pela borda de uma janela; sprite de prioridade de fundo aparecendo onde não devia; sprites escurecidos com a janela de OBJ e a mistura; ruído do GBA com o registrador de deslocamento a 15 passos; ciclo a mais em gravações na SRAM e em `SWP`; padrão de energização da RAM de onda; barramento da SRAM desligada.
 - **Defeitos do melonDS que não foram copiados:** `LDRH` desalinhado e `SWP` sem rotação; `STM` com a base na lista; leitura de `PC` + 8 com deslocamento por registrador; `EORS` com `LSR` ímpar mapeado para `ROR`; flag C de `MUL` indefinida; só captura de som dos mixers; leituras de 16 bits de alguns registradores.
 - **Diferenças de propósito do nosso lado:** tons do DMG 0/85/170/255 (iguais ao resultado do `dmg-acid2`), mistura do GBA em 5 bits, reamostragem para 44.100 Hz com passa-altas de 28 Hz, DS com CPU ideal (sem cache nem barramento).
+- **Achados da terceira revisão sobre as referências** ([detalhes](conformidade-2026-10-21.md#achados-sobre-as-próprias-referências)): o mGBA falha o Mooneye `boot_div-dmgABCmgb` e usa `DIV` inicial `0x2F` no Color (o aparelho: `0x1EAC`, pelos testes do Gambatte); o cache de linhas sujas do mGBA ignora o contador `enabled` do fundo; a mistura de 8 bits do mGBA difere até 9 níveis da de 5 bits do aparelho (limiar 9 no `rast_all.sh`); HDMA do mGBA com ~7,5 ciclos por bloco.
 - **Onde o aparelho é indefinido**, ficou o comportamento da referência (erro de pilha do 3D que ainda lê e grava, `VEC_TEST` fora de −1,0 a 1,0), dito no documento.
 
 ## 9. Decisões do usuário registradas
@@ -205,14 +214,15 @@ Além das decisões acima:
 - **DS-11:** FIFO de comandos do 3D com tempo e `GXSTAT` com tempo (hoje os comandos executam na hora).
 - **DS, valores de repouso:** `AUXSPICNT` (0x8000 no melonDS, 0 no nosso), `ROMCTRL` (0x20000000 contra 0) e a matriz de recorte inicial (zero contra identidade); o estado de 0x027FF880/884 (7 e 6 no nosso, 0 no melonDS) é o que o firmware real deixa.
 - **DS, resíduos:** 2 de 1.500 sementes de DMA; o Kyurem do título do White 2 (12,6% de diferença no quadro 1.100; a causa não foi achada; já existia no motor da primeira rodada); contadores dos temporizadores a poucas contagens.
-- **GBA:** DMA que roda inteiro de uma vez (o mGBA espalha no tempo); registradores r0 a r3 sujos depois de `CpuSet`; `MidiKey2Freq` em overflow; `SoundDriverGetJumpList` é impossível sem as rotinas do BIOS; **programas de efeito raster** como os do DS **não** foram feitos para o GBA (a linha do tempo foi medida, mas não escritas no meio da linha).
+- **GBA:** DMA que roda inteiro de uma vez (o mGBA espalha no tempo); registradores r0 a r3 sujos depois de `CpuSet`; `MidiKey2Freq` em overflow; `SoundDriverGetJumpList` é impossível sem as rotinas do BIOS; os **programas de efeito raster** do GBA foram feitos na terceira revisão (14 registradores, X de 0 a 1200, e por DMA de HBlank); o DMA espalhado no tempo **não** foi medido.
 - **GB e GBC:** saída do `HALT` e `STOP` com fração de ciclo de máquina; Gambatte (cerca de 50 testes só o mGBA passa) e Mealybug Tearoom (ambos falham, renderizadores por linha).
-- **Cenas:** batalhas do GBA e do DS não foram percorridas por roteiro; salvar e continuar em Platinum, HeartGold, SoulSilver, White e White 2 não foi verificado.
+- **Cenas:** batalhas do GBA e do DS não foram comparadas com sucesso (a do White, por roteiro, é inconclusiva por causa do RNG); salvar e continuar nos cinco jogos de DS que faltavam **foi verificado** em 21/10/2026.
+- **Terceira revisão, em aberto:** a caixa "Boy/Girl" do Crystal (quadros 640/641); o canal 2 do APU do Color (`ch2_init_reset_length_counter_timing_nr52_2`); Gambatte `hdma` (10 discordâncias); o ID do infravermelho do DS (só o Pokéwalker); o `gb_run_frame` de 2 quadros com o LCD desligado.
 
-## 11. Roteiro para uma terceira revisão
+## 11. Roteiro para a próxima revisão
 
 1. **Linha de base.** Recrie a pasta de trabalho (seção 4), compile as referências nas versões da seção 4.1, rode `build.sh` e `run_all.sh 60` e confira que o resultado **é igual** a [resultados-fuzz.txt](analise-referencias-2026-10-18/resultados-fuzz.txt). Se não for, descubra a causa (versão, ambiente) antes de seguir.
-2. **Escolha o alvo.** Candidatos, em ordem de valor para o jogador: (a) as decisões já tomadas (seção 9: `DIVCNT`/`SQRTCNT`, FIFO de exibição, cores); (b) as pendências da seção 10; (c) **ampliar** as famílias existentes (mais sementes, programas mais longos, novas combinações de bits, o motor B do DS depois das mudanças de latch e de HBlank);
+2. **Escolha o alvo.** Candidatos, em ordem de valor para o jogador: (a) as decisões já tomadas (seção 9: `DIVCNT`/`SQRTCNT`, FIFO de exibição, cores); (b) as pendências da seção 10; (c) **ampliar** as famílias existentes (mais sementes, programas mais longos, novas combinações de bits; o motor B do DS e o raster do GBA já foram feitos na terceira revisão);
    (d) rodar as mesmas verificações contra **versões novas** das referências; (e) as áreas "não" do mapa da seção 7.
 3. **Para cada área, defina as dimensões a medir** antes de escrever código: estado estático, **instante** (quando o jogo escreve), **fase** do quadro, **meio do quadro** (escritas no meio da linha), **casos de erro** e comportamento indefinido, **estado inicial** depois do boot, **ciclos**, **compatibilidade de save**, **desempenho**.
 4. **Siga o ciclo da seção 5.2** e as regras da seção 3. Registre achados que sejam defeitos da referência (seção 8) em vez de copiá-los.
@@ -236,3 +246,5 @@ make docs-check
 
 O `.git` do projeto não tinha commits até 21/10/2026. Durante as revisões, cada unidade foi commitada num repositório **sombra** (21 commits na primeira rodada e 46 na segunda, mais a base). Em 21/10/2026 o histórico foi criado no repositório do projeto: **15 commits que dividem a base** (raiz, código comum, cada emulador, os jogos, a documentação e as ferramentas) e, por cima, os 67 das duas revisões, com as mesmas mensagens, autor e datas (82 na criação). A série também está como patches em
 `~/Documents/Code/Pokemon-Native-commits/` (com um `LEIA-ME.txt`). **A partir daqui, os commits vão direto para o `.git` do projeto** (o repositório sombra deixou de ser a fonte); detalhes em [conformidade-2026-10-20.md](conformidade-2026-10-20.md#commits).
+
+**Terceira revisão (21/10/2026):** 9 commits direto no `.git` do projeto (4 correções: `BG2X`/`BG3X`, janela vertical, fundo ligado no meio do quadro, `DIV` do Color; 5 de ferramentas e testes: raster, DMA, motor B do DS, medidores do Game Boy e roteiros de salvar e continuar) e 1 de documentos; a lista está em [conformidade-2026-10-21.md](conformidade-2026-10-21.md#commits).

@@ -22,14 +22,15 @@ Os scripts usam `~/Documents/Code/Pokemon-Native` como `R` e procuram os executo
 git clone --depth 1 https://github.com/mgba-emu/mgba.git mgba
 cmake -S mgba -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_QT=OFF -DBUILD_SDL=OFF -DBUILD_LIBRETRO=OFF -DBUILD_SHARED=OFF -DBUILD_STATIC=ON -DBUILD_TEST=OFF \
       -DBUILD_SUITE=OFF -DBUILD_EXAMPLE=OFF -DUSE_EPOXY=OFF -DUSE_FFMPEG=OFF -DUSE_PNG=OFF -DUSE_ZLIB=OFF -DUSE_LIBZIP=OFF -DUSE_SQLITE3=OFF -DUSE_LUA=OFF \
-      -DUSE_EDITLINE=OFF -DUSE_DISCORD_RPC=OFF -DENABLE_SCRIPTING=OFF -DM_CORE_GB=ON -DM_CORE_GBA=ON
+      -DUSE_EDITLINE=OFF -DUSE_DISCORD_RPC=OFF -DENABLE_SCRIPTING=OFF -DM_CORE_GB=ON -DM_CORE_GBA=ON \
+      -DM_CORE_DS=OFF -DBUILD_GL=OFF -DBUILD_GLES2=OFF -DBUILD_GLES3=OFF -DUSE_ELF=OFF -DUSE_MINIZIP=OFF -DBUILD_UPDATER=OFF   # opções que também faltavam no mGBA de 21/10/2026
 ninja -C build
 D="-DENABLE_VFS -DENABLE_VFS_FD -DENABLE_DIRECTORIES -DENABLE_DEBUGGERS -DM_CORE_GB -DM_CORE_GBA -DUSE_PTHREADS -D_GNU_SOURCE"
 cc -O2 $D -I mgba/include -I build/include mref.c build/libmgba.a -o mref -lm -lpthread
 
 # melonDS (só o núcleo), em W/melon_ref
 git clone --depth 1 https://github.com/melonDS-emu/melonDS.git src
-cmake -S src -B build -G Ninja -DBUILD_QT_SDL=OFF -DENABLE_OGLRENDERER=OFF -DENABLE_JIT=OFF -DENABLE_GDBSTUB=OFF -DENABLE_LTO_RELEASE=OFF -DCMAKE_BUILD_TYPE=Release
+cmake -S src -B build -G Ninja -DBUILD_QT_SDL=OFF -DENABLE_OGLRENDERER=OFF -DENABLE_JIT=OFF -DENABLE_GDBSTUB=OFF -DENABLE_LTO_RELEASE=OFF -DUSE_CCACHE=OFF -DCMAKE_BUILD_TYPE=Release
 ninja -C build core teakra
 g++ -O2 -std=c++17 -DARCHITECTURE_x86_64=1 -Isrc/src -Isrc/src/teakra/include -Ibuild/src mref_ds.cpp build/src/libcore.a build/src/teakra/src/libteakra.a -o mref_ds -lpthread -lm
 ```

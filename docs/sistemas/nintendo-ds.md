@@ -90,7 +90,7 @@ O DS não usa `machine_hooks.h` nem o `main_single.c`: tem o seu `main.c` (duas 
 `engine_progs.h` já está pronto no projeto; só para regerá-lo (depois de mudar `engine_progs.txt`) é preciso o módulo Python `keystone`
 (`pip install keystone-engine`, num venv).
 
-Total de `make test SYS=nds`: 715 verificações. Um dos defeitos plantados é pego por tempo esgotado (o defeito trava o laço), por isso a verificação por
+Total de `make test SYS=nds`: 717 verificações. Um dos defeitos plantados é pego por tempo esgotado (o defeito trava o laço), por isso a verificação por
 mutação tem tempo limite.
 
 ## Critérios usados para criar este motor

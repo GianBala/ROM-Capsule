@@ -5,6 +5,8 @@ mesmas dos catálogos [analise-mgba-2026-10-18.md](analise-mgba-2026-10-18.md) e
 [revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md). Este documento diz o que mudou, **como foi medido**, o que ficou **de propósito diferente** e o que **não foi feito**.
 "100%" só é afirmado onde a medida diz 0 de diferença; onde não é, a tabela e as listas abaixo dizem quanto falta e por quê.
 
+> **Atualização de 21/10/2026:** a terceira revisão está em [conformidade-2026-10-21.md](conformidade-2026-10-21.md) (efeito raster do GBA, janela vertical, fundo ligado no meio do quadro, `DIV` do Color, motor B do DS, salvar e continuar nos jogos de DS). As contagens da seção "Verificações finais" abaixo valem para 20/10/2026; as atuais são GB 379, GBC 482, GBA 588 e DS 717.
+
 ## Resumo
 
 | Sistema | Antes (18/10) | Depois (20/10) |
@@ -259,7 +261,7 @@ Estes pontos **não** são lacunas esquecidas; são casos em que copiar a refer�
 
 ## Não verificado
 
-Som ouvido por uma pessoa; qualquer comparação com um aparelho real (a referência é emulador); batalhas e jogos jogados até o fim; salvar e continuar nos jogos listados em [testes-e-verificacao.md](testes-e-verificacao.md#matriz-do-que-foi-verificado);
+Som ouvido por uma pessoa; qualquer comparação com um aparelho real (a referência é emulador); batalhas e jogos jogados até o fim; salvar e continuar nos jogos que a [matriz](testes-e-verificacao.md#matriz-do-que-foi-verificado) marcava com "—" (**feito em 21/10/2026**, [conformidade-2026-10-21.md](conformidade-2026-10-21.md#salvar-no-jogo-e-continuar-nos-jogos-de-ds));
 efeitos de áudio que o roteiro de entradas não exercita (as quatro formas de saída direta do DS, só pelos testes de unidade); o BIOS real do ARM7 do DS (a tabela de volume foi conferida contra o BIOS livre do melonDS, não contra um dump).
 
 ## Como reproduzir

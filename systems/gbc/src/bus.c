@@ -86,7 +86,7 @@ bool gb_load(GB *g, const char *rom_path, const char *sav_path) {
     g->r[7] = 0x01; g->f = 0xB0;
     g->r[0] = 0x00; g->r[1] = 0x13; g->r[2] = 0x00; g->r[3] = 0xD8; g->r[4] = 0x01; g->r[5] = 0x4D;
   }
-  g->sysclk = 0xABCC;
+  g->sysclk = g->cgb ? 0x1EAC : 0xABCC; /* o contador interno de DIV logo depois da BIOS: 0xABCC no original (Mooneye boot_div-dmgABCmgb) e 0x1EAC no Color (Gambatte div/start_inc_*_cgb04c: o DIV lê 0x1E e, um ciclo de máquina depois, 0x1F) */
   g->io[0x00] = g->cgb ? 0x30 : 0x00; g->io[0x02] = 0x7E; g->io[0x46] = 0xFF; g->io[0x07] = 0xF8; g->io[0x0F] = 0x01;
   g->io[0x40] = 0x91; g->io[0x41] = 0x85; g->io[0x47] = 0xFC; if (!g->cgb) g->io[0x48] = g->io[0x49] = 0xFF;
   /* o vídeo logo depois da BIOS, em pleno VBlank: o Color na linha 144 (faltam 20 pontos), o original no fim da linha 153 (LY já lê 0, faltam 56) */

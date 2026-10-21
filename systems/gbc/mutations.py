@@ -30,4 +30,5 @@ M = [
  ('halt-ei-pendente', 'src/cpu.c', 'else if (!g->ime && !g->ei_delay) g->halt_bug = true;', 'else if (!g->ime) g->halt_bug = true;'),
  ('hdma-perde-bytes-no-desenho', 'src/bus.c', 'if (!((g->io[0x40] & 0x80) && g->ppu_phase == 1)) g->vram', 'if (1) g->vram'),
  ('hdma-bytes-por-ciclo', 'src/bus.c', 'else { /* 2 bytes por ciclo de máquina */ if (g->hdma_left) hdma_byte(g); if (g->hdma_left) hdma_byte(g);', 'else { /* 2 bytes por ciclo de máquina */ if (g->hdma_left) hdma_byte(g);'),
+ ('div-inicial-color', 'src/bus.c', 'g->sysclk = g->cgb ? 0x1EAC : 0xABCC;', 'g->sysclk = 0xABCC;'),
 ]

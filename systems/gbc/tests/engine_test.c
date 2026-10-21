@@ -87,6 +87,18 @@ int main(void) {
   W(0xFF4F, 1); W(0xFF70, 3);
   CHECK(g.vbk == 0 && g.svbk == 0, "...e a escrita neles é ignorada");
 
+  /* DIV logo depois da BIOS do Color: o contador interno vale 0x1EAC (no Game Boy original, 0xABCC). Medido pelos testes de aparelho real do Gambatte (div/start_inc_*_cgb04c): o
+   * programa "nop; jp 0x1000; 13 NOPs; ldh a,(04)" lê 0x1E e, com um NOP a mais (um ciclo de máquina), 0x1F */
+  for (int nops = 13; nops <= 14; nops++) {
+    load(0x00, 2, 0, true);
+    uint8_t head[4] = {0x00, 0xC3, 0x00, 0x10}, body[32]; int n = 0;
+    for (int i = 0; i < nops; i++) body[n++] = 0x00;
+    body[n++] = 0xF0; body[n++] = 0x04; body[n++] = 0xEA; body[n++] = 0x00; body[n++] = 0xC0; body[n++] = 0x18; body[n++] = 0xFE; /* ldh a,(04) ; ld (C000),a ; jr -2 */
+    put_code(0x100, head, 4); put_code(0x1000, body, n);
+    run_frame();
+    CHECK(R(0xC000) == (nops == 13 ? 0x1E : 0x1F), nops == 13 ? "Color: DIV lido logo depois do boot vale 0x1E (Gambatte div/start_inc_1_cgb04c)" : "Color: um ciclo de máquina depois, DIV vale 0x1F (Gambatte div/start_inc_2_cgb04c)");
+  }
+
   puts("== bancos de VRAM e WRAM");
   load(0x00, 2, 0, true);
   W(0x8000, 0x11); W(0xFF4F, 1);

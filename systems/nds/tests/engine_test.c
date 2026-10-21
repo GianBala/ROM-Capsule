@@ -1675,7 +1675,7 @@ static void spu_tests(void) {
   CHECK(peak(0, 0) == 0 && peak(1, 0) == 0, "alto-falantes desligados (POWCNT2 bit 0): silêncio");
   G.powcnt2 = 1;
 
-  /* canal 1 fora da mistura (bit 12 do SOUNDCNT) só sai pela saída direta (bits 8-9 e 10-11), com um oitavo do peso da mistura */
+  /* canal 1 fora da mistura (bit 12 do SOUNDCNT) só sai pela saída direta (bits 8-9 e 10-11), com o mesmo peso da mistura */
   spu_setup();
   spu_channel(1, 127 | (64u << 16) | (1u << 27) | (1u << 31), 0x02000800, 0xFC00, 0, 4);
   nds_run_frame(&G);
@@ -1690,11 +1690,12 @@ static void spu_tests(void) {
   spu_channel(1, 127 | (64u << 16) | (1u << 27) | (1u << 31), 0x02000800, 0xFC00, 0, 4);
   nds_run_frame(&G);
   int dir_l = peak(0, 100), dir_r = peak(1, 100);
-  CHECK(dir_l > 0 && dir_r > 0 && dir_l * 6 < mix_l && dir_l * 10 > mix_l, "saída direta do canal 1 (esquerda e direita): cerca de um oitavo da mistura");
+  CHECK(dir_l > 0 && dir_r > 0 && dir_l == mix_l, "saída direta do canal 1 (esquerda e direita): o mesmo peso que o canal teria na mistura");
 
   /* captura 0: grava a mistura do lado esquerdo na memória, 8 bits, uma vez só, no ritmo do timer do canal 1 */
   spu_setup();
   spu_channel(0, 127 | (64u << 16) | (1u << 27) | (1u << 31), 0x02000800, 0xFC00, 0, 4);
+  nds_run_frame(&G);                            /* o canal já está tocando (os primeiros passos depois da partida são mudos) */
   W7H(0x04000418, 0xFC00);                      /* timer do canal 1: 1024 contagens por amostra */
   W7(0x04000510, 0x02000900);
   W7H(0x04000514, 4);                           /* 4 palavras */

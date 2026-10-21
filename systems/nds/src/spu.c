@@ -39,6 +39,7 @@ static void chan_start(NDS *n, int ch) {
   c->lfsr = 0x7FFF;
   c->psg_pos = 0;
   int fmt = (cnt >> 29) & 3;
+  c->start_delay = fmt == 3 ? 0 : fmt == 2 ? 10 : 2;
   if (fmt == 2) {
     uint32_t sad = r32(ch * 16 + 4) & 0x7FFFFFC;
     c->adpcm_pred = (int16_t)bus7_rd16(n, sad);
@@ -54,10 +55,11 @@ static void chan_advance(NDS *n, int ch) {
   uint32_t cnt = r32(ch * 16);
   int fmt = (cnt >> 29) & 3, rep = (cnt >> 27) & 3;
   uint32_t sad = r32(ch * 16 + 4) & 0x7FFFFFC, pnt = r16(ch * 16 + 0xA), len = r32(ch * 16 + 0xC) & 0x3FFFFF;
+  if (c->start_delay > 0 && fmt != 3) { c->start_delay--; return; }
   if (fmt == 3) {
     if (ch >= 8 && ch <= 13) {
       int duty = (cnt >> 24) & 7;
-      c->cur = (c->psg_pos < duty + 1 && duty != 7) ? 0x7FFF : -0x7FFF;
+      c->cur = (duty != 7 && c->psg_pos >= 7 - duty) ? 0x7FFF : -0x7FFF; /* o trecho alto fica no fim do período */
       c->psg_pos = (c->psg_pos + 1) & 7;
     } else if (ch >= 14) {
       bool carry = c->lfsr & 1;
@@ -98,7 +100,7 @@ static void chan_advance(NDS *n, int ch) {
     if (nib & 4) diff += step;
     c->adpcm_pred += (nib & 8) ? -diff : diff;
     if (c->adpcm_pred > 32767) c->adpcm_pred = 32767;
-    if (c->adpcm_pred < -32768) c->adpcm_pred = -32768;
+    if (c->adpcm_pred < -32767) c->adpcm_pred = -32767;
     c->adpcm_idx += IDX_ADJ[nib & 7];
     if (c->adpcm_idx < 0) c->adpcm_idx = 0;
     if (c->adpcm_idx > 88) c->adpcm_idx = 88;
@@ -158,25 +160,30 @@ void spu_tick(NDS *n, int64_t when) {
     for (int ch = 0; ch < 16; ch++) {
       SpuChan *c = &s->ch[ch];
       if (!c->on) continue;
+      uint32_t cnt = r32(ch * 16);
+      int fmt = (cnt >> 29) & 3;
+      if (fmt != 3 && (((r32(ch * 16 + 0xC) & 0x1FFFFF) + r16(ch * 16 + 0xA)) << 2) < 16) continue; /* dado de menos de 16 bytes: o canal fica mudo e parado */
+      if (c->key_on) { chan_start(n, ch); c->key_on = false; }
       int64_t per = period_of(n, ch);
       if (per < 4) per = 4;
       c->acc -= MIX_PERIOD;
       while (c->acc <= 0 && c->on) { c->acc += per; chan_advance(n, ch); }
-      uint32_t cnt = r32(ch * 16);
+      cnt = r32(ch * 16);
       int vol = cnt & 127, shift = (cnt >> 8) & 3, pan = (cnt >> 16) & 127;
-      static const int SH[4] = {0, 1, 2, 4};
+      static const int VS[4] = {4, 3, 2, 0}; /* o divisor 1, 2, 4 ou 16 vira um deslocamento à esquerda, sem perder bits */
       if (vol == 127) vol = 128;
       if (pan == 127) pan = 128;
-      int64_t v = ((int64_t)c->cur * vol) >> 7 >> SH[shift];
+      int64_t v = ((int64_t)c->cur << VS[shift]) * vol;
       if (ch == 1 || ch == 3) { out[ch / 2] = v; pan13[ch / 2] = pan; }
       if ((ch == 1 && (scnt & 0x1000)) || (ch == 3 && (scnt & 0x2000))) continue; /* fora da mistura: o canal só sai pela saída direta ou pela captura */
-      lmix += (v * (128 - pan)) >> 7;
-      rmix += (v * pan) >> 7;
+      lmix += (v * (128 - pan)) >> 10;
+      rmix += (v * pan) >> 10;
     }
     /* captura de som: grava a mistura, antes do volume geral */
-    cap_run(n, 0, lmix > 32767 ? 32767 : lmix < -32768 ? -32768 : (int32_t)lmix);
-    cap_run(n, 1, rmix > 32767 ? 32767 : rmix < -32768 ? -32768 : (int32_t)rmix);
-    /* a saída de cada lado é a mistura, o canal 1, o canal 3 ou os dois; o canal direto pesa um oitavo do que pesaria na mistura */
+    { int64_t cl = lmix >> 8, cr = rmix >> 8;
+      cap_run(n, 0, cl > 32767 ? 32767 : cl < -32768 ? -32768 : (int32_t)cl);
+      cap_run(n, 1, cr > 32767 ? 32767 : cr < -32768 ? -32768 : (int32_t)cr); }
+    /* a saída de cada lado é a mistura, o canal 1, o canal 3 ou os dois (o canal direto pesa o mesmo que pesaria na mistura) */
     switch (scnt & 0x0300) {
     case 0x0000: lsum = lmix; break;
     case 0x0100: lsum = (out[0] * (128 - pan13[0])) >> 10; break;
@@ -191,8 +198,8 @@ void spu_tick(NDS *n, int64_t when) {
     }
     int mv = scnt & 127;
     if (mv == 127) mv = 128;
-    lsum = (lsum * mv) >> 7;
-    rsum = (rsum * mv) >> 7;
+    lsum = ((lsum * mv) >> 7) >> 8;
+    rsum = ((rsum * mv) >> 7) >> 8;
   }
   /* SOUNDBIAS soma o nível de repouso (0x200 não muda nada); o alto-falante desligado no POWCNT2 dá silêncio */
   int64_t bias = ((int64_t)(r16(0x104) & 0x3FF) << 6) - 0x8000;
@@ -243,8 +250,8 @@ void spu_write(NDS *n, uint32_t off, uint32_t v, int size) {
       int ch = o >> 4;
       bool was = n->spu.raw[o] & 0x80;
       n->spu.raw[o] = b;
-      if (!was && (b & 0x80)) chan_start(n, ch);
-      else if (was && !(b & 0x80)) n->spu.ch[ch].on = false;
+      if (!was && (b & 0x80)) { n->spu.ch[ch].on = true; n->spu.ch[ch].key_on = true; }
+      else if (was && !(b & 0x80)) { n->spu.ch[ch].on = false; n->spu.ch[ch].key_on = false; }
     } else if (o == 0x108 || o == 0x109) { /* SNDCAPxCNT: o bit 7 liga e começa do início; o bit 0 (somar o canal) só vale ligado */
       SpuCap *c = &n->spu.cap[o - 0x108];
       if ((b & 0x80) && !(c->cnt & 0x80)) {

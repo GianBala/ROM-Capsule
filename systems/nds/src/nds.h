@@ -68,6 +68,8 @@ typedef struct {
   int32_t cur;                    /* amostra atual (16 bits com sinal) */
   int32_t adpcm_pred, adpcm_idx, adpcm_loop_pred, adpcm_loop_idx;
   uint32_t adpcm_hdr_done;
+  bool key_on;                    /* o enable foi escrito: o canal começa (e lê a memória) no próximo passo do mixer */
+  int start_delay;                /* passos de timer sem dado depois da partida: 2 no PCM, 10 no ADPCM (o cabeçalho conta como 8 amostras), 0 no PSG e no ruído */
   uint16_t lfsr;
   int psg_pos;
 } SpuChan;

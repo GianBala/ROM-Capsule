@@ -125,7 +125,7 @@ jogo de referência), compila, roda as suítes e diz, para cada defeito, "pego" 
 - **A base tem de passar:** antes de tudo, o harness roda a base sem defeito; se ela falhar, nenhuma mutação vale (código de saída 2). Sem
   isso, um teste que já falhava faria todo defeito parecer "pego".
 - **Tempo limite:** cada suíte tem 120 s; um defeito que trava o laço (por exemplo, BitUnPack com largura 0) conta como "pego (os testes travaram)".
-- **Contagens de 20/10/2026:** Game Boy 39, Color 48, GBA 43 e DS 72 defeitos, todos pegos (a reescrita dos motores tornou três mutações do DS obsoletas, `RECUSADA`, e foram refeitas; 25 mutações novas cobrem o código novo). **Ressalva:** "pego (o build quebrou)" conta como pego; se um
+- **Contagens de 20/10/2026 (depois da segunda revisão):** Game Boy 41, Color 52, GBA 53 e DS 89 defeitos (235 ao todo), todos pegos (a segunda revisão acrescentou mutações para o código novo e, no caminho, achou um teste do canal de onda do GBA que não ligava o som, então a mutação escapava, e o custo errado do acesso de 32 bits à SRAM) (a reescrita dos motores tornou três mutações do DS obsoletas, `RECUSADA`, e foram refeitas; 25 mutações novas cobrem o código novo). **Ressalva:** "pego (o build quebrou)" conta como pego; se um
   mutante simplesmente não compila, a contagem superestima a detecção por testes (separar mutante inválido de defeito detectado é trabalho futuro).
 
 **Como acrescentar uma mutação:** ache o trecho que um teste deveria proteger, escreva a troca que o quebra, rode
@@ -178,6 +178,9 @@ Além dos níveis acima, há um teste **diferencial** (18/10/2026, ampliado em 2
 **Resultado de 20/10/2026:** 0 pixels de diferença (60 sementes por família) em todas as famílias de 2D e 3D do DS, de fundos, bitmap e sprites do GBA e de fundo, rolagem e janela do Game Boy e do Color; as exceções são defeitos do próprio mGBA e os tons do DMG ([divergências](conformidade-2026-10-20.md#divergências-de-propósito)).
 Os testes Mooneye (75 ROMs) foram rodados também no mGBA: nosso motor 60 de 75 (DMG e CGB), mGBA 57 e 55, **0** testes que o mGBA passa e o nosso não (eram 32 e 30).
 Também há a comparação de **cenas de jogo** com busca do melhor deslocamento de quadros (ver o documento de conformidade).
+**Segunda revisão (20/10/2026):** o diferencial passou a cobrir o que o jogador sente além da imagem e do som: **programas aleatórios** (ARM, Thumb, SM83, ARMv5) com a contagem de **ciclos** a cada passo, DMA, temporizadores, chamadas do BIOS e leitura da E/S ([cpu/](analise-referencias-2026-10-18/cpu/README.md)); no DS,
+os testes de caixa, posição e vetor e as pilhas de matriz do 3D, a captura de tela e de som, o tempo da linha e **programas que escrevem em instantes escolhidos da linha** (efeito raster), os temporizadores, e famílias novas de 2D e 3D (mosaico e janela de OBJ, paleta estendida, modos 6 e 7, matriz de textura, variantes de comando de vértice, texturas de todos os tamanhos). Os resultados estão na seção
+[segunda revisão](conformidade-2026-10-20.md#segunda-revisão-20102026) do documento de conformidade e o comando `docs/analise-referencias-2026-10-18/run_all.sh 60` os reproduz.
 
 ## Matriz do que foi verificado
 

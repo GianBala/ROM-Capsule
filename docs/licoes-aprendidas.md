@@ -12,7 +12,7 @@ Os defeitos de cada motor estão também nas páginas de [sistemas/](sistemas/);
 | **Medir pelo mesmo critério dos dois lados.** O nível do som parecia 7% (FireRed) e 18% (Emerald) baixo; a referência entrega o nível médio do conversor e o nosso motor o remove, então um sinal com envelope parecia mais fraco. Com o mesmo passa-altas nos dois, as razões foram 1,00 e 1,01 | conformidade de 20/10/2026, [conformidade-2026-10-20.md](conformidade-2026-10-20.md) |
 | **Comparar cenas de jogo com busca de deslocamento de quadros.** Dois emuladores com temporização diferente mostram a mesma tela em quadros vizinhos; sem a busca, um fade parece um defeito de imagem (ou um defeito parece um fade). Foi assim que se separou "fase da animação" de "imagem errada" e se achou a tela de baixo do título de Black e White com lixo | idem |
 | **Um buffer de pilha não inicializado é um defeito de imagem que depende do modo.** A captura de tela do DS lia a linha de 2D que só era calculada nos modos 0 e 1; com o motor A em modo de exibição da VRAM (título de Black e White) a captura gravava lixo. Nenhum teste de vídeo passava por esse modo | idem |
-| **Rodar os jogos sob ASan e UBSan depois de reescrever um motor, não só as suítes.** Achou um deslocamento de valor negativo no mixer novo do GBA e outro, antigo, no salto Thumb | idem |
+| **Rodar os jogos sob ASan e UBSan depois de reescrever um motor, não só as suítes.** Achou um deslocamento de valor negativo no mixer novo do GBA e outro, antigo, no salto Thumb; na segunda revisão, o mesmo erro no mixer novo do DS (`valor << n` com valor negativo: multiplicar por `1 << n`) | idem |
 | **Uma tabela de dados pode não ser o que parece.** A tabela de volume do BIOS do DS tinha o formato de uma curva, mas é a mantissa do volume por faixa (o driver divide por 1, 2, 4 ou 16 conforme a faixa do índice). A tabela de outro projeto serviu para descobrir a estrutura, e uma fórmula curta reproduziu os 724 valores sem copiá-los | idem |
 | **Verificação sem a comparação certa não vale.** Uma verificação antiga dizia que o relógio do Ruby "mostrou a hora do PC (10:00 AM)", mas 10:00 AM é o padrão da tela de acertar o relógio | correção em [data-e-hora.md](data-e-hora.md) |
 | **Um script de verificação não pode reaproveitar a saída de execuções anteriores.** O `capturas.sh` mantinha as imagens antigas e dizia "IGUAIS" com o jogo falhando; hoje apaga tudo no começo, exige as 60 imagens e sai com erro | revisão independente de 18/10 |
@@ -35,6 +35,12 @@ Os defeitos de cada motor estão também nas páginas de [sistemas/](sistemas/);
 | **Valide a referência antes de acusar o motor.** O mGBA abriu o Red em modo Super Game Boy (imagem de 256x224), o Yellow em modo Color, com volume 0; o melonDS começou à meia-noite de 1/1/2000. Quatro vezes a diferença era da referência | revisão de fidelidade de 18/10 |
 | **Leia o código de saída do executor.** O modo sem janela aceita 256 apertos e 64 capturas e sai com a mensagem de uso se passarem; um script que só procurava diferenças dizia "0 diferenças" | revisão de fidelidade de 18/10 |
 | **Comentário "medido no aparelho" sem aparelho é afirmação falsa.** Escrever "documentado, não conferido num aparelho" | revisão do DS |
+| **Compare o *instante*, não só o estado.** Em 60 sementes por família o 2D do DS dava 0 de diferença, mas o motor desenhava a linha no começo dela e o melonDS no HBlank, 48 ciclos do barramento depois: uma escrita logo depois do início da linha caía na linha seguinte. Só um programa do ARM9 que escreve um registrador X ciclos depois de cada mudança de VCOUNT (`mk_raster.py`) mostrou | segunda revisão de 20/10 |
+| **A fase do quadro do harness é parte do teste.** O `RunFrame` do melonDS termina no fim da linha 262 e o do nosso motor no começo do VBlank: o latch de duas linhas do `DISPCNT` fazia as linhas 0 e 1 da captura diferirem só pelo harness. Alinhe a fase antes de acusar o motor | segunda revisão |
+| **`make capturas` compara os binários que já existem.** Depois de recompilar os 20 jogos (`make all-games`), três hashes mudaram (FireRed, White 2): o "IGUAIS" anterior era de binários velhos. Recompile antes de comparar e confira a imagem nova contra a referência (mGBA e melonDS) antes de refazer a impressão digital | segunda revisão |
+| **A referência também tem defeitos: filtre o gerador antes de acusar o motor.** O melonDS não gira o `LDRH` desalinhado, grava o valor errado em `STM` com a base na lista, lê PC + 8 com deslocamento por registrador e só implementa a captura dos mixers; o mGBA dobra +1 ciclo em alguns acessos à SRAM. Cada um foi documentado e o gerador passou a evitá-lo | segunda revisão |
+| **Um harness de DS que lê pelo barramento da CPU não vê o que o DMA escreveu.** A DTCM em 0x03000000 esconde a WRAM compartilhada: 100 de 100 sementes "diferentes" eram o harness; leia pelo acesso de DMA | segunda revisão |
+| **Escrever 8 bits na VRAM do DS nem sempre vale.** O harness gravava a VRAM de 8 em 8 bits e os dois lados tratam o caso de forma diferente: grave em 16 bits | segunda revisão |
 
 ## Empacotamento e desktop
 
@@ -80,6 +86,10 @@ Os defeitos de cada motor estão também nas páginas de [sistemas/](sistemas/);
 | DS | "A communication error has occurred" | biblioteca WL sem chip Wi-Fi e CRC16 do firmware errado |
 | DS | registrador de 16 bits escrito como palavra apagava a vizinha | máscara de bytes do acesso em todo registrador |
 | DS | estado salvo do depurador dava comportamento absurdo | estado mutável em `static` (o SPU); estado antigo depois de mudar a struct |
+| DS | `BOX_TEST` dava verdadeiro para caixas que o melonDS descarta | o teste era "todos os cantos fora do mesmo plano"; passou a recortar as seis faces |
+| DS | uma camada ligada no `DISPCNT` aparecia duas linhas cedo demais; o mosaico de OBJ não existia | ligar fundos e OBJ só vale duas linhas depois; mosaico de OBJ (vertical e horizontal) implementado |
+| DS | o som do canal PCM começava dois passos cedo e a saída direta do canal 1 pesava um oitavo | os canais PCM e ADPCM começam mudos por 2 e 10 passos; a saída direta pesa o mesmo da mistura |
+| GB | um opcode ilegal executava como NOP | trava o aparelho no mesmo endereço, como o hardware |
 
 ## Relógio
 

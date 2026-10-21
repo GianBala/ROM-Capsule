@@ -29,12 +29,12 @@ Todo o estado do console mora na struct `NDS` (só três buffers de rascunho do 
 | `nds.h` | tipos, constantes e a struct `NDS` com CPUs, memórias, vídeo, som, cartão e Wi-Fi |
 | `cpu.c` | um interpretador para os dois processadores: ARM946E-S (ARMv5TE: CLZ, BLX, aritmética saturada, CP15 com ITCM e DTCM) e ARM7TDMI (ARMv4T), separados pelo campo `is9` |
 | `mem.c` | barramentos do ARM9 e do ARM7: RAM principal, WRAM compartilhada (WRAMCNT), TCM, os bancos de VRAM mapeáveis, registradores de E/S e a janela do Wi-Fi |
-| `sys.c` | boot direto sem BIOS, temporizadores, DMA, interrupções, FIFO de IPC entre as CPUs, divisor e raiz quadrada por hardware, e o avanço de um quadro |
+| `sys.c` | boot direto sem BIOS (a área de boot da memória principal como a do melonDS, com o ID do chip pelo tamanho arredondado), temporizadores, DMA, interrupções, FIFO de IPC entre as CPUs, divisor e raiz quadrada por hardware, e o avanço de um quadro: cada linha dura 2130 ciclos do barramento e **o HBlank começa no ciclo 1584, quando a linha é desenhada**, e só então dispara o DMA de HBlank |
 | `bios.c` | BIOS simulada (HLE): as chamadas SWI que os jogos usam (descompressão, CRC16, divisão, BitUnPack, Huffman...) |
 | `cart.c` | cartão (leitura da ROM por comando), save Flash por SPI, firmware sintético, o controlador de toque (TSC) e o relógio (RTC) no barramento SPI |
-| `ppu.c` | os dois motores 2D (A e B) em 6 bits por canal como o aparelho: fundos de texto, afins e estendidos, objetos, janelas com estado por linha, mistura com o alfa do pixel 3D, efeitos de cor e brilho mestre, modos de exibição (2D, VRAM) e a captura de tela |
-| `gpu3d.c` | motor 3D por software em **aritmética inteira**, como o aparelho: comandos de geometria, pilhas de matrizes, iluminação bit a bit, recorte nos seis planos, rasterizador com interpolação de W, textura (inclusive 4x4), translucidez, sombras, bordas, névoa, anti-serrilhado, W-buffer |
-| `spu.c` | 16 canais de som (PCM, ADPCM, ruído, PSG) com volume e pan; captura de som (as duas unidades gravam a mistura na memória, como o driver de som do NitroSDK usa para o eco), saída direta dos canais 1 e 3, SOUNDBIAS e silêncio pelo POWCNT2 |
+| `ppu.c` | os dois motores 2D (A e B) em 6 bits por canal como o aparelho: fundos de texto, afins, estendidos e o bitmap grande (modos 0 a 7), objetos (**desenhados no HBlank da linha anterior**, com mosaico), janelas com estado por linha, mistura com o alfa do pixel 3D, efeitos de cor e brilho mestre, modos de exibição (2D, VRAM) e a captura de tela; **ligar camadas no `DISPCNT` só vale duas linhas depois** |
+| `gpu3d.c` | motor 3D por software em **aritmética inteira**, como o aparelho: comandos de geometria, pilhas de matrizes (ponteiro de 6 bits, com o erro que ainda lê e grava), `BOX_TEST` pelo recorte das seis faces, iluminação bit a bit, recorte nos seis planos, rasterizador com interpolação de W, textura (inclusive 4x4), translucidez, sombras, bordas, névoa, anti-serrilhado, W-buffer |
+| `spu.c` | 16 canais de som (PCM, ADPCM, ruído, PSG) com volume e pan na aritmética do melonDS (deslocamento, `>> 10` do pan, `>> 8` no fim), partida adiada para o passo do mixer e passos mudos no começo dos canais PCM e ADPCM; captura de som (as duas unidades gravam a mistura na memória, como o driver de som do NitroSDK usa para o eco), saída direta dos canais 1 e 3, SOUNDBIAS e silêncio pelo POWCNT2 |
 | `wifi.c` | o chip Wi-Fi sem rede: só o que a biblioteca WL dos jogos confere ao iniciar |
 | `layout.c/.h` | posição das duas telas e conversão do mouse em ponto de toque |
 | `main.c` | janela, as duas texturas, mouse como caneta, menu, turbo, volume, reinício da máquina |
@@ -82,15 +82,15 @@ O DS não usa `machine_hooks.h` nem o `main_single.c`: tem o seu `main.c` (duas 
 | Teste | O que cobre | Checagens |
 | --- | --- | --- |
 | `input_test` | teclado, controle, remapeamento, menu, turbo, configurações, disposição das duas telas e conversão do mouse em toque (controle virtual do SDL e eventos simulados) | 279 |
-| `engine_test` | CPU ARMv4 e ARMv5 com programas escritos à mão (`systems/nds/tests/engine_progs.txt`, montados em `engine_progs.h` por `systems/nds/scripts/gen-test-progs.py`), memória e TCM, `LDM`/`STM` vazios, IRQ e IPC, temporizadores e DMA, divisão e raiz, RTC e SPI, Wi-Fi e firmware, save, cartão, boot, 2D, 3D, som e BIOS | 408 |
+| `engine_test` | CPU ARMv4 e ARMv5 com programas escritos à mão (`systems/nds/tests/engine_progs.txt`, montados em `engine_progs.h` por `systems/nds/scripts/gen-test-progs.py`), memória e TCM, `LDM`/`STM` vazios, IRQ e IPC, temporizadores e DMA, divisão e raiz, RTC e SPI, Wi-Fi e firmware, save, cartão, boot, 2D (inclusive o atraso do `DISPCNT`, os objetos pré-desenhados e o mosaico de OBJ, com programas do ARM9 que escrevem no meio do quadro), 3D (pilhas, `BOX_TEST`, `VEC_TEST`), som e BIOS | 436 |
 | `make test-roms` (`nds_roms`) | ROM de teste de terceiros: rockwrestler (SHA-256 fixo em `systems/nds/scripts/fetch-nds-tests.sh`; baixada para `build/`, nunca versionada; sem licença declarada) | 23 de 23 |
 | `make GAME=Diamond e2e` | Xephyr e python-xlib: o clique do mouse na tela de baixo vira o toque que o jogo registra | passa no Diamond |
-| `common/scripts/mutation-check.py nds` | 72 defeitos (divisão por zero, prescaler, FIFO, DMA, CLZ, Flash, toque, CRC do firmware, Wi-Fi, TCM, `LDM` vazio, boot da WRAM, prioridade de objetos, 3D, som, BIOS, mapa do toque, registradores escritos por byte, IRQ do teclado, tamanho e trava do save, RTC, captura de tela, tabela de volume do BIOS, captura de som...) | todos pegos |
+| `common/scripts/mutation-check.py nds` | 89 defeitos (divisão por zero, prescaler, FIFO, DMA, CLZ, Flash, toque, CRC do firmware, Wi-Fi, TCM, `LDM` vazio, boot da WRAM, prioridade de objetos, 3D, som, BIOS, mapa do toque, registradores escritos por byte, IRQ do teclado, tamanho e trava do save, RTC, captura de tela, tabela de volume do BIOS, captura de som...) | todos pegos |
 
 `engine_progs.h` já está pronto no projeto; só para regerá-lo (depois de mudar `engine_progs.txt`) é preciso o módulo Python `keystone`
 (`pip install keystone-engine`, num venv).
 
-Total de `make test SYS=nds`: 670 verificações. Um dos defeitos plantados é pego por tempo esgotado (o defeito trava o laço), por isso a verificação por
+Total de `make test SYS=nds`: 715 verificações. Um dos defeitos plantados é pego por tempo esgotado (o defeito trava o laço), por isso a verificação por
 mutação tem tempo limite.
 
 ## Critérios usados para criar este motor

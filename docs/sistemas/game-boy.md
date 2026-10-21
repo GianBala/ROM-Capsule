@@ -9,7 +9,7 @@ O núcleo reproduz o hardware o bastante para rodar o jogo sem boot ROM. Desde 2
 
 | Área | O que faz |
 | --- | --- |
-| CPU SM83 | 256 opcodes + 256 do prefixo CB; flags Z N H C; DAA; EI com efeito após a próxima instrução (um `EI` logo depois de outro não adia); HALT com o halt bug; STOP tratado como NOP; opcodes ilegais registrados em `illegal_op` |
+| CPU SM83 | 256 opcodes + 256 do prefixo CB; flags Z N H C; DAA; EI com efeito após a próxima instrução (um `EI` logo depois de outro não adia); HALT com o halt bug (que não vale com um `EI` pendente: o byte seguinte não se repete); STOP tratado como NOP; **os 11 opcodes ilegais travam o aparelho** no mesmo endereço, com as interrupções desligadas (`illegal_op`) |
 | Ciclos | cada leitura e escrita da CPU é um ciclo de máquina (`gb_cpu_read`, `gb_cpu_write`) e avança timer, DMA de OAM e vídeo; ciclos internos de `CALL`, `PUSH`, `ADD SP,e` e desvios são passos extras (`mstep`); despacho de interrupção = 5 ciclos |
 | Estado pós-boot | A=01 F=B0 BC=0013 DE=00D8 HL=014D SP=FFFE PC=0100; LCDC=91, STAT=85, BGP=FC, OBP0/1=FF, TAC=F8, IF=01, contador interno do DIV = ABCC |
 | Memória | ROM 0000–7FFF (banco 0 fixo e banco comutável), VRAM 8000–9FFF, RAM do cartucho A000–BFFF, WRAM C000–DFFF com eco, OAM FE00–FE9F, E/S FF00–FF7F, HRAM FF80–FFFE, IE FFFF; DMA de OAM por ciclo (o primeiro byte sai dois ciclos depois, e a ROM e a WRAM dividem o barramento com ele); registradores de E/S desconhecidos leem 0xFF |
@@ -56,10 +56,10 @@ O motor não conhece o SDL: `gb_run_frame` produz o quadro em `g->fb` (ARGB) e o
 | Teste | O que cobre | Checagens |
 | --- | --- | --- |
 | `input_test` (`common/tests/input_test_gb.c`, também usado pelo Color) | controle virtual do SDL, remapeamento, menu, turbo, volume, reamostrador de áudio, salvar e carregar configurações, perfil, relógio e menu "Data e hora", e o carregamento dos cartuchos (MBC5, tipos recusados, vibração, banco de ROM de 9 bits com uma ROM sintética de 8 MiB) | 255 |
-| `engine_test` | save atômico, trava entre janelas, janela sem ROM de jogo, temporização por ciclo de máquina (32 opcodes), estouro do TIMA, borda do DIV, `EI; EI`, `IE` na pilha, DMA de OAM, modos do STAT e bloqueios da VRAM e da OAM, linha 153 | 85 |
+| `engine_test` | save atômico, trava entre janelas, janela sem ROM de jogo, temporização por ciclo de máquina (32 opcodes), estouro do TIMA, borda do DIV, `EI; EI`, `IE` na pilha, DMA de OAM, modos do STAT e bloqueios da VRAM e da OAM, linha 153, opcode ilegal, `EI` e `HALT` | 88 |
 | `link_test` (comum) | a camada da conexão (sockets de verdade) | 36 |
 
-Total do sistema: 376 verificações (`make test SYS=gb`). Mutação: 39 defeitos plantados (MBC3, MBC5, save, perfis, link, serial, relógio do
+Total do sistema: 379 verificações (`make test SYS=gb`). Mutação: 41 defeitos plantados (MBC3, MBC5, save, perfis, link, serial, relógio do
 menu, temporização do timer, do DMA e do STAT), todos pegos. **`make test-roms SYS=gb`** (`systems/gb/tests/gb_roms.c`, desde 20/10/2026) roda 72 ROMs de terceiros no motor DMG, cada uma com o tipo de cartucho trocado para MBC3 numa cópia temporária:
 dmg-acid2, Blargg (`cpu_instrs`, `instr_timing`, `halt_bug`, `mem_timing`, `oam_bug`, `interrupt_time`, `dmg_sound`; o 10 do `dmg_sound` falha também no mGBA e fica de fora) e a maior parte do Mooneye (60 de 75 passam; o mGBA passa 57): 72 de 72.
 

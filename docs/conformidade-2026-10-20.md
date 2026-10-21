@@ -19,6 +19,8 @@ mesmas dos catálogos [analise-mgba-2026-10-18.md](analise-mgba-2026-10-18.md) e
 | **DS** som | 0,38 do nível do melonDS no Diamond, e sem a captura de som que o driver do jogo liga | **1,03** no Diamond e **0,97** no Black 2; formatos PCM8, PCM16, ADPCM, PSG e ruído a 1,01 a 1,07 (a diferença é o reamostrador) |
 | **Jogos** (cenas contra a referência, com busca de deslocamento de tempo) | Black: 10 de 46 cenas iguais ao melonDS (18/10); título de Black, White, Black 2 e White 2 com a tela de baixo em lixo | **276 de 297 quadros de DS com ≤ 0,3%** (os 21 restantes são fase de animação), **GBA ≤ 0,08%**, Red, Blue e Yellow < 0,3% (ver [cenas de jogo](#cenas-de-jogo)) |
 
+Depois desta tabela houve uma **segunda revisão** (CPU, ciclos, memória, DMA, temporizadores, E/S, BIOS, 3D, captura de tela e de som, e o instante em que cada linha é desenhada): [veja aqui](#segunda-revisão-20102026).
+
 Os commits desta rodada (um por unidade de trabalho) estão no [fim](#commits). Testes: `make test` (os quatro sistemas), `make test-roms` (DS 23 de 23, GB 72 de 72, GBC 95 de 95, GBA todas) e
 `make capturas BASE=docs/referencia` passam; os saves reais do usuário não foram tocados (conferidos por hash).
 
@@ -96,6 +98,135 @@ Mesmas entradas nos dois lados e, para cada quadro nosso, o melhor quadro da ref
 - **GBA** (FireRed, LeafGreen, Ruby, Sapphire, Emerald, 35 quadros cada): máximo 0,08%.
 - **Game Boy** (modo DMG do mGBA): Red, Blue e Yellow, todos < 0,3%. Gold e Silver: até 0,9% e 4,4% no quadro do título em que o roteiro aperta A (cai em meio a uma troca de cena); Crystal 0%.
 
+## Segunda revisão (20/10/2026)
+
+Pedido: "tirando as divergências de propósito, mais uma revisão para garantir que os códigos estão parelhos com as referências, para garantir 100% de fidelidade à experiência de quem vai jogar com emuladores". A primeira rodada
+comparou **vídeo e som**; esta compara o resto do que o jogador sente: **CPU e memória (resultado e ciclos por instrução), DMA, temporizadores, registradores de E/S, BIOS, os testes de caixa/posição/vetor e as pilhas de matriz do 3D, a captura de tela
+e de som do DS e o instante em que cada linha é desenhada**. Os 35 commits estão [no fim](#commits); as ferramentas, em [analise-referencias-2026-10-18/cpu/](analise-referencias-2026-10-18/cpu/README.md) e nas pastas `gba/`, `gb/` e `ds/`.
+
+### Método
+
+- **Programas aleatórios nos dois lados**: ARM, Thumb, SM83 e ARMv5 gerados por semente, com as instruções em que a referência é sabidamente errada filtradas (listadas em [achados sobre as referências](#achados-sobre-as-próprias-referências)); a cada passo comparam-se
+  registradores, memória e **ciclos**. Os de DMA, temporizadores, BIOS e E/S aplicam o mesmo estado e comparam o resultado.
+- **Programas que rodam dentro do emulador** (`mk_timing.py`, `mk_raster.py`): um laço do ARM9, copiado para a ITCM, mede o período da linha e o instante do HBlank com o temporizador 0, ou escreve um registrador (BG0HOFS, OAM) **X ciclos
+  depois de cada mudança de VCOUNT**. É a única forma de ver *quando* cada emulador desenha a linha; os testes de estado estático não enxergam isso.
+- **Fase do quadro**: o `RunFrame` do melonDS termina no fim da linha 262; o nosso, no começo do VBlank. Os executores que dependem da fase (captura, temporizadores, latch do DISPCNT) avançam o nosso motor até depois do HBlank da linha 262.
+
+### Resumo
+
+| Área | Verificação | Resultado |
+| --- | --- | --- |
+| **GBA** ciclos por instrução (ARM e Thumb, código na IWRAM, EWRAM e ROM, dados em 02, 03, 04, 06 e 07) | totais iguais aos do mGBA com `WAITCNT` 0000, 4317, 4014, 45B7, 5FFF e as bases 08, 0A e 0C | **iguais**, com a pré-busca portada pelo comportamento (restam os pontos do mGBA em [achados](#achados-sobre-as-próprias-referências)) |
+| **GBA** DMA | configurações sorteadas (resultado na memória, ciclos, IF) | ~95% das configurações plausíveis iguais; o resto são DMAs de contagem 0 que correm além da memória |
+| **GBA** temporizadores | 6.500 programas | **6.500 de 6.500** iguais |
+| **GBA** estol da CPU na VRAM durante o desenho | 6.000 programas | **6.000 de 6.000** iguais |
+| **GBA** BIOS | custo e resultado de cada chamada; descompressão | iguais (inclusive `Div`, `Sqrt`, `ArcTan`, `ArcTan2`, `CpuSet`, `CpuFastSet`; o LZ77 com a pré-busca ligada a até ~7 ciclos); restam os registradores sujos depois de `CpuSet` e `MidiKey2Freq` em overflow |
+| **GBA** HBlank, VCOUNT, DISPSTAT, IF | 2 quadros | linha do tempo idêntica (o HBlank começa no ciclo 1008) |
+| **GB** e **GBC** CPU | programas SM83 aleatórios, DMG e CGB, várias regiões | iguais em registradores, memória e ciclos; restam os pontos de [achados](#achados-sobre-as-próprias-referências) |
+| **GB** e **GBC** E/S | leitura depois de escrever padrões | DMG igual (menos a onda); CGB: só onde o mGBA simplifica |
+| **DS** CPU | 6.000 programas por modo | **ARM9 ARM+ARMv5 6.000/6.000; ARM9 Thumb 6.000/6.000; ARM7 Thumb 6.000/6.000; ARM7 ARM 5.903/6.000** (o resto são cinco defeitos do melonDS) |
+| **DS** vídeo 2D e 3D | 60 sementes por família, agora 3 famílias a mais de 2D (mosaico de OBJ, janela de OBJ, paleta estendida) e 3 de 3D (matriz de textura, pilha e matrizes de posição e vetor, variantes de comando de vértice) | **0 pixels de diferença** em todas |
+| **DS** BOX_TEST, POS_TEST, VEC_TEST e matrizes de resultado | 2.300 sementes | **2.300 de 2.300** iguais |
+| **DS** captura de tela (DISPCAPCNT) | fonte A 2D, 3D e mistura; tamanhos; deslocamentos; destino | **100 de 100** com 2D e **60 de 60** com 3D |
+| **DS** captura de som | 6 famílias, 8 canais, taxas e formatos sorteados | **60 de 60 em cada**, bit a bit |
+| **DS** tempo da linha | programa medidor no ARM9 | período 2130 ciclos do barramento nos dois; HBlank em **1584** nos dois (antes: 1536 no nosso) |
+| **DS** efeito raster | BG0HOFS e OAM escritos em X ciclos da linha | **iguais** com X = 0, 1500 e 1700; a fronteira cai no mesmo ponto (±10 ciclos de latência da escrita) |
+| **DS** DMA | 1.500 sementes por processador | ARM7 **1.500 de 1.500**; ARM9 **1.498 de 1.500** |
+| **DS** temporizadores | 200 sementes por processador, duas fases | IF e controle **idênticos** (0 diferenças); contadores exatos em 66% (ARM9) e 75% (ARM7) e, no resto, a poucas contagens (períodos curtos dão a volta) |
+| **DS** registradores de E/S | ARM9 0x000–0xFFF, ARM7 0x000–0x5FF | máscaras de leitura iguais; resíduos em [diferenças que restam](#diferenças-que-restam) |
+| **Jogos** (cenas contra a referência) | FireRed e Emerald, 6.000 quadros de jogo novo, 20 pontos cada; LeafGreen, Ruby, Sapphire e Emerald, 1.400 quadros; Diamond, Platinum, Black, White 2 e HeartGold, 3.000 quadros | **GBA 0,00% em todos os pontos**; DS 0,00% em 45 de 55 pontos e ≤ 1,01% nos outros (nos que olhei, fase de animação do Minccino e do Kyurem) |
+
+### Game Boy Advance
+
+- **Custo de cada instrução** como o do aparelho: `1 + S` da busca mais os extras de cada formato (desvio que recarrega o pipeline, acesso a dados com N − S, multiplicação, bloco), tabelas de esperas N e S de 16 e 32 bits por região atualizadas por `WAITCNT`
+  (a SRAM com barramento de 8 bits, as três janelas de espera da ROM), **buffer de pré-busca** modelado pelo comportamento (as esperas de dados fora da ROM são em parte absorvidas pela busca adiantada) e a entrada de interrupção em 2 ciclos.
+- **BIOS**: o custo de entrada e saída de cada chamada (45 + as esperas da região do chamador) e o de cada laço (`Div` 4 + 13 por iteração + 7, `Sqrt`, `ArcTan` pela série, `ArcTan2` pelo algoritmo da BIOS, `CpuSet`, `CpuFastSet`, LZ77 com o estol da pré-busca); as quatro descompressões gravam **em fluxo** como a BIOS
+  (o RL completa até múltiplo de 4 com zeros; as variantes de VRAM); o `MSR` só altera os flags e os bits de controle do PSR.
+- **DMA**: a leitura devolve o último dado transferido e o barramento tem esse valor durante e na instrução seguinte (barramento aberto do DMA); a fonte na ROM sempre avança; endereços e contagens mascarados e alinhados; +2 ciclos no fim só se a fonte
+  ou o destino estiver abaixo de 0x08; E/S além dos registradores lê 0 (menos 0x04xx0800).
+- **Temporizadores**: o prescaler tem a fase do relógio da máquina (e não a do momento em que foi ligado) e a leitura do contador atrasa 2 ciclos; **6.500 de 6.500** iguais.
+- **SRAM**: o acesso de 32 bits custa um acesso só, como o de 8 e 16 bits (antes `2N + 1`); só a verificação por mutação apontou, com um teste novo medido no mGBA.
+- **Vídeo e barramento**: o HBlank começa no ciclo 1008; a CPU **espera um encaixe livre da busca de vídeo** ao acessar a VRAM durante o desenho (estol de 16 ciclos com a tabela do aparelho, acessos de 8, 16 e 32 bits, a parte dos objetos, o vão dos modos de bitmap);
+  leituras sem nada (barramento aberto), registradores de E/S com os bits que existem, VRAM nos modos de bitmap e o estado dos registradores depois do BIOS.
+
+### Game Boy e Game Boy Color
+
+- **Opcode ilegal** (os 11 buracos da tabela) **trava o aparelho** no mesmo endereço, sem interrupções, como o hardware (antes executava como um NOP).
+- **HDMA e GDMA do Color**: os bytes passam durante a transferência (2 bytes por ciclo de máquina), a CPU fica parada 8 ciclos de máquina por bloco, e os bytes se perdem com o LCD ligado durante o desenho.
+- **`EI` seguido de `HALT` com interrupção pendente**: o `HALT` não repete mais o byte seguinte (o `EI` ainda não tinha efeito).
+- Programas SM83 aleatórios no DMG e no CGB, várias regiões de memória: **iguais ao mGBA** em registradores, memória e ciclos, salvo o que está em [achados](#achados-sobre-as-próprias-referências).
+- **Bateria Gambatte** (3.524 ROMs, 15 quadros, contra o dígito esperado no nome do arquivo): CGB mGBA 1.360 de 2.125 e nosso 1.332; DMG mGBA 738 de 1.150 e nosso 726. Só o mGBA passa 52 (CGB) e 25 (DMG); só o nosso, 24 e 13. Os testes só do mGBA são de borda do modo 3 com
+  `SCX` 2, 3 e 5, saída do `HALT` e leitura logo depois (o caminho do `HALT` que não para custa 3 T no mGBA, uma fração de ciclo de máquina) e dá para ver que o nosso passa outros de borda que o mGBA falha. **Mealybug Tearoom**: os dois falham a maioria
+  (renderizadores por linha), sem diferença entre eles.
+
+### Nintendo DS
+
+CPU e memória:
+
+- **Registradores de E/S só leem os bits que existem** (vídeo, DMA, VRAMCNT, canais de som): registradores só de escrita leem 0 (endereços de DMA do ARM9 e do ARM7, ROMCMD, cores de borda, tabela toon), `BLDCNT` 3FFF, `BLDALPHA` 1F1F, `MASTER_BRIGHT` C01F,
+  `DISPCAPCNT`, `VRAMCNT` por banco, `SOUNDBIAS` 03FF, os canais de som.
+- **Área de boot da memória principal** como o boot direto do melonDS: o ID do chip passou a vir do **tamanho arredondado para potência de 2** (1 a 128 MB: MB − 1; 256 MB: 0xFF; 512 MB: 0xFE; antes dava 0xFF para os dois; abaixo de 1 MB, 0x100), o endereço das configurações do usuário no
+  firmware (0x027FF868) e os CRC16 do firmware (0x027FF874 e 0x027FF876). RCNT 0x8000, BIOSPROT 0x1204 e RDLINES_COUNT 46 como valores de repouso.
+
+3D:
+
+- **Pilhas de matriz com o ponteiro do aparelho**: 6 bits na de posição e vetor (32 entradas, com acesso pelos 5 de baixo), 1 bit na de projeção e na de textura; empilhar e desempilhar além do limite ligam o erro (bit 15 do `GXSTAT`) **mas ainda leem e gravam**, e o ponteiro dá a volta;
+  reconhecer o erro zera os ponteiros de projeção e textura; o bit 13 do `GXSTAT` mostra o nível da projeção. (Antes o comando era ignorado no erro.)
+- **BOX_TEST** recorta as seis faces da caixa pelo mesmo algoritmo do desenho (com o plano distante decidido pelo atributo corrente) sobre os cantos em 32 bits e soma a largura em 16 bits; uma caixa que envolve o volume inteiro sem que nenhuma face o toque dá falso. **VEC_TEST**: o resultado estende o sinal quando o bit 12 está ligado.
+  (Antes: "todos os cantos fora do mesmo plano", que dava verdadeiro para caixas que o melonDS e o aparelho descartam; **o BOX_TEST é o que os jogos usam para não desenhar o que está fora da tela**.)
+- Famílias novas do gerador 3D: matriz de textura com os quatro modos de transformação de coordenada, operações aleatórias de pilha e das matrizes de posição e vetor (push, pop, store, restore, load e mult 4×4, 4×3 e 3×3, scale, trans), as seis variantes do comando de vértice (`VTX_16`, `VTX_10`, `VTX_XY`, `VTX_XZ`, `VTX_YZ`, `VTX_DIFF`)
+  e texturas de **todos os oito tamanhos** e deslocamentos: **todas com 0 de diferença**.
+
+Vídeo e tempo:
+
+- **A linha é desenhada no começo do HBlank**, que começa **48 ciclos do barramento depois** (1584 em vez de 1536, como o melonDS), e não no começo da linha: o que o jogo escrever antes disso vale para ela. Um programa que espera uma mudança de VCOUNT e escreve logo depois afeta a linha atual, como no aparelho (antes, a seguinte).
+- **Ligar fundos e OBJ no `DISPCNT` só vale duas linhas depois**, desligá-los vale na hora; desligar o bloqueio de tela leva duas linhas, ligá-lo vale na hora. O OBJ também precisa da linha anterior.
+- **Os objetos de uma linha são desenhados no HBlank da anterior** (a linha 0, na última linha do quadro): o que o jogo escrever na OAM depois disso só vale para a linha seguinte. **Mosaico de OBJ** (vertical pela linha do começo do bloco, horizontal com as regras de trava por prioridade) que **não existia**;
+  a janela de OBJ só existe com o OBJ ligado; objeto bitmap com o mapeamento reservado não desenha.
+- **Modos de fundo 6 e 7**: o bitmap grande tem os quatro tamanhos (512×1024, 1024×512, 512×256, 512×512; antes só dois); no modo 6 o BG0 só existe como 3D e no modo 7 só os fundos de texto 0 e 1.
+- **Captura de tela** idêntica ao melonDS (fonte A 2D ou 3D, fonte B da VRAM com deslocamento, mistura, 4 tamanhos, 4 deslocamentos de escrita, destino) depois do latch do `DISPCNT`; a primeira linha da captura mostrava o fundo de uma camada que ainda não valia.
+
+Som:
+
+- **Captura de som** idêntica bit a bit (6 famílias, 8 canais de formatos, taxas, volumes, repetição, formato e tamanho sorteados), o que exigiu quatro correções no mixer: **a conta com a precisão do melonDS** (volume pelo divisor como deslocamento à esquerda, pan com `>> 10`, redução `>> 8` só no fim; antes truncava em cada
+  etapa e errava até 3 de 16 bits), **a saída direta do canal 1 ou 3 pesa o mesmo que na mistura** (antes pesava um oitavo), **os canais PCM começam com 2 passos mudos e os ADPCM com 10** (o cabeçalho conta como 8 amostras) e o canal só **começa (e lê a memória) no passo do mixer seguinte à escrita do enable**,
+  a fase do PSG (o trecho alto no fim do período), o limite negativo do ADPCM (−0x7FFF) e o canal com menos de 16 bytes de dado ficar mudo. Correlação do espectro na saída final: 1,000 em quase todas as famílias (antes 0,994 a 0,999).
+
+### Verificações finais
+
+`make test`: 379 (GB), 480 (GBC), 529 (GBA) e 715 (DS) verificações, sem aviso de compilação; `make test-roms`: GB 72 de 72, GBC 95 de 95, DS 23 de 23, GBA todas; `make capturas BASE=docs/referencia`: **IGUAIS** (com as impressões digitais de FireRed e White 2 regeneradas depois de conferir as imagens contra o mGBA e o melonDS);
+**ASan e UBSan**: os testes dos quatro sistemas, os 20 jogos (1.400 quadros) e 9 jogos com 5.000 quadros de apertos aleatórios, sem nenhum erro (o UBSan achou um deslocamento de valor negativo no mixer novo do DS, corrigido); **mutação**: 235 defeitos (GB 41, GBC 52, GBA 53, DS 89), todos pegos; `make docs-check`: 0 problemas;
+desempenho do DS sem janela: 187 a 295 quadros por segundo (o jogo precisa de 60); saves reais do usuário intactos (conferidos por hash; a única diferença é o `settings.cfg` do Diamond, anterior a esta rodada).
+
+### Achados sobre as próprias referências
+
+O melonDS e o mGBA têm pontos em que o resultado **não é o do aparelho** ou que são simplificações; o nosso motor **não** os copia:
+
+| Referência | Ponto |
+| --- | --- |
+| melonDS (ARM7 e ARM9) | `LDRH` desalinhado e `SWP` não giram o valor; `STM` com a base na lista com `DB` grava o valor errado; operando `Rn = PC` com deslocamento por registrador lê PC + 8; `EORS` com `LSR` de quantidade ímpar mapeado para `ROR` na tabela; a flag C de `MUL` e `MULL` é indefinida |
+| melonDS | só captura de som dos mixers (as fontes de canal e o modo "somar" são ignorados); só leitura de 32 bits de alguns registradores (o de 16 devolve 0); o BIOS livre difere do real em `Div`, `Sqrt`, `CpuFastSet`, CRC16 e descompressão de tamanho ímpar (por isso as chamadas de BIOS do DS **não** foram usadas como oráculo) |
+| melonDS 3D | o resultado do `VEC_TEST` fora de −1,0 a 1,0 estende o sinal só com o bit 12 ligado (igual aqui; o aparelho pode ser diferente) |
+| mGBA (GBA) | dobra +1 ciclo nos acessos de 8 e 16 bits à SRAM e à paleta e no `SWP`; `LDM` e `STM` para a SRAM; não cobra espera nas gravações de 8 e 16 bits na ROM |
+| mGBA (GB) | o padrão de energização da RAM de onda; o barramento da SRAM do cartucho desligada devolve valores antigos; a duração do `STOP`; leitura dos registradores HDMA1 a 4, RP e FF72 a 75 do Color |
+
+### Diferenças que restam
+
+| Onde | Diferença | Por quê |
+| --- | --- | --- |
+| DS, DMA de HBlank longo | 1 de 1.500 sementes: 186 palavras por linha em memória principal | o melonDS cobra ~18 ciclos de barramento por unidade, e a transferência passa de uma linha e perde disparos de HBlank; o nosso cobra 2 ciclos por unidade (DS-27) |
+| DS, DMA com fonte em decremento que sai do começo da paleta | 1 de 1.500 sementes, 4 bytes | leitura de uma região de E/S espelhada onde o melonDS devolve um valor e o nosso 0 |
+| DS, `DIVCNT`/`SQRTCNT` | o bit "ocupado" fica ligado logo depois de escrever no melonDS e nunca no nosso | a conta é instantânea; os jogos esperam o bit cair |
+| DS, `TMxCNT_H`, `WRAMCNT`, `RTC` | o melonDS devolve o valor escrito, o nosso só os bits que existem (como o aparelho) | de propósito |
+| DS, `AUXSPICNT`, `ROMCTRL` iniciais, matriz de recorte inicial | 0x8000, 0x20000000 e matriz zerada no melonDS; 0, 0 e identidade no nosso | o melonDS marca estes valores como "a conferir"; nenhum jogo lê antes de escrever |
+| DS, memória principal em 0x027FF880/884 | 7 e 6 no nosso, 0 no melonDS | estado que o firmware real deixa (o do melonDS não tem firmware) |
+| DS, temporizadores | contadores a até 4 contagens | o instante exato da escrita e da leitura externa; IF e controle iguais |
+| DS, fonte B da captura e modo de exibição 3 | pela memória principal | não implementados (ver acima) |
+| DS, animação do título do Black 2 e White 2 (quadro 1.100) | 12,6% (14,0% com o motor da primeira rodada) | a pose do Kyurem não bate com a do melonDS em nenhum quadro da janela de ±150 |
+| GBA | os registradores r0 a r3 depois de `CpuSet`; `MidiKey2Freq` em overflow; DMA de contagem 0 | sujeira do BIOS e DMA que corre além da memória |
+| GB (DMG) | o padrão da RAM de onda é o do aparelho, não o do mGBA | de propósito (mGBA simplifica) |
+| GB e GBC | `STOP` e a saída do `HALT` com meio ciclo de máquina de diferença; HDMA com 8 ciclos de máquina por bloco (o mGBA ~7,5) | borda de sub-ciclo de máquina; o documento do aparelho fala em 8 |
+
 ## Divergências de propósito
 
 Estes pontos **não** são lacunas esquecidas; são casos em que copiar a referência seria reproduzir um defeito dela ou piorar a experiência. Cada um foi medido.
@@ -121,10 +252,10 @@ Estes pontos **não** são lacunas esquecidas; são casos em que copiar a refer�
 | DS-28: tipo de save pela tabela de jogos | os nove jogos têm tipo 6 na tabela do melonDS (Flash de 512 KB), o mesmo padrão do nosso motor; outros jogos não são suportados |
 | DS: modo de exibição 3 (FIFO da memória principal) e fonte B da captura pela memória principal | não implementados (preto / VRAM); nenhum jogo de Pokémon usa |
 | GBA-10: `SoundDriverGetJumpList` (0x2A) | **impossível sem as rotinas do BIOS** (a chamada devolve endereços delas); `SoundBias` (0x19) já é um no-op como no mGBA |
-| GBA-12: prefetch, esperas e DMA com tempo, barramento aberto | não feito; nenhum teste falha e as cenas ficam em ±5 quadros do mGBA |
+| GBA-12: prefetch, esperas e DMA com tempo, barramento aberto | **feito na [segunda revisão](#segunda-revisão-20102026)** (esperas por região, pré-busca, DMA, temporizadores, estol da VRAM, barramento aberto); as cenas agora batem com o mGBA em 0,00% |
 | GB-09: SGB e paletas de Color para jogos DMG (Red, Blue, Yellow em cores) | **decisão de produto do usuário** (muda como o jogo parece) |
 | GB-10: outros MBCs (MBC1, 2, 6, 7, HuC1, HuC3, TAMA5) | fora do escopo dos seis jogos; decisão do usuário |
-| Capturas de som do DS contra o melonDS | a captura foi implementada pelo comportamento (memória em 4 palavras, timer do canal 1 ou 3, uma vez só ou em laço) e testada em unidade; **não há teste diferencial** dela, só o nível do Diamond (que a usa) |
+| Capturas de som do DS contra o melonDS | **feito na [segunda revisão](#segunda-revisão-20102026)**: a memória capturada é idêntica bit a bit (60 de 60 sementes em cada uma de 6 famílias) |
 
 ## Não verificado
 
@@ -148,3 +279,8 @@ O `.git` do projeto ainda não tem commits (ver [limitacoes-e-futuro.md](limitac
 linha de base; matrizes de BG em identidade (F1); bitmap e afim com matriz e mosaico; sprites do GBA; fundo sem auto-mistura; ganho do som; GBC e depois GB por ciclo de máquina (com as baterias de ROMs de teste do GB); APU do GB e do GBC; DS 2D em 6 bits; DS 3D inteiro; captura de tela no modo VRAM; tile de fundo do GBA só em 64 KB;
 tabela de volume do BIOS do DS; captura de som, saída direta, bias e mudo do DS; som do GBA em 9 bits; posição do canal de onda do GBA; salto Thumb para trás sem deslocar valor negativo; byte do FIFO de som sem deslocar valor negativo; mutações novas; e os documentos. O repositório sombra pode ser exportado (`git format-patch`)
 ou reaplicado no `git` do projeto quando houver o primeiro commit.
+
+**Segunda revisão** (de `9b80514` a `8a1819d`, 35 commits, mais os desta etapa final de documentação e mutantes):
+GBA: `MSR` só com flags e controle; leituras sem nada, registradores de E/S, VRAM dos modos de bitmap e estado inicial; descompressão da BIOS em fluxo; custo das instruções, pré-busca e interrupção; DMA; temporizadores; HBlank no ciclo 1008; custo das chamadas da BIOS; estol da VRAM.
+GB e GBC: opcode ilegal trava; HDMA e GDMA no tempo da transferência; `EI` e `HALT`. DS: máscaras de leitura da E/S; ID do chip e área de boot; pilhas de matriz; `BOX_TEST` e `VEC_TEST`; latch do `DISPCNT`; linha desenhada no HBlank; som (mixer, partida dos canais, PSG); objetos pré-desenhados e mosaico de OBJ; RCNT,
+BIOSPROT e RDLINES_COUNT; bitmap grande e modos 6 e 7; e os testes diferenciais correspondentes (matriz de textura, pilha, variantes de vértice, captura de tela e de som, tempo da linha e efeito raster, temporizadores, paletas estendidas, as impressões digitais das capturas).

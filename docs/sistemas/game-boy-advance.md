@@ -22,9 +22,9 @@ Sem BIOS oficial: a BIOS é substituída por código (HLE), então não há arqu
 | Módulo | O que faz |
 | --- | --- |
 | `gba.h` | estado único `GBA`, enums e as APIs entre os módulos |
-| `cpu.c` | ARM7TDMI com ARM e Thumb, modos com registradores sombreados, exceções e IRQ |
-| `bus.c` | mapa de memória, E/S byte a byte, DMA de 4 canais (inclusive som), temporizadores com cascata, tempos de espera, carga da ROM, trava e gravação atômica do save, `gba_run_frame` |
-| `bios.c` | BIOS HLE: SWI 0x00–0x18 e 0x1F (SoftReset, RegisterRamReset, Halt/Stop, IntrWait e VBlankIntrWait, Div, DivArm, Sqrt, ArcTan, ArcTan2, CpuSet, CpuFastSet, GetBiosChecksum, BgAffineSet, ObjAffineSet, BitUnPack, LZ77 para WRAM e VRAM, HuffUnComp, RLUnComp, filtros de diferença, MidiKey2Freq), stub de IRQ e os valores que a BIOS devolve quando lida de fora |
+| `cpu.c` | ARM7TDMI com ARM e Thumb, modos com registradores sombreados, exceções e IRQ (entrada em 2 ciclos); **custo por ciclo** de cada instrução (`1 + S` da busca mais os extras de cada formato), o modelo da pré-busca da ROM e o estol da CPU na VRAM durante o desenho |
+| `bus.c` | mapa de memória, E/S byte a byte, DMA de 4 canais (inclusive som; leitura com o último dado, barramento aberto do DMA), temporizadores com cascata (prescaler na fase do relógio da máquina, leitura com 2 ciclos de atraso), as tabelas de espera N e S por região atualizadas pelo `WAITCNT`, o HBlank no ciclo 1008, o barramento sem nada (open bus), carga da ROM, trava e gravação atômica do save, `gba_run_frame` |
+| `bios.c` | BIOS HLE: SWI 0x00–0x18 e 0x1F (SoftReset, RegisterRamReset, Halt/Stop, IntrWait e VBlankIntrWait, Div, DivArm, Sqrt, ArcTan, ArcTan2, CpuSet, CpuFastSet, GetBiosChecksum, BgAffineSet, ObjAffineSet, BitUnPack, LZ77 para WRAM e VRAM, HuffUnComp, RLUnComp, filtros de diferença, MidiKey2Freq), stub de IRQ e os valores que a BIOS devolve quando lida de fora; **o custo de cada chamada** (entrada e saída mais o de cada laço) e a descompressão em fluxo como a BIOS |
 | `save.c` | detecta o tipo de save pela assinatura da biblioteca na ROM (`FLASH1M_V`, `FLASH512_V`, `FLASH_V`, `SRAM_V`, `EEPROM_V`) e implementa SRAM e Flash de 64 e 128 KiB com a máquina de estados real (IDs, programar, apagar setor ou chip, troca de banco); EEPROM não |
 | `ppu.c` | modos 0 a 5, fundos de texto e afins (o dado de tile só dos 64 KB de baixo da VRAM; o mapa da VRAM inteira), fundos de bitmap com matriz, ponto de referência e mosaico, sprites normais e afins com o orçamento de ciclos da linha, o mapeamento 1D e 2D e a janela de OBJ, janelas WIN0/WIN1, alpha, brilho, mosaico e prioridades; **idêntico ao mGBA** (0 pixels de diferença) nas famílias do teste diferencial, salvo defeitos dele (ver [../conformidade-2026-10-20.md](../conformidade-2026-10-20.md)) |
 | `apu.c` | 4 canais PSG e 2 FIFOs alimentadas por DMA e temporizador; mistura em unidades de 9 bits como o aparelho (soma presa em torno do SOUNDBIAS, 48 por unidade) e dona do SOUNDBIAS e do `RegisterRamReset` do som; saída em 44100 Hz; nível igual ao do mGBA (razão de RMS de 0,995 a 1,000) |
@@ -49,11 +49,11 @@ RB = L e R, Back = Select, gatilho direito = turbo.
 | Teste | O que cobre | Checagens |
 | --- | --- | --- |
 | `input_test` | controle virtual do SDL, remapeamento, menu, turbo, volume, L e R, KEYINPUT e KEYCNT, configurações, perfil, relógio | 234 |
-| `engine_test` | memória, SRAM e Flash, DMA (inclusive FIFO), temporizadores, BIOS, CPU (salto Thumb para trás), PPU, APU (mistura de 9 bits, volume do PSG, preso em 9 bits, RegisterRamReset), RTC e seu alinhamento, save | 182 |
+| `engine_test` | memória, SRAM e Flash, DMA (inclusive FIFO e o barramento aberto), temporizadores, BIOS (inclusive o custo de cada chamada), CPU (salto Thumb para trás, `MSR`, o tempo das instruções e o estol da VRAM, com valores medidos no mGBA), o barramento sem nada, os registradores de E/S, PPU, APU (mistura de 9 bits, volume do PSG, preso em 9 bits, RegisterRamReset), RTC e seu alinhamento, save | 259 |
 | `link_test` (comum) | camada da conexão | 36 |
 | `make test-roms` (`gba_roms`) | 9 ROMs de [jsmolka/gba-tests](https://github.com/jsmolka/gba-tests) (MIT), baixadas por `systems/gba/scripts/fetch-gba-tests.sh` com SHA-256 fixo: arm, thumb, memory, bios, save none, sram, flash64, flash128 e unsafe | todas passam (`r12 == 0`, pc estável, tela escrita) |
 
-Total de `make test SYS=gba`: 452 verificações. Mutação: 43 defeitos plantados, todos pegos (depois de acrescentar testes para as lacunas que
+Total de `make test SYS=gba`: 529 verificações. Mutação: 53 defeitos plantados, todos pegos (depois de acrescentar testes para as lacunas que
 apareceram e mutações para o código novo do som e do vídeo).
 
 ## Critérios usados para criar este motor
@@ -93,7 +93,7 @@ apareceram e mutações para o código novo do som e do vídeo).
 - Batalha, HBlank, clima e sprites afins só foram vistos em jogo real no FireRed; nos outros quatro, apenas as introduções.
 - O som foi medido contra o mGBA (razão de RMS de 0,995 a 1,000 em PSG e PCM; FireRed 1,00 e Emerald 1,01 em 40 s de jogo), não ouvido. O ruído (canal 4) começa em tudo 1 como o aparelho, e o mGBA 15 passos à frente: só se vê em ruído muito lento.
 - Nenhum controle físico foi testado; a aparência do ícone na barra e na pasta não foi vista.
-- Sem EEPROM (nenhum dos cinco jogos a usa), sem sensor solar; a temporização é simplificada (prefetch, esperas e DMA sem tempo de barramento: as cenas ficam em ±5 quadros do mGBA), sem suíte de temporização; sem `SoundDriverGetJumpList` (precisa das rotinas do BIOS).
+- Sem EEPROM (nenhum dos cinco jogos a usa), sem sensor solar; a temporização é por ciclo como a do mGBA (esperas por região, pré-busca, DMA, temporizadores e estol da VRAM: ver [conformidade](../conformidade-2026-10-20.md#segunda-revisão-20102026)), mas o DMA roda inteiro de uma vez; sem suíte de temporização de terceiros; sem `SoundDriverGetJumpList` (precisa das rotinas do BIOS).
 - Ruby, Sapphire e Emerald usam a hora do computador; escritas no RTC são ignoradas, exceto o registrador de status.
 - O alinhamento do relógio em Sapphire e Emerald foi verificado só pela varredura da ROM e por testes sintéticos.
 - Os cinco jogos usam o mesmo ponto de encontro do link (`gba3`), mas só Ruby↔Ruby foi trocado de verdade.

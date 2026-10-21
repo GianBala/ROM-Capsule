@@ -1,0 +1,44 @@
+# Ferramentas da segunda revisão de conformidade (20/10/2026): CPU, E/S, DMA, temporizadores, BIOS
+
+Diagnóstico fora do produto, como o resto desta pasta. O princípio é o mesmo do teste de vídeo: **o mesmo estado vai para a referência e para o nosso motor** (um programa aleatório, uma sequência de escritas em registradores)
+e o resultado observável (registradores, memória, ciclos, imagens) é comparado. A referência é o **mGBA** (GBA e Game Boy) ou o **melonDS** (DS); nenhum código deles foi copiado, só executado.
+Os resultados estão em [conformidade-2026-10-20.md](../../conformidade-2026-10-20.md#segunda-revisão-20102026).
+
+Cada `build.sh` precisa de `SCR` (uma pasta com `ref/`, o mGBA compilado com `mgba/include`, `build/include` e `build/libmgba.a`, e `melon_ref/`, o melonDS com `src/` e `build/`) e de `PN` (este projeto; o padrão é
+`~/Documents/Code/Pokemon-Native`). Os executores usam as ROMs ociosas de `../mk_idle.py` (`idle.gba`, `idle_dmg.gb`, `idle_cgb.gb`, `idle.nds`). A linha de uso de cada executor e de cada comparador está no começo do arquivo.
+São rascunhos: servem para repetir a medida, não como interface estável.
+
+## `gba/` (contra o mGBA)
+
+| Arquivos | O que compara |
+| --- | --- |
+| `cpugen_gba.h`, `cpu_gba_mgba.c`, `cpu_gba_ours.c`, `cmp.py`, `cmp2.py`, `cls.py`, `regions.py`, `cgprog.*` | programas ARM e Thumb aleatórios (dados, desvios, multiplicação, bloco, SWP, PSR) a partir da IWRAM, da EWRAM, da ROM e dos outros trechos de memória: registradores e memória depois de cada instrução |
+| `cyc.py`, `cycd.py`, `cycr.py`, `timing_vec.c` | **ciclos por instrução** dos mesmos programas, com `WAITCNT` sorteado (0000, 4317, 4014, 45B7, 5FFF...), buffer de pré-busca ligado e desligado e código em cada região |
+| `dmagen.h`, `dma_mgba.c`, `dma_ours.c`, `dmacmp.py`, `dmadet.py`, `dmaone.sh`, `rundma.sh` | DMA com configuração sorteada: resultado na memória, ciclos, IF e registradores |
+| `tmr_mgba.c`, `tmr_ours.c`, `tmrcmp.py`, `rtm.sh` | programas de temporizador (prescaler, cascata, recarga, leitura do contador) |
+| `swigen.h`, `swi_gba_*.c`, `swicmp.py`, `swicyc.py`, `swireg.py`, `switab.py` | chamadas do BIOS (resultado, memória, ciclos); descompressão LZ77, RL, Huffman e diferença |
+| `iofuzz_gba.h`, `io_gba_*.c`, `iomask_*.c` | leitura dos registradores de E/S depois de escrever 0, FFFF, AAAA e 5555 |
+| `irq_*.c`, `vt_*.c`, `vstall_mgba.c` | entrada de interrupção; acessos à VRAM durante o desenho (espera até o encaixe livre) |
+
+## `gb/` (contra o mGBA; DMG e CGB)
+
+| Arquivos | O que compara |
+| --- | --- |
+| `cpugen_gb.h`, `cpu_gb_*.c`, `cmpgb.py`, `gbdet.py`, `rgb.sh`, `progprint.c` | programas SM83 aleatórios, com a contagem de ciclos de cada passo |
+| `hdgen.h`, `hd_*.c`, `hdcmp.py` | HDMA e GDMA do Color |
+| `io_gb_*.c`, `iocmp_gb.py` | leitura dos registradores de E/S depois de escrever padrões |
+| `runsuite.py`, `anasuite*.py`, `runmealy.py`, `showrom.py`, `shot_*.c`, `trace_*.c`, `sram_mgba.c` | as baterias de ROMs de teste de terceiros (**não incluídas**: Gambatte e Mealybug Tearoom são GPLv2; baixe-as em `suites/`): dígito esperado no nome do arquivo, telas finais nos dois lados |
+
+## `ds/` (contra o melonDS)
+
+| Arquivos | O que compara |
+| --- | --- |
+| `dsgen.h`, `cpu_ds_*`, `cmpds2.py`, `cmpds.py`, `dsdet.py`, `cgprog.py`, `cls.py` | programas ARMv5 e ARMv4 aleatórios no ARM9 e no ARM7, com as instruções de CLZ, saturação, SMULxy e LDRD/STRD no ARM9; comparação por endereço (o melonDS às vezes executa duas instruções por chamada) |
+| `dsswigen.h`, `swi_ds_*`, `cmpswi.py` | chamadas do BIOS (**sem valor como oráculo**: o BIOS livre do melonDS difere do real em divisão, raiz, `CpuFastSet`, CRC16 e descompressão de tamanho ímpar) |
+| `io_ds_*`, `iocmp_ds.py` | leitura dos registradores de E/S do ARM9 e do ARM7 |
+| `dsdmagen.h`, `dma_ds_*`, `cmpdma.py`, `showdma.py` | DMA do ARM9 e do ARM7 com configuração sorteada (fonte, destino, contagem, modo, repetição, tempo de início) |
+| `boot_*` | a área de boot da memória principal (0x027FF800 a 0x027FFFFF) depois do boot direto |
+
+Armadilhas aprendidas: o melonDS só implementa algumas leituras de registrador em 32 bits (o de 16 bits devolve 0); o ARM9 do DS tem a DTCM em 0x03000000 (um harness que lê pelo barramento da CPU não enxerga o que o DMA escreveu na WRAM
+compartilhada: use o acesso de DMA); o melonDS trata o começo do código do ARM9 em 0x4000 a 0x7FFF da ROM como a área segura e a sobrescreve (ponha o código a partir de 0x8000); e `RunFrame` do melonDS termina no
+fim da linha 262, não no começo do VBlank (por isso os executores do nosso motor que dependem de fase param depois do HBlank da linha 262).

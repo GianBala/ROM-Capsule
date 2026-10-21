@@ -1,6 +1,8 @@
-# Resultado de 20/10/2026 (run_all.sh 60): 60 sementes por família. Vídeo: 'iguais' = menos de 0,1% dos pixels com diferença acima do limiar TH (0 = pixel a pixel; 8 só onde a linha diz: mistura de cores em 5 contra 8 bits, tons do DMG).
+# Resultado de 20/10/2026, depois da segunda revisão (run_all.sh 60): 60 sementes por família. Vídeo: 'iguais' = menos de 0,1% dos pixels com diferença acima do limiar TH (0 = pixel a pixel; 8 só onde a linha diz: mistura de cores em 5 contra 8 bits, tons do DMG).
 # Som: razão de RMS nosso/referência (1,000 = mesmo nível) e correlação do espectro; para um tom único o espectro em bandas não vale (vale a frequência dominante).
 # resultados-fuzz-antes.txt tem as medidas de 18/10/2026 (limiar 8, sem som).
+# Linhas novas da segunda revisão: DS2D (mosaico e janela de OBJ, paleta estendida), DS3D (matriz de textura, pilha e matrizes, variantes de vértice, BOX/POS/VEC_TEST), DSCAP (captura de tela), DSRAS e DSTIM (efeito raster e tempo da linha),
+# DSCAPS (captura de som: memória idêntica bit a bit) e DSTMR (temporizadores: IF e controle idênticos; o contador só a poucas contagens). Nas linhas de captura e de BOX/POS/VEC_TEST 'iguais' é a memória ou o registrador.
 GBA  fundos de texto                                fam       1: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 GBA  fundos afins                                   fam       2: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 GBA  texto e afim com o mapa cruzando 64 KB         fam 2097153: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
@@ -38,6 +40,12 @@ DS2D texto + mosaico                                fam      65: 60 sementes: ig
 DS2D texto + brilho principal                       fam     129: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 DS2D 10 sprites                                     fam    8968: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 DS2D 10 sprites afins, 256 cores, modos de OBJ      fam    7944: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2D 10 sprites com mosaico de OBJ e de BG          fam    9032: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2D 10 sprites afins, modos de OBJ e mosaico       fam    8008: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2D 10 sprites + janelas 0, 1 e de OBJ             fam    8984: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2D texto + paleta estendida                       fam   16385: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2D fundos estendidos + paleta estendida           fam   16388: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2D 10 sprites afins, 256 cores, paleta estendida  fam   24328: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 DS3D 14 polígonos, cor de vértice                 fam    8192: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 DS3D 3 polígonos, cor de vértice                  fam    8448: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 DS3D textura                                        fam    8449: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
@@ -53,18 +61,40 @@ DS3D sombras                                        fam    9216: 60 sementes: ig
 DS3D contorno                                       fam   10240: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 DS3D ortogonal                                      fam   12288: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 DS3D recorte nos seis planos                        fam   73728: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
-SOM-GBA estado fixo: quadrada 440 Hz                   fam    2049: razão RMS nosso/ref: mediana 0.996, mín 0.996, máx 0.996; espectro: média 0.884, mín 0.884; freq. dominante da 1ª semente: nosso 440 Hz, ref 440 Hz
-SOM-GBA canal de onda (sem envelope)                   fam     516: razão RMS nosso/ref: mediana 1.000, mín 0.977, máx 1.032; espectro: média 0.990, mín 0.924; freq. dominante da 1ª semente: nosso 1092 Hz, ref 1093 Hz
-SOM-GBA quadrada 1 (sem envelope)                      fam     513: razão RMS nosso/ref: mediana 0.995, mín 0.979, máx 1.010; espectro: média 0.944, mín 0.608; freq. dominante da 1ª semente: nosso 95 Hz, ref 95 Hz
-SOM-GBA FIFO A e B                                     fam      48: razão RMS nosso/ref: mediana 0.999, mín 0.992, máx 1.014; espectro: média 0.995, mín 0.984; freq. dominante da 1ª semente: nosso 4124 Hz, ref 3681 Hz
+DS3D matriz de textura, modos de transformação 0 a 3 fam  139269: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS3D pilha e matrizes de posição e vetor          fam  270340: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS3D variantes do comando de vértice, com textura e luz fam  532485: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS3D BOX/POS/VEC_TEST e matrizes de resultado                  : 60 de 60 iguais; campos com diferença: {}
+DSCAP captura com cena 2D                            fam       1: 60 de 60 iguais; diferenças: {}
+DSCAP captura com cena 3D (2D+3D e só 3D)           fam    8451: 60 de 60 iguais; diferenças: {}
+DSRAS OAM do objeto 0 escrita no ciclo X da linha    X=     0: 6 sementes: iguais (<0,1%) 6, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DSRAS OAM do objeto 0 escrita no ciclo X da linha    X=  1500: 6 sementes: iguais (<0,1%) 6, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DSRAS OAM do objeto 0 escrita no ciclo X da linha    X=  1700: 6 sementes: iguais (<0,1%) 6, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DSTIM m período da linha: média 2130.0 [2128..2134]; HBlank após o início: média 1584.0 [1582..1588]
+DSTIM o período da linha: média 2130.0 [2128..2131]; HBlank após o início: média 1584.0 [1584..1584]
+DSRAS BG0HOFS escrito no ciclo X da linha            X=     0: 6 sementes: iguais (<0,1%) 6, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DSRAS BG0HOFS escrito no ciclo X da linha            X=  1500: 6 sementes: iguais (<0,1%) 6, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DSRAS BG0HOFS escrito no ciclo X da linha            X=  1700: 6 sementes: iguais (<0,1%) 6, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DSCAPS captura de som dos mixers                      fam       1: 60 de 60 iguais
+DSCAPS captura de som dos mixers                      fam       2: 60 de 60 iguais
+DSCAPS captura de som dos mixers                      fam       4: 60 de 60 iguais
+DSCAPS captura de som dos mixers                      fam       8: 60 de 60 iguais
+DSCAPS captura de som dos mixers                      fam      16: 60 de 60 iguais
+DSCAPS captura de som dos mixers                      fam      63: 60 de 60 iguais
+DSTMR temporizadores                                 ARM9: IF diferentes 0, controles diferentes 0; contadores ligados 375: exatos 247, a até 4 contagens 120, mais longe 8 (períodos curtos dão a volta)
+DSTMR temporizadores                                 ARM7: IF diferentes 0, controles diferentes 0; contadores ligados 375: exatos 274, a até 4 contagens 86, mais longe 15 (períodos curtos dão a volta)
+SOM-GBA estado fixo: quadrada 440 Hz                   fam    2049: razão RMS nosso/ref: mediana 0.996, mín 0.996, máx 0.996; espectro: média 0.885, mín 0.885; freq. dominante da 1ª semente: nosso 440 Hz, ref 440 Hz
+SOM-GBA canal de onda (sem envelope)                   fam     516: razão RMS nosso/ref: mediana 1.000, mín 0.977, máx 1.032; espectro: média 0.990, mín 0.923; freq. dominante da 1ª semente: nosso 1092 Hz, ref 1093 Hz
+SOM-GBA quadrada 1 (sem envelope)                      fam     513: razão RMS nosso/ref: mediana 0.995, mín 0.979, máx 1.010; espectro: média 0.946, mín 0.616; freq. dominante da 1ª semente: nosso 95 Hz, ref 95 Hz
+SOM-GBA FIFO A e B                                     fam      48: razão RMS nosso/ref: mediana 0.998, mín 0.993, máx 1.015; espectro: média 0.996, mín 0.985; freq. dominante da 1ª semente: nosso 4124 Hz, ref 3681 Hz
 SOM-GBA todos os canais e FIFOs, volumes sorteados (sem envelope) fam     703: razão RMS nosso/ref: mediana 0.997, mín 0.940, máx 1.019; espectro: média 0.997, mín 0.988; freq. dominante da 1ª semente: nosso 100 Hz, ref 100 Hz
-SOM-DS seno de 512 Hz (PCM16)                         fam     256: razão RMS nosso/ref: mediana 1.000, mín 1.000, máx 1.000; espectro: média 0.996, mín 0.996; freq. dominante da 1ª semente: nosso 513 Hz, ref 514 Hz
-SOM-DS PCM8                                           fam       1: razão RMS nosso/ref: mediana 1.036, mín 1.022, máx 1.047; espectro: média 0.999, mín 0.995; freq. dominante da 1ª semente: nosso 1344 Hz, ref 1344 Hz
-SOM-DS PCM16                                          fam       2: razão RMS nosso/ref: mediana 1.037, mín 1.022, máx 1.052; espectro: média 0.999, mín 0.997; freq. dominante da 1ª semente: nosso 1251 Hz, ref 317 Hz
-SOM-DS ADPCM                                          fam       4: razão RMS nosso/ref: mediana 1.027, mín 1.010, máx 1.040; espectro: média 0.996, mín 0.989; freq. dominante da 1ª semente: nosso 22 Hz, ref 85 Hz
-SOM-DS PSG                                            fam       8: razão RMS nosso/ref: mediana 1.042, mín 1.013, máx 1.067; espectro: média 0.997, mín 0.984; freq. dominante da 1ª semente: nosso 4190 Hz, ref 4504 Hz
+SOM-DS seno de 512 Hz (PCM16)                         fam     256: razão RMS nosso/ref: mediana 1.000, mín 1.000, máx 1.000; espectro: média 1.000, mín 1.000; freq. dominante da 1ª semente: nosso 513 Hz, ref 514 Hz
+SOM-DS PCM8                                           fam       1: razão RMS nosso/ref: mediana 1.038, mín 1.029, máx 1.045; espectro: média 1.000, mín 1.000; freq. dominante da 1ª semente: nosso 1344 Hz, ref 1344 Hz
+SOM-DS PCM16                                          fam       2: razão RMS nosso/ref: mediana 1.038, mín 1.029, máx 1.044; espectro: média 1.000, mín 1.000; freq. dominante da 1ª semente: nosso 317 Hz, ref 317 Hz
+SOM-DS ADPCM                                          fam       4: razão RMS nosso/ref: mediana 1.027, mín 1.022, máx 1.037; espectro: média 1.000, mín 0.999; freq. dominante da 1ª semente: nosso 85 Hz, ref 85 Hz
+SOM-DS PSG                                            fam       8: razão RMS nosso/ref: mediana 1.042, mín 1.019, máx 1.062; espectro: média 0.999, mín 0.991; freq. dominante da 1ª semente: nosso 4190 Hz, ref 4504 Hz
 SOM-DS ruído                                         fam      16: razão RMS nosso/ref: mediana 1.043, mín 1.042, máx 1.046; espectro: média 1.000, mín 1.000; freq. dominante da 1ª semente: nosso 848 Hz, ref 486 Hz
-SOM-DS todos os formatos, volumes sorteados           fam      63: razão RMS nosso/ref: mediana 1.036, mín 1.000, máx 1.063; espectro: média 0.998, mín 0.994; freq. dominante da 1ª semente: nosso 765 Hz, ref 748 Hz
+SOM-DS todos os formatos, volumes sorteados           fam      63: razão RMS nosso/ref: mediana 1.036, mín 1.000, máx 1.058; espectro: média 1.000, mín 0.999; freq. dominante da 1ª semente: nosso 748 Hz, ref 748 Hz
 SOM-DMG canal 1, quadrada de 440 Hz                    fam       1: razão RMS nosso/ref: mediana 1.009, mín 1.009, máx 1.009; espectro: média 0.887, mín 0.887; freq. dominante da 1ª semente: nosso 439 Hz, ref 440 Hz
 SOM-CGB canal 1, quadrada de 440 Hz                    fam       1: razão RMS nosso/ref: mediana 1.009, mín 1.009, máx 1.009; espectro: média 0.894, mín 0.894; freq. dominante da 1ª semente: nosso 439 Hz, ref 440 Hz
 SOM-DMG canal 3, onda                                  fam       2: razão RMS nosso/ref: mediana 1.003, mín 1.003, máx 1.003; espectro: média 0.830, mín 0.830; freq. dominante da 1ª semente: nosso 3299 Hz, ref 3298 Hz

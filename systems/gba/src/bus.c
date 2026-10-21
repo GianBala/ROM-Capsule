@@ -158,10 +158,10 @@ static void dma_enable(GBA *g, int ch) {
   if (((ctrl >> 12) & 3) == 0) dma_run(g, ch);
 }
 
-static void ref_update(GBA *g, int bg) {
-  uint32_t base = bg ? 0x38 : 0x28;
-  g->ref_x[bg] = (int32_t)(io32(g, base) << 4) >> 4;
-  g->ref_y[bg] = (int32_t)(io32(g, base + 4) << 4) >> 4;
+/* os contadores internos X e Y do ponto de referência são independentes: escrever em BGnX recarrega só o X e em BGnY só o Y (o outro guarda o que as linhas já desenhadas somaram) */
+static void ref_load(GBA *g, int bg, bool y) {
+  int32_t *r = y ? &g->ref_y[bg] : &g->ref_x[bg];
+  *r = (int32_t)(io32(g, (bg ? 0x38 : 0x28) + (y ? 4 : 0)) << 4) >> 4;
 }
 
 static void io_w8(GBA *g, uint32_t off, uint8_t v) {
@@ -205,7 +205,7 @@ static void io_w8(GBA *g, uint32_t off, uint8_t v) {
     return;
   }
   g->io[off] = v;
-  if ((off >= 0x28 && off < 0x30) || (off >= 0x38 && off < 0x40)) ref_update(g, off >= 0x38);
+  if ((off >= 0x28 && off < 0x30) || (off >= 0x38 && off < 0x40)) ref_load(g, off >= 0x38, off & 4);
   if (off == 0x133) gba_set_keys(g, g->keys); /* KEYCNT: só depois do byte alto, senão a metade gravada dispara uma interrupção que o hardware não dispara */
 }
 
@@ -454,7 +454,7 @@ void gba_advance(GBA *g, int cycles) {
       g->flags_hblank = false;
       if (++g->vcount == 228) g->vcount = 0;
       if (g->vcount < 160) g->vstall_mask = stall_mask(g);
-      if (g->vcount == 0) { ref_update(g, 0); ref_update(g, 1); }
+      if (g->vcount == 0) for (int b = 0; b < 2; b++) { ref_load(g, b, false); ref_load(g, b, true); }
       if (g->vcount == 160) {
         if (g->io[4] & 0x08) gba_raise_irq(g, IRQ_VBLANK);
         dma_trigger(g, 1);

@@ -31,4 +31,5 @@ M = [
  ('dma-barramento-latch', 'src/bus.c', 'g->dma_bus = d->latch;', 'g->dma_bus = 0;'),
  ('timer-leitura-atraso', 'src/bus.c', 'back = s == 0 ? 2 :', 'back = s == 0 ? 1 :'),
  ('hblank-1008', 'src/gba.h', 'HDRAW_CYCLES = 1008', 'HDRAW_CYCLES = 1006'),
+ ('afim-ref-so-do-eixo', 'src/bus.c', 'ref_load(g, off >= 0x38, off & 4);', 'ref_load(g, off >= 0x38, false); ref_load(g, off >= 0x38, true);'),
 ]

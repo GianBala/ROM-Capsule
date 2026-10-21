@@ -547,6 +547,25 @@ int main(void) {
   g.io[0] = 0x04; g.vram[0xA000 + 6] = 5; g.pal[10] = 0x1F; g.pal[11] = 0x00; /* modo 4, página 1 */
   g.io[0] = 0x14; g.ref_x[0] = 0; g.ref_y[0] = 0; ppu_render_line(&g, 0);
   CHECK(px(3, 0) == 0xFFFF0000 && px(2, 0) == 0xFF000000, "modo 4: página 1 pela matriz (índice 0 é transparente)");
+  /* escrever em BG2X recarrega só o contador X e escrever em BG2Y só o Y: o outro guarda o que as linhas já desenhadas somaram (PB e PD). Medido no mGBA com um programa
+   * que reescreve BG2X em toda linha: o sy do fundo continua somando PD a cada linha (antes, a escrita em X devolvia o Y ao valor do registrador) */
+  for (int bg = 2; bg <= 3; bg++) {
+    uint32_t m = bg == 2 ? 0x04000020 : 0x04000030, rx = m + 8, ry = m + 12;
+    int i = bg - 2;
+    reset();
+    g.io[0] = bg == 2 ? 0x01 : 0x02; g.io[1] = bg == 2 ? 0x04 : 0x08; /* modo 1 com o fundo 2, ou modo 2 com o fundo 3 */
+    bus_write16(&g, m + 2, 0x20); bus_write16(&g, m + 6, 0x113);       /* PB e PD */
+    bus_write32(&g, rx, 0x2000); bus_write32(&g, ry, 0x1000);
+    ppu_render_line(&g, 0);
+    CHECK(g.ref_x[i] == 0x2020 && g.ref_y[i] == 0x1113, bg == 2 ? "BG2: cada linha desenhada soma PB e PD ao ponto de referência" : "BG3: cada linha desenhada soma PB e PD ao ponto de referência");
+    bus_write32(&g, rx, 0x3000);
+    CHECK(g.ref_x[i] == 0x3000 && g.ref_y[i] == 0x1113, bg == 2 ? "BG2: escrever em BG2X recarrega o X e deixa o Y acumulado" : "BG3: escrever em BG3X recarrega o X e deixa o Y acumulado");
+    ppu_render_line(&g, 1);
+    bus_write32(&g, ry, 0x5000);
+    CHECK(g.ref_y[i] == 0x5000 && g.ref_x[i] == 0x3020, bg == 2 ? "BG2: escrever em BG2Y recarrega o Y e deixa o X acumulado" : "BG3: escrever em BG3Y recarrega o Y e deixa o X acumulado");
+    bus_write16(&g, rx, 0x4000);
+    CHECK(g.ref_x[i] == 0x4000 && g.ref_y[i] == 0x5000, bg == 2 ? "BG2: escrita de meia palavra em BG2X só mexe no X" : "BG3: escrita de meia palavra em BG3X só mexe no X");
+  }
   /* os fundos só leem dado de tile nos 64 KB de baixo da VRAM; o mapa, porém, lê a VRAM inteira */
   reset();
   g.io[1] = 0x01; g.io[8] = 0x0C;          /* modo 0, fundo 0, tiles em 0xC000 */

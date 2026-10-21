@@ -68,6 +68,38 @@ static void fl(uint8_t cmd) { /* sequência de comando da Flash */
 static void flash_program(uint32_t a, uint8_t v) { fl(0xA0); bus_write8(&g, a, v); }
 static void flash_sector_erase(uint32_t a) { fl(0x80); bus_write8(&g, 0x0E005555, 0xAA); bus_write8(&g, 0x0E002AAA, 0x55); bus_write8(&g, a, 0x30); }
 static uint32_t px(int x, int y) { return g.fb[y * SCREEN_W + x]; }
+/* Janela vertical: o fundo 0 é todo vermelho, o pano de fundo azul e a janela 0 vai de ponta a ponta e esconde o fundo 0 por dentro. Uma linha azul está dentro da janela e uma vermelha, fora. */
+static void win_setup(uint16_t v0) {
+  reset();
+  g.pal[0] = 0x00; g.pal[1] = 0x7C; g.pal[2] = 0x1F; g.pal[3] = 0x00;
+  memset(g.vram, 0x11, 32);
+  bus_write16(&g, 0x04000008, 0x0800); bus_write16(&g, 0x04000040, 0x00F0); bus_write16(&g, 0x04000044, v0);
+  bus_write16(&g, 0x04000048, 0); bus_write16(&g, 0x0400004A, 0x3F); bus_write16(&g, 0x04000000, 0x2100);
+}
+/* desenha as linhas 0 a 159 e o fim do quadro; com wline >= 0, escreve v1 em WIN0V antes de desenhar essa linha. rows: 'I' dentro, 'O' fora */
+static void win_frame(int wline, uint16_t v1, char *rows) {
+  for (int y = 0; y < 160; y++) {
+    if (y == wline) bus_write16(&g, 0x04000044, v1);
+    ppu_render_line(&g, y);
+    rows[y] = px(100, y) == 0xFF0000FF ? 'I' : 'O';
+  }
+  rows[160] = 0;
+  ppu_frame_end(&g);
+}
+/* confere as linhas contra "O0-9 I10-19 O20-159" (letra, primeira e última linha) */
+static bool win_rows(const char *rows, const char *spec) {
+  char want[161]; int n = 0;
+  for (const char *s = spec; *s;) {
+    char c = *s++; int a = 0, b = 0;
+    while (*s >= '0' && *s <= '9') a = a * 10 + *s++ - '0';
+    s++; /* '-' */
+    while (*s >= '0' && *s <= '9') b = b * 10 + *s++ - '0';
+    while (*s == ' ') s++;
+    for (int y = a; y <= b && n < 160; y++) want[n++] = c;
+  }
+  want[n] = 0;
+  return n == 160 && strcmp(rows, want) == 0;
+}
 
 static void gpio_w(uint32_t off, uint16_t v) { bus_write16(&g, 0x08000000 + off, v); }
 static uint16_t gpio_r(uint32_t off) { return bus_read16(&g, 0x08000000 + off); }
@@ -547,6 +579,35 @@ int main(void) {
   g.io[0] = 0x04; g.vram[0xA000 + 6] = 5; g.pal[10] = 0x1F; g.pal[11] = 0x00; /* modo 4, página 1 */
   g.io[0] = 0x14; g.ref_x[0] = 0; g.ref_y[0] = 0; ppu_render_line(&g, 0);
   CHECK(px(3, 0) == 0xFFFF0000 && px(2, 0) == 0xFF000000, "modo 4: página 1 pela matriz (índice 0 é transparente)");
+  /* trinco da janela vertical (WINxV): liga em y == Y1 e desliga em y == Y2 a cada linha desenhada; uma troca no meio do quadro vale só quando a nova Y1 ou Y2 chega.
+   * Todos os cenários foram medidos no mGBA (docs/analise-referencias-2026-10-18/gba/winv.h): linhas "I" dentro e "O" fora. */
+  { char r[161];
+    win_setup(0x0A14); win_frame(-1, 0, r);
+    CHECK(win_rows(r, "O0-9 I10-19 O20-159"), "janela vertical (10,20) estável: dentro nas linhas 10 a 19");
+    win_setup(0x0A14); win_frame(-1, 0, r); win_frame(15, 0x1E28, r);
+    CHECK(win_rows(r, "O0-9 I10-39 O40-159"), "janela (10,20) trocada na linha 15 por (30,40): continua ligada até a linha 40 (a Y2 nova)");
+    win_setup(0x0A14); win_frame(-1, 0, r); win_frame(15, 0x050C, r);
+    CHECK(win_rows(r, "O0-9 I10-159"), "janela trocada na linha 15 por (5,12): as linhas 5 e 12 já passaram, então ela não desliga mais neste quadro");
+    win_setup(0x0A14); win_frame(-1, 0, r); win_frame(50, 0x3C46, r);
+    CHECK(win_rows(r, "O0-9 I10-19 O20-59 I60-69 O70-159"), "janela trocada na linha 50 por (60,70), com a antiga já desligada: só a nova vale");
+    win_setup(0x0A14); win_frame(-1, 0, r); win_frame(15, 0x0000, r);
+    CHECK(win_rows(r, "O0-9 I10-159"), "janela trocada na linha 15 por (0,0): fica ligada até o fim do quadro");
+    win_setup(0x6432); win_frame(-1, 0, r);
+    CHECK(win_rows(r, "O0-99 I100-159"), "Y1 > Y2 (100,50) no primeiro quadro: a janela só liga na linha 100");
+    win_frame(-1, 0, r);
+    CHECK(win_rows(r, "I0-49 O50-99 I100-159"), "Y1 > Y2 (100,50) no quadro seguinte: segue ligada pela virada do quadro até a linha 50");
+    win_setup(0x8CC8); win_frame(-1, 0, r); win_frame(-1, 0, r);
+    CHECK(win_rows(r, "O0-139 I140-159"), "Y2 além da tela (140,200): desliga no VBlank e o quadro seguinte começa fora");
+    win_setup(0xAA14); win_frame(-1, 0, r); win_frame(-1, 0, r);
+    CHECK(win_rows(r, "I0-19 O20-159"), "Y1 no VBlank (170,20): liga no VBlank e o quadro seguinte começa dentro até a linha 20");
+    win_setup(0x1E1E); win_frame(-1, 0, r);
+    CHECK(win_rows(r, "O0-159"), "Y1 = Y2 (30,30): liga e desliga na mesma linha, nunca fica dentro");
+    /* o fim do quadro vem do relógio do motor (gba_advance chama ppu_frame_end quando o VCOUNT chega a 160) */
+    win_setup(0x8CC8); for (int i = 0; i < 161; i++) gba_advance(&g, 1232);
+    CHECK(!g.win_on[0], "pelo relógio: ao entrar no VBlank, a janela com Y2 além da tela (140,200) desliga");
+    win_setup(0xAA14); for (int i = 0; i < 161; i++) gba_advance(&g, 1232);
+    CHECK(g.win_on[0], "pelo relógio: ao entrar no VBlank, a janela com Y1 no VBlank (170,20) liga para o quadro seguinte");
+  }
   /* escrever em BG2X recarrega só o contador X e escrever em BG2Y só o Y: o outro guarda o que as linhas já desenhadas somaram (PB e PD). Medido no mGBA com um programa
    * que reescreve BG2X em toda linha: o sy do fundo continua somando PD a cada linha (antes, a escrita em X devolvia o Y ao valor do registrador) */
   for (int bg = 2; bg <= 3; bg++) {

@@ -456,6 +456,7 @@ void gba_advance(GBA *g, int cycles) {
       if (g->vcount < 160) g->vstall_mask = stall_mask(g);
       if (g->vcount == 0) for (int b = 0; b < 2; b++) { ref_load(g, b, false); ref_load(g, b, true); }
       if (g->vcount == 160) {
+        ppu_frame_end(g);
         if (g->io[4] & 0x08) gba_raise_irq(g, IRQ_VBLANK);
         dma_trigger(g, 1);
         g->frame_ready = true;

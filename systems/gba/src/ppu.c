@@ -118,7 +118,7 @@ static void affine_step(GBA *g, uint32_t dc) {
 }
 
 /* ---- sprites ---- */
-static bool in_win(uint32_t h, uint32_t v, int x, int y);
+static bool in_win(uint32_t h, bool on, int x);
 
 typedef struct { uint16_t color; uint8_t prio, flags; } ObjPx; /* flags: 1 = opaco, 2 = semitransparente */
 
@@ -242,16 +242,22 @@ static void objects(GBA *g, int y, ObjPx *line, uint8_t *objwin, const uint8_t *
 }
 
 /* ---- janelas ---- */
-static bool in_win(uint32_t h, uint32_t v, int x, int y) {
-  int x1 = h >> 8, x2 = h & 0xFF, y1 = v >> 8, y2 = v & 0xFF;
+/* Janela vertical: um trinco por janela (g->win_on), que liga na linha Y1 e desliga na linha Y2 (ppu_render_line e ppu_frame_end), como no mGBA; só o eixo horizontal é
+ * uma comparação direta. Com WINxV estável o trinco dá "Y1 <= y < Y2" (e a volta pelo fim do quadro quando Y1 > Y2), mas uma troca no meio do quadro vale só quando a linha
+ * Y1 ou Y2 novas chegam: a janela que já estava ligada segue ligada. */
+static bool in_win(uint32_t h, bool on, int x) {
+  int x1 = h >> 8, x2 = h & 0xFF;
   if (x2 > 240 || x1 > x2) x2 = x2 > 240 ? 240 : x2;
-  if (y2 > 160 || y1 > y2) y2 = y2 > 160 ? 160 : y2;
   bool ix = x1 <= x2 ? (x >= x1 && x < x2) : (x >= x1 || x < x2);
-  bool iy = y1 <= y2 ? (y >= y1 && y < y2) : (y >= y1 || y < y2);
-  return ix && iy;
+  return ix && on;
 }
 
 void ppu_render_line(GBA *g, int y) {
+  for (int i = 0; i < 2; i++) {
+    uint32_t v = r16(g->io, 0x44 + 2 * i);
+    if (y == (int)(v >> 8)) g->win_on[i] = true;
+    if (y == (int)(v & 0xFF)) g->win_on[i] = false;
+  }
   uint32_t *dst = &g->fb[y * SCREEN_W];
   uint32_t dc = r16(g->io, 0);
   int mode = dc & 7;
@@ -278,10 +284,10 @@ void ppu_render_line(GBA *g, int y) {
     break;
   }
   uint32_t winin = r16(g->io, 0x48), winout = r16(g->io, 0x4A);
-  uint32_t w0h = r16(g->io, 0x40), w1h = r16(g->io, 0x42), w0v = r16(g->io, 0x44), w1v = r16(g->io, 0x46);
+  uint32_t w0h = r16(g->io, 0x40), w1h = r16(g->io, 0x42);
   static uint8_t owok[SCREEN_W];
   if (dc & 0x8000)
-    for (int x = 0; x < SCREEN_W; x++) owok[x] = !(((dc & 0x2000) && in_win(w0h, w0v, x, y)) || ((dc & 0x4000) && in_win(w1h, w1v, x, y)));
+    for (int x = 0; x < SCREEN_W; x++) owok[x] = !(((dc & 0x2000) && in_win(w0h, g->win_on[0], x)) || ((dc & 0x4000) && in_win(w1h, g->win_on[1], x)));
   if (dc & 0x1000) objects(g, y, obj, objwin, (dc & 0x8000) ? owok : NULL);
   affine_step(g, dc);
 
@@ -297,8 +303,8 @@ void ppu_render_line(GBA *g, int y) {
   for (int x = 0; x < SCREEN_W; x++) {
     uint32_t mask = 0x3F;
     if (use_win) {
-      if ((dc & 0x2000) && in_win(w0h, w0v, x, y)) mask = winin & 0x3F;
-      else if ((dc & 0x4000) && in_win(w1h, w1v, x, y)) mask = (winin >> 8) & 0x3F;
+      if ((dc & 0x2000) && in_win(w0h, g->win_on[0], x)) mask = winin & 0x3F;
+      else if ((dc & 0x4000) && in_win(w1h, g->win_on[1], x)) mask = (winin >> 8) & 0x3F;
       else if ((dc & 0x8000) && objwin[x]) mask = (winout >> 8) & 0x3F;
       else mask = winout & 0x3F;
     }
@@ -342,5 +348,14 @@ void ppu_render_line(GBA *g, int y) {
       out = (r - ((r * evy) >> 4)) | (gg - ((gg * evy) >> 4)) << 5 | (b - ((b * evy) >> 4)) << 10;
     }
     dst[x] = rgb(out);
+  }
+}
+
+/* começo do VBlank: o que o trinco da janela vertical faz nas linhas 160 a 227, que não são desenhadas (Y2 ali desliga; Y1 ali liga para o quadro seguinte se vier depois de Y2) */
+void ppu_frame_end(GBA *g) {
+  for (int i = 0; i < 2; i++) {
+    uint32_t v = r16(g->io, 0x44 + 2 * i), s = v >> 8, e = v & 0xFF;
+    if (e >= 160 && e < 228) g->win_on[i] = false;
+    if (s >= 160 && s < 228 && s > e) g->win_on[i] = true;
   }
 }

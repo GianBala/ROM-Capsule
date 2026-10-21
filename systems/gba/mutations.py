@@ -32,4 +32,9 @@ M = [
  ('timer-leitura-atraso', 'src/bus.c', 'back = s == 0 ? 2 :', 'back = s == 0 ? 1 :'),
  ('hblank-1008', 'src/gba.h', 'HDRAW_CYCLES = 1008', 'HDRAW_CYCLES = 1006'),
  ('afim-ref-so-do-eixo', 'src/bus.c', 'ref_load(g, off >= 0x38, off & 4);', 'ref_load(g, off >= 0x38, false); ref_load(g, off >= 0x38, true);'),
+ ('janela-sem-y1', 'src/ppu.c', '    if (y == (int)(v >> 8)) g->win_on[i] = true;\n', ''),
+ ('janela-sem-y2', 'src/ppu.c', '    if (y == (int)(v & 0xFF)) g->win_on[i] = false;\n', ''),
+ ('janela-fim-desliga', 'src/ppu.c', '    if (e >= 160 && e < 228) g->win_on[i] = false;\n', ''),
+ ('janela-fim-liga', 'src/ppu.c', '    if (s >= 160 && s < 228 && s > e) g->win_on[i] = true;\n', ''),
+ ('janela-sem-fim-de-quadro', 'src/bus.c', '        ppu_frame_end(g);\n', ''),
 ]

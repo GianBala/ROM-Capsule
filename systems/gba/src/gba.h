@@ -114,6 +114,7 @@ typedef struct GBA {
   uint8_t ws_n16[16], ws_s16[16], ws_n32[16], ws_s32[16]; /* esperas (ciclos além de 1) por região, 16 e 32 bits, N e S; a ROM e a SRAM seguem o WAITCNT */
   bool prefetch;
   int32_t ref_x[2], ref_y[2];     /* pontos de referência internos dos fundos afins (BG2 e BG3) */
+  bool win_on[2];                 /* trinco vertical das janelas 0 e 1: liga em y == Y1 e desliga em y == Y2 (ppu.c) */
   uint32_t fb[SCREEN_W * SCREEN_H];
   APU apu;
   uint16_t rtc_gpio[3];           /* dados, direção e controle do GPIO do cartucho (0x080000C4, C6 e C8) */
@@ -152,6 +153,7 @@ void cpu_set_mode(GBA *g, uint32_t mode);
 void cpu_set_cpsr(GBA *g, uint32_t v);
 /* ppu.c */
 void ppu_render_line(GBA *g, int y);
+void ppu_frame_end(GBA *g);
 /* apu.c */
 void apu_reset(GBA *g);
 void apu_ram_reset(GBA *g);

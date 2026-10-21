@@ -115,7 +115,7 @@ int main(int argc, char **argv) {
     nds->SetNDSCart(std::move(cart)); nds->Reset(); nds->SetupDirectBoot(rom); nds->Start();
     nds->SetKeyMask(0xFFF);
     for (int i = 0; i < 4; i++) nds->RunFrame();
-    cmdcount = 0; GEN(s, fam, emit, nullptr); nds->ARM9Write32(0x02100008, getenv("RASX") ? atoi(getenv("RASX")) : 0); nds->ARM9Write32(0x02100000, 1);
+    cmdcount = 0; GEN(s, fam, emit, nullptr); nds->ARM9Write32(0x02100008, getenv("RASX") ? atoi(getenv("RASX")) : 0); if (!getenv("NOGO")) nds->ARM9Write32(0x02100000, 1);
     for (int i = 0; i < 3; i++) nds->RunFrame();
     if (getenv("DSDBG")) { auto &g3 = nds->GPU.GPU3D; fprintf(stderr, "np=%u dispcnt3d=%04X clear1=%08X\n", g3.RenderNumPolygons, g3.RenderDispCnt, g3.RenderClearAttr1); }
     void *top = nullptr, *bot = nullptr; nds->GPU.GetFramebuffers(&top, &bot);

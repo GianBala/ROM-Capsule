@@ -34,7 +34,7 @@ fam GBC "fundo + 40 sprites (o mGBA erra o sprite atrás do fundo)" $((16+1+4)) 
 fam GBC "fundo + 40 sprites, sem sprite atrás do fundo" $((16+1+4+256)) fuzz_mgba_gb fuzz_ours_cgb idle_cgb.gb
 # DS 2D (1 texto, 2 afim, 4 estendido, 8 sprites, 16 janelas, 32 mistura, 64 mosaico, 128 brilho, 256 10 sprites, 512 sem fundos, 1024 256 cores, 2048 sprites afins,
 #        4096 modos de OBJ, 8192 sem quebra 2D)
-for f in "1:texto" "2:afins" "4:estendidos e bitmap" "17:texto + janelas" "33:texto + mistura" "65:texto + mosaico" "129:texto + brilho principal" "$((8+256+512+8192)):10 sprites" "$((8+256+512+1024+2048+4096)):10 sprites afins, 256 cores, modos de OBJ"; do
+for f in "1:texto" "2:afins" "4:estendidos e bitmap" "17:texto + janelas" "33:texto + mistura" "65:texto + mosaico" "129:texto + brilho principal" "$((8+256+512+8192)):10 sprites" "$((8+256+512+1024+2048+4096)):10 sprites afins, 256 cores, modos de OBJ" "$((8+256+512+8192+64)):10 sprites com mosaico de OBJ e de BG" "$((8+256+512+1024+2048+4096+64)):10 sprites afins, modos de OBJ e mosaico" "$((16+8+256+512+8192)):10 sprites + janelas 0, 1 e de OBJ"; do
   fam DS2D "${f#*:}" "${f%%:*}" fuzz_ds2d_mel fuzz_ds2d_ours idle.nds; done
 # DS 3D (base 8192 = ambos os lados; +256 = 3 polígonos; +1 textura, +2 alfa, +4 iluminação, +8 toon, +16 bordas, +32 névoa, +64 AA, +128 tiras, +512 teste de alfa,
 #        +1024 sombras, +2048 contorno, +4096 ortogonal, +65536 recorte nos seis planos, +131072 matriz de textura e os quatro modos de transformação das coordenadas, +262144 operações aleatórias na pilha e nas matrizes de posição e vetor, +524288 variantes do comando de vértice: VTX_10, XY, XZ, YZ e DIFF)
@@ -49,6 +49,11 @@ capf() { local label=$1 ref=$2 ours=$3 fam=$4 d="$T/DS_$2_$4"; rm -rf "$d"; mkdi
   CAPSB=0 "$B/$ref" "$B/idle.nds" "$fam" 1 "$N" "$d"; CAPSB=0 "$B/$ours" "$B/idle.nds" "$fam" 1 "$N" "$d"
   printf "%-4s %-46s fam %7d: " DSCAP "$label" "$fam"; python3 "$H/cmpcap.py" "$d" "$N"; }
 capf "captura com cena 2D" cap2d_mel cap2d_ours 1; capf "captura com cena 3D (2D+3D e só 3D)" cap3d_mel cap3d_ours $((8192+256+1+2))
+# DS: efeito raster nos objetos: o ARM9 escreve Y e X do objeto 0 na OAM X ciclos do barramento depois da mudança de VCOUNT (raster_oam.nds); os objetos de uma
+# linha são desenhados no HBlank da anterior, então X < 1584 vale para a linha seguinte e X > 1584 para a outra depois dela
+for x in 0 1500 1700; do d="$T/DS_rasteroam_$x"; rm -rf "$d"; mkdir -p "$d"
+  RASX=$x D2_LAYERS=1 "$B/ras_mel" "$B/raster_oam.nds" $((8+256+8192)) 1 6 "$d"; RASX=$x D2_LAYERS=1 "$B/ras_ours" "$B/raster_oam.nds" $((8+256+8192)) 1 6 "$d"
+  printf "%-4s %-46s X=%6d: " DSRAS "OAM do objeto 0 escrita no ciclo X da linha" $x; python3 "$H/cmp.py" "$d" 1 6 0 | sed 's/; piores.*//'; done
 # DS: tempo da linha (período em ciclos do barramento) e da flag de HBlank depois do início da linha, medidos por um programa do ARM9 (timing.nds)
 d="$T/DS_timing"; rm -rf "$d"; mkdir -p "$d"; (cd "$d" && "$B/tim_mel" "$B/timing.nds" t_m.bin 2 && "$B/tim_ours" "$B/timing.nds" t_o.bin 2 && python3 "$H/cmptim.py" 200 | sed 's/^/DSTIM /')
 # DS: efeito raster: o ARM9 escreve BG0HOFS = linha*4 X ciclos do barramento depois da mudança de VCOUNT; com X longe da fronteira do HBlank (1584)

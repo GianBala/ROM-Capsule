@@ -18,7 +18,7 @@ static void dsfuzz2d(uint32_t seed, int fam, demit_fn E, void *c) {
   uint32_t lay = d2_rnd() & 0xF; if (!lay) lay = 1u << (d2_rnd() % 4); if (fam & T_NOBG) lay = 0; if (getenv("D2_LAYERS")) lay = strtoul(getenv("D2_LAYERS"), 0, 0) & 15;
   uint32_t dc = mode | ((d2_rnd() & 1) << 4) | (lay << 8) | 0x10000u;
   if (fam & T_OBJ) dc |= 1u << 12;
-  if (fam & T_WIN) dc |= (d2_rnd() & 3) << 13;
+  if (fam & T_WIN) dc |= (d2_rnd() & 7) << 13;                    /* janelas 0 e 1 e a de OBJ */
   W32(0x04000000, 0x10000);                /* provisório: tela ligada, nada desenhado */
   for (int i = 0; i < 256; i++) W32(0x05000000 + 4 * i, d2_rnd());
   for (int i = 0; i < 256; i++) W32(0x05000200 + 4 * i, d2_rnd());
@@ -37,6 +37,7 @@ static void dsfuzz2d(uint32_t seed, int fam, demit_fn E, void *c) {
       if (fam & T_OMODE) a0 |= (d2_rnd() % 3) << 10;
       if (fam & T_O256) a0 |= (d2_rnd() & 1) << 13;
       a0 |= (d2_rnd() % 3) << 14;
+      if (fam & T_MOSAIC) a0 |= (d2_rnd() & 1) << 12;                  /* mosaico de OBJ */
       a1 = (d2_rnd() & 0x1FF) | ((d2_rnd() & 3) << 14);
       a1 |= aff ? ((d2_rnd() % 32) << 9) : ((d2_rnd() & 3) << 12);
       a2 = (d2_rnd() % 512) | ((d2_rnd() & 3) << 10) | ((d2_rnd() & 15) << 12);

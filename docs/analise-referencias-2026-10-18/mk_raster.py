@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gera raster.nds: o ARM9 espera a bandeira em 0x02100000, e então, X ciclos do barramento depois de cada mudança de VCOUNT (X em 0x02100008), escreve BG0HOFS = linha*4."""
 import struct, sys
-sys.argv = [sys.argv[0]] + sys.argv[1:]
+OAM = len(sys.argv) > 2 and sys.argv[2] == 'oam'
 def dp(op, s, rn, rd, imm8, rot=0): return 0xE2000000 | op << 21 | s << 20 | rn << 16 | rd << 12 | rot << 8 | imm8
 MOV, ADD, SUB, TST, CMP = 0xD, 4, 2, 8, 0xA
 def ldrh(rd, rn, off): return 0xE1D000B0 | rn << 16 | rd << 12 | (off >> 4) << 8 | (off & 15)
@@ -23,8 +23,14 @@ emit(ldrh(3, 9, 0)); emit(mov_reg(2, 1))
 ww = emit(ldrh(7, 9, 0)); emit(0xE0478003)        # sub r8,r7,r3
 emit(0xE1A08808); emit(0xE1A08828)                # mov r8,r8,lsl#16 ; mov r8,r8,lsr#16
 emit(cmp_reg(8, 10)); emit(0); b2 = len(loop) - 1  # bcc ww
-emit(0xE1A04101)                                  # mov r4,r1,lsl#2
-emit(strh(4, 0, 0x10))                            # BG0HOFS
+if OAM:
+    emit(0xE3A0C407)                              # mov r12,#0x07000000 (OAM)
+    emit(strh(1, 12, 0))                          # atributo 0 do objeto 0: Y = linha
+    emit(0xE1A04101); emit(0xE3844903)            # mov r4,r1,lsl#2 ; orr r4,r4,#0xC000 (tamanho 64x64)
+    emit(strh(4, 12, 2))                          # atributo 1: X = linha*4
+else:
+    emit(0xE1A04101)                              # mov r4,r1,lsl#2
+    emit(strh(4, 0, 0x10))                        # BG0HOFS
 emit(0); b3 = len(loop) - 1                       # b wl
 loop[bgw] = br(0x0, bgw * 4, gw); loop[b1] = br(0x0, b1 * 4, wl); loop[b2] = br(0x3, b2 * 4, ww); loop[b3] = br(0xE, b3 * 4, wl)
 stub = [dp(MOV, 0, 0, 0, 0), 0xE3A01402, dp(ADD, 0, 1, 1, 0x40), dp(MOV, 0, 0, 2, len(loop))]

@@ -24,6 +24,7 @@ estado do código em 18 de outubro de 2026.
 | saber o que falta | [limitacoes-e-futuro.md](limitacoes-e-futuro.md) |
 | ver os defeitos reproduzidos nas revisões independentes (backlog de robustez) | [defeitos-conhecidos.md](defeitos-conhecidos.md) |
 | saber quais achados das análises são válidos | [validacao-das-analises-2026-10-18.md](validacao-das-analises-2026-10-18.md) |
+| retomar o trabalho de conformidade com as referências (metodologia, ambiente, parâmetros, decisões e roteiro para uma terceira revisão) | [guia-revisao-de-conformidade.md](guia-revisao-de-conformidade.md) |
 | saber se imagem, save e som se parecem com o jogo original (comparação com mGBA e melonDS) | [revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md) |
 | saber tudo o que o nosso DS ainda não faz como o melonDS | [analise-melonds-2026-10-18.md](analise-melonds-2026-10-18.md) |
 | saber o mesmo para o Game Boy, o Color e o GBA, com o mGBA | [analise-mgba-2026-10-18.md](analise-mgba-2026-10-18.md) |
@@ -65,6 +66,7 @@ estado do código em 18 de outubro de 2026.
   reproduções próprias em [validacao-2026-10-18/](validacao-2026-10-18/).
 
 **Conformidade com as referências (20/10/2026)**
+- [guia-revisao-de-conformidade.md](guia-revisao-de-conformidade.md): o guia das duas revisões de conformidade: método, ambiente e versões das referências, regras de trabalho do usuário, armadilhas, mapa do que foi coberto, decisões registradas e roteiro para uma terceira revisão.
 - [conformidade-2026-10-20.md](conformidade-2026-10-20.md): o que foi corrigido nos quatro motores para ficar igual ao mGBA e ao melonDS (F1 a F5 e os catálogos DS-01 a DS-30 e GB/GBA), como foi medido (teste diferencial de vídeo e de som, Mooneye, Blargg, cenas de jogo), as divergências **de propósito**
   (defeitos das próprias referências) e o que **não** foi feito.
 

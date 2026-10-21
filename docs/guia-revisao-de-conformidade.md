@@ -15,7 +15,7 @@ outra pessoa) deve conseguir retomar só com ele, com [conformidade-2026-10-20.m
 | Rodada | Pedido do usuário | O que foi coberto | Resultado |
 | --- | --- | --- | --- |
 | 1 (20/10/2026) | "preencher essas lacunas nos 4 consoles e garantir 100% de conformidade com a nossa referência" | vídeo (2D, 3D, sprites, janelas), som, temporização por ciclo de máquina do Game Boy e Color, APU, ROMs de teste de terceiros, cenas de jogo | 0 pixels de diferença nas famílias de vídeo (menos defeitos do mGBA e tons do DMG), Mooneye 60 de 75, som a 0,995 a 1,018 do nível da referência |
-| 2 (20/10/2026) | "tirando as divergências de propósito, mais uma revisão para garantir que os códigos estão parelhos com as referências" | CPU e ciclos por instrução, memória e E/S, DMA, temporizadores, BIOS, 3D (testes de caixa, pilhas), captura de tela e de som, instante de desenho da linha, objetos pré-desenhados, mosaico, modos de fundo, mixer | ver [a seção da segunda revisão](conformidade-2026-10-20.md#segunda-revisão-20102026); 44 commits |
+| 2 (20/10/2026) | "tirando as divergências de propósito, mais uma revisão para garantir que os códigos estão parelhos com as referências" | CPU e ciclos por instrução, memória e E/S, DMA, temporizadores, BIOS, 3D (testes de caixa, pilhas), captura de tela e de som, instante de desenho da linha, objetos pré-desenhados, mosaico, modos de fundo, mixer | ver [a seção da segunda revisão](conformidade-2026-10-20.md#segunda-revisão-20102026); 46 commits |
 
 Números finais (21/10/2026): `make test` 379 (GB), 480 (GBC), 529 (GBA) e 715 (DS) verificações; `make test-roms` GB 72/72, GBC 95/95, DS 23/23, GBA todas; capturas dos 20 jogos **IGUAIS** à referência; ASan e UBSan limpos nos testes, nos 20 jogos
 (1.400 quadros) e em 9 jogos com 5.000 quadros de apertos aleatórios; mutação com 235 defeitos plantados (GB 41, GBC 52, GBA 53, DS 89), **todos pegos**; `make docs-check` com 0 problemas.
@@ -234,5 +234,5 @@ make docs-check
 
 ## 13. Histórico de commits
 
-O `.git` do projeto não tinha commits até 21/10/2026. Durante as revisões, cada unidade foi commitada num repositório **sombra** (cerca de 20 na primeira rodada e 45 na segunda, mais os da base). A série foi exportada como patches para
-`~/Documents/Code/Pokemon-Native-commits/` (com um `LEIA-ME.txt`), e o histórico foi criado no repositório do projeto (ver [conformidade-2026-10-20.md](conformidade-2026-10-20.md#commits)).
+O `.git` do projeto não tinha commits até 21/10/2026. Durante as revisões, cada unidade foi commitada num repositório **sombra** (21 commits na primeira rodada e 46 na segunda, mais a base). Em 21/10/2026 o histórico foi criado no repositório do projeto: **15 commits que dividem a base** (raiz, código comum, cada emulador, os jogos, a documentação e as ferramentas) e, por cima, os 67 das duas revisões, com as mesmas mensagens, autor e datas (82 na criação). A série também está como patches em
+`~/Documents/Code/Pokemon-Native-commits/` (com um `LEIA-ME.txt`). **A partir daqui, os commits vão direto para o `.git` do projeto** (o repositório sombra deixou de ser a fonte); detalhes em [conformidade-2026-10-20.md](conformidade-2026-10-20.md#commits).

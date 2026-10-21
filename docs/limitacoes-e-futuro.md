@@ -61,8 +61,8 @@ Em ordem aproximada de valor para o jogador:
 6. **Conexão entre jogos diferentes** (Gold↔Crystal, Ruby↔Sapphire, Ruby↔FireRed) e batalhas por cabo; Time Capsule.
 7. **Precisão do DS:** temporização do barramento e dos caches (decisão do usuário: deixaria o carregamento mais lento) e a FIFO de comandos do 3D com tempo. O 3D já é igual ao do melonDS nos testes.
 8. **EEPROM do GBA** (se algum jogo futuro a usar) e Super Game Boy.
-9. **Repositório git:** o `git init` já foi feito (branch `main`, arquivos no índice, nenhum commit ainda); falta o primeiro commit, em Conventional Commits e
-   um por unidade de trabalho. O `.gitignore` da raiz foi conferido num espelho. Se houver integração contínua, ela pode rodar `make test`, `make test-roms`, `make fuzz-clock` e `make capturas BASE=docs/referencia`.
+9. **Repositório git:** o histórico existe desde 21/10/2026 (branch `main`, criado com 82 commits: 15 da base e 67 das duas revisões de conformidade, em Conventional Commits e
+   um por unidade de trabalho; ver [conformidade-2026-10-20.md](conformidade-2026-10-20.md#commits)). Os próximos commits seguem a mesma regra. O `.gitignore` da raiz foi conferido num espelho. Se houver integração contínua, ela pode rodar `make test`, `make test-roms`, `make fuzz-clock` e `make capturas BASE=docs/referencia`.
 10. **Decididos em 21/10/2026, ainda não feitos:** (a) o bit "ocupado" de `DIVCNT`/`SQRTCNT` e a FIFO de exibição do DS (modo 3 e fonte B da captura pela memória principal) iguais ao melonDS; (b) Red, Blue e Yellow **coloridos**. **Decididos que não:** barramento e cache do DS, outros MBCs.
     **Pendente:** a licença. Detalhes em [guia-revisao-de-conformidade.md](guia-revisao-de-conformidade.md#9-decisões-do-usuário-registradas).
 11. **Outras distribuições Linux:** testar em mais de uma e, se precisar, embutir mais bibliotecas.

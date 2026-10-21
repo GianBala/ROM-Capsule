@@ -97,7 +97,7 @@ Depois confira cada um (ROM embutida por SHA-256, execução sem janela). O scri
   com código diferente de zero se algo falhou. Cada seção usa uma máquina nova. Arquivos temporários com nome único por processo.
 - **Mutações:** o texto "antes" aparece **uma única vez** no arquivo; se o código mudar, atualize a mutação.
 - **Comentários de hardware:** só afirme "medido no aparelho" se foi medido num aparelho; senão, "documentado" ou "o jogo faz assim".
-- **Commits** (o repositório já existe, ainda sem commits): Conventional Commits (`feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`, `ci`, `chore`), um
+- **Commits** (o repositório tem histórico desde 21/10/2026): Conventional Commits (`feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`, `ci`, `chore`), um
   commit por unidade de trabalho, resumo em minúsculas, no presente da terceira pessoa, sem ponto final.
 - **Nunca versionar** ROMs, AppImages, binários, saves nem `build/`.
 
@@ -111,4 +111,4 @@ Depois confira cada um (ROM embutida por SHA-256, execução sem janela). O scri
 ## Backup
 
 A unificação do código foi feita com um arquivo do código antigo (`pre-unificacao.tar.gz`, sem ROMs, AppImages nem `build/`) guardado fora do
-projeto. O repositório git local (branch `main`, ainda sem commits) substitui esse tipo de cópia assim que o primeiro commit for feito.
+projeto. O repositório git local (branch `main`, com histórico desde 21/10/2026) substitui esse tipo de cópia.

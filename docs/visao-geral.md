@@ -96,7 +96,7 @@ arquivos e 138.673 linhas, porque cada um dos 20 jogos tinha a sua cópia do mot
 ## Estado
 
 - Os 20 AppImages foram gerados e executados sem janela com a ROM embutida conferida por SHA-256.
-- Um repositório git local foi iniciado (branch `main`, 214 arquivos no índice, nenhum commit ainda; nada de ROM, AppImage, `build/` ou save entrou). O
+- O repositório git local tem histórico desde 21/10/2026 (branch `main`, criado com 82 commits; nada de ROM, AppImage, `build/` ou save entrou). O
   `.gitignore` da raiz também foi conferido num espelho temporário.
 - Duas revisões independentes de 18/10/2026 reproduziram defeitos de código que seguem abertos ([defeitos-conhecidos.md](defeitos-conhecidos.md)); a validação delas
   está em [validacao-das-analises-2026-10-18.md](validacao-das-analises-2026-10-18.md) (25 de 29 achados confirmados, 1 contestado). A evidência atual sustenta

@@ -102,7 +102,7 @@ Mesmas entradas nos dois lados e, para cada quadro nosso, o melhor quadro da ref
 
 Pedido: "tirando as divergências de propósito, mais uma revisão para garantir que os códigos estão parelhos com as referências, para garantir 100% de fidelidade à experiência de quem vai jogar com emuladores". A primeira rodada
 comparou **vídeo e som**; esta compara o resto do que o jogador sente: **CPU e memória (resultado e ciclos por instrução), DMA, temporizadores, registradores de E/S, BIOS, os testes de caixa/posição/vetor e as pilhas de matriz do 3D, a captura de tela
-e de som do DS e o instante em que cada linha é desenhada**. Os 44 commits estão [no fim](#commits); as ferramentas, em [analise-referencias-2026-10-18/cpu/](analise-referencias-2026-10-18/cpu/README.md) e nas pastas `gba/`, `gb/` e `ds/`.
+e de som do DS e o instante em que cada linha é desenhada**. Os 46 commits estão [no fim](#commits); as ferramentas, em [analise-referencias-2026-10-18/cpu/](analise-referencias-2026-10-18/cpu/README.md) e nas pastas `gba/`, `gb/` e `ds/`.
 
 ### Método
 
@@ -275,12 +275,11 @@ Cenas de jogo: `fid/cmp_ds.sh JOGO N PASSO "--press F:BOTÃO..." --win 150 --fra
 
 ## Commits
 
-O `.git` do projeto ainda não tem commits (ver [limitacoes-e-futuro.md](limitacoes-e-futuro.md)); por isso o trabalho desta rodada foi guardado, **uma unidade por commit**, em Conventional Commits, num repositório **sombra** separado (nada foi commitado no `.git` do projeto). Em ordem:
+O `.git` do projeto não tinha commits. Durante as duas revisões o trabalho foi guardado, **uma unidade por commit**, em Conventional Commits, num repositório **sombra** separado e, em 21/10/2026, o histórico foi criado no `.git` do projeto: **15 commits que dividem a base** (raiz, código comum, cada emulador, os jogos e a documentação) e, por cima, os **67 commits das duas revisões** (21 da primeira e 46 da segunda), com as mesmas mensagens, autor e datas. A série também foi exportada como patches para `~/Documents/Code/Pokemon-Native-commits/`. Os da primeira rodada, em ordem:
 linha de base; matrizes de BG em identidade (F1); bitmap e afim com matriz e mosaico; sprites do GBA; fundo sem auto-mistura; ganho do som; GBC e depois GB por ciclo de máquina (com as baterias de ROMs de teste do GB); APU do GB e do GBC; DS 2D em 6 bits; DS 3D inteiro; captura de tela no modo VRAM; tile de fundo do GBA só em 64 KB;
-tabela de volume do BIOS do DS; captura de som, saída direta, bias e mudo do DS; som do GBA em 9 bits; posição do canal de onda do GBA; salto Thumb para trás sem deslocar valor negativo; byte do FIFO de som sem deslocar valor negativo; mutações novas; e os documentos. O repositório sombra pode ser exportado (`git format-patch`)
-ou reaplicado no `git` do projeto quando houver o primeiro commit.
+tabela de volume do BIOS do DS; captura de som, saída direta, bias e mudo do DS; som do GBA em 9 bits; posição do canal de onda do GBA; salto Thumb para trás sem deslocar valor negativo; byte do FIFO de som sem deslocar valor negativo; mutações novas; e os documentos. `git log` do projeto mostra todos.
 
-**Segunda revisão** (de `9b80514` ao último, 44 commits):
+**Segunda revisão** (46 commits, do `MSR` com flags e controle ao guia da revisão):
 GBA: `MSR` só com flags e controle; leituras sem nada, registradores de E/S, VRAM dos modos de bitmap e estado inicial; descompressão da BIOS em fluxo; custo das instruções, pré-busca e interrupção; DMA; temporizadores; HBlank no ciclo 1008; custo das chamadas da BIOS; estol da VRAM.
 GB e GBC: opcode ilegal trava; HDMA e GDMA no tempo da transferência; `EI` e `HALT`. DS: máscaras de leitura da E/S; ID do chip e área de boot; pilhas de matriz; `BOX_TEST` e `VEC_TEST`; latch do `DISPCNT`; linha desenhada no HBlank; som (mixer, partida dos canais, PSG); objetos pré-desenhados e mosaico de OBJ; RCNT,
 BIOSPROT e RDLINES_COUNT; bitmap grande e modos 6 e 7; e os testes diferenciais correspondentes (matriz de textura, pilha, variantes de vértice, captura de tela e de som, tempo da linha e efeito raster, temporizadores, paletas estendidas, as impressões digitais das capturas).

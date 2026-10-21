@@ -21,14 +21,14 @@ static void dsafuzz(uint32_t seed, int fam, demit_fn E, void *c) {
   E(c, 0x04000500, 2, 0x8000 | mv);                                                    /* som ligado, saída pela mistura nos dois lados */
   E(c, 0x04000504, 2, 0x0200);
   int ch = 0;
-  for (int k = 0; k < 8 && ch < 16; k++) {
+  for (int k = 0; k < (getenv("DAMAXCH") ? atoi(getenv("DAMAXCH")) : 8) && ch < 16; k++) {
     uint32_t kinds = 0; int fmt = -1;
     if (fam & D_PCM8) kinds |= 1; if (fam & D_PCM16) kinds |= 2; if (fam & D_ADPCM) kinds |= 4; if (fam & D_PSG) kinds |= 8; if (fam & D_NOISE) kinds |= 16;
     if (!kinds) break;
     int pick = da_rnd() % 5; while (!(kinds & (1u << pick))) pick = (pick + 1) % 5;
     uint32_t chn = ch++;
     uint32_t vol = (fam & D_FIXED) ? 127 : da_rnd() % 128, div = (fam & D_MIX) ? da_rnd() % 4 : 0, pan = (fam & D_FIXED) ? 64 : da_rnd() % 128;
-    uint32_t rate = 8000 + da_rnd() % 24000, tmr = 65536 - 16756991 / rate;
+    uint32_t rate = 8000 + da_rnd() % 24000, tmr = 65536 - 16756991 / rate; if (getenv("DAFIXPER")) tmr = 65536 - (uint32_t)atoi(getenv("DAFIXPER"));
     uint32_t cnt = vol | (div << 8) | (pan << 16) | (1u << 31);
     uint32_t b = 0x04000400 + 16 * chn;
     if (pick == 0) { fmt = 0; E(c, b + 4, 4, 0x02001000); E(c, b + 8, 2, tmr); E(c, b + 10, 2, 0); E(c, b + 12, 4, 1024); cnt |= (1u << 27) | (0u << 29); }

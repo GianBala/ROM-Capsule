@@ -56,6 +56,11 @@ d="$T/DS_timing"; rm -rf "$d"; mkdir -p "$d"; (cd "$d" && "$B/tim_mel" "$B/timin
 for x in 0 1500 1700; do d="$T/DS_raster_$x"; rm -rf "$d"; mkdir -p "$d"
   RASX=$x D2_LAYERS=1 "$B/ras_mel" "$B/raster.nds" 1 1 6 "$d"; RASX=$x D2_LAYERS=1 "$B/ras_ours" "$B/raster.nds" 1 1 6 "$d"
   printf "%-4s %-46s X=%6d: " DSRAS "BG0HOFS escrito no ciclo X da linha" $x; python3 "$H/cmp.py" "$d" 1 6 0 | sed 's/; piores.*//'; done
+# DS: captura de som (SNDCAP0/1) dos mixers: a memória capturada tem de ser idêntica bit a bit (canais PCM8 1, PCM16 2, ADPCM 4, PSG 8, ruído 16, misto 63;
+# taxas, volumes, repetição, formato, endereço e tamanho sorteados). O melonDS só captura os mixers, então a fonte é sempre o mixer.
+for f in 1 2 4 8 16 63; do d="$T/DS_acap_$f"; rm -rf "$d"; mkdir -p "$d"
+  "$B/acap_mel" "$B/idle.nds" $f 1 "$N" "$d"; "$B/acap_ours" "$B/idle.nds" $f 1 "$N" "$d"
+  printf "%-4s %-46s fam %7d: " DSCAPS "captura de som dos mixers" $f; python3 "$H/cmpacap.py" "$d" "$N"; done
 # Som. Razão de RMS nosso/referência (1,000 = mesmo nível) e correlação do espectro; o estado fixo é um tom único, os demais são sorteados.
 # GBA (1-8 canais 1-4, 16/32 FIFO A/B, 128 volumes e mistura sorteados, 512 sem envelope, 2048 estado fixo: quadrada de 440 Hz)
 aud() { local sys=$1 label=$2 fam=$3 ref=$4 ours=$5 rom=$6 ro=$7 rr=$8 frames=${9:-30} d="$T/a_$1_$3"; rm -rf "$d"; mkdir -p "$d"

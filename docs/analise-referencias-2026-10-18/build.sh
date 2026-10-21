@@ -31,6 +31,9 @@ cc -O2 -w -I"$PN/systems/nds/src" -I"$PN/common/src" -I"$PN/build/gen/Diamond" -
 g++ -O2 -std=c++17 -DARCHITECTURE_x86_64=1 -I"$MELON/src/src" -I"$MELON/src/src/teakra/include" -I"$MELON/build/src" -I"$H/ds" "$H/ds/tim_mel.cpp" "$MELON/build/src/libcore.a" "$MELON/build/src/teakra/src/libteakra.a" -lpthread -lm -o "$OUT/tim_mel"
 cc -O2 -w -DGENHDR="\"dsfuzz2d.h\"" -DGEN=dsfuzz2d -I"$PN/systems/nds/src" -I"$PN/common/src" -I"$PN/build/gen/Diamond" -I"$H/ds" "$H/ds/ras_ours.c" "${NDS_SRC[@]}" "$PN/common/src/clock.c" -lm -o "$OUT/ras_ours"
 g++ -O2 -std=c++17 -DARCHITECTURE_x86_64=1 -DGENHDR="\"dsfuzz2d.h\"" -DGEN=dsfuzz2d -I"$MELON/src/src" -I"$MELON/src/src/teakra/include" -I"$MELON/build/src" -I"$H/ds" "$H/ds/ras_mel.cpp" "$MELON/build/src/libcore.a" "$MELON/build/src/teakra/src/libteakra.a" -lpthread -lm -o "$OUT/ras_mel"
+# DS: captura de som (SNDCAP0/1); inclui sys.c para acabar cada quadro no fim da linha 262, como o RunFrame do melonDS
+cc -O2 -w -I"$PN/systems/nds/src" -I"$PN/common/src" -I"$PN/build/gen/Diamond" -I"$H/ds" "$H/ds/acap_ours.c" "${NDS_NOSYS[@]}" "$PN/common/src/clock.c" -lm -o "$OUT/acap_ours"
+g++ -O2 -std=c++17 -DARCHITECTURE_x86_64=1 -I"$MELON/src/src" -I"$MELON/src/src/teakra/include" -I"$MELON/build/src" -I"$H/ds" "$H/ds/acap_mel.cpp" "$MELON/build/src/libcore.a" "$MELON/build/src/teakra/src/libteakra.a" -lpthread -lm -o "$OUT/acap_mel"
 # som: GBA (afuzz), Game Boy e Color (gafuzz) e DS (dsafuzz)
 cc -O2 -w $D $M "$H/gba/afuzz_mgba.c" $L -o "$OUT/afuzz_mgba" -I"$H/gba"
 cc -O2 -w -I"$PN/systems/gba/src" -I"$PN/common/src" -I"$PN/build/gen/FireRed" -I"$H/gba" "$H/gba/afuzz_ours.c" "$PN"/systems/gba/src/{apu,bios,bus,cpu,ppu,save,serial,rtc}.c "$PN"/common/src/{clock,link}.c -lm -o "$OUT/afuzz_ours"

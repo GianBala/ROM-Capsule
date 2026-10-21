@@ -1,0 +1,26 @@
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include "game.h"
+#include "nds.h"
+#include "sys.c" /* run_slice é estática: o quadro termina no fim da linha 262, como o RunFrame do melonDS */
+#include "acap.h"
+static NDS g;
+static void emit(void *ctx, uint32_t a, int sz, uint32_t v) { (void)ctx; if (sz == 4) bus7_wr32(&g, a, v); else if (sz == 2) bus7_wr16(&g, a, v); else bus7_wr8(&g, a, v); }
+static uint32_t rd(void *ctx, uint32_t a, int sz) { (void)ctx; return sz == 4 ? bus7_rd32(&g, a) : bus7_rd16(&g, a); }
+static void fr(void *ctx) { (void)ctx; nds_run_frame(&g); g.spu.nbuf = 0; while (g.line != 262) run_slice(&g); }
+int main(int argc, char **argv) {
+  const char *rom = argv[1]; int fam = atoi(argv[2]); unsigned s0 = atoi(argv[3]), n = atoi(argv[4]); const char *out = argv[5];
+  char path[1024]; snprintf(path, sizeof path, "%s/o.bin", out); FILE *f = fopen(path, "wb");
+  for (unsigned s = s0; s < s0 + n; s++) {
+    memset(&g, 0, sizeof g);
+    char sv[128]; snprintf(sv, sizeof sv, "/tmp/acap_ours_%d.sav", (int)getpid());
+    if (!nds_load(&g, rom, sv)) return 2;
+    for (int i = 0; i < 4; i++) fr(NULL);
+    uint32_t rec[ACAP_N]; acap(s, fam, emit, rd, fr, NULL, rec);
+    fwrite(rec, 4, ACAP_N, f); nds_free(&g);
+  }
+  fclose(f); return 0;
+}

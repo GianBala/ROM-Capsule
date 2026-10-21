@@ -25,6 +25,12 @@ for g in 2d 3d; do
   cc -O2 -w -I"$PN/systems/nds/src" -I"$PN/common/src" -I"$PN/build/gen/Diamond" -I"$H/ds" "$H/ds/cap${g}_ours.c" "${NDS_NOSYS[@]}" "$PN/common/src/clock.c" -lm -o "$OUT/cap${g}_ours"
   g++ -O2 -std=c++17 -DARCHITECTURE_x86_64=1 -I"$MELON/src/src" -I"$MELON/src/src/teakra/include" -I"$MELON/build/src" -I"$H/ds" "$H/ds/cap${g}_mel.cpp" "$MELON/build/src/libcore.a" "$MELON/build/src/teakra/src/libteakra.a" -lpthread -lm -o "$OUT/cap${g}_mel"
 done
+# DS: tempo da linha e do HBlank (timing.nds) e efeito raster (raster.nds + o gerador 2D): um programa do ARM9 mede ou escreve em instantes da linha
+python3 "$H/mk_timing.py" "$OUT/timing.nds" 200; python3 "$H/mk_raster.py" "$OUT/raster.nds"
+cc -O2 -w -I"$PN/systems/nds/src" -I"$PN/common/src" -I"$PN/build/gen/Diamond" -I"$H/ds" "$H/ds/tim_ours.c" "${NDS_SRC[@]}" "$PN/common/src/clock.c" -lm -o "$OUT/tim_ours"
+g++ -O2 -std=c++17 -DARCHITECTURE_x86_64=1 -I"$MELON/src/src" -I"$MELON/src/src/teakra/include" -I"$MELON/build/src" -I"$H/ds" "$H/ds/tim_mel.cpp" "$MELON/build/src/libcore.a" "$MELON/build/src/teakra/src/libteakra.a" -lpthread -lm -o "$OUT/tim_mel"
+cc -O2 -w -DGENHDR="\"dsfuzz2d.h\"" -DGEN=dsfuzz2d -I"$PN/systems/nds/src" -I"$PN/common/src" -I"$PN/build/gen/Diamond" -I"$H/ds" "$H/ds/ras_ours.c" "${NDS_SRC[@]}" "$PN/common/src/clock.c" -lm -o "$OUT/ras_ours"
+g++ -O2 -std=c++17 -DARCHITECTURE_x86_64=1 -DGENHDR="\"dsfuzz2d.h\"" -DGEN=dsfuzz2d -I"$MELON/src/src" -I"$MELON/src/src/teakra/include" -I"$MELON/build/src" -I"$H/ds" "$H/ds/ras_mel.cpp" "$MELON/build/src/libcore.a" "$MELON/build/src/teakra/src/libteakra.a" -lpthread -lm -o "$OUT/ras_mel"
 # som: GBA (afuzz), Game Boy e Color (gafuzz) e DS (dsafuzz)
 cc -O2 -w $D $M "$H/gba/afuzz_mgba.c" $L -o "$OUT/afuzz_mgba" -I"$H/gba"
 cc -O2 -w -I"$PN/systems/gba/src" -I"$PN/common/src" -I"$PN/build/gen/FireRed" -I"$H/gba" "$H/gba/afuzz_ours.c" "$PN"/systems/gba/src/{apu,bios,bus,cpu,ppu,save,serial,rtc}.c "$PN"/common/src/{clock,link}.c -lm -o "$OUT/afuzz_ours"

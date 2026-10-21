@@ -49,6 +49,13 @@ capf() { local label=$1 ref=$2 ours=$3 fam=$4 d="$T/DS_$2_$4"; rm -rf "$d"; mkdi
   CAPSB=0 "$B/$ref" "$B/idle.nds" "$fam" 1 "$N" "$d"; CAPSB=0 "$B/$ours" "$B/idle.nds" "$fam" 1 "$N" "$d"
   printf "%-4s %-46s fam %7d: " DSCAP "$label" "$fam"; python3 "$H/cmpcap.py" "$d" "$N"; }
 capf "captura com cena 2D" cap2d_mel cap2d_ours 1; capf "captura com cena 3D (2D+3D e só 3D)" cap3d_mel cap3d_ours $((8192+256+1+2))
+# DS: tempo da linha (período em ciclos do barramento) e da flag de HBlank depois do início da linha, medidos por um programa do ARM9 (timing.nds)
+d="$T/DS_timing"; rm -rf "$d"; mkdir -p "$d"; (cd "$d" && "$B/tim_mel" "$B/timing.nds" t_m.bin 2 && "$B/tim_ours" "$B/timing.nds" t_o.bin 2 && python3 "$H/cmptim.py" 200 | sed 's/^/DSTIM /')
+# DS: efeito raster: o ARM9 escreve BG0HOFS = linha*4 X ciclos do barramento depois da mudança de VCOUNT; com X longe da fronteira do HBlank (1584)
+# a linha afetada tem de ser a mesma nos dois (X=0: a linha atual; X=1700: a seguinte)
+for x in 0 1500 1700; do d="$T/DS_raster_$x"; rm -rf "$d"; mkdir -p "$d"
+  RASX=$x D2_LAYERS=1 "$B/ras_mel" "$B/raster.nds" 1 1 6 "$d"; RASX=$x D2_LAYERS=1 "$B/ras_ours" "$B/raster.nds" 1 1 6 "$d"
+  printf "%-4s %-46s X=%6d: " DSRAS "BG0HOFS escrito no ciclo X da linha" $x; python3 "$H/cmp.py" "$d" 1 6 0 | sed 's/; piores.*//'; done
 # Som. Razão de RMS nosso/referência (1,000 = mesmo nível) e correlação do espectro; o estado fixo é um tom único, os demais são sorteados.
 # GBA (1-8 canais 1-4, 16/32 FIFO A/B, 128 volumes e mistura sorteados, 512 sem envelope, 2048 estado fixo: quadrada de 440 Hz)
 aud() { local sys=$1 label=$2 fam=$3 ref=$4 ours=$5 rom=$6 ro=$7 rr=$8 frames=${9:-30} d="$T/a_$1_$3"; rm -rf "$d"; mkdir -p "$d"

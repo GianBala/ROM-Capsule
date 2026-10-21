@@ -1337,10 +1337,27 @@ static void ppu_tests(void) {
   ppu_prerender_objs(&G, 0);
   for (int y = 0; y < 14; y++) { G.line = y; ppu_latch_dispcnt(&G); ppu_render_line(&G, y); ppu_prerender_objs(&G, y + 1); }
   G.line = 0;
-  CHECK(PIX(0, 20, 10) == GREEN && PIX(0, 21, 10) == GREEN && PIX(0, 23, 10) == GREEN && PIX(0, 24, 10) == GREEN,
-        "mosaico horizontal de OBJ: os pontos de cada bloco de 4 repetem o primeiro (sem mosaico o pixel 21 seria vermelho)");
+  CHECK(PIX(0, 20, 10) == GREEN && PIX(0, 21, 10) == GREEN && PIX(0, 23, 10) == GREEN && PIX(0, 24, 10) == GREEN && PIX(0, 25, 10) == GREEN,
+        "mosaico horizontal de OBJ: os pontos de cada bloco de 4 repetem o primeiro (sem mosaico o pixel 21 seria vermelho; o 25 é do bloco que começa no 24, não do que começa no 20)");
   CHECK(PIX(0, 20, 11) == GREEN && PIX(0, 21, 11) == GREEN && PIX(0, 20, 13) == GREEN,
         "mosaico vertical de OBJ: a linha 11 repete a 10 e a 13 repete a 12 (sem mosaico as linhas ímpares são vermelhas)");
+
+  /* mosaico horizontal com dois objetos de prioridades diferentes no mesmo bloco: um ponto de prioridade mais alta começa um bloco novo */
+  ppu_reset();
+  W9(0x04000000, 0x00011000 | 0x10);
+  fill_tile4(0x06400000, 0, 1);                 /* tile 0: verde */
+  fill_tile4(0x06400000, 1, 2);                 /* tile 1: vermelho */
+  for (int i = 0; i < 128; i++) W9H(0x07000000 + 8 * i, 0x200);
+  W9H(0x07000000, 10 | 0x1000); W9H(0x07000002, 20); W9H(0x07000004, 0 | 1 << 10);        /* A: tile 0, prioridade 1, em x = 20 */
+  W9H(0x07000008, 10 | 0x1000); W9H(0x0700000A, 22); W9H(0x0700000C, 1 | 0 << 10);        /* B: tile 1, prioridade 0, em x = 22 */
+  W9H(0x0400004C, 3 << 8);                      /* blocos de 4 pontos, sem mosaico vertical */
+  G.line = LINES - 1;
+  for (int i = 0; i < 3; i++) ppu_latch_dispcnt(&G);
+  ppu_prerender_objs(&G, 0);
+  for (int y = 0; y < 12; y++) { G.line = y; ppu_latch_dispcnt(&G); ppu_render_line(&G, y); ppu_prerender_objs(&G, y + 1); }
+  G.line = 0;
+  CHECK(PIX(0, 20, 10) == GREEN && PIX(0, 21, 10) == GREEN && PIX(0, 22, 10) == RED && PIX(0, 23, 10) == RED,
+        "mosaico de OBJ: no bloco de 4, o ponto do objeto de prioridade mais alta (x = 22) começa um bloco novo e os seguintes o repetem");
 
   puts("== vídeo 2D: objetos");
   ppu_reset();
@@ -1761,6 +1778,18 @@ static void spu_tests(void) {
   nds_run_frame(&G);
   CHECK(bus7_rd8(&G, 0x02000900) == 0 && bus7_rd8(&G, 0x02000901) == 0 && bus7_rd8(&G, 0x02000902) == 0x20,
         "partida do canal PCM: os dois primeiros passos são mudos (2 bytes capturados em 0 e o terceiro já é som)");
+
+  /* PSG com razão cíclica de 12,5% (duty 0): sete passos baixos e um alto, nessa ordem (o primeiro passo é baixo) */
+  spu_setup();
+  spu_channel(8, 127 | (64u << 16) | (3u << 29) | (1u << 31), 0, 0xFE00, 0, 0);
+  W7H(0x04000418, 0xFE00);
+  W7(0x04000510, 0x02000900);
+  W7H(0x04000514, 4);
+  for (int i = 0; i < 20; i++) W7B(0x02000900 + i, 0x55);
+  W7B(0x04000508, 0x80 | 0x08 | 0x04);
+  nds_run_frame(&G);
+  { int8_t p[8]; for (int i = 0; i < 8; i++) p[i] = (int8_t)bus7_rd8(&G, 0x02000900 + i);
+    CHECK(p[0] < 0 && p[1] < 0 && p[6] < 0 && p[7] > 0, "PSG de 12,5%: sete amostras baixas e depois a alta (o trecho alto fica no fim do período)"); }
 
   /* captura 0: grava a mistura do lado esquerdo na memória, 8 bits, uma vez só, no ritmo do timer do canal 1 */
   spu_setup();

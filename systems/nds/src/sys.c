@@ -278,11 +278,7 @@ static void ev_line(NDS *n, int64_t when) {
   n->ev[EV_LINE] = when + LINE_CYCLES;
   n->ev[EV_HBLANK] = when + HBLANK_AT;
   dispstat_line(n);
-  ppu_latch_dispcnt(n);
-  ppu_update_windows(n, n->line);
-  if (n->line < SCREEN_H) {
-    ppu_render_line(n, n->line);
-  } else if (n->line == SCREEN_H) {
+  if (n->line == SCREEN_H) {
     ppu_vblank(n);
     g3_vblank(n);
     for (int cpu = 0; cpu < 2; cpu++) {
@@ -293,13 +289,19 @@ static void ev_line(NDS *n, int64_t when) {
   }
 }
 
+/* A linha é desenhada no começo do HBlank (como no aparelho, o que o jogo escrever antes disso vale para ela) e só depois dispara o DMA de HBlank. */
 static void ev_hblank(NDS *n) {
   n->ev[EV_HBLANK] = EV_NONE;
   for (int cpu = 0; cpu < 2; cpu++) {
     n->dispstat[cpu] |= 2;
     if (n->dispstat[cpu] & 0x10) nds_raise_irq(n, cpu, IRQ_HBLANK);
   }
-  if (n->line < SCREEN_H) dma_trigger(n, 0, 2);
+  ppu_latch_dispcnt(n);
+  ppu_update_windows(n, n->line);
+  if (n->line < SCREEN_H) {
+    ppu_render_line(n, n->line);
+    dma_trigger(n, 0, 2);
+  }
 }
 
 static void dispatch(NDS *n, int id, int64_t when) {

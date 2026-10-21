@@ -6,7 +6,7 @@
 #include "clock.h"
 
 /* Tempo do emulador: ciclos do ARM9 (67,03 MHz). O barramento e o ARM7 andam a metade disso (33,51 MHz). */
-enum { SCREEN_W = 256, SCREEN_H = 192, LINE_CYCLES = 4260, LINES = 263, FRAME_CYCLES = LINE_CYCLES * LINES, ARM9_HZ = 67027964, HBLANK_AT = 3072 };
+enum { SCREEN_W = 256, SCREEN_H = 192, LINE_CYCLES = 4260, LINES = 263, FRAME_CYCLES = LINE_CYCLES * LINES, ARM9_HZ = 67027964, HBLANK_AT = 3168 };
 /* Botões (1 = apertado). X e Y ficam no registrador EXTKEYIN do ARM7. */
 enum { KEY_A = 1 << 0, KEY_B = 1 << 1, KEY_SELECT = 1 << 2, KEY_START = 1 << 3, KEY_RIGHT = 1 << 4, KEY_LEFT = 1 << 5,
        KEY_UP = 1 << 6, KEY_DOWN = 1 << 7, KEY_R = 1 << 8, KEY_L = 1 << 9, KEY_X = 1 << 10, KEY_Y = 1 << 11 };

@@ -1132,6 +1132,17 @@ static void ppu_tests(void) {
   W9(0x04000000, 0x00010000);
   ppu_latch_dispcnt(&G); ppu_render_line(&G, 3);
   CHECK(PIX(0, 0, 3) == BLUE, "desligar o BG0 vale na hora");
+  W9(0x04000000, 0x00010000);                   /* só o pano de fundo */
+  idle_both();
+  static const uint32_t raster[] = {0xE3A00404, 0xE3A03405, 0xE3A0201F,   /* r0 = IO, r3 = paleta, r2 = vermelho */
+                                    0xE1D010B6, 0xE351000A, 0x1AFFFFFC,   /* espera VCOUNT == 10 */
+                                    0xE1C320B0, 0xEAFFFFFE};              /* troca a cor do pano de fundo e para */
+  put_arm(A9, 0x02000000, raster, (int)(sizeof raster / 4));
+  start(A9, 0x02000000, false);
+  nds_run_frame(&G);
+  CHECK(PIX(0, 0, 9) == BLUE && PIX(0, 0, 10) == RED && PIX(0, 0, 11) == RED,
+        "a linha é desenhada no começo do HBlank: o que o programa escreve logo depois do início da linha 10 já vale para ela, não só para a 11");
+  W9H(0x05000000, 0x7C00);                      /* o pano de fundo volta a ser azul */
   W9(0x04000000, 0x00010100);
   W9H(0x04000010, 4);
   line_of(0);

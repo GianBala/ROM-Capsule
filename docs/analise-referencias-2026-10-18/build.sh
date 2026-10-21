@@ -16,6 +16,9 @@ for g in 3d 2d; do
   cc -O2 -w -DGENHDR="\"dsfuzz$g.h\"" -DGEN=dsfuzz$g -I"$PN/systems/nds/src" -I"$PN/common/src" -I"$PN/build/gen/Diamond" -I"$H/ds" "$H/ds/fuzz_ds_ours.c" "${NDS_SRC[@]}" "$PN/common/src/clock.c" -lm -o "$OUT/fuzz_ds${g}_ours"
   g++ -O2 -std=c++17 -DARCHITECTURE_x86_64=1 -DGENHDR="\"dsfuzz$g.h\"" -DGEN=dsfuzz$g -I"$MELON/src/src" -I"$MELON/src/src/teakra/include" -I"$MELON/build/src" -I"$H/ds" "$H/ds/fuzz_ds_mel.cpp" "$MELON/build/src/libcore.a" "$MELON/build/src/teakra/src/libteakra.a" -lpthread -lm -o "$OUT/fuzz_ds${g}_mel"
 done
+# DS 2D do motor B (a tela de baixo): o mesmo gerador com -DDS2D_B
+cc -O2 -w -DDS2D_B -DGENHDR="\"dsfuzz2d.h\"" -DGEN=dsfuzz2d -I"$PN/systems/nds/src" -I"$PN/common/src" -I"$PN/build/gen/Diamond" -I"$H/ds" "$H/ds/fuzz_ds_ours.c" "${NDS_SRC[@]}" "$PN/common/src/clock.c" -lm -o "$OUT/fuzz_ds2db_ours"
+g++ -O2 -std=c++17 -DDS2D_B -DARCHITECTURE_x86_64=1 -DGENHDR="\"dsfuzz2d.h\"" -DGEN=dsfuzz2d -I"$MELON/src/src" -I"$MELON/src/src/teakra/include" -I"$MELON/build/src" -I"$H/ds" "$H/ds/fuzz_ds_mel.cpp" "$MELON/build/src/libcore.a" "$MELON/build/src/teakra/src/libteakra.a" -lpthread -lm -o "$OUT/fuzz_ds2db_mel"
 # DS 3D: BOX_TEST, POS_TEST, VEC_TEST e matrizes de resultado (comparam registradores, não imagens)
 cc -O2 -w -I"$PN/systems/nds/src" -I"$PN/common/src" -I"$PN/build/gen/Diamond" -I"$H/ds" "$H/ds/box3d_ours.c" "${NDS_SRC[@]}" "$PN/common/src/clock.c" -lm -o "$OUT/box3d_ours"
 g++ -O2 -std=c++17 -DARCHITECTURE_x86_64=1 -I"$MELON/src/src" -I"$MELON/src/src/teakra/include" -I"$MELON/build/src" -I"$H/ds" "$H/ds/box3d_mel.cpp" "$MELON/build/src/libcore.a" "$MELON/build/src/teakra/src/libteakra.a" -lpthread -lm -o "$OUT/box3d_mel"

@@ -120,7 +120,12 @@ int main(int argc, char **argv) {
     if (getenv("DSDBG")) { auto &g3 = nds->GPU.GPU3D; fprintf(stderr, "np=%u dispcnt3d=%04X clear1=%08X\n", g3.RenderNumPolygons, g3.RenderDispCnt, g3.RenderClearAttr1); }
     void *top = nullptr, *bot = nullptr; nds->GPU.GetFramebuffers(&top, &bot);
     char p[1024]; snprintf(p, sizeof p, "%s/m_%u.ppm", out, s); FILE *f = fopen(p, "wb"); fprintf(f, "P6\n256 192\n255\n");
-    u32 *fb = (u32 *)top; for (int i = 0; i < 256 * 192; i++) { u32 c = fb[i]; fputc((c >> 16) & 0xFF, f); fputc((c >> 8) & 0xFF, f); fputc(c & 0xFF, f); }
+#ifdef DS2D_B /* motor B: a tela de baixo */
+    u32 *fb = (u32 *)bot;
+#else
+    u32 *fb = (u32 *)top;
+#endif
+    for (int i = 0; i < 256 * 192; i++) { u32 c = fb[i]; fputc((c >> 16) & 0xFF, f); fputc((c >> 8) & 0xFF, f); fputc(c & 0xFF, f); }
     fclose(f);
   }
   return 0;

@@ -18,7 +18,11 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 4; i++) { nds_run_frame(&g); g.spu.nbuf = 0; }
     GEN(s, fam, emit, NULL);
     for (int i = 0; i < 3; i++) { nds_run_frame(&g); g.spu.nbuf = 0; }
+#ifdef DS2D_B /* motor B: a tela de baixo (A está em cima quando o bit 15 de POWCNT1 está ligado) */
+    const uint32_t *fb = g.fb[(g.powcnt1 & 0x8000) ? 1 : 0];
+#else
     const uint32_t *fb = g.fb[(g.powcnt1 & 0x8000) ? 0 : 1];
+#endif
     char p[1024]; snprintf(p, sizeof p, "%s/o_%u.ppm", out, s); FILE *f = fopen(p, "wb"); fprintf(f, "P6\n256 192\n255\n");
     for (int i = 0; i < 256 * 192; i++) { fputc(fb[i] >> 16, f); fputc(fb[i] >> 8, f); fputc(fb[i], f); }
     fclose(f); nds_free(&g);

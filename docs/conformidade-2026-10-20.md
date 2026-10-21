@@ -102,7 +102,7 @@ Mesmas entradas nos dois lados e, para cada quadro nosso, o melhor quadro da ref
 
 Pedido: "tirando as divergências de propósito, mais uma revisão para garantir que os códigos estão parelhos com as referências, para garantir 100% de fidelidade à experiência de quem vai jogar com emuladores". A primeira rodada
 comparou **vídeo e som**; esta compara o resto do que o jogador sente: **CPU e memória (resultado e ciclos por instrução), DMA, temporizadores, registradores de E/S, BIOS, os testes de caixa/posição/vetor e as pilhas de matriz do 3D, a captura de tela
-e de som do DS e o instante em que cada linha é desenhada**. Os 35 commits estão [no fim](#commits); as ferramentas, em [analise-referencias-2026-10-18/cpu/](analise-referencias-2026-10-18/cpu/README.md) e nas pastas `gba/`, `gb/` e `ds/`.
+e de som do DS e o instante em que cada linha é desenhada**. Os 44 commits estão [no fim](#commits); as ferramentas, em [analise-referencias-2026-10-18/cpu/](analise-referencias-2026-10-18/cpu/README.md) e nas pastas `gba/`, `gb/` e `ds/`.
 
 ### Método
 
@@ -280,7 +280,7 @@ linha de base; matrizes de BG em identidade (F1); bitmap e afim com matriz e mos
 tabela de volume do BIOS do DS; captura de som, saída direta, bias e mudo do DS; som do GBA em 9 bits; posição do canal de onda do GBA; salto Thumb para trás sem deslocar valor negativo; byte do FIFO de som sem deslocar valor negativo; mutações novas; e os documentos. O repositório sombra pode ser exportado (`git format-patch`)
 ou reaplicado no `git` do projeto quando houver o primeiro commit.
 
-**Segunda revisão** (de `9b80514` a `8a1819d`, 35 commits, mais os desta etapa final de documentação e mutantes):
+**Segunda revisão** (de `9b80514` ao último, 44 commits):
 GBA: `MSR` só com flags e controle; leituras sem nada, registradores de E/S, VRAM dos modos de bitmap e estado inicial; descompressão da BIOS em fluxo; custo das instruções, pré-busca e interrupção; DMA; temporizadores; HBlank no ciclo 1008; custo das chamadas da BIOS; estol da VRAM.
 GB e GBC: opcode ilegal trava; HDMA e GDMA no tempo da transferência; `EI` e `HALT`. DS: máscaras de leitura da E/S; ID do chip e área de boot; pilhas de matriz; `BOX_TEST` e `VEC_TEST`; latch do `DISPCNT`; linha desenhada no HBlank; som (mixer, partida dos canais, PSG); objetos pré-desenhados e mosaico de OBJ; RCNT,
 BIOSPROT e RDLINES_COUNT; bitmap grande e modos 6 e 7; e os testes diferenciais correspondentes (matriz de textura, pilha, variantes de vértice, captura de tela e de som, tempo da linha e efeito raster, temporizadores, paletas estendidas, as impressões digitais das capturas).

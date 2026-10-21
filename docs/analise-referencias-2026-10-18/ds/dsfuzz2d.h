@@ -3,7 +3,7 @@
 #define DSFUZZ2D_H
 #include <stdint.h>
 #include <stdlib.h>
-enum { T_TEXT = 1, T_AFF = 2, T_EXT = 4, T_OBJ = 8, T_WIN = 16, T_BLEND = 32, T_MOSAIC = 64, T_BRIGHT = 128, T_FEW = 256, T_NOBG = 512, T_O256 = 1024, T_OAFF = 2048, T_OMODE = 4096, T_NOWRAP = 8192 };
+enum { T_TEXT = 1, T_AFF = 2, T_EXT = 4, T_OBJ = 8, T_WIN = 16, T_BLEND = 32, T_MOSAIC = 64, T_BRIGHT = 128, T_FEW = 256, T_NOBG = 512, T_O256 = 1024, T_OAFF = 2048, T_OMODE = 4096, T_NOWRAP = 8192, T_XPAL = 16384 };
 typedef void (*demit_fn)(void *ctx, uint32_t addr, int size, uint32_t val);
 static uint32_t d2_s;
 static uint32_t d2_rnd(void) { d2_s ^= d2_s << 13; d2_s ^= d2_s >> 17; d2_s ^= d2_s << 5; return d2_s; }
@@ -21,6 +21,12 @@ static void dsfuzz2d(uint32_t seed, int fam, demit_fn E, void *c) {
   if (fam & T_WIN) dc |= (d2_rnd() & 7) << 13;                    /* janelas 0 e 1 e a de OBJ */
   W32(0x04000000, 0x10000);                /* provisório: tela ligada, nada desenhado */
   for (int i = 0; i < 256; i++) W32(0x05000000 + 4 * i, d2_rnd());
+  if (fam & T_XPAL) { /* paletas estendidas: bancos E (64 KB) e F (16 KB) escritos como LCDC e depois mapeados como paleta estendida de fundos e de objetos */
+    W8(0x04000244, 0x80); W8(0x04000245, 0x80);
+    for (int i = 0; i < 0x4000; i++) W32(0x06880000 + 4 * i, d2_rnd());
+    for (int i = 0; i < 0x1000; i++) W32(0x06890000 + 4 * i, d2_rnd());
+    W8(0x04000244, 0x84); W8(0x04000245, 0x85);
+  }
   for (int i = 0; i < 256; i++) W32(0x05000200 + 4 * i, d2_rnd());
   for (int i = 0; i < 0x8000; i++) {
     uint32_t w = d2_rnd();
@@ -69,6 +75,7 @@ static void dsfuzz2d(uint32_t seed, int fam, demit_fn E, void *c) {
   W16(0x0400004C, (fam & T_MOSAIC) ? (d2_rnd() & 0xFFFF) : 0);
   if (fam & T_BLEND) { W16(0x04000050, d2_rnd() & 0x3FFF); W16(0x04000052, d2_rnd() & 0x1F1F); W16(0x04000054, d2_rnd() & 0x1F); } else W16(0x04000050, 0);
   W16(0x0400006C, (fam & T_BRIGHT) ? (((d2_rnd() % 3) ? ((d2_rnd() & 1) ? 0x4000 : 0x8000) : 0) | (d2_rnd() % 17)) : 0);
+  if (fam & T_XPAL) dc |= (d2_rnd() & 3) << 30;                 /* paleta estendida dos fundos e dos objetos */
   W32(0x04000000, dc);
 }
 #endif

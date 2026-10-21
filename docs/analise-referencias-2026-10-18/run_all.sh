@@ -43,6 +43,12 @@ for f in "8192:14 polígonos, cor de vértice" "8448:3 polígonos, cor de vérti
 # DS 3D: BOX_TEST, POS_TEST, VEC_TEST e matrizes de resultado depois de matrizes aleatórias (compara os registradores lidos, não imagens)
 d="$T/DS_box3d"; rm -rf "$d"; mkdir -p "$d"; "$B/box3d_mel" "$B/idle.nds" 1 "$N" "$d"; "$B/box3d_ours" "$B/idle.nds" 1 "$N" "$d"
 printf "%-4s %-46s            : " DS3D "BOX/POS/VEC_TEST e matrizes de resultado"; python3 "$H/cmpbox.py" "$d" "$N"
+# DS: captura de tela (DISPCAPCNT) com fonte A 2D, 3D ou mistura, tamanho, deslocamentos e banco de destino sorteados; compara o conteúdo dos quatro bancos de VRAM.
+# A fonte B pela FIFO da memória principal não existe (CAPSB=0 fixa a fonte B na VRAM).
+capf() { local label=$1 ref=$2 ours=$3 fam=$4 d="$T/DS_$2_$4"; rm -rf "$d"; mkdir -p "$d"
+  CAPSB=0 "$B/$ref" "$B/idle.nds" "$fam" 1 "$N" "$d"; CAPSB=0 "$B/$ours" "$B/idle.nds" "$fam" 1 "$N" "$d"
+  printf "%-4s %-46s fam %7d: " DSCAP "$label" "$fam"; python3 "$H/cmpcap.py" "$d" "$N"; }
+capf "captura com cena 2D" cap2d_mel cap2d_ours 1; capf "captura com cena 3D (2D+3D e só 3D)" cap3d_mel cap3d_ours $((8192+256+1+2))
 # Som. Razão de RMS nosso/referência (1,000 = mesmo nível) e correlação do espectro; o estado fixo é um tom único, os demais são sorteados.
 # GBA (1-8 canais 1-4, 16/32 FIFO A/B, 128 volumes e mistura sorteados, 512 sem envelope, 2048 estado fixo: quadrada de 440 Hz)
 aud() { local sys=$1 label=$2 fam=$3 ref=$4 ours=$5 rom=$6 ro=$7 rr=$8 frames=${9:-30} d="$T/a_$1_$3"; rm -rf "$d"; mkdir -p "$d"

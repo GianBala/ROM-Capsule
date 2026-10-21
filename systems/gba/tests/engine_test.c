@@ -328,6 +328,29 @@ int main(void) {
     }
   }
 
+  puts("== CPU: esperas por região e pelo WAITCNT (valores medidos no mGBA)");
+  { /* dado na ROM com 8 esperas (N = 3), nas outras janelas da ROM e na SRAM, de 8, 16 e 32 bits, com esperas diferentes */
+    static const struct { const char *nome; uint32_t instr; uint32_t r1; uint16_t waitcnt; int ciclos; } T[] = {
+      {"LDR da ROM", 0xE5911000, 0x08000100, 0x000C, 31}, {"LDR da ROM (janela 2, A)", 0xE5911000, 0x0A000100, 0x000C, 29}, {"LDR da ROM (janela 3, C)", 0xE5911000, 0x0C000100, 0x000C, 33},
+      {"LDR da SRAM", 0xE5911000, 0x0E000100, 0x0000, 20}, {"LDR da SRAM", 0xE5911000, 0x0E000100, 0x0003, 24}, {"LDRH da SRAM", 0xE1D100B0, 0x0E000100, 0x0003, 24},
+      {"LDRB da SRAM", 0xE5D11000, 0x0E000100, 0x0003, 24},
+    }; /* (a gravação na SRAM custa 1 ciclo a mais no mGBA, que conta duas vezes: defeito dele, de propósito diferente) */
+    for (unsigned k = 0; k < sizeof T / sizeof T[0]; k++) {
+      reset();
+      uint32_t w[2] = {T[k].instr, 0xE2800001};
+      memcpy(rom + 0x800, w, 8);
+      bus_write16(&g, 0x04000204, T[k].waitcnt);
+      cpu_set_cpsr(&g, 0x1F);
+      g.r[1] = T[k].r1;
+      g.pc = 0x08000800;
+      int total = 0;
+      for (int i = 0; i < 2; i++) total += cpu_step(&g);
+      char msg[96]; snprintf(msg, sizeof msg, "%s com WAITCNT 0x%04X: %d ciclos", T[k].nome, T[k].waitcnt, T[k].ciclos);
+      if (total != T[k].ciclos) printf("obtido %d\n", total);
+      CHECK(total == T[k].ciclos, msg);
+    }
+  }
+
   puts("== CPU: acesso à VRAM durante o desenho (valores medidos no mGBA)");
   { /* a CPU espera um encaixe livre da busca do vídeo; depende dos fundos ligados e da posição na linha */
     static const struct { uint16_t dispcnt; uint32_t instr; int fase, ciclos; } T[] = {
@@ -386,6 +409,11 @@ int main(void) {
   bus_write16(&g, 0x02000004, 0x5678);
   CHECK(bus_read32(&g, 0x01000000) == 0x56785678u, "em Thumb na EWRAM é a metade em pc + 4 repetida");
   cpu_set_cpsr(&g, 0x1F | F_I | F_F);
+  g.pc = 0x03000000;
+  bus_write32(&g, 0x03000100, 0x12345678);
+  bus_write32(&g, 0x040000D4, 0x03000100); bus_write32(&g, 0x040000D8, 0x03000200); bus_write16(&g, 0x040000DC, 1); bus_write16(&g, 0x040000DE, 0x8400); /* DMA3, uma palavra, imediato */
+  g.pc += 4;
+  CHECK(bus_read32(&g, 0x10000000) == 0x12345678, "na instrução logo depois da que disparou o DMA, um endereço sem nada devolve o último dado transferido");
   g.pc = 0x03000000;
 
   puts("== registradores de E/S: leitura");
@@ -835,9 +863,10 @@ int main(void) {
   CHECK(g.apu.fifo_cnt[0] == 31 || g.apu.fifo_cnt[0] == 32 || g.apu.fifo_cnt[0] == 15, "com a fila entre 16 e 32 o ciclo segue sem estourar a capacidade");
   reset();
   apu_reset(&g);
+  apu_write8(&g, 0x84, 0x80);                   /* som ligado (sem o mestre os canais não andam) */
   apu_write8(&g, 0x70, 0x80); apu_write8(&g, 0x73, 0x20); apu_write8(&g, 0x74, 0xFF); apu_write8(&g, 0x75, 0x87); /* canal de onda ligado, volume 100%, frequência alta, dispara */
   for (int i = 0; i < 40; i++) { apu_step(&g, 100000); g.apu.nbuf = 0; }
-  CHECK(g.apu.wave_pos >= 0 && g.apu.wave_pos < 64, "a posição do canal de onda dá a volta (um contador que só cresce estouraria um int)");
+  CHECK(g.apu.wave_pos > 0 && g.apu.wave_pos < 64, "a posição do canal de onda anda e dá a volta (um contador que só cresce estouraria um int)");
   reset();
   apu_write8(&g, 0x84, 0x80);
   apu_write8(&g, 0x82, 0x04); apu_write8(&g, 0x83, 0x03);

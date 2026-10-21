@@ -45,9 +45,9 @@ void waits_reset(GBA *g) {
 static void update_waits(GBA *g) {
   static const int ntab[4] = {4, 3, 2, 8}, stab[3][2] = {{2, 1}, {4, 1}, {8, 1}};
   uint32_t w = io16(g, 0x204);
-  for (int r = 14; r <= 15; r++) { /* SRAM e o espelho: barramento de 8 bits, o acesso de 32 bits custa dois de 16 mais um */
+  for (int r = 14; r <= 15; r++) { /* SRAM e o espelho: barramento de 8 bits, e a CPU faz um acesso só qualquer que seja o tamanho (como o mGBA mede) */
     g->ws_n16[r] = g->ws_s16[r] = ntab[w & 3];
-    g->ws_n32[r] = g->ws_s32[r] = 2 * ntab[w & 3] + 1;
+    g->ws_n32[r] = g->ws_s32[r] = ntab[w & 3];
   }
   for (int k = 0; k < 3; k++) { /* regiões 8-9, A-B e C-D (espera 0, 1 e 2 da ROM) */
     int n = ntab[(w >> (k == 0 ? 2 : k == 1 ? 5 : 8)) & 3], s = stab[k][(w >> (k == 0 ? 4 : k == 1 ? 7 : 10)) & 1];

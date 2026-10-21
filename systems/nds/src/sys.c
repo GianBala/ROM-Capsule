@@ -417,6 +417,7 @@ void nds_boot(NDS *n) {
   c->pc = a7_entry;
 
   n->rtc_status1 = 0x02; /* modo de 24 horas */
+  n->rcnt = 0x8000; /* valor inicial do RCNT depois do boot direto, como na referência */
   n->exmem = 0xE880;
   n->powcnt1 = 0x820F;
   n->powcnt2 = 1;

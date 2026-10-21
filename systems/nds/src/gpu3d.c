@@ -673,7 +673,7 @@ void g3_cmd_write(NDS *n, int cmd, uint32_t v) {
 uint32_t g3_read(NDS *n, uint32_t a) {
   Gpu3D *g = &n->g3;
   uint32_t off = a & 0xFFFF;
-  if (off == 0x320) return 0;
+  if (off == 0x320) return 46; /* RDLINES_COUNT: o valor de repouso da referência (o aparelho varia com a renderização) */
   if (off == 0x600) {
     uint32_t v = (g->gxstat & 0x8002) | (g->sp & 31) << 8 | (g->proj_sp & 1) << 13 | 0x06000000 | (g->gxstat & 0xC0000000);
     return v;

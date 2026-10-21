@@ -361,6 +361,7 @@ static uint32_t io7_r32(NDS *n, uint32_t a) {
     return n->rcnt | ext << 16;
   }
   case 0x138: return rtc_read(n);
+  case 0x308: return 0x1204; /* BIOSPROT: o valor que o boot direto deixa (a proteção em si não é emulada) */
   case 0x180: return ((n->ipcsync[0] >> 8) & 0xF) | (n->ipcsync[1] & 0x4F00);
   case 0x184: {
     uint16_t v = n->fifocnt[1] & 0x8404;

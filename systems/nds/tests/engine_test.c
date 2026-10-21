@@ -1074,6 +1074,8 @@ static void boot_tests(void) {
   CHECK(G.wramcnt == 3 && A9->dtcm_base == 0x03000000 && A9->dtcm_size == 0x4000 && A9->r[13] == 0x03002F7C, "estado do firmware: WRAM compartilhada com o ARM7, DTCM de 16 KB em 0x03000000 e pilha do ARM9 dentro dela");
   CHECK(rd9(0x027FFE0C) == 0x54534554 && rd7(0x027FFE0C) == 0x54534554, "cabeçalho da ROM em 0x027FFE00, visível aos dois processadores");
   CHECK(rd9(0x027FF800) == G.card_chip_id, "ID do chip na memória principal (o SDK confere)");
+  CHECK(bus7_rd32(&G, 0x04000134) == (0x8000u | 0x7Fu << 16) && bus7_rd32(&G, 0x04000308) == 0x1204 && (bus9_rd32(&G, 0x04000320) & 0xFF) == 46,
+        "valores de repouso depois do boot direto: RCNT 0x8000, BIOSPROT 0x1204 e RDLINES_COUNT 46");
   CHECK(rd9(0x027FF868) == 0x3FE00, "endereço das configurações do usuário no firmware em 0x027FF868");
   CHECK(bus9_rd8(&G, 0x027FFC86) == 'P' && bus9_rd8(&G, 0x027FFC80) == 5, "configurações do usuário do firmware em 0x027FFC80");
   CHECK(bus9_rd8(&G, 0x027FFC80 + 0x58) == 0x08 && bus9_rd8(&G, 0x027FFC80 + 0x5C) == 16, "calibração da tela de toque copiada junto");

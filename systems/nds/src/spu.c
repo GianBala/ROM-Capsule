@@ -173,7 +173,7 @@ void spu_tick(NDS *n, int64_t when) {
       static const int VS[4] = {4, 3, 2, 0}; /* o divisor 1, 2, 4 ou 16 vira um deslocamento à esquerda, sem perder bits */
       if (vol == 127) vol = 128;
       if (pan == 127) pan = 128;
-      int64_t v = ((int64_t)c->cur << VS[shift]) * vol;
+      int64_t v = (int64_t)c->cur * (1 << VS[shift]) * vol; /* multiplicação: deslocar um valor negativo à esquerda é indefinido */
       if (ch == 1 || ch == 3) { out[ch / 2] = v; pan13[ch / 2] = pan; }
       if ((ch == 1 && (scnt & 0x1000)) || (ch == 3 && (scnt & 0x2000))) continue; /* fora da mistura: o canal só sai pela saída direta ou pela captura */
       lmix += (v * (128 - pan)) >> 10;

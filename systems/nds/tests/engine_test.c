@@ -1145,6 +1145,24 @@ static void ppu_tests(void) {
   CHECK(PIX(0, 0, 9) == BLUE && PIX(0, 0, 10) == RED && PIX(0, 0, 11) == RED,
         "a linha é desenhada no começo do HBlank: o que o programa escreve logo depois do início da linha 10 já vale para ela, não só para a 11");
   W9H(0x05000000, 0x7C00);                      /* o pano de fundo volta a ser azul */
+  W9(0x04000000, 0x00010180);                   /* BG0 ligado com o bloqueio de tela (bit 7) */
+  for (int i = 0; i < 3; i++) ppu_latch_dispcnt(&G);
+  W9(0x04000000, 0x00010100);                   /* bloqueio desligado: só vale duas linhas depois */
+  for (int y = 0; y < 3; y++) { ppu_latch_dispcnt(&G); ppu_render_line(&G, y); }
+  CHECK(PIX(0, 0, 0) == WHITE && PIX(0, 0, 1) == WHITE && PIX(0, 0, 2) == RED, "desligar o bloqueio de tela só vale duas linhas depois (as linhas 0 e 1 saem brancas); ligá-lo vale na hora");
+  W9(0x04000000, 0x00010180);
+  ppu_latch_dispcnt(&G); ppu_render_line(&G, 3);
+  CHECK(PIX(0, 0, 3) == WHITE, "ligar o bloqueio de tela vale na hora");
+  W9(0x04000000, 0x00010100);
+  for (int i = 0; i < 3; i++) ppu_latch_dispcnt(&G);
+  W9(0x04000000, 0x00010400 | 6);               /* modo 6, só o BG2 */
+  W9H(0x0400000C, 2 << 14 | 0x2000);            /* bitmap grande de 512x256 (tamanho 2), com repetição */
+  W9H(0x04000020, 0x100); W9H(0x04000026, 0x100);
+  G.ref_x[0][0] = 0; G.ref_y[0][0] = 300 << 8;
+  W9B(0x06000000 + 44 * 512, 1);                /* linha 44: vermelho; a 300 só valeria num bitmap de 512 de altura */
+  line_of(0);
+  CHECK(PIX(0, 0, 0) == RED, "bitmap grande de 512x256: a linha 300 dá a volta e cai na 44");
+  W9H(0x04000020, 0); W9H(0x04000026, 0);
   W9(0x04000000, 0x00010100 | 6);
   line_of(0);
   CHECK(PIX(0, 0, 0) == BLUE, "modo 6: o BG0 só existe como camada 3D, o fundo de texto não aparece (só o bitmap grande no BG2)");
@@ -1731,6 +1749,18 @@ static void spu_tests(void) {
   nds_run_frame(&G);
   int dir_l = peak(0, 100), dir_r = peak(1, 100);
   CHECK(dir_l > 0 && dir_r > 0 && dir_l == mix_l, "saída direta do canal 1 (esquerda e direita): o mesmo peso que o canal teria na mistura");
+
+  /* o canal PCM só dá dado depois de 2 passos mudos: com o timer do canal igual ao passo do mixer, os 2 primeiros bytes capturados são 0 */
+  spu_setup();
+  spu_channel(0, 127 | (64u << 16) | (1u << 27) | (1u << 31), 0x02000800, 0xFE00, 0, 4);
+  W7H(0x04000418, 0xFE00);
+  W7(0x04000510, 0x02000900);
+  W7H(0x04000514, 4);
+  for (int i = 0; i < 20; i++) W7B(0x02000900 + i, 0x55);
+  W7B(0x04000508, 0x80 | 0x08 | 0x04);
+  nds_run_frame(&G);
+  CHECK(bus7_rd8(&G, 0x02000900) == 0 && bus7_rd8(&G, 0x02000901) == 0 && bus7_rd8(&G, 0x02000902) == 0x20,
+        "partida do canal PCM: os dois primeiros passos são mudos (2 bytes capturados em 0 e o terceiro já é som)");
 
   /* captura 0: grava a mistura do lado esquerdo na memória, 8 bits, uma vez só, no ritmo do timer do canal 1 */
   spu_setup();

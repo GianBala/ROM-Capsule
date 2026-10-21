@@ -361,7 +361,7 @@ static void render_engine_line(NDS *n, int e, int y) {
   g.e = e;
   g.io = n->eng_io[e];
   g.pal = n->pal + (e ? 0x400 : 0);
-  g.dispcnt = reg32(g.io, 0);
+  g.dispcnt = n->dispcnt_eff[e];
   if (e == 0) {
     g.bg = (Vm){n->pg_bga, 0x7FFFF};
     g.obj = (Vm){n->pg_obja, 0x3FFFF};
@@ -531,6 +531,18 @@ static void render_engine_line(NDS *n, int e, int y) {
     if (bm == 1) c = bright_up(c, f, 0);
     else if (bm == 2) c = bright_down(c, f, 15);
     dst[x] = to_argb(c);
+  }
+}
+
+/* No aparelho, ligar fundos e OBJ ou desligar o bloqueio de tela só vale duas linhas depois; desligar camadas ou ligar o bloqueio vale na hora.
+ * O OBJ também depende da linha anterior, porque os sprites são desenhados com uma linha de antecedência. Roda uma vez por linha, antes de desenhá-la. */
+void ppu_latch_dispcnt(NDS *n) {
+  for (int e = 0; e < 2; e++) {
+    if (!((n->powcnt1 & 1) && (n->powcnt1 & (e ? 0x200 : 2)))) continue;
+    uint32_t d = reg32(n->eng_io[e], 0), l1 = n->dispcnt_prev[e][0], l2 = n->dispcnt_prev[e][1];
+    n->dispcnt_eff[e] = (d & ~0x1F80u) | ((l2 & d) & 0xF00) | ((l2 & l1 & d) & 0x1000) | ((l2 | d) & 0x80);
+    n->dispcnt_prev[e][1] = l1;
+    n->dispcnt_prev[e][0] = d;
   }
 }
 

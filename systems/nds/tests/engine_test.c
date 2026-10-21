@@ -1098,7 +1098,7 @@ static void boot_tests(void) {
 enum { RED = 0xFFFB0000, GREEN = 0xFF00FB00, BLUE = 0xFF0000FB, WHITE = 0xFFFFFFFF, BLACK = 0xFF000000 };
 #define PIX(e, x, y) (G.fb[e][(y) * SCREEN_W + (x)])
 
-static void line_of(int y) { ppu_render_line(&G, y); }
+static void line_of(int y) { for (int i = 0; i < 3; i++) ppu_latch_dispcnt(&G); /* o DISPCNT já vale (o atraso de duas linhas tem teste próprio) */ ppu_render_line(&G, y); }
 
 /* motor A com o banco A como memória dos fundos (0x06000000) e o banco B como memória dos objetos (0x06400000) */
 static void ppu_reset(void) {
@@ -1124,6 +1124,15 @@ static void ppu_tests(void) {
   W9H(0x04000008, 0x0100);
   line_of(0);
   CHECK(PIX(0, 0, 0) == RED && PIX(0, 7, 0) == RED && PIX(0, 8, 0) == BLUE, "BG0 4 bits: o tile 1 pinta 8 pixels de vermelho; o tile 0 é transparente e deixa o pano de fundo");
+  W9(0x04000000, 0x00010000);                   /* BG0 desligado */
+  for (int i = 0; i < 3; i++) ppu_latch_dispcnt(&G);
+  W9(0x04000000, 0x00010100);                   /* ligado de novo, na linha 0 */
+  for (int y = 0; y < 3; y++) { ppu_latch_dispcnt(&G); ppu_render_line(&G, y); }
+  CHECK(PIX(0, 0, 0) == BLUE && PIX(0, 0, 1) == BLUE && PIX(0, 0, 2) == RED, "ligar o BG0 só vale duas linhas depois (as linhas 0 e 1 mostram o pano de fundo)");
+  W9(0x04000000, 0x00010000);
+  ppu_latch_dispcnt(&G); ppu_render_line(&G, 3);
+  CHECK(PIX(0, 0, 3) == BLUE, "desligar o BG0 vale na hora");
+  W9(0x04000000, 0x00010100);
   W9H(0x04000010, 4);
   line_of(0);
   CHECK(PIX(0, 3, 0) == RED && PIX(0, 4, 0) == BLUE, "rolagem horizontal de 4 pixels");

@@ -212,6 +212,8 @@ typedef struct NDS {
   uint32_t fb[2][SCREEN_W * SCREEN_H];   /* [0] = engine A, [1] = engine B (ARGB) */
   uint16_t line3d_valid;
   int32_t ref_x[2][2], ref_y[2][2];      /* pontos de referência internos (BG2, BG3) por engine */
+  uint32_t dispcnt_prev[2][2];           /* DISPCNT das duas linhas anteriores, por motor: ligar camadas leva duas linhas para valer */
+  uint32_t dispcnt_eff[2];               /* DISPCNT que a linha em desenho enxerga: camadas, OBJ e bloqueio de tela já com o atraso */
   uint16_t mosaic_cnt;
   Gpu3D g3;
   uint32_t fb3d[SCREEN_W * SCREEN_H];    /* saída do 3D: 6 bits por canal (R | G << 8 | B << 16) e alfa de 5 bits em 0..31 no byte alto */
@@ -322,6 +324,7 @@ uint32_t cart_chip_id(uint64_t rom_size);
 void save_flush(NDS *n);
 /* ppu.c */
 void ppu_render_line(NDS *n, int y);
+void ppu_latch_dispcnt(NDS *n);              /* uma vez por linha, antes de desenhá-la */
 void ppu_update_windows(NDS *n, int line); /* no começo de cada linha, também nas de VBlank */
 void ppu_vblank(NDS *n);
 /* gpu3d.c */

@@ -278,6 +278,7 @@ static void ev_line(NDS *n, int64_t when) {
   n->ev[EV_LINE] = when + LINE_CYCLES;
   n->ev[EV_HBLANK] = when + HBLANK_AT;
   dispstat_line(n);
+  ppu_latch_dispcnt(n);
   ppu_update_windows(n, n->line);
   if (n->line < SCREEN_H) {
     ppu_render_line(n, n->line);

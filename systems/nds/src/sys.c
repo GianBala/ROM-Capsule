@@ -298,10 +298,10 @@ static void ev_hblank(NDS *n) {
   }
   ppu_latch_dispcnt(n);
   ppu_update_windows(n, n->line);
-  if (n->line < SCREEN_H) {
-    ppu_render_line(n, n->line);
-    dma_trigger(n, 0, 2);
-  }
+  if (n->line < SCREEN_H) ppu_render_line(n, n->line);
+  if (n->line < SCREEN_H - 1) ppu_prerender_objs(n, n->line + 1);
+  else if (n->line == LINES - 1) ppu_prerender_objs(n, 0);
+  if (n->line < SCREEN_H) dma_trigger(n, 0, 2);
 }
 
 static void dispatch(NDS *n, int id, int64_t when) {
@@ -424,6 +424,7 @@ void nds_boot(NDS *n) {
   n->fifocnt[0] = n->fifocnt[1] = 0;
   n->line = 0;
   n->line_start = 0;
+  n->obj_mos_latch[0] = n->obj_mos_latch[1] = true;
   n->now = 0;
   for (int i = 0; i < EV_COUNT; i++) n->ev[i] = EV_NONE;
   n->ev[EV_LINE] = LINE_CYCLES;

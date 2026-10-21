@@ -6,7 +6,6 @@
 
 /* Pixel de uma camada: 0 = transparente; senão OP | cor de 6 bits por canal (R | G << 8 | B << 16), como a camada guarda a cor no aparelho.
  * Uma cor de 15 bits entra com o canal x 2; o bit 15 de uma entrada de paleta vira o bit 0 do verde (o 3D já fabrica as suas cores de 6 bits). */
-typedef uint32_t Px;
 enum { T = 0, OP = 0x80000000u };
 static inline Px px15(uint16_t c) { return OP | (uint32_t)(c & 31) << 1 | (uint32_t)(((c >> 4) & 0x3E) | ((c >> 15) & 1)) << 8 | (uint32_t)((c >> 9) & 0x3E) << 16; }
 
@@ -154,12 +153,10 @@ static void draw_affine(Eng *g, int bg, int y, Px *out, int kind) {
 
 /* ---------------- objetos ---------------- */
 
-typedef struct { Px c; uint8_t pri, flags; /* 1 semitransparente, 2 bitmap com alfa */ uint8_t alpha; bool valid; } ObjPx;
-
 static const uint8_t OBJ_W[3][4] = {{8, 16, 32, 64}, {16, 32, 32, 64}, {8, 8, 16, 32}};
 static const uint8_t OBJ_H[3][4] = {{8, 16, 32, 64}, {8, 8, 16, 32}, {16, 32, 32, 64}};
 
-static void draw_objs(Eng *g, int y, ObjPx *op, uint8_t *objwin) {
+static void draw_objs(Eng *g, int y, ObjPx *op, uint8_t *objwin, uint32_t mos_line) {
   NDS *n = g->n;
   const uint8_t *oam = n->oam + (g->e ? 0x400 : 0);
   bool d1 = g->dispcnt & 0x10;
@@ -181,6 +178,9 @@ static void draw_objs(Eng *g, int y, ObjPx *op, uint8_t *objwin) {
     int dy = (y - sy) & 0xFF;
     if (dy >= bh) continue;
     if (sx + bw <= 0 || sx >= 256) continue;
+    if (mode == 3 && (g->dispcnt & 0x40) && (g->dispcnt & 0x20)) continue; /* mapeamento bitmap reservado: não desenha nada */
+    bool mos = (a0 & 0x1000) && mode != 2; /* mosaico de OBJ: a linha do objeto é a do começo do bloco (o de janela de OBJ não recebe) */
+    if (mos) { dy = (int)((mos_line - (uint32_t)sy) & 0xFF); if (dy >= bh) dy = 0; }
     int pri = (a2 >> 10) & 3;
     bool c256 = a0 & 0x2000;
     int tile = a2 & 0x3FF, palbank = a2 >> 12;
@@ -190,6 +190,8 @@ static void draw_objs(Eng *g, int y, ObjPx *op, uint8_t *objwin) {
       pa = (int16_t)(r[6] | r[7] << 8); pb = (int16_t)(r[14] | r[15] << 8);
       pc = (int16_t)(r[22] | r[23] << 8); pd = (int16_t)(r[30] | r[31] << 8);
     }
+    /* ponto transparente dentro do objeto: sem pixel opaco antes, guarda só o mosaico e a prioridade (o mosaico horizontal usa os dois) */
+#define TRANSP() do { if (mode != 2 && !op[x].valid) { op[x].pri = (uint8_t)pri; op[x].mosaic = mos; } } while (0)
     for (int px = 0; px < bw; px++) {
       int x = sx + px;
       if (x < 0 || x >= 256) continue;
@@ -214,7 +216,7 @@ static void draw_objs(Eng *g, int y, ObjPx *op, uint8_t *objwin) {
         }
         if (!palbank) continue; /* alfa 0: o objeto bitmap não aparece */
         uint16_t p = vm16(&g->obj, addr);
-        if (!(p & 0x8000)) continue;
+        if (!(p & 0x8000)) { TRANSP(); continue; }
         col = px15(p & 0x7FFF);
         alpha = palbank + 1;
         flags = 2;
@@ -225,20 +227,35 @@ static void draw_objs(Eng *g, int y, ObjPx *op, uint8_t *objwin) {
         else addr = ((uint32_t)tile + trow * 32 + tcol * (c256 ? 2 : 1)) * 32u;
         if (c256) {
           uint8_t idx = vm8(&g->obj, addr + (ty & 7) * 8 + (tx & 7));
-          if (!idx) continue;
+          if (!idx) { TRANSP(); continue; }
           if (ext) col = xpal ? px15((uint16_t)(xpal[(palbank * 256 + idx) * 2] | xpal[(palbank * 256 + idx) * 2 + 1] << 8)) : OP;
           else col = pal16(objpal, idx);
         } else {
           uint8_t b = vm8(&g->obj, addr + (ty & 7) * 4 + ((tx & 7) >> 1));
           uint8_t idx = (tx & 1) ? b >> 4 : b & 15;
-          if (!idx) continue;
+          if (!idx) { TRANSP(); continue; }
           col = pal16(objpal, palbank * 16 + idx);
         }
         if (mode == 1) flags = 1;
       }
       if (mode == 2) { objwin[x] = 1; continue; }
-      if (!op[x].valid || pri < op[x].pri) op[x] = (ObjPx){col, (uint8_t)pri, flags, alpha, true};
+      if (!op[x].valid || pri < op[x].pri) op[x] = (ObjPx){col, (uint8_t)pri, flags, alpha, true, mos};
     }
+#undef TRANSP
+  }
+}
+
+/* Mosaico horizontal dos objetos, depois de todos desenhados: o pixel de cada bloco vale o do começo, mas um ponto que não recebe mosaico, ou o
+ * anterior que não recebia, ou de prioridade mais alta, começa um bloco novo. */
+static void obj_mosaic_x(ObjPx *op, int mosw) {
+  if (!mosw) return;
+  int mosx = 0;
+  ObjPx latch = op[0];
+  for (int i = 0; i < 256; i++) {
+    ObjPx cur = op[i];
+    if (mosx == 0 || !cur.mosaic || !latch.mosaic || cur.pri < latch.pri) latch = cur;
+    op[i] = latch;
+    mosx = mosx == mosw ? 0 : mosx + 1;
   }
 }
 
@@ -355,20 +372,38 @@ static void capture_line(NDS *n, uint32_t dispcnt, int y, const uint32_t *line) 
   }
 }
 
+static void eng_init(NDS *n, int e, Eng *g) {
+  g->n = n;
+  g->e = e;
+  g->io = n->eng_io[e];
+  g->pal = n->pal + (e ? 0x400 : 0);
+  g->dispcnt = n->dispcnt_eff[e];
+  if (e == 0) {
+    g->bg = (Vm){n->pg_bga, 0x7FFFF};
+    g->obj = (Vm){n->pg_obja, 0x3FFFF};
+  } else {
+    g->bg = (Vm){n->pg_bgb, 0x1FFFF};
+    g->obj = (Vm){n->pg_objb, 0x1FFFF};
+  }
+}
+
+/* Os objetos de uma linha são desenhados no HBlank da anterior: o que o jogo escrever na OAM, na VRAM ou nos registradores depois disso só vale
+ * para a linha seguinte. A linha 0 é pré-desenhada na última linha do quadro. */
+void ppu_prerender_objs(NDS *n, int y) {
+  for (int e = 0; e < 2; e++) {
+    if (!((n->powcnt1 & 1) && (n->powcnt1 & (e ? 0x200 : 2)))) continue; /* motor desligado: o buffer não é tocado */
+    memset(n->objline[e], 0, sizeof n->objline[e]);
+    memset(n->objwin_line[e], 0, sizeof n->objwin_line[e]);
+    if (!n->obj_pre_en[e]) continue;
+    Eng g;
+    eng_init(n, e, &g);
+    draw_objs(&g, y, n->objline[e], n->objwin_line[e], n->obj_mos_line[e]);
+  }
+}
+
 static void render_engine_line(NDS *n, int e, int y) {
   Eng g;
-  g.n = n;
-  g.e = e;
-  g.io = n->eng_io[e];
-  g.pal = n->pal + (e ? 0x400 : 0);
-  g.dispcnt = n->dispcnt_eff[e];
-  if (e == 0) {
-    g.bg = (Vm){n->pg_bga, 0x7FFFF};
-    g.obj = (Vm){n->pg_obja, 0x3FFFF};
-  } else {
-    g.bg = (Vm){n->pg_bgb, 0x1FFFF};
-    g.obj = (Vm){n->pg_objb, 0x1FFFF};
-  }
+  eng_init(n, e, &g);
   uint32_t *dst = &n->fb[e][y * SCREEN_W];
   bool powered = (n->powcnt1 & 1) && (n->powcnt1 & (e ? 0x200 : 2));
   int dmode = (g.dispcnt >> 16) & (e ? 1 : 3);
@@ -441,10 +476,10 @@ static void render_engine_line(NDS *n, int e, int y) {
         }
       }
     }
-    memset(op, 0, sizeof op);
-    memset(objwin, 0, sizeof objwin);
     bool obj_on = (g.dispcnt >> 12) & 1;
-    if (obj_on || (g.dispcnt & 0x8000)) draw_objs(&g, y, op, objwin);
+    memcpy(op, n->objline[e], sizeof op);
+    memcpy(objwin, n->objwin_line[e], sizeof objwin);
+    if (obj_on) obj_mosaic_x(op, (reg16(g.io, 0x4C) >> 8) & 15);
     /* janelas: cada uma vale onde a faixa de linhas e a de colunas estão ligadas; a de linhas liga na linha de cima e desliga na de baixo
      * (ppu_update_windows) e a de colunas liga e desliga ao longo da linha, mantendo o estado de uma linha para a seguinte */
     uint8_t wmask[256];
@@ -537,12 +572,21 @@ static void render_engine_line(NDS *n, int e, int y) {
 /* No aparelho, ligar fundos e OBJ ou desligar o bloqueio de tela só vale duas linhas depois; desligar camadas ou ligar o bloqueio vale na hora.
  * O OBJ também depende da linha anterior, porque os sprites são desenhados com uma linha de antecedência. Roda uma vez por linha, antes de desenhá-la. */
 void ppu_latch_dispcnt(NDS *n) {
+  bool reset = n->line == LINES - 1;
   for (int e = 0; e < 2; e++) {
     if (!((n->powcnt1 & 1) && (n->powcnt1 & (e ? 0x200 : 2)))) continue;
     uint32_t d = reg32(n->eng_io[e], 0), l1 = n->dispcnt_prev[e][0], l2 = n->dispcnt_prev[e][1];
-    n->dispcnt_eff[e] = (d & ~0x1F80u) | ((l2 & d) & 0xF00) | ((l2 & l1 & d) & 0x1000) | ((l2 | d) & 0x80);
+    n->dispcnt_eff[e] = (d & ~0x1F80u) | ((l2 & d) & 0x1F00) | ((l2 | d) & 0x80);
+    n->obj_pre_en[e] = ((l1 & d) >> 12) & 1;
     n->dispcnt_prev[e][1] = l1;
     n->dispcnt_prev[e][0] = d;
+    /* mosaico vertical de OBJ: a linha que os objetos usam é a do começo do bloco, que o contador conta contra o tamanho escrito no MOSAIC agora */
+    if (d & 0x1000) {
+      int mv = (reg16(n->eng_io[e], 0x4C) >> 12) & 15;
+      if (reset || n->obj_mos_y[e] == mv) { n->obj_mos_y[e] = 0; n->obj_mos_latch[e] = true; }
+      else { n->obj_mos_y[e] = (uint8_t)((n->obj_mos_y[e] + 1) & 15); n->obj_mos_latch[e] = false; }
+    }
+    if (n->obj_mos_latch[e]) n->obj_mos_line[e] = reset ? 0 : (uint32_t)(n->line + 1);
   }
 }
 

@@ -1098,7 +1098,7 @@ static void boot_tests(void) {
 enum { RED = 0xFFFB0000, GREEN = 0xFF00FB00, BLUE = 0xFF0000FB, WHITE = 0xFFFFFFFF, BLACK = 0xFF000000 };
 #define PIX(e, x, y) (G.fb[e][(y) * SCREEN_W + (x)])
 
-static void line_of(int y) { for (int i = 0; i < 3; i++) ppu_latch_dispcnt(&G); /* o DISPCNT já vale (o atraso de duas linhas tem teste próprio) */ ppu_render_line(&G, y); }
+static void line_of(int y) { for (int i = 0; i < 3; i++) ppu_latch_dispcnt(&G); /* o DISPCNT já vale (o atraso de duas linhas tem teste próprio) */ ppu_prerender_objs(&G, y); ppu_render_line(&G, y); }
 
 /* motor A com o banco A como memória dos fundos (0x06000000) e o banco B como memória dos objetos (0x06400000) */
 static void ppu_reset(void) {
@@ -1283,6 +1283,38 @@ static void ppu_tests(void) {
   for (int y = 0; y <= 5; y++) ppu_update_windows(&G, y);
   line_of(5);
   CHECK(PIX(0, 15, 5) == RED, "fora do intervalo vertical a janela não vale");
+
+  puts("== vídeo 2D: objetos desenhados com uma linha de antecedência e mosaico de OBJ");
+  ppu_reset();
+  fill_tile4(0x06400000, 0, 1);
+  W9(0x04000000, 0x00011000 | 0x10);
+  for (int i = 0; i < 128; i++) W9H(0x07000000 + 8 * i, 0x200);   /* todos os objetos desligados */
+  W9H(0x07000002, 20); W9H(0x07000004, 0);
+  idle_both();
+  static const uint32_t spr[] = {0xE3A00404, 0xE3A03407, 0xE3A0200A,   /* r0 = IO, r3 = OAM, r2 = 10 (y, ligado) */
+                                 0xE1D010B6, 0xE351000A, 0x1AFFFFFC,   /* espera VCOUNT == 10 */
+                                 0xE1C320B0, 0xEAFFFFFE};              /* liga o objeto 0 com y = 10 e para */
+  put_arm(A9, 0x02000000, spr, (int)(sizeof spr / 4));
+  start(A9, 0x02000000, false);
+  nds_run_frame(&G);
+  CHECK(PIX(0, 20, 10) == BLUE && PIX(0, 20, 11) == GREEN && PIX(0, 20, 17) == GREEN && PIX(0, 20, 18) == BLUE,
+        "os objetos de uma linha são desenhados no HBlank da anterior: ligado pelo programa já na linha 10, o objeto de y = 10 só aparece da linha 11 em diante");
+
+  ppu_reset();
+  W9(0x04000000, 0x00011000 | 0x10);
+  for (int r = 0; r < 8; r++) for (int b = 0; b < 4; b++) W9B(0x06400000 + r * 4 + b, (r & 1) ? 0x22 : 0x21); /* linhas pares: verde e vermelho alternados; ímpares: vermelhas */
+  for (int i = 0; i < 128; i++) W9H(0x07000000 + 8 * i, 0x200);
+  W9H(0x07000000, 10 | 0x1000); W9H(0x07000002, 20); W9H(0x07000004, 0);   /* objeto 0 em (20, 10), com mosaico */
+  W9H(0x0400004C, 3 << 8 | 1 << 12);                                       /* blocos de 4 pontos por 2 linhas */
+  G.line = LINES - 1;
+  for (int i = 0; i < 3; i++) ppu_latch_dispcnt(&G);
+  ppu_prerender_objs(&G, 0);
+  for (int y = 0; y < 14; y++) { G.line = y; ppu_latch_dispcnt(&G); ppu_render_line(&G, y); ppu_prerender_objs(&G, y + 1); }
+  G.line = 0;
+  CHECK(PIX(0, 20, 10) == GREEN && PIX(0, 21, 10) == GREEN && PIX(0, 23, 10) == GREEN && PIX(0, 24, 10) == GREEN,
+        "mosaico horizontal de OBJ: os pontos de cada bloco de 4 repetem o primeiro (sem mosaico o pixel 21 seria vermelho)");
+  CHECK(PIX(0, 20, 11) == GREEN && PIX(0, 21, 11) == GREEN && PIX(0, 20, 13) == GREEN,
+        "mosaico vertical de OBJ: a linha 11 repete a 10 e a 13 repete a 12 (sem mosaico as linhas ímpares são vermelhas)");
 
   puts("== vídeo 2D: objetos");
   ppu_reset();

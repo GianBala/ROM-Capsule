@@ -102,6 +102,16 @@ typedef struct {
   uint16_t random;
 } Wifi;
 
+/* pixel de camada do 2D (0 = transparente; senão OP | cor de 6 bits por canal) e o de um objeto na linha pré-desenhada */
+typedef uint32_t Px;
+typedef struct {
+  Px c;
+  uint8_t pri, flags;           /* flags: 1 semitransparente, 2 bitmap com alfa */
+  uint8_t alpha;
+  bool valid;                   /* opaco */
+  bool mosaic;                  /* a camada do pixel recebe o mosaico de OBJ; vale também nos pontos transparentes dentro de um objeto */
+} ObjPx;
+
 /* ---------------- 3D ---------------- */
 struct Vtx;
 struct Poly;
@@ -216,6 +226,12 @@ typedef struct NDS {
   int32_t ref_x[2][2], ref_y[2][2];      /* pontos de referência internos (BG2, BG3) por engine */
   uint32_t dispcnt_prev[2][2];           /* DISPCNT das duas linhas anteriores, por motor: ligar camadas leva duas linhas para valer */
   uint32_t dispcnt_eff[2];               /* DISPCNT que a linha em desenho enxerga: camadas, OBJ e bloqueio de tela já com o atraso */
+  ObjPx objline[2][SCREEN_W];            /* objetos da próxima linha: desenhados no HBlank da anterior, com o estado daquele instante */
+  uint8_t objwin_line[2][SCREEN_W];
+  bool obj_pre_en[2];                    /* OBJ ligado nas duas últimas linhas: só então o pré-desenho enxerga os objetos */
+  uint8_t obj_mos_y[2];                  /* contador do mosaico vertical de OBJ e a linha onde o bloco atual começou */
+  bool obj_mos_latch[2];
+  uint32_t obj_mos_line[2];
   uint16_t mosaic_cnt;
   Gpu3D g3;
   uint32_t fb3d[SCREEN_W * SCREEN_H];    /* saída do 3D: 6 bits por canal (R | G << 8 | B << 16) e alfa de 5 bits em 0..31 no byte alto */
@@ -327,6 +343,7 @@ void save_flush(NDS *n);
 /* ppu.c */
 void ppu_render_line(NDS *n, int y);
 void ppu_latch_dispcnt(NDS *n);              /* uma vez por linha, antes de desenhá-la */
+void ppu_prerender_objs(NDS *n, int y);      /* desenha os objetos da linha y (no HBlank da anterior) */
 void ppu_update_windows(NDS *n, int line); /* no começo de cada linha, também nas de VBlank */
 void ppu_vblank(NDS *n);
 /* gpu3d.c */

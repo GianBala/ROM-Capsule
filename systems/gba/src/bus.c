@@ -253,7 +253,7 @@ uint32_t bus_read16(GBA *g, uint32_t a) {
   case 0: return a < 0x4000 ? (g->pc < 0x4000 ? le16(&g->bios[a]) : (g->bios_open >> ((a & 2) * 8)) & 0xFFFF) : (open_bus(g) >> ((a & 2) * 8)) & 0xFFFF;
   case 2: return le16(&g->ewram[a & 0x3FFFF]);
   case 3: return le16(&g->iwram[a & 0x7FFF]);
-  case 4: return (a & 0xFFFFFF) < 0x400 ? io_r8(g, a & 0x3FF) | io_r8(g, (a & 0x3FF) + 1) << 8 : io_beyond8(a) | io_beyond8(a + 1) << 8;
+  case 4: return (a & 0xFFFFFF) < 0x400 ? (uint32_t)(io_r8(g, a & 0x3FF) | io_r8(g, (a & 0x3FF) + 1) << 8) : io_beyond8(a) | io_beyond8(a + 1) << 8;
   case 5: return le16(&g->pal[a & 0x3FF]);
   case 6: return vram_hole(g, a) ? 0 : le16(&g->vram[vram_off(a)]);
   case 7: return le16(&g->oam[a & 0x3FF]);

@@ -86,6 +86,29 @@ static void win_frame(int wline, uint16_t v1, char *rows) {
   rows[160] = 0;
   ppu_frame_end(&g);
 }
+/* Fundos ligados e desligados no meio do quadro (DISPCNT). O fundo 0 (modo 0) e o fundo 2 (modo 4, página 1) são todos vermelhos e o pano de fundo é azul; linhas "R" mostram
+ * o fundo e linhas "B", só o pano de fundo. Começa no VBlank que antecede o quadro de teste; escritas com linha de 160 a 999 caem nesse VBlank, com linha >= 1000 no HBlank da linha (linha - 1000) e as outras, na linha dita, antes do HBlank. */
+static void bg_scenario(uint16_t d0, int n, const int *line, const uint16_t *val, char *rows) {
+  reset();
+  g.pal[0] = 0x00; g.pal[1] = 0x7C; g.pal[2] = 0x1F; g.pal[3] = 0x00;
+  memset(g.vram, 0x11, 32);               /* tile 0: tudo cor 1 */
+  memset(g.vram + 0xA000, 1, 240 * 160);  /* modo 4, página 1: tudo cor 1 */
+  bus_write16(&g, 0x04000008, 0x0800);    /* BG0CNT: tiles em 0, mapa no bloco 8 */
+  bus_write16(&g, 0x04000020, 0x100); bus_write16(&g, 0x04000026, 0x100); /* BG2: matriz identidade */
+  bus_write16(&g, 0x04000000, d0);
+  g.vcount = 160; g.ppu_cycle = 0;
+  bool done[4] = {0};
+  while (g.vcount >= 160) {
+    for (int k = 0; k < n; k++) if (!done[k] && line[k] >= 160 && line[k] < 1000 && g.vcount == line[k]) { bus_write16(&g, 0x04000000, val[k]); done[k] = true; }
+    gba_advance(&g, 8);
+  }
+  while (g.vcount < 160) {
+    for (int k = 0; k < n; k++) if (!done[k] && (line[k] >= 1000 ? g.vcount == line[k] - 1000 && g.flags_hblank : line[k] < 160 && g.vcount == line[k] && !g.flags_hblank)) { bus_write16(&g, 0x04000000, val[k]); done[k] = true; }
+    gba_advance(&g, 8);
+  }
+  for (int y = 0; y < 160; y++) rows[y] = px(100, y) == 0xFF0000FF ? 'B' : 'R';
+  rows[160] = 0;
+}
 /* confere as linhas contra "O0-9 I10-19 O20-159" (letra, primeira e última linha) */
 static bool win_rows(const char *rows, const char *spec) {
   char want[161]; int n = 0;
@@ -579,6 +602,55 @@ int main(void) {
   g.io[0] = 0x04; g.vram[0xA000 + 6] = 5; g.pal[10] = 0x1F; g.pal[11] = 0x00; /* modo 4, página 1 */
   g.io[0] = 0x14; g.ref_x[0] = 0; g.ref_y[0] = 0; ppu_render_line(&g, 0);
   CHECK(px(3, 0) == 0xFFFF0000 && px(2, 0) == 0xFF000000, "modo 4: página 1 pela matriz (índice 0 é transparente)");
+  /* fundo ligado ou desligado no meio do quadro (DISPCNT): aparece 3 linhas depois (2 no modo 4), some na hora, e ligar de novo logo depois de desligar vale já.
+   * Todos os cenários foram medidos no mGBA (docs/analise-referencias-2026-10-18/gba/bgen.h, com o cache de linhas dele desligado). */
+  { static const struct { const char *nome; uint16_t d0; int n; int linha[4]; uint16_t v[4]; const char *rows; } bgc[] = {
+    {"modo 0, BG0 ligado o tempo todo", 0x0100, 0, {0, 0, 0, 0}, {0, 0, 0, 0}, "R0-159"},
+    {"modo 0, liga o BG0 na linha 15", 0x0000, 1, {15, 0, 0, 0}, {0x0100, 0, 0, 0}, "B0-17 R18-159"},
+    {"modo 0, liga o BG0 na linha 0", 0x0000, 1, {0, 0, 0, 0}, {0x0100, 0, 0, 0}, "R0-159"},
+    {"modo 0, liga o BG0 no VBlank", 0x0000, 1, {170, 0, 0, 0}, {0x0100, 0, 0, 0}, "R0-159"},
+    {"modo 0, desliga o BG0 na linha 15", 0x0100, 1, {15, 0, 0, 0}, {0x0000, 0, 0, 0}, "R0-14 B15-159"},
+    {"modo 0, desliga na 15 e liga na 17", 0x0100, 2, {15, 17, 0, 0}, {0x0000, 0x0100, 0, 0}, "R0-14 B15-19 R20-159"},
+    {"modo 0, desliga na 15 e liga na 30", 0x0100, 2, {15, 30, 0, 0}, {0x0000, 0x0100, 0, 0}, "R0-14 B15-32 R33-159"},
+    {"modo 0, liga na 15, desliga na 16, liga na 17", 0x0000, 3, {15, 16, 17, 0}, {0x0100, 0x0000, 0x0100, 0}, "B0-19 R20-159"},
+    {"modo 0, liga na 15 e desliga na 16", 0x0000, 2, {15, 16, 0, 0}, {0x0100, 0x0000, 0, 0}, "B0-159"},
+    {"modo 0, liga na 15 e desliga na 18", 0x0000, 2, {15, 18, 0, 0}, {0x0100, 0x0000, 0, 0}, "B0-159"},
+    {"modo 0, liga na 15, desliga na 19, liga na 40", 0x0000, 3, {15, 19, 40, 0}, {0x0100, 0x0000, 0x0100, 0}, "B0-17 R18-18 B19-42 R43-159"},
+    {"modo 0, liga o BG0 na linha 100", 0x0000, 1, {100, 0, 0, 0}, {0x0100, 0, 0, 0}, "B0-102 R103-159"},
+    {"modo 0, liga o BG0 na linha 158", 0x0000, 1, {158, 0, 0, 0}, {0x0100, 0, 0, 0}, "B0-159"},
+    {"modo 0, liga o BG0 na linha 159", 0x0000, 1, {159, 0, 0, 0}, {0x0100, 0, 0, 0}, "B0-159"},
+    {"modo 0, desliga na VBlank", 0x0100, 1, {170, 0, 0, 0}, {0x0000, 0, 0, 0}, "B0-159"},
+    {"modo 0, liga o BG0 no HBlank da linha 15", 0x0000, 1, {1015, 0, 0, 0}, {0x0100, 0, 0, 0}, "B0-18 R19-159"},
+    {"modo 0, desliga o BG0 no HBlank da linha 15", 0x0100, 1, {1015, 0, 0, 0}, {0x0000, 0, 0, 0}, "R0-15 B16-159"},
+    {"modo 0, desliga na 15 e liga no HBlank da 16", 0x0100, 2, {15, 1016, 0, 0}, {0x0000, 0x0100, 0, 0}, "R0-14 B15-19 R20-159"},
+    {"modo 0, desliga na 15 e liga na 16", 0x0100, 2, {15, 16, 0, 0}, {0x0000, 0x0100, 0, 0}, "R0-14 B15-15 R16-159"},
+    {"modo 0, desliga na 15 e liga no HBlank da 15", 0x0100, 2, {15, 1015, 0, 0}, {0x0000, 0x0100, 0, 0}, "R0-14 B15-15 R16-159"},
+    {"modo 0, liga o BG0 no HBlank da linha 0", 0x0000, 1, {1000, 0, 0, 0}, {0x0100, 0, 0, 0}, "B0-3 R4-159"},
+    {"modo 4, BG2 ligado o tempo todo", 0x0414, 0, {0, 0, 0, 0}, {0, 0, 0, 0}, "R0-159"},
+    {"modo 4, liga o BG2 na linha 15", 0x0014, 1, {15, 0, 0, 0}, {0x0414, 0, 0, 0}, "B0-16 R17-159"},
+    {"modo 4, liga o BG2 no VBlank", 0x0014, 1, {170, 0, 0, 0}, {0x0414, 0, 0, 0}, "R0-159"},
+    {"modo 4, desliga o BG2 na linha 15", 0x0414, 1, {15, 0, 0, 0}, {0x0014, 0, 0, 0}, "R0-14 B15-159"},
+    {"modo 4, desliga na 15 e liga na 17", 0x0414, 2, {15, 17, 0, 0}, {0x0014, 0x0414, 0, 0}, "R0-14 B15-18 R19-159"},
+    {"modo 4, liga na 15, desliga na 16, liga na 17", 0x0014, 3, {15, 16, 17, 0}, {0x0414, 0x0014, 0x0414, 0}, "B0-18 R19-159"},
+    };
+    char r[161];
+    for (unsigned i = 0; i < sizeof bgc / sizeof *bgc; i++) {
+      bg_scenario(bgc[i].d0, bgc[i].n, bgc[i].linha, bgc[i].v, r);
+      CHECK(win_rows(r, bgc[i].rows), bgc[i].nome);
+    }
+    /* o ponto de referência do BG2 só anda nas linhas em que o fundo aparece: ligado na linha 15 do modo 4 aparece na 17 (143 linhas: 143 * 0x100), ligado no VBlank anda nas 160
+     * e desligado na 15 anda nas 15 que ficaram */
+    int l13[4] = {158}; uint16_t v13[4] = {0x0100};
+    bg_scenario(0x0000, 1, l13, v13, r);
+    CHECK(g.bg_wait[0] == 0 && (g.io[1] & 1), "fundo ligado nas últimas linhas: a espera acaba no fim do quadro e ele aparece inteiro no quadro seguinte");
+    int l16[4] = {15}; uint16_t v16[4] = {0x0414};
+    bg_scenario(0x0014, 1, l16, v16, r);
+    CHECK(g.ref_y[0] == 143 * 0x100, "BG2 ligado na linha 15 (modo 4): o ponto de referência só anda depois que o fundo aparece");
+    int l17[4] = {170}; bg_scenario(0x0014, 1, l17, v16, r);
+    CHECK(g.ref_y[0] == 160 * 0x100, "BG2 ligado no VBlank: o ponto de referência anda nas 160 linhas");
+    int l18[4] = {15}; uint16_t v18[4] = {0x0014}; bg_scenario(0x0414, 1, l18, v18, r);
+    CHECK(g.ref_y[0] == 15 * 0x100, "BG2 desligado na linha 15: o ponto de referência pára de andar");
+  }
   /* trinco da janela vertical (WINxV): liga em y == Y1 e desliga em y == Y2 a cada linha desenhada; uma troca no meio do quadro vale só quando a nova Y1 ou Y2 chega.
    * Todos os cenários foram medidos no mGBA (docs/analise-referencias-2026-10-18/gba/winv.h): linhas "I" dentro e "O" fora. */
   { char r[161];

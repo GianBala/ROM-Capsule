@@ -106,11 +106,42 @@ static void affine_layer(GBA *g, int bg, int y, uint32_t *out, int kind) {
   }
 }
 
-/* o ponto de referência avança uma linha (PB, PD) em toda linha desenhada dos modos afins e de bitmap, com o fundo ligado */
+/* Um fundo ligado no meio do quadro só aparece depois de algumas linhas, como no mGBA (medido em docs/analise-referencias-2026-10-18/gba/bgen.h):
+ *  - ligado com a próxima linha a desenhar na 0 (no VBlank ou antes da linha 0): vale já;
+ *  - ligado no meio do quadro: aparece 3 linhas depois (g->bg_wait = 3), ou 2 nos modos de bitmap (3 a 5);
+ *  - desligado: some na hora; se estava aparecendo, ligar de novo nas 2 linhas seguintes (g->bg_reen) também vale já, e depois disso é uma habilitação nova, com atraso;
+ *  - desligado enquanto ainda esperava: perde a espera. No fim do quadro (ppu_frame_end) toda espera acaba.
+ * Os dois contadores ficam em zero para quem grava g->io direto (os testes): bit ligado e sem espera = aparece. */
+static bool bg_vis(const GBA *g, int b, uint32_t dc) { return (dc & (0x100u << b)) && !g->bg_wait[b]; }
+
+/* a próxima linha a desenhar: a atual, ou a seguinte se o HBlank dela já passou; 0 no VBlank */
+static int next_y(const GBA *g) {
+  if (g->vcount >= 160) return 0;
+  int y = g->vcount + (g->flags_hblank ? 1 : 0);
+  return y >= 160 ? 0 : y;
+}
+
+/* escrita no byte alto do DISPCNT (bits 8 a 11 = fundos 0 a 3); o byte baixo, com o modo, já vem escrito */
+void ppu_dispcnt_hi(GBA *g, uint8_t old_hi, uint8_t new_hi) {
+  int ny = next_y(g);
+  bool bitmap = (g->io[0] & 7) > 2;
+  for (int b = 0; b < 4; b++) {
+    bool was = old_hi >> b & 1, now = new_hi >> b & 1;
+    if (!now) {
+      if (ny == 0 || g->bg_wait[b]) { g->bg_wait[b] = 0; g->bg_reen[b] = 0; }
+      else if (was) g->bg_reen[b] = 2;
+    } else if (!was) {
+      if (g->bg_reen[b]) { g->bg_wait[b] = 0; g->bg_reen[b] = 0; }
+      else g->bg_wait[b] = ny == 0 ? 0 : bitmap ? 2 : 3;
+    }
+  }
+}
+
+/* o ponto de referência avança uma linha (PB, PD) em toda linha desenhada dos modos afins e de bitmap, com o fundo aparecendo */
 static void affine_step(GBA *g, uint32_t dc) {
   if ((dc & 7) == 0) return;
   for (int b = 2; b < 4; b++) {
-    if (!(dc & (0x100 << b))) continue;
+    if (!bg_vis(g, b, dc)) continue;
     uint32_t m = b == 2 ? 0x20 : 0x30;
     g->ref_x[b - 2] += s16(r16(g->io, m + 2));
     g->ref_y[b - 2] += s16(r16(g->io, m + 6));
@@ -271,16 +302,16 @@ void ppu_render_line(GBA *g, int y) {
   memset(objwin, 0, sizeof objwin);
 
   switch (mode) {
-  case 0: for (int b = 0; b < 4; b++) if (dc & (0x100 << b)) { bg_on[b] = true; text_bg(g, b, y, bgl[b]); } break;
+  case 0: for (int b = 0; b < 4; b++) if (bg_vis(g, b, dc)) { bg_on[b] = true; text_bg(g, b, y, bgl[b]); } break;
   case 1:
-    for (int b = 0; b < 2; b++) if (dc & (0x100 << b)) { bg_on[b] = true; text_bg(g, b, y, bgl[b]); }
-    if (dc & 0x400) { bg_on[2] = true; affine_layer(g, 2, y, bgl[2], AFF_TILES); }
+    for (int b = 0; b < 2; b++) if (bg_vis(g, b, dc)) { bg_on[b] = true; text_bg(g, b, y, bgl[b]); }
+    if (bg_vis(g, 2, dc)) { bg_on[2] = true; affine_layer(g, 2, y, bgl[2], AFF_TILES); }
     break;
   case 2:
-    for (int b = 2; b < 4; b++) if (dc & (0x100 << b)) { bg_on[b] = true; affine_layer(g, b, y, bgl[b], AFF_TILES); }
+    for (int b = 2; b < 4; b++) if (bg_vis(g, b, dc)) { bg_on[b] = true; affine_layer(g, b, y, bgl[b], AFF_TILES); }
     break;
   default:
-    if (dc & 0x400) { bg_on[2] = true; affine_layer(g, 2, y, bgl[2], mode); }
+    if (bg_vis(g, 2, dc)) { bg_on[2] = true; affine_layer(g, 2, y, bgl[2], mode); }
     break;
   }
   uint32_t winin = r16(g->io, 0x48), winout = r16(g->io, 0x4A);
@@ -290,6 +321,7 @@ void ppu_render_line(GBA *g, int y) {
     for (int x = 0; x < SCREEN_W; x++) owok[x] = !(((dc & 0x2000) && in_win(w0h, g->win_on[0], x)) || ((dc & 0x4000) && in_win(w1h, g->win_on[1], x)));
   if (dc & 0x1000) objects(g, y, obj, objwin, (dc & 0x8000) ? owok : NULL);
   affine_step(g, dc);
+  for (int b = 0; b < 4; b++) { if (g->bg_wait[b]) g->bg_wait[b]--; else if (g->bg_reen[b]) g->bg_reen[b]--; }
 
   uint32_t bldcnt = r16(g->io, 0x50), eva = r16(g->io, 0x52) & 31, evb = (r16(g->io, 0x52) >> 8) & 31, evy = r16(g->io, 0x54) & 31;
   bool use_win = dc & 0xE000;
@@ -351,8 +383,9 @@ void ppu_render_line(GBA *g, int y) {
   }
 }
 
-/* começo do VBlank: o que o trinco da janela vertical faz nas linhas 160 a 227, que não são desenhadas (Y2 ali desliga; Y1 ali liga para o quadro seguinte se vier depois de Y2) */
+/* começo do VBlank: toda espera de fundo ligado acaba; e o que o trinco da janela vertical faz nas linhas 160 a 227, que não são desenhadas (Y2 ali desliga; Y1 ali liga para o quadro seguinte se vier depois de Y2) */
 void ppu_frame_end(GBA *g) {
+  for (int b = 0; b < 4; b++) g->bg_wait[b] = 0;
   for (int i = 0; i < 2; i++) {
     uint32_t v = r16(g->io, 0x44 + 2 * i), s = v >> 8, e = v & 0xFF;
     if (e >= 160 && e < 228) g->win_on[i] = false;

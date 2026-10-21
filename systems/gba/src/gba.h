@@ -115,6 +115,7 @@ typedef struct GBA {
   bool prefetch;
   int32_t ref_x[2], ref_y[2];     /* pontos de referência internos dos fundos afins (BG2 e BG3) */
   bool win_on[2];                 /* trinco vertical das janelas 0 e 1: liga em y == Y1 e desliga em y == Y2 (ppu.c) */
+  uint8_t bg_wait[4], bg_reen[4]; /* fundo ligado no meio do quadro: linhas até aparecer; fundo desligado: linhas em que ligar de novo vale já (ppu.c: bg_vis) */
   uint32_t fb[SCREEN_W * SCREEN_H];
   APU apu;
   uint16_t rtc_gpio[3];           /* dados, direção e controle do GPIO do cartucho (0x080000C4, C6 e C8) */
@@ -154,6 +155,7 @@ void cpu_set_cpsr(GBA *g, uint32_t v);
 /* ppu.c */
 void ppu_render_line(GBA *g, int y);
 void ppu_frame_end(GBA *g);
+void ppu_dispcnt_hi(GBA *g, uint8_t old_hi, uint8_t new_hi);
 /* apu.c */
 void apu_reset(GBA *g);
 void apu_ram_reset(GBA *g);

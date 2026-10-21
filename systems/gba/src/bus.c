@@ -204,7 +204,9 @@ static void io_w8(GBA *g, uint32_t off, uint8_t v) {
     g->io[off] = v;
     return;
   }
+  uint8_t old = g->io[off];
   g->io[off] = v;
+  if (off == 1) ppu_dispcnt_hi(g, old, v);
   if ((off >= 0x28 && off < 0x30) || (off >= 0x38 && off < 0x40)) ref_load(g, off >= 0x38, off & 4);
   if (off == 0x133) gba_set_keys(g, g->keys); /* KEYCNT: só depois do byte alto, senão a metade gravada dispara uma interrupção que o hardware não dispara */
 }

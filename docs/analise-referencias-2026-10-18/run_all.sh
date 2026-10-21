@@ -66,6 +66,11 @@ for x in 0 1500 1700; do d="$T/DS_raster_$x"; rm -rf "$d"; mkdir -p "$d"
 for f in 1 2 4 8 16 63; do d="$T/DS_acap_$f"; rm -rf "$d"; mkdir -p "$d"
   "$B/acap_mel" "$B/idle.nds" $f 1 "$N" "$d"; "$B/acap_ours" "$B/idle.nds" $f 1 "$N" "$d"
   printf "%-4s %-46s fam %7d: " DSCAPS "captura de som dos mixers" $f; python3 "$H/cmpacap.py" "$d" "$N"; done
+# DS: temporizadores (prescaler, cascata, recarga, IRQ e reescrita sorteados, duas fases): IF e controle têm de ser idênticos; o contador só coincide até
+# algumas contagens, porque depende do instante exato da escrita e da leitura externas
+for c in 1 0; do d="$T/DS_tmr_$c"; rm -rf "$d"; mkdir -p "$d"
+  "$B/tmr_mel" "$B/idle.nds" $c 1 "$N" "$d"; "$B/tmr_ours" "$B/idle.nds" $c 1 "$N" "$d"
+  printf "%-4s %-46s ARM%d: " DSTMR "temporizadores" $([ $c = 1 ] && echo 9 || echo 7); python3 "$H/cmptmr.py" "$d" "$N"; done
 # Som. Razão de RMS nosso/referência (1,000 = mesmo nível) e correlação do espectro; o estado fixo é um tom único, os demais são sorteados.
 # GBA (1-8 canais 1-4, 16/32 FIFO A/B, 128 volumes e mistura sorteados, 512 sem envelope, 2048 estado fixo: quadrada de 440 Hz)
 aud() { local sys=$1 label=$2 fam=$3 ref=$4 ours=$5 rom=$6 ro=$7 rr=$8 frames=${9:-30} d="$T/a_$1_$3"; rm -rf "$d"; mkdir -p "$d"

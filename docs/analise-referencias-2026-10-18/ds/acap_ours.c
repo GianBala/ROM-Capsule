@@ -5,12 +5,12 @@
 #include <unistd.h>
 #include "game.h"
 #include "nds.h"
-#include "sys.c" /* run_slice é estática: o quadro termina no fim da linha 262, como o RunFrame do melonDS */
+#include "sys.c" /* run_slice é estática: o quadro termina depois do HBlank da linha 262, como o RunFrame do melonDS */
 #include "acap.h"
 static NDS g;
 static void emit(void *ctx, uint32_t a, int sz, uint32_t v) { (void)ctx; if (sz == 4) bus7_wr32(&g, a, v); else if (sz == 2) bus7_wr16(&g, a, v); else bus7_wr8(&g, a, v); }
 static uint32_t rd(void *ctx, uint32_t a, int sz) { (void)ctx; return sz == 4 ? bus7_rd32(&g, a) : bus7_rd16(&g, a); }
-static void fr(void *ctx) { (void)ctx; nds_run_frame(&g); g.spu.nbuf = 0; while (g.line != 262) run_slice(&g); }
+static void fr(void *ctx) { (void)ctx; nds_run_frame(&g); g.spu.nbuf = 0; while (g.line != 262) run_slice(&g); while (!(g.dispstat[0] & 2)) run_slice(&g); /* termina depois do HBlank da linha 262, onde o RunFrame do melonDS para */ }
 int main(int argc, char **argv) {
   const char *rom = argv[1]; int fam = atoi(argv[2]); unsigned s0 = atoi(argv[3]), n = atoi(argv[4]); const char *out = argv[5];
   char path[1024]; snprintf(path, sizeof path, "%s/o.bin", out); FILE *f = fopen(path, "wb");

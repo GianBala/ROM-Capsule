@@ -17,4 +17,6 @@ M = [
  ('stat-scx-prolonga', 'src/ppu.c', 'line_sprites(g, g->ppu_ly) * 6 + (g->io[SCX] & 7);', 'line_sprites(g, g->ppu_ly) * 6;'),
  ('ei-ei-adia', 'src/cpu.c', 'case 0xFB: if (!g->ei_delay) g->ei_delay = 2; break;', 'case 0xFB: g->ei_delay = 2; break;'),
  ('dma-oam-bloqueada', 'src/bus.c', 'if (a >= 0xFE00 && a < 0xFF00) return true;', 'if (0) return true;'),
+ ('ilegal-nao-trava', 'src/cpu.c', 'g->illegal_op = op; g->ime = false; g->pc--;', 'g->illegal_op = op; g->ime = false;'),
+ ('halt-ei-pendente', 'src/cpu.c', 'else if (!g->ime && !g->ei_delay) g->halt_bug = true;', 'else if (!g->ime) g->halt_bug = true;'),
 ]

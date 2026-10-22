@@ -2308,6 +2308,54 @@ static void timing_tests(void) {
   r1[1] = 0x03800800;
   CHECK(tcost(A7, 0x03800100, 0xE5911000, r1, 2) == 6, "ARM7: LDR da WRAM com o código na WRAM: 3 ciclos do ARM7 (1 + 1 + 1)");
   CHECK(tcost(A7, 0x03800100, 0xE1A00000, r1, 0) == 2, "ARM7: um MOV na WRAM: 1 ciclo do ARM7");
+  printf("== temporização do barramento (chamadas do BIOS)\n");
+  timing_reset();
+  {
+    /* totais do melonDS (BIOS executado de verdade) somando o tempo de cada instrução, da SWI até o retorno; código e dados na WRAM compartilhada (depois da DTCM) */
+    const uint32_t CODE = 0x03004000, SRC = 0x03005000, DST = 0x03006000;
+    uint32_t rg[3] = {100, 0, 0};
+    CHECK(tcost(A9, CODE, 0xEF030000, rg, 1) == 2624, "BIOS ARM9, WaitByLoop(100): 208 + 24 por volta, mais a leitura do número da chamada e o reenchimento do retorno na WRAM (2.624 ciclos)");
+    CHECK(tcost(A9, MAIN, 0xEF030000, rg, 1) == 2652, "BIOS ARM9, WaitByLoop(100) chamado da memória principal: o número da chamada (+10) e o reenchimento (+34) custam mais (2.652)");
+    rg[0] = SRC; rg[1] = DST; rg[2] = 8 | (1u << 26);
+    CHECK(tcost(A9, CODE, 0xEF0B0000, rg, 3) == 648, "BIOS ARM9, CpuSet de 8 palavras: 280 + 40 por palavra, mais 2 por acesso (os 16 acessos na WRAM) e a volta (648)");
+    rg[2] = 8 | (1u << 24);
+    CHECK(tcost(A9, CODE, 0xEF0C0000, rg, 3) == 562, "BIOS ARM9, CpuFastSet preenchendo 8 palavras: 272 + 32 por palavra (562)");
+    rg[0] = 0xFFFF; rg[1] = SRC; rg[2] = 2;
+    CHECK(tcost(A9, CODE, 0xEF0E0000, rg, 3) == 566, "BIOS ARM9, GetCRC16 de 2 bytes: 276 + 136 por byte, e uma leitura de meia palavra por volta (566)");
+    rg[0] = 144;
+    CHECK(tcost(A9, CODE, 0xEF0D0000, rg, 1) == 1272, "BIOS ARM9, Sqrt: 1.256 ciclos (1.272 na WRAM)");
+    rg[0] = 100; rg[1] = 7;
+    CHECK(tcost(A9, CODE, 0xEF090000, rg, 2) == 792, "BIOS ARM9, Div 100 / 7: 392 + 96 por bit do quociente (14 tem 4 bits): 776 mais a volta");
+    rg[0] = 0x7FFFFFFF; rg[1] = 3;
+    CHECK(tcost(A9, CODE, 0xEF090000, rg, 2) == 3288, "BIOS ARM9, Div 0x7FFFFFFF / 3: o quociente tem 30 bits (3.288)");
+    {
+      static const uint8_t rl[] = {0x30, 0x11, 0, 0, 0x87, 0x01, 0x06, 0, 1, 2, 3, 4, 5, 6};   /* 17 bytes: uma corrida de 10 e 7 literais */
+      for (size_t i = 0; i < sizeof rl; i++) bus9_wr8(&G, SRC + i, rl[i]);
+      rg[0] = SRC; rg[1] = DST;
+      CHECK(tcost(A9, CODE, 0xEF140000, rg, 2) == 1248, "BIOS ARM9, RLE: 192 + 56 por corrida + 48 por byte repetido + 56 por bloco literal + 56 por byte literal (1.248 com a volta)");
+      for (size_t i = 0; i < sizeof rl; i++) bus9_wr8(&G, MAIN2 + i, rl[i]);
+      rg[0] = MAIN2; rg[1] = 0x02003000;
+      CHECK(tcost(A9, CODE, 0xEF150000, rg, 2) == 1474, "BIOS ARM9, RLE (a variante para a VRAM grava byte a byte no BIOS do melonDS) da memória principal para a memória principal: +10 por acesso (1.474)");
+    }
+    {
+      static const uint8_t lz[] = {0x10, 0x13, 0, 0, 0x40, 7, 0xF0, 0};   /* um literal e uma cópia de 18 bytes */
+      for (size_t i = 0; i < sizeof lz; i++) bus9_wr8(&G, SRC + i, lz[i]);
+      rg[0] = SRC; rg[1] = DST;
+      int64_t t = tcost(A9, CODE, 0xEF110000, rg, 2);
+      CHECK(t >= 1492 - 10 && t <= 1492 + 10, "BIOS ARM9, LZ77: 193 + 80 por literal + 95 por cópia + 56 por byte copiado + 26 por byte de flags (o ajuste linear erra até 8 ciclos: 1.492 no melonDS)");
+    }
+    CHECK(tcost(A9, CODE, 0xEF0A0000, rg, 0) == 216 && tcost(A9, CODE, 0xEF0F0000, rg, 0) == 240, "BIOS ARM9, uma chamada sem corpo: 200 ciclos (224 a IsDebugger) mais a volta na WRAM");
+    /* ARM7: ciclos do ARM7 vezes 2; código na WRAM do ARM7, dados na memória principal */
+    CHECK(tcost(A7, 0x03800100, 0xEF0A0000, rg, 0) == 86 && tcost(A7, 0x03800100, 0xEF080000, rg, 0) == 108, "BIOS ARM7, uma chamada sem corpo: 43 ciclos do ARM7 (54 a SoundBias)");
+    rg[0] = 100;
+    CHECK(tcost(A7, 0x03800100, 0xEF030000, rg, 1) == 688, "BIOS ARM7, WaitByLoop(100): 44 + 3 por volta (344 ciclos do ARM7)");
+    rg[0] = MAIN2; rg[1] = 0x02003000; rg[2] = 8 | (1u << 26);
+    CHECK(tcost(A7, 0x03800100, 0xEF0B0000, rg, 3) == 442, "BIOS ARM7, CpuSet de 8 palavras da memória principal para a memória principal: 53 + 8 por palavra, mais 6 por leitura e 7 por escrita (221 ciclos do ARM7)");
+    rg[0] = 144;
+    CHECK(tcost(A7, 0x03800100, 0xEF0D0000, rg, 1) == 350, "BIOS ARM7, Sqrt: 175 ciclos do ARM7");
+    rg[0] = 100;
+    CHECK(tcost(A7, 0x03800100, 0xEF1B0000, rg, 1) == 104, "BIOS ARM7, GetPitchTable: 52 ciclos do ARM7");
+  }
   printf("== temporização do barramento (DMA, SPI e cartucho)\n");
   timing_reset();
   {

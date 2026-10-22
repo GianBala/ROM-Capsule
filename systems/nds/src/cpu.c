@@ -861,6 +861,7 @@ void cpu_run(Cpu *c, int64_t until) {
     c->nacc = 0;
     c->skipped = false;
     c->dma_stall = 0;
+    c->bios_cyc = 0;
     if (c->irq_line && !(c->cpsr & F_I)) {
       take_irq(c);
       c->time += c->tmode ? tm_irq(c) : (int64_t)c->cyc << sh;
@@ -884,8 +885,8 @@ void cpu_run(Cpu *c, int64_t until) {
       else { c->skipped = true; if (cd == 15) arm_exec_nv(c, op); }
     }
     c->in_exec = false;
-    if (c->retry) { c->retry = false; c->time += c->tmode ? tm_retry(c) : (int64_t)(c->cyc + 2) << sh; continue; } /* a instrução se repete (SWI esperando) */
+    if (c->retry) { c->retry = false; c->time += c->tmode ? tm_retry(c) + c->bios_cyc : (int64_t)(c->cyc + 2) << sh; continue; } /* a instrução se repete (SWI esperando) */
     if (!c->branched) c->pc = pc + size;
-    c->time += c->tmode ? (c->dma_stall ? c->dma_stall : tm_instr(c, pc, op, th)) : (int64_t)c->cyc << sh;
+    c->time += c->tmode ? (c->dma_stall ? c->dma_stall : c->bios_cyc ? bios_total(c) : tm_instr(c, pc, op, th)) : (int64_t)c->cyc << sh;
   }
 }

@@ -181,6 +181,26 @@ static inline int64_t tm_irq(Cpu *c) {
 /* instrução que se repete (SWI esperando por uma interrupção) */
 static inline int64_t tm_retry(Cpu *c) { return c->is9 ? 4 : 6; }
 
+/* ---- chamadas do BIOS (SWI) ----
+ * O melonDS executa um BIOS livre em ARM de verdade (busca de 8 ciclos no ARM9); o nosso faz as chamadas em C. Cada chamada cobra o que o melonDS gasta (medido: ciclos do próprio processador,
+ * a chamada feita da TCM do ARM9 / da WRAM do ARM7 e os dados nelas), mais o que a região de cada acesso muda (uma LDR/STR com a busca no BIOS) e o reenchimento do retorno. */
+static inline void bios_add(Cpu *c, int64_t v9, int64_t v7) { c->bios_cyc += c->is9 ? v9 : v7 * 2; }
+
+/* o acesso a `a` dentro do corpo da chamada: no ARM9, combine(8, D) - 8 = max(D - 6, 0) (a busca do BIOS esconde parte do acesso); no ARM7, a LDR/STR com a busca na BIOS (1 ciclo) contra a mesma na WRAM */
+static inline void bios_acc(Cpu *c, uint32_t a, int sz, bool wr) {
+  if (c->is9) { int d = data9(c, a, sz, false); if (d > 6) c->bios_cyc += d - 6; return; }
+  int d = data7(a, sz, false, wr);
+  int t = (a >> 24) == 2 ? d : 1 + d + (wr ? 0 : 1);
+  c->bios_cyc += (int64_t)(t - (wr ? 2 : 3)) * 2;
+}
+
+/* custo da instrução que chamou o BIOS: o corpo (bios_cyc) e a diferença do reenchimento no retorno, que nas medidas era de duas palavras ARM na TCM / WRAM (2 ciclos) */
+static inline int64_t bios_total(Cpu *c) {
+  bool nth = c->cpsr & F_T;
+  bios_acc(c, c->pc - 2, 1, false); /* o tratador lê o número da chamada no byte da própria instrução (LDRB [lr, #-2]), na região de onde ela foi chamada */
+  return c->bios_cyc + (c->is9 ? refill9(c, c->pc, nth) - 2 : (refill7(c->pc, nth) - 2) * 2);
+}
+
 /* ---- DMA: duração de uma transferência (medida contra o melonDS com a CPU parada na espera: ROMs de tempo em docs/analise-referencias-2026-10-18/cpu/ds) ----
  * Para n unidades com endereços crescentes: D(n) = c + s*n em ticks do barramento (2 ciclos do ARM9), e D(1) próprio. As tabelas dão {s, c, D(1)} por classe da origem e do destino:
  * 0 principal, 1 WRAM, 2 E/S, 3 VRAM, 4 OAM, 5 cartucho, 6 paleta. O custo de cada unidade é o da leitura mais o da escrita (1 tick por meia palavra sequencial, mais 1 se os dois

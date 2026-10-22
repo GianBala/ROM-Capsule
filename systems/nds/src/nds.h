@@ -42,6 +42,7 @@ typedef struct Cpu {
   bool tmode, skipped;          /* skipped: a condição da instrução falhou */
   bool in_exec;                 /* dentro de uma instrução (uma escrita que dispara DMA troca o custo dela pela duração do DMA) */
   int64_t dma_stall;            /* duração do DMA disparado pela instrução em andamento, em ciclos do ARM9 */
+  int64_t bios_cyc;             /* custo da chamada do BIOS (SWI) em andamento, em ciclos do ARM9 (0 = a instrução não é uma chamada) */
   bool seq7;                    /* ARM7: a próxima busca de instrução é sequencial (o último ciclo no barramento foi uma busca) */
   int nacc;
   struct { uint32_t a; uint8_t sz, wr; } acc[17];

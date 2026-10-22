@@ -22,6 +22,11 @@ static void cap2d(uint32_t seed, int fam, demit_fn E, rd_fn R, fr_fn F, void *c,
   if (getenv("CAPDST")) cap = (cap & ~(3u << 16)) | (uint32_t)atoi(getenv("CAPDST")) << 16;
   if (getenv("CAPSIZE")) cap = (cap & ~(3u << 20)) | (uint32_t)atoi(getenv("CAPSIZE")) << 20;
   if (getenv("CAPSB")) cap = (cap & ~(1u << 25)) | (uint32_t)atoi(getenv("CAPSB")) << 25;
+  if (getenv("CAPDMA")) { /* um DMA do ARM9 de modo 4 (exibição pela memória principal) alimenta a FIFO: 4 palavras a cada 8 pixels, a origem sorteada na memória principal */
+    for (int i = 0; i < 0x4000; i++) W32(0x02200000 + 4 * i, d2_rnd());
+    W32(0x040000B0, 0x02200000); W32(0x040000B4, 0x04000068); W32(0x040000B8, 4 | (2u << 21) | (1u << 25) | (1u << 26) | (4u << 27) | (1u << 31));
+  }
+  if (getenv("CAPFIFO")) for (int i = 0; i < 8; i++) W32(0x04000068, d2_rnd()); /* a FIFO de exibição com 16 pixels sorteados: a fonte B com o bit 25 lê dela */
   W32(0x04000064, cap);
   for (int i = 0; i < 3; i++) F(c);
   int n = 0;

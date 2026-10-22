@@ -4,7 +4,7 @@
 #define DSFUZZ2D_H
 #include <stdint.h>
 #include <stdlib.h>
-enum { T_TEXT = 1, T_AFF = 2, T_EXT = 4, T_OBJ = 8, T_WIN = 16, T_BLEND = 32, T_MOSAIC = 64, T_BRIGHT = 128, T_FEW = 256, T_NOBG = 512, T_O256 = 1024, T_OAFF = 2048, T_OMODE = 4096, T_NOWRAP = 8192, T_XPAL = 16384 };
+enum { T_TEXT = 1, T_AFF = 2, T_EXT = 4, T_OBJ = 8, T_WIN = 16, T_BLEND = 32, T_MOSAIC = 64, T_BRIGHT = 128, T_FEW = 256, T_NOBG = 512, T_O256 = 1024, T_OAFF = 2048, T_OMODE = 4096, T_NOWRAP = 8192, T_XPAL = 16384, T_FIFO = 32768 };
 #ifdef DS2D_B
 #define D2_IO(a) ((a) + 0x1000)
 #define D2_PAL 0x05000400
@@ -99,6 +99,9 @@ static void dsfuzz2d(uint32_t seed, int fam, demit_fn E, void *c) {
   W16(D2_IO(0x0400006C), (fam & T_BRIGHT) ? (((d2_rnd() % 3) ? ((d2_rnd() & 1) ? 0x4000 : 0x8000) : 0) | (d2_rnd() % 17)) : 0);
 #ifndef DS2D_B
   if (fam & T_XPAL) dc |= (d2_rnd() & 3) << 30;                 /* paleta estendida dos fundos e dos objetos */
+#endif
+#ifndef DS2D_B
+  if (fam & T_FIFO) { dc = (dc & ~0x30000u) | 0x30000u; for (int i = 0; i < 8; i++) W32(0x04000068, d2_rnd()); } /* exibição da FIFO da memória principal, com 16 pixels sorteados (a FIFO se repete a cada 16 pixels) */
 #endif
   W32(D2_IO(0x04000000), dc);
 }

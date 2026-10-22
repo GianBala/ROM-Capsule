@@ -14,6 +14,7 @@ typedef struct { int f; const char *path; } Shot;
 static int keymask(const char *n) { static const struct { const char *n; int m; } K[] = {{"a", JOY_A}, {"b", JOY_B}, {"select", JOY_SELECT}, {"start", JOY_START}, {"right", JOY_RIGHT}, {"left", JOY_LEFT}, {"up", JOY_UP}, {"down", JOY_DOWN}};
   for (unsigned i = 0; i < sizeof K / sizeof *K; i++) if (!strcmp(K[i].n, n)) return K[i].m; return 0; }
 int main(int argc, char **argv) {
+  setenv("POKE_DMG_GRAY", "1", 1); /* as comparações com o mGBA são em tons de cinza: o jogo do Game Boy original sai colorido */
   const char *rom = argv[1], *save = NULL; int frames = 0, np = 0, ns = 0, sysclk = -1; static Press press[1024]; static Shot shot[256];
   for (int i = 2; i < argc; i++) {
     if (!strcmp(argv[i], "--save")) save = argv[++i]; else if (!strcmp(argv[i], "--frames")) frames = atoi(argv[++i]);

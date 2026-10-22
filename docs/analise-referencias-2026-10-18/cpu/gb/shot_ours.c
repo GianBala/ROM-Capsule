@@ -8,6 +8,7 @@ static GB g;
 /* shot_mgba MODELO FRAMES SAIDA ROM... : por ROM grava o hash da tela inteira (8 bytes), o bitmap mono (lum < 128) do canto 80x8 (80 bytes) e as classes de 4 tons (80x8) */
 static uint64_t fnv(const uint8_t *p, size_t n) { uint64_t h = 1469598103934665603ull; for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 1099511628211ull; return h; }
 int main(int argc, char **argv) {
+  setenv("POKE_DMG_GRAY", "1", 1); /* as comparações com o mGBA são em tons de cinza: o jogo do Game Boy original sai colorido */
   int frames = atoi(argv[2]); FILE *f = fopen(argv[3], "wb");
   FILE *ff = getenv("FULL") ? fopen(getenv("FULL"), "wb") : NULL;
   for (int ri = 4; ri < argc; ri++) {

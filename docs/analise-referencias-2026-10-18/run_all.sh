@@ -36,6 +36,9 @@ fam GBC "fundo + 40 sprites, sem sprite atrás do fundo" $((16+1+4+256)) fuzz_mg
 #        4096 modos de OBJ, 8192 sem quebra 2D, 16384 paletas estendidas de fundos e objetos)
 for f in "1:texto" "2:afins" "4:estendidos e bitmap" "17:texto + janelas" "33:texto + mistura" "65:texto + mosaico" "129:texto + brilho principal" "$((8+256+512+8192)):10 sprites" "$((8+256+512+1024+2048+4096)):10 sprites afins, 256 cores, modos de OBJ" "$((8+256+512+8192+64)):10 sprites com mosaico de OBJ e de BG" "$((8+256+512+1024+2048+4096+64)):10 sprites afins, modos de OBJ e mosaico" "$((16+8+256+512+8192)):10 sprites + janelas 0, 1 e de OBJ" "$((16384+1)):texto + paleta estendida" "$((16384+4)):fundos estendidos + paleta estendida" "$((16384+8+256+512+1024+2048+4096)):10 sprites afins, 256 cores, paleta estendida"; do
   fam DS2D "${f#*:}" "${f%%:*}" fuzz_ds2d_mel fuzz_ds2d_ours idle.nds; done
+# DS 2D do motor A: exibição pela FIFO da memória principal (modo 3, família 32768 = T_FIFO; a FIFO tem 16 pixels sorteados que se repetem)
+for f in "32769:FIFO (modo de exibição 3)" "$((32768+1+8)):FIFO + sprites (só a FIFO aparece)"; do
+  fam DS2D "${f#*:}" "${f%%:*}" fuzz_ds2d_mel fuzz_ds2d_ours idle.nds; done
 # DS 2D do motor B (tela de baixo): as mesmas famílias, sem as de paleta estendida (os bancos H e I não são mapeados aqui)
 for f in "1:texto" "2:afins" "4:estendidos e bitmap" "17:texto + janelas" "33:texto + mistura" "65:texto + mosaico" "129:texto + brilho principal" "$((8+256+512+8192)):10 sprites" "$((8+256+512+1024+2048+4096)):10 sprites afins, 256 cores, modos de OBJ" "$((8+256+512+8192+64)):10 sprites com mosaico de OBJ e de BG" "$((16+8+256+512+8192)):10 sprites + janelas 0, 1 e de OBJ"; do
   fam DS2DB "${f#*:}" "${f%%:*}" fuzz_ds2db_mel fuzz_ds2db_ours idle.nds; done
@@ -43,15 +46,24 @@ for f in "1:texto" "2:afins" "4:estendidos e bitmap" "17:texto + janelas" "33:te
 #        +1024 sombras, +2048 contorno, +4096 ortogonal, +65536 recorte nos seis planos, +131072 matriz de textura e os quatro modos de transformação das coordenadas, +262144 operações aleatórias na pilha e nas matrizes de posição e vetor, +524288 variantes do comando de vértice: VTX_10, XY, XZ, YZ e DIFF)
 for f in "8192:14 polígonos, cor de vértice" "8448:3 polígonos, cor de vértice" "8449:textura" "8450:translucidez" "8452:iluminação" "8456:toon" "8464:bordas" "8480:névoa" "8512:anti-serrilhado" "8576:tiras" "8704:teste de alfa" "9216:sombras" "10240:contorno" "12288:ortogonal" "73728:recorte nos seis planos" "$((131072+8192+1+4)):matriz de textura, modos de transformação 0 a 3" "$((262144+8192+4)):pilha e matrizes de posição e vetor" "$((524288+8192+1+4)):variantes do comando de vértice, com textura e luz"; do
   fam DS3D "${f#*:}" "${f%%:*}" fuzz_ds3d_mel fuzz_ds3d_ours idle.nds; done
+# DS 3D com quadriláteros côncavos ou de lados cruzados (D3_CONCAVE=1)
+for f in "8192:14 polígonos" "8449:textura" "8450:translucidez" "8464:bordas" "8576:tiras" "73728:recorte" "10240:contorno" "9216:sombras"; do
+  d="$T/DS3D_conc_${f%%:*}"; rm -rf "$d"; mkdir -p "$d"; D3_CONCAVE=1 "$B/fuzz_ds3d_mel" "$B/idle.nds" "${f%%:*}" 1 "$N" "$d"; D3_CONCAVE=1 "$B/fuzz_ds3d_ours" "$B/idle.nds" "${f%%:*}" 1 "$N" "$d"
+  printf "%-4s %-46s fam %7d: " DS3DC "${f#*:} côncavos" "${f%%:*}"; python3 "$H/cmp.py" "$d" 1 "$N" 0 | sed 's/; piores.*//'; done
 # DS 3D: BOX_TEST, POS_TEST, VEC_TEST e matrizes de resultado depois de matrizes aleatórias (compara os registradores lidos, não imagens)
 d="$T/DS_box3d"; rm -rf "$d"; mkdir -p "$d"; "$B/box3d_mel" "$B/idle.nds" 1 "$N" "$d"; "$B/box3d_ours" "$B/idle.nds" 1 "$N" "$d"
 printf "%-4s %-46s            : " DS3D "BOX/POS/VEC_TEST e matrizes de resultado"; python3 "$H/cmpbox.py" "$d" "$N"
 # DS: captura de tela (DISPCAPCNT) com fonte A 2D, 3D ou mistura, tamanho, deslocamentos e banco de destino sorteados; compara o conteúdo dos quatro bancos de VRAM.
-# A fonte B pela FIFO da memória principal não existe (CAPSB=0 fixa a fonte B na VRAM).
+# CAPSB=0 fixa a fonte B na VRAM; as linhas DSCAPF usam a FIFO da memória principal como fonte B (CAPFIFO escreve 16 pixels sorteados; CAPDMA alimenta a FIFO por um DMA de modo 4).
 capf() { local label=$1 ref=$2 ours=$3 fam=$4 d="$T/DS_$2_$4"; rm -rf "$d"; mkdir -p "$d"
   CAPSB=0 "$B/$ref" "$B/idle.nds" "$fam" 1 "$N" "$d"; CAPSB=0 "$B/$ours" "$B/idle.nds" "$fam" 1 "$N" "$d"
   printf "%-4s %-46s fam %7d: " DSCAP "$label" "$fam"; python3 "$H/cmpcap.py" "$d" "$N"; }
-capf "captura com cena 2D" cap2d_mel cap2d_ours 1; capf "captura com cena 3D (2D+3D e só 3D)" cap3d_mel cap3d_ours $((8192+256+1+2))
+capf "captura com cena 2D" cap2d_mel cap2d_ours 1;
+capfifo() { local label=$1 env=$2 src=$3 d="$T/DS_capfifo_$2_$3"; rm -rf "$d"; mkdir -p "$d"
+  env $env CAPSB=1 CAPSRC=$src "$B/cap2d_mel" "$B/idle.nds" 1 1 "$N" "$d"; env $env CAPSB=1 CAPSRC=$src "$B/cap2d_ours" "$B/idle.nds" 1 1 "$N" "$d"
+  printf "%-5s %-44s src %d: " DSCAPF "$label" "$src"; python3 "$H/cmpcap.py" "$d" "$N"; }
+for s in 1 2 3; do capfifo "fonte B = FIFO escrita pelo ARM9" CAPFIFO=1 $s; done
+for s in 1 3; do capfifo "fonte B = FIFO alimentada por DMA de modo 4" CAPDMA=1 $s; done # só os 11 últimos pixels de algumas linhas divergem (temporização do barramento) capf "captura com cena 3D (2D+3D e só 3D)" cap3d_mel cap3d_ours $((8192+256+1+2))
 # DS: efeito raster nos objetos: o ARM9 escreve Y e X do objeto 0 na OAM X ciclos do barramento depois da mudança de VCOUNT (raster_oam.nds); os objetos de uma
 # linha são desenhados no HBlank da anterior, então X < 1584 vale para a linha seguinte e X > 1584 para a outra depois dela
 for x in 0 1500 1700; do d="$T/DS_rasteroam_$x"; rm -rf "$d"; mkdir -p "$d"

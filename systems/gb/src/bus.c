@@ -135,7 +135,7 @@ static uint8_t io_read(GB *g, uint16_t a) {
   case 0x0F: return g->io[0x0F] | 0xE0;
   case 0x41: {
     bool on = g->io[0x40] & 0x80;
-    return 0x80 | (g->io[0x41] & 0x78) | (g->lyc_flag ? 4 : 0) | (on ? g->ppu_mode : 0);
+    return 0x80 | (g->io[0x41] & 0x78) | (g->lyc_flag ? 4 : 0) | (on ? ppu_stat_mode(g) : 0);
   }
   case 0x10 ... 0x3F: return apu_read(g, a);
   default: return g->io[a & 0x7F];
@@ -248,8 +248,8 @@ static bool dma_blocks(const GB *g, uint16_t a) {
 uint8_t gb_cpu_read(GB *g, uint16_t a) {
   if (dma_blocks(g, a)) return 0xFF;
   if (g->io[0x40] & 0x80) {
-    if (a >= 0x8000 && a < 0xA000 && g->ppu_phase == 1) return 0xFF;
-    if (a >= 0xFE00 && a < 0xFEA0 && g->ppu_phase < 2) return 0xFF;
+    if (a >= 0x8000 && a < 0xA000 && ppu_vram_blocked(g, false)) return 0xFF;
+    if (a >= 0xFE00 && a < 0xFEA0 && ppu_oam_blocked(g, false)) return 0xFF;
   }
   return gb_read(g, a);
 }
@@ -257,8 +257,8 @@ uint8_t gb_cpu_read(GB *g, uint16_t a) {
 void gb_cpu_write(GB *g, uint16_t a, uint8_t v) {
   if (dma_blocks(g, a)) return;
   if (g->io[0x40] & 0x80) {
-    if (a >= 0x8000 && a < 0xA000 && g->ppu_phase == 1) return;
-    if (a >= 0xFE00 && a < 0xFEA0 && g->ppu_phase < 2) return;
+    if (a >= 0x8000 && a < 0xA000 && ppu_vram_blocked(g, true)) return;
+    if (a >= 0xFE00 && a < 0xFEA0 && ppu_oam_blocked(g, true)) return;
   }
   gb_write(g, a, v);
 }

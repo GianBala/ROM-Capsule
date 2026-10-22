@@ -19,4 +19,9 @@ M = [
  ('dma-oam-bloqueada', 'src/bus.c', 'if (a >= 0xFE00 && a < 0xFF00) return true;', 'if (0) return true;'),
  ('ilegal-nao-trava', 'src/cpu.c', 'g->illegal_op = op; g->ime = false; g->pc--;', 'g->illegal_op = op; g->ime = false;'),
  ('halt-ei-pendente', 'src/cpu.c', 'else if (!g->ime && !g->ei_delay) g->halt_bug = true;', 'else if (!g->ime) g->halt_bug = true;'),
+
+ ('stat-sem-adianto', 'src/gb.h', '(ppu_m3_seen(g, PPU_READ_DOTS) ? 3 : 0)', '(ppu_m3_seen(g, 0) ? 3 : 0)'),
+ ('vram-leitura-sem-adianto', 'src/gb.h', 'static inline bool ppu_vram_blocked(const GB *g, bool write) { return ppu_m3_seen(g, write ? 0 : PPU_READ_DOTS); }', 'static inline bool ppu_vram_blocked(const GB *g, bool write) { return ppu_m3_seen(g, 0); }'),
+ ('oam-leitura-sem-adianto', 'src/gb.h', 'g->ppu_phase == 0 || ppu_m3_seen(g, write ? 0 : PPU_READ_DOTS); }', 'g->ppu_phase == 0 || ppu_m3_seen(g, 0); }'),
+ ('vram-escrita-adiantada', 'src/gb.h', 'static inline bool ppu_vram_blocked(const GB *g, bool write) { return ppu_m3_seen(g, write ? 0 : PPU_READ_DOTS); }', 'static inline bool ppu_vram_blocked(const GB *g, bool write) { (void)write; return ppu_m3_seen(g, PPU_READ_DOTS); }'),
 ]

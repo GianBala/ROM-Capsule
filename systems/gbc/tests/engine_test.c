@@ -347,6 +347,17 @@ int main(void) {
   W(0xFF40, 0x00); W(0xFF43, 3); W(0xFF40, 0x91);
   gb_tick(&g, 62); CHECK(g.ppu_mode == 3, "SCX & 7 = 3 prolonga o desenho: ainda modo 3 um ciclo antes");
   gb_tick(&g, 1); CHECK(g.ppu_mode == 0, "...e o HBlank vem 3 pontos depois");
+  /* o que a CPU enxerga perto do fim do desenho (calibrado pelos testes de aparelho real do Gambatte: vram_m3, oam_access, m2int_m3stat, sprites; o intr_2_mode0_timing e o intr_2_oam_ok_timing
+   * do Mooneye limitam o avanço a 3): a leitura acontece 3 pontos adiante do ponto em que o motor está, e a escrita vale no ponto do motor */
+  W(0xFF40, 0x00); W(0xFF43, 0); W(0xFF40, 0x91);
+  g.vram[0] = 0x55; g.oam[0] = 0x44; g.ppu_phase = 1; g.ppu_mode = 3; g.ppu_mode0_dot = 252;
+  g.ppu_dot = 248; CHECK((R(0xFF41) & 3) == 3 && gb_cpu_read(&g, 0x8000) == 0xFF && gb_cpu_read(&g, 0xFE00) == 0xFF, "4 pontos antes do fim do desenho: o STAT ainda mostra 3 e a VRAM e a OAM estão fora");
+  g.ppu_dot = 249; CHECK((R(0xFF41) & 3) == 0 && gb_cpu_read(&g, 0x8000) == 0x55 && gb_cpu_read(&g, 0xFE00) == 0x44, "3 pontos antes: o STAT já mostra 0 e a leitura já vê a VRAM e a OAM");
+  g.ppu_dot = 251; gb_cpu_write(&g, 0x8000, 0x11); CHECK(g.vram[0] == 0x55, "a escrita na VRAM ainda se perde 1 ponto antes do fim do desenho");
+  g.ppu_dot = 252; gb_cpu_write(&g, 0x8000, 0x11); CHECK(g.vram[0] == 0x11, "...e vale no ponto do fim do desenho");
+  g.dbl = true; g.ppu_phase = 1; g.ppu_mode = 3; g.ppu_dot = 251; CHECK((R(0xFF41) & 3) == 3 && gb_cpu_read(&g, 0x8000) == 0xFF, "velocidade dupla: a leitura acontece no ponto do motor; 1 ponto antes o STAT ainda mostra 3");
+  g.ppu_dot = 252; CHECK((R(0xFF41) & 3) == 0 && gb_cpu_read(&g, 0x8000) == g.vram[0], "velocidade dupla: no ponto do fim do desenho o STAT mostra 0 e a VRAM aparece");
+  g.dbl = false;
   W(0xFF40, 0x00); W(0xFF43, 0); W(0xFF40, 0x91);
   g.ppu_phase = 3; g.ppu_mode = 1; g.ppu_ly = 152; g.io[0x44] = 152; g.ppu_dot = 452;
   gb_tick(&g, 1); CHECK(R(0xFF44) == 153, "linha 153: LY lê 153...");

@@ -28,7 +28,12 @@ M = [
  ('dma-oam-bloqueada', 'src/bus.c', 'if (a >= 0xFE00 && a < 0xFF00) return true;', 'if (0) return true;'),
  ('ilegal-nao-trava', 'src/cpu.c', 'g->illegal_op = op; g->ime = false; g->pc--;', 'g->illegal_op = op; g->ime = false;'),
  ('halt-ei-pendente', 'src/cpu.c', 'else if (!g->ime && !g->ei_delay) g->halt_bug = true;', 'else if (!g->ime) g->halt_bug = true;'),
- ('hdma-perde-bytes-no-desenho', 'src/bus.c', 'if (!((g->io[0x40] & 0x80) && g->ppu_phase == 1)) g->vram', 'if (1) g->vram'),
+ ('hdma-perde-bytes-no-desenho', 'src/bus.c', 'if (!((g->io[0x40] & 0x80) && ppu_vram_blocked(g, true))) g->vram', 'if (1) g->vram'),
  ('hdma-bytes-por-ciclo', 'src/bus.c', 'else { /* 2 bytes por ciclo de máquina */ if (g->hdma_left) hdma_byte(g); if (g->hdma_left) hdma_byte(g);', 'else { /* 2 bytes por ciclo de máquina */ if (g->hdma_left) hdma_byte(g);'),
  ('div-inicial-color', 'src/bus.c', 'g->sysclk = g->cgb ? 0x1EAC : 0xABCC;', 'g->sysclk = 0xABCC;'),
+ ('stat-sem-adianto', 'src/gb.h', '(ppu_m3_seen(g, ppu_read_dots(g)) ? 3 : 0)', '(ppu_m3_seen(g, 0) ? 3 : 0)'),
+ ('vram-leitura-sem-adianto', 'src/gb.h', 'static inline bool ppu_vram_blocked(const GB *g, bool write) { return ppu_m3_seen(g, write ? 0 : ppu_read_dots(g)); }', 'static inline bool ppu_vram_blocked(const GB *g, bool write) { return ppu_m3_seen(g, 0); }'),
+ ('oam-leitura-sem-adianto', 'src/gb.h', 'g->ppu_phase == 0 || ppu_m3_seen(g, write ? 0 : ppu_read_dots(g)); }', 'g->ppu_phase == 0 || ppu_m3_seen(g, 0); }'),
+ ('vram-escrita-adiantada', 'src/gb.h', 'static inline bool ppu_vram_blocked(const GB *g, bool write) { return ppu_m3_seen(g, write ? 0 : ppu_read_dots(g)); }', 'static inline bool ppu_vram_blocked(const GB *g, bool write) { (void)write; return ppu_m3_seen(g, ppu_read_dots(g)); }'),
+ ('leitura-em-velocidade-dupla', 'src/gb.h', 'static inline int ppu_read_dots(const GB *g) { return g->dbl ? 0 : 3; }', 'static inline int ppu_read_dots(const GB *g) { (void)g; return 3; }'),
 ]

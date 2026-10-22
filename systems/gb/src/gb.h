@@ -99,6 +99,16 @@ bool serial_link_step(GB *g); /* true: o par ainda não chegou ao tempo permitid
 int cpu_step(GB *g);
 /* ppu.c */
 void ppu_tick(GB *g);
+/* O desenho (modo 3) como o veem os acessos da CPU. Uma leitura acontece no fim do ciclo de máquina, 3 dos 4 pontos de vídeo dele, então enxerga o vídeo adiante do que o motor
+ * já calculou; `off`, em pontos, é esse avanço (positivo: o desenho acaba mais cedo). A escrita vale no ponto do motor. Calibrado pelos testes de aparelho real do Gambatte (vram_m3,
+ * oam_access, m2int_m3stat, sprites) sem quebrar o intr_2_mode0_timing e o intr_2_oam_ok_timing do Mooneye. */
+enum { PPU_READ_DOTS = 3 };
+static inline bool ppu_m3_seen(const GB *g, int off) { return (g->ppu_phase == 1 || g->ppu_phase == 2) && g->ppu_dot + off < g->ppu_mode0_dot; }
+/* Os 2 bits de modo que o STAT mostra a uma leitura da CPU. */
+static inline int ppu_stat_mode(const GB *g) { return (g->ppu_phase == 1 || g->ppu_phase == 2) ? (ppu_m3_seen(g, PPU_READ_DOTS) ? 3 : 0) : g->ppu_mode; }
+/* Acessos à VRAM e à OAM. */
+static inline bool ppu_vram_blocked(const GB *g, bool write) { return ppu_m3_seen(g, write ? 0 : PPU_READ_DOTS); }
+static inline bool ppu_oam_blocked(const GB *g, bool write) { return g->ppu_phase == 0 || ppu_m3_seen(g, write ? 0 : PPU_READ_DOTS); }
 void ppu_lcdc_write(GB *g, uint8_t old, uint8_t v);
 void ppu_stat_write(GB *g, uint8_t v);
 void ppu_lyc_write(GB *g, uint8_t v);

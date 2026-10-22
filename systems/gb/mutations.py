@@ -27,6 +27,6 @@ M = [
  ('stat-escrita-sem-atraso', 'src/ppu.c', 'g->ppu_dot + 2 >= g->ppu_mode0_dot) end_draw(g);', 'g->ppu_dot >= g->ppu_mode0_dot) end_draw(g);'),
  ('cor-sprite-1-na-paleta-0', 'src/ppu.c', 'g->shade[(obj_attr[x] & 0x10) ? 2 : 1]', 'g->shade[1]'),
  ('cor-fundo-na-paleta-0-dos-sprites', 'src/ppu.c', 'c = g->shade[0][(bgp >> (bg[x] * 2)) & 3];', 'c = g->shade[1][(bgp >> (bg[x] * 2)) & 3];'),
- ('cor-sem-paleta-do-jogo', 'src/ppu.c', 'if (sscanf(GAME_DMG_PAL,', 'if (0 && sscanf(GAME_DMG_PAL,'),
+ ('cor-sem-paleta-do-jogo', 'src/ppu.c', 'if (!getenv("POKE_DMG_GRAY") && sscanf(GAME_DMG_PAL,', 'if (0 && sscanf(GAME_DMG_PAL,'),
  ('halt-timer-sem-ciclo-extra', 'src/cpu.c', '    if ((pend & -pend) == 4) idle(g); /* a interrupção do timer leva um ciclo de máquina a mais para tirar o HALT (testes tima do Gambatte) */\n', ''),
 ]

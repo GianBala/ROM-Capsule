@@ -59,11 +59,12 @@ capf() { local label=$1 ref=$2 ours=$3 fam=$4 d="$T/DS_$2_$4"; rm -rf "$d"; mkdi
   CAPSB=0 "$B/$ref" "$B/idle.nds" "$fam" 1 "$N" "$d"; CAPSB=0 "$B/$ours" "$B/idle.nds" "$fam" 1 "$N" "$d"
   printf "%-4s %-46s fam %7d: " DSCAP "$label" "$fam"; python3 "$H/cmpcap.py" "$d" "$N"; }
 capf "captura com cena 2D" cap2d_mel cap2d_ours 1;
+capf "captura com cena 3D (2D+3D e só 3D)" cap3d_mel cap3d_ours $((8192+256+1+2))
 capfifo() { local label=$1 env=$2 src=$3 d="$T/DS_capfifo_$2_$3"; rm -rf "$d"; mkdir -p "$d"
   env $env CAPSB=1 CAPSRC=$src "$B/cap2d_mel" "$B/idle.nds" 1 1 "$N" "$d"; env $env CAPSB=1 CAPSRC=$src "$B/cap2d_ours" "$B/idle.nds" 1 1 "$N" "$d"
   printf "%-5s %-44s src %d: " DSCAPF "$label" "$src"; python3 "$H/cmpcap.py" "$d" "$N"; }
 for s in 1 2 3; do capfifo "fonte B = FIFO escrita pelo ARM9" CAPFIFO=1 $s; done
-for s in 1 3; do capfifo "fonte B = FIFO alimentada por DMA de modo 4" CAPDMA=1 $s; done # só os 11 últimos pixels de algumas linhas divergem (temporização do barramento) capf "captura com cena 3D (2D+3D e só 3D)" cap3d_mel cap3d_ours $((8192+256+1+2))
+for s in 1 3; do capfifo "fonte B = FIFO alimentada por DMA de modo 4" CAPDMA=1 $s; done # só os 11 últimos pixels de algumas linhas divergem (temporização do barramento)
 # DS: efeito raster nos objetos: o ARM9 escreve Y e X do objeto 0 na OAM X ciclos do barramento depois da mudança de VCOUNT (raster_oam.nds); os objetos de uma
 # linha são desenhados no HBlank da anterior, então X < 1584 vale para a linha seguinte e X > 1584 para a outra depois dela
 for x in 0 1500 1700; do d="$T/DS_rasteroam_$x"; rm -rf "$d"; mkdir -p "$d"

@@ -20,7 +20,11 @@ static inline void stat_edge(GB *g, bool before) {
 
 /* Escrever no STAT. No Game Boy original a escrita liga por um ciclo todas as fontes: se a linha estava baixa e o vídeo está em HBlank, VBlank
  * ou coincidindo, sai uma interrupção. */
+static void end_draw(GB *g);
 void ppu_stat_write(GB *g, uint8_t v) {
+  /* uma escrita no STAT chega ao vídeo 2 pontos depois do ponto em que o motor está: o desenho que acaba nesse intervalo já acabou, com a interrupção do modo 0 pedida
+   * pelo STAT de antes (testes m0enable e miscmstatirq do Gambatte) */
+  if ((g->io[LCDC] & 0x80) && g->ppu_phase == 1 && g->ppu_dot + 2 >= g->ppu_mode0_dot) end_draw(g);
   bool before = stat_line(g);
   g->io[STAT] = v & 0x78;
   if (!(g->io[LCDC] & 0x80)) return;
@@ -144,6 +148,15 @@ static int line_sprites(const GB *g, int ly) {
   return n;
 }
 
+/* O desenho acaba: a linha é pintada e começa o HBlank (STAT em 0 e a interrupção do modo 0). */
+static void end_draw(GB *g) {
+  bool before = stat_line(g);
+  render_line(g);
+  g->ppu_phase = 2;
+  g->ppu_mode = 0;
+  stat_edge(g, before);
+}
+
 /* Um passo de 4 pontos (um ciclo de máquina). A linha tem 456 pontos: varredura de OAM até o 80, desenho por
  * 172 + 6 por sprite + (SCX & 7) e o resto em HBlank. Nas linhas 144 a 153 o modo é 1; a linha 153 mostra LY = 153 só pelos 8 primeiros
  * pontos e LY = 0 pelo resto, e a linha 0 começa depois dela. */
@@ -163,11 +176,7 @@ void ppu_tick(GB *g) {
       break;
     case 1: /* desenho */
       if (g->ppu_dot < g->ppu_mode0_dot) return;
-      before = stat_line(g);
-      render_line(g);
-      g->ppu_phase = 2;
-      g->ppu_mode = 0;
-      stat_edge(g, before);
+      end_draw(g);
       break;
     case 2: /* HBlank */
       if (g->ppu_dot < 456) return;

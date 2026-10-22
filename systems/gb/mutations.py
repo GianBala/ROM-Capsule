@@ -24,4 +24,5 @@ M = [
  ('vram-leitura-sem-adianto', 'src/gb.h', 'static inline bool ppu_vram_blocked(const GB *g, bool write) { return ppu_m3_seen(g, write ? 0 : PPU_READ_DOTS); }', 'static inline bool ppu_vram_blocked(const GB *g, bool write) { return ppu_m3_seen(g, 0); }'),
  ('oam-leitura-sem-adianto', 'src/gb.h', 'g->ppu_phase == 0 || ppu_m3_seen(g, write ? 0 : PPU_READ_DOTS); }', 'g->ppu_phase == 0 || ppu_m3_seen(g, 0); }'),
  ('vram-escrita-adiantada', 'src/gb.h', 'static inline bool ppu_vram_blocked(const GB *g, bool write) { return ppu_m3_seen(g, write ? 0 : PPU_READ_DOTS); }', 'static inline bool ppu_vram_blocked(const GB *g, bool write) { (void)write; return ppu_m3_seen(g, PPU_READ_DOTS); }'),
+ ('stat-escrita-sem-atraso', 'src/ppu.c', 'g->ppu_dot + 2 >= g->ppu_mode0_dot) end_draw(g);', 'g->ppu_dot >= g->ppu_mode0_dot) end_draw(g);'),
 ]

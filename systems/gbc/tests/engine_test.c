@@ -355,6 +355,12 @@ int main(void) {
   g.ppu_dot = 249; CHECK((R(0xFF41) & 3) == 0 && gb_cpu_read(&g, 0x8000) == 0x55 && gb_cpu_read(&g, 0xFE00) == 0x44, "3 pontos antes: o STAT já mostra 0 e a leitura já vê a VRAM e a OAM");
   g.ppu_dot = 251; gb_cpu_write(&g, 0x8000, 0x11); CHECK(g.vram[0] == 0x55, "a escrita na VRAM ainda se perde 1 ponto antes do fim do desenho");
   g.ppu_dot = 252; gb_cpu_write(&g, 0x8000, 0x11); CHECK(g.vram[0] == 0x11, "...e vale no ponto do fim do desenho");
+  /* uma escrita no STAT chega ao vídeo 1 ponto(s) depois do ponto do motor: desligar a interrupção do modo 0 logo antes do fim do desenho chega tarde */
+  W(0xFF40, 0x00); W(0xFF40, 0x91); W(0xFF41, 0x08); g.io[0x0F] = 0; g.lyc_flag = false; g.ppu_phase = 1; g.ppu_mode = 3; g.ppu_mode0_dot = 252;
+  g.ppu_dot = 250; W(0xFF41, 0x00); CHECK(!(g.io[0x0F] & 2) && g.ppu_phase == 1, "STAT desligado 2 ponto(s) antes de a escrita enxergar o fim do desenho: a interrupção do modo 0 não sai");
+  W(0xFF40, 0x00); W(0xFF40, 0x91); W(0xFF41, 0x08); g.io[0x0F] = 0; g.lyc_flag = false; g.ppu_phase = 1; g.ppu_mode = 3; g.ppu_mode0_dot = 252;
+  g.ppu_dot = 251; W(0xFF41, 0x00); CHECK((g.io[0x0F] & 2) && g.ppu_phase == 2, "...e 1 ponto(s) depois a escrita já enxerga o fim do desenho: a interrupção do modo 0 já saiu, com o STAT de antes");
+
   g.dbl = true; g.ppu_phase = 1; g.ppu_mode = 3; g.ppu_dot = 251; CHECK((R(0xFF41) & 3) == 3 && gb_cpu_read(&g, 0x8000) == 0xFF, "velocidade dupla: a leitura acontece no ponto do motor; 1 ponto antes o STAT ainda mostra 3");
   g.ppu_dot = 252; CHECK((R(0xFF41) & 3) == 0 && gb_cpu_read(&g, 0x8000) == g.vram[0], "velocidade dupla: no ponto do fim do desenho o STAT mostra 0 e a VRAM aparece");
   g.dbl = false;

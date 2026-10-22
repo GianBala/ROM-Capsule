@@ -40,4 +40,5 @@ M = [
  ('paleta-escrita-no-desenho', 'src/bus.c', '    if (!ppu_pal_blocked(g, true)) g->bgpal[g->bcps & 0x3F] = v;\n', '    g->bgpal[g->bcps & 0x3F] = v;\n'),
  ('paleta-obj-escrita-no-desenho', 'src/bus.c', '    if (!ppu_pal_blocked(g, true)) g->objpal[g->ocps & 0x3F] = v;\n', '    g->objpal[g->ocps & 0x3F] = v;\n'),
  ('paleta-sem-adianto-no-inicio', 'src/gb.h', '(g->ppu_phase == 0 && g->ppu_dot + (write ? 0 : ppu_read_dots(g)) >= 80)', '(g->ppu_phase == 0 && g->ppu_dot >= 80)'),
+ ('stat-escrita-sem-atraso', 'src/ppu.c', 'g->ppu_dot + (g->cgb ? 1 : 2) >= g->ppu_mode0_dot) end_draw(g);', 'g->ppu_dot >= g->ppu_mode0_dot) end_draw(g);'),
 ]

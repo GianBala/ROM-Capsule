@@ -3,6 +3,8 @@
 #include <mgba/core/config.h>
 #include <mgba/core/log.h>
 #include <mgba/gb/core.h>
+#include <mgba/internal/gb/gb.h>
+#include <mgba/internal/gb/io.h>
 #include <mgba-util/vfs.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,7 +30,13 @@ int main(int argc, char **argv) {
   unsigned bw, bh; core->baseVideoSize(core, &bw, &bh); mColor *buf = calloc((size_t)bw * bh, sizeof(mColor)); core->setVideoBuffer(core, buf, bw);
   if (!mCoreLoadFile(core, rom)) return 2;
   if (save) { struct VFile *vf = VFileOpen(save, O_CREAT | O_RDWR); if (vf) core->loadSave(core, vf); }
+  core->rtc.override = RTC_FIXED; core->rtc.value = 1700000000000LL; /* o mesmo relógio fixo do frames_ours: sem ele, as execuções variam com a hora */
   core->reset(core);
+  if (getenv("MG_DIV")) { /* só para medir: troca o contador interno de DIV logo depois da BIOS (o padrão do mGBA no Color é 0x2F04; o do aparelho, 0x1EAC) */
+    struct GB *gb = core->board; unsigned x = (unsigned)strtol(getenv("MG_DIV"), NULL, 0);
+    gb->timer.internalDiv = x >> 4; gb->memory.io[GB_REG_DIV] = x >> 8; gb->timer.nextDiv = 16 * (x & 15);
+    mTimingDeschedule(&gb->timing, &gb->timer.event); mTimingSchedule(&gb->timing, &gb->timer.event, gb->timer.nextDiv);
+  }
   unsigned w, h; core->currentVideoSize(core, &w, &h);
   for (int frame = 0; frame < frames; frame++) {
     int keys = 0; for (int i = 0; i < np; i++) if (frame >= press[i].f && frame < press[i].f + press[i].hold) keys |= press[i].mask;

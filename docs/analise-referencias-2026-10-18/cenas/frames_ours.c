@@ -1,24 +1,28 @@
 /* frames_ours ROM --save ARQ --frames N [--press F:BOTÃO[:DUR]]... [--shot F:ARQ.ppm]... : roda o nosso motor de Game Boy ou Color com o quadro de 1 quadro mesmo com o LCD desligado, como o mGBA
  * (o gb_run_frame do produto deixa um quadro com o LCD desligado durar 2 quadros: o roteiro de teclas por quadro cai então em outro instante do jogo, e a fase do ciclo de 3 quadros
- * em que a geração 2 copia o mapa de fundo muda). Só para comparar com o mref; não faz parte do produto. Compile com -DFR_DMG para o motor do Game Boy original. */
+ * em que a geração 2 copia o mapa de fundo muda). Só para comparar com o mref; não faz parte do produto. Compile com -DFR_DMG para o motor do Game Boy original e com -Wl,--wrap=time. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "game.h"
 #include "gb.h"
+#include <time.h>
 static GB g;
+time_t __wrap_time(time_t *t) { if (t) *t = 1700000000; return 1700000000; } /* relógio fixo (compile com -Wl,--wrap=time): sem ele, as execuções variam com a hora */
 typedef struct { int f, hold, mask; } Press;
 typedef struct { int f; const char *path; } Shot;
 static int keymask(const char *n) { static const struct { const char *n; int m; } K[] = {{"a", JOY_A}, {"b", JOY_B}, {"select", JOY_SELECT}, {"start", JOY_START}, {"right", JOY_RIGHT}, {"left", JOY_LEFT}, {"up", JOY_UP}, {"down", JOY_DOWN}};
   for (unsigned i = 0; i < sizeof K / sizeof *K; i++) if (!strcmp(K[i].n, n)) return K[i].m; return 0; }
 int main(int argc, char **argv) {
-  const char *rom = argv[1], *save = NULL; int frames = 0, np = 0, ns = 0; static Press press[1024]; static Shot shot[256];
+  const char *rom = argv[1], *save = NULL; int frames = 0, np = 0, ns = 0, sysclk = -1; static Press press[1024]; static Shot shot[256];
   for (int i = 2; i < argc; i++) {
     if (!strcmp(argv[i], "--save")) save = argv[++i]; else if (!strcmp(argv[i], "--frames")) frames = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--sysclk")) sysclk = (int)strtol(argv[++i], NULL, 0); /* só para medir: troca o contador interno de DIV logo depois da BIOS (o do mGBA no Color é 0x2F04) */
     else if (!strcmp(argv[i], "--press")) { char name[16]; int f, h = 5; sscanf(argv[++i], "%d:%15[a-z]:%d", &f, name, &h); press[np++] = (Press){f, h, keymask(name)}; }
     else if (!strcmp(argv[i], "--shot")) { char *a = argv[++i], *c = strchr(a, ':'); *c = 0; shot[ns++] = (Shot){atoi(a), c + 1}; }
   }
   if (!gb_load(&g, rom, save)) return 2;
+  if (sysclk >= 0) g.sysclk = (uint16_t)sysclk;
   for (int frame = 0; frame < frames; frame++) {
     int keys = 0; for (int i = 0; i < np; i++) if (frame >= press[i].f && frame < press[i].f + press[i].hold) keys |= press[i].mask;
     for (int b = 0; b < 8; b++) { int m = 1 << b; if (((keys ^ g.joy) & m)) gb_set_joy(&g, m, keys & m); }

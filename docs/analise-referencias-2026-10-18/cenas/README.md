@@ -15,6 +15,8 @@ Foram feitos para ficar numa pasta `fid/` ao lado de `ref/` (mGBA, com `mref`) e
 | `salvar_hgss.sh JOGO` | HeartGold ou SoulSilver: jogo novo, sair do quarto, falar com a mãe, salvar pelo menu de toque nos dois motores e continuar nas três combinações |
 | `mash2.py N [ATÉ]` | como `mash_ds.py`, mas o toque alterna entre pontos de botões da tela de baixo (Sim, Menino, Menina, OK do teclado e o centro); serviu ao Platinum |
 
+Red, Blue e Yellow agora saem **coloridos** (paleta do Color pelo título); o `cmp_game.sh` liga `POKE_DMG_GRAY=1` no nosso lado para comparar em tons de cinza com o mGBA do modo DMG (o `walkcmp.sh` usa o `cmp_game.sh`). Outras ferramentas que rodam o jogo do Game Boy original contra o mGBA devem fazer o mesmo.
+
 **Nunca aponte para os saves reais**: sempre uma cópia (`SAVE=`). Rode `make all-games` antes, para o binário ser o do código atual.
 
 Lições do salvar e continuar no DS (21/10/2026, [conformidade-2026-10-21.md](../../conformidade-2026-10-21.md#salvar-no-jogo-e-continuar-nos-jogos-de-ds)): apague o `.sav` de trabalho antes de cada tentativa; rode até o "Saving…" sumir; botões direcionais com 20 quadros e toques de 15 a 20; confira o quadro em que cada menu aparece com **as mesmas entradas** (cada `A` extra muda o resto da linha do tempo); no White 2 o nome com mais de 4 dígitos é recusado.

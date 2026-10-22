@@ -11,6 +11,7 @@ H=$(cd "$(dirname "$0")/.." && pwd); B=${OUT:-$H/bin}; N=${1:-8}; T=${TMP:-$H/ou
 XS=${XS:-"0 40 100 200 300 450 600 750 900 960 980 990 996 1000 1004 1006 1008 1010 1012 1014 1016 1020 1024 1030 1040 1060 1100 1150 1200"}
 alvo() { # rótulo família endereço K M C palavra camadas limiar
   local label=$1 fam=$2 addr=$3 k=$4 m=$5 c=$6 word=$7 lay=$8 th=${9:-0} bad="" nx=0
+  [ -n "${ONLY:-}" ] && ! echo "$label" | grep -q "$ONLY" && return
   for x in $XS; do
     local d="$T/$addr.$x"; rm -rf "$d"; mkdir -p "$d"
     PF_LAYERS=$lay RASWORD=$word RASA=$addr RASK=$k RASM=$m RASC=$c RASX=$x "$B/rast_mgba" "$B/idle.gba" "$fam" 1 "$N" "$d"
@@ -53,3 +54,26 @@ alvo "BG3X (afim, BG3 ligado, palavra)" 2 04000038 4096 $A 0 1 8
 alvo "OAM: Y do objeto 0 (atributo 0)" 131080 07000000 1 0xFF 0 "" 0
 alvo "OAM: X do objeto 0 (atributo 1)" 131080 07000002 1 0x1FF 0x4000 "" 0
 alvo "modo 4: troca de página (DISPCNT bit 4)" 16388 04000000 16 0x10 0x0404 "" ""
+# (21 a 22/10/2026, terceira revisão, segunda parte) os demais registradores de vídeo
+alvo "BG1HOFS = linha*4" 1 04000014 4 $A 0 "" 2
+alvo "BG1VOFS = linha*4" 1 04000016 4 $A 0 "" 2
+alvo "BG2HOFS = linha*4 (texto)" 1 04000018 4 $A 0 "" 4
+alvo "BG2VOFS = linha*4 (texto)" 1 0400001A 4 $A 0 "" 4
+alvo "BG3HOFS = linha*4" 1 0400001C 4 $A 0 "" 8
+alvo "BG3VOFS = linha*4" 1 0400001E 4 $A 0 "" 8
+alvo "BG1CNT: base do mapa (16 + linha&15)" 1 0400000A 256 0x0F00 0x1004 "" 2
+alvo "BG2CNT: base do mapa (16 + linha&15)" 1 0400000C 256 0x0F00 0x1004 "" 4
+alvo "BG3CNT: base do mapa (16 + linha&15)" 1 0400000E 256 0x0F00 0x1004 "" 8
+alvo "WIN1H = (linha, linha*2)" 17 04000042 513 0xFFFF 0 "" 1
+alvo "WIN1V = (linha, linha*2)" 17 04000046 513 0xFFFF 0 "" 1
+alvo "BG2CNT (afim): tamanho e repetição" 2 0400000C 1 0xC000 0x0004 "" 4
+alvo "BG3Y (afim, palavra)" 2 0400003C 4096 $A 0 1 8
+alvo "BG3PA (afim)" 2 04000030 7 $A 0 "" 8
+alvo "BG3PB (afim)" 2 04000032 3 $A 0 "" 8
+alvo "BG3PC (afim)" 2 04000034 5 $A 0 "" 8
+alvo "BG3PD (afim)" 2 04000036 7 $A 0 "" 8
+alvo "OAM: atributo 2 do objeto 0 (tile, prioridade, paleta)" 131080 07000004 1 0xFFFF 0 "" 0
+alvo "OAM: parâmetro PA do grupo afim 0" 131336 07000006 8 $A 0 "" 0
+alvo "BG0CNT: modo de cor e tamanho do mapa" 1 04000008 1 0xC080 0x1004 "" 1
+alvo "paleta: cor 2" 1 05000004 1057 0x7FFF 0 "" 1
+alvo "paleta de OBJ: cor 1" 131080 05000202 1057 0x7FFF 0 "" 0

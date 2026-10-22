@@ -14,9 +14,9 @@ O núcleo reproduz o hardware o bastante para rodar o jogo sem boot ROM. Desde 2
 | Estado pós-boot | A=01 F=B0 BC=0013 DE=00D8 HL=014D SP=FFFE PC=0100; LCDC=91, STAT=85, BGP=FC, OBP0/1=FF, TAC=F8, IF=01, contador interno do DIV = ABCC |
 | Memória | ROM 0000–7FFF (banco 0 fixo e banco comutável), VRAM 8000–9FFF, RAM do cartucho A000–BFFF, WRAM C000–DFFF com eco, OAM FE00–FE9F, E/S FF00–FF7F, HRAM FF80–FFFE, IE FFFF; DMA de OAM por ciclo (o primeiro byte sai dois ciclos depois, e a ROM e a WRAM dividem o barramento com ele); registradores de E/S desconhecidos leem 0xFF |
 | Cartuchos | MBC3 sem relógio (tipos 0x11–0x13) e MBC5 (0x19–0x1E, com ou sem vibração); outros tipos são recusados |
-| Vídeo | 456 pontos por linha, 144 visíveis + 10 de VBlank; modo 2 (80 pontos), modo 3 (172 + 6 por sprite + `SCX & 7`), modo 0; a linha é desenhada na entrada no HBlank; a VRAM e a OAM ficam fora de alcance nos modos 2 e 3; a linha 153 lê LY = 153 só nos 8 primeiros pontos; o LCD ligado começa no modo 0; fundo, janela (com contador interno de linha), sprites 8x8 e 8x16 (no máximo 10 por linha, menor X vence, depois o menor índice na OAM; espelho e prioridade sobre o fundo); paletas BGP, OBP0, OBP1; STAT com interrupções dos modos 0, 1, 2 e LYC por detecção de borda; LCD desligado limpa a tela |
-| Cores | 4 tons de cinza: FFFFFF, AAAAAA, 555555, 000000 |
-| Timer | DIV de 16 bits (+4 por ciclo de máquina); TIMA incrementa na borda de descida dos bits 9, 3, 5 ou 7 (escrever no DIV ou desligar o timer com o bit em 1 também conta um tique); ao estourar o TIMA lê 0 por um ciclo e só depois recebe o TMA e pede a interrupção (escritas nesses ciclos seguem as regras do aparelho) |
+| Vídeo | 456 pontos por linha, 144 visíveis + 10 de VBlank; modo 2 (80 pontos), modo 3 (172 + 6 por sprite + `SCX & 7`), modo 0; a linha é desenhada na entrada no HBlank; a VRAM e a OAM ficam fora de alcance nos modos 2 e 3; a CPU lê o STAT, a VRAM e a OAM 3 pontos adiante do desenho (como nos testes de aparelho real do Gambatte), e uma escrita no STAT chega ao vídeo 2 pontos depois; a linha 153 lê LY = 153 só nos 8 primeiros pontos; o LCD ligado começa no modo 0; fundo, janela (com contador interno de linha), sprites 8x8 e 8x16 (no máximo 10 por linha, menor X vence, depois o menor índice na OAM; espelho e prioridade sobre o fundo); paletas BGP, OBP0, OBP1; STAT com interrupções dos modos 0, 1, 2 e LYC por detecção de borda; LCD desligado limpa a tela |
+| Cores | 4 tons de cinza: FFFFFF, AAAAAA, 555555, 000000. Quando o `game.conf` do jogo traz `DMG_PAL="fundo sprites0 sprites1"` (Red, Blue e Yellow; três paletas de quatro cores RGB555), o tom 0 a 3 que o jogo escolhe por BGP, OBP0 e OBP1 vira a cor da paleta, como o Color pintava um cartucho de Game Boy original pelo título (`ppu_palette_init`); `POKE_DMG_GRAY=1` volta ao cinza |
+| Timer | DIV de 16 bits (+4 por ciclo de máquina); TIMA incrementa na borda de descida dos bits 9, 3, 5 ou 7 (escrever no DIV ou desligar o timer com o bit em 1 também conta um tique); ao estourar o TIMA lê 0 por um ciclo e só depois recebe o TMA e pede a interrupção (escritas nesses ciclos seguem as regras do aparelho); sair do HALT pela interrupção do timer custa um ciclo de máquina a mais (testes `tima` do Gambatte) |
 | Joypad | registrador P1 com seleção nos bits 4 e 5 (ativo em nível baixo); interrupção ao pressionar |
 | Serial | cabo link entre janelas (ver [conexao-entre-janelas.md](../conexao-entre-janelas.md)); sem par, a transferência interna termina em 4096 pontos com SB = 0xFF |
 | Som | 2 canais de onda quadrada (o primeiro com sweep), 1 de onda programada, 1 de ruído; sequenciador de quadros a 512 Hz **dirigido pelo bit do DIV** (duração, sweep, envelope; os casos de borda do disparo, da varredura, da leitura e da escrita da onda com o canal ligado e dos registradores depois de desligar); máscaras de leitura NRxx; NR52 liga e desliga; mixagem estéreo por NR50 e NR51 |
@@ -29,7 +29,7 @@ leem `0xFF`); o tamanho da ROM em bancos precisa ser potência de 2; o tamanho d
 
 **MBC5** (Yellow): banco de ROM de 9 bits (2000–2FFF os 8 baixos, 3000–3FFF o bit 8; o banco 0 pode ser mapeado), banco de RAM de 4 bits (3
 nos cartuchos com vibração, em que o bit 3 é o motor) e acesso à RAM limitado ao tamanho dela. O Yellow tem o byte 0x143 igual a 0x80
-(compatível com Color): roda como Game Boy original, em cinza, sem nenhuma mudança.
+(compatível com Color): roda como Game Boy original, com a paleta única `DMG_PAL` do `game.conf` (uma aproximação: o Yellow ocidental é nativo do Color e escolhe cores por tile, que este motor não tem).
 
 ## Módulos (`systems/gb/src/`)
 
@@ -56,11 +56,11 @@ O motor não conhece o SDL: `gb_run_frame` produz o quadro em `g->fb` (ARGB) e o
 | Teste | O que cobre | Checagens |
 | --- | --- | --- |
 | `input_test` (`common/tests/input_test_gb.c`, também usado pelo Color) | controle virtual do SDL, remapeamento, menu, turbo, volume, reamostrador de áudio, salvar e carregar configurações, perfil, relógio e menu "Data e hora", e o carregamento dos cartuchos (MBC5, tipos recusados, vibração, banco de ROM de 9 bits com uma ROM sintética de 8 MiB) | 255 |
-| `engine_test` | save atômico, trava entre janelas, janela sem ROM de jogo, temporização por ciclo de máquina (32 opcodes), estouro do TIMA, borda do DIV, `EI; EI`, `IE` na pilha, DMA de OAM, modos do STAT e bloqueios da VRAM e da OAM, linha 153, opcode ilegal, `EI` e `HALT` | 88 |
+| `engine_test` | save atômico, trava entre janelas, janela sem ROM de jogo, temporização por ciclo de máquina (32 opcodes), estouro do TIMA, borda do DIV, `EI; EI`, `IE` na pilha, DMA de OAM, modos do STAT e bloqueios da VRAM e da OAM (com a leitura adiantada e a escrita atrasada), linha 153, opcode ilegal, `EI` e `HALT` (também pelo timer), cores do jogo | 102 |
 | `link_test` (comum) | a camada da conexão (sockets de verdade) | 36 |
 
-Total do sistema: 379 verificações (`make test SYS=gb`). Mutação: 41 defeitos plantados (MBC3, MBC5, save, perfis, link, serial, relógio do
-menu, temporização do timer, do DMA e do STAT), todos pegos. **`make test-roms SYS=gb`** (`systems/gb/tests/gb_roms.c`, desde 20/10/2026) roda 72 ROMs de terceiros no motor DMG, cada uma com o tipo de cartucho trocado para MBC3 numa cópia temporária:
+Total do sistema: 393 verificações (`make test SYS=gb`). Mutação: 50 defeitos plantados (MBC3, MBC5, save, perfis, link, serial, relógio do
+menu, temporização do timer, do DMA e do STAT, fase de leitura do vídeo, cores do jogo, HALT pelo timer), todos pegos. **`make test-roms SYS=gb`** (`systems/gb/tests/gb_roms.c`, desde 20/10/2026) roda 72 ROMs de terceiros no motor DMG, cada uma com o tipo de cartucho trocado para MBC3 numa cópia temporária:
 dmg-acid2, Blargg (`cpu_instrs`, `instr_timing`, `halt_bug`, `mem_timing`, `oam_bug`, `interrupt_time`, `dmg_sound`; o 10 do `dmg_sound` falha também no mGBA e fica de fora) e a maior parte do Mooneye (60 de 75 passam; o mGBA passa 57): 72 de 72.
 
 ## Critérios usados para criar este motor
@@ -76,7 +76,7 @@ dmg-acid2, Blargg (`cpu_instrs`, `instr_timing`, `halt_bug`, `mem_timing`, `oam_
 
 ## Limitações
 
-- Sem Game Boy Color nem Super Game Boy (a ROM do Yellow roda em cinza, sem moldura nem paletas do SGB).
+- Sem Game Boy Color nem Super Game Boy (sem moldura nem paletas do SGB; as cores de Red, Blue e Yellow são as que o Color aplicava, e a do Yellow é uma paleta única).
 - Sem relógio do cartucho nem STOP completo (STOP é tratado como NOP).
 - Os tons do DMG são 0/85/170/255 (iguais ao resultado do `dmg-acid2`); o mGBA usa 0/82/173/255.
 - O som foi verificado por dados, nunca ouvido; nenhum controle físico foi testado.

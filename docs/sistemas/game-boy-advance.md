@@ -93,7 +93,7 @@ apareceram e mutações para o código novo do som e do vídeo; a terceira revis
 - Batalha, HBlank, clima e sprites afins só foram vistos em jogo real no FireRed; nos outros quatro, apenas as introduções.
 - O som foi medido contra o mGBA (razão de RMS de 0,995 a 1,000 em PSG e PCM; FireRed 1,00 e Emerald 1,01 em 40 s de jogo), não ouvido. O ruído (canal 4) começa em tudo 1 como o aparelho, e o mGBA 15 passos à frente: só se vê em ruído muito lento.
 - Nenhum controle físico foi testado; a aparência do ícone na barra e na pasta não foi vista.
-- Sem EEPROM (nenhum dos cinco jogos a usa), sem sensor solar; a temporização é por ciclo como a do mGBA (esperas por região, pré-busca, DMA, temporizadores e estol da VRAM: ver [conformidade](../conformidade-2026-10-20.md#segunda-revisão-20102026)), mas o DMA roda inteiro de uma vez; sem suíte de temporização de terceiros; sem `SoundDriverGetJumpList` (precisa das rotinas do BIOS).
+- Sem EEPROM (nenhum dos cinco jogos a usa), sem sensor solar; a temporização é por ciclo como a do mGBA (esperas por região, pré-busca, DMA, temporizadores e estol da VRAM: ver [conformidade](../conformidade-2026-10-20.md#segunda-revisão-20102026)), o DMA preempta como o do mGBA (medido em 22/10/2026: 107 de 120 tamanhos iguais, 13 com uma transferência de diferença no limite da linha); sem suíte de temporização de terceiros; sem `SoundDriverGetJumpList` (precisa das rotinas do BIOS).
 - Ruby, Sapphire e Emerald usam a hora do computador; escritas no RTC são ignoradas, exceto o registrador de status.
 - O alinhamento do relógio em Sapphire e Emerald foi verificado só pela varredura da ROM e por testes sintéticos.
 - Os cinco jogos usam o mesmo ponto de encontro do link (`gba3`), mas só Ruby↔Ruby foi trocado de verdade.

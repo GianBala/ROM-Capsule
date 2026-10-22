@@ -83,18 +83,20 @@ de [sistemas/](sistemas/).
   real (AppImage: 58,6 a 59,0); ROM embutida idêntica; janela com classe `pokemon-red` e ícone 64x64; troca real Red↔Red (jogado até o Centro
   Pokémon); janelas reais (perfil e link) sob Xephyr.
 - Revisão de fidelidade ([revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md)): imagem idêntica à do mGBA (modo DMG) no título, na introdução, na batalha e a partir do save do usuário, que também continua igual nos dois.
+- Cores (22/10/2026): sai com a paleta que o Color aplica ao Red pelo título (`DMG_PAL` no `game.conf`); `POKE_DMG_GRAY=1` volta ao cinza, que é o que as comparações com o mGBA em modo DMG usam.
 - Não verificado: som ouvido; controle físico; ícone na barra e na pasta.
 
 **Pokémon Blue.** Mesma receita do Red (copiar a pasta e trocar a identidade). Mesmo cartucho.
 - Verificado: boot sem opcode ilegal; abertura com o Jigglypuff, título e diálogo do Oak; AppImage com ROM e ícone idênticos aos de origem; janela
   `pokemon-blue`; atalho, ícone no tema e atributo do arquivo conferidos.
 - Revisão de fidelidade ([revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md)): imagem idêntica à do mGBA e save do usuário continuando igual nos dois.
+- Cores (22/10/2026): sai com a paleta que o Color aplica ao Blue pelo título (`DMG_PAL` no `game.conf`); `POKE_DMG_GRAY=1` volta ao cinza, que é o que as comparações com o mGBA em modo DMG usam.
 
 **Pokémon Yellow.** MBC5 (cartucho 0x1B: MBC5 com RAM e bateria; o motor também aceita os tipos com vibração, 0x1C–0x1E, que nenhum destes jogos usa). Antes do MBC5, o motor recusava a ROM com `unsupported cartridge type 0x1B`.
-O byte 0x143 é 0x80 (compatível com Color), mas roda como Game Boy original, em cinza.
+O byte 0x143 é 0x80 (compatível com Color), mas roda como Game Boy original, com a paleta única do `DMG_PAL` do `game.conf` (desde 22/10/2026; antes, em cinza).
 - Verificado: depois do MBC5, boot sem opcode ilegal, abertura, Pikachu, título e diálogo do Oak; primeiro som aos 5,4 s, nível parecido com o
   do Red e sem estouro; três defeitos plantados de propósito no MBC5 derrubaram 4 verificações; uma ROM sintética de 8 MiB prova o bit 8 do banco.
-- Revisão de fidelidade ([revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md)): imagem idêntica à do mGBA em modo DMG e save do usuário continuando igual nos dois. Em Color o mGBA mostra o Yellow colorido; o nosso motor, em cinza.
+- Revisão de fidelidade ([revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md)): imagem idêntica à do mGBA em modo DMG e save do usuário continuando igual nos dois. Em Color o mGBA mostra o Yellow colorido, com cores por tile; o nosso motor, desde 22/10/2026, pinta a saída do Game Boy original com uma paleta única (amarelo, vermelho e preto), que é uma **aproximação** do que o mGBA mostra.
 
 Os três coexistem: atalhos, ícones, classes de janela, pastas de dados e saves são separados.
 

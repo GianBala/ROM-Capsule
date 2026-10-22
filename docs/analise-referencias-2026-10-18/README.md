@@ -42,6 +42,10 @@ isola a causa de uma diferença (por exemplo, sprites sem fundos, sem quebra de 
 | `gba/rastprog.h`, `gba/rast_*`, `gba/rast_all.sh` | (21/10/2026) GBA, **efeito raster**: o mesmo programa ARM dos dois lados escreve um registrador de vídeo X ciclos depois de cada mudança de VCOUNT; `rast_all.sh` varre X de 0 a 1200 (`RASPH_O=3` alinha a fase do laço; limiar 9 na mistura) |
 | `gba/winv*`, `gba/bgen*` | (21/10/2026) GBA: 12 cenários da janela vertical (trinco) e 27 do fundo ligado no meio do quadro, medidos com o cache de linhas do mGBA derrotado (escrevendo `BG3HOFS`) |
 | `gba/dmarast.h`, `gba/dmar_*` | (21/10/2026) GBA: raster por **DMA de HBlank**, 17 alvos |
+| `cpu/gba/dmap*` | (22/10/2026) GBA: **preempção de DMA** (um DMA imediato longo no canal 3 enquanto um DMA de HBlank no canal 0 pede uma palavra por linha; 120 tamanhos) |
+| `mk_divtime.py` | (22/10/2026) DS: ROM do ARM9 que mede a espera do divisor e da raiz (bit de ocupado) nos dois lados |
+| `cpu/gb/gambatte/` | (22/10/2026) a bateria Gambatte (3.524 ROMs de aparelho real) em um minuto e a varredura de parâmetros contra ela e o Mooneye; ver [cpu/README.md](cpu/README.md) |
+| `ds/cap2d.h`, `ds/dsfuzz2d.h` | (22/10/2026) também a **FIFO de exibição**: família `T_FIFO` (modo de exibição 3) e, na captura, `CAPFIFO`/`CAPDMA` (fonte B pela FIFO, escrita pelo ARM9 ou alimentada por DMA de modo 4) |
 | `mooneye_mgba.c` | roda ROMs Mooneye no mGBA (modelo DMG ou CGB) e diz passou ou falhou pelos registradores (3, 5, 8, 13, 21 e 34 em `ld b,b`) |
 | `mk_idle.py` | gera as ROMs ociosas (`idle.gba`, `idle_dmg.gb`, `idle_cgb.gb`, `idle.nds`) |
 | `cmp.py` | compara as imagens `m_N.ppm` (referência) e `o_N.ppm` (nosso) |
@@ -51,7 +55,8 @@ isola a causa de uma diferença (por exemplo, sprites sem fundos, sem quebra de 
 
 - O executor do melonDS escreve no FIFO de geometria e **roda quadros no meio** para o FIFO de 256 entradas esvaziar (o CPU real esperaria); o nosso motor executa os comandos na hora.
 - O viewport precisa ser definido (o gerador 3D já o faz): sem ele o melonDS não desenha nada.
-- Quadriláteros côncavos no 3D dão diferenças que nenhum jogo exercita; o gerador os evita. O mapa de BG cruzando os 64 KB da VRAM do GBA agora também é igual (família `F_CROSS`).
-- Os tons do DMG diferem em 3 níveis (85/170 contra 82/173): as famílias do Game Boy usam o limiar 8. As famílias de mistura de cores do GBA também (5 bits contra 8).
+- Quadriláteros côncavos no 3D: o gerador os evita por padrão; com `D3_CONCAVE=1` (`run_all.sh`, famílias `DS3DC`) eles entram e dão **0 diferenças** (22/10/2026). O mapa de BG cruzando os 64 KB da VRAM do GBA agora também é igual (família `F_CROSS`).
+- Os tons do DMG diferem em 3 níveis (85/170 contra 82/173): as famílias do Game Boy usam o limiar 8. Red, Blue e Yellow saem **coloridos**: os executores que rodam o motor do Game Boy original contra o mGBA ligam `POKE_DMG_GRAY=1`.
+- O limite de **256** `--shot` dos medidores `frames_*` e `vb_*` (e de apertos) estoura em silêncio se o script passar mais; use no máximo 256 e o relógio fixo (`__wrap_time` no nosso lado, `RTC_FIXED` no mGBA) para as execuções se repetirem. As famílias de mistura de cores do GBA também (5 bits contra 8).
 - Som: o `cmp_audio.py` precisa do `numpy`; a referência do GBA é de 32768 Hz, a do Game Boy 131072 Hz e a do DS 48000 Hz; para um tom único o espectro em bandas não vale (vale a frequência dominante, impressa).
 - Os testes Mooneye e Blargg vêm de `make test-roms` (pasta `build/gbc-tests/`).

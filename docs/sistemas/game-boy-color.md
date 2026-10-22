@@ -20,10 +20,10 @@ O motor liga o modo Color quando o cabeçalho tem o bit 7. Sem ele, roda como Ga
 | --- | --- |
 | Arranque | A = 0x11 (é como o jogo sabe que está num Color) e paletas brancas |
 | Memória | VRAM com 2 bancos (FF4F); WRAM com 8 bancos (FF70, 0 vale 1; C000–CFFF fixo; o eco segue o banco) |
-| Vídeo | atributos de tile no banco 1 da VRAM (paleta 0–7, banco do tile, espelho em X e em Y, fundo na frente); 8 paletas de fundo e 8 de sprites em RGB555 (FF68–FF6B, com autoincremento); sprites com prioridade só pela ordem na OAM; o bit 0 do LCDC só tira a prioridade do fundo |
+| Vídeo | atributos de tile no banco 1 da VRAM (paleta 0–7, banco do tile, espelho em X e em Y, fundo na frente); 8 paletas de fundo e 8 de sprites em RGB555 (FF68–FF6B, com autoincremento; durante o desenho, o modo 3, a leitura dos registradores de dados dá 0xFF e a escrita se perde, mas o índice avança); a CPU lê o STAT, a VRAM e a OAM 3 pontos adiante do desenho (0 em velocidade dupla) e uma escrita no STAT chega ao vídeo 1 ponto depois (testes de aparelho real do Gambatte); sprites com prioridade só pela ordem na OAM; o bit 0 do LCDC só tira a prioridade do fundo |
 | DMA | GDMA e HDMA (um bloco de 16 bytes por HBlank, na hora se começar em HBlank ou com a tela desligada): **os bytes passam durante a transferência** (2 por ciclo de máquina) e se perdem com o LCD ligado durante o desenho; a CPU fica parada 8 ciclos de máquina por bloco (o mGBA, cerca de 7,5) |
-| Velocidade | KEY1 mais STOP troca para velocidade dupla (2050 ciclos de máquina); timer e CPU dobram, vídeo e som seguem o relógio fixo, então um quadro continua com 70224 ciclos |
-| Outros | porta de infravermelho (sem aparelho na frente), registradores só do Color leem 0xFF no modo original, halt bug |
+| Velocidade | KEY1 mais STOP troca para velocidade dupla (a pausa leva 2050 ciclos de máquina depois do STOP, como nos testes `speedchange` do Gambatte); timer e CPU dobram, vídeo e som seguem o relógio fixo, então um quadro continua com 70224 ciclos |
+| Outros | porta de infravermelho (sem aparelho na frente), registradores só do Color leem 0xFF no modo original, halt bug; sair do HALT pela interrupção do timer custa um ciclo de máquina a mais (testes `tima` do Gambatte) |
 | Cartuchos | sem MBC, MBC1, MBC3 (com relógio nos tipos 0x0F e 0x10; MBC3 de 4 MiB usa 8 bits de banco) e MBC5; outros são recusados |
 | Cor | de 5 para 8 bits por `(x << 3) \| (x >> 2)`, a conta das imagens de referência dos testes |
 
@@ -50,15 +50,15 @@ o console) e `machine.h`/`machine_hooks.h`. O `apu.c` é idêntico ao do Game Bo
 | Teste | O que cobre | Checagens |
 | --- | --- | --- |
 | `input_test` (comum com o Game Boy) | controles, remapeamento, menu, turbo, volume, configurações, perfil, relógio, cartuchos | 255 |
-| `engine_test` | modo Color, DMA, velocidade dupla, MBC1/MBC3/MBC30, relógio (vai-um, fração do segundo, valores fora da faixa), save com relógio gravado de forma atômica, halt bug, alinhamento do contador, e a temporização por ciclo de máquina (opcodes, estouro do TIMA, DIV, `EI`, DMA de OAM, modos do STAT e bloqueios da VRAM e da OAM, opcode ilegal, `EI` e `HALT`, HDMA) | 189 |
+| `engine_test` | modo Color, DMA, velocidade dupla, MBC1/MBC3/MBC30, relógio (vai-um, fração do segundo, valores fora da faixa), save com relógio gravado de forma atômica, halt bug, alinhamento do contador, e a temporização por ciclo de máquina (opcodes, estouro do TIMA, DIV, `EI`, DMA de OAM, modos do STAT e bloqueios da VRAM e da OAM com a leitura adiantada, paletas bloqueadas no desenho, escrita atrasada no STAT, opcode ilegal, `EI` e `HALT` (também pelo timer), pausa da troca de velocidade, HDMA) | 210 |
 | `link_test` (comum) | camada da conexão | 36 |
 | `make test-roms` (`gbc_roms`) | 95 ROMs do pacote [c-sp/game-boy-test-roms](https://github.com/c-sp/game-boy-test-roms) v7.0 (SHA-256 do zip fixo em `systems/gbc/scripts/fetch-gbc-tests.sh`) | 95 de 95 |
 
 As 95 ROMs: as 23 de antes (Blargg `cpu_instrs` (11), `instr_timing` e `halt_bug`; `cgb-acid2` e `dmg-acid2`; `mbc3-tester`; `rtc3test`; SameSuite `dma` (4)), mais as ROMs de som de Blargg (`dmg_sound`, `cgb_sound`, conferidas pelo resultado que deixam na RAM do cartucho) e os testes Mooneye que o motor passa
 (60 de 75 em modo CGB; o mGBA passa 55 e nenhuma ROM que ele passa falta ao nosso motor).
 
-Total de `make test SYS=gbc`: 482. Mutação: 53 defeitos (prioridade de sprite, HDMA, vai-um do relógio, SVBK, paleta, halt bug, STOP, espelho, cor,
-alinhamento do relógio, temporização do timer, do DMA e do STAT...), todos pegos; três deles passavam nos testes unitários e ganharam checagens (HDMA imediato, valores fora da faixa,
+Total de `make test SYS=gbc`: 501. Mutação: 65 defeitos (prioridade de sprite, HDMA, vai-um do relógio, SVBK, paleta, halt bug, STOP, espelho, cor,
+alinhamento do relógio, temporização do timer, do DMA e do STAT, fase de leitura do vídeo, paletas no desenho, HALT pelo timer, pausa da troca de velocidade...), todos pegos; três deles passavam nos testes unitários e ganharam checagens (HDMA imediato, valores fora da faixa,
 fração do segundo).
 
 ## Critérios usados para criar este motor
@@ -88,7 +88,7 @@ do motor e era do teste. Estados de teste precisam incluir a SRAM.
 - O som não foi ouvido; foi medido contra o mGBA (razão de RMS de 1,003 a 1,018 por canal) e pelas ROMs de som de Blargg.
 - A CPU, o timer, o DMA de OAM e o STAT são por ciclo de máquina e a VRAM e a OAM têm bloqueio por modo (desde 20/10/2026); o HDMA ainda trata o bloco de 16 bytes de uma vez.
 - Silver e Crystal não foram jogados além do quarto; batalha só foi vista no Gold. Nenhum jogo foi terminado.
-- ROMs só de Game Boy original rodam em tons de cinza, sem as paletas automáticas que o Color aplica.
+- ROMs só de Game Boy original rodam em tons de cinza neste motor, sem as paletas automáticas do Color (Red e Blue as recebem no motor do Game Boy, ver [game-boy.md](game-boy.md)).
 - Sem Time Capsule nem Mystery Gift (o link só troca Pokémon entre duas janelas da mesma geração).
 - Nenhum controle físico foi testado.
 

@@ -87,6 +87,10 @@ Para quem repetir a medida (estão também no [guia](guia-revisao-de-conformidad
 | **DS**, batalha | o primeiro combate do White (contra Cheren), por roteiro, nos primeiros quadros 0 a 4%; depois diverge pelo RNG da batalha | **inconclusivo**: 1 execução, 91 quadros, 56 acima de 0,3%; a comparação precisa de RNG igual nos dois lados |
 | **DS**, infravermelho (HeartGold e Black/White) | o nosso `save_byte` ignora o prefixo `0x00` e funciona; falta o ID do IR (`0x08` → `0xAA`) | só o Pokéwalker usa; não feito |
 
+**Estado em 22/10/2026** (detalhes em [conformidade-2026-10-22.md](conformidade-2026-10-22.md)): a caixa do Crystal era **artefato do medidor** (limite de 256 capturas estourado e relógio livre), e com os dois lados determinísticos 217 de 241 quadros são iguais; as linhas "Red e Blue" e "Gold, Silver e Crystal" ficam como estão. O APU do canal 2 e o `hdma`
+seguem entre os 40 resultados do Gambatte que só o mGBA passa. O **DMA do GBA preempta** (medido: 107 de 120 tamanhos iguais, 13 com uma transferência de diferença no limite da linha; a linha acima, "não distribui", estava errada). O **ID do infravermelho foi feito**. A batalha do DS segue inconclusiva
+(depende do tempo do barramento, DS-27).
+
 ## Salvar no jogo e continuar, nos jogos de DS
 
 Antes desta revisão a coluna "Salvar e continuar" estava vazia para HeartGold, SoulSilver, White, White 2 e Platinum. Agora está preenchida ([matriz](testes-e-verificacao.md#matriz-do-que-foi-verificado)).
@@ -119,7 +123,7 @@ A diferença de contagem entre o que o documento anterior dizia (GBA 529, DS 715
 ## Não verificado
 
 Som ouvido por uma pessoa; qualquer comparação com aparelho real (a referência é emulador; a única exceção é o `DIV` do Color, calibrado por testes de aparelho real do Gambatte); batalhas até o fim; o resto do que já constava em [conformidade-2026-10-20.md](conformidade-2026-10-20.md#não-verificado),
-**menos** salvar e continuar nos jogos de DS (agora verificado). Decisões do usuário que continuam pendentes (nenhuma foi tocada): o bit "ocupado" do `DIVCNT`/`SQRTCNT` e o FIFO de exibição do DS; Red, Blue e Yellow coloridos; a licença; DS-27 (barramento e cache); outros MBCs; regerar os AppImages.
+**menos** salvar e continuar nos jogos de DS (agora verificado). Decisões do usuário que ainda não tinham sido tomadas nesta revisão e foram resolvidas em [22/10/2026](conformidade-2026-10-22.md): o bit "ocupado" do `DIVCNT`/`SQRTCNT` e a FIFO de exibição do DS (feitos); Red, Blue e Yellow coloridos (feito); DS-27 (opção desligada por padrão); outros MBCs (não). Continuam pendentes: a licença e regerar os AppImages.
 
 ## Como reproduzir
 

@@ -5,6 +5,8 @@
 # DSCAPS (captura de som: memória idêntica bit a bit) e DSTMR (temporizadores: IF e controle idênticos; o contador só a poucas contagens). Nas linhas de captura e de BOX/POS/VEC_TEST 'iguais' é a memória ou o registrador.
 # Atualizado em 21/10/2026 (terceira revisão, run_all.sh 60 de novo): todas as linhas acima ficaram idênticas byte a byte; linhas novas: DS2DB (2D do motor B, a tela de baixo: 11 famílias, 60 sementes, 0 pixels de diferença).
 # Com 300 sementes (run_all.sh 300) tudo continua igual, salvo os defeitos do mGBA já registrados; a família de mistura de cores do GBA (limiar 8) teve 2 de 300 sementes acima do limiar, com diferença de até 9 níveis de 255 (5 bits contra 8): rast_all.sh usa o limiar 9.
+# Atualizado em 22/10/2026 (fechamento das lacunas, run_all.sh 60 de novo): todas as linhas acima ficaram idênticas byte a byte. Linhas novas: DS2D FIFO (modo de exibição 3 pela FIFO da memória principal: 2 famílias, 0 pixels de diferença),
+# DSCAPF (fonte B da captura = FIFO: escrita pelo ARM9 igual em 60 de 60; alimentada por DMA de modo 4 igual em 39 a 40 de 60, só os 11 últimos pixels de algumas linhas: temporização do barramento, DS-27) e DS3DC (quadriláteros côncavos: 8 famílias, 0 diferenças).
 GBA  fundos de texto                                fam       1: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 GBA  fundos afins                                   fam       2: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 GBA  texto e afim com o mapa cruzando 64 KB         fam 2097153: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
@@ -48,6 +50,8 @@ DS2D 10 sprites + janelas 0, 1 e de OBJ             fam    8984: 60 sementes: ig
 DS2D texto + paleta estendida                       fam   16385: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 DS2D fundos estendidos + paleta estendida           fam   16388: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 DS2D 10 sprites afins, 256 cores, paleta estendida  fam   24328: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2D FIFO (modo de exibição 3)                    fam   32769: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS2D FIFO + sprites (só a FIFO aparece)            fam   32777: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 DS2DB texto                                          fam       1: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 DS2DB afins                                          fam       2: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 DS2DB estendidos e bitmap                            fam       4: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
@@ -77,9 +81,22 @@ DS3D recorte nos seis planos                        fam   73728: 60 sementes: ig
 DS3D matriz de textura, modos de transformação 0 a 3 fam  139269: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 DS3D pilha e matrizes de posição e vetor          fam  270340: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 DS3D variantes do comando de vértice, com textura e luz fam  532485: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS3DC 14 polígonos côncavos                        fam    8192: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS3DC textura côncavos                              fam    8449: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS3DC translucidez côncavos                         fam    8450: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS3DC bordas côncavos                               fam    8464: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS3DC tiras côncavos                                fam    8576: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS3DC recorte côncavos                              fam   73728: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS3DC contorno côncavos                             fam   10240: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
+DS3DC sombras côncavos                              fam    9216: 60 sementes: iguais (<0,1%) 60, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 DS3D BOX/POS/VEC_TEST e matrizes de resultado                  : 60 de 60 iguais; campos com diferença: {}
 DSCAP captura com cena 2D                            fam       1: 60 de 60 iguais; diferenças: {}
 DSCAP captura com cena 3D (2D+3D e só 3D)           fam    8451: 60 de 60 iguais; diferenças: {}
+DSCAPF fonte B = FIFO escrita pelo ARM9             src 1: 60 de 60 iguais; diferenças: {}
+DSCAPF fonte B = FIFO escrita pelo ARM9             src 2: 60 de 60 iguais; diferenças: {}
+DSCAPF fonte B = FIFO escrita pelo ARM9             src 3: 60 de 60 iguais; diferenças: {}
+DSCAPF fonte B = FIFO alimentada por DMA de modo 4  src 1: 39 de 60 iguais; diferenças: {'bancoC': 28, 'bancoD': 38}
+DSCAPF fonte B = FIFO alimentada por DMA de modo 4  src 3: 40 de 60 iguais; diferenças: {'bancoC': 24, 'bancoD': 38}
 DSRAS OAM do objeto 0 escrita no ciclo X da linha    X=     0: 6 sementes: iguais (<0,1%) 6, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 DSRAS OAM do objeto 0 escrita no ciclo X da linha    X=  1500: 6 sementes: iguais (<0,1%) 6, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%
 DSRAS OAM do objeto 0 escrita no ciclo X da linha    X=  1700: 6 sementes: iguais (<0,1%) 6, diferentes (>=0,1%) 0; média 0.00%; pior 0.00%

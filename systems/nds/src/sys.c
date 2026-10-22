@@ -294,13 +294,52 @@ static void dispstat_line(NDS *n) {
   }
 }
 
+/* ---------------- FIFO de exibição pela memória principal ---------------- */
+
+/* DISP_MMEM_FIFO (0x04000068, só o motor A): guarda dois pixels de 15 bits por escrita de 32 bits e o ponteiro de escrita anda de 2 em 2 (como no melonDS: a escrita de 16 bits na parte
+ * baixa guarda sem andar, a da parte alta guarda e anda; de 8 bits repete o byte nos dois lados do pixel). */
+void dfifo_write(NDS *n, uint32_t v, uint32_t mask) {
+  uint8_t w = n->dfifo_w;
+  if (mask == 0xFFFFFFFFu) { n->dfifo[w] = (uint16_t)v; n->dfifo[w + 1] = (uint16_t)(v >> 16); n->dfifo_w = (w + 2) & 15; }
+  else if (mask == 0xFFFFu) n->dfifo[w] = (uint16_t)v;
+  else if (mask == 0xFFFF0000u) { n->dfifo[w + 1] = (uint16_t)(v >> 16); n->dfifo_w = (w + 2) & 15; }
+  else if (mask == 0xFFu) n->dfifo[w] = (uint16_t)((v & 0xFF) * 0x0101);
+  else if (mask == 0xFF0000u) n->dfifo[w + 1] = (uint16_t)(((v >> 16) & 0xFF) * 0x0101);
+  else if (mask == 0xFF000000u) n->dfifo_w = (w + 2) & 15;
+}
+
+static bool dma_in_mode(const NDS *n, int cpu, int timing) {
+  for (int ch = 0; ch < 4; ch++) {
+    const Dma *d = &n->dma[cpu][ch];
+    if (d->active && (cpu == 0 ? (d->cnt >> 27) & 7 : (d->cnt >> 28) & 3) == timing) return true;
+  }
+  return false;
+}
+
+static void dfifo_sample(NDS *n, int offset, int num) {
+  for (int i = 0; i < num; i++) { n->dfifo_line[offset + i] = n->dfifo[n->dfifo_r]; n->dfifo_r = (n->dfifo_r + 1) & 15; }
+}
+
+/* O controlador de vídeo lê a FIFO a cada linha visível, 8 pixels por vez, e a cada 8 pixels pede o DMA de modo 4 (a leitura anda 3 pixels atrás do pedido); a FIFO nunca esvazia: sem escrita nova,
+ * o conteúdo se repete a cada 16 pixels. */
+static void dfifo_line(NDS *n) {
+  for (int x = 0; x <= 256; x += 8) {
+    if (x > 0) dfifo_sample(n, x == 8 ? 0 : x - 11, x == 8 ? 5 : 8);
+    if (x < 256) dma_trigger(n, 0, 4); else dfifo_sample(n, 253, 3);
+  }
+}
+
 static void ev_line(NDS *n, int64_t when) {
   n->line_start = when;
   n->line = (n->line + 1) % LINES;
   n->ev[EV_LINE] = when + LINE_CYCLES;
   n->ev[EV_HBLANK] = when + HBLANK_AT;
   dispstat_line(n);
+  uint32_t dispcnt_a; memcpy(&dispcnt_a, n->eng_io[0], 4);
+  if (n->line < SCREEN_H) n->dfifo_run = ((dispcnt_a >> 16) & 3) == 3 || ((n->dispcapcnt & (1u << 25)) && ((n->dispcapcnt >> 29) & 3) != 0) || dma_in_mode(n, 0, 4);
+  if (n->line < SCREEN_H && n->dfifo_run) dfifo_line(n);
   if (n->line == SCREEN_H) {
+    n->dfifo_r = n->dfifo_w = 0;
     ppu_vblank(n);
     g3_vblank(n);
     for (int cpu = 0; cpu < 2; cpu++) {

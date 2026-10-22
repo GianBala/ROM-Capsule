@@ -221,7 +221,9 @@ typedef struct NDS {
   uint32_t mosaic_bg[2][4][256];  /* linha de cada fundo que o mosaico vertical repete nas linhas seguintes do bloco */
   uint8_t eng_io[2][0x70];
   uint32_t dispcapcnt;
-  uint32_t mmem_fifo_data;
+  uint16_t dfifo[16], dfifo_line[256]; /* FIFO de exibição pela memória principal (DISP_MMEM_FIFO): 16 pixels circulares, e a linha que o controlador de vídeo amostrou dela */
+  uint8_t dfifo_r, dfifo_w;
+  bool dfifo_run;       /* decidido a cada linha: o modo de exibição 3, a captura ou um DMA de modo 4 usam a FIFO (o melonDS decide no começo do quadro) */
   uint32_t fb[2][SCREEN_W * SCREEN_H];   /* [0] = engine A, [1] = engine B (ARGB) */
   uint16_t line3d_valid;
   int32_t ref_x[2][2], ref_y[2][2];      /* pontos de referência internos (BG2, BG3) por engine */
@@ -314,6 +316,7 @@ void ipc_fifo_send(NDS *n, int cpu, uint32_t v);
 void ipc_fifocnt_write(NDS *n, int cpu, uint16_t v);
 void ipc_sync_write(NDS *n, int cpu, uint16_t v);
 void div_start(NDS *n);
+void dfifo_write(NDS *n, uint32_t v, uint32_t mask);
 void div_sync(NDS *n);
 void sqrt_sync(NDS *n);
 void sqrt_start(NDS *n);

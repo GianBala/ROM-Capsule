@@ -1466,6 +1466,39 @@ static void ppu_other_tests(void) {
   line_of(0);
   CHECK(PIX(1, 0, 0) == RED && PIX(1, 8, 0) == BLUE, "motor B desenha na própria memória e paleta (0x05000400)");
   CHECK(PIX(0, 0, 0) == WHITE, "e não mexe no motor A (modo de exibição 0: branco)");
+
+  /* FIFO de exibição pela memória principal (DISP_MMEM_FIFO, 0x04000068; modo de exibição 3; fonte B da captura; DMA de modo 4), como no melonDS */
+  ppu_reset(); idle_both();
+  W9(0x04000068, 0x03E0001F);
+  CHECK(G.dfifo[0] == 0x001F && G.dfifo[1] == 0x03E0 && G.dfifo_w == 2, "escrita de 32 bits na FIFO: dois pixels, o ponteiro anda 2");
+  W9H(0x04000068, 0x7C00); CHECK(G.dfifo[2] == 0x7C00 && G.dfifo_w == 2, "16 bits na parte baixa: guarda sem andar");
+  W9H(0x0400006A, 0x0123); CHECK(G.dfifo[3] == 0x0123 && G.dfifo_w == 4, "16 bits na parte alta: guarda e anda 2");
+  W9B(0x04000068, 0x12); CHECK(G.dfifo[4] == 0x1212, "8 bits: o byte vale nos dois lados do pixel");
+  W9B(0x0400006B, 0); CHECK(G.dfifo_w == 6, "o byte mais alto só anda o ponteiro");
+  for (int i = 0; i < 16; i++) G.dfifo[i] = (i % 3 == 0) ? 0x001F : (i % 3 == 1) ? 0x03E0 : 0x7C00;
+  G.dfifo_w = 0; G.dfifo_r = 0;
+  W9(0x04000000, 0x00030000);                   /* modo de exibição 3 */
+  nds_run_frame(&G);
+  CHECK(PIX(0, 0, 100) == RED && PIX(0, 1, 100) == GREEN && PIX(0, 2, 100) == BLUE && PIX(0, 16, 100) == RED && PIX(0, 17, 100) == GREEN, "modo 3: a tela repete os 16 pixels da FIFO (ela nunca esvazia)");
+  CHECK(PIX(0, 15, 5) == RED && PIX(0, 255, 5) == RED && PIX(0, 254, 5) == BLUE, "...até o fim da linha (o último pixel é o 15 do ciclo)");
+  G.dfifo_r = 3; G.dfifo_w = 6; nds_run_frame(&G);
+  CHECK(G.dfifo_r == 0 && G.dfifo_w == 0, "a FIFO volta ao começo no VBlank (os dois ponteiros)");
+
+  /* o DMA de modo 4 do ARM9 alimenta a FIFO: 4 palavras a cada 8 pixels, e a imagem é a sequência da memória */
+  ppu_reset(); idle_both();
+  for (int i = 0; i < 0xC000; i++) W9H(0x02200000 + 2 * i, (uint16_t)i); /* 191 linhas de 256 pixels */
+  W9(0x040000B0, 0x02200000); W9(0x040000B4, 0x04000068); W9(0x040000B8, 4 | (2u << 21) | (1u << 25) | (1u << 26) | (4u << 27) | (1u << 31));
+  nds_run_frame(&G);                            /* sem o modo 3 nem a captura: só o DMA de modo 4 faz o controlador de vídeo ler a FIFO */
+  CHECK(G.dfifo_line[0] == (uint16_t)(190 * 256) && G.dfifo_line[5] == (uint16_t)(190 * 256 + 5) && G.dfifo_line[255] == (uint16_t)(190 * 256 + 255), "DMA de modo 4: os pixels de uma linha são a sequência da memória de origem");
+
+  /* a fonte B da captura (bit 25) lê a FIFO: B sozinha copia a linha para o banco de destino */
+  ppu_reset(); idle_both();
+  W9B(0x04000242, 0x80);                        /* banco C em LCDC */
+  for (int i = 0; i < 16; i++) G.dfifo[i] = (uint16_t)(0x8000 | (i + 1));
+  W9(0x04000000, 0x00010000);
+  W9(0x04000064, 16 | (16u << 8) | (2u << 16) | (1u << 25) | (1u << 29) | (1u << 31)); /* destino C, fonte B (FIFO) */
+  nds_run_frame(&G);
+  CHECK(G.vram[2 * 0x20000 + 256] == 0x01 && G.vram[2 * 0x20000 + 258] == 0x02 && G.vram[2 * 0x20000 + 286] == 0x10 && G.vram[2 * 0x20000 + 288] == 0x01, "captura com a fonte B na FIFO: a linha (a 1, a primeira do quadro depois do reset) tem os 16 pixels da FIFO repetidos");
 }
 
 

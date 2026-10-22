@@ -82,4 +82,11 @@ M = [
  ('divisor-escrita-sem-sincronizar', 'src/mem.c', '  if (off >= 0x280 && off < 0x2C0) { if (off >= 0x2B0) sqrt_sync(n); else div_sync(n); } /* uma conta que já passou do tempo termina antes de o registrador mudar */\n', ''),
  ('divisor-leitura-sem-sincronizar', 'src/mem.c', '  if (off >= 0x280 && off < 0x2C0) { if (off >= 0x2B0) sqrt_sync(n); else div_sync(n); } /* a conta em andamento termina se o tempo do ARM9 já passou */\n', ''),
  ('divisor-erro-nao-refeito-na-escrita', 'src/mem.c', 'n->divcnt = (n->divcnt & ~(mask & 0xFFFF)) | (v & mask & 3);', 'n->divcnt = (n->divcnt & ~(mask & 3)) | (v & mask & 3);'),
+ ('fifo-32-bits-sem-andar', 'src/sys.c', 'n->dfifo[w + 1] = (uint16_t)(v >> 16); n->dfifo_w = (w + 2) & 15; }\n  else if (mask == 0xFFFFu)', 'n->dfifo[w + 1] = (uint16_t)(v >> 16); }\n  else if (mask == 0xFFFFu)'),
+ ('fifo-amostra-sem-atraso', 'src/sys.c', 'dfifo_sample(n, x == 8 ? 0 : x - 11, x == 8 ? 5 : 8);', 'dfifo_sample(n, x == 8 ? 0 : x - 11, 8);'),
+ ('fifo-sem-pedir-dma', 'src/sys.c', 'if (x < 256) dma_trigger(n, 0, 4); else', 'if (x < 256) {} else'),
+ ('fifo-nao-volta-no-vblank', 'src/sys.c', '    n->dfifo_r = n->dfifo_w = 0;\n', ''),
+ ('fifo-dma-nao-liga', 'src/sys.c', ' || dma_in_mode(n, 0, 4);\n', ';\n'),
+ ('modo-3-preto', 'src/ppu.c', 'uint16_t c = n->dfifo_line[x];', 'uint16_t c = 0;'),
+ ('captura-fonte-b-ignora-a-fifo', 'src/ppu.c', 'if (src != 0 && (cc & (1u << 25))) {', 'if (0) {'),
 ]

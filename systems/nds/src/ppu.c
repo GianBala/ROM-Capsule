@@ -318,7 +318,7 @@ static uint32_t composite(uint32_t c1, uint32_t f1, uint32_t c2, uint32_t f2, ui
 }
 
 /* Captura de tela (só o motor A): grava no banco de destino, que precisa estar mapeado como LCDC. A fonte A é a saída do motor 2D ou do 3D,
- * qualquer que seja o modo de exibição; a fonte B é o banco de VRAM do DISPCNT (também só se for LCDC). */
+ * qualquer que seja o modo de exibição; a fonte B é o banco de VRAM do DISPCNT (também só se for LCDC) ou, com o bit 25, a FIFO de exibição pela memória principal. */
 static bool lcdc_bank(const NDS *n, int b) { return (n->vramcnt[b] & 0x87) == 0x80; }
 
 static void capture_line(NDS *n, uint32_t dispcnt, int y, const uint32_t *line) {
@@ -343,7 +343,9 @@ static void capture_line(NDS *n, uint32_t dispcnt, int y, const uint32_t *line) 
       }
       memset(bsrc, 0, sizeof bsrc);
       int rb = (dispcnt >> 18) & 3;
-      if (src != 0 && lcdc_bank(n, rb)) {
+      if (src != 0 && (cc & (1u << 25))) {
+        for (int x = 0; x < cw; x++) bsrc[x] = n->dfifo_line[x]; /* a fonte B é a FIFO de exibição */
+      } else if (src != 0 && lcdc_bank(n, rb)) {
         /* no modo de exibição 2 o deslocamento de leitura não vale */
         uint32_t roff = (((dispcnt >> 16) & 3) == 2 ? 0 : ((cc >> 26) & 3) * 0x8000u) + (uint32_t)y * 512;
         for (int x = 0; x < cw; x++) {
@@ -552,8 +554,11 @@ static void render_engine_line(NDS *n, int e, int y) {
       vline[x] = (c & 31) << 1 | (uint32_t)((c >> 4) & 0x3E) << 8 | (uint32_t)((c >> 9) & 0x3E) << 16;
     }
     shown = vline;
-  } else if (dmode == 3 && e == 0) {
-    memset(vline, 0, sizeof vline);
+  } else if (dmode == 3 && e == 0) { /* exibição da FIFO da memória principal */
+    for (int x = 0; x < 256; x++) {
+      uint16_t c = n->dfifo_line[x];
+      vline[x] = (c & 31) << 1 | (uint32_t)((c >> 4) & 0x3E) << 8 | (uint32_t)((c >> 9) & 0x3E) << 16;
+    }
     shown = vline;
   }
   if (e == 0) capture_line(n, g.dispcnt, y, line);

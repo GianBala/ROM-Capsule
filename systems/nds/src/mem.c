@@ -209,7 +209,7 @@ static void io9_w32(NDS *n, uint32_t a, uint32_t v, uint32_t mask) {
       return;
     }
     if (!e && o == 0x64) { n->dispcapcnt = (n->dispcapcnt & ~mask) | (v & mask); return; }
-    if (o == 0x68 && e == 0) { n->mmem_fifo_data = v; return; }
+    if (o == 0x68 && e == 0) { dfifo_write(n, v, mask); return; }
     uint32_t cur = eng_r32(n, e, o), nv = (cur & ~mask) | (v & mask);
     memcpy(&n->eng_io[e][o], &nv, 4);
     eng_ref_update(n, e, o);

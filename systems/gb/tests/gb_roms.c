@@ -129,6 +129,7 @@ static bool run(const Test *t, char *why, size_t why_n) {
 }
 
 int main(int argc, char **argv) {
+  setenv("POKE_DMG_GRAY", "1", 1); /* as impressões digitais das telas das ROMs de teste são em tons de cinza */
   const char *only = NULL;
   for (int i = 1; i < argc; i++)
     if (!strcmp(argv[i], "--only") && i + 1 < argc) only = argv[++i];

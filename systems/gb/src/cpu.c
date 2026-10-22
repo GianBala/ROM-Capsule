@@ -247,6 +247,7 @@ int cpu_step(GB *g) {
   if (g->halted) {
     if (!pend) { idle(g); return g->mc - start; }
     g->halted = false;
+    if ((pend & -pend) == 4) idle(g); /* a interrupção do timer leva um ciclo de máquina a mais para tirar o HALT (testes tima do Gambatte) */
   }
   if (g->ime && pend) {
     dispatch(g);

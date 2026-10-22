@@ -258,6 +258,15 @@ int main(void) {
   cpu_step(&g);
   CHECK(g.pc == 0x0040 && g.wram[0x1FEE] == 0x02 && g.wram[0x1FEF] == 0xC0, "...e a interrupção é atendida logo depois do HALT, voltando para o byte seguinte a ele");
 
+  /* sair do HALT por uma interrupção custa um ciclo de máquina a mais quando é a do timer (testes tima do Gambatte, de aparelho real): 6 contra 5 do VBlank */
+  load(0x13, 2, 0x03, true);
+  g.pc = 0xC000; g.ime = true; g.halted = true; g.ie = 0x04; g.io[0x0F] = 0x04; g.sp = 0xDFF0;
+  { int c = cpu_step(&g); CHECK(c == 6 && g.pc == 0x0050, "saída do HALT pelo timer: 1 ciclo de máquina a mais que o despacho (6)"); }
+  g.pc = 0xC000; g.ime = true; g.halted = true; g.ie = 0x01; g.io[0x0F] = 0x01; g.sp = 0xDFF0;
+  { int c = cpu_step(&g); CHECK(c == 5 && g.pc == 0x0040, "saída do HALT pelo VBlank: só o despacho (5)"); }
+  g.pc = 0xC000; g.ime = true; g.halted = true; g.ie = 0x05; g.io[0x0F] = 0x05; g.sp = 0xDFF0;
+  { int c = cpu_step(&g); CHECK(c == 5 && g.pc == 0x0040, "com o VBlank e o timer pendentes, a prioridade é do VBlank e não há ciclo a mais"); }
+
   puts("== temporização por ciclo de máquina");
   load(0x00, 2, 0, true);
   {

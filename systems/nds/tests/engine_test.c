@@ -898,6 +898,18 @@ static void save_tests(void) {
   sv(0x05, true);
   CHECK(sv(0, false) == 0, "terminar a escrita desliga o WEL");
 
+  /* cartuchos com infravermelho (código do jogo começando com I): o primeiro byte da transação é do transceptor; 0x00 repassa o resto para a Flash e 0x08 devolve o ID 0xAA */
+  {
+    static uint8_t irrom[0x200]; memcpy(irrom + 0x0C, "IPKE", 4);
+    reset(); G.rom = irrom; G.rom_size = sizeof irrom; cart_init(&G);
+    CHECK(G.save_ir, "o código do jogo começando com I liga o transceptor de infravermelho");
+    sv(0x08, true); CHECK(sv(0, true) == 0xAA && sv(0, false) == 0xAA, "infravermelho: o comando 0x08 devolve o ID 0xAA");
+    sv(0x00, true); sv(0x9F, true); CHECK(sv(0, true) == 0x20 && sv(0, true) == 0x40 && sv(0, false) == 0x12, "...e com o prefixo 0x00 os comandos seguem para a memória de backup (RDID: 20 40 12)");
+    sv(0x00, true); sv_cmd3(0x03, 0, true); CHECK(sv(0, false) == 0xFF, "...incluindo uma leitura");
+    G.rom = NULL; G.rom_size = 0;
+    reset(); cart_init(&G); CHECK(!G.save_ir, "sem o código de infravermelho, o SPI não ganha o byte de comando");
+  }
+
   /* regressão do Black: o jogo solta o 'hold' no AUXSPICNT antes de mandar o último byte; esse byte ainda pertence à transação */
   sv_wren();
   sv_cmd3(0x0A, 0x200, true); sv(0xAB, true);

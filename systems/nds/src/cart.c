@@ -29,6 +29,7 @@ static void save_reset(NDS *n) {
     if (n->save_cmd == 0x02 || n->save_cmd == 0x0A || n->save_cmd == 0xDB || n->save_cmd == 0xD8 || n->save_cmd == 0x20) n->save_wren = false;
   }
   n->save_state = ST_CMD;
+  n->ir_phase = 0;
 }
 
 static void save_dirty(NDS *n) { n->save_dirty = true; }
@@ -41,6 +42,11 @@ static void save_erase(NDS *n, uint32_t from, uint32_t len) {
 }
 
 static uint8_t save_byte(NDS *n, uint8_t b) {
+  if (n->save_ir) { /* cartuchos de Pokémon com infravermelho (HeartGold, SoulSilver, Black, White, Black 2, White 2): o primeiro byte escolhe o que está do outro lado, como no melonDS */
+    if (n->ir_phase == 0) { n->ir_phase = b == 0x00 ? 1 : b == 0x08 ? 2 : 3; return 0; }
+    if (n->ir_phase == 2) return 0xAA;
+    if (n->ir_phase == 3) return 0;
+  }
   if (n->save_type == SAVE_NONE || !n->save) return 0xFF;
   uint32_t size = (uint32_t)n->save_size;
   bool flash = n->save_type == SAVE_FLASH;
@@ -264,6 +270,7 @@ void cart_init(NDS *n) {
   memset(n->save, 0xFF, sz);
   if (data) { memcpy(n->save, data, sz); free(data); }
   n->save_type = sz == 512 ? SAVE_EEPROM_TINY : (sz == 8192 || sz == 65536) ? SAVE_EEPROM : sz == 32768 ? SAVE_FRAM : SAVE_FLASH;
+  n->save_ir = n->rom && n->rom_size > 0x10 && n->rom[0x0C] == 'I';
   n->save_dirty = false; /* um save novo só vai para o disco depois da primeira escrita do jogo */
   n->save_state = ST_CMD;
 }

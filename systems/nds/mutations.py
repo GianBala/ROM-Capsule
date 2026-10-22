@@ -89,4 +89,7 @@ M = [
  ('fifo-dma-nao-liga', 'src/sys.c', ' || dma_in_mode(n, 0, 4);\n', ';\n'),
  ('modo-3-preto', 'src/ppu.c', 'uint16_t c = n->dfifo_line[x];', 'uint16_t c = 0;'),
  ('captura-fonte-b-ignora-a-fifo', 'src/ppu.c', 'if (src != 0 && (cc & (1u << 25))) {', 'if (0) {'),
+ ('ir-id', 'src/cart.c', '    if (n->ir_phase == 2) return 0xAA;\n', '    if (n->ir_phase == 2) return 0;\n'),
+ ('ir-prefixo-nao-repassa', 'src/cart.c', 'n->ir_phase = b == 0x00 ? 1 : b == 0x08 ? 2 : 3; return 0; }', 'n->ir_phase = b == 0x08 ? 2 : 3; return 0; }'),
+ ('ir-nao-detecta', 'src/cart.c', "n->rom[0x0C] == 'I';", "n->rom[0x0C] == 'Z';"),
 ]

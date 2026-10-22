@@ -253,6 +253,8 @@ typedef struct NDS {
   int save_type;
   bool save_dirty;
   int save_state, save_cmd, save_addr_bytes, save_addr_n;
+  bool save_ir;      /* cartucho com transceptor de infravermelho (código do jogo começa com I): o SPI ganha um byte de comando na frente */
+  int ir_phase;      /* 0 esperando o comando do infravermelho, 1 repassando para a memória de backup (0x00), 2 devolvendo o ID (0x08), 3 comando desconhecido */
   uint32_t save_addr;
   bool save_wren, save_hold;
   int save_jedec;

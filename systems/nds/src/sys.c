@@ -221,18 +221,17 @@ uint32_t ipc_fifo_recv(NDS *n, int cpu) {
 
 /* ---------------- divisão e raiz quadrada ---------------- */
 
-void div_start(NDS *n) {
+static void div_done(NDS *n) {
   int mode = n->divcnt & 3;
   int64_t num, den;
   if (mode == 0) { num = (int32_t)n->div_num; den = (int32_t)n->div_den; }
   else if (mode == 1) { num = (int64_t)n->div_num; den = (int32_t)n->div_den; }
   else { num = (int64_t)n->div_num; den = (int64_t)n->div_den; }
-  n->divcnt &= ~0x4000;
+  n->divcnt &= ~0xC000; /* a conta acabou: o bit de ocupado cai e o de erro é refeito */
   int64_t q, r;
   if (den == 0) {
     /* comportamento do divisor segundo a documentação e outros emuladores (não conferido num aparelho): o flag de erro só liga com o divisor
      * de 64 bits inteiro zerado; no modo de 32 bits a palavra alta do quociente vem invertida */
-    if (n->div_den == 0) n->divcnt |= 0x4000;
     q = num < 0 ? 1 : -1;
     r = num;
     if (mode == 0) q ^= (int64_t)0xFFFFFFFF00000000ull;
@@ -246,9 +245,22 @@ void div_start(NDS *n) {
   }
   n->div_res = (uint64_t)q;
   n->div_rem = (uint64_t)r;
+  if (n->div_den == 0) n->divcnt |= 0x4000; /* o flag de divisão por zero olha o divisor de 64 bits inteiro, qualquer que seja o modo */
 }
 
-void sqrt_start(NDS *n) {
+/* Uma escrita no controle ou em um operando liga o bit de ocupado e (re)começa a espera: 18 ciclos do barramento (36 do ARM9) no modo de 32 bits e 34 (68) nos outros; o resultado só aparece
+ * ao fim dela (como no melonDS). Quem lê os registradores (div_sync) completa a conta se o tempo do ARM9 já passou. */
+void div_start(NDS *n) {
+  n->divcnt |= 0x8000;
+  n->div_at = n->c9.time + ((n->divcnt & 3) == 0 ? 36 : 68);
+}
+
+void div_sync(NDS *n) {
+  if ((n->divcnt & 0x8000) && n->c9.time >= n->div_at) div_done(n);
+}
+
+static void sqrt_done(NDS *n) {
+  n->sqrtcnt &= ~0x8000;
   uint64_t v = (n->sqrtcnt & 1) ? n->sqrt_param : (uint32_t)n->sqrt_param;
   uint64_t r = 0, bit = 1ull << 62;
   while (bit > v) bit >>= 2;
@@ -258,6 +270,16 @@ void sqrt_start(NDS *n) {
     bit >>= 2;
   }
   n->sqrt_res = (uint32_t)r;
+}
+
+/* A raiz espera 13 ciclos do barramento (26 do ARM9) depois de uma escrita no controle ou no operando. */
+void sqrt_start(NDS *n) {
+  n->sqrtcnt |= 0x8000;
+  n->sqrt_at = n->c9.time + 26;
+}
+
+void sqrt_sync(NDS *n) {
+  if ((n->sqrtcnt & 0x8000) && n->c9.time >= n->sqrt_at) sqrt_done(n);
 }
 
 /* ---------------- linhas de vídeo ---------------- */

@@ -75,4 +75,11 @@ M = [
  ('som-captura-8', 'src/spu.c', 'int64_t cl = lmix >> 8, cr = rmix >> 8;', 'int64_t cl = lmix >> 7, cr = rmix >> 7;'),
  ('som-psg-fase', 'src/spu.c', '(duty != 7 && c->psg_pos >= 7 - duty)', '(c->psg_pos < duty + 1 && duty != 7)'),
  ('boot-biosprot', 'src/mem.c', 'case 0x308: return 0x1204;', 'case 0x308: return 0;'),
+ ('divisor-sem-espera', 'src/sys.c', 'n->div_at = n->c9.time + ((n->divcnt & 3) == 0 ? 36 : 68);', 'n->div_at = n->c9.time;'),
+ ('divisor-32-bits-igual-aos-outros', 'src/sys.c', '((n->divcnt & 3) == 0 ? 36 : 68)', '68'),
+ ('divisor-ocupado-nao-liga', 'src/sys.c', '  n->divcnt |= 0x8000;\n  n->div_at', '  n->div_at'),
+ ('raiz-sem-espera', 'src/sys.c', 'n->sqrt_at = n->c9.time + 26;', 'n->sqrt_at = n->c9.time;'),
+ ('divisor-escrita-sem-sincronizar', 'src/mem.c', '  if (off >= 0x280 && off < 0x2C0) { if (off >= 0x2B0) sqrt_sync(n); else div_sync(n); } /* uma conta que já passou do tempo termina antes de o registrador mudar */\n', ''),
+ ('divisor-leitura-sem-sincronizar', 'src/mem.c', '  if (off >= 0x280 && off < 0x2C0) { if (off >= 0x2B0) sqrt_sync(n); else div_sync(n); } /* a conta em andamento termina se o tempo do ARM9 já passou */\n', ''),
+ ('divisor-erro-nao-refeito-na-escrita', 'src/mem.c', 'n->divcnt = (n->divcnt & ~(mask & 0xFFFF)) | (v & mask & 3);', 'n->divcnt = (n->divcnt & ~(mask & 3)) | (v & mask & 3);'),
 ]

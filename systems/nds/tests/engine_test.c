@@ -577,6 +577,7 @@ static void div64(uint16_t mode, uint64_t num, uint64_t den) {
   W9H(0x04000280, mode);
   W9(0x04000290, (uint32_t)num); W9(0x04000294, (uint32_t)(num >> 32));
   W9(0x04000298, (uint32_t)den); W9(0x0400029C, (uint32_t)(den >> 32));
+  G.c9.time += 100; /* a conta leva 18 ou 34 ciclos do barramento (36 ou 68 do ARM9) */
 }
 static uint64_t div_q(void) { return rd9(0x040002A0) | (uint64_t)rd9(0x040002A4) << 32; }
 static uint64_t div_r(void) { return rd9(0x040002A8) | (uint64_t)rd9(0x040002AC) << 32; }
@@ -609,14 +610,36 @@ static void math_input_tests(void) {
   div64(0, 0x80000000u, 0xFFFFFFFFu);
   CHECK(rd9(0x040002A0) == 0x80000000 && div_r() == 0, "INT_MIN / -1 não estoura e devolve 0x80000000");
 
-  W9H(0x040002B0, 0); W9(0x040002B8, 144); W9(0x040002BC, 0);
+  W9H(0x040002B0, 0); W9(0x040002B8, 144); W9(0x040002BC, 0); G.c9.time += 100;
   CHECK(rd9(0x040002B4) == 12, "raiz de 144 = 12");
-  W9(0x040002B8, 150);
+  W9(0x040002B8, 150); G.c9.time += 100;
   CHECK(rd9(0x040002B4) == 12, "raiz de 150 = 12 (trunca)");
-  W9(0x040002B8, 0xFFFFFFFF);
+  W9(0x040002B8, 0xFFFFFFFF); G.c9.time += 100;
   CHECK(rd9(0x040002B4) == 65535, "raiz de 0xFFFFFFFF = 65535");
-  W9H(0x040002B0, 1); W9(0x040002B8, 0); W9(0x040002BC, 1);
+  W9H(0x040002B0, 1); W9(0x040002B8, 0); W9(0x040002BC, 1); G.c9.time += 100;
   CHECK(rd9(0x040002B4) == 0x10000, "modo 64 bits: raiz de 2^32 = 65536");
+
+  /* bit de ocupado e espera (como no melonDS): 18 ciclos do barramento (36 do ARM9) em 32 bits, 34 (68) nos outros modos, 13 (26) a raiz; o resultado só aparece ao fim */
+  reset();
+  div64(0, 100, 7);
+  W9H(0x04000280, 0); W9(0x04000290, 1000); W9(0x04000298, 10);
+  CHECK((rd9(0x04000280) & 0x8000) && div_q() == 14, "escrever o divisor liga o bit de ocupado, e o resultado ainda é o de antes");
+  G.c9.time += 35; CHECK((rd9(0x04000280) & 0x8000) && div_q() == 14, "32 bits: 35 ciclos do ARM9 depois ainda ocupado");
+  G.c9.time += 1; CHECK(!(rd9(0x04000280) & 0x8000) && div_q() == 100 && div_r() == 0, "...e aos 36 a conta termina, o bit cai e o resultado aparece");
+  W9H(0x04000280, 1); W9(0x04000290, 77); W9(0x04000294, 0); W9(0x04000298, 7); W9(0x0400029C, 0);
+  G.c9.time += 67; CHECK(rd9(0x04000280) & 0x8000, "64 bits: 67 ciclos depois ainda ocupado");
+  G.c9.time += 1; CHECK(!(rd9(0x04000280) & 0x8000) && div_q() == 11, "...e aos 68 termina");
+  W9(0x04000298, 0); W9(0x0400029C, 0); G.c9.time += 40;
+  W9(0x04000298, 7); CHECK(rd9(0x04000280) & 0x8000, "uma escrita nova liga o ocupado outra vez");
+  G.c9.time += 67; W9(0x04000290, 70); G.c9.time += 67; CHECK(rd9(0x04000280) & 0x8000, "...e reinicia a espera: um operando escrito no meio dela a prolonga");
+  G.c9.time += 1; CHECK(!(rd9(0x04000280) & 0x8000) && div_q() == 10, "...até 68 ciclos depois da última escrita");
+  div64(0, 5, 0); G.c9.time += 100;
+  W9H(0x04000280, 0); CHECK((rd9(0x04000280) & 0xC000) == 0x8000, "escrever o DIVCNT zera o flag de erro da conta anterior (só o ocupado liga)");
+  G.c9.time += 100; CHECK((rd9(0x04000280) & 0xC000) == 0x4000, "no fim da nova conta o flag de divisão por zero volta");
+  W9H(0x040002B0, 0); W9(0x040002B8, 0xFFFFFFFF); G.c9.time += 100; W9(0x040002B8, 49);
+  CHECK((rd9(0x040002B0) & 0x8000) && rd9(0x040002B4) == 65535, "a raiz também liga o ocupado e guarda o resultado de antes");
+  G.c9.time += 25; CHECK(rd9(0x040002B0) & 0x8000, "raiz: 25 ciclos do ARM9 depois ainda ocupada");
+  G.c9.time += 1; CHECK(!(rd9(0x040002B0) & 0x8000) && rd9(0x040002B4) == 7, "...e aos 26 termina");
 
   puts("== teclas, X/Y, caneta, tampa");
   reset();

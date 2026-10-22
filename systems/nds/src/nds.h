@@ -211,6 +211,7 @@ typedef struct NDS {
   uint16_t divcnt, sqrtcnt;
   uint64_t div_num, div_den, div_res, div_rem, sqrt_param;
   uint32_t sqrt_res;
+  int64_t div_at, sqrt_at; /* instante (tempo do ARM9) em que a conta em andamento termina */
   /* ---- vídeo ---- */
   int line;                       /* VCOUNT */
   int64_t line_start;
@@ -313,6 +314,8 @@ void ipc_fifo_send(NDS *n, int cpu, uint32_t v);
 void ipc_fifocnt_write(NDS *n, int cpu, uint16_t v);
 void ipc_sync_write(NDS *n, int cpu, uint16_t v);
 void div_start(NDS *n);
+void div_sync(NDS *n);
+void sqrt_sync(NDS *n);
 void sqrt_start(NDS *n);
 void nds_halt(NDS *n, int cpu);
 uint16_t nds_crc16(const uint8_t *p, size_t len, uint16_t init);

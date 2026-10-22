@@ -135,6 +135,7 @@ static uint32_t io9_r32(NDS *n, uint32_t a) {
     if (o >= 0x68 && o < 0x6C) return 0;
     return eng_r32(n, e, o);
   }
+  if (off >= 0x280 && off < 0x2C0) { if (off >= 0x2B0) sqrt_sync(n); else div_sync(n); } /* a conta em andamento termina se o tempo do ARM9 já passou */
   switch (off) {
   case 0xB0 ... 0xDF: {
     int ch = (off - 0xB0) / 12, f = (off - 0xB0) % 12;
@@ -214,6 +215,7 @@ static void io9_w32(NDS *n, uint32_t a, uint32_t v, uint32_t mask) {
     eng_ref_update(n, e, o);
     return;
   }
+  if (off >= 0x280 && off < 0x2C0) { if (off >= 0x2B0) sqrt_sync(n); else div_sync(n); } /* uma conta que já passou do tempo termina antes de o registrador mudar */
   switch (off) {
   case 0xB0 ... 0xDF: {
     int ch = (off - 0xB0) / 12, f = (off - 0xB0) % 12;
@@ -272,12 +274,12 @@ static void io9_w32(NDS *n, uint32_t a, uint32_t v, uint32_t mask) {
     vram_remap(n);
     return;
   }
-  case 0x280: n->divcnt = (n->divcnt & ~(mask & 3)) | (v & mask & 3); div_start(n); return;
+  case 0x280: n->divcnt = (n->divcnt & ~(mask & 0xFFFF)) | (v & mask & 3); div_start(n); return; /* só os bits 0 e 1 guardam o que se escreve; a escrita refaz os bits 14 e 15 */
   case 0x290: n->div_num = (n->div_num & ~(uint64_t)mask) | (v & mask); div_start(n); return;
   case 0x294: n->div_num = (n->div_num & ~((uint64_t)mask << 32)) | ((uint64_t)(v & mask) << 32); div_start(n); return;
   case 0x298: n->div_den = (n->div_den & ~(uint64_t)mask) | (v & mask); div_start(n); return;
   case 0x29C: n->div_den = (n->div_den & ~((uint64_t)mask << 32)) | ((uint64_t)(v & mask) << 32); div_start(n); return;
-  case 0x2B0: n->sqrtcnt = (n->sqrtcnt & ~(mask & 1)) | (v & mask & 1); sqrt_start(n); return;
+  case 0x2B0: n->sqrtcnt = (n->sqrtcnt & ~(mask & 0xFFFF)) | (v & mask & 1); sqrt_start(n); return;
   case 0x2B8: n->sqrt_param = (n->sqrt_param & ~(uint64_t)mask) | (v & mask); sqrt_start(n); return;
   case 0x2BC: n->sqrt_param = (n->sqrt_param & ~((uint64_t)mask << 32)) | ((uint64_t)(v & mask) << 32); sqrt_start(n); return;
   case 0x300: if (mask & 0xFF) n->postflg[0] = (n->postflg[0] & 1) | (v & 3); return;

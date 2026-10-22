@@ -144,6 +144,11 @@ static inline int ppu_stat_mode(const GB *g) { return (g->ppu_phase == 1 || g->p
 /* Acessos à VRAM e à OAM. */
 static inline bool ppu_vram_blocked(const GB *g, bool write) { return ppu_m3_seen(g, write ? 0 : ppu_read_dots(g)); }
 static inline bool ppu_oam_blocked(const GB *g, bool write) { return g->ppu_phase == 0 || ppu_m3_seen(g, write ? 0 : ppu_read_dots(g)); }
+/* Os registradores de dados das paletas do Color não respondem no desenho: a leitura dá 0xFF e a escrita se perde (o índice automático avança do mesmo jeito). */
+static inline bool ppu_pal_blocked(const GB *g, bool write) {
+  if (!(g->io[0x40] & 0x80)) return false;
+  return ppu_m3_seen(g, write ? 0 : ppu_read_dots(g)) || (g->ppu_phase == 0 && g->ppu_dot + (write ? 0 : ppu_read_dots(g)) >= 80);
+}
 void ppu_lcdc_write(GB *g, uint8_t old, uint8_t v);
 void ppu_stat_write(GB *g, uint8_t v);
 void ppu_lyc_write(GB *g, uint8_t v);

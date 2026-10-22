@@ -36,4 +36,8 @@ M = [
  ('oam-leitura-sem-adianto', 'src/gb.h', 'g->ppu_phase == 0 || ppu_m3_seen(g, write ? 0 : ppu_read_dots(g)); }', 'g->ppu_phase == 0 || ppu_m3_seen(g, 0); }'),
  ('vram-escrita-adiantada', 'src/gb.h', 'static inline bool ppu_vram_blocked(const GB *g, bool write) { return ppu_m3_seen(g, write ? 0 : ppu_read_dots(g)); }', 'static inline bool ppu_vram_blocked(const GB *g, bool write) { (void)write; return ppu_m3_seen(g, ppu_read_dots(g)); }'),
  ('leitura-em-velocidade-dupla', 'src/gb.h', 'static inline int ppu_read_dots(const GB *g) { return g->dbl ? 0 : 3; }', 'static inline int ppu_read_dots(const GB *g) { (void)g; return 3; }'),
+ ('paleta-leitura-no-desenho', 'src/bus.c', 'case 0x69: return ppu_pal_blocked(g, false) ? 0xFF : g->bgpal[g->bcps & 0x3F];', 'case 0x69: return g->bgpal[g->bcps & 0x3F];'),
+ ('paleta-escrita-no-desenho', 'src/bus.c', '    if (!ppu_pal_blocked(g, true)) g->bgpal[g->bcps & 0x3F] = v;\n', '    g->bgpal[g->bcps & 0x3F] = v;\n'),
+ ('paleta-obj-escrita-no-desenho', 'src/bus.c', '    if (!ppu_pal_blocked(g, true)) g->objpal[g->ocps & 0x3F] = v;\n', '    g->objpal[g->ocps & 0x3F] = v;\n'),
+ ('paleta-sem-adianto-no-inicio', 'src/gb.h', '(g->ppu_phase == 0 && g->ppu_dot + (write ? 0 : ppu_read_dots(g)) >= 80)', '(g->ppu_phase == 0 && g->ppu_dot >= 80)'),
 ]

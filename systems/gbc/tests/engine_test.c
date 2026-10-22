@@ -358,6 +358,17 @@ int main(void) {
   g.dbl = true; g.ppu_phase = 1; g.ppu_mode = 3; g.ppu_dot = 251; CHECK((R(0xFF41) & 3) == 3 && gb_cpu_read(&g, 0x8000) == 0xFF, "velocidade dupla: a leitura acontece no ponto do motor; 1 ponto antes o STAT ainda mostra 3");
   g.ppu_dot = 252; CHECK((R(0xFF41) & 3) == 0 && gb_cpu_read(&g, 0x8000) == g.vram[0], "velocidade dupla: no ponto do fim do desenho o STAT mostra 0 e a VRAM aparece");
   g.dbl = false;
+  /* paletas do Color (BCPD/OCPD): no desenho a leitura dá 0xFF e a escrita se perde, mas o índice automático avança (os testes cgbpal_m3 do Gambatte; o mGBA também perde a escrita) */
+  W(0xFF68, 0x80); W(0xFF69, 0x12); W(0xFF6A, 0x80); W(0xFF6B, 0x34);
+  g.ppu_phase = 1; g.ppu_mode = 3; g.ppu_mode0_dot = 252; g.ppu_dot = 200;
+  W(0xFF68, 0x80); CHECK(R(0xFF69) == 0xFF && R(0xFF6B) == 0xFF, "no desenho a leitura da paleta dá 0xFF");
+  W(0xFF69, 0x56); CHECK(g.bgpal[0] == 0x12 && (g.bcps & 0x3F) == 1, "...a escrita se perde, mas o índice automático avança");
+  W(0xFF6A, 0x80); W(0xFF6B, 0x78); CHECK(g.objpal[0] == 0x34 && (g.ocps & 0x3F) == 1, "...igual na paleta de sprites");
+  g.ppu_phase = 2; g.ppu_mode = 0; g.ppu_dot = 260; W(0xFF68, 0x80);
+  CHECK(R(0xFF69) == 0x12, "no HBlank a leitura volta"); W(0xFF69, 0x9A); CHECK(g.bgpal[0] == 0x9A, "...e a escrita também");
+  g.ppu_phase = 0; g.ppu_mode = 2; g.ppu_dot = 76; W(0xFF68, 0x80); CHECK(R(0xFF69) == 0x9A, "3 pontos antes do desenho a paleta ainda responde");
+  g.ppu_dot = 77; CHECK(R(0xFF69) == 0xFF, "...e a leitura já não responde a partir de 3 pontos antes do desenho começar");
+  g.ppu_phase = 3; g.ppu_mode = 1; g.ppu_dot = 100; CHECK(R(0xFF69) == 0x9A, "no VBlank a paleta responde");
   W(0xFF40, 0x00); W(0xFF43, 0); W(0xFF40, 0x91);
   g.ppu_phase = 3; g.ppu_mode = 1; g.ppu_ly = 152; g.io[0x44] = 152; g.ppu_dot = 452;
   gb_tick(&g, 1); CHECK(R(0xFF44) == 153, "linha 153: LY lê 153...");

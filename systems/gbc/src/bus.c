@@ -198,9 +198,9 @@ static uint8_t io_read(GB *g, uint16_t a) {
   case 0x55: return (g->hdma_on ? 0 : 0x80) | g->hdma_len;
   case 0x56: return (g->io[0x56] & 0xC1) | 0x3E; /* sem outro Game Boy na frente do infravermelho: bit 1 = 1 (nenhuma luz) */
   case 0x68: return g->bcps | 0x40;
-  case 0x69: return g->bgpal[g->bcps & 0x3F];
+  case 0x69: return ppu_pal_blocked(g, false) ? 0xFF : g->bgpal[g->bcps & 0x3F];
   case 0x6A: return g->ocps | 0x40;
-  case 0x6B: return g->objpal[g->ocps & 0x3F];
+  case 0x6B: return ppu_pal_blocked(g, false) ? 0xFF : g->objpal[g->ocps & 0x3F];
   case 0x6C: return 0xFE | (g->io[0x6C] & 1);
   case 0x70: return 0xF8 | g->svbk;
   case 0x75: return 0x8F | (g->io[0x75] & 0x70);
@@ -259,12 +259,12 @@ static void io_write(GB *g, uint16_t a, uint8_t v) {
   case 0x56: g->io[0x56] = v & 0xC1; break;
   case 0x68: g->bcps = v & 0xBF; break;
   case 0x69:
-    g->bgpal[g->bcps & 0x3F] = v;
+    if (!ppu_pal_blocked(g, true)) g->bgpal[g->bcps & 0x3F] = v;
     if (g->bcps & 0x80) g->bcps = 0x80 | ((g->bcps + 1) & 0x3F);
     break;
   case 0x6A: g->ocps = v & 0xBF; break;
   case 0x6B:
-    g->objpal[g->ocps & 0x3F] = v;
+    if (!ppu_pal_blocked(g, true)) g->objpal[g->ocps & 0x3F] = v;
     if (g->ocps & 0x80) g->ocps = 0x80 | ((g->ocps + 1) & 0x3F);
     break;
   case 0x6C: break; /* OPRI: só a BIOS mexe; num jogo Color a prioridade dos sprites é a ordem na OAM */

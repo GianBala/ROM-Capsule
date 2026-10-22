@@ -33,10 +33,18 @@ typedef struct Cpu {
   struct NDS *nds;
   /* só o ARM9: coprocessador 15 */
   uint32_t cp_ctrl, cp_itcm, cp_dtcm;
+  uint32_t cp_dcache, cp_icache, cp_wbuf, cp_perm[4], cp_region[8]; /* unidade de proteção (c2, c3, c5, c6): só guardados e devolvidos na leitura; o tempo usa a cacheabilidade (timing.h) */
   uint32_t itcm_size, dtcm_base, dtcm_size; /* regiões virtuais já decodificadas (0 = desligada) */
   uint32_t itcm_rsize, dtcm_rsize;  /* o mesmo para leituras: no modo de carga (bits 17 e 19 do controle) só as escritas vão para a TCM */
   bool itcm_on, dtcm_on;
   uint32_t vec_base;              /* 0 ou 0xFFFF0000 */
+  /* temporização do barramento (nds->bus_timing; timing.h): os acessos a dados da instrução em andamento */
+  bool tmode, skipped;          /* skipped: a condição da instrução falhou */
+  bool in_exec;                 /* dentro de uma instrução (uma escrita que dispara DMA troca o custo dela pela duração do DMA) */
+  int64_t dma_stall;            /* duração do DMA disparado pela instrução em andamento, em ciclos do ARM9 */
+  bool seq7;                    /* ARM7: a próxima busca de instrução é sequencial (o último ciclo no barramento foi uma busca) */
+  int nacc;
+  struct { uint32_t a; uint8_t sz, wr; } acc[17];
 } Cpu;
 
 /* ---------------- periféricos ---------------- */
@@ -208,6 +216,7 @@ typedef struct NDS {
   uint16_t powcnt1, powcnt2;
   uint16_t rcnt;
   /* matemática */
+  uint8_t bus_timing;   /* opção: temporização do barramento, das caches e do DMA como no melonDS (DS-27); desligada por padrão */
   uint16_t divcnt, sqrtcnt;
   uint64_t div_num, div_den, div_res, div_rem, sqrt_param;
   uint32_t sqrt_res;
@@ -245,6 +254,7 @@ typedef struct NDS {
   uint32_t card_pos, card_total, card_data;
   uint8_t aux_data;
   bool card_word_ready, card_busy;
+  uint32_t card_q[2], card_prod; uint8_t card_qn; int64_t card_last; /* temporização do barramento: a fila de duas palavras que o cartucho vai produzindo no ritmo dele, quantos bytes já saíram e quando saiu a última */
   int card_cmd;
   uint32_t card_chip_id;
   int64_t card_next;
@@ -260,6 +270,7 @@ typedef struct NDS {
   int save_jedec;
   /* ---- SPI do ARM7 ---- */
   uint16_t spicnt;
+  uint8_t spi_pend, aux_pend;   /* byte já calculado de uma transferência de SPI em andamento (com a temporização do barramento) */
   uint8_t spidata;
   uint8_t fw[0x40000];
   uint32_t fw_addr; int fw_state, fw_cmd, fw_an; bool fw_wel;
@@ -339,7 +350,10 @@ void bios_init(NDS *n);
 void cart_init(NDS *n);
 void cart_romctrl_write(NDS *n, uint32_t v);
 uint32_t cart_data_read(NDS *n);
+void spi_done(NDS *n);
+void auxspi_done(NDS *n);
 void cart_event(NDS *n);
+void cart_event_at(NDS *n, int64_t when);
 uint8_t auxspi_data(NDS *n, uint8_t v);
 void auxspi_ctrl(NDS *n, uint16_t v);
 uint8_t spi_write(NDS *n, uint8_t v, int device, bool hold);
@@ -374,4 +388,4 @@ uint32_t spu_read(NDS *n, uint32_t off, int size);
 void spu_write(NDS *n, uint32_t off, uint32_t v, int size);
 
 /* ids dos eventos */
-enum { EV_LINE, EV_HBLANK, EV_TIMER9, EV_TIMER7 = EV_TIMER9 + 4, EV_SPU = EV_TIMER7 + 4, EV_CART, EV_GX, EV_COUNT };
+enum { EV_LINE, EV_HBLANK, EV_TIMER9, EV_TIMER7 = EV_TIMER9 + 4, EV_SPU = EV_TIMER7 + 4, EV_CART, EV_GX, EV_SPI, EV_AUXSPI, EV_COUNT };

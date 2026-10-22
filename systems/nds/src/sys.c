@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "nds.h"
+#include "timing.h"
 
 /* Agenda de eventos, interrupções, DMA, temporizadores, IPC, divisão/raiz e a carga/partida da ROM. */
 
@@ -74,6 +75,7 @@ static void dma_run(NDS *n, int cpu, int ch, uint32_t max_units) {
   int sc = (cnt >> 23) & 3, dc = (cnt >> 21) & 3;
   uint32_t units = d->n < max_units ? d->n : max_units;
   uint32_t s = d->s, dd = d->d;
+  uint32_t src0 = s, dst0 = dd;
   for (uint32_t i = 0; i < units; i++) {
     uint32_t v = dma_rd(n, cpu, s, size);
     dma_wr(n, cpu, dd, v, size);
@@ -83,7 +85,10 @@ static void dma_run(NDS *n, int cpu, int ch, uint32_t max_units) {
   d->s = s;
   d->d = dd;
   d->n -= units;
-  c->time += (int64_t)units * 2;
+  if (c->tmode) { /* temporização do barramento: a duração vem da tabela medida; escrita por instrução substitui o custo dela, evento adianta o relógio */
+    int64_t dt = tm_dma(src0, dst0, size, sc, dc, units);
+    if (c->in_exec) c->dma_stall += dt; else c->time += dt;
+  } else c->time += (int64_t)units * 2;
   if (d->n) return;
   int timing = cpu == 0 ? (cnt >> 27) & 7 : (cnt >> 28) & 3;
   if (cnt & (1u << 30)) nds_raise_irq(n, cpu, IRQ_DMA0 + ch);
@@ -365,13 +370,22 @@ static void ev_hblank(NDS *n) {
   if (n->line < SCREEN_H) dma_trigger(n, 0, 2);
 }
 
+/* fim de uma transferência de SPI com a temporização do barramento: o byte recebido aparece, o bit de ocupado cai e a interrupção sai */
+void spi_done(NDS *n) {
+  n->spidata = n->spi_pend; n->spicnt &= ~0x80;
+  if (n->spicnt & 0x4000) nds_raise_irq(n, 1, IRQ_SPI);
+}
+void auxspi_done(NDS *n) { n->aux_data = n->aux_pend; n->aux_spicnt &= ~0x80; }
+
 static void dispatch(NDS *n, int id, int64_t when) {
   if (id == EV_LINE) ev_line(n, when);
   else if (id == EV_HBLANK) ev_hblank(n);
   else if (id >= EV_TIMER9 && id < EV_TIMER9 + 4) timer_overflow(n, 0, id - EV_TIMER9, when);
   else if (id >= EV_TIMER7 && id < EV_TIMER7 + 4) timer_overflow(n, 1, id - EV_TIMER7, when);
   else if (id == EV_SPU) spu_tick(n, when);
-  else if (id == EV_CART) cart_event(n);
+  else if (id == EV_CART) cart_event_at(n, when);
+  else if (id == EV_SPI) spi_done(n);
+  else if (id == EV_AUXSPI) auxspi_done(n);
   else if (id == EV_GX) { if (n->g3.gxstat & 0xC0000000u) nds_raise_irq(n, 0, IRQ_GXFIFO); }
 }
 
@@ -525,6 +539,7 @@ bool nds_load_profile(NDS *n, const char *rom_path, const char *sav_path, int pr
   memset(n, 0, sizeof *n);
   n->lock_fd = -1;
   n->profile = (uint8_t)(profile >= 1 && profile <= 4 ? profile : 1);
+  { const char *tm = getenv("POKE_DS_TIMING"); n->bus_timing = tm && tm[0] == '1'; } /* opção (DS-27): tempo do barramento, das caches e do DMA como no melonDS; desligada por padrão */
   int fd = open(rom_path, O_RDONLY);
   if (fd < 0) { perror(rom_path); return false; }
   struct stat st;

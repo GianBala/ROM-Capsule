@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "nds.h"
+#include "timing.h"
 
 /* ARM7TDMI (ARMv4T) e ARM946E-S (ARMv5TE). c->pc é o endereço da instrução em execução: ler r15 dá pc+8 (ARM) ou pc+4 (Thumb). */
 
@@ -47,13 +48,15 @@ void cpu_reset(Cpu *c, NDS *n, bool is9) {
 }
 
 /* ---- acesso à memória (com um custo simples por região) ---- */
-static inline int mem_cost(uint32_t a) { return (a >> 24) == 2 ? 2 : 0; }
-static inline uint32_t rd8(Cpu *c, uint32_t a) { c->cyc += mem_cost(a); return c->is9 ? bus9_rd8(c->nds, a) : bus7_rd8(c->nds, a); }
-static inline uint32_t rd16(Cpu *c, uint32_t a) { c->cyc += mem_cost(a); return c->is9 ? bus9_rd16(c->nds, a) : bus7_rd16(c->nds, a); }
-static inline uint32_t rd32(Cpu *c, uint32_t a) { c->cyc += mem_cost(a); return c->is9 ? bus9_rd32(c->nds, a) : bus7_rd32(c->nds, a); }
-static inline void wr8(Cpu *c, uint32_t a, uint32_t v) { c->cyc += mem_cost(a); if (c->is9) bus9_wr8(c->nds, a, v); else bus7_wr8(c->nds, a, v); }
-static inline void wr16(Cpu *c, uint32_t a, uint32_t v) { c->cyc += mem_cost(a); if (c->is9) bus9_wr16(c->nds, a, v); else bus7_wr16(c->nds, a, v); }
-static inline void wr32(Cpu *c, uint32_t a, uint32_t v) { c->cyc += mem_cost(a); if (c->is9) bus9_wr32(c->nds, a, v); else bus7_wr32(c->nds, a, v); }
+static inline int mem_cost(uint32_t a) { return (a >> 24) == 2 ? 2 : 0; } /* (sem a temporização do barramento; com ela, timing.h não usa c->cyc) */
+/* com a temporização do barramento ligada (timing.h), cada acesso é anotado e o custo da instrução sai de tm_instr */
+static inline void rec(Cpu *c, uint32_t a, int sz, int wr) { if (c->tmode && c->nacc < 17) { c->acc[c->nacc].a = a; c->acc[c->nacc].sz = (uint8_t)sz; c->acc[c->nacc].wr = (uint8_t)wr; c->nacc++; } }
+static inline uint32_t rd8(Cpu *c, uint32_t a) { rec(c, a, 1, 0); c->cyc += mem_cost(a); return c->is9 ? bus9_rd8(c->nds, a) : bus7_rd8(c->nds, a); }
+static inline uint32_t rd16(Cpu *c, uint32_t a) { rec(c, a, 2, 0); c->cyc += mem_cost(a); return c->is9 ? bus9_rd16(c->nds, a) : bus7_rd16(c->nds, a); }
+static inline uint32_t rd32(Cpu *c, uint32_t a) { rec(c, a, 4, 0); c->cyc += mem_cost(a); return c->is9 ? bus9_rd32(c->nds, a) : bus7_rd32(c->nds, a); }
+static inline void wr8(Cpu *c, uint32_t a, uint32_t v) { rec(c, a, 1, 1); c->cyc += mem_cost(a); if (c->is9) bus9_wr8(c->nds, a, v); else bus7_wr8(c->nds, a, v); }
+static inline void wr16(Cpu *c, uint32_t a, uint32_t v) { rec(c, a, 2, 1); c->cyc += mem_cost(a); if (c->is9) bus9_wr16(c->nds, a, v); else bus7_wr16(c->nds, a, v); }
+static inline void wr32(Cpu *c, uint32_t a, uint32_t v) { rec(c, a, 4, 1); c->cyc += mem_cost(a); if (c->is9) bus9_wr32(c->nds, a, v); else bus7_wr32(c->nds, a, v); }
 static inline uint32_t ldr_word(Cpu *c, uint32_t a) { return ror32(rd32(c, a & ~3u), (a & 3) * 8); }
 /* LDRH desalinhado: o ARM7 gira o byte, o ARM9 ignora o bit 0 */
 static inline uint32_t ldr_half(Cpu *c, uint32_t a) { return c->is9 ? rd16(c, a & ~1u) : ror32(rd16(c, a & ~1u), (a & 1) * 8); }
@@ -811,6 +814,10 @@ uint32_t cp15_read(Cpu *c, int opc1, int crn, int crm, int opc2) {
     if (opc2 == 2) return 0x00140180;
     return 0x41059461;
   case 1: return c->cp_ctrl;
+  case 2: return opc2 ? c->cp_icache : c->cp_dcache;
+  case 3: return c->cp_wbuf;
+  case 5: return c->cp_perm[opc2 & 3];
+  case 6: return c->cp_region[crm & 7];
   case 9:
     if (crm == 1) return opc2 ? c->cp_itcm : c->cp_dtcm;
     return 0;
@@ -824,6 +831,10 @@ void cp15_write(Cpu *c, int opc1, int crn, int crm, int opc2, uint32_t v) {
     c->cp_ctrl = (c->cp_ctrl & ~0x000FF085u) | (v & 0x000FF085u);
     tcm_decode(c);
     break;
+  case 2: if (opc2) c->cp_icache = v & 0xFF; else c->cp_dcache = v & 0xFF; break;
+  case 3: c->cp_wbuf = v & 0xFF; break;
+  case 5: c->cp_perm[opc2 & 3] = v; break;
+  case 6: c->cp_region[crm & 7] = v; break;
   case 7:
     if (crm == 0 && opc2 == 4) nds_halt(c->nds, 0); /* esperar por interrupção */
     break;
@@ -842,31 +853,39 @@ void cp15_write(Cpu *c, int opc1, int crn, int crm, int opc2, uint32_t v) {
 
 void cpu_run(Cpu *c, int64_t until) {
   int sh = c->is9 ? 0 : 1;
+  c->tmode = c->nds->bus_timing;
   while (c->time < until) {
     if (c->halted) { c->time = until; return; }
     c->cyc = 1;
     c->branched = false;
+    c->nacc = 0;
+    c->skipped = false;
+    c->dma_stall = 0;
     if (c->irq_line && !(c->cpsr & F_I)) {
       take_irq(c);
-      c->time += (int64_t)c->cyc << sh;
+      c->time += c->tmode ? tm_irq(c) : (int64_t)c->cyc << sh;
       continue;
     }
     uint32_t pc = c->pc;
-    uint32_t size;
-    if (thumb(c)) {
+    uint32_t size, op;
+    bool th = thumb(c);
+    c->in_exec = true;
+    if (th) {
       size = 2;
-      if ((pc >> 24) == 2) c->cyc += c->is9 ? 0 : 1;
-      thumb_exec(c, nds_fetch16(c, pc));
+      if (!c->tmode && (pc >> 24) == 2) c->cyc += c->is9 ? 0 : 1;
+      op = nds_fetch16(c, pc);
+      thumb_exec(c, op);
     } else {
       size = 4;
-      if ((pc >> 24) == 2) c->cyc += c->is9 ? 0 : 2;
-      uint32_t op = nds_fetch32(c, pc);
+      if (!c->tmode && (pc >> 24) == 2) c->cyc += c->is9 ? 0 : 2;
+      op = nds_fetch32(c, pc);
       uint32_t cd = op >> 28;
       if (cd == 14 || cond_ok(c, cd)) arm_exec(c, op);
-      else if (cd == 15) arm_exec_nv(c, op);
+      else { c->skipped = true; if (cd == 15) arm_exec_nv(c, op); }
     }
-    if (c->retry) { c->retry = false; c->time += (int64_t)(c->cyc + 2) << sh; continue; } /* a instrução se repete (SWI esperando) */
+    c->in_exec = false;
+    if (c->retry) { c->retry = false; c->time += c->tmode ? tm_retry(c) : (int64_t)(c->cyc + 2) << sh; continue; } /* a instrução se repete (SWI esperando) */
     if (!c->branched) c->pc = pc + size;
-    c->time += (int64_t)c->cyc << sh;
+    c->time += c->tmode ? (c->dma_stall ? c->dma_stall : tm_instr(c, pc, op, th)) : (int64_t)c->cyc << sh;
   }
 }

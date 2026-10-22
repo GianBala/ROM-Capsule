@@ -2224,6 +2224,166 @@ static void review_tests(void) {
   CHECK(hi == 32767 && worst_drop < 2000, "a saída é presa em 16 bits em vez de dar a volta (estalo) quando o sinal salta de -fundo para +fundo");
 }
 
+/* ---- temporização do barramento (DS-27, opção nds->bus_timing): cada número foi medido no melonDS, instrução por instrução, pelo diferencial de docs/analise-referencias-2026-10-18/cpu/ds ---- */
+
+/* custo (ciclos do ARM9) da instrução `insn` (ARM) em `addr`, executada depois de um NOP, com os registradores `r` já postos */
+static int64_t tcost(Cpu *c, uint32_t addr, uint32_t insn, const uint32_t *regs, int nregs) {
+  uint32_t prog[8] = {0xE1A00000, insn, 0xE1A00000, 0xE1A00000, 0xE1A00000, 0xE1A00000, 0xE1A00000, 0xE1A00000};
+  put_arm(c, addr, prog, 8);
+  for (int i = 0; i < nregs; i++) c->r[i] = regs[i];
+  start(c, addr, false);
+  c->time = 0;
+  step(c, 1);
+  int64_t t0 = c->time;
+  step(c, 1);
+  return c->time - t0;
+}
+
+static void timing_reset(void) {
+  reset();
+  G.bus_timing = 1;
+  G.wramcnt = 0;               /* os 32 KB da WRAM compartilhada ficam com o ARM9 */
+  A9->cp_ctrl &= ~0x1005u;     /* sem caches e sem unidade de proteção */
+  cpu9_cp15_changed(A9);
+  A7->cpsr = MODE_SYS;
+}
+
+static void timing_tests(void) {
+  printf("== temporização do barramento (ARM9)\n");
+  const uint32_t MAIN = 0x02001000, MAIN2 = 0x02002000, WRAM = 0x03004000, WRAM2 = 0x03005000;
+  uint32_t r1[2] = {0, 0};
+  timing_reset();
+  CHECK(tcost(A9, MAIN, 0xE1A00000, r1, 0) == 18, "ARM9: uma instrução sem acesso a dados na memória principal, sem cache, custa 18 ciclos (N16 + S16 do barramento)");
+  CHECK(tcost(A9, WRAM, 0xE1A00000, r1, 0) == 8, "ARM9: na WRAM compartilhada, 8 ciclos");
+  r1[0] = 0; r1[1] = MAIN2;
+  CHECK(tcost(A9, MAIN, 0xE5911000, r1, 2) == 30, "ARM9: LDR da memória principal com o código na memória principal: 18 + 18 - 6 = 30");
+  CHECK(tcost(A9, WRAM, 0xE5911000, r1, 2) == 20, "ARM9: LDR da memória principal com o código na WRAM: max(8 + 18 - 6, 18) = 20");
+  r1[1] = WRAM2;
+  CHECK(tcost(A9, MAIN, 0xE5811000, r1, 2) == 20, "ARM9: STR para a WRAM com o código na memória principal: 18 + 8 - 6 = 20");
+  r1[1] = MAIN2;
+  CHECK(tcost(A9, MAIN, 0xE891003C, r1, 2) == 42, "ARM9: LDM de 4 registradores da memória principal (N32 + 3 S32 = 30 ciclos) com o código na memória principal: 18 + 30 - 6 = 42");
+  CHECK(tcost(A9, MAIN, 0xE0050796, r1, 2) == 19, "ARM9: MUL custa um ciclo a mais que a busca (19 na memória principal)");
+  CHECK(tcost(A9, MAIN, 0xE1B01211, r1, 2) == 19, "ARM9: deslocamento por registrador custa um ciclo a mais");
+  CHECK(tcost(A9, MAIN, 0xEA000008, r1, 0) == 36, "ARM9: um desvio custa a busca de duas palavras do destino (36 na memória principal)");
+  CHECK(tcost(A9, WRAM, 0xEA000008, r1, 0) == 16, "ARM9: ...e 16 na WRAM");
+  r1[0] = MAIN + 0x40; r1[1] = MAIN2;
+  CHECK(tcost(A9, MAIN, 0xE1A0F000, r1, 2) == 54, "ARM9: MOV pc,r0 custa a busca da instrução mais o reenchimento (18 + 36)");
+  CHECK(tcost(A9, MAIN, 0xE12FFF10, r1, 2) == 36, "ARM9: BX custa só o reenchimento");
+  r1[0] = 0;
+  CHECK(tcost(A9, MAIN, 0xEE110F10, r1, 0) == 21 && tcost(A9, MAIN, 0xEE070F9A, r1, 0) == 20, "ARM9: MRC custa 3 ciclos além da busca e MCR, 2");
+  CHECK(tcost(A9, MAIN, 0x01A00000, r1, 0) == 18, "ARM9: uma instrução cuja condição falha custa só a busca");
+  {
+    uint16_t th[8] = {0x46C0, 0x46C0, 0x46C0, 0x46C0, 0x46C0, 0x46C0, 0x46C0, 0x46C0};
+    uint16_t ld[8] = {0x46C0, 0x6808, 0x46C0, 0x46C0, 0x46C0, 0x46C0, 0x46C0, 0x46C0};
+    put_thumb(A9, MAIN, th, 8);
+    start(A9, MAIN, true);
+    A9->time = 0; cpu_run(A9, 36);
+    CHECK(A9->time == 36 && A9->pc == MAIN + 6, "ARM9, Thumb: a segunda instrução de cada palavra já veio na busca e não custa nada (3 instruções em 36 ciclos)");
+    int64_t a;
+    put_thumb(A9, MAIN, ld, 8);
+    A9->r[1] = MAIN2;
+    start(A9, MAIN, true);
+    A9->time = 0; step(A9, 1);
+    a = A9->time; step(A9, 1);
+    CHECK(A9->time - a == 18, "ARM9, Thumb: um LDR na metade ímpar custa só o acesso a dados (18)");
+  }
+  /* caches: a unidade de proteção diz o que é cacheável (região 1 = memória principal, 4 MB) */
+  timing_reset();
+  A9->cp_ctrl |= 0x1005u;
+  A9->cp_region[0] = 0x3F; A9->cp_region[1] = 0x0200002B;
+  A9->cp_dcache = 2; A9->cp_icache = 2;
+  r1[0] = 0; r1[1] = MAIN2;
+  CHECK(tcost(A9, MAIN, 0xE1A00000, r1, 0) == 1 && tcost(A9, MAIN + 0x1C, 0xE1A00000, r1, 0) == 1, "ARM9, I-cache: dentro de uma linha de 32 bytes a busca custa 1 ciclo");
+  CHECK(tcost(A9, MAIN + 0x14, 0xE1A00000, r1, 0) == 3, "ARM9, I-cache: a primeira palavra de uma linha (aqui a que será buscada) custa 3");
+  CHECK(tcost(A9, MAIN, 0xE5911000, r1, 2) == 3, "ARM9, D-cache: um LDR de uma região cacheável custa 3 ciclos");
+  A9->cp_ctrl &= ~4u;
+  CHECK(tcost(A9, MAIN, 0xE5911000, r1, 2) == 18, "ARM9: com o D-cache desligado o LDR volta ao custo do barramento (o código vem da I-cache: max(1 + 18 - 6, 18) = 18)");
+  printf("== temporização do barramento (ARM7)\n");
+  timing_reset();
+  r1[0] = 0; r1[1] = MAIN2;
+  CHECK(tcost(A7, MAIN, 0xE1A00000, r1, 0) == 4, "ARM7: instrução sem acesso a dados na memória principal: 2 ciclos do ARM7 (S32), 4 do ARM9");
+  CHECK(tcost(A7, MAIN, 0xE1B01211, r1, 2) == 20, "ARM7: com deslocamento por registrador a busca seguinte é não sequencial: 1 + 9 ciclos do ARM7");
+  CHECK(tcost(A7, MAIN, 0xE5911000, r1, 2) == 36, "ARM7: LDR da memória principal com o código na memória principal: 18 ciclos do ARM7");
+  CHECK(tcost(A7, 0x03800100, 0xE5911000, r1, 2) == 18, "ARM7: LDR da memória principal com o código na WRAM do ARM7: 9 ciclos do ARM7");
+  r1[1] = 0x03800800;
+  CHECK(tcost(A7, 0x03800100, 0xE5911000, r1, 2) == 6, "ARM7: LDR da WRAM com o código na WRAM: 3 ciclos do ARM7 (1 + 1 + 1)");
+  CHECK(tcost(A7, 0x03800100, 0xE1A00000, r1, 0) == 2, "ARM7: um MOV na WRAM: 1 ciclo do ARM7");
+  printf("== temporização do barramento (DMA, SPI e cartucho)\n");
+  timing_reset();
+  {
+    /* DMA imediato de 16 palavras da WRAM para a WRAM: o custo da instrução que o liga vira a duração do DMA (3 ticks por palavra) */
+    uint32_t regs[6] = {0, 0, 0, 0, 0x040000B8, 0x84000010};
+    bus9_wr32(&G, 0x040000B0, WRAM); bus9_wr32(&G, 0x040000B4, WRAM2);
+    CHECK(tcost(A9, MAIN, 0xE5845000, regs, 6) == 96, "DMA do ARM9, WRAM para WRAM, 16 palavras: 48 ticks (96 ciclos), no lugar do custo da instrução");
+    bus9_wr32(&G, 0x040000B0, MAIN2); bus9_wr32(&G, 0x040000B4, 0x02003000);
+    regs[5] = 0x84000010;
+    CHECK(tcost(A9, MAIN, 0xE5845000, regs, 6) == 576, "DMA do ARM9, memória principal para memória principal, 16 palavras de 32 bits: 288 ticks (18 por palavra: os acessos alternam e são não sequenciais)");
+    bus9_wr32(&G, 0x040000B0, MAIN2); bus9_wr32(&G, 0x040000B4, WRAM2);
+    regs[5] = 0x84000010;
+    CHECK(tcost(A9, MAIN, 0xE5845000, regs, 6) == 80, "DMA do ARM9, memória principal para WRAM, 16 palavras: 40 ticks");
+    bus9_wr32(&G, 0x040000B0, WRAM); bus9_wr32(&G, 0x040000B4, WRAM2);
+    regs[5] = 0x80000010;
+    CHECK(tcost(A9, MAIN, 0xE5845000, regs, 6) == 96, "DMA do ARM9, WRAM para WRAM, 16 meias palavras: 48 ticks (3 por unidade: 1 + 1 e mais 1 por serem a mesma memória)");
+    bus9_wr32(&G, 0x040000B0, MAIN2); bus9_wr32(&G, 0x040000B4, 0x02003000);
+    regs[5] = 0x80000010;
+    CHECK(tcost(A9, MAIN, 0xE5845000, regs, 6) == 512, "DMA do ARM9, memória principal para memória principal, 16 meias palavras: 256 ticks (16 por unidade)");
+    bus9_wr32(&G, 0x040000B0, WRAM); bus9_wr32(&G, 0x040000B4, MAIN2);
+    regs[5] = 0x80400010;   /* destino fixo: cada escrita na memória principal é não sequencial */
+    CHECK(tcost(A9, MAIN, 0xE5845000, regs, 6) == 256, "DMA do ARM9, WRAM para memória principal com destino fixo, 16 meias palavras: 128 ticks (8 por unidade)");
+  }
+  {
+    G.c7.time = 1000; G.now = 0;
+    bus7_wr16(&G, 0x040001C0, 0x8100 | 1);   /* firmware, 2 MHz */
+    bus7_wr16(&G, 0x040001C2, 0x05);
+    CHECK((G.spicnt & 0x80) && G.ev[EV_SPI] == 1000 + 256, "SPI: um byte leva 64 ticks por 1 << taxa (2 MHz: 128 ticks = 256 ciclos) e o bit de ocupado fica ligado");
+    spi_done(&G);
+    CHECK(!(G.spicnt & 0x80), "SPI: ao fim da transferência o bit de ocupado cai");
+    G.c7.time = 5000;
+    bus7_wr16(&G, 0x040001C0, 0x8100 | 3);   /* 512 kHz */
+    bus7_wr16(&G, 0x040001C2, 0x05);
+    CHECK(G.ev[EV_SPI] == 5000 + 1024, "SPI a 512 kHz: 512 ticks (1.024 ciclos) por byte");
+  }
+  {
+    timing_reset();
+    G.c9.time = 700; G.now = 0; G.exmem = 0x6000;
+    bus9_wr16(&G, 0x040001A0, 0xA000 | 2);   /* memória de backup ligada, 1 MHz */
+    bus9_wr16(&G, 0x040001A2, 0x05);
+    CHECK((G.aux_spicnt & 0x80) && G.ev[EV_AUXSPI] == 700 + 512, "SPI da memória de backup: um byte a 1 MHz leva 256 ticks (512 ciclos) e o bit de ocupado liga");
+    auxspi_done(&G);
+    CHECK(!(G.aux_spicnt & 0x80), "SPI da memória de backup: o bit de ocupado cai no fim");
+  }
+  {
+    timing_reset();
+    G.now = 0; G.c9.time = 500;
+    G.exmem = 0x6000;
+    bus9_wr16(&G, 0x040001A0, 0x8000);
+    for (int i = 0; i < 8; i++) bus9_wr8(&G, 0x040001A8 + i, i == 0 ? 0xB7 : 0);
+    bus9_wr32(&G, 0x040001A4, 0xA1586000);
+    CHECK(G.ev[EV_CART] == 500 + 2 * 5 * (8 + 0 + 0x18 + 4), "cartucho: a primeira palavra sai depois do comando e dos intervalos (5 ticks por ciclo do cartucho, 8 com o bit 27)");
+    CHECK(G.card_busy && G.card_total == 0x200, "cartucho: o ROMCTRL com o bloco de 0x200 bytes começa a transferência");
+    cart_event_at(&G, 10000);
+    CHECK(G.ev[EV_CART] == 10000 + 42, "cartucho: uma palavra a cada 21 ticks (42 ciclos) com o relógio de 6,7 MHz");
+    for (int i = 0; i < 126; i++) { cart_data_read(&G); cart_event_at(&G, G.ev[EV_CART]); }
+    cart_data_read(&G);
+    int64_t before = G.ev[EV_CART];
+    cart_event_at(&G, before);
+    CHECK(G.card_prod == 0x200, "cartucho: o bloco de 0x200 bytes sai em 128 palavras");
+    cart_data_read(&G); cart_data_read(&G);
+    CHECK(G.card_busy == false || G.card_prod >= 0x200, "cartucho: com 0x200 bytes pedidos a transferência acaba depois da última palavra");
+    timing_reset();
+    G.now = 0; G.c9.time = 0; G.exmem = 0x6000;
+    bus9_wr16(&G, 0x040001A0, 0x8000);
+    bus9_wr32(&G, 0x040001A4, 0xA2000000 | (1u << 27) | 0x10000 * 3);   /* 0x400 bytes, relógio de 4,2 MHz, gap2 = 3 */
+    cart_event_at(&G, 1000);
+    CHECK(G.ev[EV_CART] == 1000 + 65, "cartucho: com o bit 27 a palavra leva 65 ciclos (32,5 ticks)");
+    {
+      int64_t w = 0;
+      for (int i = 0; i < 127; i++) { cart_data_read(&G); w = G.ev[EV_CART]; cart_event_at(&G, w); }
+      CHECK(G.card_prod == 0x200 && G.ev[EV_CART] == w + 65 + 2 * 8 * 3, "cartucho: depois do bloco de 0x200 bytes a próxima palavra espera também o gap2 (3 ciclos de 8 ticks)");
+    }
+  }
+}
+
 int main(void) {
   cpu_tests();
   memory_tests();
@@ -2236,6 +2396,7 @@ int main(void) {
   wifi_tests();
   save_tests();
   cart_tests();
+  timing_tests();
   boot_tests();
   ppu_tests();
   ppu_other_tests();

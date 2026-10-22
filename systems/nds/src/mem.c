@@ -441,6 +441,14 @@ static void io7_w32(NDS *n, uint32_t a, uint32_t v, uint32_t mask) {
       int dev = (n->spicnt >> 8) & 3;
       bool hold = (n->spicnt & 0x800) != 0;
       if (!(n->spicnt & 0x8000)) return;
+      if (n->bus_timing) { /* a transferência leva 8 bits à taxa escolhida (4 MHz, 2 MHz, 1 MHz ou 512 kHz); o bit 7 fica ligado enquanto ela dura */
+        if (n->spicnt & 0x80) return;
+        n->spi_pend = spi_write(n, (uint8_t)(v >> 16), dev, hold);
+        n->spicnt |= 0x80;
+        int64_t t = n->c7.time > n->now ? n->c7.time : n->now;
+        n->ev[EV_SPI] = t + (128 << (n->spicnt & 3));
+        return;
+      }
       n->spidata = spi_write(n, (uint8_t)(v >> 16), dev, hold);
       if (n->spicnt & 0x4000) nds_raise_irq(n, 1, IRQ_SPI);
     }

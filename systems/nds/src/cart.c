@@ -4,6 +4,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <stdint.h>
 #include "nds.h"
 
 uint16_t nds_crc16(const uint8_t *p, size_t len, uint16_t init);
@@ -129,6 +130,16 @@ void auxspi_ctrl(NDS *n, uint16_t v) {
 
 uint8_t auxspi_data(NDS *n, uint8_t v) {
   if (!(n->aux_spicnt & 0x8000) || !(n->aux_spicnt & 0x2000)) return 0;
+  if (n->bus_timing) { /* a transferência leva 8 bits à taxa de AUXSPICNT; o bit 7 fica ligado enquanto ela dura */
+    if (n->aux_spicnt & 0x80) return 0;
+    n->aux_pend = save_byte(n, v);
+    if (!(n->aux_spicnt & 0x40)) save_reset(n);
+    n->aux_spicnt |= 0x80;
+    const Cpu *w = (n->exmem & 0x800) ? &n->c7 : &n->c9;
+    int64_t t = w->time > n->now ? w->time : n->now;
+    n->ev[EV_AUXSPI] = t + (128 << (n->aux_spicnt & 3));
+    return 0;
+  }
   uint8_t out = save_byte(n, v);
   n->aux_data = out;
   if (!(n->aux_spicnt & 0x40)) save_reset(n);
@@ -182,18 +193,50 @@ void cart_romctrl_write(NDS *n, uint32_t v) {
     unsigned bs = (n->romctrl >> 24) & 7;
     n->card_total = bs == 0 ? 0 : bs == 7 ? 4 : 0x100u << bs;
     n->card_pos = 0;
+    n->card_prod = 0;
+    n->card_qn = 0;
     n->card_busy = true;
     n->card_word_ready = false;
     n->romctrl |= 0x80000000u;
     uint32_t gap1 = n->romctrl & 0x1FFF, gap2 = (n->romctrl >> 16) & 0x3F;
-    int64_t delay = 2 * 5 * (int64_t)(8 + gap1 + gap2) + 40;
-    n->ev[EV_CART] = n->now + delay;
+    if (n->bus_timing) { /* o comando e os intervalos levam 8 + gap1 + gap2 ciclos do cartucho (5 ticks cada, 8 com o bit 27) e a primeira palavra mais 4 */
+      int xc = (n->romctrl & 0x08000000) ? 8 : 5;
+      const Cpu *w = (n->exmem & 0x800) ? &n->c7 : &n->c9;
+      n->ev[EV_CART] = (w->time > n->now ? w->time : n->now) + 2 * (int64_t)xc * (8 + gap1 + gap2 + 4);
+    } else {
+      int64_t delay = 2 * 5 * (int64_t)(8 + gap1 + gap2) + 40;
+      n->ev[EV_CART] = n->now + delay;
+    }
   }
 }
 
-void cart_event(NDS *n) {
+/* com a temporização do barramento o cartucho produz uma palavra a cada 20 ou 32 ticks (conforme o bit 27 do ROMCTRL), sem esperar a leitura da anterior, e guarda até duas */
+/* intervalo até a próxima palavra: 21 ticks (32,5 com o bit 27) medidos, mais o gap2 antes de cada bloco de 0x200 bytes */
+static int64_t card_gap(const NDS *n) {
+  int xc = (n->romctrl & 0x08000000) ? 8 : 5;
+  int64_t d = (n->romctrl & 0x08000000) ? 65 : 42;
+  if (n->card_prod && !(n->card_prod & 0x1FF)) d += 2 * (int64_t)xc * ((n->romctrl >> 16) & 0x3F);
+  return d;
+}
+
+static void card_produce(NDS *n, int64_t when) {
+  if (n->card_prod >= n->card_total || n->card_qn >= 2) return;
+  n->card_q[n->card_qn++] = card_word(n, n->card_prod);
+  n->card_prod += 4;
+  n->card_last = when;
+  n->card_word_ready = true;
+  n->romctrl |= 0x00800000;
+  int cpu = (n->exmem & 0x800) ? 1 : 0;
+  dma_trigger(n, cpu, cpu == 0 ? 5 : 2);
+  if (n->card_prod < n->card_total && n->card_qn < 2) n->ev[EV_CART] = when + card_gap(n);
+}
+
+void cart_event(NDS *n) { cart_event_at(n, n->now); }
+
+void cart_event_at(NDS *n, int64_t when) {
   if (!n->card_busy) return;
   if (n->card_total == 0) { card_finish(n); return; }
+  if (n->bus_timing) { card_produce(n, when); return; }
   n->card_data = card_word(n, n->card_pos);
   n->card_word_ready = true;
   n->romctrl |= 0x00800000;
@@ -202,6 +245,23 @@ void cart_event(NDS *n) {
 }
 
 uint32_t cart_data_read(NDS *n) {
+  if (n->bus_timing) {
+    uint32_t v = n->card_qn ? n->card_q[0] : n->card_data;
+    if (n->card_qn) {
+      n->card_data = v;
+      n->card_q[0] = n->card_q[1];
+      n->card_qn--;
+      n->card_pos += 4;
+      if (!n->card_qn) { n->card_word_ready = false; n->romctrl &= ~0x00800000u; }
+      if (n->card_pos >= n->card_total) card_finish(n);
+      else if (n->card_prod < n->card_total && n->ev[EV_CART] == INT64_MAX) {
+        const Cpu *r = (n->exmem & 0x800) ? &n->c7 : &n->c9;
+        int64_t t = n->card_last + card_gap(n);
+        n->ev[EV_CART] = t > r->time ? t : r->time;
+      }
+    }
+    return v;
+  }
   uint32_t v = n->card_data;
   if (n->card_word_ready) {
     n->card_word_ready = false;

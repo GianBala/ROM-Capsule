@@ -77,6 +77,7 @@ typedef struct GB {
   bool lyc_flag;                       /* bit de coincidência do STAT, guardado (muda com a linha e com a escrita do LYC) */
   bool stat_line, frame_ready;
   uint32_t fb[SCREEN_W * SCREEN_H];
+  uint32_t shade[3][4]; /* cores dos tons 0 a 3: fundo, sprites 0 e sprites 1 */
   APU apu;
 } GB;
 
@@ -109,6 +110,7 @@ static inline int ppu_stat_mode(const GB *g) { return (g->ppu_phase == 1 || g->p
 /* Acessos à VRAM e à OAM. */
 static inline bool ppu_vram_blocked(const GB *g, bool write) { return ppu_m3_seen(g, write ? 0 : PPU_READ_DOTS); }
 static inline bool ppu_oam_blocked(const GB *g, bool write) { return g->ppu_phase == 0 || ppu_m3_seen(g, write ? 0 : PPU_READ_DOTS); }
+void ppu_palette_init(GB *g);
 void ppu_lcdc_write(GB *g, uint8_t old, uint8_t v);
 void ppu_stat_write(GB *g, uint8_t v);
 void ppu_lyc_write(GB *g, uint8_t v);

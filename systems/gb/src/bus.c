@@ -33,6 +33,7 @@ static bool save_lock(GB *g) {
 
 bool gb_load(GB *g, const char *rom_path, const char *sav_path) {
   memset(g, 0, sizeof *g);
+  ppu_palette_init(g);
   g->lock_fd = -1;
   FILE *f = fopen(rom_path, "rb");
   if (!f) { fail("cannot open ROM", rom_path); return false; }

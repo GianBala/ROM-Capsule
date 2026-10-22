@@ -216,6 +216,24 @@ int main(void) {
   gb_tick(&g, 1); CHECK(R(0xFF44) == 153, "...pelos 8 primeiros pontos");
   gb_tick(&g, 1); CHECK(R(0xFF44) == 0 && g.ppu_mode == 1, "...e depois lê 0 enquanto o VBlank ainda dura");
   gb_tick(&g, 112); CHECK(g.ppu_phase == 0 && g.ppu_mode == 2 && R(0xFF44) == 0, "a linha 0 começa 448 pontos depois");
+  /* cores: o jogo de referência dos testes (Yellow) usa a paleta do Pikachu em tudo (branco, amarelo, vermelho, preto); fundo, sprites 0 e sprites 1 têm cada um a sua paleta */
+  {
+    static GB cg;
+    static const uint8_t IDLE[] = {0x18, 0xFE};
+    load_prog(&cg, IDLE, sizeof IDLE, "cor");
+    CHECK(cg.shade[0][0] == 0xFFFFFFFF && cg.shade[0][1] == 0xFFFFFF00 && cg.shade[0][2] == 0xFFFF0000 && cg.shade[0][3] == 0xFF000000, "o GAME_DMG_PAL do jogo vira as cores do fundo (RGB555 de 5 para 8 bits)");
+    CHECK(cg.shade[1][1] == 0xFFFFFF00 && cg.shade[2][2] == 0xFFFF0000, "...e dos sprites 0 e 1");
+    for (int p = 0; p < 3; p++) for (int i = 0; i < 4; i++) cg.shade[p][i] = 0xFF000000u | (p + 1) << 16 | i; /* paletas distintas, para ver qual o desenho escolhe */
+    memset(cg.vram, 0xFF, 16); cg.oam[0] = 16; cg.oam[1] = 8; cg.oam[2] = 0; cg.oam[3] = 0;
+    gb_write(&cg, 0xFF40, 0x00); gb_write(&cg, 0xFF47, 0xE4); gb_write(&cg, 0xFF48, 0xE4); gb_write(&cg, 0xFF49, 0xE4); gb_write(&cg, 0xFF40, 0x93);
+    gb_run_frame(&cg); gb_run_frame(&cg);
+    CHECK(cg.fb[0] == cg.shade[1][3], "um sprite com a paleta OBP0 sai na paleta de sprites 0");
+    cg.oam[3] = 0x10; gb_run_frame(&cg); gb_run_frame(&cg);
+    CHECK(cg.fb[0] == cg.shade[2][3], "um sprite com a paleta OBP1 sai na paleta de sprites 1");
+    cg.oam[0] = 0; gb_run_frame(&cg); gb_run_frame(&cg);
+    CHECK(cg.fb[0] == cg.shade[0][3], "sem sprite, o fundo sai na paleta do fundo (o tile 0 é todo de tom 3)");
+    gb_free(&cg);
+  }
   puts("== cabo link (dois motores no mesmo processo)");
   {
     load_prog(&LA, SER_PROG_MASTER, sizeof SER_PROG_MASTER, "a");

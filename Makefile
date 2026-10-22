@@ -54,6 +54,7 @@ $(GENDIR)/game.h: $(GDIR)/game.conf systems/$(SYS)/system.mk
 	   echo '#define GAME_ID "$(ID)"                 /* ID da janela (WM_CLASS) e do .desktop */'; \
 	   echo '#define GAME_DIR "$(DIR)"             /* pasta de dados: ~/.local/share/<GAME_DIR> */'; \
 	   echo '#define GAME_BIN "$(BIN)"             /* nome do executável (build/<GAME_BIN>) */'; \
+	   $(if $(DMG_PAL),echo '#define GAME_DMG_PAL "$(subst ",,$(DMG_PAL))"   /* cores do jogo de Game Boy original: fundo; sprites 0; sprites 1; RGB555 hexadecimal dos tons 0 a 3 */';) \
 	   $(if $(SYS_GEN),echo '#define GAME_GEN "$(SYS_GEN)"                 /* geração do jogo: só jogos da mesma geração se conectam (link.h) */'; \
 	   echo '#define GAME_LINK_WINDOW $(SYS_LINK_WINDOW)            /* janela W do sincronismo */';) \
 	 } > $@

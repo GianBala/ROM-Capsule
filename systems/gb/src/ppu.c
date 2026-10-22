@@ -1,10 +1,27 @@
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include "game.h"
 #include "gb.h"
 
 enum { LCDC = 0x40, STAT = 0x41, SCY = 0x42, SCX = 0x43, LY = 0x44, LYC = 0x45, BGP = 0x47, OBP0 = 0x48, OBP1 = 0x49, WY = 0x4A, WX = 0x4B };
 
 static const uint32_t SHADE[4] = {0xFFFFFFFF, 0xFFAAAAAA, 0xFF555555, 0xFF000000};
+
+/* Cores do jogo (GAME_DMG_PAL): o Color pintava um jogo de Game Boy original com três paletas de 4 cores, uma para o fundo e uma para cada paleta de sprites; o tom 0 a 3 que o jogo
+ * escolhe pelo BGP/OBP0/OBP1 vira a cor da paleta. Sem GAME_DMG_PAL, os tons de cinza do aparelho. */
+void ppu_palette_init(GB *g) {
+  for (int p = 0; p < 3; p++) for (int i = 0; i < 4; i++) g->shade[p][i] = SHADE[i];
+#ifdef GAME_DMG_PAL
+  unsigned c[12];
+  if (!getenv("POKE_DMG_GRAY") && sscanf(GAME_DMG_PAL, "%x,%x,%x,%x %x,%x,%x,%x %x,%x,%x,%x", &c[0], &c[1], &c[2], &c[3], &c[4], &c[5], &c[6], &c[7], &c[8], &c[9], &c[10], &c[11]) == 12)
+    for (int i = 0; i < 12; i++) {
+      unsigned r = c[i] & 31, gr = (c[i] >> 5) & 31, b = (c[i] >> 10) & 31; /* RGB555: cada canal de 5 bits vira 8, (x << 3) | (x >> 2) */
+      g->shade[i / 4][i % 4] = 0xFF000000u | ((r << 3 | r >> 2) << 16) | ((gr << 3 | gr >> 2) << 8) | (b << 3 | b >> 2);
+    }
+#endif
+}
 
 /* Linha de interrupção do STAT: sobe quando uma das fontes habilitadas passa a valer, e só uma subida pede a interrupção (uma fonte que já
  * mantinha a linha alta bloqueia as outras). O bit de coincidência do LYC é guardado, não calculado na hora: ele muda um passo depois do modo. */
@@ -58,7 +75,7 @@ void ppu_lcdc_write(GB *g, uint8_t old, uint8_t v) {
     g->ppu_ly = 0;
     g->io[LY] = 0;
     g->win_line = 0;
-    for (int i = 0; i < SCREEN_W * SCREEN_H; i++) g->fb[i] = SHADE[0];
+    for (int i = 0; i < SCREEN_W * SCREEN_H; i++) g->fb[i] = g->shade[0][0];
   }
 }
 
@@ -130,9 +147,9 @@ static void render_line(GB *g) {
     uint32_t c;
     if (obj_idx[x] && !((obj_attr[x] & 0x80) && bg[x])) {
       uint8_t pal = g->io[(obj_attr[x] & 0x10) ? OBP1 : OBP0];
-      c = SHADE[(pal >> (obj_idx[x] * 2)) & 3];
+      c = g->shade[(obj_attr[x] & 0x10) ? 2 : 1][(pal >> (obj_idx[x] * 2)) & 3];
     } else {
-      c = SHADE[(bgp >> (bg[x] * 2)) & 3];
+      c = g->shade[0][(bgp >> (bg[x] * 2)) & 3];
     }
     out[x] = c;
   }

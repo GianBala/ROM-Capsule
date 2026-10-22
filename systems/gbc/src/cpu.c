@@ -141,9 +141,9 @@ static void exec(GB *g) {
   case 0x17: { uint8_t c = A >> 7; A = (A << 1) | ((g->f & FC) ? 1 : 0); g->f = c ? FC : 0; break; }
   case 0x1F: { uint8_t c = A & 1; A = (A >> 1) | ((g->f & FC) ? 0x80 : 0); g->f = c ? FC : 0; break; }
   case 0x08: { uint16_t a = fetch16(g); wr(g, a, g->sp & 0xFF); wr(g, a + 1, g->sp >> 8); break; }
-  case 0x10: /* STOP: sem troca de velocidade armada em KEY1 não faz nada; com ela, troca (leva 2050 ciclos de máquina) */
+  case 0x10: /* STOP: sem troca de velocidade armada em KEY1 não faz nada; com ela, troca (a pausa leva 2050 ciclos de máquina depois do STOP, como nos testes speedchange do Gambatte) */
     g->pc++;
-    if (g->cgb && (g->io[0x4D] & 1)) { g->dbl = !g->dbl; g->io[0x4D] = 0; g->sysclk = 0; gb_tick(g, 2049); }
+    if (g->cgb && (g->io[0x4D] & 1)) { g->dbl = !g->dbl; g->io[0x4D] = 0; g->sysclk = 0; gb_tick(g, 2050); }
     break;
   case 0x18: { int8_t e = fetch(g); idle(g); g->pc += e; break; }
   case 0x27: { /* DAA */

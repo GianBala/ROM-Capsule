@@ -230,7 +230,7 @@ int main(void) {
   g.pc = 0x102; W(0xFF4D, 1);
   CHECK(R(0xFF4D) == 0x7F, "KEY1 lê o bit 0 armado e o bit 7 da velocidade atual");
   int c = gb_step(&g);
-  CHECK(g.dbl && R(0xFF4D) == 0xFE && c >= 2000, "STOP armado troca para velocidade dupla (leva ~2050 ciclos)");
+  CHECK(g.dbl && R(0xFF4D) == 0xFE && c == 2051, "STOP armado troca para velocidade dupla: o STOP e uma pausa de 2050 ciclos de máquina (2051 no total)");
   g.pc = 0x102; W(0xFF4D, 1); gb_step(&g);
   CHECK(!g.dbl && R(0xFF4D) == 0x7E, "e uma segunda troca volta ao normal");
   g.pc = 0x104;

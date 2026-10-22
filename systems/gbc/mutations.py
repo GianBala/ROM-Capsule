@@ -42,4 +42,5 @@ M = [
  ('paleta-sem-adianto-no-inicio', 'src/gb.h', '(g->ppu_phase == 0 && g->ppu_dot + (write ? 0 : ppu_read_dots(g)) >= 80)', '(g->ppu_phase == 0 && g->ppu_dot >= 80)'),
  ('stat-escrita-sem-atraso', 'src/ppu.c', 'g->ppu_dot + (g->cgb ? 1 : 2) >= g->ppu_mode0_dot) end_draw(g);', 'g->ppu_dot >= g->ppu_mode0_dot) end_draw(g);'),
  ('halt-timer-sem-ciclo-extra', 'src/cpu.c', '    if ((pend & -pend) == 4) idle(g); /* a interrupção do timer leva um ciclo de máquina a mais para tirar o HALT (testes tima do Gambatte) */\n', ''),
+ ('troca-de-velocidade-pausa', 'src/cpu.c', 'g->sysclk = 0; gb_tick(g, 2050); }', 'g->sysclk = 0; gb_tick(g, 2049); }'),
 ]

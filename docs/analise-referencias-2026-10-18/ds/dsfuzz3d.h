@@ -115,6 +115,7 @@ static void dsfuzz3d(uint32_t seed, int fam, demit_fn E, void *c) {
     else if (kind == 1) { /* paralelogramo: convexo */
       int32_t ax = (int32_t)(ds_rnd() % (2 * R + 1)) - R, ay = (int32_t)(ds_rnd() % (2 * R + 1)) - R, bx = (int32_t)(ds_rnd() % (2 * R + 1)) - R, by = (int32_t)(ds_rnd() % (2 * R + 1)) - R;
       nv = 4; px[0] = cx + ax; py[0] = cy + ay; px[1] = cx + bx; py[1] = cy + by; px[2] = cx - ax; py[2] = cy - ay; px[3] = cx - bx; py[3] = cy - by;
+      if (getenv("D3_CONCAVE")) for (int v = 0; v < 4; v++) { px[v] = cx + (int32_t)(ds_rnd() % (2 * R + 1)) - R; py[v] = cy + (int32_t)(ds_rnd() % (2 * R + 1)) - R; } /* quadriláteros quaisquer: côncavos ou com os lados cruzados */
     } else if (kind == 2) { /* tira de triângulos em zigue-zague */
       nv = 3 + ds_rnd() % 4; int32_t dx = R / 2, ox = (int32_t)(ds_rnd() % (R + 1)) - R / 2, oy = (int32_t)(ds_rnd() % (R + 1)) - R / 2;
       for (int v = 0; v < nv; v++) { px[v] = cx - R + v * dx + (v & 1) * ox; py[v] = cy + (v & 1) * R / 2 + (v & 1 ? oy : 0) + (int32_t)(ds_rnd() % 64); }

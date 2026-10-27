@@ -27,6 +27,12 @@ void speed_hud(double spd, char *out, size_t n);
 void apply_volume(int16_t *buf, int frames, int volume);
 int make_beep(int16_t *out, int max_frames, int volume); /* bipe de 100 ms no volume escolhido; devolve os quadros estéreo escritos */
 
+/* Inicia o SDL (vídeo, eventos e controles). O áudio entra à parte: sem som o jogo abre mudo, em vez de nem abrir. */
+bool sdl_start(void);
+/* --scale N: o número limitado a MAX_SCALE (0 se não for número ou for negativo); mais que isso estoura a conta do tamanho da janela. */
+enum { MAX_SCALE = 32 };
+int scale_arg(const char *s);
+
 /* Perfil (--perfil N): cada perfil tem o seu save. */
 extern int g_profile;
 void profile_path(char *out, size_t n, const char *path, int profile);

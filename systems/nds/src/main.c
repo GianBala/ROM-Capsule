@@ -111,10 +111,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
   /* ID da janela (antes do SDL_Init, que é quando o SDL lê isso) = pokemon-<jogo>.desktop, para a barra de tarefas achar o ícone */
   SDL_setenv("SDL_VIDEO_WAYLAND_WMCLASS", GAME_ID, 0);
   SDL_setenv("SDL_VIDEO_X11_WMCLASS", GAME_ID, 0);
-  if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS | SDL_INIT_GAMECONTROLLER) != 0) {
-    fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
-    return 1;
-  }
+  if (!sdl_start()) return 1;
   SDL_SetHint(SDL_HINT_APP_NAME, GAME_NAME);
   SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
   char cfg_buf[1100];
@@ -140,12 +137,13 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
     SDL_Surface *ic = SDL_CreateRGBSurfaceWithFormatFrom((void *)ICON_RGBA, 64, 64, 32, 64 * 4, SDL_PIXELFORMAT_RGBA32);
     if (ic) { SDL_SetWindowIcon(win, ic); SDL_FreeSurface(ic); }
   }
-  SDL_Renderer *ren = win ? SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED) : NULL;
+  SDL_Renderer *ren = win ? SDL_CreateRenderer(win, -1, 0) : NULL; /* sem exigir aceleração: o SDL prefere o acelerado e cai para o de software (VM sem 3D, desktop remoto) */
   if (!ren) { fprintf(stderr, "SDL window/renderer: %s\n", SDL_GetError()); return 1; }
   SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
   SDL_Texture *tex_sharp = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, SCREEN_W, 2 * SCREEN_H);
   SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
   SDL_Texture *tex_smooth = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, SCREEN_W, 2 * SCREEN_H);
+  if (!tex_sharp || !tex_smooth) { fprintf(stderr, "SDL texture: %s\n", SDL_GetError()); return 1; }
   SDL_Cursor *cur_arrow = SDL_GetDefaultCursor(), *cur_cross = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_CROSSHAIR);
 
   SDL_AudioSpec want = {.freq = 44100, .format = AUDIO_S16SYS, .channels = 2, .samples = 512}, have;
@@ -353,7 +351,7 @@ int main(int argc, char **argv) {
     const char *a = argv[i];
     if (!strcmp(a, "--headless")) hl = true;
     else if (!strcmp(a, "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
-    else if (!strcmp(a, "--scale") && i + 1 < argc) scale = atoi(argv[++i]);
+    else if (!strcmp(a, "--scale") && i + 1 < argc) scale = scale_arg(argv[++i]);
     else if (!strcmp(a, "--save") && i + 1 < argc) sav = argv[++i];
     else if (!strcmp(a, "--config") && i + 1 < argc) config = argv[++i];
     else if (!strcmp(a, "--clock") && i + 1 < argc) {

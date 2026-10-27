@@ -543,6 +543,26 @@ int main(void) {
     remove(CFG);
   }
 
+  puts("== janela: sem aceleração de vídeo, sem som, --scale absurdo");
+  CHECK(scale_arg("3") == 3 && scale_arg("0") == 0 && scale_arg("-3") == 0 && scale_arg("abc") == 0, "--scale: número normal passa; negativo e texto viram 0 (tamanho padrão)");
+  CHECK(scale_arg("2000000000") == MAX_SCALE && scale_arg("99999999999999999999") == MAX_SCALE, "--scale: um número absurdo é limitado (a conta do tamanho da janela não estoura)");
+  /* o driver de vídeo dummy só tem o renderizador de software, e um driver de áudio que não existe faz o SDL_Init de áudio falhar: o jogo tem de abrir assim mesmo */
+  SDL_setenv("SDL_AUDIODRIVER", "nonexistent", 1);
+  g_link_cli = 0; /* nada de conexão com um jogo aberto de verdade */
+  {
+    static Machine w;
+    char rom[96], sav[96];
+    snprintf(rom, sizeof rom, "/tmp/" GAME_BIN "_window_test_%d.gba", (int)getpid());
+    snprintf(sav, sizeof sav, "/tmp/" GAME_BIN "_window_test_%d.sav", (int)getpid());
+    static uint8_t zeros[0x200];
+    FILE *rf = fopen(rom, "wb"); fwrite(zeros, 1, sizeof zeros, rf); fclose(rf);
+    CHECK(m_load(&w, rom, sav), "a ROM sintética abre");
+    CHECK(window_loop(&w, 1, 3, CFG) == 0, "a janela abre e roda 3 quadros sem renderizador acelerado e sem som");
+    m_free(&w);
+    remove(rom);
+    remove(CFG);
+  }
+
   printf(fails ? "\n%d FALHA(S)\n" : "\ntodos os testes passaram\n", fails);
   return fails != 0;
 }

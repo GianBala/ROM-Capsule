@@ -20,6 +20,20 @@ Buttons button_by_name(const char *name) {
   return 0;
 }
 
+bool sdl_start(void) {
+  if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMECONTROLLER) != 0) {
+    fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
+    return false;
+  }
+  if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) fprintf(stderr, "audio disabled: %s\n", SDL_GetError()); /* SDL_OpenAudioDevice falha em seguida e o jogo segue sem som */
+  return true;
+}
+
+int scale_arg(const char *s) {
+  long v = strtol(s, NULL, 10);
+  return v > MAX_SCALE ? MAX_SCALE : v < 0 ? 0 : (int)v;
+}
+
 /* Controles (SDL_GameController: Xbox, PlayStation, 8BitDo...). Teclado e controles somam o estado. */
 static SDL_GameController *pads[MAX_PADS];
 

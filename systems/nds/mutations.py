@@ -142,4 +142,5 @@ M = [
  ('rom-arm7-fora-do-arquivo', 'src/sys.c', ' || (uint64_t)a7_rom + a7_size > n->rom_size) {', ' || 0) {'),
  ('layout-janela-minima-vertical', 'src/layout.c', '*h = lh > 360 ? lh : 360;', '*h = 360;'),
  ('layout-janela-minima-lado-a-lado', 'src/layout.c', '*w = lw > 320 ? lw : 320;', '*w = 320;'),
+ ('janela-so-acelerada', 'src/main.c', 'SDL_CreateRenderer(win, -1, 0)', 'SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED)'),
 ]

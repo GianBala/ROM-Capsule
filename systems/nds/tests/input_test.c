@@ -627,6 +627,26 @@ int main(void) {
     remove(CFG);
   }
 
+  puts("== janela: sem aceleração de vídeo, sem som, --scale absurdo");
+  CHECK(scale_arg("3") == 3 && scale_arg("0") == 0 && scale_arg("-3") == 0 && scale_arg("abc") == 0, "--scale: número normal passa; negativo e texto viram 0 (tamanho padrão)");
+  CHECK(scale_arg("2000000000") == MAX_SCALE && scale_arg("99999999999999999999") == MAX_SCALE, "--scale: um número absurdo é limitado (a conta do tamanho da janela não estoura)");
+  /* o driver de vídeo dummy só tem o renderizador de software, e um driver de áudio que não existe faz o SDL_Init de áudio falhar: o jogo tem de abrir assim mesmo */
+  SDL_setenv("SDL_AUDIODRIVER", "nonexistent", 1);
+  {
+    static NDS w;
+    char rom[96];
+    snprintf(rom, sizeof rom, "/tmp/" GAME_BIN "_window_test_%d.nds", (int)getpid());
+    uint8_t *m = calloc(1, 0x4000);
+    m[0x21] = 0x02; m[0x27] = 0x02; m[0x2B] = 0x02; m[0x2C] = 0x10; /* a ROM mínima do engine_test: ARM9 de 16 bytes em 0x200, vai para 0x02000000 */
+    FILE *rf = fopen(rom, "wb"); fwrite(m, 1, 0x4000, rf); fclose(rf);
+    free(m);
+    CHECK(nds_load_profile(&w, rom, "", 1), "a ROM sintética abre");
+    CHECK(window_loop(&w, rom, "", 1, 3, CFG) == 0, "a janela abre e roda 3 quadros sem renderizador acelerado e sem som");
+    nds_free(&w);
+    remove(rom);
+    remove(CFG);
+  }
+
   printf(fails ? "\n%d FALHA(S)\n" : "\ntodos os testes passaram\n", fails);
   return fails != 0;
 }

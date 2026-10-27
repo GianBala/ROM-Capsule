@@ -239,10 +239,12 @@ static void huff_uncomp(GBA *g) {
   uint32_t tree = src + 5, data = src + 5 + (rd8(g, src + 4) * 2 + 1);
   uint32_t node = tree, block = 0;
   uint32_t seen = 0;
-  while ((int32_t)remaining > 0) {
+  /* uma árvore sem folha alcançável nunca produziria saída: cada passo gasta um bit, e um dado de verdade não precisa de mais que 64 bits por byte de saída (árvores de verdade são rasas) */
+  uint64_t budget = ((uint64_t)remaining + 16) * 64;
+  while ((int32_t)remaining > 0 && budget) {
     uint32_t stream = rd32(g, data);
     data += 4;
-    for (int i = 0; i < 32 && (int32_t)remaining > 0; i++, stream <<= 1) {
+    for (int i = 0; i < 32 && (int32_t)remaining > 0 && budget; i++, stream <<= 1, budget--) {
       uint32_t nv = rd8(g, node), next = (node & ~1u) + (nv & 0x3F) * 2 + 2, v;
       if (stream & 0x80000000u) { if (nv & 0x40) v = rd8(g, next + 1); else { node = next + 1; continue; } }
       else { if (nv & 0x80) v = rd8(g, next); else { node = next; continue; } }
@@ -258,6 +260,7 @@ static void huff_uncomp(GBA *g) {
 static void bit_unpack(GBA *g) {
   uint32_t src = g->r[0], dst = g->r[1], info = g->r[2];
   uint32_t len = rd16(g, info), sw = rd8(g, info + 2), dw = rd8(g, info + 3), off = rd32(g, info + 4);
+  if ((sw != 1 && sw != 2 && sw != 4 && sw != 8) || (dw != 1 && dw != 2 && dw != 4 && dw != 8 && dw != 16 && dw != 32)) return; /* larguras que o BIOS aceita; as outras travariam o laço */
   bool zero = off & 0x80000000;
   off &= 0x7FFFFFFF;
   uint32_t acc = 0; int accbits = 0;

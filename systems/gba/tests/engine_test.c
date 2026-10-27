@@ -546,6 +546,19 @@ int main(void) {
     static const uint8_t hx[] = {0x11, 0x22, 0x22, 0x11, 0x11, 0x11, 0x11, 0x11, 0xEE};
     CHECK(!memcmp(g.iwram + 0x600, hx, sizeof hx), "Huffman: bits da esquerda para a direita, tamanho 5 grava 2 blocos de 32 bits");
   }
+  /* entradas inválidas: sem estes limites os laços não terminavam */
+  for (int i = 0; i < 16; i++) bus_write8(&g, 0x02000900 + i, 0xAA);
+  bus_write16(&g, 0x02000F00, 4); bus_write8(&g, 0x02000F02, 0); bus_write8(&g, 0x02000F03, 8); bus_write32(&g, 0x02000F04, 0);
+  memset(g.iwram + 0x900, 0xEE, 8);
+  g.r[0] = 0x02000900; g.r[1] = 0x03000900; g.r[2] = 0x02000F00; bios_swi(&g, 0x10);
+  CHECK(g.iwram[0x900] == 0xEE, "BitUnPack com largura de origem 0 volta sem travar e sem escrever");
+  bus_write16(&g, 0x02000F00, 16); bus_write8(&g, 0x02000F02, 8); bus_write8(&g, 0x02000F03, 3); /* 16 bytes de 3 bits dariam uma palavra de saída */
+  g.r[0] = 0x02000900; g.r[1] = 0x03000900; g.r[2] = 0x02000F00; bios_swi(&g, 0x10);
+  CHECK(g.iwram[0x900] == 0xEE, "BitUnPack com largura de destino 3 (que o BIOS não aceita) volta sem escrever");
+  bus_write32(&g, 0x02000A00, 0x00000028 | (1u << 8)); /* Huffman: 8 bits por dado, 1 byte de saída */
+  bus_write8(&g, 0x02000A04, 1);                       /* árvore de 4 bytes, todos zero: nenhuma folha */
+  g.r[0] = 0x02000A00; g.r[1] = 0x03000A00; bios_swi(&g, 0x13);
+  CHECK(g.r[0] - 0x02000A00 < 400, "Huffman cuja árvore não tem folha alcançável desiste logo (poucas palavras lidas) em vez de varrer a memória");
   bus_write16(&g, 0x02000400, 0x100); bus_write16(&g, 0x02000402, 0x100); bus_write16(&g, 0x02000404, 0);
   g.r[0] = 0x02000400; g.r[1] = 0x03000600; g.r[2] = 1; g.r[3] = 2; bios_swi(&g, 0x0F);
   CHECK(rd16(0x03000600) == 0x100 && rd16(0x03000602) == 0 && rd16(0x03000604) == 0 && rd16(0x03000606) == 0x100, "ObjAffineSet identidade: pa=pd=1");

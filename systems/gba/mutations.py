@@ -58,4 +58,6 @@ M = [
  ('save-sem-caminho-grava', 'src/bus.c', '  if (!g->sav_path[0]) { g->save_dirty = false; return; }', '  if (0) { g->save_dirty = false; return; }'),
  ('carga-eeprom-sem-liberar', 'src/bus.c', '(os cinco jogos de Pokémon do Game Boy Advance usam Flash).", rom_path); gba_free(g); return false; }', '(os cinco jogos de Pokémon do Game Boy Advance usam Flash).", rom_path); return false; }'),
  ('rtc-ponteiro-32-bits', 'src/rtc.c', '  uint64_t a = g->rtc_off_addr; /* 64 bits', '  uint32_t a = g->rtc_off_addr; /* 64 bits'),
+ ('bios-huffman-limite', 'src/bios.c', 'uint64_t budget = ((uint64_t)remaining + 16) * 64;', 'uint64_t budget = ((uint64_t)remaining + 16) * 640;'),
+ ('bios-bitunpack-destino', 'src/bios.c', '|| (dw != 1 && dw != 2 && dw != 4 && dw != 8 && dw != 16 && dw != 32)) return;', '|| 0) return;'),
 ]

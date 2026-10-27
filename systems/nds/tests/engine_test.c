@@ -2177,6 +2177,27 @@ static void review_tests(void) {
     remove(path);
   }
 
+  puts("== cabeçalho da ROM");
+  {
+    static NDS X;
+    char p[512];
+    tmp_path(p, sizeof p, "cabecalho.nds");
+    uint8_t *m = calloc(1, 0x4000);
+    m[0x21] = 0x02; m[0x27] = 0x02; m[0x2B] = 0x02; m[0x2C] = 0x10; /* ARM9: 16 bytes em 0x200, vai para 0x02000000 */
+    m[0x31] = 0x50; m[0x3C] = 4;                                   /* ARM7: 4 bytes em 0x5000, fora do arquivo de 0x4000 bytes */
+    write_file(p, m, 0x4000);
+    CHECK(!nds_load(&X, p, "") && !X.rom && strstr(X.warn, "ARM7"), "um ARM7 que passa do fim do arquivo é recusado, com aviso para o usuário");
+    m[0x3C] = m[0x3D] = m[0x3E] = m[0x3F] = 0xFF; m[0x31] = 0x20; /* ARM7 de 4 GB em 0x2000: antes a carga não terminava */
+    write_file(p, m, 0x4000);
+    CHECK(!nds_load(&X, p, ""), "um ARM7 de 4 GB é recusado na hora");
+    m[0x3C] = 4; m[0x3D] = m[0x3E] = m[0x3F] = 0;
+    write_file(p, m, 0x4000);
+    CHECK(nds_load(&X, p, ""), "um ARM7 que cabe no arquivo abre");
+    nds_free(&X);
+    free(m);
+    remove(p);
+  }
+
   puts("== duas janelas com o mesmo save");
   {
     static NDS A, B;

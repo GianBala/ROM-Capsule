@@ -550,8 +550,10 @@ bool nds_load_profile(NDS *n, const char *rom_path, const char *sav_path, int pr
   if (n->rom == MAP_FAILED) { n->rom = NULL; perror("mmap"); return false; }
   memcpy(n->rom_hdr, n->rom, 0x200);
   uint32_t a9_size = rd32le(n->rom_hdr + 0x2C), a9_rom = rd32le(n->rom_hdr + 0x20);
-  if ((uint64_t)a9_rom + a9_size > n->rom_size || a9_size == 0) {
+  uint32_t a7_size = rd32le(n->rom_hdr + 0x3C), a7_rom = rd32le(n->rom_hdr + 0x30);
+  if ((uint64_t)a9_rom + a9_size > n->rom_size || a9_size == 0 || (uint64_t)a7_rom + a7_size > n->rom_size) { /* os dois binários têm de caber no arquivo */
     fprintf(stderr, "%s: não parece uma ROM de Nintendo DS\n", rom_path);
+    snprintf(n->warn, sizeof n->warn, "Não foi possível abrir %s.\n\nO arquivo não parece uma ROM de Nintendo DS (o cabeçalho aponta o código do ARM9 ou do ARM7 para fora do arquivo).", rom_path);
     munmap(n->rom, n->rom_size);
     n->rom = NULL;
     return false;
@@ -562,7 +564,12 @@ bool nds_load_profile(NDS *n, const char *rom_path, const char *sav_path, int pr
     n->rom = NULL;
     return false;
   }
-  g3_init(n);
+  if (!g3_init(n)) {
+    fprintf(stderr, "%s: memória insuficiente\n", rom_path);
+    snprintf(n->warn, sizeof n->warn, "Não foi possível abrir %s.\n\nMemória insuficiente para o 3D.", rom_path);
+    nds_free(n);
+    return false;
+  }
   fw_init(n);
   cart_init(n);
   nds_boot(n);

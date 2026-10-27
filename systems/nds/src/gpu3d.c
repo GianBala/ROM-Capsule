@@ -90,7 +90,7 @@ static inline int32_t sx16(uint32_t v) { return (int16_t)v; }
 /* os produtos do aparelho são de 32 bits e dão a volta */
 static inline int32_t wrap(int64_t v) { return (int32_t)(uint32_t)(uint64_t)v; }
 
-void g3_init(NDS *n) {
+bool g3_init(NDS *n) {
   Gpu3D *g = &n->g3;
   memset(g, 0, sizeof *g);
   for (int b = 0; b < 2; b++) {
@@ -99,6 +99,7 @@ void g3_init(NDS *n) {
   }
   g->rlist = calloc(MAX_POLYS, sizeof(Poly *));
   g->tvtx = calloc(4, sizeof(Vtx));
+  if (!g->vram[0] || !g->vram[1] || !g->pram[0] || !g->pram[1] || !g->rlist || !g->tvtx) { g3_free(n); return false; }
   memcpy(g->proj, IDENT, 64); memcpy(g->pos, IDENT, 64); memcpy(g->vec, IDENT, 64); memcpy(g->tex, IDENT, 64);
   memcpy(g->clip, IDENT, 64);
   memcpy(g->proj_stack, IDENT, 64); memcpy(g->tex_stack, IDENT, 64);
@@ -108,6 +109,7 @@ void g3_init(NDS *n) {
   g->zero_dot_w = 0xFFFFFF;
   g->clear_color = 0x3F000000;
   g->clear_depth = 0x7FFF;
+  return true;
 }
 
 void g3_free(NDS *n) {

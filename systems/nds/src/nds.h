@@ -372,7 +372,7 @@ void ppu_prerender_objs(NDS *n, int y);      /* desenha os objetos da linha y (n
 void ppu_update_windows(NDS *n, int line); /* no começo de cada linha, também nas de VBlank */
 void ppu_vblank(NDS *n);
 /* gpu3d.c */
-void g3_init(NDS *n);
+bool g3_init(NDS *n); /* false se faltou memória (o 3D fica liberado) */
 void g3_free(NDS *n);
 void g3_fifo_write(NDS *n, uint32_t v);
 void g3_cmd_write(NDS *n, int cmd, uint32_t v);

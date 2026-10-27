@@ -139,4 +139,5 @@ M = [
  ('save-cem-copias-sobrescreve', 'src/cart.c', 'if (i < 100 && rename(n->sav_path, to) == 0) {', 'if (rename(n->sav_path, to) == 0) {'),
  ('timer-byte-reload-arm9', 'src/mem.c', 'timer_write_reload(n, 0, t, (uint16_t)((n->timer[0][t].reload & ~mask) | (v & mask)));', 'timer_write_reload(n, 0, t, (uint16_t)v);'),
  ('timer-byte-controle-arm7', 'src/mem.c', 'timer_write_ctrl(n, 1, t, (uint16_t)((n->timer[1][t].cnt & ~(mask >> 16)) | ((v & mask) >> 16)));', 'timer_write_ctrl(n, 1, t, (uint16_t)(v >> 16));'),
+ ('rom-arm7-fora-do-arquivo', 'src/sys.c', ' || (uint64_t)a7_rom + a7_size > n->rom_size) {', ' || 0) {'),
 ]

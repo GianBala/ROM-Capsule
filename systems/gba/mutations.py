@@ -60,4 +60,9 @@ M = [
  ('rtc-ponteiro-32-bits', 'src/rtc.c', '  uint64_t a = g->rtc_off_addr; /* 64 bits', '  uint32_t a = g->rtc_off_addr; /* 64 bits'),
  ('bios-huffman-limite', 'src/bios.c', 'uint64_t budget = ((uint64_t)remaining + 16) * 64;', 'uint64_t budget = ((uint64_t)remaining + 16) * 640;'),
  ('bios-bitunpack-destino', 'src/bios.c', '|| (dw != 1 && dw != 2 && dw != 4 && dw != 8 && dw != 16 && dw != 32)) return;', '|| 0) return;'),
+ ('bios-reset-sempre-em-branco', 'src/bios.c', '  bus_write16(g, 0x04000000, 0x0080);\n  if (f & 1) memset', '  if (f & 1) memset'),
+ ('bios-reset-serial', 'src/bios.c', 'bus_write16(g, 0x04000134, 0x8000);', 'bus_write16(g, 0x04000134, 0x0000);'),
+ ('bios-reset-onda', 'src/bios.c', 'apu_ram_reset(g); memset(g->apu.wave, 0, sizeof g->apu.wave);', 'apu_ram_reset(g);'),
+ ('bios-reset-temporizadores', 'src/bios.c', 'for (uint32_t o = 0x100; o < 0x110; o += 2)', 'for (uint32_t o = 0x100; o < 0x100; o += 2)'),
+ ('bios-reset-ie', 'src/bios.c', '    bus_write16(g, 0x04000200, 0);\n', ''),
 ]

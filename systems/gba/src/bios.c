@@ -309,15 +309,34 @@ static void affine_set(GBA *g, bool bg) {
   }
 }
 
+/* RegisterRamReset, conferido contra o mGBA com o mesmo estado sujo: a chamada sempre deixa o vídeo em branco forçado (DISPCNT = 0x0080), os bits de memória limpam as memórias,
+ * o 0x20 devolve a porta serial ao modo de uso geral, o 0x40 apaga o som (inclusive a RAM de onda) e o 0x80 zera os registradores de vídeo, os de DMA e de temporizador (que desligam
+ * os canais), a porta serial multi-jogador, o IE, o IME e o WAITCNT. */
 static void ram_reset(GBA *g) {
   uint32_t f = g->r[0];
+  bus_write16(g, 0x04000000, 0x0080);
   if (f & 1) memset(g->ewram, 0, sizeof g->ewram);
   if (f & 2) memset(g->iwram, 0, sizeof g->iwram - 0x200);
   if (f & 4) memset(g->pal, 0, sizeof g->pal);
   if (f & 8) memset(g->vram, 0, sizeof g->vram);
   if (f & 16) memset(g->oam, 0, sizeof g->oam);
-  if (f & 0x80) { memset(g->io, 0, 0x60); g->io[0] = 0x80; g->io[0x21] = g->io[0x27] = g->io[0x31] = g->io[0x37] = 0x01; } /* registradores de vídeo: tela em branco forçado; matrizes de BG2 e BG3 em identidade (PA = PD = 0x100) */
-  if (f & 0x40) apu_ram_reset(g);
+  if (f & 0x20) { /* porta serial: SIOMULTI0/1, SIOCNT = 0x0004, SIOMLT_SEND e RCNT = 0x8000 (modo de uso geral) */
+    bus_write32(g, 0x04000120, 0);
+    bus_write16(g, 0x04000128, 0x0004);
+    bus_write16(g, 0x0400012A, 0);
+    bus_write16(g, 0x04000134, 0x8000);
+  }
+  if (f & 0x40) { apu_ram_reset(g); memset(g->apu.wave, 0, sizeof g->apu.wave); }
+  if (f & 0x80) {
+    memset(g->io, 0, 0x60); g->io[0] = 0x80; g->io[0x21] = g->io[0x27] = g->io[0x31] = g->io[0x37] = 0x01; /* registradores de vídeo: tela em branco forçado; matrizes de BG2 e BG3 em identidade (PA = PD = 0x100) */
+    for (uint32_t o = 0xB0; o < 0xE0; o += 2) bus_write16(g, 0x04000000 + o, 0);   /* os quatro canais de DMA (o controle zero desliga) */
+    for (uint32_t o = 0x100; o < 0x110; o += 2) bus_write16(g, 0x04000000 + o, 0); /* os quatro temporizadores */
+    bus_write32(g, 0x04000120, 0);
+    bus_write16(g, 0x0400012A, 0);
+    bus_write16(g, 0x04000200, 0);
+    bus_write16(g, 0x04000204, 0);
+    bus_write16(g, 0x04000208, 0);
+  }
 }
 
 /* true = a instrução termina normalmente; false = repetir (esperando uma interrupção) */

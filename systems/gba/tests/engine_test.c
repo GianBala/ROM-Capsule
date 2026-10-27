@@ -589,6 +589,25 @@ int main(void) {
     CHECK(IO16(g, 0x20) == 0x100 && IO16(g, 0x26) == 0x100 && IO16(g, 0x30) == 0x100 && IO16(g, 0x36) == 0x100 &&
           IO16(g, 0x22) == 0 && IO16(g, 0x24) == 0 && IO16(g, 0x32) == 0 && IO16(g, 0x34) == 0, "RegisterRamReset: matrizes de BG2 e BG3 em identidade, o resto do vídeo zerado");
   }
+  /* RegisterRamReset por bit e SoftReset, como no mGBA com o mesmo estado sujo (cpu/gba/rst_gba_*) */
+  reset();
+  bus_write16(&g, 0x04000000, 0x1F40);
+  g.r[0] = 0x01; bios_swi(&g, 1);
+  CHECK(R16(&g, 0) == 0x0080, "RegisterRamReset sempre deixa o vídeo em branco forçado (DISPCNT = 0x0080), mesmo sem o bit de registradores");
+  reset();
+  bus_write16(&g, 0x04000134, 0x4140); bus_write16(&g, 0x0400012A, 0x1234); bus_write16(&g, 0x04000120, 0x5678);
+  g.r[0] = 0x20; bios_swi(&g, 1);
+  CHECK(R16(&g, 0x134) == 0x8000 && g.io[0x128] == 0x04 && R16(&g, 0x120) == 0, "RegisterRamReset, bit da porta serial: RCNT = 0x8000 (uso geral), SIOCNT = 0x0004 (guardado; a leitura do bit SI é outro assunto), SIOMULTI0 zerado");
+  reset();
+  apu_write8(&g, 0x84, 0x80); apu_write8(&g, 0x90, 0x77); apu_write8(&g, 0x9F, 0x55);
+  g.r[0] = 0x40; bios_swi(&g, 1);
+  CHECK(apu_read8(&g, 0x90) == 0 && apu_read8(&g, 0x9F) == 0 && apu_read8(&g, 0x84) == 0, "RegisterRamReset, bit do som: a RAM de onda também é apagada e o som mestre desliga");
+  reset();
+  bus_write16(&g, 0x04000100, 0xFFF0); bus_write16(&g, 0x04000102, 0x0080); /* o temporizador 0 ligado */
+  bus_write16(&g, 0x040000BA, 0x0001); bus_write16(&g, 0x04000200, 0x3FFF); bus_write16(&g, 0x04000208, 1); bus_write16(&g, 0x04000204, 0x4317);
+  g.r[0] = 0x80; bios_swi(&g, 1);
+  CHECK(R16(&g, 0x102) == 0 && !(g.io[0x103] & 0x80) && R16(&g, 0xBA) == 0, "RegisterRamReset, bit dos demais registradores: os temporizadores e os canais de DMA são zerados (desligados)");
+  CHECK(R16(&g, 0x200) == 0 && R16(&g, 0x208) == 0 && g.io[0x204] == 0 && g.io[0x205] == 0, "...e também o IE, o IME e o WAITCNT");
   puts("== vídeo");
   sio_load(&SA, "matriz");
   CHECK(IO16(SA, 0x20) == 0x100 && IO16(SA, 0x26) == 0x100 && IO16(SA, 0x30) == 0x100 && IO16(SA, 0x36) == 0x100 && IO16(SA, 0x22) == 0 && IO16(SA, 0x24) == 0,

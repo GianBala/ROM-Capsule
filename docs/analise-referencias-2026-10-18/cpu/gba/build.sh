@@ -9,3 +9,5 @@ cc -O2 -w $D -I$MG/mgba/include -I$MG/build/include iomask_mgba.c $MG/build/libm
 cc -O2 -w -I$R/systems/gba/src -I$R/common/src -I$R/build/gen/FireRed -I. iomask_ours.c $R/systems/gba/src/{apu,bios,bus,cpu,ppu,save,serial,rtc}.c $R/common/src/{clock,link}.c -o iomask_ours -lm 2>&1 | grep error
 cc -O2 -w $D -I$MG/mgba/include -I$MG/build/include swi_gba_mgba.c $MG/build/libmgba.a -lm -lpthread -o swi_gba_mgba -I. 2>&1 | grep error
 cc -O2 -w -I$R/systems/gba/src -I$R/common/src -I$R/build/gen/FireRed -I. swi_gba_ours.c $R/systems/gba/src/{apu,bios,bus,cpu,ppu,save,serial,rtc}.c $R/common/src/{clock,link}.c -o swi_gba_ours -lm 2>&1 | grep error
+cc -O2 -w $D -I$MG/mgba/include -I$MG/build/include rst_gba_mgba.c $MG/build/libmgba.a -lm -lpthread -o rst_gba_mgba -I. 2>&1 | grep error
+cc -O2 -w -I$R/systems/gba/src -I$R/common/src -I$R/build/gen/FireRed -I. rst_gba_ours.c $R/systems/gba/src/{apu,bios,bus,cpu,ppu,save,serial,rtc}.c $R/common/src/{clock,link}.c -o rst_gba_ours -lm 2>&1 | grep error

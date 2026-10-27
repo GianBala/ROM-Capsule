@@ -17,6 +17,7 @@ São rascunhos: servem para repetir a medida, não como interface estável.
 | `dmagen.h`, `dma_mgba.c`, `dma_ours.c`, `dmacmp.py`, `dmadet.py`, `dmaone.sh`, `rundma.sh` | DMA com configuração sorteada: resultado na memória, ciclos, IF e registradores |
 | `tmr_mgba.c`, `tmr_ours.c`, `tmrcmp.py`, `rtm.sh` | programas de temporizador (prescaler, cascata, recarga, leitura do contador) |
 | `swigen.h`, `swi_gba_*.c`, `swicmp.py`, `swicyc.py`, `swireg.py`, `switab.py` | chamadas do BIOS (resultado, memória, ciclos); descompressão LZ77, RL, Huffman e diferença |
+| `rstgen.h`, `rst_gba_*.c`, `rstcmp.sh` | (27/10/2026) `RegisterRamReset` por bit (1, 2, 4, 8, 0x10, 0x20, 0x40, 0x80, 0xFF) e `SoftReset` com o seletor em `0x03007FFA`: o mesmo estado sujo nos dois lados, e o que sobra nos registradores de E/S, nas memórias e no PC |
 | `iofuzz_gba.h`, `io_gba_*.c`, `iomask_*.c` | leitura dos registradores de E/S depois de escrever 0, FFFF, AAAA e 5555 |
 | `irq_*.c`, `vt_*.c`, `vstall_mgba.c` | entrada de interrupção; acessos à VRAM durante o desenho (espera até o encaixe livre) |
 

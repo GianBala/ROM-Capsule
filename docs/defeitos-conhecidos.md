@@ -115,8 +115,8 @@ nome; os novos têm IDs próprios. **Em 20/10 quase todos foram feitos**: o esta
 
 ## Outras lacunas observadas
 
-- **Restaurar padrões não sincroniza o link nem o relógio em execução:** o menu volta `link = ligado` e o relógio ao do PC, mas só chama `link_enable` para `MR_LINK` e
-  `clock_engine_apply` para `MR_CLOCK`; se o cabo estava desligado (ou o relógio fixado num horário), a configuração mostra o padrão enquanto o motor continua com o valor antigo
+- **Restaurar padrões não sincroniza o link nem o relógio em execução:** o menu volta `link = desligado` e o relógio ao do PC, mas só chama `link_enable` para `MR_LINK` e
+  `clock_engine_apply` para `MR_CLOCK`; se o cabo estava ligado (ou o relógio fixado num horário), a configuração mostra o padrão enquanto o motor continua com o valor antigo
   até outra ação. (O item do relógio foi achado na validação, não nos relatórios.)
 - **Erros ao salvar as configurações são descartados** (`menu.c`, o retorno de `settings_save` é ignorado), e há truncamento de caminhos longos
   sem diagnóstico.

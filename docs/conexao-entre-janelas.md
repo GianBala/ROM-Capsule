@@ -9,7 +9,8 @@ nem verificáveis aqui, e o código foi removido.
 1. Abra um jogo e, noutra janela, abra o mesmo jogo com `--perfil 2` (no AppImage: botão direito no ícone, "Abrir perfil 2"). Cada perfil
    tem o seu save. Também funciona com dois jogos diferentes da mesma geração (Red e Blue, por exemplo), mas só jogos iguais foram trocados
    de verdade (ver [Verificação](#verificação)).
-2. A conexão vem ligada (menu: "Cabo link"). O título da janela mostra o estado: "aguardando outro jogo" ou "conectado com <jogo>".
+2. A conexão vem **desligada**: nas duas janelas, abra o menu (Esc) e ligue "Cabo link" (a escolha fica gravada em `settings.cfg`; ou abra com `--link`). Ligada, o título da janela mostra o
+   estado: "aguardando outro jogo" ou "conectado com <jogo>"; desligada, não aparece aviso nenhum.
 3. Dentro do jogo, vá ao local de troca (Cable Club, sala de troca, balcão da troca) nas duas janelas e siga o fluxo da geração (abaixo).
 4. `--no-link` desliga a conexão naquela janela; `--link` a liga e vale mais que o arquivo de configurações.
 

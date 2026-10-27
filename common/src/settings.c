@@ -29,7 +29,7 @@ void settings_defaults(Settings *s) {
   s->volume = 100;
   s->clock = s->clock_keep = (ClockCfg){false, 0};
 #if HAS_LINK
-  s->link = true;
+  s->link = false; /* desligada até o jogador ligar no menu: ligada, o título mostra "aguardando outro jogo" mesmo para quem não vai trocar nada */
 #endif
 #if HAS_SCREENS
   s->layout = LAYOUT_VERTICAL;

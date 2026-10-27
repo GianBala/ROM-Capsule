@@ -30,6 +30,8 @@ Todos a partir da raiz do projeto. `GAME` é o nome da pasta sem `Pokemon-` (Red
 | `./Pokemon-Red/jogar` | compila se faltar e abre; `ROM=outra.gb ./jogar --scale 3` |
 | `make GAME=Red appimage` | monta `Pokemon-Red/dist/PokemonRed.AppImage` |
 | `make appimages` | monta os 20 |
+| `make GAME=Red windows` | monta `Pokemon-Red/dist/PokemonRed.exe` (Windows; veja [O executável do Windows](#o-executável-do-windows)) |
+| `make windows-exes` | monta os 20 `.exe` |
 | `make GAME=Red icon` | regera `assets/<binário>.png` e `icon.h` a partir de `assets/<binário>-src.png` |
 | `make GAME=Red icon-check` | confere o contraste do ícone (ver abaixo) |
 | `make all-games` | compila os 20 |
@@ -95,6 +97,8 @@ Dados do sistema, lidos pelo Makefile:
 | `build/<sistema>/` | binários dos testes do sistema |
 | `build/gba-tests/`, `build/gbc-tests/`, `build/nds-tests/` | ROMs de teste baixadas (ignoradas pelo git) |
 | `build/tools/appimagetool/` | o `appimagetool` baixado e conferido |
+| `build/tools/sdl2-mingw/` | a SDL2 para MinGW baixada e conferida (só no empacotamento do Windows) |
+| `Pokemon-<Jogo>/build/win/` | o `.exe` de desenvolvimento (`<binário>.exe`) e os recursos (`res.o`, `icon.ico`, manifesto) |
 
 `Pokemon-<Jogo>/icon.h` e `assets/<binário>.png` são gerados por `make GAME=<Jogo> icon` e ficam na pasta do jogo (não em `build/`) porque
 o ícone é parte do jogo.
@@ -151,6 +155,103 @@ O AppImage carrega a ROM comprimida (squashfs/zstd); o jogo lê a ROM direto de 
 | `ROM não encontrado` | a ROM não está em `Pokemon-<Jogo>/rom/<ROM do game.conf>` |
 | o AppImage não abre | falta `libfuse2` (`libfuse2t64` no Ubuntu 24.04) |
 | `ModuleNotFoundError: PIL` | `sudo apt install python3-pil` |
+
+## O executável do Windows
+
+`make GAME=<Jogo> windows` chama `common/scripts/windows.sh <Jogo>` e gera `Pokemon-<Jogo>/dist/<Jogo>.exe` (o nome vem de `APPIMAGE` sem
+`.AppImage`; `PokemonRed.exe`). É a mesma experiência do AppImage: **um arquivo só**, com a SDL2 ligada dentro e a ROM embutida; abrir com duplo
+clique já joga. Uso pessoal, como o AppImage: o `.exe` contém a ROM, então não o distribua.
+
+### Pré-requisitos
+
+| Onde você compila | O que instalar |
+| --- | --- |
+| Linux (cross-compilação) | `sudo apt install gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 make python3 python3-pil curl` |
+| Windows (MSYS2, shell **MINGW64**) | `pacman -S make mingw-w64-x86_64-gcc mingw-w64-x86_64-binutils mingw-w64-x86_64-python-pillow curl tar` |
+
+No MSYS2 abra o shell "MSYS2 MINGW64" (não o "MSYS" nem o Git Bash: o `gcc` do MinGW falha sem mensagem se o `PATH` tiver outras DLLs do
+MinGW na frente). Para rodar o `.exe` basta o Windows 10 x64: a conexão entre janelas precisa dos sockets Unix da versão 1803, e caminhos com acento (como a pasta do usuário) precisam do UTF-8 como página de código, da 1903.
+
+### O que o script faz
+
+1. Baixa a SDL2 2.30.11 de desenvolvimento para MinGW (`libsdl-org/SDL`) para `build/tools/sdl2-mingw/` se faltar, e confere o SHA-256
+   `0590db0a47b564aab92499ed03eaa75db9aee17c371080caa3b05df9d49d9ff9`.
+2. Compila o jogo com `make GAME=<Jogo> build-win` (`x86_64-w64-mingw32-gcc`, `-static`, SDL2 estática, sem DLLs ao lado). Antes,
+   `common/scripts/winres.sh` gera `Pokemon-<Jogo>/build/win/res.o` com o ícone do arquivo (`.ico` feito de `assets/<binário>.png`), as informações
+   de versão e o manifesto.
+3. Acrescenta ao fim do `.exe` a ROM e um trailer de 40 bytes (`PKNPACK1`, tamanho, extensão, início do SHA-256 da ROM), em `dist/`.
+4. No Windows, roda `<Jogo>.exe --integrate`, que cria os atalhos do menu Iniciar.
+
+Outra ROM: `ROMFILE=/caminho/outra.gb make GAME=Red windows`. Executável de desenvolvimento, sem ROM embutida e com console:
+`make GAME=Red build-win WIN_SUBSYS=-mconsole` (gera `Pokemon-Red/build/win/pokered.exe`, que recebe a ROM na linha de comando como no Linux).
+
+### O que o `.exe` faz ao abrir (o papel do `AppRun`)
+
+`common/src/winpack.c`, chamado no começo do `main`:
+
+- se não houver ROM embutida, não faz nada (executável de desenvolvimento);
+- **extrai a ROM** na primeira vez para `%LOCALAPPDATA%\<DIR>\rom-<id>.<extensão>` (arquivo temporário e troca atômica; nas próximas vezes só
+  confere o tamanho; ROMs de versões antigas do `.exe` são apagadas). O DS lê a ROM por mapeamento de arquivo, então ela precisa existir como arquivo;
+- **integra com o desktop**, a cada execução e sem repetir trabalho: cria `%APPDATA%\Microsoft\Windows\Start Menu\Programs\<Nome>.lnk` e
+  `<Nome> (perfil 2).lnk` (`--perfil 2`), o equivalente do `.desktop` com a ação "Abrir perfil 2"; se o `.exe` mudar de pasta, o próximo clique
+  corrige os atalhos. O ícone do arquivo e da barra de tarefas vem do recurso embutido;
+- cria `%APPDATA%\<DIR>\` (a mesma pasta de `SDL_GetPrefPath`, onde ficam `settings.cfg` e os perfis) e executa o jogo com
+  `<ROM extraída> --save %APPDATA%\<DIR>\<ID>.sav <argumentos recebidos>`;
+- `--integrate` só integra e sai; `--unintegrate` apaga os dois atalhos e sai (no Linux é apagar o `.desktop` à mão).
+
+Aberto de um terminal, o `.exe` (que é um programa de janela) tenta ligar a saída ao terminal; com a saída redirecionada, respeita o redirecionamento.
+Erros ao extrair a ROM aparecem numa caixa de mensagem.
+
+### Diferenças em relação ao AppImage
+
+| | AppImage | `.exe` |
+| --- | --- | --- |
+| compressão da ROM | squashfs/zstd (DS: 25 a 137 MiB) | nenhuma: o `.exe` tem o tamanho da ROM mais ~2 MiB (o DS de 128 MiB dá ~130 MiB) |
+| ROM em uso | lida direto do squashfs | extraída uma vez (e ocupa o disco duas vezes: no `.exe` e em `%LOCALAPPDATA%`) |
+| saves e configurações | `~/.local/share/<DIR>/` | `%APPDATA%\<DIR>\` |
+| trava de save (duas janelas, mesmo save) | `flock` | `LockFileEx` (`common/src/compat.c`) |
+| conexão entre janelas | socket Unix `SOCK_SEQPACKET` em `$XDG_RUNTIME_DIR`, só o mesmo usuário (`SO_PEERCRED`) | socket Unix `SOCK_STREAM` do Winsock em `%LOCALAPPDATA%\pokemon-native\`, com as mensagens remontadas (tamanho fixo); só o mesmo usuário pela permissão da pasta do perfil |
+| ação "perfil 2" | `.desktop` | segundo atalho do menu Iniciar |
+
+A camada `common/src/compat.h`/`compat.c` dá ao Windows os nomes POSIX que o motor usa (`flock`, `mmap`, `fsync`, `rename` que troca o
+destino, `gmtime_r`), de modo que as linhas que gravam o save e abrem a ROM são as mesmas nos dois sistemas. O manifesto do `.exe` liga o UTF-8 como
+página de código (caminhos com acento funcionam em `fopen`) e o DPI por monitor (a janela fica nítida com ampliação de tela).
+
+### O que foi verificado e o que não foi
+
+Verificado em 27/10/2026, num Windows 11 x64, compilando com o MSYS2 (gcc 15.1):
+
+| Verificação | Resultado |
+| --- | --- |
+| compilação dos 20 jogos (`make GAME=<Jogo> build-win`) | sem avisos |
+| capturas sem janela dos 20 jogos com as ROMs reais (o roteiro de `capturas.sh`: 1400 quadros, 3 imagens por jogo) comparadas com `docs/referencia/SHA256SUMS`, gerado no Linux | **60 de 60 hashes idênticos**: o Windows desenha exatamente o que o Linux desenha |
+| ROMs de teste de terceiros (harnesses compilados com o `gcc` do MinGW) | Game Boy 72/72, Color 95/95, GBA todas, DS 23/23 |
+| `.exe` empacotados com ROM real (Red, Gold, FireRed, Diamond, Black), abertos com janela por 600 quadros | saem com código 0 em 10,5 s (tempo real); título da janela certo; ROM extraída idêntica à original (SHA-256); segunda abertura do Black (256 MiB) em 1,3 s, sem reextrair |
+| `.exe` com ROM sintética | save e trava na pasta certa, atalhos do menu Iniciar com acento, segunda janela com o mesmo save recusada |
+| áudio | SDL com WASAPI abre 44100 Hz estéreo (parâmetros do jogo) e consome a fila de amostras |
+| controles | o subsistema de controles inicia e aceita um joystick virtual (a lógica de mapeamento é o código comum, coberta pelos testes do Linux) |
+| conexão entre janelas, `link.c` real, dois processos | 4.000.000 de mensagens em ordem, sem perda nem corrupção; um terceiro jogo é recusado com "Conexão ocupada" sem afetar o par |
+| conexão com jogos reais: Red e Blue (GB), FireRed e LeafGreen (GBA) | "Conectado com ...", rodam 3000/1500 quadros, a despedida chega ao outro lado |
+
+**Não verificado:** o `windows.sh` num Linux (a cross-compilação), a troca de Pokémon completa entre duas janelas (o handshake e o fluxo de
+dados foram testados, mas não uma troca jogada na tela), um controle físico e o som aos ouvidos, a suíte do repositório (`make test`, mutações,
+`e2e`) no Windows (os testes usam `socketpair`, `mkdtemp` e Xephyr, só do Linux; os harnesses de ROM foram compilados com um cabeçalho de
+compatibilidade fora do repositório, e o `/tmp` virou `E:	mp`), os outros 15 jogos empacotados (as capturas cobrem os 20 sem janela) e o Windows
+anterior ao 10 1803. Depois de mexer em `link.c`, `compat.*` ou `winpack.c`, rode `make test` no Linux: o caminho POSIX dessas linhas foi
+preservado, mas não foi compilado nesta máquina.
+
+### Se algo falhar
+
+| Sintoma | Causa e saída |
+| --- | --- |
+| `gcc` sai com código 1 sem mensagem (MSYS2) | DLLs de outro MinGW na frente no `PATH`: use o shell "MSYS2 MINGW64" ou ponha `/c/msys64/mingw64/bin` primeiro |
+| `windres: preprocessing failed` | o mesmo problema, ou falta `binutils` do MinGW |
+| `compilador MinGW-w64 não encontrado` | instale o pacote da tabela de pré-requisitos ou aponte `WIN_CC=` |
+| `python3 com Pillow não encontrado` | `pip install pillow` (no Windows, `python3` pode ser só o atalho da Microsoft Store: o script tenta `python` e `py`) |
+| o `.exe` não gera ("Permission denied") | o `.exe` antigo está aberto: feche o jogo |
+| "Não foi possível extrair a ROM" | pouco espaço em `%LOCALAPPDATA%` (a maior ROM tem 128 MiB) |
+| "Conexão indisponível" no título | Windows sem sockets Unix (anterior ao 10 1803) ou pasta `%LOCALAPPDATA%\pokemon-native` sem permissão |
+| SmartScreen avisa ao abrir | o `.exe` não é assinado; "Mais informações" e "Executar assim mesmo" |
 
 ## Ícones
 

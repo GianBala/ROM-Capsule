@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include "compat.h"
 
 #define ACT_KEY_OF(a, key, ...) key,
 #define ACT_NAME_OF(a, key, name, ...) name,

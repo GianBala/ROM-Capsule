@@ -4,7 +4,7 @@ M = [
  ('dia-cabe-no-mes', 'src/clock.c', 'if (f->day > dim) f->day = dim;', 'if (0) f->day = dim;'),
  ('faixa-2099', 'src/clock.c', 'hi = 4102444800 - 1;', 'hi = 4102444800 + 86400 * 365;'),
  ('fevereiro-bissexto', 'src/clock.c', 'return month == 2 && year % 4 == 0 ? 29 : d[month - 1];', 'return month == 2 && year % 4 == 1 ? 29 : d[month - 1];'),
- ('relogio-fuso-do-pc', 'src/clock.c', 'return real + tm.tm_gmtoff;', 'return real;'),
+ ('relogio-fuso-do-pc', 'src/clock.c', 'return real + off;', 'return real;'),
  ('relogio-offset-sinal', 'src/clock.c', 'if (c->set) return (int64_t)((uint64_t)real + (uint64_t)c->offset);', 'if (c->set) return (int64_t)((uint64_t)real - (uint64_t)c->offset);'),
  ('volta-do-ano', 'src/clock.c', 'wrap(f->year + d, CLOCK_MIN_YEAR, CLOCK_MAX_YEAR)', 'wrap(f->year + d, CLOCK_MIN_YEAR, CLOCK_MAX_YEAR + 1)'),
  ('settings-relogio-faixa', 'src/settings.c', 'if (s->clock.set && !clock_cfg_ok(&s->clock, (int64_t)time(NULL))) s->clock = (ClockCfg){false, 0};', 'if (0) s->clock = (ClockCfg){false, 0};'),

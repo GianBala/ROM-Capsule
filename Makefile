@@ -4,6 +4,8 @@
 #   make GAME=Red appimage    monta Pokemon-Red/dist/PokemonRed.AppImage (com a ROM embutida; uso pessoal, não distribua)
 #   make GAME=Red icon        refaz o ícone a partir de assets/<bin>-src.png
 #   make appimages            os AppImages de todos os jogos
+#   make GAME=Red windows     monta Pokemon-Red/dist/PokemonRed.exe (Windows; com a ROM embutida, uso pessoal, não distribua); precisa do MinGW-w64
+#   make windows-exes         os .exe de todos os jogos
 #   make test                 testes de todos os sistemas (sem ROM de jogo); make test SYS=nds só de um
 #   make test-roms            ROMs de teste de terceiros (baixa na primeira vez); SYS=<sistema> para um só
 #   make fuzz-clock SYS=gb    fuzz do relógio e do arquivo de configurações sob ASan/UBSan
@@ -37,13 +39,13 @@ GENDIR  := build/gen/$(GAME)
 T       := build/$(SYS)
 INC     := -Icommon/src -Isystems/$(SYS)/src -I$(GENDIR) -I$(GDIR)
 SYS_SRC := $(wildcard systems/$(SYS)/src/*.c)
-COMMON_SRC := common/src/clock.c common/src/resample.c common/src/settings.c common/src/menu.c common/src/frontend.c \
+COMMON_SRC := common/src/compat.c common/src/winpack.c common/src/clock.c common/src/resample.c common/src/settings.c common/src/menu.c common/src/frontend.c \
               $(if $(SYS_GEN),common/src/link.c common/src/main_single.c)
 SRC     := $(SYS_SRC) $(COMMON_SRC)
 HDR     := $(wildcard systems/$(SYS)/src/*.h common/src/*.h) $(GENDIR)/game.h $(GDIR)/icon.h
 # o motor não depende do SDL: testes e ROMs de teste rodam sem janela
 INPUT_TEST := $(or $(SYS_INPUT_TEST),systems/$(SYS)/tests/input_test.c)
-ENGINE  := $(filter-out %/main.c %/main_single.c %/frontend.c %/menu.c %/settings.c %/resample.c %/layout.c,$(SRC))
+ENGINE  := $(filter-out %/main.c %/main_single.c %/frontend.c %/menu.c %/settings.c %/resample.c %/layout.c %/winpack.c,$(SRC))
 
 # game.h: a identidade do jogo (e a geração do link, nos sistemas que têm) vem do game.conf e do system.mk
 $(GENDIR)/game.h: $(GDIR)/game.conf systems/$(SYS)/system.mk
@@ -64,10 +66,23 @@ $(GDIR)/build/$(BIN): $(SRC) $(HDR)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(INC) $(SRC) -o $@ $(SDL) -lm
 build: $(GDIR)/build/$(BIN)
+
+# ---- Windows: MinGW-w64 (cross-compila no Linux ou compila no MSYS2) com a SDL2 estática, num .exe só; windows.sh baixa a SDL2 e embute a ROM ----
+WIN_CC     ?= x86_64-w64-mingw32-gcc
+WIN_SDL    ?= build/tools/sdl2-mingw/SDL2-2.30.11/x86_64-w64-mingw32
+WIN_SUBSYS ?= -mwindows   # -mconsole para ver a saída de --headless e dos testes
+WINDIR      = $(GDIR)/build/win
+$(WINDIR)/res.o: $(GDIR)/game.conf $(GDIR)/assets/$(BIN).png common/scripts/winres.sh
+	common/scripts/winres.sh $(GAME)
+$(WINDIR)/$(BIN).exe: $(SRC) $(HDR) $(WINDIR)/res.o
+	$(WIN_CC) $(CFLAGS) -D__USE_MINGW_ANSI_STDIO=1 $(INC) $(shell $(WIN_SDL)/bin/sdl2-config --cflags) $(SRC) $(WINDIR)/res.o -o $@ -static -static-libgcc -s $(shell $(WIN_SDL)/bin/sdl2-config --static-libs) -lws2_32 $(WIN_SUBSYS)
+build-win: $(WINDIR)/$(BIN).exe
 run: build
 	$(GDIR)/build/$(BIN) "$(ROMPATH)" $(ARGS)
 appimage:
 	common/scripts/appimage.sh $(GAME)
+windows:
+	common/scripts/windows.sh $(GAME)
 icon:
 	cd $(GDIR) && $(PYTHON) ../common/scripts/gen-icon.py
 icon-check:
@@ -126,4 +141,6 @@ all-games:
 	@for g in $(GAMES); do $(MAKE) --no-print-directory GAME=$$g build || exit 1; done
 appimages:
 	@for g in $(GAMES); do common/scripts/appimage.sh $$g || exit 1; done
-.PHONY: test test-roms fuzz-clock capturas docs-check all-games appimages build run appimage icon icon-check test-sys test-roms-sys fuzz-clock-sys e2e-perfil e2e-link e2e
+windows-exes:
+	@for g in $(GAMES); do common/scripts/windows.sh $$g || exit 1; done
+.PHONY: windows windows-exes build-win test test-roms fuzz-clock capturas docs-check all-games appimages build run appimage icon icon-check test-sys test-roms-sys fuzz-clock-sys e2e-perfil e2e-link e2e

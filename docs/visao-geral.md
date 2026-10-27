@@ -32,7 +32,7 @@ ainda têm o "cabo link" entre duas janelas, que permite trocar Pokémon; o DS n
 
 **Fora do escopo (decisão, não esquecimento)**
 - Distribuir ROMs, BIOS ou AppImages (a ROM é do usuário e vai dentro do arquivo gerado: uso pessoal).
-- Windows e macOS; só o Linux x86_64 foi usado e testado.
+- macOS. O Linux x86_64 é a plataforma de referência; o Windows 10/11 x64 tem um empacotamento próprio (`.exe`), com os testes automáticos só no Linux.
 - Save states, trapaças, gravação de vídeo, filtros de imagem além dos do menu do DS.
 - Super Game Boy (a ROM roda como Game Boy normal, sem a moldura), Wi-Fi e infravermelho do DS, EEPROM e sensor solar do GBA.
 - Precisão de ciclo: o Game Boy e o Game Boy Color contam o tempo por instrução, o GBA e o DS por fatias de ciclos. Os jogos de Pokémon

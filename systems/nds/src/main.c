@@ -13,6 +13,7 @@
 #include "nds.h"
 #include "resample.h"
 #include "settings.h"
+#include "winpack.h"
 
 static bool log_touch; /* --log-touch: imprime cada mudança da caneta (usado para testar o mouse numa janela de verdade) */
 
@@ -340,6 +341,9 @@ static void usage(void) {
 }
 
 int main(int argc, char **argv) {
+#ifdef _WIN32
+  winpack_init(&argc, &argv);
+#endif
   const char *rom = NULL, *sav = NULL, *config = NULL;
   int profile = 1;
   int scale = 0, frames = 0;

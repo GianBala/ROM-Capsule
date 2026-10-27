@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include <unistd.h>
+#include "compat.h"
 
 #include <stdint.h>
 #include "nds.h"

@@ -1,0 +1,7 @@
+# Os scripts e arquivos lidos pelo sh/make precisam de fim de linha LF mesmo num checkout no Windows (core.autocrlf=true)
+*.sh text eol=lf
+*.py text eol=lf
+*.mk text eol=lf
+*.conf text eol=lf
+Makefile text eol=lf
+jogar text eol=lf

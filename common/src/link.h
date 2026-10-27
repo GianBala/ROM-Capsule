@@ -4,7 +4,8 @@
 #include <stdint.h>
 
 /* Conexão entre duas janelas de jogos da mesma geração, por um socket Unix local (nada de rede). Uma das janelas abre o ponto de encontro
- * ($XDG_RUNTIME_DIR/pokemon-native/link-<geração>.sock) e a outra se conecta; só aceita o mesmo usuário e um único par.
+ * ($XDG_RUNTIME_DIR/pokemon-native/link-<geração>.sock; no Windows, %LOCALAPPDATA%\pokemon-native\link-<geração>.sock) e a outra se conecta; só aceita o
+ * mesmo usuário e um único par.
  *
  * Sincronismo em passos travados (lockstep): as duas máquinas contam o tempo na mesma unidade (ciclos) a partir do instante da conexão e
  * cada uma só avança enquanto seu tempo for menor que o último tempo informado pelo par mais a janela W. Um evento do aparelho (por
@@ -16,7 +17,7 @@ enum { LINK_MAGIC = 0x4E4C4B50 /* "PKLN" */, LINK_VERSION = 1 };
 enum { LINK_HELLO = 1, LINK_TIME, LINK_PAUSE, LINK_RESUME, LINK_BYE, LINK_BUSY, LINK_DATA = 16 };
 enum { LINK_QUEUE = 64, LINK_TIMEOUT_MS = 10000 };
 
-/* A mensagem do fio: tamanho fixo (SOCK_SEQPACKET preserva as fronteiras); qualquer outro tamanho derruba a conexão. */
+/* A mensagem do fio: tamanho fixo (SOCK_SEQPACKET preserva as fronteiras; no Windows, que só tem fluxo, o link.c junta os bytes até completar uma); qualquer outro tamanho derruba a conexão. */
 typedef struct {
   uint32_t magic;
   uint8_t type, version, pad[2];
@@ -48,6 +49,7 @@ typedef struct Link {
   int qh, qn;            /* fila de mensagens do aparelho recebidas */
   char notice[96];       /* aviso para a tela ("Conectado com ...", "Conexão perdida"); a casca mostra e zera */
   bool notice_new;
+  bool no_net;           /* Windows: o Winsock não iniciou */
 } Link;
 
 void link_init(Link *l, const char *gen, const char *game_name, int profile, uint64_t window);

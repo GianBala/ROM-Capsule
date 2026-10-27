@@ -3,7 +3,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
-#include <unistd.h>
+#include "compat.h"
 
 /* Tamanho de um arquivo aberto para leitura; -1 se não der para saber. */
 static inline long savefile_size(FILE *f) {

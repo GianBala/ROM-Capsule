@@ -46,7 +46,7 @@ O que o projeto **não** faz, o que **não** foi verificado e o que seria o pró
 
 ## Fora do escopo
 
-Windows e macOS; save states; trapaças; gravação de vídeo; distribuição de ROMs, BIOS ou AppImages; Super Game Boy; Wi-Fi e infravermelho do DS;
+macOS; save states; trapaças; gravação de vídeo; distribuição de ROMs, BIOS ou AppImages; Super Game Boy; Wi-Fi e infravermelho do DS;
 EEPROM e sensor solar do GBA; os arquivos `.3ds` (outro console).
 
 ## Trabalho futuro

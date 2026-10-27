@@ -1,6 +1,7 @@
-# Nunca versionar: o AppImage (traz a ROM embutida), a ROM do jogo, binários e saves (vale para a raiz e para cada Pokemon-<Jogo>/)
+# Nunca versionar: o AppImage e o .exe (trazem a ROM embutida), a ROM do jogo, binários e saves (vale para a raiz e para cada Pokemon-<Jogo>/)
 dist/
 *.AppImage
+*.exe
 rom/
 *.[gG][bB]
 *.[gG][bB][cC]

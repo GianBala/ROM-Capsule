@@ -33,6 +33,7 @@ independentes) e o [guia de manutenção](docs/manutencao.md).
 sudo apt install build-essential pkg-config libsdl2-dev python3 python3-pil curl libfuse2t64   # Ubuntu 24.04
 cp "Pokemon - Red Version.gb" Pokemon-Red/rom/        # a ROM é sua
 make GAME=Red appimage                                # gera Pokemon-Red/dist/PokemonRed.AppImage
+make GAME=Red windows                                 # gera Pokemon-Red/dist/PokemonRed.exe (MinGW-w64; veja docs/construcao-e-empacotamento.md)
 ./Pokemon-Red/jogar                                   # ou abre direto, sem empacotar
 ```
 
@@ -44,7 +45,7 @@ docs/                    a documentação completa; docs/referencia/SHA256SUMS =
 common/                  tudo o que não depende do sistema
   src/                   clock, resample, font, settings, menu, link, frontend (controles, turbo, perfil...), main_single
   tests/                 fuzz do relógio e das configurações, teste da conexão entre janelas, e2e (Xephyr)
-  scripts/               appimage.sh, capturas.sh, gen-icon.py, gen-font.py, mutation-check.py, jogar
+  scripts/               appimage.sh, windows.sh, winres.sh, capturas.sh, gen-icon.py, gen-font.py, mutation-check.py, jogar
   mutations.py           defeitos plantados nos arquivos comuns (verificação por mutação)
 systems/<sistema>/       gb, gbc, gba, nds: um motor por sistema
   src/                   o emulador e machine.h (tabela de botões e recursos do aparelho), machine_hooks.h (gb, gbc, gba)
@@ -71,6 +72,8 @@ O `game.h` de cada jogo não é escrito à mão: o Makefile o gera em `build/gen
 | `./Pokemon-Red/jogar` | o mesmo, de dentro da pasta do jogo (`ROM=outra.gb ./jogar --scale 3`) |
 | `make GAME=Red appimage` | monta `Pokemon-Red/dist/PokemonRed.AppImage` com a ROM embutida |
 | `make appimages` | os AppImages de todos os jogos |
+| `make GAME=Red windows` | monta `Pokemon-Red/dist/PokemonRed.exe` (Windows, um arquivo só, com a ROM embutida) |
+| `make windows-exes` | os `.exe` de todos os jogos |
 | `make GAME=Red icon` | refaz o ícone a partir de `assets/pokered-src.png` (`icon-check` confere o contraste) |
 | `make all-games` | compila os 20 |
 | `make test` | testes de todos os sistemas (`SYS=nds` para um só) |

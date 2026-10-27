@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L /* localtime_r e gmtime_r */
 #include <string.h>
 #include <time.h>
+#include "compat.h"
 
 #include "gba.h"
 

@@ -1,6 +1,7 @@
 #include "clock.h"
 
 #include <time.h>
+#include "compat.h"
 
 /* Calendário gregoriano por aritmética de inteiros (sem fuso e sem depender do que a libc faz com datas fora de moda). */
 static int64_t days_from_civil(int64_t y, int m, int d) {
@@ -27,9 +28,9 @@ static void civil_from_days(int64_t z, int64_t *y, int *m, int *d) {
 int64_t clock_naive(const ClockCfg *c, int64_t real) {
   if (c->set) return (int64_t)((uint64_t)real + (uint64_t)c->offset); /* um deslocamento absurdo do arquivo dá a volta em vez de estourar; clock_in_range recusa o resultado */
   time_t t = (time_t)real;
-  struct tm tm;
-  if (!localtime_r(&t, &tm)) return real;
-  return real + tm.tm_gmtoff; /* a hora de parede do computador, com fuso e horário de verão */
+  long off;
+  if (!pn_gmtoff(t, &off)) return real;
+  return real + off; /* a hora de parede do computador, com fuso e horário de verão */
 }
 
 int64_t clock_offset_for(int64_t target_naive, int64_t real) { return target_naive - real; }

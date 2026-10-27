@@ -15,6 +15,7 @@
 #include "machine_hooks.h"
 #include "resample.h"
 #include "settings.h"
+#include "winpack.h"
 
 static void write_ppm(const Machine *g, const char *path) {
   FILE *f = fopen(path, "wb");
@@ -285,6 +286,9 @@ static void usage(void) {
 }
 
 int main(int argc, char **argv) {
+#ifdef _WIN32
+  winpack_init(&argc, &argv);
+#endif
   const char *rom = NULL, *sav = NULL, *config = NULL;
   int profile = 1;
   int scale = 4, frames = 0;

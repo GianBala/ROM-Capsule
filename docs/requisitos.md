@@ -119,7 +119,7 @@ O núcleo reproduz o hardware o bastante para rodar o jogo sem boot ROM, com tem
 | NF-03 | Latência de som | cerca de 50 ms; 44100 Hz, estéreo, 16 bits |
 | NF-04 | Tamanho | AppImage de 2 MiB (Game Boy) a 137 MiB (DS), incluindo a ROM comprimida |
 | NF-05 | Dependências em execução | SDL2 embutida; o resto vem do sistema; `libfuse2` para abrir AppImages |
-| NF-06 | Portabilidade | Linux x86_64; testado só no Zorin OS 18 |
+| NF-06 | Portabilidade | Linux x86_64 (testado só no Zorin OS 18) e Windows 10 x64 (1903 ou mais novo para caminhos com acento) (`.exe` por MinGW-w64; a suíte de testes roda só no Linux) |
 | NF-07 | Robustez | **objetivo:** ROM ausente, pequena, com tamanho inválido ou cartucho sem suporte: erro claro e saída 1; configuração corrompida não impede o jogo; controle desconectado com botão apertado não deixa nada preso. **Estado:** cartucho sem suporte e ROM ausente são recusados; uma ROM truncada (GB, GBC) e um cabeçalho do ARM7 inválido (DS) **não** são validados ([defeitos-conhecidos.md](defeitos-conhecidos.md): R1, C04) |
 | NF-08 | Sem rede em execução | só os scripts de empacotamento e de download das ROMs de teste usam a rede |
 | NF-09 | Código | compila sem avisos; a lógica de entrada, menu e configurações é testável sem janela; a janela do SDL só no `main` |

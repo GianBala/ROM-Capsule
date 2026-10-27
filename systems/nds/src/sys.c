@@ -3,8 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/file.h>
-#include <sys/mman.h>
+#include "compat.h"
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -316,7 +315,7 @@ void dfifo_write(NDS *n, uint32_t v, uint32_t mask) {
 static bool dma_in_mode(const NDS *n, int cpu, int timing) {
   for (int ch = 0; ch < 4; ch++) {
     const Dma *d = &n->dma[cpu][ch];
-    if (d->active && (cpu == 0 ? (d->cnt >> 27) & 7 : (d->cnt >> 28) & 3) == timing) return true;
+    if (d->active && (int)(cpu == 0 ? (d->cnt >> 27) & 7 : (d->cnt >> 28) & 3) == timing) return true;
   }
   return false;
 }

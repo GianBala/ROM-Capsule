@@ -5,7 +5,7 @@ M = [
  ('save-pendente', 'src/bus.c', 'save_write_failed(g, g->sav_path, e); return; }', 'save_write_failed(g, g->sav_path, e); }'),
  ('gba-relogio-do-console', 'src/rtc.c', 'int64_t naive = clock_naive(&g->clock, g->clock_now ? g->clock_now : (int64_t)time(NULL));', 'int64_t naive = (g->clock_now ? g->clock_now : (int64_t)time(NULL));'),
  ('alinha-sinal-horas', 'src/rtc.c', '(int8_t)p[2] * 3600LL', '(uint8_t)p[2] * 3600LL'),
- ('alinha-ponteiro', 'src/rtc.c', '    a += 0x98;\n', '    a += 0x9A;\n'),
+ ('alinha-ponteiro', 'src/rtc.c', '<< 24) + 0x98;', '<< 24) + 0x9A;'),
  ('alinha-faixa', 'src/rtc.c', 'if (!clock_in_range(shown)) shown = naive;', 'if (0) shown = naive;'),
  ('alinha-padrao-emerald', 'src/rtc.c', 'rom16(g, o + 16) == 0x3298', 'rom16(g, o + 16) == 0x3299'),
  ('alinha-sem-deslocamento', 'src/rtc.c', 'int64_t shown = naive + game_offset(g);', 'int64_t shown = naive;'),

@@ -112,7 +112,7 @@ Os três coexistem: atalhos, ícones, classes de janela, pastas de dados e saves
 **Pokémon Silver.** Cópia do Gold, só muda a identidade e o ícone.
 - Verificado: introdução, novo jogo, quarto, salvar e CONTINUE ("SUNDAY DAY 10:00"); 60000 quadros sem opcode ilegal.
 - Revisão de fidelidade ([revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md)): imagem igual à do mGBA e save do usuário continuando igual nos dois.
-- Não verificado: batalha; a hora alinhada ao PC (mesmo código do Gold e do Crystal, mas não conferido nele).
+- Não verificado: batalha; a hora alinhada ao PC (mesmo código do Gold e do Crystal, mas não conferido nele; em 27/10/2026 a cópia do save real não mostrou a opção CONTINUE na tela de título, então não deu para chegar à hora).
 
 **Pokémon Crystal.** Cabeçalho 0xC0 (só roda em Color); endereços do relógio diferentes (`wStart*` em D4B6–D4B9).
 - Verificado: introdução (com o Suicune), novo jogo, quarto, salvar e CONTINUE; relógio alinhado ao PC; 60000 quadros sem opcode ilegal.

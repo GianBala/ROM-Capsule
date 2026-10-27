@@ -28,6 +28,7 @@ estado do código em 18 de outubro de 2026.
 | saber se imagem, save e som se parecem com o jogo original (comparação com mGBA e melonDS) | [revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md) |
 | saber tudo o que o nosso DS ainda não faz como o melonDS | [analise-melonds-2026-10-18.md](analise-melonds-2026-10-18.md) |
 | ligar a temporização do barramento do DS (`POKE_DS_TIMING=1`) e saber o que ela mede | [temporizacao-do-ds.md](temporizacao-do-ds.md) |
+| saber o que mudou na robustez dos saves, da carga de ROM e do BIOS do GBA (27/10/2026) | [conformidade-2026-10-27.md](conformidade-2026-10-27.md) |
 | saber o mesmo para o Game Boy, o Color e o GBA, com o mGBA | [analise-mgba-2026-10-18.md](analise-mgba-2026-10-18.md) |
 
 ## Índice dos documentos

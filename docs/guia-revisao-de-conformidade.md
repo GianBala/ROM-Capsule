@@ -212,6 +212,7 @@ Registradas em 21/10/2026 e **implementadas em 22/10/2026** (onde a resposta mud
 
 Além das decisões acima:
 
+- **Robustez (27/10/2026):** feita; sobram R2 (trava do save sem aviso), R6 (som a 0,1x) e C15, e as verificações em jogo que faltam (batalha no GBA e no DS; relógio no Silver, Sapphire e Emerald; troca real pela Time Capsule). Ver [conformidade-2026-10-27.md](conformidade-2026-10-27.md).
 - **DS-11:** FIFO de comandos do 3D com tempo e `GXSTAT` com tempo (hoje os comandos executam na hora).
 - **DS-27, o que sobrou** (lista completa em [temporizacao-do-ds.md](temporizacao-do-ds.md#o-que-não-está-igual)): entrada e saída de interrupção, `IntrWait` com o flag já ligado, disputa da memória principal entre ARM9, ARM7 e DMA, concorrência da CPU com DMA de HBlank/VBlank, paradas periódicas do DMA longo (±1,5%), ARM7 com código na VRAM ou no cartucho do GBA.
 - **DS, valores de repouso:** `AUXSPICNT` (0x8000 no melonDS, 0 no nosso), `ROMCTRL` (0x20000000 contra 0) e a matriz de recorte inicial (zero contra identidade); o estado de 0x027FF880/884 (7 e 6 no nosso, 0 no melonDS) é o que o firmware real deixa.

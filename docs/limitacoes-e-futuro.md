@@ -53,8 +53,7 @@ EEPROM e sensor solar do GBA; os arquivos `.3ds` (outro console).
 
 Em ordem aproximada de valor para o jogador:
 
-0. **Corrigir os defeitos P1 de [defeitos-conhecidos.md](defeitos-conhecidos.md)** (carregamento de ROM e de save, trava, erros de gravação, travamentos e
-   aritmética indefinida do GBA, cabeçalho do ARM7) e rodar as suítes sob sanitizadores **com** vazamentos habilitados.
+0. ~~Corrigir os defeitos P1 de [defeitos-conhecidos.md](defeitos-conhecidos.md)~~ (carregamento de ROM e de save, erros de gravação, travamentos e aritmética indefinida do GBA, cabeçalho do ARM7) e rodar as suítes sob sanitizadores **com** vazamentos habilitados: **feito em 27/10/2026** ([conformidade-2026-10-27.md](conformidade-2026-10-27.md)); sobram R2, R6 e C15.
 1. **Completar a verificação em jogo** dos jogos marcados com "—" na matriz: uma batalha em cada sistema e o relógio no
    Silver, Sapphire, Emerald e em mais um jogo de DS. (Salvar e continuar já está completo.)
 2. **Ouvir o som** e, se preciso, ajustar volume e tabelas (DS); testar com um controle físico.
@@ -63,7 +62,7 @@ Em ordem aproximada de valor para o jogador:
    as ROMs de teste. Risco: mexe em Red, Blue e Yellow (já verificados) e muda os tipos de cartucho aceitos pelo motor do Game Boy (MBC1 e sem MBC
    passariam a ser aceitos). Critério para fazer: capturas idênticas para os três jogos e os testes de cartucho atualizados de propósito.
 5. **Unificar os testes de controles de GBA e DS** com os do Game Boy numa suíte guiada pela tabela `BUTTONS` (hoje só Game Boy e Color compartilham).
-6. **Conexão entre jogos diferentes** (Gold↔Crystal, Ruby↔Sapphire, Ruby↔FireRed) e batalhas por cabo; Time Capsule.
+6. **Conexão entre jogos diferentes** (Gold↔Crystal, Ruby↔Sapphire, Ruby↔FireRed) e batalhas por cabo; Time Capsule (as janelas já conectam com o mesmo `--link-sock`, medido em 27/10/2026; falta uma troca de verdade para confirmar).
 7. **Precisão do DS:** a temporização do barramento e das caches (DS-27) **está feita como opção desligada por padrão** (decisão de 22/10/2026, porque deixa o carregamento mais lento): ver [temporizacao-do-ds.md](temporizacao-do-ds.md), que lista o que ficou igual e o que não foi medido (entrada de interrupção, disputa da memória principal, DMA longo, `IntrWait`). Falta a FIFO de comandos do 3D com tempo (DS-11). O 3D já é igual ao do melonDS nos testes.
 8. **EEPROM do GBA** (se algum jogo futuro a usar) e Super Game Boy.
 9. **Repositório git:** o histórico existe desde 21/10/2026 (branch `main`, criado com 82 commits: 15 da base e 67 das duas primeiras revisões de conformidade, em Conventional Commits e

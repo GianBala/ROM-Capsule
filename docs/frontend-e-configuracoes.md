@@ -90,10 +90,8 @@ continua direcional).
   aviso do SDL (e a mesma frase no terminal) que explica como usar outro perfil; não corrompe nada. **Limite conhecido:** se o arquivo `.lock` não puder ser aberto
   (ou `flock` falhar por outro motivo que não "já travado"), a carga segue sem trava e duas janelas podem abrir o mesmo save
   ([defeitos-conhecidos.md](defeitos-conhecidos.md), R2).
-- A gravação é atômica: grava num arquivo temporário, dá `fsync` e troca pelo save com `rename`. Uma queda no meio não deixa o arquivo pela metade. **Limite conhecido:** se a gravação falha (disco cheio, permissão), o erro vai só para o terminal; a janela
-  fecha sem avisar e o jogo pode ter indicado que salvou (R3).
-- Save com tamanho que o aparelho não tem (por exemplo o `.sav` de outro emulador, com rodapé) é movido para `<save>.invalido` e o jogo começa
-  vazio (DS); o arquivo do usuário não é sobrescrito.
+- A gravação é atômica: grava num arquivo temporário, dá `fsync` e troca pelo save com `rename`. Uma queda no meio não deixa o arquivo pela metade. Se a gravação falha (disco cheio, permissão), uma **caixa de aviso** mostra o caminho e o motivo, uma vez por falha seguida; o jogo continua e o programa tenta de novo até dar certo (a caixa também aparece se a falha for na saída).
+- Save com tamanho que o aparelho não tem (por exemplo o `.sav` de outro emulador, com rodapé) é movido para `<save>.invalido` e o jogo começa vazio (DS; nunca se sobrescreve um backup: com os 100 nomes ocupados o jogo roda sem gravar); no Game Boy, no Color e no GBA o conteúdo é **copiado para `<save>.orig`** (`.orig1`, `.orig2`...), o jogo usa o que cabe e o arquivo só é regravado com o tamanho certo quando o jogo salva (o Color aceita sem aviso o rodapé do relógio de 44 e de 48 bytes). Em todos os casos o usuário é avisado por uma caixa; se nem a cópia é possível, o jogo roda **sem gravar**. Uma ROM que não abre também mostra o motivo numa caixa.
 
 ## Onde ficam os arquivos do usuário
 

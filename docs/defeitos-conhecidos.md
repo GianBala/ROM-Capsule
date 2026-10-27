@@ -28,8 +28,8 @@ P3 = manutenção ou impacto secundário.
 | Corrigidos (18/10) | R4 (capturas aprovavam execução que falhou), R5 (`make GAME=<Jogo>` não compilava), R7 (documentos ausentes) |
 | **Corrigidos (20/10, ver [conformidade-2026-10-20.md](conformidade-2026-10-20.md))** | **F1, F2, F3, F4, F5** (o que o jogador via), G1, G3, C02, C09, C10, C11 (a temporização do Game Boy e do Color por ciclo de máquina: Mooneye de 25 para 60 de 75), C13; **parcial:** C08 (o som e o vídeo do `RegisterRamReset` já reiniciam; SIO, DMA e timers não) |
 | Deixou de se aplicar | G4 (o 3D foi refeito segundo o melonDS; 0 de diferença na família de translucidez) |
-| Abertos, P2 (prioridade revisada) | R1, R3, C04, C05, C08 (restante) |
-| Abertos, P3 (prioridade revisada) | R2, R6, C01, C03, C06, C07, C12, C14–C17, G5 e as lacunas |
+| **Corrigidos (27/10, ver [conformidade-2026-10-27.md](conformidade-2026-10-27.md))** | **R1, R3, C01, C03, C04, C05, C06, C07, C08 (inteiro), C12, C14 (os dois casos), C16, C17, G5** |
+| Abertos | R2 (a trava que não pôde ser criada segue sem aviso), R6 (som a 0,1x), C15 (rodapé de relógio inválido do Color) e as lacunas |
 | Contestado | G2 (o motor segue mGBA e Tonc; ver a validação) |
 
 ## Problemas gerais (primeira revisão)
@@ -81,6 +81,9 @@ uma linha de 2D que não tinha sido calculada (achada e corrigida em 20/10: os f
 
 **Estado em 20/10/2026:** C02 (salto Thumb para trás) deixou de deslocar um valor negativo; C09 (STAT), C10 (`EI`) e C11 (DIV e TAC) foram resolvidos pela temporização por ciclo de máquina do Game Boy e do Color, com os testes Mooneye correspondentes (`intr_2_*`, `ei_sequence`, `ie_push`, `tim*`, `div_write`, `tima_*`) passando; C13 (`wave_pos` do GBA) agora dá a volta em 64 amostras;
 C08 está parcial. Os demais seguem como estavam.
+
+**Estado em 27/10/2026:** R1, R3, C01, C03, C04, C05, C06, C07, C08, C12, C14, C16, C17 e G5 foram corrigidos, cada um com teste e mutante que o pega (a coluna "Onde" acima é o código de 18/10). O que mudou para o usuário: erro ao gravar o save e ROM recusada agora abrem uma
+caixa de aviso; um save de tamanho inesperado é copiado para `<save>.orig` antes de ser regravado. Detalhes, medidas e commits em [conformidade-2026-10-27.md](conformidade-2026-10-27.md).
 
 ## Revisão de fidelidade (18/10/2026)
 
@@ -136,6 +139,7 @@ nome; os novos têm IDs próprios. **Em 20/10 quase todos foram feitos**: o esta
   as 11 suítes passam; com os vazamentos ligados, o `input_test` do Game Boy falha por C16. Por isso **não** há aprovação completa com sanitizadores
   nesses três sistemas.
 - **Rodada de 20/10/2026:** depois de reescrever os motores, as suítes dos quatro sistemas e os 20 jogos (1.400 quadros; nove deles com 5.000) passam sob ASan e UBSan com os vazamentos desligados; ela achou e corrigiu C02 e um deslocamento de byte negativo no mixer novo do GBA. Com os vazamentos ligados não foi rodada.
+- **Rodada de 27/10/2026:** as suítes dos quatro sistemas (415, 525, 620 e 829 `ok:`) e os 20 jogos (3.000 quadros no Game Boy e no Color, 1.400 no GBA e no DS, o DS também com `POKE_DS_TIMING=1`) passam sob ASan e UBSan **com os vazamentos ligados**, 0 relatórios. Ela achou duas ROMs de teste do DS que não liberavam o save (só dos testes) e confirmou que o C16 do motor está fechado.
 - **Fuzz do relógio e das configurações:** 50.000 casos por sistema (200.000) passam sob ASan/UBSan; ele não cobre os carregadores de ROM e de save.
 - O compilador também aponta, com `-fanalyzer`, avisos de ponteiros nulos possíveis em alocações: sete no relatório e oito na minha execução (GCC 13.3, `-O1`), todos em `gba/bios.c` (não são defeitos independentes).
 
@@ -143,11 +147,11 @@ nome; os novos têm IDs próprios. **Em 20/10 quase todos foram feitos**: o esta
 
 (Com as prioridades revisadas na validação; G2 fica de fora.)
 
-1. Carregamento de ROM e de save: R1, C04, C05, C06, C16, C17 (validar, propagar falhas, liberar o que foi alocado).
-2. Gravação e trava: R3, R2 (aviso ao usuário) e, junto, a implementação comum de persistência.
-3. Interrupções e reset com teste de hardware: ~~C10 (`ei_sequence`), C09 (STAT)~~ (feitos), C08 (RegisterRamReset: falta SIO, DMA e timers), C07.
-4. Travamentos e aritmética indefinida: C01, C02, C03, C13, C14, C15.
-5. Temporizadores e áudio: ~~C11~~ (feito), C12, R6.
-6. Gráficos: ~~F1 a F5, G1, G3~~ (feitos em 20/10); falta G5.
+1. ~~Carregamento de ROM e de save: R1, C04, C05, C06, C16, C17~~ (feitos em 27/10).
+2. Gravação e trava: ~~R3~~ (feito em 27/10), R2 (aviso ao usuário) e, junto, a implementação comum de persistência (o `common/src/savefile.h` é o primeiro pedaço).
+3. Interrupções e reset com teste de hardware: ~~C10, C09, C08, C07~~ (feitos).
+4. Travamentos e aritmética indefinida: ~~C01, C02, C03, C13, C14~~ (feitos); falta C15.
+5. Temporizadores e áudio: ~~C11, C12~~ (feitos), R6.
+6. Gráficos: ~~F1 a F5, G1, G3, G5~~ (feitos).
 7. Rodar as suítes sob sanitizadores **com** vazamentos, e acrescentar os executores desta revisão e da validação como testes de regressão que falham hoje.
 8. Só então ampliar a afirmação de compatibilidade (salvar e reabrir, batalha, troca em cada jogo).

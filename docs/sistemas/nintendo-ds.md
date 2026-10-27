@@ -157,4 +157,4 @@ defeito do motor; era o roteiro de teste. Evite tocar as teclas vazias ao varrer
 - **ROMs de teste:** só uma de terceiros (rockwrestler) serviu; o teste diferencial contra o melonDS (vídeo e som) fez o papel das que faltam.
 - Nenhum controle físico foi testado.
 
-- **Defeitos reproduzidos em revisão independente (18/10/2026), ainda abertos:** cabeçalho do ARM7 sem validação (C04), backup `.invalido99` sobrescrito (C06), escrita de um byte nos timers que apaga o outro byte (C12), overflow assinado no `SMLALxy` (C14), janela mínima que corta as telas (G5), além de R2, R3 e C17. Detalhes e prioridade em [../defeitos-conhecidos.md](../defeitos-conhecidos.md).
+- **Defeitos reproduzidos em revisão independente (18/10/2026):** o cabeçalho do ARM7 (C04), o backup `.invalido99` (C06), a escrita de um byte nos timers (C12), o overflow do `SMLALxy` (C14), a janela mínima que cortava as telas (G5), o erro de gravação só no terminal (R3) e as alocações sem conferência (C17) foram **corrigidos em 27/10/2026** ([../conformidade-2026-10-27.md](../conformidade-2026-10-27.md)); segue aberto o R2. Detalhes em [../defeitos-conhecidos.md](../defeitos-conhecidos.md).

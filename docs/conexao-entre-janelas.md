@@ -98,7 +98,7 @@ Também há `make GAME=<Jogo> e2e-link` (Xephyr): abre duas janelas (perfis 1 e 
 fechar uma faz a outra voltar a "aguardando outro jogo". Passa em Red, Gold e Ruby.
 
 **Não verificado.** Combinações de jogos diferentes (Gold↔Crystal, Ruby↔Sapphire, Ruby↔FireRed, Red↔Blue) usam o mesmo socket, mas a
-aceitação depende do jogo e não foi testada. Time Capsule (segunda geração) e Mystery Gift ficaram de fora. Batalhas por cabo não foram
+aceitação depende do jogo e não foi testada. Mystery Gift ficou de fora. **Time Capsule (27/10/2026):** o motor não bloqueia a conexão entre Red, Blue e Yellow e Gold, Silver e Crystal, mas cada geração usa o seu ponto de encontro; abra as duas janelas com o mesmo `--link-sock CAMINHO` (medido: Red e Crystal conectam em 0,17 s, e esperam o limite de 10 s sem isso). **A troca de verdade pela Time Capsule não foi verificada.** Batalhas por cabo não foram
 testadas. As trocas reais foram feitas com jogos novos criados para o teste (saves numa pasta de rascunho), nunca com os saves do usuário.
 
 ## Defeitos e lições

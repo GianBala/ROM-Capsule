@@ -34,14 +34,14 @@ make docs-check                                      # links, âncoras e tabelas
 
 ## Nível 1: as suítes do motor
 
-`make test SYS=<sistema>` compila e roda três executáveis (o terceiro só nos sistemas com conexão entre janelas). Contagens de 22/10/2026 (depois do fechamento de lacunas; linhas `ok:` de `make test`; o DS passou de 745 para 806 com a temporização, ver [temporizacao-do-ds.md](temporizacao-do-ds.md)):
+`make test SYS=<sistema>` compila e roda três executáveis (o terceiro só nos sistemas com conexão entre janelas). Contagens de 22/10/2026 (depois do fechamento de lacunas; linhas `ok:` de `make test`; o DS passou de 745 para 806 com a temporização, ver [temporizacao-do-ds.md](temporizacao-do-ds.md), e os quatro sistemas cresceram em 27/10/2026 com os testes de save, de carga e do BIOS, ver [conformidade-2026-10-27.md](conformidade-2026-10-27.md)):
 
 | Sistema | `input_test` | `engine_test` | `link_test` | Total |
 | --- | --- | --- | --- | --- |
-| Game Boy | 255 | 102 | 36 | 393 |
-| Game Boy Color | 255 | 210 | 36 | 501 |
-| Game Boy Advance | 234 | 318 | 36 | 588 |
-| Nintendo DS | 279 | 527 | — | 806 |
+| Game Boy | 255 | 124 | 36 | 415 |
+| Game Boy Color | 255 | 234 | 36 | 525 |
+| Game Boy Advance | 234 | 350 | 36 | 620 |
+| Nintendo DS | 281 | 548 | — | 829 |
 
 (Os totais que os documentos de cada sistema traziam, 529 no GBA e 715 no DS, e a tabela antiga desta página, 452 e 687, estavam desatualizados: a diferença de 8 e 2 já existia **antes** da terceira revisão e bate com os dois últimos commits de teste da segunda, `a06592a` e `7e19bbc`. A terceira revisão acrescentou 51 verificações ao GBA e 2 ao Color; o fechamento de lacunas de 22/10/2026, 14 ao Game Boy, 19 ao Color e 28 ao DS (2.166 → 2.227 no total): a fase de leitura do vídeo, as paletas do Color no desenho, a escrita no STAT, o HALT pelo timer, a pausa da troca de velocidade, as cores de jogo, o divisor e a raiz com espera, a FIFO de exibição e o ID do infravermelho.)
 
@@ -84,6 +84,7 @@ Não há outra ROM útil de terceiros para o DS (a lista do GameTechWiki estava 
   suítes passam; com os vazamentos ligados, o `input_test` do Game Boy falha (7.340.032 bytes vazados nas falhas de carga, C16). Não há aprovação completa com
   sanitizadores nesses sistemas, e os executores de reprodução acharam comportamento indefinido que as suítes não cobrem
   ([defeitos-conhecidos.md](defeitos-conhecidos.md)).
+- **Rodada de 27/10/2026:** as suítes dos quatro sistemas (415, 525, 620 e 829 `ok:`) e os 20 jogos passam sob ASan e UBSan com os **vazamentos ligados**, 0 relatórios (o `input_test` do Game Boy deixou de vazar).
 - **Temporização do DS (22/10/2026, `POKE_DS_TIMING`):** as suítes dos quatro sistemas (393, 501, 588 e 806 `ok:`) e os nove jogos de DS (1.400 quadros, com entradas aleatórias) **com a opção ligada e desligada** passam sob ASan e UBSan com 0 relatórios.
 - **Rodada de 22/10/2026 (depois do fechamento de lacunas):** as suítes dos quatro sistemas (393, 501, 588 e 745 `ok:`) e os 20 jogos (3.000 quadros nos de Game Boy e Color, 1.400 nos de GBA e DS, com entradas aleatórias) passam sob ASan e UBSan com 0 relatórios (vazamentos desligados).
 - **Rodada de 20/10/2026 (depois de reescrever vídeo, som e temporização):** as suítes dos quatro sistemas passam sob ASan e UBSan (vazamentos desligados), e os 20 jogos rodam 1.400 quadros sem erro; Diamond, Platinum, HeartGold, SoulSilver, Black, White 2, FireRed, Red e Crystal rodaram também 5.000 quadros
@@ -132,6 +133,7 @@ jogo de referência), compila, roda as suítes e diz, para cada defeito, "pego" 
 - **A base tem de passar:** antes de tudo, o harness roda a base sem defeito; se ela falhar, nenhuma mutação vale (código de saída 2). Sem
   isso, um teste que já falhava faria todo defeito parecer "pego".
 - **Tempo limite:** cada suíte tem 120 s; um defeito que trava o laço (por exemplo, BitUnPack com largura 0) conta como "pego (os testes travaram)".
+- **Contagens de 27/10/2026 (depois da robustez dos saves e do BIOS do GBA):** Game Boy 58, Color 74, GBA 89 e DS 156 defeitos (**377** ao todo, contando o mutante comum `save-copia-sobrescreve` nos três sistemas que o rodam), todos pegos por teste (o `bios-bitunpack-zero` do DS, por tempo esgotado). 41 novos; três mutantes antigos (`alinha-ponteiro`, `tempo-reenchimento`, `tempo-dma-substitui`) foram **recusados** pelo harness depois que o código mudou e foram atualizados.
 - **Contagens de 22/10/2026 (depois da temporização do DS):** o DS passou de 106 para **148** defeitos (**336** ao todo): 42 `tempo-*` novos (24 da CPU, do DMA, do SPI e do cartucho e 18 das chamadas do BIOS), todos pegos por teste; a primeira rodada deixou escapar 8 (tabela e passo do DMA, bit de ocupado do SPI, SPI da memória de backup e o cartucho), o que apontou os testes que faltavam. O filtro `tempo` (nome contém o texto) roda só esses.
 - **Contagens de 22/10/2026 (depois do fechamento de lacunas):** Game Boy 50, Color 65, GBA 73 e DS 106 defeitos (**294** ao todo), todos pegos por teste (o `bios-bitunpack-zero` do DS, como antes, por tempo esgotado). Os 38 novos: 9 do Game Boy (fase de leitura do vídeo, escrita no STAT, cores do jogo, HALT pelo timer), 12 do Color (as mesmas mais paletas no desenho, velocidade dupla e pausa da troca) e 17 do DS (espera do divisor e da raiz, FIFO de exibição, infravermelho). Uma mutação foi recusada na primeira rodada porque o `ppu.c` ganhou uma condição (`POKE_DMG_GRAY`) e a troca exata deixou de casar; o texto foi atualizado.
 - **Contagens de 21/10/2026 (depois da terceira revisão):** Game Boy 41, Color 53, GBA 73 e DS 89 defeitos (**256** ao todo), todos pegos por teste (a terceira revisão acrescentou 20 do GBA, da recarga do ponto de referência por eixo, da janela vertical e do fundo ligado no meio do quadro, e 1 do Color, o `DIV` inicial).

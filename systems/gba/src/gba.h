@@ -101,7 +101,7 @@ typedef struct GBA {
   bool link_waiting;              /* o motor parou porque o par ainda não chegou ao tempo que a janela W permite */
   bool lock_busy;     /* a carga falhou porque outra janela já usa este save */
   bool save_failed;   /* a última gravação do save falhou (volta a false quando uma der certo) */
-  char warn[480];     /* aviso para o usuário que a casca mostra e apaga (erro de gravação do save, arquivo de save de tamanho inesperado, ROM recusada) */
+  char warn[2400];     /* aviso para o usuário que a casca mostra e apaga (erro de gravação do save, arquivo de save de tamanho inesperado, ROM recusada) */
   /* máquina de estados da Flash */
   int flash_state, flash_bank;
   bool flash_id_mode, flash_erase_armed, flash_write_armed, flash_bank_armed;

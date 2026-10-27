@@ -1156,6 +1156,55 @@ int main(void) {
     snprintf(lk, sizeof lk, "%s.lock", outro); remove(lk);
   }
 
+  puts("== save de tamanho inesperado");
+  {
+    static GBA a;
+    static uint8_t odd[0x8100], cp[0x8100], tmp[0x8100];
+    for (size_t i = 0; i < sizeof odd; i++) odd[i] = (uint8_t)(i * 7 + 3);
+    char romf[96], savf[96], orig[120], orig1[120], lk[240];
+    snprintf(romf, sizeof romf, "/tmp/" GAME_BIN "_odd_%d.gba", (int)getpid());
+    snprintf(savf, sizeof savf, "/tmp/" GAME_BIN "_odd_%d.sav", (int)getpid());
+    snprintf(orig, sizeof orig, "%s.orig", savf); snprintf(orig1, sizeof orig1, "%s.orig1", savf);
+    uint8_t img[0x400] = {0};
+    memcpy(img + 0x100, "SRAM_V113", 9);
+    FILE *f = fopen(romf, "wb"); fwrite(img, 1, sizeof img, f); fclose(f);
+#define ODD_LOAD(data, n) (gba_free(&a), f = fopen(savf, "wb"), fwrite(data, 1, n, f), fclose(f), gba_load(&a, romf, savf))
+#define BYTES(path, buf) ({ FILE *ff = fopen(path, "rb"); size_t nn = ff ? fread(buf, 1, sizeof buf, ff) : 0; if (ff) fclose(ff); nn; })
+    remove(orig); remove(orig1);
+    CHECK(ODD_LOAD(odd, sizeof odd), "um save maior que a RAM do cartucho abre");
+    CHECK(BYTES(orig, cp) == sizeof odd && !memcmp(cp, odd, sizeof odd), "o original é copiado para .orig antes de qualquer regravação");
+    CHECK(strstr(a.warn, ".orig") && strstr(a.warn, "33024") && strstr(a.warn, "32768"), "o usuário é avisado, com o tamanho encontrado, o esperado e o nome da cópia");
+    CHECK(a.save[5] == odd[5] && a.save[0x7FFF] == odd[0x7FFF], "o jogo usa o que cabe no tamanho certo");
+    CHECK(BYTES(savf, tmp) == sizeof odd, "o arquivo só muda quando o jogo salva");
+    a.save[0] = 0x42; a.save_dirty = true; gba_save(&a);
+    CHECK(BYTES(savf, tmp) == 0x8000 && tmp[0] == 0x42, "depois de salvar, o arquivo tem o tamanho certo");
+    CHECK(BYTES(orig, cp) == sizeof odd && !memcmp(cp, odd, sizeof odd), "...e a cópia continua com o conteúdo original");
+    CHECK(ODD_LOAD(odd, 0x4000), "um save menor que a RAM do cartucho abre");
+    CHECK(BYTES(orig1, cp) == 0x4000 && BYTES(orig, cp) == sizeof odd, "uma segunda cópia vai para .orig1: nenhuma cópia anterior é sobrescrita");
+    CHECK(ODD_LOAD(odd, 0x8000) && !a.warn[0], "um save do tamanho certo abre sem aviso");
+    CHECK(ODD_LOAD(odd, 0) && !a.warn[0], "um arquivo vazio abre sem aviso (é um save novo)");
+    if (geteuid() != 0) {
+      char dir[160], sav[200];
+      snprintf(dir, sizeof dir, "/tmp/" GAME_BIN "_ro_%d", (int)getpid());
+      mkdir(dir, 0700);
+      snprintf(sav, sizeof sav, "%s/x.sav", dir);
+      f = fopen(sav, "wb"); fwrite(odd, 1, sizeof odd, f); fclose(f);
+      chmod(dir, 0500); /* a pasta não aceita a cópia */
+      gba_free(&a);
+      CHECK(gba_load(&a, romf, sav) && !a.sav_path[0] && strstr(a.warn, "sem gravar"), "sem poder guardar a cópia, o jogo roda sem gravar e o usuário é avisado");
+      a.save[0] = 0x43; a.save_dirty = true; gba_save(&a);
+      CHECK(!a.save_failed && !a.save_dirty && BYTES(sav, tmp) == sizeof odd && !memcmp(tmp, odd, sizeof odd), "...e o arquivo original não é tocado");
+      chmod(dir, 0700);
+      snprintf(lk, sizeof lk, "%s/x.sav.lock", dir); remove(lk); remove(sav);
+      rmdir(dir);
+    }
+    gba_free(&a);
+#undef ODD_LOAD
+#undef BYTES
+    remove(romf); remove(orig); remove(orig1); remove(savf);
+    snprintf(lk, sizeof lk, "%s.lock", savf); remove(lk);
+  }
+
   printf(fails ? "\n%d FALHA(S)\n" : "\ntodos os testes passaram\n", fails);
   return fails != 0;
 }

@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include "gb.h"
+#include "savefile.h"
 
 static void fail(const char *msg, const char *path) { fprintf(stderr, "error: %s: %s\n", msg, path); }
 
@@ -38,6 +39,19 @@ static bool save_lock(GB *g) {
   }
   g->lock_fd = fd;
   return true;
+}
+
+/* Um save de tamanho que este jogo não usa vai ser regravado com o tamanho certo: antes disso o original é copiado para <save>.orig; se nem a cópia é possível, o jogo roda sem gravar
+ * (sem caminho, o save não vai para o disco e o arquivo original fica como está). */
+static void save_odd_size(GB *g, long got, size_t want) {
+  char copy[1100];
+  if (savefile_keep_copy(g->sav_path, copy, sizeof copy)) {
+    snprintf(g->warn, sizeof g->warn, "O arquivo de save %s tem %ld bytes, mas este jogo usa %zu.\n\nUma cópia do original foi guardada em %s. O jogo usa o que couber e o arquivo será regravado com o tamanho certo quando o jogo salvar.", g->sav_path, got, want, copy);
+  } else {
+    snprintf(g->warn, sizeof g->warn, "O arquivo de save %s tem %ld bytes, mas este jogo usa %zu, e não foi possível guardar uma cópia dele.\n\nPara não perder o original, o jogo roda sem gravar: o progresso desta sessão não será salvo.", g->sav_path, got, want);
+    g->sav_path[0] = 0;
+  }
+  fprintf(stderr, "%s\n", g->warn);
 }
 
 bool gb_load(GB *g, const char *rom_path, const char *sav_path) {
@@ -74,6 +88,9 @@ bool gb_load(GB *g, const char *rom_path, const char *sav_path) {
     if (!save_lock(g)) { free(g->rom); free(g->sram); g->rom = g->sram = NULL; return false; }
     FILE *s = fopen(g->sav_path, "rb");
     if (s) {
+      long sz = savefile_size(s);
+      bool known = (size_t)sz == g->sram_size || (g->rtc.present && ((size_t)sz == g->sram_size + 44 || (size_t)sz == g->sram_size + 48)); /* com o relógio, o arquivo traz o rodapé de 44 ou 48 bytes */
+      if (sz > 0 && !known) save_odd_size(g, sz, g->sram_size + (g->rtc.present ? 48 : 0));
       if (fread(g->sram, 1, g->sram_size, s) == g->sram_size && g->rtc.present) {
         uint8_t foot[48];
         rtc_load_footer(g, foot, fread(foot, 1, sizeof foot, s));
@@ -111,6 +128,7 @@ bool gb_load(GB *g, const char *rom_path, const char *sav_path) {
  * então o save é regravado o tempo todo e uma queda no meio da gravação não pode deixar um arquivo pela metade. */
 void gb_save(GB *g) {
   if (!g->sram || !(g->sram_dirty || g->rtc.dirty)) return;
+  if (!g->sav_path[0]) { g->sram_dirty = g->rtc.dirty = false; return; } /* o save original de tamanho inesperado não pôde ser copiado: esta sessão não grava */
   char tmp[sizeof g->sav_path + 8];
   snprintf(tmp, sizeof tmp, "%s.tmp", g->sav_path);
   FILE *f = fopen(tmp, "wb");

@@ -53,4 +53,7 @@ M = [
  ('fundo-afim-anda-na-espera', 'src/ppu.c', '    if (!bg_vis(g, b, dc)) continue;\n    uint32_t m = b == 2 ? 0x20 : 0x30;', '    if (!(dc & (0x100u << b))) continue;\n    uint32_t m = b == 2 ? 0x20 : 0x30;'),
  ('save-aviso-repete', 'src/bus.c', '  if (g->save_failed) return;\n  g->save_failed = true;', '  g->save_failed = true;'),
  ('save-falha-fica', 'src/bus.c', '  g->save_dirty = false;\n  g->save_failed = false;', '  g->save_dirty = false;'),
+ ('save-tamanho-sem-copia', 'src/bus.c', 'if (sz > 0 && (size_t)sz != g->save_size) save_odd_size', 'if (0 && (size_t)sz != g->save_size) save_odd_size'),
+ ('save-copia-falha-grava', 'src/bus.c', '    g->sav_path[0] = 0;\n  }\n  fprintf(stderr, "%s\\n", g->warn);', '  }\n  fprintf(stderr, "%s\\n", g->warn);'),
+ ('save-sem-caminho-grava', 'src/bus.c', '  if (!g->sav_path[0]) { g->save_dirty = false; return; }', '  if (0) { g->save_dirty = false; return; }'),
 ]

@@ -31,4 +31,7 @@ M = [
  ('halt-timer-sem-ciclo-extra', 'src/cpu.c', '    if ((pend & -pend) == 4) idle(g); /* a interrupção do timer leva um ciclo de máquina a mais para tirar o HALT (testes tima do Gambatte) */\n', ''),
  ('save-aviso-repete', 'src/bus.c', '  if (g->save_failed) return;\n  g->save_failed = true;', '  g->save_failed = true;'),
  ('save-falha-fica', 'src/bus.c', '  g->sram_dirty = false;\n  g->save_failed = false;', '  g->sram_dirty = false;'),
+ ('save-tamanho-sem-copia', 'src/bus.c', 'if (sz > 0 && (size_t)sz != g->sram_size) save_odd_size', 'if (0 && (size_t)sz != g->sram_size) save_odd_size'),
+ ('save-copia-falha-grava', 'src/bus.c', '    g->sav_path[0] = 0;\n  }\n  fprintf(stderr, "%s\\n", g->warn);', '  }\n  fprintf(stderr, "%s\\n", g->warn);'),
+ ('save-sem-caminho-grava', 'src/bus.c', '  if (!g->sav_path[0]) { g->sram_dirty = false; return; }', '  if (0) { g->sram_dirty = false; return; }'),
 ]

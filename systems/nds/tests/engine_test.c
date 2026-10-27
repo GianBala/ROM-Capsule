@@ -2122,7 +2122,37 @@ static void review_tests(void) {
   sv_wren(); sv_cmd3(0x0A, 0x10, true); sv(0x42, false);
   save_flush(&G);
   CHECK(file_size(path) == 0x80000 && file_size(aside) == 0x8007A, "o save novo vai para o caminho de sempre e o guardado continua intacto");
+  CHECK(strstr(G.warn, aside) && strstr(G.warn, "começa com um save vazio"), "o usuário é avisado de onde o original foi parar");
   free(G.save);
+
+  {
+    /* os 100 nomes .invalido, .invalido1 ... .invalido99 já existem: nenhum backup pode ser sobrescrito, então o jogo roda sem gravar */
+    char many[600];
+    uint8_t mark = 0x77;
+    for (int i = 0; i < 100; i++) {
+      if (i) snprintf(many, sizeof many, "%s.invalido%d", path, i); else snprintf(many, sizeof many, "%s.invalido", path);
+      write_file(many, &mark, 1);
+    }
+    uint8_t *odd2 = malloc(0x1234);
+    memset(odd2, 0x22, 0x1234);
+    write_file(path, odd2, 0x1234);
+    free(odd2);
+    reset();
+    snprintf(G.sav_path, sizeof G.sav_path, "%s", path);
+    cart_init(&G);
+    snprintf(many, sizeof many, "%s.invalido99", path);
+    CHECK(file_size(path) == 0x1234 && file_size(many) == 1, "com os 100 nomes ocupados, o save de tamanho inválido fica onde está e nenhum backup é sobrescrito");
+    CHECK(!G.sav_path[0] && strstr(G.warn, "sem gravar") && strstr(G.warn, "100 cópias"), "...o jogo roda sem gravar e o usuário é avisado do motivo");
+    sv_wren(); sv_cmd3(0x0A, 0x10, true); sv(0x42, false);
+    save_flush(&G);
+    CHECK(file_size(path) == 0x1234 && !G.save_failed, "...e o arquivo continua intacto depois de o jogo escrever no save");
+    free(G.save);
+    for (int i = 0; i < 100; i++) {
+      if (i) snprintf(many, sizeof many, "%s.invalido%d", path, i); else snprintf(many, sizeof many, "%s.invalido", path);
+      remove(many);
+    }
+    remove(path);
+  }
 
   puts("== duas janelas com o mesmo save");
   {

@@ -23,4 +23,5 @@ M = [
  ('perfil-1', 'src/frontend.c', 'if (profile <= 1) { snprintf(out, n, "%s", path); return; }', 'if (profile <= 0) { snprintf(out, n, "%s", path); return; }'),
  ('perfil-ponto-pasta', 'src/frontend.c', "*dot = strrchr(slash ? slash : path, '.');", "*dot = strrchr(path, '.');"),
  ('perfil-titulo', 'src/frontend.c', 'if (g_profile > 1) snprintf(t, sizeof t, "%s (perfil %d)", GAME_NAME, g_profile);', 'if (0) snprintf(t, sizeof t, "%s (perfil %d)", GAME_NAME, g_profile);'),
+ ('save-copia-sobrescreve', 'src/savefile.h', '    if (access(out, F_OK) != 0) break;\n', '    break;\n', ('gb', 'gbc', 'gba')),
 ]

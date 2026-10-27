@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "gba.h"
+#include "savefile.h"
 
 static inline uint32_t le16(const uint8_t *p) { return p[0] | p[1] << 8; }
 static inline uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
@@ -518,6 +519,19 @@ static bool save_lock(GBA *g) {
   return true;
 }
 
+/* Um save de tamanho que este jogo não usa vai ser regravado com o tamanho certo: antes disso o original é copiado para <save>.orig; se nem a cópia é possível, o jogo roda sem gravar
+ * (sem caminho, o save não vai para o disco e o arquivo original fica como está). */
+static void save_odd_size(GBA *g, long got, size_t want) {
+  char copy[1100];
+  if (savefile_keep_copy(g->sav_path, copy, sizeof copy)) {
+    snprintf(g->warn, sizeof g->warn, "O arquivo de save %s tem %ld bytes, mas este jogo usa %zu.\n\nUma cópia do original foi guardada em %s. O jogo usa o que couber e o arquivo será regravado com o tamanho certo quando o jogo salvar.", g->sav_path, got, want, copy);
+  } else {
+    snprintf(g->warn, sizeof g->warn, "O arquivo de save %s tem %ld bytes, mas este jogo usa %zu, e não foi possível guardar uma cópia dele.\n\nPara não perder o original, o jogo roda sem gravar: o progresso desta sessão não será salvo.", g->sav_path, got, want);
+    g->sav_path[0] = 0;
+  }
+  fprintf(stderr, "%s\n", g->warn);
+}
+
 bool gba_load(GBA *g, const char *rom_path, const char *sav_path) {
   memset(g, 0, sizeof *g);
   g->lock_fd = -1;
@@ -540,7 +554,13 @@ bool gba_load(GBA *g, const char *rom_path, const char *sav_path) {
     snprintf(g->sav_path, sizeof g->sav_path, "%s", sav_path);
     if (!save_lock(g)) { free(g->rom); free(g->save); g->rom = g->save = NULL; return false; }
     FILE *s = fopen(g->sav_path, "rb");
-    if (s) { size_t got = fread(g->save, 1, g->save_size, s); (void)got; fclose(s); }
+    if (s) {
+      long sz = savefile_size(s);
+      if (sz > 0 && (size_t)sz != g->save_size) save_odd_size(g, sz, g->save_size);
+      size_t got = fread(g->save, 1, g->save_size, s);
+      (void)got;
+      fclose(s);
+    }
   }
   for (size_t o = 0; o + 11 <= g->rom_size && !g->has_rtc; o += 4) /* a biblioteca do relógio deixa a assinatura SIIRTC_V001 na ROM */
     if (g->rom[o] == 'S' && !memcmp(g->rom + o, "SIIRTC_V001", 11)) g->has_rtc = true;
@@ -570,6 +590,7 @@ static void save_write_failed(GBA *g, const char *path, int err) {
 /* Grava num arquivo temporário e troca pelo save com rename(): uma queda no meio da gravação não pode deixar um arquivo pela metade. */
 void gba_save(GBA *g) {
   if (!g->save || !g->save_dirty) return;
+  if (!g->sav_path[0]) { g->save_dirty = false; return; } /* o save original de tamanho inesperado não pôde ser copiado: esta sessão não grava */
   char tmp[sizeof g->sav_path + 8];
   snprintf(tmp, sizeof tmp, "%s.tmp", g->sav_path);
   FILE *f = fopen(tmp, "wb");

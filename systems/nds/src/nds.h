@@ -198,7 +198,7 @@ typedef struct NDS {
   int lock_fd;                    /* trava do save (-1 = sem trava) */
   bool lock_busy;                 /* a carga falhou porque outra janela já usa este save */
   bool save_failed;               /* a última gravação do save falhou (volta a false quando uma der certo) */
-  char warn[480];                 /* aviso para o usuário que a casca mostra e apaga (erro de gravação do save, arquivo de save de tamanho inesperado, ROM recusada) */
+  char warn[2400];                 /* aviso para o usuário que a casca mostra e apaga (erro de gravação do save, arquivo de save de tamanho inesperado, ROM recusada) */
   ClockCfg clock;                 /* relógio do console: do PC ou um horário específico que segue andando (clock.h) */
   int64_t clock_now;              /* se diferente de zero, é o "agora" (segundos desde 1970) em vez de time(): só os testes usam */
   uint8_t profile;                /* perfil 1 a 4: muda o último byte do endereço MAC do aparelho (0 vale 1) */

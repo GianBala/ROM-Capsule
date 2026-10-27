@@ -52,6 +52,24 @@ static void connect_pair(GB *a, GB *b) {
 static void run_pair(GB *a, GB *b, int rounds) { for (int i = 0; i < rounds; i++) { gb_run_frame(a); gb_run_frame(b); } }
 static char ROMF[96], SAVF[96]; /* um par de arquivos por processo */
 
+/* Carrega um cartucho sobre um arquivo de save que já existe (com `n` bytes de `data`; sem arquivo se data for NULL), no caminho `sav`. */
+static bool load_over(int type, int banks, int ramcode, const char *sav, const uint8_t *data, size_t n) {
+  uint8_t *d = calloc(banks, 0x4000);
+  d[0x100] = 0x18; d[0x101] = 0xFE;
+  d[0x147] = type; d[0x149] = ramcode;
+  FILE *f = fopen(ROMF, "wb"); fwrite(d, 0x4000, banks, f); fclose(f); free(d);
+  gb_free(&g);
+  if (data) { f = fopen(sav, "wb"); fwrite(data, 1, n, f); fclose(f); }
+  memset(&g, 0, sizeof g);
+  return gb_load(&g, ROMF, sav);
+}
+static size_t file_bytes(const char *path, uint8_t *out, size_t max) {
+  FILE *f = fopen(path, "rb");
+  size_t n = f ? fread(out, 1, max, f) : 0;
+  if (f) fclose(f);
+  return n;
+}
+
 /* Cartucho de banks bancos de 16 KiB; o conteúdo em 0x200 de cada banco é o número dele. Em 0x100: JR -2 (a CPU fica parada ali). */
 static void load(int type, int banks, int ramcode, bool cgb) {
   uint8_t *d = calloc(banks, 0x4000);
@@ -531,6 +549,49 @@ int main(void) {
   W(0x0000, 0x0A); W(0xA000, 1); W(0x0000, 0);
   f = fopen(SAVF, "rb"); n = f ? fread(sv, 1, sizeof sv, f) : 0; if (f) fclose(f);
   CHECK(n == 0x8000, "cartucho sem relógio: o save continua só com a RAM");
+
+  puts("== save de tamanho inesperado");
+  {
+    static uint8_t odd[0x8100], cp[0x8100], tmp[0x8100];
+    for (size_t i = 0; i < sizeof odd; i++) odd[i] = (uint8_t)(i * 7 + 3);
+    char orig[200], orig1[200], lk[200];
+    snprintf(orig, sizeof orig, "%s.orig", SAVF); snprintf(orig1, sizeof orig1, "%s.orig1", SAVF);
+    remove(orig); remove(orig1);
+    CHECK(load_over(0x13, 128, 0x03, SAVF, odd, sizeof odd) && !g.rtc.present, "um save maior que a RAM do cartucho abre");
+    CHECK(file_bytes(orig, cp, sizeof cp) == sizeof odd && !memcmp(cp, odd, sizeof odd), "o original é copiado para .orig antes de qualquer regravação");
+    CHECK(strstr(g.warn, ".orig") && strstr(g.warn, "33024") && strstr(g.warn, "32768"), "o usuário é avisado, com o tamanho encontrado, o esperado e o nome da cópia");
+    CHECK(g.sram[5] == odd[5] && g.sram[0x7FFF] == odd[0x7FFF], "o jogo usa o que cabe no tamanho certo");
+    W(0x0000, 0x0A); W(0xA000, 0x42); W(0x0000, 0x00);
+    CHECK(file_bytes(SAVF, tmp, sizeof tmp) == 0x8000 && tmp[0] == 0x42, "depois de salvar, o arquivo tem o tamanho certo");
+    CHECK(file_bytes(orig, cp, sizeof cp) == sizeof odd && !memcmp(cp, odd, sizeof odd), "...e a cópia continua com o conteúdo original");
+    CHECK(load_over(0x13, 128, 0x03, SAVF, odd, 0x4000), "um save menor que a RAM do cartucho abre");
+    CHECK(file_bytes(orig1, cp, sizeof cp) == 0x4000 && file_bytes(orig, cp, sizeof cp) == sizeof odd, "uma segunda cópia vai para .orig1: nenhuma cópia anterior é sobrescrita");
+    CHECK(load_over(0x13, 128, 0x03, SAVF, odd, 0x8000) && !g.warn[0], "um save do tamanho certo abre sem aviso");
+    CHECK(load_over(0x13, 128, 0x03, SAVF, odd, 0) && !g.warn[0], "um arquivo vazio abre sem aviso (é um save novo)");
+    /* com o relógio (Gold, Silver, Crystal) o arquivo traz um rodapé de 44 ou 48 bytes depois da RAM: os dois tamanhos são conhecidos */
+    CHECK(load_over(0x10, 128, 0x03, SAVF, odd, 0x8000 + 48) && g.rtc.present && !g.warn[0], "com relógio, RAM mais 48 bytes de rodapé abre sem aviso");
+    CHECK(load_over(0x10, 128, 0x03, SAVF, odd, 0x8000 + 44) && !g.warn[0], "com relógio, RAM mais 44 bytes de rodapé (o time() de 32 bits) abre sem aviso");
+    CHECK(load_over(0x10, 128, 0x03, SAVF, odd, 0x8000) && !g.warn[0], "com relógio, só a RAM (save de antes do relógio) abre sem aviso");
+    remove(orig); remove(orig1);
+    CHECK(load_over(0x10, 128, 0x03, SAVF, odd, 0x8000 + 10) && strstr(g.warn, "32816") && access(orig, F_OK) == 0, "com relógio, um tamanho que não é nenhum desses é copiado, e o aviso diz que o esperado é a RAM mais 48");
+    if (geteuid() != 0) {
+      char dir[160], sav[200];
+      snprintf(dir, sizeof dir, "/tmp/" GAME_BIN "_ro_%d", (int)getpid());
+      mkdir(dir, 0700);
+      snprintf(sav, sizeof sav, "%s/x.sav", dir);
+      FILE *fo = fopen(sav, "wb"); fwrite(odd, 1, sizeof odd, fo); fclose(fo);
+      chmod(dir, 0500); /* a pasta não aceita a cópia */
+      CHECK(load_over(0x13, 128, 0x03, sav, NULL, 0) && !g.sav_path[0] && strstr(g.warn, "sem gravar"), "sem poder guardar a cópia, o jogo roda sem gravar e o usuário é avisado");
+      W(0x0000, 0x0A); W(0xA000, 0x43); W(0x0000, 0x00);
+      CHECK(!g.save_failed && file_bytes(sav, tmp, sizeof tmp) == sizeof odd && !memcmp(tmp, odd, sizeof odd), "...e o arquivo original não é tocado");
+      chmod(dir, 0700);
+      snprintf(lk, sizeof lk, "%s/x.sav.lock", dir); remove(lk); remove(sav);
+      rmdir(dir);
+    }
+    gb_free(&g);
+    remove(orig); remove(orig1); remove(SAVF);
+    snprintf(lk, sizeof lk, "%s.lock", SAVF); remove(lk);
+  }
 
   puts("== porta serial");
   load(0x00, 2, 0, true);

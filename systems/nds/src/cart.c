@@ -293,17 +293,19 @@ static bool save_size_ok(size_t sz) {
  * (<arquivo>.invalido) e o jogo começa com um save vazio. Se nem isso for possível, o save fica só na memória. */
 static void save_set_aside(NDS *n) {
   char to[1100];
-  for (int i = 0; i < 100; i++) {
+  int i = 0;
+  for (; i < 100; i++) {
     if (i) snprintf(to, sizeof to, "%s.invalido%d", n->sav_path, i);
     else snprintf(to, sizeof to, "%s.invalido", n->sav_path);
     if (access(to, F_OK) != 0) break;
   }
-  if (rename(n->sav_path, to) == 0) {
-    fprintf(stderr, "save: %s não tem um tamanho de save do DS; guardado em %s, e o jogo começa com um save vazio\n", n->sav_path, to);
-  } else {
-    perror(n->sav_path);
+  if (i < 100 && rename(n->sav_path, to) == 0) {
+    snprintf(n->warn, sizeof n->warn, "O arquivo de save %s não tem um tamanho de save do DS.\n\nEle foi guardado em %s e o jogo começa com um save vazio.", n->sav_path, to);
+  } else { /* os 100 nomes já existem (nunca se sobrescreve um backup) ou a troca de nome falhou */
+    snprintf(n->warn, sizeof n->warn, "O arquivo de save %s não tem um tamanho de save do DS e não foi possível guardá-lo (%s).\n\nPara não perdê-lo, o jogo roda sem gravar: o progresso desta sessão não será salvo.", n->sav_path, i < 100 ? strerror(errno) : "já existem 100 cópias com o nome .invalido");
     n->sav_path[0] = 0; /* sem caminho, o save não vai para o disco e o arquivo original fica como está */
   }
+  fprintf(stderr, "%s\n", n->warn);
 }
 
 /* ID do chip: fabricante 0xC2 e capacidade no byte 1, sobre o tamanho arredondado para potência de 2 (1 a 128 MB: MB - 1;

@@ -45,4 +45,8 @@ M = [
  ('troca-de-velocidade-pausa', 'src/cpu.c', 'g->sysclk = 0; gb_tick(g, 2050); }', 'g->sysclk = 0; gb_tick(g, 2049); }'),
  ('save-aviso-repete', 'src/bus.c', '  if (g->save_failed) return;\n  g->save_failed = true;', '  g->save_failed = true;'),
  ('save-falha-fica', 'src/bus.c', '  g->save_failed = false;\n', ''),
+ ('save-tamanho-sem-copia', 'src/bus.c', 'if (sz > 0 && !known) save_odd_size', 'if (0 && !known) save_odd_size'),
+ ('save-rodape-44', 'src/bus.c', '((size_t)sz == g->sram_size + 44 || (size_t)sz == g->sram_size + 48)', '((size_t)sz == g->sram_size + 48)'),
+ ('save-copia-falha-grava', 'src/bus.c', '    g->sav_path[0] = 0;\n  }\n  fprintf(stderr, "%s\\n", g->warn);', '  }\n  fprintf(stderr, "%s\\n", g->warn);'),
+ ('save-sem-caminho-grava', 'src/bus.c', '  if (!g->sav_path[0]) { g->sram_dirty = g->rtc.dirty = false; return; }', '  if (0) { g->sram_dirty = g->rtc.dirty = false; return; }'),
 ]

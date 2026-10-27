@@ -24,6 +24,12 @@ ScreenRects layout_compute(int layout, bool smooth, int win_w, int win_h) {
   return r;
 }
 
+void layout_min_window(int layout, int *w, int *h) {
+  int lw = layout == LAYOUT_HORIZONTAL ? 512 : 256, lh = layout == LAYOUT_HORIZONTAL ? 192 : 384;
+  *w = lw > 320 ? lw : 320;
+  *h = lh > 360 ? lh : 360;
+}
+
 bool layout_touch(const Rect *bot, int mx, int my, bool clamp, int *tx, int *ty) {
   bool inside = mx >= bot->x && mx < bot->x + bot->w && my >= bot->y && my < bot->y + bot->h;
   if (!inside && !clamp) return false;

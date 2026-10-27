@@ -384,6 +384,13 @@ int main(void) {
     CHECK(r.top.w == 512 && r.top.x == 94 && r.top.y == 66 && r.bot.y == 66 + 384, "vertical 700x900: escala inteira 2x, bloco centralizado");
     r = layout_compute(LAYOUT_VERTICAL, false, 100, 100);
     CHECK(r.top.w == 256 && r.bot.h == 192, "janela menor que o mínimo: nunca abaixo de 1x");
+    for (int lay = 0; lay < 2; lay++) {
+      int mw, mh;
+      layout_min_window(lay == 0 ? LAYOUT_VERTICAL : LAYOUT_HORIZONTAL, &mw, &mh);
+      r = layout_compute(lay == 0 ? LAYOUT_VERTICAL : LAYOUT_HORIZONTAL, false, mw, mh);
+      bool inside = r.top.x >= 0 && r.top.y >= 0 && r.top.x + r.top.w <= mw && r.top.y + r.top.h <= mh && r.bot.x >= 0 && r.bot.y >= 0 && r.bot.x + r.bot.w <= mw && r.bot.y + r.bot.h <= mh;
+      CHECK(inside && mw >= 320 && mh >= 360, lay == 0 ? "vertical: na menor janela permitida as duas telas cabem inteiras (nenhuma borda cortada) e o menu também" : "lado a lado: na menor janela permitida as duas telas cabem inteiras (nenhuma borda cortada) e o menu também");
+    }
     r = layout_compute(LAYOUT_HORIZONTAL, false, 1024, 384);
     CHECK(r.top.x == 0 && r.top.w == 512 && r.bot.x == 512 && r.bot.y == 0 && r.bot.w == 512, "lado a lado 1024x384: cima à esquerda, baixo à direita, 2x");
     r = layout_compute(LAYOUT_HORIZONTAL, false, 1000, 700);

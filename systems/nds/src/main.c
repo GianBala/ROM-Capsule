@@ -101,7 +101,9 @@ static int auto_scale(int layout) {
 }
 
 static void apply_size(SDL_Window *win, int layout, int scale) {
-  int lw = layout == LAYOUT_HORIZONTAL ? 512 : 256, lh = layout == LAYOUT_HORIZONTAL ? 192 : 384;
+  int lw = layout == LAYOUT_HORIZONTAL ? 512 : 256, lh = layout == LAYOUT_HORIZONTAL ? 192 : 384, mw, mh;
+  layout_min_window(layout, &mw, &mh); /* o mínimo acompanha a disposição: com as telas em 1x nenhuma borda é cortada */
+  SDL_SetWindowMinimumSize(win, mw, mh);
   SDL_SetWindowSize(win, lw * scale, lh * scale);
 }
 
@@ -132,7 +134,9 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
   int lw = cfg.layout == LAYOUT_HORIZONTAL ? 512 : 256, lh = cfg.layout == LAYOUT_HORIZONTAL ? 192 : 384;
   SDL_Window *win = SDL_CreateWindow(window_title(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, lw * scale, lh * scale, SDL_WINDOW_RESIZABLE);
   if (win) {
-    SDL_SetWindowMinimumSize(win, 320, 360); /* o menu de remapeamento (13 ações) precisa de 342 pixels de altura */
+    int mw, mh;
+    layout_min_window(cfg.layout, &mw, &mh); /* o menu de remapeamento (13 ações) precisa de 342 pixels de altura, e as telas em 1x de 384 (vertical) ou 512 de largura (lado a lado) */
+    SDL_SetWindowMinimumSize(win, mw, mh);
     SDL_Surface *ic = SDL_CreateRGBSurfaceWithFormatFrom((void *)ICON_RGBA, 64, 64, 32, 64 * 4, SDL_PIXELFORMAT_RGBA32);
     if (ic) { SDL_SetWindowIcon(win, ic); SDL_FreeSurface(ic); }
   }

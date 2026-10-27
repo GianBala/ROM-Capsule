@@ -140,4 +140,6 @@ M = [
  ('timer-byte-reload-arm9', 'src/mem.c', 'timer_write_reload(n, 0, t, (uint16_t)((n->timer[0][t].reload & ~mask) | (v & mask)));', 'timer_write_reload(n, 0, t, (uint16_t)v);'),
  ('timer-byte-controle-arm7', 'src/mem.c', 'timer_write_ctrl(n, 1, t, (uint16_t)((n->timer[1][t].cnt & ~(mask >> 16)) | ((v & mask) >> 16)));', 'timer_write_ctrl(n, 1, t, (uint16_t)(v >> 16));'),
  ('rom-arm7-fora-do-arquivo', 'src/sys.c', ' || (uint64_t)a7_rom + a7_size > n->rom_size) {', ' || 0) {'),
+ ('layout-janela-minima-vertical', 'src/layout.c', '*h = lh > 360 ? lh : 360;', '*h = 360;'),
+ ('layout-janela-minima-lado-a-lado', 'src/layout.c', '*w = lw > 320 ? lw : 320;', '*w = 320;'),
 ]

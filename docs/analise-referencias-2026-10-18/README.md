@@ -46,6 +46,8 @@ isola a causa de uma diferença (por exemplo, sprites sem fundos, sem quebra de 
 | `mk_divtime.py` | (22/10/2026) DS: ROM do ARM9 que mede a espera do divisor e da raiz (bit de ocupado) nos dois lados |
 | `cpu/gb/gambatte/` | (22/10/2026) a bateria Gambatte (3.524 ROMs de aparelho real) em um minuto e a varredura de parâmetros contra ela e o Mooneye; ver [cpu/README.md](cpu/README.md) |
 | `ds/cap2d.h`, `ds/dsfuzz2d.h` | (22/10/2026) também a **FIFO de exibição**: família `T_FIFO` (modo de exibição 3) e, na captura, `CAPFIFO`/`CAPDMA` (fonte B pela FIFO, escrita pelo ARM9 ou alimentada por DMA de modo 4) |
+| `cpu/ds/dsasm.py`, `cpu/ds/tcpu_*`, `cpu/ds/tprog.py`, `cpu/ds/bus/` | (22/10/2026) a **temporização do barramento do DS** (`POKE_DS_TIMING=1`): diferencial de tempo por instrução contra o melonDS, montador de ARM, ROMs de DMA, SPI e cartucho, custo das chamadas do BIOS (`bios_cmp.py`) e a linha do tempo do boot (`e2e_boot.py`); ver [cpu/ds/bus/README.md](cpu/ds/bus/README.md) e [../temporizacao-do-ds.md](../temporizacao-do-ds.md) |
+| `ds/pcs_mel.cpp`, `ds/pcs_ours.c` | imprimem o `pc` do ARM9 e do ARM7 ao fim de cada quadro (diagnóstico de em que fase o jogo está) |
 | `mooneye_mgba.c` | roda ROMs Mooneye no mGBA (modelo DMG ou CGB) e diz passou ou falhou pelos registradores (3, 5, 8, 13, 21 e 34 em `ld b,b`) |
 | `mk_idle.py` | gera as ROMs ociosas (`idle.gba`, `idle_dmg.gb`, `idle_cgb.gb`, `idle.nds`) |
 | `cmp.py` | compara as imagens `m_N.ppm` (referência) e `o_N.ppm` (nosso) |

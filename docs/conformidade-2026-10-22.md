@@ -5,7 +5,7 @@ Pedido do usuário depois da [terceira revisão](conformidade-2026-10-21.md) e d
 | Item | Decisão |
 | --- | --- |
 | Red, Blue e Yellow em cores | **pintar a saída do motor original** com a paleta automática do Color pelo título, mantendo o motor do Game Boy original e o link |
-| DS-27 (cache, barramento e DMA com tempo) | **sim, como opção desligada por padrão** (ver [o que não foi feito](#o-que-não-foi-feito)) |
+| DS-27 (cache, barramento e DMA com tempo) | **sim, como opção desligada por padrão** → **feito** (`POKE_DS_TIMING=1`, ver [temporizacao-do-ds.md](temporizacao-do-ds.md)) |
 | Divergências de propósito (tons do DMG, mistura em 5 bits, reamostragem, RAM de onda, ruído do canal 4, defeitos das referências) | **manter** |
 | Escopo extra (outros MBCs, EEPROM e sensor solar do GBA, Wi-Fi e infravermelho completos) | **não**; só o que os 20 jogos usam (só o ID do infravermelho do DS entra) |
 | Bit "ocupado" do `DIVCNT`/`SQRTCNT` e FIFO de exibição do DS | decididos em 21/10/2026: **feitos agora** |
@@ -21,6 +21,7 @@ Cada número marca o que foi **medido** (os dois lados rodados com a mesma entra
 - **GBA:** o efeito raster está igual ao mGBA em mais 22 registradores (0 divergências em 29 instantes cada); a preempção de DMA foi medida e já existia (o documento dizia o contrário).
 - **DS:** o divisor e a raiz têm o bit de ocupado e a espera; a **FIFO de exibição pela memória principal** (modo de exibição 3, DMA de modo 4 e fonte B da captura) passou a existir; o cartucho com infravermelho responde ao ID; quadriláteros côncavos do 3D e o título do Black 2 e do White 2
   (o "Kyurem") foram medidos e **estão iguais**.
+- **DS-27 (feito depois, no mesmo dia): temporização do barramento como opção `POKE_DS_TIMING=1`, desligada por padrão.** Medida por caixa-preta contra o melonDS: 276.000 passos de CPU do ARM9 sem nenhuma diferença, ARM7 99,988%, DMA, SPI e cartucho, e o custo de 69 chamadas do BIOS com erro máximo de 0,15%. Com a opção o boot dos nove jogos fica a no máximo 1 quadro do melonDS nos de quarta geração (sem ela, 25 a 35 quadros antes). Tudo em [temporizacao-do-ds.md](temporizacao-do-ds.md).
 - **Crystal, caixa "Boy/Girl" (640/641):** era **artefato do medidor**, não do motor (ver abaixo).
 
 ## O que mudou no código
@@ -107,7 +108,7 @@ Nenhuma é visível em jogo. Em sentido contrário, **136 resultados só o nosso
 
 ### Nintendo DS
 
-- **DS-27 (cache, barramento e DMA com tempo) e DS-11 (FIFO de comandos do 3D com tempo)**: ver [o que não foi feito](#o-que-não-foi-feito).
+- **DS-27 (cache, barramento e DMA com tempo)**: feito como opção (`POKE_DS_TIMING=1`); o que sobra (entrada de interrupção, disputa da memória principal, DMA longo, `IntrWait` com o flag ligado) está em [temporizacao-do-ds.md](temporizacao-do-ds.md#o-que-não-está-igual). **DS-11 (FIFO de comandos do 3D com tempo)**: ver [o que não foi feito](#o-que-não-foi-feito).
 - **Registrador de depuração `0x04FFFA20`/`0x04FFFA24`** (contador de ciclos do NO$GBA, que o melonDS responde e o nosso devolve 0): um DMA decrescente que sai do começo da paleta cai nele. Nenhum jogo lê; o valor é função do tempo do barramento. **Não implementado.**
 - **Batalha comparada com o melonDS**: continua inconclusiva. O sorteio da batalha depende de contadores e temporizadores que variam com o tempo do barramento (DS-27); a comparação precisa do mesmo RNG nos dois lados.
 
@@ -115,7 +116,7 @@ Nenhuma é visível em jogo. Em sentido contrário, **136 resultados só o nosso
 
 | Item | Estado |
 | --- | --- |
-| **DS-27: cache, barramento e DMA com tempo (opção desligada por padrão)** | **não feito até aqui.** O usuário decidiu fazer, como opção desligada por padrão. Hoje o nosso motor cobra um custo por acesso (`mem_cost`), 2 ciclos por unidade de DMA (cobrados à CPU que o iniciou, com a transferência feita na hora) e nenhuma cache; o melonDS modela as caches de instruções e de dados do ARM9, a latência de cada região para cada CPU, a disputa da memória principal e uma tabela de rajadas de DMA. Copiar essas tabelas é problema de licença (GPL-3.0; o projeto ainda não tem LICENSE), então o caminho é **medir por caixa-preta**: ROMs de temporização (como `mk_divtime.py`) rodando nos dois lados, e só então o modelo. O benefício para o jogador é nulo (só carrega mais devagar); a razão de fazer é a paridade dos sorteios e dos contadores que dependem do tempo (a batalha com a mesma semente de RNG, o DMA longo de HBlank, os 11 últimos pixels da FIFO de exibição) |
+| **DS-27: cache, barramento e DMA com tempo (opção desligada por padrão)** | **feito** (`482df34`, `1559877`, ferramentas em `3beaba1`), como o usuário decidiu: opção `POKE_DS_TIMING=1`, **desligada por padrão** (sem ela o motor não mudou: as 60 capturas seguem iguais). Medido por **caixa-preta** (ROMs de tempo e o diferencial por instrução nos dois lados), sem copiar tabelas do melonDS (GPL-3.0). O que modela, a tabela do BIOS, os resultados e o que não está igual: [temporizacao-do-ds.md](temporizacao-do-ds.md). **Não verificado com a opção ligada:** a batalha com a mesma semente de RNG, o DMA longo de HBlank e os 11 últimos pixels da FIFO de exibição (as ferramentas de comparação ainda rodam o nosso lado sem a opção) |
 | **DS-11: FIFO de comandos do 3D com tempo, `GXSTAT` e DMA modo 7** | **não feito.** Hoje os comandos de geometria executam na hora (a FIFO nunca enche, `GXSTAT` é constante, o DMA de modo 7 é imediato); o melonDS tem uma FIFO de 256 entradas com fila de 4, o tempo de cada comando e a geometria parada até o VBlank depois de `SWAP_BUFFERS`. O 3D já é igual ao dele em 18 famílias e 8 de quadriláteros côncavos; o que falta é só o **tempo** (e o IRQ da FIFO), que nenhum jogo observado usa. Mesma ressalva de licença: só por medição |
 | Yellow com as cores por tile (modo Color nativo) | fora do que o usuário decidiu (manter o motor original); a paleta única é uma aproximação |
 
@@ -125,13 +126,13 @@ Comparação com a revisão anterior:
 
 | | 21/10/2026 | 22/10/2026 |
 | --- | --- | --- |
-| `make test` | GB 379, GBC 482, GBA 588, DS 717 (2.166 `ok:`) | GB **393**, GBC **501**, GBA **588**, DS **745** (**2.227** `ok:`, nenhuma falha) |
+| `make test` | GB 379, GBC 482, GBA 588, DS 717 (2.166 `ok:`) | GB **393**, GBC **501**, GBA **588**, DS **745** (**2.227** `ok:`, nenhuma falha); **depois do DS-27:** DS **806** (**2.288**) |
 | `make test-roms` | GB 72/72, GBC 95/95, DS 23/23, GBA todas | **igual** |
 | `make all-games` e `make capturas BASE=docs/referencia` | IGUAIS (60 imagens) | **IGUAIS** (60 imagens; os hashes de Red, Blue e Yellow foram regerados de propósito em `f9d2970`, depois de ver as imagens, e os dos outros 17 jogos não mudaram) |
-| mutação | 256 defeitos (GB 41, GBC 53, GBA 73, DS 89) | **294** (GB 50, GBC 65, GBA 73, DS 106), **todos pegos por teste** (o `bios-bitunpack-zero` do DS por tempo esgotado, como antes); 38 novos |
+| mutação | 256 defeitos (GB 41, GBC 53, GBA 73, DS 89) | **294** (GB 50, GBC 65, GBA 73, DS 106), **todos pegos por teste** (o `bios-bitunpack-zero` do DS por tempo esgotado, como antes); 38 novos; **depois do DS-27:** **336** (DS 148, mais 42 `tempo-*`, todos pegos) |
 | `run_all.sh 60` | 109 linhas | as **109 antigas idênticas byte a byte**, mais 15 novas (DS2D FIFO 2, DS3DC 8, DSCAPF 5); ver [resultados-fuzz.txt](analise-referencias-2026-10-18/resultados-fuzz.txt) |
 | Gambatte | Color 1.333, original 726 | Color **1.404**, original **790** |
-| sanitizadores | as suítes e os 20 jogos sem erro | **igual**: as suítes dos quatro sistemas (393, 501, 588 e 745 `ok:`) e os 20 jogos (3.000 quadros nos de Game Boy e Color, 1.400 nos de GBA e DS, com entradas aleatórias) sob ASan e UBSan, **0 relatórios** (vazamentos desligados, como antes) |
+| sanitizadores | as suítes e os 20 jogos sem erro | **igual** (e, depois do DS-27, as quatro suítes e os nove jogos de DS com a opção ligada e desligada, 0 relatórios): as suítes dos quatro sistemas (393, 501, 588 e 745 `ok:`) e os 20 jogos (3.000 quadros nos de Game Boy e Color, 1.400 nos de GBA e DS, com entradas aleatórias) sob ASan e UBSan, **0 relatórios** (vazamentos desligados, como antes) |
 | `make docs-check` | 0 problemas | 0 problemas |
 | saves reais (`sha256sum -c`) | iguais, salvo as duas diferenças esperadas | **iguais**, salvo as mesmas duas: `pokediamond-native/settings.cfg` (`13aa13c9…`, de 18/10) e `pokered-native/pokemon-red.sav` (`3a907295…`, regravado pelo usuário em 21/10 às 00:52); nenhuma ferramenta desta rodada apontou para eles |
 
@@ -140,7 +141,7 @@ E o `run_all.sh` perdeu, numa edição minha, a linha da captura com cena 3D do 
 
 ## Commits
 
-Dezessete commits de código e ferramentas, um por unidade de trabalho, mais os dos documentos:
+Vinte commits de código e ferramentas (os três últimos, do DS-27, vieram depois da primeira versão deste documento), um por unidade de trabalho, mais os dos documentos:
 
 1. `2378443` `fix(gb,gbc)`: a leitura da CPU enxerga o vídeo 3 pontos adiante (STAT, VRAM e OAM).
 2. `ea067ad` `fix(gbc)`: os registradores de dados das paletas não respondem no desenho.
@@ -159,5 +160,8 @@ Dezessete commits de código e ferramentas, um por unidade de trabalho, mais os 
 15. `04a579b` `test(gb)`: o mutante da paleta do jogo acompanha o texto atual do `ppu.c`.
 16. `8e43bf5` `test`: a bateria Gambatte e as famílias novas no `run_all.sh`, com os medidores do Game Boy em tons de cinza.
 17. `0ee5d25` `test`: o `run_all.sh` volta a rodar a captura com cena 3D do DS.
+18. `482df34` `feat(nds)`: temporização do barramento da CPU, do DMA, do SPI e do cartucho (`POKE_DS_TIMING=1`).
+19. `1559877` `feat(nds)`: o custo medido de cada chamada do BIOS, com a diferença da região de cada acesso e do retorno.
+20. `3beaba1` `test(nds)`: as ferramentas da temporização (diferencial por instrução, montador de ARM, ROMs de DMA, SPI e cartucho, custo do BIOS, boot).
 
-(Nove são correções ou recursos e oito são testes e ferramentas.)
+(Onze são correções ou recursos e nove são testes e ferramentas.)

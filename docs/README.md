@@ -27,6 +27,7 @@ estado do código em 18 de outubro de 2026.
 | retomar o trabalho de conformidade com as referências (metodologia, ambiente, parâmetros, decisões e roteiro para uma quinta revisão) | [guia-revisao-de-conformidade.md](guia-revisao-de-conformidade.md) |
 | saber se imagem, save e som se parecem com o jogo original (comparação com mGBA e melonDS) | [revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md) |
 | saber tudo o que o nosso DS ainda não faz como o melonDS | [analise-melonds-2026-10-18.md](analise-melonds-2026-10-18.md) |
+| ligar a temporização do barramento do DS (`POKE_DS_TIMING=1`) e saber o que ela mede | [temporizacao-do-ds.md](temporizacao-do-ds.md) |
 | saber o mesmo para o Game Boy, o Color e o GBA, com o mGBA | [analise-mgba-2026-10-18.md](analise-mgba-2026-10-18.md) |
 
 ## Índice dos documentos
@@ -42,6 +43,7 @@ estado do código em 18 de outubro de 2026.
 - [sistemas/game-boy-color.md](sistemas/game-boy-color.md): Gold, Silver e Crystal.
 - [sistemas/game-boy-advance.md](sistemas/game-boy-advance.md): FireRed, LeafGreen, Ruby, Sapphire e Emerald.
 - [sistemas/nintendo-ds.md](sistemas/nintendo-ds.md): os nove jogos de DS.
+- [temporizacao-do-ds.md](temporizacao-do-ds.md): a opção `POKE_DS_TIMING=1` (tempo do barramento, das caches, do DMA, do SPI, do cartucho e do BIOS do DS): o que modela, o que foi medido contra o melonDS e o que não foi.
 
 **Recursos**
 - [frontend-e-configuracoes.md](frontend-e-configuracoes.md): janela, entrada, menu, turbo, volume, perfis, trava do save, arquivo de configurações e linha de comando.

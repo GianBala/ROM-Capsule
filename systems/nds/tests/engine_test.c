@@ -101,6 +101,10 @@ static void cpu_tests(void) {
   EXEC(true, 0x02000000, P_smla_q, 200);
   CHECK(A9->r[0] == 0xBFFF0000 && (A9->r[4] & F_Q), "SMLABB: estouro da soma liga o Q e o resultado dá a volta");
   CHECK(A9->r[5] == 4 && A9->r[6] == 0, "SMLALBB acumula em 64 bits (10 + 3*-2 = 4)");
+  reset();
+  A9->r[1] = 0x7FFF; A9->r[2] = 0x7FFF; A9->r[3] = 0x7FFFFFFF; A9->r[7] = 1; A9->r[8] = 1; A9->r[5] = 0xFFFFFFFF; A9->r[6] = 0x7FFFFFFF;
+  EXEC(true, 0x02000000, P_smla_q, 200);
+  CHECK(A9->r[5] == 0 && A9->r[6] == 0x80000000, "SMLALBB com o acumulador no limite de 64 bits dá a volta, sem comportamento indefinido");
 
   puts("== ARMv5: LDRD/STRD, BLX, interworking");
   reset();

@@ -480,9 +480,9 @@ static void arm_smul(Cpu *c, uint32_t op) {
     break;
   }
   case 2: { /* SMLALxy: rdhi = bits 19-16, rdlo = bits 15-12 */
-    int64_t acc = (int64_t)(((uint64_t)c->r[rd] << 32) | c->r[rn]) + (int64_t)a * b;
+    uint64_t acc = (((uint64_t)c->r[rd] << 32) | c->r[rn]) + (uint64_t)((int64_t)a * b); /* a soma de 64 bits dá a volta, como no aparelho */
     c->r[rn] = (uint32_t)acc;
-    c->r[rd] = (uint32_t)((uint64_t)acc >> 32);
+    c->r[rd] = (uint32_t)(acc >> 32);
     break;
   }
   default: c->r[rd] = (uint32_t)(a * b); break; /* SMULxy */

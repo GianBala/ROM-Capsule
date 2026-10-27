@@ -10,7 +10,14 @@ static uint32_t cg_pick(uint32_t n) { return cg_rnd() % n; }
 static uint32_t cg_val(void) {
   switch (cg_pick(8)) { case 0: return 0; case 1: return 1; case 2: return 0x80000000u; case 3: return 0xFFFFFFFFu; case 4: return cg_pick(32); case 5: return 0x7FFFFFFFu; default: return cg_rnd(); }
 }
+#ifdef CG_RELOC /* (22/10/2026) região do código e dos dados escolhida em tempo de execução, para o diferencial de TEMPO (tcpu_*) */
+static uint32_t cg_base_v = 0x02002000u, cg_prog_v = 0x02001000u;
+#define CG_BASE cg_base_v
+#define CG_PROG cg_prog_v
+enum { CG_NPROG = 24 };
+#else
 enum { CG_BASE = 0x02002000u, CG_PROG = 0x02001000u, CG_NPROG = 24 };
+#endif
 typedef struct { uint32_t r[16]; uint32_t cpsr; int thumb; uint32_t dispcnt; uint32_t words[64]; int nwords; uint8_t scratch[0x800]; } CgProg;
 static void cg_arm_inst7(uint32_t *w, int idx, int n);
 static void cg_arm_v5(uint32_t *w) {

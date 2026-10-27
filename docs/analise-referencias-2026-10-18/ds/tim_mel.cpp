@@ -109,7 +109,7 @@ int main(int argc, char **argv) {
   nds->SetNDSCart(std::move(cart)); nds->Reset(); nds->SetupDirectBoot(rom); nds->Start();
   nds->SetKeyMask(0xFFF);
   for (int i = 0; i < frames; i++) nds->RunFrame();
-  if (getenv("TDBG")) { auto &c = nds->ARM9; fprintf(stderr, "PC=%08X r0=%X r1=%X r2=%X r3=%X r5=%X r6=%X itcm0=%08X mem0=%08X\n", c.R[15], c.R[0], c.R[1], c.R[2], c.R[3], c.R[5], c.R[6], nds->ARM9Read32(0), nds->ARM9Read32(0x02000040)); }
+  if (getenv("TDBG")) { auto &c = nds->ARM9; fprintf(stderr, "PC=%08X r0=%X r1=%X r2=%X r3=%X r5=%X r6=%X itcm0=%08X mem0=%08X | ARM7 PC=%08X r0=%X r4=%X r5=%X r8=%X\n", c.R[15], c.R[0], c.R[1], c.R[2], c.R[3], c.R[5], c.R[6], nds->ARM9Read32(0), nds->ARM9Read32(0x02000040), nds->ARM7.R[15], nds->ARM7.R[0], nds->ARM7.R[4], nds->ARM7.R[5], nds->ARM7.R[8]); }
   FILE *f = fopen(out, "wb");
   for (uint32_t a = 0; a < 0x800; a += 2) { uint16_t v = (uint16_t)nds->ARM9Read16(0x02100000 + a); fwrite(&v, 2, 1, f); }
   fclose(f); return 0;

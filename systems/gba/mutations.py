@@ -57,4 +57,5 @@ M = [
  ('save-copia-falha-grava', 'src/bus.c', '    g->sav_path[0] = 0;\n  }\n  fprintf(stderr, "%s\\n", g->warn);', '  }\n  fprintf(stderr, "%s\\n", g->warn);'),
  ('save-sem-caminho-grava', 'src/bus.c', '  if (!g->sav_path[0]) { g->save_dirty = false; return; }', '  if (0) { g->save_dirty = false; return; }'),
  ('carga-eeprom-sem-liberar', 'src/bus.c', '(os cinco jogos de Pokémon do Game Boy Advance usam Flash).", rom_path); gba_free(g); return false; }', '(os cinco jogos de Pokémon do Game Boy Advance usam Flash).", rom_path); return false; }'),
+ ('rtc-ponteiro-32-bits', 'src/rtc.c', '  uint64_t a = g->rtc_off_addr; /* 64 bits', '  uint32_t a = g->rtc_off_addr; /* 64 bits'),
 ]

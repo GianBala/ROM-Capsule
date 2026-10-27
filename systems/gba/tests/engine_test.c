@@ -942,6 +942,12 @@ int main(void) {
     eo[0] = 1; eo[1] = 0; eo[2] = 2; eo[3] = 0; eo[4] = 0; /* 1 dia e 2 h */
     RDATE(dt);
     CHECK(dt[2] == 0x01 && dt[1] == 0x03 && dt[4] == 0x15 && dt[5] == 0x05, "com o ponteiro válido, soma o deslocamento (+1 dia, +2 h: 1º de março, 15:05)");
+    g.iwram[0x5D90] = 0x66; g.iwram[0x5D91] = 0xFF; g.iwram[0x5D92] = 0xFF; g.iwram[0x5D93] = 0xFF; /* ponteiro 0xFFFFFF66: mais 0x98 dá a volta e cairia em 0xFFFFFFFE */
+    RDATE(dt);
+    CHECK(dt[2] == 0x29 && dt[4] == 0x13, "um ponteiro que dá a volta ao somar 0x98 é recusado: só o horário do console, sem ler fora da memória");
+    g.iwram[0x5D90] = 0x00; g.iwram[0x5D91] = 0x00; g.iwram[0x5D92] = 0x04; g.iwram[0x5D93] = 0x02; /* ponteiro 0x02040000: o deslocamento ficaria fora da EWRAM */
+    RDATE(dt);
+    CHECK(dt[2] == 0x29 && dt[4] == 0x13, "um ponteiro para depois do fim da EWRAM também é recusado");
     reset();
     g.has_rtc = false;
     rtc_scan_game(&g);

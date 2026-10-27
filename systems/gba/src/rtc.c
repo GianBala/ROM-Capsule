@@ -54,11 +54,10 @@ bool rtc_can_align(const GBA *g) { return g->has_rtc && g->rtc_off_kind != 0; }
 
 /* O deslocamento que o jogo guarda (struct Time: dias s16, horas, minutos e segundos s8), em segundos. 0 se ainda não existe. */
 static int64_t game_offset(const GBA *g) {
-  uint32_t a = g->rtc_off_addr;
+  uint64_t a = g->rtc_off_addr; /* 64 bits: o ponteiro do jogo mais 0x98 não pode dar a volta e passar na conferência */
   if (g->rtc_off_kind == 2) {
-    const uint8_t *p = g->iwram + (a - 0x03000000);
-    a = p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24;
-    a += 0x98;
+    const uint8_t *p = g->iwram + (g->rtc_off_addr - 0x03000000);
+    a = (uint64_t)(p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24) + 0x98;
   }
   if (g->rtc_off_kind == 0 || a < 0x02000000 || a + 5 > 0x02040000) return 0; /* o SaveBlock2 ainda não existe (Emerald) */
   const uint8_t *p = g->ewram + (a - 0x02000000);

@@ -1,3 +1,4 @@
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -146,17 +147,25 @@ uint8_t auxspi_data(NDS *n, uint8_t v) {
   return out;
 }
 
+/* Erro ao gravar o save: vai para o terminal e, uma vez por falha seguida (até uma gravação dar certo), para o aviso que a casca mostra ao usuário. */
+static void save_write_failed(NDS *n, const char *path, int err) {
+  fprintf(stderr, "error: cannot write save: %s: %s\n", path, strerror(err));
+  if (n->save_failed) return;
+  n->save_failed = true;
+  snprintf(n->warn, sizeof n->warn, "Não foi possível gravar o save em %s (%s).\n\nO jogo continua e o programa tenta de novo; se você fechar agora, o progresso desde o último save será perdido. Confira o espaço em disco e as permissões da pasta.", path, strerror(err));
+}
+
 void save_flush(NDS *n) {
   if (!n->save || !n->save_dirty || !n->sav_path[0]) return;
   char tmp[1100];
   snprintf(tmp, sizeof tmp, "%s.tmp", n->sav_path);
   FILE *f = fopen(tmp, "wb");
-  if (!f) { perror(tmp); return; }
+  if (!f) { save_write_failed(n, tmp, errno); return; }
   bool ok = fwrite(n->save, 1, n->save_size, f) == n->save_size;
   ok = fflush(f) == 0 && fsync(fileno(f)) == 0 && ok; /* o conteúdo chega ao disco antes do rename trocar o arquivo antigo */
   ok = fclose(f) == 0 && ok;
-  if (ok && rename(tmp, n->sav_path) == 0) n->save_dirty = false;
-  else { perror(n->sav_path); remove(tmp); }
+  if (ok && rename(tmp, n->sav_path) == 0) { n->save_dirty = false; n->save_failed = false; }
+  else { int e = errno; remove(tmp); save_write_failed(n, n->sav_path, e); }
 }
 
 /* ---------------- Slot-1: leitura da ROM ---------------- */

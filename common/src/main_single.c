@@ -145,6 +145,7 @@ static int window_loop(Machine *g, int scale, int max_frames, const char *config
   Uint64 freq = SDL_GetPerformanceFrequency(), next = SDL_GetPerformanceCounter();
   const double frame_s = M_FRAME_SECONDS;
   while (running) {
+    warn_message(g->warn);
     link_poll(lk, m_ticks(g));
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
@@ -261,6 +262,7 @@ static int window_loop(Machine *g, int scale, int max_frames, const char *config
     g->apu.nbuf = 0;
   }
   m_save(g);
+  warn_message(g->warn);
   fprintf(stderr, "[%s] %lu frames in %.1f s = %.2f fps\n", SDL_GetCurrentVideoDriver(), nframes, (SDL_GetTicks() - started) / 1000.0,
           nframes * 1000.0 / (SDL_GetTicks() - started + 1));
   pads_close();
@@ -337,6 +339,7 @@ int main(int argc, char **argv) {
   static Machine g; /* grande: fora da pilha */
   if (!m_load(&g, rom, sav)) {
     if (g.lock_busy && !hl) busy_message(profile);
+    else if (!hl) warn_message(g.warn);
     return 1;
   }
   if (hl && g_clock_cli) {

@@ -964,6 +964,13 @@ static void save_tests(void) {
   snprintf(G.sav_path, sizeof G.sav_path, "%s/nao/existe/jogo.sav", tmpdir);
   save_flush(&G);
   CHECK(G.save_dirty, "se o disco falha, o save continua sujo para tentar de novo");
+  CHECK(G.save_failed && strstr(G.warn, "jogo.sav") && strstr(G.warn, "No such file"), "o erro de gravação deixa um aviso para o usuário, com o caminho e o motivo");
+  G.warn[0] = 0; /* a casca mostrou e apagou o aviso */
+  save_flush(&G);
+  CHECK(G.save_failed && !G.warn[0], "uma segunda falha seguida não repete o aviso");
+  snprintf(G.sav_path, sizeof G.sav_path, "%s", path);
+  save_flush(&G);
+  CHECK(!G.save_dirty && !G.save_failed, "uma gravação que dá certo apaga a marca de falha");
   free(G.save); free(file);
 
   static const struct { size_t size; int type; const char *what; } kinds[] = {

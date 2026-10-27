@@ -168,6 +168,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
   Uint64 freq = SDL_GetPerformanceFrequency(), next = SDL_GetPerformanceCounter();
   const double frame_s = (double)FRAME_CYCLES / ARM9_HZ;
   while (running) {
+    warn_message(g->warn);
     int ww, wh, winw, winh;
     SDL_GetRendererOutputSize(ren, &ww, &wh);
     SDL_GetWindowSize(win, &winw, &winh);
@@ -309,6 +310,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
     g->spu.nbuf = 0;
   }
   nds_save(g);
+  warn_message(g->warn);
   fprintf(stderr, "[%s] %lu frames in %.1f s = %.2f fps\n", SDL_GetCurrentVideoDriver(), nframes, (SDL_GetTicks() - started) / 1000.0,
           nframes * 1000.0 / (SDL_GetTicks() - started + 1));
   pads_close();
@@ -392,6 +394,7 @@ int main(int argc, char **argv) {
   static NDS g; /* grande: fora da pilha */
   if (!nds_load_profile(&g, rom, sav, profile)) {
     if (g.lock_busy && !hl) busy_message(profile);
+    else if (!hl) warn_message(g.warn);
     return 1;
   }
   if (hl && g_clock_cli) {

@@ -2,7 +2,7 @@
 M = [
  ('save-trava', 'src/bus.c', 'if (flock(fd, LOCK_EX | LOCK_NB) != 0) {', 'if (0) {'),
  ('save-ocupado', 'src/bus.c', '      g->lock_busy = true;\n', ''),
- ('save-pendente', 'src/bus.c', '{ fail("cannot write save", g->sav_path); remove(tmp); return; }\n  g->sram_dirty = g->rtc.dirty = false;', '{ fail("cannot write save", g->sav_path); remove(tmp); }\n  g->sram_dirty = g->rtc.dirty = false;'),
+ ('save-pendente', 'src/bus.c', 'save_write_failed(g, g->sav_path, e); return; }\n  g->sram_dirty = g->rtc.dirty = false;', 'save_write_failed(g, g->sav_path, e); }\n  g->sram_dirty = g->rtc.dirty = false;'),
  ('rtc-shift-parado', 'src/rtc.c', '  if (r->reg[4] & 0x40) return; /* parado: o tempo não anda, a diferença também não vale */\n', ''),
  ('rtc-shift-piso', 'src/rtc.c', '    if (t < 0) t = 0;\n', ''),
  ('rtc-shift-sujo', 'src/rtc.c', '    r->reg[3] = days & 255; r->reg[4] = (r->reg[4] & 0xFE) | (days >> 8);\n  }\n  r->dirty = true;\n}', '    r->reg[3] = days & 255; r->reg[4] = (r->reg[4] & 0xFE) | (days >> 8);\n  }\n}'),
@@ -43,4 +43,6 @@ M = [
  ('stat-escrita-sem-atraso', 'src/ppu.c', 'g->ppu_dot + (g->cgb ? 1 : 2) >= g->ppu_mode0_dot) end_draw(g);', 'g->ppu_dot >= g->ppu_mode0_dot) end_draw(g);'),
  ('halt-timer-sem-ciclo-extra', 'src/cpu.c', '    if ((pend & -pend) == 4) idle(g); /* a interrupção do timer leva um ciclo de máquina a mais para tirar o HALT (testes tima do Gambatte) */\n', ''),
  ('troca-de-velocidade-pausa', 'src/cpu.c', 'g->sysclk = 0; gb_tick(g, 2050); }', 'g->sysclk = 0; gb_tick(g, 2049); }'),
+ ('save-aviso-repete', 'src/bus.c', '  if (g->save_failed) return;\n  g->save_failed = true;', '  g->save_failed = true;'),
+ ('save-falha-fica', 'src/bus.c', '  g->save_failed = false;\n', ''),
 ]

@@ -492,8 +492,12 @@ int main(void) {
   if (tf) fclose(tf);
   W(0x0000, 0x0A); W(0xA124, 1); snprintf(g.sav_path, sizeof g.sav_path, "/nao/existe/pasta/x.sav"); W(0x0000, 0x00);
   CHECK(g.sram_dirty, "se não consegue gravar, o save continua pendente (nada é dado como gravado)");
+  CHECK(g.save_failed && strstr(g.warn, "/nao/existe/pasta/x.sav") && strstr(g.warn, "No such file"), "o erro de gravação deixa um aviso para o usuário, com o caminho e o motivo");
+  g.warn[0] = 0; /* a casca mostrou e apagou o aviso */
+  W(0x0000, 0x0A); W(0x0000, 0x00);
+  CHECK(g.save_failed && !g.warn[0], "uma segunda falha seguida não repete o aviso");
   snprintf(g.sav_path, sizeof g.sav_path, "%s", SAVF); W(0x0000, 0x0A); W(0xA124, 1); W(0x0000, 0x00);
-  CHECK(!g.sram_dirty, "...e grava quando o problema passa");
+  CHECK(!g.sram_dirty && !g.save_failed, "...e grava quando o problema passa, apagando a marca de falha");
   {
     char dir[200]; snprintf(dir, sizeof dir, "%s.d", SAVF); mkdir(dir, 0700); /* o .tmp grava, mas o rename para cima de uma pasta falha */
     W(0x0000, 0x0A); W(0xA124, 2); snprintf(g.sav_path, sizeof g.sav_path, "%s", dir); W(0x0000, 0x00);

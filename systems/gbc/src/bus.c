@@ -11,6 +11,14 @@
 
 static void fail(const char *msg, const char *path) { fprintf(stderr, "error: %s: %s\n", msg, path); }
 
+/* Erro ao gravar o save: vai para o terminal e, uma vez por falha seguida (até uma gravação dar certo), para o aviso que a casca mostra ao usuário. */
+static void save_write_failed(GB *g, const char *path, int err) {
+  fprintf(stderr, "error: cannot write save: %s: %s\n", path, strerror(err));
+  if (g->save_failed) return;
+  g->save_failed = true;
+  snprintf(g->warn, sizeof g->warn, "Não foi possível gravar o save em %s (%s).\n\nO jogo continua e o programa tenta de novo; se você fechar agora, o progresso desde o último save será perdido. Confira o espaço em disco e as permissões da pasta.", path, strerror(err));
+}
+
 /* Trava o save com flock() num arquivo ao lado (<save>.lock): duas janelas com o mesmo save gravariam uma por cima da outra e o progresso
  * de uma se perderia. false só quando outra janela já tem a trava; qualquer outro erro (pasta sem permissão...) abre sem trava. */
 static bool save_lock(GB *g) {
@@ -106,7 +114,7 @@ void gb_save(GB *g) {
   char tmp[sizeof g->sav_path + 8];
   snprintf(tmp, sizeof tmp, "%s.tmp", g->sav_path);
   FILE *f = fopen(tmp, "wb");
-  if (!f) { fail("cannot write save", tmp); return; }
+  if (!f) { save_write_failed(g, tmp, errno); return; }
   bool ok = fwrite(g->sram, 1, g->sram_size, f) == g->sram_size;
   if (ok && g->rtc.present) {
     uint8_t foot[48];
@@ -115,8 +123,9 @@ void gb_save(GB *g) {
   }
   ok = fflush(f) == 0 && fsync(fileno(f)) == 0 && ok;
   ok = fclose(f) == 0 && ok;
-  if (!ok || rename(tmp, g->sav_path) != 0) { fail("cannot write save", g->sav_path); remove(tmp); return; }
+  if (!ok || rename(tmp, g->sav_path) != 0) { int e = errno; remove(tmp); save_write_failed(g, g->sav_path, e); return; }
   g->sram_dirty = g->rtc.dirty = false;
+  g->save_failed = false;
 }
 
 void gb_free(GB *g) {

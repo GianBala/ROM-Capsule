@@ -134,4 +134,6 @@ M = [
  ('tempo-bios-pitch', 'src/bios.c', '*t7 = 52; }', '*t7 = 53; }'),
  ('tempo-bios-padrao', 'src/bios.c', 'int64_t t9 = 200, t7 = 43;', 'int64_t t9 = 199, t7 = 43;'),
  ('tempo-bios-padrao-arm7', 'src/bios.c', 'int64_t t9 = 200, t7 = 43;', 'int64_t t9 = 200, t7 = 42;'),
+ ('save-aviso-repete', 'src/cart.c', '  if (n->save_failed) return;\n  n->save_failed = true;', '  n->save_failed = true;'),
+ ('save-falha-fica', 'src/cart.c', '{ n->save_dirty = false; n->save_failed = false; }', '{ n->save_dirty = false; }'),
 ]

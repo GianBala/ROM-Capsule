@@ -32,6 +32,7 @@ extern int g_profile;
 void profile_path(char *out, size_t n, const char *path, int profile);
 const char *window_title(void);
 void busy_message(int profile); /* o save já está aberto em outra janela */
+void warn_message(char *warn);  /* mostra o aviso do motor (erro de gravação do save...) numa caixa de mensagem e o apaga; não faz nada se estiver vazio */
 const char *default_config_path(char *buf, size_t n);
 
 /* --clock AAAA-MM-DDTHH:MM: relógio do console só nesta sessão. */

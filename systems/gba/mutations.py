@@ -2,7 +2,7 @@
 M = [
  ('save-trava', 'src/bus.c', 'if (flock(fd, LOCK_EX | LOCK_NB) != 0) {', 'if (0) {'),
  ('save-ocupado', 'src/bus.c', '      g->lock_busy = true;\n', ''),
- ('save-pendente', 'src/bus.c', '{ fprintf(stderr, "error: cannot write save: %s\\n", g->sav_path); remove(tmp); return; }', '{ fprintf(stderr, "error: cannot write save: %s\\n", g->sav_path); remove(tmp); }'),
+ ('save-pendente', 'src/bus.c', 'save_write_failed(g, g->sav_path, e); return; }', 'save_write_failed(g, g->sav_path, e); }'),
  ('gba-relogio-do-console', 'src/rtc.c', 'int64_t naive = clock_naive(&g->clock, g->clock_now ? g->clock_now : (int64_t)time(NULL));', 'int64_t naive = (g->clock_now ? g->clock_now : (int64_t)time(NULL));'),
  ('alinha-sinal-horas', 'src/rtc.c', '(int8_t)p[2] * 3600LL', '(uint8_t)p[2] * 3600LL'),
  ('alinha-ponteiro', 'src/rtc.c', '    a += 0x98;\n', '    a += 0x9A;\n'),
@@ -51,4 +51,6 @@ M = [
  ('fundo-visivel-na-espera', 'src/ppu.c', 'return (dc & (0x100u << b)) && !g->bg_wait[b];', 'return (dc & (0x100u << b)) != 0;'),
  ('fundo-gancho-dispcnt', 'src/bus.c', '  if (off == 1) ppu_dispcnt_hi(g, old, v);\n', ''),
  ('fundo-afim-anda-na-espera', 'src/ppu.c', '    if (!bg_vis(g, b, dc)) continue;\n    uint32_t m = b == 2 ? 0x20 : 0x30;', '    if (!(dc & (0x100u << b))) continue;\n    uint32_t m = b == 2 ? 0x20 : 0x30;'),
+ ('save-aviso-repete', 'src/bus.c', '  if (g->save_failed) return;\n  g->save_failed = true;', '  g->save_failed = true;'),
+ ('save-falha-fica', 'src/bus.c', '  g->save_dirty = false;\n  g->save_failed = false;', '  g->save_dirty = false;'),
 ]

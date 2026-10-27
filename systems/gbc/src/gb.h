@@ -73,6 +73,8 @@ typedef struct GB {
   Link link;                      /* conexão com outro jogo (link.h); link_init é chamado pela casca */
   bool link_waiting;              /* o motor parou porque o par ainda não chegou ao tempo que a janela W permite */
   bool lock_busy;     /* a carga falhou porque outra janela já usa este save */
+  bool save_failed;   /* a última gravação do save falhou (volta a false quando uma der certo) */
+  char warn[480];     /* aviso para o usuário que a casca mostra e apaga (erro de gravação do save, arquivo de save de tamanho inesperado, ROM recusada) */
   RTC rtc;
   ClockCfg clock;       /* relógio do console: o PC ou um horário específico que segue andando (clock.h); o jogo é alinhado a ele (rtc.c) */
   int64_t clock_now;    /* se diferente de zero, é o "agora" (segundos desde 1970) em vez de time(): só os testes usam */

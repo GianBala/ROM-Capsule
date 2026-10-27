@@ -559,18 +559,27 @@ bool gba_load(GBA *g, const char *rom_path, const char *sav_path) {
   return true;
 }
 
+/* Erro ao gravar o save: vai para o terminal e, uma vez por falha seguida (até uma gravação dar certo), para o aviso que a casca mostra ao usuário. */
+static void save_write_failed(GBA *g, const char *path, int err) {
+  fprintf(stderr, "error: cannot write save: %s: %s\n", path, strerror(err));
+  if (g->save_failed) return;
+  g->save_failed = true;
+  snprintf(g->warn, sizeof g->warn, "Não foi possível gravar o save em %s (%s).\n\nO jogo continua e o programa tenta de novo; se você fechar agora, o progresso desde o último save será perdido. Confira o espaço em disco e as permissões da pasta.", path, strerror(err));
+}
+
 /* Grava num arquivo temporário e troca pelo save com rename(): uma queda no meio da gravação não pode deixar um arquivo pela metade. */
 void gba_save(GBA *g) {
   if (!g->save || !g->save_dirty) return;
   char tmp[sizeof g->sav_path + 8];
   snprintf(tmp, sizeof tmp, "%s.tmp", g->sav_path);
   FILE *f = fopen(tmp, "wb");
-  if (!f) { fprintf(stderr, "error: cannot write save: %s\n", tmp); return; }
+  if (!f) { save_write_failed(g, tmp, errno); return; }
   bool ok = fwrite(g->save, 1, g->save_size, f) == g->save_size;
   ok = fflush(f) == 0 && fsync(fileno(f)) == 0 && ok;
   ok = fclose(f) == 0 && ok;
-  if (!ok || rename(tmp, g->sav_path) != 0) { fprintf(stderr, "error: cannot write save: %s\n", g->sav_path); remove(tmp); return; }
+  if (!ok || rename(tmp, g->sav_path) != 0) { int e = errno; remove(tmp); save_write_failed(g, g->sav_path, e); return; }
   g->save_dirty = false;
+  g->save_failed = false;
 }
 
 void gba_free(GBA *g) {

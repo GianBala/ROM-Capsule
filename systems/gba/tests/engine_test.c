@@ -1134,6 +1134,10 @@ int main(void) {
     a.save[6] = 1; a.save_dirty = true;
     gba_save(&a);
     CHECK(a.save_dirty, "se não consegue gravar, o save continua pendente");
+    CHECK(a.save_failed && strstr(a.warn, "/nao/existe/pasta/x.sav") && strstr(a.warn, "No such file"), "o erro de gravação deixa um aviso para o usuário, com o caminho e o motivo");
+    a.warn[0] = 0; /* a casca mostrou e apagou o aviso */
+    gba_save(&a);
+    CHECK(a.save_failed && !a.warn[0], "uma segunda falha seguida não repete o aviso");
     char dir[120]; snprintf(dir, sizeof dir, "%s.d", savf); mkdir(dir, 0700); /* o .tmp grava, mas o rename para cima de uma pasta falha */
     snprintf(a.sav_path, sizeof a.sav_path, "%s", dir);
     gba_save(&a);
@@ -1142,6 +1146,8 @@ int main(void) {
     CHECK(access(tmp2, F_OK) != 0, "...e o arquivo temporário não fica para trás");
     rmdir(dir);
     snprintf(a.sav_path, sizeof a.sav_path, "%s", savf);
+    gba_save(&a);
+    CHECK(!a.save_dirty && !a.save_failed, "uma gravação que dá certo apaga a marca de falha");
     gba_free(&a);
     CHECK(gba_load(&b, romf, savf) && b.save[5] == 0x77, "com a primeira janela fechada, o save volta com o que foi gravado");
     gba_free(&b);

@@ -150,6 +150,13 @@ void busy_message(int profile) {
   SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, GAME_NAME, msg, NULL);
 }
 
+/* Aviso do motor para o usuário (erro ao gravar o save, save de tamanho inesperado...): a mesma frase já foi para o terminal quando o motor a escreveu. */
+void warn_message(char *warn) {
+  if (!warn[0]) return;
+  SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, GAME_NAME, warn, NULL);
+  warn[0] = 0;
+}
+
 bool parse_clock_arg(const char *a, int64_t *naive) {
   ClockFields f;
   char extra;

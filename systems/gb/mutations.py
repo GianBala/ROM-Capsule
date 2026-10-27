@@ -2,7 +2,7 @@
 M = [
  ('save-trava', 'src/bus.c', 'if (flock(fd, LOCK_EX | LOCK_NB) != 0) {', 'if (0) {'),
  ('save-ocupado', 'src/bus.c', '      g->lock_busy = true;\n', ''),
- ('save-pendente', 'src/bus.c', '{ fail("cannot write save", g->sav_path); remove(tmp); return; }\n  g->sram_dirty = false;', '{ fail("cannot write save", g->sav_path); remove(tmp); }\n  g->sram_dirty = false;'),
+ ('save-pendente', 'src/bus.c', 'save_write_failed(g, g->sav_path, e); return; }\n  g->sram_dirty = false;', 'save_write_failed(g, g->sav_path, e); }\n  g->sram_dirty = false;'),
  ('mbc3-banco0', 'src/bus.c', '(g->rom_bank & 0x100) | v : (v & 0x7F) ? (v & 0x7F) : 1;', '(g->rom_bank & 0x100) | v : (v & 0x7F);'),
  ('mbc5-vibracao', 'src/bus.c', '(g->mbc_rumble ? 0x07 : 0x0F)', '(g->mbc_rumble ? 0x0F : 0x0F)'),
  ('serial-sem-escravo', 'src/serial.c', 'complete(g, p.armed ? p.sb : 0xFF, lt);', 'complete(g, p.sb, lt);'),
@@ -29,4 +29,6 @@ M = [
  ('cor-fundo-na-paleta-0-dos-sprites', 'src/ppu.c', 'c = g->shade[0][(bgp >> (bg[x] * 2)) & 3];', 'c = g->shade[1][(bgp >> (bg[x] * 2)) & 3];'),
  ('cor-sem-paleta-do-jogo', 'src/ppu.c', 'if (!getenv("POKE_DMG_GRAY") && sscanf(GAME_DMG_PAL,', 'if (0 && sscanf(GAME_DMG_PAL,'),
  ('halt-timer-sem-ciclo-extra', 'src/cpu.c', '    if ((pend & -pend) == 4) idle(g); /* a interrupção do timer leva um ciclo de máquina a mais para tirar o HALT (testes tima do Gambatte) */\n', ''),
+ ('save-aviso-repete', 'src/bus.c', '  if (g->save_failed) return;\n  g->save_failed = true;', '  g->save_failed = true;'),
+ ('save-falha-fica', 'src/bus.c', '  g->sram_dirty = false;\n  g->save_failed = false;', '  g->sram_dirty = false;'),
 ]

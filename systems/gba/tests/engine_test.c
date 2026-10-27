@@ -608,6 +608,14 @@ int main(void) {
   g.r[0] = 0x80; bios_swi(&g, 1);
   CHECK(R16(&g, 0x102) == 0 && !(g.io[0x103] & 0x80) && R16(&g, 0xBA) == 0, "RegisterRamReset, bit dos demais registradores: os temporizadores e os canais de DMA são zerados (desligados)");
   CHECK(R16(&g, 0x200) == 0 && R16(&g, 0x208) == 0 && g.io[0x204] == 0 && g.io[0x205] == 0, "...e também o IE, o IME e o WAITCNT");
+  reset();
+  g.iwram[0x7FFA] = 1; g.iwram[0x7E10] = 0x77;
+  g.r[0] = 0; bios_swi(&g, 0);
+  CHECK(g.pc == 0x02000000 && g.iwram[0x7FFA] == 0 && g.iwram[0x7E10] == 0, "SoftReset: o seletor em 0x03007FFA é lido antes de apagar os 0x200 bytes do fim da IWRAM: diferente de zero volta à EWRAM");
+  reset();
+  g.iwram[0x7FFA] = 0;
+  bios_swi(&g, 0);
+  CHECK(g.pc == 0x08000000, "SoftReset com o seletor zerado volta ao começo da ROM");
   puts("== vídeo");
   sio_load(&SA, "matriz");
   CHECK(IO16(SA, 0x20) == 0x100 && IO16(SA, 0x26) == 0x100 && IO16(SA, 0x30) == 0x100 && IO16(SA, 0x36) == 0x100 && IO16(SA, 0x22) == 0 && IO16(SA, 0x24) == 0,

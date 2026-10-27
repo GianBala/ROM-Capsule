@@ -65,4 +65,5 @@ M = [
  ('bios-reset-onda', 'src/bios.c', 'apu_ram_reset(g); memset(g->apu.wave, 0, sizeof g->apu.wave);', 'apu_ram_reset(g);'),
  ('bios-reset-temporizadores', 'src/bios.c', 'for (uint32_t o = 0x100; o < 0x110; o += 2)', 'for (uint32_t o = 0x100; o < 0x100; o += 2)'),
  ('bios-reset-ie', 'src/bios.c', '    bus_write16(g, 0x04000200, 0);\n', ''),
+ ('bios-softreset-seletor', 'src/bios.c', 'uint8_t to_ram = g->iwram[0x7FFA];', 'uint8_t to_ram = 0;'),
 ]

@@ -345,9 +345,10 @@ bool bios_swi(GBA *g, int num) {
   g->bios_open = 0xE3A02004; /* última instrução buscada pelo BIOS depois de uma chamada SWI */
   switch (num) {
   case 0x00: { /* SoftReset */
+    uint8_t to_ram = g->iwram[0x7FFA]; /* o seletor é lido antes de a região ser apagada (ela inclui o 0x03007FFA) */
     cpu_reset(g);
     memset(g->iwram + 0x7E00, 0, 0x200);
-    g->pc = g->iwram[0x7FFA] ? 0x02000000 : 0x08000000;
+    g->pc = to_ram ? 0x02000000 : 0x08000000;
     g->branched = true;
     return true;
   }

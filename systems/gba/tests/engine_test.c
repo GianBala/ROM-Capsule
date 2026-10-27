@@ -559,6 +559,8 @@ int main(void) {
   bus_write8(&g, 0x02000A04, 1);                       /* árvore de 4 bytes, todos zero: nenhuma folha */
   g.r[0] = 0x02000A00; g.r[1] = 0x03000A00; bios_swi(&g, 0x13);
   CHECK(g.r[0] - 0x02000A00 < 400, "Huffman cuja árvore não tem folha alcançável desiste logo (poucas palavras lidas) em vez de varrer a memória");
+  g.r[0] = 0x80000000; g.r[1] = 1; bios_swi(&g, 6);
+  CHECK(g.r[0] == 0x80000000 && g.r[1] == 0 && g.r[3] == 0x80000000, "Div de INT32_MIN por 1: o valor absoluto 0x80000000 sem negação com sinal");
   bus_write16(&g, 0x02000400, 0x100); bus_write16(&g, 0x02000402, 0x100); bus_write16(&g, 0x02000404, 0);
   g.r[0] = 0x02000400; g.r[1] = 0x03000600; g.r[2] = 1; g.r[3] = 2; bios_swi(&g, 0x0F);
   CHECK(rd16(0x03000600) == 0x100 && rd16(0x03000602) == 0 && rd16(0x03000604) == 0 && rd16(0x03000606) == 0x100, "ObjAffineSet identidade: pa=pd=1");

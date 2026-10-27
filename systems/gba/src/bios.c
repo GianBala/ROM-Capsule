@@ -60,7 +60,7 @@ static void div_result(GBA *g, int32_t num, int32_t den) {
   if (den == 0) { g->r[0] = num < 0 ? (uint32_t)-1 : 1; g->r[1] = num; g->r[3] = 1; return; }
   if (num == INT32_MIN && den == -1) { g->r[0] = 0x80000000; g->r[1] = 0; g->r[3] = 0x80000000; return; }
   int32_t q = num / den, r = num % den;
-  g->r[0] = q; g->r[1] = r; g->r[3] = q < 0 ? -q : q;
+  g->r[0] = q; g->r[1] = r; g->r[3] = q < 0 ? 0u - (uint32_t)q : (uint32_t)q; /* INT32_MIN / 1: o valor absoluto é 0x80000000 e a negação com sinal não é definida em C */
 }
 
 /* a multiplicação do ARM7TDMI gasta 1 a 4 ciclos conforme o operando */

@@ -532,27 +532,33 @@ static void save_odd_size(GBA *g, long got, size_t want) {
   fprintf(stderr, "%s\n", g->warn);
 }
 
+/* Erro de carga: vai para o terminal e, em português e com o motivo, para o aviso que a casca mostra ao usuário (a carga volta false). */
+static void fail(GBA *g, const char *msg, const char *why, const char *path) {
+  fprintf(stderr, "error: %s: %s\n", msg, path);
+  snprintf(g->warn, sizeof g->warn, "Não foi possível abrir %s.\n\n%s", path, why);
+}
+
 bool gba_load(GBA *g, const char *rom_path, const char *sav_path) {
   memset(g, 0, sizeof *g);
   g->lock_fd = -1;
   FILE *f = fopen(rom_path, "rb");
-  if (!f) { fprintf(stderr, "error: cannot open ROM: %s\n", rom_path); return false; }
-  fseek(f, 0, SEEK_END);
-  long n = ftell(f);
-  fseek(f, 0, SEEK_SET);
-  if (n < 0xC0 || n > (32 << 20)) { fclose(f); fprintf(stderr, "error: not a Game Boy Advance ROM: %s\n", rom_path); return false; }
+  if (!f) { fail(g, "cannot open ROM", "O arquivo não existe ou não pode ser lido.", rom_path); return false; }
+  long n = savefile_size(f); /* o mesmo cálculo de tamanho dos saves */
+  if (n < 0xC0 || n > (32 << 20)) { fclose(f); fail(g, "not a Game Boy Advance ROM", "O arquivo não parece uma ROM de Game Boy Advance (uma ROM tem de 192 bytes a 32 MB).", rom_path); return false; }
   g->rom = malloc(n);
-  if (fread(g->rom, 1, n, f) != (size_t)n) { fclose(f); fprintf(stderr, "error: short read: %s\n", rom_path); return false; }
+  if (!g->rom) { fclose(f); fail(g, "out of memory", "Memória insuficiente para carregar a ROM.", rom_path); return false; }
+  if (fread(g->rom, 1, n, f) != (size_t)n) { fclose(f); fail(g, "short read", "Não foi possível ler o arquivo inteiro.", rom_path); gba_free(g); return false; }
   fclose(f);
   g->rom_size = n;
   g->save_type = save_detect(g->rom, g->rom_size);
-  if (g->save_type == SAVE_EEPROM) { fprintf(stderr, "error: this ROM uses an EEPROM save, which is not supported yet\n"); return false; }
+  if (g->save_type == SAVE_EEPROM) { fail(g, "this ROM uses an EEPROM save, which is not supported yet", "Esta ROM usa save em EEPROM, que este motor ainda não suporta (os cinco jogos de Pokémon do Game Boy Advance usam Flash).", rom_path); gba_free(g); return false; }
   g->save_size = g->save_type == SAVE_SRAM ? 0x8000 : g->save_type == SAVE_FLASH64 ? 0x10000 : g->save_type == SAVE_FLASH128 ? 0x20000 : 0;
   if (g->save_size) {
     g->save = malloc(g->save_size);
+    if (!g->save) { fail(g, "out of memory", "Memória insuficiente para o save.", rom_path); gba_free(g); return false; }
     memset(g->save, 0xFF, g->save_size);
     snprintf(g->sav_path, sizeof g->sav_path, "%s", sav_path);
-    if (!save_lock(g)) { free(g->rom); free(g->save); g->rom = g->save = NULL; return false; }
+    if (!save_lock(g)) { gba_free(g); return false; }
     FILE *s = fopen(g->sav_path, "rb");
     if (s) {
       long sz = savefile_size(s);

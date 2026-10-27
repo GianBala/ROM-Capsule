@@ -1156,6 +1156,21 @@ int main(void) {
     snprintf(lk, sizeof lk, "%s.lock", outro); remove(lk);
   }
 
+  puts("== ROMs recusadas na carga");
+  {
+    char bad[160];
+    snprintf(bad, sizeof bad, "/tmp/" GAME_BIN "_bad_%d.gba", (int)getpid());
+    static GBA t;
+    uint8_t d[0x400] = {0};
+    FILE *ff = fopen(bad, "wb"); fwrite(d, 1, 0x40, ff); fclose(ff);
+    CHECK(!gba_load(&t, bad, "") && !t.rom && strstr(t.warn, bad), "uma ROM menor que o cabeçalho é recusada na carga, com aviso para o usuário");
+    memcpy(d + 0x100, "EEPROM_V124", 11);
+    ff = fopen(bad, "wb"); fwrite(d, 1, sizeof d, ff); fclose(ff);
+    CHECK(!gba_load(&t, bad, "") && !t.rom && strstr(t.warn, "EEPROM"), "uma ROM com save em EEPROM é recusada, com o motivo no aviso, e a memória volta (nada vaza)");
+    remove(bad);
+    CHECK(!gba_load(&t, bad, "") && strstr(t.warn, "não existe"), "uma ROM que não existe é recusada, com o motivo no aviso");
+  }
+
   puts("== save de tamanho inesperado");
   {
     static GBA a;

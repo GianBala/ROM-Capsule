@@ -156,6 +156,29 @@ int main(void) {
     snprintf(lk, sizeof lk, "%s.lock", SAVF); remove(lk);
   }
 
+  puts("== ROMs recusadas na carga");
+  {
+    char bad[160];
+    snprintf(bad, sizeof bad, "/tmp/" GAME_BIN "_bad_%d.gb", (int)getpid());
+    static GB t;
+#define BAD_ROM(size, type, ramcode) do { uint8_t *d = calloc(1, size); d[0x147] = type; d[0x149] = ramcode; FILE *ff = fopen(bad, "wb"); fwrite(d, 1, size, ff); fclose(ff); free(d); } while (0)
+    BAD_ROM(0x150, 0x13, 0x03);
+    CHECK(!gb_load(&t, bad, "") && !t.rom && strstr(t.warn, bad), "uma ROM de 0x150 bytes (zero bancos) é recusada na carga, com aviso para o usuário");
+    BAD_ROM(0x4000, 0x13, 0x03);
+    CHECK(!gb_load(&t, bad, "") && !t.rom, "uma ROM de um banco só (16 KB) é recusada");
+    BAD_ROM(3 * 0x4000, 0x13, 0x03);
+    CHECK(!gb_load(&t, bad, "") && !t.rom && strstr(t.warn, "potência de 2"), "uma ROM com três bancos é recusada e a memória volta (nada vaza)");
+    BAD_ROM(2 * 0x4000, 0x00, 0);
+    CHECK(!gb_load(&t, bad, "") && !t.rom && strstr(t.warn, "0x00"), "um tipo de cartucho sem suporte é recusado, com o tipo no aviso, e a memória volta");
+    remove(bad);
+    CHECK(!gb_load(&t, bad, "") && strstr(t.warn, "não existe"), "uma ROM que não existe é recusada, com o motivo no aviso");
+    BAD_ROM(2 * 0x4000, 0x13, 0); /* sem RAM de cartucho: sem arquivo de save nem de trava */
+    CHECK(gb_load(&t, bad, "") && t.rom_banks == 2, "...e a menor ROM válida (dois bancos) abre");
+    gb_free(&t);
+    remove(bad);
+#undef BAD_ROM
+  }
+
   puts("== opcode ilegal");
   load(0x13, 2, 0x03);
   g.wram[0] = 0xD3; g.pc = 0xC000; g.ime = true; g.halted = false;

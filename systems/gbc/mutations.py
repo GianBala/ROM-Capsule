@@ -49,4 +49,6 @@ M = [
  ('save-rodape-44', 'src/bus.c', '((size_t)sz == g->sram_size + 44 || (size_t)sz == g->sram_size + 48)', '((size_t)sz == g->sram_size + 48)'),
  ('save-copia-falha-grava', 'src/bus.c', '    g->sav_path[0] = 0;\n  }\n  fprintf(stderr, "%s\\n", g->warn);', '  }\n  fprintf(stderr, "%s\\n", g->warn);'),
  ('save-sem-caminho-grava', 'src/bus.c', '  if (!g->sav_path[0]) { g->sram_dirty = g->rtc.dirty = false; return; }', '  if (0) { g->sram_dirty = g->rtc.dirty = false; return; }'),
+ ('carga-rom-curta', 'src/bus.c', 'if (n < 0x8000 || n > (8 << 20))', 'if (n < 0x150 || n > (8 << 20))'),
+ ('carga-recusa-sem-liberar', 'src/bus.c', 'o tipo 0x%02X não é suportado.", rom_path, type);\n    gb_free(g);', 'o tipo 0x%02X não é suportado.", rom_path, type);'),
 ]

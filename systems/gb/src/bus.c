@@ -9,7 +9,11 @@
 #include "gb.h"
 #include "savefile.h"
 
-static void fail(const char *msg, const char *path) { fprintf(stderr, "error: %s: %s\n", msg, path); }
+/* Erro de carga: vai para o terminal e, em português e com o motivo, para o aviso que a casca mostra ao usuário (a carga volta false). */
+static void fail(GB *g, const char *msg, const char *why, const char *path) {
+  fprintf(stderr, "error: %s: %s\n", msg, path);
+  snprintf(g->warn, sizeof g->warn, "Não foi possível abrir %s.\n\n%s", path, why);
+}
 
 /* Erro ao gravar o save: vai para o terminal e, uma vez por falha seguida (até uma gravação dar certo), para o aviso que a casca mostra ao usuário. */
 static void save_write_failed(GB *g, const char *path, int err) {
@@ -58,30 +62,35 @@ bool gb_load(GB *g, const char *rom_path, const char *sav_path) {
   ppu_palette_init(g);
   g->lock_fd = -1;
   FILE *f = fopen(rom_path, "rb");
-  if (!f) { fail("cannot open ROM", rom_path); return false; }
-  fseek(f, 0, SEEK_END);
-  long n = ftell(f);
-  fseek(f, 0, SEEK_SET);
-  if (n < 0x150 || n > (8 << 20)) { fclose(f); fail("not a Game Boy ROM", rom_path); return false; }
+  if (!f) { fail(g, "cannot open ROM", "O arquivo não existe ou não pode ser lido.", rom_path); return false; }
+  long n = savefile_size(f); /* o mesmo cálculo de tamanho dos saves */
+  if (n < 0x8000 || n > (8 << 20)) { fclose(f); fail(g, "not a Game Boy ROM", "O arquivo não parece uma ROM de Game Boy (uma ROM tem de 32 KB a 8 MB).", rom_path); return false; }
   g->rom = malloc(n);
-  if (fread(g->rom, 1, n, f) != (size_t)n) { fclose(f); fail("short read", rom_path); return false; }
+  if (!g->rom) { fclose(f); fail(g, "out of memory", "Memória insuficiente para carregar a ROM.", rom_path); return false; }
+  if (fread(g->rom, 1, n, f) != (size_t)n) { fclose(f); fail(g, "short read", "Não foi possível ler o arquivo inteiro.", rom_path); gb_free(g); return false; }
   fclose(f);
   g->rom_size = n;
   g->rom_banks = n / 0x4000;
-  if (g->rom_banks & (g->rom_banks - 1)) { fail("ROM size is not a power of two banks", rom_path); return false; }
+  if (g->rom_banks & (g->rom_banks - 1)) { fail(g, "ROM size is not a power of two banks", "O tamanho do arquivo não é uma quantidade de bancos de 16 KB que seja potência de 2.", rom_path); gb_free(g); return false; }
 
   /* ponytail: MBC3 sem RTC (0x11-0x13) e MBC5 (0x19-0x1E); Pokemon Red/Blue é MBC3, Yellow é MBC5.
    * Sem MBC1/MBC2/sem-MBC/RTC: acrescentar quando outro cartucho precisar. */
   uint8_t type = g->rom[0x147];
   g->mbc = type >= 0x11 && type <= 0x13 ? 3 : type >= 0x19 && type <= 0x1E ? 5 : 0;
   g->mbc_rumble = type >= 0x1C && type <= 0x1E;
-  if (!g->mbc) { fprintf(stderr, "error: unsupported cartridge type 0x%02X (only MBC3 and MBC5)\n", type); return false; }
+  if (!g->mbc) {
+    fprintf(stderr, "error: unsupported cartridge type 0x%02X (only MBC3 and MBC5)\n", type);
+    snprintf(g->warn, sizeof g->warn, "Não foi possível abrir %s.\n\nEste motor só aceita cartuchos MBC3 e MBC5; o tipo 0x%02X não é suportado.", rom_path, type);
+    gb_free(g);
+    return false;
+  }
   static const size_t ram_sizes[] = {0, 0x800, 0x2000, 0x8000, 0x20000, 0x10000};
   g->sram_size = g->rom[0x149] < 6 ? ram_sizes[g->rom[0x149]] : 0;
   if (g->sram_size) {
     g->sram = calloc(1, g->sram_size);
+    if (!g->sram) { fail(g, "out of memory", "Memória insuficiente para a RAM do cartucho.", rom_path); gb_free(g); return false; }
     snprintf(g->sav_path, sizeof g->sav_path, "%s", sav_path);
-    if (!save_lock(g)) { free(g->rom); free(g->sram); g->rom = g->sram = NULL; return false; }
+    if (!save_lock(g)) { gb_free(g); return false; }
     FILE *s = fopen(g->sav_path, "rb");
     if (s) {
       long sz = savefile_size(s);

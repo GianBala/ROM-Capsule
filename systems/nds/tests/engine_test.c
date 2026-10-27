@@ -496,6 +496,25 @@ static void timer_dma_tests(void) {
   A9->time += 99999;
   CHECK(timer_read(&G, 0, 3) == 3, "temporizador desligado congela o valor");
 
+  for (int cpu = 0; cpu < 2; cpu++) {
+    /* uma escrita de 8 bits só troca o byte escolhido: o outro byte do reload e do controle continua como estava */
+    reset();
+    uint32_t base = 0x04000100;
+    void (*wh)(NDS *, uint32_t, uint32_t) = cpu ? bus7_wr16 : bus9_wr16;
+    void (*wb)(NDS *, uint32_t, uint32_t) = cpu ? bus7_wr8 : bus9_wr8;
+    wh(&G, base, 0x1234);
+    wb(&G, base + 1, 0x56);
+    CHECK(G.timer[cpu][0].reload == 0x5634, cpu ? "ARM7: escrever o byte alto do reload mantém o byte baixo (0x1234 e 0x56 viram 0x5634)" : "ARM9: escrever o byte alto do reload mantém o byte baixo (0x1234 e 0x56 viram 0x5634)");
+    wb(&G, base, 0x78);
+    CHECK(G.timer[cpu][0].reload == 0x5678, cpu ? "ARM7: ...e o byte baixo mantém o alto" : "ARM9: ...e o byte baixo mantém o alto");
+    wb(&G, base + 2, 0x80);
+    CHECK(G.timer[cpu][0].on, cpu ? "ARM7: ligar o timer pelo byte baixo do controle" : "ARM9: ligar o timer pelo byte baixo do controle");
+    wb(&G, base + 3, 0x00);
+    CHECK(G.timer[cpu][0].on && G.timer[cpu][0].cnt == 0x80, cpu ? "ARM7: escrever zero no byte alto do controle não desliga o timer" : "ARM9: escrever zero no byte alto do controle não desliga o timer");
+    wb(&G, base + 2, 0x00);
+    CHECK(!G.timer[cpu][0].on, cpu ? "ARM7: zero no byte baixo do controle desliga" : "ARM9: zero no byte baixo do controle desliga");
+  }
+
   reset();
   idle_both();
   W9H(0x04000100, (uint16_t)(0xFFFF - 99)); W9H(0x04000102, 0x00C0);    /* 100 passos de 2 ciclos, com IRQ */

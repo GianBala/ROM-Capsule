@@ -235,8 +235,9 @@ static void io9_w32(NDS *n, uint32_t a, uint32_t v, uint32_t mask) {
   }
   case 0x100: case 0x104: case 0x108: case 0x10C: {
     int t = (off - 0x100) >> 2;
-    if (mask & 0xFFFF) timer_write_reload(n, 0, t, (uint16_t)v);
-    if (mask & 0xFFFF0000) timer_write_ctrl(n, 0, t, (uint16_t)(v >> 16));
+    /* uma escrita de 8 bits só troca o byte escolhido: o outro byte (do reload, do controle) continua como estava */
+    if (mask & 0xFFFF) timer_write_reload(n, 0, t, (uint16_t)((n->timer[0][t].reload & ~mask) | (v & mask)));
+    if (mask & 0xFFFF0000) timer_write_ctrl(n, 0, t, (uint16_t)((n->timer[0][t].cnt & ~(mask >> 16)) | ((v & mask) >> 16)));
     return;
   }
   case 0x130:
@@ -413,8 +414,8 @@ static void io7_w32(NDS *n, uint32_t a, uint32_t v, uint32_t mask) {
   }
   case 0x100: case 0x104: case 0x108: case 0x10C: {
     int t = (off - 0x100) >> 2;
-    if (mask & 0xFFFF) timer_write_reload(n, 1, t, (uint16_t)v);
-    if (mask & 0xFFFF0000) timer_write_ctrl(n, 1, t, (uint16_t)(v >> 16));
+    if (mask & 0xFFFF) timer_write_reload(n, 1, t, (uint16_t)((n->timer[1][t].reload & ~mask) | (v & mask)));
+    if (mask & 0xFFFF0000) timer_write_ctrl(n, 1, t, (uint16_t)((n->timer[1][t].cnt & ~(mask >> 16)) | ((v & mask) >> 16)));
     return;
   }
   case 0x130:

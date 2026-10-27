@@ -29,6 +29,7 @@ estado do código em 18 de outubro de 2026.
 | saber tudo o que o nosso DS ainda não faz como o melonDS | [analise-melonds-2026-10-18.md](analise-melonds-2026-10-18.md) |
 | ligar a temporização do barramento do DS (`POKE_DS_TIMING=1`) e saber o que ela mede | [temporizacao-do-ds.md](temporizacao-do-ds.md) |
 | saber o que mudou na robustez dos saves, da carga de ROM e do BIOS do GBA (27/10/2026) | [conformidade-2026-10-27.md](conformidade-2026-10-27.md) |
+| saber o que um checkup geral achou (janela sem aceleração e sem som, `--scale`, texturas, som a 0,1x) e o que não achou | [checkup-2026-10-27.md](checkup-2026-10-27.md) |
 | saber o mesmo para o Game Boy, o Color e o GBA, com o mGBA | [analise-mgba-2026-10-18.md](analise-mgba-2026-10-18.md) |
 
 ## Índice dos documentos
@@ -70,6 +71,7 @@ estado do código em 18 de outubro de 2026.
 
 **Conformidade com as referências (20/10/2026)**
 - [guia-revisao-de-conformidade.md](guia-revisao-de-conformidade.md): o guia das quatro revisões de conformidade: método, ambiente e versões das referências, regras de trabalho do usuário, armadilhas, mapa do que foi coberto, decisões registradas e roteiro para uma quinta revisão.
+- [checkup-2026-10-27.md](checkup-2026-10-27.md): o **checkup geral** de 27/10/2026 (compilador, sessões longas sob sanitizadores, ROMs corrompidas, janela sem aceleração e sem som, velocidade medida), com o que foi achado, corrigido e não verificado.
 - [conformidade-2026-10-22.md](conformidade-2026-10-22.md): o **fechamento de lacunas** pedido depois da terceira revisão (vídeo, HALT e troca de velocidade do Game Boy e do Color; Red, Blue e Yellow coloridos; divisor, FIFO de exibição e infravermelho do DS; raster e DMA do GBA; Crystal 640/641 era artefato do medidor), com o que resta e o que não foi feito.
 - [conformidade-2026-10-21.md](conformidade-2026-10-21.md): a **terceira** revisão de conformidade (efeito raster do GBA, janela vertical, fundo ligado no meio do quadro, DMA de HBlank, motor B do DS, `DIV` do Color, salvar e continuar nos cinco jogos de DS que faltavam), com o que ficou em aberto.
 - [conformidade-2026-10-20.md](conformidade-2026-10-20.md): o que foi corrigido nos quatro motores para ficar igual ao mGBA e ao melonDS (F1 a F5 e os catálogos DS-01 a DS-30 e GB/GBA), como foi medido (teste diferencial de vídeo e de som, Mooneye, Blargg, cenas de jogo), as divergências **de propósito**

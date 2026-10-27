@@ -10,7 +10,9 @@ arquivo de configurações e a linha de comando. Vale para os 20 jogos; o que é
 | Título | o nome do jogo (`NAME` do `game.conf`); com `--perfil N` (N > 1), "<nome> (perfil N)"; com a conexão ligada, acrescenta o estado ("conectado com Pokémon Red", "aguardando outro jogo") |
 | ID da janela | `ID` do `game.conf`, definido antes do `SDL_Init` (`SDL_VIDEO_X11_WMCLASS` e `SDL_VIDEO_WAYLAND_WMCLASS`) para a barra de tarefas achar o ícone certo |
 | Ícone | o `icon.h` do jogo (64x64) |
-| Tamanho inicial | Game Boy e Color: 4x (640x576); GBA: 4x (960x640); DS: a maior escala inteira (até 4x) que cabe na área útil do monitor; `--scale N` troca |
+| Tamanho inicial | Game Boy e Color: 4x (640x576); GBA: 4x (960x640); DS: a maior escala inteira (até 4x) que cabe na área útil do monitor; `--scale N` troca (de 1 a 32; um número maior vira 32 e texto ou negativo vira o tamanho padrão) |
+| Renderizador | sem exigir aceleração: o SDL prefere o acelerado e cai para o de software (VM sem 3D, desktop remoto); se nem a janela, o renderizador ou as texturas puderem ser criados, o programa escreve o motivo no `stderr` e sai com 1 |
+| Som | o áudio é iniciado à parte do vídeo: sem servidor de som o jogo abre mudo ("audio disabled" no `stderr`) em vez de não abrir |
 | Tamanho mínimo | Game Boy e Color 160x144; GBA 320x312; DS 320x360 (o menu de remapeamento precisa de espaço) |
 | Desenho | o quadro vai no maior múltiplo inteiro que cabe, centralizado, sem suavização (no DS, o menu escolhe nítido ou suave) |
 | Tela cheia | F11 |
@@ -141,7 +143,7 @@ para fora de 2000–2099 volta para o relógio do PC. O fuzz do arquivo (`make f
 
 | Opção | Efeito |
 | --- | --- |
-| `--scale N` | escala inicial da janela |
+| `--scale N` | escala inicial da janela (1 a 32) |
 | `--save`, `--config` | outro caminho para o save e para as configurações |
 | `--perfil N` | perfil de 1 a 4 |
 | `--clock AAAA-MM-DDTHH:MM` | relógio do console só nesta sessão (não vai para o arquivo; 2000 a 2099); no Game Boy Color muda o contador do save |

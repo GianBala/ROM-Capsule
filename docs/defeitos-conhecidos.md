@@ -29,6 +29,7 @@ P3 = manutenção ou impacto secundário.
 | **Corrigidos (20/10, ver [conformidade-2026-10-20.md](conformidade-2026-10-20.md))** | **F1, F2, F3, F4, F5** (o que o jogador via), G1, G3, C02, C09, C10, C11 (a temporização do Game Boy e do Color por ciclo de máquina: Mooneye de 25 para 60 de 75), C13; **parcial:** C08 (o som e o vídeo do `RegisterRamReset` já reiniciam; SIO, DMA e timers não) |
 | Deixou de se aplicar | G4 (o 3D foi refeito segundo o melonDS; 0 de diferença na família de translucidez) |
 | **Corrigidos (27/10, ver [conformidade-2026-10-27.md](conformidade-2026-10-27.md))** | **R1, R3, C01, C03, C04, C05, C06, C07, C08 (inteiro), C12, C14 (os dois casos), C16, C17, G5** |
+| **Corrigidos (27/10, checkup, ver [checkup-2026-10-27.md](checkup-2026-10-27.md))** | **J1 a J4** (a janela abre sem renderizador acelerado e sem servidor de som; `--scale` absurdo; textura nula) |
 | Abertos | R2 (a trava que não pôde ser criada segue sem aviso), R6 (som a 0,1x), C15 (rodapé de relógio inválido do Color) e as lacunas |
 | Contestado | G2 (o motor segue mGBA e Tonc; ver a validação) |
 
@@ -41,7 +42,7 @@ P3 = manutenção ou impacto secundário.
 | R3 | P1 | funções de save dos quatro motores, `main_single.c` | erro ao gravar (disco cheio, permissão) só vai para o `stderr`; a interface fecha sem avisar e o jogo acha que salvou | aberto |
 | R4 | P1 | `common/scripts/capturas.sh` | imagens de execuções anteriores podiam fazer o script dizer "IGUAIS" mesmo com o jogo falhando | **corrigido em 18/10/2026** (apaga os resultados anteriores no começo, exige as 60 imagens e sai com erro se algum jogo falhar) |
 | R5 | P2 | `Makefile` | `make GAME=Red` só gerava o `game.h` e não compilava | **corrigido** (`.DEFAULT_GOAL := build` quando `GAME` é dado) |
-| R6 | P2 | `main_single.c`, `nds/src/main.c`, `resample.c` | em 0,1x são necessárias cerca de 7.350 amostras de saída por quadro, mas o frontend só aceita 4.096: o excedente se acumula e a entrada é descartada; o som falha e a câmera lenta não mantém a velocidade | aberto |
+| R6 | P2 | `main_single.c`, `nds/src/main.c`, `resample.c` | em 0,1x são necessárias cerca de 7.350 amostras de saída por quadro, mas o frontend só aceita 4.096: o excedente se acumula e a entrada é descartada; o som falha e a câmera lenta não mantém a velocidade. **Medido em 27/10/2026** com uma senoide: 0,1x sai com 55,7% das amostras, 46,5 Hz em vez de 44 e estalos; de 0,25x a 8x a saída é exata ([checkup-2026-10-27.md](checkup-2026-10-27.md)) | aberto |
 | R7 | P3 | `docs/` | referências a `manutencao.md` e `limitacoes-e-futuro.md` sem os arquivos | **corrigido** (os dois documentos existem); a verificação de links agora é o script `common/scripts/verifica-docs.py` |
 
 ## Gráficos

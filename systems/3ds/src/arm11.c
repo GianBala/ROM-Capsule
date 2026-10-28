@@ -37,11 +37,15 @@ static void cond_init(void) {
   cond_ready = true;
 }
 
+static void arm_table_init(void);
+
 void cpu_reset(Cpu *c, N3DS *sys) {
   memset(c, 0, sizeof *c);
   c->sys = sys;
+  c->rpg = sys->rpg;
+  c->wpg = sys->wpg;
   c->fva = 1;
-  if (!cond_ready) cond_init();
+  if (!cond_ready) { cond_init(); arm_table_init(); }
 }
 
 uint32_t cpu_pc(const Cpu *c) { return c->r[15]; }
@@ -51,7 +55,7 @@ static inline uint32_t ror32(uint32_t v, unsigned n) { n &= 31; return n ? (v >>
 #define BITS(x, hi, lo) (((x) >> (lo)) & ((1u << ((hi) - (lo) + 1)) - 1u))
 
 static void undef(Cpu *c) {
-  if (!c->fault) { c->fault = FAULT_UNDEF; c->fault_pc = c->r[15] - ((c->cpsr & FT) ? 2 : 4); c->fault_addr = 0; }
+  if (!c->fault) { c->fault = FAULT_UNDEF; c->fault_pc = c->r[15] - ((c->cpsr & FT) ? 2 : 4); c->fault_addr = 0; c->budget = 0; }
 }
 
 static inline uint32_t rd(const Cpu *c, int n) { return n == 15 ? c->r[15] + ((c->cpsr & FT) ? 2 : 4) : c->r[n]; }
@@ -375,7 +379,7 @@ static void arm_misc(Cpu *c, uint32_t insn) {
     c->r[rd_] = (uint32_t)sat_signed(c, r, 32);
     return;
   }
-  case 7: if (op == 1) { if (!c->fault) { c->fault = FAULT_UNSUPPORTED; c->fault_pc = c->r[15] - 4; } return; } break; /* BKPT */
+  case 7: if (op == 1) { if (!c->fault) { c->fault = FAULT_UNSUPPORTED; c->fault_pc = c->r[15] - 4; c->budget = 0; } return; } break; /* BKPT */
   default: /* SMLAxy, SMLAWy, SMULWy, SMLALxy, SMULxy: lo = 1xy0 */
     if ((lo & 9) == 8) {
       int rdd = BITS(insn, 19, 16), ra = BITS(insn, 15, 12), rmm = BITS(insn, 11, 8), rnn = BITS(insn, 3, 0);
@@ -403,26 +407,9 @@ static void arm_misc(Cpu *c, uint32_t insn) {
   undef(c);
 }
 
-static void arm_dp(Cpu *c, uint32_t insn, bool imm) {
-  int op = BITS(insn, 24, 21), rn = BITS(insn, 19, 16), rd_ = BITS(insn, 15, 12);
-  bool s = BIT(insn, 20);
-  bool carry = (c->cpsr & FC) != 0;
-  uint32_t b, a;
-  if (imm) {
-    b = ror32(insn & 0xFF, 2 * BITS(insn, 11, 8));
-    if (BITS(insn, 11, 8)) carry = b >> 31;
-    a = rd(c, rn);
-  } else {
-    int rm = BITS(insn, 3, 0), type = BITS(insn, 6, 5);
-    if (BIT(insn, 4)) { /* deslocamento por registrador: o PC lido vale endereço + 12 */
-      a = rn == 15 ? c->r[15] + 8 : c->r[rn];
-      uint32_t v = rm == 15 ? c->r[15] + 8 : c->r[rm];
-      b = shift_reg(v, type, c->r[BITS(insn, 11, 8)], &carry);
-    } else {
-      a = rd(c, rn);
-      b = shift_imm(c, rd(c, rm), type, BITS(insn, 11, 7), &carry);
-    }
-  }
+/* O miolo do processamento de dados: com op e s constantes (os tratadores especializados abaixo) o compilador dobra o switch inteiro. */
+static inline __attribute__((always_inline)) void dp_do(Cpu *c, uint32_t insn, int op, bool s, uint32_t a, uint32_t b, bool carry) {
+  int rd_ = BITS(insn, 15, 12);
   uint32_t r = 0;
   bool logical = false, write = true;
   uint32_t cin = (c->cpsr & FC) ? 1 : 0;
@@ -446,6 +433,29 @@ static void arm_dp(Cpu *c, uint32_t insn, bool imm) {
   }
   if (logical && s) { set_nz(c, r); c->cpsr = (c->cpsr & ~FC) | (carry ? FC : 0); }
   if (write) { if (rd_ == 15) c->r[15] = r & ~3u; else c->r[rd_] = r; }
+}
+
+static void arm_dp(Cpu *c, uint32_t insn, bool imm) {
+  int op = BITS(insn, 24, 21), rn = BITS(insn, 19, 16);
+  bool s = BIT(insn, 20);
+  bool carry = (c->cpsr & FC) != 0;
+  uint32_t b, a;
+  if (imm) {
+    b = ror32(insn & 0xFF, 2 * BITS(insn, 11, 8));
+    if (BITS(insn, 11, 8)) carry = b >> 31;
+    a = rd(c, rn);
+  } else {
+    int rm = BITS(insn, 3, 0), type = BITS(insn, 6, 5);
+    if (BIT(insn, 4)) { /* deslocamento por registrador: o PC lido vale endereço + 12 */
+      a = rn == 15 ? c->r[15] + 8 : c->r[rn];
+      uint32_t v = rm == 15 ? c->r[15] + 8 : c->r[rm];
+      b = shift_reg(v, type, c->r[BITS(insn, 11, 8)], &carry);
+    } else {
+      a = rd(c, rn);
+      b = shift_imm(c, rd(c, rm), type, BITS(insn, 11, 7), &carry);
+    }
+  }
+  dp_do(c, insn, op, s, a, b, carry);
 }
 
 static void arm_mul(Cpu *c, uint32_t insn) { /* multiplicações de 32 e 64 bits e UMAAL */
@@ -590,6 +600,99 @@ static void arm_step(Cpu *c, uint32_t insn) {
     if (BITS(insn, 11, 8) == 10 || BITS(insn, 11, 8) == 11) { vfp_exec(c, insn); return; }
     undef(c);
     return;
+  }
+}
+
+/* ---- despacho por tabela: 4096 entradas indexadas por (bits 27:20, bits 7:4). As classes quentes têm tratadores especializados (op, S, tipo de
+ * deslocamento, P/U/B/L constantes: o compilador dobra o que sobra, e cada instrução custa uma chamada indireta); o resto cai em arm_step,
+ * que decide pelos demais bits. A tabela só usa os bits que o índice já fixa: o que depende de outros bits (SWP, LDREX, mídia, VFP) fica no arm_step. ---- */
+typedef void (*ArmFn)(Cpu *c, uint32_t insn);
+static ArmFn ARMTAB[4096];
+
+static void arm_generic(Cpu *c, uint32_t insn) { arm_step(c, insn); }
+static void arm_ldm_fn(Cpu *c, uint32_t insn) { exec_ldm(c, insn); }
+static void arm_mul_fn(Cpu *c, uint32_t insn) { arm_mul(c, insn); }
+static void arm_extra_fn(Cpu *c, uint32_t insn) { arm_extra_ldst(c, insn); }
+static void arm_b_fn(Cpu *c, uint32_t insn) { int32_t off = (int32_t)(insn << 8) >> 6; c->r[15] = c->r[15] + 4 + off; }
+static void arm_bl_fn(Cpu *c, uint32_t insn) { int32_t off = (int32_t)(insn << 8) >> 6; c->r[14] = c->r[15]; c->r[15] = c->r[15] + 4 + off; }
+
+#define DP_IMM_FN(OP, S) \
+  static void dpi_##OP##_##S(Cpu *c, uint32_t insn) { \
+    unsigned rot = (insn >> 8) & 15; \
+    uint32_t b = ror32(insn & 0xFF, 2 * rot); \
+    bool carry = rot ? (b >> 31) != 0 : (c->cpsr & FC) != 0; \
+    dp_do(c, insn, OP, S, rd(c, (insn >> 16) & 15), b, carry); \
+  }
+#define DP_REG_FN(OP, S, T) \
+  static void dpr_##OP##_##S##_##T(Cpu *c, uint32_t insn) { \
+    bool carry = (c->cpsr & FC) != 0; \
+    uint32_t b = shift_imm(c, rd(c, insn & 15), T, (insn >> 7) & 31, &carry); \
+    dp_do(c, insn, OP, S, rd(c, (insn >> 16) & 15), b, carry); \
+  }
+#define DP_ALL(OP, S) DP_IMM_FN(OP, S) DP_REG_FN(OP, S, 0) DP_REG_FN(OP, S, 1) DP_REG_FN(OP, S, 2) DP_REG_FN(OP, S, 3)
+#define DP_OP(OP) DP_ALL(OP, 0) DP_ALL(OP, 1)
+DP_OP(0) DP_OP(1) DP_OP(2) DP_OP(3) DP_OP(4) DP_OP(5) DP_OP(6) DP_OP(7)
+DP_OP(8) DP_OP(9) DP_OP(10) DP_OP(11) DP_OP(12) DP_OP(13) DP_OP(14) DP_OP(15)
+
+#define DPI_ROW(OP) {dpi_##OP##_0, dpi_##OP##_1}
+#define DPR_ROW(OP) {{dpr_##OP##_0_0, dpr_##OP##_0_1, dpr_##OP##_0_2, dpr_##OP##_0_3}, {dpr_##OP##_1_0, dpr_##OP##_1_1, dpr_##OP##_1_2, dpr_##OP##_1_3}}
+static const ArmFn DPI[16][2] = {DPI_ROW(0), DPI_ROW(1), DPI_ROW(2), DPI_ROW(3), DPI_ROW(4), DPI_ROW(5), DPI_ROW(6), DPI_ROW(7),
+                                 DPI_ROW(8), DPI_ROW(9), DPI_ROW(10), DPI_ROW(11), DPI_ROW(12), DPI_ROW(13), DPI_ROW(14), DPI_ROW(15)};
+static const ArmFn DPR[16][2][4] = {DPR_ROW(0), DPR_ROW(1), DPR_ROW(2), DPR_ROW(3), DPR_ROW(4), DPR_ROW(5), DPR_ROW(6), DPR_ROW(7),
+                                    DPR_ROW(8), DPR_ROW(9), DPR_ROW(10), DPR_ROW(11), DPR_ROW(12), DPR_ROW(13), DPR_ROW(14), DPR_ROW(15)};
+
+/* LDR/STR/LDRB/STRB: deslocamento imediato ou por registrador, pré-indexado sem escrita de volta (LDP), e imediato pós-indexado (LDQ) */
+#define LDST_PRE_FN(I, U, B, L) \
+  static void ldp_##I##_##U##_##B##_##L(Cpu *c, uint32_t insn) { \
+    uint32_t base = rd(c, (insn >> 16) & 15), off; \
+    if (I) { bool carry = (c->cpsr & FC) != 0; off = shift_imm(c, rd(c, insn & 15), (insn >> 5) & 3, (insn >> 7) & 31, &carry); } \
+    else off = insn & 0xFFF; \
+    uint32_t addr = U ? base + off : base - off; \
+    int rt = (insn >> 12) & 15; \
+    if (L) { uint32_t v = B ? fast_rd8(c, addr) : fast_rd32(c, addr); if (rt == 15) branch_ex(c, v); else c->r[rt] = v; c->budget -= 1; } \
+    else { uint32_t v = rd(c, rt) + (rt == 15 ? 4 : 0); if (B) fast_wr8(c, addr, (uint8_t)v); else fast_wr32(c, addr, v); } \
+  }
+#define LDST_POST_FN(U, B, L) \
+  static void ldq_##U##_##B##_##L(Cpu *c, uint32_t insn) { \
+    int rn = (insn >> 16) & 15, rt = (insn >> 12) & 15; \
+    uint32_t base = rd(c, rn), off = insn & 0xFFF, ea = U ? base + off : base - off; \
+    if (L) { uint32_t v = B ? fast_rd8(c, base) : fast_rd32(c, base); c->r[rn] = ea; if (rt == 15) branch_ex(c, v); else c->r[rt] = v; c->budget -= 1; } \
+    else { uint32_t v = rd(c, rt) + (rt == 15 ? 4 : 0); if (B) fast_wr8(c, base, (uint8_t)v); else fast_wr32(c, base, v); c->r[rn] = ea; } \
+  }
+#define LDST_PRE_IU(I, U) LDST_PRE_FN(I, U, 0, 0) LDST_PRE_FN(I, U, 0, 1) LDST_PRE_FN(I, U, 1, 0) LDST_PRE_FN(I, U, 1, 1)
+LDST_PRE_IU(0, 0) LDST_PRE_IU(0, 1) LDST_PRE_IU(1, 0) LDST_PRE_IU(1, 1)
+#define LDST_POST_U(U) LDST_POST_FN(U, 0, 0) LDST_POST_FN(U, 0, 1) LDST_POST_FN(U, 1, 0) LDST_POST_FN(U, 1, 1)
+LDST_POST_U(0) LDST_POST_U(1)
+
+#define LP4(I, U) {{ldp_##I##_##U##_0_0, ldp_##I##_##U##_0_1}, {ldp_##I##_##U##_1_0, ldp_##I##_##U##_1_1}}
+static const ArmFn LDP[2][2][2][2] = {{LP4(0, 0), LP4(0, 1)}, {LP4(1, 0), LP4(1, 1)}};
+#define LQ2(U) {{ldq_##U##_0_0, ldq_##U##_0_1}, {ldq_##U##_1_0, ldq_##U##_1_1}}
+static const ArmFn LDQ[2][2][2] = {LQ2(0), LQ2(1)};
+
+static void arm_table_init(void) {
+  for (int i = 0; i < 4096; i++) ARMTAB[i] = arm_generic;
+  for (int hi = 0; hi < 256; hi++) {
+    int top = hi >> 5, op = (hi >> 1) & 15, s = hi & 1;
+    bool misc = op >= 8 && op <= 11 && !s; /* TST..CMN sem S: MRS, MSR, BX, CLZ, QADD, SMLAxy... (arm_step) */
+    for (int lo = 0; lo < 16; lo++) {
+      ArmFn f = arm_generic;
+      if (top == 1) {
+        if (!misc) f = DPI[op][s];
+      } else if (top == 0) {
+        if ((lo & 9) == 9) {
+          if (lo == 9) { if (hi <= 0x04 || (hi >= 0x08 && hi <= 0x0F)) f = arm_mul_fn; } /* MUL, MLA, UMAAL e as de 64 bits */
+          else f = arm_extra_fn;                                                          /* LDRH, STRH, LDRSB, LDRSH, LDRD, STRD */
+        } else if (!misc && !(lo & 1)) f = DPR[op][s][(lo >> 1) & 3];                      /* deslocamento imediato */
+      } else if (top == 2 || top == 3) {
+        int I = top & 1, P = (hi >> 4) & 1, U = (hi >> 3) & 1, B = (hi >> 2) & 1, W = (hi >> 1) & 1, L = hi & 1;
+        if (!(I && (lo & 1))) { /* com I e o bit 4 ligados é instrução de mídia */
+          if (P && !W) f = LDP[I][U][B][L];
+          else if (!P && !W && !I) f = LDQ[U][B][L];
+        }
+      } else if (top == 4) f = arm_ldm_fn;
+      else if (top == 5) f = (hi & 0x10) ? arm_bl_fn : arm_b_fn;
+      ARMTAB[(hi << 4) | lo] = f;
+    }
   }
 }
 
@@ -742,7 +845,7 @@ static void thumb_step(Cpu *c, uint32_t pc, uint32_t h) {
       c->r[BITS(h, 2, 0)] = r;
       return;
     }
-    if (op == 14) { if (!c->fault) { c->fault = FAULT_UNSUPPORTED; c->fault_pc = pc; } return; } /* BKPT */
+    if (op == 14) { if (!c->fault) { c->fault = FAULT_UNSUPPORTED; c->fault_pc = pc; c->budget = 0; } return; } /* BKPT */
     if (op == 15) return;                                                                          /* dicas: NOP, YIELD... */
     undef(c);
     return;
@@ -790,8 +893,9 @@ static void thumb_step(Cpu *c, uint32_t pc, uint32_t h) {
 
 void cpu_run(Cpu *c, int64_t cycles) {
   N3DS *n = c->sys;
+  uint64_t cnt = 0;
   c->budget = cycles;
-  while (c->budget > 0 && !c->fault && !c->yield) {
+  while (c->budget > 0) { /* falha e yield zeram o orçamento (CPU_STOP) */
     uint32_t pc = c->r[15];
     uint32_t base = pc & ~0xFFFu;
     if (base != c->fva) {
@@ -801,7 +905,7 @@ void cpu_run(Cpu *c, int64_t cycles) {
       c->fpage = p;
     }
     c->budget--;
-    c->instr++;
+    cnt++;
     uint32_t o = pc & 0xFFF;
     if (c->cpsr & FT) {
       uint16_t h;
@@ -815,7 +919,8 @@ void cpu_run(Cpu *c, int64_t cycles) {
       c->r[15] = pc + 4;
       uint32_t cond = insn >> 28;
       if (cond == 15) arm_uncond(c, insn);
-      else if (cond == 14 || (CONDM[cond] >> (c->cpsr >> 28)) & 1) arm_step(c, insn);
+      else if (cond == 14 || (CONDM[cond] >> (c->cpsr >> 28)) & 1) ARMTAB[((insn >> 16) & 0xFF0) | ((insn >> 4) & 15)](c, insn);
     }
   }
+  c->instr += cnt;
 }

@@ -1,9 +1,11 @@
 # Nintendo 3DS (X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun e Ultra Moon)
 
 O motor do 3DS está em `systems/3ds/`. É o quinto motor do projeto e o único **ainda incompleto**: a rodada 1 (28/10/2026) entregou o leitor da
-ROM, a CPU (os dois núcleos ARM11), o kernel em alto nível (HLE), o IPC e os serviços mínimos, mais as 8 pastas de jogos. Falta tudo o que
-produz imagem e som (GPU PICA200, DSP), os serviços de verdade (APT, GSP, HID, FS...) e a janela. **Nenhum jogo de 3DS abre ainda**: os 8
-executam o código de partida, pedem os serviços do sistema e ficam esperando o APT, que não existe. O plano completo está em "Roteiro" abaixo.
+ROM, a CPU (os dois núcleos ARM11), o kernel em alto nível (HLE), o IPC e os serviços mínimos, mais as 8 pastas de jogos; a rodada 2 (29/10/2026)
+otimizou o interpretador e começou a fase de serviços (APT, FS com leitura do RomFS, CFG, fonte compartilhada). Falta tudo o que produz imagem e
+som (GPU PICA200, DSP), o resto dos serviços (GSP, HID com dados, PTM, o carregador de módulos CRO...) e a janela. **Nenhum jogo de 3DS abre
+ainda**: os 8 executam o código de partida, passam pelo APT, **montam o RomFS lendo o cabeçalho e as tabelas por conta própria**, e param: veja
+"Onde cada jogo para". O plano completo está em "Roteiro" abaixo.
 
 Este documento separa o que foi **verificado** (por teste ou por execução, com o resultado), o **derivado** da documentação pública do console
 (3dbrew) e o **não verificado**.
@@ -46,13 +48,13 @@ link `jogar`. Os 8 ícones passam no `icon-check` (contraste de 12 L* em 95% do 
 
 | Arquivo (`systems/3ds/src/`) | Linhas | O que faz |
 | --- | --- | --- |
-| `n3ds.h` | 258 | a struct única `N3DS`, a API e as constantes |
-| `arm11.c` | 821 | interpretador do ARM11: ARM, Thumb, ARMv6 (SIMD de 8/16 bits, saturação, `PKH`, `SXT*/UXT*`, `REV*`, `SEL`, `USAD8`, multiplicações de meia palavra, duplas e de 64 bits, `LDREX/STREX`), CP15 mínimo |
+| `n3ds.h` | 269 | a struct única `N3DS`, a API e as constantes |
+| `arm11.c` | 926 | interpretador do ARM11 (despacho por tabela de 4096 entradas, com tratadores especializados nas classes quentes): ARM, Thumb, ARMv6 (SIMD de 8/16 bits, saturação, `PKH`, `SXT*/UXT*`, `REV*`, `SEL`, `USAD8`, multiplicações de meia palavra, duplas e de 64 bits, `LDREX/STREX`), CP15 mínimo |
 | `vfp.c` | 318 | VFPv2: simples e dupla precisão, modo vetorial, comparação, conversões, transferências, `VLDM/VSTM`, arredondamento, "flush to zero" e NaN padrão |
 | `mem.c`, `memfast.h` | 181 | tabelas de páginas de 4 KiB (leitura e escrita separadas), o FCRAM, a alocação de páginas |
-| `kernel.c` | 584 | objetos e handles, agendador de dois núcleos, evento, mutex, semáforo, timer, árbitro de endereço, memória do processo e as SVC |
-| `services.c` | 200 | `srv:`, APT, GSP e HID mínimos e uma lista de serviços que só respondem sucesso (e contam as chamadas) |
-| `loader.c` | 288 | NCSD/NCCH, ExHeader, ExeFS, descompressão do `.code`, RomFS (IVFC), leitura por deslocamento e tamanho |
+| `kernel.c` | 590 | objetos e handles, agendador de dois núcleos, evento, mutex, semáforo, timer, árbitro de endereço, memória do processo e as SVC |
+| `services.c` | 427 | `srv:`, APT (parâmetro de "acordar", eventos, fonte compartilhada), `fs:USER` e as sessões de arquivo (RomFS e NCCH próprio), CFG, GSP e HID mínimos e uma lista de serviços que só respondem sucesso (e contam as chamadas) |
+| `loader.c` | 289 | NCSD/NCCH, ExHeader, ExeFS, descompressão do `.code`, RomFS (IVFC), leitura por deslocamento e tamanho |
 | `sys.c`, `main.c`, `machine.h` | 176 | montagem do processo, laço do quadro, a linha de comando (só `--headless`) |
 
 Mapa de memória do processo: código em `0x00100000`; heap em `0x08000000`; pilha termina em `0x10000000`; memória linear (FCRAM) em
@@ -108,18 +110,56 @@ ROM dentro de outro arquivo (deslocamento e tamanho, o que o `.exe` e o AppImage
 
 ### Desempenho (ponto de decisão G1)
 
-Medido em 28/10/2026 num PC com 16 threads e `-O2` (MinGW-w64 15.1): o interpretador executa **190 a 210 milhões de instruções por segundo** num
-laço de carga, soma, ou exclusivo e gravação (o caso `bench_loop`, que o `engine_test` imprime). O ARM11 do 3DS faz 268 milhões de ciclos por segundo
-por núcleo. **A meta do plano (1,5 vez um núcleo, cerca de 400 MIPS) não foi atingida**, e nem 1,0 vez: um jogo que gaste todos os ciclos de um
-núcleo (por exemplo, esperando em laço) ficaria perto de 70% da velocidade. Antes da GPU é preciso: (1) cache de decodificação ou despacho por
-tabela para as classes quentes (processamento de dados, `LDR/STR`, `B/BL`, `LDM/STM`), (2) detectar laços de espera para não gastar ciclos neles
-e (3) só então decidir sobre um JIT. Os jogos reais deixam o núcleo ocioso na maior parte do tempo no arranque (esperam o APT), o que ainda não
-diz nada sobre as cenas pesadas. O teste só falha abaixo de 30 MIPS (para pegar uma regressão grosseira), não impõe a meta.
+Medido em 28 e 29/10/2026 num PC com 16 threads e `-O2` (MinGW-w64 15.1), no caso `bench_loop` do `engine_test` (carga, soma, ou exclusivo, gravação,
+subtração com flags e desvio). O ARM11 do 3DS faz 268 milhões de ciclos por segundo por núcleo.
+
+| Versão | Milhões de instruções por segundo | Em relação a um núcleo do 3DS |
+| --- | --- | --- |
+| rodada 1: `switch` de decodificação por instrução | 190 a 210 | 0,7 a 0,8x |
+| rodada 2: tabela de 4096 entradas, tratadores especializados (processamento de dados com `op`/`S`/deslocamento fixos, `LDR/STR` pré e pós-indexados, `B/BL`), ponteiros das tabelas de páginas na própria `Cpu`, orçamento de ciclos como única condição do laço | **320 a 340** | **1,2 a 1,3x** |
+
+**A meta do plano (1,5 vez um núcleo, cerca de 400 MIPS) ainda não foi atingida**; o piso de tempo real para um núcleo 100% ocupado (1,0x) foi.
+Trocar de `-O2` para `-O3`, ou usar instruções mais novas do processador, não muda o resultado (medido): o limite agora é o despacho (uma chamada
+indireta por instrução) e o `cpsr` em memória. O que falta, em ordem: medir com o código real dos jogos assim que houver cenas (hoje eles esperam),
+uma tabela de despacho do Thumb, detectar laços de espera para não gastar ciclos neles e, só então, decidir sobre um JIT. O teste só falha abaixo
+de 30 MIPS (para pegar uma regressão grosseira), não impõe a meta.
+
+### Serviços (fase 3, em andamento)
+
+Resultados de comando e formatos da documentação pública (3dbrew), conferidos na prática: **o que cada jogo pede e o que faz com a resposta
+aparece no traço** (`--trace`), e foi assim que se achou cada passo abaixo. Verificado pelo `engine_test` (36 verificações) e pelas mutações.
+
+| Serviço | O que responde | Estado |
+| --- | --- | --- |
+| `srv:` | `RegisterClient`, `EnableNotification` (semáforo), `GetServiceHandle` (nome de até 8 caracteres, exato), `Subscribe`, `ReceiveNotification` (nenhuma) | os jogos conectam em 5 a 8 serviços |
+| `APT:U/A/S` | `GetLockHandle`, `Initialize` (dois eventos), `Enable` (dispara o evento de retomada e prepara o sinal de "acordar"), `GlanceParameter`/`ReceiveParameter` (remetente HOME, sinal 1), `InquireNotification`, **`GetSharedFont`** (bloco de 0x332000 bytes em `0x18000000`) | os jogos passam do APT |
+| `fs:USER` | `OpenFileDirectly`, `OpenArchive`, `OpenFile`, `CloseArchive`, `IsSdmc*` (sem cartão); archive 3 (RomFS: caminho binário = o RomFS inteiro **sem os níveis de hash**; caminho ASCII = um arquivo da árvore) e `0x2345678A` (NCCH próprio: RomFS e arquivos do ExeFS) | só leitura; o archive de save ainda não existe |
+| sessão de arquivo | `Read` (deslocamento de 64 bits, tamanho, buffer), `GetSize`; `Close` e o resto respondem sucesso | verificado |
+| `cfg:u` | blocos de configuração (idioma = inglês, os desconhecidos vêm zerados), região dos EUA, modelo comum | valores fixos de um console americano |
+| `hid:USER` | `GetIPCHandles` (memória compartilhada de 4 KiB sem dados e 5 eventos) | sem dados de botões e de toque |
+| `gsp::Gpu` | `RegisterInterruptRelayQueue` (memória compartilhada e o evento de interrupção) | sem fila de comandos |
+| os demais (`ndm:u`, `ptm:u`, `ac:u`, `boss:U`, `cecd:u`...) | sucesso, sem dados; cada chamada é contada | a fazer, jogo a jogo |
+
+**A fonte compartilhada do sistema não vem nas ROMs** (é parte do firmware do console): o bloco é entregue **zerado**. Se algum jogo precisar dela
+para desenhar texto, será preciso outra solução (não redistribuir a fonte da Nintendo).
+
+### Onde cada jogo para
+
+Medido em 29/10/2026, 300 quadros sem janela, com as 8 ROMs reais:
+
+| Jogos | O que fazem | Onde param |
+| --- | --- | --- |
+| X, Y, Omega Ruby, Alpha Sapphire | iniciam, APT, montam o RomFS (leem o cabeçalho e as tabelas nos deslocamentos certos), pedem `cfg:u`, `hid:USER` e a fonte compartilhada | a thread principal dorme em laço (`SleepThread`) esperando um estado de inicialização de um módulo (o valor 2); a thread que o atualiza espera eventos do sistema que ainda não existem |
+| Sun, Moon, Ultra Sun, Ultra Moon | o mesmo, até `IsSdmcDetected` | terminam com `err:f` (erro fatal) e o código `0xC88044AA`, que o próprio jogo gera depois da leitura do RomFS e de `IsSdmcDetected`; a causa não foi identificada |
+
+Nenhum chega ao carregador de módulos CRO (`ldr:ro`), ao GSP nem a nenhuma imagem. Dois problemas de método ficaram registrados: o desmontador usado
+para ler o código dos jogos precisa da mesma descompressão do motor (uma versão antiga dele mostrou instruções inventadas), e a ordem das linhas
+do traço só vale com `stderr` sem buffer.
 
 ## O que não existe
 
 GPU (fila do GSP, shader PICA, rasterizador, texturas, combinador, iluminação), DSP e o som, a janela e o frontend (menu, controles, toque,
-`--shot`), o save (`fs:USER` de verdade), os serviços com dados de verdade (APT, GSP, HID, CFG, PTM, FS, LDR, DSP...), o carregador de módulos CRO
+`--shot`), o save (o archive de save de `fs:USER`), os serviços com dados de verdade (GSP, HID, PTM, LDR, DSP...), o carregador de módulos CRO
 (X, Y, OR e AS), o giroscópio e o relógio. Por isso `--headless` roda e mostra `pc`, e uma execução com janela devolve um aviso e o código 1.
 
 ## Roteiro
@@ -127,9 +167,9 @@ GPU (fila do GSP, shader PICA, rasterizador, texturas, combinador, iluminação)
 | Fase | O quê | Estado |
 | --- | --- | --- |
 | 0 | pastas, imagens, leitor da ROM, testes | **feita (28/10/2026)** |
-| 1 | CPU ARM11 e VFP | **feita**; G1 (desempenho) **não atingido**, veja acima |
+| 1 | CPU ARM11 e VFP | **feita**; G1: 1,2 a 1,3x um núcleo, **abaixo da meta de 1,5x**, veja acima |
 | 2 | memória e kernel HLE | **feita** |
-| 3 | serviços (APT, GSP, HID, FS, CFG, PTM, LDR/CRO, DSP) | começa pelo APT: os 8 jogos param esperando-o |
+| 3 | serviços (APT, GSP, HID, FS, CFG, PTM, LDR/CRO, DSP) | **em andamento**: APT, FS (RomFS), CFG e a fonte compartilhada feitos; faltam o que os jogos esperam depois (veja "Onde cada jogo para"), GSP, HID com dados, CRO |
 | 4 | GPU PICA200 em software | não começou |
 | 5 | som (DSP em alto nível) | não começou |
 | 6 | frontend: janela, controles, toque, menu, configurações, save | não começou |
@@ -146,12 +186,12 @@ não há janela, `make appimages` e `make windows-exes` **pulam** os jogos de 3D
 ## Testes e como rodar
 
 ```sh
-make test SYS=3ds                       # engine_test: 342 programas e as demais verificações (1.387 sem ROM de jogo; 1.475 com as 8 ROMs)
-common/scripts/mutation-check.py 3ds    # verificação por mutação: 61 defeitos plantados, os 61 são pegos
+make test SYS=3ds                       # engine_test: 342 programas e as demais verificações (1.424 sem ROM de jogo; 1.512 com as 8 ROMs)
+common/scripts/mutation-check.py 3ds    # verificação por mutação: 79 defeitos plantados, os 79 são pegos
 python3 systems/3ds/scripts/gen-test-progs.py   # só se mudar os programas (precisa de keystone-engine)
 ```
 
-**Mutações (28/10/2026): 61 de 61 pegas, 0 escaparam.** Dez delas escaparam na primeira rodada válida e cada uma apontou um buraco: faltavam testes de `PC` como
+**Mutações: 79 de 79 pegas, 0 escaparam** (29/10/2026; em 28/10 eram 61 de 61, e as 18 novas cobrem o despacho por tabela, o APT, o FS, o CFG e a fonte compartilhada). Dez delas escaparam na primeira rodada válida e cada uma apontou um buraco: faltavam testes de `PC` como
 primeiro operando com deslocamento por registrador, de `LDM` que carrega um endereço Thumb no `PC`, de `BL` do Thumb com mais de 4 KiB de distância
 (nos dois sentidos), da página reaproveitada voltar zerada, do dono de um mutex, da fronteira do árbitro de endereço (igual não espera), de handle
 inválido pequeno, de um nome de serviço que só começa igual e do cabeçalho de 5 bytes do `.code`; o último achado também revelou que o kernel não soltava os

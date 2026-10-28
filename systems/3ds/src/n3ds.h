@@ -58,9 +58,12 @@ typedef struct Cpu {
   int64_t budget;          /* ciclos que ainda podem ser gastos nesta fatia */
   uint32_t fva;            /* página de código em cache: endereço virtual (base) e ponteiro no host */
   const uint8_t *fpage;
+  uint8_t **rpg, **wpg;    /* as tabelas de páginas da máquina (cópia dos ponteiros: um acesso a menos por leitura e gravação) */
   N3DS *sys;
 } Cpu;
 
+/* Parar de executar esta thread: o laço do interpretador só olha o orçamento de ciclos (um campo, não três por instrução). */
+#define CPU_STOP(c) ((c)->yield = true, (c)->budget = 0)
 void cpu_reset(Cpu *c, N3DS *sys);
 void cpu_run(Cpu *c, int64_t cycles); /* roda até gastar `cycles`, parar por falha ou pedir yield */
 uint32_t cpu_pc(const Cpu *c);
@@ -80,8 +83,10 @@ typedef struct KObj {
   uint64_t fire_at;    /* timer: instante do próximo disparo (ticks); 0 = parado */
   uint64_t interval;   /* timer: período (ticks) */
   int service;         /* sessão: índice do serviço (SVC_*) */
+  uint32_t shm_def;    /* memória compartilhada criada pelo sistema: o endereço onde MapMemoryBlock com endereço 0 a coloca */
   uint32_t shm_off, shm_size, shm_va; /* memória compartilhada: deslocamento em FCRAM (shm_fc) ou buffer próprio, e onde está mapeada */
   uint8_t *shm_host;   /* buffer próprio (memória que não vem do FCRAM) */
+  uint64_t f_off, f_size; /* sessão de arquivo (SVC_FSFILE): onde o arquivo está na imagem da ROM e o seu tamanho */
   Thread *thread;      /* KT_THREAD */
   char name[16];
 } KObj;
@@ -138,6 +143,7 @@ typedef struct Ncch {
   uint32_t app_region_size;
   uint64_t exefs_off, exefs_size, romfs_off, romfs_size; /* dentro da imagem, em bytes */
   uint64_t romfs_l3_off;        /* início do nível 3 do RomFS (dentro da imagem) */
+  uint64_t romfs_l3_size;       /* tamanho do nível 3: é o que o jogo vê como "o RomFS" */
   uint32_t romfs_dirmeta_off, romfs_dirmeta_size, romfs_filemeta_off, romfs_filemeta_size, romfs_data_off; /* relativos ao nível 3 */
   char services[34][9];         /* serviços que o ExHeader autoriza */
   int nservices;
@@ -185,6 +191,11 @@ struct N3DS {
   struct { char name[9]; uint32_t calls; } svc_name[MAX_SERVICES];
   uint32_t svc_calls[0x100];     /* quantas vezes cada SVC foi chamado (diagnóstico) */
   KObj *srv_notif_event;
+  uint8_t fs_arch[16];           /* arquivos abertos por fs:USER: tipo do archive de cada handle (FS_ARCH_*) */
+  KObj *apt_notif, *apt_resume;  /* os dois eventos que APT:Initialize entrega ao aplicativo */
+  int apt_signal;                /* parâmetro à espera do aplicativo (APTCMD_*; 0 = nenhum) */
+  uint32_t apt_sender;           /* quem o enviou (APPID_*) */
+  uint32_t apt_notification;     /* notificação pendente (0 = nenhuma) */
   uint8_t *gsp_shm;              /* memória compartilhada do GSP (informação dos framebuffers) */
   KObj *gsp_event;               /* evento de interrupção do GSP (VBlank) */
   uint32_t buttons;
@@ -243,7 +254,7 @@ void kobj_signal(N3DS *n, KObj *o);
 Thread *kernel_current(Cpu *c);
 
 /* serviços (services.c) */
-enum { SVC_NONE = 0, SVC_SRV, SVC_APT, SVC_GSP, SVC_HID, SVC_FS, SVC_CFG, SVC_PTM, SVC_DSP, SVC_LDR, SVC_STUB, SVC_COUNT };
+enum { SVC_NONE = 0, SVC_SRV, SVC_APT, SVC_GSP, SVC_HID, SVC_FS, SVC_CFG, SVC_PTM, SVC_DSP, SVC_LDR, SVC_STUB, SVC_FSFILE, SVC_COUNT };
 void services_init(N3DS *n);
 uint32_t service_connect(N3DS *n, const char *name, KObj **session_out);
 void service_request(Cpu *c, KObj *session, uint32_t *cmd); /* cmd = buffer de comando no TLS (já copiado para o host); a resposta volta nele */

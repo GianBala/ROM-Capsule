@@ -68,6 +68,7 @@ uint32_t fcram_free_pages(const N3DS *n) {
 static void fault(Cpu *c, int kind, uint32_t a) {
   if (c->fault) return;
   c->fault = kind;
+  c->budget = 0;
   c->fault_addr = a;
   c->fault_pc = c->r[15];
 }

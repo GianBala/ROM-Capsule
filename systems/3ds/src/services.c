@@ -105,6 +105,11 @@ static void srv_request(Cpu *c, KObj *s, uint32_t *cmd) {
   }
 }
 
+/* APT (o gerenciador de aplicativos): o que o aplicativo precisa para sair da partida. IDs de comando e formato das respostas da documentação
+ * pública (3dbrew); onde um comando só responde "sucesso", o jogo mostrou na prática que não precisa mais (n->svc_name e o traço contam o que ele pede). */
+enum { APPID_SYSAPPLET = 0x100, APPID_HOMEMENU = 0x101, APPID_APPLICATION = 0x300 };
+enum { APTCMD_NONE = 0, APTCMD_WAKEUP = 1 };
+
 static void apt_request(Cpu *c, KObj *s, uint32_t *cmd) {
   N3DS *n = c->sys;
   uint32_t id = cmd[0] >> 16;
@@ -119,16 +124,52 @@ static void apt_request(Cpu *c, KObj *s, uint32_t *cmd) {
     put_handle(n, cmd, 3, m);
     return;
   }
-  case 0x0002: { /* Initialize: devolve o evento de notificação e o de retomada */
+  case 0x0002: { /* Initialize(appid, atributos): devolve o evento de notificação e o de retomada */
     KObj *e1 = new_event(n, RESET_ONESHOT), *e2 = new_event(n, RESET_ONESHOT);
     if (!e1 || !e2) { reply(cmd, id, 1, 0, 0xD86007F3); return; }
+    n->apt_notif = e1;
+    n->apt_resume = e2;
     reply(cmd, id, 1, 3, RES_OK);
     cmd[2] = 0x04000000; /* dois handles copiados */
     cmd[3] = kobj_handle(n, e1); e1->refs--;
     cmd[4] = kobj_handle(n, e2); e2->refs--;
     return;
   }
-  case 0x000A: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 0; return;           /* InquireNotification: nada pendente */
+  case 0x0003: /* Enable: o aplicativo está pronto; o menu HOME manda o "acordar" e o evento de retomada dispara */
+    n->apt_signal = APTCMD_WAKEUP;
+    n->apt_sender = APPID_HOMEMENU;
+    if (n->apt_resume) kobj_signal(n, n->apt_resume);
+    reply(cmd, id, 1, 0, RES_OK);
+    return;
+  case 0x0044: { /* GetSharedFont: o bloco da fonte do sistema (0x332000 bytes em 0x18000000). A fonte vem do firmware do console e não está nas ROMs: o bloco
+                  * é entregue zerado (os jogos que a lerem precisam de outra solução; fica registrado em docs/sistemas/nintendo-3ds.md) */
+    KObj *m = kobj_new(n, KT_SHMEM);
+    if (!m) { reply(cmd, id, 1, 0, 0xD86007F3); return; }
+    m->shm_size = 0x332000;
+    m->shm_host = calloc(1, m->shm_size);
+    m->shm_def = 0x18000000;
+    if (!m->shm_host) { free(m); reply(cmd, id, 1, 0, 0xD86007F3); return; }
+    reply(cmd, id, 2, 2, RES_OK);
+    cmd[2] = m->shm_def;
+    cmd[3] = 0x10;
+    cmd[4] = kobj_handle(n, m);
+    m->refs--;
+    return;
+  }
+  case 0x000B: /* InquireNotification(appid): a notificação pendente, ou nenhuma */
+    reply(cmd, id, 2, 0, RES_OK);
+    cmd[2] = n->apt_notification;
+    n->apt_notification = 0;
+    return;
+  case 0x000D: case 0x000E: { /* ReceiveParameter / GlanceParameter(appid, tamanho): [resultado, remetente, comando, tamanho, 0x10, handle, buffer estático] */
+    reply(cmd, id, 4, 4, RES_OK);
+    cmd[2] = n->apt_sender;
+    cmd[3] = (uint32_t)n->apt_signal;
+    cmd[4] = 0;
+    cmd[5] = 0x10; cmd[6] = 0; cmd[7] = 0; cmd[8] = 0;
+    if (id == 0x000D) n->apt_signal = APTCMD_NONE; /* Receive consome; Glance só olha */
+    return;
+  }
   default:
     reply(cmd, id, 1, 0, RES_OK);
     return;
@@ -177,16 +218,202 @@ static void hid_request(Cpu *c, KObj *s, uint32_t *cmd) {
   reply(cmd, id, 1, 0, RES_OK);
 }
 
+/* fs:USER e as sessões de arquivo. Por ora só leitura do RomFS (archive 3) e do próprio NCCH (archive 0x2345678A: o RomFS inteiro e os arquivos do ExeFS);
+ * o save e os dados extras entram na fase do frontend. IDs, argumentos e respostas da documentação pública (3dbrew); o erro de arquivo inexistente
+ * (0xC8804464) não foi conferido. */
+enum { FS_ARCH_NONE = 0, FS_ARCH_ROMFS = 1, FS_ARCH_SELFNCCH = 2 };
+enum { ARCHIVE_ROMFS = 3, ARCHIVE_SELFNCCH = 0x2345678A };
+enum { RES_FS_NOT_FOUND = 0xC8804464u, RES_FS_INVALID_ARG = 0xE0E046BEu };
+
+static uint32_t le32p(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
+
+/* abre um arquivo do archive `kind`; `path` é o texto (ASCII) ou os 12 bytes binários do SelfNCCH */
+static uint32_t fs_open_in(N3DS *n, int kind, const uint8_t *path, uint32_t len, uint32_t path_type, KObj **out) {
+  uint64_t off = 0, size = 0;
+  if (kind == FS_ARCH_ROMFS) {
+    char p[256];
+    uint32_t k = len < 255 ? len : 255;
+    memcpy(p, path, k);
+    p[k] = 0;
+    RomfsEntry e;
+    if (path_type == 2) { /* binário: o RomFS inteiro, sem os níveis de hash (o deslocamento 0 é o cabeçalho do nível 3) */
+      if (!n->ncch.romfs_l3_size) return RES_FS_NOT_FOUND;
+      off = n->ncch.romfs_l3_off;
+      size = n->ncch.romfs_l3_size;
+    } else if (path_type == 3 && romfs_lookup(n, p, &e) && !e.is_dir) { /* ASCII: um arquivo da árvore */
+      off = e.off;
+      size = e.size;
+    } else return RES_FS_NOT_FOUND;
+  } else if (kind == FS_ARCH_SELFNCCH) {
+    if (len < 12) return RES_FS_INVALID_ARG;
+    uint32_t type = le32p(path);
+    if (type == 0) { /* RomFS inteiro, sem os níveis de hash */
+      if (!n->ncch.romfs_l3_size) return RES_FS_NOT_FOUND;
+      off = n->ncch.romfs_l3_off;
+      size = n->ncch.romfs_l3_size;
+    } else if (type == 2) { /* arquivo do ExeFS, pelo nome de 8 caracteres */
+      uint8_t h[0x200];
+      if (!n->ncch.exefs_size || !rom_read(&n->rom, n->ncch.ncch_off + n->ncch.exefs_off, h, sizeof h)) return RES_FS_NOT_FOUND;
+      bool found = false;
+      for (int i = 0; i < 10 && !found; i++) {
+        if (!memcmp(h + 16 * i, path + 4, 8) && h[16 * i]) {
+          off = n->ncch.ncch_off + n->ncch.exefs_off + 0x200 + le32p(h + 16 * i + 8);
+          size = le32p(h + 16 * i + 12);
+          found = true;
+        }
+      }
+      if (!found) return RES_FS_NOT_FOUND;
+    } else return RES_FS_NOT_FOUND;
+  } else return RES_FS_NOT_FOUND;
+  KObj *f = kobj_new(n, KT_SESSION);
+  if (!f) return 0xD86007F3;
+  f->service = SVC_FSFILE;
+  snprintf(f->name, sizeof f->name, "fs:file");
+  f->f_off = off;
+  f->f_size = size;
+  *out = f;
+  return RES_OK;
+}
+
+static int archive_kind(uint32_t id) { return id == ARCHIVE_ROMFS ? FS_ARCH_ROMFS : id == ARCHIVE_SELFNCCH ? FS_ARCH_SELFNCCH : FS_ARCH_NONE; }
+
+static void fs_reply_file(N3DS *n, uint32_t *cmd, uint32_t id, uint32_t res, KObj *f) {
+  if (res != RES_OK) { reply(cmd, id, 1, 0, res); return; }
+  reply(cmd, id, 1, 2, RES_OK);
+  cmd[2] = 0x10; /* handle movido */
+  cmd[3] = kobj_handle(n, f);
+  f->refs--;
+}
+
+static void fs_request(Cpu *c, KObj *s, uint32_t *cmd) {
+  N3DS *n = c->sys;
+  uint32_t id = cmd[0] >> 16;
+  (void)s;
+  switch (id) {
+  case 0x0803: { /* OpenFileDirectly(transação, archive, tipo e tamanho do caminho do archive, tipo e tamanho do caminho do arquivo, flags, atributos) */
+    uint8_t path[256] = {0};
+    uint32_t plen = cmd[6] < 255 ? cmd[6] : 255;
+    sys_read(n, cmd[12], path, plen);
+    if (n->trace_services) {
+      fprintf(stderr, "[fs:USER] OpenFileDirectly archive=%08X tipo=%u caminho:", cmd[2], cmd[5]);
+      for (uint32_t i = 0; i < plen; i++) fprintf(stderr, " %02X", path[i]);
+      fprintf(stderr, "\n");
+    }
+    KObj *f = NULL;
+    uint32_t r = fs_open_in(n, archive_kind(cmd[2]), path, plen, cmd[5], &f);
+    fs_reply_file(n, cmd, id, r, f);
+    return;
+  }
+  case 0x080C: { /* OpenArchive(archive, tipo e tamanho do caminho): devolve um handle de 64 bits */
+    int kind = archive_kind(cmd[1]);
+    if (n->trace_services) fprintf(stderr, "[fs:USER] OpenArchive %08X\n", cmd[1]);
+    if (!kind) { reply(cmd, id, 1, 0, RES_FS_NOT_FOUND); return; }
+    int slot = 0;
+    for (int i = 0; i < 16; i++) if (!n->fs_arch[i]) { slot = i + 1; break; }
+    if (!slot) { reply(cmd, id, 1, 0, 0xD86007F3); return; }
+    n->fs_arch[slot - 1] = (uint8_t)kind;
+    reply(cmd, id, 3, 0, RES_OK);
+    cmd[2] = (uint32_t)slot;
+    cmd[3] = 0;
+    return;
+  }
+  case 0x0802: { /* OpenFile(transação, archive (2 palavras), tipo e tamanho do caminho, flags, atributos) com o caminho num buffer estático */
+    uint32_t slot = cmd[2];
+    uint8_t path[256] = {0};
+    uint32_t plen = cmd[5] < 255 ? cmd[5] : 255;
+    sys_read(n, cmd[9], path, plen);
+    if (n->trace_services) fprintf(stderr, "[fs:USER] OpenFile archive=%u tipo=%u \"%.*s\"\n", slot, cmd[4], (int)plen, path);
+    KObj *f = NULL;
+    uint32_t r = slot >= 1 && slot <= 16 && n->fs_arch[slot - 1] ? fs_open_in(n, n->fs_arch[slot - 1], path, plen, cmd[4], &f) : RES_FS_INVALID_ARG;
+    fs_reply_file(n, cmd, id, r, f);
+    return;
+  }
+  case 0x080E: { /* CloseArchive */
+    uint32_t slot = cmd[1];
+    if (slot >= 1 && slot <= 16) n->fs_arch[slot - 1] = FS_ARCH_NONE;
+    reply(cmd, id, 1, 0, RES_OK);
+    return;
+  }
+  case 0x0863: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 0; return; /* GetPriority */
+  case 0x0817: case 0x0818: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 0; return; /* IsSdmcDetected, IsSdmcWritable: sem cartão SD */
+  default:
+    reply(cmd, id, 1, 0, RES_OK);
+    return;
+  }
+}
+
+static void fsfile_request(Cpu *c, KObj *s, uint32_t *cmd) {
+  N3DS *n = c->sys;
+  uint32_t id = cmd[0] >> 16;
+  switch (id) {
+  case 0x0802: { /* Read(deslocamento de 64 bits, tamanho, buffer): devolve quantos bytes leu */
+    uint64_t pos = cmd[1] | ((uint64_t)cmd[2] << 32);
+    uint32_t want = cmd[3], dst = cmd[5], desc = cmd[4], done = 0;
+    if (pos > s->f_size) want = 0;
+    else if (want > s->f_size - pos) want = (uint32_t)(s->f_size - pos);
+    static uint8_t tmp[1 << 16];
+    while (done < want) {
+      uint32_t k = want - done < sizeof tmp ? want - done : (uint32_t)sizeof tmp;
+      if (!rom_read(&n->rom, s->f_off + pos + done, tmp, k) || !sys_write(n, dst + done, tmp, k)) break;
+      done += k;
+    }
+    reply(cmd, id, 2, 2, done == want ? RES_OK : 0xE0E046BEu);
+    cmd[2] = done;
+    cmd[3] = desc;
+    cmd[4] = dst;
+    return;
+  }
+  case 0x0804: reply(cmd, id, 3, 0, RES_OK); cmd[2] = (uint32_t)s->f_size; cmd[3] = (uint32_t)(s->f_size >> 32); return; /* GetSize */
+  default: reply(cmd, id, 1, 0, RES_OK); return; /* Close, Flush, SetPriority... */
+  }
+}
+
+/* cfg:u: os blocos de configuração do console. Os valores são os de um console americano em inglês (as ROMs deste projeto são todas dos EUA); os
+ * IDs de comando e de bloco são da documentação pública (3dbrew). O que o jogo pede e não está aqui devolve zeros. */
+enum { CFG_BLK_LANGUAGE = 0x000A0002, CFG_LANG_ENGLISH = 1, CFG_REGION_USA = 2 };
+
+static void cfg_request(Cpu *c, KObj *s, uint32_t *cmd) {
+  N3DS *n = c->sys;
+  uint32_t id = cmd[0] >> 16;
+  (void)s;
+  switch (id) {
+  case 0x0001: { /* GetConfigInfoBlk2(tamanho, bloco) com o destino num buffer mapeado (cmd[3] = descritor, cmd[4] = endereço) */
+    uint32_t size = cmd[1], blk = cmd[2], dst = cmd[4];
+    uint8_t buf[256] = {0};
+    if (size > sizeof buf) { reply(cmd, id, 1, 0, 0xE0E01BF2u); return; }
+    if (blk == CFG_BLK_LANGUAGE && size >= 1) buf[0] = CFG_LANG_ENGLISH;
+    if (n->trace_services) fprintf(stderr, "[cfg:u] bloco %08X, %u bytes\n", blk, size);
+    sys_write(n, dst, buf, size);
+    reply(cmd, id, 1, 2, RES_OK);
+    cmd[2] = cmd[3];
+    cmd[3] = dst;
+    return;
+  }
+  case 0x0002: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 1; return;                  /* GetRegionCanadaUSA: sim */
+  case 0x0003: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 0; return;                  /* GetSystemModel: 3DS comum */
+  case 0x0004: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 1; return;                  /* GetModelNintendo2DS: não é 2DS (1 = não) */
+  case 0x0005: reply(cmd, id, 2, 0, RES_OK); cmd[2] = CFG_REGION_USA; return;     /* GetCountryCodeString / região (valor simples) */
+  default: reply(cmd, id, 1, 0, RES_OK); return;
+  }
+}
+
 void service_request(Cpu *c, KObj *session, uint32_t *cmd) {
   N3DS *n = c->sys;
   uint32_t id = cmd[0] >> 16;
-  if (n->trace_services) fprintf(stderr, "[%s] cmd %04X (%u normais, %u de tradução)\n", session->name, id, (cmd[0] >> 6) & 63, cmd[0] & 63);
+  if (n->trace_services) {
+    fprintf(stderr, "[%s] cmd %04X (%u normais, %u de tradução)", session->name, id, (cmd[0] >> 6) & 63, cmd[0] & 63);
+    for (uint32_t i = 0; i < ((cmd[0] >> 6) & 63) + (cmd[0] & 63) && i < 12; i++) fprintf(stderr, " %08X", cmd[1 + i]);
+    fprintf(stderr, "\n");
+  }
   if (session->service != SVC_SRV) count_service(n, session->name);
   switch (session->service) {
   case SVC_SRV: srv_request(c, session, cmd); break;
   case SVC_APT: apt_request(c, session, cmd); break;
   case SVC_GSP: gsp_request(c, session, cmd); break;
   case SVC_HID: hid_request(c, session, cmd); break;
+  case SVC_FS: fs_request(c, session, cmd); break;
+  case SVC_CFG: cfg_request(c, session, cmd); break;
+  case SVC_FSFILE: fsfile_request(c, session, cmd); break;
   default:
     n->last_unsupported_cmd = id;
     snprintf(n->last_unsupported_service, sizeof n->last_unsupported_service, "%s", session->name);

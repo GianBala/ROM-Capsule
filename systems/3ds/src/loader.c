@@ -147,6 +147,7 @@ bool ncch_parse(N3DS *n, const char *path, uint64_t offset, uint64_t size, char 
     uint8_t rh[0x28];
     if (!rom_read(&n->rom, ncch_off + x->romfs_off + l3, rh, sizeof rh) || le32(rh) != 0x28) { fail(err, errn, "RomFS: cabeçalho do nível 3 não encontrado"); return false; }
     x->romfs_l3_off = ncch_off + x->romfs_off + l3;
+    x->romfs_l3_size = le64(iv + 0x44);
     x->romfs_dirmeta_off = le32(rh + 0x0C); x->romfs_dirmeta_size = le32(rh + 0x10);
     x->romfs_filemeta_off = le32(rh + 0x1C); x->romfs_filemeta_size = le32(rh + 0x20);
     x->romfs_data_off = le32(rh + 0x24);

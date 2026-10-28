@@ -157,7 +157,7 @@ Thread *kernel_create_thread(N3DS *n, uint32_t entry, uint32_t arg, uint32_t sta
 
 static void thread_exit(N3DS *n, Thread *t) {
   t->state = TS_DEAD;
-  t->cpu.yield = true;
+  CPU_STOP(&t->cpu);
   for (int i = 1; i < MAX_HANDLES; i++) { /* o kernel solta os mutexes que a thread ainda segurava */
     KObj *o = n->handles[i];
     if (o && o->type == KT_MUTEX && o->owner == t) { o->owner = NULL; o->lock_count = 0; o->signaled = true; }
@@ -330,7 +330,7 @@ static void block_on(N3DS *n, Thread *t, KObj **objs, int count, bool all, int64
   t->wait_all = all;
   memcpy(t->wait, objs, sizeof(KObj *) * (size_t)count);
   t->wake_at = timeout_ns < 0 ? NEVER : n->now + ns_to_ticks(timeout_ns);
-  t->cpu.yield = true;
+  CPU_STOP(&t->cpu);
 }
 
 static uint32_t svc_wait(Cpu *c, Thread *t, uint32_t handles_va, int count, bool all, int64_t timeout_ns, bool single_handle_in_r0) {
@@ -373,7 +373,7 @@ void kernel_svc(Cpu *c, uint32_t num) {
     c->r[1] = lo << PAGE_BITS; c->r[2] = (hi - lo + 1) << PAGE_BITS; c->r[3] = p & 7; c->r[4] = (p & 0x80) ? 3 : 0; c->r[5] = 0;
     break;
   }
-  case 0x03: n->exited = true; c->yield = true; break; /* ExitProcess */
+  case 0x03: n->exited = true; CPU_STOP(c); break; /* ExitProcess */
   case 0x08: { /* CreateThread: r0 = prioridade, r1 = entrada, r2 = argumento, r3 = topo da pilha, r4 = núcleo */
     int core = (int32_t)c->r[4];
     if (core == -2) core = 0; else if (core < 0 || core > 1) core = -1; /* -2 = o núcleo do processo; -1 = qualquer */
@@ -385,14 +385,14 @@ void kernel_svc(Cpu *c, uint32_t num) {
   case 0x09: thread_exit(n, t); return; /* ExitThread */
   case 0x0A: { /* SleepThread: r0:r1 = nanossegundos */
     int64_t ns = (int64_t)((uint64_t)c->r[0] | ((uint64_t)c->r[1] << 32));
-    if (ns <= 0) { t->rr = ++n->rr_counter; c->yield = true; break; }
+    if (ns <= 0) { t->rr = ++n->rr_counter; CPU_STOP(c); break; }
     t->state = TS_SLEEP;
     t->wake_at = n->now + ns_to_ticks(ns);
-    c->yield = true;
+    CPU_STOP(c);
     break;
   }
   case 0x0B: { KObj *o = kobj_get(n, c->r[1], KT_THREAD); if (!o) { res = RES_INVALID_HANDLE; break; } c->r[1] = (uint32_t)o->thread->prio; break; }
-  case 0x0C: { KObj *o = kobj_get(n, c->r[0], KT_THREAD); if (!o) { res = RES_INVALID_HANDLE; break; } o->thread->prio = (int)c->r[1]; c->yield = true; break; }
+  case 0x0C: { KObj *o = kobj_get(n, c->r[0], KT_THREAD); if (!o) { res = RES_INVALID_HANDLE; break; } o->thread->prio = (int)c->r[1]; CPU_STOP(c); break; }
   case 0x0F: { KObj *o = kobj_get(n, c->r[1], KT_THREAD); if (!o) { res = RES_INVALID_HANDLE; break; } c->r[1] = (uint32_t)(o->thread->core < 0 ? 0 : o->thread->core); break; }
   case 0x11: c->r[0] = 0; return; /* GetCurrentProcessorNumber: devolve o número na própria r0 */
   case 0x13: { /* CreateMutex: r1 = começa travado */
@@ -470,8 +470,10 @@ void kernel_svc(Cpu *c, uint32_t num) {
     KObj *o = kobj_get(n, c->r[0], KT_SHMEM);
     if (!o) { res = RES_INVALID_HANDLE; break; }
     uint8_t *host = o->shm_host ? o->shm_host : n->fcram + o->shm_off;
-    mem_map(n, c->r[1], host, o->shm_size, (int)(c->r[2] & 7) ? (int)(c->r[2] & 7) : PERM_R | PERM_W);
-    o->shm_va = c->r[1];
+    uint32_t va = c->r[1] ? c->r[1] : o->shm_def; /* endereço 0 = o padrão do bloco (HID, fonte compartilhada...) */
+    if (!va) { res = RES_INVALID_ADDRESS; break; }
+    mem_map(n, va, host, o->shm_size, (int)(c->r[2] & 7) ? (int)(c->r[2] & 7) : PERM_R | PERM_W);
+    o->shm_va = va;
     break;
   }
   case 0x20: { KObj *o = kobj_get(n, c->r[0], KT_SHMEM); if (!o) { res = RES_INVALID_HANDLE; break; } mem_unmap(n, c->r[1], o->shm_size); o->shm_va = 0; break; }
@@ -503,7 +505,7 @@ void kernel_svc(Cpu *c, uint32_t num) {
     t->state = TS_ARB;
     t->arb_addr = addr;
     t->wake_at = (type >= 3 && to >= 0) ? n->now + ns_to_ticks(to) : NEVER;
-    c->yield = true;
+    CPU_STOP(c);
     return; /* o resultado (0 ou timeout) vem quando acordar */
   }
   case 0x23: { /* CloseHandle */
@@ -570,7 +572,7 @@ void kernel_svc(Cpu *c, uint32_t num) {
   case 0x3C: { /* Break */
     snprintf(n->warn, sizeof n->warn, "O jogo chamou svcBreak (motivo %u) em pc=%08X na thread %d.", c->r[0], c->r[15] - 4, t ? t->id : 0);
     n->exited = true;
-    c->yield = true;
+    CPU_STOP(c);
     break;
   }
   case 0x3D: { /* OutputDebugString: r0 = texto, r1 = tamanho */

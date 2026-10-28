@@ -22,7 +22,7 @@ static inline double getd(const Cpu *c, int i) { double d; memcpy(&d, &c->vfp.d[
 static inline void setd(Cpu *c, int i, double d) { memcpy(&c->vfp.d[i], &d, 8); }
 
 static void fault_undef(Cpu *c) {
-  if (!c->fault) { c->fault = FAULT_UNDEF; c->fault_pc = c->r[15] - 4; c->fault_addr = 0; }
+  if (!c->fault) { c->fault = FAULT_UNDEF; c->fault_pc = c->r[15] - 4; c->fault_addr = 0; c->budget = 0; }
 }
 
 static bool is_sub32(float f) { uint32_t u; memcpy(&u, &f, 4); return (u & 0x7F800000u) == 0 && (u & 0x007FFFFFu); }

@@ -342,6 +342,141 @@ static void test_container(void) {
   remove(path);
 }
 
+/* ---------------------------------------------------------------- serviços do sistema (APT, FS, CFG) e a fonte compartilhada */
+static KObj *conn(N3DS *n, const char *name) {
+  KObj *s = NULL;
+  return service_connect(n, name, &s) == 0 ? s : NULL;
+}
+
+static uint32_t req(N3DS *n, KObj *s, uint32_t *cmd) {
+  Cpu c;
+  cpu_reset(&c, n);
+  service_request(&c, s, cmd);
+  return cmd[1];
+}
+
+enum { BUF = 0x0FFFE000 }; /* um pedaço da pilha do processo, para os buffers dos comandos */
+
+static KObj *fs_open_direct(N3DS *n, KObj *fs, uint32_t archive, uint32_t path_type, const void *path, uint32_t plen, uint32_t *res) {
+  uint32_t cmd[64] = {0x08030204, 0, archive, 1, 1, path_type, plen, 1, 0, 0x4802, BUF + 0x100, (plen << 14) | 2, BUF};
+  sys_write(n, BUF, path, plen);
+  *res = req(n, fs, cmd);
+  return *res == 0 ? kobj_get(n, cmd[3], KT_SESSION) : NULL;
+}
+
+static uint32_t file_read(N3DS *n, KObj *f, uint64_t off, uint32_t len, uint32_t dst, uint32_t *got) {
+  uint32_t cmd[64] = {0x080200C2, (uint32_t)off, (uint32_t)(off >> 32), len, (len << 4) | 0xC, dst};
+  uint32_t r = req(n, f, cmd);
+  *got = cmd[2];
+  return r;
+}
+
+static void test_services(void) {
+  uint8_t *img = build_image();
+  put64(img + NCCH_AT + 0x4000 + 0x44, 0x1000); /* tamanho do nível 3 do RomFS, que o IVFC informa */
+  const char *path = "synth3ds-svc.tmp";
+  write_file(path, img, IMG_SIZE);
+  free(img);
+  N3DS *n = &g_n;
+  char err[200];
+  CHECK(n3ds_init(n) && n3ds_load(n, path, err, sizeof err), "carregar o contêiner sintético: %s", err);
+  n->running = &n->thread[0];
+
+  /* ---- fs:USER */
+  KObj *fs = conn(n, "fs:USER");
+  CHECK(fs != NULL, "fs:USER existe");
+  uint32_t r = 0, got = 0;
+  uint8_t zeros[12] = {0}, buf[64];
+  KObj *f = fs_open_direct(n, fs, 3, 2, zeros, 12, &r);
+  CHECK(f && f->f_size == n->ncch.romfs_l3_size && f->f_size == 0x1000, "archive 3 com caminho binário: o RomFS inteiro, sem os níveis de hash (%llu bytes)", f ? (unsigned long long)f->f_size : 0ull);
+  CHECK(f && file_read(n, f, 0, 0x28, BUF + 0x200, &got) == 0 && got == 0x28 && sys_rd32(n, BUF + 0x200) == 0x28, "leitura do cabeçalho do nível 3 (0x28)");
+  CHECK(f && file_read(n, f, 0x100, 5, BUF + 0x300, &got) == 0 && got == 5 && sys_read(n, BUF + 0x300, buf, 5) && !memcmp(buf, "HELLO", 5), "leitura dos dados do arquivo pelo deslocamento do RomFS");
+  CHECK(f && file_read(n, f, 0xFFE, 100, BUF + 0x300, &got) == 0 && got == 2, "leitura além do fim devolve só o que sobra (%u)", got);
+  CHECK(f && file_read(n, f, 0x2000, 16, BUF + 0x300, &got) == 0 && got == 0, "leitura depois do fim devolve 0 bytes");
+  uint32_t size_cmd[64] = {0x08040000};
+  CHECK(f && req(n, f, size_cmd) == 0 && size_cmd[2] == 0x1000 && size_cmd[3] == 0, "GetSize");
+
+  f = fs_open_direct(n, fs, 3, 3, "/hello.txt", 10, &r);
+  CHECK(f && f->f_size == 5 && file_read(n, f, 0, 5, BUF + 0x300, &got) == 0 && sys_read(n, BUF + 0x300, buf, 5) && !memcmp(buf, "HELLO", 5), "caminho ASCII dentro do RomFS");
+  f = fs_open_direct(n, fs, 3, 3, "/dir/a.bin", 10, &r);
+  CHECK(f && f->f_size == 4, "caminho ASCII numa subpasta");
+  f = fs_open_direct(n, fs, 3, 3, "/nao-existe", 11, &r);
+  CHECK(!f && r == 0xC8804464u, "arquivo que não existe: erro de não encontrado (%08X)", r);
+  f = fs_open_direct(n, fs, 3, 3, "/dir", 4, &r);
+  CHECK(!f && r == 0xC8804464u, "uma pasta não abre como arquivo");
+  f = fs_open_direct(n, fs, 4, 3, "/main", 5, &r);
+  CHECK(!f && r == 0xC8804464u, "o archive de save ainda não existe: erro de não encontrado");
+
+  uint8_t selfpath[12] = {2, 0, 0, 0, '.', 'c', 'o', 'd', 'e', 0, 0, 0}; /* NCCH próprio: tipo 2 = arquivo do ExeFS, nome de 8 caracteres */
+  f = fs_open_direct(n, fs, 0x2345678A, 2, selfpath, 12, &r);
+  CHECK(f && f->f_size == 0x3000 && file_read(n, f, 0, 4, BUF + 0x300, &got) == 0 && sys_rd32(n, BUF + 0x300) == 0xE3A0002A, ".code do ExeFS pelo NCCH próprio (SelfNCCH)");
+  selfpath[4] = 'x';
+  f = fs_open_direct(n, fs, 0x2345678A, 2, selfpath, 12, &r);
+  CHECK(!f && r == 0xC8804464u, "arquivo do ExeFS que não existe");
+  uint8_t selfrom[12] = {0};
+  f = fs_open_direct(n, fs, 0x2345678A, 2, selfrom, 12, &r);
+  CHECK(f && f->f_size == 0x1000, "SelfNCCH tipo 0: o RomFS inteiro");
+
+  uint32_t oa[64] = {0x080C00C2, 3, 1, 1, 0x4802, BUF + 0x100};
+  CHECK(req(n, fs, oa) == 0 && oa[2] >= 1, "OpenArchive devolve um handle");
+  uint32_t slot = oa[2];
+  sys_write(n, BUF, "/hello.txt", 10);
+  uint32_t of[64] = {0x08020280, 0, slot, 0, 3, 10, 1, 0, (10 << 14) | 2, BUF};
+  CHECK(req(n, fs, of) == 0 && kobj_get(n, of[3], KT_SESSION) && kobj_get(n, of[3], KT_SESSION)->f_size == 5, "OpenFile dentro de um archive aberto");
+  uint32_t ca[64] = {0x080E0080, slot, 0};
+  CHECK(req(n, fs, ca) == 0, "CloseArchive");
+  uint32_t of2[64] = {0x08020280, 0, slot, 0, 3, 10, 1, 0, (10 << 14) | 2, BUF};
+  CHECK(req(n, fs, of2) != 0, "depois de fechar, o handle do archive não vale mais");
+
+  /* ---- cfg:u */
+  KObj *cfg = conn(n, "cfg:u");
+  uint32_t lang[64] = {0x00010082, 1, 0x000A0002, (1 << 4) | 0xC, BUF + 0x400};
+  sys_write(n, BUF + 0x400, "\x77", 1);
+  CHECK(req(n, cfg, lang) == 0 && sys_read(n, BUF + 0x400, buf, 1) && buf[0] == 1, "cfg:u: o idioma é o inglês (1)");
+  uint32_t other[64] = {0x00010082, 4, 0x00130000, (4 << 4) | 0xC, BUF + 0x400};
+  sys_write(n, BUF + 0x400, "\x55\x55\x55\x55", 4);
+  CHECK(req(n, cfg, other) == 0 && sys_rd32(n, BUF + 0x400) == 0, "cfg:u: um bloco desconhecido vem zerado");
+  uint32_t reg[64] = {0x00020000};
+  CHECK(req(n, cfg, reg) == 0 && reg[2] == 1, "cfg:u: região dos EUA");
+
+  /* ---- APT: Initialize, Enable, o parâmetro de "acordar" e a fonte compartilhada */
+  KObj *apt = conn(n, "APT:U");
+  uint32_t init[64] = {0x00020080, 0x300, 0};
+  CHECK(req(n, apt, init) == 0 && init[2] == 0x04000000, "APT:Initialize devolve dois handles");
+  KObj *notif = kobj_get(n, init[3], KT_EVENT), *resume = kobj_get(n, init[4], KT_EVENT);
+  CHECK(notif && resume && notif != resume && !resume->signaled, "os dois eventos existem e ainda não dispararam");
+  uint32_t gl[64] = {0x000E0080, 0x300, 0x1000};
+  CHECK(req(n, apt, gl) == 0 && gl[3] == 0, "antes do Enable não há parâmetro (sinal 0)");
+  uint32_t en[64] = {0x00030040, 0};
+  CHECK(req(n, apt, en) == 0 && resume->signaled, "APT:Enable dispara o evento de retomada");
+  uint32_t gl2[64] = {0x000E0080, 0x300, 0x1000};
+  CHECK(req(n, apt, gl2) == 0 && gl2[2] == 0x101 && gl2[3] == 1 && gl2[0] == 0x000E0104, "GlanceParameter: o menu HOME mandou o sinal de acordar (1)");
+  uint32_t rc[64] = {0x000D0080, 0x300, 0x1000};
+  CHECK(req(n, apt, rc) == 0 && rc[3] == 1 && rc[0] == 0x000D0104, "ReceiveParameter entrega o mesmo sinal");
+  uint32_t rc2[64] = {0x000D0080, 0x300, 0x1000};
+  CHECK(req(n, apt, rc2) == 0 && rc2[3] == 0, "e o consome: da segunda vez não há nada");
+  uint32_t inq[64] = {0x000B0040, 0x300};
+  CHECK(req(n, apt, inq) == 0 && inq[2] == 0, "InquireNotification: nenhuma notificação pendente");
+
+  uint32_t font[64] = {0x00440000};
+  CHECK(req(n, apt, font) == 0 && font[2] == 0x18000000 && font[0] == 0x00440082, "GetSharedFont devolve o endereço padrão 0x18000000");
+  KObj *fb = kobj_get(n, font[4], KT_SHMEM);
+  CHECK(fb && fb->shm_size == 0x332000, "o bloco da fonte tem 0x332000 bytes");
+  Cpu *cp = &n->thread[0].cpu;
+  cp->r[0] = font[4]; cp->r[1] = 0; cp->r[2] = 1; cp->r[3] = 0x10000000;
+  kernel_svc(cp, 0x1F);
+  CHECK(cp->r[0] == 0 && mem_is_mapped(n, 0x18000000) && mem_is_mapped(n, 0x18331000) && !mem_is_mapped(n, 0x18332000), "MapMemoryBlock com endereço 0 usa o endereço padrão do bloco");
+  CHECK(sys_rd32(n, 0x18000000) == 0, "a fonte entregue está zerada (a fonte do console não faz parte das ROMs)");
+  cp->r[0] = 0; cp->r[1] = 0; cp->r[2] = 1; cp->r[3] = 0x10000000;
+  kernel_svc(cp, 0x1F);
+  CHECK(cp->r[0] == 0xD8E007F7u, "MapMemoryBlock com handle inválido");
+
+  /* ---- uma sessão de arquivo não responde como serviço de sistema */
+  CHECK(conn(n, "fs:file") == NULL && conn(n, "fs:USERX") == NULL, "nomes que não são serviços não conectam");
+  n3ds_free(n);
+  remove(path);
+}
+
 /* ---------------------------------------------------------------- ROMs reais (só se existirem) */
 static const struct { const char *dir, *rom; } GAMES[] = {
   {"X", "Pokemon X (USA).3ds"}, {"Y", "Pokemon Y (USA).3ds"}, {"OmegaRuby", "Pokemon Omega Ruby (USA).3ds"}, {"AlphaSapphire", "Pokemon Alpha Sapphire (USA).3ds"},
@@ -415,6 +550,7 @@ int main(void) {
   test_memory();
   test_lz();
   test_container();
+  test_services();
   test_programs();
   test_real_roms();
   printf("%d verificações, %d falha(s)\n", checks, fails);

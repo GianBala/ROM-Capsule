@@ -1,0 +1,165 @@
+# Nintendo 3DS (X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun e Ultra Moon)
+
+O motor do 3DS está em `systems/3ds/`. É o quinto motor do projeto e o único **ainda incompleto**: a rodada 1 (28/10/2026) entregou o leitor da
+ROM, a CPU (os dois núcleos ARM11), o kernel em alto nível (HLE), o IPC e os serviços mínimos, mais as 8 pastas de jogos. Falta tudo o que
+produz imagem e som (GPU PICA200, DSP), os serviços de verdade (APT, GSP, HID, FS...) e a janela. **Nenhum jogo de 3DS abre ainda**: os 8
+executam o código de partida, pedem os serviços do sistema e ficam esperando o APT, que não existe. O plano completo está em "Roteiro" abaixo.
+
+Este documento separa o que foi **verificado** (por teste ou por execução, com o resultado), o **derivado** da documentação pública do console
+(3dbrew) e o **não verificado**.
+
+## Decisões
+
+| Tema | Decisão | Motivo |
+| --- | --- | --- |
+| Aparelho | 3DS "antigo": 2 núcleos ARM11 de 268,11 MHz, 128 MiB de FCRAM. Sem New 3DS | os 8 jogos rodam nele |
+| Sistema operacional | HLE: kernel e serviços escritos em C, sem Process9 nem firmware | como os outros motores (o DS e o GBA já usam BIOS simulada) |
+| ROM | só imagens **descriptografadas** (flag `NoCrypto` do NCCH); as criptografadas são recusadas com mensagem clara | o motor não usa nem guarda chaves; as 8 ROMs deste projeto já estão descriptografadas |
+| Código de terceiros | nada do Citra é copiado: o comportamento vem da documentação pública e de medições; o Citra (nightly de 03/03/2024) e o Azahar serão o oráculo dos testes diferenciais | o Citra é GPL-2.0 e o projeto ainda não tem licença ([decisoes.md](../decisoes.md)) |
+| CPU | interpretador em C, portátil (mesmo estilo dos outros motores) | decisão do projeto; um JIT só entra se o desempenho não chegar (veja G1) |
+| Telas | superior 400x240 (sem 3D estereoscópico) e inferior 320x240, com toque | o que os jogos usam |
+| Conexão entre janelas | fora do escopo (`HAS_LINK 0`): o sem fio local e o StreetPass do 3DS não existem aqui | como o Wi-Fi do DS |
+
+## Os jogos
+
+Os dados vêm do ExHeader e do NCCH de cada ROM (conferidos pelo `engine_test` quando a ROM está em `Pokemon-<Jogo>/rom/`).
+
+| Jogo | Pasta | Código | Memória do aplicativo | ROM | Save pedido | Serviços no ExHeader |
+| --- | --- | --- | --- | --- | --- | --- |
+| Pokémon X | `Pokemon-X` | CTR-P-EKJA | 64 MiB | 2 GiB | 1 MiB | 28 |
+| Pokémon Y | `Pokemon-Y` | CTR-P-EK2A | 64 MiB | 2 GiB | 1 MiB | 28 |
+| Pokémon Omega Ruby | `Pokemon-OmegaRuby` | CTR-P-ECRA | 64 MiB | 2 GiB | 1 MiB | 31 |
+| Pokémon Alpha Sapphire | `Pokemon-AlphaSapphire` | CTR-P-ECLA | 64 MiB | 2 GiB | 1 MiB | 31 |
+| Pokémon Sun | `Pokemon-Sun` | CTR-P-BNDA | 80 MiB | 4 GiB | 1.016 KiB | 33 |
+| Pokémon Moon | `Pokemon-Moon` | CTR-P-BNEA | 80 MiB | 4 GiB | 1.016 KiB | 33 |
+| Pokémon Ultra Sun | `Pokemon-UltraSun` | CTR-P-A2AA | 80 MiB | 4 GiB | 1.016 KiB | 33 |
+| Pokémon Ultra Moon | `Pokemon-UltraMoon` | CTR-P-A2BA | 80 MiB | 4 GiB | 1.016 KiB | 33 |
+
+X, Y, OR e AS têm o `.code` comprimido (LZ de trás para frente); os de sétima geração, não. As ROMs de 2 e 4 GiB são a imagem inteira do cartucho
+(com preenchimento no fim): o uso real é de 1,8 a 3,7 GiB. Isso decide o empacotamento (veja "Empacotamento").
+
+Cada pasta tem `game.conf` (com `SYSTEM=3ds`), `assets/<binário>-src.png` (a imagem original, quadrada, tratada como a dos outros jogos:
+RGBA e, só no Omega Ruby, reduzida de 512 para 256 com LANCZOS), `assets/<binário>.png` e `icon.h` (gerados por `make GAME=<Jogo> icon`) e o
+link `jogar`. Os 8 ícones passam no `icon-check` (contraste de 12 L* em 95% do contorno, sobre os 4 fundos e os 4 tamanhos).
+
+## O que existe (rodada 1)
+
+| Arquivo (`systems/3ds/src/`) | Linhas | O que faz |
+| --- | --- | --- |
+| `n3ds.h` | 258 | a struct única `N3DS`, a API e as constantes |
+| `arm11.c` | 821 | interpretador do ARM11: ARM, Thumb, ARMv6 (SIMD de 8/16 bits, saturação, `PKH`, `SXT*/UXT*`, `REV*`, `SEL`, `USAD8`, multiplicações de meia palavra, duplas e de 64 bits, `LDREX/STREX`), CP15 mínimo |
+| `vfp.c` | 318 | VFPv2: simples e dupla precisão, modo vetorial, comparação, conversões, transferências, `VLDM/VSTM`, arredondamento, "flush to zero" e NaN padrão |
+| `mem.c`, `memfast.h` | 181 | tabelas de páginas de 4 KiB (leitura e escrita separadas), o FCRAM, a alocação de páginas |
+| `kernel.c` | 584 | objetos e handles, agendador de dois núcleos, evento, mutex, semáforo, timer, árbitro de endereço, memória do processo e as SVC |
+| `services.c` | 200 | `srv:`, APT, GSP e HID mínimos e uma lista de serviços que só respondem sucesso (e contam as chamadas) |
+| `loader.c` | 288 | NCSD/NCCH, ExHeader, ExeFS, descompressão do `.code`, RomFS (IVFC), leitura por deslocamento e tamanho |
+| `sys.c`, `main.c`, `machine.h` | 176 | montagem do processo, laço do quadro, a linha de comando (só `--headless`) |
+
+Mapa de memória do processo: código em `0x00100000`; heap em `0x08000000`; pilha termina em `0x10000000`; memória linear (FCRAM) em
+`0x14000000`; VRAM em `0x1F000000`; página de configuração `0x1FF80000`, página compartilhada `0x1FF81000` e TLS `0x1FF82000` (derivado da documentação).
+
+### CPU
+
+Verificado: 342 programas (ARM, Thumb, ARMv6, VFP e kernel) com as respostas calculadas por um modelo independente em Python
+(`scripts/gen-test-progs.py`): flags de soma e subtração, os 14 códigos de condição em 8 pares de operandos, todos os deslocamentos
+(incluindo 32 e mais, `RRX` e o carry), multiplicações, `SMLAxy` e variantes com o `Q`, `SMUAD` a `SMMLS`, saturação, os 108 casos de SIMD
+(`S`, `Q`, `SH`, `U`, `UQ`, `UH` sobre `ADD16`, `ASX`, `SAX`, `SUB16`, `ADD8`, `SUB8`, com os bits GE), `SEL`, `USAD8`, extensão com rotação,
+`REV*`, `CLZ`, carga e gravação desalinhadas, `LDM/STM` nos 4 modos, `LDRD/STRD`, `SWP`, os exclusivos, interworking ARM/Thumb, os formatos do
+Thumb e o VFP (aritmética, FMA, conversões com os 4 arredondamentos, saturação, NaN, vetor com passo).
+
+Aproximações e lacunas (não escondidas): **um ciclo por instrução**, com pequenos acréscimos para multiplicação, carga e `LDM/STM` (não há
+tabela pública exata); só o modo de usuário (o kernel é HLE), então `SRS`, `RFE` e `CPS` não existem e uma falha de memória para o processo;
+os bits de exceção acumulados do FPSCR (`IOC`, `DZC`...) **não são mantidos**; o monitor exclusivo é por núcleo e uma gravação comum de outro
+núcleo não o limpa; o acesso desalinhado de `LDR/STR/LDRH/STRH` age como no ARMv6 com o bit `U` ligado (palavra desalinhada sem rotação,
+derivado do 3DS), mas `LDM/STM`, `LDRD` e `LDREX` desalinhados não têm tratamento especial.
+
+### Kernel e IPC
+
+SVC implementadas (números e registradores da documentação pública; **os usados pelos jogos conferem**: nas 8 ROMs as chamadas do arranque são
+`ControlMemory` 0x01, `CreateThread` 0x08, `CreateMutex` 0x13, `CreateEvent` 0x17, `CreateAddressArbiter` 0x21, `ArbitrateAddress` 0x22,
+`CloseHandle` 0x23, `WaitSynchronization1/N` 0x24/0x25, `DuplicateHandle` 0x27, `GetSystemTick` 0x28, `ConnectToPort` 0x2D, `SendSyncRequest`
+0x32, `GetResourceLimit` 0x38 e `GetResourceLimitCurrentValues` 0x3A, e nenhuma delas caiu em "não implementada"): memória (`ControlMemory`
+com as operações FREE/COMMIT/MAP/UNMAP/PROTECT e a região linear, `QueryMemory`), threads (criar, sair, dormir, prioridade, núcleo),
+sincronização (mutex, semáforo, evento, timer, árbitro de endereço e as esperas por um e por vários objetos, com tempo limite), `SendSyncRequest`
+e `ConnectToPort`, `Break`, `OutputDebugString` e algumas de informação. As demais devolvem o erro "não implementado" (`0xD900182F`) e ficam
+registradas em `n->svc_calls`.
+
+Os códigos de resultado (`0x09401BFE` de tempo esgotado, `0xD8E007F7` de handle inválido, `0xD8E06406` de serviço não encontrado...) são da
+documentação pública e **não foram conferidos** contra o Citra; só importam quando um jogo os testar.
+
+Verificado (programas de guest com SVC): criar thread e esperar por ela, evento que acorda um esperador, tempo limite (`0x09401BFE`) e handle
+inválido na espera, semáforo com liberação por outra thread, mutex com troca de dono, árbitro de endereço (esperar e acordar), `SleepThread` e
+timer com a duração certa (10 ms e 5 ms em ticks do ARM11, com tolerância de uma fatia), `ControlMemory` (comprometer, escrever, sobreposição
+recusada, liberar, região linear), IPC com `srv:` (`RegisterClient`, `GetServiceHandle` de um serviço que existe e de um que não existe, com
+o cabeçalho da resposta) e uma SVC desconhecida.
+
+O agendador roda cada núcleo por fatias de 4.000 ciclos; a prioridade vence, e prioridades iguais fazem rodízio; sem nada para rodar o tempo salta
+para o próximo despertar. Duas threads de núcleos diferentes rodam "ao mesmo tempo" só no sentido de que cada fatia avança o relógio uma vez.
+
+### O leitor da ROM
+
+Verificado nas **8 ROMs reais**: o `.code` descomprimido tem exatamente o tamanho dos segmentos do ExHeader (as quatro comprimidas e as quatro
+sem compressão), começa por um `bl`, e 73 a 74% dos alvos de `bl` caem em início de função ARM típico (nas sem compressão são 71%; num
+descompressor errado são menos de 5%, e foi assim que se achou um erro de rodapé no primeiro rascunho); o RomFS tem de 653 a 747 arquivos e de
+1,8 a 3,7 GiB; a lista de serviços do ExHeader (28 a 33) sai correta. Com um contêiner sintético completo (NCSD, NCCH, ExHeader, ExeFS, RomFS):
+todos os campos, `lookup` de arquivos e pastas, nomes que só começam iguais, leitura além do fim, e carregar e **rodar** o programa do ExeFS. Recusas:
+imagem criptografada (mensagem clara), formato desconhecido, arquivo inexistente ou menor que o cabeçalho, `.code` comprimido corrompido e
+ROM dentro de outro arquivo (deslocamento e tamanho, o que o `.exe` e o AppImage vão usar).
+
+### Desempenho (ponto de decisão G1)
+
+Medido em 28/10/2026 num PC com 16 threads e `-O2` (MinGW-w64 15.1): o interpretador executa **190 a 210 milhões de instruções por segundo** num
+laço de carga, soma, ou exclusivo e gravação (o caso `bench_loop`, que o `engine_test` imprime). O ARM11 do 3DS faz 268 milhões de ciclos por segundo
+por núcleo. **A meta do plano (1,5 vez um núcleo, cerca de 400 MIPS) não foi atingida**, e nem 1,0 vez: um jogo que gaste todos os ciclos de um
+núcleo (por exemplo, esperando em laço) ficaria perto de 70% da velocidade. Antes da GPU é preciso: (1) cache de decodificação ou despacho por
+tabela para as classes quentes (processamento de dados, `LDR/STR`, `B/BL`, `LDM/STM`), (2) detectar laços de espera para não gastar ciclos neles
+e (3) só então decidir sobre um JIT. Os jogos reais deixam o núcleo ocioso na maior parte do tempo no arranque (esperam o APT), o que ainda não
+diz nada sobre as cenas pesadas. O teste só falha abaixo de 30 MIPS (para pegar uma regressão grosseira), não impõe a meta.
+
+## O que não existe
+
+GPU (fila do GSP, shader PICA, rasterizador, texturas, combinador, iluminação), DSP e o som, a janela e o frontend (menu, controles, toque,
+`--shot`), o save (`fs:USER` de verdade), os serviços com dados de verdade (APT, GSP, HID, CFG, PTM, FS, LDR, DSP...), o carregador de módulos CRO
+(X, Y, OR e AS), o giroscópio e o relógio. Por isso `--headless` roda e mostra `pc`, e uma execução com janela devolve um aviso e o código 1.
+
+## Roteiro
+
+| Fase | O quê | Estado |
+| --- | --- | --- |
+| 0 | pastas, imagens, leitor da ROM, testes | **feita (28/10/2026)** |
+| 1 | CPU ARM11 e VFP | **feita**; G1 (desempenho) **não atingido**, veja acima |
+| 2 | memória e kernel HLE | **feita** |
+| 3 | serviços (APT, GSP, HID, FS, CFG, PTM, LDR/CRO, DSP) | começa pelo APT: os 8 jogos param esperando-o |
+| 4 | GPU PICA200 em software | não começou |
+| 5 | som (DSP em alto nível) | não começou |
+| 6 | frontend: janela, controles, toque, menu, configurações, save | não começou |
+| 7 | compatibilidade jogo a jogo (X, Y, OR, AS, S, M, US, UM) | não começou |
+| 8 | AppImage e `.exe`, capturas, mutações comuns, sanitizadores | não começou |
+
+## Empacotamento (decisão para a fase 8)
+
+As ROMs têm de 2 a 4 GiB. O AppImage comprime (squashfs com zstd) e o jogo lê direto do arquivo montado. O `.exe` do Windows **não** pode extrair
+4 GiB por jogo para `%LOCALAPPDATA%`: o plano é a `RomSource` ler a ROM de dentro do próprio `.exe` (a camada de deslocamento e tamanho já
+existe e está testada), cortando o preenchimento do fim da imagem; falta confirmar que um PE com 3 a 4 GiB de sobreposição abre bem. Enquanto
+não há janela, `make appimages` e `make windows-exes` **pulam** os jogos de 3DS (`GAMES_PKG` no `Makefile`) e `make capturas` também.
+
+## Testes e como rodar
+
+```sh
+make test SYS=3ds                       # engine_test: 342 programas e as demais verificações (1.387 sem ROM de jogo; 1.475 com as 8 ROMs)
+common/scripts/mutation-check.py 3ds    # verificação por mutação: 61 defeitos plantados, os 61 são pegos
+python3 systems/3ds/scripts/gen-test-progs.py   # só se mudar os programas (precisa de keystone-engine)
+```
+
+**Mutações (28/10/2026): 61 de 61 pegas, 0 escaparam.** Dez delas escaparam na primeira rodada válida e cada uma apontou um buraco: faltavam testes de `PC` como
+primeiro operando com deslocamento por registrador, de `LDM` que carrega um endereço Thumb no `PC`, de `BL` do Thumb com mais de 4 KiB de distância
+(nos dois sentidos), da página reaproveitada voltar zerada, do dono de um mutex, da fronteira do árbitro de endereço (igual não espera), de handle
+inválido pequeno, de um nome de serviço que só começa igual e do cabeçalho de 5 bytes do `.code`; o último achado também revelou que o kernel não soltava os
+mutexes de uma thread que termina (agora solta, como o real). Uma mutação foi retirada por não ser testável sem ler fora do arquivo (o limite do tamanho
+comprimido do `.code`): a verificação existe para a segurança de memória. **Cuidado no Windows:** uma primeira rodada deu 62 "escaparam" porque o
+`mutation-check.py` rodava um caminho relativo que o Windows resolve contra a pasta do processo pai, isto é, o binário da base; o script passou a usar o
+caminho absoluto.
+
+O `engine_test` confere também as ROMs reais **se** estiverem em `Pokemon-<Jogo>/rom/<arquivo do game.conf>` (parse, `.code`, RomFS, os
+serviços e 30 quadros de execução sem falha por jogo); sem elas, pula essa parte e diz quantas conferiu. As mutações comuns de relógio, menu e
+configurações só entram quando houver frontend (fase 6).

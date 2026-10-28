@@ -1,8 +1,8 @@
 # Nintendo DS (Diamond, Pearl, Platinum, HeartGold, SoulSilver, Black, White, Black 2 e White 2)
 
 O motor do DS está em `systems/nds/src/`. É o maior dos quatro: dois processadores (ARM9 e ARM7), duas telas de 256x192, a de baixo sensível ao
-toque (que o jogador faz com o botão esquerdo do mouse), 2D, 3D por software e som de 16 canais. Foi escrito do zero. Os arquivos `.3ds` da
-pasta original de ROMs **não** fazem parte (outro console).
+toque (que o jogador faz com o botão esquerdo do mouse), 2D, 3D por software e som de 16 canais. Foi escrito do zero. Os arquivos `.3ds` são de
+outro console e têm o seu próprio motor, em construção: [nintendo-3ds.md](nintendo-3ds.md).
 
 ## Os jogos
 

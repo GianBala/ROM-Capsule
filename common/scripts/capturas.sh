@@ -16,6 +16,7 @@ falhas=0
 for d in Pokemon-*/; do
   d="${d%/}"
   . "./$d/game.conf"
+  [ "$SYSTEM" = 3ds ] && continue # o motor do 3DS ainda não gera imagem (fase 4); entra aqui quando gerar
   if [ ! -x "$d/build/$BIN" ]; then echo "$d: sem binário (rode make all-games)" >&2; falhas=$((falhas + 1)); continue; fi
   if [ ! -f "$d/rom/$ROM" ]; then echo "$d: sem a ROM $d/rom/$ROM" >&2; falhas=$((falhas + 1)); continue; fi
   if ! timeout 300 "$d/build/$BIN" "$d/rom/$ROM" --headless --frames 1400 --save "$DEST/$d.sav" --config "$DEST/$d.cfg" \

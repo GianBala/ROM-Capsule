@@ -14,9 +14,12 @@ Cada AppImage é independente em execução: tem o seu save, as suas configuraç
 | Game Boy Color | Gold, Silver, Crystal | `systems/gbc` |
 | Game Boy Advance | FireRed, LeafGreen, Ruby, Sapphire, Emerald | `systems/gba` |
 | Nintendo DS | Diamond, Pearl, Platinum, HeartGold, SoulSilver, Black, White, Black2, White2 | `systems/nds` |
+| Nintendo 3DS (**em construção**) | X, Y, OmegaRuby, AlphaSapphire, Sun, Moon, UltraSun, UltraMoon | `systems/3ds` |
 
 Em todos: teclado e controle com remapeamento, menu (Esc), turbo e câmera lenta, volume, perfis, trava do save, relógio configurável (da segunda geração
-em diante) e modo sem janela. Game Boy, Color e GBA também têm o cabo link entre duas janelas (troca de Pokémon); o DS tem duas telas e o mouse como caneta.
+em diante) e modo sem janela. Game Boy, Color e GBA também têm o cabo link entre duas janelas (troca de Pokémon, desligado até você ligar o "Cabo link" no menu); o DS tem duas telas e o mouse como caneta.
+
+**O 3DS ainda não abre jogos.** A rodada 1 do motor (leitor da ROM, os dois ARM11, o kernel e o IPC) está pronta e os 8 jogos executam o código de partida, mas faltam a GPU, o som, os serviços de verdade e a janela; o estado, o que foi medido e o roteiro estão em [docs/sistemas/nintendo-3ds.md](docs/sistemas/nintendo-3ds.md). `make appimages`, `make windows-exes` e `make capturas` cobrem só os 20 jogos que abrem.
 
 ## Documentação
 

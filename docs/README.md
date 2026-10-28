@@ -31,6 +31,7 @@ estado do código em 18 de outubro de 2026.
 | saber o que mudou na robustez dos saves, da carga de ROM e do BIOS do GBA (27/10/2026) | [conformidade-2026-10-27.md](conformidade-2026-10-27.md) |
 | saber o que um checkup geral achou (janela sem aceleração e sem som, `--scale`, texturas, som a 0,1x) e o que não achou | [checkup-2026-10-27.md](checkup-2026-10-27.md) |
 | saber o mesmo para o Game Boy, o Color e o GBA, com o mGBA | [analise-mgba-2026-10-18.md](analise-mgba-2026-10-18.md) |
+| ver o estado do motor do Nintendo 3DS (em construção: CPU, kernel e leitor da ROM prontos; sem GPU, som nem janela) | [sistemas/nintendo-3ds.md](sistemas/nintendo-3ds.md) |
 
 ## Índice dos documentos
 

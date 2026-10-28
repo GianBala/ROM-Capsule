@@ -21,12 +21,12 @@ na barra de tarefas. Nenhum motor foi comparado com um aparelho real.
 ## Como rodar
 
 ```sh
-make test                  # nível 1: as suítes dos 4 sistemas (SYS=nds para uma só)
+make test                  # nível 1: as suítes dos 5 sistemas (SYS=nds para uma só); a do 3ds é só o engine_test (docs/sistemas/nintendo-3ds.md)
 make test-roms             # nível 2: ROMs de terceiros (baixa na primeira vez; SYS= para uma só)
 make fuzz-clock            # fuzz do relógio e das configurações sob ASan/UBSan
 make all-games             # compila os 20 (precisa antes das capturas)
 make capturas DEST=/tmp/cap BASE=docs/referencia     # nível 3: compara com a referência
-common/scripts/mutation-check.py gb                  # nível 6 (gb, gbc, gba, nds); filtro opcional por nome
+common/scripts/mutation-check.py gb                  # nível 6 (gb, gbc, gba, nds, 3ds); filtro opcional por nome
 make GAME=Red e2e-perfil e2e-link                    # nível 5 (PYTHON=/caminho/do/venv/bin/python)
 make GAME=Diamond e2e                                # nível 5: toque do mouse no DS
 make docs-check                                      # links, âncoras e tabelas desta documentação

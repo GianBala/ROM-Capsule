@@ -1,0 +1,588 @@
+/* Kernel do 3DS em alto nível (HLE): objetos e handles, threads com agendador de dois núcleos, sincronização (evento, mutex, semáforo, timer,
+ * árbitro de endereço), memória do processo e as chamadas de sistema (SVC). Só existe um processo (o aplicativo). Os números das SVC e a
+ * disposição dos registradores seguem a documentação pública (3dbrew) e foram conferidos contra o uso nas 8 ROMs (diagnóstico svc_calls). */
+#include <stdlib.h>
+#include <string.h>
+
+#include "memfast.h"
+#include "n3ds.h"
+
+enum {
+  RES_OK = 0,
+  RES_TIMEOUT = 0x09401BFE,
+  RES_INVALID_HANDLE = 0xD8E007F7,
+  RES_OUT_OF_MEMORY = 0xD86007F3,
+  RES_INVALID_ADDRESS = 0xE0E01BF5,
+  RES_INVALID_ADDR_STATE = 0xE0A01BF5,
+  RES_INVALID_ENUM = 0xE0E01BED,
+  RES_INVALID_SIZE = 0xE0E01BF2,
+  RES_INVALID_COMBINATION = 0xE0E01BEE,
+  RES_PORT_NOT_FOUND = 0xD88007FA,
+  RES_NOT_IMPLEMENTED = 0xD900182F,
+};
+#define NEVER (~(uint64_t)0)
+#define SLICE_CYCLES 4000
+
+static uint64_t ns_to_ticks(int64_t ns) { return ns < 0 ? NEVER : (uint64_t)((double)ns * 0.268111856); }
+
+KObj *kobj_new(N3DS *n, int type) {
+  (void)n;
+  KObj *o = calloc(1, sizeof *o);
+  if (o) { o->type = (uint8_t)type; o->refs = 1; }
+  return o;
+}
+
+uint32_t kobj_handle(N3DS *n, KObj *o) {
+  for (int i = 1; i < MAX_HANDLES; i++) {
+    if (!n->handles[i]) { n->handles[i] = o; o->refs++; return 0x1000u + (uint32_t)i; }
+  }
+  return 0;
+}
+
+KObj *kobj_get(N3DS *n, uint32_t h, int type) {
+  if (h == 0xFFFF8000u) return n->running ? n->running->obj : NULL;
+  if (h < 0x1000u || h >= 0x1000u + MAX_HANDLES) return NULL;
+  KObj *o = n->handles[h - 0x1000u];
+  if (!o || (type && o->type != type)) return NULL;
+  return o;
+}
+
+static void kobj_unref(N3DS *n, KObj *o) {
+  (void)n;
+  if (--o->refs == 0 && o->type != KT_THREAD) { free(o->shm_host); free(o); }
+}
+
+Thread *kernel_current(Cpu *c) {
+  N3DS *n = c->sys;
+  for (int i = 0; i < MAX_THREADS; i++) if (n->thread[i].used && &n->thread[i].cpu == c) return &n->thread[i];
+  return NULL;
+}
+
+/* ---------- sincronização ---------- */
+static bool obj_ready(const KObj *o, const Thread *t) {
+  switch (o->type) {
+  case KT_MUTEX: return !o->owner || o->owner == t;
+  case KT_SEMAPHORE: return o->count > 0;
+  case KT_EVENT: case KT_TIMER: case KT_THREAD: case KT_PROCESS: return o->signaled;
+  default: return false;
+  }
+}
+
+static void obj_take(KObj *o, Thread *t) {
+  switch (o->type) {
+  case KT_MUTEX: o->owner = t; o->lock_count++; o->signaled = false; break;
+  case KT_SEMAPHORE: o->count--; break;
+  case KT_EVENT: case KT_TIMER: if (o->reset == RESET_ONESHOT) o->signaled = false; break;
+  default: break;
+  }
+}
+
+static void wake(N3DS *n, Thread *t, uint32_t result, int index) {
+  t->state = TS_READY;
+  t->wake_at = NEVER;
+  t->cpu.r[0] = result;
+  t->cpu.r[1] = (uint32_t)index;
+  t->nwait = 0;
+  t->cpu.yield = false;
+  (void)n;
+}
+
+/* uma thread que espera pode passar? */
+static bool try_wait(N3DS *n, Thread *t) {
+  if (t->state != TS_WAIT) return false;
+  if (t->wait_all) {
+    for (int i = 0; i < t->nwait; i++) if (!obj_ready(t->wait[i], t)) return false;
+    for (int i = 0; i < t->nwait; i++) obj_take(t->wait[i], t);
+    wake(n, t, RES_OK, 0);
+    return true;
+  }
+  for (int i = 0; i < t->nwait; i++) {
+    if (obj_ready(t->wait[i], t)) { obj_take(t->wait[i], t); wake(n, t, RES_OK, i); return true; }
+  }
+  return false;
+}
+
+static void wake_waiters(N3DS *n) { /* repete até ninguém mais passar (um objeto "oneshot" libera uma thread só, a de maior prioridade) */
+  for (;;) {
+    Thread *best = NULL;
+    for (int i = 0; i < MAX_THREADS; i++) {
+      Thread *t = &n->thread[i];
+      if (!t->used || t->state != TS_WAIT) continue;
+      bool ok = false;
+      if (t->wait_all) { ok = true; for (int k = 0; k < t->nwait; k++) if (!obj_ready(t->wait[k], t)) { ok = false; break; } }
+      else for (int k = 0; k < t->nwait; k++) if (obj_ready(t->wait[k], t)) { ok = true; break; }
+      if (ok && (!best || t->prio < best->prio || (t->prio == best->prio && t->rr < best->rr))) best = t;
+    }
+    if (!best || !try_wait(n, best)) return;
+  }
+}
+
+void kobj_signal(N3DS *n, KObj *o) {
+  o->signaled = true;
+  if (o->type == KT_EVENT && o->reset == RESET_PULSE) { wake_waiters(n); o->signaled = false; return; }
+  wake_waiters(n);
+}
+
+/* ---------- threads ---------- */
+Thread *kernel_create_thread(N3DS *n, uint32_t entry, uint32_t arg, uint32_t stack_top, int prio, int core) {
+  Thread *t = NULL;
+  for (int i = 0; i < MAX_THREADS; i++) if (!n->thread[i].used) { t = &n->thread[i]; break; }
+  if (!t) return NULL;
+  memset(t, 0, sizeof *t);
+  t->used = true;
+  t->id = ++n->next_tid;
+  t->prio = prio;
+  t->core = core;
+  t->state = TS_READY;
+  t->wake_at = NEVER;
+  t->stack_top = stack_top;
+  t->entry = entry;
+  int slot = -1;
+  for (int i = 0; i < (int)(sizeof n->tls_used); i++) if (!n->tls_used[i]) { slot = i; break; }
+  if (slot < 0) { t->used = false; return NULL; }
+  n->tls_used[slot] = 1;
+  t->tls_va = VA_TLS + (uint32_t)slot * TLS_SLOT;
+  memset(n->kmem + 0x2000 + (size_t)slot * TLS_SLOT, 0, TLS_SLOT);
+  cpu_reset(&t->cpu, n);
+  t->cpu.r[0] = arg;
+  t->cpu.r[13] = stack_top;
+  t->cpu.r[15] = entry & ~1u;
+  if (entry & 1) t->cpu.cpsr |= 1u << 5;
+  t->cpu.tls = t->tls_va;
+  t->obj = kobj_new(n, KT_THREAD);
+  if (t->obj) { t->obj->thread = t; snprintf(t->obj->name, sizeof t->obj->name, "thread%d", t->id); }
+  t->rr = ++n->rr_counter;
+  return t;
+}
+
+static void thread_exit(N3DS *n, Thread *t) {
+  t->state = TS_DEAD;
+  t->cpu.yield = true;
+  for (int i = 1; i < MAX_HANDLES; i++) { /* o kernel solta os mutexes que a thread ainda segurava */
+    KObj *o = n->handles[i];
+    if (o && o->type == KT_MUTEX && o->owner == t) { o->owner = NULL; o->lock_count = 0; o->signaled = true; }
+  }
+  if (t->obj) kobj_signal(n, t->obj);
+  int slot = (int)((t->tls_va - VA_TLS) / TLS_SLOT);
+  if (slot >= 0 && slot < (int)sizeof n->tls_used) n->tls_used[slot] = 0;
+  /* o processo termina quando a última thread sai */
+  for (int i = 0; i < MAX_THREADS; i++) if (n->thread[i].used && n->thread[i].state != TS_DEAD) return;
+  n->exited = true;
+}
+
+void kernel_init(N3DS *n) {
+  memset(n->handles, 0, sizeof n->handles);
+  n->now = 0;
+  n->next_wake = NEVER;
+  n->exited = false;
+  n->process_obj = kobj_new(n, KT_PROCESS);
+}
+
+/* ---------- memória do processo ---------- */
+static bool range_free(const N3DS *n, uint32_t va, uint32_t pages) {
+  for (uint32_t i = 0; i < pages; i++) if (n->perm[(va >> PAGE_BITS) + i] & 0x80) return false;
+  return true;
+}
+
+static void mem_protect(N3DS *n, uint32_t va, uint32_t pages, int perm) {
+  for (uint32_t i = 0; i < pages; i++) {
+    uint32_t pg = (va >> PAGE_BITS) + i;
+    uint8_t *h = n->rpg[pg] ? n->rpg[pg] : n->wpg[pg];
+    if (!h) continue;
+    n->rpg[pg] = (perm & (PERM_R | PERM_X)) ? h : NULL;
+    n->wpg[pg] = (perm & PERM_W) ? h : NULL;
+    n->perm[pg] = (uint8_t)(perm | 0x80);
+  }
+}
+
+static uint32_t svc_control_memory(Cpu *c) {
+  N3DS *n = c->sys;
+  uint32_t op = c->r[0] & 0xFF, linear = c->r[0] & 0x10000, a0 = c->r[1], a1 = c->r[2], size = c->r[3], perm = c->r[4] & 7;
+  uint32_t pages = (size + PAGE_SIZE - 1) >> PAGE_BITS;
+  c->fva = 1;
+  if ((a0 & 0xFFF) || (a1 & 0xFFF) || (size & 0xFFF)) return RES_INVALID_ADDRESS;
+  switch (op) {
+  case 3: { /* COMMIT */
+    if (!pages) { c->r[1] = a0; return RES_OK; }
+    long first = fcram_alloc_run(n, pages);
+    if (first < 0) return RES_OUT_OF_MEMORY;
+    uint32_t va = linear ? VA_LINEAR + (uint32_t)first * PAGE_SIZE : a0;
+    if (!linear && (!va || !range_free(n, va, pages))) { fcram_free_run(n, (uint32_t)first, pages); return RES_INVALID_ADDR_STATE; }
+    if (linear && !range_free(n, va, pages)) { fcram_free_run(n, (uint32_t)first, pages); return RES_INVALID_ADDR_STATE; }
+    mem_map(n, va, n->fcram + (size_t)first * PAGE_SIZE, pages * PAGE_SIZE, perm ? (int)perm : PERM_R | PERM_W);
+    if (va >= VA_HEAP && va < VA_HEAP + (96u << 20) && va + size - VA_HEAP > n->heap_brk) n->heap_brk = va + size - VA_HEAP;
+    c->r[1] = va;
+    return RES_OK;
+  }
+  case 1: { /* FREE */
+    for (uint32_t i = 0; i < pages; i++) {
+      uint32_t pg = (a0 >> PAGE_BITS) + i;
+      uint8_t *h = n->rpg[pg] ? n->rpg[pg] : n->wpg[pg];
+      if (h && h >= n->fcram && h < n->fcram + FCRAM_SIZE) fcram_free_run(n, (uint32_t)((h - n->fcram) >> PAGE_BITS), 1);
+      mem_unmap(n, (pg << PAGE_BITS), PAGE_SIZE);
+    }
+    c->r[1] = a0;
+    return RES_OK;
+  }
+  case 4: { /* MAP: a1 (origem) aparece também em a0 */
+    for (uint32_t i = 0; i < pages; i++) {
+      uint8_t *h = n->rpg[(a1 >> PAGE_BITS) + i] ? n->rpg[(a1 >> PAGE_BITS) + i] : n->wpg[(a1 >> PAGE_BITS) + i];
+      if (!h) return RES_INVALID_ADDR_STATE;
+    }
+    for (uint32_t i = 0; i < pages; i++) {
+      uint8_t *h = n->rpg[(a1 >> PAGE_BITS) + i] ? n->rpg[(a1 >> PAGE_BITS) + i] : n->wpg[(a1 >> PAGE_BITS) + i];
+      mem_map(n, a0 + i * PAGE_SIZE, h, PAGE_SIZE, perm ? (int)perm : PERM_R | PERM_W);
+    }
+    return RES_OK;
+  }
+  case 5: mem_unmap(n, a0, pages * PAGE_SIZE); return RES_OK; /* UNMAP */
+  case 6: mem_protect(n, a0, pages, (int)perm); return RES_OK; /* PROTECT */
+  default: return RES_INVALID_ENUM;
+  }
+}
+
+/* ---------- tempo e agendamento ---------- */
+static void timers_fire(N3DS *n) {
+  if (!n->active_timers) return;
+  int active = 0;
+  for (int i = 1; i < MAX_HANDLES; i++) {
+    KObj *o = n->handles[i];
+    if (!o || o->type != KT_TIMER || !o->fire_at) continue;
+    if (o->fire_at <= n->now) {
+      kobj_signal(n, o);
+      if (o->interval) { while (o->fire_at <= n->now) o->fire_at += o->interval; } else o->fire_at = 0;
+    }
+    if (o->fire_at) active++;
+  }
+  n->active_timers = active;
+}
+
+static void wake_timeouts(N3DS *n) {
+  for (int i = 0; i < MAX_THREADS; i++) {
+    Thread *t = &n->thread[i];
+    if (!t->used || t->wake_at == NEVER || t->wake_at > n->now) continue;
+    if (t->state == TS_SLEEP) wake(n, t, RES_OK, 0);
+    else if (t->state == TS_WAIT || t->state == TS_ARB) wake(n, t, RES_TIMEOUT, 0);
+  }
+}
+
+static Thread *pick(N3DS *n, int core, const bool *taken) {
+  Thread *best = NULL;
+  for (int i = 0; i < MAX_THREADS; i++) {
+    Thread *t = &n->thread[i];
+    if (!t->used || t->state != TS_READY || taken[i]) continue;
+    if (t->core >= 0 && t->core != core) continue;
+    if (!best || t->prio < best->prio || (t->prio == best->prio && t->rr < best->rr)) best = t;
+  }
+  return best;
+}
+
+static uint64_t earliest_event(N3DS *n) {
+  uint64_t e = NEVER;
+  for (int i = 0; i < MAX_THREADS; i++) {
+    const Thread *t = &n->thread[i];
+    if (t->used && (t->state == TS_SLEEP || t->state == TS_WAIT || t->state == TS_ARB) && t->wake_at < e) e = t->wake_at;
+  }
+  if (n->active_timers) for (int i = 1; i < MAX_HANDLES; i++) { const KObj *o = n->handles[i]; if (o && o->type == KT_TIMER && o->fire_at && o->fire_at < e) e = o->fire_at; }
+  return e;
+}
+
+void kernel_run(N3DS *n, uint64_t cycles) {
+  uint64_t end = n->now + cycles;
+  while (n->now < end && !n->exited) {
+    timers_fire(n);
+    wake_timeouts(n);
+    bool taken[MAX_THREADS] = {false};
+    bool ran = false;
+    uint64_t slice = end - n->now < SLICE_CYCLES ? end - n->now : SLICE_CYCLES;
+    for (int core = 0; core < 2; core++) {
+      Thread *t = pick(n, core, taken);
+      if (!t) continue;
+      taken[t - n->thread] = true;
+      n->cur[core] = t;
+      t->cpu.yield = false;
+      t->cpu.fva = 1;
+      t->cpu.excl_valid = false;
+      n->running = t;
+      cpu_run(&t->cpu, (int64_t)slice);
+      n->running = NULL;
+      t->rr = ++n->rr_counter;
+      ran = true;
+      if (t->cpu.fault) {
+        static const char *K[] = {"", "acesso a memória inválido", "busca de instrução em página inválida", "instrução indefinida", "instrução não suportada"};
+        snprintf(n->warn, sizeof n->warn, "O jogo parou: %s em pc=%08X (endereço %08X) na thread %d.", K[t->cpu.fault], t->cpu.fault_pc, t->cpu.fault_addr, t->id);
+        n->exited = true;
+        return;
+      }
+    }
+    if (ran) n->now += slice;
+    else { /* ninguém pode rodar: o tempo salta até o próximo despertar ou até o fim do quadro */
+      uint64_t e = earliest_event(n);
+      n->now = e < end ? (e > n->now ? e : n->now + 1) : end;
+    }
+  }
+}
+
+/* ---------- SVC ---------- */
+static void block_on(N3DS *n, Thread *t, KObj **objs, int count, bool all, int64_t timeout_ns) {
+  t->state = TS_WAIT;
+  t->nwait = count;
+  t->wait_all = all;
+  memcpy(t->wait, objs, sizeof(KObj *) * (size_t)count);
+  t->wake_at = timeout_ns < 0 ? NEVER : n->now + ns_to_ticks(timeout_ns);
+  t->cpu.yield = true;
+}
+
+static uint32_t svc_wait(Cpu *c, Thread *t, uint32_t handles_va, int count, bool all, int64_t timeout_ns, bool single_handle_in_r0) {
+  N3DS *n = c->sys;
+  KObj *objs[MAX_WAIT];
+  if (count < 0 || count > MAX_WAIT) return RES_INVALID_SIZE;
+  for (int i = 0; i < count; i++) {
+    uint32_t h = single_handle_in_r0 ? handles_va : sys_rd32(n, handles_va + 4u * i);
+    objs[i] = kobj_get(n, h, 0);
+    if (!objs[i]) return RES_INVALID_HANDLE;
+  }
+  if (count == 0) return RES_OK;
+  /* já passa? */
+  if (all) {
+    bool ok = true;
+    for (int i = 0; i < count; i++) if (!obj_ready(objs[i], t)) ok = false;
+    if (ok) { for (int i = 0; i < count; i++) obj_take(objs[i], t); c->r[1] = 0; return RES_OK; }
+  } else {
+    for (int i = 0; i < count; i++) if (obj_ready(objs[i], t)) { obj_take(objs[i], t); c->r[1] = (uint32_t)i; return RES_OK; }
+  }
+  if (timeout_ns == 0) return RES_TIMEOUT;
+  block_on(n, t, objs, count, all, timeout_ns);
+  return 0xFFFFFFFFu; /* o resultado vem quando a thread acordar */
+}
+
+void kernel_svc(Cpu *c, uint32_t num) {
+  N3DS *n = c->sys;
+  Thread *t = n->running;
+  uint32_t res = RES_OK;
+  c->fva = 1; /* o SVC pode ter mudado o mapa de memória */
+  if (num < 0x100) n->svc_calls[num]++;
+  switch (num) {
+  case 0x01: res = svc_control_memory(c); break;
+  case 0x02: { /* QueryMemory: r2 = endereço; devolve base, tamanho, permissão, estado, flags */
+    uint32_t a = c->r[2] & ~0xFFFu, pg = a >> PAGE_BITS;
+    uint8_t p = n->perm[pg];
+    uint32_t lo = pg, hi = pg;
+    while (lo > 0 && n->perm[lo - 1] == p) lo--;
+    while (hi + 1 < NPAGES && n->perm[hi + 1] == p) hi++;
+    c->r[1] = lo << PAGE_BITS; c->r[2] = (hi - lo + 1) << PAGE_BITS; c->r[3] = p & 7; c->r[4] = (p & 0x80) ? 3 : 0; c->r[5] = 0;
+    break;
+  }
+  case 0x03: n->exited = true; c->yield = true; break; /* ExitProcess */
+  case 0x08: { /* CreateThread: r0 = prioridade, r1 = entrada, r2 = argumento, r3 = topo da pilha, r4 = núcleo */
+    int core = (int32_t)c->r[4];
+    if (core == -2) core = 0; else if (core < 0 || core > 1) core = -1; /* -2 = o núcleo do processo; -1 = qualquer */
+    Thread *nt = kernel_create_thread(n, c->r[1], c->r[2], c->r[3], (int)c->r[0], core);
+    if (!nt || !nt->obj) { res = RES_OUT_OF_MEMORY; break; }
+    c->r[1] = kobj_handle(n, nt->obj);
+    break;
+  }
+  case 0x09: thread_exit(n, t); return; /* ExitThread */
+  case 0x0A: { /* SleepThread: r0:r1 = nanossegundos */
+    int64_t ns = (int64_t)((uint64_t)c->r[0] | ((uint64_t)c->r[1] << 32));
+    if (ns <= 0) { t->rr = ++n->rr_counter; c->yield = true; break; }
+    t->state = TS_SLEEP;
+    t->wake_at = n->now + ns_to_ticks(ns);
+    c->yield = true;
+    break;
+  }
+  case 0x0B: { KObj *o = kobj_get(n, c->r[1], KT_THREAD); if (!o) { res = RES_INVALID_HANDLE; break; } c->r[1] = (uint32_t)o->thread->prio; break; }
+  case 0x0C: { KObj *o = kobj_get(n, c->r[0], KT_THREAD); if (!o) { res = RES_INVALID_HANDLE; break; } o->thread->prio = (int)c->r[1]; c->yield = true; break; }
+  case 0x0F: { KObj *o = kobj_get(n, c->r[1], KT_THREAD); if (!o) { res = RES_INVALID_HANDLE; break; } c->r[1] = (uint32_t)(o->thread->core < 0 ? 0 : o->thread->core); break; }
+  case 0x11: c->r[0] = 0; return; /* GetCurrentProcessorNumber: devolve o número na própria r0 */
+  case 0x13: { /* CreateMutex: r1 = começa travado */
+    KObj *o = kobj_new(n, KT_MUTEX);
+    if (!o) { res = RES_OUT_OF_MEMORY; break; }
+    if (c->r[1]) { o->owner = t; o->lock_count = 1; } else o->signaled = true;
+    c->r[1] = kobj_handle(n, o); o->refs--;
+    break;
+  }
+  case 0x14: { /* ReleaseMutex */
+    KObj *o = kobj_get(n, c->r[0], KT_MUTEX);
+    if (!o) { res = RES_INVALID_HANDLE; break; }
+    if (o->owner != t) { res = 0xD8E0182F; break; }
+    if (--o->lock_count == 0) { o->owner = NULL; o->signaled = true; wake_waiters(n); }
+    break;
+  }
+  case 0x15: { /* CreateSemaphore: r1 = inicial, r2 = máximo */
+    KObj *o = kobj_new(n, KT_SEMAPHORE);
+    if (!o) { res = RES_OUT_OF_MEMORY; break; }
+    o->count = (int32_t)c->r[1]; o->max = (int32_t)c->r[2];
+    c->r[1] = kobj_handle(n, o); o->refs--;
+    break;
+  }
+  case 0x16: { /* ReleaseSemaphore: r1 = handle, r2 = quantidade; devolve a contagem anterior */
+    KObj *o = kobj_get(n, c->r[1], KT_SEMAPHORE);
+    if (!o) { res = RES_INVALID_HANDLE; break; }
+    int32_t add = (int32_t)c->r[2];
+    if (o->count + add > o->max) { res = 0xD8E0182F; break; }
+    c->r[1] = (uint32_t)o->count;
+    o->count += add;
+    wake_waiters(n);
+    break;
+  }
+  case 0x17: { /* CreateEvent */
+    KObj *o = kobj_new(n, KT_EVENT);
+    if (!o) { res = RES_OUT_OF_MEMORY; break; }
+    o->reset = (uint8_t)c->r[1];
+    c->r[1] = kobj_handle(n, o); o->refs--;
+    break;
+  }
+  case 0x18: { KObj *o = kobj_get(n, c->r[0], KT_EVENT); if (!o) { res = RES_INVALID_HANDLE; break; } kobj_signal(n, o); break; }
+  case 0x19: { KObj *o = kobj_get(n, c->r[0], KT_EVENT); if (!o) { res = RES_INVALID_HANDLE; break; } o->signaled = false; break; }
+  case 0x1A: { /* CreateTimer */
+    KObj *o = kobj_new(n, KT_TIMER);
+    if (!o) { res = RES_OUT_OF_MEMORY; break; }
+    o->reset = (uint8_t)c->r[1];
+    c->r[1] = kobj_handle(n, o); o->refs--;
+    break;
+  }
+  case 0x1B: { /* SetTimer: r0 = handle, r2:r3 = inicial, r1:r4 = intervalo (ns) */
+    KObj *o = kobj_get(n, c->r[0], KT_TIMER);
+    if (!o) { res = RES_INVALID_HANDLE; break; }
+    int64_t init = (int64_t)((uint64_t)c->r[2] | ((uint64_t)c->r[3] << 32)), inter = (int64_t)((uint64_t)c->r[1] | ((uint64_t)c->r[4] << 32));
+    o->signaled = false;
+    o->fire_at = n->now + ns_to_ticks(init < 1 ? 1 : init);
+    o->interval = inter > 0 ? ns_to_ticks(inter) : 0;
+    n->active_timers++;
+    break;
+  }
+  case 0x1C: { KObj *o = kobj_get(n, c->r[0], KT_TIMER); if (!o) { res = RES_INVALID_HANDLE; break; } o->fire_at = 0; break; }
+  case 0x1D: { KObj *o = kobj_get(n, c->r[0], KT_TIMER); if (!o) { res = RES_INVALID_HANDLE; break; } o->signaled = false; break; }
+  case 0x1E: { /* CreateMemoryBlock: r0 = endereço, r1 = tamanho */
+    uint32_t size = c->r[1];
+    KObj *o = kobj_new(n, KT_SHMEM);
+    if (!o) { res = RES_OUT_OF_MEMORY; break; }
+    uint32_t pages = (size + PAGE_SIZE - 1) >> PAGE_BITS;
+    long first = fcram_alloc_run(n, pages);
+    if (first < 0) { free(o); res = RES_OUT_OF_MEMORY; break; }
+    o->shm_off = (uint32_t)first * PAGE_SIZE; o->shm_size = pages * PAGE_SIZE;
+    if (c->r[0]) { o->shm_va = c->r[0]; mem_map(n, c->r[0], n->fcram + o->shm_off, o->shm_size, (int)(c->r[2] & 7)); }
+    c->r[1] = kobj_handle(n, o); o->refs--;
+    break;
+  }
+  case 0x1F: { /* MapMemoryBlock: r0 = handle, r1 = endereço, r2 = permissão do processo */
+    KObj *o = kobj_get(n, c->r[0], KT_SHMEM);
+    if (!o) { res = RES_INVALID_HANDLE; break; }
+    uint8_t *host = o->shm_host ? o->shm_host : n->fcram + o->shm_off;
+    mem_map(n, c->r[1], host, o->shm_size, (int)(c->r[2] & 7) ? (int)(c->r[2] & 7) : PERM_R | PERM_W);
+    o->shm_va = c->r[1];
+    break;
+  }
+  case 0x20: { KObj *o = kobj_get(n, c->r[0], KT_SHMEM); if (!o) { res = RES_INVALID_HANDLE; break; } mem_unmap(n, c->r[1], o->shm_size); o->shm_va = 0; break; }
+  case 0x21: { KObj *o = kobj_new(n, KT_ARBITER); if (!o) { res = RES_OUT_OF_MEMORY; break; } c->r[1] = kobj_handle(n, o); o->refs--; break; }
+  case 0x22: { /* ArbitrateAddress: r0 = handle, r1 = endereço, r2 = tipo, r3 = valor, r4:r5 = tempo limite */
+    uint32_t addr = c->r[1], type = c->r[2];
+    int32_t value = (int32_t)c->r[3];
+    int64_t to = (int64_t)((uint64_t)c->r[4] | ((uint64_t)c->r[5] << 32));
+    if (!kobj_get(n, c->r[0], KT_ARBITER)) { res = RES_INVALID_HANDLE; break; }
+    if (type == 0) { /* SIGNAL: acorda até `value` threads (-1 = todas), por prioridade */
+      int left = value;
+      for (;;) {
+        Thread *best = NULL;
+        for (int i = 0; i < MAX_THREADS; i++) {
+          Thread *w = &n->thread[i];
+          if (w->used && w->state == TS_ARB && w->arb_addr == addr && (!best || w->prio < best->prio || (w->prio == best->prio && w->rr < best->rr))) best = w;
+        }
+        if (!best || left == 0) break;
+        wake(n, best, RES_OK, 0);
+        if (left > 0) left--;
+      }
+      break;
+    }
+    if (type > 4) { res = RES_INVALID_ENUM; break; }
+    int32_t cur = (int32_t)sys_rd32(n, addr);
+    if (cur >= value) break;
+    if (type == 2 || type == 4) sys_wr32(n, addr, (uint32_t)(cur - 1));
+    if ((type == 3 || type == 4) && to == 0) { res = RES_TIMEOUT; break; }
+    t->state = TS_ARB;
+    t->arb_addr = addr;
+    t->wake_at = (type >= 3 && to >= 0) ? n->now + ns_to_ticks(to) : NEVER;
+    c->yield = true;
+    return; /* o resultado (0 ou timeout) vem quando acordar */
+  }
+  case 0x23: { /* CloseHandle */
+    uint32_t h = c->r[0];
+    if (h < 0x1000u || h >= 0x1000u + MAX_HANDLES || !n->handles[h - 0x1000u]) { res = RES_INVALID_HANDLE; break; }
+    KObj *o = n->handles[h - 0x1000u];
+    n->handles[h - 0x1000u] = NULL;
+    kobj_unref(n, o);
+    break;
+  }
+  case 0x24: { /* WaitSynchronization1: r0 = handle, r2:r3 = tempo limite */
+    int64_t to = (int64_t)((uint64_t)c->r[2] | ((uint64_t)c->r[3] << 32));
+    res = svc_wait(c, t, c->r[0], 1, false, to, true);
+    if (res == 0xFFFFFFFFu) return;
+    break;
+  }
+  case 0x25: { /* WaitSynchronizationN: r0:r4 = tempo limite, r1 = lista, r2 = quantidade, r3 = todos */
+    int64_t to = (int64_t)((uint64_t)c->r[0] | ((uint64_t)c->r[4] << 32));
+    res = svc_wait(c, t, c->r[1], (int)c->r[2], c->r[3] != 0, to, false);
+    if (res == 0xFFFFFFFFu) return;
+    break;
+  }
+  case 0x27: { /* DuplicateHandle: r1 = handle (0xFFFF8001 = o processo atual) */
+    KObj *o = c->r[1] == 0xFFFF8001u ? n->process_obj : kobj_get(n, c->r[1], 0);
+    if (!o) { res = RES_INVALID_HANDLE; break; }
+    c->r[1] = kobj_handle(n, o);
+    if (!c->r[1]) res = RES_OUT_OF_MEMORY;
+    break;
+  }
+  case 0x2A: c->r[1] = c->r[2] = 0; break; /* GetSystemInfo: tipo e parâmetro desconhecidos valem 0 até a fase de serviços */
+  case 0x2B: c->r[1] = c->r[2] = 0; break; /* GetProcessInfo */
+  case 0x28: c->r[0] = (uint32_t)n->now; c->r[1] = (uint32_t)(n->now >> 32); return; /* GetSystemTick */
+  case 0x2D: { /* ConnectToPort: r1 = nome do porto */
+    char name[12] = {0};
+    sys_read(n, c->r[1], name, 11);
+    KObj *s = NULL;
+    res = service_connect(n, name, &s);
+    if (res == RES_OK) { c->r[1] = kobj_handle(n, s); s->refs--; }
+    break;
+  }
+  case 0x32: { /* SendSyncRequest: r0 = handle da sessão; o comando está em TLS + 0x80 */
+    KObj *s = kobj_get(n, c->r[0], KT_SESSION);
+    if (!s) { res = RES_INVALID_HANDLE; break; }
+    uint32_t cmd[64];
+    sys_read(n, t->tls_va + 0x80, cmd, sizeof cmd);
+    service_request(c, s, cmd);
+    sys_write(n, t->tls_va + 0x80, cmd, sizeof cmd);
+    break;
+  }
+  case 0x35: c->r[1] = 0x20; break;                                      /* GetProcessId */
+  case 0x37: { KObj *o = kobj_get(n, c->r[1], KT_THREAD); c->r[1] = o ? (uint32_t)o->thread->id : 0; if (!o) res = RES_INVALID_HANDLE; break; } /* GetThreadId */
+  case 0x38: { /* GetResourceLimit: devolve um handle para os limites do processo */
+    if (!n->reslimit_obj) { n->reslimit_obj = kobj_new(n, KT_RESLIMIT); if (!n->reslimit_obj) { res = RES_OUT_OF_MEMORY; break; } }
+    c->r[1] = kobj_handle(n, n->reslimit_obj);
+    break;
+  }
+  case 0x39: case 0x3A: { /* GetResourceLimitLimitValues / CurrentValues: r0 = valores (s64), r2 = nomes, r3 = quantidade */
+    for (uint32_t i = 0; i < c->r[3] && i < 16; i++) {
+      uint64_t v = num == 0x39 ? 0x10000u : 0u;
+      sys_write(n, c->r[0] + 8 * i, &v, 8);
+    }
+    break;
+  }
+  case 0x3C: { /* Break */
+    snprintf(n->warn, sizeof n->warn, "O jogo chamou svcBreak (motivo %u) em pc=%08X na thread %d.", c->r[0], c->r[15] - 4, t ? t->id : 0);
+    n->exited = true;
+    c->yield = true;
+    break;
+  }
+  case 0x3D: { /* OutputDebugString: r0 = texto, r1 = tamanho */
+    char buf[256];
+    uint32_t len = c->r[1] < 255 ? c->r[1] : 255;
+    if (sys_read(n, c->r[0], buf, len)) { buf[len] = 0; if (n->trace_services) fprintf(stderr, "[debug] %s\n", buf); }
+    break;
+  }
+  default:
+    n->last_unsupported_svc = num;
+    res = RES_NOT_IMPLEMENTED;
+    break;
+  }
+  c->r[0] = res;
+}

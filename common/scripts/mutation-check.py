@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Verificação por mutação: planta defeitos conhecidos numa cópia do código e confirma que a suíte de testes os pega.
-Uso: common/scripts/mutation-check.py <sistema> [padrão]   (gb, gbc, gba ou nds; o padrão filtra pelo nome da mutação)
+Uso: common/scripts/mutation-check.py <sistema> [padrão]   (gb, gbc, gba, nds ou 3ds; o padrão filtra pelo nome da mutação)
 As mutações vêm de systems/<sistema>/mutations.py e de common/mutations.py (arquivos comuns; rodam contra a suíte de cada sistema).
 Cada defeito é uma troca de texto exata (precisa aparecer uma única vez); se o texto mudar, a mutação é recusada em vez de passar
 em silêncio. O arquivo "src/<x>" vale para systems/<sistema>/src/<x> ou, se não existir lá, common/src/<x>.
@@ -8,7 +8,7 @@ Resultado: "pego" (algum teste falhou ou o build quebrou) ou "ESCAPOU"."""
 import importlib.util, os, re, shutil, subprocess, sys, tempfile
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-if len(sys.argv) < 2 or sys.argv[1] not in ("gb", "gbc", "gba", "nds"):
+if len(sys.argv) < 2 or sys.argv[1] not in ("gb", "gbc", "gba", "nds", "3ds"):
     sys.exit(__doc__)
 sis = sys.argv[1]
 filtro = sys.argv[2] if len(sys.argv) > 2 else ""
@@ -21,7 +21,8 @@ def carregar(caminho):
     return mod.M
 
 
-M = carregar(f"{RAIZ}/systems/{sis}/mutations.py") + [m[:4] for m in carregar(f"{RAIZ}/common/mutations.py") if len(m) < 5 or sis in m[4]]
+COMUM = [] if sis == "3ds" else carregar(f"{RAIZ}/common/mutations.py") # o 3DS ainda não tem frontend (input_test): as mutações comuns de relógio, menu e configurações entram na fase 6
+M = carregar(f"{RAIZ}/systems/{sis}/mutations.py") + [m[:4] for m in COMUM if len(m) < 5 or sis in m[4]]
 ref = re.search(r"^SYS_REF\s*:=\s*(\S+)", open(f"{RAIZ}/systems/{sis}/system.mk").read(), re.M).group(1)
 alvos = re.search(r"^SYS_TESTS\s*:=\s*(.+)$", open(f"{RAIZ}/systems/{sis}/system.mk").read(), re.M).group(1).split("#")[0].split()
 
@@ -48,7 +49,7 @@ def compila_e_roda(d):
     b = run(["make", "-s", f"SYS={sis}"] + [f"build/{sis}/{a}" for a in alvos], d)
     if b.returncode != 0:
         return False, []
-    return True, [run([f"./build/{sis}/{a}"], d, 120) for a in alvos]
+    return True, [run([os.path.join(d, "build", sis, a)], d, 120) for a in alvos] # caminho absoluto: no Windows um relativo seria resolvido contra o diretório do próprio script, e rodaria o binário errado
 
 
 def base_passa():

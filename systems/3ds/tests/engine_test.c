@@ -1,0 +1,422 @@
+/* Testes do motor do 3DS, sem janela e sem ROM de jogo: CPU (ARM, Thumb, ARMv6, VFP), kernel (threads, sincronização, memória, IPC), leitor de
+ * contêiner (NCSD/NCCH/ExeFS/RomFS) e a descompressão do .code. Os programas e as respostas vêm de engine_progs.h (gerado por
+ * scripts/gen-test-progs.py com um modelo independente). Se as ROMs reais estiverem em Pokemon-<Jogo>/rom/, também as confere. */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "n3ds.h"
+#include "engine_progs.h"
+
+static int checks, fails;
+#define CHECK(cond, ...) do { checks++; if (!(cond)) { fails++; printf("FALHOU: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+static N3DS g_n; /* reaproveitado em cada caso (n3ds_init zera tudo) */
+
+#define DATA 0x00300000u
+
+/* ---------------------------------------------------------------- programas de CPU e de kernel */
+static bool setup_case(N3DS *n, const Case *cs, Thread **out) {
+  if (!n3ds_init(n)) return false;
+  n3ds_map_kernel_pages(n);
+  uint32_t lo = 0xFFFFFFFFu, hi = 0;
+  for (int i = 0; i < cs->nseg; i++) {
+    uint32_t bytes = (uint32_t)cs->seg[i].n * (cs->seg[i].thumb ? 2 : 4);
+    if (cs->seg[i].addr < lo) lo = cs->seg[i].addr;
+    if (cs->seg[i].addr + bytes > hi) hi = cs->seg[i].addr + bytes;
+  }
+  lo &= ~0xFFFu;
+  uint32_t pages = (hi - lo + 0xFFF) >> 12;
+  long first = fcram_alloc_run(n, pages);
+  if (first < 0) return false;
+  uint8_t *host = n->fcram + (size_t)first * PAGE_SIZE;
+  for (int i = 0; i < cs->nseg; i++) memcpy(host + (cs->seg[i].addr - lo), cs->seg[i].words, (size_t)cs->seg[i].n * (cs->seg[i].thumb ? 2 : 4));
+  mem_map(n, lo, host, pages * PAGE_SIZE, PERM_R | PERM_X);
+  long d = fcram_alloc_run(n, 2);
+  long s = fcram_alloc_run(n, 16);
+  if (d < 0 || s < 0) return false;
+  mem_map(n, DATA, n->fcram + (size_t)d * PAGE_SIZE, 2 * PAGE_SIZE, PERM_R | PERM_W);
+  mem_map(n, VA_STACK_TOP - 16 * PAGE_SIZE, n->fcram + (size_t)s * PAGE_SIZE, 16 * PAGE_SIZE, PERM_R | PERM_W);
+  Thread *t = kernel_create_thread(n, cs->entry, 0, VA_STACK_TOP, 0x30, 0);
+  if (!t) return false;
+  *out = t;
+  for (int i = 0; i < cs->ninit; i++) {
+    const Op *o = &cs->init[i];
+    if (o->kind == OP_R) t->cpu.r[o->a] = o->b;
+    else if (o->kind == OP_M) sys_wr32(n, DATA + o->a, o->b);
+    else if (o->kind == OP_S) t->cpu.vfp.s[o->a] = o->b;
+    else if (o->kind == OP_C) t->cpu.cpsr = o->a;
+  }
+  return true;
+}
+
+static void run_one(const Case *cs) {
+  N3DS *n = &g_n;
+  Thread *t = NULL;
+  if (!setup_case(n, cs, &t)) { CHECK(0, "%s: preparo", cs->name); return; }
+  for (int it = 0; it < 300 && !n->exited; it++) kernel_run(n, 1000000);
+  CHECK(!n->warn[0], "%s: %s", cs->name, n->warn);
+  CHECK(t->state == TS_DEAD, "%s: o programa não terminou (estado %d, pc=%08X)", cs->name, t->state, t->cpu.r[15]);
+  for (int i = 0; i < cs->nexp; i++) {
+    const Op *o = &cs->exp[i];
+    if (o->kind == OP_R) CHECK(t->cpu.r[o->a] == o->b, "%s: r%u = %08X, esperado %08X", cs->name, o->a, t->cpu.r[o->a], o->b);
+    else if (o->kind == OP_T) CHECK(t->cpu.r[o->a] == t->tls_va, "%s: r%u = %08X, esperado o TLS %08X", cs->name, o->a, t->cpu.r[o->a], t->tls_va);
+    else if (o->kind == OP_M) { uint32_t v = sys_rd32(n, DATA + o->a); CHECK(v == o->b, "%s: memória[+%X] = %08X, esperado %08X", cs->name, o->a, v, o->b); }
+    else if (o->kind == OP_S) CHECK(t->cpu.vfp.s[o->a] == o->b, "%s: s%u = %08X, esperado %08X", cs->name, o->a, t->cpu.vfp.s[o->a], o->b);
+    else if (o->kind == OP_C) CHECK((t->cpu.cpsr & o->a) == o->b, "%s: cpsr & %08X = %08X, esperado %08X (cpsr=%08X)", cs->name, o->a, t->cpu.cpsr & o->a, o->b, t->cpu.cpsr);
+  }
+  n3ds_free(n);
+}
+
+static void test_programs(void) {
+  int bench = -1;
+  for (int i = 0; i < NCASES; i++) {
+    if (!strcmp(CASES[i].name, "bench_loop")) { bench = i; continue; }
+    run_one(&CASES[i]);
+  }
+  printf("  %d programas de CPU e de kernel\n", NCASES - (bench >= 0));
+  if (bench >= 0) { /* G1: desempenho do interpretador num laço de carga, soma e gravação */
+    N3DS *n = &g_n;
+    Thread *t = NULL;
+    setup_case(n, &CASES[bench], &t);
+    clock_t t0 = clock();
+    for (int it = 0; it < 300 && !n->exited; it++) kernel_run(n, 1000000);
+    double sec = (double)(clock() - t0) / CLOCKS_PER_SEC;
+    double mips = sec > 0 ? (double)t->cpu.instr / sec / 1e6 : 0;
+    printf("  G1: %llu instruções em %.3f s = %.0f milhões de instruções por segundo (o quadro do 3DS tem %u ciclos)\n", (unsigned long long)t->cpu.instr, sec, mips, FRAME_CYCLES);
+    CHECK(t->cpu.r[0] == 0 && t->state == TS_DEAD, "benchmark terminou");
+    CHECK(mips > 30, "interpretador muito lento: %.0f MIPS (esperado > 30)", mips);
+    n3ds_free(n);
+  }
+}
+
+/* ---------------------------------------------------------------- memória */
+static void test_memory(void) {
+  N3DS *n = &g_n;
+  CHECK(n3ds_init(n), "init");
+  long a = fcram_alloc_run(n, 4), b = fcram_alloc_run(n, 4);
+  CHECK(a == 0 && b == 4, "alocação em primeira posição livre: %ld %ld", a, b);
+  fcram_free_run(n, (uint32_t)a, 4);
+  CHECK(fcram_alloc_run(n, 2) == 0 && fcram_alloc_run(n, 4) == 8, "reaproveita o buraco liberado e pula o que não cabe");
+  CHECK(fcram_alloc_run(n, 0x7FFFFFFF) < 0, "pedido grande demais falha");
+  long z = fcram_alloc_run(n, 1);
+  memset(n->fcram + (size_t)z * PAGE_SIZE, 0xAA, PAGE_SIZE);
+  fcram_free_run(n, (uint32_t)z, 1);
+  long z2 = fcram_alloc_run(n, 1);
+  CHECK(z2 == z && n->fcram[(size_t)z * PAGE_SIZE] == 0 && n->fcram[(size_t)z * PAGE_SIZE + PAGE_SIZE - 1] == 0, "página reaproveitada volta zerada");
+  uint8_t *host = n->fcram + 0x100000;
+  mem_map(n, 0x00400000, host, 2 * PAGE_SIZE, PERM_R | PERM_W);
+  mem_map(n, 0x00402000, host + 0x2000, PAGE_SIZE, PERM_R);
+  Cpu c;
+  cpu_reset(&c, n);
+  mem_wr32(&c, 0x00400FFE, 0xAABBCCDD); /* cruza a página */
+  CHECK(!c.fault && mem_rd32(&c, 0x00400FFE) == 0xAABBCCDD && host[0xFFE] == 0xDD && host[0x1001] == 0xAA, "acesso que cruza a página");
+  mem_wr32(&c, 0x00402000, 1);
+  CHECK(c.fault == FAULT_DATA && c.fault_addr == 0x00402000, "escrita em página só de leitura falha");
+  cpu_reset(&c, n);
+  (void)mem_rd32(&c, 0x00500000);
+  CHECK(c.fault == FAULT_DATA, "leitura de página não mapeada falha");
+  cpu_reset(&c, n);
+  host[0x1FFE] = 0x77;
+  mem_wr32(&c, 0x00401FFE, 1); /* cruza da página RW para a página só de leitura: falha e não grava nada */
+  CHECK(c.fault == FAULT_DATA && host[0x1FFE] == 0x77, "escrita que cruza para uma página só de leitura falha sem gravar");
+  cpu_reset(&c, n);
+  mem_wr16(&c, 0x00400FFF, 0x1234);
+  CHECK(!c.fault && host[0xFFF] == 0x34 && host[0x1000] == 0x12, "escrita de meia palavra que cruza duas páginas RW");
+  mem_unmap(n, 0x00400000, PAGE_SIZE);
+  CHECK(!mem_is_mapped(n, 0x00400000) && mem_is_mapped(n, 0x00401000), "unmap de uma página");
+  uint8_t tmp[8];
+  CHECK(!sys_read(n, 0x003FFFFC, tmp, 8) && sys_write(n, 0x00401000, "abcdefgh", 8) && sys_read(n, 0x00401000, tmp, 8) && !memcmp(tmp, "abcdefgh", 8), "sys_read/sys_write");
+  n3ds_free(n);
+}
+
+/* ---------------------------------------------------------------- compressão do .code */
+static uint32_t lcg_state = 12345;
+static uint32_t lcg(void) { lcg_state = lcg_state * 1664525u + 1013904223u; return lcg_state >> 8; }
+
+static uint32_t lz_encode(const uint8_t *plain, uint32_t plen, uint32_t prefix, uint8_t *out) {
+  uint8_t *tmp = malloc(plen * 2 + 64);
+  uint32_t tn = 0;
+  int64_t q = (int64_t)plen - 1;
+  while (q >= (int64_t)prefix) {
+    uint8_t ctl = 0, items[24];
+    int ni = 0;
+    for (int b = 0; b < 8 && q >= (int64_t)prefix; b++) {
+      int best_len = 0, best_dist = 0;
+      for (int dist = 3; dist <= 4098; dist++) {
+        int len = 0;
+        while (len < 18 && q - len >= (int64_t)prefix && (uint64_t)(q - len + dist) < plen && plain[q - len] == plain[q - len + dist]) len++;
+        if (len > best_len) { best_len = len; best_dist = dist; }
+      }
+      if (best_len >= 3) {
+        ctl |= (uint8_t)(0x80 >> b);
+        uint32_t seg = ((uint32_t)(best_len - 3) << 12) | (uint32_t)(best_dist - 3);
+        items[ni++] = (uint8_t)(seg >> 8); /* na ordem em que o descompressor lê: byte alto primeiro */
+        items[ni++] = (uint8_t)seg;
+        q -= best_len;
+      } else { items[ni++] = plain[q]; q--; }
+    }
+    tmp[tn++] = ctl;
+    for (int i = 0; i < ni; i++) tmp[tn++] = items[i];
+  }
+  memcpy(out, plain, prefix);
+  for (uint32_t i = 0; i < tn; i++) out[prefix + i] = tmp[tn - 1 - i]; /* a ordem na memória é a inversa da de leitura */
+  uint32_t n = prefix + tn + 8, clen = tn + 8, extra = plen - n;
+  uint32_t tb = (8u << 24) | clen;
+  memcpy(out + n - 8, &tb, 4);
+  memcpy(out + n - 4, &extra, 4);
+  free(tmp);
+  return n;
+}
+
+static void test_lz(void) {
+  enum { PLEN = 30000, PREFIX = 100 };
+  static uint8_t plain[PLEN], comp[PLEN * 2];
+  for (int i = 0; i < PREFIX; i++) plain[i] = (uint8_t)i;
+  uint32_t p = PREFIX;
+  while (p < PLEN) { /* texto com repetições de vários tamanhos e distâncias, e trechos aleatórios */
+    uint32_t kind = lcg() % 4, len = 3 + lcg() % 40;
+    if (kind == 0 && p > 300) { uint32_t from = p - 3 - lcg() % 280; for (uint32_t i = 0; i < len && p < PLEN; i++) plain[p++] = plain[from + i]; }
+    else if (kind == 1) { uint8_t v = (uint8_t)lcg(); for (uint32_t i = 0; i < len && p < PLEN; i++) plain[p++] = v; }
+    else for (uint32_t i = 0; i < len && p < PLEN; i++) plain[p++] = (uint8_t)lcg();
+  }
+  uint32_t n = lz_encode(plain, PLEN, PREFIX, comp);
+  CHECK(n < PLEN, "o codificador de teste comprime (%u de %u bytes)", n, (unsigned)PLEN);
+  uint8_t *out = NULL;
+  uint32_t outn = 0;
+  CHECK(lz_backward_decompress(comp, n, &out, &outn) && outn == PLEN && !memcmp(out, plain, PLEN), "descompressão devolve o original");
+  free(out);
+  out = NULL;
+  uint8_t bad[16] = {1, 2, 3, 4, 5, 6, 7, 8, 1, 0, 0, 5, 0, 0, 0, 0}; /* tamanho do cabeçalho 5 (< 8) */
+  CHECK(!lz_backward_decompress(bad, sizeof bad, &out, &outn), "cabeçalho de tamanho inválido é recusado");
+  /* cabeçalho de 5 bytes com o tamanho comprimido coerente: só a regra do cabeçalho mínimo (8) o recusa */
+  uint8_t hdr5[16] = {1, 2, 3, 4, 5, 6, 7, 8, 0x0C, 0, 0, 5, 0, 0, 0, 0};
+  CHECK(!lz_backward_decompress(hdr5, sizeof hdr5, &out, &outn), "cabeçalho menor que 8 é recusado mesmo com o resto coerente");
+  uint32_t tb = (8u << 24) | 0xFFFFFF;
+  memcpy(bad + 8, &tb, 4);
+  CHECK(!lz_backward_decompress(bad, sizeof bad, &out, &outn), "tamanho comprimido maior que o arquivo é recusado");
+  CHECK(!lz_backward_decompress(bad, 4, &out, &outn), "arquivo menor que o rodapé é recusado");
+  /* uma referência que aponta para fora do que já foi escrito */
+  uint8_t evil[32] = {0};
+  tb = (8u << 24) | 12u;
+  memcpy(evil + 24, &tb, 4);
+  evil[23] = 0x80; /* o descompressor lê de trás para frente: o controle é o último byte antes do rodapé, e o primeiro item é uma referência */
+  evil[21] = 0xFF; evil[22] = 0xFF;
+  CHECK(!lz_backward_decompress(evil, 32, &out, &outn), "referência inválida é recusada");
+}
+
+/* ---------------------------------------------------------------- contêiner sintético */
+static void put32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
+static void put64(uint8_t *p, uint64_t v) { memcpy(p, &v, 8); }
+static void put_name(uint8_t *p, const char *s) { for (int i = 0; s[i]; i++) { p[2 * i] = (uint8_t)s[i]; p[2 * i + 1] = 0; } }
+
+enum { IMG_SIZE = 0x40000, NCCH_AT = 0x4000 };
+
+static uint8_t *build_image(void) {
+  uint8_t *b = calloc(1, IMG_SIZE), *c = b + NCCH_AT;
+  memcpy(b + 0x100, "NCSD", 4);
+  put32(b + 0x104, IMG_SIZE / 0x200);
+  put32(b + 0x120, NCCH_AT / 0x200);
+  put32(b + 0x124, (IMG_SIZE - NCCH_AT) / 0x200);
+  memcpy(c + 0x100, "NCCH", 4);
+  put64(c + 0x118, 0x0004000000ABCDEFull);
+  memcpy(c + 0x150, "CTR-P-TEST", 10);
+  put32(c + 0x180, 0x400);
+  c[0x188 + 7] = 4; /* sem criptografia */
+  put32(c + 0x1A0, 0xA00 / 0x200); put32(c + 0x1A4, 0x3200 / 0x200);
+  put32(c + 0x1B0, 0x4000 / 0x200); put32(c + 0x1B4, 0x4000 / 0x200);
+  uint8_t *e = c + 0x200; /* ExHeader */
+  memcpy(e, "TESTAPP", 7);
+  put32(e + 0x10, 0x00100000); put32(e + 0x14, 1); put32(e + 0x18, 0x100);
+  put32(e + 0x1C, 0x4000);
+  put32(e + 0x20, 0x00101000); put32(e + 0x24, 1); put32(e + 0x28, 0x10);
+  put32(e + 0x30, 0x00102000); put32(e + 0x34, 1); put32(e + 0x38, 0x100);
+  put32(e + 0x3C, 0x1000);
+  put64(e + 0x1C0, 0x20000);
+  e[0x20E] = 0; e[0x20F] = 0x30;
+  memcpy(e + 0x250, "srv:", 4); memcpy(e + 0x258, "APT:U", 5); memcpy(e + 0x260, "gsp::Gpu", 8);
+  uint8_t *x = c + 0xA00; /* ExeFS: cabeçalho e o .code de 3 páginas */
+  memcpy(x, ".code", 5); put32(x + 8, 0); put32(x + 12, 0x3000);
+  uint8_t *code = x + 0x200;
+  put32(code + 0x00, 0xE3A0002A); /* mov r0, #42 */
+  put32(code + 0x04, 0xE59F100C); /* ldr r1, [pc, #12] */
+  put32(code + 0x08, 0xE5912000); /* ldr r2, [r1] */
+  put32(code + 0x0C, 0xE59F3008); /* ldr r3, [pc, #8] */
+  put32(code + 0x10, 0xE5D33000); /* ldrb r3, [r3] */
+  put32(code + 0x14, 0xEF000009); /* svc 9 */
+  put32(code + 0x18, 0x00102000); put32(code + 0x1C, 0x00101000);
+  memcpy(code + 0x1000, "hi", 2);
+  put32(code + 0x2000, 0x12345678);
+  uint8_t *r = c + 0x4000; /* RomFS: IVFC com o nível 3 em +0x1000 */
+  memcpy(r, "IVFC", 4); put32(r + 4, 0x10000); put32(r + 8, 0x20); put32(r + 0x4C, 12);
+  uint8_t *l3 = r + 0x1000;
+  put32(l3 + 0x00, 0x28);
+  put32(l3 + 0x04, 0x28); put32(l3 + 0x08, 4);       /* tabela de hash de pastas */
+  put32(l3 + 0x0C, 0x30); put32(l3 + 0x10, 0x38);    /* metadados de pastas */
+  put32(l3 + 0x14, 0x68); put32(l3 + 0x18, 4);       /* tabela de hash de arquivos */
+  put32(l3 + 0x1C, 0x6C); put32(l3 + 0x20, 0x60);    /* metadados de arquivos */
+  put32(l3 + 0x24, 0x100);                           /* dados */
+  put32(l3 + 0x28, 0xFFFFFFFFu); put32(l3 + 0x68, 0xFFFFFFFFu);
+  uint8_t *dm = l3 + 0x30; /* pasta raiz e "dir" */
+  put32(dm + 0, 0); put32(dm + 4, 0xFFFFFFFFu); put32(dm + 8, 0x18); put32(dm + 12, 0); put32(dm + 16, 0xFFFFFFFFu); put32(dm + 20, 0);
+  put32(dm + 0x18, 0); put32(dm + 0x1C, 0xFFFFFFFFu); put32(dm + 0x20, 0xFFFFFFFFu); put32(dm + 0x24, 0x34); put32(dm + 0x28, 0xFFFFFFFFu); put32(dm + 0x2C, 6);
+  put_name(dm + 0x30, "dir");
+  uint8_t *fm = l3 + 0x6C; /* hello.txt e dir/a.bin */
+  put32(fm + 0, 0); put32(fm + 4, 0xFFFFFFFFu); put64(fm + 8, 0); put64(fm + 16, 5); put32(fm + 24, 0xFFFFFFFFu); put32(fm + 28, 18);
+  put_name(fm + 32, "hello.txt");
+  put32(fm + 0x34, 0x18); put32(fm + 0x38, 0xFFFFFFFFu); put64(fm + 0x3C, 0x10); put64(fm + 0x44, 4); put32(fm + 0x4C, 0xFFFFFFFFu); put32(fm + 0x50, 10);
+  put_name(fm + 0x54, "a.bin");
+  memcpy(l3 + 0x100, "HELLO", 5);
+  memcpy(l3 + 0x110, "ABCD", 4);
+  return b;
+}
+
+static void write_file(const char *path, const uint8_t *d, size_t n) { FILE *f = fopen(path, "wb"); if (f) { fwrite(d, 1, n, f); fclose(f); } }
+
+static void test_container(void) {
+  uint8_t *img = build_image();
+  const char *path = "synth3ds.tmp";
+  write_file(path, img, IMG_SIZE);
+  N3DS *n = &g_n;
+  char err[200];
+  CHECK(n3ds_init(n), "init");
+  CHECK(ncch_parse(n, path, 0, 0, err, sizeof err), "parse do contêiner sintético: %s", err);
+  Ncch *x = &n->ncch;
+  CHECK(x->title_id == 0x0004000000ABCDEFull && !strcmp(x->product, "CTR-P-TEST") && !strcmp(x->app_name, "TESTAPP"), "título e código do produto");
+  CHECK(!x->code_compressed && x->text.addr == 0x00100000 && x->text.pages == 1 && x->ro.addr == 0x00101000 && x->data.addr == 0x00102000 && x->bss_size == 0x1000 && x->stack_size == 0x4000, "segmentos do ExHeader");
+  CHECK(x->main_prio == 0x30 && x->sys_mode == 0 && x->app_region_size == (64u << 20) && x->save_size == 0x20000, "prioridade, modo de memória e save");
+  CHECK(x->nservices == 3 && !strcmp(x->services[0], "srv:") && !strcmp(x->services[1], "APT:U") && !strcmp(x->services[2], "gsp::Gpu"), "lista de serviços do ExHeader");
+  RomfsEntry e;
+  uint8_t buf[8] = {0};
+  CHECK(romfs_lookup(n, "/hello.txt", &e) && !e.is_dir && e.size == 5 && romfs_read(n, &e, 0, buf, 5) && !memcmp(buf, "HELLO", 5), "RomFS: /hello.txt");
+  CHECK(romfs_lookup(n, "/dir/a.bin", &e) && e.size == 4 && romfs_read(n, &e, 0, buf, 4) && !memcmp(buf, "ABCD", 4), "RomFS: /dir/a.bin");
+  CHECK(romfs_lookup(n, "/dir", &e) && e.is_dir && romfs_lookup(n, "/", &e) && e.is_dir, "RomFS: pastas");
+  CHECK(!romfs_lookup(n, "/nope", &e) && !romfs_lookup(n, "/dir/nope", &e) && !romfs_lookup(n, "/hello.txt/x", &e), "RomFS: caminhos que não existem");
+  CHECK(!romfs_lookup(n, "/hel", &e) && !romfs_lookup(n, "/hello.txt2", &e) && !romfs_lookup(n, "/di", &e) && !romfs_lookup(n, "/dir/a", &e), "RomFS: um nome que só começa igual não é o arquivo");
+  CHECK(!romfs_read(n, &e, 0, buf, 1) || e.is_dir == true, "RomFS: ler uma pasta falha");
+  uint32_t bytes = 0;
+  CHECK(romfs_count(n, &bytes) == 2 && bytes == 9, "RomFS: percorre a árvore (2 arquivos, 9 bytes)");
+  CHECK(romfs_lookup(n, "/hello.txt", &e) && !romfs_read(n, &e, 3, buf, 3), "RomFS: leitura além do fim do arquivo é recusada");
+  /* carrega e roda como processo */
+  CHECK(ncch_load_process(n, err, sizeof err), "carregar o processo: %s", err);
+  for (int it = 0; it < 10 && !n->exited; it++) kernel_run(n, 100000);
+  Thread *t = &n->thread[0];
+  CHECK(t->state == TS_DEAD && !n->warn[0], "o programa do ExeFS terminou: %s", n->warn);
+  CHECK(t->cpu.r[0] == 42 && t->cpu.r[2] == 0x12345678 && t->cpu.r[3] == 'h' && t->cpu.r[13] == VA_STACK_TOP, "o programa leu o código, o RomFS-data e o ro do ExeFS (r0=%u r2=%08X r3=%02X)", t->cpu.r[0], t->cpu.r[2], t->cpu.r[3]);
+  n3ds_free(n);
+
+  /* recusas */
+  img[NCCH_AT + 0x188 + 7] = 0; /* criptografada */
+  write_file(path, img, IMG_SIZE);
+  n3ds_init(n);
+  CHECK(!ncch_parse(n, path, 0, 0, err, sizeof err) && strstr(err, "criptografada"), "imagem criptografada é recusada com mensagem clara: %s", err);
+  n3ds_free(n);
+  img[NCCH_AT + 0x188 + 7] = 4;
+  memcpy(img + 0x100, "XXXX", 4);
+  memcpy(img + NCCH_AT + 0x100, "YYYY", 4);
+  write_file(path, img, IMG_SIZE);
+  n3ds_init(n);
+  CHECK(!ncch_parse(n, path, 0, 0, err, sizeof err), "formato desconhecido é recusado: %s", err);
+  n3ds_free(n);
+  n3ds_init(n);
+  CHECK(!ncch_parse(n, "nao-existe.3ds", 0, 0, err, sizeof err), "arquivo inexistente: %s", err);
+  n3ds_free(n);
+  write_file(path, img, 0x80);
+  n3ds_init(n);
+  CHECK(!ncch_parse(n, path, 0, 0, err, sizeof err), "arquivo menor que o cabeçalho: %s", err);
+  n3ds_free(n);
+  /* ROM dentro de outro arquivo (o que o .exe e o AppImage vão usar): deslocamento e tamanho */
+  memcpy(img + 0x100, "NCSD", 4);
+  memcpy(img + NCCH_AT + 0x100, "NCCH", 4);
+  uint8_t *wrapped = calloc(1, IMG_SIZE + 0x1234);
+  memset(wrapped, 0xEE, 0x1234);
+  memcpy(wrapped + 0x1234, img, IMG_SIZE);
+  write_file(path, wrapped, IMG_SIZE + 0x1234);
+  n3ds_init(n);
+  CHECK(ncch_parse(n, path, 0x1234, IMG_SIZE, err, sizeof err) && n->ncch.title_id == 0x0004000000ABCDEFull, "ROM embutida em outro arquivo (deslocamento e tamanho): %s", err);
+  n3ds_free(n);
+  free(wrapped);
+  free(img);
+  remove(path);
+}
+
+/* ---------------------------------------------------------------- ROMs reais (só se existirem) */
+static const struct { const char *dir, *rom; } GAMES[] = {
+  {"X", "Pokemon X (USA).3ds"}, {"Y", "Pokemon Y (USA).3ds"}, {"OmegaRuby", "Pokemon Omega Ruby (USA).3ds"}, {"AlphaSapphire", "Pokemon Alpha Sapphire (USA).3ds"},
+  {"Sun", "Pokemon Sun (USA) (En,Ja,Fr,De,Es,It,Zh,Ko).3ds"}, {"Moon", "Pokemon Moon (USA) (En,Ja,Fr,De,Es,It,Zh,Ko).3ds"},
+  {"UltraSun", "Pokemon Ultra Sun (USA) (En,Ja,Fr,De,Es,It,Zh,Ko).3ds"}, {"UltraMoon", "Pokemon Ultra Moon (USA) (En,Ja,Fr,De,Es,It,Zh,Ko).3ds"},
+};
+
+static void test_real_roms(void) {
+  int seen = 0;
+  for (size_t i = 0; i < sizeof GAMES / sizeof *GAMES; i++) {
+    char path[300], err[200];
+    snprintf(path, sizeof path, "Pokemon-%s/rom/%s", GAMES[i].dir, GAMES[i].rom);
+    FILE *f = fopen(path, "rb");
+    if (!f) continue;
+    fclose(f);
+    seen++;
+    N3DS *n = &g_n;
+    n3ds_init(n);
+    CHECK(ncch_parse(n, path, 0, 0, err, sizeof err), "%s: parse: %s", GAMES[i].dir, err);
+    Ncch *x = &n->ncch;
+    CHECK(x->product[0] == 'C' && x->text.addr == 0x00100000 && x->text.pages > 500 && x->stack_size >= 0x10000, "%s: ExHeader plausível (%s)", GAMES[i].dir, x->product);
+    uint32_t sz = 0;
+    uint8_t *code = ncch_read_code(n, &sz, err, sizeof err);
+    CHECK(code && sz == (x->text.pages + x->ro.pages + x->data.pages) * PAGE_SIZE, "%s: .code descomprimido tem o tamanho dos segmentos (%u)", GAMES[i].dir, sz);
+    if (code) {
+      uint32_t w0;
+      memcpy(&w0, code, 4);
+      CHECK((w0 >> 24) == 0xEB, "%s: o código começa por um bl (%08X)", GAMES[i].dir, w0);
+      /* alvos de bl devem cair em código: 60% ou mais começam como início de função ARM típico */
+      uint32_t tot = 0, ok = 0;
+      for (uint32_t off = 0; off + 4 <= x->text.pages * PAGE_SIZE; off += 4) {
+        uint32_t w;
+        memcpy(&w, code + off, 4);
+        if ((w >> 24) != 0xEB) continue;
+        int32_t d = (int32_t)(w << 8) >> 6;
+        int64_t tgt = (int64_t)off + 8 + d;
+        if (tgt < 0 || tgt + 4 > (int64_t)(x->text.pages * PAGE_SIZE)) continue;
+        uint32_t t;
+        memcpy(&t, code + tgt, 4);
+        tot++;
+        if ((t & 0xFFFF4000) == 0xE92D4000 || (t & 0xFFFFF000) == 0xE24DD000 || t == 0xE1A0C00D || (t & 0x0FFFFFF0) == 0x012FFF10 || (t & 0xFFFF0000) == 0xE59F0000 ||
+            (t & 0xFFF0F000) == 0xE5900000 || (t & 0xFFFFFF00) == 0xE3500000 || (t & 0xFFF00000) == 0xE3100000 || (t & 0xFFFFF000) == 0xE92D0000) ok++;
+      }
+      CHECK(tot > 10000 && ok * 100 / tot >= 60, "%s: alvos de bl parecem início de função (%u de %u)", GAMES[i].dir, ok, tot);
+      free(code);
+    }
+    uint32_t bytes = 0;
+    int files = romfs_count(n, &bytes);
+    CHECK(files > 500 && bytes > (1u << 30), "%s: RomFS com %d arquivos e %u bytes", GAMES[i].dir, files, bytes);
+    CHECK(x->nservices >= 20, "%s: %d serviços no ExHeader", GAMES[i].dir, x->nservices);
+    n3ds_free(n);
+    /* e roda alguns quadros: o jogo executa o seu código de partida sem falhar */
+    n3ds_init(n);
+    bool ld = n3ds_load(n, path, err, sizeof err);
+    CHECK(ld, "%s: carregar o processo: %s", GAMES[i].dir, err);
+    if (ld) {
+      for (int fr = 0; fr < 30 && !n->exited; fr++) n3ds_run_frame(n);
+      CHECK(!n->warn[0], "%s: rodou 30 quadros sem falha: %s", GAMES[i].dir, n->warn);
+      uint64_t instr = 0;
+      for (int k = 0; k < MAX_THREADS; k++) if (n->thread[k].used) instr += n->thread[k].cpu.instr;
+      CHECK(instr > 100000, "%s: executou código de verdade (%llu instruções)", GAMES[i].dir, (unsigned long long)instr);
+      CHECK(n->svc_calls[0x32] > 0 && n->nsvc_hits > 0, "%s: falou com os serviços do sistema (SendSyncRequest %u vezes)", GAMES[i].dir, n->svc_calls[0x32]);
+    }
+    n3ds_free(n);
+  }
+  printf("  ROMs reais conferidas: %d de %d%s\n", seen, (int)(sizeof GAMES / sizeof *GAMES), seen ? "" : " (nenhuma em Pokemon-<Jogo>/rom/: esta parte foi pulada)");
+}
+
+int main(void) {
+  printf("== 3ds: engine_test\n");
+  test_memory();
+  test_lz();
+  test_container();
+  test_programs();
+  test_real_roms();
+  printf("%d verificações, %d falha(s)\n", checks, fails);
+  return fails ? 1 : 0;
+}

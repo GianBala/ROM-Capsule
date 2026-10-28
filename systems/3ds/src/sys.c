@@ -1,0 +1,77 @@
+/* Montagem da máquina: processo do aplicativo a partir da ROM, páginas do kernel e o laço do quadro. */
+#include <stdlib.h>
+#include <string.h>
+
+#include "n3ds.h"
+
+bool n3ds_init(N3DS *n) {
+  memset(n, 0, sizeof *n);
+  if (!n3ds_mem_init(n)) return false;
+  kernel_init(n);
+  services_init(n);
+  return true;
+}
+
+void n3ds_free(N3DS *n) {
+  for (int i = 0; i < MAX_HANDLES; i++) if (n->handles[i]) { KObj *o = n->handles[i]; n->handles[i] = NULL; if (--o->refs == 0 && o->type != KT_THREAD) { free(o->shm_host); free(o); } }
+  for (int i = 0; i < MAX_THREADS; i++) if (n->thread[i].used && n->thread[i].obj) { free(n->thread[i].obj); n->thread[i].obj = NULL; }
+  free(n->romfs_dm); free(n->romfs_fm);
+  rom_close(&n->rom);
+  n3ds_mem_free(n);
+  free(n->gsp_shm);
+}
+
+void n3ds_map_kernel_pages(N3DS *n) {
+  mem_map(n, VA_CONFIG, n->kmem, PAGE_SIZE, PERM_R);
+  mem_map(n, VA_SHARED, n->kmem + 0x1000, PAGE_SIZE, PERM_R);
+  mem_map(n, VA_TLS, n->kmem + 0x2000, KMEM_SIZE - 0x2000, PERM_R | PERM_W);
+  /* página de configuração: o que os aplicativos leem em 0x1FF80000 (valores plausíveis; conferir nas fases de serviços) */
+  sys_wr32(n, VA_CONFIG + 0x30, n->ncch.sys_mode);        /* tipo de memória do aplicativo */
+  sys_wr32(n, VA_CONFIG + 0x40, n->app_region_size);      /* memória reservada ao aplicativo */
+}
+
+static bool map_segment(N3DS *n, uint32_t va, uint32_t pages, uint32_t code_pages, const uint8_t *src, int perm, char *err, size_t errn) {
+  if (!pages) return true;
+  long first = fcram_alloc_run(n, pages);
+  if (first < 0) { snprintf(err, errn, "sem memória para o código do jogo"); return false; }
+  uint8_t *host = n->fcram + (size_t)first * PAGE_SIZE;
+  if (src && code_pages) memcpy(host, src, (size_t)code_pages * PAGE_SIZE);
+  mem_map(n, va, host, pages * PAGE_SIZE, perm);
+  return true;
+}
+
+bool ncch_load_process(N3DS *n, char *err, size_t errn) {
+  Ncch *x = &n->ncch;
+  uint32_t csz = 0;
+  uint8_t *code = ncch_read_code(n, &csz, err, errn);
+  if (!code) return false;
+  uint32_t need = (x->text.pages + x->ro.pages + x->data.pages) * PAGE_SIZE;
+  if (csz < need) { free(code); snprintf(err, errn, ".code menor que os segmentos do ExHeader"); return false; }
+  n->app_region_size = x->app_region_size;
+  n3ds_map_kernel_pages(n);
+  uint32_t bss_pages = (x->bss_size + PAGE_SIZE - 1) >> PAGE_BITS;
+  bool ok = map_segment(n, x->text.addr, x->text.pages, x->text.pages, code, PERM_R | PERM_X, err, errn) &&
+            map_segment(n, x->ro.addr, x->ro.pages, x->ro.pages, code + (size_t)x->text.pages * PAGE_SIZE, PERM_R, err, errn) &&
+            map_segment(n, x->data.addr, x->data.pages + bss_pages, x->data.pages, code + (size_t)(x->text.pages + x->ro.pages) * PAGE_SIZE, PERM_R | PERM_W, err, errn);
+  free(code);
+  if (!ok) return false;
+  uint32_t stack_pages = (x->stack_size + PAGE_SIZE - 1) >> PAGE_BITS;
+  if (!map_segment(n, VA_STACK_TOP - stack_pages * PAGE_SIZE, stack_pages, 0, NULL, PERM_R | PERM_W, err, errn)) return false;
+  Thread *t = kernel_create_thread(n, x->text.addr, 0, VA_STACK_TOP, x->main_prio, x->ideal_core < 2 ? x->ideal_core : 0);
+  if (!t) { snprintf(err, errn, "não foi possível criar a thread principal"); return false; }
+  n->loaded = true;
+  return true;
+}
+
+bool n3ds_load(N3DS *n, const char *rom, char *err, size_t errn) {
+  if (!ncch_parse(n, rom, 0, 0, err, errn)) return false;
+  return ncch_load_process(n, err, errn);
+}
+
+void n3ds_set_keys(N3DS *n, uint32_t keys) { n->buttons = keys; }
+
+void n3ds_run_frame(N3DS *n) {
+  kernel_run(n, FRAME_CYCLES);
+  services_vblank(n);
+  n->frames++;
+}

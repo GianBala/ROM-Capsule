@@ -31,6 +31,12 @@ sistema ([sistemas/](sistemas/)). Esta página reúne a identidade, o que o cart
 Os campos `ID`, `DIR` e `APPIMAGE` existem desde as primeiras versões e **não podem mudar** sem quebrar saves e atalhos (regras em
 [construcao-e-empacotamento.md](construcao-e-empacotamento.md#o-arquivo-gameconf)).
 
+## Os jogos de 3DS (em construção)
+
+Os 8 jogos de 3DS (X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun e Ultra Moon) já têm a pasta, o `game.conf`, o ícone e a ROM conferida
+(`SYSTEM=3ds`), mas **nenhum abre ainda**: o motor está na rodada 1. Identidade, tamanhos e o que se sabe de cada um estão em
+[sistemas/nintendo-3ds.md](sistemas/nintendo-3ds.md#os-jogos). As seções abaixo (identidade, ROMs, fichas) valem para os 20 jogos que abrem.
+
 ## As ROMs usadas
 
 As ROMs são do usuário e não fazem parte do projeto. As somas SHA-1 abaixo identificam as cópias que foram usadas na construção e nos testes

@@ -19,7 +19,7 @@ pronta e as convenções do código.
 | mudar o que o Makefile gera | `Makefile`, `systems/<sistema>/system.mk` | todos |
 
 **Nunca** editar `build/gen/<Jogo>/game.h`, `icon.h`, `assets/<binário>.png`, `common/src/font.h` nem `engine_progs.h` à mão: são gerados
-(`make`, `make GAME=<Jogo> icon`, `python3 common/scripts/gen-font.py`, `systems/nds/scripts/gen-test-progs.py`).
+(`make`, `make GAME=<Jogo> icon`, `python3 common/scripts/gen-font.py`, `systems/nds/scripts/gen-test-progs.py`, `systems/3ds/scripts/gen-test-progs.py`).
 
 ## Roteiros
 

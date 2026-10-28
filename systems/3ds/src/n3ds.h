@@ -1,0 +1,258 @@
+#pragma once
+/* Motor do Nintendo 3DS (aparelho antigo): dois núcleos ARM11 (ARMv6K + VFPv2), o sistema operacional em alto nível (HLE) e os serviços.
+ * Todo o estado fica na struct N3DS (nada mutável em `static`). O motor não depende do SDL. Só a rodada 1 (CPU, memória, kernel, leitor de ROM,
+ * serviços mínimos) está implementada: ainda não há GPU nem som (veja docs/sistemas/nintendo-3ds.md). */
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+
+#define ARM11_HZ 268111856u
+#define FRAME_CYCLES 4481136u /* ARM11_HZ / 59,83 quadros por segundo (a taxa das telas do 3DS) */
+#define TOP_W 400
+#define BOTTOM_W 320
+#define SCREEN_H 240
+
+/* bits do registrador de botões do HID (hid:USER) */
+enum { KEY_A = 1 << 0, KEY_B = 1 << 1, KEY_SELECT = 1 << 2, KEY_START = 1 << 3, KEY_RIGHT = 1 << 4, KEY_LEFT = 1 << 5, KEY_UP = 1 << 6, KEY_DOWN = 1 << 7,
+       KEY_R = 1 << 8, KEY_L = 1 << 9, KEY_X = 1 << 10, KEY_Y = 1 << 11 };
+
+/* ---------- memória ---------- */
+#define PAGE_BITS 12
+#define PAGE_SIZE 0x1000u
+#define NPAGES (1u << 20)
+#define FCRAM_SIZE (128u << 20)
+#define VRAM_SIZE (6u << 20)
+#define DSPRAM_SIZE (512u << 10)
+#define VA_CODE 0x00100000u
+#define VA_HEAP 0x08000000u
+#define VA_STACK_TOP 0x10000000u
+#define VA_LINEAR 0x14000000u /* FCRAM[0] */
+#define VA_VRAM 0x1F000000u
+#define VA_DSPRAM 0x1FF00000u
+#define VA_CONFIG 0x1FF80000u
+#define VA_SHARED 0x1FF81000u
+#define VA_TLS 0x1FF82000u
+#define KMEM_SIZE 0x20000u
+#define TLS_SLOT 0x200u
+enum { PERM_R = 1, PERM_W = 2, PERM_X = 4 };
+
+/* ---------- CPU ---------- */
+enum { FAULT_NONE = 0, FAULT_DATA, FAULT_PREFETCH, FAULT_UNDEF, FAULT_UNSUPPORTED };
+
+typedef struct N3DS N3DS;
+typedef struct Thread Thread;
+
+typedef struct Cpu {
+  uint32_t r[16];
+  uint32_t cpsr;           /* N Z C V Q (31..27), GE (19..16), E (9), T (5); o modo é sempre o de usuário */
+  union { uint32_t s[32]; uint64_t d[16]; } vfp; /* d[n] = s[2n] (parte baixa) e s[2n+1] */
+  uint32_t fpscr;
+  uint32_t tls;            /* TPIDRURO (CP15 c13 c0 3) */
+  uint32_t excl_addr;      /* monitor exclusivo (LDREX/STREX) */
+  bool excl_valid;
+  bool yield;              /* o laço de execução deve devolver o controle ao agendador */
+  int fault;               /* FAULT_*: o processo parou */
+  uint32_t fault_addr, fault_pc;
+  uint64_t instr;          /* instruções executadas (estatística) */
+  int64_t budget;          /* ciclos que ainda podem ser gastos nesta fatia */
+  uint32_t fva;            /* página de código em cache: endereço virtual (base) e ponteiro no host */
+  const uint8_t *fpage;
+  N3DS *sys;
+} Cpu;
+
+void cpu_reset(Cpu *c, N3DS *sys);
+void cpu_run(Cpu *c, int64_t cycles); /* roda até gastar `cycles`, parar por falha ou pedir yield */
+uint32_t cpu_pc(const Cpu *c);
+
+/* ---------- objetos do kernel ---------- */
+enum { KT_NONE = 0, KT_THREAD, KT_MUTEX, KT_SEMAPHORE, KT_EVENT, KT_TIMER, KT_SESSION, KT_SHMEM, KT_ARBITER, KT_PROCESS, KT_PORT, KT_RESLIMIT };
+enum { RESET_ONESHOT = 0, RESET_STICKY = 1, RESET_PULSE = 2 };
+
+typedef struct KObj {
+  uint8_t type;
+  uint32_t refs;
+  bool signaled;       /* evento/timer/thread/mutex livre/semáforo com contagem */
+  uint8_t reset;       /* eventos e timers: RESET_* */
+  int32_t count, max;  /* semáforo */
+  Thread *owner;       /* mutex */
+  int lock_count;      /* mutex (recursivo) */
+  uint64_t fire_at;    /* timer: instante do próximo disparo (ticks); 0 = parado */
+  uint64_t interval;   /* timer: período (ticks) */
+  int service;         /* sessão: índice do serviço (SVC_*) */
+  uint32_t shm_off, shm_size, shm_va; /* memória compartilhada: deslocamento em FCRAM (shm_fc) ou buffer próprio, e onde está mapeada */
+  uint8_t *shm_host;   /* buffer próprio (memória que não vem do FCRAM) */
+  Thread *thread;      /* KT_THREAD */
+  char name[16];
+} KObj;
+
+enum { TS_READY = 0, TS_WAIT, TS_SLEEP, TS_ARB, TS_DEAD };
+#define MAX_WAIT 16
+
+struct Thread {
+  KObj *obj;
+  Cpu cpu;
+  int id, prio, core;           /* core: 0, 1 ou -1 (qualquer) */
+  int state;
+  uint32_t tls_va, stack_top, entry;
+  uint64_t wake_at;             /* TS_WAIT/TS_SLEEP com tempo limite: instante (ticks); ~0 = sem limite */
+  KObj *wait[MAX_WAIT];
+  int nwait;
+  bool wait_all;
+  int wait_index;               /* resultado de WaitSynchronizationN (índice do objeto que liberou) */
+  uint32_t wait_result;         /* código de retorno da espera: 0 ou timeout */
+  uint32_t arb_addr;            /* TS_ARB: endereço aguardado */
+  uint64_t rr;                  /* ordem de rodízio entre prioridades iguais */
+  bool used;
+};
+
+#define MAX_THREADS 64
+#define MAX_HANDLES 1024
+#define MAX_SERVICES 64
+
+/* ---------- contêiner da ROM ---------- */
+typedef struct RomSource {
+  FILE *f;
+  uint64_t base, size;
+} RomSource;
+
+bool rom_open(RomSource *r, const char *path, uint64_t offset, uint64_t size); /* size 0 = até o fim do arquivo */
+bool rom_read(const RomSource *r, uint64_t pos, void *dst, size_t n);
+void rom_close(RomSource *r);
+
+typedef struct CodeSet {
+  uint32_t addr, pages, size;
+} CodeSet;
+
+typedef struct Ncch {
+  uint64_t ncch_off;            /* início da partição executável dentro da imagem */
+  uint64_t title_id;
+  char product[17];
+  char app_name[9];
+  uint32_t flags_b[8];
+  bool code_compressed;
+  CodeSet text, ro, data;
+  uint32_t bss_size, stack_size;
+  uint8_t sys_mode;             /* 0 = 64 MiB para o aplicativo, 2 = 72, 3 = 80, 4 = 96, 5 = 124 */
+  uint8_t ideal_core, main_prio;
+  uint32_t app_region_size;
+  uint64_t exefs_off, exefs_size, romfs_off, romfs_size; /* dentro da imagem, em bytes */
+  uint64_t romfs_l3_off;        /* início do nível 3 do RomFS (dentro da imagem) */
+  uint32_t romfs_dirmeta_off, romfs_dirmeta_size, romfs_filemeta_off, romfs_filemeta_size, romfs_data_off; /* relativos ao nível 3 */
+  char services[34][9];         /* serviços que o ExHeader autoriza */
+  int nservices;
+  uint32_t save_size;           /* bytes de save que o jogo pede (ExHeader) */
+} Ncch;
+
+/* ---------- RomFS ---------- */
+typedef struct RomfsEntry { uint64_t off, size; bool is_dir; } RomfsEntry;
+
+/* ---------- a máquina ---------- */
+struct N3DS {
+  /* memória */
+  uint8_t **rpg, **wpg;          /* NPAGES ponteiros cada: NULL = sem acesso */
+  uint8_t *perm;                 /* PERM_* por página (mapeada ou não) */
+  uint8_t *fcram, *vram, *dspram;
+  uint8_t *kmem;                 /* páginas do kernel: configuração (0x1FF80000), página compartilhada (0x1FF81000) e TLS (0x1FF82000...) */
+  uint8_t *fc_used;              /* bitmap de páginas do FCRAM ocupadas (1 byte por página, 0/1) */
+  uint32_t app_region_size;
+  uint32_t heap_brk;             /* bytes confirmados a partir de VA_HEAP */
+
+  /* a ROM */
+  RomSource rom;
+  Ncch ncch;
+  bool loaded;
+  uint8_t *romfs_dm, *romfs_fm;  /* tabelas de metadados do RomFS (carregadas na primeira consulta) */
+
+  /* kernel */
+  uint64_t now;                  /* ticks do ARM11 desde o boot */
+  KObj *handles[MAX_HANDLES];
+  Thread thread[MAX_THREADS];
+  Thread *cur[2];                /* thread em execução em cada núcleo */
+  Thread *running;               /* thread cujo SVC está sendo tratado agora */
+  KObj *process_obj, *reslimit_obj;
+  int active_timers;
+  uint64_t next_wake;            /* menor instante de despertar/disparo conhecido (~0 = nenhum) */
+  uint64_t rr_counter;
+  int next_tid;
+  bool exited;
+  uint32_t exit_code;
+  uint8_t tls_used[0x100];       /* slots de TLS (8 por página) */
+  uint32_t shared_page_tick;
+
+  /* serviços */
+  int nsvc_hits;
+  struct { char name[9]; uint32_t calls; } svc_name[MAX_SERVICES];
+  uint32_t svc_calls[0x100];     /* quantas vezes cada SVC foi chamado (diagnóstico) */
+  KObj *srv_notif_event;
+  uint8_t *gsp_shm;              /* memória compartilhada do GSP (informação dos framebuffers) */
+  KObj *gsp_event;               /* evento de interrupção do GSP (VBlank) */
+  uint32_t buttons;
+  int16_t circle_x, circle_y;
+  bool touch_down;
+  int touch_x, touch_y;
+
+  /* diagnóstico */
+  char warn[512];
+  bool trace_services;           /* imprime cada pedido de serviço (stderr) */
+  uint32_t last_unsupported_svc;
+  char last_unsupported_service[24];
+  uint32_t last_unsupported_cmd;
+  uint64_t frames;
+};
+
+/* memória (mem.c) */
+bool n3ds_mem_init(N3DS *n);
+void n3ds_mem_free(N3DS *n);
+void mem_map(N3DS *n, uint32_t va, uint8_t *host, uint32_t len, int perm); /* mapeia páginas inteiras sobre o buffer do host */
+void mem_unmap(N3DS *n, uint32_t va, uint32_t len);
+bool mem_is_mapped(const N3DS *n, uint32_t va);
+long fcram_alloc_run(N3DS *n, uint32_t pages); /* primeira faixa contígua livre da região do aplicativo: índice da 1ª página, ou -1 */
+void fcram_free_run(N3DS *n, uint32_t first_page, uint32_t pages);
+uint32_t fcram_free_pages(const N3DS *n);
+uint8_t mem_rd8(Cpu *c, uint32_t a);
+uint16_t mem_rd16(Cpu *c, uint32_t a);
+uint32_t mem_rd32(Cpu *c, uint32_t a);
+void mem_wr8(Cpu *c, uint32_t a, uint8_t v);
+void mem_wr16(Cpu *c, uint32_t a, uint16_t v);
+void mem_wr32(Cpu *c, uint32_t a, uint32_t v);
+/* acesso do sistema (serviços, carregador), sem falha de CPU: false se a faixa não está mapeada */
+bool sys_read(N3DS *n, uint32_t va, void *dst, uint32_t len);
+bool sys_write(N3DS *n, uint32_t va, const void *src, uint32_t len);
+uint32_t sys_rd32(N3DS *n, uint32_t va);
+void sys_wr32(N3DS *n, uint32_t va, uint32_t v);
+
+/* carregador (loader.c) */
+bool ncch_parse(N3DS *n, const char *path, uint64_t offset, uint64_t size, char *err, size_t errn); /* abre a ROM e lê os cabeçalhos; recusa imagens criptografadas */
+uint8_t *ncch_read_code(N3DS *n, uint32_t *size_out, char *err, size_t errn); /* ExeFS ".code" já descomprimido (malloc) */
+bool ncch_load_process(N3DS *n, char *err, size_t errn);                       /* mapeia código, pilha e cria a thread principal */
+bool lz_backward_decompress(const uint8_t *in, uint32_t n, uint8_t **out, uint32_t *outn);
+bool romfs_lookup(N3DS *n, const char *path, RomfsEntry *e); /* "/a/b/c" */
+bool romfs_read(N3DS *n, const RomfsEntry *e, uint64_t pos, void *dst, size_t len);
+int romfs_count(N3DS *n, uint32_t *total_bytes); /* percorre toda a árvore: número de arquivos e bytes (diagnóstico/teste) */
+
+/* kernel (kernel.c) */
+void kernel_init(N3DS *n);
+Thread *kernel_create_thread(N3DS *n, uint32_t entry, uint32_t arg, uint32_t stack_top, int prio, int core);
+void kernel_run(N3DS *n, uint64_t cycles); /* avança o tempo e executa os núcleos */
+void kernel_svc(Cpu *c, uint32_t num);
+KObj *kobj_new(N3DS *n, int type);
+uint32_t kobj_handle(N3DS *n, KObj *o);   /* insere na tabela e devolve o handle */
+KObj *kobj_get(N3DS *n, uint32_t handle, int type);
+void kobj_signal(N3DS *n, KObj *o);
+Thread *kernel_current(Cpu *c);
+
+/* serviços (services.c) */
+enum { SVC_NONE = 0, SVC_SRV, SVC_APT, SVC_GSP, SVC_HID, SVC_FS, SVC_CFG, SVC_PTM, SVC_DSP, SVC_LDR, SVC_STUB, SVC_COUNT };
+void services_init(N3DS *n);
+uint32_t service_connect(N3DS *n, const char *name, KObj **session_out);
+void service_request(Cpu *c, KObj *session, uint32_t *cmd); /* cmd = buffer de comando no TLS (já copiado para o host); a resposta volta nele */
+void services_vblank(N3DS *n);
+
+/* sistema (sys.c) */
+bool n3ds_init(N3DS *n);
+void n3ds_free(N3DS *n);
+bool n3ds_load(N3DS *n, const char *rom, char *err, size_t errn);
+void n3ds_map_kernel_pages(N3DS *n);                /* página de configuração, página compartilhada e as páginas de TLS */
+void n3ds_run_frame(N3DS *n);
+void n3ds_set_keys(N3DS *n, uint32_t keys);

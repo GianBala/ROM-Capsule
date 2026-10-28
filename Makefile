@@ -16,8 +16,11 @@ CC      ?= gcc
 CFLAGS  ?= -O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter
 SDL     := $(shell pkg-config --cflags --libs sdl2)
 PYTHON  ?= python3
-SYSTEMS := gb gbc gba nds
+SYSTEMS := gb gbc gba nds 3ds
 GAMES   := $(sort $(patsubst Pokemon-%/game.conf,%,$(wildcard Pokemon-*/game.conf)))
+# os jogos de 3DS ainda não têm janela (o motor está na rodada 1): ficam fora do empacotamento até a fase 6 (docs/sistemas/nintendo-3ds.md)
+GAMES_3DS := $(sort $(patsubst Pokemon-%/game.conf,%,$(shell grep -l '^SYSTEM=3ds' Pokemon-*/game.conf)))
+GAMES_PKG := $(filter-out $(GAMES_3DS),$(GAMES))
 
 # SYS=<sistema> escolhe o jogo de referência do sistema (testes); GAME=<Jogo> escolhe o sistema pelo game.conf.
 ifdef GAME
@@ -140,7 +143,7 @@ docs-check:
 all-games:
 	@for g in $(GAMES); do $(MAKE) --no-print-directory GAME=$$g build || exit 1; done
 appimages:
-	@for g in $(GAMES); do common/scripts/appimage.sh $$g || exit 1; done
+	@for g in $(GAMES_PKG); do common/scripts/appimage.sh $$g || exit 1; done
 windows-exes:
-	@for g in $(GAMES); do common/scripts/windows.sh $$g || exit 1; done
+	@for g in $(GAMES_PKG); do common/scripts/windows.sh $$g || exit 1; done
 .PHONY: windows windows-exes build-win test test-roms fuzz-clock capturas docs-check all-games appimages build run appimage icon icon-check test-sys test-roms-sys fuzz-clock-sys e2e-perfil e2e-link e2e

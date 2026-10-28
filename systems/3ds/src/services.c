@@ -117,6 +117,31 @@ static void srv_request(Cpu *c, KObj *s, uint32_t *cmd) {
 enum { APPID_SYSAPPLET = 0x100, APPID_HOMEMENU = 0x101, APPID_APPLICATION = 0x300 };
 enum { APTCMD_NONE = 0, APTCMD_WAKEUP = 1 };
 
+/* A fonte do sistema (BCFNT, no bloco compartilhado a partir de +0x80) vem do firmware do console e não está nas ROMs. Aqui vai uma fonte válida e mínima
+ * (uma folha A4 de 128x128 com células de 16x16, caracteres ASCII 0x20 a 0x7E, todos os glifos em branco): o suficiente para o jogo montar a tabela de
+ * glifos sem acessar ponteiros nulos. O texto que depender dela fica em branco (documentado em docs/sistemas/nintendo-3ds.md). */
+static void build_min_bcfnt(uint8_t *f) {
+  #define W8(o, v) (f[(o)] = (uint8_t)(v))
+  #define W16(o, v) do { f[(o)] = (uint8_t)(v); f[(o) + 1] = (uint8_t)((v) >> 8); } while (0)
+  #define W32(o, v) do { for (int k_ = 0; k_ < 4; k_++) f[(o) + k_] = (uint8_t)((uint32_t)(v) >> (8 * k_)); } while (0)
+  enum { FONT_BASE = 0x18000080, TGLP = 0x34, SHEET = 0x80, SHEET_BYTES = 128 * 128 / 2, CWDH = SHEET + SHEET_BYTES, NCH = 0x7E - 0x20 + 1, CWDH_SIZE = 16 + NCH * 3 + 1, CMAP = CWDH + ((CWDH_SIZE + 3) & ~3), FILE_SIZE = CMAP + 0x18 };
+  memcpy(f, "CFNU", 4); W16(4, 0xFEFF); W16(6, 0x14); W32(8, 0x03000000); W32(12, FILE_SIZE); W32(16, 4);
+  memcpy(f + 0x14, "FINF", 4); W32(0x18, 0x20);
+  W8(0x1C, 1); W8(0x1D, 16); W16(0x1E, 0); W8(0x20, 0); W8(0x21, 8); W8(0x22, 9); W8(0x23, 1);   /* tipo, entrelinha, glifo alternativo, largura padrão, codificação */
+  W32(0x24, FONT_BASE + TGLP + 8); W32(0x28, FONT_BASE + CWDH + 8); W32(0x2C, FONT_BASE + CMAP + 8);   /* ponteiros absolutos: a fonte já vem relocada */
+  W8(0x30, 16); W8(0x31, 16); W8(0x32, 13); W8(0x33, 0);                                          /* altura, largura, ascendente */
+  memcpy(f + TGLP, "TGLP", 4); W32(TGLP + 4, CWDH - TGLP);
+  W8(TGLP + 8, 16); W8(TGLP + 9, 16); W8(TGLP + 10, 13); W8(TGLP + 11, 9);                        /* célula, linha de base, largura máxima */
+  W32(TGLP + 12, SHEET_BYTES); W16(TGLP + 16, 1); W16(TGLP + 18, 11);                             /* uma folha, formato A4 */
+  W16(TGLP + 20, 8); W16(TGLP + 22, 8); W16(TGLP + 24, 128); W16(TGLP + 26, 128); W32(TGLP + 28, FONT_BASE + SHEET);
+  memcpy(f + CWDH, "CWDH", 4); W32(CWDH + 4, (CWDH_SIZE + 3) & ~3); W16(CWDH + 8, 0); W16(CWDH + 10, NCH - 1); W32(CWDH + 12, 0);
+  for (int i = 0; i < NCH; i++) { W8(CWDH + 16 + 3 * i, 0); W8(CWDH + 17 + 3 * i, 8); W8(CWDH + 18 + 3 * i, 9); }
+  memcpy(f + CMAP, "CMAP", 4); W32(CMAP + 4, 0x18); W16(CMAP + 8, 0x20); W16(CMAP + 10, 0x7E); W16(CMAP + 12, 0); W16(CMAP + 14, 0); W32(CMAP + 16, 0); W16(CMAP + 20, 0);
+  #undef W8
+  #undef W16
+  #undef W32
+}
+
 static void apt_request(Cpu *c, KObj *s, uint32_t *cmd) {
   N3DS *n = c->sys;
   uint32_t id = cmd[0] >> 16;
@@ -153,7 +178,15 @@ static void apt_request(Cpu *c, KObj *s, uint32_t *cmd) {
     KObj *m = kobj_new(n, KT_SHMEM);
     if (!m) { reply(cmd, id, 1, 0, 0xD86007F3); return; }
     m->shm_size = 0x332000;
-    if (!n->font_host) n->font_host = host_block_new(n, m->shm_size);
+    if (!n->font_host) {
+      n->font_host = host_block_new(n, m->shm_size);
+      if (n->font_host) { /* cabeçalho do bloco: estado 2 = carregada (os jogos esperam isso), região e tamanho dos dados da fonte (sem dados: ver acima) */
+        uint32_t hdr[3] = {2, 1, 0};
+        memcpy(n->font_host, hdr, sizeof hdr);
+        build_min_bcfnt(n->font_host + 0x80);
+        hdr[0] = 0x21C8; memcpy(n->font_host + 8, hdr, 4);
+      }
+    }
     m->shm_host = n->font_host;
     m->shm_def = 0x18000000;
     if (!m->shm_host) { free(m); reply(cmd, id, 1, 0, 0xD86007F3); return; }
@@ -354,6 +387,22 @@ enum { RES_FS_NOT_FOUND = 0xC8804464u, RES_FS_INVALID_ARG = 0xE0E046BEu };
 
 static uint32_t le32p(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
 
+/* Os jogos de 6ª geração abrem, pelo archive de NCCH, arquivos de títulos do sistema que moram na NAND do console (lista de palavras proibidas, lista de
+ * países...) e não vêm nas ROMs. O Citra entrega substitutos embutidos; aqui vai um RomFS de nível 3 válido e vazio (só a pasta raiz). */
+static const uint8_t *empty_romfs(uint32_t *size) {
+  static uint8_t img[0x80];
+  if (!img[0]) {
+    uint32_t h[10] = {0x28, 0x28, 4, 0x2C, 0x18, 0x44, 4, 0x48, 0, 0x48}; /* cabeçalho: tabelas de hash e metadados de pastas e arquivos, e onde começam os dados */
+    memcpy(img, h, sizeof h);
+    uint32_t root[6] = {0, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0};      /* pasta raiz: sem pai, irmã, filha, arquivo nem nome */
+    memcpy(img + 0x2C, root, sizeof root);
+    uint32_t none = 0xFFFFFFFF;
+    memcpy(img + 0x28, &none, 4); memcpy(img + 0x44, &none, 4);
+  }
+  *size = 0x48;
+  return img;
+}
+
 /* abre um arquivo do archive `kind`; `path` é o texto (ASCII) ou os 12 bytes binários do SelfNCCH */
 static uint32_t fs_open_in(N3DS *n, int kind, const uint8_t *path, uint32_t len, uint32_t path_type, KObj **out) {
   uint64_t off = 0, size = 0;
@@ -427,7 +476,17 @@ static void fs_request(Cpu *c, KObj *s, uint32_t *cmd) {
       fprintf(stderr, "\n");
     }
     KObj *f = NULL;
-    uint32_t r = fs_open_in(n, archive_kind(cmd[2]), path, plen, cmd[5], &f);
+    uint32_t r;
+    uint8_t apath[32] = {0};
+    uint32_t alen = cmd[4] < 32 ? cmd[4] : 32;
+    if (cmd[2] == ARCHIVE_SELFNCCH && alen >= 8) sys_read(n, cmd[10], apath, alen);
+    bool sysfile = cmd[2] == ARCHIVE_SELFNCCH && alen >= 8 && (le32p(apath + 4) >> 16) == 0x0004 && (le32p(apath + 4) & 0xFFFF) != 0;
+    if (sysfile) {
+      /* título do sistema (categoria 0x0004xxxx com xxxx != 0): arquivo sintético */
+      f = kobj_new(n, KT_SESSION);
+      if (!f) r = 0xD86007F3;
+      else { f->service = SVC_FSFILE; snprintf(f->name, sizeof f->name, "fs:file"); f->f_data = empty_romfs((uint32_t *)&r); f->f_size = r; r = RES_OK; }
+    } else r = fs_open_in(n, archive_kind(cmd[2]), path, plen, cmd[5], &f);
     fs_reply_file(n, cmd, id, r, f);
     return;
   }
@@ -481,7 +540,9 @@ static void fsfile_request(Cpu *c, KObj *s, uint32_t *cmd) {
     static uint8_t tmp[1 << 16];
     while (done < want) {
       uint32_t k = want - done < sizeof tmp ? want - done : (uint32_t)sizeof tmp;
-      if (!rom_read(&n->rom, s->f_off + pos + done, tmp, k) || !sys_write(n, dst + done, tmp, k)) break;
+      if (s->f_data) memcpy(tmp, s->f_data + pos + done, k);
+      else if (!rom_read(&n->rom, s->f_off + pos + done, tmp, k)) break;
+      if (!sys_write(n, dst + done, tmp, k)) break;
       done += k;
     }
     reply(cmd, id, 2, 2, done == want ? RES_OK : 0xE0E046BEu);

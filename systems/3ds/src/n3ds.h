@@ -87,6 +87,7 @@ typedef struct KObj {
   uint32_t shm_off, shm_size, shm_va; /* memória compartilhada: deslocamento em FCRAM (shm_fc) ou buffer próprio, e onde está mapeada */
   uint8_t *shm_host;   /* buffer próprio (memória que não vem do FCRAM) */
   uint64_t f_off, f_size; /* sessão de arquivo (SVC_FSFILE): onde o arquivo está na imagem da ROM e o seu tamanho */
+  const uint8_t *f_data;  /* arquivo sintético na memória do host (títulos do sistema que não vêm nas ROMs): f_off não vale */
   Thread *thread;      /* KT_THREAD */
   char name[16];
 } KObj;

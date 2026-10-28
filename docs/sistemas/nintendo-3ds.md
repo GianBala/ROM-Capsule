@@ -127,7 +127,7 @@ de 30 MIPS (para pegar uma regressão grosseira), não impõe a meta.
 ### Serviços (fase 3, em andamento)
 
 Resultados de comando e formatos da documentação pública (3dbrew), conferidos na prática: **o que cada jogo pede e o que faz com a resposta
-aparece no traço** (`--trace`), e foi assim que se achou cada passo abaixo. Verificado pelo `engine_test` e pelas mutações (123, todas pegas).
+aparece no traço** (`--trace`), e foi assim que se achou cada passo abaixo. Verificado pelo `engine_test` e pelas mutações (129, todas pegas).
 
 | Serviço | O que responde | Estado |
 | --- | --- | --- |
@@ -153,7 +153,7 @@ Medido em 29/10/2026, 400 quadros sem janela, com as 8 ROMs reais:
 
 | Jogos | O que fazem | Onde param |
 | --- | --- | --- |
-| X, Y, Omega Ruby, Alpha Sapphire | iniciam, APT, montam o RomFS (leem o cabeçalho e as tabelas nos deslocamentos certos), pedem `cfg:u`, `hid:USER` e a fonte compartilhada | a thread principal dorme em laço (`SleepThread`) esperando um estado de inicialização de um módulo (o valor 2); a thread que o atualiza (a 3, de prioridade 47) espera três eventos: o de notificação e o de retomada do APT, que não disparam, e um terceiro que **não foi identificado** (não é nenhum dos eventos do HID). No Citra, na mesma altura, o jogo lê a fonte compartilhada e segue para o GSP, o DSP e o CRO. **Não chegam ao DSP, ao CRO nem ao GSP** |
+| X, Y, Omega Ruby, Alpha Sapphire | iniciam, APT, RomFS, `cfg:u`, `hid:USER`, **fonte compartilhada** (o jogo espera o estado 2 e depois religa os ponteiros do BCFNT; a fonte entregue é uma fonte mínima válida, `CFNU` já relocada, com glifos em branco), GSP, DSP, `ldr:ro` (CRS), `frd:u`, `boss:U`, `ptm:u` | terminam com `err:f` (`0xC8804471`) ao abrir, pelo archive NCCH, **arquivos de títulos do sistema que não vêm nas ROMs** (lista de palavras proibidas `0x000400DB00010302` e lista de países `0x0004009B00010402`). O motor entrega um RomFS vazio válido; o jogo lê o cabeçalho e as tabelas de hash, não acha o arquivo que procura e dá o erro fatal. Falta descobrir o nome e o formato dos arquivos (o Citra usa substitutos embutidos) |
 | Sun, Moon, Ultra Sun, Ultra Moon | o mesmo, mais `fs:USER` com o SD, `dsp::DSP` (carregam o componente, registram o pipe e leem os endereços), `ldr:ro` (CRS/CRR), `gsp::Gpu` (a fila de interrupções e **2 comandos GX**: `FlushCacheRegions` e `ProcessCommandList`), `hid:USER`, `frd:u`, `boss:U` | **desenham**: com a flag de atualização do framebuffer limpa no VBlank (o jogo espera ela voltar a zero), chegam `MemoryFill` (fundo cinza `4D4D4DFF`), `ProcessCommandList` e `DisplayTransfer` para a VRAM. Com o CRO `LangSelect` carregado, **rodam sem parar a tela de seleção de idioma** (cerca de 1 `DisplayTransfer` por quadro) e esperam entrada (toque ou botões); não há GPU, então nada aparece |
 
 Nenhum chega a uma imagem. Três problemas de método ficaram registrados: o desmontador usado para ler o código dos jogos precisa da mesma

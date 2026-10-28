@@ -428,6 +428,18 @@ static void test_services(void) {
   uint32_t of2[64] = {0x08020280, 0, slot, 0, 3, 10, 1, 0, (10 << 14) | 2, BUF};
   CHECK(req(n, fs, of2) != 0, "depois de fechar, o handle do archive não vale mais");
 
+  /* ---- fs:USER: arquivo de um título do sistema (não vem na ROM): RomFS vazio sintético */
+  {
+    uint8_t ap[16] = {0x02, 0x03, 0x01, 0x00, 0xDB, 0x00, 0x04, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 1, 0, 0, 0};
+    sys_write(n, BUF + 0x200, ap, 16);
+    uint32_t od[64] = {0x08030204, 0, 0x2345678A, 2, 16, 2, 20, 1, 0, 0x00040802, BUF + 0x200, 0x00050002, BUF + 0x300};
+    CHECK(req(n, fs, od) == 0, "fs: OpenFileDirectly de um título do sistema abre");
+    KObj *sf = kobj_get(n, od[3], KT_SESSION);
+    CHECK(sf && sf->f_data && sf->f_size == 0x48, "fs: o arquivo do sistema é o RomFS vazio sintético (0x48 bytes)");
+    uint32_t got2 = 0;
+    CHECK(sf && file_read(n, sf, 0, 4, BUF + 0x400, &got2) == 0 && got2 == 4 && sys_rd32(n, BUF + 0x400) == 0x28, "fs: o cabeçalho do RomFS sintético");
+  }
+
   /* ---- cfg:u */
   KObj *cfg = conn(n, "cfg:u");
   uint32_t lang[64] = {0x00010082, 1, 0x000A0002, (1 << 4) | 0xC, BUF + 0x400};
@@ -628,7 +640,11 @@ static void test_services(void) {
   cp->r[0] = font[4]; cp->r[1] = 0; cp->r[2] = 1; cp->r[3] = 0x10000000;
   kernel_svc(cp, 0x1F);
   CHECK(cp->r[0] == 0 && mem_is_mapped(n, 0x18000000) && mem_is_mapped(n, 0x18331000) && !mem_is_mapped(n, 0x18332000), "MapMemoryBlock com endereço 0 usa o endereço padrão do bloco");
-  CHECK(sys_rd32(n, 0x18000000) == 0, "a fonte entregue está zerada (a fonte do console não faz parte das ROMs)");
+  { uint8_t mg[4]; CHECK(sys_read(n, 0x18000080, mg, 4) && !memcmp(mg, "CFNU", 4) && sys_rd32(n, 0x18000080 + 12) == 0x21C8 && sys_rd32(n, 0x18000008) == 0x21C8,
+                       "a fonte mínima é um BCFNT já ligado (assinatura CFNU e tamanho)"); }
+  CHECK(sys_rd32(n, 0x18000080 + 0x24) == 0x18000080 + 0x34 + 8 && sys_rd32(n, 0x18000080 + 0x34 + 28) == 0x18000080 + 0x80 && sys_rd32(n, 0x18000080 + 0x28) == 0x18000080 + 0x2080 + 8,
+        "a fonte mínima já vem relocada: ponteiros absolutos para o TGLP, a folha e o CWDH");
+  CHECK(sys_rd32(n, 0x18000000) == 2 && sys_rd32(n, 0x18000004) == 1 && sys_rd32(n, 0x18000010) == 0, "a fonte entregue diz \"carregada\" (estado 2) e não tem dados (a fonte do console não faz parte das ROMs)");
   cp->r[0] = 0; cp->r[1] = 0; cp->r[2] = 1; cp->r[3] = 0x10000000;
   kernel_svc(cp, 0x1F);
   CHECK(cp->r[0] == 0xD8E007F7u, "MapMemoryBlock com handle inválido");

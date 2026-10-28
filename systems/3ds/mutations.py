@@ -137,4 +137,10 @@ M = [
  ('ro-descarrega-memoria', 'src/ro.c', 'mem_unmap(n, m->base, m->size);', ''),
  ('ro-tamanho-reservado', 'src/ro.c', 'fix_size = size;', 'fix_size = 0;'),
  ('ro-estatico-uma-vez', 'src/ro.c', 'if (n->ro_crs) { res = RO_E_INIT; break; }', ''),
+ ('fonte-estado-carregada', 'src/services.c', 'uint32_t hdr[3] = {2, 1, 0};', 'uint32_t hdr[3] = {0, 1, 0};'),
+ ('fonte-tamanho', 'src/services.c', 'hdr[0] = 0x21C8; memcpy(n->font_host + 8, hdr, 4);', 'hdr[0] = 0; memcpy(n->font_host + 8, hdr, 4);'),
+ ('fonte-ponteiro-tglp', 'src/services.c', 'W32(0x24, FONT_BASE + TGLP + 8);', 'W32(0x24, TGLP + 8);'),
+ ('fonte-folha', 'src/services.c', 'W32(TGLP + 28, FONT_BASE + SHEET);', 'W32(TGLP + 28, 0);'),
+ ('fs-titulo-sistema', 'src/services.c', '(le32p(apath + 4) >> 16) == 0x0004 && (le32p(apath + 4) & 0xFFFF) != 0;', '(le32p(apath + 4) >> 16) == 0x0005 && (le32p(apath + 4) & 0xFFFF) != 0;'),
+ ('fs-romfs-vazio', 'src/services.c', 'uint32_t h[10] = {0x28, 0x28,', 'uint32_t h[10] = {0x30, 0x28,'),
 ]

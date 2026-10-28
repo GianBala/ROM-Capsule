@@ -472,6 +472,7 @@ void kernel_svc(Cpu *c, uint32_t num) {
     uint8_t *host = o->shm_host ? o->shm_host : n->fcram + o->shm_off;
     uint32_t va = c->r[1] ? c->r[1] : o->shm_def; /* endereço 0 = o padrão do bloco (HID, fonte compartilhada...) */
     if (!va) { res = RES_INVALID_ADDRESS; break; }
+    if (n->trace_services) fprintf(stderr, "[svc] MapMemoryBlock handle=%08X endereço=%08X permissão=%u tamanho=%08X\n", c->r[0], va, c->r[2], o->shm_size);
     mem_map(n, va, host, o->shm_size, (int)(c->r[2] & 7) ? (int)(c->r[2] & 7) : PERM_R | PERM_W);
     o->shm_va = va;
     break;

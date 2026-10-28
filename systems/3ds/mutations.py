@@ -113,4 +113,8 @@ M = [
  ('frd-chave-zerada', 'src/services.c', 'reply(cmd, id, 5, 0, RES_OK); cmd[2] = cmd[3] = cmd[4] = cmd[5] = 0;', 'reply(cmd, id, 5, 0, RES_OK);'),
  ('cfg-bloco-grande', 'src/services.c', 'static uint8_t buf[0x1000];', 'static uint8_t buf[0x100];'),
  ('cfg-bloco-limpo', 'src/services.c', 'memset(buf, 0, sizeof buf);', ''),
+ ('fb-flag-limpa', 'src/services.c', 'u[1] = 0;', ''),
+ ('fb-entrada-ativa', 'src/services.c', 'u + 4 + 0x1C * (u[0] & 1)', 'u + 4'),
+ ('fb-endereco-direito', 'src/services.c', 'n->fb[s].addr_right = e[2];', 'n->fb[s].addr_right = e[1];'),
+ ('fb-tela-inferior', 'src/services.c', 'uint8_t *u = n->gsp_shm + 0x200 + 0x40 * s;', 'uint8_t *u = n->gsp_shm + 0x200;'),
 ]

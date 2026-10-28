@@ -503,6 +503,17 @@ static void test_services(void) {
   services_vblank(n);
   CHECK(gq[2] == 1 && !gev->signaled, "gsp: fila cheia marca o erro e não dispara o evento");
 
+  /* ---- gsp::Gpu: a atualização de framebuffer que o jogo deixa na memória compartilhada é aplicada no VBlank */
+  gq[1] = 0; gq[2] = 0;
+  uint8_t *fu = gq + 0x240;                      /* tela inferior */
+  fu[0] = 1; fu[1] = 1;                          /* entrada 1 ativa, flag "sujo" */
+  uint32_t *fe = (uint32_t *)(fu + 4 + 0x1C);
+  fe[1] = 0x18000000; fe[2] = 0x18100000; fe[3] = 0x2D0; fe[4] = 2;
+  services_vblank(n);
+  CHECK(fu[1] == 0 && n->fb[1].valid && n->fb[1].addr_left == 0x18000000 && n->fb[1].addr_right == 0x18100000 && n->fb[1].stride == 0x2D0 && n->fb[1].format == 2,
+        "gsp: o VBlank limpa a flag e guarda o framebuffer da tela inferior");
+  CHECK(!n->fb[0].valid, "gsp: a tela superior, sem atualização, não muda");
+
   /* ---- dsp::DSP: a cada quadro o pipe de áudio dispara a interrupção */
   dspev->signaled = 0;
   services_vblank(n);

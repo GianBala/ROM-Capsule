@@ -201,6 +201,7 @@ struct N3DS {
   uint8_t *font_host;            /* o bloco da fonte compartilhada (criado na primeira chamada) */
   uint8_t *gsp_shm;              /* memória compartilhada do GSP (informação dos framebuffers) */
   KObj *gsp_event;               /* evento de interrupção do GSP (VBlank) */
+  struct { uint32_t addr_left, addr_right, stride, format; uint8_t valid; } fb[2]; /* o framebuffer que o jogo mandou exibir em cada tela (0 = superior, 1 = inferior) */
   uint8_t gsp_pend[8];           /* interrupções dos comandos GX já executados, entregues no fim do quadro (a GPU de verdade é assíncrona) */
   KObj *dsp_sem;                 /* evento do semáforo do DSP (GetSemaphoreEventHandle) */
   KObj *dsp_pipe_ev[4];          /* eventos de interrupção registrados por RegisterInterruptEvents (canal do pipe 0 a 3) */

@@ -551,7 +551,22 @@ void service_request(Cpu *c, KObj *session, uint32_t *cmd) {
   }
 }
 
+/* No VBlank o GSP aplica a atualização de framebuffer que o jogo deixou na memória compartilhada (+0x200 a tela superior, +0x240 a inferior: índice da
+ * entrada ativa, flag "sujo" que o jogo põe e o GSP limpa, e duas entradas de 0x1C bytes: endereço esquerdo e direito, passo, formato). O jogo espera a
+ * flag voltar a zero para trocar de quadro; sem isso ele não sai da espera do VBlank. */
+static void gsp_apply_framebuffers(N3DS *n) {
+  if (!n->gsp_shm) return;
+  for (int s = 0; s < 2; s++) {
+    uint8_t *u = n->gsp_shm + 0x200 + 0x40 * s;
+    if (!u[1]) continue;
+    const uint32_t *e = (const uint32_t *)(u + 4 + 0x1C * (u[0] & 1));
+    n->fb[s].addr_left = e[1]; n->fb[s].addr_right = e[2]; n->fb[s].stride = e[3]; n->fb[s].format = e[4]; n->fb[s].valid = 1;
+    u[1] = 0;
+  }
+}
+
 void services_vblank(N3DS *n) {
+  gsp_apply_framebuffers(n);
   if (n->dsp_pipe_ev[2] && n->dsp_pipe_len) kobj_signal(n, n->dsp_pipe_ev[2]); /* "quadro de áudio" pronto (por ora sem som) */
   for (uint32_t i = 0; i < 8; i++) while (n->gsp_pend[i]) { n->gsp_pend[i]--; gsp_signal(n, i); }
   gsp_signal(n, GSPINT_VBLANK0);

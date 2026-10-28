@@ -202,6 +202,8 @@ struct N3DS {
   uint8_t *gsp_shm;              /* memória compartilhada do GSP (informação dos framebuffers) */
   KObj *gsp_event;               /* evento de interrupção do GSP (VBlank) */
   struct { uint32_t addr_left, addr_right, stride, format; uint8_t valid; } fb[2]; /* o framebuffer que o jogo mandou exibir em cada tela (0 = superior, 1 = inferior) */
+  KObj *hid_ev[5];               /* eventos de GetIPCHandles: pad 1, pad 2 (toque), acelerômetro, giroscópio, pad de depuração */
+  uint8_t *hid_shm;              /* memória compartilhada do HID */
   uint8_t gsp_pend[8];           /* interrupções dos comandos GX já executados, entregues no fim do quadro (a GPU de verdade é assíncrona) */
   KObj *dsp_sem;                 /* evento do semáforo do DSP (GetSemaphoreEventHandle) */
   KObj *dsp_pipe_ev[4];          /* eventos de interrupção registrados por RegisterInterruptEvents (canal do pipe 0 a 3) */

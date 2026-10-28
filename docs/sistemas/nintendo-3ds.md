@@ -127,7 +127,7 @@ de 30 MIPS (para pegar uma regressão grosseira), não impõe a meta.
 ### Serviços (fase 3, em andamento)
 
 Resultados de comando e formatos da documentação pública (3dbrew), conferidos na prática: **o que cada jogo pede e o que faz com a resposta
-aparece no traço** (`--trace`), e foi assim que se achou cada passo abaixo. Verificado pelo `engine_test` e pelas mutações (104, todas pegas).
+aparece no traço** (`--trace`), e foi assim que se achou cada passo abaixo. Verificado pelo `engine_test` e pelas mutações (107, todas pegas).
 
 | Serviço | O que responde | Estado |
 | --- | --- | --- |
@@ -136,7 +136,7 @@ aparece no traço** (`--trace`), e foi assim que se achou cada passo abaixo. Ver
 | `fs:USER` | `OpenFileDirectly`, `OpenArchive`, `OpenFile`, `CloseArchive`, `IsSdmcDetected/IsSdmcWritable` (**há cartão**: os jogos de 7ª geração dão erro fatal sem ele); archive 3 (RomFS: caminho binário = o RomFS inteiro **sem os níveis de hash**; caminho ASCII = um arquivo da árvore) e `0x2345678A` (NCCH próprio: RomFS e arquivos do ExeFS) | só leitura; o archive de save ainda não existe |
 | sessão de arquivo | `Read` (deslocamento de 64 bits, tamanho, buffer), `GetSize`; `Close` e o resto respondem sucesso | verificado |
 | `cfg:u` | blocos de configuração (idioma = inglês, os desconhecidos vêm zerados, até 0x1000 bytes; o jogo pede um de 0x800), região dos EUA, modelo comum | valores fixos de um console americano |
-| `hid:USER` | `GetIPCHandles` (memória compartilhada de 4 KiB sem dados e 5 eventos) | sem dados de botões e de toque |
+| `hid:USER` | `GetIPCHandles` (memória compartilhada de 4 KiB e 5 eventos); a cada quadro o índice da entrada mais recente do pad avança (8 entradas) e os eventos de pad e de toque disparam | botões soltos e sem toque (os controles são da fase 6) |
 | `gsp::Gpu` | `RegisterInterruptRelayQueue` (memória compartilhada e o evento de interrupção); `TriggerCmdReqQueue` consome a fila de comandos GX (15 comandos de 0x20 bytes em `+0x800`); a fila de interrupções (0x34 entradas a partir de `+0xC`) recebe PSC0/PSC1/PPF/P3D/DMA dos comandos executados e VBlank0/1 de cada quadro | **sem GPU**: os comandos só geram a interrupção; ela fica pendente até o fim do quadro (a de verdade é assíncrona, e entregá-la na hora fazia o tratador de prioridade alta rodar antes do jogo montar as próprias estruturas) |
 | `dsp::DSP` | `LoadComponent` (diz que carregou, sem ler o firmware), `RegisterInterruptEvents`, `GetSemaphoreEventHandle`, pipe 2 (o comando de inicialização devolve a contagem 15 e os 15 endereços das estruturas na RAM do DSP, **medidos no traço do Citra**), `ConvertProcessAddressFromDspDram`; a cada quadro o evento do pipe 2 dispara | **sem som**: as estruturas ficam zeradas (fase 5) |
 | `gsp::Gpu` (framebuffers) | no VBlank, a atualização de framebuffer das duas telas (`+0x200` superior, `+0x240` inferior: flag "sujo" e duas entradas de 0x1C bytes) é aplicada: a flag é limpa e o endereço, o passo e o formato ficam em `n->fb[tela]` | só guarda; ninguém desenha ainda |
@@ -152,7 +152,7 @@ Medido em 29/10/2026, 400 quadros sem janela, com as 8 ROMs reais:
 
 | Jogos | O que fazem | Onde param |
 | --- | --- | --- |
-| X, Y, Omega Ruby, Alpha Sapphire | iniciam, APT, montam o RomFS (leem o cabeçalho e as tabelas nos deslocamentos certos), pedem `cfg:u`, `hid:USER` e a fonte compartilhada | a thread principal dorme em laço (`SleepThread`) esperando um estado de inicialização de um módulo (o valor 2); a thread que o atualiza espera eventos do sistema que ainda não existem. **Não chegam ao DSP, ao CRO nem ao GSP** |
+| X, Y, Omega Ruby, Alpha Sapphire | iniciam, APT, montam o RomFS (leem o cabeçalho e as tabelas nos deslocamentos certos), pedem `cfg:u`, `hid:USER` e a fonte compartilhada | a thread principal dorme em laço (`SleepThread`) esperando um estado de inicialização de um módulo (o valor 2); a thread que o atualiza (a 3, de prioridade 47) espera três eventos: o de notificação e o de retomada do APT, que não disparam, e um terceiro que **não foi identificado** (não é nenhum dos eventos do HID). No Citra, na mesma altura, o jogo lê a fonte compartilhada e segue para o GSP, o DSP e o CRO. **Não chegam ao DSP, ao CRO nem ao GSP** |
 | Sun, Moon, Ultra Sun, Ultra Moon | o mesmo, mais `fs:USER` com o SD, `dsp::DSP` (carregam o componente, registram o pipe e leem os endereços), `ldr:ro` (CRS/CRR), `gsp::Gpu` (a fila de interrupções e **2 comandos GX**: `FlushCacheRegions` e `ProcessCommandList`), `hid:USER`, `frd:u`, `boss:U` | **desenham**: com a flag de atualização do framebuffer limpa no VBlank (o jogo espera ela voltar a zero), chegam `MemoryFill` (fundo cinza `4D4D4DFF`), `ProcessCommandList` e `DisplayTransfer` para a VRAM; param em `ldr:ro` `LoadCRO_New` (cmd 9), que ainda só responde sucesso: o jogo lê o CRO que deveria ter sido relocado e acessa memória inválida (`pc=00171B48`, endereço `006AC0BC`) |
 
 Nenhum chega a uma imagem. Três problemas de método ficaram registrados: o desmontador usado para ler o código dos jogos precisa da mesma

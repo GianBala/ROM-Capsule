@@ -260,10 +260,11 @@ static void hid_request(Cpu *c, KObj *s, uint32_t *cmd) {
     if (!m) { reply(cmd, id, 1, 0, 0xD86007F3); return; }
     m->shm_host = host_block_new(n, PAGE_SIZE);
     m->shm_size = PAGE_SIZE;
+    n->hid_shm = m->shm_host;
     reply(cmd, id, 1, 7, RES_OK);
     cmd[2] = 0x14000000; /* seis handles copiados */
     cmd[3] = kobj_handle(n, m); m->refs--;
-    for (int i = 0; i < 5; i++) { KObj *e = new_event(n, RESET_ONESHOT); cmd[4 + i] = e ? kobj_handle(n, e) : 0; if (e) e->refs--; }
+    for (int i = 0; i < 5; i++) { KObj *e = new_event(n, RESET_ONESHOT); n->hid_ev[i] = e; cmd[4 + i] = e ? kobj_handle(n, e) : 0; if (e) e->refs--; }
     return;
   }
   reply(cmd, id, 1, 0, RES_OK);
@@ -565,7 +566,18 @@ static void gsp_apply_framebuffers(N3DS *n) {
   }
 }
 
+/* O HID de verdade atualiza a memória compartilhada umas 200 vezes por segundo e dispara os eventos de pad e de toque; aqui é uma vez por quadro. A
+ * entrada mais recente do pad (8 entradas) avança e as threads que esperam por esses eventos acordam. Sem controles ainda: botões soltos, círculo no centro. */
+static void hid_tick(N3DS *n) {
+  if (!n->hid_shm) return;
+  uint32_t idx = (le32p(n->hid_shm + 0x10) + 1) & 7;
+  memcpy(n->hid_shm + 0x10, &idx, 4);
+  if (n->hid_ev[0]) kobj_signal(n, n->hid_ev[0]);
+  if (n->hid_ev[1]) kobj_signal(n, n->hid_ev[1]);
+}
+
 void services_vblank(N3DS *n) {
+  hid_tick(n);
   gsp_apply_framebuffers(n);
   if (n->dsp_pipe_ev[2] && n->dsp_pipe_len) kobj_signal(n, n->dsp_pipe_ev[2]); /* "quadro de áudio" pronto (por ora sem som) */
   for (uint32_t i = 0; i < 8; i++) while (n->gsp_pend[i]) { n->gsp_pend[i]--; gsp_signal(n, i); }

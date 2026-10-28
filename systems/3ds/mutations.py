@@ -117,4 +117,7 @@ M = [
  ('fb-entrada-ativa', 'src/services.c', 'u + 4 + 0x1C * (u[0] & 1)', 'u + 4'),
  ('fb-endereco-direito', 'src/services.c', 'n->fb[s].addr_right = e[2];', 'n->fb[s].addr_right = e[1];'),
  ('fb-tela-inferior', 'src/services.c', 'uint8_t *u = n->gsp_shm + 0x200 + 0x40 * s;', 'uint8_t *u = n->gsp_shm + 0x200;'),
+ ('hid-indice-volta', 'src/services.c', 'uint32_t idx = (le32p(n->hid_shm + 0x10) + 1) & 7;', 'uint32_t idx = (le32p(n->hid_shm + 0x10) + 1);'),
+ ('hid-evento-pad', 'src/services.c', 'if (n->hid_ev[0]) kobj_signal(n, n->hid_ev[0]);', ''),
+ ('hid-evento-toque', 'src/services.c', 'if (n->hid_ev[1]) kobj_signal(n, n->hid_ev[1]);', ''),
 ]

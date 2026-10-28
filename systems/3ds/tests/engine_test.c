@@ -514,6 +514,17 @@ static void test_services(void) {
         "gsp: o VBlank limpa a flag e guarda o framebuffer da tela inferior");
   CHECK(!n->fb[0].valid, "gsp: a tela superior, sem atualização, não muda");
 
+  /* ---- hid:USER: os eventos de pad e de toque disparam a cada quadro e o índice da entrada mais recente avança */
+  KObj *hid = conn(n, "hid:USER");
+  uint32_t hh[64] = {0x000A0000};
+  CHECK(req(n, hid, hh) == 0 && n->hid_shm && n->hid_ev[0] && n->hid_ev[1] && kobj_get(n, hh[4], KT_EVENT) == n->hid_ev[0], "hid: GetIPCHandles guarda a memória e os eventos");
+  uint32_t before = (uint32_t)n->hid_shm[0x10];
+  n->hid_ev[0]->signaled = 0; n->hid_ev[1]->signaled = 0;
+  services_vblank(n);
+  CHECK(n->hid_ev[0]->signaled && n->hid_ev[1]->signaled && n->hid_shm[0x10] == ((before + 1) & 7), "hid: o quadro dispara os eventos de pad e avança o índice");
+  for (int k = 0; k < 8; k++) services_vblank(n);
+  CHECK(n->hid_shm[0x10] == ((before + 9) & 7), "hid: o índice dá a volta nas 8 entradas");
+
   /* ---- dsp::DSP: a cada quadro o pipe de áudio dispara a interrupção */
   dspev->signaled = 0;
   services_vblank(n);

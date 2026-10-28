@@ -7,6 +7,11 @@ rom/
 *.[gG][bB][cC]
 *.[gG][bB][aA]
 *.[nN][dD][sS]
+*.[3][dD][sS]
+*.[cC][iI][aA]
+*.[cC][cC][iI]
+*.[3][dD][sS][xX]
+/3ds/
 *.zip
 *.7z
 *.rar

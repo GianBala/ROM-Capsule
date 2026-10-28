@@ -17,7 +17,7 @@ Este documento separa o que foi **verificado** (por teste ou por execução, com
 | Aparelho | 3DS "antigo": 2 núcleos ARM11 de 268,11 MHz, 128 MiB de FCRAM. Sem New 3DS | os 8 jogos rodam nele |
 | Sistema operacional | HLE: kernel e serviços escritos em C, sem Process9 nem firmware | como os outros motores (o DS e o GBA já usam BIOS simulada) |
 | ROM | só imagens **descriptografadas** (flag `NoCrypto` do NCCH); as criptografadas são recusadas com mensagem clara | o motor não usa nem guarda chaves; as 8 ROMs deste projeto já estão descriptografadas |
-| Código de terceiros | nada do Citra é copiado: o comportamento vem da documentação pública e de medições; o Citra (nightly de 03/03/2024) e o Azahar serão o oráculo dos testes diferenciais | o Citra é GPL-2.0 e o projeto ainda não tem licença ([decisoes.md](../decisoes.md)) |
+| Código de terceiros | nada do Citra é copiado: o comportamento vem da documentação pública e de medições; o Citra (nightly de 03/03/2024), o Azahar e o core libretro do Citra (`citra_libretro.dll`, de 07/06/2025, que dá para carregar num programa de teste e capturar os quadros de vídeo) serão o oráculo dos testes diferenciais; nenhum deles vai para o repositório (a pasta `3ds/` é ignorada) | o Citra é GPL-2.0 e o projeto ainda não tem licença ([decisoes.md](../decisoes.md)) |
 | CPU | interpretador em C, portátil (mesmo estilo dos outros motores) | decisão do projeto; um JIT só entra se o desempenho não chegar (veja G1) |
 | Telas | superior 400x240 (sem 3D estereoscópico) e inferior 320x240, com toque | o que os jogos usam |
 | Conexão entre janelas | fora do escopo (`HAS_LINK 0`): o sem fio local e o StreetPass do 3DS não existem aqui | como o Wi-Fi do DS |
@@ -127,17 +127,19 @@ de 30 MIPS (para pegar uma regressão grosseira), não impõe a meta.
 ### Serviços (fase 3, em andamento)
 
 Resultados de comando e formatos da documentação pública (3dbrew), conferidos na prática: **o que cada jogo pede e o que faz com a resposta
-aparece no traço** (`--trace`), e foi assim que se achou cada passo abaixo. Verificado pelo `engine_test` (36 verificações) e pelas mutações.
+aparece no traço** (`--trace`), e foi assim que se achou cada passo abaixo. Verificado pelo `engine_test` e pelas mutações (100, todas pegas).
 
 | Serviço | O que responde | Estado |
 | --- | --- | --- |
 | `srv:` | `RegisterClient`, `EnableNotification` (semáforo), `GetServiceHandle` (nome de até 8 caracteres, exato), `Subscribe`, `ReceiveNotification` (nenhuma) | os jogos conectam em 5 a 8 serviços |
 | `APT:U/A/S` | `GetLockHandle`, `Initialize` (dois eventos), `Enable` (dispara o evento de retomada e prepara o sinal de "acordar"), `GlanceParameter`/`ReceiveParameter` (remetente HOME, sinal 1), `InquireNotification`, **`GetSharedFont`** (bloco de 0x332000 bytes em `0x18000000`) | os jogos passam do APT |
-| `fs:USER` | `OpenFileDirectly`, `OpenArchive`, `OpenFile`, `CloseArchive`, `IsSdmc*` (sem cartão); archive 3 (RomFS: caminho binário = o RomFS inteiro **sem os níveis de hash**; caminho ASCII = um arquivo da árvore) e `0x2345678A` (NCCH próprio: RomFS e arquivos do ExeFS) | só leitura; o archive de save ainda não existe |
+| `fs:USER` | `OpenFileDirectly`, `OpenArchive`, `OpenFile`, `CloseArchive`, `IsSdmcDetected/IsSdmcWritable` (**há cartão**: os jogos de 7ª geração dão erro fatal sem ele); archive 3 (RomFS: caminho binário = o RomFS inteiro **sem os níveis de hash**; caminho ASCII = um arquivo da árvore) e `0x2345678A` (NCCH próprio: RomFS e arquivos do ExeFS) | só leitura; o archive de save ainda não existe |
 | sessão de arquivo | `Read` (deslocamento de 64 bits, tamanho, buffer), `GetSize`; `Close` e o resto respondem sucesso | verificado |
-| `cfg:u` | blocos de configuração (idioma = inglês, os desconhecidos vêm zerados), região dos EUA, modelo comum | valores fixos de um console americano |
+| `cfg:u` | blocos de configuração (idioma = inglês, os desconhecidos vêm zerados, até 0x1000 bytes; o jogo pede um de 0x800), região dos EUA, modelo comum | valores fixos de um console americano |
 | `hid:USER` | `GetIPCHandles` (memória compartilhada de 4 KiB sem dados e 5 eventos) | sem dados de botões e de toque |
-| `gsp::Gpu` | `RegisterInterruptRelayQueue` (memória compartilhada e o evento de interrupção) | sem fila de comandos |
+| `gsp::Gpu` | `RegisterInterruptRelayQueue` (memória compartilhada e o evento de interrupção); `TriggerCmdReqQueue` consome a fila de comandos GX (15 comandos de 0x20 bytes em `+0x800`); a fila de interrupções (0x34 entradas a partir de `+0xC`) recebe PSC0/PSC1/PPF/P3D/DMA dos comandos executados e VBlank0/1 de cada quadro | **sem GPU**: os comandos só geram a interrupção; ela fica pendente até o fim do quadro (a de verdade é assíncrona, e entregá-la na hora fazia o tratador de prioridade alta rodar antes do jogo montar as próprias estruturas) |
+| `dsp::DSP` | `LoadComponent` (diz que carregou, sem ler o firmware), `RegisterInterruptEvents`, `GetSemaphoreEventHandle`, pipe 2 (o comando de inicialização devolve a contagem 15 e os 15 endereços das estruturas na RAM do DSP, **medidos no traço do Citra**), `ConvertProcessAddressFromDspDram`; a cada quadro o evento do pipe 2 dispara | **sem som**: as estruturas ficam zeradas (fase 5) |
+| `frd:u` | `HasLoggedIn` e `IsOnline` = não, `GetMyFriendKey` zerada | o resto responde sucesso |
 | os demais (`ndm:u`, `ptm:u`, `ac:u`, `boss:U`, `cecd:u`...) | sucesso, sem dados; cada chamada é contada | a fazer, jogo a jogo |
 
 **A fonte compartilhada do sistema não vem nas ROMs** (é parte do firmware do console): o bloco é entregue **zerado**. Se algum jogo precisar dela
@@ -145,16 +147,18 @@ para desenhar texto, será preciso outra solução (não redistribuir a fonte da
 
 ### Onde cada jogo para
 
-Medido em 29/10/2026, 300 quadros sem janela, com as 8 ROMs reais:
+Medido em 29/10/2026, 400 quadros sem janela, com as 8 ROMs reais:
 
 | Jogos | O que fazem | Onde param |
 | --- | --- | --- |
-| X, Y, Omega Ruby, Alpha Sapphire | iniciam, APT, montam o RomFS (leem o cabeçalho e as tabelas nos deslocamentos certos), pedem `cfg:u`, `hid:USER` e a fonte compartilhada | a thread principal dorme em laço (`SleepThread`) esperando um estado de inicialização de um módulo (o valor 2); a thread que o atualiza espera eventos do sistema que ainda não existem |
-| Sun, Moon, Ultra Sun, Ultra Moon | o mesmo, até `IsSdmcDetected` | terminam com `err:f` (erro fatal) e o código `0xC88044AA`, que o próprio jogo gera depois da leitura do RomFS e de `IsSdmcDetected`; a causa não foi identificada |
+| X, Y, Omega Ruby, Alpha Sapphire | iniciam, APT, montam o RomFS (leem o cabeçalho e as tabelas nos deslocamentos certos), pedem `cfg:u`, `hid:USER` e a fonte compartilhada | a thread principal dorme em laço (`SleepThread`) esperando um estado de inicialização de um módulo (o valor 2); a thread que o atualiza espera eventos do sistema que ainda não existem. **Não chegam ao DSP, ao CRO nem ao GSP** |
+| Sun, Moon, Ultra Sun, Ultra Moon | o mesmo, mais `fs:USER` com o SD, `dsp::DSP` (carregam o componente, registram o pipe e leem os endereços), `ldr:ro` (CRS/CRR), `gsp::Gpu` (a fila de interrupções e **2 comandos GX**: `FlushCacheRegions` e `ProcessCommandList`), `hid:USER`, `frd:u`, `boss:U` | a thread principal fica num laço de um quadro por volta (espera o VBlank pelo semáforo que o tratador de interrupções libera), com cerca de 6.000 instruções por quadro, e **não envia mais nenhum comando GX nem chama mais nenhum serviço**. No Citra, na mesma altura, o jogo segue para `APT` e para o archive de dados extras (`fs:USER`, archive 6) |
 
-Nenhum chega ao carregador de módulos CRO (`ldr:ro`), ao GSP nem a nenhuma imagem. Dois problemas de método ficaram registrados: o desmontador usado
-para ler o código dos jogos precisa da mesma descompressão do motor (uma versão antiga dele mostrou instruções inventadas), e a ordem das linhas
-do traço só vale com `stderr` sem buffer.
+Nenhum chega a uma imagem. Três problemas de método ficaram registrados: o desmontador usado para ler o código dos jogos precisa da mesma
+descompressão do motor (uma versão antiga dele mostrou instruções inventadas), a ordem das linhas do traço só vale com `stderr` sem buffer, e
+**o formato de cada comando IPC vem da documentação pública e do traço do Citra**: o mesmo código de resultado que o jogo recebe pode ser o nosso
+próprio (o `0xE0E01BF2` do `err:f` era a recusa do `cfg:u` a um bloco de mais de 256 bytes). O traço do motor (`--trace`) mostra os comandos de
+serviço, os comandos GX (`[gx]`) e as esperas de endereço (`[arb]`).
 
 ## O que não existe
 
@@ -169,7 +173,7 @@ GPU (fila do GSP, shader PICA, rasterizador, texturas, combinador, iluminação)
 | 0 | pastas, imagens, leitor da ROM, testes | **feita (28/10/2026)** |
 | 1 | CPU ARM11 e VFP | **feita**; G1: 1,2 a 1,3x um núcleo, **abaixo da meta de 1,5x**, veja acima |
 | 2 | memória e kernel HLE | **feita** |
-| 3 | serviços (APT, GSP, HID, FS, CFG, PTM, LDR/CRO, DSP) | **em andamento**: APT, FS (RomFS), CFG e a fonte compartilhada feitos; faltam o que os jogos esperam depois (veja "Onde cada jogo para"), GSP, HID com dados, CRO |
+| 3 | serviços (APT, GSP, HID, FS, CFG, PTM, LDR/CRO, DSP) | **em andamento**: APT, FS (RomFS), CFG, fonte compartilhada, DSP mínimo, fila do GSP e FRD feitos; faltam o que os jogos esperam depois (veja "Onde cada jogo para"), HID com dados, CRO, o archive de save |
 | 4 | GPU PICA200 em software | não começou |
 | 5 | som (DSP em alto nível) | não começou |
 | 6 | frontend: janela, controles, toque, menu, configurações, save | não começou |

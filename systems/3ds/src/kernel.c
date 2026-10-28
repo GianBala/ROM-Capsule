@@ -49,7 +49,7 @@ KObj *kobj_get(N3DS *n, uint32_t h, int type) {
 
 static void kobj_unref(N3DS *n, KObj *o) {
   (void)n;
-  if (--o->refs == 0 && o->type != KT_THREAD) { free(o->shm_host); free(o); }
+  if (--o->refs == 0 && o->type != KT_THREAD) free(o);
 }
 
 Thread *kernel_current(Cpu *c) {
@@ -483,6 +483,7 @@ void kernel_svc(Cpu *c, uint32_t num) {
     int32_t value = (int32_t)c->r[3];
     int64_t to = (int64_t)((uint64_t)c->r[4] | ((uint64_t)c->r[5] << 32));
     if (!kobj_get(n, c->r[0], KT_ARBITER)) { res = RES_INVALID_HANDLE; break; }
+    if (n->trace_services) fprintf(stderr, "[arb] t%d pc=%08X lr=%08X addr=%08X tipo=%u valor=%d (atual %d)\n", t->id, c->r[15], c->r[14], addr, type, value, (int32_t)sys_rd32(n, addr));
     if (type == 0) { /* SIGNAL: acorda até `value` threads (-1 = todas), por prioridade */
       int left = value;
       for (;;) {
@@ -549,10 +550,10 @@ void kernel_svc(Cpu *c, uint32_t num) {
   case 0x32: { /* SendSyncRequest: r0 = handle da sessão; o comando está em TLS + 0x80 */
     KObj *s = kobj_get(n, c->r[0], KT_SESSION);
     if (!s) { res = RES_INVALID_HANDLE; break; }
-    uint32_t cmd[64];
+    uint32_t cmd[80]; /* 64 palavras do comando + os 16 dos buffers estáticos (TLS + 0x180): cmd[64] = descritor, cmd[65] = endereço... */
     sys_read(n, t->tls_va + 0x80, cmd, sizeof cmd);
     service_request(c, s, cmd);
-    sys_write(n, t->tls_va + 0x80, cmd, sizeof cmd);
+    sys_write(n, t->tls_va + 0x80, cmd, 64 * sizeof cmd[0]);
     break;
   }
   case 0x35: c->r[1] = 0x20; break;                                      /* GetProcessId */

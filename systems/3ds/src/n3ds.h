@@ -196,8 +196,16 @@ struct N3DS {
   int apt_signal;                /* parâmetro à espera do aplicativo (APTCMD_*; 0 = nenhum) */
   uint32_t apt_sender;           /* quem o enviou (APPID_*) */
   uint32_t apt_notification;     /* notificação pendente (0 = nenhuma) */
+  uint8_t *host_blocks[64];      /* memória compartilhada criada pelo sistema (GSP, HID, fonte...): fica viva até o fim, mesmo que o jogo feche o handle com ela mapeada */
+  int nhost_blocks;
+  uint8_t *font_host;            /* o bloco da fonte compartilhada (criado na primeira chamada) */
   uint8_t *gsp_shm;              /* memória compartilhada do GSP (informação dos framebuffers) */
   KObj *gsp_event;               /* evento de interrupção do GSP (VBlank) */
+  uint8_t gsp_pend[8];           /* interrupções dos comandos GX já executados, entregues no fim do quadro (a GPU de verdade é assíncrona) */
+  KObj *dsp_sem;                 /* evento do semáforo do DSP (GetSemaphoreEventHandle) */
+  KObj *dsp_pipe_ev[4];          /* eventos de interrupção registrados por RegisterInterruptEvents (canal do pipe 0 a 3) */
+  uint8_t dsp_pipe[64];          /* o que o "DSP" devolve ao ler o pipe do protocolo de áudio (canal 2) */
+  uint32_t dsp_pipe_len, dsp_pipe_pos;
   uint32_t buttons;
   int16_t circle_x, circle_y;
   bool touch_down;
@@ -254,8 +262,9 @@ void kobj_signal(N3DS *n, KObj *o);
 Thread *kernel_current(Cpu *c);
 
 /* serviços (services.c) */
-enum { SVC_NONE = 0, SVC_SRV, SVC_APT, SVC_GSP, SVC_HID, SVC_FS, SVC_CFG, SVC_PTM, SVC_DSP, SVC_LDR, SVC_STUB, SVC_FSFILE, SVC_COUNT };
+enum { SVC_NONE = 0, SVC_SRV, SVC_APT, SVC_GSP, SVC_HID, SVC_FS, SVC_CFG, SVC_PTM, SVC_DSP, SVC_LDR, SVC_STUB, SVC_FSFILE, SVC_FRD, SVC_COUNT };
 void services_init(N3DS *n);
+uint8_t *host_block_new(N3DS *n, size_t size);
 uint32_t service_connect(N3DS *n, const char *name, KObj **session_out);
 void service_request(Cpu *c, KObj *session, uint32_t *cmd); /* cmd = buffer de comando no TLS (já copiado para o host); a resposta volta nele */
 void services_vblank(N3DS *n);

@@ -13,18 +13,22 @@ bool n3ds_init(N3DS *n) {
 }
 
 void n3ds_free(N3DS *n) {
-  for (int i = 0; i < MAX_HANDLES; i++) if (n->handles[i]) { KObj *o = n->handles[i]; n->handles[i] = NULL; if (--o->refs == 0 && o->type != KT_THREAD) { free(o->shm_host); free(o); } }
+  for (int i = 0; i < MAX_HANDLES; i++) if (n->handles[i]) { KObj *o = n->handles[i]; n->handles[i] = NULL; if (--o->refs == 0 && o->type != KT_THREAD) free(o); }
+  for (int i = 0; i < n->nhost_blocks; i++) free(n->host_blocks[i]);
+  n->nhost_blocks = 0;
   for (int i = 0; i < MAX_THREADS; i++) if (n->thread[i].used && n->thread[i].obj) { free(n->thread[i].obj); n->thread[i].obj = NULL; }
   free(n->romfs_dm); free(n->romfs_fm);
   rom_close(&n->rom);
   n3ds_mem_free(n);
-  free(n->gsp_shm);
+  n->gsp_shm = NULL; n->font_host = NULL;
 }
 
 void n3ds_map_kernel_pages(N3DS *n) {
   mem_map(n, VA_CONFIG, n->kmem, PAGE_SIZE, PERM_R);
   mem_map(n, VA_SHARED, n->kmem + 0x1000, PAGE_SIZE, PERM_R);
   mem_map(n, VA_TLS, n->kmem + 0x2000, KMEM_SIZE - 0x2000, PERM_R | PERM_W);
+  mem_map(n, VA_VRAM, n->vram, VRAM_SIZE, PERM_R | PERM_W);
+  mem_map(n, VA_DSPRAM, n->dspram, DSPRAM_SIZE, PERM_R | PERM_W);
   /* página de configuração: o que os aplicativos leem em 0x1FF80000 (valores plausíveis; conferir nas fases de serviços) */
   sys_wr32(n, VA_CONFIG + 0x30, n->ncch.sys_mode);        /* tipo de memória do aplicativo */
   sys_wr32(n, VA_CONFIG + 0x40, n->app_region_size);      /* memória reservada ao aplicativo */

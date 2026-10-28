@@ -439,6 +439,75 @@ static void test_services(void) {
   uint32_t reg[64] = {0x00020000};
   CHECK(req(n, cfg, reg) == 0 && reg[2] == 1, "cfg:u: região dos EUA");
 
+  /* ---- fs:USER: o cartão SD existe (os jogos de 7ª geração dão erro fatal sem ele) */
+  uint32_t sd[64] = {0x08170000};
+  CHECK(req(n, fs, sd) == 0 && sd[2] == 1, "fs:USER: IsSdmcDetected diz que há cartão");
+
+  /* ---- dsp::DSP: o protocolo do pipe 2 que o jogo usa para ligar o áudio */
+  KObj *dsp = conn(n, "dsp::DSP");
+  uint32_t ldc[64] = {0x001100C2, 0xC25C, 0xFF, 0xFF, 0, 0};
+  CHECK(req(n, dsp, ldc) == 0 && ldc[2] == 1, "dsp: LoadComponent diz que carregou");
+  uint32_t ev[64] = {0x00150082, 2, 2, 0, 0};
+  KObj *dspev = kobj_new(n, KT_EVENT);
+  dspev->reset = RESET_ONESHOT;
+  ev[4] = kobj_handle(n, dspev);
+  CHECK(req(n, dsp, ev) == 0 && n->dsp_pipe_ev[2] == dspev, "dsp: RegisterInterruptEvents guarda o evento do canal 2");
+  uint32_t sem[64] = {0x00160000};
+  CHECK(req(n, dsp, sem) == 0 && kobj_get(n, sem[3], KT_EVENT), "dsp: GetSemaphoreEventHandle devolve um evento");
+  uint32_t rsz[64] = {0x000F0080, 2, 0};
+  CHECK(req(n, dsp, rsz) == 0 && rsz[2] == 0, "dsp: antes do comando de inicialização o pipe está vazio");
+  uint32_t wp[64] = {0x000D0082, 2, 4, 0, 0};
+  CHECK(req(n, dsp, wp) == 0 && dspev->signaled, "dsp: escrever no pipe 2 dispara a interrupção");
+  CHECK(req(n, dsp, rsz) == 0 && rsz[2] == 32, "dsp: o pipe tem 32 bytes para ler");
+  uint32_t rp[80] = {0x001000C0, 2, 0, 0x10002}; /* o jogo manda 0x10002: só os 16 bits baixos são o tamanho */
+  rp[64] = (2 << 14) | 2; rp[65] = BUF + 0x500;
+  CHECK(req(n, dsp, rp) == 0 && rp[2] == 2 && (sys_rd32(n, BUF + 0x500) & 0xFFFF) == 0x000F, "dsp: a primeira leitura devolve a contagem (15)");
+  uint32_t rp2[80] = {0x001000C0, 2, 0, 0x1E};
+  rp2[64] = (0x1E << 14) | 2; rp2[65] = BUF + 0x520;
+  CHECK(req(n, dsp, rp2) == 0 && rp2[2] == 0x1E && (sys_rd32(n, BUF + 0x520) & 0xFFFF) == 0xBFFF, "dsp: a segunda leitura devolve os 15 endereços");
+  uint32_t cv[64] = {0x000C0040, 0xBFFF};
+  CHECK(req(n, dsp, cv) == 0 && cv[2] == 0x1FF40000u + 0x17FFE, "dsp: ConvertProcessAddressFromDspDram (endereço em palavras de 16 bits)");
+  CHECK(mem_is_mapped(n, VA_DSPRAM) && mem_is_mapped(n, VA_VRAM), "a RAM do DSP e a VRAM estão mapeadas");
+
+  /* ---- cfg:u: um bloco grande não é recusado (o jogo pede 0x800 bytes) */
+  uint32_t big[64] = {0x00010082, 0x800, 0x000B0001, (0x800 << 4) | 0xC, BUF + 0x1000};
+  sys_write(n, BUF + 0x1000, "UUUU", 4);
+  CHECK(req(n, cfg, big) == 0 && sys_rd32(n, BUF + 0x1000) == 0, "cfg:u: um bloco de 0x800 bytes vem zerado");
+  uint32_t huge[64] = {0x00010082, 0x2000, 0x000B0001, (0x2000 << 4) | 0xC, BUF + 0x1000};
+  CHECK(req(n, cfg, huge) == 0xE0E01BF2u, "cfg:u: acima de 0x1000 bytes é recusado");
+
+  /* ---- frd:u: sem conta de amigos; a chave de amigo vem zerada mesmo que o buffer tenha lixo */
+  KObj *frd = conn(n, "frd:u");
+  uint32_t fk[64] = {0x00050000, 0, 0xAAAAAAAA, 0xBBBBBBBB, 0xCCCCCCCC, 0xDDDDDDDD};
+  CHECK(req(n, frd, fk) == 0 && fk[2] == 0 && fk[3] == 0 && fk[4] == 0 && fk[5] == 0, "frd:u: GetMyFriendKey zerada");
+  uint32_t fl[64] = {0x00010000};
+  CHECK(req(n, frd, fl) == 0 && fl[2] == 0, "frd:u: HasLoggedIn = não");
+
+  /* ---- gsp::Gpu: a fila de interrupções na memória compartilhada */
+  KObj *gsp = conn(n, "gsp::Gpu");
+  KObj *gev = kobj_new(n, KT_EVENT);
+  gev->reset = RESET_ONESHOT;
+  uint32_t rg[64] = {0x00130042, 1, 0, kobj_handle(n, gev)};
+  CHECK(req(n, gsp, rg) == 0 && n->gsp_shm && n->gsp_event == gev, "gsp: RegisterInterruptRelayQueue cria a memória compartilhada");
+  uint8_t *gq = n->gsp_shm;
+  gq[0x800] = 0; gq[0x801] = 2;                 /* dois comandos GX pendentes */
+  gq[0x820] = 2;                                 /* MemoryFill */
+  gq[0x840] = 3;                                 /* DisplayTransfer */
+  uint32_t trig[64] = {0x000C0000};
+  CHECK(req(n, gsp, trig) == 0 && gq[0x801] == 0 && gq[0x800] == 2, "gsp: TriggerCmdReqQueue consome a fila de comandos");
+  CHECK(gq[1] == 0 && !gev->signaled, "gsp: as interrupções do GX ficam pendentes até o fim do quadro");
+  services_vblank(n);
+  CHECK(gq[1] == 5 && gev->signaled, "gsp: no fim do quadro chegam 5 interrupções e o evento dispara");
+  CHECK(gq[0xC] == 0 && gq[0xD] == 1 && gq[0xE] == 4 && gq[0xF] == 2 && gq[0x10] == 3, "gsp: ordem PSC0, PSC1, PPF, VBlank0, VBlank1 a partir de +0xC");
+  gq[1] = 0x34; gev->signaled = 0;
+  services_vblank(n);
+  CHECK(gq[2] == 1 && !gev->signaled, "gsp: fila cheia marca o erro e não dispara o evento");
+
+  /* ---- dsp::DSP: a cada quadro o pipe de áudio dispara a interrupção */
+  dspev->signaled = 0;
+  services_vblank(n);
+  CHECK(dspev->signaled, "dsp: o quadro de áudio dispara o evento do pipe 2");
+
   /* ---- APT: Initialize, Enable, o parâmetro de "acordar" e a fonte compartilhada */
   KObj *apt = conn(n, "APT:U");
   uint32_t init[64] = {0x00020080, 0x300, 0};

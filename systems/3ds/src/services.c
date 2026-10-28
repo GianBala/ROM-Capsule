@@ -15,12 +15,19 @@ static const ServiceDef DEFS[] = {
   {"ldr:ro", SVC_LDR},
   /* serviços que os jogos pedem no ExHeader e que, por ora, só respondem sucesso */
   {"ac:u", SVC_STUB}, {"act:u", SVC_STUB}, {"am:app", SVC_STUB}, {"am:net", SVC_STUB}, {"boss:U", SVC_STUB}, {"cam:u", SVC_STUB}, {"cecd:u", SVC_STUB},
-  {"dlp:FKCL", SVC_STUB}, {"dlp:SRVR", SVC_STUB}, {"frd:u", SVC_STUB}, {"http:C", SVC_STUB}, {"ir:USER", SVC_STUB}, {"ir:u", SVC_STUB}, {"mic:u", SVC_STUB},
+  {"dlp:FKCL", SVC_STUB}, {"dlp:SRVR", SVC_STUB}, {"frd:u", SVC_FRD}, {"frd:a", SVC_FRD}, {"frd:n", SVC_FRD}, {"http:C", SVC_STUB}, {"ir:USER", SVC_STUB}, {"ir:u", SVC_STUB}, {"mic:u", SVC_STUB},
   {"ndm:u", SVC_STUB}, {"news:u", SVC_STUB}, {"nfc:u", SVC_STUB}, {"nim:aoc", SVC_STUB}, {"nwm::UDS", SVC_STUB}, {"qtm:u", SVC_STUB}, {"soc:U", SVC_STUB},
   {"ssl:C", SVC_STUB}, {"y2r:u", SVC_STUB}, {"pxi:dev", SVC_STUB}, {"$hioFIO", SVC_STUB}, {"$hostio0", SVC_STUB}, {"$hostio1", SVC_STUB}, {"err:f", SVC_STUB},
   {"csnd:SND", SVC_STUB}, {"gpio:CDC", SVC_STUB}, {"i2c:HID", SVC_STUB}, {"mcu::HWC", SVC_STUB}, {"ns:s", SVC_STUB}, {"pm:app", SVC_STUB}, {"ps:ps", SVC_STUB},
   {NULL, 0},
 };
+
+uint8_t *host_block_new(N3DS *n, size_t size) {
+  if (n->nhost_blocks >= (int)(sizeof n->host_blocks / sizeof n->host_blocks[0])) return NULL;
+  uint8_t *p = calloc(1, size);
+  if (p) n->host_blocks[n->nhost_blocks++] = p;
+  return p;
+}
 
 void services_init(N3DS *n) {
   n->nsvc_hits = 0;
@@ -146,7 +153,8 @@ static void apt_request(Cpu *c, KObj *s, uint32_t *cmd) {
     KObj *m = kobj_new(n, KT_SHMEM);
     if (!m) { reply(cmd, id, 1, 0, 0xD86007F3); return; }
     m->shm_size = 0x332000;
-    m->shm_host = calloc(1, m->shm_size);
+    if (!n->font_host) n->font_host = host_block_new(n, m->shm_size);
+    m->shm_host = n->font_host;
     m->shm_def = 0x18000000;
     if (!m->shm_host) { free(m); reply(cmd, id, 1, 0, 0xD86007F3); return; }
     reply(cmd, id, 2, 2, RES_OK);
@@ -176,6 +184,44 @@ static void apt_request(Cpu *c, KObj *s, uint32_t *cmd) {
   }
 }
 
+/* Memória compartilhada do GSP (documentação pública, 3dbrew): a fila de interrupções do cliente 0 fica em +0x00 (índice atual, quantidade, erro,
+ * 0x34 interrupções a partir de +0xC) e a fila de comandos GX em +0x800 (índice atual, quantidade pendente, e 15 comandos de 0x20 bytes a partir de +0x20).
+ * Ainda não há GPU: os comandos GX só geram as interrupções que o jogo espera (o desenho em si é a fase 4). A GPU de verdade termina depois de um tempo,
+ * então a interrupção não sai no meio do comando: fica pendente até o fim do quadro (se saísse na hora, o tratador de prioridade alta rodaria antes do
+ * jogo terminar de montar as próprias estruturas e acessaria um objeto ainda nulo). */
+enum { GSPINT_PSC0 = 0, GSPINT_PSC1 = 1, GSPINT_VBLANK0 = 2, GSPINT_VBLANK1 = 3, GSPINT_PPF = 4, GSPINT_P3D = 5, GSPINT_DMA = 6 };
+enum { GSPQ_MAX = 0x34, GXQ_OFFSET = 0x800, GXQ_SLOTS = 15 };
+
+static void gsp_signal(N3DS *n, uint32_t irq) {
+  if (!n->gsp_shm || !n->gsp_event) return; /* ninguém registrou a fila de interrupções */
+  uint8_t *q = n->gsp_shm;
+  if (q[1] >= GSPQ_MAX) { q[2] = 1; return; } /* fila cheia: o jogo perde a interrupção e fica sabendo pelo erro */
+  q[0xC + (q[0] + q[1]) % GSPQ_MAX] = (uint8_t)irq;
+  q[1]++;
+  kobj_signal(n, n->gsp_event);
+}
+
+static void gsp_run_commands(N3DS *n) {
+  if (!n->gsp_shm) return;
+  uint8_t *q = n->gsp_shm + GXQ_OFFSET;
+  while (q[1] > 0) {
+    const uint8_t *g = q + 0x20 + 0x20 * (q[0] % GXQ_SLOTS);
+    if (n->trace_services) {
+      const uint32_t *w = (const uint32_t *)g;
+      fprintf(stderr, "[gx] comando %u: %08X %08X %08X %08X %08X %08X %08X\n", g[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+    }
+    switch (g[0]) {
+    case 0: n->gsp_pend[GSPINT_DMA]++; break;                                  /* RequestDma */
+    case 1: n->gsp_pend[GSPINT_P3D]++; break;                                  /* ProcessCommandList */
+    case 2: n->gsp_pend[GSPINT_PSC0]++; n->gsp_pend[GSPINT_PSC1]++; break;     /* MemoryFill: duas áreas */
+    case 3: case 4: n->gsp_pend[GSPINT_PPF]++; break;                          /* DisplayTransfer, TextureCopy */
+    default: break;                                                            /* FlushCacheRegions e desconhecidos: sem interrupção */
+    }
+    q[0] = (uint8_t)((q[0] + 1) % GXQ_SLOTS);
+    q[1]--;
+  }
+}
+
 static void gsp_request(Cpu *c, KObj *s, uint32_t *cmd) {
   N3DS *n = c->sys;
   uint32_t id = cmd[0] >> 16;
@@ -186,12 +232,17 @@ static void gsp_request(Cpu *c, KObj *s, uint32_t *cmd) {
     n->gsp_event = ev;
     KObj *m = kobj_new(n, KT_SHMEM);
     if (!m) { reply(cmd, id, 1, 0, 0xD86007F3); return; }
-    m->shm_host = calloc(1, PAGE_SIZE);
+    m->shm_host = host_block_new(n, PAGE_SIZE);
     m->shm_size = PAGE_SIZE;
     n->gsp_shm = m->shm_host;
     reply(cmd, id, 2, 2, RES_OK);
     cmd[2] = 0; /* índice da thread */
     put_handle(n, cmd, 3, m);
+    return;
+  }
+  case 0x000C: { /* TriggerCmdReqQueue: o jogo enfileirou comandos GX na memória compartilhada; roda todos os pendentes */
+    gsp_run_commands(n);
+    reply(cmd, id, 1, 0, RES_OK);
     return;
   }
   default:
@@ -207,7 +258,7 @@ static void hid_request(Cpu *c, KObj *s, uint32_t *cmd) {
   if (id == 0x000A) { /* GetIPCHandles: memória compartilhada e 5 eventos */
     KObj *m = kobj_new(n, KT_SHMEM);
     if (!m) { reply(cmd, id, 1, 0, 0xD86007F3); return; }
-    m->shm_host = calloc(1, PAGE_SIZE);
+    m->shm_host = host_block_new(n, PAGE_SIZE);
     m->shm_size = PAGE_SIZE;
     reply(cmd, id, 1, 7, RES_OK);
     cmd[2] = 0x14000000; /* seis handles copiados */
@@ -216,6 +267,81 @@ static void hid_request(Cpu *c, KObj *s, uint32_t *cmd) {
     return;
   }
   reply(cmd, id, 1, 0, RES_OK);
+}
+
+/* dsp::DSP: só o que o jogo precisa para ligar o áudio. Não há DSP de verdade: o componente "carrega" sem ser lido, os eventos são guardados e o pipe 2
+ * (o protocolo de áudio) devolve a lista fixa de endereços das estruturas na RAM do DSP (valores medidos no traço do Citra com o Pokémon Sun).
+ * Nenhum áudio é produzido; a fase 5 troca isto pela mistura de verdade. */
+static const uint16_t DSP_PIPE2_BOOT[16] = {0x000F, 0xBFFF, 0x9E92, 0x8680, 0xA792, 0x9430, 0x8400, 0x8540, 0x9492, 0x8710, 0x8410, 0xA912, 0xAA12, 0xAAD2, 0xAC52, 0xAC5C};
+
+static void dsp_request(Cpu *c, KObj *s, uint32_t *cmd) {
+  N3DS *n = c->sys;
+  uint32_t id = cmd[0] >> 16;
+  (void)s;
+  switch (id) {
+  case 0x0011: /* LoadComponent(tamanho, máscara de programa, máscara de dados, buffer): [res, carregado, buffer] */
+    reply(cmd, id, 2, 2, RES_OK);
+    cmd[2] = 1;
+    cmd[3] = 0x00000000 | (cmd[2] ? 0 : 0); /* descritor de buffer de leitura devolvido ao jogo */
+    cmd[4] = 0;
+    return;
+  case 0x0015: { /* RegisterInterruptEvents(interrupção, canal, evento) */
+    uint32_t ch = cmd[2];
+    KObj *ev = kobj_get(n, cmd[4], KT_EVENT);
+    if (ch < 4) n->dsp_pipe_ev[ch] = ev;
+    reply(cmd, id, 1, 0, RES_OK);
+    return;
+  }
+  case 0x0016: { /* GetSemaphoreEventHandle */
+    if (!n->dsp_sem) n->dsp_sem = new_event(n, RESET_ONESHOT);
+    reply(cmd, id, 1, 2, RES_OK);
+    if (n->dsp_sem) put_handle(n, cmd, 2, n->dsp_sem);
+    return;
+  }
+  case 0x000D: /* WriteProcessPipe(canal, tamanho, buffer): o comando de inicialização do canal 2 prepara a resposta */
+    if (cmd[1] == 2) {
+      memcpy(n->dsp_pipe, DSP_PIPE2_BOOT, sizeof DSP_PIPE2_BOOT);
+      n->dsp_pipe_len = sizeof DSP_PIPE2_BOOT; n->dsp_pipe_pos = 0;
+      if (n->dsp_pipe_ev[2]) kobj_signal(n, n->dsp_pipe_ev[2]); /* a resposta está pronta: interrupção do pipe */
+    }
+    reply(cmd, id, 1, 0, RES_OK);
+    return;
+  case 0x000F: /* GetPipeReadableSize(canal, par) */
+    reply(cmd, id, 2, 0, RES_OK);
+    cmd[2] = n->dsp_pipe_len - n->dsp_pipe_pos;
+    return;
+  case 0x000E: case 0x0010: { /* ReadPipe / ReadPipeIfPossible(canal, par, tamanho de 16 bits): os dados vão para o buffer estático (descritor e endereço em cmd[64], cmd[65]) */
+    uint32_t want = cmd[3] & 0xFFFF, avail = n->dsp_pipe_len - n->dsp_pipe_pos, take = want < avail ? want : avail;
+    if (take && cmd[65]) sys_write(n, cmd[65], n->dsp_pipe + n->dsp_pipe_pos, take);
+    n->dsp_pipe_pos += take;
+    reply(cmd, id, 2, 2, RES_OK);
+    cmd[2] = take;
+    cmd[3] = (take << 14) | 2; /* o descritor do buffer estático volta com o tamanho lido */
+    cmd[4] = cmd[65];
+    return;
+  }
+  case 0x000C: /* ConvertProcessAddressFromDspDram(endereço em palavras de 16 bits) */
+  { uint32_t w = cmd[1];
+    reply(cmd, id, 2, 0, RES_OK);
+    cmd[2] = (w << 1) + VA_DSPRAM + 0x40000;
+  }
+    return;
+  default:
+    reply(cmd, id, 1, 0, RES_OK);
+    return;
+  }
+}
+
+/* frd:u (amigos): o console nunca entrou na conta de amigos. HasLoggedIn e IsOnline dizem "não" e a chave de amigo (GetMyFriendKey) vem zerada;
+ * sem isso o jogo lia o lixo do comando anterior como chave e dava erro fatal. */
+static void frd_request(Cpu *c, KObj *s, uint32_t *cmd) {
+  (void)c; (void)s;
+  uint32_t id = cmd[0] >> 16;
+  switch (id) {
+  case 0x0001: case 0x0002: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 0; return;                       /* HasLoggedIn, IsOnline */
+  case 0x0005: reply(cmd, id, 5, 0, RES_OK); cmd[2] = cmd[3] = cmd[4] = cmd[5] = 0; return;         /* GetMyFriendKey */
+  default: reply(cmd, id, 1, 0, RES_OK); return;
+  }
 }
 
 /* fs:USER e as sessões de arquivo. Por ora só leitura do RomFS (archive 3) e do próprio NCCH (archive 0x2345678A: o RomFS inteiro e os arquivos do ExeFS);
@@ -335,7 +461,7 @@ static void fs_request(Cpu *c, KObj *s, uint32_t *cmd) {
     return;
   }
   case 0x0863: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 0; return; /* GetPriority */
-  case 0x0817: case 0x0818: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 0; return; /* IsSdmcDetected, IsSdmcWritable: sem cartão SD */
+  case 0x0817: case 0x0818: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 1; return; /* IsSdmcDetected, IsSdmcWritable: o cartão SD existe (os jogos de 7ª geração se recusam a abrir sem ele) */
   default:
     reply(cmd, id, 1, 0, RES_OK);
     return;
@@ -379,7 +505,8 @@ static void cfg_request(Cpu *c, KObj *s, uint32_t *cmd) {
   switch (id) {
   case 0x0001: { /* GetConfigInfoBlk2(tamanho, bloco) com o destino num buffer mapeado (cmd[3] = descritor, cmd[4] = endereço) */
     uint32_t size = cmd[1], blk = cmd[2], dst = cmd[4];
-    uint8_t buf[256] = {0};
+    static uint8_t buf[0x1000];
+    memset(buf, 0, sizeof buf);
     if (size > sizeof buf) { reply(cmd, id, 1, 0, 0xE0E01BF2u); return; }
     if (blk == CFG_BLK_LANGUAGE && size >= 1) buf[0] = CFG_LANG_ENGLISH;
     if (n->trace_services) fprintf(stderr, "[cfg:u] bloco %08X, %u bytes\n", blk, size);
@@ -411,6 +538,8 @@ void service_request(Cpu *c, KObj *session, uint32_t *cmd) {
   case SVC_APT: apt_request(c, session, cmd); break;
   case SVC_GSP: gsp_request(c, session, cmd); break;
   case SVC_HID: hid_request(c, session, cmd); break;
+  case SVC_DSP: dsp_request(c, session, cmd); break;
+  case SVC_FRD: frd_request(c, session, cmd); break;
   case SVC_FS: fs_request(c, session, cmd); break;
   case SVC_CFG: cfg_request(c, session, cmd); break;
   case SVC_FSFILE: fsfile_request(c, session, cmd); break;
@@ -423,5 +552,8 @@ void service_request(Cpu *c, KObj *session, uint32_t *cmd) {
 }
 
 void services_vblank(N3DS *n) {
-  if (n->gsp_event) kobj_signal(n, n->gsp_event);
+  if (n->dsp_pipe_ev[2] && n->dsp_pipe_len) kobj_signal(n, n->dsp_pipe_ev[2]); /* "quadro de áudio" pronto (por ora sem som) */
+  for (uint32_t i = 0; i < 8; i++) while (n->gsp_pend[i]) { n->gsp_pend[i]--; gsp_signal(n, i); }
+  gsp_signal(n, GSPINT_VBLANK0);
+  gsp_signal(n, GSPINT_VBLANK1);
 }

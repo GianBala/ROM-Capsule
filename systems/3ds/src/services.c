@@ -544,6 +544,7 @@ void service_request(Cpu *c, KObj *session, uint32_t *cmd) {
   case SVC_FS: fs_request(c, session, cmd); break;
   case SVC_CFG: cfg_request(c, session, cmd); break;
   case SVC_FSFILE: fsfile_request(c, session, cmd); break;
+  case SVC_LDR: ldr_request(c, session, cmd); break;
   default:
     n->last_unsupported_cmd = id;
     snprintf(n->last_unsupported_service, sizeof n->last_unsupported_service, "%s", session->name);

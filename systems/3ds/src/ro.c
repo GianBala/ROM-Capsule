@@ -1,0 +1,266 @@
+/* ldr:ro: o carregador de módulos CRO (bibliotecas dinâmicas dos jogos). O formato do CRO0 e os comandos vêm da documentação pública (3dbrew) e das
+ * medições no Citra (traço de serviços; tamanhos e endereços dos módulos que cada jogo carrega). O módulo estático (CRS) é o próprio executável do jogo:
+ * as tabelas de importação dele apontam para o código do jogo, e carregar um CRO é preencher essas tabelas com os endereços exportados.
+ *
+ * Passos de LoadCRO: copiar o arquivo para o endereço do módulo, "rebasear" (todo deslocamento das tabelas vira endereço absoluto), copiar o segmento de
+ * dados para o buffer que o jogo reservou, e ligar (resolver os símbolos nos dois sentidos e aplicar as relocações internas). */
+#include <stdlib.h>
+#include <string.h>
+
+#include "n3ds.h"
+
+enum { RO_OK = 0, RO_E_MAGIC = 0xD9012C11u, RO_E_SIZE = 0xD9012C12u, RO_E_NOMEM = 0xD8601BFEu, RO_E_NOT_LOADED = 0xD8A12C1Fu, RO_E_INIT = 0xD9012C14u };
+
+/* campos do cabeçalho (deslocamentos a partir do início do arquivo) */
+enum {
+  H_MAGIC = 0x80, H_NAME = 0x84, H_NEXT = 0x88, H_PREV = 0x8C, H_FILESIZE = 0x90, H_FIXED = 0x98,
+  H_DATA_OFF = 0xB8, H_DATA_SIZE = 0xBC, H_MODNAME = 0xC0,
+  H_SEG = 0xC8, H_SEG_N = 0xCC, H_EXPN = 0xD0, H_EXPN_N = 0xD4, H_EXPI = 0xD8, H_EXPI_N = 0xDC,
+  H_IMPMOD = 0xF0, H_IMPMOD_N = 0xF4, H_EXTREL = 0xF8, H_IMPN = 0x100, H_IMPN_N = 0x104, H_IMPI = 0x108, H_IMPI_N = 0x10C, H_IMPA = 0x110, H_IMPA_N = 0x114,
+  H_STATA = 0x120, H_STATA_N = 0x124, H_INTREL = 0x128, H_INTREL_N = 0x12C, H_SIZE = 0x138
+};
+/* campos de deslocamento que viram endereço absoluto no "rebase" */
+static const uint16_t REBASE_FIELDS[] = {0x84, 0xB0, 0xB8, 0xC0, 0xC8, 0xD0, 0xD8, 0xE0, 0xE8, 0xF0, 0xF8, 0x100, 0x108, 0x110, 0x118, 0x120, 0x128, 0x130};
+enum { SEG_DATA = 2, SEG_BSS = 3 };
+enum { RT_ABS32 = 2, RT_REL32 = 3, RT_THUMB_BL = 10, RT_ARM_BRANCH = 28, RT_ARM_BRANCH_MOD = 29, RT_PREL31 = 42 };
+
+static uint32_t rd(N3DS *n, uint32_t va) { return sys_rd32(n, va); }
+static uint8_t rd8(N3DS *n, uint32_t va) { uint8_t v = 0; sys_read(n, va, &v, 1); return v; }
+static void wr(N3DS *n, uint32_t va, uint32_t v) { sys_wr32(n, va, v); }
+static void rebase_word(N3DS *n, uint32_t at, uint32_t base) { uint32_t v = rd(n, at); if (v) wr(n, at, v + base); }
+
+static uint32_t seg_addr(N3DS *n, const RoModule *m, uint32_t idx) {
+  if (idx >= rd(n, m->base + H_SEG_N)) return 0;
+  return rd(n, rd(n, m->base + H_SEG) + 12 * idx);
+}
+/* "tag de segmento": o índice do segmento nos 4 bits baixos, o deslocamento dentro dele nos demais */
+static uint32_t tag_addr(N3DS *n, const RoModule *m, uint32_t tag) { return seg_addr(n, m, tag & 0xF) + (tag >> 4); }
+
+static bool str_eq(N3DS *n, uint32_t va, const char *s) {
+  for (;; va++, s++) {
+    uint8_t c = rd8(n, va);
+    if (c != (uint8_t)*s) return false;
+    if (!c) return true;
+  }
+}
+static bool str_eq_va(N3DS *n, uint32_t a, uint32_t b) {
+  for (;; a++, b++) {
+    uint8_t x = rd8(n, a), y = rd8(n, b);
+    if (x != y) return false;
+    if (!x) return true;
+  }
+}
+
+/* aplica uma relocação: `t` = endereço a corrigir, `s` = endereço do símbolo, `a` = adendo */
+static void apply_reloc(N3DS *n, uint8_t type, uint32_t t, uint32_t s, uint32_t a) {
+  uint32_t v = s + a;
+  switch (type) {
+  case RT_ABS32: wr(n, t, v); break;
+  case RT_REL32: wr(n, t, v - t); break;
+  case RT_ARM_BRANCH: case RT_ARM_BRANCH_MOD: wr(n, t, (rd(n, t) & 0xFF000000u) | (((v - t - 8) >> 2) & 0x00FFFFFFu)); break;
+  case RT_PREL31: wr(n, t, (rd(n, t) & 0x80000000u) | ((v - t) & 0x7FFFFFFFu)); break;
+  case RT_THUMB_BL: { /* BL/BLX do Thumb: o par de meias-palavras de 11 bits cada */
+    int32_t off = (int32_t)(v - t - 4);
+    uint16_t hi = (uint16_t)(0xF000 | ((off >> 12) & 0x7FF)), lo = (uint16_t)(0xF800 | ((off >> 1) & 0x7FF));
+    uint8_t b[4] = {(uint8_t)hi, (uint8_t)(hi >> 8), (uint8_t)lo, (uint8_t)(lo >> 8)};
+    sys_write(n, t, b, 4);
+    break;
+  }
+  default: break; /* R_ARM_NONE e tipos que nenhum jogo usou */
+  }
+}
+
+/* uma "leva" de relocações em `m` (entradas de 12 bytes: alvo, tipo, fim da leva, resolvida, adendo) com o símbolo em `s` */
+static void apply_batch(N3DS *n, const RoModule *m, uint32_t batch, uint32_t s) {
+  uint32_t e = batch;
+  for (int guard = 0; guard < 100000; guard++, e += 12) {
+    apply_reloc(n, rd8(n, e + 4), tag_addr(n, m, rd(n, e)), s, rd(n, e + 8));
+    if (rd8(n, e + 5)) break;
+  }
+  uint8_t one = 1;
+  sys_write(n, batch + 6, &one, 1);
+}
+static bool batch_done(N3DS *n, uint32_t batch) { return rd8(n, batch + 6) != 0; }
+
+static bool find_export(N3DS *n, const RoModule *m, uint32_t name_va, uint32_t *addr) {
+  uint32_t t = rd(n, m->base + H_EXPN), cnt = rd(n, m->base + H_EXPN_N);
+  for (uint32_t i = 0; i < cnt; i++) {
+    if (str_eq_va(n, rd(n, t + 8 * i), name_va)) { *addr = tag_addr(n, m, rd(n, t + 8 * i + 4)); return true; }
+  }
+  return false;
+}
+
+static RoModule *module_by_name(N3DS *n, uint32_t name_va) {
+  for (int i = 0; i < RO_MAX; i++) {
+    RoModule *m = &n->ro[i];
+    if (m->used && str_eq_va(n, rd(n, m->base + H_MODNAME), name_va)) return m;
+  }
+  if (n->ro_crs && str_eq(n, name_va, "static")) return n->ro_crs;
+  return NULL;
+}
+
+/* resolve os símbolos de importação de `m` que o módulo `ex` exporta (e as ligações por módulo que apontam para ele) */
+static void resolve_imports_from(N3DS *n, const RoModule *m, const RoModule *ex) {
+  uint32_t t = rd(n, m->base + H_IMPN), cnt = rd(n, m->base + H_IMPN_N);
+  for (uint32_t i = 0; i < cnt; i++) {
+    uint32_t batch = rd(n, t + 8 * i + 4), s;
+    if (!batch || batch_done(n, batch)) continue;
+    if (find_export(n, ex, rd(n, t + 8 * i), &s)) { apply_batch(n, m, batch, s); if (n->trace_services) { char nm[80]; sys_read(n, rd(n, t + 8 * i), nm, 79); nm[79] = 0; fprintf(stderr, "ro: %s -> %08X\n", nm, s); } }
+  }
+  uint32_t mt = rd(n, m->base + H_IMPMOD), mc = rd(n, m->base + H_IMPMOD_N);
+  for (uint32_t i = 0; i < mc; i++) {
+    uint32_t me = mt + 20 * i;
+    if (module_by_name(n, rd(n, me)) != ex) continue;
+    uint32_t it = rd(n, me + 4), ic = rd(n, me + 8), at = rd(n, me + 12), ac = rd(n, me + 16);
+    for (uint32_t k = 0; k < ic; k++) { /* por índice */
+      uint32_t batch = rd(n, it + 8 * k + 4);
+      if (!batch || batch_done(n, batch)) continue;
+      apply_batch(n, m, batch, tag_addr(n, ex, rd(n, rd(n, ex->base + H_EXPI) + 4 * rd(n, it + 8 * k))));
+    }
+    for (uint32_t k = 0; k < ac; k++) { /* anônimos: o tag é do módulo exportador */
+      uint32_t batch = rd(n, at + 8 * k + 4);
+      if (!batch || batch_done(n, batch)) continue;
+      apply_batch(n, m, batch, tag_addr(n, ex, rd(n, at + 8 * k)));
+    }
+  }
+}
+
+static void link_module(N3DS *n, RoModule *nm) {
+  /* 1) o que o módulo novo importa, dos que já estão carregados (o estático é um deles) */
+  for (int i = 0; i < RO_MAX; i++) if (n->ro[i].used && &n->ro[i] != nm) resolve_imports_from(n, nm, &n->ro[i]);
+  resolve_imports_from(n, nm, nm);
+  /* 2) o que os outros importam do módulo novo */
+  for (int i = 0; i < RO_MAX; i++) if (n->ro[i].used && &n->ro[i] != nm) resolve_imports_from(n, &n->ro[i], nm);
+  /* 3) símbolos anônimos que o módulo novo entrega ao estático (a leva está nas tabelas do estático) */
+  if (n->ro_crs) {
+    uint32_t t = rd(n, nm->base + H_STATA), cnt = rd(n, nm->base + H_STATA_N);
+    for (uint32_t i = 0; i < cnt; i++) {
+      uint32_t batch = rd(n, t + 8 * i + 4);
+      if (batch) apply_batch(n, n->ro_crs, batch, tag_addr(n, nm, rd(n, t + 8 * i)));
+    }
+  }
+  /* 4) relocações internas: o símbolo é o início de um segmento do próprio módulo */
+  uint32_t t = rd(n, nm->base + H_INTREL), cnt = rd(n, nm->base + H_INTREL_N);
+  for (uint32_t i = 0; i < cnt; i++) {
+    uint32_t e = t + 12 * i;
+    apply_reloc(n, rd8(n, e + 4), tag_addr(n, nm, rd(n, e)), seg_addr(n, nm, rd8(n, e + 5)), rd(n, e + 8));
+  }
+  nm->linked = true;
+}
+
+/* copia o arquivo para o endereço do módulo, converte os deslocamentos em endereços e entrega o segmento de dados/bss */
+static uint32_t load_image(N3DS *n, RoModule *m, uint32_t buf, uint32_t addr, uint32_t size, uint32_t data_va, uint32_t data_size, uint32_t bss_va, uint32_t bss_size, bool is_crs) {
+  if (size < H_SIZE || (addr & 0xFFF) || (size & 0xFFF)) return RO_E_SIZE;
+  uint32_t pages = size >> PAGE_BITS;
+  long first = fcram_alloc_run(n, pages);
+  if (first < 0) return RO_E_NOMEM;
+  uint8_t *host = n->fcram + (size_t)first * PAGE_SIZE;
+  for (uint32_t off = 0; off < size; off += PAGE_SIZE) {
+    if (!sys_read(n, buf + off, host + off, PAGE_SIZE)) { fcram_free_run(n, (uint32_t)first, pages); return RO_E_SIZE; }
+  }
+  if (memcmp(host + H_MAGIC, "CRO0", 4) != 0 && memcmp(host + H_MAGIC, "CRS0", 4) != 0) { fcram_free_run(n, (uint32_t)first, pages); return RO_E_MAGIC; }
+  mem_map(n, addr, host, size, PERM_R | PERM_W | PERM_X);
+  m->base = addr; m->size = size; m->first_page = (uint32_t)first; m->pages = pages; m->used = true; m->linked = false;
+
+  /* o segmento de dados do arquivo vai para o buffer do jogo */
+  uint32_t doff = rd(n, addr + H_DATA_OFF), dsz = rd(n, addr + H_DATA_SIZE);
+  if (data_va && doff && dsz) {
+    uint32_t cp = dsz < data_size ? dsz : data_size;
+    if (doff + cp <= size) sys_write(n, data_va, host + doff, cp);
+  }
+  for (size_t i = 0; i < sizeof REBASE_FIELDS / sizeof REBASE_FIELDS[0]; i++) rebase_word(n, addr + REBASE_FIELDS[i], addr);
+  wr(n, addr + H_NEXT, 0); wr(n, addr + H_PREV, 0);
+  uint32_t seg = rd(n, addr + H_SEG);
+  /* no módulo estático os segmentos já são endereços do próprio executável do jogo: a tabela fica como está */
+  for (uint32_t i = 0; !is_crs && i < rd(n, addr + H_SEG_N); i++) {
+    uint32_t e = seg + 12 * i, id = rd(n, e + 8);
+    if (id == SEG_DATA) wr(n, e, data_va);
+    else if (id == SEG_BSS) wr(n, e, bss_va);
+    else wr(n, e, rd(n, e) + addr);
+  }
+  (void)bss_size;
+  uint32_t t = rd(n, addr + H_EXPN), cnt = rd(n, addr + H_EXPN_N);
+  for (uint32_t i = 0; i < cnt; i++) rebase_word(n, t + 8 * i, addr);
+  t = rd(n, addr + H_IMPMOD); cnt = rd(n, addr + H_IMPMOD_N);
+  for (uint32_t i = 0; i < cnt; i++) { rebase_word(n, t + 20 * i, addr); rebase_word(n, t + 20 * i + 4, addr); rebase_word(n, t + 20 * i + 12, addr); }
+  t = rd(n, addr + H_IMPN); cnt = rd(n, addr + H_IMPN_N);
+  for (uint32_t i = 0; i < cnt; i++) { rebase_word(n, t + 8 * i, addr); rebase_word(n, t + 8 * i + 4, addr); }
+  t = rd(n, addr + H_IMPI); cnt = rd(n, addr + H_IMPI_N);
+  for (uint32_t i = 0; i < cnt; i++) rebase_word(n, t + 8 * i + 4, addr);
+  t = rd(n, addr + H_IMPA); cnt = rd(n, addr + H_IMPA_N);
+  for (uint32_t i = 0; i < cnt; i++) rebase_word(n, t + 8 * i + 4, addr);
+  t = rd(n, addr + H_STATA); cnt = rd(n, addr + H_STATA_N);
+  for (uint32_t i = 0; i < cnt; i++) rebase_word(n, t + 8 * i + 4, addr);
+  return RO_OK;
+}
+
+static RoModule *free_slot(N3DS *n) {
+  for (int i = 0; i < RO_MAX; i++) if (!n->ro[i].used) return &n->ro[i];
+  return NULL;
+}
+
+static void unload_module(N3DS *n, RoModule *m) {
+  mem_unmap(n, m->base, m->size);
+  fcram_free_run(n, m->first_page, m->pages);
+  memset(m, 0, sizeof *m);
+}
+
+void ldr_request(Cpu *c, KObj *s, uint32_t *cmd) {
+  N3DS *n = c->sys;
+  uint32_t id = cmd[0] >> 16, res = RO_OK, fix_size = 0;
+  (void)s;
+  switch (id) {
+  case 0x0001: { /* Initialize(buffer do CRS, tamanho, endereço): o módulo estático */
+    uint32_t buf = cmd[1], size = cmd[2], addr = cmd[3];
+    if (n->ro_crs) { res = RO_E_INIT; break; }
+    RoModule *m = free_slot(n);
+    if (!m) { res = RO_E_NOMEM; break; }
+    res = load_image(n, m, buf, addr, size, 0, 0, 0, 0, true);
+    if (res == RO_OK) {
+      n->ro_crs = m;
+      uint32_t t = rd(n, m->base + H_INTREL), cnt = rd(n, m->base + H_INTREL_N);
+      for (uint32_t i = 0; i < cnt; i++) {
+        uint32_t e = t + 12 * i;
+        apply_reloc(n, rd8(n, e + 4), tag_addr(n, m, rd(n, e)), seg_addr(n, m, rd8(n, e + 5)), rd(n, e + 8));
+      }
+      m->linked = true;
+    }
+    break;
+  }
+  case 0x0004: case 0x0009: { /* LoadCRO: buffer, endereço, tamanho, dados (endereço, 0, tamanho), bss (endereço, tamanho), ligar sozinho, nível de correção */
+    uint32_t buf = cmd[1], addr = cmd[2], size = cmd[3], dva = cmd[4], dsz = cmd[6], bva = cmd[7], bsz = cmd[8];
+    bool auto_link = (cmd[9] & 0xFF) != 0;
+    if (!n->ro_crs) { res = RO_E_INIT; break; }
+    RoModule *m = free_slot(n);
+    if (!m) { res = RO_E_NOMEM; break; }
+    res = load_image(n, m, buf, addr, size, dva, dsz, bva, bsz, false);
+    if (res != RO_OK) break;
+    if (auto_link) link_module(n, m);
+    fix_size = size; /* a memória do módulo inteiro fica reservada (o Citra devolve o tamanho "corrigido", menor quando o jogo pede) */
+    break;
+  }
+  case 0x0005: { /* UnloadCRO(endereço do módulo) */
+    RoModule *m = NULL;
+    for (int i = 0; i < RO_MAX; i++) if (n->ro[i].used && n->ro[i].base == cmd[1] && &n->ro[i] != n->ro_crs) m = &n->ro[i];
+    if (!m) { res = RO_E_NOT_LOADED; break; }
+    unload_module(n, m);
+    break;
+  }
+  case 0x0006: { /* LinkCRO(endereço do módulo) */
+    RoModule *m = NULL;
+    for (int i = 0; i < RO_MAX; i++) if (n->ro[i].used && n->ro[i].base == cmd[1]) m = &n->ro[i];
+    if (!m) { res = RO_E_NOT_LOADED; break; }
+    if (!m->linked) link_module(n, m);
+    break;
+  }
+  default: break; /* LoadCRR, UnloadCRR, UnlinkCRO, Shutdown: sucesso (a verificação de assinatura não existe aqui) */
+  }
+  if (id == 0x0004 || id == 0x0009) { /* devolve também o tamanho que fica reservado */
+    cmd[0] = (id << 16) | (2u << 6);
+    cmd[1] = res;
+    cmd[2] = fix_size;
+    return;
+  }
+  cmd[0] = (id << 16) | (1u << 6);
+  cmd[1] = res;
+}

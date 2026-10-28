@@ -154,6 +154,9 @@ typedef struct Ncch {
 typedef struct RomfsEntry { uint64_t off, size; bool is_dir; } RomfsEntry;
 
 /* ---------- a máquina ---------- */
+typedef struct { uint32_t base, size, first_page, pages; bool used, linked; } RoModule;
+#define RO_MAX 32
+
 struct N3DS {
   /* memória */
   uint8_t **rpg, **wpg;          /* NPAGES ponteiros cada: NULL = sem acesso */
@@ -204,6 +207,8 @@ struct N3DS {
   struct { uint32_t addr_left, addr_right, stride, format; uint8_t valid; } fb[2]; /* o framebuffer que o jogo mandou exibir em cada tela (0 = superior, 1 = inferior) */
   KObj *hid_ev[5];               /* eventos de GetIPCHandles: pad 1, pad 2 (toque), acelerômetro, giroscópio, pad de depuração */
   uint8_t *hid_shm;              /* memória compartilhada do HID */
+  RoModule ro[RO_MAX];           /* módulos CRO carregados por ldr:ro (e o estático) */
+  RoModule *ro_crs;              /* o módulo estático (CRS), o próprio executável do jogo */
   uint8_t gsp_pend[8];           /* interrupções dos comandos GX já executados, entregues no fim do quadro (a GPU de verdade é assíncrona) */
   KObj *dsp_sem;                 /* evento do semáforo do DSP (GetSemaphoreEventHandle) */
   KObj *dsp_pipe_ev[4];          /* eventos de interrupção registrados por RegisterInterruptEvents (canal do pipe 0 a 3) */
@@ -267,6 +272,7 @@ Thread *kernel_current(Cpu *c);
 /* serviços (services.c) */
 enum { SVC_NONE = 0, SVC_SRV, SVC_APT, SVC_GSP, SVC_HID, SVC_FS, SVC_CFG, SVC_PTM, SVC_DSP, SVC_LDR, SVC_STUB, SVC_FSFILE, SVC_FRD, SVC_COUNT };
 void services_init(N3DS *n);
+void ldr_request(Cpu *c, KObj *s, uint32_t *cmd); /* ro.c */
 uint8_t *host_block_new(N3DS *n, size_t size);
 uint32_t service_connect(N3DS *n, const char *name, KObj **session_out);
 void service_request(Cpu *c, KObj *session, uint32_t *cmd); /* cmd = buffer de comando no TLS (já copiado para o host); a resposta volta nele */

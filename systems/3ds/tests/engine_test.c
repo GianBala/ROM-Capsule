@@ -514,6 +514,77 @@ static void test_services(void) {
         "gsp: o VBlank limpa a flag e guarda o framebuffer da tela inferior");
   CHECK(!n->fb[0].valid, "gsp: a tela superior, sem atualização, não muda");
 
+  /* ---- ldr:ro: um CRS e um CRO sintéticos, cada um com um símbolo que o outro importa */
+  {
+    static uint8_t img[0x1000];
+    #define P32(o, v) do { uint32_t v_ = (v); memcpy(img + (o), &v_, 4); } while (0)
+    #define P8(o, v) (img[(o)] = (uint8_t)(v))
+    enum { CRS_AT = 0x00800000, CRO_AT = 0x00810000, SRC_CRS = 0x0A000000, SRC_CRO = 0x0A001000, DATA_VA = 0x0A002000, BSS_VA = 0x0A003000 };
+    static uint8_t hostbuf[0x4000] __attribute__((aligned(4096)));
+    mem_map(n, SRC_CRS, hostbuf, sizeof hostbuf, PERM_R | PERM_W);
+    KObj *ro = conn(n, "ldr:ro");
+
+    memset(img, 0, sizeof img);
+    memcpy(img + 0x80, "CRO0", 4);
+    P32(0x84, 0x200); P32(0xC0, 0x200); P32(0xC4, 7); memcpy(img + 0x200, "static", 7);
+    P32(0xC8, 0x210); P32(0xCC, 1); P32(0x210, CRS_AT); P32(0x214, 0x1000); P32(0x218, 0);      /* segmento 0 = a própria imagem (endereço absoluto) */
+    P32(0xD0, 0x230); P32(0xD4, 1); P32(0x230, 0x300); P32(0x234, (0x40 << 4) | 0);              /* exporta crs_func em +0x40 */
+    memcpy(img + 0x300, "crs_func", 9);
+    P32(0xF8, 0x260); P32(0x100, 0x240); P32(0x104, 1); P32(0x240, 0x320); P32(0x244, 0x260);     /* importa cro_func */
+    memcpy(img + 0x320, "cro_func", 9);
+    P32(0x260, (0x80 << 4) | 0); P8(0x264, 2); P8(0x265, 1); P32(0x268, 4);                       /* ABS32 em +0x80, adendo 4 */
+    P32(0x90, 0x1000);
+    sys_write(n, SRC_CRS, img, sizeof img);
+    uint32_t ini[64] = {0x000100C2, SRC_CRS, 0x1000, CRS_AT};
+    CHECK(req(n, ro, ini) == 0 && n->ro_crs && n->ro_crs->base == CRS_AT, "ldr:ro: Initialize carrega o módulo estático");
+    CHECK(sys_rd32(n, CRS_AT + 0x84) == CRS_AT + 0x200 && sys_rd32(n, CRS_AT + 0x210) == CRS_AT, "ldr:ro: o rebase do estático converte os deslocamentos mas deixa os segmentos");
+    uint32_t ini2[64] = {0x000100C2, SRC_CRS, 0x1000, CRS_AT};
+    CHECK(req(n, ro, ini2) != 0, "ldr:ro: o módulo estático só inicializa uma vez");
+
+    memset(img, 0, sizeof img);
+    memcpy(img + 0x80, "CRO0", 4);
+    P32(0x84, 0x200); P32(0xC0, 0x200); P32(0xC4, 4); memcpy(img + 0x200, "cro", 4);
+    P32(0xB8, 0x400); P32(0xBC, 0x10); memcpy(img + 0x400, "DADOS-DO-CRO!!!!", 16);
+    P32(0xC8, 0x210); P32(0xCC, 3);
+    P32(0x210, 0x100); P32(0x214, 0x100); P32(0x218, 0);                                          /* texto */
+    P32(0x21C, 0x400); P32(0x220, 0x10); P32(0x224, 2);                                           /* dados */
+    P32(0x228, 0); P32(0x22C, 0x10); P32(0x230, 3);                                               /* bss */
+    P32(0xD0, 0x240); P32(0xD4, 1); P32(0x240, 0x300); P32(0x244, (0x20 << 4) | 0);              /* exporta cro_func em +0x20 do texto */
+    memcpy(img + 0x300, "cro_func", 9);
+    P32(0xF8, 0x280); P32(0x100, 0x250); P32(0x104, 1); P32(0x250, 0x320); P32(0x254, 0x280);     /* importa crs_func */
+    memcpy(img + 0x320, "crs_func", 9);
+    P32(0x280, (0x10 << 4) | 0); P8(0x284, 2); P8(0x285, 1); P32(0x288, 8);                       /* ABS32 em +0x10 do texto, adendo 8 */
+    P32(0x128, 0x2A0); P32(0x12C, 4);                                                             /* relocações internas */
+    P32(0x2AC, (0x34 << 4) | 0); P8(0x2B0, 3); P8(0x2B1, 2); P32(0x2B4, 4);                       /* REL32 em +0x34: bss + 4 - alvo */
+    P32(0x2B8, (0x38 << 4) | 0); P8(0x2BC, 28); P8(0x2BD, 0); P32(0x2C0, 0x100);                  /* desvio ARM em +0x38 */
+    P32(0x100 + 0x38, 0xEB000000);                                  /* a instrução BL que será corrigida */
+    P32(0x2C4, (0x3C << 4) | 0); P8(0x2C8, 42); P8(0x2C9, 0); P32(0x2CC, 0x200);                  /* PREL31 em +0x3C */
+    P32(0x100 + 0x3C, 0x80000000u);
+    P32(0x2A0, (0x30 << 4) | 0); P8(0x2A4, 2); P8(0x2A5, 2); P32(0x2A8, 4);                       /* ABS32 em +0x30 do texto = bss + 4 */
+    P32(0x90, 0x1000);
+    sys_write(n, SRC_CRO, img, sizeof img);
+    uint32_t lc[64] = {0x000900C2, SRC_CRO, CRO_AT, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
+    CHECK(req(n, ro, lc) == 0 && lc[2] == 0x1000, "ldr:ro: LoadCRO devolve o tamanho reservado");
+    CHECK(sys_rd32(n, CRO_AT + 0x110) == CRS_AT + 0x40 + 8, "ldr:ro: o CRO importa o símbolo do estático (adendo somado)");
+    CHECK(sys_rd32(n, CRS_AT + 0x80) == CRO_AT + 0x100 + 0x20 + 4, "ldr:ro: o estático recebe o símbolo que o CRO exporta");
+    CHECK(sys_rd32(n, CRO_AT + 0x130) == BSS_VA + 4, "ldr:ro: relocação interna usa o segmento de bss");
+    CHECK(sys_rd32(n, CRO_AT + 0x134) == BSS_VA + 4 - (CRO_AT + 0x134), "ldr:ro: relocação relativa (REL32)");
+    CHECK(sys_rd32(n, CRO_AT + 0x138) == (0xEB000000u | (((0x200u - 0x138u - 8u) >> 2) & 0xFFFFFFu)), "ldr:ro: desvio ARM com 24 bits e a instrução preservada");
+    CHECK(sys_rd32(n, CRO_AT + 0x13C) == (0x80000000u | (0x200u - 0x3Cu)), "ldr:ro: PREL31 preserva o bit alto");
+    uint8_t dd[16];
+    CHECK(sys_read(n, DATA_VA, dd, 16) && !memcmp(dd, "DADOS-DO-CRO!!!!", 16), "ldr:ro: o segmento de dados vai para o buffer do jogo");
+    CHECK(sys_rd32(n, CRO_AT + 0x84) == CRO_AT + 0x200 && sys_rd32(n, CRO_AT + 0x21C) == DATA_VA && sys_rd32(n, CRO_AT + 0x210) == CRO_AT + 0x100, "ldr:ro: o rebase do CRO converte os deslocamentos e os segmentos");
+    uint32_t bad[64] = {0x000900C2, SRC_CRS, CRO_AT + 0x10000, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
+    sys_write(n, SRC_CRS + 0x80, "XXXX", 4);
+    CHECK(req(n, ro, bad) == 0xD9012C11u, "ldr:ro: um arquivo sem a assinatura CRO0 é recusado");
+    uint32_t ul[64] = {0x00050042, CRO_AT};
+    CHECK(req(n, ro, ul) == 0 && !mem_is_mapped(n, CRO_AT), "ldr:ro: UnloadCRO libera o módulo");
+    uint32_t ul2[64] = {0x00050042, CRO_AT};
+    CHECK(req(n, ro, ul2) == 0xD8A12C1Fu, "ldr:ro: descarregar de novo é erro");
+    #undef P32
+    #undef P8
+  }
+
   /* ---- hid:USER: os eventos de pad e de toque disparam a cada quadro e o índice da entrada mais recente avança */
   KObj *hid = conn(n, "hid:USER");
   uint32_t hh[64] = {0x000A0000};

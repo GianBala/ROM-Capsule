@@ -204,6 +204,9 @@ struct N3DS {
   int apt_signal;                /* parâmetro à espera do aplicativo (APTCMD_*; 0 = nenhum) */
   uint32_t apt_sender;           /* quem o enviou (APPID_*) */
   uint32_t apt_notification;     /* notificação pendente (0 = nenhuma) */
+  struct Dsp *dsp;               /* o DSP em alto nível (dsp.c) */
+  bool dsp_on;                   /* o jogo inicializou o pipe de áudio */
+  uint64_t audio_next;           /* ciclos até o próximo quadro de áudio (160 amostras) */
   uint8_t *host_blocks[64];      /* memória compartilhada criada pelo sistema (GSP, HID, fonte...): fica viva até o fim, mesmo que o jogo feche o handle com ela mapeada */
   int nhost_blocks;
   uint8_t *font_host;            /* o bloco da fonte compartilhada (criado na primeira chamada) */
@@ -288,6 +291,8 @@ Thread *kernel_current(Cpu *c);
 /* serviços (services.c) */
 enum { SVC_NONE = 0, SVC_SRV, SVC_APT, SVC_GSP, SVC_HID, SVC_FS, SVC_CFG, SVC_PTM, SVC_DSP, SVC_LDR, SVC_STUB, SVC_FSFILE, SVC_FRD, SVC_FSDIR, SVC_COUNT };
 void services_init(N3DS *n);
+void dsp_tick(N3DS *n); void dsp_free(N3DS *n); /* dsp.c */
+#define AUDIO_TICK_CYCLES 1310703u /* ARM11_HZ * 160 / 32728,5 */
 typedef struct { const char *path; const uint8_t *data; uint64_t size; } RomfsSrc; /* romfs_build.c */
 uint8_t *romfs_build(const RomfsSrc *files, int count, uint32_t *size_out);
 /* fs_save.c: os archives graváveis */

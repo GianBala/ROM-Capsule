@@ -340,11 +340,18 @@ static void dsp_request(Cpu *c, KObj *s, uint32_t *cmd) {
     if (n->dsp_sem) put_handle(n, cmd, 2, n->dsp_sem);
     return;
   }
-  case 0x000D: /* WriteProcessPipe(canal, tamanho, buffer): o comando de inicialização do canal 2 prepara a resposta */
+  case 0x000D: /* WriteProcessPipe(canal, tamanho, buffer): no canal 2 (o protocolo de áudio) o primeiro comando liga o DSP e o jogo passa a ler a lista de endereços */
     if (cmd[1] == 2) {
-      memcpy(n->dsp_pipe, DSP_PIPE2_BOOT, sizeof DSP_PIPE2_BOOT);
-      n->dsp_pipe_len = sizeof DSP_PIPE2_BOOT; n->dsp_pipe_pos = 0;
-      if (n->dsp_pipe_ev[2]) kobj_signal(n, n->dsp_pipe_ev[2]); /* a resposta está pronta: interrupção do pipe */
+      uint16_t c16 = 0;
+      sys_read(n, cmd[4], &c16, 2);
+      if (n->trace_services) fprintf(stderr, "[dsp] pipe 2: comando %u", c16), fputc(10, stderr);
+      if (c16 == 1) n->dsp_on = false;          /* desligar */
+      else if (!n->dsp_on) {                    /* inicializar (e acordar) */
+        memcpy(n->dsp_pipe, DSP_PIPE2_BOOT, sizeof DSP_PIPE2_BOOT);
+        n->dsp_pipe_len = sizeof DSP_PIPE2_BOOT; n->dsp_pipe_pos = 0;
+        n->dsp_on = true;
+        if (n->dsp_pipe_ev[2]) kobj_signal(n, n->dsp_pipe_ev[2]); /* a resposta está pronta: interrupção do pipe */
+      }
     }
     reply(cmd, id, 1, 0, RES_OK);
     return;
@@ -917,7 +924,6 @@ static void hid_tick(N3DS *n) {
 void services_vblank(N3DS *n) {
   hid_tick(n);
   gsp_apply_framebuffers(n);
-  if (n->dsp_pipe_ev[2] && n->dsp_pipe_len) kobj_signal(n, n->dsp_pipe_ev[2]); /* "quadro de áudio" pronto (por ora sem som) */
   for (uint32_t i = 0; i < 8; i++) while (n->gsp_pend[i]) { n->gsp_pend[i]--; gsp_signal(n, i); }
   gsp_signal(n, GSPINT_VBLANK0);
   gsp_signal(n, GSPINT_VBLANK1);

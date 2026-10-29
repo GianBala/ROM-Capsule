@@ -571,12 +571,13 @@ static void test_services(void) {
     P32(0xF8, 0x280); P32(0x100, 0x250); P32(0x104, 1); P32(0x250, 0x320); P32(0x254, 0x280);     /* importa crs_func */
     memcpy(img + 0x320, "crs_func", 9);
     P32(0x280, (0x10 << 4) | 0); P8(0x284, 2); P8(0x285, 1); P32(0x288, 8);                       /* ABS32 em +0x10 do texto, adendo 8 */
-    P32(0x128, 0x2A0); P32(0x12C, 4);                                                             /* relocações internas */
+    P32(0x128, 0x2A0); P32(0x12C, 5);                                                             /* relocações internas */
     P32(0x2AC, (0x34 << 4) | 0); P8(0x2B0, 3); P8(0x2B1, 2); P32(0x2B4, 4);                       /* REL32 em +0x34: bss + 4 - alvo */
     P32(0x2B8, (0x38 << 4) | 0); P8(0x2BC, 28); P8(0x2BD, 0); P32(0x2C0, 0x100);                  /* desvio ARM em +0x38 */
     P32(0x100 + 0x38, 0xEB000000);                                  /* a instrução BL que será corrigida */
     P32(0x2C4, (0x3C << 4) | 0); P8(0x2C8, 42); P8(0x2C9, 0); P32(0x2CC, 0x200);                  /* PREL31 em +0x3C */
     P32(0x100 + 0x3C, 0x80000000u);
+    P32(0x2D0, (8 << 4) | 1); P8(0x2D4, 2); P8(0x2D5, 0); P32(0x2D8, 0x10);                      /* ABS32 no segmento de dados (+8): texto + 0x10 */
     P32(0x2A0, (0x30 << 4) | 0); P8(0x2A4, 2); P8(0x2A5, 2); P32(0x2A8, 4);                       /* ABS32 em +0x30 do texto = bss + 4 */
     P32(0x90, 0x1000);
     sys_write(n, SRC_CRO, img, sizeof img);
@@ -588,8 +589,10 @@ static void test_services(void) {
     CHECK(sys_rd32(n, CRO_AT + 0x134) == BSS_VA + 4 - (CRO_AT + 0x134), "ldr:ro: relocação relativa (REL32)");
     CHECK(sys_rd32(n, CRO_AT + 0x138) == (0xEB000000u | (((0x200u - 0x138u - 8u) >> 2) & 0xFFFFFFu)), "ldr:ro: desvio ARM com 24 bits e a instrução preservada");
     CHECK(sys_rd32(n, CRO_AT + 0x13C) == (0x80000000u | (0x200u - 0x3Cu)), "ldr:ro: PREL31 preserva o bit alto");
+    CHECK(sys_rd32(n, DATA_VA + 8) == CRO_AT + 0x100 + 0x10, "ldr:ro: relocação no segmento de dados cai no buffer do jogo");
+    CHECK(sys_rd32(n, CRO_AT + 0x400 + 8) == CRO_AT + 0x100 + 0x10, "ldr:ro: e também na cópia original dos dados dentro da imagem (que o jogo recopia)");
     uint8_t dd[16];
-    CHECK(sys_read(n, DATA_VA, dd, 16) && !memcmp(dd, "DADOS-DO-CRO!!!!", 16), "ldr:ro: o segmento de dados vai para o buffer do jogo");
+    CHECK(sys_read(n, DATA_VA, dd, 16) && !memcmp(dd, "DADOS-DO", 8), "ldr:ro: o segmento de dados vai para o buffer do jogo");
     CHECK(sys_rd32(n, CRO_AT + 0x84) == CRO_AT + 0x200 && sys_rd32(n, CRO_AT + 0x21C) == DATA_VA && sys_rd32(n, CRO_AT + 0x210) == CRO_AT + 0x100, "ldr:ro: o rebase do CRO converte os deslocamentos e os segmentos");
     uint32_t bad[64] = {0x000900C2, SRC_CRS, CRO_AT + 0x10000, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
     sys_write(n, SRC_CRS + 0x80, "XXXX", 4);
@@ -919,11 +922,11 @@ static void test_services(void) {
   CHECK(n->hid_shm[0x10] == ((before + 9) & 7), "hid: o índice dá a volta nas 8 entradas");
 
   /* ---- hid: botões, círculo analógico e toque aparecem nas entradas do pad e do toque */
-  n3ds_set_input(n, KEY_A | KEY_START | KEY_CPAD_LEFT, 100, -100, true, 10, 20);
+  n3ds_set_input(n, KEY_A | KEY_START | KEY_Y | KEY_CPAD_LEFT, 100, -100, true, 10, 20);
   services_vblank(n);
   {
     uint32_t pidx = le32(n->hid_shm + 0x10), st = le32(n->hid_shm + 0x28 + 0x10 * pidx);
-    CHECK(pidx < 8 && (st & 0xFFF) == (KEY_A | KEY_START) && (st & (1u << 28)) && (st & (1u << 31)) && !(st & (1u << 29)) && !(st & (1u << 30)), "hid: o estado do pad tem os botões e as direções do círculo (>40)");
+    CHECK(pidx < 8 && (st & 0xFFF) == (KEY_A | KEY_START | KEY_Y) && (st & (1u << 28)) && (st & (1u << 31)) && !(st & (1u << 29)) && !(st & (1u << 30)), "hid: o estado do pad tem os botões e as direções do círculo (>40)");
     int16_t cx, cy;
     memcpy(&cx, n->hid_shm + 0x28 + 0x10 * pidx + 12, 2); memcpy(&cy, n->hid_shm + 0x28 + 0x10 * pidx + 14, 2);
     CHECK(cx == 100 && cy == -100, "hid: o círculo analógico guarda os valores");
@@ -932,6 +935,8 @@ static void test_services(void) {
     uint16_t tx, ty;
     memcpy(&tx, n->hid_shm + 0xC8 + 8 * tidx, 2); memcpy(&ty, n->hid_shm + 0xC8 + 8 * tidx + 2, 2);
     CHECK(tidx < 8 && tx == 10 && ty == 20 && le32(n->hid_shm + 0xC8 + 8 * tidx + 4) == 1, "hid: o toque guarda a posição e a validade");
+    services_vblank(n);                                    /* mesmos botões no quadro seguinte: nada entra nem sai */
+    { uint32_t p2 = le32(n->hid_shm + 0x10); CHECK(le32(n->hid_shm + 0x28 + 0x10 * p2) == st && le32(n->hid_shm + 0x28 + 0x10 * p2 + 4) == 0 && le32(n->hid_shm + 0x28 + 0x10 * p2 + 8) == 0, "hid: botões mantidos não entram de novo"); }
     n3ds_set_input(n, 0, 0, 0, false, 0, 0);
     services_vblank(n);
     pidx = le32(n->hid_shm + 0x10);
@@ -950,8 +955,150 @@ static void test_services(void) {
 
   /* ---- dsp::DSP: a cada quadro o pipe de áudio dispara a interrupção */
   dspev->signaled = 0;
-  services_vblank(n);
+  CHECK(n->dsp_on, "dsp: o primeiro comando do pipe 2 liga o DSP");
+  memset(n->dspram + 0x50000, 0, 0x8000); memset(n->dspram + 0x70000, 0, 0x8000);
+  n->dspram[0x50000 + 0x7FFE] = 4;                       /* o jogo publica a região 0 com o contador 4 */
+  dsp_tick(n);
   CHECK(dspev->signaled, "dsp: o quadro de áudio dispara o evento do pipe 2");
+  CHECK(n->dspram[0x70000 + 0x7FFE] == 5, "dsp: o DSP escreve na outra região com o contador seguinte (4 -> 5)");
+
+  /* ---- dsp: uma fonte PCM16 mono com o buffer embutido sai na mistura (com o atraso de uma amostra da interpolação) e o estado volta ao jogo */
+  {
+    int16_t pcm[160];
+    for (int i = 0; i < 160; i++) pcm[i] = (int16_t)(1000 * (i + 1));
+    memcpy(n->fcram + 0x100000, pcm, sizeof pcm);
+    uint8_t *cfg = n->dspram + 0x70000 + 0x3D24;         /* o jogo escreve na região 1 (a atual, de contador 5) e publica com 6 */
+    n->dspram[0x70000 + 0x7FFE] = 6; n->dspram[0x70000 + 0x7FFF] = 0;
+    memset(cfg, 0, 192);
+    uint32_t dirty = (1u << 16) | (1u << 25) | (1u << 30) | (1u << 0) | (1u << 18);
+    memcpy(cfg, &dirty, 4);
+    float g[2] = {0.5f, 0.25f};
+    memcpy(cfg + 4, g, 8);                                 /* ganho da mistura principal: esquerda 0,5, direita 0,25 */
+    float rate = 1.0f; memcpy(cfg + 52, &rate, 4);
+    uint16_t en = 1, fmt = 1 | (1 << 2), id = 7;           /* ligada; mono, PCM16 */
+    memcpy(cfg + 160, &en, 2); memcpy(cfg + 180, &fmt, 2);
+    uint32_t pa = 0x20100000, len = 160; memcpy(cfg + 172, &pa, 4); memcpy(cfg + 176, &len, 4);
+    memcpy(cfg + 190, &id, 2);
+    dsp_tick(n);
+    const uint8_t *fin = n->dspram + 0x50000 + 0x0A80;    /* a saída vai para a outra região (a 0) */
+    int16_t l1, r1, l2, r2;
+    memcpy(&l1, fin + 2, 2); memcpy(&r1, fin + 320 + 2, 2); memcpy(&l2, fin + 4, 2); memcpy(&r2, fin + 320 + 4, 2);
+    CHECK(l1 == 500 && r1 == 250 && l2 == 1000 && r2 == 500, "dsp: a amostra de PCM16 sai com os ganhos da esquerda e da direita (e a de antes dela é 0)");
+    const uint8_t *st = n->dspram + 0x50000 + 0x0D00;
+    CHECK(st[0] == 1 && st[8] == 7 && st[9] == 0, "dsp: o estado da fonte diz ligada e devolve o id do buffer");
+    CHECK(n->dspram[0x50000 + 0x7FFE] == 7, "dsp: o contador da região escrita é o da lida mais 1");
+    static int16_t got[2 * 400];
+    int k = n3ds_take_audio(n, got, 400);
+    CHECK(k == 320 && got[2 * (160 + 2)] == 1000 && got[2 * (160 + 2) + 1] == 500, "dsp: a mistura vai para a fila de áudio do frontend");
+  }
+
+  /* ---- dsp: laço, fila de buffers, ADPCM e a fonte desligada */
+  {
+    #define DSPR(i) (n->dspram + ((i) ? 0x70000 : 0x50000))
+    int16_t loop[4] = {10, 20, 30, 40};
+    memcpy(n->fcram + 0x110000, loop, sizeof loop);
+    int16_t q2[3] = {-5, -6, -7};
+    memcpy(n->fcram + 0x111000, q2, sizeof q2);
+    uint8_t adp[8] = {0x02, 0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE}; /* escala 2, preditor 0, nibbles 1 a 14 */
+    memcpy(n->fcram + 0x112000, adp, sizeof adp);
+    /* o jogo publica na região que não é a atual, com o contador seguinte */
+    uint16_t c0 = (uint16_t)(DSPR(0)[0x7FFE] | (DSPR(0)[0x7FFF] << 8)), c1 = (uint16_t)(DSPR(1)[0x7FFE] | (DSPR(1)[0x7FFF] << 8));
+    int tgt = c0 > c1 ? 1 : 0;
+    uint16_t nc = (uint16_t)((tgt ? c0 : c1) + 1);
+    uint8_t *reg = DSPR(tgt);
+    memcpy(reg + 0x7FFE, &nc, 2);
+    float gone[4] = {1.0f, 1.0f, 0, 0}, rate = 1.0f;
+    /* fonte 1: PCM16 mono em laço; fonte 2: fila com dois buffers; fonte 3: ADPCM */
+    for (int sidx = 1; sidx <= 3; sidx++) {
+      uint8_t *cfg = reg + 0x3D24 + 192 * sidx;
+      memset(cfg, 0, 192);
+      uint32_t dirty = (1u << 16) | (1u << 25) | (1u << 18) | (1u << 0) | (sidx == 2 ? (1u << 19) : (1u << 30)) | (sidx == 3 ? (1u << 2) : 0);
+      memcpy(cfg, &dirty, 4);
+      memcpy(cfg + 4, gone, 16); memcpy(cfg + 52, &rate, 4);
+      uint16_t en = 1, fmt = (uint16_t)(1 | ((sidx == 3 ? 2 : 1) << 2));
+      memcpy(cfg + 160, &en, 2); memcpy(cfg + 180, &fmt, 2);
+    }
+    { /* fonte 1: embutido, em laço */
+      uint8_t *cfg = reg + 0x3D24 + 192 * 1;
+      uint32_t pa = 0x20110000, len = 4; uint16_t fl = 2, id = 11;
+      memcpy(cfg + 172, &pa, 4); memcpy(cfg + 176, &len, 4); memcpy(cfg + 188, &fl, 2); memcpy(cfg + 190, &id, 2);
+    }
+    { /* fonte 2: dois buffers na fila (bits 0 e 1 do "sujo da fila") */
+      uint8_t *cfg = reg + 0x3D24 + 192 * 2;
+      uint16_t dirtyq = 3; memcpy(cfg + 74, &dirtyq, 2);
+      uint32_t pa = 0x20111000, len = 2; uint16_t id1 = 21, id2 = 22;
+      memcpy(cfg + 76, &pa, 4); memcpy(cfg + 80, &len, 4); memcpy(cfg + 76 + 16, &id1, 2);
+      memcpy(cfg + 96, &pa, 4); memcpy(cfg + 100, &len, 4); memcpy(cfg + 96 + 16, &id2, 2);
+    }
+    { /* fonte 3: ADPCM embutido com coeficientes zero */
+      uint8_t *cfg = reg + 0x3D24 + 192 * 3;
+      uint32_t pa = 0x20112000, len = 14; uint16_t id = 31;
+      memcpy(cfg + 172, &pa, 4); memcpy(cfg + 176, &len, 4); memcpy(cfg + 190, &id, 2);
+      cfg[182] = 0x02;                                  /* parâmetro do preditor/escala do buffer embutido */
+      memset(reg + 0x4F24 + 32 * 3, 0, 32);
+    }
+    dsp_tick(n);
+    uint8_t *out = DSPR(tgt ? 0 : 1);                  /* o DSP escreveu na outra região */
+    int16_t a[16], b[16], c2[16];
+    for (int i = 0; i < 16; i++) {
+      memcpy(&a[i], out + 0x0A80 + 2 * i, 2);
+    }
+    /* as três fontes somam na mesma saída: laço (10 20 30 40 repetindo), fila (-5 -6 e -5 -6...), ADPCM (4 8 12 ...) com o atraso de uma amostra */
+    (void)b; (void)c2;
+    int expect[16];
+    int loopv[8] = {10, 20, 30, 40, 10, 20, 30, 40}, qv[2] = {-5, -6}, adv[14] = {4, 8, 12, 16, 20, 24, 28, -32, -28, -24, -20, -16, -12, -8};
+    expect[0] = (int)((float)(int16_t)160000 * 0.5f); /* a fonte 0 do teste anterior ainda solta a última amostra dela antes de desligar */
+    for (int i = 1; i < 16; i++) {
+      int k = i - 1;
+      int q = k < 2 ? qv[k] : (k < 4 ? qv[k - 2] : 0);  /* o segundo buffer da fila repete os mesmos dados */
+      expect[i] = loopv[k % 8] + q + (k < 14 ? adv[k] : 0);
+    }
+    bool ok = true;
+    for (int i = 0; i < 16; i++) if (a[i] != expect[i]) ok = false;
+    CHECK(ok, "dsp: laço, fila de dois buffers e ADPCM de 4 bits somam na mistura (%d %d %d %d %d %d %d %d)", a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8]);
+    const uint8_t *st = out + 0x0D00;
+    uint16_t id_q = (uint16_t)(st[12 * 2 + 8] | (st[12 * 2 + 9] << 8));
+    CHECK(st[12 * 1] == 1 && st[12 * 3] == 0 && st[12 * 2] == 0, "dsp: a fonte em laço segue ligada e as de buffers finitos acabam");
+    CHECK(id_q == 22 || id_q == 21, "dsp: a fonte da fila informa o id do buffer em reprodução (%u)", id_q);
+    /* desligar a fonte 1 */
+    uint16_t c0b = (uint16_t)(DSPR(0)[0x7FFE] | (DSPR(0)[0x7FFF] << 8)), c1b = (uint16_t)(DSPR(1)[0x7FFE] | (DSPR(1)[0x7FFF] << 8));
+    int tgt2 = c0b > c1b ? 1 : 0;
+    uint16_t nc2 = (uint16_t)((tgt2 ? c0b : c1b) + 1);
+    uint8_t *reg2 = DSPR(tgt2);
+    memcpy(reg2 + 0x7FFE, &nc2, 2);
+    { uint8_t *cfg = reg2 + 0x3D24 + 192 * 1; memset(cfg, 0, 192); uint32_t dirty = 1u << 16; uint16_t en = 0; memcpy(cfg, &dirty, 4); memcpy(cfg + 160, &en, 2); }
+    dsp_tick(n);
+    CHECK(DSPR(tgt2 ? 0 : 1)[0x0D00 + 12 * 1] == 0, "dsp: desligar a fonte aparece no estado (desligada)");
+    #undef DSPR
+  }
+
+  /* ---- dsp: PCM8 estéreo (os canais vão para a esquerda e a direita pela matriz de ganhos) */
+  {
+    #define DSPR2(i) (n->dspram + ((i) ? 0x70000 : 0x50000))
+    int8_t p8[4] = {10, -10, 20, -20};
+    memcpy(n->fcram + 0x113000, p8, sizeof p8);
+    uint16_t a0 = (uint16_t)(DSPR2(0)[0x7FFE] | (DSPR2(0)[0x7FFF] << 8)), a1 = (uint16_t)(DSPR2(1)[0x7FFE] | (DSPR2(1)[0x7FFF] << 8));
+    int tg = a0 > a1 ? 1 : 0;
+    uint16_t nc = (uint16_t)((tg ? a0 : a1) + 1);
+    uint8_t *rg = DSPR2(tg);
+    memcpy(rg + 0x7FFE, &nc, 2);
+    for (int sidx = 0; sidx < 4; sidx++) { uint8_t *c = rg + 0x3D24 + 192 * sidx; memset(c, 0, 192); uint32_t d = (1u << 29) | (1u << 16); memcpy(c, &d, 4); }
+    uint8_t *cfg = rg + 0x3D24 + 192 * 4;
+    memset(cfg, 0, 192);
+    uint32_t dirty = (1u << 16) | (1u << 25) | (1u << 30) | (1u << 0) | (1u << 18);
+    memcpy(cfg, &dirty, 4);
+    float gm[4] = {1.0f, 0.0f, 0.0f, 1.0f}, rt = 1.0f;
+    memcpy(cfg + 4, gm, 16); memcpy(cfg + 52, &rt, 4);
+    uint16_t en = 1, fmt = 2 | (0 << 2), id = 41;
+    memcpy(cfg + 160, &en, 2); memcpy(cfg + 180, &fmt, 2);
+    uint32_t pa = 0x20113000, len = 2; memcpy(cfg + 172, &pa, 4); memcpy(cfg + 176, &len, 4); memcpy(cfg + 190, &id, 2);
+    dsp_tick(n);
+    const uint8_t *o = DSPR2(tg ? 0 : 1) + 0x0A80;
+    int16_t l1, r1, l2, r2;
+    memcpy(&l1, o + 2, 2); memcpy(&r1, o + 320 + 2, 2); memcpy(&l2, o + 4, 2); memcpy(&r2, o + 320 + 4, 2);
+    CHECK(l1 == 10 * 256 && r1 == -10 * 256 && l2 == 20 * 256 && r2 == -20 * 256, "dsp: PCM8 estéreo: os dois canais, cada amostra de 8 bits vale <<8");
+    #undef DSPR2
+  }
 
   /* ---- APT: Initialize, Enable, o parâmetro de "acordar" e a fonte compartilhada */
   KObj *apt = conn(n, "APT:U");

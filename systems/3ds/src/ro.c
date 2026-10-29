@@ -4,6 +4,7 @@
  *
  * Passos de LoadCRO: copiar o arquivo para o endereço do módulo, "rebasear" (todo deslocamento das tabelas vira endereço absoluto), copiar o segmento de
  * dados para o buffer que o jogo reservou, e ligar (resolver os símbolos nos dois sentidos e aplicar as relocações internas). */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -51,8 +52,18 @@ static bool str_eq_va(N3DS *n, uint32_t a, uint32_t b) {
   }
 }
 
+/* a cópia original do segmento de dados dentro da imagem do módulo (o jogo recopia pedaços dela por cima do buffer de dados quando reinicia um objeto
+ * global, e precisa encontrar lá os mesmos ponteiros): devolve 0 se o tag não aponta para o segmento de dados */
+static uint32_t data_mirror(N3DS *n, const RoModule *m, uint32_t tag) {
+  uint32_t idx = tag & 0xF;
+  if (idx >= rd(n, m->base + H_SEG_N)) return 0;
+  if (rd(n, rd(n, m->base + H_SEG) + 12 * idx + 8) != SEG_DATA) return 0;
+  uint32_t img = rd(n, m->base + H_DATA_OFF);
+  return img ? img + (tag >> 4) : 0;
+}
+
 /* aplica uma relocação: `t` = endereço a corrigir, `s` = endereço do símbolo, `a` = adendo */
-static void apply_reloc(N3DS *n, uint8_t type, uint32_t t, uint32_t s, uint32_t a) {
+static void apply_reloc_raw(N3DS *n, uint8_t type, uint32_t t, uint32_t s, uint32_t a) {
   uint32_t v = s + a;
   switch (type) {
   case RT_ABS32: wr(n, t, v); break;
@@ -66,15 +77,24 @@ static void apply_reloc(N3DS *n, uint8_t type, uint32_t t, uint32_t s, uint32_t 
     sys_write(n, t, b, 4);
     break;
   }
-  default: break; /* R_ARM_NONE e tipos que nenhum jogo usou */
+  default: if (n->trace_services && type) fprintf(stderr, "ro: relocação de tipo %u não tratada em %08X", type, t), fputc(10, stderr); break; /* R_ARM_NONE e tipos que nenhum jogo usou */
   }
+}
+
+static void apply_reloc(N3DS *n, uint8_t type, uint32_t t, uint32_t s, uint32_t a) { apply_reloc_raw(n, type, t, s, a); }
+
+/* relocação com o alvo dado por um tag de segmento: também na cópia original dos dados */
+static void apply_at_tag(N3DS *n, const RoModule *m, uint8_t type, uint32_t tag, uint32_t s, uint32_t a) {
+  apply_reloc(n, type, tag_addr(n, m, tag), s, a);
+  uint32_t mir = data_mirror(n, m, tag);
+  if (mir) apply_reloc(n, type, mir, s, a);
 }
 
 /* uma "leva" de relocações em `m` (entradas de 12 bytes: alvo, tipo, fim da leva, resolvida, adendo) com o símbolo em `s` */
 static void apply_batch(N3DS *n, const RoModule *m, uint32_t batch, uint32_t s) {
   uint32_t e = batch;
   for (int guard = 0; guard < 100000; guard++, e += 12) {
-    apply_reloc(n, rd8(n, e + 4), tag_addr(n, m, rd(n, e)), s, rd(n, e + 8));
+    apply_at_tag(n, m, rd8(n, e + 4), rd(n, e), s, rd(n, e + 8));
     if (rd8(n, e + 5)) break;
   }
   uint8_t one = 1;
@@ -143,9 +163,22 @@ static void link_module(N3DS *n, RoModule *nm) {
   uint32_t t = rd(n, nm->base + H_INTREL), cnt = rd(n, nm->base + H_INTREL_N);
   for (uint32_t i = 0; i < cnt; i++) {
     uint32_t e = t + 12 * i;
-    apply_reloc(n, rd8(n, e + 4), tag_addr(n, nm, rd(n, e)), seg_addr(n, nm, rd8(n, e + 5)), rd(n, e + 8));
+    apply_at_tag(n, nm, rd8(n, e + 4), rd(n, e), seg_addr(n, nm, rd8(n, e + 5)), rd(n, e + 8));
   }
   nm->linked = true;
+  if (n->trace_services) { /* o que ficou sem símbolo (do módulo novo e do estático) */
+    const RoModule *chk[2] = {nm, n->ro_crs};
+    for (int k = 0; k < 2; k++) {
+      if (!chk[k]) continue;
+      uint32_t t2 = rd(n, chk[k]->base + H_IMPN), c2 = rd(n, chk[k]->base + H_IMPN_N);
+      int missing = 0;
+      for (uint32_t i = 0; i < c2; i++) {
+        uint32_t batch = rd(n, t2 + 8 * i + 4);
+        if (batch && !batch_done(n, batch)) { if (missing < 8) { char nmb[100]; sys_read(n, rd(n, t2 + 8 * i), nmb, 99); nmb[99] = 0; fprintf(stderr, "ro: sem resolver (%s): %s", k ? "estático" : "módulo", nmb), fputc(10, stderr); } missing++; }
+      }
+      if (missing) fprintf(stderr, "ro: %d importações sem resolver no %s", missing, k ? "estático" : "módulo"), fputc(10, stderr);
+    }
+  }
 }
 
 /* copia o arquivo para o endereço do módulo, converte os deslocamentos em endereços e entrega o segmento de dados/bss */
@@ -191,6 +224,17 @@ static uint32_t load_image(N3DS *n, RoModule *m, uint32_t buf, uint32_t addr, ui
   for (uint32_t i = 0; i < cnt; i++) rebase_word(n, t + 8 * i + 4, addr);
   t = rd(n, addr + H_STATA); cnt = rd(n, addr + H_STATA_N);
   for (uint32_t i = 0; i < cnt; i++) rebase_word(n, t + 8 * i + 4, addr);
+  if (n->trace_services) { /* o que o módulo é e de quem importa */
+    char nm[40] = {0};
+    sys_read(n, rd(n, addr + H_MODNAME), nm, 39);
+    fprintf(stderr, "ro: módulo \"%s\" em %08X (%u bytes): %u nomeadas, %u por índice, %u anônimas, %u reloc. internas", nm, addr, size, rd(n, addr + H_IMPN_N), rd(n, addr + H_IMPI_N), rd(n, addr + H_IMPA_N), rd(n, addr + H_INTREL_N)), fputc(10, stderr);
+    uint32_t mt = rd(n, addr + H_IMPMOD), mc = rd(n, addr + H_IMPMOD_N);
+    for (uint32_t i = 0; i < mc; i++) {
+      char mn[40] = {0};
+      sys_read(n, rd(n, mt + 20 * i), mn, 39);
+      fprintf(stderr, "ro:   importa de \"%s\": %u por índice, %u anônimos", mn, rd(n, mt + 20 * i + 8), rd(n, mt + 20 * i + 16)), fputc(10, stderr);
+    }
+  }
   return RO_OK;
 }
 
@@ -221,7 +265,7 @@ void ldr_request(Cpu *c, KObj *s, uint32_t *cmd) {
       uint32_t t = rd(n, m->base + H_INTREL), cnt = rd(n, m->base + H_INTREL_N);
       for (uint32_t i = 0; i < cnt; i++) {
         uint32_t e = t + 12 * i;
-        apply_reloc(n, rd8(n, e + 4), tag_addr(n, m, rd(n, e)), seg_addr(n, m, rd8(n, e + 5)), rd(n, e + 8));
+        apply_at_tag(n, m, rd8(n, e + 4), rd(n, e), seg_addr(n, m, rd8(n, e + 5)), rd(n, e + 8));
       }
       m->linked = true;
     }

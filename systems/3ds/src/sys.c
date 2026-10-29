@@ -20,6 +20,7 @@ void n3ds_free(N3DS *n) {
   free(n->romfs_dm); free(n->romfs_fm);
   rom_close(&n->rom);
   n3ds_mem_free(n);
+  dsp_free(n);
   fsstore_save(n);
   fsstore_free(n);
   free(n->sys_romfs[0]); free(n->sys_romfs[1]);
@@ -94,10 +95,18 @@ void n3ds_set_parallel(N3DS *n, void (*pf)(void (*fn)(void *, int), void *ctx, i
 
 void n3ds_set_clock(N3DS *n, int64_t offset, bool set) { n->clock_offset = offset; n->clock_set = set; }
 
-int n3ds_take_audio(N3DS *n, int16_t *out, int max_frames) { (void)n; (void)out; (void)max_frames; return 0; }
 
 void n3ds_run_frame(N3DS *n) {
-  kernel_run(n, FRAME_CYCLES);
+  /* o quadro é cortado nos instantes dos quadros de áudio do DSP (a cada 160 amostras) */
+  uint64_t left = FRAME_CYCLES;
+  while (left) {
+    if (!n->audio_next) n->audio_next = AUDIO_TICK_CYCLES;
+    uint64_t slice = left < n->audio_next ? left : n->audio_next;
+    kernel_run(n, slice);
+    n->audio_next -= slice;
+    left -= slice;
+    if (!n->audio_next) dsp_tick(n);
+  }
   services_vblank(n);
   n->frames++;
 }

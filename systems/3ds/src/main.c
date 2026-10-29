@@ -20,6 +20,10 @@ static bool log_touch; /* --log-touch: imprime cada mudança do toque (usado par
 typedef struct { int frame, hold; Buttons mask; } Press;
 typedef struct { int frame, hold, x, y; } Touch;
 typedef struct { int frame; const char *path; } Shot;
+static const char *wav_path; /* --wav: grava o som do modo sem janela (32728 Hz, estéreo, até 2 minutos) */
+static int16_t *wav_buf;
+static int wav_n;
+enum { WAV_MAX = 32728 * 120 };
 
 /* Laço paralelo para a rasterização da GPU: threads de trabalho fixas, que pegam os índices de um trabalho um a um; a thread do motor também trabalha. */
 typedef struct { void (*fn)(void *, int); void *ctx; int count, next, done; } PoolJob;
@@ -106,8 +110,21 @@ static void write_ppm(N3DS *n, const char *path) {
   fclose(f);
 }
 
+static void wav_write(void) {
+  if (!wav_path || !wav_buf) return;
+  FILE *f = fopen(wav_path, "wb");
+  if (!f) { perror(wav_path); return; }
+  uint32_t bytes = (uint32_t)wav_n * 4, rate = 32728, br = 32728 * 4, f16 = 16, sz = 36 + bytes;
+  uint16_t pcm = 1, ch = 2, ba = 4, bits = 16;
+  fwrite("RIFF", 1, 4, f); fwrite(&sz, 4, 1, f); fwrite("WAVEfmt ", 1, 8, f); fwrite(&f16, 4, 1, f); fwrite(&pcm, 2, 1, f); fwrite(&ch, 2, 1, f);
+  fwrite(&rate, 4, 1, f); fwrite(&br, 4, 1, f); fwrite(&ba, 2, 1, f); fwrite(&bits, 2, 1, f); fwrite("data", 1, 4, f); fwrite(&bytes, 4, 1, f);
+  fwrite(wav_buf, 4, (size_t)wav_n, f);
+  fclose(f);
+}
+
 static int headless(N3DS *n, int frames, Press *p, int np, Touch *t, int nt, Shot *s, int ns) {
   Buttons keys = 0;
+  if (wav_path) wav_buf = malloc((size_t)WAV_MAX * 4);
   for (int f = 0; f < frames && !n->exited; f++) {
     for (int i = 0; i < np; i++) {
       if (f == p[i].frame) keys |= p[i].mask;
@@ -118,8 +135,10 @@ static int headless(N3DS *n, int frames, Press *p, int np, Touch *t, int nt, Sho
     for (int i = 0; i < nt; i++) if (f >= t[i].frame && f < t[i].frame + t[i].hold) { td = true; tx = t[i].x; ty = t[i].y; }
     n3ds_set_input(n, keys, 0, 0, td, tx, ty);
     n3ds_run_frame(n);
+    if (wav_buf) { int16_t tmp[2 * 2048]; int k; while ((k = n3ds_take_audio(n, tmp, 2048)) > 0) { if (wav_n + k < WAV_MAX) memcpy(wav_buf + 2 * wav_n, tmp, (size_t)k * 4); wav_n += k; } }
     for (int i = 0; i < ns; i++) if (f == s[i].frame) write_ppm(n, s[i].path);
   }
+  wav_write();
   fprintf(stderr, "ran %llu frames, pc=%08X exited=%d\n", (unsigned long long)n->frames, n->thread[0].used ? n->thread[0].cpu.r[15] : 0, n->exited ? 1 : 0);
   int rc = 0;
   if (n->warn[0]) { fprintf(stderr, "%s\n", n->warn); rc = 1; }
@@ -402,6 +421,7 @@ int main(int argc, char **argv) {
     const char *a = argv[i];
     if (!strcmp(a, "--headless")) hl = true;
     else if (!strcmp(a, "--trace")) trace = true;
+    else if (!strcmp(a, "--wav") && i + 1 < argc) wav_path = argv[++i];
     else if (!strcmp(a, "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
     else if (!strcmp(a, "--scale") && i + 1 < argc) scale = scale_arg(argv[++i]);
     else if (!strcmp(a, "--save") && i + 1 < argc) sav = argv[++i];

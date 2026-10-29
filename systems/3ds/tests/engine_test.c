@@ -973,6 +973,17 @@ static void test_services(void) {
     uint8_t px3[3];
     sys_read(n, Y + 0x1000, px3, 3);
     CHECK(px3[0] == 0 && px2[0] == 255 && px2[1] == 255, "y2r: com blocos 8x8 o pixel (0,0) fica no bloco 0 e o (8,0) no bloco 1");
+    { /* o pixel (0,1) fica na posição 2 do bloco (ordem de Morton) e não na 16 (linha a linha) */
+      yp[16] = 16; sys_write(n, Y, yp, sizeof yp);
+      uint32_t bkm[64] = {0x00070040, 1}; req(n, y2r, bkm);
+      uint32_t o2[64] = {0x00030040, 1}; req(n, y2r, o2);
+      uint32_t rcm[64] = {0x00180102, Y + 0x1000, 16 * 8 * 3, 48, 0}; req(n, y2r, rcm);
+      req(n, y2r, go);
+      uint8_t m2[3], m16[3];
+      sys_read(n, Y + 0x1000 + 3 * 2, m2, 3); sys_read(n, Y + 0x1000 + 3 * 16, m16, 3);
+      CHECK(m2[0] == 0 && m16[0] == 255, "y2r: em blocos 8x8 o pixel (0,1) vai para a posição 2 (Morton)");
+      yp[16] = 235; sys_write(n, Y, yp, sizeof yp);
+    }
     uint32_t cu[64] = {0x00220040, 0x80}; req(n, y2r, cu);
     uint32_t o0[64] = {0x00030040, 0}; req(n, y2r, o0);
     uint32_t bk0[64] = {0x00070040, 0}; req(n, y2r, bk0);

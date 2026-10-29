@@ -356,7 +356,10 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
     double spd = speed_factor(&cfg, turbo_on);
 
     n3ds_run_frame(n);
+    static int16_t snd[2 * 2048];
+    int snd_n = n3ds_take_audio(n, snd, 2048);
     n3ds_take_audio(n, NULL, 0);
+    apply_volume(snd, snd_n, cfg.volume);
       if (max_frames && ++nframes >= (unsigned long)max_frames) running = false;
     else if (!max_frames) nframes++;
     int every = isfinite(spd) ? (int)(spd / 2) : 8;
@@ -370,7 +373,22 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
       }
       SDL_RenderPresent(ren);
     }
-    if (isfinite(spd)) {
+    if (!isfinite(spd)) { /* Máx: sem limite de velocidade e sem som */
+      if (dev && isfinite(prev_spd)) SDL_ClearQueuedAudio(dev);
+    } else if (dev) {
+      if ((spd == 1.0) != (prev_spd == 1.0) || !isfinite(prev_spd)) resampler_reset(&rs);
+      if (spd == 1.0) {
+        SDL_QueueAudio(dev, snd, (Uint32)snd_n * 4);
+      } else { /* o som acompanha a velocidade (mais agudo e rápido no turbo, mais grave e lento na câmera lenta) */
+        static int16_t out[2 * 4096];
+        int k = resampler_run(&rs, snd, snd_n, spd, out, 4096);
+        SDL_QueueAudio(dev, out, (Uint32)k * 4);
+      }
+      /* o áudio é o relógio: espera a fila baixar para ~3 quadros de som normais (uns 50 ms) */
+      Uint32 limit = spd >= 1 ? 40 : 40 + (Uint32)(2000.0 / (60.0 * spd)), t0 = SDL_GetTicks();
+      Uint32 target = (Uint32)(4 * fmax(3 * 547, 3 * 547 / spd));
+      while (SDL_GetQueuedAudioSize(dev) > target && SDL_GetTicks() - t0 < limit) SDL_Delay(1);
+    } else {
       next += (Uint64)(frame_s / spd * freq);
       Uint64 now = SDL_GetPerformanceCounter();
       if (next > now) SDL_Delay((Uint32)((next - now) * 1000 / freq));

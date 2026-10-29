@@ -110,4 +110,5 @@ void n3ds_run_frame(N3DS *n) {
   }
   services_vblank(n);
   n->frames++;
+  if (n->trace_services) fprintf(stderr, "[quadro] %llu\n", (unsigned long long)n->frames);
 }

@@ -127,6 +127,11 @@ void kobj_signal(N3DS *n, KObj *o) {
 Thread *kernel_create_thread(N3DS *n, uint32_t entry, uint32_t arg, uint32_t stack_top, int prio, int core) {
   Thread *t = NULL;
   for (int i = 0; i < MAX_THREADS; i++) if (!n->thread[i].used) { t = &n->thread[i]; break; }
+  /* sem lugar: a vaga de uma thread que terminou e cujo handle o jogo já fechou (só resta a referência do próprio kernel) volta a servir */
+  for (int i = 0; i < MAX_THREADS && !t; i++) {
+    Thread *d = &n->thread[i];
+    if (d->used && d->state == TS_DEAD && (!d->obj || d->obj->refs <= 1)) { free(d->obj); d->obj = NULL; d->used = false; t = d; }
+  }
   if (!t) return NULL;
   memset(t, 0, sizeof *t);
   t->used = true;
@@ -385,6 +390,7 @@ void kernel_svc(Cpu *c, uint32_t num) {
   case 0x09: thread_exit(n, t); return; /* ExitThread */
   case 0x0A: { /* SleepThread: r0:r1 = nanossegundos */
     int64_t ns = (int64_t)((uint64_t)c->r[0] | ((uint64_t)c->r[1] << 32));
+    if (n->trace_services) fprintf(stderr, "[sleep] t%d lr=%08X pc=%08X ns=%lld\n", t->id, c->r[14], c->r[15], (long long)ns);
     if (ns <= 0) { t->rr = ++n->rr_counter; CPU_STOP(c); break; }
     t->state = TS_SLEEP;
     t->wake_at = n->now + ns_to_ticks(ns);

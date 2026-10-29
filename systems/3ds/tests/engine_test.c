@@ -455,6 +455,17 @@ static void test_services(void) {
   CHECK(req(n, cfg, other) == 0 && sys_rd32(n, BUF + 0x400) == 0, "cfg:u: um bloco desconhecido vem zerado");
   uint32_t reg[64] = {0x00020000};
   CHECK(req(n, cfg, reg) == 0 && reg[2] == 1, "cfg:u: região dos EUA");
+  uint32_t ster[64] = {0x00010082, 32, 0x00050005, (32 << 4) | 0xC, BUF + 0x400};
+  sys_write(n, BUF + 0x400, "UUUU", 4);
+  CHECK(req(n, cfg, ster) == 0 && sys_rd32(n, BUF + 0x400) == 0x42780000 && sys_rd32(n, BUF + 0x40C) == 0x423851EC && sys_rd32(n, BUF + 0x41C) == 0x41AC8F5C, "cfg:u: os ajustes estereoscópicos (8 floats) não vêm zerados");
+  { /* sem vaga: a de uma thread que terminou (e sem handle aberto) é reaproveitada, senão o jogo que cria threads o tempo todo para no 64º */
+    int filled[MAX_THREADS], nf = 0;
+    for (int i = 0; i < MAX_THREADS; i++) if (!n->thread[i].used) { n->thread[i].used = true; n->thread[i].state = TS_DEAD; n->thread[i].obj = NULL; filled[nf++] = i; }
+    Thread *nt = kernel_create_thread(n, 0x00100000, 0, VA_STACK_TOP, 0x30, 0);
+    CHECK(nf > 0 && nt != NULL, "kernel: com a tabela cheia de threads mortas, criar outra reaproveita uma vaga");
+    if (nt) { int slot = (int)((nt->tls_va - VA_TLS) / TLS_SLOT); n->tls_used[slot] = 0; nt->used = false; nt->state = TS_DEAD; }
+    for (int i = 0; i < nf; i++) { n->thread[filled[i]].used = false; }
+  }
 
   /* ---- fs:USER: o cartão SD existe (os jogos de 7ª geração dão erro fatal sem ele) */
   uint32_t sd[64] = {0x08170000};
@@ -922,8 +933,9 @@ static void test_services(void) {
     uint32_t c1[64] = {0x00010040, 1}; CHECK(req(n, y2r, c1) == 0, "y2r: SetInputFormat");
     uint32_t c2[64] = {0x00030040, 1}; req(n, y2r, c2);
     uint32_t c3[64] = {0x00070040, 0}; req(n, y2r, c3);
-    uint32_t c4[64] = {0x001B0040, 16}; req(n, y2r, c4);
-    uint32_t c5[64] = {0x001D0040, 8}; req(n, y2r, c5);
+    uint32_t c3b[64] = {0x00200040, 2}; req(n, y2r, c3b); /* BT.601 de faixa limitada */
+    uint32_t c4[64] = {0x001A0040, 16}; req(n, y2r, c4);
+    uint32_t c5[64] = {0x001C0040, 8}; req(n, y2r, c5);
     uint32_t s1[64] = {0x00100102, Y, 128, 16, 0}; req(n, y2r, s1);
     uint32_t s2[64] = {0x00110102, Y + 0x100, 32, 8, 0}; req(n, y2r, s2);
     uint32_t s3[64] = {0x00120102, Y + 0x200, 32, 8, 0}; req(n, y2r, s3);
@@ -945,7 +957,7 @@ static void test_services(void) {
     uint8_t px3[3];
     sys_read(n, Y + 0x1000, px3, 3);
     CHECK(px3[0] == 0 && px2[0] == 255 && px2[1] == 255, "y2r: com blocos 8x8 o pixel (0,0) fica no bloco 0 e o (8,0) no bloco 1");
-    uint32_t cu[64] = {0x00230040, 0x80}; req(n, y2r, cu);
+    uint32_t cu[64] = {0x00220040, 0x80}; req(n, y2r, cu);
     uint32_t o0[64] = {0x00030040, 0}; req(n, y2r, o0);
     uint32_t bk0[64] = {0x00070040, 0}; req(n, y2r, bk0);
     uint32_t rc3[64] = {0x00180102, Y + 0x2000, 16 * 8 * 4, 64, 0}; req(n, y2r, rc3);
@@ -953,6 +965,32 @@ static void test_services(void) {
     uint8_t px4[8];
     sys_read(n, Y + 0x2000 + 4, px4, 4);
     CHECK(px4[0] == 0x80 && px4[1] == 255 && px4[2] == 255 && px4[3] == 255, "y2r: RGB32 traz o alfa configurado");
+    /* os quatro conjuntos de coeficientes: BT.709 de faixa total com Y=100, U=128, V=200 */
+    memset(yp, 100, sizeof yp); memset(vp, 200, sizeof vp);
+    sys_write(n, Y, yp, sizeof yp); sys_write(n, Y + 0x200, vp, sizeof vp);
+    uint32_t o1[64] = {0x00030040, 1}; req(n, y2r, o1);
+    uint32_t rc4[64] = {0x00180102, Y + 0x3000, 16 * 8 * 3, 48, 0}; req(n, y2r, rc4);
+    int expect[4][3] = {{(256 * 100 + 359 * 72 + 128) >> 8, (256 * 100 - 183 * 72 + 128) >> 8, 100}, {213, 66, 100}, {(298 * 84 + 409 * 72 + 128) >> 8, (298 * 84 - 208 * 72 + 128) >> 8, (298 * 84 + 128) >> 8}, {(298 * 84 + 459 * 72 + 128) >> 8, (298 * 84 - 136 * 72 + 128) >> 8, (298 * 84 + 128) >> 8}};
+    for (int m = 0; m < 4; m++) {
+      uint32_t sc[64] = {0x00200040, (uint32_t)m}; req(n, y2r, sc);
+      req(n, y2r, go);
+      uint8_t q[3];
+      sys_read(n, Y + 0x3000, q, 3);
+      CHECK(q[0] == expect[m][2] && q[1] == expect[m][1] && q[2] == expect[m][0], "y2r: coeficiente %d (%d %d %d)", m, q[2], q[1], q[0]);
+    }
+    /* o plano Y chega em pedaços de 16 bytes com 16 bytes de intervalo na memória (largura 16 guardada em linhas de 32), e o resultado também sai com intervalos */
+    { uint8_t line[32];
+      for (int r = 0; r < 8; r++) { memset(line, 0xAA, sizeof line); memset(line, 20 + r * 20, 16); sys_write(n, Y + 0x800 + 32 * (uint32_t)r, line, 32); }
+      memset(vp, 128, sizeof vp); sys_write(n, Y + 0x200, vp, sizeof vp);
+      uint32_t sc2[64] = {0x00200040, 2}; req(n, y2r, sc2);
+      uint32_t sg[64] = {0x00100102, Y + 0x800, 128, 16, 16}; req(n, y2r, sg);
+      uint32_t rg[64] = {0x00180102, Y + 0x2800, 16 * 8 * 3, 48, 16}; req(n, y2r, rg);
+      memset(ybuf + 0x2800, 0x55, 0x400);
+      req(n, y2r, go);
+      uint8_t a0[3], a7[3], j[3];
+      sys_read(n, Y + 0x2800, a0, 3); sys_read(n, Y + 0x2800 + 48 + 16 + 48 * 6 + 16 * 6 + 3 * 5, a7, 3); sys_read(n, Y + 0x2800 + 48, j, 3);
+      CHECK(a0[0] == ((298 * 4 + 128) >> 8) && a0[2] == a0[0] && a7[0] == ((298 * 144 + 128) >> 8) && j[0] == 0x55, "y2r: entrada e saída em pedaços com intervalo entre eles (%d %d %d)", a0[0], a7[0], j[0]);
+    }
   }
 
   /* ---- hid:USER: os eventos de pad e de toque disparam a cada quadro e o índice da entrada mais recente avança */

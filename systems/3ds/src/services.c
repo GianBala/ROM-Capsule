@@ -796,6 +796,7 @@ static void fsfile_request(Cpu *c, KObj *s, uint32_t *cmd) {
   case 0x0802: { /* Read(deslocamento de 64 bits, tamanho, buffer): devolve quantos bytes leu */
     uint64_t pos = cmd[1] | ((uint64_t)cmd[2] << 32);
     uint32_t want = cmd[3], dst = cmd[5], desc = cmd[4], done = 0;
+    if (n->trace_services) fprintf(stderr, "[fs:file] Read off=%llX pos=%llX tam=%X arquivo=%llX/%llX\n", (unsigned long long)s->f_off, (unsigned long long)pos, want, (unsigned long long)s->f_off, (unsigned long long)s->f_size);
     if (pos > s->f_size) want = 0;
     else if (want > s->f_size - pos) want = (uint32_t)(s->f_size - pos);
     static uint8_t tmp[1 << 16];
@@ -806,6 +807,7 @@ static void fsfile_request(Cpu *c, KObj *s, uint32_t *cmd) {
       if (!sys_write(n, dst + done, tmp, k)) break;
       done += k;
     }
+    if (n->trace_services && done != cmd[3]) fprintf(stderr, "[fs:file] Read INCOMPLETA pedido=%X lido=%X\n", cmd[3], done);
     reply(cmd, id, 2, 2, done == want ? RES_OK : 0xE0E046BEu);
     cmd[2] = done;
     cmd[3] = desc;
@@ -819,7 +821,7 @@ static void fsfile_request(Cpu *c, KObj *s, uint32_t *cmd) {
 
 /* cfg:u: os blocos de configuração do console. Os valores são os de um console americano em inglês (as ROMs deste projeto são todas dos EUA); os
  * IDs de comando e de bloco são da documentação pública (3dbrew). O que o jogo pede e não está aqui devolve zeros. */
-enum { CFG_BLK_LANGUAGE = 0x000A0002, CFG_LANG_ENGLISH = 1, CFG_REGION_USA = 2 };
+enum { CFG_BLK_STEREO = 0x00050005, CFG_BLK_LANGUAGE = 0x000A0002, CFG_LANG_ENGLISH = 1, CFG_REGION_USA = 2 };
 
 static void cfg_request(Cpu *c, KObj *s, uint32_t *cmd) {
   N3DS *n = c->sys;
@@ -832,6 +834,10 @@ static void cfg_request(Cpu *c, KObj *s, uint32_t *cmd) {
     memset(buf, 0, sizeof buf);
     if (size > sizeof buf) { reply(cmd, id, 1, 0, 0xE0E01BF2u); return; }
     if (blk == CFG_BLK_LANGUAGE && size >= 1) buf[0] = CFG_LANG_ENGLISH;
+    if (blk == CFG_BLK_STEREO && size >= 32) { /* ajustes da tela estereoscópica: 8 floats (62, 289, 76,6, 46,08, 10, 5, 55,58, 21,57), o que o console de referência devolve; os jogos dividem por eles na câmera */
+      static const uint32_t stereo[8] = {0x42780000, 0x43908000, 0x4299999A, 0x423851EC, 0x41200000, 0x40A00000, 0x425E51EC, 0x41AC8F5C};
+      memcpy(buf, stereo, sizeof stereo);
+    }
     if (n->trace_services) fprintf(stderr, "[cfg:u] bloco %08X, %u bytes\n", blk, size);
     sys_write(n, dst, buf, size);
     reply(cmd, id, 1, 2, RES_OK);

@@ -533,9 +533,15 @@ static void test_services(void) {
   gq[0x840] = 3;                                 /* DisplayTransfer */
   uint32_t trig[64] = {0x000C0000};
   CHECK(req(n, gsp, trig) == 0 && gq[0x801] == 0 && gq[0x800] == 2, "gsp: TriggerCmdReqQueue consome a fila de comandos");
-  CHECK(gq[1] == 0 && !gev->signaled, "gsp: as interrupções do GX ficam pendentes até o fim do quadro");
+  CHECK(gq[1] == 0 && !gev->signaled && n->gsp_due > n->now, "gsp: as interrupções do GX ainda não saem no instante do comando (ficam agendadas)");
+  n->now = n->gsp_due - 1; n->exited = false;  /* os testes de antes terminaram o processo; um ciclo antes do fim da GPU nada chegou */
+  kernel_run(n, 1);
+  CHECK(gq[1] == 0, "gsp: antes de a GPU terminar nada chega");
+  n->exited = false;
+  kernel_run(n, 1000);
+  CHECK(gq[1] == 3 && gev->signaled && !n->gsp_due, "gsp: pouco depois do comando chegam PSC0, PSC1 e PPF (a GPU é rápida; esperar o fim do quadro dobrava o tempo de cada quadro do jogo)");
   services_vblank(n);
-  CHECK(gq[1] == 5 && gev->signaled, "gsp: no fim do quadro chegam 5 interrupções e o evento dispara");
+  CHECK(gq[1] == 5 && gev->signaled, "gsp: no fim do quadro chegam os dois VBlank (5 no total)");
   CHECK(gq[0xC] == 0 && gq[0xD] == 1 && gq[0xE] == 4 && gq[0xF] == 2 && gq[0x10] == 3, "gsp: ordem PSC0, PSC1, PPF, VBlank0, VBlank1 a partir de +0xC");
   gq[1] = 0x34; gev->signaled = 0;
   services_vblank(n);

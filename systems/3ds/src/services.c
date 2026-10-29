@@ -223,7 +223,7 @@ static void apt_request(Cpu *c, KObj *s, uint32_t *cmd) {
  * então a interrupção não sai no meio do comando: fica pendente até o fim do quadro (se saísse na hora, o tratador de prioridade alta rodaria antes do
  * jogo terminar de montar as próprias estruturas e acessaria um objeto ainda nulo). */
 enum { GSPINT_PSC0 = 0, GSPINT_PSC1 = 1, GSPINT_VBLANK0 = 2, GSPINT_VBLANK1 = 3, GSPINT_PPF = 4, GSPINT_P3D = 5, GSPINT_DMA = 6 };
-enum { GSPQ_MAX = 0x34, GXQ_OFFSET = 0x800, GXQ_SLOTS = 15 };
+enum { GSPQ_MAX = 0x34, GXQ_OFFSET = 0x800, GXQ_SLOTS = 15, GSP_DELAY_CYCLES = 40000 }; /* ~150 us: o tempo que a GPU leva para terminar um comando */
 
 static void gsp_signal(N3DS *n, uint32_t irq) {
   if (!n->gsp_shm || !n->gsp_event) return; /* ninguém registrou a fila de interrupções */
@@ -261,6 +261,7 @@ static void gsp_run_commands(N3DS *n) {
     q[0] = (uint8_t)((q[0] + 1) % GXQ_SLOTS);
     q[1]--;
   }
+  if (!n->gsp_due) n->gsp_due = n->now + GSP_DELAY_CYCLES; /* a GPU termina um pouco depois, não no instante do comando */
 }
 
 static void gsp_request(Cpu *c, KObj *s, uint32_t *cmd) {
@@ -929,10 +930,15 @@ static void hid_tick(N3DS *n) {
   if (n->hid_ev[1]) kobj_signal(n, n->hid_ev[1]);
 }
 
+void services_gsp_deliver(N3DS *n) {
+  n->gsp_due = 0;
+  for (uint32_t i = 0; i < 8; i++) while (n->gsp_pend[i]) { n->gsp_pend[i]--; gsp_signal(n, i); }
+}
+
 void services_vblank(N3DS *n) {
   hid_tick(n);
   gsp_apply_framebuffers(n);
-  for (uint32_t i = 0; i < 8; i++) while (n->gsp_pend[i]) { n->gsp_pend[i]--; gsp_signal(n, i); }
+  services_gsp_deliver(n);
   gsp_signal(n, GSPINT_VBLANK0);
   gsp_signal(n, GSPINT_VBLANK1);
 }

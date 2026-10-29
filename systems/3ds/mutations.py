@@ -223,4 +223,6 @@ M = [
  ('sys-relogio-1900', 'src/sys.c', '* 1000) + 2208988800000ull', '* 1000) + 0ull'),
  ('sys-relogio-ganho', 'src/sys.c', 'sys_wr32(n, VA_SHARED + 0x50, ARM11_HZ);', 'sys_wr32(n, VA_SHARED + 0x50, 0);'),
  ('sys-relogio-deslocamento', 'src/sys.c', '(set ? offset : 0)) * 1000', '0) * 1000'),
+ ('gsp-atraso', 'src/services.c', 'if (!n->gsp_due) n->gsp_due = n->now + GSP_DELAY_CYCLES;', 'if (0) n->gsp_due = n->now + GSP_DELAY_CYCLES;'),
+ ('gsp-entrega-no-kernel', 'src/kernel.c', 'if (n->gsp_due && n->now >= n->gsp_due) services_gsp_deliver(n);', ''),
 ]

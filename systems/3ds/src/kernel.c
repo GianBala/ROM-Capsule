@@ -287,6 +287,7 @@ static uint64_t earliest_event(N3DS *n) {
     const Thread *t = &n->thread[i];
     if (t->used && (t->state == TS_SLEEP || t->state == TS_WAIT || t->state == TS_ARB) && t->wake_at < e) e = t->wake_at;
   }
+  if (n->gsp_due && n->gsp_due < e) e = n->gsp_due;
   if (n->active_timers) for (int i = 1; i < MAX_HANDLES; i++) { const KObj *o = n->handles[i]; if (o && o->type == KT_TIMER && o->fire_at && o->fire_at < e) e = o->fire_at; }
   return e;
 }
@@ -294,11 +295,13 @@ static uint64_t earliest_event(N3DS *n) {
 void kernel_run(N3DS *n, uint64_t cycles) {
   uint64_t end = n->now + cycles;
   while (n->now < end && !n->exited) {
+    if (n->gsp_due && n->now >= n->gsp_due) services_gsp_deliver(n);
     timers_fire(n);
     wake_timeouts(n);
     bool taken[MAX_THREADS] = {false};
     bool ran = false;
     uint64_t slice = end - n->now < SLICE_CYCLES ? end - n->now : SLICE_CYCLES;
+    if (n->gsp_due > n->now && n->gsp_due - n->now < slice) slice = n->gsp_due - n->now;
     for (int core = 0; core < 2; core++) {
       Thread *t = pick(n, core, taken);
       if (!t) continue;

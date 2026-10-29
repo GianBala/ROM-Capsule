@@ -229,7 +229,8 @@ struct N3DS {
   char save_path[512];           /* arquivo onde ela é gravada (vazio = só em memória) */
   char fs_prefix[16][32];        /* prefixo de cada archive gravável aberto em fs_arch */
   struct Pica *gpu;              /* estado da GPU em software (criado na primeira lista de comandos) */
-  uint8_t gsp_pend[8];           /* interrupções dos comandos GX já executados, entregues no fim do quadro (a GPU de verdade é assíncrona) */
+  uint8_t gsp_pend[8];           /* interrupções dos comandos GX já executados, entregues pouco depois (a GPU de verdade é assíncrona) */
+  uint64_t gsp_due;              /* instante (em ciclos) em que as interrupções pendentes saem; 0 = nenhuma agendada */
   KObj *dsp_sem;                 /* evento do semáforo do DSP (GetSemaphoreEventHandle) */
   KObj *dsp_pipe_ev[4];          /* eventos de interrupção registrados por RegisterInterruptEvents (canal do pipe 0 a 3) */
   uint8_t dsp_pipe[64];          /* o que o "DSP" devolve ao ler o pipe do protocolo de áudio (canal 2) */
@@ -331,6 +332,7 @@ uint8_t *host_block_new(N3DS *n, size_t size);
 uint32_t service_connect(N3DS *n, const char *name, KObj **session_out);
 void service_request(Cpu *c, KObj *session, uint32_t *cmd); /* cmd = buffer de comando no TLS (já copiado para o host); a resposta volta nele */
 void services_vblank(N3DS *n);
+void services_gsp_deliver(N3DS *n); /* entrega as interrupções dos comandos GX pendentes */
 
 /* sistema (sys.c) */
 bool n3ds_init(N3DS *n);

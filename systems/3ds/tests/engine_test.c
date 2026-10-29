@@ -342,6 +342,8 @@ static void test_container(void) {
   remove(path);
 }
 
+static uint32_t le32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+
 /* ---------------------------------------------------------------- serviços do sistema (APT, FS, CFG) e a fonte compartilhada */
 static KObj *conn(N3DS *n, const char *name) {
   KObj *s = NULL;
@@ -405,7 +407,7 @@ static void test_services(void) {
   f = fs_open_direct(n, fs, 3, 3, "/dir", 4, &r);
   CHECK(!f && r == 0xC8804464u, "uma pasta não abre como arquivo");
   f = fs_open_direct(n, fs, 4, 3, "/main", 5, &r);
-  CHECK(!f && r == 0xC8804464u, "o archive de save ainda não existe: erro de não encontrado");
+  CHECK(!f && r == 0xC8A04554u, "o archive de save sem formatar: erro de não formatado");
 
   uint8_t selfpath[12] = {2, 0, 0, 0, '.', 'c', 'o', 'd', 'e', 0, 0, 0}; /* NCCH próprio: tipo 2 = arquivo do ExeFS, nome de 8 caracteres */
   f = fs_open_direct(n, fs, 0x2345678A, 2, selfpath, 12, &r);
@@ -597,6 +599,247 @@ static void test_services(void) {
     #undef P8
   }
 
+  /* ---- gpu: MemoryFill, DisplayTransfer, TextureCopy e a leitura das telas */
+  {
+    enum { G = 0x0B000000 };
+    static uint8_t gbuf[0x20000] __attribute__((aligned(4096)));
+    mem_map(n, G, gbuf, sizeof gbuf, PERM_R | PERM_W);
+    uint8_t t[64];
+    uint32_t mf[8] = {2, G, 0x11223344, G + 16, G + 0x100, 0xAABBCCDD, G + 0x100 + 6, 0x01010201};  /* área 0: 32 bits; área 1: 24 bits */
+    gpu_memory_fill(n, mf);
+    sys_read(n, G, t, 16);
+    CHECK(t[0] == 0x44 && t[1] == 0x33 && t[2] == 0x22 && t[3] == 0x11 && t[12] == 0x44 && t[15] == 0x11, "gpu: MemoryFill de 32 bits repete o valor");
+    sys_read(n, G + 0x100, t, 6);
+    CHECK(t[0] == 0xDD && t[1] == 0xCC && t[2] == 0xBB && t[3] == 0xDD && t[5] == 0xBB, "gpu: MemoryFill de 24 bits repete os 3 bytes baixos");
+    uint32_t mf2[8] = {2, G + 0x200, 0xA1B2C3D4, G + 0x204, G + 0x300, 0xFFFFFFFF, G + 0x304, 0x00000001};
+    gpu_memory_fill(n, mf2);
+    sys_read(n, G + 0x200, t, 6);
+    CHECK(t[0] == 0xD4 && t[1] == 0xC3 && t[2] == 0xD4 && t[3] == 0xC3 && t[4] == 0, "gpu: MemoryFill de 16 bits e o fim exclusivo");
+    sys_read(n, G + 0x300, t, 4);
+    CHECK(t[0] == 0, "gpu: a segunda área sem disparo não é preenchida");
+
+    /* DisplayTransfer: bloco 8x8 em ordem de Morton, RGBA8 -> RGB8 linear */
+    static uint8_t tiled[8 * 8 * 4];
+    for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) {
+      int mi = (x & 1) | ((y & 1) << 1) | ((x & 2) << 1) | ((y & 2) << 2) | ((x & 4) << 2) | ((y & 4) << 3);
+      tiled[mi * 4 + 3] = (uint8_t)(x * 10); tiled[mi * 4 + 2] = (uint8_t)(y * 10); tiled[mi * 4 + 1] = 7; tiled[mi * 4 + 0] = 0xFF;   /* R, G, B, A */
+    }
+    sys_write(n, G + 0x1000, tiled, sizeof tiled);
+    uint32_t dt[8] = {3, G + 0x1000, G + 0x2000, (8u << 16) | 8, (8u << 16) | 8, 0x1000, 0, 0};
+    gpu_display_transfer(n, dt);
+    uint8_t px[3];
+    sys_read(n, G + 0x2000 + 3 * (2 * 8 + 5), px, 3);
+    CHECK(px[2] == 50 && px[1] == 20 && px[0] == 7, "gpu: DisplayTransfer destila o bloco em Morton para linear (pixel 5,2) e converte para RGB8");
+    dt[5] = 0x1001; dt[2] = G + 0x3000;
+    gpu_display_transfer(n, dt);
+    sys_read(n, G + 0x3000 + 3 * (2 * 8 + 5), px, 3);
+    CHECK(px[2] == 50 && px[1] == 50 && px[0] == 7, "gpu: DisplayTransfer com inversão vertical (linha 2 vem da 5)");
+    dt[5] = 0x0002 | 0x1000; dt[2] = G + 0x4000;
+    gpu_display_transfer(n, dt);
+    sys_read(n, G + 0x4000 + 3 * ((0 * 8 + 1) * 1), px, 3);
+    CHECK(px[2] == 10 || px[2] == 0, "gpu: DisplayTransfer com saída em blocos (sem travar)");
+    uint32_t sc[8] = {3, G + 0x1000, G + 0x5000, (8u << 16) | 8, (4u << 16) | 4, 0x1000 | (2u << 24) | (0u << 8), 0, 0};
+    gpu_display_transfer(n, sc);
+    sys_read(n, G + 0x5000, px, 3);
+    CHECK(px[2] == 5 && px[1] == 5 && px[0] == 7, "gpu: DisplayTransfer com redução 2x2 promedia os quatro pixels");
+
+    /* TextureCopy: duas linhas de 16 bytes com intervalo de 16 na entrada */
+    for (int i = 0; i < 64; i++) gbuf[0x6000 - 0 + i] = (uint8_t)(i + 1);
+    uint32_t tc[8] = {4, G + 0x6000, G + 0x7000, 32, (1u << 16) | 1, 1, 0, 0};
+    gpu_texture_copy(n, tc);
+    sys_read(n, G + 0x7000, t, 32);
+    CHECK(t[0] == 1 && t[15] == 16 && t[16] == 33 && t[31] == 48, "gpu: TextureCopy respeita a largura de linha e o intervalo da entrada");
+
+    /* leitura da tela: coluna x=3 do framebuffer, baixo para cima */
+    memset(&n->fb[0], 0, sizeof n->fb[0]);
+    CHECK(!gpu_screen_rgba(n, 0, (uint32_t *)gbuf), "gpu: sem framebuffer a tela não existe");
+    n->fb[0].valid = 1; n->fb[0].addr_left = G + 0x8000; n->fb[0].stride = 240 * 3; n->fb[0].format = 1;
+    static uint8_t col[240 * 3];
+    memset(col, 0, sizeof col);
+    col[0] = 1; col[1] = 2; col[2] = 3;                          /* pixel de baixo (y = 239): B=1, G=2, R=3 */
+    col[239 * 3] = 9; col[239 * 3 + 1] = 8; col[239 * 3 + 2] = 7; /* pixel de cima (y = 0) */
+    sys_write(n, G + 0x8000 + 3 * 240 * 3, col, sizeof col);
+    static uint32_t scr[400 * 240];
+    CHECK(gpu_screen_rgba(n, 0, scr) && scr[239 * 400 + 3] == (0xFF000000u | (1u << 16) | (2u << 8) | 3u) && scr[0 * 400 + 3] == (0xFF000000u | (9u << 16) | (8u << 8) | 7u),
+          "gpu: a tela superior lê colunas do framebuffer de baixo para cima");
+  }
+
+  /* ---- pica: uma lista de comandos que desenha um triângulo vermelho com o shader de vértices (MOV, MOV, END) */
+  {
+    enum { LIST = 0x0B010000, VBUF = 0x18040000 };
+    static uint8_t lbuf[0x4000] __attribute__((aligned(4096)));
+    mem_map(n, 0x0B010000, lbuf, sizeof lbuf, PERM_R | PERM_W);
+    uint32_t *w = (uint32_t *)lbuf;
+    int nw = 0;
+    #define PUSH(val, id) do { w[nw++] = (val); w[nw++] = (id) | (0xFu << 16); } while (0)
+    #define F24(f) ({ float f_ = (f); uint32_t b_; memcpy(&b_, &f_, 4); (b_ >> 31 << 23) | ((((b_ >> 23) & 0xFF) - 127 + 63) << 16) | ((b_ >> 7) & 0xFFFF); })
+    PUSH(0x03000000, 0x11D); PUSH(0x03006000, 0x11C);                     /* cor e profundidade em VRAM */
+    PUSH((15u << 12) | 16, 0x11E); PUSH(0, 0x117); PUSH(2, 0x116);        /* 16x16, RGBA8, profundidade de 24 bits */
+    PUSH(0xF, 0x113); PUSH(3, 0x115); PUSH(3, 0x102); PUSH(0xF00, 0x107); PUSH(0, 0x100);  /* escrita ligada, operação lógica "copiar", sem teste de profundidade */
+    PUSH(F24(8.0f), 0x41); PUSH(F24(8.0f), 0x43); PUSH(0, 0x68); PUSH(1, 0x6D); PUSH(F24(0.5f), 0x4E); PUSH(F24(-1.0f), 0x4D);
+    PUSH(0, 0x40); PUSH(2, 0x4F); PUSH(0x03020100, 0x50); PUSH(0x0B0A0908, 0x51);   /* duas saídas: posição e cor */
+    PUSH(0, 0x80);                                                          /* sem texturas */
+    for (int st = 0; st < 6; st++) { static const int B[6] = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8}; PUSH(st ? 0x000F000F : 0, B[st]); PUSH(0, B[st] + 1); PUSH(0, B[st] + 2); PUSH(0, B[st] + 4); }
+    PUSH(0x03008000, 0x200); PUSH(0xFF, 0x201); PUSH(1u << 28, 0x202);
+    PUSH(0, 0x203); PUSH(0x10, 0x204); PUSH((2u << 28) | (32u << 16), 0x205);
+    PUSH(1, 0x242); PUSH(0x10, 0x2BB); PUSH(0, 0x2BA); PUSH(0, 0x25E);
+    PUSH(0, 0x2CB);
+    w[nw++] = (0x13u << 26) | (0u << 21) | (0u << 12); w[nw++] = 0x2CCu | (0xFu << 16) | (1u << 20); w[nw++] = (0x13u << 26) | (1u << 21) | (1u << 12); w[nw++] = 0; /* duas palavras de código numa escrita (extra = 1, com o preenchimento) */
+    PUSH(0x22u << 26, 0x2CC);
+    PUSH(0, 0x2D5); PUSH(0x36F, 0x2D6);
+    PUSH(3, 0x228); PUSH(0, 0x22A); PUSH(1, 0x22E);
+    #undef PUSH
+    const float verts[3][8] = {{-1, -1, 0, 1, 1, 0, 0, 1}, {1, -1, 0, 1, 1, 0, 0, 1}, {-1, 1, 0, 1, 1, 0, 0, 1}};
+    sys_write(n, 0x1F040000, verts, sizeof verts);   /* a VRAM em 0x18040000 pelo endereço virtual da VRAM */
+    n->trace_gpu = getenv("PICADBG") != NULL;
+    pica_process_list(n, LIST, (uint32_t)nw * 4);
+    n->trace_gpu = false;
+    uint8_t px[4];
+    uint32_t idx2 = ((2 >> 3) * 2 * 64 + (2 >> 3) * 64 + ((2 & 1) | ((2 & 1) << 1) | ((2 & 2) << 1) | ((2 & 2) << 2))) * 4;
+    sys_read(n, 0x1F000000 + idx2, px, 4);
+    CHECK(px[3] == 255 && px[2] == 0 && px[1] == 0 && px[0] == 255, "pica: o pixel (2,2) dentro do triângulo é vermelho opaco");
+    uint32_t idx12 = ((12 >> 3) * 2 * 64 + (12 >> 3) * 64 + ((12 & 1) | ((12 & 1) << 1) | ((12 & 2) << 1) | ((12 & 2) << 2) | ((12 & 4) << 2) | ((12 & 4) << 3))) * 4;
+    sys_read(n, 0x1F000000 + idx12, px, 4);
+    CHECK(px[3] == 0 && px[2] == 0 && px[1] == 0, "pica: o pixel (12,12) fora do triângulo fica intocado");
+    uint32_t idx210 = ((10 >> 3) * 2 * 64 + (2 >> 3) * 64 + ((2 & 2) << 1) + ((10 & 1) << 1) + ((10 & 2) << 2) + ((10 & 4) << 3)) * 4;
+    sys_read(n, 0x1F000000 + idx210, px, 4);
+    CHECK(px[3] == 255 && px[2] == 0 && px[0] == 255, "pica: o pixel (2,10), em outro bloco 8x8, também é vermelho");
+    #undef F24
+  }
+
+  /* ---- pica: um quad com textura em cada formato (todos os texels iguais) e o combinador "substituir" */
+  {
+    static uint8_t lbuf[0x4000] __attribute__((aligned(4096)));
+    static uint8_t tbuf[0x2000];
+    mem_map(n, 0x0B020000, lbuf, sizeof lbuf, PERM_R | PERM_W);
+    static const struct { int fmt; uint8_t pat[4]; int plen; uint8_t exp[4]; const char *nome; } T[] = {
+      {0, {0x80, 0x10, 0x20, 0x30}, 4, {0x30, 0x20, 0x10, 0x80}, "RGBA8"},
+      {1, {0x11, 0x22, 0x33, 0}, 3, {0x33, 0x22, 0x11, 0xFF}, "RGB8"},
+      {2, {0xFF, 0xFF, 0, 0}, 2, {0xFF, 0xFF, 0xFF, 0xFF}, "RGB5A1"},
+      {3, {0x00, 0x04, 0, 0}, 2, {0x00, 0x82, 0x00, 0xFF}, "RGB565"},
+      {4, {0xF8, 0xF0, 0, 0}, 2, {0xFF, 0x00, 0xFF, 0x88}, "RGBA4"},
+      {5, {0x40, 0x90, 0, 0}, 2, {0x90, 0x90, 0x90, 0x40}, "IA8"},
+      {7, {0x55, 0, 0, 0}, 1, {0x55, 0x55, 0x55, 0xFF}, "I8"},
+      {8, {0x77, 0, 0, 0}, 1, {0x00, 0x00, 0x00, 0x77}, "A8"},
+      {9, {0x4C, 0, 0, 0}, 1, {0x44, 0x44, 0x44, 0xCC}, "IA4"},
+      {0xA, {0xAB, 0, 0, 0}, 1, {0xAA, 0xAA, 0xAA, 0xFF}, "I4"},
+      {0xB, {0x57, 0, 0, 0}, 1, {0x00, 0x00, 0x00, 0x55}, "A4"},
+    };
+    for (size_t ti = 0; ti < sizeof T / sizeof T[0]; ti++) {
+      uint32_t *w = (uint32_t *)lbuf;
+      int nw = 0;
+      #define PUSH(val, id) do { w[nw++] = (val); w[nw++] = (id) | (0xFu << 16); } while (0)
+      #define F24(f) ({ float f_ = (f); uint32_t b_; memcpy(&b_, &f_, 4); (b_ >> 31 << 23) | ((((b_ >> 23) & 0xFF) - 127 + 63) << 16) | ((b_ >> 7) & 0xFFFF); })
+      memset(tbuf, 0, sizeof tbuf);
+      if (T[ti].fmt == 0xA || T[ti].fmt == 0xB) memset(tbuf, T[ti].pat[0], 64 * 8 / 2 / 8 * 8); /* nibbles: 64 texels = 32 bytes */
+      else for (int i = 0; i < 64 * T[ti].plen; i++) tbuf[i] = T[ti].pat[i % T[ti].plen];
+      sys_write(n, 0x1F050000, tbuf, 0x100);
+      PUSH(0x03000000, 0x11D); PUSH(0x03006000, 0x11C); PUSH((7u << 12) | 8, 0x11E); PUSH(0, 0x117); PUSH(2, 0x116);
+      PUSH(0xF, 0x113); PUSH(3, 0x115); PUSH(3, 0x102); PUSH(0xF00, 0x107); PUSH(0, 0x100);
+      PUSH(F24(4.0f), 0x41); PUSH(F24(4.0f), 0x43); PUSH(0, 0x68); PUSH(1, 0x6D); PUSH(F24(0.5f), 0x4E); PUSH(F24(-1.0f), 0x4D);
+      PUSH(0, 0x40); PUSH(3, 0x4F); PUSH(0x03020100, 0x50); PUSH(0x0B0A0908, 0x51); PUSH(0x1F1F0D0C, 0x52);
+      PUSH(1, 0x80); PUSH((8u << 16) | 8, 0x82); PUSH(0, 0x83); PUSH(0x0300A000, 0x85); PUSH((uint32_t)T[ti].fmt, 0x8E);
+      for (int st = 0; st < 6; st++) { static const int B[6] = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8}; PUSH(st ? 0x000F000F : 0x00030003, B[st]); PUSH(0, B[st] + 1); PUSH(0, B[st] + 2); PUSH(0, B[st] + 4); }
+      PUSH(0x03008000, 0x200); PUSH(0xFFF, 0x201); PUSH(2u << 28, 0x202);
+      PUSH(0, 0x203); PUSH(0x210, 0x204); PUSH((3u << 28) | (48u << 16), 0x205);
+      PUSH(2, 0x242); PUSH(0x210, 0x2BB); PUSH(0, 0x2BA); PUSH(0, 0x25E);
+      PUSH(0, 0x2CB); PUSH((0x13u << 26) | (0u << 21) | (0u << 12), 0x2CC); PUSH((0x13u << 26) | (1u << 21) | (1u << 12), 0x2CC); PUSH((0x13u << 26) | (2u << 21) | (2u << 12), 0x2CC); PUSH(0x22u << 26, 0x2CC);
+      PUSH(0, 0x2D5); PUSH(0x36F, 0x2D6);
+      PUSH(6, 0x228); PUSH(0, 0x22A); PUSH(1, 0x22E);
+      #undef PUSH
+      #undef F24
+      static const float P[4][2] = {{-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
+      static const int ORD[6] = {0, 1, 2, 2, 1, 3};
+      float verts[6][12];
+      for (int i = 0; i < 6; i++) {
+        float x = P[ORD[i]][0], y = P[ORD[i]][1];
+        float v[12] = {x, y, 0, 1, 1, 1, 1, 1, (x + 1) / 2, (y + 1) / 2, 0, 1};
+        memcpy(verts[i], v, sizeof v);
+      }
+      sys_write(n, 0x1F040000, verts, sizeof verts);
+      pica_process_list(n, 0x0B020000, (uint32_t)nw * 4);
+      uint32_t mi = (3 & 1) | ((3 & 1) << 1) | ((3 & 2) << 1) | ((3 & 2) << 2);
+      uint8_t px[4];
+      sys_read(n, 0x1F000000 + mi * 4, px, 4);
+      CHECK(px[3] == T[ti].exp[0] && px[2] == T[ti].exp[1] && px[1] == T[ti].exp[2] && px[0] == T[ti].exp[3], "pica: textura %s renderizada com o combinador substituir (%02X%02X%02X%02X)", T[ti].nome, px[3], px[2], px[1], px[0]);
+    }
+  }
+
+  /* ---- fs: os archives graváveis (SaveData, ExtSaveData) */
+  {
+    char pre[32], ext[32];
+    uint8_t none[1] = {0};
+    static const uint8_t EXTID_[12] = {1, 0, 0, 0, 0x48, 0x16, 0, 0, 0, 0, 0, 0};
+    #define EXTID EXTID_
+    CHECK(fsstore_open_archive(n, 4, none, 0, pre, sizeof pre) == 0xC8A04554u, "save: sem formatar, o SaveData responde \"não formatado\"");
+    CHECK(fsstore_format(n, 4, none, 0, 10, 20) == 0 && fsstore_open_archive(n, 4, none, 0, pre, sizeof pre) == 0, "save: formatar cria o archive");
+    uint32_t fi[3] = {0, 0, 0};
+    CHECK(fsstore_format_info(n, pre, fi) && fi[1] == 10 && fi[2] == 20, "save: a informação de formato guarda pastas e arquivos");
+    CHECK(fsstore_create_file(n, pre, "/main", 16) == 0 && fsstore_create_file(n, pre, "/main", 16) == 0xC82044BEu, "save: criar um arquivo que já existe é erro");
+    uint32_t err = 0, got = 0;
+    int node = fsstore_open_file(n, pre, "/main", 2, &err);
+    uint8_t data[8] = {1, 2, 3, 4, 5, 6, 7, 8}, back[8] = {0};
+    CHECK(node >= 0 && fsstore_size(n, node) == 16, "save: o arquivo tem o tamanho pedido");
+    CHECK(fsstore_write(n, node, 12, data, 8, &got) == 0 && fsstore_size(n, node) == 20, "save: escrever depois do fim aumenta o arquivo");
+    CHECK(fsstore_read(n, node, 12, back, 8, &got) == 0 && got == 8 && !memcmp(back, data, 8), "save: a leitura devolve o que foi escrito");
+    CHECK(fsstore_read(n, node, 100, back, 8, &got) == 0 && got == 0, "save: ler depois do fim devolve 0 bytes");
+    CHECK(fsstore_open_file(n, pre, "/nada", 1, &err) < 0 && err == 0xC8804464u, "save: abrir sem criar um arquivo que não existe é erro");
+    CHECK(fsstore_open_file(n, pre, "/novo", 4, &err) >= 0, "save: abrir com a flag de criar cria o arquivo");
+    CHECK(fsstore_create_dir(n, pre, "/dir") == 0 && fsstore_create_file(n, pre, "/dir/a", 4) == 0, "save: pasta e arquivo dentro dela");
+    CHECK(fsstore_create_file(n, pre, "/x/y", 4) == 0xC8804464u, "save: a pasta pai precisa existir");
+    CHECK(fsstore_delete(n, pre, "/dir", true, false) == 0xC82044B1u, "save: apagar pasta com conteúdo exige o modo recursivo");
+    char nm[64]; bool isd = false; uint64_t sz = 0;
+    CHECK(fsstore_list(n, pre, "/", 0, nm, sizeof nm, &isd, &sz) == 1, "save: a pasta raiz lista os arquivos");
+    CHECK(fsstore_rename(n, pre, "/dir", "/pasta", true) == 0 && fsstore_open_file(n, pre, "/pasta/a", 1, &err) >= 0, "save: renomear uma pasta leva o conteúdo");
+    CHECK(fsstore_delete(n, pre, "/pasta", true, true) == 0 && fsstore_open_file(n, pre, "/pasta/a", 1, &err) < 0, "save: apagar a pasta recursivamente");
+    CHECK(fsstore_open_archive(n, 6, EXTID, 12, ext, sizeof ext) == 0xC8804478u, "save: o ExtSaveData que não existe dá o erro próprio");
+    CHECK(fsstore_format(n, 6, EXTID, 12, 15, 829) == 0 && fsstore_open_archive(n, 6, EXTID, 12, ext, sizeof ext) == 0, "save: criar o ExtSaveData e abrir");
+    CHECK(strcmp(ext, pre) != 0, "save: cada archive tem o seu prefixo");
+    static const uint8_t EXTID_HI[12] = {1, 0, 0, 0, 0x48, 0x16, 0, 0, 1, 0, 0, 0};
+    CHECK(fsstore_open_archive(n, 6, EXTID_HI, 12, ext, sizeof ext) == 0xC8804478u, "save: o ExtSaveData com a mesma parte baixa do id e outra parte alta é outro archive");
+    /* persistência: grava num arquivo, esquece tudo e relê */
+    n3ds_set_save_path(n, "build/3ds/teste_save.bin");
+    remove("build/3ds/teste_save.bin");
+    fsstore_write(n, node, 0, data, 8, &got);
+    fsstore_save(n);
+    FILE *chk = fopen("build/3ds/teste_save.bin", "rb");
+    CHECK(chk != NULL, "save: o arquivo do save foi gravado");
+    if (chk) fclose(chk);
+    n3ds_set_save_path(n, "build/3ds/teste_save.bin");
+    node = fsstore_open_file(n, pre, "/main", 1, &err);
+    memset(back, 0, 8);
+    CHECK(node >= 0 && fsstore_read(n, node, 0, back, 8, &got) == 0 && !memcmp(back, data, 8) && fsstore_size(n, node) == 20, "save: o conteúdo volta depois de reler o arquivo");
+    remove("build/3ds/teste_save.bin");
+    n3ds_set_save_path(n, "");
+    #undef EXTID
+  }
+
+  /* ---- fs: o mesmo fluxo pelo IPC (OpenArchive, CreateFile com caminho UTF-16, OpenFile, Write, Read) */
+  {
+    uint8_t ap[1] = {0};
+    sys_write(n, BUF + 0x600, ap, 0);
+    fsstore_format(n, 4, ap, 0, 1, 1);
+    uint32_t oa2[64] = {0x080C00C2, 4, 1, 0, 0x00000002, BUF + 0x600};
+    CHECK(req(n, fs, oa2) == 0 && oa2[2] >= 1, "save/ipc: OpenArchive do SaveData formatado");
+    uint32_t slot2 = oa2[2];
+    const uint16_t path16[] = {'/', 'a', 'b', 0};
+    sys_write(n, BUF + 0x700, path16, sizeof path16);
+    uint32_t cf[64] = {0x08080204, 0, slot2, 0, 4, 8, 0, 32, 0, (8 << 14) | 2, BUF + 0x700};
+    CHECK(req(n, fs, cf) == 0, "save/ipc: CreateFile (UTF-16) cria o arquivo de 32 bytes");
+    uint32_t cf2[64] = {0x08080204, 0, slot2, 0, 4, 8, 0, 32, 0, (8 << 14) | 2, BUF + 0x700};
+    CHECK(req(n, fs, cf2) == 0xC82044BEu, "save/ipc: CreateFile de novo dá \"já existe\"");
+    uint32_t of3[64] = {0x08020280, 0, slot2, 0, 4, 8, 3, 0, (8 << 14) | 2, BUF + 0x700};
+    CHECK(req(n, fs, of3) == 0, "save/ipc: OpenFile para leitura e escrita");
+    KObj *hf = kobj_get(n, of3[3], KT_SESSION);
+    CHECK(hf && hf->host && hf->f_size == 32, "save/ipc: o handle é uma sessão do archive gravável");
+    sys_write(n, BUF + 0x800, "SAVEDATA", 8);
+    uint32_t wr[64] = {0x08030102, 4, 0, 8, 0, (8 << 4) | 0xA, BUF + 0x800};
+    CHECK(hf && req(n, hf, wr) == 0 && wr[2] == 8, "save/ipc: Write devolve os bytes gravados");
+    uint8_t rdbuf[8] = {0};
+    uint32_t rd2[64] = {0x080200C2, 4, 0, 8, (8 << 4) | 0xC, BUF + 0x900};
+    CHECK(hf && req(n, hf, rd2) == 0 && rd2[2] == 8 && sys_read(n, BUF + 0x900, rdbuf, 8) && !memcmp(rdbuf, "SAVEDATA", 8), "save/ipc: Read devolve os bytes lidos");
+  }
+
   /* ---- hid:USER: os eventos de pad e de toque disparam a cada quadro e o índice da entrada mais recente avança */
   KObj *hid = conn(n, "hid:USER");
   uint32_t hh[64] = {0x000A0000};
@@ -607,6 +850,36 @@ static void test_services(void) {
   CHECK(n->hid_ev[0]->signaled && n->hid_ev[1]->signaled && n->hid_shm[0x10] == ((before + 1) & 7), "hid: o quadro dispara os eventos de pad e avança o índice");
   for (int k = 0; k < 8; k++) services_vblank(n);
   CHECK(n->hid_shm[0x10] == ((before + 9) & 7), "hid: o índice dá a volta nas 8 entradas");
+
+  /* ---- hid: botões, círculo analógico e toque aparecem nas entradas do pad e do toque */
+  n3ds_set_input(n, KEY_A | KEY_START | KEY_CPAD_LEFT, 100, -100, true, 10, 20);
+  services_vblank(n);
+  {
+    uint32_t pidx = le32(n->hid_shm + 0x10), st = le32(n->hid_shm + 0x28 + 0x10 * pidx);
+    CHECK(pidx < 8 && (st & 0xFFF) == (KEY_A | KEY_START) && (st & (1u << 28)) && (st & (1u << 31)) && !(st & (1u << 29)) && !(st & (1u << 30)), "hid: o estado do pad tem os botões e as direções do círculo (>40)");
+    int16_t cx, cy;
+    memcpy(&cx, n->hid_shm + 0x28 + 0x10 * pidx + 12, 2); memcpy(&cy, n->hid_shm + 0x28 + 0x10 * pidx + 14, 2);
+    CHECK(cx == 100 && cy == -100, "hid: o círculo analógico guarda os valores");
+    CHECK(le32(n->hid_shm + 0x28 + 0x10 * pidx + 4) == st, "hid: os botões que entraram num quadro novo");
+    uint32_t tidx = le32(n->hid_shm + 0xB8);
+    uint16_t tx, ty;
+    memcpy(&tx, n->hid_shm + 0xC8 + 8 * tidx, 2); memcpy(&ty, n->hid_shm + 0xC8 + 8 * tidx + 2, 2);
+    CHECK(tidx < 8 && tx == 10 && ty == 20 && le32(n->hid_shm + 0xC8 + 8 * tidx + 4) == 1, "hid: o toque guarda a posição e a validade");
+    n3ds_set_input(n, 0, 0, 0, false, 0, 0);
+    services_vblank(n);
+    pidx = le32(n->hid_shm + 0x10);
+    CHECK(le32(n->hid_shm + 0x28 + 0x10 * pidx) == 0 && le32(n->hid_shm + 0x28 + 0x10 * pidx + 8) == st, "hid: soltar os botões registra os que saíram");
+    tidx = le32(n->hid_shm + 0xB8);
+    CHECK(le32(n->hid_shm + 0xC8 + 8 * tidx + 4) == 0, "hid: sem toque, a entrada fica inválida");
+    n3ds_set_input(n, 0, 500, -500, true, 999, -5);
+    services_vblank(n);
+    pidx = le32(n->hid_shm + 0x10); tidx = le32(n->hid_shm + 0xB8);
+    int16_t lx, ly; uint16_t ux, uy;
+    memcpy(&lx, n->hid_shm + 0x28 + 0x10 * pidx + 12, 2); memcpy(&ly, n->hid_shm + 0x28 + 0x10 * pidx + 14, 2);
+    memcpy(&ux, n->hid_shm + 0xC8 + 8 * tidx, 2); memcpy(&uy, n->hid_shm + 0xC8 + 8 * tidx + 2, 2);
+    CHECK(lx == 156 && ly == -156 && ux == 319 && uy == 0, "hid: o círculo (±156) e o toque (320x240) são limitados");
+    n3ds_set_input(n, 0, 0, 0, false, 0, 0);
+  }
 
   /* ---- dsp::DSP: a cada quadro o pipe de áudio dispara a interrupção */
   dspev->signaled = 0;

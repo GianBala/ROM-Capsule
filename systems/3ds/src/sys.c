@@ -20,6 +20,9 @@ void n3ds_free(N3DS *n) {
   free(n->romfs_dm); free(n->romfs_fm);
   rom_close(&n->rom);
   n3ds_mem_free(n);
+  fsstore_save(n);
+  fsstore_free(n);
+  pica_free(n);
   n->gsp_shm = NULL; n->font_host = NULL;
 }
 
@@ -73,6 +76,19 @@ bool n3ds_load(N3DS *n, const char *rom, char *err, size_t errn) {
 }
 
 void n3ds_set_keys(N3DS *n, uint32_t keys) { n->buttons = keys; }
+
+void n3ds_set_input(N3DS *n, uint32_t keys, int cx, int cy, bool touch, int tx, int ty) {
+  n->buttons = keys;
+  n->circle_x = (int16_t)(cx < -156 ? -156 : cx > 156 ? 156 : cx);
+  n->circle_y = (int16_t)(cy < -156 ? -156 : cy > 156 ? 156 : cy);
+  n->touch_down = touch;
+  n->touch_x = tx < 0 ? 0 : tx > 319 ? 319 : tx;
+  n->touch_y = ty < 0 ? 0 : ty > 239 ? 239 : ty;
+}
+
+void n3ds_set_clock(N3DS *n, int64_t offset, bool set) { n->clock_offset = offset; n->clock_set = set; }
+
+int n3ds_take_audio(N3DS *n, int16_t *out, int max_frames) { (void)n; (void)out; (void)max_frames; return 0; }
 
 void n3ds_run_frame(N3DS *n) {
   kernel_run(n, FRAME_CYCLES);

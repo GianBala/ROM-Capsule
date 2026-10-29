@@ -15,7 +15,8 @@
 
 /* bits do registrador de botões do HID (hid:USER) */
 enum { KEY_A = 1 << 0, KEY_B = 1 << 1, KEY_SELECT = 1 << 2, KEY_START = 1 << 3, KEY_RIGHT = 1 << 4, KEY_LEFT = 1 << 5, KEY_UP = 1 << 6, KEY_DOWN = 1 << 7,
-       KEY_R = 1 << 8, KEY_L = 1 << 9, KEY_X = 1 << 10, KEY_Y = 1 << 11 };
+       KEY_R = 1 << 8, KEY_L = 1 << 9, KEY_X = 1 << 10, KEY_Y = 1 << 11,
+       KEY_CPAD_RIGHT = 1 << 12, KEY_CPAD_LEFT = 1 << 13, KEY_CPAD_UP = 1 << 14, KEY_CPAD_DOWN = 1 << 15 }; /* as quatro últimas só existem para o teclado: inclinação total do círculo analógico */
 
 /* ---------- memória ---------- */
 #define PAGE_BITS 12
@@ -87,6 +88,9 @@ typedef struct KObj {
   uint32_t shm_off, shm_size, shm_va; /* memória compartilhada: deslocamento em FCRAM (shm_fc) ou buffer próprio, e onde está mapeada */
   uint8_t *shm_host;   /* buffer próprio (memória que não vem do FCRAM) */
   uint64_t f_off, f_size; /* sessão de arquivo (SVC_FSFILE): onde o arquivo está na imagem da ROM e o seu tamanho */
+  bool host, hwrite;      /* sessão de arquivo ou de pasta de um archive gravável (fs_save.c): hnode = nó da árvore */
+  int hnode, dir_pos;
+  char hprefix[32], hpath[300];
   const uint8_t *f_data;  /* arquivo sintético na memória do host (títulos do sistema que não vêm nas ROMs): f_off não vale */
   Thread *thread;      /* KT_THREAD */
   char name[16];
@@ -210,6 +214,11 @@ struct N3DS {
   uint8_t *hid_shm;              /* memória compartilhada do HID */
   RoModule ro[RO_MAX];           /* módulos CRO carregados por ldr:ro (e o estático) */
   RoModule *ro_crs;              /* o módulo estático (CRS), o próprio executável do jogo */
+  bool trace_gpu;                /* imprime cada escrita de registrador da GPU */
+  struct FsStore *fs;            /* a árvore dos archives graváveis (saves) */
+  char save_path[512];           /* arquivo onde ela é gravada (vazio = só em memória) */
+  char fs_prefix[16][32];        /* prefixo de cada archive gravável aberto em fs_arch */
+  struct Pica *gpu;              /* estado da GPU em software (criado na primeira lista de comandos) */
   uint8_t gsp_pend[8];           /* interrupções dos comandos GX já executados, entregues no fim do quadro (a GPU de verdade é assíncrona) */
   KObj *dsp_sem;                 /* evento do semáforo do DSP (GetSemaphoreEventHandle) */
   KObj *dsp_pipe_ev[4];          /* eventos de interrupção registrados por RegisterInterruptEvents (canal do pipe 0 a 3) */
@@ -217,6 +226,8 @@ struct N3DS {
   uint32_t dsp_pipe_len, dsp_pipe_pos;
   uint32_t buttons;
   int16_t circle_x, circle_y;
+  int64_t clock_offset;          /* o relógio do console: segundos somados ao do PC quando clock_set */
+  bool clock_set;
   bool touch_down;
   int touch_x, touch_y;
 
@@ -271,8 +282,35 @@ void kobj_signal(N3DS *n, KObj *o);
 Thread *kernel_current(Cpu *c);
 
 /* serviços (services.c) */
-enum { SVC_NONE = 0, SVC_SRV, SVC_APT, SVC_GSP, SVC_HID, SVC_FS, SVC_CFG, SVC_PTM, SVC_DSP, SVC_LDR, SVC_STUB, SVC_FSFILE, SVC_FRD, SVC_COUNT };
+enum { SVC_NONE = 0, SVC_SRV, SVC_APT, SVC_GSP, SVC_HID, SVC_FS, SVC_CFG, SVC_PTM, SVC_DSP, SVC_LDR, SVC_STUB, SVC_FSFILE, SVC_FRD, SVC_FSDIR, SVC_COUNT };
 void services_init(N3DS *n);
+/* fs_save.c: os archives graváveis */
+typedef struct FsStore FsStore;
+enum { FSK_SAVE = 1, FSK_EXT, FSK_SYSSAVE, FSK_SDMC };
+void n3ds_set_save_path(N3DS *n, const char *path);
+void fsstore_save(N3DS *n); void fsstore_load(N3DS *n); void fsstore_free(N3DS *n); void fsstore_flush(N3DS *n);
+bool fsstore_is_archive(uint32_t id);
+uint32_t fsstore_open_archive(N3DS *n, uint32_t id, const uint8_t *path, uint32_t len, char *prefix, size_t cap);
+uint32_t fsstore_format(N3DS *n, uint32_t id, const uint8_t *path, uint32_t len, uint32_t dirs, uint32_t files);
+bool fsstore_format_info(N3DS *n, const char *prefix, uint32_t out[3]);
+uint32_t fsstore_delete_archive(N3DS *n, uint32_t id, const uint8_t *path, uint32_t len);
+uint32_t fsstore_create_file(N3DS *n, const char *prefix, const char *path, uint64_t size);
+uint32_t fsstore_create_dir(N3DS *n, const char *prefix, const char *path);
+uint32_t fsstore_delete(N3DS *n, const char *prefix, const char *path, bool want_dir, bool recursive);
+int fsstore_open_file(N3DS *n, const char *prefix, const char *path, uint32_t flags, uint32_t *err);
+uint64_t fsstore_size(N3DS *n, int idx);
+uint32_t fsstore_read(N3DS *n, int idx, uint64_t off, uint8_t *dst, uint32_t len, uint32_t *got);
+uint32_t fsstore_write(N3DS *n, int idx, uint64_t off, const uint8_t *src, uint32_t len, uint32_t *wrote);
+uint32_t fsstore_set_size(N3DS *n, int idx, uint64_t size);
+uint32_t fsstore_rename(N3DS *n, const char *prefix, const char *from, const char *to, bool dir);
+int fsstore_list(N3DS *n, const char *prefix, const char *path, int which, char *name, size_t cap, bool *is_dir, uint64_t *size);
+void pica_process_list(N3DS *n, uint32_t va, uint32_t size); /* pica.c */
+void pica_free(N3DS *n);
+void gpu_memory_fill(N3DS *n, const uint32_t *w);      /* gpu.c: w = o comando GX inteiro (w[0] = id) */
+void gpu_display_transfer(N3DS *n, const uint32_t *w);
+void gpu_texture_copy(N3DS *n, const uint32_t *w);
+void gpu_dma(N3DS *n, const uint32_t *w);
+bool gpu_screen_rgba(N3DS *n, int screen, uint32_t *out);
 void ldr_request(Cpu *c, KObj *s, uint32_t *cmd); /* ro.c */
 uint8_t *host_block_new(N3DS *n, size_t size);
 uint32_t service_connect(N3DS *n, const char *name, KObj **session_out);
@@ -286,3 +324,6 @@ bool n3ds_load(N3DS *n, const char *rom, char *err, size_t errn);
 void n3ds_map_kernel_pages(N3DS *n);                /* página de configuração, página compartilhada e as páginas de TLS */
 void n3ds_run_frame(N3DS *n);
 void n3ds_set_keys(N3DS *n, uint32_t keys);
+void n3ds_set_input(N3DS *n, uint32_t keys, int cx, int cy, bool touch, int tx, int ty); /* botões, círculo analógico (-156 a 156) e toque (0-319, 0-239) */
+void n3ds_set_clock(N3DS *n, int64_t offset, bool set);   /* o relógio do console: o do PC ou o tempo real mais `offset` segundos */
+int n3ds_take_audio(N3DS *n, int16_t *out, int max_frames); /* quadros estéreo de som gerados desde a última chamada (0 enquanto o DSP não gera som) */

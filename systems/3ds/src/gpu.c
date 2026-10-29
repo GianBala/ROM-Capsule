@@ -1,0 +1,150 @@
+/* GPU do 3DS em software. Esta parte: os comandos de cópia do GSP (MemoryFill, DisplayTransfer, TextureCopy) e a leitura das telas a partir dos
+ * framebuffers. Formatos e ordem dos bytes da documentação pública (3dbrew); a orientação das telas (colunas de baixo para cima) e o cálculo dos blocos 8x8
+ * em ordem de Morton foram conferidos no que os jogos fazem (a tela superior chega como 240 colunas de 400 pixels).
+ * Os endereços dos comandos GX são endereços virtuais do processo (VRAM em 0x1F000000, memória linear em 0x14000000). */
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "pica.h"
+
+enum { FMT_RGBA8 = 0, FMT_RGB8 = 1, FMT_RGB565 = 2, FMT_RGB5A1 = 3, FMT_RGBA4 = 4 };
+
+static int fmt_bpp(int f) { return f == FMT_RGBA8 ? 4 : f == FMT_RGB8 ? 3 : 2; }
+
+/* pixel na memória -> 0xAABBGGRR (R no byte baixo) */
+static uint32_t px_decode(const uint8_t *p, int f) {
+  uint32_t r, g, b, a = 255;
+  switch (f) {
+  case FMT_RGBA8: r = p[3]; g = p[2]; b = p[1]; a = p[0]; break;
+  case FMT_RGB8: r = p[2]; g = p[1]; b = p[0]; break;
+  case FMT_RGB565: { uint32_t v = p[0] | (p[1] << 8); r = (v >> 11) & 31; g = (v >> 5) & 63; b = v & 31; r = (r << 3) | (r >> 2); g = (g << 2) | (g >> 4); b = (b << 3) | (b >> 2); break; }
+  case FMT_RGB5A1: { uint32_t v = p[0] | (p[1] << 8); r = (v >> 11) & 31; g = (v >> 6) & 31; b = (v >> 1) & 31; a = (v & 1) ? 255 : 0; r = (r << 3) | (r >> 2); g = (g << 3) | (g >> 2); b = (b << 3) | (b >> 2); break; }
+  default: { uint32_t v = p[0] | (p[1] << 8); r = (v >> 12) & 15; g = (v >> 8) & 15; b = (v >> 4) & 15; a = v & 15; r *= 17; g *= 17; b *= 17; a *= 17; break; }
+  }
+  return r | (g << 8) | (b << 16) | (a << 24);
+}
+
+static void px_encode(uint8_t *p, int f, uint32_t c) {
+  uint32_t r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255, a = c >> 24;
+  switch (f) {
+  case FMT_RGBA8: p[3] = (uint8_t)r; p[2] = (uint8_t)g; p[1] = (uint8_t)b; p[0] = (uint8_t)a; break;
+  case FMT_RGB8: p[2] = (uint8_t)r; p[1] = (uint8_t)g; p[0] = (uint8_t)b; break;
+  case FMT_RGB565: { uint32_t v = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3); p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); break; }
+  case FMT_RGB5A1: { uint32_t v = ((r >> 3) << 11) | ((g >> 3) << 6) | ((b >> 3) << 1) | (a >> 7); p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); break; }
+  default: { uint32_t v = ((r >> 4) << 12) | ((g >> 4) << 8) | ((b >> 4) << 4) | (a >> 4); p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); break; }
+  }
+}
+
+/* posição (em pixels) de (x, y) dentro de um bloco 8x8 em ordem de Morton */
+static uint32_t morton8(uint32_t x, uint32_t y) {
+  return (x & 1) | ((y & 1) << 1) | ((x & 2) << 1) | ((y & 2) << 2) | ((x & 4) << 2) | ((y & 4) << 3);
+}
+/* deslocamento em pixels de (x, y) numa imagem em blocos 8x8 (blocos em linhas) de largura w */
+static uint32_t tiled_index(uint32_t x, uint32_t y, uint32_t w) { return (y >> 3) * (w >> 3) * 64 + (x >> 3) * 64 + morton8(x, y); }
+
+void gpu_memory_fill(N3DS *n, const uint32_t *w) {
+  for (int k = 0; k < 2; k++) {
+    uint32_t start = w[1 + 3 * k], value = w[2 + 3 * k], end = w[3 + 3 * k], ctl = (w[7] >> (16 * k)) & 0xFFFF;
+    if (!(ctl & 1) || end <= start || end - start > (32u << 20)) continue;
+    int width = (ctl & 0x200) ? 4 : (ctl & 0x100) ? 3 : 2; /* 32, 24 ou 16 bits */
+    uint32_t len = end - start;
+    uint8_t *buf = malloc(len);
+    if (!buf) continue;
+    for (uint32_t i = 0; i < len; i++) buf[i] = (uint8_t)(value >> (8 * (i % width)));
+    sys_write(n, start, buf, len);
+    free(buf);
+  }
+}
+
+void gpu_display_transfer(N3DS *n, const uint32_t *w) {
+  if (n->trace_services && n->gpu) { fprintf(stderr, "[gpu] transferencia: %u fragmentos desde a anterior", *(uint32_t *)((uint8_t *)n->gpu + offsetof(Pica, frags))), fputc(10, stderr); *(uint32_t *)((uint8_t *)n->gpu + offsetof(Pica, frags)) = 0; }
+  uint32_t in = w[1], out = w[2], flags = w[5];
+  uint32_t iw = w[3] & 0xFFFF, ih = w[3] >> 16, ow = w[4] & 0xFFFF, oh = w[4] >> 16;
+  int flip = flags & 1, out_tiled = (flags >> 1) & 1, raw = (flags >> 3) & 1, ifmt = (flags >> 8) & 7, ofmt = (flags >> 12) & 7, scale = (flags >> 24) & 3;
+  if (!iw || !ih || !ow || !oh || iw > 1024 || ih > 1024 || ow > 1024 || oh > 1024 || ifmt > 4 || ofmt > 4) return;
+  int ib = fmt_bpp(ifmt), ob = fmt_bpp(ofmt);
+  uint8_t *src = malloc((size_t)iw * ih * ib), *dst = malloc((size_t)ow * oh * ob);
+  if (!src || !dst) { free(src); free(dst); return; }
+  sys_read(n, in, src, iw * ih * ib);
+  if (n->trace_services) { size_t diff = 0; for (size_t i = 0; i + ib <= (size_t)iw * ih * ib; i += ib) if (memcmp(src + i, src, ib)) diff++; fprintf(stderr, "[gpu] transferencia de %08X: %zu pixels diferentes do primeiro; px(100,199)=%08X", in, diff, px_decode(src + (size_t)tiled_index(100, 199, iw) * ib, ifmt)), fputc(10, stderr); }
+  if (getenv("DUMPIN") && n->gpu && *(uint32_t *)((uint8_t *)n->gpu + offsetof(Pica, frags)) + 1 > 1) { { char nm[300]; snprintf(nm, sizeof nm, "%s_%u.ppm", getenv("DUMPIN"), oh); FILE *f = fopen(nm, "wb"); if (f) { fprintf(f, "P6 %u %u 255 ", iw, ih); for (uint32_t y = 0; y < ih; y++) for (uint32_t x = 0; x < iw; x++) { uint32_t c = px_decode(src + (size_t)tiled_index(x, y, iw) * ib, ifmt); fputc(c & 255, f); fputc((c >> 8) & 255, f); fputc((c >> 16) & 255, f); } fclose(f); } } }
+  if (raw) { /* cópia crua: o mesmo número de bytes */
+    uint32_t len = ow * oh * ob < iw * ih * ib ? ow * oh * ob : iw * ih * ib;
+    memcpy(dst, src, len);
+    sys_write(n, out, dst, len);
+    free(src); free(dst);
+    return;
+  }
+  int sx = scale >= 1 ? 2 : 1, sy = scale >= 2 ? 2 : 1; /* a entrada é maior que a saída por esses fatores; os pixels vizinhos são promediados */
+  for (uint32_t y = 0; y < oh; y++) {
+    for (uint32_t x = 0; x < ow; x++) {
+      uint32_t acc[4] = {0, 0, 0, 0};
+      for (int j = 0; j < sy; j++) {
+        for (int i = 0; i < sx; i++) {
+          uint32_t px = x * sx + i, py = y * sy + j;
+          if (px >= iw) px = iw - 1;
+          if (py >= ih) py = ih - 1;
+          uint32_t c = px_decode(src + (size_t)tiled_index(px, py, iw) * ib, ifmt);
+          for (int k = 0; k < 4; k++) acc[k] += (c >> (8 * k)) & 255;
+        }
+      }
+      int cnt = sx * sy;
+      uint32_t c = 0;
+      for (int k = 0; k < 4; k++) c |= (acc[k] / cnt) << (8 * k);
+      uint32_t dy = flip ? oh - 1 - y : y;
+      size_t di = out_tiled ? tiled_index(x, dy, ow) : (size_t)dy * ow + x;
+      px_encode(dst + di * ob, ofmt, c);
+    }
+  }
+  sys_write(n, out, dst, ow * oh * ob);
+  free(src); free(dst);
+}
+
+/* RequestDma(origem, destino, tamanho): cópia de memória (endereços virtuais do processo) */
+void gpu_dma(N3DS *n, const uint32_t *w) {
+  uint32_t src = w[1], dst = w[2], size = w[3];
+  if (!size || size > (32u << 20)) return;
+  uint8_t *buf = malloc(size);
+  if (!buf) return;
+  if (sys_read(n, src, buf, size)) sys_write(n, dst, buf, size);
+  free(buf);
+}
+
+void gpu_texture_copy(N3DS *n, const uint32_t *w) {
+  uint32_t in = w[1], out = w[2], size = w[3];
+  uint32_t iw = (w[4] & 0xFFFF) * 16, ig = (w[4] >> 16) * 16, ow = (w[5] & 0xFFFF) * 16, og = (w[5] >> 16) * 16;
+  if (!size || size > (32u << 20) || !iw || !ow) return;
+  uint8_t *line = malloc(size < iw ? iw : size);
+  if (!line) return;
+  uint32_t done = 0, ip = in, op = out;
+  while (done < size) {
+    uint32_t k = size - done;
+    if (k > iw) k = iw;
+    if (k > ow) k = ow;
+    sys_read(n, ip, line, k);
+    sys_write(n, op, line, k);
+    done += k;
+    ip += iw + ig; op += ow + og;
+  }
+  free(line);
+}
+
+/* tela 0 = superior (400x240), 1 = inferior (320x240) -> RGBA (R no byte baixo); devolve false se o jogo ainda não mandou exibir nada */
+bool gpu_screen_rgba(N3DS *n, int screen, uint32_t *out) {
+  if (screen < 0 || screen > 1 || !n->fb[screen].valid) return false;
+  uint32_t w = screen == 0 ? 400 : 320, h = 240, stride = n->fb[screen].stride;
+  int fmt = (int)(n->fb[screen].format & 7);
+  if (fmt > 4) return false;
+  int bpp = fmt_bpp(fmt);
+  if (stride < h * (uint32_t)bpp) stride = h * bpp;
+  uint8_t *col = malloc(h * bpp);
+  if (!col) return false;
+  for (uint32_t x = 0; x < w; x++) { /* cada coluna da tela é uma "linha" do framebuffer, de baixo para cima */
+    if (!sys_read(n, n->fb[screen].addr_left + x * stride, col, h * bpp)) memset(col, 0, h * bpp);
+    for (uint32_t y = 0; y < h; y++) out[y * w + x] = px_decode(col + (h - 1 - y) * bpp, fmt) | 0xFF000000u;
+  }
+  free(col);
+  return true;
+}

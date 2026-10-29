@@ -23,4 +23,8 @@ typedef uint16_t Buttons; /* máscara de botões do aparelho */
   DO(L, "l", "L", SDL_SCANCODE_Q, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, KEY_L) \
   DO(R, "r", "R", SDL_SCANCODE_W, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, KEY_R) \
   DO(START, "start", "Start", SDL_SCANCODE_RETURN, SDL_CONTROLLER_BUTTON_START, KEY_START) \
-  DO(SELECT, "select", "Select", SDL_SCANCODE_BACKSPACE, SDL_CONTROLLER_BUTTON_BACK, KEY_SELECT)
+  DO(SELECT, "select", "Select", SDL_SCANCODE_BACKSPACE, SDL_CONTROLLER_BUTTON_BACK, KEY_SELECT) \
+  DO(CPAD_UP, "cpad_up", "Analógico cima", SDL_SCANCODE_I, -1, KEY_CPAD_UP) \
+  DO(CPAD_DOWN, "cpad_down", "Analógico baixo", SDL_SCANCODE_K, -1, KEY_CPAD_DOWN) \
+  DO(CPAD_LEFT, "cpad_left", "Analógico esquerda", SDL_SCANCODE_J, -1, KEY_CPAD_LEFT) \
+  DO(CPAD_RIGHT, "cpad_right", "Analógico direita", SDL_SCANCODE_L, -1, KEY_CPAD_RIGHT)

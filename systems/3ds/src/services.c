@@ -244,6 +244,14 @@ static void gsp_run_commands(N3DS *n) {
       fprintf(stderr, "[gx] comando %u: %08X %08X %08X %08X %08X %08X %08X\n", g[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
     }
     switch (g[0]) {
+    case 0: gpu_dma(n, (const uint32_t *)g); break;
+    case 1: pica_process_list(n, ((const uint32_t *)g)[1], ((const uint32_t *)g)[2]); break;
+    case 2: gpu_memory_fill(n, (const uint32_t *)g); break;
+    case 3: gpu_display_transfer(n, (const uint32_t *)g); break;
+    case 4: gpu_texture_copy(n, (const uint32_t *)g); break;
+    default: break;
+    }
+    switch (g[0]) {
     case 0: n->gsp_pend[GSPINT_DMA]++; break;                                  /* RequestDma */
     case 1: n->gsp_pend[GSPINT_P3D]++; break;                                  /* ProcessCommandList */
     case 2: n->gsp_pend[GSPINT_PSC0]++; n->gsp_pend[GSPINT_PSC1]++; break;     /* MemoryFill: duas áreas */
@@ -381,7 +389,8 @@ static void frd_request(Cpu *c, KObj *s, uint32_t *cmd) {
 /* fs:USER e as sessões de arquivo. Por ora só leitura do RomFS (archive 3) e do próprio NCCH (archive 0x2345678A: o RomFS inteiro e os arquivos do ExeFS);
  * o save e os dados extras entram na fase do frontend. IDs, argumentos e respostas da documentação pública (3dbrew); o erro de arquivo inexistente
  * (0xC8804464) não foi conferido. */
-enum { FS_ARCH_NONE = 0, FS_ARCH_ROMFS = 1, FS_ARCH_SELFNCCH = 2 };
+enum { FS_ARCH_NONE = 0, FS_ARCH_ROMFS = 1, FS_ARCH_SELFNCCH = 2, FS_ARCH_HOST = 3 };
+#define FS_ERR_INVALID 0xE0E046BEu
 enum { ARCHIVE_ROMFS = 3, ARCHIVE_SELFNCCH = 0x2345678A };
 enum { RES_FS_NOT_FOUND = 0xC8804464u, RES_FS_INVALID_ARG = 0xE0E046BEu };
 
@@ -461,10 +470,231 @@ static void fs_reply_file(N3DS *n, uint32_t *cmd, uint32_t id, uint32_t res, KOb
   f->refs--;
 }
 
+/* ---- archives graváveis (SaveData, ExtSaveData, SDMC): o caminho chega em ASCII (tipo 3), UTF-16 (tipo 4) ou binário (tipo 2) */
+static void path_to_ascii(const uint8_t *p, uint32_t len, uint32_t type, char *out, size_t cap) {
+  size_t k = 0;
+  if (type == 4) { for (uint32_t i = 0; i + 1 < len && k + 1 < cap; i += 2) { uint16_t c = (uint16_t)(p[i] | (p[i + 1] << 8)); if (!c) break; out[k++] = c < 128 ? (char)c : '?'; } }
+  else { for (uint32_t i = 0; i < len && k + 1 < cap && p[i]; i++) out[k++] = (char)p[i]; }
+  out[k] = 0;
+}
+
+static const char *host_prefix(N3DS *n, uint32_t lo_handle) { return lo_handle >= 1 && lo_handle <= 16 && n->fs_arch[lo_handle - 1] == FS_ARCH_HOST ? n->fs_prefix[lo_handle - 1] : NULL; }
+
+static uint32_t read_path(N3DS *n, uint32_t ptr, uint32_t size, uint32_t type, char *out, size_t cap) {
+  uint8_t raw[512] = {0};
+  if (size > sizeof raw) size = sizeof raw;
+  if (size) sys_read(n, ptr, raw, size);
+  path_to_ascii(raw, size, type, out, cap);
+  return size;
+}
+
+static KObj *new_host_file(N3DS *n, int node, bool writable) {
+  KObj *f = kobj_new(n, KT_SESSION);
+  if (!f) return NULL;
+  f->service = SVC_FSFILE;
+  snprintf(f->name, sizeof f->name, "fs:file");
+  f->host = 1; f->hnode = node; f->hwrite = writable;
+  f->f_size = fsstore_size(n, node);
+  return f;
+}
+
+/* os comandos que mexem nos archives graváveis; devolve true se tratou */
+static bool fs_host_request(N3DS *n, uint32_t id, uint32_t *cmd) {
+  char path[300], path2[300];
+  uint32_t err = 0;
+  switch (id) {
+  case 0x080C: { /* OpenArchive(id, tipo e tamanho do caminho, caminho) */
+    if (!fsstore_is_archive(cmd[1])) return false;
+    uint8_t raw[32] = {0};
+    uint32_t sz = cmd[3] < sizeof raw ? cmd[3] : (uint32_t)sizeof raw;
+    if (sz) sys_read(n, cmd[5], raw, sz);
+    int slot = 0;
+    for (int i = 0; i < 16; i++) if (!n->fs_arch[i]) { slot = i + 1; break; }
+    if (!slot) { reply(cmd, id, 1, 0, 0xD86007F3); return true; }
+    char prefix[32];
+    err = fsstore_open_archive(n, cmd[1], raw, sz, prefix, sizeof prefix);
+    if (err) { reply(cmd, id, 1, 0, err); return true; }
+    n->fs_arch[slot - 1] = FS_ARCH_HOST;
+    snprintf(n->fs_prefix[slot - 1], sizeof n->fs_prefix[0], "%s", prefix);
+    reply(cmd, id, 3, 0, RES_OK);
+    cmd[2] = (uint32_t)slot; cmd[3] = 0;
+    return true;
+  }
+  case 0x0802: { /* OpenFile(transação, archive (2 palavras), tipo, tamanho, flags, atributos, caminho) */
+    const char *pre = host_prefix(n, cmd[2]);
+    if (!pre) return false;
+    read_path(n, cmd[9], cmd[5], cmd[4], path, sizeof path);
+    int node = fsstore_open_file(n, pre, path, cmd[6], &err);
+    if (node < 0) { reply(cmd, id, 1, 0, err); return true; }
+    KObj *f = new_host_file(n, node, (cmd[6] & 6) != 0);
+    fs_reply_file(n, cmd, id, f ? RES_OK : 0xD86007F3, f);
+    return true;
+  }
+  case 0x0803: { /* OpenFileDirectly(transação, archive, tipo e tamanho do caminho do archive, tipo e tamanho do caminho do arquivo, flags, atributos) */
+    if (!fsstore_is_archive(cmd[2])) return false;
+    uint8_t raw[32] = {0};
+    uint32_t sz = cmd[4] < sizeof raw ? cmd[4] : (uint32_t)sizeof raw;
+    if (sz) sys_read(n, cmd[10], raw, sz);
+    char prefix[32];
+    err = fsstore_open_archive(n, cmd[2], raw, sz, prefix, sizeof prefix);
+    if (err) { reply(cmd, id, 1, 0, err); return true; }
+    read_path(n, cmd[12], cmd[6], cmd[5], path, sizeof path);
+    int node = fsstore_open_file(n, prefix, path, cmd[7], &err);
+    if (node < 0) { reply(cmd, id, 1, 0, err); return true; }
+    KObj *f = new_host_file(n, node, (cmd[7] & 6) != 0);
+    fs_reply_file(n, cmd, id, f ? RES_OK : 0xD86007F3, f);
+    return true;
+  }
+  case 0x0804: case 0x0806: case 0x0807: { /* DeleteFile, DeleteDirectory, DeleteDirectoryRecursively(transação, archive, tipo, tamanho, caminho) */
+    const char *pre = host_prefix(n, cmd[2]);
+    if (!pre) return false;
+    read_path(n, cmd[7], cmd[5], cmd[4], path, sizeof path);
+    reply(cmd, id, 1, 0, fsstore_delete(n, pre, path, id != 0x0804, id == 0x0807));
+    return true;
+  }
+  case 0x0805: case 0x080A: { /* RenameFile, RenameDirectory(transação, archive e caminho de origem, archive e caminho de destino) */
+    const char *pre = host_prefix(n, cmd[2]);
+    if (!pre) return false;
+    read_path(n, cmd[11], cmd[5], cmd[4], path, sizeof path);
+    read_path(n, cmd[13], cmd[9], cmd[8], path2, sizeof path2);
+    reply(cmd, id, 1, 0, fsstore_rename(n, pre, path, path2, id == 0x080A));
+    return true;
+  }
+  case 0x0808: { /* CreateFile(transação, archive, tipo, tamanho do caminho, atributos, tamanho do arquivo (64 bits), caminho) */
+    const char *pre = host_prefix(n, cmd[2]);
+    if (!pre) return false;
+    read_path(n, cmd[10], cmd[5], cmd[4], path, sizeof path);
+    reply(cmd, id, 1, 0, cmd[8] ? FS_ERR_INVALID : fsstore_create_file(n, pre, path, cmd[7]));
+    return true;
+  }
+  case 0x0809: { /* CreateDirectory(transação, archive, tipo, tamanho do caminho, atributos, caminho) */
+    const char *pre = host_prefix(n, cmd[2]);
+    if (!pre) return false;
+    read_path(n, cmd[8], cmd[5], cmd[4], path, sizeof path);
+    reply(cmd, id, 1, 0, fsstore_create_dir(n, pre, path));
+    return true;
+  }
+  case 0x080B: { /* OpenDirectory(archive, tipo, tamanho do caminho, caminho) */
+    const char *pre = host_prefix(n, cmd[1]);
+    if (!pre) return false;
+    read_path(n, cmd[6], cmd[4], cmd[3], path, sizeof path);
+    KObj *d = kobj_new(n, KT_SESSION);
+    if (!d) { reply(cmd, id, 1, 0, 0xD86007F3); return true; }
+    d->service = SVC_FSDIR;
+    snprintf(d->name, sizeof d->name, "fs:dir");
+    d->host = 1; d->dir_pos = 0;
+    snprintf(d->hprefix, sizeof d->hprefix, "%s", pre);
+    snprintf(d->hpath, sizeof d->hpath, "%s", path);
+    fs_reply_file(n, cmd, id, RES_OK, d);
+    return true;
+  }
+  case 0x084C: { /* FormatSaveData(id do archive, tipo e tamanho do caminho, blocos, pastas, arquivos, buckets...) */
+    uint8_t raw[32] = {0};
+    uint32_t sz = cmd[3] < sizeof raw ? cmd[3] : (uint32_t)sizeof raw;
+    if (sz) sys_read(n, cmd[11], raw, sz);
+    reply(cmd, id, 1, 0, fsstore_format(n, cmd[1], raw, sz, cmd[5], cmd[6]));
+    return true;
+  }
+  case 0x080F: reply(cmd, id, 1, 0, fsstore_format(n, 4, NULL, 0, cmd[2], cmd[3])); return true; /* FormatThisUserSaveData */
+  case 0x0851: { /* CreateExtSaveData(informação (tipo de mídia, id de 64 bits), pastas, arquivos, limite de tamanho, ícone) */
+    uint8_t raw[12] = {0};
+    memcpy(raw, &cmd[1], 4); memcpy(raw + 4, &cmd[2], 4); memcpy(raw + 8, &cmd[3], 4);
+    reply(cmd, id, 1, 0, fsstore_format(n, 6, raw, 12, cmd[5], cmd[6]));
+    return true;
+  }
+  case 0x0852: { /* DeleteExtSaveData */
+    uint8_t raw[12] = {0};
+    memcpy(raw, &cmd[1], 4); memcpy(raw + 4, &cmd[2], 4); memcpy(raw + 8, &cmd[3], 4);
+    reply(cmd, id, 1, 0, fsstore_delete_archive(n, 6, raw, 12));
+    return true;
+  }
+  case 0x0845: { /* GetFormatInfo(id do archive, tipo e tamanho do caminho, caminho): só existe se o archive foi formatado */
+    if (!fsstore_is_archive(cmd[1])) return false;
+    uint8_t raw[32] = {0};
+    uint32_t sz = cmd[3] < sizeof raw ? cmd[3] : (uint32_t)sizeof raw;
+    if (sz) sys_read(n, cmd[5], raw, sz);
+    char prefix[32];
+    err = fsstore_open_archive(n, cmd[1], raw, sz, prefix, sizeof prefix);
+    if (err) { reply(cmd, id, 1, 0, err); return true; }
+    uint32_t fi[3] = {0x80000, 100, 100};
+    fsstore_format_info(n, prefix, fi);
+    reply(cmd, id, 5, 0, RES_OK);
+    cmd[2] = fi[0]; cmd[3] = fi[1]; cmd[4] = fi[2]; cmd[5] = 1; /* tamanho total, pastas, arquivos, dados duplicados */
+    return true;
+  }
+  case 0x0849: reply(cmd, id, 5, 0, RES_OK); cmd[2] = 512; cmd[3] = 4096; cmd[4] = 0x10000; cmd[5] = 0x8000; return true; /* GetArchiveResource */
+  default: return false;
+  }
+}
+
+/* sessão de arquivo de um archive gravável */
+static bool fsfile_host_request(N3DS *n, KObj *s, uint32_t id, uint32_t *cmd) {
+  if (!s->host) return false;
+  switch (id) {
+  case 0x0802: { /* Read */
+    uint64_t pos = cmd[1] | ((uint64_t)cmd[2] << 32);
+    uint32_t want = cmd[3], dst = cmd[5], desc = cmd[4], got = 0;
+    uint8_t *tmp = malloc(want ? want : 1);
+    if (!tmp) { reply(cmd, id, 1, 0, 0xD86007F3); return true; }
+    fsstore_read(n, s->hnode, pos, tmp, want, &got);
+    if (got) sys_write(n, dst, tmp, got);
+    free(tmp);
+    reply(cmd, id, 2, 2, RES_OK);
+    cmd[2] = got; cmd[3] = desc; cmd[4] = dst;
+    return true;
+  }
+  case 0x0803: { /* Write(deslocamento de 64 bits, tamanho, opção de descarga, buffer) */
+    uint64_t pos = cmd[1] | ((uint64_t)cmd[2] << 32);
+    uint32_t size = cmd[3], desc = cmd[5], src = cmd[6], wrote = 0, res = RES_OK;
+    if (!s->hwrite) { reply(cmd, id, 1, 0, 0xC8804464u); return true; }
+    uint8_t *tmp = malloc(size ? size : 1);
+    if (!tmp) { reply(cmd, id, 1, 0, 0xD86007F3); return true; }
+    if (sys_read(n, src, tmp, size)) res = fsstore_write(n, s->hnode, pos, tmp, size, &wrote); else res = 0xE0E046BEu;
+    free(tmp);
+    if (cmd[4]) fsstore_flush(n);
+    reply(cmd, id, 2, 2, res);
+    cmd[2] = wrote; cmd[3] = desc; cmd[4] = src;
+    return true;
+  }
+  case 0x0804: reply(cmd, id, 3, 0, RES_OK); { uint64_t sz = fsstore_size(n, s->hnode); cmd[2] = (uint32_t)sz; cmd[3] = (uint32_t)(sz >> 32); } return true; /* GetSize */
+  case 0x0805: reply(cmd, id, 1, 0, s->hwrite ? fsstore_set_size(n, s->hnode, cmd[1] | ((uint64_t)cmd[2] << 32)) : 0xC8804464u); return true; /* SetSize */
+  case 0x0808: fsstore_flush(n); reply(cmd, id, 1, 0, RES_OK); return true; /* Close */
+  case 0x0809: fsstore_flush(n); reply(cmd, id, 1, 0, RES_OK); return true; /* Flush */
+  default: return false;
+  }
+}
+
+/* sessão de pasta: Read(quantidade, buffer) devolve entradas de 0x228 bytes (nome em UTF-16 no início, tipo em +0x21B, tamanho de 64 bits em +0x220) */
+static void fsdir_request(Cpu *c, KObj *s, uint32_t *cmd) {
+  N3DS *n = c->sys;
+  uint32_t id = cmd[0] >> 16;
+  if (id == 0x0801) {
+    uint32_t count = cmd[1], desc = cmd[2], dst = cmd[3], done = 0;
+    for (; done < count; done++) {
+      char name[260];
+      bool is_dir = false;
+      uint64_t size = 0;
+      if (fsstore_list(n, s->hprefix, s->hpath, s->dir_pos, name, sizeof name, &is_dir, &size) != 1) break;
+      uint8_t ent[0x228];
+      memset(ent, 0, sizeof ent);
+      for (int i = 0; name[i] && i < 0x105; i++) { ent[2 * i] = (uint8_t)name[i]; }
+      ent[0x219] = 1; ent[0x21B] = is_dir ? 1 : 0;
+      memcpy(ent + 0x220, &size, 8);
+      sys_write(n, dst + done * 0x228, ent, sizeof ent);
+      s->dir_pos++;
+    }
+    reply(cmd, id, 2, 2, RES_OK);
+    cmd[2] = done; cmd[3] = desc; cmd[4] = dst;
+    return;
+  }
+  reply(cmd, id, 1, 0, RES_OK); /* Close */
+}
+
 static void fs_request(Cpu *c, KObj *s, uint32_t *cmd) {
   N3DS *n = c->sys;
   uint32_t id = cmd[0] >> 16;
   (void)s;
+  if (fs_host_request(n, id, cmd)) return;
   switch (id) {
   case 0x0803: { /* OpenFileDirectly(transação, archive, tipo e tamanho do caminho do archive, tipo e tamanho do caminho do arquivo, flags, atributos) */
     uint8_t path[256] = {0};
@@ -531,6 +761,16 @@ static void fs_request(Cpu *c, KObj *s, uint32_t *cmd) {
 static void fsfile_request(Cpu *c, KObj *s, uint32_t *cmd) {
   N3DS *n = c->sys;
   uint32_t id = cmd[0] >> 16;
+  if (fsfile_host_request(n, s, id, cmd)) return;
+  if (id == 0x080C) { /* OpenLinkFile: um segundo handle para o mesmo arquivo, com posição própria */
+    KObj *d = kobj_new(n, KT_SESSION);
+    if (!d) { reply(cmd, id, 1, 0, 0xD86007F3); return; }
+    d->service = SVC_FSFILE;
+    snprintf(d->name, sizeof d->name, "fs:file");
+    d->f_off = s->f_off; d->f_size = s->f_size; d->f_data = s->f_data; d->host = s->host; d->hwrite = s->hwrite; d->hnode = s->hnode;
+    fs_reply_file(n, cmd, id, RES_OK, d);
+    return;
+  }
   switch (id) {
   case 0x0802: { /* Read(deslocamento de 64 bits, tamanho, buffer): devolve quantos bytes leu */
     uint64_t pos = cmd[1] | ((uint64_t)cmd[2] << 32);
@@ -605,6 +845,7 @@ void service_request(Cpu *c, KObj *session, uint32_t *cmd) {
   case SVC_FS: fs_request(c, session, cmd); break;
   case SVC_CFG: cfg_request(c, session, cmd); break;
   case SVC_FSFILE: fsfile_request(c, session, cmd); break;
+  case SVC_FSDIR: fsdir_request(c, session, cmd); break;
   case SVC_LDR: ldr_request(c, session, cmd); break;
   default:
     n->last_unsupported_cmd = id;
@@ -612,6 +853,7 @@ void service_request(Cpu *c, KObj *session, uint32_t *cmd) {
     reply(cmd, id, 1, 0, RES_OK);
     break;
   }
+  if (n->trace_services) fprintf(stderr, "  -> resultado %08X", cmd[1]), fputc(10, stderr);
 }
 
 /* No VBlank o GSP aplica a atualização de framebuffer que o jogo deixou na memória compartilhada (+0x200 a tela superior, +0x240 a inferior: índice da
@@ -628,12 +870,32 @@ static void gsp_apply_framebuffers(N3DS *n) {
   }
 }
 
-/* O HID de verdade atualiza a memória compartilhada umas 200 vezes por segundo e dispara os eventos de pad e de toque; aqui é uma vez por quadro. A
- * entrada mais recente do pad (8 entradas) avança e as threads que esperam por esses eventos acordam. Sem controles ainda: botões soltos, círculo no centro. */
+/* O HID de verdade atualiza a memória compartilhada umas 200 vezes por segundo e dispara os eventos de pad e de toque; aqui é uma vez por quadro.
+ * Pad (em +0x00): marcas de tempo, índice da entrada mais recente (0 a 7) e 8 entradas de 0x10 bytes a partir de +0x28 (estado, botões que entraram e
+ * saíram, círculo analógico). Toque (em +0xA8): índice em +0xB8 e 8 entradas de 8 bytes a partir de +0xC8 (x, y e a validade). */
 static void hid_tick(N3DS *n) {
   if (!n->hid_shm) return;
-  uint32_t idx = (le32p(n->hid_shm + 0x10) + 1) & 7;
-  memcpy(n->hid_shm + 0x10, &idx, 4);
+  uint8_t *m = n->hid_shm;
+  uint32_t idx = (le32p(m + 0x10) + 1) & 7, prev_idx = (idx + 7) & 7;
+  uint32_t cur = n->buttons & 0xFFF;
+  if (n->circle_x > 40) cur |= 1u << 28;
+  if (n->circle_x < -40) cur |= 1u << 29;
+  if (n->circle_y > 40) cur |= 1u << 30;
+  if (n->circle_y < -40) cur |= 1u << 31;
+  uint32_t prev = le32p(m + 0x28 + 0x10 * prev_idx), add = cur & ~prev, rem = prev & ~cur;
+  uint8_t *e = m + 0x28 + 0x10 * idx;
+  memcpy(e, &cur, 4); memcpy(e + 4, &add, 4); memcpy(e + 8, &rem, 4);
+  memcpy(e + 12, &n->circle_x, 2); memcpy(e + 14, &n->circle_y, 2);
+  uint64_t now = n->now;
+  memcpy(m + 8, m, 8); memcpy(m, &now, 8);
+  memcpy(m + 0x10, &idx, 4);
+  uint32_t tidx = (le32p(m + 0xB8) + 1) & 7;
+  uint8_t *t = m + 0xC8 + 8 * tidx;
+  uint16_t tx = (uint16_t)n->touch_x, ty = (uint16_t)n->touch_y;
+  uint32_t valid = n->touch_down ? 1 : 0;
+  memcpy(t, &tx, 2); memcpy(t + 2, &ty, 2); memcpy(t + 4, &valid, 4);
+  memcpy(m + 0xA8 + 8, m + 0xA8, 8); memcpy(m + 0xA8, &now, 8);
+  memcpy(m + 0xB8, &tidx, 4);
   if (n->hid_ev[0]) kobj_signal(n, n->hid_ev[0]);
   if (n->hid_ev[1]) kobj_signal(n, n->hid_ev[1]);
 }

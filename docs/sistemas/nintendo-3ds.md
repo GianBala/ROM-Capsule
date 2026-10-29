@@ -154,7 +154,7 @@ de idioma, gravam o save e entram na primeira cena do jogo**. Verificado a olho 
 
 | Jogos | O que aparece | O que falta |
 | --- | --- | --- |
-| X e Y | a bola de Poké 3D, a caixa de diálogo do Professor Sycamore e, mais adiante, a tela de título com o logotipo (6 desenhos por quadro) | o fundo verde-água da tela de título e o vídeo de abertura: o vídeo (Mobiclip, em software, passa por `y2r:u`) sai **todo preto** (Y = 16 em todos os 326 quadros) |
+| X e Y | a bola de Poké 3D, a caixa de diálogo do Professor Sycamore e a tela de título com o logotipo (6 desenhos por quadro); **o vídeo de abertura toca**: os primeiros 300 quadros dele são pretos (no Azahar também), depois vem a imagem (Y de 16 a 245), a partir do quadro 1.700 do nosso motor | o fundo verde-água da tela de título (o jogo não emite o desenho) e o ritmo do vídeo: **15 quadros de vídeo por segundo contra 30 no Azahar** (o contador do jogador sobe 15/s aqui e 29,9/s lá), então o preto inicial dura o dobro do tempo |
 | Omega Ruby e Alpha Sapphire | a caixa de diálogo da apresentação ("And this... is what we call a POKéMON") | a cena 3D de cima fica preta |
 | Sun, Moon, Ultra Sun e Ultra Moon | a cena do Professor Kukui até o nome do jogador (teclado na tela de baixo) | a janela do Kukui (modelo 3D que o jogo renderiza num alvo fora da tela) fica **cinza**: o jogo não emite nenhum desenho 3D para ela, só a limpeza do alvo |
 
@@ -200,10 +200,9 @@ blocos 8x8); `ldr:ro` com as relocações também na cópia original do segmento
 
 - Iluminação por fragmento, névoa, gás, sombras, shader de geometria, LOD e texturas procedurais do PICA: as cenas 3D que dependerem deles sairão
   diferentes do console. Nenhum jogo foi levado além da seleção de idioma, então não se sabe ainda quais deles cada cena usa.
-- **Cenas que ainda saem erradas** (veja "Onde cada jogo para"): o vídeo de abertura e o fundo da tela de título do X e do Y (o decodificador de vídeo do jogo,
-  em software, não escreve nenhum quadro: o buffer de entrada do `y2r:u` fica em preto; no Azahar o mesmo buffer traz imagem de verdade, e o contador de
-  bytes consumidos do jogador sobe ~2.100 por quadro lá contra 15 aqui), a cena 3D de abertura do Omega Ruby e do Alpha Sapphire, e a janela do Professor
-  Kukui nos jogos de 7ª geração. Nos três casos o jogo não emite os desenhos; a causa **ainda não foi achada**.
+- **Cenas que ainda saem erradas** (veja "Onde cada jogo para"): o fundo da tela de título do X e do Y e o ritmo do vídeo de abertura (metade do ritmo do Azahar; o
+  jogo roda a 15 quadros lógicos por segundo em vez de 30, e a causa **ainda não foi achada**: não é falta de CPU, o motor usa 57% do orçamento), a cena 3D de
+  abertura do Omega Ruby e do Alpha Sapphire, e a janela do Professor Kukui nos jogos de 7ª geração. Nos dois últimos casos o jogo não emite os desenhos.
 - Referência de pixels e de som contra o Citra: o core libretro precisa de contexto OpenGL, que o harness de teste ainda não cria. O critério de
   "0 pixels de diferença" do plano **não foi medido**; o renderizador de software e o do Citra (OpenGL) nem teriam como bater bit a bit.
 - Efeitos do DSP (reverb, atraso, compressor) e AAC; câmera, microfone, giroscópio, acelerômetro, StreetPass e Wi-Fi.

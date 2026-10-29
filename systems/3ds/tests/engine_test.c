@@ -343,6 +343,7 @@ static void test_container(void) {
 }
 
 static uint32_t le32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+static uint32_t sys_rd32_host(const uint8_t *p) { return le32(p); }
 
 /* ---------------------------------------------------------------- serviços do sistema (APT, FS, CFG) e a fonte compartilhada */
 static KObj *conn(N3DS *n, const char *name) {
@@ -437,7 +438,7 @@ static void test_services(void) {
     uint32_t od[64] = {0x08030204, 0, 0x2345678A, 2, 16, 2, 20, 1, 0, 0x00040802, BUF + 0x200, 0x00050002, BUF + 0x300};
     CHECK(req(n, fs, od) == 0, "fs: OpenFileDirectly de um título do sistema abre");
     KObj *sf = kobj_get(n, od[3], KT_SESSION);
-    CHECK(sf && sf->f_data && sf->f_size == 0x48, "fs: o arquivo do sistema é o RomFS vazio sintético (0x48 bytes)");
+    CHECK(sf && sf->f_data && sf->f_size >= 0x58 && sys_rd32_host(sf->f_data) == 0x28, "fs: o arquivo do sistema é um RomFS sintético com cabeçalho de 0x28 bytes");
     uint32_t got2 = 0;
     CHECK(sf && file_read(n, sf, 0, 4, BUF + 0x400, &got2) == 0 && got2 == 4 && sys_rd32(n, BUF + 0x400) == 0x28, "fs: o cabeçalho do RomFS sintético");
   }
@@ -762,6 +763,36 @@ static void test_services(void) {
       uint8_t px[4];
       sys_read(n, 0x1F000000 + mi * 4, px, 4);
       CHECK(px[3] == T[ti].exp[0] && px[2] == T[ti].exp[1] && px[1] == T[ti].exp[2] && px[0] == T[ti].exp[3], "pica: textura %s renderizada com o combinador substituir (%02X%02X%02X%02X)", T[ti].nome, px[3], px[2], px[1], px[0]);
+    }
+  }
+
+  /* ---- romfs_build: o RomFS sintético tem as pastas e os arquivos pedidos e a hash dos nomes bate com a do jogo */
+  {
+    static const uint8_t d1[5] = {1, 2, 3, 4, 5}, d2[3] = {9, 8, 7};
+    RomfsSrc files[3] = {{"/JP/country_LZ.bin", d1, 5}, {"/JP/outro.bin", d2, 3}, {"/raiz.txt", d2, 3}};
+    uint32_t sz = 0;
+    uint8_t *img = romfs_build(files, 3, &sz);
+    CHECK(img && sz > 0x80, "romfs_build: gera a imagem");
+    if (img) {
+      uint32_t dh = le32(img + 4), dhs = le32(img + 8), dm = le32(img + 12), fh = le32(img + 20), fhs = le32(img + 24), fm = le32(img + 28), data = le32(img + 36);
+      /* procura "JP" na raiz e depois "country_LZ.bin" dentro dela, como o jogo faz: hash do nome com o deslocamento do pai, resto pelo número de buckets */
+      #define NAMEHASH(parent, nm, out) do { uint32_t h_ = (parent) ^ 123456789u; for (const char *c_ = (nm); *c_; c_++) { h_ = (h_ >> 5) | (h_ << 27); h_ ^= (uint8_t)*c_; } out = h_; } while (0)
+      uint32_t h; NAMEHASH(0, "JP", h);
+      uint32_t doff = le32(img + dh + 4 * (h % (dhs / 4)));
+      bool dir_ok = doff != 0xFFFFFFFFu && le32(img + dm + doff + 20) == 4 && img[dm + doff + 24] == 'J';
+      CHECK(dir_ok, "romfs_build: a pasta JP é achada pela tabela de hash das pastas");
+      NAMEHASH(dir_ok ? doff : 0, "country_LZ.bin", h);
+      uint32_t foffs = le32(img + fh + 4 * (h % (fhs / 4)));
+      bool file_ok = false;
+      while (dir_ok && foffs != 0xFFFFFFFFu) { if (le32(img + fm + foffs + 28) == 28 && img[fm + foffs + 32] == 'c') { file_ok = true; break; } foffs = le32(img + fm + foffs + 24); }
+      CHECK(file_ok, "romfs_build: o arquivo é achado pela tabela de hash dos arquivos");
+      if (file_ok) {
+        uint64_t off, size;
+        memcpy(&off, img + fm + foffs + 8, 8); memcpy(&size, img + fm + foffs + 16, 8);
+        CHECK(size == 5 && !memcmp(img + data + off, d1, 5), "romfs_build: o conteúdo do arquivo está no deslocamento certo");
+      }
+      #undef NAMEHASH
+      free(img);
     }
   }
 

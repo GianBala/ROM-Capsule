@@ -22,6 +22,7 @@ void n3ds_free(N3DS *n) {
   n3ds_mem_free(n);
   fsstore_save(n);
   fsstore_free(n);
+  free(n->sys_romfs[0]); free(n->sys_romfs[1]);
   pica_free(n);
   n->gsp_shm = NULL; n->font_host = NULL;
 }

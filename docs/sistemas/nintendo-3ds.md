@@ -149,18 +149,15 @@ para desenhar texto, será preciso outra solução (não redistribuir a fonte da
 
 ### Onde cada jogo para
 
-Medido em 29/10/2026, 400 quadros sem janela, com as 8 ROMs reais:
+Medido em 30/10/2026 com as 8 ROMs reais (headless, 300 a 500 quadros): **os 8 jogos chegam à tela de seleção de idioma, desenham as duas telas
+(fundo, Pikachu/Plusle/Minun, botões e textos do próprio jogo), aceitam entrada (`--press`) e seguem para as telas seguintes** ("Selected language",
+"Your settings have been saved"). Verificado a olho com `--shot` e por testes automáticos de cada peça; **não há ainda uma referência de pixels do Citra**
+(o core libretro só carrega com contexto OpenGL, que o harness ainda não cria).
 
-| Jogos | O que fazem | Onde param |
+| Jogos | O que fazem | Onde estão |
 | --- | --- | --- |
-| X, Y, Omega Ruby, Alpha Sapphire | iniciam, APT, RomFS, `cfg:u`, `hid:USER`, **fonte compartilhada** (o jogo espera o estado 2 e depois religa os ponteiros do BCFNT; a fonte entregue é uma fonte mínima válida, `CFNU` já relocada, com glifos em branco), GSP, DSP, `ldr:ro` (CRS), `frd:u`, `boss:U`, `ptm:u` | terminam com `err:f` (`0xC8804471`) ao abrir, pelo archive NCCH, **arquivos de títulos do sistema que não vêm nas ROMs** (lista de palavras proibidas `0x000400DB00010302` e lista de países `0x0004009B00010402`). O motor entrega um RomFS vazio válido; o jogo lê o cabeçalho e as tabelas de hash, não acha o arquivo que procura e dá o erro fatal. Falta descobrir o nome e o formato dos arquivos (o Citra usa substitutos embutidos) |
-| Sun, Moon, Ultra Sun, Ultra Moon | o mesmo, mais `fs:USER` com o SD, `dsp::DSP` (carregam o componente, registram o pipe e leem os endereços), `ldr:ro` (CRS/CRR), `gsp::Gpu` (a fila de interrupções e **2 comandos GX**: `FlushCacheRegions` e `ProcessCommandList`), `hid:USER`, `frd:u`, `boss:U` | **desenham**: com a flag de atualização do framebuffer limpa no VBlank (o jogo espera ela voltar a zero), chegam `MemoryFill` (fundo cinza `4D4D4DFF`), `ProcessCommandList` e `DisplayTransfer` para a VRAM. Com o CRO `LangSelect` carregado, **rodam sem parar a tela de seleção de idioma** (cerca de 1 `DisplayTransfer` por quadro) e esperam entrada (toque ou botões); não há GPU, então nada aparece |
-
-Nenhum chega a uma imagem. Três problemas de método ficaram registrados: o desmontador usado para ler o código dos jogos precisa da mesma
-descompressão do motor (uma versão antiga dele mostrou instruções inventadas), a ordem das linhas do traço só vale com `stderr` sem buffer, e
-**o formato de cada comando IPC vem da documentação pública e do traço do Citra**: o mesmo código de resultado que o jogo recebe pode ser o nosso
-próprio (o `0xE0E01BF2` do `err:f` era a recusa do `cfg:u` a um bloco de mais de 256 bytes). O traço do motor (`--trace`) mostra os comandos de
-serviço, os comandos GX (`[gx]`) e as esperas de endereço (`[arb]`).
+| Sun, Moon, Ultra Sun, Ultra Moon | `fs:USER` com SD e save (o jogo formata o SaveData e grava as configurações), `dsp::DSP`, `ldr:ro` (CRS e `LangSelect`), GSP com MemoryFill, listas de comandos e DisplayTransfer, HID | seleção de idioma e as telas depois dela; sem som |
+| X, Y, Omega Ruby, Alpha Sapphire | o mesmo, mais os arquivos de títulos do sistema (a lista de países vem de um RomFS sintético; o nome `/<região>/country_LZ.bin` saiu do que o jogo pede) e a fonte compartilhada (BCFNT mínimo e relocado) | seleção de idioma; sem som |
 
 ## O que não existe
 

@@ -215,6 +215,8 @@ struct N3DS {
   RoModule ro[RO_MAX];           /* módulos CRO carregados por ldr:ro (e o estático) */
   RoModule *ro_crs;              /* o módulo estático (CRS), o próprio executável do jogo */
   bool trace_gpu;                /* imprime cada escrita de registrador da GPU */
+  uint8_t *sys_romfs[2];         /* os RomFS sintéticos dos títulos do sistema (lista de palavras proibidas, lista de países) */
+  uint32_t sys_romfs_size[2];
   struct FsStore *fs;            /* a árvore dos archives graváveis (saves) */
   char save_path[512];           /* arquivo onde ela é gravada (vazio = só em memória) */
   char fs_prefix[16][32];        /* prefixo de cada archive gravável aberto em fs_arch */
@@ -284,6 +286,8 @@ Thread *kernel_current(Cpu *c);
 /* serviços (services.c) */
 enum { SVC_NONE = 0, SVC_SRV, SVC_APT, SVC_GSP, SVC_HID, SVC_FS, SVC_CFG, SVC_PTM, SVC_DSP, SVC_LDR, SVC_STUB, SVC_FSFILE, SVC_FRD, SVC_FSDIR, SVC_COUNT };
 void services_init(N3DS *n);
+typedef struct { const char *path; const uint8_t *data; uint64_t size; } RomfsSrc; /* romfs_build.c */
+uint8_t *romfs_build(const RomfsSrc *files, int count, uint32_t *size_out);
 /* fs_save.c: os archives graváveis */
 typedef struct FsStore FsStore;
 enum { FSK_SAVE = 1, FSK_EXT, FSK_SYSSAVE, FSK_SDMC };

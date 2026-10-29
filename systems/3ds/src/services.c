@@ -397,19 +397,33 @@ enum { RES_FS_NOT_FOUND = 0xC8804464u, RES_FS_INVALID_ARG = 0xE0E046BEu };
 static uint32_t le32p(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
 
 /* Os jogos de 6ª geração abrem, pelo archive de NCCH, arquivos de títulos do sistema que moram na NAND do console (lista de palavras proibidas, lista de
- * países...) e não vêm nas ROMs. O Citra entrega substitutos embutidos; aqui vai um RomFS de nível 3 válido e vazio (só a pasta raiz). */
-static const uint8_t *empty_romfs(uint32_t *size) {
-  static uint8_t img[0x80];
-  if (!img[0]) {
-    uint32_t h[10] = {0x28, 0x28, 4, 0x2C, 0x18, 0x44, 4, 0x48, 0, 0x48}; /* cabeçalho: tabelas de hash e metadados de pastas e arquivos, e onde começam os dados */
-    memcpy(img, h, sizeof h);
-    uint32_t root[6] = {0, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0};      /* pasta raiz: sem pai, irmã, filha, arquivo nem nome */
-    memcpy(img + 0x2C, root, sizeof root);
-    uint32_t none = 0xFFFFFFFF;
-    memcpy(img + 0x28, &none, 4); memcpy(img + 0x44, &none, 4);
+ * países...) e não vêm nas ROMs. O Citra entrega substitutos embutidos; aqui cada título ganha um RomFS de nível 3 sintético com os arquivos que os
+ * jogos procuram (os nomes saíram do que eles pedem). O conteúdo é o mínimo que o jogo aceita: listas sem entradas. */
+static uint8_t *lz10_store(const uint8_t *src, uint32_t n, uint32_t *out_size) { /* formato LZ77 do GBA/DS (tipo 0x10) só com literais */
+  uint32_t blocks = (n + 7) / 8;
+  uint8_t *o = calloc(1, 4 + n + blocks + 4);
+  if (!o) return NULL;
+  o[0] = 0x10; o[1] = (uint8_t)n; o[2] = (uint8_t)(n >> 8); o[3] = (uint8_t)(n >> 16);
+  uint32_t w = 4;
+  for (uint32_t i = 0; i < n; i += 8) { o[w++] = 0; for (uint32_t k = 0; k < 8 && i + k < n; k++) o[w++] = src[i + k]; }
+  *out_size = (w + 3) & ~3u;
+  return o;
+}
+
+static const uint8_t *sys_romfs(N3DS *n, uint32_t title_low, uint32_t *size) {
+  int slot = title_low == 0x00010402 ? 1 : 0;
+  if (!n->sys_romfs[slot]) {
+    uint8_t zeros[0x40] = {0};
+    uint32_t lz_size = 0;
+    uint8_t *lz = lz10_store(zeros, sizeof zeros, &lz_size);
+    /* uma cópia por região: o jogo pede a da região do console ("__area:" é trocado por JP, US, EU, AU, CN, KR ou TW) */
+    RomfsSrc files[7] = {{"/JP/country_LZ.bin", lz, lz_size}, {"/US/country_LZ.bin", lz, lz_size}, {"/EU/country_LZ.bin", lz, lz_size},
+                         {"/AU/country_LZ.bin", lz, lz_size}, {"/CN/country_LZ.bin", lz, lz_size}, {"/KR/country_LZ.bin", lz, lz_size}, {"/TW/country_LZ.bin", lz, lz_size}};
+    n->sys_romfs[slot] = romfs_build(files, slot == 1 && lz ? 7 : 0, &n->sys_romfs_size[slot]);
+    free(lz);
   }
-  *size = 0x48;
-  return img;
+  *size = n->sys_romfs_size[slot];
+  return n->sys_romfs[slot];
 }
 
 /* abre um arquivo do archive `kind`; `path` é o texto (ASCII) ou os 12 bytes binários do SelfNCCH */
@@ -715,7 +729,7 @@ static void fs_request(Cpu *c, KObj *s, uint32_t *cmd) {
       /* título do sistema (categoria 0x0004xxxx com xxxx != 0): arquivo sintético */
       f = kobj_new(n, KT_SESSION);
       if (!f) r = 0xD86007F3;
-      else { f->service = SVC_FSFILE; snprintf(f->name, sizeof f->name, "fs:file"); f->f_data = empty_romfs((uint32_t *)&r); f->f_size = r; r = RES_OK; }
+      else { f->service = SVC_FSFILE; snprintf(f->name, sizeof f->name, "fs:file"); { uint32_t sz = 0; f->f_data = sys_romfs(n, le32p(apath), &sz); f->f_size = sz; } r = RES_OK; }
     } else r = fs_open_in(n, archive_kind(cmd[2]), path, plen, cmd[5], &f);
     fs_reply_file(n, cmd, id, r, f);
     return;

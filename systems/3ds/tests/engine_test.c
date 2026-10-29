@@ -1044,6 +1044,8 @@ static void test_services(void) {
     memcpy(n->fcram + 0x110000, loop, sizeof loop);
     int16_t q2[3] = {-5, -6, -7};
     memcpy(n->fcram + 0x111000, q2, sizeof q2);
+    int16_t q3[3] = {-50, -60, -70};
+    memcpy(n->fcram + 0x111100, q3, sizeof q3);
     uint8_t adp[8] = {0x02, 0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE}; /* escala 2, preditor 0, nibbles 1 a 14 */
     memcpy(n->fcram + 0x112000, adp, sizeof adp);
     /* o jogo publica na região que não é a atual, com o contador seguinte */
@@ -1073,7 +1075,8 @@ static void test_services(void) {
       uint16_t dirtyq = 3; memcpy(cfg + 74, &dirtyq, 2);
       uint32_t pa = 0x20111000, len = 2; uint16_t id1 = 21, id2 = 22;
       memcpy(cfg + 76, &pa, 4); memcpy(cfg + 80, &len, 4); memcpy(cfg + 76 + 16, &id1, 2);
-      memcpy(cfg + 96, &pa, 4); memcpy(cfg + 100, &len, 4); memcpy(cfg + 96 + 16, &id2, 2);
+      uint32_t pb = 0x20111100;
+      memcpy(cfg + 96, &pb, 4); memcpy(cfg + 100, &len, 4); memcpy(cfg + 96 + 16, &id2, 2);
     }
     { /* fonte 3: ADPCM embutido com coeficientes zero */
       uint8_t *cfg = reg + 0x3D24 + 192 * 3;
@@ -1091,11 +1094,11 @@ static void test_services(void) {
     /* as três fontes somam na mesma saída: laço (10 20 30 40 repetindo), fila (-5 -6 e -5 -6...), ADPCM (4 8 12 ...) com o atraso de uma amostra */
     (void)b; (void)c2;
     int expect[16];
-    int loopv[8] = {10, 20, 30, 40, 10, 20, 30, 40}, qv[2] = {-5, -6}, adv[14] = {4, 8, 12, 16, 20, 24, 28, -32, -28, -24, -20, -16, -12, -8};
+    int loopv[8] = {10, 20, 30, 40, 10, 20, 30, 40}, qv[2] = {-5, -6}, qw[2] = {-50, -60}, adv[14] = {4, 8, 12, 16, 20, 24, 28, -32, -28, -24, -20, -16, -12, -8};
     expect[0] = (int)((float)(int16_t)160000 * 0.5f); /* a fonte 0 do teste anterior ainda solta a última amostra dela antes de desligar */
     for (int i = 1; i < 16; i++) {
       int k = i - 1;
-      int q = k < 2 ? qv[k] : (k < 4 ? qv[k - 2] : 0);  /* o segundo buffer da fila repete os mesmos dados */
+      int q = k < 2 ? qv[k] : (k < 4 ? qw[k - 2] : 0);  /* o segundo buffer da fila tem dados próprios: a fila anda */
       expect[i] = loopv[k % 8] + q + (k < 14 ? adv[k] : 0);
     }
     bool ok = true;
@@ -1114,6 +1117,38 @@ static void test_services(void) {
     { uint8_t *cfg = reg2 + 0x3D24 + 192 * 1; memset(cfg, 0, 192); uint32_t dirty = 1u << 16; uint16_t en = 0; memcpy(cfg, &dirty, 4); memcpy(cfg + 160, &en, 2); }
     dsp_tick(n);
     CHECK(DSPR(tgt2 ? 0 : 1)[0x0D00 + 12 * 1] == 0, "dsp: desligar a fonte aparece no estado (desligada)");
+    /* uma fonte que acabou fica desligada: um buffer novo sem o bit de ligar não a faz tocar de novo; e o bit de reset desliga e zera uma fonte que toca */
+    {
+      uint16_t ca = (uint16_t)(DSPR(0)[0x7FFE] | (DSPR(0)[0x7FFF] << 8)), cb = (uint16_t)(DSPR(1)[0x7FFE] | (DSPR(1)[0x7FFF] << 8));
+      int t3 = ca > cb ? 1 : 0;
+      uint16_t c3 = (uint16_t)((t3 ? ca : cb) + 1);
+      uint8_t *rg = DSPR(t3);
+      memcpy(rg + 0x7FFE, &c3, 2);
+      uint8_t *c4 = rg + 0x3D24 + 192 * 4;
+      memset(c4, 0, 192);
+      uint32_t d4 = (1u << 16) | (1u << 25) | (1u << 18) | (1u << 0) | (1u << 30);
+      uint16_t en = 1, fmt = (uint16_t)(1 | (1 << 2)), fl = 2, id4 = 41;
+      uint32_t pa = 0x20110000, len = 4;
+      memcpy(c4, &d4, 4); memcpy(c4 + 4, gone, 16); memcpy(c4 + 52, &rate, 4); memcpy(c4 + 160, &en, 2); memcpy(c4 + 180, &fmt, 2);
+      memcpy(c4 + 172, &pa, 4); memcpy(c4 + 176, &len, 4); memcpy(c4 + 188, &fl, 2); memcpy(c4 + 190, &id4, 2);
+      dsp_tick(n);
+      CHECK(DSPR(t3 ? 0 : 1)[0x0D00 + 12 * 4] == 1, "dsp: a fonte 4 (laço) liga");
+      uint16_t ca2 = (uint16_t)(DSPR(0)[0x7FFE] | (DSPR(0)[0x7FFF] << 8)), cb2 = (uint16_t)(DSPR(1)[0x7FFE] | (DSPR(1)[0x7FFF] << 8));
+      int t4 = ca2 > cb2 ? 1 : 0;
+      uint16_t c5 = (uint16_t)((t4 ? ca2 : cb2) + 1);
+      uint8_t *rg2 = DSPR(t4);
+      memcpy(rg2 + 0x7FFE, &c5, 2);
+      uint32_t dr = 1u << 29;
+      memset(rg2 + 0x3D24 + 192 * 4, 0, 192);
+      memcpy(rg2 + 0x3D24 + 192 * 4, &dr, 4);
+      uint8_t *c3b = rg2 + 0x3D24 + 192 * 3;
+      memset(c3b, 0, 192);
+      uint32_t d3 = 1u << 30, pa3 = 0x20110000, len3 = 4000; /* longo: se religasse, ainda tocaria no fim do quadro */ uint16_t id3 = 32;
+      memcpy(c3b, &d3, 4); memcpy(c3b + 172, &pa3, 4); memcpy(c3b + 176, &len3, 4); memcpy(c3b + 190, &id3, 2);
+      dsp_tick(n);
+      CHECK(DSPR(t4 ? 0 : 1)[0x0D00 + 12 * 4] == 0, "dsp: o bit de reset desliga a fonte que tocava");
+      CHECK(DSPR(t4 ? 0 : 1)[0x0D00 + 12 * 3] == 0, "dsp: um buffer novo não religa uma fonte que acabou (só o bit de ligar)");
+    }
     #undef DSPR
   }
 

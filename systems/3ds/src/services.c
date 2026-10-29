@@ -814,7 +814,7 @@ static void fsfile_request(Cpu *c, KObj *s, uint32_t *cmd) {
     cmd[4] = dst;
     return;
   }
-  case 0x0804: reply(cmd, id, 3, 0, RES_OK); cmd[2] = (uint32_t)s->f_size; cmd[3] = (uint32_t)(s->f_size >> 32); return; /* GetSize */
+  case 0x0804: if (n->trace_services) fprintf(stderr, "[fs:file] GetSize de arquivo off=%llX -> %llX\n", (unsigned long long)s->f_off, (unsigned long long)s->f_size); reply(cmd, id, 3, 0, RES_OK); cmd[2] = (uint32_t)s->f_size; cmd[3] = (uint32_t)(s->f_size >> 32); return; /* GetSize */
   default: reply(cmd, id, 1, 0, RES_OK); return; /* Close, Flush, SetPriority... */
   }
 }

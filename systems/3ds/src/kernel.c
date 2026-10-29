@@ -26,9 +26,8 @@ enum {
 static uint64_t ns_to_ticks(int64_t ns) { return ns < 0 ? NEVER : (uint64_t)((double)ns * 0.268111856); }
 
 KObj *kobj_new(N3DS *n, int type) {
-  (void)n;
   KObj *o = calloc(1, sizeof *o);
-  if (o) { o->type = (uint8_t)type; o->refs = 1; }
+  if (o) { o->type = (uint8_t)type; o->refs = 1; memcpy(o->name, n->creator, sizeof o->name - 1); }
   return o;
 }
 
@@ -367,6 +366,7 @@ void kernel_svc(Cpu *c, uint32_t num) {
   uint32_t res = RES_OK;
   c->fva = 1; /* o SVC pode ter mudado o mapa de memória */
   if (num < 0x100) n->svc_calls[num]++;
+  snprintf(n->creator, sizeof n->creator, "svc%02X", num);
   switch (num) {
   case 0x01: res = svc_control_memory(c); break;
   case 0x02: { /* QueryMemory: r2 = endereço; devolve base, tamanho, permissão, estado, flags */

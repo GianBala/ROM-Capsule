@@ -222,6 +222,7 @@ struct N3DS {
   void (*parallel_for)(void (*fn)(void *, int), void *ctx, int count); /* o frontend pode oferecer um laço paralelo: fn(ctx, i) para i em [0, count) em threads */
   int nthreads;                  /* quantas threads o laço paralelo usa (0 ou 1 = a rasterização roda na thread do motor) */
   bool trace_gpu;                /* imprime cada escrita de registrador da GPU */
+  char creator[16];              /* quem está executando (SVC ou serviço): dá nome aos objetos criados, só para depuração */
   uint8_t *sys_romfs[2];         /* os RomFS sintéticos dos títulos do sistema (lista de palavras proibidas, lista de países) */
   uint32_t sys_romfs_size[2];
   struct FsStore *fs;            /* a árvore dos archives graváveis (saves) */

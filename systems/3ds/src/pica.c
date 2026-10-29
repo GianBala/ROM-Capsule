@@ -896,7 +896,8 @@ static void draw(N3DS *n, Pica *g, bool indexed) {
   else if (topo == 1) { for (uint32_t i = 0; i + 2 < count; i++) { if (i & 1) draw_triangle(n, g, &fb, &cv[i + 1], &cv[i], &cv[i + 2]); else draw_triangle(n, g, &fb, &cv[i], &cv[i + 1], &cv[i + 2]); } }
   else { for (uint32_t i = 1; i + 1 < count; i++) draw_triangle(n, g, &fb, &cv[0], &cv[i], &cv[i + 1]); }
   free(cv);
-  raster_flush(n, g, &fb);
+  { uint32_t f0 = g->frags; raster_flush(n, g, &fb);
+    if (n->trace_services) fprintf(stderr, "[gpu]   fragmentos=%u tex=%08X dim0=%08X fmt0=%08X addr0=%08X blend=%08X,%08X tev0=%08X,%08X,%08X,%08X cull=%08X depth=%08X alpha=%08X light=%08X fog=%08X\n", g->frags - f0, g->regs[0x80], g->regs[0x82], g->regs[0x8E], g->regs[0x85], g->regs[0x100], g->regs[0x101], g->regs[0xC0], g->regs[0xC1], g->regs[0xC2], g->regs[0xC3], g->regs[0x40], g->regs[0x107], g->regs[0x104], g->regs[0x8F], g->regs[0xE0]); }
 }
 
 /* ------------------------------------------------------------------ registradores */

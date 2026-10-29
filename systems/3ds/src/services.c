@@ -862,6 +862,7 @@ void service_request(Cpu *c, KObj *session, uint32_t *cmd) {
     fprintf(stderr, "\n");
   }
   if (session->service != SVC_SRV) count_service(n, session->name);
+  snprintf(n->creator, sizeof n->creator, "%.15s", session->name);
   switch (session->service) {
   case SVC_SRV: srv_request(c, session, cmd); break;
   case SVC_APT: apt_request(c, session, cmd); break;

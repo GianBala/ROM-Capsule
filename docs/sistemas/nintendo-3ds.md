@@ -149,15 +149,31 @@ para desenhar texto, será preciso outra solução (não redistribuir a fonte da
 
 ### Onde cada jogo para
 
-Medido em 30/10/2026 com as 8 ROMs reais (headless, 300 a 500 quadros): **os 8 jogos chegam à tela de seleção de idioma, desenham as duas telas
-(fundo, Pikachu/Plusle/Minun, botões e textos do próprio jogo), aceitam entrada (`--press`) e seguem para as telas seguintes** ("Selected language",
-"Your settings have been saved"). Verificado a olho com `--shot` e por testes automáticos de cada peça; **não há ainda uma referência de pixels do Citra**
-(o core libretro só carrega com contexto OpenGL, que o harness ainda não cria).
+Medido em 29/10/2026 com as 8 ROMs reais (modo sem janela, de 1.500 a 4.600 quadros, A apertado a cada 150 a 200 quadros): **os 8 jogos passam da seleção
+de idioma, gravam o save e entram na primeira cena do jogo**. Verificado a olho com `--shot`. O que se vê:
 
-| Jogos | O que fazem | Onde estão |
+| Jogos | O que aparece | O que falta |
 | --- | --- | --- |
-| Sun, Moon, Ultra Sun, Ultra Moon | `fs:USER` com SD e save (o jogo formata o SaveData e grava as configurações), `dsp::DSP`, `ldr:ro` (CRS e `LangSelect`), GSP com MemoryFill, listas de comandos e DisplayTransfer, HID | seleção de idioma e as telas depois dela; o som é configurado, mas não se ouviu música |
-| X, Y, Omega Ruby, Alpha Sapphire | o mesmo, mais os arquivos de títulos do sistema (a lista de países vem de um RomFS sintético; o nome `/<região>/country_LZ.bin` saiu do que o jogo pede) e a fonte compartilhada (BCFNT mínimo e relocado) | seleção de idioma |
+| X e Y | a bola de Poké 3D, a caixa de diálogo do Professor Sycamore e, mais adiante, a tela de título com o logotipo (6 desenhos por quadro) | o fundo verde-água da tela de título e o vídeo de abertura: o vídeo (Mobiclip, em software, passa por `y2r:u`) sai **todo preto** (Y = 16 em todos os 326 quadros) |
+| Omega Ruby e Alpha Sapphire | a caixa de diálogo da apresentação ("And this... is what we call a POKéMON") | a cena 3D de cima fica preta |
+| Sun, Moon, Ultra Sun e Ultra Moon | a cena do Professor Kukui até o nome do jogador (teclado na tela de baixo) | a janela do Kukui (modelo 3D que o jogo renderiza num alvo fora da tela) fica **cinza**: o jogo não emite nenhum desenho 3D para ela, só a limpeza do alvo |
+
+**O oráculo.** O Azahar 2124.3 (`E:\Emuladores\Azahar - 3DS`) roda os 8 jogos neste PC com o renderizador de software (`graphics_api=0` no
+`qt-config.ini`) e o servidor RPC ligado (`enable_rpc_server=true`; só se pode ler a memória depois de a ROM carregar, ~5 s, senão ele cai). Com
+`scripting/citra.py` lê-se qualquer endereço do processo, inclusive os quadros de vídeo (a memória compartilhada do GSP traz os endereços) e todo o
+`.data`/`.bss`; as teclas vão por `PostMessage(WM_KEYDOWN)` à janela do Azahar (o foco do Windows bloqueia `SendInput`). **Comparando o `.data`/`.bss`
+dos dois motores no mesmo ponto do jogo** achou-se, em poucos minutos, a causa de a câmera 3D virar NaN: o bloco `0x00050005` do `cfg:u` (ajustes da tela
+estereoscópica, 8 floats) vinha zerado e o jogo divide por ele. Depois da correção os 8 jogos desenham modelos 3D sem NaN (antes, 99,9% dos vértices do X
+saíam NaN a partir do quadro 400). A mesma comparação mostra que o `.text` e o `.rodata` carregados são idênticos aos do Azahar (4 a 9 páginas de 960
+diferem, escritas pelo próprio jogo).
+
+**Comparação de pixels.** Na tela de idioma do X (tela de cima, 400x240) o nosso quadro e o do Azahar diferem em 37.365 de 96.000 pixels (média de 3,6 níveis
+por canal; 2.525 pixels acima de 32), mas os dois quadros **não estão na mesma fase da animação** (o Pikachu, as setas e o fundo se mexem), então o número
+é um teto, não uma medida do erro do rasterizador. Para medir de verdade falta um quadro parado nos dois lados.
+
+Outros defeitos achados nessa rodada (corrigidos): o `y2r:u` usava os números de comando errados para largura, linhas e alfa e ignorava os
+intervalos entre os pedaços da transferência (as imagens saíam listradas); a tabela de threads (64) enchia no X porque as threads terminadas nunca
+liberavam a vaga (o jogo cria uma por tarefa e parava num `Break`).
 
 ## Fases 4 a 6: GPU, som e frontend
 
@@ -184,8 +200,10 @@ blocos 8x8); `ldr:ro` com as relocações também na cópia original do segmento
 
 - Iluminação por fragmento, névoa, gás, sombras, shader de geometria, LOD e texturas procedurais do PICA: as cenas 3D que dependerem deles sairão
   diferentes do console. Nenhum jogo foi levado além da seleção de idioma, então não se sabe ainda quais deles cada cena usa.
-- **A Sun para numa cena cinza** depois da seleção de idioma ("Hang on, now. Gimme just a sec..."): só há desenhos com o shader de UI, nenhum 3D, e a
-  causa não foi identificada. Moon, Ultra Sun, Ultra Moon, X, Y, Omega Ruby e Alpha Sapphire **não foram verificados depois da seleção de idioma**.
+- **Cenas que ainda saem erradas** (veja "Onde cada jogo para"): o vídeo de abertura e o fundo da tela de título do X e do Y (o decodificador de vídeo do jogo,
+  em software, não escreve nenhum quadro: o buffer de entrada do `y2r:u` fica em preto; no Azahar o mesmo buffer traz imagem de verdade, e o contador de
+  bytes consumidos do jogador sobe ~2.100 por quadro lá contra 15 aqui), a cena 3D de abertura do Omega Ruby e do Alpha Sapphire, e a janela do Professor
+  Kukui nos jogos de 7ª geração. Nos três casos o jogo não emite os desenhos; a causa **ainda não foi achada**.
 - Referência de pixels e de som contra o Citra: o core libretro precisa de contexto OpenGL, que o harness de teste ainda não cria. O critério de
   "0 pixels de diferença" do plano **não foi medido**; o renderizador de software e o do Citra (OpenGL) nem teriam como bater bit a bit.
 - Efeitos do DSP (reverb, atraso, compressor) e AAC; câmera, microfone, giroscópio, acelerômetro, StreetPass e Wi-Fi.

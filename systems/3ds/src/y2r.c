@@ -54,6 +54,7 @@ static void convert(N3DS *n, Y2r *y) {
   int bps = wide ? 2 : 1;
   if (planar) { py = read_plane(n, y->src[0], y->size[0], y->unit[0], y->gap[0]); pu = read_plane(n, y->src[1], y->size[1], y->unit[1], y->gap[1]); pv = read_plane(n, y->src[2], y->size[2], y->unit[2], y->gap[2]); if (!py || !pu || !pv) goto out; }
   else { pk = read_plane(n, y->src[3], y->size[3], y->unit[3], y->gap[3]); if (!pk) goto out; }
+  if (n->trace_services && py) { int lo = 255, hi = 0; for (uint32_t i = 0; i < y->size[0]; i++) { if (py[i] < lo) lo = py[i]; if (py[i] > hi) hi = py[i]; } fprintf(stderr, "[y2r]   Y de %d a %d\n", lo, hi); }
   int ob = y->out_fmt == 0 ? 4 : y->out_fmt == 1 ? 3 : 2;
   uint32_t total = (uint32_t)w * (uint32_t)h * (uint32_t)ob;
   uint8_t *dst = calloc(1, total ? total : 1);
@@ -125,7 +126,7 @@ void y2r_request(Cpu *c, KObj *s, uint32_t *cmd) {
   case 0x001C: y->lines = (int)cmd[1]; break;             /* SetInputLines */
   case 0x0020: y->std = (int)(cmd[1] & 3); break;         /* SetStandardCoefficient: 0 = BT.601, 1 = BT.709, 2 e 3 = os mesmos com a faixa limitada (16 a 235) */
   case 0x0022: y->alpha = (int)cmd[1]; break;             /* SetAlpha */
-  case 0x0026: convert(n, y); if (n->y2r_event) kobj_signal(n, n->y2r_event); break; /* StartConversion */
+  case 0x0026: if (n->trace_services && n->running) fprintf(stderr, "[y2r] StartConversion da thread %d, lr=%08X\n", n->running->id, c->r[14]); convert(n, y); if (n->y2r_event) kobj_signal(n, n->y2r_event); break; /* StartConversion */
   case 0x0027: break;                                      /* StopConversion */
   case 0x0014: case 0x0015: case 0x0016: case 0x0017: case 0x0019: normal = 2; out2 = 1; break; /* IsFinishedSending(Yuv, Y, U, V) / IsFinishedReceiving: sempre terminado */
   case 0x0028: normal = 2; out2 = 0; break;               /* IsBusyConversion: nunca */

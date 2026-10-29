@@ -1,11 +1,11 @@
 # Nintendo 3DS (X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun e Ultra Moon)
 
-O motor do 3DS está em `systems/3ds/`. É o quinto motor do projeto e o único **ainda incompleto**: a rodada 1 (28/10/2026) entregou o leitor da
-ROM, a CPU (os dois núcleos ARM11), o kernel em alto nível (HLE), o IPC e os serviços mínimos, mais as 8 pastas de jogos; a rodada 2 (29/10/2026)
-otimizou o interpretador e começou a fase de serviços (APT, FS com leitura do RomFS, CFG, fonte compartilhada). Falta tudo o que produz imagem e
-som (GPU PICA200, DSP), o resto dos serviços (GSP, HID com dados, PTM, o carregador de módulos CRO...) e a janela. **Nenhum jogo de 3DS abre
-ainda**: os 8 executam o código de partida, passam pelo APT, **montam o RomFS lendo o cabeçalho e as tabelas por conta própria**, e param: veja
-"Onde cada jogo para". O plano completo está em "Roteiro" abaixo.
+O motor do 3DS está em `systems/3ds/`. É o quinto motor do projeto e o único **ainda incompleto**. Existem: o leitor da ROM, a CPU (os dois núcleos
+ARM11 e o VFP), o kernel em alto nível (HLE) com IPC, os serviços (APT, FS com RomFS e saves graváveis, CFG, HID com botões, círculo analógico e
+toque, GSP, DSP, CRO, FRD, Y2R), a **GPU PICA200 em software** (shader de vértices, rasterizador, texturas, combinador de textura, testes e mistura),
+o **som** (DSP em alto nível) e o frontend (janela, controles, toque, menu, turbo, volume, saves). **Os 8 jogos chegam à seleção de idioma, desenham
+as duas telas, aceitam entrada e gravam o save.** O que ainda falta para "100%" (cenas 3D, iluminação e névoa do PICA, a Sun parada numa cena
+cinza, referência de pixels contra o Citra, Linux, AppImage e `.exe`) está em "O que não existe" e no "Roteiro".
 
 Este documento separa o que foi **verificado** (por teste ou por execução, com o resultado), o **derivado** da documentação pública do console
 (3dbrew) e o **não verificado**.
@@ -156,14 +156,42 @@ Medido em 30/10/2026 com as 8 ROMs reais (headless, 300 a 500 quadros): **os 8 j
 
 | Jogos | O que fazem | Onde estão |
 | --- | --- | --- |
-| Sun, Moon, Ultra Sun, Ultra Moon | `fs:USER` com SD e save (o jogo formata o SaveData e grava as configurações), `dsp::DSP`, `ldr:ro` (CRS e `LangSelect`), GSP com MemoryFill, listas de comandos e DisplayTransfer, HID | seleção de idioma e as telas depois dela; sem som |
-| X, Y, Omega Ruby, Alpha Sapphire | o mesmo, mais os arquivos de títulos do sistema (a lista de países vem de um RomFS sintético; o nome `/<região>/country_LZ.bin` saiu do que o jogo pede) e a fonte compartilhada (BCFNT mínimo e relocado) | seleção de idioma; sem som |
+| Sun, Moon, Ultra Sun, Ultra Moon | `fs:USER` com SD e save (o jogo formata o SaveData e grava as configurações), `dsp::DSP`, `ldr:ro` (CRS e `LangSelect`), GSP com MemoryFill, listas de comandos e DisplayTransfer, HID | seleção de idioma e as telas depois dela; o som é configurado, mas não se ouviu música |
+| X, Y, Omega Ruby, Alpha Sapphire | o mesmo, mais os arquivos de títulos do sistema (a lista de países vem de um RomFS sintético; o nome `/<região>/country_LZ.bin` saiu do que o jogo pede) e a fonte compartilhada (BCFNT mínimo e relocado) | seleção de idioma |
+
+## Fases 4 a 6: GPU, som e frontend
+
+**GPU (`pica.c`, `gpu.c`)**: a lista de comandos do PICA200 (cabeçalho de 32 bits, máscara de bytes, escrita consecutiva), o carregador de atributos,
+o shader de vértices completo, o recorte, a rasterização com interpolação em perspectiva, 11 formatos de textura mais ETC1/ETC1A4 (com cache de
+blocos 8x8), o combinador de 6 estágios (aritmética inteira de 8 bits), alfa, estêncil, profundidade, mistura e operação lógica, e a inversão
+vertical do framebuffer. MemoryFill, DisplayTransfer, TextureCopy e RequestDma ficam em `gpu.c`. A rasterização roda em faixas em paralelo por um pool
+de threads que o frontend injeta (`n->parallel_for`); o resultado é idêntico com e sem as threads (verificado). **Não implementados:** iluminação por
+fragmento, névoa, gás, sombras, shader de geometria, LOD/mipmaps, texturas procedurais e cubemaps.
+
+**Som (`dsp.c`)**: o DSP em alto nível roda a cada 160 amostras (32.728 Hz): 24 fontes, PCM8, PCM16 e ADPCM, fila de buffers, laço, ganhos e
+interpolação linear, volume mestre. **Sem** reverb, atraso, compressor e AAC. Na janela o som vai ao dispositivo SDL com volume, reamostrador no
+turbo e sincronia pelo áudio; no modo `--headless`, `--wav arquivo.wav` grava o som.
+
+**Frontend (`main.c`, `layout.c`)**: janela com as duas telas (vertical 400x480 ou lado a lado 720x240), menu comum, turbo, mouse como toque, o
+analógico esquerdo como círculo analógico (as teclas I/K/J/L inclinam o círculo por inteiro), controles, saves e `--headless` com `--press`,
+`--touch`, `--shot`, `--wav`, `--perfil`, `--clock` e `--trace`.
+
+**Serviços acrescentados depois da fase 3**: `fs:USER` com `SaveData`, `ExtSaveData`, `SystemSaveData` e `SDMC` graváveis (uma árvore em memória
+gravada num arquivo só); arquivos de títulos do sistema por um RomFS sintético (`romfs_build.c`); `y2r:u` (YUV para RGB, BT.601, saída linear ou em
+blocos 8x8); `ldr:ro` com as relocações também na cópia original do segmento de dados.
 
 ## O que não existe
 
-GPU (fila do GSP, shader PICA, rasterizador, texturas, combinador, iluminação), DSP e o som, a janela e o frontend (menu, controles, toque,
-`--shot`), o save (o archive de save de `fs:USER`), os serviços com dados de verdade (GSP, HID, PTM, LDR, DSP...), o carregador de módulos CRO
-(X, Y, OR e AS), o giroscópio e o relógio. Por isso `--headless` roda e mostra `pc`, e uma execução com janela devolve um aviso e o código 1.
+- Iluminação por fragmento, névoa, gás, sombras, shader de geometria, LOD e texturas procedurais do PICA: as cenas 3D que dependerem deles sairão
+  diferentes do console. Nenhum jogo foi levado além da seleção de idioma, então não se sabe ainda quais deles cada cena usa.
+- **A Sun para numa cena cinza** depois da seleção de idioma ("Hang on, now. Gimme just a sec..."): só há desenhos com o shader de UI, nenhum 3D, e a
+  causa não foi identificada. Moon, Ultra Sun, Ultra Moon, X, Y, Omega Ruby e Alpha Sapphire **não foram verificados depois da seleção de idioma**.
+- Referência de pixels e de som contra o Citra: o core libretro precisa de contexto OpenGL, que o harness de teste ainda não cria. O critério de
+  "0 pixels de diferença" do plano **não foi medido**; o renderizador de software e o do Citra (OpenGL) nem teriam como bater bit a bit.
+- Efeitos do DSP (reverb, atraso, compressor) e AAC; câmera, microfone, giroscópio, acelerômetro, StreetPass e Wi-Fi.
+- Linux: o build nunca foi compilado nem testado fora do Windows (MinGW-w64).
+- AppImage e `.exe` dos jogos de 3DS (`make appimages`, `make windows-exes` e `make capturas` pulam o 3DS).
+- CPU: 1,2 a 1,3x um núcleo do 3DS (meta de 1,5x não atingida).
 
 ## Roteiro
 
@@ -172,11 +200,11 @@ GPU (fila do GSP, shader PICA, rasterizador, texturas, combinador, iluminação)
 | 0 | pastas, imagens, leitor da ROM, testes | **feita (28/10/2026)** |
 | 1 | CPU ARM11 e VFP | **feita**; G1: 1,2 a 1,3x um núcleo, **abaixo da meta de 1,5x**, veja acima |
 | 2 | memória e kernel HLE | **feita** |
-| 3 | serviços (APT, GSP, HID, FS, CFG, PTM, LDR/CRO, DSP) | **em andamento**: APT, FS (RomFS), CFG, fonte compartilhada, DSP mínimo, fila do GSP e FRD feitos; faltam o que os jogos esperam depois (veja "Onde cada jogo para"), HID com dados, CRO, o archive de save |
-| 4 | GPU PICA200 em software | não começou |
-| 5 | som (DSP em alto nível) | não começou |
-| 6 | frontend: janela, controles, toque, menu, configurações, save | não começou |
-| 7 | compatibilidade jogo a jogo (X, Y, OR, AS, S, M, US, UM) | não começou |
+| 3 | serviços | **feita para o que os 8 jogos pedem até a seleção de idioma**; o resto depende das fases seguintes dos jogos |
+| 4 | GPU PICA200 em software | **parcial**: veja "Fases 4 a 6" (faltam iluminação, névoa e o resto) |
+| 5 | som (DSP em alto nível) | **parcial**: sem efeitos e sem AAC; **nunca ouvido com a música de um jogo** (só testes sintéticos) |
+| 6 | frontend: janela, controles, toque, menu, configurações, save | **feita**; testada por `input_test` (sem janela de verdade: driver de vídeo `dummy`) |
+| 7 | compatibilidade jogo a jogo (X, Y, OR, AS, S, M, US, UM) | **parcial**: todos na seleção de idioma; Sun parada numa cena cinza |
 | 8 | AppImage e `.exe`, capturas, mutações comuns, sanitizadores | não começou |
 
 ## Empacotamento (decisão para a fase 8)
@@ -189,20 +217,11 @@ não há janela, `make appimages` e `make windows-exes` **pulam** os jogos de 3D
 ## Testes e como rodar
 
 ```sh
-make test SYS=3ds                       # engine_test: 342 programas e as demais verificações (1.424 sem ROM de jogo; 1.512 com as 8 ROMs)
-common/scripts/mutation-check.py 3ds    # verificação por mutação: 79 defeitos plantados, os 79 são pegos
+make test SYS=3ds                       # engine_test (342 programas e as demais verificações: 1.558 sem ROM de jogo) e input_test (precisa do SDL2)
+common/scripts/mutation-check.py 3ds    # verificação por mutação (mais de 170 defeitos plantados; veja abaixo)
 python3 systems/3ds/scripts/gen-test-progs.py   # só se mudar os programas (precisa de keystone-engine)
 ```
 
-**Mutações: 79 de 79 pegas, 0 escaparam** (29/10/2026; em 28/10 eram 61 de 61, e as 18 novas cobrem o despacho por tabela, o APT, o FS, o CFG e a fonte compartilhada). Dez delas escaparam na primeira rodada válida e cada uma apontou um buraco: faltavam testes de `PC` como
-primeiro operando com deslocamento por registrador, de `LDM` que carrega um endereço Thumb no `PC`, de `BL` do Thumb com mais de 4 KiB de distância
-(nos dois sentidos), da página reaproveitada voltar zerada, do dono de um mutex, da fronteira do árbitro de endereço (igual não espera), de handle
-inválido pequeno, de um nome de serviço que só começa igual e do cabeçalho de 5 bytes do `.code`; o último achado também revelou que o kernel não soltava os
-mutexes de uma thread que termina (agora solta, como o real). Uma mutação foi retirada por não ser testável sem ler fora do arquivo (o limite do tamanho
-comprimido do `.code`): a verificação existe para a segurança de memória. **Cuidado no Windows:** uma primeira rodada deu 62 "escaparam" porque o
-`mutation-check.py` rodava um caminho relativo que o Windows resolve contra a pasta do processo pai, isto é, o binário da base; o script passou a usar o
-caminho absoluto.
+**Mutações:** a última rodada completa (antes do y2r, do ajuste do DSP e do `input_test`) pegou 168 defeitos, com 3 escapes que viraram testes novos (botões do HID) ou foram retirados por serem equivalentes. A rodada seguinte, com as mutações novas (HID, DSP, CRO, RomFS, y2r), **não terminou de ser conferida** e `main.c` ainda não tem mutações. **Cuidado no Windows:** o `mutation-check.py` precisa de caminho absoluto (um caminho relativo resolve contra o processo pai), e o `input_test` precisa do SDL2 (`pkg-config`), que o ambiente Windows do projeto não tem: lá ele foi compilado à mão com as flags do SDL2 do MinGW.
 
-O `engine_test` confere também as ROMs reais **se** estiverem em `Pokemon-<Jogo>/rom/<arquivo do game.conf>` (parse, `.code`, RomFS, os
-serviços e 30 quadros de execução sem falha por jogo); sem elas, pula essa parte e diz quantas conferiu. As mutações comuns de relógio, menu e
-configurações só entram quando houver frontend (fase 6).
+O `engine_test` confere também as ROMs reais **se** estiverem em `Pokemon-<Jogo>/rom/<arquivo do game.conf>`; sem elas, pula essa parte e diz quantas conferiu.

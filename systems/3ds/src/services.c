@@ -796,7 +796,7 @@ static void fsfile_request(Cpu *c, KObj *s, uint32_t *cmd) {
   case 0x0802: { /* Read(deslocamento de 64 bits, tamanho, buffer): devolve quantos bytes leu */
     uint64_t pos = cmd[1] | ((uint64_t)cmd[2] << 32);
     uint32_t want = cmd[3], dst = cmd[5], desc = cmd[4], done = 0;
-    if (n->trace_services) fprintf(stderr, "[fs:file] Read off=%llX pos=%llX tam=%X arquivo=%llX/%llX\n", (unsigned long long)s->f_off, (unsigned long long)pos, want, (unsigned long long)s->f_off, (unsigned long long)s->f_size);
+    if (n->trace_services) fprintf(stderr, "[fs:file] Read off=%llX pos=%llX tam=%X destino=%08X arquivo=%llX/%llX\n", (unsigned long long)s->f_off, (unsigned long long)pos, want, dst, (unsigned long long)s->f_off, (unsigned long long)s->f_size);
     if (pos > s->f_size) want = 0;
     else if (want > s->f_size - pos) want = (uint32_t)(s->f_size - pos);
     static uint8_t tmp[1 << 16];

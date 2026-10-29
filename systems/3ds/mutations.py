@@ -220,4 +220,7 @@ M = [
  ('y2r-intervalo-saida', 'src/y2r.c', 'y->dst + done / unit * (unit + gap) + done % unit', 'y->dst + done'),
  ('y2r-faixa-limitada', 'src/y2r.c', 'bool lim = (y->std & 3) >= 2;', 'bool lim = false;'),
  ('y2r-bt709', 'src/y2r.c', '{256, 403, 48, 120, 475}', '{256, 359, 88, 183, 454}'),
+ ('sys-relogio-1900', 'src/sys.c', '* 1000) + 2208988800000ull', '* 1000) + 0ull'),
+ ('sys-relogio-ganho', 'src/sys.c', 'sys_wr32(n, VA_SHARED + 0x50, ARM11_HZ);', 'sys_wr32(n, VA_SHARED + 0x50, 0);'),
+ ('sys-relogio-deslocamento', 'src/sys.c', '(set ? offset : 0)) * 1000', '0) * 1000'),
 ]

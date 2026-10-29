@@ -1,6 +1,7 @@
 /* Montagem da máquina: processo do aplicativo a partir da ROM, páginas do kernel e o laço do quadro. */
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "n3ds.h"
 
@@ -38,6 +39,15 @@ void n3ds_map_kernel_pages(N3DS *n) {
   /* página de configuração: o que os aplicativos leem em 0x1FF80000 (valores plausíveis; conferir nas fases de serviços) */
   sys_wr32(n, VA_CONFIG + 0x30, n->ncch.sys_mode);        /* tipo de memória do aplicativo */
   sys_wr32(n, VA_CONFIG + 0x40, n->app_region_size);      /* memória reservada ao aplicativo */
+  /* o resto da página de configuração e da página compartilhada tem os valores que o Azahar entrega aos jogos (lidos da memória dele): versão do kernel,
+   * identificador do módulo de sistema, regiões de memória do sistema e da base, versão do firmware, ganho do relógio (268.111.856 ticks por segundo) */
+  static const struct { uint32_t off, val; } cfg[] = {{0x00, 0x023A0000}, {0x08, 0x00008002}, {0x0C, 0x00040130}, {0x10, 2}, {0x14, 0x00010001}, {0x18, 0xF450},
+                                                      {0x44, 0x06400000}, {0x48, 0x02000000}, {0x60, 0x023A0000}, {0x64, 2}, {0x68, 0xF450}};
+  for (size_t i = 0; i < sizeof cfg / sizeof cfg[0]; i++) sys_wr32(n, VA_CONFIG + cfg[i].off, cfg[i].val);
+  sys_wr32(n, VA_SHARED + 0x00, 1); sys_wr32(n, VA_SHARED + 0x04, 1);
+  sys_wr32(n, VA_SHARED + 0x50, ARM11_HZ); sys_wr32(n, VA_SHARED + 0x58, 0);
+  sys_wr32(n, VA_SHARED + 0x60, 0x7CBD2F34); sys_wr32(n, VA_SHARED + 0x64, 0x0203DAC2); sys_wr32(n, VA_SHARED + 0x84, 0x00011700);
+  n3ds_set_clock(n, n->clock_offset, n->clock_set);
 }
 
 static bool map_segment(N3DS *n, uint32_t va, uint32_t pages, uint32_t code_pages, const uint8_t *src, int perm, char *err, size_t errn) {
@@ -94,7 +104,14 @@ void n3ds_set_parallel(N3DS *n, void (*pf)(void (*fn)(void *, int), void *ctx, i
   n->nthreads = nthreads > 8 ? 8 : nthreads;
 }
 
-void n3ds_set_clock(N3DS *n, int64_t offset, bool set) { n->clock_offset = offset; n->clock_set = set; }
+/* a data e a hora do console vivem na página compartilhada: milissegundos desde 1900-01-01 (+0x40), o tick do ARM11 em que foram escritos (+0x48) e o
+ * ganho do relógio (+0x50); o jogo soma o tempo decorrido em ticks a esse valor. O deslocamento do menu (--clock) entra em segundos sobre a hora do PC. */
+void n3ds_set_clock(N3DS *n, int64_t offset, bool set) {
+  n->clock_offset = offset; n->clock_set = set;
+  if (!n->kmem) return;
+  uint64_t ms = (uint64_t)(((int64_t)time(NULL) + (set ? offset : 0)) * 1000) + 2208988800000ull, tick = n->now;
+  memcpy(n->kmem + 0x1000 + 0x40, &ms, 8); memcpy(n->kmem + 0x1000 + 0x48, &tick, 8);
+}
 
 
 void n3ds_run_frame(N3DS *n) {

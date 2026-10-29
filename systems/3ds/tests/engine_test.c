@@ -455,6 +455,16 @@ static void test_services(void) {
   CHECK(req(n, cfg, other) == 0 && sys_rd32(n, BUF + 0x400) == 0, "cfg:u: um bloco desconhecido vem zerado");
   uint32_t reg[64] = {0x00020000};
   CHECK(req(n, cfg, reg) == 0 && reg[2] == 1, "cfg:u: região dos EUA");
+  { /* páginas de configuração e compartilhada: versão do kernel, ganho do relógio e a hora do PC em milissegundos desde 1900 */
+    uint64_t ms = (uint64_t)sys_rd32(n, 0x1FF81040) | ((uint64_t)sys_rd32(n, 0x1FF81044) << 32);
+    uint64_t pc_ms = (uint64_t)time(NULL) * 1000 + 2208988800000ull;
+    CHECK(sys_rd32(n, 0x1FF80000) == 0x023A0000 && sys_rd32(n, 0x1FF81050) == 268111856u && sys_rd32(n, 0x1FF81000) == 1, "páginas do sistema: versão do kernel e ganho do relógio");
+    CHECK(ms + 3600000ull > pc_ms && ms < pc_ms + 3600000ull, "página compartilhada: a data e a hora são as do PC (desde 1900)");
+    n3ds_set_clock(n, 86400, true);
+    ms = (uint64_t)sys_rd32(n, 0x1FF81040) | ((uint64_t)sys_rd32(n, 0x1FF81044) << 32);
+    CHECK(ms > pc_ms + 86400000ull - 3600000ull && ms < pc_ms + 86400000ull + 3600000ull, "o deslocamento do relógio (--clock) entra na página compartilhada");
+    n3ds_set_clock(n, 0, false);
+  }
   uint32_t ster[64] = {0x00010082, 32, 0x00050005, (32 << 4) | 0xC, BUF + 0x400};
   sys_write(n, BUF + 0x400, "UUUU", 4);
   CHECK(req(n, cfg, ster) == 0 && sys_rd32(n, BUF + 0x400) == 0x42780000 && sys_rd32(n, BUF + 0x40C) == 0x423851EC && sys_rd32(n, BUF + 0x41C) == 0x41AC8F5C, "cfg:u: os ajustes estereoscópicos (8 floats) não vêm zerados");

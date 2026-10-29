@@ -176,6 +176,15 @@ static void link_module(N3DS *n, RoModule *nm) {
         uint32_t batch = rd(n, t2 + 8 * i + 4);
         if (batch && !batch_done(n, batch)) { if (missing < 8) { char nmb[100]; sys_read(n, rd(n, t2 + 8 * i), nmb, 99); nmb[99] = 0; fprintf(stderr, "ro: sem resolver (%s): %s", k ? "estático" : "módulo", nmb), fputc(10, stderr); } missing++; }
       }
+      { /* os de índice e os anônimos, que vêm agrupados por módulo exportador */
+        uint32_t mt = rd(n, chk[k]->base + H_IMPMOD), mc = rd(n, chk[k]->base + H_IMPMOD_N);
+        for (uint32_t i = 0; i < mc; i++) {
+          uint32_t me = mt + 20 * i, it = rd(n, me + 4), ic = rd(n, me + 8), at = rd(n, me + 12), ac = rd(n, me + 16), mi = 0, ma = 0;
+          for (uint32_t q = 0; q < ic; q++) { uint32_t b = rd(n, it + 8 * q + 4); if (b && !batch_done(n, b)) mi++; }
+          for (uint32_t q = 0; q < ac; q++) { uint32_t b = rd(n, at + 8 * q + 4); if (b && !batch_done(n, b)) ma++; }
+          if ((mi || ma) && !k) { char nmb[40] = {0}; sys_read(n, rd(n, me), nmb, 39); fprintf(stderr, "ro: sem resolver (%s) de \"%s\": %u de índice e %u anônimos (de %u e %u)\n", k ? "estático" : "módulo", nmb, mi, ma, ic, ac); }
+        }
+      }
       if (missing) fprintf(stderr, "ro: %d importações sem resolver no %s", missing, k ? "estático" : "módulo"), fputc(10, stderr);
     }
   }

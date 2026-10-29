@@ -342,6 +342,8 @@ static void test_container(void) {
   remove(path);
 }
 
+static int serial_calls;
+static void serial_for(void (*fn)(void *, int), void *ctx, int count) { serial_calls = count; for (int i = 0; i < count; i++) fn(ctx, i); }
 static uint32_t le32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 static uint32_t sys_rd32_host(const uint8_t *p) { return le32(p); }
 
@@ -706,6 +708,40 @@ static void test_services(void) {
     sys_read(n, 0x1F000000 + idx210, px, 4);
     CHECK(px[3] == 255 && px[2] == 0 && px[0] == 255, "pica: o pixel (2,10), em outro bloco 8x8, também é vermelho");
     #undef F24
+  }
+
+  /* ---- pica: a rasterização em faixas de linhas (laço paralelo simulado em série) dá o mesmo resultado e cobre as faixas todas */
+  {
+    static uint8_t lbuf[0x4000] __attribute__((aligned(4096)));
+    mem_map(n, 0x0B030000, lbuf, sizeof lbuf, PERM_R | PERM_W);
+    uint32_t *w = (uint32_t *)lbuf;
+    int nw = 0;
+    #define PUSH(val, id) do { w[nw++] = (val); w[nw++] = (id) | (0xFu << 16); } while (0)
+    #define F24(f) ({ float f_ = (f); uint32_t b_; memcpy(&b_, &f_, 4); (b_ >> 31 << 23) | ((((b_ >> 23) & 0xFF) - 127 + 63) << 16) | ((b_ >> 7) & 0xFFFF); })
+    PUSH(0x03000000, 0x11D); PUSH(0x03006000, 0x11C); PUSH((127u << 12) | 64, 0x11E); PUSH(0, 0x117); PUSH(2, 0x116);
+    PUSH(0xF, 0x113); PUSH(3, 0x115); PUSH(3, 0x102); PUSH(0xF00, 0x107); PUSH(0, 0x100);
+    PUSH(F24(32.0f), 0x41); PUSH(F24(64.0f), 0x43); PUSH(0, 0x68); PUSH(1, 0x6D); PUSH(F24(0.5f), 0x4E); PUSH(F24(-1.0f), 0x4D);
+    PUSH(0, 0x40); PUSH(2, 0x4F); PUSH(0x03020100, 0x50); PUSH(0x0B0A0908, 0x51); PUSH(0, 0x80);
+    for (int st = 0; st < 6; st++) { static const int B[6] = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8}; PUSH(st ? 0x000F000F : 0, B[st]); PUSH(0, B[st] + 1); PUSH(0, B[st] + 2); PUSH(0, B[st] + 4); }
+    PUSH(0x03008000, 0x200); PUSH(0xFF, 0x201); PUSH(1u << 28, 0x202);
+    PUSH(0, 0x203); PUSH(0x10, 0x204); PUSH((2u << 28) | (32u << 16), 0x205);
+    PUSH(1, 0x242); PUSH(0x10, 0x2BB); PUSH(0, 0x2BA); PUSH(0, 0x25E);
+    PUSH(0, 0x2CB); PUSH((0x13u << 26) | (0u << 21) | (0u << 12), 0x2CC); PUSH((0x13u << 26) | (1u << 21) | (1u << 12), 0x2CC); PUSH(0x22u << 26, 0x2CC);
+    PUSH(0, 0x2D5); PUSH(0x36F, 0x2D6);
+    PUSH(3, 0x228); PUSH(0, 0x22A); PUSH(1, 0x22E);
+    #undef PUSH
+    #undef F24
+    const float verts[3][8] = {{-1, -1, 0, 1, 0, 1, 0, 1}, {1, -1, 0, 1, 0, 1, 0, 1}, {-1, 1, 0, 1, 0, 1, 0, 1}};
+    sys_write(n, 0x1F040000, verts, sizeof verts);
+    memset(n->vram, 0, 0x8000);
+    n3ds_set_parallel(n, serial_for, 4);
+    pica_process_list(n, 0x0B030000, (uint32_t)nw * 4);
+    n3ds_set_parallel(n, NULL, 0);
+    #define PXIDX(x, y) ((((y) >> 3) * 8 * 64 + ((x) >> 3) * 64 + ((x) & 1) + (((y) & 1) << 1) + (((x) & 2) << 1) + (((y) & 2) << 2) + (((x) & 4) << 2) + (((y) & 4) << 3)) * 4)
+    uint8_t g1 = n->vram[PXIDX(5, 5) + 2], g2 = n->vram[PXIDX(5, 100) + 2], g3 = n->vram[PXIDX(50, 100) + 2], g4 = n->vram[PXIDX(5, 64) + 2], g5 = n->vram[PXIDX(5, 63) + 2];
+    CHECK(g1 == 255 && g2 == 255 && g4 == 255 && g5 == 255 && g3 == 0, "pica: com 4 faixas, o triângulo cobre as faixas de cima e de baixo e deixa o resto");
+    CHECK(serial_calls == 4, "pica: o desenho de 128 linhas usa as 4 faixas pedidas");
+    #undef PXIDX
   }
 
   /* ---- pica: um quad com textura em cada formato (todos os texels iguais) e o combinador "substituir" */

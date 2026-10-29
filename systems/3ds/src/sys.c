@@ -87,6 +87,11 @@ void n3ds_set_input(N3DS *n, uint32_t keys, int cx, int cy, bool touch, int tx, 
   n->touch_y = ty < 0 ? 0 : ty > 239 ? 239 : ty;
 }
 
+void n3ds_set_parallel(N3DS *n, void (*pf)(void (*fn)(void *, int), void *ctx, int count), int nthreads) {
+  n->parallel_for = pf;
+  n->nthreads = nthreads > 8 ? 8 : nthreads;
+}
+
 void n3ds_set_clock(N3DS *n, int64_t offset, bool set) { n->clock_offset = offset; n->clock_set = set; }
 
 int n3ds_take_audio(N3DS *n, int16_t *out, int max_frames) { (void)n; (void)out; (void)max_frames; return 0; }

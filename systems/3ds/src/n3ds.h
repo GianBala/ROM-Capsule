@@ -214,6 +214,8 @@ struct N3DS {
   uint8_t *hid_shm;              /* memória compartilhada do HID */
   RoModule ro[RO_MAX];           /* módulos CRO carregados por ldr:ro (e o estático) */
   RoModule *ro_crs;              /* o módulo estático (CRS), o próprio executável do jogo */
+  void (*parallel_for)(void (*fn)(void *, int), void *ctx, int count); /* o frontend pode oferecer um laço paralelo: fn(ctx, i) para i em [0, count) em threads */
+  int nthreads;                  /* quantas threads o laço paralelo usa (0 ou 1 = a rasterização roda na thread do motor) */
   bool trace_gpu;                /* imprime cada escrita de registrador da GPU */
   uint8_t *sys_romfs[2];         /* os RomFS sintéticos dos títulos do sistema (lista de palavras proibidas, lista de países) */
   uint32_t sys_romfs_size[2];
@@ -328,6 +330,7 @@ bool n3ds_load(N3DS *n, const char *rom, char *err, size_t errn);
 void n3ds_map_kernel_pages(N3DS *n);                /* página de configuração, página compartilhada e as páginas de TLS */
 void n3ds_run_frame(N3DS *n);
 void n3ds_set_keys(N3DS *n, uint32_t keys);
+void n3ds_set_parallel(N3DS *n, void (*pf)(void (*fn)(void *, int), void *ctx, int count), int nthreads);
 void n3ds_set_input(N3DS *n, uint32_t keys, int cx, int cy, bool touch, int tx, int ty); /* botões, círculo analógico (-156 a 156) e toque (0-319, 0-239) */
 void n3ds_set_clock(N3DS *n, int64_t offset, bool set);   /* o relógio do console: o do PC ou o tempo real mais `offset` segundos */
 int n3ds_take_audio(N3DS *n, int16_t *out, int max_frames); /* quadros estéreo de som gerados desde a última chamada (0 enquanto o DSP não gera som) */

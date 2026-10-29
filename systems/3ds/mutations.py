@@ -189,4 +189,7 @@ M = [
  ('hid-toque-posicao', 'src/services.c', 'memcpy(t, &tx, 2); memcpy(t + 2, &ty, 2);', 'memcpy(t, &ty, 2); memcpy(t + 2, &tx, 2);'),
  ('entrada-limite', 'src/sys.c', 'n->circle_x = (int16_t)(cx < -156 ? -156 : cx > 156 ? 156 : cx);', 'n->circle_x = (int16_t)cx;'),
  ('entrada-toque-limite', 'src/sys.c', 'n->touch_x = tx < 0 ? 0 : tx > 319 ? 319 : tx;', 'n->touch_x = tx;'),
+ ('pica-faixa-fim', 'src/pica.c', 'y1 = (i + 1) * j->h / j->bands;', 'y1 = (i + 1) * j->h / j->bands - 1;'),
+ ('pica-faixa-inicio', 'src/pica.c', 'int y0 = i * j->h / j->bands,', 'int y0 = i * j->h / j->bands + 1,'),
+ ('pica-saida-antecipada', 'src/pica.c', 'if (w0 < 0 || w1 < 0 || w2 < 0) { if (seen) break; continue; }', 'if (w0 < 0 || w1 < 0 || w2 < 0) { continue; }'),
 ]

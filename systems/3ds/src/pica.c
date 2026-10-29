@@ -416,7 +416,9 @@ static void tex_setup(N3DS *n, Pica *g) {
     uint32_t addr = (g->regs[u == 0 ? 0x85 : u == 1 ? 0x95 : 0x9D] & 0x0FFFFFFF) << 3;
     uint32_t bytes = (uint32_t)(((size_t)t->w * t->h * (size_t)tex_bpp_x2(t->fmt)) >> 1);
     t->base = phys(n, addr, bytes ? bytes : 1);
+    if ((uint32_t)t->w * (uint32_t)t->h > (1u << 20)) t->base = NULL; /* maiores que 1024x1024 não existem no hardware */
   }
+  { uint32_t bf = g->regs[0x101]; g->blend_std = (g->regs[0x100] & 0x100) && (bf & 0xFFFF0707) == 0x76760000u; }
   /* decodifica os estágios do combinador uma vez por desenho; os que só repassam o anterior (e não atualizam o buffer) são pulados */
   g->tex_used = 0;
   for (int st = 0; st < 6; st++) {
@@ -438,18 +440,56 @@ static void tex_setup(N3DS *n, Pica *g) {
     }
   }
   g->tex_used &= (uint8_t)g->regs[0x80];
+  /* caminhos rápidos para os combinadores mais comuns: um único estágio ativo (o 0), sem escala nem atualização do buffer */
+  g->tev_fast = 0;
+  bool only0 = true;
+  for (int st = 1; st < 6; st++) if (!g->tev_skip[st]) only0 = false;
+  const TevCfg *t0 = &g->tev[0];
+  if (only0 && !g->tev_skip[0] && !t0->updc && !t0->upda && t0->rscale == 0 && t0->ascale == 0 && t0->ro[0] == 0 && t0->ao[0] == 0 && t0->ro[1] == 0 && t0->ao[1] == 0) {
+    bool tex0_on = g->regs[0x80] & 1;
+    if (t0->rop == 0 && t0->aop == 0 && t0->rs[0] == 3 && t0->as[0] == 3 && tex0_on) g->tev_fast = 1;
+    else if (t0->rop == 1 && t0->aop == 1 && t0->rs[0] == 3 && t0->as[0] == 3 && t0->rs[1] <= 1 && t0->as[1] <= 1 && tex0_on) g->tev_fast = 2;
+    else if (t0->rop == 0 && t0->aop == 0 && t0->rs[0] <= 1 && t0->as[0] <= 1) g->tev_fast = 3;
+  }
 }
 
-static uint32_t tex_texel(Pica *g, int unit, int xi, int yi) {
+/* a thread de rasterização começa o desenho com o cache de blocos de textura vazio */
+static void worker_prepare(Worker *w, const Pica *g) {
+  w->frags = 0;
+  for (int u = 0; u < 3; u++) {
+    TexU *d = &w->tu[u];
+    uint32_t *pix = d->pix; uint8_t *tv = d->tvalid; uint32_t pc = d->pix_cap, tc = d->tv_cap;
+    *d = g->tu[u];
+    d->pix = pix; d->tvalid = tv; d->pix_cap = pc; d->tv_cap = tc; d->ekey = 0;
+    if (!d->base) continue;
+    uint32_t px = (uint32_t)d->w * (uint32_t)d->h, tiles = (((uint32_t)d->w + 7) >> 3) * (((uint32_t)d->h + 7) >> 3);
+    if (px > d->pix_cap) { free(d->pix); d->pix = malloc((size_t)px * 4); d->pix_cap = d->pix ? px : 0; }
+    if (tiles > d->tv_cap) { free(d->tvalid); d->tvalid = malloc(tiles); d->tv_cap = d->tvalid ? tiles : 0; }
+    if (!d->pix || !d->tvalid) { d->base = NULL; continue; }
+    memset(d->tvalid, 0, tiles);
+  }
+}
+
+static uint32_t tex_texel(Worker *g, int unit, int xi, int yi) {
   TexU *t = &g->tu[unit];
   bool bx, by;
   int x = wrap_coord(xi, t->w, t->ws, &bx), y = wrap_coord(yi, t->h, t->wt, &by);
   if (bx || by) return t->border;
   if (!t->base) return 0;
-  return tex_fetch(t, (uint32_t)x, (uint32_t)(t->h - 1 - y)); /* a imagem está guardada de cabeça para baixo */
+  uint32_t ry = (uint32_t)(t->h - 1 - y), ux = (uint32_t)x; /* a imagem está guardada de cabeça para baixo */
+  uint32_t tw = ((uint32_t)t->w + 7) >> 3, tile = (ry >> 3) * tw + (ux >> 3);
+  if (!t->tvalid[tile]) { /* decodifica o bloco inteiro de uma vez: os fragmentos vizinhos caem nele */
+    uint32_t bx0 = (ux >> 3) << 3, by0 = (ry >> 3) << 3;
+    for (uint32_t ly = 0; ly < 8; ly++) for (uint32_t lx = 0; lx < 8; lx++) {
+      uint32_t px = bx0 + lx, py = by0 + ly;
+      t->pix[tile * 64 + morton8(lx, ly)] = (px < (uint32_t)t->w && py < (uint32_t)t->h) ? tex_fetch(t, px, py) : 0;
+    }
+    t->tvalid[tile] = 1;
+  }
+  return t->pix[tile * 64 + morton8(ux, ry)];
 }
 
-static C8 tex_sample(Pica *g, int unit, float u, float v) {
+static C8 tex_sample(Worker *g, int unit, float u, float v) {
   TexU *t = &g->tu[unit];
   if (!t->w || !t->h) { C8 z = {0, 0, 0, 255}; return z; }
   float fu = u * (float)t->w, fv = v * (float)t->h;
@@ -465,49 +505,65 @@ static C8 tex_sample(Pica *g, int unit, float u, float v) {
   return o;
 }
 
-static int tev_src_rgb_op(int op, C8 c, int ch) { /* 0 r, 1 g, 2 b */
-  int v = ch == 0 ? c.r : ch == 1 ? c.g : c.b;
+#define DIV255(x) (((x) + 1 + ((x) >> 8)) >> 8) /* x / 255 exato para 0 <= x <= 65025 */
+
+static inline C8 op_rgb(C8 c, int op) { /* operando de cor: devolve r, g, b já transformados (o alfa fica de fora) */
+  C8 o = c;
   switch (op) {
-  case 0: return v; case 1: return 255 - v;
-  case 2: return c.a; case 3: return 255 - c.a;
-  case 4: return c.r; case 5: return 255 - c.r;
-  case 8: return c.g; case 9: return 255 - c.g;
-  case 12: return c.b; case 13: return 255 - c.b;
-  default: return v;
+  case 0: break;
+  case 1: o.r = (uint8_t)(255 - c.r); o.g = (uint8_t)(255 - c.g); o.b = (uint8_t)(255 - c.b); break;
+  case 2: o.r = o.g = o.b = c.a; break;
+  case 3: o.r = o.g = o.b = (uint8_t)(255 - c.a); break;
+  case 4: o.g = o.b = c.r; break;
+  case 5: o.r = o.g = o.b = (uint8_t)(255 - c.r); break;
+  case 8: o.r = o.b = c.g; break;
+  case 9: o.r = o.g = o.b = (uint8_t)(255 - c.g); break;
+  case 12: o.r = o.g = c.b; break;
+  case 13: o.r = o.g = o.b = (uint8_t)(255 - c.b); break;
+  default: break;
   }
+  return o;
 }
-static int tev_src_a_op(int op, C8 c) {
+static inline int op_a(C8 c, int op) {
   switch (op) { case 0: return c.a; case 1: return 255 - c.a; case 2: return c.r; case 3: return 255 - c.r; case 4: return c.g; case 5: return 255 - c.g; case 6: return c.b; case 7: return 255 - c.b; default: return c.a; }
 }
 
-static int imin(int a, int b) { return a < b ? a : b; }
-static int imax(int a, int b) { return a > b ? a : b; }
+static inline int imin(int a, int b) { return a < b ? a : b; }
+static inline int imax(int a, int b) { return a > b ? a : b; }
 
-static int tev_comb(int op, const int in[3]) {
+/* combina um canal: `x0..x2` são os três operandos; devolve o resultado antes da escala */
+static inline int tev_comb(int op, int x0, int x1, int x2) {
   switch (op) {
-  case 0: return in[0];
-  case 1: return in[0] * in[1] / 255;
-  case 2: return imin(in[0] + in[1], 255);
-  case 3: return imax(imin(in[0] + in[1] - 128, 255), 0);
-  case 4: return (in[0] * in[2] + in[1] * (255 - in[2])) / 255;
-  case 5: return imax(in[0] - in[1], 0);
-  case 8: return imin(in[0] * in[1] / 255 + in[2], 255);
-  case 9: return imin(imin(in[0] + in[1], 255) * in[2] / 255, 255);
-  default: return in[0];
+  case 0: return x0;
+  case 1: { int p = x0 * x1; return DIV255(p); }
+  case 2: return imin(x0 + x1, 255);
+  case 3: return imax(imin(x0 + x1 - 128, 255), 0);
+  case 4: { int p = x0 * x2 + x1 * (255 - x2); return DIV255(p); }
+  case 5: return imax(x0 - x1, 0);
+  case 8: { int p = x0 * x1; return imin(DIV255(p) + x2, 255); }
+  case 9: { int p = imin(x0 + x1, 255) * x2; return imin(DIV255(p), 255); }
+  default: return x0;
   }
 }
 
-
 /* combinadores: devolve a cor do fragmento */
-static C8 run_tev(Pica *g, const float *u0, const float *u1, const float *u2, C8 primary, C8 secondary) {
+static C8 run_tev(Pica *g, Worker *wk, const float *u0, const float *u1, const float *u2, C8 primary, C8 secondary) {
+  if (g->tev_fast == 3) return primary;
+  if (g->tev_fast == 1) return tex_sample(wk, 0, u0[0], u0[1]);
+  if (g->tev_fast == 2) {
+    C8 t = tex_sample(wk, 0, u0[0], u0[1]);
+    int r = t.r * primary.r, gg = t.g * primary.g, b = t.b * primary.b, a = t.a * primary.a;
+    C8 o = {(uint8_t)DIV255(r), (uint8_t)DIV255(gg), (uint8_t)DIV255(b), (uint8_t)DIV255(a)};
+    return o;
+  }
   C8 sv[16];
   for (int i = 0; i < 16; i++) sv[i] = primary;
   sv[2] = secondary;
   C8 black = {0, 0, 0, 255};
   sv[3] = sv[4] = sv[5] = sv[6] = black;
-  if (g->tex_used & 1) { sv[3] = sv[6] = tex_sample(g, 0, u0[0], u0[1]); }
-  if (g->tex_used & 2) sv[4] = tex_sample(g, 1, u1[0], u1[1]);
-  if (g->tex_used & 4) sv[5] = tex_sample(g, 2, u2[0], u2[1]);
+  if (g->tex_used & 1) { sv[3] = sv[6] = tex_sample(wk, 0, u0[0], u0[1]); }
+  if (g->tex_used & 2) sv[4] = tex_sample(wk, 1, u1[0], u1[1]);
+  if (g->tex_used & 4) sv[5] = tex_sample(wk, 2, u2[0], u2[1]);
   C8 prev = {0, 0, 0, 0}, buf = c8_from(g->regs[0xFD]);
   for (int st = 0; st < 6; st++) {
     if (g->tev_skip[st]) continue;
@@ -516,29 +572,22 @@ static C8 run_tev(Pica *g, const float *u0, const float *u1, const float *u2, C8
     sv[7] = sv[8] = sv[9] = sv[10] = sv[11] = sv[12] = prev; /* seletores sem uso valem o anterior */
     C8 srcs[3];
     for (int i = 0; i < 3; i++) {
-      C8 cc = sv[t->rs[i]], ca = sv[t->as[i]];
-      srcs[i].r = (uint8_t)tev_src_rgb_op(t->ro[i], cc, 0); srcs[i].g = (uint8_t)tev_src_rgb_op(t->ro[i], cc, 1); srcs[i].b = (uint8_t)tev_src_rgb_op(t->ro[i], cc, 2);
-      srcs[i].a = (uint8_t)tev_src_a_op(t->ao[i], ca);
+      srcs[i] = op_rgb(sv[t->rs[i]], t->ro[i]);
+      srcs[i].a = (uint8_t)op_a(sv[t->as[i]], t->ao[i]);
     }
     int rop = t->rop, aop = t->aop, rs = t->rscale, as = t->ascale;
     C8 out;
-    if (rop == 6 || rop == 7) {
+    if (rop == 6 || rop == 7) { /* produto escalar de cor, de 3 componentes */
       int d = ((srcs[0].r * 2 - 255) * (srcs[1].r * 2 - 255) + (srcs[0].g * 2 - 255) * (srcs[1].g * 2 - 255) + (srcs[0].b * 2 - 255) * (srcs[1].b * 2 - 255)) / 255;
       d = imax(0, imin(255, d));
       out.r = out.g = out.b = (uint8_t)d;
       out.a = (uint8_t)d;
     } else {
-      int in[3] = {srcs[0].r, srcs[1].r, srcs[2].r};
-      out.r = (uint8_t)imin(255, tev_comb(rop, in) << rs);
-      in[0] = srcs[0].g; in[1] = srcs[1].g; in[2] = srcs[2].g;
-      out.g = (uint8_t)imin(255, tev_comb(rop, in) << rs);
-      in[0] = srcs[0].b; in[1] = srcs[1].b; in[2] = srcs[2].b;
-      out.b = (uint8_t)imin(255, tev_comb(rop, in) << rs);
+      out.r = (uint8_t)imin(255, tev_comb(rop, srcs[0].r, srcs[1].r, srcs[2].r) << rs);
+      out.g = (uint8_t)imin(255, tev_comb(rop, srcs[0].g, srcs[1].g, srcs[2].g) << rs);
+      out.b = (uint8_t)imin(255, tev_comb(rop, srcs[0].b, srcs[1].b, srcs[2].b) << rs);
     }
-    if (rop != 7) {
-      int in[3] = {srcs[0].a, srcs[1].a, srcs[2].a};
-      out.a = (uint8_t)imin(255, tev_comb(aop == 6 || aop == 7 ? 0 : aop, in) << as);
-    }
+    if (rop != 7) out.a = (uint8_t)imin(255, tev_comb(aop == 6 || aop == 7 ? 0 : aop, srcs[0].a, srcs[1].a, srcs[2].a) << as);
     if (t->updc) { buf.r = out.r; buf.g = out.g; buf.b = out.b; }
     if (t->upda) buf.a = out.a;
     prev = out;
@@ -644,18 +693,19 @@ static int stencil_op_apply(int op, int v, int ref) {
   switch (op) { case 0: return v; case 1: return 0; case 2: return ref; case 3: return imin(255, v + 1); case 4: return imax(0, v - 1); case 5: return ~v & 255; case 6: return (v + 1) & 255; default: return (v - 1) & 255; }
 }
 
-static void shade_fragment(N3DS *n, Pica *g, const FB *fb, int x, int y, const SV *a, const SV *b, const SV *c, float l0, float l1, float l2, float depth) {
+static void shade_fragment(N3DS *n, Pica *g, Worker *wk, const FB *fb, int x, int y, const SV *a, const SV *b, const SV *c, float l0, float l1, float l2, float depth) {
   /* interpolação com correção de perspectiva: os pesos usam 1/w de cada vértice */
   float p0 = l0 * a->w, p1 = l1 * b->w, p2 = l2 * c->w, s = p0 + p1 + p2;
   if (s == 0) return;
-  p0 /= s; p1 /= s; p2 /= s;
+  float is = 1.0f / s;
+  p0 *= is; p1 *= is; p2 *= is;
 #define LERP(f) (p0 * a->f + p1 * b->f + p2 * c->f)
   float col[4] = {LERP(col[0]), LERP(col[1]), LERP(col[2]), LERP(col[3])};
   float t0[2] = {LERP(tc[0][0]), LERP(tc[0][1])}, t1[2] = {LERP(tc[1][0]), LERP(tc[1][1])}, t2[2] = {LERP(tc[2][0]), LERP(tc[2][1])};
 #undef LERP
   C8 primary = {(uint8_t)(fminf(fmaxf(col[0], 0), 1) * 255 + 0.5f), (uint8_t)(fminf(fmaxf(col[1], 0), 1) * 255 + 0.5f), (uint8_t)(fminf(fmaxf(col[2], 0), 1) * 255 + 0.5f), (uint8_t)(fminf(fmaxf(col[3], 0), 1) * 255 + 0.5f)};
   C8 secondary = {0, 0, 0, 0};
-  C8 frag = run_tev(g, t0, t1, t2, primary, secondary);
+  C8 frag = run_tev(g, wk, t0, t1, t2, primary, secondary);
   if (n->trace_gpu && x == 100 && y == 100) fprintf(stderr, "[frag] primario=%02X%02X%02X%02X frag=%02X%02X%02X%02X cfg80=%08X tev0=%08X,%08X,%08X blend=%08X,%08X dcm=%08X tex0 dim=%08X param=%08X addr=%08X fmt=%08X", primary.r, primary.g, primary.b, primary.a, frag.r, frag.g, frag.b, frag.a, g->regs[0x80], g->regs[0xC0], g->regs[0xC1], g->regs[0xC2], g->regs[0x100], g->regs[0x101], g->regs[0x107], g->regs[0x82], g->regs[0x83], g->regs[0x85], g->regs[0x8E]), fputc(10, stderr);
   /* teste de alfa */
   uint32_t at = g->regs[0x104];
@@ -681,6 +731,10 @@ static void shade_fragment(N3DS *n, Pica *g, const FB *fb, int x, int y, const S
   bool wsten = sten_on && (g->regs[0x115] & 1);
   fb_write_depth(fb, (uint32_t)x, (uint32_t)y, dnew, sten_on ? (uint8_t)stencil_op_apply((int)((so >> 8) & 7), sold, (int)((st >> 16) & 255)) : sold, wdepth, wsten);
   if ((g->regs[0x113] & 0xF) == 0) return;
+  if (g->blend_std && ((g->regs[0x107] >> 8) & 15) == 15) { /* mistura padrão com a máscara de cor cheia */
+    if (frag.a == 0) { wk->frags++; return; }  /* transparente: o pixel não muda (a profundidade já foi escrita acima) */
+    if (frag.a == 255) { fb_write_color(fb, (uint32_t)x, (uint32_t)y, frag.r | (frag.g << 8) | (frag.b << 16) | 0xFF000000u); wk->frags++; return; }
+  }
   uint32_t dst = fb_read_color(fb, (uint32_t)x, (uint32_t)y);
   C8 d = c8_from(dst), o;
   if ((g->regs[0x100] >> 8) & 1) {
@@ -703,12 +757,12 @@ static void shade_fragment(N3DS *n, Pica *g, const FB *fb, int x, int y, const S
   if (!((dcm >> 10) & 1)) outc = (outc & ~0xFF0000u) | (dst & 0xFF0000);
   if (!((dcm >> 11) & 1)) outc = (outc & 0x00FFFFFFu) | (dst & 0xFF000000u);
   fb_write_color(fb, (uint32_t)x, (uint32_t)y, outc);
-  g->frags++;
+  wk->frags++;
 }
 
 static float edge(float ax, float ay, float bx, float by, float px, float py) { return (px - ax) * (by - ay) - (py - ay) * (bx - ax); }
 
-static void raster_triangle(N3DS *n, Pica *g, const FB *fb, const SV *a, const SV *b, const SV *c) {
+static void raster_triangle(N3DS *n, Pica *g, Worker *wk, const FB *fb, const SV *a, const SV *b, const SV *c, int band_y0, int band_y1) {
   float area = edge(a->x, a->y, b->x, b->y, c->x, c->y);
   if (area == 0) return;
   int cull = (int)(g->regs[0x040] & 3);
@@ -726,17 +780,50 @@ static void raster_triangle(N3DS *n, Pica *g, const FB *fb, const SV *a, const S
   if (y0 < sy0) y0 = sy0;
   if (x1 > sx1) x1 = sx1;
   if (y1 > sy1) y1 = sy1;
+  if (y0 < band_y0) y0 = band_y0;
+  if (y1 > band_y1 - 1) y1 = band_y1 - 1;
+  if (y0 > y1) return;
   float inv = 1.0f / area;
   if (n->trace_gpu) fprintf(stderr, "[tri] (%.1f,%.1f) (%.1f,%.1f) (%.1f,%.1f) z=%.3f,%.3f,%.3f", a->x, a->y, b->x, b->y, c->x, c->y, a->z, b->z, c->z), fputc(10, stderr);
+  /* as três funções de aresta são lineares em (x, y): um passo por pixel e um por linha */
+  float dx0 = c->y - b->y, dx1 = a->y - c->y, dx2 = b->y - a->y;
   for (int y = y0; y <= y1; y++) {
-    for (int x = x0; x <= x1; x++) {
-      float px = (float)x + 0.5f, py = (float)y + 0.5f;
-      float w0 = edge(b->x, b->y, c->x, c->y, px, py) * inv, w1 = edge(c->x, c->y, a->x, a->y, px, py) * inv, w2 = edge(a->x, a->y, b->x, b->y, px, py) * inv;
-      if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+    float px = (float)x0 + 0.5f, py = (float)y + 0.5f;
+    float e0 = edge(b->x, b->y, c->x, c->y, px, py), e1 = edge(c->x, c->y, a->x, a->y, px, py), e2 = edge(a->x, a->y, b->x, b->y, px, py);
+    bool seen = false;
+    for (int x = x0; x <= x1; x++, e0 += dx0, e1 += dx1, e2 += dx2) {
+      float w0 = e0 * inv, w1 = e1 * inv, w2 = e2 * inv;
+      if (w0 < 0 || w1 < 0 || w2 < 0) { if (seen) break; continue; } /* o triângulo é convexo: saiu, a linha acabou */
+      seen = true;
       float z = w0 * a->z + w1 * b->z + w2 * c->z;
-      shade_fragment(n, g, fb, x, y, a, b, c, w0, w1, w2, z);
+      shade_fragment(n, g, wk, fb, x, y, a, b, c, w0, w1, w2, z);
     }
   }
+}
+
+typedef struct { SV v[3]; } Tri;
+
+/* rasteriza os triângulos acumulados do desenho, uma faixa de linhas por thread (cada pixel só é tocado por uma thread, na ordem dos triângulos) */
+typedef struct { N3DS *n; Pica *g; const FB *fb; int bands, h; } RasterJob;
+
+static void raster_band(void *p, int i) {
+  RasterJob *j = p;
+  Worker *w = &j->g->wk[i];
+  worker_prepare(w, j->g);
+  int y0 = i * j->h / j->bands, y1 = (i + 1) * j->h / j->bands;
+  const Tri *t = j->g->tris;
+  for (uint32_t k = 0; k < j->g->ntris; k++) raster_triangle(j->n, j->g, w, j->fb, &t[k].v[0], &t[k].v[1], &t[k].v[2], y0, y1);
+}
+
+static void raster_flush(N3DS *n, Pica *g, const FB *fb) {
+  if (!g->ntris) return;
+  int bands = n->parallel_for && n->nthreads > 1 ? n->nthreads : 1;
+  if (bands > PICA_MAX_WORKERS) bands = PICA_MAX_WORKERS;
+  if ((int)fb->h / 32 < bands) bands = (int)fb->h / 32 < 1 ? 1 : (int)fb->h / 32;
+  RasterJob job = {n, g, fb, bands, (int)fb->h};
+  if (bands > 1) n->parallel_for(raster_band, &job, bands); else raster_band(&job, 0);
+  for (int i = 0; i < bands; i++) g->frags += g->wk[i].frags;
+  g->ntris = 0;
 }
 
 /* recorta o triângulo contra z + w >= 0 e z <= 0 e o rasteriza */
@@ -760,7 +847,17 @@ static void draw_triangle(N3DS *n, Pica *g, const FB *fb, const CV *v0, const CV
   }
   SV sv[12];
   for (int i = 0; i < cnt; i++) cv_to_sv(g, &cur[i], &sv[i]);
-  for (int i = 1; i + 1 < cnt; i++) raster_triangle(n, g, fb, &sv[0], &sv[i], &sv[i + 1]);
+  (void)fb;
+  for (int i = 1; i + 1 < cnt; i++) {
+    if (g->ntris == g->tris_cap) {
+      uint32_t nc = g->tris_cap ? g->tris_cap * 2 : 256;
+      void *p = realloc(g->tris, (size_t)nc * sizeof(Tri));
+      if (!p) return;
+      g->tris = p; g->tris_cap = nc;
+    }
+    Tri *t = (Tri *)g->tris + g->ntris++;
+    t->v[0] = sv[0]; t->v[1] = sv[i]; t->v[2] = sv[i + 1];
+  }
 }
 
 static void draw(N3DS *n, Pica *g, bool indexed) {
@@ -799,6 +896,7 @@ static void draw(N3DS *n, Pica *g, bool indexed) {
   else if (topo == 1) { for (uint32_t i = 0; i + 2 < count; i++) { if (i & 1) draw_triangle(n, g, &fb, &cv[i + 1], &cv[i], &cv[i + 2]); else draw_triangle(n, g, &fb, &cv[i], &cv[i + 1], &cv[i + 2]); } }
   else { for (uint32_t i = 1; i + 1 < count; i++) draw_triangle(n, g, &fb, &cv[0], &cv[i], &cv[i + 1]); }
   free(cv);
+  raster_flush(n, g, &fb);
 }
 
 /* ------------------------------------------------------------------ registradores */
@@ -885,4 +983,8 @@ void pica_process_list(N3DS *n, uint32_t va, uint32_t size) {
   if (getenv("DUMPLIST") && g->frags) { FB fb; if (fb_setup(n, g, &fb)) { FILE *f = fopen(getenv("DUMPLIST"), "wb"); if (f) { fprintf(f, "P6 %u %u 255 ", fb.w, fb.h); for (uint32_t y = 0; y < fb.h; y++) for (uint32_t x = 0; x < fb.w; x++) { uint32_t c = fb_read_color(&fb, x, y); fputc(c & 255, f); fputc((c >> 8) & 255, f); fputc((c >> 16) & 255, f); } fclose(f); } } }
 }
 
-void pica_free(N3DS *n) { free(n->gpu); n->gpu = NULL; }
+void pica_free(N3DS *n) {
+  if (n->gpu) { for (int w = 0; w < PICA_MAX_WORKERS; w++) for (int u = 0; u < 3; u++) { free(n->gpu->wk[w].tu[u].pix); free(n->gpu->wk[w].tu[u].tvalid); } free(n->gpu->tris); }
+  free(n->gpu);
+  n->gpu = NULL;
+}

@@ -21,6 +21,70 @@ typedef struct { int frame, hold; Buttons mask; } Press;
 typedef struct { int frame, hold, x, y; } Touch;
 typedef struct { int frame; const char *path; } Shot;
 
+/* Laço paralelo para a rasterização da GPU: threads de trabalho fixas, que pegam os índices de um trabalho um a um; a thread do motor também trabalha. */
+typedef struct { void (*fn)(void *, int); void *ctx; int count, next, done; } PoolJob;
+static SDL_mutex *pool_mx;
+static SDL_cond *pool_work, *pool_idle;
+static PoolJob pool_job;
+static bool pool_quit;
+static SDL_Thread *pool_th[8];
+static int pool_n;
+
+static int pool_main(void *arg) {
+  (void)arg;
+  SDL_LockMutex(pool_mx);
+  for (;;) {
+    while (!pool_quit && pool_job.next >= pool_job.count) SDL_CondWait(pool_work, pool_mx);
+    if (pool_quit) break;
+    int i = pool_job.next++;
+    void (*fn)(void *, int) = pool_job.fn;
+    void *ctx = pool_job.ctx;
+    SDL_UnlockMutex(pool_mx);
+    fn(ctx, i);
+    SDL_LockMutex(pool_mx);
+    if (++pool_job.done == pool_job.count) SDL_CondSignal(pool_idle);
+  }
+  SDL_UnlockMutex(pool_mx);
+  return 0;
+}
+
+static void pool_for(void (*fn)(void *, int), void *ctx, int count) {
+  SDL_LockMutex(pool_mx);
+  pool_job = (PoolJob){fn, ctx, count, 0, 0};
+  SDL_CondBroadcast(pool_work);
+  while (pool_job.next < pool_job.count) {
+    int i = pool_job.next++;
+    SDL_UnlockMutex(pool_mx);
+    fn(ctx, i);
+    SDL_LockMutex(pool_mx);
+    pool_job.done++;
+  }
+  while (pool_job.done < pool_job.count) SDL_CondWait(pool_idle, pool_mx);
+  pool_job.count = pool_job.next = pool_job.done = 0;
+  SDL_UnlockMutex(pool_mx);
+}
+
+static void pool_start(N3DS *n) {
+  int cpus = SDL_GetCPUCount();
+  pool_n = cpus > 8 ? 8 : cpus < 1 ? 1 : cpus;
+  if (pool_n < 2) return;
+  pool_mx = SDL_CreateMutex(); pool_work = SDL_CreateCond(); pool_idle = SDL_CreateCond();
+  for (int i = 0; i < pool_n - 1; i++) pool_th[i] = SDL_CreateThread(pool_main, "raster", NULL);
+  n3ds_set_parallel(n, pool_for, pool_n);
+}
+
+static void pool_stop(N3DS *n) {
+  if (pool_n < 2) return;
+  n3ds_set_parallel(n, NULL, 0);
+  SDL_LockMutex(pool_mx);
+  pool_quit = true;
+  SDL_CondBroadcast(pool_work);
+  SDL_UnlockMutex(pool_mx);
+  for (int i = 0; i < pool_n - 1; i++) SDL_WaitThread(pool_th[i], NULL);
+  SDL_DestroyCond(pool_work); SDL_DestroyCond(pool_idle); SDL_DestroyMutex(pool_mx);
+  pool_n = 0;
+}
+
 /* As duas telas empilhadas (400x480, a de baixo centralizada) como RGBA, o formato que a janela e o --shot usam. */
 static void compose(N3DS *n, uint32_t *out) {
   static uint32_t top[TOP_W * SCREEN_H], bot[BOTTOM_W * SCREEN_H];
@@ -386,7 +450,9 @@ int main(int argc, char **argv) {
   n3ds_set_save_path(&n, sav_prof);
   if (!n3ds_load(&n, rom, err, sizeof err)) { fprintf(stderr, "error: %s: %s\n", rom, err); n3ds_free(&n); return 1; }
   if (hl && g_clock_cli) n3ds_set_clock(&n, clock_offset_for(g_clock_cli_target, (int64_t)time(NULL)), true);
+  pool_start(&n);
   int rc = hl ? headless(&n, frames, press, np, touch, nt, shot, ns) : window_loop(&n, rom, sav_prof, scale, frames, config);
+  pool_stop(&n);
   n3ds_free(&n);
   return rc;
 }

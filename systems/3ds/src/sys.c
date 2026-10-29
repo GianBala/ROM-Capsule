@@ -21,6 +21,7 @@ void n3ds_free(N3DS *n) {
   rom_close(&n->rom);
   n3ds_mem_free(n);
   dsp_free(n);
+  y2r_free(n);
   fsstore_save(n);
   fsstore_free(n);
   free(n->sys_romfs[0]); free(n->sys_romfs[1]);

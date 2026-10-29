@@ -17,7 +17,7 @@ static const ServiceDef DEFS[] = {
   {"ac:u", SVC_STUB}, {"act:u", SVC_STUB}, {"am:app", SVC_STUB}, {"am:net", SVC_STUB}, {"boss:U", SVC_STUB}, {"cam:u", SVC_STUB}, {"cecd:u", SVC_STUB},
   {"dlp:FKCL", SVC_STUB}, {"dlp:SRVR", SVC_STUB}, {"frd:u", SVC_FRD}, {"frd:a", SVC_FRD}, {"frd:n", SVC_FRD}, {"http:C", SVC_STUB}, {"ir:USER", SVC_STUB}, {"ir:u", SVC_STUB}, {"mic:u", SVC_STUB},
   {"ndm:u", SVC_STUB}, {"news:u", SVC_STUB}, {"nfc:u", SVC_STUB}, {"nim:aoc", SVC_STUB}, {"nwm::UDS", SVC_STUB}, {"qtm:u", SVC_STUB}, {"soc:U", SVC_STUB},
-  {"ssl:C", SVC_STUB}, {"y2r:u", SVC_STUB}, {"pxi:dev", SVC_STUB}, {"$hioFIO", SVC_STUB}, {"$hostio0", SVC_STUB}, {"$hostio1", SVC_STUB}, {"err:f", SVC_STUB},
+  {"ssl:C", SVC_STUB}, {"y2r:u", SVC_Y2R}, {"pxi:dev", SVC_STUB}, {"$hioFIO", SVC_STUB}, {"$hostio0", SVC_STUB}, {"$hostio1", SVC_STUB}, {"err:f", SVC_STUB},
   {"csnd:SND", SVC_STUB}, {"gpio:CDC", SVC_STUB}, {"i2c:HID", SVC_STUB}, {"mcu::HWC", SVC_STUB}, {"ns:s", SVC_STUB}, {"pm:app", SVC_STUB}, {"ps:ps", SVC_STUB},
   {NULL, 0},
 };
@@ -863,6 +863,7 @@ void service_request(Cpu *c, KObj *session, uint32_t *cmd) {
   case SVC_HID: hid_request(c, session, cmd); break;
   case SVC_DSP: dsp_request(c, session, cmd); break;
   case SVC_FRD: frd_request(c, session, cmd); break;
+  case SVC_Y2R: y2r_request(c, session, cmd); break;
   case SVC_FS: fs_request(c, session, cmd); break;
   case SVC_CFG: cfg_request(c, session, cmd); break;
   case SVC_FSFILE: fsfile_request(c, session, cmd); break;

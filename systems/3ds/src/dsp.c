@@ -5,6 +5,7 @@
  * O layout das estruturas e o protocolo vêm da documentação pública (3dbrew: DSP Memory Region) e de medições do que os jogos escrevem. Os efeitos
  * (eco e reverberação), o compressor e os filtros de superfície não estão implementados: as fontes saem sem efeito. */
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -83,11 +84,11 @@ static DBuf parse_buf(const uint8_t *p) { /* 20 bytes: endereço, amostras, ADPC
 }
 
 static void parse_config(N3DS *n, Src *s, uint8_t *cfg, const uint8_t *coef) {
-  (void)n;
   uint32_t d = rd32(cfg);
   if (!d) return;
+  if (n->trace_services && getenv("DSPDUMP") && (d & D_ENABLE)) { fprintf(stderr, "[dsp] cfg sujo=%08X:", d); for (int i = 0; i < 192; i += 4) fprintf(stderr, " %08X", rd32(cfg + i)); fputc(10, stderr); }
   if (d & D_RESET) src_reset(s);
-  if (d & D_ENABLE) s->enabled = rd16(cfg + 160) != 0;
+  if (d & D_ENABLE) { s->enabled = rd16(cfg + 160) != 0; if (n->trace_services) fprintf(stderr, "[dsp] fonte %d: %s (formato %04X)", (int)(((cfg - (n->dspram + (cfg >= n->dspram + REG1 ? REG1 : REG0))) - O_CFG) / CFG_SIZE), s->enabled ? "ligada" : "desligada", rd16(cfg + 180)), fputc(10, stderr); }
   if (d & D_RATE) s->rate = rdf(cfg + 52);
   if (d & (D_FORMAT | D_CHANNELS)) {
     uint16_t f = rd16(cfg + 180);
@@ -208,6 +209,7 @@ void dsp_tick(N3DS *n) {
     int16_t silence[2 * TICK_SAMPLES] = {0};
     for (int i = 0; i < TICK_SAMPLES; i++) { d->ring[2 * ((d->wpos + (uint32_t)i) & 32767)] = silence[2 * i]; d->ring[2 * ((d->wpos + (uint32_t)i) & 32767) + 1] = silence[2 * i + 1]; }
     d->wpos += TICK_SAMPLES;
+    if (n->dsp_pipe_ev[2]) kobj_signal(n, n->dsp_pipe_ev[2]); /* o DSP interrompe a cada quadro, haja o que mudar ou não */
     return;
   }
   static int32_t mix[TICK_SAMPLES][2];

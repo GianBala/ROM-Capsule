@@ -910,6 +910,51 @@ static void test_services(void) {
     CHECK(hf && req(n, hf, rd2) == 0 && rd2[2] == 8 && sys_read(n, BUF + 0x900, rdbuf, 8) && !memcmp(rdbuf, "SAVEDATA", 8), "save/ipc: Read devolve os bytes lidos");
   }
 
+  /* ---- y2r:u: YUV420 em planos para RGB24, linear e em blocos 8x8 */
+  {
+    enum { Y = 0x0B040000 };
+    static uint8_t ybuf[0x4000] __attribute__((aligned(4096)));
+    mem_map(n, Y, ybuf, sizeof ybuf, PERM_R | PERM_W);
+    KObj *y2r = conn(n, "y2r:u");
+    uint8_t yp[16 * 8], up[8 * 4], vp[8 * 4];
+    memset(yp, 235, sizeof yp); yp[0] = 16; memset(up, 128, sizeof up); memset(vp, 128, sizeof vp);
+    sys_write(n, Y, yp, sizeof yp); sys_write(n, Y + 0x100, up, sizeof up); sys_write(n, Y + 0x200, vp, sizeof vp);
+    uint32_t c1[64] = {0x00010040, 1}; CHECK(req(n, y2r, c1) == 0, "y2r: SetInputFormat");
+    uint32_t c2[64] = {0x00030040, 1}; req(n, y2r, c2);
+    uint32_t c3[64] = {0x00070040, 0}; req(n, y2r, c3);
+    uint32_t c4[64] = {0x001B0040, 16}; req(n, y2r, c4);
+    uint32_t c5[64] = {0x001D0040, 8}; req(n, y2r, c5);
+    uint32_t s1[64] = {0x00100102, Y, 128, 16, 0}; req(n, y2r, s1);
+    uint32_t s2[64] = {0x00110102, Y + 0x100, 32, 8, 0}; req(n, y2r, s2);
+    uint32_t s3[64] = {0x00120102, Y + 0x200, 32, 8, 0}; req(n, y2r, s3);
+    uint32_t rc[64] = {0x00180102, Y + 0x400, 16 * 8 * 3, 48, 0}; req(n, y2r, rc);
+    uint32_t ev[64] = {0x000F0000};
+    CHECK(req(n, y2r, ev) == 0 && kobj_get(n, ev[3], KT_EVENT), "y2r: GetTransferEndEvent devolve um evento");
+    KObj *yev = kobj_get(n, ev[3], KT_EVENT);
+    yev->signaled = 0;
+    uint32_t go[64] = {0x00260000};
+    CHECK(req(n, y2r, go) == 0 && yev->signaled, "y2r: StartConversion dispara o evento de fim");
+    uint8_t px[6];
+    sys_read(n, Y + 0x400, px, 6);
+    CHECK(px[0] == 0 && px[1] == 0 && px[2] == 0 && px[3] == 255 && px[4] == 255 && px[5] == 255, "y2r: Y=16 vira preto e Y=235 vira branco (RGB24 linear)");
+    uint32_t bk[64] = {0x00070040, 1}; req(n, y2r, bk);
+    uint32_t rc2[64] = {0x00180102, Y + 0x1000, 16 * 8 * 3, 48, 0}; req(n, y2r, rc2);
+    req(n, y2r, go);
+    uint8_t px2[3];
+    sys_read(n, Y + 0x1000 + 3 * 64, px2, 3);   /* o primeiro pixel do segundo bloco 8x8 */
+    uint8_t px3[3];
+    sys_read(n, Y + 0x1000, px3, 3);
+    CHECK(px3[0] == 0 && px2[0] == 255 && px2[1] == 255, "y2r: com blocos 8x8 o pixel (0,0) fica no bloco 0 e o (8,0) no bloco 1");
+    uint32_t cu[64] = {0x00230040, 0x80}; req(n, y2r, cu);
+    uint32_t o0[64] = {0x00030040, 0}; req(n, y2r, o0);
+    uint32_t bk0[64] = {0x00070040, 0}; req(n, y2r, bk0);
+    uint32_t rc3[64] = {0x00180102, Y + 0x2000, 16 * 8 * 4, 64, 0}; req(n, y2r, rc3);
+    req(n, y2r, go);
+    uint8_t px4[8];
+    sys_read(n, Y + 0x2000 + 4, px4, 4);
+    CHECK(px4[0] == 0x80 && px4[1] == 255 && px4[2] == 255 && px4[3] == 255, "y2r: RGB32 traz o alfa configurado");
+  }
+
   /* ---- hid:USER: os eventos de pad e de toque disparam a cada quadro e o índice da entrada mais recente avança */
   KObj *hid = conn(n, "hid:USER");
   uint32_t hh[64] = {0x000A0000};

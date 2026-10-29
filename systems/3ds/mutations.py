@@ -209,4 +209,8 @@ M = [
  ('ro-espelho-dados', 'src/ro.c', 'if (mir) apply_reloc(n, type, mir, s, a);', ''),
  ('romfs-hash-rotacao', 'src/romfs_build.c', 'h = (h >> 5) | (h << 27);', 'h = (h >> 4) | (h << 28);'),
  ('romfs-nome-utf16', 'src/romfs_build.c', 'for (size_t i = 0; i < len; i++) out[i] = (uint8_t)s[i];', 'for (size_t i = 0; i < len; i++) out[i] = (uint8_t)(s[i] + 1);'),
+ ('y2r-vermelho', 'src/y2r.c', 'int r = clamp8((298 * c + 409 * e + 128) >> 8)', 'int r = clamp8((298 * c + 309 * e + 128) >> 8)'),
+ ('y2r-bloco', 'src/y2r.c', 'if (y->block) pos = (uint32_t)(((yy >> 3) * ((w + 7) >> 3) + (x >> 3)) * 64) + morton8((uint32_t)x, (uint32_t)yy);', 'if (0) pos = 0;'),
+ ('y2r-alfa', 'src/y2r.c', 'o[0] = (uint8_t)y->alpha; o[1] = (uint8_t)b;', 'o[0] = 255; o[1] = (uint8_t)b;'),
+ ('y2r-evento', 'src/y2r.c', 'if (n->y2r_event) kobj_signal(n, n->y2r_event); break; /* StartConversion */', 'break; /* StartConversion */'),
 ]

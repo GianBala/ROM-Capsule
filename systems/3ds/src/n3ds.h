@@ -204,6 +204,8 @@ struct N3DS {
   int apt_signal;                /* parâmetro à espera do aplicativo (APTCMD_*; 0 = nenhum) */
   uint32_t apt_sender;           /* quem o enviou (APPID_*) */
   uint32_t apt_notification;     /* notificação pendente (0 = nenhuma) */
+  void *y2r;                     /* o conversor de cor (y2r.c) */
+  KObj *y2r_event;               /* evento de fim de transferência do conversor */
   struct Dsp *dsp;               /* o DSP em alto nível (dsp.c) */
   bool dsp_on;                   /* o jogo inicializou o pipe de áudio */
   uint64_t audio_next;           /* ciclos até o próximo quadro de áudio (160 amostras) */
@@ -289,8 +291,9 @@ void kobj_signal(N3DS *n, KObj *o);
 Thread *kernel_current(Cpu *c);
 
 /* serviços (services.c) */
-enum { SVC_NONE = 0, SVC_SRV, SVC_APT, SVC_GSP, SVC_HID, SVC_FS, SVC_CFG, SVC_PTM, SVC_DSP, SVC_LDR, SVC_STUB, SVC_FSFILE, SVC_FRD, SVC_FSDIR, SVC_COUNT };
+enum { SVC_NONE = 0, SVC_SRV, SVC_APT, SVC_GSP, SVC_HID, SVC_FS, SVC_CFG, SVC_PTM, SVC_DSP, SVC_LDR, SVC_STUB, SVC_FSFILE, SVC_FRD, SVC_FSDIR, SVC_Y2R, SVC_COUNT };
 void services_init(N3DS *n);
+void y2r_request(Cpu *c, KObj *s, uint32_t *cmd); void y2r_free(N3DS *n); /* y2r.c */
 void dsp_tick(N3DS *n); void dsp_free(N3DS *n); /* dsp.c */
 #define AUDIO_TICK_CYCLES 1310703u /* ARM11_HZ * 160 / 32728,5 */
 typedef struct { const char *path; const uint8_t *data; uint64_t size; } RomfsSrc; /* romfs_build.c */

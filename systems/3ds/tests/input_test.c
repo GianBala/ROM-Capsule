@@ -1,0 +1,250 @@
+/* Testes de entrada do 3DS: controles, círculo analógico, remapeamento, disposição das telas e toque com o mouse.
+ * O menu, as configurações e o reamostrador são comuns aos outros sistemas e têm os testes deles em systems/nds/tests/input_test.c.
+ * Inclui o main.c real (para alcançar as funções static) e usa um controle virtual do SDL e eventos simulados. */
+#include <stdlib.h>
+#include <unistd.h>
+#define main app_main
+#include "../src/main.c"
+#undef main
+
+static int fails;
+#define CHECK(cond, msg) do { if (!(cond)) { printf("FALHOU: %s\n", msg); fails++; } else printf("ok: %s\n", msg); } while (0)
+
+static SDL_Event mbtn(int type, int button, int x, int y) { SDL_Event e; memset(&e, 0, sizeof e); e.type = type; e.button.button = button; e.button.x = x; e.button.y = y; return e; }
+static SDL_Event mmove(int x, int y) { SDL_Event e; memset(&e, 0, sizeof e); e.type = SDL_MOUSEMOTION; e.motion.x = x; e.motion.y = y; return e; }
+
+static void pump(void) {
+  SDL_Event e;
+  SDL_PumpEvents();
+  while (SDL_PollEvent(&e)) {
+    /* só o controle virtual: um controle de verdade plugado na máquina não pode entrar no teste */
+    if (e.type == SDL_CONTROLLERDEVICEADDED && SDL_JoystickIsVirtual(e.cdevice.which)) pad_add(e.cdevice.which);
+    else if (e.type == SDL_CONTROLLERDEVICEREMOVED) pad_remove(e.cdevice.which);
+  }
+}
+static SDL_Joystick *js;
+static Settings S;
+static uint16_t poll(bool *t) { SDL_JoystickUpdate(); return pad_poll(&S, t); }
+static void btn(SDL_GameControllerButton b, int v) { SDL_JoystickSetVirtualButton(js, b, v); }
+static void axis(SDL_GameControllerAxis a, int v) { SDL_JoystickSetVirtualAxis(js, a, v); }
+
+static char CFG[64]; /* um arquivo por processo: projetos testados ao mesmo tempo não pisam no arquivo um do outro */
+
+int main(void) {
+  SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
+  snprintf(CFG, sizeof CFG, "/tmp/" GAME_BIN "_input_test_%d.cfg", (int)getpid());
+  if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMECONTROLLER)) { printf("SDL_Init: %s\n", SDL_GetError()); return 2; }
+  remove(CFG);
+
+  puts("== controle (mapeamento padrão)");
+  settings_defaults(&S);
+  int idx = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 6, 15, 0);
+  CHECK(idx >= 0, "controle virtual criado");
+  pump();
+  CHECK(pad_at(0) != NULL, "evento ADDED abriu o controle");
+  pad_add(idx);
+  CHECK(pad_count() == 1, "ADDED repetido não duplica o controle");
+  js = SDL_GameControllerGetJoystick(pad_at(0));
+  bool t;
+  CHECK(poll(&t) == 0 && !t, "nada apertado = máscara 0, sem turbo");
+  btn(SDL_CONTROLLER_BUTTON_B, 1);          CHECK(poll(&t) == KEY_A, "botão da direita = A do 3DS"); btn(SDL_CONTROLLER_BUTTON_B, 0);
+  btn(SDL_CONTROLLER_BUTTON_A, 1);          CHECK(poll(&t) == KEY_B, "botão de baixo = B do 3DS"); btn(SDL_CONTROLLER_BUTTON_A, 0);
+  btn(SDL_CONTROLLER_BUTTON_Y, 1);          CHECK(poll(&t) == KEY_X, "botão de cima = X do 3DS"); btn(SDL_CONTROLLER_BUTTON_Y, 0);
+  btn(SDL_CONTROLLER_BUTTON_X, 1);          CHECK(poll(&t) == KEY_Y, "botão da esquerda = Y do 3DS"); btn(SDL_CONTROLLER_BUTTON_X, 0);
+  btn(SDL_CONTROLLER_BUTTON_LEFTSHOULDER, 1);  CHECK(poll(&t) == KEY_L, "LB = L do 3DS"); btn(SDL_CONTROLLER_BUTTON_LEFTSHOULDER, 0);
+  btn(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, 1); CHECK(poll(&t) == KEY_R, "RB = R do 3DS"); btn(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, 0);
+  btn(SDL_CONTROLLER_BUTTON_START, 1);      CHECK(poll(&t) == KEY_START, "Start = Start"); btn(SDL_CONTROLLER_BUTTON_START, 0);
+  btn(SDL_CONTROLLER_BUTTON_BACK, 1);       CHECK(poll(&t) == KEY_SELECT, "Back = Select do 3DS (não abre o menu)"); btn(SDL_CONTROLLER_BUTTON_BACK, 0);
+  btn(SDL_CONTROLLER_BUTTON_DPAD_UP, 1);    CHECK(poll(&t) == KEY_UP, "d-pad cima"); btn(SDL_CONTROLLER_BUTTON_DPAD_UP, 0);
+  btn(SDL_CONTROLLER_BUTTON_DPAD_DOWN, 1);  CHECK(poll(&t) == KEY_DOWN, "d-pad baixo"); btn(SDL_CONTROLLER_BUTTON_DPAD_DOWN, 0);
+  btn(SDL_CONTROLLER_BUTTON_DPAD_LEFT, 1);  CHECK(poll(&t) == KEY_LEFT, "d-pad esquerda"); btn(SDL_CONTROLLER_BUTTON_DPAD_LEFT, 0);
+  btn(SDL_CONTROLLER_BUTTON_DPAD_RIGHT, 1); CHECK(poll(&t) == KEY_RIGHT, "d-pad direita"); btn(SDL_CONTROLLER_BUTTON_DPAD_RIGHT, 0);
+  btn(SDL_CONTROLLER_BUTTON_B, 1); btn(SDL_CONTROLLER_BUTTON_DPAD_UP, 1);
+  CHECK(poll(&t) == (KEY_A | KEY_UP), "vários botões ao mesmo tempo"); btn(SDL_CONTROLLER_BUTTON_B, 0); btn(SDL_CONTROLLER_BUTTON_DPAD_UP, 0);
+  axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 32767); poll(&t); CHECK(t, "gatilho direito = turbo");
+  axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, -32768); poll(&t); CHECK(!t, "soltar o gatilho desliga o turbo");
+
+  puts("== círculo analógico");
+  {
+    int16_t cx = 99, cy = 99;
+    circle_pad(0, &cx, &cy);
+    CHECK(cx == 0 && cy == 0, "analógico parado: círculo no centro");
+    axis(SDL_CONTROLLER_AXIS_LEFTX, 32767); pump(); SDL_JoystickUpdate();
+    circle_pad(0, &cx, &cy);
+    CHECK(cx == 156 && cy == 0, "analógico todo para a direita = +156 (o máximo do círculo)");
+    axis(SDL_CONTROLLER_AXIS_LEFTX, -32768); SDL_JoystickUpdate();
+    circle_pad(0, &cx, &cy);
+    CHECK(cx == -156, "analógico todo para a esquerda não passa de -156");
+    axis(SDL_CONTROLLER_AXIS_LEFTX, 0);
+    axis(SDL_CONTROLLER_AXIS_LEFTY, -32768); SDL_JoystickUpdate();
+    circle_pad(0, &cx, &cy);
+    CHECK(cx == 0 && cy == 156, "analógico para cima: y positivo (o eixo do SDL é invertido)");
+    axis(SDL_CONTROLLER_AXIS_LEFTY, 32767); SDL_JoystickUpdate();
+    circle_pad(0, &cx, &cy);
+    CHECK(cy == -156, "analógico para baixo: y negativo");
+    axis(SDL_CONTROLLER_AXIS_LEFTY, 3000); SDL_JoystickUpdate();
+    circle_pad(0, &cx, &cy);
+    CHECK(cx == 0 && cy == 0, "dentro da zona morta é ignorado");
+    axis(SDL_CONTROLLER_AXIS_LEFTY, 16384); SDL_JoystickUpdate();
+    circle_pad(0, &cx, &cy);
+    CHECK(cy < 0 && cy > -156, "inclinação parcial dá valor proporcional");
+    axis(SDL_CONTROLLER_AXIS_LEFTY, 0); SDL_JoystickUpdate();
+    circle_pad(KEY_CPAD_RIGHT, &cx, &cy);
+    CHECK(cx == 156 && cy == 0, "tecla de inclinação: totalmente à direita");
+    circle_pad(KEY_CPAD_LEFT | KEY_CPAD_UP, &cx, &cy);
+    CHECK(cx == -156 && cy == 156, "duas teclas: diagonal");
+    circle_pad(KEY_CPAD_DOWN, &cx, &cy);
+    CHECK(cx == 0 && cy == -156, "tecla para baixo");
+    axis(SDL_CONTROLLER_AXIS_LEFTX, 32767); SDL_JoystickUpdate();
+    circle_pad(KEY_CPAD_LEFT, &cx, &cy);
+    CHECK(cx == -156, "a tecla soma por cima do analógico");
+    axis(SDL_CONTROLLER_AXIS_LEFTX, 0); SDL_JoystickUpdate();
+    /* o analógico não vira botão do direcional no 3DS: o direcional e o círculo são entradas separadas */
+    axis(SDL_CONTROLLER_AXIS_LEFTX, 32767);
+    CHECK((poll(&t) & (KEY_RIGHT | KEY_LEFT | KEY_UP | KEY_DOWN)) == 0, "analógico não aperta o direcional");
+    axis(SDL_CONTROLLER_AXIS_LEFTX, 0);
+  }
+
+  puts("== configurações: remapear");
+  {
+    Settings s;
+    settings_defaults(&s);
+    CHECK(!bind_key(&s, ACT_A, SDL_SCANCODE_ESCAPE), "Esc é reservado (abre o menu)");
+    CHECK(!bind_key(&s, ACT_A, SDL_SCANCODE_F11), "F11 é reservado (tela cheia)");
+    CHECK(bind_key(&s, ACT_A, SDL_SCANCODE_P) && s.key[ACT_A] == SDL_SCANCODE_P, "remapear A para P");
+    CHECK(bind_key(&s, ACT_A, SDL_SCANCODE_X) && s.key[ACT_A] == SDL_SCANCODE_X && s.key[ACT_B] == SDL_SCANCODE_P, "tecla já usada: A e B trocam");
+    CHECK(key_action(&s, SDL_SCANCODE_X) == ACT_A, "key_action segue o novo mapeamento");
+    CHECK(button_by_name("a") == KEY_A && button_by_name("start") == KEY_START && button_by_name("l") == KEY_L, "--press: nomes dos botões do 3DS");
+    CHECK(button_by_name("cpad_up") == KEY_CPAD_UP && button_by_name("cpad_left") == KEY_CPAD_LEFT, "--press: inclinação do círculo analógico");
+    CHECK(button_by_name("zl") == 0, "o 3DS antigo não tem ZL");
+    CHECK(ACT_MASK[ACT_A] == KEY_A && ACT_MASK[ACT_TURBO] == 0, "máscara de cada ação");
+  }
+  puts("== remapeamento vale no controle de verdade");
+  settings_defaults(&S);
+  bind_pad(&S, ACT_A, SDL_CONTROLLER_BUTTON_X);
+  btn(SDL_CONTROLLER_BUTTON_X, 1); CHECK(poll(&t) == KEY_A, "X agora é o A do 3DS"); btn(SDL_CONTROLLER_BUTTON_X, 0);
+  btn(SDL_CONTROLLER_BUTTON_B, 1); CHECK(poll(&t) == KEY_Y, "o botão antigo passa a fazer o Y (as duas ações trocaram)"); btn(SDL_CONTROLLER_BUTTON_B, 0);
+  settings_defaults(&S);
+
+  puts("== disposição das telas");
+  {
+    ScreenRects r = layout_compute(LAYOUT_VERTICAL, false, 800, 960);
+    CHECK(r.top.x == 0 && r.top.y == 0 && r.top.w == 800 && r.top.h == 480, "vertical 800x960: tela de cima em 2x");
+    CHECK(r.bot.x == 80 && r.bot.y == 480 && r.bot.w == 640 && r.bot.h == 480, "vertical: tela de baixo centralizada logo abaixo, também em 2x");
+    r = layout_compute(LAYOUT_VERTICAL, false, 1000, 1100);
+    CHECK(r.top.w == 800 && r.top.x == 100 && r.top.y == 70 && r.bot.y == 70 + 480, "vertical 1000x1100: escala inteira 2x, bloco centralizado");
+    r = layout_compute(LAYOUT_VERTICAL, false, 100, 100);
+    CHECK(r.top.w == 400 && r.bot.w == 320 && r.bot.h == 240, "janela menor que o mínimo: nunca abaixo de 1x");
+    for (int lay = 0; lay < 2; lay++) {
+      int lo = lay == 0 ? LAYOUT_VERTICAL : LAYOUT_HORIZONTAL, mw, mh;
+      layout_min_window(lo, &mw, &mh);
+      r = layout_compute(lo, false, mw, mh);
+      bool inside = r.top.x >= 0 && r.top.y >= 0 && r.top.x + r.top.w <= mw && r.top.y + r.top.h <= mh && r.bot.x >= 0 && r.bot.y >= 0 && r.bot.x + r.bot.w <= mw && r.bot.y + r.bot.h <= mh;
+      CHECK(inside && mw >= 400 && mh >= 360, lay == 0 ? "vertical: na menor janela permitida as duas telas cabem inteiras e o menu também" : "lado a lado: na menor janela permitida as duas telas cabem inteiras e o menu também");
+    }
+    r = layout_compute(LAYOUT_HORIZONTAL, false, 1440, 480);
+    CHECK(r.top.x == 0 && r.top.w == 800 && r.bot.x == 800 && r.bot.y == 0 && r.bot.w == 640, "lado a lado 1440x480: cima à esquerda, baixo à direita, 2x");
+    r = layout_compute(LAYOUT_HORIZONTAL, false, 1000, 700);
+    CHECK(r.top.w == 400 && r.top.y == (700 - 240) / 2 && r.bot.x == r.top.x + 400, "lado a lado 1000x700: 1x (a largura limita), centralizado na vertical");
+    r = layout_compute(LAYOUT_VERTICAL, true, 600, 1000);
+    CHECK(r.top.w == 600 && r.top.h == 360 && r.bot.y == r.top.y + 360 && r.bot.w == 480, "filtro suave: preenche a janela com escala fracionária (1.5x)");
+    int lw, lh;
+    layout_logical(LAYOUT_VERTICAL, &lw, &lh);
+    CHECK(lw == 400 && lh == 480, "tamanho lógico vertical");
+    layout_logical(LAYOUT_HORIZONTAL, &lw, &lh);
+    CHECK(lw == 720 && lh == 240, "tamanho lógico lado a lado");
+  }
+
+  puts("== toque com o mouse");
+  {
+    ScreenRects r = layout_compute(LAYOUT_VERTICAL, false, 800, 960);
+    int tx = -1, ty = -1;
+    CHECK(layout_touch(&r.bot, 400, 480 + 240, false, &tx, &ty) && tx == 160 && ty == 120, "meio da tela de baixo = (160,120)");
+    CHECK(layout_touch(&r.bot, 80, 480, false, &tx, &ty) && tx == 0 && ty == 0, "canto superior esquerdo = (0,0)");
+    CHECK(layout_touch(&r.bot, 719, 959, false, &tx, &ty) && tx == 319 && ty == 239, "canto inferior direito = (319,239)");
+    CHECK(layout_touch(&r.bot, 82, 483, false, &tx, &ty) && tx == 1 && ty == 1, "2x: dois pixels da janela por pixel do 3DS");
+    tx = ty = 7;
+    CHECK(!layout_touch(&r.bot, 400, 100, false, &tx, &ty) && tx == 7 && ty == 7, "clique na tela de cima não é toque e não mexe nas coordenadas");
+    CHECK(!layout_touch(&r.bot, 40, 600, false, &tx, &ty), "as faixas ao lado da tela de baixo (a tela de cima é mais larga) não tocam");
+    CHECK(!layout_touch(&r.bot, 400, 479, false, &tx, &ty), "uma linha acima da tela de baixo está fora");
+    CHECK(!layout_touch(&r.bot, 720, 600, false, &tx, &ty) && !layout_touch(&r.bot, 400, 960, false, &tx, &ty), "à direita e abaixo da tela está fora");
+    CHECK(!layout_touch(&r.bot, 300, 100, true, &tx, &ty) && tx == 110 && ty == 0, "arrastando para cima da tela: prende na borda de cima");
+    CHECK(!layout_touch(&r.bot, -50, 700, true, &tx, &ty) && tx == 0 && ty == 110, "arrastando para fora pela esquerda: prende em x=0");
+    CHECK(!layout_touch(&r.bot, 900, 900, true, &tx, &ty) && tx == 319 && ty == 210, "arrastando além da borda direita: prende em x=319");
+    CHECK(!layout_touch(&r.bot, 900, 2000, true, &tx, &ty) && tx == 319 && ty == 239, "arrastando além do canto inferior direito: (319,239)");
+    r = layout_compute(LAYOUT_HORIZONTAL, false, 1440, 480);
+    CHECK(layout_touch(&r.bot, 800 + 320, 240, false, &tx, &ty) && tx == 160 && ty == 120, "lado a lado: o toque é a tela da direita");
+    CHECK(!layout_touch(&r.bot, 400, 240, false, &tx, &ty), "lado a lado: a tela da esquerda não é de toque");
+    r = layout_compute(LAYOUT_VERTICAL, true, 600, 1000);
+    CHECK(layout_touch(&r.bot, r.bot.x + r.bot.w - 1, r.bot.y + r.bot.h - 1, false, &tx, &ty) && tx == 319 && ty == 239, "escala fracionária: o último pixel da tela é (319,239)");
+    bool mono = true;
+    int prev = -1;
+    for (int x = r.bot.x; x < r.bot.x + r.bot.w; x++) { int a, b; layout_touch(&r.bot, x, r.bot.y + 10, false, &a, &b); if (a < prev || a < 0 || a > 319) mono = false; prev = a; }
+    CHECK(mono, "a conversão é monotônica e fica em 0..319");
+  }
+
+  puts("== caneta (mouse) do 3DS");
+  {
+    ScreenRects r = layout_compute(LAYOUT_VERTICAL, false, 800, 960);
+    Pen pen = {false, 0, 0};
+    SDL_Event e = mmove(300, 500);
+    pen_event(&pen, &e, &r.bot, 1, 1);
+    CHECK(!pen.down, "mover o mouse sem apertar não toca");
+    e = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 200, 100); pen_event(&pen, &e, &r.bot, 1, 1);
+    CHECK(!pen.down, "apertar sobre a tela de cima não toca");
+    e = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_RIGHT, 400, 720); pen_event(&pen, &e, &r.bot, 1, 1);
+    CHECK(!pen.down, "só o botão esquerdo é a caneta");
+    e = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 400, 720); pen_event(&pen, &e, &r.bot, 1, 1);
+    CHECK(pen.down && pen.x == 160 && pen.y == 120, "esquerdo apertado no meio da tela de baixo: toque em (160,120)");
+    e = mmove(500, 720 + 100); pen_event(&pen, &e, &r.bot, 1, 1);
+    CHECK(pen.down && pen.x == 210 && pen.y == 170, "arrastar acompanha o mouse");
+    e = mmove(2000, 2000); pen_event(&pen, &e, &r.bot, 1, 1);
+    CHECK(pen.down && pen.x == 319 && pen.y == 239, "arrastar para fora da tela prende na borda e segue tocando");
+    e = mmove(100, 100); pen_event(&pen, &e, &r.bot, 1, 1);
+    CHECK(pen.down && pen.y == 0, "arrastar por cima da tela de cima também prende (y = 0)");
+    e = mbtn(SDL_MOUSEBUTTONUP, SDL_BUTTON_RIGHT, 100, 100); pen_event(&pen, &e, &r.bot, 1, 1);
+    CHECK(pen.down, "soltar o botão direito não solta a caneta");
+    e = mbtn(SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 100, 100); pen_event(&pen, &e, &r.bot, 1, 1);
+    CHECK(!pen.down, "soltar o esquerdo levanta a caneta");
+    int px = pen.x;
+    e = mmove(300, 600); pen_event(&pen, &e, &r.bot, 1, 1);
+    CHECK(!pen.down && pen.x == px, "depois de soltar, mover não faz nada");
+    /* tela de alta densidade: o SDL dá posições em pontos e o renderizador trabalha em pixels (2x aqui) */
+    ScreenRects r2 = layout_compute(LAYOUT_VERTICAL, false, 1600, 1920);
+    e = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 400, 720); pen_event(&pen, &e, &r2.bot, 2, 2);
+    CHECK(pen.down && pen.x == 160 && pen.y == 120, "janela com escala 2x de pixels por ponto: o mesmo clique dá o mesmo toque");
+    e = mbtn(SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 0, 0); pen_event(&pen, &e, &r2.bot, 2, 2);
+  }
+
+  puts("== controle desconectado com botão apertado");
+  settings_defaults(&S);
+  btn(SDL_CONTROLLER_BUTTON_DPAD_UP, 1);
+  CHECK(poll(&t) == KEY_UP, "botão apertado antes de desconectar");
+  SDL_JoystickDetachVirtual(idx);
+  pump();
+  CHECK(pad_count() == 0, "evento REMOVED fechou o controle");
+  CHECK(pad_poll(&S, &t) == 0 && !t, "sem controle: nada fica preso apertado");
+  {
+    int16_t cx = 5, cy = 5;
+    circle_pad(0, &cx, &cy);
+    CHECK(cx == 0 && cy == 0, "sem controle: o círculo volta ao centro");
+  }
+
+  puts("== janela: sem aceleração de vídeo, sem som, --scale absurdo");
+  CHECK(scale_arg("3") == 3 && scale_arg("0") == 0 && scale_arg("-3") == 0 && scale_arg("abc") == 0, "--scale: número normal passa; negativo e texto viram 0");
+  CHECK(scale_arg("2000000000") == MAX_SCALE, "--scale: um número absurdo é limitado");
+  /* o driver de vídeo dummy só tem o renderizador de software, e um driver de áudio que não existe faz o SDL_Init de áudio falhar: o jogo tem de abrir assim mesmo */
+  SDL_setenv("SDL_AUDIODRIVER", "nonexistent", 1);
+  {
+    static N3DS w;
+    CHECK(n3ds_init(&w), "motor inicializa");
+    CHECK(window_loop(&w, "", "", 1, 3, CFG) == 0, "a janela abre e roda 3 quadros sem renderizador acelerado e sem som");
+    n3ds_free(&w);
+    remove(CFG);
+  }
+
+  remove(CFG);
+  SDL_Quit();
+  printf(fails ? "\n%d FALHA(S)\n" : "\ntodos os testes passaram\n", fails);
+  return fails != 0;
+}

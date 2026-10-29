@@ -82,18 +82,23 @@ static bool pad_active(SDL_GameController *c, int code) {
 }
 
 /* Botões do aparelho pressionados em qualquer controle, segundo o mapeamento; *turbo = entrada do turbo.
- * O analógico esquerdo sempre funciona como direcional, além do que estiver mapeado. */
+ * O analógico esquerdo funciona como direcional (STICK_AS_DPAD), além do que estiver mapeado. */
 Buttons pad_poll(const Settings *s, bool *turbo) {
   Buttons m = 0;
   *turbo = false;
   for (int i = 0; i < MAX_PADS; i++) {
     SDL_GameController *c = pads[i];
     if (!c) continue;
+#ifndef STICK_AS_DPAD
+#define STICK_AS_DPAD 1 /* o 3DS põe 0: o analógico é o círculo analógico, entrada própria, e não aperta o direcional */
+#endif
+#if STICK_AS_DPAD
     int lx = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTX), ly = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTY);
     if (lx > STICK_DEAD) m |= ACT_MASK[ACT_RIGHT];
     if (lx < -STICK_DEAD) m |= ACT_MASK[ACT_LEFT];
     if (ly < -STICK_DEAD) m |= ACT_MASK[ACT_UP];
     if (ly > STICK_DEAD) m |= ACT_MASK[ACT_DOWN];
+#endif
     for (int a = 0; a < ACT_COUNT - 1; a++)
       if (pad_active(c, s->pad[a])) m |= ACT_MASK[a];
     if (pad_active(c, s->pad[ACT_TURBO])) *turbo = true;

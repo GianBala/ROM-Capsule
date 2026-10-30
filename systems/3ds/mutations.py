@@ -225,4 +225,7 @@ M = [
  ('sys-relogio-deslocamento', 'src/sys.c', '(set ? offset : 0)) * 1000', '0) * 1000'),
  ('gsp-atraso', 'src/services.c', 'if (!n->gsp_due) n->gsp_due = n->now + GSP_DELAY_CYCLES;', 'if (0) n->gsp_due = n->now + GSP_DELAY_CYCLES;'),
  ('gsp-entrega-no-kernel', 'src/kernel.c', 'if (n->gsp_due && n->now >= n->gsp_due) services_gsp_deliver(n);', ''),
+ ('pica-imediato-vertice', 'src/pica.c', 'if (++g->imm_cnt >= (int)(g->regs[0x242] & 15) + 1) { g->imm_cnt = 0; imm_vertex(n, g); }', 'if (++g->imm_cnt >= (int)(g->regs[0x242] & 15) + 2) { g->imm_cnt = 0; imm_vertex(n, g); }'),
+ ('pica-imediato-triangulo', 'src/pica.c', 'if (g->imm_nv == 3) {', 'if (g->imm_nv == 4) {'),
+ ('pica-imediato-permuta', 'src/pica.c', 'permute_inputs(g, (const V4 *)g->imm_attr, in);', 'memset(in, 0, sizeof in);'),
 ]

@@ -223,7 +223,7 @@ static void apt_request(Cpu *c, KObj *s, uint32_t *cmd) {
  * então a interrupção não sai no meio do comando: fica pendente até o fim do quadro (se saísse na hora, o tratador de prioridade alta rodaria antes do
  * jogo terminar de montar as próprias estruturas e acessaria um objeto ainda nulo). */
 enum { GSPINT_PSC0 = 0, GSPINT_PSC1 = 1, GSPINT_VBLANK0 = 2, GSPINT_VBLANK1 = 3, GSPINT_PPF = 4, GSPINT_P3D = 5, GSPINT_DMA = 6 };
-enum { GSPQ_MAX = 0x34, GXQ_OFFSET = 0x800, GXQ_SLOTS = 15, GSP_DELAY_CYCLES = 40000 }; /* ~150 us: o tempo que a GPU leva para terminar um comando */
+enum { GSPQ_MAX = 0x34, GXQ_OFFSET = 0x800, GXQ_SLOTS = 15, GSP_DELAY_CYCLES = 1 }; /* a interrupção sai no próximo ponto de agendamento depois do comando (como no Citra); atrasar mais (de 4.000 a 400.000 ciclos) fazia o Omega Ruby travar quando o jogador pulava o vídeo de abertura */
 
 static void gsp_signal(N3DS *n, uint32_t irq) {
   if (!n->gsp_shm || !n->gsp_event) return; /* ninguém registrou a fila de interrupções */
@@ -322,6 +322,8 @@ static void dsp_request(Cpu *c, KObj *s, uint32_t *cmd) {
   uint32_t id = cmd[0] >> 16;
   (void)s;
   switch (id) {
+  case 0x0001: reply(cmd, id, 2, 0, RES_OK); cmd[2] = n->dsp_on ? 0 : 1; return; /* RecvData(registrador 0): o jogo pede o desligamento do DSP e lê isto até ele dizer que desligou (1 = desligado) */
+  case 0x0002: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 1; return;                   /* RecvDataIsReady: sempre pronto */
   case 0x0011: /* LoadComponent(tamanho, máscara de programa, máscara de dados, buffer): [res, carregado, buffer] */
     reply(cmd, id, 2, 2, RES_OK);
     cmd[2] = 1;

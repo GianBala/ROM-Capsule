@@ -740,6 +740,45 @@ static void test_services(void) {
     #undef F24
   }
 
+  /* ---- pica: modo imediato: os vértices chegam pelos registradores de atributo fixo (índice 15) e a primitiva é montada sem buffer de vértices */
+  {
+    enum { LIST = 0x0B040000 };
+    static uint8_t lbuf[0x4000] __attribute__((aligned(4096)));
+    mem_map(n, LIST, lbuf, sizeof lbuf, PERM_R | PERM_W);
+    uint32_t *w = (uint32_t *)lbuf;
+    int nw = 0;
+    #define PUSH(val, id) do { w[nw++] = (val); w[nw++] = (id) | (0xFu << 16); } while (0)
+    #define F24(f) ({ float f_ = (f); uint32_t b_; memcpy(&b_, &f_, 4); b_ == 0 ? 0u : (b_ >> 31 << 23) | ((((b_ >> 23) & 0xFF) - 127 + 63) << 16) | ((b_ >> 7) & 0xFFFF); })
+    #define VEC(x, y, z, wv) do { uint32_t X_ = F24(x), Y_ = F24(y), Z_ = F24(z), W_ = F24(wv); PUSH((Z_ >> 16) | (W_ << 8), 0x233); PUSH((Y_ >> 8) | (Z_ << 16), 0x234); PUSH(X_ | (Y_ << 24), 0x235); } while (0)
+    PUSH(0x03010000, 0x11D); PUSH(0x03016000, 0x11C);
+    PUSH((15u << 12) | 16, 0x11E); PUSH(0, 0x117); PUSH(2, 0x116);
+    PUSH(0xF, 0x113); PUSH(3, 0x115); PUSH(3, 0x102); PUSH(0xF00, 0x107); PUSH(0, 0x100);
+    PUSH(F24(8.0f), 0x41); PUSH(F24(8.0f), 0x43); PUSH(0, 0x68); PUSH(1, 0x6D); PUSH(F24(0.5f), 0x4E); PUSH(F24(-1.0f), 0x4D);
+    PUSH(0, 0x40); PUSH(2, 0x4F); PUSH(0x03020100, 0x50); PUSH(0x0B0A0908, 0x51);
+    PUSH(0, 0x80);
+    for (int st = 0; st < 6; st++) { static const int B[6] = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8}; PUSH(st ? 0x000F000F : 0, B[st]); PUSH(0, B[st] + 1); PUSH(0, B[st] + 2); PUSH(0, B[st] + 4); }
+    PUSH(1, 0x242); PUSH(0x10, 0x2BB); PUSH(0, 0x2BA); PUSH(0, 0x25E);   /* dois atributos por vértice, lista de triângulos */
+    PUSH(0, 0x2CB);
+    w[nw++] = (0x13u << 26) | (0u << 21) | (0u << 12); w[nw++] = 0x2CCu | (0xFu << 16) | (1u << 20); w[nw++] = (0x13u << 26) | (1u << 21) | (1u << 12); w[nw++] = 0;
+    PUSH(0x22u << 26, 0x2CC);
+    PUSH(0, 0x2D5); PUSH(0x36F, 0x2D6);
+    PUSH(15, 0x232);                                                       /* a partir daqui os dados são do vértice imediato */
+    VEC(-1.0f, -1.0f, 0.0f, 1.0f); VEC(0.0f, 1.0f, 0.0f, 1.0f);
+    VEC(1.0f, -1.0f, 0.0f, 1.0f);  VEC(0.0f, 1.0f, 0.0f, 1.0f);
+    VEC(-1.0f, 1.0f, 0.0f, 1.0f);  VEC(0.0f, 1.0f, 0.0f, 1.0f);
+    #undef VEC
+    #undef PUSH
+    pica_process_list(n, LIST, (uint32_t)nw * 4);
+    uint8_t px[4];
+    uint32_t idx2 = ((2 >> 3) * 2 * 64 + (2 >> 3) * 64 + ((2 & 1) | ((2 & 1) << 1) | ((2 & 2) << 1) | ((2 & 2) << 2))) * 4;
+    sys_read(n, 0x1F080000 + idx2, px, 4);
+    CHECK(px[0] == 255 && px[1] == 0 && px[2] == 255 && px[3] == 0, "pica: o triângulo do modo imediato (3 vértices, 2 atributos) é desenhado em verde");
+    uint32_t idx12 = ((12 >> 3) * 2 * 64 + (12 >> 3) * 64 + ((12 & 1) | ((12 & 1) << 1) | ((12 & 2) << 1) | ((12 & 2) << 2) | ((12 & 4) << 2) | ((12 & 4) << 3))) * 4;
+    sys_read(n, 0x1F080000 + idx12, px, 4);
+    CHECK(px[0] == 0, "pica: fora do triângulo do modo imediato nada é desenhado");
+    #undef F24
+  }
+
   /* ---- pica: a rasterização em faixas de linhas (laço paralelo simulado em série) dá o mesmo resultado e cobre as faixas todas */
   {
     static uint8_t lbuf[0x4000] __attribute__((aligned(4096)));

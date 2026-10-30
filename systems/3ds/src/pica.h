@@ -18,6 +18,9 @@ typedef struct Pica {
   uint32_t vcode[512], vdesc[128]; /* programa e descritores de operando do shader de vértices */
   float fconst[96][4];            /* uniformes de ponto flutuante c0..c95 */
   float fixed[12][4], imm[4];     /* atributos fixos e o modo imediato */
+  float imm_attr[16][4];          /* modo imediato: os atributos do vértice que está chegando, pelos registradores 0x232 (índice 15) e 0x233 a 0x235 */
+  float imm_cv[3][36];            /* e os últimos vértices já processados (o tamanho de um CV de pica.c) */
+  int imm_cnt, imm_nv, imm_tri;   /* atributos recebidos do vértice atual, vértices guardados e triângulos já emitidos na tira */
   uint32_t vbool, vint[4], entry;
   uint32_t fu_idx, fu_n, fu_buf[4], code_idx, desc_idx, fixed_idx, fixed_n, fixed_buf[3];
   bool fu_f32;

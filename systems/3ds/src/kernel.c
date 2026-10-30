@@ -160,6 +160,7 @@ Thread *kernel_create_thread(N3DS *n, uint32_t entry, uint32_t arg, uint32_t sta
 }
 
 static void thread_exit(N3DS *n, Thread *t) {
+  if (n->trace_services) fprintf(stderr, "[saiu] t%d lr=%08X\n", t->id, t->cpu.r[14]);
   t->state = TS_DEAD;
   CPU_STOP(&t->cpu);
   for (int i = 1; i < MAX_HANDLES; i++) { /* o kernel solta os mutexes que a thread ainda segurava */
@@ -442,7 +443,7 @@ void kernel_svc(Cpu *c, uint32_t num) {
     c->r[1] = kobj_handle(n, o); o->refs--;
     break;
   }
-  case 0x18: { KObj *o = kobj_get(n, c->r[0], KT_EVENT); if (!o) { res = RES_INVALID_HANDLE; break; } kobj_signal(n, o); break; }
+  case 0x18: { KObj *o = kobj_get(n, c->r[0], KT_EVENT); if (!o) { res = RES_INVALID_HANDLE; break; } if (n->trace_services) fprintf(stderr, "[sinal] t%d evento %p lr=%08X\n", t ? t->id : 0, (void *)o, c->r[14]); kobj_signal(n, o); break; }
   case 0x19: { KObj *o = kobj_get(n, c->r[0], KT_EVENT); if (!o) { res = RES_INVALID_HANDLE; break; } o->signaled = false; break; }
   case 0x1A: { /* CreateTimer */
     KObj *o = kobj_new(n, KT_TIMER);
@@ -573,9 +574,23 @@ void kernel_svc(Cpu *c, uint32_t num) {
     c->r[1] = kobj_handle(n, n->reslimit_obj);
     break;
   }
-  case 0x39: case 0x3A: { /* GetResourceLimitLimitValues / CurrentValues: r0 = valores (s64), r2 = nomes, r3 = quantidade */
+  case 0x39: case 0x3A: { /* GetResourceLimitLimitValues / CurrentValues: r0 = valores (s64), r1 = handle, r2 = tipos, r3 = quantidade */
+    /* os jogos dimensionam os próprios heaps pelo limite de memória e pelo que já foi usado: 0x10000 para tudo fazia o jogo achar que o aparelho quase não tem memória */
     for (uint32_t i = 0; i < c->r[3] && i < 16; i++) {
-      uint64_t v = num == 0x39 ? 0x10000u : 0u;
+      uint32_t type = sys_rd32(n, c->r[2] + 4 * i);
+      int count = 0;
+      if (num == 0x3A) {
+        static const uint8_t KOBJ[10] = {0, 0, 0, KT_EVENT, KT_MUTEX, KT_SEMAPHORE, KT_TIMER, KT_SHMEM, KT_ARBITER, 0};
+        if (type == 2) { for (int k = 0; k < MAX_THREADS; k++) if (n->thread[k].used && n->thread[k].state != TS_DEAD) count++; }
+        else if (type >= 3 && type <= 8) { for (int k = 1; k < MAX_HANDLES; k++) if (n->handles[k] && n->handles[k]->type == KOBJ[type]) count++; }
+      }
+      /* tipos: 0 prioridade, 1 memória, 2 threads, 3 eventos, 4 mutexes, 5 semáforos, 6 timers, 7 memória compartilhada, 8 árbitros, 9 tempo de CPU */
+      static const uint64_t LIM[10] = {0x18, 0, 0x20, 0x20, 0x20, 8, 8, 0x10, 2, 0};
+      uint64_t v;
+      if (type == 1) v = num == 0x39 ? n->app_region_size : 0;
+      else if (type < 10) v = num == 0x39 ? LIM[type] : (type == 0 ? 0x18 : (uint64_t)count);
+      else v = 0;
+      if (n->trace_services) fprintf(stderr, "[svc] ResourceLimit%s tipo=%u -> %llX\n", num == 0x39 ? "Limite" : "Atual", type, (unsigned long long)v);
       sys_write(n, c->r[0] + 8 * i, &v, 8);
     }
     break;

@@ -302,6 +302,17 @@ static float read_attr_comp(const uint8_t *p, int type) {
 
 static uint32_t attr_base(Pica *g) { return (g->regs[0x200] & 0x0FFFFFFFu) << 3; }
 
+/* permutação: o atributo j entra no registrador de entrada indicado */
+static void permute_inputs(const Pica *g, const V4 *attr, V4 *in) {
+  uint32_t pl = g->regs[0x2BB], ph = g->regs[0x2BC];
+  for (int i = 0; i < 16; i++) { in[i].v[0] = in[i].v[1] = in[i].v[2] = 0; in[i].v[3] = 1; }
+  int nattr = (int)(g->regs[0x242] & 15) + 1;
+  for (int j = 0; j < nattr && j < 16; j++) {
+    uint32_t reg = j < 8 ? (pl >> (4 * j)) & 15 : (ph >> (4 * (j - 8))) & 15;
+    in[reg] = attr[j];
+  }
+}
+
 static bool load_vertex(N3DS *n, Pica *g, uint32_t index, V4 *in) {
   uint32_t base = attr_base(g);
   uint32_t low = g->regs[0x201], high = g->regs[0x202];
@@ -327,14 +338,7 @@ static bool load_vertex(N3DS *n, Pica *g, uint32_t index, V4 *in) {
     }
   }
   (void)total;
-  /* permutação: o atributo j entra no registrador de entrada indicado */
-  uint32_t pl = g->regs[0x2BB], ph = g->regs[0x2BC];
-  for (int i = 0; i < 16; i++) { in[i].v[0] = in[i].v[1] = in[i].v[2] = 0; in[i].v[3] = 1; }
-  int nattr = (int)(g->regs[0x242] & 15) + 1;
-  for (int j = 0; j < nattr && j < 16; j++) {
-    uint32_t reg = j < 8 ? (pl >> (4 * j)) & 15 : (ph >> (4 * (j - 8))) & 15;
-    in[reg] = attr[j];
-  }
+  permute_inputs(g, attr, in);
   return true;
 }
 
@@ -900,6 +904,34 @@ static void draw(N3DS *n, Pica *g, bool indexed) {
     if (n->trace_services) fprintf(stderr, "[gpu]   fragmentos=%u tex=%08X dim0=%08X fmt0=%08X addr0=%08X blend=%08X,%08X tev0=%08X,%08X,%08X,%08X cull=%08X depth=%08X alpha=%08X light=%08X fog=%08X\n", g->frags - f0, g->regs[0x80], g->regs[0x82], g->regs[0x8E], g->regs[0x85], g->regs[0x100], g->regs[0x101], g->regs[0xC0], g->regs[0xC1], g->regs[0xC2], g->regs[0xC3], g->regs[0x40], g->regs[0x107], g->regs[0x104], g->regs[0x8F], g->regs[0xE0]); }
 }
 
+/* modo imediato: o jogo manda os atributos do vértice pelos registradores de atributo fixo (índice 15) em vez de ler um buffer; ao completar um vértice
+ * ele passa pelo shader e entra na montagem de primitivas (lista, tira ou leque) como num desenho comum. Os vídeos e os fundos das telas de título usam isto. */
+static void imm_vertex(N3DS *n, Pica *g) {
+  FB fb;
+  if (!fb_setup(n, g, &fb)) return;
+  V4 in[16], out[16];
+  permute_inputs(g, (const V4 *)g->imm_attr, in);
+  run_vertex_shader(g, in, out);
+  Vtx vt;
+  for (int k = 0; k < 16; k++) memcpy(vt.a[k], out[k].v, 16);
+  CV cv;
+  vtx_to_cv(g, &vt, &cv);
+  int topo = (int)((g->regs[0x25E] >> 8) & 3);
+  CV *q = (CV *)g->imm_cv;
+  if (topo == 2 && g->imm_nv >= 3) g->imm_nv = 2; /* leque: o primeiro vértice fica */
+  else if (topo == 1 && g->imm_nv >= 3) { q[0] = q[1]; q[1] = q[2]; g->imm_nv = 2; } /* tira: desliza */
+  else if ((topo == 0 || topo == 3) && g->imm_nv >= 3) g->imm_nv = 0;
+  q[g->imm_nv++] = cv;
+  if (g->imm_nv == 3) {
+    tex_setup(n, g);
+    uint32_t f0 = g->frags; (void)f0;
+    if (topo == 1 && (g->imm_tri & 1)) draw_triangle(n, g, &fb, &q[1], &q[0], &q[2]);
+    else draw_triangle(n, g, &fb, &q[0], &q[1], &q[2]);
+      raster_flush(n, g, &fb);
+    g->imm_tri++;
+  }
+}
+
 /* ------------------------------------------------------------------ registradores */
 static void reg_set(N3DS *n, Pica *g, uint32_t id, uint32_t val, uint32_t mask) {
   if (n->trace_gpu) fprintf(stderr, "[reg] %03X <- %08X (mascara %X)", id, val, mask), fputc(10, stderr);
@@ -912,7 +944,7 @@ static void reg_set(N3DS *n, Pica *g, uint32_t id, uint32_t val, uint32_t mask) 
   case 0x010: /* FINALIZE: o P3D */ break;
   case 0x022E: draw(n, g, false); break;
   case 0x022F: draw(n, g, true); break;
-  case 0x0232: g->fixed_idx = val & 15; g->fixed_n = 0; break;
+  case 0x0232: g->fixed_idx = val & 15; g->fixed_n = 0; if (g->fixed_idx == 15) { g->imm_cnt = 0; } break;
   case 0x0233: case 0x0234: case 0x0235: {
     g->fixed_buf[g->fixed_n++] = val;
     if (g->fixed_n == 3) {
@@ -921,9 +953,14 @@ static void reg_set(N3DS *n, Pica *g, uint32_t id, uint32_t val, uint32_t mask) 
       float *dst = g->fixed_idx < 12 ? g->fixed[g->fixed_idx] : g->imm;
       dst[3] = f24_to_f32((w0 >> 8) & 0xFFFFFF); dst[2] = f24_to_f32(((w0 & 0xFF) << 16) | (w1 >> 16)); dst[1] = f24_to_f32(((w1 & 0xFFFF) << 8) | (w2 >> 24)); dst[0] = f24_to_f32(w2 & 0xFFFFFF);
       if (g->fixed_idx < 15) g->fixed_idx++;
+      else { /* índice 15: atributo do vértice imediato */
+        if (g->imm_cnt < 16) memcpy(g->imm_attr[g->imm_cnt], g->imm, sizeof g->imm);
+        if (++g->imm_cnt >= (int)(g->regs[0x242] & 15) + 1) { g->imm_cnt = 0; imm_vertex(n, g); }
+      }
     }
     break;
   }
+  case 0x025F: g->imm_nv = 0; g->imm_tri = 0; break; /* reinicia a primitiva (tira ou leque) */
   case 0x02B0: g->vbool = val & 0xFFFF; break;
   case 0x02B1: case 0x02B2: case 0x02B3: case 0x02B4: g->vint[id - 0x2B1] = val; break;
   case 0x02BA: g->entry = val & 0xFFFF; break;

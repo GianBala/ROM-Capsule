@@ -453,6 +453,8 @@ static void test_services(void) {
   uint32_t other[64] = {0x00010082, 4, 0x00130000, (4 << 4) | 0xC, BUF + 0x400};
   sys_write(n, BUF + 0x400, "\x55\x55\x55\x55", 4);
   CHECK(req(n, cfg, other) == 0 && sys_rd32(n, BUF + 0x400) == 0, "cfg:u: um bloco desconhecido vem zerado");
+  uint32_t ctry[64] = {0x00010082, 4, 0x000B0000, (4 << 4) | 0xC, BUF + 0x400};
+  CHECK(req(n, cfg, ctry) == 0 && sys_rd32(n, BUF + 0x400) == 0x231, "cfg:u: o bloco do país traz o valor do console de referência (0x231)");
   uint32_t reg[64] = {0x00020000};
   CHECK(req(n, cfg, reg) == 0 && reg[2] == 1, "cfg:u: região dos EUA");
   { /* páginas de configuração e compartilhada: versão do kernel, ganho do relógio e a hora do PC em milissegundos desde 1900 */
@@ -510,7 +512,7 @@ static void test_services(void) {
   /* ---- cfg:u: um bloco grande não é recusado (o jogo pede 0x800 bytes) */
   uint32_t big[64] = {0x00010082, 0x800, 0x000B0001, (0x800 << 4) | 0xC, BUF + 0x1000};
   sys_write(n, BUF + 0x1000, "UUUU", 4);
-  CHECK(req(n, cfg, big) == 0 && sys_rd32(n, BUF + 0x1000) == 0, "cfg:u: um bloco de 0x800 bytes vem zerado");
+  CHECK(req(n, cfg, big) == 0 && sys_rd32(n, BUF + 0x1000) == 0x006E0055 && sys_rd32(n, BUF + 0x1100) == 0, "cfg:u: o bloco de 0x800 bytes (nome do país) traz \"Un\" em UTF-16 e o resto zerado");
   uint32_t huge[64] = {0x00010082, 0x2000, 0x000B0001, (0x2000 << 4) | 0xC, BUF + 0x1000};
   CHECK(req(n, cfg, huge) == 0xE0E01BF2u, "cfg:u: acima de 0x1000 bytes é recusado");
 

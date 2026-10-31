@@ -228,4 +228,5 @@ M = [
  ('pica-imediato-vertice', 'src/pica.c', 'if (++g->imm_cnt >= (int)(g->regs[0x242] & 15) + 1) { g->imm_cnt = 0; imm_vertex(n, g); }', 'if (++g->imm_cnt >= (int)(g->regs[0x242] & 15) + 2) { g->imm_cnt = 0; imm_vertex(n, g); }'),
  ('pica-imediato-triangulo', 'src/pica.c', 'if (g->imm_nv == 3) {', 'if (g->imm_nv == 4) {'),
  ('pica-imediato-permuta', 'src/pica.c', 'permute_inputs(g, (const V4 *)g->imm_attr, in);', 'memset(in, 0, sizeof in);'),
+ ('cfg-pais', 'src/services.c', '{0x000B0000, 4, {0x31, 0x02, 0x00, 0x00}}', '{0x000B0000, 4, {0x00, 0x00, 0x00, 0x00}}'),
 ]

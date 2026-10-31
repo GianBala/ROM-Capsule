@@ -201,9 +201,11 @@ blocos 8x8); `ldr:ro` com as relocações também na cópia original do segmento
 - Iluminação por fragmento, névoa, gás, sombras, shader de geometria, LOD e texturas procedurais do PICA: as cenas 3D que dependerem deles sairão
   diferentes do console. Nenhum jogo foi levado além da seleção de idioma, então não se sabe ainda quais deles cada cena usa.
 - **Cenas que ainda saem erradas** (veja "Onde cada jogo para"): o fundo da tela de título do X e do Y, a cena 2D de abertura do Omega Ruby e do Alpha Sapphire
-  (o Birch no palco) e a janela do Professor Kukui nos jogos de 7ª geração. Nos três casos o jogo não emite os desenhos que o Azahar mostra, e a causa **ainda não foi
-  achada**. Os vídeos já funcionam: faltava o **modo imediato do PICA** (vértices pelos registradores de atributo fixo, índice 15), que os jogos usam para os quadros de
-  vídeo e vários fundos.
+  (o Birch no palco) e a janela do Professor Kukui nos jogos de 7ª geração. **O que já se sabe do fundo do X** (medido lendo a fila de comandos GX e a lista de
+  comandos do Azahar pelo RPC): as 5 texturas do quadro são **idênticas byte a byte** (MD5) às nossas e as duas listas de comandos são quase iguais; a diferença é
+  que a lista do Azahar tem **um desenho a mais, o primeiro, com a textura de 512x256 e a constante de cor do estágio 3 em `0x00FFFFFF`**, e a nossa não tem
+  (o jogo não o emite). A causa está no estado do jogo antes de montar a lista e **ainda não foi achada**.
+  Os vídeos funcionam desde que o motor passou a tratar o **modo imediato do PICA** (vértices pelos registradores de atributo fixo, índice 15).
 - Referência de pixels e de som contra o Citra: o core libretro precisa de contexto OpenGL, que o harness de teste ainda não cria. O critério de
   "0 pixels de diferença" do plano **não foi medido**; o renderizador de software e o do Citra (OpenGL) nem teriam como bater bit a bit.
 - Efeitos do DSP (reverb, atraso, compressor) e AAC; câmera, microfone, giroscópio, acelerômetro, StreetPass e Wi-Fi.

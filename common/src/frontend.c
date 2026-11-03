@@ -38,6 +38,8 @@ int scale_arg(const char *s) {
 static SDL_GameController *pads[MAX_PADS];
 
 int g_profile = 1;
+int g_vsync_cli = -1;
+bool vsync_effective(const Settings *s) { return g_vsync_cli >= 0 ? g_vsync_cli == 1 : s->vsync; }
 bool g_clock_cli;
 int64_t g_clock_cli_target;
 
@@ -115,7 +117,20 @@ bool turbo_update(bool toggle, bool down, bool *was_down, bool on) {
 
 /* Velocidade em múltiplos do normal: 1 sem turbo, INFINITY = sem limite (o mais rápido possível). */
 double speed_factor(const Settings *s, bool turbo_on) {
+  if (g_speed_cli_on) return g_speed_cli;
   return !turbo_on ? 1.0 : s->turbo_speed > 0 ? s->turbo_speed : INFINITY;
+}
+
+bool g_speed_cli_on;
+double g_speed_cli;
+bool parse_speed_arg(const char *a) {
+  if (!strcmp(a, "max")) { g_speed_cli = INFINITY; g_speed_cli_on = true; return true; }
+  char *end;
+  double v = strtod(a, &end);
+  if (end == a || *end || !(v >= 0.05 && v <= 1000)) return false;
+  g_speed_cli = v;
+  g_speed_cli_on = true;
+  return true;
 }
 
 void speed_hud(double spd, char *out, size_t n) {

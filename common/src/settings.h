@@ -10,8 +10,16 @@
 #define ACT_ENUM(a, ...) ACT_##a,
 enum { BUTTONS(ACT_ENUM) ACT_TURBO, ACT_COUNT };
 #if HAS_SCREENS
-enum { LAYOUT_VERTICAL, LAYOUT_HORIZONTAL, LAYOUT_COUNT };
+enum { LAYOUT_VERTICAL, LAYOUT_HORIZONTAL, LAYOUT_LARGE, LAYOUT_COUNT }; /* LAYOUT_LARGE: uma tela grande e a outra pela metade ao lado */
 #endif
+/* Como a imagem ocupa a janela: preencher (a maior escala fracionária que cabe), só múltiplos inteiros, ou inteira quando a perda for pequena (layout.h). */
+typedef enum { SCALE_FILL, SCALE_INTEGER, SCALE_MIXED, SCALE_COUNT } ScaleMode;
+/* Filtro da ampliação: vizinho mais próximo, linear, ou "nítido suave" (ampliação inteira nítida e depois linear até o tamanho final; view.h). */
+typedef enum { FILTER_SHARP, FILTER_SMOOTH, FILTER_SHARP_BILINEAR, FILTER_COUNT } FilterMode;
+/* Som com o jogo em velocidade diferente de 1x: tom acompanha a velocidade, tom mantido (esticamento no tempo) ou mudo. */
+typedef enum { TURBO_AUDIO_PITCH, TURBO_AUDIO_KEEP, TURBO_AUDIO_MUTE, TURBO_AUDIO_COUNT } TurboAudio;
+/* Tamanho das letras do menu: o normal acompanha a janela; pequeno e grande andam um degrau abaixo e um acima (o grande rola a lista se a altura não bastar). */
+typedef enum { MENU_SIZE_SMALL, MENU_SIZE_NORMAL, MENU_SIZE_LARGE, MENU_SIZE_COUNT } MenuSize;
 /* Entrada de controle: um SDL_GameControllerButton, ou um dos gatilhos (que no SDL são eixos). */
 enum { PAD_NONE = -1, PAD_LTRIG = 100, PAD_RTRIG = 101 };
 
@@ -28,10 +36,14 @@ typedef struct {
   bool link;          /* conexão com outro jogo da mesma geração ligada (link.h) */
 #endif
 #if HAS_SCREENS
-  int layout;         /* telas uma sobre a outra ou lado a lado */
-  bool smooth;        /* false: pixels nítidos em escala inteira; true: preenche a janela com filtro linear */
-  bool swap;          /* inverte qual tela vai em cima (além da inversão que o próprio jogo pede) */
+  int layout;         /* telas uma sobre a outra, lado a lado ou uma grande e a outra pequena */
+  bool swap;          /* inverte qual tela vai em cima (além da inversão que o próprio jogo pede); a tela de toque vai junto */
 #endif
+  ScaleMode scale;    /* como a imagem ocupa a janela */
+  FilterMode filter;  /* filtro da ampliação */
+  bool vsync;         /* apresenta o quadro no ritmo do monitor (só com o jogo em 1x; no turbo e na câmera lenta a apresentação é limitada por tempo) */
+  int turbo_audio;    /* TurboAudio */
+  int menu_size;      /* MenuSize */
   bool clock_temp;    /* --clock: o relógio vale só nesta sessão; settings_save grava clock_keep no lugar de clock */
   ClockCfg clock_keep;
 } Settings;

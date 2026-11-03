@@ -2,16 +2,21 @@
 #include "settings.h"
 
 /* itens da tela principal */
-enum { MI_RESUME, MI_VOLUME, MI_SPEED, MI_MODE,
-#if HAS_SCREENS
-       MI_LAYOUT, MI_FILTER, MI_SWAP,
-#endif
+enum { MI_RESUME, MI_VOLUME, MI_TURBO, MI_VIDEO,
        MI_CLOCK,
 #if HAS_LINK
        MI_LINK,
 #endif
        MI_KEYS, MI_PAD, MI_RESET, MI_QUIT, MI_COUNT };
-typedef enum { SCR_MAIN, SCR_KEYS, SCR_PAD, SCR_CLOCK } Screen;
+/* itens da tela "Turbo" */
+enum { TI_SPEED, TI_MODE, TI_AUDIO, TI_BACK, TI_COUNT };
+/* itens da tela "Tela e imagem" */
+enum {
+#if HAS_SCREENS
+  VI_LAYOUT, VI_SWAP,
+#endif
+  VI_SCALE, VI_FILTER, VI_VSYNC, VI_MENU_SIZE, VI_BACK, VI_COUNT };
+typedef enum { SCR_MAIN, SCR_KEYS, SCR_PAD, SCR_CLOCK, SCR_VIDEO, SCR_TURBO } Screen;
 typedef enum { MR_NONE, MR_RESUME, MR_QUIT, MR_CLOCK,
 #if HAS_LINK
                MR_LINK
@@ -38,6 +43,16 @@ typedef struct {
   bool draft_set;           /* rascunho da tela de data e hora: horário específico (true) ou relógio do PC */
   ClockFields draft;        /* ...e os campos, que só valem no horário específico */
   SDL_Texture *font;
+  /* rolagem, mouse e repetição: o desenho grava onde pôs as linhas, e o evento do mouse usa isso */
+  int scroll;               /* primeira linha visível quando a lista não cabe na janela */
+  int vis_rows;             /* quantas linhas cabem (a última medida pelo desenho) */
+  int n_rows;               /* quantas linhas a tela tem */
+  int cols;                 /* quantas colunas (células de 8 pixels) o painel ocupou: cresce com a maior linha */
+  int hit_x, hit_y, hit_w, hit_h; /* a área das linhas, em pixels do renderizador; hit_h é a altura de uma linha */
+  double px_x, px_y;        /* pixels do renderizador por pixel de janela (o mouse chega em pixels de janela) */
+  int held;                 /* direção segurada no controle (para repetir), 0 = nenhuma */
+  bool held_axis;           /* ...e se vem do analógico (true) ou do d-pad */
+  Uint32 held_since, held_last;
 } Menu;
 
 bool menu_init(Menu *m, SDL_Renderer *ren);
@@ -45,5 +60,14 @@ void menu_free(Menu *m);
 void menu_open(Menu *m);
 /* Trata um evento com o menu aberto. Grava as configurações em cfg_path a cada mudança (se cfg_path != NULL). */
 MenuResult menu_event(Menu *m, Settings *s, const SDL_Event *e, const char *cfg_path, bool pad_connected);
-void menu_draw(SDL_Renderer *ren, const Menu *m, const Settings *s, bool pad_connected, int w, int h);
+/* Chamar a cada volta do laço com o menu aberto: repete a direção segurada no controle (o d-pad não repete sozinho). now = SDL_GetTicks(). */
+MenuResult menu_update(Menu *m, Settings *s, Uint32 now, const char *cfg_path, bool pad_connected);
+void menu_draw(SDL_Renderer *ren, Menu *m, const Settings *s, bool pad_connected, int w, int h);
 void hud_draw(SDL_Renderer *ren, const Menu *m, const char *text, int w, int h); /* indicador no canto da tela */
+/* Texto do menu (UTF-8, fonte Latin-1 de 8 pixels): largura em células e cópia que cabe em max_cells, terminando em "..." se foi cortada. */
+int menu_text_cells(const char *s);
+void menu_fit_text(char *dst, size_t dn, const char *src, int max_cells);
+/* Nome e valor de uma linha dentro de usable células: com folga de 2 entre os dois; se não couber, encurta o nome (até 4 células) e depois o valor. */
+void menu_fit_row(const char *label, const char *value, int usable, char *lo, size_t ln, char *vo, size_t vn);
+/* Quantos pixels do renderizador vale um pixel de janela (tela de alta densidade): o mouse do menu precisa disso. */
+void menu_pointer_scale(Menu *m, double px_x, double px_y);

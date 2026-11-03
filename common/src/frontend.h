@@ -41,6 +41,15 @@ void busy_message(int profile); /* o save já está aberto em outra janela */
 void warn_message(char *warn);  /* mostra o aviso do motor (erro de gravação do save...) numa caixa de mensagem e o apaga; não faz nada se estiver vazio */
 const char *default_config_path(char *buf, size_t n);
 
+/* --speed N|max: roda o jogo sempre nessa velocidade (como um turbo que não desliga), só nesta sessão; serve para medir o turbo sem mexer no teclado. */
+extern bool g_speed_cli_on;
+extern double g_speed_cli;
+bool parse_speed_arg(const char *a);
+
+/* --vsync / --no-vsync: vale mais que o arquivo de configurações, só nesta sessão (-1 = segue o arquivo). */
+extern int g_vsync_cli;
+bool vsync_effective(const Settings *s);
+
 /* --clock AAAA-MM-DDTHH:MM: relógio do console só nesta sessão. */
 extern bool g_clock_cli;
 extern int64_t g_clock_cli_target;

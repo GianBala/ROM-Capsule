@@ -10,11 +10,14 @@
 #include "frontend.h"
 #include "game.h"
 #include "icon.h"
+#include "layout.h"
 #include "machine.h"
 #include "menu.h"
 #include "machine_hooks.h"
+#include "pace.h"
 #include "resample.h"
 #include "settings.h"
+#include "view.h"
 #include "winpack.h"
 
 static void write_ppm(const Machine *g, const char *path) {
@@ -52,15 +55,14 @@ static int headless(Machine *g, int frames, Press *p, int np, Shot *s, int ns) {
   return 0;
 }
 
-/* Desenha o quadro do jogo no maior múltiplo inteiro que cabe na janela, centralizado (pixels nítidos). */
-static void draw_game(SDL_Renderer *ren, SDL_Texture *tex, const Machine *g, int w, int h) {
-  int sc = w / SCREEN_W < h / SCREEN_H ? w / SCREEN_W : h / SCREEN_H;
-  if (sc < 1) sc = 1;
-  SDL_Rect dst = {(w - SCREEN_W * sc) / 2, (h - SCREEN_H * sc) / 2, SCREEN_W * sc, SCREEN_H * sc};
+/* Desenha o quadro do jogo centralizado, com a proporção exata, no tamanho que o ajuste de escala dá (layout.h) e o filtro escolhido (view.h). */
+static void draw_game(View *v, SDL_Texture *tex, const Machine *g, const Settings *cfg, int w, int h) {
+  Rect r = fit_rect(SCREEN_W, SCREEN_H, cfg->scale, w, h);
+  SDL_Rect src = {0, 0, SCREEN_W, SCREEN_H}, dst = {r.x, r.y, r.w, r.h};
   SDL_UpdateTexture(tex, NULL, g->fb, SCREEN_W * 4);
-  SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
-  SDL_RenderClear(ren);
-  SDL_RenderCopy(ren, tex, NULL, &dst);
+  SDL_SetRenderDrawColor(v->ren, 0, 0, 0, 255);
+  SDL_RenderClear(v->ren);
+  view_draw(v, 0, tex, &src, &dst, cfg->filter);
 }
 
 /* Conexão com outro jogo da mesma geração (link.h). --link / --no-link valem mais que o arquivo de configurações. */
@@ -93,6 +95,11 @@ static int window_loop(Machine *g, int scale, int max_frames, const char *config
   if (!sdl_start()) return 1;
   SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
   SDL_SetHint(SDL_HINT_APP_NAME, GAME_NAME);
+  char cfg_buf[1100];
+  const char *cfg_path = config_arg ? config_arg : default_config_path(cfg_buf, sizeof cfg_buf);
+  Settings cfg;
+  settings_defaults(&cfg);
+  if (cfg_path) settings_load(&cfg, cfg_path);
   SDL_Window *win = SDL_CreateWindow(window_title(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                      SCREEN_W * scale, SCREEN_H * scale, SDL_WINDOW_RESIZABLE);
   if (win) {
@@ -100,21 +107,18 @@ static int window_loop(Machine *g, int scale, int max_frames, const char *config
     SDL_Surface *ic = SDL_CreateRGBSurfaceWithFormatFrom((void *)ICON_RGBA, 64, 64, 32, 64 * 4, SDL_PIXELFORMAT_RGBA32);
     if (ic) { SDL_SetWindowIcon(win, ic); SDL_FreeSurface(ic); }
   }
-  SDL_Renderer *ren = win ? SDL_CreateRenderer(win, -1, 0) : NULL; /* sem exigir aceleração: o SDL prefere o acelerado e cai para o de software (VM sem 3D, desktop remoto) */
+  SDL_Renderer *ren = win ? view_create_renderer(win, vsync_effective(&cfg)) : NULL; /* sem exigir aceleração: o SDL prefere o acelerado e cai para o de software (VM sem 3D, desktop remoto) */
   if (!ren) { fprintf(stderr, "SDL window/renderer: %s\n", SDL_GetError()); return 1; }
   SDL_Texture *tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, SCREEN_W, SCREEN_H);
   if (!tex) { fprintf(stderr, "SDL texture: %s\n", SDL_GetError()); return 1; }
+  View view;
+  view_init(&view, ren);
 
   SDL_AudioSpec want = {.freq = 44100, .format = AUDIO_S16SYS, .channels = 2, .samples = 512}, have;
   SDL_AudioDeviceID dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
   if (dev) SDL_PauseAudioDevice(dev, 0);
   else fprintf(stderr, "audio disabled: %s\n", SDL_GetError());
 
-  char cfg_buf[1100];
-  const char *cfg_path = config_arg ? config_arg : default_config_path(cfg_buf, sizeof cfg_buf);
-  Settings cfg;
-  settings_defaults(&cfg);
-  if (cfg_path) settings_load(&cfg, cfg_path);
   ClockCfg applied = cfg.clock; /* o relógio que o motor está usando */
   if (g_clock_cli) { /* --clock vale só nesta sessão: o arquivo continua com o que estava */
     cfg.clock_keep = cfg.clock;
@@ -135,17 +139,18 @@ static int window_loop(Machine *g, int scale, int max_frames, const char *config
 
   bool running = true, in_menu = false, turbo_on = false, turbo_was_down = false, kb_turbo = false;
   Buttons kb = 0, blocked = 0; /* blocked: botões do controle que estavam apertados ao sair do menu, ignorados até soltar */
-  double prev_spd = 1.0;
-  int skip = 0, dirty_frames = 0;
-  Resampler rs;
-  resampler_reset(&rs);
+  int dirty_frames = 0;
+  Pace pace;
+  pace_init(&pace, dev, M_FRAME_SECONDS, 44100, view_refresh_hz(win));
   unsigned long nframes = 0;
   Uint32 started = SDL_GetTicks();
-  Uint64 freq = SDL_GetPerformanceFrequency(), next = SDL_GetPerformanceCounter();
-  const double frame_s = M_FRAME_SECONDS;
   while (running) {
     warn_message(g->warn);
     link_poll(lk, m_ticks(g));
+    int ww, wh, winw, winh;
+    SDL_GetRendererOutputSize(ren, &ww, &wh);
+    SDL_GetWindowSize(win, &winw, &winh);
+    menu_pointer_scale(&menu, winw ? (double)ww / winw : 1.0, winh ? (double)wh / winh : 1.0);
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
       if (e.type == SDL_QUIT) running = false;
@@ -167,11 +172,9 @@ static int window_loop(Machine *g, int scale, int max_frames, const char *config
           link_set_paused(lk, false, m_ticks(g));
           bool dummy;
           in_menu = false;
-          kb = 0; kb_turbo = false; turbo_on = false; turbo_was_down = false; prev_spd = 1.0;
-          resampler_reset(&rs);
+          kb = 0; kb_turbo = false; turbo_on = false; turbo_was_down = false;
           blocked = pad_poll(&cfg, &dummy);
-          next = SDL_GetPerformanceCounter();
-          if (dev) SDL_ClearQueuedAudio(dev);
+          pace_reset(&pace);
         }
       } else if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
         if (!menu_ok) { running = false; continue; }
@@ -191,10 +194,18 @@ static int window_loop(Machine *g, int scale, int max_frames, const char *config
         else if (a >= 0) kb = down ? (kb | ACT_MASK[a]) : (kb & ~ACT_MASK[a]);
       }
     }
-    int ww, wh;
-    SDL_GetRendererOutputSize(ren, &ww, &wh);
     if (in_menu) { /* jogo pausado: mostra o último quadro escurecido com o menu por cima */
-      draw_game(ren, tex, g, ww, wh);
+      MenuResult rr = menu_update(&menu, &cfg, SDL_GetTicks(), cfg_path, pad_count() > 0); /* repete a direção segurada no controle */
+      if (rr == MR_LINK) link_enable(lk, cfg.link && g_link_cli != 0);
+      if (menu.volume_changed && dev) { /* o volume mudou pela repetição do d-pad: bipe, como num evento */
+        static int16_t beep[2 * 4410];
+        int n = make_beep(beep, 4410, cfg.volume);
+        SDL_ClearQueuedAudio(dev);
+        SDL_QueueAudio(dev, beep, n * 4);
+      }
+      menu.volume_changed = false;
+      view_set_vsync(&view, vsync_effective(&cfg));
+      draw_game(&view, tex, g, &cfg, ww, wh);
       menu_draw(ren, &menu, &cfg, pad_count() > 0, ww, wh);
       link_overlay(win, ren, &menu, menu_ok, lk, ww, wh);
       SDL_RenderPresent(ren);
@@ -208,13 +219,14 @@ static int window_loop(Machine *g, int scale, int max_frames, const char *config
     m_set_buttons(g, kb | (pm & ~blocked));
     turbo_on = turbo_update(cfg.turbo_toggle, kb_turbo || pad_turbo, &turbo_was_down, turbo_on);
     double spd = link_connected(lk) ? 1.0 : speed_factor(&cfg, turbo_on); /* conectado, o turbo fica de fora: o outro jogo não acompanharia */
+    view_set_vsync(&view, vsync_effective(&cfg) && spd == 1.0); /* o vsync só vale na velocidade normal: fora dela a apresentação é limitada por tempo (pace.h) */
 
     m_run_frame(g);
     if (g->link_waiting) { /* o par ainda não chegou ao tempo que a janela permite: espera um instante sem contar nem desenhar o quadro */
       static Uint32 last_draw;
       link_publish(lk, m_ticks(g), true);
       link_wait(lk, 2);
-      if (SDL_GetTicks() - last_draw > 100) { last_draw = SDL_GetTicks(); draw_game(ren, tex, g, ww, wh); link_overlay(win, ren, &menu, menu_ok, lk, ww, wh); SDL_RenderPresent(ren); }
+      if (SDL_GetTicks() - last_draw > 100) { last_draw = SDL_GetTicks(); draw_game(&view, tex, g, &cfg, ww, wh); link_overlay(win, ren, &menu, menu_ok, lk, ww, wh); SDL_RenderPresent(ren); }
       continue;
     }
     apply_volume(g->apu.buf, g->apu.nbuf, cfg.volume);
@@ -222,11 +234,9 @@ static int window_loop(Machine *g, int scale, int max_frames, const char *config
     else dirty_frames = 0;
     if (max_frames && ++nframes >= (unsigned long)max_frames) running = false;
     else if (!max_frames) nframes++;
-    /* em velocidades altas desenha só parte dos quadros: o vídeo não precisa de mais que ~100 por segundo */
-    int every = isfinite(spd) ? (int)(spd / 2) : 8;
-    if (++skip >= (every < 1 ? 1 : every)) {
-      skip = 0;
-      draw_game(ren, tex, g, ww, wh);
+    /* fora de 1x só apresenta o que o monitor mostraria (o turbo não gasta tempo desenhando quadros que ninguém vê) */
+    if (pace_present_due(&pace, spd)) {
+      draw_game(&view, tex, g, &cfg, ww, wh);
       if (spd != 1.0 && menu_ok) {
         char hud[32];
         speed_hud(spd, hud, sizeof hud);
@@ -236,38 +246,20 @@ static int window_loop(Machine *g, int scale, int max_frames, const char *config
       SDL_RenderPresent(ren);
     }
 
-    if (!isfinite(spd)) { /* Máx: sem limite de velocidade e sem som (não existe um tom que faça sentido) */
-      if (dev && isfinite(prev_spd)) SDL_ClearQueuedAudio(dev);
-    } else if (dev) {
-      if ((spd == 1.0) != (prev_spd == 1.0) || !isfinite(prev_spd)) resampler_reset(&rs);
-      if (spd == 1.0) {
-        SDL_QueueAudio(dev, g->apu.buf, g->apu.nbuf * 4);
-      } else { /* o som acompanha a velocidade (mais agudo e rápido no turbo, mais grave e lento na câmera lenta) */
-        static int16_t out[2 * 4096];
-        int n = resampler_run(&rs, g->apu.buf, g->apu.nbuf, spd, out, 4096);
-        SDL_QueueAudio(dev, out, n * 4);
-      }
-      /* o áudio é o relógio: espera a fila baixar para ~3 quadros de som normais (uns 50 ms) */
-      Uint32 limit = spd >= 1 ? 40 : 40 + (Uint32)(2000.0 / (60.0 * spd)), t0 = SDL_GetTicks();
-      Uint32 target = (Uint32)(4 * fmax(3 * 740, 3 * 735 / spd));
-      while (SDL_GetQueuedAudioSize(dev) > target && SDL_GetTicks() - t0 < limit) SDL_Delay(1);
-    } else {
-      next += (Uint64)(frame_s / spd * freq);
-      Uint64 now = SDL_GetPerformanceCounter();
-      if (next > now) SDL_Delay((Uint32)((next - now) * 1000 / freq));
-      else next = now;
-    }
-    prev_spd = spd;
+    pace_audio(&pace, &cfg, spd, g->apu.buf, g->apu.nbuf); /* entrega o som no modo do turbo e espera o tempo do quadro */
     g->apu.nbuf = 0;
   }
   m_save(g);
   warn_message(g->warn);
-  fprintf(stderr, "[%s] %lu frames in %.1f s = %.2f fps\n", SDL_GetCurrentVideoDriver(), nframes, (SDL_GetTicks() - started) / 1000.0,
-          nframes * 1000.0 / (SDL_GetTicks() - started + 1));
+  char stats[160];
+  pace_stats(&pace, (SDL_GetTicks() - started) / 1000.0, stats, sizeof stats);
+  fprintf(stderr, "[%s] %lu frames in %.1f s = %.2f fps; %s; vsync %s\n", SDL_GetCurrentVideoDriver(), nframes, (SDL_GetTicks() - started) / 1000.0,
+          nframes * 1000.0 / (SDL_GetTicks() - started + 1), stats, view.vsync_on ? "ligado" : "desligado");
   pads_close();
   link_enable(lk, false);
   menu_free(&menu);
   if (dev) SDL_CloseAudioDevice(dev);
+  view_free(&view);
   SDL_DestroyTexture(tex);
   SDL_DestroyRenderer(ren);
   SDL_DestroyWindow(win);
@@ -279,6 +271,8 @@ static void usage(void) {
   fprintf(stderr,
           "usage: " GAME_BIN " ROM." M_ROM_EXT " [--scale N] [--save FILE] [--config FILE] [--perfil N] [--clock AAAA-MM-DDTHH:MM]\n"
           "       " GAME_BIN " ROM." M_ROM_EXT " --headless --frames N [--press FRAME:BUTTON[:HOLD]]... [--shot FRAME:FILE.ppm]...\n"
+          "--vsync / --no-vsync: liga ou desliga o vsync so nesta sessao (padrao: o do menu, Tela e imagem).\n"
+          "--speed N|max: roda sempre na velocidade N (0.05 a 1000) ou o mais rapido possivel, so nesta sessao (para medir o turbo).\n"
           "--perfil N (1 a 4): outro save, para abrir duas copias do mesmo jogo ao mesmo tempo (ex.: trocar Pokemon entre elas).\n"
           "--clock AAAA-MM-DDTHH:MM: relogio do console so nesta sessao (nao vai para o arquivo; no Game Boy Color muda o contador do save).\n"
           "--link / --no-link: liga ou desliga a conexao com outro jogo da mesma geracao (padrao: o do menu, desligado); --link-sock CAMINHO: outro ponto de encontro.\n"
@@ -304,6 +298,9 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--config") && i + 1 < argc) config = argv[++i];
     else if (!strcmp(a, "--link")) g_link_cli = 1;
     else if (!strcmp(a, "--no-link")) g_link_cli = 0;
+    else if (!strcmp(a, "--vsync")) g_vsync_cli = 1;
+    else if (!strcmp(a, "--no-vsync")) g_vsync_cli = 0;
+    else if (!strcmp(a, "--speed") && i + 1 < argc) { if (!parse_speed_arg(argv[++i])) { fprintf(stderr, "--speed espera um numero de 0.05 a 1000 ou max\n"); return 2; } }
     else if (!strcmp(a, "--link-sock") && i + 1 < argc) snprintf(g_link_sock, sizeof g_link_sock, "%s", argv[++i]);
     else if (!strcmp(a, "--clock") && i + 1 < argc) {
       if (!parse_clock_arg(argv[++i], &g_clock_cli_target)) { fprintf(stderr, "--clock espera AAAA-MM-DDTHH:MM (2000 a 2099)\n"); return 2; }

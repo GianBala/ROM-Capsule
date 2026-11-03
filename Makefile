@@ -43,12 +43,13 @@ T       := build/$(SYS)
 INC     := -Icommon/src -Isystems/$(SYS)/src -I$(GENDIR) -I$(GDIR)
 SYS_SRC := $(wildcard systems/$(SYS)/src/*.c)
 COMMON_SRC := common/src/compat.c common/src/winpack.c common/src/clock.c common/src/resample.c common/src/settings.c common/src/menu.c common/src/frontend.c \
+              common/src/layout.c common/src/view.c common/src/pace.c \
               $(if $(SYS_GEN),common/src/link.c common/src/main_single.c)
 SRC     := $(SYS_SRC) $(COMMON_SRC)
 HDR     := $(wildcard systems/$(SYS)/src/*.h common/src/*.h) $(GENDIR)/game.h $(GDIR)/icon.h
 # o motor não depende do SDL: testes e ROMs de teste rodam sem janela
 INPUT_TEST := $(or $(SYS_INPUT_TEST),systems/$(SYS)/tests/input_test.c)
-ENGINE  := $(filter-out %/main.c %/main_single.c %/frontend.c %/menu.c %/settings.c %/resample.c %/layout.c %/winpack.c,$(SRC))
+ENGINE  := $(filter-out %/main.c %/main_single.c %/frontend.c %/menu.c %/settings.c %/resample.c %/layout.c %/view.c %/pace.c %/winpack.c,$(SRC))
 
 # game.h: a identidade do jogo (e a geração do link, nos sistemas que têm) vem do game.conf e do system.mk
 $(GENDIR)/game.h: $(GDIR)/game.conf systems/$(SYS)/system.mk
@@ -96,6 +97,11 @@ icon-check:
 $(T)/input_test: $(INPUT_TEST) $(SRC) $(HDR)
 	@mkdir -p $(T)
 	$(CC) $(CFLAGS) -Wno-unused-function $(INC) $(INPUT_TEST) $(filter-out %/main.c %/main_single.c,$(SRC)) -o $@ $(SDL) -lm
+# frontend comum: layout e toque, filtros de ampliação, ritmo do jogo, som no turbo, configurações de imagem e geometria do menu (sem janela de verdade)
+FRONTEND_SRC := common/src/layout.c common/src/view.c common/src/pace.c common/src/resample.c common/src/settings.c common/src/clock.c common/src/compat.c common/src/menu.c
+$(T)/frontend_test: common/tests/frontend_test.c $(FRONTEND_SRC) $(HDR)
+	@mkdir -p $(T)
+	$(CC) $(CFLAGS) $(INC) common/tests/frontend_test.c $(FRONTEND_SRC) -o $@ $(SDL) -lm
 # motor com cartuchos/programas sintéticos: sem janela e sem ROM de jogo
 $(T)/engine_test: systems/$(SYS)/tests/engine_test.c $(ENGINE) $(HDR)
 	@mkdir -p $(T)

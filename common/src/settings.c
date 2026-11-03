@@ -33,9 +33,13 @@ void settings_defaults(Settings *s) {
 #endif
 #if HAS_SCREENS
   s->layout = LAYOUT_VERTICAL;
-  s->smooth = false;
   s->swap = false;
 #endif
+  s->scale = SCALE_FILL;
+  s->filter = FILTER_SHARP_BILINEAR;
+  s->vsync = false;
+  s->turbo_audio = TURBO_AUDIO_PITCH;
+  s->menu_size = MENU_SIZE_NORMAL;
   s->clock_temp = false;
 }
 
@@ -55,10 +59,25 @@ static const char *pad_to_name(int code) {
   return n ? n : "none";
 }
 
+#if HAS_SCREENS
+static const char *const LAYOUT_NAME[] = {"vertical", "horizontal", "large"};
+#endif
+static const char *const SCALE_NAME[] = {"fill", "integer", "mixed"};
+static const char *const FILTER_NAME[] = {"sharp", "smooth", "sharp-bilinear"};
+static const char *const TURBO_AUDIO_NAME[] = {"pitch", "keep", "mute"};
+static const char *const MENU_SIZE_NAME[] = {"small", "normal", "large"};
+
+/* Índice do nome na lista (que tem n nomes), ou -1 se o texto não for nenhum deles. */
+static int name_index(const char *val, const char *const *names, int n) {
+  for (int i = 0; i < n; i++) if (!strcmp(val, names[i])) return i;
+  return -1;
+}
+
 bool settings_load(Settings *s, const char *path) {
   FILE *f = fopen(path, "r");
   if (!f) return false;
   char line[256];
+  bool scale_seen = false, filter_seen = false;
   while (fgets(line, sizeof line, f)) {
     char *eq = strchr(line, '=');
     if (line[0] == '#' || !eq) continue;
@@ -77,12 +96,25 @@ bool settings_load(Settings *s, const char *path) {
 #endif
 #if HAS_SCREENS
     } else if (!strcmp(name, "layout")) {
-      s->layout = !strcmp(val, "horizontal") ? LAYOUT_HORIZONTAL : LAYOUT_VERTICAL;
-    } else if (!strcmp(name, "filter")) {
-      s->smooth = !strcmp(val, "smooth");
+      int v = name_index(val, LAYOUT_NAME, LAYOUT_COUNT);
+      if (v >= 0) s->layout = v;
     } else if (!strcmp(name, "swap")) {
       s->swap = atoi(val) != 0;
 #endif
+    } else if (!strcmp(name, "scale")) {
+      int v = name_index(val, SCALE_NAME, SCALE_COUNT);
+      if (v >= 0) { s->scale = (ScaleMode)v; scale_seen = true; }
+    } else if (!strcmp(name, "filter")) {
+      int v = name_index(val, FILTER_NAME, FILTER_COUNT);
+      if (v >= 0) { s->filter = (FilterMode)v; filter_seen = true; }
+    } else if (!strcmp(name, "vsync")) {
+      if (!strcmp(val, "on") || !strcmp(val, "off")) s->vsync = !strcmp(val, "on");
+    } else if (!strcmp(name, "turbo_audio")) {
+      int v = name_index(val, TURBO_AUDIO_NAME, TURBO_AUDIO_COUNT);
+      if (v >= 0) s->turbo_audio = v;
+    } else if (!strcmp(name, "menu_size")) {
+      int v = name_index(val, MENU_SIZE_NAME, MENU_SIZE_COUNT);
+      if (v >= 0) s->menu_size = v;
     } else if (!strcmp(name, "clock")) {
       s->clock.set = !strcmp(val, "set");
     } else if (!strcmp(name, "clock_offset")) {
@@ -100,6 +132,8 @@ bool settings_load(Settings *s, const char *path) {
     }
   }
   fclose(f);
+  /* arquivo de antes do ajuste de escala: "filter=sharp" era escala inteira com pixels nítidos; "filter=smooth", preencher com filtro linear */
+  if (!scale_seen && filter_seen) s->scale = s->filter == FILTER_SHARP ? SCALE_INTEGER : SCALE_FILL;
   /* um deslocamento que leva o relógio para fora de 2000-2099 volta para o relógio do PC */
   if (s->clock.set && !clock_cfg_ok(&s->clock, (int64_t)time(NULL))) s->clock = (ClockCfg){false, 0};
   return true;
@@ -121,10 +155,11 @@ bool settings_save(const Settings *s, const char *path) {
   const ClockCfg *ck = s->clock_temp ? &s->clock_keep : &s->clock; /* o relógio de --clock não vai para o arquivo */
   fprintf(f, "clock=%s\nclock_offset=%lld\n", ck->set ? "set" : "pc", (long long)ck->offset);
 #if HAS_SCREENS
-  fprintf(f, "layout=%s\n", s->layout == LAYOUT_HORIZONTAL ? "horizontal" : "vertical");
-  fprintf(f, "filter=%s\n", s->smooth ? "smooth" : "sharp");
+  fprintf(f, "layout=%s\n", LAYOUT_NAME[s->layout]);
   fprintf(f, "swap=%d\n", s->swap ? 1 : 0);
 #endif
+  fprintf(f, "scale=%s\nfilter=%s\nvsync=%s\n", SCALE_NAME[s->scale], FILTER_NAME[s->filter], s->vsync ? "on" : "off");
+  fprintf(f, "turbo_audio=%s\nmenu_size=%s\n", TURBO_AUDIO_NAME[s->turbo_audio], MENU_SIZE_NAME[s->menu_size]);
   for (int a = 0; a < ACT_COUNT; a++) fprintf(f, "key.%s=%s\n", ACT_KEY[a], SDL_GetScancodeName(s->key[a]));
   for (int a = 0; a < ACT_COUNT; a++) fprintf(f, "pad.%s=%s\n", ACT_KEY[a], pad_to_name(s->pad[a]));
   bool ok = fclose(f) == 0;

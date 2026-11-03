@@ -9,6 +9,12 @@ typedef uint16_t Buttons; /* máscara de botões do aparelho */
 #define STICK_AS_DPAD 0 /* o analógico esquerdo é o círculo analógico do 3DS (circle_pad em main.c), não o direcional */
 #define HAS_SCREENS 1   /* duas telas: disposição, filtro e troca (menu e configurações) */
 #define MENU_REF_H 480   /* altura de referência do menu na tela principal, em pixels (as duas telas do 3DS somam 480 de altura em vertical) */
+#define SCR_TOP_W 400   /* tamanho de cada tela do aparelho, em pixels (layout.c) */
+#define SCR_TOP_H 240
+#define SCR_BOT_W 320   /* a tela de baixo é a de toque */
+#define SCR_BOT_H 240
+#define SCR_MIN_W 400   /* menor janela: o menu de remapeamento (17 ações) precisa de 414 pixels de altura */
+#define SCR_MIN_H 360
 
 /* Botões do aparelho, na ordem da tela de remapeamento e do arquivo de configurações (o turbo, que não é um botão do aparelho, vem depois).
  * DO(sufixo da ação, chave no arquivo e em --press, nome no menu, tecla padrão, botão padrão do controle, máscara no aparelho) */

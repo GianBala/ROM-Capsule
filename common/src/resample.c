@@ -1,6 +1,7 @@
 #include "resample.h"
 
 #include <math.h>
+#include <stdbool.h>
 #include <string.h>
 
 void resampler_reset(Resampler *r) {
@@ -51,5 +52,93 @@ int resampler_run(Resampler *r, const int16_t *in, int n, double step, int16_t *
     r->len -= drop;
     r->pos -= drop;
   }
+  return produced;
+}
+
+/* ---- esticamento no tempo (WSOLA); resample.h explica o método ---- */
+
+static float hann[STRETCH_N];
+static bool hann_ready;
+
+void stretcher_reset(Stretcher *s) {
+  s->in_len = 0;
+  s->apos = 0;
+  s->prev = 0;
+  s->started = 0;
+  s->out_len = 0;
+  memset(s->acc, 0, sizeof s->acc);
+}
+
+/* Início s (de lo a hi) da janela de entrada que mais se parece com o modelo (a continuação natural da janela anterior). Empate: o mais perto de a. */
+static int best_start(const float *x, int lo, int hi, int a, const float *tmpl) {
+  int best = a;
+  double best_score = -1e300;
+  for (int k = 0; k <= STRETCH_D; k++) {
+    for (int sgn = 0; sgn < (k ? 2 : 1); sgn++) {
+      int s = sgn ? a - k : a + k;
+      if (s < lo || s > hi) continue;
+      double dot = 0, en = 0;
+      for (int i = 0; i < STRETCH_H; i += 2) {
+        double m = x[2 * (s + i)] + x[2 * (s + i) + 1];
+        dot += tmpl[i] * m;
+        en += m * m;
+      }
+      double score = dot / sqrt(en + 1.0);
+      if (score > best_score) { best_score = score; best = s; }
+    }
+  }
+  return best;
+}
+
+int stretcher_run(Stretcher *s, const int16_t *in, int n, double speed, int16_t *out, int max_out) {
+  if (!hann_ready) {
+    for (int i = 0; i < STRETCH_N; i++) hann[i] = (float)(0.5 - 0.5 * cos(2 * 3.14159265358979323846 * i / STRETCH_N));
+    hann_ready = true;
+  }
+  if (!(speed > 0.01)) speed = 0.01;
+  if (n > STRETCH_CAP - s->in_len) n = STRETCH_CAP - s->in_len; /* não cabe: descarta o excesso (só acontece se o chamador atrasar demais) */
+  for (int i = 0; i < 2 * n; i++) s->in[2 * s->in_len + i] = in[i];
+  s->in_len += n;
+
+  while (s->out_len + STRETCH_H <= STRETCH_OUTCAP) {
+    int a = (int)floor(s->apos + 0.5), start;
+    if (!s->started) {
+      if (a + STRETCH_N > s->in_len) break;
+      start = a;
+    } else {
+      if (a + STRETCH_D + STRETCH_N > s->in_len) break; /* sem entrada para olhar adiante: espera a próxima chamada (a saída não depende de como a entrada foi dividida) */
+      float tmpl[STRETCH_H];
+      for (int i = 0; i < STRETCH_H; i++) tmpl[i] = s->in[2 * (s->prev + STRETCH_H + i)] + s->in[2 * (s->prev + STRETCH_H + i) + 1];
+      int lo = a - STRETCH_D < 0 ? 0 : a - STRETCH_D;
+      start = best_start(s->in, lo, a + STRETCH_D, a, tmpl);
+    }
+    for (int i = 0; i < STRETCH_N; i++) {
+      s->acc[2 * i] += hann[i] * s->in[2 * (start + i)];
+      s->acc[2 * i + 1] += hann[i] * s->in[2 * (start + i) + 1];
+    }
+    memcpy(s->outq + 2 * s->out_len, s->acc, sizeof(float) * 2 * STRETCH_H);
+    s->out_len += STRETCH_H;
+    memmove(s->acc, s->acc + 2 * STRETCH_H, sizeof(float) * 2 * (STRETCH_N - STRETCH_H));
+    memset(s->acc + 2 * (STRETCH_N - STRETCH_H), 0, sizeof(float) * 2 * STRETCH_H);
+    s->prev = start;
+    s->started = 1;
+    s->apos += STRETCH_H * speed;
+
+    int keep = s->prev + STRETCH_H; /* o que ainda serve: a continuação da janela anterior e a faixa de busca da próxima */
+    int next_lo = (int)floor(s->apos + 0.5) - STRETCH_D;
+    if (next_lo < keep) keep = next_lo;
+    if (keep > 0) {
+      if (keep > s->in_len) keep = s->in_len;
+      memmove(s->in, s->in + 2 * keep, sizeof(float) * 2 * (s->in_len - keep));
+      s->in_len -= keep;
+      s->apos -= keep;
+      s->prev -= keep;
+    }
+  }
+
+  int produced = s->out_len < max_out ? s->out_len : max_out;
+  for (int i = 0; i < 2 * produced; i++) out[i] = clip(s->outq[i]);
+  memmove(s->outq, s->outq + 2 * produced, sizeof(float) * 2 * (s->out_len - produced));
+  s->out_len -= produced;
   return produced;
 }

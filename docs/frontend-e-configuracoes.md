@@ -14,7 +14,8 @@ arquivo de configurações e a linha de comando. Vale para os 20 jogos; o que é
 | Renderizador | sem exigir aceleração: o SDL prefere o acelerado e cai para o de software (VM sem 3D, desktop remoto); se nem a janela, o renderizador ou as texturas puderem ser criados, o programa escreve o motivo no `stderr` e sai com 1 |
 | Som | o áudio é iniciado à parte do vídeo: sem servidor de som o jogo abre mudo ("audio disabled" no `stderr`) em vez de não abrir |
 | Tamanho mínimo | Game Boy e Color 160x144; GBA 320x312; DS 320x360 (o menu de remapeamento precisa de espaço) |
-| Desenho | o quadro vai no maior múltiplo inteiro que cabe, centralizado, sem suavização (no DS, o menu escolhe nítido ou suave) |
+| Desenho | o quadro fica centralizado e com a proporção exata, no tamanho que "Tamanho da imagem" dá: **preencher** (padrão: a maior escala, fracionária, que cabe, em janela redimensionada e em tela cheia), **inteira** (só múltiplos exatos, o comportamento de antes) ou **mista** (inteira quando aproveita pelo menos 90% do que preencher aproveitaria). O filtro ("Nítido", "Suave" ou "Nítido suave", o padrão) está em [Tela e imagem](#tela-e-imagem) |
+| Vsync | opção (desligada por padrão): apresenta o quadro no ritmo do monitor; vale só na velocidade normal (veja [Turbo](#turbo-câmera-lenta-e-som)) |
 | Tela cheia | F11 |
 | Menu | Esc |
 | Fechar | fechar a janela, ou "Sair do jogo" no menu; o save é gravado ao sair |
@@ -45,28 +46,51 @@ aberto)
 - Ao sair do menu, botões do controle que estavam apertados ficam ignorados até serem soltos, para o botão que confirmou o menu não virar
   ação do jogo.
 - O Select do controle é botão do jogo e não abre o menu; só o Esc abre.
-- **DS: o mouse é a caneta.** O botão esquerdo do mouse, apertado dentro da tela de baixo, é um toque; enquanto estiver apertado, a caneta
-  acompanha o mouse (presa à borda se ele sair da tela). O cursor vira uma cruz sobre a tela de toque.
+- **DS e 3DS: o mouse é a caneta.** O botão esquerdo do mouse, apertado dentro da tela de baixo, é um toque; enquanto estiver apertado, a caneta
+  acompanha o mouse (presa à borda se ele sair da tela). O cursor vira uma cruz sobre a tela de toque. O toque vale **onde a tela de baixo estiver
+  desenhada**: em qualquer disposição, com "Trocar as telas" e em tela cheia (conferido com cliques de verdade nas seis combinações de disposição e
+  troca do DS e em algumas do 3DS)
 
 ## Menu (Esc)
 
-O jogo pausa, a imagem escurece e o menu aparece por cima. Navegação: setas, Enter (ou Espaço) e Esc no teclado; D-pad, analógico, A (o
-botão de baixo do controle) para confirmar e B para voltar. Esq/Dir ajustam valores.
+O jogo pausa, a imagem escurece e o menu aparece por cima. Navegação: setas, Enter (ou Espaço) e Esc no teclado; D-pad (que **repete** se for
+segurado), analógico, A (o botão de baixo do controle) para confirmar e B para voltar. Esq/Dir ajustam valores. **Mouse:** passar sobre uma linha a
+seleciona; clicar na metade esquerda de uma linha de valor diminui, na direita aumenta, e numa linha de ação a executa; o botão direito volta e a roda
+sobe e desce. Page Up, Page Down, Home e End também andam pela lista.
+
+O painel se ajusta ao texto: tem a largura da maior linha (nome, duas células de folga e valor), encurta com reticências o que não couber numa
+janela estreita, **rola** a lista (com setas no canto) quando ela não cabe na altura e mostra, no rodapé, uma frase que explica o item selecionado.
 
 | Item | Efeito |
 | --- | --- |
 | Voltar ao jogo | fecha o menu |
 | Volume | de 0 a 100% em passos de 10; 0% mostra "Mudo"; cada ajuste toca um bipe de 100 ms (440 Hz) no volume novo |
-| Velocidade do turbo | 0,1x, 0,25x, 0,5x, 0,75x, 1x, 1,25x, 1,5x, 2x, 3x, 4x (padrão), 6x, 8x, 16x e Máx ("Máx, mudo") |
-| Modo do turbo | Segurar (vale enquanto o botão está apertado) ou Alternar (cada clique liga ou desliga) |
-| Disposição das telas (DS) | Empilhadas (padrão) ou Lado a lado |
-| Filtro da imagem (DS) | Nítido (escala inteira, padrão) ou Suave (preenche a janela com filtro linear) |
-| Trocar as telas (DS) | inverte qual tela vai em cima |
+| Turbo | abre a tela "Turbo" (abaixo) |
+| Tela e imagem | abre a tela "Tela e imagem" (abaixo) |
 | Data e hora | só nos jogos com relógio (da segunda geração em diante): ver [data-e-hora.md](data-e-hora.md) |
 | Cabo link (Game Boy, Color e GBA) | liga ou desliga a conexão com outra janela (ver [conexao-entre-janelas.md](conexao-entre-janelas.md)) |
 | Remapear teclado / controle | uma ação por linha; Enter captura a próxima tecla ou botão |
 | Restaurar padrões | volta tudo (inclusive o relógio) ao padrão |
 | Sair do jogo | fecha |
+
+### Turbo
+
+| Item | Efeito |
+| --- | --- |
+| Velocidade | 0,1x, 0,25x, 0,5x, 0,75x, 1x, 1,25x, 1,5x, 2x, 3x, 4x (padrão), 6x, 8x, 16x e Máx ("Máx, mudo") |
+| Modo | Segurar (vale enquanto o botão está apertado) ou Alternar (cada clique liga ou desliga) |
+| Som no turbo | **Tom alterado** (padrão: o som acompanha a velocidade, mais agudo no turbo e mais grave na câmera lenta), **Tom mantido** (esticamento no tempo: o som anda mais rápido ou mais devagar sem mudar o tom; de 0,25x a 4x, fora disso usa o tom alterado) ou **Mudo** |
+
+### Tela e imagem
+
+| Item | Efeito |
+| --- | --- |
+| Disposição das telas (DS e 3DS) | Empilhadas (padrão), Lado a lado ou **Tela grande** (uma tela inteira e a outra pela metade ao lado, encostada embaixo) |
+| Trocar as telas (DS e 3DS) | troca as telas de lugar; **o toque vai junto com a tela de baixo** (na tela grande, a trocada é a de toque que fica grande) |
+| Tamanho da imagem | Preencher (padrão), Inteira ou Mista (veja "Desenho" acima) |
+| Filtro da imagem | Nítido (vizinho mais próximo), Suave (linear) ou **Nítido suave** (padrão: amplia com pixels exatos até a escala inteira de cima e dali desce com filtro linear, para os pixels não ficarem desiguais nem borrados; em escala inteira exata é igual ao nítido) |
+| Vsync | Desligado (padrão) ou Ligado |
+| Tamanho do menu | Pequeno, Normal (acompanha a janela) ou Grande (um degrau acima do normal; se a altura não bastar, a lista rola) |
 
 **Remapear.** Cada botão do aparelho e o turbo são ações. Captura a próxima tecla, botão ou gatilho; se a entrada já era de outra ação,
 as duas trocam; Esc e F11 são reservados; Esc cancela a captura; sem controle conectado, avisa e não captura (o analógico esquerdo
@@ -75,11 +99,22 @@ continua direcional).
 ## Turbo, câmera lenta e som
 
 - Com velocidade diferente de 1x aparece um indicador no canto (`>> 4.0x` ou `<< 0.5x`). Abaixo de 1x o turbo vira câmera lenta.
-- O som acompanha a velocidade (mais agudo e rápido no turbo, mais grave e lento na câmera lenta), por reamostragem (**em 0,1x o buffer de 4096 amostras por quadro é
-  insuficiente e o som falha**, R6); "Máx" roda o mais rápido
-  possível e fica sem som. Com a conexão entre janelas ativa e conectada, o turbo fica de fora (o outro jogo não acompanharia).
-- Em velocidade v o vídeo desenha 1 de cada v/2 quadros (em Máx, 1 de cada 8), para o desenho não ser o gargalo.
-- O áudio é o relógio do jogo: 44100 Hz, estéreo, 16 bits; o laço espera a fila de som baixar para cerca de 3 quadros (uns 50 ms).
+- O som, no modo "Tom alterado" (o padrão), acompanha a velocidade (mais agudo e rápido no turbo, mais grave e lento na câmera lenta), por
+  reamostragem (**em 0,1x o buffer de 4096 amostras por quadro é insuficiente e o som falha**, R6); em "Tom mantido" o esticamento no tempo
+  (`resample.c`, WSOLA: janelas de 1024 quadros com a emenda escolhida por correlação) muda a velocidade sem mudar o tom, com uma latência de uma janela
+  (cerca de 23 ms); em "Mudo" o turbo fica sem som. "Máx" roda o mais rápido possível e fica sem som, em qualquer modo. Com a conexão entre janelas
+  ativa e conectada, o turbo fica de fora (o outro jogo não acompanharia).
+- **Apresentação.** Fora da velocidade normal o quadro só é apresentado quando passou o tempo de um quadro do monitor (`pace.c`; o monitor de 144 Hz
+  deste PC mostrou 86 por segundo a 2x e 4x e 156 em Máx), em vez de 1 de cada v/2 quadros como antes: o turbo não gasta tempo desenhando o que o monitor
+  não mostraria, e em monitores de 144 Hz ou mais não fica limitado a 60.
+- **Vsync.** Ligado, `SDL_RenderPresent` espera o monitor; só vale na velocidade normal: a 2x ou mais, ou em câmera lenta, o vsync é desligado
+  enquanto durar (senão cada quadro esperaria o monitor e o turbo ficaria preso a ele) e volta ao voltar a 1x. Precisa do SDL 2.0.18 (com um SDL mais antigo
+  vale o que foi pedido na abertura). Se o driver recusar o vsync (máquina virtual, desktop remoto), o jogo abre sem ele. Com o monitor a 60 Hz o jogo
+  (59,7 a 59,8 quadros por segundo) repete um quadro de tempos em tempos, o que o som, que é o relógio, não acompanha; com 144 Hz cada quadro dura 2 ou 3
+  atualizações (a cadência é a do monitor).
+- O áudio é o relógio do jogo: 44100 Hz (32728 Hz no 3DS), estéreo, 16 bits; o laço espera a fila de som baixar para cerca de 3 quadros (uns 50 ms).
+- Ao sair, o programa imprime uma linha com os quadros por segundo, os apresentados, o tamanho médio e máximo da fila de som e quantas vezes ela secou
+  (as medidas de [ajustes-do-frontend.md](ajustes-do-frontend.md) saíram daí).
 - **Volume:** curva quadrática (ganho = nível²: 50% é um quarto da amplitude), aplicada antes de qualquer reamostragem.
 
 ## Perfis e trava do save
@@ -120,14 +155,21 @@ com o nome da pasta de dados.
 | `link` | `on` ou `off` | Game Boy, Color, GBA |
 | `clock` | `pc` ou `set` | todos (só tem efeito onde há relógio) |
 | `clock_offset` | segundos somados ao relógio do PC (só vale com `clock=set`) | todos |
-| `layout` | `vertical` ou `horizontal` | DS |
-| `filter` | `sharp` ou `smooth` | DS |
-| `swap` | `0` ou `1` | DS |
+| `layout` | `vertical`, `horizontal` ou `large` | DS, 3DS |
+| `swap` | `0` ou `1` | DS, 3DS |
+| `scale` | `fill`, `integer` ou `mixed` | todos |
+| `filter` | `sharp`, `smooth` ou `sharp-bilinear` | todos |
+| `vsync` | `on` ou `off` | todos |
+| `turbo_audio` | `pitch`, `keep` ou `mute` | todos |
+| `menu_size` | `small`, `normal` ou `large` | todos |
 | `key.<ação>` | nome SDL da tecla (por exemplo `Return`, `Left Shift`) | todos |
 | `pad.<ação>` | nome SDL do botão, `lefttrigger`, `righttrigger` ou `none` | todos |
 
 As ações são as chaves da tabela `BUTTONS` do sistema (`up`, `down`, `left`, `right`, `a`, `b`, `start`, `select`; `l`, `r` no GBA e no DS;
 `x`, `y` no DS) mais `turbo`.
+
+**Arquivo de antes dos ajustes de escala.** Um arquivo com `filter=sharp` e sem `scale` vira escala **inteira** (era o que "nítido" fazia) e com
+`filter=smooth` e sem `scale`, **preencher**; uma linha `scale` vale sempre mais que essa conversão.
 
 **Leitura tolerante.** Linhas inválidas (nome de tecla desconhecido, velocidade não numérica ou fora da faixa, volume fora de 0 a 100,
 texto solto) são ignoradas; campos ausentes mantêm o padrão; arquivo inexistente não é erro. Um deslocamento de relógio que levaria a data
@@ -137,7 +179,7 @@ para fora de 2000–2099 volta para o relógio do PC. O fuzz do arquivo (`make f
 
 ```
 <binário> ROM [--scale N] [--save ARQUIVO] [--config ARQUIVO] [--perfil N] [--clock AAAA-MM-DDTHH:MM]
-          [--link | --no-link] [--link-sock CAMINHO]
+          [--link | --no-link] [--link-sock CAMINHO] [--vsync | --no-vsync] [--speed N|max]
 <binário> ROM --headless --frames N [--press QUADRO:BOTÃO[:DURAÇÃO]]... [--shot QUADRO:ARQUIVO.ppm]... [--touch QUADRO:X:Y[:DURAÇÃO]]...
 ```
 
@@ -147,12 +189,14 @@ para fora de 2000–2099 volta para o relógio do PC. O fuzz do arquivo (`make f
 | `--save`, `--config` | outro caminho para o save e para as configurações |
 | `--perfil N` | perfil de 1 a 4 |
 | `--clock AAAA-MM-DDTHH:MM` | relógio do console só nesta sessão (não vai para o arquivo; 2000 a 2099); no Game Boy Color muda o contador do save |
+| `--vsync`, `--no-vsync` | liga ou desliga o vsync só nesta sessão (valem mais que o arquivo) |
+| `--speed N` ou `--speed max` | roda sempre na velocidade N (0,05 a 1000) ou o mais rápido possível, só nesta sessão, como um turbo que não desliga (serve para medir) |
 | `--link`, `--no-link` | liga ou desliga a conexão com outra janela (valem mais que o arquivo); `--link-sock` troca o ponto de encontro (testes) |
 | `--headless --frames N` | roda N quadros sem janela e sem som (os testes e as capturas usam este modo) |
 | `--press QUADRO:BOTÃO[:DURAÇÃO]` | aperta um botão (`up`, `down`, `left`, `right`, `a`, `b`, `start`, `select`, `l`, `r`, `x`, `y`, conforme o aparelho) no quadro indicado, por DURAÇÃO quadros (padrão 5) |
 | `--shot QUADRO:ARQUIVO.ppm` | grava o quadro em PPM (no DS, as duas telas, uma sobre a outra) |
 | `--touch QUADRO:X:Y[:DURAÇÃO]` | (DS) toca a tela de baixo no pixel X,Y (0–255, 0–191), por DURAÇÃO quadros (padrão 6) |
-| `--log-touch` | (DS) imprime cada mudança da caneta (usado pelo teste de janela real) |
+| `--log-touch` | (DS e 3DS) imprime o tamanho da janela, onde ficou a tela de toque e cada mudança da caneta, na hora (sem buffer; usado pelo teste de janela real) |
 
 No modo sem janela, o programa imprime ao final uma linha com o estado do processador (`ran N frames, pc=... illegal_op=...` no Game Boy;
 `pc`, `cpsr` e instruções indefinidas no GBA; `pc` das duas CPUs no DS). Um `illegal_op` ou `undefined` diferente de zero é um defeito do

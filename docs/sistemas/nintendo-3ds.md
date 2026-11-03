@@ -188,7 +188,7 @@ fragmento, névoa, gás, sombras, shader de geometria, LOD/mipmaps, texturas pro
 interpolação linear, volume mestre. **Sem** reverb, atraso, compressor e AAC. Na janela o som vai ao dispositivo SDL com volume, reamostrador no
 turbo e sincronia pelo áudio; no modo `--headless`, `--wav arquivo.wav` grava o som.
 
-**Frontend (`main.c`, `layout.c`)**: janela com as duas telas (vertical 400x480 ou lado a lado 720x240), menu comum, turbo, mouse como toque, o
+**Frontend (`main.c`; a posição das telas, o filtro e o ritmo vêm do código comum: `layout.c`, `view.c` e `pace.c`)**: janela com as duas telas (empilhadas 400x480, lado a lado 720x240 ou tela grande 560x240, com troca das telas e o toque na tela de baixo onde ela estiver), menu comum, turbo, mouse como toque, o
 analógico esquerdo como círculo analógico (as teclas I/K/J/L inclinam o círculo por inteiro), controles, saves e `--headless` com `--press`,
 `--touch`, `--shot`, `--wav`, `--perfil`, `--clock` e `--trace`.
 

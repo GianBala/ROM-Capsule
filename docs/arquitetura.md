@@ -47,8 +47,8 @@ Pokemon-Native/
 ├── .gitignore                bloqueia ROM, AppImage, build, saves
 ├── docs/                     esta documentação
 ├── common/
-│   ├── src/                  clock, resample, font (gerado), settings, menu, link, frontend, main_single
-│   ├── tests/                fuzz_clock, link_test, input_test_gb, e2e_perfil, e2e_link
+│   ├── src/                  clock, resample, font (gerado), settings, menu, layout, view, pace, link, frontend, main_single
+│   ├── tests/                fuzz_clock, link_test, frontend_test, input_test_gb, e2e_perfil, e2e_link
 │   ├── scripts/              appimage.sh, gen-icon.py, gen-font.py, mutation-check.py, capturas.sh, jogar
 │   └── mutations.py          defeitos plantados nos arquivos comuns
 ├── systems/
@@ -74,7 +74,7 @@ O Makefile liga as três camadas na hora de compilar `make GAME=<Jogo>`:
 1. Lê `Pokemon-<Jogo>/game.conf` e descobre o sistema (`SYSTEM=gb|gbc|gba|nds`), depois lê `systems/<sistema>/system.mk`.
 2. Gera `build/gen/<Jogo>/game.h` com a identidade do jogo (`GAME_NAME`, `GAME_ID`, `GAME_DIR`, `GAME_BIN`) e, nos sistemas com conexão
    entre janelas, a geração do link (`GAME_GEN`) e a janela de sincronismo (`GAME_LINK_WINDOW`).
-3. Compila `systems/<sistema>/src/*.c` com os arquivos comuns (`clock`, `resample`, `settings`, `menu`, `frontend` e, nos sistemas com
+3. Compila `systems/<sistema>/src/*.c` com os arquivos comuns (`clock`, `resample`, `settings`, `menu`, `layout`, `view`, `pace`, `frontend` e, nos sistemas com
    link, `link` e `main_single`) usando `-Icommon/src -Isystems/<sistema>/src -Ibuild/gen/<Jogo> -IPokemon-<Jogo>`. O `icon.h` do jogo
    entra pelo último `-I`.
 4. O resultado é `Pokemon-<Jogo>/build/<binário>`. O AppImage empacota esse binário e a ROM (ver
@@ -118,11 +118,14 @@ Acrescentar um aparelho de uma tela, em tese, é escrever o motor, um `machine.h
 | --- | --- |
 | `clock.c/.h` | relógio do console: segundos de calendário sem fuso, deslocamento sobre o relógio do PC, faixa 2000–2099, campos e passos do menu |
 | `settings.c/.h` | configurações em memória, leitura e gravação do arquivo, remapeamento (troca entradas repetidas), degraus de velocidade e curva de volume |
-| `menu.c/.h` | máquina de estados do menu (principal, teclado, controle, data e hora), desenho com a fonte bitmap e o indicador de turbo |
+| `menu.c/.h` | máquina de estados do menu (principal, turbo, tela e imagem, teclado, controle, data e hora) com mouse, rolagem e repetição do d-pad; desenho com a fonte bitmap, painel da largura da maior linha e o indicador de turbo |
 | `frontend.c/.h` | controles (`SDL_GameController`), turbo, volume, bipe do menu, título da janela, caminho do save por perfil, aviso de save ocupado, `--clock` |
+| `layout.c/.h` | onde a imagem fica na janela (escala preencher, inteira ou mista; uma tela ou duas, com disposição, troca e tela grande) e a conversão do mouse em ponto de toque na tela de baixo, esteja ela onde estiver; só conta, sem SDL |
+| `view.c/.h` | desenho da imagem com o filtro escolhido ("nítido suave" amplia em escala inteira e desce com filtro linear) e o vsync |
+| `pace.c/.h` | ritmo do jogo: o som é o relógio, a apresentação fora de 1x segue o monitor, o som do turbo (tom alterado, tom mantido ou mudo) e as estatísticas da sessão |
 | `main_single.c` | janela, áudio, laço de tempo, menu, conexão entre janelas e modo sem janela dos aparelhos de uma tela |
 | `link.c/.h` | conexão entre duas janelas por socket Unix (ver [conexao-entre-janelas.md](conexao-entre-janelas.md)) |
-| `resample.c/.h` | reamostragem do áudio para velocidades diferentes de 1x |
+| `resample.c/.h` | reamostragem do áudio para velocidades diferentes de 1x (tom alterado) e esticamento no tempo WSOLA (tom mantido) |
 | `font.h` | fonte 8x16 de 1 bit, Latin-1, gerada por `gen-font.py` |
 
 Do código comum o motor só usa o relógio (`clock.c`) e a conexão (`link.c`); o resto chama o motor pela camada da máquina. O `settings.c` é
@@ -139,8 +142,9 @@ o único que mexe no arquivo de configurações e o motor é o único que mexe n
 5. Com a conexão ligada, antes de cada quadro o `main_single.c` publica o tempo do aparelho; se o par ainda não chegou ao tempo permitido,
    o motor para (`link_waiting`) e o laço espera sem desenhar.
 
-No DS o laço é parecido, com três diferenças: o quadro tem duas telas (desenhadas conforme a disposição escolhida), o mouse vira a caneta
-(`layout.c` converte a posição da janela em pixel do toque) e o pedido de reinício do jogo (L+R+Start+Select) recarrega a máquina.
+No DS (e no 3DS) o laço é parecido, com três diferenças: o quadro tem duas telas (desenhadas conforme a disposição escolhida), o mouse vira a caneta
+(`layout.c` converte a posição da janela em pixel do toque, na tela de baixo onde ela estiver) e o pedido de reinício do jogo (L+R+Start+Select)
+recarrega a máquina. Nos cinco aparelhos o desenho passa por `layout.c` e `view.c`, e o ritmo e o som por `pace.c`.
 
 ## Quem toca em quê
 
@@ -155,8 +159,8 @@ No DS o laço é parecido, com três diferenças: o quadro tem duas telas (desen
 
 ## Dependências entre pastas (resumo das regras)
 
-- Os arquivos do motor (tudo em `systems/*/src`, menos `machine*.h` e, no DS, `main.c` e `layout.c`, que são do frontend) nunca incluem
-  `menu.h`, `settings.h`, `frontend.h` nem `resample.h`; só `link.h` e `clock.h`.
+- Os arquivos do motor (tudo em `systems/*/src`, menos `machine*.h` e, no DS e no 3DS, `main.c`, que é do frontend) nunca incluem
+  `menu.h`, `settings.h`, `frontend.h`, `layout.h`, `view.h`, `pace.h` nem `resample.h`; só `link.h` e `clock.h`.
 - `common/src` nunca inclui um motor diretamente; inclui `machine.h` e `machine_hooks.h` do sistema escolhido pelo `-I`.
 - Um jogo nunca contém código.
 - Os testes do motor (`engine_test`, ROMs de terceiros) compilam só o motor (sem SDL); os testes de controles (`input_test`) compilam

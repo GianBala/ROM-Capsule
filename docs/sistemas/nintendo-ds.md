@@ -37,8 +37,7 @@ Todo o estado do console mora na struct `NDS` (só três buffers de rascunho do 
 | `gpu3d.c` | motor 3D por software em **aritmética inteira**, como o aparelho: comandos de geometria, pilhas de matrizes (ponteiro de 6 bits, com o erro que ainda lê e grava), `BOX_TEST` pelo recorte das seis faces, iluminação bit a bit, recorte nos seis planos, rasterizador com interpolação de W, textura (inclusive 4x4), translucidez, sombras, bordas, névoa, anti-serrilhado, W-buffer |
 | `spu.c` | 16 canais de som (PCM, ADPCM, ruído, PSG) com volume e pan na aritmética do melonDS (deslocamento, `>> 10` do pan, `>> 8` no fim), partida adiada para o passo do mixer e passos mudos no começo dos canais PCM e ADPCM; captura de som (as duas unidades gravam a mistura na memória, como o driver de som do NitroSDK usa para o eco), saída direta dos canais 1 e 3, SOUNDBIAS e silêncio pelo POWCNT2 |
 | `wifi.c` | o chip Wi-Fi sem rede: só o que a biblioteca WL dos jogos confere ao iniciar |
-| `layout.c/.h` | posição das duas telas e conversão do mouse em ponto de toque |
-| `main.c` | janela, as duas texturas, mouse como caneta, menu, turbo, volume, reinício da máquina |
+| `main.c` | janela, a textura das duas telas, mouse como caneta, menu, turbo, volume, reinício da máquina (a posição das telas e o toque vêm de `common/src/layout.c`, o filtro e o vsync de `view.c`, o ritmo e o som no turbo de `pace.c`) |
 | `machine.h` | tabela de botões (12 botões: A, B, X, Y, L, R, Start, Select e o direcional) |
 
 O DS não usa `machine_hooks.h` nem o `main_single.c`: tem o seu `main.c` (duas telas e toque) e reaproveita `frontend.c`, `menu.c` e
@@ -46,14 +45,17 @@ O DS não usa `machine_hooks.h` nem o `main_single.c`: tem o seu `main.c` (duas 
 
 ## Duas telas e toque
 
-- **Disposição.** `layout.c` calcula onde ficam as telas: empilhadas (256x384, o padrão) ou lado a lado (512x192), com escala inteira (pixels
-  nítidos) ou fracionária (filtro suave). O menu (Esc) alterna disposição, filtro e troca das telas.
+- **Disposição.** `common/src/layout.c` calcula onde ficam as telas: empilhadas (256x384, o padrão), lado a lado (512x192) ou tela grande (a de cima
+  inteira e a de baixo pela metade ao lado, 384x192), com escala preencher (fracionária, o padrão), inteira ou mista, e a troca das telas (que muda as
+  posições, não o que cada retângulo recebe). O menu (Esc, "Tela e imagem") escolhe disposição, troca, escala, filtro e vsync.
 - **Mouse como caneta.** Um toque só começa com o botão esquerdo apertado dentro da tela de baixo; enquanto ele fica apertado, a caneta
-  acompanha o mouse e, se o mouse sai da tela, fica presa à borda. `layout_touch` converte a posição da janela em pixel 0–255 por 0–191.
+  acompanha o mouse e, se o mouse sai da tela, fica presa à borda. `layout_touch` converte a posição da janela em pixel 0–255 por 0–191, sempre no
+  retângulo da tela de baixo do aparelho (`ScreenRects.bot`), onde quer que a disposição e a troca o tenham posto.
 - **O que o jogo vê.** O ARM7 lê o toque pelo controlador de toque (TSC) no barramento SPI: canal X (comando `0xD1`) e canal Y (`0x91`), com
   leitura = pixel x 16 + 8. A calibração do firmware sintético é a identidade, então o pixel que o jogo calcula é o pixel clicado. Se o CRC das
   configurações do firmware estiver errado, o jogo descarta a calibração e ignora o toque.
-- **Qual tela é a de cima.** O motor A é a de cima quando o bit 15 de POWCNT1 está ligado; "Trocar as telas" inverte isso.
+- **Qual tela é a de cima.** O motor A é a de cima quando o bit 15 de POWCNT1 está ligado; "Trocar as telas" inverte as posições das duas telas (a tela de toque
+  vai junto: o toque passa a valer onde a tela de baixo foi parar).
 
 ## O que os jogos exigem do aparelho (descoberto rodando)
 

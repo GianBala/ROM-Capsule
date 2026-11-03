@@ -34,7 +34,7 @@ make docs-check                                      # links, âncoras e tabelas
 
 ## Nível 1: as suítes do motor
 
-`make test SYS=<sistema>` compila e roda três executáveis (o terceiro só nos sistemas com conexão entre janelas). Contagens de 22/10/2026 (depois do fechamento de lacunas; linhas `ok:` de `make test`; o DS passou de 745 para 806 com a temporização, ver [temporizacao-do-ds.md](temporizacao-do-ds.md), e os quatro sistemas cresceram em 27/10/2026 com os testes de save, de carga e do BIOS, ver [conformidade-2026-10-27.md](conformidade-2026-10-27.md), e com quatro verificações da janela e do `--scale` (checkup), ver [checkup-2026-10-27.md](checkup-2026-10-27.md)):
+`make test SYS=<sistema>` compila e roda quatro executáveis (`link_test` só nos sistemas com conexão entre janelas; o `frontend_test` é novo, veja abaixo). Contagens de 22/10/2026 (depois do fechamento de lacunas; linhas `ok:` de `make test`; o DS passou de 745 para 806 com a temporização, ver [temporizacao-do-ds.md](temporizacao-do-ds.md), e os quatro sistemas cresceram em 27/10/2026 com os testes de save, de carga e do BIOS, ver [conformidade-2026-10-27.md](conformidade-2026-10-27.md), e com quatro verificações da janela e do `--scale` (checkup), ver [checkup-2026-10-27.md](checkup-2026-10-27.md)):
 
 | Sistema | `input_test` | `engine_test` | `link_test` | Total |
 | --- | --- | --- | --- | --- |
@@ -49,6 +49,17 @@ make docs-check                                      # links, âncoras e tabelas
   turbo, volume, reamostrador de áudio, configurações (leitura tolerante, gravação), perfil, relógio e, no Game Boy e Color, o carregamento
   dos tipos de cartucho. Inclui o `main` real (`#include "main_single.c"`) para alcançar as funções do frontend. Roda sem janela
   (`SDL_VIDEODRIVER=dummy`) e só abre dispositivos virtuais, para não quebrar com um controle de verdade plugado.
+- **`frontend_test`** (`common/tests/frontend_test.c`, o mesmo para os cinco sistemas, compilado com o `machine.h` de cada um): sem janela de verdade, confere
+  a **posição da imagem** (`layout.c`: preencher, inteira e mista; proporção exata, centralização e ocupação da janela em dezesseis tamanhos, de 160x144 a 4K,
+  retratos e ultrapanorâmicos), as **duas telas** (todas as disposições, com e sem troca, em todas as escalas: dentro da janela, sem sobreposição, proporção de
+  cada tela, e o **toque**: centro, cantos, clique na outra tela, continuidade e a troca levando o toque junto), os **filtros** (`view.c`, num renderizador de
+  software: nítido só com cores exatas, suave misturando, "nítido suave" mantendo o centro dos pixels e igual ao nítido em escala inteira), o **esticamento no tempo**
+  (`resample.c`: de 0,25x a 4x a duração é a esperada, o tom fica em 440 Hz, a amplitude se preserva, sem estalos, saída idêntica com qualquer divisão da entrada e a
+  1x idêntica à entrada nos dois canais), o **ritmo** (`pace.c`: apresentação limitada fora de 1x, sem limite em 1x, espera dos quadros, e o som com um dispositivo
+  do driver "dummy" pausado: tamanhos exatos da fila em cada modo do turbo, mudo esvaziando a fila, fora da faixa do esticamento voltando ao tom alterado), as
+  **configurações de imagem** (gravar e ler, valores inválidos, conversão do arquivo antigo) e o **menu** (texto em células e reticências, largura pela maior
+  linha, rolagem com a seleção sempre visível em janelas de 160x144 a 640x576, mouse com e sem tela de alta densidade, roda, repetição do d-pad). 147 verificações
+  no DS e no 3DS, 123 nos outros.
 - **`engine_test`**: o motor com cartuchos e programas sintéticos. No DS, programas ARM/Thumb escritos à mão em
   `systems/nds/tests/engine_progs.txt`; no GBA e no Color, ROMs montadas na hora. Cada seção usa uma máquina nova.
 - **`link_test`** (`common/tests/link_test.c`): a camada da conexão com sockets Unix de verdade: encontro, lockstep, pausa, tempo limite,

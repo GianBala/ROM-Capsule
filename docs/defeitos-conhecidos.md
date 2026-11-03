@@ -53,7 +53,7 @@ P3 = manutenção ou impacto secundário.
 | G2 | P2 | GBA | **contestado:** o relatório diz que a ordem da OAM deve vencer sempre; o motor deixa um sprite posterior cobrir o anterior só se a sua prioridade numérica for estritamente menor, como o **mGBA** e o **Tonc** descrevem. Não alterar sem teste de hardware | `ppu.c:140` |
 | G3 | P2 | GBA | bitmaps ignoram deslocamento, rotação e escala de BG2 (matriz e pontos de referência) | `ppu.c:79–86` |
 | G4 | P2 | DS | a transparência do 3D é perdida quando a mistura interna está desligada: o alpha vira 31 | `gpu3d.c:670` |
-| G5 | P2 | DS | com a janela no tamanho mínimo (320x360) as telas são cortadas (12 pixels por borda na vertical, 96 na horizontal) | `main.c:135`, `layout.c:14–23` |
+| G5 | P2 | DS | com a janela no tamanho mínimo (320x360) as telas são cortadas (12 pixels por borda na vertical, 96 na horizontal) | `main.c`, `common/src/layout.c` (`layout_min_window`) |
 
 **Estado em 20/10/2026:** G1 e G3 estão corrigidos (sprites e fundos de bitmap reescritos); G4 deixou de se aplicar (3D refeito); G2 segue contestado; G5 segue aberto. A "faixa de ruído nos fades do título de Black e White 2", sem causa até 18/10, era a captura de tela do DS lendo
 uma linha de 2D que não tinha sido calculada (achada e corrigida em 20/10: os fades batem com o melonDS); o W-buffer do 3D agora é respeitado.

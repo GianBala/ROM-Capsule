@@ -22,6 +22,7 @@ estado do código em 18 de outubro de 2026.
 | saber por que as coisas são como são | [decisoes.md](decisoes.md) |
 | evitar os erros que já custaram tempo | [licoes-aprendidas.md](licoes-aprendidas.md) |
 | saber o que falta | [limitacoes-e-futuro.md](limitacoes-e-futuro.md) |
+| ver o que mudou no frontend (toque, tela cheia, vsync, som no turbo, menus) e as medidas | [ajustes-do-frontend.md](ajustes-do-frontend.md) |
 | ver os defeitos reproduzidos nas revisões independentes (backlog de robustez) | [defeitos-conhecidos.md](defeitos-conhecidos.md) |
 | saber quais achados das análises são válidos | [validacao-das-analises-2026-10-18.md](validacao-das-analises-2026-10-18.md) |
 | retomar o trabalho de conformidade com as referências (metodologia, ambiente, parâmetros, decisões e roteiro para uma quinta revisão) | [guia-revisao-de-conformidade.md](guia-revisao-de-conformidade.md) |
@@ -61,6 +62,7 @@ estado do código em 18 de outubro de 2026.
 - [manutencao.md](manutencao.md): fluxos de trabalho, listas de conferência e convenções.
 - [licoes-aprendidas.md](licoes-aprendidas.md): defeitos encontrados, causa, conserto e a lição de cada um.
 - [limitacoes-e-futuro.md](limitacoes-e-futuro.md): lacunas assumidas e trabalhos futuros.
+- [ajustes-do-frontend.md](ajustes-do-frontend.md): ajustes do frontend comum feitos em 3/11/2026 (toque, tela cheia, vsync, som no turbo, menus), com medidas e limites.
 - [defeitos-conhecidos.md](defeitos-conhecidos.md): os defeitos reproduzidos nas revisões independentes de 18/10/2026, com prioridade e estado.
 
 **Análises independentes (18/10/2026)**

@@ -21,8 +21,8 @@ def carregar(caminho):
     return mod.M
 
 
-COMUM = [] if sis == "3ds" else carregar(f"{RAIZ}/common/mutations.py") # o 3DS ainda não tem frontend (input_test): as mutações comuns de relógio, menu e configurações entram na fase 6
-M = carregar(f"{RAIZ}/systems/{sis}/mutations.py") + [m[:4] for m in COMUM if len(m) < 5 or sis in m[4]]
+COMUM = carregar(f"{RAIZ}/common/mutations.py") # o 3DS só roda as mutações comuns que o citam no 5º item (o menu e o relógio têm os testes no input_test do DS; layout, filtro, ritmo e som do turbo, no frontend_test de todos)
+M = carregar(f"{RAIZ}/systems/{sis}/mutations.py") + [m[:4] for m in COMUM if (len(m) < 5 and sis != "3ds") or (len(m) >= 5 and sis in m[4])]
 ref = re.search(r"^SYS_REF\s*:=\s*(\S+)", open(f"{RAIZ}/systems/{sis}/system.mk").read(), re.M).group(1)
 alvos = re.search(r"^SYS_TESTS\s*:=\s*(.+)$", open(f"{RAIZ}/systems/{sis}/system.mk").read(), re.M).group(1).split("#")[0].split()
 

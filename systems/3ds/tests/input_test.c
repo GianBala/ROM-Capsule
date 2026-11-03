@@ -126,38 +126,62 @@ int main(void) {
   btn(SDL_CONTROLLER_BUTTON_B, 1); CHECK(poll(&t) == KEY_Y, "o botão antigo passa a fazer o Y (as duas ações trocaram)"); btn(SDL_CONTROLLER_BUTTON_B, 0);
   settings_defaults(&S);
 
+  puts("== linha de comando: --speed e --vsync");
+  {
+    Settings v;
+    settings_defaults(&v);
+    CHECK(!g_speed_cli_on && speed_factor(&v, false) == 1.0 && speed_factor(&v, true) == 4.0, "sem --speed: 1x sem turbo e o turbo escolhido com ele");
+    CHECK(parse_speed_arg("2.5") && g_speed_cli_on && speed_factor(&v, false) == 2.5 && speed_factor(&v, true) == 2.5, "--speed 2.5: sempre a 2,5x, com ou sem o turbo");
+    CHECK(parse_speed_arg("max") && isinf(speed_factor(&v, false)), "--speed max: o mais rápido possível");
+    g_speed_cli_on = false;
+    CHECK(!parse_speed_arg("abc") && !parse_speed_arg("0.01") && !parse_speed_arg("5000") && !parse_speed_arg("2x") && !parse_speed_arg("") && !g_speed_cli_on,
+          "valores inválidos (texto, fora de 0,05 a 1000, lixo no fim) são recusados e não ligam nada");
+    CHECK(parse_speed_arg("0.05") && g_speed_cli == 0.05 && parse_speed_arg("1000") && g_speed_cli == 1000, "os limites 0,05 e 1000 valem");
+    g_speed_cli_on = false;
+    v.vsync = false;
+    CHECK(!vsync_effective(&v), "sem --vsync: vale o do arquivo (desligado)");
+    v.vsync = true;
+    CHECK(vsync_effective(&v), "...e ligado");
+    g_vsync_cli = 0;
+    CHECK(!vsync_effective(&v), "--no-vsync vale mais que o arquivo ligado");
+    g_vsync_cli = 1;
+    v.vsync = false;
+    CHECK(vsync_effective(&v), "--vsync vale mais que o arquivo desligado");
+    g_vsync_cli = -1;
+  }
+
   puts("== disposição das telas");
   {
-    ScreenRects r = layout_compute(LAYOUT_VERTICAL, false, 800, 960);
+    ScreenRects r = layout_compute(LAYOUT_VERTICAL, SCALE_INTEGER, false, 800, 960);
     CHECK(r.top.x == 0 && r.top.y == 0 && r.top.w == 800 && r.top.h == 480, "vertical 800x960: tela de cima em 2x");
     CHECK(r.bot.x == 80 && r.bot.y == 480 && r.bot.w == 640 && r.bot.h == 480, "vertical: tela de baixo centralizada logo abaixo, também em 2x");
-    r = layout_compute(LAYOUT_VERTICAL, false, 1000, 1100);
+    r = layout_compute(LAYOUT_VERTICAL, SCALE_INTEGER, false, 1000, 1100);
     CHECK(r.top.w == 800 && r.top.x == 100 && r.top.y == 70 && r.bot.y == 70 + 480, "vertical 1000x1100: escala inteira 2x, bloco centralizado");
-    r = layout_compute(LAYOUT_VERTICAL, false, 100, 100);
+    r = layout_compute(LAYOUT_VERTICAL, SCALE_INTEGER, false, 100, 100);
     CHECK(r.top.w == 400 && r.bot.w == 320 && r.bot.h == 240, "janela menor que o mínimo: nunca abaixo de 1x");
     for (int lay = 0; lay < 2; lay++) {
       int lo = lay == 0 ? LAYOUT_VERTICAL : LAYOUT_HORIZONTAL, mw, mh;
-      layout_min_window(lo, &mw, &mh);
-      r = layout_compute(lo, false, mw, mh);
+      layout_min_window(lo, false, &mw, &mh);
+      r = layout_compute(lo, SCALE_INTEGER, false, mw, mh);
       bool inside = r.top.x >= 0 && r.top.y >= 0 && r.top.x + r.top.w <= mw && r.top.y + r.top.h <= mh && r.bot.x >= 0 && r.bot.y >= 0 && r.bot.x + r.bot.w <= mw && r.bot.y + r.bot.h <= mh;
       CHECK(inside && mw >= 400 && mh >= 360, lay == 0 ? "vertical: na menor janela permitida as duas telas cabem inteiras e o menu também" : "lado a lado: na menor janela permitida as duas telas cabem inteiras e o menu também");
     }
-    r = layout_compute(LAYOUT_HORIZONTAL, false, 1440, 480);
+    r = layout_compute(LAYOUT_HORIZONTAL, SCALE_INTEGER, false, 1440, 480);
     CHECK(r.top.x == 0 && r.top.w == 800 && r.bot.x == 800 && r.bot.y == 0 && r.bot.w == 640, "lado a lado 1440x480: cima à esquerda, baixo à direita, 2x");
-    r = layout_compute(LAYOUT_HORIZONTAL, false, 1000, 700);
+    r = layout_compute(LAYOUT_HORIZONTAL, SCALE_INTEGER, false, 1000, 700);
     CHECK(r.top.w == 400 && r.top.y == (700 - 240) / 2 && r.bot.x == r.top.x + 400, "lado a lado 1000x700: 1x (a largura limita), centralizado na vertical");
-    r = layout_compute(LAYOUT_VERTICAL, true, 600, 1000);
+    r = layout_compute(LAYOUT_VERTICAL, SCALE_FILL, false, 600, 1000);
     CHECK(r.top.w == 600 && r.top.h == 360 && r.bot.y == r.top.y + 360 && r.bot.w == 480, "filtro suave: preenche a janela com escala fracionária (1.5x)");
     int lw, lh;
-    layout_logical(LAYOUT_VERTICAL, &lw, &lh);
+    layout_logical(LAYOUT_VERTICAL, false, &lw, &lh);
     CHECK(lw == 400 && lh == 480, "tamanho lógico vertical");
-    layout_logical(LAYOUT_HORIZONTAL, &lw, &lh);
+    layout_logical(LAYOUT_HORIZONTAL, false, &lw, &lh);
     CHECK(lw == 720 && lh == 240, "tamanho lógico lado a lado");
   }
 
   puts("== toque com o mouse");
   {
-    ScreenRects r = layout_compute(LAYOUT_VERTICAL, false, 800, 960);
+    ScreenRects r = layout_compute(LAYOUT_VERTICAL, SCALE_INTEGER, false, 800, 960);
     int tx = -1, ty = -1;
     CHECK(layout_touch(&r.bot, 400, 480 + 240, false, &tx, &ty) && tx == 160 && ty == 120, "meio da tela de baixo = (160,120)");
     CHECK(layout_touch(&r.bot, 80, 480, false, &tx, &ty) && tx == 0 && ty == 0, "canto superior esquerdo = (0,0)");
@@ -172,10 +196,10 @@ int main(void) {
     CHECK(!layout_touch(&r.bot, -50, 700, true, &tx, &ty) && tx == 0 && ty == 110, "arrastando para fora pela esquerda: prende em x=0");
     CHECK(!layout_touch(&r.bot, 900, 900, true, &tx, &ty) && tx == 319 && ty == 210, "arrastando além da borda direita: prende em x=319");
     CHECK(!layout_touch(&r.bot, 900, 2000, true, &tx, &ty) && tx == 319 && ty == 239, "arrastando além do canto inferior direito: (319,239)");
-    r = layout_compute(LAYOUT_HORIZONTAL, false, 1440, 480);
+    r = layout_compute(LAYOUT_HORIZONTAL, SCALE_INTEGER, false, 1440, 480);
     CHECK(layout_touch(&r.bot, 800 + 320, 240, false, &tx, &ty) && tx == 160 && ty == 120, "lado a lado: o toque é a tela da direita");
     CHECK(!layout_touch(&r.bot, 400, 240, false, &tx, &ty), "lado a lado: a tela da esquerda não é de toque");
-    r = layout_compute(LAYOUT_VERTICAL, true, 600, 1000);
+    r = layout_compute(LAYOUT_VERTICAL, SCALE_FILL, false, 600, 1000);
     CHECK(layout_touch(&r.bot, r.bot.x + r.bot.w - 1, r.bot.y + r.bot.h - 1, false, &tx, &ty) && tx == 319 && ty == 239, "escala fracionária: o último pixel da tela é (319,239)");
     bool mono = true;
     int prev = -1;
@@ -185,7 +209,7 @@ int main(void) {
 
   puts("== caneta (mouse) do 3DS");
   {
-    ScreenRects r = layout_compute(LAYOUT_VERTICAL, false, 800, 960);
+    ScreenRects r = layout_compute(LAYOUT_VERTICAL, SCALE_INTEGER, false, 800, 960);
     Pen pen = {false, 0, 0};
     SDL_Event e = mmove(300, 500);
     pen_event(&pen, &e, &r.bot, 1, 1);
@@ -210,7 +234,7 @@ int main(void) {
     e = mmove(300, 600); pen_event(&pen, &e, &r.bot, 1, 1);
     CHECK(!pen.down && pen.x == px, "depois de soltar, mover não faz nada");
     /* tela de alta densidade: o SDL dá posições em pontos e o renderizador trabalha em pixels (2x aqui) */
-    ScreenRects r2 = layout_compute(LAYOUT_VERTICAL, false, 1600, 1920);
+    ScreenRects r2 = layout_compute(LAYOUT_VERTICAL, SCALE_INTEGER, false, 1600, 1920);
     e = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 400, 720); pen_event(&pen, &e, &r2.bot, 2, 2);
     CHECK(pen.down && pen.x == 160 && pen.y == 120, "janela com escala 2x de pixels por ponto: o mesmo clique dá o mesmo toque");
     e = mbtn(SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 0, 0); pen_event(&pen, &e, &r2.bot, 2, 2);

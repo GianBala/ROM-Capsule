@@ -35,7 +35,8 @@ static MenuResult ev(Menu *m, Settings *s, SDL_Event e, bool pad) { return menu_
 static void press(Menu *m, Settings *s, SDL_Scancode sc) { SDL_Event e = kdown(sc); menu_event(m, s, &e, CFG, true); }
 static bool same(const Settings *a, const Settings *b) {
   return !memcmp(a->key, b->key, sizeof a->key) && !memcmp(a->pad, b->pad, sizeof a->pad) && a->turbo_speed == b->turbo_speed &&
-         a->turbo_toggle == b->turbo_toggle && a->volume == b->volume && a->layout == b->layout && a->smooth == b->smooth && a->swap == b->swap;
+         a->turbo_toggle == b->turbo_toggle && a->volume == b->volume && a->layout == b->layout && a->swap == b->swap &&
+         a->scale == b->scale && a->filter == b->filter && a->vsync == b->vsync && a->turbo_audio == b->turbo_audio && a->menu_size == b->menu_size;
 }
 
 static int run_chunks(Resampler *r, const int16_t *in, int n, int chunk, double step, int16_t *out, int cap) {
@@ -238,12 +239,37 @@ int main(void) {
   on = turbo_update(true, true, &was, on);   CHECK(!on, "alternar: 2º clique desliga");
   on = turbo_update(true, false, &was, on);  CHECK(!on, "alternar: soltar de novo continua desligado");
 
+  puts("== linha de comando: --speed e --vsync");
+  {
+    Settings v;
+    settings_defaults(&v);
+    CHECK(!g_speed_cli_on && speed_factor(&v, false) == 1.0 && speed_factor(&v, true) == 4.0, "sem --speed: 1x sem turbo e o turbo escolhido com ele");
+    CHECK(parse_speed_arg("2.5") && g_speed_cli_on && speed_factor(&v, false) == 2.5 && speed_factor(&v, true) == 2.5, "--speed 2.5: sempre a 2,5x, com ou sem o turbo");
+    CHECK(parse_speed_arg("max") && isinf(speed_factor(&v, false)), "--speed max: o mais rápido possível");
+    g_speed_cli_on = false;
+    CHECK(!parse_speed_arg("abc") && !parse_speed_arg("0.01") && !parse_speed_arg("5000") && !parse_speed_arg("2x") && !parse_speed_arg("") && !g_speed_cli_on,
+          "valores inválidos (texto, fora de 0,05 a 1000, lixo no fim) são recusados e não ligam nada");
+    CHECK(parse_speed_arg("0.05") && g_speed_cli == 0.05 && parse_speed_arg("1000") && g_speed_cli == 1000, "os limites 0,05 e 1000 valem");
+    g_speed_cli_on = false;
+    v.vsync = false;
+    CHECK(!vsync_effective(&v), "sem --vsync: vale o do arquivo (desligado)");
+    v.vsync = true;
+    CHECK(vsync_effective(&v), "...e ligado");
+    g_vsync_cli = 0;
+    CHECK(!vsync_effective(&v), "--no-vsync vale mais que o arquivo ligado");
+    g_vsync_cli = 1;
+    v.vsync = false;
+    CHECK(vsync_effective(&v), "--vsync vale mais que o arquivo desligado");
+    g_vsync_cli = -1;
+  }
+
   puts("== salvar e carregar");
   Settings a, b;
   settings_defaults(&a);
   bind_key(&a, ACT_A, SDL_SCANCODE_Q); bind_key(&a, ACT_START, SDL_SCANCODE_RSHIFT); bind_pad(&a, ACT_SELECT, PAD_LTRIG);
   bind_pad(&a, ACT_B, SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
-  a.turbo_speed = 0.25; a.turbo_toggle = true; a.volume = 40; a.layout = LAYOUT_HORIZONTAL; a.smooth = true; a.swap = true;
+  a.turbo_speed = 0.25; a.turbo_toggle = true; a.volume = 40; a.layout = LAYOUT_LARGE; a.swap = true;
+  a.scale = SCALE_MIXED; a.filter = FILTER_SMOOTH; a.vsync = true; a.turbo_audio = TURBO_AUDIO_KEEP; a.menu_size = MENU_SIZE_LARGE;
   CHECK(settings_save(&a, CFG), "salvou o arquivo");
   settings_defaults(&b);
   CHECK(settings_load(&b, CFG) && same(&a, &b), "carregar devolve exatamente o que foi salvo (teclas com espaço no nome, gatilho, 0.25x, alternar, disposição, filtro, troca)");
@@ -288,32 +314,77 @@ int main(void) {
   press(&m, &c, SDL_SCANCODE_RETURN); CHECK(c.volume == 0, "Enter no volume não faz nada");
   for (int i = 0; i < 6; i++) press(&m, &c, SDL_SCANCODE_RIGHT);
   CHECK(c.volume == 60, "seis passos para a direita: 60%");
-  press(&m, &c, SDL_SCANCODE_DOWN); CHECK(m.sel == MI_SPEED, "baixo: Velocidade do turbo");
+  press(&m, &c, SDL_SCANCODE_DOWN); CHECK(m.sel == MI_TURBO, "baixo: Turbo");
+  press(&m, &c, SDL_SCANCODE_RETURN); CHECK(m.scr == SCR_TURBO && m.sel == TI_SPEED, "Enter abre a tela do turbo, na velocidade");
   press(&m, &c, SDL_SCANCODE_LEFT); CHECK(c.turbo_speed == 16, "esquerda diminui a velocidade (de Máx para 16x)");
   press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(c.turbo_speed == 0, "direita aumenta (volta a Máx)");
   for (int i = 0; i < 12; i++) press(&m, &c, SDL_SCANCODE_LEFT);
   CHECK(c.turbo_speed > 0 && c.turbo_speed < 1.0, "segurando esquerda chega abaixo de 1.0x");
   settings_defaults(&fromfile); settings_load(&fromfile, CFG);
   CHECK(fromfile.turbo_speed == c.turbo_speed, "a velocidade foi gravada no arquivo na hora");
-  press(&m, &c, SDL_SCANCODE_DOWN); CHECK(m.sel == MI_MODE && !c.turbo_toggle, "baixo: Modo do turbo, começa em 'Segurar'");
+  press(&m, &c, SDL_SCANCODE_DOWN); CHECK(m.sel == TI_MODE && !c.turbo_toggle, "baixo: Modo do turbo, começa em 'Segurar'");
   press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(c.turbo_toggle, "direita: Alternar");
   press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(!c.turbo_toggle, "direita de novo: volta a Segurar");
   press(&m, &c, SDL_SCANCODE_RETURN); CHECK(c.turbo_toggle, "Enter também alterna o modo");
   settings_load(&fromfile, CFG); CHECK(fromfile.turbo_toggle, "o modo foi gravado no arquivo");
-  press(&m, &c, SDL_SCANCODE_DOWN); CHECK(m.sel == MI_LAYOUT && c.layout == LAYOUT_VERTICAL, "baixo: Disposição das telas, começa empilhada");
+  puts("== menu: som no turbo");
+  press(&m, &c, SDL_SCANCODE_DOWN); CHECK(m.sel == TI_AUDIO && c.turbo_audio == TURBO_AUDIO_PITCH, "baixo: Som no turbo, começa em 'Tom alterado'");
+  press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(c.turbo_audio == TURBO_AUDIO_KEEP, "direita: tom mantido");
+  press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(c.turbo_audio == TURBO_AUDIO_MUTE, "direita: mudo");
+  press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(c.turbo_audio == TURBO_AUDIO_PITCH, "direita de novo: dá a volta");
+  press(&m, &c, SDL_SCANCODE_LEFT); CHECK(c.turbo_audio == TURBO_AUDIO_MUTE, "esquerda: volta um");
+  settings_load(&fromfile, CFG); CHECK(fromfile.turbo_audio == TURBO_AUDIO_MUTE, "o som no turbo foi gravado no arquivo");
+  press(&m, &c, SDL_SCANCODE_RETURN); CHECK(c.turbo_audio == TURBO_AUDIO_PITCH, "Enter avança o modo");
+  press(&m, &c, SDL_SCANCODE_DOWN); CHECK(m.sel == TI_BACK, "baixo: Voltar");
+  press(&m, &c, SDL_SCANCODE_RETURN); CHECK(m.scr == SCR_MAIN && m.sel == MI_TURBO, "Enter em 'Voltar' volta à tela principal, em 'Turbo'");
+  press(&m, &c, SDL_SCANCODE_RETURN); press(&m, &c, SDL_SCANCODE_ESCAPE);
+  CHECK(m.scr == SCR_MAIN && m.sel == MI_TURBO, "Esc também volta da tela do turbo");
+
+  puts("== menu: tela e imagem");
+  press(&m, &c, SDL_SCANCODE_DOWN); CHECK(m.sel == MI_VIDEO, "baixo: Tela e imagem");
+  press(&m, &c, SDL_SCANCODE_RETURN); CHECK(m.scr == SCR_VIDEO && m.sel == 0, "Enter abre a tela, no primeiro item");
+#if HAS_SCREENS
+  CHECK(m.sel == VI_LAYOUT && c.layout == LAYOUT_VERTICAL, "o primeiro item é a disposição das telas, começa empilhada");
   press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(c.layout == LAYOUT_HORIZONTAL, "direita: lado a lado");
+  press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(c.layout == LAYOUT_LARGE, "direita: tela grande");
   press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(c.layout == LAYOUT_VERTICAL, "direita de novo: volta a empilhada");
-  press(&m, &c, SDL_SCANCODE_RETURN); CHECK(c.layout == LAYOUT_HORIZONTAL, "Enter também alterna a disposição");
+  press(&m, &c, SDL_SCANCODE_RETURN); CHECK(c.layout == LAYOUT_HORIZONTAL, "Enter também avança a disposição");
   settings_load(&fromfile, CFG); CHECK(fromfile.layout == LAYOUT_HORIZONTAL, "a disposição foi gravada no arquivo");
-  press(&m, &c, SDL_SCANCODE_DOWN); CHECK(m.sel == MI_FILTER && !c.smooth, "baixo: Filtro da imagem, começa nítido");
-  press(&m, &c, SDL_SCANCODE_LEFT); CHECK(c.smooth, "esquerda/direita alternam o filtro");
-  press(&m, &c, SDL_SCANCODE_RETURN); CHECK(!c.smooth, "Enter alterna de volta");
-  press(&m, &c, SDL_SCANCODE_RIGHT);
-  settings_load(&fromfile, CFG); CHECK(fromfile.smooth, "o filtro foi gravado no arquivo");
-  press(&m, &c, SDL_SCANCODE_DOWN); CHECK(m.sel == MI_SWAP && !c.swap, "baixo: Trocar as telas, começa em 'Não'");
+  press(&m, &c, SDL_SCANCODE_LEFT); press(&m, &c, SDL_SCANCODE_LEFT); CHECK(c.layout == LAYOUT_LARGE, "esquerda dá a volta para a tela grande");
+  press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(c.layout == LAYOUT_VERTICAL, "e a direita volta a empilhada");
+  press(&m, &c, SDL_SCANCODE_DOWN); CHECK(m.sel == VI_SWAP && !c.swap, "baixo: Trocar as telas, começa em 'Não'");
   press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(c.swap, "direita: trocadas");
   settings_load(&fromfile, CFG); CHECK(fromfile.swap, "a troca foi gravada no arquivo");
   press(&m, &c, SDL_SCANCODE_RETURN); CHECK(!c.swap, "Enter desfaz");
+  press(&m, &c, SDL_SCANCODE_DOWN);
+#else
+  CHECK(m.sel == VI_SCALE, "sem duas telas o primeiro item é o tamanho da imagem");
+#endif
+  CHECK(m.sel == VI_SCALE && c.scale == SCALE_FILL, "Tamanho da imagem começa em 'Preencher'");
+  press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(c.scale == SCALE_INTEGER, "direita: inteira");
+  press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(c.scale == SCALE_MIXED, "direita: mista");
+  press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(c.scale == SCALE_FILL, "direita de novo: preencher");
+  press(&m, &c, SDL_SCANCODE_LEFT); CHECK(c.scale == SCALE_MIXED, "esquerda dá a volta");
+  settings_load(&fromfile, CFG); CHECK(fromfile.scale == SCALE_MIXED, "a escala foi gravada no arquivo");
+  press(&m, &c, SDL_SCANCODE_DOWN); CHECK(m.sel == VI_FILTER && c.filter == FILTER_SHARP_BILINEAR, "baixo: Filtro da imagem, começa em 'Nítido suave'");
+  press(&m, &c, SDL_SCANCODE_LEFT); CHECK(c.filter == FILTER_SMOOTH, "esquerda: suave");
+  press(&m, &c, SDL_SCANCODE_LEFT); CHECK(c.filter == FILTER_SHARP, "esquerda: nítido");
+  press(&m, &c, SDL_SCANCODE_LEFT); CHECK(c.filter == FILTER_SHARP_BILINEAR, "esquerda de novo: dá a volta");
+  press(&m, &c, SDL_SCANCODE_RETURN); CHECK(c.filter == FILTER_SHARP, "Enter avança o filtro");
+  settings_load(&fromfile, CFG); CHECK(fromfile.filter == FILTER_SHARP, "o filtro foi gravado no arquivo");
+  press(&m, &c, SDL_SCANCODE_DOWN); CHECK(m.sel == VI_VSYNC && !c.vsync, "baixo: Vsync, começa desligado");
+  press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(c.vsync, "direita: ligado");
+  settings_load(&fromfile, CFG); CHECK(fromfile.vsync, "o vsync foi gravado no arquivo");
+  press(&m, &c, SDL_SCANCODE_RETURN); CHECK(!c.vsync, "Enter alterna");
+  press(&m, &c, SDL_SCANCODE_DOWN); CHECK(m.sel == VI_MENU_SIZE && c.menu_size == MENU_SIZE_NORMAL, "baixo: Tamanho do menu, começa em 'Normal'");
+  press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(c.menu_size == MENU_SIZE_LARGE, "direita: grande");
+  press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(c.menu_size == MENU_SIZE_SMALL, "direita: pequeno (dá a volta)");
+  settings_load(&fromfile, CFG); CHECK(fromfile.menu_size == MENU_SIZE_SMALL, "o tamanho do menu foi gravado no arquivo");
+  press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(c.menu_size == MENU_SIZE_NORMAL, "direita: normal");
+  press(&m, &c, SDL_SCANCODE_DOWN); CHECK(m.sel == VI_BACK, "baixo: Voltar");
+  press(&m, &c, SDL_SCANCODE_RETURN); CHECK(m.scr == SCR_MAIN && m.sel == MI_VIDEO, "Enter em 'Voltar' volta à tela principal, em 'Tela e imagem'");
+  press(&m, &c, SDL_SCANCODE_RETURN); press(&m, &c, SDL_SCANCODE_ESCAPE);
+  CHECK(m.scr == SCR_MAIN && m.sel == MI_VIDEO, "Esc também volta da tela de imagem");
 
   puts("== menu: remapear teclado");
   press(&m, &c, SDL_SCANCODE_DOWN); press(&m, &c, SDL_SCANCODE_RETURN);
@@ -350,15 +421,16 @@ int main(void) {
   puts("== menu: navegar com o controle");
   menu_open(&m);
   ev(&m, &c, cbtn(SDL_CONTROLLER_BUTTON_DPAD_DOWN), true); CHECK(m.sel == MI_VOLUME, "d-pad baixo desce");
-  ev(&m, &c, caxis(SDL_CONTROLLER_AXIS_LEFTY, 30000), true); CHECK(m.sel == MI_SPEED, "analógico para baixo desce uma vez");
-  ev(&m, &c, caxis(SDL_CONTROLLER_AXIS_LEFTY, 31000), true); CHECK(m.sel == MI_SPEED, "analógico mantido não repete");
+  ev(&m, &c, caxis(SDL_CONTROLLER_AXIS_LEFTY, 30000), true); CHECK(m.sel == MI_TURBO, "analógico para baixo desce uma vez");
+  ev(&m, &c, caxis(SDL_CONTROLLER_AXIS_LEFTY, 31000), true); CHECK(m.sel == MI_TURBO, "analógico mantido não repete");
   ev(&m, &c, caxis(SDL_CONTROLLER_AXIS_LEFTY, 0), true);
   ev(&m, &c, caxis(SDL_CONTROLLER_AXIS_LEFTY, -30000), true); CHECK(m.sel == MI_VOLUME, "soltar e empurrar para cima sobe");
   ev(&m, &c, caxis(SDL_CONTROLLER_AXIS_LEFTY, 0), true);
   c.volume = 50; ev(&m, &c, cbtn(SDL_CONTROLLER_BUTTON_DPAD_RIGHT), true); CHECK(c.volume == 60, "d-pad direita aumenta o volume");
   ev(&m, &c, caxis(SDL_CONTROLLER_AXIS_LEFTX, -30000), true); CHECK(c.volume == 50, "analógico para a esquerda diminui o volume");
   ev(&m, &c, caxis(SDL_CONTROLLER_AXIS_LEFTX, 0), true);
-  ev(&m, &c, cbtn(SDL_CONTROLLER_BUTTON_DPAD_DOWN), true); CHECK(m.sel == MI_SPEED, "d-pad baixo: Velocidade do turbo");
+  ev(&m, &c, cbtn(SDL_CONTROLLER_BUTTON_DPAD_DOWN), true); CHECK(m.sel == MI_TURBO, "d-pad baixo: Turbo");
+  ev(&m, &c, cbtn(SDL_CONTROLLER_BUTTON_A), true); CHECK(m.scr == SCR_TURBO && m.sel == TI_SPEED, "A do controle entra na tela do turbo");
   c.turbo_speed = 4;
   ev(&m, &c, cbtn(SDL_CONTROLLER_BUTTON_DPAD_LEFT), true); CHECK(c.turbo_speed == 3, "d-pad esquerda diminui a velocidade");
   ev(&m, &c, caxis(SDL_CONTROLLER_AXIS_LEFTX, 30000), true); CHECK(c.turbo_speed == 4, "analógico para a direita aumenta");
@@ -377,30 +449,30 @@ int main(void) {
   puts("== disposição das telas e toque com o mouse");
   {
     /* vertical, nítido: escala inteira, telas coladas e centralizadas */
-    ScreenRects r = layout_compute(LAYOUT_VERTICAL, false, 512, 768);
+    ScreenRects r = layout_compute(LAYOUT_VERTICAL, SCALE_INTEGER, false, 512, 768);
     CHECK(r.top.x == 0 && r.top.y == 0 && r.top.w == 512 && r.top.h == 384, "vertical 512x768: tela de cima em 2x");
     CHECK(r.bot.x == 0 && r.bot.y == 384 && r.bot.w == 512 && r.bot.h == 384, "vertical: tela de baixo logo abaixo, também em 2x");
-    r = layout_compute(LAYOUT_VERTICAL, false, 700, 900);
+    r = layout_compute(LAYOUT_VERTICAL, SCALE_INTEGER, false, 700, 900);
     CHECK(r.top.w == 512 && r.top.x == 94 && r.top.y == 66 && r.bot.y == 66 + 384, "vertical 700x900: escala inteira 2x, bloco centralizado");
-    r = layout_compute(LAYOUT_VERTICAL, false, 100, 100);
+    r = layout_compute(LAYOUT_VERTICAL, SCALE_INTEGER, false, 100, 100);
     CHECK(r.top.w == 256 && r.bot.h == 192, "janela menor que o mínimo: nunca abaixo de 1x");
     for (int lay = 0; lay < 2; lay++) {
       int mw, mh;
-      layout_min_window(lay == 0 ? LAYOUT_VERTICAL : LAYOUT_HORIZONTAL, &mw, &mh);
-      r = layout_compute(lay == 0 ? LAYOUT_VERTICAL : LAYOUT_HORIZONTAL, false, mw, mh);
+      layout_min_window(lay == 0 ? LAYOUT_VERTICAL : LAYOUT_HORIZONTAL, false, &mw, &mh);
+      r = layout_compute(lay == 0 ? LAYOUT_VERTICAL : LAYOUT_HORIZONTAL, SCALE_INTEGER, false, mw, mh);
       bool inside = r.top.x >= 0 && r.top.y >= 0 && r.top.x + r.top.w <= mw && r.top.y + r.top.h <= mh && r.bot.x >= 0 && r.bot.y >= 0 && r.bot.x + r.bot.w <= mw && r.bot.y + r.bot.h <= mh;
       CHECK(inside && mw >= 320 && mh >= 360, lay == 0 ? "vertical: na menor janela permitida as duas telas cabem inteiras (nenhuma borda cortada) e o menu também" : "lado a lado: na menor janela permitida as duas telas cabem inteiras (nenhuma borda cortada) e o menu também");
     }
-    r = layout_compute(LAYOUT_HORIZONTAL, false, 1024, 384);
+    r = layout_compute(LAYOUT_HORIZONTAL, SCALE_INTEGER, false, 1024, 384);
     CHECK(r.top.x == 0 && r.top.w == 512 && r.bot.x == 512 && r.bot.y == 0 && r.bot.w == 512, "lado a lado 1024x384: cima à esquerda, baixo à direita, 2x");
-    r = layout_compute(LAYOUT_HORIZONTAL, false, 1000, 700);
+    r = layout_compute(LAYOUT_HORIZONTAL, SCALE_INTEGER, false, 1000, 700);
     CHECK(r.top.w == 256 && r.top.y == (700 - 192) / 2 && r.bot.x == r.top.x + 256, "lado a lado 1000x700: 1x (a largura limita), centralizado na vertical");
-    r = layout_compute(LAYOUT_VERTICAL, true, 640, 960);
+    r = layout_compute(LAYOUT_VERTICAL, SCALE_FILL, false, 640, 960);
     CHECK(r.top.w == 640 && r.top.h == 480 && r.bot.y == 480, "filtro suave: preenche a janela com escala fracionária (2.5x)");
-    r = layout_compute(LAYOUT_VERTICAL, true, 1000, 960);
+    r = layout_compute(LAYOUT_VERTICAL, SCALE_FILL, false, 1000, 960);
     CHECK(r.top.h == 480 && r.top.w == 640 && r.top.x == 180, "suave: a altura limita e o bloco fica centralizado na horizontal");
 
-    r = layout_compute(LAYOUT_VERTICAL, false, 512, 768);
+    r = layout_compute(LAYOUT_VERTICAL, SCALE_INTEGER, false, 512, 768);
     int tx = -1, ty = -1;
     CHECK(layout_touch(&r.bot, 256, 384 + 192, false, &tx, &ty) && tx == 128 && ty == 96, "meio da tela de baixo = (128,96)");
     CHECK(layout_touch(&r.bot, 0, 384, false, &tx, &ty) && tx == 0 && ty == 0, "canto superior esquerdo = (0,0)");
@@ -413,10 +485,10 @@ int main(void) {
     CHECK(!layout_touch(&r.bot, 300, 100, true, &tx, &ty) && tx == 150 && ty == 0, "arrastando para cima da tela: prende na borda de cima");
     CHECK(!layout_touch(&r.bot, -50, 600, true, &tx, &ty) && tx == 0 && ty == 108, "arrastando para fora pela esquerda: prende em x=0");
     CHECK(!layout_touch(&r.bot, 900, 900, true, &tx, &ty) && tx == 255 && ty == 191, "arrastando além do canto inferior direito: prende em (255,191)");
-    r = layout_compute(LAYOUT_HORIZONTAL, false, 1024, 384);
+    r = layout_compute(LAYOUT_HORIZONTAL, SCALE_INTEGER, false, 1024, 384);
     CHECK(layout_touch(&r.bot, 512 + 256, 192, false, &tx, &ty) && tx == 128 && ty == 96, "lado a lado: o toque é a tela da direita");
     CHECK(!layout_touch(&r.bot, 256, 192, false, &tx, &ty), "lado a lado: a tela da esquerda não é de toque");
-    r = layout_compute(LAYOUT_VERTICAL, true, 640, 960);
+    r = layout_compute(LAYOUT_VERTICAL, SCALE_FILL, false, 640, 960);
     CHECK(layout_touch(&r.bot, 640 - 1, 960 - 1, false, &tx, &ty) && tx == 255 && ty == 191, "escala fracionária: o último pixel da janela é (255,191)");
     CHECK(layout_touch(&r.bot, 320, 480 + 240, false, &tx, &ty) && tx == 128 && ty == 96, "escala fracionária: o centro continua no centro");
     int exact = 1;
@@ -437,7 +509,7 @@ int main(void) {
 
   puts("== caneta (mouse) do DS");
   {
-    ScreenRects r = layout_compute(LAYOUT_VERTICAL, false, 512, 768);
+    ScreenRects r = layout_compute(LAYOUT_VERTICAL, SCALE_INTEGER, false, 512, 768);
     Pen pen = {false, 0, 0};
     SDL_Event e = mmove(300, 500);
     pen_event(&pen, &e, &r.bot, 1, 1);
@@ -461,7 +533,7 @@ int main(void) {
     e = mmove(300, 600); pen_event(&pen, &e, &r.bot, 1, 1);
     CHECK(!pen.down && pen.x == 50, "depois de soltar, mover não faz nada");
     /* tela de alta densidade: o SDL dá posições em pontos e o renderizador trabalha em pixels (2x aqui) */
-    ScreenRects r2 = layout_compute(LAYOUT_VERTICAL, false, 1024, 1536);
+    ScreenRects r2 = layout_compute(LAYOUT_VERTICAL, SCALE_INTEGER, false, 1024, 1536);
     e = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 256, 576); pen_event(&pen, &e, &r2.bot, 2, 2);
     CHECK(pen.down && pen.x == 128 && pen.y == 96, "janela com escala 2x de pixels por ponto: o mesmo clique dá o mesmo toque");
     e = mbtn(SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 0, 0); pen_event(&pen, &e, &r2.bot, 2, 2);

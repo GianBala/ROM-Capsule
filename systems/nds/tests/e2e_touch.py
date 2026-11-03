@@ -29,6 +29,8 @@ try:
     if d is None:
         sys.exit("o Xephyr não subiu")
     log_path = os.path.join(work, "touch.log")
+    with open(os.path.join(work, "e2e.cfg"), "w") as cfg:
+        cfg.write("scale=integer\nfilter=sharp\n")  # o cálculo abaixo supõe escala inteira (o padrão do jogo agora é preencher, que dá o mesmo em 2x exato)
     with open(log_path, "w") as log:
         game = subprocess.Popen([binary, rom, "--save", os.path.join(work, "e2e.sav"), "--scale", "2", "--log-touch",
                                  "--config", os.path.join(work, "e2e.cfg")], stderr=log, env=dict(os.environ, DISPLAY=disp, SDL_VIDEODRIVER="x11"))

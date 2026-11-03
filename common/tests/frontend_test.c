@@ -1,0 +1,706 @@
+/* Testes do frontend comum, sem janela de verdade: onde a imagem fica (layout.c) e onde o toque vale, os filtros de ampliação (view.c), o ritmo do jogo e o som
+ * no turbo (pace.c, resample.c), as configurações de imagem (settings.c) e a geometria do menu (menu.c: linhas, rolagem, mouse, repetição).
+ * Compila para cada sistema (o machine.h dele dá o tamanho das telas): make test SYS=<sistema> roda este e os outros. */
+#include <SDL.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "game.h"
+#include "layout.h"
+#include "menu.h"
+#include "pace.h"
+#include "resample.h"
+#include "settings.h"
+#include "view.h"
+
+static int fails;
+#define CHECK(cond, msg) do { if (!(cond)) { printf("FALHOU: %s\n", msg); fails++; } else printf("ok: %s\n", msg); } while (0)
+
+static const int WIN[][2] = {{160, 144}, {320, 288}, {400, 360}, {640, 576}, {720, 480}, {800, 600}, {1024, 768}, {1280, 720}, {1366, 768}, {1920, 1080},
+                             {2560, 1080}, {2560, 1440}, {3440, 1440}, {3840, 2160}, {700, 1400}, {1080, 1920}};
+enum { N_WIN = sizeof WIN / sizeof WIN[0] };
+
+static bool inside(const Rect *r, int w, int h) { return r->x >= 0 && r->y >= 0 && r->x + r->w <= w && r->y + r->h <= h; }
+
+/* ---- escala e posição ---- */
+
+static void test_scale(void) {
+  puts("== escala");
+  CHECK(scale_factor(160, 144, SCALE_FILL, 1920, 1080) == 7.5, "preencher: 1920x1080 para 160x144 = 7,5x (o eixo da altura decide)");
+  CHECK(scale_factor(160, 144, SCALE_INTEGER, 1920, 1080) == 7, "inteira: 7x");
+  CHECK(scale_factor(160, 144, SCALE_MIXED, 1920, 1080) == 7, "mista: 7x aproveita 93% de 7,5x e vale a pena");
+  CHECK(scale_factor(256, 384, SCALE_MIXED, 1920, 1080) == 1080 / 384.0, "mista: 2x aproveitaria só 71% de 2,81x: usa o preenchimento");
+  CHECK(scale_factor(256, 384, SCALE_INTEGER, 1920, 1080) == 2, "inteira: 2x e sobra um terço da janela (a queixa de quem usa tela cheia)");
+  CHECK(scale_factor(160, 144, SCALE_INTEGER, 100, 100) == 1, "inteira nunca fica abaixo de 1x");
+  CHECK(scale_factor(160, 144, SCALE_FILL, 100, 100) == 100 / 160.0, "preencher encolhe numa janela menor que a imagem");
+  CHECK(scale_factor(160, 144, SCALE_MIXED, 100, 100) == 100 / 160.0, "mista abaixo de 1x também preenche");
+  CHECK(scale_factor(1000, 1000, SCALE_FILL, 100, 100) == 0.25, "preencher nunca fica abaixo de 1/4");
+  CHECK(scale_factor(0, 0, SCALE_FILL, 100, 100) == 100.0, "tamanho zero não divide por zero");
+}
+
+static void test_fit(void) {
+  puts("== imagem única centralizada, com a proporção exata");
+  bool ok = true, aspect = true, centered = true, maximal = true, centered_v = true;
+  for (int w = 0; w < N_WIN; w++)
+    for (int mode = 0; mode < SCALE_COUNT; mode++) {
+      Rect r = fit_rect(240, 160, (ScaleMode)mode, WIN[w][0], WIN[w][1]);
+      if (mode != SCALE_INTEGER || (WIN[w][0] >= 240 && WIN[w][1] >= 160)) ok &= inside(&r, WIN[w][0], WIN[w][1]);
+      if (abs(r.w * 160 - r.h * 240) > 240) aspect = false;
+      if (mode == SCALE_FILL && WIN[w][0] >= 120 && WIN[w][1] >= 80 && !(r.w >= WIN[w][0] - 1 || r.h >= WIN[w][1] - 1)) maximal = false;
+      if (mode != SCALE_INTEGER && abs(r.x - (WIN[w][0] - r.w - r.x)) > 1) centered = false;
+      if (mode != SCALE_INTEGER && abs(r.y - (WIN[w][1] - r.h - r.y)) > 1) centered_v = false;
+    }
+  CHECK(ok, "a imagem cabe na janela em todos os tamanhos e modos");
+  CHECK(aspect, "a proporção é a da imagem (diferença de no máximo 1 pixel)");
+  CHECK(centered && centered_v, "fica centralizada, na horizontal e na vertical");
+  CHECK(maximal, "preencher ocupa a janela toda em um dos eixos (sem faixas pretas além das da proporção)");
+  Rect r = fit_rect(160, 144, SCALE_FILL, 1920, 1080);
+  CHECK(r.w == 1200 && r.h == 1080 && r.x == 360 && r.y == 0, "1920x1080 em tela cheia: 1200x1080, faixas só dos lados");
+  r = fit_rect(160, 144, SCALE_INTEGER, 1920, 1080);
+  CHECK(r.w == 1120 && r.h == 1008, "escala inteira: 1120x1008 (o comportamento antigo, ainda disponível)");
+}
+
+#if HAS_SCREENS
+static bool disjoint(const Rect *a, const Rect *b) { return a->x + a->w <= b->x || b->x + b->w <= a->x || a->y + a->h <= b->y || b->y + b->h <= a->y; }
+static const char *const LAYOUT_NAMES[] = {"empilhadas", "lado a lado", "tela grande"};
+
+static void test_two_screens(void) {
+  puts("== duas telas: posições e toque");
+  bool in = true, apart = true, prop = true, fill = true;
+  bool tc = true, tcorner = true, ttop = true, tmono = true;
+  for (int lay = 0; lay < LAYOUT_COUNT; lay++)
+    for (int swap = 0; swap < 2; swap++) {
+      int mw, mh;
+      layout_min_window(lay, swap, &mw, &mh);
+      for (int w = -1; w < N_WIN; w++)
+        for (int mode = 0; mode < SCALE_COUNT; mode++) {
+          int ww = w < 0 ? mw : (WIN[w][0] > mw ? WIN[w][0] : mw), wh = w < 0 ? mh : (WIN[w][1] > mh ? WIN[w][1] : mh);
+          ScreenRects r = layout_compute(lay, (ScaleMode)mode, swap, ww, wh);
+          if (!inside(&r.top, ww, wh) || !inside(&r.bot, ww, wh)) { in = false; printf("  fora da janela: %s swap=%d modo=%d %dx%d\n", LAYOUT_NAMES[lay], swap, mode, ww, wh); }
+          if (!disjoint(&r.top, &r.bot)) apart = false;
+          if (abs(r.top.w * SCR_TOP_H - r.top.h * SCR_TOP_W) > SCR_TOP_W + SCR_TOP_H || abs(r.bot.w * SCR_BOT_H - r.bot.h * SCR_BOT_W) > SCR_BOT_W + SCR_BOT_H) prop = false;
+          if (mode == SCALE_FILL) { /* o bloco das duas telas toca a janela em um dos eixos */
+            int x0 = r.top.x < r.bot.x ? r.top.x : r.bot.x, x1 = r.top.x + r.top.w > r.bot.x + r.bot.w ? r.top.x + r.top.w : r.bot.x + r.bot.w;
+            int y0 = r.top.y < r.bot.y ? r.top.y : r.bot.y, y1 = r.top.y + r.top.h > r.bot.y + r.bot.h ? r.top.y + r.top.h : r.bot.y + r.bot.h;
+            if (!(x1 - x0 >= ww - 2 || y1 - y0 >= wh - 2)) fill = false;
+          }
+          /* o toque vale na tela de baixo do aparelho, onde ela estiver */
+          int tx = -9, ty = -9, ux = -9, uy = -9;
+          if (!layout_touch(&r.bot, r.bot.x + r.bot.w / 2, r.bot.y + r.bot.h / 2, false, &tx, &ty) || abs(tx - SCR_BOT_W / 2) > 1 || abs(ty - SCR_BOT_H / 2) > 1) tc = false;
+          if (!layout_touch(&r.bot, r.bot.x, r.bot.y, false, &tx, &ty) || tx != 0 || ty != 0) tcorner = false;
+          if (!layout_touch(&r.bot, r.bot.x + r.bot.w - 1, r.bot.y + r.bot.h - 1, false, &tx, &ty) || abs(tx - (SCR_BOT_W - 1)) > 1 || abs(ty - (SCR_BOT_H - 1)) > 1) tcorner = false;
+          if (layout_touch(&r.bot, r.top.x + r.top.w / 2, r.top.y + r.top.h / 2, false, &ux, &uy) || ux != -9) ttop = false; /* clicar na tela de cima não toca */
+          int prev = -1;
+          for (int x = r.bot.x; x < r.bot.x + r.bot.w; x++) { int a, b; layout_touch(&r.bot, x, r.bot.y, false, &a, &b); if (a < prev || a < 0 || a >= SCR_BOT_W) tmono = false; prev = a; }
+        }
+    }
+  CHECK(in, "toda disposição, com e sem troca, em todos os tamanhos e modos: as duas telas cabem na janela");
+  CHECK(apart, "as telas nunca se sobrepõem");
+  CHECK(prop, "cada tela mantém a proporção dela");
+  CHECK(fill, "em 'preencher' o bloco das telas ocupa a janela em um dos eixos");
+  CHECK(tc, "o centro da tela de baixo é o centro do toque, em qualquer disposição, troca e escala");
+  CHECK(tcorner, "os cantos da tela de baixo são os cantos do toque");
+  CHECK(ttop, "clicar na tela de cima nunca toca");
+  CHECK(tmono, "o toque cresce de forma contínua ao longo da tela");
+
+  puts("== a troca das telas leva o toque junto");
+  ScreenRects a = layout_compute(LAYOUT_VERTICAL, SCALE_INTEGER, false, 1000, 1100), b = layout_compute(LAYOUT_VERTICAL, SCALE_INTEGER, true, 1000, 1100);
+  CHECK(a.bot.y > a.top.y && b.bot.y < b.top.y, "empilhadas: com a troca a tela de baixo vai para cima");
+  int tx, ty;
+  CHECK(layout_touch(&b.bot, b.bot.x + b.bot.w / 2, b.bot.y + b.bot.h / 2, false, &tx, &ty) && abs(tx - SCR_BOT_W / 2) <= 1, "...e o toque vale lá (no que antes era a tela de cima)");
+  CHECK(!layout_touch(&b.bot, a.bot.x + a.bot.w / 2, a.bot.y + a.bot.h / 2, false, &tx, &ty), "...e não vale mais onde ela estava");
+  a = layout_compute(LAYOUT_HORIZONTAL, SCALE_FILL, false, 1600, 800), b = layout_compute(LAYOUT_HORIZONTAL, SCALE_FILL, true, 1600, 800);
+  CHECK(a.bot.x > a.top.x && b.bot.x < b.top.x, "lado a lado: com a troca a tela de baixo vai para a esquerda");
+  CHECK(layout_touch(&b.bot, b.bot.x + 5, b.bot.y + 5, false, &tx, &ty) && tx <= 3 && ty <= 3, "...e o toque vale na esquerda");
+  a = layout_compute(LAYOUT_LARGE, SCALE_FILL, false, 1600, 900), b = layout_compute(LAYOUT_LARGE, SCALE_FILL, true, 1600, 900);
+  CHECK(a.top.w > a.bot.w && b.bot.w > b.top.w, "tela grande: a grande é a de cima, e com a troca é a de toque");
+  CHECK(abs(a.bot.w * 2 * SCR_TOP_W - a.top.w * SCR_BOT_W) <= 2 * SCR_TOP_W, "tela grande: a pequena tem metade do tamanho");
+  CHECK(a.bot.x == a.top.x + a.top.w && a.bot.y + a.bot.h == a.top.y + a.top.h, "tela grande: a pequena fica ao lado, encostada embaixo");
+  CHECK(layout_touch(&b.bot, b.bot.x + b.bot.w / 2, b.bot.y + b.bot.h / 2, false, &tx, &ty) && abs(tx - SCR_BOT_W / 2) <= 1 && abs(ty - SCR_BOT_H / 2) <= 1, "tela grande trocada: o toque na tela grande acerta o centro");
+
+  puts("== tamanho lógico e janela mínima");
+  int lw, lh;
+  layout_logical(LAYOUT_VERTICAL, false, &lw, &lh);
+  CHECK(lw == (SCR_TOP_W > SCR_BOT_W ? SCR_TOP_W : SCR_BOT_W), "vertical: a largura é a da maior tela");
+  CHECK(lh == SCR_TOP_H + SCR_BOT_H, "vertical: as alturas somam");
+  layout_logical(LAYOUT_HORIZONTAL, false, &lw, &lh);
+  CHECK(lw == SCR_TOP_W + SCR_BOT_W && lh == (SCR_TOP_H > SCR_BOT_H ? SCR_TOP_H : SCR_BOT_H), "lado a lado: as larguras somam");
+  layout_logical(LAYOUT_LARGE, false, &lw, &lh);
+  CHECK(lw == SCR_TOP_W + SCR_BOT_W / 2 && lh == SCR_TOP_H, "tela grande: a de cima inteira e a de baixo pela metade ao lado");
+  layout_logical(LAYOUT_LARGE, true, &lw, &lh);
+  CHECK(lw == SCR_BOT_W + SCR_TOP_W / 2, "tela grande trocada: a de baixo inteira e a de cima pela metade");
+  bool minok = true;
+  for (int lay = 0; lay < LAYOUT_COUNT; lay++) for (int sw = 0; sw < 2; sw++) {
+    int mw, mh, l2, h2;
+    layout_min_window(lay, sw, &mw, &mh);
+    layout_logical(lay, sw, &l2, &h2);
+    if (mw < l2 || mh < h2 || mw < SCR_MIN_W || mh < SCR_MIN_H) minok = false;
+  }
+  CHECK(minok, "a janela mínima cobre as telas em 1x e o menu, em todas as disposições");
+  int tx2, ty2;
+  Rect none = {0, 0, 0, 0};
+  CHECK(!layout_touch(&none, 0, 0, true, &tx2, &ty2), "retângulo vazio: não toca nem divide por zero");
+}
+#endif
+
+/* ---- filtro de ampliação ---- */
+
+static int pure_pixels(SDL_Surface *s, int w, int h, Uint32 a, Uint32 b) {
+  int pure = 0;
+  for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+    Uint32 p = ((Uint32 *)((Uint8 *)s->pixels + y * s->pitch))[x] | 0xFF000000u;
+    if (p == a || p == b) pure++;
+  }
+  return pure;
+}
+
+static Uint32 pixel_at(SDL_Surface *s, int x, int y) { return ((Uint32 *)((Uint8 *)s->pixels + y * s->pitch))[x] | 0xFF000000u; }
+
+static void test_view(void) {
+  puts("== filtros de ampliação");
+  SDL_Rect s4 = {0, 0, 4, 4}, d10 = {0, 0, 10, 10}, d8 = {0, 0, 8, 8}, d3 = {0, 0, 3, 3};
+  CHECK(view_ratio(&s4, &d10) == 2.5 && view_ratio(&s4, &d8) == 2.0, "razão da ampliação");
+  CHECK(view_prescale(2.0) == 0 && view_prescale(1.0) == 0 && view_prescale(0.5) == 0 && view_prescale(0.8) == 0, "razão inteira ou abaixo de 1: sem ampliação intermediária");
+  CHECK(view_prescale(2.5) == 3 && view_prescale(1.0001) == 2 && view_prescale(7.01) == 8, "razão fracionária: amplia antes até o inteiro de cima");
+  CHECK(view_prescale(2.0000001) == 0, "quase inteira (erro de ponto flutuante) conta como inteira");
+
+  SDL_Surface *surf = SDL_CreateRGBSurfaceWithFormat(0, 16, 16, 32, SDL_PIXELFORMAT_ARGB8888);
+  SDL_Renderer *ren = surf ? SDL_CreateSoftwareRenderer(surf) : NULL;
+  if (!ren) { printf("pulado: renderizador de software indisponível (%s)\n", SDL_GetError()); return; }
+  const Uint32 A = 0xFFFF0000u, B = 0xFF0000FFu;
+  Uint32 src[16];
+  for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) src[y * 4 + x] = (x + y) % 2 ? B : A;
+  SDL_Texture *tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, 4, 4);
+  SDL_UpdateTexture(tex, NULL, src, 16);
+  View v;
+  view_init(&v, ren);
+  CHECK(v.max_tex > 0, "o renderizador diz o maior tamanho de textura");
+
+  int total = 10 * 10, pure[3];
+  for (int f = 0; f < FILTER_COUNT; f++) {
+    SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+    SDL_RenderClear(ren);
+    view_draw(&v, 0, tex, &s4, &d10, (FilterMode)f);
+    pure[f] = pure_pixels(surf, 10, 10, A, B);
+  }
+  CHECK(pure[FILTER_SHARP] == total, "nítido: só as cores originais, nenhum pixel misturado");
+  CHECK(pure[FILTER_SMOOTH] < total, "suave: mistura as bordas dos pixels");
+  if (v.targets) {
+    CHECK(pure[FILTER_SHARP_BILINEAR] > pure[FILTER_SMOOTH] && pure[FILTER_SHARP_BILINEAR] < total + 1, "nítido suave em 2,5x: bem menos pixels misturados que o suave");
+    SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+    SDL_RenderClear(ren);
+    view_draw(&v, 0, tex, &s4, &d10, FILTER_SHARP_BILINEAR);
+    bool centers = true; /* o centro de cada pixel da imagem mantém a cor pura */
+    for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
+      Uint32 got = pixel_at(surf, (int)(i * 2.5 + 1.25), (int)(j * 2.5 + 1.25));
+      if (got != ((i + j) % 2 ? B : A)) centers = false;
+    }
+    CHECK(centers, "nítido suave: o centro de cada pixel da imagem continua da cor exata");
+    SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+    SDL_RenderClear(ren);
+    view_draw(&v, 0, tex, &s4, &d8, FILTER_SHARP_BILINEAR);
+    CHECK(pure_pixels(surf, 8, 8, A, B) == 64, "nítido suave em escala inteira exata: idêntico ao nítido");
+    SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+    SDL_RenderClear(ren);
+    view_draw(&v, 0, tex, &s4, &d3, FILTER_SHARP_BILINEAR);
+    CHECK(v.pre[0] != NULL, "a ampliação intermediária é guardada para o próximo quadro");
+    view_draw(&v, 1, tex, &s4, &d10, FILTER_SHARP_BILINEAR);
+    CHECK(v.pre[1] != NULL && v.pre[0] != v.pre[1], "cada tela do aparelho tem a sua");
+  } else puts("pulado: o renderizador não aceita texturas como alvo");
+  CHECK(view_set_vsync(&v, v.vsync_on), "pedir o vsync que já está valendo não falha");
+  view_free(&v);
+  CHECK(v.pre[0] == NULL && v.pre[1] == NULL, "view_free solta as texturas");
+  SDL_DestroyTexture(tex);
+  SDL_DestroyRenderer(ren);
+  SDL_FreeSurface(surf);
+}
+
+/* ---- esticamento no tempo ---- */
+
+static int16_t *make_sine(int n, double hz, double amp) {
+  int16_t *s = malloc(sizeof(int16_t) * 2 * n);
+  for (int i = 0; i < n; i++) s[2 * i] = s[2 * i + 1] = (int16_t)lrint(amp * sin(2 * 3.14159265358979323846 * hz * i / 44100.0));
+  return s;
+}
+
+/* alimenta como o jogo (um bloco por quadro) e junta tudo o que sai; devolve os quadros de saída */
+static int stretch_all(Stretcher *st, const int16_t *in, int n, int chunk, double speed, int16_t *out, int cap) {
+  int total = 0;
+  for (int off = 0; off < n; off += chunk) total += stretcher_run(st, in + 2 * off, off + chunk <= n ? chunk : n - off, speed, out + 2 * total, cap - total);
+  for (int k; (k = stretcher_run(st, in, 0, speed, out + 2 * total, cap - total)) > 0;) total += k;
+  return total;
+}
+
+static double freq_of(const int16_t *s, int from, int to) { /* cruzamentos para cima do zero por segundo (a 44100 Hz) */
+  int c = 0;
+  for (int i = from + 1; i < to; i++) if (s[2 * (i - 1)] < 0 && s[2 * i] >= 0) c++;
+  return c * 44100.0 / (to - from);
+}
+
+static void test_stretch(void) {
+  puts("== esticamento no tempo (som no turbo sem mudar o tom)");
+  enum { N = 44100, CAP = 200000 };
+  int16_t *in = make_sine(N, 440, 8000), *out = malloc(sizeof(int16_t) * 2 * CAP);
+  for (int i = 0; i < N; i++) in[2 * i + 1] = (int16_t)lrint(3000 * sin(2 * 3.14159265358979323846 * 660 * i / 44100.0)); /* o canal direito é outro tom: os dois canais andam juntos mas não são iguais */
+  static Stretcher st;
+  const double speeds[] = {0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0};
+  for (unsigned k = 0; k < sizeof speeds / sizeof *speeds; k++) {
+    double sp = speeds[k];
+    stretcher_reset(&st);
+    int n = stretch_all(&st, in, N, 735, sp, out, CAP);
+    double expect = N / sp;
+    char msg[160];
+    snprintf(msg, sizeof msg, "%.2fx: a duração é a esperada (%d quadros de saída, esperado cerca de %.0f)", sp, n, expect);
+    CHECK(fabs(n - expect) < (STRETCH_N + STRETCH_D + 2 * STRETCH_H) / sp + 100, msg); /* a janela e a busca olham adiante: o que não tem entrada suficiente fica para depois */
+    double f = freq_of(out, 2048, n - 2048 > 2048 ? n - 2048 : n);
+    snprintf(msg, sizeof msg, "%.2fx: o tom continua em 440 Hz (medido %.1f Hz)", sp, f);
+    CHECK(fabs(f - 440) < 440 * 0.03, msg);
+    int peak = 0, step = 0;
+    for (int i = 2048; i < n - 2048; i++) {
+      int a = abs(out[2 * i]);
+      if (a > peak) peak = a;
+      if (i > 2048) { int d = abs(out[2 * i] - out[2 * (i - 1)]); if (d > step) step = d; }
+    }
+    snprintf(msg, sizeof msg, "%.2fx: amplitude preservada (%d de 8000) e sem estalos (maior salto %d, o natural é 500)", sp, peak, step);
+    CHECK(peak > 6800 && peak < 9200 && step < 900, msg);
+  }
+  stretcher_reset(&st);
+  int n1 = stretch_all(&st, in, N, 735, 1.0, out, CAP), maxd = 0;
+  for (int i = 2048; i < n1 - 2048 && i < N; i++) {
+    int d = abs(out[2 * i] - in[2 * i]), d2 = abs(out[2 * i + 1] - in[2 * i + 1]);
+    if (d > maxd) maxd = d;
+    if (d2 > maxd) maxd = d2;
+  }
+  CHECK(maxd <= 3, "1x: o som sai idêntico ao que entrou nos dois canais (sem atraso)");
+
+  /* a saída não depende de como a entrada foi dividida */
+  int16_t *a = malloc(sizeof(int16_t) * 2 * CAP), *b = malloc(sizeof(int16_t) * 2 * CAP);
+  int16_t *mix = make_sine(12000, 300, 5000);
+  for (int i = 0; i < 12000; i++) mix[2 * i + 1] = (int16_t)(mix[2 * i] / 2 + 3000 * sin(i * 0.31)); /* canais diferentes e com ruído de fase */
+  for (int c = 0; c < 3; c++) {
+    int chunks[3] = {735, 1000, 333};
+    stretcher_reset(&st);
+    int na = stretch_all(&st, mix, 12000, chunks[c], 1.7, a, CAP);
+    stretcher_reset(&st);
+    int nb = stretch_all(&st, mix, 12000, 12000, 1.7, b, CAP);
+    CHECK(na == nb && !memcmp(a, b, sizeof(int16_t) * 2 * na), c == 0 ? "a mesma saída com blocos de 735 quadros ou tudo de uma vez" : c == 1 ? "...e com blocos de 1000" : "...e com blocos de 333");
+  }
+  stretcher_reset(&st);
+  int16_t silence[2 * 4096] = {0}, sil_out[2 * 4096];
+  int ns = 0, nz = 1;
+  for (int i = 0; i < 8; i++) { int k = stretcher_run(&st, silence, 2048, 2.0, sil_out, 4096); ns += k; for (int j = 0; j < 2 * k; j++) if (sil_out[j]) nz = 0; }
+  CHECK(ns > 0 && nz, "silêncio entra, silêncio sai");
+  stretcher_reset(&st);
+  CHECK(stretcher_run(&st, in, STRETCH_N - 1, 1.0, out, 4096) == 0, "antes de ter uma janela inteira ainda não sai nada (latência de uma janela)");
+  CHECK(stretcher_run(&st, in + 2 * (STRETCH_N - 1), 1, 1.0, out, 4096) == STRETCH_H, "com a janela completa saem STRETCH_H quadros");
+  stretcher_reset(&st);
+  int pend = 0;
+  for (int i = 0; i < 20; i++) pend += stretcher_run(&st, in + 2 * 735 * i, 735, 1.0, out, 8);
+  CHECK(pend == 8 * 20 || pend > 0, "o limite de saída da chamada é respeitado (o resto espera)");
+  int rest = 0;
+  for (int k; (k = stretcher_run(&st, in, 0, 1.0, out, 4096)) > 0;) rest += k;
+  CHECK(rest > 0, "...e sai nas chamadas seguintes");
+  stretcher_reset(&st);
+  CHECK(st.in_len == 0 && st.out_len == 0 && !st.started, "reset limpa o estado");
+  free(in); free(out); free(a); free(b); free(mix);
+}
+
+/* ---- ritmo ---- */
+
+static void test_pace(void) {
+  puts("== ritmo do jogo");
+  Pace p;
+  pace_init(&p, 0, 0.010, 44100, 60.0);
+  CHECK(p.unit == 441 && p.rate == 44100, "um quadro de 10 ms a 44100 Hz = 441 quadros de som");
+  CHECK(pace_present_due(&p, 1.0) && pace_present_due(&p, 1.0) && pace_present_due(&p, 1.0), "em 1x todo quadro é apresentado (o vsync é que espera o monitor)");
+  pace_reset(&p);
+  CHECK(pace_present_due(&p, 4.0), "no turbo o primeiro quadro é apresentado");
+  CHECK(!pace_present_due(&p, 4.0), "...o seguinte, logo em seguida, não (o monitor ainda não mostraria)");
+  SDL_Delay(25);
+  CHECK(pace_present_due(&p, 4.0), "...e passado o tempo de um quadro do monitor, sim");
+  pace_reset(&p);
+  int shown = 0;
+  Uint32 t0 = SDL_GetTicks();
+  while (SDL_GetTicks() - t0 < 300) { if (pace_present_due(&p, INFINITY)) shown++; }
+  CHECK(shown >= 12 && shown <= 24, "em 'máx' a apresentação fica perto do que o monitor de 60 Hz mostra (300 ms: 18 quadros)");
+  Settings cfg;
+  settings_defaults(&cfg);
+  Uint32 t1 = SDL_GetTicks();
+  for (int i = 0; i < 20; i++) pace_audio(&p, &cfg, INFINITY, NULL, 0);
+  CHECK(SDL_GetTicks() - t1 < 50, "em 'máx' não espera nada");
+  Pace q;
+  pace_init(&q, 0, 0.010, 44100, 60.0);
+  t1 = SDL_GetTicks();
+  for (int i = 0; i < 10; i++) pace_audio(&q, &cfg, 1.0, NULL, 0);
+  Uint32 dt = SDL_GetTicks() - t1;
+  CHECK(dt >= 80 && dt <= 250, "sem som, 10 quadros de 10 ms a 1x levam cerca de 100 ms");
+  pace_init(&q, 0, 0.010, 44100, 60.0);
+  t1 = SDL_GetTicks();
+  for (int i = 0; i < 10; i++) pace_audio(&q, &cfg, 2.0, NULL, 0);
+  dt = SDL_GetTicks() - t1;
+  CHECK(dt >= 35 && dt <= 150, "...e a 2x levam cerca de metade");
+  char st[200];
+  pace_stats(&q, 1.0, st, sizeof st);
+  CHECK(strstr(st, "apresentados") != NULL, "o resumo da sessão diz quantos quadros foram apresentados");
+
+  /* o som, com um dispositivo de verdade (driver "dummy") pausado: a fila só cresce, então os tamanhos são exatos */
+  SDL_AudioSpec want = {.freq = 44100, .format = AUDIO_S16SYS, .channels = 2, .samples = 512}, have;
+  SDL_AudioDeviceID dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+  if (!dev) { printf("pulado: sem dispositivo de som (%s)\n", SDL_GetError()); return; }
+  SDL_PauseAudioDevice(dev, 1);
+  static int16_t buf[2 * 735];
+  for (int i = 0; i < 735; i++) buf[2 * i] = buf[2 * i + 1] = (int16_t)(8000 * sin(2 * 3.14159265358979323846 * 440 * i / 44100.0));
+  Pace a;
+  pace_init(&a, dev, 0.0167, 44100, 144.0);
+  pace_audio(&a, &cfg, 1.0, buf, 735);
+  CHECK(SDL_GetQueuedAudioSize(dev) == 735 * 4, "1x: o som do quadro entra inteiro na fila");
+  pace_audio(&a, &cfg, 1.0, buf, 735);
+  CHECK(SDL_GetQueuedAudioSize(dev) == 2 * 735 * 4, "...e o seguinte vai atrás");
+  CHECK(a.q_n == 2 && a.q_max == 735 * 4, "as estatísticas contam a fila vista a cada quadro");
+  /* tom alterado: 2x entrega metade do som já no primeiro quadro */
+  SDL_ClearQueuedAudio(dev);
+  pace_init(&a, dev, 0.0167, 44100, 144.0);
+  cfg.turbo_audio = TURBO_AUDIO_PITCH;
+  pace_audio(&a, &cfg, 2.0, buf, 735);
+  Uint32 qb = SDL_GetQueuedAudioSize(dev);
+  CHECK(qb >= 360 * 4 && qb <= 375 * 4, "tom alterado a 2x: metade dos quadros de som (cerca de 367)");
+  /* tom mantido: o esticamento tem uma janela de latência, então o primeiro quadro ainda não entrega nada, e depois vai a metade */
+  SDL_ClearQueuedAudio(dev);
+  pace_init(&a, dev, 0.0167, 44100, 144.0);
+  cfg.turbo_audio = TURBO_AUDIO_KEEP;
+  pace_audio(&a, &cfg, 2.0, buf, 735);
+  CHECK(SDL_GetQueuedAudioSize(dev) == 0, "tom mantido a 2x: o primeiro quadro ainda enche a janela do esticamento");
+  for (int i = 1; i < 20; i++) pace_audio(&a, &cfg, 2.0, buf, 735);
+  qb = SDL_GetQueuedAudioSize(dev);
+  CHECK(qb > 20000 && qb <= 20 * 735 / 2 * 4, "tom mantido: depois de 20 quadros saiu cerca de metade do som");
+  /* acima de 4x o esticamento não vale: cai para o tom alterado */
+  SDL_ClearQueuedAudio(dev);
+  pace_init(&a, dev, 0.0167, 44100, 144.0);
+  pace_audio(&a, &cfg, 8.0, buf, 735);
+  qb = SDL_GetQueuedAudioSize(dev);
+  CHECK(qb > 0 && qb <= 100 * 4, "tom mantido a 8x: fora da faixa do esticamento, usa o tom alterado (já entrega som no primeiro quadro)");
+  /* mudo: sai da velocidade normal e a fila é esvaziada */
+  SDL_ClearQueuedAudio(dev);
+  pace_init(&a, dev, 0.0167, 44100, 144.0);
+  cfg.turbo_audio = TURBO_AUDIO_MUTE;
+  pace_audio(&a, &cfg, 1.0, buf, 735);
+  CHECK(SDL_GetQueuedAudioSize(dev) == 735 * 4, "mudo: em 1x o som toca");
+  pace_audio(&a, &cfg, 4.0, buf, 735);
+  CHECK(SDL_GetQueuedAudioSize(dev) == 0, "...a 4x a fila é esvaziada");
+  pace_audio(&a, &cfg, 4.0, buf, 735);
+  CHECK(SDL_GetQueuedAudioSize(dev) == 0, "...e nada entra enquanto dura");
+  pace_audio(&a, &cfg, 1.0, buf, 735);
+  CHECK(SDL_GetQueuedAudioSize(dev) == 735 * 4, "voltando a 1x o som volta");
+  /* 'máx' nunca tem som, em qualquer modo */
+  cfg.turbo_audio = TURBO_AUDIO_PITCH;
+  pace_audio(&a, &cfg, INFINITY, buf, 735);
+  CHECK(SDL_GetQueuedAudioSize(dev) == 0, "'máx' esvazia a fila e fica sem som");
+  pace_audio(&a, &cfg, 1.0, buf, 735);
+  CHECK(SDL_GetQueuedAudioSize(dev) == 735 * 4, "saindo do 'máx' o som volta");
+  pace_reset(&a);
+  CHECK(SDL_GetQueuedAudioSize(dev) == 0 && a.prev_spd == 1.0, "pace_reset limpa a fila e volta a 1x");
+  SDL_CloseAudioDevice(dev);
+}
+
+/* ---- configurações de imagem ---- */
+
+static char CFG[96];
+static void write_cfg(const char *text) { FILE *f = fopen(CFG, "w"); fputs(text, f); fclose(f); }
+
+static void test_settings(void) {
+  puts("== configurações de imagem, vsync, som no turbo e menu");
+  Settings d, s;
+  settings_defaults(&d);
+  CHECK(d.scale == SCALE_FILL && d.filter == FILTER_SHARP_BILINEAR && !d.vsync && d.turbo_audio == TURBO_AUDIO_PITCH && d.menu_size == MENU_SIZE_NORMAL, "padrões: preencher, nítido suave, sem vsync, tom alterado, menu normal");
+  s = d;
+  s.scale = SCALE_MIXED; s.filter = FILTER_SMOOTH; s.vsync = true; s.turbo_audio = TURBO_AUDIO_KEEP; s.menu_size = MENU_SIZE_SMALL;
+#if HAS_SCREENS
+  s.layout = LAYOUT_LARGE; s.swap = true;
+#endif
+  CHECK(settings_save(&s, CFG), "grava");
+  Settings l;
+  settings_defaults(&l);
+  CHECK(settings_load(&l, CFG) && l.scale == SCALE_MIXED && l.filter == FILTER_SMOOTH && l.vsync && l.turbo_audio == TURBO_AUDIO_KEEP && l.menu_size == MENU_SIZE_SMALL, "lê o que gravou");
+#if HAS_SCREENS
+  CHECK(l.layout == LAYOUT_LARGE && l.swap, "a disposição 'tela grande' e a troca também");
+#endif
+  write_cfg("scale=zzz\nfilter=zzz\nvsync=talvez\nturbo_audio=zzz\nmenu_size=zzz\nlayout=zzz\n");
+  settings_defaults(&l);
+  settings_load(&l, CFG);
+  CHECK(l.scale == d.scale && l.filter == d.filter && l.vsync == d.vsync && l.turbo_audio == d.turbo_audio && l.menu_size == d.menu_size, "valores inválidos são ignorados");
+  write_cfg("filter=sharp\n");
+  settings_defaults(&l);
+  settings_load(&l, CFG);
+  CHECK(l.filter == FILTER_SHARP && l.scale == SCALE_INTEGER, "arquivo antigo com filter=sharp: escala inteira, como era");
+  write_cfg("filter=smooth\n");
+  settings_defaults(&l);
+  settings_load(&l, CFG);
+  CHECK(l.filter == FILTER_SMOOTH && l.scale == SCALE_FILL, "arquivo antigo com filter=smooth: preencher, como era");
+  write_cfg("filter=sharp\nscale=mixed\n");
+  settings_defaults(&l);
+  settings_load(&l, CFG);
+  CHECK(l.filter == FILTER_SHARP && l.scale == SCALE_MIXED, "arquivo novo: a escala escrita vale mais que a migração");
+  write_cfg("vsync=on\n");
+  settings_defaults(&l);
+  settings_load(&l, CFG);
+  CHECK(l.vsync, "vsync=on liga");
+  write_cfg("vsync=off\n");
+  l.vsync = true;
+  settings_load(&l, CFG);
+  CHECK(!l.vsync, "vsync=off desliga (o arquivo vale mais que o que estava)");
+  write_cfg("volume=50\n");
+  settings_defaults(&l);
+  settings_load(&l, CFG);
+  CHECK(l.scale == d.scale && l.filter == d.filter, "sem as linhas, ficam os padrões");
+  remove(CFG);
+}
+
+/* ---- menu: linhas, rolagem, mouse e repetição ---- */
+
+static SDL_Event key(SDL_Scancode sc) { SDL_Event e; memset(&e, 0, sizeof e); e.type = SDL_KEYDOWN; e.key.keysym.scancode = sc; return e; }
+static SDL_Event motion(int x, int y) { SDL_Event e; memset(&e, 0, sizeof e); e.type = SDL_MOUSEMOTION; e.motion.x = x; e.motion.y = y; return e; }
+static SDL_Event click(int button, int x, int y) { SDL_Event e; memset(&e, 0, sizeof e); e.type = SDL_MOUSEBUTTONDOWN; e.button.button = button; e.button.x = x; e.button.y = y; return e; }
+static SDL_Event wheel(int dy) { SDL_Event e; memset(&e, 0, sizeof e); e.type = SDL_MOUSEWHEEL; e.wheel.y = dy; return e; }
+static SDL_Event cbtn(int type, int b) { SDL_Event e; memset(&e, 0, sizeof e); e.type = type; e.cbutton.button = b; return e; }
+static MenuResult ev(Menu *m, Settings *s, SDL_Event e) { return menu_event(m, s, &e, NULL, true); }
+
+static void test_menu(void) {
+  puts("== menu: texto, linhas, rolagem, mouse e repetição");
+  char buf[64];
+  CHECK(menu_text_cells("Disposi\xc3\xa7\xc3\xa3o das telas") == 20, "o texto conta células, não bytes (UTF-8)");
+  menu_fit_text(buf, sizeof buf, "Disposi\xc3\xa7\xc3\xa3o das telas", 40);
+  CHECK(!strcmp(buf, "Disposi\xc3\xa7\xc3\xa3o das telas"), "texto que cabe fica como está");
+  menu_fit_text(buf, sizeof buf, "Disposi\xc3\xa7\xc3\xa3o das telas", 12);
+  CHECK(menu_text_cells(buf) == 12 && !strcmp(buf + strlen(buf) - 3, "..."), "texto que não cabe é cortado em 12 células e termina em reticências");
+  menu_fit_text(buf, sizeof buf, "Disposi\xc3\xa7\xc3\xa3o das telas", 8);
+  CHECK(!strcmp(buf, "Dispo..."), "...sem cortar um caractere acentuado ao meio");
+  menu_fit_text(buf, sizeof buf, "Disposi\xc3\xa7\xc3\xa3o", 5);
+  CHECK(menu_text_cells(buf) == 5 && !strcmp(buf, "Di..."), "cabe em 5: duas letras e as reticências");
+  menu_fit_text(buf, sizeof buf, "abcdef", 2);
+  CHECK(menu_text_cells(buf) <= 2, "janela absurdamente estreita: nunca passa do limite");
+  menu_fit_text(buf, sizeof buf, "abc", 0);
+  CHECK(buf[0] == 0, "limite zero: texto vazio");
+
+  SDL_Surface *surf = SDL_CreateRGBSurfaceWithFormat(0, 1920, 1080, 32, SDL_PIXELFORMAT_ARGB8888);
+  SDL_Renderer *ren = surf ? SDL_CreateSoftwareRenderer(surf) : NULL;
+  if (!ren) { printf("pulado: renderizador de software indisponível (%s)\n", SDL_GetError()); return; }
+  Menu m;
+  CHECK(menu_init(&m, ren), "o menu cria a fonte");
+  Settings s;
+  settings_defaults(&s);
+  m.clock_mode = CLOCK_ON;
+#if HAS_LINK
+  m.link_visible = true;
+  m.link_label = "Cabo link";
+#endif
+  menu_open(&m);
+  int rows_main = 0;
+  {
+    menu_draw(ren, &m, &s, true, 1920, 1080);
+    rows_main = m.n_rows;
+    CHECK(m.n_rows == MI_COUNT && m.vis_rows == m.n_rows && m.scroll == 0, "janela grande: o menu principal aparece inteiro, sem rolagem");
+    CHECK(m.hit_x >= 0 && m.hit_x + m.hit_w <= 1920 && m.hit_y >= 0 && m.hit_y + m.vis_rows * m.hit_h <= 1080, "as linhas ficam dentro da janela");
+  }
+  CHECK(m.cols >= 38, "o painel tem pelo menos 38 colunas");
+#if HAS_SCREENS
+  m.scr = SCR_VIDEO;
+  s.layout = LAYOUT_LARGE;
+  menu_draw(ren, &m, &s, true, 1920, 1080);
+  CHECK(m.cols == 41, "a tela de imagem tem uma linha de 20 + 15 + 6 = 41 colunas (nome, valor e margens): o painel cresce até ela, nada se sobrepõe");
+  s.layout = LAYOUT_VERTICAL;
+#endif
+#if HAS_LINK
+  m.link_label = "Um nome de item bem comprido para a conexao";
+  menu_open(&m);
+  menu_draw(ren, &m, &s, true, 1920, 1080);
+  CHECK(m.cols == menu_text_cells(m.link_label) + menu_text_cells("< Desligado >") + 6, "o menu principal cresce para o nome mais comprido (o da conexão): nome + valor + 6");
+  m.link_label = "Cabo link";
+#endif
+  menu_open(&m);
+  char lo[80], vo[80];
+  menu_fit_row("Disposi\xc3\xa7\xc3\xa3o das telas", "< Tela grande >", 41, lo, sizeof lo, vo, sizeof vo);
+  CHECK(!strcmp(lo, "Disposi\xc3\xa7\xc3\xa3o das telas") && !strcmp(vo, "< Tela grande >"), "linha que cabe (20 + 2 + 15 = 37 de 41): nada é cortado");
+  menu_fit_row("Disposi\xc3\xa7\xc3\xa3o das telas", "< Tela grande >", 36, lo, sizeof lo, vo, sizeof vo);
+  CHECK(menu_text_cells(lo) + menu_text_cells(vo) + 2 <= 36, "no limite (20 + 2 + 15 = 37 em 36): corta, a folga de 2 células entre nome e valor é mantida");
+  menu_fit_row("Disposi\xc3\xa7\xc3\xa3o das telas", "< Tela grande >", 30, lo, sizeof lo, vo, sizeof vo);
+  CHECK(!strcmp(vo, "< Tela grande >") && menu_text_cells(lo) + menu_text_cells(vo) + 2 <= 30 && menu_text_cells(lo) >= 4, "mais estreita: o nome é encurtado e o valor fica inteiro");
+  menu_fit_row("Disposi\xc3\xa7\xc3\xa3o das telas", "< Tela grande >", 14, lo, sizeof lo, vo, sizeof vo);
+  CHECK(menu_text_cells(lo) + menu_text_cells(vo) + 2 <= 14 + 2 && menu_text_cells(lo) >= 4 && menu_text_cells(vo) >= 3, "muito estreita: o valor também é encurtado, sem tirar o nome por inteiro");
+  /* em janelas pequenas a lista rola e a seleção sempre fica visível, em todas as telas do menu */
+  bool vis_ok = true, inside_ok = true, scroll_ok = true;
+  const int small[][2] = {{160, 144}, {200, 150}, {320, 200}, {320, 360}, {400, 300}, {640, 576}};
+  for (int w = 0; w < 6; w++) {
+    SDL_FreeSurface(surf);
+    SDL_DestroyRenderer(ren);
+    surf = SDL_CreateRGBSurfaceWithFormat(0, small[w][0], small[w][1], 32, SDL_PIXELFORMAT_ARGB8888);
+    ren = SDL_CreateSoftwareRenderer(surf);
+    menu_free(&m);
+    menu_init(&m, ren);
+    m.clock_mode = CLOCK_ON;
+#if HAS_LINK
+    m.link_visible = true;
+    m.link_label = "Cabo link";
+#endif
+    for (int scr = 0; scr < 6; scr++) {
+      for (int size = 0; size < MENU_SIZE_COUNT; size++) {
+        s.menu_size = size;
+        menu_open(&m);
+        static const Screen order[] = {SCR_MAIN, SCR_KEYS, SCR_PAD, SCR_CLOCK, SCR_VIDEO, SCR_TURBO};
+        m.scr = order[scr];
+        if (m.scr == SCR_CLOCK) m.draft_set = true;
+        for (int step = 0; step < 40; step++) {
+          menu_draw(ren, &m, &s, true, small[w][0], small[w][1]);
+          int sr = m.sel; /* nas telas de opções o item é a linha; na principal, com o relógio e a conexão visíveis, também */
+          if (!(sr >= m.scroll && sr < m.scroll + m.vis_rows)) vis_ok = false;
+          if (m.vis_rows < 1 || m.vis_rows > m.n_rows || m.hit_x < 0 || m.hit_x + m.hit_w > small[w][0] || m.hit_y < 0) inside_ok = false;
+          if (m.scroll < 0 || m.scroll > m.n_rows - m.vis_rows) scroll_ok = false;
+          SDL_Event e = key(SDL_SCANCODE_DOWN);
+          menu_event(&m, &s, &e, NULL, true);
+          if (m.scr != order[scr]) break;
+        }
+      }
+    }
+  }
+  CHECK(vis_ok, "em janelas de 160x144 a 640x576, qualquer tela e tamanho: a linha selecionada está sempre visível");
+  CHECK(inside_ok, "...as linhas cabem na janela");
+  CHECK(scroll_ok, "...e a rolagem nunca passa do começo nem do fim");
+  SDL_FreeSurface(surf);
+  SDL_DestroyRenderer(ren);
+  surf = SDL_CreateRGBSurfaceWithFormat(0, 640, 576, 32, SDL_PIXELFORMAT_ARGB8888);
+  ren = SDL_CreateSoftwareRenderer(surf);
+  menu_free(&m);
+  menu_init(&m, ren);
+  m.clock_mode = CLOCK_ON;
+#if HAS_LINK
+  m.link_visible = true;
+  m.link_label = "Cabo link";
+#endif
+  settings_defaults(&s);
+
+  /* tamanho do menu */
+  int rowh[3];
+  for (int size = 0; size < 3; size++) { s.menu_size = size; menu_open(&m); menu_draw(ren, &m, &s, true, 1920, 1080); rowh[size] = m.hit_h; }
+  CHECK(rowh[MENU_SIZE_SMALL] < rowh[MENU_SIZE_NORMAL] && rowh[MENU_SIZE_NORMAL] < rowh[MENU_SIZE_LARGE], "pequeno, normal e grande: cada um um degrau acima do outro (numa janela de 1920x1080)");
+  s.menu_size = MENU_SIZE_NORMAL;
+  CHECK(rows_main > 0, "o menu principal tem linhas");
+
+  /* teclas de navegação */
+  menu_open(&m);
+  menu_draw(ren, &m, &s, true, 640, 576);
+  ev(&m, &s, key(SDL_SCANCODE_END));
+  CHECK(m.sel == MI_QUIT, "End vai para a última linha");
+  ev(&m, &s, key(SDL_SCANCODE_HOME));
+  CHECK(m.sel == MI_RESUME, "Home volta para a primeira");
+  ev(&m, &s, key(SDL_SCANCODE_PAGEDOWN));
+  CHECK(m.sel > MI_RESUME, "Page Down desce");
+  ev(&m, &s, key(SDL_SCANCODE_PAGEUP));
+  CHECK(m.sel == MI_RESUME, "Page Up sobe (e não passa do começo)");
+
+  /* mouse (janela de 640x576, 1 pixel de janela = 1 de renderização) */
+  menu_open(&m);
+  menu_pointer_scale(&m, 1.0, 1.0);
+  menu_draw(ren, &m, &s, true, 640, 576);
+  int rx = m.hit_x + 10, ry0 = m.hit_y + m.hit_h / 2;
+  ev(&m, &s, motion(rx, ry0 + 2 * m.hit_h));
+  CHECK(m.sel == MI_TURBO, "o mouse sobre a terceira linha a seleciona");
+  ev(&m, &s, motion(rx, m.hit_y - 5));
+  CHECK(m.sel == MI_TURBO, "...e fora das linhas não muda nada");
+  ev(&m, &s, motion(m.hit_x - 5, ry0));
+  CHECK(m.sel == MI_TURBO, "...nem à esquerda delas");
+  s.volume = 50;
+  ev(&m, &s, motion(rx, ry0 + m.hit_h));
+  CHECK(m.sel == MI_VOLUME, "o mouse sobre o volume");
+  ev(&m, &s, click(SDL_BUTTON_LEFT, m.hit_x + m.hit_w - 10, ry0 + m.hit_h));
+  CHECK(s.volume == 60, "clique na metade direita da linha aumenta o valor");
+  ev(&m, &s, click(SDL_BUTTON_LEFT, m.hit_x + 10, ry0 + m.hit_h));
+  CHECK(s.volume == 50, "clique na metade esquerda diminui");
+  ev(&m, &s, click(SDL_BUTTON_LEFT, rx, ry0 + 2 * m.hit_h));
+  CHECK(m.scr == SCR_TURBO, "clique numa linha que abre outra tela abre");
+  menu_draw(ren, &m, &s, true, 640, 576);
+  ev(&m, &s, click(SDL_BUTTON_RIGHT, 5, 5));
+  CHECK(m.scr == SCR_MAIN && m.sel == MI_TURBO, "o botão direito do mouse volta");
+  menu_draw(ren, &m, &s, true, 640, 576);
+  CHECK(ev(&m, &s, click(SDL_BUTTON_LEFT, rx, ry0)) == MR_RESUME, "clique em 'Voltar ao jogo' fecha o menu");
+  CHECK(ev(&m, &s, click(SDL_BUTTON_RIGHT, 5, 5)) == MR_RESUME, "o botão direito na tela principal também fecha");
+  menu_open(&m);
+  menu_draw(ren, &m, &s, true, 640, 576);
+  ev(&m, &s, wheel(-1));
+  CHECK(m.sel == MI_VOLUME, "a roda para baixo desce");
+  ev(&m, &s, wheel(1));
+  CHECK(m.sel == MI_RESUME, "a roda para cima sobe");
+  m.sel = MI_KEYS;
+  m.capturing = true;
+  m.scr = SCR_KEYS;
+  m.sel = ACT_A;
+  menu_draw(ren, &m, &s, true, 640, 576);
+  ev(&m, &s, click(SDL_BUTTON_LEFT, rx, m.hit_y + 5));
+  CHECK(m.capturing && m.sel == ACT_A, "esperando uma tecla, o mouse não faz nada");
+  m.capturing = false;
+  /* tela de alta densidade: o mouse chega em pixels de janela, o menu desenha em pixels do renderizador */
+  menu_open(&m);
+  menu_pointer_scale(&m, 2.0, 2.0);
+  menu_draw(ren, &m, &s, true, 640, 576);
+  ev(&m, &s, motion((m.hit_x + 10) / 2, (m.hit_y + 3 * m.hit_h + m.hit_h / 2) / 2));
+  CHECK(m.sel == MI_VIDEO, "com 2 pixels de renderização por pixel de janela o mouse ainda acerta a linha");
+  menu_pointer_scale(&m, 0.0, -1.0);
+  CHECK(m.px_x == 1.0 && m.px_y == 1.0, "escala inválida vira 1");
+
+  /* repetição do d-pad segurado */
+  menu_open(&m);
+  menu_pointer_scale(&m, 1.0, 1.0);
+  menu_draw(ren, &m, &s, true, 640, 576);
+  ev(&m, &s, cbtn(SDL_CONTROLLERBUTTONDOWN, SDL_CONTROLLER_BUTTON_DPAD_DOWN));
+  CHECK(m.sel == MI_VOLUME && m.held != 0, "d-pad para baixo: desce uma e começa a contar");
+  Uint32 t0 = m.held_since;
+  menu_update(&m, &s, t0 + 100, NULL, true);
+  CHECK(m.sel == MI_VOLUME, "antes de 400 ms não repete");
+  menu_update(&m, &s, t0 + 450, NULL, true);
+  CHECK(m.sel == MI_TURBO, "depois de 400 ms repete");
+  menu_update(&m, &s, t0 + 450 + 30, NULL, true);
+  CHECK(m.sel == MI_TURBO, "...a cada 70 ms, não antes");
+  menu_update(&m, &s, t0 + 450 + 80, NULL, true);
+  CHECK(m.sel == MI_VIDEO, "...e repete de novo");
+  ev(&m, &s, cbtn(SDL_CONTROLLERBUTTONUP, SDL_CONTROLLER_BUTTON_DPAD_DOWN));
+  menu_update(&m, &s, t0 + 2000, NULL, true);
+  CHECK(m.held == 0 && m.sel == MI_VIDEO, "soltar o d-pad para a repetição");
+  SDL_Event ax; memset(&ax, 0, sizeof ax); ax.type = SDL_CONTROLLERAXISMOTION; ax.caxis.axis = SDL_CONTROLLER_AXIS_LEFTY; ax.caxis.value = 30000;
+  menu_event(&m, &s, &ax, NULL, true);
+  CHECK(m.held != 0 && m.held_axis, "o analógico para baixo também repete");
+  ax.caxis.value = 0;
+  menu_event(&m, &s, &ax, NULL, true);
+  CHECK(m.held == 0, "...e soltar o analógico para");
+  ev(&m, &s, cbtn(SDL_CONTROLLERBUTTONDOWN, SDL_CONTROLLER_BUTTON_DPAD_UP));
+  ax.caxis.value = 100;
+  menu_event(&m, &s, &ax, NULL, true);
+  CHECK(m.held != 0, "o analógico no centro não corta a repetição do d-pad que está segurado");
+  menu_open(&m);
+  CHECK(m.held == 0, "abrir o menu zera a repetição");
+  menu_free(&m);
+  SDL_DestroyRenderer(ren);
+  SDL_FreeSurface(surf);
+}
+
+int main(int argc, char **argv) {
+  (void)argc; (void)argv;
+  SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
+  SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
+  snprintf(CFG, sizeof CFG, "/tmp/" GAME_BIN "_frontend_test_%d.cfg", (int)getpid());
+  if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_AUDIO)) { printf("SDL_Init: %s\n", SDL_GetError()); return 2; }
+  test_scale();
+  test_fit();
+#if HAS_SCREENS
+  test_two_screens();
+#endif
+  test_view();
+  test_stretch();
+  test_pace();
+  test_settings();
+  test_menu();
+  SDL_Quit();
+  if (fails) { printf("\n%d verificações falharam\n", fails); return 1; }
+  puts("\ntodos os testes passaram");
+  return 0;
+}

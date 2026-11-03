@@ -1,0 +1,242 @@
+# Nintendo 3DS: tudo o que falta para a paridade com o Azahar e a experiência fiel
+
+Lista de trabalho do motor `systems/3ds`, escrita em 31/10/2026. O estado atual e o que já existe estão em [nintendo-3ds.md](nintendo-3ds.md); aqui
+está só o que **falta**, na ordem em que deve ser feito, com o critério de pronto de cada item.
+
+**O que "paridade" quer dizer aqui.** Os outros motores (GB, GBC, GBA, DS) reproduzem o console de forma verificada: comparação contra uma referência
+(0 pixels de diferença nos quadros, som conferido por RMS/pico/espectro), testes de CPU, mutações, sanitizadores, capturas determinísticas, AppImage e
+`.exe`. Para o 3DS a referência é o **Azahar 2126.2** (`E:\Emuladores\Azahar 2126.2 - 3DS`), usado como oráculo (só medição; nenhum código dele entra no
+repositório). Paridade = os 8 jogos fazem, no nosso motor, o que fazem no Azahar, do título até salvar e continuar, com imagem e som equivalentes e
+com tudo isso **medido**, não suposto.
+
+**Legenda de prioridade:** P0 = bloqueia qualquer jogo de chegar ao jogo de verdade; P1 = fidelidade visível/audível; P2 = experiência e
+acabamento; P3 = polimento. **Estado:** ☐ não começou, ◐ parcial, ☑ feito (só para contexto).
+
+---
+
+## 0. Método e infraestrutura de verificação (fazer primeiro, destrava o resto)
+
+Sem isso, os outros itens não têm como ser dados como prontos.
+
+- ☐ **P0 – Captura atômica do Azahar.** Hoje fila GX, memória e alvo de renderização são lidos em instantes diferentes, e a comparação
+  (`golden`) sai inválida (o alvo pode ser de outro quadro). Criar um procedimento único: ler a fila GX, as listas de comandos, a FCRAM/VRAM e o alvo no
+  mesmo quadro (travar pelo contador de VBlank da memória compartilhada do GSP e repetir até duas leituras consecutivas baterem). Salvar o resultado como
+  arquivo de "ouro" por cena (fora do repositório, como as ROMs).
+- ☐ **P0 – Harness `golden` oficial** no `systems/3ds/tests` (ou `scripts/`): carrega uma captura, reexecuta fills + listas no nosso motor e compara
+  com o alvo do Azahar pixel a pixel, imprimindo o primeiro pixel diferente, o desenho responsável e o estado do PICA nele. Hoje é só um rascunho no
+  scratchpad.
+- ☐ **P0 – Atalho do Azahar documentado e reproduzível.** Script versionado (`systems/3ds/scripts/azahar-*.py`) que ajusta o `qt-config.ini` com o
+  Azahar fechado (`enable_rpc_server` e `graphics_api=0`, incluindo as linhas `\default`), abre o jogo, espera ~5 s, lê a memória e **restaura a
+  configuração original** do usuário (cópia em `%TEMP%`). O Azahar reescreve o arquivo ao abrir e ao fechar.
+- ☐ **P0 – Quadro parado dos dois lados.** Mecanismo para levar nosso motor e o Azahar ao mesmo ponto lógico (mesma tela, mesma fase da animação):
+  por exemplo, comparar pelo contador de quadros da cena do jogo, ou injetar o mesmo estado (`POKE`) e fixar o relógio (`--clock`/`FIXTIME`). Sem isso
+  o "37.365 pixels diferentes" da tela de idioma continua sendo só um teto.
+- ☐ **P1 – Referência de som.** Gravar o áudio do Azahar (loopback ou saída do DSP) em pontos fixos e comparar com `--wav` do nosso motor: RMS, pico,
+  ausência de clipping e espectro por faixa (mesmo critério do DS).
+- ☐ **P1 – Painel de status em `docs/`**: tabela por jogo × cena (título, nova partida, controle do personagem, batalha, menu, salvar, continuar) com
+  "verificado / derivado do código / não verificado", como em `docs/jogos.md` para os outros sistemas.
+
+## 1. Cenas que hoje saem erradas (corrigir com o método do item 0)
+
+Para cada uma: capturar do Azahar (item 0), reexecutar no nosso motor, achar o primeiro desenho/registro/serviço que diverge, corrigir, **acrescentar
+teste e mutação**.
+
+- ☐ **P0 – X e Y: fundo verde-água da tela de título.** As texturas são idênticas byte a byte; o Azahar emite um desenho a mais (o primeiro, 512×256,
+  constante do estágio 3 `0x00FFFFFF`) que o nosso jogo não emite. A causa está no estado do jogo antes de montar a lista: investigar o que decide
+  emitir (um serviço, o relógio, um bloco do `cfg:u`, o retorno de algum `svc`, um registro de GSP/HID, a ordem das threads). Não é, até prova em
+  contrário, bug de TEV (o golden anterior estava com capturas de momentos diferentes). Critério: título idêntico ao do Azahar nos dois monitores
+  (cima e baixo).
+- ☐ **P0 – Omega Ruby e Alpha Sapphire: cena 3D/2D de abertura (Birch no palco).** A caixa de diálogo aparece, o fundo fica preto. Verificar se o jogo
+  emite desenhos (lista de GX) e se o nosso rasterizador os apaga; se não emite, achar o serviço/estado que falta. Comportamento depende dos segundos
+  do relógio (`FIXTIME` para reproduzir).
+- ☐ **P0 – Sun, Moon, Ultra Sun e Ultra Moon: janela do Kukui cinza.** O jogo só limpa o alvo e não emite desenhos 3D para ele. Comparar a sequência
+  de serviços/IPC e de comandos GX com a do Azahar; suspeitos: carregamento assíncrono de recursos (threads de leitura de arquivo, `fs` com
+  `ReadFile` paralelo), `gsp` (ordem das interrupções PSC/PPF/P3D), páginas compartilhadas, `hid`, SD/`ExtSaveData`.
+- ☐ **P0 – Passar da primeira cena em todos os 8 jogos.** Hoje os 8 chegam à primeira cena e param ali (teclado de nome, texto do Birch, título).
+  Meta por jogo: criar personagem, entrar no mundo, andar, abrir o menu, iniciar uma batalha, salvar, fechar e continuar do save. Cada passo falho vira
+  uma pendência numerada nesta lista.
+- ☐ **P1 – Diferença de pixels na tela de idioma do X** (37.365 de 96.000) e em todas as telas estáveis: reduzir a 0 onde o PICA for determinístico, ou
+  documentar a causa residual (ver itens 2 e 3).
+- ☐ **P1 – Determinismo entre execuções.** O mesmo jogo com o mesmo relógio e as mesmas teclas deve gerar os mesmos quadros (o Omega Ruby varia com os
+  segundos). Garantir que nada dependa de `time(NULL)`, de endereços do host ou da ordem das threads do pool de rasterização.
+
+## 2. GPU PICA200 (fidelidade visual)
+
+Recursos ainda **não implementados** em `pica.c`/`gpu.c` (cada um precisa de teste sintético, comparação com o Azahar e mutação):
+
+- ☐ **P1 – Iluminação por fragmento** (tabelas LUT de distribuição, Fresnel, reflexão RGB, spot, sombra; fontes de luz; modos de cena de luz; bump/normal map).
+- ☐ **P1 – Névoa** (tabela de névoa, modo de profundidade, cor) e **gás** (modo de densidade e de cor).
+- ☐ **P1 – Sombras** (textura de sombra, projeção) e **cubemaps** / texturas de projeção (unidade de textura 3 com cubo e projeção).
+- ☐ **P1 – Shader de geometria** (modos de primitiva, `EMIT/SETEMIT`, uniformes booleanos/inteiros, geometria dinâmica, a tira de saída).
+- ☐ **P1 – LOD, mipmaps e filtros** (nível de detalhe, bias, filtro mipmap, borda/wrap/espelho em todas as unidades).
+- ☐ **P1 – Texturas procedurais** (unidade 3) e **modo de textura com coordenadas de outra unidade**.
+- ☐ **P1 – Todos os modos do combinador** (as 6 fontes por estágio, operandos "um menos", todas as operações incluindo o multiplica-soma e o
+  interpola, escala por estágio, buffer de entrada `previous` e o buffer de combinação `tev_buffer` com os atualizadores `0xE0..0xFD`). Conferir a
+  aritmética de 8 bits contra o Azahar (arredondamento, saturação).
+- ☐ **P1 – Teste de alfa, estêncil, profundidade e escrita por canal** em todas as combinações; **mistura** com todas as equações/fatores e a cor
+  constante; **operações lógicas**.
+- ☐ **P1 – Formatos de alvo de renderização** (RGBA8, RGB8, RGB565, RGB5A1, RGBA4 e profundidade 16/24/24+8) e **texturas HILO8, A4, L4, LA4 etc.** verificadas
+  em todas as combinações de largura/altura e em todos os alinhamentos de bloco.
+- ☐ **P1 – Regras de rasterização do hardware** (cobertura em subpixel, convenção de topo/esquerda, recorte na janela de corte `scissor`, `viewport`,
+  deslocamento de profundidade, cull, tira/leque/lista, índices de 8/16 bits, `Draw*` com ordem de atributos permutada). Medir contra o Azahar
+  (renderizador de software dele serve de referência).
+- ☐ **P1 – Interpretador de shader**: todas as instruções (`DPH`, `DST`, `EX2`, `LG2`, `LITP`, `SGE`, `SLT`, `FLR`, `MAX`, `MIN`, `RCP`, `RSQ`, `MOVA`,
+  `MAD`, `MADI`, `CMP`, `JMPC`, `JMPU`, `CALL*`, `LOOP`, `IFC`, `IFU`, `NOP`, `END`), o registro de endereço (`a0`, `a1`, `aL`), os swizzles,
+  a negação por operando, as saídas mapeadas (`outmap`) e a semântica de NaN/infinito do PICA (multiplicação `0*inf=0`). Cobertura 100% com um teste
+  por instrução e por modo de endereçamento.
+- ☐ **P1 – Transferência de exibição**: todos os formatos de entrada/saída, escala 1:1, 2:1 horizontal e 2:1 vertical (antialiasing do 3DS),
+  `flip`, conversão linear/Morton, cópia de textura (`TextureCopy`) com tamanhos e passos arbitrários.
+- ☐ **P1 – 3D estereoscópico** (opcional, controle em 0 por decisão): garantir que `GSP` entrega o segundo framebuffer e que, com o controle 3D em 0, o
+  jogo desenha uma só vez; não quebrar jogos que checam o `cfg`.
+- ☐ **P2 – Desempenho do rasterizador**: medir quadros/s por cena (batalha, mundo aberto) em PC comum; meta de 60 quadros/s sustentados com o rastreio
+  desligado (ponto de decisão G2 do plano). Se não bater, caches por estado, rasterização em blocos, SIMD portátil, e só depois pensar em JIT.
+- ☐ **P2 – Resolução interna maior** (opcional): 2× e 3× da resolução nativa, como no Azahar; **não** é requisito de fidelidade.
+
+## 3. Som (DSP)
+
+- ☐ **P1 – Efeitos**: reverb, atraso (`delay`), compressor/limite e o filtro de um e dois polos por fonte (biquad); ganhos por barramento; a mistura de
+  saída (3 barramentos intermediários) fiel ao DSP real.
+- ☐ **P1 – AAC**: decodificador do DSP (usado pelas músicas de vários dos 8 jogos). Verificar com o traço de serviços quais jogos o pedem (`dsp::DSP`
+  `DecodeAAC`/`Sleep`/`Wakeup`); implementar sem biblioteca externa (política do projeto), em C portátil, com teste sintético de quadros AAC-LC.
+- ☐ **P1 – Música real nos 8 jogos**: hoje o som só foi testado com programas sintéticos. Gravar, nos mesmos pontos de cena, a saída do Azahar e a
+  nossa e comparar espectro e duração; checar loops, cortes na troca de faixa, volume relativo música × efeitos.
+- ☐ **P1 – Latência e sincronia**: som estável sem estalos com o `--turbo`, com o jogo pesado (quadros perdidos) e ao pausar/despausar; fila de
+  amostras com tamanho fixo e nenhuma alocação no caminho da saída.
+- ☐ **P2 – Volume, mudo e `--wav`** idênticos em todos os modos; teste de integração com a janela (`input_test`).
+
+## 4. Serviços do sistema, kernel e CPU
+
+- ☐ **P0 – Auditoria de serviços contra o Azahar.** Para cada jogo, comparar a lista (e a ordem) de portas/serviços abertos e comandos IPC chamados
+  (`--trace`) com o log do Azahar (`Service.*` em `*:Trace`, ou o rastro do kernel). Todo serviço que o Azahar atende e nós só respondemos "sucesso"
+  precisa de decisão: implementar de verdade, ou documentar por que o stub é suficiente. Lista mínima: `srv:`, `apt:U/S/A`, `fs:USER`, `cfg:u/s/i`,
+  `hid:USER`, `gsp::Gpu`, `dsp::DSP`, `y2r:u`, `ldr:ro`, `ptm:u/sysm`, `ac:u`, `am:*`, `boss:U`, `cecd:u`, `frd:u`, `ndm:u`, `nwm`, `mic:u`, `ir:u`,
+  `cam:u`, `news:u`, `nim:aoc`, `err:f`, `act:u`, `gpio`, `i2c`, `mcu`, `pdn`, `ns:s`, `pm:app`, `ps:ps`.
+- ☐ **P0 – `apt`**: máquina de estados completa (suspensão, `HOME`, desligar, trocar de aplicação, `JumpToHomeMenu`, `Applet` de teclado de software,
+  `LibraryApplet`, parâmetros iniciais, `Wrap/Unwrap`, notificações). O teclado de nome (que os jogos usam) é um applet no console real; hoje o jogo
+  chega nele — conferir que a entrada e a saída (nome escolhido) batem com o Azahar.
+- ☐ **P0 – `fs:USER` completo**: `OpenFile`/`OpenDirectory`/`CreateFile`/`DeleteFile`/`RenameFile`, `FormatSaveData`, `ReadFile` com `offset` e
+  tamanhos de 64 bits, arquivos de arquivo (`OpenArchive`) de todos os tipos que os jogos pedem (RomFS, SaveData, ExtSaveData, SystemSaveData,
+  `SDMC`, `NAND`, `NAND RO`, `GameCardSaveData`), `GetFormatInfo`, `GetFreeBytes`, `CheckPermission`, `SetSaveDataSecureValue` e o `Dummy`s que o
+  Azahar responde de forma específica. Saves: o formato em disco tem de ser **intercambiável com o do Azahar** (`sdmc/`, `data/` por `title id`), ou
+  a diferença deve ser documentada e a conversão oferecida.
+- ☐ **P1 – `cfg`**: todos os blocos que o Azahar entrega (idioma, país, região, data de nascimento, nome do usuário, ajuste do console, tela
+  estereoscópica, `CountryInfo`, `ParentalControl`, `EULA`), escrita em `cfg:i`/`cfg:s` persistente por perfil; idioma e região selecionáveis
+  (`--lang`, `--region`) em vez de fixos.
+- ☐ **P1 – `hid`**: circle pad com zona morta e tabela de escala do console, toque com pressão/`Touch` (X, Y, validade e filtro), acelerômetro e
+  giroscópio (entrada simulada por mouse/teclas/analógico direito; valor neutro por padrão), `Home/Power/Wifi`, `ir:u` (para o `Circle Pad Pro`: fora
+  do escopo), e a **frequência de amostragem** do HID (a memória compartilhada tem um anel de 8 entradas; conferir `index`, `prev`, contadores e
+  `tick`).
+- ☐ **P1 – `ptm`/`mcu`/`gpio`**: bateria, carregador, contador de passos (o Poké Walker não, mas `Pedometer` do 3DS é usado em alguns jogos), estado
+  do `Shell` (fechar a tampa = suspender), brilho.
+- ☐ **P1 – `y2r:u`**: todas as conversões (BT.601/709, intervalo estendido, rotação, formatos de entrada 8-/16-bit, saída RGB32/RGB24/RGB15/RGB16),
+  `SetBlockAlpha`, interrupção de fim e o modo de transferência por blocos; tabela de coeficientes igual à do console (hoje há 4 conjuntos).
+- ☐ **P1 – Câmera (`cam:u`), microfone (`mic:u`), `nwm`/`ac`, StreetPass (`cecd:u`), SpotPass (`boss:U`) e `frd:u`**: respostas corretas "sem
+  câmera"/"sem rede"/"sem amigos" que o jogo trata sem travar (Pokémon Refresh/Poké Pelago/Festival Plaza chamam alguns); sem rede real.
+- ☐ **P1 – `ldr:ro` (CRO)**: todos os tipos de relocação, símbolos, `Fixup`, `Unload`, `LoadCRR` e a verificação de assinatura desligada; conferir com
+  o `ro: sem resolver` do traço em todos os 8 jogos (nenhum símbolo ficar sem resolver).
+- ☐ **P1 – Kernel**: `svc` faltantes (`ArbitrateAddress`, `ControlProcess`, `CreateAddressArbiter`, `GetThreadList`, `DuplicateHandle`, `GetProcessInfo`,
+  `QueryMemory` completo, `ControlMemory` com todas as operações e permissões, `SetThreadPriority`, `GetThreadId`, `WaitSynchronizationN` com
+  `wait_all`, `SetTimer`/`CancelTimer`/`ClearTimer`, `SignalAndWait`, `Break` e `OutputDebugString`), tempo de espera exato, prioridades em 2
+  núcleos (o 3DS antigo tem o núcleo 1 só para o sistema; New 3DS fora do escopo), `TLS`, `fastmem`, **justiça do agendador** igual ao do Horizon
+  (as interrupções do GSP e as threads do jogo dependem dessa ordem — já houve travamento no Omega Ruby por causa disso).
+- ☐ **P1 – CPU**: conferir ARMv6K e VFPv2 contra o Azahar em milhões de entradas aleatórias (instrução a instrução, estados dos registradores e
+  flags); cobrir os casos de **FPSCR** (modo flush-to-zero, arredondamento, exceções), vetores com sobreposição, `LDM/STM` com a base na lista,
+  `LDRD/STRD`, `SWP`, `UMAAL`, `PLD`, `CLREX`, `MRC/MCR` de CP15 (barreiras, TLS, contadores) e Thumb-1 completo.
+- ☐ **P2 – Desempenho da CPU**: hoje 1,2 a 1,3× um núcleo do 3DS (meta 1,5×, G1 não atingida). Plano: tabela de despacho do Thumb, detecção de
+  laços de espera (`wfi`/`mcr` de espera de interrupção e laços curtos de teste de flag), `cpsr` em registrador local, cache de traduções de
+  endereço; **só depois** avaliar JIT. Medir com o código real dos jogos (hoje o `bench_loop` é sintético).
+- ☐ **P2 – Medição de CPU por cena**: quanto de cada quadro vai em CPU, em GPU de software e em DSP, em cada jogo, para decidir onde otimizar.
+
+## 5. Frontend, entrada e experiência
+
+- ☐ **P1 – Layouts**: vertical, lado a lado, tela única ampliada, "tela de cima grande + baixo pequeno"; troca em jogo; escala inteira ou ajustada; fundo;
+  mouse → toque com coordenadas exatas e cursor; toque por tela do dispositivo (quando houver).
+- ☐ **P1 – Controles**: mapeamento de teclado e de controle (SDL), **inclusive os botões de ombro `ZL/ZR` e o stick direito do New 3DS como opcionais**,
+  reconfigurável no menu; zona morta do stick; tela sensível ao toque com o botão do meio do mouse; turbo; câmera lenta; pausa.
+- ☐ **P1 – Menu e configurações** iguais ao dos outros motores (volume, layout, turbo, perfis, `--perfil`, `--config`, `--scale`, `--clock`,
+  `--save`, `--shot`, `--press`, `--touch`, `--headless`, `--frames`, `--wav`), com os rótulos e os valores salvos no mesmo formato.
+- ☐ **P1 – Perfis e saves**: trava de arquivo, gravação atômica e backup, igual aos outros motores; **teste de queda de energia** (matar o processo no
+  meio de uma gravação do jogo e conferir que o save antigo continua íntegro); importar/exportar o save no formato do Azahar.
+- ☐ **P1 – Data e hora**: relógio do PC por padrão, mais o ajuste manual igual ao dos outros motores ([../data-e-hora.md](../data-e-hora.md)); eventos
+  do jogo que dependem de data (Pokémon X/Y/OR/AS/S/M: marés, bayas, eventos diários) conferidos com `--clock`.
+- ☐ **P2 – Gravação de vídeo/captura** (`--shot` determinístico em quadros-chave de cada jogo, como `make capturas` nos outros sistemas).
+- ☐ **P2 – Acessibilidade e idiomas da interface** conforme o resto do projeto.
+- ☐ **P2 – Idiomas do jogo**: seleção de idioma/região do console (os jogos checam o `cfg`); verificar japonês/chinês/coreano nas ROMs multi-idioma
+  de Sun/Moon/US/UM (fonte, `SharedFont`, `FontLoader`); a fonte compartilhada do sistema (`shared font`) fornecida sem usar arquivos da Nintendo
+  (política: nada de firmware no repositório; se o jogo exigir, documentar o que fazer).
+
+## 5b. Ajustes de frontend comuns a vários motores
+
+Os quatro ajustes pedidos em 31/10/2026 (toque que segue a posição das telas, tela cheia sem faixas pretas, vsync com turbo e som, menus mais folgados) **não são
+do 3DS**: valem para vários motores e **foram feitos em 3/11/2026**; o que mudou, como foi verificado e o que ficou de fora está em
+[../ajustes-do-frontend.md](../ajustes-do-frontend.md). No 3DS o que muda é só o tamanho das telas (400×240 em cima e 320×240 embaixo) e o custo do turbo, porque a GPU
+roda em software (por isso o turbo só pula a apresentação, nunca a rasterização). O "Trocar as telas" do 3DS, que antes não fazia nada, agora funciona.
+
+## 6. Qualidade, testes e verificação (paridade com os outros motores)
+
+- ☐ **P0 – Conferir a rodada de mutação completa** (`mut3.out`, esperar `FIM`) e corrigir os escapes; repetir até 100% de mortos ou escapes
+  justificados (equivalentes) e documentados. `main.c` e `layout.c` ainda sem mutações.
+- ☐ **P0 – `make test SYS=3ds` e `make test` (todos os sistemas) verdes** e `python common/scripts/verifica-docs.py` limpo antes de cada commit; os
+  **60 hashes de `docs/referencia/SHA256SUMS`** dos outros motores continuam iguais (nada em `common/` pode mudar o comportamento dos outros sistemas).
+- ☐ **P1 – Testes diferenciais contra o Azahar** (nas cenas do item 1): 0 pixels de diferença onde o PICA é determinístico; tolerância documentada
+  e justificada onde não for (arredondamento de interpolação).
+- ☐ **P1 – Testes de CPU em escala**: geração aleatória de programas com resultado do Azahar (por RPC: escrever o código na memória, executar, ler os
+  registradores) ou com um modelo de referência independente; incluir VFP.
+- ☐ **P1 – Programas de teste de terceiros** (3DSX/CXI de domínio público, versões fixadas por SHA-256, baixados por `scripts/fetch-3ds-tests.sh`, nunca
+  versionados): um por área (CPU, VFP, GPU, DSP, hid).
+- ☐ **P1 – Sanitizadores**: ASan/UBSan (e TSan para o pool de rasterização) em `engine_test` e `input_test`, sem relatórios.
+- ☐ **P1 – Fuzz** de entrada não confiável: lista de comandos GX/PICA, tabelas de shader, cabeçalhos NCSD/NCCH/ExeFS/RomFS/3DSX/CRO e pacotes IPC;
+  nada de leitura fora de limites, laço infinito ou memória sem limite.
+- ☐ **P1 – Cobertura de linhas e de ramos** do motor medida e publicada, com meta por módulo.
+- ☐ **P1 – Teste de regressão por cena**: hash do quadro (em pontos fixos de cada jogo) comparado a um arquivo de referência; falha se mudar sem
+  justificativa.
+- ☐ **P2 – Teste de longa duração** (horas de jogo simulado): vazamento de memória/handles, estouro de contadores de 32 bits (tick, relógio),
+  crescimento das tabelas (threads, handles, objetos do kernel).
+- ☐ **P2 – Teste de estresse de desempenho**: tempo por quadro (média, p95, p99) por jogo/cena num PC de referência.
+
+## 7. Portabilidade, empacotamento e entrega
+
+- ☐ **P0 – Linux**: compilar, rodar `make test SYS=3ds` e abrir os 8 jogos (hoje só Windows/MinGW-w64; WSL não funcional neste PC). Resolver `pkg-config`,
+  `mmap`/`pread` de arquivos de 4 GiB, caminhos, `flock`, ordem de bytes (assumir little-endian de forma explícita).
+- ☐ **P1 – AppImage dos 8 jogos** (`make appimages`): hoje o `Makefile` pula o 3DS (`GAMES_PKG`). Cortar o preenchimento final da ROM ao embutir,
+  squashfs/zstd, o jogo lê direto do arquivo montado; testar o tempo de abertura e o tamanho final.
+- ☐ **P1 – `.exe` do Windows dos 8 jogos** (`make windows-exes`): decidir e testar a leitura da ROM de dentro do próprio `.exe` (PE com 2 a 4 GiB de
+  sobreposição) via `RomSource`; se não abrir bem, extrair para `%LOCALAPPDATA%` com aviso de espaço em disco. Ícone, versão, manifesto, assinatura
+  se aplicável, e o `jogar` (script) equivalentes aos dos outros jogos.
+- ☐ **P1 – Capturas determinísticas** (`make capturas`) incluindo o 3DS e a comparação com os arquivos de referência.
+- ☐ **P2 – Compilação sem avisos** em GCC, Clang e MSVC (se aplicável) com `-Wall -Wextra`; sem `-w`.
+- ☐ **P2 – Reprodutibilidade do build** (mesmas flags e o mesmo binário bit a bit quando possível).
+- ☐ **P2 – Ícones e `icon-check`** dos 8 jogos revalidados e conferidos lado a lado com os dos outros sistemas.
+
+## 8. Documentação e conformidade
+
+- ☐ **P1 – Fichas por jogo em `docs/jogos.md`** (X, Y, OR, AS, S, M, US, UM): o que funciona, o que não, verificado / derivado / não verificado, versão
+  do Azahar usada e data.
+- ☐ **P1 – `docs/sistemas/nintendo-3ds.md`** atualizado a cada fase (estado, mapa de memória, serviços, números medidos) e este arquivo reduzido a
+  medida que os itens forem concluídos (marcar ☑ com a data e o commit).
+- ☐ **P1 – Revisão de conformidade e de fidelidade** do 3DS no mesmo formato dos relatórios de `docs/` (`conformidade-*.md`,
+  `revisao-fidelidade-*.md`), com evidências guardadas.
+- ☐ **P1 – `docs/defeitos-conhecidos.md` e `docs/limitacoes-e-futuro.md`** com o que ainda for limitação do 3DS.
+- ☐ **P2 – Política de licença**: reafirmar que nenhum código do Citra/Azahar foi copiado, só medido; revisar comentários que digam "medido no Citra".
+  O projeto ainda não tem `LICENSE`.
+- ☐ **P2 – Legal**: só ROMs descriptografadas do próprio usuário; nenhuma chave, firmware, fonte ou arquivo da Nintendo no repositório; a pasta `3ds/`
+  continua no `.gitignore`.
+
+---
+
+## Ordem sugerida de execução
+
+1. **Item 0** (captura atômica, harness `golden`, script do Azahar, quadro parado dos dois lados).
+2. **Item 1** (as 3 cenas erradas), na ordem X/Y, OR/AS, Sun/Moon/US/UM; em seguida levar cada jogo até salvar e continuar.
+3. **Item 4** (auditoria de serviços e `apt`/`fs`/`cfg`), em paralelo ao 1, porque as cenas erradas são provavelmente de estado/serviço.
+4. **Item 2** (recursos do PICA), começando pelos que as cenas reais usarem (iluminação e névoa primeiro).
+5. **Item 3** (efeitos do DSP e AAC), com a música real dos jogos como critério.
+6. **Itens 5 e 6** (frontend, mutações, sanitizadores, fuzz, regressão por cena).
+7. **Item 7** (Linux, AppImage, `.exe`, capturas) e o **item 8** (documentação e fichas), fechando com a revisão de conformidade.
+
+## Critério de "100% fiel"
+
+O motor só é declarado completo quando, para **cada um dos 8 jogos**: (a) a introdução, o mundo, uma batalha, o menu e salvar/continuar funcionam
+do início ao fim; (b) quadros-chave batem com o Azahar com tolerância documentada e a diferença residual tem causa conhecida; (c) o som bate nos
+pontos de comparação; (d) todos os testes, mutações, sanitizadores e fuzz passam; (e) AppImage e `.exe` abrem o jogo a partir de um arquivo só; (f)
+a documentação diz, jogo a jogo, o que é verificado e o que não é.

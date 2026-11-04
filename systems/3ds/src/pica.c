@@ -542,7 +542,8 @@ static void worker_prepare(Worker *w, const Pica *g) {
     *d = g->tu[u];
     d->pix = pix; d->tvalid = tv; d->pix_cap = pc; d->tv_cap = tc; d->ekey = 0;
     if (!d->base) continue;
-    uint32_t px = (uint32_t)d->w * (uint32_t)d->h, tiles = (((uint32_t)d->w + 7) >> 3) * (((uint32_t)d->h + 7) >> 3);
+    uint32_t tiles = (((uint32_t)d->w + 7) >> 3) * (((uint32_t)d->h + 7) >> 3);
+    uint32_t px = tiles * 64; /* cada bloco 8x8 guarda 64 texels, mesmo que a imagem não preencha o bloco (2x2, 4x4, 16x4...): com largura * altura o cache ficava menor que os blocos e a decodificação escrevia fora dele */
     if (px > d->pix_cap) { free(d->pix); d->pix = malloc((size_t)px * 4); d->pix_cap = d->pix ? px : 0; }
     if (tiles > d->tv_cap) { free(d->tvalid); d->tvalid = malloc(tiles); d->tv_cap = d->tvalid ? tiles : 0; }
     if (!d->pix || !d->tvalid) { d->base = NULL; continue; }
@@ -550,11 +551,8 @@ static void worker_prepare(Worker *w, const Pica *g) {
   }
 }
 
-static uint32_t tex_texel(Worker *g, int unit, int xi, int yi) {
-  TexU *t = &g->tu[unit];
-  bool bx, by;
-  int x = wrap_coord(xi, t->w, t->ws, &bx), y = wrap_coord(yi, t->h, t->wt, &by);
-  if (bx || by) return t->border;
+/* o texel (x, y), já dentro da imagem: o bloco 8x8 que o contém é decodificado de uma vez e guardado */
+static uint32_t tex_texel_in(TexU *t, int x, int y) {
   if (!t->base) return 0;
   uint32_t ry = (uint32_t)(t->h - 1 - y), ux = (uint32_t)x; /* a imagem está guardada de cabeça para baixo */
   uint32_t tw = ((uint32_t)t->w + 7) >> 3, tile = (ry >> 3) * tw + (ux >> 3);
@@ -569,6 +567,14 @@ static uint32_t tex_texel(Worker *g, int unit, int xi, int yi) {
   return t->pix[tile * 64 + morton8(ux, ry)];
 }
 
+static uint32_t tex_texel(Worker *g, int unit, int xi, int yi) {
+  TexU *t = &g->tu[unit];
+  bool bx, by;
+  int x = wrap_coord(xi, t->w, t->ws, &bx), y = wrap_coord(yi, t->h, t->wt, &by);
+  if (bx || by) return t->border;
+  return tex_texel_in(t, x, y);
+}
+
 static C8 tex_sample(Worker *g, int unit, float u, float v) {
   TexU *t = &g->tu[unit];
   if (!t->w || !t->h) { C8 z = {0, 0, 0, 255}; return z; }
@@ -577,7 +583,12 @@ static C8 tex_sample(Worker *g, int unit, float u, float v) {
   fu -= 0.5f; fv -= 0.5f;
   int x0 = f2i(floorf(fu)), y0 = f2i(floorf(fv));
   float tx = fu - (float)x0, ty = fv - (float)y0;
-  C8 c[4] = {c8_from(tex_texel(g, unit, x0, y0)), c8_from(tex_texel(g, unit, x0 + 1, y0)), c8_from(tex_texel(g, unit, x0, y0 + 1)), c8_from(tex_texel(g, unit, x0 + 1, y0 + 1))};
+  C8 c[4];
+  if (x0 >= 0 && y0 >= 0 && x0 + 1 < t->w && y0 + 1 < t->h) { /* os quatro vizinhos estão dentro da imagem: o modo de repetição não muda nada */
+    c[0] = c8_from(tex_texel_in(t, x0, y0)); c[1] = c8_from(tex_texel_in(t, x0 + 1, y0)); c[2] = c8_from(tex_texel_in(t, x0, y0 + 1)); c[3] = c8_from(tex_texel_in(t, x0 + 1, y0 + 1));
+  } else {
+    c[0] = c8_from(tex_texel(g, unit, x0, y0)); c[1] = c8_from(tex_texel(g, unit, x0 + 1, y0)); c[2] = c8_from(tex_texel(g, unit, x0, y0 + 1)); c[3] = c8_from(tex_texel(g, unit, x0 + 1, y0 + 1));
+  }
   float wt[4] = {(1 - tx) * (1 - ty), tx * (1 - ty), (1 - tx) * ty, tx * ty};
   float r = 0, gg = 0, b = 0, a = 0;
   for (int i = 0; i < 4; i++) { r += c[i].r * wt[i]; gg += c[i].g * wt[i]; b += c[i].b * wt[i]; a += c[i].a * wt[i]; }
@@ -636,8 +647,8 @@ static C8 run_tev(Pica *g, Worker *wk, const float *u0, const float *u1, const f
     C8 o = {(uint8_t)DIV255(r), (uint8_t)DIV255(gg), (uint8_t)DIV255(b), (uint8_t)DIV255(a)};
     return o;
   }
-  C8 sv[16];
-  for (int i = 0; i < 16; i++) sv[i] = primary;
+  C8 sv[7]; /* 0 primária, 1 primária do fragmento, 2 secundária, 3 a 6 as texturas; 0xD é o buffer, 0xE a constante do estágio, e os demais seletores valem o resultado anterior */
+  sv[0] = primary;
   sv[1] = pfrag;                    /* cor primária do fragmento: a difusa da iluminação, ou a do vértice com a iluminação desligada */
   sv[2] = secondary;
   C8 black = {0, 0, 0, 255};
@@ -645,16 +656,18 @@ static C8 run_tev(Pica *g, Worker *wk, const float *u0, const float *u1, const f
   if (g->tex_used & 1) { sv[3] = sv[6] = tex_sample(wk, 0, u0[0], u0[1]); }
   if (g->tex_used & 2) sv[4] = tex_sample(wk, 1, u1[0], u1[1]);
   if (g->tex_used & 4) sv[5] = tex_sample(wk, 2, u2[0], u2[1]);
-  C8 prev = {0, 0, 0, 0}, buf = c8_from(g->regs[0xFD]);
+  C8 prev = {0, 0, 0, 0}, buf = c8_from(g->regs[0xFD]), kc;
+  /* o seletor vira um ponteiro (só os do estágio são lidos); seletores sem uso, 7 a 12 e 0xF, valem o anterior */
+#define SRC(sel) ((sel) <= 6 ? &sv[sel] : (sel) == 0xD ? &buf : (sel) == 0xE ? &kc : &prev)
   for (int st = 0; st < 6; st++) {
     if (g->tev_skip[st]) continue;
     const TevCfg *t = &g->tev[st];
-    sv[0xD] = buf; sv[0xE].r = t->cst[0]; sv[0xE].g = t->cst[1]; sv[0xE].b = t->cst[2]; sv[0xE].a = t->cst[3]; sv[0xF] = prev;
-    sv[7] = sv[8] = sv[9] = sv[10] = sv[11] = sv[12] = prev; /* seletores sem uso valem o anterior */
+    kc.r = t->cst[0]; kc.g = t->cst[1]; kc.b = t->cst[2]; kc.a = t->cst[3];
     C8 srcs[3];
     for (int i = 0; i < 3; i++) {
-      srcs[i] = op_rgb(sv[t->rs[i]], t->ro[i]);
-      srcs[i].a = (uint8_t)op_a(sv[t->as[i]], t->ao[i]);
+      const C8 *rc = SRC(t->rs[i]), *ac = SRC(t->as[i]);
+      srcs[i] = t->ro[i] ? op_rgb(*rc, t->ro[i]) : *rc;
+      srcs[i].a = t->ao[i] ? (uint8_t)op_a(*ac, t->ao[i]) : ac->a;
     }
     int rop = t->rop, aop = t->aop, rs = t->rscale, as = t->ascale;
     C8 out;
@@ -673,6 +686,7 @@ static C8 run_tev(Pica *g, Worker *wk, const float *u0, const float *u1, const f
     if (t->upda) buf.a = out.a;
     prev = out;
   }
+#undef SRC
   return prev;
 }
 
@@ -823,6 +837,14 @@ static void shade_fragment(N3DS *n, Pica *g, Worker *wk, const FB *fb, int x, in
   if (g->blend_std && ((g->regs[0x107] >> 8) & 15) == 15) { /* mistura padrão com a máscara de cor cheia */
     if (frag.a == 0) { wk->frags++; return; }  /* transparente: o pixel não muda (a profundidade já foi escrita acima) */
     if (frag.a == 255) { fb_write_color(fb, (uint32_t)x, (uint32_t)y, frag.r | (frag.g << 8) | (frag.b << 16) | 0xFF000000u); wk->frags++; return; }
+    { /* alfa parcial: a mesma conta do caminho geral (soma de s*a/255 e d*(255-a)/255 em cada canal), sem os fatores e a equação decididos a cada canal */
+      C8 dd = c8_from(fb_read_color(fb, (uint32_t)x, (uint32_t)y));
+      int sa = frag.a, da = 255 - sa;
+      fb_write_color(fb, (uint32_t)x, (uint32_t)y, (uint32_t)imin(255, frag.r * sa / 255 + dd.r * da / 255) | ((uint32_t)imin(255, frag.g * sa / 255 + dd.g * da / 255) << 8) |
+                                                  ((uint32_t)imin(255, frag.b * sa / 255 + dd.b * da / 255) << 16) | ((uint32_t)imin(255, frag.a * sa / 255 + dd.a * da / 255) << 24));
+      wk->frags++;
+      return;
+    }
   }
   uint32_t dst = fb_read_color(fb, (uint32_t)x, (uint32_t)y);
   C8 d = c8_from(dst), o;
@@ -993,6 +1015,7 @@ static void draw(N3DS *n, Pica *g, bool indexed) {
   }
   tex_setup(n, g);
   g->light_on = pica_light_enabled(g);
+  if (g->light_on) pica_light_prepare(g);
   if (g->light_on) g->tev_fast = 0; /* os atalhos do combinador não conhecem a cor primária do fragmento nem a secundária */
   uint32_t count = g->regs[0x228];
   if (count > 65536) return;

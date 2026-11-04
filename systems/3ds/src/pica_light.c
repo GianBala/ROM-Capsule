@@ -95,6 +95,29 @@ static float sampler(const Pica *g, const LIn *c, bool usable, uint32_t sel, boo
   return lut_lookup(g, table, light_input(c, (int)(sel & 7)), !abs_bit, two_sided, scale_of(scale_sel));
 }
 
+void pica_light_prepare(Pica *g) {
+  const uint32_t *r = g->regs;
+  uint32_t cfg1 = r[0x1C4];
+  int nl = (int)(r[0x1C2] & 7);
+  g->lc_n = nl + 1;
+  for (int i = 0; i <= nl; i++) {
+    LightC *c = &g->lc[i];
+    int num = (int)((r[0x1D9] >> (4 * i)) & 7);
+    const uint32_t *L = &r[0x140 + num * 0x10];
+    c->num = num;
+    c->dir = L[9] & 1; c->two = (L[9] >> 1) & 1; c->geo0 = (L[9] >> 2) & 1; c->geo1 = (L[9] >> 3) & 1;
+    c->dist_off = (cfg1 >> (24 + num)) & 1;
+    c->lv[0] = f16(L[4] & 0xFFFF); c->lv[1] = f16(L[4] >> 16); c->lv[2] = f16(L[5] & 0xFFFF);
+    c->da[0] = f20(L[10] & 0xFFFFF); c->da[1] = f20(L[11] & 0xFFFFF);
+    for (int k = 0; k < 3; k++) {
+      uint32_t raw = k == 0 ? L[6] & 0x1FFF : k == 1 ? (L[6] >> 16) & 0x1FFF : L[7] & 0x1FFF;
+      c->spot[k] = (float)((int)(raw << 19) >> 19) / 2047.0f;
+    }
+    color10(L[0], c->c0); color10(L[1], c->c1); color10(L[2], c->cd); color10(L[3], c->ca);
+  }
+  color10(r[0x1C0], g->lc_ga);
+}
+
 void pica_light_frag(const Pica *g, const float qin[4], const float vin[3], uint8_t out[8]) {
   const uint32_t *r = g->regs;
   uint32_t cfg0 = r[0x1C3], cfg1 = r[0x1C4], absr = r[0x1D0], inr = r[0x1D1], scr = r[0x1D2];
@@ -113,37 +136,32 @@ void pica_light_frag(const Pica *g, const float qin[4], const float vin[3], uint
   float V[3] = {vin[0], vin[1], vin[2]};
   norm3(V);
   float dsum[4] = {0, 0, 0, 1}, ssum[4] = {0, 0, 0, 1};
-  int nl = (int)(r[0x1C2] & 7);
+  int nl = g->lc_n - 1;
   for (int i = 0; i <= nl; i++) {
-    int num = (int)((r[0x1D9] >> (4 * i)) & 7);
-    const uint32_t *L = &r[0x140 + num * 0x10];
-    bool directional = L[9] & 1, two_sided = (L[9] >> 1) & 1, geo0 = (L[9] >> 2) & 1, geo1 = (L[9] >> 3) & 1;
-    float Lv[3] = {f16(L[4] & 0xFFFF), f16(L[4] >> 16), f16(L[5] & 0xFFFF)};
+    const LightC *lc = &g->lc[i];
+    int num = lc->num;
+    bool directional = lc->dir, two_sided = lc->two, geo0 = lc->geo0, geo1 = lc->geo1;
+    float Lv[3] = {lc->lv[0], lc->lv[1], lc->lv[2]};
     if (!directional) for (int k = 0; k < 3; k++) Lv[k] += V[k];
     float len = sqrtf(dot3(Lv, Lv));
     norm3(Lv);
     float H[3] = {V[0] + Lv[0], V[1] + Lv[1], V[2] + Lv[2]}, Hn[3] = {H[0], H[1], H[2]};
     norm3(Hn);
     float dist = 1;
-    if (!((cfg1 >> (24 + num)) & 1)) {
-      float s = clampf(f20(L[11] & 0xFFFFF) * len + f20(L[10] & 0xFFFFF), 0, 1);
+    if (!lc->dist_off) {
+      float s = clampf(lc->da[1] * len + lc->da[0], 0, 1);
       int idx = (int)clampf(floorf(s * 256), 0, 255);
       dist = lut_at(g, T_DA + num, idx, s * 256 - (float)idx);
     }
-    float spotdir[3];
-    for (int k = 0; k < 3; k++) {
-      uint32_t raw = k == 0 ? L[6] & 0x1FFF : k == 1 ? (L[6] >> 16) & 0x1FFF : L[7] & 0x1FFF;
-      spotdir[k] = (float)((int)(raw << 19) >> 19) / 2047.0f;
-    }
-    LIn in = {N, T, V, Lv, Hn, spotdir, config};
+    LIn in = {N, T, V, Lv, Hn, lc->spot, config};
     float spot = sampler(g, &in, !((cfg1 >> (8 + num)) & 1) && supported(config, S_SP), inr >> 8, (absr >> 9) & 1, two_sided, scr >> 8, T_SP + num, 1.0f);
     float d0 = sampler(g, &in, !((cfg1 >> 16) & 1) && supported(config, S_D0), inr >> 0, (absr >> 1) & 1, two_sided, scr >> 0, T_D0, 1.0f);
     float d1 = sampler(g, &in, !((cfg1 >> 17) & 1) && supported(config, S_D1), inr >> 4, (absr >> 5) & 1, two_sided, scr >> 4, T_D1, 1.0f);
     float rr = sampler(g, &in, !((cfg1 >> 20) & 1) && supported(config, S_RR), inr >> 24, (absr >> 25) & 1, two_sided, scr >> 24, T_RR, 1.0f);
     float rg = sampler(g, &in, !((cfg1 >> 21) & 1) && supported(config, S_RG), inr >> 20, (absr >> 21) & 1, two_sided, scr >> 20, T_RG, rr);
     float rb = sampler(g, &in, !((cfg1 >> 22) & 1) && supported(config, S_RB), inr >> 16, (absr >> 17) & 1, two_sided, scr >> 16, T_RB, rr);
-    float sp0[3], sp1[3], c0[3], c1[3], cd[3], ca[3], refl[3] = {rr, rg, rb};
-    color10(L[0], c0); color10(L[1], c1); color10(L[2], cd); color10(L[3], ca);
+    float sp0[3], sp1[3], refl[3] = {rr, rg, rb};
+    const float *c0 = lc->c0, *c1 = lc->c1, *cd = lc->cd, *ca = lc->ca;
     for (int k = 0; k < 3; k++) { sp0[k] = d0 * c0[k]; sp1[k] = d1 * refl[k] * c1[k]; }
     if (i == nl) { /* o Fresnel vai para o alfa, só com a última luz */
       float fr = sampler(g, &in, !((cfg1 >> 19) & 1) && supported(config, S_FR), inr >> 12, (absr >> 13) & 1, two_sided, scr >> 12, T_FR, -1.0f);
@@ -162,8 +180,6 @@ void pica_light_frag(const Pica *g, const float qin[4], const float vin[3], uint
       ssum[k] += (sp0[k] + sp1[k]) * ch * dist * spot;
     }
   }
-  float ga[3];
-  color10(r[0x1C0], ga);
-  for (int k = 0; k < 3; k++) dsum[k] += ga[k];
+  for (int k = 0; k < 3; k++) dsum[k] += g->lc_ga[k];
   for (int k = 0; k < 4; k++) { out[k] = (uint8_t)(clampf(dsum[k], 0, 1) * 255); out[4 + k] = (uint8_t)(clampf(ssum[k], 0, 1) * 255); }
 }

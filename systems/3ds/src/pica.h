@@ -22,6 +22,13 @@ typedef struct {
   bool fu_f32;
 } ShUnit;
 
+/* os parâmetros de uma luz já decodificados dos registradores (pica_light_prepare), para não refazer a conversão de ponto flutuante a cada fragmento */
+typedef struct {
+  int num;                        /* o número da luz (o registrador de permutação 0x1D9 diz qual vem em cada posição) */
+  bool dir, two, geo0, geo1, dist_off;
+  float lv[3], da[2], spot[3], c0[3], c1[3], cd[3], ca[3]; /* posição ou direção, atenuação (deslocamento e escala), direção do spot e as quatro cores */
+} LightC;
+
 typedef struct Pica {
   uint32_t regs[0x300];           /* registradores internos do GPU, escritos pelas listas de comandos */
   ShUnit vs, gs;                  /* o shader de vértices (registradores 0x2B0 a 0x2DD) e o de geometria (0x280 a 0x2AD) */
@@ -40,6 +47,9 @@ typedef struct Pica {
   uint32_t ntris, tris_cap;
   uint32_t light_lut[24][256];    /* tabelas da iluminação por fragmento (pica_light.c): D0, D1, Fresnel, reflexão RGB, spot e atenuação de cada luz */
   bool light_on;                  /* iluminação por fragmento ligada neste desenho */
+  LightC lc[8];                   /* os parâmetros das luzes deste desenho, na ordem de uso */
+  int lc_n;
+  float lc_ga[3];                 /* a cor ambiente global */
   bool blend_std;                 /* mistura padrão (alfa da fonte e 1 - alfa, equação soma) ligada: permite atalhos para alfa 0 e 255 */
   uint32_t frags; /* estatísticas desde a última transferência de exibição (traço) */
 } Pica;
@@ -47,6 +57,7 @@ typedef struct Pica {
 float f24_to_f32(uint32_t v);
 /* iluminação por fragmento (pica_light.c): ligada, escrita das tabelas e as cores difusa (out[0..3]) e especular (out[4..7]) de um fragmento */
 bool pica_light_enabled(const Pica *g);
+void pica_light_prepare(Pica *g); /* decodifica os registradores das luzes: chamar antes de pica_light_frag e depois de mudar qualquer registrador de luz */
 void pica_light_lut_write(Pica *g, uint32_t val);
 void pica_light_frag(const Pica *g, const float quat[4], const float view[3], uint8_t out[8]);
 float f31_to_f32(uint32_t v);

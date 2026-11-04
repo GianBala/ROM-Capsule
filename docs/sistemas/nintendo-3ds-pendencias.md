@@ -156,12 +156,17 @@ Recursos ainda **não implementados** em `pica.c`/`gpu.c` (cada um precisa de te
 
 ## 5. Frontend, entrada e experiência
 
-- ☐ **P1 – Layouts**: vertical, lado a lado, tela única ampliada, "tela de cima grande + baixo pequeno"; troca em jogo; escala inteira ou ajustada; fundo;
-  mouse → toque com coordenadas exatas e cursor; toque por tela do dispositivo (quando houver).
-- ☐ **P1 – Controles**: mapeamento de teclado e de controle (SDL), **inclusive os botões de ombro `ZL/ZR` e o stick direito do New 3DS como opcionais**,
-  reconfigurável no menu; zona morta do stick; tela sensível ao toque com o botão do meio do mouse; turbo; câmera lenta; pausa.
-- ☐ **P1 – Menu e configurações** iguais ao dos outros motores (volume, layout, turbo, perfis, `--perfil`, `--config`, `--scale`, `--clock`,
-  `--save`, `--shot`, `--press`, `--touch`, `--headless`, `--frames`, `--wav`), com os rótulos e os valores salvos no mesmo formato.
+- ◐ **P1 – Layouts** (conferido em 3/11/2026 contra o `input_test` e o `frontend_test`, que passam): **feito e testado**: vertical, lado a lado e "tela de cima grande + baixo pequeno", troca das telas (o
+  toque vai junto), escala inteira, preenchimento e mista, filtros nítido e suave, janela mínima que cobre as telas e o menu, e o mouse como caneta (coordenadas nos cantos, arrasto preso à borda, só o botão
+  esquerdo). **Falta:** o fundo atrás das telas, o toque por tela sensível do dispositivo (SDL touch) e conferir o cursor numa janela real (o teste não o cobre).
+- ◐ **P1 – Controles** (conferido em 3/11/2026 contra o `input_test`): **feito e testado**: o mapeamento de teclado e de controle (A/B/X/Y, L/R, Start, Select, direcional, vários botões juntos),
+  remapeamento com troca quando a tecla já está em uso, teclas reservadas (Esc e F11), círculo analógico com zona morta e inclinação proporcional (e as teclas de inclinação somando por cima), turbo no
+  gatilho, `--speed` (câmera lenta e máximo) e `--vsync`/`--no-vsync`, e o controle desconectado sem deixar botão preso. **Fora do escopo:** `ZL`/`ZR` e o stick direito (são do New 3DS, que o projeto não
+  emula; o teste confirma "o 3DS antigo não tem ZL"). **Falta:** o toque com o botão do meio do mouse e a pausa (nenhum teste os cobre).
+- ◐ **P1 – Menu e configurações** iguais ao dos outros motores (volume, layout, turbo, perfis, `--perfil`, `--config`, `--scale`, `--clock`,
+  `--save`, `--shot`, `--press`, `--touch`, `--headless`, `--frames`, `--wav`), com os rótulos e os valores salvos no mesmo formato. **Feito** (3/11/2026): todas essas opções existem no `main.c` (conferidas
+  no `usage` e no código), mais `--roteiro`, `--falha`, `--speed`, `--vsync` e `--no-vsync`, e o menu e as configurações são os comuns (`menu.c`, `settings.c`), que o `frontend_test` cobre na geometria.
+  **Falta:** conferir a olho, numa janela real, que os rótulos e os valores salvos são os mesmos dos outros motores (nenhum teste olha isso).
 - ☐ **P1 – Perfis e saves**: trava de arquivo, gravação atômica e backup, igual aos outros motores; **teste de queda de energia** (matar o processo no
   meio de uma gravação do jogo e conferir que o save antigo continua íntegro); importar/exportar o save no formato do Azahar.
 - ☐ **P1 – Data e hora**: relógio do PC por padrão, mais o ajuste manual igual ao dos outros motores ([../data-e-hora.md](../data-e-hora.md)); eventos

@@ -3424,6 +3424,606 @@ static const Seg S682[] = {{0x00200000, 0, 2, W682_0}};
 static const Op I682[] = {{OP_R, 0, 0x3895F5BD}, {OP_R, 1, 0x0}, {OP_R, 2, 0xF4D6E2BF}, {OP_R, 3, 0x4FAFDAC7}, {0}};
 static const Op E682[] = {{OP_R, 2, 0xF4D6E2BF}, {OP_R, 3, 0x4FAFDAC7}, {0}};
 
+static const uint32_t W683_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S683[] = {{0x00200000, 0, 3, W683_0}};
+static const Op I683[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0xC3188B5E}, {OP_S, 1, 0x43768B5E}, {0}};
+static const Op E683[] = {{OP_S, 2, 0x42BC0000}, {0}};
+
+static const uint32_t W684_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S684[] = {{0x00200000, 0, 3, W684_0}};
+static const Op I684[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0xBFD00AA6}, {OP_S, 1, 0x67A1EDB1}, {0}};
+static const Op E684[] = {{OP_S, 2, 0xE7A1EDB1}, {0}};
+
+static const uint32_t W685_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S685[] = {{0x00200000, 0, 3, W685_0}};
+static const Op I685[] = {{OP_R, 0, 0x0}, {OP_S, 0, 0x24E4F86A}, {OP_S, 1, 0x2710F98F}, {0}};
+static const Op E685[] = {{OP_S, 2, 0xC81AAF1}, {0}};
+
+static const uint32_t W686_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S686[] = {{0x00200000, 0, 3, W686_0}};
+static const Op I686[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0x23A72512}, {OP_S, 1, 0x25A9119E}, {0}};
+static const Op E686[] = {{OP_S, 2, 0x3D7D1632}, {0}};
+
+static const uint32_t W687_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S687[] = {{0x00200000, 0, 3, W687_0}};
+static const Op I687[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0x5C90E216}, {OP_S, 1, 0x358E3857}, {0}};
+static const Op E687[] = {{OP_S, 2, 0x5C90E216}, {0}};
+
+static const uint32_t W688_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S688[] = {{0x00200000, 0, 3, W688_0}};
+static const Op I688[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0xB3AA3A32}, {OP_S, 1, 0x8EF9A0F4}, {0}};
+static const Op E688[] = {{OP_S, 2, 0xB3AA3A32}, {0}};
+
+static const uint32_t W689_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S689[] = {{0x00200000, 0, 3, W689_0}};
+static const Op I689[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0xCFE078BA}, {OP_S, 1, 0x3E26B98C}, {0}};
+static const Op E689[] = {{OP_S, 2, 0xCE9230FB}, {0}};
+
+static const uint32_t W690_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S690[] = {{0x00200000, 0, 3, W690_0}};
+static const Op I690[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0xB6A6E8CC}, {OP_S, 1, 0x297F1CEF}, {0}};
+static const Op E690[] = {{OP_S, 2, 0xCCA77D5B}, {0}};
+
+static const uint32_t W691_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S691[] = {{0x00200000, 0, 3, W691_0}};
+static const Op I691[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0x9B0B7A85}, {OP_S, 1, 0xC7DFEFF7}, {0}};
+static const Op E691[] = {{OP_S, 2, 0xC7DFEFF8}, {0}};
+
+static const uint32_t W692_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S692[] = {{0x00200000, 0, 3, W692_0}};
+static const Op I692[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0xCF54907A}, {OP_S, 1, 0xCF41907A}, {0}};
+static const Op E692[] = {{OP_S, 2, 0xCD980000}, {0}};
+
+static const uint32_t W693_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S693[] = {{0x00200000, 0, 3, W693_0}};
+static const Op I693[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0x40000000}, {OP_S, 1, 0x4AAD22AD}, {0}};
+static const Op E693[] = {{OP_S, 2, 0x4B2D22AD}, {0}};
+
+static const uint32_t W694_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S694[] = {{0x00200000, 0, 3, W694_0}};
+static const Op I694[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0x4418EDB5}, {OP_S, 1, 0x22F22B2F}, {0}};
+static const Op E694[] = {{OP_S, 2, 0x60A1A9B8}, {0}};
+
+static const uint32_t W695_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S695[] = {{0x00200000, 0, 3, W695_0}};
+static const Op I695[] = {{OP_R, 0, 0x0}, {OP_S, 0, 0xAC263218}, {OP_S, 1, 0x4077F793}, {0}};
+static const Op E695[] = {{OP_S, 2, 0x4077F793}, {0}};
+
+static const uint32_t W696_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S696[] = {{0x00200000, 0, 3, W696_0}};
+static const Op I696[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0x44E4E49C}, {OP_S, 1, 0xDB8CB696}, {0}};
+static const Op E696[] = {{OP_S, 2, 0x5B8CB697}, {0}};
+
+static const uint32_t W697_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S697[] = {{0x00200000, 0, 3, W697_0}};
+static const Op I697[] = {{OP_R, 0, 0x0}, {OP_S, 0, 0xBF000000}, {OP_S, 1, 0xC2E5C48D}, {0}};
+static const Op E697[] = {{OP_S, 2, 0x4265C48D}, {0}};
+
+static const uint32_t W698_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S698[] = {{0x00200000, 0, 3, W698_0}};
+static const Op I698[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0x26A2B388}, {OP_S, 1, 0xCB24EC88}, {0}};
+static const Op E698[] = {{OP_S, 2, 0x9AFC8CC7}, {0}};
+
+static const uint32_t W699_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S699[] = {{0x00200000, 0, 3, W699_0}};
+static const Op I699[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0xE34F7944}, {OP_S, 1, 0xE3167944}, {0}};
+static const Op E699[] = {{OP_S, 2, 0xE3B2F944}, {0}};
+
+static const uint32_t W700_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S700[] = {{0x00200000, 0, 3, W700_0}};
+static const Op I700[] = {{OP_R, 0, 0x0}, {OP_S, 0, 0x1F082503}, {OP_S, 1, 0x668B5DF3}, {0}};
+static const Op E700[] = {{OP_S, 2, 0xE68B5DF3}, {0}};
+
+static const uint32_t W701_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S701[] = {{0x00200000, 0, 3, W701_0}};
+static const Op I701[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0xB4692F83}, {OP_S, 1, 0xD2C78ABD}, {0}};
+static const Op E701[] = {{OP_S, 2, 0x47B5C24F}, {0}};
+
+static const uint32_t W702_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S702[] = {{0x00200000, 0, 3, W702_0}};
+static const Op I702[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0xC5081B3A}, {OP_S, 1, 0xA7EE4B73}, {0}};
+static const Op E702[] = {{OP_S, 2, 0x5C923814}, {0}};
+
+static const uint32_t W703_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S703[] = {{0x00200000, 0, 3, W703_0}};
+static const Op I703[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0xC25767DF}, {OP_S, 1, 0x6DB7CECF}, {0}};
+static const Op E703[] = {{OP_S, 2, 0x6DB7CECE}, {0}};
+
+static const uint32_t W704_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S704[] = {{0x00200000, 0, 3, W704_0}};
+static const Op I704[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0xD1D9C2F7}, {OP_S, 1, 0x6377EB64}, {0}};
+static const Op E704[] = {{OP_S, 2, 0xE377EB64}, {0}};
+
+static const uint32_t W705_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S705[] = {{0x00200000, 0, 3, W705_0}};
+static const Op I705[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0x4701EBA4}, {OP_S, 1, 0xBAC6C50B}, {0}};
+static const Op E705[] = {{OP_S, 2, 0xC249C082}, {0}};
+
+static const uint32_t W706_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S706[] = {{0x00200000, 0, 3, W706_0}};
+static const Op I706[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0xA64B079E}, {OP_S, 1, 0xAD800000}, {0}};
+static const Op E706[] = {{OP_S, 2, 0x384B079E}, {0}};
+
+static const uint32_t W707_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S707[] = {{0x00200000, 0, 3, W707_0}};
+static const Op I707[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0x1DE16EC2}, {OP_S, 1, 0xCB501B5D}, {0}};
+static const Op E707[] = {{OP_S, 2, 0xCB501B5D}, {0}};
+
+static const uint32_t W708_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S708[] = {{0x00200000, 0, 3, W708_0}};
+static const Op I708[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0x3CC4022A}, {OP_S, 1, 0x3CE4022A}, {0}};
+static const Op E708[] = {{OP_S, 2, 0xBB800000}, {0}};
+
+static const uint32_t W709_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S709[] = {{0x00200000, 0, 3, W709_0}};
+static const Op I709[] = {{OP_R, 0, 0x0}, {OP_S, 0, 0x26056B53}, {OP_S, 1, 0xB666F260}, {0}};
+static const Op E709[] = {{OP_S, 2, 0x9CF0B97C}, {0}};
+
+static const uint32_t W710_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S710[] = {{0x00200000, 0, 3, W710_0}};
+static const Op I710[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0xAC6302D7}, {OP_S, 1, 0x21EB67D2}, {0}};
+static const Op E710[] = {{OP_S, 2, 0xC9F6DF05}, {0}};
+
+static const uint32_t W711_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S711[] = {{0x00200000, 0, 3, W711_0}};
+static const Op I711[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0x34245E84}, {OP_S, 1, 0xDDE3E067}, {0}};
+static const Op E711[] = {{OP_S, 2, 0xDDE3E066}, {0}};
+
+static const uint32_t W712_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S712[] = {{0x00200000, 0, 3, W712_0}};
+static const Op I712[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0xC6A0FB04}, {OP_S, 1, 0x48E3B9F2}, {0}};
+static const Op E712[] = {{OP_S, 2, 0xC8EDC9A2}, {0}};
+
+static const uint32_t W713_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S713[] = {{0x00200000, 0, 3, W713_0}};
+static const Op I713[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0xAA0AC6B7}, {OP_S, 1, 0x3E6283EC}, {0}};
+static const Op E713[] = {{OP_S, 2, 0xA8F595E2}, {0}};
+
+static const uint32_t W714_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S714[] = {{0x00200000, 0, 3, W714_0}};
+static const Op I714[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0x531D5C20}, {OP_S, 1, 0x3CE8E6F8}, {0}};
+static const Op E714[] = {{OP_S, 2, 0x55ACF741}, {0}};
+
+static const uint32_t W715_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S715[] = {{0x00200000, 0, 3, W715_0}};
+static const Op I715[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0xE249E7DD}, {OP_S, 1, 0x33C76913}, {0}};
+static const Op E715[] = {{OP_S, 2, 0xE249E7DD}, {0}};
+
+static const uint32_t W716_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S716[] = {{0x00200000, 0, 3, W716_0}};
+static const Op I716[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0xF04F6000}, {OP_S, 1, 0xB4AE4641}, {0}};
+static const Op E716[] = {{OP_S, 2, 0xF04F5FFF}, {0}};
+
+static const uint32_t W717_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S717[] = {{0x00200000, 0, 3, W717_0}};
+static const Op I717[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0x3D800000}, {OP_S, 1, 0x49D87683}, {0}};
+static const Op E717[] = {{OP_S, 2, 0x47D87683}, {0}};
+
+static const uint32_t W718_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S718[] = {{0x00200000, 0, 3, W718_0}};
+static const Op I718[] = {{OP_R, 0, 0x0}, {OP_S, 0, 0xC91E1A36}, {OP_S, 1, 0x29BB3B69}, {0}};
+static const Op E718[] = {{OP_S, 2, 0xDED82BDE}, {0}};
+
+static const uint32_t W719_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S719[] = {{0x00200000, 0, 3, W719_0}};
+static const Op I719[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0x52BFF28B}, {OP_S, 1, 0xDE123A97}, {0}};
+static const Op E719[] = {{OP_S, 2, 0xDE123A95}, {0}};
+
+static const uint32_t W720_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S720[] = {{0x00200000, 0, 3, W720_0}};
+static const Op I720[] = {{OP_R, 0, 0x0}, {OP_S, 0, 0x32511C03}, {OP_S, 1, 0x322E1C03}, {0}};
+static const Op E720[] = {{OP_S, 2, 0x310C0000}, {0}};
+
+static const uint32_t W721_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S721[] = {{0x00200000, 0, 3, W721_0}};
+static const Op I721[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0xD3800000}, {OP_S, 1, 0xD9800000}, {0}};
+static const Op E721[] = {{OP_S, 2, 0x6D800000}, {0}};
+
+static const uint32_t W722_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S722[] = {{0x00200000, 0, 3, W722_0}};
+static const Op I722[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0x3B287E5D}, {OP_S, 1, 0xD0C90A29}, {0}};
+static const Op E722[] = {{OP_S, 2, 0xA9D68E73}, {0}};
+
+static const uint32_t W723_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S723[] = {{0x00200000, 0, 3, W723_0}};
+static const Op I723[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0x9C97D023}, {OP_S, 1, 0x9CA8D023}, {0}};
+static const Op E723[] = {{OP_S, 2, 0x9D205023}, {0}};
+
+static const uint32_t W724_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S724[] = {{0x00200000, 0, 3, W724_0}};
+static const Op I724[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0x1174803E}, {OP_S, 1, 0xE8774B7E}, {0}};
+static const Op E724[] = {{OP_S, 2, 0x68774B7E}, {0}};
+
+static const uint32_t W725_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S725[] = {{0x00200000, 0, 3, W725_0}};
+static const Op I725[] = {{OP_R, 0, 0x0}, {OP_S, 0, 0x54BAE008}, {OP_S, 1, 0x5CE94CAC}, {0}};
+static const Op E725[] = {{OP_S, 2, 0x722A4DDF}, {0}};
+
+static const uint32_t W726_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S726[] = {{0x00200000, 0, 3, W726_0}};
+static const Op I726[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0x59388BC0}, {OP_S, 1, 0x5B40B398}, {0}};
+static const Op E726[] = {{OP_S, 2, 0x3D752A57}, {0}};
+
+static const uint32_t W727_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S727[] = {{0x00200000, 0, 3, W727_0}};
+static const Op I727[] = {{OP_R, 0, 0x0}, {OP_S, 0, 0xB5CF93C0}, {OP_S, 1, 0x648F3DB9}, {0}};
+static const Op E727[] = {{OP_S, 2, 0x648F3DB9}, {0}};
+
+static const uint32_t W728_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S728[] = {{0x00200000, 0, 3, W728_0}};
+static const Op I728[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0xC4654808}, {OP_S, 1, 0x123246E7}, {0}};
+static const Op E728[] = {{OP_S, 2, 0xC4654808}, {0}};
+
+static const uint32_t W729_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S729[] = {{0x00200000, 0, 3, W729_0}};
+static const Op I729[] = {{OP_R, 0, 0x0}, {OP_S, 0, 0xAABA01A0}, {OP_S, 1, 0xA191488B}, {0}};
+static const Op E729[] = {{OP_S, 2, 0xCD31F42}, {0}};
+
+static const uint32_t W730_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S730[] = {{0x00200000, 0, 3, W730_0}};
+static const Op I730[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0xDC26D681}, {OP_S, 1, 0x5B000000}, {0}};
+static const Op E730[] = {{OP_S, 2, 0xC0A6D681}, {0}};
+
+static const uint32_t W731_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S731[] = {{0x00200000, 0, 3, W731_0}};
+static const Op I731[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0x6340B767}, {OP_S, 1, 0xE310B767}, {0}};
+static const Op E731[] = {{OP_S, 2, 0x62400000}, {0}};
+
+static const uint32_t W732_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S732[] = {{0x00200000, 0, 3, W732_0}};
+static const Op I732[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0x6164C165}, {OP_S, 1, 0x99000000}, {0}};
+static const Op E732[] = {{OP_S, 2, 0x6164C165}, {0}};
+
+static const uint32_t W733_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S733[] = {{0x00200000, 0, 3, W733_0}};
+static const Op I733[] = {{OP_R, 0, 0x0}, {OP_S, 0, 0xA86C3C9C}, {OP_S, 1, 0x57000000}, {0}};
+static const Op E733[] = {{OP_S, 2, 0xBFEC3C9C}, {0}};
+
+static const uint32_t W734_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S734[] = {{0x00200000, 0, 3, W734_0}};
+static const Op I734[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0x2BDB384E}, {OP_S, 1, 0x40CC5528}, {0}};
+static const Op E734[] = {{OP_S, 2, 0x2A89536B}, {0}};
+
+static const uint32_t W735_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S735[] = {{0x00200000, 0, 3, W735_0}};
+static const Op I735[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0xC83FA4A8}, {OP_S, 1, 0x18000000}, {0}};
+static const Op E735[] = {{OP_S, 2, 0xC83FA4A7}, {0}};
+
+static const uint32_t W736_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S736[] = {{0x00200000, 0, 3, W736_0}};
+static const Op I736[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0xED98BC95}, {OP_S, 1, 0x9AFB4185}, {0}};
+static const Op E736[] = {{OP_S, 2, 0xED98BC94}, {0}};
+
+static const uint32_t W737_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S737[] = {{0x00200000, 0, 3, W737_0}};
+static const Op I737[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0x44FB6FD1}, {OP_S, 1, 0x4D9E63CD}, {0}};
+static const Op E737[] = {{OP_S, 2, 0x531B9108}, {0}};
+
+static const uint32_t W738_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S738[] = {{0x00200000, 0, 3, W738_0}};
+static const Op I738[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0xB15627C2}, {OP_S, 1, 0xD060C069}, {0}};
+static const Op E738[] = {{OP_S, 2, 0x2073EE32}, {0}};
+
+static const uint32_t W739_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S739[] = {{0x00200000, 0, 3, W739_0}};
+static const Op I739[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0x9AC305C6}, {OP_S, 1, 0x505E4BF8}, {0}};
+static const Op E739[] = {{OP_S, 2, 0x505E4BF8}, {0}};
+
+static const uint32_t W740_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S740[] = {{0x00200000, 0, 3, W740_0}};
+static const Op I740[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0x9D800000}, {OP_S, 1, 0x9DC00000}, {0}};
+static const Op E740[] = {{OP_S, 2, 0x1D000000}, {0}};
+
+static const uint32_t W741_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S741[] = {{0x00200000, 0, 3, W741_0}};
+static const Op I741[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0xB44DA6DA}, {OP_S, 1, 0x4B6871F2}, {0}};
+static const Op E741[] = {{OP_S, 2, 0xC03ABABF}, {0}};
+
+static const uint32_t W742_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S742[] = {{0x00200000, 0, 3, W742_0}};
+static const Op I742[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0xC6A63460}, {OP_S, 1, 0xDAD3C64F}, {0}};
+static const Op E742[] = {{OP_S, 2, 0x2B48E9D8}, {0}};
+
+static const uint32_t W743_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S743[] = {{0x00200000, 0, 3, W743_0}};
+static const Op I743[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0x71BA232F}, {OP_S, 1, 0xB5237AA2}, {0}};
+static const Op E743[] = {{OP_S, 2, 0x71BA232E}, {0}};
+
+static const uint32_t W744_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S744[] = {{0x00200000, 0, 3, W744_0}};
+static const Op I744[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0x2F9E3FA4}, {OP_S, 1, 0x66800000}, {0}};
+static const Op E744[] = {{OP_S, 2, 0xE67FFFFF}, {0}};
+
+static const uint32_t W745_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S745[] = {{0x00200000, 0, 3, W745_0}};
+static const Op I745[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0xC42EFAA6}, {OP_S, 1, 0x26000000}, {0}};
+static const Op E745[] = {{OP_S, 2, 0xAAAEFAA6}, {0}};
+
+static const uint32_t W746_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S746[] = {{0x00200000, 0, 3, W746_0}};
+static const Op I746[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0x4604981A}, {OP_S, 1, 0x30416923}, {0}};
+static const Op E746[] = {{OP_S, 2, 0x552F80B2}, {0}};
+
+static const uint32_t W747_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S747[] = {{0x00200000, 0, 3, W747_0}};
+static const Op I747[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0xA8ACB8E5}, {OP_S, 1, 0x38558E37}, {0}};
+static const Op E747[] = {{OP_S, 2, 0x38558E36}, {0}};
+
+static const uint32_t W748_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S748[] = {{0x00200000, 0, 3, W748_0}};
+static const Op I748[] = {{OP_R, 0, 0x0}, {OP_S, 0, 0xBD539B76}, {OP_S, 1, 0x3D0F9B76}, {0}};
+static const Op E748[] = {{OP_S, 2, 0xBDB19B76}, {0}};
+
+static const uint32_t W749_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S749[] = {{0x00200000, 0, 3, W749_0}};
+static const Op I749[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0x38000000}, {OP_S, 1, 0xA2800000}, {0}};
+static const Op E749[] = {{OP_S, 2, 0x9B000000}, {0}};
+
+static const uint32_t W750_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S750[] = {{0x00200000, 0, 3, W750_0}};
+static const Op I750[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0x21AA5BA1}, {OP_S, 1, 0xB3B49C5D}, {0}};
+static const Op E750[] = {{OP_S, 2, 0xAD7177AB}, {0}};
+
+static const uint32_t W751_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S751[] = {{0x00200000, 0, 3, W751_0}};
+static const Op I751[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0xEDC36DFB}, {OP_S, 1, 0x98D48F92}, {0}};
+static const Op E751[] = {{OP_S, 2, 0xEDC36DFB}, {0}};
+
+static const uint32_t W752_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S752[] = {{0x00200000, 0, 3, W752_0}};
+static const Op I752[] = {{OP_R, 0, 0x0}, {OP_S, 0, 0x54EAB1FA}, {OP_S, 1, 0xF053235A}, {0}};
+static const Op E752[] = {{OP_S, 2, 0x7053235A}, {0}};
+
+static const uint32_t W753_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S753[] = {{0x00200000, 0, 3, W753_0}};
+static const Op I753[] = {{OP_R, 0, 0x0}, {OP_S, 0, 0xC0CA13F9}, {OP_S, 1, 0x36000000}, {0}};
+static const Op E753[] = {{OP_S, 2, 0xB74A13F9}, {0}};
+
+static const uint32_t W754_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S754[] = {{0x00200000, 0, 3, W754_0}};
+static const Op I754[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0x5D800000}, {OP_S, 1, 0xB0800000}, {0}};
+static const Op E754[] = {{OP_S, 2, 0xEC800000}, {0}};
+
+static const uint32_t W755_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S755[] = {{0x00200000, 0, 3, W755_0}};
+static const Op I755[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0xE83D187E}, {OP_S, 1, 0xE81A187E}, {0}};
+static const Op E755[] = {{OP_S, 2, 0xE8AB987E}, {0}};
+
+static const uint32_t W756_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S756[] = {{0x00200000, 0, 3, W756_0}};
+static const Op I756[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0x2E698CA0}, {OP_S, 1, 0x2DFD1B31}, {0}};
+static const Op E756[] = {{OP_S, 2, 0x2DD5FE0F}, {0}};
+
+static const uint32_t W757_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S757[] = {{0x00200000, 0, 3, W757_0}};
+static const Op I757[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0x49000000}, {OP_S, 1, 0xB4192311}, {0}};
+static const Op E757[] = {{OP_S, 2, 0xBD992311}, {0}};
+
+static const uint32_t W758_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S758[] = {{0x00200000, 0, 3, W758_0}};
+static const Op I758[] = {{OP_R, 0, 0x0}, {OP_S, 0, 0x353E9A68}, {OP_S, 1, 0x21DB5D3D}, {0}};
+static const Op E758[] = {{OP_S, 2, 0x52DE6F82}, {0}};
+
+static const uint32_t W759_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S759[] = {{0x00200000, 0, 3, W759_0}};
+static const Op I759[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0xA007AFF8}, {OP_S, 1, 0x471E5BBD}, {0}};
+static const Op E759[] = {{OP_S, 2, 0x471E5BBD}, {0}};
+
+static const uint32_t W760_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S760[] = {{0x00200000, 0, 3, W760_0}};
+static const Op I760[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0x31FDB4DA}, {OP_S, 1, 0xB1F7B4DA}, {0}};
+static const Op E760[] = {{OP_S, 2, 0x327AB4DA}, {0}};
+
+static const uint32_t W761_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S761[] = {{0x00200000, 0, 3, W761_0}};
+static const Op I761[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0xD45DBBEA}, {OP_S, 1, 0x58C93F07}, {0}};
+static const Op E761[] = {{OP_S, 2, 0xEDAE4F23}, {0}};
+
+static const uint32_t W762_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S762[] = {{0x00200000, 0, 3, W762_0}};
+static const Op I762[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0xCCAAD8B7}, {OP_S, 1, 0xACB81752}, {0}};
+static const Op E762[] = {{OP_S, 2, 0x5F6D94F8}, {0}};
+
+static const uint32_t W763_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S763[] = {{0x00200000, 0, 3, W763_0}};
+static const Op I763[] = {{OP_R, 0, 0x0}, {OP_S, 0, 0x35DB8DFF}, {OP_S, 1, 0x4DB6948D}, {0}};
+static const Op E763[] = {{OP_S, 2, 0x4DB6948D}, {0}};
+
+static const uint32_t W764_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S764[] = {{0x00200000, 0, 3, W764_0}};
+static const Op I764[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0x4B4AE3B5}, {OP_S, 1, 0xCB6CE3B5}, {0}};
+static const Op E764[] = {{OP_S, 2, 0x4BDBE3B5}, {0}};
+
+static const uint32_t W765_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S765[] = {{0x00200000, 0, 3, W765_0}};
+static const Op I765[] = {{OP_R, 0, 0x0}, {OP_S, 0, 0xB09C6A7F}, {OP_S, 1, 0x38FE2DCD}, {0}};
+static const Op E765[] = {{OP_S, 2, 0xAA1B4DA6}, {0}};
+
+static const uint32_t W766_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S766[] = {{0x00200000, 0, 3, W766_0}};
+static const Op I766[] = {{OP_R, 0, 0x0}, {OP_S, 0, 0xBC558A8B}, {OP_S, 1, 0xAAFA8383}, {0}};
+static const Op E766[] = {{OP_S, 2, 0x50DA37BF}, {0}};
+
+static const uint32_t W767_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S767[] = {{0x00200000, 0, 3, W767_0}};
+static const Op I767[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0xA5289FDE}, {OP_S, 1, 0x8F000000}, {0}};
+static const Op E767[] = {{OP_S, 2, 0xA5289FDE}, {0}};
+
+static const uint32_t W768_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S768[] = {{0x00200000, 0, 3, W768_0}};
+static const Op I768[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0xD6000000}, {OP_S, 1, 0xF0C3802E}, {0}};
+static const Op E768[] = {{OP_S, 2, 0x70C3802D}, {0}};
+
+static const uint32_t W769_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S769[] = {{0x00200000, 0, 3, W769_0}};
+static const Op I769[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0xA8800000}, {OP_S, 1, 0x35F439E5}, {0}};
+static const Op E769[] = {{OP_S, 2, 0x9EF439E5}, {0}};
+
+static const uint32_t W770_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S770[] = {{0x00200000, 0, 3, W770_0}};
+static const Op I770[] = {{OP_R, 0, 0x0}, {OP_S, 0, 0xC693B1BA}, {OP_S, 1, 0x4F2EF1CD}, {0}};
+static const Op E770[] = {{OP_S, 2, 0xB6D81FC4}, {0}};
+
+static const uint32_t W771_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S771[] = {{0x00200000, 0, 3, W771_0}};
+static const Op I771[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0x396BFE14}, {OP_S, 1, 0x587677EA}, {0}};
+static const Op E771[] = {{OP_S, 2, 0x587677EA}, {0}};
+
+static const uint32_t W772_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S772[] = {{0x00200000, 0, 3, W772_0}};
+static const Op I772[] = {{OP_R, 0, 0x0}, {OP_S, 0, 0x12ACC5AC}, {OP_S, 1, 0x10112237}, {0}};
+static const Op E772[] = {{OP_S, 2, 0x12A83C9A}, {0}};
+
+static const uint32_t W773_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S773[] = {{0x00200000, 0, 3, W773_0}};
+static const Op I773[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0x41EAE0D9}, {OP_S, 1, 0x28591D80}, {0}};
+static const Op E773[] = {{OP_S, 2, 0x2AC733A8}, {0}};
+
+static const uint32_t W774_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S774[] = {{0x00200000, 0, 3, W774_0}};
+static const Op I774[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0xD7800000}, {OP_S, 1, 0x28CC06B1}, {0}};
+static const Op E774[] = {{OP_S, 2, 0xEE209B5C}, {0}};
+
+static const uint32_t W775_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S775[] = {{0x00200000, 0, 3, W775_0}};
+static const Op I775[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0xBD37F24F}, {OP_S, 1, 0x1E7CEF71}, {0}};
+static const Op E775[] = {{OP_S, 2, 0xBD37F24E}, {0}};
+
+static const uint32_t W776_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S776[] = {{0x00200000, 0, 3, W776_0}};
+static const Op I776[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0x6960E125}, {OP_S, 1, 0xE961E125}, {0}};
+static const Op E776[] = {{OP_S, 2, 0x69E16125}, {0}};
+
+static const uint32_t W777_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S777[] = {{0x00200000, 0, 3, W777_0}};
+static const Op I777[] = {{OP_R, 0, 0x0}, {OP_S, 0, 0x58800000}, {OP_S, 1, 0x3952B727}, {0}};
+static const Op E777[] = {{OP_S, 2, 0x5252B727}, {0}};
+
+static const uint32_t W778_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S778[] = {{0x00200000, 0, 3, W778_0}};
+static const Op I778[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0xB7F643FB}, {OP_S, 1, 0xB3CCAB49}, {0}};
+static const Op E778[] = {{OP_S, 2, 0x439A03B2}, {0}};
+
+static const uint32_t W779_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S779[] = {{0x00200000, 0, 3, W779_0}};
+static const Op I779[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0x9EA88864}, {OP_S, 1, 0x9EB38864}, {0}};
+static const Op E779[] = {{OP_S, 2, 0x9F2E0864}, {0}};
+
+static const uint32_t W780_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S780[] = {{0x00200000, 0, 3, W780_0}};
+static const Op I780[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0xA8FEF28C}, {OP_S, 1, 0x99800000}, {0}};
+static const Op E780[] = {{OP_S, 2, 0xA8FEF28C}, {0}};
+
+static const uint32_t W781_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S781[] = {{0x00200000, 0, 3, W781_0}};
+static const Op I781[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0xC795281E}, {OP_S, 1, 0xD74FD7EC}, {0}};
+static const Op E781[] = {{OP_S, 2, 0x5F72327C}, {0}};
+
+static const uint32_t W782_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S782[] = {{0x00200000, 0, 3, W782_0}};
+static const Op I782[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0xB381DE38}, {OP_S, 1, 0xBF429C6D}, {0}};
+static const Op E782[] = {{OP_S, 2, 0x33AAD58D}, {0}};
+
+static const uint32_t W783_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S783[] = {{0x00200000, 0, 3, W783_0}};
+static const Op I783[] = {{OP_R, 0, 0x0}, {OP_S, 0, 0x11410B3B}, {OP_S, 1, 0x11270B3B}, {0}};
+static const Op E783[] = {{OP_S, 2, 0x11B40B3B}, {0}};
+
+static const uint32_t W784_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S784[] = {{0x00200000, 0, 3, W784_0}};
+static const Op I784[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0x198EA406}, {OP_S, 1, 0x54528FB6}, {0}};
+static const Op E784[] = {{OP_S, 2, 0xD4528FB5}, {0}};
+
+static const uint32_t W785_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S785[] = {{0x00200000, 0, 3, W785_0}};
+static const Op I785[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0xC6000000}, {OP_S, 1, 0xDDCB47A8}, {0}};
+static const Op E785[] = {{OP_S, 2, 0x644B47A8}, {0}};
+
+static const uint32_t W786_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S786[] = {{0x00200000, 0, 3, W786_0}};
+static const Op I786[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0x418C6681}, {OP_S, 1, 0xD890A0BF}, {0}};
+static const Op E786[] = {{OP_S, 2, 0xA878845D}, {0}};
+
+static const uint32_t W787_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S787[] = {{0x00200000, 0, 3, W787_0}};
+static const Op I787[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0xDEE8356E}, {OP_S, 1, 0x5EC0356E}, {0}};
+static const Op E787[] = {{OP_S, 2, 0xDDA00000}, {0}};
+
+static const uint32_t W788_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S788[] = {{0x00200000, 0, 3, W788_0}};
+static const Op I788[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0x6A2B8FD1}, {OP_S, 1, 0x6A628FD1}, {0}};
+static const Op E788[] = {{OP_S, 2, 0xE95C0000}, {0}};
+
+static const uint32_t W789_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S789[] = {{0x00200000, 0, 3, W789_0}};
+static const Op I789[] = {{OP_R, 0, 0x0}, {OP_S, 0, 0xD24E8E59}, {OP_S, 1, 0x4ACBF9F5}, {0}};
+static const Op E789[] = {{OP_S, 2, 0xDDA4948F}, {0}};
+
+static const uint32_t W790_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S790[] = {{0x00200000, 0, 3, W790_0}};
+static const Op I790[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0x4B9E0BE2}, {OP_S, 1, 0x4AFF6AC7}, {0}};
+static const Op E790[] = {{OP_S, 2, 0x401E6838}, {0}};
+
+static const uint32_t W791_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S791[] = {{0x00200000, 0, 3, W791_0}};
+static const Op I791[] = {{OP_R, 0, 0x0}, {OP_S, 0, 0x7120F1C2}, {OP_S, 1, 0x716BF1C2}, {0}};
+static const Op E791[] = {{OP_S, 2, 0x71C671C2}, {0}};
+
+static const uint32_t W792_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S792[] = {{0x00200000, 0, 3, W792_0}};
+static const Op I792[] = {{OP_R, 0, 0x0}, {OP_S, 0, 0x15800000}, {OP_S, 1, 0x95CC0000}, {0}};
+static const Op E792[] = {{OP_S, 2, 0x16260000}, {0}};
+
+static const uint32_t W793_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S793[] = {{0x00200000, 0, 3, W793_0}};
+static const Op I793[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0x2B770BD9}, {OP_S, 1, 0xD95EEAED}, {0}};
+static const Op E793[] = {{OP_S, 2, 0xC5571EFB}, {0}};
+
+static const uint32_t W794_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S794[] = {{0x00200000, 0, 3, W794_0}};
+static const Op I794[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0xCB32E90E}, {OP_S, 1, 0xD406268E}, {0}};
+static const Op E794[] = {{OP_S, 2, 0x36AAB525}, {0}};
+
+static const uint32_t W795_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S795[] = {{0x00200000, 0, 3, W795_0}};
+static const Op I795[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0xC586F510}, {OP_S, 1, 0x4A5A8A70}, {0}};
+static const Op E795[] = {{OP_S, 2, 0x4A5A46F6}, {0}};
+
+static const uint32_t W796_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S796[] = {{0x00200000, 0, 3, W796_0}};
+static const Op I796[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0xBB000000}, {OP_S, 1, 0x46275936}, {0}};
+static const Op E796[] = {{OP_S, 2, 0xC6275938}, {0}};
+
+static const uint32_t W797_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S797[] = {{0x00200000, 0, 3, W797_0}};
+static const Op I797[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0xCFE990E4}, {OP_S, 1, 0x49B762AA}, {0}};
+static const Op E797[] = {{OP_S, 2, 0xDA275097}, {0}};
+
+static const uint32_t W798_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S798[] = {{0x00200000, 0, 3, W798_0}};
+static const Op I798[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0xA4000000}, {OP_S, 1, 0x3B41BFA9}, {0}};
+static const Op E798[] = {{OP_S, 2, 0xA8292056}, {0}};
+
+static const uint32_t W799_0[] = {0xEEE10A10, 0xEE301A20, 0xEF000009};
+static const Seg S799[] = {{0x00200000, 0, 3, W799_0}};
+static const Op I799[] = {{OP_R, 0, 0x400000}, {OP_S, 0, 0xCC552D7D}, {OP_S, 1, 0x5E7B3D61}, {0}};
+static const Op E799[] = {{OP_S, 2, 0x5E7B3D61}, {0}};
+
+static const uint32_t W800_0[] = {0xEEE10A10, 0xEE301A60, 0xEF000009};
+static const Seg S800[] = {{0x00200000, 0, 3, W800_0}};
+static const Op I800[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0x98800000}, {OP_S, 1, 0xC1BF9E66}, {0}};
+static const Op E800[] = {{OP_S, 2, 0x41BF9E65}, {0}};
+
+static const uint32_t W801_0[] = {0xEEE10A10, 0xEE201A20, 0xEF000009};
+static const Seg S801[] = {{0x00200000, 0, 3, W801_0}};
+static const Op I801[] = {{OP_R, 0, 0xC00000}, {OP_S, 0, 0xA40AA07C}, {OP_S, 1, 0x5D3B21F0}, {0}};
+static const Op E801[] = {{OP_S, 2, 0xC1CAAB36}, {0}};
+
+static const uint32_t W802_0[] = {0xEEE10A10, 0xEE801A20, 0xEF000009};
+static const Seg S802[] = {{0x00200000, 0, 3, W802_0}};
+static const Op I802[] = {{OP_R, 0, 0x800000}, {OP_S, 0, 0x332D8404}, {OP_S, 1, 0xD77F9A5B}, {0}};
+static const Op E802[] = {{OP_S, 2, 0x9B2DC905}, {0}};
+
 static const Case CASES[] = {
   {"adds_overflow", 1, S0, 0x00200000, 2, 2, I0, E0},
   {"adds_carry_zero", 1, S1, 0x00200000, 2, 2, I1, E1},
@@ -4108,5 +4708,125 @@ static const Case CASES[] = {
   {"rnd_smull_097", 1, S680, 0x00200000, 4, 2, I680, E680},
   {"rnd_umlal_098", 1, S681, 0x00200000, 4, 2, I681, E681},
   {"rnd_smlal_099", 1, S682, 0x00200000, 4, 2, I682, E682},
+  {"rnd_vfp_000_vadd_m3", 1, S683, 0x00200000, 3, 1, I683, E683},
+  {"rnd_vfp_001_vsub_m1", 1, S684, 0x00200000, 3, 1, I684, E684},
+  {"rnd_vfp_002_vmul_m0", 1, S685, 0x00200000, 3, 1, I685, E685},
+  {"rnd_vfp_003_vdiv_m3", 1, S686, 0x00200000, 3, 1, I686, E686},
+  {"rnd_vfp_004_vadd_m3", 1, S687, 0x00200000, 3, 1, I687, E687},
+  {"rnd_vfp_005_vsub_m2", 1, S688, 0x00200000, 3, 1, I688, E688},
+  {"rnd_vfp_006_vmul_m2", 1, S689, 0x00200000, 3, 1, I689, E689},
+  {"rnd_vfp_007_vdiv_m1", 1, S690, 0x00200000, 3, 1, I690, E690},
+  {"rnd_vfp_008_vadd_m2", 1, S691, 0x00200000, 3, 1, I691, E691},
+  {"rnd_vfp_009_vsub_m3", 1, S692, 0x00200000, 3, 1, I692, E692},
+  {"rnd_vfp_010_vmul_m2", 1, S693, 0x00200000, 3, 1, I693, E693},
+  {"rnd_vfp_011_vdiv_m1", 1, S694, 0x00200000, 3, 1, I694, E694},
+  {"rnd_vfp_012_vadd_m0", 1, S695, 0x00200000, 3, 1, I695, E695},
+  {"rnd_vfp_013_vsub_m1", 1, S696, 0x00200000, 3, 1, I696, E696},
+  {"rnd_vfp_014_vmul_m0", 1, S697, 0x00200000, 3, 1, I697, E697},
+  {"rnd_vfp_015_vdiv_m3", 1, S698, 0x00200000, 3, 1, I698, E698},
+  {"rnd_vfp_016_vadd_m3", 1, S699, 0x00200000, 3, 1, I699, E699},
+  {"rnd_vfp_017_vsub_m0", 1, S700, 0x00200000, 3, 1, I700, E700},
+  {"rnd_vfp_018_vmul_m1", 1, S701, 0x00200000, 3, 1, I701, E701},
+  {"rnd_vfp_019_vdiv_m1", 1, S702, 0x00200000, 3, 1, I702, E702},
+  {"rnd_vfp_020_vadd_m2", 1, S703, 0x00200000, 3, 1, I703, E703},
+  {"rnd_vfp_021_vsub_m3", 1, S704, 0x00200000, 3, 1, I704, E704},
+  {"rnd_vfp_022_vmul_m2", 1, S705, 0x00200000, 3, 1, I705, E705},
+  {"rnd_vfp_023_vdiv_m3", 1, S706, 0x00200000, 3, 1, I706, E706},
+  {"rnd_vfp_024_vadd_m2", 1, S707, 0x00200000, 3, 1, I707, E707},
+  {"rnd_vfp_025_vsub_m1", 1, S708, 0x00200000, 3, 1, I708, E708},
+  {"rnd_vfp_026_vmul_m0", 1, S709, 0x00200000, 3, 1, I709, E709},
+  {"rnd_vfp_027_vdiv_m2", 1, S710, 0x00200000, 3, 1, I710, E710},
+  {"rnd_vfp_028_vadd_m3", 1, S711, 0x00200000, 3, 1, I711, E711},
+  {"rnd_vfp_029_vsub_m1", 1, S712, 0x00200000, 3, 1, I712, E712},
+  {"rnd_vfp_030_vmul_m3", 1, S713, 0x00200000, 3, 1, I713, E713},
+  {"rnd_vfp_031_vdiv_m1", 1, S714, 0x00200000, 3, 1, I714, E714},
+  {"rnd_vfp_032_vadd_m2", 1, S715, 0x00200000, 3, 1, I715, E715},
+  {"rnd_vfp_033_vsub_m3", 1, S716, 0x00200000, 3, 1, I716, E716},
+  {"rnd_vfp_034_vmul_m2", 1, S717, 0x00200000, 3, 1, I717, E717},
+  {"rnd_vfp_035_vdiv_m0", 1, S718, 0x00200000, 3, 1, I718, E718},
+  {"rnd_vfp_036_vadd_m3", 1, S719, 0x00200000, 3, 1, I719, E719},
+  {"rnd_vfp_037_vsub_m0", 1, S720, 0x00200000, 3, 1, I720, E720},
+  {"rnd_vfp_038_vmul_m3", 1, S721, 0x00200000, 3, 1, I721, E721},
+  {"rnd_vfp_039_vdiv_m3", 1, S722, 0x00200000, 3, 1, I722, E722},
+  {"rnd_vfp_040_vadd_m2", 1, S723, 0x00200000, 3, 1, I723, E723},
+  {"rnd_vfp_041_vsub_m2", 1, S724, 0x00200000, 3, 1, I724, E724},
+  {"rnd_vfp_042_vmul_m0", 1, S725, 0x00200000, 3, 1, I725, E725},
+  {"rnd_vfp_043_vdiv_m2", 1, S726, 0x00200000, 3, 1, I726, E726},
+  {"rnd_vfp_044_vadd_m0", 1, S727, 0x00200000, 3, 1, I727, E727},
+  {"rnd_vfp_045_vsub_m3", 1, S728, 0x00200000, 3, 1, I728, E728},
+  {"rnd_vfp_046_vmul_m0", 1, S729, 0x00200000, 3, 1, I729, E729},
+  {"rnd_vfp_047_vdiv_m2", 1, S730, 0x00200000, 3, 1, I730, E730},
+  {"rnd_vfp_048_vadd_m1", 1, S731, 0x00200000, 3, 1, I731, E731},
+  {"rnd_vfp_049_vsub_m3", 1, S732, 0x00200000, 3, 1, I732, E732},
+  {"rnd_vfp_050_vmul_m0", 1, S733, 0x00200000, 3, 1, I733, E733},
+  {"rnd_vfp_051_vdiv_m1", 1, S734, 0x00200000, 3, 1, I734, E734},
+  {"rnd_vfp_052_vadd_m1", 1, S735, 0x00200000, 3, 1, I735, E735},
+  {"rnd_vfp_053_vsub_m3", 1, S736, 0x00200000, 3, 1, I736, E736},
+  {"rnd_vfp_054_vmul_m2", 1, S737, 0x00200000, 3, 1, I737, E737},
+  {"rnd_vfp_055_vdiv_m1", 1, S738, 0x00200000, 3, 1, I738, E738},
+  {"rnd_vfp_056_vadd_m1", 1, S739, 0x00200000, 3, 1, I739, E739},
+  {"rnd_vfp_057_vsub_m1", 1, S740, 0x00200000, 3, 1, I740, E740},
+  {"rnd_vfp_058_vmul_m2", 1, S741, 0x00200000, 3, 1, I741, E741},
+  {"rnd_vfp_059_vdiv_m3", 1, S742, 0x00200000, 3, 1, I742, E742},
+  {"rnd_vfp_060_vadd_m2", 1, S743, 0x00200000, 3, 1, I743, E743},
+  {"rnd_vfp_061_vsub_m3", 1, S744, 0x00200000, 3, 1, I744, E744},
+  {"rnd_vfp_062_vmul_m1", 1, S745, 0x00200000, 3, 1, I745, E745},
+  {"rnd_vfp_063_vdiv_m2", 1, S746, 0x00200000, 3, 1, I746, E746},
+  {"rnd_vfp_064_vadd_m2", 1, S747, 0x00200000, 3, 1, I747, E747},
+  {"rnd_vfp_065_vsub_m0", 1, S748, 0x00200000, 3, 1, I748, E748},
+  {"rnd_vfp_066_vmul_m1", 1, S749, 0x00200000, 3, 1, I749, E749},
+  {"rnd_vfp_067_vdiv_m1", 1, S750, 0x00200000, 3, 1, I750, E750},
+  {"rnd_vfp_068_vadd_m3", 1, S751, 0x00200000, 3, 1, I751, E751},
+  {"rnd_vfp_069_vsub_m0", 1, S752, 0x00200000, 3, 1, I752, E752},
+  {"rnd_vfp_070_vmul_m0", 1, S753, 0x00200000, 3, 1, I753, E753},
+  {"rnd_vfp_071_vdiv_m3", 1, S754, 0x00200000, 3, 1, I754, E754},
+  {"rnd_vfp_072_vadd_m1", 1, S755, 0x00200000, 3, 1, I755, E755},
+  {"rnd_vfp_073_vsub_m2", 1, S756, 0x00200000, 3, 1, I756, E756},
+  {"rnd_vfp_074_vmul_m3", 1, S757, 0x00200000, 3, 1, I757, E757},
+  {"rnd_vfp_075_vdiv_m0", 1, S758, 0x00200000, 3, 1, I758, E758},
+  {"rnd_vfp_076_vadd_m1", 1, S759, 0x00200000, 3, 1, I759, E759},
+  {"rnd_vfp_077_vsub_m2", 1, S760, 0x00200000, 3, 1, I760, E760},
+  {"rnd_vfp_078_vmul_m2", 1, S761, 0x00200000, 3, 1, I761, E761},
+  {"rnd_vfp_079_vdiv_m2", 1, S762, 0x00200000, 3, 1, I762, E762},
+  {"rnd_vfp_080_vadd_m0", 1, S763, 0x00200000, 3, 1, I763, E763},
+  {"rnd_vfp_081_vsub_m1", 1, S764, 0x00200000, 3, 1, I764, E764},
+  {"rnd_vfp_082_vmul_m0", 1, S765, 0x00200000, 3, 1, I765, E765},
+  {"rnd_vfp_083_vdiv_m0", 1, S766, 0x00200000, 3, 1, I766, E766},
+  {"rnd_vfp_084_vadd_m1", 1, S767, 0x00200000, 3, 1, I767, E767},
+  {"rnd_vfp_085_vsub_m2", 1, S768, 0x00200000, 3, 1, I768, E768},
+  {"rnd_vfp_086_vmul_m2", 1, S769, 0x00200000, 3, 1, I769, E769},
+  {"rnd_vfp_087_vdiv_m0", 1, S770, 0x00200000, 3, 1, I770, E770},
+  {"rnd_vfp_088_vadd_m3", 1, S771, 0x00200000, 3, 1, I771, E771},
+  {"rnd_vfp_089_vsub_m0", 1, S772, 0x00200000, 3, 1, I772, E772},
+  {"rnd_vfp_090_vmul_m2", 1, S773, 0x00200000, 3, 1, I773, E773},
+  {"rnd_vfp_091_vdiv_m1", 1, S774, 0x00200000, 3, 1, I774, E774},
+  {"rnd_vfp_092_vadd_m1", 1, S775, 0x00200000, 3, 1, I775, E775},
+  {"rnd_vfp_093_vsub_m2", 1, S776, 0x00200000, 3, 1, I776, E776},
+  {"rnd_vfp_094_vmul_m0", 1, S777, 0x00200000, 3, 1, I777, E777},
+  {"rnd_vfp_095_vdiv_m1", 1, S778, 0x00200000, 3, 1, I778, E778},
+  {"rnd_vfp_096_vadd_m1", 1, S779, 0x00200000, 3, 1, I779, E779},
+  {"rnd_vfp_097_vsub_m2", 1, S780, 0x00200000, 3, 1, I780, E780},
+  {"rnd_vfp_098_vmul_m3", 1, S781, 0x00200000, 3, 1, I781, E781},
+  {"rnd_vfp_099_vdiv_m2", 1, S782, 0x00200000, 3, 1, I782, E782},
+  {"rnd_vfp_100_vadd_m0", 1, S783, 0x00200000, 3, 1, I783, E783},
+  {"rnd_vfp_101_vsub_m1", 1, S784, 0x00200000, 3, 1, I784, E784},
+  {"rnd_vfp_102_vmul_m3", 1, S785, 0x00200000, 3, 1, I785, E785},
+  {"rnd_vfp_103_vdiv_m1", 1, S786, 0x00200000, 3, 1, I786, E786},
+  {"rnd_vfp_104_vadd_m2", 1, S787, 0x00200000, 3, 1, I787, E787},
+  {"rnd_vfp_105_vsub_m3", 1, S788, 0x00200000, 3, 1, I788, E788},
+  {"rnd_vfp_106_vmul_m0", 1, S789, 0x00200000, 3, 1, I789, E789},
+  {"rnd_vfp_107_vdiv_m1", 1, S790, 0x00200000, 3, 1, I790, E790},
+  {"rnd_vfp_108_vadd_m0", 1, S791, 0x00200000, 3, 1, I791, E791},
+  {"rnd_vfp_109_vsub_m0", 1, S792, 0x00200000, 3, 1, I792, E792},
+  {"rnd_vfp_110_vmul_m3", 1, S793, 0x00200000, 3, 1, I793, E793},
+  {"rnd_vfp_111_vdiv_m2", 1, S794, 0x00200000, 3, 1, I794, E794},
+  {"rnd_vfp_112_vadd_m1", 1, S795, 0x00200000, 3, 1, I795, E795},
+  {"rnd_vfp_113_vsub_m2", 1, S796, 0x00200000, 3, 1, I796, E796},
+  {"rnd_vfp_114_vmul_m3", 1, S797, 0x00200000, 3, 1, I797, E797},
+  {"rnd_vfp_115_vdiv_m3", 1, S798, 0x00200000, 3, 1, I798, E798},
+  {"rnd_vfp_116_vadd_m1", 1, S799, 0x00200000, 3, 1, I799, E799},
+  {"rnd_vfp_117_vsub_m2", 1, S800, 0x00200000, 3, 1, I800, E800},
+  {"rnd_vfp_118_vmul_m3", 1, S801, 0x00200000, 3, 1, I801, E801},
+  {"rnd_vfp_119_vdiv_m2", 1, S802, 0x00200000, 3, 1, I802, E802},
 };
-enum { NCASES = 683 };
+enum { NCASES = 803 };

@@ -491,25 +491,25 @@ for i in range(240):
     sh, sc = shift_imm(b, typ, amt, cin)
     shtxt = "rrx" if typ == "rrx" else "%s #%d" % (typ, amt)
     if op in ("adds", "adcs"):
-        res, fl = add_flags(a, sh, cin if op == "adcs" else 0)
+        res, flg = add_flags(a, sh, cin if op == "adcs" else 0)
     elif op in ("subs", "sbcs"):
-        res, fl = sub_flags(a, sh, cin if op == "sbcs" else 1)
+        res, flg = sub_flags(a, sh, cin if op == "sbcs" else 1)
     elif op in ("rsbs", "rscs"):
-        res, fl = sub_flags(sh, a, cin if op == "rscs" else 1)
+        res, flg = sub_flags(sh, a, cin if op == "rscs" else 1)
     elif op == "cmp":
-        res, fl = sub_flags(a, sh)
+        res, flg = sub_flags(a, sh)
     elif op == "cmn":
-        res, fl = add_flags(a, sh)
+        res, flg = add_flags(a, sh)
     else:                                         # as lógicas: N e Z do resultado, C do deslocador e V como estava
         res = {"ands": a & sh, "eors": a ^ sh, "orrs": a | sh, "bics": a & ~sh & M, "movs": sh, "mvns": ~sh & M, "tst": a & sh, "teq": a ^ sh}[op]
-        fl = ((res >> 31) & 1, int(res == 0), sc, vi)
+        flg = ((res >> 31) & 1, int(res == 0), sc, vi)
     if op in ("cmp", "cmn", "tst", "teq"):
         asm, exp = "%s r0, r1, %s" % (op, shtxt), {2: 0x12345678}
     elif op in ("movs", "mvns"):
         asm, exp = "%s r2, r1, %s" % (op, shtxt), {2: res}
     else:
         asm, exp = "%s r2, r0, r1, %s" % (op, shtxt), {2: res}
-    case("rnd_dp_%03d_%s" % (i, op), asm, init={0: a, 1: b, 2: 0x12345678}, exp=exp, flags=fl, cpsr_init=f << 28)
+    case("rnd_dp_%03d_%s" % (i, op), asm, init={0: a, 1: b, 2: 0x12345678}, exp=exp, flags=flg, cpsr_init=f << 28)
 for i in range(100):
     op = ["umull", "smull", "umlal", "smlal"][i % 4]
     a, b, lo, hi = (_rng.getrandbits(32) for _ in range(4))
@@ -520,6 +520,31 @@ for i in range(100):
     acc = (hi << 32) | lo
     r = {"umull": a * b, "smull": s32(a) * s32(b), "umlal": a * b + acc, "smlal": s32(a) * s32(b) + acc}[op] & ((1 << 64) - 1)
     case("rnd_%s_%03d" % (op, i), "%s r2, r3, r0, r1" % op, init={0: a, 1: b, 2: lo, 3: hi}, exp={2: r & M, 3: r >> 32})
+
+
+# ------------------------------------------------------------------ lote aleatório de VFP (float de 32 bits): + - * / nos quatro modos de arredondamento
+def _rf(lo, hi):
+    """bits de um float32 normal aleatório com o expoente (sem o viés) entre lo e hi; às vezes uma potência de dois"""
+    e = _rng.randrange(lo, hi + 1) + 127
+    m = 0 if _rng.random() < 0.15 else _rng.getrandbits(23)
+    return (_rng.getrandbits(1) << 31) | (e << 23) | m
+
+
+_n = 0
+while _n < 120:
+    op = ["vadd", "vsub", "vmul", "vdiv"][_n % 4]
+    lo, hi = (-100, 100) if op in ("vadd", "vsub") else (-60, 60)
+    ab, bb = _rf(lo, hi), _rf(lo, hi)
+    if op in ("vadd", "vsub") and _rng.random() < 0.3:      # operandos próximos: cancelamento
+        bb = (ab & ~(0x7F << 16)) ^ (_rng.getrandbits(7) << 16) ^ (_rng.getrandbits(1) << 31)
+    mode = _rng.randrange(4)
+    fa, fb = Fraction(f2(ab)), Fraction(f2(bb))
+    exact = {"vadd": fa + fb, "vsub": fa - fb, "vmul": fa * fb, "vdiv": fa / fb}[op]
+    if exact == 0 or abs(exact) >= Fraction(2) ** 126:       # resultado zero (sinal do zero) e perto do estouro ficam de fora
+        continue
+    want = round_single(exact, ["nearest", "up", "down", "zero"][mode])
+    case("rnd_vfp_%03d_%s_m%d" % (_n, op, mode), "vmsr fpscr, r0\n%s.f32 s2, s0, s1" % op, init={0: mode << 22}, s_init={0: ab, 1: bb}, s_exp={2: want})
+    _n += 1
 
 
 def assemble(asm, thumb, addr):

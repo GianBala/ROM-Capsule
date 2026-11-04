@@ -223,6 +223,32 @@ e no Ultra Moon). **O modo de névoa (bits 0 a 2 do registrador `0xE0`) é 0 em 
 desenhos, 29%; o mesmo número de desenhos tem `cull=2`). Os desenhos de sombra, mapa de normais e cubemap **não foram contados** (o rastro não imprime esses registradores) e **só as introduções foram vistas**: o mundo, as
 batalhas e os menus podem pedir outros recursos, então isto serve para ordenar o trabalho, não para descartar nada. Também chama a atenção a parcela de desenhos **sem nenhum fragmento**: 28% no X e no Y, 14% no Omega Ruby, 13% no Alpha Sapphire, 20% no Sun e no Moon e 14% no Ultra Sun e no Ultra Moon. No X e no Y o total (13.027 e 13.018) é próximo ao de desenhos com iluminação (13.380); no desenho 8 do quadro 1500 do X os vértices têm osso 0 e a matriz do osso 0 só tem translação (a peça está escondida), então **zero fragmentos ali é o esperado** e não prova que falte um modelo (veja a pendência do X e do Y); no Omega Ruby e no Sun os grupos mais frequentes são quadros pequenos de interface (6 vértices, texturas de 64x64 a 128x128), que podem ser legítimos (alfa zero, fora do recorte); não os conferi um a um.
 
+**Cobertura de testes (3/11/2026, `systems/3ds/scripts/cobertura.sh`).** O `engine_test` (sem o `main.c`, que depende do SDL, e sem as ROMs de jogo) executa cerca de **89% das 5.015 linhas** dos
+16 módulos do motor. Por módulo:
+
+| módulo | linhas | ramos |
+| --- | --- | --- |
+| `loader` | 100,0% de 218 | 100,0% de 220 |
+| `sys` | 99,0% de 99 | 100,0% de 68 |
+| `script` | 98,6% de 290 | 98,6% de 413 |
+| `dsp` | 98,9% de 184 | 90,4% de 208 |
+| `romfs_build` | 93,9% de 99 | 87,5% de 64 |
+| `mem` | 93,8% de 97 | 97,0% de 66 |
+| `services` | 92,8% de 766 | 94,4% de 568 |
+| `fs_save` | 92,0% de 263 | 92,3% de 313 |
+| `pica` | 90,7% de 860 | 88,3% de 1.200 |
+| `pica_light` | 90,6% de 128 | 85,0% de 147 |
+| `y2r` | 88,0% de 100 | 86,0% de 143 |
+| `vfp` | 85,0% de 233 | 83,6% de 329 |
+| `kernel` | 83,4% de 470 | 78,7% de 600 |
+| `gpu` | 82,4% de 108 | 82,4% de 148 |
+| `arm11` | 82,0% de 882 | 48,9% de 5.157 |
+| `ro` | 78,4% de 218 | 72,8% de 235 |
+
+Os ramos do `arm11.c` aparecem baixos porque as tabelas de decodificação são macros que o `gcov` conta uma vez por instrução; as linhas são a medida que vale. **Meta proposta: 90% das linhas por módulo.**
+Abaixo dela: `y2r`, `vfp`, `kernel`, `gpu`, `arm11` e `ro` (o `pica` e o `pica_light` estão logo acima). Linha executada **não** quer dizer verificada: o que garante o resultado são as asserções e as
+mutações, e a cobertura só mostra onde nenhum teste passa.
+
 **Chamadas sem implementação (3/11/2026).** Para a auditoria de serviços o motor anota **cada comando de serviço (ou `svc`) que o jogo chama e ele só responde com sucesso**, com a contagem (antes só
 guardava o último), e imprime a lista no fim do `--headless` (`svc_miss` e `svc_miss_report`). Nos 3.000 primeiros quadros dos 8 jogos (A a cada 200) a lista tem de 26 a 29 linhas e é quase a mesma em todos:
 **nenhum serviço que não existe foi pedido e nenhum `svc` sem implementação foi chamado.** Em volume, quase tudo são chamadas por quadro: o `gsp::Gpu` `0x0008` (1.500 a 2.100 vezes) e o `dsp::DSP` `0x0013` e
@@ -314,6 +340,7 @@ não há janela, `make appimages` e `make windows-exes` **pulam** os jogos de 3D
 ```sh
 make test SYS=3ds                       # engine_test (342 programas e as demais verificações: 1.828 sem ROM de jogo) e input_test (precisa do SDL2)
 common/scripts/mutation-check.py 3ds    # verificação por mutação (429 defeitos plantados; veja abaixo o que foi repetido)
+sh systems/3ds/scripts/cobertura.sh     # cobertura de linhas e de ramos por módulo, medida pelo engine_test com o gcov (veja "Cobertura de testes")
 sh systems/3ds/scripts/ubsan.sh         # engine_test com o UBSan (comportamento indefinido); no MinGW-w64 roda em modo armadilha e traduz o endereço (detalhes em nintendo-3ds-pendencias.md)
 python3 systems/3ds/scripts/gen-test-progs.py   # só se mudar os programas (precisa de keystone-engine)
 ```

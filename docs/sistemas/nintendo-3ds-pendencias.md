@@ -215,7 +215,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
   O fuzz de **IPC** (`FUZZ_IN`: 800 comandos por padrão, com identificador, contagens, endereços válidos e inválidos e descritores de buffer aleatórios, para 12 serviços) rodou **120 mil comandos em
   6 sementes** sob o UBSan **sem nenhum achado** (a cobertura é rasa: ele não monta sessões de arquivo nem as sequências que um jogo faz).
   **Falta:** 3DSX, CRO, a fila de comandos do GSP (comandos GX), e ASan para pegar leitura fora de limites (sem biblioteca no MinGW-w64: fazer no Linux).
-- ☐ **P1 – Cobertura de linhas e de ramos** do motor medida e publicada, com meta por módulo.
+- ◐ **P1 – Cobertura de linhas e de ramos** (3/11/2026): **medida** por `systems/3ds/scripts/cobertura.sh` (89% das linhas no conjunto; a tabela por módulo está em [nintendo-3ds.md](nintendo-3ds.md), parágrafo "Cobertura de testes"). **Meta proposta: 90% das linhas por módulo.** Abaixo dela: `y2r` 88%, `vfp` 85%, `kernel` 83%, `gpu` 82%, `arm11` 82% e `ro` 78%. **Falta:** subir esses módulos, cobrir o `main.c` (depende do SDL) e medir com as ROMs reais.
 - ☐ **P1 – Teste de regressão por cena**: hash do quadro (em pontos fixos de cada jogo) comparado a um arquivo de referência; falha se mudar sem
   justificativa.
 - ☐ **P2 – Teste de longa duração** (horas de jogo simulado): vazamento de memória/handles, estouro de contadores de 32 bits (tick, relógio),

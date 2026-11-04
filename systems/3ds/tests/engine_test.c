@@ -135,13 +135,52 @@ static void px_run(N3DS *n, const PxCfg *c, uint8_t px[4]) {
   sys_read(n, 0x1F000000 + mi * 4, px, 4);
 }
 
+/* instruções de sistema que os jogos quase não usam e que o gerador de programas não cobre, escritas à mão: o resultado vem da arquitetura ARMv6, não do código do motor */
+static const uint32_t XW0[] = {0xE10F0000, 0xEF000009};                                   /* MRS r0, CPSR */
+static const Seg XS0[] = {{0x00200000, 0, 2, XW0}};
+static const Op XI0[] = {{OP_C, 0xA0000010u, 0}};                                         /* o cpsr inteiro: N e C ligados, modo usuário */
+static const Op XE0[] = {{OP_R, 0, 0xA0000010u}};
+static const uint32_t XW1[] = {0xE128F001, 0xE10F0000, 0xEF000009};                       /* MSR CPSR_f, r1 e MRS r0, CPSR */
+static const Seg XS1[] = {{0x00200000, 0, 3, XW1}};
+static const Op XI1[] = {{OP_R, 1, 0x50000000u}};
+static const Op XE1[] = {{OP_C, 0xF0000000u, 0x50000000u}};
+static const uint32_t XW2[] = {0xEE100F10, 0xEF000009};                                   /* MRC p15, 0, r0, c0, c0, 0: o ID principal */
+static const Seg XS2[] = {{0x00200000, 0, 2, XW2}};
+static const Op XI2[] = {{OP_R, 0, 0xFFFFFFFFu}};
+static const Op XE2[] = {{OP_R, 0, 0x410FB024u}};
+static const uint32_t XW3[] = {0xEE100FB0, 0xEF000009};                                   /* MRC p15, 0, r0, c0, c0, 5: o MPIDR */
+static const Seg XS3[] = {{0x00200000, 0, 2, XW3}};
+static const Op XE3[] = {{OP_R, 0, 0}};
+/* SETEND BE liga a flag E do cpsr (bit 9) e SETEND LE a desliga. LIMITAÇÃO CONHECIDA: o motor não consulta a flag, então as leituras e escritas de dados continuam little-endian
+ * (na arquitetura o LDR depois de SETEND BE devolveria os bytes trocados); nenhum jogo de 3DS usa dados em big-endian */
+static const uint32_t XW4[] = {0xF1010200, 0xE10F2000, 0xF1010000, 0xE10F3000, 0xEF000009}; /* SETEND BE, MRS r2, CPSR, SETEND LE, MRS r3, CPSR */
+static const Seg XS4[] = {{0x00200000, 0, 5, XW4}};
+static const Op XE4[] = {{OP_R, 2, 0x200}, {OP_R, 3, 0}};
+static const uint32_t XW5[] = {0xE12FFF21, 0xE3A02001, 0xE1A00000, 0xE1A00000, 0xE3A03007, 0xEF000009}; /* BXJ r1 (sem Jazelle vale como BX): pula o MOV r2 e cai no MOV r3 */
+static const Seg XS5[] = {{0x00200000, 0, 6, XW5}};
+static const Op XI5[] = {{OP_R, 1, 0x00200010u}};
+static const Op XE5[] = {{OP_R, 2, 0}, {OP_R, 3, 7}};
+static const uint32_t XW6[] = {0xEE070F90, 0xE3A02005, 0xEF000009};                       /* MCR p15, 0, r0, c7, c0, 4 (esperar interrupção) não trava nem falha */
+static const Seg XS6[] = {{0x00200000, 0, 3, XW6}};
+static const Op XE6[] = {{OP_R, 2, 5}};
+static const Case XCASES[] = {
+  {"MRS lê o cpsr inteiro", 1, XS0, 0x00200000, 1, 1, XI0, XE0},
+  {"MSR CPSR_f escreve só as flags", 1, XS1, 0x00200000, 1, 2, XI1, XE1},
+  {"MRC do ID principal do ARM11", 1, XS2, 0x00200000, 1, 1, XI2, XE2},
+  {"MRC do MPIDR", 1, XS3, 0x00200000, 0, 1, NULL, XE3},
+  {"SETEND BE liga a flag E e SETEND LE desliga", 1, XS4, 0x00200000, 0, 2, NULL, XE4},
+  {"BXJ vale como BX", 1, XS5, 0x00200000, 1, 2, XI5, XE5},
+  {"MCR de espera de interrupção segue adiante", 1, XS6, 0x00200000, 0, 1, NULL, XE6},
+};
+
 static void test_programs(void) {
   int bench = -1;
   for (int i = 0; i < NCASES; i++) {
     if (!strcmp(CASES[i].name, "bench_loop")) { bench = i; continue; }
     run_one(&CASES[i]);
   }
-  printf("  %d programas de CPU e de kernel\n", NCASES - (bench >= 0));
+  for (size_t i = 0; i < sizeof XCASES / sizeof XCASES[0]; i++) run_one(&XCASES[i]);
+  printf("  %d programas de CPU e de kernel\n", NCASES - (bench >= 0) + (int)(sizeof XCASES / sizeof XCASES[0]));
   if (bench >= 0) { /* G1: desempenho do interpretador num laço de carga, soma e gravação */
     N3DS *n = &g_n;
     Thread *t = NULL;

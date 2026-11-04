@@ -242,11 +242,12 @@ batalhas e os menus podem pedir outros recursos, então isto serve para ordenar 
 | `vfp` | 85,0% de 233 | 83,6% de 329 |
 | `kernel` | 83,4% de 470 | 78,7% de 600 |
 | `gpu` | 82,4% de 108 | 82,4% de 148 |
-| `arm11` | 82,0% de 882 | 48,9% de 5.157 |
+| `arm11` | 83,6% de 882 | 49,9% de 5.157 |
 | `ro` | 78,4% de 218 | 72,8% de 235 |
 
 Os ramos do `arm11.c` aparecem baixos porque as tabelas de decodificação são macros que o `gcov` conta uma vez por instrução; as linhas são a medida que vale. **Meta proposta: 90% das linhas por módulo.**
-Abaixo dela: `y2r`, `vfp`, `kernel`, `gpu`, `arm11` e `ro` (o `pica` e o `pica_light` estão logo acima). Linha executada **não** quer dizer verificada: o que garante o resultado são as asserções e as
+Abaixo dela: `y2r`, `vfp`, `kernel`, `gpu`, `arm11` e `ro` (o `pica` e o `pica_light` estão logo acima). O `arm11` subiu de 82,0% para 83,6% com sete programas escritos à mão para as
+instruções de sistema (`MRS`, `MSR`, leitura do ID e do MPIDR no CP15, `SETEND`, `BXJ` e a espera de interrupção). Linha executada **não** quer dizer verificada: o que garante o resultado são as asserções e as
 mutações, e a cobertura só mostra onde nenhum teste passa.
 
 **Chamadas sem implementação (3/11/2026).** Para a auditoria de serviços o motor anota **cada comando de serviço (ou `svc`) que o jogo chama e ele só responde com sucesso**, com a contagem (antes só
@@ -338,7 +339,7 @@ não há janela, `make appimages` e `make windows-exes` **pulam** os jogos de 3D
 ## Testes e como rodar
 
 ```sh
-make test SYS=3ds                       # engine_test (342 programas e as demais verificações: 1.828 sem ROM de jogo) e input_test (precisa do SDL2)
+make test SYS=3ds                       # engine_test (349 programas e as demais verificações: 1.851 sem ROM de jogo) e input_test (precisa do SDL2)
 common/scripts/mutation-check.py 3ds    # verificação por mutação (429 defeitos plantados; veja abaixo o que foi repetido)
 sh systems/3ds/scripts/cobertura.sh     # cobertura de linhas e de ramos por módulo, medida pelo engine_test com o gcov (veja "Cobertura de testes")
 sh systems/3ds/scripts/ubsan.sh         # engine_test com o UBSan (comportamento indefinido); no MinGW-w64 roda em modo armadilha e traduz o endereço (detalhes em nintendo-3ds-pendencias.md)

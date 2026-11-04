@@ -149,7 +149,7 @@ Recursos ainda **não implementados** em `pica.c`/`gpu.c` (cada um precisa de te
   `wait_all`, `SetTimer`/`CancelTimer`/`ClearTimer`, `SignalAndWait`, `Break` e `OutputDebugString`), tempo de espera exato, prioridades em 2
   núcleos (o 3DS antigo tem o núcleo 1 só para o sistema; New 3DS fora do escopo), `TLS`, `fastmem`, **justiça do agendador** igual ao do Horizon
   (as interrupções do GSP e as threads do jogo dependem dessa ordem — já houve travamento no Omega Ruby por causa disso).
-- ☐ **P1 – CPU**: conferir ARMv6K e VFPv2 contra o Azahar em milhões de entradas aleatórias (instrução a instrução, estados dos registradores e
+- ◐ **P1 – CPU** (3/11/2026): sete programas escritos à mão cobrem `MRS`, `MSR`, o CP15 (ID principal e MPIDR), `SETEND`, `BXJ` e a espera de interrupção. **Lacuna achada, não corrigida:** `SETEND BE` liga a flag E do cpsr mas **o motor não a consulta**, então as leituras e escritas de dados seguem little-endian (na arquitetura o `LDR` depois dela devolveria os bytes trocados); nenhum jogo de 3DS deveria usar dados em big-endian, e implementar custa um teste da flag a cada acesso à memória. Original: conferir ARMv6K e VFPv2 contra o Azahar em milhões de entradas aleatórias (instrução a instrução, estados dos registradores e
   flags); cobrir os casos de **FPSCR** (modo flush-to-zero, arredondamento, exceções), vetores com sobreposição, `LDM/STM` com a base na lista,
   `LDRD/STRD`, `SWP`, `UMAAL`, `PLD`, `CLREX`, `MRC/MCR` de CP15 (barreiras, TLS, contadores) e Thumb-1 completo.
 - ☐ **P2 – Desempenho da CPU**: hoje 1,2 a 1,3× um núcleo do 3DS (meta 1,5×, G1 não atingida). Plano: tabela de despacho do Thumb, detecção de
@@ -215,7 +215,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
   O fuzz de **IPC** (`FUZZ_IN`: 800 comandos por padrão, com identificador, contagens, endereços válidos e inválidos e descritores de buffer aleatórios, para 12 serviços) rodou **120 mil comandos em
   6 sementes** sob o UBSan **sem nenhum achado** (a cobertura é rasa: ele não monta sessões de arquivo nem as sequências que um jogo faz).
   **Falta:** 3DSX, CRO, a fila de comandos do GSP (comandos GX), e ASan para pegar leitura fora de limites (sem biblioteca no MinGW-w64: fazer no Linux).
-- ◐ **P1 – Cobertura de linhas e de ramos** (3/11/2026): **medida** por `systems/3ds/scripts/cobertura.sh` (89% das linhas no conjunto; a tabela por módulo está em [nintendo-3ds.md](nintendo-3ds.md), parágrafo "Cobertura de testes"). **Meta proposta: 90% das linhas por módulo.** Abaixo dela: `y2r` 88%, `vfp` 85%, `kernel` 83%, `gpu` 82%, `arm11` 82% e `ro` 78%. **Falta:** subir esses módulos, cobrir o `main.c` (depende do SDL) e medir com as ROMs reais.
+- ◐ **P1 – Cobertura de linhas e de ramos** (3/11/2026): **medida** por `systems/3ds/scripts/cobertura.sh` (89% das linhas no conjunto; a tabela por módulo está em [nintendo-3ds.md](nintendo-3ds.md), parágrafo "Cobertura de testes"). **Meta proposta: 90% das linhas por módulo.** Abaixo dela: `y2r` 88%, `vfp` 85%, `kernel` 83%, `gpu` 82%, `arm11` 84% e `ro` 78%. **Falta:** subir esses módulos, cobrir o `main.c` (depende do SDL) e medir com as ROMs reais.
 - ☐ **P1 – Teste de regressão por cena**: hash do quadro (em pontos fixos de cada jogo) comparado a um arquivo de referência; falha se mudar sem
   justificativa.
 - ☐ **P2 – Teste de longa duração** (horas de jogo simulado): vazamento de memória/handles, estouro de contadores de 32 bits (tick, relógio),

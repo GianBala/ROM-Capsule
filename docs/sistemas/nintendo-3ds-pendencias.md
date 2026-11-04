@@ -41,11 +41,12 @@ Sem isso, os outros itens não têm como ser dados como prontos.
 Para cada uma: capturar do Azahar (item 0), reexecutar no nosso motor, achar o primeiro desenho/registro/serviço que diverge, corrigir, **acrescentar
 teste e mutação**.
 
-- ☐ **P0 – X e Y: fundo verde-água da tela de título.** As texturas são idênticas byte a byte; o Azahar emite um desenho a mais (o primeiro, 512×256,
-  constante do estágio 3 `0x00FFFFFF`) que o nosso jogo não emite. A causa está no estado do jogo antes de montar a lista: investigar o que decide
-  emitir (um serviço, o relógio, um bloco do `cfg:u`, o retorno de algum `svc`, um registro de GSP/HID, a ordem das threads). Não é, até prova em
-  contrário, bug de TEV (o golden anterior estava com capturas de momentos diferentes). Critério: título idêntico ao do Azahar nos dois monitores
-  (cima e baixo).
+- ◐ **P0 – X e Y: modelos 3D e fundo verde-água da tela de título.** **Feito em 3/11/2026:** o sentido do culling de faces estava ao contrário (quase todo modelo 3D do
+  X e do Y usa `cull=2`), então a cena inteira sumia; com a correção aparecem o chão em grade e a cúpula da abertura (teste de regressão e duas mutações no `engine_test`).
+  **Falta:** o Professor Sycamore e os outros modelos com iluminação (`light=1`) ainda geram zero fragmentos em muitos desenhos: o shader de vértices deles foi
+  desassemblado (chamadas, bones indexados por `a0`, `LOOP`, `IFU/IFC`) e o interpretador o executa de forma coerente, então a causa provável é a falta da iluminação por
+  fragmento e/ou o dado dos vértices; o fundo verde-água do título e o desenho extra de 512x256 da lista do Azahar seguem sem causa. Dump de shader e uniformes: o rastro
+  de GPU (`GPUFROM`/`GPUTO`) imprime `[sh]`, `[shcode]`, `[desc]` e `[unif]` por desenho, e `scratchpad/shdis.py` o desassembla.
 - ☐ **P0 – Omega Ruby e Alpha Sapphire: cena 3D/2D de abertura (Birch no palco).** A caixa de diálogo aparece, o fundo fica preto. Verificar se o jogo
   emite desenhos (lista de GX) e se o nosso rasterizador os apaga; se não emite, achar o serviço/estado que falta. Comportamento depende dos segundos
   do relógio (`FIXTIME` para reproduzir).
@@ -64,10 +65,14 @@ teste e mutação**.
 
 Recursos ainda **não implementados** em `pica.c`/`gpu.c` (cada um precisa de teste sintético, comparação com o Azahar e mutação):
 
-- ☐ **P1 – Iluminação por fragmento** (tabelas LUT de distribuição, Fresnel, reflexão RGB, spot, sombra; fontes de luz; modos de cena de luz; bump/normal map).
+- ◐ **P1 – Iluminação por fragmento** (3/11/2026): feita em `pica_light.c` (luzes, tabelas, oito configurações, geometria, dois lados, quatérnion; 17 verificações e 11 mutações `luz-*`) e ligada ao combinador; a abertura do X mostra agora a pintura com os Pokémon. **Falta:** sombras (`enable_shadow`), mapa de normais (`bump_mode`) e comparar pixels com o Azahar.
 - ☐ **P1 – Névoa** (tabela de névoa, modo de profundidade, cor) e **gás** (modo de densidade e de cor).
 - ☐ **P1 – Sombras** (textura de sombra, projeção) e **cubemaps** / texturas de projeção (unidade de textura 3 com cubo e projeção).
-- ☐ **P1 – Shader de geometria** (modos de primitiva, `EMIT/SETEMIT`, uniformes booleanos/inteiros, geometria dinâmica, a tira de saída).
+- ☐ **P0 – Abertura do X e do Y para** depois de "We live together…" (detalhes e o que já se descartou em [nintendo-3ds.md](nintendo-3ds.md#travamento-da-abertura-do-x-e-do-y)): **o som já foi descartado** (o fluxo de música anda e a abertura continua parada); precisa de uma observação do Azahar na mesma cena ou de achar quem liga os bits de evento em `0x5AF192`.
+- ◐ **P1 – Shader de geometria** (3/11/2026): a unidade própria, `SETEMIT`/`EMIT` (posição do vértice, flag de primitiva, inversão do sentido), os uniformes booleanos, inteiros e de ponto
+  flutuante, a permutação de entrada e o modo ponto estão feitos (9 verificações e 12 mutações `gs-*`); com ele o Omega Ruby passa a desenhar o logo da abertura e a bola de Poké (o X e o Y também usam o modo ponto). **Falta:**
+  os modos de primitiva variável e fixa (o hardware entrega os vértices em registradores de uniforme, como o `libctru` descreve; a aproximação atual provavelmente está errada e nenhum jogo os usou ainda),
+  a estratégia de recorte da geometria emitida e comparar pixels com o Azahar.
 - ☐ **P1 – LOD, mipmaps e filtros** (nível de detalhe, bias, filtro mipmap, borda/wrap/espelho em todas as unidades).
 - ☐ **P1 – Texturas procedurais** (unidade 3) e **modo de textura com coordenadas de outra unidade**.
 - ☐ **P1 – Todos os modos do combinador** (as 6 fontes por estágio, operandos "um menos", todas as operações incluindo o multiplica-soma e o
@@ -80,10 +85,12 @@ Recursos ainda **não implementados** em `pica.c`/`gpu.c` (cada um precisa de te
 - ☐ **P1 – Regras de rasterização do hardware** (cobertura em subpixel, convenção de topo/esquerda, recorte na janela de corte `scissor`, `viewport`,
   deslocamento de profundidade, cull, tira/leque/lista, índices de 8/16 bits, `Draw*` com ordem de atributos permutada). Medir contra o Azahar
   (renderizador de software dele serve de referência).
-- ☐ **P1 – Interpretador de shader**: todas as instruções (`DPH`, `DST`, `EX2`, `LG2`, `LITP`, `SGE`, `SLT`, `FLR`, `MAX`, `MIN`, `RCP`, `RSQ`, `MOVA`,
-  `MAD`, `MADI`, `CMP`, `JMPC`, `JMPU`, `CALL*`, `LOOP`, `IFC`, `IFU`, `NOP`, `END`), o registro de endereço (`a0`, `a1`, `aL`), os swizzles,
-  a negação por operando, as saídas mapeadas (`outmap`) e a semântica de NaN/infinito do PICA (multiplicação `0*inf=0`). Cobertura 100% com um teste
-  por instrução e por modo de endereçamento.
+- ◐ **P1 – Interpretador de shader** (3/11/2026): um teste por instrução e por modo de endereçamento no `engine_test` (67 verificações, com `pica_run_vs` exposta só para teste):
+  `ADD`, `MUL` (com `0*inf=0`), `DP3`, `DP4`, `DPH`, `DST`, `EX2`, `LG2`, `RCP`, `RSQ`, `SGE`, `SLT`, `FLR`, `MAX`, `MIN`, `MOV`, `MOVA` (`a0.x` e `a0.y`), as variantes invertidas
+  (`DPHI`, `DSTI`, `SGEI`, `SLTI`), `MAD` e `MADI`, negação e swizzle por operando, máscara de destino, `CMP` (seis comparações) com `IFC` (as quatro combinações de condição),
+  `IFU`, `CALL`/`CALLC`/`CALLU`, `LOOP` com `aL` (início e passo), `BREAK`, `BREAKC`, `JMPC`, `JMPU` (e o bit de inversão), `NOP` e `END`; 28 mutações `sh-*`.
+  **Falta:** `LITP` (a implementação atual não foi conferida contra o console), a precisão float24 (hoje o interpretador usa `float` de 32 bits), NaN e infinito além do `0*inf`, `MOVA` com valores
+  negativos e fora de faixa, o limite de profundidade das chamadas, a ordem das saídas (`outmap`) e a comparação com o Azahar.
 - ☐ **P1 – Transferência de exibição**: todos os formatos de entrada/saída, escala 1:1, 2:1 horizontal e 2:1 vertical (antialiasing do 3DS),
   `flip`, conversão linear/Morton, cópia de textura (`TextureCopy`) com tamanhos e passos arbitrários.
 - ☐ **P1 – 3D estereoscópico** (opcional, controle em 0 por decisão): garantir que `GSP` entrega o segundo framebuffer e que, com o controle 3D em 0, o
@@ -96,7 +103,7 @@ Recursos ainda **não implementados** em `pica.c`/`gpu.c` (cada um precisa de te
 
 - ☐ **P1 – Efeitos**: reverb, atraso (`delay`), compressor/limite e o filtro de um e dois polos por fonte (biquad); ganhos por barramento; a mistura de
   saída (3 barramentos intermediários) fiel ao DSP real.
-- ☐ **P1 – AAC**: decodificador do DSP (usado pelas músicas de vários dos 8 jogos). Verificar com o traço de serviços quais jogos o pedem (`dsp::DSP`
+- ◐ **P1 – AAC** (3/11/2026): o **protocolo** do pipe binário (canal 3) está feito, com resposta de sucesso e silêncio (4 verificações novas e 12 mutações `dsp-*`), o que destravou a música do X/Y no que tocava ao jogo esperar a resposta; **falta o decodificador de verdade** (AAC-LC em C portátil, sem biblioteca). Original: decodificador do DSP (usado pelas músicas de vários dos 8 jogos). Verificar com o traço de serviços quais jogos o pedem (`dsp::DSP`
   `DecodeAAC`/`Sleep`/`Wakeup`); implementar sem biblioteca externa (política do projeto), em C portátil, com teste sintético de quadros AAC-LC.
 - ☐ **P1 – Música real nos 8 jogos**: hoje o som só foi testado com programas sintéticos. Gravar, nos mesmos pontos de cena, a saída do Azahar e a
   nossa e comparar espectro e duração; checar loops, cortes na troca de faixa, volume relativo música × efeitos.
@@ -126,8 +133,8 @@ Recursos ainda **não implementados** em `pica.c`/`gpu.c` (cada um precisa de te
   giroscópio (entrada simulada por mouse/teclas/analógico direito; valor neutro por padrão), `Home/Power/Wifi`, `ir:u` (para o `Circle Pad Pro`: fora
   do escopo), e a **frequência de amostragem** do HID (a memória compartilhada tem um anel de 8 entradas; conferir `index`, `prev`, contadores e
   `tick`).
-- ☐ **P1 – `ptm`/`mcu`/`gpio`**: bateria, carregador, contador de passos (o Poké Walker não, mas `Pedometer` do 3DS é usado em alguns jogos), estado
-  do `Shell` (fechar a tampa = suspender), brilho.
+- ◐ **P1 – `ptm`/`mcu`/`gpio`**: o `ptm:u` responde com valores fixos (tampa aberta, bateria cheia, sem carregador, sem passos; o histórico de 24 horas vem zerado em vez de lixo da pilha,
+  4 verificações e 5 mutações `ptm-*`). **Falta:** fechar a tampa = suspender, brilho, `mcu`/`gpio`, e conferir os valores com o Azahar.
 - ☐ **P1 – `y2r:u`**: todas as conversões (BT.601/709, intervalo estendido, rotação, formatos de entrada 8-/16-bit, saída RGB32/RGB24/RGB15/RGB16),
   `SetBlockAlpha`, interrupção de fim e o modo de transferência por blocos; tabela de coeficientes igual à do console (hoje há 4 conjuntos).
 - ☐ **P1 – Câmera (`cam:u`), microfone (`mic:u`), `nwm`/`ac`, StreetPass (`cecd:u`), SpotPass (`boss:U`) e `frd:u`**: respostas corretas "sem
@@ -174,8 +181,8 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
 
 ## 6. Qualidade, testes e verificação (paridade com os outros motores)
 
-- ☐ **P0 – Conferir a rodada de mutação completa** (`mut3.out`, esperar `FIM`) e corrigir os escapes; repetir até 100% de mortos ou escapes
-  justificados (equivalentes) e documentados. `main.c` e `layout.c` ainda sem mutações.
+- ◐ **P0 – Rodada de mutação completa**: feita em 3/11/2026 com 333 defeitos, todos pegos, sem escapes e sem recusadas (`mutation-check.py 3ds`); depois entraram mutações de DSP (hoje são 346) e só o filtro `dsp-` (35, todas pegas) foi repetido. **Falta:** repetir a rodada completa a cada mudança de
+  código e criar mutações para `main.c` e `layout.c` do 3DS.
 - ☐ **P0 – `make test SYS=3ds` e `make test` (todos os sistemas) verdes** e `python common/scripts/verifica-docs.py` limpo antes de cada commit; os
   **60 hashes de `docs/referencia/SHA256SUMS`** dos outros motores continuam iguais (nada em `common/` pode mudar o comportamento dos outros sistemas).
 - ☐ **P1 – Testes diferenciais contra o Azahar** (nas cenas do item 1): 0 pixels de diferença onde o PICA é determinístico; tolerância documentada

@@ -142,10 +142,27 @@ aparece no traço** (`--trace`), e foi assim que se achou cada passo abaixo. Ver
 | `gsp::Gpu` (framebuffers) | no VBlank, a atualização de framebuffer das duas telas (`+0x200` superior, `+0x240` inferior: flag "sujo" e duas entradas de 0x1C bytes) é aplicada: a flag é limpa e o endereço, o passo e o formato ficam em `n->fb[tela]` | só guarda; ninguém desenha ainda |
 | `ldr:ro` | `Initialize` (o módulo estático, CRS), `LoadCRO` (cmd 4 e 9: copia o arquivo para o endereço do módulo, converte os deslocamentos das tabelas em endereços, entrega o segmento de dados e o bss ao buffer do jogo, resolve os símbolos nos dois sentidos e aplica as relocações internas), `LinkCRO`, `UnloadCRO`; relocações ABS32, REL32, desvio ARM, PREL31 e BL do Thumb | LoadCRR e a verificação de assinatura só respondem sucesso; o tamanho "corrigido" devolvido é o do módulo inteiro (o Citra devolve um menor quando o jogo pede); o formato do CRO0 foi conferido num CRO real do Sun (as tabelas e os tamanhos fecham) |
 | `frd:u` | `HasLoggedIn` e `IsOnline` = não, `GetMyFriendKey` zerada | o resto responde sucesso |
-| os demais (`ndm:u`, `ptm:u`, `ac:u`, `boss:U`, `cecd:u`...) | sucesso, sem dados; cada chamada é contada | a fazer, jogo a jogo |
+| `ptm:u` | tampa aberta, bateria cheia, sem carregador, pedômetro desligado, **histórico de passos zerado** (o buffer de 24 horas era deixado com o lixo da pilha do jogo) e contagem total zero | o resto responde sucesso, sem dados |
+| os demais (`ndm:u`, `ac:u`, `boss:U`, `cecd:u`...) | sucesso, sem dados; cada chamada é contada | a fazer, jogo a jogo |
 
 **A fonte compartilhada do sistema não vem nas ROMs** (é parte do firmware do console): o bloco é entregue **zerado**. Se algum jogo precisar dela
 para desenhar texto, será preciso outra solução (não redistribuir a fonte da Nintendo).
+
+### Travamento da abertura do X e do Y
+
+Medido em 3/11/2026 (executável real em modo sem janela, A a cada 200 quadros, 12.000 quadros em 8,5 minutos com o pool de threads): a abertura passa pela fala do Professor Sycamore, pela pintura emoldurada e por "We live together…", e **depois não mostra mais nenhuma caixa de texto**. O que se sabe:
+
+- A thread principal (prio 48) acorda uma vez por quadro (sincronizada pela thread 4, prio 26, que sinaliza o `ArbitrateAddress` a cada VBlank) e executa um quadro inteiro de lógica (~214 mil instruções, 13 mil endereços diferentes): o jogo **não está travado em espera**, está num estado de cena que não avança.
+- Uma thread do pool (nº 66, prio 48) gira o tempo todo num laço de ~46 instruções, **sem nenhuma chamada de sistema** (`do { blx r1 } while ([sl+0x6c])`, chamando uma função em `0x110910` que lê as flags `0x5AF191..193` e `0x5D08ED`/`F4`/`F5`; todas valem 0). Ela gasta ~2,4 milhões de instruções por quadro e as duas threads de prio 49 criadas depois dela **nunca chegam a rodar**.
+- Dar uma fatia às threads famintas (experimento descartável no `kernel.c`) **não** destrava a abertura: ela só muda de ritmo e para no mesmo ponto. O núcleo pedido na criação das threads é o padrão (-2, núcleo 0) e o processador ideal do ExHeader também é 0.
+- **O som não é a causa** (medido em 3/11/2026, depois das quatro correções do DSP descritas em "Som"). Antes, o fluxo de música em AAC parava: só havia pedidos de decodificação na pré-carga (quadros 305 e ~522) e um por buffer consumido até o quadro ~534, o contador de buffers da voz (`0x640A30`, metade alta da palavra +4) ficava em 26, e a thread de som (6) não entregava mais buffers. Com a correção do ciclo das regiões o contador **cresce sem parar** (81 aos 600 quadros, 394 aos 1.000, 1.178 aos 2.000) e a música é reposta (muda, pois o AAC devolve silêncio), **e a abertura continua parando no mesmo ponto** ("…live and prosper.", conferido até o quadro 7.200, 24 capturas). A abertura chega a mostrar "Welcome to the world of Pokémon!", que antes nunca aparecia, mas o travamento é o mesmo.
+- No Azahar, os mesmos endereços (`0x5D08E8..`, `0x5AF190..`, ponteiro `0x10D4DC`) têm os **mesmos valores** do nosso estado parado, então o estado ocioso do laço é igual ao do console de referência. Falta saber o que, no Azahar, faz a cena seguir (ele não pôde ser observado até lá: com o renderizador de software ele **cai** logo ao sair da tela de título, depois de um erro de FS, e com o Vulkan a memória de vídeo não é sincronizada com a CPU, então as capturas por RPC saem embaralhadas).
+
+- O log do Azahar (3/11/2026, A a cada 3 s) dá a ordem em que o jogo carrega os módulos: `DllLangSelect` (3,6 s) → `DllTitle` + `DllBackGround` + `DllSequence` (29,8 s) → descarrega os três e carrega `DllIntro` (33,7 s) → **`DllStrInput` (a entrada de nome) aos 86,7 s**, ~53 s depois. No nosso motor o `DllStrInput` **nunca** é carregado (12.000 quadros). O endereço de cada módulo bate com o nosso.
+- Com `enable_rpc_server` ligado e o Vulkan, a **memória** do jogo se lê bem no Azahar (só o vídeo não). Comparado o `.data/.bss` (`0x580000..0x700000`) do Azahar aos 85 s com o nosso estado parado: a tabela de **vozes de som** (registros de 0x6C bytes a partir de `0x6400DC`: volume 1,0, pan 0,7071) tem 11 vozes ativas no Azahar e 2 no nosso; a estrutura do pool de threads em `0x5D10D8` é quase igual nos dois; as flags que o laço da thread 66 lê valem 0 também no Azahar durante todo o intervalo. Nada disso aponta sozinho a causa.
+- O Azahar devolve em `LoadCRO` um tamanho "corrigido" menor que o do módulo (`fixed_end` = fim das tabelas mantidas arredondado à página: para o `DllIntro`, `+0xE000` de `+0xF000`) e zera o resto, que no arquivo contém a tabela de relocações internas e a imagem inicial do `.data`. O nosso `ldr:ro` devolve o tamanho inteiro e não zera; não se mudou, porque o teste de `ldr:ro` mostra que o jogo recopia o `.data` da imagem e a mudança pode quebrá-lo.
+
+**Próximos passos possíveis:** (1) obter uma captura de tela do Azahar na mesma cena (por exemplo, com o renderizador OpenGL e uma captura da janela ou do `--shot` dele, se houver); (2) achar o escritor dos bits de evento em `0x5AF192` (só se achou a função que os limpa, `0x127ACC`; o que os liga deve escrever por `strh`/`strex` ou por outro ponteiro); (3) comparar as threads criadas e as chamadas de serviço do X entre os dois motores.
 
 ### Onde cada jogo para
 
@@ -154,7 +171,7 @@ de idioma, gravam o save e entram na primeira cena do jogo**. Verificado a olho 
 
 | Jogos | O que aparece | O que falta |
 | --- | --- | --- |
-| X e Y | a bola de Poké 3D, a caixa de diálogo do Professor Sycamore e a tela de título: o logotipo em cima e **o vídeo de abertura (Xerneas) na tela de baixo, a 30 quadros por segundo** (como no Azahar) | o fundo verde-água da tela de título (em cima) ainda sai preto |
+| X e Y | a abertura inteira até a pintura emoldurada ("Some run across the plains, others fly through the skies..." com o Wailord, o Pidgeot e os Luvdisc): a bola de Poké sobre o chão em grade e a cúpula cinza, com a iluminação por fragmento; a tela de título com o vídeo de abertura (Xerneas) na tela de baixo, a 30 quadros por segundo | o fundo verde-água da tela de título (em cima) ainda sai preto; não há comparação de pixels com o Azahar nessas cenas. **A abertura para** depois da fala "We live together with these Pokémon, lending our strength to one another to live and prosper." (por volta do quadro 2.900): a tela fica no chão em grade, sem caixa de texto, até 12.000 quadros apertando A (medido com o executável real, sem janela). Veja "Travamento da abertura do X e do Y" abaixo |
 | Omega Ruby e Alpha Sapphire | a caixa de diálogo da apresentação ("And this... is what we call a POKéMON") | a cena 3D de cima fica preta |
 | Sun, Moon, Ultra Sun e Ultra Moon | a cena do Professor Kukui até o nome do jogador (teclado na tela de baixo) | a janela do Kukui (modelo 3D que o jogo renderiza num alvo fora da tela) fica **cinza**: o jogo não emite nenhum desenho 3D para ela, só a limpeza do alvo |
 
@@ -181,11 +198,26 @@ liberavam a vaga (o jogo cria uma por tarefa e parava num `Break`).
 o shader de vértices completo, o recorte, a rasterização com interpolação em perspectiva, 11 formatos de textura mais ETC1/ETC1A4 (com cache de
 blocos 8x8), o combinador de 6 estágios (aritmética inteira de 8 bits), alfa, estêncil, profundidade, mistura e operação lógica, e a inversão
 vertical do framebuffer. MemoryFill, DisplayTransfer, TextureCopy e RequestDma ficam em `gpu.c`. A rasterização roda em faixas em paralelo por um pool
-de threads que o frontend injeta (`n->parallel_for`); o resultado é idêntico com e sem as threads (verificado). **Não implementados:** iluminação por
-fragmento, névoa, gás, sombras, shader de geometria, LOD/mipmaps, texturas procedurais e cubemaps.
+de threads que o frontend injeta (`n->parallel_for`); o resultado é idêntico com e sem as threads (verificado). **Iluminação por fragmento** (`pica_light.c`, 3/11/2026): luzes direcionais e posicionais, difusa, ambiente, as tabelas D0, D1, Fresnel, reflexão RGB,
+spot e atenuação com a interpolação do hardware, as oito configurações, fatores geométricos, dois lados e o quatérnion; entra no combinador como as cores
+primária e secundária do fragmento. **Sem** sombras e **sem mapa de normais** (bump). **Shader de geometria** (3/11/2026): unidade própria (registradores 0x280 a 0x2AD, com programa, descritores e uniformes separados
+dos do shader de vértices), ligada por `0x229` (bits 0-1 = 2), com `SETEMIT` e `EMIT`: o vértice de destino, a flag de primitiva e o bit que inverte o sentido da face.
+O **modo ponto** (um disparo por vértice de entrada) é o que o X, o Y, o Omega Ruby e o Alpha Sapphire usam e está coberto por teste; nos modos de primitiva variável e fixa o hardware
+entrega os vértices em registradores de uniforme, e o que há aqui (registradores de entrada) é uma aproximação **sem verificação e provavelmente errada**: nenhum jogo os usou. **Não implementados:** névoa, gás, sombras, LOD/mipmaps,
+texturas procedurais e cubemaps.
 
-**Som (`dsp.c`)**: o DSP em alto nível roda a cada 160 amostras (32.728 Hz): 24 fontes, PCM8, PCM16 e ADPCM, fila de buffers, laço, ganhos e
-interpolação linear, volume mestre. **Sem** reverb, atraso, compressor e AAC. Na janela o som vai ao dispositivo SDL com volume, reamostrador no
+**Som (`dsp.c`)**: o DSP em alto nível roda a cada 160 amostras (32.728 Hz): 24 fontes, PCM8, PCM16 e ADPCM, fila de buffers (até 32), laço, ganhos e
+interpolação linear, volume mestre. **Sem** reverb, atraso, compressor e **sem decodificador AAC**. Quatro correções de 3/11/2026, achadas ao ver o X e o Y parados:
+(1) **os campos de 32 bits das estruturas compartilhadas** (endereço e tamanho dos buffers, posição de reprodução) têm as **duas metades de 16 bits trocadas** no hardware ("u32_dsp": o
+endereço `0x235398A0` aparece como `0x98A02353`); o motor os lia como inteiros comuns, então os endereços dos jogos saíam inválidos e **os buffers de som reais eram descartados** (os testes
+sintéticos escreviam no mesmo formato que liam e passavam); (2) o **estado de buffer** segue o do Azahar: o `current_buffer_id` é o buffer que toca, o `last_buffer_id` vale 0 enquanto a fila anda e
+passa a ser o do último terminado quando ela esvazia (e o buffer atual volta a 0), o aviso de mudança só sobe no primeiro início de um buffer **da fila** (nem o embutido nem a repetição de um laço)
+e ao esvaziar a fila, e a posição informada é a **dentro do buffer atual**; (3) o **pipe binário (canal 3)** responde ao pedido de 0x20 bytes do decodificador AAC (que as músicas do X e do Y usam):
+inicialização e demais comandos dão sucesso, a decodificação devolve o quadro padrão (48 kHz, 2 canais, tamanho do pedido, 1.024 amostras) com **silêncio** nas duas saídas; um codec desconhecido
+responde erro. O formato da mensagem vem da definição pública do protocolo; **a música do jogo sai muda** até haver um decodificador de verdade; (4) o **ciclo das duas regiões** da memória compartilhada: o DSP lê a região de contador maior (a que o jogo publicou), escreve a
+saída na outra e **processa todas as fontes a cada tick**, tenha o jogo publicado região nova ou não, e **não escreve o contador de quadros** (quem o incrementa é o jogo, ao gravar a configuração
+do quadro seguinte na região que o DSP acabou de preencher). O motor fazia o contrário (escrevia contador + 1 e, nos ticks sem região nova, devolvia silêncio sem avançar as fontes), então o jogo
+só publicava a cada dois ticks e perdia os avisos de troca de buffer. Na janela o som vai ao dispositivo SDL com volume, reamostrador no
 turbo e sincronia pelo áudio; no modo `--headless`, `--wav arquivo.wav` grava o som.
 
 **Frontend (`main.c`; a posição das telas, o filtro e o ritmo vêm do código comum: `layout.c`, `view.c` e `pace.c`)**: janela com as duas telas (empilhadas 400x480, lado a lado 720x240 ou tela grande 560x240, com troca das telas e o toque na tela de baixo onde ela estiver), menu comum, turbo, mouse como toque, o
@@ -198,13 +230,18 @@ blocos 8x8); `ldr:ro` com as relocações também na cópia original do segmento
 
 ## O que não existe
 
-- Iluminação por fragmento, névoa, gás, sombras, shader de geometria, LOD e texturas procedurais do PICA: as cenas 3D que dependerem deles sairão
+- Névoa, gás, sombras, mapa de normais (bump), LOD e texturas procedurais do PICA, e os modos de primitiva variável e fixa do shader de geometria: as cenas 3D que dependerem deles sairão
   diferentes do console. Nenhum jogo foi levado além da seleção de idioma, então não se sabe ainda quais deles cada cena usa.
-- **Cenas que ainda saem erradas** (veja "Onde cada jogo para"): o fundo da tela de título do X e do Y, a cena 2D de abertura do Omega Ruby e do Alpha Sapphire
-  (o Birch no palco) e a janela do Professor Kukui nos jogos de 7ª geração. **O que já se sabe do fundo do X** (medido lendo a fila de comandos GX e a lista de
-  comandos do Azahar pelo RPC): as 5 texturas do quadro são **idênticas byte a byte** (MD5) às nossas e as duas listas de comandos são quase iguais; a diferença é
-  que a lista do Azahar tem **um desenho a mais, o primeiro, com a textura de 512x256 e a constante de cor do estágio 3 em `0x00FFFFFF`**, e a nossa não tem
-  (o jogo não o emite). A causa está no estado do jogo antes de montar a lista e **ainda não foi achada**.
+- **Cenas que ainda saem erradas** (veja "Onde cada jogo para"): os modelos 3D com iluminação do X e do Y (o Professor Sycamore, o fundo da tela de título), a cena de
+  abertura do Omega Ruby e do Alpha Sapphire (o Birch no palco) e a janela do Professor Kukui nos jogos de 7ª geração.
+  **Achado de 3/11/2026 (corrigido):** o rasterizador descartava as faces do lado errado, porque o sentido do culling estava ao contrário (`edge()` devolve o negativo do
+  produto vetorial, então `area > 0` é sentido horário e o código mantinha o oposto do que o registrador pede). Como quase todo modelo 3D do X e do Y usa `cull=2`
+  (manter anti-horário) e só os logotipos e a bola usam `cull=0`, a cena 3D inteira sumia: eram cerca de 8.600 desenhos com zero fragmentos num quadro de 2.000. Com
+  a correção aparecem o chão em grade e a cúpula da abertura do X e do Y (conferido a olho contra o Azahar), e o `engine_test` tem seis casos de culling (horário,
+  anti-horário e sem culling nos três modos) e duas mutações (`pica-culling-horario` e `pica-culling-antihorario`). **Sobre as hipóteses anteriores:** a medida de que
+  a lista do Azahar tem "um desenho a mais" ainda vale (a lista do Azahar tem um primeiro desenho de 512x256 com a constante `0x00FFFFFF` que a nossa não emite), mas o
+  fundo preto do título não se explica só por ela: uma parte grande vinha do culling. O que falta nos modelos do X e do Y é o shader de vértices ter os dados certos (os
+  desenhos com `light=1` ainda têm muitos casos de zero fragmentos) e a iluminação por fragmento.
   Os vídeos funcionam desde que o motor passou a tratar o **modo imediato do PICA** (vértices pelos registradores de atributo fixo, índice 15).
 - Referência de pixels e de som contra o Citra: o core libretro precisa de contexto OpenGL, que o harness de teste ainda não cria. O critério de
   "0 pixels de diferença" do plano **não foi medido**; o renderizador de software e o do Citra (OpenGL) nem teriam como bater bit a bit.
@@ -237,11 +274,11 @@ não há janela, `make appimages` e `make windows-exes` **pulam** os jogos de 3D
 ## Testes e como rodar
 
 ```sh
-make test SYS=3ds                       # engine_test (342 programas e as demais verificações: 1.558 sem ROM de jogo) e input_test (precisa do SDL2)
-common/scripts/mutation-check.py 3ds    # verificação por mutação (mais de 170 defeitos plantados; veja abaixo)
+make test SYS=3ds                       # engine_test (342 programas e as demais verificações: 1.713 sem ROM de jogo) e input_test (precisa do SDL2)
+common/scripts/mutation-check.py 3ds    # verificação por mutação (346 defeitos plantados; veja abaixo o que foi repetido)
 python3 systems/3ds/scripts/gen-test-progs.py   # só se mudar os programas (precisa de keystone-engine)
 ```
 
-**Mutações:** a última rodada completa (antes do y2r, do ajuste do DSP e do `input_test`) pegou 168 defeitos, com 3 escapes que viraram testes novos (botões do HID) ou foram retirados por serem equivalentes. A rodada seguinte, com as mutações novas (HID, DSP, CRO, RomFS, y2r), **não terminou de ser conferida** e `main.c` ainda não tem mutações. **Cuidado no Windows:** o `mutation-check.py` precisa de caminho absoluto (um caminho relativo resolve contra o processo pai), e o `input_test` precisa do SDL2 (`pkg-config`), que o ambiente Windows do projeto não tem: lá ele foi compilado à mão com as flags do SDL2 do MinGW.
+**Mutações:** a rodada completa de 3/11/2026 (motor mais as comuns do frontend que citam o 3DS) plantou **333 defeitos e pegou os 333**, sem escapes e sem mutações recusadas; as seis que estavam recusadas por texto desatualizado foram reescritas, e as do interpretador de shader, do shader de geometria, do `ptm:u` e da iluminação entraram nela. Depois dela o DSP ganhou mutações (metades de 16 bits, estado de buffer, AAC, pipe 3, contador de quadro e ciclo das regiões) e hoje são **346** (283 do motor e 63 comuns); a rodada filtrada `dsp-` (**35 mutações, todas pegas, sem escapes**) foi repetida, mas **a rodada completa não foi repetida** desde essas mudanças. `main.c` e `layout.c` do 3DS ainda não têm mutações próprias. **Cuidado no Windows:** o `mutation-check.py` precisa de caminho absoluto (um caminho relativo resolve contra o processo pai), e o `input_test` precisa do SDL2 (`pkg-config`), que o ambiente Windows do projeto não tem: lá ele foi compilado à mão com as flags do SDL2 do MinGW.
 
 O `engine_test` confere também as ROMs reais **se** estiverem em `Pokemon-<Jogo>/rom/<arquivo do game.conf>`; sem elas, pula essa parte e diz quantas conferiu.

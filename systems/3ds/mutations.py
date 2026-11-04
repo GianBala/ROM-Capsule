@@ -350,4 +350,13 @@ M = [
  ('loader-unidade-limite', 'src/loader.c', 'if (shift > 12) return false;', ''),
  ('loader-unidade-ncsd', 'src/loader.c', 'if (!media_unit(h[0x188 + 6], &mu)) { fail(err, errn, "NCSD com unidade de mídia inválida"); return false; }', 'mu = 0x200;'),
  ('loader-unidade-ncch', 'src/loader.c', 'if (!media_unit(fl[6], &mu)) { fail(err, errn, "NCCH com unidade de mídia inválida"); return false; }', 'mu = 0x200;'),
+ ('miss-conta', 'src/services.c', 'if (n->miss[i].cmd == cmd && !strcmp(n->miss[i].svc, name)) { n->miss[i].count++; return; }', 'if (n->miss[i].cmd == cmd && !strcmp(n->miss[i].svc, name)) { return; }'),
+ ('miss-comando', 'src/services.c', 'if (n->miss[i].cmd == cmd && !strcmp(n->miss[i].svc, name)) { n->miss[i].count++; return; }', 'if (!strcmp(n->miss[i].svc, name)) { n->miss[i].count++; return; }'),
+ ('miss-servico', 'src/services.c', 'if (n->miss[i].cmd == cmd && !strcmp(n->miss[i].svc, name)) { n->miss[i].count++; return; }', 'if (n->miss[i].cmd == cmd) { n->miss[i].count++; return; }'),
+ ('miss-tabela-cheia', 'src/services.c', 'if (n->nmiss == (int)(sizeof n->miss / sizeof n->miss[0])) return;', ''),
+ ('miss-comeca-em-um', 'src/services.c', '  m->count = 1;\n', '  m->count = 0;\n'),
+ ('miss-stub', 'src/services.c', '    svc_miss(n, session->name, id);\n    reply(cmd, id, 1, 0, RES_OK);\n', '    reply(cmd, id, 1, 0, RES_OK);\n'),
+ ('miss-servico-inexistente', 'src/services.c', 'svc_miss(n, name, 0xFFFFFFFFu); return; }', 'return; }'),
+ ('miss-svc', 'src/kernel.c', '    svc_miss(n, "svc", num);\n', ''),
+ ('miss-relatorio', 'src/services.c', 'fprintf(f, "  %-10s cmd %04X: %u vezes\\n", n->miss[i].svc, n->miss[i].cmd, n->miss[i].count);', 'fprintf(f, "  %-10s cmd %04X: %u vezes\\n", n->miss[i].svc, n->miss[i].cmd, n->miss[i].count + 1);'),
 ]

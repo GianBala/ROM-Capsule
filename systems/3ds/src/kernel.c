@@ -609,6 +609,7 @@ void kernel_svc(Cpu *c, uint32_t num) {
   }
   default:
     n->last_unsupported_svc = num;
+    svc_miss(n, "svc", num);
     res = RES_NOT_IMPLEMENTED;
     break;
   }

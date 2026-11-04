@@ -162,6 +162,9 @@ typedef struct RomfsEntry { uint64_t off, size; bool is_dir; } RomfsEntry;
 typedef struct { uint32_t base, size, first_page, pages; bool used, linked; } RoModule;
 #define RO_MAX 32
 
+/* um comando de serviço (ou um svc, no serviço "svc"; ou um serviço que não existe, com o comando 0xFFFFFFFF) que o jogo chamou e o motor só responde com sucesso ou com erro, com a contagem */
+typedef struct { char svc[20]; uint32_t cmd, count; } SvcMiss;
+
 struct N3DS {
   /* memória */
   uint8_t **rpg, **wpg;          /* NPAGES ponteiros cada: NULL = sem acesso */
@@ -250,6 +253,8 @@ struct N3DS {
   uint32_t last_unsupported_svc;
   char last_unsupported_service[24];
   uint32_t last_unsupported_cmd;
+  SvcMiss miss[96];              /* tudo o que o jogo chamou e o motor não implementa (veja svc_miss) */
+  int nmiss;
   uint64_t frames;
 };
 
@@ -286,6 +291,8 @@ int romfs_count(N3DS *n, uint32_t *total_bytes); /* percorre toda a árvore: nú
 /* kernel (kernel.c) */
 void kernel_init(N3DS *n);
 Thread *kernel_create_thread(N3DS *n, uint32_t entry, uint32_t arg, uint32_t stack_top, int prio, int core);
+void svc_miss(N3DS *n, const char *name, uint32_t cmd);          /* services.c: anota uma chamada sem implementação */
+void svc_miss_report(const N3DS *n, FILE *f);                    /* a lista, uma linha por serviço e comando, com a contagem */
 void kernel_run(N3DS *n, uint64_t cycles); /* avança o tempo e executa os núcleos */
 void kernel_svc(Cpu *c, uint32_t num);
 KObj *kobj_new(N3DS *n, int type);

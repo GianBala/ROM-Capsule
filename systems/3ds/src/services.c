@@ -74,6 +74,24 @@ static KObj *new_event(N3DS *n, int reset) {
   return e;
 }
 
+void svc_miss(N3DS *n, const char *name, uint32_t cmd) {
+  for (int i = 0; i < n->nmiss; i++) if (n->miss[i].cmd == cmd && !strcmp(n->miss[i].svc, name)) { n->miss[i].count++; return; }
+  if (n->nmiss == (int)(sizeof n->miss / sizeof n->miss[0])) return; /* a tabela cheia só deixa de anotar o que for novo */
+  SvcMiss *m = &n->miss[n->nmiss++];
+  snprintf(m->svc, sizeof m->svc, "%s", name);
+  m->cmd = cmd;
+  m->count = 1;
+}
+
+void svc_miss_report(const N3DS *n, FILE *f) {
+  if (!n->nmiss) return;
+  fprintf(f, "chamadas sem implementação (serviço, comando, vezes):\n");
+  for (int i = 0; i < n->nmiss; i++) {
+    if (n->miss[i].cmd == 0xFFFFFFFFu) fprintf(f, "  %-10s serviço que não existe: %u vezes\n", n->miss[i].svc, n->miss[i].count);
+    else fprintf(f, "  %-10s cmd %04X: %u vezes\n", n->miss[i].svc, n->miss[i].cmd, n->miss[i].count);
+  }
+}
+
 static void srv_request(Cpu *c, KObj *s, uint32_t *cmd) {
   N3DS *n = c->sys;
   uint32_t id = cmd[0] >> 16;
@@ -99,7 +117,7 @@ static void srv_request(Cpu *c, KObj *s, uint32_t *cmd) {
     uint32_t r = service_connect(n, name, &ses);
     if (n->trace_services) fprintf(stderr, "[srv:] GetServiceHandle \"%s\" -> %s\n", name, r == RES_OK ? "ok" : "não encontrado");
     count_service(n, name);
-    if (r != RES_OK) { reply(cmd, id, 1, 0, r); snprintf(n->last_unsupported_service, sizeof n->last_unsupported_service, "%s", name); return; }
+    if (r != RES_OK) { reply(cmd, id, 1, 0, r); snprintf(n->last_unsupported_service, sizeof n->last_unsupported_service, "%s", name); svc_miss(n, name, 0xFFFFFFFFu); return; }
     reply(cmd, id, 1, 2, RES_OK);
     put_handle(n, cmd, 2, ses);
     return;
@@ -107,6 +125,7 @@ static void srv_request(Cpu *c, KObj *s, uint32_t *cmd) {
   case 0x0009: reply(cmd, id, 1, 0, RES_OK); return;                      /* Subscribe */
   case 0x000B: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 0; return;          /* ReceiveNotification: nenhuma */
   default:
+    svc_miss(c->sys, s->name, id);
     reply(cmd, id, 1, 0, RES_OK);
     return;
   }
@@ -212,6 +231,7 @@ static void apt_request(Cpu *c, KObj *s, uint32_t *cmd) {
     return;
   }
   default:
+    svc_miss(c->sys, s->name, id);
     reply(cmd, id, 1, 0, RES_OK);
     return;
   }
@@ -288,6 +308,7 @@ static void gsp_request(Cpu *c, KObj *s, uint32_t *cmd) {
     return;
   }
   default:
+    svc_miss(c->sys, s->name, id);
     reply(cmd, id, 1, 0, RES_OK);
     return;
   }
@@ -390,6 +411,7 @@ static void dsp_request(Cpu *c, KObj *s, uint32_t *cmd) {
   }
     return;
   default:
+    svc_miss(c->sys, s->name, id);
     reply(cmd, id, 1, 0, RES_OK);
     return;
   }
@@ -403,7 +425,7 @@ static void frd_request(Cpu *c, KObj *s, uint32_t *cmd) {
   switch (id) {
   case 0x0001: case 0x0002: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 0; return;                       /* HasLoggedIn, IsOnline */
   case 0x0005: reply(cmd, id, 5, 0, RES_OK); cmd[2] = cmd[3] = cmd[4] = cmd[5] = 0; return;         /* GetMyFriendKey */
-  default: reply(cmd, id, 1, 0, RES_OK); return;
+  default: svc_miss(c->sys, s->name, id); reply(cmd, id, 1, 0, RES_OK); return;
   }
 }
 
@@ -788,6 +810,7 @@ static void fs_request(Cpu *c, KObj *s, uint32_t *cmd) {
   case 0x0863: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 0; return; /* GetPriority */
   case 0x0817: case 0x0818: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 1; return; /* IsSdmcDetected, IsSdmcWritable: o cartão SD existe (os jogos de 7ª geração se recusam a abrir sem ele) */
   default:
+    svc_miss(c->sys, s->name, id);
     reply(cmd, id, 1, 0, RES_OK);
     return;
   }
@@ -829,7 +852,7 @@ static void fsfile_request(Cpu *c, KObj *s, uint32_t *cmd) {
     return;
   }
   case 0x0804: if (n->trace_services) fprintf(stderr, "[fs:file] GetSize de arquivo off=%llX -> %llX\n", (unsigned long long)s->f_off, (unsigned long long)s->f_size); reply(cmd, id, 3, 0, RES_OK); cmd[2] = (uint32_t)s->f_size; cmd[3] = (uint32_t)(s->f_size >> 32); return; /* GetSize */
-  default: reply(cmd, id, 1, 0, RES_OK); return; /* Close, Flush, SetPriority... */
+  default: svc_miss(c->sys, s->name, id); reply(cmd, id, 1, 0, RES_OK); return; /* Close, Flush, SetPriority... */
   }
 }
 
@@ -872,7 +895,7 @@ static void cfg_request(Cpu *c, KObj *s, uint32_t *cmd) {
   case 0x0003: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 0; return;                  /* GetSystemModel: 3DS comum */
   case 0x0004: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 1; return;                  /* GetModelNintendo2DS: não é 2DS (1 = não) */
   case 0x0005: reply(cmd, id, 2, 0, RES_OK); cmd[2] = CFG_REGION_USA; return;     /* GetCountryCodeString / região (valor simples) */
-  default: reply(cmd, id, 1, 0, RES_OK); return;
+  default: svc_miss(c->sys, s->name, id); reply(cmd, id, 1, 0, RES_OK); return;
   }
 }
 
@@ -898,7 +921,7 @@ static void ptm_request(Cpu *c, KObj *s, uint32_t *cmd) {
     return;
   }
   case 0x000C: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 0; return;   /* GetTotalStepCount */
-  default: n->last_unsupported_cmd = id; snprintf(n->last_unsupported_service, sizeof n->last_unsupported_service, "%s", s->name); reply(cmd, id, 1, 0, RES_OK); return;
+  default: n->last_unsupported_cmd = id; snprintf(n->last_unsupported_service, sizeof n->last_unsupported_service, "%s", s->name); svc_miss(n, s->name, id); reply(cmd, id, 1, 0, RES_OK); return;
   }
 }
 
@@ -929,6 +952,7 @@ void service_request(Cpu *c, KObj *session, uint32_t *cmd) {
   default:
     n->last_unsupported_cmd = id;
     snprintf(n->last_unsupported_service, sizeof n->last_unsupported_service, "%s", session->name);
+    svc_miss(n, session->name, id);
     reply(cmd, id, 1, 0, RES_OK);
     break;
   }

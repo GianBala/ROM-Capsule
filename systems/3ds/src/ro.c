@@ -306,7 +306,7 @@ void ldr_request(Cpu *c, KObj *s, uint32_t *cmd) {
     if (!m->linked) link_module(n, m);
     break;
   }
-  default: break; /* LoadCRR, UnloadCRR, UnlinkCRO, Shutdown: sucesso (a verificação de assinatura não existe aqui) */
+  default: svc_miss(n, s->name, id); break; /* LoadCRR, UnloadCRR, UnlinkCRO, Shutdown: sucesso (a verificação de assinatura não existe aqui) */
   }
   if (id == 0x0004 || id == 0x0009) { /* devolve também o tamanho que fica reservado */
     cmd[0] = (id << 16) | (2u << 6);

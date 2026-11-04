@@ -141,7 +141,7 @@ void y2r_request(Cpu *c, KObj *s, uint32_t *cmd) {
     y->width = (int)(cmd[2] & 0xFFFF); y->lines = (int)(cmd[2] >> 16 & 0xFFFF);
     break;
   }
-  default: break;
+  default: svc_miss(n, s->name, id); break;
   }
   cmd[0] = (id << 16) | ((uint32_t)normal << 6) | (uint32_t)translate;
   cmd[1] = res;

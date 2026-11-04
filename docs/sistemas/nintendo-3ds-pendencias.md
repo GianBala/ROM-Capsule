@@ -237,7 +237,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
 
 ## 8. Documentação e conformidade
 
-- ☐ **P1 – Fichas por jogo em `docs/jogos.md`** (X, Y, OR, AS, S, M, US, UM): o que funciona, o que não, verificado / derivado / não verificado, versão
+- ◐ **P1 – Fichas por jogo em `docs/jogos.md`** (3/11/2026): as fichas dos 8 jogos existem na seção "Nintendo 3DS" (verificado, defeito conhecido e não verificado), e a seção "Os jogos de 3DS" deixou de dizer que nenhum abre. **Falta:** a versão do Azahar e a data da comparação (não há comparação ainda) e atualizar a cada passo da lista abaixo. Original: (X, Y, OR, AS, S, M, US, UM): o que funciona, o que não, verificado / derivado / não verificado, versão
   do Azahar usada e data.
 - ☐ **P1 – `docs/sistemas/nintendo-3ds.md`** atualizado a cada fase (estado, mapa de memória, serviços, números medidos) e este arquivo reduzido a
   medida que os itens forem concluídos (marcar ☑ com a data e o commit).

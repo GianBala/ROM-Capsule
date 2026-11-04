@@ -33,9 +33,11 @@ Os campos `ID`, `DIR` e `APPIMAGE` existem desde as primeiras versões e **não 
 
 ## Os jogos de 3DS (em construção)
 
-Os 8 jogos de 3DS (X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun e Ultra Moon) já têm a pasta, o `game.conf`, o ícone e a ROM conferida
-(`SYSTEM=3ds`), mas **nenhum abre ainda**: o motor está na rodada 1. Identidade, tamanhos e o que se sabe de cada um estão em
-[sistemas/nintendo-3ds.md](sistemas/nintendo-3ds.md#os-jogos). As seções abaixo (identidade, ROMs, fichas) valem para os 20 jogos que abrem.
+Os 8 jogos de 3DS (X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun e Ultra Moon) têm a pasta, o `game.conf`, o ícone e a ROM conferida (`SYSTEM=3ds`) e,
+desde 29/10/2026, **abrem no motor, passam da seleção de idioma, gravam o save e chegam à primeira cena, mas nenhum passa dela** (e a música sai muda: falta o
+decodificador de AAC). **Ainda não há AppImage nem `.exe` deles.** As fichas estão na seção "Nintendo 3DS" abaixo; a lista do que falta está em
+[sistemas/nintendo-3ds-pendencias.md](sistemas/nintendo-3ds-pendencias.md), e identidade, tamanhos e o resto em [sistemas/nintendo-3ds.md](sistemas/nintendo-3ds.md#os-jogos).
+As seções de identidade, de ROMs e de critérios valem para os 20 jogos dos outros sistemas; os de 3DS têm a ficha própria abaixo.
 
 ## As ROMs usadas
 
@@ -187,6 +189,30 @@ e o som de outra forma) e o que foi visto em jogo.
 - **Defeito F2 ([revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md)), corrigido em 20/10/2026:** o mesmo de Black e White (silhuetas pretas na introdução e lixo na tela de baixo do título).
 - Não verificado (White 2): salvar e continuar. O tamanho do save dos dois foi presumido como Flash de 512 KB (funcionou).
 - Artefato conhecido no White 2: a mesma faixa de ruído passageira nos fades do título.
+
+### Nintendo 3DS
+
+Os oito usam o mesmo motor (HLE do Horizon, ARM11 em interpretador, PICA200 em software e DSP em alto nível; veja [sistemas/nintendo-3ds.md](sistemas/nintendo-3ds.md)). A referência
+para comparar é o Azahar 2126.2, **que ainda não foi usada para comparar imagem nem som**: tudo abaixo é o que se viu no próprio motor, em modo sem janela, com capturas conferidas a olho.
+Vale para os oito: abrem a ROM descriptografada, passam da seleção de idioma, gravam o save e entram na primeira cena; `--lang` muda o idioma do console (conferido no X: com `fr` as falas saem
+em francês); **sem música** (o AAC devolve silêncio); **não verificado**: criar personagem, entrar no mundo, andar, batalhar, salvar e continuar de verdade.
+
+**Pokémon X.** O jogo de referência do 3DS no projeto (o motor foi desenvolvido com ele).
+- Verificado: a abertura com a bola de Poké, o chão em grade e as falas "Welcome to the world of Pokémon!", "I am Augustine Sycamore…", a pintura emoldurada e "We live together with these
+  Pokémon…" (o roteiro `3ds/roteiros/X/abertura.txt` chega a 4 de 5 passos, com os mesmos quadros por passo em duas execuções); a tela de título com o vídeo na tela de baixo.
+- **Defeito conhecido:** a abertura **para** depois de "We live together…" e não mostra mais caixa de texto (testado até 7.200 quadros); a causa não foi achada (o som foi descartado). O fundo
+  verde-água do título sai preto.
+- Não verificado: o que vem depois da abertura; se o Professor Sycamore deveria aparecer na abertura (as peças com iluminação sem fragmentos parecem escondidas pelo próprio jogo).
+
+**Pokémon Y.** Mesmo comportamento do X (mesmo motor de jogo): chega à mesma abertura e para no mesmo ponto. Não verificado separadamente além disso.
+
+**Pokémon Omega Ruby, Alpha Sapphire.** Mesmo comportamento entre si.
+- Verificado: a caixa de diálogo da apresentação ("And this... is what we call a POKéMON"); depois do shader de geometria o logo da abertura e a bola de Poké são desenhados.
+- **Defeito conhecido:** a cena 3D de cima (Birch no palco) fica preta. O comportamento depende dos segundos do relógio (sem `--clock` cada execução pode seguir um caminho diferente).
+
+**Pokémon Sun, Moon, Ultra Sun, Ultra Moon.** Os quatro se comportam do mesmo jeito.
+- Verificado: a cena do Professor Kukui até o nome do jogador (teclado na tela de baixo); no Sun também a pergunta da foto do Passaporte de Treinador (nos outros três não foi conferida).
+- **Defeito conhecido:** a janela do modelo 3D (o visor de modelo do jogo) fica **cinza**: o jogo não chega a desenhar nada fora do alvo principal. Causa não achada; não é o rasterizador.
 
 ## Critérios aplicados a todo jogo
 

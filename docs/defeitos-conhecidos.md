@@ -144,6 +144,26 @@ nome; os novos têm IDs próprios. **Em 20/10 quase todos foram feitos**: o esta
 - **Fuzz do relógio e das configurações:** 50.000 casos por sistema (200.000) passam sob ASan/UBSan; ele não cobre os carregadores de ROM e de save.
 - O compilador também aponta, com `-fanalyzer`, avisos de ponteiros nulos possíveis em alocações: sete no relatório e oito na minha execução (GCC 13.3, `-O1`), todos em `gba/bios.c` (não são defeitos independentes).
 
+## Nintendo 3DS (3/11/2026)
+
+O motor do 3DS é o mais novo e o menos verificado; a lista completa do que falta está em [sistemas/nintendo-3ds-pendencias.md](sistemas/nintendo-3ds-pendencias.md). Defeitos **abertos**:
+
+- **A abertura do X e do Y para** depois de "We live together with these Pokémon…" (reproduzido por roteiro, até 7.200 quadros); a causa não foi achada (o som, o relógio e a fome de threads foram descartados).
+- **Omega Ruby e Alpha Sapphire:** a cena 3D de cima (o Birch no palco) fica preta; o comportamento depende dos segundos do relógio.
+- **Sun, Moon, Ultra Sun e Ultra Moon:** a janela do modelo 3D (o visor de modelo do jogo) fica cinza; o jogo não desenha nada fora do alvo principal. Não é o rasterizador.
+- **Música muda:** o decodificador de AAC devolve silêncio (só o protocolo está feito).
+- **Desempenho:** o X anda a ~25 quadros/s com o pool de threads e a 9 com uma thread; o gargalo é o pipeline de fragmentos (70%) e o ganho das threads bate com a lei de Amdahl.
+- **`SETEND BE` é ignorado:** a flag E do cpsr liga, mas leituras e escritas seguem little-endian (nenhum jogo deveria usar dados em big-endian).
+
+Defeitos **corrigidos** em 3/11/2026 (todos com teste e mutação): o sentido do culling de faces estava ao contrário (todo modelo 3D com culling sumia); o DSP lia os campos de 32 bits sem trocar as
+metades de 16 bits (os buffers de som reais eram descartados), tinha o estado de buffer diferente do console e o ciclo das duas regiões errado; o **cache de blocos de textura corrompia o heap** em textura
+com largura ou altura que não é múltipla de 8; laços e IFs aninhados do shader sem limite global, e um IF com destino para trás que recursava até estourar a pilha; conversões de `float` para inteiro com NaN
+e infinito, e o deslocamento da unidade de mídia vindo da imagem.
+
+Verificação com sanitizadores: o **UBSan** (modo armadilha, porque o GCC do MinGW-w64 não traz a biblioteca; `systems/3ds/scripts/ubsan.sh`) passa no `engine_test`, nas 8 ROMs (2.000 a 2.500 quadros) e em
+campanhas de fuzz (30 mil listas de comandos da GPU, 16.500 imagens de contêiner e 120 mil comandos IPC). **ASan e TSan não foram rodados** (sem biblioteca no MinGW-w64): leitura fora de limites e corrida
+entre as threads de rasterização **não estão verificadas**.
+
 ## Ordem sugerida de correção
 
 (Com as prioridades revisadas na validação; G2 fica de fora.)

@@ -243,7 +243,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
   medida que os itens forem concluídos (marcar ☑ com a data e o commit).
 - ☐ **P1 – Revisão de conformidade e de fidelidade** do 3DS no mesmo formato dos relatórios de `docs/` (`conformidade-*.md`,
   `revisao-fidelidade-*.md`), com evidências guardadas.
-- ☐ **P1 – `docs/defeitos-conhecidos.md` e `docs/limitacoes-e-futuro.md`** com o que ainda for limitação do 3DS.
+- ☑ **P1 – `docs/defeitos-conhecidos.md` e `docs/limitacoes-e-futuro.md`** (3/11/2026: a seção "Nintendo 3DS" de defeitos conhecidos e a linha do 3DS na tabela de limitações; atualizar a cada mudança). Original: com o que ainda for limitação do 3DS.
 - ☐ **P2 – Política de licença**: reafirmar que nenhum código do Citra/Azahar foi copiado, só medido; revisar comentários que digam "medido no Citra".
   O projeto ainda não tem `LICENSE`.
 - ☐ **P2 – Legal**: só ROMs descriptografadas do próprio usuário; nenhuma chave, firmware, fonte ou arquivo da Nintendo no repositório; a pasta `3ds/`

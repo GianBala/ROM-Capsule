@@ -191,7 +191,11 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
   registradores) ou com um modelo de referência independente; incluir VFP.
 - ☐ **P1 – Programas de teste de terceiros** (3DSX/CXI de domínio público, versões fixadas por SHA-256, baixados por `scripts/fetch-3ds-tests.sh`, nunca
   versionados): um por área (CPU, VFP, GPU, DSP, hid).
-- ☐ **P1 – Sanitizadores**: ASan/UBSan (e TSan para o pool de rasterização) em `engine_test` e `input_test`, sem relatórios.
+- ◐ **P1 – Sanitizadores** (3/11/2026): **UBSan feito**. O `engine_test` roda limpo (`systems/3ds/scripts/ubsan.sh`) e o **app completo roda limpo nas 8 ROMs** (2.000 a 2.500 quadros cada, com o pool de
+  threads), com `undefined`, `float-cast-overflow` (NaN e infinito para inteiro), `bounds-strict` e `float-divide-by-zero`. Achou três deslocamentos à esquerda de valor negativo (ADPCM, PCM8 e o desvio
+  condicional Thumb), indefinidos em C11 e já corrigidos; nenhum estouro, desalinhamento ou acesso fora do vetor. O GCC do MinGW-w64 não traz o `libubsan`, então aqui ele roda em **modo armadilha**
+  (a execução para no erro e o `addr2line` traduz o endereço). **Falta:** ASan e TSan (sem biblioteca no MinGW-w64: fazer no Linux), o UBSan no `input_test`, e mais quadros por jogo (o mundo e as batalhas
+  ainda não são alcançados).
 - ☐ **P1 – Fuzz** de entrada não confiável: lista de comandos GX/PICA, tabelas de shader, cabeçalhos NCSD/NCCH/ExeFS/RomFS/3DSX/CRO e pacotes IPC;
   nada de leitura fora de limites, laço infinito ou memória sem limite.
 - ☐ **P1 – Cobertura de linhas e de ramos** do motor medida e publicada, com meta por módulo.

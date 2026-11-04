@@ -294,6 +294,7 @@ não há janela, `make appimages` e `make windows-exes` **pulam** os jogos de 3D
 ```sh
 make test SYS=3ds                       # engine_test (342 programas e as demais verificações: 1.770 sem ROM de jogo) e input_test (precisa do SDL2)
 common/scripts/mutation-check.py 3ds    # verificação por mutação (389 defeitos plantados; veja abaixo o que foi repetido)
+sh systems/3ds/scripts/ubsan.sh         # engine_test com o UBSan (comportamento indefinido); no MinGW-w64 roda em modo armadilha e traduz o endereço (detalhes em nintendo-3ds-pendencias.md)
 python3 systems/3ds/scripts/gen-test-progs.py   # só se mudar os programas (precisa de keystone-engine)
 ```
 

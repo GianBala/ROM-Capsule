@@ -869,7 +869,7 @@ static void thumb_step(Cpu *c, uint32_t pc, uint32_t h) {
     uint32_t cc = BITS(h, 11, 8);
     if (cc == 15) { kernel_svc(c, BITS(h, 7, 0)); return; }
     if (cc == 14) { undef(c); return; }
-    if ((CONDM[cc] >> (c->cpsr >> 28)) & 1) c->r[15] = pcv + (uint32_t)((int32_t)(int8_t)h << 1);
+    if ((CONDM[cc] >> (c->cpsr >> 28)) & 1) c->r[15] = pcv + (uint32_t)((int32_t)(int8_t)h * 2);
     return;
   }
   case 28: c->r[15] = pcv + (uint32_t)(((int32_t)(h << 21)) >> 20); return; /* B incondicional */

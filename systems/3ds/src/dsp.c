@@ -179,8 +179,8 @@ static bool next_sample(N3DS *n, Src *s, int16_t out[2]) {
   uint32_t k = s->pos++;
   if (s->codec == 0) {
     const uint8_t *p = s->mem + (size_t)k * (size_t)s->channels;
-    out[0] = (int16_t)((int8_t)p[0] << 8);
-    out[1] = s->channels == 2 ? (int16_t)((int8_t)p[1] << 8) : 0;
+    out[0] = (int16_t)((int8_t)p[0] * 256);
+    out[1] = s->channels == 2 ? (int16_t)((int8_t)p[1] * 256) : 0;
   } else if (s->codec == 1) {
     const uint8_t *p = s->mem + (size_t)k * 2 * (size_t)s->channels;
     out[0] = (int16_t)rd16(p);
@@ -195,7 +195,7 @@ static bool next_sample(N3DS *n, Src *s, int16_t out[2]) {
       for (int i = 0; i < 14; i++) {
         int nib = (p[1 + i / 2] >> (i & 1 ? 0 : 4)) & 15;
         if (nib >= 8) nib -= 16;
-        int v = ((nib << scale) << 11) + 0x400 + c1 * s->yn1 + c2 * s->yn2;
+        int v = nib * (1 << scale) * 2048 + 0x400 + c1 * s->yn1 + c2 * s->yn2; /* (nib << scale) << 11; a multiplicação evita o deslocamento de um valor negativo */
         v >>= 11;
         if (v > 32767) v = 32767;
         if (v < -32768) v = -32768;

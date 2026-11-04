@@ -188,6 +188,17 @@ diferem, escritas pelo próprio jogo).
 por canal; 2.525 pixels acima de 32), mas os dois quadros **não estão na mesma fase da animação** (o Pikachu, as setas e o fundo se mexem), então o número
 é um teto, não uma medida do erro do rasterizador. Para medir de verdade falta um quadro parado nos dois lados.
 
+**Desempenho da GPU (3/11/2026).** O X anda a cerca de 25 quadros/s com o pool de threads (e a 9 quadros/s com uma thread só): o motor é **20 MIPS efetivos** contra os ~300 do interpretador no
+benchmark, então a CPU do jogo não é o gargalo. Um amostrador de RIP no X (1.500 quadros da abertura, uma thread) mostrou **70% do tempo no pipeline de fragmentos** (combinador de textura 29%,
+interpolação e testes 10%, amostragem de textura 12%, iluminação 13%), 9% na CPU do jogo, 6% em vértices e 3% em cópias. Quatro mudanças de resultado idêntico por construção levaram os 1.500 quadros de
+**159,0 s para 131,1 s (−17,6%)**: os parâmetros das luzes decodificados uma vez por desenho (`pica_light_prepare`; antes eram `ldexpf` e conversões a cada fragmento, 10,6% sozinhos), a mistura padrão com
+alfa parcial calculada direto, o texel vizinho lido sem a repetição quando os quatro estão dentro da imagem, e a seleção dos operandos do combinador por ponteiro (sem inicializar 16 cores por fragmento).
+Verificado: a captura do quadro 1499 do X e as 21 capturas dos outros 7 jogos (4.600 quadros) **idênticas byte a byte**, mais 18 mutações e 20 verificações novas. **Continua longe do tempo real**: o ganho das
+threads (2,7×) bate com a lei de Amdahl para ~30% de trabalho serial (CPU, vértices e cópias), então o próximo ganho grande é **sobrepor a rasterização à CPU** (rasterização assíncrona, que precisa
+sincronizar antes de qualquer leitura do alvo: cópias de tela e texturas renderizadas), uma mudança de arquitetura. Escrever esses testes também achou um **defeito do motor**: o cache de blocos de textura
+tinha `largura × altura` entradas, mas cada bloco 8x8 guarda 64, então uma textura com largura ou altura que não é múltipla de 8 (2x2, 4x4, 16x4...) fazia a decodificação escrever fora do buffer e
+**corromper o heap** (agora `blocos × 64`).
+
 Outros defeitos achados nessa rodada (corrigidos): o `y2r:u` usava os números de comando errados para largura, linhas e alfa e ignorava os
 intervalos entre os pedaços da transferência (as imagens saíam listradas); a tabela de threads (64) enchia no X porque as threads terminadas nunca
 liberavam a vaga (o jogo cria uma por tarefa e parava num `Break`).
@@ -301,12 +312,12 @@ não há janela, `make appimages` e `make windows-exes` **pulam** os jogos de 3D
 ## Testes e como rodar
 
 ```sh
-make test SYS=3ds                       # engine_test (342 programas e as demais verificações: 1.808 sem ROM de jogo) e input_test (precisa do SDL2)
-common/scripts/mutation-check.py 3ds    # verificação por mutação (411 defeitos plantados; veja abaixo o que foi repetido)
+make test SYS=3ds                       # engine_test (342 programas e as demais verificações: 1.828 sem ROM de jogo) e input_test (precisa do SDL2)
+common/scripts/mutation-check.py 3ds    # verificação por mutação (429 defeitos plantados; veja abaixo o que foi repetido)
 sh systems/3ds/scripts/ubsan.sh         # engine_test com o UBSan (comportamento indefinido); no MinGW-w64 roda em modo armadilha e traduz o endereço (detalhes em nintendo-3ds-pendencias.md)
 python3 systems/3ds/scripts/gen-test-progs.py   # só se mudar os programas (precisa de keystone-engine)
 ```
 
-**Mutações:** a rodada completa de 3/11/2026 (motor mais as comuns do frontend que citam o 3DS) plantou **333 defeitos e pegou os 333**, sem escapes e sem mutações recusadas; as seis que estavam recusadas por texto desatualizado foram reescritas, e as do interpretador de shader, do shader de geometria, do `ptm:u` e da iluminação entraram nela. Depois dela o DSP ganhou mutações (metades de 16 bits, estado de buffer, AAC, pipe 3, contador de quadro e ciclo das regiões) e hoje são **411** (348 do motor e 63 comuns); as rodadas filtradas `dsp-` (**35 mutações**), `script-` (**43**), as do shader (**3**), as do loader (**3**), as `miss-` (**9**) e as `lang-` (**7**) foram repetidas, **todas pegas e sem escapes**, mas **a rodada completa não foi repetida** desde essas mudanças. `main.c` e `layout.c` do 3DS ainda não têm mutações próprias. **Cuidado no Windows:** o `mutation-check.py` precisa de caminho absoluto (um caminho relativo resolve contra o processo pai), e o `input_test` precisa do SDL2 (`pkg-config`), que o ambiente Windows do projeto não tem: lá ele foi compilado à mão com as flags do SDL2 do MinGW.
+**Mutações:** a rodada completa de 3/11/2026 (motor mais as comuns do frontend que citam o 3DS) plantou **333 defeitos e pegou os 333**, sem escapes e sem mutações recusadas; as seis que estavam recusadas por texto desatualizado foram reescritas, e as do interpretador de shader, do shader de geometria, do `ptm:u` e da iluminação entraram nela. Depois dela o DSP ganhou mutações (metades de 16 bits, estado de buffer, AAC, pipe 3, contador de quadro e ciclo das regiões) e hoje são **429** (366 do motor e 63 comuns); as rodadas filtradas `dsp-` (**35 mutações**), `script-` (**43**), as do shader (**3**), as do loader (**3**), as `miss-` (**9**), as `lang-` (**7**) e as do código otimizado da GPU (**18**) foram repetidas, **todas pegas e sem escapes**, mas **a rodada completa não foi repetida** desde essas mudanças. `main.c` e `layout.c` do 3DS ainda não têm mutações próprias. **Cuidado no Windows:** o `mutation-check.py` precisa de caminho absoluto (um caminho relativo resolve contra o processo pai), e o `input_test` precisa do SDL2 (`pkg-config`), que o ambiente Windows do projeto não tem: lá ele foi compilado à mão com as flags do SDL2 do MinGW.
 
 O `engine_test` confere também as ROMs reais **se** estiverem em `Pokemon-<Jogo>/rom/<arquivo do game.conf>`; sem elas, pula essa parte e diz quantas conferiu.

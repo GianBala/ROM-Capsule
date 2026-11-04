@@ -95,7 +95,10 @@ Recursos ainda **não implementados** em `pica.c`/`gpu.c` (cada um precisa de te
   `flip`, conversão linear/Morton, cópia de textura (`TextureCopy`) com tamanhos e passos arbitrários.
 - ☐ **P1 – 3D estereoscópico** (opcional, controle em 0 por decisão): garantir que `GSP` entrega o segundo framebuffer e que, com o controle 3D em 0, o
   jogo desenha uma só vez; não quebrar jogos que checam o `cfg`.
-- ☐ **P2 – Desempenho do rasterizador**: medir quadros/s por cena (batalha, mundo aberto) em PC comum; meta de 60 quadros/s sustentados com o rastreio
+- ◐ **P2 – Desempenho do rasterizador** (3/11/2026): **medido e melhorado em 17,6%**, ainda longe do tempo real. Na abertura do X, uma thread, 70% do tempo é o pipeline de fragmentos e só 9% é a CPU do
+  jogo; quatro mudanças sem alteração de resultado levaram 1.500 quadros de 159,0 s a 131,1 s (capturas idênticas byte a byte nos 8 jogos), e o ganho de 2,7× das threads bate com a lei de Amdahl para 30% de
+  trabalho serial. Detalhes em [nintendo-3ds.md](nintendo-3ds.md), parágrafo "Desempenho da GPU". **Falta:** medir outras cenas (batalha, mundo aberto, que o motor ainda não alcança) e a **rasterização
+  assíncrona**, que é o próximo ganho grande. Original: medir quadros/s por cena (batalha, mundo aberto) em PC comum; meta de 60 quadros/s sustentados com o rastreio
   desligado (ponto de decisão G2 do plano). Se não bater, caches por estado, rasterização em blocos, SIMD portátil, e só depois pensar em JIT.
 - ☐ **P2 – Resolução interna maior** (opcional): 2× e 3× da resolução nativa, como no Azahar; **não** é requisito de fidelidade.
 
@@ -186,7 +189,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
 
 ## 6. Qualidade, testes e verificação (paridade com os outros motores)
 
-- ◐ **P0 – Rodada de mutação completa**: feita em 3/11/2026 com 333 defeitos, todos pegos, sem escapes e sem recusadas (`mutation-check.py 3ds`); depois entraram mutações de DSP (hoje são 411) e só os filtros `dsp-` (35), `script-` (43), as 3 do shader (`sh-orcamento-*`, `sh-profundidade`), as 3 do loader (`loader-unidade-*`) e as 9 `miss-` e as 7 `lang-`, todas pegas, foram repetidos. **Falta:** repetir a rodada completa a cada mudança de
+- ◐ **P0 – Rodada de mutação completa**: feita em 3/11/2026 com 333 defeitos, todos pegos, sem escapes e sem recusadas (`mutation-check.py 3ds`); depois entraram mutações de DSP (hoje são 429) e só os filtros `dsp-` (35), `script-` (43), as 3 do shader (`sh-orcamento-*`, `sh-profundidade`), as 3 do loader (`loader-unidade-*`) e as 9 `miss-`, as 7 `lang-` e as 18 do código otimizado da GPU, todas pegas, foram repetidos. **Falta:** repetir a rodada completa a cada mudança de
   código e criar mutações para `main.c` e `layout.c` do 3DS.
 - ☐ **P0 – `make test SYS=3ds` e `make test` (todos os sistemas) verdes** e `python common/scripts/verifica-docs.py` limpo antes de cada commit; os
   **60 hashes de `docs/referencia/SHA256SUMS`** dos outros motores continuam iguais (nada em `common/` pode mudar o comportamento dos outros sistemas).

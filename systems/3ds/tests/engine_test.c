@@ -73,6 +73,68 @@ static void run_one(const Case *cs) {
   n3ds_free(n);
 }
 
+/* desenha um quadrado que cobre um alvo de 8x8 com a configuração pedida do combinador, da mistura e de uma textura 2x2 de quatro texels, e devolve o pixel (3, 3) como está na memória
+ * (bytes A, B, G, R). st[i] = os registradores do estágio i: fontes, operandos, combinador, constante e escala; os demais estágios só repassam o anterior. */
+typedef struct {
+  uint32_t st[2][5];
+  uint32_t buf, upd, b100, b101;
+  float v[4];                    /* a cor do vértice */
+  float tc[2];                   /* a coordenada de textura (constante no quadrado) */
+  uint32_t dst;                  /* o pixel de destino antes do desenho (4 bytes na memória) */
+  bool tex;                      /* liga a textura 2x2 RGBA8 com filtro linear e borda "prender": os texels (x, y) valem 0, 200, 100 e 40 em todos os bytes */
+} PxCfg;
+
+static void px_run(N3DS *n, const PxCfg *c, uint8_t px[4]) {
+  enum { LIST = 0x0B070000 };
+  static uint8_t lbuf[0x4000] __attribute__((aligned(4096)));
+  static bool mapped;
+  if (!mapped) { mem_map(n, LIST, lbuf, sizeof lbuf, PERM_R | PERM_W); mapped = true; }
+  uint32_t *w = (uint32_t *)lbuf;
+  int nw = 0;
+  #define PUSH(val, id) do { w[nw++] = (val); w[nw++] = (id) | (0xFu << 16); } while (0)
+  #define F24(f) ({ float f_ = (f); uint32_t b_; memcpy(&b_, &f_, 4); (b_ >> 31 << 23) | ((((b_ >> 23) & 0xFF) - 127 + 63) << 16) | ((b_ >> 7) & 0xFFFF); })
+  PUSH(0x03000000, 0x11D); PUSH(0x03006000, 0x11C); PUSH((7u << 12) | 8, 0x11E); PUSH(0, 0x117); PUSH(2, 0x116);
+  PUSH(0xF, 0x113); PUSH(3, 0x115); PUSH(3, 0x102); PUSH(0xF00, 0x107); PUSH(c->b100, 0x100); PUSH(c->b101, 0x101);
+  PUSH(F24(4.0f), 0x41); PUSH(F24(4.0f), 0x43); PUSH(0, 0x68); PUSH(1, 0x6D); PUSH(F24(0.5f), 0x4E); PUSH(F24(-1.0f), 0x4D);
+  PUSH(0, 0x40); PUSH(3, 0x4F); PUSH(0x03020100, 0x50); PUSH(0x0B0A0908, 0x51); PUSH(0x1F1F0D0C, 0x52);
+  if (c->tex) { PUSH(1, 0x80); PUSH((2u << 16) | 2, 0x82); PUSH(2, 0x83); PUSH(0x0300A000, 0x85); PUSH(0, 0x8E); } else PUSH(0, 0x80);
+  for (int st = 0; st < 6; st++) {
+    static const int B[6] = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8};
+    if (st < 2) { PUSH(c->st[st][0], B[st]); PUSH(c->st[st][1], B[st] + 1); PUSH(c->st[st][2], B[st] + 2); PUSH(c->st[st][3], B[st] + 3); PUSH(c->st[st][4], B[st] + 4); }
+    else { PUSH(0x000F000F, B[st]); PUSH(0, B[st] + 1); PUSH(0, B[st] + 2); PUSH(0, B[st] + 3); PUSH(0, B[st] + 4); }
+  }
+  PUSH(c->upd, 0xE0); PUSH(c->buf, 0xFD);
+  PUSH(0x03008000, 0x200); PUSH(0xFFF, 0x201); PUSH(2u << 28, 0x202);
+  PUSH(0, 0x203); PUSH(0x210, 0x204); PUSH((3u << 28) | (48u << 16), 0x205);
+  PUSH(2, 0x242); PUSH(0x210, 0x2BB); PUSH(0, 0x2BA); PUSH(0, 0x25E);
+  PUSH(0, 0x2CB); PUSH((0x13u << 26) | (0u << 21) | (0u << 12), 0x2CC); PUSH((0x13u << 26) | (1u << 21) | (1u << 12), 0x2CC); PUSH((0x13u << 26) | (2u << 21) | (2u << 12), 0x2CC); PUSH(0x22u << 26, 0x2CC);
+  PUSH(0, 0x2D5); PUSH(0x36F, 0x2D6);
+  PUSH(6, 0x228); PUSH(0, 0x22A); PUSH(1, 0x22E);
+  #undef PUSH
+  #undef F24
+  static const float P[4][2] = {{-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
+  static const int ORD[6] = {0, 1, 2, 2, 1, 3};
+  float verts[6][12];
+  for (int i = 0; i < 6; i++) {
+    float x = P[ORD[i]][0], y = P[ORD[i]][1];
+    float v[12] = {x, y, 0, 1, c->v[0], c->v[1], c->v[2], c->v[3], c->tc[0], c->tc[1], 0, 1};
+    memcpy(verts[i], v, sizeof v);
+  }
+  sys_write(n, 0x1F040000, verts, sizeof verts);
+  uint8_t dst[64 * 4];
+  for (int i = 0; i < 64; i++) memcpy(dst + 4 * i, &c->dst, 4);
+  sys_write(n, 0x1F000000, dst, sizeof dst);
+  if (c->tex) {
+    uint8_t tx[16];                                      /* 2x2 RGBA8 em blocos 8x8: o texel (x, y) fica no índice de Morton de (x, 1 - y) */
+    static const uint8_t V[2][2] = {{0, 200}, {100, 40}}; /* V[y][x] */
+    for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) { int ry = 1 - y, mi = (x & 1) | ((ry & 1) << 1); memset(tx + 4 * mi, V[y][x], 4); }
+    sys_write(n, 0x1F050000, tx, sizeof tx);
+  }
+  pica_process_list(n, LIST, (uint32_t)nw * 4);
+  uint32_t mi = (3 & 1) | ((3 & 1) << 1) | ((3 & 2) << 1) | ((3 & 2) << 2);
+  sys_read(n, 0x1F000000 + mi * 4, px, 4);
+}
+
 static void test_programs(void) {
   int bench = -1;
   for (int i = 0; i < NCASES; i++) {
@@ -930,27 +992,27 @@ static void test_services(void) {
     uint8_t o[8];
     #define LRESET() do { memset(&P, 0, sizeof P); P.regs[0x1C4] = 0xFF7FFFFF; P.regs[0x140 + 9] = 1; P.regs[0x140 + 2] = W255; P.regs[0x140 + 5] = 0x3C00; } while (0)
     LRESET();
-    pica_light_frag(&P, qi, view, o);
+    pica_light_prepare(&P); pica_light_frag(&P, qi, view, o);
     CHECK(o[0] == 255 && o[1] == 255 && o[2] == 255 && o[3] == 255 && o[4] == 0 && o[5] == 0 && o[6] == 0, "luz: a luz direcional de frente (N.L = 1) dá a cor difusa cheia e nenhum brilho");
     P.regs[0x140 + 5] = 0xBC00; /* z = -1: a luz está atrás da superfície */
-    pica_light_frag(&P, qi, view, o);
+    pica_light_prepare(&P); pica_light_frag(&P, qi, view, o);
     CHECK(o[0] == 0 && o[1] == 0 && o[2] == 0, "luz: por trás da superfície a difusa é zero");
     P.regs[0x140 + 9] = 1 | 2; /* dois lados */
-    pica_light_frag(&P, qi, view, o);
+    pica_light_prepare(&P); pica_light_frag(&P, qi, view, o);
     CHECK(o[0] == 255, "luz: com a luz de dois lados o módulo de N.L vale");
     LRESET();
     P.regs[0x140 + 4] = 0x3AEE; P.regs[0x140 + 5] = 0x3800; /* (0,866, 0, 0,5): 60 graus, N.L = 0,5 */
-    pica_light_frag(&P, qi, view, o);
+    pica_light_prepare(&P); pica_light_frag(&P, qi, view, o);
     CHECK(o[0] >= 126 && o[0] <= 128, "luz: a 60 graus a difusa é metade");
     LRESET();
     P.regs[0x140 + 5] = 0xBC00; P.regs[0x140 + 3] = (51u << 20) | (51u << 10) | 51u;     /* atrás, com ambiente 0,2 */
-    pica_light_frag(&P, qi, view, o);
+    pica_light_prepare(&P); pica_light_frag(&P, qi, view, o);
     CHECK(o[0] == 51 && o[1] == 51, "luz: o ambiente da luz soma mesmo sem difusa");
     P.regs[0x1C0] = (100u << 20) | (100u << 10) | 100u;                                   /* e o ambiente global */
-    pica_light_frag(&P, qi, view, o);
+    pica_light_prepare(&P); pica_light_frag(&P, qi, view, o);
     CHECK(o[0] == 151 && o[3] == 255, "luz: o ambiente global soma por cima");
     P.regs[0x1C0] = (1000u << 20) | (1000u << 10) | 1000u;
-    pica_light_frag(&P, qi, view, o);
+    pica_light_prepare(&P); pica_light_frag(&P, qi, view, o);
     CHECK(o[0] == 255, "luz: o resultado satura em 255");
     /* a tabela D0 (rampa) liga o brilho: especular_0 branco, entrada N.H = 1 */
     LRESET();
@@ -963,27 +1025,27 @@ static void test_services(void) {
     pica_light_lut_write(&P, 0x123456);
     pica_light_lut_write(&P, 0xABCDEF);
     CHECK(P.light_lut[6][5] == 0x123456 && P.light_lut[6][6] == 0xABCDEF && (P.regs[0x1C5] & 0xFF) == 7 && P.light_lut[0][5] == 5u * 16, "luz: cada tabela tem as suas entradas (a 6 não mexe na 0)");
-    pica_light_frag(&P, qi, view, o);
+    pica_light_prepare(&P); pica_light_frag(&P, qi, view, o);
     CHECK(o[4] == 254 && o[5] == 254 && o[6] == 254, "luz: o brilho segue a tabela D0 (entrada 255 de 4095 = 0,996)");
     P.regs[0x1C3] = 1u << 4;                                                              /* configuração 1: sem a tabela D0, o fator vale 1 */
-    pica_light_frag(&P, qi, view, o);
+    pica_light_prepare(&P); pica_light_frag(&P, qi, view, o);
     CHECK(o[4] == 255, "luz: numa configuração sem D0 o fator da distribuição é 1");
     P.regs[0x1C3] = 0;
     P.regs[0x1C4] |= 1u << 16;                                                            /* D0 desligada pelo registrador */
-    pica_light_frag(&P, qi, view, o);
+    pica_light_prepare(&P); pica_light_frag(&P, qi, view, o);
     CHECK(o[4] == 255, "luz: com D0 desligada o fator é 1");
     /* a diferença da entrada (0.0.11 com sinal) vale entre uma entrada e a próxima: a entrada 255 com valor 0,5 e diferença +/-0,125 */
     LRESET();
     P.regs[0x140 + 0] = W255;
     P.regs[0x1C4] = 0xFF7FFFFF & ~(1u << 16);
     P.light_lut[0][255] = 0x800u | (256u << 12);                                          /* 0,5 + 256/2047 */
-    pica_light_frag(&P, qi, view, o);
+    pica_light_prepare(&P); pica_light_frag(&P, qi, view, o);
     CHECK(o[4] >= 158 && o[4] <= 160, "luz: a diferença positiva da tabela soma ao valor (0,5 + 0,125 = 0,625)");
     P.light_lut[0][255] = 0x800u | (256u << 12) | (1u << 23);
-    pica_light_frag(&P, qi, view, o);
+    pica_light_prepare(&P); pica_light_frag(&P, qi, view, o);
     CHECK(o[4] >= 94 && o[4] <= 96, "luz: o bit de sinal faz a diferença subtrair (0,5 - 0,125 = 0,375)");
     P.light_lut[0][255] = 0xFFF;                                                          /* o valor máximo da entrada (12 bits) é exatamente 1,0 */
-    pica_light_frag(&P, qi, view, o);
+    pica_light_prepare(&P); pica_light_frag(&P, qi, view, o);
     CHECK(o[4] == 255, "luz: a entrada de valor máximo (0xFFF) dá 1,0 exato");
     /* ligada só com o registrador 0x8F e a luz não desabilitada em 0x1C6 */
     memset(&P, 0, sizeof P);
@@ -996,9 +1058,143 @@ static void test_services(void) {
     /* o quatérnion gira a superfície: 180 graus em torno de x vira o normal para trás */
     LRESET();
     const float qx[4] = {1, 0, 0, 0};
-    pica_light_frag(&P, qx, view, o);
+    pica_light_prepare(&P); pica_light_frag(&P, qx, view, o);
     CHECK(o[0] == 0, "luz: um quatérnion de 180 graus em x vira o normal e a luz de frente deixa de iluminar");
+    /* luz posicional: a direção até a luz é a posição mais o vetor da vista (V = (0, 0, 1) aqui); a direcional usa só a posição */
+    LRESET();
+    P.regs[0x140 + 4] = 0x3C00; P.regs[0x140 + 5] = 0;                                    /* posição (1, 0, 0) */
+    pica_light_prepare(&P); pica_light_frag(&P, qi, view, o);
+    CHECK(o[0] == 0, "luz: a luz direcional em (1, 0, 0) ilumina de lado: N.L = 0");
+    P.regs[0x140 + 9] = 0;                                                                /* posicional */
+    pica_light_prepare(&P); pica_light_frag(&P, qi, view, o);
+    CHECK(o[0] >= 179 && o[0] <= 181, "luz: a posicional em (1, 0, 0) soma a vista: N.L = 0,707 (%u)", o[0]);
+    P.regs[0x140 + 4] = 0x3C00u << 16;                                                    /* posição (0, 1, 0) */
+    pica_light_prepare(&P); pica_light_frag(&P, qi, view, o);
+    CHECK(o[0] >= 179 && o[0] <= 181, "luz: o y da posição também entra (%u)", o[0]);
+    /* atenuação pela distância: a luz posicional em (0, 0, 1) fica a 2 da superfície (posição mais a vista); o fator é a tabela em (escala * distância + deslocamento) * 256 */
+    LRESET();
+    P.regs[0x140 + 9] = 0;
+    P.regs[0x1C4] &= ~(1u << 24);                                                         /* atenuação da luz 0 ligada */
+    P.regs[0x140 + 10] = 0x3D000;                                                         /* deslocamento 0,25 (float de 20 bits: expoente 61, mantissa 0) */
+    P.regs[0x140 + 11] = 0x3C000;                                                         /* escala 0,125 */
+    P.regs[0x1C5] = 16u << 8;                                                             /* tabela 16 (atenuação da luz 0) */
+    for (int i = 0; i < 256; i++) pica_light_lut_write(&P, (uint32_t)(i * 16));
+    pica_light_prepare(&P); pica_light_frag(&P, qi, view, o);
+    CHECK(o[0] >= 126 && o[0] <= 128, "luz: a atenuação lê a tabela em escala * 2 + deslocamento = 0,5 (%u)", o[0]);
+    /* spot: o produto da direção do spot pela direção da luz entra na tabela do spot (tabela 8); um eixo de cada vez */
+    for (int ax = 0; ax < 3; ax++) {
+      LRESET();
+      P.regs[0x140 + 2] = 0; P.regs[0x140 + 3] = W255;                                    /* só o ambiente da luz: aparece mesmo com N.L = 0 */
+      P.regs[0x140 + 4] = ax == 0 ? 0x3C00u : ax == 1 ? 0x3C00u << 16 : 0u; P.regs[0x140 + 5] = ax == 2 ? 0x3C00u : 0u;
+      P.regs[0x140 + 6] = ax == 0 ? 2047u : ax == 1 ? 2047u << 16 : 0u; P.regs[0x140 + 7] = ax == 2 ? 2047u : 0u;
+      P.regs[0x1C4] &= ~(1u << 8);                                                        /* spot da luz 0 ligado */
+      P.regs[0x1D1] = 4u << 8;                                                            /* a entrada do spot é o produto escalar do spot */
+      P.regs[0x1C5] = 8u << 8;
+      for (int i = 0; i < 256; i++) pica_light_lut_write(&P, (uint32_t)(i * 16));
+      pica_light_prepare(&P); pica_light_frag(&P, qi, view, o);
+      CHECK(o[0] >= 253 && o[0] <= 255, "luz: o spot com a direção no eixo %d lê a entrada 255 da tabela (%u)", ax, o[0]);
+    }
+    /* ordem das luzes: o registrador 0x1D9 diz qual luz vem em cada posição, e a última entrega o Fresnel ao alfa */
+    for (int perm = 0; perm < 2; perm++) {
+      LRESET();
+      P.regs[0x1C2] = 1;                                                                  /* duas luzes */
+      P.regs[0x1D9] = perm ? 0x01u : 0x10u;                                               /* perm 0: 0 e depois 1; perm 1: 1 e depois 0 */
+      P.regs[0x150 + 2] = W255; P.regs[0x150 + 4] = 0x3C00; P.regs[0x150 + 5] = 0; P.regs[0x150 + 9] = 1; /* a luz 1: direcional em (1, 0, 0), N.L = 0 (a luz 0 tem N.L = 1) */
+      P.regs[0x1C3] = (1u << 4) | 4;                                                      /* configuração 1 (tem o Fresnel) e o Fresnel vai para o alfa da difusa */
+      P.regs[0x1C4] &= ~(1u << 19);                                                       /* tabela de Fresnel ligada */
+      P.regs[0x1D1] = 3u << 12;                                                           /* a entrada do Fresnel é N.L */
+      P.regs[0x1C5] = 3u << 8;
+      for (int i = 0; i < 256; i++) pica_light_lut_write(&P, i == 255 ? 0xFFFu : 0x800u);
+      pica_light_prepare(&P); pica_light_frag(&P, qi, view, o);
+      CHECK(perm ? o[3] == 255 : (o[3] >= 126 && o[3] <= 128), "luz: o Fresnel vem da última luz na ordem do registrador de permutação (perm %d, alfa %u)", perm, o[3]);
+    }
     #undef LRESET
+  }
+
+  /* ---- pica: um desenho com iluminação ligada: o triângulo recebe a cor difusa da luz (verde), o que exige os parâmetros decodificados no início do desenho */
+  {
+    enum { LIST = 0x0B060000 };
+    static uint8_t lbuf[0x4000] __attribute__((aligned(4096)));
+    mem_map(n, LIST, lbuf, sizeof lbuf, PERM_R | PERM_W);
+    uint32_t *w = (uint32_t *)lbuf;
+    int nw = 0;
+    #define PUSH(val, id) do { w[nw++] = (val); w[nw++] = (id) | (0xFu << 16); } while (0)
+    #define F24(f) ({ float f_ = (f); uint32_t b_; memcpy(&b_, &f_, 4); (b_ >> 31 << 23) | ((((b_ >> 23) & 0xFF) - 127 + 63) << 16) | ((b_ >> 7) & 0xFFFF); })
+    PUSH(0x03000000, 0x11D); PUSH(0x03006000, 0x11C);
+    PUSH((15u << 12) | 16, 0x11E); PUSH(0, 0x117); PUSH(2, 0x116);
+    PUSH(0xF, 0x113); PUSH(3, 0x115); PUSH(3, 0x102); PUSH(0xF00, 0x107); PUSH(0, 0x100);
+    PUSH(F24(8.0f), 0x41); PUSH(F24(8.0f), 0x43); PUSH(0, 0x68); PUSH(1, 0x6D); PUSH(F24(0.5f), 0x4E); PUSH(F24(-1.0f), 0x4D);
+    PUSH(0, 0x40); PUSH(2, 0x4F); PUSH(0x03020100, 0x50); PUSH(0x0B0A0908, 0x51);
+    PUSH(0, 0x80);
+    for (int st = 0; st < 6; st++) { static const int B[6] = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8}; PUSH(st ? 0x000F000F : 0x00010001, B[st]); PUSH(0, B[st] + 1); PUSH(0, B[st] + 2); PUSH(0, B[st] + 4); } /* o estágio 0 lê a cor primária do fragmento (a da luz) */
+    PUSH(1, 0x8F);                                                          /* iluminação ligada */
+    PUSH(0, 0x1C2); PUSH(0, 0x1D9); PUSH(0, 0x1C3); PUSH(0xFF7FFFFFu, 0x1C4); PUSH(0, 0x1C0);
+    PUSH((255u << 10), 0x142); PUSH(0x3C00, 0x145); PUSH(1, 0x149);          /* uma luz direcional de frente com a difusa verde */
+    PUSH(0x03008000, 0x200); PUSH(0xFF, 0x201); PUSH(1u << 28, 0x202);
+    PUSH(0, 0x203); PUSH(0x10, 0x204); PUSH((2u << 28) | (32u << 16), 0x205);
+    PUSH(1, 0x242); PUSH(0x10, 0x2BB); PUSH(0, 0x2BA); PUSH(0, 0x25E);
+    PUSH(0, 0x2CB);
+    w[nw++] = (0x13u << 26) | (0u << 21) | (0u << 12); w[nw++] = 0x2CCu | (0xFu << 16) | (1u << 20); w[nw++] = (0x13u << 26) | (1u << 21) | (1u << 12); w[nw++] = 0;
+    PUSH(0x22u << 26, 0x2CC);
+    PUSH(0, 0x2D5); PUSH(0x36F, 0x2D6);
+    PUSH(3, 0x228); PUSH(0, 0x22A); PUSH(1, 0x22E);
+    #undef PUSH
+    const float verts[3][8] = {{-1, -1, 0, 1, 1, 0, 0, 1}, {1, -1, 0, 1, 1, 0, 0, 1}, {-1, 1, 0, 1, 1, 0, 0, 1}};
+    sys_write(n, 0x1F040000, verts, sizeof verts);
+    pica_process_list(n, LIST, (uint32_t)nw * 4);
+    uint8_t px[4];
+    uint32_t idx2 = ((2 >> 3) * 2 * 64 + (2 >> 3) * 64 + ((2 & 1) | ((2 & 1) << 1) | ((2 & 2) << 1) | ((2 & 2) << 2))) * 4;
+    sys_read(n, 0x1F000000 + idx2, px, 4);
+    CHECK(px[0] == 255 && px[1] == 0 && px[2] == 255 && px[3] == 0, "pica: o triângulo desenhado com a iluminação ligada sai verde opaco, a cor difusa da luz (bytes A B G R: %u %u %u %u)", px[0], px[1], px[2], px[3]);
+    #undef F24
+  }
+
+  /* ---- pica: o combinador geral (operandos, seletores de constante, anterior e buffer), a mistura padrão com alfa parcial e a amostragem linear de textura: um quadrado 8x8 por caso */
+  {
+    uint8_t px[4];
+    PxCfg c;
+    #define CFG_RESET() do { memset(&c, 0, sizeof c); c.v[0] = c.v[1] = c.v[2] = c.v[3] = 1; c.dst = 0; c.st[0][0] = 0; c.st[1][0] = 0x000F000F; } while (0) /* o estágio 1 repassa o anterior, a menos que o caso o configure */
+    CFG_RESET();
+    c.v[0] = 1; c.v[1] = 0.5f; c.v[2] = 0; c.st[0][1] = 0x00000001;                                   /* o operando 0 da cor é "um menos" */
+    px_run(n, &c, px);
+    CHECK(px[3] == 0 && px[2] == 127 && px[1] == 255 && px[0] == 255, "pica: o operando \"um menos a cor\" de (255, 128, 0) dá (0, 127, 255) (R G B A: %u %u %u %u)", px[3], px[2], px[1], px[0]);
+    CFG_RESET();
+    c.v[0] = 0.5f; c.v[1] = 0; c.v[2] = 0; c.v[3] = 1; c.st[0][1] = 2u << 12;                          /* o alfa vem do canal vermelho */
+    px_run(n, &c, px);
+    CHECK(px[0] == 128, "pica: o operando \"alfa = canal vermelho\" leva o vermelho 128 para o alfa (%u)", px[0]);
+    CFG_RESET();
+    c.st[0][0] = 0x000E000E; c.st[0][3] = 0xFF204080u;                                                 /* a fonte é a constante do estágio */
+    px_run(n, &c, px);
+    CHECK(px[3] == 0x80 && px[2] == 0x40 && px[1] == 0x20 && px[0] == 0xFF, "pica: a fonte \"constante\" entrega a cor do estágio (R G B A: %02X %02X %02X %02X)", px[3], px[2], px[1], px[0]);
+    CFG_RESET();
+    c.st[1][0] = 0x00EF00EF; c.st[1][2] = 0x00010001; c.st[1][3] = 0xFF808080u;                        /* o estágio 1 multiplica o anterior pela constante 0x80 */
+    px_run(n, &c, px);
+    CHECK(px[3] == 128 && px[2] == 128 && px[1] == 128 && px[0] == 255, "pica: a fonte \"anterior\" leva o resultado do estágio 0 ao estágio 1 (255 vezes 0x80 = 128; %u %u %u %u)", px[3], px[2], px[1], px[0]);
+    CFG_RESET();
+    c.buf = 0xFF30D0A0u; c.st[1][0] = 0x000D000D;                                                      /* o estágio 1 repete o buffer (o estágio 0 não o atualiza) */
+    px_run(n, &c, px);
+    CHECK(px[3] == 0xA0 && px[2] == 0xD0 && px[1] == 0x30 && px[0] == 0xFF, "pica: a fonte \"buffer\" entrega a cor do buffer e não a do estágio anterior (R G B A: %02X %02X %02X %02X)", px[3], px[2], px[1], px[0]);
+    /* mistura padrão (alfa da fonte e um menos o alfa) com alfa parcial: 128 vermelho sobre o fundo (60, 0, 255, 255) */
+    CFG_RESET();
+    c.v[0] = 1; c.v[1] = 0; c.v[2] = 0; c.v[3] = 0.5f; c.b100 = 0x100; c.b101 = 0x76760000u;
+    { uint8_t d[4] = {255, 255, 0, 60}; memcpy(&c.dst, d, 4); }                                       /* A, B, G, R na memória */
+    px_run(n, &c, px);
+    CHECK(px[3] == 157 && px[2] == 0 && px[1] == 127 && px[0] == 191, "pica: a mistura padrão com alfa 128: R = 128 + 60 * 127 / 255, B = 255 * 127 / 255, A = 64 + 127 (R G B A: %u %u %u %u)", px[3], px[2], px[1], px[0]);
+    /* textura 2x2 com filtro linear: os texels valem 0, 200 (primeira linha) e 100, 40 (segunda) */
+    CFG_RESET();
+    c.tex = true; c.st[0][0] = 0x00030003; c.tc[0] = 0.5f; c.tc[1] = 0.5f;
+    px_run(n, &c, px);
+    CHECK(px[3] == 85 && px[0] == 85, "pica: no centro da textura o filtro linear soma os quatro texels com o mesmo peso (0 + 200 + 100 + 40) / 4 = 85 (R G B A: %u %u %u %u)", px[3], px[2], px[1], px[0]);
+    c.tc[0] = 0.375f;                                                                                  /* x = 0,25 entre o texel 0 e o 1, y = 0,5 */
+    px_run(n, &c, px);
+    CHECK(px[3] == 68, "pica: fora do centro os pesos mudam: 0,375 * 0 + 0,125 * 200 + 0,375 * 100 + 0,125 * 40 = 67,5 (R G B A: %u %u %u %u)", px[3], px[2], px[1], px[0]);
+    c.tc[0] = 1.0f; c.tc[1] = 0.5f;                                                                    /* na borda direita o vizinho é prendido ao último texel */
+    px_run(n, &c, px);
+    CHECK(px[3] == 120, "pica: na borda direita o vizinho que não existe repete o último texel: (200 + 40) / 2 = 120 (R G B A: %u %u %u %u)", px[3], px[2], px[1], px[0]);
+    c.tc[0] = 0.5f; c.tc[1] = 1.0f;                                                                    /* e na borda de baixo */
+    px_run(n, &c, px);
+    CHECK(px[3] == 70, "pica: na borda de baixo o vizinho repete a última linha: (100 + 40) / 2 = 70 (R G B A: %u %u %u %u)", px[3], px[2], px[1], px[0]);
+    #undef CFG_RESET
   }
 
   /* ---- pica: culling de faces. KeepClockWise (1) mantém o triângulo horário e KeepCounterClockWise (2) o anti-horário (com y para cima na tela); 0 mantém os dois.

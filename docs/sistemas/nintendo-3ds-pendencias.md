@@ -113,7 +113,7 @@ Recursos ainda **não implementados** em `pica.c`/`gpu.c` (cada um precisa de te
 
 ## 4. Serviços do sistema, kernel e CPU
 
-- ☐ **P0 – Auditoria de serviços contra o Azahar.** Para cada jogo, comparar a lista (e a ordem) de portas/serviços abertos e comandos IPC chamados
+- ◐ **P0 – Auditoria de serviços contra o Azahar.** **Ferramenta e primeiro levantamento feitos (3/11/2026):** o motor anota cada comando que o jogo chama e ele não implementa e o `--headless` lista no fim; nos 3.000 primeiros quadros dos 8 jogos são 26 a 29 comandos, nenhum serviço inexistente e nenhum `svc` faltando (a lista e a leitura estão em [nintendo-3ds.md](nintendo-3ds.md), parágrafo "Chamadas sem implementação"). **Falta** o resto abaixo: decidir cada comando contra o Azahar, e olhar além das introduções. Para cada jogo, comparar a lista (e a ordem) de portas/serviços abertos e comandos IPC chamados
   (`--trace`) com o log do Azahar (`Service.*` em `*:Trace`, ou o rastro do kernel). Todo serviço que o Azahar atende e nós só respondemos "sucesso"
   precisa de decisão: implementar de verdade, ou documentar por que o stub é suficiente. Lista mínima: `srv:`, `apt:U/S/A`, `fs:USER`, `cfg:u/s/i`,
   `hid:USER`, `gsp::Gpu`, `dsp::DSP`, `y2r:u`, `ldr:ro`, `ptm:u/sysm`, `ac:u`, `am:*`, `boss:U`, `cecd:u`, `frd:u`, `ndm:u`, `nwm`, `mic:u`, `ir:u`,
@@ -181,7 +181,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
 
 ## 6. Qualidade, testes e verificação (paridade com os outros motores)
 
-- ◐ **P0 – Rodada de mutação completa**: feita em 3/11/2026 com 333 defeitos, todos pegos, sem escapes e sem recusadas (`mutation-check.py 3ds`); depois entraram mutações de DSP (hoje são 395) e só os filtros `dsp-` (35), `script-` (43), as 3 do shader (`sh-orcamento-*`, `sh-profundidade`) e as 3 do loader (`loader-unidade-*`), todas pegas, foram repetidos. **Falta:** repetir a rodada completa a cada mudança de
+- ◐ **P0 – Rodada de mutação completa**: feita em 3/11/2026 com 333 defeitos, todos pegos, sem escapes e sem recusadas (`mutation-check.py 3ds`); depois entraram mutações de DSP (hoje são 404) e só os filtros `dsp-` (35), `script-` (43), as 3 do shader (`sh-orcamento-*`, `sh-profundidade`), as 3 do loader (`loader-unidade-*`) e as 9 `miss-`, todas pegas, foram repetidos. **Falta:** repetir a rodada completa a cada mudança de
   código e criar mutações para `main.c` e `layout.c` do 3DS.
 - ☐ **P0 – `make test SYS=3ds` e `make test` (todos os sistemas) verdes** e `python common/scripts/verifica-docs.py` limpo antes de cada commit; os
   **60 hashes de `docs/referencia/SHA256SUMS`** dos outros motores continuam iguais (nada em `common/` pode mudar o comportamento dos outros sistemas).

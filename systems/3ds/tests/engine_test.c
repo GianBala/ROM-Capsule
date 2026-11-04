@@ -426,6 +426,39 @@ static void test_services(void) {
   CHECK(n3ds_init(n) && n3ds_load(n, path, err, sizeof err), "carregar o contêiner sintético: %s", err);
   n->running = &n->thread[0];
 
+  /* ---- chamadas sem implementação: ficam anotadas com a contagem (serviço, comando); o que o motor implementa não entra */
+  {
+    n->nmiss = 0;
+    KObj *st = conn(n, "ac:u"), *sv = conn(n, "srv:"), *fr = conn(n, "frd:u");
+    uint32_t c1[64] = {0};
+    c1[0] = 0x01230000; req(n, st, c1);
+    c1[0] = 0x01230000; req(n, st, c1);
+    c1[0] = 0x00450000; req(n, st, c1);
+    CHECK(n->nmiss == 2 && !strcmp(n->miss[0].svc, "ac:u") && n->miss[0].cmd == 0x0123 && n->miss[0].count == 2 && n->miss[1].cmd == 0x0045 && n->miss[1].count == 1, "serviços: o comando de um serviço de mentira é anotado com a contagem");
+    uint32_t c2[64] = {0};
+    c2[0] = 0x00050100; memcpy(&c2[1], "nope:u", 6); c2[3] = 6;
+    req(n, sv, c2);
+    CHECK(n->nmiss == 3 && !strcmp(n->miss[2].svc, "nope:u") && n->miss[2].cmd == 0xFFFFFFFFu && n->miss[2].count == 1, "serviços: pedir um serviço que não existe é anotado");
+    uint32_t c3[64] = {0};
+    c3[0] = 0x00050000; req(n, fr, c3);                                     /* GetMyFriendKey: implementado */
+    CHECK(n->nmiss == 3, "serviços: um comando que o motor implementa não é anotado como faltando");
+    c3[0] = 0x00FF0000; req(n, fr, c3);
+    CHECK(n->nmiss == 4 && !strcmp(n->miss[3].svc, "frd:u") && n->miss[3].cmd == 0x00FF, "serviços: um comando desconhecido de um serviço de verdade é anotado");
+    c3[0] = 0x01230000; req(n, fr, c3);                                     /* o mesmo número de comando em outro serviço é outra linha */
+    CHECK(n->nmiss == 5 && !strcmp(n->miss[4].svc, "frd:u") && n->miss[4].cmd == 0x0123 && n->miss[4].count == 1 && n->miss[0].count == 2, "serviços: o mesmo comando em outro serviço não se mistura com o primeiro");
+    Cpu cs;
+    cpu_reset(&cs, n);
+    kernel_svc(&cs, 0x7E);
+    CHECK(n->nmiss == 6 && !strcmp(n->miss[5].svc, "svc") && n->miss[5].cmd == 0x7E && cs.r[0] != 0, "serviços: um svc que o motor não implementa é anotado como serviço \"svc\"");
+    for (uint32_t k = 0; k < 120; k++) { c1[0] = (0x2000 + k) << 16; req(n, st, c1); }
+    CHECK(n->nmiss == (int)(sizeof n->miss / sizeof n->miss[0]) && n->miss[0].count == 2, "serviços: a tabela cheia para de anotar o que é novo sem estourar e sem perder a contagem do que já tinha");
+    FILE *rep = fopen("build/3ds/miss_relatorio.txt", "w+");
+    char buf[400] = "";
+    if (rep) { n->nmiss = 2; svc_miss_report(n, rep); fseek(rep, 0, SEEK_SET); size_t k = fread(buf, 1, sizeof buf - 1, rep); buf[k] = 0; fclose(rep); }
+    CHECK(strstr(buf, "ac:u") && strstr(buf, "cmd 0123: 2 vezes") && strstr(buf, "cmd 0045: 1 vezes"), "serviços: o relatório lista serviço, comando e contagem (%s)", buf);
+    n->nmiss = 0;
+  }
+
   /* ---- fs:USER */
   KObj *fs = conn(n, "fs:USER");
   CHECK(fs != NULL, "fs:USER existe");

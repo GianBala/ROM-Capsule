@@ -13,17 +13,23 @@ enum { PICA_MAX_WORKERS = 8 };
 /* o estado mutável de uma thread de rasterização: o cache de texturas e a contagem de fragmentos */
 typedef struct { TexU tu[3]; uint32_t frags; } Worker;
 
+/* uma unidade de shader (a de vértices e a de geometria são iguais): programa, descritores de operando, uniformes e o estado das escritas que os carregam */
+typedef struct {
+  uint32_t code[4096], desc[128];
+  float fconst[96][4];            /* uniformes de ponto flutuante c0..c95 */
+  uint32_t bools, ints[4], entry;
+  uint32_t fu_idx, fu_n, fu_buf[4], code_idx, desc_idx;
+  bool fu_f32;
+} ShUnit;
+
 typedef struct Pica {
   uint32_t regs[0x300];           /* registradores internos do GPU, escritos pelas listas de comandos */
-  uint32_t vcode[512], vdesc[128]; /* programa e descritores de operando do shader de vértices */
-  float fconst[96][4];            /* uniformes de ponto flutuante c0..c95 */
+  ShUnit vs, gs;                  /* o shader de vértices (registradores 0x2B0 a 0x2DD) e o de geometria (0x280 a 0x2AD) */
   float fixed[12][4], imm[4];     /* atributos fixos e o modo imediato */
   float imm_attr[16][4];          /* modo imediato: os atributos do vértice que está chegando, pelos registradores 0x232 (índice 15) e 0x233 a 0x235 */
   float imm_cv[3][36];            /* e os últimos vértices já processados (o tamanho de um CV de pica.c) */
   int imm_cnt, imm_nv, imm_tri;   /* atributos recebidos do vértice atual, vértices guardados e triângulos já emitidos na tira */
-  uint32_t vbool, vint[4], entry;
-  uint32_t fu_idx, fu_n, fu_buf[4], code_idx, desc_idx, fixed_idx, fixed_n, fixed_buf[3];
-  bool fu_f32;
+  uint32_t fixed_idx, fixed_n, fixed_buf[3];
   TexU tu[3];                     /* preparadas no início de cada desenho */
   bool tev_skip[6];               /* estágios que só repassam o resultado do anterior */
   TevCfg tev[6];
@@ -32,10 +38,18 @@ typedef struct Pica {
   Worker wk[PICA_MAX_WORKERS];
   void *tris;                     /* triângulos recortados do desenho atual (SV, em pica.c) */
   uint32_t ntris, tris_cap;
+  uint32_t light_lut[24][256];    /* tabelas da iluminação por fragmento (pica_light.c): D0, D1, Fresnel, reflexão RGB, spot e atenuação de cada luz */
+  bool light_on;                  /* iluminação por fragmento ligada neste desenho */
   bool blend_std;                 /* mistura padrão (alfa da fonte e 1 - alfa, equação soma) ligada: permite atalhos para alfa 0 e 255 */
   uint32_t frags; /* estatísticas desde a última transferência de exibição (traço) */
 } Pica;
 
 float f24_to_f32(uint32_t v);
+/* iluminação por fragmento (pica_light.c): ligada, escrita das tabelas e as cores difusa (out[0..3]) e especular (out[4..7]) de um fragmento */
+bool pica_light_enabled(const Pica *g);
+void pica_light_lut_write(Pica *g, uint32_t val);
+void pica_light_frag(const Pica *g, const float quat[4], const float view[3], uint8_t out[8]);
 float f31_to_f32(uint32_t v);
+/* para os testes: roda o shader de vértices (programa, descritores e uniformes em g->vs) com as entradas v0..v15 e devolve as saídas o0..o15 */
+void pica_run_vs(Pica *g, const float in[16][4], float out[16][4]);
 #endif

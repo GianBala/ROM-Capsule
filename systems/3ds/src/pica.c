@@ -133,12 +133,18 @@ static float swz(const V4 *s, int sel, int comp) { return s->v[(sel >> (6 - 2 * 
 
 enum { SH_DONE = 0, SH_END = 1, SH_BREAK = 2 };
 
+struct GsEmit;
 typedef struct {
   Pica *g;
+  const ShUnit *u;               /* a unidade que roda: o programa, os descritores e os uniformes dela */
   V4 in[16], out[16], tmp[16];
   int a0[2], al;
   bool cx, cy;
+  struct GsEmit *em;              /* só no shader de geometria: para onde vão os vértices do EMIT */
 } ShState;
+
+static void gs_emit(ShState *s);
+static void gs_set_emit(ShState *s, uint32_t ins);
 
 static V4 fetch_src(ShState *s, int reg, int idxmode, int sel, int neg) {
   V4 r;
@@ -149,7 +155,7 @@ static V4 fetch_src(ShState *s, int reg, int idxmode, int sel, int neg) {
     int ci = reg - 0x20;
     if (off < -128 || off > 127) off = 0;
     ci = (ci + off) & 0x7F;
-    if (ci > 95) { r.v[0] = r.v[1] = r.v[2] = r.v[3] = 1.0f; } else r = *(V4 *)s->g->fconst[ci];
+    if (ci > 95) { r.v[0] = r.v[1] = r.v[2] = r.v[3] = 1.0f; } else r = *(const V4 *)s->u->fconst[ci];
   }
   V4 o;
   for (int i = 0; i < 4; i++) { o.v[i] = swz(&r, sel, i); if (neg) o.v[i] = -o.v[i]; }
@@ -167,15 +173,15 @@ static bool cmp_op(int op, float a, float b) {
 }
 
 static int sh_run(ShState *s, uint32_t pc, uint32_t end, int depth) {
-  Pica *g = s->g;
+  const ShUnit *u = s->u;
   uint32_t guard = 0;
-  while (pc < end && pc < 512) {
+  while (pc < end && pc < 4096) {
     if (++guard > 20000) return SH_END;
-    uint32_t ins = g->vcode[pc];
+    uint32_t ins = u->code[pc];
     uint32_t opc = ins >> 26;
     if (opc >= 0x38 || (opc >= 0x30 && opc < 0x38)) { /* MAD / MADI */
       bool inv = opc < 0x38;
-      uint32_t d = g->vdesc[ins & 0x1F], dst = (ins >> 24) & 0x1F, i1 = (ins >> 17) & 0x1F, idx = (ins >> 22) & 3, i2, i3;
+      uint32_t d = u->desc[ins & 0x1F], dst = (ins >> 24) & 0x1F, i1 = (ins >> 17) & 0x1F, idx = (ins >> 22) & 3, i2, i3;
       if (inv) { i2 = (ins >> 12) & 0x1F; i3 = (ins >> 5) & 0x7F; } else { i2 = (ins >> 10) & 0x7F; i3 = (ins >> 5) & 0x1F; }
       V4 a = fetch_src(s, i1, 0, (d >> 5) & 0xFF, (d >> 4) & 1);
       V4 b = fetch_src(s, i2, inv ? 0 : idx, (d >> 14) & 0xFF, (d >> 13) & 1);
@@ -188,7 +194,7 @@ static int sh_run(ShState *s, uint32_t pc, uint32_t end, int depth) {
     case 0x00: case 0x01: case 0x02: case 0x03: case 0x04: case 0x05: case 0x06: case 0x07: case 0x08: case 0x09: case 0x0A: case 0x0B: case 0x0C: case 0x0D: case 0x0E: case 0x0F:
     case 0x12: case 0x13: case 0x18: case 0x19: case 0x1A: case 0x1B: {
       bool inv = opc >= 0x18;
-      uint32_t d = g->vdesc[ins & 0x7F], dst = (ins >> 21) & 0x1F, idx = (ins >> 19) & 3, i1, i2;
+      uint32_t d = u->desc[ins & 0x7F], dst = (ins >> 21) & 0x1F, idx = (ins >> 19) & 3, i1, i2;
       if (inv) { i2 = (ins >> 7) & 0x7F; i1 = (ins >> 14) & 0x1F; } else { i2 = (ins >> 7) & 0x1F; i1 = (ins >> 12) & 0x7F; }
       uint32_t base = inv ? opc - 0x18 + 0x03 : opc; /* DPHI = DPH, DSTI = DST, SGEI = SGE, SLTI = SLT */
       if (inv) base = opc == 0x18 ? 3 : opc == 0x19 ? 4 : opc == 0x1A ? 9 : 10;
@@ -234,13 +240,13 @@ static int sh_run(ShState *s, uint32_t pc, uint32_t end, int depth) {
     case 0x23: if (cond_eval(s, ins)) return SH_BREAK; pc++; continue;
     case 0x24: case 0x25: case 0x26: {
       uint32_t dst = (ins >> 10) & 0xFFF, num = ins & 0xFF;
-      bool go = opc == 0x24 || (opc == 0x25 ? cond_eval(s, ins) : (g->vbool >> ((ins >> 22) & 15)) & 1);
+      bool go = opc == 0x24 || (opc == 0x25 ? cond_eval(s, ins) : (u->bools >> ((ins >> 22) & 15)) & 1);
       if (go && depth < 8) { int r = sh_run(s, dst, dst + num, depth + 1); if (r == SH_END) return SH_END; }
       pc++; continue;
     }
     case 0x27: case 0x28: {
       uint32_t dst = (ins >> 10) & 0xFFF, num = ins & 0xFF;
-      bool go = opc == 0x27 ? (g->vbool >> ((ins >> 22) & 15)) & 1 : cond_eval(s, ins);
+      bool go = opc == 0x27 ? (u->bools >> ((ins >> 22) & 15)) & 1 : cond_eval(s, ins);
       int r;
       if (go) r = sh_run(s, pc + 1, dst, depth + 1); else r = sh_run(s, dst, dst + num, depth + 1);
       if (r == SH_END) return SH_END;
@@ -249,7 +255,7 @@ static int sh_run(ShState *s, uint32_t pc, uint32_t end, int depth) {
     }
     case 0x29: { /* LOOP */
       uint32_t dst = (ins >> 10) & 0xFFF;
-      uint32_t iv = g->vint[(ins >> 22) & 3];
+      uint32_t iv = u->ints[(ins >> 22) & 3];
       int count = (int)(iv & 0xFF), init = (int)((iv >> 8) & 0xFF), step = (int)((iv >> 16) & 0xFF);
       s->al = init;
       for (int i = 0; i <= count; i++) {
@@ -262,19 +268,21 @@ static int sh_run(ShState *s, uint32_t pc, uint32_t end, int depth) {
     }
     case 0x2C: if (cond_eval(s, ins)) { pc = (ins >> 10) & 0xFFF; continue; } pc++; continue;
     case 0x2D: {
-      bool b = (g->vbool >> ((ins >> 22) & 15)) & 1;
+      bool b = (u->bools >> ((ins >> 22) & 15)) & 1;
       if (ins & 1) b = !b; /* o bit 0 de NUM inverte o teste */
       if (b) { pc = (ins >> 10) & 0xFFF; continue; }
       pc++; continue;
     }
     case 0x2E: case 0x2F: { /* CMP */
-      uint32_t d = g->vdesc[ins & 0x7F], i2 = (ins >> 7) & 0x1F, i1 = (ins >> 12) & 0x7F, idx = (ins >> 19) & 3;
+      uint32_t d = u->desc[ins & 0x7F], i2 = (ins >> 7) & 0x1F, i1 = (ins >> 12) & 0x7F, idx = (ins >> 19) & 3;
       int cy = (ins >> 21) & 7, cx = (ins >> 24) & 7;
       V4 a = fetch_src(s, i1, idx, (d >> 5) & 0xFF, (d >> 4) & 1), b = fetch_src(s, i2, 0, (d >> 14) & 0xFF, (d >> 13) & 1);
       s->cx = cmp_op(cx, a.v[0], b.v[0]); s->cy = cmp_op(cy, a.v[1], b.v[1]);
       pc++; continue;
     }
-    default: pc++; continue; /* EMIT, SETEMIT (geometria) e opcodes desconhecidos */
+    case 0x2A: gs_emit(s); pc++; continue;                         /* EMIT: entrega as saídas atuais ao estágio de montagem da geometria */
+    case 0x2B: if (s->em) gs_set_emit(s, ins); pc++; continue;      /* SETEMIT: o vértice de destino, se fecha a primitiva e se inverte o sentido */
+    default: pc++; continue; /* opcodes desconhecidos */
     }
   }
   return SH_DONE;
@@ -285,9 +293,17 @@ static void run_vertex_shader(Pica *g, const V4 *in, V4 *out) {
   ShState s;
   memset(&s, 0, sizeof s);
   s.g = g;
+  s.u = &g->vs;
   memcpy(s.in, in, sizeof s.in);
-  sh_run(&s, g->entry, 512, 0);
+  sh_run(&s, g->vs.entry, 4096, 0);
   memcpy(out, s.out, sizeof s.out);
+}
+
+void pica_run_vs(Pica *g, const float in[16][4], float out[16][4]) {
+  V4 i[16], o[16];
+  memcpy(i, in, sizeof i);
+  run_vertex_shader(g, i, o);
+  memcpy(out, o, sizeof o);
 }
 
 /* ------------------------------------------------------------------ atributos de vértice */
@@ -386,6 +402,58 @@ static void cv_to_sv(Pica *g, const CV *c, SV *s) {
 }
 
 /* ---- fragmento */
+/* ------------------------------------------------------------------ shader de geometria */
+/* O shader de geometria recebe as saídas do shader de vértices e monta as primitivas com SETEMIT/EMIT: o EMIT guarda as saídas atuais numa das três posições de vértice
+ * (a do último SETEMIT) e, se o SETEMIT pediu primitiva, entrega o triângulo das três posições; o bit de inversão troca as duas primeiras (o sentido da face). */
+typedef struct GsEmit {
+  V4 buf[3][16];
+  int vid;
+  bool prim, inv;
+  CV (*tri)[3];
+  uint32_t nt, cap;
+} GsEmit;
+
+static void gs_set_emit(ShState *s, uint32_t ins) {
+  GsEmit *e = s->em;
+  e->inv = (ins >> 22) & 1;
+  e->prim = (ins >> 23) & 1;
+  e->vid = (int)((ins >> 24) & 3);
+  if (e->vid > 2) e->vid = 2;
+}
+
+static void gs_emit(ShState *s) {
+  GsEmit *e = s->em;
+  if (!e) return;
+  memcpy(e->buf[e->vid], s->out, sizeof s->out);
+  if (!e->prim) return;
+  if (e->nt >= (1u << 20)) return; /* um shader que não para: o desenho se perde, mas não a memória */
+  if (e->nt == e->cap) {
+    uint32_t nc = e->cap ? e->cap * 2 : 64;
+    void *p = realloc(e->tri, (size_t)nc * sizeof *e->tri);
+    if (!p) return;
+    e->tri = p; e->cap = nc;
+  }
+  static const int ORD[2][3] = {{0, 1, 2}, {1, 0, 2}};
+  for (int k = 0; k < 3; k++) {
+    const V4 *o = e->buf[ORD[e->inv][k]];
+    Vtx vt;
+    for (int i = 0; i < 16; i++) memcpy(vt.a[i], o[i].v, 16);
+    vtx_to_cv(s->g, &vt, &e->tri[e->nt][k]);
+  }
+  e->nt++;
+}
+
+/* uma execução do shader de geometria; `attr` são os `na` atributos de entrada em ordem, que a permutação (0x28B/0x28C) distribui pelos registradores de entrada */
+static void gs_run(Pica *g, GsEmit *e, const V4 *attr, int na) {
+  ShState s;
+  memset(&s, 0, sizeof s);
+  s.g = g; s.u = &g->gs; s.em = e;
+  for (int i = 0; i < 16; i++) s.in[i].v[3] = 1;
+  uint32_t pl = g->regs[0x28B], ph = g->regs[0x28C];
+  for (int j = 0; j < na && j < 16; j++) s.in[j < 8 ? (pl >> (4 * j)) & 15 : (ph >> (4 * (j - 8))) & 15] = attr[j];
+  sh_run(&s, g->gs.entry, 4096, 0);
+}
+
 typedef struct { uint8_t r, g, b, a; } C8;
 
 static const int TEV_BASE_REGS[6] = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8};
@@ -551,7 +619,7 @@ static inline int tev_comb(int op, int x0, int x1, int x2) {
 }
 
 /* combinadores: devolve a cor do fragmento */
-static C8 run_tev(Pica *g, Worker *wk, const float *u0, const float *u1, const float *u2, C8 primary, C8 secondary) {
+static C8 run_tev(Pica *g, Worker *wk, const float *u0, const float *u1, const float *u2, C8 primary, C8 pfrag, C8 secondary) {
   if (g->tev_fast == 3) return primary;
   if (g->tev_fast == 1) return tex_sample(wk, 0, u0[0], u0[1]);
   if (g->tev_fast == 2) {
@@ -562,6 +630,7 @@ static C8 run_tev(Pica *g, Worker *wk, const float *u0, const float *u1, const f
   }
   C8 sv[16];
   for (int i = 0; i < 16; i++) sv[i] = primary;
+  sv[1] = pfrag;                    /* cor primária do fragmento: a difusa da iluminação, ou a do vértice com a iluminação desligada */
   sv[2] = secondary;
   C8 black = {0, 0, 0, 255};
   sv[3] = sv[4] = sv[5] = sv[6] = black;
@@ -706,10 +775,18 @@ static void shade_fragment(N3DS *n, Pica *g, Worker *wk, const FB *fb, int x, in
 #define LERP(f) (p0 * a->f + p1 * b->f + p2 * c->f)
   float col[4] = {LERP(col[0]), LERP(col[1]), LERP(col[2]), LERP(col[3])};
   float t0[2] = {LERP(tc[0][0]), LERP(tc[0][1])}, t1[2] = {LERP(tc[1][0]), LERP(tc[1][1])}, t2[2] = {LERP(tc[2][0]), LERP(tc[2][1])};
+  float lq[4], lv[3];
+  if (g->light_on) { for (int k = 0; k < 4; k++) lq[k] = LERP(quat[k]); for (int k = 0; k < 3; k++) lv[k] = LERP(view[k]); }
 #undef LERP
   C8 primary = {(uint8_t)(fminf(fmaxf(col[0], 0), 1) * 255 + 0.5f), (uint8_t)(fminf(fmaxf(col[1], 0), 1) * 255 + 0.5f), (uint8_t)(fminf(fmaxf(col[2], 0), 1) * 255 + 0.5f), (uint8_t)(fminf(fmaxf(col[3], 0), 1) * 255 + 0.5f)};
-  C8 secondary = {0, 0, 0, 0};
-  C8 frag = run_tev(g, wk, t0, t1, t2, primary, secondary);
+  C8 secondary = {0, 0, 0, 0}, pfrag = primary;
+  if (g->light_on) {
+    uint8_t lo[8];
+    pica_light_frag(g, lq, lv, lo);
+    pfrag = (C8){lo[0], lo[1], lo[2], lo[3]};
+    secondary = (C8){lo[4], lo[5], lo[6], lo[7]};
+  }
+  C8 frag = run_tev(g, wk, t0, t1, t2, primary, pfrag, secondary);
   if (n->trace_gpu && x == 100 && y == 100) fprintf(stderr, "[frag] primario=%02X%02X%02X%02X frag=%02X%02X%02X%02X cfg80=%08X tev0=%08X,%08X,%08X blend=%08X,%08X dcm=%08X tex0 dim=%08X param=%08X addr=%08X fmt=%08X", primary.r, primary.g, primary.b, primary.a, frag.r, frag.g, frag.b, frag.a, g->regs[0x80], g->regs[0xC0], g->regs[0xC1], g->regs[0xC2], g->regs[0x100], g->regs[0x101], g->regs[0x107], g->regs[0x82], g->regs[0x83], g->regs[0x85], g->regs[0x8E]), fputc(10, stderr);
   /* teste de alfa */
   uint32_t at = g->regs[0x104];
@@ -770,8 +847,10 @@ static void raster_triangle(N3DS *n, Pica *g, Worker *wk, const FB *fb, const SV
   float area = edge(a->x, a->y, b->x, b->y, c->x, c->y);
   if (area == 0) return;
   int cull = (int)(g->regs[0x040] & 3);
-  if (cull == 1 && area > 0) return;   /* mantém o sentido anti-horário na tela: area > 0 é anti-horário com y para cima */
-  if (cull == 2 && area < 0) return;
+  /* edge() devolve o NEGATIVO do produto vetorial (b-a)x(c-a): area > 0 é sentido HORÁRIO com y para cima. 1 = manter horário, 2 = manter anti-horário
+   * (medido: com os sentidos ao contrário todo modelo 3D com culling sumia e só ficavam as peças sem culling, como a bola e os logotipos) */
+  if (cull == 1 && area < 0) return;
+  if (cull == 2 && area > 0) return;
   float minx = fminf(a->x, fminf(b->x, c->x)), maxx = fmaxf(a->x, fmaxf(b->x, c->x)), miny = fminf(a->y, fminf(b->y, c->y)), maxy = fmaxf(a->y, fmaxf(b->y, c->y));
   int x0 = (int)floorf(minx), x1 = (int)ceilf(maxx), y0 = (int)floorf(miny), y1 = (int)ceilf(maxy);
   int sx0 = 0, sy0 = 0, sx1 = (int)fb->w - 1, sy1 = (int)fb->h - 1;
@@ -864,12 +943,49 @@ static void draw_triangle(N3DS *n, Pica *g, const FB *fb, const CV *v0, const CV
   }
 }
 
+/* O estágio de geometria de um desenho: `vso` são as saídas do shader de vértices de cada entrada. No modo ponto (0) o shader roda uma vez por vértice; é o único que algum
+ * jogo usou (X, Y, OR e AS). Nos modos de primitiva variável (1) e fixa (2) o hardware entrega os vértices de entrada em registradores de uniforme, a partir do registrador
+ * inicial da primitiva (bit 8 de 0x289 e o campo de 0x252; descrição do libctru), e não nos de entrada: o que está aqui, vários vértices seguidos nos registradores de entrada
+ * (o número vem de 0x254 e 0x252), é uma aproximação sem verificação e provavelmente errada. */
+static void trace_unit(const ShUnit *u, const char *head, const char *code, const char *desc, const char *unif) {
+  fprintf(stderr, "[%s] entrada=%03X bool=%04X int=%08X,%08X,%08X,%08X\n", head, u->entry, u->bools, u->ints[0], u->ints[1], u->ints[2], u->ints[3]);
+  uint32_t last = 4095;
+  while (last > u->entry && !u->code[last]) last--;
+  for (uint32_t pc = 0; pc <= last; pc++) fprintf(stderr, "[%s] %03X %08X\n", code, pc, u->code[pc]);
+  for (int i = 0; i < 128; i++) if (u->desc[i]) fprintf(stderr, "[%s] %02X %08X\n", desc, i, u->desc[i]);
+  for (int i = 0; i < 96; i++) { const float *f = u->fconst[i]; if (f[0] != 0 || f[1] != 0 || f[2] != 0 || f[3] != 0) fprintf(stderr, "[%s] c%d = %g %g %g %g\n", unif, i, f[0], f[1], f[2], f[3]); }
+}
+
+static void gs_stage(N3DS *n, Pica *g, const FB *fb, V4 (*vso)[16], uint32_t count) {
+  GsEmit e;
+  memset(&e, 0, sizeof e);
+  int stride = (int)(g->regs[0x289] & 15) + 1, mode = (int)(g->regs[0x252] & 3);
+  int per = mode == 2 ? (int)((g->regs[0x252] >> 8) & 15) + 1 : mode == 1 ? (int)(g->regs[0x254] & 15) + 1 : 1;
+  if (per * stride > 16) per = 16 / stride;
+  if (n->trace_gpu) fprintf(stderr, "[gs] modo=%d entrada=%03X vertices por primitiva=%d atributos por vertice=%d bool=%04X int=%08X,%08X,%08X,%08X\n", mode, g->gs.entry, per, stride, g->gs.bools, g->gs.ints[0], g->gs.ints[1], g->gs.ints[2], g->gs.ints[3]);
+  for (uint32_t i = 0; i + (uint32_t)per <= count; i += (uint32_t)per) {
+    V4 attr[16];
+    int na = 0;
+    for (int k = 0; k < per; k++) for (int j = 0; j < stride && na < 16; j++) attr[na++] = vso[i + (uint32_t)k][j];
+    gs_run(g, &e, attr, na);
+  }
+  if (n->trace_gpu) fprintf(stderr, "[gs] triangulos emitidos=%u\n", e.nt);
+  for (uint32_t t = 0; t < e.nt; t++) draw_triangle(n, g, fb, &e.tri[t][0], &e.tri[t][1], &e.tri[t][2]);
+  free(e.tri);
+}
+
 static void draw(N3DS *n, Pica *g, bool indexed) {
   FB fb;
-  if (n->trace_services) fprintf(stderr, "[gpu] desenho %s n=%u fbdim=%08X cor=%08X prof=%08X topo=%u entrada=%u\n", indexed ? "elements" : "arrays", g->regs[0x228], g->regs[0x11E], g->regs[0x11D], g->regs[0x11C], (g->regs[0x25E] >> 8) & 3, g->entry);
+  if (n->trace_services) fprintf(stderr, "[gpu] desenho %s n=%u fbdim=%08X cor=%08X prof=%08X topo=%u entrada=%u\n", indexed ? "elements" : "arrays", g->regs[0x228], g->regs[0x11E], g->regs[0x11D], g->regs[0x11C], (g->regs[0x25E] >> 8) & 3, g->vs.entry);
   if (n->trace_gpu) fprintf(stderr, "[attr] loc=%08X fl=%08X fh=%08X b0=%08X,%08X,%08X nattr=%u perm=%08X,%08X vstart=%u", g->regs[0x200], g->regs[0x201], g->regs[0x202], g->regs[0x203], g->regs[0x204], g->regs[0x205], g->regs[0x242], g->regs[0x2BB], g->regs[0x2BC], g->regs[0x22A]), fputc(10, stderr);
   if (!fb_setup(n, g, &fb)) { if (n->trace_services) fprintf(stderr, "[gpu] framebuffer invalido\n"); return; }
+  if (n->trace_gpu) { /* os programas dos shaders e os uniformes, para quem for decifrar um desenho */
+    trace_unit(&g->vs, "sh", "shcode", "desc", "unif");
+    if ((g->regs[0x229] & 3) == 2) trace_unit(&g->gs, "gsh", "gscode", "gdesc", "gunif");
+  }
   tex_setup(n, g);
+  g->light_on = pica_light_enabled(g);
+  if (g->light_on) g->tev_fast = 0; /* os atalhos do combinador não conhecem a cor primária do fragmento nem a secundária */
   uint32_t count = g->regs[0x228];
   if (count > 65536) return;
   uint32_t first = g->regs[0x22A];
@@ -884,24 +1000,29 @@ static void draw(N3DS *n, Pica *g, bool indexed) {
   }
   int topo = (int)((g->regs[0x25E] >> 8) & 3);
   CV *cv = malloc(sizeof(CV) * (count ? count : 1));
-  if (!cv) return;
+  bool use_gs = (g->regs[0x229] & 3) == 2; /* GEOSTAGE_CONFIG: 2 liga o shader de geometria */
+  V4 (*vso)[16] = use_gs ? malloc(sizeof *vso * (count ? count : 1)) : NULL;
+  if (!cv || (use_gs && !vso)) { free(cv); free(vso); return; }
   /* cache simples dos vértices já processados para os índices repetidos */
   for (uint32_t i = 0; i < count; i++) {
     uint32_t vi = indexed ? (idx16 ? (uint32_t)(idx[2 * i] | (idx[2 * i + 1] << 8)) : idx[i]) : first + i;
     V4 in[16], out[16];
     Vtx vt;
-    if (!load_vertex(n, g, vi, in)) { memset(&cv[i], 0, sizeof cv[i]); continue; }
+    if (!load_vertex(n, g, vi, in)) { memset(&cv[i], 0, sizeof cv[i]); if (vso) memset(vso[i], 0, sizeof vso[i]); continue; }
     run_vertex_shader(g, in, out);
+    if (vso) memcpy(vso[i], out, sizeof vso[i]);
     for (int k = 0; k < 16; k++) memcpy(vt.a[k], out[k].v, 16);
     vtx_to_cv(g, &vt, &cv[i]);
     if (n->trace_gpu) fprintf(stderr, "[vtx] i=%u in0=(%g %g %g %g) out0=(%g %g %g %g) clip=(%g %g %g %g) outmap0=%08X total=%u", vi, in[0].v[0], in[0].v[1], in[0].v[2], in[0].v[3], out[0].v[0], out[0].v[1], out[0].v[2], out[0].v[3], cv[i].p[0], cv[i].p[1], cv[i].p[2], cv[i].p[3], g->regs[0x50], g->regs[0x4F]), fputc(10, stderr);
   }
-  if (topo == 0 || topo == 3) { for (uint32_t i = 0; i + 2 < count; i += 3) draw_triangle(n, g, &fb, &cv[i], &cv[i + 1], &cv[i + 2]); }
+  if (use_gs) gs_stage(n, g, &fb, vso, count);
+  else if (topo == 0 || topo == 3) { for (uint32_t i = 0; i + 2 < count; i += 3) draw_triangle(n, g, &fb, &cv[i], &cv[i + 1], &cv[i + 2]); }
   else if (topo == 1) { for (uint32_t i = 0; i + 2 < count; i++) { if (i & 1) draw_triangle(n, g, &fb, &cv[i + 1], &cv[i], &cv[i + 2]); else draw_triangle(n, g, &fb, &cv[i], &cv[i + 1], &cv[i + 2]); } }
   else { for (uint32_t i = 1; i + 1 < count; i++) draw_triangle(n, g, &fb, &cv[0], &cv[i], &cv[i + 1]); }
+  free(vso);
   free(cv);
   { uint32_t f0 = g->frags; raster_flush(n, g, &fb);
-    if (n->trace_services) fprintf(stderr, "[gpu]   fragmentos=%u tex=%08X dim0=%08X fmt0=%08X addr0=%08X blend=%08X,%08X tev0=%08X,%08X,%08X,%08X cull=%08X depth=%08X alpha=%08X light=%08X fog=%08X\n", g->frags - f0, g->regs[0x80], g->regs[0x82], g->regs[0x8E], g->regs[0x85], g->regs[0x100], g->regs[0x101], g->regs[0xC0], g->regs[0xC1], g->regs[0xC2], g->regs[0xC3], g->regs[0x40], g->regs[0x107], g->regs[0x104], g->regs[0x8F], g->regs[0xE0]); }
+    if (n->trace_services) fprintf(stderr, "[gpu]   fragmentos=%u tex=%08X dim0=%08X fmt0=%08X addr0=%08X blend=%08X,%08X tev0=%08X,%08X,%08X,%08X cull=%08X depth=%08X alpha=%08X light=%08X fog=%08X l6=%08X gs=%08X,%08X,%08X topo=%u\n", g->frags - f0, g->regs[0x80], g->regs[0x82], g->regs[0x8E], g->regs[0x85], g->regs[0x100], g->regs[0x101], g->regs[0xC0], g->regs[0xC1], g->regs[0xC2], g->regs[0xC3], g->regs[0x40], g->regs[0x107], g->regs[0x104], g->regs[0x8F], g->regs[0xE0], g->regs[0x1C6], g->regs[0x289], g->regs[0x251], g->regs[0x229], topo); }
 }
 
 /* modo imediato: o jogo manda os atributos do vértice pelos registradores de atributo fixo (índice 15) em vez de ler um buffer; ao completar um vértice
@@ -933,6 +1054,43 @@ static void imm_vertex(N3DS *n, Pica *g) {
 }
 
 /* ------------------------------------------------------------------ registradores */
+/* os registradores de uma unidade de shader: a de geometria começa em 0x280 e a de vértices em 0x2B0, com a mesma disposição (`r` é o deslocamento na unidade) */
+static void unit_reg(ShUnit *u, uint32_t r, uint32_t val) {
+  switch (r) {
+  case 0x00: u->bools = val & 0xFFFF; break;
+  case 0x01: case 0x02: case 0x03: case 0x04: u->ints[r - 1] = val; break;
+  case 0x0A: u->entry = val & 0xFFFF; break;
+  case 0x10: u->fu_idx = val & 0x7F; u->fu_f32 = (val >> 31) & 1; u->fu_n = 0; break;
+  case 0x11: case 0x12: case 0x13: case 0x14: case 0x15: case 0x16: case 0x17: case 0x18:
+    u->fu_buf[u->fu_n++] = val;
+    if (u->fu_f32 && u->fu_n == 4) {
+      u->fu_n = 0;
+      if (u->fu_idx < 96) for (int i = 0; i < 4; i++) { uint32_t b = u->fu_buf[3 - i]; memcpy(&u->fconst[u->fu_idx][i], &b, 4); }
+      u->fu_idx++;
+    } else if (!u->fu_f32 && u->fu_n == 3) {
+      u->fu_n = 0;
+      uint32_t w0 = u->fu_buf[0], w1 = u->fu_buf[1], w2 = u->fu_buf[2];
+      if (u->fu_idx < 96) {
+        u->fconst[u->fu_idx][3] = f24_to_f32((w0 >> 8) & 0xFFFFFF); u->fconst[u->fu_idx][2] = f24_to_f32(((w0 & 0xFF) << 16) | (w1 >> 16));
+        u->fconst[u->fu_idx][1] = f24_to_f32(((w1 & 0xFFFF) << 8) | (w2 >> 24)); u->fconst[u->fu_idx][0] = f24_to_f32(w2 & 0xFFFFFF);
+      }
+      u->fu_idx++;
+    }
+    break;
+  case 0x1B: u->code_idx = val & 0xFFF; break;
+  case 0x1C: case 0x1D: case 0x1E: case 0x1F: case 0x20: case 0x21: case 0x22: case 0x23:
+    if (u->code_idx < 4096) u->code[u->code_idx] = val;
+    u->code_idx++;
+    break;
+  case 0x25: u->desc_idx = val & 0xFFF; break;
+  case 0x26: case 0x27: case 0x28: case 0x29: case 0x2A: case 0x2B: case 0x2C: case 0x2D:
+    if (u->desc_idx < 128) u->desc[u->desc_idx] = val;
+    u->desc_idx++;
+    break;
+  default: break;
+  }
+}
+
 static void reg_set(N3DS *n, Pica *g, uint32_t id, uint32_t val, uint32_t mask) {
   if (n->trace_gpu) fprintf(stderr, "[reg] %03X <- %08X (mascara %X)", id, val, mask), fputc(10, stderr);
   if (id >= 0x300) return;
@@ -940,6 +1098,8 @@ static void reg_set(N3DS *n, Pica *g, uint32_t id, uint32_t val, uint32_t mask) 
   for (int i = 0; i < 4; i++) if ((mask >> i) & 1) m |= 0xFFu << (8 * i);
   g->regs[id] = (g->regs[id] & ~m) | (val & m);
   val = g->regs[id];
+  if (id >= 0x280 && id < 0x2B0) unit_reg(&g->gs, id - 0x280, val);
+  else if (id >= 0x2B0 && id < 0x2E0) unit_reg(&g->vs, id - 0x2B0, val);
   switch (id) {
   case 0x010: /* FINALIZE: o P3D */ break;
   case 0x022E: draw(n, g, false); break;
@@ -961,37 +1121,7 @@ static void reg_set(N3DS *n, Pica *g, uint32_t id, uint32_t val, uint32_t mask) 
     break;
   }
   case 0x025F: g->imm_nv = 0; g->imm_tri = 0; break; /* reinicia a primitiva (tira ou leque) */
-  case 0x02B0: g->vbool = val & 0xFFFF; break;
-  case 0x02B1: case 0x02B2: case 0x02B3: case 0x02B4: g->vint[id - 0x2B1] = val; break;
-  case 0x02BA: g->entry = val & 0xFFFF; break;
-  case 0x02C0: g->fu_idx = val & 0x7F; g->fu_f32 = (val >> 31) & 1; g->fu_n = 0; break;
-  case 0x02C1: case 0x02C2: case 0x02C3: case 0x02C4: case 0x02C5: case 0x02C6: case 0x02C7: case 0x02C8: {
-    g->fu_buf[g->fu_n++] = val;
-    if (g->fu_f32 && g->fu_n == 4) {
-      g->fu_n = 0;
-      if (g->fu_idx < 96) for (int i = 0; i < 4; i++) { uint32_t b = g->fu_buf[3 - i]; memcpy(&g->fconst[g->fu_idx][i], &b, 4); }
-      g->fu_idx++;
-    } else if (!g->fu_f32 && g->fu_n == 3) {
-      g->fu_n = 0;
-      uint32_t w0 = g->fu_buf[0], w1 = g->fu_buf[1], w2 = g->fu_buf[2];
-      if (g->fu_idx < 96) {
-        g->fconst[g->fu_idx][3] = f24_to_f32((w0 >> 8) & 0xFFFFFF); g->fconst[g->fu_idx][2] = f24_to_f32(((w0 & 0xFF) << 16) | (w1 >> 16));
-        g->fconst[g->fu_idx][1] = f24_to_f32(((w1 & 0xFFFF) << 8) | (w2 >> 24)); g->fconst[g->fu_idx][0] = f24_to_f32(w2 & 0xFFFFFF);
-      }
-      g->fu_idx++;
-    }
-    break;
-  }
-  case 0x02CB: g->code_idx = val & 0xFFF; break;
-  case 0x02CC: case 0x02CD: case 0x02CE: case 0x02CF: case 0x02D0: case 0x02D1: case 0x02D2: case 0x02D3:
-    if (g->code_idx < 512) g->vcode[g->code_idx] = val;
-    g->code_idx++;
-    break;
-  case 0x02D5: g->desc_idx = val & 0xFFF; break;
-  case 0x02D6: case 0x02D7: case 0x02D8: case 0x02D9: case 0x02DA: case 0x02DB: case 0x02DC: case 0x02DD:
-    if (g->desc_idx < 128) g->vdesc[g->desc_idx] = val;
-    g->desc_idx++;
-    break;
+  case 0x01C8: case 0x01C9: case 0x01CA: case 0x01CB: case 0x01CC: case 0x01CD: case 0x01CE: case 0x01CF: pica_light_lut_write(g, val); break;
   default: break;
   }
 }

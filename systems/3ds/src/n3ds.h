@@ -235,6 +235,8 @@ struct N3DS {
   KObj *dsp_pipe_ev[4];          /* eventos de interrupção registrados por RegisterInterruptEvents (canal do pipe 0 a 3) */
   uint8_t dsp_pipe[64];          /* o que o "DSP" devolve ao ler o pipe do protocolo de áudio (canal 2) */
   uint32_t dsp_pipe_len, dsp_pipe_pos;
+  uint8_t dsp_pipe3[32];         /* a resposta do "decodificador AAC" (canal 3, o pipe binário): uma mensagem de 0x20 bytes */
+  uint32_t dsp_pipe3_len, dsp_pipe3_pos;
   uint32_t buttons;
   int16_t circle_x, circle_y;
   int64_t clock_offset;          /* o relógio do console: segundos somados ao do PC quando clock_set */
@@ -341,6 +343,8 @@ bool n3ds_load(N3DS *n, const char *rom, char *err, size_t errn);
 void n3ds_map_kernel_pages(N3DS *n);                /* página de configuração, página compartilhada e as páginas de TLS */
 void n3ds_run_frame(N3DS *n);
 void n3ds_set_keys(N3DS *n, uint32_t keys);
+/* o pipe binário do DSP (canal 3): responde ao pedido de 0x20 bytes do "decodificador AAC" (dsp.c) */
+void dsp_aac_request(N3DS *n, const uint8_t req[32], uint8_t resp[32]);
 void n3ds_set_parallel(N3DS *n, void (*pf)(void (*fn)(void *, int), void *ctx, int count), int nthreads);
 void n3ds_set_input(N3DS *n, uint32_t keys, int cx, int cy, bool touch, int tx, int ty); /* botões, círculo analógico (-156 a 156) e toque (0-319, 0-239) */
 void n3ds_set_clock(N3DS *n, int64_t offset, bool set);   /* o relógio do console: o do PC ou o tempo real mais `offset` segundos */

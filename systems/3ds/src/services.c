@@ -356,16 +356,27 @@ static void dsp_request(Cpu *c, KObj *s, uint32_t *cmd) {
         if (n->dsp_pipe_ev[2]) kobj_signal(n, n->dsp_pipe_ev[2]); /* a resposta está pronta: interrupção do pipe */
       }
     }
+    else if (cmd[1] == 3 && cmd[2] >= 8 && cmd[2] <= sizeof n->dsp_pipe3) { /* canal 3: o pedido ao decodificador AAC (mensagem de 0x20 bytes) */
+      uint8_t req[32] = {0};
+      sys_read(n, cmd[4], req, cmd[2]);
+      if (n->trace_services) { fprintf(stderr, "[dsp] pipe 3: pedido"); for (uint32_t i = 0; i < cmd[2]; i += 4) { uint32_t w; memcpy(&w, req + i, 4); fprintf(stderr, " %08X", w); } fputc(10, stderr); }
+      dsp_aac_request(n, req, n->dsp_pipe3);
+      n->dsp_pipe3_len = cmd[2]; n->dsp_pipe3_pos = 0;
+      if (n->dsp_pipe_ev[3]) kobj_signal(n, n->dsp_pipe_ev[3]);
+    }
     reply(cmd, id, 1, 0, RES_OK);
     return;
-  case 0x000F: /* GetPipeReadableSize(canal, par) */
+  case 0x000F: { /* GetPipeReadableSize(canal, par): o canal é lido antes de reply(), que sobrescreve cmd[1] */
+    uint32_t avail = cmd[1] == 3 ? n->dsp_pipe3_len - n->dsp_pipe3_pos : n->dsp_pipe_len - n->dsp_pipe_pos;
     reply(cmd, id, 2, 0, RES_OK);
-    cmd[2] = n->dsp_pipe_len - n->dsp_pipe_pos;
+    cmd[2] = avail;
     return;
+  }
   case 0x000E: case 0x0010: { /* ReadPipe / ReadPipeIfPossible(canal, par, tamanho de 16 bits): os dados vão para o buffer estático (descritor e endereço em cmd[64], cmd[65]) */
-    uint32_t want = cmd[3] & 0xFFFF, avail = n->dsp_pipe_len - n->dsp_pipe_pos, take = want < avail ? want : avail;
-    if (take && cmd[65]) sys_write(n, cmd[65], n->dsp_pipe + n->dsp_pipe_pos, take);
-    n->dsp_pipe_pos += take;
+    bool p3 = cmd[1] == 3;
+    uint32_t want = cmd[3] & 0xFFFF, avail = p3 ? n->dsp_pipe3_len - n->dsp_pipe3_pos : n->dsp_pipe_len - n->dsp_pipe_pos, take = want < avail ? want : avail;
+    if (take && cmd[65]) sys_write(n, cmd[65], p3 ? n->dsp_pipe3 + n->dsp_pipe3_pos : n->dsp_pipe + n->dsp_pipe_pos, take);
+    if (p3) n->dsp_pipe3_pos += take; else n->dsp_pipe_pos += take;
     reply(cmd, id, 2, 2, RES_OK);
     cmd[2] = take;
     cmd[3] = (take << 14) | 2; /* o descritor do buffer estático volta com o tamanho lido */
@@ -865,17 +876,6 @@ static void cfg_request(Cpu *c, KObj *s, uint32_t *cmd) {
   }
 }
 
-void service_request(Cpu *c, KObj *session, uint32_t *cmd) {
-  N3DS *n = c->sys;
-  uint32_t id = cmd[0] >> 16;
-  if (n->trace_services) {
-    fprintf(stderr, "[%s] cmd %04X (%u normais, %u de tradução)", session->name, id, (cmd[0] >> 6) & 63, cmd[0] & 63);
-    for (uint32_t i = 0; i < ((cmd[0] >> 6) & 63) + (cmd[0] & 63) && i < 12; i++) fprintf(stderr, " %08X", cmd[1 + i]);
-    fprintf(stderr, "\n");
-  }
-  if (session->service != SVC_SRV) count_service(n, session->name);
-  snprintf(n->creator, sizeof n->creator, "%.15s", session->name);
-  switch (session->service) {
 /* ptm:u (estado do aparelho e pedômetro). O stub genérico devolvia só o código de resultado e deixava os parâmetros de saída com o lixo da pilha do jogo; o Omega Ruby pede o histórico
  * de passos das últimas 24 horas (comando 0x0B: horas, hora inicial em 64 bits e um buffer mapeado de escrita com um u16 por hora) e a resposta mudava com o que havia na pilha. */
 static void ptm_request(Cpu *c, KObj *s, uint32_t *cmd) {
@@ -902,6 +902,17 @@ static void ptm_request(Cpu *c, KObj *s, uint32_t *cmd) {
   }
 }
 
+void service_request(Cpu *c, KObj *session, uint32_t *cmd) {
+  N3DS *n = c->sys;
+  uint32_t id = cmd[0] >> 16;
+  if (n->trace_services) {
+    fprintf(stderr, "[%s] cmd %04X (%u normais, %u de tradução)", session->name, id, (cmd[0] >> 6) & 63, cmd[0] & 63);
+    for (uint32_t i = 0; i < ((cmd[0] >> 6) & 63) + (cmd[0] & 63) && i < 12; i++) fprintf(stderr, " %08X", cmd[1 + i]);
+    fprintf(stderr, "\n");
+  }
+  if (session->service != SVC_SRV) count_service(n, session->name);
+  snprintf(n->creator, sizeof n->creator, "%.15s", session->name);
+  switch (session->service) {
   case SVC_SRV: srv_request(c, session, cmd); break;
   case SVC_APT: apt_request(c, session, cmd); break;
   case SVC_GSP: gsp_request(c, session, cmd); break;
@@ -911,6 +922,7 @@ static void ptm_request(Cpu *c, KObj *s, uint32_t *cmd) {
   case SVC_Y2R: y2r_request(c, session, cmd); break;
   case SVC_FS: fs_request(c, session, cmd); break;
   case SVC_CFG: cfg_request(c, session, cmd); break;
+  case SVC_PTM: ptm_request(c, session, cmd); break;
   case SVC_FSFILE: fsfile_request(c, session, cmd); break;
   case SVC_FSDIR: fsdir_request(c, session, cmd); break;
   case SVC_LDR: ldr_request(c, session, cmd); break;
@@ -922,7 +934,6 @@ static void ptm_request(Cpu *c, KObj *s, uint32_t *cmd) {
   }
   if (n->trace_services) fprintf(stderr, "  -> resultado %08X", cmd[1]), fputc(10, stderr);
 }
-  case SVC_PTM: ptm_request(c, session, cmd); break;
 
 /* No VBlank o GSP aplica a atualização de framebuffer que o jogo deixou na memória compartilhada (+0x200 a tela superior, +0x240 a inferior: índice da
  * entrada ativa, flag "sujo" que o jogo põe e o GSP limpa, e duas entradas de 0x1C bytes: endereço esquerdo e direito, passo, formato). O jogo espera a

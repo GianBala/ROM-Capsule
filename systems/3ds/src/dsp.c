@@ -19,19 +19,18 @@ enum { CFG_SIZE = 192, STATUS_SIZE = 12, ADPCM_SIZE = 32, BUF_SIZE = 20 };
 enum { D_FORMAT = 1u << 0, D_CHANNELS = 1u << 1, D_ADPCM_COEF = 1u << 2, D_PARTIAL_EMB = 1u << 3, D_PARTIAL_RESET = 1u << 4, D_ENABLE = 1u << 16, D_INTERP = 1u << 17, D_RATE = 1u << 18,
        D_QUEUE = 1u << 19, D_LOOP = 1u << 20, D_PLAYPOS = 1u << 21, D_GAIN0 = 1u << 25, D_GAIN1 = 1u << 26, D_GAIN2 = 1u << 27, D_SYNC = 1u << 28, D_RESET = 1u << 29, D_EMBEDDED = 1u << 30 };
 
-typedef struct { uint32_t paddr, len; uint8_t ps; int16_t yn1, yn2; bool adpcm_dirty, looping; uint16_t id; } DBuf;
+typedef struct { uint32_t paddr, len; uint8_t ps; int16_t yn1, yn2; bool adpcm_dirty, looping; uint16_t id; bool from_queue, has_played; uint32_t start_pos; } DBuf; /* from_queue: veio da fila (e não do buffer embutido); has_played: já tocou uma vez (a repetição de um laço) */
 
 typedef struct {
   bool enabled, active;           /* enabled: o jogo ligou; active: há buffer em reprodução */
   int channels, codec;            /* 1 ou 2 canais; 0 = PCM8, 1 = PCM16, 2 = ADPCM */
   float gain[3][4];
   float rate;
-  uint16_t sync_count, buf_id;
+  uint16_t sync_count, buf_id, last_buf_id; /* o buffer que toca e o último que terminou (0 enquanto a fila anda; vale o id do último quando ela esvazia) */
   bool buf_changed;
-  DBuf q[8]; int qn;              /* fila de buffers esperando */
+  DBuf q[32]; int qn;             /* fila de buffers esperando */
   DBuf cur;                       /* o que está tocando */
   uint32_t pos;                   /* amostras já consumidas do buffer atual */
-  uint32_t total_pos;             /* posição de reprodução informada ao jogo */
   int16_t coef[16];
   int16_t yn1, yn2; uint8_t ps;   /* estado do ADPCM */
   int16_t s0[2], s1[2];           /* as duas últimas amostras (para a interpolação) */
@@ -45,14 +44,17 @@ struct Dsp {
   Src src[NSRC];
   int16_t ring[2 * 32768];
   uint32_t rpos, wpos;
-  uint16_t last_out_counter; int last_out_region;
-  bool have_out;
 };
 
 static uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }
 static uint32_t rd32(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
 static void wr16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
 static void wr32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
+/* os campos de 32 bits das estruturas compartilhadas do DSP (endereço e tamanho dos buffers, posição) guardam as duas metades de 16 bits trocadas ("u32_dsp"): o endereço
+ * físico 0x235398A0 aparece na memória como 0x98A02353. Lidos como inteiros comuns, os endereços saíam inválidos e os buffers de som dos jogos eram descartados. */
+static uint32_t swap_halves(uint32_t v) { return (v << 16) | (v >> 16); }
+static uint32_t rd32d(const uint8_t *p) { return swap_halves(rd32(p)); }
+static void wr32d(uint8_t *p, uint32_t v) { wr32(p, swap_halves(v)); }
 static float rdf(const uint8_t *p) { uint32_t v = rd32(p); float f; memcpy(&f, &v, 4); return f; }
 
 /* os buffers de áudio vêm como o SDK dos jogos calcula: físico (0x20000000), ou o endereço virtual da memória linear; os dois caem no mesmo lugar */
@@ -60,6 +62,31 @@ static const uint8_t *audio_mem(N3DS *n, uint32_t a, uint32_t len) {
   if (a >= 0x14000000u && a < 0x1C000000u && mem_is_mapped(n, a)) a += 0x0C000000u;
   if (a >= 0x20000000u && (uint64_t)a - 0x20000000u + len <= FCRAM_SIZE) return n->fcram + (a - 0x20000000u);
   return NULL;
+}
+
+/* O pipe binário (canal 3) é o "decodificador AAC" do DSP. Mensagem de 0x20 bytes: codec (u16), comando (u16), resultado (u32) e 24 bytes de dados; no pedido de decodificação os
+ * dados são endereço de origem (físico), tamanho, e os endereços de saída dos canais esquerdo e direito; na resposta, taxa (0 = 48 kHz), canais, tamanho e amostras por canal.
+ * Não há decodificador AAC de verdade: a inicialização e os demais comandos dão sucesso, e a decodificação devolve o quadro padrão (48 kHz, 2 canais, 1.024 amostras) com
+ * silêncio nas duas saídas. Sem a resposta o jogo (o X e o Y, que usam AAC na música) esperava para sempre no primeiro pedido. */
+static uint8_t *fcram_phys(N3DS *n, uint32_t a, uint32_t len) {
+  if (a >= 0x20000000u && (uint64_t)a - 0x20000000u + len <= FCRAM_SIZE) return n->fcram + (a - 0x20000000u);
+  return NULL;
+}
+
+void dsp_aac_request(N3DS *n, const uint8_t req[32], uint8_t resp[32]) {
+  memcpy(resp, req, 32);
+  uint16_t codec = rd16(req), cmd = rd16(req + 2);
+  wr32(resp + 4, codec == 1 ? 0 : 1);                         /* resultado: sucesso para o decodificador AAC, erro para outro codec */
+  if (codec != 1 || cmd != 1) return;                         /* Init, Shutdown, LoadState, SaveState: sucesso e o resto como no pedido */
+  uint32_t size = rd32(req + 12), d0 = rd32(req + 16), d1 = rd32(req + 20);
+  uint8_t *p;
+  if ((p = fcram_phys(n, d0, 2048))) memset(p, 0, 2048);
+  if ((p = fcram_phys(n, d1, 2048))) memset(p, 0, 2048);
+  memset(resp + 8, 0, 24);
+  wr32(resp + 8, 0);                                          /* taxa: 48 kHz */
+  wr32(resp + 12, 2);                                         /* canais */
+  wr32(resp + 16, size);
+  wr32(resp + 28, 1024);                                      /* amostras por canal */
 }
 
 static int current_region(const uint8_t *r0, const uint8_t *r1) {
@@ -72,14 +99,15 @@ static int current_region(const uint8_t *r0, const uint8_t *r1) {
 static void src_reset(Src *s) { memset(s, 0, sizeof *s); s->rate = 1.0f; }
 
 static void queue_push(Src *s, const DBuf *b) {
-  if (s->qn < 8) s->q[s->qn++] = *b;
+  if (s->qn < 32) s->q[s->qn++] = *b;
 }
 
 static DBuf parse_buf(const uint8_t *p) { /* 20 bytes: endereço, amostras, ADPCM (6), sujo, laço, id */
   DBuf b;
-  b.paddr = rd32(p); b.len = rd32(p + 4);
+  b.paddr = rd32d(p); b.len = rd32d(p + 4); b.start_pos = 0;
   b.ps = p[8]; b.yn1 = (int16_t)rd16(p + 10); b.yn2 = (int16_t)rd16(p + 12);
   b.adpcm_dirty = p[14] != 0; b.looping = p[15] != 0; b.id = rd16(p + 16);
+  b.from_queue = true; b.has_played = false;
   return b;
 }
 
@@ -99,12 +127,13 @@ static void parse_config(N3DS *n, Src *s, uint8_t *cfg, const uint8_t *coef) {
   if (d & D_ADPCM_COEF) for (int i = 0; i < 16; i++) s->coef[i] = (int16_t)rd16(coef + 2 * i);
   for (int g = 0; g < 3; g++) if (d & (D_GAIN0 << g)) for (int i = 0; i < 4; i++) s->gain[g][i] = rdf(cfg + 4 + 16 * g + 4 * i);
   if (d & D_SYNC) s->sync_count = rd16(cfg + 162);
-  if (d & D_PLAYPOS) s->total_pos = rd32(cfg + 164);
+  uint32_t play_pos = (d & D_PLAYPOS) ? rd32d(cfg + 164) : 0;
   if (d & D_EMBEDDED) {
     DBuf b;
-    b.paddr = rd32(cfg + 172); b.len = rd32(cfg + 176);
+    b.paddr = rd32d(cfg + 172); b.len = rd32d(cfg + 176); b.start_pos = play_pos; /* só o buffer embutido começa fora do início, e só se a posição veio junto */
     b.ps = cfg[182]; b.yn1 = (int16_t)rd16(cfg + 184); b.yn2 = (int16_t)rd16(cfg + 186);
     b.adpcm_dirty = (rd16(cfg + 188) & 1) != 0; b.looping = (rd16(cfg + 188) & 2) != 0; b.id = rd16(cfg + 190);
+    b.from_queue = false; b.has_played = false;
     queue_push(s, &b);
   }
   if (d & D_QUEUE) {
@@ -117,18 +146,23 @@ static void parse_config(N3DS *n, Src *s, uint8_t *cfg, const uint8_t *coef) {
 
 /* começa o próximo buffer da fila; devolve false se não há mais nenhum */
 static bool start_next(N3DS *n, Src *s) {
-  if (!s->qn) { s->active = false; return false; }
+  if (!s->qn) { /* a fila acabou: a fonte desliga, o buffer que tocava vira o último terminado, o atual volta a 0 e o aviso de mudança sobe */
+    if (s->active) { s->last_buf_id = s->buf_id; s->buf_id = 0; s->buf_changed = true; } /* (a fonte desliga em generate(), quando a última amostra sai) */
+    s->active = false;
+    return false;
+  }
   s->cur = s->q[0];
   memmove(s->q, s->q + 1, (size_t)(--s->qn) * sizeof s->q[0]);
   uint32_t bytes = s->cur.len * (s->codec == 0 ? 1 : 2) * (uint32_t)s->channels;
   if (s->codec == 2) bytes = (s->cur.len + 13) / 14 * 8;
   s->mem = audio_mem(n, s->cur.paddr, bytes);
-  s->pos = 0;
+  s->pos = s->cur.start_pos < s->cur.len ? s->cur.start_pos : 0;
   s->dec_n = s->dec_k = 0;
   if (s->codec == 2 || s->cur.adpcm_dirty) { s->ps = s->cur.ps; s->yn1 = s->cur.yn1; s->yn2 = s->cur.yn2; }
   s->active = s->mem != NULL && s->cur.len > 0;
   s->buf_id = s->cur.id;
-  s->buf_changed = true;
+  s->last_buf_id = 0;
+  s->buf_changed = s->cur.from_queue && !s->cur.has_played; /* só o buffer da fila, na primeira vez, avisa o jogo; o embutido e a repetição de um laço não */
   return s->active;
 }
 
@@ -137,13 +171,12 @@ static bool next_sample(N3DS *n, Src *s, int16_t out[2]) {
   while (s->active && s->pos >= s->cur.len) {
     if (s->cur.looping) { /* volta ao começo do mesmo buffer */
       s->pos = 0; s->dec_n = s->dec_k = 0;
-      s->buf_changed = true;
+      s->cur.has_played = true; s->last_buf_id = 0; s->buf_changed = false;
       if (s->codec == 2) { s->ps = s->cur.ps; s->yn1 = s->cur.yn1; s->yn2 = s->cur.yn2; }
     } else if (!start_next(n, s)) return false;
   }
   if (!s->active) return false;
   uint32_t k = s->pos++;
-  s->total_pos++;
   if (s->codec == 0) {
     const uint8_t *p = s->mem + (size_t)k * (size_t)s->channels;
     out[0] = (int16_t)((int8_t)p[0] << 8);
@@ -203,15 +236,10 @@ void dsp_tick(N3DS *n) {
   uint8_t *r0 = n->dspram + REG0, *r1 = n->dspram + REG1;
   int cur = current_region(r0, r1);
   uint8_t *rd = cur ? r1 : r0, *wr = cur ? r0 : r1;
-  uint16_t cc = rd16(rd + O_FRAME);
-  /* o jogo ainda não publicou uma região nova: a atual é a que o DSP escreveu por último */
-  if (d->have_out && cur == d->last_out_region && cc == d->last_out_counter) {
-    int16_t silence[2 * TICK_SAMPLES] = {0};
-    for (int i = 0; i < TICK_SAMPLES; i++) { d->ring[2 * ((d->wpos + (uint32_t)i) & 32767)] = silence[2 * i]; d->ring[2 * ((d->wpos + (uint32_t)i) & 32767) + 1] = silence[2 * i + 1]; }
-    d->wpos += TICK_SAMPLES;
-    if (n->dsp_pipe_ev[2]) kobj_signal(n, n->dsp_pipe_ev[2]); /* o DSP interrompe a cada quadro, haja o que mudar ou não */
-    return;
-  }
+  /* O DSP lê a configuração da região mais recente (a de contador maior, a que o jogo publicou), escreve a saída na outra e processa TODAS as fontes a cada tick, o jogo tenha ou não
+   * publicado uma região nova. Ele não mexe no contador de quadros: quem o incrementa é o jogo, ao escrever a configuração do próximo quadro na região que o DSP acabou de preencher
+   * (era o que este código fazia ao contrário: escrevia contador + 1 na saída, que virava a região "atual" no tick seguinte, e nos ticks sem região nova devolvia silêncio sem avançar as
+   * fontes; o jogo respondia a cada dois ticks e perdia os avisos de troca de buffer, e a música em AAC do X e do Y parava). */
   static int32_t mix[TICK_SAMPLES][2];
   memset(mix, 0, sizeof mix);
   for (int i = 0; i < NSRC; i++) {
@@ -222,11 +250,13 @@ void dsp_tick(N3DS *n) {
     if (s->enabled && s->active) generate(n, s, mix);
     (void)was_enabled;
     uint8_t *st = wr + O_STATUS + STATUS_SIZE * i;
+    if (n->trace_services && getenv("DSPSTAT") && i < 2) fprintf(stderr, "[dsp] estado fonte %d: ligada=%d ativa=%d fila=%d id=%u ultimo=%u aviso=%d pos=%u buf=%08X len=%u canais=%d codec=%d mem=%d", i, s->enabled, s->active, s->qn, s->buf_id, s->last_buf_id, s->buf_changed, s->pos, s->cur.paddr, s->cur.len, s->channels, s->codec, s->mem != NULL), fputc(10, stderr);
     st[0] = (s->enabled && s->active) ? 1 : 0;
     st[1] = s->buf_changed ? 1 : 0;
     wr16(st + 2, s->sync_count);
-    wr32(st + 4, s->total_pos);
+    wr32d(st + 4, s->pos);                             /* amostras já consumidas do buffer atual */
     wr16(st + 8, s->buf_id);
+    wr16(st + 10, s->last_buf_id);
     s->buf_changed = false;
   }
   float vol = rdf(rd + O_DSPCFG + 4);
@@ -242,9 +272,6 @@ void dsp_tick(N3DS *n) {
     }
   }
   memset(wr + O_DSPSTATUS, 0, 32);
-  uint16_t nc = (uint16_t)(cc + 1);
-  wr16(wr + O_FRAME, nc);
-  d->last_out_counter = nc; d->last_out_region = cur ? 0 : 1; d->have_out = true;
   for (int i = 0; i < TICK_SAMPLES; i++) { uint32_t k = (d->wpos + (uint32_t)i) & 32767; d->ring[2 * k] = out[2 * i]; d->ring[2 * k + 1] = out[2 * i + 1]; }
   d->wpos += TICK_SAMPLES;
   if (n->dsp_pipe_ev[2]) kobj_signal(n, n->dsp_pipe_ev[2]);

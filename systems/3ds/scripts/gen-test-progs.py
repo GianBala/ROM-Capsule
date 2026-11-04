@@ -453,6 +453,75 @@ case("k_unsupported_svc", "ldr r5, =0x00300000\nsvc #0x7F\nstr r0, [r5]\nsvc #9"
 
 
 # ------------------------------------------------------------------ montagem e emissão
+# ------------------------------------------------------------------ lote aleatório (semente fixa): processamento de dados com deslocamento imediato e multiplicações de 64 bits
+import random
+_rng = random.Random(0x3D5EED)
+
+
+def shift_imm(v, typ, amt, cin):
+    """o deslocador do operando 2 com quantidade imediata, escrito aqui de forma independente do motor: (resultado, carry de saída)"""
+    v &= M
+    if typ == "lsl":
+        return (v, cin) if amt == 0 else ((v << amt) & M, (v >> (32 - amt)) & 1)
+    if typ == "lsr":
+        return (0, v >> 31) if amt == 32 else (v >> amt, (v >> (amt - 1)) & 1)
+    if typ == "asr":
+        if amt == 32:
+            return (M if v >> 31 else 0), v >> 31
+        return (s32(v) >> amt) & M, (v >> (amt - 1)) & 1
+    if typ == "ror":
+        return ((v >> amt) | (v << (32 - amt))) & M, (v >> (amt - 1)) & 1
+    return ((cin << 31) | (v >> 1)) & M, v & 1  # rrx
+
+
+_SH = ["lsl", "lsr", "asr", "ror", "rrx"]
+_OPS = ["adds", "subs", "rsbs", "adcs", "sbcs", "rscs", "ands", "eors", "orrs", "bics", "movs", "mvns", "cmp", "cmn", "tst", "teq"]
+_EDGE = [0, 1, M, 0x80000000, 0x7FFFFFFF]
+for i in range(240):
+    op = _OPS[i % len(_OPS)]
+    typ = _rng.choice(_SH)
+    amt = {"lsl": _rng.randrange(0, 32), "lsr": _rng.randrange(1, 33), "asr": _rng.randrange(1, 33), "ror": _rng.randrange(1, 32), "rrx": 0}[typ]
+    a, b = _rng.getrandbits(32), _rng.getrandbits(32)
+    if _rng.random() < 0.25:
+        a = _rng.choice(_EDGE)
+    if _rng.random() < 0.25:
+        b = _rng.choice(_EDGE)
+    f = _rng.getrandbits(4)                      # as flags N Z C V de antes
+    cin, vi = (f >> 1) & 1, f & 1
+    sh, sc = shift_imm(b, typ, amt, cin)
+    shtxt = "rrx" if typ == "rrx" else "%s #%d" % (typ, amt)
+    if op in ("adds", "adcs"):
+        res, fl = add_flags(a, sh, cin if op == "adcs" else 0)
+    elif op in ("subs", "sbcs"):
+        res, fl = sub_flags(a, sh, cin if op == "sbcs" else 1)
+    elif op in ("rsbs", "rscs"):
+        res, fl = sub_flags(sh, a, cin if op == "rscs" else 1)
+    elif op == "cmp":
+        res, fl = sub_flags(a, sh)
+    elif op == "cmn":
+        res, fl = add_flags(a, sh)
+    else:                                         # as lógicas: N e Z do resultado, C do deslocador e V como estava
+        res = {"ands": a & sh, "eors": a ^ sh, "orrs": a | sh, "bics": a & ~sh & M, "movs": sh, "mvns": ~sh & M, "tst": a & sh, "teq": a ^ sh}[op]
+        fl = ((res >> 31) & 1, int(res == 0), sc, vi)
+    if op in ("cmp", "cmn", "tst", "teq"):
+        asm, exp = "%s r0, r1, %s" % (op, shtxt), {2: 0x12345678}
+    elif op in ("movs", "mvns"):
+        asm, exp = "%s r2, r1, %s" % (op, shtxt), {2: res}
+    else:
+        asm, exp = "%s r2, r0, r1, %s" % (op, shtxt), {2: res}
+    case("rnd_dp_%03d_%s" % (i, op), asm, init={0: a, 1: b, 2: 0x12345678}, exp=exp, flags=fl, cpsr_init=f << 28)
+for i in range(100):
+    op = ["umull", "smull", "umlal", "smlal"][i % 4]
+    a, b, lo, hi = (_rng.getrandbits(32) for _ in range(4))
+    if _rng.random() < 0.3:
+        a = _rng.choice(_EDGE)
+    if _rng.random() < 0.3:
+        b = _rng.choice(_EDGE)
+    acc = (hi << 32) | lo
+    r = {"umull": a * b, "smull": s32(a) * s32(b), "umlal": a * b + acc, "smlal": s32(a) * s32(b) + acc}[op] & ((1 << 64) - 1)
+    case("rnd_%s_%03d" % (op, i), "%s r2, r3, r0, r1" % op, init={0: a, 1: b, 2: lo, 3: hi}, exp={2: r & M, 3: r >> 32})
+
+
 def assemble(asm, thumb, addr):
     ks = Ks(KS_ARCH_ARM, KS_MODE_THUMB if thumb else KS_MODE_ARM)
     try:

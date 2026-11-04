@@ -103,7 +103,7 @@ $(T)/frontend_test: common/tests/frontend_test.c $(FRONTEND_SRC) $(HDR)
 	@mkdir -p $(T)
 	$(CC) $(CFLAGS) $(INC) common/tests/frontend_test.c $(FRONTEND_SRC) -o $@ $(SDL) -lm
 # motor com cartuchos/programas sintéticos: sem janela e sem ROM de jogo
-$(T)/engine_test: systems/$(SYS)/tests/engine_test.c $(ENGINE) $(HDR)
+$(T)/engine_test: systems/$(SYS)/tests/engine_test.c $(wildcard systems/$(SYS)/tests/*.h) $(ENGINE) $(HDR)
 	@mkdir -p $(T)
 	$(CC) $(CFLAGS) $(INC) systems/$(SYS)/tests/engine_test.c $(ENGINE) -o $@ -lm
 # conexão entre janelas (link.c): sockets de verdade, lockstep, pausa, tempo limite, mensagens inválidas e lixo aleatório

@@ -339,7 +339,7 @@ não há janela, `make appimages` e `make windows-exes` **pulam** os jogos de 3D
 ## Testes e como rodar
 
 ```sh
-make test SYS=3ds                       # engine_test (349 programas e as demais verificações: 1.851 sem ROM de jogo) e input_test (precisa do SDL2)
+make test SYS=3ds                       # engine_test (689 programas e as demais verificações: 3.211 sem ROM de jogo) e input_test (precisa do SDL2)
 common/scripts/mutation-check.py 3ds    # verificação por mutação (429 defeitos plantados; veja abaixo o que foi repetido)
 sh systems/3ds/scripts/cobertura.sh     # cobertura de linhas e de ramos por módulo, medida pelo engine_test com o gcov (veja "Cobertura de testes")
 sh systems/3ds/scripts/ubsan.sh         # engine_test com o UBSan (comportamento indefinido); no MinGW-w64 roda em modo armadilha e traduz o endereço (detalhes em nintendo-3ds-pendencias.md)

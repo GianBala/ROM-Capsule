@@ -2312,6 +2312,58 @@ static void test_fuzz_container(void) {
   remove(path);
 }
 
+/* fuzz dos pacotes IPC: comandos aleatórios (identificador, contagens, endereços válidos e inválidos, descritores de buffer) para os serviços; nenhum pode derrubar o motor ou prender o jogo */
+static uint32_t fz_word(void) {
+  switch (fz_rand() % 14) {
+  case 0: return 0;
+  case 1: return 1;
+  case 2: return fz_rand() % 0x100;
+  case 3: return BUF + (fz_rand() % 0x1000);                       /* um endereço mapeado (a pilha do processo) */
+  case 4: return 0xFFFFFFFFu;
+  case 5: return fz_rand();
+  case 6: return ((fz_rand() % 0x4000) << 14) | 2;                  /* descritor de buffer estático */
+  case 7: return ((fz_rand() % 0x1000) << 4) | (fz_rand() % 3 ? 0xA : 0xC) ; /* buffer mapeado, leitura ou escrita */
+  case 8: return 0x80000000u;
+  case 9: return 0x1F000000u + (fz_rand() % 0x10000);               /* VRAM */
+  case 10: return 0x14000000u + (fz_rand() % 0x100000);             /* memória linear */
+  case 11: return 0x00100000u + (fz_rand() % 0x10000);             /* código do processo */
+  default: return fz_rand() % 16;
+  }
+}
+
+static void test_fuzz_ipc(void) {
+  const int ITER = getenv("FUZZ_IN") ? atoi(getenv("FUZZ_IN")) : 800;
+  if (getenv("FUZZ_SEED")) fz_s ^= (uint64_t)strtoull(getenv("FUZZ_SEED"), NULL, 10) * 0xD6E8FEB86659FD93ull;
+  static const char *const NAMES[] = {"srv:", "APT:U", "gsp::Gpu", "hid:USER", "fs:USER", "cfg:u", "ptm:u", "dsp::DSP", "ldr:ro", "y2r:u", "frd:u", "ac:u"};
+  enum { NN = sizeof NAMES / sizeof NAMES[0] };
+  uint8_t *img = build_image();
+  put64(img + NCCH_AT + 0x4000 + 0x44, 0x1000);
+  const char *path = "build/3ds/fuzz_ipc.tmp";
+  write_file(path, img, IMG_SIZE);
+  free(img);
+  N3DS *n = &g_n;
+  char err[200];
+  CHECK(n3ds_init(n) && n3ds_load(n, path, err, sizeof err), "fuzz do IPC: carregar o contêiner sintético: %s", err);
+  n->running = &n->thread[0];
+  KObj *ses[NN];
+  for (int i = 0; i < NN; i++) { ses[i] = conn(n, NAMES[i]); CHECK(ses[i] != NULL, "fuzz do IPC: o serviço %s existe", NAMES[i]); }
+  double worst = 0;
+  for (int it = 0; it < ITER; it++) {
+    KObj *s = ses[fz_rand() % NN];
+    if (!s) continue;
+    uint32_t cmd[64] = {0};
+    cmd[0] = ((fz_rand() % 3 ? fz_rand() % 0x60 : fz_rand() % 0x1000) << 16) | ((fz_rand() % 16) << 6) | (fz_rand() % 8);
+    for (int k = 1; k < 24; k++) cmd[k] = fz_word();
+    clock_t ti = clock();
+    req(n, s, cmd);
+    double dt = (double)(clock() - ti) / CLOCKS_PER_SEC;
+    if (dt > worst) worst = dt;
+  }
+  CHECK(worst < 5.0, "fuzz do IPC: nenhum comando levou mais de 5 s (o pior levou %.2f s)", worst);
+  n3ds_free(n);
+  remove(path);
+}
+
 int main(void) {
   printf("== 3ds: engine_test\n");
   test_memory();
@@ -2322,6 +2374,7 @@ int main(void) {
   test_script();
   test_fuzz_gpu();
   test_fuzz_container();
+  test_fuzz_ipc();
   test_real_roms();
   printf("%d verificações, %d falha(s)\n", checks, fails);
   return fails ? 1 : 0;

@@ -204,7 +204,9 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
   por padrão, mutações nos cabeçalhos NCSD, NCCH, ExHeader, ExeFS e RomFS, truncamento, e depois consulta ao RomFS, carga do processo e execução do código) rodou **16.500 imagens em 11 sementes** sob o
   UBSan e achou (4) o **deslocamento da unidade de mídia** (`0x200 << flags[6]`, com o byte vindo da imagem até 255; deslocar por 32 ou mais é indefinido): agora acima de 12 a imagem é recusada com
   mensagem. Seis mutações novas e quatro testes.
-  **Falta:** 3DSX, CRO e pacotes IPC, a fila de comandos do GSP (comandos GX), e ASan para pegar leitura fora de limites (sem biblioteca no MinGW-w64: fazer no Linux).
+  O fuzz de **IPC** (`FUZZ_IN`: 800 comandos por padrão, com identificador, contagens, endereços válidos e inválidos e descritores de buffer aleatórios, para 12 serviços) rodou **120 mil comandos em
+  6 sementes** sob o UBSan **sem nenhum achado** (a cobertura é rasa: ele não monta sessões de arquivo nem as sequências que um jogo faz).
+  **Falta:** 3DSX, CRO, a fila de comandos do GSP (comandos GX), e ASan para pegar leitura fora de limites (sem biblioteca no MinGW-w64: fazer no Linux).
 - ☐ **P1 – Cobertura de linhas e de ramos** do motor medida e publicada, com meta por módulo.
 - ☐ **P1 – Teste de regressão por cena**: hash do quadro (em pontos fixos de cada jogo) comparado a um arquivo de referência; falha se mudar sem
   justificativa.

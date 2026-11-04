@@ -126,7 +126,7 @@ Recursos ainda **não implementados** em `pica.c`/`gpu.c` (cada um precisa de te
   `SDMC`, `NAND`, `NAND RO`, `GameCardSaveData`), `GetFormatInfo`, `GetFreeBytes`, `CheckPermission`, `SetSaveDataSecureValue` e o `Dummy`s que o
   Azahar responde de forma específica. Saves: o formato em disco tem de ser **intercambiável com o do Azahar** (`sdmc/`, `data/` por `title id`), ou
   a diferença deve ser documentada e a conversão oferecida.
-- ☐ **P1 – `cfg`**: todos os blocos que o Azahar entrega (idioma, país, região, data de nascimento, nome do usuário, ajuste do console, tela
+- ◐ **P1 – `cfg`** (3/11/2026): **o idioma já é selecionável por `--lang`** (12 códigos, só na sessão; 6 verificações e 7 mutações `lang-*`; conferido no X: com `fr` as falas saem em francês, "Bienvenue dans le monde des Pokémon !"). **Falta** `--region`, os demais blocos, a escrita persistente por perfil e guardar o idioma por perfil. Original: todos os blocos que o Azahar entrega (idioma, país, região, data de nascimento, nome do usuário, ajuste do console, tela
   estereoscópica, `CountryInfo`, `ParentalControl`, `EULA`), escrita em `cfg:i`/`cfg:s` persistente por perfil; idioma e região selecionáveis
   (`--lang`, `--region`) em vez de fixos.
 - ☐ **P1 – `hid`**: circle pad com zona morta e tabela de escala do console, toque com pressão/`Touch` (X, Y, validade e filtro), acelerômetro e
@@ -186,7 +186,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
 
 ## 6. Qualidade, testes e verificação (paridade com os outros motores)
 
-- ◐ **P0 – Rodada de mutação completa**: feita em 3/11/2026 com 333 defeitos, todos pegos, sem escapes e sem recusadas (`mutation-check.py 3ds`); depois entraram mutações de DSP (hoje são 404) e só os filtros `dsp-` (35), `script-` (43), as 3 do shader (`sh-orcamento-*`, `sh-profundidade`), as 3 do loader (`loader-unidade-*`) e as 9 `miss-`, todas pegas, foram repetidos. **Falta:** repetir a rodada completa a cada mudança de
+- ◐ **P0 – Rodada de mutação completa**: feita em 3/11/2026 com 333 defeitos, todos pegos, sem escapes e sem recusadas (`mutation-check.py 3ds`); depois entraram mutações de DSP (hoje são 411) e só os filtros `dsp-` (35), `script-` (43), as 3 do shader (`sh-orcamento-*`, `sh-profundidade`), as 3 do loader (`loader-unidade-*`) e as 9 `miss-` e as 7 `lang-`, todas pegas, foram repetidos. **Falta:** repetir a rodada completa a cada mudança de
   código e criar mutações para `main.c` e `layout.c` do 3DS.
 - ☐ **P0 – `make test SYS=3ds` e `make test` (todos os sistemas) verdes** e `python common/scripts/verifica-docs.py` limpo antes de cada commit; os
   **60 hashes de `docs/referencia/SHA256SUMS`** dos outros motores continuam iguais (nada em `common/` pode mudar o comportamento dos outros sistemas).

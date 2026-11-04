@@ -253,6 +253,8 @@ struct N3DS {
   uint32_t last_unsupported_svc;
   char last_unsupported_service[24];
   uint32_t last_unsupported_cmd;
+  uint8_t cfg_lang;              /* idioma do console (bloco 0x000A0002 do cfg:u); vale só se cfg_lang_set (o padrão é o inglês) */
+  bool cfg_lang_set;
   SvcMiss miss[96];              /* tudo o que o jogo chamou e o motor não implementa (veja svc_miss) */
   int nmiss;
   uint64_t frames;
@@ -291,6 +293,7 @@ int romfs_count(N3DS *n, uint32_t *total_bytes); /* percorre toda a árvore: nú
 /* kernel (kernel.c) */
 void kernel_init(N3DS *n);
 Thread *kernel_create_thread(N3DS *n, uint32_t entry, uint32_t arg, uint32_t stack_top, int prio, int core);
+bool n3ds_set_language(N3DS *n, const char *code);               /* services.c: ja en fr de it es zh ko nl pt ru tw; false se o código não existe */
 void svc_miss(N3DS *n, const char *name, uint32_t cmd);          /* services.c: anota uma chamada sem implementação */
 void svc_miss_report(const N3DS *n, FILE *f);                    /* a lista, uma linha por serviço e comando, com a contagem */
 void kernel_run(N3DS *n, uint64_t cycles); /* avança o tempo e executa os núcleos */

@@ -459,6 +459,24 @@ static void test_services(void) {
     n->nmiss = 0;
   }
 
+  /* ---- idioma do console (--lang): o bloco 0x000A0002 do cfg:u */
+  {
+    KObj *cf = conn(n, "cfg:u");
+    uint32_t cl[64];
+    #define LANG_NOW() (cl[0] = 0x00010082, cl[1] = 1, cl[2] = 0x000A0002, cl[3] = (1u << 4) | 0xC, cl[4] = BUF + 0x400, sys_write(n, BUF + 0x400, "\xEE", 1), req(n, cf, cl), (int)(sys_rd32(n, BUF + 0x400) & 0xFF))
+    CHECK(LANG_NOW() == 1, "idioma: o padrão é o inglês");
+    CHECK(n3ds_set_language(n, "fr") && LANG_NOW() == 2, "idioma: --lang fr dá 2 (francês)");
+    CHECK(n3ds_set_language(n, "JA") && LANG_NOW() == 0, "idioma: o código vale em maiúsculas e o japonês é 0 (não se confunde com o padrão)");
+    CHECK(n3ds_set_language(n, "tw") && LANG_NOW() == 11, "idioma: tw (chinês tradicional) é o 11, o último");
+    CHECK(!n3ds_set_language(n, "xx") && !n3ds_set_language(n, "") && !n3ds_set_language(n, "eng") && !n3ds_set_language(n, NULL) && LANG_NOW() == 11, "idioma: código inválido é recusado e não muda nada");
+    static const char *const LC[12] = {"ja", "en", "fr", "de", "it", "es", "zh", "ko", "nl", "pt", "ru", "tw"};
+    bool all = true;
+    for (int k = 0; k < 12; k++) if (!n3ds_set_language(n, LC[k]) || LANG_NOW() != k) all = false;
+    CHECK(all, "idioma: cada um dos 12 códigos dá o seu valor, de 0 a 11");
+    #undef LANG_NOW
+    n->cfg_lang_set = false;
+  }
+
   /* ---- fs:USER */
   KObj *fs = conn(n, "fs:USER");
   CHECK(fs != NULL, "fs:USER existe");

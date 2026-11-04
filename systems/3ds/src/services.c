@@ -860,6 +860,17 @@ static void fsfile_request(Cpu *c, KObj *s, uint32_t *cmd) {
  * IDs de comando e de bloco são da documentação pública (3dbrew). O que o jogo pede e não está aqui devolve zeros. */
 enum { CFG_BLK_STEREO = 0x00050005, CFG_BLK_LANGUAGE = 0x000A0002, CFG_LANG_ENGLISH = 1, CFG_REGION_USA = 2 };
 
+/* --lang: o idioma do console por código curto (a ordem é a dos valores do bloco: 0 japonês, 1 inglês, 2 francês, 3 alemão, 4 italiano, 5 espanhol, 6 chinês simplificado, 7 coreano,
+ * 8 holandês, 9 português, 10 russo, 11 chinês tradicional); o jogo que não tem o idioma escolhe outro sozinho */
+bool n3ds_set_language(N3DS *n, const char *code) {
+  static const char *const L[12] = {"ja", "en", "fr", "de", "it", "es", "zh", "ko", "nl", "pt", "ru", "tw"};
+  char c[3] = {0, 0, 0};
+  for (int i = 0; i < 2 && code && code[i]; i++) c[i] = (char)(code[i] >= 'A' && code[i] <= 'Z' ? code[i] + 32 : code[i]);
+  if (!code || strlen(code) != 2) return false;
+  for (int i = 0; i < 12; i++) if (!strcmp(c, L[i])) { n->cfg_lang = (uint8_t)i; n->cfg_lang_set = true; return true; }
+  return false;
+}
+
 static void cfg_request(Cpu *c, KObj *s, uint32_t *cmd) {
   N3DS *n = c->sys;
   uint32_t id = cmd[0] >> 16;
@@ -870,7 +881,7 @@ static void cfg_request(Cpu *c, KObj *s, uint32_t *cmd) {
     static uint8_t buf[0x1000];
     memset(buf, 0, sizeof buf);
     if (size > sizeof buf) { reply(cmd, id, 1, 0, 0xE0E01BF2u); return; }
-    if (blk == CFG_BLK_LANGUAGE && size >= 1) buf[0] = CFG_LANG_ENGLISH;
+    if (blk == CFG_BLK_LANGUAGE && size >= 1) buf[0] = n->cfg_lang_set ? n->cfg_lang : CFG_LANG_ENGLISH;
     if (blk == CFG_BLK_STEREO && size >= 32) { /* ajustes da tela estereoscópica: 8 floats (62, 289, 76,6, 46,08, 10, 5, 55,58, 21,57), o que o console de referência devolve; os jogos dividem por eles na câmera */
       static const uint32_t stereo[8] = {0x42780000, 0x43908000, 0x4299999A, 0x423851EC, 0x41200000, 0x40A00000, 0x425E51EC, 0x41AC8F5C};
       memcpy(buf, stereo, sizeof stereo);

@@ -359,4 +359,11 @@ M = [
  ('miss-servico-inexistente', 'src/services.c', 'svc_miss(n, name, 0xFFFFFFFFu); return; }', 'return; }'),
  ('miss-svc', 'src/kernel.c', '    svc_miss(n, "svc", num);\n', ''),
  ('miss-relatorio', 'src/services.c', 'fprintf(f, "  %-10s cmd %04X: %u vezes\\n", n->miss[i].svc, n->miss[i].cmd, n->miss[i].count);', 'fprintf(f, "  %-10s cmd %04X: %u vezes\\n", n->miss[i].svc, n->miss[i].cmd, n->miss[i].count + 1);'),
+ ('lang-padrao', 'src/services.c', 'buf[0] = n->cfg_lang_set ? n->cfg_lang : CFG_LANG_ENGLISH;', 'buf[0] = n->cfg_lang_set ? n->cfg_lang : 0;'),
+ ('lang-ignora', 'src/services.c', 'buf[0] = n->cfg_lang_set ? n->cfg_lang : CFG_LANG_ENGLISH;', 'buf[0] = CFG_LANG_ENGLISH;'),
+ ('lang-sempre', 'src/services.c', 'buf[0] = n->cfg_lang_set ? n->cfg_lang : CFG_LANG_ENGLISH;', 'buf[0] = n->cfg_lang;'),
+ ('lang-ordem', 'src/services.c', '{"ja", "en", "fr", "de", "it", "es", "zh", "ko", "nl", "pt", "ru", "tw"};\n  char c[3]', '{"en", "ja", "fr", "de", "it", "es", "zh", "ko", "nl", "pt", "ru", "tw"};\n  char c[3]'),
+ ('lang-tamanho', 'src/services.c', 'if (!code || strlen(code) != 2) return false;', ''),
+ ('lang-maiuscula', 'src/services.c', "code[i] >= 'A' && code[i] <= 'Z' ? code[i] + 32 : code[i]", 'code[i]'),
+ ('lang-marca', 'src/services.c', 'n->cfg_lang = (uint8_t)i; n->cfg_lang_set = true; return true;', 'n->cfg_lang = (uint8_t)i; return true;'),
 ]

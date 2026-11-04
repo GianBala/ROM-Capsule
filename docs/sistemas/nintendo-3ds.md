@@ -237,7 +237,7 @@ turbo e sincronia pelo áudio; no modo `--headless`, `--wav arquivo.wav` grava o
 
 **Frontend (`main.c`; a posição das telas, o filtro e o ritmo vêm do código comum: `layout.c`, `view.c` e `pace.c`)**: janela com as duas telas (empilhadas 400x480, lado a lado 720x240 ou tela grande 560x240, com troca das telas e o toque na tela de baixo onde ela estiver), menu comum, turbo, mouse como toque, o
 analógico esquerdo como círculo analógico (as teclas I/K/J/L inclinam o círculo por inteiro), controles, saves e `--headless` com `--press`,
-`--touch`, `--shot`, `--wav`, `--perfil`, `--clock` e `--trace`.
+`--touch`, `--shot`, `--wav`, `--perfil`, `--clock`, `--lang` (o idioma do console, só na sessão: `ja en fr de it es zh ko nl pt ru tw`; o padrão é o inglês) e `--trace`.
 
 **Roteiro de jogo (`script.c`; `--headless --roteiro ARQ.txt [--falha TELA.ppm]`)**: o `--press` por número de quadro desalinha a cada ajuste de ritmo (depois da correção do DSP o diálogo do Sun
 passou a andar em outro compasso), então o roteiro é uma lista de **passos**, cada um com a condição que o encerra e o que apertar enquanto espera (`aperta`, `toca`, `spam`). As condições são a
@@ -301,12 +301,12 @@ não há janela, `make appimages` e `make windows-exes` **pulam** os jogos de 3D
 ## Testes e como rodar
 
 ```sh
-make test SYS=3ds                       # engine_test (342 programas e as demais verificações: 1.802 sem ROM de jogo) e input_test (precisa do SDL2)
-common/scripts/mutation-check.py 3ds    # verificação por mutação (404 defeitos plantados; veja abaixo o que foi repetido)
+make test SYS=3ds                       # engine_test (342 programas e as demais verificações: 1.808 sem ROM de jogo) e input_test (precisa do SDL2)
+common/scripts/mutation-check.py 3ds    # verificação por mutação (411 defeitos plantados; veja abaixo o que foi repetido)
 sh systems/3ds/scripts/ubsan.sh         # engine_test com o UBSan (comportamento indefinido); no MinGW-w64 roda em modo armadilha e traduz o endereço (detalhes em nintendo-3ds-pendencias.md)
 python3 systems/3ds/scripts/gen-test-progs.py   # só se mudar os programas (precisa de keystone-engine)
 ```
 
-**Mutações:** a rodada completa de 3/11/2026 (motor mais as comuns do frontend que citam o 3DS) plantou **333 defeitos e pegou os 333**, sem escapes e sem mutações recusadas; as seis que estavam recusadas por texto desatualizado foram reescritas, e as do interpretador de shader, do shader de geometria, do `ptm:u` e da iluminação entraram nela. Depois dela o DSP ganhou mutações (metades de 16 bits, estado de buffer, AAC, pipe 3, contador de quadro e ciclo das regiões) e hoje são **404** (341 do motor e 63 comuns); as rodadas filtradas `dsp-` (**35 mutações**), `script-` (**43**), as do shader (**3**), as do loader (**3**) e as `miss-` (**9**) foram repetidas, **todas pegas e sem escapes**, mas **a rodada completa não foi repetida** desde essas mudanças. `main.c` e `layout.c` do 3DS ainda não têm mutações próprias. **Cuidado no Windows:** o `mutation-check.py` precisa de caminho absoluto (um caminho relativo resolve contra o processo pai), e o `input_test` precisa do SDL2 (`pkg-config`), que o ambiente Windows do projeto não tem: lá ele foi compilado à mão com as flags do SDL2 do MinGW.
+**Mutações:** a rodada completa de 3/11/2026 (motor mais as comuns do frontend que citam o 3DS) plantou **333 defeitos e pegou os 333**, sem escapes e sem mutações recusadas; as seis que estavam recusadas por texto desatualizado foram reescritas, e as do interpretador de shader, do shader de geometria, do `ptm:u` e da iluminação entraram nela. Depois dela o DSP ganhou mutações (metades de 16 bits, estado de buffer, AAC, pipe 3, contador de quadro e ciclo das regiões) e hoje são **411** (348 do motor e 63 comuns); as rodadas filtradas `dsp-` (**35 mutações**), `script-` (**43**), as do shader (**3**), as do loader (**3**), as `miss-` (**9**) e as `lang-` (**7**) foram repetidas, **todas pegas e sem escapes**, mas **a rodada completa não foi repetida** desde essas mudanças. `main.c` e `layout.c` do 3DS ainda não têm mutações próprias. **Cuidado no Windows:** o `mutation-check.py` precisa de caminho absoluto (um caminho relativo resolve contra o processo pai), e o `input_test` precisa do SDL2 (`pkg-config`), que o ambiente Windows do projeto não tem: lá ele foi compilado à mão com as flags do SDL2 do MinGW.
 
 O `engine_test` confere também as ROMs reais **se** estiverem em `Pokemon-<Jogo>/rom/<arquivo do game.conf>`; sem elas, pula essa parte e diz quantas conferiu.

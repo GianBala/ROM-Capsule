@@ -435,6 +435,7 @@ static void usage(void) {
           "       " GAME_BIN " ROM.3ds --headless --roteiro ROTEIRO.txt [--falha TELA.ppm] [--frames N]   (passos com condicao em vez de quadro fixo; sai com 1 se um passo falhar)\n"
           "--perfil N (1 a 4): outro save, para abrir duas copias do mesmo jogo ao mesmo tempo.\n"
           "--clock AAAA-MM-DDTHH:MM: relogio do console so nesta sessao (nao vai para o arquivo).\n"
+          "--lang CODIGO: idioma do console so nesta sessao (ja en fr de it es zh ko nl pt ru tw); o padrao e o ingles.\n"
           "--trace: imprime cada pedido de servico do sistema (depuracao).\n"
           "--vsync / --no-vsync: liga ou desliga o vsync so nesta sessao (padrao: o do menu, Tela e imagem).\n"
           "--speed N|max: roda sempre na velocidade N (0.05 a 1000) ou o mais rapido possivel, so nesta sessao (para medir o turbo).\n"
@@ -448,7 +449,7 @@ int main(int argc, char **argv) {
 #ifdef _WIN32
   winpack_init(&argc, &argv);
 #endif
-  const char *rom = NULL, *sav = NULL, *config = NULL, *script_path = NULL, *fail_shot = NULL;
+  const char *rom = NULL, *sav = NULL, *config = NULL, *script_path = NULL, *fail_shot = NULL, *lang = NULL;
   int profile = 1, scale = 0, frames = 0;
   bool hl = false, trace = false;
   static Press press[4096]; int np = 0;
@@ -462,6 +463,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
     else if (!strcmp(a, "--roteiro") && i + 1 < argc) script_path = argv[++i];
     else if (!strcmp(a, "--falha") && i + 1 < argc) fail_shot = argv[++i];
+    else if (!strcmp(a, "--lang") && i + 1 < argc) lang = argv[++i];
     else if (!strcmp(a, "--scale") && i + 1 < argc) scale = scale_arg(argv[++i]);
     else if (!strcmp(a, "--save") && i + 1 < argc) sav = argv[++i];
     else if (!strcmp(a, "--config") && i + 1 < argc) config = argv[++i];
@@ -517,6 +519,7 @@ int main(int argc, char **argv) {
   char err[300] = "";
   if (!n3ds_init(&n)) { fprintf(stderr, "sem memória\n"); return 1; }
   n.trace_services = trace;
+  if (lang && !n3ds_set_language(&n, lang)) { fprintf(stderr, "--lang espera ja, en, fr, de, it, es, zh, ko, nl, pt, ru ou tw\n"); n3ds_free(&n); return 2; }
   n3ds_set_save_path(&n, sav_prof);
   if (!n3ds_load(&n, rom, err, sizeof err)) { fprintf(stderr, "error: %s: %s\n", rom, err); n3ds_free(&n); return 1; }
   if (hl && g_clock_cli) n3ds_set_clock(&n, clock_offset_for(g_clock_cli_target, (int64_t)time(NULL)), true);

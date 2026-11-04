@@ -53,9 +53,9 @@ teste e mutação**.
 - ☐ **P0 – Sun, Moon, Ultra Sun e Ultra Moon: janela do Kukui cinza.** O jogo só limpa o alvo e não emite desenhos 3D para ele. Comparar a sequência
   de serviços/IPC e de comandos GX com a do Azahar; suspeitos: carregamento assíncrono de recursos (threads de leitura de arquivo, `fs` com
   `ReadFile` paralelo), `gsp` (ordem das interrupções PSC/PPF/P3D), páginas compartilhadas, `hid`, SD/`ExtSaveData`.
-- ☐ **P0 – Passar da primeira cena em todos os 8 jogos.** Hoje os 8 chegam à primeira cena e param ali (teclado de nome, texto do Birch, título).
+- ◐ **P0 – Passar da primeira cena em todos os 8 jogos.** Hoje os 8 chegam à primeira cena e param ali (teclado de nome, texto do Birch, título).
   Meta por jogo: criar personagem, entrar no mundo, andar, abrir o menu, iniciar uma batalha, salvar, fechar e continuar do save. Cada passo falho vira
-  uma pendência numerada nesta lista.
+  uma pendência numerada nesta lista. **Medição (3/11/2026):** o executor de roteiro (`--headless --roteiro`, em [nintendo-3ds.md](nintendo-3ds.md), parágrafo "Roteiro de jogo") está feito e o roteiro do X (`3ds/roteiros/X/abertura.txt`, fora do repositório) chega a **4 de 5 passos**, falhando na caixa que deveria abrir depois de "We live together…". **Falta:** os roteiros dos outros 7 jogos, condições de memória (endereços achados comparando com o Azahar) e ir além da primeira cena.
 - ☐ **P1 – Diferença de pixels na tela de idioma do X** (37.365 de 96.000) e em todas as telas estáveis: reduzir a 0 onde o PICA for determinístico, ou
   documentar a causa residual (ver itens 2 e 3).
 - ☐ **P1 – Determinismo entre execuções.** O mesmo jogo com o mesmo relógio e as mesmas teclas deve gerar os mesmos quadros (o Omega Ruby varia com os
@@ -181,7 +181,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
 
 ## 6. Qualidade, testes e verificação (paridade com os outros motores)
 
-- ◐ **P0 – Rodada de mutação completa**: feita em 3/11/2026 com 333 defeitos, todos pegos, sem escapes e sem recusadas (`mutation-check.py 3ds`); depois entraram mutações de DSP (hoje são 346) e só o filtro `dsp-` (35, todas pegas) foi repetido. **Falta:** repetir a rodada completa a cada mudança de
+- ◐ **P0 – Rodada de mutação completa**: feita em 3/11/2026 com 333 defeitos, todos pegos, sem escapes e sem recusadas (`mutation-check.py 3ds`); depois entraram mutações de DSP (hoje são 389) e só os filtros `dsp-` (35) e `script-` (43), todas pegas, foram repetidos. **Falta:** repetir a rodada completa a cada mudança de
   código e criar mutações para `main.c` e `layout.c` do 3DS.
 - ☐ **P0 – `make test SYS=3ds` e `make test` (todos os sistemas) verdes** e `python common/scripts/verifica-docs.py` limpo antes de cada commit; os
   **60 hashes de `docs/referencia/SHA256SUMS`** dos outros motores continuam iguais (nada em `common/` pode mudar o comportamento dos outros sistemas).

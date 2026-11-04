@@ -224,6 +224,18 @@ turbo e sincronia pelo áudio; no modo `--headless`, `--wav arquivo.wav` grava o
 analógico esquerdo como círculo analógico (as teclas I/K/J/L inclinam o círculo por inteiro), controles, saves e `--headless` com `--press`,
 `--touch`, `--shot`, `--wav`, `--perfil`, `--clock` e `--trace`.
 
+**Roteiro de jogo (`script.c`; `--headless --roteiro ARQ.txt [--falha TELA.ppm]`)**: o `--press` por número de quadro desalinha a cada ajuste de ritmo (depois da correção do DSP o diálogo do Sun
+passou a andar em outro compasso), então o roteiro é uma lista de **passos**, cada um com a condição que o encerra e o que apertar enquanto espera (`aperta`, `toca`, `spam`). As condições são a
+**memória do jogo** (`mem ENDEREÇO ==|!=|>=|<=|& VALOR [MÁSCARA]`), um **recorte da tela** comparado com o de um `--shot` de referência (`tela REF.ppm X Y L A TOL`, diferença média por canal),
+**tela parada** por N quadros, **tela que mudou** desde o início do passo e **quadros** no passo; `nao` inverte qualquer uma. Cada passo tem um limite (600 quadros por padrão): se estoura, o passo
+falha, o programa sai com 1, a tela vai para o arquivo de `--falha` e o relatório diz o passo, a condição e o valor lido. Sai também a lista dos passos feitos e os quadros de cada um, que é o número
+para acompanhar ("etapas alcançadas / total") em vez de olhar capturas. O formato completo está em `systems/3ds/src/script.h` e há um exemplo em `systems/3ds/scripts/exemplo-roteiro.txt`. As
+referências de imagem são capturas do jogo e **ficam fora do repositório** (`3ds/roteiros/`, ignorada junto com as ROMs); as do motor medem avanço e regressão, **não igualdade com o Azahar**.
+Verificado com 57 verificações no `engine_test` (fonte falsa de memória e de tela) e 43 mutações `script-*`.
+**Primeira medição (3/11/2026, X, `--clock 2026-01-15T12:00`):** o roteiro `3ds/roteiros/X/abertura.txt` (cinco passos: três falas conferidas por recorte da caixa, a caixa que fecha e a que abre) chega a
+**4 de 5 passos** (909, 320, 970 e 8 quadros) e **falha no quinto, a caixa que deveria abrir depois de "We live together…"**, com a tela de falha igual à do travamento descrito acima; duas execuções com
+o mesmo relógio deram os mesmos quadros por passo e a mesma tela de falha (0 bytes de diferença). É o travamento do X virado em teste que roda sozinho, sem olhar capturas.
+
 **Serviços acrescentados depois da fase 3**: `fs:USER` com `SaveData`, `ExtSaveData`, `SystemSaveData` e `SDMC` graváveis (uma árvore em memória
 gravada num arquivo só); arquivos de títulos do sistema por um RomFS sintético (`romfs_build.c`); `y2r:u` (YUV para RGB, BT.601, saída linear ou em
 blocos 8x8); `ldr:ro` com as relocações também na cópia original do segmento de dados.
@@ -274,11 +286,11 @@ não há janela, `make appimages` e `make windows-exes` **pulam** os jogos de 3D
 ## Testes e como rodar
 
 ```sh
-make test SYS=3ds                       # engine_test (342 programas e as demais verificações: 1.713 sem ROM de jogo) e input_test (precisa do SDL2)
-common/scripts/mutation-check.py 3ds    # verificação por mutação (346 defeitos plantados; veja abaixo o que foi repetido)
+make test SYS=3ds                       # engine_test (342 programas e as demais verificações: 1.770 sem ROM de jogo) e input_test (precisa do SDL2)
+common/scripts/mutation-check.py 3ds    # verificação por mutação (389 defeitos plantados; veja abaixo o que foi repetido)
 python3 systems/3ds/scripts/gen-test-progs.py   # só se mudar os programas (precisa de keystone-engine)
 ```
 
-**Mutações:** a rodada completa de 3/11/2026 (motor mais as comuns do frontend que citam o 3DS) plantou **333 defeitos e pegou os 333**, sem escapes e sem mutações recusadas; as seis que estavam recusadas por texto desatualizado foram reescritas, e as do interpretador de shader, do shader de geometria, do `ptm:u` e da iluminação entraram nela. Depois dela o DSP ganhou mutações (metades de 16 bits, estado de buffer, AAC, pipe 3, contador de quadro e ciclo das regiões) e hoje são **346** (283 do motor e 63 comuns); a rodada filtrada `dsp-` (**35 mutações, todas pegas, sem escapes**) foi repetida, mas **a rodada completa não foi repetida** desde essas mudanças. `main.c` e `layout.c` do 3DS ainda não têm mutações próprias. **Cuidado no Windows:** o `mutation-check.py` precisa de caminho absoluto (um caminho relativo resolve contra o processo pai), e o `input_test` precisa do SDL2 (`pkg-config`), que o ambiente Windows do projeto não tem: lá ele foi compilado à mão com as flags do SDL2 do MinGW.
+**Mutações:** a rodada completa de 3/11/2026 (motor mais as comuns do frontend que citam o 3DS) plantou **333 defeitos e pegou os 333**, sem escapes e sem mutações recusadas; as seis que estavam recusadas por texto desatualizado foram reescritas, e as do interpretador de shader, do shader de geometria, do `ptm:u` e da iluminação entraram nela. Depois dela o DSP ganhou mutações (metades de 16 bits, estado de buffer, AAC, pipe 3, contador de quadro e ciclo das regiões) e hoje são **389** (326 do motor e 63 comuns); as rodadas filtradas `dsp-` (**35 mutações**) e `script-` (**43**) foram repetidas, **todas pegas e sem escapes**, mas **a rodada completa não foi repetida** desde essas mudanças. `main.c` e `layout.c` do 3DS ainda não têm mutações próprias. **Cuidado no Windows:** o `mutation-check.py` precisa de caminho absoluto (um caminho relativo resolve contra o processo pai), e o `input_test` precisa do SDL2 (`pkg-config`), que o ambiente Windows do projeto não tem: lá ele foi compilado à mão com as flags do SDL2 do MinGW.
 
 O `engine_test` confere também as ROMs reais **se** estiverem em `Pokemon-<Jogo>/rom/<arquivo do game.conf>`; sem elas, pula essa parte e diz quantas conferiu.

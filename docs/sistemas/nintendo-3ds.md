@@ -206,6 +206,12 @@ O **modo ponto** (um disparo por vértice de entrada) é o que o X, o Y, o Omega
 entrega os vértices em registradores de uniforme, e o que há aqui (registradores de entrada) é uma aproximação **sem verificação e provavelmente errada**: nenhum jogo os usou. **Não implementados:** névoa, gás, sombras, LOD/mipmaps,
 texturas procedurais e cubemaps.
 
+**Levantamento de uso da GPU (3/11/2026).** Antes de implementar os recursos que faltam, contei o que os jogos pedem: os 8 jogos rodaram 3.000 quadros (A a cada 200, `--clock` fixo, `--trace`) e se
+contaram os valores distintos dos registradores do rastro de cada desenho (46.664 desenhos no X, 46.488 no Y, 39.265 no Omega Ruby, 39.763 no Alpha Sapphire, 29.077 no Sun e no Moon, 33.164 no Ultra Sun
+e no Ultra Moon). **O modo de névoa (bits 0 a 2 do registrador `0xE0`) é 0 em todos eles**: névoa e gás não são usados nas introduções. **A iluminação por fragmento só aparece no X e no Y** (13.380
+desenhos, 29%; o mesmo número de desenhos tem `cull=2`). Os desenhos de sombra, mapa de normais e cubemap **não foram contados** (o rastro não imprime esses registradores) e **só as introduções foram vistas**: o mundo, as
+batalhas e os menus podem pedir outros recursos, então isto serve para ordenar o trabalho, não para descartar nada. Também chama a atenção a parcela de desenhos **sem nenhum fragmento**: 28% no X e no Y, 14% no Omega Ruby, 13% no Alpha Sapphire, 20% no Sun e no Moon e 14% no Ultra Sun e no Ultra Moon. No X e no Y o total (13.027 e 13.018) é próximo ao de desenhos com iluminação (13.380), o que sugere, **sem provar**, que são os modelos 3D que faltam (o Professor Sycamore não aparece na abertura); no Omega Ruby e no Sun os grupos mais frequentes são quadros pequenos de interface (6 vértices, texturas de 64x64 a 128x128), que podem ser legítimos (alfa zero, fora do recorte); não os conferi um a um.
+
 **Som (`dsp.c`)**: o DSP em alto nível roda a cada 160 amostras (32.728 Hz): 24 fontes, PCM8, PCM16 e ADPCM, fila de buffers (até 32), laço, ganhos e
 interpolação linear, volume mestre. **Sem** reverb, atraso, compressor e **sem decodificador AAC**. Quatro correções de 3/11/2026, achadas ao ver o X e o Y parados:
 (1) **os campos de 32 bits das estruturas compartilhadas** (endereço e tamanho dos buffers, posição de reprodução) têm as **duas metades de 16 bits trocadas** no hardware ("u32_dsp": o

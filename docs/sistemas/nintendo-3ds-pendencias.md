@@ -46,7 +46,7 @@ teste e mutação**.
   **Falta:** o Professor Sycamore e os outros modelos com iluminação (`light=1`) ainda geram zero fragmentos em muitos desenhos: o shader de vértices deles foi
   desassemblado (chamadas, bones indexados por `a0`, `LOOP`, `IFU/IFC`) e o interpretador o executa de forma coerente, então a causa provável é a falta da iluminação por
   fragmento e/ou o dado dos vértices; o fundo verde-água do título e o desenho extra de 512x256 da lista do Azahar seguem sem causa. Dump de shader e uniformes: o rastro
-  de GPU (`GPUFROM`/`GPUTO`) imprime `[sh]`, `[shcode]`, `[desc]` e `[unif]` por desenho, e `scratchpad/shdis.py` o desassembla.
+  de GPU (`GPUFROM`/`GPUTO`) imprime `[sh]`, `[shcode]`, `[desc]` e `[unif]` por desenho, e `scratchpad/shdis.py` o desassembla. **Medido em 3/11/2026** (X, quadros 1500 e 1501, com um despejo local dos vértices em coordenadas de recorte, não versionado): dos 12 desenhos com iluminação, **8 geram 0 fragmentos**; nos 6 que listei, o primeiro vértice de 5 sai do shader de vértices com **w negativo** (atrás da câmera, portanto recortado) e em um deles os três vértices do triângulo são **idênticos** (posição colapsada). Isso aponta para as matrizes dos ossos, os atributos de posição ou a câmera desses modelos, **não para o rasterizador**. Próximo passo: comparar as uniformes (`[unif]`) e os atributos desses desenhos com a memória do Azahar na mesma cena.
 - ☐ **P0 – Omega Ruby e Alpha Sapphire: cena 3D/2D de abertura (Birch no palco).** A caixa de diálogo aparece, o fundo fica preto. Verificar se o jogo
   emite desenhos (lista de GX) e se o nosso rasterizador os apaga; se não emite, achar o serviço/estado que falta. Comportamento depende dos segundos
   do relógio (`FIXTIME` para reproduzir).

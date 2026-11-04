@@ -181,7 +181,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
 
 ## 6. Qualidade, testes e verificação (paridade com os outros motores)
 
-- ◐ **P0 – Rodada de mutação completa**: feita em 3/11/2026 com 333 defeitos, todos pegos, sem escapes e sem recusadas (`mutation-check.py 3ds`); depois entraram mutações de DSP (hoje são 389) e só os filtros `dsp-` (35) e `script-` (43), todas pegas, foram repetidos. **Falta:** repetir a rodada completa a cada mudança de
+- ◐ **P0 – Rodada de mutação completa**: feita em 3/11/2026 com 333 defeitos, todos pegos, sem escapes e sem recusadas (`mutation-check.py 3ds`); depois entraram mutações de DSP (hoje são 395) e só os filtros `dsp-` (35), `script-` (43), as 3 do shader (`sh-orcamento-*`, `sh-profundidade`) e as 3 do loader (`loader-unidade-*`), todas pegas, foram repetidos. **Falta:** repetir a rodada completa a cada mudança de
   código e criar mutações para `main.c` e `layout.c` do 3DS.
 - ☐ **P0 – `make test SYS=3ds` e `make test` (todos os sistemas) verdes** e `python common/scripts/verifica-docs.py` limpo antes de cada commit; os
   **60 hashes de `docs/referencia/SHA256SUMS`** dos outros motores continuam iguais (nada em `common/` pode mudar o comportamento dos outros sistemas).
@@ -196,8 +196,15 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
   condicional Thumb), indefinidos em C11 e já corrigidos; nenhum estouro, desalinhamento ou acesso fora do vetor. O GCC do MinGW-w64 não traz o `libubsan`, então aqui ele roda em **modo armadilha**
   (a execução para no erro e o `addr2line` traduz o endereço). **Falta:** ASan e TSan (sem biblioteca no MinGW-w64: fazer no Linux), o UBSan no `input_test`, e mais quadros por jogo (o mundo e as batalhas
   ainda não são alcançados).
-- ☐ **P1 – Fuzz** de entrada não confiável: lista de comandos GX/PICA, tabelas de shader, cabeçalhos NCSD/NCCH/ExeFS/RomFS/3DSX/CRO e pacotes IPC;
-  nada de leitura fora de limites, laço infinito ou memória sem limite.
+- ◐ **P1 – Fuzz** de entrada não confiável (3/11/2026): **a GPU e o leitor de contêiner estão feitos.** O `engine_test` roda 300 listas de comandos determinísticas (um prólogo válido de desenho com mutações: NaN, infinito,
+  valores de canto, registradores e código de shader aleatórios) e `FUZZ_N`/`FUZZ_SEED` rodam campanhas maiores; com o UBSan (`systems/3ds/scripts/ubsan.sh`) foram **30 mil listas em 15
+  sementes** no código final (e outras sementes antes das correções, que foi como os defeitos apareceram). Achou e corrigiu: (1) três famílias de conversão de `float` para inteiro com NaN, infinito ou valor enorme (`raster_triangle`, `depth_to_int`, a amostragem de textura e o `clampf`
+  da iluminação, indefinidas em C); (2) **laços aninhados do shader sem limite global** (cada `LOOP` e `IF` recomeçava o limite de 20.000 instruções: agora há um orçamento de 100.000 por execução);
+  (3) **recursão sem limite** (um `IFU` falso com destino anterior a ele chamava a si mesmo até **estourar a pilha**: agora a profundidade máxima é 32). O fuzz do **contêiner** (`FUZZ_CN`: 150 imagens
+  por padrão, mutações nos cabeçalhos NCSD, NCCH, ExHeader, ExeFS e RomFS, truncamento, e depois consulta ao RomFS, carga do processo e execução do código) rodou **16.500 imagens em 11 sementes** sob o
+  UBSan e achou (4) o **deslocamento da unidade de mídia** (`0x200 << flags[6]`, com o byte vindo da imagem até 255; deslocar por 32 ou mais é indefinido): agora acima de 12 a imagem é recusada com
+  mensagem. Seis mutações novas e quatro testes.
+  **Falta:** 3DSX, CRO e pacotes IPC, a fila de comandos do GSP (comandos GX), e ASan para pegar leitura fora de limites (sem biblioteca no MinGW-w64: fazer no Linux).
 - ☐ **P1 – Cobertura de linhas e de ramos** do motor medida e publicada, com meta por módulo.
 - ☐ **P1 – Teste de regressão por cena**: hash do quadro (em pontos fixos de cada jogo) comparado a um arquivo de referência; falha se mudar sem
   justificativa.

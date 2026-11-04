@@ -333,6 +333,19 @@ static void test_container(void) {
   /* ROM dentro de outro arquivo (o que o .exe e o AppImage vão usar): deslocamento e tamanho */
   memcpy(img + 0x100, "NCSD", 4);
   memcpy(img + NCCH_AT + 0x100, "NCCH", 4);
+  /* o deslocamento da unidade de mídia (flags[6]) vem da imagem: acima de 12 é recusado em vez de deslocar por 32 ou mais (indefinido em C) */
+  img[0x188 + 6] = 0x20;
+  write_file(path, img, IMG_SIZE);
+  n3ds_init(n);
+  CHECK(!ncch_parse(n, path, 0, 0, err, sizeof err) && strstr(err, "unidade de mídia"), "NCSD com unidade de mídia absurda é recusado: %s", err);
+  n3ds_free(n);
+  img[0x188 + 6] = 0;
+  img[NCCH_AT + 0x188 + 6] = 0x20;
+  write_file(path, img, IMG_SIZE);
+  n3ds_init(n);
+  CHECK(!ncch_parse(n, path, 0, 0, err, sizeof err) && strstr(err, "unidade de mídia"), "NCCH com unidade de mídia absurda é recusado: %s", err);
+  n3ds_free(n);
+  img[NCCH_AT + 0x188 + 6] = 0;
   uint8_t *wrapped = calloc(1, IMG_SIZE + 0x1234);
   memset(wrapped, 0xEE, 0x1234);
   memcpy(wrapped + 0x1234, img, IMG_SIZE);
@@ -1099,6 +1112,21 @@ static void test_services(void) {
     SHT("LOOP com init e passo (aL = 1 e 3)", 12, 22, 32, 42, SH_FLOW(0x29, 1, 0), SH_A(0x00, RT(0), C(0), RT(0), 0, 3), SH_MOV(0, RT(0), 0, 0), SH_END);
     SP.vs.ints[0] = 0x000005;                                                   /* count 5: seis voltas */
     SHT("LOOP: o laço roda count + 1 vezes", 6, 12, 18, 24, SH_FLOW(0x29, 1, 0), SH_A(0x00, RT(0), V(0), RT(0), 0, 0), SH_MOV(0, RT(0), 0, 0), SH_END);
+    { /* quatro laços aninhados de 256 voltas (4 bilhões de voltas) têm de terminar: o orçamento de passos corta a execução, e o MOV depois deles não chega a rodar */
+      uint32_t ints_ = SP.vs.ints[0], ints1_ = SP.vs.ints[1], ints2_ = SP.vs.ints[2], ints3_ = SP.vs.ints[3];
+      SP.vs.ints[0] = SP.vs.ints[1] = SP.vs.ints[2] = SP.vs.ints[3] = 0xFF;
+      clock_t t_ = clock();
+      SHT("o orçamento de passos corta laços aninhados sem fim", 0, 0, 0, 0, SH_FLOW(0x29, 8, 0), SH_FLOW(0x29, 7, 0) | (1u << 22), SH_FLOW(0x29, 6, 0) | (2u << 22), SH_FLOW(0x29, 5, 0) | (3u << 22),
+          SH_A(0x00, RT(0), V(0), RT(0), 0, 0), SH_NOP, SH_NOP, SH_NOP, SH_NOP, SH_MOV(0, RT(0), 0, 0), SH_END);
+      CHECK((double)(clock() - t_) / CLOCKS_PER_SEC < 2.0, "shader: o orçamento de passos faz o programa sem fim terminar em menos de 2 s");
+      SP.vs.ints[0] = ints_; SP.vs.ints[1] = ints1_; SP.vs.ints[2] = ints2_; SP.vs.ints[3] = ints3_;
+    }
+    { /* um IFU falso cujo "senão" volta para o próprio IFU recursaria para sempre: a profundidade máxima corta e o programa termina sem estourar a pilha (o MOV depois dele não roda) */
+      uint32_t bools_ = SP.vs.bools;
+      SP.vs.bools = 0;
+      SHT("a profundidade máxima corta o IF que chama a si mesmo", 0, 0, 0, 0, SH_NOP, SH_FLOW(0x27, 0, 2), SH_MOV(0, V(0), 0, 0), SH_END);
+      SP.vs.bools = bools_;
+    }
     SHT("BREAK sai do laço na primeira volta", 1, 2, 3, 4, SH_FLOW(0x29, 2, 0), SH_A(0x00, RT(0), V(0), RT(0), 0, 0), (0x20u << 26), SH_MOV(0, RT(0), 0, 0), SH_END);
     SHT("BREAKC com a condição verdadeira sai do laço", 1, 2, 3, 4, SH_CMP(2, 4, V(0), V(1)), SH_FLOW(0x29, 3, 0), SH_A(0x00, RT(0), V(0), RT(0), 0, 0), SH_FLOW(0x23, 0, 0) | SH_COND(2, 1, 0), SH_MOV(0, RT(0), 0, 0), SH_END);
     SHT("BREAKC com a condição falsa não sai", 6, 12, 18, 24, SH_CMP(2, 4, V(0), V(1)), SH_FLOW(0x29, 3, 0), SH_A(0x00, RT(0), V(0), RT(0), 0, 0), SH_FLOW(0x23, 0, 0) | SH_COND(2, 0, 0), SH_MOV(0, RT(0), 0, 0), SH_END);
@@ -2142,6 +2170,148 @@ static void test_script(void) {
   }
 }
 
+/* ---------------------------------------------------------------- fuzz: entrada não confiável (listas de comandos da GPU, shaders), determinístico */
+static uint64_t fz_s = 0x9E3779B97F4A7C15ull;
+static uint32_t fz_rand(void) { fz_s ^= fz_s << 13; fz_s ^= fz_s >> 7; fz_s ^= fz_s << 17; return (uint32_t)(fz_s >> 16); }
+
+/* o valor original na maior parte das vezes; no resto, um valor de canto (nada, tudo, um bit, NaN e infinito em ponto flutuante de 24 e de 32 bits) */
+static uint32_t fz_val(uint32_t base) {
+  switch (fz_rand() % 16) {
+  case 0: return fz_rand();
+  case 1: return base ^ (1u << (fz_rand() % 32));
+  case 2: return 0;
+  case 3: return 0xFFFFFFFFu;
+  case 4: return 0x7FC00000u;           /* NaN de 32 bits */
+  case 5: return 0x7F800000u;           /* infinito de 32 bits */
+  case 6: return 0x80000000u;
+  case 7: return 0x007F8001u;           /* NaN de 24 bits (expoente cheio, mantissa não nula) */
+  case 8: return 0x007F0000u;           /* infinito de 24 bits */
+  case 9: return fz_rand() & 0xFFFFu;
+  default: return base;
+  }
+}
+
+static void test_fuzz_gpu(void) {
+  enum { LIST = 0x0B010000, LISTSZ = 0x10000, ITER_PADRAO = 300 };
+  /* FUZZ_N (listas) e FUZZ_SEED (semente) permitem rodar uma campanha maior sob o UBSan (systems/3ds/scripts/ubsan.sh); o padrão é curto e fixo */
+  const int ITER = getenv("FUZZ_N") ? atoi(getenv("FUZZ_N")) : ITER_PADRAO;
+  if (getenv("FUZZ_SEED")) fz_s ^= (uint64_t)strtoull(getenv("FUZZ_SEED"), NULL, 10) * 0x2545F4914F6CDD1Dull;
+  static uint8_t lbuf[LISTSZ] __attribute__((aligned(4096)));
+  N3DS *n = &g_n;
+  CHECK(n3ds_init(n), "fuzz: init");
+  n3ds_map_kernel_pages(n);
+  mem_map(n, LIST, lbuf, sizeof lbuf, PERM_R | PERM_W);
+  uint32_t *w = (uint32_t *)lbuf;
+  #define F24(f) ({ float f_ = (f); uint32_t b_; memcpy(&b_, &f_, 4); (b_ >> 31 << 23) | ((((b_ >> 23) & 0xFF) - 127 + 63) << 16) | ((b_ >> 7) & 0xFFFF); })
+  clock_t t0 = clock();
+  double worst = 0;
+  for (int it = 0; it < ITER; it++) {
+    clock_t ti = clock();
+    int nw = 0;
+    #define PUSH(val, id) do { uint32_t id_ = (id), v_ = (val); if (fz_rand() % 5 == 0) v_ = fz_val(v_); if (nw < LISTSZ / 4 - 8) { w[nw++] = v_; w[nw++] = id_ | (0xFu << 16); } } while (0)
+    /* a contagem de vértices fica fora das mutações: até 65.536 vértices rodando um shader aleatório são trabalho legítimo (e lento); os valores maiores já são recusados por count > 65536 */
+    #define PUSHN(val, id) do { w[nw++] = (val); w[nw++] = (id) | (0xFu << 16); } while (0)
+    PUSH(0x03000000, 0x11D); PUSH(0x03006000, 0x11C);
+    PUSH((15u << 12) | 16, 0x11E); PUSH(0, 0x117); PUSH(2, 0x116);
+    PUSH(0xF, 0x113); PUSH(3, 0x115); PUSH(3, 0x102); PUSH(0xF00, 0x107); PUSH(0, 0x100);
+    PUSH(F24(8.0f), 0x41); PUSH(F24(8.0f), 0x43); PUSH(0, 0x68); PUSH(1, 0x6D); PUSH(F24(0.5f), 0x4E); PUSH(F24(-1.0f), 0x4D);
+    PUSH(fz_rand() % 3, 0x40); PUSH(2, 0x4F); PUSH(0x03020100, 0x50); PUSH(0x0B0A0908, 0x51);
+    PUSH(fz_rand() & 0x11111, 0x80);                          /* texturas ligadas ao acaso */
+    PUSH(0x03008000, 0x81); PUSH(0x00100010, 0x82); PUSH(fz_rand() % 14, 0x8E); PUSH(0x03010000, 0x85);
+    for (int st = 0; st < 6; st++) { static const int B[6] = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8}; PUSH(st ? 0x000F000F : 0, B[st]); PUSH(0, B[st] + 1); PUSH(0, B[st] + 2); PUSH(0, B[st] + 4); }
+    PUSH(0x03008000, 0x200); PUSH(0xFF, 0x201); PUSH(1u << 28, 0x202);
+    PUSH(0, 0x203); PUSH(0x10, 0x204); PUSH((2u << 28) | (32u << 16), 0x205);
+    PUSH(1, 0x242); PUSH(0x10, 0x2BB); PUSH(0, 0x2BA); PUSH(0, 0x25E);
+    /* uniformes de ponto flutuante: modo float24 (3 palavras) ou float32 (4), com valores de canto */
+    PUSH(fz_rand() % 2 ? 0x80000000u | (fz_rand() % 96) : (fz_rand() % 96), 0x2C0);
+    for (int k = 0; k < 12; k++) PUSH(fz_rand() % 3 ? F24((float)(int)(fz_rand() % 200) - 100.0f) : fz_rand(), 0x2C1);
+    PUSH(fz_rand() & 0xFFFFu, 0x2B0);                         /* uniformes booleanos e inteiros */
+    for (int k = 0; k < 4; k++) PUSH(fz_rand(), 0x2B1 + k);
+    /* o programa: instruções ao acaso (inclui laços, desvios, chamadas) mais um END */
+    PUSH(0, 0x2CB);
+    for (int k = 0; k < 24; k++) PUSH(fz_rand() % 4 ? (fz_rand() & 0xFFFFFFFFu) : (0x22u << 26), 0x2CC);
+    PUSH(0x22u << 26, 0x2CC);
+    PUSH(0, 0x2D5); for (int k = 0; k < 16; k++) PUSH(fz_rand(), 0x2D6);
+    PUSH(fz_rand() % 40, 0x2BA); PUSH(fz_rand() % 8, 0x2BB);
+    /* escritas soltas em registradores ao acaso (as mutações dos pontos acima já cobrem os valores) */
+    for (int k = 0, m = (int)(fz_rand() % 24); k < m; k++) PUSH(fz_rand(), fz_rand() % 0x300);
+    PUSHN(fz_rand() % 100, 0x228); PUSHN(fz_rand() % 8, 0x22A); PUSHN(1, 0x22E);
+    PUSHN(fz_rand() % 100, 0x228); PUSHN(0, 0x22A); PUSHN(1, 0x22F);
+    #undef PUSH
+    #undef PUSHN
+    float vb[64];
+    for (int k = 0; k < 64; k++) vb[k] = fz_rand() % 5 ? (float)(int)(fz_rand() % 40) / 8.0f - 2.0f : (float)(int)fz_rand();
+    sys_write(n, 0x1F040000, vb, sizeof vb);
+    pica_process_list(n, LIST, (uint32_t)nw * 4);
+    double dt = (double)(clock() - ti) / CLOCKS_PER_SEC;
+    if (getenv("FUZZ_TIMES") && dt > 0.3 && n->gpu) { const Pica *g = n->gpu; printf("  [fuzz] regs: fbdim=%08X count=%u first=%u view=%08X,%08X scissor=%08X,%08X gs=%08X fragmentos=%u\n", g->regs[0x11E], g->regs[0x228], g->regs[0x22A], g->regs[0x41], g->regs[0x43], g->regs[0x66], g->regs[0x67], g->regs[0x229], g->frags); }
+    pica_free(n);
+    if (dt > worst) worst = dt;
+    if (getenv("FUZZ_TIMES") && dt > 0.3) printf("  [fuzz] lista %d: %.2f s (%d palavras)\n", it, dt, nw);
+  }
+  #undef F24
+  double total = (double)(clock() - t0) / CLOCKS_PER_SEC;
+  CHECK(worst < 5.0, "fuzz da GPU: nenhuma lista levou mais de 5 s (a pior levou %.2f s)", worst);
+  CHECK(total < 20.0 * (ITER / 300.0 + 1), "fuzz da GPU: %d listas em %.1f s", ITER, total);
+  n3ds_free(n);
+}
+
+/* fuzz do leitor de contêiner: a imagem sintética com bytes de cabeçalho trocados (ou truncada) tem de ser aceita ou recusada com mensagem, sem travar nem cair, e, se aceita, o RomFS, a carga do
+ * processo e a execução de poucas instruções do código (que pode ter virado lixo) também */
+static void fz_mutate_image(uint8_t *img) {
+  static const struct { uint32_t lo, len; } R[] = {{0, 0x200}, {0x100, 0x100}, {NCCH_AT, 0x200}, {NCCH_AT + 0x100, 0x100}, {NCCH_AT + 0x200, 0x400}, {NCCH_AT + 0x600, 0x400},
+                                                  {NCCH_AT + 0xA00, 0x200}, {NCCH_AT + 0x4000, 0x200}, {NCCH_AT + 0x5000, 0x180}};
+  int k = 1 + (int)(fz_rand() % 6);
+  for (int i = 0; i < k; i++) {
+    uint32_t pos;
+    if (fz_rand() % 8 == 0) pos = fz_rand() % IMG_SIZE;
+    else { uint32_t r = fz_rand() % (sizeof R / sizeof R[0]); pos = R[r].lo + fz_rand() % R[r].len; }
+    if (pos + 4 > IMG_SIZE) continue;
+    static const uint32_t SPECIAL[] = {0, 0xFFFFFFFFu, 0x80000000u, 0x7FFFFFFFu, 0x00000001u, 0xFFFFFFFEu, 0x00010000u, 0x20000000u};
+    if (fz_rand() % 2) img[pos] = (uint8_t)(fz_rand() % 3 == 0 ? fz_rand() : fz_rand() % 3 == 0 ? 0xFF : 0);
+    else { uint32_t v = fz_rand() % 3 ? SPECIAL[fz_rand() % (sizeof SPECIAL / sizeof SPECIAL[0])] : fz_rand(); memcpy(img + (pos & ~3u), &v, 4); }
+  }
+}
+
+static void test_fuzz_container(void) {
+  const int ITER = getenv("FUZZ_CN") ? atoi(getenv("FUZZ_CN")) : 150;
+  if (getenv("FUZZ_SEED")) fz_s ^= (uint64_t)strtoull(getenv("FUZZ_SEED"), NULL, 10) * 0x9E3779B97F4A7C15ull;
+  const char *path = "build/3ds/fuzz_img.tmp";
+  N3DS *n = &g_n;
+  uint8_t *base = build_image(), *img = malloc(IMG_SIZE);
+  int ok = 0, recusadas = 0;
+  double worst = 0;
+  for (int it = 0; it < ITER; it++) {
+    memcpy(img, base, IMG_SIZE);
+    fz_mutate_image(img);
+    size_t sz = fz_rand() % 8 == 0 ? (size_t)(fz_rand() % IMG_SIZE) : IMG_SIZE;
+    write_file(path, img, sz);
+    clock_t ti = clock();
+    char err[200] = "";
+    if (!n3ds_init(n)) { CHECK(0, "fuzz do contêiner: init"); break; }
+    if (ncch_parse(n, path, 0, 0, err, sizeof err)) {
+      ok++;
+      RomfsEntry e;
+      uint8_t buf[64];
+      static const char *const P[] = {"/", "/hello.txt", "/dir", "/dir/a.bin", "/nope"};
+      for (size_t q = 0; q < sizeof P / sizeof P[0]; q++) if (romfs_lookup(n, P[q], &e) && !e.is_dir) romfs_read(n, &e, fz_rand() % 8, buf, sizeof buf);
+      uint32_t bytes = 0;
+      romfs_count(n, &bytes);
+      if (ncch_load_process(n, err, sizeof err)) for (int s = 0; s < 3 && !n->exited; s++) kernel_run(n, 20000);
+    } else {
+      recusadas++;
+      if (!err[0]) { CHECK(0, "fuzz do contêiner: imagem recusada sem mensagem (iteração %d)", it); }
+    }
+    n3ds_free(n);
+    double dt = (double)(clock() - ti) / CLOCKS_PER_SEC;
+    if (dt > worst) worst = dt;
+  }
+  CHECK(worst < 5.0, "fuzz do contêiner: nenhuma imagem levou mais de 5 s (a pior levou %.2f s)", worst);
+  CHECK(ok + recusadas == ITER, "fuzz do contêiner: toda imagem foi aceita ou recusada (%d aceitas, %d recusadas)", ok, recusadas);
+  free(base); free(img);
+  remove(path);
+}
+
 int main(void) {
   printf("== 3ds: engine_test\n");
   test_memory();
@@ -2150,6 +2320,8 @@ int main(void) {
   test_services();
   test_programs();
   test_script();
+  test_fuzz_gpu();
+  test_fuzz_container();
   test_real_roms();
   printf("%d verificações, %d falha(s)\n", checks, fails);
   return fails ? 1 : 0;

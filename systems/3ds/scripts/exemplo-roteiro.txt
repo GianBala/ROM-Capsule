@@ -1,0 +1,36 @@
+# Exemplo de roteiro do --headless (o formato completo está no começo de systems/3ds/src/script.h).
+#
+#   pokex ROM.3ds --headless --roteiro exemplo-roteiro.txt --falha falha.ppm
+#
+# Cada passo termina quando as ações pontuais acabam e todas as condições valem. Se isso não acontece em "limite" quadros
+# (600 por padrão), o passo falha, a tela dele vai para o arquivo de --falha e o programa sai com 1. No fim sai uma lista
+# dos passos feitos, com os quadros que cada um levou, e a primeira falha.
+#
+# As referências de imagem ("espera tela REF.ppm ...") são capturas do próprio jogo (--shot) e por isso ficam FORA do
+# repositório, junto das ROMs (a pasta 3ds/ é ignorada pelo git); este exemplo usa só o que não depende delas.
+
+passo o-jogo-sobe
+  espera quadros 300
+
+passo avanca-ate-a-tela-mudar
+  spam a 40                  # aperta A por 6 quadros a cada 40, enquanto espera
+  espera mudou               # a tela de cima ou a de baixo difere da do início do passo
+  limite 3000
+  captura mudou.ppm          # a tela no instante em que o passo termina
+
+# Exemplos de outras condições (troque os endereços e valores pelos do jogo que estiver medindo):
+#
+# passo espera-um-valor-na-memoria
+#   espera mem 0x00640A34 >= 0x00100000 0xFFFF0000   # os 32 bits do endereço, com máscara
+#
+# passo caixa-de-texto
+#   spam a 40
+#   espera tela refs/caixa.ppm 20 170 360 60 4        # recorte X Y L A do --shot, diferença média de até 4 por canal
+#   limite 1200
+#
+# passo tela-parada
+#   espera parada 30                                  # a tela inteira sem mudar por 30 quadros
+#
+# passo toca-na-tela-de-baixo
+#   toca 160 120 6
+#   espera nao tela refs/menu.ppm 0 240 400 240 2     # "nao" inverte a condição

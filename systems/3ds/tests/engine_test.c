@@ -10,6 +10,7 @@
 
 #include "n3ds.h"
 #include "pica.h"
+#include "script.h"
 #include "engine_progs.h"
 
 static int checks, fails;
@@ -1882,6 +1883,265 @@ static void test_real_roms(void) {
   printf("  ROMs reais conferidas: %d de %d%s\n", seen, (int)(sizeof GAMES / sizeof *GAMES), seen ? "" : " (nenhuma em Pokemon-<Jogo>/rom/: esta parte foi pulada)");
 }
 
+/* ---------------------------------------------------------------- roteiro de jogo (script.c): passos com condição, sobre uma fonte falsa de memória e de tela */
+typedef struct { int frame; } RotFake; /* quadros já rodados quando o roteiro olha */
+static char rot_shot_path[8][256];
+static int rot_shots;
+
+/* a memória: 0x1000 muda de 0x00AB0001 para 0x00AB0042 no quadro 40; 0x1004 é o número do quadro */
+static uint32_t rf_mem(void *u, uint32_t a) {
+  const RotFake *f = u;
+  if (a == 0x1000) return f->frame >= 40 ? 0x00AB0042u : 0x00AB0001u;
+  if (a == 0x1004) return (uint32_t)f->frame;
+  return 0;
+}
+static uint32_t rot_px(int x, int y, int blue) { return (uint32_t)(x & 255) | ((uint32_t)(y & 255) << 8) | ((uint32_t)blue << 16); }
+/* a tela: um padrão que depende da posição, com o azul em 10 até o quadro 24, 50 do 25 ao 69 e 90 daí em diante */
+static void rf_screen(void *u, uint32_t *px) {
+  const RotFake *f = u;
+  int blue = f->frame < 25 ? 10 : f->frame < 70 ? 50 : 90;
+  for (int y = 0; y < ROT_H; y++) for (int x = 0; x < ROT_W; x++) px[y * ROT_W + x] = rot_px(x, y, blue);
+}
+static void rf_shot(void *u, const char *path) { (void)u; if (rot_shots < 8) snprintf(rot_shot_path[rot_shots], sizeof rot_shot_path[0], "%s", path); rot_shots++; }
+static uint32_t rf_button(const char *n) { return !strcmp(n, "a") ? 1u : !strcmp(n, "b") ? 2u : !strcmp(n, "start") ? 8u : 0u; }
+
+static void rot_write_ref(const char *path, int blue) {
+  FILE *f = fopen(path, "wb");
+  if (!f) return;
+  fprintf(f, "P6\n%d %d\n255\n", ROT_W, ROT_H);
+  for (int y = 0; y < ROT_H; y++) for (int x = 0; x < ROT_W; x++) { uint32_t p = rot_px(x, y, blue); fputc((int)(p & 255), f); fputc((int)((p >> 8) & 255), f); fputc((int)((p >> 16) & 255), f); }
+  fclose(f);
+}
+
+static Script *rot_parse(const char *text) {
+  char err[300];
+  Script *s = script_parse(text, "build/3ds", rf_button, err, sizeof err);
+  if (!s) printf("  (roteiro de teste recusado: %s)\n", err);
+  return s;
+}
+
+/* roda o roteiro até acabar ou falhar; devolve o estado e deixa em f->frame o quadro do último tick */
+static int rot_run(Script *s, RotFake *f, int max, RotInput *log) {
+  RotSource src = {rf_mem, rf_screen, rf_shot, f};
+  int st = ROT_RUNNING;
+  for (f->frame = 0; f->frame < max; f->frame++) {
+    RotInput in;
+    st = script_tick(s, &src, &in);
+    if (log) log[f->frame] = in;
+    if (st != ROT_RUNNING) break;
+  }
+  return st;
+}
+
+static bool rot_err_has(const char *text, const char *needle) {
+  char err[300] = "";
+  Script *s = script_parse(text, "build/3ds", rf_button, err, sizeof err);
+  if (s) { script_free(s); return false; }
+  return strstr(err, needle) != NULL;
+}
+
+static void test_script(void) {
+  rot_write_ref("build/3ds/rot_ref50.ppm", 50);
+  rot_write_ref("build/3ds/rot_ref52.ppm", 52);
+  rot_write_ref("build/3ds/rot_ref10.ppm", 10);
+  RotFake f = {0};
+  RotInput log[700];
+
+  /* ---- análise do texto: cada erro diz a linha e o motivo */
+  CHECK(rot_err_has("passo a\nvoa 1\n", "linha 2") && rot_err_has("passo a\nvoa 1\n", "'voa'"), "roteiro: diretiva desconhecida é recusada com a linha");
+  CHECK(rot_err_has("espera quadros 5\n", "fora de um passo"), "roteiro: diretiva antes do primeiro passo é recusada");
+  CHECK(rot_err_has("# só comentário\n\n", "nenhum passo"), "roteiro: roteiro sem passo é recusado");
+  CHECK(rot_err_has("passo a\nlimite x\n", "limite"), "roteiro: número inválido é recusado");
+  CHECK(rot_err_has("passo a\nlimite 0\n", "limite"), "roteiro: limite zero é recusado");
+  CHECK(rot_err_has("passo a\naperta z\n", "botão 'z'"), "roteiro: botão desconhecido é recusado");
+  CHECK(rot_err_has("passo a\nspam a 4 4\n", "menor que o período"), "roteiro: spam cujo aperto não cabe no período é recusado");
+  CHECK(rot_err_has("passo a\naperta a 10\nlimite 5\n", "limite (5)"), "roteiro: limite menor que a ação é recusado");
+  CHECK(rot_err_has("passo a\ntoca 320 0\n", "319,239"), "roteiro: toque fora da tela é recusado");
+  CHECK(rot_err_has("passo a\nespera mem 0x10 ~~ 1\n", "operador"), "roteiro: operador de memória desconhecido é recusado");
+  CHECK(rot_err_has("passo a\nespera tela rot_ref50.ppm 390 0 20 10 0\n", "fora da tela"), "roteiro: recorte que sai da tela é recusado");
+  CHECK(rot_err_has("passo a\nespera tela nao_existe.ppm 0 0 10 10 0\n", "referência"), "roteiro: referência inexistente é recusada");
+  {
+    FILE *w = fopen("build/3ds/rot_pequeno.ppm", "wb");
+    if (w) { fputs("P6\n4 4\n255\n", w); for (int i = 0; i < 48; i++) fputc(0, w); fclose(w); }
+    CHECK(rot_err_has("passo a\nespera tela rot_pequeno.ppm 0 0 2 2 0\n", "400x480"), "roteiro: referência que não é um --shot de 400x480 é recusada");
+  }
+
+  {
+    Script *b1 = rot_parse("passo a\nespera tela rot_ref50.ppm 380 470 20 10 0\n"); /* o recorte pode encostar na borda (x + largura = 400, y + altura = 480) */
+    CHECK(b1 != NULL, "roteiro: um recorte que termina exatamente na borda da tela é aceito");
+    script_free(b1);
+  }
+
+  /* ---- quadros e ordem dos passos */
+  {
+    Script *s = rot_parse("passo p1\nespera quadros 5\npasso p2\nespera quadros 3\n");
+    int st = s ? rot_run(s, &f, 100, NULL) : -1;
+    CHECK(st == ROT_DONE && script_steps_done(s) == 2 && script_steps_total(s) == 2, "roteiro: dois passos por quadros terminam");
+    CHECK(script_step_frames(s, 0) == 5 && script_step_frames(s, 1) == 3 && script_step_frames(s, 2) == -1, "roteiro: cada passo leva os quadros pedidos (%d e %d)", s ? script_step_frames(s, 0) : -1, s ? script_step_frames(s, 1) : -1);
+    CHECK(f.frame == 8, "roteiro: o segundo passo começa no quadro em que o primeiro acaba (terminou no quadro %d)", f.frame);
+    script_free(s);
+  }
+  {
+    Script *s = rot_parse("passo vazio\npasso b\nespera quadros 2\n");
+    int st1 = ROT_RUNNING;
+    if (s) { RotSource src = {rf_mem, rf_screen, rf_shot, &f}; RotInput in; f.frame = 0; st1 = script_tick(s, &src, &in); }
+    CHECK(st1 == ROT_RUNNING && script_steps_done(s) == 1 && script_step_frames(s, 0) == 0, "roteiro: passo sem condição nem ação termina na hora e o seguinte já começa");
+    script_free(s);
+  }
+
+  /* ---- memória do jogo: cada operador */
+  {
+    struct { const char *line; int expect; const char *what; } m[] = {
+      {"espera mem 0x1000 == 0x00AB0042", 40, "=="},
+      {"espera mem 0x1000 == 0x42 0xFF", 40, "== com máscara"},
+      {"espera mem 0x1000 != 0x00AB0001", 40, "!="},
+      {"espera mem 0x1000 >= 0x00AB0042", 40, ">="},
+      {"espera mem 0x1000 <= 0x00AB0001", 0, "<= (já vale no quadro 0)"},
+      {"espera mem 0x1000 & 0x40", 40, "& (todos os bits ligados)"},
+      {"espera mem 0x1004 >= 12", 12, ">= no contador de quadros"},
+      {"espera nao mem 0x1000 == 0x00AB0001", 40, "nao"},
+    };
+    for (size_t i = 0; i < sizeof m / sizeof m[0]; i++) {
+      char text[200];
+      snprintf(text, sizeof text, "passo m\n%s\n", m[i].line);
+      Script *s = rot_parse(text);
+      int st = s ? rot_run(s, &f, 100, NULL) : -1;
+      CHECK(st == ROT_DONE && script_step_frames(s, 0) == m[i].expect, "roteiro: memória %s termina no quadro %d (veio %d, estado %d)", m[i].what, m[i].expect, s ? script_step_frames(s, 0) : -1, st);
+      script_free(s);
+    }
+    Script *s = rot_parse("passo m\nlimite 100\nespera mem 0x1000 & 0x03\n"); /* 0x42 & 3 = 2 e 0x01 & 3 = 1: nunca os dois bits */
+    CHECK(s && rot_run(s, &f, 300, NULL) == ROT_FAILED, "roteiro: '&' exige todos os bits de VALOR, não só um");
+    script_free(s);
+  }
+
+  /* ---- recorte da tela contra um --shot de referência */
+  {
+    Script *s = rot_parse("passo t\nespera tela rot_ref50.ppm 100 300 50 40 0\n");
+    int st = s ? rot_run(s, &f, 200, NULL) : -1;
+    CHECK(st == ROT_DONE && script_step_frames(s, 0) == 25, "roteiro: o recorte exato vale a partir do quadro em que a tela vira o padrão da referência (quadro %d)", s ? script_step_frames(s, 0) : -1);
+    script_free(s);
+    s = rot_parse("passo t\nespera nao tela rot_ref50.ppm 100 300 50 40 0\n");
+    CHECK(s && rot_run(s, &f, 200, NULL) == ROT_DONE && script_step_frames(s, 0) == 0, "roteiro: 'nao tela' vale enquanto a tela é outra");
+    script_free(s);
+    s = rot_parse("passo t\nlimite 60\nespera tela rot_ref52.ppm 100 300 50 40 0.6\n"); /* diferença média 2/3 = 0,67 por canal */
+    int st2 = s ? rot_run(s, &f, 200, NULL) : -1;
+    CHECK(st2 == ROT_FAILED && strstr(script_fail_message(s), "diferença média 0.7") != NULL, "roteiro: tolerância 0,6 recusa uma diferença de 0,67 e a falha diz o valor (%s)", s ? script_fail_message(s) : "");
+    script_free(s);
+    s = rot_parse("passo t\nlimite 60\nespera tela rot_ref52.ppm 100 300 50 40 0.7\n");
+    CHECK(s && rot_run(s, &f, 200, NULL) == ROT_DONE && script_step_frames(s, 0) == 25, "roteiro: tolerância 0,7 aceita a diferença de 0,67");
+    script_free(s);
+    s = rot_parse("passo t\nlimite 30\nespera tela rot_ref10.ppm 100 300 50 40 0\n"); /* a tela é o padrão da referência só até o quadro 24, e o passo já começa nele */
+    CHECK(s && rot_run(s, &f, 200, NULL) == ROT_DONE && script_step_frames(s, 0) == 0, "roteiro: o recorte confere o quadro atual, não o do início do passo");
+    script_free(s);
+  }
+
+  /* ---- tela parada e tela que mudou */
+  {
+    Script *s = rot_parse("passo a\nespera quadros 20\npasso b\nespera parada 10\n"); /* o passo b começa no quadro 20; a tela muda no 25 e zera a contagem */
+    int st = s ? rot_run(s, &f, 200, NULL) : -1;
+    CHECK(st == ROT_DONE && script_step_frames(s, 1) == 15, "roteiro: a tela que muda zera a contagem de parada (levou %d quadros, esperado 15)", s ? script_step_frames(s, 1) : -1);
+    script_free(s);
+    s = rot_parse("passo a\nespera quadros 10\npasso b\nespera mudou\n");
+    st = s ? rot_run(s, &f, 200, NULL) : -1;
+    CHECK(st == ROT_DONE && script_step_frames(s, 1) == 15, "roteiro: 'mudou' vale quando a tela difere da do início do passo (levou %d quadros, esperado 15)", s ? script_step_frames(s, 1) : -1);
+    script_free(s);
+    s = rot_parse("passo a\nlimite 12\nespera mudou\n"); /* a tela só muda no quadro 25 */
+    CHECK(s && rot_run(s, &f, 200, NULL) == ROT_FAILED, "roteiro: 'mudou' não vale com a tela igual");
+    script_free(s);
+    s = rot_parse("passo a\nespera mudou\npasso b\nespera mudou\n"); /* a tela muda no quadro 25 e no 70: o passo b não herda o 'mudou' do a */
+    st = s ? rot_run(s, &f, 200, NULL) : -1;
+    CHECK(st == ROT_DONE && script_step_frames(s, 0) == 25 && script_step_frames(s, 1) == 45, "roteiro: cada passo compara com a tela do seu próprio início (%d e %d quadros, esperado 25 e 45)", s ? script_step_frames(s, 0) : -1, s ? script_step_frames(s, 1) : -1);
+    script_free(s);
+  }
+
+  /* ---- entrada: aperta, toca e spam */
+  {
+    Script *s = rot_parse("passo a\naperta a 3\nespera quadros 5\n");
+    int st = s ? rot_run(s, &f, 100, log) : -1;
+    CHECK(st == ROT_DONE && log[0].keys == 1 && log[1].keys == 1 && log[2].keys == 1 && log[3].keys == 0 && log[4].keys == 0, "roteiro: 'aperta a 3' segura o botão por 3 quadros e solta");
+    script_free(s);
+    s = rot_parse("passo a\naperta start 4\n");
+    st = s ? rot_run(s, &f, 100, log) : -1;
+    CHECK(st == ROT_DONE && script_step_frames(s, 0) == 4 && log[3].keys == 8, "roteiro: passo só com ação termina quando a ação acaba (%d quadros)", s ? script_step_frames(s, 0) : -1);
+    script_free(s);
+    s = rot_parse("passo a\naperta b\nespera quadros 10\n");
+    st = s ? rot_run(s, &f, 100, log) : -1;
+    CHECK(st == ROT_DONE && log[5].keys == 2 && log[6].keys == 0, "roteiro: o aperto padrão dura 6 quadros");
+    script_free(s);
+    s = rot_parse("passo a\nspam b 4 2\nespera quadros 10\n");
+    st = s ? rot_run(s, &f, 100, log) : -1;
+    const uint32_t want[10] = {2, 2, 0, 0, 2, 2, 0, 0, 2, 2};
+    bool same = st == ROT_DONE;
+    for (int i = 0; i < 10; i++) if (log[i].keys != want[i]) same = false;
+    CHECK(same, "roteiro: 'spam b 4 2' aperta 2 quadros a cada 4");
+    script_free(s);
+    s = rot_parse("passo a\ntoca 10 20 3\nespera quadros 6\n");
+    st = s ? rot_run(s, &f, 100, log) : -1;
+    CHECK(st == ROT_DONE && log[0].touch && log[0].x == 10 && log[0].y == 20 && log[2].touch && !log[3].touch, "roteiro: 'toca 10 20 3' toca nas coordenadas por 3 quadros");
+    script_free(s);
+    s = rot_parse("passo a\nspam a 8\nespera mem 0x1000 == 0x00AB0042\npasso b\nespera quadros 5\n"); /* aperta 6 quadros a cada 8 (o padrão) enquanto espera; o passo b não aperta nada */
+    st = s ? rot_run(s, &f, 100, log) : -1;
+    CHECK(st == ROT_DONE && log[32].keys == 1 && log[37].keys == 1 && log[38].keys == 0 && log[39].keys == 0, "roteiro: o spam segue até a condição valer (6 quadros apertados a cada 8)");
+    CHECK(log[40].keys == 0 && log[44].keys == 0, "roteiro: o spam do passo anterior não vaza para o seguinte");
+    script_free(s);
+  }
+
+  /* ---- limite, mensagem de falha, captura e várias condições */
+  {
+    Script *lim = rot_parse("passo a\naperta a 4\nlimite 4\n");
+    CHECK(lim && rot_run(lim, &f, 100, NULL) == ROT_DONE && script_step_frames(lim, 0) == 4, "roteiro: limite igual ao tempo da ação é aceito");
+    script_free(lim);
+    Script *s = rot_parse("passo a\nlimite 7\nespera mem 0x1004 == 0xFFFFFFFF\n");
+    int st = s ? rot_run(s, &f, 100, NULL) : -1;
+    CHECK(st == ROT_FAILED && f.frame == 7 && script_steps_done(s) == 0, "roteiro: o passo falha ao completar o limite (quadro %d)", f.frame);
+    CHECK(strstr(script_fail_message(s), "limite de 7 quadros") && strstr(script_fail_message(s), "mem 0x1004 == 0xFFFFFFFF") && strstr(script_fail_message(s), "atual 0x7"), "roteiro: a falha diz o passo, o limite, a condição e o valor lido (%s)", script_fail_message(s));
+    RotSource src = {rf_mem, rf_screen, rf_shot, &f};
+    RotInput in;
+    CHECK(script_tick(s, &src, &in) == ROT_FAILED, "roteiro: depois de falhar o roteiro continua falhado");
+    script_free(s);
+    s = rot_parse("passo a\nlimite 40\nespera mem 0x1004 == 40\n"); /* a condição vale exatamente no quadro do limite */
+    CHECK(s && rot_run(s, &f, 100, NULL) == ROT_DONE, "roteiro: condição que vale no quadro do limite passa");
+    script_free(s);
+    s = rot_parse("passo a\nlimite 39\nespera mem 0x1004 == 40\n");
+    CHECK(s && rot_run(s, &f, 100, NULL) == ROT_FAILED, "roteiro: condição que só valeria depois do limite falha");
+    script_free(s);
+    s = rot_parse("passo a\nespera mem 0x1004 == 0xFFFFFFF0\n");
+    st = s ? rot_run(s, &f, 2000, NULL) : -1;
+    CHECK(st == ROT_FAILED && f.frame == ROT_DEFAULT_LIMIT, "roteiro: sem 'limite' o passo falha em %d quadros (falhou no %d)", ROT_DEFAULT_LIMIT, f.frame);
+    script_free(s);
+    rot_shots = 0;
+    s = rot_parse("passo a\nespera quadros 3\ncaptura a.ppm\npasso c\nespera quadros 1\ncaptura /abs/c.ppm\npasso b\nlimite 5\nespera mem 0x1004 == 0xFFFFFFFF\ncaptura b.ppm\n");
+    st = s ? rot_run(s, &f, 100, NULL) : -1;
+    CHECK(st == ROT_FAILED && rot_shots == 2 && !strcmp(rot_shot_path[0], "build/3ds/a.ppm") && !strcmp(rot_shot_path[1], "/abs/c.ppm"),
+          "roteiro: a captura sai quando o passo termina (relativa à pasta do roteiro, ou absoluta) e não sai quando ele falha (%d capturas: %s, %s)", rot_shots, rot_shot_path[0], rot_shot_path[1]);
+    script_free(s);
+    s = rot_parse("passo a\nespera mem 0x1000 == 0x00AB0042\nespera tela rot_ref50.ppm 100 300 50 40 0\n"); /* memória no 40, tela boa de 25 a 69 */
+    CHECK(s && rot_run(s, &f, 200, NULL) == ROT_DONE && script_step_frames(s, 0) == 40, "roteiro: duas condições valem juntas no quadro em que a segunda chega");
+    script_free(s);
+    s = rot_parse("passo a\nlimite 90\nespera mem 0x1000 == 0x00AB0042\nespera tela rot_ref10.ppm 100 300 50 40 0\n"); /* a tela de referência só vale até o 24 */
+    CHECK(s && rot_run(s, &f, 200, NULL) == ROT_FAILED, "roteiro: com duas condições, as duas têm de valer ao mesmo tempo");
+    script_free(s);
+  }
+
+  /* ---- carregar de arquivo (a referência é relativa à pasta do roteiro) e o relatório */
+  {
+    FILE *w = fopen("build/3ds/rot_teste.txt", "wb");
+    if (w) { fputs("# roteiro de teste\npasso um\n  espera tela rot_ref50.ppm 0 0 40 40 0\npasso dois\n  limite 3\n  espera quadros 99\n", w); fclose(w); }
+    char err[300];
+    Script *s = script_load("build/3ds/rot_teste.txt", rf_button, err, sizeof err);
+    CHECK(s != NULL, "roteiro: carrega o arquivo com a referência relativa à pasta dele (%s)", s ? "" : err);
+    int st = s ? rot_run(s, &f, 200, NULL) : -1;
+    CHECK(st == ROT_FAILED && script_steps_done(s) == 1 && script_step_frames(s, 0) == 25, "roteiro: o arquivo roda: passo um em 25 quadros, passo dois falha");
+    FILE *rep = fopen("build/3ds/rot_relatorio.txt", "w+");
+    char buf[600] = "";
+    if (rep && s) { script_report(s, rep); fseek(rep, 0, SEEK_SET); size_t k = fread(buf, 1, sizeof buf - 1, rep); buf[k] = 0; }
+    if (rep) fclose(rep);
+    CHECK(strstr(buf, "roteiro: 1 de 2 passos") && strstr(buf, "ok      01 um") && strstr(buf, "FALHOU  02 dois"), "roteiro: o relatório conta os passos, lista os feitos e mostra a falha");
+    script_free(s);
+    CHECK(script_load("build/3ds/nao_existe.txt", rf_button, err, sizeof err) == NULL && strstr(err, "roteiro"), "roteiro: arquivo que não existe é recusado");
+  }
+}
+
 int main(void) {
   printf("== 3ds: engine_test\n");
   test_memory();
@@ -1889,6 +2149,7 @@ int main(void) {
   test_container();
   test_services();
   test_programs();
+  test_script();
   test_real_roms();
   printf("%d verificações, %d falha(s)\n", checks, fails);
   return fails ? 1 : 0;

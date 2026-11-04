@@ -13,6 +13,7 @@
 #include "n3ds.h"
 #include "pace.h"
 #include "resample.h"
+#include "script.h"
 #include "settings.h"
 #include "view.h"
 #include "winpack.h"
@@ -124,8 +125,16 @@ static void wav_write(void) {
   fclose(f);
 }
 
-static int headless(N3DS *n, int frames, Press *p, int np, Touch *t, int nt, Shot *s, int ns) {
+/* a fonte do roteiro (--roteiro): a memória do jogo e as duas telas, do mesmo jeito que o --shot as grava */
+static uint32_t script_rd32(void *u, uint32_t a) { return sys_rd32((N3DS *)u, a); }
+static void script_screen(void *u, uint32_t *rgba) { compose((N3DS *)u, rgba); }
+static void script_shot(void *u, const char *path) { write_ppm((N3DS *)u, path); }
+static uint32_t script_button(const char *name) { return button_by_name(name); }
+
+static int headless(N3DS *n, int frames, Press *p, int np, Touch *t, int nt, Shot *s, int ns, Script *sc, const char *fail_shot) {
   Buttons keys = 0;
+  RotSource rs = {script_rd32, script_screen, script_shot, n};
+  int sstate = ROT_RUNNING;
   if (wav_path) wav_buf = malloc((size_t)WAV_MAX * 4);
   for (int f = 0; f < frames && !n->exited; f++) {
     for (int i = 0; i < np; i++) {
@@ -135,7 +144,12 @@ static int headless(N3DS *n, int frames, Press *p, int np, Touch *t, int nt, Sho
     bool td = false;
     int tx = 0, ty = 0;
     for (int i = 0; i < nt; i++) if (f >= t[i].frame && f < t[i].frame + t[i].hold) { td = true; tx = t[i].x; ty = t[i].y; }
-    n3ds_set_input(n, keys, 0, 0, td, tx, ty);
+    RotInput in = {0};
+    if (sc) {
+      sstate = script_tick(sc, &rs, &in); /* olha o estado depois do quadro anterior e decide a entrada deste */
+      if (sstate != ROT_RUNNING) break;
+    }
+    n3ds_set_input(n, (uint32_t)keys | in.keys, 0, 0, td || in.touch, in.touch ? in.x : tx, in.touch ? in.y : ty);
     n3ds_run_frame(n);
     if (wav_buf) { int16_t tmp[2 * 2048]; int k; while ((k = n3ds_take_audio(n, tmp, 2048)) > 0) { if (wav_n + k < WAV_MAX) memcpy(wav_buf + 2 * wav_n, tmp, (size_t)k * 4); wav_n += k; } }
     for (int i = 0; i < ns; i++) if (f == s[i].frame) write_ppm(n, s[i].path);
@@ -143,6 +157,13 @@ static int headless(N3DS *n, int frames, Press *p, int np, Touch *t, int nt, Sho
   wav_write();
   fprintf(stderr, "ran %llu frames, pc=%08X exited=%d\n", (unsigned long long)n->frames, n->thread[0].used ? n->thread[0].cpu.r[15] : 0, n->exited ? 1 : 0);
   int rc = 0;
+  if (sc) {
+    script_report(sc, stdout);
+    if (sstate != ROT_DONE) {
+      rc = 1;
+      if (fail_shot && sstate == ROT_FAILED) write_ppm(n, fail_shot); /* a tela onde o passo travou */
+    }
+  }
   if (n->warn[0]) { fprintf(stderr, "%s\n", n->warn); rc = 1; }
   return rc;
 }
@@ -410,6 +431,7 @@ static void usage(void) {
   fprintf(stderr,
           "usage: " GAME_BIN " ROM.3ds [--scale N] [--save FILE] [--config FILE] [--perfil N] [--clock AAAA-MM-DDTHH:MM]\n"
           "       " GAME_BIN " ROM.3ds --headless --frames N [--press FRAME:BUTTON[:HOLD]]... [--touch FRAME:X:Y[:HOLD]]... [--shot FRAME:FILE.ppm]...\n"
+          "       " GAME_BIN " ROM.3ds --headless --roteiro ROTEIRO.txt [--falha TELA.ppm] [--frames N]   (passos com condicao em vez de quadro fixo; sai com 1 se um passo falhar)\n"
           "--perfil N (1 a 4): outro save, para abrir duas copias do mesmo jogo ao mesmo tempo.\n"
           "--clock AAAA-MM-DDTHH:MM: relogio do console so nesta sessao (nao vai para o arquivo).\n"
           "--trace: imprime cada pedido de servico do sistema (depuracao).\n"
@@ -425,7 +447,7 @@ int main(int argc, char **argv) {
 #ifdef _WIN32
   winpack_init(&argc, &argv);
 #endif
-  const char *rom = NULL, *sav = NULL, *config = NULL;
+  const char *rom = NULL, *sav = NULL, *config = NULL, *script_path = NULL, *fail_shot = NULL;
   int profile = 1, scale = 0, frames = 0;
   bool hl = false, trace = false;
   static Press press[4096]; int np = 0;
@@ -437,6 +459,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--trace")) trace = true;
     else if (!strcmp(a, "--wav") && i + 1 < argc) wav_path = argv[++i];
     else if (!strcmp(a, "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
+    else if (!strcmp(a, "--roteiro") && i + 1 < argc) script_path = argv[++i];
+    else if (!strcmp(a, "--falha") && i + 1 < argc) fail_shot = argv[++i];
     else if (!strcmp(a, "--scale") && i + 1 < argc) scale = scale_arg(argv[++i]);
     else if (!strcmp(a, "--save") && i + 1 < argc) sav = argv[++i];
     else if (!strcmp(a, "--config") && i + 1 < argc) config = argv[++i];
@@ -469,6 +493,14 @@ int main(int argc, char **argv) {
     else { usage(); return 2; }
   }
   if (!rom) { usage(); return 2; }
+  if (script_path && !hl) { fprintf(stderr, "--roteiro so vale com --headless\n"); return 2; }
+  Script *script = NULL;
+  if (script_path) {
+    char serr[400];
+    script = script_load(script_path, script_button, serr, sizeof serr);
+    if (!script) { fprintf(stderr, "roteiro: %s\n", serr); return 2; }
+    if (frames <= 0) frames = 200000; /* sem --frames o limite de cada passo é que manda */
+  }
 
   char sav_buf[1024];
   if (!sav) {
@@ -488,7 +520,8 @@ int main(int argc, char **argv) {
   if (!n3ds_load(&n, rom, err, sizeof err)) { fprintf(stderr, "error: %s: %s\n", rom, err); n3ds_free(&n); return 1; }
   if (hl && g_clock_cli) n3ds_set_clock(&n, clock_offset_for(g_clock_cli_target, (int64_t)time(NULL)), true);
   pool_start(&n);
-  int rc = hl ? headless(&n, frames, press, np, touch, nt, shot, ns) : window_loop(&n, rom, sav_prof, scale, frames, config);
+  int rc = hl ? headless(&n, frames, press, np, touch, nt, shot, ns, script, fail_shot) : window_loop(&n, rom, sav_prof, scale, frames, config);
+  script_free(script);
   pool_stop(&n);
   n3ds_free(&n);
   return rc;

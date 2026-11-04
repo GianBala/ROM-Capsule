@@ -4,10 +4,12 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
 #include <time.h>
 
 #include "n3ds.h"
+#include "pica.h"
 #include "engine_progs.h"
 
 static int checks, fails;
@@ -347,6 +349,29 @@ static void serial_for(void (*fn)(void *, int), void *ctx, int count) { serial_c
 static uint32_t le32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 static uint32_t sys_rd32_host(const uint8_t *p) { return le32(p); }
 
+/* os campos de 32 bits das estruturas compartilhadas do DSP (endereço e tamanho dos buffers) têm as duas metades de 16 bits trocadas no hardware */
+static void w32d(uint8_t *p, uint32_t v) { v = (v << 16) | (v >> 16); memcpy(p, &v, 4); }
+
+/* ---------------------------------------------------------------- interpretador de shader do PICA */
+static bool sh_eq(const float *a, const float *b) {
+  for (int i = 0; i < 4; i++) {
+    if (isnan(a[i]) || isnan(b[i])) return false;            /* NaN nunca é igual a nada (uma comparação com NaN é sempre falsa e deixaria passar) */
+    if (isinf(a[i]) || isinf(b[i])) { if (a[i] != b[i]) return false; }
+    else if (!(fabsf(a[i] - b[i]) <= 1e-4f * (1.0f + fabsf(b[i])))) return false;
+  }
+  return true;
+}
+
+/* carrega um programa na unidade de vértices (entrada 0), roda com as entradas `in` e devolve o0; os descritores e os uniformes já estão em P */
+static void sh_run_test(Pica *P, const uint32_t *code, int nc, const float in[16][4], float o0[4]) {
+  memset(P->vs.code, 0, sizeof P->vs.code);
+  memcpy(P->vs.code, code, (size_t)nc * 4);
+  P->vs.entry = 0;
+  float out[16][4];
+  pica_run_vs(P, in, out);
+  memcpy(o0, out[0], 16);
+}
+
 /* ---------------------------------------------------------------- serviços do sistema (APT, FS, CFG) e a fonte compartilhada */
 static KObj *conn(N3DS *n, const char *name) {
   KObj *s = NULL;
@@ -505,6 +530,44 @@ static void test_services(void) {
   uint32_t rp2[80] = {0x001000C0, 2, 0, 0x1E};
   rp2[64] = (0x1E << 14) | 2; rp2[65] = BUF + 0x520;
   CHECK(req(n, dsp, rp2) == 0 && rp2[2] == 0x1E && (sys_rd32(n, BUF + 0x520) & 0xFFFF) == 0xBFFF, "dsp: a segunda leitura devolve os 15 endereços");
+  { /* canal 3: o pipe binário do decodificador AAC (pedido de 0x20 bytes, resposta de 0x20 bytes); cada chamada usa um vetor novo porque a resposta sobrescreve o pedido */
+    KObj *e3 = kobj_new(n, KT_EVENT);
+    e3->reset = RESET_ONESHOT;
+    uint32_t ev3[64] = {0x00150082, 2, 3, 0, kobj_handle(n, e3)};
+    CHECK(req(n, dsp, ev3) == 0 && n->dsp_pipe_ev[3] == e3, "dsp: RegisterInterruptEvents guarda o evento do canal 3");
+    uint32_t r3a[64] = {0x000F0080, 3, 0};
+    CHECK(req(n, dsp, r3a) == 0 && r3a[2] == 0, "dsp: antes do primeiro pedido o pipe 3 está vazio");
+    const uint32_t init[8] = {0x00000001, 0, 1, 0xFFFFFFFFu, 1, 0, 1, 0x20};           /* codec 1 (AAC), comando 0 (Init) */
+    sys_write(n, BUF + 0x600, init, 32);
+    uint32_t w3a[64] = {0x000D0082, 3, 0x20, 0, BUF + 0x600};
+    e3->signaled = 0;
+    CHECK(req(n, dsp, w3a) == 0 && e3->signaled, "dsp: escrever no pipe 3 dispara a interrupção do canal 3");
+    uint32_t r3b[64] = {0x000F0080, 3, 0};
+    CHECK(req(n, dsp, r3b) == 0 && r3b[2] == 32, "dsp: a resposta do canal 3 tem 32 bytes");
+    uint32_t rd3[80] = {0x001000C0, 3, 0, 0x20};
+    rd3[64] = (0x20 << 14) | 2; rd3[65] = BUF + 0x640;
+    CHECK(req(n, dsp, rd3) == 0 && rd3[2] == 0x20 && sys_rd32(n, BUF + 0x640) == 0x00000001 && sys_rd32(n, BUF + 0x644) == 0, "dsp: o Init é respondido com o resultado sucesso (word 1 = 0)");
+    uint32_t r3c[64] = {0x000F0080, 3, 0};
+    CHECK(req(n, dsp, r3c) == 0 && r3c[2] == 0, "dsp: lida a resposta, o pipe 3 fica vazio");
+    const uint32_t dec[8] = {0x00010001, 0x17537FF4, 0x20100000, 0x12C, 0x20200000, 0x20200800, 0, 0}; /* comando 1: decodificar 0x12C bytes; o word 1 é lixo no pedido */
+    sys_write(n, BUF + 0x600, dec, 32);
+    memset(n->fcram + 0x200000, 0x55, 0x2000);                                          /* as duas saídas (2 x 2048 bytes) e o que vem depois */
+    uint32_t w3b[64] = {0x000D0082, 3, 0x20, 0, BUF + 0x600};
+    CHECK(req(n, dsp, w3b) == 0, "dsp: o pedido de decodificação é aceito");
+    uint32_t rd4[80] = {0x001000C0, 3, 0, 0x20};
+    rd4[64] = (0x20 << 14) | 2; rd4[65] = BUF + 0x680;
+    CHECK(req(n, dsp, rd4) == 0 && sys_rd32(n, BUF + 0x684) == 0 && sys_rd32(n, BUF + 0x688) == 0 && sys_rd32(n, BUF + 0x68C) == 2 && sys_rd32(n, BUF + 0x690) == 0x12C && sys_rd32(n, BUF + 0x69C) == 1024,
+          "dsp: a decodificação responde sucesso, 48 kHz, 2 canais, o tamanho do pedido e 1.024 amostras");
+    CHECK(n->fcram[0x200000] == 0 && n->fcram[0x200FFF] == 0 && n->fcram[0x201000] == 0x55, "dsp: as duas saídas (2 x 2048 bytes) ficam em silêncio e o que vem depois não é tocado");
+    const uint32_t other[8] = {0x00000002, 0, 0, 0, 0, 0, 0, 0};                        /* outro codec */
+    sys_write(n, BUF + 0x600, other, 32);
+    uint32_t w3c[64] = {0x000D0082, 3, 0x20, 0, BUF + 0x600};
+    uint32_t rd5[80] = {0x001000C0, 3, 0, 0x20};
+    rd5[64] = (0x20 << 14) | 2; rd5[65] = BUF + 0x6C0;
+    CHECK(req(n, dsp, w3c) == 0 && req(n, dsp, rd5) == 0 && sys_rd32(n, BUF + 0x6C4) == 1, "dsp: outro codec responde com o resultado erro (1)");
+    uint32_t rdz[64] = {0x000F0080, 2, 0};
+    CHECK(req(n, dsp, rdz) == 0 && rdz[2] == 0, "dsp: o pipe 2 não foi mexido pelo canal 3");
+  }
   uint32_t cv[64] = {0x000C0040, 0xBFFF};
   CHECK(req(n, dsp, cv) == 0 && cv[2] == 0x1FF40000u + 0x17FFE, "dsp: ConvertProcessAddressFromDspDram (endereço em palavras de 16 bits)");
   CHECK(mem_is_mapped(n, VA_DSPRAM) && mem_is_mapped(n, VA_VRAM), "a RAM do DSP e a VRAM estão mapeadas");
@@ -515,6 +578,19 @@ static void test_services(void) {
   CHECK(req(n, cfg, big) == 0 && sys_rd32(n, BUF + 0x1000) == 0x006E0055 && sys_rd32(n, BUF + 0x1100) == 0, "cfg:u: o bloco de 0x800 bytes (nome do país) traz \"Un\" em UTF-16 e o resto zerado");
   uint32_t huge[64] = {0x00010082, 0x2000, 0x000B0001, (0x2000 << 4) | 0xC, BUF + 0x1000};
   CHECK(req(n, cfg, huge) == 0xE0E01BF2u, "cfg:u: acima de 0x1000 bytes é recusado");
+
+  /* ---- ptm:u: o estado do aparelho e o histórico de passos (o jogo pede as últimas 24 horas e conta com o buffer preenchido, não com o lixo da pilha) */
+  KObj *ptm = conn(n, "ptm:u");
+  uint32_t shell[64] = {0x00060000};
+  CHECK(req(n, ptm, shell) == 0 && shell[2] == 1, "ptm:u: a tampa está aberta");
+  uint32_t batt[64] = {0x00070000};
+  CHECK(req(n, ptm, batt) == 0 && batt[2] == 5, "ptm:u: a bateria está cheia (5)");
+  uint32_t steps[64] = {0x000B00C2, 24, 0x33E4F400, 0xC5, (48 << 4) | 0xC, BUF + 0x1200};
+  { uint8_t lixo[64]; memset(lixo, 0x55, sizeof lixo); sys_write(n, BUF + 0x1200, lixo, sizeof lixo); }
+  CHECK(req(n, ptm, steps) == 0 && sys_rd32(n, BUF + 0x1200) == 0 && sys_rd32(n, BUF + 0x122C) == 0 && sys_rd32(n, BUF + 0x1230) == 0x55555555 && steps[3] == BUF + 0x1200,
+        "ptm:u: o histórico de 24 horas (48 bytes) vem zerado, sem passar do tamanho do buffer");
+  uint32_t total[64] = {0x000C0000, 0xAAAAAAAA, 0xBBBBBBBB};
+  CHECK(req(n, ptm, total) == 0 && total[2] == 0, "ptm:u: a contagem total de passos é zero");
 
   /* ---- frd:u: sem conta de amigos; a chave de amigo vem zerada mesmo que o buffer tenha lixo */
   KObj *frd = conn(n, "frd:u");
@@ -781,6 +857,359 @@ static void test_services(void) {
     #undef F24
   }
 
+  /* ---- pica: iluminação por fragmento (pica_light.c): luz direcional, difusa, ambiente, dois lados, tabela D0, configuração sem D0 e a escrita das tabelas */
+  {
+    static Pica P;
+    const uint32_t W255 = (255u << 20) | (255u << 10) | 255u;
+    const float qi[4] = {0, 0, 0, 1}, view[3] = {0, 0, 1};
+    uint8_t o[8];
+    #define LRESET() do { memset(&P, 0, sizeof P); P.regs[0x1C4] = 0xFF7FFFFF; P.regs[0x140 + 9] = 1; P.regs[0x140 + 2] = W255; P.regs[0x140 + 5] = 0x3C00; } while (0)
+    LRESET();
+    pica_light_frag(&P, qi, view, o);
+    CHECK(o[0] == 255 && o[1] == 255 && o[2] == 255 && o[3] == 255 && o[4] == 0 && o[5] == 0 && o[6] == 0, "luz: a luz direcional de frente (N.L = 1) dá a cor difusa cheia e nenhum brilho");
+    P.regs[0x140 + 5] = 0xBC00; /* z = -1: a luz está atrás da superfície */
+    pica_light_frag(&P, qi, view, o);
+    CHECK(o[0] == 0 && o[1] == 0 && o[2] == 0, "luz: por trás da superfície a difusa é zero");
+    P.regs[0x140 + 9] = 1 | 2; /* dois lados */
+    pica_light_frag(&P, qi, view, o);
+    CHECK(o[0] == 255, "luz: com a luz de dois lados o módulo de N.L vale");
+    LRESET();
+    P.regs[0x140 + 4] = 0x3AEE; P.regs[0x140 + 5] = 0x3800; /* (0,866, 0, 0,5): 60 graus, N.L = 0,5 */
+    pica_light_frag(&P, qi, view, o);
+    CHECK(o[0] >= 126 && o[0] <= 128, "luz: a 60 graus a difusa é metade");
+    LRESET();
+    P.regs[0x140 + 5] = 0xBC00; P.regs[0x140 + 3] = (51u << 20) | (51u << 10) | 51u;     /* atrás, com ambiente 0,2 */
+    pica_light_frag(&P, qi, view, o);
+    CHECK(o[0] == 51 && o[1] == 51, "luz: o ambiente da luz soma mesmo sem difusa");
+    P.regs[0x1C0] = (100u << 20) | (100u << 10) | 100u;                                   /* e o ambiente global */
+    pica_light_frag(&P, qi, view, o);
+    CHECK(o[0] == 151 && o[3] == 255, "luz: o ambiente global soma por cima");
+    P.regs[0x1C0] = (1000u << 20) | (1000u << 10) | 1000u;
+    pica_light_frag(&P, qi, view, o);
+    CHECK(o[0] == 255, "luz: o resultado satura em 255");
+    /* a tabela D0 (rampa) liga o brilho: especular_0 branco, entrada N.H = 1 */
+    LRESET();
+    P.regs[0x140 + 0] = W255;
+    P.regs[0x1C4] = 0xFF7FFFFF & ~(1u << 16);                                             /* tabela D0 ligada */
+    P.regs[0x1C5] = 0;                                                                    /* tabela 0, índice 0 */
+    for (int i = 0; i < 256; i++) pica_light_lut_write(&P, (uint32_t)(i * 16));
+    CHECK(((P.regs[0x1C5]) & 0xFF) == 0 && P.light_lut[0][255] == 255u * 16 && P.light_lut[0][1] == 16, "luz: a escrita das tabelas grava cada entrada e avança o índice (volta ao zero depois de 256)");
+    P.regs[0x1C5] = (6u << 8) | 5;                                                        /* tabela 6 (reflexão vermelha), índice 5 */
+    pica_light_lut_write(&P, 0x123456);
+    pica_light_lut_write(&P, 0xABCDEF);
+    CHECK(P.light_lut[6][5] == 0x123456 && P.light_lut[6][6] == 0xABCDEF && (P.regs[0x1C5] & 0xFF) == 7 && P.light_lut[0][5] == 5u * 16, "luz: cada tabela tem as suas entradas (a 6 não mexe na 0)");
+    pica_light_frag(&P, qi, view, o);
+    CHECK(o[4] == 254 && o[5] == 254 && o[6] == 254, "luz: o brilho segue a tabela D0 (entrada 255 de 4095 = 0,996)");
+    P.regs[0x1C3] = 1u << 4;                                                              /* configuração 1: sem a tabela D0, o fator vale 1 */
+    pica_light_frag(&P, qi, view, o);
+    CHECK(o[4] == 255, "luz: numa configuração sem D0 o fator da distribuição é 1");
+    P.regs[0x1C3] = 0;
+    P.regs[0x1C4] |= 1u << 16;                                                            /* D0 desligada pelo registrador */
+    pica_light_frag(&P, qi, view, o);
+    CHECK(o[4] == 255, "luz: com D0 desligada o fator é 1");
+    /* a diferença da entrada (0.0.11 com sinal) vale entre uma entrada e a próxima: a entrada 255 com valor 0,5 e diferença +/-0,125 */
+    LRESET();
+    P.regs[0x140 + 0] = W255;
+    P.regs[0x1C4] = 0xFF7FFFFF & ~(1u << 16);
+    P.light_lut[0][255] = 0x800u | (256u << 12);                                          /* 0,5 + 256/2047 */
+    pica_light_frag(&P, qi, view, o);
+    CHECK(o[4] >= 158 && o[4] <= 160, "luz: a diferença positiva da tabela soma ao valor (0,5 + 0,125 = 0,625)");
+    P.light_lut[0][255] = 0x800u | (256u << 12) | (1u << 23);
+    pica_light_frag(&P, qi, view, o);
+    CHECK(o[4] >= 94 && o[4] <= 96, "luz: o bit de sinal faz a diferença subtrair (0,5 - 0,125 = 0,375)");
+    P.light_lut[0][255] = 0xFFF;                                                          /* o valor máximo da entrada (12 bits) é exatamente 1,0 */
+    pica_light_frag(&P, qi, view, o);
+    CHECK(o[4] == 255, "luz: a entrada de valor máximo (0xFFF) dá 1,0 exato");
+    /* ligada só com o registrador 0x8F e a luz não desabilitada em 0x1C6 */
+    memset(&P, 0, sizeof P);
+    CHECK(!pica_light_enabled(&P), "luz: sem o bit do registrador 0x8F a iluminação está desligada");
+    P.regs[0x8F] = 1;
+    CHECK(pica_light_enabled(&P), "luz: com o bit ligado e sem o desabilitar de 0x1C6 está ligada");
+    P.regs[0x1C6] = 1;
+    CHECK(!pica_light_enabled(&P), "luz: o bit de desabilitar de 0x1C6 desliga");
+    LRESET();
+    /* o quatérnion gira a superfície: 180 graus em torno de x vira o normal para trás */
+    LRESET();
+    const float qx[4] = {1, 0, 0, 0};
+    pica_light_frag(&P, qx, view, o);
+    CHECK(o[0] == 0, "luz: um quatérnion de 180 graus em x vira o normal e a luz de frente deixa de iluminar");
+    #undef LRESET
+  }
+
+  /* ---- pica: culling de faces. KeepClockWise (1) mantém o triângulo horário e KeepCounterClockWise (2) o anti-horário (com y para cima na tela); 0 mantém os dois.
+   * O sentido estava ao contrário: todo modelo 3D com culling sumia (a cena do X com o chão e a cúpula só aparecia depois da correção). */
+  {
+    enum { LIST = 0x0B050000 };
+    static uint8_t lbuf[0x4000] __attribute__((aligned(4096)));
+    mem_map(n, LIST, lbuf, sizeof lbuf, PERM_R | PERM_W);
+    static const struct { int cull, cw; bool drawn; const char *what; } K[] = {
+      {0, 0, true, "sem culling: o triângulo anti-horário é desenhado"}, {0, 1, true, "sem culling: o horário também"},
+      {1, 0, false, "KeepClockWise: o anti-horário é descartado"}, {1, 1, true, "KeepClockWise: o horário é mantido"},
+      {2, 0, true, "KeepCounterClockWise: o anti-horário é mantido"}, {2, 1, false, "KeepCounterClockWise: o horário é descartado"}};
+    for (unsigned k = 0; k < sizeof K / sizeof *K; k++) {
+      memset(lbuf, 0, sizeof lbuf);
+      uint32_t *w = (uint32_t *)lbuf;
+      int nw = 0;
+      #define PUSH(val, id) do { w[nw++] = (val); w[nw++] = (id) | (0xFu << 16); } while (0)
+      #define F24(f) ({ float f_ = (f); uint32_t b_; memcpy(&b_, &f_, 4); b_ == 0 ? 0u : (b_ >> 31 << 23) | ((((b_ >> 23) & 0xFF) - 127 + 63) << 16) | ((b_ >> 7) & 0xFFFF); })
+      PUSH(0x03020000, 0x11D); PUSH(0x03026000, 0x11C);
+      PUSH((15u << 12) | 16, 0x11E); PUSH(0, 0x117); PUSH(2, 0x116);
+      PUSH(0xF, 0x113); PUSH(3, 0x115); PUSH(3, 0x102); PUSH(0xF00, 0x107); PUSH(0, 0x100);
+      PUSH(F24(8.0f), 0x41); PUSH(F24(8.0f), 0x43); PUSH(0, 0x68); PUSH(1, 0x6D); PUSH(F24(0.5f), 0x4E); PUSH(F24(-1.0f), 0x4D);
+      PUSH((uint32_t)K[k].cull, 0x40); PUSH(2, 0x4F); PUSH(0x03020100, 0x50); PUSH(0x0B0A0908, 0x51);
+      PUSH(0, 0x80);
+      for (int st = 0; st < 6; st++) { static const int B[6] = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8}; PUSH(st ? 0x000F000F : 0, B[st]); PUSH(0, B[st] + 1); PUSH(0, B[st] + 2); PUSH(0, B[st] + 4); }
+      PUSH(0x03030000, 0x200); PUSH(0xFF, 0x201); PUSH(1u << 28, 0x202);
+      PUSH(0, 0x203); PUSH(0x10, 0x204); PUSH((2u << 28) | (32u << 16), 0x205);
+      PUSH(1, 0x242); PUSH(0x10, 0x2BB); PUSH(0, 0x2BA); PUSH(0, 0x25E);
+      PUSH(0, 0x2CB);
+      w[nw++] = (0x13u << 26) | (0u << 21) | (0u << 12); w[nw++] = 0x2CCu | (0xFu << 16) | (1u << 20); w[nw++] = (0x13u << 26) | (1u << 21) | (1u << 12); w[nw++] = 0;
+      PUSH(0x22u << 26, 0x2CC);
+      PUSH(0, 0x2D5); PUSH(0x36F, 0x2D6);
+      PUSH(3, 0x228); PUSH(0, 0x22A); PUSH(1, 0x22E);
+      #undef F24
+      #undef PUSH
+      /* (-1,-1), (1,-1), (-1,1) é anti-horário com y para cima; trocar o segundo e o terceiro dá o horário */
+      float ccw[3][8] = {{-1, -1, 0, 1, 1, 0, 0, 1}, {1, -1, 0, 1, 1, 0, 0, 1}, {-1, 1, 0, 1, 1, 0, 0, 1}}, v[3][8];
+      for (int i = 0; i < 3; i++) memcpy(v[i], ccw[K[k].cw ? (i == 0 ? 0 : 3 - i) : i], sizeof v[i]);
+      sys_write(n, 0x1F180000, v, sizeof v);
+      static uint8_t zeros[0x400];
+      sys_write(n, 0x1F100000, zeros, sizeof zeros);               /* limpa o alvo antes de cada caso */
+      pica_process_list(n, LIST, (uint32_t)nw * 4);
+      uint8_t px[4];
+      uint32_t idx2 = ((2 >> 3) * 2 * 64 + (2 >> 3) * 64 + ((2 & 1) | ((2 & 1) << 1) | ((2 & 2) << 1) | ((2 & 2) << 2))) * 4;
+      sys_read(n, 0x1F100000 + idx2, px, 4);
+      char msg[96];
+      snprintf(msg, sizeof msg, "pica: %s", K[k].what);
+      CHECK((px[3] == 255 && px[0] == 255) == K[k].drawn, msg);
+    }
+  }
+
+  /* ---- pica: o interpretador de shader, instrução por instrução. Cada caso monta um programa pequeno na unidade de vértices e confere o0. Entradas: v0 = (1,2,3,4), v1 = (5,6,7,8), c0 = (0,5, -2, 0, 3), c1 = (10,20,30,40), c2 = (100,200,300,400), c3 = (2,2,2,2). */
+  {
+    static Pica SP;
+    memset(&SP, 0, sizeof SP);
+    float in[16][4];
+    memset(in, 0, sizeof in);
+    static const float IN[10][4] = {{1, 2, 3, 4}, {5, 6, 7, 8}, {4, 16, 8, -1.5f}, {0, 2, 0, 3}, {INFINITY, INFINITY, 5, 2}, {8, 0.25f, 1, 1}, {16, 0, 0, 0}, {2, 2, 2, 2}, {1.5f, -1.5f, 2, 0.2f}, {1.9f, 2.5f, 0, 0}};
+    memcpy(in, IN, sizeof IN);
+    static const float CN[4][4] = {{0.5f, -2, 0, 3}, {10, 20, 30, 40}, {100, 200, 300, 400}, {2, 2, 2, 2}};
+    memcpy(SP.vs.fconst, CN, sizeof CN);
+    #define SH_SW(a, b, c, d) (((a) << 6) | ((b) << 4) | ((c) << 2) | (d))
+    #define SH_ID SH_SW(0, 1, 2, 3)
+    #define SH_DESC(m, n1, s1, n2, s2, n3, s3) ((uint32_t)(m) | ((uint32_t)(n1) << 4) | ((uint32_t)(s1) << 5) | ((uint32_t)(n2) << 13) | ((uint32_t)(s2) << 14) | ((uint32_t)(n3) << 22) | ((uint32_t)(s3) << 23))
+    SP.vs.desc[0] = SH_DESC(0xF, 0, SH_ID, 0, SH_ID, 0, SH_ID);
+    SP.vs.desc[1] = SH_DESC(0xF, 1, SH_ID, 0, SH_ID, 0, SH_ID);                 /* -src1 */
+    SP.vs.desc[2] = SH_DESC(0xF, 0, SH_ID, 0, SH_SW(0, 0, 0, 0), 0, SH_ID);     /* src2.xxxx */
+    SP.vs.desc[3] = SH_DESC(0xA, 0, SH_ID, 0, SH_ID, 0, SH_ID);                 /* só x e z */
+    SP.vs.desc[4] = SH_DESC(0xF, 0, SH_ID, 1, SH_ID, 0, SH_ID);                 /* -src2 */
+    SP.vs.desc[5] = SH_DESC(0xF, 0, SH_ID, 0, SH_ID, 1, SH_ID);                 /* -src3 */
+    SP.vs.desc[6] = SH_DESC(0xF, 1, SH_SW(3, 2, 1, 0), 0, SH_ID, 0, SH_ID);     /* -src1.wzyx */
+    SP.vs.desc[7] = SH_DESC(0x8, 0, SH_ID, 0, SH_ID, 0, SH_ID);                 /* só x (MOVA a0.x) */
+    SP.vs.desc[8] = SH_DESC(0x4, 0, SH_ID, 0, SH_ID, 0, SH_ID);                 /* só y (MOVA a0.y) */
+    #define V(n) (n)
+    #define RT(n) (0x10 + (n))
+    #define C(n) (0x20 + (n))
+    #define SH_A(op, dst, s1, s2, d, idx) (((uint32_t)(op) << 26) | ((uint32_t)(dst) << 21) | ((uint32_t)(idx) << 19) | ((uint32_t)(s1) << 12) | ((uint32_t)(s2) << 7) | (uint32_t)(d))
+    #define SH_AI(op, dst, s1, s2, d, idx) (((uint32_t)(op) << 26) | ((uint32_t)(dst) << 21) | ((uint32_t)(idx) << 19) | ((uint32_t)(s1) << 14) | ((uint32_t)(s2) << 7) | (uint32_t)(d))
+    #define SH_MAD(dst, idx, i1, i2, i3, d) ((7u << 29) | ((uint32_t)(dst) << 24) | ((uint32_t)(idx) << 22) | ((uint32_t)(i1) << 17) | ((uint32_t)(i2) << 10) | ((uint32_t)(i3) << 5) | (uint32_t)(d))
+    #define SH_MADI(dst, idx, i1, i2, i3, d) ((6u << 29) | ((uint32_t)(dst) << 24) | ((uint32_t)(idx) << 22) | ((uint32_t)(i1) << 17) | ((uint32_t)(i2) << 12) | ((uint32_t)(i3) << 5) | (uint32_t)(d))
+    #define SH_COND(op, refx, refy) (((uint32_t)(op) << 22) | ((uint32_t)(refy) << 24) | ((uint32_t)(refx) << 25))
+    #define SH_FLOW(op, dst, num) (((uint32_t)(op) << 26) | ((uint32_t)(dst) << 10) | (uint32_t)(num))
+    #define SH_CMP(cx, cy, s1, s2) ((0x2Eu << 26) | ((uint32_t)(cx) << 24) | ((uint32_t)(cy) << 21) | ((uint32_t)(s1) << 12) | ((uint32_t)(s2) << 7))
+    #define SH_END (0x22u << 26)
+    #define SH_NOP (0x21u << 26)
+    #define SH_MOV(dst, src, d, idx) SH_A(0x13, dst, src, 0, d, idx)
+    #define SHT(nm, e0, e1, e2, e3, ...) do { const uint32_t cd_[] = {__VA_ARGS__}; float o_[4], ex_[4] = {e0, e1, e2, e3}; sh_run_test(&SP, cd_, (int)(sizeof cd_ / 4), in, o_); CHECK(sh_eq(o_, ex_), "shader: %s (veio %g %g %g %g)", nm, o_[0], o_[1], o_[2], o_[3]); } while (0)
+    /* aritméticas de dois operandos */
+    SHT("ADD", 6, 8, 10, 12, SH_A(0x00, 0, V(0), V(1), 0, 0), SH_END);
+    SHT("MUL", 5, 12, 21, 32, SH_A(0x08, 0, V(0), V(1), 0, 0), SH_END);
+    SHT("MUL: zero vezes infinito vale zero", 0, INFINITY, 0, 6, SH_A(0x08, 0, V(3), V(4), 0, 0), SH_END);
+    SHT("DP3", 38, 38, 38, 38, SH_A(0x01, 0, V(0), V(1), 0, 0), SH_END);
+    SHT("DP4", 70, 70, 70, 70, SH_A(0x02, 0, V(0), V(1), 0, 0), SH_END);
+    SHT("DPH: o w do primeiro é 1", 46, 46, 46, 46, SH_A(0x03, 0, V(0), V(1), 0, 0), SH_END);
+    SHT("DST", 1, 12, 3, 8, SH_A(0x04, 0, V(0), V(1), 0, 0), SH_END);
+    SHT("SGE", 0, 1, 1, 1, SH_A(0x09, 0, V(0), V(7), 0, 0), SH_END);
+    SHT("SLT", 1, 0, 0, 0, SH_A(0x0A, 0, V(0), V(7), 0, 0), SH_END);
+    SHT("MAX", 2, 2, 3, 4, SH_A(0x0C, 0, V(0), V(7), 0, 0), SH_END);
+    SHT("MIN", 1, 2, 2, 2, SH_A(0x0D, 0, V(0), V(7), 0, 0), SH_END);
+    /* de um operando: o resultado do EX2, LG2, RCP e RSQ vai para os quatro componentes */
+    SHT("EX2", 16, 16, 16, 16, SH_A(0x05, 0, V(2), 0, 0, 0), SH_END);
+    SHT("LG2", 3, 3, 3, 3, SH_A(0x06, 0, V(5), 0, 0, 0), SH_END);
+    SHT("RCP", 0.25f, 0.25f, 0.25f, 0.25f, SH_A(0x0E, 0, V(2), 0, 0, 0), SH_END);
+    SHT("RSQ", 0.25f, 0.25f, 0.25f, 0.25f, SH_A(0x0F, 0, V(6), 0, 0, 0), SH_END);
+    SHT("FLR", 1, -2, 2, 0, SH_A(0x0B, 0, V(8), 0, 0, 0), SH_END);
+    SHT("MOV", 1, 2, 3, 4, SH_MOV(0, V(0), 0, 0), SH_END);
+    /* as variantes com a ordem dos operandos invertida (o primeiro com 5 bits, o segundo com 7: pode ser uma constante) */
+    SHT("DPHI", 180, 180, 180, 180, SH_AI(0x18, 0, V(0), C(1), 0, 0), SH_END);
+    SHT("DSTI", 1, 40, 3, 40, SH_AI(0x19, 0, V(0), C(1), 0, 0), SH_END);
+    SHT("SGEI", 0, 1, 1, 1, SH_AI(0x1A, 0, V(0), C(3), 0, 0), SH_END);
+    SHT("SLTI", 1, 0, 0, 0, SH_AI(0x1B, 0, V(0), C(3), 0, 0), SH_END);
+    /* negação, swizzle e máscara de destino */
+    SHT("negação do primeiro operando", 4, 4, 4, 4, SH_A(0x00, 0, V(0), V(1), 1, 0), SH_END);
+    SHT("negação do segundo operando", -4, -4, -4, -4, SH_A(0x00, 0, V(0), V(1), 4, 0), SH_END);
+    SHT("swizzle do segundo operando (xxxx)", 5, 10, 15, 20, SH_A(0x08, 0, V(0), V(1), 2, 0), SH_END);
+    SHT("negação com swizzle wzyx", -4, -3, -2, -1, SH_MOV(0, V(0), 6, 0), SH_END);
+    SHT("máscara de destino (só x e z)", 5, 0, 7, 0, SH_MOV(0, V(1), 3, 0), SH_END);
+    /* endereçamento relativo: MOVA converte (trunca) para inteiro; a0.x e a0.y escolhem a constante */
+    SHT("MOVA a0.x e c[a0.x]", 10, 20, 30, 40, SH_A(0x12, 0, V(9), 0, 7, 0), SH_MOV(0, C(0), 0, 1), SH_END);
+    SHT("MOVA a0.y e c[a0.y]", 100, 200, 300, 400, SH_A(0x12, 0, V(9), 0, 8, 0), SH_MOV(0, C(0), 0, 2), SH_END);
+    /* MAD (a constante no segundo operando) e MADI (no terceiro) */
+    SHT("MAD", 6, 14, 24, 36, SH_MAD(0, 0, V(0), V(1), V(0), 0), SH_END);
+    SHT("MAD com a constante no segundo operando", 15, 46, 97, 168, SH_MAD(0, 0, V(0), C(1), V(1), 0), SH_END);
+    SHT("MAD com o terceiro operando negado", 4, 10, 18, 28, SH_MAD(0, 0, V(0), V(1), V(0), 5), SH_END);
+    SHT("MADI", 15, 32, 51, 72, SH_MADI(0, 0, V(0), V(1), C(1), 0), SH_END);
+    /* fluxo: CMP + IFC (a condição combina os dois resultados de CMP) */
+    SHT("CMP e IFC: x verdadeiro entra no ramo", 1, 2, 3, 4, SH_CMP(2, 4, V(0), V(1)), SH_FLOW(0x28, 4, 1) | SH_COND(2, 1, 0), SH_MOV(0, V(0), 0, 0), SH_NOP, SH_MOV(0, V(1), 0, 0), SH_END);
+    SHT("CMP e IFC: x esperado falso vai para o senão", 5, 6, 7, 8, SH_CMP(2, 4, V(0), V(1)), SH_FLOW(0x28, 4, 1) | SH_COND(2, 0, 0), SH_MOV(0, V(0), 0, 0), SH_NOP, SH_MOV(0, V(1), 0, 0), SH_END);
+    SHT("CMP e IFC: y falso (condição Y com referência 1)", 5, 6, 7, 8, SH_CMP(2, 4, V(0), V(1)), SH_FLOW(0x28, 4, 1) | SH_COND(3, 0, 1), SH_MOV(0, V(0), 0, 0), SH_NOP, SH_MOV(0, V(1), 0, 0), SH_END);
+    SHT("CMP e IFC: E (x verdadeiro e y falso)", 1, 2, 3, 4, SH_CMP(2, 4, V(0), V(1)), SH_FLOW(0x28, 4, 1) | SH_COND(1, 1, 0), SH_MOV(0, V(0), 0, 0), SH_NOP, SH_MOV(0, V(1), 0, 0), SH_END);
+    SHT("CMP e IFC: OU de dois falsos", 5, 6, 7, 8, SH_CMP(2, 4, V(0), V(1)), SH_FLOW(0x28, 4, 1) | SH_COND(0, 0, 1), SH_MOV(0, V(0), 0, 0), SH_NOP, SH_MOV(0, V(1), 0, 0), SH_END);
+    SHT("CMP: v0.x >= v1.x é falso (cx = GE, referência 1) e igual é verdadeiro", 5, 6, 7, 8, SH_CMP(5, 0, V(0), V(1)), SH_FLOW(0x28, 4, 1) | SH_COND(2, 1, 0), SH_MOV(0, V(0), 0, 0), SH_NOP, SH_MOV(0, V(1), 0, 0), SH_END);
+    SHT("CMP: v0.x == v0.x é verdadeiro", 1, 2, 3, 4, SH_CMP(0, 0, V(0), V(0)), SH_FLOW(0x28, 4, 1) | SH_COND(2, 1, 0), SH_MOV(0, V(0), 0, 0), SH_NOP, SH_MOV(0, V(1), 0, 0), SH_END);
+    SHT("CMP: v0.x <= v7.x (1 <= 2) é verdadeiro", 1, 2, 3, 4, SH_CMP(3, 0, V(0), V(7)), SH_FLOW(0x28, 4, 1) | SH_COND(2, 1, 0), SH_MOV(0, V(0), 0, 0), SH_NOP, SH_MOV(0, V(1), 0, 0), SH_END);
+    SHT("CMP: v0.x != v7.x é verdadeiro", 1, 2, 3, 4, SH_CMP(1, 0, V(0), V(7)), SH_FLOW(0x28, 4, 1) | SH_COND(2, 1, 0), SH_MOV(0, V(0), 0, 0), SH_NOP, SH_MOV(0, V(1), 0, 0), SH_END);
+    SHT("CMP: com valores iguais, < é falso", 5, 6, 7, 8, SH_CMP(2, 0, V(0), V(0)), SH_FLOW(0x28, 4, 1) | SH_COND(2, 1, 0), SH_MOV(0, V(0), 0, 0), SH_NOP, SH_MOV(0, V(1), 0, 0), SH_END);
+    SHT("CMP: com valores iguais, <= é verdadeiro", 1, 2, 3, 4, SH_CMP(3, 0, V(0), V(0)), SH_FLOW(0x28, 4, 1) | SH_COND(2, 1, 0), SH_MOV(0, V(0), 0, 0), SH_NOP, SH_MOV(0, V(1), 0, 0), SH_END);
+    SHT("CMP: com valores iguais, > é falso", 5, 6, 7, 8, SH_CMP(4, 0, V(0), V(0)), SH_FLOW(0x28, 4, 1) | SH_COND(2, 1, 0), SH_MOV(0, V(0), 0, 0), SH_NOP, SH_MOV(0, V(1), 0, 0), SH_END);
+    SHT("CMP: com valores iguais, >= é verdadeiro", 1, 2, 3, 4, SH_CMP(5, 0, V(0), V(0)), SH_FLOW(0x28, 4, 1) | SH_COND(2, 1, 0), SH_MOV(0, V(0), 0, 0), SH_NOP, SH_MOV(0, V(1), 0, 0), SH_END);
+    SHT("CMP: y usa a segunda componente (v0.y > v1.y é falso)", 5, 6, 7, 8, SH_CMP(0, 4, V(0), V(1)), SH_FLOW(0x28, 4, 1) | SH_COND(3, 0, 1), SH_MOV(0, V(0), 0, 0), SH_NOP, SH_MOV(0, V(1), 0, 0), SH_END);
+    SHT("IFC: E com x verdadeiro e y falso é falso", 5, 6, 7, 8, SH_CMP(2, 4, V(0), V(1)), SH_FLOW(0x28, 4, 1) | SH_COND(1, 1, 1), SH_MOV(0, V(0), 0, 0), SH_NOP, SH_MOV(0, V(1), 0, 0), SH_END);
+    SHT("IFC: OU com x verdadeiro e y falso é verdadeiro", 1, 2, 3, 4, SH_CMP(2, 4, V(0), V(1)), SH_FLOW(0x28, 4, 1) | SH_COND(0, 1, 1), SH_MOV(0, V(0), 0, 0), SH_NOP, SH_MOV(0, V(1), 0, 0), SH_END);
+    /* IFU com o uniforme booleano */
+    SP.vs.bools = 1;
+    SHT("IFU com o booleano ligado executa o ramo", 1, 2, 3, 4, SH_FLOW(0x27, 3, 1), SH_MOV(0, V(0), 0, 0), SH_NOP, SH_MOV(0, V(1), 0, 0), SH_END);
+    SP.vs.bools = 0;
+    SHT("IFU com o booleano desligado executa o senão", 5, 6, 7, 8, SH_FLOW(0x27, 3, 1), SH_MOV(0, V(0), 0, 0), SH_NOP, SH_MOV(0, V(1), 0, 0), SH_END);
+    SP.vs.bools = 2;
+    SHT("IFU usa o booleano indicado (b1 ligado)", 1, 2, 3, 4, SH_FLOW(0x27, 3, 1) | (1u << 22), SH_MOV(0, V(0), 0, 0), SH_NOP, SH_MOV(0, V(1), 0, 0), SH_END);
+    /* CALL, CALLC, CALLU */
+    SHT("CALL executa a sub-rotina e volta", 1, 2, 3, 4, SH_FLOW(0x24, 4, 1), SH_MOV(0, RT(0), 0, 0), SH_END, SH_NOP, SH_MOV(RT(0), V(0), 0, 0));
+    SP.vs.bools = 0;
+    SHT("CALLU com o booleano desligado não chama", 0, 0, 0, 0, SH_FLOW(0x26, 4, 1), SH_MOV(0, RT(0), 0, 0), SH_END, SH_NOP, SH_MOV(RT(0), V(0), 0, 0));
+    SP.vs.bools = 1;
+    SHT("CALLU com o booleano ligado chama", 1, 2, 3, 4, SH_FLOW(0x26, 4, 1), SH_MOV(0, RT(0), 0, 0), SH_END, SH_NOP, SH_MOV(RT(0), V(0), 0, 0));
+    SHT("CALLC com a condição verdadeira chama", 1, 2, 3, 4, SH_CMP(2, 4, V(0), V(1)), SH_FLOW(0x25, 5, 1) | SH_COND(2, 1, 0), SH_MOV(0, RT(0), 0, 0), SH_END, SH_NOP, SH_MOV(RT(0), V(0), 0, 0));
+    SHT("CALLC com a condição falsa não chama", 0, 0, 0, 0, SH_CMP(2, 4, V(0), V(1)), SH_FLOW(0x25, 5, 1) | SH_COND(2, 0, 0), SH_MOV(0, RT(0), 0, 0), SH_END, SH_NOP, SH_MOV(RT(0), V(0), 0, 0));
+    /* LOOP: count + 1 voltas; aL começa em init e soma step; c[aL] soma c0 + c1 + c2 */
+    SP.vs.ints[0] = 0x010002;                                                   /* count 2, init 0, step 1 */
+    SHT("LOOP com c[aL] soma três constantes", 110.5f, 218, 330, 443, SH_FLOW(0x29, 1, 0), SH_A(0x00, RT(0), C(0), RT(0), 0, 3), SH_MOV(0, RT(0), 0, 0), SH_END);
+    SP.vs.ints[0] = 0x020101;                                                   /* count 1, init 1, step 2: aL = 1 e 3 */
+    SHT("LOOP com init e passo (aL = 1 e 3)", 12, 22, 32, 42, SH_FLOW(0x29, 1, 0), SH_A(0x00, RT(0), C(0), RT(0), 0, 3), SH_MOV(0, RT(0), 0, 0), SH_END);
+    SP.vs.ints[0] = 0x000005;                                                   /* count 5: seis voltas */
+    SHT("LOOP: o laço roda count + 1 vezes", 6, 12, 18, 24, SH_FLOW(0x29, 1, 0), SH_A(0x00, RT(0), V(0), RT(0), 0, 0), SH_MOV(0, RT(0), 0, 0), SH_END);
+    SHT("BREAK sai do laço na primeira volta", 1, 2, 3, 4, SH_FLOW(0x29, 2, 0), SH_A(0x00, RT(0), V(0), RT(0), 0, 0), (0x20u << 26), SH_MOV(0, RT(0), 0, 0), SH_END);
+    SHT("BREAKC com a condição verdadeira sai do laço", 1, 2, 3, 4, SH_CMP(2, 4, V(0), V(1)), SH_FLOW(0x29, 3, 0), SH_A(0x00, RT(0), V(0), RT(0), 0, 0), SH_FLOW(0x23, 0, 0) | SH_COND(2, 1, 0), SH_MOV(0, RT(0), 0, 0), SH_END);
+    SHT("BREAKC com a condição falsa não sai", 6, 12, 18, 24, SH_CMP(2, 4, V(0), V(1)), SH_FLOW(0x29, 3, 0), SH_A(0x00, RT(0), V(0), RT(0), 0, 0), SH_FLOW(0x23, 0, 0) | SH_COND(2, 0, 0), SH_MOV(0, RT(0), 0, 0), SH_END);
+    /* saltos e END */
+    SP.vs.bools = 1;
+    SHT("JMPU com o booleano ligado salta", 5, 6, 7, 8, SH_FLOW(0x2D, 3, 0), SH_MOV(0, V(0), 0, 0), SH_END, SH_MOV(0, V(1), 0, 0), SH_END);
+    SP.vs.bools = 0;
+    SHT("JMPU com o booleano desligado não salta", 1, 2, 3, 4, SH_FLOW(0x2D, 3, 0), SH_MOV(0, V(0), 0, 0), SH_END, SH_MOV(0, V(1), 0, 0), SH_END);
+    SHT("JMPU com o bit 0 salta quando o booleano está desligado", 5, 6, 7, 8, SH_FLOW(0x2D, 3, 1), SH_MOV(0, V(0), 0, 0), SH_END, SH_MOV(0, V(1), 0, 0), SH_END);
+    SHT("JMPC com a condição verdadeira salta", 5, 6, 7, 8, SH_CMP(2, 4, V(0), V(1)), SH_FLOW(0x2C, 4, 0) | SH_COND(2, 1, 0), SH_MOV(0, V(0), 0, 0), SH_END, SH_MOV(0, V(1), 0, 0), SH_END);
+    SHT("END para a execução", 1, 2, 3, 4, SH_MOV(0, V(0), 0, 0), SH_END, SH_MOV(0, V(1), 0, 0));
+    #undef SHT
+    #undef SH_MOV
+    #undef SH_NOP
+    #undef SH_END
+    #undef SH_CMP
+    #undef SH_FLOW
+    #undef SH_COND
+    #undef SH_MADI
+    #undef SH_MAD
+    #undef SH_AI
+    #undef SH_A
+    #undef C
+    #undef RT
+    #undef V
+    #undef SH_DESC
+    #undef SH_ID
+    #undef SH_SW
+  }
+
+  /* ---- pica: shader de geometria (SETEMIT/EMIT). No modo ponto o shader roda uma vez por vértice de entrada e emite três vértices com `ADD o0, cK, v3`, cada um na posição
+   * dada pelo SETEMIT; o último fecha a primitiva. Confere a posição de destino, a flag de primitiva, o bit de inversão do sentido, a chave de 0x229 e uma execução por entrada. */
+  {
+    enum { LIST = 0x0B060000 };
+    static uint8_t lbuf[0x4000] __attribute__((aligned(4096)));
+    mem_map(n, LIST, lbuf, sizeof lbuf, PERM_R | PERM_W);
+    static const struct { int cull, va, vb, vc, nv; bool gs, prim, inv, d2, d13; const char *what; } K[] = {
+      {0, 0, 1, 2, 1, true, true, false, true, false, "uma entrada vira o triângulo emitido"},
+      {2, 0, 1, 2, 1, true, true, false, true, false, "as posições 0, 1, 2 dão o sentido anti-horário (KeepCounterClockWise mantém)"},
+      {2, 0, 1, 2, 1, true, true, true, false, false, "o bit de inversão do SETEMIT troca o sentido e o anti-horário cai fora"},
+      {1, 0, 1, 2, 1, true, true, true, true, false, "o triângulo invertido é mantido por KeepClockWise"},
+      {2, 0, 2, 1, 1, true, true, false, false, false, "a posição vem do SETEMIT: emitir nas posições 0, 2, 1 inverte o sentido"},
+      {1, 0, 2, 1, 1, true, true, false, true, false, "e o horário assim formado é mantido por KeepClockWise"},
+      {0, 0, 1, 2, 1, true, false, false, false, false, "sem a flag de primitiva o EMIT só guarda o vértice: nada é desenhado"},
+      {0, 0, 1, 2, 1, false, true, false, false, false, "com 0x229 desligado o shader de geometria não roda"},
+      {0, 0, 1, 2, 2, true, true, false, true, true, "o shader roda uma vez por vértice de entrada (dois triângulos)"}};
+    #define PXI(x, y) ((((y) >> 3) * 2 * 64 + ((x) >> 3) * 64 + (((x) & 1) | (((y) & 1) << 1) | (((x) & 2) << 1) | (((y) & 2) << 2) | (((x) & 4) << 2) | (((y) & 4) << 3))) * 4)
+    for (unsigned k = 0; k < sizeof K / sizeof *K; k++) {
+      memset(lbuf, 0, sizeof lbuf);
+      uint32_t *w = (uint32_t *)lbuf;
+      int nw = 0;
+      #define PUSH(val, id) do { w[nw++] = (val); w[nw++] = (id) | (0xFu << 16); } while (0)
+      #define F24(f) ({ float f_ = (f); uint32_t b_; memcpy(&b_, &f_, 4); b_ == 0 ? 0u : (b_ >> 31 << 23) | ((((b_ >> 23) & 0xFF) - 127 + 63) << 16) | ((b_ >> 7) & 0xFFFF); })
+      #define F32(f) ({ float f_ = (f); uint32_t b_; memcpy(&b_, &f_, 4); b_; })
+      #define UNI(x, y, z, wv) do { PUSH(F32(wv), 0x291); PUSH(F32(z), 0x291); PUSH(F32(y), 0x291); PUSH(F32(x), 0x291); } while (0)
+      PUSH(0x03020000, 0x11D); PUSH(0x03026000, 0x11C);
+      PUSH((15u << 12) | 16, 0x11E); PUSH(0, 0x117); PUSH(2, 0x116);
+      PUSH(0xF, 0x113); PUSH(3, 0x115); PUSH(3, 0x102); PUSH(0xF00, 0x107); PUSH(0, 0x100);
+      PUSH(F24(8.0f), 0x41); PUSH(F24(8.0f), 0x43); PUSH(0, 0x68); PUSH(1, 0x6D); PUSH(F24(0.5f), 0x4E); PUSH(F24(-1.0f), 0x4D);
+      PUSH((uint32_t)K[k].cull, 0x40); PUSH(2, 0x4F); PUSH(0x03020100, 0x50); PUSH(0x0B0A0908, 0x51);
+      PUSH(0, 0x80);
+      for (int st = 0; st < 6; st++) { static const int B[6] = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8}; PUSH(st ? 0x000F000F : 0, B[st]); PUSH(0, B[st] + 1); PUSH(0, B[st] + 2); PUSH(0, B[st] + 4); }
+      PUSH(0x03030000, 0x200); PUSH(0xFF, 0x201); PUSH(1u << 28, 0x202);
+      PUSH(0, 0x203); PUSH(0x10, 0x204); PUSH((2u << 28) | (32u << 16), 0x205);
+      PUSH(1, 0x242); PUSH(0x10, 0x2BB); PUSH(0, 0x2BA); PUSH(0, 0x25E);
+      /* o shader de vértices só repassa a posição e a cor */
+      PUSH(0, 0x2CB);
+      PUSH((0x13u << 26) | (0u << 21) | (0u << 12), 0x2CC); PUSH((0x13u << 26) | (1u << 21) | (1u << 12), 0x2CC); PUSH(0x22u << 26, 0x2CC);
+      PUSH(0, 0x2D5); PUSH(0x36F, 0x2D6);
+      /* o de geometria: o modo ponto, dois atributos de entrada (posição e cor) que a permutação leva para v3 e v2 */
+      PUSH(K[k].gs ? 2 : 0, 0x229); PUSH(0x08000001, 0x289); PUSH(0, 0x252); PUSH(0x76540123, 0x28B); PUSH(0xFEDCBA98, 0x28C); PUSH(0, 0x28A);
+      uint32_t flags = ((uint32_t)K[k].prim << 23) | ((uint32_t)K[k].inv << 22);
+      PUSH(0, 0x29B);
+      PUSH((0x13u << 26) | (1u << 21) | (2u << 12), 0x29C);                                                    /* MOV o1, v2 */
+      PUSH((0x2Bu << 26) | ((uint32_t)K[k].va << 24), 0x29C);                                                   /* SETEMIT va */
+      PUSH((0x00u << 26) | (0u << 21) | ((0x20u + 0) << 12) | (3u << 7) | 1u, 0x29C);                           /* ADD o0, c0, v3 */
+      PUSH(0x2Au << 26, 0x29C);                                                                                 /* EMIT */
+      PUSH((0x2Bu << 26) | ((uint32_t)K[k].vb << 24), 0x29C);
+      PUSH((0x00u << 26) | (0u << 21) | ((0x20u + 1) << 12) | (3u << 7) | 1u, 0x29C);
+      PUSH(0x2Au << 26, 0x29C);
+      PUSH((0x2Bu << 26) | ((uint32_t)K[k].vc << 24) | flags, 0x29C);
+      PUSH((0x00u << 26) | (0u << 21) | ((0x20u + 2) << 12) | (3u << 7) | 1u, 0x29C);
+      PUSH(0x2Au << 26, 0x29C);
+      PUSH(0x22u << 26, 0x29C);
+      PUSH(0, 0x2A5); PUSH(0x36F, 0x2A6); PUSH(0x6C36F, 0x2A6);                                                 /* descritor 1: a segunda fonte também em ordem */
+      PUSH(0x80000000, 0x290);
+      UNI(-1, -1, 0, 0); UNI(1, -1, 0, 0); UNI(-1, 1, 0, 0); UNI(1, 1, 0, 1);
+      PUSH((uint32_t)K[k].nv, 0x228); PUSH(0, 0x22A); PUSH(1, 0x22E);
+      #undef UNI
+      #undef F32
+      #undef F24
+      #undef PUSH
+      float v[2][8] = {{0, 0, 0, 1, 1, 1, 0, 1}, {1, 1, 0, 1, 1, 1, 0, 1}};
+      sys_write(n, 0x1F180000, v, sizeof v);
+      static uint8_t zeros[0x400];
+      sys_write(n, 0x1F100000, zeros, sizeof zeros);
+      pica_process_list(n, LIST, (uint32_t)nw * 4);
+      uint8_t p2[4], p13[4];
+      sys_read(n, 0x1F100000 + PXI(2, 2), p2, 4);
+      sys_read(n, 0x1F100000 + PXI(13, 13), p13, 4);
+      char msg[160];
+      snprintf(msg, sizeof msg, "pica: geometria: %s", K[k].what);
+      CHECK(((p2[3] == 255 && p2[0] == 255) == K[k].d2) && ((p13[3] == 255 && p13[0] == 255) == K[k].d13), msg);
+    }
+    #undef PXI
+    { /* o estado da GPU é um só: desliga o shader de geometria para os testes seguintes */
+      uint32_t off[2] = {0, 0x229u | (0xFu << 16)};
+      sys_write(n, LIST, off, sizeof off);
+      pica_process_list(n, LIST, sizeof off);
+    }
+  }
+
   /* ---- pica: a rasterização em faixas de linhas (laço paralelo simulado em série) dá o mesmo resultado e cobre as faixas todas */
   {
     static uint8_t lbuf[0x4000] __attribute__((aligned(4096)));
@@ -820,18 +1249,19 @@ static void test_services(void) {
     static uint8_t lbuf[0x4000] __attribute__((aligned(4096)));
     static uint8_t tbuf[0x2000];
     mem_map(n, 0x0B020000, lbuf, sizeof lbuf, PERM_R | PERM_W);
-    static const struct { int fmt; uint8_t pat[4]; int plen; uint8_t exp[4]; const char *nome; } T[] = {
-      {0, {0x80, 0x10, 0x20, 0x30}, 4, {0x30, 0x20, 0x10, 0x80}, "RGBA8"},
-      {1, {0x11, 0x22, 0x33, 0}, 3, {0x33, 0x22, 0x11, 0xFF}, "RGB8"},
-      {2, {0xFF, 0xFF, 0, 0}, 2, {0xFF, 0xFF, 0xFF, 0xFF}, "RGB5A1"},
-      {3, {0x00, 0x04, 0, 0}, 2, {0x00, 0x82, 0x00, 0xFF}, "RGB565"},
-      {4, {0xF8, 0xF0, 0, 0}, 2, {0xFF, 0x00, 0xFF, 0x88}, "RGBA4"},
-      {5, {0x40, 0x90, 0, 0}, 2, {0x90, 0x90, 0x90, 0x40}, "IA8"},
-      {7, {0x55, 0, 0, 0}, 1, {0x55, 0x55, 0x55, 0xFF}, "I8"},
-      {8, {0x77, 0, 0, 0}, 1, {0x00, 0x00, 0x00, 0x77}, "A8"},
-      {9, {0x4C, 0, 0, 0}, 1, {0x44, 0x44, 0x44, 0xCC}, "IA4"},
-      {0xA, {0xAB, 0, 0, 0}, 1, {0xAA, 0xAA, 0xAA, 0xFF}, "I4"},
-      {0xB, {0x57, 0, 0, 0}, 1, {0x00, 0x00, 0x00, 0x55}, "A4"},
+    static const struct { int fmt; uint8_t pat[4]; int plen; uint8_t exp[4]; const char *nome; bool mod; } T[] = {
+      {0, {0x80, 0x10, 0x20, 0x30}, 4, {0x30, 0x20, 0x10, 0x80}, "RGBA8", false},
+      {0, {0x80, 0x10, 0x20, 0x30}, 4, {0x18, 0x10, 0x08, 0x40}, "RGBA8 vezes a cor constante 0x80 (combinador geral)", true},
+      {1, {0x11, 0x22, 0x33, 0}, 3, {0x33, 0x22, 0x11, 0xFF}, "RGB8", false},
+      {2, {0xFF, 0xFF, 0, 0}, 2, {0xFF, 0xFF, 0xFF, 0xFF}, "RGB5A1", false},
+      {3, {0x00, 0x04, 0, 0}, 2, {0x00, 0x82, 0x00, 0xFF}, "RGB565", false},
+      {4, {0xF8, 0xF0, 0, 0}, 2, {0xFF, 0x00, 0xFF, 0x88}, "RGBA4", false},
+      {5, {0x40, 0x90, 0, 0}, 2, {0x90, 0x90, 0x90, 0x40}, "IA8", false},
+      {7, {0x55, 0, 0, 0}, 1, {0x55, 0x55, 0x55, 0xFF}, "I8", false},
+      {8, {0x77, 0, 0, 0}, 1, {0x00, 0x00, 0x00, 0x77}, "A8", false},
+      {9, {0x4C, 0, 0, 0}, 1, {0x44, 0x44, 0x44, 0xCC}, "IA4", false},
+      {0xA, {0xAB, 0, 0, 0}, 1, {0xAA, 0xAA, 0xAA, 0xFF}, "I4", false},
+      {0xB, {0x57, 0, 0, 0}, 1, {0x00, 0x00, 0x00, 0x55}, "A4", false},
     };
     for (size_t ti = 0; ti < sizeof T / sizeof T[0]; ti++) {
       uint32_t *w = (uint32_t *)lbuf;
@@ -847,7 +1277,11 @@ static void test_services(void) {
       PUSH(F24(4.0f), 0x41); PUSH(F24(4.0f), 0x43); PUSH(0, 0x68); PUSH(1, 0x6D); PUSH(F24(0.5f), 0x4E); PUSH(F24(-1.0f), 0x4D);
       PUSH(0, 0x40); PUSH(3, 0x4F); PUSH(0x03020100, 0x50); PUSH(0x0B0A0908, 0x51); PUSH(0x1F1F0D0C, 0x52);
       PUSH(1, 0x80); PUSH((8u << 16) | 8, 0x82); PUSH(0, 0x83); PUSH(0x0300A000, 0x85); PUSH((uint32_t)T[ti].fmt, 0x8E);
-      for (int st = 0; st < 6; st++) { static const int B[6] = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8}; PUSH(st ? 0x000F000F : 0x00030003, B[st]); PUSH(0, B[st] + 1); PUSH(0, B[st] + 2); PUSH(0, B[st] + 4); }
+      for (int st = 0; st < 6; st++) {
+        static const int B[6] = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8};
+        bool md = st == 0 && T[ti].mod; /* textura 0 vezes a constante do estágio: não é um dos atalhos do combinador */
+        PUSH(md ? 0x00E300E3 : st ? 0x000F000F : 0x00030003, B[st]); PUSH(0, B[st] + 1); PUSH(md ? 0x00010001 : 0, B[st] + 2); PUSH(md ? 0x80808080 : 0, B[st] + 3); PUSH(0, B[st] + 4);
+      }
       PUSH(0x03008000, 0x200); PUSH(0xFFF, 0x201); PUSH(2u << 28, 0x202);
       PUSH(0, 0x203); PUSH(0x210, 0x204); PUSH((3u << 28) | (48u << 16), 0x205);
       PUSH(2, 0x242); PUSH(0x210, 0x2BB); PUSH(0, 0x2BA); PUSH(0, 0x25E);
@@ -1111,14 +1545,14 @@ static void test_services(void) {
   n->dspram[0x50000 + 0x7FFE] = 4;                       /* o jogo publica a região 0 com o contador 4 */
   dsp_tick(n);
   CHECK(dspev->signaled, "dsp: o quadro de áudio dispara o evento do pipe 2");
-  CHECK(n->dspram[0x70000 + 0x7FFE] == 5, "dsp: o DSP escreve na outra região com o contador seguinte (4 -> 5)");
+  CHECK(n->dspram[0x70000 + 0x7FFE] == 0 && n->dspram[0x50000 + 0x7FFE] == 4, "dsp: o DSP não mexe nos contadores de quadro (quem os incrementa é o jogo)");
 
   /* ---- dsp: uma fonte PCM16 mono com o buffer embutido sai na mistura (com o atraso de uma amostra da interpolação) e o estado volta ao jogo */
   {
     int16_t pcm[160];
     for (int i = 0; i < 160; i++) pcm[i] = (int16_t)(1000 * (i + 1));
     memcpy(n->fcram + 0x100000, pcm, sizeof pcm);
-    uint8_t *cfg = n->dspram + 0x70000 + 0x3D24;         /* o jogo escreve na região 1 (a atual, de contador 5) e publica com 6 */
+    uint8_t *cfg = n->dspram + 0x70000 + 0x3D24;         /* o jogo escreve a configuração do quadro seguinte na região que o DSP acabou de preencher (a 1) e publica com 6 */
     n->dspram[0x70000 + 0x7FFE] = 6; n->dspram[0x70000 + 0x7FFF] = 0;
     memset(cfg, 0, 192);
     uint32_t dirty = (1u << 16) | (1u << 25) | (1u << 30) | (1u << 0) | (1u << 18);
@@ -1128,7 +1562,7 @@ static void test_services(void) {
     float rate = 1.0f; memcpy(cfg + 52, &rate, 4);
     uint16_t en = 1, fmt = 1 | (1 << 2), id = 7;           /* ligada; mono, PCM16 */
     memcpy(cfg + 160, &en, 2); memcpy(cfg + 180, &fmt, 2);
-    uint32_t pa = 0x20100000, len = 160; memcpy(cfg + 172, &pa, 4); memcpy(cfg + 176, &len, 4);
+    uint32_t pa = 0x20100000, len = 160; w32d(cfg + 172, pa); w32d(cfg + 176, len);
     memcpy(cfg + 190, &id, 2);
     dsp_tick(n);
     const uint8_t *fin = n->dspram + 0x50000 + 0x0A80;    /* a saída vai para a outra região (a 0) */
@@ -1137,11 +1571,19 @@ static void test_services(void) {
     CHECK(l1 == 500 && r1 == 250 && l2 == 1000 && r2 == 500, "dsp: a amostra de PCM16 sai com os ganhos da esquerda e da direita (e a de antes dela é 0)");
     const uint8_t *st = n->dspram + 0x50000 + 0x0D00;
     CHECK(st[0] == 1 && st[8] == 7 && st[9] == 0, "dsp: o estado da fonte diz ligada e devolve o id do buffer");
-    CHECK(n->dspram[0x50000 + 0x7FFE] == 7, "dsp: o contador da região escrita é o da lida mais 1");
+    { uint32_t raw; memcpy(&raw, st + 4, 4); uint32_t pos = (raw << 16) | (raw >> 16); CHECK(pos >= 159 && pos <= 161, "dsp: a posição no buffer atual (160 amostras tocadas) vem com as metades de 16 bits trocadas (%u)", pos); }
+    CHECK(n->dspram[0x50000 + 0x7FFE] == 4 && n->dspram[0x70000 + 0x7FFE] == 6, "dsp: depois do tick os contadores continuam os que o jogo escreveu (4 e 6)");
     static int16_t got[2 * 400];
     int k = n3ds_take_audio(n, got, 400);
     CHECK(k == 320 && got[2 * (160 + 2)] == 1000 && got[2 * (160 + 2) + 1] == 500, "dsp: a mistura vai para a fila de áudio do frontend");
   }
+  /* o jogo não publicou região nova: o DSP processa o tick do mesmo jeito (as fontes avançam) e dispara o evento. A fonte 0 acabou no tick anterior e solta agora a última amostra dela. */
+  dspev->signaled = 0;
+  dsp_tick(n);
+  CHECK(dspev->signaled, "dsp: sem região nova do jogo o DSP ainda dispara o evento do pipe 2 no quadro");
+  { int16_t last; memcpy(&last, n->dspram + 0x50000 + 0x0A80, 2);
+    CHECK(last == (int16_t)((float)(int16_t)160000 * 0.5f) && n->dspram[0x50000 + 0x0D00] == 0, "dsp: sem região nova do jogo as fontes continuam andando (a última amostra sai e a fonte desliga)"); }
+  { int16_t tmp[2 * 4096]; while (n3ds_take_audio(n, tmp, 4096) > 0) {} } /* o silêncio desse quadro não entra na conta dos testes seguintes */
 
   /* ---- dsp: laço, fila de buffers, ADPCM e a fonte desligada */
   {
@@ -1174,20 +1616,20 @@ static void test_services(void) {
     { /* fonte 1: embutido, em laço */
       uint8_t *cfg = reg + 0x3D24 + 192 * 1;
       uint32_t pa = 0x20110000, len = 4; uint16_t fl = 2, id = 11;
-      memcpy(cfg + 172, &pa, 4); memcpy(cfg + 176, &len, 4); memcpy(cfg + 188, &fl, 2); memcpy(cfg + 190, &id, 2);
+      w32d(cfg + 172, pa); w32d(cfg + 176, len); memcpy(cfg + 188, &fl, 2); memcpy(cfg + 190, &id, 2);
     }
     { /* fonte 2: dois buffers na fila (bits 0 e 1 do "sujo da fila") */
       uint8_t *cfg = reg + 0x3D24 + 192 * 2;
       uint16_t dirtyq = 3; memcpy(cfg + 74, &dirtyq, 2);
       uint32_t pa = 0x20111000, len = 2; uint16_t id1 = 21, id2 = 22;
-      memcpy(cfg + 76, &pa, 4); memcpy(cfg + 80, &len, 4); memcpy(cfg + 76 + 16, &id1, 2);
+      w32d(cfg + 76, pa); w32d(cfg + 80, len); memcpy(cfg + 76 + 16, &id1, 2);
       uint32_t pb = 0x20111100;
-      memcpy(cfg + 96, &pb, 4); memcpy(cfg + 100, &len, 4); memcpy(cfg + 96 + 16, &id2, 2);
+      w32d(cfg + 96, pb); w32d(cfg + 100, len); memcpy(cfg + 96 + 16, &id2, 2);
     }
     { /* fonte 3: ADPCM embutido com coeficientes zero */
       uint8_t *cfg = reg + 0x3D24 + 192 * 3;
       uint32_t pa = 0x20112000, len = 14; uint16_t id = 31;
-      memcpy(cfg + 172, &pa, 4); memcpy(cfg + 176, &len, 4); memcpy(cfg + 190, &id, 2);
+      w32d(cfg + 172, pa); w32d(cfg + 176, len); memcpy(cfg + 190, &id, 2);
       cfg[182] = 0x02;                                  /* parâmetro do preditor/escala do buffer embutido */
       memset(reg + 0x4F24 + 32 * 3, 0, 32);
     }
@@ -1201,7 +1643,7 @@ static void test_services(void) {
     (void)b; (void)c2;
     int expect[16];
     int loopv[8] = {10, 20, 30, 40, 10, 20, 30, 40}, qv[2] = {-5, -6}, qw[2] = {-50, -60}, adv[14] = {4, 8, 12, 16, 20, 24, 28, -32, -28, -24, -20, -16, -12, -8};
-    expect[0] = (int)((float)(int16_t)160000 * 0.5f); /* a fonte 0 do teste anterior ainda solta a última amostra dela antes de desligar */
+    expect[0] = 0;                                    /* a fonte 0 do teste anterior já soltou a última amostra dela no tick sem região nova */
     for (int i = 1; i < 16; i++) {
       int k = i - 1;
       int q = k < 2 ? qv[k] : (k < 4 ? qw[k - 2] : 0);  /* o segundo buffer da fila tem dados próprios: a fila anda */
@@ -1213,7 +1655,13 @@ static void test_services(void) {
     const uint8_t *st = out + 0x0D00;
     uint16_t id_q = (uint16_t)(st[12 * 2 + 8] | (st[12 * 2 + 9] << 8));
     CHECK(st[12 * 1] == 1 && st[12 * 3] == 0 && st[12 * 2] == 0, "dsp: a fonte em laço segue ligada e as de buffers finitos acabam");
-    CHECK(id_q == 22 || id_q == 21, "dsp: a fonte da fila informa o id do buffer em reprodução (%u)", id_q);
+    uint16_t last_q = (uint16_t)(st[12 * 2 + 10] | (st[12 * 2 + 11] << 8));
+    CHECK(id_q == 0 && last_q == 22, "dsp: ao esvaziar a fila o buffer atual volta a 0 e o último terminado é o 22 (veio %u e %u)", id_q, last_q);
+    CHECK(st[12 * 2 + 1] == 1, "dsp: ao esvaziar a fila o aviso de mudança do buffer sobe");
+    uint16_t id_l = (uint16_t)(st[12 * 1 + 8] | (st[12 * 1 + 9] << 8)), last_l = (uint16_t)(st[12 * 1 + 10] | (st[12 * 1 + 11] << 8));
+    CHECK(id_l == 11 && last_l == 0 && st[12 * 1 + 1] == 0, "dsp: o buffer embutido em laço informa o id 11, sem último terminado e sem aviso de mudança (veio %u, %u, %u)", id_l, last_l, st[12 * 1 + 1]);
+    uint16_t id_a = (uint16_t)(st[12 * 3 + 8] | (st[12 * 3 + 9] << 8)), last_a = (uint16_t)(st[12 * 3 + 10] | (st[12 * 3 + 11] << 8));
+    CHECK(id_a == 0 && last_a == 31 && st[12 * 3 + 1] == 1, "dsp: o buffer embutido que acaba deixa o último terminado em 31 e avisa a mudança (veio %u, %u, %u)", id_a, last_a, st[12 * 3 + 1]);
     /* desligar a fonte 1 */
     uint16_t c0b = (uint16_t)(DSPR(0)[0x7FFE] | (DSPR(0)[0x7FFF] << 8)), c1b = (uint16_t)(DSPR(1)[0x7FFE] | (DSPR(1)[0x7FFF] << 8));
     int tgt2 = c0b > c1b ? 1 : 0;
@@ -1236,7 +1684,7 @@ static void test_services(void) {
       uint16_t en = 1, fmt = (uint16_t)(1 | (1 << 2)), fl = 2, id4 = 41;
       uint32_t pa = 0x20110000, len = 4;
       memcpy(c4, &d4, 4); memcpy(c4 + 4, gone, 16); memcpy(c4 + 52, &rate, 4); memcpy(c4 + 160, &en, 2); memcpy(c4 + 180, &fmt, 2);
-      memcpy(c4 + 172, &pa, 4); memcpy(c4 + 176, &len, 4); memcpy(c4 + 188, &fl, 2); memcpy(c4 + 190, &id4, 2);
+      w32d(c4 + 172, pa); w32d(c4 + 176, len); memcpy(c4 + 188, &fl, 2); memcpy(c4 + 190, &id4, 2);
       dsp_tick(n);
       CHECK(DSPR(t3 ? 0 : 1)[0x0D00 + 12 * 4] == 1, "dsp: a fonte 4 (laço) liga");
       uint16_t ca2 = (uint16_t)(DSPR(0)[0x7FFE] | (DSPR(0)[0x7FFF] << 8)), cb2 = (uint16_t)(DSPR(1)[0x7FFE] | (DSPR(1)[0x7FFF] << 8));
@@ -1250,12 +1698,50 @@ static void test_services(void) {
       uint8_t *c3b = rg2 + 0x3D24 + 192 * 3;
       memset(c3b, 0, 192);
       uint32_t d3 = 1u << 30, pa3 = 0x20110000, len3 = 4000; /* longo: se religasse, ainda tocaria no fim do quadro */ uint16_t id3 = 32;
-      memcpy(c3b, &d3, 4); memcpy(c3b + 172, &pa3, 4); memcpy(c3b + 176, &len3, 4); memcpy(c3b + 190, &id3, 2);
+      memcpy(c3b, &d3, 4); w32d(c3b + 172, pa3); w32d(c3b + 176, len3); memcpy(c3b + 190, &id3, 2);
       dsp_tick(n);
       CHECK(DSPR(t4 ? 0 : 1)[0x0D00 + 12 * 4] == 0, "dsp: o bit de reset desliga a fonte que tocava");
       CHECK(DSPR(t4 ? 0 : 1)[0x0D00 + 12 * 3] == 0, "dsp: um buffer novo não religa uma fonte que acabou (só o bit de ligar)");
     }
     #undef DSPR
+  }
+
+  /* ---- dsp: o aviso de mudança de buffer: um buffer embutido que começa a tocar não avisa; um da fila avisa na primeira vez (e só nela) */
+  {
+    #define DSPR3(i) (n->dspram + ((i) ? 0x70000 : 0x50000))
+    memset(n->fcram + 0x113000, 0, 0x2000);
+    uint16_t ca = (uint16_t)(DSPR3(0)[0x7FFE] | (DSPR3(0)[0x7FFF] << 8)), cb = (uint16_t)(DSPR3(1)[0x7FFE] | (DSPR3(1)[0x7FFF] << 8));
+    int tg = ca > cb ? 1 : 0;
+    uint16_t nc = (uint16_t)((tg ? ca : cb) + 1);
+    uint8_t *reg = DSPR3(tg);
+    memcpy(reg + 0x7FFE, &nc, 2);
+    float gone[4] = {1.0f, 1.0f, 0, 0}, rate = 1.0f;
+    for (int sidx = 5; sidx <= 6; sidx++) {
+      uint8_t *cfg = reg + 0x3D24 + 192 * sidx;
+      memset(cfg, 0, 192);
+      uint32_t dirty = (1u << 16) | (1u << 25) | (1u << 18) | (1u << 0) | (sidx == 6 ? (1u << 19) : (1u << 30));
+      memcpy(cfg, &dirty, 4);
+      memcpy(cfg + 4, gone, 16); memcpy(cfg + 52, &rate, 4);
+      uint16_t en = 1, fmt = (uint16_t)(1 | (1 << 2));
+      memcpy(cfg + 160, &en, 2); memcpy(cfg + 180, &fmt, 2);
+    }
+    { /* fonte 5: buffer embutido de 2000 amostras (id 51) */
+      uint8_t *cfg = reg + 0x3D24 + 192 * 5;
+      uint32_t pa = 0x20113000, len = 2000; uint16_t id = 51;
+      w32d(cfg + 172, pa); w32d(cfg + 176, len); memcpy(cfg + 190, &id, 2);
+    }
+    { /* fonte 6: o mesmo buffer na fila (id 61) */
+      uint8_t *cfg = reg + 0x3D24 + 192 * 6;
+      uint16_t dirtyq = 1; memcpy(cfg + 74, &dirtyq, 2);
+      uint32_t pa = 0x20113000, len = 2000; uint16_t id = 61;
+      w32d(cfg + 76, pa); w32d(cfg + 80, len); memcpy(cfg + 76 + 16, &id, 2);
+    }
+    dsp_tick(n);
+    const uint8_t *st = DSPR3(tg ? 0 : 1) + 0x0D00;
+    uint16_t id5 = (uint16_t)(st[12 * 5 + 8] | (st[12 * 5 + 9] << 8)), id6 = (uint16_t)(st[12 * 6 + 8] | (st[12 * 6 + 9] << 8));
+    CHECK(st[12 * 5] == 1 && id5 == 51 && st[12 * 5 + 1] == 0, "dsp: o buffer embutido que começa a tocar informa o id e não avisa a mudança (id %u, aviso %u)", id5, st[12 * 5 + 1]);
+    CHECK(st[12 * 6] == 1 && id6 == 61 && st[12 * 6 + 1] == 1, "dsp: o buffer da fila que começa a tocar informa o id e avisa a mudança (id %u, aviso %u)", id6, st[12 * 6 + 1]);
+    #undef DSPR3
   }
 
   /* ---- dsp: PCM8 estéreo (os canais vão para a esquerda e a direita pela matriz de ganhos) */
@@ -1277,7 +1763,7 @@ static void test_services(void) {
     memcpy(cfg + 4, gm, 16); memcpy(cfg + 52, &rt, 4);
     uint16_t en = 1, fmt = 2 | (0 << 2), id = 41;
     memcpy(cfg + 160, &en, 2); memcpy(cfg + 180, &fmt, 2);
-    uint32_t pa = 0x20113000, len = 2; memcpy(cfg + 172, &pa, 4); memcpy(cfg + 176, &len, 4); memcpy(cfg + 190, &id, 2);
+    uint32_t pa = 0x20113000, len = 2; w32d(cfg + 172, pa); w32d(cfg + 176, len); memcpy(cfg + 190, &id, 2);
     dsp_tick(n);
     const uint8_t *o = DSPR2(tg ? 0 : 1) + 0x0A80;
     int16_t l1, r1, l2, r2;

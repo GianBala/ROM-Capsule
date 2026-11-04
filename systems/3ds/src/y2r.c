@@ -92,9 +92,9 @@ static void convert(N3DS *n, Y2r *y) {
     uint32_t size = total < y->dst_size || !y->dst_size ? total : y->dst_size, unit = y->dst_unit, gap = y->dst_gap;
     if (!unit || !gap) unit = size ? size : 1;
     for (uint32_t done = 0; done < size; ) { /* o resultado sai em pedaços de `unit` bytes, com `gap` bytes de intervalo na memória do jogo */
-      uint32_t k = size - done < unit ? size - done : unit;
-      sys_write(n, y->dst + done / unit * (unit + gap) + done % unit, dst + done, k);
-      done += k;
+      uint32_t chunk = size - done < unit ? size - done : unit;
+      sys_write(n, y->dst + done / unit * (unit + gap) + done % unit, dst + done, chunk);
+      done += chunk;
     }
   }
   free(dst);

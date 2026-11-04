@@ -859,8 +859,8 @@ static void shade_fragment(N3DS *n, Pica *g, Worker *wk, const FB *fb, int x, in
     }
     o.r = (uint8_t)res[0]; o.g = (uint8_t)res[1]; o.b = (uint8_t)res[2]; o.a = (uint8_t)res[3];
   } else {
-    uint32_t s = frag.r | (frag.g << 8) | (frag.b << 16) | ((uint32_t)frag.a << 24);
-    o = c8_from(logic_op((int)(g->regs[0x102] & 15), s, dst));
+    uint32_t sc = frag.r | (frag.g << 8) | (frag.b << 16) | ((uint32_t)frag.a << 24);
+    o = c8_from(logic_op((int)(g->regs[0x102] & 15), sc, dst));
   }
   uint32_t outc = o.r | (o.g << 8) | (o.b << 16) | ((uint32_t)o.a << 24);
   if (!((dcm >> 8) & 1)) outc = (outc & ~0xFFu) | (dst & 0xFF);

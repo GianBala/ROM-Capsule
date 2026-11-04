@@ -95,8 +95,8 @@ Recursos ainda **não implementados** em `pica.c`/`gpu.c` (cada um precisa de te
   `flip`, conversão linear/Morton, cópia de textura (`TextureCopy`) com tamanhos e passos arbitrários.
 - ☐ **P1 – 3D estereoscópico** (opcional, controle em 0 por decisão): garantir que `GSP` entrega o segundo framebuffer e que, com o controle 3D em 0, o
   jogo desenha uma só vez; não quebrar jogos que checam o `cfg`.
-- ◐ **P2 – Desempenho do rasterizador** (3/11/2026): **medido e melhorado em 17,6%**, ainda longe do tempo real. Na abertura do X, uma thread, 70% do tempo é o pipeline de fragmentos e só 9% é a CPU do
-  jogo; quatro mudanças sem alteração de resultado levaram 1.500 quadros de 159,0 s a 131,1 s (capturas idênticas byte a byte nos 8 jogos), e o ganho de 2,7× das threads bate com a lei de Amdahl para 30% de
+- ◐ **P2 – Desempenho do rasterizador** (3/11/2026): **medido e melhorado em 14 a 18%** (conforme o estado da máquina), ainda longe do tempo real. Na abertura do X, uma thread, 70% do tempo é o pipeline de fragmentos e só 9% é a CPU do
+  jogo; quatro mudanças sem alteração de resultado levaram 1.500 quadros de 159,0 s a 131,1 s, ou de 180,4 s a 155,4 s noutra medição (capturas idênticas byte a byte nos 8 jogos), e o ganho de 2,7× das threads bate com a lei de Amdahl para 30% de
   trabalho serial. Detalhes em [nintendo-3ds.md](nintendo-3ds.md), parágrafo "Desempenho da GPU". **Falta:** medir outras cenas (batalha, mundo aberto, que o motor ainda não alcança) e a **rasterização
   assíncrona**, que é o próximo ganho grande. Original: medir quadros/s por cena (batalha, mundo aberto) em PC comum; meta de 60 quadros/s sustentados com o rastreio
   desligado (ponto de decisão G2 do plano). Se não bater, caches por estado, rasterização em blocos, SIMD portátil, e só depois pensar em JIT.
@@ -232,7 +232,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
   sobreposição) via `RomSource`; se não abrir bem, extrair para `%LOCALAPPDATA%` com aviso de espaço em disco. Ícone, versão, manifesto, assinatura
   se aplicável, e o `jogar` (script) equivalentes aos dos outros jogos.
 - ☐ **P1 – Capturas determinísticas** (`make capturas`) incluindo o 3DS e a comparação com os arquivos de referência.
-- ☐ **P2 – Compilação sem avisos** em GCC, Clang e MSVC (se aplicável) com `-Wall -Wextra`; sem `-w`.
+- ◐ **P2 – Compilação sem avisos** em GCC, Clang e MSVC (se aplicável) com `-Wall -Wextra`; sem `-w`. **GCC feito** (3/11/2026): os 16 arquivos do motor (menos o `main.c`, que depende do SDL) compilam sem nenhum aviso com `-std=c11 -Wall -Wextra -Wpedantic -Wshadow`; os 27 avisos de `-Wpedantic` eram enumeradores fora do intervalo de `int` (códigos de resultado e bits do cpsr), hoje macros, e dois locais sombreavam outros. **Falta:** Clang e MSVC (não instalados aqui), o `main.c` e os testes (o `input_test` avisa `main redefined` por causa do `SDL_main.h`).
 - ☐ **P2 – Reprodutibilidade do build** (mesmas flags e o mesmo binário bit a bit quando possível).
 - ☐ **P2 – Ícones e `icon-check`** dos 8 jogos revalidados e conferidos lado a lado com os dos outros sistemas.
 

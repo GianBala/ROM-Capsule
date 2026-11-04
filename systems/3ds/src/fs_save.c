@@ -9,7 +9,14 @@
 #include "compat.h"
 #include "n3ds.h"
 
-enum { FS_E_NOT_FOUND = 0xC8804464u, FS_E_EXISTS = 0xC82044BEu, FS_E_NOT_FORMATTED = 0xC8A04554u, FS_E_EXT_MISSING = 0xC8804478u, FS_E_NOT_EMPTY = 0xC82044B1u, FS_E_INVALID = 0xE0E046BEu, FS_E_NOMEM = 0xD86007F3u };
+/* códigos de resultado: macros e não enum, porque passam do intervalo de int */
+#define FS_E_NOT_FOUND 0xC8804464u
+#define FS_E_EXISTS 0xC82044BEu
+#define FS_E_NOT_FORMATTED 0xC8A04554u
+#define FS_E_EXT_MISSING 0xC8804478u
+#define FS_E_NOT_EMPTY 0xC82044B1u
+#define FS_E_INVALID 0xE0E046BEu
+#define FS_E_NOMEM 0xD86007F3u
 enum { MAX_NODES = 4096, MAX_FILE = 16 << 20 };
 
 typedef struct { char *path; bool dir; uint8_t *data; uint64_t size, cap; } FsNode;

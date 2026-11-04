@@ -6,7 +6,9 @@
 
 #include "n3ds.h"
 
-enum { RES_OK = 0, RES_SERVICE_NOT_FOUND = 0xD8E06406, RES_PORT_NOT_FOUND = 0xD88007FA };
+#define RES_OK 0u /* macros e não enum, porque os códigos passam do intervalo de int */
+#define RES_SERVICE_NOT_FOUND 0xD8E06406u
+#define RES_PORT_NOT_FOUND 0xD88007FAu
 
 typedef struct { const char *name; int id; } ServiceDef;
 static const ServiceDef DEFS[] = {
@@ -435,7 +437,8 @@ static void frd_request(Cpu *c, KObj *s, uint32_t *cmd) {
 enum { FS_ARCH_NONE = 0, FS_ARCH_ROMFS = 1, FS_ARCH_SELFNCCH = 2, FS_ARCH_HOST = 3 };
 #define FS_ERR_INVALID 0xE0E046BEu
 enum { ARCHIVE_ROMFS = 3, ARCHIVE_SELFNCCH = 0x2345678A };
-enum { RES_FS_NOT_FOUND = 0xC8804464u, RES_FS_INVALID_ARG = 0xE0E046BEu };
+#define RES_FS_NOT_FOUND 0xC8804464u
+#define RES_FS_INVALID_ARG 0xE0E046BEu
 
 static uint32_t le32p(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
 

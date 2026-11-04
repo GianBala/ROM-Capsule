@@ -8,7 +8,14 @@
 
 void vfp_exec(Cpu *c, uint32_t insn); /* vfp.c: dados, transferências e LDC/STC dos coprocessadores 10 e 11 */
 
-enum { FN = 1u << 31, FZ = 1u << 30, FC = 1u << 29, FV = 1u << 28, FQ = 1u << 27, FT = 1u << 5, FE = 1u << 9 };
+/* os bits do cpsr: macros e não enum, porque FN (1u << 31) passa do intervalo de int */
+#define FN (1u << 31)
+#define FZ (1u << 30)
+#define FC (1u << 29)
+#define FV (1u << 28)
+#define FQ (1u << 27)
+#define FT (1u << 5)
+#define FE (1u << 9)
 
 static uint16_t CONDM[16]; /* bit (cpsr >> 28) = a condição passa */
 static bool cond_ready;

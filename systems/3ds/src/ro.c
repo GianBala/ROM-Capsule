@@ -10,7 +10,12 @@
 
 #include "n3ds.h"
 
-enum { RO_OK = 0, RO_E_MAGIC = 0xD9012C11u, RO_E_SIZE = 0xD9012C12u, RO_E_NOMEM = 0xD8601BFEu, RO_E_NOT_LOADED = 0xD8A12C1Fu, RO_E_INIT = 0xD9012C14u };
+#define RO_OK 0u /* macros e não enum, porque os códigos passam do intervalo de int */
+#define RO_E_MAGIC 0xD9012C11u
+#define RO_E_SIZE 0xD9012C12u
+#define RO_E_NOMEM 0xD8601BFEu
+#define RO_E_NOT_LOADED 0xD8A12C1Fu
+#define RO_E_INIT 0xD9012C14u
 
 /* campos do cabeçalho (deslocamentos a partir do início do arquivo) */
 enum {

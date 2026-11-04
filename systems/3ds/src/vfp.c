@@ -12,7 +12,9 @@
 #define BIT(x, n) (((x) >> (n)) & 1u)
 #define BITS(x, hi, lo) (((x) >> (lo)) & ((1u << ((hi) - (lo) + 1)) - 1u))
 
-enum { FPSCR_DN = 1u << 25, FPSCR_FZ = 1u << 24, FPSCR_MASK = 0xF3F79F9Fu };
+#define FPSCR_DN (1u << 25) /* macros e não enum, porque FPSCR_MASK passa do intervalo de int */
+#define FPSCR_FZ (1u << 24)
+#define FPSCR_MASK 0xF3F79F9Fu
 #define DEFAULT_NAN32 0x7FC00000u
 #define DEFAULT_NAN64 0x7FF8000000000000ull
 

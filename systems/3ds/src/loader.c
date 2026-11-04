@@ -83,6 +83,13 @@ bool lz_backward_decompress(const uint8_t *in, uint32_t n, uint8_t **out, uint32
 
 static const uint32_t SYS_MODE_MB[8] = {64, 64, 72, 80, 96, 124, 64, 64};
 
+/* tamanho da unidade de mídia: 0x200 << flags[6]. O 3DS usa 0; o byte vem da imagem, e deslocar por 32 ou mais é indefinido em C, então só se aceita até 12 */
+static bool media_unit(uint8_t shift, uint32_t *mu) {
+  if (shift > 12) return false;
+  *mu = 0x200u << shift;
+  return true;
+}
+
 bool ncch_parse(N3DS *n, const char *path, uint64_t offset, uint64_t size, char *err, size_t errn) {
   memset(&n->ncch, 0, sizeof n->ncch);
   if (!rom_open(&n->rom, path, offset, size)) { fail(err, errn, "não foi possível abrir a ROM"); return false; }
@@ -90,7 +97,8 @@ bool ncch_parse(N3DS *n, const char *path, uint64_t offset, uint64_t size, char 
   if (!rom_read(&n->rom, 0, h, sizeof h)) { fail(err, errn, "ROM menor que um cabeçalho"); return false; }
   uint64_t ncch_off = 0;
   if (!memcmp(h + 0x100, "NCSD", 4)) {
-    uint32_t mu = 0x200u << h[0x188 + 6];
+    uint32_t mu;
+    if (!media_unit(h[0x188 + 6], &mu)) { fail(err, errn, "NCSD com unidade de mídia inválida"); return false; }
     uint32_t p0 = le32(h + 0x120), s0 = le32(h + 0x124);
     if (!s0) { fail(err, errn, "o NCSD não tem a partição executável"); return false; }
     ncch_off = (uint64_t)p0 * mu;
@@ -106,7 +114,8 @@ bool ncch_parse(N3DS *n, const char *path, uint64_t offset, uint64_t size, char 
     return false;
   }
   Ncch *x = &n->ncch;
-  uint32_t mu = 0x200u << fl[6];
+  uint32_t mu;
+  if (!media_unit(fl[6], &mu)) { fail(err, errn, "NCCH com unidade de mídia inválida"); return false; }
   x->ncch_off = ncch_off;
   x->title_id = le64(c + 0x118);
   memcpy(x->product, c + 0x150, 16);

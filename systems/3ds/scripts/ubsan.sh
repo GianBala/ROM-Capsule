@@ -25,6 +25,7 @@ if compila -fno-sanitize-recover=undefined 2>/dev/null; then
 else
   echo "UBSan sem a biblioteca: modo armadilha"
   compila -fsanitize-undefined-trap-on-error -Wl,--disable-dynamicbase systems/3ds/scripts/trapinfo.c
+  [ -f "$OUT.exe" ] && OUT="$OUT.exe" # no Windows o executável ganha a extensão
   SAIDA=$("./$OUT" 2>&1) && rc=0 || rc=$?
   echo "$SAIDA" | tail -4
   END=$(echo "$SAIDA" | sed -n 's/.*excecao [0-9A-Fa-f]* em 0*\([0-9a-f]*\) .*/\1/p' | head -1)

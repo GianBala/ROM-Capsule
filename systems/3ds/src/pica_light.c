@@ -34,7 +34,7 @@ static float f20(uint32_t v) {
 static void color10(uint32_t v, float *o) { o[0] = ((v >> 20) & 0x3FF) / 255.0f; o[1] = ((v >> 10) & 0x3FF) / 255.0f; o[2] = (v & 0x3FF) / 255.0f; }
 static float dot3(const float *a, const float *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 static void norm3(float *v) { float l = sqrtf(dot3(v, v)); if (l > 0) { v[0] /= l; v[1] /= l; v[2] /= l; } }
-static float clampf(float x, float lo, float hi) { return x < lo ? lo : x > hi ? hi : x; }
+static float clampf(float x, float lo, float hi) { return !(x >= lo) ? lo : x > hi ? hi : x; } /* NaN vira o limite de baixo: o resultado vira índice de tabela */
 
 /* v + d * delta, com o valor em 0.0.12 e a diferença em 0.0.11 mais um bit de sinal */
 static float lut_at(const Pica *g, int table, int idx, float delta) {

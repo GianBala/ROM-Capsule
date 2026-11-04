@@ -344,4 +344,10 @@ M = [
  ('script-falha-valor-lido', 'src/script.c', 'snprintf(atual, sizeof atual, " (atual 0x%X)", (unsigned)c->seen);', 'snprintf(atual, sizeof atual, " (atual 0x%X)", 0u);'),
  ('script-caminho-relativo', 'src/script.c', 'else snprintf(out, n, "%s/%s", dir, rel);', 'else snprintf(out, n, "%s", rel);'),
  ('script-caminho-absoluto', 'src/script.c', "rel[0] == '/' ||", "rel[0] == '#' ||"),
+ ('sh-orcamento-passos', 'src/pica.c', 'if (++s->steps > SH_MAX_STEPS) return SH_END;', ''),
+ ('sh-orcamento-limite', 'src/pica.c', 'SH_MAX_STEPS = 100000,', 'SH_MAX_STEPS = 400000000,'),
+ ('sh-profundidade', 'src/pica.c', 'if (depth > SH_MAX_DEPTH) return SH_END;', ''),
+ ('loader-unidade-limite', 'src/loader.c', 'if (shift > 12) return false;', ''),
+ ('loader-unidade-ncsd', 'src/loader.c', 'if (!media_unit(h[0x188 + 6], &mu)) { fail(err, errn, "NCSD com unidade de mídia inválida"); return false; }', 'mu = 0x200;'),
+ ('loader-unidade-ncch', 'src/loader.c', 'if (!media_unit(fl[6], &mu)) { fail(err, errn, "NCCH com unidade de mídia inválida"); return false; }', 'mu = 0x200;'),
 ]

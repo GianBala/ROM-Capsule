@@ -12,6 +12,11 @@
 
 
 /* ------------------------------------------------------------------ ponto flutuante de 24 e 31 bits */
+/* float para int sem o comportamento indefinido de C (NaN, infinito e valores enormes): satura em +-2^24, muito além de qualquer alvo (até 4095); NaN vira 0 */
+static inline int f2i(float v) { return v != v ? 0 : v < -16777216.0f ? -16777216 : v > 16777216.0f ? 16777216 : (int)v; }
+/* float (já somado de 0,5 para arredondar) para um canal de 8 bits, sem o comportamento indefinido de NaN e de valores fora da faixa */
+static inline uint8_t f2u8(float v) { return !(v > 0) ? 0 : v >= 255.0f ? 255 : (uint8_t)v; }
+
 float f24_to_f32(uint32_t v) {
   v &= 0xFFFFFF;
   uint32_t sign = v >> 23, exp = (v >> 16) & 0x7F, man = v & 0xFFFF;
@@ -132,6 +137,8 @@ typedef struct { float v[4]; } V4;
 static float swz(const V4 *s, int sel, int comp) { return s->v[(sel >> (6 - 2 * comp)) & 3]; }
 
 enum { SH_DONE = 0, SH_END = 1, SH_BREAK = 2 };
+/* instruções que uma execução do shader pode gastar (somando laços, ifs e chamadas aninhados): um programa corrompido não trava o emulador. Os shaders dos jogos gastam centenas por vértice. */
+enum { SH_MAX_STEPS = 100000, SH_MAX_DEPTH = 32 }; /* a profundidade conta CALL, IF e LOOP aninhados (os do hardware são poucos); sem limite, um IF com destino para trás recursa até estourar a pilha */
 
 struct GsEmit;
 typedef struct {
@@ -140,6 +147,7 @@ typedef struct {
   V4 in[16], out[16], tmp[16];
   int a0[2], al;
   bool cx, cy;
+  uint32_t steps;                 /* instruções já executadas nesta execução (limite SH_MAX_STEPS) */
   struct GsEmit *em;              /* só no shader de geometria: para onde vão os vértices do EMIT */
 } ShState;
 
@@ -173,10 +181,10 @@ static bool cmp_op(int op, float a, float b) {
 }
 
 static int sh_run(ShState *s, uint32_t pc, uint32_t end, int depth) {
+  if (depth > SH_MAX_DEPTH) return SH_END;
   const ShUnit *u = s->u;
-  uint32_t guard = 0;
   while (pc < end && pc < 4096) {
-    if (++guard > 20000) return SH_END;
+    if (++s->steps > SH_MAX_STEPS) return SH_END;
     uint32_t ins = u->code[pc];
     uint32_t opc = ins >> 26;
     if (opc >= 0x38 || (opc >= 0x30 && opc < 0x38)) { /* MAD / MADI */
@@ -565,15 +573,15 @@ static C8 tex_sample(Worker *g, int unit, float u, float v) {
   TexU *t = &g->tu[unit];
   if (!t->w || !t->h) { C8 z = {0, 0, 0, 255}; return z; }
   float fu = u * (float)t->w, fv = v * (float)t->h;
-  if (!t->linear) return c8_from(tex_texel(g, unit, (int)floorf(fu), (int)floorf(fv)));
+  if (!t->linear) return c8_from(tex_texel(g, unit, f2i(floorf(fu)), f2i(floorf(fv))));
   fu -= 0.5f; fv -= 0.5f;
-  int x0 = (int)floorf(fu), y0 = (int)floorf(fv);
+  int x0 = f2i(floorf(fu)), y0 = f2i(floorf(fv));
   float tx = fu - (float)x0, ty = fv - (float)y0;
   C8 c[4] = {c8_from(tex_texel(g, unit, x0, y0)), c8_from(tex_texel(g, unit, x0 + 1, y0)), c8_from(tex_texel(g, unit, x0, y0 + 1)), c8_from(tex_texel(g, unit, x0 + 1, y0 + 1))};
   float wt[4] = {(1 - tx) * (1 - ty), tx * (1 - ty), (1 - tx) * ty, tx * ty};
   float r = 0, gg = 0, b = 0, a = 0;
   for (int i = 0; i < 4; i++) { r += c[i].r * wt[i]; gg += c[i].g * wt[i]; b += c[i].b * wt[i]; a += c[i].a * wt[i]; }
-  C8 o = {(uint8_t)(r + 0.5f), (uint8_t)(gg + 0.5f), (uint8_t)(b + 0.5f), (uint8_t)(a + 0.5f)};
+  C8 o = {f2u8(r + 0.5f), f2u8(gg + 0.5f), f2u8(b + 0.5f), f2u8(a + 0.5f)};
   return o;
 }
 
@@ -757,7 +765,7 @@ static void fb_write_depth(const FB *f, uint32_t x, uint32_t y, uint32_t d, uint
 }
 
 static uint32_t depth_to_int(const FB *f, float z) {
-  if (z < 0) z = 0;
+  if (!(z > 0)) z = 0; /* inclui NaN */
   if (z > 1) z = 1;
   return f->dfmt == 0 ? (uint32_t)(z * 65535.0f + 0.5f) << 8 : (uint32_t)(z * 16777215.0f + 0.5f);
 }
@@ -845,14 +853,14 @@ static float edge(float ax, float ay, float bx, float by, float px, float py) { 
 
 static void raster_triangle(N3DS *n, Pica *g, Worker *wk, const FB *fb, const SV *a, const SV *b, const SV *c, int band_y0, int band_y1) {
   float area = edge(a->x, a->y, b->x, b->y, c->x, c->y);
-  if (area == 0) return;
+  if (area == 0 || area != area) return; /* sem área, ou com coordenada NaN: nada a desenhar */
   int cull = (int)(g->regs[0x040] & 3);
   /* edge() devolve o NEGATIVO do produto vetorial (b-a)x(c-a): area > 0 é sentido HORÁRIO com y para cima. 1 = manter horário, 2 = manter anti-horário
    * (medido: com os sentidos ao contrário todo modelo 3D com culling sumia e só ficavam as peças sem culling, como a bola e os logotipos) */
   if (cull == 1 && area < 0) return;
   if (cull == 2 && area > 0) return;
   float minx = fminf(a->x, fminf(b->x, c->x)), maxx = fmaxf(a->x, fmaxf(b->x, c->x)), miny = fminf(a->y, fminf(b->y, c->y)), maxy = fmaxf(a->y, fmaxf(b->y, c->y));
-  int x0 = (int)floorf(minx), x1 = (int)ceilf(maxx), y0 = (int)floorf(miny), y1 = (int)ceilf(maxy);
+  int x0 = f2i(floorf(minx)), x1 = f2i(ceilf(maxx)), y0 = f2i(floorf(miny)), y1 = f2i(ceilf(maxy));
   int sx0 = 0, sy0 = 0, sx1 = (int)fb->w - 1, sy1 = (int)fb->h - 1;
   if ((g->regs[0x065] & 3) == 3) {
     sx0 = (int)(g->regs[0x066] & 0x3FF); sy0 = (int)((g->regs[0x066] >> 16) & 0x3FF); sx1 = (int)(g->regs[0x067] & 0x3FF); sy1 = (int)((g->regs[0x067] >> 16) & 0x3FF);

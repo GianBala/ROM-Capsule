@@ -236,7 +236,7 @@ M = [
  ('arredondamento-nao-volta', 'src/vfp.c', 'static void round_leave(int old) { if (old >= 0) fesetround(old); }', 'static void round_leave(int old) { (void)old; }'),
  ('vmov-imediato', 'src/vfp.c', '((BIT(imm8, 6) ? 0x1Fu : 0) << 25)', '((BIT(imm8, 6) ? 0x0Fu : 0) << 25)'),
  # ---- memória
- ('escrita-ro-parcial', 'src/mem.c', 'if (!c->sys->wpg[(a + i) >> PAGE_BITS]) { fault(c, FAULT_DATA, a + i); return; } /* nada é gravado se um dos bytes não pode */', ''),
+ ('escrita-ro-parcial', 'src/mem.c', 'if (!c->sys->wpg[(a + i) >> PAGE_BITS] && !(g_nwh && watch_host(a + i))) { fault(c, FAULT_DATA, a + i); return; } /* nada é gravado se um dos bytes não pode */', ''),
  ('aloca-ocupado', 'src/mem.c', 'run = n->fc_used[i] ? 0 : run + 1;', 'run = run + 1;'),
  ('memoria-zerada', 'src/mem.c', 'memset(n->fcram + (size_t)first * PAGE_SIZE, 0, (size_t)pages * PAGE_SIZE); /* o kernel entrega memória zerada */', ''),
  # ---- kernel
@@ -382,6 +382,7 @@ M = [
  ('kernel-agenda-dormir-zero-nao-cede', 'src/kernel.c', 'if (ns <= 0) { t->rr = ++n->rr_counter; CPU_STOP(c); break; }', 'if (ns <= 0) { CPU_STOP(c); break; }'),
  ('gpu-saida-sem-dividir-x', 'src/gpu.c', '    if (scale >= 1) ow >>= 1;', '    if (0) ow >>= 1;'),
  ('gpu-saida-sem-dividir-y', 'src/gpu.c', '    if (scale >= 2) oh >>= 1;', '    if (0) oh >>= 1;'),
+ ('ro-imagem-no-fcram', 'src/ro.c', '  uint8_t *host = malloc(size);\n  if (!host) return RO_E_NOMEM;', '  uint8_t *host = (fcram_alloc_run(n, size >> PAGE_BITS) < 0) ? NULL : malloc(size);\n  if (!host) return RO_E_NOMEM;'),
  ('gpu-sem-framebuffer', 'src/gpu.c', 'if (screen < 0 || screen > 1 || !n->fb[screen].valid) return false;', 'if (screen < 0 || screen > 1) return false;'),
  # ---- pica.c
  ('pica-lista-alinhamento', 'src/pica.c', 'if (extra & 1) i++;', ''),

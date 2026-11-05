@@ -159,7 +159,7 @@ typedef struct Ncch {
 typedef struct RomfsEntry { uint64_t off, size; bool is_dir; } RomfsEntry;
 
 /* ---------- a máquina ---------- */
-typedef struct { uint32_t base, size, first_page, pages; bool used, linked; } RoModule;
+typedef struct { uint32_t base, size; uint8_t *host; bool used, linked; } RoModule; /* host: a imagem do módulo, na memória do anfitrião (não consome o FCRAM da aplicação) */
 #define RO_MAX 32
 
 /* um comando de serviço (ou um svc, no serviço "svc"; ou um serviço que não existe, com o comando 0xFFFFFFFF) que o jogo chamou e o motor só responde com sucesso ou com erro, com a contagem */

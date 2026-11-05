@@ -1254,6 +1254,18 @@ static void test_services(void) {
     CHECK(req(n, ro, ul) == 0 && !mem_is_mapped(n, CRO_AT), "ldr:ro: UnloadCRO libera o módulo");
     uint32_t ul2[64] = {0x00050042, CRO_AT};
     CHECK(req(n, ro, ul2) == 0xD8A12C1Fu, "ldr:ro: descarregar de novo é erro");
+    { /* a imagem do módulo fica na memória do anfitrião e não no FCRAM da aplicação: com todas as páginas ocupadas o LoadCRO funciona do mesmo jeito (o X usa 62,9 dos 64 MiB e o módulo de 1,2 MiB do quadro 8.742 não cabia) */
+      static long uso[32768];
+      int nu = 0;
+      long pg;
+      while (nu < 32768 && (pg = fcram_alloc_run(n, 1)) >= 0) uso[nu++] = pg;
+      uint32_t lc2[64] = {0x000900C2, SRC_CRO, CRO_AT + 0x20000, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 0, 0};
+      CHECK(fcram_free_pages(n) == 0 && req(n, ro, lc2) == 0 && mem_is_mapped(n, CRO_AT + 0x20000) && sys_rd32(n, CRO_AT + 0x20000 + 0x80) == 0x304F5243u,
+            "ldr:ro: LoadCRO funciona com o FCRAM da aplicação todo ocupado (a imagem fica na memória do anfitrião)");
+      uint32_t ul3[64] = {0x00050042, CRO_AT + 0x20000};
+      CHECK(req(n, ro, ul3) == 0 && !mem_is_mapped(n, CRO_AT + 0x20000), "ldr:ro: UnloadCRO do módulo carregado com o FCRAM cheio");
+      for (int i = 0; i < nu; i++) fcram_free_run(n, (uint32_t)uso[i], 1);
+    }
 
     /* o deslocamento dos dados em 0xFFFFFFFF: somado ao tamanho dá a volta em 32 bits; a imagem carrega sem copiar nada para o buffer do jogo */
     uint8_t keep[16];

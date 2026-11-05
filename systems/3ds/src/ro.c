@@ -220,17 +220,17 @@ static bool tables_fit(const uint8_t *h, uint32_t size) {
 /* copia o arquivo para o endereço do módulo, converte os deslocamentos em endereços e entrega o segmento de dados/bss */
 static uint32_t load_image(N3DS *n, RoModule *m, uint32_t buf, uint32_t addr, uint32_t size, uint32_t data_va, uint32_t data_size, uint32_t bss_va, uint32_t bss_size, bool is_crs) {
   if (size < H_SIZE || (addr & 0xFFF) || (size & 0xFFF)) return RO_E_SIZE;
-  uint32_t pages = size >> PAGE_BITS;
-  long first = fcram_alloc_run(n, pages);
-  if (first < 0) return RO_E_NOMEM;
-  uint8_t *host = n->fcram + (size_t)first * PAGE_SIZE;
+  /* A imagem fica na memória do anfitrião, não no FCRAM da aplicação: no console o módulo é mapeado no lugar, sem cópia, e o X já usa 62,9 dos 64 MiB, então o módulo de 1,2 MiB que ele carrega
+   * depois da porta (quadro 8.742) não achava páginas livres, o LoadCRO falhava e o jogo parava num laço de erro. */
+  uint8_t *host = malloc(size);
+  if (!host) return RO_E_NOMEM;
   for (uint32_t off = 0; off < size; off += PAGE_SIZE) {
-    if (!sys_read(n, buf + off, host + off, PAGE_SIZE)) { fcram_free_run(n, (uint32_t)first, pages); return RO_E_SIZE; }
+    if (!sys_read(n, buf + off, host + off, PAGE_SIZE)) { free(host); return RO_E_SIZE; }
   }
-  if (memcmp(host + H_MAGIC, "CRO0", 4) != 0 && memcmp(host + H_MAGIC, "CRS0", 4) != 0) { fcram_free_run(n, (uint32_t)first, pages); return RO_E_MAGIC; }
-  if (!tables_fit(host, size)) { fcram_free_run(n, (uint32_t)first, pages); return RO_E_SIZE; }
+  if (memcmp(host + H_MAGIC, "CRO0", 4) != 0 && memcmp(host + H_MAGIC, "CRS0", 4) != 0) { free(host); return RO_E_MAGIC; }
+  if (!tables_fit(host, size)) { free(host); return RO_E_SIZE; }
   mem_map(n, addr, host, size, PERM_R | PERM_W | PERM_X);
-  m->base = addr; m->size = size; m->first_page = (uint32_t)first; m->pages = pages; m->used = true; m->linked = false;
+  m->base = addr; m->size = size; m->host = host; m->used = true; m->linked = false;
 
   /* o segmento de dados do arquivo vai para o buffer do jogo */
   uint32_t doff = rd(n, addr + H_DATA_OFF), dsz = rd(n, addr + H_DATA_SIZE);
@@ -282,7 +282,7 @@ static RoModule *free_slot(N3DS *n) {
 
 static void unload_module(N3DS *n, RoModule *m) {
   mem_unmap(n, m->base, m->size);
-  fcram_free_run(n, m->first_page, m->pages);
+  free(m->host);
   memset(m, 0, sizeof *m);
 }
 

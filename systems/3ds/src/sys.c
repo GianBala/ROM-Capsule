@@ -29,6 +29,7 @@ void n3ds_free(N3DS *n) {
   n->nhost_blocks = 0;
   for (int i = 0; i < MAX_THREADS; i++) if (n->thread[i].used && n->thread[i].obj) { free(n->thread[i].obj); n->thread[i].obj = NULL; }
   free(n->romfs_dm); free(n->romfs_fm);
+  for (int i = 0; i < RO_MAX; i++) { free(n->ro[i].host); n->ro[i].host = NULL; } /* as imagens dos módulos carregados */
   rom_close(&n->rom);
   n3ds_mem_free(n);
   dsp_free(n);

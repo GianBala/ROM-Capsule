@@ -195,6 +195,12 @@ Medido em 3/11/2026 (executável real em modo sem janela, A a cada 200 quadros, 
 - Com `enable_rpc_server` ligado e o Vulkan, a **memória** do jogo se lê bem no Azahar (só o vídeo não). Comparado o `.data/.bss` (`0x580000..0x700000`) do Azahar aos 85 s com o nosso estado parado: a tabela de **vozes de som** (registros de 0x6C bytes a partir de `0x6400DC`: volume 1,0, pan 0,7071) tem 11 vozes ativas no Azahar e 2 no nosso; a estrutura do pool de threads em `0x5D10D8` é quase igual nos dois; as flags que o laço da thread 66 lê valem 0 também no Azahar durante todo o intervalo. Nada disso aponta sozinho a causa.
 - O Azahar devolve em `LoadCRO` um tamanho "corrigido" menor que o do módulo (`fixed_end` = fim das tabelas mantidas arredondado à página: para o `DllIntro`, `+0xE000` de `+0xF000`) e zera o resto, que no arquivo contém a tabela de relocações internas e a imagem inicial do `.data`. O nosso `ldr:ro` devolve o tamanho inteiro e não zera; não se mudou, porque o teste de `ldr:ro` mostra que o jogo recopia o `.data` da imagem e a mudança pode quebrá-lo.
 
+- **Nem entrada nem relógio destravam** (5/11/2026, testado no X): com o jogo já parado (quadro 3.299), o **toque** no meio da tela de baixo e cada um dos **11 botões** (Start, B, X, Y, Select, as quatro
+  direções, L e R), aplicados um de cada vez com 150 quadros entre eles, **não mudam o quadro seguinte** (o único quadro que muda é o da primeira medida, de `f4c495be…` para `e22c4887…`, o fim da caixa de texto,
+  e isso também acontece nas execuções só com o A a cada 200 quadros: não é resposta ao toque). Com o relógio do console em 15/6/2026 09:00, 15/6/2026 21:30, 1/1/2000 e 31/12/2099, os quadros 3.000 e 5.000 são
+  **idênticos** nas quatro e iguais ao estado parado das medidas anteriores: **a hora do dia não importa**. O jogo está num estado que não espera entrada: o que ele espera é um evento ou uma resposta
+  assíncrona que não chega (compatível com o laço da thread 66 acima), e a causa continua sem ser achada.
+
 **Próximos passos possíveis:** (1) obter uma captura de tela do Azahar na mesma cena (por exemplo, com o renderizador OpenGL e uma captura da janela ou do `--shot` dele, se houver); (2) achar o escritor dos bits de evento em `0x5AF192` (só se achou a função que os limpa, `0x127ACC`; o que os liga deve escrever por `strh`/`strex` ou por outro ponteiro); (3) comparar as threads criadas e as chamadas de serviço do X entre os dois motores.
 
 ### Onde cada jogo para

@@ -90,6 +90,31 @@ static double tev_ref(int op, double A, double B, double C) {
   }
 }
 
+/* o decodificador ETC1 de referência, escrito a partir da especificação do formato (individual e diferencial, as duas orientações de subbloco, as oito tabelas de modificadores). m = os 8 bytes
+ * do bloco na ordem da memória do 3DS (a palavra de 64 bits em little-endian: os bytes da especificação vêm invertidos); out[x * 4 + y] = R, G, B do pixel (x, y) */
+static void etc1_ref(const uint8_t m[8], int out[16][3]) {
+  static const int T[8][4] = {{-8, -2, 2, 8}, {-17, -5, 5, 17}, {-29, -9, 9, 29}, {-42, -13, 13, 42}, {-60, -18, 18, 60}, {-80, -24, 24, 80}, {-106, -33, 33, 106}, {-183, -47, 47, 183}};
+  static const int MAP[4] = {2, 3, 1, 0};                              /* o índice (msb, lsb): 00 e 01 somam o pequeno e o grande, 10 e 11 subtraem */
+  uint8_t b[8];
+  for (int i = 0; i < 8; i++) b[i] = m[7 - i];
+  int flip = b[3] & 1, diff = (b[3] >> 1) & 1, tab[2] = {(b[3] >> 5) & 7, (b[3] >> 2) & 7}, base[2][3];
+  for (int k = 0; k < 3; k++) {
+    if (diff) {
+      int c1 = b[k] >> 3, d = b[k] & 7, c2 = c1 + (d > 3 ? d - 8 : d);
+      base[0][k] = (c1 << 3) | (c1 >> 2);
+      base[1][k] = (c2 << 3) | (c2 >> 2);
+    } else {
+      base[0][k] = (b[k] >> 4) * 17;
+      base[1][k] = (b[k] & 15) * 17;
+    }
+  }
+  int msb = (b[4] << 8) | b[5], lsb = (b[6] << 8) | b[7];
+  for (int x = 0; x < 4; x++) for (int y = 0; y < 4; y++) {
+    int i = x * 4 + y, sb = flip ? y >= 2 : x >= 2, idx = (((msb >> i) & 1) << 1) | ((lsb >> i) & 1), mod = T[tab[sb]][MAP[idx]];
+    for (int k = 0; k < 3; k++) { int v = base[sb][k] + mod; out[i][k] = v < 0 ? 0 : v > 255 ? 255 : v; }
+  }
+}
+
 /* o modelo da mistura com números reais (fatores e equações da documentação pública do PICA200): o fator de cada canal em [0, 1] */
 static double mix_f(int f, const int s[4], const int d[4], const int k[4], int ch) {
   double sv = s[ch] / 255.0, dv = d[ch] / 255.0, kv = k[ch] / 255.0, sa = s[3] / 255.0, da = d[3] / 255.0, ka = k[3] / 255.0;
@@ -166,6 +191,11 @@ typedef struct {
   uint32_t b105, b106;           /* teste de estêncil e as três operações do estêncil */
   uint32_t dwr1;                 /* escrita da profundidade e do estêncil (0x115) + 1; 0 = o padrão (os dois ligados) */
   float zoff;                    /* a profundidade do fragmento, que sai do deslocamento de profundidade (0x4E): 0 = o padrão do px_run, 0,5 */
+  const uint8_t *texdata;        /* uma textura à escolha (no lugar da 2x2 de quatro texels): os bytes, o formato, a largura e a altura; filtro "vizinho mais próximo" */
+  size_t texlen;
+  uint32_t texfmt, texw, texh;
+  bool tcmap;                    /* a coordenada de textura vem da posição no quadrado (o texel i do alvo lê o texel i da textura), em vez de constante */
+  uint8_t *all;                  /* se não for nulo, recebe os 256 bytes do alvo 8x8 inteiro (a ordem de Morton da memória) */
   bool tex;                      /* liga a textura 2x2 RGBA8 com filtro linear e borda "prender": os texels (x, y) valem 0, 200, 100 e 40 em todos os bytes */
 } PxCfg;
 
@@ -182,7 +212,8 @@ static void px_run_ex(N3DS *n, const PxCfg *c, uint8_t px[4], uint32_t *dep, uin
   PUSH(0xF, 0x113); PUSH(c->dwr1 ? c->dwr1 - 1 : 3u, 0x115); PUSH(c->lop ? c->lop - 1 : 3u, 0x102); PUSH(c->b107 ? c->b107 : 0xF00, 0x107); PUSH(c->b103, 0x103); PUSH(c->b104, 0x104); PUSH(c->b105, 0x105); PUSH(c->b106, 0x106); PUSH(c->b100, 0x100); PUSH(c->b101, 0x101);
   PUSH(F24(4.0f), 0x41); PUSH(F24(4.0f), 0x43); PUSH(0, 0x68); PUSH(1, 0x6D); PUSH(F24(c->zoff != 0 ? c->zoff : 0.5f), 0x4E); PUSH(F24(-1.0f), 0x4D);
   PUSH(0, 0x40); PUSH(3, 0x4F); PUSH(0x03020100, 0x50); PUSH(0x0B0A0908, 0x51); PUSH(0x1F1F0D0C, 0x52);
-  if (c->tex) { PUSH(1, 0x80); PUSH((2u << 16) | 2, 0x82); PUSH(2, 0x83); PUSH(0x0300A000, 0x85); PUSH(0, 0x8E); } else PUSH(0, 0x80);
+  if (c->texdata) { PUSH(1, 0x80); PUSH((c->texh << 16) | c->texw, 0x82); PUSH(0, 0x83); PUSH(0x0300A000, 0x85); PUSH(c->texfmt, 0x8E); }
+  else if (c->tex) { PUSH(1, 0x80); PUSH((2u << 16) | 2, 0x82); PUSH(2, 0x83); PUSH(0x0300A000, 0x85); PUSH(0, 0x8E); } else PUSH(0, 0x80);
   for (int st = 0; st < 6; st++) {
     static const int B[6] = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8};
     if (st < 2) { PUSH(c->st[st][0], B[st]); PUSH(c->st[st][1], B[st] + 1); PUSH(c->st[st][2], B[st] + 2); PUSH(c->st[st][3], B[st] + 3); PUSH(c->st[st][4], B[st] + 4); }
@@ -202,7 +233,7 @@ static void px_run_ex(N3DS *n, const PxCfg *c, uint8_t px[4], uint32_t *dep, uin
   float verts[6][12];
   for (int i = 0; i < 6; i++) {
     float x = P[ORD[i]][0], y = P[ORD[i]][1];
-    float v[12] = {x, y, 0, 1, c->v[0], c->v[1], c->v[2], c->v[3], c->tc[0], c->tc[1], 0, 1};
+    float v[12] = {x, y, 0, 1, c->v[0], c->v[1], c->v[2], c->v[3], c->tcmap ? (x + 1) / 2 : c->tc[0], c->tcmap ? (y + 1) / 2 : c->tc[1], 0, 1};
     memcpy(verts[i], v, sizeof v);
   }
   sys_write(n, 0x1F040000, verts, sizeof verts);
@@ -214,7 +245,8 @@ static void px_run_ex(N3DS *n, const PxCfg *c, uint8_t px[4], uint32_t *dep, uin
     for (int i = 0; i < 64; i++) { db[4 * i] = (uint8_t)c->dold; db[4 * i + 1] = (uint8_t)(c->dold >> 8); db[4 * i + 2] = (uint8_t)(c->dold >> 16); db[4 * i + 3] = c->sold; }
     sys_write(n, 0x1F030000, db, sizeof db);
   }
-  if (c->tex) {
+  if (c->texdata) sys_write(n, 0x1F050000, c->texdata, (uint32_t)c->texlen);
+  else if (c->tex) {
     uint8_t tx[16];                                      /* 2x2 RGBA8 em blocos 8x8: o texel (x, y) fica no índice de Morton de (x, 1 - y) */
     static const uint8_t V[2][2] = {{0, 200}, {100, 40}}; /* V[y][x] */
     for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) { int ry = 1 - y, mi = (x & 1) | ((ry & 1) << 1); memset(tx + 4 * mi, V[y][x], 4); }
@@ -223,6 +255,7 @@ static void px_run_ex(N3DS *n, const PxCfg *c, uint8_t px[4], uint32_t *dep, uin
   pica_process_list(n, LIST, (uint32_t)nw * 4);
   uint32_t mi = (3 & 1) | ((3 & 1) << 1) | ((3 & 2) << 1) | ((3 & 2) << 2);
   sys_read(n, 0x1F000000 + mi * 4, px, 4);
+  if (c->all) sys_read(n, 0x1F000000, c->all, 256);
   if (c->dbuf && (dep || sten)) {
     uint8_t dq[4];
     sys_read(n, 0x1F030000 + mi * 4, dq, 4);
@@ -1507,6 +1540,60 @@ static void test_services(void) {
       }
     }
     CHECK(ruins == 0, "pica: a máscara de cor liga e desliga cada canal (%d de %d canais errados)", ruins, total);
+  }
+
+  /* ---- pica: as texturas ETC1 e ETC1A4 contra o decodificador de referência: 64 blocos aleatórios de cada formato (individual, diferencial, as duas orientações, as oito tabelas), um tile 8x8 por
+   * desenho; a textura ETC1 desenhada tem de dar os mesmos 64 pixels da mesma imagem em RGBA8 (que o modelo decodificou), passando pelo mesmo pipeline */
+  {
+    uint32_t rs = 0x2468ACE1u;
+    #define RND() (rs = rs * 1664525u + 1013904223u, rs >> 8)
+    static const int D0[4] = {0, 0, 0, 0};
+    PxCfg c;
+    uint8_t out_e[256], out_r[256];
+    int ruins = 0, total = 0, mostrados = 0;
+    for (int fmt = 0xC; fmt <= 0xD; fmt++) for (int t = 0; t < 64; t++) {
+      uint8_t etc[64], rgba[256];
+      size_t bs = fmt == 0xC ? 8 : 16;
+      for (size_t i = 0; i < bs * 4; i++) etc[i] = (uint8_t)RND();
+      for (int bl = 0; bl < 4; bl++) {
+        uint8_t *cb = etc + bl * bs + (fmt == 0xD ? 8 : 0);
+        if (t < 32) cb[4] = (uint8_t)((cb[4] & ~3) | (t & 3));         /* o byte 3 da especificação é o byte 4 da memória (invertido): diferencial = bit 1, orientação = bit 0; os 32 primeiros tiles fixam os quatro modos */
+        if ((cb[4] >> 1) & 1) {                                          /* modo diferencial: base + delta tem de ficar em 0 a 31 (a especificação proíbe o resto; o resultado ali é indefinido) */
+          for (int k = 0; k < 3; k++) {
+            uint8_t *sb = &cb[7 - k];
+            int c1 = *sb >> 3, d = *sb & 7;
+            if (d > 3) d -= 8;
+            if (c1 + d < 0 || c1 + d > 31) *sb = (uint8_t)(*sb & ~7);
+          }
+        }
+        int px[16][3];
+        etc1_ref(cb, px);
+        for (int i = 0; i < 16; i++) {
+          int x = (bl & 1) * 4 + i / 4, Y = (bl >> 1) * 4 + i % 4;       /* o pixel (x, y) do bloco fica em i = x * 4 + y */
+          int mi = (x & 1) | ((Y & 1) << 1) | ((x & 2) << 1) | ((Y & 2) << 2) | ((x & 4) << 2) | ((Y & 4) << 3);
+          int a = 255;
+          if (fmt == 0xD) { const uint8_t *ab = etc + bl * bs; a = ((i & 1) ? ab[i >> 1] >> 4 : ab[i >> 1] & 15) * 17; }
+          rgba[mi * 4 + 0] = (uint8_t)a; rgba[mi * 4 + 1] = (uint8_t)px[i][2]; rgba[mi * 4 + 2] = (uint8_t)px[i][1]; rgba[mi * 4 + 3] = (uint8_t)px[i][0];
+        }
+      }
+      for (int pass = 0; pass < 2; pass++) {
+        uint8_t px[4];
+        px_base(&c, D0, D0);
+        c.st[0][0] = 0x00030003u;
+        c.texdata = pass ? rgba : etc; c.texlen = pass ? sizeof rgba : bs * 4; c.texfmt = pass ? 0u : (uint32_t)fmt; c.texw = 8; c.texh = 8; c.tcmap = true;
+        c.all = pass ? out_r : out_e;
+        px_run(n, &c, px);
+      }
+      total++;
+      if (memcmp(out_e, out_r, 256)) {
+        ruins++;
+        int first = 0;
+        while (first < 256 && out_e[first] == out_r[first]) first++;
+        if (mostrados++ < 4) CHECK(0, "pica: textura %s, tile %d: a decodificação difere no byte %d (%02X contra %02X)", fmt == 0xC ? "ETC1" : "ETC1A4", t, first, out_e[first], out_r[first]);
+      }
+    }
+    CHECK(ruins == 0, "pica: ETC1 e ETC1A4 (128 tiles aleatórios) decodificam como o decodificador de referência (%d de %d tiles diferentes)", ruins, total);
+    #undef RND
   }
 
   /* ---- pica: o combinador contra a conta com números reais: as 8 funções (de A, B e C, que aqui são a cor primária, a constante do estágio e o buffer) com as escalas 1, 2 e 4, em RGB e em alfa

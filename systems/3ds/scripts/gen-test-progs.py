@@ -242,21 +242,25 @@ def ge_of(raw, sub, signed, w):
     return ge
 
 
-for kind, mnem in [("add16", "add16"), ("asx", "asx"), ("sax", "sax"), ("sub16", "sub16"), ("add8", "add8"), ("sub8", "sub8")]:
-    for a, b in [(0x7FFF8001, 0x00018000), (0xFF01FE80, 0x01FF0180), (0x80FF7F01, 0x7F017FFF)]:
-        for pre, signed, mode in [("s", True, "mod"), ("u", False, "mod"), ("q", True, "sat"), ("uq", False, "sat"), ("sh", True, "half"), ("uh", False, "half")]:
-            raw, sub, w = simd(pre + mnem, signed, kind, a, b)
-            if mode == "mod":
-                res = pack(raw, 32 // w)
-                ge = ge_of(raw, sub, signed, w)
-                case("%s%s_%x_%x" % (pre, mnem, a, b), "%s%s r2, r0, r1" % (pre, mnem), init={0: a, 1: b}, exp={2: res}, cpsr_mask=0xF0000, cpsr_val=ge << 16)
-            elif mode == "sat":
-                lo, hi = (-(1 << (w - 1)), (1 << (w - 1)) - 1) if signed else (0, (1 << w) - 1)
-                res = pack([max(lo, min(hi, v)) for v in raw], 32 // w)
-                case("%s%s_%x_%x" % (pre, mnem, a, b), "%s%s r2, r0, r1" % (pre, mnem), init={0: a, 1: b}, exp={2: res})
-            else:
-                res = pack([v >> 1 for v in raw], 32 // w)
-                case("%s%s_%x_%x" % (pre, mnem, a, b), "%s%s r2, r0, r1" % (pre, mnem), init={0: a, 1: b}, exp={2: res})
+def simd_cases(prefix, pairs):
+    for kind, mnem in [("add16", "add16"), ("asx", "asx"), ("sax", "sax"), ("sub16", "sub16"), ("add8", "add8"), ("sub8", "sub8")]:
+        for a, b in pairs:
+            for pre, signed, mode in [("s", True, "mod"), ("u", False, "mod"), ("q", True, "sat"), ("uq", False, "sat"), ("sh", True, "half"), ("uh", False, "half")]:
+                raw, sub, w = simd(pre + mnem, signed, kind, a, b)
+                if mode == "mod":
+                    res = pack(raw, 32 // w)
+                    ge = ge_of(raw, sub, signed, w)
+                    case("%s%s%s_%x_%x" % (prefix, pre, mnem, a, b), "%s%s r2, r0, r1" % (pre, mnem), init={0: a, 1: b}, exp={2: res}, cpsr_mask=0xF0000, cpsr_val=ge << 16)
+                elif mode == "sat":
+                    lo, hi = (-(1 << (w - 1)), (1 << (w - 1)) - 1) if signed else (0, (1 << w) - 1)
+                    res = pack([max(lo, min(hi, v)) for v in raw], 32 // w)
+                    case("%s%s%s_%x_%x" % (prefix, pre, mnem, a, b), "%s%s r2, r0, r1" % (pre, mnem), init={0: a, 1: b}, exp={2: res})
+                else:
+                    res = pack([v >> 1 for v in raw], 32 // w)
+                    case("%s%s%s_%x_%x" % (prefix, pre, mnem, a, b), "%s%s r2, r0, r1" % (pre, mnem), init={0: a, 1: b}, exp={2: res})
+
+
+simd_cases("", [(0x7FFF8001, 0x00018000), (0xFF01FE80, 0x01FF0180), (0x80FF7F01, 0x7F017FFF)])
 case("sel", "uadd8 r3, r0, r1\nsel r2, r4, r5", init={0: 0xFFFF0101, 1: 0x01010101, 4: 0xAAAAAAAA, 5: 0x55555555},
      exp={2: pack([0x55, 0x55, 0xAA, 0xAA], 4)}, cpsr_mask=0xF0000, cpsr_val=0xC << 16)
 case("usad8", "usad8 r2, r0, r1\nusada8 r3, r0, r1, r4", init={0: 0x10203040, 1: 0x40302010, 4: 1000}, exp={2: 0x30 + 0x10 + 0x10 + 0x30, 3: 1000 + 0x80})
@@ -545,6 +549,275 @@ while _n < 120:
     want = round_single(exact, ["nearest", "up", "down", "zero"][mode])
     case("rnd_vfp_%03d_%s_m%d" % (_n, op, mode), "vmsr fpscr, r0\n%s.f32 s2, s0, s1" % op, init={0: mode << 22}, s_init={0: ab, 1: bb}, s_exp={2: want})
     _n += 1
+
+
+# ------------------------------------------------------------------ lote aleatório de carga e armazenamento: janela de 64 bytes em D e um modelo em bytes
+class _Mem:
+    """a janela de 64 bytes em D como bytes little-endian, sem exigir alinhamento (o ARM11 do 3DS roda com acessos desalinhados ligados)"""
+
+    def __init__(self, words):
+        self.b = bytearray(b"".join((w & M).to_bytes(4, "little") for w in words))
+
+    def rd(self, off, n):
+        return int.from_bytes(self.b[off:off + n], "little")
+
+    def wr(self, off, n, v):
+        self.b[off:off + n] = (v & ((1 << (8 * n)) - 1)).to_bytes(n, "little")
+
+    def words(self):
+        return [int.from_bytes(self.b[i:i + 4], "little") for i in range(0, len(self.b), 4)]
+
+
+def _ls_window():
+    words = [_rng.getrandbits(32) for _ in range(16)]
+    return words, _Mem(words)
+
+
+def _ls_load(mem, addr, n, signed):
+    v = mem.rd(addr, n)
+    if signed and v >> (8 * n - 1):
+        v |= M & ~((1 << (8 * n)) - 1)
+    return v
+
+
+_LS = [("ldr", 4, False), ("ldrb", 1, False), ("ldrh", 2, False), ("ldrsb", 1, True), ("ldrsh", 2, True), ("str", 4, False), ("strb", 1, False), ("strh", 2, False)]
+for i in range(200):
+    mn, n, sg = _LS[i % len(_LS)]
+    store = mn.startswith("str")
+    words, mem = _ls_window()
+    base = _rng.randrange(24, 41)
+    val = _rng.getrandbits(32)
+    shifted_ok = mn in ("ldr", "ldrb", "str", "strb")      # só esses têm o registrador deslocado
+    sign = _rng.choice([1, -1])
+    rmv = 0
+    if _rng.random() < 0.5:
+        amt = _rng.randrange(1 if sign < 0 else 0, 13)       # "-0" não é um imediato válido
+        off, opnd = sign * amt, "#%d" % (sign * amt)
+    else:
+        k = _rng.randrange(0, 3) if shifted_ok else 0
+        rmv = _rng.randrange(0, (12 >> k) + 1)
+        off = sign * (rmv << k)
+        opnd = "%sr2%s" % ("-" if sign < 0 else "", ", lsl #%d" % k if k else "")
+    idx = _rng.choice(["off", "pre", "post"])
+    addr = base if idx == "post" else base + off
+    asm = {"off": "%s r1, [r0, %s]", "pre": "%s r1, [r0, %s]!", "post": "%s r1, [r0], %s"}[idx] % (mn, opnd)
+    exp = {}
+    if store:
+        mem.wr(addr, n, val)
+    else:
+        exp[1] = _ls_load(mem, addr, n, sg)
+    if idx != "off":
+        exp[0] = D + base + off
+    case("rnd_ls_%03d_%s_%s" % (i, mn, idx), asm, init={0: D + base, 1: val if store else 0x5A5A5A5A, 2: rmv}, exp=exp,
+         mem={4 * j: w for j, w in enumerate(words)}, memexp={4 * j: w for j, w in enumerate(mem.words())})
+
+for i in range(40):
+    mode, store, wb = ["ia", "ib", "da", "db"][i % 4], (i // 4) % 2 == 0, _rng.random() < 0.6
+    regs = sorted(_rng.sample(range(1, 8), _rng.randrange(1, 8)))
+    cnt = len(regs)
+    words, mem = _ls_window()
+    base = _rng.choice([28, 32])
+    a0 = {"ia": base, "ib": base + 4, "da": base - 4 * cnt + 4, "db": base - 4 * cnt}[mode]
+    vals = {r: _rng.getrandbits(32) for r in range(1, 8)}
+    exp = {}
+    for j, r in enumerate(regs):
+        if store:
+            mem.wr(a0 + 4 * j, 4, vals[r])
+        else:
+            exp[r] = mem.rd(a0 + 4 * j, 4)
+    if wb:
+        exp[0] = D + base + (4 * cnt if mode in ("ia", "ib") else -4 * cnt)
+    asm = "%sm%s r0%s, {%s}" % ("st" if store else "ld", mode, "!" if wb else "", ", ".join("r%d" % r for r in regs))
+    case("rnd_lm_%02d_%s%s" % (i, "stm" if store else "ldm", mode), asm, init={**vals, 0: D + base}, exp=exp,
+         mem={4 * j: w for j, w in enumerate(words)}, memexp={4 * j: w for j, w in enumerate(mem.words())})
+
+_TH = [("ldr", 4, False), ("ldrb", 1, False), ("ldrh", 2, False), ("str", 4, False), ("strb", 1, False), ("strh", 2, False)]
+_TR = _TH + [("ldrsb", 1, True), ("ldrsh", 2, True)]
+for i in range(48):
+    words, mem = _ls_window()
+    val = _rng.getrandbits(32)
+    if i % 2 == 0:
+        mn, n, sg = _TH[(i // 2) % len(_TH)]
+        base, imm = _rng.randrange(4, 21), n * _rng.randrange(0, 8)
+        asm, addr, rmv = "%s r1, [r0, #%d]" % (mn, imm), base + imm, 0
+    else:
+        mn, n, sg = _TR[(i // 2) % len(_TR)]
+        base, rmv = _rng.randrange(20, 41), _rng.randrange(0, 13)
+        asm, addr = "%s r1, [r0, r2]" % mn, base + rmv
+    store = mn.startswith("str")
+    exp = {}
+    if store:
+        mem.wr(addr, n, val)
+    else:
+        exp[1] = _ls_load(mem, addr, n, sg)
+    case("rnd_tls_%02d_%s" % (i, mn), asm, thumb=True, init={0: D + base, 1: val if store else 0x5A5A5A5A, 2: rmv}, exp=exp,
+         mem={4 * j: w for j, w in enumerate(words)}, memexp={4 * j: w for j, w in enumerate(mem.words())})
+
+for i in range(16):                                         # LDMIA e STMIA do Thumb: o registrador-base é sempre atualizado
+    store = i % 2 == 0
+    regs = sorted(_rng.sample(range(1, 8), _rng.randrange(1, 8)))
+    words, mem = _ls_window()
+    base = _rng.choice([28, 32])
+    vals = {r: _rng.getrandbits(32) for r in range(1, 8)}
+    exp = {0: D + base + 4 * len(regs)}
+    for j, r in enumerate(regs):
+        if store:
+            mem.wr(base + 4 * j, 4, vals[r])
+        else:
+            exp[r] = mem.rd(base + 4 * j, 4)
+    asm = "%smia r0!, {%s}" % ("st" if store else "ld", ", ".join("r%d" % r for r in regs))
+    case("rnd_tlm_%02d_%s" % (i, "stmia" if store else "ldmia"), asm, thumb=True, init={**vals, 0: D + base}, exp=exp,
+         mem={4 * j: w for j, w in enumerate(words)}, memexp={4 * j: w for j, w in enumerate(mem.words())})
+
+
+# ------------------------------------------------------------------ lote aleatório de SIMD paralelo e de saturação
+def _edge_word():
+    """palavra com bytes ou meias-palavras de canto (0, 1, 0x7F/0x7FFF, 0x80/0x8000, 0xFF/0xFFFF) misturados com valores aleatórios"""
+    if _rng.random() < 0.5:
+        return sum((_rng.choice([0, 1, 0x7F, 0x80, 0xFF]) if _rng.random() < 0.6 else _rng.getrandbits(8)) << (8 * i) for i in range(4))
+    return sum((_rng.choice([0, 1, 0x7FFF, 0x8000, 0xFFFF]) if _rng.random() < 0.6 else _rng.getrandbits(16)) << (16 * i) for i in range(2))
+
+
+def _e32():
+    return _rng.choice([0, 1, M, 0x7FFFFFFF, 0x80000000, 0x40000000, 0xC0000000, 0x7FFF, 0x8000]) if _rng.random() < 0.4 else _rng.getrandbits(32)
+
+
+simd_cases("rnd_", [(_edge_word(), _edge_word()) for _ in range(10)])
+
+for i in range(160):
+    kind = ["qadd", "qsub", "qdadd", "qdsub", "ssat", "usat", "ssat16", "usat16"][i % 8]
+    q0 = _rng.getrandbits(1)                                  # o Q de antes: ele só liga, nunca desliga
+    a, b = _e32(), _e32()
+    if kind in ("qadd", "qsub"):
+        r, q = sat_s(s32(a) + s32(b) if kind == "qadd" else s32(a) - s32(b), 32)
+        asm = "%s r2, r0, r1" % kind
+    elif kind in ("qdadd", "qdsub"):
+        d, q1 = sat_s(2 * s32(b), 32)
+        r, q2 = sat_s(s32(a) + d if kind == "qdadd" else s32(a) - d, 32)
+        q = q1 or q2
+        asm = "%s r2, r0, r1" % kind
+    elif kind in ("ssat", "usat"):
+        sh = _rng.choice(["lsl", "asr"])
+        amt = _rng.randrange(0, 32) if sh == "lsl" else (32 if _rng.random() < 0.3 else _rng.randrange(1, 32))      # "asr #32" é a codificação com quantidade 0
+        v = s32((a << amt) & M) if sh == "lsl" else s32(a) >> min(amt, 31)
+        if kind == "ssat":
+            bits = _rng.randrange(1, 33)
+            r, q = sat_s(v, bits)
+        else:
+            bits = _rng.randrange(0, 32)
+            r = max(0, min((1 << bits) - 1, v))
+            q = v < 0 or v > (1 << bits) - 1
+        asm = "%s r2, #%d, r0%s" % (kind, bits, ", %s #%d" % (sh, amt) if amt else "")
+    else:
+        hi_l = (s16(a & 0xFFFF), s16(a >> 16))
+        if kind == "ssat16":
+            bits = _rng.randrange(1, 17)
+            pr = [sat_s(v, bits) for v in hi_l]
+        else:
+            bits = _rng.randrange(0, 16)
+            pr = [(max(0, min((1 << bits) - 1, v)), v < 0 or v > (1 << bits) - 1) for v in hi_l]
+        r = (pr[0][0] & 0xFFFF) | ((pr[1][0] & 0xFFFF) << 16)
+        q = pr[0][1] or pr[1][1]
+        asm = "%s r2, #%d, r0" % (kind, bits)
+    case("rnd_sat_%03d_%s" % (i, kind), asm, init={0: a, 1: b}, exp={2: r & M}, cpsr_init=q0 << 27, cpsr_mask=1 << 27, cpsr_val=(q0 | int(q)) << 27)
+
+
+# ------------------------------------------------------------------ lote aleatório de Thumb: ALU, deslocamentos, soma e subtração, registradores altos
+def shift_reg(v, typ, amt, cin):
+    """o deslocamento por registrador (só o byte baixo conta), escrito aqui de forma independente do motor: (resultado, carry de saída)"""
+    amt &= 0xFF
+    v &= M
+    if amt == 0:
+        return v, cin
+    if typ == "lsl":
+        return ((v << amt) & M, (v >> (32 - amt)) & 1) if amt < 32 else (0, v & 1 if amt == 32 else 0)
+    if typ == "lsr":
+        return (v >> amt, (v >> (amt - 1)) & 1) if amt < 32 else (0, v >> 31 if amt == 32 else 0)
+    if typ == "asr":
+        return ((s32(v) >> amt) & M, (v >> (amt - 1)) & 1) if amt < 32 else ((M if v >> 31 else 0), v >> 31)
+    r = amt & 31                                              # ror: múltiplos de 32 deixam o valor e põem o bit 31 no carry
+    return (v, v >> 31) if r == 0 else (((v >> r) | (v << (32 - r))) & M, (v >> (r - 1)) & 1)
+
+
+_TOPS = ["ands", "eors", "lsls", "lsrs", "asrs", "adcs", "sbcs", "rors", "tst", "rsbs", "cmp", "cmn", "orrs", "muls", "bics", "mvns"]
+
+
+def _tflags(f):
+    """as quatro flags N Z C V de um nibble"""
+    return (f >> 3) & 1, (f >> 2) & 1, (f >> 1) & 1, f & 1
+
+
+for i in range(176):
+    op = _TOPS[i % len(_TOPS)]
+    a, b = _e32(), _e32()
+    if op in ("lsls", "lsrs", "asrs", "rors"):
+        b = _rng.choice([0, 1, 5, 31, 32, 33, 64, 255, 256, 257]) if _rng.random() < 0.6 else _rng.getrandbits(9)
+    f = _rng.getrandbits(4)
+    _, _, cin, vi = _tflags(f)
+    if op in ("ands", "eors", "orrs", "bics", "mvns", "tst", "muls"):
+        res = {"ands": a & b, "eors": a ^ b, "orrs": a | b, "bics": a & ~b & M, "mvns": ~b & M, "tst": a & b, "muls": (a * b) & M}[op]
+        fl = ((res >> 31) & 1, int(res == 0), cin, vi)           # as lógicas e o MULS: N e Z do resultado, C e V como estavam
+    elif op in ("lsls", "lsrs", "asrs", "rors"):
+        res, c = shift_reg(a, op[:3], b, cin)
+        fl = ((res >> 31) & 1, int(res == 0), c, vi)
+    elif op == "adcs":
+        res, fl = add_flags(a, b, cin)
+    elif op == "sbcs":
+        res, fl = sub_flags(a, b, cin)
+    elif op == "rsbs":
+        res, fl = sub_flags(0, b)
+    elif op == "cmp":
+        res, fl = sub_flags(a, b)
+    else:
+        res, fl = add_flags(a, b)
+    asm = {"rsbs": "rsbs r2, r3, #0", "muls": "muls r2, r3, r2"}.get(op, "%s r2, r3" % op)
+    case("rnd_talu_%03d_%s" % (i, op), asm, thumb=True, init={2: a, 3: b}, exp={} if op in ("tst", "cmp", "cmn") else {2: res}, flags=fl, cpsr_init=(f << 28) | 0x20)
+
+for i in range(48):
+    typ = ["lsl", "lsr", "asr"][i % 3]
+    amt = _rng.randrange(0, 32) if typ == "lsl" else _rng.randrange(1, 33)
+    b, f = _e32(), _rng.getrandbits(4)
+    _, _, cin, vi = _tflags(f)
+    res, c = shift_imm(b, typ, amt, cin)
+    case("rnd_tshift_%02d_%s" % (i, typ), "%ss r2, r3, #%d" % (typ, amt), thumb=True, init={2: 0x12345678, 3: b}, exp={2: res}, flags=((res >> 31) & 1, int(res == 0), c, vi),
+         cpsr_init=(f << 28) | 0x20)
+
+for i in range(64):
+    k = i % 8
+    a, b, f = _e32(), _e32(), _rng.getrandbits(4)
+    _, _, cin, vi = _tflags(f)
+    imm3, imm8 = _rng.randrange(1, 8), _rng.randrange(0, 256)
+    if k == 0:
+        asm, init, (res, fl) = "adds r2, r3, r4", {3: a, 4: b}, add_flags(a, b)
+    elif k == 1:
+        asm, init, (res, fl) = "subs r2, r3, r4", {3: a, 4: b}, sub_flags(a, b)
+    elif k == 2:
+        asm, init, (res, fl) = "adds r2, r3, #%d" % imm3, {3: a}, add_flags(a, imm3)
+    elif k == 3:
+        asm, init, (res, fl) = "subs r2, r3, #%d" % imm3, {3: a}, sub_flags(a, imm3)
+    elif k == 4:
+        asm, init, (res, fl) = "adds r2, #%d" % imm8, {2: a}, add_flags(a, imm8)
+    elif k == 5:
+        asm, init, (res, fl) = "subs r2, #%d" % imm8, {2: a}, sub_flags(a, imm8)
+    elif k == 6:
+        asm, init, res, fl = "movs r2, #%d" % imm8, {2: a}, imm8, (0, int(imm8 == 0), cin, vi)
+    else:
+        asm, init, (res, fl) = "cmp r2, #%d" % imm8, {2: a}, sub_flags(a, imm8)
+        res = a
+    case("rnd_tadd_%02d_%s" % (i, asm.split()[0]), asm, thumb=True, init=init, exp={2: res}, flags=fl, cpsr_init=(f << 28) | 0x20)
+
+for i in range(18):                                          # ADD, MOV e CMP com registrador alto: só o CMP mexe nas flags
+    k = i % 3
+    a, b, f = _e32(), _e32(), _rng.getrandbits(4)
+    if k == 0:
+        asm, res, fl = "add r2, r8", (a + b) & M, _tflags(f)
+    elif k == 1:
+        asm, res, fl = "mov r2, r8", b, _tflags(f)
+    else:
+        asm, (_, fl), res = "cmp r2, r8", sub_flags(a, b), a
+    case("rnd_thi_%02d_%s" % (i, asm.split()[0]), asm, thumb=True, init={2: a, 8: b}, exp={2: res}, flags=fl, cpsr_init=(f << 28) | 0x20)
+
+case("thumb_add_pc", ".short 0xA202\n.short 0xA301", thumb=True, exp={2: ((CODE + 4) & ~3) + 8, 3: ((CODE + 2 + 4) & ~3) + 4})   # ADD r2, PC, #8 e ADD r3, PC, #4 em 16 bits (o keystone escolheria os 32 bits, que o ARM11 não tem)
 
 
 def assemble(asm, thumb, addr):

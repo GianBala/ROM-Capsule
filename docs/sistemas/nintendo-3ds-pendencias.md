@@ -138,18 +138,27 @@ Recursos ainda **não implementados** em `pica.c`/`gpu.c` (cada um precisa de te
   `tick`).
 - ◐ **P1 – `ptm`/`mcu`/`gpio`**: o `ptm:u` responde com valores fixos (tampa aberta, bateria cheia, sem carregador, sem passos; o histórico de 24 horas vem zerado em vez de lixo da pilha,
   4 verificações e 5 mutações `ptm-*`). **Falta:** fechar a tampa = suspender, brilho, `mcu`/`gpio`, e conferir os valores com o Azahar.
-- ☐ **P1 – `y2r:u`**: todas as conversões (BT.601/709, intervalo estendido, rotação, formatos de entrada 8-/16-bit, saída RGB32/RGB24/RGB15/RGB16),
-  `SetBlockAlpha`, interrupção de fim e o modo de transferência por blocos; tabela de coeficientes igual à do console (hoje há 4 conjuntos).
+- ◐ **P1 – `y2r:u`** (4/11/2026): **testados** os quatro conjuntos de coeficientes (BT.601 e BT.709, faixa total e limitada), a entrada em planos de 8 bits (4:2:0) e a entrada YUYV empacotada, a saída
+  RGB32, RGB24, RGB555 com alfa e RGB565, linear e em blocos 8x8, a leitura e a escrita em pedaços com intervalo, o alfa, o evento de fim e o pacote de parâmetros numa mensagem só (100% das linhas e 90% dos ramos
+  do módulo). **Falta:** a **rotação** (`SetRotation` é aceito e guardado, mas a conversão não gira a imagem), as entradas de 16 bits e as 4:2:2 em planos (sem teste), `SetBlockAlpha`, e a tabela de coeficientes igual
+  à do console (hoje há 4 conjuntos, de fórmulas públicas, sem comparação com o Azahar).
 - ☐ **P1 – Câmera (`cam:u`), microfone (`mic:u`), `nwm`/`ac`, StreetPass (`cecd:u`), SpotPass (`boss:U`) e `frd:u`**: respostas corretas "sem
   câmera"/"sem rede"/"sem amigos" que o jogo trata sem travar (Pokémon Refresh/Poké Pelago/Festival Plaza chamam alguns); sem rede real.
-- ☐ **P1 – `ldr:ro` (CRO)**: todos os tipos de relocação, símbolos, `Fixup`, `Unload`, `LoadCRR` e a verificação de assinatura desligada; conferir com
-  o `ro: sem resolver` do traço em todos os 8 jogos (nenhum símbolo ficar sem resolver).
-- ☐ **P1 – Kernel**: `svc` faltantes (`ArbitrateAddress`, `ControlProcess`, `CreateAddressArbiter`, `GetThreadList`, `DuplicateHandle`, `GetProcessInfo`,
-  `QueryMemory` completo, `ControlMemory` com todas as operações e permissões, `SetThreadPriority`, `GetThreadId`, `WaitSynchronizationN` com
-  `wait_all`, `SetTimer`/`CancelTimer`/`ClearTimer`, `SignalAndWait`, `Break` e `OutputDebugString`), tempo de espera exato, prioridades em 2
+- ◐ **P1 – `ldr:ro` (CRO)** (4/11/2026): **testado com módulos sintéticos** (um CRS e um CRO que se importam): as relocações ABS32, REL32, desvio ARM, PREL31 e BL do Thumb, a importação por nome, por índice e
+  anônima, a exportação por nome e por índice, o rebase, `UnloadCRO`, `LinkCRO` (e `LoadCRO` sem ligar sozinho) e as recusas (assinatura, tabela fora da imagem, deslocamento dos dados fora da imagem); fuzz
+  com 23 mil módulos; 88% das linhas e 12 mutações novas. **Nos primeiros 1.500 quadros de X, Y, Omega Ruby e Alpha Sapphire o traço não mostra nenhum "ro: sem resolver"** (só o módulo estático e o
+  `DllLangSelect` carregam nesse trecho; os módulos seguintes, como o `DllTitle`, não foram alcançados). **Falta:** os tipos de relocação que nenhum teste usa, a entrega de símbolos anônimos ao módulo
+  estático (`H_STATA`: o rebase da leva usa o endereço do módulo novo e não o do estático, e nenhum teste verifica qual é o certo), `Fixup`, `LoadCRR` com a verificação de assinatura (hoje sempre
+  sucesso) e a conferência dos módulos que o X e o Y carregam depois da abertura.
+- ◐ **P1 – Kernel** (4/11/2026): **testados com programas escritos à mão** (a cobertura de linhas do `kernel.c` foi de 83% para 96%): `QueryMemory`, `ControlMemory` (COMMIT, FREE, MAP, UNMAP, PROTECT,
+  operação inválida e endereço desalinhado), os blocos de memória (criar mapeado ou não, desmapear, mapear de novo), `SetTimer`, `CancelTimer` e `ClearTimer`, prioridade e núcleo de thread, `GetProcessId`,
+  `GetSystemInfo` e `GetProcessInfo` (que devolvem sempre zero), os limites de recurso (limite e valor atual), `Break`, `OutputDebugString` e `ExitProcess`, com 19 mutações. **Nenhum dos 8 jogos chamou um
+  `svc` sem implementação** nos primeiros 1.500 quadros. **Falta:** os `svc` que o motor não tem (afinidade e processador ideal do processo e da thread, `GetHandleInfo`, `GetThreadInfo`, `SignalAndWait`,
+  `OpenProcess`, `OpenThread`, `GetProcessIdOfThread`, `GetThreadContext`, `ControlProcessMemory` e `MapProcessMemory`; os jogos não os chamaram), `WaitSynchronizationN` com `wait_all` sem teste próprio,
+  tempo de espera exato, prioridades em 2
   núcleos (o 3DS antigo tem o núcleo 1 só para o sistema; New 3DS fora do escopo), `TLS`, `fastmem`, **justiça do agendador** igual ao do Horizon
   (as interrupções do GSP e as threads do jogo dependem dessa ordem — já houve travamento no Omega Ruby por causa disso).
-- ◐ **P1 – CPU** (3/11/2026): **460 programas aleatórios** de semente fixa (`gen-test-progs.py`: 240 de processamento de dados com deslocamento imediato, flags iniciais aleatórias e valores de canto, 100 multiplicações de 64 bits e 120 de VFP de precisão simples, com o resultado vindo de um deslocador e uma aritmética em Python escritos à parte do motor) **passam todos**, e sete programas escritos à mão cobrem `MRS`, `MSR`, o CP15 (ID principal e MPIDR), `SETEND`, `BXJ` e a espera de interrupção. **Lacuna achada, não corrigida:** `SETEND BE` liga a flag E do cpsr mas **o motor não a consulta**, então as leituras e escritas de dados seguem little-endian (na arquitetura o `LDR` depois dela devolveria os bytes trocados); nenhum jogo de 3DS deveria usar dados em big-endian, e implementar custa um teste da flag a cada acesso à memória. Original: conferir ARMv6K e VFPv2 contra o Azahar em milhões de entradas aleatórias (instrução a instrução, estados dos registradores e
+- ◐ **P1 – CPU** (4/11/2026): **cerca de 1.960 programas aleatórios** de semente fixa (`gen-test-progs.py`, com o resultado vindo de um modelo em Python escrito à parte do motor: processamento de dados, multiplicações de 64 bits, VFP de precisão simples e dupla, carga e gravação, SIMD, saturação e Thumb; o detalhamento está no item "Testes de CPU em escala") **passam todos**, e sete programas escritos à mão cobrem `MRS`, `MSR`, o CP15 (ID principal e MPIDR), `SETEND`, `BXJ` e a espera de interrupção. **Lacuna achada, não corrigida:** `SETEND BE` liga a flag E do cpsr mas **o motor não a consulta**, então as leituras e escritas de dados seguem little-endian (na arquitetura o `LDR` depois dela devolveria os bytes trocados); nenhum jogo de 3DS deveria usar dados em big-endian, e implementar custa um teste da flag a cada acesso à memória. Original: conferir ARMv6K e VFPv2 contra o Azahar em milhões de entradas aleatórias (instrução a instrução, estados dos registradores e
   flags); cobrir os casos de **FPSCR** (modo flush-to-zero, arredondamento, exceções), vetores com sobreposição, `LDM/STM` com a base na lista,
   `LDRD/STRD`, `SWP`, `UMAAL`, `PLD`, `CLREX`, `MRC/MCR` de CP15 (barreiras, TLS, contadores) e Thumb-1 completo.
 - ☐ **P2 – Desempenho da CPU**: hoje 1,2 a 1,3× um núcleo do 3DS (meta 1,5×, G1 não atingida). Plano: tabela de despacho do Thumb, detecção de
@@ -189,13 +198,20 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
 
 ## 6. Qualidade, testes e verificação (paridade com os outros motores)
 
-- ◐ **P0 – Rodada de mutação completa**: feita em 3/11/2026 com 333 defeitos, todos pegos, sem escapes e sem recusadas (`mutation-check.py 3ds`); depois entraram mutações de DSP (hoje são 429) e só os filtros `dsp-` (35), `script-` (43), as 3 do shader (`sh-orcamento-*`, `sh-profundidade`), as 3 do loader (`loader-unidade-*`) e as 9 `miss-`, as 7 `lang-` e as 18 do código otimizado da GPU, todas pegas, foram repetidos. **Falta:** repetir a rodada completa a cada mudança de
+- ◐ **P0 – Rodada de mutação completa** (4/11/2026): repetida numa cópia do repositório com as 429 mutações de então (cerca de 4 horas): **424 pegas, 4 recusadas por texto desatualizado e 1 escape**; os cinco foram
+  corrigidos e hoje são pegos. Depois entraram 101 mutações (o catálogo tem **530**: 467 do motor e 63 comuns), todas pegas nas rodadas por filtro. **Falta:** repetir a rodada completa com as 530 a cada mudança de
   código e criar mutações para `main.c` e `layout.c` do 3DS.
 - ☐ **P0 – `make test SYS=3ds` e `make test` (todos os sistemas) verdes** e `python common/scripts/verifica-docs.py` limpo antes de cada commit; os
   **60 hashes de `docs/referencia/SHA256SUMS`** dos outros motores continuam iguais (nada em `common/` pode mudar o comportamento dos outros sistemas).
 - ☐ **P1 – Testes diferenciais contra o Azahar** (nas cenas do item 1): 0 pixels de diferença onde o PICA é determinístico; tolerância documentada
   e justificada onde não for (arredondamento de interpolação).
-- ◐ **P1 – Testes de CPU em escala** (3/11/2026): **feito com o modelo independente** para processamento de dados (com o deslocador e as flags), multiplicações de 64 bits e a aritmética de VFP de precisão simples (soma, subtração, multiplicação e divisão nos quatro modos de arredondamento): 460 casos aleatórios de semente fixa, todos passando (o modelo e o motor concordam; nenhum defeito achado; ficam de fora o estouro, o resultado zero e os NaN). **Falta:** carregar e armazenar, Thumb, SIMD, saturação, o VFP de dupla precisão e o restante do VFP em escala aleatória, e a comparação com o Azahar (por RPC: escrever o código na memória, executar, ler os registradores).
+- ◐ **P1 – Testes de CPU em escala** (4/11/2026): **feito com modelo independente em Python** (`gen-test-progs.py`, semente fixa, resultado calculado à parte do motor com o deslocador, as flags, frações exatas
+  e os quatro modos de arredondamento): **cerca de 1.960 dos 2.332 programas são aleatórios.** Processamento de dados com deslocamento e flags, multiplicações de 64 bits, **VFP de precisão simples e dupla**
+  (+ - * /, VMLA e família, VNMUL, comparações, NaN quieto e sinalizador com e sem DN, operações inválidas, conversões, VLDM e VSTM), **carga e gravação** (LDR/STR de byte, meia palavra e palavra, com sinal,
+  imediato e registrador deslocado, três modos de índice, LDM/STM nos quatro modos, e o equivalente em Thumb), SIMD paralelo, saturação (QADD a QDSUB, SSAT/USAT com deslocamento e `asr #32`, 16 bits, Q pegajoso) e
+  **Thumb** (ALU, deslocamentos por registrador, soma e subtração, registradores altos). **Todos passam: o modelo e o motor concordam, nenhum defeito do motor apareceu.** Cada lote tem mutações (hoje 530 no
+  catálogo, 101 delas dos lotes). **Falta:** instruções de coprocessador e de sistema em escala, o restante do VFP (vetores com `LEN` e `STRIDE`, flush-to-zero com subnormais, `VCVT` com ponto fixo) e a comparação com o
+  Azahar (por RPC: escrever o código na memória, executar, ler os registradores).
 - ☐ **P1 – Programas de teste de terceiros** (3DSX/CXI de domínio público, versões fixadas por SHA-256, baixados por `scripts/fetch-3ds-tests.sh`, nunca
   versionados): um por área (CPU, VFP, GPU, DSP, hid).
 - ◐ **P1 – Sanitizadores** (3/11/2026): **UBSan feito**. O `engine_test` roda limpo (`systems/3ds/scripts/ubsan.sh`) e o **app completo roda limpo nas 8 ROMs** (2.000 a 2.500 quadros cada, com o pool de
@@ -213,10 +229,20 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
   mensagem. Seis mutações novas e quatro testes.
   O fuzz de **IPC** (`FUZZ_IN`: 800 comandos por padrão, com identificador, contagens, endereços válidos e inválidos e descritores de buffer aleatórios, para 12 serviços) rodou **120 mil comandos em
   6 sementes** sob o UBSan **sem nenhum achado** (a cobertura é rasa: ele não monta sessões de arquivo nem as sequências que um jogo faz).
-  **Falta:** 3DSX, CRO, a fila de comandos do GSP (comandos GX), e ASan para pegar leitura fora de limites (sem biblioteca no MinGW-w64: fazer no Linux).
-- ◐ **P1 – Cobertura de linhas e de ramos** (3/11/2026): **medida** por `systems/3ds/scripts/cobertura.sh` (89% das linhas no conjunto; a tabela por módulo está em [nintendo-3ds.md](nintendo-3ds.md), parágrafo "Cobertura de testes"). **Meta proposta: 90% das linhas por módulo.** Abaixo dela: `y2r` 88%, `vfp` 85%, `kernel` 83%, `gpu` 82%, `arm11` 84% e `ro` 78%. **Falta:** subir esses módulos, cobrir o `main.c` (depende do SDL) e medir com as ROMs reais.
-- ☐ **P1 – Teste de regressão por cena**: hash do quadro (em pontos fixos de cada jogo) comparado a um arquivo de referência; falha se mudar sem
-  justificativa.
+  O fuzz do **carregador de módulos** (`FUZZ_RO`: 300 pares CRS e CRO sintéticos por padrão, com palavras trocadas nos cabeçalhos, nas tabelas e nas relocações; `FUZZ_TIMES=1` grava o par da iteração em
+  `build/3ds/fuzz_ro_*.bin`) e o da **fila de comandos GX** (`FUZZ_GX`: 400 filas por padrão, com identificador, endereços e tamanhos aleatórios, válidos, inválidos e enormes) rodaram **23 mil módulos e 23 mil filas
+  em 5 sementes** sob o UBSan e acharam (5) a **contagem de tabela sem validar** (uma contagem de milhões de módulos importados prendia o `LoadCRO`; agora cada tabela, e as de cada módulo importado, tem de caber na
+  imagem), (6) o **deslocamento dos dados em 0xFFFFFFFF** (a soma com o tamanho dava a volta em 32 bits e a cópia lia fora do buffer) e (7) o **`DisplayTransfer` com largura ou altura que não é múltipla de 8**
+  em imagem em blocos 8x8 (o índice passava do fim do buffer; agora o comando é ignorado). Cada um tem teste de regressão e mutação.
+  **Falta:** 3DSX (o motor não tem carregador de 3DSX; o item "Programas de teste de terceiros" continua aberto) e ASan para pegar leitura fora de limites (sem biblioteca no MinGW-w64: fazer no Linux).
+- ◐ **P1 – Cobertura de linhas e de ramos** (4/11/2026): **medida** por `systems/3ds/scripts/cobertura.sh` (93% das linhas no conjunto; a tabela por módulo está em [nintendo-3ds.md](nintendo-3ds.md), parágrafo "Cobertura de testes"). **Meta proposta: 90% das linhas por módulo; 15 dos 16 a cumprem.** Abaixo dela só o `ro`, com 87,8% (mensagens do `--trace` e a entrega de símbolos anônimos ao módulo estático). **Falta:** subir o `ro`, cobrir o `main.c` (depende do SDL) e medir com as ROMs reais.
+- ◐ **P1 – Teste de regressão por cena** (4/11/2026): feito por `systems/3ds/scripts/capturas.sh APP DESTINO [BASE]` (`APP` é qualquer binário de jogo de 3DS; as ROMs vêm de `Pokemon-<Jogo>/rom/`
+  ou de `3ds/`): 1.500 quadros por jogo, sem janela, com `--clock 2026-01-15T12:00` e o A apertado em quadros fixos, três imagens por jogo (quadros 500, 1000 e 1499) e o SHA-256 das 24 imagens. A base
+  versionada é [`docs/referencia/SHA256SUMS-3ds`](../referencia/SHA256SUMS-3ds); com `BASE` o script compara e sai com erro se algum hash mudou. **Duas execuções seguidas deram os 24 hashes idênticos** (cada
+  uma leva cerca de 6 minutos). **Limites:** só vale na plataforma e no compilador em que foi verificado (Windows, GCC do MinGW-w64; em outra plataforma uma diferença não prova regressão, e a base
+  deve ser refeita lá); cobre só o começo de cada jogo (nenhum passa da primeira cena); **quatro das 24 imagens são pretas por inteiro** (X e Y no quadro 500, Omega Ruby e Alpha Sapphire no 1000), que ainda
+  detectam mudança mas não dizem nada sobre o conteúdo; os gêmeos (X e Y, Sun e Moon, Ultra Sun e Ultra Moon) geram várias imagens idênticas. Depois de uma mudança que deva alterar o que o jogo desenha, a
+  base é refeita de propósito e o motivo vai para a mensagem do commit.
 - ☐ **P2 – Teste de longa duração** (horas de jogo simulado): vazamento de memória/handles, estouro de contadores de 32 bits (tick, relógio),
   crescimento das tabelas (threads, handles, objetos do kernel).
 - ☐ **P2 – Teste de estresse de desempenho**: tempo por quadro (média, p95, p99) por jogo/cena num PC de referência.
@@ -230,10 +256,12 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
 - ☐ **P1 – `.exe` do Windows dos 8 jogos** (`make windows-exes`): decidir e testar a leitura da ROM de dentro do próprio `.exe` (PE com 2 a 4 GiB de
   sobreposição) via `RomSource`; se não abrir bem, extrair para `%LOCALAPPDATA%` com aviso de espaço em disco. Ícone, versão, manifesto, assinatura
   se aplicável, e o `jogar` (script) equivalentes aos dos outros jogos.
-- ☐ **P1 – Capturas determinísticas** (`make capturas`) incluindo o 3DS e a comparação com os arquivos de referência.
+- ◐ **P1 – Capturas determinísticas** (4/11/2026): o 3DS tem o próprio script (`systems/3ds/scripts/capturas.sh`) e a própria base (`docs/referencia/SHA256SUMS-3ds`), **separados** de `make capturas`
+  para não mexer nos 60 hashes dos outros sistemas, que continuam valendo. **Falta:** ligar o script a um alvo do `Makefile` (hoje é manual) e rodá-lo no Linux.
 - ◐ **P2 – Compilação sem avisos** em GCC, Clang e MSVC (se aplicável) com `-Wall -Wextra`; sem `-w`. **GCC feito** (3/11/2026): os 16 arquivos do motor (menos o `main.c`, que depende do SDL) compilam sem nenhum aviso com `-std=c11 -Wall -Wextra -Wpedantic -Wshadow`; os 27 avisos de `-Wpedantic` eram enumeradores fora do intervalo de `int` (códigos de resultado e bits do cpsr), hoje macros, e dois locais sombreavam outros. **Falta:** Clang e MSVC (não instalados aqui), o `main.c` e os testes (o `input_test` avisa `main redefined` por causa do `SDL_main.h`).
 - ☐ **P2 – Reprodutibilidade do build** (mesmas flags e o mesmo binário bit a bit quando possível).
-- ☐ **P2 – Ícones e `icon-check`** dos 8 jogos revalidados e conferidos lado a lado com os dos outros sistemas.
+- ◐ **P2 – Ícones e `icon-check`** (4/11/2026): o `icon-check` (contorno visível em 4 fundos e 4 tamanhos, ≥ 12 L* em 95% do contorno) **passa nos 8 jogos** (`make GAME=<Jogo> icon-check`; no Windows com
+  `PYTHON=python`, porque o venv do projeto não tem o PIL). **Falta:** conferi-los de novo lado a lado com os dos outros sistemas, a olho.
 
 ## 8. Documentação e conformidade
 

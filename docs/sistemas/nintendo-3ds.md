@@ -223,32 +223,33 @@ e no Ultra Moon). **O modo de névoa (bits 0 a 2 do registrador `0xE0`) é 0 em 
 desenhos, 29%; o mesmo número de desenhos tem `cull=2`). Os desenhos de sombra, mapa de normais e cubemap **não foram contados** (o rastro não imprime esses registradores) e **só as introduções foram vistas**: o mundo, as
 batalhas e os menus podem pedir outros recursos, então isto serve para ordenar o trabalho, não para descartar nada. Também chama a atenção a parcela de desenhos **sem nenhum fragmento**: 28% no X e no Y, 14% no Omega Ruby, 13% no Alpha Sapphire, 20% no Sun e no Moon e 14% no Ultra Sun e no Ultra Moon. No X e no Y o total (13.027 e 13.018) é próximo ao de desenhos com iluminação (13.380); no desenho 8 do quadro 1500 do X os vértices têm osso 0 e a matriz do osso 0 só tem translação (a peça está escondida), então **zero fragmentos ali é o esperado** e não prova que falte um modelo (veja a pendência do X e do Y); no Omega Ruby e no Sun os grupos mais frequentes são quadros pequenos de interface (6 vértices, texturas de 64x64 a 128x128), que podem ser legítimos (alfa zero, fora do recorte); não os conferi um a um.
 
-**Cobertura de testes (3/11/2026, `systems/3ds/scripts/cobertura.sh`).** O `engine_test` (sem o `main.c`, que depende do SDL, e sem as ROMs de jogo) executa cerca de **89% das 5.015 linhas** dos
-16 módulos do motor. Por módulo:
+**Cobertura de testes (4/11/2026, `systems/3ds/scripts/cobertura.sh`).** O `engine_test` (sem o `main.c`, que depende do SDL, e sem as ROMs de jogo) executa cerca de **93% das 5.027 linhas** dos
+16 módulos do motor (eram 89% em 3/11). Por módulo:
 
 | módulo | linhas | ramos |
 | --- | --- | --- |
 | `loader` | 100,0% de 218 | 100,0% de 220 |
+| `y2r` | 100,0% de 100 | 90,2% de 143 |
 | `sys` | 99,0% de 99 | 100,0% de 68 |
-| `script` | 98,6% de 290 | 98,6% de 413 |
 | `dsp` | 98,9% de 184 | 90,4% de 208 |
+| `script` | 98,6% de 290 | 98,6% de 413 |
+| `kernel` | 96,2% de 470 | 91,3% de 600 |
+| `vfp` | 95,3% de 233 | 92,1% de 329 |
 | `romfs_build` | 93,9% de 99 | 87,5% de 64 |
 | `mem` | 93,8% de 97 | 97,0% de 66 |
-| `services` | 92,8% de 766 | 94,4% de 568 |
+| `gpu` | 93,6% de 109 | 88,5% de 156 |
+| `services` | 93,2% de 766 | 94,4% de 568 |
 | `fs_save` | 92,0% de 263 | 92,3% de 313 |
 | `pica` | 90,7% de 860 | 88,3% de 1.200 |
 | `pica_light` | 90,6% de 128 | 85,0% de 147 |
-| `y2r` | 88,0% de 100 | 86,0% de 143 |
-| `vfp` | 85,0% de 233 | 83,6% de 329 |
-| `kernel` | 83,4% de 470 | 78,7% de 600 |
-| `gpu` | 82,4% de 108 | 82,4% de 148 |
-| `arm11` | 83,6% de 882 | 49,9% de 5.157 |
-| `ro` | 78,4% de 218 | 72,8% de 235 |
+| `arm11` | 90,2% de 882 | 70,4% de 5.157 |
+| `ro` | 87,8% de 229 | 82,1% de 257 |
 
-Os ramos do `arm11.c` aparecem baixos porque as tabelas de decodificação são macros que o `gcov` conta uma vez por instrução; as linhas são a medida que vale. **Meta proposta: 90% das linhas por módulo.**
-Abaixo dela: `y2r`, `vfp`, `kernel`, `gpu`, `arm11` e `ro` (o `pica` e o `pica_light` estão logo acima). O `arm11` subiu de 82,0% para 83,6% com sete programas escritos à mão para as
-instruções de sistema (`MRS`, `MSR`, leitura do ID e do MPIDR no CP15, `SETEND`, `BXJ` e a espera de interrupção). Linha executada **não** quer dizer verificada: o que garante o resultado são as asserções e as
-mutações, e a cobertura só mostra onde nenhum teste passa.
+Os ramos do `arm11.c` aparecem baixos porque as tabelas de decodificação são macros que o `gcov` conta uma vez por instrução; as linhas são a medida que vale. **Meta proposta: 90% das linhas por módulo,
+e 15 dos 16 a cumprem.** O `ro` (87,8%) é o único abaixo: o que sobra nele são as mensagens do `--trace` e a entrega de símbolos anônimos ao módulo estático (`H_STATA`), cuja semântica nenhum teste verifica.
+O que subiu em 4/11/2026 foi o `kernel` (de 83% para 96%, com programas de SVC escritos à mão), o `vfp` (de 85% para 95%, com o lote de dupla precisão), o `gpu` (de 82% para 94%, com o fuzz e o teste
+de transferência), o `y2r` (de 88% para 100%), o `ro` (de 78% para 88%) e o `arm11` (de 84% para 90%, com os lotes de memória, saturação, SIMD e Thumb). Linha executada **não** quer dizer verificada: o que
+garante o resultado são as asserções e as mutações, e a cobertura só mostra onde nenhum teste passa.
 
 **Chamadas sem implementação (3/11/2026).** Para a auditoria de serviços o motor anota **cada comando de serviço (ou `svc`) que o jogo chama e ele só responde com sucesso**, com a contagem (antes só
 guardava o último), e imprime a lista no fim do `--headless` (`svc_miss` e `svc_miss_report`). Nos 3.000 primeiros quadros dos 8 jogos (A a cada 200) a lista tem de 26 a 29 linhas e é quase a mesma em todos:
@@ -339,13 +340,19 @@ não há janela, `make appimages` e `make windows-exes` **pulam** os jogos de 3D
 ## Testes e como rodar
 
 ```sh
-make test SYS=3ds                       # engine_test (809 programas e as demais verificações: 3.571 sem ROM de jogo) e input_test (precisa do SDL2)
-common/scripts/mutation-check.py 3ds    # verificação por mutação (429 defeitos plantados; veja abaixo o que foi repetido)
+make test SYS=3ds                       # engine_test (2.332 programas e as demais verificações: 14.112 sem ROM de jogo) e input_test (precisa do SDL2)
+common/scripts/mutation-check.py 3ds    # verificação por mutação (530 defeitos plantados; veja abaixo o que foi repetido)
 sh systems/3ds/scripts/cobertura.sh     # cobertura de linhas e de ramos por módulo, medida pelo engine_test com o gcov (veja "Cobertura de testes")
 sh systems/3ds/scripts/ubsan.sh         # engine_test com o UBSan (comportamento indefinido); no MinGW-w64 roda em modo armadilha e traduz o endereço (detalhes em nintendo-3ds-pendencias.md)
 python3 systems/3ds/scripts/gen-test-progs.py   # só se mudar os programas (precisa de keystone-engine)
 ```
 
-**Mutações:** a rodada completa de 3/11/2026 (motor mais as comuns do frontend que citam o 3DS) plantou **333 defeitos e pegou os 333**, sem escapes e sem mutações recusadas; as seis que estavam recusadas por texto desatualizado foram reescritas, e as do interpretador de shader, do shader de geometria, do `ptm:u` e da iluminação entraram nela. Depois dela o DSP ganhou mutações (metades de 16 bits, estado de buffer, AAC, pipe 3, contador de quadro e ciclo das regiões) e hoje são **429** (366 do motor e 63 comuns); as rodadas filtradas `dsp-` (**35 mutações**), `script-` (**43**), as do shader (**3**), as do loader (**3**), as `miss-` (**9**), as `lang-` (**7**) e as do código otimizado da GPU (**18**) foram repetidas, **todas pegas e sem escapes**, mas **a rodada completa não foi repetida** desde essas mudanças. `main.c` e `layout.c` do 3DS ainda não têm mutações próprias. **Cuidado no Windows:** o `mutation-check.py` precisa de caminho absoluto (um caminho relativo resolve contra o processo pai), e o `input_test` precisa do SDL2 (`pkg-config`), que o ambiente Windows do projeto não tem: lá ele foi compilado à mão com as flags do SDL2 do MinGW.
+**Mutações:** a rodada completa de 3/11/2026 plantou **333 defeitos e pegou os 333**, sem escapes e sem mutações recusadas. Depois dela entraram as mutações do DSP, do roteiro, do shader, do loader, de `--lang`, do
+código otimizado da GPU e, em 4/11/2026, as dos lotes aleatórios (carga e gravação, saturação, SIMD, Thumb, VFP de dupla precisão), do kernel, do Y2R e do carregador de módulos. **Em 4/11/2026 a rodada completa foi
+repetida numa cópia do repositório com as 429 mutações de então: 424 pegas, 4 recusadas e 1 escape.** As recusadas (`codigo-de-timeout`, `cfg-idioma`, `fs-nao-encontrado` e `pica-logica-copia`) mudavam um texto
+que as otimizações da GPU, o `--lang` e o registro de chamadas faltantes tinham reescrito; o escape (`pica-tev-textura`) aconteceu porque o laço de formatos de textura herdava, de um teste anterior, a iluminação
+ligada, que desliga o atalho do combinador, e então nenhum teste exercitava o atalho. Os cinco foram corrigidos (textos reescritos e a iluminação desligada no teste) e, rodados de novo, são todos pegos. As **101 mutações**
+acrescentadas depois (prefixos `cg-`, `sat-`, `simd-`, `thumb-`, `svc-`, `vfpd-`, `y2r-`, `ro-` e `gpu-`) foram rodadas por filtro, **todas pegas**. Hoje o catálogo tem **530** (467 do motor e 63 comuns) e **a rodada
+completa com as 530 não foi repetida**. `main.c` e `layout.c` do 3DS ainda não têm mutações próprias. **Cuidado no Windows:** o `mutation-check.py` precisa de caminho absoluto (um caminho relativo resolve contra o processo pai), e o `input_test` precisa do SDL2 (`pkg-config`), que o ambiente Windows do projeto não tem: lá ele foi compilado à mão com as flags do SDL2 do MinGW.
 
 O `engine_test` confere também as ROMs reais **se** estiverem em `Pokemon-<Jogo>/rom/<arquivo do game.conf>`; sem elas, pula essa parte e diz quantas conferiu.

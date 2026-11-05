@@ -45,7 +45,7 @@ if [ "$total" -eq 0 ] || [ "$falhas" -ne 0 ]; then echo "$falhas problema(s): os
 (cd "$DEST" && sha256sum ./*.ppm | sed 's|\./||; s/ \*/  /' | LC_ALL=C sort -k2 > SHA256SUMS)
 echo "$(wc -l < "$DEST/SHA256SUMS") imagens em $DEST (SHA256SUMS)"
 if [ -n "$BASE" ]; then
-  LC_ALL=C sort -k2 "$BASE" > "$DEST/.base.sums"
+  tr -d '\r' < "$BASE" | LC_ALL=C sort -k2 > "$DEST/.base.sums" # a base pode ter vindo com CRLF do checkout no Windows
   if diff -q "$DEST/.base.sums" "$DEST/SHA256SUMS" >/dev/null; then echo "IGUAIS a $BASE"; rm -f "$DEST/.base.sums"
   else echo "DIFERENTES de $BASE:" >&2; diff "$DEST/.base.sums" "$DEST/SHA256SUMS" >&2 || true; rm -f "$DEST/.base.sums"; exit 1; fi
 fi

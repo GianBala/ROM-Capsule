@@ -153,15 +153,17 @@ O motor do 3DS é o mais novo e o menos verificado; a lista completa do que falt
 - **Sun, Moon, Ultra Sun e Ultra Moon:** a janela do modelo 3D (o visor de modelo do jogo) fica cinza; o jogo não desenha nada fora do alvo principal. Não é o rasterizador.
 - **Música muda:** o decodificador de AAC devolve silêncio (só o protocolo está feito).
 - **Desempenho:** o X anda a ~25 quadros/s com o pool de threads e a 9 com uma thread; o gargalo é o pipeline de fragmentos (70%) e o ganho das threads bate com a lei de Amdahl.
+- **Y2R: a rotação é aceita e guardada, mas não aplicada:** a conversão nunca gira a imagem.
 - **`SETEND BE` é ignorado:** a flag E do cpsr liga, mas leituras e escritas seguem little-endian (nenhum jogo deveria usar dados em big-endian).
 
 Defeitos **corrigidos** em 3/11/2026 (todos com teste e mutação): o sentido do culling de faces estava ao contrário (todo modelo 3D com culling sumia); o DSP lia os campos de 32 bits sem trocar as
 metades de 16 bits (os buffers de som reais eram descartados), tinha o estado de buffer diferente do console e o ciclo das duas regiões errado; o **cache de blocos de textura corrompia o heap** em textura
 com largura ou altura que não é múltipla de 8; laços e IFs aninhados do shader sem limite global, e um IF com destino para trás que recursava até estourar a pilha; conversões de `float` para inteiro com NaN
-e infinito, e o deslocamento da unidade de mídia vindo da imagem.
+e infinito, o deslocamento da unidade de mídia vindo da imagem, **contagens de tabela do CRO sem validar** (uma contagem de milhões de entradas prendia o `LoadCRO`), o **deslocamento dos dados do CRO
+dando a volta em 32 bits** (a cópia lia fora do buffer) e o **`DisplayTransfer` com largura ou altura que não é múltipla de 8** em imagem em blocos (escrevia além do buffer).
 
 Verificação com sanitizadores: o **UBSan** (modo armadilha, porque o GCC do MinGW-w64 não traz a biblioteca; `systems/3ds/scripts/ubsan.sh`) passa no `engine_test`, nas 8 ROMs (2.000 a 2.500 quadros) e em
-campanhas de fuzz (30 mil listas de comandos da GPU, 16.500 imagens de contêiner e 120 mil comandos IPC). **ASan e TSan não foram rodados** (sem biblioteca no MinGW-w64): leitura fora de limites e corrida
+campanhas de fuzz (30 mil listas de comandos da GPU, 16.500 imagens de contêiner, 120 mil comandos IPC, 23 mil módulos CRO e 23 mil filas de comandos GX). **ASan e TSan não foram rodados** (sem biblioteca no MinGW-w64): leitura fora de limites e corrida
 entre as threads de rasterização **não estão verificadas**.
 
 ## Ordem sugerida de correção

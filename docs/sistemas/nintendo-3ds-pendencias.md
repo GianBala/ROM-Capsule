@@ -50,9 +50,14 @@ teste e mutação**.
 - ☐ **P0 – Omega Ruby e Alpha Sapphire: cena 3D/2D de abertura (Birch no palco).** A caixa de diálogo aparece, o fundo fica preto. Verificar se o jogo
   emite desenhos (lista de GX) e se o nosso rasterizador os apaga; se não emite, achar o serviço/estado que falta. Comportamento depende dos segundos
   do relógio (`FIXTIME` para reproduzir).
+  **Medido em 5/11/2026 (`--headless --threads`, quadro 2.500):** nenhuma thread gira nem fica sem CPU: todas estão em esperas comuns (árbitros, notificações do `srv:` e do `APT:A`, a interrupção 2 do DSP) e só a do VBlank
+  está pronta; **não é o problema de agendamento do X/Y**, então a cena preta vem do desenho ou do estado, não de thread faminta.
 - ☐ **P0 – Sun, Moon, Ultra Sun e Ultra Moon: janela do Kukui cinza.** O jogo só limpa o alvo e não emite desenhos 3D para ele. Comparar a sequência
   de serviços/IPC e de comandos GX com a do Azahar; suspeitos: carregamento assíncrono de recursos (threads de leitura de arquivo, `fs` com
   `ReadFile` paralelo), `gsp` (ordem das interrupções PSC/PPF/P3D), páginas compartilhadas, `hid`, SD/`ExtSaveData`.
+  **Medido em 5/11/2026 (`--headless --threads`, quadro 3.000, Sun e Ultra Sun):** todas as threads esperam em árbitros ou em notificações e só a do VBlank está pronta; **nenhuma gira nem fica sem CPU**, então não é
+  thread faminta (o descarte vale para o agendamento: o carregamento assíncrono continua suspeito por outras razões). Os comandos do `gsp::Gpu` sem implementação nessa cena (identificados pela tabela pública, não conferidos no Azahar) são `FlushDataCache` (1.498
+  vezes), `StoreDataCache` (178), `AcquireRight` e `SetLcdForceBlack` (1 cada): cache e posse da GPU, que não mudam o que se desenha num motor que não tem cache.
 - ◐ **P0 – Passar da primeira cena em todos os 8 jogos.** Hoje os 8 chegam à primeira cena e param ali (teclado de nome, texto do Birch, título).
   Meta por jogo: criar personagem, entrar no mundo, andar, abrir o menu, iniciar uma batalha, salvar, fechar e continuar do save. Cada passo falho vira
   uma pendência numerada nesta lista. **Medição (3/11/2026):** o executor de roteiro (`--headless --roteiro`, em [nintendo-3ds.md](nintendo-3ds.md), parágrafo "Roteiro de jogo") está feito e o roteiro do X (`3ds/roteiros/X/abertura.txt`, fora do repositório) chega a **4 de 5 passos**, falhando na caixa que deveria abrir depois de "We live together…". **Falta:** os roteiros dos outros 7 jogos, condições de memória (endereços achados comparando com o Azahar) e ir além da primeira cena.

@@ -531,6 +531,7 @@ static void build_crs(uint8_t *img) {
   P32(0xF8, 0x260); P32(0x100, 0x240); P32(0x104, 1); P32(0x240, 0x320); P32(0x244, 0x260);     /* importa cro_func */
   memcpy(img + 0x320, "cro_func", 9);
   P32(0x260, (0x80 << 4) | 0); P8(0x264, 2); P8(0x265, 1); P32(0x268, 4);                       /* ABS32 em +0x80, adendo 4 */
+  P32(0xD8, 0x2C0); P32(0xDC, 1); P32(0x2C0, (0x50 << 4) | 0);                                    /* exportação por índice: o símbolo 0 fica em +0x50 */
   P32(0x90, 0x1000);
 }
 
@@ -548,7 +549,16 @@ static void build_cro(uint8_t *img) {
   P32(0xF8, 0x280); P32(0x100, 0x250); P32(0x104, 1); P32(0x250, 0x320); P32(0x254, 0x280);     /* importa crs_func */
   memcpy(img + 0x320, "crs_func", 9);
   P32(0x280, (0x10 << 4) | 0); P8(0x284, 2); P8(0x285, 1); P32(0x288, 8);                       /* ABS32 em +0x10 do texto, adendo 8 */
-  P32(0x128, 0x2A0); P32(0x12C, 5);                                                             /* relocações internas */
+  P32(0x128, 0x2A0); P32(0x12C, 6);                                                             /* relocações internas */
+  P32(0x2DC, (0x40 << 4) | 0); P8(0x2E0, 10); P8(0x2E1, 0); P32(0x2E4, 0x20);                    /* BL do Thumb em +0x40, para o texto +0x20 */
+  P32(0xF0, 0x340); P32(0xF4, 1);                                                               /* importa de um módulo: o estático */
+  P32(0x340, 0x360); P32(0x344, 0x380); P32(0x348, 1); P32(0x34C, 0x3A0); P32(0x350, 1);         /* nome, tabela por índice (1 entrada) e tabela anônima (1 entrada) */
+  memcpy(img + 0x360, "static", 7);
+  P32(0x108, 0x380); P32(0x10C, 1); P32(0x110, 0x3A0); P32(0x114, 1);                            /* as tabelas globais de importações por índice e anônimas (o rebase converte as levas por elas) */
+  P32(0x380, 0); P32(0x384, 0x3C0);                                                             /* por índice: o símbolo 0 do exportador, relocações em 0x3C0 */
+  P32(0x3A0, (0x58 << 4) | 0); P32(0x3A4, 0x3E0);                                               /* anônima: o símbolo em +0x58 do estático, relocações em 0x3E0 */
+  P32(0x3C0, (0x44 << 4) | 0); P8(0x3C4, 2); P8(0x3C5, 1); P32(0x3C8, 0);                       /* ABS32 em +0x44 do texto */
+  P32(0x3E0, (0x48 << 4) | 0); P8(0x3E4, 2); P8(0x3E5, 1); P32(0x3E8, 4);                       /* ABS32 em +0x48 do texto, adendo 4 */
   P32(0x2AC, (0x34 << 4) | 0); P8(0x2B0, 3); P8(0x2B1, 2); P32(0x2B4, 4);                       /* REL32 em +0x34: bss + 4 - alvo */
   P32(0x2B8, (0x38 << 4) | 0); P8(0x2BC, 28); P8(0x2BD, 0); P32(0x2C0, 0x100);                  /* desvio ARM em +0x38 */
   P32(0x100 + 0x38, 0xEB000000);                                  /* a instrução BL que será corrigida */
@@ -896,6 +906,9 @@ static void test_services(void) {
     uint8_t dd[16];
     CHECK(sys_read(n, DATA_VA, dd, 16) && !memcmp(dd, "DADOS-DO", 8), "ldr:ro: o segmento de dados vai para o buffer do jogo");
     CHECK(sys_rd32(n, CRO_AT + 0x84) == CRO_AT + 0x200 && sys_rd32(n, CRO_AT + 0x21C) == DATA_VA && sys_rd32(n, CRO_AT + 0x210) == CRO_AT + 0x100, "ldr:ro: o rebase do CRO converte os deslocamentos e os segmentos");
+    CHECK(sys_rd32(n, CRO_AT + 0x144) == CRS_AT + 0x50, "ldr:ro: a importação por índice recebe o símbolo da tabela de índices do exportador");
+    CHECK(sys_rd32(n, CRO_AT + 0x148) == CRS_AT + 0x58 + 4, "ldr:ro: a importação anônima recebe o tag do exportador (adendo somado)");
+    CHECK(sys_rd32(n, CRO_AT + 0x140) == 0xFFEEF7FFu, "ldr:ro: a relocação de BL do Thumb grava o par de meias palavras de 11 bits");
     uint32_t bad[64] = {0x000900C2, SRC_CRS, CRO_AT + 0x10000, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
     sys_write(n, SRC_CRS + 0x80, "XXXX", 4);
     CHECK(req(n, ro, bad) == 0xD9012C11u, "ldr:ro: um arquivo sem a assinatura CRO0 é recusado");
@@ -932,6 +945,17 @@ static void test_services(void) {
       uint32_t lb[64] = {0x000900C2, SRC_CRO, CRO_AT, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
       CHECK(req(n, ro, lb) == 0xD9012C12u && !mem_is_mapped(n, CRO_AT), "ldr:ro: %s é recusada e nada fica mapeado", BADT[q].what);
     }
+    /* LoadCRO sem ligar sozinho deixa as importações como estavam; LinkCRO resolve, e um endereço sem módulo é erro */
+    build_cro(img);
+    sys_write(n, SRC_CRO, img, sizeof img);
+    uint32_t lm[64] = {0x000900C2, SRC_CRO, CRO_AT, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 0, 0};
+    CHECK(req(n, ro, lm) == 0 && sys_rd32(n, CRO_AT + 0x144) == 0 && sys_rd32(n, CRO_AT + 0x148) == 0, "ldr:ro: LoadCRO sem ligar deixa as importações como estavam");
+    uint32_t lk[64] = {0x00060042, CRO_AT};
+    CHECK(req(n, ro, lk) == 0 && sys_rd32(n, CRO_AT + 0x144) == CRS_AT + 0x50 && sys_rd32(n, CRO_AT + 0x148) == CRS_AT + 0x5C, "ldr:ro: LinkCRO resolve as importações");
+    uint32_t lk2[64] = {0x00060042, 0x12340000};
+    CHECK(req(n, ro, lk2) == 0xD8A12C1Fu, "ldr:ro: LinkCRO de um endereço sem módulo é erro");
+    uint32_t ulk[64] = {0x00050042, CRO_AT};
+    req(n, ro, ulk);
   }
 
   /* ---- gpu: MemoryFill, DisplayTransfer, TextureCopy e a leitura das telas */
@@ -1885,6 +1909,44 @@ static void test_services(void) {
       uint8_t a0[3], a7[3], j[3];
       sys_read(n, Y + 0x2800, a0, 3); sys_read(n, Y + 0x2800 + 48 + 16 + 48 * 6 + 16 * 6 + 3 * 5, a7, 3); sys_read(n, Y + 0x2800 + 48, j, 3);
       CHECK(a0[0] == ((298 * 4 + 128) >> 8) && a0[2] == a0[0] && a7[0] == ((298 * 144 + 128) >> 8) && j[0] == 0x55, "y2r: entrada e saída em pedaços com intervalo entre eles (%d %d %d)", a0[0], a7[0], j[0]);
+    }
+    /* entrada YUYV empacotada (Y0 U Y1 V), saída RGB565 e RGB555 com alfa, o pacote de parâmetros numa mensagem só e os comandos de estado */
+    {
+      uint8_t yuyv[8] = {100, 128, 100, 200, 0, 128, 255, 128};       /* um par de pixels com V alto (divide U e V) e depois um preto e um branco */
+      sys_write(n, Y + 0x3800, yuyv, sizeof yuyv);
+      uint32_t i4[64] = {0x00010040, 4}; req(n, y2r, i4);              /* SetInputFormat: YUYV */
+      uint32_t f3[64] = {0x00030040, 3}; req(n, y2r, f3);              /* SetOutputFormat: RGB565 */
+      uint32_t k0[64] = {0x00070040, 0}; req(n, y2r, k0);
+      uint32_t t0[64] = {0x00200040, 0}; req(n, y2r, t0);              /* BT.601 de faixa total */
+      uint32_t al[64] = {0x00220040, 0x80}; req(n, y2r, al);
+      uint32_t w4[64] = {0x001A0040, 4}; req(n, y2r, w4);
+      uint32_t l1[64] = {0x001C0040, 1}; req(n, y2r, l1);
+      uint32_t sy[64] = {0x00130102, Y + 0x3800, 8, 8, 0}; req(n, y2r, sy);
+      uint32_t rr[64] = {0x00180102, Y + 0x3900, 8, 8, 0}; req(n, y2r, rr);
+      memset(ybuf + 0x3900, 0x77, 16);
+      req(n, y2r, go);
+      uint8_t o[8];
+      sys_read(n, Y + 0x3900, o, 8);
+      /* pelas fórmulas do BT.601 (Y=100, U=128, V=200) dá R 201, G 49, B 100; Y=0 e Y=255 com U=V=128 dão preto e branco */
+      uint16_t c0 = (uint16_t)(((201 >> 3) << 11) | ((49 >> 2) << 5) | (100 >> 3)), cw = 0xFFFF;
+      CHECK((o[0] | (o[1] << 8)) == c0 && (o[2] | (o[3] << 8)) == c0 && (o[4] | (o[5] << 8)) == 0 && (o[6] | (o[7] << 8)) == cw,
+            "y2r: YUYV em RGB565, o par de pixels divide U e V e o verde tem 6 bits (%02X%02X %02X%02X %02X%02X %02X%02X)", o[1], o[0], o[3], o[2], o[5], o[4], o[7], o[6]);
+      uint32_t pk[64] = {0x00290000, 4 | (2u << 8), 4 | (1u << 16)};  /* SetPackageParameter: entrada YUYV, saída RGB555 com alfa, largura 4 e 1 linha */
+      CHECK(req(n, y2r, pk) == 0, "y2r: SetPackageParameter é aceito");
+      memset(ybuf + 0x3900, 0x77, 16);
+      req(n, y2r, go);
+      sys_read(n, Y + 0x3900, o, 8);
+      uint16_t d0 = (uint16_t)(((201 >> 3) << 11) | ((49 >> 3) << 6) | ((100 >> 3) << 1) | 1);
+      CHECK((o[0] | (o[1] << 8)) == d0 && (o[4] | (o[5] << 8)) == 0x0001 && (o[6] | (o[7] << 8)) == 0xFFFF,
+            "y2r: RGB555 com o bit de alfa vindo do alfa configurado (%02X%02X %02X%02X %02X%02X %02X%02X)", o[1], o[0], o[3], o[2], o[5], o[4], o[7], o[6]);
+      uint32_t fin[64] = {0x00140000};
+      CHECK(req(n, y2r, fin) == 0 && fin[2] == 1, "y2r: IsFinishedSending diz que terminou");
+      uint32_t busy[64] = {0x00280000};
+      CHECK(req(n, y2r, busy) == 0 && busy[2] == 0, "y2r: IsBusyConversion diz que não está ocupado");
+      uint32_t stop[64] = {0x00270000};
+      CHECK(req(n, y2r, stop) == 0, "y2r: StopConversion é aceito");
+      uint32_t rot[64] = {0x00050040, 2};
+      CHECK(req(n, y2r, rot) == 0, "y2r: SetRotation é aceito (a rotação ainda não é aplicada na conversão)");
     }
   }
 

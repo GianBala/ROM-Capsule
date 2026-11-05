@@ -64,7 +64,13 @@ static int round_enter(const Cpu *c) { /* devolve o modo antigo, ou -1 se o arre
 static void round_leave(int old) { if (old >= 0) fesetround(old); }
 
 /* operações escalares; `volatile` impede o compilador de dobrar ou reordenar a conta em volta de fesetround */
-static float f_arith(int op, float a, float b) {
+/* a divisão de ponto flutuante por zero é definida pelo IEEE 754 (infinito ou NaN) e é exatamente o que o VFP faz: o verificador opcional float-divide-by-zero do UBSan não vale para estas contas */
+#if defined(__GNUC__)
+#define IEEE_DIV __attribute__((no_sanitize("float-divide-by-zero")))
+#else
+#define IEEE_DIV
+#endif
+IEEE_DIV static float f_arith(int op, float a, float b) {
   volatile float x = a, y = b, r;
   switch (op) {
   case 0: r = x + y; break;
@@ -74,7 +80,7 @@ static float f_arith(int op, float a, float b) {
   }
   return r;
 }
-static double d_arith(int op, double a, double b) {
+IEEE_DIV static double d_arith(int op, double a, double b) {
   volatile double x = a, y = b, r;
   switch (op) {
   case 0: r = x + y; break;

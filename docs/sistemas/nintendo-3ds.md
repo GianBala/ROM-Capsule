@@ -290,6 +290,18 @@ sincronizar antes de qualquer leitura do alvo: cópias de tela e texturas render
 tinha `largura × altura` entradas, mas cada bloco 8x8 guarda 64, então uma textura com largura ou altura que não é múltipla de 8 (2x2, 4x4, 16x4...) fazia a decodificação escrever fora do buffer e
 **corromper o heap** (agora `blocos × 64`).
 
+**Desempenho do mundo do X depois do salto de buffer (5/11/2026).** Com o 3D de fato desenhado, o X no mundo (quadros 9.000 a 10.000 do roteiro do nome, 8 threads) caiu para **14,2 quadros/s (70,2 ms)**. O `--tempos` ganhou
+o tempo por tipo de comando GX, os fragmentos e desenhos por quadro e o tempo dentro dos desenhos (`PN_TEMPOS_FROM=N` mede só a partir do quadro N; `PN_THREADS=N` força o número de threads): **50 desenhos e 370 mil fragmentos por quadro**
+(317 mil são a interface da tela de baixo: cerca de quatro camadas de fundo de tela cheia com textura ETC1 pequena), **26,1 ms em vértices e montagem** (uma thread só) e **44,6 ms em rasterização**. Três mudanças de resultado idêntico
+(as capturas ficam byte a byte iguais): o shader de vértices roda em **blocos de 192 vértices no pool** (cada vértice é independente), a rasterização divide **só as linhas que os triângulos tocam** (o alvo do X tem 512 linhas e cada
+tela usa parte delas) e **não acorda o pool** quando a área das caixas não passa de 4.096 pixels por faixa, e as faixas passam a ter **o mesmo trabalho estimado** (largura das caixas por linha) e não o mesmo número de linhas:
+**70,2 → 45,3 → 42,9 ms por quadro (14 → 22 → 23 quadros/s)**, vértices 26,1 → 10,7 ms e rasterização 44,6 → 29,5 ms. A soma dos tempos das faixas é 163 ms e a da mais lenta de cada desenho é 29 ms: com faixas ideais seriam ~20 ms.
+**Medido e descartado:** um pool com giro curto antes de dormir (hipótese: a latência de acordar uma thread no Windows custava mais que a rasterização de um desenho pequeno) **não deu ganho** (44,5 contra 45,3 ms) e foi revertido.
+**O que não se explica:** a soma das faixas com 8 threads (163 ms) é maior que a rasterização com uma thread só (97 ms); as threads rendem menos por unidade de trabalho (frequência com todos os núcleos ativos, caches e memória compartilhados;
+as medidas com 1, 2, 4 e 8 threads, 97,2, 91,1, 58,1 e 33,8 ms, **não são limpas**: as de 1, 2 e 4 rodaram ao mesmo tempo). **Perfil de uma thread** (X até o quadro 6.100, instrumentado por ciclos): **838 ciclos por pixel sombreado**,
+dos quais o combinador de textura 557 (a amostragem de textura 202 e o resto do combinador 355), 280 em interpolação, testes e escrita, e 39 na varredura. **Próximos ganhos possíveis, nenhum feito:** especializar o combinador (os casos
+de 1 a 3 estágios), teste de profundidade antes do sombreamento quando não há teste de alfa, e menos camadas de fundo (nenhuma forma de saber se uma camada será coberta). Meta de 30 quadros/s no mundo: **não atingida**.
+
 Outros defeitos achados nessa rodada (corrigidos): o `y2r:u` usava os números de comando errados para largura, linhas e alfa e ignorava os
 intervalos entre os pedaços da transferência (as imagens saíam listradas); a tabela de threads (64) enchia no X porque as threads terminadas nunca
 liberavam a vaga (o jogo cria uma por tarefa e parava num `Break`).

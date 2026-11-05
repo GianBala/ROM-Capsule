@@ -197,6 +197,13 @@ typedef struct {
   bool tcmap;                    /* a coordenada de textura vem da posição no quadrado (o texel i do alvo lê o texel i da textura), em vez de constante */
   float tcoff, tcscale;          /* com tcmap: a coordenada vale tcoff + tcscale * (posição, de 0 a 1); tcscale 0 = 1 */
   uint32_t texparam, texborder;  /* parâmetros da textura (0x83: filtros e modos de borda) e cor de borda (0x81) da textura à escolha */
+  int prim, nv;                  /* topologia (0 lista, 1 tira, 2 leque) e quantos vértices vêm de vtx (0 = os seis do quadrado padrão) */
+  const float *vtx;              /* nv vértices de 12 floats (posição, cor, coordenada de textura) à escolha */
+  const void *idx;               /* índices de 8 ou de 16 bits (nidx deles): o desenho passa a ser indexado */
+  int nidx;
+  bool idx16;
+  uint32_t scis, scis_a, scis_b; /* recorte: modo (0x65: 0 desligado, 1 só fora, 3 só dentro) e os dois cantos (0x66 e 0x67, incluídos) */
+  uint32_t cull;                 /* culling (0x40): 0 nenhum, 1 mantém o sentido horário, 2 o anti-horário */
   uint8_t *all;                  /* se não for nulo, recebe os 256 bytes do alvo 8x8 inteiro (a ordem de Morton da memória) */
   uint32_t cfmt1;                /* formato do buffer de cor + 1 (0 = RGBA8, o padrão) */
   const uint8_t *dstraw;         /* os bytes do alvo antes do desenho, no formato escolhido (no lugar do dst de 4 bytes por pixel) */
@@ -217,7 +224,7 @@ static void px_run_ex(N3DS *n, const PxCfg *c, uint8_t px[4], uint32_t *dep, uin
   PUSH(0x03000000, 0x11D); PUSH(0x03006000, 0x11C); PUSH((7u << 12) | 8, 0x11E); PUSH(c->cfmt1 ? (c->cfmt1 - 1) << 16 : 0u, 0x117); PUSH(c->dfmt1 ? c->dfmt1 - 1 : c->dbuf ? 3u : 2u, 0x116);
   PUSH(0xF, 0x113); PUSH(c->dwr1 ? c->dwr1 - 1 : 3u, 0x115); PUSH(c->lop ? c->lop - 1 : 3u, 0x102); PUSH(c->b107 ? c->b107 : 0xF00, 0x107); PUSH(c->b103, 0x103); PUSH(c->b104, 0x104); PUSH(c->b105, 0x105); PUSH(c->b106, 0x106); PUSH(c->b100, 0x100); PUSH(c->b101, 0x101);
   PUSH(F24(4.0f), 0x41); PUSH(F24(4.0f), 0x43); PUSH(0, 0x68); PUSH(1, 0x6D); PUSH(F24(c->zoff != 0 ? c->zoff : 0.5f), 0x4E); PUSH(F24(-1.0f), 0x4D);
-  PUSH(0, 0x40); PUSH(3, 0x4F); PUSH(0x03020100, 0x50); PUSH(0x0B0A0908, 0x51); PUSH(0x1F1F0D0C, 0x52);
+  PUSH(c->cull, 0x40); PUSH(3, 0x4F); PUSH(0x03020100, 0x50); PUSH(0x0B0A0908, 0x51); PUSH(0x1F1F0D0C, 0x52);
   if (c->texdata) { PUSH(1, 0x80); PUSH((c->texw << 16) | c->texh, 0x82); PUSH(c->texparam, 0x83); PUSH(c->texborder, 0x81); PUSH(0x0300A000, 0x85); PUSH(c->texfmt, 0x8E); }
   else if (c->tex) { PUSH(1, 0x80); PUSH((2u << 16) | 2, 0x82); PUSH(2, 0x83); PUSH(0x0300A000, 0x85); PUSH(0, 0x8E); } else PUSH(0, 0x80);
   for (int st = 0; st < 6; st++) {
@@ -228,10 +235,12 @@ static void px_run_ex(N3DS *n, const PxCfg *c, uint8_t px[4], uint32_t *dep, uin
   PUSH(c->upd, 0xE0); PUSH(c->buf, 0xFD);
   PUSH(0x03008000, 0x200); PUSH(0xFFF, 0x201); PUSH(2u << 28, 0x202);
   PUSH(0, 0x203); PUSH(0x210, 0x204); PUSH((3u << 28) | (48u << 16), 0x205);
-  PUSH(2, 0x242); PUSH(0x210, 0x2BB); PUSH(0, 0x2BA); PUSH(0, 0x25E);
+  PUSH(2, 0x242); PUSH(0x210, 0x2BB); PUSH(0, 0x2BA); PUSH((uint32_t)c->prim << 8, 0x25E);
   PUSH(0, 0x2CB); PUSH((0x13u << 26) | (0u << 21) | (0u << 12), 0x2CC); PUSH((0x13u << 26) | (1u << 21) | (1u << 12), 0x2CC); PUSH((0x13u << 26) | (2u << 21) | (2u << 12), 0x2CC); PUSH(0x22u << 26, 0x2CC);
   PUSH(0, 0x2D5); PUSH(0x36F, 0x2D6);
-  PUSH(6, 0x228); PUSH(0, 0x22A); PUSH(1, 0x22E);
+  PUSH(c->scis, 0x65); PUSH(c->scis_a, 0x66); PUSH(c->scis_b, 0x67);
+  PUSH((uint32_t)(c->nidx ? c->nidx : c->nv ? c->nv : 6), 0x228); PUSH(0, 0x22A);
+  if (c->nidx) { PUSH(0x4000u | (c->idx16 ? 1u << 31 : 0u), 0x227); PUSH(1, 0x22F); } else PUSH(1, 0x22E);
   #undef PUSH
   #undef F24
   static const float P[4][2] = {{-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
@@ -243,6 +252,8 @@ static void px_run_ex(N3DS *n, const PxCfg *c, uint8_t px[4], uint32_t *dep, uin
     memcpy(verts[i], v, sizeof v);
   }
   sys_write(n, 0x1F040000, verts, sizeof verts);
+  if (c->vtx) sys_write(n, 0x1F040000, c->vtx, (uint32_t)c->nv * 48u);
+  if (c->nidx) sys_write(n, 0x1F044000, c->idx, (uint32_t)c->nidx * (c->idx16 ? 2u : 1u));
   uint8_t dst[64 * 4];
   for (int i = 0; i < 64; i++) memcpy(dst + 4 * i, &c->dst, 4);
   sys_write(n, 0x1F000000, dst, sizeof dst);
@@ -1615,6 +1626,77 @@ static void test_services(void) {
       if (!ok) { ruins++; CHECK(0, "pica: profundidade D%s com o fragmento %s: cor R = %d, profundidade %06X (esperado %s)", DFMT[di] == 0 ? "16" : DFMT[di] == 2 ? "24" : "24S8", rel < 0 ? "menor" : rel == 0 ? "igual" : "maior", px[3], dep, passa ? "desenhado e profundidade nova" : "intacto"); }
     }
     CHECK(ruins == 0, "pica: a função \"menor\" e a gravação da profundidade funcionam em D16, D24 e D24S8 (%d de %d erradas)", ruins, total);
+  }
+
+  /* ---- pica: as topologias (lista, tira e leque), os índices de 8 e de 16 bits e o recorte. Um quadrado de duas formas diferentes tem de cobrir cada um dos 64 pixels exatamente uma vez (a soma de
+   * 64 + 64 daria 128 num pixel coberto duas vezes, e 0 numa lacuna, na diagonal compartilhada); o recorte "só dentro" e "só fora" desenham o retângulo e o complemento */
+  {
+    static const int B64[4] = {64, 64, 64, 64}, D0[4] = {0, 0, 0, 0}, S[4] = {200, 100, 30, 150}, Dd[4] = {20, 220, 90, 60};
+    static const float Q[4][12] = {{-1, -1, 0, 1, 0.25f, 0.25f, 0.25f, 0.25f, 0, 0, 0, 1}, {1, -1, 0, 1, 0.25f, 0.25f, 0.25f, 0.25f, 0, 0, 0, 1},
+                                   {-1, 1, 0, 1, 0.25f, 0.25f, 0.25f, 0.25f, 0, 0, 0, 1}, {1, 1, 0, 1, 0.25f, 0.25f, 0.25f, 0.25f, 0, 0, 0, 1}};
+    static const uint8_t I8_LISTA[6] = {0, 1, 2, 2, 1, 3}, I8_TIRA[4] = {0, 1, 2, 3}, I8_LEQUE[4] = {0, 1, 3, 2};
+    static const uint16_t I16_LISTA[6] = {0, 1, 2, 2, 1, 3}, I16_LEQUE[4] = {0, 1, 3, 2};
+    static const uint16_t I16_ALTOS[6] = {256, 257, 258, 258, 257, 259};   /* o byte alto do índice vale 1: um índice lido só pelo byte baixo erraria */
+    static float GRANDE[260][12];
+    for (int k = 0; k < 4; k++) memcpy(GRANDE[256 + k], Q[k], sizeof Q[k]);
+    static const float BORBOLETA[6][12] = {                              /* dois triângulos que dividem a aresta horizontal em y = -0,125 (o centro da linha 3 do alvo) */
+      {-1, -0.125f, 0, 1, 0.25f, 0.25f, 0.25f, 0.25f, 0, 0, 0, 1}, {1, -0.125f, 0, 1, 0.25f, 0.25f, 0.25f, 0.25f, 0, 0, 0, 1}, {0, -1, 0, 1, 0.25f, 0.25f, 0.25f, 0.25f, 0, 0, 0, 1},
+      {-1, -0.125f, 0, 1, 0.25f, 0.25f, 0.25f, 0.25f, 0, 0, 0, 1}, {0, 1, 0, 1, 0.25f, 0.25f, 0.25f, 0.25f, 0, 0, 0, 1}, {1, -0.125f, 0, 1, 0.25f, 0.25f, 0.25f, 0.25f, 0, 0, 0, 1}};
+    static const float F_LEQUE[4][12] = {{-1, -1, 0, 1, 0.25f, 0.25f, 0.25f, 0.25f, 0, 0, 0, 1}, {1, -1, 0, 1, 0.25f, 0.25f, 0.25f, 0.25f, 0, 0, 0, 1},
+                                         {1, 1, 0, 1, 0.25f, 0.25f, 0.25f, 0.25f, 0, 0, 0, 1}, {-1, 1, 0, 1, 0.25f, 0.25f, 0.25f, 0.25f, 0, 0, 0, 1}};
+    static const struct { const char *nome; int prim, nv, nidx; bool idx16; const float *vtx; const void *idx; } F[] = {
+      {"lista", 0, 0, 0, false, NULL, NULL},
+      {"tira", 1, 4, 0, false, &Q[0][0], NULL},
+      {"leque", 2, 4, 0, false, &F_LEQUE[0][0], NULL},
+      {"lista com índices de 8 bits", 0, 4, 6, false, &Q[0][0], I8_LISTA},
+      {"lista com índices de 16 bits", 0, 4, 6, true, &Q[0][0], I16_LISTA},
+      {"tira com índices de 8 bits", 1, 4, 4, false, &Q[0][0], I8_TIRA},
+      {"leque com índices de 8 bits", 2, 4, 4, false, &Q[0][0], I8_LEQUE},
+      {"leque com índices de 16 bits", 2, 4, 4, true, &Q[0][0], I16_LEQUE},
+      {"lista com índices de 16 bits acima de 255", 0, 260, 6, true, &GRANDE[0][0], I16_ALTOS},
+    };
+    PxCfg c;
+    uint8_t px[4], all[256];
+    int ruins = 0, total = 0;
+    for (size_t f = 0; f < sizeof F / sizeof F[0]; f++) {
+      px_base(&c, B64, D0);
+      c.v[0] = c.v[1] = c.v[2] = c.v[3] = 0.25f;                       /* 64 em cada canal (a lista padrão usa c.v; as outras usam a cor dos vértices) */
+      c.b100 = 0x100; c.b101 = 0x11110000u;                            /* mistura: soma, fator 1 na origem e 1 no destino */
+      c.prim = F[f].prim; c.nv = F[f].nv; c.vtx = F[f].vtx; c.idx = F[f].idx; c.nidx = F[f].nidx; c.idx16 = F[f].idx16; c.all = all;
+      c.cull = 2;                                                      /* mantém o anti-horário: o sentido de todas as formas acima (a tira troca a ordem dos triângulos pares para mantê-lo) */
+      px_run(n, &c, px);
+      int errados = 0, primeiro = -1;
+      for (int i = 0; i < 64; i++) for (int ch = 0; ch < 4; ch++) if (abs(all[4 * i + ch] - 64) > 1) { errados++; if (primeiro < 0) primeiro = 4 * i + ch; }
+      total++;
+      if (errados) { ruins++; CHECK(0, "pica: %s não cobre cada pixel exatamente uma vez (%d bytes fora de 64 em 256: lacuna ou cobertura dupla; o primeiro é o byte %d, que vale %d)", F[f].nome, errados, primeiro, all[primeiro]); }
+    }
+    CHECK(ruins == 0, "pica: o quadrado em lista, tira, leque e com índices de 8 e de 16 bits cobre cada pixel exatamente uma vez (%d de %d formas erradas)", ruins, total);
+    ruins = 0; total = 0;
+    px_base(&c, B64, D0);                                              /* a aresta horizontal dividida: os 8 pixels da linha 3 têm o centro sobre ela e ficam com um só dos triângulos */
+    c.v[0] = c.v[1] = c.v[2] = c.v[3] = 0.25f; c.b100 = 0x100; c.b101 = 0x11110000u; c.nv = 6; c.vtx = &BORBOLETA[0][0]; c.all = all;
+    px_run(n, &c, px);
+    for (int X = 0; X < 8; X++) {
+      int mi = (X & 1) | ((3 & 1) << 1) | ((X & 2) << 1) | ((3 & 2) << 2) | ((X & 4) << 2) | ((3 & 4) << 3);
+      total++;
+      if (abs(all[mi * 4 + 3] - 64) > 1) { ruins++; CHECK(0, "pica: na aresta horizontal compartilhada o pixel (%d, 3) vale %d, esperado 64", X, all[mi * 4 + 3]); }
+    }
+    CHECK(ruins == 0, "pica: os pixels com o centro sobre uma aresta horizontal compartilhada ficam com um só dos dois triângulos (%d de %d errados)", ruins, total);
+    ruins = 0; total = 0;
+    static const int MODOS[3] = {0, 1, 3};
+    for (int mi_ = 0; mi_ < 3; mi_++) {
+      px_base(&c, S, Dd);
+      c.scis = (uint32_t)MODOS[mi_]; c.scis_a = 2u | (1u << 16); c.scis_b = 5u | (4u << 16);   /* o retângulo de (2, 1) a (5, 4), incluídos */
+      c.all = all;
+      px_run(n, &c, px);
+      for (int Y = 0; Y < 8; Y++) for (int X = 0; X < 8; X++) {
+        bool dentro = X >= 2 && X <= 5 && Y >= 1 && Y <= 4;
+        bool desenha = MODOS[mi_] == 0 ? true : MODOS[mi_] == 1 ? !dentro : dentro;
+        int mi = (X & 1) | ((Y & 1) << 1) | ((X & 2) << 1) | ((Y & 2) << 2) | ((X & 4) << 2) | ((Y & 4) << 3);
+        total++;
+        if (all[mi * 4 + 3] != (desenha ? S[0] : Dd[0])) { ruins++; if (ruins <= 4) CHECK(0, "pica: recorte modo %d no pixel (%d, %d): R = %d, esperado %d", MODOS[mi_], X, Y, all[mi * 4 + 3], desenha ? S[0] : Dd[0]); }
+      }
+    }
+    CHECK(ruins == 0, "pica: o recorte desligado, só dentro e só fora desenham os pixels certos do retângulo (%d de %d pixels errados)", ruins, total);
   }
 
   /* ---- pica: os modos de borda da textura (prender na borda, cor de borda, repetir e espelhar), nos dois eixos, com a amostragem do vizinho mais próximo: uma textura 8x8 em que o vermelho

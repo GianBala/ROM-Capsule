@@ -897,6 +897,8 @@ static void raster_triangle(N3DS *n, Pica *g, Worker *wk, const FB *fb, const SV
     if (sx1 > (int)fb->w - 1) sx1 = (int)fb->w - 1;
     if (sy1 > (int)fb->h - 1) sy1 = (int)fb->h - 1;
   }
+  bool excl = (g->regs[0x065] & 3) == 1; /* recorte "só fora": o retângulo, com os cantos incluídos, não é desenhado */
+  int ex0 = (int)(g->regs[0x066] & 0x3FF), ey0 = (int)((g->regs[0x066] >> 16) & 0x3FF), ex1 = (int)(g->regs[0x067] & 0x3FF), ey1 = (int)((g->regs[0x067] >> 16) & 0x3FF);
   if (x0 < sx0) x0 = sx0;
   if (y0 < sy0) y0 = sy0;
   if (x1 > sx1) x1 = sx1;
@@ -908,14 +910,21 @@ static void raster_triangle(N3DS *n, Pica *g, Worker *wk, const FB *fb, const SV
   if (n->trace_gpu) fprintf(stderr, "[tri] (%.1f,%.1f) (%.1f,%.1f) (%.1f,%.1f) z=%.3f,%.3f,%.3f", a->x, a->y, b->x, b->y, c->x, c->y, a->z, b->z, c->z), fputc(10, stderr);
   /* as três funções de aresta são lineares em (x, y): um passo por pixel e um por linha */
   float dx0 = c->y - b->y, dx1 = a->y - c->y, dx2 = b->y - a->y;
+  /* regra de cobertura: o pixel cujo centro cai exatamente sobre uma aresta fica com um só dos dois triângulos que a compartilham, o que "possui" a aresta (a direção dela, com o sinal
+   * trocado nos triângulos de sentido contrário, aponta para baixo, ou é horizontal e aponta para a direita); sem isso a diagonal de um quadrado era misturada duas vezes */
+  float sg = area > 0 ? 1.0f : -1.0f;
+  #define OWNS(dxv, dyv) (sg * (dyv) > 0 || (sg * (dyv) == 0 && sg * (dxv) > 0))
+  bool own0 = OWNS(c->x - b->x, c->y - b->y), own1 = OWNS(a->x - c->x, a->y - c->y), own2 = OWNS(b->x - a->x, b->y - a->y);
+  #undef OWNS
   for (int y = y0; y <= y1; y++) {
     float px = (float)x0 + 0.5f, py = (float)y + 0.5f;
     float e0 = edge(b->x, b->y, c->x, c->y, px, py), e1 = edge(c->x, c->y, a->x, a->y, px, py), e2 = edge(a->x, a->y, b->x, b->y, px, py);
     bool seen = false;
     for (int x = x0; x <= x1; x++, e0 += dx0, e1 += dx1, e2 += dx2) {
       float w0 = e0 * inv, w1 = e1 * inv, w2 = e2 * inv;
-      if (w0 < 0 || w1 < 0 || w2 < 0) { if (seen) break; continue; } /* o triângulo é convexo: saiu, a linha acabou */
+      if (w0 < 0 || w1 < 0 || w2 < 0 || (w0 == 0 && !own0) || (w1 == 0 && !own1) || (w2 == 0 && !own2)) { if (seen) break; continue; } /* o triângulo é convexo: saiu, a linha acabou */
       seen = true;
+      if (excl && x >= ex0 && x <= ex1 && y >= ey0 && y <= ey1) continue;
       float z = w0 * a->z + w1 * b->z + w2 * c->z;
       shade_fragment(n, g, wk, fb, x, y, a, b, c, w0, w1, w2, z);
     }

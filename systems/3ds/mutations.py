@@ -215,6 +215,16 @@ M = [
  ('borda-espelhar', 'src/pica.c', 'return m >= size ? p - 1 - m : m; }', 'return m >= size ? p - m : m; }'),
  ('borda-eixos-trocados', 'src/pica.c', 't->ws = (int)((param >> 12) & 7); t->wt = (int)((param >> 8) & 7);', 't->ws = (int)((param >> 8) & 7); t->wt = (int)((param >> 12) & 7);'),
  ('borda-registrador-da-cor', 'src/pica.c', 't->border = g->regs[R[u] - 1];', 't->border = g->regs[R[u]];'),
+ # ---- GPU: topologias, índices, regra de cobertura nas arestas e recorte
+ ('raster-aresta-nos-dois', 'src/pica.c', ' || (w0 == 0 && !own0) || (w1 == 0 && !own1) || (w2 == 0 && !own2)) { if (seen) break; continue; }', ') { if (seen) break; continue; }'),
+ ('raster-aresta-em-nenhum', 'src/pica.c', '#define OWNS(dxv, dyv) (sg * (dyv) > 0 || (sg * (dyv) == 0 && sg * (dxv) > 0))', '#define OWNS(dxv, dyv) 0'),
+ ('raster-aresta-horizontal-sem-dono', 'src/pica.c', '#define OWNS(dxv, dyv) (sg * (dyv) > 0 || (sg * (dyv) == 0 && sg * (dxv) > 0))', '#define OWNS(dxv, dyv) (sg * (dyv) > 0)'),
+ ('raster-recorte-so-fora', 'src/pica.c', '      if (excl && x >= ex0 && x <= ex1 && y >= ey0 && y <= ey1) continue;\n', ''),
+ ('raster-recorte-so-fora-canto', 'src/pica.c', 'if (excl && x >= ex0 && x <= ex1 && y >= ey0 && y <= ey1) continue;', 'if (excl && x >= ex0 && x < ex1 && y >= ey0 && y <= ey1) continue;'),
+ ('raster-recorte-limite-direito', 'src/pica.c', '  if (x1 > sx1) x1 = sx1;\n', '  if (x1 > sx1 - 1) x1 = sx1 - 1;\n'),
+ ('raster-tira-sentido', 'src/pica.c', 'if (i & 1) draw_triangle(n, g, &fb, &cv[i + 1], &cv[i], &cv[i + 2]); else', 'if (i & 1) draw_triangle(n, g, &fb, &cv[i], &cv[i + 1], &cv[i + 2]); else'),
+ ('raster-leque-centro', 'src/pica.c', 'draw_triangle(n, g, &fb, &cv[0], &cv[i], &cv[i + 1]); }', 'draw_triangle(n, g, &fb, &cv[1], &cv[i], &cv[i + 1]); }'),
+ ('raster-indice-de-16-bits', 'src/pica.c', 'idx16 ? (uint32_t)(idx[2 * i] | (idx[2 * i + 1] << 8)) : idx[i]', 'idx16 ? (uint32_t)(idx[2 * i]) : idx[i]'),
  # ---- VFP
  ('vmls', 'src/vfp.c', 'case 1: r = sf(c, 1, dv, sf(c, 2, nv, mv)); break;', 'case 1: r = sf(c, 0, dv, sf(c, 2, nv, mv)); break;'),
  ('vnmla', 'src/vfp.c', 'case 3: r = sf(c, 1, -sf(c, 2, nv, mv), dv); break;', 'case 3: r = sf(c, 1, sf(c, 2, nv, mv), dv); break;'),

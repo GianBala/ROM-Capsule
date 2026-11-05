@@ -399,8 +399,9 @@ Feito por busca de texto no que o git versiona (`git ls-files` e `git grep`), n�
 ## Testes e como rodar
 
 ```sh
-make test SYS=3ds                       # engine_test (2.332 programas e as demais verificações: 14.152 sem ROM de jogo) e input_test (precisa do SDL2)
-common/scripts/mutation-check.py 3ds    # verificação por mutação (621 defeitos plantados; veja abaixo o que foi repetido)
+make test SYS=3ds                       # engine_test (2.332 programas e as demais verificações: 14.157 sem ROM de jogo) e input_test (precisa do SDL2)
+common/scripts/mutation-check.py 3ds    # verificação por mutação (632 defeitos plantados; veja abaixo o que foi repetido)
+make capturas-3ds                       # compila o X e confere as 24 capturas dos 8 jogos contra docs/referencia/SHA256SUMS-3ds (só vale na mesma plataforma e compilador)
 sh systems/3ds/scripts/cobertura.sh     # cobertura de linhas e de ramos por módulo, medida pelo engine_test com o gcov (veja "Cobertura de testes")
 sh systems/3ds/scripts/ubsan.sh         # engine_test com o UBSan (comportamento indefinido); no MinGW-w64 roda em modo armadilha e traduz o endereço (detalhes em nintendo-3ds-pendencias.md)
 python3 systems/3ds/scripts/gen-test-progs.py   # só se mudar os programas (precisa de keystone-engine)
@@ -414,6 +415,6 @@ ligada, que desliga o atalho do combinador, e então nenhum teste exercitava o a
 mutações do catálogo de então (534 do motor e 63 comuns; cerca de 6 horas): **596 pegas, nenhum escape e uma recusada** (`ro-copia-dados`, que apontava para o texto do `LoadCRO` reescrito quando corrigi o
 deslocamento dos dados: reescrita e pega). Os prefixos acrescentados depois da primeira rodada (`cg-`, `sat-`, `simd-`, `thumb-`, `svc-`, `vfpd-`, `y2r-`, `ro-`, `gpu-`, `save-`, `mistura-`, `logica-`,
 `alfa-teste-`, `mascara-cor-`, `estencil-`, `profundidade-`, `combinador-`, `etc1-`, `alvo-` e `borda-`) entraram nela; as 9 mutações `raster-` vieram depois da cópia e foram rodadas por filtro, **todas pegas**.
-Hoje o catálogo tem **621** (558 do motor e 63 comuns) e **a rodada completa não foi repetida com as 24 últimas juntas** (as 9 `raster-` e as 15 novas `gpu-` da transferência de exibição e da cópia de textura, todas pegas por filtro). `main.c` e `layout.c` do 3DS ainda não têm mutações próprias. **Cuidado no Windows:** o `mutation-check.py` precisa de caminho absoluto (um caminho relativo resolve contra o processo pai), e o `input_test` precisa do SDL2 (`pkg-config`), que o ambiente Windows do projeto não tem: lá ele foi compilado à mão com as flags do SDL2 do MinGW.
+Hoje o catálogo tem **632** (569 do motor e 63 comuns) e **a rodada completa não foi repetida com as 35 últimas juntas** (as 9 `raster-`, as 15 novas `gpu-` da transferência de exibição e da cópia de textura, as 8 `regiao-` do idioma e as 3 `relogio-`, todas pegas por filtro). `main.c` e `layout.c` do 3DS ainda não têm mutações próprias. **Cuidado no Windows:** o `mutation-check.py` precisa de caminho absoluto (um caminho relativo resolve contra o processo pai), e o `input_test` precisa do SDL2 (`pkg-config`), que o ambiente Windows do projeto não tem: lá ele foi compilado à mão com as flags do SDL2 do MinGW.
 
 O `engine_test` confere também as ROMs reais **se** estiverem em `Pokemon-<Jogo>/rom/<arquivo do game.conf>`; sem elas, pula essa parte e diz quantas conferiu.

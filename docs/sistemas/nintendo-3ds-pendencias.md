@@ -58,8 +58,11 @@ teste e mutação**.
   uma pendência numerada nesta lista. **Medição (3/11/2026):** o executor de roteiro (`--headless --roteiro`, em [nintendo-3ds.md](nintendo-3ds.md), parágrafo "Roteiro de jogo") está feito e o roteiro do X (`3ds/roteiros/X/abertura.txt`, fora do repositório) chega a **4 de 5 passos**, falhando na caixa que deveria abrir depois de "We live together…". **Falta:** os roteiros dos outros 7 jogos, condições de memória (endereços achados comparando com o Azahar) e ir além da primeira cena.
 - ☐ **P1 – Diferença de pixels na tela de idioma do X** (37.365 de 96.000) e em todas as telas estáveis: reduzir a 0 onde o PICA for determinístico, ou
   documentar a causa residual (ver itens 2 e 3).
-- ☐ **P1 – Determinismo entre execuções.** O mesmo jogo com o mesmo relógio e as mesmas teclas deve gerar os mesmos quadros (o Omega Ruby varia com os
-  segundos). Garantir que nada dependa de `time(NULL)`, de endereços do host ou da ordem das threads do pool de rasterização.
+- ◐ **P1 – Determinismo entre execuções** (5/11/2026): no motor, `time(NULL)` só é lido ao fixar o relógio do console; depois o tempo do jogo é a soma de ticks emulados. Com `--headless --clock` eram duas
+  leituras (uma para calcular o deslocamento e outra dentro de `n3ds_set_clock`): se o segundo virasse entre as duas, o jogo começava 1 s depois. Hoje é um instante só (`n3ds_set_clock_at`, testado com
+  valor exato; 2 verificações e 3 mutações `relogio-*`). O resto do motor não lê o relógio do PC (busca por `time(`, `SDL_GetTicks` e `rand`: só o `main.c` usa para o ritmo e as estatísticas). **Evidência:** as 24
+  capturas saem idênticas à base em execuções de dias diferentes e depois de cada mudança que não devia alterar o desenho (3/11 a 5/11/2026), com a rasterização em 8 threads. **Falta:** provar que o resultado
+  não depende do número de threads do pool (não há como fixá-lo sem mexer no código) nem de endereços do host, e o Omega Ruby **sem** `--clock`, que começa na hora do PC e por definição não se repete.
 
 ## 2. GPU PICA200 (fidelidade visual)
 
@@ -214,15 +217,18 @@ Recursos ainda **não implementados** em `pica.c`/`gpu.c` (cada um precisa de te
   o jogo ficar parado numa gravação, mata o processo à força e confere que o save que estava no disco tem o mesmo hash e carrega sem aviso de dano: **três quedas no X, depois de 5, 8 e 2 gravações
   (saves intermediários de 415.365, 415.402 e 415.284 bytes), deixaram o save intacto.** **Falta:** o `fsync` em si não tem teste (só a execução real o exercita, e o disco pode mentir), a queda com a
   gravação em andamento fora da pausa de teste (o intervalo real entre o `.tmp` e a troca é de milissegundos), o `--perfil` com dois processos reais e importar e exportar o save no formato do Azahar.
-- ☐ **P1 – Data e hora**: relógio do PC por padrão, mais o ajuste manual igual ao dos outros motores ([../data-e-hora.md](../data-e-hora.md)); eventos
-  do jogo que dependem de data (Pokémon X/Y/OR/AS/S/M: marés, bayas, eventos diários) conferidos com `--clock`.
+- ◐ **P1 – Data e hora** (5/11/2026): **o que existe:** o item "Data e hora" do menu comum está ligado ao motor (`MR_CLOCK` chama `n3ds_set_clock`; sincronizar com o PC ou um horário específico que
+  continua andando), `--clock AAAA-MM-DDTHH:MM` vale só na sessão, e o relógio entra na página compartilhada (hora do PC em milissegundos desde 1900 mais o deslocamento; o `engine_test` confere com +1 dia).
+  Todas as medições e capturas deste documento usam `--clock` fixo para dar os mesmos quadros. **Não verificado:** o menu em janela de verdade, o horário que o jogo mostra e os eventos que dependem de data
+  (marés, bayas, eventos diários): nenhum dos 8 jogos passa da primeira cena, então não há onde ver o relógio do jogo.
 - ☐ **P2 – Gravação de vídeo/captura** (`--shot` determinístico em quadros-chave de cada jogo, como `make capturas` nos outros sistemas).
 - ☐ **P2 – Acessibilidade e idiomas da interface** conforme o resto do projeto.
 - ◐ **P2 – Idiomas do jogo** (5/11/2026): **achado e corrigido:** no Sun, `--lang ja`, `ko` e `zh` davam as mesmas imagens que o inglês, porque o motor devolvia sempre a região das Américas (`cfg:u`
   comandos 2 e 4; mudar os dois juntos resolveu, não separei qual dos dois o jogo lê) e o jogo só usa esses idiomas na região deles. A região agora acompanha o idioma (`ja` Japão, `ko` Coreia, `zh` China, `tw` Taiwan, `de it nl ru` Europa, o resto as Américas) e o comando 4
   (`GetRegionCanadaUSA`) só vale nas Américas; 3 verificações e 8 mutações `regiao-*`. **Verificado no Sun** (quadro 3.000, o A a cada 200 quadros): francês, japonês (「ポケモンは ほんとうに ふしぎな いきもの でね」),
-  coreano, chinês simplificado e chinês tradicional saem em cada idioma, com a fonte do próprio jogo (a fonte compartilhada do sistema continua a mínima sintética; nada da Nintendo no repositório). **Falta:** conferir
-  Moon, Ultra Sun e Ultra Moon e os jogos do X, Y, Omega Ruby e Alpha Sapphire nos idiomas que a ROM traz, o alemão, o italiano e o espanhol, comparar com o Azahar e a cena que usa a fonte compartilhada do sistema.
+  coreano, chinês simplificado e chinês tradicional saem em cada idioma, com a fonte do próprio jogo (a fonte compartilhada do sistema continua a mínima sintética; nada da Nintendo no repositório). O Moon, o Ultra Sun e o Ultra Moon foram conferidos em
+  japonês (o Moon dá a mesma imagem do Sun; os dois Ultra, a mesma entre si, com a cena de fundo deles). **Falta:** conferir o coreano e os chineses no Moon e nos Ultra e os jogos do X, Y, Omega Ruby e Alpha Sapphire
+  nos idiomas que a ROM traz, o alemão, o italiano e o espanhol, comparar com o Azahar e a cena que usa a fonte compartilhada do sistema.
 
 ## 5b. Ajustes de frontend comuns a vários motores
 
@@ -234,8 +240,8 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
 ## 6. Qualidade, testes e verificação (paridade com os outros motores)
 
 - ◐ **P0 – Rodada de mutação completa** (5/11/2026): a de 4/11 (429 mutações) achou 4 recusadas por texto desatualizado e 1 escape, todos corrigidos. **A de 5/11, com as 597 mutações do catálogo de então
-  (534 do motor e 63 comuns; cerca de 6 horas), deu 596 pegas, nenhum escape e uma recusada** (`ro-copia-dados`, texto reescrito por uma correção; já refeita e pega). O catálogo tem hoje **621** (558 do
-  motor e 63 comuns): as 9 mutações `raster-` e as 15 novas `gpu-` vieram depois da cópia e foram pegas por filtro. **Falta:** repetir a rodada completa a cada mudança de código e criar mutações para `main.c` e `layout.c` do 3DS.
+  (534 do motor e 63 comuns; cerca de 6 horas), deu 596 pegas, nenhum escape e uma recusada** (`ro-copia-dados`, texto reescrito por uma correção; já refeita e pega). O catálogo tem hoje **632** (569 do
+  motor e 63 comuns): as 9 mutações `raster-`, as 15 novas `gpu-`, as 8 `regiao-` e as 3 `relogio-` vieram depois da cópia e foram pegas por filtro. **Falta:** repetir a rodada completa a cada mudança de código e criar mutações para `main.c` e `layout.c` do 3DS.
 - ◐ **P0 – `make test SYS=3ds` e `make test` (todos os sistemas) verdes** e `python common/scripts/verifica-docs.py` limpo antes de cada commit; os
   **60 hashes de `docs/referencia/SHA256SUMS`** dos outros motores continuam iguais (nada em `common/` pode mudar o comportamento dos outros sistemas).
   **Verificado em 5/11/2026:** `make test SYS=3ds` passa (o `engine_test` e o `input_test`, este com o SDL2 do MinGW-w64 e um `pkg-config` de mentira) e o `verifica-docs.py` está limpo.
@@ -248,7 +254,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
   e os quatro modos de arredondamento): **cerca de 1.960 dos 2.332 programas são aleatórios.** Processamento de dados com deslocamento e flags, multiplicações de 64 bits, **VFP de precisão simples e dupla**
   (+ - * /, VMLA e família, VNMUL, comparações, NaN quieto e sinalizador com e sem DN, operações inválidas, conversões, VLDM e VSTM), **carga e gravação** (LDR/STR de byte, meia palavra e palavra, com sinal,
   imediato e registrador deslocado, três modos de índice, LDM/STM nos quatro modos, e o equivalente em Thumb), SIMD paralelo, saturação (QADD a QDSUB, SSAT/USAT com deslocamento e `asr #32`, 16 bits, Q pegajoso) e
-  **Thumb** (ALU, deslocamentos por registrador, soma e subtração, registradores altos). **Todos passam: o modelo e o motor concordam, nenhum defeito do motor apareceu.** Cada lote tem mutações (hoje 621 no
+  **Thumb** (ALU, deslocamentos por registrador, soma e subtração, registradores altos). **Todos passam: o modelo e o motor concordam, nenhum defeito do motor apareceu.** Cada lote tem mutações (hoje 632 no
   catálogo, 101 delas dos lotes). **Falta:** instruções de coprocessador e de sistema em escala, o restante do VFP (vetores com `LEN` e `STRIDE`, flush-to-zero com subnormais, `VCVT` com ponto fixo) e a comparação com o
   Azahar (por RPC: escrever o código na memória, executar, ler os registradores).
 - ☐ **P1 – Programas de teste de terceiros** (3DSX/CXI de domínio público, versões fixadas por SHA-256, baixados por `scripts/fetch-3ds-tests.sh`, nunca
@@ -301,7 +307,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
   (3,04 GiB, posições acima de 2^31): a captura do último quadro tem o **mesmo SHA-256** da execução direta da ROM, e o save do X também. **Falta:** empacotar e abrir
   os outros seis, abrir com janela de verdade (duplo clique), conferir SmartScreen e antivírus com um PE desse tamanho, e o `jogar` equivalente ao dos outros jogos.
 - ◐ **P1 – Capturas determinísticas** (4/11/2026): o 3DS tem o próprio script (`systems/3ds/scripts/capturas.sh`) e a própria base (`docs/referencia/SHA256SUMS-3ds`), **separados** de `make capturas`
-  para não mexer nos 60 hashes dos outros sistemas, que continuam valendo. **Falta:** ligar o script a um alvo do `Makefile` (hoje é manual) e rodá-lo no Linux.
+  para não mexer nos 60 hashes dos outros sistemas, que continuam valendo. **Feito em 5/11/2026:** `make capturas-3ds` compila o X e confere as 24 imagens (testado: IGUAIS). **Falta:** rodá-lo no Linux.
 - ◐ **P2 – Compilação sem avisos** em GCC, Clang e MSVC (se aplicável) com `-Wall -Wextra`; sem `-w`. **GCC feito** (3/11/2026): os 16 arquivos do motor (menos o `main.c`, que depende do SDL) compilam sem nenhum aviso com `-std=c11 -Wall -Wextra -Wpedantic -Wshadow`; os 27 avisos de `-Wpedantic` eram enumeradores fora do intervalo de `int` (códigos de resultado e bits do cpsr), hoje macros, e dois locais sombreavam outros. **Falta:** Clang e MSVC (não instalados aqui), o `main.c` e os testes (o `input_test` avisa `main redefined` por causa do `SDL_main.h`).
 - ◐ **P2 – Reprodutibilidade do build** (5/11/2026): compilar o `engine_test` duas vezes com as mesmas flags, na mesma máquina e no mesmo caminho, dá binários que **diferem só no carimbo de hora do
   cabeçalho PE**; com `-Wl,--no-insert-timestamp` os dois saem **idênticos bit a bit**. O `Makefile` ainda não usa essa flag, e a reprodução entre máquinas, caminhos e versões do compilador não foi

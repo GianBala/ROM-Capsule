@@ -386,6 +386,7 @@ void kernel_svc(Cpu *c, uint32_t num) {
     int core = (int32_t)c->r[4];
     if (core == -2) core = 0; else if (core < 0 || core > 1) core = -1; /* -2 = o núcleo do processo; -1 = qualquer */
     Thread *nt = kernel_create_thread(n, c->r[1], c->r[2], c->r[3], (int)c->r[0], core);
+    if (n->trace_services && nt) fprintf(stderr, "[thread] t%d criada por t%d: prio %d, entrada %08X, nucleo pedido %d (usado %d)\n", nt->id, t->id, (int)c->r[0], c->r[1], (int)c->r[4], core);
     if (!nt || !nt->obj) { res = RES_OUT_OF_MEMORY; break; }
     c->r[1] = kobj_handle(n, nt->obj);
     break;

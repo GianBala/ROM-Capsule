@@ -201,6 +201,13 @@ Medido em 3/11/2026 (executável real em modo sem janela, A a cada 200 quadros, 
   **idênticos** nas quatro e iguais ao estado parado das medidas anteriores: **a hora do dia não importa**. O jogo está num estado que não espera entrada: o que ele espera é um evento ou uma resposta
   assíncrona que não chega (compatível com o laço da thread 66 acima), e a causa continua sem ser achada.
 
+- **O que cada thread faz no travamento** (5/11/2026; `--headless --threads` imprime a tabela no fim, e `--trace` anota cada `CreateThread` com o núcleo pedido). X parado (quadros 2.600 e 4.000, iguais): `t1` (a principal,
+  prio 48) espera no árbitro `0x5ACCA4` e acorda a cada quadro; `t2` (prio 24) espera as notificações do `srv:`; `t3` (prio 47) espera as notificações do `APT:U` (e um evento que o jogo criou); `t4` (prio 26, a que sinaliza o VBlank) fica pronta; `t5` (prio 35) espera no árbitro `0x6480FC`;
+  `t6` (prio 36) espera a **interrupção 2 do DSP** (o motor a sinaliza a cada quadro de áudio de 4,1 ms, então é a espera normal do quadro seguinte, não prova nada); **`t66` (prio 48) está sempre "pronta", girando; `t67` e `t68` (prio 49) foram criadas
+  e nunca rodaram** (`pc` na entrada `0x132AA4`, `lr=0`). Todas as que esperam estão em esperas comuns de serviço; **as suspeitas são só a `t66` e as duas sem CPU**. No quadro 1.400 (antes de a caixa de texto sumir) só
+  existe a `t66`: `t67` e `t68` aparecem depois. As threads do X pedem o núcleo `-2` (o do processo, 0 no motor) e a `t6` pede o 0. Pista aberta: o que deveria tirar a `t66` do laço (a flag `[sl+0x6c]`) é, talvez,
+  trabalho das `t67` e `t68`, que ficam sem CPU por terem prioridade menor que a dela no mesmo núcleo; o experimento de dar fatia às threads famintas, feito antes, não destravou, então falta achar **quem** limpa essa flag.
+
 **Próximos passos possíveis:** (1) obter uma captura de tela do Azahar na mesma cena (por exemplo, com o renderizador OpenGL e uma captura da janela ou do `--shot` dele, se houver); (2) achar o escritor dos bits de evento em `0x5AF192` (só se achou a função que os limpa, `0x127ACC`; o que os liga deve escrever por `strh`/`strex` ou por outro ponteiro); (3) comparar as threads criadas e as chamadas de serviço do X entre os dois motores.
 
 ### Onde cada jogo para

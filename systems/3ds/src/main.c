@@ -23,6 +23,7 @@ static bool log_touch; /* --log-touch: imprime cada mudança do toque (usado par
 typedef struct { int frame, hold; Buttons mask; } Press;
 typedef struct { int frame, hold, x, y; } Touch;
 typedef struct { int frame; const char *path; } Shot;
+static bool threads_dump; /* --threads: no fim do modo sem janela, imprime o que cada thread viva está fazendo (diagnóstico de travamento) */
 static bool tempos; /* --tempos: mede o tempo de cada quadro do modo sem janela e imprime o resumo no fim */
 static const char *wav_path; /* --wav: grava o som do modo sem janela (32728 Hz, estéreo, até 2 minutos) */
 static int16_t *wav_buf;
@@ -132,6 +133,40 @@ static void script_screen(void *u, uint32_t *rgba) { compose((N3DS *)u, rgba); }
 static void script_shot(void *u, const char *path) { write_ppm((N3DS *)u, path); }
 static uint32_t script_button(const char *name) { return button_by_name(name); }
 
+/* O que cada thread viva faz no fim da execução: o estado, onde está (pc e lr) e, se espera, o que (o tipo do objeto, quem o criou e se já foi sinalizado). Serve para achar o evento
+ * que uma thread espera e que o motor nunca sinaliza. */
+/* o nome do objeto, se for um dos que o motor guarda (e portanto sinaliza): serve para saber se uma thread espera algo que o motor deveria entregar */
+static const char *obj_do_motor(const N3DS *n, const KObj *o, char *buf, size_t cap) {
+  if (o == n->gsp_event) return "evento do GSP";
+  if (o == n->dsp_sem) return "semaforo do DSP";
+  if (o == n->y2r_event) return "evento do Y2R";
+  if (o == n->srv_notif_event) return "notificacoes do srv";
+  if (o == n->apt_notif) return "notificacao do APT";
+  if (o == n->apt_resume) return "retomada do APT";
+  for (int i = 0; i < 5; i++) if (o == n->hid_ev[i]) { snprintf(buf, cap, "evento %d do HID", i); return buf; }
+  for (int i = 0; i < 4; i++) if (o == n->dsp_pipe_ev[i]) { snprintf(buf, cap, "interrupcao %d do DSP", i); return buf; }
+  return NULL;
+}
+
+static void threads_report(const N3DS *n) {
+  static const char *const TSN[] = {"pronta", "espera", "dorme", "arbitra", "morta"};
+  static const char *const KTN[] = {"?", "thread", "mutex", "semaforo", "evento", "timer", "sessao", "shmem", "arbitro", "processo", "porta", "reslimit"};
+  for (int i = 0; i < MAX_THREADS; i++) {
+    const Thread *t = &n->thread[i];
+    if (!t->used || t->state == TS_DEAD) continue;
+    fprintf(stderr, "[threads] t%d prio %d nucleo %d %s pc=%08X lr=%08X", t->id, t->prio, t->core, TSN[t->state], cpu_pc(&t->cpu), t->cpu.r[14]);
+    if (t->state == TS_ARB) fprintf(stderr, " | arbitra %08X", t->arb_addr);
+    if (t->state == TS_WAIT) for (int k = 0; k < t->nwait; k++) {
+      const KObj *o = t->wait[k];
+      char tmp[40];
+      const char *dono = o ? obj_do_motor(n, o, tmp, sizeof tmp) : NULL;
+      if (o) fprintf(stderr, " | espera %s \'%s\'%s%s (%s)", KTN[o->type < 12 ? o->type : 0], o->name, dono ? " = " : "", dono ? dono : "", o->signaled ? "sinalizado" : "nao sinalizado");
+    }
+    if ((t->state == TS_WAIT || t->state == TS_SLEEP) && t->wake_at != ~(uint64_t)0) fprintf(stderr, " | acorda em %llu ticks", (unsigned long long)(t->wake_at > n->now ? t->wake_at - n->now : 0));
+    fputc('\n', stderr);
+  }
+}
+
 static uint64_t sdl_clock_ns(void) {
   uint64_t c = SDL_GetPerformanceCounter(), f = SDL_GetPerformanceFrequency();
   return (c / f) * 1000000000ull + (c % f) * 1000000000ull / f;
@@ -200,6 +235,7 @@ static int headless(N3DS *n, int frames, Press *p, int np, Touch *t, int nt, Sho
   }
   wav_write();
   if (tf) tempos_report(n, tf, tg, tdsp, nf);
+  if (threads_dump) threads_report(n);
   free(tf); free(tg); free(tdsp);
   fprintf(stderr, "ran %llu frames, pc=%08X exited=%d\n", (unsigned long long)n->frames, n->thread[0].used ? n->thread[0].cpu.r[15] : 0, n->exited ? 1 : 0);
   svc_miss_report(n, stderr);
@@ -485,6 +521,7 @@ static void usage(void) {
           "--clock AAAA-MM-DDTHH:MM: relogio do console so nesta sessao (nao vai para o arquivo).\n"
           "--lang CODIGO: idioma do console so nesta sessao (ja en fr de it es zh ko nl pt ru tw); o padrao e o ingles.\n"
           "--trace: imprime cada pedido de servico do sistema (depuracao).\n"
+          "--threads: so com --headless: no fim, imprime o que cada thread viva esta fazendo (estado, pc, e o objeto que espera), para diagnosticar travamentos.\n"
           "--tempos: so com --headless: mede o tempo de cada quadro (media, mediana, p95, p99, maximo), a divisao entre CPU, GPU e DSP, a media por faixa de 500 quadros e os recursos que o jogo segura no fim.\n"
           "--rom-offset N --rom-size M: a imagem comeca no byte N do arquivo ROM e tem M bytes (o .exe do Windows passa o proprio arquivo, com a ROM no fim dele).\n"
           "--save-lento MS[:DEPOIS]: so para teste de queda de energia: segura cada gravacao do save MS milissegundos entre o arquivo temporario e a troca (so a partir da gravacao DEPOIS+1).\n"
@@ -513,6 +550,7 @@ int main(int argc, char **argv) {
     if (!strcmp(a, "--headless")) hl = true;
     else if (!strcmp(a, "--trace")) trace = true;
     else if (!strcmp(a, "--tempos")) tempos = true;
+    else if (!strcmp(a, "--threads")) threads_dump = true;
     else if (!strcmp(a, "--rom-offset") && i + 1 < argc) rom_offset = strtoull(argv[++i], NULL, 10);
     else if (!strcmp(a, "--rom-size") && i + 1 < argc) rom_size = strtoull(argv[++i], NULL, 10);
     else if (!strcmp(a, "--save-lento") && i + 1 < argc) { if (sscanf(argv[++i], "%u:%u", &save_lento, &save_lento_depois) < 1) save_lento = 0; }

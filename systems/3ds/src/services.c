@@ -876,6 +876,20 @@ bool n3ds_set_language(N3DS *n, const char *code) {
   return false;
 }
 
+/* A região do console segue o idioma pedido por --lang: um console americano não fica em japonês, coreano ou chinês, e os jogos de várias línguas conferem a região junto com o idioma.
+ * Valores de SecureInfoGetRegion: 0 Japão, 1 Américas, 2 Europa, 3 Austrália, 4 China, 5 Coreia, 6 Taiwan. Sem --lang (ou em inglês, francês, espanhol e português) é a das Américas. */
+static uint8_t cfg_region(const N3DS *n) {
+  if (!n->cfg_lang_set) return 1;
+  switch (n->cfg_lang) {
+  case 0: return 0;                 /* ja */
+  case 3: case 4: case 8: case 10: return 2; /* de, it, nl, ru */
+  case 6: return 4;                 /* zh */
+  case 7: return 5;                 /* ko */
+  case 11: return 6;                /* tw */
+  default: return 1;
+  }
+}
+
 static void cfg_request(Cpu *c, KObj *s, uint32_t *cmd) {
   N3DS *n = c->sys;
   uint32_t id = cmd[0] >> 16;
@@ -907,9 +921,9 @@ static void cfg_request(Cpu *c, KObj *s, uint32_t *cmd) {
     cmd[3] = dst;
     return;
   }
-  case 0x0002: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 1; return;                  /* GetRegionCanadaUSA: sim */
+  case 0x0002: reply(cmd, id, 2, 0, RES_OK); cmd[2] = cfg_region(n); return;      /* SecureInfoGetRegion */
   case 0x0003: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 0; return;                  /* GetSystemModel: 3DS comum */
-  case 0x0004: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 1; return;                  /* GetModelNintendo2DS: não é 2DS (1 = não) */
+  case 0x0004: reply(cmd, id, 2, 0, RES_OK); cmd[2] = cfg_region(n) == 1; return; /* GetRegionCanadaUSA: só nas Américas */
   case 0x0005: reply(cmd, id, 2, 0, RES_OK); cmd[2] = CFG_REGION_USA; return;     /* GetCountryCodeString / região (valor simples) */
   default: svc_miss(c->sys, s->name, id); reply(cmd, id, 1, 0, RES_OK); return;
   }

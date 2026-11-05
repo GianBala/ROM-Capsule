@@ -864,8 +864,25 @@ static void test_services(void) {
     bool all = true;
     for (int k = 0; k < 12; k++) if (!n3ds_set_language(n, LC[k]) || LANG_NOW() != k) all = false;
     CHECK(all, "idioma: cada um dos 12 códigos dá o seu valor, de 0 a 11");
-    #undef LANG_NOW
+    /* a região (SecureInfoGetRegion, comando 2, e GetRegionCanadaUSA, comando 4) acompanha o idioma: o Sun só mostra o japonês, o coreano e os chineses se a região for a do idioma
+     * (0 Japão, 1 Américas, 2 Europa, 4 China, 5 Coreia, 6 Taiwan) */
+    static const struct { const char *code; int region; } RG[] = {{"en", 1}, {"fr", 1}, {"es", 1}, {"pt", 1}, {"ja", 0}, {"de", 2}, {"it", 2}, {"nl", 2}, {"ru", 2}, {"zh", 4}, {"ko", 5}, {"tw", 6}};
+    int rerr = 0;
+    for (size_t k = 0; k < sizeof RG / sizeof RG[0]; k++) {
+      n3ds_set_language(n, RG[k].code);
+      cl[0] = 0x00020000; req(n, cf, cl);
+      int r2 = (int)cl[2];
+      cl[0] = 0x00040000; req(n, cf, cl);
+      int r4 = (int)cl[2];
+      if (r2 != RG[k].region || r4 != (RG[k].region == 1)) { rerr++; CHECK(0, "idioma: %s deu região %d e \"Canadá/EUA\" %d, esperado %d e %d", RG[k].code, r2, r4, RG[k].region, RG[k].region == 1); }
+    }
+    CHECK(rerr == 0, "idioma: a região acompanha o idioma nos 12 códigos (%d errados)", rerr);
     n->cfg_lang_set = false;
+    cl[0] = 0x00020000; req(n, cf, cl);
+    CHECK(cl[2] == 1, "idioma: sem --lang a região é a das Américas");
+    cl[0] = 0x00040000; req(n, cf, cl);
+    CHECK(cl[2] == 1, "idioma: sem --lang o console é do Canadá ou dos EUA");
+    #undef LANG_NOW
   }
 
   /* ---- fs:USER */

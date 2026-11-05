@@ -345,7 +345,7 @@ blocos 8x8); `ldr:ro` com as relocações também na cópia original do segmento
 - Referência de pixels e de som contra o Citra: o core libretro precisa de contexto OpenGL, que o harness de teste ainda não cria. O critério de
   "0 pixels de diferença" do plano **não foi medido**; o renderizador de software e o do Citra (OpenGL) nem teriam como bater bit a bit.
 - Efeitos do DSP (reverb, atraso, compressor) e AAC; câmera, microfone, giroscópio, acelerômetro, StreetPass e Wi-Fi.
-- Linux: o build nunca foi compilado nem testado fora do Windows (MinGW-w64).
+- Linux: só o `engine_test` foi compilado e rodado fora do Windows (GCC 13 no WSL, com ASan, UBSan, LeakSanitizer e TSan; veja "Testes e como rodar"); o aplicativo, o `input_test` e o AppImage não (falta o SDL2 para Linux, e não há `sudo`).
 - AppImage dos jogos de 3DS (`make appimages` e `make capturas` pulam o 3DS). O `.exe` do Windows existe, mas só dois dos oito foram empacotados e abertos (veja "Empacotamento").
 - CPU: 1,2 a 1,3x um núcleo do 3DS (meta de 1,5x não atingida).
 
@@ -361,11 +361,11 @@ blocos 8x8); `ldr:ro` com as relocações também na cópia original do segmento
 | 5 | som (DSP em alto nível) | **parcial**: sem efeitos e sem AAC; **nunca ouvido com a música de um jogo** (só testes sintéticos) |
 | 6 | frontend: janela, controles, toque, menu, configurações, save | **feita**; testada por `input_test` (sem janela de verdade: driver de vídeo `dummy`) |
 | 7 | compatibilidade jogo a jogo (X, Y, OR, AS, S, M, US, UM) | **parcial**: todos na seleção de idioma; Sun parada numa cena cinza |
-| 8 | AppImage e `.exe`, capturas, mutações comuns, sanitizadores | **parcial**: `.exe` do Windows (X e Sun testados), capturas por cena, mutações e UBSan; falta o AppImage (Linux) e ASan/TSan |
+| 8 | AppImage e `.exe`, capturas, mutações comuns, sanitizadores | **parcial**: `.exe` do Windows (X e Sun testados), capturas por cena, mutações, UBSan, e ASan, LeakSanitizer e TSan do `engine_test` em Linux; falta o AppImage e o aplicativo sob sanitizador |
 
 ## Empacotamento
 
-As ROMs têm de 2 a 4 GiB. O AppImage vai comprimir (squashfs com zstd) e o jogo lê direto do arquivo montado (**não feito**: não há Linux aqui).
+As ROMs têm de 2 a 4 GiB. O AppImage vai comprimir (squashfs com zstd) e o jogo lê direto do arquivo montado (**não feito**: o WSL só tem o compilador, sem o SDL2 de desenvolvimento).
 
 **`.exe` do Windows (feito em 5/11/2026).** Ele não extrai nada: o `windows.sh` embute só a parte da imagem até o fim da última partição da tabela do NCSD (o preenchimento
 depois dela fica de fora; os oito `.exe` ficam entre 1,71 e 3,49 GiB) e a identificação do trailer é o SHA-256 do cabeçalho de 16 KiB mais o tamanho, sem ler os gigabytes. Ao abrir,
@@ -399,13 +399,25 @@ Feito por busca de texto no que o git versiona (`git ls-files` e `git grep`), n�
 ## Testes e como rodar
 
 ```sh
-make test SYS=3ds                       # engine_test (2.332 programas e as demais verificações: 14.157 sem ROM de jogo) e input_test (precisa do SDL2)
-common/scripts/mutation-check.py 3ds    # verificação por mutação (632 defeitos plantados; veja abaixo o que foi repetido)
+make test SYS=3ds                       # engine_test (2.332 programas e as demais verificações: 14.153 sem ROM de jogo e 14.164 com a do X) e input_test (precisa do SDL2)
+common/scripts/mutation-check.py 3ds    # verificação por mutação (637 defeitos plantados; veja abaixo o que foi repetido)
 make capturas-3ds                       # compila o X e confere as 24 capturas dos 8 jogos contra docs/referencia/SHA256SUMS-3ds (só vale na mesma plataforma e compilador)
 sh systems/3ds/scripts/cobertura.sh     # cobertura de linhas e de ramos por módulo, medida pelo engine_test com o gcov (veja "Cobertura de testes")
+sh systems/3ds/scripts/sanitizadores-linux.sh asan   # só Linux: asan, ubsan, tsan ou thr (rasterização em threads reais); o resultado está abaixo
 sh systems/3ds/scripts/ubsan.sh         # engine_test com o UBSan (comportamento indefinido); no MinGW-w64 roda em modo armadilha e traduz o endereço (detalhes em nintendo-3ds-pendencias.md)
 python3 systems/3ds/scripts/gen-test-progs.py   # só se mudar os programas (precisa de keystone-engine)
 ```
+
+**Linux, ASan, LeakSanitizer e TSan (5/11/2026).** O WSL deste PC passou a funcionar (Ubuntu 24.04, GCC 13.3, `libasan`, `libubsan` e `libtsan`; sem `sudo`, então nada foi instalado, e sem o `libsdl2-dev`, então
+só o `engine_test` roda lá, não o aplicativo). `systems/3ds/scripts/sanitizadores-linux.sh asan|ubsan|tsan|thr` compila e roda o `engine_test` com cada sanitizador. **O que o `engine_test` achou em Linux:**
+(1) **um uso depois de liberar no motor**, em `n3ds_free`, num fuzz do IPC: o motor guarda ponteiros para eventos que também estão na tabela de handles do jogo (o semáforo do DSP, o evento do Y2R, as notificações
+do srv, os eventos do APT, do GSP, do HID e do pipe do DSP) e descartava a referência do motor; se o jogo pedisse o mesmo evento de novo e fechasse um handle, o objeto era liberado com o ponteiro do motor ainda apontando
+para ele (**corrigido**: cada ponteiro tem a sua referência, `kobj_keep`, e `n3ds_free` as solta; 5 mutações `*-referencia-do-motor`); (2) `process_obj` e `reslimit_obj` **vazavam** em cada `n3ds_init` (corrigido);
+(3) três defeitos só do teste: o fuzz do IPC passava 64 palavras de comando quando o motor usa 80 (com os buffers estáticos), um caso do `MSR CPSR_f` declarava uma expectativa a mais do que tinha e o teste não liberava
+o que criava. **Resultado depois das correções:** ASan, UBSan e LeakSanitizer sem nenhum erro nem vazamento no `engine_test` (14.153 verificações sem ROM e 14.164 com a ROM do X visível, o mesmo número do Windows) e em **8 sementes de fuzz** (`FUZZ_SEED` de 1 a 8,
+`FUZZ_IN=2000`, `FUZZ_TIMES=3`); o **TSan, com a rasterização em 4 threads de verdade** (modo `PN_THREAD_TEST` do teste, que roda todos os desenhos e o fuzz da GPU em threads), **sem nenhuma corrida de dados**; e as mesmas
+verificações passam com as threads sem sanitizador (a rasterização em faixas dá o mesmo que em série). O TSan do GCC 13 recusa o mapeamento aleatório de endereços de kernels novos: o script usa `setarch -R`,
+que não precisa de root. **Não verificado:** o aplicativo inteiro sob ASan e TSan (precisa do SDL2 para Linux), as 8 ROMs abrindo em Linux, `make test` completo (o `input_test` precisa do SDL2) e o AppImage.
 
 **Mutações:** a rodada completa de 3/11/2026 plantou **333 defeitos e pegou os 333**, sem escapes e sem mutações recusadas. Depois dela entraram as mutações do DSP, do roteiro, do shader, do loader, de `--lang`, do
 código otimizado da GPU e, em 4/11/2026, as dos lotes aleatórios (carga e gravação, saturação, SIMD, Thumb, VFP de dupla precisão), do kernel, do Y2R e do carregador de módulos. **Em 4/11/2026 a rodada completa foi
@@ -415,6 +427,6 @@ ligada, que desliga o atalho do combinador, e então nenhum teste exercitava o a
 mutações do catálogo de então (534 do motor e 63 comuns; cerca de 6 horas): **596 pegas, nenhum escape e uma recusada** (`ro-copia-dados`, que apontava para o texto do `LoadCRO` reescrito quando corrigi o
 deslocamento dos dados: reescrita e pega). Os prefixos acrescentados depois da primeira rodada (`cg-`, `sat-`, `simd-`, `thumb-`, `svc-`, `vfpd-`, `y2r-`, `ro-`, `gpu-`, `save-`, `mistura-`, `logica-`,
 `alfa-teste-`, `mascara-cor-`, `estencil-`, `profundidade-`, `combinador-`, `etc1-`, `alvo-` e `borda-`) entraram nela; as 9 mutações `raster-` vieram depois da cópia e foram rodadas por filtro, **todas pegas**.
-Hoje o catálogo tem **632** (569 do motor e 63 comuns) e **a rodada completa não foi repetida com as 35 últimas juntas** (as 9 `raster-`, as 15 novas `gpu-` da transferência de exibição e da cópia de textura, as 8 `regiao-` do idioma e as 3 `relogio-`, todas pegas por filtro). `main.c` e `layout.c` do 3DS ainda não têm mutações próprias. **Cuidado no Windows:** o `mutation-check.py` precisa de caminho absoluto (um caminho relativo resolve contra o processo pai), e o `input_test` precisa do SDL2 (`pkg-config`), que o ambiente Windows do projeto não tem: lá ele foi compilado à mão com as flags do SDL2 do MinGW.
+Hoje o catálogo tem **637** (574 do motor e 63 comuns) e **a rodada completa não foi repetida com as 40 últimas juntas** (as 9 `raster-`, as 15 novas `gpu-` da transferência de exibição e da cópia de textura, as 8 `regiao-` do idioma, as 3 `relogio-` e as 5 `*-referencia-do-motor`, todas pegas por filtro). `main.c` e `layout.c` do 3DS ainda não têm mutações próprias. **Cuidado no Windows:** o `mutation-check.py` precisa de caminho absoluto (um caminho relativo resolve contra o processo pai), e o `input_test` precisa do SDL2 (`pkg-config`), que o ambiente Windows do projeto não tem: lá ele foi compilado à mão com as flags do SDL2 do MinGW.
 
 O `engine_test` confere também as ROMs reais **se** estiverem em `Pokemon-<Jogo>/rom/<arquivo do game.conf>`; sem elas, pula essa parte e diz quantas conferiu.

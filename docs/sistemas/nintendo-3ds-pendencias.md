@@ -240,8 +240,8 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
 ## 6. Qualidade, testes e verificação (paridade com os outros motores)
 
 - ◐ **P0 – Rodada de mutação completa** (5/11/2026): a de 4/11 (429 mutações) achou 4 recusadas por texto desatualizado e 1 escape, todos corrigidos. **A de 5/11, com as 597 mutações do catálogo de então
-  (534 do motor e 63 comuns; cerca de 6 horas), deu 596 pegas, nenhum escape e uma recusada** (`ro-copia-dados`, texto reescrito por uma correção; já refeita e pega). O catálogo tem hoje **632** (569 do
-  motor e 63 comuns): as 9 mutações `raster-`, as 15 novas `gpu-`, as 8 `regiao-` e as 3 `relogio-` vieram depois da cópia e foram pegas por filtro. **Falta:** repetir a rodada completa a cada mudança de código e criar mutações para `main.c` e `layout.c` do 3DS.
+  (534 do motor e 63 comuns; cerca de 6 horas), deu 596 pegas, nenhum escape e uma recusada** (`ro-copia-dados`, texto reescrito por uma correção; já refeita e pega). O catálogo tem hoje **637** (574 do
+  motor e 63 comuns): as 9 mutações `raster-`, as 15 novas `gpu-`, as 8 `regiao-`, as 3 `relogio-` e as 5 `*-referencia-do-motor` vieram depois da cópia e foram pegas por filtro. **Falta:** repetir a rodada completa a cada mudança de código e criar mutações para `main.c` e `layout.c` do 3DS.
 - ◐ **P0 – `make test SYS=3ds` e `make test` (todos os sistemas) verdes** e `python common/scripts/verifica-docs.py` limpo antes de cada commit; os
   **60 hashes de `docs/referencia/SHA256SUMS`** dos outros motores continuam iguais (nada em `common/` pode mudar o comportamento dos outros sistemas).
   **Verificado em 5/11/2026:** `make test SYS=3ds` passa (o `engine_test` e o `input_test`, este com o SDL2 do MinGW-w64 e um `pkg-config` de mentira) e o `verifica-docs.py` está limpo.
@@ -254,7 +254,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
   e os quatro modos de arredondamento): **cerca de 1.960 dos 2.332 programas são aleatórios.** Processamento de dados com deslocamento e flags, multiplicações de 64 bits, **VFP de precisão simples e dupla**
   (+ - * /, VMLA e família, VNMUL, comparações, NaN quieto e sinalizador com e sem DN, operações inválidas, conversões, VLDM e VSTM), **carga e gravação** (LDR/STR de byte, meia palavra e palavra, com sinal,
   imediato e registrador deslocado, três modos de índice, LDM/STM nos quatro modos, e o equivalente em Thumb), SIMD paralelo, saturação (QADD a QDSUB, SSAT/USAT com deslocamento e `asr #32`, 16 bits, Q pegajoso) e
-  **Thumb** (ALU, deslocamentos por registrador, soma e subtração, registradores altos). **Todos passam: o modelo e o motor concordam, nenhum defeito do motor apareceu.** Cada lote tem mutações (hoje 632 no
+  **Thumb** (ALU, deslocamentos por registrador, soma e subtração, registradores altos). **Todos passam: o modelo e o motor concordam, nenhum defeito do motor apareceu.** Cada lote tem mutações (hoje 637 no
   catálogo, 101 delas dos lotes). **Falta:** instruções de coprocessador e de sistema em escala, o restante do VFP (vetores com `LEN` e `STRIDE`, flush-to-zero com subnormais, `VCVT` com ponto fixo) e a comparação com o
   Azahar (por RPC: escrever o código na memória, executar, ler os registradores).
 - ☐ **P1 – Programas de teste de terceiros** (3DSX/CXI de domínio público, versões fixadas por SHA-256, baixados por `scripts/fetch-3ds-tests.sh`, nunca
@@ -262,7 +262,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
 - ◐ **P1 – Sanitizadores** (3/11/2026): **UBSan feito**. O `engine_test` roda limpo (`systems/3ds/scripts/ubsan.sh`) e o **app completo roda limpo nas 8 ROMs** (2.000 a 2.500 quadros cada, com o pool de
   threads), com `undefined`, `float-cast-overflow` (NaN e infinito para inteiro), `bounds-strict` e `float-divide-by-zero`. Achou três deslocamentos à esquerda de valor negativo (ADPCM, PCM8 e o desvio
   condicional Thumb), indefinidos em C11 e já corrigidos; nenhum estouro, desalinhamento ou acesso fora do vetor. O GCC do MinGW-w64 não traz o `libubsan`, então aqui ele roda em **modo armadilha**
-  (a execução para no erro e o `addr2line` traduz o endereço). **Falta:** ASan e TSan (sem biblioteca no MinGW-w64: fazer no Linux), o UBSan no `input_test`, e mais quadros por jogo (o mundo e as batalhas
+  (a execução para no erro e o `addr2line` traduz o endereço). **ASan, LeakSanitizer e TSan feitos em 5/11/2026 no Linux do WSL** (só o `engine_test`; achou e corrigiu um uso depois de liberar em `n3ds_free` e dois vazamentos; detalhes em [nintendo-3ds.md](nintendo-3ds.md#testes-e-como-rodar)). **Falta:** o aplicativo inteiro sob ASan e TSan (precisa do SDL2 para Linux), o UBSan no `input_test`, e mais quadros por jogo (o mundo e as batalhas
   ainda não são alcançados).
 - ◐ **P1 – Fuzz** de entrada não confiável (3/11/2026): **a GPU e o leitor de contêiner estão feitos.** O `engine_test` roda 300 listas de comandos determinísticas (um prólogo válido de desenho com mutações: NaN, infinito,
   valores de canto, registradores e código de shader aleatórios) e `FUZZ_N`/`FUZZ_SEED` rodam campanhas maiores; com o UBSan (`systems/3ds/scripts/ubsan.sh`) foram **30 mil listas em 15
@@ -279,7 +279,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
   em 5 sementes** sob o UBSan e acharam (5) a **contagem de tabela sem validar** (uma contagem de milhões de módulos importados prendia o `LoadCRO`; agora cada tabela, e as de cada módulo importado, tem de caber na
   imagem), (6) o **deslocamento dos dados em 0xFFFFFFFF** (a soma com o tamanho dava a volta em 32 bits e a cópia lia fora do buffer) e (7) o **`DisplayTransfer` com largura ou altura que não é múltipla de 8**
   em imagem em blocos 8x8 (o índice passava do fim do buffer; agora o comando é ignorado). Cada um tem teste de regressão e mutação.
-  **Falta:** 3DSX (o motor não tem carregador de 3DSX; o item "Programas de teste de terceiros" continua aberto) e ASan para pegar leitura fora de limites (sem biblioteca no MinGW-w64: fazer no Linux).
+  **Falta:** 3DSX (o motor não tem carregador de 3DSX; o item "Programas de teste de terceiros" continua aberto) e o ASan no aplicativo (o `engine_test` já roda limpo sob ASan em Linux, com 8 sementes de fuzz; falta o aplicativo, que precisa do SDL2 para Linux).
 - ◐ **P1 – Cobertura de linhas e de ramos** (4/11/2026): **medida** por `systems/3ds/scripts/cobertura.sh` (93% das linhas no conjunto; a tabela por módulo está em [nintendo-3ds.md](nintendo-3ds.md), parágrafo "Cobertura de testes"). **Meta proposta: 90% das linhas por módulo; 15 dos 16 a cumprem.** Abaixo dela só o `ro`, com 87,8% (mensagens do `--trace` e a entrega de símbolos anônimos ao módulo estático). **Falta:** subir o `ro`, cobrir o `main.c` (depende do SDL) e medir com as ROMs reais.
 - ◐ **P1 – Teste de regressão por cena** (4/11/2026): feito por `systems/3ds/scripts/capturas.sh APP DESTINO [BASE]` (`APP` é qualquer binário de jogo de 3DS; as ROMs vêm de `Pokemon-<Jogo>/rom/`
   ou de `3ds/`): 1.500 quadros por jogo, sem janela, com `--clock 2026-01-15T12:00` e o A apertado em quadros fixos, três imagens por jogo (quadros 500, 1000 e 1499) e o SHA-256 das 24 imagens. A base
@@ -298,8 +298,10 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
 
 ## 7. Portabilidade, empacotamento e entrega
 
-- ☐ **P0 – Linux**: compilar, rodar `make test SYS=3ds` e abrir os 8 jogos (hoje só Windows/MinGW-w64; WSL não funcional neste PC). Resolver `pkg-config`,
-  `mmap`/`pread` de arquivos de 4 GiB, caminhos, `flock`, ordem de bytes (assumir little-endian de forma explícita).
+- ◐ **P0 – Linux** (5/11/2026): **o `engine_test` compila (GCC 13.3, Ubuntu 24.04, WSL2) e passa em Linux**: 14.153 verificações sem ROM e 14.164 com a ROM do X visível (o mesmo número do Windows), sem avisos do motor (os 2 do arquivo de
+  teste, `-Wformat-security`, foram corrigidos). O motor lê a ROM por `fopen`/`fseeko` de 64 bits, sem `mmap`, e o teste de leitura por deslocamento passou. **Falta:** compilar o aplicativo (precisa do SDL2 de
+  desenvolvimento, que o WSL não tem e que não dá para instalar sem `sudo`), abrir os 8 jogos, rodar `make test` completo (`input_test`) e conferir as 24 capturas do 3DS (o resultado de ponto flutuante pode diferir
+  entre plataformas: a base de hashes é do Windows). Resolver `pkg-config` e a ordem de bytes explícita (o motor assume little-endian).
 - ☐ **P1 – AppImage dos 8 jogos** (`make appimages`): hoje o `Makefile` pula o 3DS (`GAMES_PKG`). Cortar o preenchimento final da ROM ao embutir,
   squashfs/zstd, o jogo lê direto do arquivo montado; testar o tempo de abertura e o tamanho final.
 - ◐ **P1 – `.exe` do Windows dos 8 jogos** (`make windows-exes-3ds`; 5/11/2026): **o essencial está feito.** O `.exe` leva a ROM cortada na última partição do NCSD

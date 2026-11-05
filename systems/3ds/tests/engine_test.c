@@ -76,6 +76,20 @@ static void run_one(const Case *cs) {
   n3ds_free(n);
 }
 
+/* o combinador com números reais (as funções da documentação pública do PICA200): A, B e C em [0, 1]; o resultado ainda sem a escala e sem o corte */
+static double tev_ref(int op, double A, double B, double C) {
+  switch (op) {
+  case 0: return A;                         /* substituir */
+  case 1: return A * B;                     /* modular */
+  case 2: return A + B;                     /* somar */
+  case 3: return A + B - 0.5;               /* somar com sinal */
+  case 4: return A * C + B * (1 - C);       /* interpolar */
+  case 5: return A - B;                     /* subtrair */
+  case 8: return A * B + C;                 /* multiplicar e somar */
+  default: return (A + B) * C;              /* 9: somar e multiplicar */
+  }
+}
+
 /* o modelo da mistura com números reais (fatores e equações da documentação pública do PICA200): o fator de cada canal em [0, 1] */
 static double mix_f(int f, const int s[4], const int d[4], const int k[4], int ch) {
   double sv = s[ch] / 255.0, dv = d[ch] / 255.0, kv = k[ch] / 255.0, sa = s[3] / 255.0, da = d[3] / 255.0, ka = k[3] / 255.0;
@@ -1493,6 +1507,85 @@ static void test_services(void) {
       }
     }
     CHECK(ruins == 0, "pica: a máscara de cor liga e desliga cada canal (%d de %d canais errados)", ruins, total);
+  }
+
+  /* ---- pica: o combinador contra a conta com números reais: as 8 funções (de A, B e C, que aqui são a cor primária, a constante do estágio e o buffer) com as escalas 1, 2 e 4, em RGB e em alfa
+   * (as combinações do alfa são outras, trocadas por uma permutação, e também passam por todas); os 10 operandos de cor e os 8 de alfa; e o produto escalar (DOT3_RGB e DOT3_RGBA) */
+  {
+    static const int A[4] = {100, 60, 30, 90}, B[4] = {70, 100, 150, 110}, C[4] = {90, 170, 20, 60}, Dd[4] = {20, 220, 90, 60};
+    static const int OPS[8] = {0, 1, 2, 3, 4, 5, 8, 9};
+    PxCfg c;
+    uint8_t px[4];
+    int ruins = 0, total = 0, mostrados = 0;
+    for (int i = 0; i < 8; i++) for (int rs = 0; rs < 3; rs++) {
+      int rop = OPS[i], aop = OPS[(i + 3) % 8], as = (rs + 1) % 3;
+      px_base(&c, A, Dd);
+      c.st[0][0] = 0x0DE00DE0u;                                        /* fontes 0, 1 e 2 de cor e de alfa: a primária, a constante do estágio e o buffer */
+      c.st[0][2] = (uint32_t)rop | ((uint32_t)aop << 16);
+      c.st[0][3] = (uint32_t)B[0] | ((uint32_t)B[1] << 8) | ((uint32_t)B[2] << 16) | ((uint32_t)B[3] << 24);
+      c.st[0][4] = (uint32_t)rs | ((uint32_t)as << 16);
+      c.buf = (uint32_t)C[0] | ((uint32_t)C[1] << 8) | ((uint32_t)C[2] << 16) | ((uint32_t)C[3] << 24);
+      px_run(n, &c, px);
+      const int got[4] = {px[3], px[2], px[1], px[0]};
+      for (int ch = 0; ch < 4; ch++) {
+        double v = tev_ref(ch == 3 ? aop : rop, A[ch] / 255.0, B[ch] / 255.0, C[ch] / 255.0) * (double)(1 << (ch == 3 ? as : rs));
+        v = v < 0 ? 0 : v > 1 ? 1 : v;
+        int want = (int)(v * 255 + 0.5);
+        total++;
+        if (abs(got[ch] - want) > 1 + (1 << (ch == 3 ? as : rs))) { /* a conta de 8 bits trunca antes da escala: o erro de 1 vira 2 ou 4 */
+          ruins++;
+          if (mostrados++ < 6) CHECK(0, "pica: combinador função %d escala %d no canal %d: saiu %d, esperado %d", ch == 3 ? aop : rop, ch == 3 ? as : rs, ch, got[ch], want);
+        }
+      }
+    }
+    CHECK(ruins == 0, "pica: as 8 funções do combinador com as escalas 1, 2 e 4, em RGB e em alfa, batem com a conta real (%d de %d canais fora da tolerância: 1 mais o fator da escala)", ruins, total);
+    ruins = 0; total = 0;
+    static const int ROPS[10] = {0, 1, 2, 3, 4, 5, 8, 9, 12, 13};
+    for (int k = 0; k < 10; k++) {
+      px_base(&c, A, Dd);
+      c.st[0][1] = (uint32_t)ROPS[k];                                  /* o operando da fonte 0 de cor */
+      px_run(n, &c, px);
+      const int got[3] = {px[3], px[2], px[1]};
+      int base = ROPS[k] <= 1 ? -1 : ROPS[k] <= 3 ? 3 : ROPS[k] <= 5 ? 0 : ROPS[k] <= 9 ? 1 : 2;   /* de qual canal sai o valor (-1: cada canal o seu) */
+      bool inverte = ROPS[k] & 1;
+      for (int ch = 0; ch < 3; ch++) {
+        int v = A[base < 0 ? ch : base];
+        int want = inverte ? 255 - v : v;
+        total++;
+        if (abs(got[ch] - want) > 1) { ruins++; CHECK(0, "pica: operando de cor %d no canal %d: saiu %d, esperado %d", ROPS[k], ch, got[ch], want); }
+      }
+      total++;
+      if (px[0] != A[3]) { ruins++; CHECK(0, "pica: o operando de cor %d não pode mexer no alfa (saiu %d, esperado %d)", ROPS[k], px[0], A[3]); }
+    }
+    for (int k = 0; k < 8; k++) {
+      px_base(&c, A, Dd);
+      c.st[0][1] = (uint32_t)k << 12;                                  /* o operando da fonte 0 de alfa */
+      px_run(n, &c, px);
+      int v = A[k <= 1 ? 3 : k <= 3 ? 0 : k <= 5 ? 1 : 2], want = k & 1 ? 255 - v : v;
+      total++;
+      if (abs(px[0] - want) > 1) { ruins++; CHECK(0, "pica: operando de alfa %d: saiu %d, esperado %d", k, px[0], want); }
+    }
+    CHECK(ruins == 0, "pica: os 10 operandos de cor e os 8 de alfa fazem o que a documentação diz (%d de %d erradas)", ruins, total);
+    ruins = 0; total = 0;
+    static const int D3[4] = {210, 90, 40, 77}, V3[4] = {200, 100, 30, 150};
+    double soma = 0;
+    for (int ch = 0; ch < 3; ch++) soma += (V3[ch] / 255.0 - 0.5) * (D3[ch] / 255.0 - 0.5);
+    soma *= 4;
+    int d = (int)((soma < 0 ? 0 : soma > 1 ? 1 : soma) * 255 + 0.5);
+    for (int rop = 6; rop <= 7; rop++) {
+      px_base(&c, V3, Dd);
+      c.st[0][0] = 0x0DE00DE0u;
+      c.st[0][2] = (uint32_t)rop;                                      /* o alfa usa a substituição (a própria primária) */
+      c.st[0][3] = (uint32_t)D3[0] | ((uint32_t)D3[1] << 8) | ((uint32_t)D3[2] << 16) | ((uint32_t)D3[3] << 24);
+      px_run(n, &c, px);
+      const int got[4] = {px[3], px[2], px[1], px[0]};
+      for (int ch = 0; ch < 4; ch++) {
+        int want = ch < 3 || rop == 7 ? d : V3[3];
+        total++;
+        if (abs(got[ch] - want) > 2) { ruins++; CHECK(0, "pica: DOT3 modo %d no canal %d: saiu %d, esperado %d", rop, ch, got[ch], want); }
+      }
+    }
+    CHECK(ruins == 0, "pica: o produto escalar (DOT3_RGB só nas cores, DOT3_RGBA também no alfa) bate com 4 * soma((A - 0,5) * (B - 0,5)) = %d (%d de %d erradas)", d, ruins, total);
   }
 
   /* ---- pica: o teste de profundidade (8 funções contra menor, igual e maior) e o de estêncil (8 funções, as 8 operações em cada um dos três pontos, e a máscara de escrita do buffer) contra a

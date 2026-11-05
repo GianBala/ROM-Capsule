@@ -175,6 +175,18 @@ M = [
  ('profundidade-comparacao-trocada', 'src/pica.c', 'dpass = cmp_func((int)((dcm >> 4) & 7), dnew, dold);', 'dpass = cmp_func((int)((dcm >> 4) & 7), dold, dnew);'),
  ('profundidade-escrita-do-teste', 'src/pica.c', 'bool wdepth = ((dcm >> 12) & 1) && (g->regs[0x115] & 2)', 'bool wdepth = (g->regs[0x115] & 2)'),
  ('profundidade-escrita-do-buffer', 'src/pica.c', 'bool wdepth = ((dcm >> 12) & 1) && (g->regs[0x115] & 2)', 'bool wdepth = ((dcm >> 12) & 1)'),
+ # ---- GPU: o combinador contra a conta com números reais
+ ('combinador-subtrai-ao-contrario', 'src/pica.c', 'case 5: return imax(x0 - x1, 0);', 'case 5: return imax(x1 - x0, 0);'),
+ ('combinador-interpola-ao-contrario', 'src/pica.c', 'int p = x0 * x2 + x1 * (255 - x2);', 'int p = x0 * (255 - x2) + x1 * x2;'),
+ ('combinador-soma-com-sinal', 'src/pica.c', 'imax(imin(x0 + x1 - 128, 255), 0)', 'imax(imin(x0 + x1 - 100, 255), 0)'),
+ ('combinador-multiplica-soma', 'src/pica.c', 'case 8: { int p = x0 * x1; return imin(DIV255(p) + x2, 255); }', 'case 8: { int p = x0 * x2; return imin(DIV255(p) + x1, 255); }'),
+ ('combinador-soma-multiplica', 'src/pica.c', 'int p = imin(x0 + x1, 255) * x2;', 'int p = imin(x0 + x2, 255) * x1;'),
+ ('combinador-escala-do-alfa', 'src/pica.c', 'srcs[0].a, srcs[1].a, srcs[2].a) << as);', 'srcs[0].a, srcs[1].a, srcs[2].a) << rs);'),
+ ('combinador-dot3-centro', 'src/pica.c', '(srcs[0].r * 2 - 255) * (srcs[1].r * 2 - 255)', '(srcs[0].r * 2 - 235) * (srcs[1].r * 2 - 255)'),
+ ('combinador-dot3-alfa', 'src/pica.c', 'if (rop != 7) out.a =', 'if (rop != 6) out.a ='),
+ ('combinador-operando-alfa-invertido', 'src/pica.c', 'switch (op) { case 0: return c.a; case 1: return 255 - c.a;', 'switch (op) { case 0: return c.a; case 1: return c.a;'),
+ ('combinador-operando-verde', 'src/pica.c', 'case 8: o.r = o.b = c.g; break;', 'case 8: o.r = o.b = c.r; break;'),
+ ('combinador-operando-azul-invertido', 'src/pica.c', 'case 13: o.r = o.g = o.b = (uint8_t)(255 - c.b); break;', 'case 13: o.r = o.g = o.b = c.b; break;'),
  # ---- VFP
  ('vmls', 'src/vfp.c', 'case 1: r = sf(c, 1, dv, sf(c, 2, nv, mv)); break;', 'case 1: r = sf(c, 0, dv, sf(c, 2, nv, mv)); break;'),
  ('vnmla', 'src/vfp.c', 'case 3: r = sf(c, 1, -sf(c, 2, nv, mv), dv); break;', 'case 3: r = sf(c, 1, sf(c, 2, nv, mv), dv); break;'),

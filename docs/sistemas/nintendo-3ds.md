@@ -200,16 +200,21 @@ heap linear (`0x15624500`): o motor tratava a dimensão de saída ao pé da letr
 e um teste que confere que nada é escrito depois da saída real). **O X agora roda 12.000 quadros sem parar** (digitando o nome, aparece a fala da porta e depois uma tela totalmente preta, a mesma classe do "3D preto"
 do Omega Ruby e do Alpha Sapphire).
 
-**A tela preta depois da porta (X, 5/11/2026): primeira causa achada e corrigida; a tela de cima ainda fica preta.** O jogo estava **vivo** (leituras de 8 KiB do RomFS a cada ~25 quadros, o ritmo de uma música em streaming),
+**A tela preta depois da porta (X, 5/11/2026): duas causas achadas e corrigidas (o `LoadCRO` sem memória e o salto de buffer de comandos da GPU).** O jogo estava **vivo** (leituras de 8 KiB do RomFS a cada ~25 quadros, o ritmo de uma música em streaming),
 mas o motor **não recebia nenhum comando de GPU** nos quadros 9.501 a 12.000 e a thread principal acabava num laço de erro do próprio jogo, em `0x3569CC` (`while (1) { cb = pool->callback; if (cb) cb(arg); }`, alcançado por um
 caminho de asserção). O `--trace` com o rastro de `ldr:ro` mostrou o que falhava: no quadro **8.742** o X pede o `LoadCRO` do módulo **`DllField`** (o mundo: 1.302.528 bytes, 318 páginas, 2.976 símbolos anônimos) e o motor devolvia `RO_E_NOMEM`,
 porque copiava a imagem para páginas livres do FCRAM da aplicação e o X já usa **62,9 dos 64 MiB**. No console o módulo é mapeado no lugar, sem cópia. A imagem agora fica na **memória do anfitrião** (`RoModule.host`, liberada no `UnloadCRO` e em `n3ds_free`),
 com um teste que esgota o FCRAM e confere o `LoadCRO` e o `UnloadCRO` (e a mutação `ro-imagem-no-fcram`, pega por ele). **Efeito verificado no jogo (12.000 quadros):** o `DllField` carrega e logo depois o `DllUSMirror` (12 KiB),
 o jogo cria entre os quadros 8.742 e 8.846 54 threads do pool (entrada `0x132AA4`, prioridades 48 a 51; 53 terminam sozinhas e só a `t234` fica), a GPU volta a trabalhar (84% do tempo, antes 0%) e a **tela de baixo mostra o menu do PSS**
 ("Friends", "Acquaintances", "Passersby") com um fade de ~300 quadros; o `--tempos` cai para ~17 ms por quadro. As 24 capturas dos 8 jogos continuam idênticas à base.
-**O que continua errado:** a **tela de cima fica toda preta** do quadro ~8.750 até o 12.000: o jogo limpa o alvo e faz a transferência com **zero fragmentos desenhados** na parte de cima (as 36 execuções de desenho por quadro,
-a cada dois quadros, são todas da tela de baixo), não faz mais leituras do RomFS além da música depois do quadro 8.852, as threads estão todas em espera normal (principal no árbitro do quadro) e apertar A a cada 200 quadros não muda nada.
-Não se sabe se é um estado legítimo do jogo (um evento do mundo esperando algo) ou se algum serviço devolve algo que o jogo não aceita. Comandos de serviço sem implementação nessa fase (todos com resposta de sucesso): `fs:file 0x0808` (Flush, 6 vezes)
+**Segunda causa: o salto de buffer de comandos da GPU (`CMDBUF_JUMP`).** Com o `DllField` carregado o jogo funcionava de verdade (o Start abre o menu; o diálogo de salvar mostra "Vaniville Town"), mas a **tela de cima ficava toda preta**:
+o jogo limpava o alvo e fazia a transferência com **zero fragmentos** (as 36 execuções de desenho por quadro eram todas da tela de baixo). O rastro de registradores (`PN_GPU_FROM`/`PN_GPU_TO`, novo) mostrou listas que só preparavam estados e
+shaders, e algumas gravavam os registradores `0x238` a `0x23C`: o X põe os desenhos em **buffers de comandos separados** e manda a GPU executá-los escrevendo em `CMDBUF_JUMP0/1` (tamanho em bytes/8 em `0x238/0x239`, endereço físico/8 em
+`0x23A/0x23B`). O motor ignorava esses registradores, então esses desenhos nunca rodavam. Do Azahar (`pica_core.cpp` e `regs_pipeline.h`, lidos só para entender o comportamento, nada copiado) saiu que o salto **substitui** a lista em
+execução e o resto dela se perde. Corrigido em `pica_process_list` (limite de 4.096 saltos por lista), com 4 verificações e 6 mutações `gpu-salto-*`. **Efeito verificado no X:** a abertura mostra o Professor Sycamore e a fala ("I am Augustine
+Sycamore, the Kalos region's very own Pokémon Professor.", quadro 1.499, onde antes só havia o fundo) e ele de novo diante da porta (quadro 7.000); no quadro 8.500 aparece o quarto do jogador com o Fletchling na janela; no 10.000, o
+jogador em pé num cômodo com uma TV, ainda escuro (não se sabe se é o estado certo do jogo ou falta de iluminação, névoa ou gás). As capturas dos outros seis jogos (até o quadro 1.499) seguem idênticas; as do X e do Y mudam. **Custo:** com o 3D de fato
+desenhado o X cai de ~35 para ~14 quadros por segundo (GPU em software = 95% do tempo). **Falta:** conferir o Y à parte, o cômodo escuro do quadro 10.000, andar pelo mundo, criar personagem e mundo, e comparar com o Azahar. Comandos de serviço sem implementação nessa fase (todos com resposta de sucesso): `fs:file 0x0808` (Flush, 6 vezes)
 e `0x080A`, `fs:USER 0x080D` (ControlArchive), `0x0861` e `0x0862`, `APT:U 0x43` (NotifyToWait) e `0x4B` (AppletUtility, 4 vezes), `gsp::Gpu 0x16` e `0x0B` (SetLcdForceBlack), `frd:u`, `boss:U` e `ndm:u`.
 Ferramentas para continuar: `PN_DUMP`/`PN_DUMP_RANGE` e o `capstone` do venv (desmontar), `PN_WATCH` (quem escreve onde, inclusive o sistema), `--threads` e `--trace` (que imprime as criações de thread e os `ControlMemory`).
 
@@ -449,13 +454,15 @@ Feito por busca de texto no que o git versiona (`git ls-files` e `git grep`), n�
 - **Leitura do código do Azahar (5/11/2026, a pedido do usuário).** Para tentar resolver o travamento do X/Y, li no Azahar 2126.2 o `thread.cpp` (o agendador: `PopNextReadyThread`, `SwitchContext`, `Reschedule`), o trecho
   do `svc.cpp` do `CreateThread` e o `DisplayTransfer` do `sw_blitter.cpp`, só para entender o comportamento. **Nada foi copiado**: a mudança no motor é uma troca de política do agendador (a thread que continua pronta não é revezada, a que acorda vai para o
   fim da fila) e a leitura da dimensão de saída do `DisplayTransfer` (metade em cada eixo reduzido), escritas à parte e cobertas por testes e mutações. A ideia vem dessa leitura, e isso fica registrado aqui como nos relatórios dos outros motores. O código lido é GPL-2.0.
+  Depois li, na versão em desenvolvimento (branch `master`, não na 2126.2), o tratamento dos registradores de gatilho do buffer de comandos em `pica_core.cpp` e as definições de tamanho e endereço em `regs_pipeline.h`, também só para
+  entender o comportamento (o salto substitui a lista em execução; tamanho em bytes/8 e endereço físico/8); o salto de `pica_process_list` é escrita à parte, coberta por testes e mutações `gpu-salto-*`.
 - **Não resolvido:** o projeto continua **sem arquivo `LICENSE`** (decisão adiada desde a análise do melonDS), os ícones são a arte de capa dos jogos, como nos outros 20, e uma revisão humana da origem de cada trecho
   não foi feita.
 
 ## Testes e como rodar
 
 ```sh
-make test SYS=3ds                       # engine_test (2.332 programas e as demais verificações: 14.153 sem ROM de jogo e 14.164 com a do X) e input_test (precisa do SDL2)
+make test SYS=3ds                       # engine_test (2.332 programas e as demais verificações: 14.175 com a ROM do X visível e algumas a menos sem ela) e input_test (precisa do SDL2)
 common/scripts/mutation-check.py 3ds    # verificação por mutação (637 defeitos plantados; veja abaixo o que foi repetido)
 make capturas-3ds                       # compila o X e confere as 24 capturas dos 8 jogos contra docs/referencia/SHA256SUMS-3ds (só vale na mesma plataforma e compilador)
 sh systems/3ds/scripts/cobertura.sh     # cobertura de linhas e de ramos por módulo, medida pelo engine_test com o gcov (veja "Cobertura de testes")
@@ -488,6 +495,6 @@ ligada, que desliga o atalho do combinador, e então nenhum teste exercitava o a
 mutações do catálogo de então (534 do motor e 63 comuns; cerca de 6 horas): **596 pegas, nenhum escape e uma recusada** (`ro-copia-dados`, que apontava para o texto do `LoadCRO` reescrito quando corrigi o
 deslocamento dos dados: reescrita e pega). Os prefixos acrescentados depois da primeira rodada (`cg-`, `sat-`, `simd-`, `thumb-`, `svc-`, `vfpd-`, `y2r-`, `ro-`, `gpu-`, `save-`, `mistura-`, `logica-`,
 `alfa-teste-`, `mascara-cor-`, `estencil-`, `profundidade-`, `combinador-`, `etc1-`, `alvo-` e `borda-`) entraram nela; as 9 mutações `raster-` vieram depois da cópia e foram rodadas por filtro, **todas pegas**.
-Hoje o catálogo tem **637** (574 do motor e 63 comuns) e **a rodada completa não foi repetida com as 40 últimas juntas** (as 9 `raster-`, as 15 novas `gpu-` da transferência de exibição e da cópia de textura, as 8 `regiao-` do idioma, as 3 `relogio-` e as 5 `*-referencia-do-motor`, todas pegas por filtro). `main.c` e `layout.c` do 3DS ainda não têm mutações próprias. **Cuidado no Windows:** o `mutation-check.py` precisa de caminho absoluto (um caminho relativo resolve contra o processo pai), e o `input_test` precisa do SDL2 (`pkg-config`), que o ambiente Windows do projeto não tem: lá ele foi compilado à mão com as flags do SDL2 do MinGW.
+Hoje o catálogo tem **649** (586 do motor e 63 comuns) e **a rodada completa não foi repetida com as 40 últimas juntas** (as 9 `raster-`, as 15 novas `gpu-` da transferência de exibição e da cópia de textura, as 8 `regiao-` do idioma, as 3 `relogio-` as 5 `*-referencia-do-motor`, a do `LoadCRO` no anfitrião e as 6 `gpu-salto-*`, todas pegas por filtro). `main.c` e `layout.c` do 3DS ainda não têm mutações próprias. **Cuidado no Windows:** o `mutation-check.py` precisa de caminho absoluto (um caminho relativo resolve contra o processo pai), e o `input_test` precisa do SDL2 (`pkg-config`), que o ambiente Windows do projeto não tem: lá ele foi compilado à mão com as flags do SDL2 do MinGW.
 
 O `engine_test` confere também as ROMs reais **se** estiverem em `Pokemon-<Jogo>/rom/<arquivo do game.conf>`; sem elas, pula essa parte e diz quantas conferiu.

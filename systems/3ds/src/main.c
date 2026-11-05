@@ -156,6 +156,7 @@ static void threads_report(const N3DS *n) {
     if (!t->used || t->state == TS_DEAD) continue;
     fprintf(stderr, "[threads] t%d prio %d nucleo %d %s pc=%08X lr=%08X", t->id, t->prio, t->core, TSN[t->state], cpu_pc(&t->cpu), t->cpu.r[14]);
     if (t->state == TS_ARB) fprintf(stderr, " | arbitra %08X", t->arb_addr);
+    if (t->state == TS_READY) { fprintf(stderr, " | sp=%08X", t->cpu.r[13]); for (int k = 0; k <= 12; k++) fprintf(stderr, " r%d=%08X", k, t->cpu.r[k]); }
     if (t->state == TS_WAIT) for (int k = 0; k < t->nwait; k++) {
       const KObj *o = t->wait[k];
       char tmp[40];

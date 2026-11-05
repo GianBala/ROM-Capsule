@@ -26,6 +26,32 @@ void n3ds_mem_free(N3DS *n) {
   n->rpg = n->wpg = NULL; n->perm = n->fcram = n->vram = n->dspram = n->fc_used = n->kmem = NULL;
 }
 
+/* Diagnóstico: PN_WATCH="lo-hi[,lo-hi...]" (hexadecimal, até 4 faixas) imprime, na saída de erro, cada escrita que a CPU faz nessas faixas (quadro, thread, pc, lr, o byte escrito e o que
+ * havia antes). Funciona tirando as páginas das faixas da tabela de escrita rápida, então o custo fora delas é zero e dentro delas é o caminho lento. As escritas do próprio sistema (sys_write,
+ * as respostas dos serviços) não aparecem. Serve para achar quem escreve numa flag; foi como se viu que o ponteiro em 0x5D1144 do X só é escrito no quadro 2. */
+static struct { uint32_t lo, hi; } g_wr[4];
+static int g_nwr = -1;
+static uint8_t *g_whost[16];
+static uint32_t g_wva[16];
+static int g_nwh;
+void mem_watch_apply(N3DS *n) {
+  if (g_nwr < 0) {
+    g_nwr = 0;
+    const char *e = getenv("PN_WATCH");
+    while (e && *e && g_nwr < 4) { unsigned lo, hi; if (sscanf(e, "%x-%x", &lo, &hi) != 2) break; g_wr[g_nwr].lo = lo; g_wr[g_nwr].hi = hi; g_nwr++; e = strchr(e, ','); if (e) e++; }
+  }
+  for (int r = 0; r < g_nwr; r++) for (uint32_t va = g_wr[r].lo & ~0xFFFu; va < g_wr[r].hi; va += 0x1000) {
+    uint32_t pg = va >> PAGE_BITS;
+    if (!n->wpg[pg]) continue;
+    int k;
+    for (k = 0; k < g_nwh; k++) if (g_wva[k] == va) break;
+    if (k == g_nwh) { if (g_nwh >= 16) continue; g_wva[g_nwh++] = va; }
+    g_whost[k] = n->wpg[pg];
+    n->wpg[pg] = NULL;
+  }
+}
+static uint8_t *watch_host(uint32_t a) { for (int k = 0; k < g_nwh; k++) if (g_wva[k] == (a & ~0xFFFu)) return g_whost[k]; return NULL; }
+
 void mem_map(N3DS *n, uint32_t va, uint8_t *host, uint32_t len, int perm) {
   uint32_t pages = (len + PAGE_SIZE - 1) >> PAGE_BITS, first = va >> PAGE_BITS;
   for (uint32_t i = 0; i < pages && first + i < NPAGES; i++) {
@@ -80,6 +106,13 @@ uint8_t mem_rd8(Cpu *c, uint32_t a) {
 }
 void mem_wr8(Cpu *c, uint32_t a, uint8_t v) {
   uint8_t *p = c->sys->wpg[a >> PAGE_BITS];
+  if (!p && g_nwh) {
+    p = watch_host(a);
+    for (int r = 0; p && r < g_nwr; r++) if (a >= g_wr[r].lo && a < g_wr[r].hi) {
+      fprintf(stderr, "[watch] q%llu t%d pc=%08X lr=%08X [%08X] <- %02X (antes %02X)", (unsigned long long)c->sys->frames, c->sys->running ? c->sys->running->id : 0, c->r[15], c->r[14], a, v, p[a & 0xFFF]);
+      fputc(10, stderr);
+    }
+  }
   if (!p) { fault(c, FAULT_DATA, a); return; }
   p[a & 0xFFF] = v;
 }
@@ -93,12 +126,12 @@ uint32_t mem_rd32_slow(Cpu *c, uint32_t a) {
 uint16_t mem_rd16_slow(Cpu *c, uint32_t a) { return (uint16_t)(mem_rd8(c, a) | (mem_rd8(c, a + 1) << 8)); }
 void mem_wr32_slow(Cpu *c, uint32_t a, uint32_t v) {
   for (int i = 0; i < 4; i++) {
-    if (!c->sys->wpg[(a + i) >> PAGE_BITS]) { fault(c, FAULT_DATA, a + i); return; } /* nada é gravado se um dos bytes não pode */
+    if (!c->sys->wpg[(a + i) >> PAGE_BITS] && !(g_nwh && watch_host(a + i))) { fault(c, FAULT_DATA, a + i); return; } /* nada é gravado se um dos bytes não pode */
   }
   for (int i = 0; i < 4; i++) mem_wr8(c, a + i, (uint8_t)(v >> (8 * i)));
 }
 void mem_wr16_slow(Cpu *c, uint32_t a, uint16_t v) {
-  if (!c->sys->wpg[a >> PAGE_BITS] || !c->sys->wpg[(a + 1) >> PAGE_BITS]) { fault(c, FAULT_DATA, a); return; }
+  if ((!c->sys->wpg[a >> PAGE_BITS] && !(g_nwh && watch_host(a))) || (!c->sys->wpg[(a + 1) >> PAGE_BITS] && !(g_nwh && watch_host(a + 1)))) { fault(c, FAULT_DATA, a); return; }
   mem_wr8(c, a, (uint8_t)v);
   mem_wr8(c, a + 1, (uint8_t)(v >> 8));
 }

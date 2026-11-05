@@ -129,7 +129,9 @@ void n3ds_set_clock_at(N3DS *n, int64_t offset, bool set, int64_t host_now) {
 void n3ds_set_clock(N3DS *n, int64_t offset, bool set) { n3ds_set_clock_at(n, offset, set, (int64_t)time(NULL)); }
 
 
+void mem_watch_apply(N3DS *n);
 void n3ds_run_frame(N3DS *n) {
+  mem_watch_apply(n);
   /* o quadro é cortado nos instantes dos quadros de áudio do DSP (a cada 160 amostras) */
   uint64_t left = FRAME_CYCLES;
   while (left) {

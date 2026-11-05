@@ -209,6 +209,15 @@ Medido em 3/11/2026 (executável real em modo sem janela, A a cada 200 quadros, 
   trabalho das `t67` e `t68`, que ficam sem CPU por terem prioridade menor que a dela no mesmo núcleo; o experimento de dar fatia às threads famintas, feito antes, não destravou, então falta achar **quem** limpa essa flag. Outro teste, 5/11/2026: com **todas** as threads em "qualquer núcleo" (o motor tem dois núcleos e as famintas poderiam rodar em paralelo à `t66`; experimento
   temporário, revertido), o X para no **mesmo quadro** (`e22c4887…`): o núcleo pedido não é a causa.
 
+- **O que se escreve na estrutura do pool (`0x5D10D8`) e nas flags** (5/11/2026; `PN_WATCH="lo-hi,..."` imprime cada escrita da CPU nas faixas, com quadro, thread, pc, lr e valor): (1) o endereço que a `t66`
+  testa no laço, `[sl+0x6c] = 0x5D1144`, **não é uma flag: é um ponteiro de função (`0x0010D4DC`), escrito uma vez, no quadro 2** (`pc=0x10AB10`), e nunca mais; o laço é "chama o callback enquanto ele existir", e nada
+  o zera; (2) a thread principal escreve um contador em `0x5D1140` todo quadro (1 a 10, depois 0, `pc=0x111F04` e `0x111F2C`); (3) as flags que a função da `t66` lê (`0x5AF190..193` e `0x5D08E8..F8`) só
+  são escritas **nos primeiros 20 quadros**: o módulo de código em `0x324B74` (chamado de `0x430010` e de `0x1D662C`) posta os bits `04` e `02` em `0x5AF192` nos quadros 16 e 18, e `0x110934` e `0x127AE0` os consomem
+  e zeram; depois disso **nada as escreve em 3.200 quadros**, então a cena não está posando os eventos que o laço processaria; (4) o X cria **67 threads**: 54 de prioridade 49 que rodam e terminam, `t65` e `t66`
+  (prioridade 48) e, por último, `t67` e `t68` (49), que não rodam; todas pedem o núcleo `-2` (menos uma, que pede o 0); (5) amostrando o `pc` da thread principal no fim de cada fatia de um quadro parado, as amostras se
+  espalham por dezenas de endereços (`0x48B9C4`, `0x183124`, `0x1943F4`, `0x144F58`, `0x152314`...): ela **executa o laço principal inteiro normalmente**, não gira num ponto, então a máquina de estados da abertura
+  não avança por uma razão que está fora do que se mediu. Achar essa razão pede engenharia reversa da cena (o desmontador `capstone` está no venv de `build/tools/venv`).
+
 **Próximos passos possíveis:** (1) obter uma captura de tela do Azahar na mesma cena (por exemplo, com o renderizador OpenGL e uma captura da janela ou do `--shot` dele, se houver); (2) achar o escritor dos bits de evento em `0x5AF192` (só se achou a função que os limpa, `0x127ACC`; o que os liga deve escrever por `strh`/`strex` ou por outro ponteiro); (3) comparar as threads criadas e as chamadas de serviço do X entre os dois motores.
 
 ### Onde cada jogo para

@@ -78,12 +78,14 @@ Recursos ainda **não implementados** em `pica.c`/`gpu.c` (cada um precisa de te
 - ☐ **P1 – Todos os modos do combinador** (as 6 fontes por estágio, operandos "um menos", todas as operações incluindo o multiplica-soma e o
   interpola, escala por estágio, buffer de entrada `previous` e o buffer de combinação `tev_buffer` com os atualizadores `0xE0..0xFD`). Conferir a
   aritmética de 8 bits contra o Azahar (arredondamento, saturação).
-- ◐ **P1 – Teste de alfa, estêncil, profundidade e escrita por canal / mistura / operações lógicas** (5/11/2026): **testados contra um modelo com números reais escrito no `engine_test`** (a partir da
-  documentação pública do PICA200, não de outro emulador): a **mistura inteira** (5 equações x 15 fatores de origem x 15 de destino, em RGB e em alfa, com a cor constante: todas as combinações, tolerância
-  de 2 em 255 porque a conta do motor trunca cada termo), as **16 operações lógicas** por nome, as **8 funções do teste de alfa** contra a referência -1, igual e +1 e as **16 máscaras de cor**; 15
-  mutações. Nenhum defeito do motor apareceu. **Falta:** o estêncil (funções, as três operações e as máscaras) e o teste de profundidade em todas as combinações, a profundidade com escrita desligada, a
-  mistura nos alvos RGB565, RGB5A1 e RGBA4 (a conta fica em 8 bits e o arredondamento na gravação não foi conferido), a exatidão dos 8 bits contra o Azahar (aqui só há tolerância) e os modos reservados
-  das equações (5 a 7 viram soma).
+- ◐ **P1 – Teste de alfa, estêncil, profundidade e escrita por canal / mistura / operações lógicas** (5/11/2026): **testados contra um modelo escrito no `engine_test`** (a partir da documentação pública do
+  PICA200, não de outro emulador): a **mistura inteira** (5 equações x 15 fatores de origem x 15 de destino, em RGB e em alfa, com a cor constante; tolerância de 2 em 255 porque a conta do motor trunca cada
+  termo), as **16 operações lógicas** por nome, as **8 funções do teste de alfa** contra a referência -1, igual e +1, as **16 máscaras de cor**, as **8 funções do teste de profundidade** contra menor, igual e
+  maior (e a escrita da profundidade desligada pelos dois bits que a controlam), as **8 funções do estêncil**, as **8 operações do estêncil nos 3 pontos** (falha do estêncil, falha da profundidade, passou) com
+  0, 5 e 255 (saturação e volta) e a **máscara de escrita do buffer de estêncil**; 26 mutações. **Achado e corrigido:** o motor ignorava a máscara de escrita do estêncil (bits 8 a 15 do registrador do teste) e
+  gravava sempre o byte inteiro; as 24 capturas dos 8 jogos continuam com os mesmos hashes. **Falta:** a máscara de entrada do estêncil (bits 24 a 31) com valores que não sejam 0xFF, a profundidade em D16 e
+  D24 (os testes usam D24S8), a mistura nos alvos RGB565, RGB5A1 e RGBA4 (a conta fica em 8 bits e o arredondamento na gravação não foi conferido), a exatidão dos 8 bits contra o Azahar (aqui só há
+  tolerância) e os modos reservados das equações (5 a 7 viram soma).
 - ☐ **P1 – Formatos de alvo de renderização** (RGBA8, RGB8, RGB565, RGB5A1, RGBA4 e profundidade 16/24/24+8) e **texturas HILO8, A4, L4, LA4 etc.** verificadas
   em todas as combinações de largura/altura e em todos os alinhamentos de bloco.
 - ☐ **P1 – Regras de rasterização do hardware** (cobertura em subpixel, convenção de topo/esquerda, recorte na janela de corte `scissor`, `viewport`,
@@ -209,7 +211,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
 ## 6. Qualidade, testes e verificação (paridade com os outros motores)
 
 - ◐ **P0 – Rodada de mutação completa** (4/11/2026): repetida numa cópia do repositório com as 429 mutações de então (cerca de 4 horas): **424 pegas, 4 recusadas por texto desatualizado e 1 escape**; os cinco foram
-  corrigidos e hoje são pegos. Depois entraram 120 mutações (o catálogo tem **549**: 486 do motor e 63 comuns), todas pegas nas rodadas por filtro. **Falta:** repetir a rodada completa com as 549 a cada mudança de
+  corrigidos e hoje são pegos. Depois entraram 131 mutações (o catálogo tem **560**: 497 do motor e 63 comuns), todas pegas nas rodadas por filtro. **Falta:** repetir a rodada completa com as 560 a cada mudança de
   código e criar mutações para `main.c` e `layout.c` do 3DS.
 - ◐ **P0 – `make test SYS=3ds` e `make test` (todos os sistemas) verdes** e `python common/scripts/verifica-docs.py` limpo antes de cada commit; os
   **60 hashes de `docs/referencia/SHA256SUMS`** dos outros motores continuam iguais (nada em `common/` pode mudar o comportamento dos outros sistemas).
@@ -223,7 +225,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
   e os quatro modos de arredondamento): **cerca de 1.960 dos 2.332 programas são aleatórios.** Processamento de dados com deslocamento e flags, multiplicações de 64 bits, **VFP de precisão simples e dupla**
   (+ - * /, VMLA e família, VNMUL, comparações, NaN quieto e sinalizador com e sem DN, operações inválidas, conversões, VLDM e VSTM), **carga e gravação** (LDR/STR de byte, meia palavra e palavra, com sinal,
   imediato e registrador deslocado, três modos de índice, LDM/STM nos quatro modos, e o equivalente em Thumb), SIMD paralelo, saturação (QADD a QDSUB, SSAT/USAT com deslocamento e `asr #32`, 16 bits, Q pegajoso) e
-  **Thumb** (ALU, deslocamentos por registrador, soma e subtração, registradores altos). **Todos passam: o modelo e o motor concordam, nenhum defeito do motor apareceu.** Cada lote tem mutações (hoje 549 no
+  **Thumb** (ALU, deslocamentos por registrador, soma e subtração, registradores altos). **Todos passam: o modelo e o motor concordam, nenhum defeito do motor apareceu.** Cada lote tem mutações (hoje 560 no
   catálogo, 101 delas dos lotes). **Falta:** instruções de coprocessador e de sistema em escala, o restante do VFP (vetores com `LEN` e `STRIDE`, flush-to-zero com subnormais, `VCVT` com ponto fixo) e a comparação com o
   Azahar (por RPC: escrever o código na memória, executar, ler os registradores).
 - ☐ **P1 – Programas de teste de terceiros** (3DSX/CXI de domínio público, versões fixadas por SHA-256, baixados por `scripts/fetch-3ds-tests.sh`, nunca

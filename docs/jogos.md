@@ -195,7 +195,7 @@ e o som de outra forma) e o que foi visto em jogo.
 Os oito usam o mesmo motor (HLE do Horizon, ARM11 em interpretador, PICA200 em software e DSP em alto nível; veja [sistemas/nintendo-3ds.md](sistemas/nintendo-3ds.md)). A referência
 para comparar é o Azahar 2126.2, **que ainda não foi usada para comparar imagem nem som**: tudo abaixo é o que se viu no próprio motor, em modo sem janela, com capturas conferidas a olho.
 Vale para os oito: abrem a ROM descriptografada, passam da seleção de idioma, gravam o save e entram na primeira cena; `--lang` muda o idioma do console (conferido no X: com `fr` as falas saem
-em francês); **sem música** (o AAC devolve silêncio); **não verificado**: criar personagem, entrar no mundo, andar, batalhar, salvar e continuar de verdade.
+em francês; no Sun, com `fr`, `ja`, `ko`, `zh` e `tw` a conversa com o Professor Kukui sai em francês, japonês, coreano e chinês simplificado e tradicional); **sem música** (o AAC devolve silêncio); **não verificado**: criar personagem, entrar no mundo, andar, batalhar, salvar e continuar de verdade.
 
 ### Painel de status do 3DS (5/11/2026)
 

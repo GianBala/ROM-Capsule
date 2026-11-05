@@ -152,8 +152,9 @@ de 7% mais leve e as duas seguintes são iguais; a parcela da GPU fica entre 94%
 O tempo por quadro acompanha a cena e **não tem tendência de alta**: no X cai de 43 ms na abertura para 27,2 ms e fica nisso de cerca do quadro 4.000 até o 12.000 (8.000 quadros com a mesma média, por faixa de 500); no Sun
 oscila de 8,8 a 22,8 ms conforme a cena (8,8 a 10 ms entre os quadros 2.000 e 7.000, 22,7 ms de 8.500 em diante). Ao fim do X: 44 handles (39 aos 1.500 quadros), 9 threads vivas e **55 mortas ainda na tabela** (a vaga de
 uma thread morta só é reciclada quando falta vaga, em `kernel_create_thread`; uma primeira versão do relatório contava as mortas como vivas e mostrava 64, o `MAX_THREADS`, o que não é vazamento) e 62,9 MiB de FCRAM (igual aos
-1.500 quadros). Ao fim do Sun: 41 handles (40), 11 threads e 77,2 MiB (iguais). **Nada cresce sem parar nesses 12.000 quadros.** Dois pontos ficam abertos: depois do quadro 4.000 o X passa a gastar cerca de 50% do quadro em CPU
-e serviços (contra 2% na abertura), e **não conferi o que está na tela** nem por que; e o Sun passa a 22,7 ms constantes de 8.500 em diante, também sem conferir a cena. **Limites:** 3 min 20 s não são as horas que o item pede,
+1.500 quadros). Ao fim do Sun: 41 handles (40), 11 threads e 77,2 MiB (iguais). **Nada cresce sem parar nesses 12.000 quadros.** Os ~50% de CPU e serviços do X depois do quadro 4.000 (contra 2% na abertura) são o **travamento da
+abertura já descrito abaixo**: a captura do quadro 6.000 mostra só o chão em grade, sem caixa de texto (a do quadro 2.000 ainda mostra "Welcome to the world of Pokémon!"), e o custo é a thread do pool girando num laço
+sem chamada de sistema; o A a cada 400 quadros não a destrava. O Sun passa a 22,7 ms constantes de 8.500 em diante, e **não conferi a cena**. **Limites:** 3 min 20 s não são as horas que o item pede,
 só o X e o Sun foram rodados, e os contadores de 32 bits (tick e relógio) não foram levados perto do estouro.
 
 ### Serviços (fase 3, em andamento)
@@ -308,7 +309,7 @@ turbo e sincronia pelo áudio; no modo `--headless`, `--wav arquivo.wav` grava o
 
 **Frontend (`main.c`; a posição das telas, o filtro e o ritmo vêm do código comum: `layout.c`, `view.c` e `pace.c`)**: janela com as duas telas (empilhadas 400x480, lado a lado 720x240 ou tela grande 560x240, com troca das telas e o toque na tela de baixo onde ela estiver), menu comum, turbo, mouse como toque, o
 analógico esquerdo como círculo analógico (as teclas I/K/J/L inclinam o círculo por inteiro), controles, saves e `--headless` com `--press`,
-`--touch`, `--shot`, `--wav`, `--perfil`, `--clock`, `--lang` (o idioma do console, só na sessão: `ja en fr de it es zh ko nl pt ru tw`; o padrão é o inglês) e `--trace`.
+`--touch`, `--shot`, `--wav`, `--perfil`, `--clock`, `--lang` (o idioma do console, só na sessão: `ja en fr de it es zh ko nl pt ru tw`; o padrão é o inglês; **a região do console acompanha o idioma**: `ja` Japão, `ko` Coreia, `zh` China, `tw` Taiwan, `de it nl ru` Europa e o resto as Américas, porque o Sun ignora o japonês, o coreano e os chineses numa região americana) e `--trace`.
 
 **Roteiro de jogo (`script.c`; `--headless --roteiro ARQ.txt [--falha TELA.ppm]`)**: o `--press` por número de quadro desalinha a cada ajuste de ritmo (depois da correção do DSP o diálogo do Sun
 passou a andar em outro compasso), então o roteiro é uma lista de **passos**, cada um com a condição que o encerra e o que apertar enquanto espera (`aperta`, `toca`, `spam`). As condições são a

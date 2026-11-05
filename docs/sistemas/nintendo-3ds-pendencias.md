@@ -154,7 +154,7 @@ Recursos ainda **não implementados** em `pica.c`/`gpu.c` (cada um precisa de te
   `SDMC`, `NAND`, `NAND RO`, `GameCardSaveData`), `GetFormatInfo`, `GetFreeBytes`, `CheckPermission`, `SetSaveDataSecureValue` e o `Dummy`s que o
   Azahar responde de forma específica. Saves: o formato em disco tem de ser **intercambiável com o do Azahar** (`sdmc/`, `data/` por `title id`), ou
   a diferença deve ser documentada e a conversão oferecida.
-- ◐ **P1 – `cfg`** (3/11/2026): **o idioma já é selecionável por `--lang`** (12 códigos, só na sessão; 6 verificações e 7 mutações `lang-*`; conferido no X: com `fr` as falas saem em francês, "Bienvenue dans le monde des Pokémon !"). **Falta** `--region`, os demais blocos, a escrita persistente por perfil e guardar o idioma por perfil. Original: todos os blocos que o Azahar entrega (idioma, país, região, data de nascimento, nome do usuário, ajuste do console, tela
+- ◐ **P1 – `cfg`** (3/11/2026): **o idioma já é selecionável por `--lang`** (12 códigos, só na sessão; 6 verificações e 7 mutações `lang-*`; conferido no X: com `fr` as falas saem em francês, "Bienvenue dans le monde des Pokémon !"). **Falta** `--region` separado do idioma (a região hoje segue o `--lang`, 5/11/2026), os demais blocos, a escrita persistente por perfil e guardar o idioma por perfil. Original: todos os blocos que o Azahar entrega (idioma, país, região, data de nascimento, nome do usuário, ajuste do console, tela
   estereoscópica, `CountryInfo`, `ParentalControl`, `EULA`), escrita em `cfg:i`/`cfg:s` persistente por perfil; idioma e região selecionáveis
   (`--lang`, `--region`) em vez de fixos.
 - ☐ **P1 – `hid`**: circle pad com zona morta e tabela de escala do console, toque com pressão/`Touch` (X, Y, validade e filtro), acelerômetro e
@@ -218,9 +218,11 @@ Recursos ainda **não implementados** em `pica.c`/`gpu.c` (cada um precisa de te
   do jogo que dependem de data (Pokémon X/Y/OR/AS/S/M: marés, bayas, eventos diários) conferidos com `--clock`.
 - ☐ **P2 – Gravação de vídeo/captura** (`--shot` determinístico em quadros-chave de cada jogo, como `make capturas` nos outros sistemas).
 - ☐ **P2 – Acessibilidade e idiomas da interface** conforme o resto do projeto.
-- ☐ **P2 – Idiomas do jogo**: seleção de idioma/região do console (os jogos checam o `cfg`); verificar japonês/chinês/coreano nas ROMs multi-idioma
-  de Sun/Moon/US/UM (fonte, `SharedFont`, `FontLoader`); a fonte compartilhada do sistema (`shared font`) fornecida sem usar arquivos da Nintendo
-  (política: nada de firmware no repositório; se o jogo exigir, documentar o que fazer).
+- ◐ **P2 – Idiomas do jogo** (5/11/2026): **achado e corrigido:** no Sun, `--lang ja`, `ko` e `zh` davam as mesmas imagens que o inglês, porque o motor devolvia sempre a região das Américas (`cfg:u`
+  comandos 2 e 4; mudar os dois juntos resolveu, não separei qual dos dois o jogo lê) e o jogo só usa esses idiomas na região deles. A região agora acompanha o idioma (`ja` Japão, `ko` Coreia, `zh` China, `tw` Taiwan, `de it nl ru` Europa, o resto as Américas) e o comando 4
+  (`GetRegionCanadaUSA`) só vale nas Américas; 3 verificações e 8 mutações `regiao-*`. **Verificado no Sun** (quadro 3.000, o A a cada 200 quadros): francês, japonês (「ポケモンは ほんとうに ふしぎな いきもの でね」),
+  coreano, chinês simplificado e chinês tradicional saem em cada idioma, com a fonte do próprio jogo (a fonte compartilhada do sistema continua a mínima sintética; nada da Nintendo no repositório). **Falta:** conferir
+  Moon, Ultra Sun e Ultra Moon e os jogos do X, Y, Omega Ruby e Alpha Sapphire nos idiomas que a ROM traz, o alemão, o italiano e o espanhol, comparar com o Azahar e a cena que usa a fonte compartilhada do sistema.
 
 ## 5b. Ajustes de frontend comuns a vários motores
 
@@ -283,7 +285,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
 - ◐ **P2 – Teste de longa duração** (5/11/2026): feitas duas rodadas de **12.000 quadros** (3 min 20 s de jogo) do Sun e do X com `--tempos`, o botão A a cada 400 quadros: o tempo por quadro não tem tendência de
   alta, e ao fim o X tem 44 handles (39 aos 1.500 quadros), 9 threads vivas, 55 mortas na tabela e a mesma FCRAM; o Sun, 41 handles (40), 11 threads e a mesma FCRAM. Nada cresce sem parar. A busca achou que o relatório
   contava thread morta como viva (64 = `MAX_THREADS`): as vagas mortas só são recicladas quando falta, então não é vazamento. **Falta:** horas de jogo simulado (não 3 min), os outros seis jogos, levar os contadores de
-  32 bits (tick, relógio) perto do estouro e entender por que o X gasta ~50% do quadro em CPU e serviços depois do quadro 4.000.
+  32 bits (tick, relógio) perto do estouro e conferir a cena do Sun a partir do quadro 8.500 (o X, depois do quadro 4.000, está no travamento da abertura: o ~50% de CPU é a thread do pool girando).
 - ◐ **P2 – Teste de estresse de desempenho** (5/11/2026): feito o tempo por quadro (média, mediana, p95, p99 e máximo) dos 8 jogos em 1.500 quadros, com 8 threads de rasterização, num PC só (Ryzen 7 5800X3D):
   de **22,3 quadros/s (X) a 44,4 (Sun)** de média e p99 de 40 a 65 ms, ou seja, **abaixo do tempo real (16,7 ms) em todas as cenas 3D**. **Falta:** medir em outra máquina (a de referência), com janela e vsync, e depois
   da primeira cena.

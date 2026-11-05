@@ -814,22 +814,22 @@ for i in range(176):
     _, _, cin, vi = _tflags(f)
     if op in ("ands", "eors", "orrs", "bics", "mvns", "tst", "muls"):
         res = {"ands": a & b, "eors": a ^ b, "orrs": a | b, "bics": a & ~b & M, "mvns": ~b & M, "tst": a & b, "muls": (a * b) & M}[op]
-        fl = ((res >> 31) & 1, int(res == 0), cin, vi)           # as lógicas e o MULS: N e Z do resultado, C e V como estavam
+        flg = ((res >> 31) & 1, int(res == 0), cin, vi)           # as lógicas e o MULS: N e Z do resultado, C e V como estavam
     elif op in ("lsls", "lsrs", "asrs", "rors"):
         res, c = shift_reg(a, op[:3], b, cin)
-        fl = ((res >> 31) & 1, int(res == 0), c, vi)
+        flg = ((res >> 31) & 1, int(res == 0), c, vi)
     elif op == "adcs":
-        res, fl = add_flags(a, b, cin)
+        res, flg = add_flags(a, b, cin)
     elif op == "sbcs":
-        res, fl = sub_flags(a, b, cin)
+        res, flg = sub_flags(a, b, cin)
     elif op == "rsbs":
-        res, fl = sub_flags(0, b)
+        res, flg = sub_flags(0, b)
     elif op == "cmp":
-        res, fl = sub_flags(a, b)
+        res, flg = sub_flags(a, b)
     else:
-        res, fl = add_flags(a, b)
+        res, flg = add_flags(a, b)
     asm = {"rsbs": "rsbs r2, r3, #0", "muls": "muls r2, r3, r2"}.get(op, "%s r2, r3" % op)
-    case("rnd_talu_%03d_%s" % (i, op), asm, thumb=True, init={2: a, 3: b}, exp={} if op in ("tst", "cmp", "cmn") else {2: res}, flags=fl, cpsr_init=(f << 28) | 0x20)
+    case("rnd_talu_%03d_%s" % (i, op), asm, thumb=True, init={2: a, 3: b}, exp={} if op in ("tst", "cmp", "cmn") else {2: res}, flags=flg, cpsr_init=(f << 28) | 0x20)
 
 for i in range(48):
     typ = ["lsl", "lsr", "asr"][i % 3]
@@ -846,36 +846,202 @@ for i in range(64):
     _, _, cin, vi = _tflags(f)
     imm3, imm8 = _rng.randrange(1, 8), _rng.randrange(0, 256)
     if k == 0:
-        asm, init, (res, fl) = "adds r2, r3, r4", {3: a, 4: b}, add_flags(a, b)
+        asm, init, (res, flg) = "adds r2, r3, r4", {3: a, 4: b}, add_flags(a, b)
     elif k == 1:
-        asm, init, (res, fl) = "subs r2, r3, r4", {3: a, 4: b}, sub_flags(a, b)
+        asm, init, (res, flg) = "subs r2, r3, r4", {3: a, 4: b}, sub_flags(a, b)
     elif k == 2:
-        asm, init, (res, fl) = "adds r2, r3, #%d" % imm3, {3: a}, add_flags(a, imm3)
+        asm, init, (res, flg) = "adds r2, r3, #%d" % imm3, {3: a}, add_flags(a, imm3)
     elif k == 3:
-        asm, init, (res, fl) = "subs r2, r3, #%d" % imm3, {3: a}, sub_flags(a, imm3)
+        asm, init, (res, flg) = "subs r2, r3, #%d" % imm3, {3: a}, sub_flags(a, imm3)
     elif k == 4:
-        asm, init, (res, fl) = "adds r2, #%d" % imm8, {2: a}, add_flags(a, imm8)
+        asm, init, (res, flg) = "adds r2, #%d" % imm8, {2: a}, add_flags(a, imm8)
     elif k == 5:
-        asm, init, (res, fl) = "subs r2, #%d" % imm8, {2: a}, sub_flags(a, imm8)
+        asm, init, (res, flg) = "subs r2, #%d" % imm8, {2: a}, sub_flags(a, imm8)
     elif k == 6:
-        asm, init, res, fl = "movs r2, #%d" % imm8, {2: a}, imm8, (0, int(imm8 == 0), cin, vi)
+        asm, init, res, flg = "movs r2, #%d" % imm8, {2: a}, imm8, (0, int(imm8 == 0), cin, vi)
     else:
-        asm, init, (res, fl) = "cmp r2, #%d" % imm8, {2: a}, sub_flags(a, imm8)
+        asm, init, (res, flg) = "cmp r2, #%d" % imm8, {2: a}, sub_flags(a, imm8)
         res = a
-    case("rnd_tadd_%02d_%s" % (i, asm.split()[0]), asm, thumb=True, init=init, exp={2: res}, flags=fl, cpsr_init=(f << 28) | 0x20)
+    case("rnd_tadd_%02d_%s" % (i, asm.split()[0]), asm, thumb=True, init=init, exp={2: res}, flags=flg, cpsr_init=(f << 28) | 0x20)
 
 for i in range(18):                                          # ADD, MOV e CMP com registrador alto: só o CMP mexe nas flags
     k = i % 3
     a, b, f = _e32(), _e32(), _rng.getrandbits(4)
     if k == 0:
-        asm, res, fl = "add r2, r8", (a + b) & M, _tflags(f)
+        asm, res, flg = "add r2, r8", (a + b) & M, _tflags(f)
     elif k == 1:
-        asm, res, fl = "mov r2, r8", b, _tflags(f)
+        asm, res, flg = "mov r2, r8", b, _tflags(f)
     else:
-        asm, (_, fl), res = "cmp r2, r8", sub_flags(a, b), a
-    case("rnd_thi_%02d_%s" % (i, asm.split()[0]), asm, thumb=True, init={2: a, 8: b}, exp={2: res}, flags=fl, cpsr_init=(f << 28) | 0x20)
+        asm, (_, flg), res = "cmp r2, r8", sub_flags(a, b), a
+    case("rnd_thi_%02d_%s" % (i, asm.split()[0]), asm, thumb=True, init={2: a, 8: b}, exp={2: res}, flags=flg, cpsr_init=(f << 28) | 0x20)
 
 case("thumb_add_pc", ".short 0xA202\n.short 0xA301", thumb=True, exp={2: ((CODE + 4) & ~3) + 8, 3: ((CODE + 2 + 4) & ~3) + 4})   # ADD r2, PC, #8 e ADD r3, PC, #4 em 16 bits (o keystone escolheria os 32 bits, que o ARM11 não tem)
+
+
+# ------------------------------------------------------------------ lote aleatório de VFP: dupla precisão, operações encadeadas, comparações, NaN e conversões
+def d2(bits):
+    return struct.unpack('<d', struct.pack('<Q', bits & 0xFFFFFFFFFFFFFFFF))[0]
+
+
+def round_double(x, mode):
+    """Valor racional x arredondado para float de 64 bits (modos: nearest, up, down, zero); devolve os bits."""
+    g = dbits(float(x))
+    if mode == "down" or (mode == "zero" and x > 0):
+        if Fraction(d2(g)) > x:
+            g = g - 1 if x > 0 else g + 1
+    elif mode == "up" or (mode == "zero" and x < 0):
+        if Fraction(d2(g)) < x:
+            g = g + 1 if x > 0 else g - 1
+    return g
+
+
+_MODES = ["nearest", "up", "down", "zero"]
+DNAN, FNAN = 0x7FF8000000000000, 0x7FC00000
+
+
+def _rd(lo, hi):
+    """bits de um double normal aleatório com o expoente (sem o viés) entre lo e hi; às vezes uma potência de dois"""
+    e = _rng.randrange(lo, hi + 1) + 1023
+    m = 0 if _rng.random() < 0.15 else _rng.getrandbits(52)
+    return (_rng.getrandbits(1) << 63) | (e << 52) | m
+
+
+def _dw(bits):
+    """as duas palavras (baixa, alta) de um double, na ordem dos registradores s(2n), s(2n+1)"""
+    return bits & M, bits >> 32
+
+
+def _sd(first, *vals):
+    """s_init/s_exp de doubles consecutivos a partir do registrador s<first>"""
+    d = {}
+    for k, v in enumerate(vals):
+        d[first + 2 * k], d[first + 2 * k + 1] = _dw(v)
+    return d
+
+
+_n = 0
+while _n < 120:                                              # + - * / em dupla precisão nos quatro modos de arredondamento
+    op = ["vadd", "vsub", "vmul", "vdiv"][_n % 4]
+    lo, hi = (-400, 400) if op in ("vadd", "vsub") else (-300, 300)
+    ab, bb = _rd(lo, hi), _rd(lo, hi)
+    if op in ("vadd", "vsub") and _rng.random() < 0.3:      # operandos próximos: cancelamento
+        bb = (ab & ~(0x7F << 45)) ^ (_rng.getrandbits(7) << 45) ^ (_rng.getrandbits(1) << 63)
+    mode = _rng.randrange(4)
+    fa, fb = Fraction(d2(ab)), Fraction(d2(bb))
+    exact = {"vadd": fa + fb, "vsub": fa - fb, "vmul": fa * fb, "vdiv": fa / fb}[op]
+    if exact == 0:
+        continue
+    case("rnd_vfpd_%03d_%s_m%d" % (_n, op, mode), "vmsr fpscr, r0\n%s.f64 d2, d0, d1" % op, init={0: mode << 22}, s_init=_sd(0, ab, bb),
+         s_exp=_sd(4, round_double(exact, _MODES[mode])))
+    _n += 1
+
+_n = 0
+while _n < 120:                                              # VMLA, VMLS, VNMLA, VNMLS e VNMUL (o produto é arredondado antes da soma) em precisão simples e dupla
+    op = ["vmla", "vmls", "vnmla", "vnmls", "vnmul"][_n % 5]
+    dbl = (_n // 5) % 2 == 0
+    mode = _rng.randrange(4)
+    if dbl:
+        nb, mb, db = _rd(-60, 60), _rd(-60, 60), _rd(-100, 100)
+        fn, fm, fd = Fraction(d2(nb)), Fraction(d2(mb)), Fraction(d2(db))
+        rnd, val = (lambda x: round_double(x, _MODES[mode])), (lambda b: Fraction(d2(b)))
+    else:
+        nb, mb, db = _rf(-30, 30), _rf(-30, 30), _rf(-40, 40)
+        fn, fm, fd = Fraction(f2(nb)), Fraction(f2(mb)), Fraction(f2(db))
+        rnd, val = (lambda x: round_single(x, _MODES[mode])), (lambda b: Fraction(f2(b)))
+    pb = rnd(fn * fm)                                        # o produto, arredondado
+    p = val(pb)
+    if op == "vnmul":
+        want = pb ^ ((1 << 63) if dbl else (1 << 31))        # o produto negado: troca só o sinal
+    else:
+        exact = {"vmla": fd + p, "vmls": fd - p, "vnmla": -p - fd, "vnmls": p - fd}[op]
+        if exact == 0:
+            continue
+        want = rnd(exact)
+    asm = "vmsr fpscr, r0\n%s.%s d2, d0, d1" % (op, "f64") if dbl else "vmsr fpscr, r0\n%s.f32 s4, s0, s1" % op
+    si = _sd(0, nb, mb) if dbl else {0: nb, 1: mb}
+    if dbl:
+        si.update(_sd(4, db))
+        se = _sd(4, want)
+    else:
+        si[4] = db
+        se = {4: want}
+    case("rnd_vfpm_%03d_%s_%s_m%d" % (_n, op, "d" if dbl else "s", mode), asm, init={0: mode << 22}, s_init=si, s_exp=se)
+    _n += 1
+
+_CMPV = [0.0, -0.0, 1.0, -1.0, 2.5, 1e300, -1e300, float("inf"), float("-inf"), float("nan")]
+
+
+def _cmp_flags(a, b):
+    if a != a or b != b:
+        return (0, 0, 1, 1)
+    return (0, 1, 1, 0) if a == b else (1, 0, 0, 0) if a < b else (0, 0, 1, 0)
+
+
+def _dbits_nan(x):
+    return 0x7FF8000000000000 if x != x else dbits(x)
+
+
+for i, (a, b) in enumerate([(a, b) for a in _CMPV for b in _CMPV if _rng.random() < 0.45]):
+    mn = "vcmpe" if i % 3 == 0 else "vcmp"
+    case("rnd_vcmpd_%02d_%s" % (i, mn), "%s.f64 d0, d1\nvmrs APSR_nzcv, fpscr" % mn, s_init=_sd(0, _dbits_nan(a), _dbits_nan(b)), flags=_cmp_flags(a, b))
+for i, a in enumerate(_CMPV):
+    case("rnd_vcmpd_zero_%d" % i, "vcmp.f64 d0, #0\nvmrs APSR_nzcv, fpscr", s_init=_sd(0, _dbits_nan(a)), flags=_cmp_flags(a, 0.0))
+
+for i in range(32):                                          # um operando NaN (quieto ou sinalizador): sai o mesmo NaN, sempre quieto, ou o NaN padrão se o DN estiver ligado
+    dbl, op, dn = i % 2 == 0, ["vadd", "vmul"][(i // 2) % 2], (i // 4) % 2
+    quiet = (i // 8) % 2
+    if dbl:
+        nan = 0x7FF0000000000000 | (_rng.getrandbits(48) + 1) | ((1 << 51) if quiet else 0)
+        other = _rd(-20, 20)
+        nan_first = _rng.random() < 0.5
+        a, b = (nan, other) if nan_first else (other, nan)
+        want = DNAN if dn else nan | (1 << 51)
+        case("rnd_nan_d_%02d_%s" % (i, op), "vmsr fpscr, r0\n%s.f64 d2, d0, d1" % op, init={0: dn << 25}, s_init=_sd(0, a, b), s_exp=_sd(4, want))
+    else:
+        nan = 0x7F800000 | (_rng.getrandbits(20) + 1) | ((1 << 22) if quiet else 0)
+        other = _rf(-20, 20)
+        nan_first = _rng.random() < 0.5
+        a, b = (nan, other) if nan_first else (other, nan)
+        want = FNAN if dn else nan | (1 << 22)
+        case("rnd_nan_s_%02d_%s" % (i, op), "vmsr fpscr, r0\n%s.f32 s2, s0, s1" % op, init={0: dn << 25}, s_init={0: a, 1: b}, s_exp={2: want})
+
+INF64, INF32 = 0x7FF0000000000000, 0x7F800000
+for name, asm, si, se in [                                   # operações inválidas devolvem o NaN padrão
+    ("inf_menos_inf_d", "vsub.f64 d2, d0, d1", _sd(0, INF64, INF64), _sd(4, DNAN)),
+    ("zero_vezes_inf_d", "vmul.f64 d2, d0, d1", _sd(0, 0, INF64), _sd(4, DNAN)),
+    ("zero_sobre_zero_d", "vdiv.f64 d2, d0, d1", _sd(0, 0, 0), _sd(4, DNAN)),
+    ("inf_sobre_inf_d", "vdiv.f64 d2, d0, d1", _sd(0, INF64, INF64), _sd(4, DNAN)),
+    ("raiz_de_negativo_d", "vsqrt.f64 d2, d0", _sd(0, dbits(-4.0)), _sd(4, DNAN)),
+    ("inf_menos_inf_s", "vsub.f32 s2, s0, s1", {0: INF32, 1: INF32}, {2: FNAN}),
+    ("zero_vezes_inf_s", "vmul.f32 s2, s0, s1", {0: 0, 1: INF32}, {2: FNAN}),
+    ("raiz_de_negativo_s", "vsqrt.f32 s2, s0", {0: fl(-4.0)}, {2: FNAN}),
+    ("um_sobre_zero_d", "vdiv.f64 d2, d0, d1", _sd(0, dbits(1.0), 0), _sd(4, INF64)),
+    ("menos_um_sobre_zero_d", "vdiv.f64 d2, d0, d1", _sd(0, dbits(-1.0), 0), _sd(4, INF64 | (1 << 63))),
+    ("raiz_de_dois_d", "vsqrt.f64 d2, d0", _sd(0, dbits(2.0)), _sd(4, dbits(math.sqrt(2.0)))),
+]:
+    case("vfp_" + name, asm, s_init=si, s_exp=se)
+
+for i in range(8):                                           # VNEG e VABS em dupla precisão (só o bit de sinal), inclusive com NaN e zero
+    x = _rng.choice([0, 1 << 63, DNAN, INF64, _rd(-30, 30), _rd(-30, 30)])
+    case("rnd_vnegabs_d_%d" % i, "vneg.f64 d2, d0\nvabs.f64 d3, d0", s_init=_sd(0, x), s_exp=_sd(4, x ^ (1 << 63), x & ~(1 << 63)))
+
+for i in range(24):                                          # conversões entre double e inteiro (truncando) e entre double e float
+    x = _rng.choice([_rng.uniform(-5e9, 5e9), _rng.uniform(-3, 3), float(_rng.randrange(-70000, 70000)), -0.5, 4294967295.5, 2147483647.9, -2147483648.5, 1e18, -1e18])
+    t = math.trunc(x)
+    case("rnd_vcvtd_%02d" % i, "vcvt.s32.f64 s4, d0\nvcvt.u32.f64 s5, d0\nvcvt.f32.f64 s6, d0", s_init=_sd(0, dbits(x)),
+         s_exp={4: max(-2**31, min(2**31 - 1, t)) & M, 5: max(0, min(2**32 - 1, t)), 6: fl(x)})
+for i in range(8):
+    v = _rng.choice([0, 1, M, 0x80000000, 0x7FFFFFFF, _rng.getrandbits(32), _rng.getrandbits(32), 123456789])
+    case("rnd_vcvtd_int_%d" % i, "vcvt.f64.s32 d2, s0\nvcvt.f64.u32 d3, s1\nvcvt.f64.f32 d4, s2", s_init={0: v, 1: v, 2: fl(1.5)},
+         s_exp=_sd(4, dbits(float(s32(v))), dbits(float(v)), dbits(1.5)))
+
+# registradores duplos: VMOV com dois registradores do núcleo, VLDR/VSTR, VLDM/VSTM com e sem atualização, VPUSH/VPOP
+case("vfp_double_ldst_mov", "vldr d2, [r0]\nvstr d2, [r0, #8]\nvmov r2, r3, d2\nvmov d4, r3, r2\nvstr d4, [r0, #16]", init={0: D}, mem={0: 0x89ABCDEF, 4: 0x01234567},
+     memexp={8: 0x89ABCDEF, 12: 0x01234567, 16: 0x01234567, 20: 0x89ABCDEF}, exp={2: 0x89ABCDEF, 3: 0x01234567})
+case("vfp_double_ldm_stm", "vldmia r0!, {d2-d3}\nvstmia r1, {d2-d3}\nvpush {d2-d3}\nvpop {d4-d5}\nvstmdb r1!, {d2}", init={0: D, 1: D + 0x40, 13: D + 0x80},
+     mem={0: 0x11111111, 4: 0x22222222, 8: 0x33333333, 12: 0x44444444},
+     exp={0: D + 16, 1: D + 0x38}, s_exp={**_sd(4, 0x2222222211111111, 0x4444444433333333), **_sd(8, 0x2222222211111111, 0x4444444433333333)},
+     memexp={0x40: 0x11111111, 0x44: 0x22222222, 0x48: 0x33333333, 0x4C: 0x44444444, 0x38: 0x11111111, 0x3C: 0x22222222})
 
 
 def assemble(asm, thumb, addr):

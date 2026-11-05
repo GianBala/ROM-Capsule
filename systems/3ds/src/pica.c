@@ -934,25 +934,48 @@ static void raster_triangle(N3DS *n, Pica *g, Worker *wk, const FB *fb, const SV
 typedef struct { SV v[3]; } Tri;
 
 /* rasteriza os triângulos acumulados do desenho, uma faixa de linhas por thread (cada pixel só é tocado por uma thread, na ordem dos triângulos) */
-typedef struct { N3DS *n; Pica *g; const FB *fb; int bands, h; } RasterJob;
+typedef struct { N3DS *n; Pica *g; const FB *fb; int bands, ylo, rows; } RasterJob;
 
 static void raster_band(void *p, int i) {
   RasterJob *j = p;
   Worker *w = &j->g->wk[i];
   worker_prepare(w, j->g);
-  int y0 = i * j->h / j->bands, y1 = (i + 1) * j->h / j->bands;
+  int y0 = j->ylo + i * j->rows / j->bands, y1 = j->ylo + (i + 1) * j->rows / j->bands;
   const Tri *t = j->g->tris;
   for (uint32_t k = 0; k < j->g->ntris; k++) raster_triangle(j->n, j->g, w, j->fb, &t[k].v[0], &t[k].v[1], &t[k].v[2], y0, y1);
 }
 
+enum { RASTER_AREA_PER_BAND = 4096 }; /* área de caixas (pixels) por faixa: abaixo disso acordar e esperar uma thread custa mais do que ela rasteriza */
+
 static void raster_flush(N3DS *n, Pica *g, const FB *fb) {
   if (!g->ntris) return;
+  /* as linhas que os triângulos podem tocar e uma estimativa do trabalho (a soma das áreas das caixas): um desenho pequeno roda na thread do motor, sem acordar o pool,
+   * e os maiores dividem só as linhas que importam (o alvo do X tem 512 linhas e cada tela usa só parte delas) */
+  const Tri *t = g->tris;
+  float lo = (float)fb->h, hi = -1, area = 0, fw = (float)fb->w, fh = (float)fb->h;
+  for (uint32_t k = 0; k < g->ntris; k++) {
+    const SV *a = &t[k].v[0], *b = &t[k].v[1], *c = &t[k].v[2];
+    float y0 = fminf(a->y, fminf(b->y, c->y)), y1 = fmaxf(a->y, fmaxf(b->y, c->y)), x0 = fminf(a->x, fminf(b->x, c->x)), x1 = fmaxf(a->x, fmaxf(b->x, c->x));
+    if (!(y0 == y0 && y1 == y1 && x0 == x0 && x1 == x1)) continue; /* coordenada NaN: o raster_triangle descarta */
+    y0 = fmaxf(y0, 0); y1 = fminf(y1, fh); x0 = fmaxf(x0, 0); x1 = fminf(x1, fw);
+    if (y1 < y0 || x1 < x0) continue;
+    if (y0 < lo) lo = y0;
+    if (y1 > hi) hi = y1;
+    area += (x1 - x0 + 1) * (y1 - y0 + 1);
+  }
+  int ylo = (int)floorf(lo), yhi = (int)ceilf(hi) + 1; /* as linhas de floor(miny) a ceil(maxy), inclusive */
+  if (ylo < 0) ylo = 0;
+  if (yhi > (int)fb->h) yhi = (int)fb->h;
+  int rows = yhi - ylo;
+  if (rows <= 0) { g->ntris = 0; return; }
   int bands = n->parallel_for && n->nthreads > 1 ? n->nthreads : 1;
   if (bands > PICA_MAX_WORKERS) bands = PICA_MAX_WORKERS;
-  if ((int)fb->h / 32 < bands) bands = (int)fb->h / 32 < 1 ? 1 : (int)fb->h / 32;
-  RasterJob job = {n, g, fb, bands, (int)fb->h};
+  int by_area = (int)(area / RASTER_AREA_PER_BAND);
+  if (by_area < bands) bands = by_area < 1 ? 1 : by_area;
+  if (rows / 16 < bands) bands = rows / 16 < 1 ? 1 : rows / 16;
+  RasterJob job = {n, g, fb, bands, ylo, rows};
   if (bands > 1) n->parallel_for(raster_band, &job, bands); else raster_band(&job, 0);
-  for (int i = 0; i < bands; i++) g->frags += g->wk[i].frags;
+  for (int i = 0; i < bands; i++) { g->frags += g->wk[i].frags; g->tot_frags += g->wk[i].frags; }
   g->ntris = 0;
 }
 
@@ -1021,8 +1044,31 @@ static void gs_stage(N3DS *n, Pica *g, const FB *fb, V4 (*vso)[16], uint32_t cou
   free(e.tri);
 }
 
+/* o laço de vértices de um desenho: carrega, roda o shader e linearização; os blocos [count*k/chunks, count*(k+1)/chunks) são independentes */
+enum { VTX_PER_CHUNK = 192 }; /* vértices por bloco: o shader interpretado custa ~1 us por vértice, e acordar uma thread, algumas centenas de us */
+typedef struct { N3DS *n; Pica *g; CV *cv; V4 (*vso)[16]; uint32_t count, first; const uint8_t *idx; bool indexed, idx16; int chunks; } VtxJob;
+
+static void vtx_chunk(void *p, int k) {
+  VtxJob *j = p;
+  N3DS *n = j->n;
+  Pica *g = j->g;
+  uint32_t i0 = (uint32_t)((uint64_t)j->count * (uint32_t)k / (uint32_t)j->chunks), i1 = (uint32_t)((uint64_t)j->count * (uint32_t)(k + 1) / (uint32_t)j->chunks);
+  for (uint32_t i = i0; i < i1; i++) {
+    uint32_t vi = j->indexed ? (j->idx16 ? (uint32_t)(j->idx[2 * i] | (j->idx[2 * i + 1] << 8)) : j->idx[i]) : j->first + i;
+    V4 in[16], out[16];
+    Vtx vt;
+    if (!load_vertex(n, g, vi, in)) { memset(&j->cv[i], 0, sizeof j->cv[i]); if (j->vso) memset(j->vso[i], 0, sizeof j->vso[i]); continue; }
+    run_vertex_shader(g, in, out);
+    if (j->vso) memcpy(j->vso[i], out, sizeof j->vso[i]);
+    for (int q = 0; q < 16; q++) memcpy(vt.a[q], out[q].v, 16);
+    vtx_to_cv(g, &vt, &j->cv[i]);
+    if (n->trace_gpu) fprintf(stderr, "[vtx] i=%u in0=(%g %g %g %g) out0=(%g %g %g %g) clip=(%g %g %g %g) outmap0=%08X total=%u", vi, in[0].v[0], in[0].v[1], in[0].v[2], in[0].v[3], out[0].v[0], out[0].v[1], out[0].v[2], out[0].v[3], j->cv[i].p[0], j->cv[i].p[1], j->cv[i].p[2], j->cv[i].p[3], g->regs[0x50], g->regs[0x4F]), fputc(10, stderr);
+  }
+}
+
 static void draw(N3DS *n, Pica *g, bool indexed) {
   FB fb;
+  g->tot_draws++;
   if (n->trace_services) fprintf(stderr, "[gpu] desenho %s n=%u fbdim=%08X cor=%08X prof=%08X topo=%u entrada=%u\n", indexed ? "elements" : "arrays", g->regs[0x228], g->regs[0x11E], g->regs[0x11D], g->regs[0x11C], (g->regs[0x25E] >> 8) & 3, g->vs.entry);
   if (n->trace_gpu) fprintf(stderr, "[attr] loc=%08X fl=%08X fh=%08X b0=%08X,%08X,%08X nattr=%u perm=%08X,%08X vstart=%u", g->regs[0x200], g->regs[0x201], g->regs[0x202], g->regs[0x203], g->regs[0x204], g->regs[0x205], g->regs[0x242], g->regs[0x2BB], g->regs[0x2BC], g->regs[0x22A]), fputc(10, stderr);
   if (!fb_setup(n, g, &fb)) { if (n->trace_services) fprintf(stderr, "[gpu] framebuffer invalido\n"); return; }
@@ -1030,6 +1076,7 @@ static void draw(N3DS *n, Pica *g, bool indexed) {
     trace_unit(&g->vs, "sh", "shcode", "desc", "unif");
     if ((g->regs[0x229] & 3) == 2) trace_unit(&g->gs, "gsh", "gscode", "gdesc", "gunif");
   }
+  uint64_t pt0 = n->clock_ns ? n->clock_ns() : 0;
   tex_setup(n, g);
   g->light_on = pica_light_enabled(g);
   if (g->light_on) pica_light_prepare(g);
@@ -1046,30 +1093,26 @@ static void draw(N3DS *n, Pica *g, bool indexed) {
     idx = phys(n, base, count * (idx16 ? 2 : 1));
     if (!idx) return;
   }
+  uint64_t pt1 = n->clock_ns ? n->clock_ns() : 0;
   int topo = (int)((g->regs[0x25E] >> 8) & 3);
   CV *cv = malloc(sizeof(CV) * (count ? count : 1));
   bool use_gs = (g->regs[0x229] & 3) == 2; /* GEOSTAGE_CONFIG: 2 liga o shader de geometria */
   V4 (*vso)[16] = use_gs ? malloc(sizeof *vso * (count ? count : 1)) : NULL;
   if (!cv || (use_gs && !vso)) { free(cv); free(vso); return; }
-  /* cache simples dos vértices já processados para os índices repetidos */
-  for (uint32_t i = 0; i < count; i++) {
-    uint32_t vi = indexed ? (idx16 ? (uint32_t)(idx[2 * i] | (idx[2 * i + 1] << 8)) : idx[i]) : first + i;
-    V4 in[16], out[16];
-    Vtx vt;
-    if (!load_vertex(n, g, vi, in)) { memset(&cv[i], 0, sizeof cv[i]); if (vso) memset(vso[i], 0, sizeof vso[i]); continue; }
-    run_vertex_shader(g, in, out);
-    if (vso) memcpy(vso[i], out, sizeof vso[i]);
-    for (int k = 0; k < 16; k++) memcpy(vt.a[k], out[k].v, 16);
-    vtx_to_cv(g, &vt, &cv[i]);
-    if (n->trace_gpu) fprintf(stderr, "[vtx] i=%u in0=(%g %g %g %g) out0=(%g %g %g %g) clip=(%g %g %g %g) outmap0=%08X total=%u", vi, in[0].v[0], in[0].v[1], in[0].v[2], in[0].v[3], out[0].v[0], out[0].v[1], out[0].v[2], out[0].v[3], cv[i].p[0], cv[i].p[1], cv[i].p[2], cv[i].p[3], g->regs[0x50], g->regs[0x4F]), fputc(10, stderr);
-  }
+  /* o shader de vértices de cada vértice é independente: com vértices bastantes para compensar acordar as threads, o laço roda em blocos no pool */
+  VtxJob vj = {n, g, cv, vso, count, first, idx, indexed, idx16, 1};
+  int vch = n->parallel_for && n->nthreads > 1 && !n->trace_gpu ? (int)(count / VTX_PER_CHUNK) : 1;
+  if (vch > n->nthreads) vch = n->nthreads;
+  if (vch > 1) { vj.chunks = vch; n->parallel_for(vtx_chunk, &vj, vch); } else vtx_chunk(&vj, 0);
   if (use_gs) gs_stage(n, g, &fb, vso, count);
   else if (topo == 0 || topo == 3) { for (uint32_t i = 0; i + 2 < count; i += 3) draw_triangle(n, g, &fb, &cv[i], &cv[i + 1], &cv[i + 2]); }
   else if (topo == 1) { for (uint32_t i = 0; i + 2 < count; i++) { if (i & 1) draw_triangle(n, g, &fb, &cv[i + 1], &cv[i], &cv[i + 2]); else draw_triangle(n, g, &fb, &cv[i], &cv[i + 1], &cv[i + 2]); } }
   else { for (uint32_t i = 1; i + 1 < count; i++) draw_triangle(n, g, &fb, &cv[0], &cv[i], &cv[i + 1]); }
   free(vso);
   free(cv);
+  uint64_t pt2 = n->clock_ns ? n->clock_ns() : 0;
   { uint32_t f0 = g->frags; raster_flush(n, g, &fb);
+    if (n->clock_ns) { uint64_t pt3 = n->clock_ns(); n->prof_pica_ns[0] += pt1 - pt0; n->prof_pica_ns[1] += pt2 - pt1; n->prof_pica_ns[2] += pt3 - pt2; }
     if (n->trace_services) fprintf(stderr, "[gpu]   fragmentos=%u tex=%08X dim0=%08X fmt0=%08X addr0=%08X blend=%08X,%08X tev0=%08X,%08X,%08X,%08X cull=%08X depth=%08X alpha=%08X light=%08X fog=%08X l6=%08X gs=%08X,%08X,%08X topo=%u\n", g->frags - f0, g->regs[0x80], g->regs[0x82], g->regs[0x8E], g->regs[0x85], g->regs[0x100], g->regs[0x101], g->regs[0xC0], g->regs[0xC1], g->regs[0xC2], g->regs[0xC3], g->regs[0x40], g->regs[0x107], g->regs[0x104], g->regs[0x8F], g->regs[0xE0], g->regs[0x1C6], g->regs[0x289], g->regs[0x251], g->regs[0x229], topo); }
 }
 
@@ -1216,6 +1259,9 @@ void pica_process_list(N3DS *n, uint32_t va, uint32_t size) {
   if (n->trace_gpu && g->frags) { FB fb; if (fb_setup(n, g, &fb)) fprintf(stderr, "[lista] fim: px(100,200)=%08X frags=%u", fb_read_color(&fb, 100, 200), g->frags), fputc(10, stderr); }
   if (getenv("DUMPLIST") && g->frags) { FB fb; if (fb_setup(n, g, &fb)) { FILE *f = fopen(getenv("DUMPLIST"), "wb"); if (f) { fprintf(f, "P6 %u %u 255 ", fb.w, fb.h); for (uint32_t y = 0; y < fb.h; y++) for (uint32_t x = 0; x < fb.w; x++) { uint32_t c = fb_read_color(&fb, x, y); fputc(c & 255, f); fputc((c >> 8) & 255, f); fputc((c >> 16) & 255, f); } fclose(f); } } }
 }
+
+void pica_stat_reset(N3DS *n) { if (n->gpu) n->gpu->tot_frags = n->gpu->tot_draws = 0; }
+uint64_t pica_stat(const N3DS *n, int which) { return !n->gpu ? 0 : which ? n->gpu->tot_draws : n->gpu->tot_frags; }
 
 void pica_free(N3DS *n) {
   if (n->gpu) { for (int w = 0; w < PICA_MAX_WORKERS; w++) for (int u = 0; u < 3; u++) { free(n->gpu->wk[w].tu[u].pix); free(n->gpu->wk[w].tu[u].tvalid); } free(n->gpu->tris); }

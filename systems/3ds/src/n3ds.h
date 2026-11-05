@@ -266,6 +266,8 @@ struct N3DS {
   uint64_t frames;
   uint64_t (*clock_ns)(void);    /* só com --tempos: o relógio monotônico do anfitrião (o motor não conhece o SDL) */
   uint64_t prof_gpu_ns, prof_dsp_ns; /* tempo acumulado nos comandos GX e no DSP; o resto do quadro é CPU e serviços */
+  uint64_t prof_pica_ns[3];          /* dentro dos desenhos: preparo de texturas e luz, vértices e montagem, rasterização */
+  uint64_t prof_gx_ns[5];            /* o tempo dos comandos GX por tipo: DMA, lista de comandos, preenchimento, transferência de exibição e cópia de textura */
 };
 
 /* memória (mem.c) */
@@ -342,6 +344,8 @@ uint32_t fsstore_rename(N3DS *n, const char *prefix, const char *from, const cha
 int fsstore_list(N3DS *n, const char *prefix, const char *path, int which, char *name, size_t cap, bool *is_dir, uint64_t *size);
 void pica_process_list(N3DS *n, uint32_t va, uint32_t size); /* pica.c */
 void pica_free(N3DS *n);
+void pica_stat_reset(N3DS *n);
+uint64_t pica_stat(const N3DS *n, int which); /* 0: fragmentos desenhados, 1: desenhos (totais da execução, para o --tempos) */
 void gpu_memory_fill(N3DS *n, const uint32_t *w);      /* gpu.c: w = o comando GX inteiro (w[0] = id) */
 void gpu_display_transfer(N3DS *n, const uint32_t *w);
 void gpu_texture_copy(N3DS *n, const uint32_t *w);

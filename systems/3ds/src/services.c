@@ -283,7 +283,7 @@ static void gsp_run_commands(N3DS *n) {
     case 4: gpu_texture_copy(n, (const uint32_t *)g); break;
     default: break;
     }
-    if (n->clock_ns) n->prof_gpu_ns += n->clock_ns() - t0;
+    if (n->clock_ns) { uint64_t dt = n->clock_ns() - t0; n->prof_gpu_ns += dt; if (g[0] < 5) n->prof_gx_ns[g[0]] += dt; }
     switch (g[0]) {
     case 0: n->gsp_pend[GSPINT_DMA]++; break;                                  /* RequestDma */
     case 1: n->gsp_pend[GSPINT_P3D]++; break;                                  /* ProcessCommandList */

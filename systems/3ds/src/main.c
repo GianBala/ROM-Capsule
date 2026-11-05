@@ -74,7 +74,7 @@ static void pool_for(void (*fn)(void *, int), void *ctx, int count) {
 }
 
 static void pool_start(N3DS *n) {
-  int cpus = SDL_GetCPUCount();
+  int cpus = getenv("PN_THREADS") ? atoi(getenv("PN_THREADS")) : SDL_GetCPUCount(); /* PN_THREADS força o número de threads de rasterização (1 = tudo na thread do motor) */
   pool_n = cpus > 8 ? 8 : cpus < 1 ? 1 : cpus;
   if (pool_n < 2) return;
   pool_mx = SDL_CreateMutex(); pool_work = SDL_CreateCond(); pool_idle = SDL_CreateCond();
@@ -179,7 +179,9 @@ static double percentil(const double *ord, int nf, double p) { int k = (int)(p /
 
 /* O resumo de --tempos: o tempo de cada quadro (média, mediana, p95, p99 e máximo), para onde ele vai (comandos GX = GPU, DSP e o resto = CPU e serviços), a média por faixa de 500 quadros
  * e o que o jogo ainda segura no fim (handles, threads e páginas da FCRAM), para ver se algo cresce com o tempo. */
+static int tempos_from; /* PN_TEMPOS_FROM: o quadro em que os contadores de GPU por comando recomeçam (para medir só uma cena) */
 static void tempos_report(const N3DS *n, const double *tf, const double *tg, const double *tdsp, int nf) {
+  if (nf <= tempos_from) tempos_from = 0;
   if (nf <= 0) return;
   double *ord = malloc((size_t)nf * sizeof *ord), sum = 0, gsum = 0, dsum = 0;
   if (!ord) return;
@@ -188,6 +190,10 @@ static void tempos_report(const N3DS *n, const double *tf, const double *tg, con
   fprintf(stderr, "[tempos] %d quadros em %.1f s: media %.1f ms (%.1f quadros/s), mediana %.1f, p95 %.1f, p99 %.1f, maximo %.1f\n", nf, sum / 1000.0, sum / nf, 1000.0 * nf / sum,
           percentil(ord, nf, 50), percentil(ord, nf, 95), percentil(ord, nf, 99), ord[nf - 1]);
   fprintf(stderr, "[tempos] onde vai o tempo: CPU e servicos %.0f%%, GPU (comandos GX) %.0f%%, DSP %.0f%%\n", 100.0 * (sum - gsum - dsum) / sum, 100.0 * gsum / sum, 100.0 * dsum / sum);
+  fprintf(stderr, "[tempos] GPU por comando (ms por quadro): listas %.1f, preenchimentos %.1f, transferencias de exibicao %.1f, copias de textura %.1f, DMA %.1f; %.0f desenhos e %.0f mil fragmentos por quadro (%.0f ns de parede por fragmento)\n",
+          n->prof_gx_ns[1] / 1e6 / (nf - tempos_from), n->prof_gx_ns[2] / 1e6 / (nf - tempos_from), n->prof_gx_ns[3] / 1e6 / (nf - tempos_from), n->prof_gx_ns[4] / 1e6 / (nf - tempos_from), n->prof_gx_ns[0] / 1e6 / (nf - tempos_from),
+          (double)pica_stat(n, 1) / (nf - tempos_from), (double)pica_stat(n, 0) / (nf - tempos_from) / 1000.0, pica_stat(n, 0) ? (double)n->prof_gx_ns[1] / (double)pica_stat(n, 0) : 0.0);
+  fprintf(stderr, "[tempos] dentro dos desenhos (ms por quadro): preparo de texturas e luz %.1f, vertices e montagem %.1f, rasterizacao %.1f\n", n->prof_pica_ns[0] / 1e6 / (nf - tempos_from), n->prof_pica_ns[1] / 1e6 / (nf - tempos_from), n->prof_pica_ns[2] / 1e6 / (nf - tempos_from));
   for (int a = 0; a < nf; a += 500) {
     int b = a + 500 < nf ? a + 500 : nf;
     double s = 0, g = 0, d = 0;
@@ -214,9 +220,11 @@ static int headless(N3DS *n, int frames, Press *p, int np, Touch *t, int nt, Sho
     if (!tf || !tg || !tdsp) { free(tf); free(tg); free(tdsp); tf = NULL; }
     else n->clock_ns = sdl_clock_ns;
   }
+  tempos_from = getenv("PN_TEMPOS_FROM") ? atoi(getenv("PN_TEMPOS_FROM")) : 0;
   unsigned gpu_from = getenv("PN_GPU_FROM") ? (unsigned)atoi(getenv("PN_GPU_FROM")) : 0, gpu_to = getenv("PN_GPU_TO") ? (unsigned)atoi(getenv("PN_GPU_TO")) : 0; /* PN_GPU_FROM/PN_GPU_TO: o rastro de cada registrador da GPU só nesta janela de quadros */
   for (int f = 0; f < frames && !n->exited; f++) {
     if (gpu_to) n->trace_gpu = (unsigned)f >= gpu_from && (unsigned)f < gpu_to;
+    if (tempos_from && f == tempos_from) { memset(n->prof_gx_ns, 0, sizeof n->prof_gx_ns); memset(n->prof_pica_ns, 0, sizeof n->prof_pica_ns); pica_stat_reset(n); }
     for (int i = 0; i < np; i++) {
       if (f == p[i].frame) keys |= p[i].mask;
       if (f == p[i].frame + p[i].hold) keys &= (Buttons)~p[i].mask;

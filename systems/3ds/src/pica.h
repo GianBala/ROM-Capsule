@@ -54,6 +54,7 @@ typedef struct Pica {
   float lc_ga[3];                 /* a cor ambiente global */
   bool blend_std;                 /* mistura padrão (alfa da fonte e 1 - alfa, equação soma) ligada: permite atalhos para alfa 0 e 255 */
   uint32_t frags; /* estatísticas desde a última transferência de exibição (traço) */
+  uint64_t tot_frags, tot_draws; /* totais da execução (--tempos) */
 } Pica;
 
 float f24_to_f32(uint32_t v);

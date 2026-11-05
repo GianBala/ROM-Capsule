@@ -377,6 +377,9 @@ M = [
  ('srv-notificacao-referencia-do-motor', 'src/services.c', '    kobj_keep(&n->srv_notif_event, e);\n', '    n->srv_notif_event = e;\n'),
  ('gsp-evento-referencia-do-motor', 'src/services.c', '    kobj_keep(&n->gsp_event, ev);\n', '    n->gsp_event = ev;\n'),
  ('dsp-pipe-evento-referencia-do-motor', 'src/services.c', '    if (ch < 4) kobj_keep(&n->dsp_pipe_ev[ch], ev);\n', '    if (ch < 4) n->dsp_pipe_ev[ch] = ev;\n'),
+ ('kernel-agenda-rodizio-por-fatia', 'src/kernel.c', '      ran = true;\n      if (t->cpu.fault) {', '      t->rr = ++n->rr_counter;\n      ran = true;\n      if (t->cpu.fault) {'),
+ ('kernel-agenda-acordar-na-frente', 'src/kernel.c', '  t->rr = ++n->rr_counter; /* a thread que acorda vai para o fim da fila', '  /* a thread que acorda vai para o fim da fila'),
+ ('kernel-agenda-dormir-zero-nao-cede', 'src/kernel.c', 'if (ns <= 0) { t->rr = ++n->rr_counter; CPU_STOP(c); break; }', 'if (ns <= 0) { CPU_STOP(c); break; }'),
  ('gpu-sem-framebuffer', 'src/gpu.c', 'if (screen < 0 || screen > 1 || !n->fb[screen].valid) return false;', 'if (screen < 0 || screen > 1) return false;'),
  # ---- pica.c
  ('pica-lista-alinhamento', 'src/pica.c', 'if (extra & 1) i++;', ''),

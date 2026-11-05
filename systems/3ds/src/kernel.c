@@ -77,6 +77,7 @@ static void obj_take(KObj *o, Thread *t) {
 
 static void wake(N3DS *n, Thread *t, uint32_t result, int index) {
   t->state = TS_READY;
+  t->rr = ++n->rr_counter; /* a thread que acorda vai para o fim da fila da sua prioridade (rr é a posição na fila) */
   t->wake_at = NEVER;
   t->cpu.r[0] = result;
   t->cpu.r[1] = (uint32_t)index;
@@ -313,7 +314,8 @@ void kernel_run(N3DS *n, uint64_t cycles) {
       n->running = t;
       cpu_run(&t->cpu, (int64_t)slice);
       n->running = NULL;
-      t->rr = ++n->rr_counter;
+      /* Sem rodízio por fatia: a thread que continua pronta mantém o lugar na frente da fila da sua prioridade e só cede a uma de prioridade melhor, ou quando espera, dorme zero ou sai.
+       * É assim no Azahar (que não divide o tempo entre threads de mesma prioridade) e o X depende disso: com rodízio, a thread de polling é revezada com as irmãs e a abertura trava. */
       ran = true;
       if (t->cpu.fault) {
         static const char *K[] = {"", "acesso a memória inválido", "busca de instrução em página inválida", "instrução indefinida", "instrução não suportada"};

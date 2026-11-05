@@ -887,6 +887,51 @@ static void test_services(void) {
     n->nmiss = 0;
   }
 
+  /* ---- kernel: o agendamento é cooperativo por prioridade, como no Azahar. A thread que continua pronta só cede a outra de prioridade melhor, ou quando espera, dorme zero ou sai; a que acorda vai
+   * para o fim da fila da sua prioridade. O X depende disso: com rodízio por fatia a thread de polling era revezada com as irmãs e a abertura travava depois de "We live together". Cada thread
+   * roda um laço curto que conta numa palavra da memória, e o que importa é quem conseguiu contar. */
+  {
+    enum { CODE = 0x0B050000, CNT = 0x0B051000 };
+    static uint8_t sbuf[0x2000] __attribute__((aligned(4096)));
+    mem_map(n, CODE, sbuf, sizeof sbuf, PERM_R | PERM_W | PERM_X);
+    static const uint32_t SPIN[] = {0xE1A04000, 0xE5942000, 0xE2822001, 0xE5842000, 0xEAFFFFFB};                 /* mov r4, r0; laço: ldr, add, str, b (conta sem parar) */
+    static const uint32_t YIELD[] = {0xE1A04000, 0xE5942000, 0xE2822001, 0xE5842000, 0xE3A00000, 0xE3A01000, 0xEF00000A, 0xEAFFFFF8}; /* conta e dorme zero (cede a vez) */
+    static const uint32_t NAP[] = {0xE1A04000, 0xE5942000, 0xE2822001, 0xE5842000, 0xE3A00801, 0xE3A01000, 0xEF00000A, 0xEAFFFFF8};   /* conta e dorme 65 microssegundos */
+    memcpy(sbuf + 0x000, SPIN, sizeof SPIN);
+    memcpy(sbuf + 0x100, YIELD, sizeof YIELD);
+    memcpy(sbuf + 0x200, NAP, sizeof NAP);
+    memcpy(sbuf + 0x300, NAP, sizeof NAP);
+    uint32_t main_state = (uint32_t)n->thread[0].state;                                                       /* a thread principal do contêiner sintético fica fora da disputa */
+    n->thread[0].state = TS_WAIT;
+    n->thread[0].wake_at = ~(uint64_t)0;
+    uint32_t cnt[6];
+    #define SCHED(code_off, slot, prio) kernel_create_thread(n, CODE + (code_off), CNT + 4 * (slot), VA_STACK_TOP, (prio), 0)
+    #define SCHED_RUN() do { memset(sbuf + 0x1000, 0, 0x100); kernel_run(n, 3000000); memcpy(cnt, sbuf + 0x1000, sizeof cnt); } while (0)
+    #define SCHED_FREE(t) do { if ((t) && (t)->obj) { free((t)->obj); (t)->obj = NULL; } if (t) { (t)->used = false; (t)->state = TS_DEAD; n->tls_used[((t)->tls_va - VA_TLS) / TLS_SLOT] = 0; } } while (0)
+    Thread *ta, *tb, *tc;
+    ta = SCHED(0x000, 0, 0x30); tb = SCHED(0x000, 1, 0x30);
+    SCHED_RUN();
+    CHECK(cnt[0] > 1000 && cnt[1] == 0, "kernel: duas threads de mesma prioridade que não esperam: a primeira roda e a segunda não recebe fatia (contagens %u e %u)", cnt[0], cnt[1]);
+    SCHED_FREE(ta); SCHED_FREE(tb);
+    ta = SCHED(0x100, 0, 0x30); tb = SCHED(0x100, 1, 0x30);
+    SCHED_RUN();
+    CHECK(cnt[0] > 100 && cnt[1] > 100 && (cnt[0] > cnt[1] ? cnt[0] - cnt[1] : cnt[1] - cnt[0]) <= 1, "kernel: dormir zero cede a vez à outra thread de mesma prioridade (contagens %u e %u)", cnt[0], cnt[1]);
+    SCHED_FREE(ta); SCHED_FREE(tb);
+    ta = SCHED(0x000, 0, 0x30); tb = SCHED(0x000, 1, 0x30); tc = SCHED(0x200, 2, 0x20);
+    SCHED_RUN();
+    CHECK(cnt[2] > 5 && cnt[0] > 1000 && cnt[1] == 0, "kernel: uma thread melhor que acorda interrompe a primeira, que volta na frente da irmã (contagens %u, %u e %u)", cnt[0], cnt[1], cnt[2]);
+    SCHED_FREE(ta); SCHED_FREE(tb); SCHED_FREE(tc);
+    tc = SCHED(0x300, 2, 0x30); ta = SCHED(0x000, 0, 0x30);
+    SCHED_RUN();
+    CHECK(cnt[2] == 1 && cnt[0] > 1000, "kernel: a thread que acorda de uma espera vai para o fim da fila e não interrompe a de mesma prioridade que está rodando (contagens %u e %u)", cnt[2], cnt[0]);
+    SCHED_FREE(ta); SCHED_FREE(tc);
+    #undef SCHED
+    #undef SCHED_RUN
+    #undef SCHED_FREE
+    n->thread[0].state = (int)main_state;
+    n->thread[0].wake_at = ~(uint64_t)0;
+  }
+
   /* ---- idioma do console (--lang): o bloco 0x000A0002 do cfg:u */
   {
     KObj *cf = conn(n, "cfg:u");

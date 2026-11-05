@@ -302,8 +302,12 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
   X, mais o `input_test`), abre as 8 ROMs reais e **as 24 capturas saem idênticas à base do Windows**. O SDL2 vem compilado do código-fonte oficial, só com drivers `dummy` e sem root (`sdl2-linux-local.sh`). O motor lê a ROM por
   `fopen`/`fseeko` de 64 bits, sem `mmap`. **Falta:** janela e som de verdade em Linux (precisam do `libsdl2-dev` e de um servidor gráfico), os controles, o AppImage, e resolver o `pkg-config` ausente (o `Makefile` aceita
   `SDL="..."` na linha de comando como contorno). A ordem de bytes continua implícita (o motor assume little-endian).
-- ☐ **P1 – AppImage dos 8 jogos** (`make appimages`): hoje o `Makefile` pula o 3DS (`GAMES_PKG`). Cortar o preenchimento final da ROM ao embutir,
-  squashfs/zstd, o jogo lê direto do arquivo montado; testar o tempo de abertura e o tamanho final.
+- ◐ **P1 – AppImage dos 8 jogos** (`make appimages-3ds`; 5/11/2026): **só o do X foi montado e testado.** No WSL (Ubuntu 24.04, sem `sudo` e sem FUSE: o `appimagetool` rodou com `APPIMAGE_EXTRACT_AND_RUN=1`, o SDL2
+  compartilhado foi compilado do código-fonte oficial no diretório do usuário e um `pkg-config` de mentira devolveu as flags) o `common/scripts/appimage.sh X` levou **59 s** e gerou **1,37 GB** para a imagem inteira de
+  2 GiB (squashfs/zstd, a imagem inteira, sem cortar o preenchimento do fim). O AppImage, aberto com `--appimage-extract-and-run` e `--headless`, **deu a mesma captura do quadro 299 que o Windows** (SHA-256
+  `d561b6b4…`), achou a ROM em `usr/share/pokex/rom.3ds` e criou o save e os arquivos de integração no `HOME` pedido. O alvo `make appimages-3ds` (os 8) existe, e só a simulação com `make -n` foi conferida.
+  **Falta:** montar e abrir os outros sete (a tentativa de montar os oito de uma vez foi interrompida quando o sistema ficou com pouca memória e não foi repetida), abrir com FUSE de verdade (a ROM lida direto do squashfs
+  montado: o tempo de abertura e a leitura aleatória de 2 a 4 GiB não foram medidos), e o AppImage numa máquina Linux de verdade, com janela e som.
 - ◐ **P1 – `.exe` do Windows dos 8 jogos** (`make windows-exes-3ds`; 5/11/2026): **o essencial está feito.** O `.exe` leva a ROM cortada na última partição do NCSD
   (de 1,71 a 3,49 GiB, conforme o jogo) e o motor lê direto de dentro dele (`--rom-offset` e `--rom-size`; o `winpack.c` não extrai nada). Testado com o X e com o Sun
   (3,04 GiB, posições acima de 2^31): a captura do último quadro tem o **mesmo SHA-256** da execução direta da ROM, e o save do X também. **Falta:** empacotar e abrir

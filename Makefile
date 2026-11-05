@@ -3,7 +3,8 @@
 #   make GAME=Red run         compila e abre (ROM=arquivo e ARGS="--scale 3" são opcionais)
 #   make GAME=Red appimage    monta Pokemon-Red/dist/PokemonRed.AppImage (com a ROM embutida; uso pessoal, não distribua)
 #   make GAME=Red icon        refaz o ícone a partir de assets/<bin>-src.png
-#   make appimages            os AppImages de todos os jogos
+#   make appimages            os AppImages de todos os jogos (menos os de 3DS)
+#   make appimages-3ds        os AppImages dos 8 jogos de 3DS (alguns GB cada: a ROM comprimida em squashfs/zstd)
 #   make GAME=Red windows     monta Pokemon-Red/dist/PokemonRed.exe (Windows; com a ROM embutida, uso pessoal, não distribua); precisa do MinGW-w64
 #   make windows-exes         os .exe de todos os jogos (menos os de 3DS)
 #   make windows-exes-3ds     os .exe dos 8 jogos de 3DS (de 1,7 a 3,5 GiB cada; o .exe lê a ROM de dentro de si, sem extrair)
@@ -20,7 +21,7 @@ SDL     := $(shell pkg-config --cflags --libs sdl2)
 PYTHON  ?= python3
 SYSTEMS := gb gbc gba nds 3ds
 GAMES   := $(sort $(patsubst Pokemon-%/game.conf,%,$(wildcard Pokemon-*/game.conf)))
-# os jogos de 3DS ficam fora dos alvos agregados: cada .exe tem de 1,7 a 3,5 GiB (a ROM cortada na última partição); `make windows-exes-3ds` monta os oito
+# os jogos de 3DS ficam fora dos alvos agregados: cada .exe tem de 1,7 a 3,5 GiB (a ROM cortada na última partição) e cada AppImage alguns GB; `make windows-exes-3ds` e `make appimages-3ds` montam os oito
 GAMES_3DS := $(sort $(patsubst Pokemon-%/game.conf,%,$(shell grep -l '^SYSTEM=3ds' Pokemon-*/game.conf)))
 GAMES_PKG := $(filter-out $(GAMES_3DS),$(GAMES))
 
@@ -155,8 +156,10 @@ all-games:
 	@for g in $(GAMES); do $(MAKE) --no-print-directory GAME=$$g build || exit 1; done
 appimages:
 	@for g in $(GAMES_PKG); do common/scripts/appimage.sh $$g || exit 1; done
+appimages-3ds:
+	@for g in $(GAMES_3DS); do common/scripts/appimage.sh $$g || exit 1; done
 windows-exes:
 	@for g in $(GAMES_PKG); do common/scripts/windows.sh $$g || exit 1; done
 windows-exes-3ds:
 	@for g in $(GAMES_3DS); do common/scripts/windows.sh $$g || exit 1; done
-.PHONY: windows windows-exes windows-exes-3ds build-win test test-roms fuzz-clock capturas capturas-3ds docs-check all-games appimages build run appimage icon icon-check test-sys test-roms-sys fuzz-clock-sys e2e-perfil e2e-link e2e
+.PHONY: windows windows-exes windows-exes-3ds build-win test test-roms fuzz-clock capturas capturas-3ds docs-check all-games appimages appimages-3ds build run appimage icon icon-check test-sys test-roms-sys fuzz-clock-sys e2e-perfil e2e-link e2e

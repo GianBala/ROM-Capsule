@@ -345,7 +345,7 @@ blocos 8x8); `ldr:ro` com as relocações também na cópia original do segmento
 - Referência de pixels e de som contra o Citra: o core libretro precisa de contexto OpenGL, que o harness de teste ainda não cria. O critério de
   "0 pixels de diferença" do plano **não foi medido**; o renderizador de software e o do Citra (OpenGL) nem teriam como bater bit a bit.
 - Efeitos do DSP (reverb, atraso, compressor) e AAC; câmera, microfone, giroscópio, acelerômetro, StreetPass e Wi-Fi.
-- Linux: o aplicativo compila e roda em modo `--headless` (GCC 13 no WSL, com o SDL2 compilado localmente só com drivers `dummy`; 24 capturas idênticas às do Windows, ASan, UBSan e TSan limpos; veja "Testes e como rodar"). **Não existe** janela nem som de verdade em Linux (não conferidos) nem o AppImage.
+- Linux: o aplicativo compila e roda em modo `--headless` (GCC 13 no WSL, com o SDL2 compilado localmente só com drivers `dummy`; 24 capturas idênticas às do Windows, ASan, UBSan e TSan limpos; veja "Testes e como rodar"). **Não foram conferidos** janela e som de verdade em Linux; o AppImage só foi montado para o X (veja "Empacotamento").
 - AppImage dos jogos de 3DS (`make appimages` e `make capturas` pulam o 3DS). O `.exe` do Windows existe, mas só dois dos oito foram empacotados e abertos (veja "Empacotamento").
 - CPU: 1,2 a 1,3x um núcleo do 3DS (meta de 1,5x não atingida).
 
@@ -361,11 +361,11 @@ blocos 8x8); `ldr:ro` com as relocações também na cópia original do segmento
 | 5 | som (DSP em alto nível) | **parcial**: sem efeitos e sem AAC; **nunca ouvido com a música de um jogo** (só testes sintéticos) |
 | 6 | frontend: janela, controles, toque, menu, configurações, save | **feita**; testada por `input_test` (sem janela de verdade: driver de vídeo `dummy`) |
 | 7 | compatibilidade jogo a jogo (X, Y, OR, AS, S, M, US, UM) | **parcial**: todos na seleção de idioma; Sun parada numa cena cinza |
-| 8 | AppImage e `.exe`, capturas, mutações comuns, sanitizadores | **parcial**: `.exe` do Windows (X e Sun testados), capturas por cena (também em Linux, idênticas), mutações, UBSan, e ASan, LeakSanitizer e TSan em Linux; falta o AppImage |
+| 8 | AppImage e `.exe`, capturas, mutações comuns, sanitizadores | **parcial**: `.exe` do Windows (X e Sun testados), capturas por cena (também em Linux, idênticas), mutações, UBSan, e ASan, LeakSanitizer e TSan em Linux; o AppImage do X foi montado e abre em Linux, faltam os outros sete e a abertura com FUSE |
 
 ## Empacotamento
 
-As ROMs têm de 2 a 4 GiB. O AppImage vai comprimir (squashfs com zstd) e o jogo lê direto do arquivo montado (**não feito**: o aplicativo já compila e roda em Linux, mas o AppImage precisa do `appimagetool` e de FUSE, que não foram tentados).
+As ROMs têm de 2 a 4 GiB. O AppImage vai comprimir (squashfs com zstd) e o jogo lê direto do arquivo montado (**feito só para o X**, em 5/11/2026: 59 s e 1,37 GB para a imagem de 2 GiB, a captura do quadro 299 igual à do Windows com `--appimage-extract-and-run`; os outros sete e a abertura com FUSE não foram feitos).
 
 **`.exe` do Windows (feito em 5/11/2026).** Ele não extrai nada: o `windows.sh` embute só a parte da imagem até o fim da última partição da tabela do NCSD (o preenchimento
 depois dela fica de fora; os oito `.exe` ficam entre 1,71 e 3,49 GiB) e a identificação do trailer é o SHA-256 do cabeçalho de 16 KiB mais o tamanho, sem ler os gigabytes. Ao abrir,

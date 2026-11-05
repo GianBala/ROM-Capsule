@@ -124,6 +124,38 @@ indireta por instrução) e o `cpsr` em memória. O que falta, em ordem: medir c
 uma tabela de despacho do Thumb, detectar laços de espera para não gastar ciclos neles e, só então, decidir sobre um JIT. O teste só falha abaixo
 de 30 MIPS (para pegar uma regressão grosseira), não impõe a meta.
 
+### Tempo por quadro e para onde ele vai (`--tempos`, 5/11/2026)
+
+`--headless --tempos` mede cada quadro com o relógio monotônico do SDL e imprime a média, a mediana, o p95, o p99 e o máximo, a divisão entre os comandos GX (a GPU em software), o DSP e o resto (CPU e
+serviços), a média por faixa de 500 quadros e o que o jogo segura no fim (handles, threads e páginas da FCRAM). Os 8 jogos, 1.500 quadros cada, relógio fixo, 8 threads de rasterização, neste PC
+(AMD Ryzen 7 5800X3D, 8 núcleos e 16 threads; Windows, GCC do MinGW-w64 com `-O2`), sem janela, sem saída de som e sem esperar o vsync:
+
+| Jogo | média (ms) | quadros/s | mediana | p95 | p99 | máximo | GPU | CPU e serviços | DSP |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| X | 44,8 | 22,3 | 44,7 | 48,2 | 52,5 | 58,2 | 98% | 2% | 0% |
+| Y | 44,5 | 22,5 | 44,5 | 48,1 | 51,5 | 60,9 | 98% | 2% | 0% |
+| Omega Ruby | 35,8 | 27,9 | 35,7 | 38,4 | 40,5 | 44,3 | 97% | 3% | 0% |
+| Alpha Sapphire | 36,6 | 27,3 | 36,5 | 39,8 | 42,4 | 51,6 | 97% | 3% | 0% |
+| Sun | 22,5 | 44,4 | 5,4 | 47,8 | 49,9 | 53,6 | 95% | 4% | 0% |
+| Moon | 22,6 | 44,2 | 5,8 | 48,0 | 50,0 | 56,8 | 96% | 4% | 0% |
+| Ultra Sun | 29,6 | 33,8 | 10,5 | 62,4 | 65,0 | 74,1 | 96% | 3% | 0% |
+| Ultra Moon | 29,6 | 33,8 | 10,1 | 62,6 | 65,3 | 74,5 | 96% | 3% | 0% |
+
+Tempo real são 16,7 ms por quadro (60 quadros/s): **nenhum dos 8 chega lá nas cenas 3D** (a mediana do Sun, do Moon e dos Ultra, 5 a 10 ms, é das cenas leves; o p95 de 48 a 63 ms é das pesadas).
+**O gargalo é a rasterização em software**: de 95% a 98% do tempo está nos comandos GX, e o DSP não chega a 1%; a CPU interpretada, nessas aberturas, quase não pesa (o jogo passa a maior parte do quadro
+esperando). Isto vale para as primeiras cenas, não para uma partida inteira. "GPU" é tempo de relógio dentro dos comandos GX, inclusive a espera pelas threads de rasterização.
+Por faixa de 500 quadros a média ficou entre 44,2 e 45,2 ms (X e Y), 35,7 e 36,8 (Omega Ruby e Alpha Sapphire), 21,5 e 23,1 (Sun e Moon) e 28,2 e 30,3 (Ultra Sun e Ultra Moon): nos quatro últimos a primeira faixa é cerca
+de 7% mais leve e as duas seguintes são iguais; a parcela da GPU fica entre 94% e 98% em todas. Ao fim, os jogos seguram 39 a 40 handles e 9 a 11 threads, e a FCRAM da aplicação está quase cheia
+(X, Y, Omega Ruby e Alpha Sapphire: 62,9 a 63,2 MiB de 64; Sun, Moon e os Ultra: 76,2 a 77,2 MiB de 80), o que é o jogo reservando a memória que pede, não um vazamento.
+
+**Rodada longa (12.000 quadros, 3 min 20 s de jogo; o botão A a cada 400 quadros, relógio fixo).** O Sun levou 183 s (média 15,3 ms, p95 45,9, p99 48,0) e o X, 356 s (média 29,6 ms, p95 55,0, p99 65,3, máximo 100,9).
+O tempo por quadro acompanha a cena e **não tem tendência de alta**: no X cai de 43 ms na abertura para 27,2 ms e fica nisso de cerca do quadro 4.000 até o 12.000 (8.000 quadros com a mesma média, por faixa de 500); no Sun
+oscila de 8,8 a 22,8 ms conforme a cena (8,8 a 10 ms entre os quadros 2.000 e 7.000, 22,7 ms de 8.500 em diante). Ao fim do X: 44 handles (39 aos 1.500 quadros), 9 threads vivas e **55 mortas ainda na tabela** (a vaga de
+uma thread morta só é reciclada quando falta vaga, em `kernel_create_thread`; uma primeira versão do relatório contava as mortas como vivas e mostrava 64, o `MAX_THREADS`, o que não é vazamento) e 62,9 MiB de FCRAM (igual aos
+1.500 quadros). Ao fim do Sun: 41 handles (40), 11 threads e 77,2 MiB (iguais). **Nada cresce sem parar nesses 12.000 quadros.** Dois pontos ficam abertos: depois do quadro 4.000 o X passa a gastar cerca de 50% do quadro em CPU
+e serviços (contra 2% na abertura), e **não conferi o que está na tela** nem por que; e o Sun passa a 22,7 ms constantes de 8.500 em diante, também sem conferir a cena. **Limites:** 3 min 20 s não são as horas que o item pede,
+só o X e o Sun foram rodados, e os contadores de 32 bits (tick e relógio) não foram levados perto do estouro.
+
 ### Serviços (fase 3, em andamento)
 
 Resultados de comando e formatos da documentação pública (3dbrew), conferidos na prática: **o que cada jogo pede e o que faz com a resposta
@@ -346,11 +378,28 @@ no `Makefile`), porque cada `.exe` tem alguns gigabytes.
 - **Não verificado:** os outros seis jogos empacotados (o Ultra Sun e o Ultra Moon, os maiores, ficam em 3,48 e 3,49 GiB), abrir o `.exe` com janela de verdade por duplo clique,
   SmartScreen e antivírus com um PE desse tamanho, e o pareamento do `--integrate` com a pasta do Menu Iniciar do usuário (não rodado de propósito: criaria atalhos reais).
 
+## Licença e conteúdo proibido (levantamento de 5/11/2026)
+
+Feito por busca de texto no que o git versiona (`git ls-files` e `git grep`), não por revisão jurídica nem por comparação de similaridade de código:
+
+- **Nenhum arquivo da Nintendo ou de jogo.** Não há ROM, imagem de cartucho, CIA, 3DSX ou CXI, nem extensão de chave, firmware ou boot ROM entre os arquivos versionados; `git grep` não acha nomes de chave
+  (`keyX`, `keyY`, `normalkey`, `boot9`, `otp`, `movable.sed`) nem constante hexadecimal de 128 bits no motor e no código comum; o motor **recusa** imagem criptografada, então não precisa de chave. Também não há
+  captura de tela nem áudio fora das pastas de ícones; o que se guarda das capturas são só os hashes (`docs/referencia/SHA256SUMS-3ds`).
+- **Fonte e arquivos de sistema são nossos.** A fonte do sistema (BCFNT) é uma fonte mínima montada em código (`build_min_bcfnt`, em `services.c`), e os RomFS dos títulos de sistema são sintéticos, montados
+  em `romfs_build.c` e `services.c`. O maior arquivo do 3DS, `tests/engine_progs.h` (1,1 MB), é gerado por `scripts/gen-test-progs.py`, que é nosso.
+- **O que o `.gitignore` bloqueia:** `/3ds/`, `rom/`, `dist/`, `build/`, `*.3ds`, `*.cia`, `*.cci`, `*.3dsx`, `*.exe`, `*.AppImage` e os saves; `git check-ignore` confirma para `3ds/Pokemon X (USA).3ds`,
+  `Pokemon-X/rom/*.3ds` e `Pokemon-X/dist/PokemonX.exe`.
+- **Citra e Azahar.** São 8 menções em 4 arquivos do motor (`pica_light.c`, `ro.c`, `services.c`, `sys.c`), todas descrevendo comportamento ou valores observados ("medido", "como no Citra", "o Citra devolve"); nenhuma
+  cita função, arquivo ou trecho do código deles. Nenhum comentário diz ter medido em aparelho de verdade (a única ocorrência de "aparelho" é a máscara de botões em `machine.h`). A regra do projeto continua a de
+  [decisoes.md](../decisoes.md): reimplementar o comportamento medido, sem portar código.
+- **Não resolvido:** o projeto continua **sem arquivo `LICENSE`** (decisão adiada desde a análise do melonDS), os ícones são a arte de capa dos jogos, como nos outros 20, e uma revisão humana da origem de cada trecho
+  não foi feita.
+
 ## Testes e como rodar
 
 ```sh
-make test SYS=3ds                       # engine_test (2.332 programas e as demais verificações: 14.148 sem ROM de jogo) e input_test (precisa do SDL2)
-common/scripts/mutation-check.py 3ds    # verificação por mutação (606 defeitos plantados; veja abaixo o que foi repetido)
+make test SYS=3ds                       # engine_test (2.332 programas e as demais verificações: 14.152 sem ROM de jogo) e input_test (precisa do SDL2)
+common/scripts/mutation-check.py 3ds    # verificação por mutação (621 defeitos plantados; veja abaixo o que foi repetido)
 sh systems/3ds/scripts/cobertura.sh     # cobertura de linhas e de ramos por módulo, medida pelo engine_test com o gcov (veja "Cobertura de testes")
 sh systems/3ds/scripts/ubsan.sh         # engine_test com o UBSan (comportamento indefinido); no MinGW-w64 roda em modo armadilha e traduz o endereço (detalhes em nintendo-3ds-pendencias.md)
 python3 systems/3ds/scripts/gen-test-progs.py   # só se mudar os programas (precisa de keystone-engine)
@@ -364,6 +413,6 @@ ligada, que desliga o atalho do combinador, e então nenhum teste exercitava o a
 mutações do catálogo de então (534 do motor e 63 comuns; cerca de 6 horas): **596 pegas, nenhum escape e uma recusada** (`ro-copia-dados`, que apontava para o texto do `LoadCRO` reescrito quando corrigi o
 deslocamento dos dados: reescrita e pega). Os prefixos acrescentados depois da primeira rodada (`cg-`, `sat-`, `simd-`, `thumb-`, `svc-`, `vfpd-`, `y2r-`, `ro-`, `gpu-`, `save-`, `mistura-`, `logica-`,
 `alfa-teste-`, `mascara-cor-`, `estencil-`, `profundidade-`, `combinador-`, `etc1-`, `alvo-` e `borda-`) entraram nela; as 9 mutações `raster-` vieram depois da cópia e foram rodadas por filtro, **todas pegas**.
-Hoje o catálogo tem **606** (543 do motor e 63 comuns) e **a rodada completa não foi repetida com as nove últimas juntas**. `main.c` e `layout.c` do 3DS ainda não têm mutações próprias. **Cuidado no Windows:** o `mutation-check.py` precisa de caminho absoluto (um caminho relativo resolve contra o processo pai), e o `input_test` precisa do SDL2 (`pkg-config`), que o ambiente Windows do projeto não tem: lá ele foi compilado à mão com as flags do SDL2 do MinGW.
+Hoje o catálogo tem **621** (558 do motor e 63 comuns) e **a rodada completa não foi repetida com as 24 últimas juntas** (as 9 `raster-` e as 15 novas `gpu-` da transferência de exibição e da cópia de textura, todas pegas por filtro). `main.c` e `layout.c` do 3DS ainda não têm mutações próprias. **Cuidado no Windows:** o `mutation-check.py` precisa de caminho absoluto (um caminho relativo resolve contra o processo pai), e o `input_test` precisa do SDL2 (`pkg-config`), que o ambiente Windows do projeto não tem: lá ele foi compilado à mão com as flags do SDL2 do MinGW.
 
 O `engine_test` confere também as ROMs reais **se** estiverem em `Pokemon-<Jogo>/rom/<arquivo do game.conf>`; sem elas, pula essa parte e diz quantas conferiu.

@@ -35,7 +35,7 @@ Os campos `ID`, `DIR` e `APPIMAGE` existem desde as primeiras versões e **não 
 
 Os 8 jogos de 3DS (X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun e Ultra Moon) têm a pasta, o `game.conf`, o ícone e a ROM conferida (`SYSTEM=3ds`) e,
 desde 29/10/2026, **abrem no motor, passam da seleção de idioma, gravam o save e chegam à primeira cena, mas nenhum passa dela** (e a música sai muda: falta o
-decodificador de AAC). **Ainda não há AppImage nem `.exe` deles.** As fichas estão na seção "Nintendo 3DS" abaixo; a lista do que falta está em
+decodificador de AAC). **Ainda não há AppImage deles; o `.exe` do Windows existe (`make windows-exes-3ds`, a ROM é lida de dentro do arquivo) e foi testado com o X e o Sun.** As fichas estão na seção "Nintendo 3DS" abaixo; a lista do que falta está em
 [sistemas/nintendo-3ds-pendencias.md](sistemas/nintendo-3ds-pendencias.md), e identidade, tamanhos e o resto em [sistemas/nintendo-3ds.md](sistemas/nintendo-3ds.md#os-jogos).
 As seções de identidade, de ROMs e de critérios valem para os 20 jogos dos outros sistemas; os de 3DS têm a ficha própria abaixo.
 
@@ -196,6 +196,26 @@ Os oito usam o mesmo motor (HLE do Horizon, ARM11 em interpretador, PICA200 em s
 para comparar é o Azahar 2126.2, **que ainda não foi usada para comparar imagem nem som**: tudo abaixo é o que se viu no próprio motor, em modo sem janela, com capturas conferidas a olho.
 Vale para os oito: abrem a ROM descriptografada, passam da seleção de idioma, gravam o save e entram na primeira cena; `--lang` muda o idioma do console (conferido no X: com `fr` as falas saem
 em francês); **sem música** (o AAC devolve silêncio); **não verificado**: criar personagem, entrar no mundo, andar, batalhar, salvar e continuar de verdade.
+
+### Painel de status do 3DS (5/11/2026)
+
+Cada célula diz o que se **viu em captura do próprio motor** (sem janela, conferida a olho; não há comparação com o Azahar). ✔ visto; ◐ visto só em parte; ✖ defeito conhecido; — não alcançado,
+portanto **não verificado**. Os hashes de 3 capturas por jogo estão em `docs/referencia/SHA256SUMS-3ds` (`systems/3ds/scripts/capturas.sh` confere).
+
+| Jogo | Abre e chega ao idioma | Abertura e título | Nome do jogador | Andar pelo mundo | Batalha | Menu do jogo | Salvar e continuar de verdade |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| X | ✔ | ◐ para depois de "We live together…"; fundo do título preto | — | — | — | — | — |
+| Y | ✔ | ◐ como o X (não conferido à parte) | — | — | — | — | — |
+| Omega Ruby | ✔ | ◐ caixa de diálogo e logo; cena 3D preta | — | — | — | — | — |
+| Alpha Sapphire | ✔ | ◐ como o Omega Ruby | — | — | — | — | — |
+| Sun | ✔ | ✔ cena do Professor Kukui | ✔ teclado na tela de baixo | — | — | — | — |
+| Moon | ✔ | ✔ como o Sun | ✔ como o Sun | — | — | — | — |
+| Ultra Sun | ✔ | ✔ como o Sun | ✔ como o Sun | — | — | — | — |
+| Ultra Moon | ✔ | ✔ como o Sun | ✔ como o Sun | — | — | — | — |
+
+Vale para todas as linhas: o motor grava o arquivo de save (a gravação atômica e a trava foram testadas), mas **gravar dentro do jogo e escolher "Continuar" não foi alcançado em nenhum**;
+a música sai muda (o AAC devolve silêncio); a janela do modelo 3D do Sun, Moon, Ultra Sun e Ultra Moon sai cinza; e o X anda a ~25 quadros/s (com o pool de threads), abaixo do tempo real.
+O Sun foi conferido até a pergunta da foto do Passaporte de Treinador; o Moon, o Ultra Sun e o Ultra Moon, até o nome do jogador.
 
 **Pokémon X.** O jogo de referência do 3DS no projeto (o motor foi desenvolvido com ele).
 - Verificado: a abertura com a bola de Poké, o chão em grade e as falas "Welcome to the world of Pokémon!", "I am Augustine Sycamore…", a pintura emoldurada e "We live together with these

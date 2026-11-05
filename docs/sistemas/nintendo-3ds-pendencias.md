@@ -33,8 +33,8 @@ Sem isso, os outros itens não têm como ser dados como prontos.
   o "37.365 pixels diferentes" da tela de idioma continua sendo só um teto.
 - ☐ **P1 – Referência de som.** Gravar o áudio do Azahar (loopback ou saída do DSP) em pontos fixos e comparar com `--wav` do nosso motor: RMS, pico,
   ausência de clipping e espectro por faixa (mesmo critério do DS).
-- ☐ **P1 – Painel de status em `docs/`**: tabela por jogo × cena (título, nova partida, controle do personagem, batalha, menu, salvar, continuar) com
-  "verificado / derivado do código / não verificado", como em `docs/jogos.md` para os outros sistemas.
+- ◐ **P1 – Painel de status em `docs/`** (5/11/2026): a tabela por jogo × cena está em [../jogos.md](../jogos.md#painel-de-status-do-3ds-5112026) (abre, abertura e título, nome do jogador, mundo, batalha,
+  menu, salvar e continuar), com "visto / parcial / defeito conhecido / não alcançado". **Falta:** preenchê-la de verdade, o que depende de passar da primeira cena em cada jogo (itens 1 e seguintes).
 
 ## 1. Cenas que hoje saem erradas (corrigir com o método do item 0)
 
@@ -112,8 +112,12 @@ Recursos ainda **não implementados** em `pica.c`/`gpu.c` (cada um precisa de te
   `IFU`, `CALL`/`CALLC`/`CALLU`, `LOOP` com `aL` (início e passo), `BREAK`, `BREAKC`, `JMPC`, `JMPU` (e o bit de inversão), `NOP` e `END`; 28 mutações `sh-*`.
   **Falta:** `LITP` (a implementação atual não foi conferida contra o console), a precisão float24 (hoje o interpretador usa `float` de 32 bits), NaN e infinito além do `0*inf`, `MOVA` com valores
   negativos e fora de faixa, o limite de profundidade das chamadas, a ordem das saídas (`outmap`) e a comparação com o Azahar.
-- ☐ **P1 – Transferência de exibição**: todos os formatos de entrada/saída, escala 1:1, 2:1 horizontal e 2:1 vertical (antialiasing do 3DS),
-  `flip`, conversão linear/Morton, cópia de textura (`TextureCopy`) com tamanhos e passos arbitrários.
+- ◐ **P1 – Transferência de exibição** (5/11/2026): **testada contra um modelo escrito à parte** (Morton escrito por entrelaçamento de bits, média por canal da caixa de pixels, canais curtos expandidos
+  repetindo os bits altos): 300 casos de dados aleatórios de semente fixa (5 formatos de entrada × 5 de saída × escala 1:1, 2:1 na horizontal e 2:1 nas duas direções × inversão × saída linear e em blocos),
+  comparados byte a byte, inclusive o que fica depois do fim da saída; a **cópia crua** (bit 3) também. O **`TextureCopy`** passou a tratar a cópia como um fluxo contínuo de `size` bytes (larguras e intervalos
+  diferentes na entrada e na saída; antes pulava o resto da linha mais larga) e tem o modelo de fluxo no teste (8 casos). 15 mutações `gpu-*` novas, todas pegas. **Falta:** conferir contra o Azahar o
+  arredondamento da média na redução (o modelo e o motor truncam), o tamanho copiado na cópia crua com dimensões diferentes, o valor 3 do campo de escala (tratado como 2:1 nas duas direções) e o `TextureCopy`
+  com tamanho que não fecha uma linha: o modelo vem da leitura da especificação pública, não de uma medição.
 - ☐ **P1 – 3D estereoscópico** (opcional, controle em 0 por decisão): garantir que `GSP` entrega o segundo framebuffer e que, com o controle 3D em 0, o
   jogo desenha uma só vez; não quebrar jogos que checam o `cfg`.
 - ◐ **P2 – Desempenho do rasterizador** (3/11/2026): **medido e melhorado em 14 a 18%** (conforme o estado da máquina), ainda longe do tempo real. Na abertura do X, uma thread, 70% do tempo é o pipeline de fragmentos e só 9% é a CPU do
@@ -185,7 +189,9 @@ Recursos ainda **não implementados** em `pica.c`/`gpu.c` (cada um precisa de te
 - ☐ **P2 – Desempenho da CPU**: hoje 1,2 a 1,3× um núcleo do 3DS (meta 1,5×, G1 não atingida). Plano: tabela de despacho do Thumb, detecção de
   laços de espera (`wfi`/`mcr` de espera de interrupção e laços curtos de teste de flag), `cpsr` em registrador local, cache de traduções de
   endereço; **só depois** avaliar JIT. Medir com o código real dos jogos (hoje o `bench_loop` é sintético).
-- ☐ **P2 – Medição de CPU por cena**: quanto de cada quadro vai em CPU, em GPU de software e em DSP, em cada jogo, para decidir onde otimizar.
+- ◐ **P2 – Medição de CPU por cena** (5/11/2026): `--headless --tempos` imprime a divisão do tempo entre CPU e serviços, GPU (comandos GX) e DSP, e a média por faixa de 500 quadros. Nos 8 jogos, nos 1.500
+  primeiros quadros: **GPU de 95% a 98%, CPU e serviços de 2% a 4%, DSP 0%** (tabela em [nintendo-3ds.md](nintendo-3ds.md#tempo-por-quadro-e-para-onde-ele-vai---tempos-5112026)). **Falta:** medir por cena
+  (a unidade hoje é uma faixa de quadros, não uma cena), separar a rasterização dos vértices e do combinador dentro da GPU e medir depois da primeira cena, que nenhum jogo passa.
 
 ## 5. Frontend, entrada e experiência
 
@@ -226,8 +232,8 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
 ## 6. Qualidade, testes e verificação (paridade com os outros motores)
 
 - ◐ **P0 – Rodada de mutação completa** (5/11/2026): a de 4/11 (429 mutações) achou 4 recusadas por texto desatualizado e 1 escape, todos corrigidos. **A de 5/11, com as 597 mutações do catálogo de então
-  (534 do motor e 63 comuns; cerca de 6 horas), deu 596 pegas, nenhum escape e uma recusada** (`ro-copia-dados`, texto reescrito por uma correção; já refeita e pega). O catálogo tem hoje **606** (543 do
-  motor e 63 comuns): as 9 mutações `raster-` vieram depois da cópia e foram pegas por filtro. **Falta:** repetir a rodada completa a cada mudança de código e criar mutações para `main.c` e `layout.c` do 3DS.
+  (534 do motor e 63 comuns; cerca de 6 horas), deu 596 pegas, nenhum escape e uma recusada** (`ro-copia-dados`, texto reescrito por uma correção; já refeita e pega). O catálogo tem hoje **621** (558 do
+  motor e 63 comuns): as 9 mutações `raster-` e as 15 novas `gpu-` vieram depois da cópia e foram pegas por filtro. **Falta:** repetir a rodada completa a cada mudança de código e criar mutações para `main.c` e `layout.c` do 3DS.
 - ◐ **P0 – `make test SYS=3ds` e `make test` (todos os sistemas) verdes** e `python common/scripts/verifica-docs.py` limpo antes de cada commit; os
   **60 hashes de `docs/referencia/SHA256SUMS`** dos outros motores continuam iguais (nada em `common/` pode mudar o comportamento dos outros sistemas).
   **Verificado em 5/11/2026:** `make test SYS=3ds` passa (o `engine_test` e o `input_test`, este com o SDL2 do MinGW-w64 e um `pkg-config` de mentira) e o `verifica-docs.py` está limpo.
@@ -240,7 +246,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
   e os quatro modos de arredondamento): **cerca de 1.960 dos 2.332 programas são aleatórios.** Processamento de dados com deslocamento e flags, multiplicações de 64 bits, **VFP de precisão simples e dupla**
   (+ - * /, VMLA e família, VNMUL, comparações, NaN quieto e sinalizador com e sem DN, operações inválidas, conversões, VLDM e VSTM), **carga e gravação** (LDR/STR de byte, meia palavra e palavra, com sinal,
   imediato e registrador deslocado, três modos de índice, LDM/STM nos quatro modos, e o equivalente em Thumb), SIMD paralelo, saturação (QADD a QDSUB, SSAT/USAT com deslocamento e `asr #32`, 16 bits, Q pegajoso) e
-  **Thumb** (ALU, deslocamentos por registrador, soma e subtração, registradores altos). **Todos passam: o modelo e o motor concordam, nenhum defeito do motor apareceu.** Cada lote tem mutações (hoje 606 no
+  **Thumb** (ALU, deslocamentos por registrador, soma e subtração, registradores altos). **Todos passam: o modelo e o motor concordam, nenhum defeito do motor apareceu.** Cada lote tem mutações (hoje 621 no
   catálogo, 101 delas dos lotes). **Falta:** instruções de coprocessador e de sistema em escala, o restante do VFP (vetores com `LEN` e `STRIDE`, flush-to-zero com subnormais, `VCVT` com ponto fixo) e a comparação com o
   Azahar (por RPC: escrever o código na memória, executar, ler os registradores).
 - ☐ **P1 – Programas de teste de terceiros** (3DSX/CXI de domínio público, versões fixadas por SHA-256, baixados por `scripts/fetch-3ds-tests.sh`, nunca
@@ -274,9 +280,13 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
   deve ser refeita lá); cobre só o começo de cada jogo (nenhum passa da primeira cena); **quatro das 24 imagens são pretas por inteiro** (X e Y no quadro 500, Omega Ruby e Alpha Sapphire no 1000), que ainda
   detectam mudança mas não dizem nada sobre o conteúdo; os gêmeos (X e Y, Sun e Moon, Ultra Sun e Ultra Moon) geram várias imagens idênticas. Depois de uma mudança que deva alterar o que o jogo desenha, a
   base é refeita de propósito e o motivo vai para a mensagem do commit.
-- ☐ **P2 – Teste de longa duração** (horas de jogo simulado): vazamento de memória/handles, estouro de contadores de 32 bits (tick, relógio),
-  crescimento das tabelas (threads, handles, objetos do kernel).
-- ☐ **P2 – Teste de estresse de desempenho**: tempo por quadro (média, p95, p99) por jogo/cena num PC de referência.
+- ◐ **P2 – Teste de longa duração** (5/11/2026): feitas duas rodadas de **12.000 quadros** (3 min 20 s de jogo) do Sun e do X com `--tempos`, o botão A a cada 400 quadros: o tempo por quadro não tem tendência de
+  alta, e ao fim o X tem 44 handles (39 aos 1.500 quadros), 9 threads vivas, 55 mortas na tabela e a mesma FCRAM; o Sun, 41 handles (40), 11 threads e a mesma FCRAM. Nada cresce sem parar. A busca achou que o relatório
+  contava thread morta como viva (64 = `MAX_THREADS`): as vagas mortas só são recicladas quando falta, então não é vazamento. **Falta:** horas de jogo simulado (não 3 min), os outros seis jogos, levar os contadores de
+  32 bits (tick, relógio) perto do estouro e entender por que o X gasta ~50% do quadro em CPU e serviços depois do quadro 4.000.
+- ◐ **P2 – Teste de estresse de desempenho** (5/11/2026): feito o tempo por quadro (média, mediana, p95, p99 e máximo) dos 8 jogos em 1.500 quadros, com 8 threads de rasterização, num PC só (Ryzen 7 5800X3D):
+  de **22,3 quadros/s (X) a 44,4 (Sun)** de média e p99 de 40 a 65 ms, ou seja, **abaixo do tempo real (16,7 ms) em todas as cenas 3D**. **Falta:** medir em outra máquina (a de referência), com janela e vsync, e depois
+  da primeira cena.
 
 ## 7. Portabilidade, empacotamento e entrega
 
@@ -306,10 +316,10 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
 - ☐ **P1 – Revisão de conformidade e de fidelidade** do 3DS no mesmo formato dos relatórios de `docs/` (`conformidade-*.md`,
   `revisao-fidelidade-*.md`), com evidências guardadas.
 - ☑ **P1 – `docs/defeitos-conhecidos.md` e `docs/limitacoes-e-futuro.md`** (3/11/2026: a seção "Nintendo 3DS" de defeitos conhecidos e a linha do 3DS na tabela de limitações; atualizar a cada mudança). Original: com o que ainda for limitação do 3DS.
-- ☐ **P2 – Política de licença**: reafirmar que nenhum código do Citra/Azahar foi copiado, só medido; revisar comentários que digam "medido no Citra".
-  O projeto ainda não tem `LICENSE`.
-- ☐ **P2 – Legal**: só ROMs descriptografadas do próprio usuário; nenhuma chave, firmware, fonte ou arquivo da Nintendo no repositório; a pasta `3ds/`
-  continua no `.gitignore`.
+- ◐ **P2 – Política de licença** (5/11/2026): levantamento por busca de texto feito: 8 menções ao Citra/Azahar em 4 arquivos do motor, todas descrevendo comportamento medido; nenhum comentário diz "medido no
+  aparelho" (detalhes em [nintendo-3ds.md](nintendo-3ds.md#licença-e-conteúdo-proibido-levantamento-de-5112026)). **Falta:** o projeto ainda não tem `LICENSE` e uma pessoa precisa revisar a origem de cada trecho.
+- ◐ **P2 – Legal** (5/11/2026): **conferido por busca de texto:** nenhuma ROM, chave, firmware, fonte da Nintendo, captura ou áudio no que o git versiona; o motor recusa imagem criptografada; a pasta `3ds/`
+  continua no `.gitignore` (e `git check-ignore` confirma). **Falta:** revisão jurídica, que não é coisa de código.
 
 ---
 

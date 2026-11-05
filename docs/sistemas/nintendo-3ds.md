@@ -206,7 +206,8 @@ Medido em 3/11/2026 (executável real em modo sem janela, A a cada 200 quadros, 
   `t6` (prio 36) espera a **interrupção 2 do DSP** (o motor a sinaliza a cada quadro de áudio de 4,1 ms, então é a espera normal do quadro seguinte, não prova nada); **`t66` (prio 48) está sempre "pronta", girando; `t67` e `t68` (prio 49) foram criadas
   e nunca rodaram** (`pc` na entrada `0x132AA4`, `lr=0`). Todas as que esperam estão em esperas comuns de serviço; **as suspeitas são só a `t66` e as duas sem CPU**. No quadro 1.400 (antes de a caixa de texto sumir) só
   existe a `t66`: `t67` e `t68` aparecem depois. As threads do X pedem o núcleo `-2` (o do processo, 0 no motor) e a `t6` pede o 0. Pista aberta: o que deveria tirar a `t66` do laço (a flag `[sl+0x6c]`) é, talvez,
-  trabalho das `t67` e `t68`, que ficam sem CPU por terem prioridade menor que a dela no mesmo núcleo; o experimento de dar fatia às threads famintas, feito antes, não destravou, então falta achar **quem** limpa essa flag.
+  trabalho das `t67` e `t68`, que ficam sem CPU por terem prioridade menor que a dela no mesmo núcleo; o experimento de dar fatia às threads famintas, feito antes, não destravou, então falta achar **quem** limpa essa flag. Outro teste, 5/11/2026: com **todas** as threads em "qualquer núcleo" (o motor tem dois núcleos e as famintas poderiam rodar em paralelo à `t66`; experimento
+  temporário, revertido), o X para no **mesmo quadro** (`e22c4887…`): o núcleo pedido não é a causa.
 
 **Próximos passos possíveis:** (1) obter uma captura de tela do Azahar na mesma cena (por exemplo, com o renderizador OpenGL e uma captura da janela ou do `--shot` dele, se houver); (2) achar o escritor dos bits de evento em `0x5AF192` (só se achou a função que os limpa, `0x127ACC`; o que os liga deve escrever por `strh`/`strex` ou por outro ponteiro); (3) comparar as threads criadas e as chamadas de serviço do X entre os dois motores.
 

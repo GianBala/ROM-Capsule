@@ -373,7 +373,12 @@ void kernel_svc(Cpu *c, uint32_t num) {
   if (num < 0x100) n->svc_calls[num]++;
   snprintf(n->creator, sizeof n->creator, "svc%02X", num);
   switch (num) {
-  case 0x01: res = svc_control_memory(c); break;
+  case 0x01: {
+    uint32_t a_op = c->r[0], a_a0 = c->r[1], a_a1 = c->r[2], a_sz = c->r[3], a_pm = c->r[4];
+    res = svc_control_memory(c);
+    if (n->trace_services) { fprintf(stderr, "[mem] t%d ControlMemory op=%u%s a0=%08X a1=%08X tamanho=%08X perm=%u -> r1=%08X res=%08X", t->id, a_op & 0xFF, (a_op & 0x10000) ? " linear" : "", a_a0, a_a1, a_sz, a_pm & 7, c->r[1], res); fputc(10, stderr); }
+    break;
+  }
   case 0x02: { /* QueryMemory: r2 = endereço; devolve base, tamanho, permissão, estado, flags */
     uint32_t a = c->r[2] & ~0xFFFu, pg = a >> PAGE_BITS;
     uint8_t p = n->perm[pg];

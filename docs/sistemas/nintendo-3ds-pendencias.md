@@ -77,8 +77,9 @@ Recursos ainda **não implementados** em `pica.c`/`gpu.c` (cada um precisa de te
 - ☐ **P1 – Névoa** (tabela de névoa, modo de profundidade, cor) e **gás** (modo de densidade e de cor).
 - ☐ **P1 – Sombras** (textura de sombra, projeção) e **cubemaps** / texturas de projeção (unidade de textura 3 com cubo e projeção).
 - ◐ **P0 – Abertura do X e do Y para** depois de "We live together…" (histórico em [nintendo-3ds.md](nintendo-3ds.md#travamento-da-abertura-do-x-e-do-y)): **causa achada e corrigida em 5/11/2026**: o motor
-  fazia rodízio entre threads de mesma prioridade e o Azahar não; com o agendamento cooperativo a abertura segue e o **X chega à tela de nome** (`DllStrInput`). 4 verificações e 3 mutações `kernel-agenda-*`. **Falta:**
-  conferir o Y à parte, seguir o X e o Y além do nome (criar o personagem, o mundo) e ver o efeito nos outros jogos além das capturas (nas 24 imagens, 18 ficaram iguais e 6 mudaram).
+  fazia rodízio entre threads de mesma prioridade e o Azahar não; com o agendamento cooperativo a abertura segue e o **X chega à tela de nome** (`DllStrInput`). 4 verificações e 3 mutações `kernel-agenda-*`. **Depois:** o X digita o nome, vê a fala da
+  porta e, no quadro 7.527, o motor parava por um defeito do `DisplayTransfer` com escala (a saída era o dobro do que o jogo reservava e zerava objetos vizinhos), **corrigido** (veja "Travamento" em nintendo-3ds.md);
+  hoje o X roda 12.000 quadros e termina numa **tela preta**. **Falta:** a tela preta depois da porta (a mesma classe do 3D preto do OR/AS), conferir o Y à parte e ver o efeito nos outros jogos além das capturas.
 - ◐ **P1 – Shader de geometria** (3/11/2026): a unidade própria, `SETEMIT`/`EMIT` (posição do vértice, flag de primitiva, inversão do sentido), os uniformes booleanos, inteiros e de ponto
   flutuante, a permutação de entrada e o modo ponto estão feitos (9 verificações e 12 mutações `gs-*`); com ele o Omega Ruby passa a desenhar o logo da abertura e a bola de Poké (o X e o Y também usam o modo ponto). **Falta:**
   os modos de primitiva variável e fixa (o hardware entrega os vértices em registradores de uniforme, como o `libctru` descreve; a aproximação atual provavelmente está errada e nenhum jogo os usou ainda),
@@ -122,7 +123,7 @@ Recursos ainda **não implementados** em `pica.c`/`gpu.c` (cada um precisa de te
   `IFU`, `CALL`/`CALLC`/`CALLU`, `LOOP` com `aL` (início e passo), `BREAK`, `BREAKC`, `JMPC`, `JMPU` (e o bit de inversão), `NOP` e `END`; 28 mutações `sh-*`.
   **Falta:** `LITP` (a implementação atual não foi conferida contra o console), a precisão float24 (hoje o interpretador usa `float` de 32 bits), NaN e infinito além do `0*inf`, `MOVA` com valores
   negativos e fora de faixa, o limite de profundidade das chamadas, a ordem das saídas (`outmap`) e a comparação com o Azahar.
-- ◐ **P1 – Transferência de exibição** (5/11/2026): **testada contra um modelo escrito à parte** (Morton escrito por entrelaçamento de bits, média por canal da caixa de pixels, canais curtos expandidos
+- ◐ **P1 – Transferência de exibição** (5/11/2026; **a dimensão de saída com escala é a de antes da redução, achada pelo X: a saída real é a metade em cada eixo reduzido**): **testada contra um modelo escrito à parte** (Morton escrito por entrelaçamento de bits, média por canal da caixa de pixels, canais curtos expandidos
   repetindo os bits altos): 300 casos de dados aleatórios de semente fixa (5 formatos de entrada × 5 de saída × escala 1:1, 2:1 na horizontal e 2:1 nas duas direções × inversão × saída linear e em blocos),
   comparados byte a byte, inclusive o que fica depois do fim da saída; a **cópia crua** (bit 3) também. O **`TextureCopy`** passou a tratar a cópia como um fluxo contínuo de `size` bytes (larguras e intervalos
   diferentes na entrada e na saída; antes pulava o resto da linha mais larga) e tem o modelo de fluxo no teste (8 casos). 15 mutações `gpu-*` novas, todas pegas. **Falta:** conferir contra o Azahar o

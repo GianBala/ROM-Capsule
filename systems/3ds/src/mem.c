@@ -28,8 +28,12 @@ void n3ds_mem_free(N3DS *n) {
 
 /* Diagnóstico: PN_WATCH="lo-hi[,lo-hi...]" (hexadecimal, até 4 faixas) imprime, na saída de erro, cada escrita que a CPU faz nessas faixas (quadro, thread, pc, lr, o byte escrito e o que
  * havia antes). Funciona tirando as páginas das faixas da tabela de escrita rápida, então o custo fora delas é zero e dentro delas é o caminho lento. As escritas do próprio sistema (sys_write,
- * as respostas dos serviços) não aparecem. Serve para achar quem escreve numa flag; foi como se viu que o ponteiro em 0x5D1144 do X só é escrito no quadro 2. */
+ * as respostas dos serviços) não aparecem; em compensação, no começo de cada quadro cada faixa de até 256 bytes é comparada com a cópia que as escritas da CPU mantêm, e uma diferença é impressa
+ * como "[watch] q... FORA DA CPU" (alteração feita pelo sistema, pela GPU, por DMA ou por ControlMemory, com o quadro em que apareceu). Serve para achar quem escreve numa flag; foi como se viu que o ponteiro
+ * em 0x5D1144 do X só é escrito no quadro 2, e que o objeto da falha do X em 7527 é zerado fora da CPU. */
 static struct { uint32_t lo, hi; } g_wr[4];
+static uint8_t g_shadow[4][256];
+static bool g_shadow_ok[4];
 static int g_nwr = -1;
 static uint8_t *g_whost[16];
 static uint32_t g_wva[16];
@@ -48,6 +52,19 @@ void mem_watch_apply(N3DS *n) {
     if (k == g_nwh) { if (g_nwh >= 16) continue; g_wva[g_nwh++] = va; }
     g_whost[k] = n->wpg[pg];
     n->wpg[pg] = NULL;
+  }
+  for (int r = 0; r < g_nwr; r++) {
+    uint32_t len = g_wr[r].hi - g_wr[r].lo;
+    if (len > 256) continue;
+    for (uint32_t i = 0; i < len; i++) {
+      uint32_t a = g_wr[r].lo + i;
+      const uint8_t *rp = n->rpg[a >> PAGE_BITS];
+      if (!rp) continue;
+      uint8_t real = rp[a & 0xFFF];
+      if (g_shadow_ok[r] && real != g_shadow[r][i]) { fprintf(stderr, "[watch] q%llu FORA DA CPU [%08X] %02X -> %02X", (unsigned long long)n->frames, a, g_shadow[r][i], real); fputc(10, stderr); }
+      g_shadow[r][i] = real;
+    }
+    g_shadow_ok[r] = true;
   }
 }
 static uint8_t *watch_host(uint32_t a) { for (int k = 0; k < g_nwh; k++) if (g_wva[k] == (a & ~0xFFFu)) return g_whost[k]; return NULL; }
@@ -111,6 +128,7 @@ void mem_wr8(Cpu *c, uint32_t a, uint8_t v) {
     for (int r = 0; p && r < g_nwr; r++) if (a >= g_wr[r].lo && a < g_wr[r].hi) {
       fprintf(stderr, "[watch] q%llu t%d pc=%08X lr=%08X [%08X] <- %02X (antes %02X)", (unsigned long long)c->sys->frames, c->sys->running ? c->sys->running->id : 0, c->r[15], c->r[14], a, v, p[a & 0xFFF]);
       fputc(10, stderr);
+      if (a - g_wr[r].lo < sizeof g_shadow[r]) g_shadow[r][a - g_wr[r].lo] = v;
     }
   }
   if (!p) { fault(c, FAULT_DATA, a); return; }
@@ -160,6 +178,10 @@ bool sys_write(N3DS *n, uint32_t va, const void *src, uint32_t len) {
     uint32_t k = PAGE_SIZE - (va & 0xFFF);
     if (!p) return false;
     if (k > len) k = len;
+    for (int r = 0; r < g_nwr; r++) if (va < g_wr[r].hi && va + k > g_wr[r].lo) { /* PN_WATCH: a escrita do sistema (resposta de serviço, GPU, DMA) que toca uma faixa vigiada */
+      fprintf(stderr, "[watch] q%llu sys_write (%s) [%08X, +%u bytes] primeiro byte %02X", (unsigned long long)n->frames, n->creator, va, k, s[0]);
+      fputc(10, stderr);
+    }
     memcpy(p + (va & 0xFFF), s, k);
     s += k; va += k; len -= k;
   }

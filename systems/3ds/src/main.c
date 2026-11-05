@@ -237,6 +237,17 @@ static int headless(N3DS *n, int frames, Press *p, int np, Touch *t, int nt, Sho
   wav_write();
   if (tf) tempos_report(n, tf, tg, tdsp, nf);
   if (threads_dump) threads_report(n);
+  if (getenv("PN_WATCH")) { extern void mem_watch_apply(N3DS *n); mem_watch_apply(n); } /* a última comparação das faixas vigiadas, para ver o que mudou no quadro da falha */
+  if (getenv("PN_DUMP")) { /* diagnóstico: grava a memória do jogo de 0x100000 a 0x900000, ou da faixa de PN_DUMP_RANGE (código, módulos e dados; o que não está mapeado vai zerado) para desmontar depois de uma falha */
+    FILE *df = fopen(getenv("PN_DUMP"), "wb");
+    unsigned lo = 0x100000, hi = 0x900000;
+    if (getenv("PN_DUMP_RANGE")) sscanf(getenv("PN_DUMP_RANGE"), "%x-%x", &lo, &hi); /* PN_DUMP_RANGE="lo-hi" (hexadecimal, múltiplos de 0x1000) troca a faixa */
+    if (df) {
+      static uint8_t pg[4096];
+      for (uint32_t a = lo; a < hi; a += 4096) { if (!sys_read(n, a, pg, 4096)) memset(pg, 0, sizeof pg); fwrite(pg, 1, sizeof pg, df); }
+      fclose(df);
+    }
+  }
   free(tf); free(tg); free(tdsp);
   fprintf(stderr, "ran %llu frames, pc=%08X exited=%d\n", (unsigned long long)n->frames, n->thread[0].used ? n->thread[0].cpu.r[15] : 0, n->exited ? 1 : 0);
   svc_miss_report(n, stderr);

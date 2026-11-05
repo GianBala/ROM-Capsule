@@ -189,8 +189,16 @@ e a abertura parava depois de "We live together…"; sem ele, `t66`, `t67` e `t6
 no meio de uma seção crítica por uma thread irmã); o experimento antigo de dar **mais** fatia às threads famintas ia na direção contrária. Com o
 agendamento cooperativo a abertura segue e o X chega à **tela de nome** ("Your name?", com o teclado na tela de baixo), a cena do `DllStrInput` que o Azahar carrega e o nosso
 motor nunca carregava (o A apertado em sequência digita `!` e dá "You can't enter that name.", como se espera). Das 24 capturas, 18 ficaram idênticas (as 12 do Sun, Moon, Ultra Sun e Ultra Moon e 6 do X, Y, Omega Ruby e Alpha Sapphire); mudaram
-X e Y (quadro 1.000) e Omega Ruby e Alpha Sapphire (quadros 500 e 1.499). O que vem a seguir no X e no Y (criar o personagem, o mundo) **não foi verificado**. O histórico da investigação, que descartou o som, a entrada, o relógio e o núcleo
-das threads, fica abaixo.
+X e Y (quadro 1.000) e Omega Ruby e Alpha Sapphire (quadros 500 e 1.499). O histórico da investigação, que descartou o som, a entrada, o relógio e o núcleo das threads, fica abaixo.
+
+**Segundo defeito, achado logo depois (5/11/2026): o `DisplayTransfer` com escala escrevia o dobro.** Com o X destravado, digitando o nome pela tela de baixo (toque nas teclas e na tecla de confirmar), a abertura segue até a fala
+final com a porta 3D ("Go and meet many Pokémon and people…", quadro 7.000) e o motor parava no quadro **7.527**: acesso à memória em `0x8` (ponteiro nulo mais 8) na thread principal, `pc=0x483150`, numa função do jogo
+que percorre um vetor de objetos e lê um ponteiro em `[objeto+0x34]`. O objeto (`0x1562D1D8`, no heap linear que o jogo gerencia sozinho) estava **inteiro zerado**, e o `PN_WATCH` mostrou que a CPU não o zerou: foi
+uma escrita do sistema, do `gsp::Gpu`, de uma página inteira, no quadro 7.526. A origem era um `DisplayTransfer` com **escala 2:1 nos dois eixos** e dimensões de entrada e de saída iguais a 128×256, com destino no
+heap linear (`0x15624500`): o motor tratava a dimensão de saída ao pé da letra e escrevia 128 KiB, mas o jogo reservou só a saída real, de **64×128** (32 KiB), e os 96 KiB a mais zeravam os objetos vizinhos. No Azahar
+(`sw_blitter.cpp`) o registrador de dimensão de saída guarda o tamanho **antes** da redução e a saída real é essa dimensão deslocada pela escala em cada eixo reduzido. Corrigido (2 mutações `gpu-saida-sem-dividir-*`
+e um teste que confere que nada é escrito depois da saída real). **O X agora roda 12.000 quadros sem parar** (digitando o nome, aparece a fala da porta e depois uma tela totalmente preta, a mesma classe do "3D preto"
+do Omega Ruby e do Alpha Sapphire).
 
 Medido em 3/11/2026 (executável real em modo sem janela, A a cada 200 quadros, 12.000 quadros em 8,5 minutos com o pool de threads): a abertura passa pela fala do Professor Sycamore, pela pintura emoldurada e por "We live together…", e **depois não mostra mais nenhuma caixa de texto**. O que se sabe:
 
@@ -425,9 +433,9 @@ Feito por busca de texto no que o git versiona (`git ls-files` e `git grep`), n�
 - **Citra e Azahar.** São 8 menções em 4 arquivos do motor (`pica_light.c`, `ro.c`, `services.c`, `sys.c`), todas descrevendo comportamento ou valores observados ("medido", "como no Citra", "o Citra devolve"); nenhuma
   cita função, arquivo ou trecho do código deles. Nenhum comentário diz ter medido em aparelho de verdade (a única ocorrência de "aparelho" é a máscara de botões em `machine.h`). A regra do projeto continua a de
   [decisoes.md](../decisoes.md): reimplementar o comportamento medido, sem portar código.
-- **Leitura do código do Azahar (5/11/2026, a pedido do usuário).** Para tentar resolver o travamento do X/Y, li no Azahar 2126.2 o `thread.cpp` (o agendador: `PopNextReadyThread`, `SwitchContext`, `Reschedule`) e o trecho
-  do `svc.cpp` do `CreateThread`, só para entender o comportamento. **Nada foi copiado**: a mudança no motor é uma troca de política do agendador (a thread que continua pronta não é revezada, a que acorda vai para o
-  fim da fila), escrita à parte e coberta por testes e mutações. A ideia vem dessa leitura, e isso fica registrado aqui como nos relatórios dos outros motores. O código lido é GPL-2.0.
+- **Leitura do código do Azahar (5/11/2026, a pedido do usuário).** Para tentar resolver o travamento do X/Y, li no Azahar 2126.2 o `thread.cpp` (o agendador: `PopNextReadyThread`, `SwitchContext`, `Reschedule`), o trecho
+  do `svc.cpp` do `CreateThread` e o `DisplayTransfer` do `sw_blitter.cpp`, só para entender o comportamento. **Nada foi copiado**: a mudança no motor é uma troca de política do agendador (a thread que continua pronta não é revezada, a que acorda vai para o
+  fim da fila) e a leitura da dimensão de saída do `DisplayTransfer` (metade em cada eixo reduzido), escritas à parte e cobertas por testes e mutações. A ideia vem dessa leitura, e isso fica registrado aqui como nos relatórios dos outros motores. O código lido é GPL-2.0.
 - **Não resolvido:** o projeto continua **sem arquivo `LICENSE`** (decisão adiada desde a análise do melonDS), os ícones são a arte de capa dos jogos, como nos outros 20, e uma revisão humana da origem de cada trecho
   não foi feita.
 

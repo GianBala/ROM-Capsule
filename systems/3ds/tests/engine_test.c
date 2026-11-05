@@ -76,6 +76,66 @@ static void run_one(const Case *cs) {
   n3ds_free(n);
 }
 
+/* o modelo da mistura com números reais (fatores e equações da documentação pública do PICA200): o fator de cada canal em [0, 1] */
+static double mix_f(int f, const int s[4], const int d[4], const int k[4], int ch) {
+  double sv = s[ch] / 255.0, dv = d[ch] / 255.0, kv = k[ch] / 255.0, sa = s[3] / 255.0, da = d[3] / 255.0, ka = k[3] / 255.0;
+  switch (f) {
+  case 0: return 0;
+  case 1: return 1;
+  case 2: return sv;
+  case 3: return 1 - sv;
+  case 4: return dv;
+  case 5: return 1 - dv;
+  case 6: return sa;
+  case 7: return 1 - sa;
+  case 8: return da;
+  case 9: return 1 - da;
+  case 10: return kv;
+  case 11: return 1 - kv;
+  case 12: return ka;
+  case 13: return 1 - ka;
+  default: return ch == 3 ? 1.0 : (sa < 1 - da ? sa : 1 - da); /* 14: fonte saturada (no alfa vale 1) */
+  }
+}
+
+static int mix_ref(int eq, int fs, int fd, const int s[4], const int d[4], const int k[4], int ch) {
+  double S = s[ch] / 255.0, D = d[ch] / 255.0, v;
+  switch (eq) {
+  case 0: v = S * mix_f(fs, s, d, k, ch) + D * mix_f(fd, s, d, k, ch); break;
+  case 1: v = S * mix_f(fs, s, d, k, ch) - D * mix_f(fd, s, d, k, ch); break;
+  case 2: v = D * mix_f(fd, s, d, k, ch) - S * mix_f(fs, s, d, k, ch); break;
+  case 3: v = S < D ? S : D; break;
+  default: v = S > D ? S : D; break;
+  }
+  if (v < 0) v = 0;
+  if (v > 1) v = 1;
+  return (int)(v * 255 + 0.5);
+}
+
+/* as 16 operações lógicas por nome (a ordem de GL: Clear, And, AndReverse, Copy, Set, CopyInverted, NoOp, Invert, Nand, Or, Nor, Xor, Equiv, AndInverted, OrReverse, OrInverted) */
+static int logic_ref(int op, int s, int d) {
+  int r;
+  switch (op) {
+  case 0: r = 0; break;
+  case 1: r = s & d; break;
+  case 2: r = s & ~d; break;
+  case 3: r = s; break;
+  case 4: r = 0xFF; break;
+  case 5: r = ~s; break;
+  case 6: r = d; break;
+  case 7: r = ~d; break;
+  case 8: r = ~(s & d); break;
+  case 9: r = s | d; break;
+  case 10: r = ~(s | d); break;
+  case 11: r = s ^ d; break;
+  case 12: r = ~(s ^ d); break;
+  case 13: r = ~s & d; break;
+  case 14: r = s | ~d; break;
+  default: r = ~s | d; break;
+  }
+  return r & 0xFF;
+}
+
 /* desenha um quadrado que cobre um alvo de 8x8 com a configuração pedida do combinador, da mistura e de uma textura 2x2 de quatro texels, e devolve o pixel (3, 3) como está na memória
  * (bytes A, B, G, R). st[i] = os registradores do estágio i: fontes, operandos, combinador, constante e escala; os demais estágios só repassam o anterior. */
 typedef struct {
@@ -84,6 +144,8 @@ typedef struct {
   float v[4];                    /* a cor do vértice */
   float tc[2];                   /* a coordenada de textura (constante no quadrado) */
   uint32_t dst;                  /* o pixel de destino antes do desenho (4 bytes na memória) */
+  uint32_t lop;                  /* operação lógica + 1 (0 = a cópia, o padrão); vale com a mistura desligada */
+  uint32_t b103, b104, b107;     /* cor constante da mistura, teste de alfa e profundidade/máscara de cor (0 = o padrão do px_run: máscara cheia, sem teste de profundidade) */
   bool tex;                      /* liga a textura 2x2 RGBA8 com filtro linear e borda "prender": os texels (x, y) valem 0, 200, 100 e 40 em todos os bytes */
 } PxCfg;
 
@@ -97,7 +159,7 @@ static void px_run(N3DS *n, const PxCfg *c, uint8_t px[4]) {
   #define PUSH(val, id) do { w[nw++] = (val); w[nw++] = (id) | (0xFu << 16); } while (0)
   #define F24(f) ({ float f_ = (f); uint32_t b_; memcpy(&b_, &f_, 4); (b_ >> 31 << 23) | ((((b_ >> 23) & 0xFF) - 127 + 63) << 16) | ((b_ >> 7) & 0xFFFF); })
   PUSH(0x03000000, 0x11D); PUSH(0x03006000, 0x11C); PUSH((7u << 12) | 8, 0x11E); PUSH(0, 0x117); PUSH(2, 0x116);
-  PUSH(0xF, 0x113); PUSH(3, 0x115); PUSH(3, 0x102); PUSH(0xF00, 0x107); PUSH(c->b100, 0x100); PUSH(c->b101, 0x101);
+  PUSH(0xF, 0x113); PUSH(3, 0x115); PUSH(c->lop ? c->lop - 1 : 3u, 0x102); PUSH(c->b107 ? c->b107 : 0xF00, 0x107); PUSH(c->b103, 0x103); PUSH(c->b104, 0x104); PUSH(c->b100, 0x100); PUSH(c->b101, 0x101);
   PUSH(F24(4.0f), 0x41); PUSH(F24(4.0f), 0x43); PUSH(0, 0x68); PUSH(1, 0x6D); PUSH(F24(0.5f), 0x4E); PUSH(F24(-1.0f), 0x4D);
   PUSH(0, 0x40); PUSH(3, 0x4F); PUSH(0x03020100, 0x50); PUSH(0x0B0A0908, 0x51); PUSH(0x1F1F0D0C, 0x52);
   if (c->tex) { PUSH(1, 0x80); PUSH((2u << 16) | 2, 0x82); PUSH(2, 0x83); PUSH(0x0300A000, 0x85); PUSH(0, 0x8E); } else PUSH(0, 0x80);
@@ -136,6 +198,15 @@ static void px_run(N3DS *n, const PxCfg *c, uint8_t px[4]) {
   pica_process_list(n, LIST, (uint32_t)nw * 4);
   uint32_t mi = (3 & 1) | ((3 & 1) << 1) | ((3 & 2) << 1) | ((3 & 2) << 2);
   sys_read(n, 0x1F000000 + mi * 4, px, 4);
+}
+
+/* o caso básico dos testes do estágio final: a cor do fragmento é a do vértice (o combinador repassa a primária) e o destino é d (R, G, B, A) */
+static void px_base(PxCfg *c, const int s[4], const int d[4]) {
+  memset(c, 0, sizeof *c);
+  for (int i = 0; i < 4; i++) c->v[i] = s[i] / 255.0f;
+  c->st[1][0] = 0x000F000F;
+  uint8_t mem[4] = {(uint8_t)d[3], (uint8_t)d[2], (uint8_t)d[1], (uint8_t)d[0]}; /* A, B, G, R na memória */
+  memcpy(&c->dst, mem, 4);
 }
 
 /* instruções de sistema que os jogos quase não usam e que o gerador de programas não cobre, escritas à mão: o resultado vem da arquitetura ARMv6, não do código do motor */
@@ -1339,6 +1410,70 @@ static void test_services(void) {
     px_run(n, &c, px);
     CHECK(px[3] == 70, "pica: na borda de baixo o vizinho repete a última linha: (100 + 40) / 2 = 70 (R G B A: %u %u %u %u)", px[3], px[2], px[1], px[0]);
     #undef CFG_RESET
+  }
+
+  /* ---- pica: o estágio final inteiro contra a conta com números reais: 5 equações x 15 fatores de origem x 15 de destino em RGB e em alfa (as combinações do alfa são outras, trocadas por uma
+   * permutação, e também passam por todas), as 16 operações lógicas, as 8 funções do teste de alfa e as 16 máscaras de cor */
+  {
+    static const int S[4] = {200, 100, 30, 150}, Dd[4] = {20, 220, 90, 60}, K[4] = {70, 160, 250, 110};
+    PxCfg c;
+    uint8_t px[4];
+    int ruins = 0, total = 0, mostrados = 0;
+    for (int er = 0; er < 5; er++) for (int sf = 0; sf < 15; sf++) for (int df = 0; df < 15; df++) {
+      int ea = (er + 2) % 5, sa = (sf + 3) % 15, da = (df + 5) % 15;
+      px_base(&c, S, Dd);
+      c.b100 = 0x100;
+      c.b101 = (uint32_t)er | ((uint32_t)ea << 8) | ((uint32_t)sf << 16) | ((uint32_t)df << 20) | ((uint32_t)sa << 24) | ((uint32_t)da << 28);
+      c.b103 = (uint32_t)K[0] | ((uint32_t)K[1] << 8) | ((uint32_t)K[2] << 16) | ((uint32_t)K[3] << 24);
+      px_run(n, &c, px);
+      const int got[4] = {px[3], px[2], px[1], px[0]};
+      for (int ch = 0; ch < 4; ch++) {
+        int want = mix_ref(ch == 3 ? ea : er, ch == 3 ? sa : sf, ch == 3 ? da : df, S, Dd, K, ch);
+        total++;
+        if (abs(got[ch] - want) > 2) {
+          ruins++;
+          if (mostrados++ < 6) CHECK(0, "pica: mistura equação %d fatores %d e %d no canal %d: saiu %d, esperado %d", ch == 3 ? ea : er, ch == 3 ? sa : sf, ch == 3 ? da : df, ch, got[ch], want);
+        }
+      }
+    }
+    CHECK(ruins == 0, "pica: a mistura (5 equações x 225 pares de fatores, RGB e alfa) bate com a conta real: %d de %d canais fora da tolerância de 2", ruins, total);
+    ruins = 0; total = 0;
+    for (int op = 0; op < 16; op++) {
+      px_base(&c, S, Dd);
+      c.lop = (uint32_t)op + 1;                                        /* b100 = 0: a mistura desligada, vale a operação lógica */
+      px_run(n, &c, px);
+      const int got[4] = {px[3], px[2], px[1], px[0]};
+      for (int ch = 0; ch < 4; ch++) {
+        total++;
+        if (got[ch] != logic_ref(op, S[ch], Dd[ch])) { ruins++; CHECK(0, "pica: operação lógica %d no canal %d: saiu %02X, esperado %02X", op, ch, got[ch], logic_ref(op, S[ch], Dd[ch])); }
+      }
+    }
+    CHECK(ruins == 0, "pica: as 16 operações lógicas batem com a tabela por nome (%d de %d canais errados)", ruins, total);
+    ruins = 0; total = 0;
+    for (int fn = 0; fn < 8; fn++) for (int ref = 99; ref <= 101; ref++) {
+      px_base(&c, S, Dd);
+      c.v[3] = 100 / 255.0f;                                           /* o alfa do fragmento é 100 */
+      c.b104 = 1u | ((uint32_t)fn << 4) | ((uint32_t)ref << 8);
+      px_run(n, &c, px);
+      const int a = 100;
+      bool passa = fn == 0 ? false : fn == 1 ? true : fn == 2 ? a == ref : fn == 3 ? a != ref : fn == 4 ? a < ref : fn == 5 ? a <= ref : fn == 6 ? a > ref : a >= ref;
+      total++;
+      if (px[3] != (passa ? S[0] : Dd[0])) { ruins++; CHECK(0, "pica: teste de alfa função %d contra %d: o pixel %s (R = %d)", fn, ref, passa ? "devia ser desenhado" : "devia ficar como estava", px[3]); }
+    }
+    CHECK(ruins == 0, "pica: as 8 funções do teste de alfa (contra 99, 100 e 101) deixam passar o que devem (%d de %d erradas)", ruins, total);
+    ruins = 0; total = 0;
+    for (int mask = 0; mask < 16; mask++) {
+      px_base(&c, S, Dd);
+      c.b107 = ((uint32_t)mask << 8) | 0x11u;                         /* com o teste de profundidade ligado e a função "sempre" (passa): assim a máscara 0 não vira o padrão do px_run */
+      px_run(n, &c, px);
+      const int got[4] = {px[3], px[2], px[1], px[0]};
+      for (int ch = 0; ch < 4; ch++) {
+        total++;
+        int want = (mask >> ch) & 1 ? S[ch] : Dd[ch];
+        if (got[ch] != want) { ruins++; CHECK(0, "pica: máscara de cor %X no canal %d: saiu %d, esperado %d", mask, ch, got[ch], want); }
+      }
+    }
+    CHECK(ruins == 0, "pica: a máscara de cor liga e desliga cada canal (%d de %d canais errados)", ruins, total);
   }
 
   /* ---- pica: culling de faces. KeepClockWise (1) mantém o triângulo horário e KeepCounterClockWise (2) o anti-horário (com y para cima na tela); 0 mantém os dois.

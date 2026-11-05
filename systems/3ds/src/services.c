@@ -265,6 +265,7 @@ static void gsp_run_commands(N3DS *n) {
       const uint32_t *w = (const uint32_t *)g;
       fprintf(stderr, "[gx] comando %u: %08X %08X %08X %08X %08X %08X %08X\n", g[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
     }
+    uint64_t t0 = n->clock_ns ? n->clock_ns() : 0;
     switch (g[0]) {
     case 0: gpu_dma(n, (const uint32_t *)g); break;
     case 1: pica_process_list(n, ((const uint32_t *)g)[1], ((const uint32_t *)g)[2]); break;
@@ -273,6 +274,7 @@ static void gsp_run_commands(N3DS *n) {
     case 4: gpu_texture_copy(n, (const uint32_t *)g); break;
     default: break;
     }
+    if (n->clock_ns) n->prof_gpu_ns += n->clock_ns() - t0;
     switch (g[0]) {
     case 0: n->gsp_pend[GSPINT_DMA]++; break;                                  /* RequestDma */
     case 1: n->gsp_pend[GSPINT_P3D]++; break;                                  /* ProcessCommandList */

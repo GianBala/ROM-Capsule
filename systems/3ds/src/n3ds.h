@@ -264,6 +264,8 @@ struct N3DS {
   SvcMiss miss[96];              /* tudo o que o jogo chamou e o motor não implementa (veja svc_miss) */
   int nmiss;
   uint64_t frames;
+  uint64_t (*clock_ns)(void);    /* só com --tempos: o relógio monotônico do anfitrião (o motor não conhece o SDL) */
+  uint64_t prof_gpu_ns, prof_dsp_ns; /* tempo acumulado nos comandos GX e no DSP; o resto do quadro é CPU e serviços */
 };
 
 /* memória (mem.c) */

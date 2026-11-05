@@ -23,6 +23,7 @@ static bool log_touch; /* --log-touch: imprime cada mudança do toque (usado par
 typedef struct { int frame, hold; Buttons mask; } Press;
 typedef struct { int frame, hold, x, y; } Touch;
 typedef struct { int frame; const char *path; } Shot;
+static bool tempos; /* --tempos: mede o tempo de cada quadro do modo sem janela e imprime o resumo no fim */
 static const char *wav_path; /* --wav: grava o som do modo sem janela (32728 Hz, estéreo, até 2 minutos) */
 static int16_t *wav_buf;
 static int wav_n;
@@ -131,11 +132,52 @@ static void script_screen(void *u, uint32_t *rgba) { compose((N3DS *)u, rgba); }
 static void script_shot(void *u, const char *path) { write_ppm((N3DS *)u, path); }
 static uint32_t script_button(const char *name) { return button_by_name(name); }
 
+static uint64_t sdl_clock_ns(void) {
+  uint64_t c = SDL_GetPerformanceCounter(), f = SDL_GetPerformanceFrequency();
+  return (c / f) * 1000000000ull + (c % f) * 1000000000ull / f;
+}
+
+static int cmp_double(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return x < y ? -1 : x > y; }
+
+static double percentil(const double *ord, int nf, double p) { int k = (int)(p / 100.0 * nf + 0.999999) - 1; return ord[k < 0 ? 0 : k >= nf ? nf - 1 : k]; }
+
+/* O resumo de --tempos: o tempo de cada quadro (média, mediana, p95, p99 e máximo), para onde ele vai (comandos GX = GPU, DSP e o resto = CPU e serviços), a média por faixa de 500 quadros
+ * e o que o jogo ainda segura no fim (handles, threads e páginas da FCRAM), para ver se algo cresce com o tempo. */
+static void tempos_report(const N3DS *n, const double *tf, const double *tg, const double *tdsp, int nf) {
+  if (nf <= 0) return;
+  double *ord = malloc((size_t)nf * sizeof *ord), sum = 0, gsum = 0, dsum = 0;
+  if (!ord) return;
+  for (int i = 0; i < nf; i++) { ord[i] = tf[i]; sum += tf[i]; gsum += tg[i]; dsum += tdsp[i]; }
+  qsort(ord, (size_t)nf, sizeof *ord, cmp_double);
+  fprintf(stderr, "[tempos] %d quadros em %.1f s: media %.1f ms (%.1f quadros/s), mediana %.1f, p95 %.1f, p99 %.1f, maximo %.1f\n", nf, sum / 1000.0, sum / nf, 1000.0 * nf / sum,
+          percentil(ord, nf, 50), percentil(ord, nf, 95), percentil(ord, nf, 99), ord[nf - 1]);
+  fprintf(stderr, "[tempos] onde vai o tempo: CPU e servicos %.0f%%, GPU (comandos GX) %.0f%%, DSP %.0f%%\n", 100.0 * (sum - gsum - dsum) / sum, 100.0 * gsum / sum, 100.0 * dsum / sum);
+  for (int a = 0; a < nf; a += 500) {
+    int b = a + 500 < nf ? a + 500 : nf;
+    double s = 0, g = 0, d = 0;
+    for (int i = a; i < b; i++) { s += tf[i]; g += tg[i]; d += tdsp[i]; }
+    fprintf(stderr, "[tempos] quadros %d a %d: %.1f ms por quadro (GPU %.0f%%, DSP %.0f%%)\n", a + 1, b, s / (b - a), 100.0 * g / s, 100.0 * d / s);
+  }
+  int hs = 0, ts = 0;
+  for (int i = 0; i < MAX_HANDLES; i++) hs += n->handles[i] != NULL;
+  for (int i = 0; i < MAX_THREADS; i++) ts += n->thread[i].used;
+  uint32_t livres = fcram_free_pages(n), total = n->app_region_size / PAGE_SIZE;
+  fprintf(stderr, "[recursos] handles vivos %d, threads %d, FCRAM da aplicacao: %u de %u paginas em uso (%.1f MiB)\n", hs, ts, total - livres, total, (double)(total - livres) * PAGE_SIZE / 1048576.0);
+  free(ord);
+}
+
 static int headless(N3DS *n, int frames, Press *p, int np, Touch *t, int nt, Shot *s, int ns, Script *sc, const char *fail_shot) {
   Buttons keys = 0;
   RotSource rs = {script_rd32, script_screen, script_shot, n};
   int sstate = ROT_RUNNING;
   if (wav_path) wav_buf = malloc((size_t)WAV_MAX * 4);
+  double *tf = NULL, *tg = NULL, *tdsp = NULL;
+  int nf = 0;
+  if (tempos && frames > 0) {
+    tf = calloc((size_t)frames, sizeof *tf); tg = calloc((size_t)frames, sizeof *tg); tdsp = calloc((size_t)frames, sizeof *tdsp);
+    if (!tf || !tg || !tdsp) { free(tf); free(tg); free(tdsp); tf = NULL; }
+    else n->clock_ns = sdl_clock_ns;
+  }
   for (int f = 0; f < frames && !n->exited; f++) {
     for (int i = 0; i < np; i++) {
       if (f == p[i].frame) keys |= p[i].mask;
@@ -150,11 +192,15 @@ static int headless(N3DS *n, int frames, Press *p, int np, Touch *t, int nt, Sho
       if (sstate != ROT_RUNNING) break;
     }
     n3ds_set_input(n, (uint32_t)keys | in.keys, 0, 0, td || in.touch, in.touch ? in.x : tx, in.touch ? in.y : ty);
+    uint64_t c0 = tf ? sdl_clock_ns() : 0, g0 = n->prof_gpu_ns, d0 = n->prof_dsp_ns;
     n3ds_run_frame(n);
+    if (tf) { tf[f] = (double)(sdl_clock_ns() - c0) / 1e6; tg[f] = (double)(n->prof_gpu_ns - g0) / 1e6; tdsp[f] = (double)(n->prof_dsp_ns - d0) / 1e6; nf = f + 1; }
     if (wav_buf) { int16_t tmp[2 * 2048]; int k; while ((k = n3ds_take_audio(n, tmp, 2048)) > 0) { if (wav_n + k < WAV_MAX) memcpy(wav_buf + 2 * wav_n, tmp, (size_t)k * 4); wav_n += k; } }
     for (int i = 0; i < ns; i++) if (f == s[i].frame) write_ppm(n, s[i].path);
   }
   wav_write();
+  if (tf) tempos_report(n, tf, tg, tdsp, nf);
+  free(tf); free(tg); free(tdsp);
   fprintf(stderr, "ran %llu frames, pc=%08X exited=%d\n", (unsigned long long)n->frames, n->thread[0].used ? n->thread[0].cpu.r[15] : 0, n->exited ? 1 : 0);
   svc_miss_report(n, stderr);
   int rc = 0;
@@ -439,6 +485,7 @@ static void usage(void) {
           "--clock AAAA-MM-DDTHH:MM: relogio do console so nesta sessao (nao vai para o arquivo).\n"
           "--lang CODIGO: idioma do console so nesta sessao (ja en fr de it es zh ko nl pt ru tw); o padrao e o ingles.\n"
           "--trace: imprime cada pedido de servico do sistema (depuracao).\n"
+          "--tempos: so com --headless: mede o tempo de cada quadro (media, mediana, p95, p99, maximo), a divisao entre CPU, GPU e DSP, a media por faixa de 500 quadros e os recursos que o jogo segura no fim.\n"
           "--rom-offset N --rom-size M: a imagem comeca no byte N do arquivo ROM e tem M bytes (o .exe do Windows passa o proprio arquivo, com a ROM no fim dele).\n"
           "--save-lento MS[:DEPOIS]: so para teste de queda de energia: segura cada gravacao do save MS milissegundos entre o arquivo temporario e a troca (so a partir da gravacao DEPOIS+1).\n"
           "--vsync / --no-vsync: liga ou desliga o vsync so nesta sessao (padrao: o do menu, Tela e imagem).\n"
@@ -465,6 +512,7 @@ int main(int argc, char **argv) {
     const char *a = argv[i];
     if (!strcmp(a, "--headless")) hl = true;
     else if (!strcmp(a, "--trace")) trace = true;
+    else if (!strcmp(a, "--tempos")) tempos = true;
     else if (!strcmp(a, "--rom-offset") && i + 1 < argc) rom_offset = strtoull(argv[++i], NULL, 10);
     else if (!strcmp(a, "--rom-size") && i + 1 < argc) rom_size = strtoull(argv[++i], NULL, 10);
     else if (!strcmp(a, "--save-lento") && i + 1 < argc) { if (sscanf(argv[++i], "%u:%u", &save_lento, &save_lento_depois) < 1) save_lento = 0; }

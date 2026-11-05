@@ -128,7 +128,11 @@ void n3ds_run_frame(N3DS *n) {
     kernel_run(n, slice);
     n->audio_next -= slice;
     left -= slice;
-    if (!n->audio_next) dsp_tick(n);
+    if (!n->audio_next) {
+      uint64_t t0 = n->clock_ns ? n->clock_ns() : 0;
+      dsp_tick(n);
+      if (n->clock_ns) n->prof_dsp_ns += n->clock_ns() - t0;
+    }
   }
   services_vblank(n);
   n->frames++;

@@ -372,6 +372,11 @@ M = [
  ('relogio-deslocamento', 'src/sys.c', 'uint64_t ms = (uint64_t)((host_now + (set ? offset : 0)) * 1000)', 'uint64_t ms = (uint64_t)((host_now + 0) * 1000)'),
  ('relogio-instante-do-pc', 'src/sys.c', 'uint64_t ms = (uint64_t)((host_now + (set ? offset : 0)) * 1000)', 'uint64_t ms = (uint64_t)(((int64_t)time(NULL) + (set ? offset : 0)) * 1000)'),
  ('relogio-sem-horario-especifico', 'src/sys.c', '(host_now + (set ? offset : 0))', '(host_now + offset)'),
+ ('dsp-semaforo-referencia-do-motor', 'src/services.c', 'cmd[3] = kobj_handle(n, n->dsp_sem); }', 'cmd[3] = kobj_handle(n, n->dsp_sem); n->dsp_sem->refs--; }'),
+ ('y2r-evento-referencia-do-motor', 'src/y2r.c', 'cmd[3] = kobj_handle(n, n->y2r_event); /* o motor guarda o ponteiro', 'cmd[3] = kobj_handle(n, n->y2r_event); n->y2r_event->refs--; /* o motor guarda o ponteiro'),
+ ('srv-notificacao-referencia-do-motor', 'src/services.c', '    kobj_keep(&n->srv_notif_event, e);\n', '    n->srv_notif_event = e;\n'),
+ ('gsp-evento-referencia-do-motor', 'src/services.c', '    kobj_keep(&n->gsp_event, ev);\n', '    n->gsp_event = ev;\n'),
+ ('dsp-pipe-evento-referencia-do-motor', 'src/services.c', '    if (ch < 4) kobj_keep(&n->dsp_pipe_ev[ch], ev);\n', '    if (ch < 4) n->dsp_pipe_ev[ch] = ev;\n'),
  ('gpu-sem-framebuffer', 'src/gpu.c', 'if (screen < 0 || screen > 1 || !n->fb[screen].valid) return false;', 'if (screen < 0 || screen > 1) return false;'),
  # ---- pica.c
  ('pica-lista-alinhamento', 'src/pica.c', 'if (extra & 1) i++;', ''),

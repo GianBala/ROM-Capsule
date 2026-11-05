@@ -21,6 +21,28 @@ static int checks, fails;
 
 static N3DS g_n; /* reaproveitado em cada caso (n3ds_init zera tudo) */
 
+/* Com -DPN_THREAD_TEST (o modo "tsan" e o "thr" de scripts/sanitizadores-linux.sh) cada desenho roda com a rasterização em 4 threads de verdade, como no jogo, e as mesmas
+ * verificações têm de passar; sob o ThreadSanitizer isso procura corridas de dados nas faixas. Sem a macro nada muda (o laço paralelo é o serial). */
+#ifdef PN_THREAD_TEST
+#include <pthread.h>
+typedef struct { void (*fn)(void *, int); void *ctx; int i; } PJob;
+static void *pjob_main(void *a) { PJob *j = a; j->fn(j->ctx, j->i); return NULL; }
+static void pthread_for(void (*fn)(void *, int), void *ctx, int count) {
+  pthread_t th[16];
+  PJob jobs[16];
+  if (count > 16) count = 16;
+  for (int i = 0; i < count; i++) { jobs[i] = (PJob){fn, ctx, i}; pthread_create(&th[i], NULL, pjob_main, &jobs[i]); }
+  for (int i = 0; i < count; i++) pthread_join(th[i], NULL);
+}
+static void pica_process_list_thr(N3DS *n, uint32_t va, uint32_t size) {
+  bool own = !n->parallel_for;
+  if (own) n3ds_set_parallel(n, pthread_for, 4);
+  pica_process_list(n, va, size);
+  if (own) n3ds_set_parallel(n, NULL, 0);
+}
+#define pica_process_list pica_process_list_thr
+#endif
+
 #define DATA 0x00300000u
 
 /* ---------------------------------------------------------------- programas de CPU e de kernel */
@@ -381,7 +403,7 @@ static const Seg XS6[] = {{0x00200000, 0, 3, XW6}};
 static const Op XE6[] = {{OP_R, 2, 5}};
 static const Case XCASES[] = {
   {"MRS lê o cpsr inteiro", 1, XS0, 0x00200000, 1, 1, XI0, XE0},
-  {"MSR CPSR_f escreve só as flags", 1, XS1, 0x00200000, 1, 2, XI1, XE1},
+  {"MSR CPSR_f escreve só as flags", 1, XS1, 0x00200000, 1, 1, XI1, XE1},
   {"MRC do ID principal do ARM11", 1, XS2, 0x00200000, 1, 1, XI2, XE2},
   {"MRC do MPIDR", 1, XS3, 0x00200000, 0, 1, NULL, XE3},
   {"SETEND BE liga a flag E e SETEND LE desliga", 1, XS4, 0x00200000, 0, 2, NULL, XE4},
@@ -407,7 +429,11 @@ static void test_programs(void) {
     double mips = sec > 0 ? (double)t->cpu.instr / sec / 1e6 : 0;
     printf("  G1: %llu instruções em %.3f s = %.0f milhões de instruções por segundo (o quadro do 3DS tem %u ciclos)\n", (unsigned long long)t->cpu.instr, sec, mips, FRAME_CYCLES);
     CHECK(t->cpu.r[0] == 0 && t->state == TS_DEAD, "benchmark terminou");
+#if defined(__SANITIZE_THREAD__)
+    (void)mips; /* o ThreadSanitizer deixa o interpretador de 5 a 15 vezes mais lento: o limite de desempenho não vale nesse modo */
+#else
     CHECK(mips > 30, "interpretador muito lento: %.0f MIPS (esperado > 30)", mips);
+#endif
     n3ds_free(n);
   }
 }
@@ -676,7 +702,11 @@ static void test_container(void) {
 }
 
 static int serial_calls;
+#ifdef PN_THREAD_TEST
+static void serial_for(void (*fn)(void *, int), void *ctx, int count) { serial_calls = count; pthread_for(fn, ctx, count); }
+#else
 static void serial_for(void (*fn)(void *, int), void *ctx, int count) { serial_calls = count; for (int i = 0; i < count; i++) fn(ctx, i); }
+#endif
 static uint32_t le32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 static uint32_t sys_rd32_host(const uint8_t *p) { return le32(p); }
 
@@ -704,10 +734,17 @@ static void sh_run_test(Pica *P, const uint32_t *code, int nc, const float in[16
 }
 
 /* ---------------------------------------------------------------- serviços do sistema (APT, FS, CFG) e a fonte compartilhada */
+static KObj *g_sessions[2048]; /* as sessões criadas por conn não entram na tabela de handles: o teste as libera no fim (conn_free_all), como o motor faria ao fechar o handle */
+static int g_nsessions;
 static KObj *conn(N3DS *n, const char *name) {
   KObj *s = NULL;
-  return service_connect(n, name, &s) == 0 ? s : NULL;
+  if (service_connect(n, name, &s) != 0) return NULL;
+  if (g_nsessions < (int)(sizeof g_sessions / sizeof g_sessions[0])) g_sessions[g_nsessions++] = s;
+  return s;
 }
+static void conn_free_all(void) { for (int i = 0; i < g_nsessions; i++) free(g_sessions[i]); g_nsessions = 0; }
+/* um handle para um objeto que o teste criou com kobj_new: a referência da criação passa para o handle, como nos svc que criam objetos (senão n3ds_free não o libera) */
+static uint32_t khandle(N3DS *n, KObj *o) { uint32_t h = kobj_handle(n, o); o->refs--; return h; }
 
 static uint32_t req(N3DS *n, KObj *s, uint32_t *cmd) {
   Cpu c;
@@ -979,7 +1016,7 @@ static void test_services(void) {
     for (int i = 0; i < MAX_THREADS; i++) if (!n->thread[i].used) { n->thread[i].used = true; n->thread[i].state = TS_DEAD; n->thread[i].obj = NULL; filled[nf++] = i; }
     Thread *nt = kernel_create_thread(n, 0x00100000, 0, VA_STACK_TOP, 0x30, 0);
     CHECK(nf > 0 && nt != NULL, "kernel: com a tabela cheia de threads mortas, criar outra reaproveita uma vaga");
-    if (nt) { int slot = (int)((nt->tls_va - VA_TLS) / TLS_SLOT); n->tls_used[slot] = 0; nt->used = false; nt->state = TS_DEAD; }
+    if (nt) { int slot = (int)((nt->tls_va - VA_TLS) / TLS_SLOT); n->tls_used[slot] = 0; free(nt->obj); nt->obj = NULL; nt->used = false; nt->state = TS_DEAD; }
     for (int i = 0; i < nf; i++) { n->thread[filled[i]].used = false; }
   }
 
@@ -994,10 +1031,21 @@ static void test_services(void) {
   uint32_t ev[64] = {0x00150082, 2, 2, 0, 0};
   KObj *dspev = kobj_new(n, KT_EVENT);
   dspev->reset = RESET_ONESHOT;
-  ev[4] = kobj_handle(n, dspev);
+  ev[4] = khandle(n, dspev);
   CHECK(req(n, dsp, ev) == 0 && n->dsp_pipe_ev[2] == dspev, "dsp: RegisterInterruptEvents guarda o evento do canal 2");
+  CHECK(dspev->refs == 2, "dsp: o evento do canal 2 tem a referência do motor, além da do handle (referências: %d)", (int)dspev->refs);
   uint32_t sem[64] = {0x00160000};
   CHECK(req(n, dsp, sem) == 0 && kobj_get(n, sem[3], KT_EVENT), "dsp: GetSemaphoreEventHandle devolve um evento");
+  { /* chamado de novo, devolve outro handle para o mesmo evento; fechar um deles não pode liberar o evento que o outro e o motor ainda usam (o ASan achou o uso depois de liberar num fuzz do IPC) */
+    uint32_t sem2[64] = {0x00160000};
+    CHECK(req(n, dsp, sem2) == 0 && sem2[3] != sem[3] && kobj_get(n, sem2[3], KT_EVENT) == kobj_get(n, sem[3], KT_EVENT) && n->dsp_sem == kobj_get(n, sem[3], KT_EVENT), "dsp: GetSemaphoreEventHandle de novo dá outro handle para o mesmo evento");
+    Cpu cc;
+    cpu_reset(&cc, n);
+    cc.r[0] = sem[3];
+    kernel_svc(&cc, 0x23);
+    CHECK(cc.r[0] == 0 && kobj_get(n, sem2[3], KT_EVENT) == n->dsp_sem && n->dsp_sem->refs == 2, "dsp: fechar um handle do semáforo deixa o evento vivo para o outro handle e para o motor (referências: %d)", n->dsp_sem ? (int)n->dsp_sem->refs : -1);
+    sem[3] = sem2[3];
+  }
   uint32_t rsz[64] = {0x000F0080, 2, 0};
   CHECK(req(n, dsp, rsz) == 0 && rsz[2] == 0, "dsp: antes do comando de inicialização o pipe está vazio");
   uint32_t wp[64] = {0x000D0082, 2, 4, 0, 0};
@@ -1012,7 +1060,7 @@ static void test_services(void) {
   { /* canal 3: o pipe binário do decodificador AAC (pedido de 0x20 bytes, resposta de 0x20 bytes); cada chamada usa um vetor novo porque a resposta sobrescreve o pedido */
     KObj *e3 = kobj_new(n, KT_EVENT);
     e3->reset = RESET_ONESHOT;
-    uint32_t ev3[64] = {0x00150082, 2, 3, 0, kobj_handle(n, e3)};
+    uint32_t ev3[64] = {0x00150082, 2, 3, 0, khandle(n, e3)};
     CHECK(req(n, dsp, ev3) == 0 && n->dsp_pipe_ev[3] == e3, "dsp: RegisterInterruptEvents guarda o evento do canal 3");
     uint32_t r3a[64] = {0x000F0080, 3, 0};
     CHECK(req(n, dsp, r3a) == 0 && r3a[2] == 0, "dsp: antes do primeiro pedido o pipe 3 está vazio");
@@ -1082,8 +1130,14 @@ static void test_services(void) {
   KObj *gsp = conn(n, "gsp::Gpu");
   KObj *gev = kobj_new(n, KT_EVENT);
   gev->reset = RESET_ONESHOT;
-  uint32_t rg[64] = {0x00130042, 1, 0, kobj_handle(n, gev)};
+  uint32_t rg[64] = {0x00130042, 1, 0, khandle(n, gev)};
   CHECK(req(n, gsp, rg) == 0 && n->gsp_shm && n->gsp_event == gev, "gsp: RegisterInterruptRelayQueue cria a memória compartilhada");
+  CHECK(gev->refs == 2, "gsp: o motor guarda o evento de interrupção com a sua própria referência, além da do handle (referências: %d)", (int)gev->refs);
+  { /* srv: o semáforo de notificações também tem a referência do motor e a do handle */
+    KObj *sv = conn(n, "srv:");
+    uint32_t en[64] = {0x00020000};
+    CHECK(sv && req(n, sv, en) == 0 && n->srv_notif_event && n->srv_notif_event->refs == 2 && kobj_get(n, en[3], KT_SEMAPHORE) == n->srv_notif_event, "srv: EnableNotification guarda o semáforo com a referência do motor e a do handle");
+  }
   uint8_t *gq = n->gsp_shm;
   gq[0x800] = 0; gq[0x801] = 2;                 /* dois comandos GX pendentes */
   gq[0x820] = 2;                                 /* MemoryFill */
@@ -2150,7 +2204,7 @@ static void test_services(void) {
       sys_read(n, 0x1F100000 + idx2, px, 4);
       char msg[96];
       snprintf(msg, sizeof msg, "pica: %s", K[k].what);
-      CHECK((px[3] == 255 && px[0] == 255) == K[k].drawn, msg);
+      CHECK((px[3] == 255 && px[0] == 255) == K[k].drawn, "%s", msg);
     }
   }
 
@@ -2384,7 +2438,7 @@ static void test_services(void) {
       sys_read(n, 0x1F100000 + PXI(13, 13), p13, 4);
       char msg[160];
       snprintf(msg, sizeof msg, "pica: geometria: %s", K[k].what);
-      CHECK(((p2[3] == 255 && p2[0] == 255) == K[k].d2) && ((p13[3] == 255 && p13[0] == 255) == K[k].d13), msg);
+      CHECK(((p2[3] == 255 && p2[0] == 255) == K[k].d2) && ((p13[3] == 255 && p13[0] == 255) == K[k].d13), "%s", msg);
     }
     #undef PXI
     { /* o estado da GPU é um só: desliga o shader de geometria para os testes seguintes */
@@ -2690,6 +2744,16 @@ static void test_services(void) {
     uint32_t rc[64] = {0x00180102, Y + 0x400, 16 * 8 * 3, 48, 0}; req(n, y2r, rc);
     uint32_t ev[64] = {0x000F0000};
     CHECK(req(n, y2r, ev) == 0 && kobj_get(n, ev[3], KT_EVENT), "y2r: GetTransferEndEvent devolve um evento");
+    { /* de novo: outro handle para o mesmo evento, e fechar um não libera o que o outro e o motor ainda usam (o ASan achou o uso depois de liberar) */
+      uint32_t ev2[64] = {0x000F0000};
+      CHECK(req(n, y2r, ev2) == 0 && ev2[3] != ev[3] && kobj_get(n, ev2[3], KT_EVENT) == n->y2r_event, "y2r: GetTransferEndEvent de novo dá outro handle para o mesmo evento");
+      Cpu cy;
+      cpu_reset(&cy, n);
+      cy.r[0] = ev[3];
+      kernel_svc(&cy, 0x23);
+      CHECK(cy.r[0] == 0 && kobj_get(n, ev2[3], KT_EVENT) == n->y2r_event && n->y2r_event->refs == 2, "y2r: fechar um handle do evento deixa o objeto vivo para o outro e para o motor (referências: %d)", n->y2r_event ? (int)n->y2r_event->refs : -1);
+      ev[3] = ev2[3];
+    }
     KObj *yev = kobj_get(n, ev[3], KT_EVENT);
     yev->signaled = 0;
     uint32_t go[64] = {0x00260000};
@@ -3617,9 +3681,10 @@ static void test_fuzz_ipc(void) {
   for (int it = 0; it < ITER; it++) {
     KObj *s = ses[fz_rand() % NN];
     if (!s) continue;
-    uint32_t cmd[64] = {0};
+    uint32_t cmd[80] = {0}; /* como no kernel: 64 palavras do comando e 16 dos buffers estáticos (descritor e endereço em cmd[64], cmd[65]...) */
     cmd[0] = ((fz_rand() % 3 ? fz_rand() % 0x60 : fz_rand() % 0x1000) << 16) | ((fz_rand() % 16) << 6) | (fz_rand() % 8);
     for (int k = 1; k < 24; k++) cmd[k] = fz_word();
+    for (int k = 64; k < 80; k++) cmd[k] = fz_word();
     clock_t ti = clock();
     req(n, s, cmd);
     double dt = (double)(clock() - ti) / CLOCKS_PER_SEC;
@@ -3725,7 +3790,7 @@ static void test_fuzz_gx(void) {
   KObj *gsp = conn(n, "gsp::Gpu");
   KObj *gev = kobj_new(n, KT_EVENT);
   gev->reset = RESET_ONESHOT;
-  uint32_t rg[64] = {0x00130042, 1, 0, kobj_handle(n, gev)};
+  uint32_t rg[64] = {0x00130042, 1, 0, khandle(n, gev)};
   CHECK(req(n, gsp, rg) == 0 && n->gsp_shm, "fuzz do GX: a memória compartilhada do GSP existe");
   double worst = 0;
   for (int it = 0; it < ITER && n->gsp_shm; it++) {
@@ -3766,6 +3831,7 @@ int main(void) {
   test_fuzz_cro();
   test_fuzz_gx();
   test_real_roms();
+  conn_free_all();
   printf("%d verificações, %d falha(s)\n", checks, fails);
   return fails ? 1 : 0;
 }

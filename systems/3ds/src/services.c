@@ -57,6 +57,15 @@ uint32_t service_connect(N3DS *n, const char *name, KObj **out) {
   return RES_SERVICE_NOT_FOUND;
 }
 
+/* O motor guarda ponteiros para objetos que também estão na tabela de handles do jogo (eventos de interrupção, de notificação, do semáforo...). Cada ponteiro tem a sua referência: fechar o handle,
+ * ou o jogo pedir o mesmo evento de novo, não pode liberar o objeto que o motor ainda vai sinalizar (o ASan achou o uso depois de liberar num fuzz do IPC). n3ds_free solta todas. */
+static void kobj_keep(KObj **slot, KObj *o) {
+  KObj *old = *slot;
+  if (o) o->refs++;
+  *slot = o;
+  if (old && --old->refs == 0) free(old);
+}
+
 /* resposta padrão: só o código de resultado */
 static void reply(uint32_t *cmd, uint32_t id, int normal, int translate, uint32_t res) {
   cmd[0] = (id << 16) | ((uint32_t)normal << 6) | (uint32_t)translate;
@@ -104,7 +113,7 @@ static void srv_request(Cpu *c, KObj *s, uint32_t *cmd) {
     KObj *e = kobj_new(n, KT_SEMAPHORE);
     if (!e) { reply(cmd, id, 1, 0, 0xD86007F3); return; }
     e->max = 1;
-    n->srv_notif_event = e;
+    kobj_keep(&n->srv_notif_event, e);
     reply(cmd, id, 1, 2, RES_OK);
     put_handle(n, cmd, 2, e);
     return;
@@ -180,8 +189,8 @@ static void apt_request(Cpu *c, KObj *s, uint32_t *cmd) {
   case 0x0002: { /* Initialize(appid, atributos): devolve o evento de notificação e o de retomada */
     KObj *e1 = new_event(n, RESET_ONESHOT), *e2 = new_event(n, RESET_ONESHOT);
     if (!e1 || !e2) { reply(cmd, id, 1, 0, 0xD86007F3); return; }
-    n->apt_notif = e1;
-    n->apt_resume = e2;
+    kobj_keep(&n->apt_notif, e1);
+    kobj_keep(&n->apt_resume, e2);
     reply(cmd, id, 1, 3, RES_OK);
     cmd[2] = 0x04000000; /* dois handles copiados */
     cmd[3] = kobj_handle(n, e1); e1->refs--;
@@ -295,7 +304,7 @@ static void gsp_request(Cpu *c, KObj *s, uint32_t *cmd) {
   switch (id) {
   case 0x0013: { /* RegisterInterruptRelayQueue(flags, evento): devolve o índice da thread e a memória compartilhada do GSP */
     KObj *ev = kobj_get(n, cmd[3], KT_EVENT);
-    n->gsp_event = ev;
+    kobj_keep(&n->gsp_event, ev);
     KObj *m = kobj_new(n, KT_SHMEM);
     if (!m) { reply(cmd, id, 1, 0, 0xD86007F3); return; }
     m->shm_host = host_block_new(n, PAGE_SIZE);
@@ -331,7 +340,7 @@ static void hid_request(Cpu *c, KObj *s, uint32_t *cmd) {
     reply(cmd, id, 1, 7, RES_OK);
     cmd[2] = 0x14000000; /* seis handles copiados */
     cmd[3] = kobj_handle(n, m); m->refs--;
-    for (int i = 0; i < 5; i++) { KObj *e = new_event(n, RESET_ONESHOT); n->hid_ev[i] = e; cmd[4 + i] = e ? kobj_handle(n, e) : 0; if (e) e->refs--; }
+    for (int i = 0; i < 5; i++) { KObj *e = new_event(n, RESET_ONESHOT); kobj_keep(&n->hid_ev[i], e); cmd[4 + i] = e ? kobj_handle(n, e) : 0; if (e) e->refs--; }
     return;
   }
   reply(cmd, id, 1, 0, RES_OK);
@@ -358,14 +367,14 @@ static void dsp_request(Cpu *c, KObj *s, uint32_t *cmd) {
   case 0x0015: { /* RegisterInterruptEvents(interrupção, canal, evento) */
     uint32_t ch = cmd[2];
     KObj *ev = kobj_get(n, cmd[4], KT_EVENT);
-    if (ch < 4) n->dsp_pipe_ev[ch] = ev;
+    if (ch < 4) kobj_keep(&n->dsp_pipe_ev[ch], ev);
     reply(cmd, id, 1, 0, RES_OK);
     return;
   }
   case 0x0016: { /* GetSemaphoreEventHandle */
     if (!n->dsp_sem) n->dsp_sem = new_event(n, RESET_ONESHOT);
     reply(cmd, id, 1, 2, RES_OK);
-    if (n->dsp_sem) put_handle(n, cmd, 2, n->dsp_sem);
+    if (n->dsp_sem) { cmd[2] = 0; cmd[3] = kobj_handle(n, n->dsp_sem); } /* o motor guarda o ponteiro: a referência dele fica e cada handle ganha a sua (com put_handle, que passa a do criador para o handle, fechar um deles liberava o evento e deixava os outros e o ponteiro soltos) */
     return;
   }
   case 0x000D: /* WriteProcessPipe(canal, tamanho, buffer): no canal 2 (o protocolo de áudio) o primeiro comando liga o DSP e o jogo passa a ler a lista de endereços */

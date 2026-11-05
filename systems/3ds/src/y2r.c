@@ -133,7 +133,7 @@ void y2r_request(Cpu *c, KObj *s, uint32_t *cmd) {
   case 0x000F: { /* GetTransferEndEvent */
     if (!n->y2r_event) { n->y2r_event = kobj_new(n, KT_EVENT); if (n->y2r_event) n->y2r_event->reset = RESET_ONESHOT; }
     if (!n->y2r_event) { res = 0xD86007F3; break; }
-    cmd[0] = (id << 16) | (1u << 6) | 2u; cmd[1] = RES_OK; cmd[2] = 0; cmd[3] = kobj_handle(n, n->y2r_event); n->y2r_event->refs--;
+    cmd[0] = (id << 16) | (1u << 6) | 2u; cmd[1] = RES_OK; cmd[2] = 0; cmd[3] = kobj_handle(n, n->y2r_event); /* o motor guarda o ponteiro: a referência dele fica e cada handle ganha a sua */
     return;
   }
   case 0x0029: { /* SetPackageParameter(formatos, rotação, bloco, largura, linhas, ...): vem tudo numa mensagem só */

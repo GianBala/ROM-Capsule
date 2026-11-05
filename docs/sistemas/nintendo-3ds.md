@@ -346,7 +346,7 @@ blocos 8x8); `ldr:ro` com as relocações também na cópia original do segmento
   "0 pixels de diferença" do plano **não foi medido**; o renderizador de software e o do Citra (OpenGL) nem teriam como bater bit a bit.
 - Efeitos do DSP (reverb, atraso, compressor) e AAC; câmera, microfone, giroscópio, acelerômetro, StreetPass e Wi-Fi.
 - Linux: o aplicativo compila e roda em modo `--headless` (GCC 13 no WSL, com o SDL2 compilado localmente só com drivers `dummy`; 24 capturas idênticas às do Windows, ASan, UBSan e TSan limpos; veja "Testes e como rodar"). **Não foram conferidos** janela e som de verdade em Linux; o AppImage só foi montado para o X (veja "Empacotamento").
-- AppImage dos jogos de 3DS (`make appimages` e `make capturas` pulam o 3DS). O `.exe` do Windows existe, mas só dois dos oito foram empacotados e abertos (veja "Empacotamento").
+- AppImage dos jogos de 3DS (`make appimages` e `make capturas` pulam o 3DS). O `.exe` do Windows existe e os oito foram empacotados e abertos em modo sem janela (veja "Empacotamento").
 - CPU: 1,2 a 1,3x um núcleo do 3DS (meta de 1,5x não atingida).
 
 ## Roteiro
@@ -361,7 +361,7 @@ blocos 8x8); `ldr:ro` com as relocações também na cópia original do segmento
 | 5 | som (DSP em alto nível) | **parcial**: sem efeitos e sem AAC; **nunca ouvido com a música de um jogo** (só testes sintéticos) |
 | 6 | frontend: janela, controles, toque, menu, configurações, save | **feita**; testada por `input_test` (sem janela de verdade: driver de vídeo `dummy`) |
 | 7 | compatibilidade jogo a jogo (X, Y, OR, AS, S, M, US, UM) | **parcial**: todos na seleção de idioma; Sun parada numa cena cinza |
-| 8 | AppImage e `.exe`, capturas, mutações comuns, sanitizadores | **parcial**: `.exe` do Windows (X e Sun testados), capturas por cena (também em Linux, idênticas), mutações, UBSan, e ASan, LeakSanitizer e TSan em Linux; o AppImage do X foi montado e abre em Linux, faltam os outros sete e a abertura com FUSE |
+| 8 | AppImage e `.exe`, capturas, mutações comuns, sanitizadores | **parcial**: `.exe` do Windows (os 8 testados sem janela), capturas por cena (também em Linux, idênticas), mutações, UBSan, e ASan, LeakSanitizer e TSan em Linux; o AppImage do X foi montado e abre em Linux, faltam os outros sete e a abertura com FUSE |
 
 ## Empacotamento
 
@@ -376,8 +376,8 @@ no `Makefile`), porque cada `.exe` tem alguns gigabytes.
 - **Verificado:** o X (1,71 GiB) e o Sun (3,04 GiB, com posições bem acima de 2^31) empacotados e abertos com `--headless --frames`, com `APPDATA` e `LOCALAPPDATA` de uma pasta de
   rascunho: a captura do último quadro (X no 299º, Sun no 399º) tem o **mesmo SHA-256** da execução direta da ROM, o save do X (com `--clock` fixo) também, nada foi extraído e
   o save foi para a pasta certa. Um arquivo composto (1 MiB de lixo antes, ROM cortada e uma cauda depois) com `--rom-offset` e `--rom-size` dá a mesma captura e o mesmo save.
-- **Não verificado:** os outros seis jogos empacotados (o Ultra Sun e o Ultra Moon, os maiores, ficam em 3,48 e 3,49 GiB), abrir o `.exe` com janela de verdade por duplo clique,
-  SmartScreen e antivírus com um PE desse tamanho, e o pareamento do `--integrate` com a pasta do Menu Iniciar do usuário (não rodado de propósito: criaria atalhos reais).
+- **Verificado também (5/11/2026):** Em 5/11/2026 foram empacotados e abertos também o Y (1,72 GiB), o Omega Ruby e o Alpha Sapphire (1,80 GiB), o Moon (3,03 GiB), o Ultra Sun (3,48 GiB) e o Ultra Moon (3,50 GiB, o maior, abaixo de 4 GiB): a captura do quadro 299 do `.exe` é **igual** à da execução direta da ROM nos seis. Foram empacotados com o mesmo bloco do `windows.sh`, fora de `dist/` (para não sobrescrever o `PokemonY.exe` antigo de 3/11, que já existia em `Pokemon-Y/dist/`), e abertos com `APPDATA` e `LOCALAPPDATA` de rascunho: nada foi criado no Menu Iniciar nem no `AppData` reais.
+- **Não verificado:** abrir o `.exe` com janela de verdade por duplo clique, SmartScreen e antivírus com um PE desse tamanho, e o pareamento do `--integrate` com a pasta do Menu Iniciar do usuário (não rodado de propósito: criaria atalhos reais).
 
 ## Licença e conteúdo proibido (levantamento de 5/11/2026)
 

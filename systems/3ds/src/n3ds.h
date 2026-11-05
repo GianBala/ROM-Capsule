@@ -266,7 +266,7 @@ struct N3DS {
   uint64_t frames;
   uint64_t (*clock_ns)(void);    /* só com --tempos: o relógio monotônico do anfitrião (o motor não conhece o SDL) */
   uint64_t prof_gpu_ns, prof_dsp_ns; /* tempo acumulado nos comandos GX e no DSP; o resto do quadro é CPU e serviços */
-  uint64_t prof_pica_ns[3];          /* dentro dos desenhos: preparo de texturas e luz, vértices e montagem, rasterização */
+  uint64_t prof_pica_ns[5];          /* dentro dos desenhos: preparo de texturas e luz, vértices e montagem, rasterização (parede), soma dos tempos das faixas e soma da faixa mais lenta de cada desenho */
   uint64_t prof_gx_ns[5];            /* o tempo dos comandos GX por tipo: DMA, lista de comandos, preenchimento, transferência de exibição e cópia de textura */
 };
 

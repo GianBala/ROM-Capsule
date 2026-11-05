@@ -11,7 +11,7 @@ typedef struct { uint8_t rs[3], as[3], ro[3], ao[3], rop, aop, rscale, ascale, c
 
 enum { PICA_MAX_WORKERS = 8 };
 /* o estado mutável de uma thread de rasterização: o cache de texturas e a contagem de fragmentos */
-typedef struct { TexU tu[3]; uint32_t frags; } Worker;
+typedef struct { TexU tu[3]; uint32_t frags; uint64_t ns; } Worker; /* ns: o tempo da última faixa (--tempos) */
 
 /* uma unidade de shader (a de vértices e a de geometria são iguais): programa, descritores de operando, uniformes e o estado das escritas que os carregam */
 typedef struct {

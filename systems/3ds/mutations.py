@@ -389,11 +389,12 @@ M = [
  ('gpu-salto-endereco-24-bits', 'src/pica.c', 'g->regs[0x23A + k] & 0x1FFFFFFFu', 'g->regs[0x23A + k] & 0xFFFFFFu'),
  ('gpu-salto-gatilho-1-usa-0', 'src/pica.c', 'g->jump_pa = (g->regs[0x23A + k]', 'g->jump_pa = (g->regs[0x23A]'),
  ('gpu-salto-sem-limite', 'src/pica.c', 'jumps++ < 4096 && g->jump_size >= 8', 'g->jump_size >= 8'),
- ('gpu-faixa-sem-ylo', 'src/pica.c', 'int y0 = j->ylo + i * j->rows / j->bands, y1 = j->ylo + (i + 1) * j->rows / j->bands;', 'int y0 = i * j->rows / j->bands, y1 = (i + 1) * j->rows / j->bands;'),
+ ('gpu-faixa-sem-ultima-linha-da-faixa', 'src/pica.c', 'int y0 = j->edge[i], y1 = j->edge[i + 1];', 'int y0 = j->edge[i], y1 = j->edge[i + 1] - 1;'),
  ('gpu-faixa-sempre-uma', 'src/pica.c', 'RASTER_AREA_PER_BAND = 4096', 'RASTER_AREA_PER_BAND = 1 << 30'),
  ('gpu-faixa-pequeno-acorda-pool', 'src/pica.c', 'if (by_area < bands) bands = by_area < 1 ? 1 : by_area;', ''),
  ('gpu-vertices-sem-blocos', 'src/pica.c', 'VTX_PER_CHUNK = 192', 'VTX_PER_CHUNK = 1 << 20'),
  ('gpu-vertices-bloco-sem-fim', 'src/pica.c', 'j->count * (uint32_t)(k + 1)', 'j->count * (uint32_t)k'),
+ ('gpu-faixa-ultima-linha', 'src/pica.c', 'job.edge[bands] = yhi;', 'job.edge[bands] = yhi - 1;'),
  ('gpu-sem-framebuffer', 'src/gpu.c', 'if (screen < 0 || screen > 1 || !n->fb[screen].valid) return false;', 'if (screen < 0 || screen > 1) return false;'),
  # ---- pica.c
  ('pica-lista-alinhamento', 'src/pica.c', 'if (extra & 1) i++;', ''),

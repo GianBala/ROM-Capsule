@@ -934,15 +934,17 @@ static void raster_triangle(N3DS *n, Pica *g, Worker *wk, const FB *fb, const SV
 typedef struct { SV v[3]; } Tri;
 
 /* rasteriza os triângulos acumulados do desenho, uma faixa de linhas por thread (cada pixel só é tocado por uma thread, na ordem dos triângulos) */
-typedef struct { N3DS *n; Pica *g; const FB *fb; int bands, ylo, rows; } RasterJob;
+typedef struct { N3DS *n; Pica *g; const FB *fb; int bands, edge[PICA_MAX_WORKERS + 1]; } RasterJob; /* a faixa i vai das linhas edge[i] a edge[i + 1] - 1 */
 
 static void raster_band(void *p, int i) {
   RasterJob *j = p;
   Worker *w = &j->g->wk[i];
+  uint64_t b0 = j->n->clock_ns ? j->n->clock_ns() : 0;
   worker_prepare(w, j->g);
-  int y0 = j->ylo + i * j->rows / j->bands, y1 = j->ylo + (i + 1) * j->rows / j->bands;
+  int y0 = j->edge[i], y1 = j->edge[i + 1];
   const Tri *t = j->g->tris;
   for (uint32_t k = 0; k < j->g->ntris; k++) raster_triangle(j->n, j->g, w, j->fb, &t[k].v[0], &t[k].v[1], &t[k].v[2], y0, y1);
+  if (j->n->clock_ns) w->ns = j->n->clock_ns() - b0;
 }
 
 enum { RASTER_AREA_PER_BAND = 4096 }; /* área de caixas (pixels) por faixa: abaixo disso acordar e esperar uma thread custa mais do que ela rasteriza */
@@ -973,9 +975,36 @@ static void raster_flush(N3DS *n, Pica *g, const FB *fb) {
   int by_area = (int)(area / RASTER_AREA_PER_BAND);
   if (by_area < bands) bands = by_area < 1 ? 1 : by_area;
   if (rows / 16 < bands) bands = rows / 16 < 1 ? 1 : rows / 16;
-  RasterJob job = {n, g, fb, bands, ylo, rows};
+  RasterJob job = {n, g, fb, bands, {0}};
+  job.edge[0] = ylo;
+  job.edge[bands] = yhi;
+  float *rw = bands > 1 ? calloc((size_t)rows, sizeof *rw) : NULL;
+  if (rw) {
+    /* as faixas não têm o mesmo número de linhas e sim o mesmo trabalho estimado: o custo de cada linha é a largura das caixas dos triângulos que a cruzam (botões e ícones
+     * ocupam só parte da tela, e com faixas iguais a mais lenta ditava o tempo do desenho: a soma das faixas era 158 ms e a da mais lenta de cada desenho, 33 ms, no mundo do X) */
+    float total = 0;
+    for (uint32_t k = 0; k < g->ntris; k++) {
+      const SV *a = &t[k].v[0], *b = &t[k].v[1], *c = &t[k].v[2];
+      float y0 = fminf(a->y, fminf(b->y, c->y)), y1 = fmaxf(a->y, fmaxf(b->y, c->y)), x0 = fminf(a->x, fminf(b->x, c->x)), x1 = fmaxf(a->x, fmaxf(b->x, c->x));
+      if (!(y0 == y0 && y1 == y1 && x0 == x0 && x1 == x1)) continue;
+      x0 = fmaxf(x0, 0); x1 = fminf(x1, fw);
+      if (x1 < x0) continue;
+      int r0 = (int)floorf(fmaxf(y0, (float)ylo)) - ylo, r1 = (int)ceilf(fminf(y1, (float)(yhi - 1))) - ylo;
+      for (int r = r0 < 0 ? 0 : r0; r <= r1 && r < rows; r++) { rw[r] += x1 - x0 + 1; total += x1 - x0 + 1; }
+    }
+    float acc = 0;
+    int r = 0;
+    for (int i = 1; i < bands; i++) {
+      float goal = total * (float)i / (float)bands;
+      while (r < rows && acc + rw[r] <= goal) acc += rw[r++];
+      job.edge[i] = ylo + r;
+    }
+    free(rw);
+  } else {
+    for (int i = 1; i < bands; i++) job.edge[i] = ylo + i * rows / bands;
+  }
   if (bands > 1) n->parallel_for(raster_band, &job, bands); else raster_band(&job, 0);
-  for (int i = 0; i < bands; i++) { g->frags += g->wk[i].frags; g->tot_frags += g->wk[i].frags; }
+  { uint64_t sum = 0, mx = 0; for (int i = 0; i < bands; i++) { g->frags += g->wk[i].frags; g->tot_frags += g->wk[i].frags; sum += g->wk[i].ns; if (g->wk[i].ns > mx) mx = g->wk[i].ns; } n->prof_pica_ns[3] += sum; n->prof_pica_ns[4] += mx; }
   g->ntris = 0;
 }
 

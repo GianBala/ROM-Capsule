@@ -193,7 +193,7 @@ static void tempos_report(const N3DS *n, const double *tf, const double *tg, con
   fprintf(stderr, "[tempos] GPU por comando (ms por quadro): listas %.1f, preenchimentos %.1f, transferencias de exibicao %.1f, copias de textura %.1f, DMA %.1f; %.0f desenhos e %.0f mil fragmentos por quadro (%.0f ns de parede por fragmento)\n",
           n->prof_gx_ns[1] / 1e6 / (nf - tempos_from), n->prof_gx_ns[2] / 1e6 / (nf - tempos_from), n->prof_gx_ns[3] / 1e6 / (nf - tempos_from), n->prof_gx_ns[4] / 1e6 / (nf - tempos_from), n->prof_gx_ns[0] / 1e6 / (nf - tempos_from),
           (double)pica_stat(n, 1) / (nf - tempos_from), (double)pica_stat(n, 0) / (nf - tempos_from) / 1000.0, pica_stat(n, 0) ? (double)n->prof_gx_ns[1] / (double)pica_stat(n, 0) : 0.0);
-  fprintf(stderr, "[tempos] dentro dos desenhos (ms por quadro): preparo de texturas e luz %.1f, vertices e montagem %.1f, rasterizacao %.1f\n", n->prof_pica_ns[0] / 1e6 / (nf - tempos_from), n->prof_pica_ns[1] / 1e6 / (nf - tempos_from), n->prof_pica_ns[2] / 1e6 / (nf - tempos_from));
+  fprintf(stderr, "[tempos] dentro dos desenhos (ms por quadro): preparo de texturas e luz %.1f, vertices e montagem %.1f, rasterizacao %.1f (soma das faixas %.1f, a mais lenta de cada desenho %.1f)\n", n->prof_pica_ns[0] / 1e6 / (nf - tempos_from), n->prof_pica_ns[1] / 1e6 / (nf - tempos_from), n->prof_pica_ns[2] / 1e6 / (nf - tempos_from), n->prof_pica_ns[3] / 1e6 / (nf - tempos_from), n->prof_pica_ns[4] / 1e6 / (nf - tempos_from));
   for (int a = 0; a < nf; a += 500) {
     int b = a + 500 < nf ? a + 500 : nf;
     double s = 0, g = 0, d = 0;

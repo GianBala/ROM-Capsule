@@ -2618,6 +2618,8 @@ static void test_services(void) {
         verts[i][k] = k == 0 || k == 1 ? r * 2 - 1 : k == 2 ? 0 : k == 3 ? 1 : k == 7 ? 1 : r; /* x e y em [-1, 1], z 0, w 1, cor aleatória opaca */
       }
     }
+    static const float quad[6][2] = {{-1, -1}, {1, -1}, {-1, 1}, {1, -1}, {1, 1}, {-1, 1}}; /* os dois primeiros triângulos cobrem o alvo todo, inclusive a primeira e a última linha */
+    for (int i = 0; i < 6; i++) { verts[i][0] = quad[i][0]; verts[i][1] = quad[i][1]; }
     sys_write(n, 0x1F040000, verts, sizeof verts);
     static uint8_t ref[0x10000];
     memset(n->vram, 0, 0x10000);
@@ -2626,6 +2628,11 @@ static void test_services(void) {
     memcpy(ref, n->vram, sizeof ref);
     int vistos = 0;
     for (int i = 0; i < (int)sizeof ref; i += 4) vistos += ref[i] == 255; /* a ordem em memória é A, B, G, R */
+    #define PXA(x, y) ref[((((y) >> 3) * 16 * 64) + (((x) >> 3) * 64) + ((x) & 1) + (((y) & 1) << 1) + (((x) & 2) << 1) + (((y) & 2) << 2) + (((x) & 4) << 2) + (((y) & 4) << 3)) * 4]
+    int topo_vistos = 0, base_vistos = 0;
+    for (int x = 0; x < 128; x++) { topo_vistos += PXA(x, 0) == 255; base_vistos += PXA(x, 127) == 255; }
+    #undef PXA
+    CHECK(topo_vistos > 20 && base_vistos > 20, "pica: o desenho serial chega à primeira e à última linha do alvo (%d e %d pixels opacos)", topo_vistos, base_vistos);
     memset(n->vram, 0, 0x10000);
     rev_calls = 0;
     n3ds_set_parallel(n, rev_for, 8);

@@ -175,6 +175,56 @@ static int logic_ref(int op, int s, int d) {
   return r & 0xFF;
 }
 
+/* ---- modelo da transferência de exibição, escrito à parte do motor a partir da descrição pública: a entrada é sempre em blocos 8x8 em ordem de Morton (blocos em linhas); cada pixel da saída é a
+ * média por canal da caixa de sx por sy pixels da entrada; a saída é linear ou em blocos, e a inversão vertical troca as linhas da saída. Formatos: 0 RGBA8, 1 RGB8, 2 RGB565, 3 RGB5A1, 4 RGBA4.
+ * Um canal curto vira 8 bits repetindo os bits altos nos baixos, e a volta corta os bits baixos. */
+static int gm_bpp(int f) { return f == 0 ? 4 : f == 1 ? 3 : 2; }
+static int gm_spread(int x, int bits) {
+  int v = x << (8 - bits);
+  for (int s = bits; s < 8; s += bits) v |= (x << (8 - bits)) >> s;
+  return v;
+}
+static size_t gm_pos(int tiled, int x, int y, int w) {
+  if (!tiled) return (size_t)y * w + x;
+  size_t m = 0;
+  for (int b = 0; b < 3; b++) m |= (size_t)(((x >> b) & 1) << (2 * b)) | (size_t)(((y >> b) & 1) << (2 * b + 1));
+  return ((size_t)(y >> 3) * (w >> 3) + (x >> 3)) * 64 + m;
+}
+static void gm_decode(int f, const uint8_t *p, int c[4]) {
+  int v = p[0] | (f >= 2 ? p[1] << 8 : 0);
+  switch (f) {
+  case 0: c[0] = p[3]; c[1] = p[2]; c[2] = p[1]; c[3] = p[0]; break;
+  case 1: c[0] = p[2]; c[1] = p[1]; c[2] = p[0]; c[3] = 255; break;
+  case 2: c[0] = gm_spread(v >> 11, 5); c[1] = gm_spread((v >> 5) & 63, 6); c[2] = gm_spread(v & 31, 5); c[3] = 255; break;
+  case 3: c[0] = gm_spread(v >> 11, 5); c[1] = gm_spread((v >> 6) & 31, 5); c[2] = gm_spread((v >> 1) & 31, 5); c[3] = (v & 1) ? 255 : 0; break;
+  default: c[0] = gm_spread(v >> 12, 4); c[1] = gm_spread((v >> 8) & 15, 4); c[2] = gm_spread((v >> 4) & 15, 4); c[3] = gm_spread(v & 15, 4); break;
+  }
+}
+static void gm_encode(int f, uint8_t *p, const int c[4]) {
+  int v;
+  switch (f) {
+  case 0: p[3] = (uint8_t)c[0]; p[2] = (uint8_t)c[1]; p[1] = (uint8_t)c[2]; p[0] = (uint8_t)c[3]; return;
+  case 1: p[2] = (uint8_t)c[0]; p[1] = (uint8_t)c[1]; p[0] = (uint8_t)c[2]; return;
+  case 2: v = ((c[0] >> 3) << 11) | ((c[1] >> 2) << 5) | (c[2] >> 3); break;
+  case 3: v = ((c[0] >> 3) << 11) | ((c[1] >> 3) << 6) | ((c[2] >> 3) << 1) | (c[3] >> 7); break;
+  default: v = ((c[0] >> 4) << 12) | ((c[1] >> 4) << 8) | ((c[2] >> 4) << 4) | (c[3] >> 4); break;
+  }
+  p[0] = (uint8_t)(v & 255); p[1] = (uint8_t)(v >> 8);
+}
+static void gm_transfer(const uint8_t *in, int ifmt, int iw, int ih, uint8_t *out, int ofmt, int ow, int oh, int scale, int flip, int otiled) {
+  int sx = scale >= 1 ? 2 : 1, sy = scale >= 2 ? 2 : 1;
+  (void)ih;
+  for (int y = 0; y < oh; y++) for (int x = 0; x < ow; x++) {
+    int sum[4] = {0, 0, 0, 0}, c[4];
+    for (int j = 0; j < sy; j++) for (int i = 0; i < sx; i++) {
+      gm_decode(ifmt, in + gm_pos(1, x * sx + i, y * sy + j, iw) * gm_bpp(ifmt), c);
+      for (int k = 0; k < 4; k++) sum[k] += c[k];
+    }
+    for (int k = 0; k < 4; k++) c[k] = sum[k] / (sx * sy);
+    gm_encode(ofmt, out + gm_pos(otiled, x, flip ? oh - 1 - y : y, ow) * gm_bpp(ofmt), c);
+  }
+}
+
 /* desenha um quadrado que cobre um alvo de 8x8 com a configuração pedida do combinador, da mistura e de uma textura 2x2 de quatro texels, e devolve o pixel (3, 3) como está na memória
  * (bytes A, B, G, R). st[i] = os registradores do estágio i: fontes, operandos, combinador, constante e escala; os demais estágios só repassam o anterior. */
 typedef struct {
@@ -1194,6 +1244,74 @@ static void test_services(void) {
     gpu_texture_copy(n, tc);
     sys_read(n, G + 0x7000, t, 32);
     CHECK(t[0] == 1 && t[15] == 16 && t[16] == 33 && t[31] == 48, "gpu: TextureCopy respeita a largura de linha e o intervalo da entrada");
+
+    /* DisplayTransfer contra o modelo: os 5 formatos de entrada e de saída, as 3 escalas (1:1, 2:1 na horizontal e 2:1 nas duas), com e sem inversão, saída linear e em blocos (300 casos de dados
+     * aleatórios de semente fixa); o resultado tem de bater byte a byte, inclusive o que fica depois do fim da saída */
+    {
+      static uint8_t src[32 * 16 * 4], want[16 * 8 * 4 + 64];
+      uint32_t seed = 0x1234567u;
+      int ruins = 0, total = 0;
+      for (int ifmt = 0; ifmt < 5; ifmt++) for (int ofmt = 0; ofmt < 5; ofmt++) for (int scale = 0; scale < 3; scale++) for (int flip = 0; flip < 2; flip++) for (int otiled = 0; otiled < 2; otiled++) {
+        int sx = scale >= 1 ? 2 : 1, sy = scale >= 2 ? 2 : 1, ow = 16, oh = 8, iw = ow * sx, ih = oh * sy, ib = gm_bpp(ifmt);
+        for (int i = 0; i < iw * ih * ib; i++) { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; src[i] = (uint8_t)(seed >> 11); }
+        memset(want, 0xEE, sizeof want);
+        gm_transfer(src, ifmt, iw, ih, want, ofmt, ow, oh, scale, flip, otiled);
+        sys_write(n, G + 0x10000, src, (uint32_t)(iw * ih * ib));
+        memset(gbuf + 0x12000, 0xEE, sizeof want);
+        uint32_t dtw[8] = {3, G + 0x10000, G + 0x12000, ((uint32_t)ih << 16) | (uint32_t)iw, ((uint32_t)oh << 16) | (uint32_t)ow,
+                           (uint32_t)flip | ((uint32_t)otiled << 1) | ((uint32_t)ifmt << 8) | ((uint32_t)ofmt << 12) | ((uint32_t)scale << 24), 0, 0};
+        gpu_display_transfer(n, dtw);
+        total++;
+        if (memcmp(gbuf + 0x12000, want, sizeof want)) {
+          ruins++;
+          int at = 0;
+          while (gbuf[0x12000 + at] == want[at]) at++;
+          if (ruins <= 4) CHECK(0, "gpu: DisplayTransfer do formato %d para o %d, escala %d, inversão %d, blocos %d difere do modelo (primeiro byte diferente: %d)", ifmt, ofmt, scale, flip, otiled, at);
+        }
+      }
+      CHECK(ruins == 0, "gpu: DisplayTransfer bate com o modelo nos 5 formatos de entrada e de saída, nas 3 escalas, com e sem inversão, linear e em blocos (%d de %d casos errados)", ruins, total);
+
+      /* cópia crua (bit 3): os bytes passam sem conversão, no menor dos dois tamanhos (o que o motor faz; o comportamento do aparelho não foi conferido) */
+      static const struct { int iw, ih, ifmt, ow, oh, ofmt; } RAW[] = {{16, 8, 0, 8, 8, 2}, {8, 8, 2, 16, 8, 0}};
+      for (size_t q = 0; q < sizeof RAW / sizeof RAW[0]; q++) {
+        int ib = gm_bpp(RAW[q].ifmt), ob = gm_bpp(RAW[q].ofmt), il = RAW[q].iw * RAW[q].ih * ib, ol = RAW[q].ow * RAW[q].oh * ob, len = il < ol ? il : ol;
+        for (int i = 0; i < il; i++) { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; src[i] = (uint8_t)(seed >> 11); }
+        sys_write(n, G + 0x10000, src, (uint32_t)il);
+        memset(gbuf + 0x12000, 0xEE, 0x400);
+        uint32_t dtr[8] = {3, G + 0x10000, G + 0x12000, ((uint32_t)RAW[q].ih << 16) | (uint32_t)RAW[q].iw, ((uint32_t)RAW[q].oh << 16) | (uint32_t)RAW[q].ow,
+                           8u | ((uint32_t)RAW[q].ifmt << 8) | ((uint32_t)RAW[q].ofmt << 12), 0, 0};
+        gpu_display_transfer(n, dtr);
+        int bom = !memcmp(gbuf + 0x12000, src, (size_t)len);
+        for (int i = len; i < 0x400; i++) if (gbuf[0x12000 + i] != 0xEE) bom = 0;
+        CHECK(bom, "gpu: DisplayTransfer cru %d: copia os %d bytes sem converter e não toca no resto", (int)q, len);
+      }
+    }
+
+    /* TextureCopy contra o modelo de fluxo: o byte k do fluxo sai de entrada + (k / larguraE) * (larguraE + intervaloE) + k % larguraE e vai para saída + (k / larguraS) * (larguraS + intervaloS) + k % larguraS,
+     * com larguras e intervalos diferentes dos dois lados e tamanhos que não fecham uma linha */
+    {
+      static const struct { uint32_t size, iw, ig, ow, og; } TC2[] = {   /* larguras e intervalos em unidades de 16 bytes */
+        {64, 1, 1, 1, 1}, {96, 1, 2, 3, 1}, {96, 3, 1, 1, 2}, {80, 2, 0, 5, 3}, {80, 5, 3, 2, 0}, {48, 1, 0, 3, 0}, {100, 2, 1, 3, 2}, {128, 4, 4, 4, 0},
+      };
+      static uint8_t src[0x2000], want[0x2000];
+      uint32_t seed = 0x9E3779B9u;
+      int ruins = 0;
+      for (size_t q = 0; q < sizeof TC2 / sizeof TC2[0]; q++) {
+        uint32_t iw = TC2[q].iw * 16, ig = TC2[q].ig * 16, ow = TC2[q].ow * 16, og = TC2[q].og * 16, size = TC2[q].size;
+        for (int i = 0; i < 0x2000; i++) { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; src[i] = (uint8_t)(seed >> 11); }
+        memset(want, 0xEE, sizeof want);
+        for (uint32_t k = 0; k < size; k++) want[(k / ow) * (ow + og) + k % ow] = src[(k / iw) * (iw + ig) + k % iw];
+        sys_write(n, G + 0xC000, src, sizeof src);
+        memset(gbuf + 0xE000, 0xEE, sizeof want);
+        uint32_t tcw[8] = {4, G + 0xC000, G + 0xE000, size, (TC2[q].ig << 16) | TC2[q].iw, (TC2[q].og << 16) | TC2[q].ow, 0, 0};
+        gpu_texture_copy(n, tcw);
+        if (memcmp(gbuf + 0xE000, want, sizeof want)) {
+          ruins++;
+          CHECK(0, "gpu: TextureCopy de %u bytes (entrada %u+%u, saída %u+%u) difere do modelo de fluxo", size, iw, ig, ow, og);
+        }
+      }
+      CHECK(ruins == 0, "gpu: TextureCopy bate com o modelo de fluxo com larguras e intervalos diferentes na entrada e na saída (%d de %d casos errados)", ruins, (int)(sizeof TC2 / sizeof TC2[0]));
+    }
 
     /* leitura da tela: coluna x=3 do framebuffer, baixo para cima */
     memset(&n->fb[0], 0, sizeof n->fb[0]);

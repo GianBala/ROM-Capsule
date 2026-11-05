@@ -117,17 +117,19 @@ void gpu_texture_copy(N3DS *n, const uint32_t *w) {
   uint32_t in = w[1], out = w[2], size = w[3];
   uint32_t iw = (w[4] & 0xFFFF) * 16, ig = (w[4] >> 16) * 16, ow = (w[5] & 0xFFFF) * 16, og = (w[5] >> 16) * 16;
   if (!size || size > (32u << 20) || !iw || !ow) return;
-  uint8_t *line = malloc(size < iw ? iw : size);
+  uint8_t *line = malloc(iw > ow ? iw : ow);
   if (!line) return;
-  uint32_t done = 0, ip = in, op = out;
+  /* o que se copia é um fluxo de `size` bytes: lê-se `iw` bytes e pula-se `ig`, grava-se `ow` bytes e pula-se `og`; as linhas de entrada e de saída não precisam ter o mesmo tamanho */
+  uint32_t done = 0, ip = in, op = out, rin = iw, rout = ow;
   while (done < size) {
     uint32_t k = size - done;
-    if (k > iw) k = iw;
-    if (k > ow) k = ow;
+    if (k > rin) k = rin;
+    if (k > rout) k = rout;
     sys_read(n, ip, line, k);
     sys_write(n, op, line, k);
-    done += k;
-    ip += iw + ig; op += ow + og;
+    done += k; ip += k; op += k; rin -= k; rout -= k;
+    if (!rin) { rin = iw; ip += ig; }
+    if (!rout) { rout = ow; op += og; }
   }
   free(line);
 }

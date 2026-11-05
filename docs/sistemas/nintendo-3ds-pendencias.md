@@ -75,9 +75,12 @@ Recursos ainda **não implementados** em `pica.c`/`gpu.c` (cada um precisa de te
   a estratégia de recorte da geometria emitida e comparar pixels com o Azahar.
 - ☐ **P1 – LOD, mipmaps e filtros** (nível de detalhe, bias, filtro mipmap, borda/wrap/espelho em todas as unidades).
 - ☐ **P1 – Texturas procedurais** (unidade 3) e **modo de textura com coordenadas de outra unidade**.
-- ☐ **P1 – Todos os modos do combinador** (as 6 fontes por estágio, operandos "um menos", todas as operações incluindo o multiplica-soma e o
-  interpola, escala por estágio, buffer de entrada `previous` e o buffer de combinação `tev_buffer` com os atualizadores `0xE0..0xFD`). Conferir a
-  aritmética de 8 bits contra o Azahar (arredondamento, saturação).
+- ◐ **P1 – Todos os modos do combinador** (5/11/2026): **testados contra um modelo com números reais escrito no `engine_test`**: as 8 funções (substituir, modular, somar, somar com sinal, interpolar,
+  subtrair, multiplicar e somar, somar e multiplicar) de A, B e C (a cor primária, a constante do estágio e o buffer) com as escalas 1, 2 e 4, em RGB e em alfa; os **10 operandos de cor** e os **8 de alfa**
+  ("um menos", alfa, vermelho, verde e azul); o **produto escalar** (DOT3_RGB e DOT3_RGBA); 11 mutações. A tolerância é 1 mais o fator da escala, porque a conta de 8 bits do motor trunca antes de escalar
+  (o erro de 1 vira 2 ou 4): isso vale para o arredondamento do motor, não para o do console. Nenhum defeito do motor apareceu. **Falta:** a aritmética de 8 bits exata contra o Azahar (arredondamento e
+  saturação: aqui só há tolerância), a escala aplicada ao DOT3 (o motor não a aplica; a documentação consultada não diz), o corte entre a soma e a multiplicação em "somar e multiplicar" (o motor corta a soma em
+  1,0 antes de multiplicar), as seis fontes com todas as combinações de operandos, e os atualizadores do buffer (`0xE0` a `0xFD`) em sequência de vários estágios.
 - ◐ **P1 – Teste de alfa, estêncil, profundidade e escrita por canal / mistura / operações lógicas** (5/11/2026): **testados contra um modelo escrito no `engine_test`** (a partir da documentação pública do
   PICA200, não de outro emulador): a **mistura inteira** (5 equações x 15 fatores de origem x 15 de destino, em RGB e em alfa, com a cor constante; tolerância de 2 em 255 porque a conta do motor trunca cada
   termo), as **16 operações lógicas** por nome, as **8 funções do teste de alfa** contra a referência -1, igual e +1, as **16 máscaras de cor**, as **8 funções do teste de profundidade** contra menor, igual e
@@ -211,7 +214,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
 ## 6. Qualidade, testes e verificação (paridade com os outros motores)
 
 - ◐ **P0 – Rodada de mutação completa** (4/11/2026): repetida numa cópia do repositório com as 429 mutações de então (cerca de 4 horas): **424 pegas, 4 recusadas por texto desatualizado e 1 escape**; os cinco foram
-  corrigidos e hoje são pegos. Depois entraram 131 mutações (o catálogo tem **560**: 497 do motor e 63 comuns), todas pegas nas rodadas por filtro. **Falta:** repetir a rodada completa com as 560 a cada mudança de
+  corrigidos e hoje são pegos. Depois entraram 142 mutações (o catálogo tem **571**: 508 do motor e 63 comuns), todas pegas nas rodadas por filtro. **Falta:** repetir a rodada completa com as 571 a cada mudança de
   código e criar mutações para `main.c` e `layout.c` do 3DS.
 - ◐ **P0 – `make test SYS=3ds` e `make test` (todos os sistemas) verdes** e `python common/scripts/verifica-docs.py` limpo antes de cada commit; os
   **60 hashes de `docs/referencia/SHA256SUMS`** dos outros motores continuam iguais (nada em `common/` pode mudar o comportamento dos outros sistemas).
@@ -225,7 +228,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
   e os quatro modos de arredondamento): **cerca de 1.960 dos 2.332 programas são aleatórios.** Processamento de dados com deslocamento e flags, multiplicações de 64 bits, **VFP de precisão simples e dupla**
   (+ - * /, VMLA e família, VNMUL, comparações, NaN quieto e sinalizador com e sem DN, operações inválidas, conversões, VLDM e VSTM), **carga e gravação** (LDR/STR de byte, meia palavra e palavra, com sinal,
   imediato e registrador deslocado, três modos de índice, LDM/STM nos quatro modos, e o equivalente em Thumb), SIMD paralelo, saturação (QADD a QDSUB, SSAT/USAT com deslocamento e `asr #32`, 16 bits, Q pegajoso) e
-  **Thumb** (ALU, deslocamentos por registrador, soma e subtração, registradores altos). **Todos passam: o modelo e o motor concordam, nenhum defeito do motor apareceu.** Cada lote tem mutações (hoje 560 no
+  **Thumb** (ALU, deslocamentos por registrador, soma e subtração, registradores altos). **Todos passam: o modelo e o motor concordam, nenhum defeito do motor apareceu.** Cada lote tem mutações (hoje 571 no
   catálogo, 101 delas dos lotes). **Falta:** instruções de coprocessador e de sistema em escala, o restante do VFP (vetores com `LEN` e `STRIDE`, flush-to-zero com subnormais, `VCVT` com ponto fixo) e a comparação com o
   Azahar (por RPC: escrever o código na memória, executar, ler os registradores).
 - ☐ **P1 – Programas de teste de terceiros** (3DSX/CXI de domínio público, versões fixadas por SHA-256, baixados por `scripts/fetch-3ds-tests.sh`, nunca

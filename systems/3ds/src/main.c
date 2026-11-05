@@ -214,7 +214,9 @@ static int headless(N3DS *n, int frames, Press *p, int np, Touch *t, int nt, Sho
     if (!tf || !tg || !tdsp) { free(tf); free(tg); free(tdsp); tf = NULL; }
     else n->clock_ns = sdl_clock_ns;
   }
+  unsigned gpu_from = getenv("PN_GPU_FROM") ? (unsigned)atoi(getenv("PN_GPU_FROM")) : 0, gpu_to = getenv("PN_GPU_TO") ? (unsigned)atoi(getenv("PN_GPU_TO")) : 0; /* PN_GPU_FROM/PN_GPU_TO: o rastro de cada registrador da GPU só nesta janela de quadros */
   for (int f = 0; f < frames && !n->exited; f++) {
+    if (gpu_to) n->trace_gpu = (unsigned)f >= gpu_from && (unsigned)f < gpu_to;
     for (int i = 0; i < np; i++) {
       if (f == p[i].frame) keys |= p[i].mask;
       if (f == p[i].frame + p[i].hold) keys &= (Buttons)~p[i].mask;

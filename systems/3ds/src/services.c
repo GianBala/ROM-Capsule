@@ -781,6 +781,11 @@ static void fs_request(Cpu *c, KObj *s, uint32_t *cmd) {
     uint8_t apath[32] = {0};
     uint32_t alen = cmd[4] < 32 ? cmd[4] : 32;
     if (cmd[2] == ARCHIVE_SELFNCCH && alen >= 8) sys_read(n, cmd[10], apath, alen);
+    if (n->trace_services && cmd[2] == ARCHIVE_SELFNCCH) {
+      fprintf(stderr, "[fs:USER]   archive do título:");
+      for (uint32_t i = 0; i < alen; i++) fprintf(stderr, " %02X", apath[i]);
+      fprintf(stderr, "\n");
+    }
     bool sysfile = cmd[2] == ARCHIVE_SELFNCCH && alen >= 8 && (le32p(apath + 4) >> 16) == 0x0004 && (le32p(apath + 4) & 0xFFFF) != 0;
     if (sysfile) {
       /* título do sistema (categoria 0x0004xxxx com xxxx != 0): arquivo sintético */

@@ -201,8 +201,12 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
 - ◐ **P0 – Rodada de mutação completa** (4/11/2026): repetida numa cópia do repositório com as 429 mutações de então (cerca de 4 horas): **424 pegas, 4 recusadas por texto desatualizado e 1 escape**; os cinco foram
   corrigidos e hoje são pegos. Depois entraram 101 mutações (o catálogo tem **530**: 467 do motor e 63 comuns), todas pegas nas rodadas por filtro. **Falta:** repetir a rodada completa com as 530 a cada mudança de
   código e criar mutações para `main.c` e `layout.c` do 3DS.
-- ☐ **P0 – `make test SYS=3ds` e `make test` (todos os sistemas) verdes** e `python common/scripts/verifica-docs.py` limpo antes de cada commit; os
+- ◐ **P0 – `make test SYS=3ds` e `make test` (todos os sistemas) verdes** e `python common/scripts/verifica-docs.py` limpo antes de cada commit; os
   **60 hashes de `docs/referencia/SHA256SUMS`** dos outros motores continuam iguais (nada em `common/` pode mudar o comportamento dos outros sistemas).
+  **Verificado em 5/11/2026:** `make test SYS=3ds` passa (o `engine_test` e o `input_test`, este com o SDL2 do MinGW-w64 e um `pkg-config` de mentira) e o `verifica-docs.py` está limpo.
+  `make test` dos outros sistemas **não compila neste Windows** (o `input_test_gb.c` usa `setenv` e `unsetenv`, que o MinGW-w64 não tem; defeito anterior a este trabalho, em arquivo que não foi
+  tocado), então **não foi rodado**. O que se sabe: desde o começo desta etapa nada mudou fora de `systems/3ds` e `docs/` além de **um comentário** em `common/scripts/capturas.sh`, o que
+  não pode alterar o comportamento nem os 60 hashes dos outros sistemas. **Falta:** rodar `make test` e `make capturas BASE=docs/referencia` no Linux.
 - ☐ **P1 – Testes diferenciais contra o Azahar** (nas cenas do item 1): 0 pixels de diferença onde o PICA é determinístico; tolerância documentada
   e justificada onde não for (arredondamento de interpolação).
 - ◐ **P1 – Testes de CPU em escala** (4/11/2026): **feito com modelo independente em Python** (`gen-test-progs.py`, semente fixa, resultado calculado à parte do motor com o deslocador, as flags, frações exatas
@@ -259,7 +263,9 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
 - ◐ **P1 – Capturas determinísticas** (4/11/2026): o 3DS tem o próprio script (`systems/3ds/scripts/capturas.sh`) e a própria base (`docs/referencia/SHA256SUMS-3ds`), **separados** de `make capturas`
   para não mexer nos 60 hashes dos outros sistemas, que continuam valendo. **Falta:** ligar o script a um alvo do `Makefile` (hoje é manual) e rodá-lo no Linux.
 - ◐ **P2 – Compilação sem avisos** em GCC, Clang e MSVC (se aplicável) com `-Wall -Wextra`; sem `-w`. **GCC feito** (3/11/2026): os 16 arquivos do motor (menos o `main.c`, que depende do SDL) compilam sem nenhum aviso com `-std=c11 -Wall -Wextra -Wpedantic -Wshadow`; os 27 avisos de `-Wpedantic` eram enumeradores fora do intervalo de `int` (códigos de resultado e bits do cpsr), hoje macros, e dois locais sombreavam outros. **Falta:** Clang e MSVC (não instalados aqui), o `main.c` e os testes (o `input_test` avisa `main redefined` por causa do `SDL_main.h`).
-- ☐ **P2 – Reprodutibilidade do build** (mesmas flags e o mesmo binário bit a bit quando possível).
+- ◐ **P2 – Reprodutibilidade do build** (5/11/2026): compilar o `engine_test` duas vezes com as mesmas flags, na mesma máquina e no mesmo caminho, dá binários que **diferem só no carimbo de hora do
+  cabeçalho PE**; com `-Wl,--no-insert-timestamp` os dois saem **idênticos bit a bit**. O `Makefile` ainda não usa essa flag, e a reprodução entre máquinas, caminhos e versões do compilador não foi
+  verificada.
 - ◐ **P2 – Ícones e `icon-check`** (4/11/2026): o `icon-check` (contorno visível em 4 fundos e 4 tamanhos, ≥ 12 L* em 95% do contorno) **passa nos 8 jogos** (`make GAME=<Jogo> icon-check`; no Windows com
   `PYTHON=python`, porque o venv do projeto não tem o PIL). **Falta:** conferi-los de novo lado a lado com os dos outros sistemas, a olho.
 

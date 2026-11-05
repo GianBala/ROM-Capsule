@@ -63,6 +63,10 @@ void gpu_display_transfer(N3DS *n, const uint32_t *w) {
   uint32_t in = w[1], out = w[2], flags = w[5];
   uint32_t iw = w[3] & 0xFFFF, ih = w[3] >> 16, ow = w[4] & 0xFFFF, oh = w[4] >> 16;
   int flip = flags & 1, out_tiled = (flags >> 1) & 1, raw = (flags >> 3) & 1, ifmt = (flags >> 8) & 7, ofmt = (flags >> 12) & 7, scale = (flags >> 24) & 3;
+  if (!raw) { /* o registrador de dimensão de saída guarda o tamanho antes da redução: a saída real tem a metade em cada eixo reduzido (o X escreve com escala 2 e 128x256 e só reserva a saída de 64x128; sem isso o motor zerava 96 KiB de objetos vizinhos e o jogo parava no quadro 7527) */
+    if (scale >= 1) ow >>= 1;
+    if (scale >= 2) oh >>= 1;
+  }
   if (!iw || !ih || !ow || !oh || iw > 1024 || ih > 1024 || ow > 1024 || oh > 1024 || ifmt > 4 || ofmt > 4) return;
   if (!raw && (((iw | ih) & 7) || (out_tiled && ((ow | oh) & 7)))) return; /* a imagem em blocos 8x8 só existe com largura e altura múltiplas de 8: sem isso o índice passaria do buffer */
   int ib = fmt_bpp(ifmt), ob = fmt_bpp(ofmt);

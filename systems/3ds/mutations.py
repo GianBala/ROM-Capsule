@@ -380,6 +380,8 @@ M = [
  ('kernel-agenda-rodizio-por-fatia', 'src/kernel.c', '      ran = true;\n      if (t->cpu.fault) {', '      t->rr = ++n->rr_counter;\n      ran = true;\n      if (t->cpu.fault) {'),
  ('kernel-agenda-acordar-na-frente', 'src/kernel.c', '  t->rr = ++n->rr_counter; /* a thread que acorda vai para o fim da fila', '  /* a thread que acorda vai para o fim da fila'),
  ('kernel-agenda-dormir-zero-nao-cede', 'src/kernel.c', 'if (ns <= 0) { t->rr = ++n->rr_counter; CPU_STOP(c); break; }', 'if (ns <= 0) { CPU_STOP(c); break; }'),
+ ('gpu-saida-sem-dividir-x', 'src/gpu.c', '    if (scale >= 1) ow >>= 1;', '    if (0) ow >>= 1;'),
+ ('gpu-saida-sem-dividir-y', 'src/gpu.c', '    if (scale >= 2) oh >>= 1;', '    if (0) oh >>= 1;'),
  ('gpu-sem-framebuffer', 'src/gpu.c', 'if (screen < 0 || screen > 1 || !n->fb[screen].valid) return false;', 'if (screen < 0 || screen > 1) return false;'),
  # ---- pica.c
  ('pica-lista-alinhamento', 'src/pica.c', 'if (extra & 1) i++;', ''),

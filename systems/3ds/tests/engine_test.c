@@ -1335,10 +1335,16 @@ static void test_services(void) {
     gpu_display_transfer(n, dt);
     sys_read(n, G + 0x4000 + 3 * ((0 * 8 + 1) * 1), px, 3);
     CHECK(px[2] == 10 || px[2] == 0, "gpu: DisplayTransfer com saída em blocos (sem travar)");
-    uint32_t sc[8] = {3, G + 0x1000, G + 0x5000, (8u << 16) | 8, (4u << 16) | 4, 0x1000 | (2u << 24) | (0u << 8), 0, 0};
+    memset(gbuf + 0x5000, 0xAB, 0x100);
+    uint32_t sc[8] = {3, G + 0x1000, G + 0x5000, (8u << 16) | 8, (8u << 16) | 8, 0x1000 | (2u << 24) | (0u << 8), 0, 0};
     gpu_display_transfer(n, sc);
     sys_read(n, G + 0x5000, px, 3);
     CHECK(px[2] == 5 && px[1] == 5 && px[0] == 7, "gpu: DisplayTransfer com redução 2x2 promedia os quatro pixels");
+    { /* a saída real de uma redução 2x2 de 8x8 é 4x4 (48 bytes em RGB8): nada pode ser escrito depois disso */
+      int intacto = 1;
+      for (int i = 48; i < 0x100; i++) if (gbuf[0x5000 + i] != 0xAB) intacto = 0;
+      CHECK(intacto, "gpu: DisplayTransfer com redução 2x2 escreve só a saída reduzida (4x4), sem passar do fim (o X zerava objetos vizinhos)");
+    }
 
     /* imagem em blocos 8x8 com largura ou altura que não é múltipla de 8 não existe: o comando é ignorado (o índice passaria do fim do buffer) */
     static const struct { uint32_t in_dim, out_dim, flags; const char *what; } ODD[] = {
@@ -1380,7 +1386,7 @@ static void test_services(void) {
         gm_transfer(src, ifmt, iw, ih, want, ofmt, ow, oh, scale, flip, otiled);
         sys_write(n, G + 0x10000, src, (uint32_t)(iw * ih * ib));
         memset(gbuf + 0x12000, 0xEE, sizeof want);
-        uint32_t dtw[8] = {3, G + 0x10000, G + 0x12000, ((uint32_t)ih << 16) | (uint32_t)iw, ((uint32_t)oh << 16) | (uint32_t)ow,
+        uint32_t dtw[8] = {3, G + 0x10000, G + 0x12000, ((uint32_t)ih << 16) | (uint32_t)iw, ((uint32_t)ih << 16) | (uint32_t)iw, /* a dimensão de saída informada é a de antes da redução */
                            (uint32_t)flip | ((uint32_t)otiled << 1) | ((uint32_t)ifmt << 8) | ((uint32_t)ofmt << 12) | ((uint32_t)scale << 24), 0, 0};
         gpu_display_transfer(n, dtw);
         total++;

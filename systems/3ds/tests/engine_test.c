@@ -195,6 +195,8 @@ typedef struct {
   size_t texlen;
   uint32_t texfmt, texw, texh;
   bool tcmap;                    /* a coordenada de textura vem da posição no quadrado (o texel i do alvo lê o texel i da textura), em vez de constante */
+  float tcoff, tcscale;          /* com tcmap: a coordenada vale tcoff + tcscale * (posição, de 0 a 1); tcscale 0 = 1 */
+  uint32_t texparam, texborder;  /* parâmetros da textura (0x83: filtros e modos de borda) e cor de borda (0x81) da textura à escolha */
   uint8_t *all;                  /* se não for nulo, recebe os 256 bytes do alvo 8x8 inteiro (a ordem de Morton da memória) */
   uint32_t cfmt1;                /* formato do buffer de cor + 1 (0 = RGBA8, o padrão) */
   const uint8_t *dstraw;         /* os bytes do alvo antes do desenho, no formato escolhido (no lugar do dst de 4 bytes por pixel) */
@@ -216,7 +218,7 @@ static void px_run_ex(N3DS *n, const PxCfg *c, uint8_t px[4], uint32_t *dep, uin
   PUSH(0xF, 0x113); PUSH(c->dwr1 ? c->dwr1 - 1 : 3u, 0x115); PUSH(c->lop ? c->lop - 1 : 3u, 0x102); PUSH(c->b107 ? c->b107 : 0xF00, 0x107); PUSH(c->b103, 0x103); PUSH(c->b104, 0x104); PUSH(c->b105, 0x105); PUSH(c->b106, 0x106); PUSH(c->b100, 0x100); PUSH(c->b101, 0x101);
   PUSH(F24(4.0f), 0x41); PUSH(F24(4.0f), 0x43); PUSH(0, 0x68); PUSH(1, 0x6D); PUSH(F24(c->zoff != 0 ? c->zoff : 0.5f), 0x4E); PUSH(F24(-1.0f), 0x4D);
   PUSH(0, 0x40); PUSH(3, 0x4F); PUSH(0x03020100, 0x50); PUSH(0x0B0A0908, 0x51); PUSH(0x1F1F0D0C, 0x52);
-  if (c->texdata) { PUSH(1, 0x80); PUSH((c->texh << 16) | c->texw, 0x82); PUSH(0, 0x83); PUSH(0x0300A000, 0x85); PUSH(c->texfmt, 0x8E); }
+  if (c->texdata) { PUSH(1, 0x80); PUSH((c->texw << 16) | c->texh, 0x82); PUSH(c->texparam, 0x83); PUSH(c->texborder, 0x81); PUSH(0x0300A000, 0x85); PUSH(c->texfmt, 0x8E); }
   else if (c->tex) { PUSH(1, 0x80); PUSH((2u << 16) | 2, 0x82); PUSH(2, 0x83); PUSH(0x0300A000, 0x85); PUSH(0, 0x8E); } else PUSH(0, 0x80);
   for (int st = 0; st < 6; st++) {
     static const int B[6] = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8};
@@ -237,7 +239,7 @@ static void px_run_ex(N3DS *n, const PxCfg *c, uint8_t px[4], uint32_t *dep, uin
   float verts[6][12];
   for (int i = 0; i < 6; i++) {
     float x = P[ORD[i]][0], y = P[ORD[i]][1];
-    float v[12] = {x, y, 0, 1, c->v[0], c->v[1], c->v[2], c->v[3], c->tcmap ? (x + 1) / 2 : c->tc[0], c->tcmap ? (y + 1) / 2 : c->tc[1], 0, 1};
+    float v[12] = {x, y, 0, 1, c->v[0], c->v[1], c->v[2], c->v[3], c->tcmap ? c->tcoff + (c->tcscale != 0 ? c->tcscale : 1.0f) * (x + 1) / 2 : c->tc[0], c->tcmap ? c->tcoff + (c->tcscale != 0 ? c->tcscale : 1.0f) * (y + 1) / 2 : c->tc[1], 0, 1};
     memcpy(verts[i], v, sizeof v);
   }
   sys_write(n, 0x1F040000, verts, sizeof verts);
@@ -1613,6 +1615,50 @@ static void test_services(void) {
       if (!ok) { ruins++; CHECK(0, "pica: profundidade D%s com o fragmento %s: cor R = %d, profundidade %06X (esperado %s)", DFMT[di] == 0 ? "16" : DFMT[di] == 2 ? "24" : "24S8", rel < 0 ? "menor" : rel == 0 ? "igual" : "maior", px[3], dep, passa ? "desenhado e profundidade nova" : "intacto"); }
     }
     CHECK(ruins == 0, "pica: a função \"menor\" e a gravação da profundidade funcionam em D16, D24 e D24S8 (%d de %d erradas)", ruins, total);
+  }
+
+  /* ---- pica: os modos de borda da textura (prender na borda, cor de borda, repetir e espelhar), nos dois eixos, com a amostragem do vizinho mais próximo: uma textura 8x8 em que o vermelho
+   * diz a coluna e o verde a linha do texel, lida com coordenadas de -1 a 2 (o pixel X do alvo cai no texel -7, -4, -1, 2, 5, 8, 11 e 14) */
+  {
+    static const int D0[4] = {0, 0, 0, 0};
+    static const uint32_t BORDA = 250u | (5u << 8) | (120u << 16) | (255u << 24);
+    uint8_t tex[256], all[256];
+    for (int ty = 0; ty < 8; ty++) for (int tx = 0; tx < 8; tx++) {
+      int ry = 7 - ty, mi = (tx & 1) | ((ry & 1) << 1) | ((tx & 2) << 1) | ((ry & 2) << 2) | ((tx & 4) << 2) | ((ry & 4) << 3); /* guardada de cabeça para baixo, em blocos de Morton */
+      tex[mi * 4 + 3] = (uint8_t)(16 * tx + 8); tex[mi * 4 + 2] = (uint8_t)(16 * ty + 8); tex[mi * 4 + 1] = 0; tex[mi * 4 + 0] = 255;
+    }
+    PxCfg c;
+    uint8_t px[4];
+    int ruins = 0, total = 0, mostrados = 0;
+    for (int ws = 0; ws < 4; ws++) for (int wt = 0; wt < 4; wt++) {
+      px_base(&c, D0, D0);
+      c.st[0][0] = 0x00030003u;
+      c.texdata = tex; c.texlen = sizeof tex; c.texfmt = 0; c.texw = 8; c.texh = 8; c.tcmap = true; c.tcoff = -1; c.tcscale = 3;
+      c.texparam = ((uint32_t)ws << 12) | ((uint32_t)wt << 8); c.texborder = BORDA; c.all = all;
+      px_run(n, &c, px);
+      for (int Y = 0; Y < 8; Y++) for (int X = 0; X < 8; X++) {
+        int ix = (int)floor(-8.0 + 3.0 * (X + 0.5)), iy = (int)floor(-8.0 + 3.0 * (Y + 0.5)), t[2] = {ix, iy}, modo[2] = {ws, wt}, res[2];
+        bool borda = false;
+        for (int e = 0; e < 2; e++) {
+          int i = t[e], m = ((i % 16) + 16) % 16;
+          switch (modo[e]) {
+          case 0: res[e] = i < 0 ? 0 : i > 7 ? 7 : i; break;                       /* prender na borda */
+          case 1: if (i < 0 || i > 7) borda = true; res[e] = i; break;            /* cor de borda */
+          case 2: res[e] = ((i % 8) + 8) % 8; break;                              /* repetir */
+          default: res[e] = m < 8 ? m : 15 - m; break;                            /* espelhar */
+          }
+        }
+        int mi = (X & 1) | ((Y & 1) << 1) | ((X & 2) << 1) | ((Y & 2) << 2) | ((X & 4) << 2) | ((Y & 4) << 3);
+        const int got[4] = {all[mi * 4 + 3], all[mi * 4 + 2], all[mi * 4 + 1], all[mi * 4 + 0]};
+        const int want[4] = {borda ? 250 : 16 * res[0] + 8, borda ? 5 : 16 * res[1] + 8, borda ? 120 : 0, 255};
+        total++;
+        if (got[0] != want[0] || got[1] != want[1] || got[2] != want[2] || got[3] != want[3]) {
+          ruins++;
+          if (mostrados++ < 6) CHECK(0, "pica: borda S=%d T=%d no pixel (%d, %d), texel (%d, %d): saiu %d %d %d %d, esperado %d %d %d %d", ws, wt, X, Y, ix, iy, got[0], got[1], got[2], got[3], want[0], want[1], want[2], want[3]);
+        }
+      }
+    }
+    CHECK(ruins == 0, "pica: os 4 modos de borda nos dois eixos (16 combinações, 64 pixels cada) amostram o texel que a conta manda (%d de %d pixels errados)", ruins, total);
   }
 
   /* ---- pica: as texturas ETC1 e ETC1A4 contra o decodificador de referência: 64 blocos aleatórios de cada formato (individual, diferencial, as duas orientações, as oito tabelas), um tile 8x8 por

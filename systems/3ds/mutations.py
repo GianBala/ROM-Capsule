@@ -208,6 +208,13 @@ M = [
  ('alvo-565-verde', 'src/pica.c', 'v = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);', 'v = ((r >> 3) << 11) | ((g >> 3) << 5) | (b >> 3);'),
  ('alvo-5551-azul', 'src/pica.c', '((b >> 3) << 1) | (a >> 7);', '((b >> 3) << 2) | (a >> 7);'),
  ('alvo-rgba4-alfa', 'src/pica.c', '((b >> 4) << 4) | (a >> 4);', '((b >> 4) << 4) | (a >> 3);'),
+ # ---- GPU: os modos de borda da textura
+ ('borda-prender-no-fim', 'src/pica.c', 'case 0: return c < 0 ? 0 : c >= size ? size - 1 : c;', 'case 0: return c < 0 ? 0 : c;'),
+ ('borda-cor-no-limite', 'src/pica.c', 'case 1: if (c < 0 || c >= size) { *border = true; return 0; } return c;', 'case 1: if (c < 0 || c > size) { *border = true; return 0; } return c;'),
+ ('borda-repetir-negativo', 'src/pica.c', 'case 2: { int m = c % size; return m < 0 ? m + size : m; }', 'case 2: { int m = c % size; return m < 0 ? -m : m; }'),
+ ('borda-espelhar', 'src/pica.c', 'return m >= size ? p - 1 - m : m; }', 'return m >= size ? p - m : m; }'),
+ ('borda-eixos-trocados', 'src/pica.c', 't->ws = (int)((param >> 12) & 7); t->wt = (int)((param >> 8) & 7);', 't->ws = (int)((param >> 8) & 7); t->wt = (int)((param >> 12) & 7);'),
+ ('borda-registrador-da-cor', 'src/pica.c', 't->border = g->regs[R[u] - 1];', 't->border = g->regs[R[u]];'),
  # ---- VFP
  ('vmls', 'src/vfp.c', 'case 1: r = sf(c, 1, dv, sf(c, 2, nv, mv)); break;', 'case 1: r = sf(c, 0, dv, sf(c, 2, nv, mv)); break;'),
  ('vnmla', 'src/vfp.c', 'case 3: r = sf(c, 1, -sf(c, 2, nv, mv), dv); break;', 'case 3: r = sf(c, 1, sf(c, 2, nv, mv), dv); break;'),

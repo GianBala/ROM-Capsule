@@ -341,7 +341,7 @@ não há janela, `make appimages` e `make windows-exes` **pulam** os jogos de 3D
 
 ```sh
 make test SYS=3ds                       # engine_test (2.332 programas e as demais verificações: 14.148 sem ROM de jogo) e input_test (precisa do SDL2)
-common/scripts/mutation-check.py 3ds    # verificação por mutação (605 defeitos plantados; veja abaixo o que foi repetido)
+common/scripts/mutation-check.py 3ds    # verificação por mutação (606 defeitos plantados; veja abaixo o que foi repetido)
 sh systems/3ds/scripts/cobertura.sh     # cobertura de linhas e de ramos por módulo, medida pelo engine_test com o gcov (veja "Cobertura de testes")
 sh systems/3ds/scripts/ubsan.sh         # engine_test com o UBSan (comportamento indefinido); no MinGW-w64 roda em modo armadilha e traduz o endereço (detalhes em nintendo-3ds-pendencias.md)
 python3 systems/3ds/scripts/gen-test-progs.py   # só se mudar os programas (precisa de keystone-engine)
@@ -351,8 +351,10 @@ python3 systems/3ds/scripts/gen-test-progs.py   # só se mudar os programas (pre
 código otimizado da GPU e, em 4/11/2026, as dos lotes aleatórios (carga e gravação, saturação, SIMD, Thumb, VFP de dupla precisão), do kernel, do Y2R e do carregador de módulos. **Em 4/11/2026 a rodada completa foi
 repetida numa cópia do repositório com as 429 mutações de então: 424 pegas, 4 recusadas e 1 escape.** As recusadas (`codigo-de-timeout`, `cfg-idioma`, `fs-nao-encontrado` e `pica-logica-copia`) mudavam um texto
 que as otimizações da GPU, o `--lang` e o registro de chamadas faltantes tinham reescrito; o escape (`pica-tev-textura`) aconteceu porque o laço de formatos de textura herdava, de um teste anterior, a iluminação
-ligada, que desliga o atalho do combinador, e então nenhum teste exercitava o atalho. Os cinco foram corrigidos (textos reescritos e a iluminação desligada no teste) e, rodados de novo, são todos pegos. As **176 mutações**
-acrescentadas depois (prefixos `cg-`, `sat-`, `simd-`, `thumb-`, `svc-`, `vfpd-`, `y2r-`, `ro-`, `gpu-`, `save-`, `mistura-`, `logica-`, `alfa-teste-`, `mascara-cor-`, `estencil-`, `profundidade-`, `combinador-`, `etc1-`, `alvo-`, `borda-` e `raster-`) foram rodadas por filtro, **todas pegas**. Hoje o catálogo tem **605** (542 do motor e 63 comuns) e **a rodada
-completa com as 605 não foi repetida**. `main.c` e `layout.c` do 3DS ainda não têm mutações próprias. **Cuidado no Windows:** o `mutation-check.py` precisa de caminho absoluto (um caminho relativo resolve contra o processo pai), e o `input_test` precisa do SDL2 (`pkg-config`), que o ambiente Windows do projeto não tem: lá ele foi compilado à mão com as flags do SDL2 do MinGW.
+ligada, que desliga o atalho do combinador, e então nenhum teste exercitava o atalho. Os cinco foram corrigidos (textos reescritos e a iluminação desligada no teste) e, rodados de novo, são todos pegos. **Em 5/11/2026 repeti a rodada completa** numa cópia do repositório com as 597
+mutações do catálogo de então (534 do motor e 63 comuns; cerca de 6 horas): **596 pegas, nenhum escape e uma recusada** (`ro-copia-dados`, que apontava para o texto do `LoadCRO` reescrito quando corrigi o
+deslocamento dos dados: reescrita e pega). Os prefixos acrescentados depois da primeira rodada (`cg-`, `sat-`, `simd-`, `thumb-`, `svc-`, `vfpd-`, `y2r-`, `ro-`, `gpu-`, `save-`, `mistura-`, `logica-`,
+`alfa-teste-`, `mascara-cor-`, `estencil-`, `profundidade-`, `combinador-`, `etc1-`, `alvo-` e `borda-`) entraram nela; as 9 mutações `raster-` vieram depois da cópia e foram rodadas por filtro, **todas pegas**.
+Hoje o catálogo tem **606** (543 do motor e 63 comuns) e **a rodada completa não foi repetida com as nove últimas juntas**. `main.c` e `layout.c` do 3DS ainda não têm mutações próprias. **Cuidado no Windows:** o `mutation-check.py` precisa de caminho absoluto (um caminho relativo resolve contra o processo pai), e o `input_test` precisa do SDL2 (`pkg-config`), que o ambiente Windows do projeto não tem: lá ele foi compilado à mão com as flags do SDL2 do MinGW.
 
 O `engine_test` confere também as ROMs reais **se** estiverem em `Pokemon-<Jogo>/rom/<arquivo do game.conf>`; sem elas, pula essa parte e diz quantas conferiu.

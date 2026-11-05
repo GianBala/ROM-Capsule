@@ -322,7 +322,7 @@ M = [
  ('ro-liga-outros-importam', 'src/ro.c', 'if (n->ro[i].used && &n->ro[i] != nm) resolve_imports_from(n, &n->ro[i], nm);', ';'),
  ('ro-liga-novo-importa', 'src/ro.c', 'if (n->ro[i].used && &n->ro[i] != nm) resolve_imports_from(n, nm, &n->ro[i]);', ';'),
  ('ro-estatico-mantem-segmentos', 'src/ro.c', '!is_crs && i < rd(n, addr + H_SEG_N)', 'i < rd(n, addr + H_SEG_N)'),
- ('ro-copia-dados', 'src/ro.c', 'if (doff + cp <= size) sys_write(n, data_va, host + doff, cp);', ''),
+ ('ro-copia-dados', 'src/ro.c', 'if (doff <= size && cp <= size - doff) sys_write(n, data_va, host + doff, cp);', ''),
  ('ro-segmento-dados', 'src/ro.c', 'if (id == SEG_DATA) wr(n, e, data_va);', 'if (id == SEG_DATA) wr(n, e, rd(n, e) + addr);'),
  ('ro-segmento-bss', 'src/ro.c', 'else if (id == SEG_BSS) wr(n, e, bss_va);', 'else if (id == SEG_BSS) wr(n, e, 0);'),
  ('ro-assinatura', 'src/ro.c', 'memcmp(host + H_MAGIC, "CRO0", 4) != 0 && memcmp(host + H_MAGIC, "CRS0", 4) != 0', '0'),

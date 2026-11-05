@@ -345,7 +345,7 @@ blocos 8x8); `ldr:ro` com as relocações também na cópia original do segmento
 - Referência de pixels e de som contra o Citra: o core libretro precisa de contexto OpenGL, que o harness de teste ainda não cria. O critério de
   "0 pixels de diferença" do plano **não foi medido**; o renderizador de software e o do Citra (OpenGL) nem teriam como bater bit a bit.
 - Efeitos do DSP (reverb, atraso, compressor) e AAC; câmera, microfone, giroscópio, acelerômetro, StreetPass e Wi-Fi.
-- Linux: só o `engine_test` foi compilado e rodado fora do Windows (GCC 13 no WSL, com ASan, UBSan, LeakSanitizer e TSan; veja "Testes e como rodar"); o aplicativo, o `input_test` e o AppImage não (falta o SDL2 para Linux, e não há `sudo`).
+- Linux: o aplicativo compila e roda em modo `--headless` (GCC 13 no WSL, com o SDL2 compilado localmente só com drivers `dummy`; 24 capturas idênticas às do Windows, ASan, UBSan e TSan limpos; veja "Testes e como rodar"). **Não existe** janela nem som de verdade em Linux (não conferidos) nem o AppImage.
 - AppImage dos jogos de 3DS (`make appimages` e `make capturas` pulam o 3DS). O `.exe` do Windows existe, mas só dois dos oito foram empacotados e abertos (veja "Empacotamento").
 - CPU: 1,2 a 1,3x um núcleo do 3DS (meta de 1,5x não atingida).
 
@@ -361,11 +361,11 @@ blocos 8x8); `ldr:ro` com as relocações também na cópia original do segmento
 | 5 | som (DSP em alto nível) | **parcial**: sem efeitos e sem AAC; **nunca ouvido com a música de um jogo** (só testes sintéticos) |
 | 6 | frontend: janela, controles, toque, menu, configurações, save | **feita**; testada por `input_test` (sem janela de verdade: driver de vídeo `dummy`) |
 | 7 | compatibilidade jogo a jogo (X, Y, OR, AS, S, M, US, UM) | **parcial**: todos na seleção de idioma; Sun parada numa cena cinza |
-| 8 | AppImage e `.exe`, capturas, mutações comuns, sanitizadores | **parcial**: `.exe` do Windows (X e Sun testados), capturas por cena, mutações, UBSan, e ASan, LeakSanitizer e TSan do `engine_test` em Linux; falta o AppImage e o aplicativo sob sanitizador |
+| 8 | AppImage e `.exe`, capturas, mutações comuns, sanitizadores | **parcial**: `.exe` do Windows (X e Sun testados), capturas por cena (também em Linux, idênticas), mutações, UBSan, e ASan, LeakSanitizer e TSan em Linux; falta o AppImage |
 
 ## Empacotamento
 
-As ROMs têm de 2 a 4 GiB. O AppImage vai comprimir (squashfs com zstd) e o jogo lê direto do arquivo montado (**não feito**: o WSL só tem o compilador, sem o SDL2 de desenvolvimento).
+As ROMs têm de 2 a 4 GiB. O AppImage vai comprimir (squashfs com zstd) e o jogo lê direto do arquivo montado (**não feito**: o aplicativo já compila e roda em Linux, mas o AppImage precisa do `appimagetool` e de FUSE, que não foram tentados).
 
 **`.exe` do Windows (feito em 5/11/2026).** Ele não extrai nada: o `windows.sh` embute só a parte da imagem até o fim da última partição da tabela do NCSD (o preenchimento
 depois dela fica de fora; os oito `.exe` ficam entre 1,71 e 3,49 GiB) e a identificação do trailer é o SHA-256 do cabeçalho de 16 KiB mais o tamanho, sem ler os gigabytes. Ao abrir,
@@ -417,7 +417,12 @@ para ele (**corrigido**: cada ponteiro tem a sua referência, `kobj_keep`, e `n3
 o que criava. **Resultado depois das correções:** ASan, UBSan e LeakSanitizer sem nenhum erro nem vazamento no `engine_test` (14.153 verificações sem ROM e 14.164 com a ROM do X visível, o mesmo número do Windows) e em **8 sementes de fuzz** (`FUZZ_SEED` de 1 a 8,
 `FUZZ_IN=2000`, `FUZZ_TIMES=3`); o **TSan, com a rasterização em 4 threads de verdade** (modo `PN_THREAD_TEST` do teste, que roda todos os desenhos e o fuzz da GPU em threads), **sem nenhuma corrida de dados**; e as mesmas
 verificações passam com as threads sem sanitizador (a rasterização em faixas dá o mesmo que em série). O TSan do GCC 13 recusa o mapeamento aleatório de endereços de kernels novos: o script usa `setarch -R`,
-que não precisa de root. **Não verificado:** o aplicativo inteiro sob ASan e TSan (precisa do SDL2 para Linux), as 8 ROMs abrindo em Linux, `make test` completo (o `input_test` precisa do SDL2) e o AppImage.
+que não precisa de root. **O aplicativo inteiro, em Linux (5/11/2026).** Compila sem avisos (GCC 13.3) contra o SDL2 2.30.11 compilado do código-fonte oficial só com os drivers `dummy`, dentro do diretório do usuário e sem root
+(`systems/3ds/scripts/sdl2-linux-local.sh`; o hash do tarball está fixado no script e foi o mesmo em duas baixadas, mas não há fonte independente para ele). O `make test SYS=3ds` completo passa (o `engine_test` com
+14.153 verificações sem ROM e o `input_test`), o aplicativo abre as ROMs reais, e **as 24 capturas dos 8 jogos saem idênticas, byte a byte, à base do Windows** (GCC 13 com `-O1` em Linux contra o GCC do MinGW-w64
+com `-O2`): o que o motor desenha não depende da plataforma nem do nível de otimização. Sob **ASan e UBSan** os 8 jogos rodaram 1.500 quadros cada sem nenhum erro (com as mesmas 24 imagens); sob o **TSan**,
+com o pool de threads de rasterização do SDL, o X e o Sun rodaram 400 quadros cada sem nenhum aviso. **Não verificado:** janela e som de verdade em Linux (o SDL local só tem os drivers `dummy`), o AppImage, mais
+de 400 quadros sob o TSan (o X leva 5 minutos nisso), os vazamentos do aplicativo (o LeakSanitizer só roda no `engine_test`) e a mesma conferência com um compilador diferente do GCC.
 
 **Mutações:** a rodada completa de 3/11/2026 plantou **333 defeitos e pegou os 333**, sem escapes e sem mutações recusadas. Depois dela entraram as mutações do DSP, do roteiro, do shader, do loader, de `--lang`, do
 código otimizado da GPU e, em 4/11/2026, as dos lotes aleatórios (carga e gravação, saturação, SIMD, Thumb, VFP de dupla precisão), do kernel, do Y2R e do carregador de módulos. **Em 4/11/2026 a rodada completa foi

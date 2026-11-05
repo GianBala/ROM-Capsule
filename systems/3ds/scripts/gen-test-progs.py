@@ -453,6 +453,64 @@ case("k_srv_ipc", "ldr r5, =0x00300000\nadd r1, r5, #0x40\nsvc #0x2D\nstr r0, [r
      "ldr r0, =0x00050100\nstr r0, [r8, #0x80]\nldr r0, =0x3A7A7A7A\nstr r0, [r8, #0x84]\nmov r0, #0\nstr r0, [r8, #0x88]\nmov r0, #4\nstr r0, [r8, #0x8C]\nmov r0, #0\nstr r0, [r8, #0x90]\nmov r0, r6\nsvc #0x32\n"
      "ldr r0, [r8, #0x84]\nstr r0, [r5, #0x10]\nsvc #9", mem={0x40: 0x3A767273}, memexp={0: 0, 4: 0, 8: 0, 0xC: 0x1002, 0x10: 0xD8E06406, 0x14: 0x00050042})
 case("bench_loop", "ldr r5, =0x00300000\nloop: ldr r1, [r5]\nadd r1, r1, r2\neor r2, r2, r1\nstr r1, [r5]\nsubs r0, r0, #1\nbne loop", init={0: 3000000}, exp={0: 0})
+# QueryMemory (que devolve r1 a r5: o r5 é recarregado) devolve a base, o tamanho e a permissão da faixa de páginas com o mesmo estado (o estado 3 é "mapeada")
+case("k_query_memory", "ldr r2, =0x00300000\nsvc #2", exp={0: 0, 1: 0x00300000, 2: 0x2000, 3: 3, 4: 3, 5: 0})
+case("k_query_memory_unmapped", "ldr r2, =0x00500000\nsvc #2", exp={0: 0, 3: 0, 4: 0, 5: 0})
+# ControlMemory: MAP espelha uma página de outro endereço (a mesma memória), PROTECT muda a permissão, UNMAP solta o espelho, e os erros
+case("k_control_memory_map_protect",
+     "ldr r5, =0x00300000\nmov r0, #3\nldr r1, =0x08000000\nmov r2, #0\nldr r3, =0x2000\nmov r4, #3\nsvc #1\n"
+     "ldr r6, =0x08000000\nmov r7, #0x77\nstr r7, [r6]\n"
+     "mov r0, #4\nldr r1, =0x09000000\nldr r2, =0x08000000\nldr r3, =0x1000\nmov r4, #3\nsvc #1\nstr r0, [r5]\n"
+     "ldr r6, =0x09000000\nldr r8, [r6]\nstr r8, [r5, #4]\nmov r7, #0x99\nstr r7, [r6, #4]\n"
+     "ldr r6, =0x08000000\nldr r8, [r6, #4]\nstr r8, [r5, #8]\n"
+     "mov r0, #4\nldr r1, =0x0A000000\nldr r2, =0x0B000000\nldr r3, =0x1000\nmov r4, #3\nsvc #1\nstr r0, [r5, #0xC]\n"
+     "mov r0, #6\nldr r1, =0x08000000\nmov r2, #0\nldr r3, =0x1000\nmov r4, #1\nsvc #1\nstr r0, [r5, #0x10]\n"
+     "ldr r2, =0x08000000\nsvc #2\nldr r5, =0x00300000\nstr r3, [r5, #0x14]\nstr r4, [r5, #0x18]\n"
+     "mov r0, #5\nldr r1, =0x09000000\nmov r2, #0\nldr r3, =0x1000\nmov r4, #0\nsvc #1\nstr r0, [r5, #0x1C]\n"
+     "ldr r2, =0x09000000\nsvc #2\nldr r5, =0x00300000\nstr r3, [r5, #0x20]\n"
+     "mov r0, #2\nmov r1, #0\nmov r2, #0\nmov r3, #0\nmov r4, #0\nsvc #1\nstr r0, [r5, #0x24]\n"
+     "mov r0, #3\nldr r1, =0x08002001\nmov r2, #0\nldr r3, =0x1000\nmov r4, #3\nsvc #1\nstr r0, [r5, #0x28]\nsvc #9",
+     memexp={0: 0, 4: 0x77, 8: 0x99, 0xC: 0xE0A01BF5, 0x10: 0, 0x14: 1, 0x18: 3, 0x1C: 0, 0x20: 0, 0x24: 0xE0E01BED, 0x28: 0xE0E01BF5})
+# blocos de memória: criado já mapeado, desmapeado, mapeado de novo em outro endereço (a mesma memória), criado sem endereço, handle inválido
+case("k_memory_block",
+     "ldr r5, =0x00300000\nldr r0, =0x0A000000\nmov r1, #0x1000\nmov r2, #3\nmov r3, #3\nsvc #0x1E\nmov r6, r1\nstr r0, [r5]\n"
+     "ldr r7, =0x0A000000\nldr r8, =0x1234\nstr r8, [r7]\nldr r9, [r7]\nstr r9, [r5, #4]\n"
+     "mov r0, r6\nldr r1, =0x0A000000\nsvc #0x20\nstr r0, [r5, #8]\n"
+     "ldr r2, =0x0A000000\nsvc #2\nldr r5, =0x00300000\nstr r3, [r5, #0xC]\n"
+     "mov r0, r6\nldr r1, =0x0B000000\nmov r2, #3\nsvc #0x1F\nstr r0, [r5, #0x10]\n"
+     "ldr r7, =0x0B000000\nldr r9, [r7]\nstr r9, [r5, #0x14]\n"
+     "mov r0, #0\nmov r1, #0x2000\nmov r2, #3\nmov r3, #3\nsvc #0x1E\nstr r0, [r5, #0x18]\n"
+     "ldr r0, =0x7777\nmov r1, #0\nsvc #0x20\nstr r0, [r5, #0x1C]\nsvc #9",
+     memexp={0: 0, 4: 0x1234, 8: 0, 0xC: 0, 0x10: 0, 0x14: 0x1234, 0x18: 0, 0x1C: 0xD8E007F7})
+# CancelTimer e ClearTimer: o timer cancelado não dispara; handle inválido nos dois
+case("k_timer_cancel_clear",
+     "ldr r5, =0x00300000\nmov r1, #1\nsvc #0x1A\nmov r6, r1\nmov r0, r6\nmov r1, #0\nldr r2, =5000000\nmov r3, #0\nmov r4, #0\nsvc #0x1B\n"
+     "mov r0, r6\nsvc #0x1C\nstr r0, [r5]\nmov r0, r6\nldr r2, =10000000\nmov r3, #0\nsvc #0x24\nstr r0, [r5, #4]\n"
+     "mov r0, r6\nmov r1, #0\nldr r2, =1000000\nmov r3, #0\nmov r4, #0\nsvc #0x1B\nmov r0, r6\nmvn r2, #0\nmvn r3, #0\nsvc #0x24\nstr r0, [r5, #8]\n"
+     "mov r0, r6\nsvc #0x1D\nstr r0, [r5, #0xC]\nmov r0, r6\nmov r2, #0\nmov r3, #0\nsvc #0x24\nstr r0, [r5, #0x10]\n"
+     "ldr r0, =0x7777\nsvc #0x1C\nstr r0, [r5, #0x14]\nldr r0, =0x7777\nsvc #0x1D\nstr r0, [r5, #0x18]\nsvc #9",
+     mem={4: M, 8: M, 0x10: M}, memexp={0: 0, 4: 0x09401BFE, 8: 0, 0xC: 0, 0x10: 0x09401BFE, 0x14: 0xD8E007F7, 0x18: 0xD8E007F7})
+# prioridade, núcleo e número do processador
+case("k_thread_info",
+     "ldr r5, =0x00300000\n" + CREATE_THREAD + "mov r6, r1\nmov r0, #0\nmov r1, r6\nsvc #0x0B\nstr r1, [r5]\n"
+     "mov r0, r6\nmov r1, #0x20\nsvc #0x0C\nstr r0, [r5, #4]\nmov r0, #0\nmov r1, r6\nsvc #0x0B\nstr r1, [r5, #8]\n"
+     "mov r0, #0\nmov r1, r6\nsvc #0x0F\nstr r1, [r5, #0xC]\nmov r0, #9\nsvc #0x11\nstr r0, [r5, #0x10]\n"
+     "ldr r1, =0x7777\nsvc #0x0B\nstr r0, [r5, #0x14]\nldr r0, =0x7777\nmov r1, #0x20\nsvc #0x0C\nstr r0, [r5, #0x18]\nsvc #9\n"
+     "thr: svc #9",
+     memexp={0: 0x30, 4: 0, 8: 0x20, 0xC: 0, 0x10: 0, 0x14: 0xD8E007F7, 0x18: 0xD8E007F7})
+# informações do sistema e do processo (todas zero), o número do processo
+case("k_process_info", "mov r1, #5\nmov r2, #6\nsvc #0x2A\nmov r6, r1\nmov r7, r2\nmov r1, #5\nmov r2, #6\nsvc #0x2B\nmov r8, r1\nmov r9, r2\nmov r1, #5\nsvc #0x35\nmov r10, r1",
+     exp={6: 0, 7: 0, 8: 0, 9: 0, 10: 0x20})
+# limites de recurso: prioridade, threads, semáforos, tempo de CPU (limite) e a contagem do que existe (atual)
+case("k_resource_limit",
+     "ldr r5, =0x00300000\nsvc #0x38\nmov r6, r1\nadd r0, r5, #0x80\nmov r1, r6\nadd r2, r5, #0x40\nmov r3, #4\nsvc #0x39\n"
+     "mov r1, #1\nsvc #0x17\nmov r1, #0\nsvc #0x1A\nadd r0, r5, #0xC0\nmov r1, r6\nadd r2, r5, #0x60\nmov r3, #5\nsvc #0x3A\nsvc #9",
+     mem={0x40: 0, 0x44: 2, 0x48: 5, 0x4C: 9, 0x60: 0, 0x64: 2, 0x68: 3, 0x6C: 6, 0x70: 4,
+          0x80: M, 0x84: M, 0x88: M, 0x8C: M, 0x90: M, 0x94: M, 0x98: M, 0x9C: M, 0xC0: M, 0xC4: M, 0xC8: M, 0xCC: M, 0xD0: M, 0xD4: M, 0xD8: M, 0xDC: M, 0xE0: M, 0xE4: M},
+     memexp={0x80: 0x18, 0x84: 0, 0x88: 0x20, 0x8C: 0, 0x90: 8, 0x94: 0, 0x98: 0, 0x9C: 0,
+             0xC0: 0x18, 0xC4: 0, 0xC8: 1, 0xCC: 0, 0xD0: 1, 0xD4: 0, 0xD8: 1, 0xDC: 0, 0xE0: 0, 0xE4: 0})
+# OutputDebugString lê o texto (limitado a 255 bytes) e devolve sucesso
+case("k_output_debug_string", "ldr r0, =0x00300000\nmov r1, #3\nsvc #0x3D\nmov r6, r0\nldr r0, =0x00300000\nldr r1, =100000\nsvc #0x3D\nmov r7, r0", mem={0: 0x00616F6C}, exp={6: 0, 7: 0})
 case("k_unsupported_svc", "ldr r5, =0x00300000\nsvc #0x7F\nstr r0, [r5]\nsvc #9", memexp={0: 0xD900182F})
 
 

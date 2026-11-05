@@ -592,6 +592,25 @@ static void test_services(void) {
     CHECK(n->nmiss == 4 && !strcmp(n->miss[3].svc, "frd:u") && n->miss[3].cmd == 0x00FF, "serviços: um comando desconhecido de um serviço de verdade é anotado");
     c3[0] = 0x01230000; req(n, fr, c3);                                     /* o mesmo número de comando em outro serviço é outra linha */
     CHECK(n->nmiss == 5 && !strcmp(n->miss[4].svc, "frd:u") && n->miss[4].cmd == 0x0123 && n->miss[4].count == 1 && n->miss[0].count == 2, "serviços: o mesmo comando em outro serviço não se mistura com o primeiro");
+    {
+      Cpu cb;
+      cpu_reset(&cb, n);
+      cb.r[0] = 2;
+      n->exited = false; n->warn[0] = 0;
+      kernel_svc(&cb, 0x3C);
+      CHECK(n->exited && strstr(n->warn, "svcBreak (motivo 2)"), "kernel: svcBreak para o jogo e deixa o motivo no aviso");
+      n->exited = false; n->warn[0] = 0;
+      kernel_svc(&cb, 0x03);
+      CHECK(n->exited && !n->warn[0] && cb.r[0] == 0, "kernel: ExitProcess termina o processo sem aviso");
+      n->exited = false;
+      sys_write(n, BUF + 0x1300, "ola", 4);
+      cb.r[0] = BUF + 0x1300; cb.r[1] = 3;
+      kernel_svc(&cb, 0x3D);
+      CHECK(cb.r[0] == 0 && !n->exited, "kernel: OutputDebugString devolve sucesso");
+      cb.r[0] = BUF + 0x1300; cb.r[1] = 100000;                    /* o texto é limitado a 255 bytes: um tamanho enorme não pode estourar o buffer */
+      kernel_svc(&cb, 0x3D);
+      CHECK(cb.r[0] == 0 && !n->exited, "kernel: OutputDebugString com tamanho enorme é limitado");
+    }
     Cpu cs;
     cpu_reset(&cs, n);
     kernel_svc(&cs, 0x7E);

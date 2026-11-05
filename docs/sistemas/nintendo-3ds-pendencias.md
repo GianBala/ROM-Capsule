@@ -179,8 +179,14 @@ Recursos ainda **não implementados** em `pica.c`/`gpu.c` (cada um precisa de te
   `--save`, `--shot`, `--press`, `--touch`, `--headless`, `--frames`, `--wav`), com os rótulos e os valores salvos no mesmo formato. **Feito** (3/11/2026): todas essas opções existem no `main.c` (conferidas
   no `usage` e no código), mais `--roteiro`, `--falha`, `--speed`, `--vsync` e `--no-vsync`, e o menu e as configurações são os comuns (`menu.c`, `settings.c`), que o `frontend_test` cobre na geometria.
   **Falta:** conferir a olho, numa janela real, que os rótulos e os valores salvos são os mesmos dos outros motores (nenhum teste olha isso).
-- ☐ **P1 – Perfis e saves**: trava de arquivo, gravação atômica e backup, igual aos outros motores; **teste de queda de energia** (matar o processo no
-  meio de uma gravação do jogo e conferir que o save antigo continua íntegro); importar/exportar o save no formato do Azahar.
+- ◐ **P1 – Perfis e saves** (5/11/2026): **feito e testado:** a gravação por arquivo temporário e troca atômica (agora com `fsync` antes da troca), a **trava** contra duas janelas no mesmo save
+  (`<save>.lock` com `flock`, como no Game Boy, no GBA e no DS: a segunda janela recusa com "outra janela deste jogo já está usando este save"), a **cópia de segurança** (`<save>.orig`) de um arquivo que não é
+  um save deste motor ou está truncado (o original não é mais regravado por cima em silêncio; arquivo vazio não gera cópia) e o `.tmp` abandonado por uma queda de energia (ignorado na carga e consumido
+  pela gravação seguinte): 16 verificações no `engine_test` e 4 mutações novas (`save-sem-trava`, `save-trava-ocupada-passa`, `save-sem-copia-do-danificado` e `save-copia-do-vazio`). **Queda de energia de
+  verdade:** `systems/3ds/scripts/queda-de-energia.sh APP ROM [VEZES]` roda o jogo com `--save-lento MS[:DEPOIS]` (uma pausa de teste entre o `.tmp` pronto e a troca, a partir da gravação `DEPOIS`+1), espera
+  o jogo ficar parado numa gravação, mata o processo à força e confere que o save que estava no disco tem o mesmo hash e carrega sem aviso de dano: **três quedas no X, depois de 5, 8 e 2 gravações
+  (saves intermediários de 415.365, 415.402 e 415.284 bytes), deixaram o save intacto.** **Falta:** o `fsync` em si não tem teste (só a execução real o exercita, e o disco pode mentir), a queda com a
+  gravação em andamento fora da pausa de teste (o intervalo real entre o `.tmp` e a troca é de milissegundos), o `--perfil` com dois processos reais e importar e exportar o save no formato do Azahar.
 - ☐ **P1 – Data e hora**: relógio do PC por padrão, mais o ajuste manual igual ao dos outros motores ([../data-e-hora.md](../data-e-hora.md)); eventos
   do jogo que dependem de data (Pokémon X/Y/OR/AS/S/M: marés, bayas, eventos diários) conferidos com `--clock`.
 - ☐ **P2 – Gravação de vídeo/captura** (`--shot` determinístico em quadros-chave de cada jogo, como `make capturas` nos outros sistemas).
@@ -199,7 +205,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
 ## 6. Qualidade, testes e verificação (paridade com os outros motores)
 
 - ◐ **P0 – Rodada de mutação completa** (4/11/2026): repetida numa cópia do repositório com as 429 mutações de então (cerca de 4 horas): **424 pegas, 4 recusadas por texto desatualizado e 1 escape**; os cinco foram
-  corrigidos e hoje são pegos. Depois entraram 101 mutações (o catálogo tem **530**: 467 do motor e 63 comuns), todas pegas nas rodadas por filtro. **Falta:** repetir a rodada completa com as 530 a cada mudança de
+  corrigidos e hoje são pegos. Depois entraram 105 mutações (o catálogo tem **534**: 471 do motor e 63 comuns), todas pegas nas rodadas por filtro. **Falta:** repetir a rodada completa com as 534 a cada mudança de
   código e criar mutações para `main.c` e `layout.c` do 3DS.
 - ◐ **P0 – `make test SYS=3ds` e `make test` (todos os sistemas) verdes** e `python common/scripts/verifica-docs.py` limpo antes de cada commit; os
   **60 hashes de `docs/referencia/SHA256SUMS`** dos outros motores continuam iguais (nada em `common/` pode mudar o comportamento dos outros sistemas).
@@ -213,7 +219,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
   e os quatro modos de arredondamento): **cerca de 1.960 dos 2.332 programas são aleatórios.** Processamento de dados com deslocamento e flags, multiplicações de 64 bits, **VFP de precisão simples e dupla**
   (+ - * /, VMLA e família, VNMUL, comparações, NaN quieto e sinalizador com e sem DN, operações inválidas, conversões, VLDM e VSTM), **carga e gravação** (LDR/STR de byte, meia palavra e palavra, com sinal,
   imediato e registrador deslocado, três modos de índice, LDM/STM nos quatro modos, e o equivalente em Thumb), SIMD paralelo, saturação (QADD a QDSUB, SSAT/USAT com deslocamento e `asr #32`, 16 bits, Q pegajoso) e
-  **Thumb** (ALU, deslocamentos por registrador, soma e subtração, registradores altos). **Todos passam: o modelo e o motor concordam, nenhum defeito do motor apareceu.** Cada lote tem mutações (hoje 530 no
+  **Thumb** (ALU, deslocamentos por registrador, soma e subtração, registradores altos). **Todos passam: o modelo e o motor concordam, nenhum defeito do motor apareceu.** Cada lote tem mutações (hoje 534 no
   catálogo, 101 delas dos lotes). **Falta:** instruções de coprocessador e de sistema em escala, o restante do VFP (vetores com `LEN` e `STRIDE`, flush-to-zero com subnormais, `VCVT` com ponto fixo) e a comparação com o
   Azahar (por RPC: escrever o código na memória, executar, ler os registradores).
 - ☐ **P1 – Programas de teste de terceiros** (3DSX/CXI de domínio público, versões fixadas por SHA-256, baixados por `scripts/fetch-3ds-tests.sh`, nunca

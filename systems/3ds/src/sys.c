@@ -111,12 +111,14 @@ void n3ds_set_parallel(N3DS *n, void (*pf)(void (*fn)(void *, int), void *ctx, i
 
 /* a data e a hora do console vivem na página compartilhada: milissegundos desde 1900-01-01 (+0x40), o tick do ARM11 em que foram escritos (+0x48) e o
  * ganho do relógio (+0x50); o jogo soma o tempo decorrido em ticks a esse valor. O deslocamento do menu (--clock) entra em segundos sobre a hora do PC. */
-void n3ds_set_clock(N3DS *n, int64_t offset, bool set) {
+void n3ds_set_clock_at(N3DS *n, int64_t offset, bool set, int64_t host_now) {
   n->clock_offset = offset; n->clock_set = set;
   if (!n->kmem) return;
-  uint64_t ms = (uint64_t)(((int64_t)time(NULL) + (set ? offset : 0)) * 1000) + 2208988800000ull, tick = n->now;
+  uint64_t ms = (uint64_t)((host_now + (set ? offset : 0)) * 1000) + 2208988800000ull, tick = n->now;
   memcpy(n->kmem + 0x1000 + 0x40, &ms, 8); memcpy(n->kmem + 0x1000 + 0x48, &tick, 8);
 }
+
+void n3ds_set_clock(N3DS *n, int64_t offset, bool set) { n3ds_set_clock_at(n, offset, set, (int64_t)time(NULL)); }
 
 
 void n3ds_run_frame(N3DS *n) {

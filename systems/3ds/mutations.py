@@ -369,6 +369,9 @@ M = [
  ('regiao-chines-tradicional', 'src/services.c', 'case 11: return 6;                /* tw */', 'case 11: return 4;                /* tw */'),
  ('regiao-comando-2', 'src/services.c', 'cmd[2] = cfg_region(n); return;      /* SecureInfoGetRegion */', 'cmd[2] = 1; return;      /* SecureInfoGetRegion */'),
  ('regiao-comando-4', 'src/services.c', 'cmd[2] = cfg_region(n) == 1; return; /* GetRegionCanadaUSA: só nas Américas */', 'cmd[2] = 1; return; /* GetRegionCanadaUSA: só nas Américas */'),
+ ('relogio-deslocamento', 'src/sys.c', 'uint64_t ms = (uint64_t)((host_now + (set ? offset : 0)) * 1000)', 'uint64_t ms = (uint64_t)((host_now + 0) * 1000)'),
+ ('relogio-instante-do-pc', 'src/sys.c', 'uint64_t ms = (uint64_t)((host_now + (set ? offset : 0)) * 1000)', 'uint64_t ms = (uint64_t)(((int64_t)time(NULL) + (set ? offset : 0)) * 1000)'),
+ ('relogio-sem-horario-especifico', 'src/sys.c', '(host_now + (set ? offset : 0))', '(host_now + offset)'),
  ('gpu-sem-framebuffer', 'src/gpu.c', 'if (screen < 0 || screen > 1 || !n->fb[screen].valid) return false;', 'if (screen < 0 || screen > 1) return false;'),
  # ---- pica.c
  ('pica-lista-alinhamento', 'src/pica.c', 'if (extra & 1) i++;', ''),

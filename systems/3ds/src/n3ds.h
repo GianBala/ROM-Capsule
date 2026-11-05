@@ -366,5 +366,6 @@ void n3ds_set_keys(N3DS *n, uint32_t keys);
 void dsp_aac_request(N3DS *n, const uint8_t req[32], uint8_t resp[32]);
 void n3ds_set_parallel(N3DS *n, void (*pf)(void (*fn)(void *, int), void *ctx, int count), int nthreads);
 void n3ds_set_input(N3DS *n, uint32_t keys, int cx, int cy, bool touch, int tx, int ty); /* botões, círculo analógico (-156 a 156) e toque (0-319, 0-239) */
+void n3ds_set_clock_at(N3DS *n, int64_t offset, bool set, int64_t host_now); /* igual, com o instante do PC dado: quem calculou `offset` a partir dele usa o mesmo instante e o segundo não pode virar no meio */
 void n3ds_set_clock(N3DS *n, int64_t offset, bool set);   /* o relógio do console: o do PC ou o tempo real mais `offset` segundos */
 int n3ds_take_audio(N3DS *n, int16_t *out, int max_frames); /* quadros estéreo de som gerados desde a última chamada (0 enquanto o DSP não gera som) */

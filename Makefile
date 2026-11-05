@@ -11,6 +11,7 @@
 #   make test-roms            ROMs de teste de terceiros (baixa na primeira vez); SYS=<sistema> para um só
 #   make fuzz-clock SYS=gb    fuzz do relógio e do arquivo de configurações sob ASan/UBSan
 #   make capturas DEST=pasta [BASE=pasta]   60 capturas sem janela dos 20 jogos (com BASE, compara os hashes)
+#   make capturas-3ds         as 24 capturas dos 8 jogos de 3DS, comparadas com docs/referencia/SHA256SUMS-3ds (DEST=pasta, BASE=outra base; só vale na mesma plataforma e compilador)
 #   make docs-check           confere os links e as tabelas da documentação
 #   make GAME=Red e2e-perfil  janelas de verdade sob Xephyr (precisa do python-xlib: PYTHON=/venv/bin/python)
 CC      ?= gcc
@@ -145,6 +146,9 @@ fuzz-clock:
 	@if [ -n "$(SYS)" ]; then $(MAKE) --no-print-directory SYS=$(SYS) fuzz-clock-sys; else for s in $(SYSTEMS); do $(MAKE) --no-print-directory SYS=$$s fuzz-clock-sys || exit 1; done; fi
 capturas:
 	common/scripts/capturas.sh "$(or $(DEST),build/capturas)" $(BASE)
+capturas-3ds:
+	$(MAKE) --no-print-directory GAME=X build
+	sh systems/3ds/scripts/capturas.sh Pokemon-X/build/pokex "$(or $(DEST),build/capturas-3ds)" "$(or $(BASE),docs/referencia/SHA256SUMS-3ds)"
 docs-check:
 	common/scripts/verifica-docs.py
 all-games:
@@ -155,4 +159,4 @@ windows-exes:
 	@for g in $(GAMES_PKG); do common/scripts/windows.sh $$g || exit 1; done
 windows-exes-3ds:
 	@for g in $(GAMES_3DS); do common/scripts/windows.sh $$g || exit 1; done
-.PHONY: windows windows-exes windows-exes-3ds build-win test test-roms fuzz-clock capturas docs-check all-games appimages build run appimage icon icon-check test-sys test-roms-sys fuzz-clock-sys e2e-perfil e2e-link e2e
+.PHONY: windows windows-exes windows-exes-3ds build-win test test-roms fuzz-clock capturas capturas-3ds docs-check all-games appimages build run appimage icon icon-check test-sys test-roms-sys fuzz-clock-sys e2e-perfil e2e-link e2e

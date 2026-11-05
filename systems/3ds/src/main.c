@@ -582,7 +582,7 @@ int main(int argc, char **argv) {
   if (lang && !n3ds_set_language(&n, lang)) { fprintf(stderr, "--lang espera ja, en, fr, de, it, es, zh, ko, nl, pt, ru ou tw\n"); n3ds_free(&n); return 2; }
   if (!n3ds_set_save_path(&n, sav_prof)) { if (!hl) busy_message(profile); n3ds_free(&n); return 1; }
   if (!n3ds_load_at(&n, rom, rom_offset, rom_size, err, sizeof err)) { fprintf(stderr, "error: %s: %s\n", rom, err); n3ds_free(&n); return 1; }
-  if (hl && g_clock_cli) n3ds_set_clock(&n, clock_offset_for(g_clock_cli_target, (int64_t)time(NULL)), true);
+  if (hl && g_clock_cli) { int64_t t0 = (int64_t)time(NULL); n3ds_set_clock_at(&n, clock_offset_for(g_clock_cli_target, t0), true, t0); } /* um instante só: o jogo começa sempre no horário pedido */
   pool_start(&n);
   int rc = hl ? headless(&n, frames, press, np, touch, nt, shot, ns, script, fail_shot) : window_loop(&n, rom, sav_prof, scale, frames, config);
   script_free(script);

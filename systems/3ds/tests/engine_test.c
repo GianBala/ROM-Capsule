@@ -963,6 +963,12 @@ static void test_services(void) {
     n3ds_set_clock(n, 86400, true);
     ms = (uint64_t)sys_rd32(n, 0x1FF81040) | ((uint64_t)sys_rd32(n, 0x1FF81044) << 32);
     CHECK(ms > pc_ms + 86400000ull - 3600000ull && ms < pc_ms + 86400000ull + 3600000ull, "o deslocamento do relógio (--clock) entra na página compartilhada");
+    n3ds_set_clock_at(n, 86400, true, 1000000000);                  /* com o instante do PC dado, o valor é exato: nada lê o relógio do computador */
+    ms = (uint64_t)sys_rd32(n, 0x1FF81040) | ((uint64_t)sys_rd32(n, 0x1FF81044) << 32);
+    CHECK(ms == (1000000000ull + 86400ull) * 1000ull + 2208988800000ull, "n3ds_set_clock_at: o deslocamento soma ao instante dado, em milissegundos desde 1900");
+    n3ds_set_clock_at(n, 86400, false, 1000000000);
+    ms = (uint64_t)sys_rd32(n, 0x1FF81040) | ((uint64_t)sys_rd32(n, 0x1FF81044) << 32);
+    CHECK(ms == 1000000000ull * 1000ull + 2208988800000ull, "n3ds_set_clock_at: sem horário específico o deslocamento é ignorado");
     n3ds_set_clock(n, 0, false);
   }
   uint32_t ster[64] = {0x00010082, 32, 0x00050005, (32 << 4) | 0xC, BUF + 0x400};

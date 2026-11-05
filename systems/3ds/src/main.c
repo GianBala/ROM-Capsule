@@ -158,11 +158,11 @@ static void tempos_report(const N3DS *n, const double *tf, const double *tg, con
     for (int i = a; i < b; i++) { s += tf[i]; g += tg[i]; d += tdsp[i]; }
     fprintf(stderr, "[tempos] quadros %d a %d: %.1f ms por quadro (GPU %.0f%%, DSP %.0f%%)\n", a + 1, b, s / (b - a), 100.0 * g / s, 100.0 * d / s);
   }
-  int hs = 0, ts = 0;
+  int hs = 0, ts = 0, mortas = 0;
   for (int i = 0; i < MAX_HANDLES; i++) hs += n->handles[i] != NULL;
-  for (int i = 0; i < MAX_THREADS; i++) ts += n->thread[i].used;
+  for (int i = 0; i < MAX_THREADS; i++) { ts += n->thread[i].used && n->thread[i].state != TS_DEAD; mortas += n->thread[i].used && n->thread[i].state == TS_DEAD; }
   uint32_t livres = fcram_free_pages(n), total = n->app_region_size / PAGE_SIZE;
-  fprintf(stderr, "[recursos] handles vivos %d, threads %d, FCRAM da aplicacao: %u de %u paginas em uso (%.1f MiB)\n", hs, ts, total - livres, total, (double)(total - livres) * PAGE_SIZE / 1048576.0);
+  fprintf(stderr, "[recursos] handles vivos %d, threads vivas %d (e %d mortas ainda na tabela: a vaga so e reciclada quando falta), FCRAM da aplicacao: %u de %u paginas em uso (%.1f MiB)\n", hs, ts, mortas, total - livres, total, (double)(total - livres) * PAGE_SIZE / 1048576.0);
   free(ord);
 }
 

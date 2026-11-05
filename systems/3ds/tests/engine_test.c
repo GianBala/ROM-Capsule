@@ -516,6 +516,51 @@ static uint32_t file_read(N3DS *n, KObj *f, uint64_t off, uint32_t len, uint32_t
   return r;
 }
 
+/* dois módulos sintéticos (um CRS e um CRO, cada um com um símbolo que o outro importa), usados no teste do ldr:ro e no fuzz do carregador */
+#define P32(o, v) do { uint32_t v_ = (v); memcpy(img + (o), &v_, 4); } while (0)
+#define P8(o, v) (img[(o)] = (uint8_t)(v))
+enum { CRS_AT = 0x00800000, CRO_AT = 0x00810000, SRC_CRS = 0x0A000000, SRC_CRO = 0x0A001000, DATA_VA = 0x0A002000, BSS_VA = 0x0A003000 };
+
+static void build_crs(uint8_t *img) {
+  memset(img, 0, 0x1000);
+  memcpy(img + 0x80, "CRO0", 4);
+  P32(0x84, 0x200); P32(0xC0, 0x200); P32(0xC4, 7); memcpy(img + 0x200, "static", 7);
+  P32(0xC8, 0x210); P32(0xCC, 1); P32(0x210, CRS_AT); P32(0x214, 0x1000); P32(0x218, 0);      /* segmento 0 = a própria imagem (endereço absoluto) */
+  P32(0xD0, 0x230); P32(0xD4, 1); P32(0x230, 0x300); P32(0x234, (0x40 << 4) | 0);              /* exporta crs_func em +0x40 */
+  memcpy(img + 0x300, "crs_func", 9);
+  P32(0xF8, 0x260); P32(0x100, 0x240); P32(0x104, 1); P32(0x240, 0x320); P32(0x244, 0x260);     /* importa cro_func */
+  memcpy(img + 0x320, "cro_func", 9);
+  P32(0x260, (0x80 << 4) | 0); P8(0x264, 2); P8(0x265, 1); P32(0x268, 4);                       /* ABS32 em +0x80, adendo 4 */
+  P32(0x90, 0x1000);
+}
+
+static void build_cro(uint8_t *img) {
+  memset(img, 0, 0x1000);
+  memcpy(img + 0x80, "CRO0", 4);
+  P32(0x84, 0x200); P32(0xC0, 0x200); P32(0xC4, 4); memcpy(img + 0x200, "cro", 4);
+  P32(0xB8, 0x400); P32(0xBC, 0x10); memcpy(img + 0x400, "DADOS-DO-CRO!!!!", 16);
+  P32(0xC8, 0x210); P32(0xCC, 3);
+  P32(0x210, 0x100); P32(0x214, 0x100); P32(0x218, 0);                                          /* texto */
+  P32(0x21C, 0x400); P32(0x220, 0x10); P32(0x224, 2);                                           /* dados */
+  P32(0x228, 0); P32(0x22C, 0x10); P32(0x230, 3);                                               /* bss */
+  P32(0xD0, 0x240); P32(0xD4, 1); P32(0x240, 0x300); P32(0x244, (0x20 << 4) | 0);              /* exporta cro_func em +0x20 do texto */
+  memcpy(img + 0x300, "cro_func", 9);
+  P32(0xF8, 0x280); P32(0x100, 0x250); P32(0x104, 1); P32(0x250, 0x320); P32(0x254, 0x280);     /* importa crs_func */
+  memcpy(img + 0x320, "crs_func", 9);
+  P32(0x280, (0x10 << 4) | 0); P8(0x284, 2); P8(0x285, 1); P32(0x288, 8);                       /* ABS32 em +0x10 do texto, adendo 8 */
+  P32(0x128, 0x2A0); P32(0x12C, 5);                                                             /* relocações internas */
+  P32(0x2AC, (0x34 << 4) | 0); P8(0x2B0, 3); P8(0x2B1, 2); P32(0x2B4, 4);                       /* REL32 em +0x34: bss + 4 - alvo */
+  P32(0x2B8, (0x38 << 4) | 0); P8(0x2BC, 28); P8(0x2BD, 0); P32(0x2C0, 0x100);                  /* desvio ARM em +0x38 */
+  P32(0x100 + 0x38, 0xEB000000);                                  /* a instrução BL que será corrigida */
+  P32(0x2C4, (0x3C << 4) | 0); P8(0x2C8, 42); P8(0x2C9, 0); P32(0x2CC, 0x200);                  /* PREL31 em +0x3C */
+  P32(0x100 + 0x3C, 0x80000000u);
+  P32(0x2D0, (8 << 4) | 1); P8(0x2D4, 2); P8(0x2D5, 0); P32(0x2D8, 0x10);                      /* ABS32 no segmento de dados (+8): texto + 0x10 */
+  P32(0x2A0, (0x30 << 4) | 0); P8(0x2A4, 2); P8(0x2A5, 2); P32(0x2A8, 4);                       /* ABS32 em +0x30 do texto = bss + 4 */
+  P32(0x90, 0x1000);
+}
+#undef P32
+#undef P8
+
 static void test_services(void) {
   uint8_t *img = build_image();
   put64(img + NCCH_AT + 0x4000 + 0x44, 0x1000); /* tamanho do nível 3 do RomFS, que o IVFC informa */
@@ -805,23 +850,11 @@ static void test_services(void) {
   /* ---- ldr:ro: um CRS e um CRO sintéticos, cada um com um símbolo que o outro importa */
   {
     static uint8_t img[0x1000];
-    #define P32(o, v) do { uint32_t v_ = (v); memcpy(img + (o), &v_, 4); } while (0)
-    #define P8(o, v) (img[(o)] = (uint8_t)(v))
-    enum { CRS_AT = 0x00800000, CRO_AT = 0x00810000, SRC_CRS = 0x0A000000, SRC_CRO = 0x0A001000, DATA_VA = 0x0A002000, BSS_VA = 0x0A003000 };
     static uint8_t hostbuf[0x4000] __attribute__((aligned(4096)));
     mem_map(n, SRC_CRS, hostbuf, sizeof hostbuf, PERM_R | PERM_W);
     KObj *ro = conn(n, "ldr:ro");
 
-    memset(img, 0, sizeof img);
-    memcpy(img + 0x80, "CRO0", 4);
-    P32(0x84, 0x200); P32(0xC0, 0x200); P32(0xC4, 7); memcpy(img + 0x200, "static", 7);
-    P32(0xC8, 0x210); P32(0xCC, 1); P32(0x210, CRS_AT); P32(0x214, 0x1000); P32(0x218, 0);      /* segmento 0 = a própria imagem (endereço absoluto) */
-    P32(0xD0, 0x230); P32(0xD4, 1); P32(0x230, 0x300); P32(0x234, (0x40 << 4) | 0);              /* exporta crs_func em +0x40 */
-    memcpy(img + 0x300, "crs_func", 9);
-    P32(0xF8, 0x260); P32(0x100, 0x240); P32(0x104, 1); P32(0x240, 0x320); P32(0x244, 0x260);     /* importa cro_func */
-    memcpy(img + 0x320, "cro_func", 9);
-    P32(0x260, (0x80 << 4) | 0); P8(0x264, 2); P8(0x265, 1); P32(0x268, 4);                       /* ABS32 em +0x80, adendo 4 */
-    P32(0x90, 0x1000);
+    build_crs(img);
     sys_write(n, SRC_CRS, img, sizeof img);
     uint32_t ini[64] = {0x000100C2, SRC_CRS, 0x1000, CRS_AT};
     CHECK(req(n, ro, ini) == 0 && n->ro_crs && n->ro_crs->base == CRS_AT, "ldr:ro: Initialize carrega o módulo estático");
@@ -829,28 +862,7 @@ static void test_services(void) {
     uint32_t ini2[64] = {0x000100C2, SRC_CRS, 0x1000, CRS_AT};
     CHECK(req(n, ro, ini2) != 0, "ldr:ro: o módulo estático só inicializa uma vez");
 
-    memset(img, 0, sizeof img);
-    memcpy(img + 0x80, "CRO0", 4);
-    P32(0x84, 0x200); P32(0xC0, 0x200); P32(0xC4, 4); memcpy(img + 0x200, "cro", 4);
-    P32(0xB8, 0x400); P32(0xBC, 0x10); memcpy(img + 0x400, "DADOS-DO-CRO!!!!", 16);
-    P32(0xC8, 0x210); P32(0xCC, 3);
-    P32(0x210, 0x100); P32(0x214, 0x100); P32(0x218, 0);                                          /* texto */
-    P32(0x21C, 0x400); P32(0x220, 0x10); P32(0x224, 2);                                           /* dados */
-    P32(0x228, 0); P32(0x22C, 0x10); P32(0x230, 3);                                               /* bss */
-    P32(0xD0, 0x240); P32(0xD4, 1); P32(0x240, 0x300); P32(0x244, (0x20 << 4) | 0);              /* exporta cro_func em +0x20 do texto */
-    memcpy(img + 0x300, "cro_func", 9);
-    P32(0xF8, 0x280); P32(0x100, 0x250); P32(0x104, 1); P32(0x250, 0x320); P32(0x254, 0x280);     /* importa crs_func */
-    memcpy(img + 0x320, "crs_func", 9);
-    P32(0x280, (0x10 << 4) | 0); P8(0x284, 2); P8(0x285, 1); P32(0x288, 8);                       /* ABS32 em +0x10 do texto, adendo 8 */
-    P32(0x128, 0x2A0); P32(0x12C, 5);                                                             /* relocações internas */
-    P32(0x2AC, (0x34 << 4) | 0); P8(0x2B0, 3); P8(0x2B1, 2); P32(0x2B4, 4);                       /* REL32 em +0x34: bss + 4 - alvo */
-    P32(0x2B8, (0x38 << 4) | 0); P8(0x2BC, 28); P8(0x2BD, 0); P32(0x2C0, 0x100);                  /* desvio ARM em +0x38 */
-    P32(0x100 + 0x38, 0xEB000000);                                  /* a instrução BL que será corrigida */
-    P32(0x2C4, (0x3C << 4) | 0); P8(0x2C8, 42); P8(0x2C9, 0); P32(0x2CC, 0x200);                  /* PREL31 em +0x3C */
-    P32(0x100 + 0x3C, 0x80000000u);
-    P32(0x2D0, (8 << 4) | 1); P8(0x2D4, 2); P8(0x2D5, 0); P32(0x2D8, 0x10);                      /* ABS32 no segmento de dados (+8): texto + 0x10 */
-    P32(0x2A0, (0x30 << 4) | 0); P8(0x2A4, 2); P8(0x2A5, 2); P32(0x2A8, 4);                       /* ABS32 em +0x30 do texto = bss + 4 */
-    P32(0x90, 0x1000);
+    build_cro(img);
     sys_write(n, SRC_CRO, img, sizeof img);
     uint32_t lc[64] = {0x000900C2, SRC_CRO, CRO_AT, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
     CHECK(req(n, ro, lc) == 0 && lc[2] == 0x1000, "ldr:ro: LoadCRO devolve o tamanho reservado");
@@ -872,8 +884,35 @@ static void test_services(void) {
     CHECK(req(n, ro, ul) == 0 && !mem_is_mapped(n, CRO_AT), "ldr:ro: UnloadCRO libera o módulo");
     uint32_t ul2[64] = {0x00050042, CRO_AT};
     CHECK(req(n, ro, ul2) == 0xD8A12C1Fu, "ldr:ro: descarregar de novo é erro");
-    #undef P32
-    #undef P8
+
+    /* o deslocamento dos dados em 0xFFFFFFFF: somado ao tamanho dá a volta em 32 bits; a imagem carrega sem copiar nada para o buffer do jogo */
+    uint8_t keep[16];
+    memset(keep, 0xEE, sizeof keep);
+    sys_write(n, DATA_VA, keep, sizeof keep);
+    build_cro(img);
+    put32(img + 0xB8, 0xFFFFFFFFu);
+    sys_write(n, SRC_CRO, img, sizeof img);
+    uint32_t lf[64] = {0x000900C2, SRC_CRO, CRO_AT, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
+    CHECK(req(n, ro, lf) == 0 && sys_read(n, DATA_VA, dd, 16) && !memcmp(dd, keep, 8) && !memcmp(dd + 12, keep, 4),
+        "ldr:ro: o deslocamento dos dados fora da imagem (a soma dá a volta em 32 bits) não copia nada (a relocação em +8 é do segmento)");
+    uint32_t ulf[64] = {0x00050042, CRO_AT};
+    req(n, ro, ulf);
+
+    /* tabelas do cabeçalho que não cabem na imagem: a contagem absurda (milhões de módulos importados), o deslocamento além do fim e a tabela de um módulo importado */
+    struct { uint32_t off, val, off2, val2, off3, val3; const char *what; } BADT[] = {
+      {0xF4, 0x007F8001u, 0, 0, 0, 0, "contagem de módulos importados absurda"},
+      {0xD0, 0xFFFFFFF0u, 0, 0, 0, 0, "tabela de símbolos exportados com o deslocamento além do fim"},
+      {0xF0, 0x340, 0xF4, 1, 0x344, 0xFFFFFFF0u, "tabela de importação por índice de um módulo além do fim"},
+    };
+    for (size_t q = 0; q < sizeof BADT / sizeof BADT[0]; q++) {
+      build_cro(img);
+      put32(img + BADT[q].off, BADT[q].val);
+      if (BADT[q].off2) put32(img + BADT[q].off2, BADT[q].val2);
+      if (BADT[q].off3) { put32(img + BADT[q].off3, BADT[q].val3); put32(img + BADT[q].off3 + 4, 4); }
+      sys_write(n, SRC_CRO, img, sizeof img);
+      uint32_t lb[64] = {0x000900C2, SRC_CRO, CRO_AT, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
+      CHECK(req(n, ro, lb) == 0xD9012C12u && !mem_is_mapped(n, CRO_AT), "ldr:ro: %s é recusada e nada fica mapeado", BADT[q].what);
+    }
   }
 
   /* ---- gpu: MemoryFill, DisplayTransfer, TextureCopy e a leitura das telas */
@@ -919,6 +958,26 @@ static void test_services(void) {
     gpu_display_transfer(n, sc);
     sys_read(n, G + 0x5000, px, 3);
     CHECK(px[2] == 5 && px[1] == 5 && px[0] == 7, "gpu: DisplayTransfer com redução 2x2 promedia os quatro pixels");
+
+    /* imagem em blocos 8x8 com largura ou altura que não é múltipla de 8 não existe: o comando é ignorado (o índice passaria do fim do buffer) */
+    static const struct { uint32_t in_dim, out_dim, flags; const char *what; } ODD[] = {
+      {(8u << 16) | 9, (8u << 16) | 8, 0x1000, "largura da entrada 9"},
+      {(9u << 16) | 8, (8u << 16) | 8, 0x1000, "altura da entrada 9"},
+      {(8u << 16) | 8, (8u << 16) | 9, 0x1002, "largura da saída 9 em blocos"},
+      {(8u << 16) | 8, (9u << 16) | 8, 0x1002, "altura da saída 9 em blocos"},
+    };
+    for (size_t q = 0; q < sizeof ODD / sizeof ODD[0]; q++) {
+      memset(gbuf + 0xA000, 0xAB, 0x400);
+      uint32_t odd[8] = {3, G + 0x1000, G + 0xA000, ODD[q].in_dim, ODD[q].out_dim, ODD[q].flags, 0, 0};
+      gpu_display_transfer(n, odd);
+      int same = 1;
+      for (int i = 0; i < 0x400; i++) if (gbuf[0xA000 + i] != 0xAB) same = 0;
+      CHECK(same, "gpu: DisplayTransfer com %s é ignorado", ODD[q].what);
+    }
+    uint32_t crop[8] = {3, G + 0x1000, G + 0xB000, (8u << 16) | 8, (4u << 16) | 5, 0x1000, 0, 0};
+    gpu_display_transfer(n, crop);
+    sys_read(n, G + 0xB000 + 3 * (3 * 5 + 4), px, 3);
+    CHECK(px[2] == 40 && px[1] == 30 && px[0] == 7, "gpu: DisplayTransfer linear com largura de saída 5 (recorte) continua valendo");
 
     /* TextureCopy: duas linhas de 16 bytes com intervalo de 16 na entrada */
     for (int i = 0; i < 64; i++) gbuf[0x6000 - 0 + i] = (uint8_t)(i + 1);
@@ -1591,7 +1650,7 @@ static void test_services(void) {
       PUSH(0xF, 0x113); PUSH(3, 0x115); PUSH(3, 0x102); PUSH(0xF00, 0x107); PUSH(0, 0x100);
       PUSH(F24(4.0f), 0x41); PUSH(F24(4.0f), 0x43); PUSH(0, 0x68); PUSH(1, 0x6D); PUSH(F24(0.5f), 0x4E); PUSH(F24(-1.0f), 0x4D);
       PUSH(0, 0x40); PUSH(3, 0x4F); PUSH(0x03020100, 0x50); PUSH(0x0B0A0908, 0x51); PUSH(0x1F1F0D0C, 0x52);
-      PUSH(1, 0x80); PUSH((8u << 16) | 8, 0x82); PUSH(0, 0x83); PUSH(0x0300A000, 0x85); PUSH((uint32_t)T[ti].fmt, 0x8E);
+      PUSH(1, 0x80); PUSH((8u << 16) | 8, 0x82); PUSH(0, 0x83); PUSH(0x0300A000, 0x85); PUSH((uint32_t)T[ti].fmt, 0x8E); PUSH(0, 0x8F);
       for (int st = 0; st < 6; st++) {
         static const int B[6] = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8};
         bool md = st == 0 && T[ti].mod; /* textura 0 vezes a constante do estágio: não é um dos atalhos do combinador */
@@ -2650,6 +2709,128 @@ static void test_fuzz_ipc(void) {
   remove(path);
 }
 
+/* fuzz do carregador de módulos (ldr:ro): o CRS e o CRO sintéticos com palavras trocadas (deslocamentos, contagens, tabelas de símbolos e de relocação) têm de ser aceitos ou recusados,
+ * sem cair nem prender o motor; o módulo aceito é descarregado de novo */
+static void fz_mutate_cro(uint8_t *img) {
+  static const struct { uint32_t lo, len; } R[] = {{0x80, 0x80}, {0xA0, 0x60}, {0x100, 0x20}, {0x200, 0x40}, {0x240, 0x30}, {0x280, 0x60}, {0x2A0, 0x40}, {0x300, 0x40}, {0x400, 0x20}};
+  int k = 1 + (int)(fz_rand() % 5);
+  for (int i = 0; i < k; i++) {
+    uint32_t r = fz_rand() % (sizeof R / sizeof R[0]);
+    uint32_t pos = (fz_rand() % 10 == 0 ? fz_rand() % 0x1000 : R[r].lo + fz_rand() % R[r].len) & ~3u;
+    uint32_t old, v;
+    memcpy(&old, img + pos, 4);
+    v = fz_val(old);
+    memcpy(img + pos, &v, 4);
+  }
+}
+
+static void test_fuzz_cro(void) {
+  const int ITER = getenv("FUZZ_RO") ? atoi(getenv("FUZZ_RO")) : 300;
+  if (getenv("FUZZ_SEED")) fz_s ^= (uint64_t)strtoull(getenv("FUZZ_SEED"), NULL, 10) * 0xC2B2AE3D27D4EB4Full;
+  uint8_t *img = build_image();
+  put64(img + NCCH_AT + 0x4000 + 0x44, 0x1000);
+  const char *path = "build/3ds/fuzz_ro.tmp";
+  write_file(path, img, IMG_SIZE);
+  free(img);
+  static uint8_t hostbuf[0x4000] __attribute__((aligned(4096)));
+  static uint8_t crs[0x1000], cro[0x1000];
+  N3DS *n = &g_n;
+  int aceitos = 0, recusados = 0;
+  double worst = 0;
+  for (int it = 0; it < ITER; it++) {
+    char err[200];
+    if (!n3ds_init(n) || !n3ds_load(n, path, err, sizeof err)) { CHECK(0, "fuzz do CRO: carregar o contêiner sintético: %s", err); break; }
+    n->running = &n->thread[0];
+    mem_map(n, SRC_CRS, hostbuf, sizeof hostbuf, PERM_R | PERM_W);
+    KObj *ro = conn(n, "ldr:ro");
+    build_crs(crs);
+    if (getenv("FUZZ_TIMES")) write_file("build/3ds/fuzz_ro_crs_ok.bin", crs, sizeof crs);
+    if (fz_rand() % 4) fz_mutate_cro(crs);
+    sys_write(n, SRC_CRS, crs, sizeof crs);
+    if (getenv("FUZZ_TIMES")) { write_file("build/3ds/fuzz_ro_crs.bin", crs, sizeof crs); fprintf(stderr, "  [fuzz] CRO %d\n", it); }
+    clock_t ti = clock();
+    uint32_t ini[64] = {0x000100C2, SRC_CRS, 0x1000, CRS_AT};
+    if (req(n, ro, ini) == 0) {
+      build_cro(cro);
+      if (getenv("FUZZ_TIMES")) write_file("build/3ds/fuzz_ro_cro_ok.bin", cro, sizeof cro);
+      if (fz_rand() % 4) fz_mutate_cro(cro);
+      sys_write(n, SRC_CRO, cro, sizeof cro);
+      if (getenv("FUZZ_TIMES")) write_file("build/3ds/fuzz_ro_cro.bin", cro, sizeof cro);
+      uint32_t lc[64] ={0x000900C2, SRC_CRO, CRO_AT, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
+      if (req(n, ro, lc) == 0) {
+        aceitos++;
+        uint32_t ul[64] = {0x00050042, CRO_AT};
+        req(n, ro, ul);
+      } else recusados++;
+    } else recusados++;
+    double dt = (double)(clock() - ti) / CLOCKS_PER_SEC;
+    if (dt > worst) worst = dt;
+    n3ds_free(n);
+  }
+  CHECK(worst < 5.0, "fuzz do CRO: nenhum módulo levou mais de 5 s (o pior levou %.2f s)", worst);
+  CHECK(aceitos > 0 && recusados > 0, "fuzz do CRO: houve módulos aceitos e recusados (%d e %d)", aceitos, recusados);
+  remove(path);
+}
+
+/* fuzz da fila de comandos GX: comandos de 0x20 bytes na memória compartilhada do GSP, com identificador, endereços e tamanhos aleatórios (válidos, inválidos, enormes) */
+static uint32_t fz_gx_word(void) {
+  switch (fz_rand() % 11) {
+  case 0: return 0;
+  case 1: return 1;
+  case 2: return 0x1F000000u + (fz_rand() % 0x600000);               /* VRAM */
+  case 3: return 0x14000000u + (fz_rand() % 0x8000000);              /* memória linear */
+  case 4: return fz_rand() % 0x1000;
+  case 5: return fz_rand();
+  case 6: return ((fz_rand() % 0x400) << 16) | (fz_rand() % 0x400);  /* altura e largura */
+  case 7: return fz_rand() & 0x3FFFFF;
+  case 8: return 0xFFFFFFFFu;
+  case 9: return fz_rand() % 0x100000;
+  default: return fz_rand() % 16;
+  }
+}
+
+static void test_fuzz_gx(void) {
+  const int ITER = getenv("FUZZ_GX") ? atoi(getenv("FUZZ_GX")) : 400;
+  if (getenv("FUZZ_SEED")) fz_s ^= (uint64_t)strtoull(getenv("FUZZ_SEED"), NULL, 10) * 0xA24BAED4963EE407ull;
+  uint8_t *img = build_image();
+  put64(img + NCCH_AT + 0x4000 + 0x44, 0x1000);
+  const char *path = "build/3ds/fuzz_gx.tmp";
+  write_file(path, img, IMG_SIZE);
+  free(img);
+  N3DS *n = &g_n;
+  char err[200];
+  CHECK(n3ds_init(n) && n3ds_load(n, path, err, sizeof err), "fuzz do GX: carregar o contêiner sintético: %s", err);
+  n->running = &n->thread[0];
+  KObj *gsp = conn(n, "gsp::Gpu");
+  KObj *gev = kobj_new(n, KT_EVENT);
+  gev->reset = RESET_ONESHOT;
+  uint32_t rg[64] = {0x00130042, 1, 0, kobj_handle(n, gev)};
+  CHECK(req(n, gsp, rg) == 0 && n->gsp_shm, "fuzz do GX: a memória compartilhada do GSP existe");
+  double worst = 0;
+  for (int it = 0; it < ITER && n->gsp_shm; it++) {
+    uint8_t *gq = n->gsp_shm;
+    int cnt = 1 + (int)(fz_rand() % 15), idx = (int)(fz_rand() % 15);
+    gq[1] = 0; gq[2] = 0;
+    gq[0x800] = (uint8_t)idx; gq[0x801] = (uint8_t)cnt;
+    for (int k = 0; k < cnt; k++) {
+      uint32_t w[8];
+      w[0] = fz_rand() % 4 == 0 ? fz_rand() : fz_rand() % 7;
+      for (int j = 1; j < 8; j++) w[j] = fz_gx_word();
+      memcpy(gq + 0x820 + 0x20 * ((idx + k) % 15), w, sizeof w);
+    }
+    clock_t ti = clock();
+    uint32_t trig[64] = {0x000C0000};
+    req(n, gsp, trig);
+    services_gsp_deliver(n);
+    services_vblank(n);
+    double dt = (double)(clock() - ti) / CLOCKS_PER_SEC;
+    if (dt > worst) worst = dt;
+  }
+  CHECK(worst < 5.0, "fuzz do GX: nenhuma fila levou mais de 5 s (a pior levou %.2f s)", worst);
+  n3ds_free(n);
+  remove(path);
+}
+
 int main(void) {
   printf("== 3ds: engine_test\n");
   test_memory();
@@ -2661,6 +2842,8 @@ int main(void) {
   test_fuzz_gpu();
   test_fuzz_container();
   test_fuzz_ipc();
+  test_fuzz_cro();
+  test_fuzz_gx();
   test_real_roms();
   printf("%d verificações, %d falha(s)\n", checks, fails);
   return fails ? 1 : 0;

@@ -195,6 +195,28 @@ static void link_module(N3DS *n, RoModule *nm) {
   }
 }
 
+/* as tabelas do cabeçalho (e as de cada módulo importado) têm de caber na imagem: uma contagem corrompida (milhões de entradas) prenderia o carregador em laços sobre
+ * memória que não é do módulo. Os deslocamentos ainda são relativos ao início do arquivo (o rebase vem depois) */
+static bool tables_fit(const uint8_t *h, uint32_t size) {
+  static const struct { uint16_t off, cnt, esz; } T[] = {
+    {H_SEG, H_SEG_N, 12}, {H_EXPN, H_EXPN_N, 8}, {H_EXPI, H_EXPI_N, 4}, {H_IMPMOD, H_IMPMOD_N, 20}, {H_IMPN, H_IMPN_N, 8},
+    {H_IMPI, H_IMPI_N, 8}, {H_IMPA, H_IMPA_N, 8}, {H_STATA, H_STATA_N, 8}, {H_INTREL, H_INTREL_N, 12}};
+  uint32_t off, cnt;
+  for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
+    memcpy(&off, h + T[i].off, 4); memcpy(&cnt, h + T[i].cnt, 4);
+    if (cnt && (off > size || cnt > (size - off) / T[i].esz)) return false;
+  }
+  uint32_t mo, mc;
+  memcpy(&mo, h + H_IMPMOD, 4); memcpy(&mc, h + H_IMPMOD_N, 4);
+  for (uint32_t i = 0; i < mc; i++) {
+    for (int k = 0; k < 2; k++) { /* por índice (+4, contagem em +8) e anônimas (+12, contagem em +16) */
+      memcpy(&off, h + mo + 20 * i + 4 + 8 * k, 4); memcpy(&cnt, h + mo + 20 * i + 8 + 8 * k, 4);
+      if (cnt && (off > size || cnt > (size - off) / 8)) return false;
+    }
+  }
+  return true;
+}
+
 /* copia o arquivo para o endereço do módulo, converte os deslocamentos em endereços e entrega o segmento de dados/bss */
 static uint32_t load_image(N3DS *n, RoModule *m, uint32_t buf, uint32_t addr, uint32_t size, uint32_t data_va, uint32_t data_size, uint32_t bss_va, uint32_t bss_size, bool is_crs) {
   if (size < H_SIZE || (addr & 0xFFF) || (size & 0xFFF)) return RO_E_SIZE;
@@ -206,6 +228,7 @@ static uint32_t load_image(N3DS *n, RoModule *m, uint32_t buf, uint32_t addr, ui
     if (!sys_read(n, buf + off, host + off, PAGE_SIZE)) { fcram_free_run(n, (uint32_t)first, pages); return RO_E_SIZE; }
   }
   if (memcmp(host + H_MAGIC, "CRO0", 4) != 0 && memcmp(host + H_MAGIC, "CRS0", 4) != 0) { fcram_free_run(n, (uint32_t)first, pages); return RO_E_MAGIC; }
+  if (!tables_fit(host, size)) { fcram_free_run(n, (uint32_t)first, pages); return RO_E_SIZE; }
   mem_map(n, addr, host, size, PERM_R | PERM_W | PERM_X);
   m->base = addr; m->size = size; m->first_page = (uint32_t)first; m->pages = pages; m->used = true; m->linked = false;
 
@@ -213,7 +236,7 @@ static uint32_t load_image(N3DS *n, RoModule *m, uint32_t buf, uint32_t addr, ui
   uint32_t doff = rd(n, addr + H_DATA_OFF), dsz = rd(n, addr + H_DATA_SIZE);
   if (data_va && doff && dsz) {
     uint32_t cp = dsz < data_size ? dsz : data_size;
-    if (doff + cp <= size) sys_write(n, data_va, host + doff, cp);
+    if (doff <= size && cp <= size - doff) sys_write(n, data_va, host + doff, cp); /* sem somar: doff + cp dá a volta em 32 bits e lê fora da imagem */
   }
   for (size_t i = 0; i < sizeof REBASE_FIELDS / sizeof REBASE_FIELDS[0]; i++) rebase_word(n, addr + REBASE_FIELDS[i], addr);
   wr(n, addr + H_NEXT, 0); wr(n, addr + H_PREV, 0);

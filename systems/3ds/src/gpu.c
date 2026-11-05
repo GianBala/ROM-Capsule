@@ -64,6 +64,7 @@ void gpu_display_transfer(N3DS *n, const uint32_t *w) {
   uint32_t iw = w[3] & 0xFFFF, ih = w[3] >> 16, ow = w[4] & 0xFFFF, oh = w[4] >> 16;
   int flip = flags & 1, out_tiled = (flags >> 1) & 1, raw = (flags >> 3) & 1, ifmt = (flags >> 8) & 7, ofmt = (flags >> 12) & 7, scale = (flags >> 24) & 3;
   if (!iw || !ih || !ow || !oh || iw > 1024 || ih > 1024 || ow > 1024 || oh > 1024 || ifmt > 4 || ofmt > 4) return;
+  if (!raw && (((iw | ih) & 7) || (out_tiled && ((ow | oh) & 7)))) return; /* a imagem em blocos 8x8 só existe com largura e altura múltiplas de 8: sem isso o índice passaria do buffer */
   int ib = fmt_bpp(ifmt), ob = fmt_bpp(ofmt);
   uint8_t *src = malloc((size_t)iw * ih * ib), *dst = malloc((size_t)ow * oh * ob);
   if (!src || !dst) { free(src); free(dst); return; }

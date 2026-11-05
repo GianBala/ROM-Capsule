@@ -200,6 +200,14 @@ M = [
  ('etc1-alfa-nibble', 'src/pica.c', '>> ((ai & 1) * 4)) & 15;', '>> (((ai & 1) ^ 1) * 4)) & 15;'),
  ('etc1-pixel-por-linha', 'src/pica.c', 'int idx = x * 4 + y,', 'int idx = y * 4 + x,'),
  ('etc1-sem-saturar', 'src/pica.c', 'out[idx] = (uint32_t)clamp255(rr + mod) |', 'out[idx] = (uint32_t)((rr + mod) & 255) |'),
+ # ---- GPU: os formatos do buffer de cor (incluindo RGB8) e do de profundidade
+ ('alvo-rgb8-ordem-dos-bytes', 'src/pica.c', 'if (f->cfmt == 1) return p[2] | (p[1] << 8) | (p[0] << 16) | 0xFF000000u;', 'if (f->cfmt == 1) return p[0] | (p[1] << 8) | (p[2] << 16) | 0xFF000000u;'),
+ ('alvo-rgb8-tamanho', 'src/pica.c', 'f->cfmt == 1 ? 3 : 2;', 'f->cfmt == 1 ? 2 : 2;'),
+ ('alvo-rgb8-grava', 'src/pica.c', 'if (f->cfmt == 1) { p[2] = (uint8_t)r; p[1] = (uint8_t)g; p[0] = (uint8_t)b; return; }', 'if (f->cfmt == 1) { p[0] = (uint8_t)r; p[1] = (uint8_t)g; p[2] = (uint8_t)b; return; }'),
+ ('alvo-d16-replica-bits', 'src/pica.c', 'return (uint32_t)(p[0] | (p[1] << 8)) << 8; }', 'return (uint32_t)(p[0] | (p[1] << 8)) << 8 | (p[0] | (p[1] << 8)) >> 8; }'),
+ ('alvo-565-verde', 'src/pica.c', 'v = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);', 'v = ((r >> 3) << 11) | ((g >> 3) << 5) | (b >> 3);'),
+ ('alvo-5551-azul', 'src/pica.c', '((b >> 3) << 1) | (a >> 7);', '((b >> 3) << 2) | (a >> 7);'),
+ ('alvo-rgba4-alfa', 'src/pica.c', '((b >> 4) << 4) | (a >> 4);', '((b >> 4) << 4) | (a >> 3);'),
  # ---- VFP
  ('vmls', 'src/vfp.c', 'case 1: r = sf(c, 1, dv, sf(c, 2, nv, mv)); break;', 'case 1: r = sf(c, 0, dv, sf(c, 2, nv, mv)); break;'),
  ('vnmla', 'src/vfp.c', 'case 3: r = sf(c, 1, -sf(c, 2, nv, mv), dv); break;', 'case 3: r = sf(c, 1, sf(c, 2, nv, mv), dv); break;'),

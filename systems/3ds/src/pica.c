@@ -727,7 +727,7 @@ static bool fb_setup(N3DS *n, Pica *g, FB *f) {
   f->w = dim & 0x7FF; f->h = ((dim >> 12) & 0x3FF) + 1;
   f->cfmt = (int)((g->regs[0x117] >> 16) & 7);
   f->dfmt = (int)(g->regs[0x116] & 3);
-  f->cbytes = f->cfmt == 0 ? 4 : 2;
+  f->cbytes = f->cfmt == 0 ? 4 : f->cfmt == 1 ? 3 : 2; /* RGBA8, RGB8 (B, G, R) e os de 16 bits */
   f->flip = (dim >> 24) & 1; /* com o bit ligado a imagem fica de cabeça para baixo na memória: a linha 0 da tela é a última do buffer (as telas) */
   uint32_t cl = (g->regs[0x11D] & 0x0FFFFFFF) << 3, dl = (g->regs[0x11C] & 0x0FFFFFFF) << 3;
   f->color = phys_raw(n, cl, f->w * f->h * f->cbytes);
@@ -740,6 +740,7 @@ static uint32_t fb_read_color(const FB *f, uint32_t x, uint32_t y) {
   if (f->flip) y = f->h - 1 - y;
   const uint8_t *p = f->color + (size_t)fb_index(x, y, f->w) * f->cbytes;
   if (f->cfmt == 0) return p[3] | (p[2] << 8) | (p[1] << 16) | ((uint32_t)p[0] << 24);
+  if (f->cfmt == 1) return p[2] | (p[1] << 8) | (p[0] << 16) | 0xFF000000u;
   uint32_t v = p[0] | (p[1] << 8), r, g, b, a = 255;
   if (f->cfmt == 2) { r = (v >> 11) & 31; g = (v >> 6) & 31; b = (v >> 1) & 31; a = (v & 1) * 255; r = r << 3 | r >> 2; g = g << 3 | g >> 2; b = b << 3 | b >> 2; }
   else if (f->cfmt == 3) { r = (v >> 11) & 31; g = (v >> 5) & 63; b = v & 31; r = r << 3 | r >> 2; g = g << 2 | g >> 4; b = b << 3 | b >> 2; }
@@ -752,6 +753,7 @@ static void fb_write_color(const FB *f, uint32_t x, uint32_t y, uint32_t c) {
   uint8_t *p = f->color + (size_t)fb_index(x, y, f->w) * f->cbytes;
   uint32_t r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255, a = c >> 24;
   if (f->cfmt == 0) { p[3] = (uint8_t)r; p[2] = (uint8_t)g; p[1] = (uint8_t)b; p[0] = (uint8_t)a; return; }
+  if (f->cfmt == 1) { p[2] = (uint8_t)r; p[1] = (uint8_t)g; p[0] = (uint8_t)b; return; }
   uint32_t v;
   if (f->cfmt == 2) v = ((r >> 3) << 11) | ((g >> 3) << 6) | ((b >> 3) << 1) | (a >> 7);
   else if (f->cfmt == 3) v = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
@@ -763,7 +765,7 @@ static uint32_t fb_read_depth(const FB *f, uint32_t x, uint32_t y, uint8_t *sten
   if (f->flip) y = f->h - 1 - y;
   if (!f->depth) { *stencil = 0; return 0; }
   size_t i = fb_index(x, y, f->w);
-  if (f->dfmt == 0) { const uint8_t *p = f->depth + i * 2; *stencil = 0; return (uint32_t)(p[0] | (p[1] << 8)) << 8 | (p[0] | (p[1] << 8)) >> 8; }
+  if (f->dfmt == 0) { const uint8_t *p = f->depth + i * 2; *stencil = 0; return (uint32_t)(p[0] | (p[1] << 8)) << 8; } /* em 24 bits, como o valor do fragmento (depth_to_int): sem replicar os bits, para a mesma profundidade comparar igual */
   if (f->dfmt == 2) { const uint8_t *p = f->depth + i * 3; *stencil = 0; return p[0] | (p[1] << 8) | (p[2] << 16); }
   const uint8_t *p = f->depth + i * 4; *stencil = p[3]; return p[0] | (p[1] << 8) | (p[2] << 16);
 }

@@ -196,6 +196,10 @@ typedef struct {
   uint32_t texfmt, texw, texh;
   bool tcmap;                    /* a coordenada de textura vem da posição no quadrado (o texel i do alvo lê o texel i da textura), em vez de constante */
   uint8_t *all;                  /* se não for nulo, recebe os 256 bytes do alvo 8x8 inteiro (a ordem de Morton da memória) */
+  uint32_t cfmt1;                /* formato do buffer de cor + 1 (0 = RGBA8, o padrão) */
+  const uint8_t *dstraw;         /* os bytes do alvo antes do desenho, no formato escolhido (no lugar do dst de 4 bytes por pixel) */
+  size_t dstlen;
+  uint32_t dfmt1;                /* formato do buffer de profundidade + 1 (0 = D24S8 com dbuf, ou D24 sem) */
   bool tex;                      /* liga a textura 2x2 RGBA8 com filtro linear e borda "prender": os texels (x, y) valem 0, 200, 100 e 40 em todos os bytes */
 } PxCfg;
 
@@ -208,7 +212,7 @@ static void px_run_ex(N3DS *n, const PxCfg *c, uint8_t px[4], uint32_t *dep, uin
   int nw = 0;
   #define PUSH(val, id) do { w[nw++] = (val); w[nw++] = (id) | (0xFu << 16); } while (0)
   #define F24(f) ({ float f_ = (f); uint32_t b_; memcpy(&b_, &f_, 4); (b_ >> 31 << 23) | ((((b_ >> 23) & 0xFF) - 127 + 63) << 16) | ((b_ >> 7) & 0xFFFF); })
-  PUSH(0x03000000, 0x11D); PUSH(0x03006000, 0x11C); PUSH((7u << 12) | 8, 0x11E); PUSH(0, 0x117); PUSH(c->dbuf ? 3u : 2u, 0x116);
+  PUSH(0x03000000, 0x11D); PUSH(0x03006000, 0x11C); PUSH((7u << 12) | 8, 0x11E); PUSH(c->cfmt1 ? (c->cfmt1 - 1) << 16 : 0u, 0x117); PUSH(c->dfmt1 ? c->dfmt1 - 1 : c->dbuf ? 3u : 2u, 0x116);
   PUSH(0xF, 0x113); PUSH(c->dwr1 ? c->dwr1 - 1 : 3u, 0x115); PUSH(c->lop ? c->lop - 1 : 3u, 0x102); PUSH(c->b107 ? c->b107 : 0xF00, 0x107); PUSH(c->b103, 0x103); PUSH(c->b104, 0x104); PUSH(c->b105, 0x105); PUSH(c->b106, 0x106); PUSH(c->b100, 0x100); PUSH(c->b101, 0x101);
   PUSH(F24(4.0f), 0x41); PUSH(F24(4.0f), 0x43); PUSH(0, 0x68); PUSH(1, 0x6D); PUSH(F24(c->zoff != 0 ? c->zoff : 0.5f), 0x4E); PUSH(F24(-1.0f), 0x4D);
   PUSH(0, 0x40); PUSH(3, 0x4F); PUSH(0x03020100, 0x50); PUSH(0x0B0A0908, 0x51); PUSH(0x1F1F0D0C, 0x52);
@@ -240,10 +244,16 @@ static void px_run_ex(N3DS *n, const PxCfg *c, uint8_t px[4], uint32_t *dep, uin
   uint8_t dst[64 * 4];
   for (int i = 0; i < 64; i++) memcpy(dst + 4 * i, &c->dst, 4);
   sys_write(n, 0x1F000000, dst, sizeof dst);
-  if (c->dbuf) {                                       /* D24S8: 3 bytes de profundidade e 1 de estêncil por pixel */
+  if (c->dstraw) sys_write(n, 0x1F000000, c->dstraw, (uint32_t)c->dstlen);
+  if (c->dbuf) {                                       /* D24S8: 3 bytes de profundidade e 1 de estêncil por pixel; D24: 3 bytes; D16: 2 bytes */
     uint8_t db[64 * 4];
-    for (int i = 0; i < 64; i++) { db[4 * i] = (uint8_t)c->dold; db[4 * i + 1] = (uint8_t)(c->dold >> 8); db[4 * i + 2] = (uint8_t)(c->dold >> 16); db[4 * i + 3] = c->sold; }
-    sys_write(n, 0x1F030000, db, sizeof db);
+    uint32_t df = c->dfmt1 ? c->dfmt1 - 1 : 3u;
+    int bp = df == 0 ? 2 : df == 2 ? 3 : 4;
+    for (int i = 0; i < 64; i++) {
+      if (df == 0) { uint32_t v = c->dold >> 8; db[bp * i] = (uint8_t)v; db[bp * i + 1] = (uint8_t)(v >> 8); }
+      else { db[bp * i] = (uint8_t)c->dold; db[bp * i + 1] = (uint8_t)(c->dold >> 8); db[bp * i + 2] = (uint8_t)(c->dold >> 16); if (bp == 4) db[bp * i + 3] = c->sold; }
+    }
+    sys_write(n, 0x1F030000, db, (uint32_t)(bp * 64));
   }
   if (c->texdata) sys_write(n, 0x1F050000, c->texdata, (uint32_t)c->texlen);
   else if (c->tex) {
@@ -257,10 +267,13 @@ static void px_run_ex(N3DS *n, const PxCfg *c, uint8_t px[4], uint32_t *dep, uin
   sys_read(n, 0x1F000000 + mi * 4, px, 4);
   if (c->all) sys_read(n, 0x1F000000, c->all, 256);
   if (c->dbuf && (dep || sten)) {
-    uint8_t dq[4];
-    sys_read(n, 0x1F030000 + mi * 4, dq, 4);
-    if (dep) *dep = (uint32_t)dq[0] | ((uint32_t)dq[1] << 8) | ((uint32_t)dq[2] << 16);
-    if (sten) *sten = dq[3];
+    uint8_t dq[4] = {0, 0, 0, 0};
+    uint32_t df = c->dfmt1 ? c->dfmt1 - 1 : 3u;
+    int bp = df == 0 ? 2 : df == 2 ? 3 : 4;
+    sys_read(n, 0x1F030000 + mi * (uint32_t)bp, dq, (uint32_t)bp);
+    if (df == 0) { if (dep) *dep = ((uint32_t)dq[0] | ((uint32_t)dq[1] << 8)) << 8; }   /* D16: devolve já em 24 bits, como o motor o compara */
+    else if (dep) *dep = (uint32_t)dq[0] | ((uint32_t)dq[1] << 8) | ((uint32_t)dq[2] << 16);
+    if (sten) *sten = bp == 4 ? dq[3] : 0;
   }
 }
 
@@ -1540,6 +1553,66 @@ static void test_services(void) {
       }
     }
     CHECK(ruins == 0, "pica: a máscara de cor liga e desliga cada canal (%d de %d canais errados)", ruins, total);
+  }
+
+  /* ---- pica: os formatos do buffer de cor (RGBA8, RGB8, RGB5A1, RGB565, RGBA4: a posição dos campos nos bytes da memória) e do de profundidade (D16, D24 e D24S8: a função "menor" funciona nos três e
+   * o valor gravado volta igual) */
+  {
+    static const int S[4] = {200, 100, 30, 150}, Dd[4] = {20, 220, 90, 60};
+    PxCfg c;
+    uint8_t px[4], all[256];
+    int ruins = 0, total = 0;
+    static const int CBYTES[5] = {4, 3, 2, 2, 2};
+    for (int fmt = 0; fmt < 5; fmt++) {
+      px_base(&c, S, Dd);
+      c.cfmt1 = (uint32_t)fmt + 1;
+      c.all = all;
+      px_run(n, &c, px);
+      int mi = 0x3 | (0x3 << 1);
+      mi = (3 & 1) | ((3 & 1) << 1) | ((3 & 2) << 1) | ((3 & 2) << 2);
+      const uint8_t *q = all + mi * CBYTES[fmt];
+      int got[4], want[4] = {S[0], S[1], S[2], S[3]}, tol = 0;
+      switch (fmt) {
+      case 0: got[0] = q[3]; got[1] = q[2]; got[2] = q[1]; got[3] = q[0]; break;                  /* R G B A nos bytes 3 2 1 0 */
+      case 1: got[0] = q[2]; got[1] = q[1]; got[2] = q[0]; got[3] = 255; want[3] = 255; break;     /* B G R: R no byte 2 */
+      case 2: { int v = q[0] | (q[1] << 8); got[0] = (v >> 11) & 31; got[1] = (v >> 6) & 31; got[2] = (v >> 1) & 31; got[3] = (v & 1) * 255; for (int k = 0; k < 3; k++) want[k] >>= 3; want[3] = 255; tol = 1; break; }
+      case 3: { int v = q[0] | (q[1] << 8); got[0] = (v >> 11) & 31; got[1] = (v >> 5) & 63; got[2] = v & 31; got[3] = 255; want[0] >>= 3; want[1] >>= 2; want[2] >>= 3; want[3] = 255; tol = 1; break; }
+      default: { int v = q[0] | (q[1] << 8); got[0] = (v >> 12) & 15; got[1] = (v >> 8) & 15; got[2] = (v >> 4) & 15; got[3] = v & 15; for (int k = 0; k < 4; k++) want[k] >>= 4; tol = 1; break; }
+      }
+      for (int ch = 0; ch < 4; ch++) {
+        total++;
+        if (abs(got[ch] - want[ch]) > tol) { ruins++; CHECK(0, "pica: formato de cor %d no canal %d: o campo na memória vale %d, esperado %d", fmt, ch, got[ch], want[ch]); }
+      }
+    }
+    { /* a leitura do destino em RGB8: a operação lógica XOR com o pixel (B, G, R) que já estava no buffer */
+      uint8_t dr[64 * 3];
+      for (int i = 0; i < 64; i++) { dr[3 * i] = 90; dr[3 * i + 1] = 220; dr[3 * i + 2] = 20; }
+      px_base(&c, S, Dd);
+      c.cfmt1 = 2; c.lop = 12; c.dstraw = dr; c.dstlen = sizeof dr; c.all = all;
+      px_run(n, &c, px);
+      int mi = (3 & 1) | ((3 & 1) << 1) | ((3 & 2) << 1) | ((3 & 2) << 2);
+      const uint8_t *q = all + mi * 3;
+      total++;
+      if (q[2] != (200 ^ 20) || q[1] != (100 ^ 220) || q[0] != (30 ^ 90)) { ruins++; CHECK(0, "pica: XOR sobre um destino RGB8: saiu R %d G %d B %d, esperado %d %d %d", q[2], q[1], q[0], 200 ^ 20, 100 ^ 220, 30 ^ 90); }
+    }
+    CHECK(ruins == 0, "pica: os 5 formatos do buffer de cor guardam os campos nos bytes certos (%d de %d campos errados)", ruins, total);
+    ruins = 0; total = 0;
+    static const int DFMT[3] = {0, 2, 3};
+    for (int di = 0; di < 3; di++) for (int rel = -1; rel <= 1; rel++) {
+      uint32_t dep;
+      uint8_t sten;
+      px_base(&c, S, Dd);
+      c.dbuf = true; c.zoff = 0.5f; c.dfmt1 = (uint32_t)DFMT[di] + 1;
+      uint32_t dnew = DFMT[di] == 0 ? 0x800000u : 0x800000u;          /* 0,5 em 16 bits (0x8000) e em 24 bits (0x800000), comparados já em 24 bits */
+      c.dold = dnew + (uint32_t)(rel * (DFMT[di] == 0 ? 0x100 : 1)); /* no D16 o passo menor é 0x100 em 24 bits */
+      c.b107 = 0xF00u | 0x1000u | 0x1u | (4u << 4);                    /* profundidade: menor */
+      px_run_ex(n, &c, px, &dep, &sten);
+      bool passa = rel > 0;                                           /* o fragmento (dnew) é menor que o do buffer só quando dold > dnew */
+      total++;
+      bool ok = px[3] == (passa ? S[0] : Dd[0]) && dep == (passa ? dnew : c.dold);
+      if (!ok) { ruins++; CHECK(0, "pica: profundidade D%s com o fragmento %s: cor R = %d, profundidade %06X (esperado %s)", DFMT[di] == 0 ? "16" : DFMT[di] == 2 ? "24" : "24S8", rel < 0 ? "menor" : rel == 0 ? "igual" : "maior", px[3], dep, passa ? "desenhado e profundidade nova" : "intacto"); }
+    }
+    CHECK(ruins == 0, "pica: a função \"menor\" e a gravação da profundidade funcionam em D16, D24 e D24S8 (%d de %d erradas)", ruins, total);
   }
 
   /* ---- pica: as texturas ETC1 e ETC1A4 contra o decodificador de referência: 64 blocos aleatórios de cada formato (individual, diferencial, as duas orientações, as oito tabelas), um tile 8x8 por

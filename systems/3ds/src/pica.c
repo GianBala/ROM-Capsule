@@ -1168,6 +1168,13 @@ static void reg_set(N3DS *n, Pica *g, uint32_t id, uint32_t val, uint32_t mask) 
     }
     break;
   }
+  case 0x023C: case 0x023D: { /* CMDBUF_JUMP0/1: a GPU passa a executar o buffer de comandos 0 ou 1 (tamanho em bytes/8 em 0x238/0x239, endereço físico/8 em 0x23A/0x23B) e abandona o resto da lista atual */
+    uint32_t k = id - 0x023C;
+    g->jump = true;
+    g->jump_pa = (g->regs[0x23A + k] & 0x1FFFFFFFu) << 3;
+    g->jump_size = (g->regs[0x238 + k] & 0x1FFFFFu) << 3;
+    break;
+  }
   case 0x025F: g->imm_nv = 0; g->imm_tri = 0; break; /* reinicia a primitiva (tira ou leque) */
   case 0x01C8: case 0x01C9: case 0x01CA: case 0x01CB: case 0x01CC: case 0x01CD: case 0x01CE: case 0x01CF: pica_light_lut_write(g, val); break;
   default: break;
@@ -1182,17 +1189,28 @@ void pica_process_list(N3DS *n, uint32_t va, uint32_t size) {
   uint32_t *buf = malloc(size ? size : 4);
   if (!buf) return;
   if (!sys_read(n, va, buf, size)) { free(buf); return; }
+  const uint32_t *cur = buf;
   uint32_t words = size / 4, i = 0;
+  int jumps = 0;
+  g->jump = false;
   while (i + 1 < words) {
-    uint32_t param = buf[i], hdr = buf[i + 1];
+    uint32_t param = cur[i], hdr = cur[i + 1];
     i += 2;
     uint32_t id = hdr & 0xFFFF, mask = (hdr >> 16) & 15, extra = (hdr >> 20) & 0xFF, consec = hdr >> 31;
     reg_set(n, g, id, param, mask);
-    for (uint32_t k = 0; k < extra && i < words; k++) {
+    for (uint32_t k = 0; k < extra && i < words && !g->jump; k++) {
       if (consec) id++;
-      reg_set(n, g, id, buf[i++], mask);
+      reg_set(n, g, id, cur[i++], mask);
     }
     if (extra & 1) i++; /* o comando (cabeçalho, o primeiro parâmetro e os extras) ocupa um número par de palavras */
+    if (g->jump) { /* o buffer do salto substitui a lista: o resto dela se perde; uma cadeia de saltos sem fim para no limite */
+      g->jump = false;
+      const uint8_t *nb = jumps++ < 4096 && g->jump_size >= 8 ? phys_raw(n, g->jump_pa, g->jump_size) : NULL;
+      if (!nb) break;
+      cur = (const uint32_t *)nb;
+      words = g->jump_size / 4;
+      i = 0;
+    }
   }
   free(buf);
   if (n->trace_gpu && g->frags) { FB fb; if (fb_setup(n, g, &fb)) fprintf(stderr, "[lista] fim: px(100,200)=%08X frags=%u", fb_read_color(&fb, 100, 200), g->frags), fputc(10, stderr); }

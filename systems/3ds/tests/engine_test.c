@@ -1549,6 +1549,43 @@ static void test_services(void) {
     #undef F24
   }
 
+  /* ---- pica: salto de buffer de comandos (CMDBUF_JUMP, registradores 0x238-0x23D): a GPU passa a executar o buffer apontado (tamanho em bytes/8, endereço físico/8) e abandona o resto da lista
+   * que fez o salto; o X põe os desenhos da tela de cima nesses buffers. Os registradores 0xF0-0xF5 só guardam o valor escrito e servem de marcas. */
+  {
+    enum { LIST = 0x0B060000 };
+    static uint8_t lbuf[0x1000] __attribute__((aligned(4096)));
+    mem_map(n, LIST, lbuf, sizeof lbuf, PERM_R | PERM_W);
+    long pg = fcram_alloc_run(n, 2);
+    CHECK(pg >= 0, "pica: páginas de FCRAM para os buffers do salto");
+    if (pg >= 0) {
+      uint32_t pa0 = 0x20000000u + (uint32_t)pg * PAGE_SIZE, pa1 = pa0 + PAGE_SIZE;
+      uint32_t *b0 = (uint32_t *)(n->fcram + (size_t)pg * PAGE_SIZE), *b1 = (uint32_t *)(n->fcram + ((size_t)pg + 1) * PAGE_SIZE);
+      #define PUSHB(buf, k, val, id) do { (buf)[(k)++] = (val); (buf)[(k)++] = (id) | (0xFu << 16); } while (0)
+      int k1 = 0, k0 = 0, nw = 0;
+      uint32_t *w = (uint32_t *)lbuf;
+      PUSHB(b1, k1, 0x55, 0xF4);                                                                    /* o segundo buffer: uma marca e o fim */
+      PUSHB(b0, k0, 0x22, 0xF1);                                                                    /* o primeiro buffer: uma marca, o salto ao segundo (índice 1) e uma marca que se perde */
+      PUSHB(b0, k0, (uint32_t)k1 * 4 / 8, 0x239); PUSHB(b0, k0, pa1 >> 3, 0x23B); PUSHB(b0, k0, 1, 0x23D); PUSHB(b0, k0, 0x44, 0xF3);
+      PUSHB(w, nw, 0x11, 0xF0);                                                                     /* a lista: uma marca, o salto ao primeiro buffer (índice 0) e uma marca que se perde */
+      PUSHB(w, nw, (uint32_t)k0 * 4 / 8, 0x238); PUSHB(w, nw, pa0 >> 3, 0x23A); PUSHB(w, nw, 1, 0x23C); PUSHB(w, nw, 0x33, 0xF2);
+      pica_process_list(n, LIST, (uint32_t)nw * 4);
+      Pica *g = n->gpu;
+      CHECK(g->regs[0xF0] == 0x11 && g->regs[0xF1] == 0x22 && g->regs[0xF4] == 0x55, "pica: o salto de buffer executa o buffer apontado e, de lá, o segundo salto o seguinte");
+      CHECK(g->regs[0xF2] == 0 && g->regs[0xF3] == 0, "pica: depois do salto o resto da lista (e do buffer) que o fez se perde");
+      /* um buffer que salta para si mesmo não prende a GPU, e um salto para um buffer de tamanho 0 só termina a lista */
+      k0 = 0; nw = 0;
+      PUSHB(b0, k0, 3, 0x238); PUSHB(b0, k0, pa0 >> 3, 0x23A); PUSHB(b0, k0, 1, 0x23C);
+      PUSHB(w, nw, (uint32_t)k0 * 4 / 8, 0x238); PUSHB(w, nw, pa0 >> 3, 0x23A); PUSHB(w, nw, 1, 0x23C);
+      pica_process_list(n, LIST, (uint32_t)nw * 4);
+      nw = 0;
+      PUSHB(w, nw, 0, 0x238); PUSHB(w, nw, pa0 >> 3, 0x23A); PUSHB(w, nw, 1, 0x23C); PUSHB(w, nw, 0x66, 0xF5);
+      pica_process_list(n, LIST, (uint32_t)nw * 4);
+      CHECK(g->regs[0xF5] == 0, "pica: o salto para um buffer de tamanho zero termina a lista e a GPU não trava com um buffer que salta para si mesmo");
+      #undef PUSHB
+      fcram_free_run(n, (uint32_t)pg, 2);
+    }
+  }
+
   /* ---- pica: iluminação por fragmento (pica_light.c): luz direcional, difusa, ambiente, dois lados, tabela D0, configuração sem D0 e a escrita das tabelas */
   {
     static Pica P;

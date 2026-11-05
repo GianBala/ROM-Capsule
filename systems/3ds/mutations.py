@@ -383,6 +383,12 @@ M = [
  ('gpu-saida-sem-dividir-x', 'src/gpu.c', '    if (scale >= 1) ow >>= 1;', '    if (0) ow >>= 1;'),
  ('gpu-saida-sem-dividir-y', 'src/gpu.c', '    if (scale >= 2) oh >>= 1;', '    if (0) oh >>= 1;'),
  ('ro-imagem-no-fcram', 'src/ro.c', '  uint8_t *host = malloc(size);\n  if (!host) return RO_E_NOMEM;', '  uint8_t *host = (fcram_alloc_run(n, size >> PAGE_BITS) < 0) ? NULL : malloc(size);\n  if (!host) return RO_E_NOMEM;'),
+ ('gpu-salto-so-buffer-0', 'src/pica.c', 'case 0x023C: case 0x023D: {', 'case 0x023C: {'),
+ ('gpu-salto-tamanho-4', 'src/pica.c', 'g->jump_size = (g->regs[0x238 + k] & 0x1FFFFFu) << 3;', 'g->jump_size = (g->regs[0x238 + k] & 0x1FFFFFu) << 2;'),
+ ('gpu-salto-endereco-4', 'src/pica.c', 'g->jump_pa = (g->regs[0x23A + k] & 0x1FFFFFFFu) << 3;', 'g->jump_pa = (g->regs[0x23A + k] & 0x1FFFFFFFu) << 2;'),
+ ('gpu-salto-endereco-24-bits', 'src/pica.c', 'g->regs[0x23A + k] & 0x1FFFFFFFu', 'g->regs[0x23A + k] & 0xFFFFFFu'),
+ ('gpu-salto-gatilho-1-usa-0', 'src/pica.c', 'g->jump_pa = (g->regs[0x23A + k]', 'g->jump_pa = (g->regs[0x23A]'),
+ ('gpu-salto-sem-limite', 'src/pica.c', 'jumps++ < 4096 && g->jump_size >= 8', 'g->jump_size >= 8'),
  ('gpu-sem-framebuffer', 'src/gpu.c', 'if (screen < 0 || screen > 1 || !n->fb[screen].valid) return false;', 'if (screen < 0 || screen > 1) return false;'),
  # ---- pica.c
  ('pica-lista-alinhamento', 'src/pica.c', 'if (extra & 1) i++;', ''),

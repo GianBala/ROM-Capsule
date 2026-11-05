@@ -37,6 +37,8 @@ typedef struct Pica {
   float imm_cv[3][36];            /* e os últimos vértices já processados (o tamanho de um CV de pica.c) */
   int imm_cnt, imm_nv, imm_tri;   /* atributos recebidos do vértice atual, vértices guardados e triângulos já emitidos na tira */
   uint32_t fixed_idx, fixed_n, fixed_buf[3];
+  bool jump;                      /* escreveram em CMDBUF_JUMP: o executor de listas troca para o buffer em jump_pa (físico) com jump_size bytes */
+  uint32_t jump_pa, jump_size;
   TexU tu[3];                     /* preparadas no início de cada desenho */
   bool tev_skip[6];               /* estágios que só repassam o resultado do anterior */
   TevCfg tev[6];

@@ -6,9 +6,12 @@
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
+#include <fcntl.h>
 #include <time.h>
 
+#include "compat.h"
 #include "n3ds.h"
+#include "savefile.h"
 #include "pica.h"
 #include "script.h"
 #include "engine_progs.h"
@@ -1801,6 +1804,79 @@ static void test_services(void) {
     remove("build/3ds/teste_save.bin");
     n3ds_set_save_path(n, "");
     #undef EXTID
+  }
+
+  /* ---- save: a trava contra duas janelas, a cópia de segurança de um arquivo danificado e o .tmp que uma queda de energia deixa */
+  {
+    const char *SV = "build/3ds/teste_save2.bin";
+    char tmpn[64], lockn[64], origp[64];
+    snprintf(tmpn, sizeof tmpn, "%s.tmp", SV); snprintf(lockn, sizeof lockn, "%s.lock", SV); snprintf(origp, sizeof origp, "%s.orig", SV);
+    remove(SV); remove(tmpn); remove(lockn); remove(origp);
+    int other = open(lockn, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    CHECK(other >= 0 && flock(other, LOCK_EX | LOCK_NB) == 0, "save: a trava de teste (outra janela) foi tomada");
+    CHECK(!n3ds_set_save_path(n, SV) && n->lock_busy && !n->save_path[0], "save: com outra janela usando o save o caminho é recusado e nada fica definido");
+    if (other >= 0) close(other);
+    CHECK(n3ds_set_save_path(n, SV) && !n->lock_busy && n->lock_fd > 0, "save: depois que a outra janela sai, a trava é tomada");
+    uint8_t none2[1] = {0}, dd[16], bb[16], one = 0x55;
+    char p2[32];
+    uint32_t er2 = 0, g2 = 0;
+    for (int i = 0; i < 16; i++) dd[i] = (uint8_t)(0xA0 + i);
+    CHECK(fsstore_format(n, 4, none2, 0, 10, 20) == 0 && fsstore_open_archive(n, 4, none2, 0, p2, sizeof p2) == 0, "save: formata o archive para gravar");
+    fsstore_create_file(n, p2, "/main", 16);
+    int nd = fsstore_open_file(n, p2, "/main", 2, &er2);
+    fsstore_write(n, nd, 0, dd, 16, &g2);
+    fsstore_save(n);
+    FILE *sf = fopen(SV, "rb");
+    long good = sf ? savefile_size(sf) : -1;
+    if (sf) fclose(sf);
+    CHECK(good > 16, "save: o save foi gravado (%ld bytes)", good);
+    /* queda de energia no meio da gravação: sobra um .tmp pela metade; o save de verdade continua íntegro, a carga o ignora e a próxima gravação o consome */
+    FILE *tf = fopen(tmpn, "wb");
+    if (tf) { fputs("PFS3 meio gravado", tf); fclose(tf); }
+    CHECK(n3ds_set_save_path(n, SV), "save: reabre o save com um .tmp abandonado do lado");
+    nd = fsstore_open_file(n, p2, "/main", 1, &er2);
+    memset(bb, 0, sizeof bb);
+    CHECK(nd >= 0 && fsstore_read(n, nd, 0, bb, 16, &g2) == 0 && !memcmp(bb, dd, 16), "save: o .tmp abandonado não atrapalha: o conteúdo vem do save íntegro");
+    CHECK(access(origp, F_OK) != 0, "save: um save íntegro não gera cópia de segurança");
+    fsstore_write(n, nd, 0, &one, 1, &g2);
+    fsstore_save(n);
+    CHECK(access(tmpn, F_OK) != 0, "save: a gravação seguinte consome o .tmp (a troca é atômica)");
+    /* um arquivo que não é um save deste motor é copiado para .orig antes de ser regravado */
+    FILE *gf = fopen(SV, "wb");
+    if (gf) { fputs("isto nao e um save de 3DS", gf); fclose(gf); }
+    CHECK(n3ds_set_save_path(n, SV), "save: abre um arquivo que não é um save");
+    char ob[64] = "";
+    FILE *of = fopen(origp, "rb");
+    if (of) { size_t k = fread(ob, 1, sizeof ob - 1, of); ob[k] = 0; fclose(of); }
+    CHECK(!strcmp(ob, "isto nao e um save de 3DS"), "save: o arquivo que não é um save foi copiado para .orig, com o conteúdo original");
+    /* um save de verdade cortado ao meio também */
+    remove(SV); remove(origp);
+    fsstore_free(n);
+    CHECK(fsstore_format(n, 4, none2, 0, 10, 20) == 0 && fsstore_open_archive(n, 4, none2, 0, p2, sizeof p2) == 0, "save: formata de novo para gravar");
+    fsstore_create_file(n, p2, "/main", 16);
+    nd = fsstore_open_file(n, p2, "/main", 2, &er2);
+    fsstore_write(n, nd, 0, dd, 16, &g2);
+    n3ds_set_save_path(n, SV);
+    fsstore_save(n);
+    uint8_t whole[4096];
+    FILE *rf = fopen(SV, "rb");
+    size_t wl = rf ? fread(whole, 1, sizeof whole, rf) : 0;
+    if (rf) fclose(rf);
+    FILE *cf = fopen(SV, "wb");
+    if (cf) { fwrite(whole, 1, wl / 2, cf); fclose(cf); }
+    CHECK(wl > 32, "save: o save inteiro foi lido para ser cortado (%zu bytes)", wl);
+    CHECK(n3ds_set_save_path(n, SV), "save: abre o save truncado");
+    FILE *tr = fopen(origp, "rb");
+    long trl = tr ? savefile_size(tr) : -1;
+    if (tr) fclose(tr);
+    CHECK(trl == (long)(wl / 2), "save: o save truncado foi copiado para .orig, inteiro como estava (%ld de %zu bytes)", trl, wl / 2);
+    /* um arquivo vazio não tem o que perder: sem cópia */
+    remove(origp);
+    FILE *ef = fopen(SV, "wb");
+    if (ef) fclose(ef);
+    CHECK(n3ds_set_save_path(n, SV) && access(origp, F_OK) != 0, "save: um arquivo vazio não gera cópia");
+    n3ds_set_save_path(n, "");
+    remove(SV); remove(tmpn); remove(lockn); remove(origp);
   }
 
   /* ---- fs: o mesmo fluxo pelo IPC (OpenArchive, CreateFile com caminho UTF-16, OpenFile, Write, Read) */

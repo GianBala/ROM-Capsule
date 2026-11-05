@@ -428,6 +428,8 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
   return 0;
 }
 
+static void delay_ms_sdl(unsigned ms) { SDL_Delay(ms); }
+
 static void usage(void) {
   fprintf(stderr,
           "usage: " GAME_BIN " ROM.3ds [--scale N] [--save FILE] [--config FILE] [--perfil N] [--clock AAAA-MM-DDTHH:MM]\n"
@@ -437,6 +439,7 @@ static void usage(void) {
           "--clock AAAA-MM-DDTHH:MM: relogio do console so nesta sessao (nao vai para o arquivo).\n"
           "--lang CODIGO: idioma do console so nesta sessao (ja en fr de it es zh ko nl pt ru tw); o padrao e o ingles.\n"
           "--trace: imprime cada pedido de servico do sistema (depuracao).\n"
+          "--save-lento MS[:DEPOIS]: so para teste de queda de energia: segura cada gravacao do save MS milissegundos entre o arquivo temporario e a troca (so a partir da gravacao DEPOIS+1).\n"
           "--vsync / --no-vsync: liga ou desliga o vsync so nesta sessao (padrao: o do menu, Tela e imagem).\n"
           "--speed N|max: roda sempre na velocidade N (0.05 a 1000) ou o mais rapido possivel, so nesta sessao (para medir o turbo).\n"
           "Esc abre o menu (disposicao das telas, remapear teclas/botoes, turbo, volume). F11 = tela cheia.\n"
@@ -452,6 +455,7 @@ int main(int argc, char **argv) {
   const char *rom = NULL, *sav = NULL, *config = NULL, *script_path = NULL, *fail_shot = NULL, *lang = NULL;
   int profile = 1, scale = 0, frames = 0;
   bool hl = false, trace = false;
+  unsigned save_lento = 0, save_lento_depois = 0;
   static Press press[4096]; int np = 0;
   static Touch touch[1024]; int nt = 0;
   static Shot shot[128]; int ns = 0;
@@ -459,6 +463,7 @@ int main(int argc, char **argv) {
     const char *a = argv[i];
     if (!strcmp(a, "--headless")) hl = true;
     else if (!strcmp(a, "--trace")) trace = true;
+    else if (!strcmp(a, "--save-lento") && i + 1 < argc) { if (sscanf(argv[++i], "%u:%u", &save_lento, &save_lento_depois) < 1) save_lento = 0; }
     else if (!strcmp(a, "--wav") && i + 1 < argc) wav_path = argv[++i];
     else if (!strcmp(a, "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
     else if (!strcmp(a, "--roteiro") && i + 1 < argc) script_path = argv[++i];
@@ -519,8 +524,11 @@ int main(int argc, char **argv) {
   char err[300] = "";
   if (!n3ds_init(&n)) { fprintf(stderr, "sem memória\n"); return 1; }
   n.trace_services = trace;
+  n.save_pause_ms = save_lento;
+  n.save_pause_after = save_lento_depois;
+  n.delay_ms = delay_ms_sdl;
   if (lang && !n3ds_set_language(&n, lang)) { fprintf(stderr, "--lang espera ja, en, fr, de, it, es, zh, ko, nl, pt, ru ou tw\n"); n3ds_free(&n); return 2; }
-  n3ds_set_save_path(&n, sav_prof);
+  if (!n3ds_set_save_path(&n, sav_prof)) { if (!hl) busy_message(profile); n3ds_free(&n); return 1; }
   if (!n3ds_load(&n, rom, err, sizeof err)) { fprintf(stderr, "error: %s: %s\n", rom, err); n3ds_free(&n); return 1; }
   if (hl && g_clock_cli) n3ds_set_clock(&n, clock_offset_for(g_clock_cli_target, (int64_t)time(NULL)), true);
   pool_start(&n);

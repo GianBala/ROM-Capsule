@@ -2,12 +2,15 @@
  * Tudo vive numa árvore em memória (caminho completo -> nó) e, quando há `save_path`, é gravada inteira num único arquivo a cada alteração (por um
  * arquivo temporário e uma troca atômica). O formato do arquivo é próprio deste projeto e não tem relação com o de nenhum console ou emulador.
  * IDs de comando, formatos de argumento e códigos de erro da documentação pública (3dbrew) e do que os jogos fazem. */
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "compat.h"
 #include "n3ds.h"
+#include "savefile.h"
 
 /* códigos de resultado: macros e não enum, porque passam do intervalo de int */
 #define FS_E_NOT_FOUND 0xC8804464u
@@ -76,9 +79,33 @@ void fsstore_save(N3DS *n) {
     put32(f, nd->dir ? 1u : 0u); put32(f, (uint32_t)nd->size);
     if (nd->size) fwrite(nd->data, 1, (size_t)nd->size, f);
   }
-  bool ok = fflush(f) == 0 && !ferror(f);
-  fclose(f);
+  bool ok = fflush(f) == 0 && fsync(fileno(f)) == 0 && !ferror(f); /* no disco antes da troca: uma queda de energia deixa o save antigo ou o novo, nunca um pedaço */
+  ok = fclose(f) == 0 && ok;
+  if (ok && n->save_pause_ms && n->delay_ms && n->save_count++ >= n->save_pause_after) n->delay_ms(n->save_pause_ms);
   if (ok && rename(tmp, n->save_path) == 0) s->dirty = false;
+  else remove(tmp);
+}
+
+/* lê o arquivo inteiro; false se ele não é um save deste motor ou está truncado ou danificado (o que deu para ler fica na árvore) */
+static bool load_file(FsStore *s, FILE *f) {
+  uint32_t magic, count;
+  if (!get32(f, &magic) || magic != MAGIC || !get32(f, &count) || count > MAX_NODES) return false;
+  for (uint32_t i = 0; i < count; i++) {
+    uint32_t pl, dir, size;
+    if (!get32(f, &pl) || pl > 500) return false;
+    char path[512];
+    if (fread(path, 1, pl, f) != pl) return false;
+    path[pl] = 0;
+    if (!get32(f, &dir) || !get32(f, &size) || size > MAX_FILE) return false;
+    FsNode *nd = add(s, path, dir != 0);
+    if (!nd) return false;
+    if (size) {
+      nd->data = malloc(size);
+      if (!nd->data || fread(nd->data, 1, size, f) != size) return false;
+      nd->size = nd->cap = size;
+    }
+  }
+  return true;
 }
 
 void fsstore_load(N3DS *n) {
@@ -86,25 +113,17 @@ void fsstore_load(N3DS *n) {
   if (!s || !n->save_path[0]) return;
   FILE *f = fopen(n->save_path, "rb");
   if (!f) return;
-  uint32_t magic, count;
-  if (!get32(f, &magic) || magic != MAGIC || !get32(f, &count) || count > MAX_NODES) { fclose(f); return; }
-  for (uint32_t i = 0; i < count; i++) {
-    uint32_t pl, dir, size;
-    if (!get32(f, &pl) || pl > 500) break;
-    char path[512];
-    if (fread(path, 1, pl, f) != pl) break;
-    path[pl] = 0;
-    if (!get32(f, &dir) || !get32(f, &size) || size > MAX_FILE) break;
-    FsNode *nd = add(s, path, dir != 0);
-    if (!nd) break;
-    if (size) {
-      nd->data = malloc(size);
-      if (!nd->data || fread(nd->data, 1, size, f) != size) break;
-      nd->size = nd->cap = size;
-    }
-  }
+  long len = savefile_size(f);
+  bool ok = load_file(s, f);
   fclose(f);
   s->dirty = false;
+  if (ok || len == 0) return; /* um arquivo vazio não tem o que perder */
+  /* o arquivo vai ser regravado por cima na próxima alteração do jogo: antes disso o original é copiado para <save>.orig */
+  char copy[1100];
+  if (savefile_keep_copy(n->save_path, copy, sizeof copy))
+    fprintf(stderr, "%s: o arquivo não é um save deste motor ou está danificado; uma cópia do original foi guardada em %s e o jogo usa o que deu para ler\n", n->save_path, copy);
+  else
+    fprintf(stderr, "%s: o arquivo não é um save deste motor ou está danificado, e não foi possível guardar uma cópia dele\n", n->save_path);
 }
 
 void fsstore_free(N3DS *n) {
@@ -364,13 +383,40 @@ int fsstore_list(N3DS *n, const char *prefix, const char *path, int which, char 
   return 0;
 }
 
-/* define o arquivo do save: se ele existe, o conteúdo dele substitui o da memória; senão a memória atual passa a ser gravada nele */
-void n3ds_set_save_path(N3DS *n, const char *path) {
+/* Dois processos com o mesmo save se atropelam: o que gravar por último apaga o progresso do outro. Uma trava (flock) num arquivo ao lado do save deixa só um
+ * por vez (como no Game Boy, no GBA e no DS); se a trava não puder ser criada ou o sistema de arquivos não suportar, segue sem ela. false = outra janela já usa o save. */
+static bool save_lock(N3DS *n) {
+  if (n->lock_fd > 0) close(n->lock_fd);
+  n->lock_fd = -1;
+  n->lock_busy = false;
+  if (!n->save_path[0]) return true;
+  char lp[sizeof n->save_path + 8];
+  snprintf(lp, sizeof lp, "%s.lock", n->save_path);
+  int fd = open(lp, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+  if (fd < 0) return true;
+  if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+    bool busy = errno == EWOULDBLOCK;
+    close(fd);
+    if (busy) {
+      n->lock_busy = true;
+      fprintf(stderr, "%s: outra janela deste jogo já está usando este save; feche-a ou abra esta com --perfil 2\n", n->save_path);
+    }
+    return !busy;
+  }
+  n->lock_fd = fd;
+  return true;
+}
+
+/* define o arquivo do save: se ele existe, o conteúdo dele substitui o da memória; senão a memória atual passa a ser gravada nele. false se outra janela já usa esse save
+ * (o caminho fica vazio e nada é lido nem gravado) */
+bool n3ds_set_save_path(N3DS *n, const char *path) {
   snprintf(n->save_path, sizeof n->save_path, "%s", path ? path : "");
+  if (!save_lock(n)) { n->save_path[0] = 0; return false; }
   FILE *f = n->save_path[0] ? fopen(n->save_path, "rb") : NULL;
   if (f) {
     fclose(f);
     fsstore_free(n);
     fsstore_load(n);
   } else if (n->fs) n->fs->dirty = true;
+  return true;
 }

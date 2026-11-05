@@ -142,6 +142,11 @@ M = [
  ('ro-indice-do-exportador', 'src/ro.c', '4 * rd(n, it + 8 * k))))', '4 * (rd(n, it + 8 * k) + 1))))'),
  ('ro-anonimo-do-exportador', 'src/ro.c', 'apply_batch(n, m, batch, tag_addr(n, ex, rd(n, at + 8 * k)));', 'apply_batch(n, m, batch, tag_addr(n, m, rd(n, at + 8 * k)));'),
  ('ro-liga-depois', 'src/ro.c', 'if (!m->linked) link_module(n, m);', ''),
+ # ---- save: trava, cópia de segurança e gravação atômica
+ ('save-sem-trava', 'src/fs_save.c', 'if (!save_lock(n)) { n->save_path[0] = 0; return false; }', 'if (0) { n->save_path[0] = 0; return false; }'),
+ ('save-trava-ocupada-passa', 'src/fs_save.c', '    return !busy;\n  }\n  n->lock_fd = fd;', '    return true;\n  }\n  n->lock_fd = fd;'),
+ ('save-sem-copia-do-danificado', 'src/fs_save.c', 'if (ok || len == 0) return;', 'if (1) return;'),
+ ('save-copia-do-vazio', 'src/fs_save.c', 'if (ok || len == 0) return;', 'if (ok) return;'),
  # ---- VFP
  ('vmls', 'src/vfp.c', 'case 1: r = sf(c, 1, dv, sf(c, 2, nv, mv)); break;', 'case 1: r = sf(c, 0, dv, sf(c, 2, nv, mv)); break;'),
  ('vnmla', 'src/vfp.c', 'case 3: r = sf(c, 1, -sf(c, 2, nv, mv), dv); break;', 'case 3: r = sf(c, 1, sf(c, 2, nv, mv), dv); break;'),

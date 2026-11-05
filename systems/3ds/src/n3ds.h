@@ -230,6 +230,12 @@ struct N3DS {
   uint32_t sys_romfs_size[2];
   struct FsStore *fs;            /* a árvore dos archives graváveis (saves) */
   char save_path[512];           /* arquivo onde ela é gravada (vazio = só em memória) */
+  int lock_fd;                   /* trava do save (-1 = sem trava) */
+  bool lock_busy;                /* o save já está aberto em outra janela */
+  unsigned save_pause_ms;        /* só para teste (--save-lento MS[:DEPOIS]): espera entre o arquivo temporário pronto e a troca pelo save, para o teste de queda de energia matar o processo aí */
+  unsigned save_pause_after;     /* a espera só vale a partir da gravação seguinte a esta quantidade (as primeiras deixam um save intermediário íntegro no disco) */
+  unsigned save_count;           /* gravações concluídas (só conta com a espera ligada) */
+  void (*delay_ms)(unsigned ms); /* a espera em si (o motor não conhece o SDL); NULL = sem espera */
   char fs_prefix[16][32];        /* prefixo de cada archive gravável aberto em fs_arch */
   struct Pica *gpu;              /* estado da GPU em software (criado na primeira lista de comandos) */
   uint8_t gsp_pend[8];           /* interrupções dos comandos GX já executados, entregues pouco depois (a GPU de verdade é assíncrona) */
@@ -315,7 +321,7 @@ uint8_t *romfs_build(const RomfsSrc *files, int count, uint32_t *size_out);
 /* fs_save.c: os archives graváveis */
 typedef struct FsStore FsStore;
 enum { FSK_SAVE = 1, FSK_EXT, FSK_SYSSAVE, FSK_SDMC };
-void n3ds_set_save_path(N3DS *n, const char *path);
+bool n3ds_set_save_path(N3DS *n, const char *path); /* false se outra janela já usa o save */
 void fsstore_save(N3DS *n); void fsstore_load(N3DS *n); void fsstore_free(N3DS *n); void fsstore_flush(N3DS *n);
 bool fsstore_is_archive(uint32_t id);
 uint32_t fsstore_open_archive(N3DS *n, uint32_t id, const uint8_t *path, uint32_t len, char *prefix, size_t cap);

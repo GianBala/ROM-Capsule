@@ -3,10 +3,12 @@
 #include <string.h>
 #include <time.h>
 
+#include "compat.h"
 #include "n3ds.h"
 
 bool n3ds_init(N3DS *n) {
   memset(n, 0, sizeof *n);
+  n->lock_fd = -1;
   if (!n3ds_mem_init(n)) return false;
   kernel_init(n);
   services_init(n);
@@ -25,6 +27,7 @@ void n3ds_free(N3DS *n) {
   y2r_free(n);
   fsstore_save(n);
   fsstore_free(n);
+  if (n->lock_fd > 0) { close(n->lock_fd); n->lock_fd = -1; } /* solta a trava do save */
   free(n->sys_romfs[0]); free(n->sys_romfs[1]);
   pica_free(n);
   n->gsp_shm = NULL; n->font_host = NULL;

@@ -188,9 +188,27 @@ void winpack_init(int *argc, char ***argv) {
   if (only_integrate) exit(0);
 
   char rom[1200], dir[1100], sav[1200];
-  ensure_rom(exe, &t, off, rom, sizeof rom);
   data_dir(dir, sizeof dir);
   snprintf(sav, sizeof sav, "%s\\%s.sav", dir, GAME_ID);
+  if (!strcmp(t.ext, "3ds")) { /* ROM de 3DS (2 a 4 GiB): não se extrai nada, o motor lê direto de dentro do .exe, a partir do deslocamento onde a ROM começa */
+    char off_s[32], size_s[32];
+    snprintf(off_s, sizeof off_s, "%llu", (unsigned long long)off);
+    snprintf(size_s, sizeof size_s, "%llu", (unsigned long long)t.rom_size);
+    char **nv3 = malloc(sizeof(char *) * ((size_t)*argc + 8));
+    if (!nv3) fail("Memória insuficiente.");
+    int k = 0;
+    nv3[k++] = (*argv)[0];
+    nv3[k++] = _strdup(exe);
+    nv3[k++] = "--rom-offset"; nv3[k++] = _strdup(off_s);
+    nv3[k++] = "--rom-size"; nv3[k++] = _strdup(size_s);
+    nv3[k++] = "--save"; nv3[k++] = _strdup(sav);
+    for (int i = 1; i < *argc; i++) nv3[k++] = (*argv)[i];
+    nv3[k] = NULL;
+    *argv = nv3;
+    *argc = k;
+    return;
+  }
+  ensure_rom(exe, &t, off, rom, sizeof rom);
 
   char **nv = malloc(sizeof(char *) * ((size_t)*argc + 4));
   if (!nv) fail("Memória insuficiente.");

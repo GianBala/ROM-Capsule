@@ -42,19 +42,35 @@ mkdir -p "$D/dist"
 "$PYTHON" - "$D/build/win/$BIN.exe" "$ROM" "$OUT" <<'PY'
 import hashlib, os, shutil, struct, sys
 exe, rom, out = sys.argv[1:4]
-h = hashlib.sha256()
-with open(rom, "rb") as f:
-    for chunk in iter(lambda: f.read(1 << 20), b""):
-        h.update(chunk)
 ext = os.path.splitext(rom)[1].lstrip(".").lower().encode()
 assert 0 < len(ext) < 8, "extensão de ROM inesperada"
+rom_size = os.path.getsize(rom)
+h = hashlib.sha256()
+if ext == b"3ds":  # imagem de cartucho (2 a 4 GiB): o preenchimento depois da última partição não entra no .exe, e a identificação não lê os gigabytes
+    with open(rom, "rb") as f:
+        hdr = f.read(0x4000)
+    assert hdr[0x100:0x104] == b"NCSD", "imagem de 3DS inesperada (falta o NCSD)"
+    fim = max(sum(struct.unpack_from("<II", hdr, 0x120 + 8 * i)) * 0x200 for i in range(8))
+    assert 0 < fim <= rom_size, "tabela de partições do NCSD inesperada"
+    rom_size = fim
+    h.update(hdr)
+    h.update(struct.pack("<Q", rom_size))
+else:
+    with open(rom, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
 tmp = out + ".tmp"
 with open(tmp, "wb") as o:
     with open(exe, "rb") as f:
         shutil.copyfileobj(f, o, 1 << 20)
     with open(rom, "rb") as f:
-        shutil.copyfileobj(f, o, 1 << 20)
-    o.write(struct.pack("<8sQ8s16s", b"PKNPACK1", os.path.getsize(rom), ext, h.hexdigest()[:15].encode()))
+        left = rom_size
+        while left:
+            chunk = f.read(min(left, 1 << 20))
+            assert chunk, "a ROM acabou antes do esperado"
+            o.write(chunk)
+            left -= len(chunk)
+    o.write(struct.pack("<8sQ8s16s", b"PKNPACK1", rom_size, ext, h.hexdigest()[:15].encode()))
 os.replace(tmp, out)
 PY
 echo "$OUT ($(du -h "$OUT" | cut -f1))"

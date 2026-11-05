@@ -284,9 +284,10 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
   `mmap`/`pread` de arquivos de 4 GiB, caminhos, `flock`, ordem de bytes (assumir little-endian de forma explícita).
 - ☐ **P1 – AppImage dos 8 jogos** (`make appimages`): hoje o `Makefile` pula o 3DS (`GAMES_PKG`). Cortar o preenchimento final da ROM ao embutir,
   squashfs/zstd, o jogo lê direto do arquivo montado; testar o tempo de abertura e o tamanho final.
-- ☐ **P1 – `.exe` do Windows dos 8 jogos** (`make windows-exes`): decidir e testar a leitura da ROM de dentro do próprio `.exe` (PE com 2 a 4 GiB de
-  sobreposição) via `RomSource`; se não abrir bem, extrair para `%LOCALAPPDATA%` com aviso de espaço em disco. Ícone, versão, manifesto, assinatura
-  se aplicável, e o `jogar` (script) equivalentes aos dos outros jogos.
+- ◐ **P1 – `.exe` do Windows dos 8 jogos** (`make windows-exes-3ds`; 5/11/2026): **o essencial está feito.** O `.exe` leva a ROM cortada na última partição do NCSD
+  (de 1,71 a 3,49 GiB, conforme o jogo) e o motor lê direto de dentro dele (`--rom-offset` e `--rom-size`; o `winpack.c` não extrai nada). Testado com o X e com o Sun
+  (3,04 GiB, posições acima de 2^31): a captura do último quadro tem o **mesmo SHA-256** da execução direta da ROM, e o save do X também. **Falta:** empacotar e abrir
+  os outros seis, abrir com janela de verdade (duplo clique), conferir SmartScreen e antivírus com um PE desse tamanho, e o `jogar` equivalente ao dos outros jogos.
 - ◐ **P1 – Capturas determinísticas** (4/11/2026): o 3DS tem o próprio script (`systems/3ds/scripts/capturas.sh`) e a própria base (`docs/referencia/SHA256SUMS-3ds`), **separados** de `make capturas`
   para não mexer nos 60 hashes dos outros sistemas, que continuam valendo. **Falta:** ligar o script a um alvo do `Makefile` (hoje é manual) e rodá-lo no Linux.
 - ◐ **P2 – Compilação sem avisos** em GCC, Clang e MSVC (se aplicável) com `-Wall -Wextra`; sem `-w`. **GCC feito** (3/11/2026): os 16 arquivos do motor (menos o `main.c`, que depende do SDL) compilam sem nenhum aviso com `-std=c11 -Wall -Wextra -Wpedantic -Wshadow`; os 27 avisos de `-Wpedantic` eram enumeradores fora do intervalo de `int` (códigos de resultado e bits do cpsr), hoje macros, e dois locais sombreavam outros. **Falta:** Clang e MSVC (não instalados aqui), o `main.c` e os testes (o `input_test` avisa `main redefined` por causa do `SDL_main.h`).

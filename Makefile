@@ -5,7 +5,8 @@
 #   make GAME=Red icon        refaz o ícone a partir de assets/<bin>-src.png
 #   make appimages            os AppImages de todos os jogos
 #   make GAME=Red windows     monta Pokemon-Red/dist/PokemonRed.exe (Windows; com a ROM embutida, uso pessoal, não distribua); precisa do MinGW-w64
-#   make windows-exes         os .exe de todos os jogos
+#   make windows-exes         os .exe de todos os jogos (menos os de 3DS)
+#   make windows-exes-3ds     os .exe dos 8 jogos de 3DS (de 1,7 a 3,5 GiB cada; o .exe lê a ROM de dentro de si, sem extrair)
 #   make test                 testes de todos os sistemas (sem ROM de jogo); make test SYS=nds só de um
 #   make test-roms            ROMs de teste de terceiros (baixa na primeira vez); SYS=<sistema> para um só
 #   make fuzz-clock SYS=gb    fuzz do relógio e do arquivo de configurações sob ASan/UBSan
@@ -18,7 +19,7 @@ SDL     := $(shell pkg-config --cflags --libs sdl2)
 PYTHON  ?= python3
 SYSTEMS := gb gbc gba nds 3ds
 GAMES   := $(sort $(patsubst Pokemon-%/game.conf,%,$(wildcard Pokemon-*/game.conf)))
-# os jogos de 3DS ainda não têm janela (o motor está na rodada 1): ficam fora do empacotamento até a fase 6 (docs/sistemas/nintendo-3ds.md)
+# os jogos de 3DS ficam fora dos alvos agregados: cada .exe tem de 1,7 a 3,5 GiB (a ROM cortada na última partição); `make windows-exes-3ds` monta os oito
 GAMES_3DS := $(sort $(patsubst Pokemon-%/game.conf,%,$(shell grep -l '^SYSTEM=3ds' Pokemon-*/game.conf)))
 GAMES_PKG := $(filter-out $(GAMES_3DS),$(GAMES))
 
@@ -152,4 +153,6 @@ appimages:
 	@for g in $(GAMES_PKG); do common/scripts/appimage.sh $$g || exit 1; done
 windows-exes:
 	@for g in $(GAMES_PKG); do common/scripts/windows.sh $$g || exit 1; done
-.PHONY: windows windows-exes build-win test test-roms fuzz-clock capturas docs-check all-games appimages build run appimage icon icon-check test-sys test-roms-sys fuzz-clock-sys e2e-perfil e2e-link e2e
+windows-exes-3ds:
+	@for g in $(GAMES_3DS); do common/scripts/windows.sh $$g || exit 1; done
+.PHONY: windows windows-exes windows-exes-3ds build-win test test-roms fuzz-clock capturas docs-check all-games appimages build run appimage icon icon-check test-sys test-roms-sys fuzz-clock-sys e2e-perfil e2e-link e2e

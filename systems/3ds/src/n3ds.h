@@ -356,6 +356,7 @@ void services_gsp_deliver(N3DS *n); /* entrega as interrupções dos comandos GX
 bool n3ds_init(N3DS *n);
 void n3ds_free(N3DS *n);
 bool n3ds_load(N3DS *n, const char *rom, char *err, size_t errn);
+bool n3ds_load_at(N3DS *n, const char *rom, uint64_t offset, uint64_t size, char *err, size_t errn); /* a imagem começa em `offset` do arquivo e tem `size` bytes (0 = até o fim): o .exe do Windows traz a ROM no fim dele */
 void n3ds_map_kernel_pages(N3DS *n);                /* página de configuração, página compartilhada e as páginas de TLS */
 void n3ds_run_frame(N3DS *n);
 void n3ds_set_keys(N3DS *n, uint32_t keys);

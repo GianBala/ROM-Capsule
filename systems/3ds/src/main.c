@@ -439,6 +439,7 @@ static void usage(void) {
           "--clock AAAA-MM-DDTHH:MM: relogio do console so nesta sessao (nao vai para o arquivo).\n"
           "--lang CODIGO: idioma do console so nesta sessao (ja en fr de it es zh ko nl pt ru tw); o padrao e o ingles.\n"
           "--trace: imprime cada pedido de servico do sistema (depuracao).\n"
+          "--rom-offset N --rom-size M: a imagem comeca no byte N do arquivo ROM e tem M bytes (o .exe do Windows passa o proprio arquivo, com a ROM no fim dele).\n"
           "--save-lento MS[:DEPOIS]: so para teste de queda de energia: segura cada gravacao do save MS milissegundos entre o arquivo temporario e a troca (so a partir da gravacao DEPOIS+1).\n"
           "--vsync / --no-vsync: liga ou desliga o vsync so nesta sessao (padrao: o do menu, Tela e imagem).\n"
           "--speed N|max: roda sempre na velocidade N (0.05 a 1000) ou o mais rapido possivel, so nesta sessao (para medir o turbo).\n"
@@ -456,6 +457,7 @@ int main(int argc, char **argv) {
   int profile = 1, scale = 0, frames = 0;
   bool hl = false, trace = false;
   unsigned save_lento = 0, save_lento_depois = 0;
+  unsigned long long rom_offset = 0, rom_size = 0; /* a ROM começa no meio do arquivo (o .exe do Windows traz a ROM no fim dele) */
   static Press press[4096]; int np = 0;
   static Touch touch[1024]; int nt = 0;
   static Shot shot[128]; int ns = 0;
@@ -463,6 +465,8 @@ int main(int argc, char **argv) {
     const char *a = argv[i];
     if (!strcmp(a, "--headless")) hl = true;
     else if (!strcmp(a, "--trace")) trace = true;
+    else if (!strcmp(a, "--rom-offset") && i + 1 < argc) rom_offset = strtoull(argv[++i], NULL, 10);
+    else if (!strcmp(a, "--rom-size") && i + 1 < argc) rom_size = strtoull(argv[++i], NULL, 10);
     else if (!strcmp(a, "--save-lento") && i + 1 < argc) { if (sscanf(argv[++i], "%u:%u", &save_lento, &save_lento_depois) < 1) save_lento = 0; }
     else if (!strcmp(a, "--wav") && i + 1 < argc) wav_path = argv[++i];
     else if (!strcmp(a, "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
@@ -529,7 +533,7 @@ int main(int argc, char **argv) {
   n.delay_ms = delay_ms_sdl;
   if (lang && !n3ds_set_language(&n, lang)) { fprintf(stderr, "--lang espera ja, en, fr, de, it, es, zh, ko, nl, pt, ru ou tw\n"); n3ds_free(&n); return 2; }
   if (!n3ds_set_save_path(&n, sav_prof)) { if (!hl) busy_message(profile); n3ds_free(&n); return 1; }
-  if (!n3ds_load(&n, rom, err, sizeof err)) { fprintf(stderr, "error: %s: %s\n", rom, err); n3ds_free(&n); return 1; }
+  if (!n3ds_load_at(&n, rom, rom_offset, rom_size, err, sizeof err)) { fprintf(stderr, "error: %s: %s\n", rom, err); n3ds_free(&n); return 1; }
   if (hl && g_clock_cli) n3ds_set_clock(&n, clock_offset_for(g_clock_cli_target, (int64_t)time(NULL)), true);
   pool_start(&n);
   int rc = hl ? headless(&n, frames, press, np, touch, nt, shot, ns, script, fail_shot) : window_loop(&n, rom, sav_prof, scale, frames, config);

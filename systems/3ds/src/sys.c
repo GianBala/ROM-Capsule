@@ -86,10 +86,12 @@ bool ncch_load_process(N3DS *n, char *err, size_t errn) {
   return true;
 }
 
-bool n3ds_load(N3DS *n, const char *rom, char *err, size_t errn) {
-  if (!ncch_parse(n, rom, 0, 0, err, errn)) return false;
+bool n3ds_load_at(N3DS *n, const char *rom, uint64_t offset, uint64_t size, char *err, size_t errn) {
+  if (!ncch_parse(n, rom, offset, size, err, errn)) return false;
   return ncch_load_process(n, err, errn);
 }
+
+bool n3ds_load(N3DS *n, const char *rom, char *err, size_t errn) { return n3ds_load_at(n, rom, 0, 0, err, errn); }
 
 void n3ds_set_keys(N3DS *n, uint32_t keys) { n->buttons = keys; }
 

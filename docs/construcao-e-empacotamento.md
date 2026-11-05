@@ -31,7 +31,8 @@ Todos a partir da raiz do projeto. `GAME` é o nome da pasta sem `Pokemon-` (Red
 | `make GAME=Red appimage` | monta `Pokemon-Red/dist/PokemonRed.AppImage` |
 | `make appimages` | monta os 20 |
 | `make GAME=Red windows` | monta `Pokemon-Red/dist/PokemonRed.exe` (Windows; veja [O executável do Windows](#o-executável-do-windows)) |
-| `make windows-exes` | monta os 20 `.exe` |
+| `make windows-exes` | monta os 20 `.exe` (os de 3DS ficam de fora) |
+| `make windows-exes-3ds` | monta os 8 `.exe` de 3DS, de 1,7 a 3,5 GiB cada (veja [O executável dos jogos de 3DS](#o-executável-dos-jogos-de-3ds)) |
 | `make GAME=Red icon` | regera `assets/<binário>.png` e `icon.h` a partir de `assets/<binário>-src.png` |
 | `make GAME=Red icon-check` | confere o contraste do ícone (ver abaixo) |
 | `make all-games` | compila os 20 |
@@ -201,6 +202,14 @@ Outra ROM: `ROMFILE=/caminho/outra.gb make GAME=Red windows`. Executável de des
 
 Aberto de um terminal, o `.exe` (que é um programa de janela) tenta ligar a saída ao terminal; com a saída redirecionada, respeita o redirecionamento.
 Erros ao extrair a ROM aparecem numa caixa de mensagem.
+
+### O executável dos jogos de 3DS
+
+As imagens de 3DS têm de 2 a 4 GiB, então o `.exe` deles **não extrai a ROM**: o `windows.sh` embute só a imagem até o fim da última partição da tabela do NCSD (de 1,7 a 3,5 GiB
+no total) e a identificação do trailer é o SHA-256 do cabeçalho de 16 KiB mais o tamanho, sem ler os gigabytes. Ao abrir, o `winpack.c` roda o motor com
+`<o próprio .exe> --rom-offset <onde a ROM começa> --rom-size <tamanho> --save %APPDATA%\<DIR>\<ID>.sav <argumentos recebidos>`, e o motor lê direto de dentro do `.exe`; nada
+vai para `%LOCALAPPDATA%`. Os atalhos do menu Iniciar e o `--integrate` funcionam como nos outros. O que foi verificado e o que não foi está em
+[Nintendo 3DS](sistemas/nintendo-3ds.md#empacotamento).
 
 ### Diferenças em relação ao AppImage
 

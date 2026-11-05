@@ -5,7 +5,7 @@ ARM11 e o VFP), o kernel em alto nível (HLE) com IPC, os serviços (APT, FS com
 toque, GSP, DSP, CRO, FRD, Y2R), a **GPU PICA200 em software** (shader de vértices, rasterizador, texturas, combinador de textura, testes e mistura),
 o **som** (DSP em alto nível) e o frontend (janela, controles, toque, menu, turbo, volume, saves). **Os 8 jogos chegam à seleção de idioma, desenham
 as duas telas, aceitam entrada e gravam o save.** O que ainda falta para "100%" (cenas 3D, iluminação e névoa do PICA, a Sun parada numa cena
-cinza, referência de pixels contra o Citra, Linux, AppImage e `.exe`) está em "O que não existe" e no "Roteiro".
+cinza, referência de pixels contra o Citra, Linux e AppImage) está em "O que não existe" e no "Roteiro".
 
 Este documento separa o que foi **verificado** (por teste ou por execução, com o resultado), o **derivado** da documentação pública do console
 (3dbrew) e o **não verificado**.
@@ -106,7 +106,7 @@ descompressor errado são menos de 5%, e foi assim que se achou um erro de rodap
 1,8 a 3,7 GiB; a lista de serviços do ExHeader (28 a 33) sai correta. Com um contêiner sintético completo (NCSD, NCCH, ExHeader, ExeFS, RomFS):
 todos os campos, `lookup` de arquivos e pastas, nomes que só começam iguais, leitura além do fim, e carregar e **rodar** o programa do ExeFS. Recusas:
 imagem criptografada (mensagem clara), formato desconhecido, arquivo inexistente ou menor que o cabeçalho, `.code` comprimido corrompido e
-ROM dentro de outro arquivo (deslocamento e tamanho, o que o `.exe` e o AppImage vão usar).
+ROM dentro de outro arquivo (deslocamento e tamanho, o que o `.exe` do Windows usa).
 
 ### Desempenho (ponto de decisão G1)
 
@@ -313,7 +313,7 @@ blocos 8x8); `ldr:ro` com as relocações também na cópia original do segmento
   "0 pixels de diferença" do plano **não foi medido**; o renderizador de software e o do Citra (OpenGL) nem teriam como bater bit a bit.
 - Efeitos do DSP (reverb, atraso, compressor) e AAC; câmera, microfone, giroscópio, acelerômetro, StreetPass e Wi-Fi.
 - Linux: o build nunca foi compilado nem testado fora do Windows (MinGW-w64).
-- AppImage e `.exe` dos jogos de 3DS (`make appimages`, `make windows-exes` e `make capturas` pulam o 3DS).
+- AppImage dos jogos de 3DS (`make appimages` e `make capturas` pulam o 3DS). O `.exe` do Windows existe, mas só dois dos oito foram empacotados e abertos (veja "Empacotamento").
 - CPU: 1,2 a 1,3x um núcleo do 3DS (meta de 1,5x não atingida).
 
 ## Roteiro
@@ -328,14 +328,23 @@ blocos 8x8); `ldr:ro` com as relocações também na cópia original do segmento
 | 5 | som (DSP em alto nível) | **parcial**: sem efeitos e sem AAC; **nunca ouvido com a música de um jogo** (só testes sintéticos) |
 | 6 | frontend: janela, controles, toque, menu, configurações, save | **feita**; testada por `input_test` (sem janela de verdade: driver de vídeo `dummy`) |
 | 7 | compatibilidade jogo a jogo (X, Y, OR, AS, S, M, US, UM) | **parcial**: todos na seleção de idioma; Sun parada numa cena cinza |
-| 8 | AppImage e `.exe`, capturas, mutações comuns, sanitizadores | não começou |
+| 8 | AppImage e `.exe`, capturas, mutações comuns, sanitizadores | **parcial**: `.exe` do Windows (X e Sun testados), capturas por cena, mutações e UBSan; falta o AppImage (Linux) e ASan/TSan |
 
-## Empacotamento (decisão para a fase 8)
+## Empacotamento
 
-As ROMs têm de 2 a 4 GiB. O AppImage comprime (squashfs com zstd) e o jogo lê direto do arquivo montado. O `.exe` do Windows **não** pode extrair
-4 GiB por jogo para `%LOCALAPPDATA%`: o plano é a `RomSource` ler a ROM de dentro do próprio `.exe` (a camada de deslocamento e tamanho já
-existe e está testada), cortando o preenchimento do fim da imagem; falta confirmar que um PE com 3 a 4 GiB de sobreposição abre bem. Enquanto
-não há janela, `make appimages` e `make windows-exes` **pulam** os jogos de 3DS (`GAMES_PKG` no `Makefile`) e `make capturas` também.
+As ROMs têm de 2 a 4 GiB. O AppImage vai comprimir (squashfs com zstd) e o jogo lê direto do arquivo montado (**não feito**: não há Linux aqui).
+
+**`.exe` do Windows (feito em 5/11/2026).** Ele não extrai nada: o `windows.sh` embute só a parte da imagem até o fim da última partição da tabela do NCSD (o preenchimento
+depois dela fica de fora; os oito `.exe` ficam entre 1,71 e 3,49 GiB) e a identificação do trailer é o SHA-256 do cabeçalho de 16 KiB mais o tamanho, sem ler os gigabytes. Ao abrir,
+o `winpack.c` roda o motor com `<o próprio .exe> --rom-offset N --rom-size M --save <save>`, e a `RomSource` lê por `fseek` de 64 bits de dentro do `.exe`; nada vai para
+`%LOCALAPPDATA%`, então a ROM ocupa o disco uma vez só. `make windows-exes-3ds` monta os oito; `make windows-exes`, `make appimages` e `make capturas` pulam o 3DS (`GAMES_PKG`
+no `Makefile`), porque cada `.exe` tem alguns gigabytes.
+
+- **Verificado:** o X (1,71 GiB) e o Sun (3,04 GiB, com posições bem acima de 2^31) empacotados e abertos com `--headless --frames`, com `APPDATA` e `LOCALAPPDATA` de uma pasta de
+  rascunho: a captura do último quadro (X no 299º, Sun no 399º) tem o **mesmo SHA-256** da execução direta da ROM, o save do X (com `--clock` fixo) também, nada foi extraído e
+  o save foi para a pasta certa. Um arquivo composto (1 MiB de lixo antes, ROM cortada e uma cauda depois) com `--rom-offset` e `--rom-size` dá a mesma captura e o mesmo save.
+- **Não verificado:** os outros seis jogos empacotados (o Ultra Sun e o Ultra Moon, os maiores, ficam em 3,48 e 3,49 GiB), abrir o `.exe` com janela de verdade por duplo clique,
+  SmartScreen e antivírus com um PE desse tamanho, e o pareamento do `--integrate` com a pasta do Menu Iniciar do usuário (não rodado de propósito: criaria atalhos reais).
 
 ## Testes e como rodar
 

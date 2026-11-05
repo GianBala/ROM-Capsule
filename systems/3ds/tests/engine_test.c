@@ -146,10 +146,16 @@ typedef struct {
   uint32_t dst;                  /* o pixel de destino antes do desenho (4 bytes na memória) */
   uint32_t lop;                  /* operação lógica + 1 (0 = a cópia, o padrão); vale com a mistura desligada */
   uint32_t b103, b104, b107;     /* cor constante da mistura, teste de alfa e profundidade/máscara de cor (0 = o padrão do px_run: máscara cheia, sem teste de profundidade) */
+  bool dbuf;                     /* liga o buffer de profundidade D24S8, com dold e sold em todos os pixels antes do desenho */
+  uint32_t dold;                 /* a profundidade que já estava no buffer (24 bits) */
+  uint8_t sold;                  /* o estêncil que já estava no buffer */
+  uint32_t b105, b106;           /* teste de estêncil e as três operações do estêncil */
+  uint32_t dwr1;                 /* escrita da profundidade e do estêncil (0x115) + 1; 0 = o padrão (os dois ligados) */
+  float zoff;                    /* a profundidade do fragmento, que sai do deslocamento de profundidade (0x4E): 0 = o padrão do px_run, 0,5 */
   bool tex;                      /* liga a textura 2x2 RGBA8 com filtro linear e borda "prender": os texels (x, y) valem 0, 200, 100 e 40 em todos os bytes */
 } PxCfg;
 
-static void px_run(N3DS *n, const PxCfg *c, uint8_t px[4]) {
+static void px_run_ex(N3DS *n, const PxCfg *c, uint8_t px[4], uint32_t *dep, uint8_t *sten) {
   enum { LIST = 0x0B070000 };
   static uint8_t lbuf[0x4000] __attribute__((aligned(4096)));
   static bool mapped;
@@ -158,9 +164,9 @@ static void px_run(N3DS *n, const PxCfg *c, uint8_t px[4]) {
   int nw = 0;
   #define PUSH(val, id) do { w[nw++] = (val); w[nw++] = (id) | (0xFu << 16); } while (0)
   #define F24(f) ({ float f_ = (f); uint32_t b_; memcpy(&b_, &f_, 4); (b_ >> 31 << 23) | ((((b_ >> 23) & 0xFF) - 127 + 63) << 16) | ((b_ >> 7) & 0xFFFF); })
-  PUSH(0x03000000, 0x11D); PUSH(0x03006000, 0x11C); PUSH((7u << 12) | 8, 0x11E); PUSH(0, 0x117); PUSH(2, 0x116);
-  PUSH(0xF, 0x113); PUSH(3, 0x115); PUSH(c->lop ? c->lop - 1 : 3u, 0x102); PUSH(c->b107 ? c->b107 : 0xF00, 0x107); PUSH(c->b103, 0x103); PUSH(c->b104, 0x104); PUSH(c->b100, 0x100); PUSH(c->b101, 0x101);
-  PUSH(F24(4.0f), 0x41); PUSH(F24(4.0f), 0x43); PUSH(0, 0x68); PUSH(1, 0x6D); PUSH(F24(0.5f), 0x4E); PUSH(F24(-1.0f), 0x4D);
+  PUSH(0x03000000, 0x11D); PUSH(0x03006000, 0x11C); PUSH((7u << 12) | 8, 0x11E); PUSH(0, 0x117); PUSH(c->dbuf ? 3u : 2u, 0x116);
+  PUSH(0xF, 0x113); PUSH(c->dwr1 ? c->dwr1 - 1 : 3u, 0x115); PUSH(c->lop ? c->lop - 1 : 3u, 0x102); PUSH(c->b107 ? c->b107 : 0xF00, 0x107); PUSH(c->b103, 0x103); PUSH(c->b104, 0x104); PUSH(c->b105, 0x105); PUSH(c->b106, 0x106); PUSH(c->b100, 0x100); PUSH(c->b101, 0x101);
+  PUSH(F24(4.0f), 0x41); PUSH(F24(4.0f), 0x43); PUSH(0, 0x68); PUSH(1, 0x6D); PUSH(F24(c->zoff != 0 ? c->zoff : 0.5f), 0x4E); PUSH(F24(-1.0f), 0x4D);
   PUSH(0, 0x40); PUSH(3, 0x4F); PUSH(0x03020100, 0x50); PUSH(0x0B0A0908, 0x51); PUSH(0x1F1F0D0C, 0x52);
   if (c->tex) { PUSH(1, 0x80); PUSH((2u << 16) | 2, 0x82); PUSH(2, 0x83); PUSH(0x0300A000, 0x85); PUSH(0, 0x8E); } else PUSH(0, 0x80);
   for (int st = 0; st < 6; st++) {
@@ -189,6 +195,11 @@ static void px_run(N3DS *n, const PxCfg *c, uint8_t px[4]) {
   uint8_t dst[64 * 4];
   for (int i = 0; i < 64; i++) memcpy(dst + 4 * i, &c->dst, 4);
   sys_write(n, 0x1F000000, dst, sizeof dst);
+  if (c->dbuf) {                                       /* D24S8: 3 bytes de profundidade e 1 de estêncil por pixel */
+    uint8_t db[64 * 4];
+    for (int i = 0; i < 64; i++) { db[4 * i] = (uint8_t)c->dold; db[4 * i + 1] = (uint8_t)(c->dold >> 8); db[4 * i + 2] = (uint8_t)(c->dold >> 16); db[4 * i + 3] = c->sold; }
+    sys_write(n, 0x1F030000, db, sizeof db);
+  }
   if (c->tex) {
     uint8_t tx[16];                                      /* 2x2 RGBA8 em blocos 8x8: o texel (x, y) fica no índice de Morton de (x, 1 - y) */
     static const uint8_t V[2][2] = {{0, 200}, {100, 40}}; /* V[y][x] */
@@ -198,7 +209,15 @@ static void px_run(N3DS *n, const PxCfg *c, uint8_t px[4]) {
   pica_process_list(n, LIST, (uint32_t)nw * 4);
   uint32_t mi = (3 & 1) | ((3 & 1) << 1) | ((3 & 2) << 1) | ((3 & 2) << 2);
   sys_read(n, 0x1F000000 + mi * 4, px, 4);
+  if (c->dbuf && (dep || sten)) {
+    uint8_t dq[4];
+    sys_read(n, 0x1F030000 + mi * 4, dq, 4);
+    if (dep) *dep = (uint32_t)dq[0] | ((uint32_t)dq[1] << 8) | ((uint32_t)dq[2] << 16);
+    if (sten) *sten = dq[3];
+  }
 }
+
+static void px_run(N3DS *n, const PxCfg *c, uint8_t px[4]) { px_run_ex(n, c, px, NULL, NULL); }
 
 /* o caso básico dos testes do estágio final: a cor do fragmento é a do vértice (o combinador repassa a primária) e o destino é d (R, G, B, A) */
 static void px_base(PxCfg *c, const int s[4], const int d[4]) {
@@ -1474,6 +1493,94 @@ static void test_services(void) {
       }
     }
     CHECK(ruins == 0, "pica: a máscara de cor liga e desliga cada canal (%d de %d canais errados)", ruins, total);
+  }
+
+  /* ---- pica: o teste de profundidade (8 funções contra menor, igual e maior) e o de estêncil (8 funções, as 8 operações em cada um dos três pontos, e a máscara de escrita do buffer) contra a
+   * conta feita no teste, com a profundidade do fragmento em 0x800000 */
+  {
+    static const int S[4] = {200, 100, 30, 150}, Dd[4] = {20, 220, 90, 60};
+    enum { DNEW = 0x800000 };
+    PxCfg c;
+    uint8_t px[4];
+    uint32_t dep;
+    uint8_t sten;
+    int ruins = 0, total = 0;
+    #define BASE_D() do { px_base(&c, S, Dd); c.dbuf = true; c.zoff = 0.5f; c.b107 = 0xF00u | 0x1000u | 0x1u | (1u << 4); } while (0) /* profundidade: teste ligado com a função "sempre" e a escrita ligada */
+    for (int fn = 0; fn < 8; fn++) for (int rel = -1; rel <= 1; rel++) {
+      BASE_D();
+      c.dold = (uint32_t)(DNEW - rel);                                 /* rel = -1: o fragmento é menor que o do buffer */
+      c.b107 = 0xF00u | 0x1000u | 0x1u | ((uint32_t)fn << 4);          /* teste ligado, a função, escrita da profundidade ligada */
+      px_run_ex(n, &c, px, &dep, &sten);
+      bool passa = fn == 0 ? false : fn == 1 ? true : fn == 2 ? rel == 0 : fn == 3 ? rel != 0 : fn == 4 ? rel < 0 : fn == 5 ? rel <= 0 : fn == 6 ? rel > 0 : rel >= 0;
+      total++;
+      bool ok = (px[3] == (passa ? S[0] : Dd[0])) && dep == (passa ? (uint32_t)DNEW : c.dold);
+      if (!ok) { ruins++; CHECK(0, "pica: teste de profundidade função %d com o fragmento %s do buffer: cor R = %d, profundidade %06X (esperado %s)", fn, rel < 0 ? "menor" : rel == 0 ? "igual" : "maior", px[3], dep, passa ? "desenhado e profundidade nova" : "intacto"); }
+    }
+    CHECK(ruins == 0, "pica: as 8 funções do teste de profundidade (menor, igual e maior) desenham e gravam a profundidade só quando devem (%d de %d erradas)", ruins, total);
+    ruins = 0; total = 0;
+    BASE_D();
+    c.dold = DNEW + 5;
+    c.b107 = 0xF00u | 0x1u | (1u << 4);                                /* teste "sempre" e a escrita da profundidade desligada */
+    px_run_ex(n, &c, px, &dep, &sten);
+    CHECK(px[3] == S[0] && dep == c.dold, "pica: sem a escrita da profundidade (bit 12) o pixel é desenhado e a profundidade fica como estava (R = %d, profundidade %06X)", px[3], dep);
+    BASE_D();
+    c.dold = DNEW + 5;
+    c.b107 = 0xF00u | 0x1000u | 0x1u | (1u << 4);
+    c.dwr1 = 1u + 1u;                                                  /* 0x115 = 1: o estêncil grava, a profundidade não */
+    px_run_ex(n, &c, px, &dep, &sten);
+    CHECK(px[3] == S[0] && dep == c.dold, "pica: com o registrador de escrita (0x115) sem o bit da profundidade ela não é gravada (R = %d, profundidade %06X)", px[3], dep);
+    /* estêncil: a função compara (referência & máscara) com (estêncil & máscara) */
+    static const int SOLD[3] = {0, 5, 255};
+    for (int fn = 0; fn < 8; fn++) for (int so = 0; so < 3; so++) {
+      static const int REF = 5, MASK = 0xFF;
+      BASE_D();
+      c.dold = DNEW + 5;
+      c.sold = (uint8_t)SOLD[so];
+      c.b105 = 1u | ((uint32_t)fn << 4) | (0xFFu << 8) | ((uint32_t)REF << 16) | ((uint32_t)MASK << 24);
+      c.b106 = 0 | (0 << 4) | (2u << 8);                               /* falha do estêncil: manter; falha da profundidade: manter; passou: substituir */
+      px_run_ex(n, &c, px, &dep, &sten);
+      int a = REF & MASK, b = SOLD[so] & MASK;
+      bool passa = fn == 0 ? false : fn == 1 ? true : fn == 2 ? a == b : fn == 3 ? a != b : fn == 4 ? a < b : fn == 5 ? a <= b : fn == 6 ? a > b : a >= b;
+      total++;
+      bool ok = (px[3] == (passa ? S[0] : Dd[0])) && sten == (passa ? REF : SOLD[so]);
+      if (!ok) { ruins++; CHECK(0, "pica: teste de estêncil função %d (referência %d contra %d): cor R = %d, estêncil %d (esperado %s)", fn, REF, SOLD[so], px[3], sten, passa ? "desenhado e estêncil substituído" : "intacto"); }
+    }
+    CHECK(ruins == 0, "pica: as 8 funções do teste de estêncil (contra 0, 5 e 255) deixam passar o que devem (%d de %d erradas)", ruins, total);
+    ruins = 0; total = 0;
+    /* as operações do estêncil, em cada um dos três pontos: falha do estêncil, falha da profundidade e passou */
+    for (int ponto = 0; ponto < 3; ponto++) for (int op = 0; op < 8; op++) for (int so = 0; so < 3; so++) {
+      BASE_D();
+      c.sold = (uint8_t)SOLD[so];
+      c.dold = ponto == 1 ? (uint32_t)DNEW - 1 : (uint32_t)DNEW + 5;   /* ponto 1: a profundidade falha (o fragmento é maior que o buffer com a função "menor") */
+      c.b107 = 0xF00u | 0x1000u | 0x1u | (4u << 4);                    /* profundidade: menor */
+      uint32_t ref = 77;
+      /* ponto 0: o estêncil falha (função "nunca"); pontos 1 e 2: o estêncil passa (função "sempre") */
+      c.b105 = 1u | ((ponto == 0 ? 0u : 1u) << 4) | (0xFFu << 8) | (ref << 16) | (0xFFu << 24);
+      c.b106 = (ponto == 0 ? (uint32_t)op : 0u) | ((ponto == 1 ? (uint32_t)op : 0u) << 4) | ((ponto == 2 ? (uint32_t)op : 0u) << 8);
+      px_run_ex(n, &c, px, &dep, &sten);
+      int v = SOLD[so], r;
+      switch (op) { case 0: r = v; break; case 1: r = 0; break; case 2: r = (int)ref; break; case 3: r = v < 255 ? v + 1 : 255; break; case 4: r = v > 0 ? v - 1 : 0; break; case 5: r = ~v & 255; break; case 6: r = (v + 1) & 255; break; default: r = (v - 1) & 255; break; }
+      total++;
+      bool desenha = ponto == 2;
+      if (sten != r || px[3] != (desenha ? S[0] : Dd[0])) { ruins++; CHECK(0, "pica: operação de estêncil %d no ponto %d com o estêncil %d: saiu %d, esperado %d (R = %d)", op, ponto, v, sten, r, px[3]); }
+    }
+    CHECK(ruins == 0, "pica: as 8 operações do estêncil nos 3 pontos (falha do estêncil, falha da profundidade, passou) com 0, 5 e 255 (%d de %d erradas)", ruins, total);
+    ruins = 0; total = 0;
+    /* a máscara de escrita do buffer (bits 8 a 15 do registrador do teste): só os bits dela mudam no estêncil */
+    for (int bm = 0; bm < 4; bm++) {
+      static const int BMASK[4] = {0xFF, 0x0F, 0xF0, 0x00};
+      BASE_D();
+      c.dold = DNEW + 5;
+      c.sold = 0x3C;
+      c.b105 = 1u | (1u << 4) | ((uint32_t)BMASK[bm] << 8) | (0xA5u << 16) | (0xFFu << 24);
+      c.b106 = 2u << 8;                                                /* passou: substituir pela referência 0xA5 */
+      px_run_ex(n, &c, px, &dep, &sten);
+      int want = (0xA5 & BMASK[bm]) | (0x3C & ~BMASK[bm] & 255);
+      total++;
+      if (sten != want) { ruins++; CHECK(0, "pica: máscara de escrita do estêncil %02X: saiu %02X, esperado %02X", BMASK[bm], sten, want); }
+    }
+    CHECK(ruins == 0, "pica: a máscara de escrita do buffer de estêncil (bits 8 a 15) limita os bits gravados (%d de %d erradas)", ruins, total);
+    #undef BASE_D
   }
 
   /* ---- pica: culling de faces. KeepClockWise (1) mantém o triângulo horário e KeepCounterClockWise (2) o anti-horário (com y para cima na tela); 0 mantém os dois.

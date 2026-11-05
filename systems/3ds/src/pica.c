@@ -788,6 +788,12 @@ static int stencil_op_apply(int op, int v, int ref) {
   switch (op) { case 0: return v; case 1: return 0; case 2: return ref; case 3: return imin(255, v + 1); case 4: return imax(0, v - 1); case 5: return ~v & 255; case 6: return (v + 1) & 255; default: return (v - 1) & 255; }
 }
 
+/* a máscara de escrita do buffer de estêncil (bits 8 a 15 do registrador do teste de estêncil): só os bits dela mudam */
+static uint8_t sten_mask(int old, int nw, uint32_t st) {
+  int m = (int)((st >> 8) & 255);
+  return (uint8_t)((nw & m) | (old & ~m & 255));
+}
+
 static void shade_fragment(N3DS *n, Pica *g, Worker *wk, const FB *fb, int x, int y, const SV *a, const SV *b, const SV *c, float l0, float l1, float l2, float depth) {
   /* interpolação com correção de perspectiva: os pesos usam 1/w de cada vértice */
   float p0 = l0 * a->w, p1 = l1 * b->w, p2 = l2 * c->w, s = p0 + p1 + p2;
@@ -825,14 +831,14 @@ static void shade_fragment(N3DS *n, Pica *g, Worker *wk, const FB *fb, int x, in
   bool spass = true;
   if (sten_on) spass = cmp_func((int)((st >> 4) & 7), ((st >> 16) & 255) & ((st >> 24) & 255), sold & ((st >> 24) & 255));
   uint32_t so = g->regs[0x106];
-  if (sten_on && !spass) { fb_write_depth(fb, (uint32_t)x, (uint32_t)y, 0, (uint8_t)stencil_op_apply((int)(so & 7), sold, (int)((st >> 16) & 255)), false, true); return; }
+  if (sten_on && !spass) { fb_write_depth(fb, (uint32_t)x, (uint32_t)y, 0, sten_mask(sold, stencil_op_apply((int)(so & 7), sold, (int)((st >> 16) & 255)), st), false, true); return; }
   bool dpass = true;
   if (dcm & 1) dpass = cmp_func((int)((dcm >> 4) & 7), dnew, dold);
-  if (sten_on && !dpass) { fb_write_depth(fb, (uint32_t)x, (uint32_t)y, 0, (uint8_t)stencil_op_apply((int)((so >> 4) & 7), sold, (int)((st >> 16) & 255)), false, true); return; }
+  if (sten_on && !dpass) { fb_write_depth(fb, (uint32_t)x, (uint32_t)y, 0, sten_mask(sold, stencil_op_apply((int)((so >> 4) & 7), sold, (int)((st >> 16) & 255)), st), false, true); return; }
   if (!dpass) return;
   bool wdepth = ((dcm >> 12) & 1) && (g->regs[0x115] & 2) && (dcm & 1 || 1);
   bool wsten = sten_on && (g->regs[0x115] & 1);
-  fb_write_depth(fb, (uint32_t)x, (uint32_t)y, dnew, sten_on ? (uint8_t)stencil_op_apply((int)((so >> 8) & 7), sold, (int)((st >> 16) & 255)) : sold, wdepth, wsten);
+  fb_write_depth(fb, (uint32_t)x, (uint32_t)y, dnew, sten_on ? sten_mask(sold, stencil_op_apply((int)((so >> 8) & 7), sold, (int)((st >> 16) & 255)), st) : sold, wdepth, wsten);
   if ((g->regs[0x113] & 0xF) == 0) return;
   if (g->blend_std && ((g->regs[0x107] >> 8) & 15) == 15) { /* mistura padrão com a máscara de cor cheia */
     if (frag.a == 0) { wk->frags++; return; }  /* transparente: o pixel não muda (a profundidade já foi escrita acima) */

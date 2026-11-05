@@ -163,6 +163,18 @@ M = [
  ('alfa-teste-referencia', 'src/pica.c', 'frag.a, (at >> 8) & 255)', 'frag.a, (at >> 9) & 255)'),
  ('mascara-cor-alfa', 'src/pica.c', 'if (!((dcm >> 11) & 1)) outc', 'if (!((dcm >> 10) & 1)) outc'),
  ('mascara-cor-verde', 'src/pica.c', 'if (!((dcm >> 9) & 1)) outc', 'if (!((dcm >> 8) & 1)) outc'),
+ # ---- GPU: estêncil (incluindo a máscara de escrita do buffer) e teste de profundidade contra a conta feita no teste
+ ('estencil-sem-mascara-de-escrita', 'src/pica.c', 'int m = (int)((st >> 8) & 255);', 'int m = 255;'),
+ ('estencil-mascara-invertida', 'src/pica.c', 'return (uint8_t)((nw & m) | (old & ~m & 255));', 'return (uint8_t)((nw & ~m & 255) | (old & m));'),
+ ('estencil-incremento-satura', 'src/pica.c', 'case 3: return imin(255, v + 1);', 'case 3: return (v + 1) & 255;'),
+ ('estencil-decremento-satura', 'src/pica.c', 'case 4: return imax(0, v - 1);', 'case 4: return (v - 1) & 255;'),
+ ('estencil-inverter', 'src/pica.c', 'case 5: return ~v & 255;', 'case 5: return v;'),
+ ('estencil-substituir', 'src/pica.c', 'case 2: return ref;', 'case 2: return v;'),
+ ('estencil-falha-da-profundidade-usa-a-do-estencil', 'src/pica.c', 'stencil_op_apply((int)((so >> 4) & 7), sold,', 'stencil_op_apply((int)(so & 7), sold,'),
+ ('estencil-referencia-deslocada', 'src/pica.c', 'cmp_func((int)((st >> 4) & 7), ((st >> 16) & 255) & ((st >> 24) & 255)', 'cmp_func((int)((st >> 4) & 7), ((st >> 17) & 255) & ((st >> 24) & 255)'),
+ ('profundidade-comparacao-trocada', 'src/pica.c', 'dpass = cmp_func((int)((dcm >> 4) & 7), dnew, dold);', 'dpass = cmp_func((int)((dcm >> 4) & 7), dold, dnew);'),
+ ('profundidade-escrita-do-teste', 'src/pica.c', 'bool wdepth = ((dcm >> 12) & 1) && (g->regs[0x115] & 2)', 'bool wdepth = (g->regs[0x115] & 2)'),
+ ('profundidade-escrita-do-buffer', 'src/pica.c', 'bool wdepth = ((dcm >> 12) & 1) && (g->regs[0x115] & 2)', 'bool wdepth = ((dcm >> 12) & 1)'),
  # ---- VFP
  ('vmls', 'src/vfp.c', 'case 1: r = sf(c, 1, dv, sf(c, 2, nv, mv)); break;', 'case 1: r = sf(c, 0, dv, sf(c, 2, nv, mv)); break;'),
  ('vnmla', 'src/vfp.c', 'case 3: r = sf(c, 1, -sf(c, 2, nv, mv), dv); break;', 'case 3: r = sf(c, 1, sf(c, 2, nv, mv), dv); break;'),

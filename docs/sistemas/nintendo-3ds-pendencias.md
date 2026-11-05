@@ -99,9 +99,13 @@ Recursos ainda **não implementados** em `pica.c`/`gpu.c` (cada um precisa de te
   tratado (era lido e gravado como 16 bits) e em D16 a profundidade lida replicava os bits e a do fragmento não (um empate virava "menor"); as 24 capturas dos 8 jogos não mudaram. **Falta:** os formatos de
   textura em larguras e alturas que não são múltiplas de 8 (e em todos os alinhamentos de bloco), a conferência de todos os texels dos formatos que não são ETC1, a ordem de bytes do ETC1A4 (o alfa em nibbles,
   coluna por coluna, é a que o motor assume e nenhum documento consultado confirma), o arredondamento da conversão para 5, 6 e 4 bits (o motor trunca) e o alvo em tamanhos que não são 8x8.
-- ☐ **P1 – Regras de rasterização do hardware** (cobertura em subpixel, convenção de topo/esquerda, recorte na janela de corte `scissor`, `viewport`,
-  deslocamento de profundidade, cull, tira/leque/lista, índices de 8/16 bits, `Draw*` com ordem de atributos permutada). Medir contra o Azahar
-  (renderizador de software dele serve de referência).
+- ◐ **P1 – Regras de rasterização do hardware** (5/11/2026): **testados contra a conta feita no teste:** o mesmo quadrado como lista, tira, leque e com índices de 8 e de 16 bits (inclusive índices acima
+  de 255) cobre cada um dos 64 pixels exatamente uma vez (com mistura aditiva, uma lacuna dá 0 e uma cobertura dupla dá 128), com o culling ligado (a tira troca a ordem dos triângulos pares); o par de
+  triângulos que divide uma aresta horizontal; e os três modos do recorte (desligado, só dentro e só fora). **Achados e corrigidos:** o pixel cujo centro cai sobre uma aresta compartilhada era contado nos
+  dois triângulos (a diagonal de um quadrado era misturada duas vezes: agora vale a regra do triângulo que "possui" a aresta) e o modo 1 do recorte (só fora) era ignorado. A regra mudou 10 a 27 pixels por
+  imagem em 8 das 24 capturas dos jogos, que foram refeitas (`docs/referencia/SHA256SUMS-3ds`). 9 mutações. **Falta:** qual dos dois triângulos o hardware escolhe numa aresta compartilhada (a regra aqui é
+  consistente, não medida: só afeta atributos de pixels de aresta), a cobertura em subpixel (o motor decide no centro do pixel, em ponto flutuante), o `viewport` com deslocamento e escala fora do padrão, o
+  deslocamento de profundidade e o `Draw*` com a ordem de atributos permutada, e medir tudo isso contra o Azahar.
 - ◐ **P1 – Interpretador de shader** (3/11/2026): um teste por instrução e por modo de endereçamento no `engine_test` (67 verificações, com `pica_run_vs` exposta só para teste):
   `ADD`, `MUL` (com `0*inf=0`), `DP3`, `DP4`, `DPH`, `DST`, `EX2`, `LG2`, `RCP`, `RSQ`, `SGE`, `SLT`, `FLR`, `MAX`, `MIN`, `MOV`, `MOVA` (`a0.x` e `a0.y`), as variantes invertidas
   (`DPHI`, `DSTI`, `SGEI`, `SLTI`), `MAD` e `MADI`, negação e swizzle por operando, máscara de destino, `CMP` (seis comparações) com `IFC` (as quatro combinações de condição),
@@ -222,7 +226,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
 ## 6. Qualidade, testes e verificação (paridade com os outros motores)
 
 - ◐ **P0 – Rodada de mutação completa** (4/11/2026): repetida numa cópia do repositório com as 429 mutações de então (cerca de 4 horas): **424 pegas, 4 recusadas por texto desatualizado e 1 escape**; os cinco foram
-  corrigidos e hoje são pegos. Depois entraram 167 mutações (o catálogo tem **596**: 533 do motor e 63 comuns), todas pegas nas rodadas por filtro. **Falta:** repetir a rodada completa com as 596 a cada mudança de
+  corrigidos e hoje são pegos. Depois entraram 176 mutações (o catálogo tem **605**: 542 do motor e 63 comuns), todas pegas nas rodadas por filtro. **Falta:** repetir a rodada completa com as 605 a cada mudança de
   código e criar mutações para `main.c` e `layout.c` do 3DS.
 - ◐ **P0 – `make test SYS=3ds` e `make test` (todos os sistemas) verdes** e `python common/scripts/verifica-docs.py` limpo antes de cada commit; os
   **60 hashes de `docs/referencia/SHA256SUMS`** dos outros motores continuam iguais (nada em `common/` pode mudar o comportamento dos outros sistemas).
@@ -236,7 +240,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
   e os quatro modos de arredondamento): **cerca de 1.960 dos 2.332 programas são aleatórios.** Processamento de dados com deslocamento e flags, multiplicações de 64 bits, **VFP de precisão simples e dupla**
   (+ - * /, VMLA e família, VNMUL, comparações, NaN quieto e sinalizador com e sem DN, operações inválidas, conversões, VLDM e VSTM), **carga e gravação** (LDR/STR de byte, meia palavra e palavra, com sinal,
   imediato e registrador deslocado, três modos de índice, LDM/STM nos quatro modos, e o equivalente em Thumb), SIMD paralelo, saturação (QADD a QDSUB, SSAT/USAT com deslocamento e `asr #32`, 16 bits, Q pegajoso) e
-  **Thumb** (ALU, deslocamentos por registrador, soma e subtração, registradores altos). **Todos passam: o modelo e o motor concordam, nenhum defeito do motor apareceu.** Cada lote tem mutações (hoje 596 no
+  **Thumb** (ALU, deslocamentos por registrador, soma e subtração, registradores altos). **Todos passam: o modelo e o motor concordam, nenhum defeito do motor apareceu.** Cada lote tem mutações (hoje 605 no
   catálogo, 101 delas dos lotes). **Falta:** instruções de coprocessador e de sistema em escala, o restante do VFP (vetores com `LEN` e `STRIDE`, flush-to-zero com subnormais, `VCVT` com ponto fixo) e a comparação com o
   Azahar (por RPC: escrever o código na memória, executar, ler os registradores).
 - ☐ **P1 – Programas de teste de terceiros** (3DSX/CXI de domínio público, versões fixadas por SHA-256, baixados por `scripts/fetch-3ds-tests.sh`, nunca

@@ -200,6 +200,14 @@ heap linear (`0x15624500`): o motor tratava a dimensão de saída ao pé da letr
 e um teste que confere que nada é escrito depois da saída real). **O X agora roda 12.000 quadros sem parar** (digitando o nome, aparece a fala da porta e depois uma tela totalmente preta, a mesma classe do "3D preto"
 do Omega Ruby e do Alpha Sapphire).
 
+**O que se sabe da tela preta depois da porta (X, 5/11/2026; não resolvido).** O jogo está **vivo**: o `--trace` mostra leituras de 8 KiB do RomFS a cada ~25 quadros (o ritmo de uma música em streaming) e três leituras
+pequenas nos quadros 8.390 e 8.590 (200 de distância, no ritmo dos A); mas o motor **não recebe nenhum comando de GPU** nos quadros 9.501 a 12.000 (`--tempos`: GPU 0%, 16,6 ms por quadro), a tela fica toda preta e o X não aparece mais.
+A `ExHeader` do X diz processador ideal 0 e afinidade só no núcleo 0 (as threads no núcleo 0 estão certas). No quadro 9.000 a thread principal está no laço de polling do jogo (`0x1109FC`, chamando o callback
+`0x10D4DC`), e no 12.000 ela está em outro laço, em `0x3569CC`: `while (1) { cb = pool->callback; if (cb) cb(arg); }`, alcançado por desvios de erro de uma rotina que verifica um ponteiro nulo, um resultado negativo
+e um retorno zero (parece um caminho de asserção do jogo: "algo falhou, trava aqui"); uma thread de prioridade 51 (`t234`) nunca roda porque a principal gira. O que falhou, e em que serviço, **não foi achado**.
+Comandos de serviço sem implementação nessa fase: `fs:file 0x0808` (GetAttributes, 5 vezes), `fs:USER 0x080D`, `0x0861` e `0x0862`, `y2r:u 0x2B/0x2C`, `APT:U 0x43` e `0x4B`, `gsp::Gpu 0x16` e `0x0B`.
+Ferramentas para continuar: `PN_DUMP` e o `capstone` do venv (desmontar), `PN_WATCH` (quem escreve onde, inclusive o sistema), `--threads` e `--trace`.
+
 Medido em 3/11/2026 (executável real em modo sem janela, A a cada 200 quadros, 12.000 quadros em 8,5 minutos com o pool de threads): a abertura passa pela fala do Professor Sycamore, pela pintura emoldurada e por "We live together…", e **depois não mostra mais nenhuma caixa de texto**. O que se sabe:
 
 - A thread principal (prio 48) acorda uma vez por quadro (sincronizada pela thread 4, prio 26, que sinaliza o `ArbitrateAddress` a cada VBlank) e executa um quadro inteiro de lógica (~214 mil instruções, 13 mil endereços diferentes): o jogo **não está travado em espera**, está num estado de cena que não avança.

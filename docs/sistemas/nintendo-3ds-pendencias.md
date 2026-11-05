@@ -92,9 +92,11 @@ Recursos ainda **não implementados** em `pica.c`/`gpu.c` (cada um precisa de te
 - ◐ **P1 – Formatos de alvo de renderização** (RGBA8, RGB8, RGB565, RGB5A1, RGBA4 e profundidade 16/24/24+8) e **texturas HILO8, A4, L4, LA4 etc.** (5/11/2026): **ETC1 e ETC1A4 testados** contra um
   decodificador de referência escrito a partir da especificação do formato (64 tiles aleatórios de cada um, modos individual e diferencial, as duas orientações, as oito tabelas; 12 mutações): a textura
   desenhada dá os mesmos 64 pixels da mesma imagem em RGBA8; blocos do modo diferencial fora da faixa (base mais delta fora de 0 a 31) são proibidos pela especificação e o motor os trunca em 5 bits, sem
-  teste. Os demais formatos de textura (RGBA8 a A4) têm o teste de um pixel por formato (8x8, filtro mais próximo). **Falta:** os formatos de textura em larguras e alturas que não são múltiplas de 8 (e em
-  todos os alinhamentos de bloco), a conferência de todos os texels dos formatos que não são ETC1, a ordem de bytes do ETC1A4 (o alfa em nibbles, coluna por coluna, é a que o motor assume e nenhum
-  documento consultado confirma), e os alvos de renderização RGB8, RGB565, RGB5A1 e RGBA4 e a profundidade D16 e D24 (a escrita e a leitura de cada um).
+  teste. Os demais formatos de textura (RGBA8 a A4) têm o teste de um pixel por formato (8x8, filtro mais próximo). **Alvos de renderização** (5/11/2026): os cinco formatos de cor (RGBA8, RGB8, RGB5A1, RGB565, RGBA4) têm o
+  teste de onde cada campo cai nos bytes da memória, o RGB8 também o da leitura do destino, e a profundidade D16, D24 e D24S8 o da função "menor" com a gravação; **achados e corrigidos:** o RGB8 não era
+  tratado (era lido e gravado como 16 bits) e em D16 a profundidade lida replicava os bits e a do fragmento não (um empate virava "menor"); as 24 capturas dos 8 jogos não mudaram. **Falta:** os formatos de
+  textura em larguras e alturas que não são múltiplas de 8 (e em todos os alinhamentos de bloco), a conferência de todos os texels dos formatos que não são ETC1, a ordem de bytes do ETC1A4 (o alfa em nibbles,
+  coluna por coluna, é a que o motor assume e nenhum documento consultado confirma), o arredondamento da conversão para 5, 6 e 4 bits (o motor trunca) e o alvo em tamanhos que não são 8x8.
 - ☐ **P1 – Regras de rasterização do hardware** (cobertura em subpixel, convenção de topo/esquerda, recorte na janela de corte `scissor`, `viewport`,
   deslocamento de profundidade, cull, tira/leque/lista, índices de 8/16 bits, `Draw*` com ordem de atributos permutada). Medir contra o Azahar
   (renderizador de software dele serve de referência).
@@ -218,7 +220,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
 ## 6. Qualidade, testes e verificação (paridade com os outros motores)
 
 - ◐ **P0 – Rodada de mutação completa** (4/11/2026): repetida numa cópia do repositório com as 429 mutações de então (cerca de 4 horas): **424 pegas, 4 recusadas por texto desatualizado e 1 escape**; os cinco foram
-  corrigidos e hoje são pegos. Depois entraram 154 mutações (o catálogo tem **583**: 520 do motor e 63 comuns), todas pegas nas rodadas por filtro. **Falta:** repetir a rodada completa com as 583 a cada mudança de
+  corrigidos e hoje são pegos. Depois entraram 161 mutações (o catálogo tem **590**: 527 do motor e 63 comuns), todas pegas nas rodadas por filtro. **Falta:** repetir a rodada completa com as 590 a cada mudança de
   código e criar mutações para `main.c` e `layout.c` do 3DS.
 - ◐ **P0 – `make test SYS=3ds` e `make test` (todos os sistemas) verdes** e `python common/scripts/verifica-docs.py` limpo antes de cada commit; os
   **60 hashes de `docs/referencia/SHA256SUMS`** dos outros motores continuam iguais (nada em `common/` pode mudar o comportamento dos outros sistemas).
@@ -232,7 +234,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
   e os quatro modos de arredondamento): **cerca de 1.960 dos 2.332 programas são aleatórios.** Processamento de dados com deslocamento e flags, multiplicações de 64 bits, **VFP de precisão simples e dupla**
   (+ - * /, VMLA e família, VNMUL, comparações, NaN quieto e sinalizador com e sem DN, operações inválidas, conversões, VLDM e VSTM), **carga e gravação** (LDR/STR de byte, meia palavra e palavra, com sinal,
   imediato e registrador deslocado, três modos de índice, LDM/STM nos quatro modos, e o equivalente em Thumb), SIMD paralelo, saturação (QADD a QDSUB, SSAT/USAT com deslocamento e `asr #32`, 16 bits, Q pegajoso) e
-  **Thumb** (ALU, deslocamentos por registrador, soma e subtração, registradores altos). **Todos passam: o modelo e o motor concordam, nenhum defeito do motor apareceu.** Cada lote tem mutações (hoje 583 no
+  **Thumb** (ALU, deslocamentos por registrador, soma e subtração, registradores altos). **Todos passam: o modelo e o motor concordam, nenhum defeito do motor apareceu.** Cada lote tem mutações (hoje 590 no
   catálogo, 101 delas dos lotes). **Falta:** instruções de coprocessador e de sistema em escala, o restante do VFP (vetores com `LEN` e `STRIDE`, flush-to-zero com subnormais, `VCVT` com ponto fixo) e a comparação com o
   Azahar (por RPC: escrever o código na memória, executar, ler os registradores).
 - ☐ **P1 – Programas de teste de terceiros** (3DSX/CXI de domínio público, versões fixadas por SHA-256, baixados por `scripts/fetch-3ds-tests.sh`, nunca

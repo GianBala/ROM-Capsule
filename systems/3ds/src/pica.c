@@ -47,7 +47,14 @@ static uint8_t *phys(N3DS *n, uint32_t a, uint32_t len) { /* dados */
   /* Os registradores da GPU guardam endereços físicos, mas o Sun e o Moon os escrevem como endereço virtual linear (o heap linear deles passa de 0x18000000 porque a região do aplicativo
    * é maior que 64 MiB). Um endereço dentro da VRAM física (0x18000000, 6 MiB) é VRAM, mesmo que exista uma página virtual de mesmo número, quando cai FORA do heap linear do aplicativo
    * (VA_LINEAR mais o tamanho da região): no X, com 64 MiB, a textura do cômodo está em 0x181BF880 e, lida como virtual, vinha de uma região zerada do FCRAM (o cômodo saía ~100 vezes mais escuro). */
-  if (a >= 0x18000000u && a < 0x18000000u + VRAM_SIZE && a - VA_LINEAR >= n->app_region_size) { uint8_t *p = phys_raw(n, a, len); if (p) return p; }
+  if (a >= 0x18000000u && a < 0x18000000u + VRAM_SIZE) {
+    /* o Sun e o Moon usam como textura o alvo de renderização da conversa (0x18100000 e 0x18300000, em VRAM) e o heap linear deles também cobre esse número: um endereço dentro de um
+     * alvo que a GPU já usou é VRAM */
+    bool alvo = false;
+    if (n->gpu) for (int i = 0; i < n->gpu->rt_n; i++) if (a >= n->gpu->rt_lo[i] && a < n->gpu->rt_hi[i]) alvo = true;
+    if (alvo || a - VA_LINEAR >= n->app_region_size) { uint8_t *p = phys_raw(n, a, len); if (p) return p; }
+  }
+  if (n->trace_gpu && a >= 0x18000000u && a < 0x18000000u + VRAM_SIZE && mem_is_mapped(n, a)) { fprintf(stderr, "[amb] a=%08X len=%u (VRAM física ou virtual linear mapeado)", a, len); fputc(10, stderr); }
   if (a >= 0x14000000u && a < 0x1C000000u && mem_is_mapped(n, a)) return phys_raw(n, a + 0x0C000000u, len);
   return phys_raw(n, a, len);
 }
@@ -740,6 +747,15 @@ static uint32_t logic_op(int op, uint32_t s, uint32_t d) {
 
 typedef struct { uint8_t *color, *depth; uint32_t w, h; int cfmt, dfmt, cbytes; bool flip; } FB;
 
+/* guarda o intervalo de VRAM física de um alvo de renderização (cor ou profundidade) */
+static void rt_note(Pica *g, uint32_t lo, uint32_t len) {
+  if (lo < 0x18000000u || lo >= 0x18000000u + VRAM_SIZE || !len) return;
+  for (int i = 0; i < g->rt_n; i++) if (g->rt_lo[i] == lo) { if (lo + len > g->rt_hi[i]) g->rt_hi[i] = lo + len; return; }
+  int i = g->rt_n < 16 ? g->rt_n++ : 0; /* cheio: recomeça pelo primeiro */
+  g->rt_lo[i] = lo;
+  g->rt_hi[i] = lo + len;
+}
+
 static bool fb_setup(N3DS *n, Pica *g, FB *f) {
   uint32_t dim = g->regs[0x11E];
   f->w = dim & 0x7FF; f->h = ((dim >> 12) & 0x3FF) + 1;
@@ -751,6 +767,8 @@ static bool fb_setup(N3DS *n, Pica *g, FB *f) {
   f->color = phys_raw(n, cl, f->w * f->h * f->cbytes);
   int dbytes = f->dfmt == 0 ? 2 : f->dfmt == 2 ? 3 : 4;
   f->depth = phys_raw(n, dl, f->w * f->h * dbytes);
+  rt_note(g, cl, f->w * f->h * (uint32_t)f->cbytes);
+  rt_note(g, dl, f->w * f->h * (uint32_t)dbytes);
   return f->w && f->h && f->color;
 }
 

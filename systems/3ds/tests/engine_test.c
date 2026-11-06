@@ -2025,6 +2025,17 @@ static void test_services(void) {
     n->app_region_size = 80u << 20;
     px_run(n, &c, px);
     CHECK(px[0] == 77 && px[3] == 77, "pica: dentro do heap linear (região de 80 MiB) o endereço de 0x18050000 vale como virtual e a textura vem do FCRAM (%d %d)", px[0], px[3]);
+    /* ... salvo se o endereço está dentro de um alvo de renderização que a GPU já usou: então é VRAM (o Sun e o Moon usam como textura o alvo da janela da conversa) */
+    {
+      uint32_t marca[16] = {0x03009000, 0x11D | (0xFu << 16), (63u << 12) | 256, 0x11E | (0xFu << 16), 0, 0x117 | (0xFu << 16), 0, 0x228 | (0xFu << 16), 1, 0x22E | (0xFu << 16)};
+      static uint8_t lista[0x100] __attribute__((aligned(4096)));
+      mem_map(n, 0x0B080000u, lista, sizeof lista, PERM_R | PERM_W);
+      memcpy(lista, marca, sizeof marca);
+      pica_process_list(n, 0x0B080000u, sizeof marca);       /* alvo de cor 256x64 RGBA8 em 0x18048000 a 0x18058000: cobre a textura em 0x18050000 */
+      mem_unmap(n, 0x0B080000u, sizeof lista);
+    }
+    px_run(n, &c, px);
+    CHECK(px[0] == 200 && px[3] == 200, "pica: um endereço dentro de um alvo de renderização já usado é VRAM mesmo dentro do heap linear (%d %d)", px[0], px[3]);
     n->app_region_size = 64u << 20;
     memset(n->fcram + 0x4050000u, 0, 256);
     mem_unmap(n, 0x18050000u, sizeof colide);

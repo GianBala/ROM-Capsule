@@ -803,12 +803,19 @@ static void shade_fragment(N3DS *n, Pica *g, Worker *wk, const FB *fb, int x, in
   float is = 1.0f / s;
   p0 *= is; p1 *= is; p2 *= is;
 #define LERP(f) (p0 * a->f + p1 * b->f + p2 * c->f)
-  float col[4] = {LERP(col[0]), LERP(col[1]), LERP(col[2]), LERP(col[3])};
-  float t0[2] = {LERP(tc[0][0]), LERP(tc[0][1])}, t1[2] = {LERP(tc[1][0]), LERP(tc[1][1])}, t2[2] = {LERP(tc[2][0]), LERP(tc[2][1])};
+  /* só o que o combinador lê é interpolado: o atalho 1 (só a textura 0) não usa a cor, o 3 (só a cor) não usa textura e o caso geral só as unidades de textura em uso */
+  const int fast = g->tev_fast;
+  const bool need_col = fast != 1, need_t0 = fast == 1 || fast == 2 || (fast == 0 && (g->tex_used & 1)), need_t1 = fast == 0 && (g->tex_used & 2), need_t2 = fast == 0 && (g->tex_used & 4);
+  float col[4] = {0, 0, 0, 0}, t0[2] = {0, 0}, t1[2] = {0, 0}, t2[2] = {0, 0};
+  if (need_col) { col[0] = LERP(col[0]); col[1] = LERP(col[1]); col[2] = LERP(col[2]); col[3] = LERP(col[3]); }
+  if (need_t0) { t0[0] = LERP(tc[0][0]); t0[1] = LERP(tc[0][1]); }
+  if (need_t1) { t1[0] = LERP(tc[1][0]); t1[1] = LERP(tc[1][1]); }
+  if (need_t2) { t2[0] = LERP(tc[2][0]); t2[1] = LERP(tc[2][1]); }
   float lq[4], lv[3];
   if (g->light_on) { for (int k = 0; k < 4; k++) lq[k] = LERP(quat[k]); for (int k = 0; k < 3; k++) lv[k] = LERP(view[k]); }
 #undef LERP
-  C8 primary = {(uint8_t)(fminf(fmaxf(col[0], 0), 1) * 255 + 0.5f), (uint8_t)(fminf(fmaxf(col[1], 0), 1) * 255 + 0.5f), (uint8_t)(fminf(fmaxf(col[2], 0), 1) * 255 + 0.5f), (uint8_t)(fminf(fmaxf(col[3], 0), 1) * 255 + 0.5f)};
+  C8 primary = {0, 0, 0, 0};
+  if (need_col) primary = (C8){(uint8_t)(fminf(fmaxf(col[0], 0), 1) * 255 + 0.5f), (uint8_t)(fminf(fmaxf(col[1], 0), 1) * 255 + 0.5f), (uint8_t)(fminf(fmaxf(col[2], 0), 1) * 255 + 0.5f), (uint8_t)(fminf(fmaxf(col[3], 0), 1) * 255 + 0.5f)};
   C8 secondary = {0, 0, 0, 0}, pfrag = primary;
   if (g->light_on) {
     uint8_t lo[8];
@@ -824,12 +831,12 @@ static void shade_fragment(N3DS *n, Pica *g, Worker *wk, const FB *fb, int x, in
   uint32_t dcm = g->regs[0x107];
   /* estêncil */
   uint32_t st = g->regs[0x105];
-  uint8_t sold = 0;
-  uint32_t dold = fb_read_depth(fb, (uint32_t)x, (uint32_t)y, &sold);
-  int sref = (int)(int8_t)((st >> 16) & 255);
-  (void)sref;
-  uint32_t dnew = depth_to_int(fb, depth);
   bool sten_on = (st & 1) && fb->dfmt == 3;
+  bool wdepth = ((dcm >> 12) & 1) && (g->regs[0x115] & 2);
+  /* a profundidade só é lida com teste de profundidade ou de estêncil ligado e só é convertida se vai ser comparada ou escrita (a interface da tela de baixo não usa nenhum dos dois) */
+  uint8_t sold = 0;
+  uint32_t dold = (dcm & 1) || sten_on ? fb_read_depth(fb, (uint32_t)x, (uint32_t)y, &sold) : 0;
+  uint32_t dnew = (dcm & 1) || wdepth ? depth_to_int(fb, depth) : 0;
   bool spass = true;
   if (sten_on) spass = cmp_func((int)((st >> 4) & 7), ((st >> 16) & 255) & ((st >> 24) & 255), sold & ((st >> 24) & 255));
   uint32_t so = g->regs[0x106];
@@ -838,9 +845,8 @@ static void shade_fragment(N3DS *n, Pica *g, Worker *wk, const FB *fb, int x, in
   if (dcm & 1) dpass = cmp_func((int)((dcm >> 4) & 7), dnew, dold);
   if (sten_on && !dpass) { fb_write_depth(fb, (uint32_t)x, (uint32_t)y, 0, sten_mask(sold, stencil_op_apply((int)((so >> 4) & 7), sold, (int)((st >> 16) & 255)), st), false, true); return; }
   if (!dpass) return;
-  bool wdepth = ((dcm >> 12) & 1) && (g->regs[0x115] & 2) && (dcm & 1 || 1);
   bool wsten = sten_on && (g->regs[0x115] & 1);
-  fb_write_depth(fb, (uint32_t)x, (uint32_t)y, dnew, sten_on ? sten_mask(sold, stencil_op_apply((int)((so >> 8) & 7), sold, (int)((st >> 16) & 255)), st) : sold, wdepth, wsten);
+  if (wdepth || wsten) fb_write_depth(fb, (uint32_t)x, (uint32_t)y, dnew, sten_on ? sten_mask(sold, stencil_op_apply((int)((so >> 8) & 7), sold, (int)((st >> 16) & 255)), st) : sold, wdepth, wsten);
   if ((g->regs[0x113] & 0xF) == 0) return;
   if (g->blend_std && ((g->regs[0x107] >> 8) & 15) == 15) { /* mistura padrão com a máscara de cor cheia */
     if (frag.a == 0) { wk->frags++; return; }  /* transparente: o pixel não muda (a profundidade já foi escrita acima) */

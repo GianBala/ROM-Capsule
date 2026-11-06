@@ -4,7 +4,8 @@
  *   - PN_TMP: pasta dos arquivos temporários dos testes ("build/tmp/", relativa à raiz do projeto, que é onde `make test` roda os testes; o Makefile a cria);
  *   - setenv/unsetenv, mkdir de dois argumentos, geteuid, mkdtemp;
  *   - socketpair: um par de sockets Unix conectados (AF_UNIX, SOCK_STREAM, não bloqueantes), do mesmo jeito que common/src/link.c abre a conexão no Windows;
- *   - PN_DIR_PERMS: 0 no Windows (chmod não impede criar arquivos numa pasta), 1 no Linux; os testes de "pasta sem permissão" só valem onde é 1. */
+ *   - pn_dir_lock/pn_dir_unlock: uma pasta que não aceita arquivos novos (chmod no Linux, ACL de negação com icacls no Windows);
+ *   - PN_DIR_PERMS: 0 no Windows, 1 no Linux; só o teste da pasta XDG_RUNTIME_DIR com modo 0700 (link_test) depende dele. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,7 +22,7 @@
 #include <unistd.h>
 
 #define PN_TMP "build/tmp/"
-#define PN_DIR_PERMS 0
+#define PN_DIR_PERMS 0 /* só a pasta do ponto de encontro (XDG_RUNTIME_DIR, modo 0700) do link_test; "pasta sem escrita" funciona nos dois (pn_dir_lock) */
 #undef SOCK_SEQPACKET
 #define SOCK_SEQPACKET SOCK_STREAM
 #define SOCK_NONBLOCK 0 /* o pn_socketpair já devolve os dois lados não bloqueantes */
@@ -86,6 +87,19 @@ static inline int pn_socketpair(int domain, int type, int proto, int sv[2]) {
   return 0;
 }
 #define socketpair pn_socketpair
+
+/* Pasta que não aceita arquivos novos (e volta ao normal): no Windows, uma ACE de negação de "gravar dados" e "acrescentar" para Todos (icacls);
+ * o dono ainda pode refazer a ACL, então a pasta pode ser apagada depois. No Linux, chmod. */
+static inline int pn_dir_acl(const char *dir, const char *fmt) {
+  char w[300], c[700];
+  size_t i = 0;
+  for (; dir[i] && i + 1 < sizeof w; i++) w[i] = dir[i] == '/' ? '\\' : dir[i];
+  w[i] = 0;
+  snprintf(c, sizeof c, fmt, w);
+  return system(c);
+}
+static inline int pn_dir_lock(const char *dir) { return pn_dir_acl(dir, "icacls \"%s\" /deny *S-1-1-0:(WD,AD) >nul 2>&1"); }
+static inline int pn_dir_unlock(const char *dir) { return pn_dir_acl(dir, "icacls \"%s\" /remove:d *S-1-1-0 >nul 2>&1"); }
 #else
 #include <fcntl.h>
 #include <sys/socket.h>
@@ -96,4 +110,6 @@ static inline int pn_socketpair(int domain, int type, int proto, int sv[2]) {
 #define PN_TMP "/tmp/"
 #define PN_DIR_PERMS 1
 #define PN_SOCK_CLOSE(fd) close(fd)
+static inline int pn_dir_lock(const char *dir) { return chmod(dir, 0500); }
+static inline int pn_dir_unlock(const char *dir) { return chmod(dir, 0700); }
 #endif

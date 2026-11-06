@@ -1245,21 +1245,21 @@ int main(void) {
     CHECK(BYTES(orig1, cp) == 0x4000 && BYTES(orig, cp) == sizeof odd, "uma segunda cópia vai para .orig1: nenhuma cópia anterior é sobrescrita");
     CHECK(ODD_LOAD(odd, 0x8000) && !a.warn[0], "um save do tamanho certo abre sem aviso");
     CHECK(ODD_LOAD(odd, 0) && !a.warn[0], "um arquivo vazio abre sem aviso (é um save novo)");
-    if (PN_DIR_PERMS && geteuid() != 0) {
+    if (geteuid() != 0) {
       char dir[160], sav[200];
       snprintf(dir, sizeof dir, PN_TMP GAME_BIN "_ro_%d", (int)getpid());
       mkdir(dir, 0700);
       snprintf(sav, sizeof sav, "%s/x.sav", dir);
       f = fopen(sav, "wb"); fwrite(odd, 1, sizeof odd, f); fclose(f);
-      chmod(dir, 0500); /* a pasta não aceita a cópia */
+      pn_dir_lock(dir); /* a pasta não aceita a cópia */
       gba_free(&a);
       CHECK(gba_load(&a, romf, sav) && !a.sav_path[0] && strstr(a.warn, "sem gravar"), "sem poder guardar a cópia, o jogo roda sem gravar e o usuário é avisado");
       a.save[0] = 0x43; a.save_dirty = true; gba_save(&a);
       CHECK(!a.save_failed && !a.save_dirty && BYTES(sav, tmp) == sizeof odd && !memcmp(tmp, odd, sizeof odd), "...e o arquivo original não é tocado");
-      chmod(dir, 0700);
+      pn_dir_unlock(dir);
       snprintf(lk, sizeof lk, "%s/x.sav.lock", dir); remove(lk); remove(sav);
       rmdir(dir);
-    } else puts("ignorado: pasta sem permissão de escrita (chmod) não existe no Windows");
+    }
     gba_free(&a);
 #undef ODD_LOAD
 #undef BYTES

@@ -4,8 +4,9 @@ Uso: common/scripts/mutation-check.py <sistema> [padrão]   (gb, gbc, gba, nds o
 As mutações vêm de systems/<sistema>/mutations.py e de common/mutations.py (arquivos comuns; rodam contra a suíte de cada sistema).
 Cada defeito é uma troca de texto exata (precisa aparecer uma única vez); se o texto mudar, a mutação é recusada em vez de passar
 em silêncio. O arquivo "src/<x>" vale para systems/<sistema>/src/<x> ou, se não existir lá, common/src/<x>.
+MUT_MAKE_ARGS (opcional) acrescenta argumentos ao make, por exemplo SDL="..." onde não há pkg-config (Windows).
 Resultado: "pego" (algum teste falhou ou o build quebrou) ou "ESCAPOU"."""
-import importlib.util, os, re, shutil, subprocess, sys, tempfile
+import importlib.util, os, re, shlex, shutil, subprocess, sys, tempfile
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if len(sys.argv) < 2 or sys.argv[1] not in ("gb", "gbc", "gba", "nds", "3ds"):
@@ -40,13 +41,14 @@ def copia(d):
     shutil.copytree(f"{RAIZ}/common", f"{d}/common", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copytree(f"{RAIZ}/systems/{sis}", f"{d}/systems/{sis}", ignore=shutil.ignore_patterns("__pycache__"))
     os.makedirs(f"{d}/Pokemon-{ref}")
+    os.makedirs(f"{d}/build/tmp", exist_ok=True) # pasta dos arquivos temporários dos testes (common/tests/testcompat.h)
     for f in ("game.conf", "icon.h"):
         shutil.copy(f"{RAIZ}/Pokemon-{ref}/{f}", f"{d}/Pokemon-{ref}/{f}")
 
 
 def compila_e_roda(d):
     """(compilou, resultados dos testes; None = travou)"""
-    b = run(["make", "-s", f"SYS={sis}"] + [f"build/{sis}/{a}" for a in alvos], d)
+    b = run(["make", "-s", f"SYS={sis}"] + shlex.split(os.environ.get("MUT_MAKE_ARGS", "")) + [f"build/{sis}/{a}" for a in alvos], d)
     if b.returncode != 0:
         return False, []
     return True, [run([os.path.join(d, "build", sis, a)], d, 120) for a in alvos] # caminho absoluto: no Windows um relativo seria resolvido contra o diretório do próprio script, e rodaria o binário errado

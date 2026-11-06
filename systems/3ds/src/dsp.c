@@ -2,8 +2,9 @@
  * A cada 160 amostras (32728,5 Hz, uns 4,9 ms) o "DSP" lê a região atual (a de contador de quadros maior), aplica o que o jogo mudou (cada campo
  * tem a sua flag de "sujo"), gera 160 amostras de cada uma das 24 fontes (PCM8, PCM16 e ADPCM, fila de buffers, laços, interpolação linear), mistura
  * com os ganhos, aplica o volume mestre e escreve o estado e as amostras na outra região, cujo contador sobe para a frente do da atual.
- * O layout das estruturas e o protocolo vêm da documentação pública (3dbrew: DSP Memory Region) e de medições do que os jogos escrevem. Os efeitos
- * (eco e reverberação), o compressor e os filtros de superfície não estão implementados: as fontes saem sem efeito. */
+ * O layout das estruturas e o protocolo vêm da documentação pública (3dbrew: DSP Memory Region) e de medições do que os jogos escrevem. Os filtros
+ * de cada fonte (um polo e biquad) estão feitos; os efeitos (eco e reverberação) e o compressor não: eles recebem som pelos barramentos auxiliares e,
+ * nos 6.000 primeiros quadros dos 8 jogos, nenhuma fonte tem ganho neles (dsp_report, PN_DSPSTAT). */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,7 +18,7 @@ enum { O_FRAME = 0x7FFE, O_CFG = 0x3D24, O_STATUS = 0x0D00, O_ADPCM = 0x4F24, O_
 enum { CFG_SIZE = 192, STATUS_SIZE = 12, ADPCM_SIZE = 32, BUF_SIZE = 20 };
 /* bits de "sujo" da configuração de uma fonte */
 enum { D_FORMAT = 1u << 0, D_CHANNELS = 1u << 1, D_ADPCM_COEF = 1u << 2, D_PARTIAL_EMB = 1u << 3, D_PARTIAL_RESET = 1u << 4, D_ENABLE = 1u << 16, D_INTERP = 1u << 17, D_RATE = 1u << 18,
-       D_QUEUE = 1u << 19, D_LOOP = 1u << 20, D_PLAYPOS = 1u << 21, D_GAIN0 = 1u << 25, D_GAIN1 = 1u << 26, D_GAIN2 = 1u << 27, D_SYNC = 1u << 28, D_RESET = 1u << 29, D_EMBEDDED = 1u << 30 };
+       D_QUEUE = 1u << 19, D_LOOP = 1u << 20, D_PLAYPOS = 1u << 21, D_FILT_EN = 1u << 22, D_FILT_SIMPLE = 1u << 23, D_FILT_BIQUAD = 1u << 24, D_GAIN0 = 1u << 25, D_GAIN1 = 1u << 26, D_GAIN2 = 1u << 27, D_SYNC = 1u << 28, D_RESET = 1u << 29, D_EMBEDDED = 1u << 30 };
 
 typedef struct { uint32_t paddr, len; uint8_t ps; int16_t yn1, yn2; bool adpcm_dirty, looping; uint16_t id; bool from_queue, has_played; uint32_t start_pos; } DBuf; /* from_queue: veio da fila (e não do buffer embutido); has_played: já tocou uma vez (a repetição de um laço) */
 
@@ -37,6 +38,10 @@ typedef struct {
   double phase;
   const uint8_t *mem;             /* dados do buffer atual no host */
   int16_t dec[2][14]; int dec_n, dec_k; /* amostras ADPCM decodificadas do quadro atual */
+  uint16_t filt_en;               /* filtros ligados (+58 da configuração): bit 0 o simples (um polo, Q15), bit 1 o biquad (Q14) */
+  int16_t sf_b0, sf_a1;           /* simples (+60 e +62): y = (b0 * x + a1 * y1) >> 15 */
+  int16_t bq[5];                  /* biquad (+64 a +72), nesta ordem na memória: a2, a1, b2, b1, b0; y = (b0 * x + b1 * x1 + b2 * x2 + a1 * y1 + a2 * y2) >> 14 */
+  int32_t sf_y1[2], bq_x1[2], bq_x2[2], bq_y1[2], bq_y2[2]; /* o estado de cada canal */
 } Src;
 
 typedef struct Dsp Dsp;
@@ -44,6 +49,8 @@ struct Dsp {
   Src src[NSRC];
   int16_t ring[2 * 32768];
   uint32_t rpos, wpos;
+  /* medição do que os jogos usam e o DSP não faz (dsp_report): quantas vezes cada bit "sujo" da configuração geral e da de uma fonte veio ligado, e as fontes ativas com ganho nos barramentos auxiliares */
+  uint64_t st_ticks, st_cfg_bit[32], st_src_bit[32], st_active, st_aux1, st_aux2, st_filt[4]; /* st_filt: o campo de filtros ligados (bit 0 simples, bit 1 biquad) quando a configuração do filtro veio suja */
 };
 
 static uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }
@@ -114,6 +121,8 @@ static DBuf parse_buf(const uint8_t *p) { /* 20 bytes: endereço, amostras, ADPC
 static void parse_config(N3DS *n, Src *s, uint8_t *cfg, const uint8_t *coef) {
   uint32_t d = rd32(cfg);
   if (!d) return;
+  for (int b = 0; b < 32; b++) if (d & (1u << b)) n->dsp->st_src_bit[b]++;
+  if (d & (1u << 22)) n->dsp->st_filt[rd16(cfg + 58) & 3]++;
   if (n->trace_services && getenv("DSPDUMP") && (d & D_ENABLE)) { fprintf(stderr, "[dsp] cfg sujo=%08X:", d); for (int i = 0; i < 192; i += 4) fprintf(stderr, " %08X", rd32(cfg + i)); fputc(10, stderr); }
   if (d & D_RESET) src_reset(s);
   if (d & D_ENABLE) { s->enabled = rd16(cfg + 160) != 0; if (n->trace_services) fprintf(stderr, "[dsp] fonte %d: %s (formato %04X)", (int)(((cfg - (n->dspram + (cfg >= n->dspram + REG1 ? REG1 : REG0))) - O_CFG) / CFG_SIZE), s->enabled ? "ligada" : "desligada", rd16(cfg + 180)), fputc(10, stderr); }
@@ -125,6 +134,9 @@ static void parse_config(N3DS *n, Src *s, uint8_t *cfg, const uint8_t *coef) {
     s->codec = (f >> 2) & 3;
   }
   if (d & D_ADPCM_COEF) for (int i = 0; i < 16; i++) s->coef[i] = (int16_t)rd16(coef + 2 * i);
+  if (d & D_FILT_EN) s->filt_en = rd16(cfg + 58) & 3;
+  if (d & D_FILT_SIMPLE) { s->sf_b0 = (int16_t)rd16(cfg + 60); s->sf_a1 = (int16_t)rd16(cfg + 62); }
+  if (d & D_FILT_BIQUAD) for (int i = 0; i < 5; i++) s->bq[i] = (int16_t)rd16(cfg + 64 + 2 * i);
   for (int g = 0; g < 3; g++) if (d & (D_GAIN0 << g)) for (int i = 0; i < 4; i++) s->gain[g][i] = rdf(cfg + 4 + 16 * g + 4 * i);
   if (d & D_SYNC) s->sync_count = rd16(cfg + 162);
   uint32_t play_pos = (d & D_PLAYPOS) ? rd32d(cfg + 164) : 0;
@@ -210,9 +222,31 @@ static bool next_sample(N3DS *n, Src *s, int16_t out[2]) {
   return true;
 }
 
+static int32_t clamp16(int64_t v) { return v > 32767 ? 32767 : v < -32768 ? -32768 : (int32_t)v; }
+
+/* Os dois filtros de uma fonte, aplicados a cada canal depois da interpolação e antes dos ganhos: primeiro o simples, depois o biquad. Os formatos vêm do que os jogos escrevem (Sun e Moon
+ * ligam os dois numa fonte): no simples b0 + a1 dá 32767 (ganho 1 em frequência zero, ou seja, Q15, um passa-baixas de uns 1,9 kHz); no biquad o numerador é (g, -2g, g) e a1 passa de 1,9 (só
+ * cabe em Q14), um passa-altas de uns 230 Hz com polos estáveis. A ordem dos dois e o arredondamento (deslocamento aritmético, saída presa em 16 bits) não foram comparados com o Azahar. */
+static void filter_sample(Src *s, int32_t x[2]) {
+  for (int c = 0; c < 2; c++) {
+    int32_t v = x[c];
+    if (s->filt_en & 1) { v = clamp16(((int64_t)s->sf_b0 * v + (int64_t)s->sf_a1 * s->sf_y1[c]) >> 15); s->sf_y1[c] = v; }
+    if (s->filt_en & 2) {
+      int64_t acc = (int64_t)s->bq[4] * v + (int64_t)s->bq[3] * s->bq_x1[c] + (int64_t)s->bq[2] * s->bq_x2[c] + (int64_t)s->bq[1] * s->bq_y1[c] + (int64_t)s->bq[0] * s->bq_y2[c];
+      int32_t y = clamp16(acc >> 14);
+      s->bq_x2[c] = s->bq_x1[c]; s->bq_x1[c] = v; s->bq_y2[c] = s->bq_y1[c]; s->bq_y1[c] = y;
+      v = y;
+    }
+    x[c] = v;
+  }
+}
+
 /* gera TICK_SAMPLES amostras estéreo da fonte para a mistura principal e as duas auxiliares (só a principal é usada) */
 static void generate(N3DS *n, Src *s, int32_t mix[TICK_SAMPLES][2]) {
   if (!s->enabled) return;
+  n->dsp->st_active++;
+  for (int c = 0; c < 4; c++) { if (s->gain[1][c] != 0.0f) { n->dsp->st_aux1++; break; } }
+  for (int c = 0; c < 4; c++) { if (s->gain[2][c] != 0.0f) { n->dsp->st_aux2++; break; } }
   bool ending = false;
   for (int i = 0; i < TICK_SAMPLES; i++) {
     while (s->phase >= 1.0) {
@@ -222,6 +256,7 @@ static void generate(N3DS *n, Src *s, int32_t mix[TICK_SAMPLES][2]) {
     }
     float t = (float)s->phase;
     float l = (float)s->s0[0] + ((float)s->s1[0] - (float)s->s0[0]) * t, r = (float)s->s0[1] + ((float)s->s1[1] - (float)s->s0[1]) * t;
+    if (s->filt_en) { int32_t x[2] = {(int32_t)lroundf(l), (int32_t)lroundf(r)}; filter_sample(s, x); l = (float)x[0]; r = (float)x[1]; }
     mix[i][0] += (int32_t)(l * s->gain[0][0] + r * s->gain[0][2]);
     mix[i][1] += (int32_t)(l * s->gain[0][1] + r * s->gain[0][3]);
     s->phase += s->rate > 0 ? s->rate : 1.0f;
@@ -242,6 +277,8 @@ void dsp_tick(N3DS *n) {
    * fontes; o jogo respondia a cada dois ticks e perdia os avisos de troca de buffer, e a música em AAC do X e do Y parava). */
   static int32_t mix[TICK_SAMPLES][2];
   memset(mix, 0, sizeof mix);
+  d->st_ticks++;
+  { uint32_t cd = rd32(rd + O_DSPCFG); for (int b = 0; b < 32; b++) if (cd & (1u << b)) d->st_cfg_bit[b]++; }
   for (int i = 0; i < NSRC; i++) {
     Src *s = &d->src[i];
     parse_config(n, s, rd + O_CFG + CFG_SIZE * i, rd + O_ADPCM + ADPCM_SIZE * i);
@@ -290,3 +327,19 @@ int n3ds_take_audio(N3DS *n, int16_t *out, int max_frames) {
 }
 
 void dsp_free(N3DS *n) { free(n->dsp); n->dsp = NULL; }
+
+/* o que o jogo pediu ao DSP além da mistura principal: bits "sujos" da configuração geral e das fontes (por bit, em quantas leituras vieram ligados) e fontes ativas com ganho nos
+ * dois barramentos auxiliares e os filtros ligados (campo em +58 da configuração da fonte); os efeitos (bits 8 a 13 da configuração geral: mixers auxiliares, atraso e reverberação) não são feitos */
+void dsp_report(const N3DS *n, FILE *f) {
+  const Dsp *d = n->dsp;
+  if (!d) { fprintf(f, "dsp: nunca rodou\n"); return; }
+  fprintf(f, "dsp: %llu ticks, fontes ativas %llu (com ganho no auxiliar 1: %llu, no 2: %llu)\n", (unsigned long long)d->st_ticks, (unsigned long long)d->st_active, (unsigned long long)d->st_aux1, (unsigned long long)d->st_aux2);
+  fprintf(f, "dsp: configuração geral, bits sujos:");
+  for (int b = 0; b < 32; b++) if (d->st_cfg_bit[b]) fprintf(f, " %d=%llu", b, (unsigned long long)d->st_cfg_bit[b]);
+  fputc(10, f);
+  fprintf(f, "dsp: configuração das fontes, bits sujos:");
+  for (int b = 0; b < 32; b++) if (d->st_src_bit[b]) fprintf(f, " %d=%llu", b, (unsigned long long)d->st_src_bit[b]);
+  fputc(10, f);
+  fprintf(f, "dsp: filtros ligados (campo em +58) quando a configuração dos filtros veio suja: nenhum=%llu simples=%llu biquad=%llu os dois=%llu", (unsigned long long)d->st_filt[0], (unsigned long long)d->st_filt[1], (unsigned long long)d->st_filt[2], (unsigned long long)d->st_filt[3]);
+  fputc(10, f);
+}

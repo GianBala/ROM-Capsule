@@ -261,6 +261,7 @@ static int headless(N3DS *n, int frames, Press *p, int np, Touch *t, int nt, Sho
   free(tf); free(tg); free(tdsp);
   fprintf(stderr, "ran %llu frames, pc=%08X exited=%d\n", (unsigned long long)n->frames, n->thread[0].used ? n->thread[0].cpu.r[15] : 0, n->exited ? 1 : 0);
   svc_miss_report(n, stderr);
+  if (getenv("PN_DSPSTAT")) dsp_report(n, stderr);
   int rc = 0;
   if (sc) {
     script_report(sc, stdout);

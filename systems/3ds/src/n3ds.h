@@ -319,7 +319,7 @@ Thread *kernel_current(Cpu *c);
 enum { SVC_NONE = 0, SVC_SRV, SVC_APT, SVC_GSP, SVC_HID, SVC_FS, SVC_CFG, SVC_PTM, SVC_DSP, SVC_LDR, SVC_STUB, SVC_FSFILE, SVC_FRD, SVC_FSDIR, SVC_Y2R, SVC_ERRF, SVC_COUNT };
 void services_init(N3DS *n);
 void y2r_request(Cpu *c, KObj *s, uint32_t *cmd); void y2r_free(N3DS *n); /* y2r.c */
-void dsp_tick(N3DS *n); void dsp_free(N3DS *n); /* dsp.c */
+void dsp_tick(N3DS *n); void dsp_free(N3DS *n); void dsp_report(const N3DS *n, FILE *f); /* dsp.c */
 #define AUDIO_TICK_CYCLES 1310703u /* ARM11_HZ * 160 / 32728,5 */
 typedef struct { const char *path; const uint8_t *data; uint64_t size; } RomfsSrc; /* romfs_build.c */
 uint8_t *romfs_build(const RomfsSrc *files, int count, uint32_t *size_out);

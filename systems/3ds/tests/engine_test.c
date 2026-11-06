@@ -3340,6 +3340,57 @@ static void test_services(void) {
       CHECK(DSPR(t4 ? 0 : 1)[0x0D00 + 12 * 4] == 0, "dsp: o bit de reset desliga a fonte que tocava");
       CHECK(DSPR(t4 ? 0 : 1)[0x0D00 + 12 * 3] == 0, "dsp: um buffer novo não religa uma fonte que acabou (só o bit de ligar)");
     }
+    /* filtros por fonte (os formatos vêm do que o Sun escreve, medido: veja dsp.c): o simples é Q15 (b0 + a1 = 32767) e o biquad Q14 (a2, a1, b2, b1, b0). O modelo é a recorrência escrita aqui, e há
+     * propriedades que não dependem do código: com entrada constante o passa-baixas converge para ela e o passa-altas (numerador g, -2g, g) vai a zero. Cada caso religa a fonte 20 (nenhum outro teste a usa, e o filtro de uma fonte não some sozinho) com o bit de reset. */
+    {
+      struct { uint16_t en; int16_t b0, a1, bq[5]; bool dc; } fc[6] = {
+        {1, 10532, 22235, {0, 0, 0, 0, 0}, false}, {2, 0, 0, {-15410, 31749, 14997, -29994, 14997}, false},
+        {3, 10532, 22235, {-15410, 31749, 14997, -29994, 14997}, false}, {0, 10532, 22235, {-15410, 31749, 14997, -29994, 14997}, false},
+        {1, 10532, 22235, {0, 0, 0, 0, 0}, true}, {2, 0, 0, {-15410, 31749, 14997, -29994, 14997}, true}};
+      #define CL16(v) ((v) > 32767 ? 32767 : (v) < -32768 ? -32768 : (int32_t)(v))
+      for (int k = 0; k < 6; k++) {
+        int16_t in[160];
+        for (int i = 0; i < 160; i++) in[i] = fc[k].dc ? 8000 : (int16_t)(((i * 7919) % 20001) - 10000);
+        memcpy(n->fcram + 0x113000, in, sizeof in);
+        uint16_t ca = (uint16_t)(DSPR(0)[0x7FFE] | (DSPR(0)[0x7FFF] << 8)), cb = (uint16_t)(DSPR(1)[0x7FFE] | (DSPR(1)[0x7FFF] << 8));
+        int tg = ca > cb ? 1 : 0;
+        uint16_t nc = (uint16_t)((tg ? ca : cb) + 1);
+        uint8_t *rg = DSPR(tg);
+        memcpy(rg + 0x7FFE, &nc, 2);
+        uint8_t *cf = rg + 0x3D24 + 192 * 20;
+        memset(cf, 0, 192);
+        uint32_t dirty = (1u << 16) | (1u << 25) | (1u << 30) | (1u << 0) | (1u << 18) | (1u << 22) | (1u << 23) | (1u << 24) | (1u << 29);
+        uint16_t en = 1, fmt = (uint16_t)(1 | (1 << 2)), id = (uint16_t)(60 + k);
+        memcpy(cf, &dirty, 4); memcpy(cf + 4, gone, 16); memcpy(cf + 52, &rate, 4);
+        memcpy(cf + 160, &en, 2); memcpy(cf + 180, &fmt, 2); memcpy(cf + 190, &id, 2);
+        w32d(cf + 172, 0x20113000u); w32d(cf + 176, 160);
+        memcpy(cf + 58, &fc[k].en, 2); memcpy(cf + 60, &fc[k].b0, 2); memcpy(cf + 62, &fc[k].a1, 2); memcpy(cf + 64, fc[k].bq, 10);
+        dsp_tick(n);
+        const uint8_t *o = DSPR(tg ? 0 : 1) + 0x0A80;
+        int32_t sy = 0, x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+        int bad = -1;
+        int16_t last = 0;
+        for (int i = 0; i < 160; i++) {
+          int32_t v = i ? in[i - 1] : 0;                 /* a interpolação atrasa uma amostra */
+          if (fc[k].en & 1) { int64_t a = ((int64_t)fc[k].b0 * v + (int64_t)fc[k].a1 * sy) >> 15; v = CL16(a); sy = v; }
+          if (fc[k].en & 2) {
+            int64_t a = ((int64_t)fc[k].bq[4] * v + (int64_t)fc[k].bq[3] * x1 + (int64_t)fc[k].bq[2] * x2 + (int64_t)fc[k].bq[1] * y1 + (int64_t)fc[k].bq[0] * y2) >> 14;
+            int32_t y = CL16(a);
+            x2 = x1; x1 = v; y2 = y1; y1 = y; v = y;
+          }
+          int16_t got; memcpy(&got, o + 2 * i, 2);
+          if (got != v && bad < 0) bad = i;
+          last = got;
+        }
+        CHECK(bad < 0, "dsp: filtros (ligados=%u, caso %d) seguem a recorrência (primeira diferença na amostra %d)", (unsigned)fc[k].en, k, bad);
+        if (k == 3) { int16_t s5, s6; memcpy(&s5, o + 2 * 5, 2); memcpy(&s6, o + 2 * 6, 2); CHECK(s5 == in[4] && s6 == in[5], "dsp: com os filtros desligados os coeficientes escritos não mudam o som (%d, %d)", s5, s6); }
+        if (k == 4) CHECK(last > 7900 && last <= 8000, "dsp: o filtro simples deixa a entrada constante passar (ganho 1 em frequência zero): %d", last);
+        if (k == 5) CHECK(last > -500 && last < 500, "dsp: o biquad passa-altas zera a entrada constante: %d", last);
+      }
+      #undef CL16
+      dsp_tick(n);                                      /* a última amostra do último caso sai no tick seguinte: tira-a daqui para não entrar na conta dos testes que vêm depois */
+      { int16_t tmp[2 * 4096]; while (n3ds_take_audio(n, tmp, 4096) > 0) {} }
+    }
     #undef DSPR
   }
 

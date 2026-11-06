@@ -42,6 +42,12 @@ static inline int setenv(const char *k, const char *v, int overwrite) {
 }
 static inline int unsetenv(const char *k) { return _putenv_s(k, ""); } /* valor vazio remove a variável do ambiente do processo */
 static inline int geteuid(void) { return 1000; }
+static inline void *memmem(const void *h, size_t hl, const void *n, size_t nl) { /* extensão GNU, ausente no MinGW */
+  if (!nl) return (void *)h;
+  for (size_t i = 0; i + nl <= hl; i++)
+    if (!memcmp((const char *)h + i, n, nl)) return (char *)h + i;
+  return NULL;
+}
 static inline char *mkdtemp(char *tmpl) {
   if (_mktemp_s(tmpl, strlen(tmpl) + 1) != 0 || _mkdir(tmpl) != 0) return NULL;
   return tmpl;

@@ -1997,6 +1997,30 @@ static void test_services(void) {
     CHECK(ruins == 0, "pica: o recorte desligado, só dentro e só fora desenham os pixels certos do retângulo (%d de %d pixels errados)", ruins, total);
   }
 
+  /* ---- pica: o endereço de textura dentro da VRAM física é VRAM mesmo que exista uma página virtual com o mesmo número (o X tem a textura do cômodo em 0x181BF880 e a lia do FCRAM zerado) */
+  {
+    static const int D0[4] = {0, 0, 0, 0};
+    static uint8_t colide[0x1000] __attribute__((aligned(4096)));
+    mem_map(n, 0x18050000u, colide, sizeof colide, PERM_R | PERM_W); /* o endereço virtual 0x18050000 existe: a textura (física 0x18050000) pode ser lida errado como linear */
+    uint8_t tex[256];
+    memset(tex, 200, sizeof tex);
+    PxCfg c;
+    uint8_t px[4];
+    px_base(&c, D0, D0);
+    c.st[0][0] = 0x00030003u;                                                /* o estágio 0 só repassa a textura 0 */
+    c.texdata = tex; c.texlen = sizeof tex; c.texfmt = 0; c.texw = 8; c.texh = 8; c.tcmap = true; c.tcoff = 0; c.tcscale = 1; c.texparam = 0;
+    px_run(n, &c, px);
+    CHECK(px[0] == 200 && px[3] == 200, "pica: a textura em endereço da VRAM física é lida da VRAM e não do FCRAM mesmo com uma página virtual de mesmo número (%d %d)", px[0], px[3]);
+    /* com a região do aplicativo maior (80 MiB, como no Sun e no Moon) o mesmo endereço está DENTRO do heap linear e vale o virtual mapeado, que aponta para o FCRAM */
+    memset(n->fcram + 0x4050000u, 77, 256);
+    n->app_region_size = 80u << 20;
+    px_run(n, &c, px);
+    CHECK(px[0] == 77 && px[3] == 77, "pica: dentro do heap linear (região de 80 MiB) o endereço de 0x18050000 vale como virtual e a textura vem do FCRAM (%d %d)", px[0], px[3]);
+    n->app_region_size = 64u << 20;
+    memset(n->fcram + 0x4050000u, 0, 256);
+    mem_unmap(n, 0x18050000u, sizeof colide);
+  }
+
   /* ---- pica: os modos de borda da textura (prender na borda, cor de borda, repetir e espelhar), nos dois eixos, com a amostragem do vizinho mais próximo: uma textura 8x8 em que o vermelho
    * diz a coluna e o verde a linha do texel, lida com coordenadas de -1 a 2 (o pixel X do alvo cai no texel -7, -4, -1, 2, 5, 8, 11 e 14) */
   {

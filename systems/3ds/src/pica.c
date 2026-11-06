@@ -44,6 +44,10 @@ static uint8_t *phys_raw(N3DS *n, uint32_t pa, uint32_t len) {
   return NULL;
 }
 static uint8_t *phys(N3DS *n, uint32_t a, uint32_t len) { /* dados */
+  /* Os registradores da GPU guardam endereços físicos, mas o Sun e o Moon os escrevem como endereço virtual linear (o heap linear deles passa de 0x18000000 porque a região do aplicativo
+   * é maior que 64 MiB). Um endereço dentro da VRAM física (0x18000000, 6 MiB) é VRAM, mesmo que exista uma página virtual de mesmo número, quando cai FORA do heap linear do aplicativo
+   * (VA_LINEAR mais o tamanho da região): no X, com 64 MiB, a textura do cômodo está em 0x181BF880 e, lida como virtual, vinha de uma região zerada do FCRAM (o cômodo saía ~100 vezes mais escuro). */
+  if (a >= 0x18000000u && a < 0x18000000u + VRAM_SIZE && a - VA_LINEAR >= n->app_region_size) { uint8_t *p = phys_raw(n, a, len); if (p) return p; }
   if (a >= 0x14000000u && a < 0x1C000000u && mem_is_mapped(n, a)) return phys_raw(n, a + 0x0C000000u, len);
   return phys_raw(n, a, len);
 }
@@ -637,6 +641,20 @@ static inline int tev_comb(int op, int x0, int x1, int x2) {
   }
 }
 
+/* diagnóstico (rastro do pixel de teste): onde a amostra (u, v) da unidade cai e o que o bloco ETC1 daquele texel contém */
+static void tex_debug(const N3DS *n, Worker *wk, int unit, float u, float v) {
+  const TexU *t = &wk->tu[unit];
+  if (!t->base) { fprintf(stderr, "[tex] unidade %d sem base", unit); fputc(10, stderr); return; }
+  bool bx, by;
+  int x = wrap_coord(f2i(floorf(u * (float)t->w)), t->w, t->ws, &bx), y = wrap_coord(f2i(floorf(v * (float)t->h)), t->h, t->wt, &by);
+  uint32_t ry = (uint32_t)(t->h - 1 - y), tile = (ry >> 3) * (((uint32_t)t->w + 7) >> 3) + ((uint32_t)x >> 3), bi = ((ry >> 2) & 1) * 2 + (((uint32_t)x >> 2) & 1);
+  const uint8_t *blk = t->base + (tile * 4 + bi) * (t->fmt == 0xD ? 16 : 8);
+  long dv = (long)(t->base - n->vram), df = (long)(t->base - n->fcram);
+  fprintf(stderr, "[tex] unidade %d fmt=%X %dx%d ws=%d wt=%d linear=%d base=%s+%lX texel(%d,%d) borda=%d ry=%u tile=%u bloco=%u bytes=%02X%02X%02X%02X%02X%02X%02X%02X cor=%08X", unit, t->fmt, t->w, t->h, t->ws, t->wt, t->linear ? 1 : 0,
+          dv >= 0 && dv < (long)VRAM_SIZE ? "VRAM" : df >= 0 && df < (long)FCRAM_SIZE ? "FCRAM" : "?", dv >= 0 && dv < (long)VRAM_SIZE ? dv : df, x, y, bx || by, ry, tile, bi, blk[0], blk[1], blk[2], blk[3], blk[4], blk[5], blk[6], blk[7], tex_fetch((TexU *)t, (uint32_t)x, ry));
+  fputc(10, stderr);
+}
+
 /* combinadores: devolve a cor do fragmento */
 static C8 run_tev(Pica *g, Worker *wk, const float *u0, const float *u1, const float *u2, C8 primary, C8 pfrag, C8 secondary) {
   if (g->tev_fast == 3) return primary;
@@ -824,7 +842,8 @@ static void shade_fragment(N3DS *n, Pica *g, Worker *wk, const FB *fb, int x, in
     secondary = (C8){lo[4], lo[5], lo[6], lo[7]};
   }
   C8 frag = run_tev(g, wk, t0, t1, t2, primary, pfrag, secondary);
-  if (n->trace_gpu && x == 100 && y == 100) fprintf(stderr, "[frag] primario=%02X%02X%02X%02X frag=%02X%02X%02X%02X cfg80=%08X tev0=%08X,%08X,%08X blend=%08X,%08X dcm=%08X tex0 dim=%08X param=%08X addr=%08X fmt=%08X", primary.r, primary.g, primary.b, primary.a, frag.r, frag.g, frag.b, frag.a, g->regs[0x80], g->regs[0xC0], g->regs[0xC1], g->regs[0xC2], g->regs[0x100], g->regs[0x101], g->regs[0x107], g->regs[0x82], g->regs[0x83], g->regs[0x85], g->regs[0x8E]), fputc(10, stderr);
+  if (n->trace_gpu && x == 100 && y == 100 && (g->tex_used & 1)) tex_debug(n, wk, 0, t0[0], t0[1]);
+  if (n->trace_gpu && x == 100 && y == 100) fprintf(stderr, "[frag] uv0=(%g %g) texel0=%08X pfrag=%02X%02X%02X%02X sec=%02X%02X%02X%02X primario=%02X%02X%02X%02X frag=%02X%02X%02X%02X cfg80=%08X tev0=%08X,%08X,%08X blend=%08X,%08X dcm=%08X tex0 dim=%08X param=%08X addr=%08X fmt=%08X", t0[0], t0[1], (g->tex_used & 1) ? (unsigned)tex_sample(wk, 0, t0[0], t0[1]).r : 0u, pfrag.r, pfrag.g, pfrag.b, pfrag.a, secondary.r, secondary.g, secondary.b, secondary.a, primary.r, primary.g, primary.b, primary.a, frag.r, frag.g, frag.b, frag.a, g->regs[0x80], g->regs[0xC0], g->regs[0xC1], g->regs[0xC2], g->regs[0x100], g->regs[0x101], g->regs[0x107], g->regs[0x82], g->regs[0x83], g->regs[0x85], g->regs[0x8E]), fputc(10, stderr);
   /* teste de alfa */
   uint32_t at = g->regs[0x104];
   if (at & 1) { if (!cmp_func((int)((at >> 4) & 7), frag.a, (at >> 8) & 255)) return; }
@@ -1097,8 +1116,26 @@ static void vtx_chunk(void *p, int k) {
     if (j->vso) memcpy(j->vso[i], out, sizeof j->vso[i]);
     for (int q = 0; q < 16; q++) memcpy(vt.a[q], out[q].v, 16);
     vtx_to_cv(g, &vt, &j->cv[i]);
-    if (n->trace_gpu) fprintf(stderr, "[vtx] i=%u in0=(%g %g %g %g) out0=(%g %g %g %g) clip=(%g %g %g %g) outmap0=%08X total=%u", vi, in[0].v[0], in[0].v[1], in[0].v[2], in[0].v[3], out[0].v[0], out[0].v[1], out[0].v[2], out[0].v[3], j->cv[i].p[0], j->cv[i].p[1], j->cv[i].p[2], j->cv[i].p[3], g->regs[0x50], g->regs[0x4F]), fputc(10, stderr);
+    if (n->trace_gpu) fprintf(stderr, "[vtx] i=%u in0=(%g %g %g %g) out0=(%g %g %g %g) clip=(%g %g %g %g) outmap0=%08X total=%u v3=(%g %g %g %g) cor=(%g %g %g %g)", vi, in[0].v[0], in[0].v[1], in[0].v[2], in[0].v[3], out[0].v[0], out[0].v[1], out[0].v[2], out[0].v[3], j->cv[i].p[0], j->cv[i].p[1], j->cv[i].p[2], j->cv[i].p[3], g->regs[0x50], g->regs[0x4F], in[3].v[0], in[3].v[1], in[3].v[2], in[3].v[3], j->cv[i].a[8], j->cv[i].a[9], j->cv[i].a[10], j->cv[i].a[11]), fputc(10, stderr);
   }
+}
+
+/* PN_DRAWDUMP=pasta e PN_DRAWFRAME=N: no quadro N grava o alvo de renderização (RGB, como está na memória, sem girar) depois de cada desenho, em pasta/dd_000.ppm, dd_001.ppm...
+ * (para achar qual desenho deixa uma cena escura ou apaga outra) */
+static void draw_dump(N3DS *n, const FB *fb) {
+  static const char *dir;
+  static long frame = -2;
+  static int idx;
+  if (frame == -2) { dir = getenv("PN_DRAWDUMP"); frame = getenv("PN_DRAWFRAME") ? atol(getenv("PN_DRAWFRAME")) : -1; }
+  if (!dir || (long)n->frames != frame) return;
+  char path[512];
+  snprintf(path, sizeof path, "%s/dd_%03d.ppm", dir, idx++);
+  FILE *f = fopen(path, "wb");
+  if (!f) return;
+  fprintf(f, "P6 %u %u 255", fb->w, fb->h);
+  fputc(10, f);
+  for (uint32_t y = 0; y < fb->h; y++) for (uint32_t x = 0; x < fb->w; x++) { uint32_t c = fb_read_color(fb, x, y); fputc(c & 255, f); fputc((c >> 8) & 255, f); fputc((c >> 16) & 255, f); }
+  fclose(f);
 }
 
 static void draw(N3DS *n, Pica *g, bool indexed) {
@@ -1115,6 +1152,13 @@ static void draw(N3DS *n, Pica *g, bool indexed) {
   tex_setup(n, g);
   g->light_on = pica_light_enabled(g);
   if (g->light_on) pica_light_prepare(g);
+  if (n->trace_gpu && g->light_on) { /* as luzes que o motor decodificou para este desenho */
+    fprintf(stderr, "[luz] n=%d ambiente global=(%g %g %g)", g->lc_n, g->lc_ga[0], g->lc_ga[1], g->lc_ga[2]); fputc(10, stderr);
+    for (int i = 0; i < g->lc_n; i++) {
+      const LightC *l = &g->lc[i];
+      fprintf(stderr, "[luz]   %d dir=%d dois-lados=%d pos/dir=(%g %g %g) dif=(%g %g %g) amb=(%g %g %g) esp0=(%g %g %g) esp1=(%g %g %g)", i, l->dir, l->two, l->lv[0], l->lv[1], l->lv[2], l->cd[0], l->cd[1], l->cd[2], l->ca[0], l->ca[1], l->ca[2], l->c0[0], l->c0[1], l->c0[2], l->c1[0], l->c1[1], l->c1[2]); fputc(10, stderr);
+    }
+  }
   if (g->light_on) g->tev_fast = 0; /* os atalhos do combinador não conhecem a cor primária do fragmento nem a secundária */
   uint32_t count = g->regs[0x228];
   if (count > 65536) return;
@@ -1148,6 +1192,7 @@ static void draw(N3DS *n, Pica *g, bool indexed) {
   uint64_t pt2 = n->clock_ns ? n->clock_ns() : 0;
   { uint32_t f0 = g->frags; raster_flush(n, g, &fb);
     if (n->clock_ns) { uint64_t pt3 = n->clock_ns(); n->prof_pica_ns[0] += pt1 - pt0; n->prof_pica_ns[1] += pt2 - pt1; n->prof_pica_ns[2] += pt3 - pt2; }
+    draw_dump(n, &fb);
     if (n->trace_services) fprintf(stderr, "[gpu]   fragmentos=%u tex=%08X dim0=%08X fmt0=%08X addr0=%08X blend=%08X,%08X tev0=%08X,%08X,%08X,%08X cull=%08X depth=%08X alpha=%08X light=%08X fog=%08X l6=%08X gs=%08X,%08X,%08X topo=%u\n", g->frags - f0, g->regs[0x80], g->regs[0x82], g->regs[0x8E], g->regs[0x85], g->regs[0x100], g->regs[0x101], g->regs[0xC0], g->regs[0xC1], g->regs[0xC2], g->regs[0xC3], g->regs[0x40], g->regs[0x107], g->regs[0x104], g->regs[0x8F], g->regs[0xE0], g->regs[0x1C6], g->regs[0x289], g->regs[0x251], g->regs[0x229], topo); }
 }
 

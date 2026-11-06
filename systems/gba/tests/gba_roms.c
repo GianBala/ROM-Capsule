@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include <unistd.h>
+#include "testcompat.h"
 
 #include "game.h"
 #include "gba.h"
@@ -13,7 +13,7 @@ static GBA g;
 int main(int argc, char **argv) {
   int fails = 0;
   char sav[96];
-  snprintf(sav, sizeof sav, "/tmp/" GAME_BIN "_romtest_%d.sav", (int)getpid());
+  snprintf(sav, sizeof sav, PN_TMP GAME_BIN "_romtest_%d.sav", (int)getpid());
   for (int i = 1; i < argc; i++) {
     const char *base = strrchr(argv[i], '/');
     base = base ? base + 1 : argv[i];

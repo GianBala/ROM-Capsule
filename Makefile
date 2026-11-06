@@ -18,6 +18,7 @@
 CC      ?= gcc
 CFLAGS  ?= -O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter
 SDL     := $(shell pkg-config --cflags --libs sdl2)
+WINLIBS := $(if $(findstring mingw,$(shell $(CC) -dumpmachine)),-lws2_32)   # link.c usa Winsock no Windows (MinGW-w64)
 PYTHON  ?= python3
 SYSTEMS := gb gbc gba nds 3ds
 GAMES   := $(sort $(patsubst Pokemon-%/game.conf,%,$(wildcard Pokemon-*/game.conf)))
@@ -43,7 +44,7 @@ GDIR    := Pokemon-$(GAME)
 ROMPATH := $(or $(ROMFILE),$(GDIR)/rom/$(ROM))
 GENDIR  := build/gen/$(GAME)
 T       := build/$(SYS)
-INC     := -Icommon/src -Isystems/$(SYS)/src -I$(GENDIR) -I$(GDIR)
+INC     := -Icommon/src -Icommon/tests -Isystems/$(SYS)/src -I$(GENDIR) -I$(GDIR)
 SYS_SRC := $(wildcard systems/$(SYS)/src/*.c)
 COMMON_SRC := common/src/compat.c common/src/winpack.c common/src/clock.c common/src/resample.c common/src/settings.c common/src/menu.c common/src/frontend.c \
               common/src/layout.c common/src/view.c common/src/pace.c \
@@ -99,7 +100,7 @@ icon-check:
 # controles, remapeamento, menu, turbo e configurações (controle virtual do SDL + eventos simulados; sem janela)
 $(T)/input_test: $(INPUT_TEST) $(SRC) $(HDR)
 	@mkdir -p $(T)
-	$(CC) $(CFLAGS) -Wno-unused-function $(INC) $(INPUT_TEST) $(filter-out %/main.c %/main_single.c,$(SRC)) -o $@ $(SDL) -lm
+	$(CC) $(CFLAGS) -Wno-unused-function $(INC) $(INPUT_TEST) $(filter-out %/main.c %/main_single.c,$(SRC)) -o $@ $(SDL) -lm $(WINLIBS)
 # frontend comum: layout e toque, filtros de ampliação, ritmo do jogo, som no turbo, configurações de imagem e geometria do menu (sem janela de verdade)
 FRONTEND_SRC := common/src/layout.c common/src/view.c common/src/pace.c common/src/resample.c common/src/settings.c common/src/clock.c common/src/compat.c common/src/menu.c
 $(T)/frontend_test: common/tests/frontend_test.c $(FRONTEND_SRC) $(HDR)
@@ -108,25 +109,28 @@ $(T)/frontend_test: common/tests/frontend_test.c $(FRONTEND_SRC) $(HDR)
 # motor com cartuchos/programas sintéticos: sem janela e sem ROM de jogo
 $(T)/engine_test: systems/$(SYS)/tests/engine_test.c $(wildcard systems/$(SYS)/tests/*.h) $(ENGINE) $(HDR)
 	@mkdir -p $(T)
-	$(CC) $(CFLAGS) $(INC) systems/$(SYS)/tests/engine_test.c $(ENGINE) -o $@ -lm
+	$(CC) $(CFLAGS) $(INC) systems/$(SYS)/tests/engine_test.c $(ENGINE) -o $@ -lm $(WINLIBS)
 # conexão entre janelas (link.c): sockets de verdade, lockstep, pausa, tempo limite, mensagens inválidas e lixo aleatório
 $(T)/link_test: common/tests/link_test.c common/src/link.c $(HDR)
 	@mkdir -p $(T)
-	$(CC) $(CFLAGS) $(INC) common/tests/link_test.c common/src/link.c -o $@
+	$(CC) $(CFLAGS) $(INC) common/tests/link_test.c common/src/link.c -o $@ $(WINLIBS)
 # ROMs de teste de terceiros
 $(T)/%_roms: systems/$(SYS)/tests/%_roms.c $(ENGINE) $(HDR)
 	@mkdir -p $(T)
-	$(CC) $(CFLAGS) -Wno-missing-field-initializers $(INC) $< $(ENGINE) -o $@ -lm
+	$(CC) $(CFLAGS) -Wno-missing-field-initializers $(INC) $< $(ENGINE) -o $@ -lm $(WINLIBS)
 # fuzz do relógio e do arquivo de configurações sob ASan/UBSan (invariantes das datas e do arquivo)
 $(T)/fuzz_clock: common/tests/fuzz_clock.c common/src/clock.c common/src/settings.c $(HDR)
 	@mkdir -p $(T)
 	$(CC) -O1 -g -std=gnu11 -Wall -fsanitize=address,undefined -fno-sanitize-recover=undefined $(INC) common/tests/fuzz_clock.c common/src/clock.c common/src/settings.c -o $@ $(SDL) -lm
 
 test-sys: $(addprefix $(T)/,$(SYS_TESTS))
+	@mkdir -p build/tmp
 	@set -e; for t in $(SYS_TESTS); do echo "== $(SYS): $$t"; ./$(T)/$$t; done
 test-roms-sys: $(addprefix $(T)/,$(SYS_ROM_TESTS))
+	@mkdir -p build/tmp
 	@set -e; $(if $(SYS_ROM_FETCH),$(SYS_ROM_FETCH);) for t in $(SYS_ROM_TESTS); do echo "== $(SYS): $$t"; ./$(T)/$$t $(SYS_ROM_ARGS); done
 fuzz-clock-sys: $(T)/fuzz_clock
+	@mkdir -p build/tmp
 	ASAN_OPTIONS=detect_leaks=0 ./$(T)/fuzz_clock 1 50000
 
 # ---- janelas de verdade (Xephyr + python-xlib) ----

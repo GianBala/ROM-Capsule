@@ -4,13 +4,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include <unistd.h>
+#include "testcompat.h"
 #include "settings.h" /* compilado com -Isrc */
 static uint64_t rs;
 static uint32_t rnd(void) { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return (uint32_t)(rs >> 16); }
 int main(int argc, char **argv) {
   uint64_t seed = strtoull(argv[1], 0, 10), n = strtoull(argv[2], 0, 10);
-  char path[64]; snprintf(path, sizeof path, "/tmp/fuzzclock_%d.cfg", (int)getpid());
+  char path[64]; snprintf(path, sizeof path, PN_TMP "fuzzclock_%d.cfg", (int)getpid());
   static const char *const words[] = {"clock=set", "clock=pc", "clock=", "clock_offset=", "clock_offset=-1", "clock_offset=99999999999999999999", "clock_offset=0",
     "clock_offset=0x10", "volume=50", "turbo_speed=max", "clock_offset=-9223372036854775808", "clock_offset=9223372036854775807", "key.a=Z", "\r", "#c"};
   for (uint64_t i = 0; i < n; i++) {

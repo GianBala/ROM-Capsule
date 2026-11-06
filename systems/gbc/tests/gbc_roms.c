@@ -9,7 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
+#include "testcompat.h"
 
 #include "game.h"
 #include "../src/gb.h"
@@ -111,7 +111,7 @@ static void keys_at(GB *g, const Test *t, int frame) {
 
 static const char *sav_path(void) {
   static char p[96];
-  if (!p[0]) snprintf(p, sizeof p, "/tmp/" GAME_BIN "_roms_%d.sav", (int)getpid());
+  if (!p[0]) snprintf(p, sizeof p, PN_TMP GAME_BIN "_roms_%d.sav", (int)getpid());
   return p;
 }
 

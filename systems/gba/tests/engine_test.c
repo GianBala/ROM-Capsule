@@ -4,7 +4,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
-#include <unistd.h>
+#include "testcompat.h"
 
 #include "game.h"
 #include "gba.h"
@@ -13,11 +13,10 @@ static GBA g;
 
 /* ---- cabo link: dois motores no mesmo processo, ligados por um socketpair ---- */
 #include <fcntl.h>
-#include <sys/socket.h>
 static GBA SA, SB;
 static void sio_load(GBA *m, const char *tag) {
   char rom[160];
-  snprintf(rom, sizeof rom, "/tmp/" GAME_BIN "_sio_%s_%d.gba", tag, (int)getpid());
+  snprintf(rom, sizeof rom, PN_TMP GAME_BIN "_sio_%s_%d.gba", tag, (int)getpid());
   uint8_t img[0x400] = {0};
   img[0] = 0xFE; img[1] = 0xFF; img[2] = 0xFF; img[3] = 0xEA; /* B . : a CPU fica parada na primeira instrução */
   FILE *f = fopen(rom, "wb"); fwrite(img, 1, sizeof img, f); fclose(f);
@@ -1161,8 +1160,8 @@ int main(void) {
   {
     static GBA a, b;
     char romf[96], savf[96], outro[120], lk[140];
-    snprintf(romf, sizeof romf, "/tmp/" GAME_BIN "_engine_%d.gba", (int)getpid());
-    snprintf(savf, sizeof savf, "/tmp/" GAME_BIN "_engine_%d.sav", (int)getpid());
+    snprintf(romf, sizeof romf, PN_TMP GAME_BIN "_engine_%d.gba", (int)getpid());
+    snprintf(savf, sizeof savf, PN_TMP GAME_BIN "_engine_%d.sav", (int)getpid());
     uint8_t img[0x400] = {0};
     memcpy(img + 0x100, "SRAM_V113", 9); /* a assinatura da biblioteca de save do jogo */
     FILE *f = fopen(romf, "wb"); fwrite(img, 1, sizeof img, f); fclose(f);
@@ -1207,7 +1206,7 @@ int main(void) {
   puts("== ROMs recusadas na carga");
   {
     char bad[160];
-    snprintf(bad, sizeof bad, "/tmp/" GAME_BIN "_bad_%d.gba", (int)getpid());
+    snprintf(bad, sizeof bad, PN_TMP GAME_BIN "_bad_%d.gba", (int)getpid());
     static GBA t;
     uint8_t d[0x400] = {0};
     FILE *ff = fopen(bad, "wb"); fwrite(d, 1, 0x40, ff); fclose(ff);
@@ -1225,8 +1224,8 @@ int main(void) {
     static uint8_t odd[0x8100], cp[0x8100], tmp[0x8100];
     for (size_t i = 0; i < sizeof odd; i++) odd[i] = (uint8_t)(i * 7 + 3);
     char romf[96], savf[96], orig[120], orig1[120], lk[240];
-    snprintf(romf, sizeof romf, "/tmp/" GAME_BIN "_odd_%d.gba", (int)getpid());
-    snprintf(savf, sizeof savf, "/tmp/" GAME_BIN "_odd_%d.sav", (int)getpid());
+    snprintf(romf, sizeof romf, PN_TMP GAME_BIN "_odd_%d.gba", (int)getpid());
+    snprintf(savf, sizeof savf, PN_TMP GAME_BIN "_odd_%d.sav", (int)getpid());
     snprintf(orig, sizeof orig, "%s.orig", savf); snprintf(orig1, sizeof orig1, "%s.orig1", savf);
     uint8_t img[0x400] = {0};
     memcpy(img + 0x100, "SRAM_V113", 9);
@@ -1246,9 +1245,9 @@ int main(void) {
     CHECK(BYTES(orig1, cp) == 0x4000 && BYTES(orig, cp) == sizeof odd, "uma segunda cópia vai para .orig1: nenhuma cópia anterior é sobrescrita");
     CHECK(ODD_LOAD(odd, 0x8000) && !a.warn[0], "um save do tamanho certo abre sem aviso");
     CHECK(ODD_LOAD(odd, 0) && !a.warn[0], "um arquivo vazio abre sem aviso (é um save novo)");
-    if (geteuid() != 0) {
+    if (PN_DIR_PERMS && geteuid() != 0) {
       char dir[160], sav[200];
-      snprintf(dir, sizeof dir, "/tmp/" GAME_BIN "_ro_%d", (int)getpid());
+      snprintf(dir, sizeof dir, PN_TMP GAME_BIN "_ro_%d", (int)getpid());
       mkdir(dir, 0700);
       snprintf(sav, sizeof sav, "%s/x.sav", dir);
       f = fopen(sav, "wb"); fwrite(odd, 1, sizeof odd, f); fclose(f);
@@ -1260,7 +1259,7 @@ int main(void) {
       chmod(dir, 0700);
       snprintf(lk, sizeof lk, "%s/x.sav.lock", dir); remove(lk); remove(sav);
       rmdir(dir);
-    }
+    } else puts("ignorado: pasta sem permissão de escrita (chmod) não existe no Windows");
     gba_free(&a);
 #undef ODD_LOAD
 #undef BYTES

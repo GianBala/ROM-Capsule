@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include <unistd.h>
+#include "testcompat.h"
 
 #include "../src/nds.h"
 #include "engine_progs.h"
@@ -892,7 +892,7 @@ static char tmpdir[256];
 static void make_tmpdir(void) {
   if (tmpdir[0]) return;
   const char *base = getenv("TMPDIR");
-  snprintf(tmpdir, sizeof tmpdir, "%s/nds_test_XXXXXX", base && *base ? base : "/tmp");
+  snprintf(tmpdir, sizeof tmpdir, "%s/nds_test_XXXXXX", base && *base ? base : PN_TMP);
   if (!mkdtemp(tmpdir)) { perror("mkdtemp"); exit(2); }
 }
 static void tmp_path(char *out, size_t n, const char *name) { make_tmpdir(); snprintf(out, n, "%s/%s", tmpdir, name); }

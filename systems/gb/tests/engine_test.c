@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <unistd.h>
+#include "testcompat.h"
 
 #include "game.h"
 #include "../src/gb.h"
@@ -18,7 +18,6 @@ static GB g;
 
 /* ---- cabo link: dois motores no mesmo processo, ligados por um socketpair ---- */
 #include <fcntl.h>
-#include <sys/socket.h>
 static GB LA, LB;
 /* SB = byte; SC = modo; espera o bit 7 do SC cair; guarda o SB lido em C000; fica parado. */
 #define SER_PROG(byte, sc) 0x3E, byte, 0xE0, 0x01, 0x3E, sc, 0xE0, 0x02, 0xF0, 0x02, 0xE6, 0x80, 0x20, 0xFA, 0xF0, 0x01, 0xEA, 0x00, 0xC0, 0x18, 0xFE
@@ -28,7 +27,7 @@ static const uint8_t SER_PROG_IDLE[] = {0x3E, 0x99, 0xE0, 0x01, 0x18, 0xFE}; /* 
 
 static void load_prog(GB *m, const uint8_t *code, size_t n, const char *tag) {
   char rom[160];
-  snprintf(rom, sizeof rom, "/tmp/" GAME_BIN "_link_%s_%d.gb", tag, (int)getpid());
+  snprintf(rom, sizeof rom, PN_TMP GAME_BIN "_link_%s_%d.gb", tag, (int)getpid());
   uint8_t *d = calloc(2, 0x4000);
   memcpy(d + 0x100, code, n);
   d[0x147] = 0x13;
@@ -82,8 +81,8 @@ static void load(int type, int banks, int ramcode) {
 }
 
 int main(void) {
-  snprintf(ROMF, sizeof ROMF, "/tmp/" GAME_BIN "_engine_test_%d.gb", (int)getpid());
-  snprintf(SAVF, sizeof SAVF, "/tmp/" GAME_BIN "_engine_test_%d.sav", (int)getpid());
+  snprintf(ROMF, sizeof ROMF, PN_TMP GAME_BIN "_engine_test_%d.gb", (int)getpid());
+  snprintf(SAVF, sizeof SAVF, PN_TMP GAME_BIN "_engine_test_%d.sav", (int)getpid());
 
   puts("== save");
   load(0x13, 128, 0x03);
@@ -137,9 +136,9 @@ int main(void) {
     CHECK(file_bytes(orig, cp, sizeof cp) == sizeof odd, "...e a primeira continua como estava");
     CHECK(load_over(0x13, 128, 0x03, SAVF, odd, 0x8000) && !g.warn[0], "um save do tamanho certo abre sem aviso");
     CHECK(load_over(0x13, 128, 0x03, SAVF, odd, 0) && !g.warn[0], "um arquivo vazio abre sem aviso (é um save novo)");
-    if (geteuid() != 0) {
+    if (PN_DIR_PERMS && geteuid() != 0) {
       char dir[160], sav[200];
-      snprintf(dir, sizeof dir, "/tmp/" GAME_BIN "_ro_%d", (int)getpid());
+      snprintf(dir, sizeof dir, PN_TMP GAME_BIN "_ro_%d", (int)getpid());
       mkdir(dir, 0700);
       snprintf(sav, sizeof sav, "%s/x.sav", dir);
       FILE *fo = fopen(sav, "wb"); fwrite(odd, 1, sizeof odd, fo); fclose(fo);
@@ -150,7 +149,7 @@ int main(void) {
       chmod(dir, 0700);
       snprintf(lk, sizeof lk, "%s/x.sav.lock", dir); remove(lk); remove(sav);
       rmdir(dir);
-    }
+    } else puts("ignorado: pasta sem permissão de escrita (chmod) não existe no Windows");
     gb_free(&g);
     remove(orig); remove(orig1); remove(SAVF);
     snprintf(lk, sizeof lk, "%s.lock", SAVF); remove(lk);
@@ -159,7 +158,7 @@ int main(void) {
   puts("== ROMs recusadas na carga");
   {
     char bad[160];
-    snprintf(bad, sizeof bad, "/tmp/" GAME_BIN "_bad_%d.gb", (int)getpid());
+    snprintf(bad, sizeof bad, PN_TMP GAME_BIN "_bad_%d.gb", (int)getpid());
     static GB t;
 #define BAD_ROM(size, type, ramcode) do { uint8_t *d = calloc(1, size); d[0x147] = type; d[0x149] = ramcode; FILE *ff = fopen(bad, "wb"); fwrite(d, 1, size, ff); fclose(ff); free(d); } while (0)
     BAD_ROM(0x150, 0x13, 0x03);

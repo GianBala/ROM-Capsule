@@ -5,10 +5,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/un.h>
-#include <unistd.h>
+#include "testcompat.h"
 
 #include "game.h"
 #include "link.h"
@@ -49,7 +47,7 @@ static void raw_send(int fd, int type, uint64_t t, uint32_t a, uint32_t b) {
 }
 
 int main(void) {
-  snprintf(SOCK, sizeof SOCK, "/tmp/" GAME_BIN "_link_test_%d.sock", (int)getpid());
+  snprintf(SOCK, sizeof SOCK, PN_TMP GAME_BIN "_link_test_%d.sock", (int)getpid());
   unlink(SOCK);
 
   puts("== encontro por socket");
@@ -81,11 +79,12 @@ int main(void) {
     link_enable(&b, false);
   }
 
+#if PN_DIR_PERMS /* a pasta do ponto de encontro (XDG_RUNTIME_DIR, modo 0700) é do Linux; no Windows o link.c usa a pasta do perfil */
   puts("== pasta do ponto de encontro");
   {
     static Link a;
     char base[100], dir[140];
-    snprintf(base, sizeof base, "/tmp/" GAME_BIN "_xdg_%d", (int)getpid());
+    snprintf(base, sizeof base, PN_TMP GAME_BIN "_xdg_%d", (int)getpid());
     snprintf(dir, sizeof dir, "%s/pokemon-native", base);
     mkdir(base, 0700);
     mkdir(dir, 0755); /* aberta para outros usuários: o ponto de encontro não pode ficar ali */
@@ -102,13 +101,17 @@ int main(void) {
     rmdir(dir); rmdir(base);
   }
 
+#else
+  puts("ignorado: pasta do ponto de encontro com permissões POSIX (XDG_RUNTIME_DIR) não existe no Windows");
+#endif
+
   puts("== arquivo velho do ponto de encontro");
   {
     static Link a;
     int s = socket(AF_UNIX, SOCK_SEQPACKET, 0);
     struct sockaddr_un ad;
     memset(&ad, 0, sizeof ad); ad.sun_family = AF_UNIX; snprintf(ad.sun_path, sizeof ad.sun_path, "%s", SOCK);
-    bind(s, (struct sockaddr *)&ad, sizeof ad); close(s); /* sobra de uma janela que fechou sem limpar: o arquivo fica, ninguém escuta */
+    bind(s, (struct sockaddr *)&ad, sizeof ad); PN_SOCK_CLOSE(s); /* sobra de uma janela que fechou sem limpar: o arquivo fica, ninguém escuta */
     link_init(&a, "teste", "Jogo A", 1, 2048); link_set_path(&a, SOCK);
     link_enable(&a, true); link_poll(&a, 0);
     CHECK(a.state == LINK_LISTENING, "um socket sem ninguém escutando é apagado e a janela vira a que espera");
@@ -183,7 +186,7 @@ int main(void) {
     raw_send(fd, LINK_HELLO, 0, 7, 0);
     link_poll(&a, 0);
     CHECK(!link_connected(&a), "HELLO repetido derruba a conexão");
-    close(fd);
+    PN_SOCK_CLOSE(fd);
     link_close(&a, NULL);
 
     fd = raw_peer(&a);
@@ -192,8 +195,13 @@ int main(void) {
     char curto[10] = {1, 2, 3};
     send(fd, curto, sizeof curto, MSG_NOSIGNAL);
     link_poll(&a, 0);
+#ifdef _WIN32
+    /* SOCK_STREAM não preserva fronteiras: 10 bytes ficam à espera do resto da mensagem (o tempo limite de 10 s cobre o par que trava); completada com lixo, ela é inválida */
+    CHECK(link_connected(&a), "(Windows, fluxo) mensagem curta espera o resto, sem derrubar a conexão");
+    { char resto[sizeof(LinkMsg)]; memset(resto, 0xEE, sizeof resto); send(fd, resto, sizeof(LinkMsg) - sizeof curto, 0); link_poll(&a, 0); }
+#endif
     CHECK(!link_connected(&a) && strstr(a.notice, "inválida"), "mensagem truncada derruba a conexão");
-    close(fd); link_close(&a, NULL);
+    PN_SOCK_CLOSE(fd); link_close(&a, NULL);
 
     fd = raw_peer(&a);
     raw_send(fd, LINK_HELLO, 0, 1, 0);
@@ -203,7 +211,7 @@ int main(void) {
     send(fd, gigante, sizeof gigante, MSG_NOSIGNAL);
     link_poll(&a, 0);
     CHECK(!link_connected(&a), "mensagem maior que o formato derruba a conexão");
-    close(fd); link_close(&a, NULL);
+    PN_SOCK_CLOSE(fd); link_close(&a, NULL);
 
     fd = raw_peer(&a);
     LinkMsg ruim;
@@ -212,19 +220,19 @@ int main(void) {
     send(fd, &ruim, sizeof ruim, MSG_NOSIGNAL);
     link_poll(&a, 0);
     CHECK(!link_connected(&a), "magia errada: recusada");
-    close(fd); link_close(&a, NULL);
+    PN_SOCK_CLOSE(fd); link_close(&a, NULL);
 
     fd = raw_peer(&a);
     raw_send(fd, LINK_HELLO, 0, 1, 0);
     raw_send(fd, 9, 0, 0, 0); /* tipo reservado, que não é do aparelho */
     link_poll(&a, 0);
     CHECK(!link_connected(&a), "tipo de mensagem desconhecido derruba a conexão");
-    close(fd); link_close(&a, NULL);
+    PN_SOCK_CLOSE(fd); link_close(&a, NULL);
 
     fd = raw_peer(&a);
     raw_send(fd, LINK_BYE, 0, 0, 0);
     link_poll(&a, 0);
-    close(fd);
+    PN_SOCK_CLOSE(fd);
     CHECK(!link_connected(&a), "BYE antes do HELLO também só fecha");
     link_close(&a, NULL);
   }
@@ -249,7 +257,7 @@ int main(void) {
       LinkMsg out;
       while (link_pop(&a, &out)) {}
       if (a.qn < 0 || a.qn > LINK_QUEUE) sobreviveu = 0;
-      close(fd);
+      PN_SOCK_CLOSE(fd);
       link_close(&a, NULL);
     }
     CHECK(sobreviveu, "300 rodadas de lixo: nenhuma derrubou o programa nem estragou a fila");

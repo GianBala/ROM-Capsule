@@ -9,7 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
+#include "testcompat.h"
 
 #include "game.h"
 #include "../src/gb.h"
@@ -70,7 +70,7 @@ static uint64_t screen_hash(const GB *g) {
 static const char *tmp_path(const char *suffix) {
   static char p[2][96];
   int i = suffix[1] == 's';
-  if (!p[i][0]) snprintf(p[i], sizeof p[i], "/tmp/" GAME_BIN "_roms_%d.%s", (int)getpid(), suffix);
+  if (!p[i][0]) snprintf(p[i], sizeof p[i], PN_TMP GAME_BIN "_roms_%d.%s", (int)getpid(), suffix);
   return p[i];
 }
 

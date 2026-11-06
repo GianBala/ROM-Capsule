@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
+#include "testcompat.h"
 
 #include "game.h"
 #include "layout.h"
@@ -687,7 +687,7 @@ int main(int argc, char **argv) {
   (void)argc; (void)argv;
   SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
   SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
-  snprintf(CFG, sizeof CFG, "/tmp/" GAME_BIN "_frontend_test_%d.cfg", (int)getpid());
+  snprintf(CFG, sizeof CFG, PN_TMP GAME_BIN "_frontend_test_%d.cfg", (int)getpid());
   if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_AUDIO)) { printf("SDL_Init: %s\n", SDL_GetError()); return 2; }
   test_scale();
   test_fit();

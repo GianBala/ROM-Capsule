@@ -1,7 +1,7 @@
 /* Testes de entrada: controles, remapeamento, menu, turbo e configurações salvas.
  * Inclui o main.c real (para alcançar as funções static) e usa um controle virtual do SDL e eventos simulados. */
 #include <stdlib.h>
-#include <unistd.h>
+#include "testcompat.h"
 #define main app_main
 #include "main_single.c"
 #undef main
@@ -45,7 +45,7 @@ static int run_chunks(Resampler *r, const int16_t *in, int n, int chunk, double 
 }
 
 int main(void) {
-  snprintf(CFG, sizeof CFG, "/tmp/" GAME_BIN "_input_test_%d.cfg", (int)getpid());
+  snprintf(CFG, sizeof CFG, PN_TMP GAME_BIN "_input_test_%d.cfg", (int)getpid());
   SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
   if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMECONTROLLER)) { printf("SDL_Init: %s\n", SDL_GetError()); return 2; }
   remove(CFG);
@@ -304,7 +304,7 @@ int main(void) {
   CHECK(settings_load(&b, CFG) && same(&a, &b), "carregar devolve exatamente o que foi salvo (teclas com espaço no nome, gatilho, 0.25x, alternar)");
   a.turbo_speed = 0; CHECK(settings_save(&a, CFG) && settings_load(&b, CFG) && b.turbo_speed == 0, "'máx' também volta certo");
   settings_defaults(&b);
-  CHECK(!settings_load(&b, "/tmp/nao_existe_" GAME_BIN ".cfg"), "arquivo inexistente: false, sem mexer nos padrões");
+  CHECK(!settings_load(&b, PN_TMP "nao_existe_" GAME_BIN ".cfg"), "arquivo inexistente: false, sem mexer nos padrões");
   Settings d; settings_defaults(&d); CHECK(same(&b, &d), "...e os padrões continuam intactos");
   FILE *f = fopen(CFG, "w");
   fputs("volume=abc\nvolume=150\nvolume=-5\nlixo sem igual\nkey.a=TeclaQueNaoExiste\npad.a=botaoInventado\nturbo_speed=abc\nturbo_speed=-3\nkey.b=P\nturbo_mode=toggle\n", f);
@@ -639,8 +639,8 @@ int main(void) {
   {
     static Machine w;
     char rom[96], sav[96];
-    snprintf(rom, sizeof rom, "/tmp/" GAME_BIN "_window_test_%d.gba", (int)getpid());
-    snprintf(sav, sizeof sav, "/tmp/" GAME_BIN "_window_test_%d.sav", (int)getpid());
+    snprintf(rom, sizeof rom, PN_TMP GAME_BIN "_window_test_%d.gba", (int)getpid());
+    snprintf(sav, sizeof sav, PN_TMP GAME_BIN "_window_test_%d.sav", (int)getpid());
     static uint8_t zeros[0x200];
     FILE *rf = fopen(rom, "wb"); fwrite(zeros, 1, sizeof zeros, rf); fclose(rf);
     CHECK(m_load(&w, rom, sav), "a ROM sintética abre");

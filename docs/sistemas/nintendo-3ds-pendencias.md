@@ -140,7 +140,7 @@ Recursos ainda **não implementados** em `pica.c`/`gpu.c` (cada um precisa de te
 
 ## 3. Som (DSP)
 
-- ☐ **P1 – Efeitos**: reverb, atraso (`delay`), compressor/limite e o filtro de um e dois polos por fonte (biquad); ganhos por barramento; a mistura de
+- ◐ **P1 – Efeitos** (6/11/2026): **feitos os filtros por fonte** (simples e biquad; os jogos de 7ª geração os ligam, medido; testados contra a recorrência e duas propriedades, mutações escritas e ainda não rodadas); **medido** que nenhuma fonte ativa dos 8 jogos tem ganho nos barramentos auxiliares nas introduções (6.000 quadros cada), então reverb e atraso não têm entrada ali e seguem **não feitos** junto com o compressor/limite. Original: reverb, atraso (`delay`), compressor/limite e o filtro de um e dois polos por fonte (biquad); ganhos por barramento; a mistura de
   saída (3 barramentos intermediários) fiel ao DSP real.
 - ◐ **P1 – AAC** (3/11/2026): o **protocolo** do pipe binário (canal 3) está feito, com resposta de sucesso e silêncio (4 verificações novas e 12 mutações `dsp-*`), o que destravou a música do X/Y no que tocava ao jogo esperar a resposta; **falta o decodificador de verdade** (AAC-LC em C portátil, sem biblioteca). Original: decodificador do DSP (usado pelas músicas de vários dos 8 jogos). Verificar com o traço de serviços quais jogos o pedem (`dsp::DSP`
   `DecodeAAC`/`Sleep`/`Wakeup`); implementar sem biblioteca externa (política do projeto), em C portátil, com teste sintético de quadros AAC-LC.

@@ -5,6 +5,7 @@ As mutações vêm de systems/<sistema>/mutations.py e de common/mutations.py (a
 Cada defeito é uma troca de texto exata (precisa aparecer uma única vez); se o texto mudar, a mutação é recusada em vez de passar
 em silêncio. O arquivo "src/<x>" vale para systems/<sistema>/src/<x> ou, se não existir lá, common/src/<x>.
 MUT_MAKE_ARGS (opcional) acrescenta argumentos ao make, por exemplo SDL="..." onde não há pkg-config (Windows).
+MUT_SHARD=K/N (opcional) roda só as mutações de índice ≡ K (mod N): N processos com K = 0..N-1 cobrem tudo, em paralelo.
 Resultado: "pego" (algum teste falhou ou o build quebrou) ou "ESCAPOU"."""
 import importlib.util, os, re, shlex, shutil, subprocess, sys, tempfile
 
@@ -67,8 +68,11 @@ if not base_passa():
     sys.exit(2)
 
 escaparam = 0
-for nome, arq, velho, novo in M:
+shard = tuple(int(x) for x in os.environ["MUT_SHARD"].split("/")) if os.environ.get("MUT_SHARD") else (0, 1)
+for idx, (nome, arq, velho, novo) in enumerate(M):
     if filtro and filtro not in nome:
+        continue
+    if idx % shard[1] != shard[0]:
         continue
     with tempfile.TemporaryDirectory(prefix="mut_") as d:
         copia(d)

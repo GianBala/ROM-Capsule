@@ -1584,6 +1584,15 @@ static void test_services(void) {
       PUSHB(w, nw, 0, 0x238); PUSHB(w, nw, pa0 >> 3, 0x23A); PUSHB(w, nw, 1, 0x23C); PUSHB(w, nw, 0x66, 0xF5);
       pica_process_list(n, LIST, (uint32_t)nw * 4);
       CHECK(g->regs[0xF5] == 0, "pica: o salto para um buffer de tamanho zero termina a lista e a GPU não trava com um buffer que salta para si mesmo");
+      /* o Sun e o Moon escrevem o endereço do buffer como virtual linear (0x14000000 mais o deslocamento no FCRAM): o salto também tem de achá-lo */
+      uint32_t va0 = 0x14000000u + (uint32_t)pg * PAGE_SIZE;
+      mem_map(n, va0, (uint8_t *)b0, PAGE_SIZE, PERM_R | PERM_W);
+      k0 = 0; nw = 0;
+      PUSHB(b0, k0, 0x77, 0xF6);
+      PUSHB(w, nw, (uint32_t)k0 * 4 / 8, 0x238); PUSHB(w, nw, va0 >> 3, 0x23A); PUSHB(w, nw, 1, 0x23C); PUSHB(w, nw, 0x88, 0xF7);
+      pica_process_list(n, LIST, (uint32_t)nw * 4);
+      CHECK(g->regs[0xF6] == 0x77 && g->regs[0xF7] == 0, "pica: o salto com o endereço do buffer virtual linear (como no Sun e no Moon) executa o buffer");
+      mem_unmap(n, va0, PAGE_SIZE);
       #undef PUSHB
       fcram_free_run(n, (uint32_t)pg, 2);
     }

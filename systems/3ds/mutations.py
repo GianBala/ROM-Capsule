@@ -396,6 +396,7 @@ M = [
  ('gpu-vertices-bloco-sem-fim', 'src/pica.c', 'j->count * (uint32_t)(k + 1)', 'j->count * (uint32_t)k'),
  ('gpu-faixa-ultima-linha', 'src/pica.c', 'job.edge[bands] = yhi;', 'job.edge[bands] = yhi - 1;'),
  ('gpu-textura-vram-vence', 'src/pica.c', 'if (a >= 0x18000000u && a < 0x18000000u + VRAM_SIZE) { uint8_t *p = phys_raw(n, a, len); if (p) return p; }', 'if (0) { uint8_t *p = phys_raw(n, a, len); if (p) return p; }'),
+ ('gpu-salto-so-fisico', 'src/pica.c', 'g->jump_size >= 8 ? phys(n, g->jump_pa, g->jump_size) : NULL;', 'g->jump_size >= 8 ? phys_raw(n, g->jump_pa, g->jump_size) : NULL;'),
  ('gpu-sem-framebuffer', 'src/gpu.c', 'if (screen < 0 || screen > 1 || !n->fb[screen].valid) return false;', 'if (screen < 0 || screen > 1) return false;'),
  # ---- pica.c
  ('pica-lista-alinhamento', 'src/pica.c', 'if (extra & 1) i++;', ''),

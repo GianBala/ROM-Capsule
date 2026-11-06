@@ -1328,7 +1328,7 @@ void pica_process_list(N3DS *n, uint32_t va, uint32_t size) {
     if (extra & 1) i++; /* o comando (cabeçalho, o primeiro parâmetro e os extras) ocupa um número par de palavras */
     if (g->jump) { /* o buffer do salto substitui a lista: o resto dela se perde; uma cadeia de saltos sem fim para no limite */
       g->jump = false;
-      const uint8_t *nb = jumps++ < 4096 && g->jump_size >= 8 ? phys_raw(n, g->jump_pa, g->jump_size) : NULL;
+      const uint8_t *nb = jumps++ < 4096 && g->jump_size >= 8 ? phys(n, g->jump_pa, g->jump_size) : NULL; /* como as texturas: o Sun e o Moon escrevem endereços virtuais */
       if (!nb) break;
       cur = (const uint32_t *)nb;
       words = g->jump_size / 4;

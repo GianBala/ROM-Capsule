@@ -19,7 +19,7 @@ static const ServiceDef DEFS[] = {
   {"ac:u", SVC_STUB}, {"act:u", SVC_STUB}, {"am:app", SVC_STUB}, {"am:net", SVC_STUB}, {"boss:U", SVC_STUB}, {"cam:u", SVC_STUB}, {"cecd:u", SVC_STUB},
   {"dlp:FKCL", SVC_STUB}, {"dlp:SRVR", SVC_STUB}, {"frd:u", SVC_FRD}, {"frd:a", SVC_FRD}, {"frd:n", SVC_FRD}, {"http:C", SVC_STUB}, {"ir:USER", SVC_STUB}, {"ir:u", SVC_STUB}, {"mic:u", SVC_STUB},
   {"ndm:u", SVC_STUB}, {"news:u", SVC_STUB}, {"nfc:u", SVC_STUB}, {"nim:aoc", SVC_STUB}, {"nwm::UDS", SVC_STUB}, {"qtm:u", SVC_STUB}, {"soc:U", SVC_STUB},
-  {"ssl:C", SVC_STUB}, {"y2r:u", SVC_Y2R}, {"pxi:dev", SVC_STUB}, {"$hioFIO", SVC_STUB}, {"$hostio0", SVC_STUB}, {"$hostio1", SVC_STUB}, {"err:f", SVC_STUB},
+  {"ssl:C", SVC_STUB}, {"y2r:u", SVC_Y2R}, {"pxi:dev", SVC_STUB}, {"$hioFIO", SVC_STUB}, {"$hostio0", SVC_STUB}, {"$hostio1", SVC_STUB}, {"err:f", SVC_ERRF},
   {"csnd:SND", SVC_STUB}, {"gpio:CDC", SVC_STUB}, {"i2c:HID", SVC_STUB}, {"mcu::HWC", SVC_STUB}, {"ns:s", SVC_STUB}, {"pm:app", SVC_STUB}, {"ps:ps", SVC_STUB},
   {NULL, 0},
 };
@@ -945,6 +945,40 @@ static void cfg_request(Cpu *c, KObj *s, uint32_t *cmd) {
 
 /* ptm:u (estado do aparelho e pedômetro). O stub genérico devolvia só o código de resultado e deixava os parâmetros de saída com o lixo da pilha do jogo; o Omega Ruby pede o histórico
  * de passos das últimas 24 horas (comando 0x0B: horas, hora inicial em 64 bits e um buffer mapeado de escrita com um u16 por hora) e a resposta mudava com o que havia na pilha. */
+/* err:f: o jogo (ou o sistema) lançou um erro fatal. O comando 1 (Throw) manda uma estrutura ErrInfo num buffer estático: tipo (byte 0), código de resultado (4), endereço do programa (8) e, a partir do 0x28, uma mensagem.
+ * Não há tela de erro aqui: o conteúdo vai para o aviso do motor e para a saída de erro, que é o que diz por que o jogo parou; a resposta é sucesso, como antes. */
+static void errf_request(Cpu *c, KObj *s, uint32_t *cmd) {
+  N3DS *n = c->sys;
+  uint32_t id = cmd[0] >> 16;
+  (void)s;
+  if (id == 0x0001) {
+    uint32_t size = cmd[1] >> 14, ptr = cmd[2];
+    uint8_t b[0x120] = {0};
+    if (size > sizeof b) size = sizeof b;
+    if (!sys_read(n, ptr, b, size)) size = 0;
+    char txt[0x100];
+    int k = 0;
+    for (uint32_t i = 0x28; i < size && k < (int)sizeof txt - 1; i++) txt[k++] = (b[i] >= 32 && b[i] < 127) ? (char)b[i] : '.';
+    txt[k] = 0;
+    snprintf(n->warn, sizeof n->warn, "O jogo chamou err:f (erro fatal): tipo=%u resultado=%08X pc=%08X texto=\"%.200s\"; comando=%08X %08X %08X %08X, buffer de %u bytes em %08X, quadro %llu.", b[0], le32p(b + 4), le32p(b + 8), txt, cmd[0], cmd[1], cmd[2], cmd[3], size, ptr, (unsigned long long)n->frames);
+    fprintf(stderr, "%s", n->warn);
+    fputc(10, stderr);
+    { /* o caminho até aqui: o lr e os endereços de código que aparecem no alto da pilha (de 0x100000 a 0x700000) */
+      fprintf(stderr, "[err:f] lr=%08X sp=%08X pilha:", c->r[14], c->r[13]);
+      for (uint32_t i = 0, achados = 0; i < 96 && achados < 14; i++) {
+        uint32_t v = 0;
+        if (!sys_read(n, c->r[13] + 4 * i, &v, 4)) break;
+        if (v >= 0x100000 && v < 0x700000) { fprintf(stderr, " %08X", v); achados++; }
+      }
+      fputc(10, stderr);
+    }
+    reply(cmd, id, 1, 0, RES_OK);
+    return;
+  }
+  svc_miss(n, s->name, id);
+  reply(cmd, id, 1, 0, RES_OK);
+}
+
 static void ptm_request(Cpu *c, KObj *s, uint32_t *cmd) {
   N3DS *n = c->sys;
   uint32_t id = cmd[0] >> 16;
@@ -987,6 +1021,7 @@ void service_request(Cpu *c, KObj *session, uint32_t *cmd) {
   case SVC_DSP: dsp_request(c, session, cmd); break;
   case SVC_FRD: frd_request(c, session, cmd); break;
   case SVC_Y2R: y2r_request(c, session, cmd); break;
+  case SVC_ERRF: errf_request(c, session, cmd); break;
   case SVC_FS: fs_request(c, session, cmd); break;
   case SVC_CFG: cfg_request(c, session, cmd); break;
   case SVC_PTM: ptm_request(c, session, cmd); break;

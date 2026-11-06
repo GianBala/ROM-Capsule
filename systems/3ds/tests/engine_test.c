@@ -858,6 +858,65 @@ static void test_services(void) {
     CHECK(n->nmiss == 4 && !strcmp(n->miss[3].svc, "frd:u") && n->miss[3].cmd == 0x00FF, "serviços: um comando desconhecido de um serviço de verdade é anotado");
     c3[0] = 0x01230000; req(n, fr, c3);                                     /* o mesmo número de comando em outro serviço é outra linha */
     CHECK(n->nmiss == 5 && !strcmp(n->miss[4].svc, "frd:u") && n->miss[4].cmd == 0x0123 && n->miss[4].count == 1 && n->miss[0].count == 2, "serviços: o mesmo comando em outro serviço não se mistura com o primeiro");
+    { /* err:f: o Throw deixa o conteúdo do erro (tipo, resultado, endereço e texto) no aviso do motor; antes o serviço respondia sucesso sem ler nada e o jogo parava sem dizer por quê */
+      KObj *ef = conn(n, "err:f");
+      uint8_t info[0x80] = {0};
+      info[0] = 3;
+      info[4] = 0x78; info[5] = 0x56; info[6] = 0x34; info[7] = 0x12;
+      info[10] = 0x20;
+      memcpy(info + 0x28, "falha de teste", 15);
+      sys_write(n, BUF + 0x1500, info, sizeof info);
+      uint32_t ce[64] = {0};
+      ce[0] = 0x00010800; ce[1] = ((uint32_t)sizeof info << 14) | 2; ce[2] = BUF + 0x1500;
+      n->warn[0] = 0;
+      uint32_t r = req(n, ef, ce);
+      CHECK(r == 0 && strstr(n->warn, "tipo=3") && strstr(n->warn, "resultado=12345678") && strstr(n->warn, "pc=00200000") && strstr(n->warn, "falha de teste"), "err:f: o Throw deixa tipo, resultado, endereço e texto no aviso (%s)", n->warn);
+      n->warn[0] = 0;
+    }
+    { /* ControlMemory: PROTECT com permissão 0 e de volta devolve a página com os dados (o Omega Ruby protege uma página do heap, usa um alias e depois a lê: o motor perdia o ponteiro e o jogo caía) */
+      Cpu cm;
+      cpu_reset(&cm, n);
+      const uint32_t va = 0x08400000u;
+      cm.r[0] = 3; cm.r[1] = va; cm.r[2] = 0; cm.r[3] = 0x2000; cm.r[4] = 3;                    /* COMMIT de duas páginas */
+      kernel_svc(&cm, 0x01);
+      CHECK(cm.r[0] == 0 && mem_is_mapped(n, va), "kernel: ControlMemory COMMIT mapeia a página");
+      uint32_t padrao = 0xCAFEBABEu, lido = 0;
+      sys_write(n, va + 0x42C, &padrao, 4);
+      cm.r[0] = 6; cm.r[1] = va; cm.r[2] = 0; cm.r[3] = 0x2000; cm.r[4] = 0;                    /* PROTECT sem acesso */
+      kernel_svc(&cm, 0x01);
+      CHECK(cm.r[0] == 0 && mem_is_mapped(n, va) && !sys_read(n, va + 0x42C, &lido, 4), "kernel: ControlMemory PROTECT com 0 tira o acesso e a página continua mapeada");
+      cm.r[0] = 6; cm.r[1] = va; cm.r[2] = 0; cm.r[3] = 0x2000; cm.r[4] = 3;                    /* PROTECT de volta para leitura e escrita */
+      kernel_svc(&cm, 0x01);
+      lido = 0;
+      CHECK(cm.r[0] == 0 && sys_read(n, va + 0x42C, &lido, 4) && lido == padrao, "kernel: ControlMemory PROTECT de volta devolve a página com os dados que estavam nela (%08X)", lido);
+      cm.r[0] = 1; cm.r[1] = va; cm.r[2] = 0; cm.r[3] = 0x2000; cm.r[4] = 0;                    /* FREE: uma página sem acesso também é liberada */
+      kernel_svc(&cm, 0x01);
+      CHECK(cm.r[0] == 0 && !mem_is_mapped(n, va), "kernel: ControlMemory FREE desmapeia a página");
+    }
+    { /* CreateMemoryBlock com endereço: o bloco é a memória que o processo já tem ali (o conteúdo fica e nenhuma página nova do FCRAM é consumida); o motor pegava páginas novas e trocava a memória do jogo
+       * por páginas zeradas, e o Omega Ruby, com o FCRAM quase cheio, não achava 20 páginas seguidas para um bloco de 80 KiB e lançava o erro fatal "sem memória" */
+      Cpu cm;
+      cpu_reset(&cm, n);
+      const uint32_t va = 0x08500000u, va2 = 0x08600000u;
+      cm.r[0] = 3; cm.r[1] = va; cm.r[2] = 0; cm.r[3] = 0x4000; cm.r[4] = 3;                    /* COMMIT de quatro páginas */
+      kernel_svc(&cm, 0x01);
+      uint32_t padrao = 0x13572468u, lido = 0;
+      sys_write(n, va + 0x1230, &padrao, 4);
+      uint32_t livres = fcram_free_pages(n);
+      cm.r[0] = 3; cm.r[1] = va; cm.r[2] = 0x4000; cm.r[3] = 3;                                 /* ABI do kernel: permissão dos outros, endereço, tamanho, permissão do processo */
+      kernel_svc(&cm, 0x1E);
+      uint32_t h = cm.r[1];
+      CHECK(cm.r[0] == 0 && h && fcram_free_pages(n) == livres, "kernel: CreateMemoryBlock com endereço não consome páginas do FCRAM (%u livres, antes %u)", fcram_free_pages(n), livres);
+      CHECK(sys_read(n, va + 0x1230, &lido, 4) && lido == padrao, "kernel: CreateMemoryBlock com endereço preserva o conteúdo da memória do processo (%08X)", lido);
+      cm.r[0] = h; cm.r[1] = va2; cm.r[2] = 3; cm.r[3] = 3;
+      kernel_svc(&cm, 0x1F);
+      lido = 0;
+      CHECK(cm.r[0] == 0 && sys_read(n, va2 + 0x1230, &lido, 4) && lido == padrao, "kernel: MapMemoryBlock do bloco mostra os mesmos dados em outro endereço (%08X)", lido);
+      cm.r[0] = h; cm.r[1] = va2; cm.r[2] = 0; cm.r[3] = 0;
+      kernel_svc(&cm, 0x20);
+      cm.r[0] = 1; cm.r[1] = va; cm.r[2] = 0; cm.r[3] = 0x4000; cm.r[4] = 0;
+      kernel_svc(&cm, 0x01);
+    }
     {
       Cpu cb;
       cpu_reset(&cb, n);

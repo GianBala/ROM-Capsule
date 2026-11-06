@@ -472,14 +472,15 @@ case("k_control_memory_map_protect",
      "mov r0, #3\nldr r1, =0x08002001\nmov r2, #0\nldr r3, =0x1000\nmov r4, #3\nsvc #1\nstr r0, [r5, #0x28]\nsvc #9",
      memexp={0: 0, 4: 0x77, 8: 0x99, 0xC: 0xE0A01BF5, 0x10: 0, 0x14: 1, 0x18: 3, 0x1C: 0, 0x20: 0, 0x24: 0xE0E01BED, 0x28: 0xE0E01BF5})
 # blocos de memória: criado já mapeado, desmapeado, mapeado de novo em outro endereço (a mesma memória), criado sem endereço, handle inválido
+# (a ABI do kernel do svcCreateMemoryBlock: r0 = permissão dos outros, r1 = endereço, r2 = tamanho, r3 = permissão do processo; o handle volta em r1)
 case("k_memory_block",
-     "ldr r5, =0x00300000\nldr r0, =0x0A000000\nmov r1, #0x1000\nmov r2, #3\nmov r3, #3\nsvc #0x1E\nmov r6, r1\nstr r0, [r5]\n"
+     "ldr r5, =0x00300000\nmov r0, #3\nldr r1, =0x0A000000\nmov r2, #0x1000\nmov r3, #3\nsvc #0x1E\nmov r6, r1\nstr r0, [r5]\n"
      "ldr r7, =0x0A000000\nldr r8, =0x1234\nstr r8, [r7]\nldr r9, [r7]\nstr r9, [r5, #4]\n"
      "mov r0, r6\nldr r1, =0x0A000000\nsvc #0x20\nstr r0, [r5, #8]\n"
      "ldr r2, =0x0A000000\nsvc #2\nldr r5, =0x00300000\nstr r3, [r5, #0xC]\n"
      "mov r0, r6\nldr r1, =0x0B000000\nmov r2, #3\nsvc #0x1F\nstr r0, [r5, #0x10]\n"
      "ldr r7, =0x0B000000\nldr r9, [r7]\nstr r9, [r5, #0x14]\n"
-     "mov r0, #0\nmov r1, #0x2000\nmov r2, #3\nmov r3, #3\nsvc #0x1E\nstr r0, [r5, #0x18]\n"
+     "mov r0, #3\nmov r1, #0\nmov r2, #0x2000\nmov r3, #3\nsvc #0x1E\nstr r0, [r5, #0x18]\n"
      "ldr r0, =0x7777\nmov r1, #0\nsvc #0x20\nstr r0, [r5, #0x1C]\nsvc #9",
      memexp={0: 0, 4: 0x1234, 8: 0, 0xC: 0, 0x10: 0, 0x14: 0x1234, 0x18: 0, 0x1C: 0xD8E007F7})
 # CancelTimer e ClearTimer: o timer cancelado não dispara; handle inválido nos dois

@@ -398,6 +398,9 @@ M = [
  ('gpu-textura-vram-vence', 'src/pica.c', 'if (a >= 0x18000000u && a < 0x18000000u + VRAM_SIZE) { uint8_t *p = phys_raw(n, a, len); if (p) return p; }', 'if (0) { uint8_t *p = phys_raw(n, a, len); if (p) return p; }'),
  ('gpu-salto-so-fisico', 'src/pica.c', 'g->jump_size >= 8 ? phys(n, g->jump_pa, g->jump_size) : NULL;', 'g->jump_size >= 8 ? phys_raw(n, g->jump_pa, g->jump_size) : NULL;'),
  ('gpu-alvo-nao-e-virtual', 'src/pica.c', 'if (n->gpu) for (int i = 0; i < n->gpu->rt_n; i++) if (a >= n->gpu->rt_lo[i] && a < n->gpu->rt_hi[i]) alvo = true;', ''),
+ ('kernel-protect-perde-ponteiro', 'src/kernel.c', 'uint8_t *h = n->hpg[pg]; /* a página pode estar', 'uint8_t *h = n->rpg[pg] ? n->rpg[pg] : n->wpg[pg]; /* a página pode estar'),
+ ('errf-resultado-errado', 'src/services.c', 'le32p(b + 4), le32p(b + 8), txt, cmd[0]', 'le32p(b + 8), le32p(b + 4), txt, cmd[0]'),
+ ('kernel-shmem-aloca-novo', 'src/kernel.c', '    if (existente) {', '    if (0 && existente) {'),
  ('gpu-sem-framebuffer', 'src/gpu.c', 'if (screen < 0 || screen > 1 || !n->fb[screen].valid) return false;', 'if (screen < 0 || screen > 1) return false;'),
  # ---- pica.c
  ('pica-lista-alinhamento', 'src/pica.c', 'if (extra & 1) i++;', ''),

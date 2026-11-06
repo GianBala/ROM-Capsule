@@ -168,6 +168,7 @@ typedef struct { char svc[20]; uint32_t cmd, count; } SvcMiss;
 struct N3DS {
   /* memória */
   uint8_t **rpg, **wpg;          /* NPAGES ponteiros cada: NULL = sem acesso */
+  uint8_t **hpg;                 /* o ponteiro do host de cada página mapeada, mesmo sem acesso (PROTECT com permissão 0): sem ele não há como devolver o acesso depois */
   uint8_t *perm;                 /* PERM_* por página (mapeada ou não) */
   uint8_t *fcram, *vram, *dspram;
   uint8_t *kmem;                 /* páginas do kernel: configuração (0x1FF80000), página compartilhada (0x1FF81000) e TLS (0x1FF82000...) */
@@ -315,7 +316,7 @@ void kobj_signal(N3DS *n, KObj *o);
 Thread *kernel_current(Cpu *c);
 
 /* serviços (services.c) */
-enum { SVC_NONE = 0, SVC_SRV, SVC_APT, SVC_GSP, SVC_HID, SVC_FS, SVC_CFG, SVC_PTM, SVC_DSP, SVC_LDR, SVC_STUB, SVC_FSFILE, SVC_FRD, SVC_FSDIR, SVC_Y2R, SVC_COUNT };
+enum { SVC_NONE = 0, SVC_SRV, SVC_APT, SVC_GSP, SVC_HID, SVC_FS, SVC_CFG, SVC_PTM, SVC_DSP, SVC_LDR, SVC_STUB, SVC_FSFILE, SVC_FRD, SVC_FSDIR, SVC_Y2R, SVC_ERRF, SVC_COUNT };
 void services_init(N3DS *n);
 void y2r_request(Cpu *c, KObj *s, uint32_t *cmd); void y2r_free(N3DS *n); /* y2r.c */
 void dsp_tick(N3DS *n); void dsp_free(N3DS *n); /* dsp.c */

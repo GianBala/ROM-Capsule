@@ -10,20 +10,21 @@ enum { MAPPED = 0x80 };
 bool n3ds_mem_init(N3DS *n) {
   n->rpg = calloc(NPAGES, sizeof *n->rpg);
   n->wpg = calloc(NPAGES, sizeof *n->wpg);
+  n->hpg = calloc(NPAGES, sizeof *n->hpg);
   n->perm = calloc(NPAGES, 1);
   n->fcram = calloc(FCRAM_SIZE, 1);
   n->vram = calloc(VRAM_SIZE, 1);
   n->dspram = calloc(DSPRAM_SIZE, 1);
   n->fc_used = calloc(FCRAM_SIZE / PAGE_SIZE, 1);
   n->kmem = calloc(KMEM_SIZE, 1);
-  if (!n->rpg || !n->wpg || !n->perm || !n->fcram || !n->vram || !n->dspram || !n->fc_used || !n->kmem) { n3ds_mem_free(n); return false; }
+  if (!n->rpg || !n->wpg || !n->hpg || !n->perm || !n->fcram || !n->vram || !n->dspram || !n->fc_used || !n->kmem) { n3ds_mem_free(n); return false; }
   n->app_region_size = 64u << 20;
   return true;
 }
 
 void n3ds_mem_free(N3DS *n) {
-  free(n->rpg); free(n->wpg); free(n->perm); free(n->fcram); free(n->vram); free(n->dspram); free(n->fc_used); free(n->kmem);
-  n->rpg = n->wpg = NULL; n->perm = n->fcram = n->vram = n->dspram = n->fc_used = n->kmem = NULL;
+  free(n->rpg); free(n->wpg); free(n->hpg); free(n->perm); free(n->fcram); free(n->vram); free(n->dspram); free(n->fc_used); free(n->kmem);
+  n->rpg = n->wpg = n->hpg = NULL; n->perm = n->fcram = n->vram = n->dspram = n->fc_used = n->kmem = NULL;
 }
 
 /* Diagnóstico: PN_WATCH="lo-hi[,lo-hi...]" (hexadecimal, até 4 faixas) imprime, na saída de erro, cada escrita que a CPU faz nessas faixas (quadro, thread, pc, lr, o byte escrito e o que
@@ -75,13 +76,14 @@ void mem_map(N3DS *n, uint32_t va, uint8_t *host, uint32_t len, int perm) {
     uint8_t *h = host + (size_t)i * PAGE_SIZE;
     n->rpg[first + i] = (perm & (PERM_R | PERM_X)) ? h : NULL;
     n->wpg[first + i] = (perm & PERM_W) ? h : NULL;
+    n->hpg[first + i] = h;
     n->perm[first + i] = (uint8_t)(perm | MAPPED);
   }
 }
 
 void mem_unmap(N3DS *n, uint32_t va, uint32_t len) {
   uint32_t pages = (len + PAGE_SIZE - 1) >> PAGE_BITS, first = va >> PAGE_BITS;
-  for (uint32_t i = 0; i < pages && first + i < NPAGES; i++) { n->rpg[first + i] = n->wpg[first + i] = NULL; n->perm[first + i] = 0; }
+  for (uint32_t i = 0; i < pages && first + i < NPAGES; i++) { n->rpg[first + i] = n->wpg[first + i] = n->hpg[first + i] = NULL; n->perm[first + i] = 0; }
 }
 
 bool mem_is_mapped(const N3DS *n, uint32_t va) { return n->perm[va >> PAGE_BITS] & MAPPED; }

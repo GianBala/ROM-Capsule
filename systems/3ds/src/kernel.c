@@ -192,7 +192,7 @@ static bool range_free(const N3DS *n, uint32_t va, uint32_t pages) {
 static void mem_protect(N3DS *n, uint32_t va, uint32_t pages, int perm) {
   for (uint32_t i = 0; i < pages; i++) {
     uint32_t pg = (va >> PAGE_BITS) + i;
-    uint8_t *h = n->rpg[pg] ? n->rpg[pg] : n->wpg[pg];
+    uint8_t *h = n->hpg[pg]; /* a página pode estar sem acesso (PROTECT com 0) e ainda assim mapeada: o Omega Ruby protege uma página do heap e depois a devolve */
     if (!h) continue;
     n->rpg[pg] = (perm & (PERM_R | PERM_X)) ? h : NULL;
     n->wpg[pg] = (perm & PERM_W) ? h : NULL;
@@ -222,7 +222,7 @@ static uint32_t svc_control_memory(Cpu *c) {
   case 1: { /* FREE */
     for (uint32_t i = 0; i < pages; i++) {
       uint32_t pg = (a0 >> PAGE_BITS) + i;
-      uint8_t *h = n->rpg[pg] ? n->rpg[pg] : n->wpg[pg];
+      uint8_t *h = n->hpg[pg];
       if (h && h >= n->fcram && h < n->fcram + FCRAM_SIZE) fcram_free_run(n, (uint32_t)((h - n->fcram) >> PAGE_BITS), 1);
       mem_unmap(n, (pg << PAGE_BITS), PAGE_SIZE);
     }
@@ -231,11 +231,11 @@ static uint32_t svc_control_memory(Cpu *c) {
   }
   case 4: { /* MAP: a1 (origem) aparece também em a0 */
     for (uint32_t i = 0; i < pages; i++) {
-      uint8_t *h = n->rpg[(a1 >> PAGE_BITS) + i] ? n->rpg[(a1 >> PAGE_BITS) + i] : n->wpg[(a1 >> PAGE_BITS) + i];
+      uint8_t *h = n->hpg[(a1 >> PAGE_BITS) + i];
       if (!h) return RES_INVALID_ADDR_STATE;
     }
     for (uint32_t i = 0; i < pages; i++) {
-      uint8_t *h = n->rpg[(a1 >> PAGE_BITS) + i] ? n->rpg[(a1 >> PAGE_BITS) + i] : n->wpg[(a1 >> PAGE_BITS) + i];
+      uint8_t *h = n->hpg[(a1 >> PAGE_BITS) + i];
       mem_map(n, a0 + i * PAGE_SIZE, h, PAGE_SIZE, perm ? (int)perm : PERM_R | PERM_W);
     }
     return RES_OK;
@@ -471,15 +471,36 @@ void kernel_svc(Cpu *c, uint32_t num) {
   }
   case 0x1C: { KObj *o = kobj_get(n, c->r[0], KT_TIMER); if (!o) { res = RES_INVALID_HANDLE; break; } o->fire_at = 0; break; }
   case 0x1D: { KObj *o = kobj_get(n, c->r[0], KT_TIMER); if (!o) { res = RES_INVALID_HANDLE; break; } o->signaled = false; break; }
-  case 0x1E: { /* CreateMemoryBlock: r0 = endereço, r1 = tamanho */
-    uint32_t size = c->r[1];
+  case 0x1E: { /* CreateMemoryBlock, na ABI do kernel: r0 = permissão dos outros, r1 = endereço, r2 = tamanho, r3 = a permissão do processo (o wrapper svcCreateMemoryBlock da libctru
+                * guarda o ponteiro de saída e devolve o handle em r1). O motor lia r0 como endereço e r1 como tamanho: o Omega Ruby (endereço 0x08827000, 0x14000 bytes) virava um bloco de
+                * 142 MB e o erro "sem memória" (0xD86007F3) parava o jogo no quadro 9.330. */
+    uint32_t addr = c->r[1], size = c->r[2], myperm = c->r[3] & 7;
+    if (n->trace_services) { /* o endereço, o tamanho e a memória que sobra (e o maior trecho contínuo livre) */
+      uint32_t total = n->app_region_size / PAGE_SIZE, run = 0, melhor = 0;
+      for (uint32_t i = 0; i < total; i++) { run = n->fc_used[i] ? 0 : run + 1; if (run > melhor) melhor = run; }
+      fprintf(stderr, "[svc] CreateMemoryBlock endereço=%08X tamanho=%08X permissões=%u (processo) e %u (outros); FCRAM livre: %u páginas, maior trecho contínuo %u", addr, size, myperm, c->r[0], fcram_free_pages(n), melhor);
+      fputc(10, stderr);
+    }
     KObj *o = kobj_new(n, KT_SHMEM);
     if (!o) { res = RES_OUT_OF_MEMORY; break; }
     uint32_t pages = (size + PAGE_SIZE - 1) >> PAGE_BITS;
-    long first = fcram_alloc_run(n, pages);
-    if (first < 0) { free(o); res = RES_OUT_OF_MEMORY; break; }
-    o->shm_off = (uint32_t)first * PAGE_SIZE; o->shm_size = pages * PAGE_SIZE;
-    if (c->r[0]) { o->shm_va = c->r[0]; mem_map(n, c->r[0], n->fcram + o->shm_off, o->shm_size, (int)(c->r[2] & 7)); }
+    /* Com um endereço, o bloco é a memória que o processo já tem ali (o conteúdo fica e nada novo é consumido); só sem endereço, ou se o intervalo não está mapeado de forma contínua,
+     * é que se pega memória nova. O motor sempre pegava páginas novas do FCRAM e trocava a memória do jogo por páginas zeradas: o Omega Ruby, com o FCRAM quase cheio, não achava 20 páginas
+     * seguidas para um bloco de 80 KiB e lançava o erro fatal "sem memória" (0xD86007F3) no quadro 9.330. */
+    uint8_t *existente = NULL;
+    if (addr && pages) {
+      uint32_t pg0 = addr >> PAGE_BITS;
+      existente = n->hpg[pg0];
+      for (uint32_t i = 1; existente && i < pages; i++) if (n->hpg[pg0 + i] != existente + (size_t)i * PAGE_SIZE) existente = NULL;
+    }
+    if (existente) {
+      o->shm_host = existente; o->shm_size = pages * PAGE_SIZE; o->shm_va = addr;
+    } else {
+      long first = fcram_alloc_run(n, pages);
+      if (first < 0) { free(o); res = RES_OUT_OF_MEMORY; break; }
+      o->shm_off = (uint32_t)first * PAGE_SIZE; o->shm_size = pages * PAGE_SIZE;
+      if (addr) { o->shm_va = addr; mem_map(n, addr, n->fcram + o->shm_off, o->shm_size, myperm ? (int)myperm : PERM_R | PERM_W); }
+    }
     c->r[1] = kobj_handle(n, o); o->refs--;
     break;
   }

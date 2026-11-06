@@ -1,5 +1,8 @@
 /* hdl_ours ROM: progresso do HDMA por linha no nosso motor do Color (variáveis HD_L, HD_N, HD_HB; ver hdl.h). */
 #include <stdio.h>
+#ifndef PN_TMP
+#define PN_TMP "/tmp/" /* pasta de trabalho; build.sh gera pnport.h com outra no Windows */
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include "game.h"
@@ -8,7 +11,7 @@
 static GB g;
 int main(int argc, char **argv) {
   int l = getenv("HD_L") ? atoi(getenv("HD_L")) : 100, n = getenv("HD_N") ? atoi(getenv("HD_N")) : 22, hb = getenv("HD_HB") ? atoi(getenv("HD_HB")) : 1, lines = getenv("HD_LINES") ? atoi(getenv("HD_LINES")) : 200;
-  if (!gb_load(&g, argv[1], "/tmp/hdl_ours.sav")) return 2;
+  if (!gb_load(&g, argv[1], PN_TMP "hdl_ours.sav")) return 2;
   for (int i = 0; i < 4; i++) { gb_run_frame(&g); g.apu.nbuf = 0; }
   for (int k = 0; k < 64; k++) for (int j = 0; j < 16; j++) gb_write(&g, 0xC000 + 16 * k + j, k + 1);
   for (int a = 0; a < 0x800; a++) g.vram[0x1800 + a] = 0;

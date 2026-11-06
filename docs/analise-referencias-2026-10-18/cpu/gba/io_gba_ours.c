@@ -1,4 +1,7 @@
 #include <stdio.h>
+#ifndef PN_TMP
+#define PN_TMP "/tmp/" /* pasta de trabalho; build.sh gera pnport.h com outra no Windows */
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include "game.h"
@@ -11,7 +14,7 @@ int main(int argc, char **argv) {
   FILE *f = fopen(out, "wb");
   for (unsigned s = s0; s < s0 + n; s++) {
     memset(&g, 0, sizeof g);
-    if (!gba_load(&g, rom, "/tmp/io_gba_ours.sav")) return 2;
+    if (!gba_load(&g, rom, PN_TMP "io_gba_ours.sav")) return 2;
     for (int i = 0; i < 4; i++) { gba_run_frame(&g); g.apu.nbuf = 0; }
     iofuzz(s, emit, NULL);
     gba_run_frame(&g); g.apu.nbuf = 0;

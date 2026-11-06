@@ -1,5 +1,8 @@
 
 #include <stdio.h>
+#ifndef PN_TMP
+#define PN_TMP "/tmp/" /* pasta de trabalho; build.sh gera pnport.h com outra no Windows */
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -16,7 +19,7 @@ int main(int argc, char **argv) {
   char path[1024]; snprintf(path, sizeof path, "%s/o.bin", out); FILE *f = fopen(path, "wb");
   for (unsigned s = s0; s < s0 + n; s++) {
     memset(&g, 0, sizeof g);
-    char sv[128]; snprintf(sv, sizeof sv, "/tmp/cap2d_ours_%d.sav", (int)getpid());
+    char sv[128]; snprintf(sv, sizeof sv, PN_TMP "cap2d_ours_%d.sav", (int)getpid());
     if (!nds_load(&g, rom, sv)) return 2;
     for (int i = 0; i < 4; i++) fr(NULL);
     uint32_t rec[CAP_N]; cap2d(s, fam, emit, rd, fr, NULL, rec);

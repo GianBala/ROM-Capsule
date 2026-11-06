@@ -1,5 +1,8 @@
 /* winv_ours ROM [cenário]: roda os cenários de winv.h no nosso motor, andando por instrução para escrever WIN0V no meio do quadro. */
 #include <stdio.h>
+#ifndef PN_TMP
+#define PN_TMP "/tmp/" /* pasta de trabalho; build.sh gera pnport.h com outra no Windows */
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include "game.h"
@@ -13,7 +16,7 @@ int main(int argc, char **argv) {
     if (argc > 2 && atoi(argv[2]) != s) continue;
     const WvCase *w = &WV[s];
     memset(&g, 0, sizeof g);
-    if (!gba_load(&g, argv[1], "/tmp/winv_ours.sav")) return 2;
+    if (!gba_load(&g, argv[1], PN_TMP "winv_ours.sav")) return 2;
     for (int i = 0; i < 4; i++) { gba_run_frame(&g); g.apu.nbuf = 0; }
     wv_setup(emit, NULL, w->v0);
     for (int i = 0; i < w->frames_antes; i++) { gba_run_frame(&g); g.apu.nbuf = 0; }

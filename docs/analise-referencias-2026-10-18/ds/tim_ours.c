@@ -1,5 +1,8 @@
 
 #include <stdio.h>
+#ifndef PN_TMP
+#define PN_TMP "/tmp/" /* pasta de trabalho; build.sh gera pnport.h com outra no Windows */
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -9,7 +12,7 @@ static NDS g;
 int main(int argc, char **argv) {
   const char *rom = argv[1]; const char *out = argv[2]; int frames = argc > 3 ? atoi(argv[3]) : 2;
   memset(&g, 0, sizeof g);
-  char sv[128]; snprintf(sv, sizeof sv, "/tmp/tim_ours_%d.sav", (int)getpid());
+  char sv[128]; snprintf(sv, sizeof sv, PN_TMP "tim_ours_%d.sav", (int)getpid());
   if (!nds_load(&g, rom, sv)) return 2;
   for (int i = 0; i < frames; i++) { nds_run_frame(&g); g.spu.nbuf = 0; }
   FILE *f = fopen(out, "wb");

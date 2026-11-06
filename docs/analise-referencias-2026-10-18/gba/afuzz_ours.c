@@ -1,4 +1,7 @@
 #include <stdio.h>
+#ifndef PN_TMP
+#define PN_TMP "/tmp/" /* pasta de trabalho; build.sh gera pnport.h com outra no Windows */
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include "game.h"
@@ -10,7 +13,7 @@ int main(int argc, char **argv) {
   const char *rom = argv[1]; int fam = atoi(argv[2]); unsigned s0 = atoi(argv[3]), n = atoi(argv[4]); const char *out = argv[5]; int nf = atoi(argv[6]);
   for (unsigned s = s0; s < s0 + n; s++) {
     memset(&g, 0, sizeof g);
-    if (!gba_load(&g, rom, "/tmp/afuzz_ours.sav")) return 2;
+    if (!gba_load(&g, rom, PN_TMP "afuzz_ours.sav")) return 2;
     for (int i = 0; i < 4; i++) { gba_run_frame(&g); g.apu.nbuf = 0; }
     afuzz(s, fam, emit, NULL);
     gba_run_frame(&g); g.apu.nbuf = 0;

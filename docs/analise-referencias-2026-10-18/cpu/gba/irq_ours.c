@@ -1,4 +1,7 @@
 #include <stdio.h>
+#ifndef PN_TMP
+#define PN_TMP "/tmp/" /* pasta de trabalho; build.sh gera pnport.h com outra no Windows */
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include "game.h"
@@ -6,7 +9,7 @@
 static GBA g;
 int main(int argc, char **argv) {
   memset(&g, 0, sizeof g);
-  if (!gba_load(&g, argv[1], "/tmp/irq_ours.sav")) return 2;
+  if (!gba_load(&g, argv[1], PN_TMP "irq_ours.sav")) return 2;
   for (int i = 0; i < 4; i++) { gba_run_frame(&g); g.apu.nbuf = 0; }
   bus_write32(&g, 0x03000000, 0xEAFFFFFE); bus_write32(&g, 0x03000100, 0xEAFFFFFE); bus_write32(&g, 0x03007FFC, 0x03000100);
   bus_write16(&g, 0x04000000, 0x80); bus_write16(&g, 0x04000204, strtoul(argv[2], 0, 16));

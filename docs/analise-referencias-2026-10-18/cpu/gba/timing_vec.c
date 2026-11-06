@@ -1,5 +1,8 @@
 /* timing_vec IDLE.gba: monta uma ROM com programas curtos, roda cada um no mGBA com o WAITCNT dado e imprime o custo acumulado */
 #include <mgba/core/core.h>
+#ifndef PN_TMP
+#define PN_TMP "/tmp/" /* pasta de trabalho; build.sh gera pnport.h com outra no Windows */
+#endif
 #include <mgba/core/config.h>
 #include <mgba/core/log.h>
 #include <mgba/gba/core.h>
@@ -36,11 +39,11 @@ int main(int argc, char **argv) {
   static struct mLogger nolog = { .log = nolog_f }; mLogSetDefaultLogger(&nolog);
   static uint8_t img[0x4000]; FILE *f = fopen(argv[1], "rb"); fread(img, 1, sizeof img, f); fclose(f);
   for (unsigned v = 0; v < sizeof V / sizeof V[0]; v++) memcpy(img + 0x1000 + 0x40 * v, V[v].w, sizeof V[v].w);
-  f = fopen("/tmp/timing_vec.gba", "wb"); fwrite(img, 1, sizeof img, f); fclose(f);
-  struct mCore *core = mCoreFind("/tmp/timing_vec.gba"); core->init(core); mCoreInitConfig(core, NULL);
+  f = fopen(PN_TMP "timing_vec.gba", "wb"); fwrite(img, 1, sizeof img, f); fclose(f);
+  struct mCore *core = mCoreFind(PN_TMP "timing_vec.gba"); core->init(core); mCoreInitConfig(core, NULL);
   mCoreConfigSetValue(&core->config, "useBios", "0"); mCoreConfigSetValue(&core->config, "skipBios", "1"); mCoreLoadConfig(core);
   unsigned w, h; core->baseVideoSize(core, &w, &h); mColor *buf = calloc((size_t)w * h, sizeof(mColor)); core->setVideoBuffer(core, buf, w);
-  if (!mCoreLoadFile(core, "/tmp/timing_vec.gba")) return 2;
+  if (!mCoreLoadFile(core, PN_TMP "timing_vec.gba")) return 2;
   core->reset(core); for (int i = 0; i < 4; i++) core->runFrame(core);
   struct GBA *gba = core->board;
   static const uint16_t WCS[] = {0x0000, 0x4317};

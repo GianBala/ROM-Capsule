@@ -1,4 +1,7 @@
 #include <stdio.h>
+#ifndef PN_TMP
+#define PN_TMP "/tmp/" /* pasta de trabalho; build.sh gera pnport.h com outra no Windows */
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include "game.h"
@@ -9,7 +12,7 @@ static uint32_t hash(uint32_t base, uint32_t n) { uint32_t h = 2166136261u; for 
 int main(int argc, char **argv) {
   const char *rom = argv[1]; int swi = atoi(argv[2]); uint32_t flags = strtoul(argv[3], 0, 0), seed = atoi(argv[4]); int sel = atoi(argv[5]); const char *out = argv[6];
   memset(&g, 0, sizeof g);
-  if (!gba_load(&g, rom, "/tmp/rst_gba_ours.sav")) return 2;
+  if (!gba_load(&g, rom, PN_TMP "rst_gba_ours.sav")) return 2;
   for (int i = 0; i < 4; i++) { gba_run_frame(&g); g.apu.nbuf = 0; }
   rs_s = seed * 2654435761u ^ 0x9E3779B9u; if (!rs_s) rs_s = 1;
   for (uint32_t off = 0; off < RST_IO_END; off += 2) if (!rs_skip(off)) bus_write16(&g, 0x04000000 + off, rs_val(off));

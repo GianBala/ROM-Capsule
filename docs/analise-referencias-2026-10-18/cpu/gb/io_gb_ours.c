@@ -1,4 +1,7 @@
 #include <stdio.h>
+#ifndef PN_TMP
+#define PN_TMP "/tmp/" /* pasta de trabalho; build.sh gera pnport.h com outra no Windows */
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include "game.h"
@@ -12,7 +15,7 @@ int main(int argc, char **argv) {
     uint16_t addr = ai < 128 ? 0xFF00 + ai : 0xFFFF;
     for (int pi = -1; pi < 4; pi++) {
       memset(&g, 0, sizeof g);
-      if (!gb_load(&g, rom, "/tmp/io_gb_ours.sav")) return 2;
+      if (!gb_load(&g, rom, PN_TMP "io_gb_ours.sav")) return 2;
       for (int i = 0; i < 4; i++) { gb_run_frame(&g); g.apu.nbuf = 0; }
       if (pi >= 0) gb_write(&g, addr, pat[pi]);
       fputc(gb_read(&g, addr), f);

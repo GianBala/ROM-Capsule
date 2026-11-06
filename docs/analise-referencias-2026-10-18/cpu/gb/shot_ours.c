@@ -1,4 +1,7 @@
 #include "game.h"
+#ifndef PN_TMP
+#define PN_TMP "/tmp/" /* pasta de trabalho; build.sh gera pnport.h com outra no Windows */
+#endif
 #include "gb.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,7 +16,7 @@ int main(int argc, char **argv) {
   FILE *ff = getenv("FULL") ? fopen(getenv("FULL"), "wb") : NULL;
   for (int ri = 4; ri < argc; ri++) {
     memset(&g, 0, sizeof g);
-    if (!gb_load(&g, argv[ri], "/tmp/shot_ours.sav")) { uint8_t z[8 + 80 + 640] = {0}; z[0] = 0xFE; fwrite(z, 1, sizeof z, f); if (ff) { static uint8_t zz[160*144*3]; fwrite(zz, 1, sizeof zz, ff); } continue; }
+    if (!gb_load(&g, argv[ri], PN_TMP "shot_ours.sav")) { uint8_t z[8 + 80 + 640] = {0}; z[0] = 0xFE; fwrite(z, 1, sizeof z, f); if (ff) { static uint8_t zz[160*144*3]; fwrite(zz, 1, sizeof zz, ff); } continue; }
     for (int i = 0; i < frames; i++) { gb_run_frame(&g); g.apu.nbuf = 0; }
     uint8_t rgb[160 * 144 * 3]; for (int y = 0; y < 144; y++) for (int x = 0; x < 160; x++) { uint32_t c = g.fb[y * 160 + x]; uint8_t *q = rgb + (y * 160 + x) * 3; q[0] = c >> 16; q[1] = c >> 8; q[2] = c; }
     uint64_t h = fnv(rgb, sizeof rgb); fwrite(&h, 8, 1, f);

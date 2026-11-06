@@ -1,5 +1,8 @@
 /* dmap_ours ROM S0 N DIR: o cenário de dmap.h no nosso motor; grava em DIR/o.bin, por semente, quantas palavras o canal 0 transferiu e o resumo do destino do canal 3. */
 #include <stdio.h>
+#ifndef PN_TMP
+#define PN_TMP "/tmp/" /* pasta de trabalho; build.sh gera pnport.h com outra no Windows */
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include "game.h"
@@ -9,7 +12,7 @@ static GBA g;
 int main(int argc, char **argv) {
   const char *rom = argv[1]; unsigned s0 = atoi(argv[2]), n = atoi(argv[3]); const char *out = argv[4];
   memset(&g, 0, sizeof g);
-  if (!gba_load(&g, rom, "/tmp/dmap_ours.sav")) return 2;
+  if (!gba_load(&g, rom, PN_TMP "dmap_ours.sav")) return 2;
   for (int i = 0; i < 4; i++) { gba_run_frame(&g); g.apu.nbuf = 0; }
   char path[1024]; snprintf(path, sizeof path, "%s/o.bin", out); FILE *f = fopen(path, "wb");
   for (unsigned s = s0; s < s0 + n; s++) {

@@ -1,5 +1,8 @@
 
 #include <stdio.h>
+#ifndef PN_TMP
+#define PN_TMP "/tmp/" /* pasta de trabalho; build.sh gera pnport.h com outra no Windows */
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -15,7 +18,7 @@ int main(int argc, char **argv) {
     dd_make(&c, s, cpu9);
     if (getenv("FORCE")) sscanf(getenv("FORCE"), "%d,%x,%x,%u,%x", &c.ch, &c.sad, &c.dad, &c.cnt, &c.ctl);
     memset(&g, 0, sizeof g);
-    char sv[128]; snprintf(sv, sizeof sv, "/tmp/dma_ds_ours_%d.sav", (int)getpid());
+    char sv[128]; snprintf(sv, sizeof sv, PN_TMP "dma_ds_ours_%d.sav", (int)getpid());
     if (!nds_load(&g, rom, sv)) return 2;
     for (int i = 0; i < 3; i++) { nds_run_frame(&g); g.spu.nbuf = 0; }
 #define W8(a, v) dma_wr(&g, !cpu9, a, v, 1)

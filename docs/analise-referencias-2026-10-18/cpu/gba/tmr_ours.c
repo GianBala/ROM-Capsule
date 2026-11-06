@@ -1,4 +1,7 @@
 #include "game.h"
+#ifndef PN_TMP
+#define PN_TMP "/tmp/" /* pasta de trabalho; build.sh gera pnport.h com outra no Windows */
+#endif
 #include "gba.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,7 +14,7 @@ static uint32_t pick(uint32_t n) { return rnd() % n; }
 int main(int argc, char **argv) {
   const char *rom = argv[1]; unsigned s0 = atoi(argv[2]), n = atoi(argv[3]); const char *out = argv[4];
   memset(&g, 0, sizeof g);
-  if (!gba_load(&g, rom, "/tmp/tmr_ours.sav")) return 2;
+  if (!gba_load(&g, rom, PN_TMP "tmr_ours.sav")) return 2;
   for (int i = 0; i < 4; i++) { gba_run_frame(&g); g.apu.nbuf = 0; }
   char path[1024]; snprintf(path, sizeof path, "%s/o.bin", out); FILE *f = fopen(path, "wb");
   for (unsigned s = s0; s < s0 + n; s++) {

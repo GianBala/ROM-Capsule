@@ -1,5 +1,8 @@
 
 #include <stdio.h>
+#ifndef PN_TMP
+#define PN_TMP "/tmp/" /* pasta de trabalho; build.sh gera pnport.h com outra no Windows */
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include "game.h"
@@ -9,7 +12,7 @@ static NDS g;
 int main(int argc, char **argv) {
   const char *rom = argv[1]; int cpu9 = atoi(argv[2]), thumb = atoi(argv[3]); unsigned s0 = atoi(argv[4]), n = atoi(argv[5]); const char *out = argv[6]; int steps = atoi(argv[7]);
   memset(&g, 0, sizeof g);
-  if (!nds_load(&g, rom, "/tmp/cpu_ds_ours.sav")) return 2;
+  if (!nds_load(&g, rom, PN_TMP "cpu_ds_ours.sav")) return 2;
   for (int i = 0; i < 4; i++) { nds_run_frame(&g); g.spu.nbuf = 0; }
   char path[1024]; snprintf(path, sizeof path, "%s/o.bin", out); FILE *f = fopen(path, "wb");
   static CgProg p;

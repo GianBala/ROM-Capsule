@@ -1,6 +1,9 @@
 /* rast_ours ROM FAMÍLIA SEMENTE0 N SAÍDA: estado de vídeo da semente + programa raster (rastprog.h) no nosso motor; grava o quadro em SAÍDA/o_<semente>.ppm.
  * Variáveis: RASA (endereço, hex), RASK (multiplicador da linha), RASM (máscara), RASC (bits fixos), RASX (ciclos depois do começo de cada linha), RASWORD=1 (escrita de palavra). */
 #include <stdio.h>
+#ifndef PN_TMP
+#define PN_TMP "/tmp/" /* pasta de trabalho; build.sh gera pnport.h com outra no Windows */
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include "game.h"
@@ -20,7 +23,7 @@ int main(int argc, char **argv) {
   uint32_t code[64]; int nw = rast_prog(code, getenv("RASWORD") ? RAST_WORD : 0);
   for (unsigned s = s0; s < s0 + n; s++) {
     memset(&g, 0, sizeof g);
-    if (!gba_load(&g, rom, "/tmp/rast_ours.sav")) return 2;
+    if (!gba_load(&g, rom, PN_TMP "rast_ours.sav")) return 2;
     for (int i = 0; i < 4; i++) { gba_run_frame(&g); g.apu.nbuf = 0; }
     ppufuzz(s, fam, emit, NULL);
     for (int i = 0; i < 16; i++) bus_write32(&g, 0x03000000 + 4 * i, 0xE1A00000); /* trenó de NOPs: partir 'ph' ciclos mais cedo muda a fase do laço em relação à linha */

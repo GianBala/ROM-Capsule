@@ -1,6 +1,9 @@
 /* (22/10/2026) diferencial de TEMPO da CPU do DS: o nosso lado de tcpu_main_mel.inc (mesmas variáveis de ambiente; T_TIMING=1 liga o modelo de barramento, quando existir). */
 #define CG_RELOC 1
 #include <stdio.h>
+#ifndef PN_TMP
+#define PN_TMP "/tmp/" /* pasta de trabalho; build.sh gera pnport.h com outra no Windows */
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -13,7 +16,7 @@ int main(int argc, char **argv) {
   if (getenv("T_CODE")) cg_prog_v = strtoul(getenv("T_CODE"), 0, 16);
   if (getenv("T_BASE")) cg_base_v = strtoul(getenv("T_BASE"), 0, 16);
   memset(&g, 0, sizeof g);
-  char sv[128]; snprintf(sv, sizeof sv, "/tmp/tcpu_ours_%d.sav", (int)getpid());
+  char sv[128]; snprintf(sv, sizeof sv, PN_TMP "tcpu_ours_%d.sav", (int)getpid());
   if (!nds_load(&g, rom, sv)) return 2;
   for (int i = 0; i < 4; i++) { nds_run_frame(&g); g.spu.nbuf = 0; }
   if (getenv("T_CTRL")) { g.c9.cp_ctrl = (g.c9.cp_ctrl & ~0x000FF085u) | (strtoul(getenv("T_CTRL"), 0, 16) & 0x000FF085u); cpu9_cp15_changed(&g.c9); }

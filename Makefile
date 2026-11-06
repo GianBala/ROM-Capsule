@@ -72,7 +72,7 @@ $(GENDIR)/game.h: $(GDIR)/game.conf systems/$(SYS)/system.mk
 # ---- o jogo ----
 $(GDIR)/build/$(BIN): $(SRC) $(HDR)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(INC) $(SRC) -o $@ $(SDL) -lm
+	$(CC) $(CFLAGS) $(INC) $(SRC) -o $@ $(SDL) -lm $(WINLIBS)
 build: $(GDIR)/build/$(BIN)
 
 # ---- Windows: MinGW-w64 (cross-compila no Linux ou compila no MSYS2) com a SDL2 estática, num .exe só; windows.sh baixa a SDL2 e embute a ROM ----

@@ -114,6 +114,7 @@ bool gb_load(GB *g, const char *rom_path, const char *sav_path) {
   g->sp = 0xFFFE;
   if (g->cgb) { /* estado depois da BIOS do Game Boy Color: A = 0x11 é como o jogo sabe que está num Color */
     g->r[7] = 0x11; g->f = 0x80; g->hdma_len = 0x7F; g->bcps = 0x80;
+    g->hdma_src = 0xFFF0; g->hdma_dst = 0x1FF0; /* HDMA1 a HDMA4 valem 0xFF depois da BIOS (como o mGBA; o aparelho não documenta): um GDMA sem origem nem destino programados lê de FFF0 e grava em 9FF0 */
     g->r[0] = 0x00; g->r[1] = 0x00; g->r[2] = 0xFF; g->r[3] = 0x56; g->r[4] = 0x00; g->r[5] = 0x0D;
     for (int i = 0; i < 64; i += 2) { g->bgpal[i] = g->objpal[i] = 0xFF; g->bgpal[i + 1] = g->objpal[i + 1] = 0x7F; } /* branco */
   } else { /* estado depois da BIOS do Game Boy original */

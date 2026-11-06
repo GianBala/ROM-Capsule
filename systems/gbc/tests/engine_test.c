@@ -230,6 +230,12 @@ int main(void) {
   W(0xFF55, 0x80); gb_stall(&g);
   CHECK(R(0x8000) == 0x90 && R(0xFF55) == 0xFF, "começado em pleno HBlank, leva o bloco daquela linha na hora");
 
+  load(0x00, 2, 0, true); /* HDMA1 a HDMA4 nunca escritos: valem 0xFF depois da BIOS (medido no mGBA), então a origem é FFF0 e o destino 9FF0 */
+  for (int i = 0; i < 15; i++) W(0xFFF0 + i, 0x40 + i);
+  W(0xFFFF, 0x4F);
+  W(0xFF55, 0x00); gb_stall(&g);
+  CHECK(R(0x9FF0) == 0x40 && R(0x9FFE) == 0x4E && R(0x9FFF) == 0x4F && R(0x8000) == 0, "GDMA sem origem nem destino programados copia FFF0-FFFF para 9FF0-9FFF (valor de repouso 0xFF)");
+
   load(0x00, 2, 0, true);
   for (int i = 0; i < 16; i++) W(0xC000 + i, 0xA0 + i);
   W(0xFF51, 0xC0); W(0xFF52, 0x00); W(0xFF53, 0x00); W(0xFF54, 0x00);

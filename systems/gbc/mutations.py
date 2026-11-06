@@ -51,4 +51,5 @@ M = [
  ('save-sem-caminho-grava', 'src/bus.c', '  if (!g->sav_path[0]) { g->sram_dirty = g->rtc.dirty = false; return; }', '  if (0) { g->sram_dirty = g->rtc.dirty = false; return; }'),
  ('carga-rom-curta', 'src/bus.c', 'if (n < 0x8000 || n > (8 << 20))', 'if (n < 0x150 || n > (8 << 20))'),
  ('carga-recusa-sem-liberar', 'src/bus.c', 'o tipo 0x%02X não é suportado.", rom_path, type);\n    gb_free(g);', 'o tipo 0x%02X não é suportado.", rom_path, type);'),
+ ('hdma-repouso', 'src/bus.c', 'g->hdma_src = 0xFFF0; g->hdma_dst = 0x1FF0;', 'g->hdma_src = 0x0000; g->hdma_dst = 0x0000;'),
 ]

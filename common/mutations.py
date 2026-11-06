@@ -23,7 +23,7 @@ M = [
  ('perfil-1', 'src/frontend.c', 'if (profile <= 1) { snprintf(out, n, "%s", path); return; }', 'if (profile <= 0) { snprintf(out, n, "%s", path); return; }'),
  ('perfil-ponto-pasta', 'src/frontend.c', "*dot = strrchr(slash ? slash : path, '.');", "*dot = strrchr(path, '.');"),
  ('perfil-titulo', 'src/frontend.c', 'if (g_profile > 1) snprintf(t, sizeof t, "%s (perfil %d)", GAME_NAME, g_profile);', 'if (0) snprintf(t, sizeof t, "%s (perfil %d)", GAME_NAME, g_profile);'),
- ('janela-so-acelerada', 'src/main_single.c', 'SDL_CreateRenderer(win, -1, 0)', 'SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED)', {'gbc', 'gb', 'gba'}),
+ ('janela-so-acelerada', 'src/view.c', 'SDL_CreateRenderer(win, -1, 0)', 'SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED)', {'gbc', 'gb', 'gba'}),
  ('audio-obrigatorio', 'src/frontend.c', 'if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) fprintf(', 'if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) return false; fprintf('),
  ('escala-sem-limite', 'src/frontend.c', 'return v > MAX_SCALE ? MAX_SCALE : v < 0 ? 0 : (int)v;', 'return v < 0 ? 0 : (int)v;'),
  ('escala-negativa', 'src/frontend.c', 'return v > MAX_SCALE ? MAX_SCALE : v < 0 ? 0 : (int)v;', 'return v > MAX_SCALE ? MAX_SCALE : (int)v;'),

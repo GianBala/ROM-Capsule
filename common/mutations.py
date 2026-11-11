@@ -94,4 +94,5 @@ M = [
  ('fe-cli-velocidade', 'src/frontend.c', 'if (g_speed_cli_on) return g_speed_cli;', '', ('gb', 'gbc', 'gba', 'nds', '3ds')),
  ('fe-cli-velocidade-faixa', 'src/frontend.c', 'if (end == a || *end || !(v >= 0.05 && v <= 1000)) return false;', 'if (end == a || *end) return false;', ('gb', 'gbc', 'gba', 'nds', '3ds')),
  ('fe-pace-saida-pequena', 'src/pace.c', 'enum { PACE_OUT_FRAMES = 40960 + 16 };', 'enum { PACE_OUT_FRAMES = 4096 };'),
+ ('fe-link-espera-sem-prazo', 'src/main_single.c', 'SDL_GetTicks() - t0 < max_ms;) {', '1;) {', {'gbc', 'gb', 'gba'}),
 ]

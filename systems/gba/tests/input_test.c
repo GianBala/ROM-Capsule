@@ -650,6 +650,23 @@ int main(void) {
     remove(CFG);
   }
 
+  puts("== espera pelo outro jogo, sem janela (link_wait_peer)");
+  {
+    static Machine lw;
+    memset(&lw, 0, sizeof lw);
+    char sock[160];
+    snprintf(sock, sizeof sock, PN_TMP GAME_BIN "_wait_%d.sock", (int)getpid());
+    link_init(&lw.link, GAME_GEN, "Espera", 1, GAME_LINK_WINDOW);
+    link_set_path(&lw.link, sock);
+    link_enable(&lw.link, true);
+    Uint32 t0 = SDL_GetTicks();
+    bool ok = link_wait_peer(&lw, 300);
+    Uint32 dt = SDL_GetTicks() - t0;
+    CHECK(!ok && dt >= 280 && dt < 1500, "sem o outro jogo, a espera acaba no prazo em tempo real (300 ms), em qualquer sistema (no Windows 10.000 voltas de 1 ms levavam 156 s)");
+    link_enable(&lw.link, false);
+    remove(sock);
+  }
+
   printf(fails ? "\n%d FALHA(S)\n" : "\ntodos os testes passaram\n", fails);
   return fails != 0;
 }

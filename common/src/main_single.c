@@ -74,6 +74,18 @@ static void link_setup(Machine *g, bool wanted) {
   link_enable(&g->link, g_link_cli >= 0 ? g_link_cli == 1 : wanted);
 }
 
+/* Sem janela: espera o outro jogo por até max_ms de relógio real, para os dois começarem juntos no quadro 0. Contar voltas de link_wait(1) não serve: no Windows o
+ * poll de 1 ms dorme uns 15 ms (granularidade do relógio), e 10.000 voltas viravam 156 s; sem a pasta do ponto de encontro o laço girava sem dormir. */
+static bool link_wait_peer(Machine *g, Uint32 max_ms) {
+  for (Uint32 t0 = SDL_GetTicks(); SDL_GetTicks() - t0 < max_ms;) {
+    link_poll(&g->link, m_ticks(g));
+    if (link_connected(&g->link)) return true;
+    link_wait(&g->link, 1);
+    SDL_Delay(1);
+  }
+  return link_connected(&g->link);
+}
+
 /* Título da janela com o estado da conexão e um aviso de 3 s no canto (conectou, desconectou, esperando o outro jogo). */
 static void link_overlay(SDL_Window *win, SDL_Renderer *ren, const Menu *menu, bool menu_ok, Link *lk, int w, int h) {
   static char last_title[160], notice[96];
@@ -346,7 +358,7 @@ int main(int argc, char **argv) {
     clock_engine_apply(&g, &pc, &cli);
   }
   if (hl && g_link_cli == 1) link_setup(&g, true);
-  if (hl && g_link_cli == 1) for (int i = 0; i < 10000 && !link_connected(&g.link); i++) { link_poll(&g.link, m_ticks(&g)); link_wait(&g.link, 1); } /* sem janela: espera o outro jogo (até uns 10 s) para os dois começarem juntos no quadro 0 */
+  if (hl && g_link_cli == 1) link_wait_peer(&g, 10000);
   int rc = hl ? headless(&g, frames, press, np, shot, ns) : window_loop(&g, scale < 1 ? 1 : scale, frames, config);
   link_enable(&g.link, false);
   m_free(&g);

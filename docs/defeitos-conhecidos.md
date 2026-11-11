@@ -31,6 +31,7 @@ P3 = manutenção ou impacto secundário.
 | **Corrigidos (27/10, ver [conformidade-2026-10-27.md](conformidade-2026-10-27.md))** | **R1, R3, C01, C03, C04, C05, C06, C07, C08 (inteiro), C12, C14 (os dois casos), C16, C17, G5** |
 | **Corrigidos (27/10, checkup, ver [checkup-2026-10-27.md](checkup-2026-10-27.md))** | **J1 a J4** (a janela abre sem renderizador acelerado e sem servidor de som; `--scale` absurdo; textura nula) |
 | Abertos | R2 (a trava que não pôde ser criada segue sem aviso), R6 (som a 0,1x), C15 (rodapé de relógio inválido do Color) e as lacunas |
+| **Quinta revisão (11/11)**, ver a seção abaixo | **N5-07** corrigido; **N5-09, N5-10 e N5-13 abertos** (P3); N5-08 é do oráculo |
 | Contestado | G2 (o motor segue mGBA e Tonc; ver a validação) |
 
 ## Problemas gerais (primeira revisão)
@@ -165,6 +166,24 @@ dando a volta em 32 bits** (a cópia lia fora do buffer) o **`DisplayTransfer` c
 Verificação com sanitizadores: o **UBSan** (modo armadilha, porque o GCC do MinGW-w64 não traz a biblioteca; `systems/3ds/scripts/ubsan.sh`) passa no `engine_test`, nas 8 ROMs (2.000 a 2.500 quadros) e em
 campanhas de fuzz (30 mil listas de comandos da GPU, 16.500 imagens de contêiner, 120 mil comandos IPC, 23 mil módulos CRO e 23 mil filas de comandos GX). **ASan e TSan não foram rodados** (sem biblioteca no MinGW-w64): leitura fora de limites e corrida
 entre as threads de rasterização **não estão verificadas**.
+
+## Quinta revisão, no Windows (11/11/2026)
+
+Erros detectados pela revisão independente de [conformidade-2026-11-11.md](conformidade-2026-11-11.md) (IDs `N5-xx`, os mesmos de lá). **Nenhum P1 nem P2.** O que ainda está aberto vem primeiro.
+
+| ID | P | Sistema | Erro | Estado |
+| --- | --- | --- | --- | --- |
+| N5-09 | P3 | Color | o destino de um DMA que passa de `9FFF` **dá a volta para `8000`**; o mGBA segue além (Gambatte `dma_dst_wrap_2`, que só o mGBA passa). Reproduz com a semente 1030 do fuzz de CPU do Color (57 bytes em `8101`–`8151`) | **aberto**: sem as ROMs do Gambatte não há como saber qual das duas leituras é a do aparelho |
+| N5-10 | P3 | Color | duas sementes do fuzz de CPU (3128, OAM `FE38`–`FE9F`: mGBA `FF`, nosso `00`, com um OAM DMA da página `A5` correndo; 7489, WRAM `D000`–`D7FF`) divergem na leitura feita com um DMA ainda em andamento | **aberto, não isolado** (provável artefato da leitura durante o DMA) |
+| N5-13 | P3 | DS (ARM7) | `cpu_ds_*` em modo ARM: 15 de 2.000 programas diferem do melonDS (11 `LDRH/LDRSH/LDRB`, `DP3`, `DP0s`, `LDRB`, `STRH`), com valores rotacionados ou truncados | **aberto**: o padrão é o do defeito conhecido do melonDS em acesso desalinhado, **não** confirmado caso a caso |
+| N5-08 | — | DS (oráculo) | o **melonDS compilado com o GCC 15 do MinGW** difere do compilado com o g++ 13 do Linux em `DS3DC sombras côncavos` (19 de 60 sementes); contra o nosso motor o Linux dá 0 de 60 | **registrado**: não é defeito do motor; confira um resultado estranho do oráculo compilando-o também no Linux |
+| N5-07 | P3 | Color | os registradores HDMA1 a HDMA4 começavam em `0x00`; o mGBA os inicia em `0xFF` (origem `FFF0`, destino `9FF0`); um GDMA sem origem nem destino programados copiava ROM para a VRAM | **corrigido** em `c3bd543`, com teste e mutante |
+| N5-04 | P2 (verificação) | todos | cinco mutantes (`toque-mapa`, `layout-janela-minima-vertical` e `-lado-a-lado`, `janela-so-acelerada` comum e do DS) estavam **recusados** desde o refactor de 3/11: o texto trocado não existia mais, então toque, janela mínima e renderizador não tinham mutação válida | **corrigido** em `58d91a6` |
+| N5-05 | P3 (verificação) | GB, Color, GBA | no Windows, pular o teste de pasta sem permissão deixava escapar dois mutantes de save | **corrigido** em `69c198a` (ACL no lugar de `chmod`) |
+| N5-01 a N5-03, N5-06, N5-14 | P3 (ferramentas) | todos | a suíte não compilava no Windows; o build dos jogos sem `-lws2_32`; `capturas.sh` quebrado no Windows e com **falso "DIFERENTES"** quando a base de hashes tem CRLF; `build.sh` do teste diferencial sem `compat.c` (também no Linux) | **corrigidos** (`e9c8a0a`, `51afdc6`, `b1f7b22`, `48455e7`, `43031a6`, `8be0d9a`) |
+| N5-12 | P3 (documentação) | todos | as contagens de `input_test` de `testes-e-verificacao.md` estavam 48 abaixo do medido | **corrigido** |
+
+**Continuam abertos, conferidos de novo em 11/11/2026 pelo código** (não executados): **R2**, a trava que não pôde ser criada segue sem aviso (`save_lock` devolve `true` quando o `open` falha); **C15**, o rodapé de relógio do Color ainda faz `(int64_t)get32(...) << 32` com o bit alto possivelmente ligado (`systems/gbc/src/rtc.c`). **R6** (som a 0,1x) **não** foi remedido nesta revisão.
 
 ## Ordem sugerida de correção
 

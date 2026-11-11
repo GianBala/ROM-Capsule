@@ -2,6 +2,8 @@
 
 Pedido do usuário: uma revisão **independente e adversarial** dos quatro motores (Game Boy, Color, GBA e DS; o 3DS ficou de fora), que tentasse provar que eles **não** são fiéis às referências, e depois: "faça os testes considerando ambiente Windows". Foi seguido o [guia da revisão](guia-revisao-de-conformidade.md) e a linha de base foi **refeita** (nenhum número dos documentos antigos foi tomado como verdade).
 
+**Atualização de 11/11/2026:** na primeira rodada (6/11) só existiam 6 ROMs. O usuário colocou as outras em uma pasta local de ROMs; as 14 que faltavam foram **copiadas** (a origem não foi tocada) para `Pokemon-<Jogo>/rom/` (ignorado pelo git), conferidas por SHA-256 contra a origem e por cabeçalho (todas americanas; os checksums de cabeçalho dos jogos de Game Boy conferem), e tudo que dependia delas foi medido. **Os números finais abaixo já são dos 20 jogos**; onde a rodada de 6/11 é citada, o texto diz.
+
 Três categorias, nunca misturadas: **MEDIDO** (os dois lados rodaram, com número), **DERIVADO DO CÓDIGO** (lido, não executado) e **NÃO VERIFICADO**. "100%" só vale onde a medida deu 0 de diferença.
 
 ## Resumo
@@ -9,8 +11,8 @@ Três categorias, nunca misturadas: **MEDIDO** (os dois lados rodaram, com núme
 - **A linha de base se reproduz no Windows.** O teste diferencial sintético (`run_all.sh 60`: vídeo de GBA, GB, Color e DS 2D/3D, captura, efeito raster, som, temporizadores) deu **123 das 124 linhas idênticas** ao `resultados-fuzz.txt` gerado no Linux. A que difere (`DS3DC`, sombras com quadriláteros côncavos) é **artefato do oráculo**: o melonDS compilado com o GCC 15 do MinGW difere do compilado com o g++ 13 do Linux nas mesmas 19 sementes, e contra o nosso motor o Linux dá 0 de 60.
 - **Nenhum defeito P1 nem P2 de emulação foi achado.** O único defeito de motor (P3): o Color começava os registradores HDMA1 a HDMA4 em zero e o mGBA em `0xFF` (corrigido, N5-07).
 - **O que a revisão achou de verdade foi em quem verifica**: a suíte (`make test`) **não compilava no Windows**; cinco mutantes estavam **recusados em silêncio** desde o refactor de 3/11 (as áreas de toque, janela mínima e renderizador não tinham mutação válida); dois mutantes escapavam quando o teste de "pasta sem permissão" era pulado no Windows; os `build.sh` do teste diferencial estavam defasados mesmo no Linux. Tudo corrigido, com testes e mutantes.
-- **Cenas de jogo** (as 6 ROMs presentes: Red, Yellow, FireRed, HeartGold, Platinum e White 2) deram **0,00% de pixels diferentes** contra o mGBA e o melonDS, e as capturas deram **18 de 18 hashes iguais** a `docs/referencia` (gerados no Linux).
-- **Só 6 dos 20 jogos puderam ser exercitados**: as outras 14 ROMs não existem nesta máquina. Tudo que depende delas está em "não verificado".
+- **Os 20 jogos foram exercitados.** As cenas deram **0,00% de pixels diferentes** contra o mGBA e o melonDS em todos eles, as capturas deram **60 de 60 hashes iguais** a `docs/referencia` (gerados no Linux), os sanitizadores deram 0 relatórios nas 40 sessões (20 jogos × 2) e o fuzz de ROM 1.042 variantes sem queda nem travamento.
+- **O que as ROMs ainda não bastam para medir** (roteiros de jogo, RTC dentro do jogo, batalhas, compatibilidade de save, Gambatte) está em "não verificado", com o motivo de cada um.
 
 ## Ambiente (o que foi preciso, e por quê)
 
@@ -32,12 +34,13 @@ Legenda: **igual** = medido, 0 de diferença (ou idêntico à baseline registrad
 | Área | GB e Color (mGBA) | GBA (mGBA) | DS (melonDS) |
 | --- | --- | --- | --- |
 | A. Vídeo, estado aleatório (60 sementes por família) | igual (as famílias com defeito do mGBA saem como na baseline) | igual | igual; **±** `DS3DC` sombras côncavos (oráculo, N5-08) |
-| A. Vídeo, cenas de jogo (±120 GB, ±150 GBA e DS) | Red, Yellow: 0,00% | FireRed: 0,00% | HeartGold, Platinum, White 2: 0,00% |
+| A. Vídeo, cenas de jogo (±120 GB, ±150 GBA e DS; só vale até o quadro 1.200, ver abaixo) | Red, Blue, Yellow, Gold, Silver, Crystal: 0,00% | Ruby, Sapphire, Emerald, FireRed, LeafGreen: 0,00% | Diamond, Pearl, HeartGold, SoulSilver, Platinum, Black, White, Black 2, White 2: 0,00% |
+| A. Vídeo, capturas dos 20 jogos (3 quadros cada, limiar 0, contra hashes gerados no Linux) | igual (18 de 18) | igual (15 de 15) | igual (27 de 27) |
 | A. Efeito raster, janelas, DMA de HBlank | **não** refeito (os medidores de HDMA por linha e de interrupções, `cpu/gb/hdl*`, `vb_*`, `it_*`, compilam mas não foram rodados) | **não** refeito (`gba/rast_*`, `dmar*` e `winv*` não fazem parte do `run_all.sh`) | igual (linhas `DSRAS` e `DSTIM` do `run_all.sh`) |
 | B. Som (razão de RMS e espectro) | igual à baseline | igual à baseline | igual à baseline (captura de som bit a bit: 6 famílias iguais) |
 | B. Estalos, DC, clipping, latência, ouvido | **não** | **não** | **não** |
 | C. Salvar (gravação atômica, `.orig`, trava, pasta sem escrita) | igual (testes de unidade) e `.exe` real | igual (testes de unidade) | igual (testes de unidade) |
-| C. Compatibilidade de save com a referência, salvar no jogo, RTC | **não** (sem Gold, Silver, Crystal) | **não** | **não** |
+| C. Compatibilidade de save com a referência, salvar no jogo, RTC | **não** (a ROM agora existe; falta o roteiro, que é do Linux) | **não** | **não** |
 | D. CPU (registradores, memória e ciclos) | DMG igual (2.000); Color 1.999 de 2.000 e 5.994 de 6.000 (ver N5-07 a N5-11) | igual (3.000 ARM e 3.000 Thumb; só registradores) | ARM9 igual (2.000 ARM, 2.000 Thumb); ARM7 Thumb igual; ARM7 ARM 1.985 de 2.000 (**±**, N5-13) |
 | D. DMA, temporizadores, E/S, BIOS (ferramentas de `cpu/`) | **não** refeito | **não** refeito | **não** refeito (o BIOS do melonDS não é oráculo) |
 | D. ROMs de terceiros (`make test-roms`) | igual: 72/72 (GB), 95/95 (Color); Gambatte e Mealybug **não** (as ROMs não estão aqui) | igual: 9/9 | igual: 23/23 |
@@ -45,8 +48,8 @@ Legenda: **igual** = medido, 0 de diferença (ou idêntico à baseline registrad
 | F. Teclas, menu, layout, filtros, ritmo (sem janela) | igual (307 + 145 verificações) | igual (286 + 145) | igual (331 + 170) |
 | F. Conexão entre janelas | igual (`link_test`); troca de Pokémon **não** | igual (`link_test`); troca **não** | não se aplica |
 | F. Janela de verdade, e2e, controle físico | **não** | **não** | **não** |
-| G. ASan e UBSan | igual: `engine_test` e 2 jogos × 2 sessões, 0 relatórios | igual: `engine_test` e FireRed × 2 | igual: `engine_test` e 3 jogos × 2 |
-| G. ROMs truncadas, corrompidas, de tipo errado | igual: 140 variantes, 0 quedas | igual: 70, 0 quedas | igual: 84, 0 quedas |
+| G. ASan e UBSan | igual: `engine_test` e os 6 jogos × 2 sessões, 0 relatórios | igual: `engine_test` e os 5 jogos × 2 | igual: `engine_test` e os 9 jogos × 2 |
+| G. ROMs truncadas, corrompidas, de tipo errado | igual: 426 variantes, 0 quedas | igual: 355, 0 quedas | igual: 261, 0 quedas |
 | G. Compilação sem avisos, mutação | igual (ver abaixo) | igual | igual |
 | H. AppImage e `.exe` dos 20 jogos | **não** | **não** | **não** |
 
@@ -60,12 +63,13 @@ Medidos em 6 e 11/11/2026, no Windows 11 (MSYS2, `gcc` 15.1; sanitizadores com `
 | mesmas suítes no Linux (WSL) | `input_test` 307/307/286/331, `frontend_test` 145/145/145/170, `engine_test` 124/235/350/548, `link_test` 36/36/36 (os do Windows são iguais, menos o `link_test`: 35, ver N5-01) |
 | `make test-roms` | GB 72/72, Color 95/95, GBA 9/9, DS 23/23 (o do DS leva 3 min 49 s) |
 | compilação dos 20 jogos com `-Wall -Wextra` | **0 avisos** |
-| `make capturas` (só os 6 jogos com ROM) | **18 de 18 IGUAIS** a `docs/referencia`; uma base adulterada é recusada |
+| `make capturas` | **60 de 60 IGUAIS** a `docs/referencia` (os 20 jogos; na rodada de 6/11, 18 de 18 dos 6 jogos que existiam); uma base adulterada é recusada |
+| cenas de jogo (`mref`/`mref_ds`, entradas iguais nos dois lados) | 20 jogos × 6 pontos (quadros 200 a 1.100 no Game Boy e no GBA, 200 a 1.200 no DS): **0,00%** de pixels com diferença acima de 24 (limiar do executor). O último ponto (1.399) não é comparável: o `mref` só compara um quadro quando já rodou a janela inteira depois dele |
 | `run_all.sh 60` | 123 de 124 linhas idênticas à baseline; a restante é o oráculo (N5-08) |
 | fuzz de CPU | GBA 3.000 + 3.000; DMG 2.000; Color 2.000 + 6.000 (7 diferenças, todas classificadas abaixo); DS ARM9 2.000 + 2.000; ARM7 2.000 + 2.000 (15 diferenças, ver N5-13) |
 | mutação | executada nos 4 sistemas em paralelo (`MUT_SHARD`): GB 113, Color 130, GBA 145 e DS 222 mutantes avaliados; **todos pegos por teste** depois de corrigir 5 recusados e de rodar `link-pasta-modo` no Linux; 1 por tempo esgotado (`bios-bitunpack-zero` do DS, como antes); mais o `hdma-repouso`, novo |
-| ASan + UBSan (clang, sem vazamentos) | `engine_test` dos 4 sistemas: **0 relatórios**; Red, Yellow, FireRed, HeartGold, Platinum e White 2, cada um com o roteiro das capturas (1.400 quadros) e com uma sessão de entradas aleatórias (6.000 quadros no Game Boy, 4.000 no GBA, 2.500 no DS; 250 a 900 teclas, semente fixa): **0 relatórios** |
-| fuzz de ROM | 294 variantes (cortes de 0 byte a tamanho−1, cabeçalho e corpo estragados, ROM de outro sistema, zeros, lixo, texto): rodou 193, recusada 101, **0 quedas, 0 travamentos** |
+| ASan + UBSan (clang, sem vazamentos) | `engine_test` dos 4 sistemas: **0 relatórios**; **os 20 jogos**, cada um com o roteiro das capturas (1.400 quadros) e com uma sessão de entradas aleatórias (6.000 quadros no Game Boy e no Color, 4.000 no GBA, 2.500 no DS; 250 a 900 teclas, semente fixa): 40 sessões, **0 relatórios** |
+| fuzz de ROM | **1.042 variantes** nos 20 jogos (cortes de 0 byte a tamanho−1, cabeçalho e corpo estragados, ROM de outro sistema, zeros, lixo, texto): rodou 723, recusada 319, **0 quedas, 0 travamentos** (na rodada de 6/11, 294 variantes dos 6 jogos que existiam: igual) |
 | duas instâncias com o mesmo save (`.exe` real) | a segunda é recusada com a mensagem e `rc=1`; depois de matar a primeira à força o save reabre (`rc=0`) |
 | `make docs-check` | 0 problemas |
 
@@ -89,6 +93,7 @@ Severidade: P1 corrompe save, trava ou gráfico visível; P2 perceptível em con
 | N5-10 | P3 (aberto, **não isolado**) | Color | DMA em andamento | sementes 3128 (OAM `FE38`–`FE9F`: mGBA `FF`, nosso `00`; `LD (C),A` com `C=0x46` e `A=0xA5`, OAM DMA da página `A5`, cartucho desligado) e 7489 (WRAM `D000`–`D7FF`) | a memória é lida no fim dos 32 passos com um DMA ainda correndo; a causa exata não foi isolada. Provável artefato da leitura durante o DMA | **não** corrigido; a investigação continua em aberto | — |
 | N5-11 | — (explicado) | Color | E/S e barramento | 2779: `LD A,(FF04)` dá `0x66` e o mGBA `0x77` (+`0x11`); 3276 e 7325: leitura de `A4xx` (RAM do cartucho desligada), mGBA `0x00`, nosso `0xFF`; 7690: `LD A,(FF56)`, mGBA `0xFF`, nosso `0x3E` | DIV inicial do mGBA no Color (`0x2F`, o aparelho: `0x1EAC`) é a diferença `0x11` (conferida só pela aritmética, **não** medida à parte); barramento da SRAM desligada e porta de infravermelho são simplificações do mGBA, ambas já listadas na seção 8 do guia | nenhuma (o nosso lado segue o aparelho) | — |
 | N5-12 | P3 (documentação) | todos | números dos docs | `testes-e-verificacao.md`: `input_test` 259/259/238/285; medido: **307/307/286/331** | os documentos não acompanharam os commits de novembro | tabela atualizada com os números medidos | (commit de documentos) |
+| N5-14 | P3 (ferramenta) | todos | `capturas.sh` com as 20 ROMs | o script acusou "DIFERENTES" nas **60** imagens com os hashes iguais | `docs/referencia/SHA256SUMS` tem fim de linha CRLF no checkout do Windows e o script comparava as linhas com o CR (o caminho com `JOGOS` passava por um `grep` do MSYS que descarta o CR, por isso só apareceu sem o filtro). A primeira correção usou um CR literal dentro do script, que o bash do MSYS2 descarta ao ler o arquivo (o `tr` virava `tr -d ''`, um no-op) | `tr -d '\015'` (octal). Medido: 60 de 60 IGUAIS | `43031a6` |
 | N5-13 | P3 (aberto) | DS (ARM7) | CPU, acesso desalinhado | `cpu_ds_*` ARM7 em modo ARM, 2.000 programas: 15 diferentes (11 `LDRH/LDRSH/LDRB`, 1 `DP3`, 1 `DP0s`, 1 `LDRB`, 1 `STRH`), valores rotacionados ou truncados | o padrão é o do defeito do melonDS que o guia lista (`LDRH` desalinhado sem rotação); **não** foi isolado caso a caso | nenhuma | — |
 
 ## O que foi medido e **não** é igual, e por quê (resumo honesto)
@@ -101,14 +106,14 @@ Severidade: P1 corrompe save, trava ou gráfico visível; P2 perceptível em con
 
 | Item | Por quê | Próximo passo |
 | --- | --- | --- |
-| 14 dos 20 jogos (Blue, Gold, Silver, Crystal, Ruby, Sapphire, Emerald, LeafGreen, Diamond, Pearl, SoulSilver, Black, White, Black 2) | as ROMs não existem aqui (só Red, Yellow, FireRed, HeartGold, Platinum e White 2) | colocar as ROMs em `Pokemon-<Jogo>/rom/` e rodar `JOGOS="..." make capturas` e as cenas |
-| Relógio dentro do jogo (Silver, Sapphire, Emerald), RTC, virada de dia/mês/ano | sem as ROMs | idem, com `--clock` fixo |
+| Qualquer coisa além dos primeiros 1.400 quadros de cada jogo (cenas fora da introdução, menus, mapa) | as cenas e as capturas só cobrem a abertura e o começo do jogo novo; "0,00%" vale para isso | roteiros de jogo novo até o mapa, nos 20 jogos (ver `walk.py`, `newgame_ds.sh`) |
+| Relógio dentro do jogo (Silver, Sapphire, Emerald), RTC, virada de dia/mês/ano | as ROMs agora existem (11/11), mas falta o roteiro que leva cada jogo até a tela do relógio | roteiro com `--clock` fixo nos dois lados |
 | Compatibilidade de save nos dois sentidos e "salvar no menu do jogo e continuar" (Gen 1 a 5) | não refeito nesta rodada; os roteiros (`savetest2.sh`, `continuar_ds.sh`) são do Linux | portar os roteiros como foi feito com `capturas.sh` |
 | Batalha, evolução e captura no GBA e no DS | exigem um roteiro de jogo novo até a primeira batalha com o mesmo RNG nos dois lados | roteiro novo a partir de `walk.py` e `newgame_ds.sh` |
 | Preempção de DMA do GBA, fonte B da captura do DS por DMA de modo 4, FIFO e `GXSTAT` do 3D com tempo (DS-11) | as ferramentas (`dmar`, `cap2d`) compilam, mas as famílias de DMA e raster do GBA **não** fazem parte do `run_all.sh` e não foram rodadas | rodar `gba/rast_all.sh` e `gba/dmar*` |
 | Gambatte (40 resultados) e Mealybug Tearoom | as ROMs (GPLv2) não estão aqui | baixar para a pasta de trabalho (nunca para o repositório) e rodar `cpu/gb/gambatte/gam.sh` |
 | Ciclos por instrução do GBA, DMA, temporizadores, E/S e BIOS (`cpu/gba`, `cpu/ds`) | os executores compilam (`cpu/gb` 19 de 20: falta `hdprint.c`; `cpu/ds/build.sh` referencia `fuzz_ds_ours.c` e `fuzz_ds_mel.cpp`, que ficam em `ds/`), mas as comparações **não** foram rodadas | corrigir esses dois `build.sh`, rodar `cyc.py`, `dmacmp.py`, `tmrcmp.py`, `swicmp.py` |
-| Hardware realmente usado por cada jogo (item E) | exige as 20 ROMs | levantar o uso de vídeo, som, DMA, timers, link, RTC, toque e microfone por jogo |
+| Hardware realmente usado por cada jogo (item E) | as 20 ROMs agora existem, mas o levantamento (instrumentar cada motor para registrar o que cada jogo toca) não foi feito | levantar o uso de vídeo, som, DMA, timers, link, RTC, toque e microfone por jogo |
 | Estalos, descontinuidades, DC, clipping, aliasing, latência e underrun do som; som ouvido por uma pessoa; esticamento 0,25x a 4x além do `frontend_test` | nenhum teste numérico novo foi escrito; **o som nunca foi ouvido por uma pessoa** | gerar WAVs de cenas-chave (título, batalha, cry do Pikachu, m4a, SDAT) para o usuário ouvir |
 | Janela de verdade, `e2e` (Xephyr), controle físico, troca real de Pokémon entre duas janelas | só o `input_test` com o driver `dummy`; o equivalente do Xephyr no Windows não existe | automação de janela do Windows, e um teste manual de troca |
 | AppImage e `.exe` dos 20 jogos, `windows.sh` | regerar `.exe` e AppImage é decisão do usuário (não foi pedida) e faltam 14 ROMs | com o ok do usuário, guardando cópia dos antigos |
@@ -138,6 +143,7 @@ Todos direto no `.git` do projeto, com Conventional Commits:
 | `8be0d9a` | `build: faz as ferramentas do teste diferencial compilarem no Windows` |
 | `5c8491b` | `test: fuzz de ROM com truncamento, corrupção, tipo errado e lixo` |
 | `c3bd543` | `fix(gbc): HDMA1 a HDMA4 valem 0xFF depois da BIOS, como na referência` |
+| `43031a6` | `build: capturas.sh ignora o fim de linha CRLF da base de hashes` |
 
 ## Como repetir no Windows
 
@@ -146,7 +152,7 @@ Todos direto no `.git` do projeto, com Conventional Commits:
 D=$PWD/build/tools/sdl2-mingw/SDL2-2.30.11/x86_64-w64-mingw32
 SDL="$($D/bin/sdl2-config --cflags) $($D/bin/sdl2-config --static-libs | sed 's/-mwindows/-mconsole/')"
 make test SYS=gb SDL="$SDL"                  # idem gbc, gba, nds; make test-roms SYS=... SDL="$SDL"
-JOGOS="Red Yellow FireRed HeartGold Platinum White2" sh common/scripts/capturas.sh /pasta/de/trabalho docs/referencia
+sh common/scripts/capturas.sh /pasta/de/trabalho docs/referencia                 # os 20 jogos (60 imagens); JOGOS="Red Yellow" restringe
 MUT_MAKE_ARGS="SDL='$SDL'" MUT_SHARD=0/2 python common/scripts/mutation-check.py gba   # e 1/2, em paralelo
 python docs/analise-referencias-2026-10-18/robustez/fuzz_rom.py --seed 1 --trials 24
 # teste diferencial: ver as variáveis MGBA_DEFS, MGBA_LIBS, MELON_LIBS, OURS_LIBS e PN_TMPDIR no começo de docs/analise-referencias-2026-10-18/build.sh

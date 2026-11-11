@@ -5,6 +5,7 @@ As mutações vêm de systems/<sistema>/mutations.py e de common/mutations.py (a
 Cada defeito é uma troca de texto exata (precisa aparecer uma única vez); se o texto mudar, a mutação é recusada em vez de passar
 em silêncio. O arquivo "src/<x>" vale para systems/<sistema>/src/<x> ou, se não existir lá, common/src/<x>.
 MUT_MAKE_ARGS (opcional) acrescenta argumentos ao make, por exemplo SDL="..." onde não há pkg-config (Windows).
+MUT_UBSAN=1 roda só os mutantes "ubsan-*" (precisam de MUT_MAKE_ARGS com CC=clang e CFLAGS com -fsanitize=undefined -fno-sanitize-recover=undefined).
 MUT_SHARD=K/N (opcional) roda só as mutações de índice ≡ K (mod N): N processos com K = 0..N-1 cobrem tudo, em paralelo.
 Resultado: "pego" (algum teste falhou ou o build quebrou) ou "ESCAPOU"."""
 import importlib.util, os, re, shlex, shutil, subprocess, sys, tempfile
@@ -74,6 +75,8 @@ for idx, (nome, arq, velho, novo) in enumerate(M):
         continue
     if idx % shard[1] != shard[0]:
         continue
+    if nome.startswith("ubsan-") != bool(os.environ.get("MUT_UBSAN")):
+        continue # os "ubsan-*" são comportamento indefinido que só o UBSan vê: rodam só com MUT_UBSAN=1 (e um CC com -fsanitize=undefined em MUT_MAKE_ARGS); os outros, só sem ele
     with tempfile.TemporaryDirectory(prefix="mut_") as d:
         copia(d)
         alvo = arq

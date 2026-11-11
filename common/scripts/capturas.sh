@@ -38,7 +38,7 @@ if [ "$falhas" -ne 0 ]; then echo "$falhas problema(s): os hashes não foram ger
 (cd "$DEST" && sha256sum ./*.ppm | sed 's|\./||; s| \*|  |' | LC_ALL=C sort -k2 > SHA256SUMS)
 echo "$(wc -l < "$DEST/SHA256SUMS") imagens em $DEST (SHA256SUMS)"
 if [ -n "${2:-}" ]; then
-  LC_ALL=C sort -k2 "$2/SHA256SUMS" > "$DEST/.base.sums"
+  tr -d '\015' < "$2/SHA256SUMS" | LC_ALL=C sort -k2 > "$DEST/.base.sums" # a base pode ter fim de linha CRLF (checkout no Windows)
   if [ -n "${JOGOS:-}" ]; then # só os jogos pedidos: Pokemon-<Jogo>.<quadro>.ppm
     pad="$(echo "$JOGOS" | tr -s ' ' '|' | sed 's/^|//; s/|$//')"
     grep -E "  Pokemon-($pad)\.[0-9]+\.ppm$" "$DEST/.base.sums" > "$DEST/.base.sub" || true; mv "$DEST/.base.sub" "$DEST/.base.sums"

@@ -382,6 +382,12 @@ static void test_pace(void) {
   pace_audio(&a, &cfg, 8.0, buf, 735);
   qb = SDL_GetQueuedAudioSize(dev);
   CHECK(qb > 0 && qb <= 100 * 4, "tom mantido a 8x: fora da faixa do esticamento, usa o tom alterado (já entrega som no primeiro quadro)");
+  /* R6: a 0,1x cada quadro de som (735 amostras) vira 7.350; com o buffer de 4.096 o excedente se acumulava e a entrada era descartada */
+  SDL_ClearQueuedAudio(dev);
+  pace_init(&a, dev, 0.0167, 44100, 144.0);
+  for (int i = 0; i < 3; i++) pace_audio(&a, &cfg, 0.1, buf, 735);
+  qb = SDL_GetQueuedAudioSize(dev);
+  CHECK(qb >= (Uint32)(0.97 * 3 * 7350 * 4) && qb <= (Uint32)(1.03 * 3 * 7350 * 4), "0,1x: os 3 quadros de som viram ~22.050 amostras de saída, nenhuma descartada (R6)");
   /* mudo: sai da velocidade normal e a fila é esvaziada */
   SDL_ClearQueuedAudio(dev);
   pace_init(&a, dev, 0.0167, 44100, 144.0);

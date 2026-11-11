@@ -45,6 +45,10 @@ static void sleep_frame(Pace *p, double spd) {
   else p->next = now;
 }
 
+/* Quadros de saída que um quadro de som pode gerar: a 0,05x (a menor velocidade aceita) os 2.048 quadros de entrada do motor viram 40.960. Com menos que isso, a 0,1x
+ * (uns 7.350 por quadro) o excedente se acumulava no reamostrador e a entrada era descartada: o som falhava e a câmera lenta não mantinha a velocidade (R6). */
+enum { PACE_OUT_FRAMES = 40960 + 16 };
+
 void pace_audio(Pace *p, const Settings *cfg, double spd, const int16_t *buf, int n) {
   bool fin = isfinite(spd);
   bool mute = !fin || (spd != 1.0 && cfg->turbo_audio == TURBO_AUDIO_MUTE);
@@ -69,8 +73,8 @@ void pace_audio(Pace *p, const Settings *cfg, double spd, const int16_t *buf, in
   if (spd == 1.0) {
     SDL_QueueAudio(p->dev, buf, (Uint32)n * 4);
   } else {
-    static int16_t out[2 * 4096];
-    int k = mode == TURBO_AUDIO_KEEP ? stretcher_run(&p->st, buf, n, spd, out, 4096) : resampler_run(&p->rs, buf, n, spd, out, 4096);
+    static int16_t out[2 * PACE_OUT_FRAMES];
+    int k = mode == TURBO_AUDIO_KEEP ? stretcher_run(&p->st, buf, n, spd, out, PACE_OUT_FRAMES) : resampler_run(&p->rs, buf, n, spd, out, PACE_OUT_FRAMES);
     SDL_QueueAudio(p->dev, out, (Uint32)k * 4);
   }
   /* o áudio é o relógio: espera a fila baixar para ~3 quadros de som normais (uns 50 ms) */

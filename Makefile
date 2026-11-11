@@ -18,7 +18,8 @@
 CC      ?= gcc
 CFLAGS  ?= -O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter
 SDL     := $(shell pkg-config --cflags --libs sdl2)
-WINLIBS := $(if $(findstring mingw,$(shell $(CC) -dumpmachine)),-lws2_32)   # link.c usa Winsock no Windows (MinGW-w64)
+TARGET_TRIPLE := $(shell $(CC) -dumpmachine)
+WINLIBS := $(if $(or $(findstring mingw,$(TARGET_TRIPLE)),$(findstring windows,$(TARGET_TRIPLE))),-lws2_32)   # link.c usa Winsock no Windows (MinGW-w64: x86_64-w64-mingw32; clang: x86_64-w64-windows-gnu)
 PYTHON  ?= python3
 SYSTEMS := gb gbc gba nds 3ds
 GAMES   := $(sort $(patsubst Pokemon-%/game.conf,%,$(wildcard Pokemon-*/game.conf)))

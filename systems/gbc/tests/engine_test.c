@@ -500,6 +500,21 @@ int main(void) {
   CHECK(R(0xA000) == 30, "fração do segundo: 0,7 s + escrita em S + 0,4 s = ainda não passou 1 s");
 
   puts("== save com o relógio");
+  {
+    /* C15: o carimbo de 64 bits do rodapé com o bit alto ligado não pode virar um deslocamento com sinal que estoura (comportamento indefinido: só o UBSan vê);
+     * um carimbo assim, no futuro ou negativo, é descartado e a sincronização recomeça de agora */
+    load(0x10, 128, 0x03, true);
+    uint8_t foot[48] = {0};
+    foot[44] = 1; foot[47] = 0x80; /* 0x8000000000000001 */
+    g.rtc.wall = true; g.rtc.last = 0;
+    time_t antes = time(NULL);
+    rtc_load_footer(&g, foot, sizeof foot);
+    CHECK(g.rtc.last >= antes && g.rtc.last <= time(NULL), "rodapé de relógio com o bit alto do carimbo ligado: o carimbo é descartado e vale o instante de agora");
+    foot[44] = 0; foot[45] = 0; foot[46] = 0; foot[47] = 0; foot[40] = 0x10; /* 16 s depois de 1970: passado válido, é mantido */
+    rtc_load_footer(&g, foot, sizeof foot);
+    CHECK(g.rtc.last == 16, "rodapé com um carimbo no passado: é mantido");
+    g.rtc.wall = false;
+  }
   load(0x10, 128, 0x03, true);
   g.rtc.last = time(NULL);
   W(0x0000, 0x0A);

@@ -52,4 +52,5 @@ M = [
  ('carga-rom-curta', 'src/bus.c', 'if (n < 0x8000 || n > (8 << 20))', 'if (n < 0x150 || n > (8 << 20))'),
  ('carga-recusa-sem-liberar', 'src/bus.c', 'o tipo 0x%02X não é suportado.", rom_path, type);\n    gb_free(g);', 'o tipo 0x%02X não é suportado.", rom_path, type);'),
  ('hdma-repouso', 'src/bus.c', 'g->hdma_src = 0xFFF0; g->hdma_dst = 0x1FF0;', 'g->hdma_src = 0x0000; g->hdma_dst = 0x0000;'),
+ ('ubsan-rtc-rodape-desloc', 'src/rtc.c', 'int64_t ts = raw > (uint64_t)INT64_MAX ? 0 : (int64_t)raw, now = time(NULL);', 'int64_t ts = (int64_t)(raw & 0xFFFFFFFFu) | ((int64_t)(raw >> 32) << 32), now = time(NULL);'),
 ]

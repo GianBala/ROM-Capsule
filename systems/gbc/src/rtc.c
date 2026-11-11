@@ -192,7 +192,8 @@ void rtc_load_footer(GB *g, const uint8_t *in, size_t n) {
   static const uint8_t mask[5] = {63, 63, 31, 255, 0xC1};
   for (int i = 0; i < 5; i++) { r->reg[i] = get32(in + 4 * i) & mask[i]; r->latch[i] = get32(in + 20 + 4 * i) & mask[i]; }
   if (r->wall) {
-    int64_t ts = get32(in + 40) | (n == 48 ? (int64_t)get32(in + 44) << 32 : 0), now = time(NULL);
+    uint64_t raw = get32(in + 40) | (n == 48 ? (uint64_t)get32(in + 44) << 32 : 0); /* sem sinal: o deslocamento de um int64_t com o bit alto ligado é indefinido */
+    int64_t ts = raw > (uint64_t)INT64_MAX ? 0 : (int64_t)raw, now = time(NULL);
     r->last = ts > 0 && ts <= now ? ts : now;
   }
 }

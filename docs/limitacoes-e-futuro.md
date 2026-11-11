@@ -5,15 +5,15 @@ O que o projeto **não** faz, o que **não** foi verificado e o que seria o pró
 > Além das limitações abaixo, as revisões independentes de 18/10/2026 reproduziram **defeitos de código** (ROM truncada aceita, trava do save que pode
 > falhar em silêncio, erros de gravação que não chegam à interface, comportamento indefinido na CPU do GBA, entre outros). Estão catalogados, com
 > prioridade e estado, em [defeitos-conhecidos.md](defeitos-conhecidos.md). **Eles têm precedência sobre o resto deste documento na ordem de trabalho.**
-> A quinta revisão (11/11/2026, no Windows, com as 20 ROMs) não achou P1 nem P2; deixou **três erros P3 abertos** (N5-09, N5-10 e N5-13, no Color e no DS) e conferiu de novo, pelo código, que **R2 e C15** continuam abertos: veja a seção "Quinta revisão" de [defeitos-conhecidos.md](defeitos-conhecidos.md#quinta-revisão-no-windows-11112026).
+> A quinta revisão (11/11/2026, no Windows, com as 20 ROMs) não achou P1 nem P2. Em 11/11/2026 também foram **corrigidos R2, R6 e C15** e mais dois defeitos (o DMA do Color com origem na VRAM e a espera do `--link` sem janela, que levava 156 s no Windows); sobra **um P3 aberto**, o destino do DMA do Color além de `9FFF` (N5-09). Cada limitação deste documento tem classe, plano e resultado em [roteiro-limitacoes-2026-11-11.md](roteiro-limitacoes-2026-11-11.md); os números estão em [conformidade-2026-11-11.md](conformidade-2026-11-11.md) e o catálogo, em [defeitos-conhecidos.md](defeitos-conhecidos.md#quinta-revisão-no-windows-11112026).
 
 ## O que nunca foi verificado
 
 | Item | Situação |
 | --- | --- |
-| Som ouvido por uma pessoa | só há verificações numéricas (razão de RMS e espectro contra o mGBA e o melonDS, pico, ausência de corte, calibração de tons no DS) |
+| Som ouvido por uma pessoa | só há verificações numéricas (razão de RMS e espectro contra o mGBA e o melonDS, pico, corte, DC). Em 11/11/2026 foram gerados **20 WAVs nossos e 20 da referência** em `build/wav/` (30 s de cada jogo, mesma entrada) para alguém ouvir lado a lado |
 | Controle físico | só o controle virtual do SDL; um controle real foi reconhecido pelo SDL em um teste, mas nenhum botão real foi apertado |
-| Aparência do ícone na barra de tarefas, na pasta e na área de trabalho | os arquivos e atributos foram conferidos, a aparência não foi vista |
+| Aparência do ícone na barra de tarefas, na pasta e na área de trabalho | os 20 ícones de origem (256×256) foram **vistos** em 11/11/2026 e estão corretos; a aparência do `.ico` embutido no `.exe` e na barra de tarefas do Windows não foi vista |
 | Outras distribuições Linux e glibc mais antiga | só o Zorin OS 18 (Ubuntu 24.04, glibc 2.39) |
 | Comparação com aparelhos reais | nenhum motor foi comparado com um console |
 | Jogos terminados do começo ao fim | nenhum |
@@ -22,13 +22,13 @@ O que o projeto **não** faz, o que **não** foi verificado e o que seria o pró
 
 ## Por jogo
 
-- **Quinta revisão, 11/11/2026, os 20 jogos** ([conformidade-2026-11-11.md](conformidade-2026-11-11.md)): capturas **60 de 60** iguais, cenas contra o mGBA e o melonDS a **0,00%**, 40 sessões sob ASan e UBSan com 0 relatórios, fuzz de ROM com 1.042 variantes sem queda nem travamento. Sobram, **abertos e de baixa prioridade (P3)**: o destino de um DMA do Color que passa de `9FFF` dá a volta para `8000` e o do mGBA não (N5-09, o Gambatte `dma_dst_wrap_2`), duas leituras do Color com um DMA ainda em andamento que divergem (N5-10, não isoladas) e 15 de 2.000 programas do ARM7 do DS com acesso desalinhado (N5-13).
+- **Quinta revisão, 11/11/2026, os 20 jogos** ([conformidade-2026-11-11.md](conformidade-2026-11-11.md)): capturas **60 de 60** iguais; cenas contra o mGBA e o melonDS a **0,00%** nos primeiros 1.400 quadros e, estendidas a 3.900 quadros com entradas, 0,00% no Game Boy, no Color e no GBA e até 0,74% no DS (fase de animação); 40 sessões sob ASan e UBSan com 0 relatórios; fuzz de ROM com 1.042 variantes sem queda nem travamento; janela real nos 20 jogos sem falha de som. **Fechados:** N5-10 (artefato do medidor e conteúdo de energização da WRAM) e N5-13 (defeito do melonDS em acesso desalinhado do ARM7, 15 de 15). **Aberto (P3):** o destino do DMA do Color além de `9FFF` (N5-09).
 - **Salvar e continuar** foi verificado em todos os jogos (HeartGold, SoulSilver, White, White 2 e Platinum em 21/10/2026, nas três combinações com o melonDS: nosso grava e nosso lê, nosso grava e o melonDS lê, o melonDS grava e nosso lê; ver a matriz em
   [testes-e-verificacao.md](testes-e-verificacao.md#matriz-do-que-foi-verificado) e [conformidade-2026-10-21.md](conformidade-2026-10-21.md#salvar-no-jogo-e-continuar-nos-jogos-de-ds)).
 - **Batalha do DS comparada com o melonDS:** a do White (primeiro combate, por roteiro) é inconclusiva: os primeiros quadros diferem 0 a 4% e depois divergem pelo RNG do combate; falta um jeito de igualar o RNG nos dois lados.
 - **Crystal, caixa "Boy/Girl" (quadros 640/641):** era **artefato do medidor** (o limite de 256 capturas estourava e o relógio era livre); com os dois lados determinísticos, 217 de 241 quadros são iguais ao mGBA e o que sobra são glifos de 3 pixels a um passo de texto de diferença ([conformidade-2026-10-22.md](conformidade-2026-10-22.md#crystal-caixa-boygirl-quadros-640641-artefato-do-medidor)).
 - **Color, APU, canal 2:** `ch2_init_reset_length_counter_timing_nr52_1` e `_2` (Gambatte) falham: dependem do `DIV` no instante em que o som liga (o `DIV` inicial do Color foi corrigido pelos testes de aparelho real e o `DIV` errado escondia a lacuna). Sem efeito conhecido em jogo.
-- **Game Boy e Color, Gambatte:** 40 resultados só o mGBA passa (`speedchange` 9, `halt` 12, `dma` 6, `m0enable` 4, `lcd_offset` 3, `sound` 4, `cgbpal_m3` 2) e 136 só o nosso passa; nenhum aparece em jogo ([conformidade-2026-10-22.md](conformidade-2026-10-22.md#diferenças-que-restam)).
+- **Game Boy e Color, Gambatte:** 39 resultados só o mGBA passa (`speedchange` 9, `halt` 12, `dma` 5, `m0enable` 4, `lcd_offset` 3, `sound` 4, `cgbpal_m3` 2: bordas de sub-ciclo, o nosso núcleo anda em ciclos de máquina) e 136 só o nosso passa; Color 1.405 acertos contra 1.360 do mGBA (11/11/2026, com a bateria rodando no Windows); nenhum aparece em jogo ([conformidade-2026-10-22.md](conformidade-2026-10-22.md#diferenças-que-restam)).
 - **DS, infravermelho:** o cartucho com IR (HeartGold, SoulSilver, Black, White, Black 2, White 2) responde ao ID `0xAA` e repassa o comando `0x00` à memória de backup, como o melonDS; o resto do protocolo de IR (o Pokéwalker de fato) **não** existe.
 - **Batalha jogada** só foi vista no Gold e no FireRed.
 - **HeartGold:** o menu Start não abre no quarto, **e o melonDS faz o mesmo** ([revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md)): é comportamento do jogo.
@@ -36,8 +36,7 @@ O que o projeto **não** faz, o que **não** foi verificado e o que seria o pró
   nos jogos de DS só o Diamond (Cartão de Treinador).
 - **Saves de DS criados antes de 18/10/2026** mostram a data de início "Jan. 01, 2000" no Cartão de Treinador (defeito do RTC já corrigido; a data
   é gravada no save na criação do jogo, então só um jogo novo mostra a data certa).
-- **Troca entre janelas** só foi feita de verdade em Red↔Red, Gold↔Gold e Ruby↔Ruby; combinações entre jogos diferentes e batalhas por cabo não
-  foram testadas.
+- **Troca entre janelas:** a **conexão** foi medida em 11/11/2026 em 14 pares de jogos diferentes (Red↔Blue, Gold↔Crystal, Ruby↔Sapphire, Ruby↔FireRed, FireRed↔LeafGreen... e a Time Capsule, com `--link-sock` comum): 0,2 a 0,9 s. A **troca jogada na tela** só foi feita de verdade em Red↔Red, Gold↔Gold e Ruby↔Ruby; batalhas por cabo não foram testadas.
 
 ## Limitações dos motores
 
@@ -59,7 +58,7 @@ estereoscópico e o New 3DS (o motor do 3DS está em construção: [sistemas/nin
 
 Em ordem aproximada de valor para o jogador:
 
-0. ~~Corrigir os defeitos P1 de [defeitos-conhecidos.md](defeitos-conhecidos.md)~~ (carregamento de ROM e de save, erros de gravação, travamentos e aritmética indefinida do GBA, cabeçalho do ARM7) e rodar as suítes sob sanitizadores **com** vazamentos habilitados: **feito em 27/10/2026** ([conformidade-2026-10-27.md](conformidade-2026-10-27.md)); sobram R2, R6 e C15.
+0. ~~Corrigir os defeitos P1 de [defeitos-conhecidos.md](defeitos-conhecidos.md)~~ (carregamento de ROM e de save, erros de gravação, travamentos e aritmética indefinida do GBA, cabeçalho do ARM7) e rodar as suítes sob sanitizadores **com** vazamentos habilitados: **feito em 27/10/2026** ([conformidade-2026-10-27.md](conformidade-2026-10-27.md)); R2, R6 e C15 foram corrigidos em 11/11/2026 ([roteiro-limitacoes-2026-11-11.md](roteiro-limitacoes-2026-11-11.md)).
 1. **Completar a verificação em jogo** dos jogos marcados com "—" na matriz: uma batalha em cada sistema e o relógio no
    Silver, Sapphire, Emerald e em mais um jogo de DS. (Salvar e continuar já está completo.) **Desde 11/11/2026 as 20 ROMs estão na máquina**; o que falta é o **roteiro** que leva cada jogo de novo até a batalha ou até a tela do relógio, com a mesma entrada e o mesmo relógio fixo (`--clock`) nos dois lados, e a igualdade do RNG de combate no DS.
 2. **Ouvir o som** e, se preciso, ajustar volume e tabelas (DS); testar com um controle físico.
@@ -78,4 +77,4 @@ Em ordem aproximada de valor para o jogador:
 11. **Outras distribuições Linux:** testar em mais de uma e, se precisar, embutir mais bibliotecas.
 12. **Integração contínua nos dois sistemas** (Linux e Windows): `make test`, `make test-roms`, `make capturas BASE=docs/referencia` e a mutação (`mutation-check.py` com `MUT_SHARD`, que **tem de falhar** quando um mutante é recusado: cinco estiveram recusados de 3/11 a 11/11 sem ninguém ver). Itens 9 e 12 se juntam.
 13. **Portar ao Windows os roteiros que ainda são do Linux** (`savetest2.sh`, `continuar_ds.sh`, `walkcmp.sh`, `newgame_ds.sh`, `e2e`), como foi feito com `capturas.sh`, e refazer os executores de CPU, DMA, temporizadores e BIOS de `analise-referencias-2026-10-18/cpu/` (compilam, mas não foram rodados na quinta revisão).
-14. **Fechar os P3 da quinta revisão:** decidir o destino do DMA além de `9FFF` com as ROMs do Gambatte (N5-09), isolar as leituras durante DMA (N5-10) e confirmar um a um os 15 programas do ARM7 (N5-13). Corrigir R2 (aviso quando a trava não pode ser criada) e C15 (deslocamento do rodapé de relógio do Color).
+14. **Fechar o P3 que sobrou da quinta revisão:** o modelo do destino do DMA além de `9FFF` (N5-09: o Gambatte `dma_dst_wrap_1` e `_2` só diferem no bit 5 do `HDMA3` e esperam resultados opostos; nenhum modelo simples passa os dois). R2, C15 e R6 foram corrigidos em 11/11/2026.

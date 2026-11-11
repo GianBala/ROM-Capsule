@@ -1,0 +1,71 @@
+# Roteiro para as limitações conhecidas (sem o 3DS), 11/11/2026
+
+Origem: cada linha de [limitacoes-e-futuro.md](limitacoes-e-futuro.md) e de [defeitos-conhecidos.md](defeitos-conhecidos.md) que vale para Game Boy, Color, GBA e DS. O 3DS ficou de fora (outra frente). Para cada limitação: **classe**, **plano** e **resultado** da tentativa de mitigar. Resultados com número foram **medidos**; os "pelo código" foram só lidos. Relatório com os números: [conformidade-2026-11-11.md](conformidade-2026-11-11.md).
+
+Classes:
+
+- **Corrigir** — defeito do nosso motor, com teste e mutante.
+- **Medir** — faltava evidência; rodou-se a medida e o documento passa a dizer o número.
+- **Mitigar** — não dá para eliminar sem hardware ou sem decisão, mas dá para reduzir o risco ou ampliar a evidência.
+- **Decisão** — mudança de produto: é do usuário (o guia manda perguntar).
+- **Impossível** — exige aparelho real, pessoa ouvindo ou jogando, ou um protocolo que não existe documentado.
+
+## Ordem em que foi executado
+
+1. Os erros P3 e os defeitos P2 já catalogados (C15, R2, R6, N5-09, N5-10, N5-13).
+2. A bateria Gambatte no Windows (a fonte de verdade de aparelho que temos) e o que ela deixa corrigir.
+3. As verificações que só pediam as 20 ROMs.
+4. O som: ouvir não dá, mas dá para medir e gerar WAVs.
+5. Os recursos que faltam: implementar ou documentar o motivo.
+
+## Erros já catalogados
+
+| ID | Limitação | Classe | Resultado |
+| --- | --- | --- | --- |
+| C15 | rodapé de relógio do Color com deslocamento indefinido | Corrigir | **feito** (`d30eb87`): carimbo montado em `uint64_t`; sem a correção o UBSan acusa `rtc.c:195`, com ela 237 verificações limpas; mutante `ubsan-*` pego (só roda com `MUT_UBSAN=1`) |
+| R2 | a trava do save que não pôde ser criada segue sem aviso | Corrigir | **feito** (`39d8cf7`): `savefile_lock_failed` avisa e `savefile_warn_addf` **acrescenta** ao aviso; os 4 motores; teste e mutante nos 4 |
+| R6 | som a 0,1x perdia amostras | Corrigir | **feito** (`93248ef`): buffer de saída de `pace_audio` para 0,05x; o teste novo falha sem a correção |
+| N5-09 | destino do DMA do Color além de `9FFF` (Gambatte `dma_dst_wrap_*`) | Medir e corrigir | **decodificado, sem correção**: os dois testes só diferem no bit 5 do `HDMA3` (`DF` e `FF`) e esperam resultados opostos; "volta" passa o `_1`, "descarta" passa o `_2`, e nenhum modelo simples passa os dois; mantido o modelo antigo |
+| N5-10 | leituras do Color durante um DMA em andamento (sementes 3128 e 7489) | Medir | **fechado** (`7b39bac`): a 3128 era o harness lendo a OAM crua (com `gb_cpu_read` fica igual); a 7489 escreve `3` em `FF70` e lê um banco de WRAM nunca escrito (o mGBA enche com um padrão, o nosso com zeros: indefinido no aparelho) |
+| N5-13 | DS ARM7, 15 de 2.000 programas | Medir | **fechado como defeito do melonDS**: os 15 satisfazem a relação do ARM7TDMI para acesso desalinhado (`LDRH` gira a meia palavra 8 bits; `LDRSH` vira o byte do endereço ímpar com sinal); o melonDS devolve a meia palavra crua |
+
+## Gambatte (aparelho real), Game Boy e Color
+
+| Limitação | Classe | Resultado |
+| --- | --- | --- |
+| 40 resultados que só o mGBA passa | Medir | a bateria **reproduz** os números do guia no Windows (Color 1.404, original 790); `dma_vram_read` corrigido (**1.405**, `b83d7ee`: origem em VRAM lê `0xFF`); sobram **39** |
+| `speedchange` 9, `halt` 12, `m0enable` 4, `lcd_offset` 3, `sound` 4, `cgbpal_m3` 2, `dma` 5 | Mitigar | **não corrigidos**: são bordas de sub-ciclo (o nosso núcleo anda em ciclos de máquina de 4 pontos); o APU do Color já deriva o sequenciador do bit do `DIV` e trata o "pular o primeiro passo" ao ligar; o que falta pede meio ciclo de máquina |
+| Mealybug Tearoom (ambos falham) | Mitigar | **não medido** nesta rodada (as ROMs estão no zip, mas ambos os renderizadores são por linha) |
+
+## Verificações que só pediam as ROMs
+
+| Limitação | Classe | Resultado |
+| --- | --- | --- |
+| "0,00% nos 20 jogos" só valia para os primeiros 1.400 quadros | Medir | **estendido a 3.900 quadros** (Start e A repetidos, 9 pontos, 20 jogos): Game Boy, Color e GBA **0,00%** em todos; DS 0,00% menos HeartGold 0,69% (quadro 1.000), White 0,74% (2.200), Black 2 0,26% (3.400) e White 2 0,04% (3.400), dentro dos 1,42% de fase de animação já documentados |
+| Troca entre janelas só em Red↔Red, Gold↔Gold e Ruby↔Ruby | Medir | **14 pares conectam** (0,2 a 0,9 s): Red↔Blue, Red↔Yellow, Gold↔Crystal, Gold↔Silver, Silver↔Crystal, Ruby↔Sapphire, Ruby↔Emerald, Ruby↔FireRed, FireRed↔LeafGreen, Emerald↔LeafGreen; **Time Capsule** (Red↔Gold, Red↔Crystal, Yellow↔Silver) conecta com `--link-sock` comum; gerações diferentes sem socket comum esperam os 10 s previstos. **A troca jogada na tela continua não verificada** |
+| `--link` sem janela esperava 156 s (Windows) | Corrigir | **achado e corrigido** (`32608e1`): `link_wait_peer` com prazo em tempo real; um jogo sozinho sai em 10,1 s |
+| Aparência do ícone | Mitigar | **vista**: os 20 ícones (256×256) estão corretos e coerentes com o jogo; a aparência **na barra de tarefas do Windows** (o `.ico` do `.exe`) não foi vista |
+| Janela de verdade nos 20 jogos no Windows | Medir | **feito**: janela real, 240 quadros, `rc=0`, 59 a 60,5 quadros/s e fila de som com média de 43 ms, máxima de 50 ms e **0 falhas de som** em todos |
+| Salvar e continuar no Windows; relógio dentro do jogo (Silver, Sapphire, Emerald); batalha jogada (GBA e DS); Crystal 640/641 | Mitigar | **não feitos**: exigem roteiros de jogo (os existentes são do Linux) e, nas batalhas, a igualdade do RNG nos dois lados; ficam no trabalho futuro |
+
+## Som
+
+| Limitação | Classe | Resultado |
+| --- | --- | --- |
+| Som nunca ouvido por uma pessoa | Impossível (ouvir) / Mitigar | **20 WAVs nossos e 20 da referência** em `build/wav/` (30 s de cada jogo, mesma entrada) para ouvir lado a lado; medido: nenhum DC (≤ 2), corte só em 3 amostras do HeartGold e do SoulSilver, razão de RMS com o mesmo passa-altas de 28 Hz: Game Boy e Color 1,01 a 1,07, GBA 0,98 a 0,99, DS 0,97 a 1,09 (Diamond, Pearl e Platinum a +8% e +9%: o melonDS não interpola por canal e reamostra a 48 kHz, o nosso reamostra linearmente a 44,1 kHz); R6 corrigido |
+
+## Recursos que faltam
+
+| Limitação | Classe | Resultado |
+| --- | --- | --- |
+| GBA: ROM com save EEPROM é recusada | Decisão | **mantida**: nenhum dos 20 jogos a usa (a recusa já traz uma mensagem clara); implementar exigiria uma ROM de teste de EEPROM para validar contra o mGBA |
+| GBA: escritas no RTC ignoradas (exceto o status) | Decisão | **igual ao mGBA** (lido no `gpio.c`: aceita os bytes de data e hora mas devolve sempre a hora do computador); o relógio do jogo segue o do PC ou o `--clock` |
+| Game Boy: `STOP` como `NOP` | Decisão | **mantida**: nenhum jogo do projeto usa; o `STOP` da troca de velocidade do Color é tratado à parte |
+| DS: FIFO de comandos do 3D com tempo (DS-11) | Mitigar | **sem efeito visível medido**: as cenas 3D dos 9 jogos (título, abertura, 3.900 quadros) ficam em 0,00% a 0,74% contra o melonDS; fica como opção futura |
+| DS: infravermelho (Pokéwalker), Wi-Fi, microfone real, DSi | Impossível | o protocolo do Pokéwalker não existe documentado a ponto de implementar; Wi-Fi e DSi estão fora do escopo decidido |
+| Super Game Boy, outros MBCs, macOS, save states, trapaças, vídeo | Decisão (já decidido) | nada a fazer |
+| Controle físico; aparelho real; jogo terminado; outras distribuições Linux; Windows anterior ao 10 1803 | Impossível | nada a fazer aqui |
+
+## O que fica para a próxima
+
+Roteiros de jogo (batalha, relógio, salvar no jogo) com o mesmo RNG e o mesmo `--clock` nos dois lados; as 39 bordas de sub-ciclo do Gambatte; o modelo do destino do DMA (N5-09); integração contínua nos dois sistemas.

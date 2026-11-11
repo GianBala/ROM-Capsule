@@ -30,8 +30,8 @@ P3 = manutenção ou impacto secundário.
 | Deixou de se aplicar | G4 (o 3D foi refeito segundo o melonDS; 0 de diferença na família de translucidez) |
 | **Corrigidos (27/10, ver [conformidade-2026-10-27.md](conformidade-2026-10-27.md))** | **R1, R3, C01, C03, C04, C05, C06, C07, C08 (inteiro), C12, C14 (os dois casos), C16, C17, G5** |
 | **Corrigidos (27/10, checkup, ver [checkup-2026-10-27.md](checkup-2026-10-27.md))** | **J1 a J4** (a janela abre sem renderizador acelerado e sem servidor de som; `--scale` absurdo; textura nula) |
-| Abertos | R2 (a trava que não pôde ser criada segue sem aviso), R6 (som a 0,1x), C15 (rodapé de relógio inválido do Color) e as lacunas |
-| **Quinta revisão (11/11)**, ver a seção abaixo | **N5-07** corrigido; **N5-09, N5-10 e N5-13 abertos** (P3); N5-08 é do oráculo |
+| Abertos | as lacunas e, da quinta revisão, só N5-09 (P3). **R2, R6 e C15 foram corrigidos em 11/11/2026** (`39d8cf7`, `93248ef`, `d30eb87`) |
+| **Quinta revisão (11/11)**, ver a seção abaixo | **corrigidos:** N5-07, R2, R6, C15, `dma_vram_read` e a espera do `--link` sem janela (N5-15); **fechados:** N5-10 e N5-13; **aberto (P3):** N5-09; N5-08 é do oráculo |
 | Contestado | G2 (o motor segue mGBA e Tonc; ver a validação) |
 
 ## Problemas gerais (primeira revisão)
@@ -39,11 +39,11 @@ P3 = manutenção ou impacto secundário.
 | ID | P | Onde | Sintoma | Estado |
 | --- | --- | --- | --- | --- |
 | R1 | P1 | `systems/gb/src/bus.c`, `systems/gbc/src/bus.c` | uma ROM de 0x150 bytes é aceita (zero bancos passa no teste de potência de 2); a primeira leitura da ROM dá `heap-buffer-overflow` sob ASan | aberto |
-| R2 | P1 | `bus.c` (GB, GBC, GBA), `sys.c` (DS) | se o arquivo `<save>.lock` não pode ser aberto, ou `flock` falha por outro motivo que não `EWOULDBLOCK`, a carga segue sem trava: dois processos abrem o mesmo save. **Ressalva:** o código documenta isso como escolha ("qualquer outro erro abre sem trava") | aberto (melhoria: avisar o usuário) |
+| R2 | P1 | `bus.c` (GB, GBC, GBA), `sys.c` (DS) | se o arquivo `<save>.lock` não pode ser aberto, ou `flock` falha por outro motivo que não `EWOULDBLOCK`, a carga segue sem trava: dois processos abrem o mesmo save. **Ressalva:** o código documenta isso como escolha ("qualquer outro erro abre sem trava") | **corrigido em 11/11/2026** (`39d8cf7`: avisa o usuário, nos 4 motores) |
 | R3 | P1 | funções de save dos quatro motores, `main_single.c` | erro ao gravar (disco cheio, permissão) só vai para o `stderr`; a interface fecha sem avisar e o jogo acha que salvou | aberto |
 | R4 | P1 | `common/scripts/capturas.sh` | imagens de execuções anteriores podiam fazer o script dizer "IGUAIS" mesmo com o jogo falhando | **corrigido em 18/10/2026** (apaga os resultados anteriores no começo, exige as 60 imagens e sai com erro se algum jogo falhar) |
 | R5 | P2 | `Makefile` | `make GAME=Red` só gerava o `game.h` e não compilava | **corrigido** (`.DEFAULT_GOAL := build` quando `GAME` é dado) |
-| R6 | P2 | `main_single.c`, `nds/src/main.c`, `resample.c` | em 0,1x são necessárias cerca de 7.350 amostras de saída por quadro, mas o frontend só aceita 4.096: o excedente se acumula e a entrada é descartada; o som falha e a câmera lenta não mantém a velocidade. **Medido em 27/10/2026** com uma senoide: 0,1x sai com 55,7% das amostras, 46,5 Hz em vez de 44 e estalos; de 0,25x a 8x a saída é exata ([checkup-2026-10-27.md](checkup-2026-10-27.md)) | aberto |
+| R6 | P2 | `main_single.c`, `nds/src/main.c`, `resample.c` | em 0,1x são necessárias cerca de 7.350 amostras de saída por quadro, mas o frontend só aceita 4.096: o excedente se acumula e a entrada é descartada; o som falha e a câmera lenta não mantém a velocidade. **Medido em 27/10/2026** com uma senoide: 0,1x sai com 55,7% das amostras, 46,5 Hz em vez de 44 e estalos; de 0,25x a 8x a saída é exata ([checkup-2026-10-27.md](checkup-2026-10-27.md)) | **corrigido em 11/11/2026** (`93248ef`: o buffer de `pace_audio` comporta 0,05x) |
 | R7 | P3 | `docs/` | referências a `manutencao.md` e `limitacoes-e-futuro.md` sem os arquivos | **corrigido** (os dois documentos existem); a verificação de links agora é o script `common/scripts/verifica-docs.py` |
 
 ## Gráficos
@@ -173,27 +173,29 @@ Erros detectados pela revisão independente de [conformidade-2026-11-11.md](conf
 
 | ID | P | Sistema | Erro | Estado |
 | --- | --- | --- | --- | --- |
-| N5-09 | P3 | Color | o destino de um DMA que passa de `9FFF` **dá a volta para `8000`**; o mGBA segue além (Gambatte `dma_dst_wrap_2`, que só o mGBA passa). Reproduz com a semente 1030 do fuzz de CPU do Color (57 bytes em `8101`–`8151`) | **aberto**: sem as ROMs do Gambatte não há como saber qual das duas leituras é a do aparelho |
-| N5-10 | P3 | Color | duas sementes do fuzz de CPU (3128, OAM `FE38`–`FE9F`: mGBA `FF`, nosso `00`, com um OAM DMA da página `A5` correndo; 7489, WRAM `D000`–`D7FF`) divergem na leitura feita com um DMA ainda em andamento | **aberto, não isolado** (provável artefato da leitura durante o DMA) |
-| N5-13 | P3 | DS (ARM7) | `cpu_ds_*` em modo ARM: 15 de 2.000 programas diferem do melonDS (11 `LDRH/LDRSH/LDRB`, `DP3`, `DP0s`, `LDRB`, `STRH`), com valores rotacionados ou truncados | **aberto**: o padrão é o do defeito conhecido do melonDS em acesso desalinhado, **não** confirmado caso a caso |
+| N5-09 | P3 | Color | o destino de um DMA que passa de `9FFF` e o Gambatte `dma_dst_wrap_1` e `_2`: os dois testes só diferem no bit 5 do `HDMA3` (`DF` e `FF`) e esperam resultados **opostos** (o 17º byte aparece em `8000` com `DF` e não aparece com `FF`); o modelo "volta" (o nosso) passa o `_1`, "descarta" (o do mGBA) passa o `_2`, e **nenhum modelo simples passa os dois**. Semente 1030 do fuzz de CPU | **aberto**: o aparelho não é descrito por nenhum dos dois; o modelo antigo foi mantido (1.404 de 1.405 acertos no Gambatte do Color) |
+| N5-10 | P3 | Color | duas sementes do fuzz de CPU (3128 e 7489) divergiam na leitura da memória com um DMA em andamento | **fechado** (`7b39bac`): a 3128 era o harness lendo a OAM crua (com `gb_cpu_read` fica igual); a 7489 escreve `3` em `FF70` e lê um banco de WRAM nunca escrito (conteúdo de energização: indefinido no aparelho) |
+| N5-13 | P3 | DS (ARM7) | `cpu_ds_*` em modo ARM: 15 de 2.000 programas diferem do melonDS | **fechado como defeito do melonDS**: os 15 satisfazem a relação do ARM7TDMI para acesso desalinhado (`LDRH` gira a meia palavra 8 bits; `LDRSH` dá o byte do endereço ímpar com sinal); o melonDS devolve a meia palavra crua |
 | N5-08 | — | DS (oráculo) | o **melonDS compilado com o GCC 15 do MinGW** difere do compilado com o g++ 13 do Linux em `DS3DC sombras côncavos` (19 de 60 sementes); contra o nosso motor o Linux dá 0 de 60 | **registrado**: não é defeito do motor; confira um resultado estranho do oráculo compilando-o também no Linux |
 | N5-07 | P3 | Color | os registradores HDMA1 a HDMA4 começavam em `0x00`; o mGBA os inicia em `0xFF` (origem `FFF0`, destino `9FF0`); um GDMA sem origem nem destino programados copiava ROM para a VRAM | **corrigido** em `c3bd543`, com teste e mutante |
+| N5-15 | P3 | todos (`--headless --link`) | no Windows um jogo sozinho com `--link` levava **156 s** para desistir de esperar o par (no Linux, ~10 s); sem a pasta do ponto de encontro o laço girava sem dormir | **corrigido** em `32608e1`: `link_wait_peer` espera 10 s de relógio real; teste e mutante |
+| N5-16 | P3 | Color | o DMA com origem em `8000–9FFF` copiava o conteúdo da VRAM; no aparelho a leitura devolve `0xFF` (Gambatte `dma_vram_read`, que só o mGBA passava) | **corrigido** em `b83d7ee` (Color 1.404 → 1.405 acertos no Gambatte), com teste e mutante |
 | N5-04 | P2 (verificação) | todos | cinco mutantes (`toque-mapa`, `layout-janela-minima-vertical` e `-lado-a-lado`, `janela-so-acelerada` comum e do DS) estavam **recusados** desde o refactor de 3/11: o texto trocado não existia mais, então toque, janela mínima e renderizador não tinham mutação válida | **corrigido** em `58d91a6` |
 | N5-05 | P3 (verificação) | GB, Color, GBA | no Windows, pular o teste de pasta sem permissão deixava escapar dois mutantes de save | **corrigido** em `69c198a` (ACL no lugar de `chmod`) |
 | N5-01 a N5-03, N5-06, N5-14 | P3 (ferramentas) | todos | a suíte não compilava no Windows; o build dos jogos sem `-lws2_32`; `capturas.sh` quebrado no Windows e com **falso "DIFERENTES"** quando a base de hashes tem CRLF; `build.sh` do teste diferencial sem `compat.c` (também no Linux) | **corrigidos** (`e9c8a0a`, `51afdc6`, `b1f7b22`, `48455e7`, `43031a6`, `8be0d9a`) |
 | N5-12 | P3 (documentação) | todos | as contagens de `input_test` de `testes-e-verificacao.md` estavam 48 abaixo do medido | **corrigido** |
 
-**Continuam abertos, conferidos de novo em 11/11/2026 pelo código** (não executados): **R2**, a trava que não pôde ser criada segue sem aviso (`save_lock` devolve `true` quando o `open` falha); **C15**, o rodapé de relógio do Color ainda faz `(int64_t)get32(...) << 32` com o bit alto possivelmente ligado (`systems/gbc/src/rtc.c`). **R6** (som a 0,1x) **não** foi remedido nesta revisão.
+**Corrigidos em 11/11/2026:** **R2** (a trava que não pôde ser criada agora avisa, nos 4 motores: `savefile_lock_failed`), **C15** (o carimbo de 64 bits do rodapé do Color sem deslocamento com sinal; provado sob UBSan) e **R6** (o som a 0,1x não descarta mais amostras). Todos com teste, e os mutantes são pegos (o do C15 só roda com `MUT_UBSAN=1`).
 
 ## Ordem sugerida de correção
 
 (Com as prioridades revisadas na validação; G2 fica de fora.)
 
 1. ~~Carregamento de ROM e de save: R1, C04, C05, C06, C16, C17~~ (feitos em 27/10).
-2. Gravação e trava: ~~R3~~ (feito em 27/10), R2 (aviso ao usuário) e, junto, a implementação comum de persistência (o `common/src/savefile.h` é o primeiro pedaço).
+2. Gravação e trava: ~~R3~~ (feito em 27/10), ~~R2~~ (feito em 11/11) e, junto, a implementação comum de persistência (o `common/src/savefile.h` é o primeiro pedaço).
 3. Interrupções e reset com teste de hardware: ~~C10, C09, C08, C07~~ (feitos).
-4. Travamentos e aritmética indefinida: ~~C01, C02, C03, C13, C14~~ (feitos); falta C15.
-5. Temporizadores e áudio: ~~C11, C12~~ (feitos), R6.
+4. Travamentos e aritmética indefinida: ~~C01, C02, C03, C13, C14, C15~~ (feitos).
+5. Temporizadores e áudio: ~~C11, C12~~ (feitos), ~~R6~~ (feito em 11/11).
 6. Gráficos: ~~F1 a F5, G1, G3, G5~~ (feitos).
 7. Rodar as suítes sob sanitizadores **com** vazamentos, e acrescentar os executores desta revisão e da validação como testes de regressão que falham hoje.
 8. Só então ampliar a afirmação de compatibilidade (salvar e reabrir, batalha, troca em cada jogo).

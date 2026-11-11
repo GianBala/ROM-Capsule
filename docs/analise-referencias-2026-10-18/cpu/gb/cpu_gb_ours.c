@@ -37,7 +37,7 @@ int main(int argc, char **argv) {
       fwrite(rec, 2, 12, f); fwrite(&cyc, 4, 1, fc);
     }
     uint32_t hs[4]; static const uint32_t rg[4][2] = {{0xC000, 0x2000}, {0xFF80, 0x7F}, {0x8000, 0x2000}, {0xFE00, 0xA0}};
-    for (int k = 0; k < 4; k++) { uint32_t h = 2166136261u; for (uint32_t a = 0; a < rg[k][1]; a++) h = (h ^ gb_read(&g, rg[k][0] + a)) * 16777619u; hs[k] = h; }
+    for (int k = 0; k < 4; k++) { uint32_t h = 2166136261u; for (uint32_t a = 0; a < rg[k][1]; a++) h = (h ^ gb_cpu_read(&g, rg[k][0] + a)) * 16777619u /* a visão da CPU, como o busRead8 do mGBA: com um DMA em andamento a OAM lê 0xFF */; hs[k] = h; }
     fwrite(hs, 4, 4, f);
     if (getenv("GB_DUMP")) { FILE *fd = fopen(getenv("GB_DUMP"), "wb"); for (int a = 0x8000; a < 0xA000; a++) fputc(gb_read(&g, a), fd); for (int a = 0xC000; a < 0xE000; a++) fputc(gb_read(&g, a), fd); for (int a = 0xFE00; a < 0xFEA0; a++) fputc(gb_read(&g, a), fd); fclose(fd); }
   }

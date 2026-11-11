@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include "nds.h"
+#include "savefile.h"
 #include "timing.h"
 
 /* Agenda de eventos, interrupções, DMA, temporizadores, IPC, divisão/raiz e a carga/partida da ROM. */
@@ -518,14 +519,15 @@ static bool save_lock(NDS *n) {
   char lp[1100];
   snprintf(lp, sizeof lp, "%s.lock", n->sav_path);
   int fd = open(lp, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-  if (fd < 0) return true;
+  if (fd < 0) { savefile_lock_failed(n->warn, sizeof n->warn, n->sav_path, errno); return true; }
   if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
-    bool busy = errno == EWOULDBLOCK;
+    int e = errno; bool busy = e == EWOULDBLOCK;
     close(fd);
     if (busy) {
       n->lock_busy = true;
       fprintf(stderr, "%s: outra janela deste jogo já está usando este save; feche-a ou abra esta com --perfil 2\n", n->sav_path);
     }
+    if (!busy) savefile_lock_failed(n->warn, sizeof n->warn, n->sav_path, e);
     return !busy;
   }
   n->lock_fd = fd;

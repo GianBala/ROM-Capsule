@@ -2224,6 +2224,18 @@ static void review_tests(void) {
     nds_free(&B);
     CHECK(nds_load_profile(&B, path, sv2, 9) && B.fw[0x3B] == 1, "perfil fora de 1 a 4 vira 1");
     nds_free(&B);
+    if (geteuid() != 0) { /* R2: a trava não pôde ser criada (pasta sem escrita): o jogo abre sem trava e o usuário é avisado */
+      char dir[600], sv3[700];
+      tmp_path(dir, sizeof dir, "semtrava");
+      mkdir(dir, 0700);
+      snprintf(sv3, sizeof sv3, "%s/x.sav", dir);
+      pn_dir_lock(dir);
+      CHECK(nds_load(&B, path, sv3) && B.lock_fd < 0 && !B.lock_busy && strstr(B.warn, "travar o save"), "sem poder criar a trava (pasta sem escrita), o jogo abre e o usuário é avisado (R2)");
+      nds_free(&B);
+      pn_dir_unlock(dir);
+      remove(sv3); strcat(sv3, ".lock"); remove(sv3);
+      rmdir(dir);
+    }
   }
 
   puts("== ROM e chamadas do BIOS com dados fora do esperado");

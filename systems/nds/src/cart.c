@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 #include "nds.h"
+#include "savefile.h"
 
 uint16_t nds_crc16(const uint8_t *p, size_t len, uint16_t init);
 
@@ -300,9 +301,9 @@ static void save_set_aside(NDS *n) {
     if (access(to, F_OK) != 0) break;
   }
   if (i < 100 && rename(n->sav_path, to) == 0) {
-    snprintf(n->warn, sizeof n->warn, "O arquivo de save %s não tem um tamanho de save do DS.\n\nEle foi guardado em %s e o jogo começa com um save vazio.", n->sav_path, to);
+    savefile_warn_addf(n->warn, sizeof n->warn, "O arquivo de save %s não tem um tamanho de save do DS.\n\nEle foi guardado em %s e o jogo começa com um save vazio.", n->sav_path, to);
   } else { /* os 100 nomes já existem (nunca se sobrescreve um backup) ou a troca de nome falhou */
-    snprintf(n->warn, sizeof n->warn, "O arquivo de save %s não tem um tamanho de save do DS e não foi possível guardá-lo (%s).\n\nPara não perdê-lo, o jogo roda sem gravar: o progresso desta sessão não será salvo.", n->sav_path, i < 100 ? strerror(errno) : "já existem 100 cópias com o nome .invalido");
+    savefile_warn_addf(n->warn, sizeof n->warn, "O arquivo de save %s não tem um tamanho de save do DS e não foi possível guardá-lo (%s).\n\nPara não perdê-lo, o jogo roda sem gravar: o progresso desta sessão não será salvo.", n->sav_path, i < 100 ? strerror(errno) : "já existem 100 cópias com o nome .invalido");
     n->sav_path[0] = 0; /* sem caminho, o save não vai para o disco e o arquivo original fica como está */
   }
   fprintf(stderr, "%s\n", n->warn);

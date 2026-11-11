@@ -36,4 +36,6 @@ M = [
  ('save-sem-caminho-grava', 'src/bus.c', '  if (!g->sav_path[0]) { g->sram_dirty = false; return; }', '  if (0) { g->sram_dirty = false; return; }'),
  ('carga-rom-curta', 'src/bus.c', 'if (n < 0x8000 || n > (8 << 20))', 'if (n < 0x150 || n > (8 << 20))'),
  ('carga-recusa-sem-liberar', 'src/bus.c', 'o tipo 0x%02X não é suportado.", rom_path, type);\n    gb_free(g);', 'o tipo 0x%02X não é suportado.", rom_path, type);'),
+ ('save-trava-sem-aviso', 'src/bus.c', 'if (fd < 0) { savefile_lock_failed(g->warn, sizeof g->warn, g->sav_path, errno); return true; }', 'if (fd < 0) return true;'),
+ ('save-aviso-apaga-o-da-trava', 'src/bus.c', 'savefile_warn_addf(g->warn, sizeof g->warn, "O arquivo de save %s tem %ld bytes, mas este jogo usa %zu, e', 'snprintf(g->warn, sizeof g->warn, "O arquivo de save %s tem %ld bytes, mas este jogo usa %zu, e'),
 ]

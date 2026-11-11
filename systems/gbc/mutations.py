@@ -53,4 +53,6 @@ M = [
  ('carga-recusa-sem-liberar', 'src/bus.c', 'o tipo 0x%02X não é suportado.", rom_path, type);\n    gb_free(g);', 'o tipo 0x%02X não é suportado.", rom_path, type);'),
  ('hdma-repouso', 'src/bus.c', 'g->hdma_src = 0xFFF0; g->hdma_dst = 0x1FF0;', 'g->hdma_src = 0x0000; g->hdma_dst = 0x0000;'),
  ('ubsan-rtc-rodape-desloc', 'src/rtc.c', 'int64_t ts = raw > (uint64_t)INT64_MAX ? 0 : (int64_t)raw, now = time(NULL);', 'int64_t ts = (int64_t)(raw & 0xFFFFFFFFu) | ((int64_t)(raw >> 32) << 32), now = time(NULL);'),
+ ('save-trava-sem-aviso', 'src/bus.c', 'if (fd < 0) { savefile_lock_failed(g->warn, sizeof g->warn, g->sav_path, errno); return true; }', 'if (fd < 0) return true;'),
+ ('save-aviso-apaga-o-da-trava', 'src/bus.c', 'savefile_warn_addf(g->warn, sizeof g->warn, "O arquivo de save %s tem %ld bytes, mas este jogo usa %zu, e', 'snprintf(g->warn, sizeof g->warn, "O arquivo de save %s tem %ld bytes, mas este jogo usa %zu, e'),
 ]

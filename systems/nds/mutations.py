@@ -143,4 +143,5 @@ M = [
  ('layout-janela-minima-vertical', 'src/layout.c', '*h = lh > SCR_MIN_H ? lh : SCR_MIN_H;', '*h = SCR_MIN_H;'),
  ('layout-janela-minima-lado-a-lado', 'src/layout.c', '*w = lw > SCR_MIN_W ? lw : SCR_MIN_W;', '*w = SCR_MIN_W;'),
  ('janela-so-acelerada', 'src/view.c', 'SDL_CreateRenderer(win, -1, 0)', 'SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED)'),
+ ('save-trava-sem-aviso', 'src/sys.c', 'if (fd < 0) { savefile_lock_failed(n->warn, sizeof n->warn, n->sav_path, errno); return true; }', 'if (fd < 0) return true;'),
 ]

@@ -1254,6 +1254,7 @@ int main(void) {
       pn_dir_lock(dir); /* a pasta não aceita a cópia */
       gba_free(&a);
       CHECK(gba_load(&a, romf, sav) && !a.sav_path[0] && strstr(a.warn, "sem gravar"), "sem poder guardar a cópia, o jogo roda sem gravar e o usuário é avisado");
+      CHECK(strstr(a.warn, "travar o save") && a.lock_fd < 0 && !a.lock_busy, "...e, sem poder criar a trava (pasta sem escrita), o aviso diz também que o save não foi travado (R2)");
       a.save[0] = 0x43; a.save_dirty = true; gba_save(&a);
       CHECK(!a.save_failed && !a.save_dirty && BYTES(sav, tmp) == sizeof odd && !memcmp(tmp, odd, sizeof odd), "...e o arquivo original não é tocado");
       pn_dir_unlock(dir);

@@ -1,5 +1,6 @@
 #pragma once
 /* Arquivos de save dos quatro motores: o que não depende do aparelho (tamanho do arquivo e cópia de segurança). */
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -32,4 +33,22 @@ static inline bool savefile_keep_copy(const char *path, char *out, size_t outn) 
   if (to) { ok = fflush(to) == 0 && fsync(fileno(to)) == 0 && ok; ok = fclose(to) == 0 && ok; }
   if (!ok) remove(out);
   return ok;
+}
+
+/* Acrescenta uma mensagem ao aviso para o usuário (cap bytes), separada da anterior por uma linha em branco: a trava que não pôde ser criada e o save de tamanho
+ * inesperado podem acontecer juntos, e nenhum dos dois pode apagar o outro. O que não couber é cortado. */
+static inline void savefile_warn_addf(char *warn, size_t cap, const char *fmt, ...) {
+  size_t n = strlen(warn);
+  if (n && n + 3 < cap) { warn[n++] = '\n'; warn[n++] = '\n'; warn[n] = 0; }
+  if (n >= cap) return;
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(warn + n, cap - n, fmt, ap);
+  va_end(ap);
+}
+
+/* R2: a trava do save (<save>.lock) não pôde ser criada ou travada por um motivo que não é "outra janela já tem": o jogo abre sem trava e o usuário é avisado. */
+static inline void savefile_lock_failed(char *warn, size_t cap, const char *sav_path, int err) {
+  fprintf(stderr, "%s: não foi possível travar o save: %s\n", sav_path, strerror(err));
+  savefile_warn_addf(warn, cap, "Não foi possível travar o save %s (%s).\n\nO jogo abre assim mesmo, mas se outra janela deste jogo abrir o mesmo save, uma vai gravar por cima da outra e o progresso de uma se perde. Confira a permissão da pasta do save.", sav_path, strerror(err));
 }

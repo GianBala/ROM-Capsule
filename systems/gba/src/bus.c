@@ -505,14 +505,15 @@ static bool save_lock(GBA *g) {
   char lp[sizeof g->sav_path + 8];
   snprintf(lp, sizeof lp, "%s.lock", g->sav_path);
   int fd = open(lp, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-  if (fd < 0) return true;
+  if (fd < 0) { savefile_lock_failed(g->warn, sizeof g->warn, g->sav_path, errno); return true; }
   if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
-    bool busy = errno == EWOULDBLOCK;
+    int e = errno; bool busy = e == EWOULDBLOCK;
     close(fd);
     if (busy) {
       g->lock_busy = true;
       fprintf(stderr, "%s: outra janela deste jogo já está usando este save; feche-a ou abra esta com --perfil 2\n", g->sav_path);
     }
+    if (!busy) savefile_lock_failed(g->warn, sizeof g->warn, g->sav_path, e);
     return !busy;
   }
   g->lock_fd = fd;
@@ -524,9 +525,9 @@ static bool save_lock(GBA *g) {
 static void save_odd_size(GBA *g, long got, size_t want) {
   char copy[1100];
   if (savefile_keep_copy(g->sav_path, copy, sizeof copy)) {
-    snprintf(g->warn, sizeof g->warn, "O arquivo de save %s tem %ld bytes, mas este jogo usa %zu.\n\nUma cópia do original foi guardada em %s. O jogo usa o que couber e o arquivo será regravado com o tamanho certo quando o jogo salvar.", g->sav_path, got, want, copy);
+    savefile_warn_addf(g->warn, sizeof g->warn, "O arquivo de save %s tem %ld bytes, mas este jogo usa %zu.\n\nUma cópia do original foi guardada em %s. O jogo usa o que couber e o arquivo será regravado com o tamanho certo quando o jogo salvar.", g->sav_path, got, want, copy);
   } else {
-    snprintf(g->warn, sizeof g->warn, "O arquivo de save %s tem %ld bytes, mas este jogo usa %zu, e não foi possível guardar uma cópia dele.\n\nPara não perder o original, o jogo roda sem gravar: o progresso desta sessão não será salvo.", g->sav_path, got, want);
+    savefile_warn_addf(g->warn, sizeof g->warn, "O arquivo de save %s tem %ld bytes, mas este jogo usa %zu, e não foi possível guardar uma cópia dele.\n\nPara não perder o original, o jogo roda sem gravar: o progresso desta sessão não será salvo.", g->sav_path, got, want);
     g->sav_path[0] = 0;
   }
   fprintf(stderr, "%s\n", g->warn);

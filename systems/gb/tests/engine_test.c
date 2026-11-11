@@ -144,6 +144,7 @@ int main(void) {
       FILE *fo = fopen(sav, "wb"); fwrite(odd, 1, sizeof odd, fo); fclose(fo);
       pn_dir_lock(dir); /* a pasta não aceita a cópia */
       CHECK(load_over(0x13, 128, 0x03, sav, NULL, 0) && !g.sav_path[0] && strstr(g.warn, "sem gravar"), "sem poder guardar a cópia, o jogo roda sem gravar e o usuário é avisado");
+      CHECK(strstr(g.warn, "travar o save") && g.lock_fd < 0 && !g.lock_busy, "...e, sem poder criar a trava (pasta sem escrita), o aviso diz também que o save não foi travado (R2)");
       W(0x0000, 0x0A); W(0xA000, 0x43); W(0x0000, 0x00);
       CHECK(!g.save_failed && file_bytes(sav, tmp, sizeof tmp) == sizeof odd && !memcmp(tmp, odd, sizeof odd), "...e o arquivo original não é tocado");
       pn_dir_unlock(dir);

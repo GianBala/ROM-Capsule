@@ -1,5 +1,5 @@
 import os, re, sys, subprocess, struct, shutil, collections
-root = "suites/gambatte"; tmp = "/tmp/gbs"; shutil.rmtree(tmp, ignore_errors=True); os.makedirs(tmp + "/d"); os.makedirs(tmp + "/c")
+root = "suites/gambatte"; tmp = os.environ.get("GBTMP", "/tmp/gbs"); shutil.rmtree(tmp, ignore_errors=True); os.makedirs(tmp + "/d"); os.makedirs(tmp + "/c")
 roms = []
 for dp, dn, fn in os.walk(root):
     for f in fn:
@@ -24,7 +24,12 @@ for i, r in enumerate(roms):
 print(len(roms), "roms;", len(dmg), "execuções DMG;", len(cgb), "execuções CGB")
 def run(cmd, lst, out, k=1):
     paths = [e[k] for e in lst]
-    subprocess.run(cmd + [out] + paths, check=True)
+    # em lotes (no Windows a linha de comando tem 32 mil caracteres): cada execução grava registros de tamanho fixo, que são concatenados
+    with open(out, "wb") as fo:
+        for i in range(0, len(paths), 200):
+            subprocess.run(cmd + [out + ".parte"] + paths[i:i + 200], check=True)
+            fo.write(open(out + ".parte", "rb").read())
+    os.remove(out + ".parte")
 REC = 8 + 80 + 640
 for tag, lst, model in (("dmg", dmg, "DMG"), ("cgb", cgb, "CGB")):
     run(["./shot_mgba", model, "15"], lst, f"{tmp}/{tag}_m.bin")

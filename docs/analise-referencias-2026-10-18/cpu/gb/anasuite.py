@@ -1,5 +1,5 @@
 import pickle, collections, os, re, struct, sys
-tmp = "/tmp/gbs"; dmg, cgb = pickle.load(open(f"{tmp}/lists.pkl", "rb")); REC = 8 + 80 + 640
+tmp = os.environ.get("GBTMP", "/tmp/gbs"); dmg, cgb = pickle.load(open(f"{tmp}/lists.pkl", "rb")); REC = 8 + 80 + 640
 def load(path):
     b = open(path, "rb").read(); return [b[i*REC:(i+1)*REC] for i in range(len(b)//REC)]
 def expected(name, model):

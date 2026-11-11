@@ -121,13 +121,14 @@ Pedido: corrigir o erro já documentado, montar um roteiro para as demais limita
 | Aparência do ícone | os 20 ícones de origem foram **vistos** e estão corretos; o `.ico` do `.exe` e a barra de tarefas não |
 | Som nunca ouvido | **20 WAVs nossos e 20 da referência** em `build/wav/` (30 s, mesma entrada) para ouvir lado a lado; sem DC (≤ 2), corte só em 3 amostras do HeartGold e do SoulSilver; razão de RMS com o mesmo passa-altas de 28 Hz: Game Boy e Color 1,01 a 1,07, GBA 0,98 a 0,99, DS 0,97 a 1,09 |
 | Gambatte | a bateria **reproduz** no Windows os números do guia (Color 1.404, original 790, 40 resultados que só o mGBA passa); sobram **39**, todos bordas de sub-ciclo |
+| Mutação completa, de novo, depois de todas as correções | GB **118**, Color **136**, GBA **149** e DS **224** mutantes avaliados (12 processos em paralelo): **todos pegos por teste**, **nenhum recusado** e a base passa; o `link-pasta-modo` (código POSIX do `link.c`) escapa no Windows e é pego no Linux; dois são pegos por tempo esgotado (`bios-bitunpack-zero` do DS, como antes, e `fe-link-espera-sem-prazo`, que trava o teste de propósito). Era um risco real: as correções de save mexeram em linhas onde há mutantes antigos |
 | Fuzz de CPU | Game Boy original **7.998 de 8.000**, Color **7.994 de 8.000** (as 6 diferenças: DIV inicial do mGBA, RAM de cartucho desligada, `FF56`, banco de WRAM não escrito e o destino do DMA) |
 
 **Decisões que ficam com o usuário** (não implementadas): EEPROM do GBA (nenhum dos 20 jogos a usa), escrita no RTC do GBA (o nosso é **igual ao mGBA**: aceita os bytes e devolve a hora do computador), `STOP` do Game Boy, FIFO do 3D com tempo (sem efeito visível medido nas cenas 3D).
 
 **Impossível aqui:** aparelho real, jogo terminado, controle físico, o protocolo do Pokéwalker, Windows anterior ao 10 1803, outras distribuições Linux, ouvir o som.
 
-**Não feito por falta de tempo de roteiro (continua "não verificado"):** salvar no jogo e continuar no Windows, relógio dentro do jogo (Silver, Sapphire, Emerald), batalha jogada no GBA e no DS (exige o mesmo RNG nos dois lados), Mealybug Tearoom, a troca jogada na tela entre jogos diferentes, e a mutação completa de novo (a de 6/11 pegou tudo; depois, só os mutantes novos foram rodados, porque a base ganhou apenas testes a mais).
+**Não feito por falta de tempo de roteiro (continua "não verificado"):** salvar no jogo e continuar no Windows, relógio dentro do jogo (Silver, Sapphire, Emerald), batalha jogada no GBA e no DS (exige o mesmo RNG nos dois lados), Mealybug Tearoom e a troca jogada na tela entre jogos diferentes.
 
 ## O que foi medido e **não** é igual, e por quê (resumo honesto)
 

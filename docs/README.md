@@ -31,6 +31,7 @@ estado do código em 18 de outubro de 2026.
 | ligar a temporização do barramento do DS (`POKE_DS_TIMING=1`) e saber o que ela mede | [temporizacao-do-ds.md](temporizacao-do-ds.md) |
 | saber o que mudou na robustez dos saves, da carga de ROM e do BIOS do GBA (27/10/2026) | [conformidade-2026-10-27.md](conformidade-2026-10-27.md) |
 | saber o resultado da quinta revisão, no Windows: linha de base refeita, suíte e mutação no Windows, sanitizadores, fuzz de ROM e o que não foi verificado (11/11/2026) | [conformidade-2026-11-11.md](conformidade-2026-11-11.md) |
+| saber o que se fez com cada limitação conhecida dos consoles (corrigir, medir, mitigar, decisão ou impossível), e o resultado (11/11/2026) | [roteiro-limitacoes-2026-11-11.md](roteiro-limitacoes-2026-11-11.md) |
 | saber o que um checkup geral achou (janela sem aceleração e sem som, `--scale`, texturas, som a 0,1x) e o que não achou | [checkup-2026-10-27.md](checkup-2026-10-27.md) |
 | saber o mesmo para o Game Boy, o Color e o GBA, com o mGBA | [analise-mgba-2026-10-18.md](analise-mgba-2026-10-18.md) |
 | ver o estado do motor do Nintendo 3DS (em construção: CPU, kernel e leitor da ROM prontos; sem GPU, som nem janela) | [sistemas/nintendo-3ds.md](sistemas/nintendo-3ds.md) |

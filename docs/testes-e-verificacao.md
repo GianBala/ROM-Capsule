@@ -38,10 +38,12 @@ make docs-check                                      # links, âncoras e tabelas
 
 | Sistema | `input_test` | `engine_test` | `link_test` | Total |
 | --- | --- | --- | --- | --- |
-| Game Boy | 259 | 124 | 36 | 419 |
-| Game Boy Color | 259 | 234 | 36 | 529 |
-| Game Boy Advance | 238 | 350 | 36 | 624 |
-| Nintendo DS | 285 | 548 | — | 833 |
+| Game Boy | 307 | 124 | 36 | 467 |
+| Game Boy Color | 307 | 235 | 36 | 578 |
+| Game Boy Advance | 286 | 350 | 36 | 672 |
+| Nintendo DS | 331 | 548 | — | 879 |
+
+(Medidas em 6/11/2026, no Linux e no Windows; o `frontend_test` tem 145 verificações no Game Boy, no Color e no GBA e 170 no DS, e não entra na coluna "Total". Os números de 22 e 27/10/2026 que estavam aqui (259, 259, 238, 285 de `input_test`) estavam defasados: os commits de novembro acrescentaram 48 verificações a cada `input_test` de Game Boy e GBA e 46 ao do DS. O Color ganhou uma em 11/11/2026 (HDMA1 a HDMA4 de repouso). **No Windows** o `link_test` tem 35 verificações: a da pasta `XDG_RUNTIME_DIR` (duas) é do Linux e o teste da mensagem truncada ganhou uma variante de fluxo; ver [conformidade-2026-11-11.md](conformidade-2026-11-11.md).)
 
 (Os totais que os documentos de cada sistema traziam, 529 no GBA e 715 no DS, e a tabela antiga desta página, 452 e 687, estavam desatualizados: a diferença de 8 e 2 já existia **antes** da terceira revisão e bate com os dois últimos commits de teste da segunda, `a06592a` e `7e19bbc`. A terceira revisão acrescentou 51 verificações ao GBA e 2 ao Color; o fechamento de lacunas de 22/10/2026, 14 ao Game Boy, 19 ao Color e 28 ao DS (2.166 → 2.227 no total): a fase de leitura do vídeo, as paletas do Color no desenho, a escrita no STAT, o HALT pelo timer, a pausa da troca de velocidade, as cores de jogo, o divisor e a raiz com espera, a FIFO de exibição e o ID do infravermelho.)
 

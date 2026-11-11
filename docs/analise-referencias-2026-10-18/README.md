@@ -35,6 +35,7 @@ isola a causa de uma diferença (por exemplo, sprites sem fundos, sem quebra de 
 | `gba/ppufuzz.h`, `gba/fuzz_mgba.c`, `gba/fuzz_ours.c` | GBA: gerador de estados, executor do mGBA e do nosso motor (`PF_LAYERS=0xN` força as camadas de fundo) |
 | `gb/gbfuzz.h`, `gb/fuzz_mgba_gb.c`, `gb/fuzz_ours_gb.c` | Game Boy e Color (modelo DMG ou CGB conforme a família) |
 | `ds/dsfuzz2d.h`, `ds/dsfuzz3d.h`, `ds/fuzz_ds_mel.cpp`, `ds/fuzz_ds_ours.c` | DS: 2D do motor A e 3D (comandos de geometria); o executor do melonDS implementa a camada `Platform` mínima; com `-DDS2D_B` o mesmo gerador compila para o **motor B** (a tela de baixo; `build.sh` gera `fuzz_ds2db_*`, `run_all.sh` imprime as linhas `DS2DB`) |
+| `robustez/fuzz_rom.py` | (11/11/2026) **fuzz de ROM**: abre cada jogo compilado sem janela com ROMs truncadas, de cabeçalho e corpo estragados, de outro sistema e com lixo, e confere que o programa nunca cai nem trava (Windows: código `0xC...`; Linux: sinal) |
 | `gba/afuzz.h`, `gba/afuzz_mgba.c`, `gba/afuzz_ours.c` | GBA, **som**: estados de PSG e FIFOs (canais 1 a 4, FIFO A e B, volumes e mistura sorteados, sem envelope, estado fixo); cada semente grava 30 quadros de áudio dos dois lados |
 | `gb/gafuzz.h`, `gb/gafuzz_mgba.c`, `gb/gafuzz_ours.c` | Game Boy e Color, **som**: um canal por vez em estado fixo (quadrada de 440 Hz, onda, ruído, envelope) |
 | `ds/dsafuzz.h`, `ds/dsafuzz_mel.cpp`, `ds/dsafuzz_ours.c` | DS, **som**: canais de PCM8, PCM16, ADPCM, PSG e ruído com dados aleatórios em memória, e um seno de 512 Hz; o melonDS entrega 48000 Hz |
@@ -62,3 +63,7 @@ isola a causa de uma diferença (por exemplo, sprites sem fundos, sem quebra de 
 - O limite de **256** `--shot` dos medidores `frames_*` e `vb_*` (e de apertos) estoura em silêncio se o script passar mais; use no máximo 256 e o relógio fixo (`__wrap_time` no nosso lado, `RTC_FIXED` no mGBA) para as execuções se repetirem. As famílias de mistura de cores do GBA também (5 bits contra 8).
 - Som: o `cmp_audio.py` precisa do `numpy`; a referência do GBA é de 32768 Hz, a do Game Boy 131072 Hz e a do DS 48000 Hz; para um tom único o espectro em bandas não vale (vale a frequência dominante, impressa).
 - Os testes Mooneye e Blargg vêm de `make test-roms` (pasta `build/gbc-tests/`).
+
+## No Windows (MSYS2 MINGW64)
+
+`build.sh` e os `cpu/*/build.sh` aceitam, sem mudar o padrão do Linux, estas variáveis: `MGBA_DEFS` (os `DEFINES` de `mgba/build/build.ninja`, sem `USE_PTHREADS`), `MGBA_LIBS="-lws2_32 -lole32 -lshlwapi -luuid -lshell32 -lwinmm"`, `MELON_LIBS="-lws2_32 -liphlpapi -lslirp -lzstd"`, `OURS_LIBS=-lws2_32` e `PN_TMPDIR=.` (pasta dos saves de trabalho; o `build.sh` gera o `pnport.h` com `PN_TMP` e `setenv`). O mGBA precisa de `-DLIBMGBA_ONLY=ON -DENABLE_DEBUGGERS=ON` e o `mref` dos **mesmos** defines da biblioteca. Os `cpu/*/build.sh` compilam no próprio diretório: rode-os numa **cópia**. Veja [conformidade-2026-11-11.md](../conformidade-2026-11-11.md#como-repetir-no-windows).

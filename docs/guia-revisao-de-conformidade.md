@@ -253,3 +253,11 @@ O `.git` do projeto não tinha commits até 21/10/2026. Durante as revisões, ca
 **Terceira revisão (21/10/2026):** 9 commits direto no `.git` do projeto (4 correções: `BG2X`/`BG3X`, janela vertical, fundo ligado no meio do quadro, `DIV` do Color; 5 de ferramentas e testes: raster, DMA, motor B do DS, medidores do Game Boy e roteiros de salvar e continuar) e 1 de documentos; a lista está em [conformidade-2026-10-21.md](conformidade-2026-10-21.md#commits).
 
 **Fechamento de lacunas (22/10/2026):** 17 commits direto no `.git` do projeto (9 correções ou recursos e 8 de testes e ferramentas), mais os dos documentos; a lista está em [conformidade-2026-10-22.md](conformidade-2026-10-22.md#commits).
+
+## 14. Quinta revisão, no Windows (6 a 11/11/2026)
+
+Resultado e achados em [conformidade-2026-11-11.md](conformidade-2026-11-11.md). O que muda para quem for repetir:
+
+- **Sem WSL nem Linux:** shell MSYS2 MINGW64 para compilar e CLANG64 para ASan e UBSan (o `gcc` do MinGW não os tem, e o ASan do Windows não detecta vazamentos). `make test`, `make test-roms`, `capturas.sh` (com `JOGOS="..."` para quem não tem as 20 ROMs), `mutation-check.py` (com `MUT_MAKE_ARGS` e `MUT_SHARD=K/N`) e o teste diferencial (variáveis `MGBA_DEFS`, `MGBA_LIBS`, `MELON_LIBS`, `OURS_LIBS` e `PN_TMPDIR` do `build.sh`) rodam lá; os testes usam `common/tests/testcompat.h`.
+- **Armadilhas novas:** (1) a `libmgba` e o `mref` têm de ser compilados com os **mesmos** `DEFINES` (`ENABLE_DEBUGGERS` muda o layout de `struct mCore`); (2) o melonDS compilado com o GCC 15 do MinGW **difere** do compilado com o g++ 13 do Linux em `DS3DC sombras côncavos` (19 de 60 sementes; o Linux dá 0 contra o nosso motor): confira um resultado estranho do oráculo compilando-o também no Linux; (3) o `mutation-check.py` imprime "RECUSADA" sem falhar quando o texto do mutante envelhece (cinco estavam assim desde o refactor de 3/11): **leia a lista de recusadas**; (4) um programa nativo do Windows não recebe `N:/c/...` convertido pelo MSYS: use `cygpath -m`; (5) o `/tmp` fixo das ferramentas virou `PN_TMP`.
+- **ROMs:** nesta máquina só existem Red, Yellow, FireRed, HeartGold, Platinum e White 2; as outras 14 e tudo que depende delas ficaram "não verificado".

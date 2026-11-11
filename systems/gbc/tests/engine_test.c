@@ -230,6 +230,12 @@ int main(void) {
   W(0xFF55, 0x80); gb_stall(&g);
   CHECK(R(0x8000) == 0x90 && R(0xFF55) == 0xFF, "começado em pleno HBlank, leva o bloco daquela linha na hora");
 
+  load(0x00, 2, 0, true); /* origem na VRAM: o DMA não a lê e copia 0xFF (Gambatte dma_vram_read, medido em aparelho real) */
+  for (int i = 0; i < 16; i++) W(0x9000 + i, 0x11 + i);
+  W(0xFF51, 0x90); W(0xFF52, 0x00); W(0xFF53, 0x80); W(0xFF54, 0x00);
+  W(0xFF55, 0x00); gb_stall(&g);
+  CHECK(R(0x8000) == 0xFF && R(0x800F) == 0xFF && R(0x9000) == 0x11 && R(0xFF55) == 0xFF, "GDMA com origem na VRAM (9000) copia 0xFF e a origem fica como estava");
+
   load(0x00, 2, 0, true); /* HDMA1 a HDMA4 nunca escritos: valem 0xFF depois da BIOS (medido no mGBA), então a origem é FFF0 e o destino 9FF0 */
   for (int i = 0; i < 15; i++) W(0xFFF0 + i, 0x40 + i);
   W(0xFFFF, 0x4F);

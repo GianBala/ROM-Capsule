@@ -55,4 +55,5 @@ M = [
  ('ubsan-rtc-rodape-desloc', 'src/rtc.c', 'int64_t ts = raw > (uint64_t)INT64_MAX ? 0 : (int64_t)raw, now = time(NULL);', 'int64_t ts = (int64_t)(raw & 0xFFFFFFFFu) | ((int64_t)(raw >> 32) << 32), now = time(NULL);'),
  ('save-trava-sem-aviso', 'src/bus.c', 'if (fd < 0) { savefile_lock_failed(g->warn, sizeof g->warn, g->sav_path, errno); return true; }', 'if (fd < 0) return true;'),
  ('save-aviso-apaga-o-da-trava', 'src/bus.c', 'savefile_warn_addf(g->warn, sizeof g->warn, "O arquivo de save %s tem %ld bytes, mas este jogo usa %zu, e', 'snprintf(g->warn, sizeof g->warn, "O arquivo de save %s tem %ld bytes, mas este jogo usa %zu, e'),
+ ('hdma-origem-vram', 'src/bus.c', 'uint8_t v = (g->hdma_src & 0xE000) == 0x8000 ? 0xFF : gb_read(g, g->hdma_src);', 'uint8_t v = gb_read(g, g->hdma_src);'),
 ]

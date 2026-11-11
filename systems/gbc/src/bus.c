@@ -189,7 +189,9 @@ void gb_hdma_block(GB *g) {
 }
 
 static void hdma_byte(GB *g) {
-  uint8_t v = gb_read(g, g->hdma_src++);
+  /* o DMA não lê a VRAM (o barramento dela está ocupado com a escrita): uma origem em 8000-9FFF entrega 0xFF (Gambatte dma_vram_read) */
+  uint8_t v = (g->hdma_src & 0xE000) == 0x8000 ? 0xFF : gb_read(g, g->hdma_src);
+  g->hdma_src++;
   if (!((g->io[0x40] & 0x80) && ppu_vram_blocked(g, true))) g->vram[g->vbk * 0x2000 + (g->hdma_dst & 0x1FFF)] = v;
   g->hdma_dst = (g->hdma_dst + 1) & 0x1FFF;
   g->hdma_left--;

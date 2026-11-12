@@ -1,0 +1,2 @@
+--press 250:start:5 --press 330:a:5 --press 1150:a:4 --press 1300:a:4 --press 1450:a:4
+

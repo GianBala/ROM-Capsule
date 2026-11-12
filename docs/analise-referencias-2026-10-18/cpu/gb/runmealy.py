@@ -1,6 +1,6 @@
 import os, glob, subprocess, shutil, sys
 from PIL import Image
-root = "suites/mealybug-tearoom-tests/ppu"; tmp = "/tmp/mb"; shutil.rmtree(tmp, ignore_errors=True); os.makedirs(tmp)
+root = "suites/mealybug-tearoom-tests/ppu"; tmp = os.environ.get("MBTMP", "/tmp/mb"); shutil.rmtree(tmp, ignore_errors=True); os.makedirs(tmp)
 roms = sorted(glob.glob(root + "/*.gb"))
 FR = sys.argv[1] if len(sys.argv) > 1 else "40"
 def prep(r, dmg):

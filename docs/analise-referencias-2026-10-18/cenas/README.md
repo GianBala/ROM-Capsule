@@ -15,6 +15,10 @@ Foram feitos para ficar numa pasta `fid/` ao lado de `ref/` (mGBA, com `mref`) e
 | `salvar_hgss.sh JOGO` | HeartGold ou SoulSilver: jogo novo, sair do quarto, falar com a mãe, salvar pelo menu de toque nos dois motores e continuar nas três combinações |
 | `mash2.py N [ATÉ]` | como `mash_ds.py`, mas o toque alterna entre pontos de botões da tela de baixo (Sim, Menino, Menina, OK do teclado e o centro); serviu ao Platinum |
 
+| `calibrar.sh JOGO QUADROS PASSO "--press..."` e `montage.py PASTA c SAIDA.png COLUNAS ESCALA` | **Windows ou Linux**: rodam só o nosso jogo e geram uma folha de contato com um quadro a cada `PASSO` (ou nos de `SHOTLIST`); é assim que se acha o quadro de cada menu antes de fixar um roteiro (`KEEPSAV=1` mantém o save para calibrar o "continuar") |
+| `salvar_continuar.sh JOGO gb\|gbc\|gba ARQ_CRIAR N ARQ_CONTINUAR N "QUADROS"` | Game Boy, Color e GBA: cada motor **cria o save pelo menu do jogo** com o mesmo roteiro, e o nosso jogo continua nos dois saves; compara a tela com a do mGBA lendo o mesmo save. Precisa de `SCR` (com `ref/mref` ou `ref/mref.exe`); grava em `WORK` (padrão `build/cenas`) |
+| `roteiros/` | entradas calibradas: `red_criar.txt` (5.500 quadros) e `red_continuar.txt` (2.000; capturas 1250, 1400, 1650); `silver_criar.txt` (5.600) e `silver_continuar.txt` (1.500; capturas 900, 1100); `silver_pokegear.txt` continua o save do Silver, desce a escada, ouve a mãe e abre a Pokégear (capturar em 5050; `--clock` entra junto) |
+
 Red, Blue e Yellow agora saem **coloridos** (paleta do Color pelo título); o `cmp_game.sh` liga `POKE_DMG_GRAY=1` no nosso lado para comparar em tons de cinza com o mGBA do modo DMG (o `walkcmp.sh` usa o `cmp_game.sh`). Outras ferramentas que rodam o jogo do Game Boy original contra o mGBA devem fazer o mesmo.
 
 **Nunca aponte para os saves reais**: sempre uma cópia (`SAVE=`). Rode `make all-games` antes, para o binário ser o do código atual.

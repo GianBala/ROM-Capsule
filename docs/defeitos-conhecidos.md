@@ -30,8 +30,8 @@ P3 = manutenção ou impacto secundário.
 | Deixou de se aplicar | G4 (o 3D foi refeito segundo o melonDS; 0 de diferença na família de translucidez) |
 | **Corrigidos (27/10, ver [conformidade-2026-10-27.md](conformidade-2026-10-27.md))** | **R1, R3, C01, C03, C04, C05, C06, C07, C08 (inteiro), C12, C14 (os dois casos), C16, C17, G5** |
 | **Corrigidos (27/10, checkup, ver [checkup-2026-10-27.md](checkup-2026-10-27.md))** | **J1 a J4** (a janela abre sem renderizador acelerado e sem servidor de som; `--scale` absurdo; textura nula) |
-| Abertos | as lacunas e, da quinta revisão, só N5-09 (P3). **R2, R6 e C15 foram corrigidos em 11/11/2026** (`39d8cf7`, `93248ef`, `d30eb87`) |
-| **Quinta revisão (11/11)**, ver a seção abaixo | **corrigidos:** N5-07, R2, R6, C15, `dma_vram_read` e a espera do `--link` sem janela (N5-15); **fechados:** N5-10 e N5-13; **aberto (P3):** N5-09; N5-08 é do oráculo |
+| Abertos | as lacunas; da quinta revisão **nenhum**. **R2, R6, C15 e N5-09 foram corrigidos em 11/11/2026** (`39d8cf7`, `93248ef`, `d30eb87`, `9eb20fb`) |
+| **Quinta revisão (11/11)**, ver a seção abaixo | **corrigidos:** N5-07, R2, R6, C15, `dma_vram_read`, a espera do `--link` sem janela (N5-15), N5-09, N5-17, N5-18 e N5-19; **fechados:** N5-10 e N5-13; N5-08 é do oráculo |
 | Contestado | G2 (o motor segue mGBA e Tonc; ver a validação) |
 
 ## Problemas gerais (primeira revisão)
@@ -173,7 +173,7 @@ Erros detectados pela revisão independente de [conformidade-2026-11-11.md](conf
 
 | ID | P | Sistema | Erro | Estado |
 | --- | --- | --- | --- | --- |
-| N5-09 | P3 | Color | o destino de um DMA que passa de `9FFF` e o Gambatte `dma_dst_wrap_1` e `_2`: os dois testes só diferem no bit 5 do `HDMA3` (`DF` e `FF`) e esperam resultados **opostos** (o 17º byte aparece em `8000` com `DF` e não aparece com `FF`); o modelo "volta" (o nosso) passa o `_1`, "descarta" (o do mGBA) passa o `_2`, e **nenhum modelo simples passa os dois**. Semente 1030 do fuzz de CPU | **aberto**: o aparelho não é descrito por nenhum dos dois; o modelo antigo foi mantido (1.404 de 1.405 acertos no Gambatte do Color) |
+| N5-09 | P3 | Color | o destino de um DMA que passa de `9FFF` (Gambatte `dma_dst_wrap_1` e `_2`): os dois testes só diferem no bit 5 do `HDMA3` (`DF` e `FF`) e esperam resultados opostos; os modelos "volta" e "descarta" passavam um de cada. Semente 1030 do fuzz de CPU | **corrigido** em `9eb20fb`: o bit 5 do `HDMA3` não conta no endereço inicial, mas decide o que acontece ao passar de `9FFF` (desligado: o destino volta para `8000`; ligado: o resto se perde; em repouso, `0xFF`, o bit está ligado). Os dois testes passam (Color 1.434 → 1.435, sem perdas); 3 verificações e 4 mutantes. Explicação de aparelho: nenhuma além do resultado medido; a semente 1030 do fuzz contra o mGBA continua diferindo, pois o mGBA descarta sempre |
 | N5-10 | P3 | Color | duas sementes do fuzz de CPU (3128 e 7489) divergiam na leitura da memória com um DMA em andamento | **fechado** (`7b39bac`): a 3128 era o harness lendo a OAM crua (com `gb_cpu_read` fica igual); a 7489 escreve `3` em `FF70` e lê um banco de WRAM nunca escrito (conteúdo de energização: indefinido no aparelho) |
 | N5-13 | P3 | DS (ARM7) | `cpu_ds_*` em modo ARM: 15 de 2.000 programas diferem do melonDS | **fechado como defeito do melonDS**: os 15 satisfazem a relação do ARM7TDMI para acesso desalinhado (`LDRH` gira a meia palavra 8 bits; `LDRSH` dá o byte do endereço ímpar com sinal); o melonDS devolve a meia palavra crua |
 | N5-08 | — | DS (oráculo) | o **melonDS compilado com o GCC 15 do MinGW** difere do compilado com o g++ 13 do Linux em `DS3DC sombras côncavos` (19 de 60 sementes); contra o nosso motor o Linux dá 0 de 60 | **registrado**: não é defeito do motor; confira um resultado estranho do oráculo compilando-o também no Linux |

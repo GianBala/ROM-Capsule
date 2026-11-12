@@ -100,7 +100,7 @@ Severidade: P1 corrompe save, trava ou gráfico visível; P2 perceptível em con
 
 Pedido: corrigir o erro já documentado, montar um roteiro para as demais limitações (sem o 3DS) e aplicá-lo. O roteiro, com a classe, o plano e o resultado de **cada** limitação, está em [roteiro-limitacoes-2026-11-11.md](roteiro-limitacoes-2026-11-11.md).
 
-**Corrigido** (todos com teste de unidade e mutante pego; a suíte do Windows passou de 611, 722, 816 e 1.049 para **614, 728, 819 e 1.051**):
+**Corrigido** (todos com teste de unidade e mutante pego; a suíte do Windows passou de 611, 722, 816 e 1.049 para **614, 731, 819 e 1.051**):
 
 | O quê | Commit | Evidência |
 | --- | --- | --- |
@@ -108,6 +108,7 @@ Pedido: corrigir o erro já documentado, montar um roteiro para as demais limita
 | R2, a trava do save que não pôde ser criada agora avisa (4 motores) | `39d8cf7` | teste e mutante nos 4; o aviso da trava e o de tamanho inesperado aparecem juntos |
 | R6, som a 0,1x | `93248ef` | o teste de 3 quadros a 0,1x falha sem a correção (a fila recebia ~49 KB em vez de ~88 KB) |
 | DMA do Color com origem na VRAM copia `0xFF` | `b83d7ee` | Gambatte do Color 1.404 → **1.405** acertos; `dma_vram_read` passa |
+| N5-17, desligar o bit do modo 0 no STAT (Color, velocidade simples) chegava cedo demais | `7d3c560` | varredura do deslocamento da escrita (1 a 5 pontos, por valor de `SCX`): com **4 pontos só ao desligar o bit 3, em velocidade simples**, o Gambatte do Color vai de 1.405 a **1.410 acertos, sem perder nenhum**; com 4 em todas as escritas perdia 9 (a velocidade dupla e o ligar ficam em 1); `disable_scx2/3/4/7_2` e `disable_2` passam; 3 testes novos e 3 mutantes pegos (mais o `stat-escrita-sem-atraso`, que ficou recusado até o texto ser atualizado) |
 | N5-15, `--link` sem janela esperava **156 s** no Windows | `32608e1` | o `WSAPoll` de 1 ms dorme ~15,6 ms e eram 10.000 voltas; agora são 10 s de relógio real (um jogo sozinho sai em 10,1 s) |
 | `Makefile`: o `clang` no Windows não ligava o Winsock | `71418d1` | o alvo dele é `x86_64-w64-windows-gnu`, sem "mingw" |
 

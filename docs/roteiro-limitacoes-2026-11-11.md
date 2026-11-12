@@ -33,8 +33,8 @@ Classes:
 
 | Limitação | Classe | Resultado |
 | --- | --- | --- |
-| 40 resultados que só o mGBA passa | Medir | a bateria **reproduz** os números do guia no Windows (Color 1.404, original 790); `dma_vram_read` corrigido (**1.405**, `b83d7ee`: origem em VRAM lê `0xFF`); sobram **39** |
-| `speedchange` 9, `halt` 12, `m0enable` 4, `lcd_offset` 3, `sound` 4, `cgbpal_m3` 2, `dma` 5 | Mitigar | **não corrigidos**: são bordas de sub-ciclo (o nosso núcleo anda em ciclos de máquina de 4 pontos); o APU do Color já deriva o sequenciador do bit do `DIV` e trata o "pular o primeiro passo" ao ligar; o que falta pede meio ciclo de máquina |
+| 40 resultados que só o mGBA passa | Medir | a bateria **reproduz** os números do guia no Windows (Color 1.404, original 790); `dma_vram_read` corrigido (**1.405**, `b83d7ee`: origem em VRAM lê `0xFF`); `m0enable` `disable_scx*_2` corrigido (**1.410**: desligar o bit do modo 0 no STAT chega 4 pontos depois, só no Color em velocidade simples); sobram **35** |
+| `speedchange` 9, `halt` 12, `lcd_offset` 3, `sound` 4, `cgbpal_m3` 2, `dma` 5 | Mitigar | **não corrigidos** (nesta rodada só `m0enable` foi tentado, e deu certo; as outras famílias não foram tentadas): são bordas de sub-ciclo (o nosso núcleo anda em ciclos de máquina de 4 pontos); o APU do Color já deriva o sequenciador do bit do `DIV` e trata o "pular o primeiro passo" ao ligar; o que falta pede meio ciclo de máquina. Em `m0enable` a varredura do deslocamento achou a regra (4 pontos ao desligar, só em velocidade simples) |
 | Mealybug Tearoom (ambos falham) | Medir | **medido** (ROMs só na pasta de trabalho): nenhuma ROM do Color passa, nem no mGBA; original: nós 1 de 24, mGBA 0 de 24 (126.080 contra 159.926 pixels diferentes); Color C: 148.694 contra 124.589; Color D: 127.555 contra 101.604. Ambos são por linha; passar pede o PPU de FIFO de pixels |
 
 ## Verificações que só pediam as ROMs

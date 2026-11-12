@@ -16,7 +16,7 @@ alvo() { # rótulo família endereço K M C palavra camadas limiar
     local d="$T/$addr.$x"; rm -rf "$d"; mkdir -p "$d"
     PF_LAYERS=$lay RASWORD=$word RASA=$addr RASK=$k RASM=$m RASC=$c RASX=$x "$B/rast_mgba" "$B/idle.gba" "$fam" 1 "$N" "$d"
     PF_LAYERS=$lay RASWORD=$word RASA=$addr RASK=$k RASM=$m RASC=$c RASX=$x "$B/rast_ours" "$B/idle.gba" "$fam" 1 "$N" "$d"
-    local r; r=$(python3 "$H/cmp.py" "$d" 1 "$N" "$th" | sed -n 's/.*diferentes (>=0,1%) \([0-9]*\);.*/\1/p'); nx=$((nx+1))
+    local r; r=$(python3 "$H/cmp.py" "$d" 1 "$N" "$th" | grep -o 'diferentes (>=0,1%) [0-9]*' | grep -o '[0-9]*$' | head -1); nx=$((nx+1)) # grep -o em vez de sed: no Windows o acento de "média" fazia o sed não casar a linha e todo X saía como divergente
     [ "${r:-0}" != 0 ] && bad="$bad $x($r)"
   done
   printf "%-46s fam %7d: %d valores de X, divergem %d:%s\n" "$label" "$fam" "$nx" "$([ -n "$bad" ] && echo $bad | wc -w || echo 0)" "$bad"

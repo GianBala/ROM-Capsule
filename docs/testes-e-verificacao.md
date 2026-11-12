@@ -218,7 +218,7 @@ Legenda: ✓ verificado; — não verificado; n/a não se aplica. "Introdução"
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Red | ✓ | ✓ | ✓ | ✓ (rival, Windows 12/11/2026: 0,00% contra o mGBA) | n/a | ✓ | ✓ mGBA |
 | Blue | ✓ | ✓ | ✓ | — | n/a | — | ✓ mGBA |
-| Yellow | ✓ | ✓ | ✓ | — | n/a | — | ✓ mGBA (cinza, no motor do Game Boy); no motor do Color: título e menu 0,00% sem save, e **com** save a tela do CONTINUE difere (6,33%), a investigar |
+| Yellow | ✓ | ✓ | ✓ | — | n/a | — | ✓ mGBA (cinza, no motor do Game Boy); no motor do Color (Windows, 12/11/2026): título e menu 0,00% e salvar e continuar **0,00% no quadro exato** nas duas direções (com apertos de 30 quadros; o nosso título→menu está 2 a 4 quadros adiantado, ver [guia](guia-revisao-de-conformidade.md)) |
 | Gold | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ mGBA |
 | Silver | ✓ | ✓ | ✓ | — | ✓ (Pokégear, 11/11/2026) | — | ✓ mGBA |
 | Crystal | ✓ | ✓ | ✓ | — | ✓ | — | ✓ mGBA |

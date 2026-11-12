@@ -160,7 +160,7 @@ Baixadas por scripts do próprio projeto (`systems/*/scripts/fetch-*.sh`, com SH
 | Contagem de testes | os totais da documentação são as linhas `ok:` de `make test SYS=<sistema>` (some `engine_test`, `input_test`, `link_test`) |
 | Jogos | o nome da ROM tem espaços: sempre entre aspas (`"$ROM"`) |
 | GBA (raster) | a fase do laço do medidor difere em 3 ciclos entre o mGBA e o nosso motor (`RASPH_O=3`); o cache de linhas sujas do mGBA deixa pixels velhos (escreva `BG3HOFS` entre as linhas para forçar o redesenho) |
-| `mref` | a janela de busca padrão é de **±6** quadros (`--win`); os documentos falam em ±120 e ±150: passe `--win` |
+| `mref` | a janela de busca padrão é de **±6** quadros (`--win`); os documentos falam em ±120 e ±150: passe `--win`. **`--win 0` mais `--dump` compara o quadro EXATO e grava o quadro exato do mGBA** (sem isso o `--dump` grava o melhor da janela, não a sequência); uma janela grande esconde diferenças de 2 a 4 quadros, como as que um aperto curto (4 quadros) revela: no Yellow do Color o `A` de 4 quadros caía numa fresta e dava 6,33%, e com apertos de 30 quadros deu 0,00% exato (`cenas/salvar_continuar.sh` aceita `JANELA=0`) |
 | Game Boy | `gb_run_frame` com o LCD desligado dura 2 quadros (o mGBA, 1): para comparar por quadro use `cenas/frames_ours.c` |
 | Save do DS | rode até o "Saving…" sumir (um save gravado no meio é incompleto e o jogo o trata como inválido) e **apague o `.sav` de trabalho antes de cada tentativa** (com um save, o roteiro cai em "Continue" e a linha do tempo muda) |
 

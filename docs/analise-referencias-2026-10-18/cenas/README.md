@@ -21,6 +21,8 @@ Foram feitos para ficar numa pasta `fid/` ao lado de `ref/` (mGBA, com `mref`) e
 
 | `roteiros/emerald_*.txt` | Emerald: `emerald_criar.txt` (12.600 quadros; só 161 apertos, abaixo do limite de 256, porque o `A` vai de 60 em 60 quadros; **pare o `A` antes do caminhão**, onde ele aciona as caixas em laço) cria o save na sala; `emerald_continuar.txt` (1.800; capturas 500 a 1500); `emerald_relogio.txt` continua o save, sobe a escada, acerta o relógio de parede e o reabre (capturar em 5500; use `--clock 2026-03-02T21:30` no nosso jogo e `mref --clock 1772497800` no mGBA) |
 
+| `roteiros/firered_*.txt` | FireRed: `firered_criar.txt` (8.000 quadros; salva no quarto) e `firered_continuar.txt` (1.800). O **Sapphire** usa os mesmos `emerald_criar.txt` e `emerald_continuar.txt` (salva dentro do caminhão, onde o menu já abre) |
+
 O `mref` ganhou `--clock SEGUNDOS` (relógio fixo do console, `RTC_FIXED`, em segundos desde 1970): sem ele o mGBA lê a hora do computador e duas execuções nunca coincidem.
 
 Red, Blue e Yellow agora saem **coloridos** (paleta do Color pelo título); o `cmp_game.sh` liga `POKE_DMG_GRAY=1` no nosso lado para comparar em tons de cinza com o mGBA do modo DMG (o `walkcmp.sh` usa o `cmp_game.sh`). Outras ferramentas que rodam o jogo do Game Boy original contra o mGBA devem fazer o mesmo.

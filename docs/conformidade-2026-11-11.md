@@ -136,7 +136,7 @@ Pedido: corrigir o erro já documentado, montar um roteiro para as demais limita
 
 **Impossível aqui:** aparelho real, jogo terminado, controle físico, o protocolo do Pokéwalker, Windows anterior ao 10 1803, outras distribuições Linux, ouvir o som.
 
-**Ainda "não verificado" no Windows:** salvar no jogo e continuar nos jogos de DS que não são o HeartGold e o SoulSilver (Diamond, Pearl, Platinum, Black, White, Black 2, White 2; a matriz do Linux de 21/10/2026 cobre todos; **tentado no White**: o roteiro genérico para na cena do Cheren e da Bianca, no quarto, de 7.500 a 24.000 quadros), batalha jogada no GBA e no DS (**tentada** no Emerald até a porta da casa, onde a mãe bloqueia a saída até o quarto; exige o mesmo RNG nos dois lados) e a troca jogada na tela entre jogos diferentes (exige dois saves com Pokémon e o Cable Club).
+**Ainda "não verificado" no Windows:** salvar no jogo e continuar nos jogos de DS que não são o HeartGold e o SoulSilver (Diamond, Pearl, Platinum, Black, White, Black 2, White 2; a matriz do Linux de 21/10/2026 cobre todos; **tentado no White**: o roteiro genérico para na cena do Cheren e da Bianca, no quarto, de 7.500 a 24.000 quadros), batalha jogada no GBA e no DS (**tentada** no Emerald até a porta da casa, onde a mãe bloqueia a saída até o quarto, e no Red até Pallet Town, sem achar a grama do Oak; exige o mesmo RNG nos dois lados, e o DIV inicial já difere do mGBA no fuzz) e a troca jogada na tela entre jogos diferentes (exige dois saves com Pokémon e o Cable Club).
 
 ## O que foi medido e **não** é igual, e por quê (resumo honesto)
 

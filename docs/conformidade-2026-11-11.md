@@ -140,7 +140,7 @@ Pedido: corrigir o erro já documentado, montar um roteiro para as demais limita
 
 **Impossível aqui:** aparelho real, jogo terminado, controle físico, o protocolo do Pokéwalker, Windows anterior ao 10 1803, outras distribuições Linux, ouvir o som.
 
-**Ainda "não verificado" no Windows:** salvar no jogo e continuar em Diamond, Pearl, Platinum, Black 2 e White 2 (a matriz do Linux de 21/10/2026 cobre todos), batalha do DS igual ao melonDS quadro a quadro (o combate do White rodou, mas o HP difere pelo RNG) e a troca jogada na tela entre jogos diferentes (exige dois saves com Pokémon e o Cable Club).
+**Ainda "não verificado" no Windows:** salvar no jogo e continuar em Diamond, Pearl, Platinum, Black 2 e White 2 (a matriz do Linux de 21/10/2026 cobre todos; tentados sem concluir: White 2, cujo roteiro difere do White, e Diamond, que fica num laço do começo), batalha do DS igual ao melonDS quadro a quadro (o combate do White rodou, mas o HP difere pelo RNG) e a troca jogada na tela entre jogos diferentes (exige dois saves com Pokémon e o Cable Club).
 
 ## O que foi medido e **não** é igual, e por quê (resumo honesto)
 

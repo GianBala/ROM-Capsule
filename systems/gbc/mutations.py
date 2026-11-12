@@ -61,4 +61,6 @@ M = [
  ('stat-modo0-atraso-ao-ligar', 'src/ppu.c', '((!g->dbl && (g->io[STAT] & 8) && !(v & 8)) ? 4 : 1) : 2;', '((!g->dbl) ? 4 : 1) : 2;'),
  ('halt-stat-sem-ciclo-extra', 'src/cpu.c', 'else if ((pend & -pend) == 2 && g->cgb && !g->ime && (g->ppu_mode0_dot & 3) == 3) idle(g);', 'else if ((pend & -pend) == 2 && g->cgb && !g->ime && (g->ppu_mode0_dot & 3) == 7) idle(g);'),
  ('halt-stat-ciclo-extra-com-ime', 'src/cpu.c', 'else if ((pend & -pend) == 2 && g->cgb && !g->ime && (g->ppu_mode0_dot & 3) == 3) idle(g);', 'else if ((pend & -pend) == 2 && g->cgb && (g->ppu_mode0_dot & 3) == 3) idle(g);'),
+ ('lcd-liga-sem-ponto-3', 'src/ppu.c', 'g->ppu_dot = g->cgb && !g->dbl ? 3 : 5;', 'g->ppu_dot = g->cgb && !g->dbl ? 5 : 5;'),
+ ('lcd-liga-ponto-3-em-velocidade-dupla', 'src/ppu.c', 'g->ppu_dot = g->cgb && !g->dbl ? 3 : 5;', 'g->ppu_dot = g->cgb ? 3 : 5;'),
 ]

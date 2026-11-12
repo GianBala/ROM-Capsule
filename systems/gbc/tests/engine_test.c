@@ -382,11 +382,12 @@ int main(void) {
   load(0x00, 2, 0, true);
   W(0xFF40, 0x00); g.vram[0] = 0x77; g.oam[0] = 0x66;
   W(0xFF40, 0x91);
-  gb_tick(&g, 18);
+  CHECK(g.ppu_dot == 3, "ligar a tela no Color em velocidade simples: a linha 0 começa no ponto 3");
+  gb_tick(&g, 19);
   CHECK(g.ppu_mode == 0 && (R(0xFF41) & 3) == 0 && g.ppu_phase == 0, "ligar a tela: o STAT mostra o modo 0 até o desenho começar");
   CHECK(gb_cpu_read(&g, 0x8000) == 0x77 && gb_cpu_read(&g, 0xFE00) == 0xFF, "...mas a OAM já não responde (varredura)");
   gb_tick(&g, 1);
-  CHECK(g.ppu_mode == 3 && gb_cpu_read(&g, 0x8000) == 0xFF && gb_cpu_read(&g, 0xFE00) == 0xFF, "75 pontos depois: modo 3, com a VRAM e a OAM fora");
+  CHECK(g.ppu_mode == 3 && gb_cpu_read(&g, 0x8000) == 0xFF && gb_cpu_read(&g, 0xFE00) == 0xFF, "80 pontos depois da escrita: modo 3, com a VRAM e a OAM fora");
   gb_cpu_write(&g, 0x8000, 0x11); CHECK(g.vram[0] == 0x77, "a escrita na VRAM no modo 3 se perde");
   gb_tick(&g, 42);
   CHECK(g.ppu_mode == 3, "o desenho dura 172 pontos");
@@ -395,6 +396,8 @@ int main(void) {
   W(0xFF40, 0x00); W(0xFF43, 3); W(0xFF40, 0x91);
   gb_tick(&g, 62); CHECK(g.ppu_mode == 3, "SCX & 7 = 3 prolonga o desenho: ainda modo 3 um ciclo antes");
   gb_tick(&g, 1); CHECK(g.ppu_mode == 0, "...e o HBlank vem 3 pontos depois");
+  g.dbl = true; W(0xFF40, 0x00); W(0xFF40, 0x91); CHECK(g.ppu_dot == 5, "velocidade dupla: a linha 0 começa no ponto 5"); g.dbl = false;
+  W(0xFF40, 0x00); W(0xFF43, 0); W(0xFF40, 0x91);
   /* o que a CPU enxerga perto do fim do desenho (calibrado pelos testes de aparelho real do Gambatte: vram_m3, oam_access, m2int_m3stat, sprites; o intr_2_mode0_timing e o intr_2_oam_ok_timing
    * do Mooneye limitam o avanço a 3): a leitura acontece 3 pontos adiante do ponto em que o motor está, e a escrita vale no ponto do motor */
   W(0xFF40, 0x00); W(0xFF43, 0); W(0xFF40, 0x91);

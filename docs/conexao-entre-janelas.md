@@ -7,7 +7,7 @@ nem verificáveis aqui, e o código foi removido.
 ## Como usar
 
 1. Abra um jogo e, noutra janela, abra o mesmo jogo com `--perfil 2` (no AppImage: botão direito no ícone, "Abrir perfil 2"). Cada perfil
-   tem o seu save. Também funciona com dois jogos diferentes da mesma geração: **Red↔Blue foi trocado de verdade na tela** (12/11/2026); nos outros
+   tem o seu save. Também funciona com dois jogos diferentes da mesma geração: **Red↔Blue e Red↔Yellow foram trocados de verdade na tela** (12/11/2026); nos outros
    pares só a conexão foi medida (ver [Verificação](#verificação)).
 2. A conexão vem **desligada**: nas duas janelas, abra o menu (Esc) e ligue "Cabo link" (a escolha fica gravada em `settings.cfg`; ou abra com `--link`). Ligada, o título da janela mostra o
    estado: "aguardando outro jogo" ou "conectado com <jogo>"; desligada, não aparece aviso nenhum.
@@ -63,12 +63,19 @@ A geração do link vem do **sistema**, então ele herdaria a `gb2` e deixaria d
   SQUIRTLE.", a ficha "SQUIRTLE OT/BLUE IDNo. 05727", "Take good care of SQUIRTLE." e "Trade completed!"; depois a lista mostra SQUIRTLE no Red e CHARMANDER no Blue. **Prova em bytes:** o
   jogo grava o save sozinho ao fim da troca (nenhum SAVE pelo menu depois) e o script confere o `.sav` dos dois: grupo `01 B1 FF` no Red (era `01 B0 FF`) e `01 B0 FF` no Blue (era
   `01 B1 FF`), com o ID e o nome do treinador original do primeiro Pokémon trocados; 6 conferências, `TROCA CONFERIDA` em **duas execuções do zero**. **Armadilhas medidas:**
-  (1) o lado da mesa de cada janela depende de qual abriu o ponto de encontro primeiro (com o Red subindo 2 s antes, o Red fica à esquerda e vira para a mesa com `right`; sem a ordem
-  fixa o `right` do Red andou para longe da mesa e a troca não aconteceu); (2) o menu Start **dentro da sala de troca tem RESET no lugar de SAVE** (escolher o 5º item reiniciou o jogo);
+  (1) o lado da mesa de cada janela **não é fixo**: o Red ficou à esquerda no par com o Blue e à direita no par com o Yellow, com a mesma ordem de abertura (a causa não foi medida); um
+  `right` fixo andou para longe da mesa e a troca não aconteceu, então o `roteiros/gb1_troca.txt` vira para a mesa, aperta `A` e, se a janela andou para fora, volta andando (`left` por 80
+  quadros) e aperta `A` de novo, o mesmo roteiro para os dois lados; (2) o menu Start **dentro da sala de troca tem RESET no lugar de SAVE** (escolher o 5º item reiniciou o jogo);
   (3) "STATS / TRADE" é horizontal (`right`, não `down`); (4) o `B` não sai da lista de troca, o CANCEL (`down` e `A`) sai e devolve à sala; (5) o Blue pediu um `A` a mais na abertura
   (`roteiros/blue_lab_salvar1.txt`; a causa não foi medida).
-- **Não verificado:** a troca de Pokémon **na tela** entre Red e Yellow (nem entre Blue e Yellow), a Time Capsule, a segunda geração (Gold, Silver, Crystal) e o GBA. O que sustenta
-  que funcionam é o serial idêntico, a troca de bytes acima e a conexão medida; Red↔Blue prova o fluxo inteiro da primeira geração no motor do Game Boy dos dois lados.
+- **Troca de Pokémon jogada na tela, Red↔Yellow (12/11/2026, o Yellow no motor do Color, o Red no do Game Boy):** `cenas/troca_gb1.sh Yellow`, mesmo fluxo e mesma prova em bytes, duas execuções
+  do zero (`TROCA CONFERIDA`): o Red passa de `01 B0 FF` para `01 B1 FF` e o Yellow de `01 B1 FF` para `01 B0 FF`, com o ID do treinador original trocado (`165F` e `3E39`). O Yellow
+  **não passou da cena do Oak**: o script o leva do quarto ao Centro Pokémon pelo voo do jogo e **implanta** na RAM o primeiro Pokémon do Red como Squirtle com outro ID
+  (`cenas/implantar_grupo_gen1.py`); a RAM do Yellow tem deslocamento de −1 em relação à do Red (`wd71a` em `D719`, `wd732` em `D731`, a Pokédex no bit 5 de `D74A`; medido pelo voo). O
+  nome do treinador original e o apelido não foram implantados nem conferidos (no Yellow esses blocos não ficam no mesmo deslocamento). O menu do Cable Club do Yellow tem uma opção
+  a mais (COLOSSEUM2).
+- **Não verificado:** a troca de Pokémon **na tela** entre Blue e Yellow e entre dois Yellow, a Time Capsule, a segunda geração (Gold, Silver, Crystal) e o GBA. O que sustenta
+  que funcionam é o serial idêntico, a troca de bytes acima e a conexão medida; Red↔Blue e Red↔Yellow provam o fluxo inteiro da primeira geração nos dois motores (Game Boy e Color).
 
 **Mensagens.** Tamanho fixo (`LinkMsg`, para o `SOCK_SEQPACKET` preservar as fronteiras; qualquer outro tamanho derruba a conexão), com
 magia `PKLN` e versão 1. Tipos: `HELLO` (nome do jogo e perfil), `TIME`, `PAUSE`, `RESUME`, `BYE`, `BUSY`; a partir de 16, mensagens do
@@ -137,7 +144,7 @@ tempo se perdeu: parecia que o motor não conectava, e era o jogo recusando.
 Também há `make GAME=<Jogo> e2e-link` (Xephyr): abre duas janelas (perfis 1 e 2), confere que as duas mostram "conectado com ..." e que
 fechar uma faz a outra voltar a "aguardando outro jogo". Passa em Red, Gold e Ruby.
 
-**Conexão entre jogos diferentes, medida em 11/11/2026 (Windows, sem janela, `--link`):** Red↔Blue, Red↔Yellow, Gold↔Crystal, Gold↔Silver, Silver↔Crystal, Ruby↔Sapphire, Ruby↔Emerald, Ruby↔FireRed, FireRed↔LeafGreen e Emerald↔LeafGreen conectam pelo ponto de encontro padrão em 0,2 a 0,9 s; Red↔Gold, Red↔Crystal e Yellow↔Silver (a **Time Capsule**) conectam com um `--link-sock` comum, e sem ele esperam os 10 s previstos (cada geração tem o seu socket). A **troca jogada na tela** foi feita de verdade em **Red↔Blue** (12/11/2026, ver acima); nos outros pares o que **não** foi verificado é a troca na tela e a aceitação de cada jogo, e a conexão sem janela só prova o aperto de mão e o lockstep. Mystery Gift ficou de fora. **Time Capsule (27/10/2026):** o motor não bloqueia a conexão entre Red, Blue e Yellow e Gold, Silver e Crystal, mas cada geração usa o seu ponto de encontro; abra as duas janelas com o mesmo `--link-sock CAMINHO` (medido: Red e Crystal conectam em 0,17 s, e esperam o limite de 10 s sem isso). **A troca de verdade pela Time Capsule não foi verificada.** Batalhas por cabo não foram
+**Conexão entre jogos diferentes, medida em 11/11/2026 (Windows, sem janela, `--link`):** Red↔Blue, Red↔Yellow, Gold↔Crystal, Gold↔Silver, Silver↔Crystal, Ruby↔Sapphire, Ruby↔Emerald, Ruby↔FireRed, FireRed↔LeafGreen e Emerald↔LeafGreen conectam pelo ponto de encontro padrão em 0,2 a 0,9 s; Red↔Gold, Red↔Crystal e Yellow↔Silver (a **Time Capsule**) conectam com um `--link-sock` comum, e sem ele esperam os 10 s previstos (cada geração tem o seu socket). A **troca jogada na tela** foi feita de verdade em **Red↔Blue** e **Red↔Yellow** (12/11/2026, ver acima); nos outros pares o que **não** foi verificado é a troca na tela e a aceitação de cada jogo, e a conexão sem janela só prova o aperto de mão e o lockstep. Mystery Gift ficou de fora. **Time Capsule (27/10/2026):** o motor não bloqueia a conexão entre Red, Blue e Yellow e Gold, Silver e Crystal, mas cada geração usa o seu ponto de encontro; abra as duas janelas com o mesmo `--link-sock CAMINHO` (medido: Red e Crystal conectam em 0,17 s, e esperam o limite de 10 s sem isso). **A troca de verdade pela Time Capsule não foi verificada.** Batalhas por cabo não foram
 testadas. As trocas reais foram feitas com jogos novos criados para o teste (saves numa pasta de rascunho), nunca com os saves do usuário.
 
 ## Defeitos e lições

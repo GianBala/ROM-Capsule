@@ -24,6 +24,7 @@ Foram feitos para ficar numa pasta `fid/` ao lado de `ref/` (mGBA, com `mref`) e
 | `roteiros/firered_*.txt` | FireRed: `firered_criar.txt` (8.000 quadros; salva no quarto) e `firered_continuar.txt` (1.800). O **Sapphire** usa os mesmos `emerald_criar.txt` e `emerald_continuar.txt` (salva dentro do caminhão, onde o menu já abre) |
 
 | `roteiros/sapphire_relogio.txt` | Sapphire: continua o save feito dentro do caminhão (o `emerald_criar.txt`), sai do caminhão, ouve a mãe, sobe, acerta o relógio de parede e o reabre (capturar em 8600; `--clock 2026-03-02T21:30` no nosso jogo e `mref --clock 1772497800`). Sem o `A` extra de 1.000, que reabre as caixas |
+| `roteiros/crystal_relogio.txt` | Crystal: continua o save do `crystal_criar.txt`, desce a escada, anda até a porta para a mãe falar (no Crystal ela só fala aí, não ao pé da escada), segue a conversa e abre a Pokégear (capturar em 5850; `--clock 2026-03-02T21:30`) |
 | quais roteiros servem a quais jogos | **Blue**: `red_*`; **Yellow**: `yellow_criar.txt` (6.200 quadros, a apresentação do Pikachu atrasa o menu em 900) e `red_continuar.txt`; **Gold**: `silver_*`; **Crystal**: `crystal_criar.txt` (6.600; a abertura pergunta a hora e o menu vem ~1.100 quadros depois) e `silver_continuar.txt`; **Ruby**: `emerald_*`; **LeafGreen**: `firered_*` |
 
 O `mref` ganhou `--clock SEGUNDOS` (relógio fixo do console, `RTC_FIXED`, em segundos desde 1970): sem ele o mGBA lê a hora do computador e duas execuções nunca coincidem.

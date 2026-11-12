@@ -218,11 +218,11 @@ Legenda: ✓ verificado; — não verificado; n/a não se aplica. "Introdução"
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Red | ✓ | ✓ | ✓ | — | n/a | ✓ | ✓ mGBA |
 | Blue | ✓ | ✓ | ✓ | — | n/a | — | ✓ mGBA |
-| Yellow | ✓ | ✓ | ✓ | — | n/a | — | ✓ mGBA (cinza) |
+| Yellow | ✓ | ✓ | ✓ | — | n/a | — | ✓ mGBA (cinza, no motor do Game Boy); no motor do Color: título e menu 0,00% sem save, e **com** save a tela do CONTINUE difere (6,33%), a investigar |
 | Gold | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ mGBA |
 | Silver | ✓ | ✓ | ✓ | — | ✓ (Pokégear, 11/11/2026) | — | ✓ mGBA |
 | Crystal | ✓ | ✓ | ✓ | — | ✓ | — | ✓ mGBA |
-| FireRed | ✓ | ✓ | ✓ | ✓ | n/a | — | ✓ mGBA (F1 corrigido) |
+| FireRed | ✓ | ✓ | ✓ | ✓ (rival, Windows 12/11/2026: 0,00% contra o mGBA) | n/a | — | ✓ mGBA (F1 corrigido) |
 | LeafGreen | ✓ | ✓ | ✓ | — | n/a | — | ✓ mGBA (F1 corrigido) |
 | Ruby | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ mGBA |
 | Sapphire | ✓ | ✓ | ✓ | — | ✓ (relógio do quarto, 11/11/2026) | — | ✓ mGBA |
@@ -233,7 +233,7 @@ Legenda: ✓ verificado; — não verificado; n/a não se aplica. "Introdução"
 | HeartGold | ✓ | ✓ | ✓ (3 combinações com o melonDS) | — | — | n/a | ✓ melonDS |
 | SoulSilver | ✓ | ✓ | ✓ (3 combinações com o melonDS) | — | — | n/a | ✓ melonDS (F5 corrigido) |
 | Black | ✓ | ✓ | ✓ | — | — | n/a | ✓ melonDS (F2 corrigido) |
-| White | ✓ | ✓ | ✓ (3 combinações com o melonDS) | ✓ roteiro (comparação inconclusiva) | — | n/a | ✓ melonDS (F2 corrigido) |
+| White | ✓ | ✓ | ✓ (3 combinações com o melonDS; de novo no Windows, 0,00%) | ✓ roteiro (Cheren e Bianca; comparação inconclusiva: o RNG muda o HP) | — | n/a | ✓ melonDS (F2 corrigido) |
 | Black 2 | ✓ | ✓ | ✓ | — | — | n/a | ✓ melonDS (F2 corrigido) |
 | White 2 | ✓ | ✓ | ✓ (3 combinações com o melonDS) | — | — | n/a | ✓ melonDS (F2 corrigido) |
 

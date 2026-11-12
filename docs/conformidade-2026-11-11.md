@@ -141,7 +141,7 @@ Pedido: corrigir o erro já documentado, montar um roteiro para as demais limita
 
 **Impossível aqui:** aparelho real, jogo terminado, controle físico, o protocolo do Pokéwalker, Windows anterior ao 10 1803, outras distribuições Linux, ouvir o som.
 
-**Ainda "não verificado" no Windows:** salvar no jogo e continuar em Diamond, Pearl, Platinum e White 2 (a matriz do Linux de 21/10/2026 cobre todos; tentados sem concluir: White 2, que não cria o save com os roteiros do White nem do Black 2, e Diamond, Pearl e Platinum, que ficam num laço do começo), batalha do DS igual ao melonDS quadro a quadro (o combate do White rodou, mas o HP difere pelo RNG) e a troca jogada na tela entre jogos diferentes (exige dois saves com Pokémon e o Cable Club).
+**Ainda "não verificado" no Windows:** salvar no jogo e continuar em Diamond, Pearl, Platinum e White 2 (a matriz do Linux de 21/10/2026 cobre todos; tentados sem concluir: White 2, que não cria o save com os roteiros do White nem do Black 2, e Diamond, Pearl e Platinum, que ficam num laço do começo), batalha do DS igual ao melonDS quadro a quadro (o combate do White rodou, mas o HP difere pelo RNG) e a troca jogada na tela entre jogos diferentes (**tentada no Red** até a Route 1; o Cable Club do Game Boy e do GBA só funciona com a Pokédex e o do Color com um evento da história, o que pede dezenas de milhares de quadros e centenas de apertos por jogo; ver [roteiro](roteiro-limitacoes-2026-11-11.md)).
 
 ## O que foi medido e **não** é igual, e por quê (resumo honesto)
 

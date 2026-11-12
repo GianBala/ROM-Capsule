@@ -234,7 +234,7 @@ Legenda: ✓ verificado; — não verificado; n/a não se aplica. "Introdução"
 | SoulSilver | ✓ | ✓ | ✓ (3 combinações com o melonDS) | — | — | n/a | ✓ melonDS (F5 corrigido) |
 | Black | ✓ | ✓ | ✓ (de novo no Windows: 3 combinações com o melonDS, 0,00%) | — | — | n/a | ✓ melonDS (F2 corrigido) |
 | White | ✓ | ✓ | ✓ (3 combinações com o melonDS; de novo no Windows, 0,00%) | ✓ roteiro (Cheren e Bianca; comparação inconclusiva: o RNG muda o HP) | — | n/a | ✓ melonDS (F2 corrigido) |
-| Black 2 | ✓ | ✓ | ✓ | — | — | n/a | ✓ melonDS (F2 corrigido) |
+| Black 2 | ✓ | ✓ | ✓ (de novo no Windows: 3 combinações com o melonDS, 0,00%) | — | — | n/a | ✓ melonDS (F2 corrigido) |
 | White 2 | ✓ | ✓ | ✓ (3 combinações com o melonDS) | — | — | n/a | ✓ melonDS (F2 corrigido) |
 
 "Gravou" (já sem uso na tabela): salvou pelo menu do jogo, mas o CONTINUE depois de reabrir não foi anotado. "Imagem × referência": a imagem concorda com o mGBA (Game Boy, Color, GBA) ou com o melonDS (DS) nas cenas exercitadas pela revisão de [revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md); F1, F2 e F5 foram os defeitos de imagem achados lá e estão **corrigidos** (20/10/2026); desde então os nove jogos de DS, os cinco de GBA e Red, Blue e Yellow foram recomparados com busca de deslocamento de quadros (ver [conformidade-2026-10-20.md](conformidade-2026-10-20.md#cenas-de-jogo)). Red, Blue e Yellow: save real do usuário; FireRed a Emerald: save criado no jogo por roteiro e aberto nos dois motores; Pearl: save de outra sessão (não criado agora). "Só pela ROM": o endereço do deslocamento do relógio foi achado na ROM e testado em memória sintética, mas o jogo não foi rodado até mostrar a hora.

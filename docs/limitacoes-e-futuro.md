@@ -36,7 +36,7 @@ O que o projeto **não** faz, o que **não** foi verificado e o que seria o pró
   nos jogos de DS só o Diamond (Cartão de Treinador).
 - **Saves de DS criados antes de 18/10/2026** mostram a data de início "Jan. 01, 2000" no Cartão de Treinador (defeito do RTC já corrigido; a data
   é gravada no save na criação do jogo, então só um jogo novo mostra a data certa).
-- **Troca entre janelas:** a **conexão** foi medida em 11/11/2026 em 14 pares de jogos diferentes (Red↔Blue, Gold↔Crystal, Ruby↔Sapphire, Ruby↔FireRed, FireRed↔LeafGreen... e a Time Capsule, com `--link-sock` comum): 0,2 a 0,9 s. A **troca jogada na tela** só foi feita de verdade em Red↔Red, Gold↔Gold e Ruby↔Ruby; batalhas por cabo não foram testadas.
+- **Troca entre janelas:** a **conexão** foi medida em 11/11/2026 em 14 pares de jogos diferentes (Red↔Blue, Gold↔Crystal, Ruby↔Sapphire, Ruby↔FireRed, FireRed↔LeafGreen... e a Time Capsule, com `--link-sock` comum): 0,2 a 0,9 s. A **troca jogada na tela** foi feita de verdade em Red↔Red, Gold↔Gold, Ruby↔Ruby e, em 12/11/2026, **Red↔Blue** (`cenas/troca_gb1.sh`, com os bytes dos dois saves conferidos; [conexao-entre-janelas.md](conexao-entre-janelas.md#verificação)); batalhas por cabo não foram testadas.
 
 ## Limitações dos motores
 
@@ -67,7 +67,7 @@ Em ordem aproximada de valor para o jogador:
    as ROMs de teste. Risco: mexe em Red e Blue (já verificados; o Yellow já roda no motor do Color) e muda os tipos de cartucho aceitos pelo motor do Game Boy (MBC1 e sem MBC
    passariam a ser aceitos). Critério para fazer: capturas idênticas para os três jogos e os testes de cartucho atualizados de propósito.
 5. **Unificar os testes de controles de GBA e DS** com os do Game Boy numa suíte guiada pela tabela `BUTTONS` (hoje só Game Boy e Color compartilham).
-6. **Conexão entre jogos diferentes** (Gold↔Crystal, Ruby↔Sapphire, Ruby↔FireRed) e batalhas por cabo; Time Capsule (as janelas já conectam com o mesmo `--link-sock`, medido em 27/10/2026; falta uma troca de verdade para confirmar).
+6. **Conexão entre jogos diferentes** (Red↔Blue já foi trocado na tela em 12/11/2026; faltam Gold↔Crystal, Ruby↔Sapphire, Ruby↔FireRed) e batalhas por cabo; Time Capsule (as janelas já conectam com o mesmo `--link-sock`, medido em 27/10/2026; falta uma troca de verdade para confirmar).
 7. **Precisão do DS:** a temporização do barramento e das caches (DS-27) **está feita como opção desligada por padrão** (decisão de 22/10/2026, porque deixa o carregamento mais lento): ver [temporizacao-do-ds.md](temporizacao-do-ds.md), que lista o que ficou igual e o que não foi medido (entrada de interrupção, disputa da memória principal, DMA longo, `IntrWait`). Falta a FIFO de comandos do 3D com tempo (DS-11). O 3D já é igual ao do melonDS nos testes.
 8. **EEPROM do GBA** (se algum jogo futuro a usar) e Super Game Boy.
 9. **Repositório git:** o histórico existe desde 21/10/2026 (branch `main`, criado com 82 commits: 15 da base e 67 das duas primeiras revisões de conformidade, em Conventional Commits e

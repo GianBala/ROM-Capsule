@@ -228,8 +228,8 @@ Legenda: ✓ verificado; — não verificado; n/a não se aplica. "Introdução"
 | Sapphire | ✓ | ✓ | ✓ | — | ✓ (relógio do quarto, 11/11/2026) | — | ✓ mGBA |
 | Emerald | ✓ | ✓ | ✓ | — | ✓ (relógio do quarto, 11/11/2026) | — | ✓ mGBA |
 | Diamond | ✓ | ✓ | ✓ (de novo no Windows: 3 combinações com o melonDS, 0,00% a 0,17%) | — | ✓ | n/a | ✓ melonDS (F5 corrigido) |
-| Pearl | ✓ | ✓ | ✓ (save antigo) | — | — | n/a | ✓ melonDS |
-| Platinum | ✓ | ✓ | ✓ (3 combinações com o melonDS) | — | — | n/a | ✓ melonDS |
+| Pearl | ✓ | ✓ | ✓ (save antigo; de novo no Windows: 3 combinações com o melonDS, 0,00% a 0,17%) | — | — | n/a | ✓ melonDS |
+| Platinum | ✓ | ✓ | ✓ (3 combinações com o melonDS; de novo no Windows, 0,00% a 0,17%) | — | — | n/a | ✓ melonDS |
 | HeartGold | ✓ | ✓ | ✓ (3 combinações com o melonDS) | — | — | n/a | ✓ melonDS |
 | SoulSilver | ✓ | ✓ | ✓ (3 combinações com o melonDS) | — | — | n/a | ✓ melonDS (F5 corrigido) |
 | Black | ✓ | ✓ | ✓ (de novo no Windows: 3 combinações com o melonDS, 0,00%) | — | — | n/a | ✓ melonDS (F2 corrigido) |

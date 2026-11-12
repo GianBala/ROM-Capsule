@@ -46,8 +46,8 @@ Classes:
 | `--link` sem janela esperava 156 s (Windows) | Corrigir | **achado e corrigido** (`32608e1`): `link_wait_peer` com prazo em tempo real; um jogo sozinho sai em 10,1 s |
 | Aparência do ícone | Mitigar | **vista**: os 20 ícones (256×256) estão corretos e coerentes com o jogo; a aparência **na barra de tarefas do Windows** (o `.ico` do `.exe`) não foi vista |
 | Janela de verdade nos 20 jogos no Windows | Medir | **feito**: janela real, 240 quadros, `rc=0`, 59 a 60,5 quadros/s e fila de som com média de 43 ms, máxima de 50 ms e **0 falhas de som** em todos |
-| Salvar e continuar no Windows | Medir | **Red e Silver feitos** (`cenas/salvar_continuar.sh`, nas duas direções com o mGBA, telas 0,00%); falta repetir nos jogos de GBA e de DS (a matriz do Linux de 21/10/2026 já os cobre) |
-| Relógio dentro do jogo | Medir | **Silver feito**: com `--clock` a Pokégear mostra a hora configurada ("MONDAY 9:30 PM"); o mGBA mostra o que o jogador acertou ("SUNDAY 10:04 AM"), diferença de projeto. Sapphire e Emerald **não feitos** |
+| Salvar e continuar no Windows | Medir | **Red, Silver, FireRed, Sapphire e Emerald feitos** (`cenas/salvar_continuar.sh`, nas duas direções com o mGBA, telas 0,00%); falta repetir em Ruby, LeafGreen, Crystal/Gold e nos jogos de DS (a matriz do Linux de 21/10/2026 já os cobre) |
+| Relógio dentro do jogo | Medir | **Silver e Emerald feitos**: com `--clock` o jogo mostra a hora configurada (Silver: Pokégear "MONDAY 9:30 PM"; Emerald: relógio do quarto 9:30 PM); o mGBA mostra o que o jogador acertou ("SUNDAY 10:04 AM"; 10:00 AM), diferença de projeto. Sapphire **não feito** |
 | Batalha jogada (GBA e DS); Crystal 640/641 | Mitigar | **não feitos**: exigem roteiros longos e, nas batalhas, a igualdade do RNG nos dois lados |
 
 ## Som

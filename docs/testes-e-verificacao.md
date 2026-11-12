@@ -220,13 +220,13 @@ Legenda: ✓ verificado; — não verificado; n/a não se aplica. "Introdução"
 | Blue | ✓ | ✓ | ✓ | — | n/a | — | ✓ mGBA |
 | Yellow | ✓ | ✓ | ✓ | — | n/a | — | ✓ mGBA (cinza) |
 | Gold | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ mGBA |
-| Silver | ✓ | ✓ | ✓ | — | — | — | ✓ mGBA |
+| Silver | ✓ | ✓ | ✓ | — | ✓ (Pokégear, 11/11/2026) | — | ✓ mGBA |
 | Crystal | ✓ | ✓ | ✓ | — | ✓ | — | ✓ mGBA |
 | FireRed | ✓ | ✓ | ✓ | ✓ | n/a | — | ✓ mGBA (F1 corrigido) |
 | LeafGreen | ✓ | ✓ | ✓ | — | n/a | — | ✓ mGBA (F1 corrigido) |
 | Ruby | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ mGBA |
 | Sapphire | ✓ | ✓ | ✓ | — | só pela ROM | — | ✓ mGBA |
-| Emerald | ✓ | ✓ | ✓ | — | só pela ROM | — | ✓ mGBA |
+| Emerald | ✓ | ✓ | ✓ | — | ✓ (relógio do quarto, 11/11/2026) | — | ✓ mGBA |
 | Diamond | ✓ | ✓ | ✓ | — | ✓ | n/a | ✓ melonDS (F5 corrigido) |
 | Pearl | ✓ | ✓ | ✓ (save antigo) | — | — | n/a | ✓ melonDS |
 | Platinum | ✓ | ✓ | ✓ (3 combinações com o melonDS) | — | — | n/a | ✓ melonDS |

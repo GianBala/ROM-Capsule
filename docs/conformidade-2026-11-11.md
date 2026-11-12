@@ -42,7 +42,7 @@ Legenda: **igual** = medido, 0 de diferença (ou idêntico à baseline registrad
 | C. Salvar (gravação atômica, `.orig`, trava, pasta sem escrita) | igual (testes de unidade) e `.exe` real | igual (testes de unidade) | igual (testes de unidade) |
 | C. Compatibilidade de save com a referência, salvar no jogo, RTC | **não** (a ROM agora existe; falta o roteiro, que é do Linux) | **não** | **não** |
 | D. CPU (registradores, memória e ciclos) | DMG igual (2.000); Color 1.999 de 2.000 e 5.994 de 6.000 (ver N5-07 a N5-11) | igual (3.000 ARM e 3.000 Thumb; só registradores) | ARM9 igual (2.000 ARM, 2.000 Thumb); ARM7 Thumb igual; ARM7 ARM 1.985 de 2.000 (**±**, N5-13) |
-| D. DMA, temporizadores, E/S, BIOS (ferramentas de `cpu/`) | **não** refeito | **não** refeito | **não** refeito (o BIOS do melonDS não é oráculo) |
+| D. DMA, temporizadores, E/S, BIOS (ferramentas de `cpu/`) | **refeito em 12/11/2026** (HDMA/GDMA e E/S; ver [a seção abaixo](#ferramentas-de-cpu-refeitas-no-windows-12112026)) | **refeito em 12/11/2026** (BIOS, reset, E/S, DMA e temporizadores; N5-20) | **não** refeito (o BIOS do melonDS não é oráculo) |
 | D. ROMs de terceiros (`make test-roms`) | igual: 72/72 (GB), 95/95 (Color); Gambatte e Mealybug **não** (as ROMs não estão aqui) | igual: 9/9 | igual: 23/23 |
 | E. Hardware usado por cada um dos 20 jogos | **não** | **não** | **não** |
 | F. Teclas, menu, layout, filtros, ritmo (sem janela) | igual (307 + 145 verificações) | igual (286 + 145) | igual (331 + 170) |
@@ -145,6 +145,23 @@ Pedido: corrigir o erro já documentado, montar um roteiro para as demais limita
 **Impossível aqui:** aparelho real, jogo terminado, controle físico, o protocolo do Pokéwalker, Windows anterior ao 10 1803, outras distribuições Linux, ouvir o som.
 
 **Ainda "não verificado" no Windows:** batalha do DS igual ao melonDS quadro a quadro (o combate do White rodou, mas o HP difere pelo RNG) e a troca jogada na tela entre os outros pares de jogos diferentes (**feita em Red↔Blue e Red↔Yellow**, com a Pokédex ligada na RAM e o voo do próprio jogo, ver [conexao-entre-janelas.md](conexao-entre-janelas.md#verificação); faltam a segunda geração, o GBA e a Time Capsule: o Cable Club do Color só abre com um evento da história e o do GBA com a Pokédex; ver [roteiro](roteiro-limitacoes-2026-11-11.md)).
+
+## Ferramentas de `cpu/` refeitas no Windows (12/11/2026)
+
+A matriz acima dizia "não refeito" para as comparações de BIOS, E/S, DMA e temporizadores de `docs/analise-referencias-2026-10-18/cpu/`. Foram recompiladas (o nosso lado no motor atual; o mGBA, a mesma biblioteca de sempre) e rodadas com o mesmo estado nos dois lados:
+
+| Medida | Resultado | Leitura |
+| --- | --- | --- |
+| **GBA, chamadas do BIOS** (`swi_gba_*`, 300 sementes cada) | `Div`, `DivArm`, `Sqrt`, `ArcTan`, `ArcTan2`, `CpuSet`, `CpuFastSet`, `BitUnPack`, LZ77 (2), `Huffman`, RL (2), `Diff` (3) e `MidiKey2Freq`: **0 divergências**. `BgAffineSet` 300 de 300 e `ObjAffineSet` 294 de 300 diferem | **N5-20** em [defeitos-conhecidos.md](defeitos-conhecidos.md): arredondamento (o nosso, ao mais próximo; o mGBA, truncando) e o deslocamento do `BgAffineSet`; sem o BIOS real não sei qual lado está certo. As chamadas que não terminam (`Halt`, `IntrWait` e afins) não entram nesta medida, e a `GetBiosChecksum` não foi rodada |
+| **GBA, `RegisterRamReset` e `SoftReset`** (`rstcmp.sh`; 9 combinações de bits e 2 seletores) | diferem só nas leituras que já diferiam sem reset (máscara de `0x002`, porta serial `0x120` a `0x134`, `0x158`) e, no `SoftReset`, no modo final (mGBA em usuário `0x10`, o nosso em sistema `0x1F`) | **igual ao que está em [conformidade-2026-10-27.md](conformidade-2026-10-27.md#registerramreset-e-softreset-contra-o-mgba)**; o modo do `SoftReset` segue como lá |
+| **GBA, E/S** (`io_gba_*`, 2.000 sementes) | 744 sementes com alguma leitura diferente: `0x002` (130), `0x004` (91, o instante dos sinalizadores de VBlank e HBlank), porta serial `0x120` a `0x134` (100 a 135 cada), `0x158` (210), `0x202` (`IF`, 22), `0x140` e `0x156` (3 e 2, da mesma porta) e **os de som `0x062`, `0x072`, `0x078`, `0x07C` (1 semente cada) e `0x082` (4)** | os de `0x002`, `0x004`, serial e `0x158` são os já catalogados; **não explicados**: as 22 do `IF` (provavelmente o instante da interrupção, não conferido) e as 8 de som |
+| **GBA, DMA** (`dma_*`, configurações sorteadas) | com `DG_SANE=1` (endereços plausíveis): **2.874 de 3.000** iguais (95,8%); sem o filtro, 697 de 1.000 | igual ao "~95% das configurações plausíveis" de [conformidade-2026-10-20.md](conformidade-2026-10-20.md); os 126 que diferem: ciclos (63), bytes em IWRAM, EWRAM, OAM, VRAM e PAL (59) e os dois (4); o documento de 20/10 os atribui a DMAs de contagem 0 que correm além da memória (**não reclassificado agora**) |
+| **GBA, temporizadores** (`tmr_*`) | **1.000 de 1.000** iguais | |
+| **Color, HDMA e GDMA** (`hd_*`, 3.000 sementes) | 1.572 iguais; o resto: o fim da transferência alguns ciclos depois no nosso (544; nos exemplos, de 4 a 24), bytes na VRAM (546), os dois (309) e outros 29 | compatível com o "± 8 ciclos de máquina por bloco contra ~7,5 do mGBA" e com os bytes perdidos com o LCD ligado de [conformidade-2026-10-20.md](conformidade-2026-10-20.md) (**não classificado caso a caso**; a ferramenta é bruta, sem filtro de configurações plausíveis) |
+| **Game Boy e Color, E/S** (`io_gb_*`) | CGB 12 registradores e DMG 16 diferem: `FF04` (o instante), `FF51` a `FF54` (o mGBA devolve o valor gravado; o nosso `FF`) e a RAM de onda `FF30` a `FF3F` (padrão de energização) | os já catalogados ("DMG igual, menos a onda; CGB só onde o mGBA simplifica") |
+| **Color, entrada nos vetores** (`vb_*`, Crystal, 1.500 quadros) | rodou, **inconclusivo**: não há comparador próprio e o primeiro quadro começa 336 ciclos depois no mGBA (a fase do primeiro quadro); alinhando por posição os rótulos divergem em 5.762 de 213.000 linhas | fica como estava: não refeito |
+
+Os executores `hdl_*` e `it_*` e os de raster do GBA (`rast_*`, `dmar*`, `winv*`) **não** foram rodados.
 
 ## O que foi medido e **não** é igual, e por quê (resumo honesto)
 

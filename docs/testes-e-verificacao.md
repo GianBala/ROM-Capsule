@@ -30,6 +30,7 @@ common/scripts/mutation-check.py gb                  # nível 6 (gb, gbc, gba, n
 make GAME=Red e2e-perfil e2e-link                    # nível 5 (PYTHON=/caminho/do/venv/bin/python)
 make GAME=Diamond e2e                                # nível 5: toque do mouse no DS
 make docs-check                                      # links, âncoras e tabelas desta documentação
+common/scripts/ci.sh                                 # tudo de uma vez, para integração contínua (variáveis no cabeçalho do script); sai com 1 se algo falhar
 ```
 
 ## Nível 1: as suítes do motor

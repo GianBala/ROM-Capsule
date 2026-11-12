@@ -64,7 +64,7 @@ void ppu_lcdc_write(GB *g, uint8_t old, uint8_t v) {
     g->ppu_ly = 0;
     g->io[LY] = 0;
     g->ppu_phase = 0;
-    g->ppu_dot = 5;
+    g->ppu_dot = 3; /* o desenho começa 77 pontos depois da escrita, não 75 (frame0 e frame1 do Gambatte) */
     g->win_line = 0;
     g->ppu_mode = 0;
     g->lyc_flag = g->io[LYC] == 0;

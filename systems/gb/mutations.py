@@ -38,4 +38,5 @@ M = [
  ('carga-recusa-sem-liberar', 'src/bus.c', 'o tipo 0x%02X não é suportado.", rom_path, type);\n    gb_free(g);', 'o tipo 0x%02X não é suportado.", rom_path, type);'),
  ('save-trava-sem-aviso', 'src/bus.c', 'if (fd < 0) { savefile_lock_failed(g->warn, sizeof g->warn, g->sav_path, errno); return true; }', 'if (fd < 0) return true;'),
  ('save-aviso-apaga-o-da-trava', 'src/bus.c', 'savefile_warn_addf(g->warn, sizeof g->warn, "O arquivo de save %s tem %ld bytes, mas este jogo usa %zu, e', 'snprintf(g->warn, sizeof g->warn, "O arquivo de save %s tem %ld bytes, mas este jogo usa %zu, e'),
+ ('lcd-liga-sem-ponto-3', 'src/ppu.c', 'g->ppu_dot = 3; /* o desenho começa 77 pontos depois da escrita, não 75 (frame0 e frame1 do Gambatte) */', 'g->ppu_dot = 5; /* o desenho começa 77 pontos depois da escrita, não 75 (frame0 e frame1 do Gambatte) */'),
 ]

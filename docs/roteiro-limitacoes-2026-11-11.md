@@ -56,7 +56,7 @@ Classes:
 
 | Limitação | Classe | Resultado |
 | --- | --- | --- |
-| Som nunca ouvido por uma pessoa | Impossível (ouvir) / Mitigar | **20 WAVs nossos e 20 da referência** em `build/wav/` (30 s de cada jogo, mesma entrada) para ouvir lado a lado; medido: nenhum DC (≤ 2), corte só em 3 amostras do HeartGold e do SoulSilver, razão de RMS com o mesmo passa-altas de 28 Hz: Game Boy e Color 1,01 a 1,07, GBA 0,98 a 0,99, DS 0,97 a 1,09 (Diamond, Pearl e Platinum a +8% e +9%: o melonDS não interpola por canal e reamostra a 48 kHz, o nosso reamostra linearmente a 44,1 kHz); R6 corrigido |
+| Som nunca ouvido por uma pessoa | Impossível (ouvir) / Mitigar | **20 WAVs nossos e 20 da referência** em `build/wav/` (30 s de cada jogo, mesma entrada) para ouvir lado a lado; medido: nenhum DC (≤ 2), corte só em 3 amostras do HeartGold e do SoulSilver, razão de RMS com o mesmo passa-altas de 28 Hz: Game Boy e Color 1,01 a 1,07, GBA 0,98 a 0,99, DS 0,97 a 1,09 (Diamond, Pearl e Platinum a +8% e +9%: o melonDS não interpola por canal e reamostra a 48 kHz, o nosso reamostra linearmente a 44,1 kHz); R6 corrigido; **correlação** (WAV a WAV, `audio/aud_wavcmp.py`, 30 s): envelope de **0,91 a 0,99** nos 20 jogos (GBA 0,98 a 0,99; DS 0,91 a 0,99; Game Boy e Color 0,94 a 0,98) e espectro em 24 bandas, média de **0,85 a 0,996** (GBA 0,987 a 0,996; Game Boy e Color 0,87 a 0,94; DS 0,85 a 0,96); janelas isoladas de 0,5 s ficam baixas (Crystal −0,16, HeartGold −0,03, SoulSilver 0,08, Black 0,06), o que pede ouvir esses trechos. Continua **sem ouvir**: não há como fazê-lo aqui |
 
 ## Recursos que faltam
 

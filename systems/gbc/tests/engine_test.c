@@ -295,6 +295,16 @@ int main(void) {
   { int c = cpu_step(&g); CHECK(c == 5 && g.pc == 0x0040, "saída do HALT pelo VBlank: só o despacho (5)"); }
   g.pc = 0xC000; g.ime = true; g.halted = true; g.ie = 0x05; g.io[0x0F] = 0x05; g.sp = 0xDFF0;
   { int c = cpu_step(&g); CHECK(c == 5 && g.pc == 0x0040, "com o VBlank e o timer pendentes, a prioridade é do VBlank e não há ciclo a mais"); }
+  /* o STAT do modo 0 que sobe no último ponto de um passo (mode0_dot & 3 == 3) só vale no passo seguinte, e só sem IME (late_m0int_halt e m0irq_m0stat do Gambatte) */
+  g.wram[0] = 0x00;
+  g.pc = 0xC000; g.ime = false; g.halted = true; g.ie = 0x02; g.io[0x0F] = 0x02; g.ppu_mode0_dot = 252;
+  { int c0 = cpu_step(&g);
+    g.pc = 0xC000; g.ime = false; g.halted = true; g.ie = 0x02; g.io[0x0F] = 0x02; g.ppu_mode0_dot = 255;
+    int c3 = cpu_step(&g); CHECK(c3 == c0 + 1, "saída do HALT pelo STAT sem IME com o fim do desenho no último ponto de um passo: 1 ciclo de máquina a mais");
+    g.pc = 0xC000; g.ime = false; g.halted = true; g.ie = 0x02; g.io[0x0F] = 0x02; g.ppu_mode0_dot = 254;
+    CHECK(cpu_step(&g) == c0, "...e no ponto 254 não há ciclo a mais"); }
+  g.pc = 0xC000; g.ime = true; g.halted = true; g.ie = 0x02; g.io[0x0F] = 0x02; g.ppu_mode0_dot = 255; g.sp = 0xDFF0;
+  { int c = cpu_step(&g); CHECK(c == 5 && g.pc == 0x0048, "com IME a saída do HALT pelo STAT não demora: só o despacho (5)"); }
 
   puts("== temporização por ciclo de máquina");
   load(0x00, 2, 0, true);

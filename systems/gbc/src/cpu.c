@@ -257,6 +257,7 @@ int cpu_step(GB *g) {
     if (!pend) { idle(g); return g->mc - start; }
     g->halted = false;
     if ((pend & -pend) == 4) idle(g); /* a interrupção do timer leva um ciclo de máquina a mais para tirar o HALT (testes tima do Gambatte) */
+    else if ((pend & -pend) == 2 && g->cgb && !g->ime && (g->ppu_mode0_dot & 3) == 3) idle(g); /* STAT sem IME: a linha do modo 0 que sobe no último ponto de um passo só vale no passo seguinte (late_m0int_halt e m0int_m0stat do Gambatte) */
   }
   if (g->ime && pend) {
     dispatch(g);

@@ -59,4 +59,6 @@ M = [
  ('stat-desliga-modo0-sem-atraso', 'src/ppu.c', '((!g->dbl && (g->io[STAT] & 8) && !(v & 8)) ? 4 : 1) : 2;', '((!g->dbl && (g->io[STAT] & 8) && !(v & 8)) ? 1 : 1) : 2;'),
  ('stat-modo0-atraso-na-velocidade-dupla', 'src/ppu.c', '((!g->dbl && (g->io[STAT] & 8) && !(v & 8)) ? 4 : 1) : 2;', '(((g->io[STAT] & 8) && !(v & 8)) ? 4 : 1) : 2;'),
  ('stat-modo0-atraso-ao-ligar', 'src/ppu.c', '((!g->dbl && (g->io[STAT] & 8) && !(v & 8)) ? 4 : 1) : 2;', '((!g->dbl) ? 4 : 1) : 2;'),
+ ('halt-stat-sem-ciclo-extra', 'src/cpu.c', 'else if ((pend & -pend) == 2 && g->cgb && !g->ime && (g->ppu_mode0_dot & 3) == 3) idle(g);', 'else if ((pend & -pend) == 2 && g->cgb && !g->ime && (g->ppu_mode0_dot & 3) == 7) idle(g);'),
+ ('halt-stat-ciclo-extra-com-ime', 'src/cpu.c', 'else if ((pend & -pend) == 2 && g->cgb && !g->ime && (g->ppu_mode0_dot & 3) == 3) idle(g);', 'else if ((pend & -pend) == 2 && g->cgb && (g->ppu_mode0_dot & 3) == 3) idle(g);'),
 ]

@@ -45,8 +45,8 @@ estado do código em 18 de outubro de 2026.
 
 **Jogos e emuladores**
 - [jogos.md](jogos.md): tabela dos 20 jogos e a ficha de cada um (identidade, cartucho, save, relógio, conexão, verificação, lacunas).
-- [sistemas/game-boy.md](sistemas/game-boy.md): Red, Blue e Yellow.
-- [sistemas/game-boy-color.md](sistemas/game-boy-color.md): Gold, Silver e Crystal.
+- [sistemas/game-boy.md](sistemas/game-boy.md): Red e Blue.
+- [sistemas/game-boy-color.md](sistemas/game-boy-color.md): Gold, Silver, Crystal e Yellow.
 - [sistemas/game-boy-advance.md](sistemas/game-boy-advance.md): FireRed, LeafGreen, Ruby, Sapphire e Emerald.
 - [sistemas/nintendo-ds.md](sistemas/nintendo-ds.md): os nove jogos de DS.
 - [temporizacao-do-ds.md](temporizacao-do-ds.md): a opção `POKE_DS_TIMING=1` (tempo do barramento, das caches, do DMA, do SPI, do cartucho e do BIOS do DS): o que modela, o que foi medido contra o melonDS e o que não foi.

@@ -142,8 +142,8 @@ O AppImage carrega a ROM comprimida (squashfs/zstd); o jogo lê a ROM direto de 
 
 | Sistema | AppImages |
 | --- | --- |
-| Game Boy | Red 2,0 MiB, Blue 2,1 MiB, Yellow 2,2 MiB |
-| Game Boy Color | Gold 2,4 MiB, Silver 2,4 MiB, Crystal 2,7 MiB |
+| Game Boy | Red 2,0 MiB, Blue 2,1 MiB |
+| Game Boy Color | Gold 2,4 MiB, Silver 2,4 MiB, Crystal 2,7 MiB, Yellow 2,2 MiB (medido em 18/10/2026, quando o Yellow ainda era do motor do Game Boy; o AppImage dele não foi regerado no motor do Color) |
 | Game Boy Advance | FireRed 6,6, LeafGreen 6,6, Ruby 6,3, Sapphire 6,3, Emerald 8,2 MiB |
 | Nintendo DS | Diamond e Pearl 25,7; Platinum 46,4; HeartGold e SoulSilver 55,3; Black e White 100,3; Black 2 e White 2 137 MiB |
 

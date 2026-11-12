@@ -9,7 +9,7 @@ sistema ([sistemas/](sistemas/)). Esta página reúne a identidade, o que o cart
 | --- | --- | --- | --- | --- | --- | --- |
 | Pokémon Red | Red | gb | `pokemon-red` | `pokered-native` | `pokered` | `PokemonRed.AppImage` |
 | Pokémon Blue | Blue | gb | `pokemon-blue` | `pokeblue-native` | `pokeblue` | `PokemonBlue.AppImage` |
-| Pokémon Yellow | Yellow | gb | `pokemon-yellow` | `pokeyellow-native` | `pokeyellow` | `PokemonYellow.AppImage` |
+| Pokémon Yellow | Yellow | gbc | `pokemon-yellow` | `pokeyellow-native` | `pokeyellow` | `PokemonYellow.AppImage` |
 | Pokémon Gold | Gold | gbc | `pokemon-gold` | `pokegold-native` | `pokegold` | `PokemonGold.AppImage` |
 | Pokémon Silver | Silver | gbc | `pokemon-silver` | `pokesilver-native` | `pokesilver` | `PokemonSilver.AppImage` |
 | Pokémon Crystal | Crystal | gbc | `pokemon-crystal` | `pokecrystal-native` | `pokecrystal` | `PokemonCrystal.AppImage` |
@@ -72,7 +72,7 @@ As ROMs são do usuário e não fazem parte do projeto. As somas SHA-1 abaixo id
 | Jogo | Cartucho / cartão | Save | Relógio | Conexão entre janelas | Janela inicial |
 | --- | --- | --- | --- | --- | --- |
 | Red, Blue | MBC3 sem relógio (0x13), ROM 1 MiB | RAM 32 KiB (bateria) | não | sim (`gb1`) | 640x576 |
-| Yellow | MBC5 com RAM e bateria (0x1B), ROM 1 MiB | RAM 32 KiB | não | sim (`gb1`) | 640x576 |
+| Yellow | MBC5 com RAM e bateria (0x1B), ROM 1 MiB; cabeçalho 0x80 (roda no motor do Color) | RAM 32 KiB | não | sim (`gb1`, a do Red e do Blue, mesmo no motor do Color) | 640x576 |
 | Gold, Silver | MBC3 + timer + bateria (0x10), 2 MiB; cabeçalho 0x80 | RAM 32 KiB + 48 bytes do relógio | sim (alinhado ao console) | sim (`gb2`) | 640x576 |
 | Crystal | idem; cabeçalho 0xC0 (só Color) | idem | sim | sim (`gb2`) | 640x576 |
 | FireRed, LeafGreen | cartucho GBA de 16 MiB | Flash 128 KiB | não | sim (`gba3`) | 960x640 |
@@ -101,10 +101,10 @@ de [sistemas/](sistemas/).
 - Cores (22/10/2026): sai com a paleta que o Color aplica ao Blue pelo título (`DMG_PAL` no `game.conf`); `POKE_DMG_GRAY=1` volta ao cinza, que é o que as comparações com o mGBA em modo DMG usam.
 
 **Pokémon Yellow.** MBC5 (cartucho 0x1B: MBC5 com RAM e bateria; o motor também aceita os tipos com vibração, 0x1C–0x1E, que nenhum destes jogos usa). Antes do MBC5, o motor recusava a ROM com `unsupported cartridge type 0x1B`.
-O byte 0x143 é 0x80 (compatível com Color), mas roda como Game Boy original, com a paleta única do `DMG_PAL` do `game.conf` (desde 22/10/2026; antes, em cinza).
+O byte 0x143 é 0x80 (compatível com Color) e o jogo é nativo do Color: desde 12/11/2026 roda no **motor do Color** (`SYSTEM=gbc`), com as cores por tile que o próprio jogo escolhe, e conecta na geração `gb1` (`LINK_SYSTEM=gb`) para continuar trocando com o Red e o Blue. De 22/10 a 11/11/2026 rodava no motor do Game Boy original com uma paleta única (amarelo, vermelho e preto); antes, em cinza.
 - Verificado: depois do MBC5, boot sem opcode ilegal, abertura, Pikachu, título e diálogo do Oak; primeiro som aos 5,4 s, nível parecido com o
   do Red e sem estouro; três defeitos plantados de propósito no MBC5 derrubaram 4 verificações; uma ROM sintética de 8 MiB prova o bit 8 do banco.
-- Revisão de fidelidade ([revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md)): imagem idêntica à do mGBA em modo DMG e save do usuário continuando igual nos dois. Em Color o mGBA mostra o Yellow colorido, com cores por tile; o nosso motor, desde 22/10/2026, pinta a saída do Game Boy original com uma paleta única (amarelo, vermelho e preto), que é uma **aproximação** do que o mGBA mostra.
+- Revisão de fidelidade ([revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md)): imagem idêntica à do mGBA em modo DMG e save do usuário continuando igual nos dois. Em Color o mGBA mostra o Yellow colorido, com cores por tile, e é isso que o nosso motor do Color passou a mostrar em 12/11/2026 (nas capturas, o título tem letras amarelas com contorno e sombra azuis e a sala do jogador tem piso lilás; antes era tudo amarelo, vermelho e preto). A comparação quadro a quadro com o mGBA em modo Color **ainda não foi feita**.
 
 Os três coexistem: atalhos, ícones, classes de janela, pastas de dados e saves são separados.
 

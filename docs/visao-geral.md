@@ -9,8 +9,8 @@ dependência de código é o SDL2.
 
 | Sistema | Jogos | Motor |
 | --- | --- | --- |
-| Game Boy | Red, Blue, Yellow | CPU SM83, vídeo por linha, 4 canais de som, cartuchos MBC3 e MBC5 |
-| Game Boy Color | Gold, Silver, Crystal | o mesmo SM83 com o modo Color, relógio do MBC3 e velocidade dupla |
+| Game Boy | Red, Blue | CPU SM83, vídeo por linha, 4 canais de som, cartuchos MBC3 e MBC5 |
+| Game Boy Color | Gold, Silver, Crystal, Yellow | o mesmo SM83 com o modo Color, relógio do MBC3 e velocidade dupla (o Yellow roda aqui e conecta como Game Boy, para trocar com Red e Blue) |
 | Game Boy Advance | FireRed, LeafGreen, Ruby, Sapphire, Emerald | ARM7TDMI (ARM e Thumb), BIOS simulada, Flash 128 KiB, relógio S-3511A |
 | Nintendo DS | Diamond, Pearl, Platinum, HeartGold, SoulSilver, Black, White, Black 2, White 2 | ARM9 e ARM7, duas telas e toque, 2D, 3D por software, som de 16 canais |
 
@@ -65,7 +65,7 @@ ainda têm o "cabo link" entre duas janelas, que permite trocar Pokémon; o DS n
 O projeto foi feito entre 15 e 18 de outubro de 2026, em etapas que cada uma reaproveitou o método da anterior:
 
 1. **Game Boy (Red).** Primeiro emulador, primeiro AppImage e a "receita" de empacotamento.
-   Depois Blue e Yellow, copiando a pasta e trocando a identidade; o Yellow trouxe o MBC5.
+   Depois Blue e Yellow, copiando a pasta e trocando a identidade; o Yellow trouxe o MBC5 (e em 12/11/2026 passou ao motor do Color, para ter as cores por tile).
 2. **Game Boy Advance.** Motor novo (ARM7TDMI) para FireRed, LeafGreen, Ruby, Sapphire e Emerald, com 9 ROMs de teste de terceiros.
 3. **Game Boy Color.** O motor do Game Boy ganhou o modo Color, o relógio do MBC3 e a prova com 23 ROMs de teste (Gold, Silver, Crystal).
 4. **Nintendo DS.** Outro motor novo (ARM9/ARM7, 2D, 3D, som, toque) para os nove jogos, seguido de uma revisão completa do código com

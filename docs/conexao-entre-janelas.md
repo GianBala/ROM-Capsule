@@ -20,16 +20,41 @@ nem verificáveis aqui, e o código foi removido.
 pasta com permissão 0700, só o mesmo usuário, um único par; o terceiro a se conectar recebe `BUSY` com o nome de quem já está lá). Uma das
 janelas abre o ponto de encontro e fica esperando (é o "pai" do cabo no GBA); a outra se conecta. Nada passa pela rede.
 
-**Geração.** O código não compara ROM nem versão: o critério é só a geração (`SYS_GEN` do sistema, que vira `GAME_GEN` em `game.h`):
+**Geração.** O código não compara ROM nem versão: o critério é só a geração (`SYS_GEN` do sistema, que vira `GAME_GEN` em `game.h`; o jogo pode pedir a de
+outro sistema com `LINK_SYSTEM` no `game.conf`, como o Yellow, ver [abaixo](#o-yellow-roda-no-motor-do-color-e-conecta-como-game-boy)):
 
 | Geração | Jogos | Janela W |
 | --- | --- | --- |
-| `gb1` | Red, Blue, Yellow | 2048 pontos de 4,19 MHz |
+| `gb1` | Red, Blue, Yellow (o Yellow roda no motor do Color) | 2048 pontos de 4,19 MHz |
 | `gb2` | Gold, Silver, Crystal | 2048 pontos de 4,19 MHz |
 | `gba3` | Ruby, Sapphire, Emerald, FireRed, LeafGreen | 1024 ciclos de 16,78 MHz |
 
 Gerações diferentes nunca se conectam (nomes de socket diferentes). Se o par é aceitável para o jogo (por exemplo Ruby e FireRed trocarem)
 é decisão do próprio jogo.
+
+### O Yellow roda no motor do Color e conecta como Game Boy
+
+Desde 12/11/2026 o Yellow (`SYSTEM=gbc`) roda no motor do Game Boy Color, para ter as cores por tile do próprio jogo ([sistemas/game-boy-color.md](sistemas/game-boy-color.md)).
+A geração do link vem do **sistema**, então ele herdaria a `gb2` e deixaria de achar o Red e o Blue. O `game.conf` dele traz `LINK_SYSTEM=gb`: o Makefile copia
+`SYS_GEN` e `SYS_LINK_WINDOW` do `systems/gb/system.mk` para o `game.h` do Yellow, que sai com o mesmo `GAME_GEN` e a mesma janela do Red e do Blue.
+
+- **Copiar, não escrever de novo:** em `system.mk`, `SYS_GEN := gb1          # comentário` guarda os **10 espaços antes do `#`**; o `game.h` do Red, do Blue e dos
+  builds já gerados tem `GAME_GEN "gb1          "`, e o nome do socket é `link-gb1          .sock`. Um `LINK_GEN=gb1` escrito à mão não conectaria com nenhum
+  deles. Se alguém limpar os espaços, tem de ser nos três jogos ao mesmo tempo (builds antigos e novos deixam de conectar entre si).
+- **Os dois motores falam o mesmo serial:** `systems/gb/src/serial.c` e `systems/gbc/src/serial.c` diferem em uma linha, o relógio rápido do Color (128 pontos por byte),
+  que só vale com o bit 1 de `SC` ligado; o Yellow e o Red só escrevem `SC = 0x80` e `0x81` (varredura das ROMs por `ld a,N` seguido de escrita em `SC`: indicativa, não pega
+  valores calculados em tempo de execução), então os dois lados usam 4096 pontos por byte.
+- **A Time Capsule não muda:** o Yellow continua na `gb1` e o Gold, Silver e Crystal na `gb2`; conectam com um `--link-sock` comum, como o Red com o Gold.
+
+**Verificado em 12/11/2026 (Windows, executáveis reais, sem janela):**
+
+- Troca de 16 bytes pelo cabo, com ROMs sintéticas que gravam o que receberam na SRAM (o `.sav` é lido depois), nos quatro cenários: Red↔Red (motor gb dos dois lados),
+  Yellow↔Yellow (gbc), **Red↔Yellow com o Red mestre e com o Yellow mestre**; todos recebem os bytes certos nos dois sentidos. A ROM do lado do Color leva o bit 0x80
+  no cabeçalho, como o Yellow. Controle negativo: Red com Gold (gerações diferentes) **não** troca nada.
+- Conexão com as ROMs dos jogos: Red↔Blue, Red↔Yellow, Blue↔Yellow e Yellow↔Yellow pelo ponto de encontro padrão, 0,7 a 0,8 s; Yellow↔Silver e Yellow↔Crystal (Time Capsule) com
+  `--link-sock` comum.
+- **Não verificado:** a troca de Pokémon **na tela** entre Red e Yellow (nem entre Blue e Yellow). Só Red↔Red foi jogada na primeira geração. O que sustenta que funciona é o serial
+  idêntico, a troca de bytes acima e a conexão medida.
 
 **Mensagens.** Tamanho fixo (`LinkMsg`, para o `SOCK_SEQPACKET` preservar as fronteiras; qualquer outro tamanho derruba a conexão), com
 magia `PKLN` e versão 1. Tipos: `HELLO` (nome do jogo e perfil), `TIME`, `PAUSE`, `RESUME`, `BYE`, `BUSY`; a partir de 16, mensagens do

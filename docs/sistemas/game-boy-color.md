@@ -1,4 +1,4 @@
-# Game Boy Color (Gold, Silver e Crystal)
+# Game Boy Color (Gold, Silver, Crystal e Yellow)
 
 O motor do Game Boy Color está em `systems/gbc/src/`. É o motor do Game Boy original acrescido do modo Color, do relógio do cartucho
 (MBC3 com timer), de mais tipos de cartucho e da prova com ROMs de terceiros. A CPU é a mesma SM83, e por isso este motor roda também
@@ -11,8 +11,15 @@ cartuchos de Game Boy original (é com ele que as ROMs de teste de DMG rodam).
 | Pokémon Gold | 0x80 (Color ou original) | MBC3 + relógio + bateria, 2 MiB, RAM de 32 KiB | `pokegold-native/` |
 | Pokémon Silver | 0x80 | igual | `pokesilver-native/` |
 | Pokémon Crystal | 0xC0 (só Color) | igual | `pokecrystal-native/` |
+| Pokémon Yellow | 0x80 (Color ou original) | MBC5 + bateria, 1 MiB, RAM de 32 KiB, sem relógio | `pokeyellow-native/` |
 
 O motor liga o modo Color quando o cabeçalho tem o bit 7. Sem ele, roda como Game Boy original.
+
+**O Yellow neste motor (desde 12/11/2026).** O Yellow ocidental é nativo do Color: no arranque (A = 0x11) o jogo grava as paletas e os atributos de tile que o
+Color usa, e é isso que dá a ele as cores por tile (sombra azul do logo, piso e móveis de cores próprias, água azul na abertura). No motor do Game Boy original
+ele saía com uma paleta única (amarelo, vermelho e preto), só uma aproximação. O `game.conf` dele tem `SYSTEM=gbc` e `LINK_SYSTEM=gb`: o jogo roda aqui, mas
+conecta na **geração `gb1`** do link, a do Red e do Blue, e não na `gb2` do Gold, Silver e Crystal, para continuar trocando com o Red e o Blue
+([../conexao-entre-janelas.md](../conexao-entre-janelas.md#o-yellow-roda-no-motor-do-color-e-conecta-como-game-boy)). O save é o mesmo arquivo de 32 KiB.
 
 ## O que o modo Color acrescentou
 
@@ -76,6 +83,9 @@ fração do segundo).
   Gold↔Gold; relógio alinhado com o PC.
 - **Silver e Crystal:** introdução (a do Crystal tem o Suicune), novo jogo, quarto, salvar e CONTINUE ("SUNDAY DAY 10:00" no Silver); o relógio
   do Crystal foi alinhado e conferido.
+- **Yellow (12/11/2026, no motor do Color):** o roteiro de novo jogo (`cenas/roteiros/yellow_criar.txt`) roda até o quarto do jogador, com as cores por tile na abertura,
+  no título e no quarto, e grava um save de 32 KiB. As três capturas de referência dele foram regeradas de propósito; as das outros cinco jogos de Game Boy e Color
+  seguem iguais. **Não** foi comparado com o mGBA em modo Color nesta rodada.
 - Os três aguentaram 60000 quadros (cerca de 17 minutos de jogo) de botões apertados ao acaso, sem opcode ilegal.
 - AppImages: a ROM embutida tem o mesmo SHA-1 da original; entre 58,9 e 59,3 quadros por segundo em janela real.
 

@@ -1,7 +1,9 @@
-# Game Boy (Red, Blue e Yellow)
+# Game Boy (Red e Blue)
 
-O motor do Game Boy original (DMG) está em `systems/gb/src/`. Roda Pokémon Red, Blue (cartucho MBC3 sem relógio) e Yellow (MBC5). É o
-primeiro motor do projeto e a base do motor do Game Boy Color ([game-boy-color.md](game-boy-color.md)).
+O motor do Game Boy original (DMG) está em `systems/gb/src/`. Roda Pokémon Red e Blue (cartucho MBC3 sem relógio). O Yellow (MBC5) é nativo do
+Color e, desde 12/11/2026, roda no motor do Game Boy Color, com as cores por tile do próprio jogo; ele continua trocando com o Red e o Blue porque
+conecta nesta geração (`gb1`, ver [../conexao-entre-janelas.md](../conexao-entre-janelas.md)). Este é o primeiro motor do projeto e a base do motor
+do Game Boy Color ([game-boy-color.md](game-boy-color.md)).
 
 ## O que é emulado
 
@@ -15,7 +17,7 @@ O núcleo reproduz o hardware o bastante para rodar o jogo sem boot ROM. Desde 2
 | Memória | ROM 0000–7FFF (banco 0 fixo e banco comutável), VRAM 8000–9FFF, RAM do cartucho A000–BFFF, WRAM C000–DFFF com eco, OAM FE00–FE9F, E/S FF00–FF7F, HRAM FF80–FFFE, IE FFFF; DMA de OAM por ciclo (o primeiro byte sai dois ciclos depois, e a ROM e a WRAM dividem o barramento com ele); registradores de E/S desconhecidos leem 0xFF |
 | Cartuchos | MBC3 sem relógio (tipos 0x11–0x13) e MBC5 (0x19–0x1E, com ou sem vibração); outros tipos são recusados |
 | Vídeo | 456 pontos por linha, 144 visíveis + 10 de VBlank; modo 2 (80 pontos), modo 3 (172 + 6 por sprite + `SCX & 7`), modo 0; a linha é desenhada na entrada no HBlank; a VRAM e a OAM ficam fora de alcance nos modos 2 e 3; a CPU lê o STAT, a VRAM e a OAM 3 pontos adiante do desenho (como nos testes de aparelho real do Gambatte), e uma escrita no STAT chega ao vídeo 2 pontos depois; a linha 153 lê LY = 153 só nos 8 primeiros pontos; o LCD ligado começa no modo 0; fundo, janela (com contador interno de linha), sprites 8x8 e 8x16 (no máximo 10 por linha, menor X vence, depois o menor índice na OAM; espelho e prioridade sobre o fundo); paletas BGP, OBP0, OBP1; STAT com interrupções dos modos 0, 1, 2 e LYC por detecção de borda; LCD desligado limpa a tela |
-| Cores | 4 tons de cinza: FFFFFF, AAAAAA, 555555, 000000. Quando o `game.conf` do jogo traz `DMG_PAL="fundo sprites0 sprites1"` (Red, Blue e Yellow; três paletas de quatro cores RGB555), o tom 0 a 3 que o jogo escolhe por BGP, OBP0 e OBP1 vira a cor da paleta, como o Color pintava um cartucho de Game Boy original pelo título (`ppu_palette_init`); `POKE_DMG_GRAY=1` volta ao cinza |
+| Cores | 4 tons de cinza: FFFFFF, AAAAAA, 555555, 000000. Quando o `game.conf` do jogo traz `DMG_PAL="fundo sprites0 sprites1"` (Red e Blue; três paletas de quatro cores RGB555), o tom 0 a 3 que o jogo escolhe por BGP, OBP0 e OBP1 vira a cor da paleta, como o Color pintava um cartucho de Game Boy original pelo título (`ppu_palette_init`); `POKE_DMG_GRAY=1` volta ao cinza |
 | Timer | DIV de 16 bits (+4 por ciclo de máquina); TIMA incrementa na borda de descida dos bits 9, 3, 5 ou 7 (escrever no DIV ou desligar o timer com o bit em 1 também conta um tique); ao estourar o TIMA lê 0 por um ciclo e só depois recebe o TMA e pede a interrupção (escritas nesses ciclos seguem as regras do aparelho); sair do HALT pela interrupção do timer custa um ciclo de máquina a mais (testes `tima` do Gambatte) |
 | Joypad | registrador P1 com seleção nos bits 4 e 5 (ativo em nível baixo); interrupção ao pressionar |
 | Serial | cabo link entre janelas (ver [conexao-entre-janelas.md](../conexao-entre-janelas.md)); sem par, a transferência interna termina em 4096 pontos com SB = 0xFF |
@@ -27,9 +29,11 @@ O núcleo reproduz o hardware o bastante para rodar o jogo sem boot ROM. Desde 2
 **MBC3** (Red, Blue): banco de ROM de 7 bits (0 vira 1); banco de RAM 0 a 3; a RAM liga com 0x0A; sem relógio (os registradores de relógio
 leem `0xFF`); o tamanho da ROM em bancos precisa ser potência de 2; o tamanho da RAM vem do byte 0x149.
 
-**MBC5** (Yellow): banco de ROM de 9 bits (2000–2FFF os 8 baixos, 3000–3FFF o bit 8; o banco 0 pode ser mapeado), banco de RAM de 4 bits (3
-nos cartuchos com vibração, em que o bit 3 é o motor) e acesso à RAM limitado ao tamanho dela. O Yellow tem o byte 0x143 igual a 0x80
-(compatível com Color): roda como Game Boy original, com a paleta única `DMG_PAL` do `game.conf` (uma aproximação: o Yellow ocidental é nativo do Color e escolhe cores por tile, que este motor não tem).
+**MBC5**: banco de ROM de 9 bits (2000–2FFF os 8 baixos, 3000–3FFF o bit 8; o banco 0 pode ser mapeado), banco de RAM de 4 bits (3
+nos cartuchos com vibração, em que o bit 3 é o motor) e acesso à RAM limitado ao tamanho dela. Foi feito para o Yellow, que tem o byte 0x143 igual a
+0x80 (compatível com Color). Até 11/11/2026 ele rodava aqui como Game Boy original, com uma paleta única (`DMG_PAL`: amarelo, vermelho e preto), que era uma
+aproximação das cores por tile que o jogo escolhe num Color; hoje o Yellow roda no motor do Color e o MBC5 deste motor continua aceito e testado (ROM
+sintética de 8 MiB), mas nenhum dos jogos que rodam aqui o usa.
 
 ## Módulos (`systems/gb/src/`)
 
@@ -69,18 +73,18 @@ dmg-acid2, Blargg (`cpu_instrs`, `instr_timing`, `halt_bug`, `mem_timing`, `oam_
 - **Rodar o jogo sem boot ROM**: o motor começa do estado pós-boot (tabela acima), o que evita fornecer a BIOS.
 - **Tempo por instrução com PPU por linha** foi a escolha inicial, suficiente para os jogos de Pokémon. Em 20/10/2026 o motor passou à temporização **por ciclo de máquina** para ficar igual ao mGBA nos testes de precisão (Mooneye, Blargg); o custo foi cerca de 20% de velocidade (Red: 2.580 quadros/s sem janela).
 - **Núcleo separado da janela**: o motor roda sem SDL, em modo `--headless`, nos testes e nas capturas.
-- **Cartuchos só quando um jogo precisa**: MBC3 para Red e Blue, MBC5 para o Yellow; MBC1, sem MBC e relógio ficaram para quando outro cartucho
-  precisar (o Color os tem).
+- **Cartuchos só quando um jogo precisa**: MBC3 para Red e Blue, MBC5 para o Yellow (que depois passou ao motor do Color); MBC1, sem MBC e relógio ficaram
+  para quando outro cartucho precisar (o Color os tem).
 - **Verificar medindo**: velocidade (59 a 60 quadros por segundo em janela real, cerca de 2700 sem janela, acima de 1000 no turbo Máx),
   áudio pelos dados (nível RMS, sem corte), layout do menu desenhado em três tamanhos, janela com `xprop`.
 
 ## Limitações
 
-- Sem Game Boy Color nem Super Game Boy (sem moldura nem paletas do SGB; as cores de Red, Blue e Yellow são as que o Color aplicava, e a do Yellow é uma paleta única).
+- Sem Game Boy Color nem Super Game Boy (sem moldura nem paletas do SGB; as cores de Red e Blue são as que o Color aplicava a cartuchos de Game Boy original; o Yellow, nativo do Color, roda no motor do Color).
 - Sem relógio do cartucho nem STOP completo (STOP é tratado como NOP).
 - Os tons do DMG são 0/85/170/255 (iguais ao resultado do `dmg-acid2`); o mGBA usa 0/82/173/255.
 - O som foi verificado por dados, nunca ouvido; nenhum controle físico foi testado.
-- Jogado de verdade: o Red até o Centro Pokémon (nos testes de troca entre janelas); Blue e Yellow até a abertura, o título e o diálogo do Prof. Oak.
+- Jogado de verdade: o Red até o Centro Pokémon (nos testes de troca entre janelas); o Blue até a abertura, o título e o diálogo do Prof. Oak.
 
 - **Defeitos reproduzidos em revisão independente (18/10/2026), ainda abertos:** ROM truncada aceita com leitura fora do heap (R1), trava do save que pode falhar em silêncio (R2), erros de gravação sem aviso (R3), save de tamanho inesperado sobrescrito (C05), vazamento nas falhas de carga (C16) e alocações sem conferência (C17). Corrigidos em 20/10/2026: interrupção STAT do HBlank perdida (C09), `EI;EI` (C10), DIV/TAC sem borda (C11). Detalhes e prioridade em [../defeitos-conhecidos.md](../defeitos-conhecidos.md).
 

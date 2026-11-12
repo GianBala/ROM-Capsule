@@ -284,6 +284,12 @@ static void diff_unfilter(GBA *g, bool half, bool vram) {
   else { uint16_t v = 0; for (uint32_t i = 0; i < n; i += 2) { v += rd16(g, src + i); sink_put(&s, v & 0xFF); sink_put(&s, v >> 8); } }
 }
 
+/* Float para inteiro com truncamento em direção a zero; fora da faixa dá INT32_MIN, como o x86 (o mesmo em qualquer máquina, em vez de comportamento indefinido). */
+static int32_t f2i32(float v) { return (v >= -2147483648.0f && v < 2147483648.0f) ? (int32_t)v : INT32_MIN; }
+
+/* BgAffineSet e ObjAffineSet no mesmo cálculo do mGBA (medido em 12/11/2026, N5-20: 0 divergências em 3.000 sementes de cada, com entradas pequenas e aleatórias; antes o nosso arredondava ao
+ * mais próximo e diferia em ~98% dos casos): float de 32 bits, escala e centro em 8.8 divididos por 256, seno e cosseno só do byte alto do ângulo, cada resultado vezes 256 e truncado em direção
+ * a zero, e o deslocamento inicial do Bg sai dos coeficientes SEM truncar. Não foi comparado com o BIOS do aparelho (que usa uma tabela de seno de 1.14 e inteiros). */
 static void affine_set(GBA *g, bool bg) {
   uint32_t src = g->r[0], dst = g->r[1], n = g->r[2];
   for (uint32_t i = 0; i < n; i++) {
@@ -294,12 +300,15 @@ static void affine_set(GBA *g, bool bg) {
     } else {
       sx = rd16(g, src); sy = rd16(g, src + 2); th = rd16(g, src + 4); src += 8;
     }
-    double a = (th >> 8) / 128.0 * PI, c = cos(a), s = sin(a);
-    int16_t pa = (int16_t)lrint(c * sx), pb = (int16_t)lrint(-s * sx), pc = (int16_t)lrint(s * sy), pd = (int16_t)lrint(c * sy);
+    float sxf = sx / 256.f, syf = sy / 256.f, theta = (th >> 8) / 128.f * 3.14159265358979323846;
+    float sine = sinf(theta), cosine = cosf(theta);
+    float fa = cosine * sxf, fb = -sine * sxf, fc = sine * syf, fd = cosine * syf;
+    int16_t pa = (int16_t)f2i32(fa * 256), pb = (int16_t)f2i32(fb * 256), pc = (int16_t)f2i32(fc * 256), pd = (int16_t)f2i32(fd * 256);
     if (bg) {
+      float offx = ox / 256.f - (fa * cx + fb * cy), offy = oy / 256.f - (fc * cx + fd * cy);
       bus_write16(g, dst, pa); bus_write16(g, dst + 2, pb); bus_write16(g, dst + 4, pc); bus_write16(g, dst + 6, pd);
-      bus_write32(g, dst + 8, ox - pa * cx - pb * cy);
-      bus_write32(g, dst + 12, oy - pc * cx - pd * cy);
+      bus_write32(g, dst + 8, (uint32_t)f2i32(offx * 256));
+      bus_write32(g, dst + 12, (uint32_t)f2i32(offy * 256));
       dst += 16;
     } else {
       uint32_t step = g->r[3];

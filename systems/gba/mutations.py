@@ -68,4 +68,7 @@ M = [
  ('bios-softreset-seletor', 'src/bios.c', 'uint8_t to_ram = g->iwram[0x7FFA];', 'uint8_t to_ram = 0;'),
  ('save-trava-sem-aviso', 'src/bus.c', 'if (fd < 0) { savefile_lock_failed(g->warn, sizeof g->warn, g->sav_path, errno); return true; }', 'if (fd < 0) return true;'),
  ('save-aviso-apaga-o-da-trava', 'src/bus.c', 'savefile_warn_addf(g->warn, sizeof g->warn, "O arquivo de save %s tem %ld bytes, mas este jogo usa %zu, e', 'snprintf(g->warn, sizeof g->warn, "O arquivo de save %s tem %ld bytes, mas este jogo usa %zu, e'),
+ ('bios-afim-desloca-truncado', 'src/bios.c', 'ox / 256.f - (fa * cx + fb * cy)', 'ox / 256.f - (pa / 256.f * cx + pb / 256.f * cy)'),
+ ('bios-afim-arredonda', 'src/bios.c', '? (int32_t)v : INT32_MIN; }', '? (int32_t)lrintf(v) : INT32_MIN; }'),
+ ('bios-afim-angulo-completo', 'src/bios.c', 'theta = (th >> 8) / 128.f * 3.14159265358979323846;', 'theta = th / 32768.f * 3.14159265358979323846;'),
 ]

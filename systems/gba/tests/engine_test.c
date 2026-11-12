@@ -509,6 +509,22 @@ int main(void) {
   CHECK(g.r[0] == 65535, "Sqrt(0xFFFFFFFF) = 65535");
   bios_swi(&g, 0x0D);
   CHECK(g.r[0] == 0xBAAE187F, "checksum do BIOS");
+  /* ObjAffineSet e BgAffineSet como o mGBA (N5-20): float de 32 bits e cada resultado vezes 256 truncado em direção a zero */
+  bus_write16(&g, 0x03001000, 0x0180); bus_write16(&g, 0x03001002, 0x0100); bus_write16(&g, 0x03001004, 0x2000); /* sx 1,5; sy 1,0; ângulo de 45 graus */
+  g.r[0] = 0x03001000; g.r[1] = 0x03001100; g.r[2] = 1; g.r[3] = 2; bios_swi(&g, 0x0F);
+  CHECK((int16_t)rd16(0x03001100) == 271 && (int16_t)rd16(0x03001102) == -271 && (int16_t)rd16(0x03001104) == 181 && (int16_t)rd16(0x03001106) == 181,
+        "ObjAffineSet a 45 graus trunca em direção a zero (271, -271, 181, 181): não arredonda (272) nem usa o piso (-272)");
+  bus_write16(&g, 0x03001000, 0x0100); bus_write16(&g, 0x03001002, 0x0100); bus_write16(&g, 0x03001004, 0x4000); /* ângulo de 90 graus */
+  g.r[0] = 0x03001000; g.r[1] = 0x03001100; g.r[2] = 1; g.r[3] = 2; bios_swi(&g, 0x0F);
+  CHECK(rd16(0x03001100) == 0 && (int16_t)rd16(0x03001102) == -256 && (int16_t)rd16(0x03001104) == 256 && rd16(0x03001106) == 0,
+        "ObjAffineSet a 90 graus: o cosseno de float (-4e-8) trunca para 0, não para -1");
+  bus_write32(&g, 0x03001000, 55292); bus_write32(&g, 0x03001004, 36768); bus_write16(&g, 0x03001008, 197); bus_write16(&g, 0x0300100A, 244);
+  bus_write16(&g, 0x0300100C, (uint16_t)-13559); bus_write16(&g, 0x0300100E, 919); bus_write16(&g, 0x03001010, 9117);
+  g.r[0] = 0x03001000; g.r[1] = 0x03001100; g.r[2] = 1; bios_swi(&g, 0x0E);
+  CHECK((int16_t)rd16(0x03001100) == -8856 && (int16_t)rd16(0x03001102) == 10266 && (int16_t)rd16(0x03001104) == 695 && (int16_t)rd16(0x03001106) == 600,
+        "BgAffineSet: pa a pd do vetor medido no mGBA (-8856, 10266, 695, 600)");
+  CHECK((int32_t)rd32(0x03001108) == -705149 && (int32_t)rd32(0x0300110C) == -246784,
+        "BgAffineSet: o deslocamento inicial sai dos coeficientes sem truncar (-705149 e -246784 do mGBA; com os truncados seria -704980)");
   for (int i = 0; i < 4; i++) bus_write32(&g, 0x02000000 + 4 * i, 0x10000000 + i);
   g.r[0] = 0x02000000; g.r[1] = 0x03000000; g.r[2] = 4 | 1u << 26; bios_swi(&g, 0x0B);
   CHECK(rd32(0x03000000) == 0x10000000 && rd32(0x0300000C) == 0x10000003, "CpuSet copia palavras");

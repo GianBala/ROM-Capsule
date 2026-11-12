@@ -23,6 +23,8 @@ Foram feitos para ficar numa pasta `fid/` ao lado de `ref/` (mGBA, com `mref`) e
 
 | `roteiros/firered_*.txt` | FireRed: `firered_criar.txt` (8.000 quadros; salva no quarto) e `firered_continuar.txt` (1.800). O **Sapphire** usa os mesmos `emerald_criar.txt` e `emerald_continuar.txt` (salva dentro do caminhão, onde o menu já abre) |
 
+| quais roteiros servem a quais jogos | **Blue**: `red_*`; **Yellow**: `yellow_criar.txt` (6.200 quadros, a apresentação do Pikachu atrasa o menu em 900) e `red_continuar.txt`; **Gold**: `silver_*`; **Crystal**: `crystal_criar.txt` (6.600; a abertura pergunta a hora e o menu vem ~1.100 quadros depois) e `silver_continuar.txt`; **Ruby**: `emerald_*`; **LeafGreen**: `firered_*` |
+
 O `mref` ganhou `--clock SEGUNDOS` (relógio fixo do console, `RTC_FIXED`, em segundos desde 1970): sem ele o mGBA lê a hora do computador e duas execuções nunca coincidem.
 
 Red, Blue e Yellow agora saem **coloridos** (paleta do Color pelo título); o `cmp_game.sh` liga `POKE_DMG_GRAY=1` no nosso lado para comparar em tons de cinza com o mGBA do modo DMG (o `walkcmp.sh` usa o `cmp_game.sh`). Outras ferramentas que rodam o jogo do Game Boy original contra o mGBA devem fazer o mesmo.

@@ -225,7 +225,7 @@ Legenda: ✓ verificado; — não verificado; n/a não se aplica. "Introdução"
 | FireRed | ✓ | ✓ | ✓ | ✓ | n/a | — | ✓ mGBA (F1 corrigido) |
 | LeafGreen | ✓ | ✓ | ✓ | — | n/a | — | ✓ mGBA (F1 corrigido) |
 | Ruby | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ mGBA |
-| Sapphire | ✓ | ✓ | ✓ | — | só pela ROM | — | ✓ mGBA |
+| Sapphire | ✓ | ✓ | ✓ | — | ✓ (relógio do quarto, 11/11/2026) | — | ✓ mGBA |
 | Emerald | ✓ | ✓ | ✓ | — | ✓ (relógio do quarto, 11/11/2026) | — | ✓ mGBA |
 | Diamond | ✓ | ✓ | ✓ | — | ✓ | n/a | ✓ melonDS (F5 corrigido) |
 | Pearl | ✓ | ✓ | ✓ (save antigo) | — | — | n/a | ✓ melonDS |

@@ -4,7 +4,8 @@
 # em lotes (a linha de comando do Windows tem 32 mil caracteres).
 # Variáveis: GBW = pasta de trabalho com suites/gambatte (as ROMs, GPLv2, NUNCA no repositório; vêm do zip game-boy-test-roms em build/) e o executor
 # shot_mgba.exe (compilado como em ../build.sh); PN = o projeto; PNH = "-include <pnport.h>" (o pnport.h que ../../../build.sh gera); EXTRA = definições -D.
-# Resultado esperado em 6/11/2026: Color 1.404 acertos (mGBA 1.360) e Game Boy original 790 (mGBA 738); 40 resultados só o mGBA passa.
+# Resultado esperado em 11/11/2026 (depois das correções N5-17 a N5-19): Color 1.434 acertos (mGBA 1.360) e Game Boy original 826 (mGBA 738); 39 resultados só o mGBA passa.
+# (Em 6/11/2026, antes delas: Color 1.404, original 790 e 40 resultados só do mGBA.)
 GBW=${GBW:?defina GBW}; PN=${PN:?defina PN}; PNH=${PNH:?defina PNH}
 T=$PN/docs/analise-referencias-2026-10-18/cpu/gb; cd "$GBW" || exit 1
 export GBTMP=${GBTMP:-gbs_tmp}

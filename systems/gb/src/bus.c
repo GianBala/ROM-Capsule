@@ -74,7 +74,7 @@ bool gb_load(GB *g, const char *rom_path, const char *sav_path) {
   g->rom_banks = n / 0x4000;
   if (g->rom_banks & (g->rom_banks - 1)) { fail(g, "ROM size is not a power of two banks", "O tamanho do arquivo não é uma quantidade de bancos de 16 KB que seja potência de 2.", rom_path); gb_free(g); return false; }
 
-  /* ponytail: MBC3 sem RTC (0x11-0x13) e MBC5 (0x19-0x1E); Pokemon Red/Blue é MBC3, Yellow é MBC5.
+  /* ponytail: MBC3 sem RTC (0x11-0x13) e MBC5 (0x19-0x1E); Pokemon Red/Blue é MBC3. O Yellow (MBC5) roda no motor gbc, mas o MBC5 continua aceito e testado aqui.
    * Sem MBC1/MBC2/sem-MBC/RTC: acrescentar quando outro cartucho precisar. */
   uint8_t type = g->rom[0x147];
   g->mbc = type >= 0x11 && type <= 0x13 ? 3 : type >= 0x19 && type <= 0x1E ? 5 : 0;

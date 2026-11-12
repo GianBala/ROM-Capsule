@@ -38,7 +38,17 @@ include Pokemon-$(GAME)/game.conf
 endif
 
 ifdef SYS
+# LINK_SYSTEM (game.conf, opcional): o jogo roda no motor de $(SYS), mas conecta na geração e na janela do link de outro sistema. O Yellow é do motor gbc (cores por tile)
+# e troca com Red e Blue, da geração gb1. O valor é copiado do system.mk desse sistema, não escrito de novo: os dois lados têm de ter exatamente a mesma geração (ela vira o
+# nome do socket) e o do gb1 leva os espaços que o Make guarda antes do comentário em "SYS_GEN := gb1    # ...".
+ifdef LINK_SYSTEM
+include systems/$(LINK_SYSTEM)/system.mk
+LINK_GEN    := $(SYS_GEN)
+LINK_WINDOW := $(SYS_LINK_WINDOW)
+endif
 include systems/$(SYS)/system.mk
+GAME_GEN_VAL    := $(if $(LINK_SYSTEM),$(LINK_GEN),$(SYS_GEN))
+GAME_WINDOW_VAL := $(if $(LINK_SYSTEM),$(LINK_WINDOW),$(SYS_LINK_WINDOW))
 NAME    := $(subst ",,$(NAME))
 ROM     := $(subst ",,$(ROM))
 GDIR    := Pokemon-$(GAME)
@@ -57,7 +67,7 @@ INPUT_TEST := $(or $(SYS_INPUT_TEST),systems/$(SYS)/tests/input_test.c)
 ENGINE  := $(filter-out %/main.c %/main_single.c %/frontend.c %/menu.c %/settings.c %/resample.c %/layout.c %/view.c %/pace.c %/winpack.c,$(SRC))
 
 # game.h: a identidade do jogo (e a geração do link, nos sistemas que têm) vem do game.conf e do system.mk
-$(GENDIR)/game.h: $(GDIR)/game.conf systems/$(SYS)/system.mk
+$(GENDIR)/game.h: $(GDIR)/game.conf systems/$(SYS)/system.mk $(if $(LINK_SYSTEM),systems/$(LINK_SYSTEM)/system.mk)
 	@mkdir -p $(GENDIR)
 	@{ echo '#pragma once'; \
 	   echo '/* Gerado pelo Makefile a partir de $(GDIR)/game.conf e systems/$(SYS)/system.mk. Não editar. */'; \
@@ -66,8 +76,8 @@ $(GENDIR)/game.h: $(GDIR)/game.conf systems/$(SYS)/system.mk
 	   echo '#define GAME_DIR "$(DIR)"             /* pasta de dados: ~/.local/share/<GAME_DIR> */'; \
 	   echo '#define GAME_BIN "$(BIN)"             /* nome do executável (build/<GAME_BIN>) */'; \
 	   $(if $(DMG_PAL),echo '#define GAME_DMG_PAL "$(subst ",,$(DMG_PAL))"   /* cores do jogo de Game Boy original: fundo; sprites 0; sprites 1; RGB555 hexadecimal dos tons 0 a 3 */';) \
-	   $(if $(SYS_GEN),echo '#define GAME_GEN "$(SYS_GEN)"                 /* geração do jogo: só jogos da mesma geração se conectam (link.h) */'; \
-	   echo '#define GAME_LINK_WINDOW $(SYS_LINK_WINDOW)            /* janela W do sincronismo */';) \
+	   $(if $(SYS_GEN),echo '#define GAME_GEN "$(GAME_GEN_VAL)"                 /* geração do jogo: só jogos da mesma geração se conectam (link.h) */'; \
+	   echo '#define GAME_LINK_WINDOW $(GAME_WINDOW_VAL)            /* janela W do sincronismo */';) \
 	 } > $@
 
 # ---- o jogo ----

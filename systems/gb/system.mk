@@ -1,5 +1,5 @@
-# Game Boy: Red, Blue, Yellow (motor DMG; o modo Color é o sistema gbc).
-SYS_REF            := Yellow
+# Game Boy: Red, Blue (motor DMG; o modo Color é o sistema gbc). O Yellow roda no motor gbc, mas conecta nesta geração (LINK_SYSTEM=gb no game.conf dele).
+SYS_REF            := Red
 SYS_GEN            := gb1          # geração: só jogos da mesma geração se conectam (link.h)
 SYS_LINK_WINDOW    := 2048u        # janela W do sincronismo: ciclos de 4,19 MHz
 SYS_INPUT_TEST    := common/tests/input_test_gb.c   # o mesmo teste de controles, menu e configurações para os dois

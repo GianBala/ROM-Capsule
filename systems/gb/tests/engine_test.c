@@ -310,13 +310,13 @@ int main(void) {
   gb_tick(&g, 1); CHECK(R(0xFF44) == 153, "...pelos 8 primeiros pontos");
   gb_tick(&g, 1); CHECK(R(0xFF44) == 0 && g.ppu_mode == 1, "...e depois lê 0 enquanto o VBlank ainda dura");
   gb_tick(&g, 112); CHECK(g.ppu_phase == 0 && g.ppu_mode == 2 && R(0xFF44) == 0, "a linha 0 começa 448 pontos depois");
-  /* cores: o jogo de referência dos testes (Yellow) usa a paleta do Pikachu em tudo (branco, amarelo, vermelho, preto); fundo, sprites 0 e sprites 1 têm cada um a sua paleta */
+  /* cores: o jogo de referência dos testes (Red) pinta o fundo e os sprites 1 de rosa e vinho e os sprites 0 de verde; fundo, sprites 0 e sprites 1 têm cada um a sua paleta */
   {
     static GB cg;
     static const uint8_t IDLE[] = {0x18, 0xFE};
     load_prog(&cg, IDLE, sizeof IDLE, "cor");
-    CHECK(cg.shade[0][0] == 0xFFFFFFFF && cg.shade[0][1] == 0xFFFFFF00 && cg.shade[0][2] == 0xFFFF0000 && cg.shade[0][3] == 0xFF000000, "o GAME_DMG_PAL do jogo vira as cores do fundo (RGB555 de 5 para 8 bits)");
-    CHECK(cg.shade[1][1] == 0xFFFFFF00 && cg.shade[2][2] == 0xFFFF0000, "...e dos sprites 0 e 1");
+    CHECK(cg.shade[0][0] == 0xFFFFFFFF && cg.shade[0][1] == 0xFFFF8484 && cg.shade[0][2] == 0xFF943939 && cg.shade[0][3] == 0xFF000000, "o GAME_DMG_PAL do jogo vira as cores do fundo (RGB555 de 5 para 8 bits)");
+    CHECK(cg.shade[1][1] == 0xFF7BFF31 && cg.shade[1][2] == 0xFF008400 && cg.shade[2][1] == 0xFFFF8484 && cg.shade[2][2] == 0xFF943939, "...e dos sprites 0 e 1");
     for (int p = 0; p < 3; p++) for (int i = 0; i < 4; i++) cg.shade[p][i] = 0xFF000000u | (p + 1) << 16 | i; /* paletas distintas, para ver qual o desenho escolhe */
     memset(cg.vram, 0xFF, 16); cg.oam[0] = 16; cg.oam[1] = 8; cg.oam[2] = 0; cg.oam[3] = 0;
     gb_write(&cg, 0xFF40, 0x00); gb_write(&cg, 0xFF47, 0xE4); gb_write(&cg, 0xFF48, 0xE4); gb_write(&cg, 0xFF49, 0xE4); gb_write(&cg, 0xFF40, 0x93);

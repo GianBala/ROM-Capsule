@@ -7,7 +7,7 @@ nem verificáveis aqui, e o código foi removido.
 ## Como usar
 
 1. Abra um jogo e, noutra janela, abra o mesmo jogo com `--perfil 2` (no AppImage: botão direito no ícone, "Abrir perfil 2"). Cada perfil
-   tem o seu save. Também funciona com dois jogos diferentes da mesma geração: **Red↔Blue e Red↔Yellow foram trocados de verdade na tela** (12/11/2026); nos outros
+   tem o seu save. Também funciona com dois jogos diferentes da mesma geração: **Red↔Blue, Red↔Yellow, Blue↔Yellow e Yellow↔Yellow foram trocados de verdade na tela** (12/11/2026); nos outros
    pares só a conexão foi medida (ver [Verificação](#verificação)).
 2. A conexão vem **desligada**: nas duas janelas, abra o menu (Esc) e ligue "Cabo link" (a escolha fica gravada em `settings.cfg`; ou abra com `--link`). Ligada, o título da janela mostra o
    estado: "aguardando outro jogo" ou "conectado com <jogo>"; desligada, não aparece aviso nenhum.
@@ -74,8 +74,11 @@ A geração do link vem do **sistema**, então ele herdaria a `gb2` e deixaria d
   (`cenas/implantar_grupo_gen1.py`); a RAM do Yellow tem deslocamento de −1 em relação à do Red (`wd71a` em `D719`, `wd732` em `D731`, a Pokédex no bit 5 de `D74A`; medido pelo voo). O
   nome do treinador original e o apelido não foram implantados nem conferidos (no Yellow esses blocos não ficam no mesmo deslocamento). O menu do Cable Club do Yellow tem uma opção
   a mais (COLOSSEUM2).
-- **Não verificado:** a troca de Pokémon **na tela** entre Blue e Yellow e entre dois Yellow, a Time Capsule, a segunda geração (Gold, Silver, Crystal) e o GBA. O que sustenta
-  que funcionam é o serial idêntico, a troca de bytes acima e a conexão medida; Red↔Blue e Red↔Yellow provam o fluxo inteiro da primeira geração nos dois motores (Game Boy e Color).
+- **Blue↔Yellow e Yellow↔Yellow, na tela (12/11/2026):** `cenas/troca_par_gb1.sh` roda só a etapa da troca para dois saves já parados diante da atendente e confere por comparação com o que cada um
+  tinha antes. Blue (Squirtle, ID `165F`) com Yellow (Bulbasaur, ID `1234`, um segundo Yellow montado com `YESP=99 YID=1234 troca_gb1.sh Yellow`) e Yellow (Squirtle, `165F`) com esse
+  segundo Yellow: espécie e ID do treinador original do primeiro Pokémon trocados nos dois sentidos, `TROCA CONFERIDA` nos dois pares (uma execução de cada).
+- **Não verificado:** a troca de Pokémon **na tela** pela Time Capsule, na segunda geração (Gold, Silver, Crystal) e no GBA. O que sustenta que funcionam é o serial idêntico, a troca de
+  bytes acima e a conexão medida; os quatro pares medidos da primeira geração (Red↔Blue, Red↔Yellow, Blue↔Yellow e Yellow↔Yellow) provam o fluxo inteiro nos dois motores (Game Boy e Color).
 
 **Mensagens.** Tamanho fixo (`LinkMsg`, para o `SOCK_SEQPACKET` preservar as fronteiras; qualquer outro tamanho derruba a conexão), com
 magia `PKLN` e versão 1. Tipos: `HELLO` (nome do jogo e perfil), `TIME`, `PAUSE`, `RESUME`, `BYE`, `BUSY`; a partir de 16, mensagens do

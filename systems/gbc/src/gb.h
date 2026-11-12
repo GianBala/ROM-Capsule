@@ -83,7 +83,8 @@ typedef struct GB {
   bool dbl;           /* velocidade dupla (KEY1) */
   uint8_t vbk, svbk;  /* banco de VRAM (0-1) e de WRAM (0-7; 0 = 1) */
   uint8_t bgpal[64], objpal[64], bcps, ocps; /* paletas Color: 8 paletas de 4 cores RGB555 */
-  uint16_t hdma_src, hdma_dst;
+  uint16_t hdma_src, hdma_dst; /* hdma_dst: 13 bits do destino na VRAM; o bit 13 liga depois de passar de 9FFF com o bit 5 de HDMA3 ligado e descarta o resto */
+  bool hdma_hi;       /* o bit 5 de HDMA3 (ignorado no endereço inicial) decide o que acontece quando o destino passa de 9FFF */
   uint8_t hdma_len;   /* blocos de 16 bytes que faltam, menos 1 (os 7 bits baixos de FF55; 0x7F depois de acabar) */
   bool hdma_on;       /* transferência de HBlank em andamento */
   int stall;          /* ciclos de máquina em que a CPU ficou parada por DMA (HDMA/GDMA) */

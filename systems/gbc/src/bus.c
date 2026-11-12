@@ -115,7 +115,7 @@ bool gb_load(GB *g, const char *rom_path, const char *sav_path) {
   g->sp = 0xFFFE;
   if (g->cgb) { /* estado depois da BIOS do Game Boy Color: A = 0x11 é como o jogo sabe que está num Color */
     g->r[7] = 0x11; g->f = 0x80; g->hdma_len = 0x7F; g->bcps = 0x80;
-    g->hdma_src = 0xFFF0; g->hdma_dst = 0x1FF0; /* HDMA1 a HDMA4 valem 0xFF depois da BIOS (como o mGBA; o aparelho não documenta): um GDMA sem origem nem destino programados lê de FFF0 e grava em 9FF0 */
+    g->hdma_src = 0xFFF0; g->hdma_dst = 0x1FF0; g->hdma_hi = true; /* HDMA1 a HDMA4 valem 0xFF depois da BIOS (como o mGBA; o aparelho não documenta): um GDMA sem origem nem destino programados lê de FFF0 e grava em 9FF0 */
     g->r[0] = 0x00; g->r[1] = 0x00; g->r[2] = 0xFF; g->r[3] = 0x56; g->r[4] = 0x00; g->r[5] = 0x0D;
     for (int i = 0; i < 64; i += 2) { g->bgpal[i] = g->objpal[i] = 0xFF; g->bgpal[i + 1] = g->objpal[i + 1] = 0x7F; } /* branco */
   } else { /* estado depois da BIOS do Game Boy original */
@@ -175,7 +175,7 @@ static void hdma_regs_write(GB *g, uint8_t reg, uint8_t v) {
   switch (reg) {
   case 0x51: g->hdma_src = v << 8 | (g->hdma_src & 0xFF); break;
   case 0x52: g->hdma_src = (g->hdma_src & 0xFF00) | (v & 0xF0); break;
-  case 0x53: g->hdma_dst = (v & 0x1F) << 8 | (g->hdma_dst & 0xFF); break;
+  case 0x53: g->hdma_dst = (v & 0x1F) << 8 | (g->hdma_dst & 0xFF); g->hdma_hi = v & 0x20; break;
   case 0x54: g->hdma_dst = (g->hdma_dst & 0x1F00) | (v & 0xF0); break;
   }
 }
@@ -192,8 +192,10 @@ static void hdma_byte(GB *g) {
   /* o DMA não lê a VRAM (o barramento dela está ocupado com a escrita): uma origem em 8000-9FFF entrega 0xFF (Gambatte dma_vram_read) */
   uint8_t v = (g->hdma_src & 0xE000) == 0x8000 ? 0xFF : gb_read(g, g->hdma_src);
   g->hdma_src++;
-  if (!((g->io[0x40] & 0x80) && ppu_vram_blocked(g, true))) g->vram[g->vbk * 0x2000 + (g->hdma_dst & 0x1FFF)] = v;
-  g->hdma_dst = (g->hdma_dst + 1) & 0x1FFF;
+  if (!(g->hdma_dst & 0x2000) && !((g->io[0x40] & 0x80) && ppu_vram_blocked(g, true))) g->vram[g->vbk * 0x2000 + (g->hdma_dst & 0x1FFF)] = v;
+  /* passar de 9FFF: com o bit 5 de HDMA3 desligado o destino volta para 8000; ligado, o resto do DMA se perde (Gambatte dma_dst_wrap_1 e _2) */
+  unsigned nd = (g->hdma_dst & 0x1FFF) + 1;
+  g->hdma_dst = nd > 0x1FFF ? (g->hdma_hi ? 0x2000 : 0) : (nd | (g->hdma_dst & 0x2000));
   g->hdma_left--;
 }
 

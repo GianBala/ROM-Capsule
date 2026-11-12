@@ -242,6 +242,20 @@ int main(void) {
   W(0xFF55, 0x00); gb_stall(&g);
   CHECK(R(0x9FF0) == 0x40 && R(0x9FFE) == 0x4E && R(0x9FFF) == 0x4F && R(0x8000) == 0, "GDMA sem origem nem destino programados copia FFF0-FFFF para 9FF0-9FFF (valor de repouso 0xFF)");
 
+  /* passar de 9FFF: o bit 5 de HDMA3, ignorado no endereço inicial, decide (Gambatte dma_dst_wrap_1 e _2, de aparelho real) */
+  load(0x00, 2, 0, true);
+  for (int i = 0; i < 32; i++) W(0xC000 + i, 0x10 + i);
+  W(0xFF51, 0xC0); W(0xFF52, 0x00); W(0xFF53, 0x1F); W(0xFF54, 0xF0); W(0xFF55, 0x01); gb_stall(&g);
+  CHECK(R(0x9FF0) == 0x10 && R(0x9FFF) == 0x1F && R(0x8000) == 0x20 && R(0x800F) == 0x2F, "GDMA de 32 bytes até 9FF0 com o bit 5 de HDMA3 desligado: depois de 9FFF o destino volta para 8000");
+  load(0x00, 2, 0, true);
+  for (int i = 0; i < 32; i++) W(0xC000 + i, 0x10 + i);
+  W(0xFF51, 0xC0); W(0xFF52, 0x00); W(0xFF53, 0x3F); W(0xFF54, 0xF0); W(0xFF55, 0x01); gb_stall(&g);
+  CHECK(R(0x9FF0) == 0x10 && R(0x9FFF) == 0x1F && R(0x8000) == 0 && R(0x800F) == 0, "...com o bit 5 ligado, o que passa de 9FFF se perde e 8000 fica como estava");
+  load(0x00, 2, 0, true);
+  for (int i = 0; i < 32; i++) W(0xC000 + i, 0x10 + i);
+  W(0xFF51, 0xC0); W(0xFF52, 0x00); W(0xFF55, 0x01); gb_stall(&g); /* destino em repouso: 9FF0 com HDMA3 = 0xFF */
+  CHECK(R(0x9FF0) == 0x10 && R(0x8000) == 0 && R(0x800F) == 0, "HDMA3 em repouso (0xFF) tem o bit 5 ligado: 32 bytes a partir de 9FF0 também não voltam para 8000");
+
   load(0x00, 2, 0, true);
   for (int i = 0; i < 16; i++) W(0xC000 + i, 0xA0 + i);
   W(0xFF51, 0xC0); W(0xFF52, 0x00); W(0xFF53, 0x00); W(0xFF54, 0x00);

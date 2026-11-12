@@ -52,7 +52,7 @@ if [ "$OUTRO" = Blue ]; then
   pos=$(fp Blue "$O/blue3.sav" "$O/blue4.sav" gb1_atendente.txt 7700 --poke 5500:D164:B1 --poke 5500:D16B:B1 --peek 6900:D35E:1 --peek 6900:D361:2); chkpos Blue "$pos"
 else
   fp Yellow - "$O/yellow1.sav" yellow_criar_gbc.txt 5900 || exit 2
-  IMP=$(python3 "$C/implantar_grupo_gen1.py" "$O/red4.sav" 2300 -1 --especie B1 --id 165F) || exit 2
+  IMP=$(python3 "$C/implantar_grupo_gen1.py" "$O/red4.sav" 2300 -1 --especie ${YESP:-B1} --id ${YID:-165F}) || exit 2
   pos=$(fp Yellow "$O/yellow1.sav" "$O/yellow4.sav" yellow_atendente.txt 7700 $IMP --peek 6900:D35D:1 --peek 6900:D360:2); chkpos Yellow "$pos"
 fi
 cp "$O/red4.sav" "$O/red.sav"; cp "$O/${o}4.sav" "$O/$o.sav"

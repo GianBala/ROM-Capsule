@@ -48,7 +48,9 @@ Classes:
 | Janela de verdade nos 20 jogos no Windows | Medir | **feito**: janela real, 240 quadros, `rc=0`, 59 a 60,5 quadros/s e fila de som com média de 43 ms, máxima de 50 ms e **0 falhas de som** em todos |
 | Salvar e continuar no Windows | Medir | **os 11 jogos de Game Boy, Color e GBA feitos** (`cenas/salvar_continuar.sh`, nas duas direções com o mGBA, telas 0,00%) **e HeartGold e SoulSilver** (`cenas/salvar_hgss.sh`, três combinações com o melonDS); falta repetir nos outros 7 jogos de DS (a matriz do Linux de 21/10/2026 já os cobre) |
 | Relógio dentro do jogo | Medir | **Silver, Emerald e Sapphire feitos**: com `--clock` o jogo mostra a hora configurada (Silver: Pokégear "MONDAY 9:30 PM"; Emerald e Sapphire: relógio do quarto 9:30 PM); o mGBA mostra o que o jogador acertou ("SUNDAY 10:04 AM"; 10:00 AM), diferença de projeto. **Ruby** (9:30 PM) e **Gold** (Pokégear "MONDAY 9:30 PM") também feitos, só do nosso lado; **Crystal** tentado e não concluído (a rota até a mãe difere) |
-| Batalha jogada (GBA e DS); Crystal 640/641 | Mitigar | **não feitos**: exigem roteiros longos e, nas batalhas, a igualdade do RNG nos dois lados |
+| Batalha jogada (GBA e DS) | Mitigar | **tentada no Emerald, não concluída**: a primeira batalha fica depois do quarto, do relógio, da cena da TV e da Route 101; a partir do save da sala a mãe **bloqueia a porta** até a visita ao quarto (`down` por 160 quadros só dispara a fala dela), então a rota passa pelo roteiro do relógio e ainda volta pela escada; o executor aceita 256 apertos (`--press`), o que obriga o `A` de 60 em 60 quadros. Nos dois lados a igualdade do RNG de combate segue sem prova. No DS não foi tentada |
+| Crystal 640/641 (caixa Boy/Girl) | Mitigar | **não feito** |
+| Troca jogada na tela entre jogos diferentes | Impossível aqui (dentro do limite) | a troca pede dois saves com Pokémon e a entrada no Cable Club, depois da primeira batalha e do primeiro Centro Pokémon: uma rota de milhares de quadros com encontros aleatórios; só a **conexão** foi verificada (14 pares) |
 
 ## Som
 

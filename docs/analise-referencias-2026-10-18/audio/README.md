@@ -10,4 +10,6 @@ Fluxo (Windows, MSYS2 MINGW64; no Linux é o mesmo sem as bibliotecas do Windows
 4. `aud_hp.py PASTA Jogo...` dá a razão de RMS **com o mesmo passa-altas de 28 Hz nos dois lados** (o guia exige; sem ele o DC do mGBA no GBA deixa o nosso 15% "mais baixo") e por banda (28 a 250 Hz, 250 a 2 kHz, 2 a 8 kHz, 8 a 20 kHz). Precisa de `numpy`.
 5. `docs/revisao-fidelidade-2026-10-18/aud_cmp.py NOSSO.raw REF.raw TAXA 60` dá a correlação do envelope e do espectro.
 
+6. `aud_wavcmp.py build/wav` compara, por jogo, o WAV nosso com o da referência: razão de RMS, correlação do envelope (50 ms, melhor deslocamento) e do espectro em 24 bandas (janelas de 0,5 s). Em 12/11/2026, nos 20 jogos: envelope de 0,91 a 0,99 e espectro médio de 0,85 a 0,996; só mede, não substitui ouvir.
+
 Resultados de 11/11/2026 em [conformidade-2026-11-11.md](../../conformidade-2026-11-11.md).

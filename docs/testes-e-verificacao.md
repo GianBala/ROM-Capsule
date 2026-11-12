@@ -216,7 +216,7 @@ Legenda: ✓ verificado; — não verificado; n/a não se aplica. "Introdução"
 
 | Jogo | AppImage | Introdução | Salvar e continuar | Batalha | Relógio igual ao PC | Troca | Imagem × referência |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Red | ✓ | ✓ | ✓ | — | n/a | ✓ | ✓ mGBA |
+| Red | ✓ | ✓ | ✓ | ✓ (rival, Windows 12/11/2026: 0,00% contra o mGBA) | n/a | ✓ | ✓ mGBA |
 | Blue | ✓ | ✓ | ✓ | — | n/a | — | ✓ mGBA |
 | Yellow | ✓ | ✓ | ✓ | — | n/a | — | ✓ mGBA (cinza, no motor do Game Boy); no motor do Color: título e menu 0,00% sem save, e **com** save a tela do CONTINUE difere (6,33%), a investigar |
 | Gold | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ mGBA |
@@ -232,7 +232,7 @@ Legenda: ✓ verificado; — não verificado; n/a não se aplica. "Introdução"
 | Platinum | ✓ | ✓ | ✓ (3 combinações com o melonDS) | — | — | n/a | ✓ melonDS |
 | HeartGold | ✓ | ✓ | ✓ (3 combinações com o melonDS) | — | — | n/a | ✓ melonDS |
 | SoulSilver | ✓ | ✓ | ✓ (3 combinações com o melonDS) | — | — | n/a | ✓ melonDS (F5 corrigido) |
-| Black | ✓ | ✓ | ✓ | — | — | n/a | ✓ melonDS (F2 corrigido) |
+| Black | ✓ | ✓ | ✓ (de novo no Windows: 3 combinações com o melonDS, 0,00%) | — | — | n/a | ✓ melonDS (F2 corrigido) |
 | White | ✓ | ✓ | ✓ (3 combinações com o melonDS; de novo no Windows, 0,00%) | ✓ roteiro (Cheren e Bianca; comparação inconclusiva: o RNG muda o HP) | — | n/a | ✓ melonDS (F2 corrigido) |
 | Black 2 | ✓ | ✓ | ✓ | — | — | n/a | ✓ melonDS (F2 corrigido) |
 | White 2 | ✓ | ✓ | ✓ (3 combinações com o melonDS) | — | — | n/a | ✓ melonDS (F2 corrigido) |

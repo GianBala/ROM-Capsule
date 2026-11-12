@@ -23,8 +23,10 @@ static inline void stat_edge(GB *g, bool before) {
 static void end_draw(GB *g);
 void ppu_stat_write(GB *g, uint8_t v) {
   /* uma escrita no STAT chega ao vídeo 1 ponto (Color) ou 2 pontos (original) depois do ponto em que o motor está: o desenho que acaba nesse intervalo já acabou, com a
-   * interrupção do modo 0 pedida pelo STAT de antes (testes m0enable e miscmstatirq do Gambatte) */
-  if ((g->io[LCDC] & 0x80) && g->ppu_phase == 1 && g->ppu_dot + (g->cgb ? 1 : 2) >= g->ppu_mode0_dot) end_draw(g);
+   * interrupção do modo 0 pedida pelo STAT de antes (testes m0enable e miscmstatirq do Gambatte). No Color em velocidade simples, desligar o bit do modo 0
+   * demora um passo de máquina inteiro (4 pontos) para valer: ligar, a velocidade dupla e o original ficam como acima (disable_scx*_2 do Gambatte) */
+  int late = g->cgb ? ((!g->dbl && (g->io[STAT] & 8) && !(v & 8)) ? 4 : 1) : 2;
+  if ((g->io[LCDC] & 0x80) && g->ppu_phase == 1 && g->ppu_dot + late >= g->ppu_mode0_dot) end_draw(g);
   bool before = stat_line(g);
   g->io[STAT] = v & 0x78;
   if (!(g->io[LCDC] & 0x80) || g->cgb) return;

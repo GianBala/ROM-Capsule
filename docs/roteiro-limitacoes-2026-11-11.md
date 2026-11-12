@@ -35,7 +35,7 @@ Classes:
 | --- | --- | --- |
 | 40 resultados que só o mGBA passa | Medir | a bateria **reproduz** os números do guia no Windows (Color 1.404, original 790); `dma_vram_read` corrigido (**1.405**, `b83d7ee`: origem em VRAM lê `0xFF`); sobram **39** |
 | `speedchange` 9, `halt` 12, `m0enable` 4, `lcd_offset` 3, `sound` 4, `cgbpal_m3` 2, `dma` 5 | Mitigar | **não corrigidos**: são bordas de sub-ciclo (o nosso núcleo anda em ciclos de máquina de 4 pontos); o APU do Color já deriva o sequenciador do bit do `DIV` e trata o "pular o primeiro passo" ao ligar; o que falta pede meio ciclo de máquina |
-| Mealybug Tearoom (ambos falham) | Mitigar | **não medido** nesta rodada (as ROMs estão no zip, mas ambos os renderizadores são por linha) |
+| Mealybug Tearoom (ambos falham) | Medir | **medido** (ROMs só na pasta de trabalho): nenhuma ROM do Color passa, nem no mGBA; original: nós 1 de 24, mGBA 0 de 24 (126.080 contra 159.926 pixels diferentes); Color C: 148.694 contra 124.589; Color D: 127.555 contra 101.604. Ambos são por linha; passar pede o PPU de FIFO de pixels |
 
 ## Verificações que só pediam as ROMs
 
@@ -46,7 +46,9 @@ Classes:
 | `--link` sem janela esperava 156 s (Windows) | Corrigir | **achado e corrigido** (`32608e1`): `link_wait_peer` com prazo em tempo real; um jogo sozinho sai em 10,1 s |
 | Aparência do ícone | Mitigar | **vista**: os 20 ícones (256×256) estão corretos e coerentes com o jogo; a aparência **na barra de tarefas do Windows** (o `.ico` do `.exe`) não foi vista |
 | Janela de verdade nos 20 jogos no Windows | Medir | **feito**: janela real, 240 quadros, `rc=0`, 59 a 60,5 quadros/s e fila de som com média de 43 ms, máxima de 50 ms e **0 falhas de som** em todos |
-| Salvar e continuar no Windows; relógio dentro do jogo (Silver, Sapphire, Emerald); batalha jogada (GBA e DS); Crystal 640/641 | Mitigar | **não feitos**: exigem roteiros de jogo (os existentes são do Linux) e, nas batalhas, a igualdade do RNG nos dois lados; ficam no trabalho futuro |
+| Salvar e continuar no Windows | Medir | **Red e Silver feitos** (`cenas/salvar_continuar.sh`, nas duas direções com o mGBA, telas 0,00%); falta repetir nos jogos de GBA e de DS (a matriz do Linux de 21/10/2026 já os cobre) |
+| Relógio dentro do jogo | Medir | **Silver feito**: com `--clock` a Pokégear mostra a hora configurada ("MONDAY 9:30 PM"); o mGBA mostra o que o jogador acertou ("SUNDAY 10:04 AM"), diferença de projeto. Sapphire e Emerald **não feitos** |
+| Batalha jogada (GBA e DS); Crystal 640/641 | Mitigar | **não feitos**: exigem roteiros longos e, nas batalhas, a igualdade do RNG nos dois lados |
 
 ## Som
 

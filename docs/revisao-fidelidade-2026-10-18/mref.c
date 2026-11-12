@@ -29,12 +29,13 @@ static int keymask(const char *n, bool gba) {
 }
 static void write_ppm(const char *p, const unsigned char *rgb, int w, int h) { FILE *f = fopen(p, "wb"); fprintf(f, "P6\n%d %d\n255\n", w, h); fwrite(rgb, 1, (size_t)w * h * 3, f); fclose(f); }
 int main(int argc, char **argv) {
-  const char *rom = argv[1], *save = NULL, *dump = NULL, *audio = NULL; FILE *af = NULL; int frames = 0, win = 6; bool dmg = false;
+  const char *rom = argv[1], *save = NULL, *dump = NULL, *audio = NULL; FILE *af = NULL; int frames = 0, win = 6; bool dmg = false; long long clock_s = -1;
   Press press[1024]; int np = 0; Cmp cmp[256]; int nc = 0; Mem mem[16]; int nm = 0;
   for (int i = 2; i < argc; i++) {
     if (!strcmp(argv[i], "--save")) save = argv[++i];
     else if (!strcmp(argv[i], "--audio")) audio = argv[++i];
     else if (!strcmp(argv[i], "--dmg")) dmg = true;
+    else if (!strcmp(argv[i], "--clock")) clock_s = atoll(argv[++i]); /* relógio fixo do console, em segundos desde 1970 (hora local do computador não entra) */
     else if (!strcmp(argv[i], "--frames")) frames = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--win")) win = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--dump")) dump = argv[++i];
@@ -45,6 +46,7 @@ int main(int argc, char **argv) {
   static struct mLogger nolog = { .log = nolog_f }; mLogSetDefaultLogger(&nolog);
   struct mCore *core = mCoreFind(rom); if (!core) { fprintf(stderr, "mCoreFind falhou\n"); return 2; }
   core->init(core); mCoreInitConfig(core, NULL);
+  if (clock_s >= 0) { core->rtc.override = RTC_FIXED; core->rtc.value = clock_s * 1000LL; } /* o init já ligou a fonte genérica ao GB e ao GBA */
   if (dmg) { mCoreConfigSetValue(&core->config, "gb.model", "DMG"); mCoreConfigSetValue(&core->config, "sgb.model", "DMG"); mCoreConfigSetValue(&core->config, "cgb.model", "DMG"); mCoreConfigSetValue(&core->config, "cgb.hybridModel", "DMG"); mCoreConfigSetValue(&core->config, "cgb.sgbModel", "DMG"); }
   mCoreConfigSetValue(&core->config, "volume", "256"); mCoreConfigSetValue(&core->config, "mute", "0");
   mCoreConfigSetValue(&core->config, "useBios", "0"); mCoreConfigSetValue(&core->config, "skipBios", "1");

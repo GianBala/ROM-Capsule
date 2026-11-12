@@ -19,6 +19,10 @@ Foram feitos para ficar numa pasta `fid/` ao lado de `ref/` (mGBA, com `mref`) e
 | `salvar_continuar.sh JOGO gb\|gbc\|gba ARQ_CRIAR N ARQ_CONTINUAR N "QUADROS"` | Game Boy, Color e GBA: cada motor **cria o save pelo menu do jogo** com o mesmo roteiro, e o nosso jogo continua nos dois saves; compara a tela com a do mGBA lendo o mesmo save. Precisa de `SCR` (com `ref/mref` ou `ref/mref.exe`); grava em `WORK` (padrão `build/cenas`) |
 | `roteiros/` | entradas calibradas: `red_criar.txt` (5.500 quadros) e `red_continuar.txt` (2.000; capturas 1250, 1400, 1650); `silver_criar.txt` (5.600) e `silver_continuar.txt` (1.500; capturas 900, 1100); `silver_pokegear.txt` continua o save do Silver, desce a escada, ouve a mãe e abre a Pokégear (capturar em 5050; `--clock` entra junto) |
 
+| `roteiros/emerald_*.txt` | Emerald: `emerald_criar.txt` (12.600 quadros; só 161 apertos, abaixo do limite de 256, porque o `A` vai de 60 em 60 quadros; **pare o `A` antes do caminhão**, onde ele aciona as caixas em laço) cria o save na sala; `emerald_continuar.txt` (1.800; capturas 500 a 1500); `emerald_relogio.txt` continua o save, sobe a escada, acerta o relógio de parede e o reabre (capturar em 5500; use `--clock 2026-03-02T21:30` no nosso jogo e `mref --clock 1772497800` no mGBA) |
+
+O `mref` ganhou `--clock SEGUNDOS` (relógio fixo do console, `RTC_FIXED`, em segundos desde 1970): sem ele o mGBA lê a hora do computador e duas execuções nunca coincidem.
+
 Red, Blue e Yellow agora saem **coloridos** (paleta do Color pelo título); o `cmp_game.sh` liga `POKE_DMG_GRAY=1` no nosso lado para comparar em tons de cinza com o mGBA do modo DMG (o `walkcmp.sh` usa o `cmp_game.sh`). Outras ferramentas que rodam o jogo do Game Boy original contra o mGBA devem fazer o mesmo.
 
 **Nunca aponte para os saves reais**: sempre uma cópia (`SAVE=`). Rode `make all-games` antes, para o binário ser o do código atual.

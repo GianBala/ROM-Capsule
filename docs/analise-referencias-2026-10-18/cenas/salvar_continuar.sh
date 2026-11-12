@@ -4,6 +4,7 @@
 # 1) cada motor cria o save pelo menu do jogo com o MESMO roteiro (nosso e mGBA);
 # 2) cada save é continuado nas duas combinações (nosso lê o nosso e o do mGBA);
 # 3) compara a tela do nosso jogo com o mGBA lendo o mesmo save (melhor quadro numa janela de ±120, GBA ±150).
+# JANELA=0 compara o quadro EXATO (e o --dump grava o quadro exato do mGBA); a janela padrão (120, GBA 150) esconde diferenças de poucos quadros.
 # Precisa de SCR (a pasta com ref/mref ou ref/mref.exe) e grava em WORK (padrão build/cenas/JOGO). Só cópias: nunca o save real.
 # Windows (MSYS2): os caminhos que vão para executáveis nativos passam por cygpath -m e MSYS2_ARG_CONV_EXCL='*'.
 set -u
@@ -14,7 +15,7 @@ G=$1; S=$2; CR=$(cat "$3"); NCR=$4; CO=$(cat "$5"); NCO=$6; SHOTS=$7
 MREF="$SCR/ref/mref"; [ -x "$MREF.exe" ] && MREF="$MREF.exe"
 O=${WORK:-build/cenas}/$G; mkdir -p "$O"; rm -f "${O:?}"/*
 OW=$(pm "$O"); . "Pokemon-$G/game.conf"; ROMP="Pokemon-$G/rom/$ROM"
-DM=""; [ "$S" = gb ] && DM="--dmg"; WIN=120; [ "$S" = gba ] && WIN=150
+DM=""; [ "$S" = gb ] && DM="--dmg"; WIN=${JANELA:-120}; [ "$S" = gba ] && WIN=${JANELA:-150}
 export POKE_DMG_GRAY=1
 # 1) criar
 timeout 900 "Pokemon-$G/build/$BIN" "$ROMP" --headless --frames "$NCR" --save "$OW/ours.sav" --config "$OW/o.cfg" $CR > "$O/o_create.log" 2>&1; echo "criar (nosso): rc=$?"

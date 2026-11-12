@@ -227,7 +227,7 @@ Legenda: ✓ verificado; — não verificado; n/a não se aplica. "Introdução"
 | Ruby | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ mGBA |
 | Sapphire | ✓ | ✓ | ✓ | — | ✓ (relógio do quarto, 11/11/2026) | — | ✓ mGBA |
 | Emerald | ✓ | ✓ | ✓ | — | ✓ (relógio do quarto, 11/11/2026) | — | ✓ mGBA |
-| Diamond | ✓ | ✓ | ✓ | — | ✓ | n/a | ✓ melonDS (F5 corrigido) |
+| Diamond | ✓ | ✓ | ✓ (de novo no Windows: 3 combinações com o melonDS, 0,00% a 0,17%) | — | ✓ | n/a | ✓ melonDS (F5 corrigido) |
 | Pearl | ✓ | ✓ | ✓ (save antigo) | — | — | n/a | ✓ melonDS |
 | Platinum | ✓ | ✓ | ✓ (3 combinações com o melonDS) | — | — | n/a | ✓ melonDS |
 | HeartGold | ✓ | ✓ | ✓ (3 combinações com o melonDS) | — | — | n/a | ✓ melonDS |

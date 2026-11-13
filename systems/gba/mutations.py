@@ -75,4 +75,8 @@ M = [
  ('bios-fatia-ignora-interrupcao', 'src/bus.c', 'g->cpsr == g->bios_ret_cpsr && !cpu_irq_pending(g)) {', 'g->cpsr == g->bios_ret_cpsr) {'),
  ('bios-custo-perdido', 'src/bus.c', '      g->bios_busy -= c;', '      g->bios_busy = 0;'),
  ('bios-custo-repetido', 'src/bus.c', '      g->bios_busy -= c;', '      g->bios_busy -= c / 2;'),
+ ('turbo-pula-sem-afim', 'src/ppu.c', '    affine_step(g, dc);\n    for (int b = 0; b < 4; b++) { if (g->bg_wait[b]) g->bg_wait[b]--; else if (g->bg_reen[b]) g->bg_reen[b]--; }\n    return;\n', '    for (int b = 0; b < 4; b++) { if (g->bg_wait[b]) g->bg_wait[b]--; else if (g->bg_reen[b]) g->bg_reen[b]--; }\n    return;\n'),
+ ('turbo-pula-sem-espera', 'src/ppu.c', '    affine_step(g, dc);\n    for (int b = 0; b < 4; b++) { if (g->bg_wait[b]) g->bg_wait[b]--; else if (g->bg_reen[b]) g->bg_reen[b]--; }\n    return;\n', '    affine_step(g, dc);\n    return;\n'),
+ ('turbo-pula-compoe', 'src/ppu.c', 'if (g->skip_draw) {', 'if (0) {'),
+ ('turbo-pula-sempre', 'src/ppu.c', 'if (g->skip_draw) {', 'if (1) {'),
 ]

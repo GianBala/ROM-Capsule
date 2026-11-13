@@ -139,6 +139,17 @@ void speed_hud(double spd, char *out, size_t n) {
   snprintf(out, n, "%s %s", spd < 1 ? "<<" : ">>", t);
 }
 
+void speed_hud_real(double spd, double got, char *out, size_t n) {
+  if (isinf(spd)) {
+    if (isfinite(got)) snprintf(out, n, ">> M\xc3\xa1x (%.1fx)", got);
+    else speed_hud(spd, out, n);
+  } else if (spd > 1.0 && got < 0.9 * spd) {
+    char t[24];
+    turbo_speed_label(spd, t, sizeof t);
+    snprintf(out, n, ">> %.1fx (pedido %s)", got, t);
+  } else speed_hud(spd, out, n);
+}
+
 /* Volume do jogo, aplicado no áudio do APU antes de qualquer reamostragem. */
 void apply_volume(int16_t *buf, int frames, int volume) {
   if (volume >= 100) return;

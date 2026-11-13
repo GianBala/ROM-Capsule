@@ -145,4 +145,16 @@ M = [
  ('janela-so-acelerada', 'src/view.c', 'SDL_CreateRenderer(win, -1, 0)', 'SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED)'),
  ('save-trava-sem-aviso', 'src/sys.c', 'if (fd < 0) { savefile_lock_failed(n->warn, sizeof n->warn, n->sav_path, errno); return true; }', 'if (fd < 0) return true;'),
  ('nds-reiniciar-nao-recarrega', 'src/main.c', 'if (!restart_machine(g, rom, sav, &applied, &cfg.clock)) running = false;', 'if (0) running = false;'),
-]
+ ('turbo-3d-sempre-renderiza', 'src/gpu3d.c', 'if (!n->defer_3d || n->next_draw || n->cap_recent) g3_render(n);', 'if (1) g3_render(n);'),
+ ('turbo-3d-nunca-renderiza', 'src/gpu3d.c', 'if (!n->defer_3d || n->next_draw || n->cap_recent) g3_render(n);', 'if (!n->defer_3d) g3_render(n);'),
+ ('turbo-3d-sem-captura', 'src/gpu3d.c', 'if (!n->defer_3d || n->next_draw || n->cap_recent) g3_render(n);', 'if (!n->defer_3d || n->next_draw) g3_render(n);'),
+ ('turbo-3d-pulado-imagem-valida', 'src/gpu3d.c', 'else { n->fb3d_valid = false; n->fb3d_stale = true; }', 'else { n->fb3d_stale = true; }'),
+ ('turbo-3d-pulado-sem-marca', 'src/gpu3d.c', 'else { n->fb3d_valid = false; n->fb3d_stale = true; }', 'else { n->fb3d_valid = false; }'),
+ ('turbo-3d-marca-nao-limpa', 'src/gpu3d.c', '  n->fb3d_stale = false;\n', ''),
+ ('turbo-captura-prazo-nao-corre', 'src/gpu3d.c', '  if (n->cap_recent) n->cap_recent--;\n', ''),
+ ('turbo-2d-sem-janela', 'src/ppu.c', '  bool w0 = g.dispcnt & 0x2000, w1 = g.dispcnt & 0x4000, wo = g.dispcnt & 0x8000;\n  if (!(w0 || w1 || wo)) return;\n', '  bool w0 = g.dispcnt & 0x2000, w1 = g.dispcnt & 0x4000, wo = g.dispcnt & 0x8000;\n  return;\n'),
+ ('turbo-2d-sem-pular', 'src/ppu.c', 'if (ppu_skipping(n)) {', 'if (0) {'),
+ ('turbo-2d-pula-sempre', 'src/ppu.c', 'if (ppu_skipping(n)) {', 'if (1) {'),
+ ('turbo-2d-pula-com-captura', 'src/nds.h', ' && !(n->dispcapcnt & 0x80000000u); }', '; }'),
+ ('turbo-2d-pula-captura-recente', 'src/nds.h', 'return n->skip_draw && !n->cap_recent && ', 'return n->skip_draw && '),
+ ('turbo-2d-captura-sem-prazo', 'src/ppu.c', '    if (n->dispcapcnt & 0x80000000) n->cap_recent = 300;\n', ''),]

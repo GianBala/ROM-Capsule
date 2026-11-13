@@ -19,6 +19,7 @@ typedef GBA Machine;
 static inline bool m_load(Machine *g, const char *rom, const char *sav) { return gba_load(g, rom, sav); }
 static inline void m_free(Machine *g) { gba_free(g); }
 static inline void m_run_frame(Machine *g) { gba_run_frame(g); }
+static inline void m_set_draw(Machine *g, bool on) { g->skip_draw = !on; } /* antes do quadro: false = não será apresentado, não precisa compor a imagem */
 static inline uint64_t m_ticks(const Machine *g) { return g->cycles; } /* tempo do aparelho, para a conexão entre janelas */
 static inline void m_set_buttons(Machine *g, Buttons want) { gba_set_keys(g, want); }
 static inline void m_save(Machine *g) { gba_save(g); }

@@ -24,6 +24,8 @@ Buttons pad_poll(const Settings *s, bool *turbo); /* botões apertados em qualqu
 bool turbo_update(bool toggle, bool down, bool *was_down, bool on);
 double speed_factor(const Settings *s, bool turbo_on); /* 1 sem turbo, INFINITY = sem limite */
 void speed_hud(double spd, char *out, size_t n);
+/* O mesmo indicador, com a verdade: got = o que o motor alcança neste computador (pace_speed). Se for menos que o pedido: ">> 2.1x (pedido 4.0x)"; em "Máx": ">> Máx (38.2x)". */
+void speed_hud_real(double spd, double got, char *out, size_t n);
 void apply_volume(int16_t *buf, int frames, int volume);
 int make_beep(int16_t *out, int max_frames, int volume); /* bipe de 100 ms no volume escolhido; devolve os quadros estéreo escritos */
 

@@ -19,6 +19,7 @@ typedef GB Machine;
 static inline bool m_load(Machine *g, const char *rom, const char *sav) { return gb_load(g, rom, sav); }
 static inline void m_free(Machine *g) { gb_free(g); }
 static inline void m_run_frame(Machine *g) { gb_run_frame(g); }
+static inline void m_set_draw(Machine *g, bool on) { (void)g; (void)on; } /* o Game Boy é tão rápido que desenhar todo quadro não pesa */
 static inline uint64_t m_ticks(const Machine *g) { return g->dots; } /* tempo do aparelho, para a conexão entre janelas */
 static inline void m_set_buttons(Machine *g, Buttons want) {
   for (int b = 0; b < 8; b++) {

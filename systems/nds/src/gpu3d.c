@@ -1521,12 +1521,14 @@ void g3_render(NDS *n) {
   final_pass(g, 191);
   for (int y = 0; y < 192; y++) memcpy(&n->fb3d[y * 256], &cbuf[FIRSTPX + y * SW], 256 * sizeof(uint32_t));
   n->fb3d_valid = true;
+  n->fb3d_stale = false;
 }
 
 /* No VBlank: se houve SWAP_BUFFERS a lista montada passa a ser a renderizada (opacos primeiro, depois os translúcidos; cada grupo em ordem
  * estável pela chave Y, a não ser que o troca-buffers peça a ordem manual dos translúcidos); os registradores são copiados na hora. */
 void g3_vblank(NDS *n) {
   Gpu3D *g = &n->g3;
+  if (n->cap_recent) n->cap_recent--;
   if (!(n->powcnt1 & 0x0C)) { g->swap_pending = false; return; }
   uint32_t dcnt = g->disp3dcnt & 0x4FFF;
   bool regs_same = g->rdisp == dcnt && g->ralpha_ref == (uint32_t)((dcnt & 4) ? g->alpha_ref : 0) && g->rclear_color == g->clear_color &&
@@ -1569,5 +1571,6 @@ void g3_vblank(NDS *n) {
   memcpy(g->rfog_table, g->fog_table, 32);
   memcpy(g->rtoon, g->toon, 64);
   memcpy(g->redge, g->edge, 16);
-  g3_render(n);
+  if (!n->defer_3d || n->next_draw || n->cap_recent) g3_render(n);
+  else { n->fb3d_valid = false; n->fb3d_stale = true; } /* ninguém verá o quadro seguinte: não renderiza, e o próximo VBlank não pode achar que a imagem de antes serve */
 }

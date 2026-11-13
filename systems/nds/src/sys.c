@@ -365,8 +365,10 @@ static void ev_hblank(NDS *n) {
   ppu_latch_dispcnt(n);
   ppu_update_windows(n, n->line);
   if (n->line < SCREEN_H) ppu_render_line(n, n->line);
-  if (n->line < SCREEN_H - 1) ppu_prerender_objs(n, n->line + 1);
-  else if (n->line == LINES - 1) ppu_prerender_objs(n, 0);
+  if (!ppu_skipping(n)) { /* quadro sem imagem: os objetos da próxima linha também não são desenhados */
+    if (n->line < SCREEN_H - 1) ppu_prerender_objs(n, n->line + 1);
+    else if (n->line == LINES - 1) ppu_prerender_objs(n, 0);
+  }
   if (n->line < SCREEN_H) dma_trigger(n, 0, 2);
 }
 
@@ -412,8 +414,15 @@ static void run_slice(NDS *n) {
   }
 }
 
+void nds_set_draw(NDS *n, bool on, bool next) {
+  n->defer_3d = true;
+  n->skip_draw = !on;
+  n->next_draw = next;
+}
+
 void nds_run_frame(NDS *n) {
   n->frame_ready = false;
+  if (n->fb3d_stale && !n->skip_draw) g3_render(n); /* quadro desenhado depois de um 3D pulado (depois de uma pausa, por exemplo): renderiza antes de rodar */
   while (!n->frame_ready && !n->reset_requested) run_slice(n);
 }
 

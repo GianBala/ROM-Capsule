@@ -34,6 +34,17 @@ static void write_ppm(const Machine *g, const char *path) {
 typedef struct { int frame, hold; Buttons mask; } Press;
 typedef struct { int frame; const char *path; } Shot;
 
+/* --press também vale na janela (para testar o turbo, o salvamento e o ritmo com jogos de verdade): o aperto vale pelo quadro do jogo, não pelo relógio, então sai igual em qualquer velocidade. */
+static Press *g_press;
+static int g_npress;
+static Buttons scripted_keys(unsigned long frame) {
+  Buttons k = 0;
+  for (int i = 0; i < g_npress; i++) if (frame >= (unsigned long)g_press[i].frame && frame < (unsigned long)(g_press[i].frame + g_press[i].hold)) k |= g_press[i].mask;
+  return k;
+}
+
+static int g_draw_every; /* --draw-every N (só com --headless): compõe a imagem de 1 quadro a cada N, e dos quadros de --shot; os outros só mantêm o estado (para testar o turbo) */
+
 static bool g_dead; /* o reinício não conseguiu carregar de novo: o motor está vazio e ninguém deve liberá-lo outra vez */
 static bool restart_machine(Machine *g, const char *rom, const char *sav, ClockCfg *applied, const ClockCfg *want, bool link_wanted);
 
@@ -50,6 +61,11 @@ static int headless(Machine *g, int frames, Press *p, int np, Shot *s, int ns, c
       if (f == p[i].frame + p[i].hold) keys &= ~p[i].mask;
     }
     m_set_buttons(g, keys);
+    if (g_draw_every > 1) {
+      bool d = (f + 1) % g_draw_every == 0;
+      for (int i = 0; i < ns; i++) if (f == s[i].frame) d = true;
+      m_set_draw(g, d);
+    }
     m_run_frame(g);
     if (g->link.enabled) { /* conexão no modo sem janela (testes): enquanto o par não chega ao tempo permitido, espera e continua o mesmo quadro */
       link_poll(&g->link, m_ticks(g));
@@ -261,11 +277,12 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
     bool pad_turbo;
     Buttons pm = pad_poll(&cfg, &pad_turbo);
     blocked &= pm;
-    m_set_buttons(g, kb | (pm & ~blocked));
+    m_set_buttons(g, kb | scripted_keys(nframes) | (pm & ~blocked));
     turbo_on = turbo_update(cfg.turbo_toggle, kb_turbo || pad_turbo, &turbo_was_down, turbo_on);
     double spd = link_connected(lk) ? 1.0 : speed_factor(&cfg, turbo_on); /* conectado, o turbo fica de fora: o outro jogo não acompanharia */
     view_set_vsync(&view, vsync_effective(&cfg) && spd == 1.0); /* o vsync só vale na velocidade normal: fora dela a apresentação é limitada por tempo (pace.h) */
 
+    m_set_draw(g, pace_draw_next(&pace, spd, NULL)); /* o que o monitor não mostraria nem é composto */
     m_run_frame(g);
     if (g->link_waiting) { /* o par ainda não chegou ao tempo que a janela permite: espera um instante sem contar nem desenhar o quadro */
       static Uint32 last_draw;
@@ -283,8 +300,8 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
     if (pace_present_due(&pace, spd)) {
       draw_game(&view, tex, g, &cfg, ww, wh);
       if (spd != 1.0 && menu_ok) {
-        char hud[32];
-        speed_hud(spd, hud, sizeof hud);
+        char hud[40];
+        speed_hud_real(spd, pace_speed(&pace), hud, sizeof hud);
         hud_draw(ren, &menu, hud, ww, wh);
       }
       link_overlay(win, ren, &menu, menu_ok, lk, ww, wh);
@@ -319,6 +336,7 @@ static void usage(void) {
           "--speed N|max: roda sempre na velocidade N (0.05 a 1000) ou o mais rapido possivel, so nesta sessao (para medir o turbo).\n"
           "--perfil N (1 a 4): outro save, para abrir duas copias do mesmo jogo ao mesmo tempo (ex.: trocar Pokemon entre elas).\n"
           "--clock AAAA-MM-DDTHH:MM: relogio do console so nesta sessao (nao vai para o arquivo; no Game Boy Color muda o contador do save).\n"
+          "--draw-every N (so com --headless): compoe a imagem de 1 quadro a cada N (e dos de --shot); os outros so mantem o estado, como o turbo faz (para testar).\n"
           "--restart FRAME (so com --headless): reinicia o jogo nesse quadro, como o item \"Reiniciar o jogo\" do menu (para testar).\n"
           "--link / --no-link: liga ou desliga a conexao com outro jogo da mesma geracao (padrao: o do menu, desligado); --link-sock CAMINHO: outro ponto de encontro.\n"
           M_USAGE_KEYS);
@@ -340,6 +358,7 @@ int main(int argc, char **argv) {
     if (!strcmp(a, "--headless")) hl = true;
     else if (!strcmp(a, "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
     else if (!strcmp(a, "--restart") && i + 1 < argc) restart_at = atoi(argv[++i]);
+    else if (!strcmp(a, "--draw-every") && i + 1 < argc) g_draw_every = atoi(argv[++i]);
     else if (!strcmp(a, "--scale") && i + 1 < argc) scale = scale_arg(argv[++i]);
     else if (!strcmp(a, "--save") && i + 1 < argc) sav = argv[++i];
     else if (!strcmp(a, "--config") && i + 1 < argc) config = argv[++i];
@@ -371,6 +390,7 @@ int main(int argc, char **argv) {
     else { usage(); return 2; }
   }
   if (!rom) { usage(); return 2; }
+  if (g_draw_every > 1 && !hl) { fprintf(stderr, "--draw-every so vale com --headless\n"); return 2; }
   if (restart_at >= 0 && (!hl || g_link_cli == 1)) { fprintf(stderr, "--restart so vale com --headless e sem --link\n"); return 2; }
 
   char sav_buf[1024];
@@ -395,6 +415,7 @@ int main(int argc, char **argv) {
   }
   if (hl && g_link_cli == 1) link_setup(&g, true);
   if (hl && g_link_cli == 1) link_wait_peer(&g, 10000);
+  g_press = press; g_npress = np;
   int rc = hl ? headless(&g, frames, press, np, shot, ns, rom, sav, restart_at) : window_loop(&g, rom, sav, scale < 1 ? 1 : scale, frames, config);
   if (!g_dead) { link_enable(&g.link, false); m_free(&g); } /* depois de um reinício que não carregou, o motor já está vazio */
   return rc;

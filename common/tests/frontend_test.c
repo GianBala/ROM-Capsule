@@ -310,6 +310,12 @@ static void test_stretch(void) {
 
 /* ---- ritmo ---- */
 
+/* Gasta ms milissegundos de tempo de processador, como o motor rodando um quadro. */
+static void work_ms(double ms) {
+  Uint64 t = SDL_GetPerformanceCounter(), f = SDL_GetPerformanceFrequency();
+  while ((SDL_GetPerformanceCounter() - t) * 1000.0 < ms * f) {}
+}
+
 static void test_pace(void) {
   puts("== ritmo do jogo");
   Pace p;
@@ -345,6 +351,70 @@ static void test_pace(void) {
   char st[200];
   pace_stats(&q, 1.0, st, sizeof st);
   CHECK(strstr(st, "apresentados") != NULL, "o resumo da sessão diz quantos quadros foram apresentados");
+
+  /* o que o motor rende de verdade: trabalho de 8 ms por quadro de 16,7 ms = cerca de 2x, por mais que se peça 4x */
+  Pace m;
+  pace_init(&m, 0, 1.0 / 60, 44100, 60.0);
+  CHECK(isinf(pace_speed(&m)), "sem medida ainda, a velocidade alcançada é desconhecida");
+  for (int i = 0; i < 30; i++) {
+    work_ms(8); /* o trabalho do motor */
+    pace_audio(&m, &cfg, 4.0, NULL, 0);
+    if (i == 1) CHECK(isinf(pace_speed(&m)), "com só uma ou duas medidas a velocidade alcançada ainda é desconhecida");
+  }
+  double got = pace_speed(&m);
+  CHECK(got > 1.7 && got < 2.5, "motor que gasta 8 ms por quadro de 16,7: alcança cerca de 2x, não os 4x pedidos");
+  pace_stats(&m, 1.0, st, sizeof st);
+  CHECK(strstr(st, "motor alcan") != NULL, "o resumo da sessão diz o que o motor alcançou");
+  pace_reset(&m);
+  CHECK(isinf(pace_speed(&m)), "depois do menu (pace_reset) a medida recomeça");
+  pace_init(&m, 0, 1.0 / 60, 44100, 60.0);
+  for (int i = 0; i < 20; i++) {
+    work_ms(1);                          /* 1 ms de trabalho */
+    pace_audio(&m, &cfg, 2.0, NULL, 0);  /* ...e a espera do turbo (8,3 ms) não conta como trabalho */
+  }
+  CHECK(pace_speed(&m) > 8.0, "a espera do ritmo não entra na medida: motor folgado a 2x alcança muito mais que 2x");
+  pace_init(&m, 0, 1.0 / 60, 44100, 60.0);
+  for (int i = 0; i < 6; i++) {
+    pace_audio(&m, &cfg, 4.0, NULL, 0);
+    if (i == 3) SDL_Delay(400); /* uma pausa longa (arrastar a janela) no meio */
+    else work_ms(1);
+  }
+  CHECK(pace_speed(&m) > 8.0, "uma pausa longa não conta como lentidão do motor");
+
+  /* decidir com um quadro de antecedência quais quadros são desenhados (o DS renderiza o 3D de um quadro no VBlank do anterior) */
+  Pace d;
+  bool dep;
+  Uint64 fq = SDL_GetPerformanceFrequency();
+  pace_init(&d, 0, 1.0 / 60, 44100, 60.0);
+  CHECK(pace_draw_next(&d, 1.0, &dep) && dep && pace_present_due(&d, 1.0), "em 1x todo quadro é desenhado e apresentado, e o seguinte também");
+  pace_reset(&d);
+  CHECK(pace_draw_next(&d, 4.0, &dep) && pace_present_due(&d, 4.0), "no turbo o primeiro quadro é desenhado e apresentado");
+  CHECK(!dep, "...e o seguinte, que acabaria logo depois, não será desenhado");
+  CHECK(!pace_draw_next(&d, 4.0, &dep), "o quadro seguinte foi decidido no anterior: não é desenhado");
+  SDL_Delay(25);
+  CHECK(!pace_present_due(&d, 4.0), "...e quem não foi desenhado não é apresentado, nem passado o tempo do monitor (a imagem não foi composta)");
+  CHECK(!pace_draw_next(&d, 4.0, &dep) && dep, "o que foi decidido antes vale (este não é desenhado), e a decisão do seguinte, passado o tempo do monitor, é desenhar");
+  CHECK(pace_draw_next(&d, 4.0, &dep) && pace_present_due(&d, 4.0), "o quadro decidido para ser desenhado é desenhado e apresentado");
+  CHECK(pace_draw_next(&d, 1.0, &dep) && dep, "em 1x, mesmo logo depois de apresentar, o quadro é desenhado");
+  pace_init(&d, 0, 1.0 / 60, 44100, 60.0);
+  d.acc_n = 100; d.acc_work = 100 * 0.012; /* o motor gasta 12 ms por quadro */
+  d.last_present = SDL_GetPerformanceCounter() - (Uint64)(0.005 * fq);
+  CHECK(pace_draw_next(&d, 4.0, &dep) && !dep, "5 ms depois da última apresentação e 12 ms de trabalho: este quadro acaba depois do tempo do monitor (desenhado); o seguinte, 12 ms depois dele, não");
+  pace_init(&d, 0, 1.0 / 60, 44100, 60.0);
+  d.last_present = SDL_GetPerformanceCounter() - (Uint64)(0.005 * fq);
+  CHECK(!pace_draw_next(&d, 4.0, &dep) && !dep, "sem medida do trabalho, 5 ms depois da última apresentação ainda não");
+  pace_init(&d, 0, 1.0 / 60, 44100, 60.0);
+  d.acc_n = 100; d.acc_work = 100 * 0.006; /* 6 ms por quadro */
+  d.last_present = SDL_GetPerformanceCounter() - (Uint64)(0.005 * fq);
+  CHECK(!pace_draw_next(&d, 4.0, &dep) && dep, "6 ms de trabalho: este quadro acaba antes do tempo do monitor (não), o seguinte, 12 ms depois da hora, já passa dele (sim)");
+  pace_init(&d, 0, 1.0 / 60, 44100, 60.0);
+  d.sched_on = true; d.next_draw = true; d.last_present = SDL_GetPerformanceCounter();
+  CHECK(pace_draw_next(&d, 4.0, NULL) && pace_present_due(&d, 4.0), "um quadro decidido para ser desenhado é apresentado mesmo logo depois de outra apresentação");
+  pace_init(&d, 0, 1.0 / 60, 44100, 60.0);
+  d.sched_on = true; d.next_draw = false; d.last_present = 1;
+  CHECK(!pace_draw_next(&d, 4.0, NULL), "o quadro decidido para não ser desenhado não é, mesmo havendo tempo");
+  pace_reset(&d);
+  CHECK(pace_present_due(&d, 4.0), "pace_reset desfaz a decisão do quadro");
 
   /* o som, com um dispositivo de verdade (driver "dummy") pausado: a fila só cresce, então os tamanhos são exatos */
   SDL_AudioSpec want = {.freq = 44100, .format = AUDIO_S16SYS, .channels = 2, .samples = 512}, have;
@@ -382,6 +452,54 @@ static void test_pace(void) {
   pace_audio(&a, &cfg, 8.0, buf, 735);
   qb = SDL_GetQueuedAudioSize(dev);
   CHECK(qb > 0 && qb <= 100 * 4, "tom mantido a 8x: fora da faixa do esticamento, usa o tom alterado (já entrega som no primeiro quadro)");
+  /* motor mais lento que o pedido (2x de 4x): o som sai na velocidade alcançada, senão a fila seca (chiado e falhas). Com a fila no alvo (7 quadros de som) o som sai 3% mais
+   * devagar que o jogo; com ela menor, até 13%, para se recompor */
+  static int16_t silencio[2 * 800 * 8];
+  Uint32 cheia, meia;
+  SDL_ClearQueuedAudio(dev);
+  pace_init(&a, dev, 0.0167, 44100, 144.0);
+  cfg.turbo_audio = TURBO_AUDIO_PITCH;
+  cheia = 4 * 7 * a.unit; meia = 4 * 3 * a.unit;
+  SDL_QueueAudio(dev, silencio, cheia);
+  a.acc_n = 100; a.acc_work = 100 * 0.0167 / 2.0;
+  pace_audio(&a, &cfg, 4.0, buf, 735);
+  qb = SDL_GetQueuedAudioSize(dev) - cheia;
+  CHECK(qb >= 372 * 4 && qb <= 388 * 4, "motor a 2x pedindo 4x, fila no alvo: o quadro de som sai reamostrado a ~1,94x (cerca de 379), não a 4x (183) nem a 2x (367)");
+  SDL_ClearQueuedAudio(dev);
+  pace_init(&a, dev, 0.0167, 44100, 144.0);
+  SDL_QueueAudio(dev, silencio, meia);
+  a.acc_n = 100; a.acc_work = 100 * 0.0167 / 2.0;
+  pace_audio(&a, &cfg, 4.0, buf, 735);
+  qb = SDL_GetQueuedAudioSize(dev) - meia;
+  CHECK(qb >= 392 * 4 && qb <= 407 * 4, "...com a fila em 3 quadros de som (o alvo é 7): o som sai um pouco mais devagar para ela se recompor (cerca de 400)");
+  SDL_ClearQueuedAudio(dev);
+  pace_init(&a, dev, 0.0167, 44100, 144.0);
+  a.acc_n = 100; a.acc_work = 100 * 0.0167 / 2.0;
+  pace_audio(&a, &cfg, 4.0, buf, 735);
+  qb = SDL_GetQueuedAudioSize(dev);
+  CHECK(qb >= 408 * 4 && qb <= 422 * 4, "...com a fila vazia, ainda mais devagar (cerca de 415)");
+  SDL_ClearQueuedAudio(dev);
+  pace_init(&a, dev, 0.0167, 44100, 144.0);
+  a.acc_n = 100; a.acc_work = 100 * 0.0167 / 40.0;
+  pace_audio(&a, &cfg, 4.0, buf, 735);
+  qb = SDL_GetQueuedAudioSize(dev);
+  CHECK(qb >= 175 * 4 && qb <= 192 * 4, "motor folgado (40x) pedindo 4x: o som sai a 4x (cerca de 183)");
+  SDL_ClearQueuedAudio(dev);
+  pace_init(&a, dev, 0.0167, 44100, 144.0);
+  SDL_QueueAudio(dev, silencio, cheia);
+  a.acc_n = 100; a.acc_work = 100 * 0.0167 / 0.5;
+  pace_audio(&a, &cfg, 4.0, buf, 735);
+  qb = SDL_GetQueuedAudioSize(dev) - cheia;
+  CHECK(qb >= 725 * 4 && qb <= 745 * 4, "motor que nem chega a 1x: o som não passa de 1x (735)");
+  SDL_ClearQueuedAudio(dev);
+  pace_init(&a, dev, 0.0167, 44100, 144.0);
+  cfg.turbo_audio = TURBO_AUDIO_KEEP;
+  SDL_QueueAudio(dev, silencio, cheia);
+  a.acc_n = 100; a.acc_work = 100 * 0.0167 / 2.0;
+  for (int i = 0; i < 20; i++) pace_audio(&a, &cfg, 4.0, buf, 735);
+  qb = SDL_GetQueuedAudioSize(dev) - cheia;
+  CHECK(qb > 20 * 735 * 4 / 3 && qb <= 20 * 735 * 4 / 1.7, "tom mantido: o esticamento também segue a velocidade alcançada (cerca de metade do som)");
+  cfg.turbo_audio = TURBO_AUDIO_PITCH;
   /* R6: a 0,1x cada quadro de som (735 amostras) vira 7.350; com o buffer de 4.096 o excedente se acumulava e a entrada era descartada */
   SDL_ClearQueuedAudio(dev);
   pace_init(&a, dev, 0.0167, 44100, 144.0);

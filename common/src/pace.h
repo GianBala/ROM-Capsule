@@ -18,8 +18,12 @@ typedef struct {
   double present_hz;      /* atualização do monitor: teto da apresentação fora de 1x */
   double prev_spd;
   bool audible;           /* há som tocando (false no turbo mudo e em "máx") */
+  bool sched_on, drawn, next_draw; /* pace_draw_next decide com um quadro de antecedência quais quadros são desenhados; quem não foi desenhado não é apresentado */
   int prev_mode;
   Uint64 freq, next, last_present;
+  /* o que o motor rende de verdade: tempo de trabalho por quadro (motor, desenho, teclas; sem a espera do som), com esquecimento de uns 0,5 s */
+  Uint64 t_after;         /* instante em que o último pace_audio terminou (0 = sem medida, como depois do menu) */
+  double acc_work, acc_n; /* soma do trabalho em segundos e quantidade de quadros */
   /* estatísticas, impressas no fim da sessão */
   unsigned long presented, frames, underruns, q_n;
   double q_sum;
@@ -32,8 +36,17 @@ void pace_reset(Pace *p);
 /* O quadro que acabou de rodar deve ser apresentado? Em 1x sempre (com vsync ligado quem espera o monitor é o próprio SDL_RenderPresent); fora de 1x,
  * só quando passou o tempo de um quadro do monitor, para o turbo não desenhar mais do que o monitor mostra. */
 bool pace_present_due(Pace *p, double spd);
+/* Antes de rodar o quadro: ele será desenhado (e apresentado)? Se não, o motor pode pular a composição da imagem (m_set_draw) e pace_present_due devolve false.
+ * Em 1x sempre; fora de 1x, quando o fim do quadro (agora mais o que o motor costuma gastar nele) cai no tempo de um quadro do monitor.
+ * A decisão de cada quadro é tomada no anterior, e *depois (se não for NULL) devolve a do quadro seguinte: o DS renderiza o 3D de um quadro no VBlank do anterior, no
+ * mesmo instante de sempre, e precisa saber se vai ser visto. O que foi decidido vale, mesmo que o tempo tenha andado diferente do previsto. */
+bool pace_draw_next(Pace *p, double spd, bool *depois);
 /* Depois de rodar o quadro: entrega o som (buf, n quadros estéreo, no tempo do jogo) à fila no modo escolhido e espera o tempo do quadro.
  * spd: velocidade (1 = normal, INFINITY = "máx", sem limite e sem som). */
 void pace_audio(Pace *p, const Settings *cfg, double spd, const int16_t *buf, int n);
+/* Velocidade que o motor consegue neste computador, em múltiplos do normal (quadros do jogo por quadro de tempo real se não houvesse espera nenhuma).
+ * INFINITY enquanto não há medida. Se for menor que a pedida, o turbo não chega lá: pace_audio entrega o som na velocidade alcançada (sem faltar som)
+ * e o indicador mostra o valor real. */
+double pace_speed(const Pace *p);
 /* Resumo da sessão para o stderr: quadros apresentados por segundo, vezes em que a fila de som secou e o tamanho médio e máximo da fila. */
 void pace_stats(const Pace *p, double seconds, char *out, size_t n);

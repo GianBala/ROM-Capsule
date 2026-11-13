@@ -1375,6 +1375,42 @@ static void ppu_tests(void) {
   line_of(5);
   CHECK(PIX(0, 15, 5) == RED, "fora do intervalo vertical a janela não vale");
 
+  puts("== turbo: o quadro que ninguém verá não é composto, mas deixa o mesmo estado");
+  ppu_reset();
+  W9(0x04000000, 0x00010100 | 0x2000);
+  W9H(0x04000040, (200 << 8) | 50);             /* x1 = 200 > x2 = 50: a faixa de colunas termina a linha ligada */
+  W9H(0x04000044, (0 << 8) | 192);
+  W9H(0x04000048, 0x0020); W9H(0x0400004A, 0x003F);
+  W9H(0x04000022, 0x20); W9H(0x04000026, 0x113); /* BG2PB e BG2PD: o ponto de referência anda a cada linha */
+  G.win_active[0][0] = 0; G.ref_x[0][0] = 0x1000; G.ref_y[0][0] = 0x2000;
+  for (int y = 0; y <= 5; y++) ppu_update_windows(&G, y);
+  line_of(5);
+  uint8_t win_cheio = G.win_active[0][0];
+  int32_t rx_cheio = G.ref_x[0][0], ry_cheio = G.ref_y[0][0];
+  G.win_active[0][0] = 0; G.ref_x[0][0] = 0x1000; G.ref_y[0][0] = 0x2000;
+  for (int y = 0; y <= 5; y++) ppu_update_windows(&G, y);
+  PIX(0, 15, 5) = 0xDEADBEEF;
+  G.skip_draw = true;
+  for (int i = 0; i < 3; i++) ppu_latch_dispcnt(&G);
+  ppu_render_line(&G, 5);
+  G.skip_draw = false;
+  CHECK((win_cheio & 2) && G.win_active[0][0] == win_cheio, "pular o desenho: o trinco horizontal da janela termina a linha como se ela tivesse sido desenhada");
+  CHECK(G.ref_x[0][0] == rx_cheio && G.ref_y[0][0] == ry_cheio && rx_cheio != 0x1000, "pular o desenho: o ponto de referência dos fundos afins avança igual");
+  CHECK(PIX(0, 15, 5) == 0xDEADBEEF, "pular o desenho: a linha pulada não é composta");
+  G.skip_draw = true; G.cap_recent = 0; G.dispcapcnt = 0;
+  CHECK(ppu_skipping(&G), "pula quando o quadro não será visto");
+  G.dispcapcnt = 0x80000000u;
+  CHECK(!ppu_skipping(&G), "...mas não com a captura de tela ligada (ela grava a imagem na VRAM e o jogo a lê)");
+  G.dispcapcnt = 0; G.cap_recent = 5;
+  CHECK(!ppu_skipping(&G), "...nem logo depois de ela ter estado ligada");
+  G.cap_recent = 0; G.skip_draw = false;
+  CHECK(!ppu_skipping(&G), "...nem quando o quadro será visto");
+  G.skip_draw = true; G.dispcapcnt = 0x80000000u; PIX(0, 15, 6) = 0xDEADBEEF;
+  for (int i = 0; i < 3; i++) ppu_latch_dispcnt(&G);
+  ppu_render_line(&G, 6);
+  CHECK(PIX(0, 15, 6) != 0xDEADBEEF && G.cap_recent == 300, "com a captura ligada num quadro sem imagem a linha é composta, e o jogo passa a ficar 300 quadros sem pulos");
+  G.skip_draw = false; G.dispcapcnt = 0; G.cap_recent = 0;
+
   puts("== vídeo 2D: objetos desenhados com uma linha de antecedência e mosaico de OBJ");
   ppu_reset();
   fill_tile4(0x06400000, 0, 1);
@@ -1656,6 +1692,25 @@ static void gpu3d_tests(void) {
   g3_setup();
   g3_frame();
   CHECK(alpha3(10, 10) == 0, "fundo com alfa 0 é transparente");
+
+  puts("== turbo: o 3D que ninguém verá não é renderizado");
+  g3_setup();
+  G.defer_3d = true; G.next_draw = true;
+  W9(0x04000350, 0x7C00 | (31u << 16));
+  g3_frame();
+  CHECK(G.fb3d_valid && !G.fb3d_stale && col3(0, 0) == 0x7C00, "com o quadro seguinte desenhado, o VBlank renderiza o 3D");
+  G.next_draw = false;
+  W9(0x04000350, 0x03E0 | (31u << 16));
+  g3_frame();
+  CHECK(G.fb3d_stale && !G.fb3d_valid && col3(0, 0) == 0x7C00, "com o seguinte pulado, o VBlank não renderiza (a camada 3D fica como estava) e marca a imagem como velha");
+  G.next_draw = true;
+  g3_vblank(&G);
+  CHECK(G.fb3d_valid && !G.fb3d_stale && col3(0, 0) == 0x03E0, "o VBlank seguinte a um pulado renderiza mesmo sem troca de buffers nem de registradores (a imagem de antes não serve)");
+  G.next_draw = false; G.cap_recent = 2;
+  W9(0x04000350, 0x001F | (31u << 16));
+  g3_frame();
+  CHECK(G.fb3d_valid && col3(0, 0) == 0x001F && G.cap_recent == 1, "com a captura ligada há pouco o 3D é renderizado sempre, e o prazo corre a cada VBlank");
+  G.defer_3d = false; G.cap_recent = 0;
 
   g3_setup();
   tri(ATTR_BOTH, 0x001F, 0, false);

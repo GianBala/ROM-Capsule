@@ -40,8 +40,19 @@ typedef struct { int frame, hold; uint16_t mask; } Press;
 typedef struct { int frame, hold, x, y; } Touch;
 typedef struct { int frame; const char *path; } Shot;
 
+/* --press também vale na janela (para testar o turbo, o salvamento e o ritmo com jogos de verdade): o aperto vale pelo quadro do jogo, não pelo relógio, então sai igual em qualquer velocidade. */
+static Press *g_press;
+static int g_npress;
+static uint16_t scripted_keys(unsigned long frame) {
+  uint16_t k = 0;
+  for (int i = 0; i < g_npress; i++) if (frame >= (unsigned long)g_press[i].frame && frame < (unsigned long)(g_press[i].frame + g_press[i].hold)) k |= g_press[i].mask;
+  return k;
+}
+
 static bool g_dead; /* o reinício não conseguiu carregar de novo: o motor está vazio e ninguém deve liberá-lo outra vez */
 static bool restart_machine(NDS *g, const char *rom, const char *sav, ClockCfg *applied, const ClockCfg *want);
+
+static int g_draw_every; /* --draw-every N (só com --headless): compõe a imagem de 1 quadro a cada N, e dos quadros de --shot; os outros só mantêm o estado (para testar o turbo) */
 
 static int headless(NDS *g, int frames, Press *p, int np, Touch *t, int nt, Shot *s, int ns, const char *rom, const char *sav, int restart_at) {
   uint16_t keys = 0;
@@ -60,6 +71,11 @@ static int headless(NDS *g, int frames, Press *p, int np, Touch *t, int nt, Shot
       if (f == t[i].frame + t[i].hold) nds_set_touch(g, false, 0, 0);
     }
     nds_set_keys(g, keys);
+    if (g_draw_every > 1) {
+      bool d = (f + 1) % g_draw_every == 0, d2 = (f + 2) % g_draw_every == 0; /* este quadro e o seguinte (o 3D é renderizado no VBlank do anterior) */
+      for (int i = 0; i < ns; i++) { if (f == s[i].frame) d = true; if (f + 1 == s[i].frame) d2 = true; }
+      nds_set_draw(g, d, d2);
+    }
     nds_run_frame(g);
     if (g->reset_requested) { fprintf(stderr, "o jogo pediu reinício no quadro %d (sem janela, segue com o estado atual)\n", f); g->reset_requested = false; }
     g->spu.nbuf = 0;
@@ -293,7 +309,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
     bool pad_turbo;
     uint16_t pm = pad_poll(&cfg, &pad_turbo);
     blocked &= pm;
-    nds_set_keys(g, kb | (pm & ~blocked));
+    nds_set_keys(g, kb | scripted_keys(nframes) | (pm & ~blocked));
     if (log_touch) {
       static Pen last;
       if (pen.down != last.down || (pen.down && (pen.x != last.x || pen.y != last.y))) fprintf(stderr, "touch %s %d %d\n", pen.down ? "down" : "up", pen.x, pen.y);
@@ -304,6 +320,9 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
     double spd = speed_factor(&cfg, turbo_on);
     view_set_vsync(&view, vsync_effective(&cfg) && spd == 1.0); /* o vsync só vale na velocidade normal: fora dela a apresentação é limitada por tempo (pace.h) */
 
+    bool draw_after;
+    bool draw_now = pace_draw_next(&pace, spd, &draw_after); /* o que o monitor não mostraria nem é composto */
+    nds_set_draw(g, draw_now, draw_after);
     nds_run_frame(g);
     if (g->reset_requested) { /* L+R+Start+Select nos jogos: o jogo chama o SoftReset do BIOS, que reinicia o aparelho com o mesmo cartão e save */
       if (!restart_machine(g, rom, sav, &applied, &cfg.clock)) { running = false; continue; }
@@ -320,8 +339,8 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
     if (pace_present_due(&pace, spd)) {
       draw_screens(&view, tex, g, &cfg, &rect);
       if (spd != 1.0 && menu_ok) {
-        char hud[32];
-        speed_hud(spd, hud, sizeof hud);
+        char hud[40];
+        speed_hud_real(spd, pace_speed(&pace), hud, sizeof hud);
         hud_draw(ren, &menu, hud, ww, wh);
       }
       SDL_RenderPresent(ren);
@@ -353,6 +372,7 @@ static void usage(void) {
           "       " GAME_BIN " ROM.nds --headless --frames N [--press FRAME:BUTTON[:HOLD]]... [--touch FRAME:X:Y[:HOLD]]... [--shot FRAME:FILE.ppm]...\n"
           "--perfil N (1 a 4): outro save, para abrir duas copias do mesmo jogo ao mesmo tempo (ex.: trocar Pokemon entre elas).\n"
           "--clock AAAA-MM-DDTHH:MM: relogio do console so nesta sessao (nao vai para o arquivo; no Game Boy Color muda o contador do save).\n"
+          "--draw-every N (so com --headless): compoe a imagem de 1 quadro a cada N (e dos de --shot); os outros so mantem o estado, como o turbo faz (para testar).\n"
           "--restart FRAME (so com --headless): reinicia o jogo nesse quadro, como o item Reiniciar o jogo do menu (para testar).\n"
           "--vsync / --no-vsync: liga ou desliga o vsync so nesta sessao (padrao: o do menu, Tela e imagem).\n"
           "--speed N|max: roda sempre na velocidade N (0.05 a 1000) ou o mais rapido possivel, so nesta sessao (para medir o turbo).\n"
@@ -379,6 +399,7 @@ int main(int argc, char **argv) {
     if (!strcmp(a, "--headless")) hl = true;
     else if (!strcmp(a, "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
     else if (!strcmp(a, "--restart") && i + 1 < argc) restart_at = atoi(argv[++i]);
+    else if (!strcmp(a, "--draw-every") && i + 1 < argc) g_draw_every = atoi(argv[++i]);
     else if (!strcmp(a, "--scale") && i + 1 < argc) scale = scale_arg(argv[++i]);
     else if (!strcmp(a, "--save") && i + 1 < argc) sav = argv[++i];
     else if (!strcmp(a, "--config") && i + 1 < argc) config = argv[++i];
@@ -413,6 +434,7 @@ int main(int argc, char **argv) {
     else { usage(); return 2; }
   }
   if (!rom) { usage(); return 2; }
+  if (g_draw_every > 1 && !hl) { fprintf(stderr, "--draw-every so vale com --headless"); fputc(10, stderr); return 2; }
   if (restart_at >= 0 && !hl) { fprintf(stderr, "--restart so vale com --headless"); fputc(10, stderr); return 2; }
 
   char sav_buf[1024];
@@ -435,6 +457,7 @@ int main(int argc, char **argv) {
     ClockCfg pc = {false, 0}, cli = {true, clock_offset_for(g_clock_cli_target, (int64_t)time(NULL))};
     clock_engine_apply(&g, &pc, &cli);
   }
+  g_press = press; g_npress = np;
   int rc = hl ? headless(&g, frames, press, np, touch, nt, shot, ns, rom, sav, restart_at) : window_loop(&g, rom, sav, scale, frames, config);
   if (!g_dead) nds_free(&g); /* depois de um reinício que não carregou, o motor já está vazio */
   return rc;

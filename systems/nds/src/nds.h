@@ -228,6 +228,11 @@ typedef struct NDS {
   int line;                       /* VCOUNT */
   int64_t line_start;
   bool frame_ready;
+  bool skip_draw;   /* o quadro que vai rodar não será apresentado (nds_set_draw): o 2D só mantém o estado */
+  bool defer_3d;    /* nds_set_draw está em uso: o 3D só é renderizado no VBlank que antecede um quadro desenhado (next_draw); sem ele g3_vblank renderiza sempre */
+  bool next_draw;   /* o quadro seguinte será desenhado */
+  bool fb3d_stale;  /* o 3D do VBlank anterior não foi renderizado (ninguém ia ver): um quadro desenhado agora precisa renderizá-lo antes */
+  uint16_t cap_recent; /* quadros desde que a captura de tela esteve ligada, até 300: a captura grava a imagem na VRAM e o jogo a lê, então nesse tempo nada é pulado */
   bool reset_requested;           /* o jogo chamou o SWI 0 (SoftReset): quem roda o jogo reinicia a máquina */
   uint8_t win_active[2][2];       /* por motor e janela: bit 0 = faixa de linhas, bit 1 = faixa de colunas; o estado passa de uma linha e de um quadro para o seguinte */
   uint32_t mosaic_bg[2][4][256];  /* linha de cada fundo que o mosaico vertical repete nas linhas seguintes do bloco */
@@ -315,6 +320,12 @@ uint32_t nds_fetch32(Cpu *c, uint32_t a);
 uint32_t nds_fetch16(Cpu *c, uint32_t a);
 /* sys.c */
 void nds_run_frame(NDS *n);
+/* Antes de nds_run_frame: on = false: o quadro não será apresentado (o turbo só mostra o que o monitor mostraria), então não precisa compor a imagem; next: o seguinte será
+ * (o 3D dele é renderizado no VBlank deste, no mesmo instante de sempre, antes do DMA de VBlank). O resultado do jogo não muda: o 2D guarda o estado que o desenho deixa
+ * (janelas, pontos de referência) e o 3D que ninguém verá não é renderizado. */
+void nds_set_draw(NDS *n, bool on, bool next);
+/* Pulando o desenho deste quadro? (a captura de tela, ligada agora ou há pouco, impede) */
+static inline bool ppu_skipping(const NDS *n) { return n->skip_draw && !n->cap_recent && !(n->dispcapcnt & 0x80000000u); }
 void nds_set_keys(NDS *n, uint16_t keys);
 void keypad_irq_check(NDS *n, int cpu, uint16_t old_cnt, uint16_t old_keys);
 void nds_set_touch(NDS *n, bool down, int x, int y);

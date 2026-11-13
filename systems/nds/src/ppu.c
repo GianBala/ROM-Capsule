@@ -611,9 +611,39 @@ void ppu_update_windows(NDS *n, int line) {
   }
 }
 
+/* O que render_engine_line deixa de estado para as linhas seguintes além da imagem: o trinco horizontal das janelas (a faixa de colunas liga em x1 e desliga em x2, e a linha
+ * seguinte começa com o que sobrou). Sem imagem a linha só faz isso; as mesmas condições de render_engine_line (a composição só roda com o motor ligado e o 2D na tela ou na captura). */
+static void skip_engine_line(NDS *n, int e) {
+  Eng g;
+  eng_init(n, e, &g);
+  if (!((n->powcnt1 & 1) && (n->powcnt1 & (e ? 0x200 : 2)))) return;
+  int dmode = (g.dispcnt >> 16) & (e ? 1 : 3);
+  bool need2d = dmode == 1 || (e == 0 && (n->dispcapcnt & 0x80000000) && !(n->dispcapcnt & (1u << 24)));
+  if (!need2d || (g.dispcnt & 0x80)) return;
+  bool w0 = g.dispcnt & 0x2000, w1 = g.dispcnt & 0x4000, wo = g.dispcnt & 0x8000;
+  if (!(w0 || w1 || wo)) return;
+  for (int k = 1; k >= 0; k--) {
+    if (!(k ? w1 : w0)) continue;
+    uint16_t hh = reg16(g.io, 0x40 + 2 * k);
+    int x1 = hh >> 8, x2 = hh & 0xFF;
+    uint8_t *act = &n->win_active[e][k];
+    for (int x = 0; x < 256; x++) {
+      if (x == x2) *act &= ~2;
+      else if (x == x1) *act |= 2;
+    }
+  }
+}
+
 void ppu_render_line(NDS *n, int y) {
-  render_engine_line(n, 0, y);
-  render_engine_line(n, 1, y);
+  if (ppu_skipping(n)) { /* ninguém verá a linha (e a captura não está ligada: ela grava a imagem na VRAM) */
+    skip_engine_line(n, 0);
+    skip_engine_line(n, 1);
+  } else {
+    if (n->dispcapcnt & 0x80000000) n->cap_recent = 300;
+    if (n->skip_draw && n->fb3d_stale) g3_render(n); /* captura ligada no meio de um quadro sem imagem: ela precisa do 3D */
+    render_engine_line(n, 0, y);
+    render_engine_line(n, 1, y);
+  }
   /* os pontos de referência dos fundos afins avançam uma linha */
   for (int e = 0; e < 2; e++)
     for (int i = 0; i < 2; i++) {

@@ -791,6 +791,48 @@ int main(void) {
     bus_write16(&g, rx, 0x4000);
     CHECK(g.ref_x[i] == 0x4000 && g.ref_y[i] == 0x5000, bg == 2 ? "BG2: escrita de meia palavra em BG2X só mexe no X" : "BG3: escrita de meia palavra em BG3X só mexe no X");
   }
+  /* pular o desenho (turbo): a imagem de um quadro que ninguém vai ver não é composta, mas o que o desenho deixa de estado (trinco da janela, ponto de referência dos fundos afins,
+   * espera dos fundos) tem de ser o mesmo, e o quadro desenhado depois tem de sair igual. Cena: modo 1 com o BG2 afim e a janela 0, o BG2 desligado e ligado no meio do quadro */
+  {
+    static uint32_t fb_quadro[SCREEN_W * SCREEN_H];
+    int32_t est[2][16];
+    int sujo[2] = {0, 0};
+    for (int pulando = 0; pulando < 2; pulando++) {
+      reset();
+      g.pal[0] = 0x00; g.pal[2] = 0x1F; g.pal[3] = 0x00;
+      memset(g.vram, 0x11, 0x4000);
+      bus_write16(&g, 0x04000000, 0x2401);                                                  /* modo 1, BG2, janela 0 */
+      bus_write16(&g, 0x0400000C, 0x0000);
+      bus_write16(&g, 0x04000022, 0x20); bus_write16(&g, 0x04000026, 0x113);               /* PB e PD */
+      bus_write32(&g, 0x04000028, 0x2000); bus_write32(&g, 0x0400002C, 0x1000);
+      bus_write16(&g, 0x04000040, 0x1060); bus_write16(&g, 0x04000044, 0x0A64);            /* janela 0: colunas 16 a 96, linhas 10 a 100 */
+      bus_write16(&g, 0x04000048, 0x3F); bus_write16(&g, 0x0400004A, 0x3B);
+      for (int f = 0; f < 3; f++) {
+        g.skip_draw = pulando && f < 2;
+        for (int y = 0; y < 160; y++) {
+          g.vcount = y; g.flags_hblank = false;                                            /* a espera do fundo ligado no meio do quadro depende da linha da escrita */
+          if (f == 0 && y == 50) bus_write16(&g, 0x04000000, 0x2001);                      /* BG2 desligado na linha 50 */
+          if (f == 0 && y == 60) bus_write16(&g, 0x04000000, 0x2401);                      /* e ligado de novo na 60: volta com atraso */
+          if (f == 1 && y == 30) bus_write16(&g, 0x04000044, 0x1E50);                      /* troca a janela no meio do quadro */
+          ppu_render_line(&g, y);
+        }
+        ppu_frame_end(&g);
+        if (f == 0 && pulando) { for (int i = 0; i < SCREEN_W * SCREEN_H; i++) sujo[1] += g.fb[i] != 0; }
+        if (f == 0 && !pulando) { for (int i = 0; i < SCREEN_W * SCREEN_H; i++) sujo[0] += g.fb[i] != 0; }
+        if (f == 1) {
+          int k = 0;
+          est[pulando][k++] = g.ref_x[0]; est[pulando][k++] = g.ref_y[0]; est[pulando][k++] = g.ref_x[1]; est[pulando][k++] = g.ref_y[1];
+          est[pulando][k++] = g.win_on[0]; est[pulando][k++] = g.win_on[1];
+          for (int b = 0; b < 4; b++) { est[pulando][k++] = g.bg_wait[b]; est[pulando][k++] = g.bg_reen[b]; }
+        }
+        if (f == 2 && pulando == 0) memcpy(fb_quadro, g.fb, sizeof fb_quadro);
+      }
+      if (pulando) CHECK(memcmp(fb_quadro, g.fb, sizeof fb_quadro) == 0, "pular o desenho: o quadro desenhado depois de dois pulados sai igual ao de quem desenhou todos");
+    }
+    CHECK(sujo[0] > 0 && sujo[1] == 0, "pular o desenho: o quadro pulado não é composto (a imagem fica como estava)");
+    CHECK(memcmp(est[0], est[1], sizeof est[0]) == 0, "pular o desenho: ponto de referência, trinco da janela e espera dos fundos ficam como se o quadro tivesse sido desenhado");
+    CHECK(est[0][1] != 0 && est[0][2] == 0, "...e a cena de fato move o ponto de referência do BG2 (o teste não é vazio)");
+  }
   /* os fundos só leem dado de tile nos 64 KB de baixo da VRAM; o mapa, porém, lê a VRAM inteira */
   reset();
   g.io[1] = 0x01; g.io[8] = 0x0C;          /* modo 0, fundo 0, tiles em 0xC000 */

@@ -293,6 +293,11 @@ void ppu_render_line(GBA *g, int y) {
   uint32_t dc = r16(g->io, 0);
   int mode = dc & 7;
   if (dc & 0x80) { for (int x = 0; x < SCREEN_W; x++) dst[x] = 0xFFFFFFFF; return; } /* branco forçado */
+  if (g->skip_draw) { /* ninguém verá a linha: fica só o que o desenho deixa de estado para as seguintes (a ordem é a de baixo) */
+    affine_step(g, dc);
+    for (int b = 0; b < 4; b++) { if (g->bg_wait[b]) g->bg_wait[b]--; else if (g->bg_reen[b]) g->bg_reen[b]--; }
+    return;
+  }
 
   static uint32_t bgl[4][SCREEN_W];
   static ObjPx obj[SCREEN_W];

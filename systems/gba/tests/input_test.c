@@ -170,6 +170,11 @@ int main(void) {
   v.turbo_speed = 0; CHECK(isinf(speed_factor(&v, true)), "máx = sem limite");
   speed_hud(4, lab, sizeof lab);  CHECK(!strcmp(lab, ">> 4.0x"), "indicador: acelerado");
   speed_hud(0.5, lab, sizeof lab); CHECK(!strcmp(lab, "<< 0.5x"), "indicador: câmera lenta");
+  speed_hud_real(4, 2.14, lab, sizeof lab); CHECK(!strcmp(lab, ">> 2.1x (pedido 4.0x)"), "indicador: o motor não alcança o pedido, mostra o que alcança");
+  speed_hud_real(4, 3.7, lab, sizeof lab); CHECK(!strcmp(lab, ">> 4.0x"), "indicador: dentro de 10% do pedido, mostra o pedido");
+  speed_hud_real(INFINITY, 38.24, lab, sizeof lab); CHECK(!strcmp(lab, ">> Máx (38.2x)"), "indicador: em 'máx' mostra a velocidade que o motor deu");
+  speed_hud_real(INFINITY, INFINITY, lab, sizeof lab); CHECK(!strcmp(lab, ">> Máx"), "indicador: 'máx' sem medida");
+  speed_hud_real(0.5, 0.3, lab, sizeof lab); CHECK(!strcmp(lab, "<< 0.5x"), "indicador: câmera lenta não é comparada com a medida");
 
   puts("== reamostrador de áudio (turbo e câmera lenta)");
   {

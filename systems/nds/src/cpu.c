@@ -504,23 +504,27 @@ static void arm_mcr_mrc(Cpu *c, uint32_t op) {
 }
 
 static void arm_exec(Cpu *c, uint32_t op) {
-  if ((op & 0x0FFFFFF0) == 0x012FFF10) { jump_x(c, c->r[op & 15]); return; } /* BX */
-  if (c->is9) {
-    if ((op & 0x0FFFFFF0) == 0x012FFF30) { /* BLX registrador */
-      uint32_t t = c->r[op & 15];
-      c->r[14] = c->pc + 4;
-      jump_x(c, t);
-      return;
+  /* Todos os padrões especiais daqui até o switch (BX, BLX, CLZ, QADD e afins, SMUL e afins, LDRD/STRD, BKPT) têm os bits 27 a 25 da instrução em 000; nas outras classes
+   * (dados com imediato, load/store, bloco, desvio, coprocessador) nenhum deles pode valer, e as comparações são puladas. */
+  if (((op >> 25) & 7) == 0) {
+    if ((op & 0x0FFFFFF0) == 0x012FFF10) { jump_x(c, c->r[op & 15]); return; } /* BX */
+    if (c->is9) {
+      if ((op & 0x0FFFFFF0) == 0x012FFF30) { /* BLX registrador */
+        uint32_t t = c->r[op & 15];
+        c->r[14] = c->pc + 4;
+        jump_x(c, t);
+        return;
+      }
+      if ((op & 0x0FFF0FF0) == 0x016F0F10) { /* CLZ */
+        uint32_t v = c->r[op & 15];
+        c->r[(op >> 12) & 15] = v ? (uint32_t)__builtin_clz(v) : 32;
+        return;
+      }
+      if ((op & 0x0F900FF0) == 0x01000050) { arm_qop(c, op); return; }
+      if ((op & 0x0F900090) == 0x01000080) { arm_smul(c, op); return; }
+      if ((op & 0x0E1000D0) == 0x000000D0) { arm_dword(c, op); return; }
+      if ((op & 0xFFF000F0) == 0xE1200070) { undefined(c, op); return; } /* BKPT */
     }
-    if ((op & 0x0FFF0FF0) == 0x016F0F10) { /* CLZ */
-      uint32_t v = c->r[op & 15];
-      c->r[(op >> 12) & 15] = v ? (uint32_t)__builtin_clz(v) : 32;
-      return;
-    }
-    if ((op & 0x0F900FF0) == 0x01000050) { arm_qop(c, op); return; }
-    if ((op & 0x0F900090) == 0x01000080) { arm_smul(c, op); return; }
-    if ((op & 0x0E1000D0) == 0x000000D0) { arm_dword(c, op); return; }
-    if ((op & 0xFFF000F0) == 0xE1200070) { undefined(c, op); return; } /* BKPT */
   }
   switch ((op >> 25) & 7) {
   case 0:

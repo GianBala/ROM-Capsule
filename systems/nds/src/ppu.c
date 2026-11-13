@@ -51,6 +51,7 @@ static void draw_text(Eng *g, int bg, int y, Px *out) {
   int slot = bg;
   if (bg < 2 && (cnt & 0x2000)) slot += 2;
   int py = (y + vofs) & (h - 1);
+  const uint8_t *xpg = ext ? xp[slot] : NULL; /* a paleta estendida do fundo (nula se a página não está mapeada) não muda ao longo da linha */
   for (int x = 0; x < 256;) {
     int px = (x + hofs) & (w - 1);
     uint32_t me = sbase + ((py >> 3) & 31) * 64 + ((px >> 3) & 31) * 2;
@@ -60,24 +61,41 @@ static void draw_text(Eng *g, int bg, int y, Px *out) {
     int tile = m & 0x3FF, pal = m >> 12;
     int ty = (py & 7), tx0 = px & 7;
     if (m & 0x800) ty = 7 - ty;
-    for (int i = tx0; i < 8 && x < 256; i++, x++) {
-      int tx = (m & 0x400) ? 7 - i : i;
-      Px col = T;
-      if (c256) {
-        uint8_t idx = vm8(&g->bg, cbase + tile * 64u + ty * 8 + tx);
-        if (idx) {
-          if (ext) {
-            uint8_t *xpg = xp[slot];
-            col = xpg ? px15((uint16_t)(xpg[(pal * 256 + idx) * 2] | xpg[(pal * 256 + idx) * 2 + 1] << 8)) : OP;
-          } else col = pal16(g->pal, idx);
-        }
+    const bool hf = m & 0x400;
+    int cnt_px = 8 - tx0; /* pixels desta linha de tile que cabem na linha de 256 */
+    if (cnt_px > 256 - x) cnt_px = 256 - x;
+    /* A linha do tile (4 bytes em 16 cores, 8 em 256) começa alinhada ao próprio tamanho, então fica inteira numa página de 16 KB e a tradução do endereço da VRAM
+     * (vm8) é feita uma vez por linha de tile, não por pixel. Página não mapeada lê 0 em todos os bytes: todos os pixels transparentes. */
+    const uint8_t *r = NULL;
+    uint32_t o = (cbase + tile * (c256 ? 64u : 32u) + ty * (c256 ? 8u : 4u)) & g->bg.mask;
+    const uint8_t *pg = g->bg.tbl[o >> 14];
+    if (pg) r = pg + (o & 0x3FFF);
+    if (!r) {
+      for (int k = 0; k < cnt_px; k++) out[x + k] = T;
+    } else if (!c256) {
+      uint32_t row = (uint32_t)r[0] | (uint32_t)r[1] << 8 | (uint32_t)r[2] << 16 | (uint32_t)r[3] << 24; /* 8 pixels de 4 bits, o da esquerda no nibble baixo do 1º byte */
+      if (!row) {
+        for (int k = 0; k < cnt_px; k++) out[x + k] = T;
       } else {
-        uint8_t b = vm8(&g->bg, cbase + tile * 32u + ty * 4 + (tx >> 1));
-        uint8_t idx = (tx & 1) ? b >> 4 : b & 15;
-        if (idx) col = pal16(g->pal, pal * 16 + idx);
+        for (int k = 0; k < cnt_px; k++) {
+          int i = tx0 + k, tx = hf ? 7 - i : i;
+          uint32_t idx = (row >> (4 * tx)) & 15;
+          out[x + k] = idx ? pal16(g->pal, (uint32_t)pal * 16 + idx) : T;
+        }
       }
-      out[x] = col;
+    } else {
+      for (int k = 0; k < cnt_px; k++) {
+        int i = tx0 + k, tx = hf ? 7 - i : i;
+        uint8_t idx = r[tx];
+        Px col = T;
+        if (idx) {
+          if (ext) col = xpg ? px15((uint16_t)(xpg[(pal * 256 + idx) * 2] | xpg[(pal * 256 + idx) * 2 + 1] << 8)) : OP;
+          else col = pal16(g->pal, idx);
+        }
+        out[x + k] = col;
+      }
     }
+    x += cnt_px;
   }
 }
 
@@ -403,6 +421,66 @@ void ppu_prerender_objs(NDS *n, int y) {
   }
 }
 
+/* A cor de cada ponto da linha a partir das camadas já desenhadas (fundos em bgl, objetos em op), da máscara de janela e dos coeficientes de mistura.
+ * Com a prioridade de cada camada e o objeto antes dos fundos de mesmo nível, a camada de cima é a primeira visível nessa ordem e a de baixo, a segunda. */
+static void compose_line(uint32_t *line, Px (*bgl)[256], const ObjPx *op, const uint8_t *wmask, bool obj_on, const bool *on, const int *bgpri, bool is3d, const uint8_t *a3d,
+                         Px backdrop, uint32_t bldcnt, int eva, int evb, int evy) {
+  /* camadas na ordem de desenho: por prioridade, objeto antes dos fundos de mesmo nível */
+  int ord_t[8], ord_p[8], no = 0;
+  for (int p = 0; p < 4; p++) {
+    if (obj_on) { ord_t[no] = 4; ord_p[no] = p; no++; }
+    for (int b = 0; b < 4; b++) if (on[b] && bgpri[b] == p) { ord_t[no] = b; ord_p[no] = p; no++; }
+  }
+  if ((bldcnt & 0x3F3F) == 0) {
+    /* Sem nenhum alvo de mistura no BLDCNT (bits 0 a 5 e 8 a 13), composite() devolve sempre c1: os alvos 2 (target2) caem nos bits 8 a 13 e as marcas que o ramo sem mistura
+     * compara (f1) nos bits 0 a 5, então nenhum efeito pode valer. Aí só a camada de cima importa (a de baixo nem é procurada), e ela é a primeira visível na ordem de desenho:
+     * percorre camada por camada e só preenche os pontos que ainda não têm dono, parando quando todos têm. */
+    uint8_t done[256];
+    memset(done, 0, sizeof done);
+    for (int x = 0; x < 256; x++) line[x] = backdrop & 0xFFFFFF;
+    int left = 256;
+    for (int i = 0; i < no && left > 0; i++) {
+      const int t = ord_t[i];
+      if (t == 4) {
+        const int pri = ord_p[i];
+        for (int x = 0; x < 256; x++) {
+          if (!done[x] && op[x].valid && op[x].pri == pri && (wmask[x] & 0x10)) { line[x] = op[x].c & 0xFFFFFF; done[x] = 1; left--; }
+        }
+      } else {
+        const Px *bl = bgl[t];
+        const unsigned bit = 1u << t;
+        for (int x = 0; x < 256; x++) {
+          if (!done[x] && (wmask[x] & bit) && (bl[x] & OP)) { line[x] = bl[x] & 0xFFFFFF; done[x] = 1; left--; }
+        }
+      }
+    }
+    return;
+  }
+  for (int x = 0; x < 256; x++) {
+    uint8_t wm = wmask[x];
+    uint32_t c1 = backdrop & 0xFFFFFF, f1 = 0x20, c2 = 0, f2 = 0;
+    int found = 0;
+    for (int i = 0; i < no && found < 2; i++) {
+      int t = ord_t[i];
+      uint32_t c, f;
+      if (t == 4) {
+        if (!op[x].valid || op[x].pri != ord_p[i] || !(wm & 0x10)) continue;
+        c = op[x].c & 0xFFFFFF;
+        f = (op[x].flags & 2) ? 0xC0 | op[x].alpha : (op[x].flags & 1) ? 0x80 : 0x10;
+      } else {
+        if (!(wm & (1 << t))) continue;
+        if (!(bgl[t][x] & OP)) continue;
+        c = bgl[t][x] & 0xFFFFFF;
+        f = (t == 0 && is3d) ? 0x40 | a3d[x] : 1u << t;
+      }
+      if (found == 0) { c1 = c; f1 = f; } else { c2 = c; f2 = f; }
+      found++;
+    }
+    if (found == 1) { c2 = backdrop & 0xFFFFFF; f2 = 0x20; } /* só um objeto ou fundo: a camada de baixo é o pano de fundo */
+    line[x] = composite(c1, f1, c2, f2, wm, bldcnt, eva, evb, evy);
+  }
+}
+
 static void render_engine_line(NDS *n, int e, int y) {
   Eng g;
   eng_init(n, e, &g);
@@ -511,36 +589,7 @@ static void render_engine_line(NDS *n, int e, int y) {
     if (eva > 16) eva = 16;
     if (evb > 16) evb = 16;
     if (evy > 16) evy = 16;
-    Px backdrop = pal16(g.pal, 0);
-    /* camadas na ordem de desenho: por prioridade, objeto antes dos fundos de mesmo nível */
-    int ord_t[8], ord_p[8], no = 0;
-    for (int p = 0; p < 4; p++) {
-      if (obj_on) { ord_t[no] = 4; ord_p[no] = p; no++; }
-      for (int b = 0; b < 4; b++) if (on[b] && bgpri[b] == p) { ord_t[no] = b; ord_p[no] = p; no++; }
-    }
-    for (int x = 0; x < 256; x++) {
-      uint8_t wm = wmask[x];
-      uint32_t c1 = backdrop & 0xFFFFFF, f1 = 0x20, c2 = 0, f2 = 0;
-      int found = 0;
-      for (int i = 0; i < no && found < 2; i++) {
-        int t = ord_t[i];
-        uint32_t c, f;
-        if (t == 4) {
-          if (!op[x].valid || op[x].pri != ord_p[i] || !(wm & 0x10)) continue;
-          c = op[x].c & 0xFFFFFF;
-          f = (op[x].flags & 2) ? 0xC0 | op[x].alpha : (op[x].flags & 1) ? 0x80 : 0x10;
-        } else {
-          if (!(wm & (1 << t))) continue;
-          if (!(bgl[t][x] & OP)) continue;
-          c = bgl[t][x] & 0xFFFFFF;
-          f = (t == 0 && is3d) ? 0x40 | a3d[x] : 1u << t;
-        }
-        if (found == 0) { c1 = c; f1 = f; } else { c2 = c; f2 = f; }
-        found++;
-      }
-      if (found == 1) { c2 = backdrop & 0xFFFFFF; f2 = 0x20; } /* só um objeto ou fundo: a camada de baixo é o pano de fundo */
-      line[x] = composite(c1, f1, c2, f2, wm, bldcnt, eva, evb, evy);
-    }
+    compose_line(line, bgl, op, wmask, obj_on, on, bgpri, is3d, a3d, pal16(g.pal, 0), bldcnt, eva, evb, evy);
   }
 
   /* o modo de exibição escolhe o que vai à tela: a saída 2D, a VRAM (só se for LCDC; lida antes de a captura da linha gravar) ou a FIFO (não há: preto) */

@@ -118,6 +118,8 @@ leitura tolerante). Achou um estouro com deslocamentos enormes (corrigido com ar
 300), A (500), A (800) e Start (1000), e grava três imagens PPM (quadros 400, 900 e 1399). O `SHA256SUMS` com os 60 hashes é a impressão digital do
 comportamento. Saves e configurações vão para `DESTINO`, nunca para os do usuário.
 
+`common/scripts/reiniciar.sh DESTINO` confere o "Reiniciar o jogo" do menu nos jogos de Game Boy, Color, GBA e DS: `--restart 600` faz, sem janela, o mesmo reinício do item (grava, libera o motor e carrega o mesmo cartucho e save de novo, com o relógio fixo) e o quadro 1200 tem de ser igual ao quadro 600 de uma execução nova e diferente do 1200 de quem não reiniciou. Rodado em 13/11/2026 em Red, Gold, Ruby e Platinum: igual nos quatro. O `ci.sh` tem a etapa `reiniciar`. O `input_test` de cada sistema também empurra Esc, cima, cima e Enter para a fila de eventos da janela real (driver de vídeo dummy) e confere que o tempo do aparelho volta ao zero.
+
 **O script não aprova por imagens velhas.** No começo ele apaga imagens, logs, saves, configurações e hashes de execuções anteriores em `DESTINO`; se
 algum jogo não tiver binário ou ROM, sair com erro ou não deixar as três imagens, ele sai com código 1 e **não** gera os hashes. (Uma versão anterior mantinha as
 imagens antigas e podia dizer "IGUAIS" com o jogo falhando; corrigido em 18/10/2026 depois de apontado numa revisão independente.)

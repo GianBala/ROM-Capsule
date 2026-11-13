@@ -57,7 +57,7 @@ O núcleo reproduz o hardware o bastante para rodar o jogo sem boot ROM, com tem
 | UI-03 | Teclado padrão | setas, Z = A, X = B, Enter = Start, Backspace = Select, Tab = turbo, Esc = menu, F11 = tela cheia; GBA: A = L, S = R; DS: S = X, A = Y, Q = L, W = R | todos |
 | UI-04 | Controle | até 4 (`SDL_GameController`), D-pad ou analógico (zona morta 16000 de 32767), botão da direita = A, de baixo = B, Start, Back = Select, gatilho direito = turbo; só com a janela em foco | todos |
 | UI-05 | Entrada somada | teclado e controle somam o estado; ao sair do menu, botões do controle apertados ficam ignorados até soltarem | todos |
-| UI-06 | Menu | Esc abre; jogo pausa e a imagem escurece; navegação por teclado ou controle; itens: Voltar, Volume, Velocidade do turbo, Modo do turbo, (DS: Disposição, Filtro, Trocar telas), Data e hora, (GB/GBC/GBA: Cabo link), Remapear teclado, Remapear controle, Restaurar padrões, Sair | todos |
+| UI-06 | Menu | Esc abre; jogo pausa e a imagem escurece; navegação por teclado ou controle; itens: Voltar, Volume, Velocidade do turbo, Modo do turbo, (DS: Disposição, Filtro, Trocar telas), Data e hora, (GB/GBC/GBA: Cabo link), Remapear teclado, Remapear controle, Restaurar padrões, (GB/GBC/GBA/DS: Reiniciar o jogo), Sair | todos |
 | UI-07 | Select do controle | não abre o menu (é botão do jogo) | todos |
 | UI-08 | Remapear | uma ação por botão do aparelho mais o turbo; captura a próxima entrada; entradas repetidas trocam; Esc e F11 reservados; sem controle, avisa | todos |
 | UI-09 | Velocidade do turbo | 0,1x a 16x e Máx; padrão 4x; abaixo de 1x é câmera lenta; Máx sem som | todos |

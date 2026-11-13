@@ -19,6 +19,7 @@ arquivo de configurações e a linha de comando. Vale para os 20 jogos; o que é
 | Tela cheia | F11 |
 | Menu | Esc |
 | Fechar | fechar a janela, ou "Sair do jogo" no menu; o save é gravado ao sair |
+| Reiniciar | "Reiniciar o jogo" no menu, sem fechar a janela (Game Boy, Color, GBA e DS; o 3DS ainda não tem) |
 
 Game Boy e Color: 160x144. GBA: 240x160. DS: duas telas de 256x192.
 
@@ -71,6 +72,7 @@ janela estreita, **rola** a lista (com setas no canto) quando ela não cabe na a
 | Cabo link (Game Boy, Color e GBA) | liga ou desliga a conexão com outra janela (ver [conexao-entre-janelas.md](conexao-entre-janelas.md)) |
 | Remapear teclado / controle | uma ação por linha; Enter captura a próxima tecla ou botão |
 | Restaurar padrões | volta tudo (inclusive o relógio) ao padrão |
+| Reiniciar o jogo | liga o jogo de novo sem fechar a janela, como desligar e ligar o aparelho com o mesmo cartucho e o mesmo save: grava o save que já estava no disco, solta a conexão com outra janela, libera o motor, carrega tudo de novo e refaz o relógio e a conexão do menu. **O que não foi salvo dentro do jogo se perde**, como no aparelho (a frase do rodapé avisa). Fica logo acima de "Sair do jogo"; não aparece no 3DS |
 | Sair do jogo | fecha |
 
 ### Turbo
@@ -193,6 +195,7 @@ para fora de 2000–2099 volta para o relógio do PC. O fuzz do arquivo (`make f
 | `--speed N` ou `--speed max` | roda sempre na velocidade N (0,05 a 1000) ou o mais rápido possível, só nesta sessão, como um turbo que não desliga (serve para medir) |
 | `--link`, `--no-link` | liga ou desliga a conexão com outra janela (valem mais que o arquivo); `--link-sock` troca o ponto de encontro (testes) |
 | `--headless --frames N` | roda N quadros sem janela e sem som (os testes e as capturas usam este modo) |
+| `--restart QUADRO` | (Game Boy, Color, GBA e DS; só com `--headless` e sem `--link`) reinicia o jogo nesse quadro com a mesma rotina do item "Reiniciar o jogo" do menu; `common/scripts/reiniciar.sh` confere que o jogo volta como numa execução nova |
 | `--press QUADRO:BOTÃO[:DURAÇÃO]` | aperta um botão (`up`, `down`, `left`, `right`, `a`, `b`, `start`, `select`, `l`, `r`, `x`, `y`, conforme o aparelho) no quadro indicado, por DURAÇÃO quadros (padrão 5) |
 | `--shot QUADRO:ARQUIVO.ppm` | grava o quadro em PPM (no DS, as duas telas, uma sobre a outra) |
 | `--touch QUADRO:X:Y[:DURAÇÃO]` | (DS) toca a tela de baixo no pixel X,Y (0–255, 0–191), por DURAÇÃO quadros (padrão 6) |

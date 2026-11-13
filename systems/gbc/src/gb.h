@@ -107,6 +107,7 @@ typedef struct GB {
   int serial_n;
 
   int ppu_dot, ppu_mode, win_line, frame_cycles, apu_phase;
+  int pre_dots; /* pontos do vídeo já andados antes do acesso do ciclo de máquina em curso (escritas com latência, ver gb_cpu_write); o fim do ciclo anda os restantes */
   int ppu_ly, ppu_phase, ppu_mode0_dot; /* linha interna (0-153), fase da linha (0 varredura de OAM, 1 desenho, 2 HBlank, 3 VBlank) e o ponto em que o desenho acaba */
   bool lyc_flag;                       /* bit de coincidência do STAT, guardado (muda com a linha e com a escrita do LYC) */
   uint64_t dots;      /* tempo emulado, em ciclos de 4,19 MHz (não depende da velocidade da CPU) */

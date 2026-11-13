@@ -419,8 +419,19 @@ uint8_t gb_cpu_read(GB *g, uint16_t a) {
   return gb_read(g, a);
 }
 
+/* Três escritas chegam ao vídeo depois do começo do ciclo de máquina em que a CPU as faz (medido na bateria Gambatte de aparelho real, Color em velocidade simples, 12/11/2026): em LYC (FF45)
+ * e em HDMA5 (FF55) um ciclo inteiro (4 pontos), e no STAT (FF41) que desliga a fonte do LYC, 3 pontos. Com isso passam 14 testes (`lycdisable_ff41`, `lycdisable_ff45`, `hdma_late_disable`)
+ * e nenhum deixa de passar; 4 pontos no STAT ganharia mais 5 e perderia 3 (as variantes `_1` de `lycdisable_ff41_scx1`, `late_enable_after_lycint_disable` e `lyc1_late_m2enable_lycdisable`),
+ * então a latência do STAT depende de algo mais que não achei. O vídeo anda esses pontos antes da escrita, e o fim do ciclo (mstep) anda o resto. */
+static void write_latency(GB *g, uint16_t a, uint8_t v) {
+  if (!g->cgb || g->dbl || !(g->io[0x40] & 0x80)) return;
+  int late = a == 0xFF45 || a == 0xFF55 ? 4 : (a == 0xFF41 && (g->io[0x41] & 0x40) && !(v & 0x40)) ? 3 : 0;
+  if (late) { ppu_tick(g, late); g->pre_dots = late; }
+}
+
 void gb_cpu_write(GB *g, uint16_t a, uint8_t v) {
   if (dma_blocks(g, a)) return;
+  write_latency(g, a, v);
   if (g->io[0x40] & 0x80) {
     if (a >= 0x8000 && a < 0xA000 && ppu_vram_blocked(g, true)) return;
     if (a >= 0xFE00 && a < 0xFEA0 && ppu_oam_blocked(g, true)) return;
@@ -472,7 +483,7 @@ static void mstep(GB *g, int dots) {
     }
   }
   if (g->dbl) { if (g->hdma_left) hdma_byte(g); ppu_tick(g, dots); }
-  else { /* 2 bytes por ciclo de máquina */ if (g->hdma_left) hdma_byte(g); if (g->hdma_left) hdma_byte(g); ppu_tick(g, 4); }
+  else { /* 2 bytes por ciclo de máquina */ if (g->hdma_left) hdma_byte(g); if (g->hdma_left) hdma_byte(g); ppu_tick(g, 4 - g->pre_dots); g->pre_dots = 0; }
   if (!g->dbl || (g->apu_phase ^= 1)) apu_tick(g);
 }
 

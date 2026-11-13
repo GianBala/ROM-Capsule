@@ -436,6 +436,23 @@ int main(void) {
   g.dbl = true; g.ppu_phase = 1; g.ppu_mode = 3; g.ppu_dot = 251; CHECK((R(0xFF41) & 3) == 3 && gb_cpu_read(&g, 0x8000) == 0xFF, "velocidade dupla: a leitura acontece no ponto do motor; 1 ponto antes o STAT ainda mostra 3");
   g.ppu_dot = 252; CHECK((R(0xFF41) & 3) == 0 && gb_cpu_read(&g, 0x8000) == g.vram[0], "velocidade dupla: no ponto do fim do desenho o STAT mostra 0 e a VRAM aparece");
   g.dbl = false;
+  /* escritas com latência (bateria Gambatte de aparelho real): a CPU escreve no começo do ciclo, mas LYC e HDMA5 só chegam ao vídeo um ciclo inteiro depois, e o STAT que desliga a fonte do LYC 3 pontos depois */
+  W(0xFF40, 0x00); W(0xFF40, 0x91); W(0xFF41, 0x40); W(0xFF45, 11); g.io[0x0F] = 0; g.lyc_flag = false; g.ppu_phase = 2; g.ppu_mode = 0; g.ppu_ly = 10; g.io[0x44] = 10; g.ppu_dot = 455;
+  gb_cpu_write(&g, 0xFF45, 0x50); CHECK((g.io[0x0F] & 2) && g.ppu_ly == 11 && g.io[0x45] == 0x50, "LYC escrito 1 ponto antes do fim da linha: a linha compara com o LYC de antes (lycdisable_ff45 do Gambatte) e o valor novo vale depois");
+  gb_tick(&g, 1); CHECK(g.ppu_dot == 3 && g.pre_dots == 0, "...e o resto do ciclo anda só os pontos que faltam (4 menos a latência), sem andar duas vezes");
+  W(0xFF40, 0x00); W(0xFF40, 0x91); W(0xFF41, 0x40); W(0xFF45, 11); g.io[0x0F] = 0; g.lyc_flag = false; g.ppu_phase = 2; g.ppu_mode = 0; g.ppu_ly = 10; g.io[0x44] = 10; g.ppu_dot = 455;
+  g.dbl = true; gb_cpu_write(&g, 0xFF45, 0x50); CHECK(!(g.io[0x0F] & 2) && g.ppu_ly == 10 && g.io[0x45] == 0x50, "velocidade dupla: a escrita em LYC não tem latência (o vídeo só anda no fim do ciclo)"); g.dbl = false;
+  gb_tick(&g, 1);
+  W(0xFF40, 0x00); W(0xFF40, 0x91); W(0xFF41, 0x40); W(0xFF45, 11); g.io[0x0F] = 0; g.lyc_flag = false; g.ppu_phase = 2; g.ppu_mode = 0; g.ppu_ly = 10; g.io[0x44] = 10; g.ppu_dot = 453;
+  gb_cpu_write(&g, 0xFF41, 0x00); CHECK((g.io[0x0F] & 2) && g.ppu_ly == 11, "STAT que desliga a fonte do LYC 3 pontos antes do fim da linha: a interrupção do LYC ainda sai (lycdisable_ff41 do Gambatte)");
+  gb_tick(&g, 1);
+  W(0xFF40, 0x00); W(0xFF40, 0x91); W(0xFF41, 0x40); W(0xFF45, 11); g.io[0x0F] = 0; g.lyc_flag = false; g.ppu_phase = 2; g.ppu_mode = 0; g.ppu_ly = 10; g.io[0x44] = 10; g.ppu_dot = 452;
+  gb_cpu_write(&g, 0xFF41, 0x40); CHECK(!(g.io[0x0F] & 2) && g.ppu_ly == 10, "...e uma escrita no STAT que não desliga a fonte do LYC não tem latência: a linha ainda não acabou");
+  gb_tick(&g, 1);
+  W(0xFF40, 0x00); W(0xFF40, 0x91); W(0xFF41, 0x00); g.io[0x0F] = 0; g.ppu_phase = 1; g.ppu_mode = 3; g.ppu_mode0_dot = 252; g.ppu_dot = 251; g.hdma_on = true; g.hdma_len = 3; g.hdma_left = 0;
+  gb_cpu_write(&g, 0xFF55, 0x03); CHECK(g.hdma_left == 16 && !g.hdma_on && g.ppu_phase == 2,"HDMA5 cancelando a transferência de HBlank 1 ponto antes do fim do desenho: o bloco dessa linha já foi (hdma_late_disable do Gambatte)");
+  gb_tick(&g, 1);
+  g.hdma_on = false; g.hdma_left = 0;
   /* paletas do Color (BCPD/OCPD): no desenho a leitura dá 0xFF e a escrita se perde, mas o índice automático avança (os testes cgbpal_m3 do Gambatte; o mGBA também perde a escrita) */
   W(0xFF68, 0x80); W(0xFF69, 0x12); W(0xFF6A, 0x80); W(0xFF6B, 0x34);
   g.ppu_phase = 1; g.ppu_mode = 3; g.ppu_mode0_dot = 252; g.ppu_dot = 200;

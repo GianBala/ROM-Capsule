@@ -67,4 +67,9 @@ M = [
  ('hdma-dst-repouso-sem-bit5', 'src/bus.c', 'g->hdma_dst = 0x1FF0; g->hdma_hi = true;', 'g->hdma_dst = 0x1FF0; g->hdma_hi = false;'),
  ('lcd-liga-sem-ponto-3', 'src/ppu.c', 'g->ppu_dot = g->cgb && !g->dbl ? 3 : 5;', 'g->ppu_dot = g->cgb && !g->dbl ? 5 : 5;'),
  ('lcd-liga-ponto-3-em-velocidade-dupla', 'src/ppu.c', 'g->ppu_dot = g->cgb && !g->dbl ? 3 : 5;', 'g->ppu_dot = g->cgb ? 3 : 5;'),
+ ('gbc-lyc-sem-latencia', 'src/bus.c', 'int late = a == 0xFF45 || a == 0xFF55 ? 4 :', 'int late = a == 0xFF55 ? 4 :'),
+ ('gbc-hdma5-sem-latencia', 'src/bus.c', 'int late = a == 0xFF45 || a == 0xFF55 ? 4 :', 'int late = a == 0xFF45 ? 4 :'),
+ ('gbc-stat-lyc-sem-latencia', 'src/bus.c', '!(v & 0x40)) ? 3 : 0;', '!(v & 0x40)) ? 0 : 0;'),
+ ('gbc-latencia-so-em-velocidade-simples', 'src/bus.c', 'if (!g->cgb || g->dbl || !(g->io[0x40] & 0x80)) return;', 'if (!g->cgb || !(g->io[0x40] & 0x80)) return;'),
+ ('gbc-fim-do-ciclo-anda-4', 'src/bus.c', 'ppu_tick(g, 4 - g->pre_dots); g->pre_dots = 0; }', 'ppu_tick(g, 4); g->pre_dots = 0; }'),
 ]

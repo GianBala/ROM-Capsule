@@ -181,7 +181,7 @@ MinGW na frente). Para rodar o `.exe` basta o Windows 10 x64: a conexão entre j
    `common/scripts/winres.sh` gera `Pokemon-<Jogo>/build/win/res.o` com o ícone do arquivo (`.ico` feito de `assets/<binário>.png`), as informações
    de versão e o manifesto.
 3. Acrescenta ao fim do `.exe` a ROM e um trailer de 40 bytes (`PKNPACK1`, tamanho, extensão, início do SHA-256 da ROM), em `dist/`.
-4. No Windows, roda `<Jogo>.exe --integrate`, que cria os atalhos do menu Iniciar.
+4. No Windows, roda `<Jogo>.exe --integrate`, que cria o atalho `<Nome>.lnk` ao lado do `.exe`, na `dist\`.
 
 Outra ROM: `ROMFILE=/caminho/outra.gb make GAME=Red windows`. Executável de desenvolvimento, sem ROM embutida e com console:
 `make GAME=Red build-win WIN_SUBSYS=-mconsole` (gera `Pokemon-Red/build/win/pokered.exe`, que recebe a ROM na linha de comando como no Linux).
@@ -193,12 +193,14 @@ Outra ROM: `ROMFILE=/caminho/outra.gb make GAME=Red windows`. Executável de des
 - se não houver ROM embutida, não faz nada (executável de desenvolvimento);
 - **extrai a ROM** na primeira vez para `%LOCALAPPDATA%\<DIR>\rom-<id>.<extensão>` (arquivo temporário e troca atômica; nas próximas vezes só
   confere o tamanho; ROMs de versões antigas do `.exe` são apagadas). O DS lê a ROM por mapeamento de arquivo, então ela precisa existir como arquivo;
-- **integra com o desktop**, a cada execução e sem repetir trabalho: cria `%APPDATA%\Microsoft\Windows\Start Menu\Programs\<Nome>.lnk` e
-  `<Nome> (perfil 2).lnk` (`--perfil 2`), o equivalente do `.desktop` com a ação "Abrir perfil 2"; se o `.exe` mudar de pasta, o próximo clique
-  corrige os atalhos. O ícone do arquivo e da barra de tarefas vem do recurso embutido;
+- **cria o atalho**, a cada execução e sem repetir trabalho: um só, `<Nome>.lnk`, **na mesma pasta do `.exe`** (a `dist\` de quem usa o que o `windows.sh` gera), com `--perfil auto`
+  (abre no primeiro perfil livre: o primeiro clique cai no perfil 1 e o segundo, com o primeiro jogo aberto, no perfil 2). Se o `.exe` for renomeado ou o argumento mudar, a próxima
+  execução corrige o alvo; se o `.exe` for para outra pasta, o atalho nasce lá (o que ficou na pasta antiga aponta para o caminho velho). Sem poder escrever na pasta do `.exe`
+  não há atalho e o jogo abre do mesmo jeito. **Nada é criado no menu Iniciar:** `<Nome>.lnk`, `<Nome> (perfil 2).lnk` e `<Nome> (troca).lnk` que versões anteriores deixaram em
+  `%APPDATA%\Microsoft\Windows\Start Menu\Programs\` são apagados na mesma hora. O ícone do arquivo e da barra de tarefas vem do recurso embutido;
 - cria `%APPDATA%\<DIR>\` (a mesma pasta de `SDL_GetPrefPath`, onde ficam `settings.cfg` e os perfis) e executa o jogo com
   `<ROM extraída> --save %APPDATA%\<DIR>\<ID>.sav <argumentos recebidos>`;
-- `--integrate` só integra e sai; `--unintegrate` apaga os dois atalhos e sai (no Linux é apagar o `.desktop` à mão).
+- `--integrate` só cria o atalho e sai; `--unintegrate` apaga o atalho ao lado do `.exe` (e os de versões anteriores, no menu Iniciar) e sai (no Linux é apagar o `.desktop` à mão).
 
 Aberto de um terminal, o `.exe` (que é um programa de janela) tenta ligar a saída ao terminal; com a saída redirecionada, respeita o redirecionamento.
 Erros ao extrair a ROM aparecem numa caixa de mensagem.
@@ -208,7 +210,7 @@ Erros ao extrair a ROM aparecem numa caixa de mensagem.
 As imagens de 3DS têm de 2 a 4 GiB, então o `.exe` deles **não extrai a ROM**: o `windows.sh` embute só a imagem até o fim da última partição da tabela do NCSD (de 1,7 a 3,5 GiB
 no total) e a identificação do trailer é o SHA-256 do cabeçalho de 16 KiB mais o tamanho, sem ler os gigabytes. Ao abrir, o `winpack.c` roda o motor com
 `<o próprio .exe> --rom-offset <onde a ROM começa> --rom-size <tamanho> --save %APPDATA%\<DIR>\<ID>.sav <argumentos recebidos>`, e o motor lê direto de dentro do `.exe`; nada
-vai para `%LOCALAPPDATA%`. Os atalhos do menu Iniciar e o `--integrate` funcionam como nos outros. O que foi verificado e o que não foi está em
+vai para `%LOCALAPPDATA%`. O atalho ao lado do `.exe` e o `--integrate` funcionam como nos outros. O que foi verificado e o que não foi está em
 [Nintendo 3DS](sistemas/nintendo-3ds.md#empacotamento).
 
 ### Diferenças em relação ao AppImage
@@ -220,7 +222,7 @@ vai para `%LOCALAPPDATA%`. Os atalhos do menu Iniciar e o `--integrate` funciona
 | saves e configurações | `~/.local/share/<DIR>/` | `%APPDATA%\<DIR>\` |
 | trava de save (duas janelas, mesmo save) | `flock` | `LockFileEx` (`common/src/compat.c`) |
 | conexão entre janelas | socket Unix `SOCK_SEQPACKET` em `$XDG_RUNTIME_DIR`, só o mesmo usuário (`SO_PEERCRED`) | socket Unix `SOCK_STREAM` do Winsock em `%LOCALAPPDATA%\pokemon-native\`, com as mensagens remontadas (tamanho fixo); só o mesmo usuário pela permissão da pasta do perfil |
-| ação "perfil 2" | `.desktop` | segundo atalho do menu Iniciar |
+| segunda cópia do jogo | ação "Abrir perfil 2" do `.desktop` (`--perfil 2`) | o próprio atalho `<Nome>.lnk` ao lado do `.exe`, que abre com `--perfil auto` (primeiro perfil livre) |
 
 A camada `common/src/compat.h`/`compat.c` dá ao Windows os nomes POSIX que o motor usa (`flock`, `mmap`, `fsync`, `rename` que troca o
 destino, `gmtime_r`), de modo que as linhas que gravam o save e abrem a ROM são as mesmas nos dois sistemas. O manifesto do `.exe` liga o UTF-8 como
@@ -236,7 +238,7 @@ Verificado em 27/10/2026, num Windows 11 x64, compilando com o MSYS2 (gcc 15.1):
 | capturas sem janela dos 20 jogos com as ROMs reais (o roteiro de `capturas.sh`: 1400 quadros, 3 imagens por jogo) comparadas com `docs/referencia/SHA256SUMS`, gerado no Linux | **60 de 60 hashes idênticos**: o Windows desenha exatamente o que o Linux desenha |
 | ROMs de teste de terceiros (harnesses compilados com o `gcc` do MinGW) | Game Boy 72/72, Color 95/95, GBA todas, DS 23/23 |
 | `.exe` empacotados com ROM real (Red, Gold, FireRed, Diamond, Black), abertos com janela por 600 quadros | saem com código 0 em 10,5 s (tempo real); título da janela certo; ROM extraída idêntica à original (SHA-256); segunda abertura do Black (256 MiB) em 1,3 s, sem reextrair |
-| `.exe` com ROM sintética | save e trava na pasta certa, atalhos do menu Iniciar com acento, segunda janela com o mesmo save recusada |
+| `.exe` com ROM sintética | save e trava na pasta certa, atalhos com acento (na época no menu Iniciar; hoje o atalho fica ao lado do `.exe`), segunda janela com o mesmo save recusada |
 | áudio | SDL com WASAPI abre 44100 Hz estéreo (parâmetros do jogo) e consome a fila de amostras |
 | controles | o subsistema de controles inicia e aceita um joystick virtual (a lógica de mapeamento é o código comum, coberta pelos testes do Linux) |
 | conexão entre janelas, `link.c` real, dois processos | 4.000.000 de mensagens em ordem, sem perda nem corrupção; um terceiro jogo é recusado com "Conexão ocupada" sem afetar o par |

@@ -129,6 +129,13 @@ continua direcional).
 - `--perfil N` (1 a 4) dá a cada janela o seu save: o perfil 1 usa o caminho de sempre e os outros acrescentam `-perfilN` antes da extensão
   (`pokemon-red-perfil2.sav`). Serve para abrir duas cópias do mesmo jogo ao mesmo tempo, por exemplo para trocar Pokémon entre elas. O
   AppImage tem a ação "Abrir perfil 2" no menu do ícone.
+- `--perfil auto` escolhe o perfil sozinho: começa no 1 e, se o save dele estiver aberto em outra janela (a trava abaixo), tenta o 2, o 3 e o 4, e abre no primeiro livre. O
+  segundo clique, com o primeiro jogo ainda aberto, cai portanto no perfil 2, na mesma pasta do save (`<ID>-perfil2.sav`), sem criar outra pasta nem copiar a ROM de novo. A
+  troca de perfil aparece no terminal ("perfil 1 em uso; usando o perfil 2") e no título da janela ("(perfil 2)"). Com os quatro abertos o jogo mostra o aviso e sai; um
+  `--perfil N` fixo continua recusado quando o save dele está aberto, sem tentar outro. No Windows o `.exe` cria **um só atalho**, `<Nome>.lnk`, na mesma pasta dele (a `dist\` do
+  que o `windows.sh` gera), já com `--perfil auto`; por isso lá um clique repetido sem querer abre o perfil seguinte (um jogo novo, se esse perfil não tem save) em vez do aviso.
+  Nada é criado no menu Iniciar: os atalhos que versões anteriores deixaram lá (`<Nome>`, `<Nome> (perfil 2)` e `<Nome> (troca)`) são apagados na integração. No Linux o ícone do
+  AppImage continua sem argumento (recusa o clique duplo), com a ação "Abrir perfil 2". O perfil novo começa sem save (jogo novo).
 - As configurações (`settings.cfg`) são as mesmas para todos os perfis; no DS o endereço MAC do Wi-Fi do console segue o perfil.
 - Cada save tem uma trava (`flock` num arquivo `<save>.lock` ao lado). Abrir o mesmo save numa segunda janela é recusado com uma caixa de
   aviso do SDL (e a mesma frase no terminal) que explica como usar outro perfil; não corrompe nada. **Limite conhecido:** se o arquivo `.lock` não puder ser aberto
@@ -185,7 +192,7 @@ para fora de 2000–2099 volta para o relógio do PC. O fuzz do arquivo (`make f
 ## Linha de comando
 
 ```
-<binário> ROM [--scale N] [--save ARQUIVO] [--config ARQUIVO] [--perfil N] [--clock AAAA-MM-DDTHH:MM]
+<binário> ROM [--scale N] [--save ARQUIVO] [--config ARQUIVO] [--perfil N|auto] [--clock AAAA-MM-DDTHH:MM]
           [--link | --no-link] [--link-sock CAMINHO] [--vsync | --no-vsync] [--speed N|max]
 <binário> ROM --headless --frames N [--press QUADRO:BOTÃO[:DURAÇÃO]]... [--shot QUADRO:ARQUIVO.ppm]... [--touch QUADRO:X:Y[:DURAÇÃO]]...
 ```
@@ -195,6 +202,7 @@ para fora de 2000–2099 volta para o relógio do PC. O fuzz do arquivo (`make f
 | `--scale N` | escala inicial da janela (1 a 32) |
 | `--save`, `--config` | outro caminho para o save e para as configurações |
 | `--perfil N` | perfil de 1 a 4 |
+| `--perfil auto` | o primeiro perfil (1 a 4) cujo save não está aberto em outra janela; `common/scripts/perfil-auto.sh` confere com processos vivos ao mesmo tempo |
 | `--clock AAAA-MM-DDTHH:MM` | relógio do console só nesta sessão (não vai para o arquivo; 2000 a 2099); no Game Boy Color muda o contador do save |
 | `--vsync`, `--no-vsync` | liga ou desliga o vsync só nesta sessão (valem mais que o arquivo) |
 | `--speed N` ou `--speed max` | roda sempre na velocidade N (0,05 a 1000) ou o mais rápido possível, só nesta sessão, como um turbo que não desliga (serve para medir) |

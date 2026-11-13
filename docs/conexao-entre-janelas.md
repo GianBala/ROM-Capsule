@@ -7,7 +7,8 @@ nem verificáveis aqui, e o código foi removido.
 ## Como usar
 
 1. Abra um jogo e, noutra janela, abra o mesmo jogo com `--perfil 2` (no AppImage: botão direito no ícone, "Abrir perfil 2"). Cada perfil
-   tem o seu save. Também funciona com dois jogos diferentes da mesma geração: **Red↔Blue, Red↔Yellow, Blue↔Yellow e Yellow↔Yellow foram trocados de verdade na tela** (12/11/2026); nos outros
+   tem o seu save. Com `--perfil auto` (no Windows, o atalho "<Jogo>" que o `.exe` cria ao lado dele, na `dist\`, já abre assim) não é preciso escolher: a primeira janela abre no perfil 1 e a segunda, com
+   a primeira ainda aberta, no perfil 2; o perfil novo começa sem save, então para trocar ele precisa ter Pokémon. Também funciona com dois jogos diferentes da mesma geração: **Red↔Blue, Red↔Yellow, Blue↔Yellow e Yellow↔Yellow foram trocados de verdade na tela** (12/11/2026); nos outros
    pares só a conexão foi medida (ver [Verificação](#verificação)).
 2. A conexão vem **desligada**: nas duas janelas, abra o menu (Esc) e ligue "Cabo link" (a escolha fica gravada em `settings.cfg`; ou abra com `--link`). Ligada, o título da janela mostra o
    estado: "aguardando outro jogo" ou "conectado com <jogo>"; desligada, não aparece aviso nenhum.

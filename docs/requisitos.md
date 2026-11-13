@@ -82,6 +82,7 @@ O núcleo reproduz o hardware o bastante para rodar o jogo sem boot ROM, com tem
 | PER-07 | Trava do save | `flock` num `<save>.lock`; a segunda janela é recusada com aviso | todos |
 | PER-08 | Save inválido | tamanho que o aparelho não tem: o arquivo vai para `<save>.invalido`, o jogo começa vazio | nds |
 | PER-09 | Perfis | `--perfil N` (1 a 4): save `-perfilN`; configurações compartilhadas | todos |
+| PER-10 | Perfil automático | `--perfil auto`: o primeiro perfil (1 a 4) cujo save não está aberto em outra janela; com os quatro abertos, aviso e saída; um `--perfil N` fixo ocupado continua recusado | todos |
 
 ## PKG: empacotamento
 

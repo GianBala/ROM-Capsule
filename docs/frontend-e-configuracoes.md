@@ -100,7 +100,9 @@ continua direcional).
 
 ## Turbo, câmera lenta e som
 
-- Com velocidade diferente de 1x aparece um indicador no canto (`>> 4.0x` ou `<< 0.5x`). Abaixo de 1x o turbo vira câmera lenta.
+- Com velocidade diferente de 1x aparece um indicador no canto (`>> 4.0x` ou `<< 0.5x`). Abaixo de 1x o turbo vira câmera lenta. **O indicador mostra a velocidade
+  que o jogo tem de verdade**: se o motor não alcança o pedido neste computador (menos de 90%), aparece `>> 2.1x (pedido 4.0x)`, e em "Máx", `>> Máx (38.2x)`. O DS,
+  por exemplo, passa de ~2x a ~2,3x e não chega a 4x ([turbo-2026-11-13.md](turbo-2026-11-13.md)). O som sai na velocidade que o jogo tem (sem falhas), não na pedida.
 - O som, no modo "Tom alterado" (o padrão), acompanha a velocidade (mais agudo e rápido no turbo, mais grave e lento na câmera lenta), por
   reamostragem (**em 0,1x o buffer de 4096 amostras por quadro é insuficiente e o som falha**, R6); em "Tom mantido" o esticamento no tempo
   (`resample.c`, WSOLA: janelas de 1024 quadros com a emenda escolhida por correlação) muda a velocidade sem mudar o tom, com uma latência de uma janela
@@ -109,6 +111,9 @@ continua direcional).
 - **Apresentação.** Fora da velocidade normal o quadro só é apresentado quando passou o tempo de um quadro do monitor (`pace.c`; o monitor de 144 Hz
   deste PC mostrou 86 por segundo a 2x e 4x e 156 em Máx), em vez de 1 de cada v/2 quadros como antes: o turbo não gasta tempo desenhando o que o monitor
   não mostraria, e em monitores de 144 Hz ou mais não fica limitado a 60.
+- **Quadros que ninguém vê não são compostos** (GBA e DS): o ritmo decide com um quadro de antecedência quais serão apresentados e o motor pula a composição da imagem
+  dos outros, guardando só o estado que o desenho deixa. O jogo e a imagem dos quadros mostrados não mudam (`common/scripts/pular-desenho.sh` confere). No DS a captura
+  de tela do jogo impede o pulo. O Game Boy e o Color não precisam, e o 3DS não pode.
 - **Vsync.** Ligado, `SDL_RenderPresent` espera o monitor; só vale na velocidade normal: a 2x ou mais, ou em câmera lenta, o vsync é desligado
   enquanto durar (senão cada quadro esperaria o monitor e o turbo ficaria preso a ele) e volta ao voltar a 1x. Precisa do SDL 2.0.18 (com um SDL mais antigo
   vale o que foi pedido na abertura). Se o driver recusar o vsync (máquina virtual, desktop remoto), o jogo abre sem ele. Com o monitor a 60 Hz o jogo
@@ -196,7 +201,8 @@ para fora de 2000–2099 volta para o relógio do PC. O fuzz do arquivo (`make f
 | `--link`, `--no-link` | liga ou desliga a conexão com outra janela (valem mais que o arquivo); `--link-sock` troca o ponto de encontro (testes) |
 | `--headless --frames N` | roda N quadros sem janela e sem som (os testes e as capturas usam este modo) |
 | `--restart QUADRO` | (Game Boy, Color, GBA e DS; só com `--headless` e sem `--link`) reinicia o jogo nesse quadro com a mesma rotina do item "Reiniciar o jogo" do menu; `common/scripts/reiniciar.sh` confere que o jogo volta como numa execução nova |
-| `--press QUADRO:BOTÃO[:DURAÇÃO]` | aperta um botão (`up`, `down`, `left`, `right`, `a`, `b`, `start`, `select`, `l`, `r`, `x`, `y`, conforme o aparelho) no quadro indicado, por DURAÇÃO quadros (padrão 5) |
+| `--press QUADRO:BOTÃO[:DURAÇÃO]` | aperta um botão (`up`, `down`, `left`, `right`, `a`, `b`, `start`, `select`, `l`, `r`, `x`, `y`, conforme o aparelho) no quadro indicado, por DURAÇÃO quadros (padrão 5); vale também na janela, por quadro do jogo e não por relógio (serve para testar o turbo, o som e o salvamento) |
+| `--draw-every N` | (Game Boy, Color, GBA e DS; só com `--headless`) compõe a imagem de 1 quadro a cada N e dos de `--shot`; os outros só mantêm o estado, como o turbo faz (para testar) |
 | `--shot QUADRO:ARQUIVO.ppm` | grava o quadro em PPM (no DS, as duas telas, uma sobre a outra) |
 | `--touch QUADRO:X:Y[:DURAÇÃO]` | (DS) toca a tela de baixo no pixel X,Y (0–255, 0–191), por DURAÇÃO quadros (padrão 6) |
 | `--log-touch` | (DS e 3DS) imprime o tamanho da janela, onde ficou a tela de toque e cada mudança da caneta, na hora (sem buffer; usado pelo teste de janela real) |

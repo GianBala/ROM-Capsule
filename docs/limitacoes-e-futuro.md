@@ -61,6 +61,8 @@ Em ordem aproximada de valor para o jogador:
 1. **Completar a verificação em jogo** dos jogos marcados com "—" na matriz: uma batalha em cada sistema e o relógio no
    Silver, Sapphire, Emerald e em mais um jogo de DS. (Salvar e continuar já está completo.) **Desde 11/11/2026 as 20 ROMs estão na máquina**; o que falta é o **roteiro** que leva cada jogo de novo até a batalha ou até a tela do relógio, com a mesma entrada e o mesmo relógio fixo (`--clock`) nos dois lados, e a igualdade do RNG de combate no DS.
 2. **Ouvir o som** e, se preciso, ajustar volume e tabelas (DS); testar com um controle físico.
+   **Turbo do DS:** o motor do DS não passa de ~2,3x neste PC (o ARM9, o interpretador, é 55% do tempo), então o turbo de 4x ou mais fica abaixo do pedido e o indicador diz
+   quanto; chegar a 4x pede acelerar o ARM9 ([turbo-2026-11-13.md](turbo-2026-11-13.md#o-que-ficou-de-fora)).
 3. **ROMs de teste que faltam:** uma suíte de temporização do GBA (as de som e de temporização do Game Boy já são usadas: `dmg_sound`, `cgb_sound`, Mooneye, `mem_timing`).
 4. **Fundir os núcleos do Game Boy e do Color** num motor só, com o modo Color ligado pelo cabeçalho. Ganho: cerca de 1.200 linhas a menos e um motor só para
    as ROMs de teste. Risco: mexe em Red e Blue (já verificados; o Yellow já roda no motor do Color) e muda os tipos de cartucho aceitos pelo motor do Game Boy (MBC1 e sem MBC

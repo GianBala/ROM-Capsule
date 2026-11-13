@@ -23,7 +23,7 @@ M = [
  ('timer-recarga-escrita', 'src/bus.c', 'if (g->tima_state == 2) break; /* no ciclo da recarga o TIMA é o TMA e não aceita escrita */', ''),
  ('dma-oam-espera', 'src/bus.c', 'g->dma_wait = 2;', 'g->dma_wait = 1;'),
  ('stat-modo3-duracao', 'src/ppu.c', 'g->ppu_mode0_dot = 80 + 172 + line_sprites(g, g->ppu_ly) * 6 + (g->io[SCX] & 7);', 'g->ppu_mode0_dot = 80 + 168 + line_sprites(g, g->ppu_ly) * 6 + (g->io[SCX] & 7);'),
- ('stat-scx-prolonga', 'src/ppu.c', 'line_sprites(g, g->ppu_ly) * 6 + (g->io[SCX] & 7);', 'line_sprites(g, g->ppu_ly) * 6;'),
+ ('stat-scx-prolonga', 'src/ppu.c', 'line_sprites(g, g->ppu_ly) * 6 + (g->io[SCX] & 7) + scx_fim[g->io[SCX] & 7];', 'line_sprites(g, g->ppu_ly) * 6;'),
  ('ei-ei-adia', 'src/cpu.c', 'case 0xFB: if (!g->ei_delay) g->ei_delay = 2; break;', 'case 0xFB: g->ei_delay = 2; break;'),
  ('dma-oam-bloqueada', 'src/bus.c', 'if (a >= 0xFE00 && a < 0xFF00) return true;', 'if (0) return true;'),
  ('ilegal-nao-trava', 'src/cpu.c', 'g->illegal_op = op; g->ime = false; g->pc--;', 'g->illegal_op = op; g->ime = false;'),
@@ -72,4 +72,8 @@ M = [
  ('gbc-stat-lyc-sem-latencia', 'src/bus.c', '!(v & 0x40)) ? 3 : 0;', '!(v & 0x40)) ? 0 : 0;'),
  ('gbc-latencia-so-em-velocidade-simples', 'src/bus.c', 'if (!g->cgb || g->dbl || !(g->io[0x40] & 0x80)) return;', 'if (!g->cgb || !(g->io[0x40] & 0x80)) return;'),
  ('gbc-fim-do-ciclo-anda-4', 'src/bus.c', 'ppu_tick(g, 4 - g->pre_dots); g->pre_dots = 0; }', 'ppu_tick(g, 4); g->pre_dots = 0; }'),
+ ('gbc-scx-sem-correcao', 'src/ppu.c', '(g->io[SCX] & 7) + scx_fim[g->io[SCX] & 7];', '(g->io[SCX] & 7);'),
+ ('gbc-scx4-sem-correcao', 'src/ppu.c', '{0, 0, 0, 0, -1, 0, -2, -1};', '{0, 0, 0, 0, 0, 0, -2, -1};'),
+ ('gbc-scx6-sem-correcao', 'src/ppu.c', '{0, 0, 0, 0, -1, 0, -2, -1};', '{0, 0, 0, 0, -1, 0, 0, -1};'),
+ ('gbc-scx7-sem-correcao', 'src/ppu.c', '{0, 0, 0, 0, -1, 0, -2, -1};', '{0, 0, 0, 0, -1, 0, -2, 0};'),
 ]

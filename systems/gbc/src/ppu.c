@@ -168,6 +168,10 @@ static void end_draw(GB *g) {
   stat_edge(g, before);
 }
 
+/* SCX & 7 soma pontos ao desenho, mas o fim medido no aparelho (bateria do Gambatte) não segue a soma: com 4 e com 7 o desenho acaba um ponto antes, com 6 dois pontos antes, e com 0 a 3 e 5 vale a soma.
+ * Tabela empírica, sem modelo do buscador por trás: ganha m0irq_m0stat_scx4_2 e os *_scx6/7_m3stat_ds_1 (Color 1.449 para 1.455) sem perder nenhum teste. */
+static const int8_t scx_fim[8] = {0, 0, 0, 0, -1, 0, -2, -1};
+
 /* Um passo de `dots` pontos (4 em velocidade normal, 2 em dupla). A linha tem 456 pontos: varredura de OAM até o 80, desenho por
  * 172 + 6 por sprite + (SCX & 7) e o resto em HBlank. Nas linhas 144 a 153 o modo é 1; a linha 153 mostra LY = 153 só pelos 8 primeiros
  * pontos e LY = 0 pelo resto, e a linha 0 começa depois dela. */
@@ -182,7 +186,7 @@ void ppu_tick(GB *g, int dots) {
       before = stat_line(g);
       g->ppu_phase = 1;
       g->ppu_mode = 3;
-      g->ppu_mode0_dot = 80 + 172 + line_sprites(g, g->ppu_ly) * 6 + (g->io[SCX] & 7);
+      g->ppu_mode0_dot = 80 + 172 + line_sprites(g, g->ppu_ly) * 6 + (g->io[SCX] & 7) + scx_fim[g->io[SCX] & 7];
       stat_edge(g, before);
       break;
     case 1: /* desenho */

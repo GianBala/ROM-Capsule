@@ -412,6 +412,15 @@ int main(void) {
   gb_tick(&g, 1); CHECK(g.ppu_mode == 0, "...e o HBlank vem 3 pontos depois");
   g.dbl = true; W(0xFF40, 0x00); W(0xFF40, 0x91); CHECK(g.ppu_dot == 5, "velocidade dupla: a linha 0 começa no ponto 5"); g.dbl = false;
   W(0xFF40, 0x00); W(0xFF43, 0); W(0xFF40, 0x91);
+  { /* o fim do desenho com SCX & 7 não segue a soma: um ponto antes com 4 e com 7, dois antes com 6 (Gambatte: m0irq_m0stat_scx4_2 e os *_scx6/7_m3stat_ds_1); só os 3 bits baixos valem */
+    static const int fim[8] = {252, 253, 254, 255, 255, 257, 256, 258};
+    for (int scx = 0; scx < 8; scx++) {
+      W(0xFF40, 0x00); W(0xFF43, scx | 0x18); W(0xFF40, 0x91); gb_tick(&g, 20);
+      char msg[96]; snprintf(msg, sizeof msg, "SCX & 7 = %d: o desenho acaba no ponto %d", scx, fim[scx]);
+      CHECK(g.ppu_phase == 1 && g.ppu_mode0_dot == fim[scx], msg);
+    }
+    W(0xFF40, 0x00); W(0xFF43, 0); W(0xFF40, 0x91);
+  }
   /* o que a CPU enxerga perto do fim do desenho (calibrado pelos testes de aparelho real do Gambatte: vram_m3, oam_access, m2int_m3stat, sprites; o intr_2_mode0_timing e o intr_2_oam_ok_timing
    * do Mooneye limitam o avanço a 3): a leitura acontece 3 pontos adiante do ponto em que o motor está, e a escrita vale no ponto do motor */
   W(0xFF40, 0x00); W(0xFF43, 0); W(0xFF40, 0x91);

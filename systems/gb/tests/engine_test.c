@@ -24,6 +24,9 @@ static GB LA, LB;
 static const uint8_t SER_PROG_MASTER[] = {SER_PROG(0x42, 0x81)};
 static const uint8_t SER_PROG_SLAVE[] = {SER_PROG(0x99, 0x80)};
 static const uint8_t SER_PROG_IDLE[] = {0x3E, 0x99, 0xE0, 0x01, 0x18, 0xFE}; /* SB = 0x99 e para: nunca arma o escravo */
+/* 64 transferências seguidas: o mestre manda 1 a 64 (repete o byte quando o escravo ainda não armou e a linha volta 0xFF) e guarda o que recebe a partir de 0xC100; o escravo arma de novo assim que acaba uma e devolve 0x80 | n */
+static const uint8_t SER_PROG_MESTRE_64[] = {0x21, 0x00, 0xC1, 0x06, 0x01, 0x78, 0xE0, 0x01, 0x3E, 0x81, 0xE0, 0x02, 0xF0, 0x02, 0xE6, 0x80, 0x20, 0xFA, 0xF0, 0x01, 0xFE, 0xFF, 0x28, 0xED, 0x22, 0x04, 0x78, 0xFE, 0x41, 0x20, 0xE6, 0x18, 0xFE};
+static const uint8_t SER_PROG_ESCRAVO_64[] = {0x21, 0x00, 0xC1, 0x06, 0x01, 0x78, 0xF6, 0x80, 0xE0, 0x01, 0x3E, 0x80, 0xE0, 0x02, 0xF0, 0x02, 0xE6, 0x80, 0x20, 0xFA, 0xF0, 0x01, 0x22, 0x04, 0x78, 0xFE, 0x41, 0x20, 0xE8, 0x18, 0xFE};
 
 static void load_prog(GB *m, const uint8_t *code, size_t n, const char *tag) {
   char rom[160];
@@ -354,6 +357,17 @@ int main(void) {
     connect_pair(&LA, &LB);
     run_pair(&LA, &LB, 12);
     CHECK(LA.wram[0] == 0xFF && LB.wram[0] == 0xFF, "dois mestres ao mesmo tempo: nenhum troca nada (os dois recebem 0xFF)");
+
+    load_prog(&LA, SER_PROG_MESTRE_64, sizeof SER_PROG_MESTRE_64, "a");
+    load_prog(&LB, SER_PROG_ESCRAVO_64, sizeof SER_PROG_ESCRAVO_64, "b");
+    connect_pair(&LA, &LB);
+    run_pair(&LA, &LB, 400);
+    {
+      int perdidos = 0;
+      for (int i = 0; i < 64; i++) perdidos += LB.wram[0x100 + i] != i + 1 || LA.wram[0x100 + i] != 0x81 + i;
+      char msg[120]; snprintf(msg, sizeof msg, "64 transferências seguidas: o escravo recebe 1 a 64 e o mestre 0x81 a 0xC0, na ordem (%d fora do lugar)", perdidos);
+      CHECK(perdidos == 0, msg);
+    }
 
     load_prog(&LA, SER_PROG_MASTER, sizeof SER_PROG_MASTER, "a");
     load_prog(&LB, SER_PROG_SLAVE, sizeof SER_PROG_SLAVE, "b");

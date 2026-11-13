@@ -31,8 +31,9 @@ typedef struct {
 } APU;
 
 /* Cabo link (serial.c): o estado de SB e SC num instante do tempo do link, para responder ao par pelo instante que ele pede. */
-enum { SER_HIST = 16 };
+enum { SER_HIST = 16, SER_QN = 8 };
 typedef struct { uint64_t t; uint8_t sb; bool armed; } SerState;
+typedef struct { uint64_t t0, len; uint8_t in; } SerPending; /* uma partida do mestre que o escravo ainda não tratou */
 
 typedef struct GB {
   uint8_t r[8]; /* B C D E H L (unused) A */
@@ -71,6 +72,8 @@ typedef struct GB {
   uint64_t ser_t0, ser_end, ser_slave_end, ser_polled;
   uint8_t ser_slave_in;
   SerState ser_hist[SER_HIST], ser_peer[SER_HIST];
+  SerPending ser_q[SER_QN];
+  int ser_qn;
   int ser_hn, ser_pn;
   uint64_t dots;      /* tempo emulado, em ciclos de 4,19 MHz (o relógio do link) */
 

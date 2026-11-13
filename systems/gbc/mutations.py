@@ -76,4 +76,7 @@ M = [
  ('gbc-scx4-sem-correcao', 'src/ppu.c', '{0, 0, 0, 0, -1, 0, -2, -1};', '{0, 0, 0, 0, 0, 0, -2, -1};'),
  ('gbc-scx6-sem-correcao', 'src/ppu.c', '{0, 0, 0, 0, -1, 0, -2, -1};', '{0, 0, 0, 0, -1, 0, 0, -1};'),
  ('gbc-scx7-sem-correcao', 'src/ppu.c', '{0, 0, 0, 0, -1, 0, -2, -1};', '{0, 0, 0, 0, -1, 0, -2, 0};'),
+ ('serial-partida-descartada-com-escravo-ocupado', 'src/serial.c', 'if (g->ser_qn < SER_QN) g->ser_q[g->ser_qn++] =', 'if (!g->ser_slave && !g->ser_qn && hist_at(g->ser_hist, g->ser_hn, m->t).armed) g->ser_q[g->ser_qn++] ='),
+ ('serial-escravo-decide-antes-de-t0', 'src/serial.c', 'if (!g->ser_qn || lt < g->ser_q[0].t0) break;', 'if (!g->ser_qn) break;'),
+ ('serial-escravo-sempre-armado', 'src/serial.c', 'if (hist_at(g->ser_hist, g->ser_hn, p.t0).armed) { g->ser_slave = true;', 'if (1) { g->ser_slave = true;'),
 ]

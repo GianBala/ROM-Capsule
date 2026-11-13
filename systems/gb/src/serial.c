@@ -75,15 +75,9 @@ static void complete(GB *g, uint8_t in, uint64_t t) {
 static void handle(GB *g, const LinkMsg *m) {
   switch (m->type - LINK_DATA) {
   case SER_STATE: hist_add(g->ser_peer, &g->ser_pn, m->t, (uint8_t)m->a, m->b != 0); break;
-  case SER_START: {
-    SerState mine = hist_at(g->ser_hist, g->ser_hn, m->t);
-    if (mine.armed && !g->ser_slave) {
-      g->ser_slave = true;
-      g->ser_slave_end = m->t + m->b;
-      g->ser_slave_in = (uint8_t)m->a;
-    }
+  case SER_START: /* o escravo só decide se estava armado quando chegar ao instante t0 (serial_link_step): antes disso o estado dele em t0 ainda não é o final */
+    if (g->ser_qn < SER_QN) g->ser_q[g->ser_qn++] = (SerPending){m->t, m->b, (uint8_t)m->a};
     break;
-  }
   default: break;
   }
 }
@@ -92,6 +86,7 @@ static void handle(GB *g, const LinkMsg *m) {
 static void unlink_now(GB *g) {
   if (g->ser_master) g->serial_cnt = 4096 / 4 / 2;
   g->ser_master = g->ser_slave = false;
+  g->ser_qn = 0;
   g->ser_linked = false;
 }
 
@@ -107,6 +102,7 @@ bool serial_link_step(GB *g) {
   if (!g->ser_linked) { /* acabou de conectar: o tempo do link começa agora */
     g->ser_linked = true;
     g->ser_master = g->ser_slave = false;
+    g->ser_qn = 0;
     g->ser_hn = g->ser_pn = 0;
     g->ser_polled = 0;
     publish_state(g, 0);
@@ -122,9 +118,19 @@ bool serial_link_step(GB *g) {
     g->ser_master = false;
     complete(g, p.armed ? p.sb : 0xFF, lt);
   }
-  if (g->ser_slave && lt >= g->ser_slave_end) {
-    g->ser_slave = false;
-    if (g->io[2] & 0x80) complete(g, g->ser_slave_in, lt); /* o jogo pode ter desarmado no meio: então não houve transferência */
+  /* O escravo trata as partidas do mestre na ordem: quando o tempo dele chega a t0 ele vê se estava armado (o mesmo estado em t0 que o mestre consultou) e, se estava, completa em t0 + duração, se
+   * ainda armado. Uma partida que chega com a anterior em curso espera na fila: antes ela era descartada, e o byte sumia (o grupo trocado na primeira geração saía com os bytes deslocados). */
+  for (;;) {
+    if (g->ser_slave) {
+      if (lt < g->ser_slave_end) break;
+      g->ser_slave = false;
+      if (g->io[2] & 0x80) complete(g, g->ser_slave_in, lt); /* o jogo pode ter desarmado no meio: então não houve transferência */
+      continue;
+    }
+    if (!g->ser_qn || lt < g->ser_q[0].t0) break;
+    SerPending p = g->ser_q[0];
+    memmove(g->ser_q, g->ser_q + 1, (size_t)(--g->ser_qn) * sizeof g->ser_q[0]);
+    if (hist_at(g->ser_hist, g->ser_hn, p.t0).armed) { g->ser_slave = true; g->ser_slave_end = p.t0 + p.len; g->ser_slave_in = p.in; }
   }
   if (link_blocked(l, g->dots)) {
     link_publish(l, g->dots, true);

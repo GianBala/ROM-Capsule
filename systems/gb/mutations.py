@@ -39,4 +39,7 @@ M = [
  ('save-trava-sem-aviso', 'src/bus.c', 'if (fd < 0) { savefile_lock_failed(g->warn, sizeof g->warn, g->sav_path, errno); return true; }', 'if (fd < 0) return true;'),
  ('save-aviso-apaga-o-da-trava', 'src/bus.c', 'savefile_warn_addf(g->warn, sizeof g->warn, "O arquivo de save %s tem %ld bytes, mas este jogo usa %zu, e', 'snprintf(g->warn, sizeof g->warn, "O arquivo de save %s tem %ld bytes, mas este jogo usa %zu, e'),
  ('lcd-liga-sem-ponto-3', 'src/ppu.c', 'g->ppu_dot = 3; /* o desenho começa 77 pontos depois da escrita, não 75 (frame0 e frame1 do Gambatte) */', 'g->ppu_dot = 5; /* o desenho começa 77 pontos depois da escrita, não 75 (frame0 e frame1 do Gambatte) */'),
+ ('serial-partida-descartada-com-escravo-ocupado', 'src/serial.c', 'if (g->ser_qn < SER_QN) g->ser_q[g->ser_qn++] =', 'if (!g->ser_slave && !g->ser_qn && hist_at(g->ser_hist, g->ser_hn, m->t).armed) g->ser_q[g->ser_qn++] ='),
+ ('serial-escravo-decide-antes-de-t0', 'src/serial.c', 'if (!g->ser_qn || lt < g->ser_q[0].t0) break;', 'if (!g->ser_qn) break;'),
+ ('serial-escravo-sempre-armado', 'src/serial.c', 'if (hist_at(g->ser_hist, g->ser_hn, p.t0).armed) { g->ser_slave = true;', 'if (1) { g->ser_slave = true;'),
 ]

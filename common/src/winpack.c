@@ -124,7 +124,7 @@ static void ensure_rom(const char *exe, const Trailer *t, uint64_t off, char *ro
 
 static void wide(const char *s, wchar_t *w, int n) { MultiByteToWideChar(CP_UTF8, 0, s, -1, w, n); }
 
-/* Cria (ou atualiza, se o .exe mudou de lugar) um atalho no menu Iniciar. */
+/* Cria (ou atualiza, se o .exe mudou de lugar ou o argumento mudou) um atalho. */
 static void shortcut(const wchar_t *lnk, const wchar_t *exe, const wchar_t *args, const wchar_t *desc) {
   IShellLinkW *sl = NULL;
   IPersistFile *pf = NULL;
@@ -147,25 +147,39 @@ static void shortcut(const wchar_t *lnk, const wchar_t *exe, const wchar_t *args
   sl->lpVtbl->Release(sl);
 }
 
-/* Os dois atalhos do menu Iniciar: o jogo e o "perfil 2" (o equivalente do .desktop com a ação "Abrir perfil 2" do Linux). */
-static void start_menu(const char *exe, bool remove) {
+static void delete_lnk(const char *dir, const char *suffix) {
+  char p[1300];
+  wchar_t w[1300];
+  snprintf(p, sizeof p, "%s\\%s%s.lnk", dir, GAME_NAME, suffix);
+  wide(p, w, 1300);
+  DeleteFileW(w);
+}
+
+/* O atalho, um só, "<Nome>.lnk": fica na mesma pasta do .exe (a dist\ de quem usa o que o windows.sh gera) e abre no primeiro perfil livre (--perfil auto): o primeiro clique
+ * cai no perfil 1 e o segundo, com o primeiro ainda aberto, no 2. Versões anteriores o criavam no menu Iniciar, com "<Nome> (perfil 2)" e "<Nome> (troca)" ao lado: como já
+ * não são mantidos, os três são apagados de lá, na integração e na remoção, para não ficarem órfãos. Sem poder escrever na pasta do .exe não há atalho (o jogo abre do mesmo jeito). */
+static void integrate_shortcut(const char *exe, bool remove) {
   const char *ad = getenv("APPDATA");
-  if (!ad || !*ad) return;
-  char dir[1100], l1[1200], l2[1200];
-  snprintf(dir, sizeof dir, "%s\\Microsoft\\Windows\\Start Menu\\Programs", ad);
-  snprintf(l1, sizeof l1, "%s\\%s.lnk", dir, GAME_NAME);
-  snprintf(l2, sizeof l2, "%s\\%s (perfil 2).lnk", dir, GAME_NAME);
-  wchar_t w1[1200], w2[1200], we[1100];
-  wide(l1, w1, 1200);
-  wide(l2, w2, 1200);
-  if (remove) { DeleteFileW(w1); DeleteFileW(w2); return; }
+  if (ad && *ad) {
+    char menu[1100];
+    snprintf(menu, sizeof menu, "%s\\Microsoft\\Windows\\Start Menu\\Programs", ad);
+    delete_lnk(menu, "");
+    delete_lnk(menu, " (perfil 2)");
+    delete_lnk(menu, " (troca)");
+  }
+  const char *slash = strrchr(exe, '\\'), *fwd = strrchr(exe, '/');
+  if (fwd > slash) slash = fwd;
+  if (!slash) return;
+  char lnk[1300];
+  snprintf(lnk, sizeof lnk, "%.*s\\%s.lnk", (int)(slash - exe), exe, GAME_NAME);
+  wchar_t wl[1300], we[1100];
+  wide(lnk, wl, 1300);
+  if (remove) { DeleteFileW(wl); return; }
   wide(exe, we, 1100);
   if (FAILED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED))) return;
-  wchar_t d1[128], d2[160];
-  wide(GAME_NAME " rodando nativo", d1, 128);
-  wide(GAME_NAME " (outro save, para trocar com este jogo)", d2, 160);
-  shortcut(w1, we, L"", d1);
-  shortcut(w2, we, L"--perfil 2", d2);
+  wchar_t d1[200];
+  wide(GAME_NAME " rodando nativo (abre no primeiro save livre: abra duas vezes para trocar entre duas janelas)", d1, 200);
+  shortcut(wl, we, L"--perfil auto", d1);
   CoUninitialize();
 }
 
@@ -183,8 +197,8 @@ void winpack_init(int *argc, char ***argv) {
     if (!strcmp((*argv)[i], "--integrate")) only_integrate = true;
     if (!strcmp((*argv)[i], "--unintegrate")) undo = true;
   }
-  if (undo) { start_menu(exe, true); exit(0); }
-  start_menu(exe, false);
+  if (undo) { integrate_shortcut(exe, true); exit(0); }
+  integrate_shortcut(exe, false);
   if (only_integrate) exit(0);
 
   char rom[1200], dir[1100], sav[1200];

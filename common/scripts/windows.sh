@@ -1,6 +1,6 @@
 #!/bin/sh
 # Monta Pokemon-<Jogo>/dist/<Jogo>.exe: um .exe só, com a SDL2 ligada dentro e a ROM embutida no fim do arquivo (o equivalente do AppImage).
-# Na primeira execução o .exe extrai a ROM para %LOCALAPPDATA%\<DIR>\ e cria os atalhos no menu Iniciar; os saves ficam em %APPDATA%\<DIR>\.
+# Na primeira execução o .exe extrai a ROM para %LOCALAPPDATA%\<DIR>\ e cria o atalho "<Nome>.lnk" ao lado dele, na dist\ (abre no primeiro save livre, --perfil auto); os saves ficam em %APPDATA%\<DIR>\.
 # Uso pessoal: o .exe contém a ROM, então não o distribua.
 # Funciona no Linux (cross-compila com o pacote mingw-w64) e no Windows (MSYS2, shell MINGW64: mingw-w64-x86_64-gcc, binutils, make, python-pillow).
 # Uso: common/scripts/windows.sh <Jogo> [ROM]   (ou make GAME=<Jogo> windows; ROMFILE=/caminho para outra ROM)
@@ -75,5 +75,5 @@ os.replace(tmp, out)
 PY
 echo "$OUT ($(du -h "$OUT" | cut -f1))"
 
-# no Windows, já cria os atalhos do menu Iniciar (no Linux o .exe faz isto na primeira execução)
+# no Windows, já cria o atalho ao lado do .exe (no Linux o .exe faz isto na primeira execução)
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) "$OUT" --integrate ;; esac

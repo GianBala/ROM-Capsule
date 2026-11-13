@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Grupo do jogador num save da terceira geração (Flash de 128 KiB: duas cópias de 14 setores de 4 KiB, vale a de contador maior).
 Uso: party3.py SAVE [rse|frlg]                      lista os Pokémon (espécie, apelido, treinador original, PID, nível)
-     party3.py --confere A0 A B0 B [rse|frlg] [SA SB]  confere uma troca entre os saves A e B (0 = antes, sem 0 = depois): o Pokémon da posição SA de A
+     party3.py --confere A0 A B0 B [rse|frlg|TIPO_A,TIPO_B] [SA SB]  confere uma troca entre os saves A e B (0 = antes, sem 0 = depois): o Pokémon da posição SA de A
                                                     (padrão 6) tem de estar na posição SB de B (padrão 2) e vice-versa, com o resto igual.
 A espécie fica no bloco "G" dos 48 bytes criptografados do Pokémon (chave = PID xor ID do treinador; a ordem dos 4 blocos vem de PID mod 24)."""
 import struct, sys
@@ -64,8 +64,9 @@ def mostra(caminho, tipo):
 
 
 def confere(a0, a, b0, b, tipo, sa, sb):
-    ga0, gb0 = grupo(a0, tipo)[2], grupo(b0, tipo)[2]
-    ga, gb = grupo(a, tipo)[2], grupo(b, tipo)[2]
+    ta, tb = (tipo.split(",") + [tipo])[:2] if "," in tipo else (tipo, tipo)
+    ga0, gb0 = grupo(a0, ta)[2], grupo(b0, tb)[2]
+    ga, gb = grupo(a, ta)[2], grupo(b, tb)[2]
     ok = len(ga) == len(ga0) and len(gb) == len(gb0)
     chave = lambda m: (m["pid"], m["tid"], m["especie"])
     ok = ok and chave(ga[sa - 1]) == chave(gb0[sb - 1]) and chave(gb[sb - 1]) == chave(ga0[sa - 1])

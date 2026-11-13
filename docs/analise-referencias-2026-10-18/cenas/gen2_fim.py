@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Diz se uma captura (PPM) da segunda geração é a tela de fim da troca: fundo uniforme (branco no Gold e no Silver, azul-escuro no Crystal) e só a caixa de texto ("Trade completed!") embaixo.
-Uso: gen2_fim.py CAPTURA.ppm [CAPTURA.ppm ...]   imprime FIM ou OUTRA TELA para cada uma; saída 0 se todas forem FIM.
+Uso: gen2_fim.py [--algum] CAPTURA.ppm [CAPTURA.ppm ...]   imprime FIM ou OUTRA TELA para cada uma; saída 0 se todas forem FIM (com --algum, se ao menos uma for: depois do "Trade completed!" o jogo volta à lista de escolha, então
+uma única captura pode já ter passado da tela de fim).
 A segunda geração não grava o save ao fim da troca, então a prova automática é esta tela mais a ausência da lista de escolha."""
 import sys
 
@@ -23,9 +24,9 @@ def fim(p):
 
 
 if __name__ == "__main__":
-    ok = True
-    for p in sys.argv[1:]:
-        r = fim(p)
-        print("%s: %s" % (p, "FIM" if r else "OUTRA TELA"))
-        ok = ok and r
-    sys.exit(0 if ok else 1)
+    algum = sys.argv[1] == "--algum"
+    ps = sys.argv[2:] if algum else sys.argv[1:]
+    rs = [fim(p) for p in ps]
+    for p, r in zip(ps, rs):
+        if not algum or r: print("%s: %s" % (p, "FIM" if r else "OUTRA TELA"))
+    sys.exit(0 if (any(rs) if algum else all(rs)) else 1)

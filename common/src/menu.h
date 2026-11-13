@@ -7,7 +7,7 @@ enum { MI_RESUME, MI_VOLUME, MI_TURBO, MI_VIDEO,
 #if HAS_LINK
        MI_LINK,
 #endif
-       MI_KEYS, MI_PAD, MI_RESET, MI_QUIT, MI_COUNT };
+       MI_KEYS, MI_PAD, MI_RESET, MI_RESTART, MI_QUIT, MI_COUNT };
 /* itens da tela "Turbo" */
 enum { TI_SPEED, TI_MODE, TI_AUDIO, TI_BACK, TI_COUNT };
 /* itens da tela "Tela e imagem" */
@@ -17,11 +17,11 @@ enum {
 #endif
   VI_SCALE, VI_FILTER, VI_VSYNC, VI_MENU_SIZE, VI_BACK, VI_COUNT };
 typedef enum { SCR_MAIN, SCR_KEYS, SCR_PAD, SCR_CLOCK, SCR_VIDEO, SCR_TURBO } Screen;
-typedef enum { MR_NONE, MR_RESUME, MR_QUIT, MR_CLOCK,
+typedef enum { MR_NONE, MR_RESUME, MR_QUIT, MR_RESTART, MR_CLOCK,
 #if HAS_LINK
                MR_LINK
 #endif
-} MenuResult; /* MR_CLOCK: o relógio do console mudou (Settings.clock); o jogo precisa saber */
+} MenuResult; /* MR_CLOCK: o relógio do console mudou (Settings.clock); o jogo precisa saber. MR_RESTART: "Reiniciar o jogo": quem abriu o menu liga o aparelho de novo sem fechar a janela */
 /* Item "Data e hora": escondido (jogos da 1ª geração), ativo, ou aparece mas sem efeito (o cartucho não tem relógio). */
 enum { CLOCK_HIDDEN, CLOCK_ON, CLOCK_NONE };
 /* Linhas da tela de data e hora; CK_DAY..CK_MINUTE seguem a ordem de CF_DAY..CF_MINUTE (clock.h) */
@@ -35,6 +35,7 @@ typedef struct {
   bool volume_changed; /* o volume mudou: quem chamou deve tocar um bipe no volume novo (e zerar o aviso) */
   int stick[2];   /* analógico no menu (-1/0/+1 por eixo), para virar um "clique" */
   int clock_mode;           /* CLOCK_*: quem abre o menu diz se este jogo tem relógio */
+  bool restart_visible;     /* item "Reiniciar o jogo" (só aparece onde o frontend sabe ligar o aparelho de novo) */
 #if HAS_LINK
   bool link_visible;        /* item da conexão com outro jogo (some nos testes e no modo sem janela) */
   const char *link_label;   /* nome do item: "Cabo link" ou "Comunicação local" */

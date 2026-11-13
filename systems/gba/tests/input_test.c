@@ -328,6 +328,23 @@ int main(void) {
   press(&m, &c, SDL_SCANCODE_UP);
   CHECK(m.sel == MI_QUIT, "cima na primeira opção dá a volta até 'Sair'");
   CHECK(ev(&m, &c, kdown(SDL_SCANCODE_RETURN), true) == MR_QUIT, "'Sair do jogo' encerra");
+  { /* "Reiniciar o jogo": logo acima de "Sair do jogo"; só aparece onde o frontend sabe ligar o aparelho de novo */
+    Menu rm; memset(&rm, 0, sizeof rm); menu_open(&rm);
+    press(&rm, &c, SDL_SCANCODE_UP); press(&rm, &c, SDL_SCANCODE_UP);
+    CHECK(rm.sel == MI_RESET, "sem restart_visible o item não existe: cima de 'Sair do jogo' vai a 'Restaurar padrões'");
+    memset(&rm, 0, sizeof rm); rm.restart_visible = true; menu_open(&rm);
+    press(&rm, &c, SDL_SCANCODE_UP);
+    CHECK(rm.sel == MI_QUIT, "com o item ligado, cima na primeira opção continua dando a volta até 'Sair do jogo'");
+    press(&rm, &c, SDL_SCANCODE_UP);
+    CHECK(rm.sel == MI_RESTART && MI_RESTART + 1 == MI_QUIT, "...e acima dele fica 'Reiniciar o jogo'");
+    press(&rm, &c, SDL_SCANCODE_UP);
+    CHECK(rm.sel == MI_RESET, "...abaixo de 'Restaurar padrões'");
+    press(&rm, &c, SDL_SCANCODE_DOWN);
+    CHECK(ev(&rm, &c, kdown(SDL_SCANCODE_RETURN), true) == MR_RESTART, "Enter em 'Reiniciar o jogo' devolve MR_RESTART (o jogo liga de novo sem fechar a janela)");
+    CHECK(rm.scr == SCR_MAIN, "...e o menu segue na tela principal até quem chamou decidir");
+    press(&rm, &c, SDL_SCANCODE_DOWN);
+    CHECK(rm.sel == MI_QUIT, "baixo de 'Reiniciar o jogo' vai a 'Sair do jogo'");
+  }
   menu_open(&m);
   press(&m, &c, SDL_SCANCODE_DOWN); CHECK(m.sel == MI_VOLUME, "baixo: Volume");
   CHECK(c.volume == 100 && !m.volume_changed, "volume começa em 100%");
@@ -644,7 +661,18 @@ int main(void) {
     static uint8_t zeros[0x200];
     FILE *rf = fopen(rom, "wb"); fwrite(zeros, 1, sizeof zeros, rf); fclose(rf);
     CHECK(m_load(&w, rom, sav), "a ROM sintética abre");
-    CHECK(window_loop(&w, 1, 3, CFG) == 0, "a janela abre e roda 3 quadros sem renderizador acelerado e sem som");
+    CHECK(window_loop(&w, rom, sav, 1, 3, CFG) == 0, "a janela abre e roda 3 quadros sem renderizador acelerado e sem som");
+    /* "Reiniciar o jogo" dentro da janela: Esc, cima, cima e Enter já estão na fila quando o laço começa (Esc abre o menu, cima duas vezes dá a volta até o item acima de "Sair do jogo", Enter o escolhe); o aparelho volta
+     * ao zero e o laço ainda roda os 3 quadros que sobram */
+    SDL_Init(SDL_INIT_VIDEO);
+    SDL_Event k;
+    k = kdown(SDL_SCANCODE_ESCAPE); SDL_PushEvent(&k);
+    k = kdown(SDL_SCANCODE_UP); SDL_PushEvent(&k);
+    k = kdown(SDL_SCANCODE_UP); SDL_PushEvent(&k);
+    k = kdown(SDL_SCANCODE_RETURN); SDL_PushEvent(&k);
+    for (int i = 0; i < 10; i++) m_run_frame(&w);
+    uint64_t antes = m_ticks(&w);
+    CHECK(window_loop(&w, rom, sav, 1, 3, CFG) == 0 && !g_dead && m_ticks(&w) < antes, "\"Reiniciar o jogo\" na janela liga o aparelho de novo (o tempo volta ao zero) e o jogo segue rodando");
     m_free(&w);
     remove(rom);
     remove(CFG);

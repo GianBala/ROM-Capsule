@@ -179,9 +179,10 @@ static MenuResult clock_event(Menu *m, Settings *s, Nav n, const char *cfg_path)
   return MR_NONE;
 }
 
-/* O relógio some nos jogos da 1ª geração; a conexão some nos testes e no modo sem janela. */
+/* O relógio some nos jogos da 1ª geração; a conexão some nos testes e no modo sem janela; o reinício some onde o frontend não sabe fazê-lo. */
 static bool item_visible(const Menu *m, int item) {
   if (item == MI_CLOCK && m->clock_mode == CLOCK_HIDDEN) return false;
+  if (item == MI_RESTART && !m->restart_visible) return false;
 #if HAS_LINK
   if (item == MI_LINK && !m->link_visible) return false;
 #endif
@@ -346,6 +347,7 @@ static MenuResult nav_apply(Menu *m, Settings *s, Nav n, const char *cfg_path, b
     case MI_KEYS: m->scr = SCR_KEYS; m->sel = 0; m->scroll = 0; break;
     case MI_PAD: m->scr = SCR_PAD; m->sel = 0; m->scroll = 0; break;
     case MI_RESET: settings_defaults(s); m->volume_changed = true; save(s, cfg_path); snprintf(m->msg, sizeof m->msg, "Padr\xc3\xb5" "es restaurados"); break;
+    case MI_RESTART: return MR_RESTART;
     case MI_QUIT: return MR_QUIT;
     default: break;
     }
@@ -543,7 +545,7 @@ static int build_rows(const Menu *m, const Settings *s, Row *rows) {
 #if HAS_LINK
           [MI_LINK] = "Cabo link",
 #endif
-          [MI_KEYS] = "Remapear teclado", [MI_PAD] = "Remapear controle", [MI_RESET] = "Restaurar padr\xc3\xb5" "es", [MI_QUIT] = "Sair do jogo"};
+          [MI_KEYS] = "Remapear teclado", [MI_PAD] = "Remapear controle", [MI_RESET] = "Restaurar padr\xc3\xb5" "es", [MI_RESTART] = "Reiniciar o jogo", [MI_QUIT] = "Sair do jogo"};
 #if HAS_LINK
       snprintf(r->label, sizeof r->label, "%s", item == MI_LINK && m->link_label ? m->link_label : L[item]);
 #else
@@ -573,6 +575,7 @@ static const char *item_help(const Menu *m) {
     switch (m->sel) {
     case MI_TURBO: return "Velocidade, modo e som do turbo e da c\xc3\xa2mera lenta";
     case MI_VIDEO: return "Disposi\xc3\xa7\xc3\xa3o, escala, filtro, vsync e tamanho do menu";
+    case MI_RESTART: return "Liga o jogo de novo; o que n\xc3\xa3o foi salvo se perde";
     default: return NULL;
     }
   }

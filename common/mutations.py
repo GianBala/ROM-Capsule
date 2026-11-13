@@ -95,4 +95,8 @@ M = [
  ('fe-cli-velocidade-faixa', 'src/frontend.c', 'if (end == a || *end || !(v >= 0.05 && v <= 1000)) return false;', 'if (end == a || *end) return false;', ('gb', 'gbc', 'gba', 'nds', '3ds')),
  ('fe-pace-saida-pequena', 'src/pace.c', 'enum { PACE_OUT_FRAMES = 40960 + 16 };', 'enum { PACE_OUT_FRAMES = 4096 };'),
  ('fe-link-espera-sem-prazo', 'src/main_single.c', 'SDL_GetTicks() - t0 < max_ms;) {', '1;) {', {'gbc', 'gb', 'gba'}),
+ ('menu-reiniciar-devolve-sair', 'src/menu.c', 'case MI_RESTART: return MR_RESTART;', 'case MI_RESTART: return MR_QUIT;'),
+ ('menu-reiniciar-sempre-visivel', 'src/menu.c', 'if (item == MI_RESTART && !m->restart_visible) return false;', 'if (item == MI_RESTART && 0) return false;'),
+ ('menu-reiniciar-abaixo-de-sair', 'src/menu.h', 'MI_RESET, MI_RESTART, MI_QUIT, MI_COUNT', 'MI_RESET, MI_QUIT, MI_RESTART, MI_COUNT'),
+ ('fe-reiniciar-nao-recarrega', 'src/main_single.c', 'if (!restart_machine(g, rom, sav, &applied, &cfg.clock, cfg.link)) running = false;', 'if (0) running = false;', {'gbc', 'gb', 'gba'}),
 ]

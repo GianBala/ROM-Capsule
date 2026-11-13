@@ -498,6 +498,7 @@ static void test_menu(void) {
   Settings s;
   settings_defaults(&s);
   m.clock_mode = CLOCK_ON;
+  m.restart_visible = true;
 #if HAS_LINK
   m.link_visible = true;
   m.link_label = "Cabo link";
@@ -546,6 +547,7 @@ static void test_menu(void) {
     menu_free(&m);
     menu_init(&m, ren);
     m.clock_mode = CLOCK_ON;
+    m.restart_visible = true;
 #if HAS_LINK
     m.link_visible = true;
     m.link_label = "Cabo link";
@@ -580,6 +582,7 @@ static void test_menu(void) {
   menu_free(&m);
   menu_init(&m, ren);
   m.clock_mode = CLOCK_ON;
+  m.restart_visible = true;
 #if HAS_LINK
   m.link_visible = true;
   m.link_label = "Cabo link";

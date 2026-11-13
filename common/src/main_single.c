@@ -34,9 +34,17 @@ static void write_ppm(const Machine *g, const char *path) {
 typedef struct { int frame, hold; Buttons mask; } Press;
 typedef struct { int frame; const char *path; } Shot;
 
-static int headless(Machine *g, int frames, Press *p, int np, Shot *s, int ns) {
+static bool g_dead; /* o reinício não conseguiu carregar de novo: o motor está vazio e ninguém deve liberá-lo outra vez */
+static bool restart_machine(Machine *g, const char *rom, const char *sav, ClockCfg *applied, const ClockCfg *want, bool link_wanted);
+
+static int headless(Machine *g, int frames, Press *p, int np, Shot *s, int ns, const char *rom, const char *sav, int restart_at) {
   Buttons keys = 0;
   for (int f = 0; f < frames; f++) {
+    if (f == restart_at) { /* --restart: o mesmo reinício do item "Reiniciar o jogo" do menu, para testar sem janela */
+      ClockCfg pc = {false, 0}, want = g_clock_cli ? (ClockCfg){true, clock_offset_for(g_clock_cli_target, (int64_t)time(NULL))} : pc;
+      if (!restart_machine(g, rom, sav, &pc, &want, false)) return 1;
+      keys = 0;
+    }
     for (int i = 0; i < np; i++) {
       if (f == p[i].frame) keys |= p[i].mask;
       if (f == p[i].frame + p[i].hold) keys &= ~p[i].mask;
@@ -74,6 +82,19 @@ static void link_setup(Machine *g, bool wanted) {
   link_enable(&g->link, g_link_cli >= 0 ? g_link_cli == 1 : wanted);
 }
 
+/* Reiniciar o jogo sem fechar a janela: é desligar e ligar o aparelho com o mesmo cartucho e o mesmo save. Grava, solta a conexão, libera o motor e carrega de novo, e refaz o que se faz depois
+ * de carregar (relógio e conexão). false = não carregou de novo: o motor ficou como depois de uma carga que falhou (sem nada a liberar), então quem chamou encerra sem tocar nele (g_dead). */
+static bool restart_machine(Machine *g, const char *rom, const char *sav, ClockCfg *applied, const ClockCfg *want, bool link_wanted) {
+  m_save(g);
+  link_enable(&g->link, false);
+  m_free(g);
+  if (!m_load(g, rom, sav)) { warn_message(g->warn); g_dead = true; return false; }
+  clock_engine_apply(g, applied, want);
+  *applied = *want;
+  link_setup(g, link_wanted);
+  return true;
+}
+
 /* Sem janela: espera o outro jogo por até max_ms de relógio real, para os dois começarem juntos no quadro 0. Contar voltas de link_wait(1) não serve: no Windows o
  * poll de 1 ms dorme uns 15 ms (granularidade do relógio), e 10.000 voltas viravam 156 s; sem a pasta do ponto de encontro o laço girava sem dormir. */
 static bool link_wait_peer(Machine *g, Uint32 max_ms) {
@@ -100,7 +121,7 @@ static void link_overlay(SDL_Window *win, SDL_Renderer *ren, const Menu *menu, b
   else if (SDL_GetTicks() < until) hud_draw(ren, menu, notice, w, h);
 }
 
-static int window_loop(Machine *g, int scale, int max_frames, const char *config_arg) {
+static int window_loop(Machine *g, const char *rom, const char *sav, int scale, int max_frames, const char *config_arg) {
   /* ID da janela (antes do SDL_Init, que é quando o SDL lê isso) = <GAME_ID>.desktop, para a barra de tarefas achar o ícone */
   SDL_setenv("SDL_VIDEO_WAYLAND_WMCLASS", GAME_ID, 0);
   SDL_setenv("SDL_VIDEO_X11_WMCLASS", GAME_ID, 0);
@@ -145,6 +166,7 @@ static int window_loop(Machine *g, int scale, int max_frames, const char *config
   menu.clock_note = clock_menu_note(g);
   menu.link_visible = true;
   menu.link_label = "Cabo link";
+  menu.restart_visible = true;
   link_setup(g, cfg.link);
   Link *lk = &g->link;
   if (!menu_ok) fprintf(stderr, "menu desativado: %s\n", SDL_GetError());
@@ -180,6 +202,17 @@ static int window_loop(Machine *g, int scale, int max_frames, const char *config
         if (r == MR_LINK) link_enable(lk, cfg.link && g_link_cli != 0);
         if (r == MR_CLOCK) { clock_engine_apply(g, &applied, &cfg.clock); applied = cfg.clock; }
         if (r == MR_QUIT) running = false;
+        if (r == MR_RESTART) {
+          if (!restart_machine(g, rom, sav, &applied, &cfg.clock, cfg.link)) running = false;
+          else {
+            bool dummy;
+            in_menu = false;
+            kb = 0; kb_turbo = false; turbo_on = false; turbo_was_down = false; dirty_frames = 0;
+            blocked = pad_poll(&cfg, &dummy);
+            if (dev) SDL_ClearQueuedAudio(dev); /* o som do jogo antigo não toca no novo */
+            pace_reset(&pace);
+          }
+        }
         if (r == MR_RESUME) {
           link_set_paused(lk, false, m_ticks(g));
           bool dummy;
@@ -261,14 +294,13 @@ static int window_loop(Machine *g, int scale, int max_frames, const char *config
     pace_audio(&pace, &cfg, spd, g->apu.buf, g->apu.nbuf); /* entrega o som no modo do turbo e espera o tempo do quadro */
     g->apu.nbuf = 0;
   }
-  m_save(g);
-  warn_message(g->warn);
+  if (!g_dead) { m_save(g); warn_message(g->warn); }
   char stats[160];
   pace_stats(&pace, (SDL_GetTicks() - started) / 1000.0, stats, sizeof stats);
   fprintf(stderr, "[%s] %lu frames in %.1f s = %.2f fps; %s; vsync %s\n", SDL_GetCurrentVideoDriver(), nframes, (SDL_GetTicks() - started) / 1000.0,
           nframes * 1000.0 / (SDL_GetTicks() - started + 1), stats, view.vsync_on ? "ligado" : "desligado");
   pads_close();
-  link_enable(lk, false);
+  if (!g_dead) link_enable(lk, false);
   menu_free(&menu);
   if (dev) SDL_CloseAudioDevice(dev);
   view_free(&view);
@@ -287,6 +319,7 @@ static void usage(void) {
           "--speed N|max: roda sempre na velocidade N (0.05 a 1000) ou o mais rapido possivel, so nesta sessao (para medir o turbo).\n"
           "--perfil N (1 a 4): outro save, para abrir duas copias do mesmo jogo ao mesmo tempo (ex.: trocar Pokemon entre elas).\n"
           "--clock AAAA-MM-DDTHH:MM: relogio do console so nesta sessao (nao vai para o arquivo; no Game Boy Color muda o contador do save).\n"
+          "--restart FRAME (so com --headless): reinicia o jogo nesse quadro, como o item \"Reiniciar o jogo\" do menu (para testar).\n"
           "--link / --no-link: liga ou desliga a conexao com outro jogo da mesma geracao (padrao: o do menu, desligado); --link-sock CAMINHO: outro ponto de encontro.\n"
           M_USAGE_KEYS);
 }
@@ -301,10 +334,12 @@ int main(int argc, char **argv) {
   bool hl = false;
   Press press[256]; int np = 0;
   Shot shot[64]; int ns = 0;
+  int restart_at = -1;
   for (int i = 1; i < argc; i++) {
     const char *a = argv[i];
     if (!strcmp(a, "--headless")) hl = true;
     else if (!strcmp(a, "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
+    else if (!strcmp(a, "--restart") && i + 1 < argc) restart_at = atoi(argv[++i]);
     else if (!strcmp(a, "--scale") && i + 1 < argc) scale = scale_arg(argv[++i]);
     else if (!strcmp(a, "--save") && i + 1 < argc) sav = argv[++i];
     else if (!strcmp(a, "--config") && i + 1 < argc) config = argv[++i];
@@ -336,6 +371,7 @@ int main(int argc, char **argv) {
     else { usage(); return 2; }
   }
   if (!rom) { usage(); return 2; }
+  if (restart_at >= 0 && (!hl || g_link_cli == 1)) { fprintf(stderr, "--restart so vale com --headless e sem --link\n"); return 2; }
 
   char sav_buf[1024];
   if (!sav) {
@@ -359,8 +395,7 @@ int main(int argc, char **argv) {
   }
   if (hl && g_link_cli == 1) link_setup(&g, true);
   if (hl && g_link_cli == 1) link_wait_peer(&g, 10000);
-  int rc = hl ? headless(&g, frames, press, np, shot, ns) : window_loop(&g, scale < 1 ? 1 : scale, frames, config);
-  link_enable(&g.link, false);
-  m_free(&g);
+  int rc = hl ? headless(&g, frames, press, np, shot, ns, rom, sav, restart_at) : window_loop(&g, rom, sav, scale < 1 ? 1 : scale, frames, config);
+  if (!g_dead) { link_enable(&g.link, false); m_free(&g); } /* depois de um reinício que não carregou, o motor já está vazio */
   return rc;
 }

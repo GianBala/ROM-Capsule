@@ -40,9 +40,17 @@ typedef struct { int frame, hold; uint16_t mask; } Press;
 typedef struct { int frame, hold, x, y; } Touch;
 typedef struct { int frame; const char *path; } Shot;
 
-static int headless(NDS *g, int frames, Press *p, int np, Touch *t, int nt, Shot *s, int ns) {
+static bool g_dead; /* o reinício não conseguiu carregar de novo: o motor está vazio e ninguém deve liberá-lo outra vez */
+static bool restart_machine(NDS *g, const char *rom, const char *sav, ClockCfg *applied, const ClockCfg *want);
+
+static int headless(NDS *g, int frames, Press *p, int np, Touch *t, int nt, Shot *s, int ns, const char *rom, const char *sav, int restart_at) {
   uint16_t keys = 0;
   for (int f = 0; f < frames; f++) {
+    if (f == restart_at) { /* --restart: o mesmo reinício do item "Reiniciar o jogo" do menu, para testar sem janela */
+      ClockCfg pc = {false, 0}, want = g_clock_cli ? (ClockCfg){true, clock_offset_for(g_clock_cli_target, (int64_t)time(NULL))} : pc;
+      if (!restart_machine(g, rom, sav, &pc, &want)) return 1;
+      keys = 0;
+    }
     for (int i = 0; i < np; i++) {
       if (f == p[i].frame) keys |= p[i].mask;
       if (f == p[i].frame + p[i].hold) keys &= ~p[i].mask;
@@ -94,6 +102,17 @@ static void draw_screens(View *v, SDL_Texture *tex, const NDS *g, const Settings
 static int clock_menu_mode(const NDS *g) { (void)g; return CLOCK_ON; }
 static const char *clock_menu_note(void) { return NULL; }
 static void clock_engine_apply(NDS *g, const ClockCfg *old, const ClockCfg *now) { (void)old; g->clock = *now; }
+
+/* Liga o aparelho de novo com o mesmo cartão e o mesmo save: o item "Reiniciar o jogo" do menu e o reset do próprio jogo (L+R+Start+Select, o SoftReset do BIOS). Grava, libera o motor e carrega de novo,
+ * e refaz o relógio. false = não carregou de novo: o motor ficou como depois de uma carga que falhou (sem nada a liberar), então quem chamou encerra sem tocar nele (g_dead). */
+static bool restart_machine(NDS *g, const char *rom, const char *sav, ClockCfg *applied, const ClockCfg *want) {
+  nds_save(g);
+  nds_free(g);
+  if (!nds_load_profile(g, rom, sav, g_profile)) { warn_message(g->warn); g_dead = true; return false; }
+  clock_engine_apply(g, applied, want); /* o motor novo começa sem o relógio do menu */
+  *applied = *want;
+  return true;
+}
 
 /* Tamanho inicial da janela: a maior escala inteira que cabe na área útil do monitor (deixando espaço para a barra de título). */
 static int auto_scale(int layout, bool swap) {
@@ -161,6 +180,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
   Menu menu;
   bool menu_ok = menu_init(&menu, ren);
   menu.clock_mode = clock_menu_mode(g);
+  menu.restart_visible = true;
   menu.clock_note = clock_menu_note();
   if (!menu_ok) fprintf(stderr, "menu desativado: %s\n", SDL_GetError());
 
@@ -204,6 +224,17 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
         if (cfg.layout != last_layout || cfg.swap != last_swap) { apply_size(win, cfg.layout, cfg.swap, auto_scale(cfg.layout, cfg.swap)); last_layout = cfg.layout; last_swap = cfg.swap; }
         if (r == MR_CLOCK) { clock_engine_apply(g, &applied, &cfg.clock); applied = cfg.clock; }
         if (r == MR_QUIT) running = false;
+        if (r == MR_RESTART) {
+          if (!restart_machine(g, rom, sav, &applied, &cfg.clock)) running = false;
+          else {
+            bool dummy;
+            in_menu = false;
+            kb = 0; kb_turbo = false; turbo_on = false; turbo_was_down = false; pen.down = false; dirty_frames = 0;
+            blocked = pad_poll(&cfg, &dummy);
+            if (dev) SDL_ClearQueuedAudio(dev); /* o som do jogo antigo não toca no novo */
+            pace_reset(&pace);
+          }
+        }
         if (r == MR_RESUME) {
           bool dummy;
           in_menu = false;
@@ -275,9 +306,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
 
     nds_run_frame(g);
     if (g->reset_requested) { /* L+R+Start+Select nos jogos: o jogo chama o SoftReset do BIOS, que reinicia o aparelho com o mesmo cartão e save */
-      nds_free(g);
-      if (!nds_load_profile(g, rom, sav, g_profile)) { running = false; continue; }
-      clock_engine_apply(g, &applied, &cfg.clock); /* o motor novo começa sem o relógio do menu */
+      if (!restart_machine(g, rom, sav, &applied, &cfg.clock)) { running = false; continue; }
       kb = 0; kb_turbo = false; pen.down = false; blocked = 0;
       pace_reset(&pace);
       continue;
@@ -301,8 +330,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
     pace_audio(&pace, &cfg, spd, g->spu.buf, g->spu.nbuf); /* entrega o som no modo do turbo e espera o tempo do quadro */
     g->spu.nbuf = 0;
   }
-  nds_save(g);
-  warn_message(g->warn);
+  if (!g_dead) { nds_save(g); warn_message(g->warn); }
   char stats[160];
   pace_stats(&pace, (SDL_GetTicks() - started) / 1000.0, stats, sizeof stats);
   fprintf(stderr, "[%s] %lu frames in %.1f s = %.2f fps; %s; vsync %s\n", SDL_GetCurrentVideoDriver(), nframes, (SDL_GetTicks() - started) / 1000.0,
@@ -325,6 +353,7 @@ static void usage(void) {
           "       " GAME_BIN " ROM.nds --headless --frames N [--press FRAME:BUTTON[:HOLD]]... [--touch FRAME:X:Y[:HOLD]]... [--shot FRAME:FILE.ppm]...\n"
           "--perfil N (1 a 4): outro save, para abrir duas copias do mesmo jogo ao mesmo tempo (ex.: trocar Pokemon entre elas).\n"
           "--clock AAAA-MM-DDTHH:MM: relogio do console so nesta sessao (nao vai para o arquivo; no Game Boy Color muda o contador do save).\n"
+          "--restart FRAME (so com --headless): reinicia o jogo nesse quadro, como o item Reiniciar o jogo do menu (para testar).\n"
           "--vsync / --no-vsync: liga ou desliga o vsync so nesta sessao (padrao: o do menu, Tela e imagem).\n"
           "--speed N|max: roda sempre na velocidade N (0.05 a 1000) ou o mais rapido possivel, so nesta sessao (para medir o turbo).\n"
           "Esc abre o menu (disposicao das telas, remapear teclas/botoes, turbo, volume). F11 = tela cheia.\n"
@@ -344,10 +373,12 @@ int main(int argc, char **argv) {
   static Press press[4096]; int np = 0;
   static Touch touch[1024]; int nt = 0;
   static Shot shot[128]; int ns = 0;
+  int restart_at = -1;
   for (int i = 1; i < argc; i++) {
     const char *a = argv[i];
     if (!strcmp(a, "--headless")) hl = true;
     else if (!strcmp(a, "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
+    else if (!strcmp(a, "--restart") && i + 1 < argc) restart_at = atoi(argv[++i]);
     else if (!strcmp(a, "--scale") && i + 1 < argc) scale = scale_arg(argv[++i]);
     else if (!strcmp(a, "--save") && i + 1 < argc) sav = argv[++i];
     else if (!strcmp(a, "--config") && i + 1 < argc) config = argv[++i];
@@ -382,6 +413,7 @@ int main(int argc, char **argv) {
     else { usage(); return 2; }
   }
   if (!rom) { usage(); return 2; }
+  if (restart_at >= 0 && !hl) { fprintf(stderr, "--restart so vale com --headless"); fputc(10, stderr); return 2; }
 
   char sav_buf[1024];
   if (!sav) {
@@ -403,7 +435,7 @@ int main(int argc, char **argv) {
     ClockCfg pc = {false, 0}, cli = {true, clock_offset_for(g_clock_cli_target, (int64_t)time(NULL))};
     clock_engine_apply(&g, &pc, &cli);
   }
-  int rc = hl ? headless(&g, frames, press, np, touch, nt, shot, ns) : window_loop(&g, rom, sav, scale, frames, config);
-  nds_free(&g);
+  int rc = hl ? headless(&g, frames, press, np, touch, nt, shot, ns, rom, sav, restart_at) : window_loop(&g, rom, sav, scale, frames, config);
+  if (!g_dead) nds_free(&g); /* depois de um reinício que não carregou, o motor já está vazio */
   return rc;
 }

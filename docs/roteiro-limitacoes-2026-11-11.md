@@ -76,7 +76,7 @@ Situação em 12/11/2026, depois de aplicar o roteiro:
 
 - **Roteiros de jogo com o mesmo RNG e o mesmo `--clock` nos dois lados:** feitos para batalha no Red, no FireRed e no White (no DS o RNG não iguala: a semente vem do relógio e da temporização da abertura), para o relógio em 6 jogos e para salvar e continuar nos 20; faltam as batalhas dos outros 16 jogos.
 - **Troca na tela:** os quatro pares da primeira geração (Red↔Blue, Red↔Yellow, Blue↔Yellow, Yellow↔Yellow) feitos e conferidos em bytes; a segunda geração (sondada, sem achar o mapa e as coordenadas do Gold na RAM), o GBA e a Time Capsule **não**.
-- **Bordas de sub-ciclo do Gambatte:** 36 (eram 39); a varredura de 12/11 do instante do fim do desenho piorou o resultado e foi descartada; o que falta pede o PPU em passos de ponto.
+- **Bordas de sub-ciclo do Gambatte:** 36 (eram 39); duas varreduras de 12/11 (o fim do desenho 1 e 2 pontos antes; só a interrupção do modo 0 1 a 3 pontos antes) pioraram o resultado e foram descartadas; o que falta pede o PPU em passos de ponto com a leitura no ponto certo do ciclo, uma mudança grande no núcleo dos três motores de Game Boy.
 - **Modelo do destino do DMA (N5-09):** corrigido em 11/11/2026.
 - **Integração contínua:** `common/scripts/ci.sh` roda a bateria inteira (ver [testes-e-verificacao.md](testes-e-verificacao.md)); falta o serviço que o chame.
 - **Ferramentas de `cpu/` (BIOS, E/S, DMA, temporizadores, raster, HDMA, vetores):** refeitas no Windows; resultados em [conformidade-2026-11-11.md](conformidade-2026-11-11.md#ferramentas-de-cpu-refeitas-no-windows-12112026); abertos: N5-21 e N5-22 (sem aparelho).

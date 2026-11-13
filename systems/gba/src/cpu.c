@@ -705,6 +705,8 @@ static inline bool irq_pending(GBA *g) {
   return !(g->cpsr & F_I) && (g->io[0x208] & 1) && (ie & flags);
 }
 
+bool cpu_irq_pending(GBA *g) { return irq_pending(g); }
+
 int cpu_step(GBA *g) {
   g->cyc = 0;
   g->branched = false;

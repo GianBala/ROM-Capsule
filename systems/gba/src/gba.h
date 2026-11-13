@@ -79,6 +79,9 @@ typedef struct GBA {
   SioState sio_hist[SIO_HIST], sio_peer[SIO_HIST];
   int sio_hn, sio_pn;
   int extra_cycles;               /* DMA e afins que roubam tempo da CPU */
+  int bios_extra;                 /* a parte de extra_cycles que é o custo de uma chamada da BIOS (o laço de quadros a separa: ver bios_busy) */
+  int bios_busy;                  /* o que falta do custo de uma chamada da BIOS que já rodou; a BIOS de verdade deixa as interrupções entrarem no meio dela */
+  uint32_t bios_ret_pc, bios_ret_cpsr; /* onde a CPU fica parada enquanto bios_busy corre: o retorno da chamada */
   uint32_t dma_bus, dma_bus_pc;   /* o barramento durante o DMA e, para a instrução seguinte à que o disparou (dma_bus_pc), nas leituras sem nada */
   bool in_dma;
   uint32_t last_prefetch_pc;      /* até onde o buffer de pré-busca da ROM já buscou (cpu.c: prefetch_stall) */
@@ -152,6 +155,7 @@ int cpu_step(GBA *g);
 int cpu_prefetch_stall(GBA *g, int wait); /* parte da espera de um acesso fora da ROM que o buffer de pré-busca absorve (cpu.c) */
 void cpu_reset(GBA *g);
 void cpu_irq(GBA *g);
+bool cpu_irq_pending(GBA *g); /* uma interrupção pode entrar agora (IME, IE & IF e o bit I do CPSR) */
 void cpu_set_mode(GBA *g, uint32_t mode);
 void cpu_set_cpsr(GBA *g, uint32_t v);
 /* ppu.c */

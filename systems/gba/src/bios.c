@@ -349,7 +349,7 @@ static void ram_reset(GBA *g) {
 }
 
 /* true = a instrução termina normalmente; false = repetir (esperando uma interrupção) */
-bool bios_swi(GBA *g, int num) {
+static bool swi_run(GBA *g, int num) {
   g->extra_cycles += swi_overhead(g);
   g->bios_open = 0xE3A02004; /* última instrução buscada pelo BIOS depois de uma chamada SWI */
   switch (num) {
@@ -413,4 +413,13 @@ bool bios_swi(GBA *g, int num) {
   }
   default: return true; /* funções de som do BIOS e outras: os jogos usam a própria biblioteca */
   }
+}
+
+/* O custo da chamada vai também para bios_extra: o laço de quadros (bus.c) o gasta com as interrupções liberadas, como a BIOS de verdade, que roda
+ * em modo System com o bit I de quem chamou. Só o total que cpu_step + extra_cycles devolve fica igual ao de sempre. */
+bool bios_swi(GBA *g, int num) {
+  int antes = g->extra_cycles;
+  bool fim = swi_run(g, num);
+  g->bios_extra += g->extra_cycles - antes;
+  return fim;
 }

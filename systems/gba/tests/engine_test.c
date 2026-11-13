@@ -449,6 +449,41 @@ int main(void) {
     }
   }
 
+  puts("== chamada longa da BIOS (interrupções entram no meio, o tempo total não muda)");
+  {
+    /* programa: lê o TM1, chama a BIOS, lê o TM1 e o contador do tratador; o tratador do TM0 confirma a interrupção e conta uma entrada */
+    static const uint32_t handler[] = {0xE3A01008, 0xE2802C02, 0xE1C210B2, 0xE3A03403, 0xE2833C0F, 0xE5930000, 0xE2800001, 0xE5830000, 0xE12FFF1E};
+    struct { int tempo; uint32_t entradas; } r[3];
+    const uint32_t swi_longa = 0xEF0C0000u; /* CpuFastSet, preenchendo 0xC00 palavras */
+    for (int k = 0; k < 3; k++) { /* 0: sem interrupção, com a chamada; 1: com interrupção; 2: com o bit I ligado */
+      reset();
+      uint32_t prog[] = {0xE5983000, swi_longa, 0xE5984000, 0xE5995000, 0xEAFFFFFE};
+      for (unsigned i = 0; i < sizeof prog / 4; i++) bus_write32(&g, 0x03000000 + 4 * i, prog[i]);
+      for (unsigned i = 0; i < sizeof handler / 4; i++) bus_write32(&g, 0x03000400 + 4 * i, handler[i]);
+      bus_write32(&g, 0x03007FFC, 0x03000400);
+      W16(&g, 0x104, 0); W16(&g, 0x106, 0x80); /* TM1 livre, conta ciclos */
+      if (k > 0) { W16(&g, 0x100, 0xFF00); W16(&g, 0x102, 0xC0); W16(&g, 0x200, 0x0008); W16(&g, 0x208, 1); } /* TM0 estoura a cada 256 ciclos e pede interrupção */
+      cpu_set_cpsr(&g, k == 2 ? 0x9F : 0x1F);
+      g.r[0] = 0x02000000; g.r[1] = 0x02001000; g.r[2] = 0x01000000u | 0xC00;
+      g.r[8] = 0x04000104; g.r[9] = 0x03000F00;
+      g.pc = 0x03000000;
+      for (int q = 0; q < 2; q++) gba_run_frame(&g);
+      r[k].tempo = (int)((g.r[4] - g.r[3]) & 0xFFFF);
+      r[k].entradas = g.r[5];
+    }
+    reset(); /* o que a instrução custa sozinha */
+    bus_write32(&g, 0x03000000, swi_longa); cpu_set_cpsr(&g, 0x1F);
+    g.r[0] = 0x02000000; g.r[1] = 0x02001000; g.r[2] = 0x01000000u | 0xC00; g.pc = 0x03000000;
+    int t_swi = cpu_step(&g) + g.extra_cycles;
+    char msg[160];
+    snprintf(msg, sizeof msg, "a chamada custa %d ciclos (mais que BIOS_BUSY_MIN) e o TM1 mede o mesmo intervalo que a instrução avulsa (%d)", t_swi, r[0].tempo);
+    CHECK(t_swi > 2000 && r[0].tempo >= t_swi && r[0].tempo <= t_swi + 20, msg);
+    CHECK(r[0].entradas == 0 && r[2].entradas == 0 && r[2].tempo == r[0].tempo, "sem interrupção, ou com o bit I ligado, a chamada não é interrompida e dura o mesmo");
+    snprintf(msg, sizeof msg, "com o TM0 pedindo interrupção a cada 256 ciclos, o tratador roda %u vezes antes de a chamada voltar (uma por 256 ciclos do intervalo medido)", r[1].entradas);
+    CHECK(r[1].entradas + 2 >= (uint32_t)(r[1].tempo / 256) && r[1].entradas <= (uint32_t)(r[1].tempo / 256) + 2, msg); /* uma a cada 256 ciclos do tempo todo, incluindo o dos tratadores */
+    CHECK(r[1].tempo > t_swi && r[1].tempo < t_swi + (int)r[1].entradas * 120, "...e o tempo gasto nos tratadores soma ao da chamada, sem perder nem repetir o resto");
+  }
+
   puts("== barramento sem nada (open bus)");
   reset();
   cpu_set_cpsr(&g, 0x1F | F_I | F_F);

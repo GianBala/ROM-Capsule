@@ -71,4 +71,8 @@ M = [
  ('bios-afim-desloca-truncado', 'src/bios.c', 'ox / 256.f - (fa * cx + fb * cy)', 'ox / 256.f - (pa / 256.f * cx + pb / 256.f * cy)'),
  ('bios-afim-arredonda', 'src/bios.c', '? (int32_t)v : INT32_MIN; }', '? (int32_t)lrintf(v) : INT32_MIN; }'),
  ('bios-afim-angulo-completo', 'src/bios.c', 'theta = (th >> 8) / 128.f * 3.14159265358979323846;', 'theta = th / 32768.f * 3.14159265358979323846;'),
+ ('bios-longa-atomica', 'src/bus.c', 'if (bios >= BIOS_BUSY_MIN) {', 'if (0) {'),
+ ('bios-fatia-ignora-interrupcao', 'src/bus.c', 'g->cpsr == g->bios_ret_cpsr && !cpu_irq_pending(g)) {', 'g->cpsr == g->bios_ret_cpsr) {'),
+ ('bios-custo-perdido', 'src/bus.c', '      g->bios_busy -= c;', '      g->bios_busy = 0;'),
+ ('bios-custo-repetido', 'src/bus.c', '      g->bios_busy -= c;', '      g->bios_busy -= c / 2;'),
 ]

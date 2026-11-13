@@ -6,6 +6,7 @@
 #   roms      make test-roms SYS=<sistema> (ROMs de teste de terceiros; baixa na primeira vez)
 #   relogio   make fuzz-clock SYS=<sistema> (fuzz do relógio e das configurações sob ASan e UBSan; só nos sistemas que o têm)
 #   capturas  compila os jogos e compara as capturas sem janela com docs/referencia (precisa das ROMs; JOGOS="Red Yellow" restringe a esses)
+#   reiniciar common/scripts/reiniciar.sh: o "Reiniciar o jogo" do menu (--restart) deixa o jogo como numa execução nova; junto com as capturas (usa os mesmos binários e ROMs)
 #   mutacao   common/scripts/mutation-check.py <sistema>: LENTA (de dezenas de minutos a horas por sistema); só com CI_MUTACAO=1. MUT_SHARD=K/N divide entre processos.
 #             Falha também se um mutante for RECUSADO (o texto trocado não existe mais): cinco estiveram assim de 3/11 a 11/11 sem ninguém ver.
 # Variáveis: CI_SISTEMAS (padrão "gb gbc gba nds"; o 3DS fica de fora, está em construção), MAKE_ARGS (acrescenta argumentos ao make, por exemplo SDL="..." onde não há
@@ -31,6 +32,7 @@ if [ -z "$CI_SEM_CAPTURAS" ]; then
   if [ -n "$JOGOS" ]; then for g in $JOGOS; do etapa "build-$g" mk GAME="$g" build; done
   else etapa build-jogos mk all-games; fi
   etapa capturas sh common/scripts/capturas.sh build/ci-capturas docs/referencia
+  etapa reiniciar sh common/scripts/reiniciar.sh build/ci-reiniciar
 fi
 if [ -n "$CI_MUTACAO" ]; then
   export MUT_MAKE_ARGS="${MUT_MAKE_ARGS:-$MAKE_ARGS}"

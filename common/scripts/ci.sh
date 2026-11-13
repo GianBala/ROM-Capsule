@@ -7,6 +7,7 @@
 #   relogio   make fuzz-clock SYS=<sistema> (fuzz do relógio e das configurações sob ASan e UBSan; só nos sistemas que o têm)
 #   capturas  compila os jogos e compara as capturas sem janela com docs/referencia (precisa das ROMs; JOGOS="Red Yellow" restringe a esses)
 #   reiniciar common/scripts/reiniciar.sh: o "Reiniciar o jogo" do menu (--restart) deixa o jogo como numa execução nova; junto com as capturas (usa os mesmos binários e ROMs)
+#   perfil-auto common/scripts/perfil-auto.sh: --perfil auto abre no primeiro perfil livre (1 a 4) com processos vivos ao mesmo tempo, um jogo por sistema; junto com as capturas
 #   pular-desenho common/scripts/pular-desenho.sh: o turbo não compõe a imagem dos quadros que o monitor não mostraria (GBA e DS); as imagens desenhadas e o save têm de sair
 #             iguais ao de quem compôs todos (junto com as capturas; leva cerca de 15 minutos por causa das cenas do DS)
 #   mutacao   common/scripts/mutation-check.py <sistema>: LENTA (de dezenas de minutos a horas por sistema); só com CI_MUTACAO=1. MUT_SHARD=K/N divide entre processos.
@@ -35,6 +36,7 @@ if [ -z "$CI_SEM_CAPTURAS" ]; then
   else etapa build-jogos mk all-games; fi
   etapa capturas sh common/scripts/capturas.sh build/ci-capturas docs/referencia
   etapa reiniciar sh common/scripts/reiniciar.sh build/ci-reiniciar
+  etapa perfil-auto sh common/scripts/perfil-auto.sh build/ci-perfil-auto
   [ -z "$CI_SEM_PULAR" ] && etapa pular-desenho sh common/scripts/pular-desenho.sh build/ci-pular-desenho
 fi
 if [ -n "$CI_MUTACAO" ]; then

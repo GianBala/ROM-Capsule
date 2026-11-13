@@ -1,0 +1,1 @@
+--press 250:start:4 --press 330:a:4 --press 600:a:4 --press 800:a:4 --press 1000:a:4 --press 1200:a:4 --press 1300:b:4 --press 1400:b:4 --press 1600:start:5 --press 1660:down:5 --press 1720:down:5 --press 1780:down:5 --press 1840:down:5 --press 1900:down:5 --press 2060:a:5 --press 2160:a:5 --press 2260:a:5 --press 2800:a:5

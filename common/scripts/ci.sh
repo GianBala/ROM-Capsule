@@ -7,10 +7,12 @@
 #   relogio   make fuzz-clock SYS=<sistema> (fuzz do relógio e das configurações sob ASan e UBSan; só nos sistemas que o têm)
 #   capturas  compila os jogos e compara as capturas sem janela com docs/referencia (precisa das ROMs; JOGOS="Red Yellow" restringe a esses)
 #   reiniciar common/scripts/reiniciar.sh: o "Reiniciar o jogo" do menu (--restart) deixa o jogo como numa execução nova; junto com as capturas (usa os mesmos binários e ROMs)
+#   pular-desenho common/scripts/pular-desenho.sh: o turbo não compõe a imagem dos quadros que o monitor não mostraria (GBA e DS); as imagens desenhadas e o save têm de sair
+#             iguais ao de quem compôs todos (junto com as capturas; leva cerca de 15 minutos por causa das cenas do DS)
 #   mutacao   common/scripts/mutation-check.py <sistema>: LENTA (de dezenas de minutos a horas por sistema); só com CI_MUTACAO=1. MUT_SHARD=K/N divide entre processos.
 #             Falha também se um mutante for RECUSADO (o texto trocado não existe mais): cinco estiveram assim de 3/11 a 11/11 sem ninguém ver.
 # Variáveis: CI_SISTEMAS (padrão "gb gbc gba nds"; o 3DS fica de fora, está em construção), MAKE_ARGS (acrescenta argumentos ao make, por exemplo SDL="..." onde não há
-#   pkg-config, no Windows; vale também para a mutação, por MUT_MAKE_ARGS), CI_SEM_ROMS=1, CI_SEM_RELOGIO=1, CI_SEM_CAPTURAS=1 pulam etapas, CI_MUTACAO=1 liga a mutação,
+#   pkg-config, no Windows; vale também para a mutação, por MUT_MAKE_ARGS), CI_SEM_ROMS=1, CI_SEM_RELOGIO=1, CI_SEM_CAPTURAS=1, CI_SEM_PULAR=1 pulam etapas, CI_MUTACAO=1 liga a mutação,
 #   PYTHON (padrão python3, ou python). Rode da raiz do repositório. Nunca toca nos saves reais: os testes e as capturas usam pastas próprias dentro de build/.
 cd "$(dirname "$0")/../.." || exit 2
 SISTEMAS=${CI_SISTEMAS:-"gb gbc gba nds"}
@@ -33,6 +35,7 @@ if [ -z "$CI_SEM_CAPTURAS" ]; then
   else etapa build-jogos mk all-games; fi
   etapa capturas sh common/scripts/capturas.sh build/ci-capturas docs/referencia
   etapa reiniciar sh common/scripts/reiniciar.sh build/ci-reiniciar
+  [ -z "$CI_SEM_PULAR" ] && etapa pular-desenho sh common/scripts/pular-desenho.sh build/ci-pular-desenho
 fi
 if [ -n "$CI_MUTACAO" ]; then
   export MUT_MAKE_ARGS="${MUT_MAKE_ARGS:-$MAKE_ARGS}"

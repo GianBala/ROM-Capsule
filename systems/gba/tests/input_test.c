@@ -527,6 +527,16 @@ int main(void) {
     g_profile = 2;
     CHECK(strstr(window_title(), "(perfil 2)") != NULL, "título da janela com o número do perfil");
     g_profile = 1;
+    int p = 0;
+    bool au = true;
+    CHECK(parse_profile_arg("3", &p, &au) && p == 3 && !au, "--perfil 3: perfil fixo");
+    CHECK(parse_profile_arg("auto", &p, &au) && p == 1 && au, "--perfil auto: começa no perfil 1 e segue para o primeiro livre");
+    CHECK(!parse_profile_arg("0", &p, &au) && !parse_profile_arg("5", &p, &au) && !parse_profile_arg("-1", &p, &au) && !parse_profile_arg("", &p, &au) &&
+          !parse_profile_arg("2x", &p, &au) && !parse_profile_arg("Auto", &p, &au), "fora de 1 a 4, vazio, com sobra de texto ou outro nome: recusado");
+    CHECK(p == 1 && au, "...e o argumento recusado não mexe nos valores");
+    CHECK(profile_after_busy(1, true, true) == 2 && profile_after_busy(3, true, true) == 4, "auto: o perfil ocupado manda para o seguinte");
+    CHECK(profile_after_busy(4, true, true) == 0, "auto: com o perfil 4 também ocupado, desiste");
+    CHECK(profile_after_busy(1, false, true) == 0 && profile_after_busy(2, false, true) == 0, "perfil fixo ocupado: desiste, sem tentar outro");
   }
 
   puts("== relógio do console (funções puras)");

@@ -175,6 +175,16 @@ void profile_path(char *out, size_t n, const char *path, int profile) {
   snprintf(out, n, "%.*s-perfil%d%s", (int)(dot ? dot - path : (long)strlen(path)), path, profile, dot ? dot : "");
 }
 
+bool parse_profile_arg(const char *a, int *profile, bool *automatic) {
+  if (!strcmp(a, "auto")) { *profile = 1; *automatic = true; return true; }
+  char *end;
+  long v = strtol(a, &end, 10);
+  if (end == a || *end || v < 1 || v > 4) return false;
+  *profile = (int)v;
+  *automatic = false;
+  return true;
+}
+
 const char *window_title(void) {
   static char t[96];
   if (g_profile > 1) snprintf(t, sizeof t, "%s (perfil %d)", GAME_NAME, g_profile);
@@ -182,17 +192,46 @@ const char *window_title(void) {
   return t;
 }
 
+#ifdef _WIN32
+#define AUTO_HINT " (é o que o atalho \"" GAME_NAME "\", ao lado do .exe, já faz)"
+#else
+#define AUTO_HINT ""
+#endif
+
 /* O save já está aberto em outra janela: sem janela própria o SDL ainda mostra uma caixa de mensagem (a mesma frase vai para o terminal). */
 void busy_message(int profile) {
   int other = profile % 4 + 1;
-  char msg[640];
+  char msg[800];
   snprintf(msg, sizeof msg,
            "Este jogo já está aberto com o save do perfil %d.\n\n"
            "Para abrir uma segunda cópia (por exemplo, para trocar Pokémon entre duas cópias do mesmo jogo), use outro perfil:\n"
            "  ./jogar --perfil %d\n"
-           "No AppImage: botão direito no ícone > \"Abrir perfil %d\", ou rode o arquivo com --perfil %d.",
+           "No AppImage: botão direito no ícone > \"Abrir perfil %d\", ou rode o arquivo com --perfil %d.\n\n"
+           "Com --perfil auto o jogo escolhe sozinho o primeiro perfil livre" AUTO_HINT ".",
            profile, other, other, other);
   SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, GAME_NAME, msg, NULL);
+}
+
+/* Os quatro perfis estão em uso (com --perfil auto não sobra onde abrir). */
+static void busy_all_message(void) {
+  SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, GAME_NAME,
+                           "Os quatro perfis deste jogo já estão abertos em outras janelas.\n\nFeche uma delas para abrir outra.", NULL);
+}
+
+int profile_after_busy(int profile, bool automatic, bool headless) {
+  if (!automatic) {
+    if (!headless) busy_message(profile);
+    return 0;
+  }
+  if (profile >= 4) {
+    fprintf(stderr, "os quatro perfis já estão em uso\n");
+    fflush(stderr); /* no Windows o stderr redirecionado para arquivo tem buffer: sem isto a linha se perde se o processo for encerrado à força */
+    if (!headless) busy_all_message();
+    return 0;
+  }
+  fprintf(stderr, "perfil %d em uso; usando o perfil %d\n", profile, profile + 1);
+  fflush(stderr);
+  return profile + 1;
 }
 
 /* Aviso do motor para o usuário (erro ao gravar o save, save de tamanho inesperado...): a mesma frase já foi para o terminal quando o motor a escreveu. */

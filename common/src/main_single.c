@@ -330,11 +330,12 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
 
 static void usage(void) {
   fprintf(stderr,
-          "usage: " GAME_BIN " ROM." M_ROM_EXT " [--scale N] [--save FILE] [--config FILE] [--perfil N] [--clock AAAA-MM-DDTHH:MM]\n"
+          "usage: " GAME_BIN " ROM." M_ROM_EXT " [--scale N] [--save FILE] [--config FILE] [--perfil N|auto] [--clock AAAA-MM-DDTHH:MM]\n"
           "       " GAME_BIN " ROM." M_ROM_EXT " --headless --frames N [--press FRAME:BUTTON[:HOLD]]... [--shot FRAME:FILE.ppm]...\n"
           "--vsync / --no-vsync: liga ou desliga o vsync so nesta sessao (padrao: o do menu, Tela e imagem).\n"
           "--speed N|max: roda sempre na velocidade N (0.05 a 1000) ou o mais rapido possivel, so nesta sessao (para medir o turbo).\n"
           "--perfil N (1 a 4): outro save, para abrir duas copias do mesmo jogo ao mesmo tempo (ex.: trocar Pokemon entre elas).\n"
+          "--perfil auto: o primeiro perfil (1 a 4) cujo save nao esta aberto em outra janela.\n"
           "--clock AAAA-MM-DDTHH:MM: relogio do console so nesta sessao (nao vai para o arquivo; no Game Boy Color muda o contador do save).\n"
           "--draw-every N (so com --headless): compoe a imagem de 1 quadro a cada N (e dos de --shot); os outros so mantem o estado, como o turbo faz (para testar).\n"
           "--restart FRAME (so com --headless): reinicia o jogo nesse quadro, como o item \"Reiniciar o jogo\" do menu (para testar).\n"
@@ -348,6 +349,7 @@ int main(int argc, char **argv) {
 #endif
   const char *rom = NULL, *sav = NULL, *config = NULL;
   int profile = 1;
+  bool profile_auto = false;
   int scale = 4, frames = 0;
   bool hl = false;
   Press press[256]; int np = 0;
@@ -372,8 +374,7 @@ int main(int argc, char **argv) {
       if (!parse_clock_arg(argv[++i], &g_clock_cli_target)) { fprintf(stderr, "--clock espera AAAA-MM-DDTHH:MM (2000 a 2099)\n"); return 2; }
       g_clock_cli = true;
     } else if (!strcmp(a, "--perfil") && i + 1 < argc) {
-      profile = atoi(argv[++i]);
-      if (profile < 1 || profile > 4) { fprintf(stderr, "--perfil vai de 1 a 4\n"); return 2; }
+      if (!parse_profile_arg(argv[++i], &profile, &profile_auto)) { fprintf(stderr, "--perfil vai de 1 a 4, ou auto\n"); return 2; }
     }
     else if (!strcmp(a, "--press") && i + 1 < argc && np < 256) {
       char name[16]; int f, h = 5;
@@ -400,15 +401,15 @@ int main(int argc, char **argv) {
     sav = sav_buf;
   }
   char sav_prof[1100];
-  profile_path(sav_prof, sizeof sav_prof, sav, profile);
-  sav = sav_prof;
-  g_profile = profile;
   static Machine g; /* grande: fora da pilha */
-  if (!m_load(&g, rom, sav)) {
-    if (g.lock_busy && !hl) busy_message(profile);
-    else if (!hl) warn_message(g.warn);
-    return 1;
+  for (;;) { /* com --perfil auto, um save aberto em outra janela manda para o perfil seguinte; o m_load que falha por trava ocupada já liberou tudo */
+    profile_path(sav_prof, sizeof sav_prof, sav, profile);
+    g_profile = profile;
+    if (m_load(&g, rom, sav_prof)) break;
+    if (!g.lock_busy) { if (!hl) warn_message(g.warn); return 1; }
+    if (!(profile = profile_after_busy(profile, profile_auto, hl))) return 1;
   }
+  sav = sav_prof;
   if (hl && g_clock_cli) {
     ClockCfg pc = {false, 0}, cli = {true, clock_offset_for(g_clock_cli_target, (int64_t)time(NULL))};
     clock_engine_apply(&g, &pc, &cli);

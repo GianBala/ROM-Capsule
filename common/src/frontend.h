@@ -38,8 +38,13 @@ int scale_arg(const char *s);
 /* Perfil (--perfil N): cada perfil tem o seu save. */
 extern int g_profile;
 void profile_path(char *out, size_t n, const char *path, int profile);
+/* --perfil N|auto: N de 1 a 4, ou "auto" (começa no 1 e segue para o próximo livre; *automatic = true). false se o texto não é nenhum dos dois. */
+bool parse_profile_arg(const char *a, int *profile, bool *automatic);
 const char *window_title(void);
 void busy_message(int profile); /* o save já está aberto em outra janela */
+/* A carga com este perfil foi recusada porque o save está aberto em outra janela. Devolve o perfil a tentar agora (só com automatic, e só até o 4), avisando no
+ * terminal; ou 0 para desistir, depois de mostrar o aviso (numa caixa, a menos que headless). */
+int profile_after_busy(int profile, bool automatic, bool headless);
 void warn_message(char *warn);  /* mostra o aviso do motor (erro de gravação do save...) numa caixa de mensagem e o apaga; não faz nada se estiver vazio */
 const char *default_config_path(char *buf, size_t n);
 

@@ -368,9 +368,10 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
 
 static void usage(void) {
   fprintf(stderr,
-          "usage: " GAME_BIN " ROM.nds [--scale N] [--save FILE] [--config FILE] [--perfil N] [--clock AAAA-MM-DDTHH:MM]\n"
+          "usage: " GAME_BIN " ROM.nds [--scale N] [--save FILE] [--config FILE] [--perfil N|auto] [--clock AAAA-MM-DDTHH:MM]\n"
           "       " GAME_BIN " ROM.nds --headless --frames N [--press FRAME:BUTTON[:HOLD]]... [--touch FRAME:X:Y[:HOLD]]... [--shot FRAME:FILE.ppm]...\n"
           "--perfil N (1 a 4): outro save, para abrir duas copias do mesmo jogo ao mesmo tempo (ex.: trocar Pokemon entre elas).\n"
+          "--perfil auto: o primeiro perfil (1 a 4) cujo save nao esta aberto em outra janela.\n"
           "--clock AAAA-MM-DDTHH:MM: relogio do console so nesta sessao (nao vai para o arquivo; no Game Boy Color muda o contador do save).\n"
           "--draw-every N (so com --headless): compoe a imagem de 1 quadro a cada N (e dos de --shot); os outros so mantem o estado, como o turbo faz (para testar).\n"
           "--restart FRAME (so com --headless): reinicia o jogo nesse quadro, como o item Reiniciar o jogo do menu (para testar).\n"
@@ -388,6 +389,7 @@ int main(int argc, char **argv) {
 #endif
   const char *rom = NULL, *sav = NULL, *config = NULL;
   int profile = 1;
+  bool profile_auto = false;
   int scale = 0, frames = 0;
   bool hl = false;
   static Press press[4096]; int np = 0;
@@ -407,8 +409,7 @@ int main(int argc, char **argv) {
       if (!parse_clock_arg(argv[++i], &g_clock_cli_target)) { fprintf(stderr, "--clock espera AAAA-MM-DDTHH:MM (2000 a 2099)\n"); return 2; }
       g_clock_cli = true;
     } else if (!strcmp(a, "--perfil") && i + 1 < argc) {
-      profile = atoi(argv[++i]);
-      if (profile < 1 || profile > 4) { fprintf(stderr, "--perfil vai de 1 a 4\n"); return 2; }
+      if (!parse_profile_arg(argv[++i], &profile, &profile_auto)) { fprintf(stderr, "--perfil vai de 1 a 4, ou auto\n"); return 2; }
     }
     else if (!strcmp(a, "--log-touch")) { log_touch = true; setvbuf(stderr, NULL, _IONBF, 0); } /* o log tem de chegar na hora a quem lê o arquivo ou o cano */
     else if (!strcmp(a, "--vsync")) g_vsync_cli = 1;
@@ -444,15 +445,15 @@ int main(int argc, char **argv) {
     sav = sav_buf;
   }
   char sav_prof[1100];
-  profile_path(sav_prof, sizeof sav_prof, sav, profile);
-  sav = sav_prof;
-  g_profile = profile;
   static NDS g; /* grande: fora da pilha */
-  if (!nds_load_profile(&g, rom, sav, profile)) {
-    if (g.lock_busy && !hl) busy_message(profile);
-    else if (!hl) warn_message(g.warn);
-    return 1;
+  for (;;) { /* com --perfil auto, um save aberto em outra janela manda para o perfil seguinte; o nds_load_profile que falha por trava ocupada já liberou tudo */
+    profile_path(sav_prof, sizeof sav_prof, sav, profile);
+    g_profile = profile;
+    if (nds_load_profile(&g, rom, sav_prof, profile)) break;
+    if (!g.lock_busy) { if (!hl) warn_message(g.warn); return 1; }
+    if (!(profile = profile_after_busy(profile, profile_auto, hl))) return 1;
   }
+  sav = sav_prof;
   if (hl && g_clock_cli) {
     ClockCfg pc = {false, 0}, cli = {true, clock_offset_for(g_clock_cli_target, (int64_t)time(NULL))};
     clock_engine_apply(&g, &pc, &cli);

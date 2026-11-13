@@ -537,10 +537,11 @@ static void delay_ms_sdl(unsigned ms) { SDL_Delay(ms); }
 
 static void usage(void) {
   fprintf(stderr,
-          "usage: " GAME_BIN " ROM.3ds [--scale N] [--save FILE] [--config FILE] [--perfil N] [--clock AAAA-MM-DDTHH:MM]\n"
+          "usage: " GAME_BIN " ROM.3ds [--scale N] [--save FILE] [--config FILE] [--perfil N|auto] [--clock AAAA-MM-DDTHH:MM]\n"
           "       " GAME_BIN " ROM.3ds --headless --frames N [--press FRAME:BUTTON[:HOLD]]... [--touch FRAME:X:Y[:HOLD]]... [--shot FRAME:FILE.ppm]...\n"
           "       " GAME_BIN " ROM.3ds --headless --roteiro ROTEIRO.txt [--falha TELA.ppm] [--frames N]   (passos com condicao em vez de quadro fixo; sai com 1 se um passo falhar)\n"
           "--perfil N (1 a 4): outro save, para abrir duas copias do mesmo jogo ao mesmo tempo.\n"
+          "--perfil auto: o primeiro perfil (1 a 4) cujo save nao esta aberto em outra janela.\n"
           "--clock AAAA-MM-DDTHH:MM: relogio do console so nesta sessao (nao vai para o arquivo).\n"
           "--lang CODIGO: idioma do console so nesta sessao (ja en fr de it es zh ko nl pt ru tw); o padrao e o ingles.\n"
           "--trace: imprime cada pedido de servico do sistema (depuracao).\n"
@@ -562,7 +563,7 @@ int main(int argc, char **argv) {
 #endif
   const char *rom = NULL, *sav = NULL, *config = NULL, *script_path = NULL, *fail_shot = NULL, *lang = NULL;
   int profile = 1, scale = 0, frames = 0;
-  bool hl = false, trace = false;
+  bool hl = false, trace = false, profile_auto = false;
   unsigned save_lento = 0, save_lento_depois = 0;
   unsigned long long rom_offset = 0, rom_size = 0; /* a ROM começa no meio do arquivo (o .exe do Windows traz a ROM no fim dele) */
   static Press press[4096]; int np = 0;
@@ -589,8 +590,7 @@ int main(int argc, char **argv) {
       if (!parse_clock_arg(argv[++i], &g_clock_cli_target)) { fprintf(stderr, "--clock espera AAAA-MM-DDTHH:MM (2000 a 2099)\n"); return 2; }
       g_clock_cli = true;
     } else if (!strcmp(a, "--perfil") && i + 1 < argc) {
-      profile = atoi(argv[++i]);
-      if (profile < 1 || profile > 4) { fprintf(stderr, "--perfil vai de 1 a 4\n"); return 2; }
+      if (!parse_profile_arg(argv[++i], &profile, &profile_auto)) { fprintf(stderr, "--perfil vai de 1 a 4, ou auto\n"); return 2; }
     } else if (!strcmp(a, "--log-touch")) { log_touch = true; setvbuf(stderr, NULL, _IONBF, 0); } /* o log tem de chegar na hora a quem lê o arquivo ou o cano */
     else if (!strcmp(a, "--vsync")) g_vsync_cli = 1;
     else if (!strcmp(a, "--no-vsync")) g_vsync_cli = 0;
@@ -630,8 +630,6 @@ int main(int argc, char **argv) {
     sav = sav_buf;
   }
   char sav_prof[1100];
-  profile_path(sav_prof, sizeof sav_prof, sav, profile);
-  g_profile = profile;
 
   static N3DS n;
   char err[300] = "";
@@ -641,7 +639,12 @@ int main(int argc, char **argv) {
   n.save_pause_after = save_lento_depois;
   n.delay_ms = delay_ms_sdl;
   if (lang && !n3ds_set_language(&n, lang)) { fprintf(stderr, "--lang espera ja, en, fr, de, it, es, zh, ko, nl, pt, ru ou tw\n"); n3ds_free(&n); return 2; }
-  if (!n3ds_set_save_path(&n, sav_prof)) { if (!hl) busy_message(profile); n3ds_free(&n); return 1; }
+  for (;;) { /* com --perfil auto, um save aberto em outra janela manda para o perfil seguinte; n3ds_set_save_path solta a trava anterior e pode ser chamado de novo */
+    profile_path(sav_prof, sizeof sav_prof, sav, profile);
+    g_profile = profile;
+    if (n3ds_set_save_path(&n, sav_prof)) break;
+    if (!(profile = profile_after_busy(profile, profile_auto, hl))) { n3ds_free(&n); return 1; }
+  }
   if (!n3ds_load_at(&n, rom, rom_offset, rom_size, err, sizeof err)) { fprintf(stderr, "error: %s: %s\n", rom, err); n3ds_free(&n); return 1; }
   if (hl && g_clock_cli) { int64_t t0 = (int64_t)time(NULL); n3ds_set_clock_at(&n, clock_offset_for(g_clock_cli_target, t0), true, t0); } /* um instante só: o jogo começa sempre no horário pedido */
   pool_start(&n);

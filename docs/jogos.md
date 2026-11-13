@@ -115,7 +115,7 @@ Os três coexistem: atalhos, ícones, classes de janela, pastas de dados e saves
   Rota 29 e uma batalha com um Pidgey selvagem; troca real Gold↔Gold; relógio alinhado ao PC (hora e dia da semana iguais a `date`);
   60000 quadros de botões ao acaso sem opcode ilegal.
 - Revisão de fidelidade ([revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md)): imagem igual à do mGBA nas cenas testadas (só a defasagem de animação do título); save do usuário e save regravado pelo mGBA continuam igual nos dois.
-- Não verificado: terminar o jogo; Time Capsule.
+- Não verificado: terminar o jogo. A Time Capsule foi feita na tela em 13/11/2026 (com cópias de dois Pokémon compatíveis; ver [conexao-entre-janelas.md](conexao-entre-janelas.md#verificação)).
 
 **Pokémon Silver.** Cópia do Gold, só muda a identidade e o ícone.
 - Verificado: introdução, novo jogo, quarto, salvar e CONTINUE ("SUNDAY DAY 10:00"); 60000 quadros sem opcode ilegal.

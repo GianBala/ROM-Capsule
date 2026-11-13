@@ -99,7 +99,7 @@ do motor e era do teste. Estados de teste precisam incluir a SRAM.
 - A CPU, o timer, o DMA de OAM e o STAT são por ciclo de máquina e a VRAM e a OAM têm bloqueio por modo (desde 20/10/2026); o HDMA ainda trata o bloco de 16 bytes de uma vez.
 - Silver e Crystal não foram jogados além do quarto; batalha só foi vista no Gold. Nenhum jogo foi terminado.
 - ROMs só de Game Boy original rodam em tons de cinza neste motor, sem as paletas automáticas do Color (Red e Blue as recebem no motor do Game Boy, ver [game-boy.md](game-boy.md)).
-- Sem Time Capsule nem Mystery Gift (o link só troca Pokémon entre duas janelas da mesma geração).
+- Sem Mystery Gift. A Time Capsule funciona entre Red, Blue ou Yellow (outra geração de cabo: abra as duas janelas com o mesmo `--link-sock`) e Gold, Silver ou Crystal: feita na tela em 18 combinações em 13/11/2026.
 - Nenhum controle físico foi testado.
 
 - **Defeitos reproduzidos em revisão independente (18/10/2026), ainda abertos:** os mesmos do Game Boy (R1, R2, R3, C05, C16, C17; C09, C10 e C11 foram corrigidos em 20/10/2026) e o rodapé de relógio inválido com deslocamento indefinido (C15). Detalhes e prioridade em [../defeitos-conhecidos.md](../defeitos-conhecidos.md).

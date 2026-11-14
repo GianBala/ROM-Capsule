@@ -20,7 +20,7 @@ Diamond - - diamond_criar 16500 260 nao
 Black2 - - black2_criar 17000 265 nao"
 echo "$CENAS" | while read -r nome criar qcriar cena quadros passo det; do
   if [ -n "${JOGOS:-}" ]; then case " $JOGOS " in *" $nome "*) ;; *) continue ;; esac; fi
-  d="Pokemon-$nome"; . "./$d/game.conf"; rom="$d/rom/$ROM"
+  d="games/Pokemon-$nome"; . "./$d/game.conf"; rom="$d/rom/$ROM"
   if [ ! -x "$d/build/$BIN" ] && [ ! -x "$d/build/$BIN.exe" ]; then echo "$nome: sem binário, pulado" >&2; continue; fi
   if [ ! -f "$rom" ]; then echo "$nome: sem ROM, pulado" >&2; continue; fi
   W="$DEST/$nome"; rm -rf "$W"; mkdir -p "$W/a" "$W/b" "$W/a2"

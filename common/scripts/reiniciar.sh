@@ -11,13 +11,14 @@ DEST="$(cd "$DEST" && pwd)"
 if command -v cygpath >/dev/null 2>&1; then DESTJ="$(cygpath -m "$DEST")"; export MSYS2_ARG_CONV_EXCL='*'; else DESTJ="$DEST"; fi
 rm -f "$DEST"/Reiniciar-*.ppm "$DEST"/Reiniciar-*.log "$DEST"/Reiniciar-*.sav "$DEST"/Reiniciar-*.cfg
 falhas=0; testados=0
-for d in Pokemon-*/; do
+for d in games/Pokemon-*/; do
   d="${d%/}"
+  nome="${d#games/}"
   . "./$d/game.conf"
-  if [ -n "${JOGOS:-}" ]; then case " $JOGOS " in *" ${d#Pokemon-} "*) ;; *) continue ;; esac; fi
+  if [ -n "${JOGOS:-}" ]; then case " $JOGOS " in *" ${nome#Pokemon-} "*) ;; *) continue ;; esac; fi
   [ "$SYSTEM" = 3ds ] && continue
   if [ ! -x "$d/build/$BIN" ] || [ ! -f "$d/rom/$ROM" ]; then echo "$d: sem binário ou sem ROM, pulado" >&2; continue; fi
-  n="Reiniciar-${d#Pokemon-}"
+  n="Reiniciar-${nome#Pokemon-}"
   rodar() { # rodar SUFIXO QUADROS QUADRO_DA_IMAGEM [--restart N]
     s="$1"; q="$2"; f="$3"; shift 3
     "$d/build/$BIN" "$d/rom/$ROM" --headless --frames "$q" --save "$DESTJ/$n.$s.sav" --config "$DESTJ/$n.$s.cfg" --clock 2026-03-02T21:30 "$@" --shot "$f:$DESTJ/$n.$s.ppm" > "$DEST/$n.$s.log" 2>&1

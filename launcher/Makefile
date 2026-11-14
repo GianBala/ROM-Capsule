@@ -19,7 +19,7 @@ $(ZSTD): third_party/zstd/zstddeclib.c
 	$(CC) -O2 -std=gnu11 -w -c $< -o $@
 # o catálogo é gerado dos game.conf (launcher/tools/gen-catalog.py); nada de lista escrita à mão
 CATALOG := ../build/launcher/catalog.c
-$(CATALOG): tools/gen-catalog.py $(wildcard ../Pokemon-*/game.conf)
+$(CATALOG): tools/gen-catalog.py $(wildcard ../games/Pokemon-*/game.conf)
 	@mkdir -p ../build/launcher
 	$(PYTHON) tools/gen-catalog.py .. $@
 

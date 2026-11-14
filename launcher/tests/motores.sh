@@ -12,8 +12,8 @@ nat() { if [ "$PLAT" = windows ]; then cygpath -m "$1"; else printf '%s' "$1"; f
 
 make -C launcher all >/dev/null
 PKN="build/launcher/core-$(case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) echo windows ;; *) echo linux ;; esac)/pkn-pack$EXE"
-if [ "$PLAT" = windows ]; then make --no-print-directory GAME=Red build-win >/dev/null 2>&1 || true; ENGINE=Pokemon-Red/build/win/pokered.exe
-else make --no-print-directory GAME=Red build-linux >/dev/null 2>&1 || true; ENGINE=Pokemon-Red/build/linux/pokered; fi
+if [ "$PLAT" = windows ]; then make --no-print-directory GAME=Red build-win >/dev/null 2>&1 || true; ENGINE=games/Pokemon-Red/build/win/pokered.exe
+else make --no-print-directory GAME=Red build-linux >/dev/null 2>&1 || true; ENGINE=games/Pokemon-Red/build/linux/pokered; fi
 [ -f "$ENGINE" ] || { echo "motor do Red não encontrado ($ENGINE): compile com make GAME=Red build-win (ou build-linux)" >&2; exit 1; }
 
 W=build/tmp/launcher-motores

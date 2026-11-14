@@ -16,6 +16,6 @@ mkdir -p "$A/usr/bin"
 cp build/launcher/f0/linux/f0 "$A/usr/bin/f0"
 cp launcher/f0/AppRun launcher/f0/launcher-f0.desktop "$A/"
 chmod +x "$A/AppRun"
-cp Pokemon-Red/assets/pokered.png "$A/launcher-f0.png"   # ícone provisório, só para o teste
+cp games/Pokemon-Red/assets/pokered.png "$A/launcher-f0.png"   # ícone provisório, só para o teste
 ARCH=x86_64 "$TOOL" --appimage-extract-and-run "$A" build/launcher/f0/launcher-f0-x86_64.AppImage
 ls -la build/launcher/f0/launcher-f0-x86_64.AppImage

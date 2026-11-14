@@ -42,10 +42,10 @@ def copia(d):
     shutil.copy(f"{RAIZ}/Makefile", d)
     shutil.copytree(f"{RAIZ}/common", f"{d}/common", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copytree(f"{RAIZ}/systems/{sis}", f"{d}/systems/{sis}", ignore=shutil.ignore_patterns("__pycache__"))
-    os.makedirs(f"{d}/Pokemon-{ref}")
+    os.makedirs(f"{d}/games/Pokemon-{ref}")
     os.makedirs(f"{d}/build/tmp", exist_ok=True) # pasta dos arquivos temporários dos testes (common/tests/testcompat.h)
     for f in ("game.conf", "icon.h"):
-        shutil.copy(f"{RAIZ}/Pokemon-{ref}/{f}", f"{d}/Pokemon-{ref}/{f}")
+        shutil.copy(f"{RAIZ}/games/Pokemon-{ref}/{f}", f"{d}/games/Pokemon-{ref}/{f}")
 
 
 def compila_e_roda(d):

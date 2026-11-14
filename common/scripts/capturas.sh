@@ -18,20 +18,21 @@ DEST="$(cd "$DEST" && pwd)"
 if command -v cygpath >/dev/null 2>&1; then DESTJ="$(cygpath -m "$DEST")"; export MSYS2_ARG_CONV_EXCL='*'; else DESTJ="$DEST"; fi
 rm -f "$DEST"/Pokemon-*.ppm "$DEST"/Pokemon-*.log "$DEST"/Pokemon-*.sav "$DEST"/Pokemon-*.cfg "$DEST/SHA256SUMS" "$DEST/.base.sums"
 falhas=0
-for d in Pokemon-*/; do
+for d in games/Pokemon-*/; do
   d="${d%/}"
+  nome="${d#games/}"
   . "./$d/game.conf"
-  if [ -n "${JOGOS:-}" ]; then case " $JOGOS " in *" ${d#Pokemon-} "*) ;; *) continue ;; esac; fi
+  if [ -n "${JOGOS:-}" ]; then case " $JOGOS " in *" ${nome#Pokemon-} "*) ;; *) continue ;; esac; fi
   [ "$SYSTEM" = 3ds ] && continue # os jogos de 3DS têm o próprio script (systems/3ds/scripts/capturas.sh) e os próprios hashes, para não mexer nos 60 daqui
   if [ ! -x "$d/build/$BIN" ]; then echo "$d: sem binário (rode make all-games)" >&2; falhas=$((falhas + 1)); continue; fi
   if [ ! -f "$d/rom/$ROM" ]; then echo "$d: sem a ROM $d/rom/$ROM" >&2; falhas=$((falhas + 1)); continue; fi
-  if ! timeout 300 "$d/build/$BIN" "$d/rom/$ROM" --headless --frames 1400 --save "$DESTJ/$d.sav" --config "$DESTJ/$d.cfg" \
+  if ! timeout 300 "$d/build/$BIN" "$d/rom/$ROM" --headless --frames 1400 --save "$DESTJ/$nome.sav" --config "$DESTJ/$nome.cfg" \
       --press 300:start:5 --press 500:a:5 --press 800:a:5 --press 1000:start:5 \
-      --shot "400:$DESTJ/$d.400.ppm" --shot "900:$DESTJ/$d.900.ppm" --shot "1399:$DESTJ/$d.1399.ppm" > "$DEST/$d.log" 2>&1; then
-    echo "$d: saiu com erro (veja $DEST/$d.log)" >&2; falhas=$((falhas + 1))
+      --shot "400:$DESTJ/$nome.400.ppm" --shot "900:$DESTJ/$nome.900.ppm" --shot "1399:$DESTJ/$nome.1399.ppm" > "$DEST/$nome.log" 2>&1; then
+    echo "$d: saiu com erro (veja $DEST/$nome.log)" >&2; falhas=$((falhas + 1))
   fi
   for q in 400 900 1399; do
-    if [ ! -s "$DEST/$d.$q.ppm" ]; then echo "$d: faltou a imagem do quadro $q" >&2; falhas=$((falhas + 1)); fi
+    if [ ! -s "$DEST/$nome.$q.ppm" ]; then echo "$d: faltou a imagem do quadro $q" >&2; falhas=$((falhas + 1)); fi
   done
 done
 if [ "$falhas" -ne 0 ]; then echo "$falhas problema(s): os hashes não foram gerados" >&2; exit 1; fi

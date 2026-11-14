@@ -19,14 +19,15 @@ soltar() { # encerra à força os jogos deixados rodando; sem isso eles continua
 }
 trap soltar EXIT
 falhas=0; testados=0; vistos=""
-for d in Pokemon-*/; do
+for d in games/Pokemon-*/; do
   d="${d%/}"
+  nome="${d#games/}"
   . "./$d/game.conf"
-  if [ -n "${JOGOS:-}" ]; then case " $JOGOS " in *" ${d#Pokemon-} "*) ;; *) continue ;; esac
+  if [ -n "${JOGOS:-}" ]; then case " $JOGOS " in *" ${nome#Pokemon-} "*) ;; *) continue ;; esac
   else case "$SYSTEM" in gb|gbc|gba|nds) ;; *) continue ;; esac; case " $vistos " in *" $SYSTEM "*) continue ;; esac; fi
   if [ ! -x "$d/build/$BIN" ] || [ ! -f "$d/rom/$ROM" ]; then echo "$d: sem binário ou sem ROM, pulado" >&2; continue; fi
   vistos="$vistos $SYSTEM"
-  n="Perfil-${d#Pokemon-}"
+  n="Perfil-${nome#Pokemon-}"
   rm -f "$DEST/$n".* "$DEST/$n"-perfil*
   bin="$d/build/$BIN"; rom="$d/rom/$ROM"
   trava() { if [ "$1" -eq 1 ]; then echo "$DEST/$n.sav.lock"; else echo "$DEST/$n-perfil$1.sav.lock"; fi; } # o arquivo de trava do save do perfil $1

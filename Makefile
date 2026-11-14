@@ -1,11 +1,11 @@
-# Pokemon-Native: um motor por sistema (systems/), código comum (common/) e uma pasta por jogo (Pokemon-<Jogo>/: game.conf, assets, ROM).
-#   make GAME=Red             compila Pokemon-Red/build/pokered
+# Pokemon-Native: um motor por sistema (systems/), código comum (common/) e uma pasta por jogo (games/Pokemon-<Jogo>/: game.conf, assets, ROM).
+#   make GAME=Red             compila games/Pokemon-Red/build/pokered
 #   make GAME=Red run         compila e abre (ROM=arquivo e ARGS="--scale 3" são opcionais)
-#   make GAME=Red appimage    monta Pokemon-Red/dist/PokemonRed.AppImage (com a ROM embutida; uso pessoal, não distribua)
+#   make GAME=Red appimage    monta games/Pokemon-Red/dist/PokemonRed.AppImage (com a ROM embutida; uso pessoal, não distribua)
 #   make GAME=Red icon        refaz o ícone a partir de assets/<bin>-src.png
 #   make appimages            os AppImages de todos os jogos (menos os de 3DS)
 #   make appimages-3ds        os AppImages dos 8 jogos de 3DS (alguns GB cada: a ROM comprimida em squashfs/zstd)
-#   make GAME=Red windows     monta Pokemon-Red/dist/PokemonRed.exe (Windows; com a ROM embutida, uso pessoal, não distribua); precisa do MinGW-w64
+#   make GAME=Red windows     monta games/Pokemon-Red/dist/PokemonRed.exe (Windows; com a ROM embutida, uso pessoal, não distribua); precisa do MinGW-w64
 #   make windows-exes         os .exe de todos os jogos (menos os de 3DS)
 #   make windows-exes-3ds     os .exe dos 8 jogos de 3DS (de 1,7 a 3,5 GiB cada; o .exe lê a ROM de dentro de si, sem extrair)
 #   make test                 testes de todos os sistemas (sem ROM de jogo); make test SYS=nds só de um
@@ -14,7 +14,7 @@
 #   make capturas DEST=pasta [BASE=pasta]   60 capturas sem janela dos 20 jogos (com BASE, compara os hashes)
 #   make capturas-3ds         as 24 capturas dos 8 jogos de 3DS, comparadas com docs/referencia/SHA256SUMS-3ds (DEST=pasta, BASE=outra base; só vale na mesma plataforma e compilador)
 #   make docs-check           confere os links e as tabelas da documentação
-#   make GAME=Red build-linux monta Pokemon-Red/build/linux/pokered (ELF estático; precisa de common/scripts/sdl2-linux.sh, que o contêiner de launcher/docker roda)
+#   make GAME=Red build-linux monta games/Pokemon-Red/build/linux/pokered (ELF estático; precisa de common/scripts/sdl2-linux.sh, que o contêiner de launcher/docker roda)
 #   make -j6 stubs-windows    os motores dos 20 jogos para o Windows (stubs-linux: para o Linux); o launcher os leva dentro, sem ROM
 #   make launcher-test        testes do núcleo do launcher (launcher-test-san: sob ASan/UBSan; launcher-equiv: o executável montado == o do windows.sh)
 #   make GAME=Red e2e-perfil  janelas de verdade sob Xephyr (precisa do python-xlib: PYTHON=/venv/bin/python)
@@ -25,19 +25,19 @@ TARGET_TRIPLE := $(shell $(CC) -dumpmachine)
 WINLIBS := $(if $(or $(findstring mingw,$(TARGET_TRIPLE)),$(findstring windows,$(TARGET_TRIPLE))),-lws2_32)   # link.c usa Winsock no Windows (MinGW-w64: x86_64-w64-mingw32; clang: x86_64-w64-windows-gnu)
 PYTHON  ?= python3
 SYSTEMS := gb gbc gba nds 3ds
-GAMES   := $(sort $(patsubst Pokemon-%/game.conf,%,$(wildcard Pokemon-*/game.conf)))
+GAMES   := $(sort $(patsubst games/Pokemon-%/game.conf,%,$(wildcard games/Pokemon-*/game.conf)))
 # os jogos de 3DS ficam fora dos alvos agregados: cada .exe tem de 1,7 a 3,5 GiB (a ROM cortada na última partição) e cada AppImage alguns GB; `make windows-exes-3ds` e `make appimages-3ds` montam os oito
-GAMES_3DS := $(sort $(patsubst Pokemon-%/game.conf,%,$(shell grep -l '^SYSTEM=3ds' Pokemon-*/game.conf)))
+GAMES_3DS := $(sort $(patsubst games/Pokemon-%/game.conf,%,$(shell grep -l '^SYSTEM=3ds' games/Pokemon-*/game.conf)))
 GAMES_PKG := $(filter-out $(GAMES_3DS),$(GAMES))
 
 # SYS=<sistema> escolhe o jogo de referência do sistema (testes); GAME=<Jogo> escolhe o sistema pelo game.conf.
 ifdef GAME
 .DEFAULT_GOAL := build   # `make GAME=Red` compila o jogo
-include Pokemon-$(GAME)/game.conf
+include games/Pokemon-$(GAME)/game.conf
 SYS := $(SYSTEM)
 else ifdef SYS
 GAME := $(shell sed -n 's/^SYS_REF *:= *//p' systems/$(SYS)/system.mk)
-include Pokemon-$(GAME)/game.conf
+include games/Pokemon-$(GAME)/game.conf
 endif
 
 ifdef SYS
@@ -54,7 +54,7 @@ GAME_GEN_VAL    := $(if $(LINK_SYSTEM),$(LINK_GEN),$(SYS_GEN))
 GAME_WINDOW_VAL := $(if $(LINK_SYSTEM),$(LINK_WINDOW),$(SYS_LINK_WINDOW))
 NAME    := $(subst ",,$(NAME))
 ROM     := $(subst ",,$(ROM))
-GDIR    := Pokemon-$(GAME)
+GDIR    := games/Pokemon-$(GAME)
 ROMPATH := $(or $(ROMFILE),$(GDIR)/rom/$(ROM))
 GENDIR  := build/gen/$(GAME)
 T       := build/$(SYS)
@@ -114,9 +114,9 @@ appimage:
 windows:
 	common/scripts/windows.sh $(GAME)
 icon:
-	cd $(GDIR) && $(PYTHON) ../common/scripts/gen-icon.py
+	cd $(GDIR) && $(PYTHON) ../../common/scripts/gen-icon.py
 icon-check:
-	cd $(GDIR) && $(PYTHON) ../common/scripts/gen-icon.py --check
+	cd $(GDIR) && $(PYTHON) ../../common/scripts/gen-icon.py --check
 
 # ---- testes (um conjunto por sistema; o jogo de referência só fornece o game.h) ----
 # controles, remapeamento, menu, turbo e configurações (controle virtual do SDL + eventos simulados; sem janela)
@@ -175,7 +175,7 @@ capturas:
 	common/scripts/capturas.sh "$(or $(DEST),build/capturas)" $(BASE)
 capturas-3ds:
 	$(MAKE) --no-print-directory GAME=X build
-	sh systems/3ds/scripts/capturas.sh Pokemon-X/build/pokex "$(or $(DEST),build/capturas-3ds)" "$(or $(BASE),docs/referencia/SHA256SUMS-3ds)"
+	sh systems/3ds/scripts/capturas.sh games/Pokemon-X/build/pokex "$(or $(DEST),build/capturas-3ds)" "$(or $(BASE),docs/referencia/SHA256SUMS-3ds)"
 docs-check:
 	common/scripts/verifica-docs.py
 all-games:
@@ -191,7 +191,7 @@ windows-exes-3ds:
 # os motores que o launcher leva dentro (um por jogo, sem ROM): stubs-windows e stubs-linux compilam os 20 jogos em paralelo (make -j6); refazem sempre o executável
 # do Windows (o subsistema, janela ou console, não entra nas dependências do make)
 stub-win-%:
-	@rm -f Pokemon-$*/build/win/*.exe
+	@rm -f games/Pokemon-$*/build/win/*.exe
 	@$(MAKE) --no-print-directory GAME=$* build-win
 stub-linux-%:
 	@$(MAKE) --no-print-directory GAME=$* build-linux

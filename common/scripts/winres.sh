@@ -6,7 +6,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 GAME="${1:?uso: common/scripts/winres.sh <Jogo>}"
-D="Pokemon-$GAME"
+D="games/Pokemon-$GAME"
 [ -f "$D/game.conf" ] || { echo "jogo desconhecido: $GAME (falta $D/game.conf)" >&2; exit 1; }
 . "$D/game.conf"
 if [ -z "${PYTHON:-}" ]; then # no Windows, python3 pode ser só o atalho da Microsoft Store: vale o primeiro que importa o Pillow

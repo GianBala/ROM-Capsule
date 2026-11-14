@@ -61,17 +61,17 @@ for r in red.gb gold.gbc emerald.gba odd.nds um-byte.gb x.3ds exato.3ds; do
   caso "$W/in/stub.exe" "$W/in/$r" "${r##*.}"
 done
 # com um motor de verdade, se houver (o do Red compilado para Windows)
-if [ -f Pokemon-Red/build/win/pokered.exe ]; then
-  cp Pokemon-Red/build/win/pokered.exe "$W/in/pokered.exe"
+if [ -f games/Pokemon-Red/build/win/pokered.exe ]; then
+  cp games/Pokemon-Red/build/win/pokered.exe "$W/in/pokered.exe"
   caso "$W/in/pokered.exe" "$W/in/red.gb" gb
 fi
 # com a ROM e o motor REAIS do Red, se existirem (só leitura; a saída vai para build/tmp): tem de bater com o dist/PokemonRed.exe que o windows.sh gerou.
 # Só avisa se diferir: o dist pode ser mais velho que o motor em build/win (refaça make GAME=Red windows).
-REAL_ROM="Pokemon-Red/rom/Pokemon - Red Version.gb"
-if [ -f "$REAL_ROM" ] && [ -f Pokemon-Red/build/win/pokered.exe ] && [ -f Pokemon-Red/dist/PokemonRed.exe ]; then
-  "$PKN" build --v1 --stub Pokemon-Red/build/win/pokered.exe --rom "$REAL_ROM" --ext gb --out "$W/new/real-red.exe" >/dev/null
-  if cmp -s "$W/new/real-red.exe" Pokemon-Red/dist/PokemonRed.exe; then echo "ok        idêntico ao Pokemon-Red/dist/PokemonRed.exe real ($(wc -c < "$W/new/real-red.exe") bytes)"
-  else echo "AVISO     difere do Pokemon-Red/dist/PokemonRed.exe (o dist é mais velho que o motor ou outra ROM?)"; fi
+REAL_ROM="games/Pokemon-Red/rom/Pokemon - Red Version.gb"
+if [ -f "$REAL_ROM" ] && [ -f games/Pokemon-Red/build/win/pokered.exe ] && [ -f games/Pokemon-Red/dist/PokemonRed.exe ]; then
+  "$PKN" build --v1 --stub games/Pokemon-Red/build/win/pokered.exe --rom "$REAL_ROM" --ext gb --out "$W/new/real-red.exe" >/dev/null
+  if cmp -s "$W/new/real-red.exe" games/Pokemon-Red/dist/PokemonRed.exe; then echo "ok        idêntico ao games/Pokemon-Red/dist/PokemonRed.exe real ($(wc -c < "$W/new/real-red.exe") bytes)"
+  else echo "AVISO     difere do games/Pokemon-Red/dist/PokemonRed.exe (o dist é mais velho que o motor ou outra ROM?)"; fi
 fi
 echo "$casos casos, $falhas diferentes"
 [ "$falhas" -eq 0 ]

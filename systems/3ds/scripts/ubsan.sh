@@ -16,7 +16,7 @@ SRCS=$(ls systems/3ds/src/*.c | grep -v '/main.c')
 mkdir -p build/3ds
 [ -f build/gen/X/game.h ] || make -s GAME=X build/gen/X/game.h
 compila() {
-  $CC -O1 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter $SAN "$@" -Icommon/src -Isystems/3ds/src -Ibuild/gen/X -IPokemon-X \
+  $CC -O1 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter $SAN "$@" -Icommon/src -Isystems/3ds/src -Ibuild/gen/X -Igames/Pokemon-X \
     systems/3ds/tests/engine_test.c $SRCS common/src/compat.c common/src/clock.c -o "$OUT" -lm
 }
 if compila -fno-sanitize-recover=undefined 2>/dev/null; then

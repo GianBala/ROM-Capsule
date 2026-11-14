@@ -4,5 +4,6 @@
 here="$(cd "$(dirname "$0")" && pwd)"
 rom_env="${ROM:-}"
 . "$here/game.conf"
-make -s -C "$here/.." GAME="${here##*/Pokemon-}" build || exit 1
+root="$(cd "$here" && while [ ! -f "Makefile" ] && [ "$PWD" != "/" ]; do cd ..; done; pwd)"
+make -s -C "$root" GAME="${here##*/Pokemon-}" build || exit 1
 exec "$here/build/$BIN" "${rom_env:-$here/rom/$ROM}" "$@"

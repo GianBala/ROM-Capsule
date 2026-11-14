@@ -26,19 +26,20 @@ f=400
 while [ "$f" -lt "$FRAMES" ]; do presses="$presses --press $f:a:6"; f=$((f + 200)); done
 falhas=0
 total=0
-for d in Pokemon-*/; do
+for d in games/Pokemon-*/; do
   d="${d%/}"
+  nome="${d#games/}"
   (. "./$d/game.conf"; [ "$SYSTEM" = 3ds ]) || continue
   ROM="$(. "./$d/game.conf"; printf '%s' "$ROM")"
   if [ -f "$d/rom/$ROM" ]; then rom="$d/rom/$ROM"; elif [ -f "3ds/$ROM" ]; then rom="3ds/$ROM"; else echo "$d: sem a ROM ($d/rom/$ROM ou 3ds/$ROM)" >&2; falhas=$((falhas + 1)); continue; fi
   total=$((total + 1))
   # shellcheck disable=SC2086
-  if ! timeout 900 "$APP" "$rom" --headless --frames "$FRAMES" --clock 2026-01-15T12:00 --save "$DEST/$d.sav" --config "$DEST/$d.cfg" $presses \
-      --shot "500:$DEST/$d.500.ppm" --shot "1000:$DEST/$d.1000.ppm" --shot "1499:$DEST/$d.1499.ppm" > "$DEST/$d.log" 2>&1; then
-    echo "$d: saiu com erro (veja $DEST/$d.log)" >&2; falhas=$((falhas + 1))
+  if ! timeout 900 "$APP" "$rom" --headless --frames "$FRAMES" --clock 2026-01-15T12:00 --save "$DEST/$nome.sav" --config "$DEST/$nome.cfg" $presses \
+      --shot "500:$DEST/$nome.500.ppm" --shot "1000:$DEST/$nome.1000.ppm" --shot "1499:$DEST/$nome.1499.ppm" > "$DEST/$nome.log" 2>&1; then
+    echo "$d: saiu com erro (veja $DEST/$nome.log)" >&2; falhas=$((falhas + 1))
   fi
   for q in 500 1000 1499; do
-    if [ ! -s "$DEST/$d.$q.ppm" ]; then echo "$d: faltou a imagem do quadro $q" >&2; falhas=$((falhas + 1)); fi
+    if [ ! -s "$DEST/$nome.$q.ppm" ]; then echo "$d: faltou a imagem do quadro $q" >&2; falhas=$((falhas + 1)); fi
   done
 done
 if [ "$total" -eq 0 ] || [ "$falhas" -ne 0 ]; then echo "$falhas problema(s): os hashes não foram gerados" >&2; exit 1; fi

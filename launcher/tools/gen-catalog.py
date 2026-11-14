@@ -47,7 +47,8 @@ def main():
         sys.exit(2)
     raiz, saida = args
     jogos = []
-    for conf in sorted(glob.glob(os.path.join(raiz, "Pokemon-*", "game.conf"))):
+    confs = glob.glob(os.path.join(raiz, "games", "Pokemon-*", "game.conf")) or glob.glob(os.path.join(raiz, "Pokemon-*", "game.conf"))
+    for conf in sorted(confs):
         pasta = os.path.basename(os.path.dirname(conf))
         chave = pasta.split("-", 1)[1]
         kv = ler_conf(conf)

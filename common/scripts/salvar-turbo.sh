@@ -32,7 +32,7 @@ iguais() { if [ "$corpo" -eq 0 ]; then cmp -s "$1" "$2"; else cmp -s -n "$corpo"
 echo "$JOGOS_TESTE" | while read -r nome sv tipo q c0 c1 passo corpo; do
   if [ -n "${JOGOS:-}" ]; then case " $JOGOS " in *" $nome "*) ;; *) continue ;; esac; fi
   falhas=0
-  d="Pokemon-$nome"; . "./$d/game.conf"
+  d="games/Pokemon-$nome"; . "./$d/game.conf"
   rom="$d/rom/$ROM"
   if [ ! -x "$d/build/$BIN" ] && [ ! -x "$d/build/$BIN.exe" ]; then echo "$nome: sem binário, pulado" >&2; continue; fi
   if [ ! -f "$rom" ] || [ ! -f "build/saves_usuario/$sv.sav" ]; then echo "$nome: sem ROM ou sem a cópia do save, pulado" >&2; continue; fi

@@ -5,7 +5,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 GAME="${1:?uso: common/scripts/appimage.sh <Jogo> [ROM]}"
-D="Pokemon-$GAME"
+D="games/Pokemon-$GAME"
 [ -f "$D/game.conf" ] || { echo "jogo desconhecido: $GAME (falta $D/game.conf)" >&2; exit 1; }
 . "$D/game.conf"
 GAME_NAME="$NAME"

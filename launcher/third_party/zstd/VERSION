@@ -1,0 +1,6 @@
+Zstandard v1.5.7 (decodificador), licença BSD (LICENSE.txt)
+Origem: https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz
+SHA-256 do tarball (igual ao publicado em zstd-1.5.7.tar.gz.sha256): eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3
+zstddeclib.c = o decodificador em arquivo único, gerado do tarball com build/single_file_libs/combine.py:
+  combine.py -r ../../lib -x legacy/zstd_legacy.h -o zstddeclib.c zstddeclib-in.c
+Só descomprime (o launcher nunca comprime; quem comprime é launcher/tools/pack-stubs.py, com o programa zstd).

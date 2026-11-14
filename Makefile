@@ -14,6 +14,9 @@
 #   make capturas DEST=pasta [BASE=pasta]   60 capturas sem janela dos 20 jogos (com BASE, compara os hashes)
 #   make capturas-3ds         as 24 capturas dos 8 jogos de 3DS, comparadas com docs/referencia/SHA256SUMS-3ds (DEST=pasta, BASE=outra base; só vale na mesma plataforma e compilador)
 #   make docs-check           confere os links e as tabelas da documentação
+#   make GAME=Red build-linux monta Pokemon-Red/build/linux/pokered (ELF estático; precisa de common/scripts/sdl2-linux.sh, que o contêiner de launcher/docker roda)
+#   make -j6 stubs-windows    os motores dos 20 jogos para o Windows (stubs-linux: para o Linux); o launcher os leva dentro, sem ROM
+#   make launcher-test        testes do núcleo do launcher (launcher-test-san: sob ASan/UBSan; launcher-equiv: o executável montado == o do windows.sh)
 #   make GAME=Red e2e-perfil  janelas de verdade sob Xephyr (precisa do python-xlib: PYTHON=/venv/bin/python)
 CC      ?= gcc
 CFLAGS  ?= -O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter
@@ -57,14 +60,14 @@ GENDIR  := build/gen/$(GAME)
 T       := build/$(SYS)
 INC     := -Icommon/src -Icommon/tests -Isystems/$(SYS)/src -I$(GENDIR) -I$(GDIR)
 SYS_SRC := $(wildcard systems/$(SYS)/src/*.c)
-COMMON_SRC := common/src/compat.c common/src/winpack.c common/src/clock.c common/src/resample.c common/src/settings.c common/src/menu.c common/src/frontend.c \
+COMMON_SRC := common/src/compat.c common/src/winpack.c common/src/linuxpack.c common/src/packfmt.c common/src/packrun.c common/src/clock.c common/src/resample.c common/src/settings.c common/src/menu.c common/src/frontend.c \
               common/src/layout.c common/src/view.c common/src/pace.c \
               $(if $(SYS_GEN),common/src/link.c common/src/main_single.c)
 SRC     := $(SYS_SRC) $(COMMON_SRC)
 HDR     := $(wildcard systems/$(SYS)/src/*.h common/src/*.h) $(GENDIR)/game.h $(GDIR)/icon.h
 # o motor não depende do SDL: testes e ROMs de teste rodam sem janela
 INPUT_TEST := $(or $(SYS_INPUT_TEST),systems/$(SYS)/tests/input_test.c)
-ENGINE  := $(filter-out %/main.c %/main_single.c %/frontend.c %/menu.c %/settings.c %/resample.c %/layout.c %/view.c %/pace.c %/winpack.c,$(SRC))
+ENGINE  := $(filter-out %/main.c %/main_single.c %/frontend.c %/menu.c %/settings.c %/resample.c %/layout.c %/view.c %/pace.c %/winpack.c %/linuxpack.c %/packfmt.c %/packrun.c,$(SRC))
 
 # game.h: a identidade do jogo (e a geração do link, nos sistemas que têm) vem do game.conf e do system.mk
 $(GENDIR)/game.h: $(GDIR)/game.conf systems/$(SYS)/system.mk $(if $(LINK_SYSTEM),systems/$(LINK_SYSTEM)/system.mk)
@@ -96,6 +99,14 @@ $(WINDIR)/res.o: $(GDIR)/game.conf $(GDIR)/assets/$(BIN).png common/scripts/winr
 $(WINDIR)/$(BIN).exe: $(SRC) $(HDR) $(WINDIR)/res.o
 	$(WIN_CC) $(CFLAGS) -D__USE_MINGW_ANSI_STDIO=1 $(INC) $(shell $(WIN_SDL)/bin/sdl2-config --cflags) $(SRC) $(WINDIR)/res.o -o $@ -static -static-libgcc -s $(shell $(WIN_SDL)/bin/sdl2-config --static-libs) -lws2_32 $(WIN_SUBSYS)
 build-win: $(WINDIR)/$(BIN).exe
+
+# ---- Linux: a SDL2 estática (common/scripts/sdl2-linux.sh) num ELF só, que só exige a glibc; o launcher anexa a ROM no fim dele (linuxpack.c a lê) ----
+LINUX_SDL ?= build/tools/sdl2-static/linux
+LINUXDIR   = $(GDIR)/build/linux
+$(LINUXDIR)/$(BIN): $(SRC) $(HDR)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(INC) $(shell $(LINUX_SDL)/bin/sdl2-config --cflags) $(SRC) -o $@ -s $(shell $(LINUX_SDL)/bin/sdl2-config --static-libs) -lm
+build-linux: $(LINUXDIR)/$(BIN)
 run: build
 	$(GDIR)/build/$(BIN) "$(ROMPATH)" $(ARGS)
 appimage:
@@ -177,4 +188,16 @@ windows-exes:
 	@for g in $(GAMES_PKG); do common/scripts/windows.sh $$g || exit 1; done
 windows-exes-3ds:
 	@for g in $(GAMES_3DS); do common/scripts/windows.sh $$g || exit 1; done
-.PHONY: windows windows-exes windows-exes-3ds build-win test test-roms fuzz-clock capturas capturas-3ds docs-check all-games appimages appimages-3ds build run appimage icon icon-check test-sys test-roms-sys fuzz-clock-sys e2e-perfil e2e-link e2e
+# os motores que o launcher leva dentro (um por jogo, sem ROM): stubs-windows e stubs-linux compilam os 20 jogos em paralelo (make -j6); refazem sempre o executável
+# do Windows (o subsistema, janela ou console, não entra nas dependências do make)
+stub-win-%:
+	@rm -f Pokemon-$*/build/win/*.exe
+	@$(MAKE) --no-print-directory GAME=$* build-win
+stub-linux-%:
+	@$(MAKE) --no-print-directory GAME=$* build-linux
+stubs-windows: $(addprefix stub-win-,$(GAMES_PKG))
+stubs-linux: $(addprefix stub-linux-,$(GAMES_PKG))
+# o launcher (launcher/PLANO.md): o núcleo e as provas dele; o Makefile de launcher/ faz o trabalho
+launcher-test launcher-test-san launcher-equiv:
+	$(MAKE) --no-print-directory -C launcher $(patsubst launcher-%,%,$@)
+.PHONY: stubs-windows stubs-linux launcher-test launcher-test-san launcher-equiv windows windows-exes windows-exes-3ds build-win build-linux test test-roms fuzz-clock capturas capturas-3ds docs-check all-games appimages appimages-3ds build run appimage icon icon-check test-sys test-roms-sys fuzz-clock-sys e2e-perfil e2e-link e2e

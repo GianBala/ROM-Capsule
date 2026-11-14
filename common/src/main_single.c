@@ -18,6 +18,7 @@
 #include "resample.h"
 #include "settings.h"
 #include "view.h"
+#include "linuxpack.h"
 #include "winpack.h"
 
 static void write_ppm(const Machine *g, const char *path) {
@@ -346,6 +347,8 @@ static void usage(void) {
 int main(int argc, char **argv) {
 #ifdef _WIN32
   winpack_init(&argc, &argv);
+#elif defined(__linux__)
+  linuxpack_init(&argc, &argv);
 #endif
   const char *rom = NULL, *sav = NULL, *config = NULL;
   int profile = 1;

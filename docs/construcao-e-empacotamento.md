@@ -188,7 +188,7 @@ Outra ROM: `ROMFILE=/caminho/outra.gb make GAME=Red windows`. Executável de des
 
 ### O que o `.exe` faz ao abrir (o papel do `AppRun`)
 
-`common/src/winpack.c`, chamado no começo do `main`:
+`common/src/winpack.c` (com `packrun.c`, que é comum ao Linux; ver [o ELF do Linux e os executáveis do launcher](#o-elf-do-linux-e-os-executáveis-do-launcher-trailer-v2)), chamado no começo do `main`:
 
 - se não houver ROM embutida, não faz nada (executável de desenvolvimento);
 - **extrai a ROM** na primeira vez para `%LOCALAPPDATA%\<DIR>\rom-<id>.<extensão>` (arquivo temporário e troca atômica; nas próximas vezes só
@@ -212,6 +212,27 @@ no total) e a identificação do trailer é o SHA-256 do cabeçalho de 16 KiB ma
 `<o próprio .exe> --rom-offset <onde a ROM começa> --rom-size <tamanho> --save %APPDATA%\<DIR>\<ID>.sav <argumentos recebidos>`, e o motor lê direto de dentro do `.exe`; nada
 vai para `%LOCALAPPDATA%`. O atalho ao lado do `.exe` e o `--integrate` funcionam como nos outros. O que foi verificado e o que não foi está em
 [Nintendo 3DS](sistemas/nintendo-3ds.md#empacotamento).
+
+### O ELF do Linux e os executáveis do launcher (trailer v2)
+
+O launcher (`launcher/`, plano em [launcher/PLANO.md](../launcher/PLANO.md)) monta o executável de um jogo sem compilador: copia o motor já compilado, anexa a ROM e um trailer. O formato está em
+`common/src/packfmt.h` e vale também para o `windows.sh` (v1) e para o que o motor lê no começo do `main`:
+
+```
+v1: [executável][ROM][ "PKNPACK1" | u64 rom_size | ext[8] | id[16] ]                                              40 bytes
+v2: [executável][ROM][conf][ "PKNPACK2" | u64 rom_size | ext[8] | id[16] | u32 conf_len | u32 flags ]            48 bytes
+```
+
+A `conf` são linhas `chave=valor`; hoje só existe `data_dir` (a pasta dos saves, das configurações e da ROM extraída; `.` = a pasta do próprio executável, o modo portátil). As flags são
+`NO_SIDE_LNK` (não criar o `<Nome>.lnk` ao lado do `.exe`) e `NO_DESKTOP_INTEGRATION` (não mexer em atalhos nem ícones). Sem `data_dir` valem as pastas padrão de sempre. Com ele, a ROM extraída, o
+save e o `settings.cfg` ficam todos na pasta indicada (o motor recebe também `--config`), e o argumento do usuário na linha de comando continua valendo mais que o injetado.
+
+O que o motor faz com o trailer é de `common/src/packrun.c` (comum ao Windows e ao Linux: pastas, extração com arquivo temporário e troca atômica, limpeza das `rom-*` antigas, reescrita da
+linha de comando) e `common/src/packfmt.c` (a leitura); `winpack.c` e `linuxpack.c` só dizem onde ficam as pastas padrão e cuidam do que é de cada sistema (console e atalhos no Windows).
+No Linux, `make GAME=<Jogo> build-linux` gera `Pokemon-<Jogo>/build/linux/<binário>`, um **ELF estático que só exige a glibc** (2,2 a 2,4 MB; a SDL2 vem de `common/scripts/sdl2-linux.sh`, e as
+bibliotecas de janela, som e controle são carregadas em tempo de execução). Quando traz ROM embutida, o `linuxpack.c` a extrai para `~/.local/share/<DIR>/rom-<id>.<extensão>` e grava o save em
+`~/.local/share/<DIR>/<ID>.sav`, a mesma pasta e o mesmo arquivo do AppImage (um save feito por um serve para o outro). Sem ROM embutida, ou dentro de um AppImage (que recebe a ROM do `AppRun`), não faz nada.
+A prova é `launcher/tests/motores.sh` (um motor de verdade com uma ROM sintética, num ambiente de areia) e `make launcher-test`.
 
 ### Diferenças em relação ao AppImage
 

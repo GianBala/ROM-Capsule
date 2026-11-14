@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Pokémon Native (F0)
+Comment=Teste de viabilidade do launcher
+Exec=AppRun
+Icon=launcher-f0
+Categories=Game;
+Terminal=false

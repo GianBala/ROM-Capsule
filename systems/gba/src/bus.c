@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "gba.h"
+#include "romsrc.h"
 #include "savefile.h"
 
 static inline uint32_t le16(const uint8_t *p) { return p[0] | p[1] << 8; }
@@ -559,12 +560,14 @@ static void fail(GBA *g, const char *msg, const char *why, const char *path) {
   snprintf(g->warn, sizeof g->warn, "Não foi possível abrir %s.\n\n%s", path, why);
 }
 
-bool gba_load(GBA *g, const char *rom_path, const char *sav_path) {
+bool gba_load(GBA *g, const char *rom_path, const char *sav_path) { return gba_load_at(g, rom_path, 0, 0, sav_path); }
+
+bool gba_load_at(GBA *g, const char *rom_path, uint64_t rom_offset, uint64_t rom_size, const char *sav_path) {
   memset(g, 0, sizeof *g);
   g->lock_fd = -1;
-  FILE *f = fopen(rom_path, "rb");
+  long n;
+  FILE *f = rom_open_at(rom_path, rom_offset, rom_size, &n); /* o arquivo inteiro, ou a faixa dele onde o executável embutiu a ROM */
   if (!f) { fail(g, "cannot open ROM", "O arquivo não existe ou não pode ser lido.", rom_path); return false; }
-  long n = savefile_size(f); /* o mesmo cálculo de tamanho dos saves */
   if (n < 0xC0 || n > (32 << 20)) { fclose(f); fail(g, "not a Game Boy Advance ROM", "O arquivo não parece uma ROM de Game Boy Advance (uma ROM tem de 192 bytes a 32 MB).", rom_path); return false; }
   g->rom = malloc(n);
   if (!g->rom) { fclose(f); fail(g, "out of memory", "Memória insuficiente para carregar a ROM.", rom_path); return false; }

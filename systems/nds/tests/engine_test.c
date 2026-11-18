@@ -1134,6 +1134,24 @@ static void boot_tests(void) {
   remove(sav);
   if (G.g3.vram[0]) g3_free(&G);
   CHECK(nds_load(&G, path, sav), "nds_load aceita a ROM sintética");
+  { /* a mesma ROM no meio de outro arquivo (o executável com ela embutida), com um deslocamento que não é múltiplo de 64 KiB: o mapeamento começa antes, no alinhamento */
+    char emb[512];
+    tmp_path(emb, sizeof emb, "teste_embutida.bin");
+    enum { PRE = 100003 };
+    static uint8_t big[PRE + sizeof rom + 9];
+    memset(big, 0xAB, sizeof big);
+    memcpy(big + PRE, rom, sizeof rom);
+    write_file(emb, big, sizeof big);
+    nds_free(&G);
+    CHECK(nds_load_profile_at(&G, emb, PRE, sizeof rom, sav, 1) && G.rom_size == sizeof rom && rd9(0x02000800) == P_boot9[0] && rd7(0x037F8000) == P_boot7[0] && !memcmp(G.rom_hdr, rom, 0x200),
+          "a ROM sai do meio de outro arquivo, mesmo com o deslocamento fora do alinhamento");
+    nds_free(&G);
+    CHECK(!nds_load_profile_at(&G, emb, sizeof big + 1, 0, sav, 1) && !G.rom, "um deslocamento depois do fim do arquivo é recusado");
+    CHECK(!nds_load_profile_at(&G, emb, PRE, sizeof rom + 100, sav, 1) && !G.rom, "uma faixa que passa do fim do arquivo é recusada");
+    remove(emb);
+    if (G.g3.vram[0]) g3_free(&G);
+    CHECK(nds_load(&G, path, sav), "...e a carga do arquivo inteiro continua igual");
+  }
   CHECK(rd9(0x02000800) == P_boot9[0] && rd7(0x037F8000) == P_boot7[0], "os binários do ARM9 e do ARM7 são copiados para o endereço de carga (o do ARM7 vai para a WRAM dele)");
   CHECK(A9->pc == 0x02000800 && A7->pc == 0x037F8000, "cada processador começa no seu ponto de entrada");
   CHECK(G.wramcnt == 3 && A9->dtcm_base == 0x03000000 && A9->dtcm_size == 0x4000 && A9->r[13] == 0x03002F7C, "estado do firmware: WRAM compartilhada com o ARM7, DTCM de 16 KB em 0x03000000 e pilha do ARM9 dentro dela");

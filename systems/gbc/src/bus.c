@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include "gb.h"
+#include "romsrc.h"
 #include "savefile.h"
 
 /* Erro de carga: vai para o terminal e, em português e com o motivo, para o aviso que a casca mostra ao usuário (a carga volta false). */
@@ -59,12 +60,14 @@ static void save_odd_size(GB *g, long got, size_t want) {
   fprintf(stderr, "%s\n", g->warn);
 }
 
-bool gb_load(GB *g, const char *rom_path, const char *sav_path) {
+bool gb_load(GB *g, const char *rom_path, const char *sav_path) { return gb_load_at(g, rom_path, 0, 0, sav_path); }
+
+bool gb_load_at(GB *g, const char *rom_path, uint64_t rom_offset, uint64_t rom_size, const char *sav_path) {
   memset(g, 0, sizeof *g);
   g->lock_fd = -1;
-  FILE *f = fopen(rom_path, "rb");
+  long n;
+  FILE *f = rom_open_at(rom_path, rom_offset, rom_size, &n); /* o arquivo inteiro, ou a faixa dele onde o executável embutiu a ROM */
   if (!f) { fail(g, "cannot open ROM", "O arquivo não existe ou não pode ser lido.", rom_path); return false; }
-  long n = savefile_size(f); /* o mesmo cálculo de tamanho dos saves */
   if (n < 0x8000 || n > (8 << 20)) { fclose(f); fail(g, "not a Game Boy ROM", "O arquivo não parece uma ROM de Game Boy (uma ROM tem de 32 KB a 8 MB).", rom_path); return false; }
   g->rom = malloc(n);
   if (!g->rom) { fclose(f); fail(g, "out of memory", "Memória insuficiente para carregar a ROM.", rom_path); return false; }

@@ -16,7 +16,7 @@ typedef GBA Machine;
   "padrao: setas, Z=A, X=B, A=L, S=R, Enter=Start, Backspace=Select, Tab=turbo; controle: d-pad/analogico,\n"    \
   "        botao da direita=A, de baixo=B, LB/RB=L/R, Start, Back=Select, gatilho direito=turbo\n"
 
-static inline bool m_load(Machine *g, const char *rom, const char *sav) { return gba_load(g, rom, sav); }
+static inline bool m_load(Machine *g, const char *rom, const char *sav) { return gba_load_at(g, rom, g_rom_range.offset, g_rom_range.size, sav); }
 static inline void m_free(Machine *g) { gba_free(g); }
 static inline void m_run_frame(Machine *g) { gba_run_frame(g); }
 static inline void m_set_draw(Machine *g, bool on) { g->skip_draw = !on; } /* antes do quadro: false = não será apresentado, não precisa compor a imagem */

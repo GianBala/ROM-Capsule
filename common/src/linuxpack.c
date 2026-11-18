@@ -35,7 +35,7 @@ void linuxpack_init(int *argc, char ***argv) {
   if (pk == PKN_TRAILER_NONE) return; /* sem ROM embutida */
   if (pk != PKN_TRAILER_OK) fail("%s", err);
 
-  /* o caminho padrão: ~/.local/share/<DIR>, a pasta de SDL_GetPrefPath e do AppImage; saves, configurações e a ROM extraída ficam juntos (como no AppImage, o save é
+  /* o caminho padrão: ~/.local/share/<DIR>, a pasta de SDL_GetPrefPath e do AppImage; saves e configurações ficam juntos (como no AppImage, o save é
    * <ID>.sav). Com data_dir no trailer (pasta escolhida no launcher, ou "." = a do próprio executável) nada disso é usado. */
   char data[PATH_MAX] = "";
   if (!info.data_dir[0]) {
@@ -44,7 +44,7 @@ void linuxpack_init(int *argc, char ***argv) {
     else if (home && *home) snprintf(data, sizeof data, "%s/.local/share/%s", home, GAME_DIR);
     else fail("Não foi possível achar a sua pasta pessoal (HOME).");
   }
-  PackEnv env = {exe, data, data, GAME_ID};
+  PackEnv env = {exe, data, data, GAME_ID, GAME_NAME};
   if (pack_run(&env, argc, argv, NULL, err, sizeof err) != 0) fail("%s", err);
 }
 #endif

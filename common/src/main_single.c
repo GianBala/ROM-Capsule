@@ -13,7 +13,10 @@
 #include "layout.h"
 #include "machine.h"
 #include "menu.h"
+#include "romsrc.h"
 #include "machine_hooks.h"
+
+RomRange g_rom_range; /* --rom-offset e --rom-size: a ROM é essa faixa do arquivo dado (o executável com a ROM embutida) */
 #include "pace.h"
 #include "resample.h"
 #include "settings.h"
@@ -335,6 +338,7 @@ static void usage(void) {
           "       " GAME_BIN " ROM." M_ROM_EXT " --headless --frames N [--press FRAME:BUTTON[:HOLD]]... [--shot FRAME:FILE.ppm]...\n"
           "--vsync / --no-vsync: liga ou desliga o vsync so nesta sessao (padrao: o do menu, Tela e imagem).\n"
           "--speed N|max: roda sempre na velocidade N (0.05 a 1000) ou o mais rapido possivel, so nesta sessao (para medir o turbo).\n"
+          "--rom-offset N --rom-size M: a ROM comeca no byte N do arquivo dado e tem M bytes (o executavel com a ROM embutida passa o proprio arquivo; sem isto, a ROM e o arquivo inteiro).\n"
           "--perfil N (1 a 4): outro save, para abrir duas copias do mesmo jogo ao mesmo tempo (ex.: trocar Pokemon entre elas).\n"
           "--perfil auto: o primeiro perfil (1 a 4) cujo save nao esta aberto em outra janela.\n"
           "--clock AAAA-MM-DDTHH:MM: relogio do console so nesta sessao (nao vai para o arquivo; no Game Boy Color muda o contador do save).\n"
@@ -367,6 +371,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--scale") && i + 1 < argc) scale = scale_arg(argv[++i]);
     else if (!strcmp(a, "--save") && i + 1 < argc) sav = argv[++i];
     else if (!strcmp(a, "--config") && i + 1 < argc) config = argv[++i];
+    else if (!strcmp(a, "--rom-offset") && i + 1 < argc) g_rom_range.offset = strtoull(argv[++i], NULL, 10);
+    else if (!strcmp(a, "--rom-size") && i + 1 < argc) g_rom_range.size = strtoull(argv[++i], NULL, 10);
     else if (!strcmp(a, "--link")) g_link_cli = 1;
     else if (!strcmp(a, "--no-link")) g_link_cli = 0;
     else if (!strcmp(a, "--vsync")) g_vsync_cli = 1;

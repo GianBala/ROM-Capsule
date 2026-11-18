@@ -135,6 +135,8 @@ typedef struct GBA {
 
 /* bus.c */
 bool gba_load(GBA *g, const char *rom_path, const char *sav_path);
+/* a ROM é a faixa [rom_offset, rom_offset + rom_size) do arquivo (rom_size 0 = até o fim): o executável com a ROM embutida a lê dele mesmo, sem extrair (common/src/romsrc.h) */
+bool gba_load_at(GBA *g, const char *rom_path, uint64_t rom_offset, uint64_t rom_size, const char *sav_path);
 void gba_save(GBA *g);
 void gba_free(GBA *g);
 void gba_run_frame(GBA *g);

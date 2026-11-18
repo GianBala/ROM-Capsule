@@ -28,13 +28,13 @@ int pn_rename(const char *from, const char *to) {
   return -1;
 }
 
-void *pn_mmap(void *addr, size_t len, int prot, int flags, int fd, long off) {
-  (void)addr; (void)len; (void)prot; (void)flags;
+void *pn_mmap(void *addr, size_t len, int prot, int flags, int fd, long long off) {
+  (void)addr; (void)prot; (void)flags;
   HANDLE f = (HANDLE)_get_osfhandle(fd);
-  if (f == INVALID_HANDLE_VALUE || off != 0) { errno = EBADF; return MAP_FAILED; }
+  if (f == INVALID_HANDLE_VALUE || off < 0 || (off & 0xFFFF)) { errno = EBADF; return MAP_FAILED; }
   HANDLE m = CreateFileMappingA(f, NULL, PAGE_READONLY, 0, 0, NULL);
   if (!m) { errno = ENOMEM; return MAP_FAILED; }
-  void *p = MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0);
+  void *p = MapViewOfFile(m, FILE_MAP_READ, (DWORD)((unsigned long long)off >> 32), (DWORD)((unsigned long long)off & 0xFFFFFFFFu), len);
   CloseHandle(m); /* a visão mantém o mapeamento vivo */
   if (!p) { errno = ENOMEM; return MAP_FAILED; }
   return p;

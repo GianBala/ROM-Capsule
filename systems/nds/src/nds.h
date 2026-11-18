@@ -193,6 +193,8 @@ typedef struct NDS {
   uint8_t *pg_bgxa[4], *pg_objxa, *pg_bgxb[4], *pg_objxb; /* paletas estendidas (8 KB por espaço) */
   uint8_t *rom;
   size_t rom_size;
+  void *rom_map;       /* o mapeamento de onde `rom` sai: começa antes da ROM, no alinhamento de 64 KiB, quando ela está no meio de um arquivo; NULL se `rom` não veio de nds_load */
+  size_t rom_map_len;
   uint8_t rom_hdr[0x200];
   char sav_path[1024];
   int lock_fd;                    /* trava do save (-1 = sem trava) */
@@ -299,6 +301,8 @@ typedef struct NDS {
 /* mem.c */
 bool nds_load(NDS *n, const char *rom_path, const char *sav_path);
 bool nds_load_profile(NDS *n, const char *rom_path, const char *sav_path, int profile); /* como nds_load, com o perfil de 1 a 4 */
+/* como nds_load_profile, com a ROM na faixa [rom_offset, rom_offset + rom_size) do arquivo (rom_size 0 = até o fim): o executável com a ROM embutida a lê dele mesmo (common/src/romsrc.h) */
+bool nds_load_profile_at(NDS *n, const char *rom_path, uint64_t rom_offset, uint64_t rom_size, const char *sav_path, int profile);
 void nds_save(NDS *n);
 void nds_free(NDS *n);
 uint32_t bus9_rd8(NDS *n, uint32_t a);

@@ -130,8 +130,8 @@ void winpack_init(int *argc, char ***argv) {
   integrate_shortcut(exe, false, info.flags);
   if (only_integrate) exit(0);
 
-  /* as pastas do caminho padrão: saves e configurações em %APPDATA%\<DIR> (a mesma de SDL_GetPrefPath, o ~/.local/share/<DIR> do Linux); a ROM extraída em
-   * %LOCALAPPDATA%\<DIR> (os 512 MiB da maior não vão para a pasta Roaming). Com data_dir no trailer (pasta escolhida no launcher) nada disso é usado. */
+  /* as pastas do caminho padrão: saves e configurações em %APPDATA%\<DIR> (a mesma de SDL_GetPrefPath, o ~/.local/share/<DIR> do Linux); a pasta
+   * %LOCALAPPDATA%\<DIR> é só onde versões anteriores extraíam a ROM (o packrun.c apaga o que sobrou). Com data_dir no trailer (pasta escolhida no launcher) nada disso é usado. */
   char data[1200] = "", romd[1200] = "";
   if (!info.data_dir[0]) {
     char ad[1100], la[1100];
@@ -142,7 +142,7 @@ void winpack_init(int *argc, char ***argv) {
     snprintf(data, sizeof data, "%s\\%s", ad, GAME_DIR);
     snprintf(romd, sizeof romd, "%s\\%s", la, GAME_DIR);
   }
-  PackEnv env = {exe, data, romd, GAME_ID};
+  PackEnv env = {exe, data, romd, GAME_ID, GAME_NAME};
   if (pack_run(&env, argc, argv, NULL, err, sizeof err) != 0) fail("%s", err);
 }
 #endif

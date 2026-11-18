@@ -545,7 +545,16 @@ static bool save_lock(NDS *n) {
 
 bool nds_load(NDS *n, const char *rom_path, const char *sav_path) { return nds_load_profile(n, rom_path, sav_path, 1); }
 
-bool nds_load_profile(NDS *n, const char *rom_path, const char *sav_path, int profile) {
+bool nds_load_profile(NDS *n, const char *rom_path, const char *sav_path, int profile) { return nds_load_profile_at(n, rom_path, 0, 0, sav_path, profile); }
+
+static void rom_unmap(NDS *n) {
+  if (n->rom_map) munmap(n->rom_map, n->rom_map_len);
+  n->rom_map = NULL;
+  n->rom_map_len = 0;
+  n->rom = NULL;
+}
+
+bool nds_load_profile_at(NDS *n, const char *rom_path, uint64_t rom_offset, uint64_t rom_size, const char *sav_path, int profile) {
   memset(n, 0, sizeof *n);
   n->lock_fd = -1;
   n->profile = (uint8_t)(profile >= 1 && profile <= 4 ? profile : 1);
@@ -553,25 +562,31 @@ bool nds_load_profile(NDS *n, const char *rom_path, const char *sav_path, int pr
   int fd = open(rom_path, O_RDONLY);
   if (fd < 0) { perror(rom_path); return false; }
   struct stat st;
-  if (fstat(fd, &st) != 0 || st.st_size < 0x4000) { fprintf(stderr, "%s: ROM inválida\n", rom_path); close(fd); return false; }
-  n->rom_size = (size_t)st.st_size;
-  n->rom = mmap(NULL, n->rom_size, PROT_READ, MAP_PRIVATE, fd, 0);
+  uint64_t total = fstat(fd, &st) == 0 ? (uint64_t)st.st_size : 0;
+  uint64_t len = rom_size ? rom_size : (total > rom_offset ? total - rom_offset : 0);
+  if (len < 0x4000 || rom_offset > total || len > total - rom_offset) { fprintf(stderr, "%s: ROM inválida\n", rom_path); close(fd); return false; }
+  n->rom_size = (size_t)len;
+  /* a ROM pode estar no meio do arquivo (o executável com ela embutida): o mapeamento começa no alinhamento de 64 KiB, que serve ao Linux e ao Windows, e `rom` aponta para o primeiro byte dela */
+  uint64_t base = rom_offset & ~(uint64_t)0xFFFF;
+  size_t delta = (size_t)(rom_offset - base);
+  void *map = mmap(NULL, delta + n->rom_size, PROT_READ, MAP_PRIVATE, fd, (long long)base);
   close(fd);
-  if (n->rom == MAP_FAILED) { n->rom = NULL; perror("mmap"); return false; }
+  if (map == MAP_FAILED) { perror("mmap"); return false; }
+  n->rom_map = map;
+  n->rom_map_len = delta + n->rom_size;
+  n->rom = (uint8_t *)map + delta;
   memcpy(n->rom_hdr, n->rom, 0x200);
   uint32_t a9_size = rd32le(n->rom_hdr + 0x2C), a9_rom = rd32le(n->rom_hdr + 0x20);
   uint32_t a7_size = rd32le(n->rom_hdr + 0x3C), a7_rom = rd32le(n->rom_hdr + 0x30);
   if ((uint64_t)a9_rom + a9_size > n->rom_size || a9_size == 0 || (uint64_t)a7_rom + a7_size > n->rom_size) { /* os dois binários têm de caber no arquivo */
     fprintf(stderr, "%s: não parece uma ROM de Nintendo DS\n", rom_path);
     snprintf(n->warn, sizeof n->warn, "Não foi possível abrir %s.\n\nO arquivo não parece uma ROM de Nintendo DS (o cabeçalho aponta o código do ARM9 ou do ARM7 para fora do arquivo).", rom_path);
-    munmap(n->rom, n->rom_size);
-    n->rom = NULL;
+    rom_unmap(n);
     return false;
   }
   snprintf(n->sav_path, sizeof n->sav_path, "%s", sav_path);
   if (!save_lock(n)) {
-    munmap(n->rom, n->rom_size);
-    n->rom = NULL;
+    rom_unmap(n);
     return false;
   }
   if (!g3_init(n)) {
@@ -591,10 +606,9 @@ void nds_save(NDS *n) { save_flush(n); }
 void nds_free(NDS *n) {
   save_flush(n);
   g3_free(n);
-  if (n->rom) munmap(n->rom, n->rom_size);
+  rom_unmap(n);
   free(n->save);
   if (n->lock_fd > 0) close(n->lock_fd); /* 0 é o estado de uma máquina que nunca foi carregada */
-  n->rom = NULL;
   n->save = NULL;
   n->lock_fd = -1;
 }

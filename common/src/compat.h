@@ -26,7 +26,7 @@ int pn_rename(const char *from, const char *to); /* como o rename() do POSIX: tr
 #define PROT_READ 1
 #define MAP_PRIVATE 2
 #define MAP_FAILED ((void *)-1)
-void *pn_mmap(void *addr, size_t len, int prot, int flags, int fd, long off);
+void *pn_mmap(void *addr, size_t len, int prot, int flags, int fd, long long off); /* off tem de ser múltiplo de 64 KiB (a granularidade de alocação do Windows) */
 int pn_munmap(void *addr, size_t len);
 #define mmap pn_mmap
 #define munmap pn_munmap

@@ -1311,6 +1311,24 @@ int main(void) {
     CHECK(!gba_load(&t, bad, "") && strstr(t.warn, "não existe"), "uma ROM que não existe é recusada, com o motivo no aviso");
   }
 
+  puts("== ROM dentro de outro arquivo (o executável com a ROM embutida)");
+  {
+    char emb[160];
+    snprintf(emb, sizeof emb, PN_TMP GAME_BIN "_emb_%d.bin", (int)getpid());
+    static GBA t, u;
+    enum { PRE = 1234, POST = 77, N = 0x400 };
+    static uint8_t rom[N], file[PRE + N + POST];
+    for (int k = 0; k < N; k++) rom[k] = (uint8_t)(k % 61 + 1);
+    memset(file, 0xAB, sizeof file);
+    memcpy(file + PRE, rom, N);
+    FILE *ff = fopen(emb, "wb"); fwrite(file, 1, sizeof file, ff); fclose(ff);
+    CHECK(gba_load_at(&t, emb, PRE, N, "") && t.rom_size == N && !memcmp(t.rom, rom, N), "a ROM sai da faixa certa do arquivo, byte a byte");
+    gba_free(&t);
+    CHECK(!gba_load_at(&u, emb, PRE + 1, N + POST, "") && !u.rom && strstr(u.warn, emb), "uma faixa que passa do fim do arquivo é recusada, com aviso");
+    CHECK(!gba_load_at(&u, emb, sizeof file + 5, 0, "") && !u.rom, "um deslocamento depois do fim do arquivo é recusado");
+    remove(emb);
+  }
+
   puts("== save de tamanho inesperado");
   {
     static GBA a;

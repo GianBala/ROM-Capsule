@@ -16,7 +16,6 @@
 #define SEP '/'
 #endif
 
-#define CHUNK (1u << 20)
 #define PATH_MAX_ 1500
 
 static void seterr(char *err, size_t n, const char *fmt, ...) {
@@ -64,13 +63,7 @@ static int size_u8(const char *p, uint64_t *size) {
   return 0;
 }
 static int remove_u8(const char *p) { wchar_t *w = widen(p); BOOL ok = w && DeleteFileW(w); free(w); return ok ? 0 : -1; }
-static int replace_u8(const char *tmp, const char *dst) {
-  wchar_t *a = widen(tmp), *b = widen(dst);
-  BOOL ok = a && b && MoveFileExW(a, b, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
-  free(a);
-  free(b);
-  return ok ? 0 : -1;
-}
+static int rmdir_u8(const char *p) { wchar_t *w = widen(p); BOOL ok = w && RemoveDirectoryW(w); free(w); return ok ? 0 : -1; } /* só apaga pasta vazia */
 static int mkdir1(const char *p) { /* 0 se a pasta existe depois da chamada */
   wchar_t *w = widen(p);
   BOOL ok = w && (CreateDirectoryW(w, NULL) || GetLastError() == ERROR_ALREADY_EXISTS);
@@ -83,9 +76,8 @@ static int is_dir(const char *p) {
   free(w);
   return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
 }
-static unsigned long pid_(void) { return (unsigned long)GetCurrentProcessId(); }
 static void cleanup_roms(const char *dir, const char *keep) { /* apaga rom-* e rom-*.tmp* que não sejam `keep` (só o nome, sem pasta) */
-  char pat[PATH_MAX_ + 8];
+  char pat[PATH_MAX_ + 32];
   snprintf(pat, sizeof pat, "%s\\rom-*", dir);
   wchar_t *w = widen(pat);
   if (!w) return;
@@ -96,7 +88,7 @@ static void cleanup_roms(const char *dir, const char *keep) { /* apaga rom-* e r
   do {
     char name[1200];
     if (!WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, name, sizeof name, NULL, NULL)) continue;
-    if (!strcmp(name, keep) || (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+    if (!strcmp(name, keep) || name[0] == '.' || strncmp(name, "rom-", 4) != 0 || (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue; /* o FindFirstFile também casa o nome curto 8.3: o .rom-id apareceria aqui */
     char full[PATH_MAX_ + 1300];
     snprintf(full, sizeof full, "%s\\%s", dir, name);
     remove_u8(full); /* uma ROM aberta por outra janela não apaga: deixa */
@@ -112,10 +104,9 @@ static int size_u8(const char *p, uint64_t *size) {
   return 0;
 }
 static int remove_u8(const char *p) { return remove(p) == 0 ? 0 : -1; }
-static int replace_u8(const char *tmp, const char *dst) { return rename(tmp, dst) == 0 ? 0 : -1; }
+static int rmdir_u8(const char *p) { return rmdir(p) == 0 ? 0 : -1; } /* só apaga pasta vazia */
 static int mkdir1(const char *p) { return (mkdir(p, 0777) == 0 || errno == EEXIST) ? 0 : -1; }
 static int is_dir(const char *p) { struct stat st; return stat(p, &st) == 0 && S_ISDIR(st.st_mode); }
-static unsigned long pid_(void) { return (unsigned long)getpid(); }
 static void cleanup_roms(const char *dir, const char *keep) {
   DIR *d = opendir(dir);
   if (!d) return;
@@ -130,14 +121,6 @@ static void cleanup_roms(const char *dir, const char *keep) {
   closedir(d);
 }
 #endif
-
-static int seek64(FILE *f, uint64_t pos) {
-#ifdef _WIN32
-  return _fseeki64(f, (long long)pos, SEEK_SET);
-#else
-  return fseeko(f, (off_t)pos, SEEK_SET);
-#endif
-}
 
 /* cria a pasta e as que faltam acima dela */
 static int mkdir_p(const char *dir) {
@@ -174,28 +157,27 @@ int pack_peek(const char *exe, PknPackInfo *info, char *err, size_t errn) {
   return rc;
 }
 
-/* a ROM sai do executável uma vez para dest; nas próximas execuções só se confere o tamanho */
-static int extract_rom(const char *exe, const PknPackInfo *info, const char *dest, char *err, size_t errn) {
-  uint64_t have;
-  if (size_u8(dest, &have) == 0 && have == info->rom_size) return 0;
-  char tmp[PATH_MAX_ + 128];
-  snprintf(tmp, sizeof tmp, "%s.tmp%lu", dest, pid_()); /* com o pid: duas janelas abrindo juntas pela primeira vez não pisam no arquivo uma da outra */
-  FILE *in = fopen_u8(exe, "rb"), *out = in ? fopen_u8(tmp, "wb") : NULL;
-  uint8_t *buf = (in && out) ? malloc(CHUNK) : NULL;
-  int ok = buf && seek64(in, info->rom_offset) == 0;
-  uint64_t left = info->rom_size;
-  while (ok && left) {
-    size_t want = left < CHUNK ? (size_t)left : CHUNK;
-    ok = fread(buf, 1, want, in) == want && fwrite(buf, 1, want, out) == want;
-    left -= want;
+/* Versões anteriores extraíam a ROM para a pasta dos dados (rom-<id>.<ext>, ou <Nome>.<ext> com o marcador oculto .rom-id ao lado). Agora o motor lê a ROM de dentro do
+ * executável, então o que ficou lá seria uma cópia a mais no disco: apaga. Só toca no que o próprio empacotamento criava: os rom-*, e o <Nome>.<ext> do jogo quando o marcador
+ * .rom-id está na mesma pasta; a pasta rom/ do modo organizado sai se ficou vazia. Uma ROM aberta por outra janela (de um executável antigo) não apaga no Windows: fica. */
+static void cleanup_extracted(const char *romd, const char *game_name, const char *ext, int drop_dir) {
+  cleanup_roms(romd, "");
+  char marker[PATH_MAX_ + 40];
+  uint64_t sz;
+  join(marker, sizeof marker, romd, ".rom-id");
+  if (size_u8(marker, &sz) == 0) {
+    if (game_name && *game_name) { /* "Pokémon Red.gb": o nome do jogo, sem os caracteres que um nome de arquivo não aceita */
+      char clean[128], romn[200], rom[PATH_MAX_ + 260];
+      size_t c = 0;
+      for (const char *s = game_name; *s && c + 1 < sizeof clean; s++) clean[c++] = strchr("<>:\"/\\|?*", *s) ? '-' : *s;
+      clean[c] = 0;
+      snprintf(romn, sizeof romn, "%s.%s", clean, ext);
+      join(rom, sizeof rom, romd, romn);
+      remove_u8(rom);
+    }
+    remove_u8(marker);
   }
-  free(buf);
-  if (in) fclose(in);
-  if (out && fclose(out) != 0) ok = 0;
-  if (ok && replace_u8(tmp, dest) != 0) ok = (size_u8(dest, &have) == 0 && have == info->rom_size); /* a outra janela terminou primeiro: serve */
-  if (!ok) { remove_u8(tmp); seterr(err, errn, "Não foi possível extrair a ROM para %s.\n\nConfira o espaço em disco e a permissão de escrita.", dest); return -1; }
-  remove_u8(tmp);
-  return 0;
+  if (drop_dir) rmdir_u8(romd);
 }
 
 int pack_run(const PackEnv *env, int *argc, char ***argv, PknPackInfo *info, char *err, size_t errn) {
@@ -205,7 +187,7 @@ int pack_run(const PackEnv *env, int *argc, char ***argv, PknPackInfo *info, cha
   if (info) *info = i;
 
   const int custom = i.data_dir[0] != 0;
-  char data[PATH_MAX_], romd[PATH_MAX_];
+  char data[PATH_MAX_], romd[PATH_MAX_ + 16];
   if (custom && !strcmp(i.data_dir, ".")) { /* modo portátil: a pasta do próprio executável */
     snprintf(data, sizeof data, "%s", env->exe);
     char *cut = NULL;
@@ -217,13 +199,20 @@ int pack_run(const PackEnv *env, int *argc, char ***argv, PknPackInfo *info, cha
   }
   strip_trailing_sep(data);
   if (!data[0]) { seterr(err, errn, "Não foi possível achar a pasta dos dados do jogo."); return -1; }
-  snprintf(romd, sizeof romd, "%s", custom ? data : env->rom_dir);
+  /* com a flag SUBFOLDERS (fora do caminho padrão) a pasta do jogo se organiza: saves/ ao lado do settings.cfg; sem ela, tudo direto na pasta (o que as versões anteriores faziam).
+   * A ROM não se extrai mais; rom/ (e a pasta de dados padrão) só entram aqui para apagar o que as versões anteriores extraíram. */
+  const int sub = custom && (i.flags & PKN_FLAG_SUBFOLDERS) != 0;
+  char savd[PATH_MAX_ + 16];
+  snprintf(savd, sizeof savd, "%s", data);
+  if (sub) { join(savd, sizeof savd, data, "saves"); join(romd, sizeof romd, data, "rom"); }
+  else snprintf(romd, sizeof romd, "%s", custom ? data : env->rom_dir);
   strip_trailing_sep(romd);
 
   if (mkdir_p(data) != 0) { seterr(err, errn, "Não foi possível criar a pasta dos dados do jogo:\n%s", data); return -1; }
+  if (sub && mkdir_p(savd) != 0) { seterr(err, errn, "Não foi possível criar a pasta dos saves:\n%s", savd); return -1; }
   char sav[PATH_MAX_ + 200], cfg[PATH_MAX_ + 200], savn[128];
   snprintf(savn, sizeof savn, "%s.sav", env->game_id);
-  join(sav, sizeof sav, data, savn);
+  join(sav, sizeof sav, savd, savn);
   join(cfg, sizeof cfg, data, "settings.cfg");
 
   /* o novo argv é UM bloco de memória: o vetor de ponteiros e, logo depois, as strings injetadas. O motor o deixa viver até o fim do processo; quem quiser, libera com um free */
@@ -233,22 +222,15 @@ int pack_run(const PackEnv *env, int *argc, char ***argv, PknPackInfo *info, cha
   char *pool = (char *)(nv + nptr);
   int k = 0;
   nv[k++] = (*argv)[0];
-  if (!strcmp(i.ext, "3ds")) {
-    /* ROM de 3DS (2 a 4 GiB): nada se extrai; o motor lê a imagem direto de dentro do executável, a partir de onde ela começa */
+  {
+    /* nada se extrai, em nenhum sistema: o motor lê a ROM direto de dentro do executável, a partir de onde ela começa (a ROM não ganha uma segunda cópia no disco) */
     char o[32], s[32];
     snprintf(o, sizeof o, "%llu", (unsigned long long)i.rom_offset);
     snprintf(s, sizeof s, "%llu", (unsigned long long)i.rom_size);
     nv[k++] = put(&pool, env->exe);
     nv[k++] = "--rom-offset"; nv[k++] = put(&pool, o);
     nv[k++] = "--rom-size"; nv[k++] = put(&pool, s);
-  } else {
-    if (mkdir_p(romd) != 0) { seterr(err, errn, "Não foi possível criar a pasta da ROM:\n%s", romd); free(nv); return -1; }
-    char romn[64 + 24], rom[PATH_MAX_ + 100];
-    snprintf(romn, sizeof romn, "rom-%s.%s", i.id, i.ext);
-    join(rom, sizeof rom, romd, romn);
-    if (extract_rom(env->exe, &i, rom, err, errn) != 0) { free(nv); return -1; }
-    cleanup_roms(romd, romn); /* ROMs de versões anteriores */
-    nv[k++] = put(&pool, rom);
+    cleanup_extracted(romd, env->game_name, i.ext, sub); /* o que as versões anteriores extraíram */
   }
   nv[k++] = "--save"; nv[k++] = put(&pool, sav);
   if (custom) { nv[k++] = "--config"; nv[k++] = put(&pool, cfg); } /* fora do caminho padrão o settings.cfg fica ao lado do save */

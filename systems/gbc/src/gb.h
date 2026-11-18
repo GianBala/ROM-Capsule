@@ -121,6 +121,8 @@ typedef struct GB {
 
 /* bus.c */
 bool gb_load(GB *g, const char *rom_path, const char *sav_path);
+/* a ROM é a faixa [rom_offset, rom_offset + rom_size) do arquivo (rom_size 0 = até o fim): o executável com a ROM embutida a lê dele mesmo, sem extrair (common/src/romsrc.h) */
+bool gb_load_at(GB *g, const char *rom_path, uint64_t rom_offset, uint64_t rom_size, const char *sav_path);
 void gb_save(GB *g);
 void gb_free(GB *g);
 uint8_t gb_read(GB *g, uint16_t a);

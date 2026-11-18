@@ -12,6 +12,7 @@
 #include "menu.h"
 #include "nds.h"
 #include "pace.h"
+#include "romsrc.h"
 #include "resample.h"
 #include "settings.h"
 #include "view.h"
@@ -120,12 +121,14 @@ static int clock_menu_mode(const NDS *g) { (void)g; return CLOCK_ON; }
 static const char *clock_menu_note(void) { return NULL; }
 static void clock_engine_apply(NDS *g, const ClockCfg *old, const ClockCfg *now) { (void)old; g->clock = *now; }
 
+RomRange g_rom_range; /* --rom-offset e --rom-size: a ROM é essa faixa do arquivo dado (o executável com a ROM embutida) */
+
 /* Liga o aparelho de novo com o mesmo cartão e o mesmo save: o item "Reiniciar o jogo" do menu e o reset do próprio jogo (L+R+Start+Select, o SoftReset do BIOS). Grava, libera o motor e carrega de novo,
  * e refaz o relógio. false = não carregou de novo: o motor ficou como depois de uma carga que falhou (sem nada a liberar), então quem chamou encerra sem tocar nele (g_dead). */
 static bool restart_machine(NDS *g, const char *rom, const char *sav, ClockCfg *applied, const ClockCfg *want) {
   nds_save(g);
   nds_free(g);
-  if (!nds_load_profile(g, rom, sav, g_profile)) { warn_message(g->warn); g_dead = true; return false; }
+  if (!nds_load_profile_at(g, rom, g_rom_range.offset, g_rom_range.size, sav, g_profile)) { warn_message(g->warn); g_dead = true; return false; }
   clock_engine_apply(g, applied, want); /* o motor novo começa sem o relógio do menu */
   *applied = *want;
   return true;
@@ -371,6 +374,7 @@ static void usage(void) {
   fprintf(stderr,
           "usage: " GAME_BIN " ROM.nds [--scale N] [--save FILE] [--config FILE] [--perfil N|auto] [--clock AAAA-MM-DDTHH:MM]\n"
           "       " GAME_BIN " ROM.nds --headless --frames N [--press FRAME:BUTTON[:HOLD]]... [--touch FRAME:X:Y[:HOLD]]... [--shot FRAME:FILE.ppm]...\n"
+          "--rom-offset N --rom-size M: a ROM comeca no byte N do arquivo dado e tem M bytes (o executavel com a ROM embutida passa o proprio arquivo; sem isto, a ROM e o arquivo inteiro).\n"
           "--perfil N (1 a 4): outro save, para abrir duas copias do mesmo jogo ao mesmo tempo (ex.: trocar Pokemon entre elas).\n"
           "--perfil auto: o primeiro perfil (1 a 4) cujo save nao esta aberto em outra janela.\n"
           "--clock AAAA-MM-DDTHH:MM: relogio do console so nesta sessao (nao vai para o arquivo; no Game Boy Color muda o contador do save).\n"
@@ -408,6 +412,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--scale") && i + 1 < argc) scale = scale_arg(argv[++i]);
     else if (!strcmp(a, "--save") && i + 1 < argc) sav = argv[++i];
     else if (!strcmp(a, "--config") && i + 1 < argc) config = argv[++i];
+    else if (!strcmp(a, "--rom-offset") && i + 1 < argc) g_rom_range.offset = strtoull(argv[++i], NULL, 10);
+    else if (!strcmp(a, "--rom-size") && i + 1 < argc) g_rom_range.size = strtoull(argv[++i], NULL, 10);
     else if (!strcmp(a, "--clock") && i + 1 < argc) {
       if (!parse_clock_arg(argv[++i], &g_clock_cli_target)) { fprintf(stderr, "--clock espera AAAA-MM-DDTHH:MM (2000 a 2099)\n"); return 2; }
       g_clock_cli = true;
@@ -452,7 +458,7 @@ int main(int argc, char **argv) {
   for (;;) { /* com --perfil auto, um save aberto em outra janela manda para o perfil seguinte; o nds_load_profile que falha por trava ocupada já liberou tudo */
     profile_path(sav_prof, sizeof sav_prof, sav, profile);
     g_profile = profile;
-    if (nds_load_profile(&g, rom, sav_prof, profile)) break;
+    if (nds_load_profile_at(&g, rom, g_rom_range.offset, g_rom_range.size, sav_prof, profile)) break;
     if (!g.lock_busy) { if (!hl) warn_message(g.warn); return 1; }
     if (!(profile = profile_after_busy(profile, profile_auto, hl))) return 1;
   }

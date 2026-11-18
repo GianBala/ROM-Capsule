@@ -6,7 +6,7 @@
  *   v2: [executável][ROM][conf][ "PKNPACK2" | u64 rom_size | ext[8] | id[16] | u32 conf_len | u32 flags ]            48 bytes
  *
  * Tudo em little-endian. `ext` é a extensão da ROM sem o ponto (NUL no fim); `id` são os 15 primeiros dígitos hexadecimais do SHA-256 da ROM (no 3DS, do cabeçalho de
- * 16 KiB seguido do tamanho em u64) mais um NUL: se a ROM muda, o id muda e o jogo extrai a ROM de novo. `conf` são linhas UTF-8 "chave=valor\n" (chaves
+ * 16 KiB seguido do tamanho em u64) mais um NUL: se a ROM muda, o id muda (o launcher o usa para saber se a build está desatualizada). `conf` são linhas UTF-8 "chave=valor\n" (chaves
  * desconhecidas são ignoradas); por ora existe `data_dir=<pasta absoluta ou ".">`. A ROM começa em (fim - tamanho do trailer - conf_len - rom_size). */
 #include <stddef.h>
 #include <stdint.h>
@@ -21,6 +21,7 @@
 /* flags do v2 */
 #define PKN_FLAG_NO_SIDE_LNK 0x1u            /* não criar "<Nome>.lnk" ao lado do .exe (quem cuida dos atalhos é o launcher) */
 #define PKN_FLAG_NO_DESKTOP_INTEGRATION 0x2u /* não mexer nos atalhos nem nos ícones do desktop */
+#define PKN_FLAG_SUBFOLDERS 0x4u             /* com data_dir: os saves ficam em <pasta>/saves (o settings.cfg na própria pasta; a ROM não se extrai, ela é lida de dentro do executável); sem a flag, tudo direto na pasta */
 
 /* O que se lê do fim de um executável com ROM embutida. */
 typedef struct {

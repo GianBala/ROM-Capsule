@@ -1,6 +1,6 @@
 #!/bin/sh
 # Monta Pokemon-<Jogo>/dist/<Jogo>.exe: um .exe só, com a SDL2 ligada dentro e a ROM embutida no fim do arquivo (o equivalente do AppImage).
-# Na primeira execução o .exe extrai a ROM para %LOCALAPPDATA%\<DIR>\ e cria o atalho "<Nome>.lnk" ao lado dele, na dist\ (abre no primeiro save livre, --perfil auto); os saves ficam em %APPDATA%\<DIR>\.
+# Ao abrir, o .exe lê a ROM de dentro de si mesmo (nada se extrai) e cria o atalho "<Nome>.lnk" ao lado dele, na dist\ (abre no primeiro save livre, --perfil auto); os saves ficam em %APPDATA%\<DIR>\.
 # Uso pessoal: o .exe contém a ROM, então não o distribua.
 # Funciona no Linux (cross-compila com o pacote mingw-w64) e no Windows (MSYS2, shell MINGW64: mingw-w64-x86_64-gcc, binutils, make, python-pillow).
 # Uso: common/scripts/windows.sh <Jogo> [ROM]   (ou make GAME=<Jogo> windows; ROMFILE=/caminho para outra ROM)

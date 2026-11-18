@@ -1,0 +1,60 @@
+# O launcher
+
+O launcher é o programa com janela que transforma a sua ROM num executável independente de cada jogo. Ele vem num arquivo só
+(`RomCapsuleLauncher.exe` no Windows, `RomCapsuleLauncher-x86_64.AppImage` no Linux), leva dentro os motores de todos os jogos e os
+ícones, e só precisa do que o sistema já tem. O plano de construção, com as decisões e as medições de cada fase, está em
+[launcher/PLANO.md](../launcher/PLANO.md).
+
+## Como usar
+
+1. Escolha o jogo na lista (agrupada por geração; um ponto colorido mostra o estado: cinza ainda sem build, verde pronto, âmbar
+   desatualizado, vermelho com erro). Os jogos de 3DS aparecem como "Em breve".
+2. **Passo 1, a ROM:** escolha o arquivo ou arraste-o para a janela. O launcher lê o cabeçalho e confere o jogo, o tamanho e o SHA-1: uma cópia
+   verificada é aceita, outra região ou revisão é aceita com aviso, e uma ROM de outro jogo, danificada ou compactada é recusada.
+3. **Passo 2, onde guardar:** o caminho padrão ou uma pasta sua (a pasta é conferida: permissão, espaço livre, caminho curto, aviso para
+   pastas na nuvem). "Explorar arquivos" abre a pasta dos saves e das configurações. No caminho padrão o executável fica em outra pasta, e então aparece também "Abrir a pasta do executável"; na pasta escolhida é tudo uma pasta só, e o primeiro botão já a abre.
+4. **Passo 3, atalhos:** área de trabalho e menu, se quiser.
+5. **Criar build**, depois **Jogar** no perfil escolhido (1 a 4; as teclas 1 a 4 também valem). Um perfil aberto numa janela fica desabilitado.
+
+Atalhos do teclado: Ctrl+O escolhe a ROM, Ctrl+B cria a build, Ctrl+F busca, Tab e setas navegam, Esc fecha. O menu (canto superior direito)
+tem o idioma (inglês ou português do Brasil), a opção de minimizar o launcher enquanto o jogo roda e o acesso ao `launcher.ini`. **Sobre** (rodapé)
+mostra a versão e, em "Ver os textos das licenças", a licença do projeto (GPL-3.0 ou posterior) e os avisos dos componentes de terceiros que o programa leva dentro
+(o mesmo texto de [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md), embutido no executável para o arquivo único continuar completo). O Sobre traz também o aviso legal: o projeto é independente, *Pokémon* e os nomes dos jogos são marcas dos seus donos, e o executável que o launcher monta leva a sua ROM dentro, então é para uso seu e não se compartilha.
+
+## O que fica no disco
+
+| | Caminho padrão | Pasta escolhida |
+| --- | --- | --- |
+| Executável e atalho `<Nome>.lnk` (abre o primeiro perfil livre, `--perfil auto`) | `%LOCALAPPDATA%\ROM-Capsule\games\<Nome>\` (Linux: `~/.local/share/rom-capsule/games/<Nome>/`) | `<Pasta>/<Nome>/` |
+| Saves (`<id>.sav`, `<id>-perfilN.sav` e as travas `.lock`) | onde o motor sempre os pôs: `%APPDATA%\<jogo>-native` (Linux: `~/.local/share/<jogo>-native`) | `<Pasta>/<Nome>/saves/` |
+| Configurações (`settings.cfg`) | junto dos saves | `<Pasta>/<Nome>/` |
+| ROM extraída (`<Nome>.<ext>` e o `.rom-id` escondido) | `%LOCALAPPDATA%\<jogo>-native` | `<Pasta>/<Nome>/rom/` |
+| Estado do launcher | `%APPDATA%\rom-capsule-launcher\launcher.ini` (Linux: `~/.config/rom-capsule-launcher/`) | |
+
+Na pasta escolhida o jogo é portátil: dá para mover a pasta `<Nome>` inteira. O atalho é refeito pelo próprio jogo a cada abertura, então
+continua valendo depois de mover. Trocar de pasta **copia** os saves (nunca move, nunca sobrescreve sem perguntar; se os dois lados têm um save
+com o mesmo nome, o launcher pergunta e, ao substituir, guarda um `.bak-AAAAMMDD`). Remover uma build apaga o executável e os atalhos (a ROM está dentro do
+executável, e sobras de builds antigas também saem); os saves só saem se você marcar a caixa e digitar o nome do jogo. A sua ROM original nunca é tocada.
+
+## Como funciona por dentro
+
+Um executável de jogo é `[motor][ROM][configuração][trailer]`: o trailer (formato em [`common/src/packfmt.h`](../common/src/packfmt.h)) diz o
+tamanho da ROM, o id dela e onde guardar os dados. Ao abrir, o motor passa a si mesmo como ROM, com `--rom-offset` e `--rom-size`, e `--save` e `--config`
+ao jogo: a ROM é lida de dentro do executável, sem extrair nada nem deixar uma segunda cópia no disco. "Criar build" é então copiar o motor, copiar a ROM (calculando o SHA-256) e gravar o
+trailer: não precisa de compilador na máquina. O núcleo em C (`launcher/core`, sem janela) tem tudo isso; a interface (`launcher/ui`) só o
+chama. A ferramenta `pkn-pack` (`make -C launcher all`) faz o mesmo na linha de comando.
+
+## Compilar e testar
+
+```sh
+make -j6 stubs-windows        # (ou stubs-linux) os motores dos 20 jogos
+make launcher-windows         # build/launcher/RomCapsuleLauncher.exe
+make launcher-appimage        # no contêiner de launcher/docker
+make launcher-test            # o núcleo
+make launcher-ui-test         # a interface sem janela, com ROMs sintéticas e entrada sintética
+make launcher-ui-shots        # as capturas de cada estado (PKN_SHOTS_LANG=en para inglês)
+```
+
+O `common/scripts/ci.sh` tem a etapa `launcher` (e `CI_LAUNCHER_PACOTE=1` monta os pacotes). A interface não conversa com leitores de tela
+(limitação da Dear ImGui). Os executáveis não são assinados: o SmartScreen do Windows pode avisar na primeira vez ("Mais informações", "Executar
+assim mesmo"); nunca se usa UPX nem ofuscação, e os recursos do `.exe` (ícone, versão, manifesto) ficam em `launcher/assets`.

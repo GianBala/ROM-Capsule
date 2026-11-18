@@ -1,7 +1,7 @@
 # Análise do melonDS: o que o nosso DS ainda não faz como ele
 
 Pedido de 18/10/2026: estudar o melonDS para que o motor do DS dê ao jogador a mesma experiência que ele, e assim evitar bugs como o dos objetos que somem
-([F5](revisao-fidelidade-2026-10-18.md#f5-lista-de-polígonos-do-ds-enche-com-o-que-está-fora-da-tela)). Esta análise **não altera o código**: ela cataloga as diferenças, mede quanto cada uma custa
+(F5). Esta análise **não altera o código**: ela cataloga as diferenças, mede quanto cada uma custa
 e propõe a ordem de correção. A análise dos outros sistemas, com o mGBA, está em [analise-mgba-2026-10-18.md](analise-mgba-2026-10-18.md).
 
 **Referência:** melonDS (repositório oficial, commit `906e9eb` de 24/08/2026), só o núcleo, BIOS livre, renderizador 3D por software, sem JIT. É um emulador de terceiros, não o aparelho: onde ele mesmo
@@ -9,7 +9,7 @@ anota "TODO" ou "checkme" (a regra de culling, a conversão de cores), igualar o
 
 ## Estado em 20/10/2026
 
-**Quase tudo foi feito**: ver [conformidade-2026-10-20.md](conformidade-2026-10-20.md) (como foi medido e as divergências). O resto do documento descreve o motor **como estava em 18/10**; as colunas "O que o nosso faz" e os números abaixo são dessa data.
+**Quase tudo foi feito**: ver conformidade-2026-10-20.md (como foi medido e as divergências). O resto do documento descreve o motor **como estava em 18/10**; as colunas "O que o nosso faz" e os números abaixo são dessa data.
 
 | Itens | Estado |
 | --- | --- |
@@ -73,7 +73,7 @@ Prioridades: **P1** vira objeto sumido, imagem errada ou diferença visível em 
 
 | ID | P | O que o melonDS faz | O que o nosso faz | Efeito para o jogador | Evidência |
 | --- | --- | --- | --- | --- | --- |
-| DS-01 | P1 | `ClipPolygon` (`GPU3D.cpp:903`) recorta nos **seis planos**; o polígono só ocupa vaga na lista se sobrar depois; limites de 2.048 polígonos e 6.144 vértices, e o excesso liga o bit 13 de `DISP3DCNT` (`:1077`) | recorta só próximo e distante (`gpu3d.c:134`); todo o terreno fora da tela ocupa vaga e o que vem depois é descartado | jogador e NPCs somem; Lugia do título do SoulSilver quase ausente ([F5](revisao-fidelidade-2026-10-18.md#f5-lista-de-polígonos-do-ds-enche-com-o-que-está-fora-da-tela)) | L, M |
+| DS-01 | P1 | `ClipPolygon` (`GPU3D.cpp:903`) recorta nos **seis planos**; o polígono só ocupa vaga na lista se sobrar depois; limites de 2.048 polígonos e 6.144 vértices, e o excesso liga o bit 13 de `DISP3DCNT` (`:1077`) | recorta só próximo e distante (`gpu3d.c:134`); todo o terreno fora da tela ocupa vaga e o que vem depois é descartado | jogador e NPCs somem; Lugia do título do SoulSilver quase ausente (F5) | L, M |
 | DS-02 | P2 | polígonos de **área zero** (`dot == 0`, paredes vistas de lado) **não** são descartados (`:983`) | `if (area == 0) return;` (`gpu3d.c:191`) | 59 de 289 polígonos do quarto do Diamond (20%) faltam; mantê-los só tira 0,13 ponto percentual de diferença, mas muda a contagem da lista | L, M |
 | DS-03 | P3 | culling no **espaço de recorte, antes de recortar**, com um vetor normal normalizado em passos de 4 bits (`:966-995`) | culling pela área em tela, depois do recorte próximo/distante | polígonos que cruzam o plano próximo podem sair com a face trocada em casos de borda | L |
 | DS-04 | P1 | posição de tela **inteira**: W truncado a 24 bits, viewport com divisão de 32 bits e perda de precisão quando W > 0xFFFF, resultado `& 0x1FF` e `& 0xFF` (`:1090-1130`) | `float` (`gpu3d.c:176-186`), amostrando o centro do pixel | arestas de 1 pixel em todo polígono; **0,9% a 3% dos pixels** de qualquer cena 3D | L, M |
@@ -96,7 +96,7 @@ Prioridades: **P1** vira objeto sumido, imagem errada ou diferença visível em 
 | DS-16 | P2 | translúcido **não** mistura sobre pixel de translúcido com o mesmo ID de polígono; bit de névoa herdado (`PlotTranslucentPixel :569`) | mistura sempre (`gpu3d.c:660-668`) | translúcidos de mesmo ID (comum: todos usam ID 0) misturam duas vezes | L |
 | DS-17 | P2 | anti-serrilhado: cobertura por aresta e **duas camadas** de cor, profundidade e atributo (`:1171-1215`, `:1574`) | ausente (já listado) | serrilhado visível | L |
 | DS-18 | P2 | marcação de bordas só nos pixels de **aresta** (`attr & 0xF`), compara ID e Z com os quatro vizinhos (`<` estrito) e a borda da tela recebe o ID de limpeza (`:1463-1485`, `ClearBuffers :1627`) | todo pixel opaco, `<=`, e a borda da tela é ignorada (`gpu3d.c:819-840`) | contornos a mais ou a menos | L |
-| DS-19 | P2 | névoa habilitada pelo **bit 7**, bit 6 só escolhe o modo; tabela de densidade e aplicação nos dois pixels de cima (`:1496-1560`) | liga pelo bit 6 e só uma camada (`gpu3d.c:798`) | névoa errada ou ausente ([F4](revisao-fidelidade-2026-10-18.md#f4-névoa-do-3d-liga-pelo-bit-errado-derivado-do-código)) | L, M |
+| DS-19 | P2 | névoa habilitada pelo **bit 7**, bit 6 só escolhe o modo; tabela de densidade e aplicação nos dois pixels de cima (`:1496-1560`) | liga pelo bit 6 e só uma camada (`gpu3d.c:798`) | névoa errada ou ausente (F4) | L, M |
 | DS-20 | P3 | polígonos de sombra: máscara no buffer de estêncil e polígono de sombra (`RenderShadowMaskScanline :715`) | modo 3 tratado como modulação | sombras de personagens (se o jogo usar) | L |
 | DS-21 | P3 | limpeza com **imagem** (bit 14 de `DISP3DCNT`, deslocamentos), alfa e ID de fundo (`ClearBuffers :1627`) | só cor sólida | fundos de cena por bitmap | L |
 | DS-22 | P3 | regras especiais de Z igual em wireframe e no teste de alfa | contorno por linha de varredura aproximada (`gpu3d.c:695-720`) | detalhe | L |
@@ -108,7 +108,7 @@ Conforme (medido): **texturas**. Os sete formatos, o repetir, o espelhar e a com
 | ID | P | O que o melonDS faz | O que o nosso faz | Efeito para o jogador | Evidência |
 | --- | --- | --- | --- | --- | --- |
 | DS-23 | P2 | pipeline de **6 bits** por canal (cor 5 bits viram `c*2 + (c ? 1 : 0)`) e expansão final `(c<<2) ou (c>>4)` (`GPU_Soft.cpp:428`) | 5 bits e `(c<<3) ou (c>>2)` (`ppu.c:252`) | todo pixel difere 1 a 4 níveis (2,4 em média); 99,8% dos pixels em 60 de 60 estados | L, M |
-| DS-24 | P1 | camada 3D por cima, com a de baixo como segundo alvo: mistura com o **alfa do pixel 3D** (31 = opaco) (`ColorComposite :45-112`, `ColorBlend5`) | usa os coeficientes de `BLDALPHA` mesmo para pixel opaco, e mistura o alfa do 3D sem checar o segundo alvo (`ppu.c:403-413`) | silhuetas pretas na introdução de Black e White ([F2](revisao-fidelidade-2026-10-18.md#f2-o-3d-opaco-do-ds-é-pintado-de-preto-quando-bldalpha-vale-0)) | L, M |
+| DS-24 | P1 | camada 3D por cima, com a de baixo como segundo alvo: mistura com o **alfa do pixel 3D** (31 = opaco) (`ColorComposite :45-112`, `ColorBlend5`) | usa os coeficientes de `BLDALPHA` mesmo para pixel opaco, e mistura o alfa do 3D sem checar o segundo alvo (`ppu.c:403-413`) | silhuetas pretas na introdução de Black e White (F2) | L, M |
 | DS-25 | P2 | mistura e brilho em 6 bits com arredondamento (`+8 >> 4`, bias 7 e 8) (`GPU_ColorOp.h:27-80`) | inteiros de 5 bits sem o arredondamento (`ppu.c:371-432`) | fades e mistura 1 a 10 níveis fora; 13 de 60 estados diferem, até 42% | L, M |
 
 ### 2D, sistema e áudio
@@ -118,7 +118,7 @@ Conforme (medido): **texturas**. Os sete formatos, o repetir, o espelhar e a com
 | DS-26 | P3 | janelas: pequenas diferenças em 3 de 60 estados (até 1,19%) | iguais nos demais | borda de janelas, causa não investigada | M |
 | DS-27 | P3 | cache, barramento e DMA com tempo (`DMA_Timings.cpp`, `ARM.cpp`) | instrução de 1 ciclo e DMA imediato (`sys.c:69-124`) | carregamentos 12 a 28 quadros mais lentos; já documentado | L, M |
 | DS-28 | P3 | tipo e tamanho do save pela **tabela de jogos** (`ROMList`) e Flash com tempo de gravação | Flash de 512 KB por padrão e gravação instantânea (`cart.c:237-258`) | nenhum nos jogos de Pokémon; arriscado para outros jogos | L |
-| DS-29 | P2 | saída de som com ganho maior (nível 5 vezes o nosso) | nível de 0,20 do melonDS | som 14 dB mais baixo ([F3](revisao-fidelidade-2026-10-18.md#f3-nível-do-som)) | M |
+| DS-29 | P2 | saída de som com ganho maior (nível 5 vezes o nosso) | nível de 0,20 do melonDS | som 14 dB mais baixo (F3) | M |
 | DS-30 | P3 | captura de som e rotas dos canais 1 e 3 (`SPU.cpp:859-935`) | ausentes (`spu.c`) | nenhum visto | L |
 
 ## O que já está igual

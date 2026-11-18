@@ -1,7 +1,7 @@
 #!/bin/bash
 # cmp_game.sh JOGO SISTEMA(gb|gba) FRAMES PASSO "presses..." [extra flags de mref]  -> compara as capturas do nosso motor com o mGBA
 G=$1; SYS=$2; N=$3; STEP=$4; PRESS=$5; shift 5
-R=${PN:-$HOME/Documents/Code/Pokemon-Native}; REF=$SCR/ref/mref
+R=${PN:-$HOME/Documents/Code/ROM-Capsule}; REF=$SCR/ref/mref
 . $R/Pokemon-$G/game.conf; ROMP="$R/Pokemon-$G/rom/$ROM"
 O=$SCR/fid/out/$G; rm -rf $O; mkdir -p $O/ours $O/ref
 [ -n "$SAVE" ] && { cp "$SAVE" $O/ours.sav; cp "$SAVE" $O/ref.sav; }

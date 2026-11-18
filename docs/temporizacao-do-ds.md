@@ -7,7 +7,7 @@ verificado**.
 ## Como ligar
 
 ```sh
-POKE_DS_TIMING=1 ./Pokemon-Diamond/build/pokediamond "Pokemon-Diamond/rom/Pokemon - Diamond Version.nds"    # ou PokemonDiamond.AppImage: o ambiente é herdado
+POKE_DS_TIMING=1 ./Pokemon-Diamond/build/pokediamond "games/Pokemon-Diamond/rom/Pokemon - Diamond Version.nds"    # ou PokemonDiamond.AppImage: o ambiente é herdado
 ```
 
 Só o valor `1` liga (lido em `nds_load_profile`, `systems/nds/src/sys.c`). **Sem a opção o motor é o mesmo de antes**: os testes, as 60 capturas de referência e as comparações com o melonDS não mudaram (`make capturas` IGUAIS).

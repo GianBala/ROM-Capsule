@@ -1,5 +1,5 @@
 #!/bin/bash
-cd $(dirname $0); SCR=${SCR:?defina SCR com a pasta que tem ref/ (mGBA) e melon_ref/ (melonDS)}; R=${PN:-$HOME/Documents/Code/Pokemon-Native}; MG=$SCR/ref; D=${MGBA_DEFS:-"-DENABLE_VFS -DENABLE_VFS_FD -DENABLE_DIRECTORIES -DENABLE_DEBUGGERS -DM_CORE_GB -DM_CORE_GBA -DUSE_PTHREADS -D_GNU_SOURCE"}
+cd $(dirname $0); SCR=${SCR:?defina SCR com a pasta que tem ref/ (mGBA) e melon_ref/ (melonDS)}; R=${PN:-$HOME/Documents/Code/ROM-Capsule}; MG=$SCR/ref; D=${MGBA_DEFS:-"-DENABLE_VFS -DENABLE_VFS_FD -DENABLE_DIRECTORIES -DENABLE_DEBUGGERS -DM_CORE_GB -DM_CORE_GBA -DUSE_PTHREADS -D_GNU_SOURCE"}
 cc -O2 $XC -w $D -I$MG/mgba/include -I$MG/build/include cpu_gb_mgba.c $MG/build/libmgba.a -lm ${MGBA_LIBS--lpthread} -o cpu_gb_mgba -I. 2>&1 | grep error
 cc -O2 $XC -w -I$R/systems/gb/src -I$R/common/src -I$R/build/gen/Red -I. cpu_gb_ours.c $R/systems/gb/src/*.c $R/common/src/{clock,link,compat}.c -o cpu_gb_ours_dmg -lm $OURS_LIBS 2>&1 | grep error
 cc -O2 $XC -w -I$R/systems/gbc/src -I$R/common/src -I$R/build/gen/Gold -I. cpu_gb_ours.c $R/systems/gbc/src/*.c $R/common/src/{clock,link,compat}.c -o cpu_gb_ours_cgb -lm $OURS_LIBS 2>&1 | grep error

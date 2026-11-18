@@ -16,10 +16,11 @@ pronta e as convenções do código.
 | mudar a janela do DS (duas telas, toque, reinício) | `systems/nds/src/main.c` | os nove jogos de DS |
 | dar um botão novo a um aparelho, ou mudar teclas padrão | `systems/<sistema>/src/machine.h` (tabela `BUTTONS`) | o sistema |
 | mudar como o frontend roda um quadro, salva ou lê o relógio | `systems/<sistema>/src/machine_hooks.h` | o sistema |
-| mudar nome, ID, pasta de dados, ROM de um jogo | `Pokemon-<Jogo>/game.conf` (cuidado: ver abaixo) | o jogo |
-| mudar o ícone de um jogo | `Pokemon-<Jogo>/assets/<binário>-src.png`, depois `make GAME=<Jogo> icon` | o jogo |
+| mudar nome, ID, pasta de dados, ROM de um jogo | `games/Pokemon-<Jogo>/game.conf` (cuidado: ver abaixo) | o jogo |
+| mudar o ícone de um jogo | `games/Pokemon-<Jogo>/assets/<binário>-src.png`, depois `make GAME=<Jogo> icon` | o jogo |
 | mudar o empacotamento (AppRun, .desktop, integração) | `common/scripts/appimage.sh` | os 20 jogos |
 | mudar o que o Makefile gera | `Makefile`, `systems/<sistema>/system.mk` | todos |
+| acrescentar uma biblioteca, fonte ou imagem de terceiros | o arquivo, o `VERSION` da pasta e o [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md) (ver abaixo) | o que é distribuído |
 
 **Nunca** editar `build/gen/<Jogo>/game.h`, `icon.h`, `assets/<binário>.png`, `common/src/font.h` nem `engine_progs.h` à mão: são gerados
 (`make`, `make GAME=<Jogo> icon`, `python3 common/scripts/gen-font.py`, `systems/nds/scripts/gen-test-progs.py`, `systems/3ds/scripts/gen-test-progs.py`).
@@ -103,6 +104,21 @@ Depois confira cada um (ROM embutida por SHA-256, execução sem janela). O scri
 - **Commits** (o repositório tem histórico desde 21/10/2026): Conventional Commits (`feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`, `ci`, `chore`), um
   commit por unidade de trabalho, resumo em minúsculas, no presente da terceira pessoa, sem ponto final.
 - **Nunca versionar** ROMs, AppImages, binários, saves nem `build/`.
+
+## Licenças de terceiros
+
+O projeto é GPL-3.0 ou posterior ([LICENSE](../LICENSE)). O que vem de fora e vai parar num executável ou AppImage tem de constar em
+[THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md), com o texto da licença, porque as licenças (MIT, BSD, Vera) pedem que o aviso acompanhe o programa.
+
+1. **Antes de trazer algo**, confira a licença: as permissivas (MIT, BSD, zlib) e as compatíveis com a GPL-3.0 entram; as incompatíveis (por exemplo GPL-2.0 apenas, como o Gambatte, ou
+   proprietárias) não. Os emuladores de referência servem para comparar o comportamento. **Código derivado de um deles** (como o `gpu3d.c`) só entra com o aviso de copyright
+   e a licença de origem no cabeçalho do arquivo, a indicação de que foi modificado e a entrada em `THIRD-PARTY-NOTICES.md`.
+2. Copie o arquivo sem alterar, registre origem, versão e SHA-256 num `VERSION` ao lado (como em `launcher/third_party/*/VERSION`) e acrescente o
+   componente, com o texto da licença, ao `THIRD-PARTY-NOTICES.md`.
+3. O launcher embute esse arquivo junto com o `LICENSE` na compilação (`build/launcher/ui-*/licenses.txt`, mostrado em Sobre → Ver os textos das licenças) e os
+   AppImages o levam em `usr/share/doc/rom-capsule/`. O teste da interface confere que os nomes dos componentes principais estão no texto embutido.
+4. **Nunca versionar** ROM, BIOS, chaves, imagens de cartucho, binários gerados (`*.exe`, `*.AppImage`) nem arte de terceiros sem permissão. A arte oficial dos ícones
+   dos jogos não é coberta pela GPL e está registrada nos avisos (seção 9) como pendente de troca por arte própria.
 
 ## Segurança dos dados do usuário
 

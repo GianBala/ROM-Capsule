@@ -2,7 +2,7 @@
 
 ## O que é
 
-O Pokemon-Native transforma 20 jogos de Pokémon (Game Boy, Game Boy Color, Game Boy Advance e Nintendo DS) em 20 AppImages para Linux: um
+O ROM-Capsule transforma 20 jogos de Pokémon (Game Boy, Game Boy Color, Game Boy Advance e Nintendo DS) em 20 AppImages para Linux: um
 arquivo por jogo, que abre numa janela nativa com duplo clique, sem instalar nada. Cada AppImage carrega a ROM do jogo dentro dele, a
 biblioteca SDL2 e um emulador escrito para este projeto. Os emuladores são quatro (um por sistema) e foram escritos do zero em C; a única
 dependência de código é o SDL2.
@@ -40,7 +40,7 @@ ainda têm o "cabo link" entre duas janelas, que permite trocar Pokémon; o DS n
 
 ## Premissas e aviso legal
 
-- Nenhum arquivo deste projeto contém ou baixa jogos. A ROM de cada jogo vem do usuário e fica em `Pokemon-<Jogo>/rom/`, que o
+- Nenhum arquivo deste projeto contém ou baixa jogos. A ROM de cada jogo vem do usuário e fica em `games/Pokemon-<Jogo>/rom/`, que o
   `.gitignore` bloqueia (junto com `dist/`, `build/`, `*.AppImage` e `*.sav`).
 - Um AppImage gerado contém a ROM (e o ícone usa arte de terceiros): serve para uso pessoal e não deve ser distribuído.
 - O código dos emuladores, do menu, da conexão e dos scripts é próprio. Dependências: SDL2 (embutida no AppImage) e a fonte DejaVu Sans
@@ -99,7 +99,7 @@ arquivos e 138.673 linhas, porque cada um dos 20 jogos tinha a sua cópia do mot
 - O repositório git local tem histórico desde 21/10/2026 (branch `main`, criado com 82 commits; nada de ROM, AppImage, `build/` ou save entrou). O
   `.gitignore` da raiz também foi conferido num espelho temporário.
 - Duas revisões independentes de 18/10/2026 reproduziram defeitos de código que seguem abertos ([defeitos-conhecidos.md](defeitos-conhecidos.md)); a validação delas
-  está em [validacao-das-analises-2026-10-18.md](validacao-das-analises-2026-10-18.md) (25 de 29 achados confirmados, 1 contestado). A evidência atual sustenta
+  está em validacao-das-analises-2026-10-18.md (25 de 29 achados confirmados, 1 contestado). A evidência atual sustenta
   compatibilidade **parcial**: os 20 jogos abrem, mostram a introdução e (onde foi verificado) salvam e continuam, mas não foi demonstrado que cada um possa ser
   jogado do começo ao fim com segurança para os saves.
 - O que foi e o que não foi verificado em cada jogo está em [jogos.md](jogos.md) e em

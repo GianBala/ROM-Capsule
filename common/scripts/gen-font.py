@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gera common/src/font.h (rode da raiz do Pokemon-Native): fonte bitmap 8x16, 1 bit por pixel, U+0020..U+00FF (Latin-1, com acentos),
+"""Gera common/src/font.h (rode da raiz do ROM-Capsule): fonte bitmap 8x16, 1 bit por pixel, U+0020..U+00FF (Latin-1, com acentos),
 rasterizada de DejaVu Sans Mono (licença Bitstream Vera, livre para embutir). Requer Pillow."""
 import sys
 from PIL import Image, ImageDraw, ImageFont

@@ -5,7 +5,7 @@ O código tem três camadas, e as dependências só apontam para dentro:
 1. **Motor do sistema** (`systems/<sistema>/src`): emula o aparelho (CPU, memória, vídeo, som, cartão e save). Não conhece o SDL nem o menu.
 2. **Código comum** (`common/src`): tudo o que não depende do aparelho, como configurações, menu, relógio, conexão entre janelas, controles,
    perfis e a janela dos aparelhos de uma tela. Fala com o motor por uma camada fina, a "máquina" (`machine.h` e `machine_hooks.h`).
-3. **Jogo** (`Pokemon-<Jogo>/`): só identidade e dados (nome, ID, pasta de dados, ROM, ícone). Nenhum código.
+3. **Jogo** (`games/Pokemon-<Jogo>/`): só identidade e dados (nome, ID, pasta de dados, ROM, ícone). Nenhum código.
 
 ```mermaid
 flowchart TB
@@ -41,7 +41,7 @@ No DS o `main.c` próprio (`systems/nds/src/main.c`) faz o papel do `main_single
 ## Estrutura de pastas
 
 ```
-Pokemon-Native/
+ROM-Capsule/
 ├── Makefile                  alvos: build, run, appimage, icon, test, test-roms, fuzz-clock, capturas, e2e-*
 ├── README.md                 resumo e comandos
 ├── .gitignore                bloqueia ROM, AppImage, build, saves
@@ -59,7 +59,7 @@ Pokemon-Native/
 │   │   ├── system.mk         dados do sistema: jogo de referência, geração do link, testes que rodam
 │   │   └── mutations.py      defeitos plantados no motor
 │   └── (build/ na raiz guarda binários dos testes, ROMs de teste baixadas, appimagetool e game.h gerados)
-└── Pokemon-<Jogo>/           uma por jogo (20)
+└── games/Pokemon-<Jogo>/           uma por jogo (20)
     ├── game.conf             identidade (ver construcao-e-empacotamento.md)
     ├── assets/               <binário>-src.png (original) e <binário>.png (gerado, 256x256)
     ├── icon.h                ícone da janela, 64x64 RGBA (gerado)
@@ -71,13 +71,13 @@ Pokemon-Native/
 
 O Makefile liga as três camadas na hora de compilar `make GAME=<Jogo>`:
 
-1. Lê `Pokemon-<Jogo>/game.conf` e descobre o sistema (`SYSTEM=gb|gbc|gba|nds`), depois lê `systems/<sistema>/system.mk`.
+1. Lê `games/Pokemon-<Jogo>/game.conf` e descobre o sistema (`SYSTEM=gb|gbc|gba|nds`), depois lê `systems/<sistema>/system.mk`.
 2. Gera `build/gen/<Jogo>/game.h` com a identidade do jogo (`GAME_NAME`, `GAME_ID`, `GAME_DIR`, `GAME_BIN`) e, nos sistemas com conexão
    entre janelas, a geração do link (`GAME_GEN`) e a janela de sincronismo (`GAME_LINK_WINDOW`).
 3. Compila `systems/<sistema>/src/*.c` com os arquivos comuns (`clock`, `resample`, `settings`, `menu`, `layout`, `view`, `pace`, `frontend` e, nos sistemas com
    link, `link` e `main_single`) usando `-Icommon/src -Isystems/<sistema>/src -Ibuild/gen/<Jogo> -IPokemon-<Jogo>`. O `icon.h` do jogo
    entra pelo último `-I`.
-4. O resultado é `Pokemon-<Jogo>/build/<binário>`. O AppImage empacota esse binário e a ROM (ver
+4. O resultado é `games/Pokemon-<Jogo>/build/<binário>`. O AppImage empacota esse binário e a ROM (ver
    [construcao-e-empacotamento.md](construcao-e-empacotamento.md)).
 
 Como a identidade chega ao código só por `game.h`, o mesmo código-fonte produz os 20 programas, e uma identidade nunca fica escrita à mão

@@ -1,5 +1,5 @@
 #!/bin/bash
-cd $(dirname $0); SCR=${SCR:?defina SCR com a pasta que tem ref/ (mGBA) e melon_ref/ (melonDS)}; R=${PN:-$HOME/Documents/Code/Pokemon-Native}; MELON=$SCR/melon_ref
+cd $(dirname $0); SCR=${SCR:?defina SCR com a pasta que tem ref/ (mGBA) e melon_ref/ (melonDS)}; R=${PN:-$HOME/Documents/Code/ROM-Capsule}; MELON=$SCR/melon_ref
 NDS_SRC=($R/systems/nds/src/{bios,cart,cpu,gpu3d,mem,ppu,spu,sys,wifi}.c)
 cc -O2 $XC -w -I$R/systems/nds/src -I$R/common/src -I$R/build/gen/Diamond -I. cpu_ds_ours.c "${NDS_SRC[@]}" $R/common/src/clock.c $R/common/src/compat.c -lm $OURS_LIBS -o cpu_ds_ours 2>&1 | grep error
 g++ -O2 $XC -std=c++17 -DARCHITECTURE_x86_64=1 -I$MELON/src/src -I$MELON/src/src/teakra/include -I$MELON/build/src -I. cpu_ds_mel.cpp $MELON/build/src/libcore.a $MELON/build/src/teakra/src/libteakra.a -lpthread -lm $MELON_LIBS -o cpu_ds_mel 2>&1 | grep -E "error" | head

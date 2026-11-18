@@ -2,7 +2,7 @@
 de capturas de 1 em PASSO quadros (no máximo 125 capturas; o executor do nosso jogo limita as capturas) e imprime os quadros em que o brilho cruza limiares.
 Variáveis: PN (o projeto), MREF (o executor mref_ds), OUT (pasta de trabalho). Precisa de numpy."""
 import subprocess, sys, os, numpy as np
-R=os.environ.get("PN", os.path.expanduser("~/Documents/Code/Pokemon-Native")); S=os.environ.get("OUT", "/tmp/e2e_boot"); MREF=os.environ.get("MREF", "./melon_ref/mref_ds")
+R=os.environ.get("PN", os.path.expanduser("~/Documents/Code/ROM-Capsule")); S=os.environ.get("OUT", "/tmp/e2e_boot"); MREF=os.environ.get("MREF", "./melon_ref/mref_ds")
 os.makedirs(S+"/e2e", exist_ok=True)
 game=sys.argv[1]; start=int(sys.argv[2]); end=int(sys.argv[3]); step=int(sys.argv[4]); timing=sys.argv[5]=="1"
 conf=dict(l.strip().split("=",1) for l in open(f"{R}/Pokemon-{game}/game.conf") if "=" in l and not l.startswith("#"))

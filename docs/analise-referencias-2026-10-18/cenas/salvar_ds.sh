@@ -7,7 +7,7 @@
 export MSYS2_ARG_CONV_EXCL='*'
 pm() { if command -v cygpath > /dev/null 2>&1; then cygpath -m "$1"; else echo "$1"; fi; }
 g=$1; IN=$2; NC=$3; NK=${4:-6000}
-R=${PN:-$HOME/Documents/Code/Pokemon-Native}; S=${SCR:?SCR = pasta com melon_ref/}; F=$R/docs/analise-referencias-2026-10-18/cenas
+R=${PN:-$HOME/Documents/Code/ROM-Capsule}; S=${SCR:?SCR = pasta com melon_ref/}; F=$R/docs/analise-referencias-2026-10-18/cenas
 . $R/Pokemon-$g/game.conf; ROMW=$(pm "$R/Pokemon-$g/rom/$ROM"); O=$S/sd_$g; rm -rf "${O:?}"; mkdir -p $O/c; OW=$(pm $O); CW=$OW/c
 MREF=$S/melon_ref/mref_ds; [ -x "$MREF.exe" ] && MREF="$MREF.exe"
 export SDL_VIDEODRIVER=dummy

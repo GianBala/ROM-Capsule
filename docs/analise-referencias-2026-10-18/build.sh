@@ -1,7 +1,7 @@
 #!/bin/bash
 # build.sh: compila os executores. Variáveis: MGBA (pasta com mgba/ e build/libmgba.a), MELON (pasta com build/ do melonDS), PN (este projeto), OUT (saída).
 set -e
-H=$(cd "$(dirname "$0")" && pwd); PN=${PN:-$HOME/Documents/Code/Pokemon-Native}; OUT=${OUT:-$H/bin}; mkdir -p "$OUT"
+H=$(cd "$(dirname "$0")" && pwd); PN=${PN:-$HOME/Documents/Code/ROM-Capsule}; OUT=${OUT:-$H/bin}; mkdir -p "$OUT"
 : "${MGBA:?defina MGBA (ex.: W/ref)}" "${MELON:?defina MELON (ex.: W/melon_ref)}"
 # pnport.h (gerado em $OUT, incluído em toda compilação): PN_TMP, a pasta dos saves e arquivos temporários das ferramentas (padrão /tmp/; no Windows
 # use PN_TMPDIR=. para a pasta atual: um "/tmp" fixo apontaria para uma pasta inexistente), e setenv no Windows

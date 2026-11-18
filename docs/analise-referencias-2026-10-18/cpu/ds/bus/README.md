@@ -1,7 +1,7 @@
 # Temporização do barramento do DS (DS-27): ferramentas de medição
 
 Tudo aqui mede o **melonDS como caixa-preta** (rodando ROMs de teste e comparando tempos) para que o modelo do nosso motor (`systems/nds/src/timing.h`, ligado por `POKE_DS_TIMING=1`) seja **escrito por nós** e conferido
-número a número. Nenhuma tabela nem código do melonDS foi copiado (o projeto ainda não tem licença e o melonDS é GPL-3.0). Como a unidade é sempre o *tick* do barramento (33,51 MHz, 2 ciclos do ARM9), os valores medidos
+número a número. Nenhuma tabela nem código do melonDS foi copiado (o projeto e o melonDS são GPL-3.0 ou posterior; a exceção conhecida, em outro arquivo, é o `gpu3d.c`). Como a unidade é sempre o *tick* do barramento (33,51 MHz, 2 ciclos do ARM9), os valores medidos
 valem como estão.
 
 ## O que existe

@@ -2,10 +2,10 @@
 
 Diagnóstico fora do produto, como o resto desta pasta. O princípio é o mesmo do teste de vídeo: **o mesmo estado vai para a referência e para o nosso motor** (um programa aleatório, uma sequência de escritas em registradores)
 e o resultado observável (registradores, memória, ciclos, imagens) é comparado. A referência é o **mGBA** (GBA e Game Boy) ou o **melonDS** (DS); nenhum código deles foi copiado, só executado.
-Os resultados estão em [conformidade-2026-10-20.md](../../conformidade-2026-10-20.md#segunda-revisão-20102026).
+Os resultados estão em conformidade-2026-10-20.md.
 
 Cada `build.sh` precisa de `SCR` (uma pasta com `ref/`, o mGBA compilado com `mgba/include`, `build/include` e `build/libmgba.a`, e `melon_ref/`, o melonDS com `src/` e `build/`) e de `PN` (este projeto; o padrão é
-`~/Documents/Code/Pokemon-Native`). Os executores usam as ROMs ociosas de `../mk_idle.py` (`idle.gba`, `idle_dmg.gb`, `idle_cgb.gb`, `idle.nds`). A linha de uso de cada executor e de cada comparador está no começo do arquivo.
+`~/Documents/Code/ROM-Capsule`). Os executores usam as ROMs ociosas de `../mk_idle.py` (`idle.gba`, `idle_dmg.gb`, `idle_cgb.gb`, `idle.nds`). A linha de uso de cada executor e de cada comparador está no começo do arquivo.
 São rascunhos: servem para repetir a medida, não como interface estável.
 
 ## `gba/` (contra o mGBA)

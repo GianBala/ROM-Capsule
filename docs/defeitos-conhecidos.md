@@ -3,16 +3,16 @@
 Catálogo dos defeitos encontrados nas revisões independentes de 18/10/2026, que **não** foram corrigidos (salvo onde está escrito). A causa, a
 correção recomendada e o código de cada reprodução estão nos relatórios completos:
 
-- [analise-2026-10-18.md](analise-2026-10-18.md): problemas gerais (R1–R7) e gráficos (G1–G5);
-- [analise-codigo-2026-10-18.md](analise-codigo-2026-10-18.md): 17 grupos de defeitos de motor (C01–C17) e outras lacunas;
-- [evidencias-2026-10-18/](evidencias-2026-10-18/): os executores de reprodução e o `resultados.txt`.
-- [conformidade-2026-10-20.md](conformidade-2026-10-20.md): o que foi corrigido em 20/10/2026 (F1 a F5, G1, G3, C09 a C11, C13 e quase todos os catálogos de fidelidade), com as medidas.
+- analise-2026-10-18.md: problemas gerais (R1–R7) e gráficos (G1–G5);
+- analise-codigo-2026-10-18.md: 17 grupos de defeitos de motor (C01–C17) e outras lacunas;
+- evidencias-2026-10-18/: os executores de reprodução e o `resultados.txt`.
+- conformidade-2026-10-20.md: o que foi corrigido em 20/10/2026 (F1 a F5, G1, G3, C09 a C11, C13 e quase todos os catálogos de fidelidade), com as medidas.
 
 Os executores são **diagnósticos, não testes de aprovação**: erros de sanitizador e tempos esgotados são o resultado esperado no código atual. Não use
 `reproduzir.py` como critério de integração contínua. Os 22 resultados foram reproduzidos de novo, com o mesmo resultado, ao preparar esta
 documentação (`python3 docs/evidencias-2026-10-18/reproduzir.py`).
 
-**Validação.** Os achados foram validados de forma independente em [validacao-das-analises-2026-10-18.md](validacao-das-analises-2026-10-18.md) (reproduções próprias, testes
+**Validação.** Os achados foram validados de forma independente em validacao-das-analises-2026-10-18.md (reproduções próprias, testes
 Mooneye e referências de hardware). Resultado: 25 de 29 confirmados, 2 com ressalva, **1 contestado (G2)** e 1 plausível (G4). As colunas "P" abaixo são as dos relatórios;
 a validação **revisou a prioridade para baixo** em vários itens (nenhum continua P1; ver a tabela de lá).
 
@@ -26,10 +26,10 @@ P3 = manutenção ou impacto secundário.
 | Estado | Itens |
 | --- | --- |
 | Corrigidos (18/10) | R4 (capturas aprovavam execução que falhou), R5 (`make GAME=<Jogo>` não compilava), R7 (documentos ausentes) |
-| **Corrigidos (20/10, ver [conformidade-2026-10-20.md](conformidade-2026-10-20.md))** | **F1, F2, F3, F4, F5** (o que o jogador via), G1, G3, C02, C09, C10, C11 (a temporização do Game Boy e do Color por ciclo de máquina: Mooneye de 25 para 60 de 75), C13; **parcial:** C08 (o som e o vídeo do `RegisterRamReset` já reiniciam; SIO, DMA e timers não) |
+| **Corrigidos (20/10, ver conformidade-2026-10-20.md)** | **F1, F2, F3, F4, F5** (o que o jogador via), G1, G3, C02, C09, C10, C11 (a temporização do Game Boy e do Color por ciclo de máquina: Mooneye de 25 para 60 de 75), C13; **parcial:** C08 (o som e o vídeo do `RegisterRamReset` já reiniciam; SIO, DMA e timers não) |
 | Deixou de se aplicar | G4 (o 3D foi refeito segundo o melonDS; 0 de diferença na família de translucidez) |
-| **Corrigidos (27/10, ver [conformidade-2026-10-27.md](conformidade-2026-10-27.md))** | **R1, R3, C01, C03, C04, C05, C06, C07, C08 (inteiro), C12, C14 (os dois casos), C16, C17, G5** |
-| **Corrigidos (27/10, checkup, ver [checkup-2026-10-27.md](checkup-2026-10-27.md))** | **J1 a J4** (a janela abre sem renderizador acelerado e sem servidor de som; `--scale` absurdo; textura nula) |
+| **Corrigidos (27/10, ver conformidade-2026-10-27.md)** | **R1, R3, C01, C03, C04, C05, C06, C07, C08 (inteiro), C12, C14 (os dois casos), C16, C17, G5** |
+| **Corrigidos (27/10, checkup, ver checkup-2026-10-27.md)** | **J1 a J4** (a janela abre sem renderizador acelerado e sem servidor de som; `--scale` absurdo; textura nula) |
 | Abertos | as lacunas; da quinta revisão **nenhum**. **R2, R6, C15 e N5-09 foram corrigidos em 11/11/2026** (`39d8cf7`, `93248ef`, `d30eb87`, `9eb20fb`) |
 | **Quinta revisão (11/11)**, ver a seção abaixo | **corrigidos:** N5-07, R2, R6, C15, `dma_vram_read`, a espera do `--link` sem janela (N5-15), N5-09, N5-17, N5-18 e N5-19; **fechados:** N5-10 e N5-13; N5-08 é do oráculo; **corrigidos em 12 e 13/11:** N5-20 (os afins do BIOS do GBA) N5-23 ("Link error" ao entrar na sala de troca do GBA: as chamadas longas do BIOS não deixavam as interrupções entrarem) e N5-24 (Pokémon recebido pelo cabo do Game Boy e do Color com bytes deslocados: o escravo descartava a partida seguinte do mestre); **abertos (P3, sem decisão, sem aparelho):** N5-21 (som mestre desligado) e N5-22 (teclado, modo E e máscara vazia) |
 | Contestado | G2 (o motor segue mGBA e Tonc; ver a validação) |
@@ -43,7 +43,7 @@ P3 = manutenção ou impacto secundário.
 | R3 | P1 | funções de save dos quatro motores, `main_single.c` | erro ao gravar (disco cheio, permissão) só vai para o `stderr`; a interface fecha sem avisar e o jogo acha que salvou | aberto |
 | R4 | P1 | `common/scripts/capturas.sh` | imagens de execuções anteriores podiam fazer o script dizer "IGUAIS" mesmo com o jogo falhando | **corrigido em 18/10/2026** (apaga os resultados anteriores no começo, exige as 60 imagens e sai com erro se algum jogo falhar) |
 | R5 | P2 | `Makefile` | `make GAME=Red` só gerava o `game.h` e não compilava | **corrigido** (`.DEFAULT_GOAL := build` quando `GAME` é dado) |
-| R6 | P2 | `main_single.c`, `nds/src/main.c`, `resample.c` | em 0,1x são necessárias cerca de 7.350 amostras de saída por quadro, mas o frontend só aceita 4.096: o excedente se acumula e a entrada é descartada; o som falha e a câmera lenta não mantém a velocidade. **Medido em 27/10/2026** com uma senoide: 0,1x sai com 55,7% das amostras, 46,5 Hz em vez de 44 e estalos; de 0,25x a 8x a saída é exata ([checkup-2026-10-27.md](checkup-2026-10-27.md)) | **corrigido em 11/11/2026** (`93248ef`: o buffer de `pace_audio` comporta 0,05x) |
+| R6 | P2 | `main_single.c`, `nds/src/main.c`, `resample.c` | em 0,1x são necessárias cerca de 7.350 amostras de saída por quadro, mas o frontend só aceita 4.096: o excedente se acumula e a entrada é descartada; o som falha e a câmera lenta não mantém a velocidade. **Medido em 27/10/2026** com uma senoide: 0,1x sai com 55,7% das amostras, 46,5 Hz em vez de 44 e estalos; de 0,25x a 8x a saída é exata (checkup-2026-10-27.md) | **corrigido em 11/11/2026** (`93248ef`: o buffer de `pace_audio` comporta 0,05x) |
 | R7 | P3 | `docs/` | referências a `manutencao.md` e `limitacoes-e-futuro.md` sem os arquivos | **corrigido** (os dois documentos existem); a verificação de links agora é o script `common/scripts/verifica-docs.py` |
 
 ## Gráficos
@@ -85,12 +85,12 @@ uma linha de 2D que não tinha sido calculada (achada e corrigida em 20/10: os f
 C08 está parcial. Os demais seguem como estavam.
 
 **Estado em 27/10/2026:** R1, R3, C01, C03, C04, C05, C06, C07, C08, C12, C14, C16, C17 e G5 foram corrigidos, cada um com teste e mutante que o pega (a coluna "Onde" acima é o código de 18/10). O que mudou para o usuário: erro ao gravar o save e ROM recusada agora abrem uma
-caixa de aviso; um save de tamanho inesperado é copiado para `<save>.orig` antes de ser regravado. Detalhes, medidas e commits em [conformidade-2026-10-27.md](conformidade-2026-10-27.md).
+caixa de aviso; um save de tamanho inesperado é copiado para `<save>.orig` antes de ser regravado. Detalhes, medidas e commits em conformidade-2026-10-27.md.
 
 ## Revisão de fidelidade (18/10/2026)
 
-Achados da comparação com o mGBA e o melonDS, em [revisao-fidelidade-2026-10-18.md](revisao-fidelidade-2026-10-18.md): são diferenças que o **jogador vê ou ouve**, não robustez de código. **Todos foram corrigidos em 20/10/2026** (a coluna "Onde" é o código de 18/10); o que mudou
-e as medidas estão em [conformidade-2026-10-20.md](conformidade-2026-10-20.md).
+Achados da comparação com o mGBA e o melonDS, em revisao-fidelidade-2026-10-18.md: são diferenças que o **jogador vê ou ouve**, não robustez de código. **Todos foram corrigidos em 20/10/2026** (a coluna "Onde" é o código de 18/10); o que mudou
+e as medidas estão em conformidade-2026-10-20.md.
 
 | ID | P | Sistema | Sintoma | Onde |
 | --- | --- | --- | --- | --- |
@@ -111,8 +111,8 @@ nome; os novos têm IDs próprios. **Em 20/10 quase todos foram feitos**: o esta
 
 | Documento | Itens | Os de maior peso (P1) |
 | --- | --- | --- |
-| [analise-melonds-2026-10-18.md](analise-melonds-2026-10-18.md) (DS) | DS-01 a DS-30 | DS-01 (F5), DS-04 e DS-13 (geometria e arestas inteiras), DS-15 (teste de profundidade), DS-24 (F2) |
-| [analise-mgba-2026-10-18.md](analise-mgba-2026-10-18.md) (GB, GBC, GBA) | GB-01 a GB-12, GBA-01 a GBA-13 | GBA-01 (F1); GB-01, GB-02 e GB-03 correspondem a C09, C11 e C10 |
+| analise-melonds-2026-10-18.md (DS) | DS-01 a DS-30 | DS-01 (F5), DS-04 e DS-13 (geometria e arestas inteiras), DS-15 (teste de profundidade), DS-24 (F2) |
+| analise-mgba-2026-10-18.md (GB, GBC, GBA) | GB-01 a GB-12, GBA-01 a GBA-13 | GBA-01 (F1); GB-01, GB-02 e GB-03 correspondem a C09, C11 e C10 |
 
 ## Outras lacunas observadas
 

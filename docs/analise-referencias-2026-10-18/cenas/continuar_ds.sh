@@ -1,6 +1,6 @@
 #!/bin/bash
 # continuar_ds.sh JOGO PASTA_COM_SAVES(o_save.sav, m_save.sav) FRAMES: continua nas 3 combinações com só A e Start (sem toque); capturas finais em PASTA/E_<combinação>_<quadro>.ppm
-g=$1; D=$2; N=${3:-6000}; R=${PN:-$HOME/Documents/Code/Pokemon-Native}; S=${SCR:?SCR = pasta com melon_ref/}
+g=$1; D=$2; N=${3:-6000}; R=${PN:-$HOME/Documents/Code/ROM-Capsule}; S=${SCR:?SCR = pasta com melon_ref/}
 . $R/Pokemon-$g/game.conf; ROMP="$R/Pokemon-$g/rom/$ROM"
 M=$(python3 - $N <<'PY'
 import sys

@@ -25,14 +25,18 @@ Todos a partir da raiz do projeto. `GAME` é o nome da pasta sem `Pokemon-` (Red
 
 | Comando | O que faz |
 | --- | --- |
-| `make GAME=Red` | compila `Pokemon-Red/build/pokered` |
+| `make GAME=Red` | compila `games/Pokemon-Red/build/pokered` |
 | `make GAME=Red run` | compila e abre; `ROMFILE=outra.gb` troca a ROM, `ARGS="--scale 3"` passa opções |
 | `./Pokemon-Red/jogar` | compila se faltar e abre; `ROM=outra.gb ./jogar --scale 3` |
-| `make GAME=Red appimage` | monta `Pokemon-Red/dist/PokemonRed.AppImage` |
+| `make GAME=Red appimage` | monta `games/Pokemon-Red/dist/PokemonRed.AppImage` |
 | `make appimages` | monta os 20 |
-| `make GAME=Red windows` | monta `Pokemon-Red/dist/PokemonRed.exe` (Windows; veja [O executável do Windows](#o-executável-do-windows)) |
+| `make GAME=Red windows` | monta `games/Pokemon-Red/dist/PokemonRed.exe` (Windows; veja [O executável do Windows](#o-executável-do-windows)) |
 | `make windows-exes` | monta os 20 `.exe` (os de 3DS ficam de fora) |
 | `make windows-exes-3ds` | monta os 8 `.exe` de 3DS, de 1,7 a 3,5 GiB cada (veja [O executável dos jogos de 3DS](#o-executável-dos-jogos-de-3ds)) |
+| `make -j6 stubs-windows` / `stubs-linux` | os motores dos 20 jogos, sem ROM, que o launcher leva dentro |
+| `make launcher-windows` / `launcher-appimage` | o launcher que se entrega: `build/launcher/RomCapsuleLauncher.exe` e `RomCapsuleLauncher-x86_64.AppImage` (ver [launcher.md](launcher.md)) |
+| `make launcher-test` / `launcher-ui-test` | o núcleo do launcher e a interface dele, sem janela |
+| `make docs-check` | links, âncoras e tabelas da documentação |
 | `make GAME=Red icon` | regera `assets/<binário>.png` e `icon.h` a partir de `assets/<binário>-src.png` |
 | `make GAME=Red icon-check` | confere o contraste do ícone (ver abaixo) |
 | `make all-games` | compila os 20 |
@@ -45,14 +49,14 @@ Todos a partir da raiz do projeto. `GAME` é o nome da pasta sem `Pokemon-` (Red
 | `common/scripts/mutation-check.py gb [filtro]` | verificação por mutação do sistema |
 
 Nunca use `make clean` por reflexo: `build/` guarda o `appimagetool` e as ROMs de teste baixadas, que custam rede para refazer. Para forçar
-uma recompilação, apague só o binário (`rm Pokemon-<Jogo>/build/<binário>`).
+uma recompilação, apague só o binário (`rm games/Pokemon-<Jogo>/build/<binário>`).
 
 Opções de compilação: `cc -O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter`, SDL2 por `pkg-config`, `-lm`. O projeto compila sem avisos; um
 aviso novo é defeito a corrigir.
 
 ## O arquivo `game.conf`
 
-Cada jogo tem um `Pokemon-<Jogo>/game.conf` em sintaxe de shell (`CHAVE=valor`). O Makefile e os scripts leem o mesmo arquivo.
+Cada jogo tem um `games/Pokemon-<Jogo>/game.conf` em sintaxe de shell (`CHAVE=valor`). O Makefile e os scripts leem o mesmo arquivo.
 
 ```sh
 NAME="Pokémon Red"            # título da janela, Name= do .desktop (pode ter acento)
@@ -71,8 +75,8 @@ APPIMAGE=PokemonRed.AppImage  # nome do arquivo em dist/
 | `DIR` | termina em `-native`; é onde ficam save, perfis e configurações; mudá-lo "perde" os saves existentes |
 | `BIN` | igual a `DIR` sem `-native`; nome do executável; também é o prefixo dos arquivos de ícone |
 | `SYSTEM` | escolhe `systems/<sistema>/` |
-| `ROM` | só o nome do arquivo, dentro de `Pokemon-<Jogo>/rom/` |
-| `APPIMAGE` | `Pokemon<Jogo>.AppImage`; o `.desktop` do usuário aponta para `Pokemon-<Jogo>/dist/<APPIMAGE>`, então não mude sem refazer a entrada |
+| `ROM` | só o nome do arquivo, dentro de `games/Pokemon-<Jogo>/rom/` |
+| `APPIMAGE` | `Pokemon<Jogo>.AppImage`; o `.desktop` do usuário aponta para `games/Pokemon-<Jogo>/dist/<APPIMAGE>`, então não mude sem refazer a entrada |
 
 `ID`, `DIR` e `APPIMAGE` dos 20 jogos existem desde as primeiras versões; trocá-los quebra saves e atalhos.
 
@@ -94,14 +98,14 @@ Dados do sistema, lidos pelo Makefile:
 | Arquivo | Origem |
 | --- | --- |
 | `build/gen/<Jogo>/game.h` | `game.conf` + `system.mk`; `GAME_NAME`, `GAME_ID`, `GAME_DIR`, `GAME_BIN`, `GAME_GEN`, `GAME_LINK_WINDOW` |
-| `Pokemon-<Jogo>/build/<binário>` | o jogo compilado |
+| `games/Pokemon-<Jogo>/build/<binário>` | o jogo compilado |
 | `build/<sistema>/` | binários dos testes do sistema |
 | `build/gba-tests/`, `build/gbc-tests/`, `build/nds-tests/` | ROMs de teste baixadas (ignoradas pelo git) |
 | `build/tools/appimagetool/` | o `appimagetool` baixado e conferido |
 | `build/tools/sdl2-mingw/` | a SDL2 para MinGW baixada e conferida (só no empacotamento do Windows) |
-| `Pokemon-<Jogo>/build/win/` | o `.exe` de desenvolvimento (`<binário>.exe`) e os recursos (`res.o`, `icon.ico`, manifesto) |
+| `games/Pokemon-<Jogo>/build/win/` | o `.exe` de desenvolvimento (`<binário>.exe`) e os recursos (`res.o`, `icon.ico`, manifesto) |
 
-`Pokemon-<Jogo>/icon.h` e `assets/<binário>.png` são gerados por `make GAME=<Jogo> icon` e ficam na pasta do jogo (não em `build/`) porque
+`games/Pokemon-<Jogo>/icon.h` e `assets/<binário>.png` são gerados por `make GAME=<Jogo> icon` e ficam na pasta do jogo (não em `build/`) porque
 o ícone é parte do jogo.
 
 ## O AppImage
@@ -111,9 +115,9 @@ o ícone é parte do jogo.
 1. Baixa o `appimagetool` 1.9.1 do repositório oficial (`AppImage/appimagetool`) para `build/tools/appimagetool/` se faltar, e confere o
    SHA-256 `ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0`; se não bater, apaga o arquivo e falha.
 2. Compila o jogo (`make GAME=<Jogo> build`).
-3. Monta `Pokemon-<Jogo>/build/AppDir/` com o binário, a `libSDL2-2.0.so.0` (copiada com `ldd` do binário), a ROM como
+3. Monta `games/Pokemon-<Jogo>/build/AppDir/` com o binário, a `libSDL2-2.0.so.0` (copiada com `ldd` do binário), a ROM como
    `usr/share/<binário>/rom.<extensão>`, o ícone `<binário>.png`, o `<binário>.desktop` e o `AppRun`.
-4. Empacota com `appimagetool` (squashfs com zstd), gerando `Pokemon-<Jogo>/dist/<APPIMAGE>`.
+4. Empacota com `appimagetool` (squashfs com zstd), gerando `games/Pokemon-<Jogo>/dist/<APPIMAGE>`.
 5. Roda `<APPIMAGE> --integrate`, que integra o jogo com o desktop do usuário.
 
 Outra ROM: `ROMFILE=/caminho/outra.gb make GAME=Red appimage`.
@@ -153,13 +157,13 @@ O AppImage carrega a ROM comprimida (squashfs/zstd); o jogo lê a ROM direto de 
 | --- | --- |
 | `Text file busy` ao gerar | o `.AppImage` está aberto ou montado (`--appimage-mount` esquecido): fechar o jogo ou encerrar o processo e repetir |
 | SHA-256 do `appimagetool` não bate | download corrompido: o script apaga e falha; repetir com rede |
-| `ROM não encontrado` | a ROM não está em `Pokemon-<Jogo>/rom/<ROM do game.conf>` |
+| `ROM não encontrado` | a ROM não está em `games/Pokemon-<Jogo>/rom/<ROM do game.conf>` |
 | o AppImage não abre | falta `libfuse2` (`libfuse2t64` no Ubuntu 24.04) |
 | `ModuleNotFoundError: PIL` | `sudo apt install python3-pil` |
 
 ## O executável do Windows
 
-`make GAME=<Jogo> windows` chama `common/scripts/windows.sh <Jogo>` e gera `Pokemon-<Jogo>/dist/<Jogo>.exe` (o nome vem de `APPIMAGE` sem
+`make GAME=<Jogo> windows` chama `common/scripts/windows.sh <Jogo>` e gera `games/Pokemon-<Jogo>/dist/<Jogo>.exe` (o nome vem de `APPIMAGE` sem
 `.AppImage`; `PokemonRed.exe`). É a mesma experiência do AppImage: **um arquivo só**, com a SDL2 ligada dentro e a ROM embutida; abrir com duplo
 clique já joga. Uso pessoal, como o AppImage: o `.exe` contém a ROM, então não o distribua.
 
@@ -178,36 +182,36 @@ MinGW na frente). Para rodar o `.exe` basta o Windows 10 x64: a conexão entre j
 1. Baixa a SDL2 2.30.11 de desenvolvimento para MinGW (`libsdl-org/SDL`) para `build/tools/sdl2-mingw/` se faltar, e confere o SHA-256
    `0590db0a47b564aab92499ed03eaa75db9aee17c371080caa3b05df9d49d9ff9`.
 2. Compila o jogo com `make GAME=<Jogo> build-win` (`x86_64-w64-mingw32-gcc`, `-static`, SDL2 estática, sem DLLs ao lado). Antes,
-   `common/scripts/winres.sh` gera `Pokemon-<Jogo>/build/win/res.o` com o ícone do arquivo (`.ico` feito de `assets/<binário>.png`), as informações
+   `common/scripts/winres.sh` gera `games/Pokemon-<Jogo>/build/win/res.o` com o ícone do arquivo (`.ico` feito de `assets/<binário>.png`), as informações
    de versão e o manifesto.
 3. Acrescenta ao fim do `.exe` a ROM e um trailer de 40 bytes (`PKNPACK1`, tamanho, extensão, início do SHA-256 da ROM), em `dist/`.
 4. No Windows, roda `<Jogo>.exe --integrate`, que cria o atalho `<Nome>.lnk` ao lado do `.exe`, na `dist\`.
 
 Outra ROM: `ROMFILE=/caminho/outra.gb make GAME=Red windows`. Executável de desenvolvimento, sem ROM embutida e com console:
-`make GAME=Red build-win WIN_SUBSYS=-mconsole` (gera `Pokemon-Red/build/win/pokered.exe`, que recebe a ROM na linha de comando como no Linux).
+`make GAME=Red build-win WIN_SUBSYS=-mconsole` (gera `games/Pokemon-Red/build/win/pokered.exe`, que recebe a ROM na linha de comando como no Linux).
 
 ### O que o `.exe` faz ao abrir (o papel do `AppRun`)
 
 `common/src/winpack.c` (com `packrun.c`, que é comum ao Linux; ver [o ELF do Linux e os executáveis do launcher](#o-elf-do-linux-e-os-executáveis-do-launcher-trailer-v2)), chamado no começo do `main`:
 
 - se não houver ROM embutida, não faz nada (executável de desenvolvimento);
-- **extrai a ROM** na primeira vez para `%LOCALAPPDATA%\<DIR>\rom-<id>.<extensão>` (arquivo temporário e troca atômica; nas próximas vezes só
-  confere o tamanho; ROMs de versões antigas do `.exe` são apagadas). O DS lê a ROM por mapeamento de arquivo, então ela precisa existir como arquivo;
+- **não extrai a ROM**: o motor a lê de dentro do próprio `.exe` (ver [Sem extração](#sem-extração-a-rom-é-lida-de-dentro-do-executável)). A ROM que versões antigas do `.exe`
+  extraíram para `%LOCALAPPDATA%\<DIR>\` (`rom-<id>.<extensão>`, ou `<Nome>.<ext>` com o marcador `.rom-id`) é apagada na primeira abertura, porque seria uma cópia a mais no disco;
 - **cria o atalho**, a cada execução e sem repetir trabalho: um só, `<Nome>.lnk`, **na mesma pasta do `.exe`** (a `dist\` de quem usa o que o `windows.sh` gera), com `--perfil auto`
   (abre no primeiro perfil livre: o primeiro clique cai no perfil 1 e o segundo, com o primeiro jogo aberto, no perfil 2). Se o `.exe` for renomeado ou o argumento mudar, a próxima
   execução corrige o alvo; se o `.exe` for para outra pasta, o atalho nasce lá (o que ficou na pasta antiga aponta para o caminho velho). Sem poder escrever na pasta do `.exe`
   não há atalho e o jogo abre do mesmo jeito. **Nada é criado no menu Iniciar:** `<Nome>.lnk`, `<Nome> (perfil 2).lnk` e `<Nome> (troca).lnk` que versões anteriores deixaram em
   `%APPDATA%\Microsoft\Windows\Start Menu\Programs\` são apagados na mesma hora. O ícone do arquivo e da barra de tarefas vem do recurso embutido;
 - cria `%APPDATA%\<DIR>\` (a mesma pasta de `SDL_GetPrefPath`, onde ficam `settings.cfg` e os perfis) e executa o jogo com
-  `<ROM extraída> --save %APPDATA%\<DIR>\<ID>.sav <argumentos recebidos>`;
+  `<o próprio .exe> --rom-offset <onde a ROM começa> --rom-size <tamanho> --save %APPDATA%\<DIR>\<ID>.sav <argumentos recebidos>`;
 - `--integrate` só cria o atalho e sai; `--unintegrate` apaga o atalho ao lado do `.exe` (e os de versões anteriores, no menu Iniciar) e sai (no Linux é apagar o `.desktop` à mão).
 
 Aberto de um terminal, o `.exe` (que é um programa de janela) tenta ligar a saída ao terminal; com a saída redirecionada, respeita o redirecionamento.
-Erros ao extrair a ROM aparecem numa caixa de mensagem.
+Erros ao criar as pastas dos dados ou ao ler a ROM aparecem numa caixa de mensagem.
 
 ### O executável dos jogos de 3DS
 
-As imagens de 3DS têm de 2 a 4 GiB, então o `.exe` deles **não extrai a ROM**: o `windows.sh` embute só a imagem até o fim da última partição da tabela do NCSD (de 1,7 a 3,5 GiB
+As imagens de 3DS têm de 2 a 4 GiB, e foram as primeiras a **não ser extraídas** (hoje nenhum sistema extrai): o `windows.sh` embute só a imagem até o fim da última partição da tabela do NCSD (de 1,7 a 3,5 GiB
 no total) e a identificação do trailer é o SHA-256 do cabeçalho de 16 KiB mais o tamanho, sem ler os gigabytes. Ao abrir, o `winpack.c` roda o motor com
 `<o próprio .exe> --rom-offset <onde a ROM começa> --rom-size <tamanho> --save %APPDATA%\<DIR>\<ID>.sav <argumentos recebidos>`, e o motor lê direto de dentro do `.exe`; nada
 vai para `%LOCALAPPDATA%`. O atalho ao lado do `.exe` e o `--integrate` funcionam como nos outros. O que foi verificado e o que não foi está em
@@ -224,22 +228,35 @@ v2: [executável][ROM][conf][ "PKNPACK2" | u64 rom_size | ext[8] | id[16] | u32 
 ```
 
 A `conf` são linhas `chave=valor`; hoje só existe `data_dir` (a pasta dos saves, das configurações e da ROM extraída; `.` = a pasta do próprio executável, o modo portátil). As flags são
-`NO_SIDE_LNK` (não criar o `<Nome>.lnk` ao lado do `.exe`) e `NO_DESKTOP_INTEGRATION` (não mexer em atalhos nem ícones). Sem `data_dir` valem as pastas padrão de sempre. Com ele, a ROM extraída, o
-save e o `settings.cfg` ficam todos na pasta indicada (o motor recebe também `--config`), e o argumento do usuário na linha de comando continua valendo mais que o injetado.
+`NO_SIDE_LNK` (não criar o `<Nome>.lnk` ao lado do `.exe`), `NO_DESKTOP_INTEGRATION` (não mexer em atalhos nem ícones) e `SUBFOLDERS` (com `data_dir`: os saves em `<pasta>/saves`, a ROM em `<pasta>/rom` e o `settings.cfg` em `<pasta>`, a pasta organizada do launcher). Sem `data_dir`
+valem as pastas padrão de sempre. Com ele, a ROM extraída, o save e o `settings.cfg` ficam na pasta indicada (o motor recebe também `--config`), e o argumento do usuário na linha de comando continua valendo mais que o injetado.
+Nada se extrai: versões anteriores gravavam a ROM como `<Nome>.<ext>` (com o marcador oculto `.rom-id`) ou `rom-<id>.<ext>`, e o motor novo apaga essas cópias na primeira abertura (só os `rom-*` e o `<Nome>.<ext>` que tem o marcador ao lado).
+O motor refaz o atalho `<Nome>.lnk` (o adaptativo, `--perfil auto`) ao lado do executável a cada abertura, salvo com `NO_SIDE_LNK`.
 
-O que o motor faz com o trailer é de `common/src/packrun.c` (comum ao Windows e ao Linux: pastas, extração com arquivo temporário e troca atômica, limpeza das `rom-*` antigas, reescrita da
+O que o motor faz com o trailer é de `common/src/packrun.c` (comum ao Windows e ao Linux: pastas, limpeza da ROM que versões anteriores extraíam, reescrita da
 linha de comando) e `common/src/packfmt.c` (a leitura); `winpack.c` e `linuxpack.c` só dizem onde ficam as pastas padrão e cuidam do que é de cada sistema (console e atalhos no Windows).
-No Linux, `make GAME=<Jogo> build-linux` gera `Pokemon-<Jogo>/build/linux/<binário>`, um **ELF estático que só exige a glibc** (2,2 a 2,4 MB; a SDL2 vem de `common/scripts/sdl2-linux.sh`, e as
-bibliotecas de janela, som e controle são carregadas em tempo de execução). Quando traz ROM embutida, o `linuxpack.c` a extrai para `~/.local/share/<DIR>/rom-<id>.<extensão>` e grava o save em
+No Linux, `make GAME=<Jogo> build-linux` gera `games/Pokemon-<Jogo>/build/linux/<binário>`, um **ELF estático que só exige a glibc** (2,2 a 2,4 MB; a SDL2 vem de `common/scripts/sdl2-linux.sh`, e as
+bibliotecas de janela, som e controle são carregadas em tempo de execução). Quando traz ROM embutida, o `linuxpack.c` passa o próprio ELF ao motor (a ROM é lida de dentro dele) e o save vai para
 `~/.local/share/<DIR>/<ID>.sav`, a mesma pasta e o mesmo arquivo do AppImage (um save feito por um serve para o outro). Sem ROM embutida, ou dentro de um AppImage (que recebe a ROM do `AppRun`), não faz nada.
 A prova é `launcher/tests/motores.sh` (um motor de verdade com uma ROM sintética, num ambiente de areia) e `make launcher-test`.
+
+### Sem extração: a ROM é lida de dentro do executável
+
+Desde 17/11/2026 nenhum sistema extrai a ROM do executável. O `packrun.c` troca a linha de comando por `<o próprio executável> --rom-offset N --rom-size M --save ...`, e cada motor lê a
+ROM dessa faixa do arquivo (`common/src/romsrc.h`): GB, GBC e GBA a carregam inteira na memória a partir do deslocamento (`gb_load_at` e `gba_load_at`); o DS mapeia o arquivo
+(`nds_load_profile_at`, com o mapeamento começando no alinhamento de 64 KiB abaixo do deslocamento e `rom` apontando para o primeiro byte da ROM; no Windows, o `pn_mmap` de
+`compat.c` aceita esse deslocamento); o 3DS já fazia assim. Sem as duas opções a ROM é o arquivo inteiro, como sempre foi (`./jogar`, o AppImage e os testes).
+
+O ganho é não haver uma segunda cópia da ROM no disco (de 1 MiB a 512 MiB por jogo), nem a espera da primeira abertura, nem a pasta `rom/` do modo organizado; saíram do código a conferência por
+tamanho, o marcador `.rom-id` e as armadilhas dos nomes 8.3 e do arquivo oculto. O executável continua sendo uma cápsula: copiado para outro computador, funciona sem nada do original. A prova é o
+`launcher/tests/motores.sh` (os motores de verdade do Red e do Diamond abrindo a ROM do meio do executável) e os testes `*_load_at` de cada `engine_test`.
 
 ### Diferenças em relação ao AppImage
 
 | | AppImage | `.exe` |
 | --- | --- | --- |
 | compressão da ROM | squashfs/zstd (DS: 25 a 137 MiB) | nenhuma: o `.exe` tem o tamanho da ROM mais ~2 MiB (o DS de 128 MiB dá ~130 MiB) |
-| ROM em uso | lida direto do squashfs | extraída uma vez (e ocupa o disco duas vezes: no `.exe` e em `%LOCALAPPDATA%`) |
+| ROM em uso | lida direto do squashfs | lida direto de dentro do `.exe` (`--rom-offset` e `--rom-size`): não há segunda cópia no disco |
 | saves e configurações | `~/.local/share/<DIR>/` | `%APPDATA%\<DIR>\` |
 | trava de save (duas janelas, mesmo save) | `flock` | `LockFileEx` (`common/src/compat.c`) |
 | conexão entre janelas | socket Unix `SOCK_SEQPACKET` em `$XDG_RUNTIME_DIR`, só o mesmo usuário (`SO_PEERCRED`) | socket Unix `SOCK_STREAM` do Winsock em `%LOCALAPPDATA%\pokemon-native\`, com as mensagens remontadas (tamanho fixo); só o mesmo usuário pela permissão da pasta do perfil |
@@ -281,7 +298,7 @@ preservado, mas não foi compilado nesta máquina.
 | `compilador MinGW-w64 não encontrado` | instale o pacote da tabela de pré-requisitos ou aponte `WIN_CC=` |
 | `python3 com Pillow não encontrado` | `pip install pillow` (no Windows, `python3` pode ser só o atalho da Microsoft Store: o script tenta `python` e `py`) |
 | o `.exe` não gera ("Permission denied") | o `.exe` antigo está aberto: feche o jogo |
-| "Não foi possível extrair a ROM" | pouco espaço em `%LOCALAPPDATA%` (a maior ROM tem 128 MiB) |
+| "Não foi possível criar a pasta dos dados" | a pasta dos saves e das configurações (`%APPDATA%\<DIR>` ou a escolhida no launcher) não aceita gravação |
 | "Conexão indisponível" no título | Windows sem sockets Unix (anterior ao 10 1803) ou pasta `%LOCALAPPDATA%\pokemon-native` sem permissão |
 | SmartScreen avisa ao abrir | o `.exe` não é assinado; "Mais informações" e "Executar assim mesmo" |
 
@@ -296,19 +313,19 @@ preservado, mas não foi compilado nesta máquina.
 
 **Critério de aceitação do ícone** (`make GAME=<Jogo> icon-check`): o contorno precisa ter diferença de luminosidade de pelo menos 12 L* em
 relação ao fundo em 95% dos pontos, sobre quatro fundos (branco, cinza-claro, cinza-escuro, preto) e quatro tamanhos (256, 128, 64 e
-32 px); o script grava uma folha de contato em `Pokemon-<Jogo>/build/icon-check.png`. Os 20 ícones passam.
+32 px); o script grava uma folha de contato em `games/Pokemon-<Jogo>/build/icon-check.png`. Os 20 ícones passam.
 
 ## A fonte do menu
 
 `common/src/font.h` é uma fonte 8x16 de 1 bit (Latin-1, U+0020–U+00FF) rasterizada de DejaVu Sans Mono Bold por `common/scripts/gen-font.py`.
-Só precisa ser refeita se a fonte do menu mudar (`python3 common/scripts/gen-font.py`, da raiz).
+Só precisa ser refeita se a fonte do menu mudar (`python3 common/scripts/gen-font.py`, da raiz). A licença da fonte (Bitstream Vera) pede que o aviso acompanhe o programa: está no [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md).
 
 ## Adicionar um jogo de um sistema que já existe
 
-1. Crie `Pokemon-<Jogo>/rom/` e `Pokemon-<Jogo>/assets/` e ponha a ROM e a imagem original (`assets/<binário>-src.png`).
-2. Crie `Pokemon-<Jogo>/game.conf` copiando o de um jogo do mesmo sistema; troque os valores. `ID`, `DIR`, `BIN` e `APPIMAGE` precisam ser
+1. Crie `games/Pokemon-<Jogo>/rom/` e `games/Pokemon-<Jogo>/assets/` e ponha a ROM e a imagem original (`assets/<binário>-src.png`).
+2. Crie `games/Pokemon-<Jogo>/game.conf` copiando o de um jogo do mesmo sistema; troque os valores. `ID`, `DIR`, `BIN` e `APPIMAGE` precisam ser
    únicos e seguir as regras da tabela acima.
-3. `ln -s ../common/scripts/jogar Pokemon-<Jogo>/jogar`.
+3. `ln -s ../../common/scripts/jogar games/Pokemon-<Jogo>/jogar`.
 4. `make GAME=<Jogo> icon icon-check`, depois `make GAME=<Jogo> appimage`.
 5. Rode o jogo sem janela (`./Pokemon-<Jogo>/jogar --headless --frames 600 --shot 599:/tmp/a.ppm --save /tmp/a.sav`) e olhe a imagem, e depois
    com janela. Veja o roteiro completo em [criterios-de-criacao.md](criterios-de-criacao.md#criar-um-jogo).

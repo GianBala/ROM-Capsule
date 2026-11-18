@@ -7,7 +7,7 @@ do Game Boy Color ([game-boy-color.md](game-boy-color.md)).
 
 ## O que é emulado
 
-O núcleo reproduz o hardware o bastante para rodar o jogo sem boot ROM. Desde 20/10/2026 a CPU, o timer, o DMA de OAM e o STAT avançam **por ciclo de máquina** (cada acesso à memória leva um ciclo, e a CPU adianta o resto do aparelho a cada acesso); ver [../conformidade-2026-10-20.md](../conformidade-2026-10-20.md).
+O núcleo reproduz o hardware o bastante para rodar o jogo sem boot ROM. Desde 20/10/2026 a CPU, o timer, o DMA de OAM e o STAT avançam **por ciclo de máquina** (cada acesso à memória leva um ciclo, e a CPU adianta o resto do aparelho a cada acesso); ver ../conformidade-2026-10-20.md.
 
 | Área | O que faz |
 | --- | --- |

@@ -8,7 +8,7 @@ cataloga as diferenças, mede o que cada uma custa e propõe a ordem.
 
 ## Estado em 20/10/2026
 
-**Tudo o que tinha teste ou medida foi feito**: ver [conformidade-2026-10-20.md](conformidade-2026-10-20.md). O resto do documento descreve os motores **como estavam em 18/10**.
+**Tudo o que tinha teste ou medida foi feito**: ver conformidade-2026-10-20.md. O resto do documento descreve os motores **como estavam em 18/10**.
 
 | Itens | Estado |
 | --- | --- |
@@ -25,7 +25,7 @@ cataloga as diferenças, mede o que cada uma custa e propõe a ordem.
 | GBA-13 | compatível nos dois sentidos |
 
 Defeitos do **próprio mGBA** que o teste diferencial achou e o nosso motor **não** copia: sprite com prioridade de fundo aparecendo atrás dele (GB e GBC), sprites que não são alvo da mistura escurecidos com a janela de OBJ ligada (GBA) e tile cortado pela borda de janela (GBA);
-a lista com as famílias que as isolam está em [conformidade-2026-10-20.md](conformidade-2026-10-20.md#divergências-de-propósito).
+a lista com as famílias que as isolam está em conformidade-2026-10-20.md.
 
 ## Resumo
 
@@ -35,7 +35,7 @@ a lista com as famílias que as isolam está em [conformidade-2026-10-20.md](con
   máquina das instruções, DMA de OAM, interrupções do STAT, o temporizador, `EI` e o som (17 das 26 ROMs de som de Blargg dão tela diferente da do mGBA).
 - **GBA: fundos exatos, sprites e bitmap com lacunas.** Fundos de texto, afins e com mosaico idênticos em 60 de 60; janelas e mistura quase sempre. As divergências medidas são de borda (limite de ciclos de sprites, quebra de linha do
   mapeamento 2D, sprites de 256 cores no mapeamento 2D, modos bitmap com matriz afim e com sprites, o fundo como alvo de mistura) e **uma delas já vista pelo jogador (F1)**.
-- **Som:** conteúdo igual (espectro 0,93 a 0,98), nível 10 dB mais baixo nos três ([F3](revisao-fidelidade-2026-10-18.md#f3-nível-do-som)).
+- **Som:** conteúdo igual (espectro 0,93 a 0,98), nível 10 dB mais baixo nos três (F3).
 
 ## Método
 
@@ -82,7 +82,7 @@ Testes de hardware: [resultados-mooneye.txt](analise-referencias-2026-10-18/resu
 | GB-08 | P3 | `mem_timing`, `mem_timing-2` e `oam_bug` com o resultado do aparelho | telas diferentes nas 8 ROMs de `mem_timing` e em 2 das 9 de `oam_bug` | só exatidão | M |
 | GB-09 | P3 | DMG em tons `0, 82, 173, 255`; **jogos DMG no Color recebem paleta por jogo** (tabela de títulos), Yellow colorido; suporte a Super Game Boy (`overrides.c:756`) | cinza `0, 85, 170, 255` fixo nos dois motores; sem paleta de Color para jogos DMG e sem SGB | Red, Blue e Yellow em cinza (o Yellow é colorido no Color e no mGBA) | L, M |
 | GB-10 | P3 | MBC1, 2, 3, 5, 6, 7, HuC1, HuC3, TAMA5 e outros (`gb/mbc/`) | Game Boy só MBC3 e MBC5; Color MBC1, 3 e 5 | nenhum para os seis jogos | L |
-| GB-11 | P2 | saída de som com ganho maior (pico perto do fundo de escala) | pico de −11,6 dBFS contra −1,1 dBFS | som 10 dB mais baixo ([F3](revisao-fidelidade-2026-10-18.md#f3-nível-do-som)) | M |
+| GB-11 | P2 | saída de som com ganho maior (pico perto do fundo de escala) | pico de −11,6 dBFS contra −1,1 dBFS | som 10 dB mais baixo (F3) | M |
 | GB-12 | P3 | `boot_div`, `boot_hwio`, `serial/boot_sclk_align`, `oam_dma_start`, `lcdon_timing`, `rapid_toggle` passam só em alguns modelos | falham | nenhum: as duas referências falham também (outro modelo de aparelho) | M |
 
 **Conforme (medido):** PPU em modo DMG e CGB (fundo, rolagem, janela, sprites 8x8 e 8x16, 10 por linha e prioridade); `cpu_instrs` (12 ROMs), `instr_timing`, `halt_bug` e `interrupt_time` de Blargg com tela idêntica; cores do Color idênticas bit a bit.
@@ -92,7 +92,7 @@ Os sprites diferem em no máximo 0,23% dos pixels em 6 de 60 estados (DMG) e 2 d
 
 | ID | P | O que o mGBA faz | O que o nosso faz | Efeito para o jogador | Evidência |
 | --- | --- | --- | --- | --- | --- |
-| GBA-01 | P1 | matrizes de BG2 e BG3 em 0x100 depois da inicialização (`PA`, `PD`) | começam em 0 (`bus.c:435`, `bios.c:208`) | Oak e Pokémon da introdução do FireRed e LeafGreen não aparecem ([F1](revisao-fidelidade-2026-10-18.md#f1-matrizes-de-fundo-afim-do-gba-começam-em-zero)) | L, M |
+| GBA-01 | P1 | matrizes de BG2 e BG3 em 0x100 depois da inicialização (`PA`, `PD`) | começam em 0 (`bus.c:435`, `bios.c:208`) | Oak e Pokémon da introdução do FireRed e LeafGreen não aparecem (F1) | L, M |
 | GBA-02 | P2 | os **modos bitmap 3, 4 e 5 aplicam a matriz e o ponto de referência de BG2** (`software-bg.c:107-228`) | ignoram (G3; `ppu.c:79-91`) | imagens bitmap giradas ou escaladas; 31 de 60 estados diferem (até 100%); com matriz identidade a imagem é idêntica | L, M |
 | GBA-03 | P2 | sprites com tile 512 ou mais aparecem nos modos bitmap: os de tile abaixo de 512 são pulados (`software-obj.c:173`) | a base da VRAM de OBJ muda e o índice completo é somado (G1; `ppu.c:97`) | sprites sobre fundo bitmap; 55 de 60 estados diferem (até 16%) | L, M |
 | GBA-04 | P3 | no mapeamento **2D** a coluna do tile **dá a volta nos 32** tiles da linha (`maskLo`, `software-obj.c:171`) | soma sem quebra (`ppu.c:133`) | sprite posto perto da borda direita da página lê tiles da linha errada; 8 de 60 estados (até 6,2%) | L, M |
@@ -102,7 +102,7 @@ Os sprites diferem em no máximo 0,23% dos pixels em 6 de 60 estados (DMG) e 2 d
 | GBA-08 | P3 | janelas: bordas e `x1 > x2` como o aparelho | 3 de 60 estados diferem (até 0,64%) | detalhe de borda, causa não investigada | M |
 | GBA-09 | P3 | mapa de BG de texto que cruza os 64 KB da VRAM lê da VRAM de OBJ | difere | nenhum jogo põe mapa ali | M |
 | GBA-10 | P3 | `SoundBias` (0x19) e `SoundDriverGetJumpList` (0x2A) no BIOS HLE (`bios.c`) | tratamos de 0x00 a 0x18 e 0x1F | nenhum visto (os jogos de Pokémon usam o motor de som próprio) | L |
-| GBA-11 | P2 | saída de som com ganho 3 vezes maior (`audio.c`: `* 3 >> 4` por amostra) | 0,30 do nível do mGBA | som 10 dB mais baixo ([F3](revisao-fidelidade-2026-10-18.md#f3-nível-do-som)); envelope 0,986 e espectro 0,983 | L, M |
+| GBA-11 | P2 | saída de som com ganho 3 vezes maior (`audio.c`: `* 3 >> 4` por amostra) | 0,30 do nível do mGBA | som 10 dB mais baixo (F3); envelope 0,986 e espectro 0,983 | L, M |
 | GBA-12 | P3 | prefetch, estados de espera, DMA e barramento aberto com tempo | contagem simplificada (`bus.c`); itens C07, C08 | nenhum visto: 6.200 quadros do FireRed ficam em ±6 quadros do mGBA | M |
 | GBA-13 | P3 | save de Flash e SRAM; Ruby, Sapphire e Emerald acrescentam 16 bytes de relógio ao `.sav` | sem o rodapé; carregamos os dois | compatível nos dois sentidos | M |
 

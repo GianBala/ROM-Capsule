@@ -3,7 +3,7 @@
 # Linux ou Windows (MSYS2): PN = raiz do repositório; no Windows os caminhos que vão para executáveis nativos passam por cygpath -m.
 export MSYS2_ARG_CONV_EXCL='*'
 pm() { if command -v cygpath > /dev/null 2>&1; then cygpath -m "$1"; else echo "$1"; fi; }
-g=$1; R=${PN:-$HOME/Documents/Code/Pokemon-Native}; S=${SCR:?SCR = pasta com melon_ref/}; O=$S/sv_$g; F=$R/docs/analise-referencias-2026-10-18/cenas
+g=$1; R=${PN:-$HOME/Documents/Code/ROM-Capsule}; S=${SCR:?SCR = pasta com melon_ref/}; O=$S/sv_$g; F=$R/docs/analise-referencias-2026-10-18/cenas
 . $R/Pokemon-$g/game.conf; ROMP="$R/Pokemon-$g/rom/$ROM"; rm -rf "${O:?}"; mkdir -p $O/ref $O/c
 OW=$(pm $O); ROMW=$(pm "$ROMP"); MREF=$S/melon_ref/mref_ds; [ -x "$MREF.exe" ] && MREF="$MREF.exe"
 export SDL_VIDEODRIVER=dummy

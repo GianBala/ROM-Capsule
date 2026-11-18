@@ -24,7 +24,7 @@ Este documento separa o que foi **verificado** (por teste ou por execução, com
 
 ## Os jogos
 
-Os dados vêm do ExHeader e do NCCH de cada ROM (conferidos pelo `engine_test` quando a ROM está em `Pokemon-<Jogo>/rom/`).
+Os dados vêm do ExHeader e do NCCH de cada ROM (conferidos pelo `engine_test` quando a ROM está em `games/Pokemon-<Jogo>/rom/`).
 
 | Jogo | Pasta | Código | Memória do aplicativo | ROM | Save pedido | Serviços no ExHeader |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -484,7 +484,7 @@ Feito por busca de texto no que o git versiona (`git ls-files` e `git grep`), n�
   fim da fila) e a leitura da dimensão de saída do `DisplayTransfer` (metade em cada eixo reduzido), escritas à parte e cobertas por testes e mutações. A ideia vem dessa leitura, e isso fica registrado aqui como nos relatórios dos outros motores. O código lido é GPL-2.0.
   Depois li, na versão em desenvolvimento (branch `master`, não na 2126.2), o tratamento dos registradores de gatilho do buffer de comandos em `pica_core.cpp` e as definições de tamanho e endereço em `regs_pipeline.h`, também só para
   entender o comportamento (o salto substitui a lista em execução; tamanho em bytes/8 e endereço físico/8); o salto de `pica_process_list` é escrita à parte, coberta por testes e mutações `gpu-salto-*`.
-- **Não resolvido:** o projeto continua **sem arquivo `LICENSE`** (decisão adiada desde a análise do melonDS), os ícones são a arte de capa dos jogos, como nos outros 20, e uma revisão humana da origem de cada trecho
+- **Não resolvido:** o projeto tem licença GPL-3.0 ou posterior desde 17/11/2026 (`LICENSE`), mas os ícones são a arte de capa dos jogos, como nos outros 20, e não são cobertos por ela (`THIRD-PARTY-NOTICES.md`, seção 9), e uma revisão humana da origem de cada trecho
   não foi feita.
 
 ## Testes e como rodar
@@ -525,4 +525,4 @@ deslocamento dos dados: reescrita e pega). Os prefixos acrescentados depois da p
 `alfa-teste-`, `mascara-cor-`, `estencil-`, `profundidade-`, `combinador-`, `etc1-`, `alvo-` e `borda-`) entraram nela; as 9 mutações `raster-` vieram depois da cópia e foram rodadas por filtro, **todas pegas**.
 Hoje o catálogo tem **649** (586 do motor e 63 comuns) e **a rodada completa não foi repetida com as 40 últimas juntas** (as 9 `raster-`, as 15 novas `gpu-` da transferência de exibição e da cópia de textura, as 8 `regiao-` do idioma, as 3 `relogio-` as 5 `*-referencia-do-motor`, a do `LoadCRO` no anfitrião e as 6 `gpu-salto-*`, todas pegas por filtro). `main.c` e `layout.c` do 3DS ainda não têm mutações próprias. **Cuidado no Windows:** o `mutation-check.py` precisa de caminho absoluto (um caminho relativo resolve contra o processo pai), e o `input_test` precisa do SDL2 (`pkg-config`), que o ambiente Windows do projeto não tem: lá ele foi compilado à mão com as flags do SDL2 do MinGW.
 
-O `engine_test` confere também as ROMs reais **se** estiverem em `Pokemon-<Jogo>/rom/<arquivo do game.conf>`; sem elas, pula essa parte e diz quantas conferiu.
+O `engine_test` confere também as ROMs reais **se** estiverem em `games/Pokemon-<Jogo>/rom/<arquivo do game.conf>`; sem elas, pula essa parte e diz quantas conferiu.

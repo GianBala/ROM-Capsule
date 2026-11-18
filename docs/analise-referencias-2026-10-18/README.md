@@ -1,10 +1,10 @@
 # Ferramentas da análise de referências (18/10/2026, ampliadas em 20/10/2026)
 
-Em 20/10/2026 as ferramentas ganharam o teste diferencial **de som** (GBA, Game Boy e Color, DS), as famílias que isolam os defeitos das próprias referências e os resultados "depois" ([conformidade-2026-10-20.md](../conformidade-2026-10-20.md)); os arquivos `*-antes.txt` guardam as medidas de 18/10.
+Em 20/10/2026 as ferramentas ganharam o teste diferencial **de som** (GBA, Game Boy e Color, DS), as famílias que isolam os defeitos das próprias referências e os resultados "depois" (conformidade-2026-10-20.md); os arquivos `*-antes.txt` guardam as medidas de 18/10.
 
 Em 20/10/2026 (segunda revisão) a pasta ganhou os executores de captura de tela e de som, de BOX/POS/VEC_TEST, de tempo da linha e de efeito raster, de temporizadores e novas famílias de 2D e 3D (`run_all.sh`), e a subpasta [cpu/](cpu/README.md) com os diferenciais de CPU, ciclos, DMA, temporizadores, BIOS e E/S dos quatro sistemas.
 
-Executores usados em [../analise-melonds-2026-10-18.md](../analise-melonds-2026-10-18.md) e [../analise-mgba-2026-10-18.md](../analise-mgba-2026-10-18.md). **Não fazem parte do produto**: são diagnóstico.
+Executores usados em ../analise-melonds-2026-10-18.md e ../analise-mgba-2026-10-18.md. **Não fazem parte do produto**: são diagnóstico.
 A ideia é um **teste diferencial**: a mesma sequência de escritas nos registradores de vídeo vai para o emulador de referência e para o nosso motor (rodando uma ROM ociosa, que só gira
 num laço), e as imagens são comparadas. Cada semente é um estado de vídeo diferente (modo, camadas, janelas, mistura, mosaico, sprites; no DS 3D, polígonos, texturas, luzes, névoa...).
 
@@ -20,7 +20,7 @@ MGBA=W/ref MELON=W/melon_ref ./build.sh      # compila os executores em ./bin e 
 ./run_all.sh 60                              # 60 sementes por família; imprime a tabela de vídeo e de som (o resultado de referência está em resultados-fuzz.txt)
 ```
 
-`build.sh` usa o código do projeto em `~/Documents/Code/Pokemon-Native` (`PN=` para outro caminho). Os executores do nosso motor são compilados **direto das fontes** de `systems/*/src`, então medem o que está no repositório.
+`build.sh` usa o código do projeto em `~/Documents/Code/ROM-Capsule` (`PN=` para outro caminho). Os executores do nosso motor são compilados **direto das fontes** de `systems/*/src`, então medem o que está no repositório.
 
 ## Como ler a saída
 

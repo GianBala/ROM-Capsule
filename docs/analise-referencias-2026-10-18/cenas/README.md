@@ -1,7 +1,7 @@
 # Cenas de jogo contra as referências
 
 Scripts que rodam o **mesmo roteiro de entradas** no nosso jogo (sem janela) e na referência (mGBA ou melonDS) e comparam, para cada quadro nosso, o **melhor quadro da referência** numa janela de ±150 (DS, GBA) ou ±120 (Game Boy) quadros.
-Foram feitos para ficar numa pasta `fid/` ao lado de `ref/` (mGBA, com `mref`) e `melon_ref/` (melonDS, com `mref_ds`); veja [../../revisao-fidelidade-2026-10-18/README.md](../../revisao-fidelidade-2026-10-18/README.md) para compilar os executores das referências.
+Foram feitos para ficar numa pasta `fid/` ao lado de `ref/` (mGBA, com `mref`) e `melon_ref/` (melonDS, com `mref_ds`); veja ../../revisao-fidelidade-2026-10-18/README.md para compilar os executores das referências.
 
 | Script | Uso |
 | --- | --- |
@@ -52,4 +52,4 @@ Red, Blue e Yellow agora saem **coloridos** (paleta do Color pelo título); o `c
 
 **Nunca aponte para os saves reais**: sempre uma cópia (`SAVE=`). Rode `make all-games` antes, para o binário ser o do código atual.
 
-Lições do salvar e continuar no DS (21/10/2026, [conformidade-2026-10-21.md](../../conformidade-2026-10-21.md#salvar-no-jogo-e-continuar-nos-jogos-de-ds)): apague o `.sav` de trabalho antes de cada tentativa; rode até o "Saving…" sumir; botões direcionais com 20 quadros e toques de 15 a 20; confira o quadro em que cada menu aparece com **as mesmas entradas** (cada `A` extra muda o resto da linha do tempo); no White 2 o nome com mais de 4 dígitos é recusado.
+Lições do salvar e continuar no DS (21/10/2026, conformidade-2026-10-21.md): apague o `.sav` de trabalho antes de cada tentativa; rode até o "Saving…" sumir; botões direcionais com 20 quadros e toques de 15 a 20; confira o quadro em que cada menu aparece com **as mesmas entradas** (cada `A` extra muda o resto da linha do tempo); no White 2 o nome com mais de 4 dígitos é recusado.

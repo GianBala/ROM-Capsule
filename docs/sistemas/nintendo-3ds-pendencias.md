@@ -289,7 +289,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
   em imagem em blocos 8x8 (o índice passava do fim do buffer; agora o comando é ignorado). Cada um tem teste de regressão e mutação.
   **Falta:** 3DSX (o motor não tem carregador de 3DSX; o item "Programas de teste de terceiros" continua aberto) e o ASan no aplicativo (feito em 5/11/2026 em Linux nos 8 jogos, 1.500 quadros cada, sem nenhum erro).
 - ◐ **P1 – Cobertura de linhas e de ramos** (4/11/2026): **medida** por `systems/3ds/scripts/cobertura.sh` (93% das linhas no conjunto; a tabela por módulo está em [nintendo-3ds.md](nintendo-3ds.md), parágrafo "Cobertura de testes"). **Meta proposta: 90% das linhas por módulo; 15 dos 16 a cumprem.** Abaixo dela só o `ro`, com 87,8% (mensagens do `--trace` e a entrega de símbolos anônimos ao módulo estático). **Falta:** subir o `ro`, cobrir o `main.c` (depende do SDL) e medir com as ROMs reais.
-- ◐ **P1 – Teste de regressão por cena** (4/11/2026): feito por `systems/3ds/scripts/capturas.sh APP DESTINO [BASE]` (`APP` é qualquer binário de jogo de 3DS; as ROMs vêm de `Pokemon-<Jogo>/rom/`
+- ◐ **P1 – Teste de regressão por cena** (4/11/2026): feito por `systems/3ds/scripts/capturas.sh APP DESTINO [BASE]` (`APP` é qualquer binário de jogo de 3DS; as ROMs vêm de `games/Pokemon-<Jogo>/rom/`
   ou de `3ds/`): 1.500 quadros por jogo, sem janela, com `--clock 2026-01-15T12:00` e o A apertado em quadros fixos, três imagens por jogo (quadros 500, 1000 e 1499) e o SHA-256 das 24 imagens. A base
   versionada é [`docs/referencia/SHA256SUMS-3ds`](../referencia/SHA256SUMS-3ds); com `BASE` o script compara e sai com erro se algum hash mudou. **Duas execuções seguidas deram os 24 hashes idênticos** (cada
   uma leva cerca de 6 minutos). **Limites:** só vale na plataforma e no compilador em que foi verificado (Windows, GCC do MinGW-w64; em outra plataforma uma diferença não prova regressão, e a base
@@ -340,7 +340,7 @@ roda em software (por isso o turbo só pula a apresentação, nunca a rasteriza�
   `revisao-fidelidade-*.md`), com evidências guardadas.
 - ☑ **P1 – `docs/defeitos-conhecidos.md` e `docs/limitacoes-e-futuro.md`** (3/11/2026: a seção "Nintendo 3DS" de defeitos conhecidos e a linha do 3DS na tabela de limitações; atualizar a cada mudança). Original: com o que ainda for limitação do 3DS.
 - ◐ **P2 – Política de licença** (5/11/2026): levantamento por busca de texto feito: 8 menções ao Citra/Azahar em 4 arquivos do motor, todas descrevendo comportamento medido; nenhum comentário diz "medido no
-  aparelho" (detalhes em [nintendo-3ds.md](nintendo-3ds.md#licença-e-conteúdo-proibido-levantamento-de-5112026)). **Falta:** o projeto ainda não tem `LICENSE` e uma pessoa precisa revisar a origem de cada trecho.
+  aparelho" (detalhes em [nintendo-3ds.md](nintendo-3ds.md#licença-e-conteúdo-proibido-levantamento-de-5112026)). **Falta:** uma pessoa precisa revisar a origem de cada trecho (o projeto tem licença GPL-3.0 ou posterior desde 17/11/2026).
 - ◐ **P2 – Legal** (5/11/2026): **conferido por busca de texto:** nenhuma ROM, chave, firmware, fonte da Nintendo, captura ou áudio no que o git versiona; o motor recusa imagem criptografada; a pasta `3ds/`
   continua no `.gitignore` (e `git check-ignore` confirma). **Falta:** revisão jurídica, que não é coisa de código.
 

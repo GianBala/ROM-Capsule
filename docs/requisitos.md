@@ -88,7 +88,7 @@ O núcleo reproduz o hardware o bastante para rodar o jogo sem boot ROM, com tem
 
 | ID | Requisito | Valor ou critério |
 | --- | --- | --- |
-| PKG-01 | Saída | `Pokemon-<Jogo>/dist/<APPIMAGE>`, executável, com a ROM dentro (2 a 137 MiB) |
+| PKG-01 | Saída | `games/Pokemon-<Jogo>/dist/<APPIMAGE>`, executável, com a ROM dentro (2 a 137 MiB) |
 | PKG-02 | Conteúdo do AppDir | `usr/bin/<binário>`, `usr/lib/libSDL2-2.0.so.0` (via `ldd`), `usr/share/<binário>/rom.<ext>`, `<binário>.png`, `<binário>.desktop`, `AppRun` |
 | PKG-03 | AppRun | `LD_LIBRARY_PATH` da SDL embutida; integra com o desktop; cria a pasta de dados; executa `<binário> <rom> --save <dados>/<ID>.sav "$@"`; `--integrate` só integra |
 | PKG-04 | Integração com o desktop | idempotente, exige `$APPIMAGE`: ícone em `hicolor/256x256/apps/<ID>.png`, `<ID>.desktop` (com a ação "Abrir perfil 2"), `touch` em `hicolor`, `metadata::custom-icon` |

@@ -13,7 +13,7 @@ Ferramentas que provam que uma mudança só de desempenho no motor do DS (`syste
 
 ```sh
 make GAME=HeartGold build                       # gera build/gen/HeartGold/game.h (e precisa das ROMs em Pokemon-<Jogo>/rom/)
-mkdir -p build/equiv-ds/base && git archive f79868c systems/nds | tar -x -C build/equiv-ds/base   # o código de ANTES
+mkdir -p build/equiv-ds/base && git archive e64ae9d systems/nds | tar -x -C build/equiv-ds/base   # o código de ANTES
 docs/analise-referencias-2026-10-18/equivalencia-ds/comparar.sh build/equiv-ds/base/systems/nds/src systems/nds/src 6000 -O2 -O3
 docs/analise-referencias-2026-10-18/equivalencia-ds/provas/provas.sh build/equiv-ds/base/systems/nds/src
 ```
@@ -32,5 +32,5 @@ foram os mesmos em **todos** os quadros, não só em três capturas.
 **Limite conhecido:** nos 6000 quadros de abertura dos 9 jogos nenhum usa janela do 2D (a cobertura medida deu `com_janela=0`); a máscara de janela só é exercitada pela prova 4. E o corpus é a
 abertura e o começo do jogo, não uma partida longa.
 
-As provas 3 e 4 dependem do código de antes (commit `f79868c`) e foram escritas para esta mudança: numa próxima otimização das mesmas funções, extraia de novo o "antigo" do commit
+As provas 3 e 4 dependem do código de antes (commit `e64ae9d`) e foram escritas para esta mudança: numa próxima otimização das mesmas funções, extraia de novo o "antigo" do commit
 que valer como ponto de partida.

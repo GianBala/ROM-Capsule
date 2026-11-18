@@ -252,7 +252,7 @@ primeira barreira; conferir 0x147 contra o motor de destino evita a recusa só d
 ## E. Atalhos
 
 **Ponto de atenção principal.** O `integrate_shortcut` do `common/src/winpack.c:161-169` **apaga, a cada execução**, `<Nome>.lnk`, `<Nome> (perfil 2).lnk` e `<Nome> (troca).lnk` em
-`%APPDATA%\Microsoft\Windows\Start Menu\Programs\`. Isso foi decisão do dono (commit `fdfc9a3`). Um atalho criado nessa raiz sumiria na primeira execução. Solução: o launcher cria
+`%APPDATA%\Microsoft\Windows\Start Menu\Programs\`. Isso foi decisão do dono (commit `276008b`). Um atalho criado nessa raiz sumiria na primeira execução. Solução: o launcher cria
 o atalho em **`Programs\ROM Capsule\<Nome>.lnk`** (subpasta que o `winpack.c` não toca) e grava os exes com `NO_SIDE_LNK`. Isso reintroduz no menu Iniciar algo que o dono
 removeu, agora como opção desmarcável: precisa da confirmação dele (K.5).
 

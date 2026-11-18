@@ -1,6 +1,6 @@
 #!/bin/bash
 # provas.sh FONTES_BASE : as quatro provas da mudança de desempenho do DS de 13/11/2026 (docs/desempenho-do-ds-2026-11-13.md). FONTES_BASE é uma cópia do systems/nds/src de ANTES da
-# mudança (commit f79868c): git archive f79868c systems/nds | tar -x -C build/equiv-ds/base. O código NOVO é o systems/nds/src do working tree. Rode da raiz ou de qualquer lugar.
+# mudança (commit e64ae9d): git archive e64ae9d systems/nds | tar -x -C build/equiv-ds/base. O código NOVO é o systems/nds/src do working tree. Rode da raiz ou de qualquer lugar.
 #   1) o guarda ((op >> 25) & 7) == 0 de arm_exec escolhe o mesmo ramo que a cadeia antiga nas 2^32 instruções, no ARM9 e no ARM7 (força bruta)
 #   2) composite() devolve c1 para qualquer combinação quando (bldcnt & 0x3F3F) == 0
 #   3) draw_text novo x antigo em milhões de linhas aleatórias

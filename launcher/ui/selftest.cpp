@@ -609,7 +609,7 @@ void run_shots(const std::string &root, const std::string &out) {
 #ifdef _WIN32
       app.set_folder(red, "C:\\Program Files\\ROM Capsule");
 #else
-      app.set_folder(red, "/opt/pokemon-native");
+      app.set_folder(red, "/opt/rom-capsule");
 #endif
       app.refresh_pathcheck(app.games[(size_t)red], g_now, true);
       shot(gx, app, view, out, "13-pasta-invalida.png");

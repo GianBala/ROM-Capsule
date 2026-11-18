@@ -95,11 +95,11 @@ Diferenças do plano: a fonte começou como a DejaVu Sans embutida e hoje é a d
 **Não verificado na F6:** uma pessoa usando a janela de verdade com o mouse (o roteiro da seção J; as injeções acima ficam dentro do processo), Windows com escala acima de 100% e vários monitores, o foco e o teclado com um leitor de tela (a ImGui não tem; fica documentado), Wayland, o portal XDG e o
 zenity de verdade (só o plano B quando falham), e o Jogar com um motor de verdade abrindo a janela do jogo.
 
-**F7.** O que se entrega: `build/launcher/PokemonNativeLauncher.exe` (Windows) e `build/launcher/PokemonNativeLauncher-x86_64.AppImage` (Linux), cada um com o `.sha256` ao lado. **Windows:** `launcher/assets/launcher.rc`, `launcher.manifest` e `launcher.ico` viram um `.o` pelo `windres`
+**F7.** O que se entrega: `build/launcher/RomCapsuleLauncher.exe` (Windows) e `build/launcher/RomCapsuleLauncher-x86_64.AppImage` (Linux), cada um com o `.sha256` ao lado. **Windows:** `launcher/assets/launcher.rc`, `launcher.manifest` e `launcher.ico` viram um `.o` pelo `windres`
 (no MSYS2) e entram no link: o ícone, as informações da versão (`1.0.0.0`, português do Brasil, o que o Explorador e o SmartScreen mostram) e o manifesto (`asInvoker`, UTF-8, DPI por monitor v2, caminhos longos). Conferido no próprio Windows (`VersionInfo`, ícone, bytes do
 manifesto no arquivo) e o `.exe` copiado sozinho para uma pasta vazia abre, desenha e sai com 0, sem deixar nada ao lado além do `launcher.ini` no `%APPDATA%`; importa só DLLs do sistema (ADVAPI32, GDI32, IMM32, KERNEL32, msvcrt, ole32, SETUPAPI, SHELL32, USER32, VERSION, WINMM), 12,7 MB.
 **Linux:** `launcher/scripts/appimage.sh` (appimagetool 1.9.1, o mesmo SHA-256 do `common/scripts/appimage.sh`), 7,8 MB, e **a mesma montagem duas vezes dá o mesmo SHA-256**. Rodou no Ubuntu 24.04 do WSL (glibc 2.39, **sem `libfuse2`**) direto, com `--appimage-extract-and-run`, e o autoteste de
-dentro do AppImage deu 108 verificações, 0 falhas (outra distro e outra glibc que a do contêiner de build, Ubuntu 20.04). O `.desktop` leva `StartupWMClass=pokemon-native-launcher`, que o launcher declara (`SDL_HINT_APP_ID`) como classe da janela no X11 e app_id no Wayland. O `launcher/Makefile` agora faz
+dentro do AppImage deu 108 verificações, 0 falhas (outra distro e outra glibc que a do contêiner de build, Ubuntu 20.04). O `.desktop` leva `StartupWMClass=rom-capsule-launcher`, que o launcher declara (`SDL_HINT_APP_ID`) como classe da janela no X11 e app_id no Wayland. O `launcher/Makefile` agora faz
 sozinho o que faltava à mão (a SDL3 estática, na primeira vez, e o bloco de motores, quando um motor muda), gera `version.h` (a versão da release, `1.0`, e a identificação da compilação, que só aparece na janela "Sobre") e tem `pacote`, `windows` e `appimage`; a raiz delega `launcher-pacote`, `launcher-windows` e `launcher-appimage`
 (cada um só vale na sua plataforma e o outro diz isso). **CI:** o `common/scripts/ci.sh` ganhou a etapa `launcher` (`launcher-nucleo`, `launcher-motores`, `launcher-interface` e, com `CI_LAUNCHER_PACOTE=1`, `launcher-pacote`; `CI_SEM_LAUNCHER=1` pula): **TUDO OK no contêiner Linux e no MSYS2**.
 Diferença do plano: a cross-compilação para Windows no contêiner **não foi feita** (o contêiner não tem MinGW e o `windows.sh` nunca foi verificado fora do Windows); o `.exe` sai do MSYS2, e o AppImage do contêiner. Sem assinatura de código (decisão K.6) e sem UPX nem ofuscação; o texto sobre SmartScreen e antivírus fica na F8.
@@ -276,7 +276,7 @@ para um AppImage e oferece "assumir o atalho".
 | --- | --- | --- |
 | Saves e `settings.cfg` | Windows: `%APPDATA%\<DIR>\`; Linux: `~/.local/share/<DIR>/` | `<E>/<DIR>/` |
 | ROM extraída | Windows: `%LOCALAPPDATA%\<DIR>\rom-<id>.<ext>`; Linux: `~/.local/share/<DIR>/rom-<id>.<ext>` | `<E>/<DIR>/rom-<id>.<ext>` |
-| Executável montado | (K.2) Windows: `%LOCALAPPDATA%\ROM-Capsule\jogos\PokemonRed.exe`; Linux: `~/.local/share/pokemon-native/jogos/PokemonRed` | `<E>/<DIR>/PokemonRed(.exe)` com `data_dir="."` → **pasta portátil** |
+| Executável montado | (K.2) Windows: `%LOCALAPPDATA%\ROM-Capsule\games\PokemonRed.exe`; Linux: `~/.local/share/rom-capsule/games/PokemonRed` | `<E>/<DIR>/PokemonRed(.exe)` com `data_dir="."` → **pasta portátil** |
 | Trava do save | `<sav>.lock` ao lado do save (já é assim) | idem |
 
 O subdiretório `<DIR>` é obrigatório: o `ensure_rom` (`winpack.c:112-122`) apaga todo `rom-*` da pasta, então duas pastas de jogo iguais apagariam a ROM uma da outra. O `pack.c`
@@ -290,7 +290,7 @@ perfis seguem `profile_path` (`<ID>-perfilN.sav`).
 `<ID>.sav`, `<ID>-perfil[2-4].sav` e `settings.cfg`; (3) se o destino já tiver saves, perguntar (manter ou substituir, guardando `.bak-AAAAMMDD`); (4) recriar a build e os atalhos;
 (5) os arquivos antigos ficam, com um link "Ver pasta antiga" (abre o explorador nela); a ROM extraída antiga é apagada.
 
-**Estado do launcher:** Windows `%APPDATA%\pokemon-native-launcher\launcher.ini`; Linux `${XDG_CONFIG_HOME:-~/.config}/pokemon-native-launcher/launcher.ini`. Uma seção por jogo:
+**Estado do launcher:** Windows `%APPDATA%\rom-capsule-launcher\launcher.ini`; Linux `${XDG_CONFIG_HOME:-~/.config}/rom-capsule-launcher/launcher.ini`. Uma seção por jogo:
 `rom_origem`, `rom_sha1`, `rom_sha256`, `rom_veredito`, `modo_dados`, `pasta`, `atalho_desktop`, `atalho_menu`, `lnk_criados[]`, `exe`, `motor_sha256`, `construido_em`, `ultimo_perfil`.
 Gravação atômica; **nunca** guarda a ROM. **Escolher outra ROM com a build pronta:** o estado vira "ROM nova: build desatualizada"; "Criar build" sobrescreve o exe (falha se o
 jogo estiver aberto); o `id` novo faz o motor extrair `rom-<idnovo>` e apagar a antiga; os saves não mudam.
@@ -318,7 +318,7 @@ Etapas de CONSTRUINDO (numa thread, cancelamento entre blocos de 1 MiB): "Prepar
 aberto fica desabilitado; a trava do motor (`busy_message`) continua sendo a garantia. **Remover:** apaga exe, atalhos e ROM extraída; "Também apagar os saves" é segunda caixa,
 desmarcada, com confirmação digitada. **Explorar arquivos** (botão no passo 2, ao lado de "Procurar…"; habilitado quando há build, desabilitado antes): abre o explorador do sistema, numa nova janela, na pasta de dados do
 jogo (`%APPDATA%\<DIR>` ou `~/.local/share/<DIR>` no caminho padrão; `<E>/<DIR>` no escolhido), onde ficam os saves por perfil e o `settings.cfg`. No caminho escolhido a pasta também tem
-o executável e a ROM extraída; no padrão do Windows a ROM extraída fica em `%LOCALAPPDATA%\<DIR>` e o executável em `%LOCALAPPDATA%\ROM-Capsule\jogos\`, fora dessa pasta (K.11).
+o executável e a ROM extraída; no padrão do Windows a ROM extraída fica em `%LOCALAPPDATA%\<DIR>` e o executável em `%LOCALAPPDATA%\ROM-Capsule\games\`, fora dessa pasta (K.11).
 Se a pasta ainda não existir, o launcher a cria antes de abrir. Windows: `ShellExecuteW(L"explore", pasta)`; Linux: `SDL_OpenURL("file:///…")` (`xdg-open`), com `gio open` como reserva.
 
 ---
@@ -342,8 +342,8 @@ common/src/    packfmt.h (novo), pack.c (novo), winpack.c (reduzido), linuxpack.
 | --- | --- |
 | `stubs-windows` / `stubs-linux` | `build-win` / `build-linux` dos `GAMES_PKG` |
 | `launcher-catalog` | catálogo e ícones |
-| `launcher-windows` | `build/launcher/PokemonNativeLauncher.exe` |
-| `launcher-appimage` | `build/launcher/PokemonNativeLauncher-x86_64.AppImage` |
+| `launcher-windows` | `build/launcher/RomCapsuleLauncher.exe` |
+| `launcher-appimage` | `build/launcher/RomCapsuleLauncher-x86_64.AppImage` |
 | `launcher-test` / `launcher-equiv` | testes do núcleo / comparação byte a byte com o `windows.sh` |
 
 Ordem de build: motores → `pack-stubs` → catálogo → launcher (quem ganha um `game.conf` novo é o próprio laço `$(GAMES)`). CI: contêiner Ubuntu 20.04 faz a cross-compilação para
@@ -394,7 +394,7 @@ grade, Enter, Ctrl+O (ROM), Ctrl+B (build), 1 a 4 (perfil), Ctrl+F (buscar), Esc
 | # | Decisão ou risco | Recomendação (padrão) |
 | --- | --- | --- |
 | 1 | Formato da saída no Linux: ELF único (sem FUSE) vs AppImage de verdade | **ELF único `PokemonRed`, sem extensão**; o launcher continua `.AppImage` |
-| 2 | Onde fica o executável montado no modo padrão | `%LOCALAPPDATA%\ROM-Capsule\jogos\` e `~/.local/share/pokemon-native/jogos/`; no modo escolhido, dentro de `<E>/<DIR>/` (portátil) |
+| 2 | Onde fica o executável montado no modo padrão | `%LOCALAPPDATA%\ROM-Capsule\games\` e `~/.local/share/rom-capsule/games/`; no modo escolhido, dentro de `<E>/<DIR>/` (portátil) |
 | 3 | ROM de outra região ou revisão | **Permitir com aviso**; bloquear só outro jogo, outro sistema, danificada ou criptografada |
 | 4 | Jogos de 3DS | **Visíveis, desabilitados, "Em breve"**; motores fora do launcher (`LAUNCHER_3DS=1` só para desenvolvimento) |
 | 5 | Atalho no menu Iniciar (o dono tinha removido) | Oferecer, **desmarcado por padrão**, na subpasta `ROM Capsule`; exes com `NO_SIDE_LNK` |

@@ -1,6 +1,6 @@
 #pragma once
-/* O catálogo de jogos do launcher. Não é escrito à mão: launcher/tools/gen-catalog.py o gera (build/launcher/catalog.c) a partir dos Pokemon-*\/game.conf,
- * então uma pasta Pokemon-<Jogo> nova com o game.conf completo aparece no launcher na próxima compilação. */
+/* O catálogo de jogos do launcher. Não é escrito à mão: launcher/tools/gen-catalog.py o gera (build/launcher/catalog.c) a partir dos game.conf de games/Pokemon-<Jogo>,
+ * então uma pasta nova em games/ com o game.conf completo aparece no launcher na próxima compilação. */
 
 typedef struct {
   const char *key;         /* "Red": a pasta é Pokemon-Red */

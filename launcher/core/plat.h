@@ -11,4 +11,6 @@ int pkn_replace(const char *tmp_path, const char *dst_path); /* renomeia tmp por
 int pkn_make_executable(const char *utf8_path);             /* Linux/macOS: chmod 755 (o fopen cria 644 e o jogo não abriria); Windows: não faz nada; 0 ok, -1 erro */
 int pkn_file_mtime(const char *utf8_path, int64_t *unix_time); /* data da última gravação, em segundos desde 1970; 0 ok, -1 erro */
 int pkn_copy_file(const char *src, const char *dst);          /* copia para dst.tmp e troca; não preserva a data; 0 ok, -1 erro */
+int pkn_is_dir(const char *utf8_path);                         /* 1 se é uma pasta que existe */
+int pkn_rmdir(const char *utf8_dir);                           /* apaga a pasta SÓ se estiver vazia (nunca o que há dentro); 0 ok, -1 não apagou (não estava vazia ou não existe) */
 int pkn_mkdir_p(const char *utf8_dir);                      /* cria a pasta e as que faltam acima dela; 0 ok (já existia também), -1 erro */

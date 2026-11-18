@@ -8,6 +8,7 @@
 #endif
 
 #include "../../common/src/packrun.h"
+#include "../core/assets.h"
 #include "../core/catalog.h"
 #include "../core/hash.h"
 #include "../core/pack.h"
@@ -285,7 +286,7 @@ static void test_cancelar_e_progresso(void) {
 static void test_utf8(void) {
   char err[256], dir[2200];
   PknBuildResult r;
-  snprintf(dir, sizeof dir, "%s/Pokémon Native/ação", T);
+  snprintf(dir, sizeof dir, "%s/ROM Capsule/ação", T);
   CHECK(pkn_mkdir_p(dir) == 0);
   CHECK(pkn_mkdir_p(dir) == 0); /* de novo: já existe */
   static uint8_t d[3000];
@@ -312,6 +313,8 @@ static void test_utf8(void) {
 #define TSEP '/'
 #endif
 static char *junta(char *out, size_t n, const char *dir, const char *nome) { snprintf(out, n, "%s%c%s", dir, TSEP, nome); return out; }
+/* o mesmo com as entradas limitadas: o gcc prova que cabe em 2048 e não avisa de truncamento a cada encadeamento de pastas */
+static char *jnt(char *out, size_t n, const char *dir, const char *nome) { snprintf(out, n, "%.1000s%c%.200s", dir, TSEP, nome); return out; }
 
 static char **g_av_ultimo; /* o argv que o pack_run alocou por último: vale até a próxima chamada */
 static int run_pack(const PackEnv *env, int *ac, char ***av, PknPackInfo *info, char *err, size_t en) {
@@ -324,7 +327,7 @@ static int run_pack(const PackEnv *env, int *ac, char ***av, PknPackInfo *info, 
 
 static void test_pack_run(void) {
   enum { SN = 2000, RN = 70000 };
-  static uint8_t stub[SN], rom[RN], rom2[RN], marca[RN];
+  static uint8_t stub[SN], rom[RN], rom2[RN];
   fill(stub, SN, 21); fill(rom, RN, 22); fill(rom2, RN, 23);
   char motor[1024], a_gb[1024], b_gb[1024], exe[1024], dd[1024], rd[1024], cd[1024], pd[600], err[512], p1[2048], p2[2048], rn[64];
   snprintf(motor, sizeof motor, "%s/pr-motor.exe", T);
@@ -336,78 +339,78 @@ static void test_pack_run(void) {
   PknPackInfo info;
   CHECK(pack_peek(motor, &info, err, sizeof err) == PKN_TRAILER_NONE); /* o motor sem ROM: executável de desenvolvimento */
 
-  /* v1, caminho padrão: a ROM sai para a pasta da ROM e o save vai para a pasta de dados */
+  /* v1, caminho padrão: nada se extrai (a ROM fica onde está, dentro do executável); o motor recebe o próprio executável, o deslocamento e o tamanho, e o save vai para a pasta de dados */
   PknBuildResult r;
   snprintf(exe, sizeof exe, "%s/pr-v1.exe", T);
   PknBuildOpts o = opts(motor, a_gb, "gb", exe, 1);
   CHECK(pkn_build(&o, &r, err, sizeof err) == PKN_OK);
-  PackEnv env = {exe, dd, rd, "pokemon-red"};
+  PackEnv env = {exe, dd, rd, "pokemon-red", NULL};
   char *av0[] = {"prog", "--scale", "2", NULL};
   int ac = 3;
   char **av = av0;
   CHECK(run_pack(&env, &ac, &av, &info, err, sizeof err) == 0);
-  snprintf(rn, sizeof rn, "rom-%s.gb", r.id);
-  char romp[2048], savp[2048];
-  junta(romp, sizeof romp, rd, rn);
+  char savp[2048], off[32], tam[32];
   junta(savp, sizeof savp, dd, "pokemon-red.sav");
-  CHECK(ac == 6 && !strcmp(av[0], "prog") && !strcmp(av[1], romp) && !strcmp(av[2], "--save") && !strcmp(av[3], savp) && !strcmp(av[4], "--scale") && !strcmp(av[5], "2") && !av[6]);
-  CHECK(info.version == 1 && info.rom_size == RN && info.flags == 0);
-  size_t n;
-  uint8_t *x = read_file(romp, &n);
-  CHECK(x && n == RN && !memcmp(x, rom, RN));
-  free(x);
-  write_file(junta(p1, sizeof p1, dd, "teste"), stub, 1); /* a pasta de dados foi criada */
-  CHECK(existe(p1));
-
-  /* segunda execução: só confere o tamanho (a ROM extraída, mesmo alterada, não é extraída de novo) */
-  memcpy(marca, rom, RN); marca[100] ^= 0xFF;
-  write_file(romp, marca, RN);
+  snprintf(off, sizeof off, "%d", SN); /* a ROM começa onde o motor termina */
+  snprintf(tam, sizeof tam, "%d", RN);
+  CHECK(ac == 10 && !strcmp(av[0], "prog") && !strcmp(av[1], exe) && !strcmp(av[2], "--rom-offset") && !strcmp(av[3], off) && !strcmp(av[4], "--rom-size") && !strcmp(av[5], tam) &&
+        !strcmp(av[6], "--save") && !strcmp(av[7], savp) && !strcmp(av[8], "--scale") && !strcmp(av[9], "2") && !av[10]);
+  CHECK(info.version == 1 && info.rom_size == RN && info.rom_offset == SN && info.flags == 0);
+  CHECK(pkn_is_dir(dd) && !pkn_is_dir(rd)); /* a pasta de dados nasce; a da ROM extraída nunca mais */
   char *av1[] = {"prog", NULL};
   ac = 1; av = av1;
-  CHECK(run_pack(&env, &ac, &av, NULL, err, sizeof err) == 0 && ac == 4); /* prog, ROM, --save, save */
-  x = read_file(romp, &n);
-  CHECK(x && !memcmp(x, marca, RN));
-  free(x);
+  CHECK(run_pack(&env, &ac, &av, NULL, err, sizeof err) == 0 && ac == 8); /* prog, exe, --rom-offset, N, --rom-size, M, --save, save */
 
-  /* ROMs de versões anteriores somem; outros arquivos da pasta ficam */
+  /* o que as versões anteriores extraíram sai (era uma cópia a mais no disco); outros arquivos da pasta ficam */
+  PackEnv envn = {exe, dd, rd, "pokemon-red", "Pok\xC3\xA9mon Red"};
+  CHECK(pkn_mkdir_p(rd) == 0);
   write_file(junta(p1, sizeof p1, rd, "rom-antigo.gb"), stub, 10);
   write_file(junta(p2, sizeof p2, rd, "outra.txt"), stub, 10);
+  char nomeada[2048], marcador[2048];
+  junta(nomeada, sizeof nomeada, rd, "Pok\xC3\xA9mon Red.gb");
+  junta(marcador, sizeof marcador, rd, ".rom-id");
+  write_file(nomeada, rom, RN);
+  write_file(marcador, (const uint8_t *)"abc", 3);
   ac = 1; av = av1;
-  CHECK(run_pack(&env, &ac, &av, NULL, err, sizeof err) == 0);
-  CHECK(!existe(p1) && existe(p2));
+  CHECK(run_pack(&envn, &ac, &av, NULL, err, sizeof err) == 0);
+  CHECK(!existe(p1) && !existe(nomeada) && !existe(marcador) && existe(p2));
+  /* uma ROM com o nome do jogo mas sem o marcador não é nossa: fica */
+  write_file(nomeada, rom, RN);
+  ac = 1; av = av1;
+  CHECK(run_pack(&envn, &ac, &av, NULL, err, sizeof err) == 0 && existe(nomeada));
 
-  /* outra ROM = outro id = arquivo novo, e o anterior é apagado */
+  /* outra ROM = outro id, e continua sem extrair nada */
   char exe_b[1024];
   snprintf(exe_b, sizeof exe_b, "%s/pr-v1b.exe", T);
   PknBuildResult rb;
   o = opts(motor, b_gb, "gb", exe_b, 1);
   CHECK(pkn_build(&o, &rb, err, sizeof err) == PKN_OK && strcmp(rb.id, r.id) != 0);
-  PackEnv envb = {exe_b, dd, rd, "pokemon-red"};
+  PackEnv envb = {exe_b, dd, rd, "pokemon-red", NULL};
   ac = 1; av = av1;
-  CHECK(run_pack(&envb, &ac, &av, NULL, err, sizeof err) == 0);
-  char rnb[64];
-  snprintf(rnb, sizeof rnb, "rom-%s.gb", rb.id);
-  CHECK(existe(junta(p1, sizeof p1, rd, rnb)) && !existe(romp));
+  CHECK(run_pack(&envb, &ac, &av, NULL, err, sizeof err) == 0 && ac == 8 && !strcmp(av[1], exe_b));
+  snprintf(rn, sizeof rn, "rom-%s.gb", rb.id);
+  CHECK(!existe(junta(p1, sizeof p1, rd, rn)));
 
-  /* v2 com pasta escolhida (com acento): a ROM, o save e o settings.cfg ficam juntos, e o caminho padrão não é usado */
-  snprintf(cd, sizeof cd, "%s/custom/Pokémon Native/pokered-native/", T); /* a barra no fim é aceita */
+  /* v2 com pasta escolhida (com acento): o save e o settings.cfg ficam juntos, e o caminho padrão não é usado */
+  snprintf(cd, sizeof cd, "%s/custom/ROM Capsule/pokered-native/", T); /* a barra no fim é aceita */
   char cd_limpo[1024];
-  snprintf(cd_limpo, sizeof cd_limpo, "%s/custom/Pokémon Native/pokered-native", T);
+  snprintf(cd_limpo, sizeof cd_limpo, "%s/custom/ROM Capsule/pokered-native", T);
   char exe2[1024];
   snprintf(exe2, sizeof exe2, "%s/pr-v2.exe", T);
   o = opts(motor, a_gb, "gb", exe2, 2);
   o.data_dir = cd; o.flags = PKN_FLAG_NO_SIDE_LNK;
   CHECK(pkn_build(&o, &r, err, sizeof err) == PKN_OK);
-  PackEnv env2 = {exe2, "", "", "pokemon-red"}; /* sem pastas padrão: se tentasse usá-las, falharia */
+  PackEnv env2 = {exe2, "", "", "pokemon-red", NULL}; /* sem pastas padrão: se tentasse usá-las, falharia */
   ac = 1; av = av1;
   CHECK(run_pack(&env2, &ac, &av, &info, err, sizeof err) == 0);
-  snprintf(rn, sizeof rn, "rom-%s.gb", r.id);
-  char c_rom[2048], c_sav[2048], c_cfg[2048];
-  junta(c_rom, sizeof c_rom, cd_limpo, rn);
+  char c_sav[2048], c_cfg[2048];
   junta(c_sav, sizeof c_sav, cd_limpo, "pokemon-red.sav");
   junta(c_cfg, sizeof c_cfg, cd_limpo, "settings.cfg");
-  CHECK(ac == 6 && !strcmp(av[1], c_rom) && !strcmp(av[2], "--save") && !strcmp(av[3], c_sav) && !strcmp(av[4], "--config") && !strcmp(av[5], c_cfg) && !av[6]);
-  CHECK(info.version == 2 && info.flags == PKN_FLAG_NO_SIDE_LNK && existe(c_rom));
+  CHECK(ac == 10 && !strcmp(av[1], exe2) && !strcmp(av[2], "--rom-offset") && !strcmp(av[3], off) && !strcmp(av[4], "--rom-size") && !strcmp(av[5], tam) && !strcmp(av[6], "--save") &&
+        !strcmp(av[7], c_sav) && !strcmp(av[8], "--config") && !strcmp(av[9], c_cfg) && !av[10]);
+  CHECK(info.version == 2 && info.flags == PKN_FLAG_NO_SIDE_LNK && pkn_is_dir(cd_limpo));
+  snprintf(rn, sizeof rn, "rom-%s.gb", r.id);
+  CHECK(!existe(junta(p1, sizeof p1, cd_limpo, rn))); /* nenhuma ROM extraída ao lado do save */
 
   /* v2 portátil ("."): a pasta do próprio executável */
   snprintf(pd, sizeof pd, "%s/portatil", T);
@@ -417,13 +420,54 @@ static void test_pack_run(void) {
   o = opts(motor, a_gb, "gb", exe3, 2);
   o.data_dir = ".";
   CHECK(pkn_build(&o, &r, err, sizeof err) == PKN_OK);
-  PackEnv env3 = {exe3, "", "", "pokemon-red"};
+  PackEnv env3 = {exe3, "", "", "pokemon-red", NULL};
   ac = 1; av = av1;
   CHECK(run_pack(&env3, &ac, &av, NULL, err, sizeof err) == 0);
   snprintf(rn, sizeof rn, "rom-%s.gb", r.id);
-  CHECK(existe(junta(p1, sizeof p1, pd, rn)) && !strcmp(av[3], junta(p2, sizeof p2, pd, "pokemon-red.sav")) && !strcmp(av[5], junta(p2, sizeof p2, pd, "settings.cfg")));
+  CHECK(ac == 10 && !strcmp(av[1], exe3) && !strcmp(av[7], junta(p2, sizeof p2, pd, "pokemon-red.sav")) && !strcmp(av[9], junta(p2, sizeof p2, pd, "settings.cfg")) && !existe(junta(p1, sizeof p1, pd, rn)));
 
-  /* 3DS: nada se extrai; o motor recebe o próprio executável, o deslocamento onde a imagem começa e o tamanho dela */
+  /* organizado (flag SUBFOLDERS, modo portátil): saves/ ao lado do settings.cfg e do executável, sem rom/ (a ROM não se extrai); as outras flags não mexem nisto */
+  char pd2[2048], exe6[2048], sd[2048], rdd[2048], p3[2048];
+  snprintf(pd2, sizeof pd2, "%s/organizado/Pok\xC3\xA9mon Red", T);
+  CHECK(pkn_mkdir_p(pd2) == 0);
+  snprintf(exe6, sizeof exe6, "%.1000s/PokemonRed.exe", pd2);
+  o = opts(motor, a_gb, "gb", exe6, 2);
+  o.data_dir = ".";
+  o.flags = PKN_FLAG_SUBFOLDERS;
+  CHECK(pkn_build(&o, &r, err, sizeof err) == PKN_OK);
+  PackEnv env6 = {exe6, "", "", "pokemon-red", "Pok\xC3\xA9mon Red"};
+  jnt(sd, sizeof sd, pd2, "saves");
+  jnt(rdd, sizeof rdd, pd2, "rom");
+  /* uma pasta rom/ de uma versão anterior (a ROM com o nome do jogo e o marcador) é limpa, e a pasta some quando fica vazia */
+  CHECK(pkn_mkdir_p(rdd) == 0);
+  write_file(jnt(p1, sizeof p1, rdd, "Pok\xC3\xA9mon Red.gb"), rom, RN);
+  write_file(jnt(p2, sizeof p2, rdd, ".rom-id"), (const uint8_t *)"abc", 3);
+  write_file(jnt(p3, sizeof p3, pd2, "rom-intocada.gb"), (const uint8_t *)"x", 1); /* fora de rom/: não é da conta dele */
+  ac = 1; av = av1;
+  CHECK(run_pack(&env6, &ac, &av, &info, err, sizeof err) == 0 && info.flags == PKN_FLAG_SUBFOLDERS);
+  CHECK(ac == 10 && !strcmp(av[1], exe6) && !strcmp(av[3], off) && !strcmp(av[5], tam) && !strcmp(av[7], jnt(p2, sizeof p2, sd, "pokemon-red.sav")) && !strcmp(av[9], jnt(p2, sizeof p2, pd2, "settings.cfg")));
+  CHECK(pkn_is_dir(sd) && !pkn_is_dir(rdd) && existe(p3)); /* saves/ nasce; rom/ e o que tinha dentro saem */
+  CHECK(!existe(jnt(p1, sizeof p1, rdd, "Pok\xC3\xA9mon Red.gb")) && !existe(jnt(p2, sizeof p2, rdd, ".rom-id")));
+  /* a ROM de uma pasta rom/ com arquivo do usuário dentro não é apagada nem a pasta removida */
+  CHECK(pkn_mkdir_p(rdd) == 0);
+  write_file(jnt(p1, sizeof p1, rdd, "minha-nota.txt"), (const uint8_t *)"x", 1);
+  ac = 1; av = av1;
+  CHECK(run_pack(&env6, &ac, &av, NULL, err, sizeof err) == 0 && existe(p1) && pkn_is_dir(rdd));
+  /* a pasta dos saves não pode ser criada (já existe um arquivo com o nome): erro com mensagem */
+  char pd3[2048], exe7[2048];
+  snprintf(pd3, sizeof pd3, "%s/organizado/bloqueado", T);
+  CHECK(pkn_mkdir_p(pd3) == 0);
+  write_file(jnt(p2, sizeof p2, pd3, "saves"), (const uint8_t *)"x", 1);
+  snprintf(exe7, sizeof exe7, "%.1000s/PokemonRed.exe", pd3);
+  o = opts(motor, a_gb, "gb", exe7, 2);
+  o.data_dir = ".";
+  o.flags = PKN_FLAG_SUBFOLDERS;
+  CHECK(pkn_build(&o, &r, err, sizeof err) == PKN_OK);
+  PackEnv env7 = {exe7, "", "", "pokemon-red", NULL};
+  ac = 1; av = av1;
+  CHECK(run_pack(&env7, &ac, &av, NULL, err, sizeof err) == -1 && strstr(err, "saves") && ac == 1 && av == av1);
+
+  /* 3DS: o motor recebe o próprio executável, o deslocamento onde a imagem começa e o tamanho dela (a mesma regra dos outros sistemas) */
   enum { IMG = 60000 };
   static uint8_t img[IMG];
   fill(img, sizeof img, 24);
@@ -435,7 +479,7 @@ static void test_pack_run(void) {
   write_file(x3ds, img, sizeof img);
   o = opts(motor, x3ds, "3ds", exe4, 2);
   CHECK(pkn_build(&o, &r, err, sizeof err) == PKN_OK);
-  PackEnv env4 = {exe4, dd, rd, "pokemon-x"};
+  PackEnv env4 = {exe4, dd, rd, "pokemon-x", NULL};
   ac = 1; av = av1;
   CHECK(run_pack(&env4, &ac, &av, &info, err, sizeof err) == 0);
   CHECK(ac == 8 && !strcmp(av[1], exe4) && !strcmp(av[2], "--rom-offset") && !strcmp(av[3], "2000") && !strcmp(av[4], "--rom-size") && !strcmp(av[5], "57344") && !strcmp(av[6], "--save"));
@@ -451,7 +495,7 @@ static void test_pack_run(void) {
   o = opts(motor, a_gb, "gb", exe5, 2);
   o.data_dir = bad;
   CHECK(pkn_build(&o, &r, err, sizeof err) == PKN_OK);
-  PackEnv env5 = {exe5, "", "", "pokemon-red"};
+  PackEnv env5 = {exe5, "", "", "pokemon-red", NULL};
   ac = 1; av = av1;
   CHECK(run_pack(&env5, &ac, &av, NULL, err, sizeof err) == -1 && strstr(err, "criar") && ac == 1 && av == av1);
   free(g_av_ultimo);
@@ -677,9 +721,9 @@ static void test_paths(void) {
   set_env("APPDATA", ro); set_env("LOCALAPPDATA", lo);
   CHECK(pkn_path_default_data_dir("pokered-native", buf, sizeof buf) == 0 && !strcmp(buf, junta(esp, sizeof esp, ro, "pokered-native")));
   CHECK(pkn_path_default_rom_dir("pokered-native", buf, sizeof buf) == 0 && !strcmp(buf, junta(esp, sizeof esp, lo, "pokered-native")));
-  snprintf(esp, sizeof esp, "%s\\Pokemon-Native\\jogos", lo);
+  snprintf(esp, sizeof esp, "%s\\ROM-Capsule\\games", lo);
   CHECK(pkn_path_default_exe_dir(buf, sizeof buf) == 0 && !strcmp(buf, esp));
-  CHECK(pkn_path_launcher_config_dir(buf, sizeof buf) == 0 && !strcmp(buf, junta(esp, sizeof esp, ro, "pokemon-native-launcher")));
+  CHECK(pkn_path_launcher_config_dir(buf, sizeof buf) == 0 && !strcmp(buf, junta(esp, sizeof esp, ro, "rom-capsule-launcher")));
   set_env("APPDATA", NULL);
   CHECK(pkn_path_default_data_dir("x", buf, sizeof buf) == -1); /* sem APPDATA não há como saber */
   set_env("APPDATA", ro);
@@ -688,9 +732,9 @@ static void test_paths(void) {
   snprintf(esp, sizeof esp, "%s/.local/share/pokered-native", hm);
   CHECK(pkn_path_default_data_dir("pokered-native", buf, sizeof buf) == 0 && !strcmp(buf, esp));
   CHECK(pkn_path_default_rom_dir("pokered-native", buf, sizeof buf) == 0 && !strcmp(buf, esp)); /* no Linux a ROM extraída fica junto dos saves */
-  snprintf(esp, sizeof esp, "%s/.local/share/pokemon-native/jogos", hm);
+  snprintf(esp, sizeof esp, "%s/.local/share/rom-capsule/games", hm);
   CHECK(pkn_path_default_exe_dir(buf, sizeof buf) == 0 && !strcmp(buf, esp));
-  snprintf(esp, sizeof esp, "%s/.config/pokemon-native-launcher", hm);
+  snprintf(esp, sizeof esp, "%s/.config/rom-capsule-launcher", hm);
   CHECK(pkn_path_launcher_config_dir(buf, sizeof buf) == 0 && !strcmp(buf, esp));
   set_env("PKN_MENU_DIR", NULL);
   snprintf(esp, sizeof esp, "%s/.local/share/applications", hm);
@@ -728,8 +772,8 @@ static void test_state(void) {
   snprintf(arq, sizeof arq, "%s/f5-estado/pasta nova/launcher.ini", T);
   PknState *s = pkn_state_load(arq); /* o arquivo não existe: estado vazio */
   CHECK(s && !strcmp(pkn_state_get(s, "Red", "pasta", "padrão"), "padrão"));
-  CHECK(pkn_state_set(s, "Red", "pasta", "D:\\Jogos\\Pokémon Native") == 0);
-  CHECK(pkn_state_set(s, "Red", "exe", "D:\\Jogos\\Pokémon Native\\PokemonRed.exe") == 0);
+  CHECK(pkn_state_set(s, "Red", "pasta", "D:\\Jogos\\ROM Capsule") == 0);
+  CHECK(pkn_state_set(s, "Red", "exe", "D:\\Jogos\\ROM Capsule\\PokemonRed.exe") == 0);
   CHECK(pkn_state_set(s, "launcher", "tema", "escuro") == 0);
   CHECK(pkn_state_set(s, "Blue", "pasta", "/home/você/Jogos") == 0);
   CHECK(pkn_state_set(s, "Red", "conta", "a=b=c") == 0);                  /* o valor pode ter "=" */
@@ -739,8 +783,8 @@ static void test_state(void) {
   pkn_state_free(s);
 
   s = pkn_state_load(arq);
-  CHECK(!strcmp(pkn_state_get(s, "Red", "pasta", ""), "D:\\Jogos\\Pokémon Native"));
-  CHECK(!strcmp(pkn_state_get(s, "Red", "exe", ""), "D:\\Jogos\\Pokémon Native\\PokemonRed.exe"));
+  CHECK(!strcmp(pkn_state_get(s, "Red", "pasta", ""), "D:\\Jogos\\ROM Capsule"));
+  CHECK(!strcmp(pkn_state_get(s, "Red", "exe", ""), "D:\\Jogos\\ROM Capsule\\PokemonRed.exe"));
   CHECK(!strcmp(pkn_state_get(s, "Blue", "pasta", ""), "/home/você/Jogos"));
   CHECK(!strcmp(pkn_state_get(s, "launcher", "tema", ""), "escuro"));
   CHECK(!strcmp(pkn_state_get(s, "Red", "conta", ""), "a=b=c"));
@@ -878,6 +922,83 @@ static int spawn_ate_sair(const char *const *args, int *code, char *err, size_t 
   return -2;
 }
 
+static void test_pastas_organizadas(void) {
+  char base[2048], de[2048], para[2048], dsav[2048], dcfg[2048], psav[2048], f[2048], g[2048];
+  snprintf(base, sizeof base, "%s/f7-layout", T);
+  jnt(de, sizeof de, base, "antigo");
+  jnt(para, sizeof para, base, "novo");
+  jnt(psav, sizeof psav, para, "saves");
+  CHECK(pkn_mkdir_p(de) == 0);
+  /* pkn_rmdir: só apaga pasta vazia, nunca o que há dentro */
+  write_file(jnt(f, sizeof f, de, "x.txt"), (const uint8_t *)"x", 1);
+  CHECK(pkn_rmdir(de) == -1 && pkn_is_dir(de) && existe(f));
+  CHECK(pkn_remove(f) == 0 && pkn_rmdir(de) == 0 && !pkn_is_dir(de));
+  CHECK(pkn_rmdir(de) == -1); /* já não existe */
+  CHECK(pkn_mkdir_p(de) == 0);
+  /* migração do layout antigo (tudo na mesma pasta) para o organizado (saves/ à parte) */
+  const char *id = "pokemon-red";
+  char s1[2048], s2[2048], cfg[2048];
+  pkn_profile_save_path(de, id, 1, s1, sizeof s1);
+  pkn_profile_save_path(de, id, 2, s2, sizeof s2);
+  jnt(cfg, sizeof cfg, de, "settings.cfg");
+  uint8_t a1[100], a2[50];
+  memset(a1, 0xA1, sizeof a1);
+  memset(a2, 0xB2, sizeof a2);
+  write_file(s1, a1, sizeof a1);
+  write_file(s2, a2, sizeof a2);
+  write_file(cfg, (const uint8_t *)"cfg", 3);
+  jnt(dsav, sizeof dsav, para, "settings.cfg");
+  PknMigrateResult r;
+  CHECK(pkn_migrate_layout(de, de, psav, para, id, PKN_MIG_SKIP, &r) == 0 && r.copied == 3 && r.conflicts == 0 && r.failed == 0);
+  pkn_profile_save_path(psav, id, 1, f, sizeof f);
+  pkn_profile_save_path(psav, id, 2, g, sizeof g);
+  CHECK(existe(f) && existe(g) && existe(dsav));             /* os saves foram para saves/ e o settings.cfg para a pasta do jogo */
+  CHECK(!existe(jnt(dcfg, sizeof dcfg, para, "pokemon-red.sav")));  /* e nada ficou solto ao lado */
+  CHECK(existe(s1) && existe(s2) && existe(cfg));            /* copiar, nunca mover */
+  /* conflito: o save do destino evoluiu; manter não mexe, substituir guarda .bak */
+  uint8_t c1[100];
+  memset(c1, 0xC3, sizeof c1);
+  write_file(f, c1, sizeof c1);
+  CHECK(pkn_migrate_layout(de, de, psav, para, id, PKN_MIG_SKIP, &r) == 0 && r.copied == 0 && r.conflicts == 3);
+  CHECK(pkn_migrate_layout(de, de, psav, para, id, PKN_MIG_OVERWRITE, &r) == 0 && r.copied == 3 && r.conflicts == 3);
+  {
+    char stamp[16], bak[2300];
+    time_t agora = time(NULL);
+    strftime(stamp, sizeof stamp, "%Y%m%d", localtime(&agora));
+    snprintf(bak, sizeof bak, "%s.bak-%s", f, stamp);
+    uint64_t bs = 0;
+    CHECK(pkn_file_size(bak, &bs) == 0 && bs == sizeof c1); /* a cópia .bak do save substituído */
+  }
+  /* o pkn_migrate_data de sempre (uma pasta só nos dois lados) segue igual */
+  char outra[2048];
+  jnt(outra, sizeof outra, base, "outra");
+  CHECK(pkn_migrate_data(de, outra, id, PKN_MIG_SKIP, &r) == 0 && r.copied == 3);
+  pkn_profile_save_path(outra, id, 1, f, sizeof f);
+  CHECK(existe(f));
+
+  /* o atalho adaptativo dentro da pasta do jogo (PKN_SC_FOLDER): "<Nome>.lnk" no Windows, "<Nome>.desktop" no Linux, com --perfil auto */
+  char gdir[2048], gexe[2048], lnk[2048], alvo[2048], args[256], erro[256];
+  jnt(gdir, sizeof gdir, base, "Pok\xC3\xA9mon Red");
+  jnt(gexe, sizeof gexe, gdir, "PokemonRed.exe");
+  CHECK(pkn_mkdir_p(gdir) == 0);
+  write_file(gexe, (const uint8_t *)"MZ", 2);
+  static const uint8_t png[] = {0x89, 'P', 'N', 'G', 13, 10, 26, 10, 1, 2, 3, 4};
+  PknShortcut sc = {"Pok\xC3\xA9mon Red", "pokemon-red", gexe, "--perfil auto", "Pok\xC3\xA9mon Red", png, sizeof png, gdir};
+#ifdef _WIN32
+  char esperado[2048];
+  snprintf(esperado, sizeof esperado, "%.1000s\\Pok\xC3\xA9mon Red.lnk", gdir);
+#else
+  char esperado[2048];
+  snprintf(esperado, sizeof esperado, "%.1000s/Pok\xC3\xA9mon Red.desktop", gdir);
+#endif
+  CHECK(pkn_shortcut_create(&sc, PKN_SC_FOLDER, lnk, sizeof lnk, erro, sizeof erro) == 0);
+  CHECK(!strcmp(lnk, esperado) && existe(lnk));
+  CHECK(pkn_shortcut_read(lnk, alvo, sizeof alvo, args, sizeof args) == 0 && !strcmp(args, "--perfil auto"));
+  sc.dir = NULL; /* sem a pasta, não há onde pôr */
+  CHECK(pkn_shortcut_create(&sc, PKN_SC_FOLDER, lnk, sizeof lnk, erro, sizeof erro) == -1 && erro[0]);
+  CHECK(pkn_shortcut_remove(esperado) == 0 && !existe(esperado));
+}
+
 static void test_spawn(void) {
   char err[256], eco[1024];
   int code = -1;
@@ -955,10 +1076,10 @@ static void test_shortcuts(void) {
   _fullpath(exe, exe_rel, sizeof exe); /* o launcher sempre passa o caminho absoluto do executável */
 #else
   char resolvido[4096]; /* o realpath da glibc exige PATH_MAX */
-  if (realpath(exe_rel, resolvido)) snprintf(exe, sizeof exe, "%s", resolvido);
+  if (realpath(exe_rel, resolvido)) snprintf(exe, sizeof exe, "%.1000s", resolvido);
 #endif
   static const uint8_t png[] = {0x89, 'P', 'N', 'G', 13, 10, 26, 10, 1, 2, 3, 4};
-  PknShortcut sc = {"Pok\xC3\xA9mon Red", "pokemon-red", exe, "--perfil auto", "Pok\xC3\xA9mon Red rodando nativo", png, sizeof png};
+  PknShortcut sc = {"Pok\xC3\xA9mon Red", "pokemon-red", exe, "--perfil auto", "Pok\xC3\xA9mon Red rodando nativo", png, sizeof png, NULL};
 
   err[0] = 0;
   int src = pkn_shortcut_create(&sc, PKN_SC_DESKTOP, out, sizeof out, err, sizeof err);
@@ -997,6 +1118,153 @@ static void test_shortcuts(void) {
   CHECK(pkn_shortcut_remove(menu_arq) == 0 && !existe(menu_arq));
   set_env("PKN_DESKTOP_DIR", NULL);
   set_env("PKN_MENU_DIR", NULL);
+}
+
+/* ===================== F6: pacote de ícones, validação de pasta e URL de arquivo ===================== */
+
+static size_t monta_assets(uint8_t *b, const char *const *chaves, const char *const *dados, int n) {
+  size_t pos = 16 + 56 * (size_t)n;
+  memcpy(b, "PKNASST1", 8);
+  b[8] = (uint8_t)n; b[9] = b[10] = b[11] = 0; memset(b + 12, 0, 4);
+  size_t corpo = pos;
+  for (int i = 0; i < n; i++) {
+    uint8_t *e = b + 16 + 56 * (size_t)i;
+    memset(e, 0, 56);
+    strncpy((char *)e, chaves[i], 39);
+    size_t len = strlen(dados[i]);
+    for (int k = 0; k < 8; k++) { e[40 + k] = (uint8_t)((uint64_t)corpo >> (8 * k)); e[48 + k] = (uint8_t)((uint64_t)len >> (8 * k)); }
+    memcpy(b + corpo, dados[i], len);
+    corpo += len;
+  }
+  return corpo;
+}
+
+static void test_assets(void) {
+  static uint8_t b[4096];
+  const char *chaves[] = {"Red", "FireRed", "_launcher"}, *dados[] = {"PNG-do-red", "PNG-do-firered!!", "PNG-do-launcher"};
+  size_t n = monta_assets(b, chaves, dados, 3);
+  PknAssets a;
+  char err[200];
+  CHECK(pkn_assets_open(&a, b, n, err, sizeof err) == 0 && a.count == 3);
+  const uint8_t *d;
+  size_t dn;
+  CHECK(pkn_assets_get(&a, "FireRed", &d, &dn) == 0 && dn == 16 && !memcmp(d, "PNG-do-firered!!", 16));
+  CHECK(pkn_assets_get(&a, "_launcher", &d, &dn) == 0 && dn == 15 && !memcmp(d, "PNG-do-launcher", 15));
+  CHECK(pkn_assets_get(&a, "Blue", &d, &dn) == -1 && d == NULL && dn == 0);
+  CHECK(pkn_assets_get(&a, "", &d, &dn) == -1);
+
+  /* blocos inválidos */
+  static uint8_t m[4096];
+  memcpy(m, b, n); m[0] = 'X';
+  CHECK(pkn_assets_open(&a, m, n, err, sizeof err) == -1 && strstr(err, "selo"));
+  memcpy(m, b, n); m[8] = 0;
+  CHECK(pkn_assets_open(&a, m, n, err, sizeof err) == -1);
+  memcpy(m, b, n); m[8] = 200;                                   /* diz ter 200 arquivos: o índice não cabe */
+  CHECK(pkn_assets_open(&a, m, n, err, sizeof err) == -1);
+  CHECK(pkn_assets_open(&a, b, 10, err, sizeof err) == -1);      /* truncado no cabeçalho */
+  CHECK(pkn_assets_open(&a, b, 16 + 56, err, sizeof err) == -1); /* truncado no índice */
+  CHECK(pkn_assets_open(&a, NULL, 100, err, sizeof err) == -1);
+  memcpy(m, b, n); m[16 + 39] = 'x';                             /* chave sem NUL no fim */
+  CHECK(pkn_assets_open(&a, m, n, err, sizeof err) == -1);
+  memcpy(m, b, n); m[16 + 40] = 1;                               /* o arquivo começaria dentro do índice */
+  CHECK(pkn_assets_open(&a, m, n, err, sizeof err) == -1);
+  memcpy(m, b, n); m[16 + 48] = 0xFF; m[16 + 49] = 0xFF;         /* tamanho maior que o bloco */
+  CHECK(pkn_assets_open(&a, m, n, err, sizeof err) == -1);
+  memcpy(m, b, n); memcpy(m + 16 + 56, "Red", 4);                /* chave repetida */
+  CHECK(pkn_assets_open(&a, m, n, err, sizeof err) == -1 && strstr(err, "repetida"));
+  /* qualquer corrupção: nunca estoura, e quando aceita todo ponteiro fica dentro do bloco */
+  uint32_t semente = 12345;
+  for (int it = 0; it < 4000; it++) {
+    memcpy(m, b, n);
+    for (int k = 0; k < 1 + it % 3; k++) { semente = semente * 1664525u + 1013904223u; m[(semente >> 8) % n] = (uint8_t)(semente >> 24); }
+    size_t tam = (it % 7 == 0) ? (semente >> 5) % (n + 1) : n;
+    if (pkn_assets_open(&a, m, tam, err, sizeof err) == 0) {
+      for (int i = 0; i < 3; i++) {
+        if (pkn_assets_get(&a, chaves[i], &d, &dn) == 0) CHECK(d >= m && d + dn <= m + tam);
+      }
+    }
+  }
+}
+
+static void test_pathcheck(void) {
+  PknPathCheck c;
+  char base[1024], p[2048], buf[2200];
+  snprintf(base, sizeof base, "%s/f6-pc", T);
+  CHECK(pkn_mkdir_p(base) == 0);
+  pkn_path_check("", 1000, &c);
+  CHECK(c.kind == PKN_PC_EMPTY && c.blocks && c.msg[0]);
+  pkn_path_check(NULL, 0, &c);
+  CHECK(c.kind == PKN_PC_EMPTY && c.blocks);
+  memset(p, 'a', 300); p[300] = 0;
+  pkn_path_check(p, 0, &c);
+  CHECK(c.kind == PKN_PC_TOO_LONG && c.blocks && strstr(c.msg, "200"));
+#ifdef _WIN32
+  pkn_path_check("C:\\Program Files\\Pok\xC3\xA9mon Native", 0, &c);
+  CHECK(c.kind == PKN_PC_NEEDS_ADMIN && c.blocks);
+  pkn_path_check("c:\\windows\\system32\\x", 0, &c); /* maiúsculas e minúsculas não importam */
+  CHECK(c.kind == PKN_PC_NEEDS_ADMIN && c.blocks);
+  pkn_path_check("C:\\Program Filesx\\a", 0, &c);    /* só o componente inteiro conta */
+  CHECK(c.kind != PKN_PC_NEEDS_ADMIN);
+#else
+  pkn_path_check("/usr/local/share/jogos", 0, &c);
+  CHECK(c.kind == PKN_PC_NEEDS_ADMIN && c.blocks);
+  pkn_path_check("/opt/pokemon", 0, &c);
+  CHECK(c.kind == PKN_PC_NEEDS_ADMIN && c.blocks);
+  pkn_path_check("/usrx/jogos", 0, &c);
+  CHECK(c.kind != PKN_PC_NEEDS_ADMIN);
+#endif
+  /* uma pasta que ainda não existe, dentro de uma que existe e é gravável: serve, e a conferência NÃO a cria */
+  junta(p, sizeof p, base, "novo");
+  junta(buf, sizeof buf, p, "sub");
+  pkn_path_check(buf, 10u << 20, &c);
+  CHECK(c.kind == PKN_PC_OK && !c.blocks && c.msg[0] == 0 && c.free_bytes > (10u << 20));
+  CHECK(!pkn_is_dir(p) && !pkn_is_dir(buf));
+  CHECK(!existe(junta(buf, sizeof buf, base, ".pkn-teste"))); /* o arquivo de teste de escrita some */
+  /* espaço insuficiente */
+  pkn_path_check(base, (uint64_t)1 << 62, &c);
+  CHECK(c.kind == PKN_PC_LOW_SPACE && c.blocks && strstr(c.msg, "Espa\xC3\xA7o livre insuficiente"));
+  /* parte do caminho é um arquivo: nunca daria para criar a pasta */
+  write_file(junta(p, sizeof p, base, "arquivo"), (const uint8_t *)"x", 1);
+  junta(buf, sizeof buf, p, "sub");
+  pkn_path_check(buf, 0, &c);
+  CHECK(c.kind == PKN_PC_NOT_WRITABLE && c.blocks);
+  /* nuvem: só avisa */
+  const char *nuvens[] = {"OneDrive/Jogos", "onedrive/Jogos", "Dropbox/x", "Google Drive/x", "OneDrive - Empresa/x"};
+  for (size_t i = 0; i < sizeof nuvens / sizeof *nuvens; i++) {
+    char rel[200];
+    snprintf(rel, sizeof rel, "%s", nuvens[i]);
+    junta(p, sizeof p, base, rel);
+    pkn_path_check(p, 0, &c);
+    CHECK(c.kind == PKN_PC_CLOUD && !c.blocks && c.msg[0]);
+  }
+  junta(p, sizeof p, base, "OneDriveX/Jogos"); /* parecido não é nuvem */
+  pkn_path_check(p, 0, &c);
+  CHECK(c.kind == PKN_PC_OK);
+  /* espaço livre */
+  uint64_t livre = 0;
+  CHECK(pkn_disk_free(base, &livre) == 0 && livre > 0);
+  junta(p, sizeof p, base, "nao/existe/ainda");
+  CHECK(pkn_disk_free(p, &livre) == 0 && livre > 0); /* sobe até uma pasta que exista */
+}
+
+static void test_url_e_tamanhos(void) {
+  char u[512], t[64];
+#ifdef _WIN32
+  CHECK(pkn_file_url("C:\\Users\\x\\Pok\xC3\xA9mon Native", u, sizeof u) == 0 && !strcmp(u, "file:///C:/Users/x/Pok%C3%A9mon%20Native"));
+  CHECK(pkn_file_url("\\\\servidor\\pasta\\a b", u, sizeof u) == 0 && !strcmp(u, "file://servidor/pasta/a%20b"));
+  CHECK(pkn_file_url("D:/misto\\barras", u, sizeof u) == 0 && !strcmp(u, "file:///D:/misto/barras"));
+#else
+  CHECK(pkn_file_url("/home/x y/\xC3\xA9", u, sizeof u) == 0 && !strcmp(u, "file:///home/x%20y/%C3%A9"));
+#endif
+  CHECK(pkn_file_url("/a#b?c%d&e", u, sizeof u) == 0 && strstr(u, "a%23b%3Fc%25d%26e"));
+  CHECK(pkn_file_url("/aaaaaaaaaaaaaaaaaaaaaaaa", u, 12) == -1); /* buffer pequeno demais: erro, nunca texto cortado */
+  pkn_fmt_bytes(0, t, sizeof t);                              CHECK(!strcmp(t, "0 B"));
+  pkn_fmt_bytes(786u << 10, t, sizeof t);                     CHECK(!strcmp(t, "786 KiB"));
+  pkn_fmt_bytes(1u << 20, t, sizeof t);                       CHECK(!strcmp(t, "1 MiB"));
+  pkn_fmt_bytes((3u << 19), t, sizeof t);                     CHECK(!strcmp(t, "1,5 MiB"));
+  pkn_fmt_bytes((uint64_t)1 << 30, t, sizeof t);              CHECK(!strcmp(t, "1,00 GiB"));
+  pkn_fmt_bytes((uint64_t)1100 << 20, t, sizeof t);           CHECK(!strcmp(t, "1,07 GiB"));
+  pkn_fmt_bytes(512u << 20, t, sizeof t);                     CHECK(!strcmp(t, "512 MiB"));
 }
 
 int main(int argc, char **argv) {
@@ -1050,6 +1318,10 @@ int main(int argc, char **argv) {
   test_saves();
   test_spawn();
   test_shortcuts();
+  test_pastas_organizadas();
+  test_assets();
+  test_pathcheck();
+  test_url_e_tamanhos();
   printf("%d verificações, %d falhas\n", g_checks, g_falhas);
   return g_falhas ? 1 : 0;
 }

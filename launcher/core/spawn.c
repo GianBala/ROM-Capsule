@@ -1,3 +1,4 @@
+#include "lang.h"
 #include "spawn.h"
 
 #include <stdarg.h>
@@ -51,7 +52,7 @@ PknProc *pkn_spawn(const char *exe, const char *const *args, const char *workdir
   wchar_t *wexe = widen(exe), *wdir = workdir ? widen(workdir) : NULL;
   size_t len = 0, cap = 256;
   wchar_t *cmd = malloc(cap * sizeof *cmd);
-  if (!wexe || !cmd) { seterr(err, errn, "sem memória"); free(wexe); free(wdir); free(cmd); return NULL; }
+  if (!wexe || !cmd) { seterr(err, errn, PKN_T("sem memória", "out of memory")); free(wexe); free(wdir); free(cmd); return NULL; }
   cmd[0] = 0;
   append_arg(&cmd, &len, &cap, wexe);
   for (; args && *args; args++) {
@@ -67,7 +68,7 @@ PknProc *pkn_spawn(const char *exe, const char *const *args, const char *workdir
   BOOL ok = CreateProcessW(wexe, cmd, NULL, NULL, FALSE, DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, NULL, wdir, &si, &pi);
   DWORD le = GetLastError();
   free(wexe); free(wdir); free(cmd);
-  if (!ok) { seterr(err, errn, "não foi possível abrir o jogo (erro %lu do Windows)", (unsigned long)le); return NULL; }
+  if (!ok) { seterr(err, errn, PKN_T("não foi possível abrir o jogo (erro %lu do Windows)", "could not open the game (Windows error %lu)"), (unsigned long)le); return NULL; }
   CloseHandle(pi.hThread);
   PknProc *p = malloc(sizeof *p);
   p->h = pi.hProcess; p->pid = pi.dwProcessId;
@@ -113,15 +114,15 @@ PknProc *pkn_spawn(const char *exe, const char *const *args, const char *workdir
   size_t n = 0;
   for (const char *const *a = args; a && *a; a++) n++;
   char **argv = malloc((n + 2) * sizeof *argv);
-  if (!argv) { seterr(err, errn, "sem memória"); return NULL; }
+  if (!argv) { seterr(err, errn, PKN_T("sem memória", "out of memory")); return NULL; }
   argv[0] = (char *)exe;
   for (size_t i = 0; i < n; i++) argv[i + 1] = (char *)args[i];
   argv[n + 1] = NULL;
   int fd[2];
-  if (pipe(fd) != 0) { free(argv); seterr(err, errn, "não foi possível criar o cano de erro"); return NULL; }
+  if (pipe(fd) != 0) { free(argv); seterr(err, errn, PKN_T("não foi possível criar o cano de erro", "could not create the error pipe")); return NULL; }
   fcntl(fd[1], F_SETFD, FD_CLOEXEC); /* se o exec der certo, o cano fecha sem escrever nada */
   pid_t pid = fork();
-  if (pid < 0) { close(fd[0]); close(fd[1]); free(argv); seterr(err, errn, "não foi possível criar o processo"); return NULL; }
+  if (pid < 0) { close(fd[0]); close(fd[1]); free(argv); seterr(err, errn, PKN_T("não foi possível criar o processo", "could not create the process")); return NULL; }
   if (pid == 0) {
     setsid(); /* sessão própria: fechar o launcher (ou o terminal dele) não derruba o jogo */
     int nul = open("/dev/null", O_RDWR);
@@ -140,7 +141,7 @@ PknProc *pkn_spawn(const char *exe, const char *const *args, const char *workdir
   free(argv);
   if (r == (ssize_t)sizeof e) {
     waitpid(pid, NULL, 0);
-    seterr(err, errn, "não foi possível abrir o jogo (%s)", strerror(e));
+    seterr(err, errn, PKN_T("não foi possível abrir o jogo (%s)", "could not open the game (%s)"), strerror(e));
     return NULL;
   }
   PknProc *p = calloc(1, sizeof *p);

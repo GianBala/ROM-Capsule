@@ -92,7 +92,7 @@ int pkn_state_save(const PknState *s, const char *path) {
   if (snprintf(tmp, sizeof tmp, "%s.tmp", path) >= (int)sizeof tmp) return -1;
   FILE *f = pkn_fopen(tmp, "wb");
   if (!f) return -1;
-  int ok = fputs("# Estado do launcher do Pokemon-Native. Pode editar à mão com o launcher fechado.\n", f) >= 0;
+  int ok = fputs("# Estado do launcher do ROM-Capsule. Pode editar à mão com o launcher fechado.\n", f) >= 0;
   for (size_t i = 0; ok && i < s->n; i++) {
     int visto = 0; /* a seção é escrita uma vez, na posição da primeira chave dela */
     for (size_t j = 0; j < i; j++) if (!strcmp(s->v[j].sec, s->v[i].sec)) { visto = 1; break; }

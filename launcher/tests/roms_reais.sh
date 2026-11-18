@@ -16,7 +16,7 @@ TAB="$(printf '\t')"
 "$PKN" catalog | tr -d '\r' > build/tmp/roms-reais-catalogo.txt
 while IFS="$TAB" read -r key soon system ext romfile nome; do
   [ "$soon" = 0 ] || continue
-  rom="Pokemon-$key/rom/$romfile"
+  rom="games/Pokemon-$key/rom/$romfile"
   [ -f "$rom" ] || { echo "pulado    $key (sem ROM em $rom)"; continue; }
   testados=$((testados + 1))
   r=$("$PKN" identify --game "$key" "$rom" || true)

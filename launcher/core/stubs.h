@@ -17,6 +17,7 @@ int pkn_stubs_count(const PknStubs *s);
 int pkn_stubs_find(const PknStubs *s, const char *key);        /* índice do jogo ou -1 */
 const char *pkn_stubs_key(const PknStubs *s, int i);           /* a chave ("Red"), terminada em NUL */
 uint64_t pkn_stubs_size(const PknStubs *s, int i);             /* tamanho do motor descomprimido */
+const uint8_t *pkn_stubs_sha256(const PknStubs *s, int i);     /* o SHA-256 do motor (32 bytes, dentro do índice): é como o launcher sabe que uma build ficou desatualizada */
 
 /* Descomprime o motor i (o bloco inteiro: ~44 MB com os 20 jogos, uns 0,1 s), confere o SHA-256 e o entrega num malloc que o chamador libera. 0 ok, -1 com err. */
 int pkn_stub_extract(const PknStubs *s, int i, uint8_t **out, size_t *n, char *err, size_t errn);

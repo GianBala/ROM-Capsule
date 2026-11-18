@@ -37,11 +37,11 @@ static int known_folder(const KNOWNFOLDERID *id, char *out, size_t n) {
 
 int pkn_path_launcher_config_dir(char *out, size_t n) {
   char a[1500];
-  return pkn_getenv("APPDATA", a, sizeof a) == 0 ? put(out, n, "%s\\%s", a, "pokemon-native-launcher") : -1;
+  return pkn_getenv("APPDATA", a, sizeof a) == 0 ? put(out, n, "%s\\%s", a, "rom-capsule-launcher") : -1;
 }
 int pkn_path_default_exe_dir(char *out, size_t n) {
   char a[1500];
-  return pkn_getenv("LOCALAPPDATA", a, sizeof a) == 0 ? put(out, n, "%s\\%s", a, "Pokemon-Native\\jogos") : -1;
+  return pkn_getenv("LOCALAPPDATA", a, sizeof a) == 0 ? put(out, n, "%s\\%s", a, "ROM-Capsule\\games") : -1;
 }
 int pkn_path_default_data_dir(const char *game_dir, char *out, size_t n) {
   char a[1500];
@@ -58,7 +58,7 @@ int pkn_path_desktop_dir(char *out, size_t n) {
 int pkn_path_menu_dir(char *out, size_t n) {
   if (pkn_getenv("PKN_MENU_DIR", out, n) == 0) return 0;
   char p[1500];
-  return known_folder(&FOLDERID_Programs, p, sizeof p) == 0 ? put(out, n, "%s\\%s", p, "Pokémon Native") : -1; /* uma subpasta: o winpack.c só apaga atalhos da raiz do menu */
+  return known_folder(&FOLDERID_Programs, p, sizeof p) == 0 ? put(out, n, "%s\\%s", p, "ROM Capsule") : -1; /* uma subpasta: o winpack.c só apaga atalhos da raiz do menu */
 }
 
 #else /* Linux */
@@ -80,12 +80,12 @@ static int xdg(const char *var, const char *fallback_under_home, char *out, size
 int pkn_path_launcher_config_dir(char *out, size_t n) {
   char b[1500];
   if (xdg("XDG_CONFIG_HOME", ".config", b, sizeof b) != 0) return -1;
-  return put(out, n, "%s/%s", b, "pokemon-native-launcher");
+  return put(out, n, "%s/%s", b, "rom-capsule-launcher");
 }
 int pkn_path_default_exe_dir(char *out, size_t n) {
   char b[1500];
   if (xdg("XDG_DATA_HOME", ".local/share", b, sizeof b) != 0) return -1;
-  return put(out, n, "%s/%s", b, "pokemon-native/jogos");
+  return put(out, n, "%s/%s", b, "rom-capsule/games");
 }
 int pkn_path_default_data_dir(const char *game_dir, char *out, size_t n) {
   char b[1500];

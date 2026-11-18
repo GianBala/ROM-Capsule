@@ -10,7 +10,7 @@ EXE    := $(if $(IS_WIN),.exe,)
 WINLIB := $(if $(IS_WIN),-lshell32 -lole32 -luuid,)
 PYTHON ?= python3
 # packfmt.c (leitor do trailer) e packrun.c (o que o motor do jogo faz com a ROM embutida) são de common/src: os motores usam os mesmos arquivos
-CORE   := core/hash.c core/plat.c core/pack.c core/romid.c core/stubs.c core/paths.c core/saves.c core/state.c core/spawn.c core/shortcut_win.c core/shortcut_linux.c ../common/src/packfmt.c ../common/src/packrun.c
+CORE   := core/hash.c core/plat.c core/pack.c core/romid.c core/stubs.c core/lang.c core/assets.c core/pathcheck.c core/paths.c core/saves.c core/state.c core/spawn.c core/shortcut_win.c core/shortcut_linux.c ../common/src/packfmt.c ../common/src/packrun.c
 HDR    := $(wildcard core/*.h) ../common/src/packfmt.h ../common/src/packrun.h
 # o decodificador zstd é de terceiros: compilado à parte e sem os avisos do nosso -Wall
 ZSTD   := $(B)/zstddeclib.o
@@ -62,3 +62,134 @@ stubs-bin-windows:
 stubs-bin-linux:
 	$(PYTHON) tools/pack-stubs.py ../build/launcher/stubs-linux.bin --platform linux --root ..
 .PHONY: all test test-san equiv check-docs stubs-bin-windows stubs-bin-linux
+
+# ---------------------------------------------------------------------------------------------------------------------------------------------------------------
+# A interface (C++17, SDL3 estática, Dear ImGui): um arquivo só, com os motores e os ícones DENTRO (a fonte é a do sistema) (ui/embed.c, por .incbin).
+# make -C launcher ui            monta build/launcher/ui-<plataforma>/rom-capsule-launcher[.exe]; faz sozinho o que falta: a SDL3 estática (scripts/sdl3-static.sh) e o bloco de
+#                                motores (tools/pack-stubs.py), que precisa dos motores compilados (make -j6 stubs-windows | stubs-linux na raiz)
+# make -C launcher ui-test       o autoteste sem janela (ROMs sintéticas, tudo numa pasta de testes)
+# make -C launcher ui-shots      as capturas de tela de cada estado, em build/tmp/launcher-ui-shots/capturas
+# make -C launcher pacote        o que se entrega: RomCapsuleLauncher.exe (Windows, no MSYS2 MINGW64) ou RomCapsuleLauncher-x86_64.AppImage (Linux, no contêiner), com o .sha256
+PLAT    := $(if $(IS_WIN),windows,linux)
+SDL3    := ../build/tools/sdl3-static/$(PLAT)
+SDL3HDR := $(SDL3)/include/SDL3/SDL.h
+UIB     := ../build/launcher/ui-$(PLAT)
+PKG     := ../build/launcher
+IM      := third_party/imgui
+# a versão é "AAAA.MM" (o mês da entrega); o BUILD_ID (de onde saiu, com -dirty se há alterações) aparece só na janela "Sobre"
+VERSION ?= 2026.11
+BUILD_ID ?= $(shell git describe --always --dirty --abbrev=7 2>/dev/null || echo dev)
+RCVER   := $(shell echo '$(VERSION)' | sed -E 's/^([0-9]+)\.([0-9]+).*/\1,\2,0,0/')
+CXX     ?= g++
+CXXFLAGS ?= -O2
+UICXX   := -std=c++17 $(CXXFLAGS) -Wall -Wextra -I$(IM) -I$(SDL3)/include -I../common/src -I$(UIB)
+STUBSBIN := ../build/launcher/stubs-$(PLAT).bin
+IMNAMES := imgui imgui_draw imgui_tables imgui_widgets
+IMOBJ   := $(addprefix $(UIB)/im-,$(addsuffix .o,$(IMNAMES))) $(UIB)/im-sdl3.o $(UIB)/im-sdlrenderer3.o
+UISRC   := main app view widgets theme browser textures fonts lang nativedlg openfolder selftest
+UIOBJ   := $(addprefix $(UIB)/,$(addsuffix .o,$(UISRC)))
+COREOBJ := $(addprefix $(UIB)/c-,$(notdir $(CORE:.c=.o)))
+
+# a SDL3 estática e o bloco de motores se fazem sozinhos (a SDL3 só na primeira vez; o bloco quando um motor muda)
+$(SDL3HDR):
+	sh scripts/sdl3-static.sh
+$(STUBSBIN): tools/pack-stubs.py $(wildcard ../games/Pokemon-*/build/$(if $(IS_WIN),win,linux)/*)
+	@mkdir -p ../build/launcher
+	$(PYTHON) tools/pack-stubs.py $@ --platform $(PLAT) --root ..
+
+# versão e identificação da compilação: só se reescreve quando muda (senão tudo recompilaria a cada make)
+$(UIB)/version.h: FORCE
+	@mkdir -p $(UIB)
+	@printf '#define PKN_LAUNCHER_VERSION "%s"\n#define PKN_LAUNCHER_BUILD "%s"\n#define PKN_VER_COMMA %s\n#define PKN_VER_STR "%s"\n' '$(VERSION)' '$(BUILD_ID)' '$(RCVER)' '$(VERSION)' > $@.new
+	@if cmp -s $@.new $@; then rm -f $@.new; else mv -f $@.new $@; fi
+FORCE:
+
+$(UIB)/im-%.o: $(IM)/%.cpp | $(SDL3HDR)
+	@mkdir -p $(UIB)
+	$(CXX) $(UICXX) -w -c $< -o $@
+$(UIB)/im-sdl3.o: $(IM)/backends/imgui_impl_sdl3.cpp | $(SDL3HDR)
+	@mkdir -p $(UIB)
+	$(CXX) $(UICXX) -w -c $< -o $@
+$(UIB)/im-sdlrenderer3.o: $(IM)/backends/imgui_impl_sdlrenderer3.cpp | $(SDL3HDR)
+	@mkdir -p $(UIB)
+	$(CXX) $(UICXX) -w -c $< -o $@
+
+vpath %.c core ../common/src
+$(UIB)/c-%.o: %.c $(HDR)
+	@mkdir -p $(UIB)
+	$(CC) $(CFLAGS) -I../common/src -c $< -o $@
+$(UIB)/catalog.o: $(CATALOG)
+	@mkdir -p $(UIB)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(UIB)/%.o: ui/%.cpp $(wildcard ui/*.hpp) $(HDR) | $(SDL3HDR)
+	@mkdir -p $(UIB)
+	$(CXX) $(UICXX) -c $< -o $@
+$(UIB)/view.o: $(UIB)/version.h
+
+$(UIB)/assets.bin: tools/pack-assets.py assets/launcher.png $(wildcard ../games/Pokemon-*/assets/*.png)
+	@mkdir -p $(UIB)
+	$(PYTHON) tools/pack-assets.py $@ --root ..
+# o texto que o "Sobre" mostra: a licença do projeto e os avisos dos componentes de terceiros (as licenças deles pedem que os avisos acompanhem o programa)
+$(UIB)/licenses.txt: ../LICENSE ../THIRD-PARTY-NOTICES.md
+	@mkdir -p $(UIB)
+	cat ../LICENSE > $@
+	printf '\n----------------------------------------------------------------------\n\n' >> $@
+	cat ../THIRD-PARTY-NOTICES.md >> $@
+$(UIB)/embed_paths.h: Makefile
+	@mkdir -p $(UIB)
+	printf '#define PKN_EMBED_STUBS "%s"\n#define PKN_EMBED_ASSETS "%s"\n#define PKN_EMBED_LICENSES "%s"\n' '$(STUBSBIN)' '$(UIB)/assets.bin' '$(UIB)/licenses.txt' > $@
+$(UIB)/embed.o: ui/embed.c ui/embed.h $(UIB)/embed_paths.h $(STUBSBIN) $(UIB)/assets.bin $(UIB)/licenses.txt
+	$(CC) -O2 -std=gnu11 -Wall -Wextra -I$(UIB) -c ui/embed.c -o $@
+
+ifeq ($(IS_WIN),)
+UILIBS := $(shell PKG_CONFIG_PATH="$(CURDIR)/$(dir $(firstword $(shell find $(SDL3) -name sdl3.pc 2>/dev/null)))" pkg-config --static --libs sdl3 2>/dev/null)
+UILINK := -static-libgcc -static-libstdc++ -s
+RESOBJ :=
+else
+UILIBS := -L$(SDL3)/lib -lSDL3 -mwindows -lm -lkernel32 -luser32 -lgdi32 -lwinmm -limm32 -lole32 -loleaut32 -lversion -luuid -ladvapi32 -lsetupapi -lshell32
+UILINK := -static -s
+# o ícone, o manifesto (UTF-8, DPI por monitor, sem pedir administrador) e as informações da versão: o que o Explorador e o SmartScreen mostram
+WINDRES ?= windres
+RESOBJ := $(UIB)/launcher-res.o
+$(RESOBJ): assets/launcher.rc assets/launcher.manifest assets/launcher.ico $(UIB)/version.h
+	$(WINDRES) -I$(UIB) -I. assets/launcher.rc -O coff -o $@
+endif
+UIEXE := $(UIB)/rom-capsule-launcher$(EXE)
+$(UIEXE): $(UIOBJ) $(IMOBJ) $(COREOBJ) $(UIB)/catalog.o $(ZSTD) $(UIB)/embed.o $(RESOBJ)
+	$(CXX) -o $@ $^ $(UILINK) $(UILIBS)
+ui: $(UIEXE)
+	@ls -l $(UIEXE)
+
+ui-test: $(UIEXE)
+	@rm -rf ../build/tmp/launcher-ui && mkdir -p ../build/tmp
+	$(UIEXE) --selftest ../build/tmp/launcher-ui > ../build/tmp/launcher-ui.log 2>&1; r=$$?; cat ../build/tmp/launcher-ui.log; exit $$r
+ui-shots: $(UIEXE)
+	@rm -rf ../build/tmp/launcher-ui-shots && mkdir -p ../build/tmp
+	$(UIEXE) --screenshots ../build/tmp/launcher-ui-shots > ../build/tmp/launcher-ui-shots.log 2>&1; r=$$?; cat ../build/tmp/launcher-ui-shots.log; exit $$r
+
+# o que se entrega: no Windows o .exe (a mesma coisa que ui, com outro nome); no Linux o AppImage (appimagetool, scripts/appimage.sh)
+ifeq ($(IS_WIN),)
+PACOTE := $(PKG)/RomCapsuleLauncher-x86_64.AppImage
+$(PACOTE): $(UIEXE) scripts/appimage.sh assets/AppRun assets/rom-capsule-launcher.desktop assets/launcher.png
+	sh scripts/appimage.sh $(abspath $(UIEXE)) $(abspath $@)
+else
+PACOTE := $(PKG)/RomCapsuleLauncher.exe
+$(PACOTE): $(UIEXE)
+	@mkdir -p $(PKG)
+	cp -f $(UIEXE) $@
+endif
+pacote: $(PACOTE)
+	cd $(PKG) && sha256sum $(notdir $(PACOTE)) > $(notdir $(PACOTE)).sha256
+	@cat $(PACOTE).sha256
+# os nomes do plano: cada um só vale na sua plataforma (o resto das etapas é o mesmo make)
+ifeq ($(IS_WIN),)
+appimage: pacote
+windows:
+	@echo "O .exe do launcher se monta no Windows (shell MSYS2 MINGW64): make launcher-windows"; exit 1
+else
+windows: pacote
+appimage:
+	@echo "O AppImage do launcher se monta no Linux (contêiner de launcher/docker): make launcher-appimage"; exit 1
+endif
+.PHONY: ui ui-test ui-shots pacote windows appimage FORCE

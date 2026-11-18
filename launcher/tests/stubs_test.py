@@ -162,7 +162,7 @@ def main():
     plat = "windows" if os.name == "nt" else "linux"
     sub, ext = ("win", ".exe") if plat == "windows" else ("linux", "")
     jogos = []
-    for conf in sorted(glob.glob(os.path.join(ROOT, "Pokemon-*", "game.conf"))):
+    for conf in sorted(glob.glob(os.path.join(ROOT, "games", "Pokemon-*", "game.conf"))):
         txt = open(conf, encoding="utf-8").read()
         if "LAUNCHER=em-breve" in txt:
             continue

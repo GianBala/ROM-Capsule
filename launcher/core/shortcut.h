@@ -10,9 +10,10 @@ typedef struct {
   const char *comment;   /* a descrição */
   const void *icon_png;  /* Linux: o PNG 256x256 do jogo (vai para o tema hicolor); Windows: ignorado, o ícone é o do .exe */
   size_t icon_len;
+  const char *dir;       /* PKN_SC_FOLDER: a pasta onde o atalho fica (a do jogo); nos outros é ignorado */
 } PknShortcut;
 
-typedef enum { PKN_SC_DESKTOP = 0, PKN_SC_MENU = 1 } PknShortcutWhere;
+typedef enum { PKN_SC_DESKTOP = 0, PKN_SC_MENU = 1, PKN_SC_FOLDER = 2 } PknShortcutWhere; /* FOLDER: na pasta de `dir`, ao lado do executável do jogo */
 
 /* Cria (ou atualiza) o atalho. 0 ok (out_path recebe o arquivo criado), -1 com a mensagem em err. */
 int pkn_shortcut_create(const PknShortcut *s, PknShortcutWhere where, char *out_path, size_t n, char *err, size_t errn);

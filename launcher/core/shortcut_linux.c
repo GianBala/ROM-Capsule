@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include <utime.h>
 
+#include "lang.h"
 #include "paths.h"
 #include "plat.h"
 #include "shortcut.h"
@@ -50,11 +51,13 @@ static void run_quiet(const char *prog, const char *a1, const char *a2, const ch
 
 int pkn_shortcut_create(const PknShortcut *s, PknShortcutWhere where, char *out_path, size_t n, char *err, size_t errn) {
   char dir[1500];
-  if ((where == PKN_SC_DESKTOP ? pkn_path_desktop_dir(dir, sizeof dir) : pkn_path_menu_dir(dir, sizeof dir)) != 0) {
-    seterr(err, errn, "não foi possível achar a pasta do atalho (%s)", where == PKN_SC_DESKTOP ? "área de trabalho" : "menu de aplicativos");
+  if (where == PKN_SC_FOLDER) {
+    if (!s->dir || !*s->dir || snprintf(dir, sizeof dir, "%s", s->dir) >= (int)sizeof dir) { seterr(err, errn, PKN_T("falta a pasta do atalho", "the shortcut folder is missing")); return -1; }
+  } else if ((where == PKN_SC_DESKTOP ? pkn_path_desktop_dir(dir, sizeof dir) : pkn_path_menu_dir(dir, sizeof dir)) != 0) {
+    seterr(err, errn, PKN_T("não foi possível achar a pasta do atalho (%s)", "could not find the shortcut folder (%s)"), where == PKN_SC_DESKTOP ? PKN_T("área de trabalho", "desktop") : PKN_T("menu de aplicativos", "applications menu"));
     return -1;
   }
-  if (pkn_mkdir_p(dir) != 0) { seterr(err, errn, "não foi possível criar a pasta %s", dir); return -1; }
+  if (pkn_mkdir_p(dir) != 0) { seterr(err, errn, PKN_T("não foi possível criar a pasta %s", "could not create the folder %s"), dir); return -1; }
 
   /* o ícone no tema hicolor: Icon=<id> acha o PNG daí, no menu e na barra de tarefas */
   if (s->icon_png && s->icon_len) {
@@ -88,18 +91,18 @@ int pkn_shortcut_create(const PknShortcut *s, PknShortcutWhere where, char *out_
 
   char exe_esc[3300], file[1800], tmp[1900];
   exec_escape(s->exe, exe_esc, sizeof exe_esc);
-  snprintf(file, sizeof file, "%s/%s.desktop", dir, s->id);
+  snprintf(file, sizeof file, "%s/%s.desktop", dir, where == PKN_SC_FOLDER ? s->name : s->id); /* na pasta do jogo o nome legível ("Pokémon Red.desktop"); nos menus o id */
   snprintf(tmp, sizeof tmp, "%s.new", file);
   FILE *f = pkn_fopen(tmp, "wb");
-  if (!f) { seterr(err, errn, "não foi possível gravar %s", file); return -1; }
+  if (!f) { seterr(err, errn, PKN_T("não foi possível gravar %s", "could not write %s"), file); return -1; }
   const char *args = s->args && *s->args ? s->args : "";
   fprintf(f, "[Desktop Entry]\nType=Application\nName=%s\nComment=%s\nExec=\"%s\"%s%s\nIcon=%s\nCategories=Game;\nTerminal=false\nStartupWMClass=%s\n"
              "Actions=perfil1;perfil2;perfil3;perfil4;\n",
           s->name, s->comment ? s->comment : s->name, exe_esc, *args ? " " : "", args, s->id, s->id);
   for (int p = 1; p <= 4; p++) fprintf(f, "\n[Desktop Action perfil%d]\nName=Abrir o perfil %d\nExec=\"%s\" --perfil %d\n", p, p, exe_esc, p);
   int ok = fclose(f) == 0 && chmod(tmp, 0755) == 0 && pkn_replace(tmp, file) == 0;
-  if (!ok) { pkn_remove(tmp); seterr(err, errn, "não foi possível gravar %s", file); return -1; }
-  if (where == PKN_SC_DESKTOP) run_quiet("gio", "set", file, "metadata::trusted", "true"); /* o GNOME só deixa abrir o atalho da área de trabalho depois disto; no KDE basta o bit de execução */
+  if (!ok) { pkn_remove(tmp); seterr(err, errn, PKN_T("não foi possível gravar %s", "could not write %s"), file); return -1; }
+  if (where != PKN_SC_MENU) run_quiet("gio", "set", file, "metadata::trusted", "true"); /* o GNOME só deixa abrir o atalho da área de trabalho depois disto; no KDE basta o bit de execução */
   if (out_path) snprintf(out_path, n, "%s", file);
   return 0;
 }

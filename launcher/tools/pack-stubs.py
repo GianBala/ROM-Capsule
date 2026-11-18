@@ -5,8 +5,8 @@ Uso:
   pack-stubs.py SAIDA.bin --platform windows|linux [--root RAIZ] [--include-soon]
   pack-stubs.py SAIDA.bin --entry CHAVE:SISTEMA:CAMINHO [--entry ...]     (entradas explícitas: os testes usam isto)
 
-Sem --entry, procura os motores já compilados pela raiz do repositório: Pokemon-<Jogo>/build/win/<binário>.exe (windows) ou
-Pokemon-<Jogo>/build/linux/<binário> (linux; make -j6 stubs-windows / stubs-linux os gera). Os jogos com LAUNCHER=em-breve (3DS) ficam de fora,
+Sem --entry, procura os motores já compilados pela raiz do repositório: games/Pokemon-<Jogo>/build/win/<binário>.exe (windows) ou
+games/Pokemon-<Jogo>/build/linux/<binário> (linux; make -j6 stubs-windows / stubs-linux os gera). Os jogos com LAUNCHER=em-breve (3DS) ficam de fora,
 a não ser com --include-soon ou LAUNCHER_3DS=1 no ambiente.
 
 Formato (tudo little-endian; o leitor é launcher/core/stubs.c):
@@ -48,7 +48,7 @@ def ler_conf(caminho):
 
 def entradas_do_repositorio(raiz, plataforma, incluir_em_breve):
     jogos, faltam = [], []
-    for conf in glob.glob(os.path.join(raiz, "Pokemon-*", "game.conf")):
+    for conf in glob.glob(os.path.join(raiz, "games", "Pokemon-*", "game.conf")):
         pasta = os.path.dirname(conf)
         chave = os.path.basename(pasta).split("-", 1)[1]
         kv = ler_conf(conf)

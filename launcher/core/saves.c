@@ -65,8 +65,12 @@ void pkn_profile_info(const char *data_dir, const char *game_id, int profile, Pk
 }
 
 int pkn_migrate_data(const char *from_dir, const char *to_dir, const char *game_id, PknMigratePolicy policy, PknMigrateResult *r) {
+  return pkn_migrate_layout(from_dir, from_dir, to_dir, to_dir, game_id, policy, r);
+}
+
+int pkn_migrate_layout(const char *from_saves, const char *from_cfg, const char *to_saves, const char *to_cfg, const char *game_id, PknMigratePolicy policy, PknMigrateResult *r) {
   memset(r, 0, sizeof *r);
-  if (pkn_mkdir_p(to_dir) != 0) { r->failed++; return -1; }
+  if (pkn_mkdir_p(to_saves) != 0 || pkn_mkdir_p(to_cfg) != 0) { r->failed++; return -1; }
   char names[5][200];
   for (int p = 1; p <= 4; p++) {
     char full[2048];
@@ -80,8 +84,8 @@ int pkn_migrate_data(const char *from_dir, const char *to_dir, const char *game_
   strftime(stamp, sizeof stamp, "%Y%m%d", tm);
   for (int i = 0; i < 5; i++) {
     char src[2300], dst[2300], bak[2400];
-    pkn_join(src, sizeof src, from_dir, names[i]);
-    pkn_join(dst, sizeof dst, to_dir, names[i]);
+    pkn_join(src, sizeof src, i < 4 ? from_saves : from_cfg, names[i]); /* os quatro perfis na pasta dos saves; o settings.cfg na das configurações */
+    pkn_join(dst, sizeof dst, i < 4 ? to_saves : to_cfg, names[i]);
     uint64_t sz;
     if (pkn_file_size(src, &sz) != 0) continue; /* o jogo não tem esse perfil */
     if (pkn_file_size(dst, &sz) == 0) {

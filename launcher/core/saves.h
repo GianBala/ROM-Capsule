@@ -28,3 +28,5 @@ typedef struct {
 
 /* Copia (nunca move) os saves dos 4 perfis e o settings.cfg de from_dir para to_dir. Quem chama confere antes que nenhum perfil da origem está aberto. */
 int pkn_migrate_data(const char *from_dir, const char *to_dir, const char *game_id, PknMigratePolicy policy, PknMigrateResult *r);
+/* O mesmo com as pastas dos saves e do settings.cfg separadas nos dois lados (a pasta organizada do jogo guarda os saves em <pasta>/saves). */
+int pkn_migrate_layout(const char *from_saves, const char *from_cfg, const char *to_saves, const char *to_cfg, const char *game_id, PknMigratePolicy policy, PknMigrateResult *r);

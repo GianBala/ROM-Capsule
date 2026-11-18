@@ -1,3 +1,4 @@
+#include "lang.h"
 #include "romid.h"
 
 #include <stdarg.h>
@@ -77,7 +78,7 @@ int pkn_rom_header(const uint8_t *h, size_t n, uint64_t size, PknRomId *o) {
 
   if ((n >= 4 && !memcmp(h, "PK\x03\x04", 4)) || (n >= 6 && !memcmp(h, "7z\xBC\xAF\x27\x1C", 6)) || (n >= 4 && !memcmp(h, "Rar!", 4))) {
     o->verdict = PKN_ROM_ARCHIVE;
-    snprintf(o->detail, sizeof o->detail, "Arquivo compactado: extraia a ROM antes de selecionar.");
+    snprintf(o->detail, sizeof o->detail, PKN_T("Arquivo compactado: extraia a ROM antes de selecionar.", "Compressed file: extract the ROM before selecting it."));
     return 0;
   }
 
@@ -88,8 +89,8 @@ int pkn_rom_header(const uint8_t *h, size_t n, uint64_t size, PknRomId *o) {
     uint64_t fim9 = (uint64_t)rd32(h + 0x20) + rd32(h + 0x2C), fim7 = (uint64_t)rd32(h + 0x30) + rd32(h + 0x3C);
     uint64_t fim = fim9 > fim7 ? fim9 : fim7, cap = (uint64_t)(128u << 10) << (h[0x14] & 15);
     char a[32], b[32];
-    if (size < fim) { o->expected_size = fim; fmt_size(size, a, sizeof a); fmt_size(fim, b, sizeof b); damaged(o, "Os programas do cartão vão até %s, mas o arquivo tem %s: ROM incompleta.", b, a); return 0; }
-    if (size > cap) { o->expected_size = cap; fmt_size(size, a, sizeof a); fmt_size(cap, b, sizeof b); damaged(o, "O cabeçalho diz %s, mas o arquivo tem %s: ROM com dados a mais.", b, a); return 0; }
+    if (size < fim) { o->expected_size = fim; fmt_size(size, a, sizeof a); fmt_size(fim, b, sizeof b); damaged(o, PKN_T("Os programas do cartão vão até %s, mas o arquivo tem %s: ROM incompleta.", "The card's programs extend to %s, but the file is %s: incomplete ROM."), b, a); return 0; }
+    if (size > cap) { o->expected_size = cap; fmt_size(size, a, sizeof a); fmt_size(cap, b, sizeof b); damaged(o, PKN_T("O cabeçalho diz %s, mas o arquivo tem %s: ROM com dados a mais.", "The header says %s, but the file is %s: ROM has extra data."), b, a); return 0; }
     return 1;
   }
 
@@ -100,7 +101,7 @@ int pkn_rom_header(const uint8_t *h, size_t n, uint64_t size, PknRomId *o) {
     uint8_t x = 0;
     for (int i = 0xA0; i <= 0xBC; i++) x = (uint8_t)(x - h[i]);
     x = (uint8_t)(x - 0x19);
-    if (x != h[0xBD]) { damaged(o, "O cabeçalho do Game Boy Advance está com o checksum errado: ROM danificada."); return 0; }
+    if (x != h[0xBD]) { damaged(o, PKN_T("O cabeçalho do Game Boy Advance está com o checksum errado: ROM danificada.", "The Game Boy Advance header has a wrong checksum: damaged ROM.")); return 0; }
     if (size < (1u << 20) || size > (32u << 20)) { char a[32]; fmt_size(size, a, sizeof a); damaged(o, "Tamanho de ROM de Game Boy Advance fora do normal (%s): ROM incompleta ou danificada.", a); return 0; }
     return 1;
   }
@@ -111,14 +112,14 @@ int pkn_rom_header(const uint8_t *h, size_t n, uint64_t size, PknRomId *o) {
     set_code(o, h + 0x134, 15);
     uint8_t x = 0;
     for (int i = 0x134; i <= 0x14C; i++) x = (uint8_t)(x - h[i] - 1);
-    if (x != h[0x14D]) { damaged(o, "O cabeçalho do Game Boy está com o checksum errado: ROM danificada."); return 0; }
+    if (x != h[0x14D]) { damaged(o, PKN_T("O cabeçalho do Game Boy está com o checksum errado: ROM danificada.", "The Game Boy header has a wrong checksum: damaged ROM.")); return 0; }
     uint64_t esperado = h[0x148] <= 8 ? (uint64_t)(32u << 10) << h[0x148] : 0;
     if (esperado != size) {
       char a[32], b[32];
       fmt_size(size, a, sizeof a);
       o->expected_size = esperado;
-      if (esperado) { fmt_size(esperado, b, sizeof b); damaged(o, "O cabeçalho diz %s, mas o arquivo tem %s: ROM %s.", b, a, size < esperado ? "incompleta" : "com dados a mais"); }
-      else damaged(o, "O tamanho do cartucho no cabeçalho é inválido: ROM danificada.");
+      if (esperado) { fmt_size(esperado, b, sizeof b); damaged(o, PKN_T("O cabeçalho diz %s, mas o arquivo tem %s: ROM %s.", "The header says %s, but the file is %s: ROM %s."), b, a, size < esperado ? PKN_T("incompleta", "incomplete") : PKN_T("com dados a mais", "has extra data")); }
+      else damaged(o, PKN_T("O tamanho do cartucho no cabeçalho é inválido: ROM danificada.", "The cartridge size in the header is invalid: damaged ROM."));
       return 0;
     }
     return 1;
@@ -127,11 +128,11 @@ int pkn_rom_header(const uint8_t *h, size_t n, uint64_t size, PknRomId *o) {
   /* 3DS: só reconhecido pelo formato; os jogos de 3DS ainda não abrem (a identificação deles vem quando o motor abrir os jogos) */
   if (n >= 0x104 && !memcmp(h + 0x100, "NCSD", 4)) {
     o->family = PKN_FAM_3DS;
-    snprintf(o->detail, sizeof o->detail, "Imagem de Nintendo 3DS: os jogos de 3DS ainda não abrem no Pokemon-Native.");
+    snprintf(o->detail, sizeof o->detail, PKN_T("Imagem de Nintendo 3DS: os jogos de 3DS ainda não abrem no ROM-Capsule.", "Nintendo 3DS image: 3DS games do not open in ROM Capsule yet."));
     return 0;
   }
 
-  snprintf(o->detail, sizeof o->detail, "Este arquivo não parece ser uma ROM de Game Boy, Game Boy Color, Game Boy Advance ou Nintendo DS.");
+  snprintf(o->detail, sizeof o->detail, PKN_T("Este arquivo não parece ser uma ROM de Game Boy, Game Boy Color, Game Boy Advance ou Nintendo DS.", "This file does not look like a Game Boy, Game Boy Color, Game Boy Advance or Nintendo DS ROM."));
   return 0;
 }
 
@@ -162,21 +163,21 @@ int pkn_identify_rom(const PknGame *games, int ngames, int selected, const char 
   o->game = -1;
   uint64_t size;
   FILE *f = (pkn_file_size(path, &size) == 0) ? pkn_fopen(path, "rb") : NULL;
-  if (!f) { o->verdict = PKN_ROM_UNREADABLE; snprintf(o->detail, sizeof o->detail, "Não foi possível ler o arquivo."); return PKN_OK; }
+  if (!f) { o->verdict = PKN_ROM_UNREADABLE; snprintf(o->detail, sizeof o->detail, PKN_T("Não foi possível ler o arquivo.", "Could not read the file.")); return PKN_OK; }
 
   uint8_t *hdr = malloc(HDR_N);
-  if (!hdr) { fclose(f); o->verdict = PKN_ROM_UNREADABLE; snprintf(o->detail, sizeof o->detail, "Sem memória."); return PKN_OK; }
+  if (!hdr) { fclose(f); o->verdict = PKN_ROM_UNREADABLE; snprintf(o->detail, sizeof o->detail, PKN_T("Sem memória.", "Out of memory.")); return PKN_OK; }
   size_t got = fread(hdr, 1, HDR_N, f);
   int ok = pkn_rom_header(hdr, got, size, o);
   if (ok) {
     int idx = pkn_rom_match(games, ngames, o->family, o->raw, o->raw_len);
     if (idx < 0) {
       o->verdict = PKN_ROM_UNKNOWN;
-      snprintf(o->detail, sizeof o->detail, "ROM de %s não reconhecida (código %s). Não é um jogo deste projeto.", fam_name(o->family), o->code);
+      snprintf(o->detail, sizeof o->detail, PKN_T("ROM de %s não reconhecida (código %s). Não é um jogo deste projeto.", "%s ROM not recognized (code %s). It is not a game from this project."), fam_name(o->family), o->code);
     } else if (selected >= 0 && idx != selected) {
       o->verdict = PKN_ROM_OTHER_GAME;
       o->game = idx;
-      snprintf(o->detail, sizeof o->detail, "Esta ROM é de %s (%s), não de %s. Selecione o jogo certo na lista.", games[idx].name, o->code, games[selected].name);
+      snprintf(o->detail, sizeof o->detail, PKN_T("Esta ROM é de %s (%s), não de %s. Selecione o jogo certo na lista.", "This ROM is for %s (%s), not for %s. Pick the right game in the list."), games[idx].name, o->code, games[selected].name);
     } else {
       /* é o jogo certo: o SHA-1 diz se é uma cópia verificada ou outra região/revisão */
       o->game = idx;
@@ -199,16 +200,21 @@ int pkn_identify_rom(const PknGame *games, int ngames, int selected, const char 
       pkn_hex(d, 20, o->sha1);
       if (has_sha1(games[idx].rom_sha1, o->sha1)) {
         o->verdict = PKN_ROM_VERIFIED;
-        snprintf(o->detail, sizeof o->detail, "ROM verificada: %s, idêntica à usada nos testes.", games[idx].name);
+        pkn_rom_detail(games, idx, PKN_ROM_VERIFIED, o->code, o->detail, sizeof o->detail);
       } else {
         o->verdict = PKN_ROM_RECOGNIZED;
-        snprintf(o->detail, sizeof o->detail, "%s (código %s). Esta versão não foi testada no projeto; pode haver diferenças.", games[idx].name, o->code);
+        pkn_rom_detail(games, idx, PKN_ROM_RECOGNIZED, o->code, o->detail, sizeof o->detail);
       }
     }
   }
   free(hdr);
   fclose(f);
   return PKN_OK;
+}
+
+void pkn_rom_detail(const PknGame *games, int game, PknRomVerdict verdict, const char *code, char *out, size_t n) {
+  if (verdict == PKN_ROM_VERIFIED) snprintf(out, n, PKN_T("ROM verificada: %s, idêntica à usada nos testes.", "Verified ROM: %s, identical to the one used in the project's tests."), games[game].name);
+  else snprintf(out, n, PKN_T("%s (código %s). Esta versão não foi testada no projeto; pode haver diferenças.", "%s (code %s). This version was not tested in the project; there may be differences."), games[game].name, code);
 }
 
 const char *pkn_verdict_name(PknRomVerdict v) {

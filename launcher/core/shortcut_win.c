@@ -7,6 +7,7 @@
 #include <string.h>
 #include <windows.h>
 
+#include "lang.h"
 #include "paths.h"
 #include "plat.h"
 #include "shortcut.h"
@@ -37,17 +38,19 @@ static int com_init(void) {
 
 int pkn_shortcut_create(const PknShortcut *s, PknShortcutWhere where, char *out_path, size_t n, char *err, size_t errn) {
   char dir[1500];
-  if ((where == PKN_SC_DESKTOP ? pkn_path_desktop_dir(dir, sizeof dir) : pkn_path_menu_dir(dir, sizeof dir)) != 0) {
-    seterr(err, errn, "não foi possível achar a pasta do atalho (%s)", where == PKN_SC_DESKTOP ? "área de trabalho" : "menu Iniciar");
+  if (where == PKN_SC_FOLDER) {
+    if (!s->dir || !*s->dir || snprintf(dir, sizeof dir, "%s", s->dir) >= (int)sizeof dir) { seterr(err, errn, PKN_T("falta a pasta do atalho", "the shortcut folder is missing")); return -1; }
+  } else if ((where == PKN_SC_DESKTOP ? pkn_path_desktop_dir(dir, sizeof dir) : pkn_path_menu_dir(dir, sizeof dir)) != 0) {
+    seterr(err, errn, PKN_T("não foi possível achar a pasta do atalho (%s)", "could not find the shortcut folder (%s)"), where == PKN_SC_DESKTOP ? PKN_T("área de trabalho", "desktop") : PKN_T("menu Iniciar", "Start menu"));
     return -1;
   }
-  if (pkn_mkdir_p(dir) != 0) { seterr(err, errn, "não foi possível criar a pasta %s", dir); return -1; }
+  if (pkn_mkdir_p(dir) != 0) { seterr(err, errn, PKN_T("não foi possível criar a pasta %s", "could not create the folder %s"), dir); return -1; }
   char lnk[1800];
   snprintf(lnk, sizeof lnk, "%s\\%s.lnk", dir, s->name);
   wchar_t wl0[1800], we0[1500], wl[1800], we[1500], wa[512], wd[512], wdir[1500];
   wide(lnk, wl0, 1800);
   wide(s->exe, we0, 1500);
-  if (!absolute(wl0, wl, 1800) || !absolute(we0, we, 1500)) { seterr(err, errn, "caminho do atalho longo demais"); return -1; }
+  if (!absolute(wl0, wl, 1800) || !absolute(we0, we, 1500)) { seterr(err, errn, PKN_T("caminho do atalho longo demais", "shortcut path too long")); return -1; }
   wide(s->args ? s->args : "", wa, 512);
   wide(s->comment ? s->comment : s->name, wd, 512);
   wcscpy(wdir, we);
@@ -56,7 +59,7 @@ int pkn_shortcut_create(const PknShortcut *s, PknShortcutWhere where, char *out_
   if (cut) *cut = 0;
 
   int ci = com_init();
-  if (ci < 0) { seterr(err, errn, "não foi possível iniciar o COM do Windows"); return -1; }
+  if (ci < 0) { seterr(err, errn, PKN_T("não foi possível iniciar o COM do Windows", "could not start Windows COM")); return -1; }
   IShellLinkW *sl = NULL;
   IPersistFile *pf = NULL;
   int rc = -1;
@@ -68,8 +71,8 @@ int pkn_shortcut_create(const PknShortcut *s, PknShortcutWhere where, char *out_
     sl->lpVtbl->SetIconLocation(sl, we, 0); /* o ícone do próprio .exe (recurso embutido pelo winres.sh) */
     sl->lpVtbl->SetWorkingDirectory(sl, wdir);
     if (SUCCEEDED(pf->lpVtbl->Save(pf, wl, TRUE))) rc = 0;
-    else seterr(err, errn, "não foi possível gravar o atalho %s", lnk);
-  } else seterr(err, errn, "não foi possível criar o atalho (COM)");
+    else seterr(err, errn, PKN_T("não foi possível gravar o atalho %s", "could not write the shortcut %s"), lnk);
+  } else seterr(err, errn, PKN_T("não foi possível criar o atalho (COM)", "could not create the shortcut (COM)"));
   if (pf) pf->lpVtbl->Release(pf);
   if (sl) sl->lpVtbl->Release(sl);
   if (ci > 0) CoUninitialize();

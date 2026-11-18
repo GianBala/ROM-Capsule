@@ -1,3 +1,4 @@
+#include "lang.h"
 #include "pack.h"
 
 #include <stdarg.h>
@@ -61,11 +62,11 @@ int pkn_build(const PknBuildOpts *o, PknBuildResult *r, char *err, size_t errn) 
   char tmp[2048] = "";
   uint64_t stub_size = 0, rom_file_size = 0, rom_size = 0;
 
-  if (!valid_ext(o->ext)) { seterr(err, errn, "extensão de ROM inesperada: \"%s\"", o->ext ? o->ext : ""); return PKN_ERR; }
-  if (o->format != 1 && o->format != 2) { seterr(err, errn, "formato de trailer desconhecido: %d", o->format); return PKN_ERR; }
-  if (pkn_file_size(o->stub_path, &stub_size) != 0) { seterr(err, errn, "motor do jogo não encontrado: %s", o->stub_path); return PKN_ERR; }
-  if (pkn_file_size(o->rom_path, &rom_file_size) != 0) { seterr(err, errn, "ROM não encontrada: %s", o->rom_path); return PKN_ERR; }
-  if (strlen(o->out_path) + 5 >= sizeof tmp) { seterr(err, errn, "caminho de saída longo demais"); return PKN_ERR; }
+  if (!valid_ext(o->ext)) { seterr(err, errn, PKN_T("extensão de ROM inesperada: \"%s\"", "unexpected ROM extension: \"%s\""), o->ext ? o->ext : ""); return PKN_ERR; }
+  if (o->format != 1 && o->format != 2) { seterr(err, errn, PKN_T("formato de trailer desconhecido: %d", "unknown trailer format: %d"), o->format); return PKN_ERR; }
+  if (pkn_file_size(o->stub_path, &stub_size) != 0) { seterr(err, errn, PKN_T("motor do jogo não encontrado: %s", "game engine not found: %s"), o->stub_path); return PKN_ERR; }
+  if (pkn_file_size(o->rom_path, &rom_file_size) != 0) { seterr(err, errn, PKN_T("ROM não encontrada: %s", "ROM not found: %s"), o->rom_path); return PKN_ERR; }
+  if (strlen(o->out_path) + 5 >= sizeof tmp) { seterr(err, errn, PKN_T("caminho de saída longo demais", "output path too long")); return PKN_ERR; }
   snprintf(tmp, sizeof tmp, "%s.tmp", o->out_path);
 
   PknSha256 sha;
@@ -75,18 +76,18 @@ int pkn_build(const PknBuildOpts *o, PknBuildResult *r, char *err, size_t errn) 
   uint8_t id_digest[32];
 
   rom = pkn_fopen(o->rom_path, "rb");
-  if (!rom) { seterr(err, errn, "não foi possível abrir a ROM: %s", o->rom_path); goto done; }
+  if (!rom) { seterr(err, errn, PKN_T("não foi possível abrir a ROM: %s", "could not open the ROM: %s"), o->rom_path); goto done; }
   if (is3ds) {
     /* imagem de cartucho (2 a 4 GiB): o preenchimento depois da última partição não entra, e o id não lê os gigabytes (mesma regra do windows.sh) */
     uint8_t hdr[HDR_3DS];
     size_t got = fread(hdr, 1, sizeof hdr, rom);
-    if (got < 0x120 + 8 * 8 || memcmp(hdr + 0x100, "NCSD", 4) != 0) { seterr(err, errn, "imagem de 3DS inesperada (falta o NCSD)"); goto done; }
+    if (got < 0x120 + 8 * 8 || memcmp(hdr + 0x100, "NCSD", 4) != 0) { seterr(err, errn, PKN_T("imagem de 3DS inesperada (falta o NCSD)", "unexpected 3DS image (NCSD missing)")); goto done; }
     uint64_t fim = 0;
     for (int i = 0; i < 8; i++) {
       uint64_t e = ((uint64_t)rd32(hdr + 0x120 + 8 * i) + rd32(hdr + 0x124 + 8 * i)) * 0x200;
       if (e > fim) fim = e;
     }
-    if (fim == 0 || fim > rom_file_size) { seterr(err, errn, "tabela de partições do NCSD inesperada"); goto done; }
+    if (fim == 0 || fim > rom_file_size) { seterr(err, errn, PKN_T("tabela de partições do NCSD inesperada", "unexpected NCSD partition table")); goto done; }
     rom_size = fim;
     uint8_t sz[8];
     le64(sz, rom_size);
@@ -99,15 +100,15 @@ int pkn_build(const PknBuildOpts *o, PknBuildResult *r, char *err, size_t errn) 
   }
 
   stub = pkn_fopen(o->stub_path, "rb");
-  if (!stub) { seterr(err, errn, "não foi possível abrir o motor: %s", o->stub_path); goto done; }
+  if (!stub) { seterr(err, errn, PKN_T("não foi possível abrir o motor: %s", "could not open the engine: %s"), o->stub_path); goto done; }
   out = pkn_fopen(tmp, "wb");
-  if (!out) { seterr(err, errn, "não foi possível criar %s", tmp); goto done; }
+  if (!out) { seterr(err, errn, PKN_T("não foi possível criar %s", "could not create %s"), tmp); goto done; }
 
   Sink s = {out, 0, stub_size + rom_size, o->progress, o->user, 0, 0, NULL};
   int c = sink_copy(&s, stub, stub_size);
   if (c == PKN_OK) { s.h = is3ds ? NULL : &sha; c = sink_copy(&s, rom, rom_size); s.h = NULL; }
   if (c == PKN_CANCELED) { rc = PKN_CANCELED; goto done; }
-  if (c != PKN_OK) { seterr(err, errn, "falha ao copiar o motor e a ROM (disco cheio ou arquivo mudou durante a cópia)"); goto done; }
+  if (c != PKN_OK) { seterr(err, errn, PKN_T("falha ao copiar o motor e a ROM (disco cheio ou arquivo mudou durante a cópia)", "failed to copy the engine and the ROM (disk full or the file changed during the copy)")); goto done; }
   if (!is3ds) pkn_sha256_final(&sha, id_digest);
 
   char hex[65];
@@ -118,8 +119,8 @@ int pkn_build(const PknBuildOpts *o, PknBuildResult *r, char *err, size_t errn) 
   if (o->format == 2 && o->data_dir && *o->data_dir) {
     char conf[PKN_CONF_MAX];
     int n = snprintf(conf, sizeof conf, "data_dir=%s\n", o->data_dir);
-    if (n < 0 || (size_t)n >= sizeof conf) { seterr(err, errn, "caminho dos dados longo demais"); goto done; }
-    if (sink_write(&s, conf, (size_t)n) != 0) { seterr(err, errn, "falha ao gravar a configuração"); goto done; }
+    if (n < 0 || (size_t)n >= sizeof conf) { seterr(err, errn, PKN_T("caminho dos dados longo demais", "data path too long")); goto done; }
+    if (sink_write(&s, conf, (size_t)n) != 0) { seterr(err, errn, PKN_T("falha ao gravar a configuração", "failed to write the configuration")); goto done; }
     conf_len = (uint64_t)n;
   }
   memcpy(trailer, o->format == 1 ? PKN_MAGIC_V1 : PKN_MAGIC_V2, 8);
@@ -128,13 +129,13 @@ int pkn_build(const PknBuildOpts *o, PknBuildResult *r, char *err, size_t errn) 
   memcpy(trailer + 24, hex, 15);                /* id[16] = 15 dígitos + NUL */
   if (o->format == 2) { le32(trailer + 40, (uint32_t)conf_len); le32(trailer + 44, o->flags); tlen = PKN_TRAILER_V2_SIZE; }
   else tlen = PKN_TRAILER_V1_SIZE;
-  if (sink_write(&s, trailer, tlen) != 0) { seterr(err, errn, "falha ao gravar o trailer"); goto done; }
+  if (sink_write(&s, trailer, tlen) != 0) { seterr(err, errn, PKN_T("falha ao gravar o trailer", "failed to write the trailer")); goto done; }
 
-  if (fclose(out) != 0) { out = NULL; seterr(err, errn, "falha ao fechar %s (disco cheio?)", tmp); goto done; }
+  if (fclose(out) != 0) { out = NULL; seterr(err, errn, PKN_T("falha ao fechar %s (disco cheio?)", "failed to close %s (disk full?)"), tmp); goto done; }
   out = NULL;
-  if (pkn_make_executable(tmp) != 0) { seterr(err, errn, "não foi possível tornar %s executável", tmp); goto done; }
+  if (pkn_make_executable(tmp) != 0) { seterr(err, errn, PKN_T("não foi possível tornar %s executável", "could not make %s executable"), tmp); goto done; }
   if (pkn_replace(tmp, o->out_path) != 0) {
-    seterr(err, errn, "não foi possível gravar %s (o jogo está aberto? sem permissão?)", o->out_path);
+    seterr(err, errn, PKN_T("não foi possível gravar %s (o jogo está aberto? sem permissão?)", "could not write %s (is the game open? no permission?)"), o->out_path);
     goto done;
   }
   if (r) {
@@ -158,9 +159,9 @@ done:
 int pkn_read_trailer(const char *path, PknPackInfo *info, char *err, size_t errn) {
   memset(info, 0, sizeof *info);
   uint64_t size;
-  if (pkn_file_size(path, &size) != 0) { seterr(err, errn, "arquivo não encontrado: %s", path); return PKN_ERR; }
+  if (pkn_file_size(path, &size) != 0) { seterr(err, errn, PKN_T("arquivo não encontrado: %s", "file not found: %s"), path); return PKN_ERR; }
   FILE *f = pkn_fopen(path, "rb");
-  if (!f) { seterr(err, errn, "não foi possível abrir %s", path); return PKN_ERR; }
+  if (!f) { seterr(err, errn, PKN_T("não foi possível abrir %s", "could not open %s"), path); return PKN_ERR; }
   int rc = pkn_trailer_read(f, size, info, err, errn); /* o mesmo leitor que os motores dos jogos usam */
   fclose(f);
   return rc == PKN_TRAILER_OK ? PKN_OK : rc == PKN_TRAILER_NONE ? 1 : PKN_ERR;
@@ -168,11 +169,11 @@ int pkn_read_trailer(const char *path, PknPackInfo *info, char *err, size_t errn
 
 int pkn_hash_file(const char *path, char sha1_hex[41], char sha256_hex[65], PknProgress progress, void *user, char *err, size_t errn) {
   uint64_t size;
-  if (pkn_file_size(path, &size) != 0) { seterr(err, errn, "arquivo não encontrado: %s", path); return PKN_ERR; }
+  if (pkn_file_size(path, &size) != 0) { seterr(err, errn, PKN_T("arquivo não encontrado: %s", "file not found: %s"), path); return PKN_ERR; }
   FILE *f = pkn_fopen(path, "rb");
-  if (!f) { seterr(err, errn, "não foi possível abrir %s", path); return PKN_ERR; }
+  if (!f) { seterr(err, errn, PKN_T("não foi possível abrir %s", "could not open %s"), path); return PKN_ERR; }
   uint8_t *buf = malloc(CHUNK);
-  if (!buf) { fclose(f); seterr(err, errn, "sem memória"); return PKN_ERR; }
+  if (!buf) { fclose(f); seterr(err, errn, PKN_T("sem memória", "out of memory")); return PKN_ERR; }
   PknSha1 a;
   PknSha256 b;
   pkn_sha1_init(&a);
@@ -188,7 +189,7 @@ int pkn_hash_file(const char *path, char sha1_hex[41], char sha256_hex[65], PknP
   free(buf);
   int bad = ferror(f);
   fclose(f);
-  if (bad) { seterr(err, errn, "erro ao ler %s", path); return PKN_ERR; }
+  if (bad) { seterr(err, errn, PKN_T("erro ao ler %s", "error reading %s"), path); return PKN_ERR; }
   uint8_t d1[20], d2[32];
   pkn_sha1_final(&a, d1);
   pkn_sha256_final(&b, d2);

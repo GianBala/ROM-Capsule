@@ -44,4 +44,6 @@ int pkn_rom_match(const PknGame *games, int ngames, PknFamily fam, const uint8_t
  * ou PKN_CANCELED (a leitura do SHA-1 foi cancelada pelo progress). */
 int pkn_identify_rom(const PknGame *games, int ngames, int selected, const char *path, PknRomId *out, PknProgress progress, void *user);
 
+/* A frase do veredito de uma ROM aceita (VERIFIED ou RECOGNIZED) no idioma de agora: serve para refazer o texto sem reler a ROM (ao reabrir o launcher e ao trocar de idioma). */
+void pkn_rom_detail(const PknGame *games, int game, PknRomVerdict verdict, const char *code, char *out, size_t n);
 const char *pkn_verdict_name(PknRomVerdict v); /* "VERIFIED", ... (para logs e testes) */

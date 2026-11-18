@@ -51,6 +51,20 @@ int pkn_replace(const char *tmp, const char *dst) {
 
 int pkn_make_executable(const char *p) { (void)p; return 0; } /* no Windows o que torna executável é a extensão .exe */
 
+int pkn_rmdir(const char *p) {
+  wchar_t *w = widen(p);
+  BOOL ok = w ? RemoveDirectoryW(w) : FALSE;
+  free(w);
+  return ok ? 0 : -1;
+}
+
+int pkn_is_dir(const char *p) {
+  wchar_t *w = widen(p);
+  DWORD a = w ? GetFileAttributesW(w) : INVALID_FILE_ATTRIBUTES;
+  free(w);
+  return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) ? 1 : 0;
+}
+
 int pkn_file_mtime(const char *p, int64_t *t) {
   wchar_t *w = widen(p);
   WIN32_FILE_ATTRIBUTE_DATA d;
@@ -98,6 +112,8 @@ int pkn_file_size(const char *p, uint64_t *size) {
 
 int pkn_remove(const char *p) { return remove(p) == 0 ? 0 : -1; }
 int pkn_make_executable(const char *p) { return chmod(p, 0755) == 0 ? 0 : -1; }
+int pkn_rmdir(const char *p) { return rmdir(p) == 0 ? 0 : -1; }
+int pkn_is_dir(const char *p) { struct stat st; return stat(p, &st) == 0 && S_ISDIR(st.st_mode) ? 1 : 0; }
 int pkn_file_mtime(const char *p, int64_t *t) {
   struct stat st;
   if (stat(p, &st) != 0) return -1;

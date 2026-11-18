@@ -17,7 +17,7 @@ nem verificáveis aqui, e o código foi removido.
 
 ## Desenho
 
-**Ponto de encontro.** Cada geração tem um socket Unix em `$XDG_RUNTIME_DIR/pokemon-native/link-<geração>.sock` (tipo `SOCK_SEQPACKET`,
+**Ponto de encontro.** Cada geração tem um socket Unix em `$XDG_RUNTIME_DIR/rom-capsule/link-<geração>.sock` (tipo `SOCK_SEQPACKET`,
 pasta com permissão 0700, só o mesmo usuário, um único par; o terceiro a se conectar recebe `BUSY` com o nome de quem já está lá). Uma das
 janelas abre o ponto de encontro e fica esperando (é o "pai" do cabo no GBA); a outra se conecta. Nada passa pela rede.
 

@@ -115,7 +115,7 @@ static bool make_path(Link *l) {
   const char *base = getenv("LOCALAPPDATA");
   char dir[100];
   if (!base || !*base || strlen(base) > 60) return false;
-  snprintf(dir, sizeof dir, "%s\\pokemon-native", base);
+  snprintf(dir, sizeof dir, "%s\\rom-capsule", base);
   if (!CreateDirectoryA(dir, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) return false;
   return snprintf(l->path, sizeof l->path, "%s\\link-%s.sock", dir, l->gen) < (int)sizeof l->path;
 }
@@ -124,8 +124,8 @@ static bool make_path(Link *l) {
   if (l->path[0]) return true;
   char dir[100];
   const char *x = getenv("XDG_RUNTIME_DIR");
-  if (x && *x && strlen(x) < 60) snprintf(dir, sizeof dir, "%s/pokemon-native", x);
-  else snprintf(dir, sizeof dir, "/tmp/pokemon-native-%u", (unsigned)getuid());
+  if (x && *x && strlen(x) < 60) snprintf(dir, sizeof dir, "%s/rom-capsule", x);
+  else snprintf(dir, sizeof dir, "/tmp/rom-capsule-%u", (unsigned)getuid());
   if (mkdir(dir, 0700) != 0 && errno != EEXIST) return false;
   struct stat st;
   if (lstat(dir, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != getuid() || (st.st_mode & 077)) return false;
@@ -166,7 +166,7 @@ static void win_nonblock(int s) {
  * sequência (no Linux o ECONNREFUSED/EADDRINUSE do próprio socket faz esse papel). */
 static void start(Link *l) {
   if (l->no_net || !make_path(l)) { note(l, "Conexão indisponível: pasta do ponto de encontro insegura"); l->retry_ms = now_ms() + 30000; return; }
-  HANDLE mx = CreateMutexA(NULL, FALSE, "Local\\pokemon-native-link");
+  HANDLE mx = CreateMutexA(NULL, FALSE, "Local\\rom-capsule-link");
   if (mx && WaitForSingleObject(mx, 1000) == WAIT_TIMEOUT) { CloseHandle(mx); return; }
   struct sockaddr_un a;
   memset(&a, 0, sizeof a);

@@ -152,7 +152,7 @@ continua direcional).
 | Save pelo `./jogar` ou pelo binário | `<nome da ROM>.sav` na pasta atual (ou o que `--save` indicar) |
 | Configurações | `~/.local/share/<DIR>/settings.cfg` (ou `--config`) |
 | Integração com o desktop | `~/.local/share/applications/<ID>.desktop` e `~/.local/share/icons/hicolor/256x256/apps/<ID>.png` |
-| Ponto de encontro do link | `$XDG_RUNTIME_DIR/pokemon-native/link-<geração>.sock` (pasta 0700) |
+| Ponto de encontro do link | `$XDG_RUNTIME_DIR/rom-capsule/link-<geração>.sock` (pasta 0700) |
 
 O AppImage e o `./jogar` não compartilham o save, a menos que se use `--save` apontando para o mesmo arquivo.
 

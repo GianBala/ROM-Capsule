@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 /* Conexão entre duas janelas de jogos da mesma geração, por um socket Unix local (nada de rede). Uma das janelas abre o ponto de encontro
- * ($XDG_RUNTIME_DIR/pokemon-native/link-<geração>.sock; no Windows, %LOCALAPPDATA%\pokemon-native\link-<geração>.sock) e a outra se conecta; só aceita o
+ * ($XDG_RUNTIME_DIR/rom-capsule/link-<geração>.sock; no Windows, %LOCALAPPDATA%\rom-capsule\link-<geração>.sock) e a outra se conecta; só aceita o
  * mesmo usuário e um único par.
  *
  * Sincronismo em passos travados (lockstep): as duas máquinas contam o tempo na mesma unidade (ciclos) a partir do instante da conexão e

@@ -259,7 +259,7 @@ tamanho, o marcador `.rom-id` e as armadilhas dos nomes 8.3 e do arquivo oculto.
 | ROM em uso | lida direto do squashfs | lida direto de dentro do `.exe` (`--rom-offset` e `--rom-size`): não há segunda cópia no disco |
 | saves e configurações | `~/.local/share/<DIR>/` | `%APPDATA%\<DIR>\` |
 | trava de save (duas janelas, mesmo save) | `flock` | `LockFileEx` (`common/src/compat.c`) |
-| conexão entre janelas | socket Unix `SOCK_SEQPACKET` em `$XDG_RUNTIME_DIR`, só o mesmo usuário (`SO_PEERCRED`) | socket Unix `SOCK_STREAM` do Winsock em `%LOCALAPPDATA%\pokemon-native\`, com as mensagens remontadas (tamanho fixo); só o mesmo usuário pela permissão da pasta do perfil |
+| conexão entre janelas | socket Unix `SOCK_SEQPACKET` em `$XDG_RUNTIME_DIR`, só o mesmo usuário (`SO_PEERCRED`) | socket Unix `SOCK_STREAM` do Winsock em `%LOCALAPPDATA%\rom-capsule\`, com as mensagens remontadas (tamanho fixo); só o mesmo usuário pela permissão da pasta do perfil |
 | segunda cópia do jogo | ação "Abrir perfil 2" do `.desktop` (`--perfil 2`) | o próprio atalho `<Nome>.lnk` ao lado do `.exe`, que abre com `--perfil auto` (primeiro perfil livre) |
 
 A camada `common/src/compat.h`/`compat.c` dá ao Windows os nomes POSIX que o motor usa (`flock`, `mmap`, `fsync`, `rename` que troca o
@@ -299,7 +299,7 @@ preservado, mas não foi compilado nesta máquina.
 | `python3 com Pillow não encontrado` | `pip install pillow` (no Windows, `python3` pode ser só o atalho da Microsoft Store: o script tenta `python` e `py`) |
 | o `.exe` não gera ("Permission denied") | o `.exe` antigo está aberto: feche o jogo |
 | "Não foi possível criar a pasta dos dados" | a pasta dos saves e das configurações (`%APPDATA%\<DIR>` ou a escolhida no launcher) não aceita gravação |
-| "Conexão indisponível" no título | Windows sem sockets Unix (anterior ao 10 1803) ou pasta `%LOCALAPPDATA%\pokemon-native` sem permissão |
+| "Conexão indisponível" no título | Windows sem sockets Unix (anterior ao 10 1803) ou pasta `%LOCALAPPDATA%\rom-capsule` sem permissão |
 | SmartScreen avisa ao abrir | o `.exe` não é assinado; "Mais informações" e "Executar assim mesmo" |
 
 ## Ícones

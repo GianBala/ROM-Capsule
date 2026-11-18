@@ -106,7 +106,7 @@ O núcleo reproduz o hardware o bastante para rodar o jogo sem boot ROM, com tem
 | CLK-02 | O jogo mostra o horário escolhido | verificado comparando com `date` em jogo | gbc, gba (Ruby), nds |
 | CLK-03 | Menu "Data e hora" | modo, dia, mês, ano, hora, minuto, aplicar, voltar; campos dão a volta | gbc, gba, nds |
 | CLK-04 | `--clock` | só na sessão, não vai para o arquivo | gbc, gba, nds |
-| LNK-01 | Só a mesma geração | socket por geração em `$XDG_RUNTIME_DIR/pokemon-native/` (0700), um par | gb, gbc, gba |
+| LNK-01 | Só a mesma geração | socket por geração em `$XDG_RUNTIME_DIR/rom-capsule/` (0700), um par | gb, gbc, gba |
 | LNK-02 | Passos travados | cada lado só avança até o tempo do par + W; eventos demoram mais que W | gb, gbc, gba |
 | LNK-03 | Pausa e desconexão | menu aberto pausa o par; tempo limite de 10 s; fila cheia derruba a conexão | gb, gbc, gba |
 | LNK-04 | Troca real | verificada em Red↔Red, Gold↔Gold, Ruby↔Ruby | gb, gbc, gba |

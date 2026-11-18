@@ -85,7 +85,7 @@ int main(void) {
     static Link a;
     char base[100], dir[140];
     snprintf(base, sizeof base, PN_TMP GAME_BIN "_xdg_%d", (int)getpid());
-    snprintf(dir, sizeof dir, "%s/pokemon-native", base);
+    snprintf(dir, sizeof dir, "%s/rom-capsule", base);
     mkdir(base, 0700);
     mkdir(dir, 0755); /* aberta para outros usuários: o ponto de encontro não pode ficar ali */
     setenv("XDG_RUNTIME_DIR", base, 1);

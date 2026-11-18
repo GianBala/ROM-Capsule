@@ -16,6 +16,51 @@ independent profiles and no emulator to install or configure.
 > independent hobby project. It is not affiliated with or endorsed by Nintendo, Game Freak, Creatures or The Pokémon Company, and
 > *Pokémon* is a trademark of its owners.
 
+## What makes it different
+
+### Trade Pokémon between your games, with almost no setup
+
+Open a game twice, or open two games of the same generation, and the two windows behave like two consoles joined by a link cable. There is
+no second emulator to pair, no network to configure and no port to open: the windows talk through a local socket on your own computer.
+
+1. **Open the game, then open it again.** The adaptive shortcut gives the second window the next free profile by itself, so it starts as
+   profile 2 with its own save (or pick profile 2 in the launcher).
+2. **Switch the cable on.** In each window press `Esc` and turn on **Cabo link** (the engine menu is in Portuguese for now; it means "link
+   cable"). The title bar tells you whether the window is waiting or already connected to the other game.
+3. **Walk into the Cable Club** (or the trade room) in both windows and trade exactly as you would on the real consoles.
+
+| Generation | Games that trade with each other |
+| --- | --- |
+| Game Boy | Red, Blue, Yellow |
+| Game Boy Color | Gold, Silver, Crystal |
+| Game Boy Advance | Ruby, Sapphire, Emerald, FireRed, LeafGreen |
+
+Any pair inside a generation works, including the same game twice (Red ↔ Blue, Yellow ↔ Yellow, Ruby ↔ FireRed...), and the Time Capsule between
+the first and second generations works too (it needs the `--link-sock` option). Every pair was tested by trading on screen with real ROMs: see
+[the verification](docs/conexao-entre-janelas.md) (in Portuguese). The DS has no link (its Wi-Fi and infrared are not simulated), and link
+battles have not been verified yet.
+
+### Four profiles per game, and saves that do not get corrupted
+
+Each game has four independent profiles, each one with its own save and no second copy of the game. Opening a save that is already open in
+another window is refused with a message that explains how to use another profile, and saves are written atomically (temporary file,
+`fsync`, rename), so a crash or a full disk never leaves half a save behind.
+
+### And also
+
+- **Measured against the references, not assumed.** Each engine was compared pixel by pixel with its reference (mGBA for Game Boy, Color and
+  Game Boy Advance; melonDS for the DS): in the scenes tested on all 20 games, 0.00% of the pixels differ. The
+  [report](docs/conformidade-2026-11-11.md) (in Portuguese) separates what was measured from what was not verified.
+- **Turbo and slow motion that sound right.** From 0.1x to 16x, plus a maximum-speed mode; the sound can follow the speed (higher or
+  lower) or, between 0.25x and 4x, be stretched in time keeping its pitch.
+- **Controllers without fuss.** Up to four at once, plugged or unplugged while the game runs, with full remapping of keyboard and controller.
+- **Your picture, your way.** Integer or fractional scaling, a "sharp smooth" filter that keeps pixels crisp without uneven sizes, and
+  fullscreen on `F11`. On the DS: three screen arrangements (stacked, side by side, big screen), swapping the screens, and the mouse as the
+  stylus wherever the touch screen is drawn.
+- **A game clock you control.** Gold, Silver, Crystal and the Game Boy Advance and DS games can follow your computer or hold a fixed time that
+  keeps running.
+- **Free software.** GPL-3.0 or later, with the source code of each release at the matching tag.
+
 ## The games
 
 | Console | Games | Engine | Status |

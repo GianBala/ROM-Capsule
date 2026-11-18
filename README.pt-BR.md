@@ -16,6 +16,52 @@ quatro perfis independentes e nenhum emulador para instalar ou configurar.
 > projeto independente, feito por hobby: não tem relação com a Nintendo, a Game Freak, a Creatures nem a The Pokémon Company, e
 > *Pokémon* é marca registrada dos seus donos.
 
+## O que torna o projeto diferente
+
+### Troque Pokémon entre os seus jogos, quase sem configurar
+
+Abra um jogo duas vezes, ou dois jogos da mesma geração, e as duas janelas se comportam como dois consoles ligados por um cabo link. Não há
+um segundo emulador para parear, rede para configurar nem porta para abrir: as janelas conversam por um soquete local, no seu próprio computador.
+
+1. **Abra o jogo e abra de novo.** O atalho adaptativo dá à segunda janela o próximo perfil livre sozinho, então ela começa como o perfil 2,
+   com o save dela (ou escolha o perfil 2 no launcher).
+2. **Ligue o cabo.** Em cada janela, aperte `Esc` e ligue **Cabo link**. O título da janela mostra se ela está aguardando ou já conectada ao
+   outro jogo.
+3. **Entre no Cable Club** (ou na sala de troca) nas duas janelas e troque exatamente como nos consoles de verdade.
+
+| Geração | Jogos que trocam entre si |
+| --- | --- |
+| Game Boy | Red, Blue, Yellow |
+| Game Boy Color | Gold, Silver, Crystal |
+| Game Boy Advance | Ruby, Sapphire, Emerald, FireRed, LeafGreen |
+
+Qualquer par dentro de uma geração funciona, inclusive o mesmo jogo duas vezes (Red ↔ Blue, Yellow ↔ Yellow, Ruby ↔ FireRed...), e a Time
+Capsule entre a primeira e a segunda geração também (ela precisa da opção `--link-sock`). Cada par foi testado trocando na tela, com ROMs de
+verdade: veja [a verificação](docs/conexao-entre-janelas.md). O DS não tem conexão (o Wi-Fi e o infravermelho dele não são simulados), e as
+batalhas por cabo ainda não foram verificadas.
+
+### Quatro perfis por jogo, e saves que não se corrompem
+
+Cada jogo tem quatro perfis independentes, cada um com o seu save e sem uma segunda cópia do jogo. Abrir um save que já está aberto em outra
+janela é recusado com uma mensagem que explica como usar outro perfil, e os saves são gravados de forma atômica (arquivo temporário,
+`fsync`, renomeação), então uma queda ou um disco cheio nunca deixa um save pela metade.
+
+### E também
+
+- **Medido contra as referências, não presumido.** Cada motor foi comparado pixel a pixel com a sua referência (mGBA para Game Boy, Color e
+  Game Boy Advance; melonDS para o DS): nas cenas testadas dos 20 jogos, 0,00% dos pixels diferem. O
+  [relatório](docs/conformidade-2026-11-11.md) separa o que foi medido do que não foi verificado.
+- **Turbo e câmera lenta com som que acompanha.** De 0,1x a 16x, mais um modo de velocidade máxima; o som pode acompanhar a velocidade (mais
+  agudo ou mais grave) ou, entre 0,25x e 4x, ser esticado no tempo mantendo o tom.
+- **Controles sem complicação.** Até quatro ao mesmo tempo, ligados ou desligados com o jogo rodando, com remapeamento completo de teclado e
+  controle.
+- **A imagem do seu jeito.** Ampliação inteira ou fracionária, um filtro "nítido suave" que mantém os pixels firmes sem tamanhos desiguais e
+  tela cheia no `F11`. No DS: três disposições de tela (empilhadas, lado a lado, tela grande), troca das telas e o mouse como caneta onde a
+  tela de toque estiver desenhada.
+- **Um relógio de jogo que você controla.** Gold, Silver, Crystal e os jogos de Game Boy Advance e de DS podem seguir o computador ou manter
+  um horário fixo que continua andando.
+- **Software livre.** GPL-3.0 ou posterior, com o código-fonte de cada release na etiqueta correspondente.
+
 ## Os jogos
 
 | Console | Jogos | Motor | Estado |

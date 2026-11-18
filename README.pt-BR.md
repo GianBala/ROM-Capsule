@@ -1,0 +1,123 @@
+<div align="center">
+
+# ROM Capsule
+
+**Os jogos de Pokémon encapsulados: um executável independente por jogo, com a sua ROM dentro.**
+
+[English](README.md) · **Português (Brasil)**
+
+</div>
+
+O ROM Capsule roda os jogos de Pokémon de Game Boy, Game Boy Color, Game Boy Advance e Nintendo DS no Windows e no Linux. Um
+launcher pequeno transforma **a sua própria ROM** num executável independente para cada jogo: é só abrir e jogar, com saves próprios,
+quatro perfis independentes e nenhum emulador para instalar ou configurar.
+
+> **Nenhuma ROM vem junto, e nenhuma é baixada.** Você precisa de uma cópia obtida legalmente de cada jogo que quiser jogar. É um
+> projeto independente, feito por hobby: não tem relação com a Nintendo, a Game Freak, a Creatures nem a The Pokémon Company, e
+> *Pokémon* é marca registrada dos seus donos.
+
+## Os jogos
+
+| Console | Jogos | Motor | Estado |
+| --- | --- | --- | --- |
+| Game Boy | Red, Blue, Yellow | `systems/gb` | jogável |
+| Game Boy Color | Gold, Silver, Crystal | `systems/gbc` | jogável |
+| Game Boy Advance | FireRed, LeafGreen, Ruby, Sapphire, Emerald | `systems/gba` | jogável |
+| Nintendo DS | Diamond, Pearl, Platinum, HeartGold, SoulSilver, Black, White, Black 2, White 2 | `systems/nds` | jogável |
+| Nintendo 3DS | X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun, Ultra Moon | `systems/3ds` | **em construção**: o motor executa o início dos jogos, mas ainda não tem GPU, som nem janela |
+
+Todos os jogos jogáveis têm: teclado e controle com remapeamento, menu no jogo (Esc), turbo e câmera lenta, volume, quatro perfis por
+jogo com trava do save, relógio configurável (da segunda geração em diante) e modo sem janela para testes. Game Boy, Game Boy Color e
+Game Boy Advance também têm cabo link entre duas janelas (troca de Pokémon); o DS tem as duas telas e o mouse como caneta.
+
+## Início rápido: o launcher
+
+1. Baixe o launcher do seu sistema (`RomCapsuleLauncher.exe` no Windows, `RomCapsuleLauncher-x86_64.AppImage` no Linux). É um
+   arquivo só e não precisa de nada instalado.
+2. Escolha um jogo à esquerda e **selecione a sua ROM**. O launcher confere o arquivo pelo conteúdo e recusa uma ROM de outro jogo.
+3. Aperte **Criar build**. Poucos segundos depois aparece o **Jogar**, com uma aba para cada um dos quatro perfis.
+
+O que o launcher faz por você:
+
+- **Valida a ROM** (cópia verificada, outra região ou revisão com aviso, jogo errado, danificada, compactada) antes de montar.
+- **Monta um executável por jogo** e o mantém organizado na própria pasta: o executável, um atalho adaptativo que abre o primeiro
+  perfil livre (abra duas vezes para jogar com duas janelas) e, se você escolher a sua pasta, `saves/` e `settings.cfg` ao lado,
+  para o jogo inteiro poder ser movido como uma pasta só. A ROM é lida de dentro do executável: nunca é extraída, então não existe uma
+  segunda cópia dela no seu disco.
+- **Cria atalhos** na área de trabalho e no menu, se você quiser.
+- **Protege os seus saves**: trocar de pasta copia os saves em vez de movê-los, e remover uma build nunca apaga os saves sem você pedir.
+- **Fala inglês e português do Brasil** (menu → Idioma; o padrão é o inglês) e tem temas claro e escuro.
+
+Onde ficam as coisas no caminho padrão: o executável e o atalho em `…/ROM-Capsule/games/<Jogo>/`, os saves e as configurações na pasta de
+dados de cada jogo que o motor sempre usou (`%APPDATA%` no Windows, `~/.local/share` no Linux).
+
+## Compilar a partir do código
+
+Você precisa de `make`, um compilador C, Python 3 e SDL2. No Windows use o shell MSYS2 MINGW64; no Linux, a imagem Docker de
+`launcher/docker` compila tudo com uma glibc antiga, para o resultado rodar nas distribuições atuais.
+
+```sh
+# um jogo a partir do código, para desenvolver (a ROM fica em games/Pokemon-Red/rom/, nunca versionada)
+cp "Pokemon - Red Version.gb" games/Pokemon-Red/rom/
+make GAME=Red run
+
+# o executável independente de um jogo
+make GAME=Red windows        # games/Pokemon-Red/dist/PokemonRed.exe
+make GAME=Red appimage       # games/Pokemon-Red/dist/PokemonRed.AppImage
+
+# o launcher (leva dentro os motores de todos os jogos)
+make -j6 stubs-windows       # os motores (stubs-linux no Linux)
+make launcher-windows        # build/launcher/RomCapsuleLauncher.exe
+make launcher-appimage       # build/launcher/RomCapsuleLauncher-x86_64.AppImage (dentro da imagem Docker)
+```
+
+Testes (nenhum usa ROM comercial):
+
+| Comando | O que confere |
+| --- | --- |
+| `make test` | os testes de unidade e de comportamento dos quatro motores (`SYS=nds` para um só) |
+| `make test-roms` | ROMs de teste de terceiros (Mooneye, Blargg, acid2…), baixadas com o SHA-256 conferido |
+| `make launcher-test` | o núcleo do launcher: identificação de ROM, montagem do executável, saves, atalhos |
+| `make launcher-ui-test` | a interface do launcher, comandada sem janela por entrada sintética |
+| `make docs-check` | os links, as âncoras e as tabelas da documentação |
+| `common/scripts/ci.sh` | tudo isso num comando, para integração contínua |
+
+## Estrutura do repositório
+
+```
+games/Pokemon-<Jogo>/   só o que é do jogo: game.conf e os seus recursos (rom/, build/ e dist/ ficam fora do git)
+systems/<console>/      um motor de emulação por console: gb, gbc, gba, nds, 3ds (em construção)
+common/                 tudo o que não depende do console: janela, entrada, menu, configurações, relógio, link, empacotamento
+launcher/               o launcher: núcleo em C, interface Dear ImGui, testes, empacotamento
+docs/                   a documentação (em português por enquanto)
+```
+
+Um defeito do motor se corrige uma vez em `systems/<console>/src` e vale para todos os jogos do console; um defeito do menu, das
+configurações, do relógio ou do link se corrige uma vez em `common/src` e vale para todos.
+
+## Documentação
+
+A documentação completa está em [`docs/`](docs/README.md), por enquanto em português: a [visão geral](docs/visao-geral.md), a
+[arquitetura](docs/arquitetura.md), uma [página por jogo](docs/jogos.md) e [por console](docs/sistemas/), a abordagem de
+[testes e verificação](docs/testes-e-verificacao.md), as [decisões](docs/decisoes.md) do projeto e as
+[limitações conhecidas](docs/limitacoes-e-futuro.md). Traduzi-la é uma ótima primeira contribuição.
+
+## Contribuir
+
+O projeto está sendo preparado para virar código aberto. Relatos de defeitos, correções, ROMs de teste novas e traduções são bem-vindos.
+Leia antes as [regras de manutenção](docs/manutencao.md): ROMs, executáveis e saves nunca são versionados, e uma mudança num motor deve
+manter `make test` e `make test-roms` passando. Ao contribuir, você concorda que o seu trabalho seja distribuído sob a licença abaixo.
+
+## Aviso legal
+
+O código e a documentação deste projeto usam a [GNU General Public License, versão 3 ou (a seu critério) qualquer versão
+posterior](LICENSE). Parte do motor 3D do Nintendo DS (`systems/nds/src/gpu3d.c`) deriva do [melonDS](https://github.com/melonDS-emu/melonDS)
+(GPL-3.0 ou posterior) e traz os avisos dele. Os programas que o projeto produz também levam software de terceiros, cujos avisos estão em
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) (em inglês) e dentro do launcher (Sobre → Ver os textos das licenças). O código-fonte de cada
+versão é a etiqueta (tag) correspondente deste repositório.
+
+A licença cobre só o código do projeto. *Pokémon*, os nomes dos jogos e a arte dos jogos pertencem aos seus donos e não estão cobertos
+por ela (seção 9 dos avisos).
+
+**A sua ROM continua sendo sua, e o executável que a guarda também.** Todo executável que o launcher monta leva a sua ROM dentro, então
+é para uso seu. Não o envie nem o compartilhe: compartilhe o launcher e deixe cada pessoa montar o seu a partir da própria cópia.

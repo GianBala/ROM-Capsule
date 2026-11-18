@@ -32,7 +32,7 @@ Game Boy Advance também têm cabo link entre duas janelas (troca de Pokémon); 
 
 ## Início rápido: o launcher
 
-1. Baixe o launcher do seu sistema (`RomCapsuleLauncher.exe` no Windows, `RomCapsuleLauncher-x86_64.AppImage` no Linux). É um
+1. Baixe o launcher do seu sistema na [página de releases](https://github.com/GianBala/ROM-Capsule/releases) (`RomCapsuleLauncher.exe` no Windows, `RomCapsuleLauncher-x86_64.AppImage` no Linux). É um
    arquivo só e não precisa de nada instalado.
 2. Escolha um jogo à esquerda e **selecione a sua ROM**. O launcher confere o arquivo pelo conteúdo e recusa uma ROM de outro jogo.
 3. Aperte **Criar build**. Poucos segundos depois aparece o **Jogar**, com uma aba para cada um dos quatro perfis.

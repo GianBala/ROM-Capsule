@@ -33,7 +33,7 @@ the mouse as the stylus.
 
 ## Quick start: the launcher
 
-1. Download the launcher for your system (`RomCapsuleLauncher.exe` for Windows, `RomCapsuleLauncher-x86_64.AppImage` for
+1. Download the launcher for your system from the [Releases page](https://github.com/GianBala/ROM-Capsule/releases) (`RomCapsuleLauncher.exe` for Windows, `RomCapsuleLauncher-x86_64.AppImage` for
    Linux). It is a single file and needs nothing installed.
 2. Pick a game on the left and **choose your ROM**. The launcher checks the file by its contents and refuses a ROM that belongs to
    another game.

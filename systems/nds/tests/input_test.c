@@ -118,7 +118,7 @@ int main(void) {
   Settings v;
   settings_defaults(&v);
   char lab[32];
-  CHECK(v.turbo_speed == 4, "padrão: 4x (finito, para o som funcionar)");
+  CHECK(v.turbo_speed == 2, "padrão: 2x (finito, para o som funcionar)");
   v.turbo_speed = 0;
   turbo_speed_step(&v, +1); CHECK(v.turbo_speed == 0, "além do máximo não passa");
   turbo_speed_step(&v, -1); CHECK(v.turbo_speed == 16, "um passo abaixo de 'máx' = 16x");
@@ -248,7 +248,7 @@ int main(void) {
   {
     Settings v;
     settings_defaults(&v);
-    CHECK(!g_speed_cli_on && speed_factor(&v, false) == 1.0 && speed_factor(&v, true) == 4.0, "sem --speed: 1x sem turbo e o turbo escolhido com ele");
+    CHECK(!g_speed_cli_on && speed_factor(&v, false) == 1.0 && speed_factor(&v, true) == 2.0, "sem --speed: 1x sem turbo e o turbo escolhido com ele");
     CHECK(parse_speed_arg("2.5") && g_speed_cli_on && speed_factor(&v, false) == 2.5 && speed_factor(&v, true) == 2.5, "--speed 2.5: sempre a 2,5x, com ou sem o turbo");
     CHECK(parse_speed_arg("max") && isinf(speed_factor(&v, false)), "--speed max: o mais rápido possível");
     g_speed_cli_on = false;

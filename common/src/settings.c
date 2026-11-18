@@ -24,7 +24,7 @@ void settings_defaults(Settings *s) {
   static const int pads[ACT_COUNT] = {BUTTONS(ACT_PAD_OF) PAD_RTRIG};
   memcpy(s->key, keys, sizeof keys);
   memcpy(s->pad, pads, sizeof pads);
-  s->turbo_speed = 4;
+  s->turbo_speed = 2;
   s->turbo_toggle = false;
   s->volume = 100;
   s->clock = s->clock_keep = (ClockCfg){false, 0};

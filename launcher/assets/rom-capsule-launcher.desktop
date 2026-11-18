@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=ROM Capsule
+Comment=Monta e abre os jogos do ROM Capsule com a sua ROM
+Exec=rom-capsule-launcher
+Icon=rom-capsule-launcher
+Categories=Game;
+StartupWMClass=rom-capsule-launcher
+Terminal=false

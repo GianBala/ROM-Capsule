@@ -10,10 +10,13 @@
 #   perfil-auto common/scripts/perfil-auto.sh: --perfil auto abre no primeiro perfil livre (1 a 4) com processos vivos ao mesmo tempo, um jogo por sistema; junto com as capturas
 #   pular-desenho common/scripts/pular-desenho.sh: o turbo não compõe a imagem dos quadros que o monitor não mostraria (GBA e DS); as imagens desenhadas e o save têm de sair
 #             iguais ao de quem compôs todos (junto com as capturas; leva cerca de 15 minutos por causa das cenas do DS)
+#   launcher  o launcher (launcher/PLANO.md): o núcleo (make launcher-test), os motores desta plataforma (make -j6 stubs-windows | stubs-linux: compila os 20 jogos) e a interface com o
+#             autoteste sem janela (make launcher-ui-test; a SDL3 estática se compila na primeira vez, uns minutos). CI_LAUNCHER_PACOTE=1 também monta o que se entrega (o .exe no Windows,
+#             o AppImage no Linux, com o .sha256, em build/launcher/); o AppImage precisa de curl para baixar o appimagetool uma vez
 #   mutacao   common/scripts/mutation-check.py <sistema>: LENTA (de dezenas de minutos a horas por sistema); só com CI_MUTACAO=1. MUT_SHARD=K/N divide entre processos.
 #             Falha também se um mutante for RECUSADO (o texto trocado não existe mais): cinco estiveram assim de 3/11 a 11/11 sem ninguém ver.
 # Variáveis: CI_SISTEMAS (padrão "gb gbc gba nds"; o 3DS fica de fora, está em construção), MAKE_ARGS (acrescenta argumentos ao make, por exemplo SDL="..." onde não há
-#   pkg-config, no Windows; vale também para a mutação, por MUT_MAKE_ARGS), CI_SEM_ROMS=1, CI_SEM_RELOGIO=1, CI_SEM_CAPTURAS=1, CI_SEM_PULAR=1 pulam etapas, CI_MUTACAO=1 liga a mutação,
+#   pkg-config, no Windows; vale também para a mutação, por MUT_MAKE_ARGS), CI_SEM_ROMS=1, CI_SEM_RELOGIO=1, CI_SEM_CAPTURAS=1, CI_SEM_PULAR=1, CI_SEM_LAUNCHER=1 pulam etapas, CI_MUTACAO=1 liga a mutação,
 #   PYTHON (padrão python3, ou python). Rode da raiz do repositório. Nunca toca nos saves reais: os testes e as capturas usam pastas próprias dentro de build/.
 cd "$(dirname "$0")/../.." || exit 2
 SISTEMAS=${CI_SISTEMAS:-"gb gbc gba nds"}
@@ -38,6 +41,13 @@ if [ -z "$CI_SEM_CAPTURAS" ]; then
   etapa reiniciar sh common/scripts/reiniciar.sh build/ci-reiniciar
   etapa perfil-auto sh common/scripts/perfil-auto.sh build/ci-perfil-auto
   [ -z "$CI_SEM_PULAR" ] && etapa pular-desenho sh common/scripts/pular-desenho.sh build/ci-pular-desenho
+fi
+if [ -z "$CI_SEM_LAUNCHER" ]; then
+  case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) LPLAT=windows ;; *) LPLAT=linux ;; esac
+  etapa launcher-nucleo mk launcher-test
+  etapa launcher-motores mk -j6 stubs-$LPLAT
+  etapa launcher-interface mk launcher-ui-test
+  [ -n "$CI_LAUNCHER_PACOTE" ] && etapa launcher-pacote mk launcher-pacote
 fi
 if [ -n "$CI_MUTACAO" ]; then
   export MUT_MAKE_ARGS="${MUT_MAKE_ARGS:-$MAKE_ARGS}"

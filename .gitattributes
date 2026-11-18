@@ -5,3 +5,5 @@
 *.conf text eol=lf
 Makefile text eol=lf
 jogar text eol=lf
+launcher/assets/AppRun text eol=lf
+*.desktop text eol=lf

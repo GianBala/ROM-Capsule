@@ -32,6 +32,8 @@ cp "$D/build/$BIN" "$A/usr/bin/"
 cp "$(ldd "$D/build/$BIN" | awk '/libSDL2/{print $3}')" "$A/usr/lib/libSDL2-2.0.so.0"
 cp "$ROM" "$A/usr/share/$BIN/rom.$ROM_EXT"
 cp "$D/assets/$BIN.png" "$A/$BIN.png"
+mkdir -p "$A/usr/share/doc/rom-capsule"
+cp LICENSE THIRD-PARTY-NOTICES.md "$A/usr/share/doc/rom-capsule/"
 
 cat > "$A/$BIN.desktop" <<EOF
 [Desktop Entry]

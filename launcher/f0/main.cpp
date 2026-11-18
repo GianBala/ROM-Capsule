@@ -93,7 +93,7 @@ int main(int argc, char **argv) {
   if (!SDL_Init(SDL_INIT_VIDEO)) { log("SDL_Init falhou: %s", SDL_GetError()); return 1; }
   log("driver de video: %s", SDL_GetCurrentVideoDriver());
 
-  SDL_Window *win = SDL_CreateWindow("Pokémon Native · F0 (viabilidade)", 900, 560, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+  SDL_Window *win = SDL_CreateWindow("ROM Capsule · F0 (viabilidade)", 900, 560, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
   if (!win) { log("SDL_CreateWindow falhou: %s", SDL_GetError()); return 1; }
   SDL_Renderer *ren = SDL_CreateRenderer(win, nullptr);
   if (!ren) { log("SDL_CreateRenderer falhou: %s", SDL_GetError()); return 1; }
@@ -131,7 +131,7 @@ int main(int argc, char **argv) {
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(io.DisplaySize);
     ImGui::Begin("F0", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
-    ImGui::Text("Launcher Pokemon Native - F0: teste de viabilidade");
+    ImGui::Text("Launcher ROM Capsule - F0: teste de viabilidade");
     ImGui::Separator();
     ImGui::Text("SDL %d | driver de video: %s | renderizador: %s", SDL_GetVersion(), SDL_GetCurrentVideoDriver(), SDL_GetRendererName(ren));
     ImGui::Spacing();

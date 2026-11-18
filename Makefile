@@ -1,4 +1,4 @@
-# Pokemon-Native: um motor por sistema (systems/), código comum (common/) e uma pasta por jogo (games/Pokemon-<Jogo>/: game.conf, assets, ROM).
+# ROM-Capsule: um motor por sistema (systems/), código comum (common/) e uma pasta por jogo (games/Pokemon-<Jogo>/: game.conf, assets, ROM).
 #   make GAME=Red             compila games/Pokemon-Red/build/pokered
 #   make GAME=Red run         compila e abre (ROM=arquivo e ARGS="--scale 3" são opcionais)
 #   make GAME=Red appimage    monta games/Pokemon-Red/dist/PokemonRed.AppImage (com a ROM embutida; uso pessoal, não distribua)
@@ -17,6 +17,8 @@
 #   make GAME=Red build-linux monta games/Pokemon-Red/build/linux/pokered (ELF estático; precisa de common/scripts/sdl2-linux.sh, que o contêiner de launcher/docker roda)
 #   make -j6 stubs-windows    os motores dos 20 jogos para o Windows (stubs-linux: para o Linux); o launcher os leva dentro, sem ROM
 #   make launcher-test        testes do núcleo do launcher (launcher-test-san: sob ASan/UBSan; launcher-equiv: o executável montado == o do windows.sh)
+#   make launcher-ui          o launcher com janela (SDL3 + Dear ImGui, um arquivo só); launcher-ui-test: o autoteste sem janela; launcher-ui-shots: as capturas de cada estado
+#   make launcher-windows     o que se entrega: build/launcher/RomCapsuleLauncher.exe (no MSYS2 MINGW64); launcher-appimage: RomCapsuleLauncher-x86_64.AppImage (no contêiner Linux); ambos com o .sha256
 #   make GAME=Red e2e-perfil  janelas de verdade sob Xephyr (precisa do python-xlib: PYTHON=/venv/bin/python)
 CC      ?= gcc
 CFLAGS  ?= -O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter
@@ -198,6 +200,6 @@ stub-linux-%:
 stubs-windows: $(addprefix stub-win-,$(GAMES_PKG))
 stubs-linux: $(addprefix stub-linux-,$(GAMES_PKG))
 # o launcher (launcher/PLANO.md): o núcleo e as provas dele; o Makefile de launcher/ faz o trabalho
-launcher-test launcher-test-san launcher-equiv:
+launcher-test launcher-test-san launcher-equiv launcher-ui launcher-ui-test launcher-ui-shots launcher-pacote launcher-windows launcher-appimage:
 	$(MAKE) --no-print-directory -C launcher $(patsubst launcher-%,%,$@)
-.PHONY: stubs-windows stubs-linux launcher-test launcher-test-san launcher-equiv windows windows-exes windows-exes-3ds build-win build-linux test test-roms fuzz-clock capturas capturas-3ds docs-check all-games appimages appimages-3ds build run appimage icon icon-check test-sys test-roms-sys fuzz-clock-sys e2e-perfil e2e-link e2e
+.PHONY: stubs-windows stubs-linux launcher-test launcher-test-san launcher-equiv launcher-ui launcher-ui-test launcher-ui-shots launcher-pacote launcher-windows launcher-appimage windows windows-exes windows-exes-3ds build-win build-linux test test-roms fuzz-clock capturas capturas-3ds docs-check all-games appimages appimages-3ds build run appimage icon icon-check test-sys test-roms-sys fuzz-clock-sys e2e-perfil e2e-link e2e

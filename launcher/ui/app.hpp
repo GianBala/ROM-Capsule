@@ -1,0 +1,170 @@
+#pragma once
+// A lógica do launcher, sem nada de janela: o estado de cada jogo, as tarefas em segundo plano (conferir a ROM, criar a build), a persistência no launcher.ini, os atalhos,
+// o Jogar, o Remover. A interface (view.cpp) só desenha isto e chama os métodos; o --selftest chama os mesmos métodos sem janela nenhuma.
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "core.hpp"
+
+enum class Build { None, Building, Ready, Outdated, Error };
+
+// conferir a ROM (SHA-1 de até 1 GiB) numa thread, com progresso e cancelamento
+struct ValJob {
+  std::thread th;
+  std::atomic<bool> done{false}, cancel{false};
+  std::atomic<float> prog{0};
+  std::string path;
+  int sel = -1;
+  PknRomId id{};
+  int rc = PKN_OK;
+  ~ValJob() { cancel = true; if (th.joinable()) th.join(); }
+};
+
+// criar a build numa thread: motor, ROM, conferência, atalhos
+struct BuildJob {
+  std::thread th;
+  std::atomic<bool> done{false}, cancel{false};
+  std::atomic<float> prog{0};  // 0 a 100
+  std::atomic<int> step{0};    // 0 motor, 1 ROM, 2 conferindo, 3 atalhos
+  bool with_shortcuts = false;
+  // entradas (cópias: a thread não toca no Game)
+  int gi = 0;
+  const PknStubs *stubs = nullptr;
+  const PknAssets *assets = nullptr;
+  const PknGame *pg = nullptr;
+  std::string rom, rom_sha1, exe, data_dir, saves_dir, rom_dir;
+  bool portable = false, desk = false, menu = false;
+  uint64_t need = 0;
+  // saídas
+  int rc = PKN_ERR;
+  std::string err, lnk_desk, lnk_menu, lnk_game, shortcut_warn;
+  PknBuildResult res{};
+  ~BuildJob() { cancel = true; if (th.joinable()) th.join(); }
+};
+
+struct Game {
+  const PknGame *g = nullptr;
+  int idx = 0;
+  std::string short_name;  // "FireRed" (sem o "Pokémon ")
+  int gen = 0;
+
+  // passo 1: a ROM
+  bool has_rom = false;
+  std::string rom_path;
+  PknRomId rom{};
+  std::unique_ptr<ValJob> val;
+
+  // passo 2: onde guardar
+  bool custom = false;
+  std::string folder;
+  PknPathCheck pc{};
+  std::string pc_folder;
+  double pc_time = -100;
+
+  // passo 3: atalhos
+  bool desk = true, menu = false;
+
+  // a build
+  Build build = Build::None;
+  std::string err;
+  std::unique_ptr<BuildJob> job;
+  bool built = false;  // existe um executável montado por este launcher
+  std::string built_exe, built_rom_sha1, built_rom_id, built_data_dir, built_saves_dir, built_rom_dir, built_motor, lnk_desk, lnk_menu, lnk_game;
+  int64_t built_at = 0;
+
+  // o que a configuração de agora dá
+  std::string exe_path, game_dir, data_dir, saves_dir, rom_dir;  // game_dir: a pasta do jogo (o executável e o atalho); data_dir: onde fica o settings.cfg; saves_dir: os saves por perfil
+
+  // jogar
+  int profile = 1;
+  PknProfileInfo prof[4]{};
+  double prof_time = -100;
+  PknProc *proc = nullptr;
+  double proc_start = 0;
+  int proc_profile = 0;
+  std::string play_msg;
+};
+
+class App {
+ public:
+  App();
+  ~App();
+  bool init(char *err, size_t n);  // abre o pacote de ícones e os motores embutidos, lê o launcher.ini
+  void poll(double now);           // a cada quadro: termina tarefas, confere processos, atualiza perfis
+  void save_state();
+
+  // passo 1
+  void pick_rom(int gi, const std::string &path);
+  // passo 2
+  void set_custom(int gi, bool custom);
+  void set_folder(int gi, const std::string &folder);
+  bool path_blocks(const Game &g) const { return g.custom && g.pc.blocks; }
+  void refresh_pathcheck(Game &g, double now, bool force = false);
+  // passo 3
+  void set_shortcut(int gi, bool menu, bool on);
+  // a build
+  bool can_build(const Game &g) const;
+  enum class Req { Started, NeedsDecision, Blocked };
+  Req request_build(int gi);                       // Blocked: nada a fazer (a mensagem está em g.err)
+  void start_build(int gi, PknMigratePolicy pol);  // depois de request_build (NeedsDecision: com a escolha do usuário)
+  bool migration_conflicts(const Game &g) const;
+  void cancel_build(int gi);
+  void play(int gi, int profile);
+  void explore(int gi);            // abre a pasta dos saves e das configurações
+  void open_game_folder(int gi);   // abre a pasta do jogo (o executável e o atalho dos perfis)
+  bool game_folder_separate(int gi) const;  // a pasta do executável é outra que a dos dados (só no caminho padrão; na pasta escolhida é a mesma e "Explorar arquivos" já a abre)
+  void remove_build(int gi, bool also_saves);
+  void set_profile(int gi, int p);
+
+  const char *status_chip(const Game &g, int *kind) const;  // texto e tipo (0 neutro, 1 ok, 2 aviso, 3 ruim, 4 info)
+  uint64_t need_bytes(const Game &g) const;
+  std::string exe_label(const Game &g) const;  // onde ficará o executável, para mostrar
+  void toast(const std::string &msg, double secs = 3.4);
+
+  int find(const char *key) const;
+  const uint8_t *icon_png(const char *key, size_t *n) const;
+  static std::string exe_name(const PknGame &g);
+
+  std::vector<Game> games;
+  PknAssets assets{};
+  PknStubs stubs{};
+  bool assets_ok = false, stubs_ok = false;
+  PknState *state = nullptr;
+  std::string state_path;
+  // opções gerais ([launcher] do launcher.ini)
+  bool no_spawn = false;   // os testes: Jogar só conta a chamada (play_calls), nunca abre o jogo de verdade
+  int play_calls = 0;
+  bool minimize_on_play = true;
+  int theme_pref = 0;  // 0 automático (segue o sistema), 1 claro, 2 escuro
+  std::string last_game, last_rom_dir;
+  int selected = -1;  // o jogo aberto no painel (a interface define)
+  std::string toast_text;
+  double toast_until = 0, now = 0;
+  std::function<void(bool)> window_hook;  // true = minimizar, false = restaurar
+  std::function<void()> changed;          // algo mudou: a janela precisa redesenhar
+
+ private:
+  void load_state();
+  void save_game(const Game &g);
+  void refresh_profiles(Game &g);
+  void apply_val(Game &g);
+  void apply_build(Game &g);
+  void tick_proc(Game &g);
+  void load_trailer(Game &g);
+  bool make_shortcut(const Game &g, bool menu, std::string &out, std::string &err) const;
+
+ public:
+  std::string stub_hex(int idx) const;
+  void refresh_texts();     // refaz os textos guardados (o veredito da ROM) no idioma de agora
+  void recompute(Game &g);  // onde fica a build e se a que existe ainda vale (público para o autoteste)
+};
+
+// utilidades
+std::string path_join(const std::string &a, const std::string &b);
+std::string path_dir(const std::string &p);
+std::string trim(const std::string &s);
+std::string fmt_time(int64_t t);

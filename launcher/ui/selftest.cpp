@@ -1,0 +1,941 @@
+#include "selftest.hpp"
+
+#include <SDL3/SDL.h>
+
+#include <chrono>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "app.hpp"
+#include "backends/imgui_impl_sdl3.h"
+#include "backends/imgui_impl_sdlrenderer3.h"
+#include "imgui.h"
+#include "embed.h"
+#include "fonts.hpp"
+#include "lang.hpp"
+#include "nativedlg.hpp"
+#include "theme.hpp"
+#include "view.hpp"
+#include "widgets.hpp"
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#pragma GCC diagnostic ignored "-Wunused-function"
+#define STB_IMAGE_WRITE_STATIC
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "../third_party/stb/stb_image_write.h"
+#pragma GCC diagnostic pop
+
+
+namespace fs = std::filesystem;
+
+namespace {
+
+int g_checks = 0, g_fails = 0;
+
+void check_impl(bool ok, const char *file, int line, const char *expr, const char *fmt = nullptr, ...) {
+  g_checks++;
+  if (ok) return;
+  g_fails++;
+  fprintf(stderr, "FALHOU %s:%d: %s  ", file, line, expr);
+  if (fmt) {
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+  }
+  fputc(0x0A, stderr);
+}
+#define CHECK(c, ...) check_impl((c), __FILE__, __LINE__, #c, ##__VA_ARGS__)
+
+std::string J(const std::string &a, const std::string &b) { return path_join(a, b); }
+
+bool isdir(const std::string &p) { return pkn_is_dir(p.c_str()) != 0; }
+
+bool exists(const std::string &p) {
+  std::error_code ec;
+  return fs::exists(fs::u8path(p), ec);
+}
+
+std::vector<uint8_t> read_all(const std::string &p) {
+  std::vector<uint8_t> v;
+  uint64_t n;
+  if (pkn_file_size(p.c_str(), &n) != 0) return v;
+  FILE *f = pkn_fopen(p.c_str(), "rb");
+  if (!f) return v;
+  v.resize((size_t)n);
+  if (fread(v.data(), 1, v.size(), f) != v.size()) v.clear();
+  fclose(f);
+  return v;
+}
+
+bool write_all(const std::string &p, const void *d, size_t n) {
+  pkn_mkdir_p(path_dir(p).c_str());
+  FILE *f = pkn_fopen(p.c_str(), "wb");
+  if (!f) return false;
+  bool ok = fwrite(d, 1, n, f) == n;
+  fclose(f);
+  return ok;
+}
+
+// ---------------------------------------------------------------- ROMs sintéticas (as mesmas do tests/core_test.c: cabeçalho válido, conteúdo aleatório)
+
+const uint8_t LOGO_GB[48] = {0xCE, 0xED, 0x66, 0x66, 0xCC, 0x0D, 0x00, 0x0B, 0x03, 0x73, 0x00, 0x83, 0x00, 0x0C, 0x00, 0x0D, 0x00, 0x08, 0x11, 0x1F, 0x88, 0x89, 0x00, 0x0E,
+                             0xDC, 0xCC, 0x6E, 0xE6, 0xDD, 0xDD, 0xD9, 0x99, 0xBB, 0xBB, 0x67, 0x63, 0x6E, 0x0E, 0xEC, 0xCC, 0xDD, 0xDC, 0x99, 0x9F, 0xBB, 0xB9, 0x33, 0x3E};
+
+void fill(std::vector<uint8_t> &v, uint32_t seed) {
+  uint32_t x = seed * 2654435761u + 12345u;
+  for (auto &b : v) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; b = (uint8_t)(x >> 11); }
+}
+
+std::vector<uint8_t> synth_rom(const PknGame *g, uint32_t seed) {
+  std::vector<uint8_t> r;
+  if (!strcmp(g->system, "gb") || !strcmp(g->system, "gbc")) {
+    r.resize(1u << 20);
+    fill(r, seed);
+    memcpy(&r[0x104], LOGO_GB, 48);
+    memset(&r[0x134], 0, 15);
+    memcpy(&r[0x134], g->rom_code, strlen(g->rom_code));
+    r[0x143] = 0x80; r[0x147] = 0x13; r[0x148] = 5; r[0x14A] = 1;
+    uint8_t x = 0;
+    for (int i = 0x134; i <= 0x14C; i++) x = (uint8_t)(x - r[i] - 1);
+    r[0x14D] = x;
+  } else {  // gba
+    r.resize(1u << 20);
+    fill(r, seed);
+    r[4] = 0x24; r[5] = 0xFF; r[6] = 0xAE; r[7] = 0x51;
+    memcpy(&r[0xAC], g->rom_code, 3); r[0xAF] = 'E'; r[0xB2] = 0x96;
+    uint8_t x = 0;
+    for (int i = 0xA0; i <= 0xBC; i++) x = (uint8_t)(x - r[i]);
+    r[0xBD] = (uint8_t)(x - 0x19);
+  }
+  return r;
+}
+
+// ---------------------------------------------------------------- ambiente isolado
+
+void sandbox(const std::string &root) {
+  std::error_code ec;
+  fs::remove_all(fs::u8path(root), ec);
+  const char *sub[] = {"appdata", "localappdata", "home", "desktop", "menu", "xdg-config", "xdg-data"};
+  for (const char *s : sub) pkn_mkdir_p(J(root, s).c_str());
+  SDL_setenv_unsafe("APPDATA", J(root, "appdata").c_str(), 1);
+  SDL_setenv_unsafe("LOCALAPPDATA", J(root, "localappdata").c_str(), 1);
+  SDL_setenv_unsafe("HOME", J(root, "home").c_str(), 1);
+  SDL_setenv_unsafe("USERPROFILE", J(root, "home").c_str(), 1);
+  SDL_setenv_unsafe("XDG_CONFIG_HOME", J(root, "xdg-config").c_str(), 1);
+  SDL_setenv_unsafe("XDG_DATA_HOME", J(root, "xdg-data").c_str(), 1);
+  SDL_setenv_unsafe("PKN_DESKTOP_DIR", J(root, "desktop").c_str(), 1);
+  SDL_setenv_unsafe("PKN_MENU_DIR", J(root, "menu").c_str(), 1);
+}
+
+double clock_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+// roda o poll até a condição valer (ou o tempo acabar)
+bool wait_for(App &app, const std::function<bool()> &pred, double secs = 90) {
+  double t0 = clock_s();
+  while (clock_s() - t0 < secs) {
+    app.poll(clock_s());
+    if (pred()) return true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  app.poll(clock_s());
+  return pred();
+}
+
+void pick_and_wait(App &app, int gi, const std::string &rom) {
+  app.pick_rom(gi, rom);
+  wait_for(app, [&] { return !app.games[(size_t)gi].val; });
+}
+
+bool build_and_wait(App &app, int gi, App::Req *rq = nullptr) {
+  App::Req r = app.request_build(gi);
+  if (rq) *rq = r;
+  if (r == App::Req::Blocked) return false;
+  if (r == App::Req::NeedsDecision) return false;
+  wait_for(app, [&] { return app.games[(size_t)gi].build != Build::Building; });
+  return app.games[(size_t)gi].build == Build::Ready;
+}
+
+// ---------------------------------------------------------------- a máquina de estados, sem janela
+
+void run_logic(const std::string &root) {
+  std::string roms = J(root, "roms");
+  pkn_mkdir_p(roms.c_str());
+  App app;
+  char err[400] = "";
+  CHECK(app.init(err, sizeof err), "init: %s", err);
+  set_lang(Lang::Pt);
+  app.no_spawn = true;
+  CHECK(app.assets_ok && app.stubs_ok);
+  CHECK(app.games.size() >= 28, "jogos: %zu", app.games.size());
+  int red = app.find("Red"), blue = app.find("Blue"), x = app.find("X");
+  CHECK(red >= 0 && blue >= 0 && x >= 0);
+  if (red < 0 || blue < 0 || x < 0) return;
+  Game &g = app.games[(size_t)red];
+  size_t pn;
+  CHECK(app.icon_png("Red", &pn) != nullptr && pn > 100);
+  CHECK(app.icon_png("_launcher", &pn) != nullptr);
+
+  // um jogo "em breve" não aceita nada
+  app.pick_rom(x, J(roms, "qualquer.3ds"));
+  CHECK(!app.games[(size_t)x].has_rom && !app.can_build(app.games[(size_t)x]));
+
+  // as ROMs: boa (reconhecida), de outro jogo, truncada, compactada, lixo
+  std::string ok1 = J(roms, "red1.gb"), ok2 = J(roms, "red2.gb"), outro = J(roms, "blue.gb"), cut = J(roms, "red-cortada.gb"), zip = J(roms, "red.zip"), lixo = J(roms, "lixo.gb");
+  auto r1 = synth_rom(&pkn_games[red], 1), r2 = synth_rom(&pkn_games[red], 2), rb = synth_rom(&pkn_games[blue], 3);
+  write_all(ok1, r1.data(), r1.size());
+  write_all(ok2, r2.data(), r2.size());
+  write_all(outro, rb.data(), rb.size());
+  write_all(cut, r1.data(), 64 << 10);
+  const uint8_t pk[] = {'P', 'K', 3, 4, 0, 0, 0, 0, 0, 0};
+  write_all(zip, pk, sizeof pk);
+  std::vector<uint8_t> junk(70000);
+  fill(junk, 9);
+  write_all(lixo, junk.data(), junk.size());
+
+  pick_and_wait(app, red, outro);
+  CHECK(g.has_rom && g.rom.verdict == PKN_ROM_OTHER_GAME && g.rom.game == blue && !app.can_build(g), "veredito %s", pkn_verdict_name(g.rom.verdict));
+  pick_and_wait(app, red, zip);
+  CHECK(g.rom.verdict == PKN_ROM_ARCHIVE && !app.can_build(g));
+  pick_and_wait(app, red, cut);
+  CHECK(g.rom.verdict == PKN_ROM_DAMAGED && !app.can_build(g), "veredito %s", pkn_verdict_name(g.rom.verdict));
+  pick_and_wait(app, red, lixo);
+  CHECK(!app.can_build(g) && (g.rom.verdict == PKN_ROM_UNKNOWN || g.rom.verdict == PKN_ROM_DAMAGED), "veredito %s", pkn_verdict_name(g.rom.verdict));
+  pick_and_wait(app, red, J(roms, "nao-existe.gb"));
+  CHECK(g.rom.verdict == PKN_ROM_UNREADABLE && !app.can_build(g));
+  pick_and_wait(app, red, ok1);
+  CHECK(g.rom.verdict == PKN_ROM_RECOGNIZED && app.can_build(g) && g.rom.sha1[0], "veredito %s", pkn_verdict_name(g.rom.verdict));
+  int kind;
+  CHECK(!strcmp(app.status_chip(g, &kind), "ROM reconhecida") && kind == 2);
+
+  // trocar de ROM no meio da conferência: a antiga é descartada e vale a última
+  app.pick_rom(red, ok2);
+  app.pick_rom(red, ok1);
+  wait_for(app, [&] { return !g.val; });
+  CHECK(g.rom_path == ok1 && g.rom.verdict == PKN_ROM_RECOGNIZED);
+
+  // criar a build no caminho padrão, com os dois atalhos
+  app.set_shortcut(red, false, true);
+  app.set_shortcut(red, true, true);
+  App::Req rq;
+  bool ready = build_and_wait(app, red, &rq);
+  CHECK(rq == App::Req::Started && ready, "build: %s", g.err.c_str());
+  CHECK(exists(g.exe_path) && g.built && g.built_exe == g.exe_path);
+  PknPackInfo info;
+  char e2[300];
+  CHECK(pkn_read_trailer(g.exe_path.c_str(), &info, e2, sizeof e2) == PKN_OK && info.version == 2 && !strcmp(info.ext, "gb") && info.data_dir[0] == 0 && info.flags == 0);  // o caminho padrão: sem flags (o motor mantém o atalho ao lado do .exe)
+  CHECK(!strcmp(info.id, g.built_rom_id.c_str()));
+  CHECK(exists(g.exe_path + ".motor") == false && exists(g.exe_path + ".tmp") == false);
+  CHECK(!g.lnk_desk.empty() && exists(g.lnk_desk) && !g.lnk_menu.empty() && exists(g.lnk_menu));
+  char tgt[2048], ar[512];
+  CHECK(pkn_shortcut_read(g.lnk_desk.c_str(), tgt, sizeof tgt, ar, sizeof ar) == 0 && std::string(ar).find("--perfil auto") != std::string::npos);
+  CHECK(!strcmp(app.status_chip(g, &kind), "Pronto para jogar") && kind == 1);
+  CHECK(g.build == Build::Ready);
+  // a pasta do jogo: o executável e o atalho adaptativo (--perfil auto) lado a lado, numa pasta com o nome do jogo
+  CHECK(g.game_dir == path_dir(g.exe_path) && path_join(g.game_dir, "x").find("Pok\xC3\xA9mon Red") != std::string::npos);
+  CHECK(!g.lnk_game.empty() && path_dir(g.lnk_game) == g.game_dir && exists(g.lnk_game));
+  CHECK(pkn_shortcut_read(g.lnk_game.c_str(), tgt, sizeof tgt, ar, sizeof ar) == 0 && std::string(ar) == "--perfil auto");
+  CHECK(app.game_folder_separate(red), "no caminho padrão o executável e os dados ficam em pastas diferentes");
+  {
+    // os avisos de terceiros vão dentro do executável (as licenças pedem que acompanhem o programa)
+    std::string lic((const char *)pkn_embed_licenses, (size_t)(pkn_embed_licenses_end - pkn_embed_licenses));
+    CHECK(lic.find("GNU GENERAL PUBLIC LICENSE") != std::string::npos && lic.find("Version 3, 29 June 2007") != std::string::npos && lic.find("Copyright (C) 2026 GianBala") != std::string::npos);
+    CHECK(lic.find("melonDS team") != std::string::npos && lic.find("gpu3d.c") != std::string::npos);
+    CHECK(lic.find("Omar Cornut") != std::string::npos && lic.find("Meta Platforms") != std::string::npos && lic.find("Sam Lantinga") != std::string::npos);
+    CHECK(lic.find("Bitstream") != std::string::npos && lic.find("libfuse") != std::string::npos && lic.find("Sean Barrett") != std::string::npos);
+  }
+
+  // o que se grava volta ao abrir de novo
+  app.save_state();
+  {
+    App app2;
+    char er2[300];
+    CHECK(app2.init(er2, sizeof er2));
+    Game &h = app2.games[(size_t)red];
+    CHECK(h.built && h.build == Build::Ready, "build %d", (int)h.build);
+    CHECK(h.has_rom && h.rom.verdict == PKN_ROM_RECOGNIZED && h.rom_path == ok1 && h.rom.sha1[0]);
+    CHECK(h.desk && h.menu && !h.custom && h.lnk_desk == g.lnk_desk);
+  }
+
+  // outra ROM: a build fica desatualizada; recriar troca o executável e os saves ficam
+  pkn_mkdir_p(g.data_dir.c_str());
+  char sp1[2048], sp2[2048];
+  pkn_profile_save_path(g.data_dir.c_str(), g.g->id, 1, sp1, sizeof sp1);
+  pkn_profile_save_path(g.data_dir.c_str(), g.g->id, 2, sp2, sizeof sp2);
+  std::vector<uint8_t> sa(32768, 0xA1), sb(32768, 0xB2);
+  write_all(sp1, sa.data(), sa.size());
+  write_all(sp2, sb.data(), sb.size());
+  std::string id_antigo = g.built_rom_id;
+  pick_and_wait(app, red, ok2);
+  CHECK(g.build == Build::Outdated && !strcmp(app.status_chip(g, &kind), "Build desatualizada"));
+  CHECK(build_and_wait(app, red) && g.built_rom_id != id_antigo && g.build == Build::Ready, "%s", g.err.c_str());
+  CHECK(read_all(sp1) == sa && read_all(sp2) == sb);
+  pick_and_wait(app, red, ok1);
+  CHECK(g.build == Build::Outdated);
+  pick_and_wait(app, red, ok2);
+  CHECK(g.build == Build::Ready);  // voltar à ROM da build tira o aviso
+
+  // perfis: o save aparece com a data e o tamanho
+  app.poll(clock_s() + 5);
+  CHECK(g.prof[0].exists && g.prof[0].size == 32768 && g.prof[1].exists && !g.prof[2].exists && !g.prof[0].open);
+
+  // pastas que não servem
+  app.set_custom(red, true);
+  app.set_folder(red, "");
+  app.refresh_pathcheck(g, clock_s(), true);
+  CHECK(g.pc.kind == PKN_PC_EMPTY && !app.can_build(g) && app.request_build(red) == App::Req::Blocked);
+  app.set_folder(red, std::string(300, 'a'));
+  app.refresh_pathcheck(g, clock_s(), true);
+  CHECK(g.pc.kind == PKN_PC_TOO_LONG && !app.can_build(g));
+  app.set_folder(red, J(ok1, "dentro-de-um-arquivo"));
+  app.refresh_pathcheck(g, clock_s(), true);
+  CHECK(g.pc.kind == PKN_PC_NOT_WRITABLE && g.pc.blocks && !app.can_build(g));
+  CHECK(g.build == Build::Outdated);
+
+  // outra pasta (com acento e espaço): a build vai para lá, portátil, e os saves são copiados
+  std::string custom = J(root, "Jogos do Pokémon");
+  app.set_folder(red, custom);
+  app.refresh_pathcheck(g, clock_s(), true);
+  CHECK(!g.pc.blocks && g.pc.free_bytes > 0);
+  CHECK(!exists(custom), "a conferência não pode criar a pasta");
+  std::string old_exe = g.built_exe, old_data = g.built_data_dir;
+  CHECK(build_and_wait(app, red, &rq) && rq == App::Req::Started, "%s", g.err.c_str());
+  CHECK(g.built_exe == J(J(custom, "Pok\xC3\xA9mon Red"), App::exe_name(*g.g)) && exists(g.built_exe));
+  CHECK(g.built_saves_dir == J(path_dir(g.built_exe), "saves") && isdir(g.built_saves_dir) && !isdir(g.built_rom_dir) && g.built_rom_dir == J(path_dir(g.built_exe), "rom")); /* a pasta rom/ não nasce: a ROM fica dentro do executável */
+  CHECK(exists(g.lnk_game) && path_dir(g.lnk_game) == path_dir(g.built_exe));
+  CHECK(!app.game_folder_separate(red), "na pasta escolhida o executável e os dados são a mesma pasta: só \"Explorar arquivos\"");
+  CHECK(!exists(old_exe), "o executável antigo sai");
+  CHECK(pkn_read_trailer(g.built_exe.c_str(), &info, e2, sizeof e2) == PKN_OK && !strcmp(info.data_dir, ".") && info.flags == PKN_FLAG_SUBFOLDERS);
+  char nsp1[2048], nsp2[2048];
+  pkn_profile_save_path(g.built_saves_dir.c_str(), g.g->id, 1, nsp1, sizeof nsp1);
+  pkn_profile_save_path(g.built_saves_dir.c_str(), g.g->id, 2, nsp2, sizeof nsp2);
+  CHECK(read_all(nsp1) == sa && read_all(nsp2) == sb, "os saves foram copiados");
+  CHECK(read_all(sp1) == sa && read_all(sp2) == sb, "e os antigos ficaram");
+  (void)old_data;
+
+  // voltar ao caminho padrão: os dois lados têm saves com o mesmo nome, então o launcher pergunta
+  std::vector<uint8_t> sc(32768, 0xC3);
+  write_all(nsp1, sc.data(), sc.size());  // o save da pasta escolhida evoluiu
+  app.set_custom(red, false);
+  CHECK(g.build == Build::Outdated);
+  CHECK(app.request_build(red) == App::Req::NeedsDecision);
+  app.start_build(red, PKN_MIG_SKIP);
+  wait_for(app, [&] { return g.build != Build::Building; });
+  CHECK(g.build == Build::Ready, "%s", g.err.c_str());
+  CHECK(read_all(sp1) == sa, "manter: o save da pasta nova não muda");
+  // e de volta à pasta escolhida, desta vez substituindo (com cópia .bak)
+  app.set_custom(red, true);
+  app.set_folder(red, custom);
+  write_all(sp1, sa.data(), sa.size());
+  CHECK(app.request_build(red) == App::Req::NeedsDecision);
+  app.start_build(red, PKN_MIG_OVERWRITE);
+  wait_for(app, [&] { return g.build != Build::Building; });
+  CHECK(g.build == Build::Ready, "%s", g.err.c_str());
+  CHECK(read_all(nsp1) == sa, "substituir: vale o save da pasta antiga");
+  int baks = 0;
+  for (auto &en : fs::directory_iterator(fs::u8path(g.built_saves_dir))) if (en.path().filename().u8string().find(".bak-") != std::string::npos) baks++;
+  CHECK(baks >= 1, "a cópia .bak do save substituído");
+
+  // cancelar logo depois de começar: nunca fica arquivo temporário
+  pick_and_wait(app, red, ok1);
+  CHECK(g.build == Build::Outdated);
+  CHECK(app.request_build(red) == App::Req::Started);
+  app.cancel_build(red);
+  wait_for(app, [&] { return g.build != Build::Building; });
+  CHECK(g.build == Build::Ready || g.build == Build::Outdated, "estado %d", (int)g.build);
+  std::string exedir = path_dir(g.built_exe);
+  CHECK(!exists(g.built_exe + ".motor") && !exists(g.built_exe + ".tmp"));
+  (void)exedir;
+
+  // remover: o executável e os atalhos saem; a ROM de origem e os saves ficam
+  std::string exe_antes = g.built_exe, lnk = g.lnk_desk, ddir = g.built_data_dir, lnk_pasta = g.lnk_game;
+  app.remove_build(red, false);
+  CHECK(!g.built && g.build == Build::None && !exists(exe_antes) && g.has_rom && exists(ok1));
+  CHECK(exists(nsp1) && exists(nsp2));
+  CHECK(!exists(lnk_pasta) && !isdir(J(ddir, "rom")) && isdir(path_dir(nsp1)));  // o atalho da pasta saiu; rom/ vazia sumiu; saves/ fica (tem saves)
+  (void)lnk;
+  // criar de novo (agora sem atalhos) e remover com os saves
+  app.set_shortcut(red, false, false);
+  app.set_shortcut(red, true, false);
+  CHECK(build_and_wait(app, red), "%s", g.err.c_str());
+  CHECK(g.lnk_desk.empty() && g.lnk_menu.empty());
+  app.remove_build(red, true);
+  CHECK(!g.built && !exists(nsp1) && !exists(nsp2) && !exists(J(ddir, "settings.cfg")));
+  CHECK(app.games[(size_t)blue].build == Build::None);
+
+  // o launcher.ini nunca guarda a ROM
+  app.save_state();
+  auto ini = read_all(app.state_path);
+  std::string txt(ini.begin(), ini.end());
+  CHECK(!txt.empty() && txt.find("[Red]") != std::string::npos && txt.find(std::string((const char *)r1.data(), 64)) == std::string::npos);
+}
+
+// ---------------------------------------------------------------- imagens
+
+struct Gfx {
+  SDL_Window *win = nullptr;
+  SDL_Renderer *ren = nullptr;
+  SDL_Texture *target = nullptr;
+  int w = 0, h = 0;
+  float scale = 1.f;
+};
+
+void png_write(void *ctx, void *data, int n) { fwrite(data, 1, (size_t)n, (FILE *)ctx); }
+
+bool save_png(Gfx &gx, const std::string &path) {
+  SDL_Surface *s = SDL_RenderReadPixels(gx.ren, nullptr);
+  if (!s) return false;
+  SDL_Surface *c = SDL_ConvertSurface(s, SDL_PIXELFORMAT_RGBA32);
+  SDL_DestroySurface(s);
+  if (!c) return false;
+  pkn_mkdir_p(path_dir(path).c_str());
+  FILE *f = pkn_fopen(path.c_str(), "wb");
+  bool ok = f && stbi_write_png_to_func(png_write, f, c->w, c->h, 4, c->pixels, c->pitch);
+  if (f) fclose(f);
+  SDL_DestroySurface(c);
+  return ok;
+}
+
+}  // namespace
+
+bool save_renderer_png(SDL_Renderer *ren, const char *path) {
+  Gfx gx;
+  gx.ren = ren;
+  return save_png(gx, path);
+}
+
+namespace {
+
+void resize(Gfx &gx, int w, int h) {
+  if (gx.target) SDL_DestroyTexture(gx.target);
+  SDL_SetWindowSize(gx.win, w, h);
+  gx.target = SDL_CreateTexture(gx.ren, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, w, h);
+  gx.w = w;
+  gx.h = h;
+}
+
+
+bool allow_system_font = false;  // as capturas usam a fonte do sistema; a interação (coordenadas fixas) a da ImGui
+
+bool gfx_init(Gfx &gx, int w, int h) {
+  SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+  gx.win = SDL_CreateWindow("teste", w, h, SDL_WINDOW_HIDDEN);
+  gx.ren = gx.win ? SDL_CreateRenderer(gx.win, "software") : nullptr;
+  CHECK(gx.win && gx.ren, "%s", SDL_GetError());
+  if (!gx.win || !gx.ren) return false;
+  IMGUI_CHECKVERSION();
+  ImGui::CreateContext();
+  ImGuiIO &io = ImGui::GetIO();
+  io.IniFilename = nullptr;
+  io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+  ImGui_ImplSDL3_InitForSDLRenderer(gx.win, gx.ren);
+  ImGui_ImplSDLRenderer3_Init(gx.ren);
+  load_fonts(allow_system_font);
+  CHECK(g_font && g_bold);
+  const char *s = getenv("PKN_SCALE");
+  gx.scale = s ? (float)atof(s) : 1.0f;
+  theme_apply(false, gx.scale);
+  resize(gx, (int)(w * gx.scale), (int)(h * gx.scale));
+  return true;
+}
+
+void gfx_done(Gfx &gx) {
+  ImGui_ImplSDLRenderer3_Shutdown();
+  ImGui_ImplSDL3_Shutdown();
+  ImGui::DestroyContext();
+  if (gx.target) SDL_DestroyTexture(gx.target);
+  SDL_DestroyRenderer(gx.ren);
+  SDL_DestroyWindow(gx.win);
+}
+
+bool g_real = false;  // o relógio dos quadros: de mentira (capturas) ou o de verdade (interação, que espera tarefas)
+double g_now = 1000;
+
+void frames(Gfx &gx, App &app, View &view, int n = 3) {
+  SDL_SetRenderTarget(gx.ren, gx.target);
+  for (int i = 0; i < n; i++) {
+    g_now = g_real ? clock_s() : g_now + 0.02;
+    app.poll(g_now);
+    ImGui_ImplSDLRenderer3_NewFrame();
+    ImGui_ImplSDL3_NewFrame();
+    ImGui::GetIO().DeltaTime = 1.0f / 60.0f;  // os quadros saem em microssegundos: sem isto o escurecimento dos diálogos nunca aparece
+    ImGui::NewFrame();
+    view.frame();
+    ImGui::Render();
+    SDL_SetRenderDrawColor(gx.ren, 20, 24, 32, 255);
+    SDL_RenderClear(gx.ren);
+    ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), gx.ren);
+  }
+}
+
+void shot(Gfx &gx, App &app, View &view, const std::string &dir, const char *name) {
+  frames(gx, app, view);
+  bool ok = save_png(gx, J(dir, name));
+  CHECK(ok, "captura %s", name);
+  SDL_SetRenderTarget(gx.ren, nullptr);
+}
+
+// as capturas de cada estado do protótipo, com estados de verdade (builds reais com ROM sintética) e uns poucos montados à mão (progresso, erro)
+void run_shots(const std::string &root, const std::string &out) {
+  std::string roms = J(root, "roms-capturas");
+  pkn_mkdir_p(roms.c_str());
+  App app;
+  char err[300] = "";
+  CHECK(app.init(err, sizeof err), "%s", err);
+  { const char *sl = getenv("PKN_SHOTS_LANG"); set_lang(sl && !strcmp(sl, "en") ? Lang::En : Lang::Pt); }  // PKN_SHOTS_LANG=en: todas as capturas em inglês (as do README)
+  app.no_spawn = true;
+  int fr = app.find("FireRed"), red = app.find("Red"), hg = app.find("HeartGold"), sx = app.find("X");
+  CHECK(fr >= 0 && red >= 0 && hg >= 0 && sx >= 0);
+  if (fr < 0 || red < 0 || hg < 0 || sx < 0) return;
+  Gfx gx;
+  if (!gfx_init(gx, 1320, 780)) return;
+  const char *st = getenv("PKN_SHOTS_THEME");
+  const int base_theme = (st && !strcmp(st, "dark")) ? 2 : 1;  // claro, salvo PKN_SHOTS_THEME=dark (as do README): o sistema onde isto roda não decide a captura
+  app.theme_pref = base_theme;
+  {
+    View view(app, gx.win, gx.ren);
+    view.force_builtin = true;
+    // 1. nenhum jogo
+    app.selected = -1;
+    shot(gx, app, view, out, "01-nenhum-jogo.png");
+    // 2. sem ROM
+    view.select(fr);
+    shot(gx, app, view, out, "02-sem-rom.png");
+    // 3. validando (à mão: uma conferência parada em 41%)
+    app.games[(size_t)fr].val = std::make_unique<ValJob>();
+    app.games[(size_t)fr].val->prog = 0.41f;
+    app.games[(size_t)fr].has_rom = true;
+    app.games[(size_t)fr].rom_path = J(roms, "Pokemon - FireRed Version.gba");
+    shot(gx, app, view, out, "03-validando.png");
+    app.games[(size_t)fr].val->done = false;
+    app.games[(size_t)fr].val.reset();
+    // 4. reconhecida (ROM sintética com o código certo)
+    auto rf = synth_rom(&pkn_games[fr], 7);
+    write_all(J(roms, "Pokemon - FireRed Version.gba"), rf.data(), rf.size());
+    pick_and_wait(app, fr, J(roms, "Pokemon - FireRed Version.gba"));
+    shot(gx, app, view, out, "04-reconhecida.png");
+    // 5. verificada (à mão: o mesmo veredito que uma cópia do catálogo dá)
+    {
+      Game &g = app.games[(size_t)fr];
+      PknRomVerdict v = g.rom.verdict;
+      g.rom.verdict = PKN_ROM_VERIFIED;
+      snprintf(g.rom.detail, sizeof g.rom.detail, "ROM verificada: %s, idêntica à usada nos testes.", g.g->name);
+      snprintf(g.rom.code, sizeof g.rom.code, "BPRE");
+      shot(gx, app, view, out, "05-verificada.png");
+      g.rom.verdict = v;
+    }
+    // 6. outro jogo
+    auto ro = synth_rom(&pkn_games[app.find("LeafGreen")], 8);
+    write_all(J(roms, "outro.gba"), ro.data(), ro.size());
+    pick_and_wait(app, fr, J(roms, "outro.gba"));
+    shot(gx, app, view, out, "06-outro-jogo.png");
+    // 7. danificada
+    write_all(J(roms, "cortada.gba"), rf.data(), 400000);
+    pick_and_wait(app, fr, J(roms, "cortada.gba"));
+    shot(gx, app, view, out, "07-danificada.png");
+    // 8. construindo (um trabalho que não roda, parado em 38%)
+    pick_and_wait(app, fr, J(roms, "Pokemon - FireRed Version.gba"));
+    {
+      Game &g = app.games[(size_t)fr];
+      g.job = std::make_unique<BuildJob>();
+      g.job->prog = 38;
+      g.job->step = 1;
+      g.job->with_shortcuts = true;
+      g.build = Build::Building;
+      shot(gx, app, view, out, "08-construindo.png");
+      g.job->done = false;
+      g.job.reset();
+      g.build = Build::None;
+      app.set_custom(fr, false);
+    }
+    // 9. pronta, com perfis (build de verdade; o perfil 1 tem save, o 3 está aberto)
+    app.set_shortcut(fr, false, true);
+    CHECK(build_and_wait(app, fr), "%s", app.games[(size_t)fr].err.c_str());
+    {
+      Game &g = app.games[(size_t)fr];
+      char sp[2048];
+      pkn_profile_save_path(g.data_dir.c_str(), g.g->id, 1, sp, sizeof sp);
+      std::vector<uint8_t> sv(131072, 1);
+      write_all(sp, sv.data(), sv.size());
+      app.refresh_pathcheck(g, g_now, true);
+      g.prof_time = -100;  // a espera da build usou outro relógio
+      app.poll(g_now + 10);
+      g_now += 10;
+      g.prof[2].exists = true;
+      g.prof[2].open = true;
+      g.prof[2].size = 131072;
+      g.prof[2].mtime = g.prof[0].mtime - 86400;
+      g.prof_time = g_now + 100;
+      view.select(fr);
+      shot(gx, app, view, out, "09-pronto-perfis.png");
+      // o mesmo no tema escuro e na janela mínima
+      app.theme_pref = 2;
+      shot(gx, app, view, out, "09b-pronto-perfis-escuro.png");
+      resize(gx, (int)(1080 * gx.scale), (int)(660 * gx.scale));
+      shot(gx, app, view, out, "09c-pronto-900x600-escuro.png");
+      app.theme_pref = base_theme;
+      resize(gx, (int)(1320 * gx.scale), (int)(780 * gx.scale));
+      // 10. desatualizada (ROM nova)
+      auto rf2 = synth_rom(&pkn_games[fr], 99);
+      write_all(J(roms, "nova.gba"), rf2.data(), rf2.size());
+      pick_and_wait(app, fr, J(roms, "nova.gba"));
+      g.prof_time = g_now + 100;
+      shot(gx, app, view, out, "10-desatualizada.png");
+      // 11. erro de build
+      g.build = Build::Error;
+      g.err = "Não foi possível gravar " + g.exe_path + ": o disco está cheio (faltam 18 MiB). A build anterior não foi alterada.";
+      shot(gx, app, view, out, "11-erro-build.png");
+      g.build = Build::None;
+      app.recompute(g);
+    }
+    // 12. 3DS em breve
+    view.select(sx);
+    shot(gx, app, view, out, "12-3ds-em-breve.png");
+    // 13. pasta inválida
+    view.select(red);
+    {
+      auto rr = synth_rom(&pkn_games[red], 5);
+      write_all(J(roms, "Pokemon - Red Version.gb"), rr.data(), rr.size());
+      pick_and_wait(app, red, J(roms, "Pokemon - Red Version.gb"));
+      app.set_custom(red, true);
+#ifdef _WIN32
+      app.set_folder(red, "C:\\Program Files\\ROM Capsule");
+#else
+      app.set_folder(red, "/opt/pokemon-native");
+#endif
+      app.refresh_pathcheck(app.games[(size_t)red], g_now, true);
+      shot(gx, app, view, out, "13-pasta-invalida.png");
+      app.set_folder(red, J(root, "OneDrive/Jogos"));
+      app.refresh_pathcheck(app.games[(size_t)red], g_now, true);
+      shot(gx, app, view, out, "13b-pasta-nuvem.png");
+      app.set_folder(red, J(root, "Jogos"));
+      app.refresh_pathcheck(app.games[(size_t)red], g_now, true);
+      shot(gx, app, view, out, "13c-pasta-ok.png");
+      app.set_custom(red, false);
+    }
+    // 14. diálogos: remover, sobre, navegador de arquivos
+    view.select(fr);
+    app.games[(size_t)fr].build = Build::None;
+    app.recompute(app.games[(size_t)fr]);
+    view.open_dialog(View::Dlg::Remove);
+    shot(gx, app, view, out, "14-remover.png");
+    view.dlg = View::Dlg::None;
+    frames(gx, app, view, 3);
+    view.open_dialog(View::Dlg::About);
+    shot(gx, app, view, out, "15-sobre.png");
+    resize(gx, (int)(1080 * gx.scale), (int)(660 * gx.scale));  // o Sobre inteiro cabe também na janela mínima
+    shot(gx, app, view, out, "15c-sobre-minimo.png");
+    resize(gx, (int)(1320 * gx.scale), (int)(780 * gx.scale));
+    view.show_licenses(true);
+    shot(gx, app, view, out, "15b-licencas.png");
+    view.show_licenses(false);
+    view.dlg = View::Dlg::None;
+    frames(gx, app, view, 3);
+    view.select(hg);
+    view.ask_rom();
+    shot(gx, app, view, out, "16-navegador-rom.png");
+    view.br.open = false;
+    frames(gx, app, view, 3);
+    app.toast("Build pronta: Pokémon FireRed.");
+    view.select(fr);
+    shot(gx, app, view, out, "17-aviso.png");
+    // o idioma padrão (inglês) e, por último (o menu aberto fica aberto), o menu com a troca de idioma no idioma das capturas
+    const Lang base_lang = (getenv("PKN_SHOTS_LANG") && !strcmp(getenv("PKN_SHOTS_LANG"), "en")) ? Lang::En : Lang::Pt;
+    set_lang(Lang::En);
+    app.toast_text.clear();
+    view.select(fr);
+    shot(gx, app, view, out, "18-ingles.png");
+    view.select(app.find("Red"));
+    shot(gx, app, view, out, "20-ingles-red.png");
+    set_lang(base_lang);
+    view.select(fr);
+    view.menu_open_now = true;
+    shot(gx, app, view, out, "19-menu-idioma.png");
+  }
+  gfx_done(gx);
+}
+
+
+// ---------------------------------------------------------------- interação: mouse e teclado injetados na ImGui, dentro do processo (nunca no desktop)
+
+struct Ui {
+  Gfx &gx;
+  App &app;
+  View &view;
+  void run(int n) { frames(gx, app, view, n); }
+  void move(float x, float y) { ImGui::GetIO().AddMousePosEvent(x * gx.scale, y * gx.scale); run(2); }
+  void click(float x, float y) {
+    ImGuiIO &io = ImGui::GetIO();
+    move(x, y);
+    io.AddMouseButtonEvent(0, true);
+    run(2);
+    io.AddMouseButtonEvent(0, false);
+    run(3);
+  }
+  void key(ImGuiKey k, bool ctrl = false) {
+    ImGuiIO &io = ImGui::GetIO();
+    if (ctrl) { io.AddKeyEvent(ImGuiMod_Ctrl, true); io.AddKeyEvent(ImGuiKey_LeftCtrl, true); run(2); }
+    io.AddKeyEvent(k, true);
+    run(2);
+    io.AddKeyEvent(k, false);
+    run(2);
+    if (ctrl) { io.AddKeyEvent(ImGuiKey_LeftCtrl, false); io.AddKeyEvent(ImGuiMod_Ctrl, false); run(2); }
+  }
+  bool click_on(const std::string &name) {  // clica no centro de um item registrado pela interface (o nome do botão, "card:<jogo>"...)
+    ImVec2 c;
+    for (int k = 0; k < 8 && !tracked(name, &c); k++) run(2);  // nos primeiros quadros as janelas internas ainda não têm tamanho
+    if (!tracked(name, &c)) { CHECK(false, "item não encontrado na tela: %s", name.c_str()); return false; }
+    ImGuiIO &io = ImGui::GetIO();
+    for (int k = 0; k < 6; k++) {  // a tela pode se reorganizar entre ver o item e chegar o mouse: só clica quando o item parou
+      io.AddMousePosEvent(c.x, c.y);
+      run(3);
+      ImVec2 d;
+      if (!tracked(name, &d)) break;
+      bool igual = fabsf(d.x - c.x) < 1.0f && fabsf(d.y - c.y) < 1.0f;
+      c = d;
+      if (igual) break;
+    }
+    io.AddMouseButtonEvent(0, true);
+    run(2);
+    io.AddMouseButtonEvent(0, false);
+    run(3);
+    return true;
+  }
+  void type(const char *utf8) { ImGui::GetIO().AddInputCharactersUTF8(utf8); run(3); }
+};
+
+void run_interaction(const std::string &root) {
+  sandbox(root);  // começa do zero: nada do estado gravado pelo teste da lógica
+  std::string roms = J(root, "roms");
+  pkn_mkdir_p(roms.c_str());
+  App app;
+  char err[300] = "";
+  CHECK(app.init(err, sizeof err), "%s", err);
+  set_lang(Lang::Pt);
+  app.no_spawn = true;
+  int red = app.find("Red"), blue = app.find("Blue"), fr = app.find("FireRed"), sx = app.find("X");
+  if (red < 0 || blue < 0 || fr < 0 || sx < 0) return;
+  auto rr = synth_rom(&pkn_games[red], 21);
+  std::string rom = J(roms, "Pokemon - Red Version.gb");
+  write_all(rom, rr.data(), rr.size());
+  Gfx gx;
+  if (!gfx_init(gx, 1280, 1200)) return;
+  g_real = true;
+  app.theme_pref = 1;
+  {
+    View view(app, gx.win, gx.ren);
+    view.force_builtin = true;
+    Ui ui{gx, app, view};
+    ui.run(4);
+    Game &g = app.games[(size_t)red];
+
+    // clicar num jogo da lista o abre no painel; a busca filtra e o primeiro da lista passa a ser outro
+    ui.click_on("card:Red");
+    CHECK(app.selected == red, "selecionado %d", app.selected);
+    ui.click_on("card:Blue");
+    CHECK(app.selected == blue);
+    ui.click_on("card:Red");
+    CHECK(app.selected == red);
+    // só com o teclado: a seta leva ao vizinho da grade e Enter o abre; Shift+Tab e Tab andam entre os controles
+    ui.key(ImGuiKey_RightArrow);
+    ui.key(ImGuiKey_Enter);
+    CHECK(app.selected == blue, "seta e Enter: selecionado %d", app.selected);
+    ui.key(ImGuiKey_LeftArrow);
+    ui.key(ImGuiKey_Enter);
+    CHECK(app.selected == red, "seta para a esquerda e Enter: selecionado %d", app.selected);
+    ui.key(ImGuiKey_DownArrow);
+    ui.key(ImGuiKey_Enter);
+    CHECK(app.selected == app.find("Gold"), "seta para baixo e Enter: selecionado %d", app.selected);
+    ui.click_on("card:Red");
+    CHECK(app.selected == red);
+    ui.click_on("busca");
+    ui.type("blue");
+    ui.run(3);
+    CHECK(!tracked("card:Red", nullptr), "a busca esconde os outros jogos");
+    ui.click_on("card:Blue");
+    CHECK(app.selected == blue, "a busca por blue deixa o Blue na lista");
+    ui.click_on("busca");
+    ui.key(ImGuiKey_A, true);
+    ui.key(ImGuiKey_Backspace);
+    ui.click_on("card:Red");
+    CHECK(app.selected == red);
+
+    // Ctrl+O abre o navegador de arquivos; o caminho se digita no campo; um clique na linha escolhe a ROM
+    ui.key(ImGuiKey_O, true);
+    CHECK(view.br.open && view.br_kind == 0 && view.br_game == red);
+    ui.click_on("browser:caminho");
+    ui.key(ImGuiKey_A, true);
+    ui.type(roms.c_str());
+    ui.key(ImGuiKey_Enter);
+    CHECK(view.br.dir == roms, "dir '%s'", view.br.dir.c_str());
+    ui.click_on("linha:0");
+    CHECK(!view.br.open);
+    wait_for(app, [&] { return !g.val; });
+    ui.run(2);
+    CHECK(g.has_rom && g.rom_path == rom && g.rom.verdict == PKN_ROM_RECOGNIZED, "veredito %s", pkn_verdict_name(g.rom.verdict));
+
+#ifndef _WIN32
+    if (getenv("PKN_SELFTEST_NATIVO")) {  // sem portal nem zenity o diálogo nativo falha e o launcher abre o próprio navegador
+      view.force_builtin = false;
+      ui.key(ImGuiKey_O, true);
+      double t0 = clock_s();
+      while (!view.br.open && clock_s() - t0 < 10) ui.run(2);
+      CHECK(view.br.open && view.br_kind == 0, "o plano B do diálogo nativo");
+      ui.key(ImGuiKey_Escape);
+      view.force_builtin = true;
+    }
+#endif
+    // Esc fecha o navegador sem escolher nada
+    ui.key(ImGuiKey_O, true);
+    CHECK(view.br.open);
+    ui.key(ImGuiKey_Escape);
+    CHECK(!view.br.open && g.rom_path == rom);
+
+    // Ctrl+B cria a build; a lista mostra o ponto verde e as teclas 1 a 4 escolhem o perfil
+    ui.key(ImGuiKey_B, true);
+    CHECK(g.build == Build::Building || g.build == Build::Ready);
+    wait_for(app, [&] { return g.build != Build::Building; });
+    ui.run(3);
+    CHECK(g.build == Build::Ready && g.built, "%s", g.err.c_str());
+    ui.key(ImGuiKey_2);
+    CHECK(g.profile == 2);
+    ui.key(ImGuiKey_1);
+    CHECK(g.profile == 1);
+    ui.key(ImGuiKey_3);
+    CHECK(g.profile == 3);
+    ui.key(ImGuiKey_1);
+
+    // a caixa "Caminho padrão" e o campo da pasta: desmarcar habilita o campo; digitar muda a pasta
+    ui.click_on("Caminho padrão");
+    CHECK(g.custom && g.build == Build::Outdated, "custom=%d build=%d pasta=[%s] exe=[%s] construido=[%s]", g.custom, (int)g.build, g.folder.c_str(), g.exe_path.c_str(), g.built_exe.c_str());
+    ui.click_on("Caminho padrão");
+    CHECK(!g.custom && g.build == Build::Ready, "custom=%d build=%d exe=[%s] construido=[%s] saves=[%s] saves_c=[%s] dados=[%s] dados_c=[%s]", g.custom, (int)g.build, g.exe_path.c_str(), g.built_exe.c_str(), g.saves_dir.c_str(), g.built_saves_dir.c_str(), g.data_dir.c_str(), g.built_data_dir.c_str());
+
+    // soltar um arquivo na janela escolhe a ROM do jogo aberto
+    auto r2 = synth_rom(&pkn_games[red], 22);
+    std::string rom2 = J(roms, "outra.gb");
+    write_all(rom2, r2.data(), r2.size());
+    view.on_drop_begin();
+    ui.run(2);
+    view.on_drop(rom2);
+    wait_for(app, [&] { return !g.val; });
+    ui.run(2);
+    CHECK(g.rom_path == rom2 && g.build == Build::Outdated);
+    view.on_drop(rom);
+    wait_for(app, [&] { return !g.val; });
+    ui.run(2);
+    CHECK(g.build == Build::Ready);
+    // um jogo "em breve" não aceita ROM nem por arrastar
+    view.select(sx);
+    ui.run(2);
+    view.on_drop(rom);
+    CHECK(!app.games[(size_t)sx].has_rom);
+    view.select(red);
+    ui.run(2);
+
+    // Jogar: o programa certo abre com --perfil N; um jogo que fecha na hora com erro mostra a mensagem; o launcher minimiza e volta
+    std::string fake;
+#ifdef _WIN32
+    fake = "C:\\Windows\\System32\\whoami.exe";
+#else
+    fake = "/bin/false";
+#endif
+    if (exists(fake)) {
+      int minimizou = 0, restaurou = 0;
+      app.window_hook = [&](bool m) { (m ? minimizou : restaurou)++; };
+      std::string real_exe = g.built_exe;
+      g.built_exe = fake;
+      app.no_spawn = false;  // só aqui: o programa de mentira (whoami, /bin/false), nunca o jogo
+      app.play(red, 2);
+      app.no_spawn = true;
+      CHECK(g.proc != nullptr && minimizou == 1);
+      wait_for(app, [&] { return g.proc == nullptr; }, 15);
+      CHECK(g.proc == nullptr && restaurou == 1);
+      CHECK(g.play_msg.find("fechou com erro") != std::string::npos && g.play_msg.find("código") != std::string::npos, "msg '%s'", g.play_msg.c_str());
+      ui.run(3);
+      g.built_exe = real_exe;
+      g.play_msg.clear();
+      app.window_hook = nullptr;
+    }
+
+    // Remover…: abre o diálogo; Esc cancela; "Remover" apaga a build
+    ui.click_on("Remover…");
+    CHECK(view.dlg == View::Dlg::Remove, "dlg %d", (int)view.dlg);
+    ui.key(ImGuiKey_Escape);
+    CHECK(view.dlg == View::Dlg::None && g.built);
+    ui.click_on("Remover…");
+    CHECK(view.dlg == View::Dlg::Remove);
+    std::string exe = g.built_exe;
+    ui.click_on("Remover");
+    CHECK(view.dlg == View::Dlg::None && !g.built && !exists(exe), "dlg %d built %d", (int)view.dlg, g.built);
+
+    // pasta escolhida pelo navegador de pastas e "Criar build" com o mouse: a build sai na pasta nova, portátil
+    ui.click_on("Caminho padrão");
+    CHECK(g.custom && !g.built);
+    ui.click_on("Procurar…");
+    CHECK(view.br.open && view.br_kind == 1, "o navegador de pastas");
+    ui.click_on("Escolher esta pasta");
+    CHECK(!view.br.open && g.folder == J(root, "home"), "pasta escolhida [%s]", g.folder.c_str());
+    app.refresh_pathcheck(g, clock_s(), true);
+    ui.run(2);
+    CHECK(!g.pc.blocks && app.can_build(g), "pc %d", (int)g.pc.kind);
+    ui.click_on("Criar build");
+    CHECK(g.build == Build::Building || g.build == Build::Ready);
+    wait_for(app, [&] { return g.build != Build::Building; });
+    ui.run(3);
+    CHECK(g.build == Build::Ready && g.built_exe == J(J(J(root, "home"), "Pok\xC3\xA9mon Red"), App::exe_name(*g.g)) && exists(g.built_exe), "%s | %s", g.err.c_str(), g.built_exe.c_str());
+
+    CHECK(app.play_calls == 0, "nenhum Jogar aconteceu sem o teste pedir (%d)", app.play_calls);
+    // o botão do tema e o menu
+    int antes = app.theme_pref;
+    ui.click_on("##tema");
+    CHECK(app.theme_pref != antes && app.theme_pref != 0);
+    bool mini = app.minimize_on_play;
+    ui.click_on("##menu");
+    ui.click_on("Minimizar o launcher ao jogar");
+    CHECK(app.minimize_on_play != mini, "o menu ainda abre?");
+    ui.key(ImGuiKey_Escape);
+    app.theme_pref = 1;
+    ui.run(2);
+  }
+  gfx_done(gx);
+}
+
+}  // namespace
+
+int run_selftest(const char *dir, bool shots) {
+  set_lang(Lang::Pt);  // os testes conferem os textos em português (os rótulos dos botões são o nome com que se clica neles); o padrão do launcher é o inglês
+  SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+  if (!SDL_Init(SDL_INIT_VIDEO)) { fprintf(stderr, "SDL_Init falhou: %s\n", SDL_GetError()); return 2; }
+  std::string root = dir;
+  if (shots) {
+    std::string sb = J(root, "sandbox");
+    sandbox(sb);
+    allow_system_font = true;  // as capturas mostram o que o usuário vê: a fonte do sistema
+    run_shots(sb, J(root, "capturas"));
+  } else {
+    sandbox(root);
+    run_logic(root);
+    run_interaction(J(root, "ui"));
+#ifdef _WIN32
+    if (getenv("PKN_SELFTEST_DIALOGO")) {  // abre de verdade o seletor moderno do Windows por um instante (e o fecha): só quando pedido
+      std::string rel;
+      bool ok = winnative_selftest(rel);
+      printf("seletor do Windows:%s", rel.c_str());
+      putchar(0x0A);
+      CHECK(ok, "%s", rel.c_str());
+    }
+#endif
+  }
+  SDL_Quit();
+  printf("%d verificações, %d falhas\n", g_checks, g_fails);
+  return g_fails ? 1 : 0;
+}

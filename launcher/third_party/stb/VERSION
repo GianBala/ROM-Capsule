@@ -1,0 +1,5 @@
+stb_image v2.30 e stb_image_write v1.16 (domínio público ou MIT, à escolha; o aviso está no fim de cada arquivo)
+Origem: https://github.com/nothings/stb, commit 2838bd5823c095dd1d5b5d8fac0b4fc8aa72a36d (o último antes de 30/10/2026; o repositório não tem versões numeradas)
+SHA-256: stb_image.h 06d445a53ee6172fa41ac382dfed9648a7719943dbe76fc18ae11ec161898416
+         stb_image_write.h cbd5f0ad7a9cf4468affb36354a1d2338034f2c12473cf1a8e32053cb6914a05
+Copiados sem alteração. O launcher usa o stb_image para ler os ícones PNG e o stb_image_write só no modo de teste (capturas de tela).

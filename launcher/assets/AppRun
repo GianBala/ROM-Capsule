@@ -1,0 +1,4 @@
+#!/bin/sh
+# O AppImage do launcher só executa o binário (que já leva os motores, os ícones e as fontes dentro).
+HERE="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
+exec "$HERE/usr/bin/rom-capsule-launcher" "$@"

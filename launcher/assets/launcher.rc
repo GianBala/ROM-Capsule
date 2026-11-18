@@ -1,0 +1,36 @@
+/* Os recursos do launcher.exe: o ícone, o manifesto e as informações da versão (o que o Explorador, o Gerenciador de Tarefas e o SmartScreen mostram).
+ * O Makefile (launcher/Makefile) gera build/launcher/ui-windows/version.h com PKN_VER_COMMA e PKN_VER_STR e compila isto com o windres, a partir da pasta launcher/. */
+#include <winver.h>
+#include "version.h"
+
+1 ICON "assets/launcher.ico"
+1 24 "assets/launcher.manifest"
+
+1 VERSIONINFO
+FILEVERSION PKN_VER_COMMA
+PRODUCTVERSION PKN_VER_COMMA
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "041604B0"
+    BEGIN
+      VALUE "CompanyName", "ROM Capsule"
+      VALUE "FileDescription", "Launcher do ROM Capsule"
+      VALUE "FileVersion", PKN_VER_STR
+      VALUE "InternalName", "rom-capsule-launcher"
+      VALUE "LegalCopyright", "Copyright (C) 2026 GianBala. GPL-3.0-or-later."
+      VALUE "OriginalFilename", "RomCapsuleLauncher.exe"
+      VALUE "ProductName", "ROM Capsule"
+      VALUE "ProductVersion", PKN_VER_STR
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x416, 1200
+  END
+END

@@ -78,12 +78,14 @@ static void dma_run(NDS *n, int cpu, int ch, uint32_t max_units) {
   uint32_t units = d->n < max_units ? d->n : max_units;
   uint32_t s = d->s, dd = d->d;
   uint32_t src0 = s, dst0 = dd;
+  n->g3.in_dma = cpu == 0; /* as palavras que o DMA põe na FIFO de geometria não fazem o processador esperar (ele está parado enquanto o DMA roda) */
   for (uint32_t i = 0; i < units; i++) {
     uint32_t v = dma_rd(n, cpu, s, size);
     dma_wr(n, cpu, dd, v, size);
     if (sc == 0 || sc == 3) s += size; else if (sc == 1) s -= size;
     if (dc == 0 || dc == 3) dd += size; else if (dc == 1) dd -= size;
   }
+  n->g3.in_dma = false;
   d->s = s;
   d->d = dd;
   d->n -= units;
@@ -118,8 +120,19 @@ void dma_ctrl_write(NDS *n, int cpu, int ch) {
   if (!d->n) d->n = mask + 1;
   int timing = cpu == 0 ? (cnt >> 27) & 7 : (cnt >> 28) & 3;
   if (timing == 0) dma_run(n, cpu, ch, 0xFFFFFFFF);
-  else if (cpu == 0 && timing == 7) dma_run(n, cpu, ch, 0xFFFFFFFF); /* o 3D executa os comandos na hora: a FIFO nunca enche */
+  else if (cpu == 0 && timing == 7) g3_dma7_try(n); /* só transfere com a FIFO de geometria abaixo de metade, 112 palavras por vez */
 }
+
+/* o DMA de modo 7 (FIFO de geometria) em andamento, e um pedido seu: até 112 palavras em cada canal */
+bool nds_dma7_active(const NDS *n) {
+  for (int ch = 0; ch < 4; ch++) {
+    const Dma *d = &n->dma[0][ch];
+    if (d->active && ((d->cnt >> 27) & 7) == 7) return true;
+  }
+  return false;
+}
+
+void nds_dma7_burst(NDS *n) { dma_trigger(n, 0, 7); }
 
 void dma_trigger(NDS *n, int cpu, int timing) {
   for (int ch = 0; ch < 4; ch++) {
@@ -128,7 +141,7 @@ void dma_trigger(NDS *n, int cpu, int timing) {
     int t = cpu == 0 ? (d->cnt >> 27) & 7 : (d->cnt >> 28) & 3;
     if (t != timing) continue;
     bool cart = (cpu == 0 && t == 5) || (cpu == 1 && t == 2);
-    dma_run(n, cpu, ch, cart ? 1 : 0xFFFFFFFF);
+    dma_run(n, cpu, ch, cart ? 1 : (cpu == 0 && t == 7) ? 112 : 0xFFFFFFFF);
   }
 }
 
@@ -393,7 +406,7 @@ static void dispatch(NDS *n, int id, int64_t when) {
   else if (id == EV_CART) cart_event_at(n, when);
   else if (id == EV_SPI) spi_done(n);
   else if (id == EV_AUXSPI) auxspi_done(n);
-  else if (id == EV_GX) { if (n->g3.gxstat & 0xC0000000u) nds_raise_irq(n, 0, IRQ_GXFIFO); }
+  else if (id == EV_GX) g3_event(n, when);
 }
 
 static void run_slice(NDS *n) {
@@ -405,10 +418,6 @@ static void run_slice(NDS *n) {
   cpu_run(&n->c9, target);
   cpu_run(&n->c7, target);
   n->now = target;
-  if (n->g3.fifo_activity) { /* os comandos de geometria já foram executados; a FIFO "esvazia" um pouco depois da última escrita */
-    n->g3.fifo_activity = false;
-    n->ev[EV_GX] = n->now + 3000;
-  }
   for (;;) {
     int best = -1;
     int64_t bt = EV_NONE;

@@ -18,7 +18,7 @@ anota "TODO" ou "checkme" (a regra de culling, a conversão de cores), igualar o
 | DS-29 | **feito**: a causa era a tabela `GetVolumeTable` do BIOS (devolvia amplitude, deve devolver a mantissa do volume); Diamond de 0,38 para 1,03 do nível do melonDS |
 | DS-30 | **feito** (captura de som, saída direta dos canais 1 e 3, SOUNDBIAS, silêncio pelo POWCNT2); o Diamond usa a captura. Sem teste diferencial próprio |
 | DS-28 | equivale para os nove jogos (tipo 6 na tabela do melonDS = Flash de 512 KB = o padrão do nosso motor); não suporta outros jogos |
-| DS-11 | não feito (só tempo) |
+| DS-11 | **feito em 18/11/2026** (a classificação "só tempo" estava errada: o Black e o White sincronizam duas partes do jogo pelo `GXSTAT`; ver [defeitos-conhecidos.md](defeitos-conhecidos.md), G6) |
 | DS-27 | não feito de propósito: deixaria o carregamento mais lento sem mudar o que se vê |
 
 Achado novo na comparação com jogos (não estava aqui): a **captura de tela** no modo de exibição da VRAM usava uma linha de 2D nunca calculada, e o título de Black, White, Black 2 e White 2 saía com lixo na tela de baixo.
@@ -83,7 +83,7 @@ Prioridades: **P1** vira objeto sumido, imagem errada ou diferença visível em 
 | DS-08 | P2 | ordenação por chave `(Y inferior << 8) ou Y superior`; opacos antes dos translúcidos; só os translúcidos ficam em ordem de envio quando a ordenação é manual (`:1292`, `YSort :2413`, `VBlank :2425`) | opacos em ordem de envio; translúcidos por Y mínimo (`gpu3d.c:783-796`) | ordem de sobreposição de translúcidos e de opacos de mesma profundidade | L |
 | DS-09 | P2 | iluminação **bit a bit**: truncamentos a 20 bits, especular por tabela de brilho, ambiente por deslocamento (`CalculateLighting :1438`) | aritmética inteira e `double` aproximada (`gpu3d.c:98-128`) | cor de vértice 1 a 2 níveis fora (água de Twinleaf menos azul); +1,1 ponto percentual no 3D com luz | L, M |
 | DS-10 | P3 | geração de coordenadas de textura pelos modos 2 (normal) e 3 (vértice) (`:1357`, `:1440`) | só o modo 1 (`gpu3d.c`, `add_vertex`) | mapeamento de ambiente; já listado nas limitações | L |
-| DS-11 | P3 | FIFO de comandos de 256 entradas e fila de 4, `GXSTAT`, IRQ e DMA modo 7 (`CmdFIFOWrite :1665`), geometria parada até o VBlank após `SWAP_BUFFERS` | executa na hora; `GXSTAT` constante; DMA modo 7 imediato (`sys.c:114`) | só tempo | L |
+| DS-11 | **P1** (era P3) | FIFO de comandos de 256 entradas e fila de 4, `GXSTAT`, IRQ e DMA modo 7 (`CmdFIFOWrite :1665`), geometria parada até o VBlank após `SWAP_BUFFERS` | executava na hora; `GXSTAT` constante; DMA modo 7 imediato (`sys.c:114`). **Corrigido em 18/11/2026** (`gpu3d.c`, "tempo da FIFO de comandos") | **personagens e NPCs sumidos na geração 5** (a primeira avaliação, "só tempo", estava errada) | L, M |
 | DS-12 | P3 | bits 12 e 13 de `DISP3DCNT` são sinalizadores de reconhecimento | ficam gravados como o jogo escreveu (`mem.c:205`) | nenhum visto | L |
 
 ### Rasterizador (`GPU3D_Soft.cpp`)

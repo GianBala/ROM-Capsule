@@ -157,4 +157,13 @@ M = [
  ('turbo-2d-pula-sempre', 'src/ppu.c', 'if (ppu_skipping(n)) {', 'if (1) {'),
  ('turbo-2d-pula-com-captura', 'src/nds.h', ' && !(n->dispcapcnt & 0x80000000u); }', '; }'),
  ('turbo-2d-pula-captura-recente', 'src/nds.h', 'return n->skip_draw && !n->cap_recent && ', 'return n->skip_draw && '),
- ('turbo-2d-captura-sem-prazo', 'src/ppu.c', '    if (n->dispcapcnt & 0x80000000) n->cap_recent = 300;\n', ''),]
+ ('turbo-2d-captura-sem-prazo', 'src/ppu.c', '    if (n->dispcapcnt & 0x80000000) n->cap_recent = 300;\n', ''), ('fifo-custo-identidade', 'src/gpu3d.c', 'case 0x15: return 19;', 'case 0x15: return 1;'),
+ ('fifo-dma7-sem-metade', 'src/gpu3d.c', 'if (nds_dma7_active(n) && gx_level(g) < GX_HALF) nds_dma7_burst(n);', 'if (nds_dma7_active(n)) nds_dma7_burst(n);'),
+ ('fifo-dma7-rajada', 'src/sys.c', '(cpu == 0 && t == 7) ? 112 : 0xFFFFFFFF', '(cpu == 0 && t == 7) ? 0xFFFFFFFF : 0xFFFFFFFF'),
+ ('fifo-irq-vazia', 'src/gpu3d.c', '(mode == 2 && lv == 0)', '(mode == 2 && lv < GX_HALF)'),
+ ('fifo-swap-bancada', 'src/gpu3d.c', 'g->cur_bank ^= 1; /* um SWAP_BUFFERS antes do VBlank que consumiu o anterior o substitui */', ''),
+ ('fifo-cheia-sem-espera', 'src/gpu3d.c', 'if (g->gx_fifo >= GX_FIFO && !g->in_dma) {', 'if (0) {'),
+ ('fifo-bit-vazia', 'src/gpu3d.c', '(lv == 0 ? 1u << 26 : 0)', '(lv == 1 ? 1u << 26 : 0)'),
+ ('fifo-bit-pilha', 'src/gpu3d.c', '(g->gx_pushpop > 0 ? 1u << 14 : 0)', '0'),
+ ('fifo-sem-liberar-vblank', 'src/gpu3d.c', 'gx_release(n, n->line_start);', ''),
+ ('fifo-ack-sem-reavaliar', 'src/gpu3d.c', 'void g3_irq_acked(NDS *n) { g3_irq_check(n); gx_schedule(n); }', 'void g3_irq_acked(NDS *n) { gx_schedule(n); }'),]

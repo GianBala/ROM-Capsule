@@ -258,7 +258,7 @@ static void io9_w32(NDS *n, uint32_t a, uint32_t v, uint32_t mask) {
   case 0x204: if (mask & 0xFFFF) n->exmem = (uint16_t)(((n->exmem & ~mask) | (v & mask)) & 0xE8FF) | 0x6000; return;
   case 0x208: n->ime[0] = (n->ime[0] & ~mask) | (v & mask & 1); irq_update(n); return;
   case 0x210: n->ie[0] = (n->ie[0] & ~mask) | (v & mask); irq_update(n); return;
-  case 0x214: n->iflag[0] &= ~(v & mask); irq_update(n); return;
+  case 0x214: n->iflag[0] &= ~(v & mask); irq_update(n); if (v & mask & (1u << IRQ_GXFIFO)) g3_irq_acked(n); return;
   case 0x240: case 0x244: case 0x248: {
     uint32_t base = off - 0x240;
     for (int i = 0; i < 4; i++) {

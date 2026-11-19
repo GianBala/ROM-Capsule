@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "nds.h"
+#include "iotrace.h"
 
 /* Motor 3D: comandos de geometria (executados na hora, sem modelar o tempo da FIFO) e rasterizador por software. */
 
@@ -422,6 +423,213 @@ static bool valid_cmd(int c) {
   return false;
 }
 
+/* ---------------- tempo da FIFO de comandos ---------------- */
+
+/* Quanto o motor de geometria leva em cada comando, em ciclos do barramento (33,5 MHz), como na tabela de tempos do GBATEK; o que não está nela (NOP e códigos
+ * inválidos) gasta só o ciclo de retirar a entrada da fila. A SWAP_BUFFERS leva 392 e depois o motor para até o VBlank. */
+static uint16_t gx_cost(int cmd) {
+  switch (cmd) {
+  case 0x10: return 1;
+  case 0x11: return 17;
+  case 0x12: return 36;
+  case 0x13: return 17;
+  case 0x14: return 36;
+  case 0x15: return 19;
+  case 0x16: return 34;
+  case 0x17: return 30;
+  case 0x18: return 35;
+  case 0x19: return 31;
+  case 0x1A: return 28;
+  case 0x1B: case 0x1C: return 22;
+  case 0x21: return 9;
+  case 0x23: return 9;
+  case 0x24: case 0x25: case 0x26: case 0x27: case 0x28: return 8;
+  case 0x30: case 0x31: return 4;
+  case 0x32: return 6;
+  case 0x34: return 32;
+  case 0x50: return 392;
+  case 0x70: return 103;
+  case 0x71: return 9;
+  case 0x72: return 5;
+  default: return 1;
+  }
+}
+
+enum { GX_PIPE = 4, GX_FIFO = 256, GX_HALF = 128 };
+
+/* Tempo da FIFO (18/11/2026): código próprio, não traduzido do melonDS. As regras (FIFO de 256 entradas e PIPE de 4, DMA de modo 7 em rajadas de 112 palavras com a FIFO abaixo de metade, interrupção do GXFIFO
+ * por nível, motor parado pelo SWAP_BUFFERS até o VBlank) estão no GBATEK; o momento em que o aparelho olha o nível (a retirada que deixa o PIPE com 2 ou menos) foi conferido medindo o melonDS como oráculo,
+ * pela ordem dos comandos que um jogo real manda (docs/testes-e-verificacao.md, "O que o diferencial não via").
+ *
+ * A fila de tempo guarda o instante de saída de cada entrada; `gx_pipe` e `gx_fifo` dizem quantas estão no PIPE (até 4) e na FIFO (até 256). Uma entrada nova
+ * entra no PIPE se a FIFO estiver vazia e o PIPE não estiver cheio; senão, na FIFO. Quando uma retirada deixa o PIPE com 2 ou menos, ele puxa até 2 da FIFO. */
+static void gx_flag_done(Gpu3D *g, uint8_t f) {
+  if (f & 1) g->gx_pushpop--;
+  if (f & 2) g->gx_tests--;
+}
+
+/* Os bits 14 (pilha) e 0 (teste) do GXSTAT só caem quando o comando termina de rodar, não quando o motor retira a entrada: um BOX_TEST leva 103 ciclos depois da retirada. */
+static void gx_pop_one(Gpu3D *g) {
+  uint8_t f = g->gx_flag[g->gx_head];
+  uint16_t tail = g->gx_tail[g->gx_head];
+  if (f) {
+    if (!tail) gx_flag_done(g, f);
+    else {
+      if (g->gx_npend == 16) { gx_flag_done(g, g->gx_pend_flag[0]); memmove(&g->gx_pend_end[0], &g->gx_pend_end[1], 15 * sizeof g->gx_pend_end[0]); memmove(&g->gx_pend_flag[0], &g->gx_pend_flag[1], 15); g->gx_npend--; }
+      g->gx_pend_end[g->gx_npend] = g->gx_pop[g->gx_head] + tail;
+      g->gx_pend_flag[g->gx_npend++] = f;
+    }
+  }
+  g->gx_head = (g->gx_head + 1) & (GX_RING - 1);
+  g->gx_cnt--;
+  g->gx_pipe--;
+  if (g->gx_pipe <= 2) {
+    int m = g->gx_fifo < 2 ? g->gx_fifo : 2;
+    g->gx_pipe += m;
+    g->gx_fifo -= m;
+  }
+}
+
+/* Tira da fila as entradas que o motor já retirou até o instante t. */
+static void gx_sync(Gpu3D *g, int64_t t) {
+  while (g->gx_cnt && g->gx_pop[g->gx_head] <= t) gx_pop_one(g);
+  for (int i = 0; i < g->gx_npend;) {
+    if (g->gx_pend_end[i] <= t) {
+      gx_flag_done(g, g->gx_pend_flag[i]);
+      g->gx_npend--;
+      memmove(&g->gx_pend_end[i], &g->gx_pend_end[i + 1], (size_t)(g->gx_npend - i) * sizeof g->gx_pend_end[0]);
+      memmove(&g->gx_pend_flag[i], &g->gx_pend_flag[i + 1], (size_t)(g->gx_npend - i));
+    } else i++;
+  }
+}
+
+/* O nível que o GXSTAT mostra é o da FIFO, sem o PIPE. */
+static inline uint32_t gx_level(const Gpu3D *g) { return (uint32_t)g->gx_fifo; }
+
+static inline int64_t gx_now(const NDS *n) { return n->g3.gx_clock_on ? n->g3.gx_clock : n->c9.time; }
+
+/* O instante do próximo VBlank, para quem escreve com a FIFO cheia e o motor parado. */
+static int64_t gx_next_vblank(const NDS *n) {
+  int d = (SCREEN_H - n->line + LINES) % LINES;
+  if (d == 0) d = LINES;
+  return n->line_start + (int64_t)d * LINE_CYCLES;
+}
+
+/* A interrupção e o DMA de modo 7 olham a FIFO a cada retirada que deixa o PIPE com 2 ou menos (e na escrita do GXSTAT). Acha a primeira dessas retiradas, daqui
+ * para a frente, em que o jogo é atendido: a FIFO vazia (modo 2 da interrupção) ou abaixo de metade (modo 1 e DMA). */
+static void gx_schedule(NDS *n) {
+  Gpu3D *g = &n->g3;
+  gx_sync(g, gx_now(n));
+  uint32_t mode = g->gxstat >> 30;
+  bool dma = nds_dma7_active(n);
+  bool irq = (mode == 1 || mode == 2) && !(n->iflag[0] & (1u << IRQ_GXFIFO)); /* com o pedido já pendente, outro não muda nada */
+  int64_t best = INT64_MAX;
+  if ((dma || irq) && g->gx_cnt) {
+    int p = g->gx_pipe, f = g->gx_fifo;
+    for (uint32_t k = 0; k < g->gx_cnt; k++) {
+      int64_t t = g->gx_pop[(g->gx_head + k) & (GX_RING - 1)];
+      if (t == INT64_MAX) break;
+      p--;
+      if (p > 2) continue;
+      int m = f < 2 ? f : 2;
+      p += m;
+      f -= m;
+      if ((dma && f < GX_HALF) || (irq && ((mode == 2 && f == 0) || (mode == 1 && f < GX_HALF)))) { best = t; break; }
+    }
+  }
+  n->ev[EV_GX] = best;
+}
+
+/* Uma entrada (comando e parâmetro) entra na fila: `idx` é a posição do parâmetro (0 para os comandos sem parâmetro), `np` quantos o comando leva. */
+static void gx_entry(NDS *n, int cmd, int np, int idx, uint32_t param) {
+  Gpu3D *g = &n->g3;
+  int need = np ? np : 1;
+  int64_t arr = gx_now(n);
+  gx_sync(g, arr);
+  if (g->gx_fifo >= GX_FIFO && !g->in_dma) { /* FIFO cheia: o processador espera uma vaga (ou o VBlank, se o motor estiver parado) */
+    int64_t t = g->gx_halted ? gx_next_vblank(n) : g->gx_pop[(g->gx_head + 1) & (GX_RING - 1)];
+    if (t > arr && t != INT64_MAX) {
+      Cpu *c = &n->c9;
+      if (c->tmode && c->in_exec) c->dma_stall += t - arr; else c->time += t - arr; /* sem a temporização do barramento a duração da instrução não vem do dma_stall */
+      arr = t;
+      gx_sync(g, arr);
+    }
+  }
+  if (g->gx_cnt >= GX_RING - 1) { /* a fila de tempo transbordou (o jogo escreveu muito com o motor parado): descarta a entrada mais antiga */
+    gx_pop_one(g);
+  }
+  uint32_t slot = (g->gx_head + g->gx_cnt) & (GX_RING - 1);
+  bool last = idx >= need - 1;
+  uint16_t tail = 0;
+  if (last) { int extra = 2 * ((int)gx_cost(cmd) - need); tail = (uint16_t)(extra > 0 ? extra : 0); }
+  uint8_t flag = 0;
+  if (cmd == 0x11 || cmd == 0x12) flag = 1;
+  else if (cmd >= 0x70 && cmd <= 0x72) flag = 2;
+  if (g->gx_halted) g->gx_pop[slot] = INT64_MAX;
+  else {
+    int64_t start = g->gx_free > arr ? g->gx_free : arr;
+    int64_t pop = start + 2; /* retirar uma entrada leva um ciclo do barramento */
+    g->gx_pop[slot] = pop;
+    g->gx_free = pop + tail;
+  }
+  g->gx_tail[slot] = tail;
+  g->gx_flag[slot] = flag;
+  IOTRACE_GX(cmd, param, g->gx_pop[slot]);
+  if (flag & 1) g->gx_pushpop++;
+  if (flag & 2) g->gx_tests++;
+  g->gx_cnt++;
+  if (g->gx_fifo == 0 && g->gx_pipe < GX_PIPE) g->gx_pipe++; else g->gx_fifo++;
+  if (cmd == 0x50 && last) g->gx_halted = true; /* depois do SWAP_BUFFERS o motor só anda no VBlank */
+  if (n->ev[EV_GX] == INT64_MAX && ((g->gxstat >> 30) || nds_dma7_active(n))) gx_schedule(n);
+}
+
+/* No VBlank o motor parado pelo SWAP_BUFFERS volta a andar e retira o que esperava na fila. */
+static void gx_release(NDS *n, int64_t t) {
+  Gpu3D *g = &n->g3;
+  if (!g->gx_halted) return;
+  g->gx_halted = false;
+  gx_sync(g, t);
+  int64_t free = g->gx_free > t ? g->gx_free : t;
+  for (uint32_t i = 0; i < g->gx_cnt; i++) {
+    uint32_t s = (g->gx_head + i) & (GX_RING - 1);
+    if (g->gx_pop[s] != INT64_MAX) continue;
+    g->gx_pop[s] = free + 2;
+    free = g->gx_pop[s] + g->gx_tail[s];
+  }
+  g->gx_free = free;
+  gx_schedule(n);
+}
+
+/* A interrupção da FIFO: vazia (modo 2) ou abaixo de metade (modo 1). */
+void g3_irq_check(NDS *n) {
+  Gpu3D *g = &n->g3;
+  gx_sync(g, gx_now(n));
+  uint32_t mode = g->gxstat >> 30, lv = gx_level(g);
+  if ((mode == 1 && lv < GX_HALF) || (mode == 2 && lv == 0)) nds_raise_irq(n, 0, IRQ_GXFIFO);
+}
+
+/* O DMA de modo 7 transfere até 112 palavras de uma vez, e só quando a FIFO está abaixo de metade. */
+void g3_dma7_try(NDS *n) {
+  Gpu3D *g = &n->g3;
+  gx_sync(g, gx_now(n));
+  if (nds_dma7_active(n) && gx_level(g) < GX_HALF) nds_dma7_burst(n); /* se ainda estiver abaixo de metade, o próximo pedido vem na próxima retirada que reabastece o PIPE (gx_schedule) */
+  gx_schedule(n);
+}
+
+/* A interrupção da FIFO é de NÍVEL: ao limpar o pedido com a condição ainda verdadeira (FIFO abaixo de metade no modo 1, vazia no modo 2) ele volta na hora, sem esperar uma
+ * retirada. Sem isso, um jogo cuja rotina de interrupção reconhece o pedido depois de a fila esvaziar (o que acontece com o tempo do barramento ligado, em que o processador é mais lento
+ * que a FIFO) nunca mais recebe a interrupção e para esperando por ela (o White travava a partir do quadro 640 com POKE_DS_TIMING=1). O melonDS refaz essa checagem a cada escrita no IF. */
+void g3_irq_acked(NDS *n) { g3_irq_check(n); gx_schedule(n); }
+
+void g3_event(NDS *n, int64_t when) {
+  Gpu3D *g = &n->g3;
+  g->gx_clock = when;
+  g->gx_clock_on = true;
+  g3_irq_check(n);
+  g3_dma7_try(n);
+  g->gx_clock_on = false;
+  gx_schedule(n);
+}
 
 /* ---------------- comandos ---------------- */
 
@@ -594,9 +802,17 @@ static void exec_cmd(NDS *n, int cmd, const uint32_t *p) {
     g->cur_polyattr = g->polyattr_next;
     break;
   case 0x41: break;
-  case 0x50: /* SWAP_BUFFERS: a montagem atual vai para a renderização no próximo VBlank */
+  case 0x50: /* SWAP_BUFFERS: a lista montada vai para a renderização no próximo VBlank; o que vier depois já é do quadro seguinte (no aparelho esses comandos esperam na FIFO, com o motor parado até o VBlank) */
     g->flush_attr = p[0] & 3;
     g->swap_pending = true;
+    g->sw_bank = g->cur_bank;
+    g->sw_npoly = g->npoly;
+    g->sw_nopaque = g->nopaque;
+    g->cur_bank ^= 1; /* um SWAP_BUFFERS antes do VBlank que consumiu o anterior o substitui */
+    g->nvert = 0;
+    g->npoly = 0;
+    g->nopaque = 0;
+    g->last_strip = NULL;
     g->vnum_in_poly = 0;
     break;
   case 0x60: /* o eixo Y da viewport é invertido */
@@ -636,9 +852,10 @@ static void feed_advance(NDS *n) {
     int cmd = g->pack & 0xFF;
     g->pack >>= 8;
     g->pack_n--;
-    if (cmd == 0 || !valid_cmd(cmd)) continue;
+    if (cmd == 0) continue;
+    if (!valid_cmd(cmd)) { gx_entry(n, cmd, 0, 0, 0); continue; } /* código inválido: a entrada sai da fila e não faz nada */
     int np = NPARAMS[cmd];
-    if (np == 0) { exec_cmd(n, cmd, g->cmd_param); continue; }
+    if (np == 0) { gx_entry(n, cmd, 0, 0, 0); exec_cmd(n, cmd, g->cmd_param); continue; }
     g->cur_cmd = cmd;
     g->need = np;
     g->pn = 0;
@@ -648,24 +865,25 @@ static void feed_advance(NDS *n) {
 
 void g3_fifo_write(NDS *n, uint32_t v) {
   Gpu3D *g = &n->g3;
-  g->fifo_activity = true;
   if (g->need > 0) {
+    gx_entry(n, g->cur_cmd, NPARAMS[g->cur_cmd], g->pn, v);
     g->cmd_param[g->pn++] = v;
     if (--g->need == 0) { exec_cmd(n, g->cur_cmd, g->cmd_param); feed_advance(n); }
     return;
   }
   g->pack = v;
   g->pack_n = 4;
+  if (v == 0) gx_entry(n, 0, 0, 0, 0); /* uma palavra só de NOPs entra na fila como uma entrada */
   feed_advance(n);
 }
 
 void g3_cmd_write(NDS *n, int cmd, uint32_t v) {
   Gpu3D *g = &n->g3;
-  g->fifo_activity = true;
-  if (cmd > 0x72 || !valid_cmd(cmd) || cmd == 0) return;
+  if (cmd > 0x72 || !valid_cmd(cmd) || cmd == 0) { gx_entry(n, cmd, 0, 0, v); return; }
   int np = NPARAMS[cmd];
-  if (np == 0) { exec_cmd(n, cmd, g->cmd_param); return; }
+  if (np == 0) { gx_entry(n, cmd, 0, 0, v); exec_cmd(n, cmd, g->cmd_param); return; }
   if (g->dcmd != cmd) { g->dcmd = cmd; g->dpn = 0; }
+  gx_entry(n, cmd, np, g->dpn, v);
   g->dparam[g->dpn++] = v;
   if (g->dpn == np) { g->dpn = 0; exec_cmd(n, cmd, g->dparam); }
 }
@@ -677,7 +895,10 @@ uint32_t g3_read(NDS *n, uint32_t a) {
   uint32_t off = a & 0xFFFF;
   if (off == 0x320) return 46; /* RDLINES_COUNT: o valor de repouso da referência (o aparelho varia com a renderização) */
   if (off == 0x600) {
-    uint32_t v = (g->gxstat & 0x8002) | (g->sp & 31) << 8 | (g->proj_sp & 1) << 13 | 0x06000000 | (g->gxstat & 0xC0000000);
+    gx_sync(g, gx_now(n));
+    uint32_t lv = gx_level(g), v = (g->gxstat & 0x8002) | (g->sp & 31) << 8 | (g->proj_sp & 1) << 13 | (g->gx_pushpop > 0 ? 1u << 14 : 0) | (g->gx_tests > 0 ? 1u : 0) | (g->gxstat & 0xC0000000);
+    v |= lv << 16 | (lv < GX_HALF ? 1u << 25 : 0) | (lv == 0 ? 1u << 26 : 0);
+    if (g->gx_cnt || g->gx_halted || gx_now(n) < g->gx_free) v |= 1u << 27; /* motor ocupado: há entradas na fila, o último comando ainda roda ou ele espera o VBlank */
     return v;
   }
   if (off == 0x604) return (uint32_t)g->npoly | (uint32_t)g->nvert << 16; /* polígonos e vértices na lista em montagem */
@@ -725,7 +946,8 @@ void g3_write(NDS *n, uint32_t a, uint32_t v, uint32_t mask) {
   case 0x600:
     if (v & mask & 0x8000) { g->gxstat &= ~0x8000u; g->proj_sp = g->tex_sp = 0; } /* reconhecer o erro também zera os ponteiros de projeção e textura */
     g->gxstat = (g->gxstat & ~(mask & 0xC0000000u)) | (v & mask & 0xC0000000u);
-    if (v & mask & 0xC0000000u) nds_raise_irq(n, 0, IRQ_GXFIFO);
+    g3_irq_check(n);
+    gx_schedule(n);
     return;
   default: break;
   }
@@ -742,6 +964,30 @@ void g3_write(NDS *n, uint32_t a, uint32_t v, uint32_t mask) {
     g->toon[i + 1] = lane16(g->toon[i + 1], v >> 16, mask >> 16);
   }
 }
+
+#ifdef POKE_STATECAP
+/* Seção 3D do .state (statecap.h): a lista de polígonos que está sendo exibida (a renderizada no último VBlank, já na ordem de desenho) e os registradores que o
+ * renderizador usou, para o replay_ds_mel.cpp reconstruir o mesmo quadro 3D no melonDS. Tudo em inteiros de 32 bits, little-endian. */
+void g3_statecap_dump(NDS *n, FILE *f) {
+  Gpu3D *g = &n->g3;
+  uint32_t hdr[12] = {(uint32_t)g->nrender, g->rdisp, g->ralpha_ref, g->rclear_color, g->rclear_depth, g->rclear_off, g->rfog_color, g->rfog_offset, g->flush_attr, g->disp3dcnt, n->fb3d_valid, 0};
+  fwrite(hdr, 4, 12, f);
+  fwrite(g->rfog_table, 1, 32, f);
+  fwrite(g->rtoon, 2, 32, f);
+  fwrite(g->redge, 2, 8, f);
+  for (int i = 0; i < g->nrender; i++) {
+    const Poly *p = g->rlist[i];
+    uint32_t flags = (p->facing ? 1u : 0) | (p->translucent ? 2u : 0) | (p->shadow_mask ? 4u : 0) | (p->shadow ? 8u : 0) | (p->degenerate ? 16u : 0) | (p->wbuf ? 32u : 0);
+    int32_t h[14] = {(int32_t)p->attr, (int32_t)p->tex, (int32_t)p->pltt, p->nv, (int32_t)flags, p->vtop, p->vbot, p->ytop, p->ybot, p->xtop, p->xbot, (int32_t)p->sortkey, 0, 0};
+    fwrite(h, 4, 14, f);
+    for (int k = 0; k < 10; k++) {
+      int32_t v[9] = {0, 0, 0, 0, 0, 0, 0, p->fz[k], p->fw[k]};
+      if (k < p->nv) { const Vtx *x = p->v[k]; v[0] = x->fx; v[1] = x->fy; v[2] = x->fcol[0]; v[3] = x->fcol[1]; v[4] = x->fcol[2]; v[5] = x->tc[0]; v[6] = x->tc[1]; }
+      fwrite(v, 4, 9, f);
+    }
+  }
+}
+#endif
 
 /* ---------------- rasterização ---------------- */
 
@@ -1529,6 +1775,7 @@ void g3_render(NDS *n) {
 void g3_vblank(NDS *n) {
   Gpu3D *g = &n->g3;
   if (n->cap_recent) n->cap_recent--;
+  gx_release(n, n->line_start); /* o motor parado pelo SWAP_BUFFERS volta a andar */
   if (!(n->powcnt1 & 0x0C)) { g->swap_pending = false; return; }
   uint32_t dcnt = g->disp3dcnt & 0x4FFF;
   bool regs_same = g->rdisp == dcnt && g->ralpha_ref == (uint32_t)((dcnt & 4) ? g->alpha_ref : 0) && g->rclear_color == g->clear_color &&
@@ -1536,14 +1783,14 @@ void g3_vblank(NDS *n) {
                    g->rfog_offset == (g->fog_offset & 0x7FFF) * 0x200 && !memcmp(g->rfog_table, g->fog_table, 32) && !memcmp(g->rtoon, g->toon, 64) &&
                    !memcmp(g->redge, g->edge, 16);
   if (g->swap_pending) {
-    Poly *list = g->pram[g->cur_bank];
-    if (g->npoly) {
-      int io = 0, it = g->nopaque;
-      for (int i = 0; i < g->npoly; i++) {
+    Poly *list = g->pram[g->sw_bank];
+    if (g->sw_npoly) {
+      int io = 0, it = g->sw_nopaque;
+      for (int i = 0; i < g->sw_npoly; i++) {
         if (list[i].translucent) g->rlist[it++] = &list[i];
         else g->rlist[io++] = &list[i];
       }
-      int nsort = (g->flush_attr & 1) ? g->nopaque : g->npoly;
+      int nsort = (g->flush_attr & 1) ? g->sw_nopaque : g->sw_npoly;
       /* ordenação estável: os opacos (que vêm antes) e depois os translúcidos pela chave */
       for (int i = 1; i < nsort; i++) {
         Poly *k = g->rlist[i];
@@ -1552,11 +1799,7 @@ void g3_vblank(NDS *n) {
         g->rlist[jj + 1] = k;
       }
     }
-    g->nrender = g->npoly;
-    g->cur_bank ^= 1;
-    g->nvert = 0;
-    g->npoly = 0;
-    g->nopaque = 0;
+    g->nrender = g->sw_npoly;
     regs_same = false;
   }
   g->swap_pending = false;

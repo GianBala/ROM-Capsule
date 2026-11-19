@@ -6,6 +6,7 @@
 #include "clock.h"
 
 /* Tempo do emulador: ciclos do ARM9 (67,03 MHz). O barramento e o ARM7 andam a metade disso (33,51 MHz). */
+enum { GX_RING = 8192 }; /* entradas da fila de tempo da FIFO de geometria (potência de 2) */
 enum { SCREEN_W = 256, SCREEN_H = 192, LINE_CYCLES = 4260, LINES = 263, FRAME_CYCLES = LINE_CYCLES * LINES, ARM9_HZ = 67027964, HBLANK_AT = 3168 };
 /* Botões (1 = apertado). X e Y ficam no registrador EXTKEYIN do ARM7. */
 enum { KEY_A = 1 << 0, KEY_B = 1 << 1, KEY_SELECT = 1 << 2, KEY_START = 1 << 3, KEY_RIGHT = 1 << 4, KEY_LEFT = 1 << 5,
@@ -155,7 +156,24 @@ typedef struct {
   uint32_t viewport[6];
   uint32_t zero_dot_w;            /* limite de W do registrador 0x04000610 */
   uint32_t gxstat;
-  bool swap_pending, fifo_activity;
+  bool swap_pending;
+  /* SWAP_BUFFERS: a lista que acabou de ser montada espera o VBlank (a montagem seguinte já usa a outra bancada) */
+  int sw_bank, sw_npoly, sw_nopaque;
+  /* Tempo da FIFO de comandos (docs/sistemas/nintendo-ds.md, "FIFO de geometria"): os comandos continuam valendo na hora, mas o nível da FIFO, o bit de ocupado, a
+   * interrupção, o DMA de modo 7 e a espera do processador seguem o relógio do motor de geometria. Cada entrada na fila (a FIFO de 256 e o PIPE de 4) guarda o
+   * instante em que o motor a retira; INT64_MAX = o motor está parado pelo SWAP_BUFFERS e só sai do VBlank. Instantes em ciclos do ARM9. */
+  int64_t gx_pop[GX_RING];
+  uint16_t gx_tail[GX_RING];      /* ciclos que o motor continua ocupado depois de retirar a entrada (o resto do custo do comando) */
+  uint8_t gx_flag[GX_RING];       /* 1: MTX_PUSH/MTX_POP; 2: BOX_TEST/POS_TEST/VEC_TEST */
+  uint32_t gx_head, gx_cnt;
+  int gx_pipe, gx_fifo;           /* quantas das gx_cnt entradas estão no PIPE e na FIFO */
+  int64_t gx_free;                /* a partir de quando o motor pode retirar a próxima entrada */
+  int64_t gx_clock;               /* instante das escritas feitas por um evento (DMA de modo 7); só vale com gx_clock_on */
+  bool gx_halted, gx_clock_on, in_dma;
+  int gx_pushpop, gx_tests;
+  int gx_npend;                   /* comandos de pilha e de teste já retirados que ainda rodam: instante do fim e tipo */
+  int64_t gx_pend_end[16];
+  uint8_t gx_pend_flag[16];
   uint32_t flush_attr;            /* parâmetro do SWAP_BUFFERS: bit 0 ordenação manual, bit 1 buffer de W */
   uint32_t disp3dcnt;
   uint32_t clear_color, clear_depth, clear_off, fog_color, fog_offset;
@@ -394,6 +412,12 @@ void g3_cmd_write(NDS *n, int cmd, uint32_t v);
 uint32_t g3_read(NDS *n, uint32_t a);
 void g3_write(NDS *n, uint32_t a, uint32_t v, uint32_t mask);
 void g3_vblank(NDS *n);
+void g3_event(NDS *n, int64_t when); /* EV_GX: a FIFO cruzou um limite que o jogo espera (interrupção ou DMA de modo 7) */
+void g3_irq_check(NDS *n);
+void g3_irq_acked(NDS *n); /* o jogo limpou o pedido da FIFO: a próxima retirada que reabastece o PIPE pode pedir de novo */
+void g3_dma7_try(NDS *n);
+bool nds_dma7_active(const NDS *n);
+void nds_dma7_burst(NDS *n);
 void g3_render(NDS *n);
 #ifdef POKE_STATECAP
 #include <stdio.h>

@@ -1676,7 +1676,8 @@ static void gpu3d_tests(void) {
   CHECK(!(rd9(0x04000600) & 0x8000), "sem erro de pilha até aqui");
   G3(OP_POP, 1);
   CHECK(rd9(0x04000600) & 0x8000, "POP com a pilha vazia liga o erro do GXSTAT (bit 15)");
-  CHECK(((rd9(0x04000600) >> 24) & 6) == 6, "GXSTAT: FIFO vazia e abaixo da metade (bits 25 e 26)");
+  G.c9.time += 100000; /* o motor de geometria leva alguns ciclos em cada comando: com o tempo passado a FIFO esvazia */
+  CHECK(((rd9(0x04000600) >> 24) & 0xE) == 6, "GXSTAT: FIFO vazia e abaixo da metade (bits 25 e 26) e o motor parado (bit 27) depois que o tempo passa");
   pos_test(1 << 12, 1 << 12, 1 << 12, r);
   CHECK(r[0] == 0 && r[1] == 0 && r[2] == 0 && ((rd9(0x04000600) >> 8) & 31) == 31,
         "o POP sem nada empilhado dá a volta no ponteiro (0 - 1 = 63) e carrega a entrada 31, que ninguém gravou: matriz zerada, ponteiro 31, como na referência");
@@ -1701,6 +1702,117 @@ static void gpu3d_tests(void) {
   CHECK(!(rd9(0x04000600) & 2), "BOX_TEST: caixa fora do volume");
   G3(OP_BOX_TEST, 0xE000u | 0xE000u << 16); G3(OP_BOX_TEST, 0xE000u | 0x4000u << 16); G3(OP_BOX_TEST, 0x4000u | 0x4000u << 16);
   CHECK(!(rd9(0x04000600) & 2), "BOX_TEST: a caixa que envolve o volume inteiro sem que nenhuma face o toque dá falso (as seis faces são recortadas, como na referência)");
+
+  puts("== 3D: tempo da FIFO de comandos (GXSTAT, interrupção, DMA de modo 7, SWAP_BUFFERS)");
+  g3_setup();
+  G.c9.time += 100000;
+  CHECK((rd9(0x04000600) >> 24 & 0xE) == 6 && (rd9(0x04000600) >> 16 & 0x1FF) == 0, "FIFO vazia: nível 0, bits 25 e 26 ligados, motor livre");
+  W9(0x04000400, 0x15151515); /* quatro MTX_IDENTITY (19 ciclos do barramento cada) */
+  CHECK(rd9(0x04000600) >> 27 & 1, "logo depois de uma escrita o motor está ocupado (bit 27)");
+  CHECK(!(rd9(0x04000600) >> 14 & 1), "MTX_IDENTITY não liga o bit 14 (só MTX_PUSH e MTX_POP)");
+  G.c9.time += 1000;
+  CHECK(!(rd9(0x04000600) >> 27 & 1) && (rd9(0x04000600) >> 26 & 1), "...e 1000 ciclos depois (4 x 38 + 8) ele terminou e a FIFO está vazia");
+  g3_setup();
+  G.c9.time += 100000;
+  G3(OP_PUSH, 0);
+  CHECK(rd9(0x04000600) >> 14 & 1, "MTX_PUSH pendente liga o bit 14 (pilha ocupada)");
+  G.c9.time += 1000;
+  CHECK(!(rd9(0x04000600) >> 14 & 1), "...e ele cai quando o comando termina");
+  g3_setup();
+  G.c9.time += 100000;
+  for (int i = 0; i < 40; i++) W9(0x04000400, 0x15151515); /* 160 entradas de 38 ciclos do ARM9: a FIFO enche acima de metade */
+  { uint32_t st = rd9(0x04000600); uint32_t lv = st >> 16 & 0x1FF;
+    CHECK(lv >= 140 && lv <= 160 && !(st >> 25 & 1) && !(st >> 26 & 1), "160 entradas empilhadas: nível entre 140 e 160 (as 4 primeiras estão no PIPE), acima de metade (bit 25 desligado) e não vazia"); }
+  G.c9.time += 100000;
+  CHECK((rd9(0x04000600) >> 16 & 0x1FF) == 0, "passado o tempo todo a FIFO esvaziou");
+  g3_setup();
+  G.c9.time = 1000000;
+  int64_t t0 = G.c9.time;
+  for (int i = 0; i < 120; i++) W9(0x04000400, 0x15151515); /* 480 entradas: passam dos 260 da FIFO com o PIPE, e o processador espera */
+  CHECK(G.c9.time - t0 > 7000 && G.c9.time - t0 < 10000, "FIFO cheia: o processador espera pelas vagas (as 220 entradas que não cabem em 260, a 38 ciclos cada, dão uns 8.400 ciclos)");
+  CHECK((rd9(0x04000600) >> 16 & 0x1FF) <= 256, "...e o nível nunca passa de 256");
+
+  /* interrupção: nível 2 = vazia */
+  g3_setup();
+  G.c9.time += 100000;
+  G.ie[0] = 1u << IRQ_GXFIFO; G.iflag[0] = 0;
+  W9(0x04000600, 0x80000000);
+  CHECK(G.iflag[0] >> IRQ_GXFIFO & 1, "modo 2 (vazia) com a FIFO vazia: o pedido sai na hora da escrita");
+  G.iflag[0] = 0;
+  for (int i = 0; i < 6; i++) W9(0x04000400, 0x15151515);
+  W9(0x04000600, 0x80000000);
+  CHECK(!(G.iflag[0] >> IRQ_GXFIFO & 1), "modo 2 com a FIFO ainda cheia: sem pedido");
+  CHECK(G.ev[EV_GX] != INT64_MAX && G.ev[EV_GX] > G.c9.time, "...e o evento do pedido fica marcado para o instante em que ela esvazia");
+  g3_event(&G, G.c9.time + 100000);
+  CHECK(G.iflag[0] >> IRQ_GXFIFO & 1, "...e na hora marcada o pedido sai");
+  /* modo 1 = abaixo de metade */
+  g3_setup();
+  G.c9.time += 100000;
+  G.iflag[0] = 0;
+  for (int i = 0; i < 60; i++) W9(0x04000400, 0x15151515); /* 240 entradas: acima de metade */
+  W9(0x04000600, 0x40000000);
+  CHECK(!(G.iflag[0] >> IRQ_GXFIFO & 1), "modo 1 (abaixo de metade) com a FIFO acima de metade: sem pedido");
+  g3_event(&G, G.c9.time + 20000);
+  CHECK(G.iflag[0] >> IRQ_GXFIFO & 1, "...e quando o motor a consome até abaixo de metade o pedido sai");
+  W9(0x04000600, 0);
+
+  /* o pedido é de NÍVEL: reconhecê-lo com a condição ainda verdadeira o traz de volta na hora (sem isso, com o tempo do barramento ligado o White parava esperando a interrupção) */
+  g3_setup();
+  G.c9.time += 100000;
+  G.ie[0] = 1u << IRQ_GXFIFO; G.iflag[0] = 0;
+  W9(0x04000600, 0x40000000);
+  CHECK(G.iflag[0] >> IRQ_GXFIFO & 1, "modo 1 com a FIFO vazia: o pedido sai na hora da escrita");
+  W9(0x04000214, 1u << IRQ_GXFIFO);
+  CHECK(G.iflag[0] >> IRQ_GXFIFO & 1, "reconhecer o pedido com a condição ainda verdadeira (FIFO abaixo de metade): ele volta na hora");
+  W9(0x04000600, 0);
+  W9(0x04000214, 1u << IRQ_GXFIFO);
+  CHECK(!(G.iflag[0] >> IRQ_GXFIFO & 1), "com o modo 0 (nunca) reconhecer limpa o pedido de vez");
+  W9(0x04000600, 0x80000000);
+  for (int i = 0; i < 6; i++) W9(0x04000400, 0x15151515);
+  G.iflag[0] = 0;
+  W9(0x04000214, 1u << IRQ_GXFIFO);
+  CHECK(!(G.iflag[0] >> IRQ_GXFIFO & 1), "modo 2 (vazia) com a FIFO ainda cheia: reconhecer não traz o pedido de volta");
+  W9(0x04000600, 0);
+
+  /* DMA de modo 7: 112 palavras por vez, só com a FIFO abaixo de metade */
+  g3_setup();
+  G.c9.time += 100000;
+  for (int i = 0; i < 150; i++) bus9_wr32(&G, 0x02000000 + 4 * i, (i % 5) == 0 ? 0x22222222u : 0u); /* TEXCOORD x4 e quatro parâmetros: uma entrada por palavra de parâmetro */
+  W9(0x040000D4, 0x02000000); W9(0x040000D8, 0x04000400); W9(0x040000DC, 150 | 2u << 21 | 1u << 26 | 7u << 27 | 1u << 31);
+  CHECK(G.dma[0][3].n == 150 - 112 && G.dma[0][3].active, "DMA de modo 7: a primeira rajada leva 112 palavras (restam 38) e o canal fica esperando");
+  g3_event(&G, G.c9.time + 100000);
+  CHECK(G.dma[0][3].n == 0 && !G.dma[0][3].active, "...e a segunda rajada, quando a FIFO esvazia, leva o resto e termina");
+  g3_setup();
+  G.c9.time += 100000;
+  for (int i = 0; i < 70; i++) W9(0x04000400, 0x15151515); /* 280 entradas: a FIFO passa de metade */
+  W9(0x040000D4, 0x02000000); W9(0x040000D8, 0x04000400); W9(0x040000DC, 150 | 2u << 21 | 1u << 26 | 7u << 27 | 1u << 31);
+  CHECK(G.dma[0][3].n == 150 && G.dma[0][3].active, "com a FIFO acima de metade o DMA de modo 7 não transfere nada");
+  g3_event(&G, G.c9.time + 30000);
+  CHECK(G.dma[0][3].n < 150, "...e começa quando o nível cai abaixo de metade");
+  G.dma[0][3].active = false; G.dma[0][3].cnt = 0;
+
+  /* SWAP_BUFFERS: o motor para até o VBlank, e o que vem depois já é do quadro seguinte */
+  g3_setup();
+  G.c9.time += 100000;
+  tri(ATTR_BOTH, 0x001F, 0, false); /* triângulo vermelho */
+  G3(OP_SWAP, 0);
+  for (int i = 0; i < 4; i++) G3(OP_COLOR, 0x03E0);
+  G.c9.time += 100000;
+  CHECK((rd9(0x04000600) >> 27 & 1) && G.g3.gx_cnt == 4, "depois do SWAP_BUFFERS o motor fica ocupado até o VBlank e as quatro entradas que vieram depois esperam na fila");
+  g3_vblank(&G);
+  CHECK(col3(128, 96) == 0x001F, "o triângulo do quadro que acabou de ser trocado é o desenhado");
+  G.c9.time += 100000;
+  CHECK(!(rd9(0x04000600) >> 27 & 1), "depois do VBlank o motor retira o que esperava e termina");
+  g3_setup();
+  W9(0x04000350, 0);
+  tri(ATTR_BOTH, 0x001F, 0, false);
+  G3(OP_SWAP, 0);
+  tri(ATTR_BOTH, 0x7C00, 0, false); /* escrito antes do VBlank, mas é do quadro seguinte (no aparelho esperaria na FIFO) */
+  g3_vblank(&G);
+  CHECK(col3(128, 96) == 0x001F, "o triângulo escrito depois do SWAP_BUFFERS e antes do VBlank não entra no quadro que está sendo trocado");
+  G3(OP_SWAP, 0);
+  g3_vblank(&G);
+  CHECK(col3(128, 96) == 0x7C00, "...e aparece no quadro seguinte");
 
   puts("== 3D: rasterização");
   g3_setup();

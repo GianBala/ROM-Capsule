@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include "gb.h"
+#include "iotrace.h"
 #include "romsrc.h"
 #include "savefile.h"
 
@@ -220,7 +221,9 @@ static bool io_known(const GB *g, uint8_t r) {
   return r == 0x4D || r == 0x4F || (r >= 0x51 && r <= 0x56) || (r >= 0x68 && r <= 0x6C) || r == 0x70 || r == 0x72 || r == 0x73 || (r >= 0x75 && r <= 0x77);
 }
 
-static uint8_t io_read(GB *g, uint16_t a) {
+static uint8_t io_read_raw(GB *g, uint16_t a);
+static uint8_t io_read(GB *g, uint16_t a) { uint8_t v_ = io_read_raw(g, a); IOTRACE(0, 0, 0xFF00u | (a & 0xFF), 1, v_, g->pc); return v_; }
+static uint8_t io_read_raw(GB *g, uint16_t a) {
   uint8_t r = a & 0xFF;
   if (!io_known(g, r)) return 0xFF;
   switch (r) {

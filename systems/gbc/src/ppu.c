@@ -1,6 +1,7 @@
 #include <string.h>
 
 #include "gb.h"
+#include "statecap.h"
 
 enum { LCDC = 0x40, STAT = 0x41, SCY = 0x42, SCX = 0x43, LY = 0x44, LYC = 0x45, BGP = 0x47, OBP0 = 0x48, OBP1 = 0x49, WY = 0x4A, WX = 0x4B };
 
@@ -205,6 +206,7 @@ void ppu_tick(GB *g, int dots) {
       } else {
         g->ppu_phase = 3;
         g->ppu_mode = 1;
+        STATECAP_END(g); /* só com -DPOKE_STATECAP (validação contra a referência) */
         g->frame_ready = true;
         if (!before && (g->io[STAT] & 0x20)) g->io[0x0F] |= 2; /* o VBlank também dispara a fonte de OAM do STAT, se habilitada */
         g->io[0x0F] |= 1;
@@ -225,6 +227,7 @@ void ppu_tick(GB *g, int dots) {
         g->win_line = 0;
         g->ppu_phase = 0;
         g->ppu_mode = 2;
+        STATECAP_START(g);
       }
       g->io[LY] = g->ppu_ly == 154 ? 0 : g->ppu_ly;
       g->lyc_flag = g->io[LYC] == g->io[LY];

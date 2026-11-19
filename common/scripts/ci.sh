@@ -13,6 +13,8 @@
 #   launcher  o launcher (launcher/PLANO.md): o núcleo (make launcher-test), os motores desta plataforma (make -j6 stubs-windows | stubs-linux: compila os 20 jogos) e a interface com o
 #             autoteste sem janela (make launcher-ui-test; a SDL3 estática se compila na primeira vez, uns minutos). CI_LAUNCHER_PACOTE=1 também monta o que se entrega (o .exe no Windows,
 #             o AppImage no Linux, com o .sha256, em build/launcher/); o AppImage precisa de curl para baixar o appimagetool uma vez
+#   validacao docs/validacao-de-jogo/validar.py: os quatro sistemas contra o mGBA e o melonDS em jogo REAL (saves, passeio aleatório, estado de vídeo injetado na referência); só com
+#             CI_VALIDACAO=<corpus.json> (veja docs/validacao-de-jogo/README.md: precisa das referências compiladas, dos binários instrumentados e dos saves); sai com 1 se um quadro diferir
 #   mutacao   common/scripts/mutation-check.py <sistema>: LENTA (de dezenas de minutos a horas por sistema); só com CI_MUTACAO=1. MUT_SHARD=K/N divide entre processos.
 #             Falha também se um mutante for RECUSADO (o texto trocado não existe mais): cinco estiveram assim de 3/11 a 11/11 sem ninguém ver.
 # Variáveis: CI_SISTEMAS (padrão "gb gbc gba nds"; o 3DS fica de fora, está em construção), MAKE_ARGS (acrescenta argumentos ao make, por exemplo SDL="..." onde não há
@@ -48,6 +50,9 @@ if [ -z "$CI_SEM_LAUNCHER" ]; then
   etapa launcher-motores mk -j6 stubs-$LPLAT
   etapa launcher-interface mk launcher-ui-test
   [ -n "$CI_LAUNCHER_PACOTE" ] && etapa launcher-pacote mk launcher-pacote
+fi
+if [ -n "$CI_VALIDACAO" ]; then
+  etapa validacao "$PY" docs/validacao-de-jogo/validar.py "$CI_VALIDACAO" --exigir --saida build/ci-validacao
 fi
 if [ -n "$CI_MUTACAO" ]; then
   export MUT_MAKE_ARGS="${MUT_MAKE_ARGS:-$MAKE_ARGS}"

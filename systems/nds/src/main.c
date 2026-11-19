@@ -11,6 +11,8 @@
 #include "layout.h"
 #include "menu.h"
 #include "nds.h"
+#include "iotrace.h"
+#include "statecap.h"
 #include "pace.h"
 #include "romsrc.h"
 #include "resample.h"
@@ -389,6 +391,8 @@ static void usage(void) {
 }
 
 int main(int argc, char **argv) {
+  IOTRACE_INIT(); /* só com -DPOKE_IOTRACE (validação contra a referência) */
+  STATECAP_INIT(); /* só com -DPOKE_STATECAP */
 #ifdef _WIN32
   winpack_init(&argc, &argv);
 #elif defined(__linux__)

@@ -395,6 +395,10 @@ uint32_t g3_read(NDS *n, uint32_t a);
 void g3_write(NDS *n, uint32_t a, uint32_t v, uint32_t mask);
 void g3_vblank(NDS *n);
 void g3_render(NDS *n);
+#ifdef POKE_STATECAP
+#include <stdio.h>
+void g3_statecap_dump(NDS *n, FILE *f); /* só para a validação contra a referência: statecap.h */
+#endif
 /* spu.c */
 void wifi_reset(NDS *n);
 uint16_t wifi_read(NDS *n, uint32_t a);

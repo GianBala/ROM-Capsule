@@ -10,6 +10,7 @@ M = [
  ('save-hold-black', 'src/cart.c', 'if (!(v & 0x8000)) save_reset(n);', 'save_reset(n);'),
  ('toque-y', 'src/cart.c', '(uint16_t)(n->pen_y * 16 + 8)', '(uint16_t)(n->pen_y * 16)'),
  ('rom-4kb', 'src/cart.c', 'uint32_t a = (base & ~0xFFFu) | ((base + pos) & 0xFFF);', 'uint32_t a = base + pos;'),
+ ('rom-espelho', 'src/cart.c', 'a &= card_chip_mask(n->rom_size);', ''),
  ('crc-firmware', 'src/cart.c', 'uint16_t crc = nds_crc16(u, 0x70, 0xFFFF);', 'uint16_t crc = nds_crc16(u, 0x70, 0);'),
  ('tile-vflip', 'src/ppu.c', 'if (m & 0x800) ty = 7 - ty;', 'if (0) ty = 7 - ty;'),
  ('obj-prioridade', 'src/ppu.c', 'if (!op[x].valid || pri < op[x].pri)', 'if (!op[x].valid || pri <= op[x].pri)'),

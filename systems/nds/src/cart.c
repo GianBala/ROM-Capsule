@@ -177,6 +177,15 @@ static void card_finish(NDS *n) {
   if (n->aux_spicnt & 0x4000) nds_raise_irq(n, (n->exmem & 0x800) ? 1 : 0, IRQ_CARDDONE);
 }
 
+/* Máscara de endereço do chip de ROM: a menor potência de 2 que comporta a ROM (o mesmo tamanho que o ID do chip informa). O chip não liga as linhas de endereço acima da sua
+ * capacidade, então ler além do fim devolve o que está no endereço módulo a capacidade (não 0xFF, como num arquivo cortado). O Black 2 e o White 2 conferem isso: um overlay lê
+ * por comando B7 blocos em "capacidade + X" e exige o mesmo CRC dos blocos em X; sem o espelho o jogo apaga o próprio overlay e termina (travava no Fly). */
+static uint32_t card_chip_mask(uint64_t rom_size) {
+  uint64_t m = rom_size > 1 ? rom_size - 1 : 0;
+  m |= m >> 1; m |= m >> 2; m |= m >> 4; m |= m >> 8; m |= m >> 16; m |= m >> 32;
+  return (uint32_t)m;
+}
+
 static uint32_t card_word(NDS *n, uint32_t pos) {
   const uint8_t *c = n->romcmd;
   uint32_t rs = (uint32_t)n->rom_size;
@@ -186,6 +195,7 @@ static uint32_t card_word(NDS *n, uint32_t pos) {
   case 0xB7: {
     uint32_t base = be32(c + 1);
     uint32_t a = (base & ~0xFFFu) | ((base + pos) & 0xFFF);
+    a &= card_chip_mask(n->rom_size); /* espelha além do chip; a regra de baixo vale sobre o endereço dentro do chip */
     if (a < 0x8000) a = 0x8000 + (a & 0x1FF);
     if ((uint64_t)a + 4 > rs) return 0xFFFFFFFF;
     uint32_t v;

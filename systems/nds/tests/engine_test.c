@@ -1083,6 +1083,34 @@ static void cart_tests(void) {
   n = card_run(w, 256);
   CHECK(n == 128 && w[0] == rom_word(rom, 0x8000), "B7 abaixo de 0x8000 devolve a área segura (0x8000 em diante)");
 
+  /* além do fim do chip o endereço dá a volta (o chip não liga as linhas acima da capacidade). O overlay do Fly do Black 2 e do White 2 lê "capacidade + X" e exige o mesmo CRC
+   * de X; com 0xFFFFFFFF ali o jogo apagava o próprio overlay e terminava. */
+  static const uint8_t b7mir[8] = {0xB7, 0x00, 0x21, 0x00, 0x00, 0, 0, 0}; /* 0x210000 = capacidade (2 MB) + 0x10000 */
+  card_start(b7mir, 1);
+  n = card_run(w, 256);
+  CHECK(n == 128 && w[0] == rom_word(rom, 0x10000) && w[127] == rom_word(rom, 0x101FC), "B7 além da capacidade do chip: espelha o endereço módulo a capacidade");
+  static const uint8_t b7mirlow[8] = {0xB7, 0x00, 0x20, 0x10, 0x00, 0, 0, 0}; /* 0x201000 = capacidade + 0x1000 */
+  card_start(b7mirlow, 1);
+  n = card_run(w, 256);
+  CHECK(n == 128 && w[0] == rom_word(rom, 0x8000) && w[127] == rom_word(rom, 0x81FC), "o espelho vem antes da área segura: capacidade + 0x1000 também devolve 0x8000 em diante");
+  {
+    size_t rs3 = 3u << 20; /* arquivo menor que o chip (3 MB num chip de 4 MB): o que está depois do arquivo é 0xFF e o espelho continua valendo acima de 4 MB */
+    uint8_t *rom3 = malloc(rs3);
+    for (size_t i = 0; i < rs3; i++) rom3[i] = (uint8_t)(i * 5 + (i >> 8) * 3 + 1);
+    uint8_t *rom_ok = G.rom; size_t rs_ok = G.rom_size;
+    G.rom = rom3; G.rom_size = rs3;
+    static const uint8_t b7gap[8] = {0xB7, 0x00, 0x35, 0x00, 0x00, 0, 0, 0}; /* 0x350000: dentro do chip, depois do arquivo */
+    card_start(b7gap, 1);
+    n = card_run(w, 256);
+    CHECK(n == 128 && w[0] == 0xFFFFFFFFu && w[127] == 0xFFFFFFFFu, "B7 entre o fim do arquivo e o fim do chip devolve 0xFF");
+    static const uint8_t b7mir3[8] = {0xB7, 0x00, 0x41, 0x00, 0x00, 0, 0, 0}; /* 0x410000 = 4 MB + 0x10000 */
+    card_start(b7mir3, 1);
+    n = card_run(w, 256);
+    CHECK(n == 128 && w[0] == rom_word(rom3, 0x10000), "e acima da capacidade (4 MB) o espelho volta ao começo do arquivo");
+    G.rom = rom_ok; G.rom_size = rs_ok;
+    free(rom3);
+  }
+
   static const uint8_t c90[8] = {0x90, 0, 0, 0, 0, 0, 0, 0};
   card_start(c90, 7);
   n = card_run(w, 8);

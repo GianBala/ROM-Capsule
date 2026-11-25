@@ -8,6 +8,7 @@
 #include "testcompat.h"
 
 #include "../src/nds.h"
+#include "../src/wifi_ar.h"
 #include "engine_progs.h"
 
 static int fails;
@@ -16,6 +17,17 @@ static int fails;
 static NDS G;
 #define A9 (&G.c9)
 #define A7 (&G.c7)
+
+/* Deixa o rádio programado para o canal c (1 a 14) como a WM faz: lê do firmware os índices do rádio por canal e as 14 dados de cada um (ficha 3.h) e grava no estado do chip, como o comando 5 de
+ * W_RF_DATA2 gravaria. Os testes do chip supõem o canal 1, como antes da dedução do canal. */
+static void prog_canal(NDS *n, int c) {
+  unsigned ini = n->fw[0x42], nrf = n->fw[0x43], nbb = n->fw[0xCE + ini];
+  unsigned rf0 = 0xCE + ini + 1 + nbb * 15;
+  for (unsigned k = 0; k < nrf; k++) {
+    unsigned idx = n->fw[rf0 + 15 * k] & 0x3F, dado = n->fw[rf0 + 15 * k + 1 + (c - 1)];
+    n->wifi.rf[idx] = 0x00050000u | idx << 8 | dado;
+  }
+}
 
 static void reset(void) {
   if (G.g3.vram[0]) g3_free(&G);
@@ -33,6 +45,7 @@ static void reset(void) {
   spu_reset(&G);
   wifi_reset(&G);
   fw_init(&G);
+  prog_canal(&G, 1);
   G.wramcnt = 3;
   G.exmem = 0xE880;
   G.powcnt1 = 0x820F;
@@ -774,6 +787,19 @@ static void rtc_spi_tests(void) {
     rtc_write(&G, 0);
     unsetenv("TZ"); tzset();
     CHECK(h3[0] == 0x10 && h3[1] == 0x05 && h3[2] == 0x09, "relógio do PC: a hora local do computador (13:05:09 UTC vira 10:05:09 em UTC-3)");
+    { /* relógio emulado (F0.3): o "agora" é a base mais o tempo emulado, não o do PC */
+      G.clock = (ClockCfg){true, 0}; G.clock_now = 0; G.clock_emu = true; G.clock_emu_base = 1709211909; G.now = 0; /* 2024-02-29 13:05:09 */
+      rtc_write(&G, 0x04); rtc_send(0xE6);
+      for (int i = 0; i < 3; i++) h3[i] = rtc_recv();
+      rtc_write(&G, 0);
+      CHECK(h3[0] == (0x13 | 0x40) && h3[1] == 0x05 && h3[2] == 0x09, "relógio emulado: no instante 0 mostra a base (13:05:09)");
+      G.now = (int64_t)(3 * 3600 + 55 * 60) * ARM9_HZ;
+      rtc_write(&G, 0x04); rtc_send(0xE6);
+      for (int i = 0; i < 3; i++) h3[i] = rtc_recv();
+      rtc_write(&G, 0);
+      CHECK(h3[0] == (0x17 | 0x40) && h3[1] == 0x00 && h3[2] == 0x09, "...e anda com o tempo emulado (13:05:09 + 3h55 = 17:00:09)");
+      G.clock_emu = false; G.now = 0;
+    }
     G.clock_now = 0;
     G.clock = (ClockCfg){false, 0};
   }
@@ -839,6 +865,132 @@ static void spi_tests(void) {
 
 static uint16_t wr16(uint32_t a) { return (uint16_t)bus7_rd16(&G, a); }
 
+/* auxiliares dos testes do MAC do Wi-Fi: captura dos quadros que vão ao ar e um chip já ligado (estado E3) */
+static WifiAirFrame g_cap[8];
+static int g_ncap;
+static void cap_tx(void *ctx, const WifiAirFrame *f) { (void)ctx; if (g_ncap < 8) g_cap[g_ncap++] = *f; }
+#define W_US2C(us) ((int64_t)(((us) * (uint64_t)ARM9_HZ + 999999u) / 1000000u))
+static void wifi_up(void) {
+  reset();
+  G.powcnt2 = 3; G.iflag[1] = 0; G.ie[1] = 0; G.c7.time = 0;
+  W7H(0x04808036, 0x0000); W7H(0x04808004, 0x0001); W7H(0x04808040, 0x8001); W7H(0x0480803C, 0x0002);
+  wifi_event(&G, G.ev[EV_WIFI]);
+  W7H(0x04808030, 0x8000);
+  wifi_air_set(&G, cap_tx, NULL); g_ncap = 0;
+}
+static void put_tx(int hw, int len, int rate, int seed) { /* TXHDR de 12 bytes e o quadro (bytes seed + k) no endereço de meia-palavra hw */
+  for (int k = 0; k < 6; k++) G.wifi.ram[hw + k] = 0;
+  G.wifi.ram[hw + 4] = (uint16_t)rate; G.wifi.ram[hw + 5] = (uint16_t)len;
+  for (int k = 0; k < len; k++) { uint32_t off = (uint32_t)hw * 2 + 12 + (uint32_t)k; uint16_t *h = &G.wifi.ram[off >> 1]; *h = (off & 1) ? (uint16_t)((*h & 0xFF) | (uint16_t)((seed + k) << 8)) : (uint16_t)((*h & 0xFF00) | (uint8_t)(seed + k)); }
+}
+
+static const uint8_t M_MY[6] = {0x00, 0x11, 0x22, 0x33, 0x44, 0x55}, M_BSS[6] = {0x00, 0x09, 0xBF, 0xAA, 0xBB, 0xCC}, M_OTH[6] = {0x00, 0x09, 0xBF, 0x11, 0x22, 0x33}, M_BC[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF},
+  M_CMD[6] = {3, 9, 0xBF, 0, 0, 0}, M_REP[6] = {3, 9, 0xBF, 0, 0, 0x10}, M_ACK[6] = {3, 9, 0xBF, 0, 0, 3};
+static void rx_prog(const uint8_t *mac, const uint8_t *bss) {   /* programa W_MACADDR e W_BSSID */
+  for (int i = 0; i < 3; i++) { W7H(0x04808018 + 2 * i, (uint16_t)(mac[2 * i] | mac[2 * i + 1] << 8)); W7H(0x04808020 + 2 * i, (uint16_t)(bss[2 * i] | bss[2 * i + 1] << 8)); }
+}
+static void rx_up(const uint8_t *mac, const uint8_t *bss, uint16_t flt, uint16_t flt2) { wifi_up(); rx_prog(mac, bss); W7H(0x048080D0, flt); W7H(0x048080E0, flt2); }
+static void rx_frame(WifiAirFrame *f, int64_t t0, unsigned fc, const uint8_t *a1, const uint8_t *a2, const uint8_t *a3, int len, int seq) {
+  memset(f, 0, sizeof *f);
+  f->t0 = t0; f->channel = 1; f->rate = 2; f->kind = AIR_COMMON; f->preamble_us = 96; f->dur_us = 96 + (uint32_t)len * 4; f->len = (uint16_t)len;
+  f->data[0] = (uint8_t)fc; f->data[1] = (uint8_t)(fc >> 8);
+  memcpy(f->data + 4, a1, 6); memcpy(f->data + 10, a2, 6); memcpy(f->data + 16, a3, 6);
+  f->data[22] = (uint8_t)seq; f->data[23] = (uint8_t)(seq >> 8);
+  for (int k = 24; k < len; k++) f->data[k] = (uint8_t)(0xA0 + k);
+}
+static void rx_run(void) { for (int i = 0; i < 8 && G.ev[EV_WIFI] != INT64_MAX; i++) wifi_event(&G, G.ev[EV_WIFI]); }
+/* injeta um quadro, deixa a recepção correr até o fim e devolve W_IF: bit 6 = o chip ouviu (IRQ06), bit 0 = o quadro foi guardado (IRQ00) */
+static uint16_t rx_go(int64_t t0, unsigned fc, const uint8_t *a1, const uint8_t *a2, const uint8_t *a3, int len, int seq) {
+  WifiAirFrame f; rx_frame(&f, t0, fc, a1, a2, a3, len, seq);
+  W7H(0x04808010, 0xFFFF); wifi_air_rx(&G, &f); rx_run();
+  return (uint16_t)(wr16(0x04808010) & 0x0041);
+}
+
+static void ramw8(uint32_t off, uint8_t v) { uint16_t *h = &G.wifi.ram[(off >> 1) & 0xFFF]; *h = (off & 1) ? (uint16_t)((*h & 0xFF) | (uint16_t)v << 8) : (uint16_t)((*h & 0xFF00) | v); }
+static uint8_t ramr8(uint32_t off) { uint16_t h = G.wifi.ram[(off >> 1) & 0xFFF]; return (uint8_t)((off & 1) ? h >> 8 : h); }
+static void ram_load(int hw, const WifiAirFrame *f, int rate) { put_tx(hw, f->len, rate, 0); for (int k = 0; k < f->len; k++) ramw8((uint32_t)hw * 2 + 12 + (uint32_t)k, f->data[k]); }   /* TXHDR e o quadro na RAM do chip */
+static void ev_step(void) { wifi_event(&G, G.ev[EV_WIFI]); }
+static uint16_t wif(void) { return wr16(0x04808010); }
+
+/* ---- duas máquinas no mesmo processo (F2.5 do plano): o ar de uma entrega à outra, sem socket ---- */
+static NDS H;   /* a segunda máquina; a G é o pai */
+static void air_g_to_h(void *ctx, const WifiAirFrame *f) { (void)ctx; wifi_air_rx(&H, f); }
+static void air_h_to_g(void *ctx, const WifiAirFrame *f) { (void)ctx; wifi_air_rx(&G, f); }
+static void w7n(NDS *n, uint32_t a, uint16_t v) { bus7_wr16(n, a, v); }
+static uint16_t r7n(NDS *n, uint32_t a) { return (uint16_t)bus7_rd16(n, a); }
+static void n_ramw8(NDS *n, uint32_t off, uint8_t v) { uint16_t *h = &n->wifi.ram[(off >> 1) & 0xFFF]; *h = (off & 1) ? (uint16_t)((*h & 0xFF) | (uint16_t)v << 8) : (uint16_t)((*h & 0xFF00) | v); }
+static uint8_t n_ramr8(NDS *n, uint32_t off) { uint16_t h = n->wifi.ram[(off >> 1) & 0xFFF]; return (uint8_t)((off & 1) ? h >> 8 : h); }
+static void n_put(NDS *n, int hw, const WifiAirFrame *f, int rate) {   /* TXHDR e quadro na RAM do chip */
+  for (int k = 0; k < 6; k++) n->wifi.ram[hw + k] = 0;
+  n->wifi.ram[hw + 4] = (uint16_t)rate; n->wifi.ram[hw + 5] = f->len;
+  for (int k = 0; k < f->len; k++) n_ramw8(n, (uint32_t)hw * 2 + 12 + (uint32_t)k, f->data[k]);
+}
+static void chip_up_n(NDS *n, int profile, const uint8_t *mac, const uint8_t *bss, uint16_t aid, uint16_t flt) {
+  memset(n, 0, sizeof *n);
+  n->profile = profile;
+  for (int i = 0; i < EV_COUNT; i++) n->ev[i] = INT64_MAX;
+  wifi_reset(n); fw_init(n);
+  prog_canal(n, 1);
+  n->powcnt2 = 3;
+  w7n(n, 0x04808036, 0x0000); w7n(n, 0x04808004, 0x0001); w7n(n, 0x04808040, 0x8001); w7n(n, 0x0480803C, 0x0002);
+  wifi_event(n, n->ev[EV_WIFI]);
+  for (int i = 0; i < 3; i++) { w7n(n, 0x04808018 + 2 * i, (uint16_t)(mac[2 * i] | mac[2 * i + 1] << 8)); w7n(n, 0x04808020 + 2 * i, (uint16_t)(bss[2 * i] | bss[2 * i + 1] << 8)); }
+  w7n(n, 0x04808052, 0x4200); w7n(n, 0x048080D0, flt); w7n(n, 0x048080BC, 7); w7n(n, 0x04808028, aid); w7n(n, 0x04808030, 0x8000);
+}
+static void pair_run(void) {   /* os eventos dos dois chips em ordem de tempo, até nenhum ter mais nada */
+  for (int g = 0; g < 400; g++) {
+    int64_t a = G.ev[EV_WIFI], b = H.ev[EV_WIFI];
+    if (a == INT64_MAX && b == INT64_MAX) break;
+    if (a <= b) wifi_event(&G, a); else wifi_event(&H, b);
+  }
+}
+static uint8_t ring_byte(NDS *n, unsigned wr_before, unsigned off) {   /* o byte `off` do quadro que começou em wr_before (meias-palavras) no anel, depois do RXHDR de 12 bytes */
+  unsigned hw = wr_before + 6 + off / 2;
+  while (hw >= 0x100) hw -= 0x100;                 /* o anel do teste vai de 0 a 0x100 meias-palavras (BEGIN 4000, END 4200), longe dos quadros a transmitir */
+  return (uint8_t)((off & 1) ? n->wifi.ram[hw] >> 8 : n->wifi.ram[hw] & 0xFF);
+}
+/* 100 rodadas do ciclo multijogador entre um pai e um filho, com dados que mudam a cada rodada, e uma 101ª com o filho ausente. Devolve um resumo dos dados trocados. */
+static uint32_t pair_test(int *erros) {
+  static const uint8_t PAR[6] = {0x00, 0x09, 0xBF, 0xAA, 0xBB, 0xCC}, FIL[6] = {0x00, 0x11, 0x22, 0x33, 0x44, 0x55};
+  chip_up_n(&G, 1, PAR, PAR, 0, 0x0000); chip_up_n(&H, 2, FIL, PAR, 1, 0x0080);
+  G.wifi.mac.air_tx = air_g_to_h; H.wifi.mac.air_tx = air_h_to_g;
+  uint32_t resumo = 2166136261u;
+  int64_t t = 300000;
+  *erros = 0;
+  for (int r = 0; r < 101; r++) {
+    WifiAirFrame c, y;
+    bool ausente = r == 100;
+    rx_frame(&c, 0, 0x0228, M_CMD, M_BSS, M_BSS, 68, 0); c.data[24] = 0x06; c.data[25] = 0x01; c.data[26] = 0x02; c.data[27] = 0x00;
+    for (int k = 28; k < 64; k++) c.data[k] = (uint8_t)(r * 3 + k);
+    rx_frame(&y, 0, 0x0108, M_BSS, M_MY, M_REP, 40, 0);
+    for (int k = 24; k < 36; k++) y.data[k] = (uint8_t)(r * 7 + k);
+    w7n(&H, 0x04808028, ausente ? 0 : 1);
+    n_put(&G, 0x100, &c, 0x14); n_put(&H, 0x180, &y, 0x14);
+    w7n(&H, 0x04808094, 0x8180);
+    w7n(&G, 0x04808010, 0xFFFF); w7n(&H, 0x04808010, 0xFFFF);
+    unsigned wg = r7n(&G, 0x04808054), wh = r7n(&H, 0x04808054);
+    G.c7.time = t; H.c7.time = t;
+    w7n(&G, 0x048080C4, 0x0106); w7n(&G, 0x04808118, 158); w7n(&G, 0x04808090, 0x8100); w7n(&G, 0x048080AE, 0x0002);
+    pair_run();
+    if (getenv("PAIR_DEBUG") && r == 0) printf("  H: IF=%04X wr=%u tstate=%d rep_on=%d rep_empty=%d mask-bit=%u | G: IF=%04X tstate=%d replied=%04X mask=%04X T=%u\n", r7n(&H, 0x04808010), r7n(&H, 0x04808054), H.wifi.tstate, H.wifi.mac.rep_on, H.wifi.mac.rep_empty, 0u, r7n(&G, 0x04808010), G.wifi.tstate, G.wifi.mac.mp_replied, G.wifi.mac.mp_mask, G.wifi.mac.mp_T);
+    bool pai_ok = n_ramr8(&G, 0x200) == (ausente ? 5 : 1) && (r7n(&G, 0x04808010) & 0x1000) && n_ramr8(&G, 0x202) == (ausente ? 2 : 0);
+    if (!pai_ok) { (*erros)++; if (getenv("PAIR_DEBUG") && *erros < 6) printf("  r=%d pai: TXHDR0=%u TXHDR2=%u IF=%04X\n", r, n_ramr8(&G, 0x200), n_ramr8(&G, 0x202), r7n(&G, 0x04808010)); }
+    if (!ausente) {
+      for (int k = 24; k < 36; k++) { uint8_t v = ring_byte(&G, wg, (unsigned)k); if (v != y.data[k]) { (*erros)++; if (getenv("PAIR_DEBUG") && *erros < 6) printf("  r=%d pai k=%d v=%02X esperado=%02X wg=%u\n", r, k, v, y.data[k], wg); } resumo = (resumo ^ v) * 16777619u; }   /* o pai recebeu a resposta do filho */
+      for (int k = 28; k < 64; k++) { uint8_t v = ring_byte(&H, wh, (unsigned)k); if (v != c.data[k]) { (*erros)++; if (getenv("PAIR_DEBUG") && *erros < 6) printf("  r=%d filho k=%d v=%02X esperado=%02X wh=%u\n", r, k, v, c.data[k], wh); } resumo = (resumo ^ v) * 16777619u; }   /* o filho recebeu o comando do pai */
+      if (!(r7n(&G, 0x04808010) & 0x0001) || !(r7n(&H, 0x04808010) & 0x0001)) { (*erros)++; if (getenv("PAIR_DEBUG") && *erros < 6) printf("  r=%d IRQ00 G=%04X H=%04X\n", r, r7n(&G, 0x04808010), r7n(&H, 0x04808010)); }                                   /* IRQ00 nos dois */
+    } else {
+      uint16_t cs = r7n(&G, 0x048081D0);                                               /* W_CMD_STAT: uma falta do filho 1 (zera ao ler) */
+      if (cs != 0x0100) (*erros)++;
+      resumo = (resumo ^ cs) * 16777619u;
+    }
+    w7n(&G, 0x0480805A, r7n(&G, 0x04808054)); w7n(&H, 0x0480805A, r7n(&H, 0x04808054));   /* o programa lê tudo e avança o READCSR */
+    t += 400000;
+  }
+  resumo = (resumo ^ r7n(&G, 0x04808210)) * 16777619u; resumo = (resumo ^ r7n(&H, 0x04808210)) * 16777619u;
+  return resumo;
+}
+
 static void wifi_tests(void) {
   puts("== Wi-Fi (sem rede)");
   reset();
@@ -850,7 +1002,7 @@ static void wifi_tests(void) {
   W7H(0x04808000, 0x1111);
   CHECK(wr16(0x04808000) == 0xC340, "o ID é só de leitura");
   W7H(0x04808006, 0xFFFF); W7H(0x0480802A, 0xFFFF); W7H(0x04808018, 0xFFFF); W7H(0x04808132, 0xFFFF);
-  CHECK(wr16(0x04808006) == 0x003F && wr16(0x0480802A) == 0x07FF && wr16(0x04808018) == 0xFFFF && wr16(0x04808132) == 0x8FFF, "registradores com máscara: só os bits escrevíveis ficam (a biblioteca WL confere isso)");
+  CHECK(wr16(0x04808006) == 0x007F && wr16(0x0480802A) == 0x07FF && wr16(0x04808018) == 0xFFFF && wr16(0x04808132) == 0x8FFF, "registradores com máscara: só os bits escrevíveis ficam (a biblioteca WL confere isso)");
   W7H(0x04804010, 0xBEEF);
   CHECK(wr16(0x04804010) == 0xBEEF && wr16(0x0480C010) == 0xBEEF && wr16(0x04806010) == 0, "RAM de 8 KB em 0x04804000, espelhada em 0x0480C000; a faixa seguinte é vazia");
   CHECK(wr16(0x04802000) == 0xFFFF, "a faixa entre os registradores e a RAM lê 0xFFFF");
@@ -870,6 +1022,445 @@ static void wifi_tests(void) {
   G.wifi.io[0x010 >> 1] = 0x00C1;
   W7H(0x04808010, 0x0041);
   CHECK(wr16(0x04808010) == 0x0080, "W_IF: escrever 1 apaga o bit");
+
+  /* passo 1 da ficha do chip (docs/analise-referencias-2026-10-18/ds-wifi/ficha-chip-wifi.md, tabela 2.2): valores ao ligar, máscaras, só leitura, só escrita */
+  reset(); G.powcnt2 = 3;
+  CHECK(wr16(0x04808036) == 0x0001 && wr16(0x04808038) == 0x0003 && wr16(0x0480802C) == 0x0707 && wr16(0x0480808C) == 0x0064 && wr16(0x048080D0) == 0x0401 && wr16(0x048080DA) == 0x0602,
+        "valores ao ligar: W_POWER_US 0001, W_POWER_TX 0003, W_TX_RETRYLIMIT 0707, W_BEACONINT 0064, W_RXFILTER 0401, W_RX_LEN_CROP 0602");
+  CHECK(wr16(0x0480819C) == 0x0004 && wr16(0x04808214) == 0x0009 && wr16(0x048080B0) == 0x0010 && wr16(0x04808134) == 0xFFFF && wr16(0x04808158) == 0,
+        "valores ao ligar: W_RF_PINS 0004, W_RF_STATUS 0009, W_TXREQ_READ 0010, W_POST_BEACON FFFF; W_BB_CNT só escrita lê 0");
+  W7H(0x04808028, 0xFFFF); W7H(0x04808056, 0xFFFF); W7H(0x04808008, 0xFFFF); W7H(0x04808064, 0xFFFF);
+  CHECK(wr16(0x04808028) == 0x000F && wr16(0x04808056) == 0x0FFF && wr16(0x04808008) == 0xFFFF && wr16(0x04808064) == 0x0FFF, "máscaras: W_AID_LOW 000F, W_RXBUF_WR_ADDR 0FFF, W_TXSTATCNT FFFF, W_RXBUF_GAPDISP 0FFF");
+  W7H(0x04808054, 0x1234); W7H(0x048080B0, 0xFFFF); W7H(0x04808214, 0x1234); W7H(0x0480819C, 0x1234);
+  CHECK(wr16(0x04808054) == 0 && wr16(0x048080B0) == 0x0010 && wr16(0x04808214) == 0x0009 && wr16(0x0480819C) == 0x0004, "só leitura ignora a escrita: W_RXBUF_WRCSR, W_TXREQ_READ, W_RF_STATUS, W_RF_PINS");
+  W7H(0x048080AC, 0xFFFF); W7H(0x048080AE, 0x0008);
+  CHECK(wr16(0x048080AC) == 0 && wr16(0x048080AE) == 0, "só escrita (W_TXREQ_RESET, W_TXREQ_SET) lê 0 e não guarda");
+  W7H(0x048080BC, 0x0007);
+  CHECK(wr16(0x048080BC) == 0x0003, "W_PREAMBLE: o bit 2 (preâmbulo curto) só se escreve; a leitura devolve os bits 0 e 1");
+  W7H(0x04808004, 0xFFFF);
+  CHECK(wr16(0x04808004) == 0x9FFF, "W_MODE_RST: os bits 0 a 12 e 15 guardam; os bits 13 e 14 são efeitos só de escrita");
+
+  /* passo 2: W_IF, W_IE, W_IF_SET e a regra da borda da linha IRQ_WIFI (ficha 3.0) */
+  reset(); G.powcnt2 = 3; G.iflag[1] = 0; G.ie[1] = 0;
+  W7H(0x04808012, 0x0001); W7H(0x0480821C, 0x0001);
+  CHECK(wr16(0x04808010) == 0x0001 && wr16(0x0480821C) == 0x0001 && ((G.iflag[1] >> IRQ_WIFI) & 1), "W_IF_SET liga o bit sem efeito colateral e, com o bit em W_IE, levanta a linha IRQ_WIFI do ARM7 (bit 24)");
+  G.iflag[1] = 0; /* o programa limpa o IF.24 com W_IF AND W_IE ainda diferente de zero */
+  W7H(0x0480821C, 0x0001);
+  CHECK(!((G.iflag[1] >> IRQ_WIFI) & 1), "regra da borda: com W_IF AND W_IE ainda diferente de zero, outro evento não levanta a linha");
+  W7H(0x04808010, 0x0001); W7H(0x0480821C, 0x0001);
+  CHECK(wr16(0x04808010) == 0x0001 && ((G.iflag[1] >> IRQ_WIFI) & 1), "...e depois de zerar W_IF o próximo evento levanta a linha de novo (limpar nunca levanta)");
+  reset(); G.powcnt2 = 3; G.iflag[1] = 0; G.ie[1] = 0;
+  W7H(0x0480821C, 0x0002);
+  CHECK(wr16(0x04808010) == 0x0002 && !((G.iflag[1] >> IRQ_WIFI) & 1), "sem o bit em W_IE, o evento fica em W_IF e não levanta a linha");
+  W7H(0x04808012, 0x0002);
+  CHECK(((G.iflag[1] >> IRQ_WIFI) & 1), "escrever W_IE também é uma borda: W_IF AND W_IE passou de zero a diferente de zero");
+  G.iflag[1] = 0; W7H(0x04808010, 0x0002); W7H(0x04808012, 0xFFFF); W7H(0x0480821C, 0x0400);
+  CHECK(wr16(0x04808010) == 0 && !((G.iflag[1] >> IRQ_WIFI) & 1), "o bit 10 de W_IF não existe: nem W_IF_SET o liga");
+
+  /* passo 3: energia do transceptor (ficha 3.a) */
+  reset(); G.powcnt2 = 3; G.iflag[1] = 0; G.ie[1] = 0; G.c7.time = 1000;
+  CHECK(wr16(0x0480803C) == 0x0200 && wr16(0x0480819C) == 0x0004 && wr16(0x04808214) == 0x0009, "E0 (recém-ligado): W_POWERSTATE 0200, W_RF_PINS 0004, W_RF_STATUS 0009");
+  W7H(0x04808036, 0x0000); W7H(0x0480803C, 0x0002);
+  CHECK(wr16(0x0480803C) == 0x0202 && G.ev[EV_WIFI] == INT64_MAX, "o pedido de ligar antes de W_MODE_RST.0 subir não vale: continua desligado e nada é agendado");
+  W7H(0x04808004, 0x0001);
+  CHECK(wr16(0x0480819C) == 0x0046 && wr16(0x04808214) == 0x0009, "W_MODE_RST.0 sobe: E1 (desligado), W_RF_PINS 0046");
+  W7H(0x04808012, 0x0800); W7H(0x0480803C, 0x0002);
+  CHECK(wr16(0x0480803C) == 0x0300 && ((G.iflag[1] >> IRQ_WIFI) & 1) && (wr16(0x04808010) & 0x0800), "pedido de ligar com o relógio do chip ligado e W_MODE_RST.0 = 1: E2 (ligando, W_POWERSTATE 0300) e IRQ11 no pedido");
+  CHECK(G.ev[EV_WIFI] == 1000 + 137273 && wr16(0x0480819C) == 0x0046, "o transceptor fica pronto 2.048 µs depois (137.273 ciclos do ARM9) e até lá W_RF_PINS segue 0046");
+  wifi_event(&G, G.ev[EV_WIFI]);
+  CHECK(wr16(0x0480803C) == 0x0000 && wr16(0x0480819C) == 0x0084 && wr16(0x04808214) == 0x0001, "pronto: E3 (recepção ociosa): W_POWERSTATE 0000, W_RF_PINS 0084 (RX.ON), W_RF_STATUS 0001");
+  W7H(0x04808040, 0x8001);
+  CHECK(wr16(0x0480803C) == 0x0200 && wr16(0x0480819C) == 0x0046 && wr16(0x04808214) == 0x0009, "W_POWERFORCE = 8001 desliga o transceptor na hora (E1)");
+  W7H(0x0480803C, 0x0002); W7H(0x04808040, 0x8001);
+  CHECK(G.ev[EV_WIFI] == INT64_MAX && wr16(0x0480803C) == 0x0200, "desligar durante o \"ligando\" cancela a espera");
+  W7H(0x04808036, 0x0001); W7H(0x0480803C, 0x0002);
+  CHECK(wr16(0x0480803C) == 0x0202 && G.ev[EV_WIFI] == INT64_MAX, "com o relógio do chip parado (W_POWER_US = 1) o pedido de ligar não vale");
+  W7H(0x04808036, 0x0000); W7H(0x0480803C, 0x0002); wifi_event(&G, G.ev[EV_WIFI]);
+  W7H(0x04808004, 0x0000);
+  CHECK(wr16(0x0480803C) == 0x0200 && wr16(0x0480819C) == 0x0046, "W_MODE_RST.0 cai: o transceptor é forçado a desligar");
+
+  /* passo 4: contador de µs, viradas de "ms", beacon, IRQ13/14/15 e W_CMD_COUNT (ficha 3.b) */
+#define US2C(us) ((int64_t)(((us) * (uint64_t)ARM9_HZ + 999999u) / 1000000u)) /* o ciclo do ARM9 em que o contador chega a us */
+  reset(); G.powcnt2 = 3; G.iflag[1] = 0; G.ie[1] = 0; G.c7.time = 0;
+  W7H(0x04808036, 0x0000); W7H(0x048080E8, 0x0001);
+  G.c7.time = ARM9_HZ; /* 1 s depois */
+  CHECK(wr16(0x048080F8) == 0x4240 && wr16(0x048080FA) == 0x000F && wr16(0x048080FC) == 0 && wr16(0x048080FE) == 0, "W_US_COUNT é calculado na leitura: 1 s depois de ligar vale 1.000.000 µs (000F4240)");
+  W7H(0x048080F8, 0x1000);
+  CHECK(wr16(0x048080F8) == 0x1000 && wr16(0x048080FA) == 0x000F, "escrever uma parte do contador troca só essa parte na hora");
+  G.c7.time += ARM9_HZ;
+  W7H(0x04808036, 0x0001);
+  uint16_t cont = wr16(0x048080F8);
+  G.c7.time += ARM9_HZ;
+  CHECK(cont == 0x1000 + 0x4240 && wr16(0x048080F8) == cont, "o relógio do chip parado (W_POWER_US = 1) congela o contador");
+  reset(); G.powcnt2 = 3; G.c7.time = 0;
+  W7H(0x04808036, 0x0000); W7H(0x048080E8, 0x0000); G.c7.time = ARM9_HZ;
+  CHECK(wr16(0x048080F8) == 0, "com W_US_COUNTCNT.0 = 0 o contador não anda");
+
+  reset(); G.powcnt2 = 3; G.iflag[1] = 0; G.ie[1] = 0; G.c7.time = 0;
+  W7H(0x04808036, 0x0000); W7H(0x0480808C, 3); W7H(0x0480811C, 3); W7H(0x04808110, 512); W7H(0x04808012, 0xE000);
+  CHECK(G.ev[EV_WIFI] == INT64_MAX, "sem W_US_COUNTCNT e W_US_COMPARECNT, nada é agendado (custo zero)");
+  W7H(0x048080E8, 1); W7H(0x048080EA, 1);
+  CHECK(G.ev[EV_WIFI] == US2C(1024), "com o beacon armado, a primeira virada de \"ms\" (1.024 µs) é agendada");
+  wifi_event(&G, G.ev[EV_WIFI]);
+  CHECK(wr16(0x0480811C) == 2 && wr16(0x04808134) == 0xFFFE && wr16(0x04808010) == 0 && G.ev[EV_WIFI] == US2C(2048), "1ª virada: W_BEACON_COUNT 3 para 2 e W_POST_BEACON FFFF para FFFE, sem interrupção");
+  wifi_event(&G, G.ev[EV_WIFI]);
+  CHECK(wr16(0x0480811C) == 1 && G.ev[EV_WIFI] == US2C(2560), "2ª virada: W_BEACON_COUNT 1; o próximo evento é a IRQ15 (W_PRE_BEACON = 512 µs antes da IRQ14)");
+  wifi_event(&G, G.ev[EV_WIFI]);
+  CHECK(wr16(0x04808010) == 0x8000 && G.ev[EV_WIFI] == US2C(3072), "IRQ15 sai 512 µs antes da IRQ14 (em 2.560 µs)");
+  wifi_event(&G, G.ev[EV_WIFI]);
+  CHECK(wr16(0x04808010) == 0xC000 && wr16(0x0480811C) == 3 && wr16(0x04808134) == 0xFFFF && ((G.iflag[1] >> IRQ_WIFI) & 1), "IRQ14: W_BEACON_COUNT recarrega de W_BEACONINT (3), W_POST_BEACON volta a FFFF e a linha IRQ_WIFI sobe");
+  G.c7.time = US2C(3072); /* o ARM7 está no instante da IRQ14 */
+  W7H(0x04808134, 1); W7H(0x04808010, 0xC000); G.iflag[1] = 0;
+  wifi_event(&G, G.ev[EV_WIFI]);
+  CHECK(wr16(0x04808134) == 0 && (wr16(0x04808010) & 0x2000), "W_POST_BEACON chega a 0 na virada: IRQ13 (não depende de W_US_COMPARECNT)");
+  W7H(0x048080EA, 3); /* o bit 1 força a IRQ14 agora */
+  CHECK((wr16(0x04808010) & 0x4000) && wr16(0x048080EA) == 1, "W_US_COMPARECNT.1 força a IRQ14 e não fica guardado");
+  W7H(0x04808010, 0xFFFF); W7H(0x048080EA, 0); W7H(0x048080EA, 2);
+  CHECK(!(wr16(0x04808010) & 0x4000), "a IRQ14 só sai com W_US_COMPARECNT.0 = 1 (nem a forçada sai sem ele)");
+
+  reset(); G.powcnt2 = 3; G.c7.time = 0;
+  W7H(0x04808036, 0x0000); W7H(0x04808118, 100); /* 100 passos de 10 µs */
+  G.c7.time = 1341; /* 20 µs depois */
+  CHECK(wr16(0x04808118) == 98, "W_CMD_COUNT decrementa a cada 10 µs (100 passos, 20 µs depois: 98)");
+  G.c7.time = ARM9_HZ;
+  CHECK(wr16(0x04808118) == 0, "...e para em 0");
+
+  /* o acerto do comparador começa o período do beacon: a biblioteca do jogo só escreve W_BEACONINT e o comparador, nunca W_BEACON_COUNT (descoberto no teste de duas janelas) */
+  reset(); G.powcnt2 = 3; G.iflag[1] = 0; G.ie[1] = 0; G.c7.time = 0;
+  W7H(0x04808036, 0x0000); W7H(0x0480808C, 5); W7H(0x048080F2, 0); W7H(0x048080F4, 0); W7H(0x048080F6, 0); W7H(0x048080F0, 0x0C01);   /* intervalo de 5 ms; comparador em 3 ms com o bloqueio ligado */
+  W7H(0x048080E8, 1); W7H(0x048080EA, 1);
+  wifi_event(&G, G.ev[EV_WIFI]); wifi_event(&G, G.ev[EV_WIFI]);
+  CHECK(!(wr16(0x04808010) & 0x4000) && wr16(0x0480811C) == 0, "antes de o comparador bater não há IRQ14 e W_BEACON_COUNT segue em 0");
+  wifi_event(&G, G.ev[EV_WIFI]);
+  CHECK((wr16(0x04808010) & 0x4000) && wr16(0x0480811C) == 5, "o comparador bateu (3 ms): IRQ14 e W_BEACON_COUNT recarrega com W_BEACONINT (5)");
+  W7H(0x04808010, 0xFFFF);
+  for (int i = 0; i < 4; i++) wifi_event(&G, G.ev[EV_WIFI]);
+  CHECK(!(wr16(0x04808010) & 0x4000) && wr16(0x0480811C) == 1, "o período seguinte conta 5 ms: depois de 4 viradas ainda não há IRQ14");
+  wifi_event(&G, G.ev[EV_WIFI]);
+  CHECK((wr16(0x04808010) & 0x4000) && wr16(0x0480811C) == 5, "...e na 5ª sai a IRQ14 (o beacon se repete a cada W_BEACONINT)");
+  /* a semente do gerador aleatório depende do perfil: duas janelas do mesmo jogo não sorteiam a mesma sequência */
+  reset(); G.profile = 1; wifi_reset(&G); G.powcnt2 = 3; uint16_t sorteio1 = wr16(0x04808044);
+  reset(); G.profile = 2; wifi_reset(&G); G.powcnt2 = 3; uint16_t sorteio2 = wr16(0x04808044);
+  CHECK(sorteio1 != sorteio2 && sorteio1 != 0 && sorteio2 != 0, "o primeiro W_RANDOM do perfil 2 é diferente do do perfil 1 (sementes por perfil)");
+
+  /* passo 13: VCOUNT aceita escrita (ARM9 e ARM7) e o valor novo vale no começo da linha seguinte (ficha 3.j) */
+  reset(); G.line = 100; G.ev[EV_LINE] = G.now + LINE_CYCLES;
+  bus7_wr16(&G, 0x04000006, 210);
+  CHECK(G.line == 100 && bus7_rd16(&G, 0x04000006) == 100, "escrever VCOUNT não muda a linha na hora");
+  nds_ev_line(&G, G.ev[EV_LINE]);
+  CHECK(G.line == 211, "...no começo da linha seguinte a contagem passa a ser o valor escrito mais 1 (210 + 1; ARM7, 16 bits)");
+  nds_ev_line(&G, G.ev[EV_LINE]);
+  CHECK(G.line == 212, "...e a contagem segue dali");
+  bus9_wr16(&G, 0x04000006, 5);
+  nds_ev_line(&G, G.ev[EV_LINE]);
+  CHECK(G.line == 6, "o ARM9 também escreve VCOUNT (5 + 1)");
+  bus9_wr16(&G, 0x04000006, 300);
+  nds_ev_line(&G, G.ev[EV_LINE]);
+  CHECK(G.line == 7, "um valor fora da faixa (maior que 262) é ignorado");
+  G.line = 203; bus7_wr16(&G, 0x04000006, 203); nds_ev_line(&G, G.ev[EV_LINE]);
+  CHECK(G.line == 204, "escrever o valor que o VCOUNT já tem não muda nada (o que a WM dos jogos faz)");
+
+  /* passo 5: portas de dados do anel de recepção e do buffer de transmissão (ficha 3.d e 3.e) */
+  reset(); G.powcnt2 = 3; G.iflag[1] = 0; G.ie[1] = 0; G.c7.time = 0;
+  for (int i = 0; i < 8; i++) G.wifi.ram[(0x0100 >> 1) + i] = (uint16_t)(0xA000 + i); /* RAM do chip em 0x4100 (índice 0x80) */
+  W7H(0x04808050, 0x4100); W7H(0x04808052, 0x4110); W7H(0x04808058, 0x0100); W7H(0x0480805C, 2); W7H(0x04808012, 0x0200);
+  uint16_t r0 = wr16(0x04808060), r1 = wr16(0x04808060);
+  CHECK(r0 == 0xA000 && r1 == 0xA001 && wr16(0x04808058) == 0x0104 && wr16(0x0480805C) == 0, "W_RXBUF_RD_DATA lê em W_RXBUF_RD_ADDR e anda 2; W_RXBUF_COUNT decrementa a cada leitura");
+  CHECK((wr16(0x04808010) & 0x0200) && ((G.iflag[1] >> IRQ_WIFI) & 1), "IRQ09 (Rxbuf Count Expired) quando W_RXBUF_COUNT chega a 0");
+  uint16_t r2 = wr16(0x04808060);
+  CHECK(r2 == 0xA002 && wr16(0x0480805C) == 0, "depois de 0, W_RXBUF_COUNT fica em 0 e a leitura continua andando");
+  W7H(0x04808058, 0x010C); (void)wr16(0x04808060); (void)wr16(0x04808060);
+  CHECK(wr16(0x04808058) == 0x0100, "o endereço de leitura volta de END (0x0110) a BEGIN (0x0100)");
+  W7H(0x04808058, 0x0104); W7H(0x04808062, 0x0106); W7H(0x04808064, 4); (void)wr16(0x04808060);
+  CHECK(wr16(0x04808058) == 0x010E && wr16(0x04808064) == 0, "ao chegar no GAP (0x0106), salta 2 x W_RXBUF_GAPDISP (4 meias-palavras) e o deslocamento vira 0 (DS Lite)");
+  W7H(0x04808056, 0x0123); W7H(0x04808030, 0x8001);
+  CHECK(wr16(0x04808054) == 0x0123 && wr16(0x04808030) == 0x8000, "W_RXCNT.0: W_RXBUF_WRCSR recebe W_RXBUF_WR_ADDR (esvazia o anel); só o bit 15 e os de máscara FF0E ficam guardados");
+
+  reset(); G.powcnt2 = 3; G.iflag[1] = 0; G.ie[1] = 0;
+  W7H(0x04808068, 0x0200); W7H(0x0480806C, 2); W7H(0x04808012, 0x0100);
+  W7H(0x04808070, 0x1111); W7H(0x04808070, 0x2222);
+  CHECK(G.wifi.ram[0x0200 >> 1] == 0x1111 && G.wifi.ram[0x0202 >> 1] == 0x2222 && wr16(0x04808068) == 0x0204 && wr16(0x0480806C) == 0, "W_TXBUF_WR_DATA grava em W_TXBUF_WR_ADDR e anda 2; W_TXBUF_COUNT decrementa");
+  CHECK((wr16(0x04808010) & 0x0100) && ((G.iflag[1] >> IRQ_WIFI) & 1), "IRQ08 (Txbuf Count Expired) quando W_TXBUF_COUNT chega a 0");
+  W7H(0x04808068, 0x0300); W7H(0x04808074, 0x0302); W7H(0x04808076, 3); W7H(0x04808070, 0x3333); W7H(0x04808070, 0x4444);
+  CHECK(G.wifi.ram[0x0300 >> 1] == 0x3333 && G.wifi.ram[0x0302 >> 1] == 0 && G.wifi.ram[0x0308 >> 1] == 0x4444 && wr16(0x04808076) == 0, "ao chegar no GAP (0x0302) da escrita, salta 3 meias-palavras: o 2º dado cai em 0x0308");
+
+  /* passos 7 e 8: o ar e a transmissão de LOC1 a LOC3 (ficha 3.d e 4) */
+  wifi_up(); put_tx(0x100, 32, 0x14, 0x10); W7H(0x048080BC, 7); W7H(0x04808012, 0x0082); G.c7.time = 5000;
+  W7H(0x048080A0, 0x8100); W7H(0x048080AE, 0x0001);
+  CHECK(g_ncap == 1 && g_cap[0].t0 == 5000 && g_cap[0].channel == 1 && g_cap[0].rate == 2 && g_cap[0].preamble_us == 96 && g_cap[0].dur_us == 224 && g_cap[0].len == 32, "LOC1 pedida: o quadro vai ao ar em t0 com o canal, 2 Mbit/s, preâmbulo curto de 96 µs e duração 96 + 32 x 4 = 224 µs");
+  CHECK(g_cap[0].data[0] == 0x10 && g_cap[0].data[5] == 0x15 && g_cap[0].data[22] == 0 && g_cap[0].data[23] == 0, "os bytes do quadro saem da RAM sem o TXHDR, com o número de sequência (0 << 4) nos bytes 22 e 23");
+  CHECK(wr16(0x04808214) == 3 && wr16(0x0480819C) == 0x0044 && wr16(0x048080B6) == 0x0001 && G.ev[EV_WIFI] == 5000 + W_US2C(96), "F1: W_RF_STATUS 3 e W_RF_PINS 0044 no preâmbulo, W_TXBUSY.0 ligado, e a próxima fase é o fim do preâmbulo");
+  wifi_event(&G, G.ev[EV_WIFI]);
+  CHECK((wr16(0x04808010) & 0x0080) && ((G.iflag[1] >> IRQ_WIFI) & 1) && wr16(0x0480819C) == 0x0046 && wr16(0x04808210) == 1 && G.ev[EV_WIFI] == 5000 + W_US2C(224), "F2: IRQ07 no fim do preâmbulo, W_RF_PINS 0046, W_TX_SEQNO passa a 1");
+  wifi_event(&G, G.ev[EV_WIFI]);
+  CHECK(wr16(0x048080B8) == 0x0001 && (G.wifi.ram[0x100] & 0xFF) == 1 && wr16(0x048080A0) == 0x0100 && wr16(0x048080B6) == 0 && wr16(0x04808214) == 1 && wr16(0x0480819C) == 0x0084 && (wr16(0x04808010) & 0x0002),
+        "F3: W_TXSTAT 0001, TXHDR[00h] = 0001, o bit 15 de LOC1 cai, W_TXBUSY 0, transceptor livre (E3) e IRQ01");
+  G.c7.time = 20000; put_tx(0x100, 32, 0x14, 0x10);
+  W7H(0x048080A0, 0x8100);
+  CHECK(g_ncap == 2 && g_cap[1].t0 == 20000 && g_cap[1].data[22] == 0x10 && g_cap[1].data[23] == 0, "o bit de W_TXREQ_READ continua ligado (não cai depois do envio): LOC1 de novo sai com o número de sequência 1 (1 << 4 = 0x10)");
+
+  wifi_up(); put_tx(0x100, 28, 0x14, 0x30); put_tx(0x180, 36, 0x14, 0x50); W7H(0x048080BC, 7);
+  W7H(0x048080A4, 0x8100); W7H(0x048080A8, 0x8180);
+  CHECK(g_ncap == 0, "com a posição pedida (bit 15) mas sem o pedido em W_TXREQ_READ, nada sai");
+  G.c7.time = 1000; W7H(0x048080AE, 0x000C);
+  CHECK(g_ncap == 1 && g_cap[0].len == 36 && wr16(0x048080B6) == 0x000C, "LOC2 e LOC3 pendentes: sai primeiro a LOC3 (a ordem é LOC3, LOC2, LOC1) e W_TXBUSY mostra as duas");
+  wifi_event(&G, G.ev[EV_WIFI]); wifi_event(&G, G.ev[EV_WIFI]);
+  CHECK(wr16(0x048080B8) == 0x2001 && g_ncap == 2 && g_cap[1].len == 28 && g_cap[1].t0 == 1000 + W_US2C(96 + 36 * 4), "ao fim da LOC3 (W_TXSTAT 2001), a LOC2 começa na hora, no instante em que a anterior terminou");
+  wifi_event(&G, G.ev[EV_WIFI]); wifi_event(&G, G.ev[EV_WIFI]);
+  CHECK(wr16(0x048080B8) == 0x1001 && wr16(0x048080B6) == 0 && G.ev[EV_WIFI] == INT64_MAX, "fim da LOC2: W_TXSTAT 1001 e nada mais agendado");
+
+  wifi_up(); put_tx(0x100, 28, 0x0A, 0x01); W7H(0x048080BC, 7); G.c7.time = 0;
+  W7H(0x048080A0, 0x8100); W7H(0x048080AE, 0x0001);
+  CHECK(g_ncap == 1 && g_cap[0].rate == 1 && g_cap[0].preamble_us == 192 && g_cap[0].dur_us == 416, "a 1 Mbit/s o preâmbulo é sempre o longo (192 µs) e cada byte leva 8 µs: 28 bytes = 416 µs");
+  wifi_event(&G, G.ev[EV_WIFI]); wifi_event(&G, G.ev[EV_WIFI]);
+
+  wifi_up(); put_tx(0x100, 32, 0x14, 0x10); W7H(0x04808194, 4);
+  W7H(0x048080A0, 0x8100); W7H(0x048080AE, 0x0001);
+  wifi_event(&G, G.ev[EV_WIFI]);
+  CHECK(g_cap[0].data[22] == 0x26 && wr16(0x04808210) == 0, "com W_TX_HDR_CNT.2 = 1 o chip não troca o número de sequência nem soma o contador");
+  wifi_event(&G, G.ev[EV_WIFI]);
+
+  wifi_up(); put_tx(0x100, 32, 0x14, 0x10); W7H(0x04808040, 0x8001);
+  W7H(0x04808036, 0x0000); W7H(0x04808004, 0x0001);
+  wifi_up(); put_tx(0x100, 32, 0x14, 0x10);
+  W7H(0x048080A0, 0x8100); W7H(0x048080AE, 0x0001); W7H(0x04808040, 0x8001);
+  CHECK(wr16(0x04808214) == 3, "pedir para desligar com um quadro em curso não desliga na hora (T8)");
+  wifi_event(&G, G.ev[EV_WIFI]); wifi_event(&G, G.ev[EV_WIFI]);
+  CHECK(wr16(0x04808214) == 9 && wr16(0x0480819C) == 0x0046 && wr16(0x048080B8) == 0x0001, "...termina o quadro (W_TXSTAT 0001) e então desliga (E1)");
+
+  wifi_up(); put_tx(0x100, 32, 0x14, 0x10); W7H(0x04808040, 0x8001);
+  W7H(0x048080A0, 0x8100); G.c7.time = 777; W7H(0x048080AE, 0x0001);
+  CHECK(g_ncap == 0 && wr16(0x048080B6) == 0x0001, "transmissão pedida com o transceptor desligado fica pendente (W_TXBUSY.0 ligado) e nada vai ao ar");
+  G.c7.time = 100; W7H(0x0480803C, 0x0002);
+  CHECK(g_ncap == 0, "...ainda pendente enquanto o transceptor liga (E2)");
+  wifi_event(&G, G.ev[EV_WIFI]);
+  CHECK(g_ncap == 1 && g_cap[0].t0 == 100 + 137273, "...e começa quando ele fica pronto (2.048 µs depois do pedido de ligar)");
+  wifi_event(&G, G.ev[EV_WIFI]); wifi_event(&G, G.ev[EV_WIFI]);
+
+  /* passo 9: recepção (ficha 3.e) */
+  {
+    WifiAirFrame f; int64_t t0 = 10000, tr = t0 + W_US2C(96), tf = t0 + W_US2C(96 + 40 * 4);
+    rx_up(M_MY, M_BSS, 0x0000, 0x0008); rx_frame(&f, t0, 0x0080, M_BC, M_BSS, M_BSS, 40, 0x0010); wifi_air_rx(&G, &f);
+    CHECK(G.ev[EV_WIFI] == tr, "um quadro vindo do ar agenda o começo da recepção em t0 + preâmbulo");
+    wifi_event(&G, tr);
+    CHECK(wr16(0x04808214) == 6 && wr16(0x0480819C) == 0x0087 && (wr16(0x04808010) & 0x0041) == 0x0040 && wr16(0x04808268) == 6 && G.ev[EV_WIFI] == tf, "R1: ouve em E3 (W_RF_STATUS 6, W_RF_PINS 0087, IRQ06, W_RXTX_ADDR = WRCSR + 6) e o fim fica agendado em t0 + duração");
+    wifi_event(&G, tf);
+    CHECK(G.wifi.ram[0] == 0x8011 && G.wifi.ram[1] == 0x0040 && G.wifi.ram[3] == 0x0014 && G.wifi.ram[4] == 36 && G.wifi.ram[5] == 0x4080 && G.wifi.ram[6] == 0x0080 && wr16(0x04808054) == 24 && (wr16(0x04808010) & 1) && wr16(0x04808214) == 1,
+          "R3: beacon do BSSID certo vai ao anel (RXHDR 8011 0040 .... 0014 0024 4080 e o quadro sem o FCS), WRCSR anda 24 meias-palavras (alinhado a 4 bytes), IRQ00 e volta a E3");
+    CHECK(G.ev[EV_WIFI] == INT64_MAX, "nada mais agendado");
+  }
+  rx_up(M_MY, M_BSS, 0x0000, 0x0008);
+  CHECK(rx_go(20000, 0x0080, M_BC, M_OTH, M_OTH, 40, 0) == 0x0040 && wr16(0x04808054) == 0, "beacon de outro BSSID com W_RXFILTER.0 = 0: ouvido (IRQ06) mas recusado, sem IRQ00 e o anel não anda");
+  W7H(0x048080D0, 0x0001);
+  CHECK(rx_go(40000, 0x0080, M_BC, M_OTH, M_OTH, 40, 0) == 0x0041 && G.wifi.ram[0] == 0x0011 && wr16(0x04808054) == 24, "...com W_RXFILTER.0 = 1 é guardado, com o bit 15 do RXHDR (BSSID igual) desligado");
+  rx_up(M_MY, M_BSS, 0x0000, 0x0008);
+  CHECK(rx_go(20000, 0x0040, M_BC, M_OTH, M_OTH, 40, 0) == 0x0040, "gestão (sondagem) de outro BSSID sem os bits 9 e 10 de W_RXFILTER: recusada");
+  W7H(0x048080D0, 0x0200);
+  CHECK(rx_go(40000, 0x0040, M_BC, M_OTH, M_OTH, 40, 0) == 0x0041, "...com o bit 9 é aceita");
+  rx_up(M_MY, M_BSS, 0x0000, 0x0008);
+  CHECK(rx_go(20000, 0x0090, M_BC, M_OTH, M_OTH, 40, 0) == 0x0041 && G.wifi.ram[0] == 0x0010, "gestão de outro subtipo (ATIM) nunca é recusada, código 0");
+  CHECK(rx_go(40000, 0x0108, M_OTH, M_BSS, M_BSS, 40, 0) == 0x0040, "endereço 1 individual diferente do W_MACADDR: recusado");
+  CHECK(rx_go(60000, 0x4008, M_BC, M_BSS, M_BSS, 40, 0) == 0x0040, "quadro com WEP e W_WEP_CNT.15 = 0: recusado");
+  W7H(0x04808032, 0x8000);
+  CHECK(rx_go(80000, 0x4008, M_BC, M_BSS, M_BSS, 40, 0) == 0x0041 && G.wifi.ram[4 + 24] == 28, "...com o WEP ligado é guardado e o comprimento usa o byte alto de W_RX_LEN_CROP (6 meias-palavras: 40 - 12 = 28)");
+  rx_up(M_MY, M_BSS, 0x0000, 0x0004);
+  CHECK(rx_go(20000, 0x0228, M_CMD, M_BSS, M_MY, 40, 0x0230) == 0x0040, "dados FromDS com o bit 2 de W_RXFILTER2 (índice ToDS + 2 x FromDS = 2): recusado");
+  W7H(0x048080E0, 0x0002);
+  CHECK(rx_go(40000, 0x0228, M_CMD, M_BSS, M_MY, 40, 0x0240) == 0x0041, "...e com só o bit 1 (ToDS) o FromDS é aceito");
+  rx_up(M_MY, M_BSS, 0x0000, 0x0008);
+  CHECK(rx_go(20000, 0x0328, M_CMD, M_BSS, M_MY, 40, 0x0230) == 0x0040, "dados ToDS e FromDS ao mesmo tempo com o bit 3 de W_RXFILTER2 (índice 3): recusado");
+  rx_up(M_BSS, M_BSS, 0x0000, 0x0002);
+  CHECK(rx_go(20000, 0x0108, M_BSS, M_MY, M_REP, 40, 0) == 0x0040, "dados ToDS com o bit 1 de W_RXFILTER2: recusado");
+  W7H(0x048080E0, 0x0000);
+  CHECK(rx_go(40000, 0x0108, M_BSS, M_MY, M_REP, 40, 0) == 0x0041 && G.wifi.ram[0] == 0x801E, "...sem ele é uma REPLY com dados (código E, BSSID igual)");
+  CHECK(rx_go(60000, 0x0158, M_BSS, M_MY, M_REP, 40, 0) == 0x0040, "REPLY vazia (subtipo 5) sem o bit 8 de W_RXFILTER: recusada");
+  W7H(0x048080D0, 0x0100);
+  CHECK(rx_go(80000, 0x0158, M_BSS, M_MY, M_REP, 40, 0) == 0x0041 && G.wifi.ram[24] == 0x801F, "...com o bit 8 é a REPLY vazia (código F)");
+  CHECK(rx_go(100000, 0x0808, M_BC, M_BSS, M_BSS, 40, 0) == 0x0040, "quadro repetido (FC.11) sem W_RXFILTER.0: recusado");
+  rx_up(M_MY, M_BSS, 0x0000, 0x0008);
+  CHECK(rx_go(20000, 0x0228, M_CMD, M_BSS, M_MY, 40, 0x0230) == 0x0041 && G.wifi.ram[0] == 0x801C, "CMD do multijogador (FromDS, endereço 1 03:09:BF:00:00:00): código C");
+  CHECK(rx_go(40000, 0x0228, M_CMD, M_BSS, M_MY, 40, 0x0230) == 0x0040 && wr16(0x04808054) == 24, "o mesmo CMD de novo (mesmo controle de sequência): ouvido, mas não guardado");
+  CHECK(rx_go(60000, 0x0228, M_CMD, M_BSS, M_MY, 40, 0x0240) == 0x0041 && wr16(0x04808054) == 48, "um CMD com outro controle de sequência é guardado");
+  CHECK(rx_go(80000, 0x0218, M_ACK, M_BSS, M_MY, 40, 0) == 0x0040, "ACK do CMD (código D) sem o bit 7 de W_RXFILTER: recusado");
+  W7H(0x048080D0, 0x0080);
+  CHECK(rx_go(100000, 0x0218, M_ACK, M_BSS, M_MY, 40, 0) == 0x0041 && G.wifi.ram[48] == 0x801D, "...com o bit 7 é guardado como ACK (código D)");
+  rx_up(M_BSS, M_BSS, 0x0000, 0x0008);
+  CHECK(rx_go(20000, 0x00A4, M_BSS, M_MY, M_MY, 40, 0) == 0x0041 && G.wifi.ram[0] == 0x8015, "PS-Poll (controle subtipo A) para o BSSID do aparelho: código 5");
+  CHECK(rx_go(40000, 0x00D4, M_BSS, M_MY, M_MY, 40, 0) == 0x0040, "os outros quadros de controle não vão ao anel");
+
+  rx_up(M_MY, M_BSS, 0x0000, 0x0008); W7H(0x04808030, 0x0000);
+  CHECK(rx_go(20000, 0x0080, M_BC, M_BSS, M_BSS, 40, 0) == 0, "sem W_RXCNT.15 o chip não ouve");
+  rx_up(M_MY, M_BSS, 0x0000, 0x0008); W7H(0x04808052, 0x4000);
+  CHECK(rx_go(20000, 0x0080, M_BC, M_BSS, M_BSS, 40, 0) == 0, "com W_RXBUF_BEGIN = W_RXBUF_END não há recepção");
+  rx_up(M_MY, M_BSS, 0x0000, 0x0008);
+  { WifiAirFrame f; rx_frame(&f, 20000, 0x0080, M_BC, M_BSS, M_BSS, 40, 0); f.channel = 6; W7H(0x04808010, 0xFFFF); wifi_air_rx(&G, &f); rx_run();
+    CHECK((wr16(0x04808010) & 0x0041) == 0, "quadro em outro canal: não ouvido"); }
+  rx_up(M_MY, M_BSS, 0x0000, 0x0008); W7H(0x04808040, 0x8001);
+  CHECK(rx_go(20000, 0x0080, M_BC, M_BSS, M_BSS, 40, 0) == 0, "com o transceptor desligado (E1) o chip não ouve");
+
+  rx_up(M_MY, M_BSS, 0x0000, 0x0008); W7H(0x0480805A, 10);
+  CHECK(rx_go(20000, 0x0080, M_BC, M_BSS, M_BSS, 40, 0) == 0x0040 && wr16(0x04808054) == 0, "anel quase cheio (só 10 meias-palavras livres até o READCSR): o quadro é perdido, sem IRQ00");
+  rx_up(M_MY, M_BSS, 0x0000, 0x0008); W7H(0x04808056, 1018); W7H(0x04808030, 0x8001); W7H(0x0480805A, 500);
+  CHECK(wr16(0x04808054) == 1018 && rx_go(20000, 0x0080, M_BC, M_BSS, M_BSS, 40, 0) == 0x0041 && G.wifi.ram[1018] == 0x8011 && G.wifi.ram[0] == 0x0080 && wr16(0x04808054) == 18, "o quadro dá a volta no anel: o RXHDR em 1018 a 1023, o quadro a partir de BEGIN e o WRCSR em 18");
+  rx_up(M_MY, M_BSS, 0x0000, 0x0008); W7H(0x048080DA, 0x0600);
+  CHECK(rx_go(20000, 0x0080, M_BC, M_BSS, M_BSS, 40, 0) == 0x0041 && G.wifi.ram[4] == 40 && wr16(0x04808054) == 26, "com W_RX_LEN_CROP = 0600 o FCS não é cortado: comprimento 40 e 26 meias-palavras");
+
+  { WifiAirFrame f; int64_t t0 = 10000, tr = t0 + W_US2C(96), tf = t0 + W_US2C(96 + 40 * 4);
+    rx_up(M_MY, M_BSS, 0x0000, 0x0008); rx_frame(&f, t0, 0x0080, M_BC, M_BSS, M_BSS, 40, 0); wifi_air_rx(&G, &f); wifi_event(&G, tr);
+    W7H(0x04808040, 0x8001);
+    CHECK(wr16(0x04808214) == 6, "pedir para desligar com um quadro em recepção não desliga na hora");
+    wifi_event(&G, tf);
+    CHECK(wr16(0x04808214) == 9 && wr16(0x04808054) == 24, "...o quadro termina (e é guardado) e então o transceptor desliga");
+    rx_up(M_MY, M_BSS, 0x0000, 0x0008); put_tx(0x100, 32, 0x14, 0x10); W7H(0x048080A0, 0x8100);
+    rx_frame(&f, t0, 0x0080, M_BC, M_BSS, M_BSS, 40, 0); wifi_air_rx(&G, &f); wifi_event(&G, tr);
+    W7H(0x048080AE, 0x0001);
+    CHECK(g_ncap == 0 && wr16(0x048080B6) == 1, "transmissão pedida durante uma recepção espera (W_TXBUSY.0)");
+    wifi_event(&G, tf);
+    CHECK(g_ncap == 1 && g_cap[0].t0 == tf, "...e sai no instante em que a recepção termina");
+    rx_run();
+    /* um quadro cujo começo cai no meio da nossa transmissão não é ouvido */
+    rx_up(M_MY, M_BSS, 0x0000, 0x0008); put_tx(0x100, 32, 0x14, 0x10); W7H(0x048080BC, 7); W7H(0x048080A0, 0x8100); G.c7.time = 0; W7H(0x048080AE, 0x0001);
+    rx_frame(&f, 1000, 0x0080, M_BC, M_BSS, M_BSS, 40, 0); W7H(0x04808010, 0xFFFF); wifi_air_rx(&G, &f); rx_run();
+    CHECK(g_ncap == 1 && (wr16(0x04808010) & 0x0040) == 0 && wr16(0x04808054) == 0, "transmitindo, o chip não ouve outro quadro (sem IRQ06 e o anel não anda)");
+  }
+
+  /* passo 10: beacon (ficha 3.g) */
+  {
+    int64_t t0 = 1000000; uint64_t st = (uint64_t)(t0 + W_US2C(96)) * 1000000u / ARM9_HZ;
+    wifi_up(); W7H(0x048080BC, 7); W7H(0x048080E8, 1); put_tx(0x100, 64, 0x14, 0x20); W7H(0x04808080, 0x8100); W7H(0x04808008, 0x8000);
+    G.c7.time = t0; W7H(0x048080EA, 0x0003);
+    CHECK(g_ncap == 1 && g_cap[0].kind == AIR_BEACON && g_cap[0].t0 == t0 && g_cap[0].dur_us == 352 && g_cap[0].len == 64 && (wif() & 0x4000) && (wr16(0x048080B6) & 0x10),
+          "IRQ14: o beacon sai na hora (preâmbulo curto, 64 bytes = 352 µs) e W_TXBUSY.4 liga");
+    int ok = 1; for (int k = 0; k < 8; k++) if (g_cap[0].data[24 + k] != (uint8_t)(st >> (8 * k))) ok = 0;
+    CHECK(ok && g_cap[0].data[22] == 0 && g_cap[0].data[23] == 0, "o carimbo no ar é o W_US_COUNT do emissor no fim do preâmbulo, e o beacon leva o número de sequência do chip");
+    ev_step();
+    CHECK((wif() & 0x80) && wr16(0x04808210) == 1 && ramr8(0x200 + 12 + 24) == (uint8_t)st && !(wif() & 2), "F2: IRQ07, o carimbo vai também para a RAM e W_TX_SEQNO soma 1");
+    ev_step();
+    CHECK(wr16(0x048080B8) == 0x0301 && (wif() & 2) && (wr16(0x04808080) & 0x8000) && !(wr16(0x048080B6) & 0x10) && wr16(0x04808214) == 1,
+          "F3: W_TXSTAT 0301 e IRQ01 (com W_TXSTATCNT.15), o bit 15 da posição do beacon fica e W_TXBUSY.4 cai");
+    wifi_up(); W7H(0x048080BC, 7); put_tx(0x100, 64, 0x14, 0x20); W7H(0x04808080, 0x8100); W7H(0x048080EA, 0x0003); ev_step(); ev_step();
+    CHECK(wr16(0x048080B8) == 0x0301 && !(wif() & 2), "sem W_TXSTATCNT.15 o beacon não dá IRQ01");
+  }
+  {
+    WifiAirFrame f; uint64_t stamp = 5000000; int64_t t0 = 20000, tf = t0 + W_US2C(96 + 40 * 4);
+    rx_up(M_MY, M_BSS, 0x0001, 0x0008); W7H(0x048080E8, 1);
+    rx_frame(&f, t0, 0x0080, M_BC, M_BSS, M_BSS, 40, 0); for (int k = 0; k < 8; k++) f.data[24 + k] = (uint8_t)(stamp >> (8 * k)); wifi_air_rx(&G, &f); rx_run();
+    CHECK(wifi_us_get(&G, tf) == stamp + 160 && wifi_us_get(&G, tf + W_US2C(1000)) == stamp + 160 + 1000, "beacon do BSSID certo acerta o W_US_COUNT: carimbo + o tempo de ar dos dados (160 µs), e o contador segue andando");
+    rx_up(M_MY, M_BSS, 0x0001, 0x0008); W7H(0x048080E8, 1);
+    rx_frame(&f, t0, 0x0080, M_BC, M_OTH, M_OTH, 40, 0); for (int k = 0; k < 8; k++) f.data[24 + k] = (uint8_t)(stamp >> (8 * k)); wifi_air_rx(&G, &f); rx_run();
+    CHECK(wifi_us_get(&G, tf) < 1000000, "beacon de outro BSSID não mexe no contador");
+  }
+
+  /* passo 11: o ciclo do pai (ficha 3.f), com o exemplo numérico da ficha: CMD de 68 bytes, T = 262 µs, 1 filho, resposta de 40 bytes */
+  {
+    WifiAirFrame f, r; int64_t t0 = 1000, tC = t0 + W_US2C(96 + 68 * 4), tR = tC + W_US2C(16), tA = tC + W_US2C(16 + 272);
+    rx_up(M_BSS, M_BSS, 0x0000, 0x0008); W7H(0x048080BC, 7);
+    rx_frame(&f, 0, 0x0228, M_CMD, M_BSS, M_BSS, 68, 0); f.data[24] = 0x06; f.data[25] = 0x01; f.data[26] = 0x02; f.data[27] = 0x00; ram_load(0x100, &f, 0x14);
+    W7H(0x048080C4, 0x0106); W7H(0x04808118, 158); G.c7.time = t0; W7H(0x04808090, 0x8100); W7H(0x048080AE, 0x0002);
+    CHECK(g_ncap == 1 && g_cap[0].kind == AIR_CMD && g_cap[0].t0 == t0 && g_cap[0].len == 68 && g_cap[0].dur_us == 368 && (wr16(0x048080B6) & 2) && g_cap[0].data[0] == 0x28, "CMD: sai na hora (368 µs) e W_TXBUSY.1 liga");
+    ev_step();
+    CHECK((wif() & 0x80) && wr16(0x04808210) == 1, "IRQ07 do CMD e W_TX_SEQNO soma 1");
+    ev_step();
+    CHECK(wr16(0x048080B8) == 0x0800 && wr16(0x04808214) == 5 && wr16(0x0480819C) == 0x0084 && G.ev[EV_WIFI] == tA && !(wif() & 2), "fim do CMD (tC): W_TXSTAT 0800, W_RF_STATUS 5, W_RF_PINS 0084; sem IRQ01 sem W_TXSTATCNT.14; o ACK fica agendado para tC + 16 + (10 + T) x N");
+    rx_frame(&r, tR, 0x0108, M_BSS, M_MY, M_REP, 40, 0); W7H(0x04808010, 0xFFFF); wifi_air_rx(&G, &r);
+    ev_step();
+    CHECK((wif() & 0x40) && wr16(0x04808214) == 6, "o pai ouve a resposta do filho no seu intervalo (IRQ06, E4)");
+    ev_step();
+    CHECK((wif() & 1) && G.wifi.ram[0] == 0x801E && wr16(0x04808214) == 5, "...guarda a REPLY no anel (código E) e volta a esperar (E6)");
+    W7H(0x04808010, 0xFFFF); ev_step();
+    uint16_t resta = wifi_cmd_count_at(&G, tA);
+    CHECK(g_ncap == 2 && g_cap[1].kind == AIR_ACK && g_cap[1].t0 == tA && g_cap[1].len == 32 && g_cap[1].dur_us == 96 + 128 && wr16(0x04808214) == 7, "fim da janela: o ACK sai em tA (32 bytes, 224 µs) e W_RF_STATUS 7");
+    CHECK(g_cap[1].data[0] == 0x18 && g_cap[1].data[1] == 0x02 && g_cap[1].data[4] == 0x03 && g_cap[1].data[9] == 0x03 && g_cap[1].data[10] == 0x00 && g_cap[1].data[11] == 0x09 && g_cap[1].data[16] == 0x00 && g_cap[1].data[17] == 0x09
+          && g_cap[1].data[22] == 0x10 && g_cap[1].data[24] == (uint8_t)resta && g_cap[1].data[25] == (uint8_t)(resta >> 8) && g_cap[1].data[26] == 0 && g_cap[1].data[27] == 0,
+          "o ACK: FC 0218, endereço 1 03:09:BF:00:00:03, BSSID e MAC, sequência 1 << 4, restante de W_CMD_COUNT e nenhum filho faltando");
+    ev_step();
+    CHECK((wif() & 0x80) && wr16(0x04808214) == 8, "IRQ07 do ACK (a segunda do ciclo) e W_RF_STATUS 8");
+    W7H(0x04808010, 0xFFFF); ev_step();
+    CHECK(ramr8(0x200) == 1 && ramr8(0x202) == 0 && ramr8(0x204) == 1 && wr16(0x04808210) == 2 && wr16(0x048080B8) == 0x0B01 && (wif() & 0x1000) && !(wif() & 2) && wr16(0x04808090) == 0x0100 && !(wr16(0x048080B6) & 2) && wr16(0x04808214) == 1 && G.ev[EV_WIFI] == INT64_MAX,
+          "fim do ACK (tE): TXHDR do CMD 0001, ninguém faltou, TXHDR[04h] + 1, W_TX_SEQNO 2, W_TXSTAT 0B01, IRQ12, bit 15 e W_TXBUSY.1 caem, volta a E3");
+  }
+  {
+    WifiAirFrame f; int64_t t0 = 1000, tC = t0 + W_US2C(96 + 68 * 4), tA = tC + W_US2C(16 + 272);
+    rx_up(M_BSS, M_BSS, 0x0000, 0x0008); W7H(0x048080BC, 7); W7H(0x04808008, 0x6000);
+    rx_frame(&f, 0, 0x0228, M_CMD, M_BSS, M_BSS, 68, 0); f.data[24] = 0x06; f.data[25] = 0x01; f.data[26] = 0x02; f.data[27] = 0x00; ram_load(0x100, &f, 0x14);
+    W7H(0x048080C4, 0x0106); W7H(0x04808118, 158); G.c7.time = t0; W7H(0x04808090, 0x8100); W7H(0x048080AE, 0x0002);
+    ev_step(); W7H(0x04808010, 0xFFFF); ev_step();
+    CHECK(wr16(0x048080B8) == 0x0800 && (wif() & 2), "com W_TXSTATCNT.14 o fim do CMD dá a IRQ01");
+    W7H(0x04808010, 0xFFFF); ev_step();
+    CHECK(g_cap[1].t0 == tA && g_cap[1].data[26] == 0x02, "ninguém respondeu: o ACK leva o filho que faltou no corpo");
+    ev_step(); W7H(0x04808010, 0xFFFF); ev_step();
+    CHECK(ramr8(0x200) == 5 && ramr8(0x202) == 2 && ramr8(0x204) == 0 && wr16(0x048080B8) == 0x0B01 && (wif() & 0x1002) == 0x1002 && wr16(0x04808090) == 0x0100,
+          "ciclo incompleto: TXHDR do CMD 0005, filho 1 faltou, TXHDR[04h] igual, W_TXSTAT 0B01, IRQ01 (W_TXSTATCNT.13) e IRQ12");
+    CHECK(wr16(0x048081D0) == 0x0100 && wr16(0x048081D0) == 0, "W_CMD_STAT conta uma falta do filho 1 e zera ao ler");
+  }
+  {
+    WifiAirFrame f;
+    rx_up(M_BSS, M_BSS, 0x0000, 0x0008); W7H(0x048080BC, 7);
+    rx_frame(&f, 0, 0x0228, M_CMD, M_BSS, M_BSS, 68, 0); f.data[24] = 0x06; f.data[25] = 0x01; f.data[26] = 0x02; f.data[27] = 0x00; ram_load(0x100, &f, 0x14);
+    W7H(0x048080C4, 0x0106); W7H(0x04808118, 20); G.c7.time = 1000; W7H(0x04808090, 0x8100); W7H(0x048080AE, 0x0002);
+    int64_t rem = (int64_t)wifi_cmd_count_at(&G, 1000) * 10;
+    CHECK(g_ncap == 0 && (wr16(0x048080B6) & 2) && G.ev[EV_WIFI] == 1000 + W_US2C((uint64_t)(rem - 100)), "o CMD não cabe em W_CMD_COUNT: nada vai ao ar e a falha fica para quando o restante chegar a 100 µs");
+    ev_step();
+    CHECK(g_ncap == 0 && ramr8(0x200) == 5 && wr16(0x04808210) == 1 && (wif() & 0x1000) && wr16(0x04808090) == 0x0100 && !(wr16(0x048080B6) & 2) && wr16(0x04808214) == 1,
+          "...e então falha: TXHDR[00h] 0005, W_TX_SEQNO + 1, IRQ12, o bit 15 do CMD cai");
+    rx_up(M_BSS, M_BSS, 0x0000, 0x0008); W7H(0x04808090, 0x8100);
+    CHECK(wr16(0x04808090) == 0x0100, "W_TXBUF_CMD só aceita o bit 15 com W_CMD_COUNT ≠ 0");
+  }
+
+  /* passo 12: o ciclo do filho (ficha 3.f), o mesmo exemplo numérico */
+  {
+    WifiAirFrame c, r; int64_t t0 = 5000, tC = t0 + W_US2C(96 + 68 * 4), tr = t0 + W_US2C(96);
+    rx_up(M_MY, M_BSS, 0x0080, 0x0008); W7H(0x048080BC, 7); W7H(0x04808028, 0x0001);
+    rx_frame(&r, 0, 0x0108, M_BSS, M_MY, M_REP, 40, 0); ram_load(0x180, &r, 0x14); W7H(0x04808094, 0x8180);
+    rx_frame(&c, t0, 0x0228, M_CMD, M_BSS, M_BSS, 68, 0x0230); c.data[24] = 0x06; c.data[25] = 0x01; c.data[26] = 0x02; c.data[27] = 0x00;
+    W7H(0x04808010, 0xFFFF); wifi_air_rx(&G, &c);
+    CHECK(G.ev[EV_WIFI] == tr, "o CMD chega: a recepção começa em t0 + 96 µs");
+    ev_step(); ev_step();
+    CHECK((wif() & 1) && G.wifi.ram[0] == 0x801C && wr16(0x04808098) == 0x8180 && wr16(0x04808094) == 0 && ramr8(0x300 + 4) == 1 && ramr8(0x300 + 12 + 22) == 0 && wr16(0x04808210) == 1 && wr16(0x04808214) == 5 && G.ev[EV_WIFI] == tC + W_US2C(16),
+          "fim do CMD (tC): guardado (código C), REPLY1 passa para REPLY2, TXHDR[04h] + 1, número de sequência na resposta, W_RF_STATUS 5, e a resposta é agendada em tC + 16 µs");
+    ev_step();
+    CHECK(g_ncap == 1 && g_cap[0].kind == AIR_REPLY && g_cap[0].t0 == tC + W_US2C(16) && g_cap[0].len == 40 && g_cap[0].rate == 2 && g_cap[0].dur_us == 256 && g_cap[0].data[0] == r.data[0] && g_cap[0].data[39] == r.data[39] && wr16(0x04808214) == 7,
+          "a resposta preparada sai na sua vez (40 bytes, 256 µs)");
+    W7H(0x04808010, 0xFFFF); ev_step();
+    CHECK((wif() & 0x80) && wr16(0x04808214) == 8, "IRQ07 da resposta e W_RF_STATUS 8");
+    W7H(0x04808010, 0xFFFF); ev_step();
+    CHECK(wr16(0x04808214) == 1 && wr16(0x048080B8) == 0x0401 && !(wif() & 2) && wr16(0x04808210) == 1, "fim da resposta: volta a E3, W_TXSTAT 0401, sem IRQ01 sem W_TXSTATCNT.12 (a resposta com dados não gasta outro número de sequência)");
+    /* o mesmo CMD de novo (mesmo controle de sequência): não é guardado, mas é respondido, agora com a resposta vazia (REPLY1 está vazio) */
+    c.t0 = 40000; W7H(0x04808010, 0xFFFF); wifi_air_rx(&G, &c); ev_step(); ev_step();
+    CHECK(!(wif() & 1) && (wif() & 0x40), "CMD repetido: ouvido mas não guardado");
+    ev_step();
+    CHECK(g_ncap == 2 && g_cap[1].kind == AIR_REPLY && g_cap[1].len == 28 && g_cap[1].data[0] == 0x58 && g_cap[1].data[1] == 0x01 && g_cap[1].data[2] == 0xF0 && g_cap[1].data[4] == 0x00 && g_cap[1].data[5] == 0x09 && g_cap[1].data[10] == 0x00 && g_cap[1].data[11] == 0x11
+          && g_cap[1].data[16] == 0x03 && g_cap[1].data[21] == 0x10 && g_cap[1].data[22] == 0x10 && g_cap[1].dur_us == 96 + 28 * 4, "...e é respondido com a resposta vazia (28 bytes, FC 0158, endereço 3 03:09:BF:00:00:10, sequência 1 << 4)");
+    ev_step(); ev_step();
+    CHECK(wr16(0x04808210) == 2 && wr16(0x04808214) == 1, "a resposta vazia gasta o número de sequência no fim");
+  }
+  {
+    WifiAirFrame c; int64_t t0 = 5000, tC = t0 + W_US2C(96 + 68 * 4);
+    rx_up(M_MY, M_BSS, 0x0080, 0x0008); W7H(0x048080BC, 7); W7H(0x04808028, 0x0001); W7H(0x04808094, 0x8180);
+    rx_frame(&c, t0, 0x0228, M_CMD, M_BSS, M_BSS, 68, 0x0230); c.data[24] = 0x06; c.data[25] = 0x01; c.data[26] = 0x04; c.data[27] = 0x00;
+    wifi_air_rx(&G, &c); rx_run();
+    CHECK(g_ncap == 0 && wr16(0x04808098) == 0x8180 && wr16(0x04808214) == 1, "o bit do filho não está na máscara do CMD: nada vai ao ar (a resposta preparada vai para REPLY2 do mesmo jeito)");
+    rx_up(M_MY, M_BSS, 0x0080, 0x0008); W7H(0x048080BC, 7); W7H(0x04808028, 0x0002); W7H(0x04808094, 0x8180);
+    c.data[26] = 0x06; wifi_air_rx(&G, &c); ev_step(); ev_step();
+    CHECK(G.ev[EV_WIFI] == tC + W_US2C(16 + 272), "dois filhos na máscara: o de AID 2 responde no segundo intervalo, tC + 16 + (10 + T) x 1");
+    rx_up(M_MY, M_BSS, 0x0080, 0x0008); W7H(0x048080BC, 7); W7H(0x04808028, 0x0000);
+    wifi_air_rx(&G, &c); rx_run();
+    CHECK(g_ncap == 0 && (wif() & 1), "sem W_AID_LOW (não é filho) o CMD é guardado mas não respondido");
+    WifiAirFrame r; rx_up(M_MY, M_BSS, 0x0080, 0x0008); W7H(0x048080BC, 7); W7H(0x04808028, 0x0001);
+    rx_frame(&r, 0, 0x0108, M_BSS, M_MY, M_REP, 40, 0); ram_load(0x180, &r, 0x14); W7H(0x04808094, 0x8180);
+    c.data[24] = 0x40; c.data[25] = 0x00; c.data[26] = 0x02; wifi_air_rx(&G, &c); rx_run();
+    CHECK(g_ncap == 1 && g_cap[0].len == 28, "a resposta preparada que não cabe no tempo T do CMD é trocada pela vazia");
+  }
+
+  /* F2.5: duas máquinas no mesmo processo, o ar de uma entregue à outra (sem socket) */
+  {
+    int e1, e2;
+    uint32_t h1 = pair_test(&e1);
+    CHECK(e1 == 0, "100 rodadas do ciclo MP entre um pai e um filho: o pai recebe a resposta e o filho o comando, com os dados de cada rodada, IRQ00 nos dois, TXHDR do CMD 0001 e IRQ12");
+    CHECK(r7n(&G, 0x04808210) == 202 && r7n(&H, 0x04808210) == 100, "o pai gastou 2 números de sequência por rodada (o do CMD e o do ACK, também na rodada sem filho) e o filho 1 (a resposta); a rodada sem filho deixa TXHDR 0005, filho 1 faltando, IRQ12 e W_CMD_STAT 1");
+    uint32_t h2 = pair_test(&e2);
+    CHECK(e2 == 0 && h1 == h2, "uma segunda rodada de tudo dá exatamente o mesmo resultado (determinismo)");
+  }
 
   puts("== firmware: bloco de configuração do Wi-Fi");
   CHECK(G.fw[0x2C] == 0x38 && G.fw[0x2D] == 0x01, "tamanho do bloco: 0x138");
@@ -2738,6 +3329,172 @@ static void timing_tests(void) {
   }
 }
 
+
+/* O ar do Wi-Fi sobre o link (wifi_ar.c): o que sai do chip vai ao par com os campos certos, o que chega é conferido (canal, taxa, tipo, preâmbulo, duração, comprimento) e o que não faz sentido é
+ * ignorado sem derrubar a conexão; o MAC repetido derruba; o limite de tempo (lockstep). Um par de sockets Unix de verdade; o outro lado é um DsLink cru. */
+static void ar_send(DsLink *p, int canal, int taxa, int tipo, int pre, uint32_t dur, uint32_t c, const uint8_t *d, uint32_t n) {
+  dslink_send_payload(p, DSLINK_WIFI_TX, 5000, (uint32_t)canal | (uint32_t)taxa << 8 | (uint32_t)tipo << 16 | (uint32_t)pre << 24, dur, c, d, n);
+}
+
+static void wifi_ar_tests(void) {
+  puts("== ar do Wi-Fi sobre o link (wifi_ar.c)");
+  static DsLink P;
+  static uint8_t quadro[WIFI_AIR_MAXLEN + 8];
+  for (unsigned i = 0; i < sizeof quadro; i++) quadro[i] = (uint8_t)(i * 7 + 3);
+  reset();
+  static const uint8_t mac[6] = {0x00, 0x09, 0xBF, 0x12, 0x34, 0x56};
+  memcpy(G.fw + 0x36, mac, 6);
+  nds_link_init(&G, "nds4", "Teste A", 2048, NULL, false);
+  CHECK(G.wifi.mac.air_tx != NULL, "ar: nds_link_init liga a saída do chip ao link");
+  int sv[2];
+  if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, sv) != 0) { perror("socketpair"); exit(2); }
+  dslink_init(&P, "nds4", "Teste B", 2, 2048);
+  dslink_attach(&G.link, sv[0], 0, true);
+  dslink_attach(&P, sv[1], 0, false);
+  for (int i = 0; i < 6; i++) { nds_link_poll(&G); dslink_poll(&P, 0); }
+  CHECK(dslink_connected(&G.link) && dslink_connected(&P), "ar: o par conecta (HELLO trocado)");
+
+  /* saída: o quadro que o chip transmitiu vai ao par, com o instante em tempo do link e a carga intacta */
+  WifiAirFrame f;
+  memset(&f, 0, sizeof f);
+  f.t0 = 123456; f.channel = 7; f.rate = 2; f.kind = AIR_CMD; f.preamble_us = 96; f.len = 34; f.dur_us = 96 + 34 * 4;
+  memcpy(f.data, quadro, f.len);
+  G.wifi.mac.air_tx(G.wifi.mac.air_ctx, &f);
+  dslink_poll(&P, 0);
+  DsLinkMsg m; static uint8_t dados[DSLINK_MAX_PAYLOAD];
+  bool got = dslink_pop(&P, &m, dados);
+  CHECK(got && m.type == DSLINK_WIFI_TX, "ar saída: o quadro chega ao par como WIFI_TX");
+  CHECK(got && m.t == 123456 && m.c == 34 && m.len == 34 && m.b == f.dur_us, "ar saída: instante em tempo do link, comprimento e duração");
+  CHECK(got && m.a == (7u | 2u << 8 | (uint32_t)AIR_CMD << 16 | 96u << 24), "ar saída: canal, taxa, tipo e preâmbulo empacotados");
+  CHECK(got && memcmp(dados, quadro, 34) == 0, "ar saída: a carga é o quadro sem o cabeçalho de hardware");
+  f.len = 0;
+  G.wifi.mac.air_tx(G.wifi.mac.air_ctx, &f);
+  dslink_poll(&P, 0);
+  CHECK(!dslink_pop(&P, &m, dados), "ar saída: quadro vazio não sai");
+
+  /* entrada válida */
+  int antes = G.wifi.mac.rxq_n;
+  ar_send(&P, 1, 2, AIR_CMD, 96, 96 + 34 * 4, 34, quadro, 34);
+  nds_link_poll(&G);
+  CHECK(G.wifi.mac.rxq_n == antes + 1, "ar entrada: um quadro válido vai para a fila de recepção do chip");
+  ar_send(&P, 14, 1, AIR_COMMON, 192, 192 + 60 * 8, 60, quadro, 60);
+  nds_link_poll(&G);
+  CHECK(G.wifi.mac.rxq_n == antes + 2, "ar entrada: canal 14, 1 Mbit/s e preâmbulo longo também valem");
+
+  /* entrada inválida: ignorada, a conexão fica */
+  int base = G.wifi.mac.rxq_n;
+  ar_send(&P, 0, 2, AIR_CMD, 96, 96 + 34 * 4, 34, quadro, 34);      nds_link_poll(&G);
+  ar_send(&P, 15, 2, AIR_CMD, 96, 96 + 34 * 4, 34, quadro, 34);     nds_link_poll(&G);
+  ar_send(&P, 1, 3, AIR_CMD, 96, 96 + 34 * 4, 34, quadro, 34);      nds_link_poll(&G);
+  ar_send(&P, 1, 0, AIR_CMD, 96, 96 + 34 * 4, 34, quadro, 34);      nds_link_poll(&G);
+  ar_send(&P, 1, 2, AIR_ACK + 1, 96, 96 + 34 * 4, 34, quadro, 34); nds_link_poll(&G);
+  ar_send(&P, 1, 2, AIR_CMD, 100, 100 + 34 * 4, 34, quadro, 34);   nds_link_poll(&G);
+  ar_send(&P, 1, 2, AIR_CMD, 96, 96 + 34 * 4 + 1, 34, quadro, 34); nds_link_poll(&G);
+  ar_send(&P, 1, 2, AIR_CMD, 96, 96 + 34 * 4, 35, quadro, 34);     nds_link_poll(&G);
+  ar_send(&P, 1, 2, AIR_CMD, 96, 96, 0, quadro, 0);                 nds_link_poll(&G);
+  ar_send(&P, 1, 2, AIR_CMD, 96, 96 + (WIFI_AIR_MAXLEN + 1) * 4, WIFI_AIR_MAXLEN + 1, quadro, WIFI_AIR_MAXLEN + 1); nds_link_poll(&G);
+  CHECK(G.wifi.mac.rxq_n == base, "ar entrada: canal 0 ou 15, taxa 0 ou 3, tipo inválido, preâmbulo 100, duração ou comprimento que não batem, vazio e grande demais são ignorados");
+  CHECK(dslink_connected(&G.link), "ar entrada: mensagem sem sentido não derruba a conexão");
+
+  /* MAC: diferente fica, igual derruba */
+  dslink_send(&P, DSLINK_WIFI_MAC, 0, 0x11223344u, 0x5566u, 0);
+  nds_link_poll(&G);
+  CHECK(dslink_connected(&G.link), "ar MAC: outro endereço é aceito");
+  dslink_send(&P, DSLINK_WIFI_MAC, 0, (uint32_t)(mac[0] | mac[1] << 8 | mac[2] << 16 | (uint32_t)mac[3] << 24), (uint32_t)(mac[4] | mac[5] << 8), 0);
+  nds_link_poll(&G);
+  CHECK(!dslink_connected(&G.link) && strstr(G.link.notice, "mesmo endere"), "ar MAC: o mesmo endereço (o mesmo perfil) derruba a conexão");
+
+  /* sem conexão: a saída some em silêncio e o limite não restringe */
+  f.len = 34;
+  G.wifi.mac.air_tx(G.wifi.mac.air_ctx, &f);
+  CHECK(!dslink_connected(&G.link), "ar sem conexão: transmitir não faz nada (o quadro some, como um aparelho sozinho)");
+  G.now = 1000;
+  CHECK(nds_link_limit(&G, 9999) == 9999 && !G.link_waiting, "ar sem conexão: o limite não restringe o alvo");
+  dslink_close(&P, NULL);
+
+  /* lockstep: o alvo é limitado pelo tempo do par + W; passando disso o motor espera */
+  {
+    static DsLink Q;
+    reset();
+    memcpy(G.fw + 0x36, mac, 6);
+    nds_link_init(&G, "nds4", "Teste A", 2048, NULL, false);
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, sv) != 0) { perror("socketpair"); exit(2); }
+    dslink_init(&Q, "nds4", "Teste B", 2, 2048);
+    dslink_attach(&G.link, sv[0], 0, true);
+    dslink_attach(&Q, sv[1], 0, false);
+    for (int i = 0; i < 6; i++) { nds_link_poll(&G); dslink_poll(&Q, 0); }
+    G.now = 1000;
+    dslink_publish(&Q, 5000, true);
+    nds_link_poll(&G);
+    int64_t lim = nds_link_limit(&G, 5000 + 2048);
+    CHECK(lim == 5000 + 2048 && !G.link_waiting, "ar lockstep: o alvo até o tempo do par + W passa inteiro");
+    lim = nds_link_limit(&G, 5000 + 2048 + 128);
+    CHECK(lim == G.now && G.link_waiting, "ar lockstep: um alvo além do tempo do par + W bloqueia (o motor espera o par)");
+    G.link_waiting = false;
+    dslink_publish(&Q, 6000, true);
+    nds_link_poll(&G);
+    lim = nds_link_limit(&G, 5000 + 2048 + 128);
+    CHECK(lim == 5000 + 2048 + 128 && !G.link_waiting, "ar lockstep: quando o par avança o mesmo alvo passa");
+    dslink_close(&Q, NULL);
+    nds_link_close(&G);
+  }
+}
+
+
+/* Canal do chip (ficha 3.h, passo 6): o chip não tem registrador de canal, o canal é o que a WM programou no rádio; o firmware traz, por canal, os dados dos dois índices do rádio. */
+static void rf_grava(unsigned idx, unsigned dado) { W7H(0x0480817E, (uint16_t)(idx << 8 | dado)); W7H(0x0480817C, 0x0005); }  /* como a WM: DATA1 = índice e dado, DATA2 = comando 5 (gravar) */
+static void wifi_canal_tests(void) {
+  puts("== canal do chip do Wi-Fi (passo 6)");
+  reset();
+  const uint8_t *f = G.fw;
+  unsigned crc = nds_crc16(f + 0x2C, 0x138, 0);
+  CHECK(f[0x40] == 3 && f[0x42] == 0x29 && f[0x43] == 2 && f[0xCE + 0x29] == 2 && crc == (unsigned)(f[0x2A] | f[0x2B] << 8), "firmware: rádio tipo 3 com 41 valores iniciais, 2 índices de banda-base e 2 de rádio por canal, e o CRC do bloco confere");
+  unsigned rf0 = 0xCE + 0x29 + 1 + 2 * 15;
+  bool distintos = true;
+  for (int a = 0; a < 14; a++) for (int b = a + 1; b < 14; b++) for (unsigned k = 0; k < 2; k++) if (f[rf0 + 15 * k + 1 + a] == f[rf0 + 15 * k + 1 + b]) distintos = false;
+  CHECK(distintos, "firmware: cada um dos dois índices de rádio tem um dado diferente em cada um dos 14 canais");
+  bool ok = true;
+  for (int c = 1; c <= 14; c++) { reset(); prog_canal(&G, c); if (wifi_channel(&G) != c) ok = false; }
+  CHECK(ok, "dedução: a dupla de cada canal de 1 a 14 dá esse canal");
+  reset(); memset(G.wifi.rf, 0, sizeof G.wifi.rf);
+  CHECK(wifi_channel(&G) == 0, "dedução: rádio ainda não programado não é canal nenhum (0, desconhecido)");
+  reset(); prog_canal(&G, 7); G.wifi.rf[f[rf0 + 15] & 0x3F] = 0x00050000u | (unsigned)(f[rf0 + 15] << 8) | (unsigned)(f[rf0 + 15 + 1 + 8] ^ 0x01);
+  CHECK(wifi_channel(&G) == 0, "dedução: só um dos dois índices bate (o outro com dado de fora) = canal 0");
+  reset(); prog_canal(&G, 3); G.wifi.rf[f[rf0] & 0x3F] = 0x00050000u | (unsigned)(f[rf0] << 8) | f[rf0 + 1 + 12];   /* o primeiro índice no canal 13 e o segundo no 3 */
+  CHECK(wifi_channel(&G) == 0, "dedução: índices de canais diferentes = canal 0");
+  reset(); G.powcnt2 = 3;
+  rf_grava(f[rf0] & 0x3F, f[rf0 + 1 + 6]); rf_grava(f[rf0 + 15] & 0x3F, f[rf0 + 15 + 1 + 6]);
+  CHECK(wifi_channel(&G) == 7, "dedução pelos registradores: W_RF_DATA1 e W_RF_DATA2 (comando 5) nos dois índices do canal 7 = canal 7");
+  rf_grava(f[rf0] & 0x3F, f[rf0 + 1 + 12]);
+  CHECK(wifi_channel(&G) == 0, "dedução pelos registradores: trocar só um índice passa por canal nenhum (0) até o outro chegar");
+  rf_grava(f[rf0 + 15] & 0x3F, f[rf0 + 15 + 1 + 12]);
+  CHECK(wifi_channel(&G) == 13, "dedução pelos registradores: os dois no canal 13 = canal 13");
+  rf_grava(0x0A, 0x55);
+  CHECK(wifi_channel(&G) == 13, "dedução: gravar em outro índice do rádio não muda o canal");
+  reset(); G.fw[0x43] = 0;
+  CHECK(wifi_channel(&G) == 1, "dedução: firmware sem índices de rádio por canal (só de teste) vale canal 1");
+
+  /* canal 0: a máquina de transmissão anda, mas nada vai ao ar */
+  wifi_up(); memset(G.wifi.rf, 0, sizeof G.wifi.rf); put_tx(0x100, 32, 0x14, 0x10); W7H(0x048080BC, 7); W7H(0x04808012, 0x0082); G.c7.time = 5000;
+  W7H(0x048080A0, 0x8100); W7H(0x048080AE, 0x0001);
+  CHECK(g_ncap == 0, "canal 0: a transmissão de LOC1 não vai ao ar");
+  CHECK(wr16(0x04808214) == 3 && G.ev[EV_WIFI] == 5000 + W_US2C(96), "canal 0: mesmo assim o preâmbulo corre (W_RF_STATUS 3) e a próxima fase fica agendada");
+  rx_run();
+  CHECK((wr16(0x04808010) & 0x0080) && wr16(0x048080B8) == 0x0001, "canal 0: IRQ07 e o fim da transmissão (W_TXSTAT 0001) acontecem normalmente");
+  /* canal 0: não ouve */
+  rx_up(M_MY, M_BSS, 0x0000, 0x0008); memset(G.wifi.rf, 0, sizeof G.wifi.rf);
+  CHECK(rx_go(20000, 0x0080, M_BC, M_BSS, M_BSS, 40, 0) == 0, "canal 0: um quadro que chega não é ouvido");
+  /* canal 7 programado: quadro no canal 1 não é ouvido, no 7 é */
+  rx_up(M_MY, M_BSS, 0x0000, 0x0008); prog_canal(&G, 7);
+  CHECK(rx_go(20000, 0x0080, M_BC, M_BSS, M_BSS, 40, 0) == 0, "canal 7: um quadro do canal 1 não é ouvido");
+  { WifiAirFrame fr; rx_frame(&fr, 30000, 0x0080, M_BC, M_BSS, M_BSS, 40, 1); fr.channel = 7; W7H(0x04808010, 0xFFFF); wifi_air_rx(&G, &fr); rx_run();
+    CHECK((wr16(0x04808010) & 0x0041) == 0x0041, "canal 7: um quadro do canal 7 é ouvido e guardado"); }
+  /* canal 13 programado: a transmissão sai com o canal 13 */
+  wifi_up(); prog_canal(&G, 13); put_tx(0x100, 32, 0x14, 0x10); W7H(0x048080BC, 7); W7H(0x04808012, 0x0082); G.c7.time = 5000;
+  W7H(0x048080A0, 0x8100); W7H(0x048080AE, 0x0001);
+  CHECK(g_ncap == 1 && g_cap[0].channel == 13, "canal 13: o quadro transmitido vai ao ar no canal 13");
+}
+
 int main(void) {
   cpu_tests();
   memory_tests();
@@ -2758,6 +3515,8 @@ int main(void) {
   spu_tests();
   bios_tests();
   review_tests();
+  wifi_canal_tests();
+  wifi_ar_tests();
   if (tmpdir[0]) { char cmd[300]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", tmpdir); if (system(cmd) != 0) perror("rm"); }
   printf(fails ? "\n%d FALHA(S)\n" : "\ntodos os testes passaram\n", fails);
   return fails != 0;

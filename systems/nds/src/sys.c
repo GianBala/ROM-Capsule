@@ -11,6 +11,10 @@
 #include "iotrace.h"
 #include "statecap.h"
 #include "savefile.h"
+#include "wifi_ar.h"
+#ifdef DS_LINK_ENSAIO
+#include "link_ensaio.h"
+#endif
 #include "timing.h"
 
 /* Agenda de eventos, interrupções, DMA, temporizadores, IPC, divisão/raiz e a carga/partida da ROM. */
@@ -224,6 +228,13 @@ void ipc_fifo_send(NDS *n, int cpu, uint32_t v) {
   f->q[f->wr] = v;
   f->wr = (f->wr + 1) & 15;
   f->cnt++;
+#ifdef POKE_TRACE
+  { /* Registro das palavras enviadas pela FIFO IPC (PXI) em arquivo: POKE_PXI_LOG="arquivo:max" (só em -DPOKE_TRACE). Linha: núcleo que enviou, tempo desse núcleo, palavra. */
+    static FILE *fp; static int tried; static long left;
+    if (!tried) { tried = 1; const char *e = getenv("POKE_PXI_LOG"); char path[300] = ""; long mx = 0; if (e && sscanf(e, "%299[^|]|%ld", path, &mx) == 2) { fp = fopen(path, "w"); left = mx; } }
+    if (fp && left > 0) { left--; fprintf(fp, "%d t=%lld v=%08X" "\n", cpu, (long long)(cpu ? n->c7.time : n->c9.time), v); fflush(fp); }
+  }
+#endif
   if (f->cnt == 1 && (n->fifocnt[cpu ^ 1] & 0x400)) nds_raise_irq(n, cpu ^ 1, IRQ_IPCRECV);
 }
 
@@ -349,9 +360,18 @@ static void dfifo_line(NDS *n) {
   }
 }
 
-static void ev_line(NDS *n, int64_t when) {
+void nds_ev_line(NDS *n, int64_t when) {   /* o começo de uma linha de vídeo (público para o teste do VCOUNT) */
   n->line_start = when;
-  n->line = (n->line + 1) % LINES;
+  if (n->vcount_next) {
+#ifdef POKE_TRACE
+    static int vsem = -1; if (vsem < 0) { const char *e = getenv("POKE_VCOUNT_SEM"); vsem = e && *e ? atoi(e) : 0; }
+    n->line = vsem == 2 ? (n->line + 1) % LINES : (vsem == 1 ? n->vcount_next - 1 : n->vcount_next) % LINES;   /* 2 = ignora a escrita */   /* experimento: 1 = a linha seguinte tem o valor escrito (leitura do melonDS), 0 = o valor escrito + 1 */
+#else
+    n->line = n->vcount_next % LINES;
+#endif
+    n->vcount_next = 0;
+  }   /* VCOUNT escrito: no começo da linha seguinte a contagem passa a ser o valor escrito e segue dali (a linha seguinte é o valor + 1; escrever o valor atual não muda nada) */
+  else n->line = (n->line + 1) % LINES;
   n->ev[EV_LINE] = when + LINE_CYCLES;
   n->ev[EV_HBLANK] = when + HBLANK_AT;
   dispstat_line(n);
@@ -398,7 +418,7 @@ void spi_done(NDS *n) {
 void auxspi_done(NDS *n) { n->aux_data = n->aux_pend; n->aux_spicnt &= ~0x80; }
 
 static void dispatch(NDS *n, int id, int64_t when) {
-  if (id == EV_LINE) ev_line(n, when);
+  if (id == EV_LINE) nds_ev_line(n, when);
   else if (id == EV_HBLANK) ev_hblank(n);
   else if (id >= EV_TIMER9 && id < EV_TIMER9 + 4) timer_overflow(n, 0, id - EV_TIMER9, when);
   else if (id >= EV_TIMER7 && id < EV_TIMER7 + 4) timer_overflow(n, 1, id - EV_TIMER7, when);
@@ -406,6 +426,7 @@ static void dispatch(NDS *n, int id, int64_t when) {
   else if (id == EV_CART) cart_event_at(n, when);
   else if (id == EV_SPI) spi_done(n);
   else if (id == EV_AUXSPI) auxspi_done(n);
+  else if (id == EV_WIFI) wifi_event(n, when);
   else if (id == EV_GX) g3_event(n, when);
 }
 
@@ -415,6 +436,10 @@ static void run_slice(NDS *n) {
   int64_t target = n->now + SLICE;
   if (next < target) target = next;
   if (target <= n->now) target = n->now + 1;
+  if (n->link.enabled) { target = nds_link_limit(n, target); if (target <= n->now) return; } /* conectado: não passa do tempo do par + W (wifi_ar.c) */
+#ifdef DS_LINK_ENSAIO
+  if (n->ensaio) { target = ensaio_limit(n, target); if (target <= n->now) return; } /* F0.7: no limite do par (link_ensaio.h) */
+#endif
   cpu_run(&n->c9, target);
   cpu_run(&n->c7, target);
   n->now = target;
@@ -437,7 +462,8 @@ void nds_set_draw(NDS *n, bool on, bool next) {
 void nds_run_frame(NDS *n) {
   n->frame_ready = false;
   if (n->fb3d_stale && !n->skip_draw) g3_render(n); /* quadro desenhado depois de um 3D pulado (depois de uma pausa, por exemplo): renderiza antes de rodar */
-  while (!n->frame_ready && !n->reset_requested) run_slice(n);
+  n->link_waiting = false;
+  while (!n->frame_ready && !n->reset_requested) { run_slice(n); if (n->link_waiting) return; } /* no limite do par: volta no meio do quadro; o laço espera o par e chama de novo */
 }
 
 /* ---------------- ROM, partida direta e liberação ---------------- */
@@ -522,7 +548,11 @@ void nds_boot(NDS *n) {
   n->postflg[0] = n->postflg[1] = 1;
   n->fifocnt[0] = n->fifocnt[1] = 0;
   n->line = 0;
+#ifdef POKE_TRACE
+  { const char *e = getenv("POKE_LINE_OFFSET"); if (e && *e) n->line = atoi(e) % LINES; }   /* experimento (só -DPOKE_TRACE): começa o vídeo desta máquina em outra linha, para ver o efeito da fase entre duas janelas */
+#endif
   n->line_start = 0;
+  n->vcount_next = 0;
   n->obj_mos_latch[0] = n->obj_mos_latch[1] = true;
   n->now = 0;
   for (int i = 0; i < EV_COUNT; i++) n->ev[i] = EV_NONE;

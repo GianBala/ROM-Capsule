@@ -195,13 +195,20 @@ static uint32_t io9_r32(NDS *n, uint32_t a) {
   return 0;
 }
 
+/* VCOUNT (0x04000006, nos dois processadores) aceita escrita: o jogo alinha o vídeo de dois aparelhos ligados pelo Wi-Fi (GBATEK; ficha 3.j). O valor vale no começo da linha seguinte (sys.c, ev_line). */
+static void vcount_write(NDS *n, int cpu, uint32_t v) {
+  if (g_wifilog) wifi_logf(n, n->now, "VCOUNT escrito pelo ARM%d: %u (linha atual %d)", cpu ? 7 : 9, (unsigned)v, n->line);
+  if (v < LINES) n->vcount_next = (int)v + 1;                 /* a linha seguinte é o valor escrito + 1 */
+}
+
 static void io9_w32(NDS *n, uint32_t a, uint32_t v, uint32_t mask) {
   uint32_t off = a & 0xFFFFFF;
   if (off < 0x70 || (off >= 0x1000 && off < 0x1070)) {
     int e = off >= 0x1000;
     uint32_t o = off & 0xFFF;
-    if (!e && o == 0x04) { /* DISPSTAT (os 3 bits de flag são só de leitura) e o VCOUNT é só de leitura */
+    if (!e && o == 0x04) { /* DISPSTAT (os 3 bits de flag são só de leitura); o VCOUNT aceita escrita e vale na linha seguinte */
       if (mask & 0xFFFF) n->dispstat[0] = (n->dispstat[0] & ~(mask & 0xFFB8)) | (v & mask & 0xFFB8);
+      if ((mask & 0xFFFF0000u) == 0xFFFF0000u) vcount_write(n, 0, (v >> 16) & 0x1FF);
       return;
     }
     if (!e && o == 0x60) { /* DISP3DCNT: os bits 12 e 13 só são limpos escrevendo 1 neles (e não são gravados) */
@@ -337,6 +344,7 @@ static uint32_t io9_read(NDS *n, uint32_t a, int size) {
 static void io9_write(NDS *n, uint32_t a, uint32_t v, int size) {
   int sh = (a & 3) * 8;
   IOTRACE(0, 1, a, size, size == 4 ? v : v & (size == 2 ? 0xFFFFu : 0xFFu), n->c9.pc);
+  if (g_wifilog) wifi_log_io_write(0, a & 0xFFFFFF, size); /* F0.5: escritas em VCOUNT */
   if (size == 4) { io9_w32(n, a & ~3u, v, 0xFFFFFFFF); return; }
   uint32_t m = size == 2 ? 0xFFFFu : 0xFFu;
   /* o registrador de comandos de geometria só aceita palavras inteiras; o resto aceita qualquer largura */
@@ -403,7 +411,10 @@ static uint32_t io7_r32(NDS *n, uint32_t a) {
 static void io7_w32(NDS *n, uint32_t a, uint32_t v, uint32_t mask) {
   uint32_t off = a & 0xFFFFFF;
   switch (off) {
-  case 0x004: if (mask & 0xFFFF) n->dispstat[1] = (n->dispstat[1] & ~(mask & 0xFFB8)) | (v & mask & 0xFFB8); return;
+  case 0x004:
+    if (mask & 0xFFFF) n->dispstat[1] = (n->dispstat[1] & ~(mask & 0xFFB8)) | (v & mask & 0xFFB8);
+    if ((mask & 0xFFFF0000u) == 0xFFFF0000u) vcount_write(n, 1, (v >> 16) & 0x1FF);
+    return;
   case 0xB0 ... 0xDF: {
     int ch = (off - 0xB0) / 12, f = (off - 0xB0) % 12;
     Dma *d = &n->dma[1][ch];
@@ -468,7 +479,7 @@ static void io7_w32(NDS *n, uint32_t a, uint32_t v, uint32_t mask) {
       if (m == 2 || m == 3) nds_halt(n, 1);
     }
     return;
-  case 0x304: n->powcnt2 = (n->powcnt2 & ~(mask & 0xFFFF)) | (v & mask & 3); return;
+  case 0x304: { uint16_t velho = n->powcnt2; n->powcnt2 = (n->powcnt2 & ~(mask & 0xFFFF)) | (v & mask & 3); if ((velho ^ n->powcnt2) & 2) wifi_power_changed(n, velho); return; }
   default: break;
   }
   if (off >= 0x400 && off < 0x520) {
@@ -514,6 +525,7 @@ static void io7_write(NDS *n, uint32_t a, uint32_t v, int size) {
   int sh = (a & 3) * 8;
   IOTRACE(1, 1, a, size, size == 4 ? v : v & (size == 2 ? 0xFFFFu : 0xFFu), n->c7.pc);
   if (is_wifi(a)) { wifi_bus_write(n, a, v, size); return; }
+  if (g_wifilog) wifi_log_io_write(1, a & 0xFFFFFF, size); /* F0.5: escritas em VCOUNT */
   if (size == 4) { io7_w32(n, a & ~3u, v, 0xFFFFFFFF); return; }
   uint32_t m = size == 2 ? 0xFFFFu : 0xFFu;
   io7_w32(n, a & ~3u, (v & m) << sh, m << sh);
@@ -545,11 +557,57 @@ static uint32_t mem9_read(NDS *n, uint32_t a, int size) {
   }
 }
 
+#ifdef POKE_TRACE
+/* Vigia de escrita na memória principal (só com -DPOKE_TRACE): POKE_WATCH="inicio:fim:max:tempo:arquivo" (inicio e fim em hex; tempo = ciclo do ARM9 inicial). Registra o núcleo, pc, lr, endereço e valor de cada escrita. */
+static FILE *wt_fp; static int wt_tried; static uint32_t wt_lo, wt_hi; static long wt_left; static int64_t wt_from;
+static void watch_w(NDS *n, int cpu, uint32_t a, uint32_t v, int size) {
+  if (!wt_tried) {
+    wt_tried = 1; const char *e = getenv("POKE_WATCH");
+    if (e && *e) { char path[300] = ""; unsigned long long lo = 0, hi = 0, mx = 1000, tf = 0; if (sscanf(e, "%llx:%llx:%llu:%llu:%299s", &lo, &hi, &mx, &tf, path) == 5) { wt_fp = fopen(path, "w"); wt_lo = (uint32_t)lo; wt_hi = (uint32_t)hi; wt_left = (long)mx; wt_from = (int64_t)tf; } }
+  }
+  uint32_t pa = a & 0x3FFFFF;                       /* a RAM principal se espelha de 4 em 4 MB: compara o endereço físico */
+  if (!wt_fp || wt_left <= 0 || pa < (wt_lo & 0x3FFFFF) || pa >= (wt_hi & 0x3FFFFF)) return;
+  const Cpu *c = cpu ? &n->c7 : &n->c9;
+  if (c->time < wt_from) return;
+  wt_left--;
+  fprintf(wt_fp, "%d t=%lld pc=%08X lr=%08X a=%08X v=%08X s=%d" "\n", cpu, (long long)c->time, c->pc, c->r[14], a, v, size);
+  fflush(wt_fp);
+}
+#define WATCH_W(n, cpu, a, v, size) watch_w(n, cpu, a, v, size)
+static void watch_w7(NDS *n, uint32_t a, uint32_t v, int size) {
+  const char *e = getenv("POKE_WATCH7"); static FILE *fp; static int tried; static uint32_t lo, hi; static long left;
+  if (!tried) { tried = 1; char path[300] = ""; unsigned long long l = 0, h = 0, mx = 0; if (e && sscanf(e, "%llx:%llx:%llu:%299s", &l, &h, &mx, path) == 4) { fp = fopen(path, "w"); lo = (uint32_t)l; hi = (uint32_t)h; left = (long)mx; } }
+  if (!fp || left <= 0 || a < lo || a >= hi) return;
+  left--; fprintf(fp, "t=%lld pc=%08X lr=%08X a=%08X v=%08X s=%d" "\n", (long long)n->c7.time, n->c7.pc, n->c7.r[14], a, v, size); fflush(fp);
+}
+#define WATCH_W7(n, a, v, size) watch_w7(n, a, v, size)
+static void watch_io9(NDS *n, uint32_t a, uint32_t v, int size) {
+  const char *e = getenv("POKE_WATCHIO"); static FILE *fp; static int tried; static uint32_t lo, hi; static long left; static int64_t from;
+  if (!tried) { tried = 1; char path[300] = ""; unsigned long long l = 0, h = 0, mx = 0, tf = 0; if (e && sscanf(e, "%llx:%llx:%llu:%llu:%299s", &l, &h, &mx, &tf, path) == 5) { fp = fopen(path, "w"); lo = (uint32_t)l; hi = (uint32_t)h; left = (long)mx; from = (int64_t)tf; } }
+  if (!fp || left <= 0 || a < lo || a >= hi || n->c9.time < from) return;
+  left--; fprintf(fp, "t=%lld pc=%08X lr=%08X a=%08X v=%08X s=%d" "\n", (long long)n->c9.time, n->c9.pc, n->c9.r[14], a, v, size); fflush(fp);
+}
+#define WATCH_IO9(n, a, v, size) watch_io9(n, a, v, size)
+/* Experimento (só com -DPOKE_TRACE): POKE_FORCE7="endereço_hex:de:para" troca por `para` o valor `de` de toda escrita de 32 bits do ARM7 nesse endereço da RAM principal (comparado pelo endereço físico). */
+static uint32_t force7(uint32_t a, uint32_t v, int size) {
+  static int tried, on; static uint32_t fa, fde, fpara;
+  if (!tried) { tried = 1; const char *e = getenv("POKE_FORCE7"); unsigned long long x = 0, y = 0, z = 0; if (e && sscanf(e, "%llx:%llu:%llu", &x, &y, &z) == 3) { fa = (uint32_t)x & 0x3FFFFF; fde = (uint32_t)y; fpara = (uint32_t)z; on = 1; } }
+  if (on && size == 4 && (a & 0x3FFFFF) == fa && v == fde) return fpara;
+  return v;
+}
+#define FORCE7(a, v, size) force7(a, v, size)
+#else
+#define FORCE7(a, v, size) (v)
+#define WATCH_W(n, cpu, a, v, size) ((void)0)
+#define WATCH_W7(n, a, v, size) ((void)0)
+#define WATCH_IO9(n, a, v, size) ((void)0)
+#endif
+
 static void mem9_write(NDS *n, uint32_t a, uint32_t v, int size) {
   switch (a >> 24) {
-  case 2: ST(&n->ram[a & 0x3FFFFF], v, size); break;
+  case 2: WATCH_W(n, 0, a, v, size); ST(&n->ram[a & 0x3FFFFF], v, size); break;
   case 3: { uint8_t *p = wram9_ptr(n, a); if (p) ST(p, v, size); break; }
-  case 4: io9_write(n, a, v, size); break;
+  case 4: WATCH_IO9(n, a, v, size); io9_write(n, a, v, size); break;
   case 5: if (size > 1) ST(&n->pal[a & 0x7FF], v, size); break;
   case 6: vram9_write(n, a, v, size); break;
   case 7: if (size > 1) ST(&n->oam[a & 0x7FF], v, size); break;
@@ -625,8 +683,8 @@ static uint32_t mem7_read(NDS *n, uint32_t a, int size) {
 
 static void mem7_write(NDS *n, uint32_t a, uint32_t v, int size) {
   switch (a >> 24) {
-  case 2: ST(&n->ram[a & 0x3FFFFF], v, size); break;
-  case 3: ST(wram7_ptr(n, a), v, size); break;
+  case 2: v = FORCE7(a, v, size); WATCH_W(n, 1, a, v, size); ST(&n->ram[a & 0x3FFFFF], v, size); break;
+  case 3: WATCH_W7(n, a, v, size); ST(wram7_ptr(n, a), v, size); break;
   case 4: io7_write(n, a, v, size); break;
   case 6: { uint8_t *p = page_ptr(n->pg_arm7, a & 0x3FFFF); if (p) ST(p, v, size); break; }
   default: break;

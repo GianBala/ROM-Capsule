@@ -4,6 +4,8 @@
 #include <stdint.h>
 
 #include "clock.h"
+#include "wifi_mac.h"
+#include "dslink.h"
 
 /* Tempo do emulador: ciclos do ARM9 (67,03 MHz). O barramento e o ARM7 andam a metade disso (33,51 MHz). */
 enum { GX_RING = 8192 }; /* entradas da fila de tempo da FIFO de geometria (potência de 2) */
@@ -110,6 +112,15 @@ typedef struct {
   uint8_t bb[0x100];              /* chip de banda base */
   uint32_t rf[0x40];              /* chip de rádio */
   uint16_t random;
+  int tstate;                     /* estado do transceptor (wifi.c, WS_*; 0 = recém-ligado) */
+  int64_t t_ready;                /* ciclo do ARM9 em que o transceptor que está ligando fica pronto */
+  uint64_t us_base;               /* contador de µs (W_US_COUNT): valia us_base no ciclo cyc_base; só anda com o relógio do chip e W_US_COUNTCNT.0 (ficha 3.b) */
+  int64_t cyc_base;
+  uint64_t last_ms;               /* (contador >> 10) já processado: a virada de "ms" do chip (1.024 µs) */
+  uint64_t irq15_at;              /* µs do contador em que a IRQ15 está agendada (0 = nenhuma) */
+  bool block14;                   /* W_US_COMPARE0.0: bloqueia a IRQ14 vinda de W_BEACON_COUNT até o comparador bater */
+  int64_t cmd_us, cmd_cyc;        /* W_CMD_COUNT: µs restantes no ciclo cmd_cyc */
+  WifiMac mac;                    /* transmissão, recepção, MP e beacon (wifi_mac.c) */
 } Wifi;
 
 /* pixel de camada do 2D (0 = transparente; senão OP | cor de 6 bits por canal) e o de um objeto na linha pré-desenhada */
@@ -221,6 +232,8 @@ typedef struct NDS {
   char warn[2400];                 /* aviso para o usuário que a casca mostra e apaga (erro de gravação do save, arquivo de save de tamanho inesperado, ROM recusada) */
   ClockCfg clock;                 /* relógio do console: do PC ou um horário específico que segue andando (clock.h) */
   int64_t clock_now;              /* se diferente de zero, é o "agora" (segundos desde 1970) em vez de time(): só os testes usam */
+  bool clock_emu;                 /* o "agora" anda com o tempo emulado (POKE_CLOCK_EMU=1, só sem janela): duas execuções da mesma cena saem iguais (F0.3 do plano da conexão) */
+  int64_t clock_emu_base;         /* segundos desde 1970 no instante 0 do tempo emulado */
   uint8_t profile;                /* perfil 1 a 4: muda o último byte do endereço MAC do aparelho (0 vale 1) */
   /* ---- entrada ---- */
   uint16_t keys;
@@ -247,6 +260,7 @@ typedef struct NDS {
   /* ---- vídeo ---- */
   int line;                       /* VCOUNT */
   int64_t line_start;
+  int vcount_next;                /* VCOUNT escrito por um dos processadores: o número da linha seguinte (o valor escrito + 1; 0 = nenhum, assim o motor zerado não tem escrita pendente); o jogo usa para alinhar o vídeo de dois aparelhos ligados (Wi-Fi, ficha 3.j) */
   bool frame_ready;
   bool skip_draw;   /* o quadro que vai rodar não será apresentado (nds_set_draw): o 2D só mantém o estado */
   bool defer_3d;    /* nds_set_draw está em uso: o 3D só é renderizado no VBlank que antecede um quadro desenhado (next_draw); sem ele g3_vblank renderiza sempre */
@@ -314,6 +328,14 @@ typedef struct NDS {
   Spu spu;
   /* ---- diversos ---- */
   Wifi wifi;
+  /* conexão com outro DS (dslink.h, wifi_ar.c): desligada (link.enabled = false) até o --link ou o menu */
+  DsLink link;
+  bool link_waiting;   /* o par ainda não chegou ao tempo que a janela permite: nds_run_frame voltou no meio do quadro */
+  bool link_mac_sent;  /* o MAC já foi para o par nesta conexão */
+  uint64_t link_poll_tick; /* sem par, tenta conectar no máximo uma vez a cada 2^20 ciclos */
+#ifdef DS_LINK_ENSAIO
+  void *ensaio;        /* F0.7: medida do custo do lockstep (link_ensaio.c); só existe nos executáveis de medida */
+#endif
 } NDS;
 
 /* mem.c */
@@ -342,6 +364,7 @@ uint32_t nds_fetch32(Cpu *c, uint32_t a);
 uint32_t nds_fetch16(Cpu *c, uint32_t a);
 /* sys.c */
 void nds_run_frame(NDS *n);
+void nds_ev_line(NDS *n, int64_t when);   /* sys.c: o começo de uma linha de vídeo (o motor chama pela agenda; o teste do VCOUNT, direto) */
 /* Antes de nds_run_frame: on = false: o quadro não será apresentado (o turbo só mostra o que o monitor mostraria), então não precisa compor a imagem; next: o seguinte será
  * (o 3D dele é renderizado no VBlank deste, no mesmo instante de sempre, antes do DMA de VBlank). O resultado do jogo não muda: o 2D guarda o estado que o desenho deixa
  * (janelas, pontos de referência) e o 3D que ninguém verá não é renderizado. */
@@ -425,6 +448,29 @@ void g3_statecap_dump(NDS *n, FILE *f); /* só para a validação contra a refer
 #endif
 /* spu.c */
 void wifi_reset(NDS *n);
+void wifi_power_changed(NDS *n, uint16_t old_powcnt2); /* chamado depois de escrever POWCNT2: o relógio do chip anda ou para; old_powcnt2 = o valor de antes */
+void wifi_event(NDS *n, int64_t when);
+void wifi_resched(NDS *n, int64_t agora);                 /* recalcula o EV_WIFI (o menor dos instantes pendentes do chip) */
+void wifi_tr_state(Wifi *w, int st);                      /* wifi.c: o estado do transceptor e os registradores que o mostram */
+void wifi_mac_kick(NDS *n, int64_t agora);                /* wifi_mac.c: começa a próxima transmissão pendente, se o transceptor estiver livre */
+void wifi_mac_event(NDS *n, int64_t quando);              /* wifi_mac.c: as fases da transmissão em curso */
+int64_t wifi_mac_next(const Wifi *w);                     /* wifi_mac.c: o próximo instante do MAC (INT64_MAX = nenhum) */
+void wifi_air_set(NDS *n, WifiAirTx tx, void *ctx);       /* liga a saída do ar (NULL = o quadro some) */
+void wifi_mac_beacon(NDS *n, int64_t t);                  /* wifi_mac.c: a IRQ14 saiu em t; se W_TXBUF_BEACON.15, o beacon começa (ou espera o transceptor ficar livre) */
+uint16_t wifi_cmd_count(const NDS *n);                    /* wifi.c: W_CMD_COUNT, em passos de 10 µs, no tempo do ARM7 */
+uint16_t wifi_cmd_count_at(const NDS *n, int64_t t);      /* wifi.c: W_CMD_COUNT no ciclo t do ARM9 */
+uint64_t wifi_us_get(const NDS *n, int64_t t);            /* wifi.c: o contador de µs (W_US_COUNT) no ciclo t */
+void wifi_us_set(NDS *n, uint64_t us, int64_t at);        /* wifi.c: acerta o contador de µs */
+uint8_t wifi_channel(const NDS *n);                       /* wifi.c: o canal deduzido do que a WM programou no rádio (1 a 14; 0 = desconhecido, nada vai ao ar nem se ouve) */
+void wifi_air_rx(NDS *n, const WifiAirFrame *f);          /* o ar entrega ao chip um quadro de outro aparelho (o chip decide em t0 + preâmbulo se o ouve) */
+void wifi_raise(NDS *n, uint16_t bits); /* liga bits de W_IF e levanta a linha IRQ_WIFI do ARM7 na borda de (W_IF & W_IE): passo 2 da ficha do chip */
+/* F0.5 (docs/plano-conexao-ds-2026-11-17.md): inventário do uso do Wi-Fi pelos jogos; só com POKE_WIFI_LOG=1 (g_wifilog vale depois de wifi_reset). */
+extern bool g_wifilog;
+void wifi_log_swi(int cpu, int num);
+void wifi_log_io_write(int cpu, uint32_t off, int size);
+void wifi_log_dump(NDS *n);
+void wifi_logf(const NDS *n, int64_t t, const char *fmt, ...);   /* POKE_WIFI_LOG=1: uma linha de depuração do chip */
+void wifi_log_air(const NDS *n, char dir, int64_t t, int ch, int rate, int kind, const uint8_t *d, unsigned len, int code);   /* POKE_WIFI_LOG=1: o tráfego do ar */
 uint16_t wifi_read(NDS *n, uint32_t a);
 void wifi_write(NDS *n, uint32_t a, uint16_t v);
 
@@ -434,4 +480,4 @@ uint32_t spu_read(NDS *n, uint32_t off, int size);
 void spu_write(NDS *n, uint32_t off, uint32_t v, int size);
 
 /* ids dos eventos */
-enum { EV_LINE, EV_HBLANK, EV_TIMER9, EV_TIMER7 = EV_TIMER9 + 4, EV_SPU = EV_TIMER7 + 4, EV_CART, EV_GX, EV_SPI, EV_AUXSPI, EV_COUNT };
+enum { EV_LINE, EV_HBLANK, EV_TIMER9, EV_TIMER7 = EV_TIMER9 + 4, EV_SPU = EV_TIMER7 + 4, EV_CART, EV_GX, EV_SPI, EV_AUXSPI, EV_WIFI, EV_COUNT };

@@ -1,5 +1,6 @@
 #include <SDL.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,6 +14,12 @@
 #include "nds.h"
 #include "iotrace.h"
 #include "statecap.h"
+#include "wifi_ar.h"
+#ifdef DS_LINK_ENSAIO /* F0.7: medida do custo do lockstep (link_ensaio.h); só nos executáveis de medida */
+#include "link_ensaio.h"
+static Ensaio g_ens;
+static unsigned long long g_ens_w;
+#endif
 #include "pace.h"
 #include "romsrc.h"
 #include "resample.h"
@@ -43,6 +50,19 @@ static void write_ppm(const NDS *g, const char *path) {
 typedef struct { int frame, hold; uint16_t mask; } Press;
 typedef struct { int frame, hold, x, y; } Touch;
 typedef struct { int frame; const char *path; } Shot;
+typedef struct { int frame; uint32_t addr, size; const char *path; } Dump; /* --dump FRAME:ENDERECO:TAMANHO:ARQUIVO (F0.11 do plano da conexao do DS): bytes lidos pelo barramento do ARM9 */
+static Dump g_dump[16]; static int g_ndump;
+
+/* Despeja a memoria no fim do quadro f (so sem janela). Le pelo barramento do ARM9 byte a byte; faixas fora da RAM leem o que o barramento devolver. */
+static void do_dumps(NDS *g, int f) {
+  for (int i = 0; i < g_ndump; i++) {
+    if (g_dump[i].frame != f) continue;
+    FILE *fp = fopen(g_dump[i].path, "wb");
+    if (!fp) { fprintf(stderr, "--dump: nao abriu %s\n", g_dump[i].path); continue; }
+    for (uint32_t k = 0; k < g_dump[i].size; k++) fputc((int)(bus9_rd8(g, g_dump[i].addr + k) & 0xFF), fp);
+    fclose(fp);
+  }
+}
 
 /* --press também vale na janela (para testar o turbo, o salvamento e o ritmo com jogos de verdade): o aperto vale pelo quadro do jogo, não pelo relógio, então sai igual em qualquer velocidade. */
 static Press *g_press;
@@ -54,12 +74,25 @@ static uint16_t scripted_keys(unsigned long frame) {
 }
 
 static bool g_dead; /* o reinício não conseguiu carregar de novo: o motor está vazio e ninguém deve liberá-lo outra vez */
+
+/* Conexão com outro DS da mesma geração (dslink.h, wifi_ar.c; plano da conexão do DS, seção 4). Item "Sem fio local" no menu (settings: link=on|off, desligada de início);
+ * --link / --no-link mandam mais que o menu e o arquivo; --link-sock CAMINHO: outro ponto de encontro (testes). */
+static int g_link_cli = -1; /* -1 = segue o menu e o arquivo; 0 = --no-link; 1 = --link */
+static bool g_link_want;    /* o que o menu/arquivo pedem (vale quando g_link_cli = -1); o reinício do jogo refaz a conexão com isto */
+static char g_link_sock[108];
+static void link_setup(NDS *g) { nds_link_init(g, GAME_GEN, GAME_NAME, GAME_LINK_WINDOW, g_link_sock, g_link_cli >= 0 ? g_link_cli == 1 : g_link_want); }
 static bool restart_machine(NDS *g, const char *rom, const char *sav, ClockCfg *applied, const ClockCfg *want);
 
+static const char *g_remote_dir; /* --remote DIR (só com --headless): o motor obedece a comandos de DIR/cmd.txt (remote_loop) */
 static int g_draw_every; /* --draw-every N (só com --headless): compõe a imagem de 1 quadro a cada N, e dos quadros de --shot; os outros só mantêm o estado (para testar o turbo) */
 
 static int headless(NDS *g, int frames, Press *p, int np, Touch *t, int nt, Shot *s, int ns, const char *rom, const char *sav, int restart_at) {
   uint16_t keys = 0;
+  if (g->link.enabled && !nds_link_wait_peer(g, 10000)) fprintf(stderr, "link: nenhum outro jogo em 10 s, segue sozinho\n"); /* os dois começam juntos no quadro 0 */
+#ifdef DS_LINK_ENSAIO
+  double ens_t0 = 0;
+  if (g->ensaio) { if (!ensaio_wait_peer(g, 10000)) fprintf(stderr, "ensaio: nenhum par em 10 s, segue sozinho\n"); ens_t0 = ensaio_now_ms(); }
+#endif
   for (int f = 0; f < frames; f++) {
     if (f == restart_at) { /* --restart: o mesmo reinício do item "Reiniciar o jogo" do menu, para testar sem janela */
       ClockCfg pc = {false, 0}, want = g_clock_cli ? (ClockCfg){true, clock_offset_for(g_clock_cli_target, (int64_t)time(NULL))} : pc;
@@ -81,11 +114,174 @@ static int headless(NDS *g, int frames, Press *p, int np, Touch *t, int nt, Shot
       nds_set_draw(g, d, d2);
     }
     nds_run_frame(g);
+    if (g->link.enabled) { /* conexão no modo sem janela (testes): enquanto o par não chega ao tempo permitido, espera e continua o mesmo quadro */
+      nds_link_poll(g);
+      for (int tries = 0; g->link_waiting && tries < 20000; tries++) { nds_link_wait(g); nds_run_frame(g); }
+      if (g->link.notice_new) { fprintf(stderr, "link: %s\n", g->link.notice); g->link.notice_new = false; }
+    }
+#ifdef DS_LINK_ENSAIO
+    while (g->link_waiting) { ensaio_wait(g); nds_run_frame(g); } /* no limite do par: espera e continua o mesmo quadro */
+#endif
     if (g->reset_requested) { fprintf(stderr, "o jogo pediu reinício no quadro %d (sem janela, segue com o estado atual)\n", f); g->reset_requested = false; }
     g->spu.nbuf = 0;
     for (int i = 0; i < ns; i++) if (f == s[i].frame) write_ppm(g, s[i].path);
+    do_dumps(g, f);
   }
+#ifdef DS_LINK_ENSAIO
+  if (g->ensaio) ensaio_report(g, frames, ensaio_now_ms() - ens_t0);
+#endif
+  if (g_wifilog) wifi_log_dump(g); /* F0.5: inventário do Wi-Fi (POKE_WIFI_LOG=1) */
   fprintf(stderr, "ran %d frames, arm9 pc=%08X arm7 pc=%08X undefined=%d/%d\n", frames, g->c9.pc, g->c7.pc, g->c9.undefined_count, g->c7.undefined_count);
+  if (g->link.enabled && getenv("POKE_LINK_DEBUG")) fprintf(stderr, "link: now=%lld peer_t=%llu base=%llu state=%d\n", (long long)g->now, (unsigned long long)g->link.peer_t, (unsigned long long)g->link.base, (int)g->link.state);
+  return 0;
+}
+
+/* Modo remoto (testes, só com --headless): em vez de um roteiro fixo, o motor lê comandos de DIR/cmd.txt, um por linha, e responde em DIR/out.txt. Serve para dirigir um jogo, ou os dois de um par
+ * conectado, passo a passo e ao vivo (olhando a tela entre os comandos). Cada linha é "ID comando argumentos": "run N" (roda N quadros), "key NOME HOLD" (aperta o botão por HOLD quadros a partir de
+ * agora), "tap X Y HOLD" (toque na tela de baixo), "shot ARQUIVO.ppm" (grava a imagem do último quadro rodado), "save" (grava o save no disco), "info", "quit". A resposta é "ID ok f=QUADRO ...".
+ * A execução é a mesma do modo com roteiro (nada depende do relógio do PC), então uma sequência de comandos se repete igual. */
+typedef struct { uint16_t mask; unsigned long until; } RemoteHold;
+
+static bool remote_poll(const char *path, long *off, char *line, size_t n) {
+  FILE *f = fopen(path, "rb");
+  if (!f) return false;
+  bool ok = false;
+  if (fseek(f, *off, SEEK_SET) == 0 && fgets(line, (int)n, f)) {
+    size_t l = strlen(line);
+    if (l && line[l - 1] == '\n') { *off += (long)l; ok = true; }
+  }
+  fclose(f);
+  return ok;
+}
+
+static void remote_reply(const char *path, const char *fmt, ...) {
+  FILE *f = fopen(path, "ab");
+  if (!f) return;
+  va_list ap;
+  va_start(ap, fmt);
+  vfprintf(f, fmt, ap);
+  va_end(ap);
+  fputc(10, f);
+  fclose(f);
+}
+
+static int remote_loop(NDS *g, const char *dir) {
+  char cmdp[600], outp[600], line[512];
+  snprintf(cmdp, sizeof cmdp, "%s/cmd.txt", dir);
+  snprintf(outp, sizeof outp, "%s/out.txt", dir);
+  long off = 0;
+  unsigned long frame = 0;
+  RemoteHold hold[16];
+  int nh = 0;
+  unsigned long touch_until = 0;
+  int tx = 0, ty = 0;
+  if (g->link.enabled && !nds_link_wait_peer(g, 20000)) fprintf(stderr, "link: nenhum outro jogo em 20 s, segue sozinho\n");
+  remote_reply(outp, "0 pronto");
+  for (;;) {
+    if (!remote_poll(cmdp, &off, line, sizeof line)) {
+      /* Ocioso entre dois comandos (quem dirige pode levar segundos): avisa o par que está parado (como o menu aberto), para ele não contar o tempo limite e derrubar a conexão, e
+       * continua atendendo o socket (aceita, lê, nota o fechamento do outro lado). */
+      if (g->link.enabled) { dslink_set_paused(&g->link, true, (uint64_t)g->now); nds_link_poll(g); }
+      SDL_Delay(2);
+      continue;
+    }
+    char cmd[32] = "", a1[300] = "";
+    unsigned id = 0;
+    int c = 0, b = 0, h = 0;
+    unsigned long n = 0;
+    if (sscanf(line, "%u %31s %299s", &id, cmd, a1) < 2) continue;
+    if (!strcmp(cmd, "quit")) { remote_reply(outp, "%u ok f=%lu", id, frame); break; }
+    if (!strcmp(cmd, "run")) {
+      n = strtoul(a1, NULL, 10);
+      if (g->link.enabled) dslink_set_paused(&g->link, false, (uint64_t)g->now); /* volta a andar com o par (no-op se já andava) */
+      for (unsigned long i = 0; i < n; i++) {
+        uint16_t keys = 0;
+        for (int k = 0; k < nh; k++) if (frame < hold[k].until) keys |= hold[k].mask;
+        nds_set_keys(g, keys);
+        if (frame < touch_until) nds_set_touch(g, true, tx, ty); else nds_set_touch(g, false, 0, 0);
+        nds_set_draw(g, i + 1 == n, i + 2 == n); /* só o último quadro (e o 3D do anterior) é composto: o resto só mantém o estado */
+        nds_run_frame(g);
+        if (g->link.enabled) {
+          nds_link_poll(g);
+          for (int tries = 0; g->link_waiting && tries < 200000; tries++) { nds_link_wait(g); nds_run_frame(g); }
+          if (g->link.notice_new) { fprintf(stderr, "link: %s\n", g->link.notice); g->link.notice_new = false; }
+        }
+        if (g->reset_requested) { fprintf(stderr, "o jogo pediu reinício no quadro %lu (segue com o estado atual)\n", frame); g->reset_requested = false; }
+        g->spu.nbuf = 0;
+        frame++;
+      }
+      remote_reply(outp, "%u ok f=%lu", id, frame);
+    } else if (!strcmp(cmd, "key")) {
+      uint16_t m = button_by_name(a1);
+      if (sscanf(line, "%u %31s %299s %d", &id, cmd, a1, &h) < 4) h = 4;
+      if (!m) { remote_reply(outp, "%u erro botao=%s", id, a1); continue; }
+      int slot = -1;
+      for (int k = 0; k < nh; k++) if (hold[k].mask == m) slot = k;
+      if (slot < 0) { if (nh < 16) slot = nh++; else slot = 0; }
+      hold[slot].mask = m; hold[slot].until = frame + (unsigned long)h;
+      remote_reply(outp, "%u ok f=%lu", id, frame);
+    } else if (!strcmp(cmd, "tap")) {
+      if (sscanf(line, "%u %31s %d %d %d", &id, cmd, &c, &b, &h) < 5) h = 8;
+      tx = c; ty = b; touch_until = frame + (unsigned long)h;
+      remote_reply(outp, "%u ok f=%lu", id, frame);
+    } else if (!strcmp(cmd, "shot")) {
+      write_ppm(g, a1);
+      remote_reply(outp, "%u ok f=%lu", id, frame);
+    } else if (!strcmp(cmd, "save")) {
+      nds_save(g);
+      remote_reply(outp, "%u ok f=%lu", id, frame);
+    } else if (!strcmp(cmd, "info")) {
+      remote_reply(outp, "%u ok f=%lu now=%lld arm9=%08X arm7=%08X link=%d pow=%04X", id, frame, (long long)g->now, g->c9.pc, g->c7.pc, (int)g->link.state, (unsigned)g->powcnt1);
+    } else if (!strcmp(cmd, "dump")) { /* dump CPU ENDERECO TAMANHO ARQUIVO (CPU 9 ou 7; endereço e tamanho em decimal ou 0x...) */
+      int cpu = 9;
+      char addr_s[40] = "", size_s[40] = "", path[300] = "";
+      if (sscanf(line, "%u %*s %d %39s %39s %299s", &id, &cpu, addr_s, size_s, path) < 5) { remote_reply(outp, "%u erro dump", id); continue; }
+      uint32_t addr = (uint32_t)strtoull(addr_s, NULL, 0), size = (uint32_t)strtoull(size_s, NULL, 0);
+      FILE *fp = size && size <= (64u << 20) ? fopen(path, "wb") : NULL;
+      if (!fp) { remote_reply(outp, "%u erro dump nao abriu %s", id, path); continue; }
+      for (uint32_t k = 0; k < size; k++) fputc((int)((cpu == 7 ? bus7_rd8(g, addr + k) : bus9_rd8(g, addr + k)) & 0xFF), fp);
+      fclose(fp);
+      remote_reply(outp, "%u ok dump %u bytes", id, (unsigned)size);
+#ifdef POKE_TRACE
+    } else if (!strcmp(cmd, "trace")) { /* trace CPU N ARQUIVO: nas próximas N instruções do núcleo (com a máquina inteira rodando), grava pc/cpsr/r0/r1 em binário (4 palavras de 32 bits por instrução) */
+      extern FILE *g_tr_file; extern int g_tr_cpu; extern long g_tr_left;
+      int cpu = 9, cnt = 0;
+      char path[300] = "";
+      if (sscanf(line, "%u %*s %d %d %299s", &id, &cpu, &cnt, path) < 4 || cnt <= 0) { remote_reply(outp, "%u erro trace", id); continue; }
+      if (g_tr_file) fclose(g_tr_file);
+      g_tr_file = fopen(path, "wb"); g_tr_cpu = cpu; g_tr_left = g_tr_file ? cnt : 0;
+      remote_reply(outp, "%u %s trace %d", id, g_tr_file ? "ok" : "erro", cnt);
+#endif
+    } else if (!strcmp(cmd, "step")) { /* step CPU N ARQUIVO: roda N instruções de um núcleo sozinho (sem avançar o resto da máquina) e grava pc, cpsr, instrução e r0-r3 de cada uma (depuração de paradas) */
+      int cpu = 9, cnt = 0;
+      char path[300] = "";
+      if (sscanf(line, "%u %*s %d %d %299s", &id, &cpu, &cnt, path) < 4 || cnt <= 0 || cnt > 1000000) { remote_reply(outp, "%u erro step", id); continue; }
+      FILE *fp = fopen(path, "w");
+      if (!fp) { remote_reply(outp, "%u erro step nao abriu %s", id, path); continue; }
+      Cpu *sc = cpu == 7 ? &g->c7 : &g->c9;
+      for (int k = 0; k < cnt; k++) {
+        bool th = (sc->cpsr >> 5) & 1;
+        uint32_t op = th ? (cpu == 7 ? bus7_rd16(g, sc->pc) : bus9_rd16(g, sc->pc)) : (cpu == 7 ? bus7_rd32(g, sc->pc) : bus9_rd32(g, sc->pc));
+        fprintf(fp, "%08X %08X %s %08X r0=%08X r1=%08X r2=%08X r3=%08X h=%d\n", sc->pc, sc->cpsr, th ? "T" : "A", op, sc->r[0], sc->r[1], sc->r[2], sc->r[3], sc->halted);
+        cpu_run(sc, sc->time + 1);
+      }
+      fclose(fp);
+      remote_reply(outp, "%u ok step %d pc=%08X cpsr=%08X", id, cnt, sc->pc, sc->cpsr);
+    } else if (!strcmp(cmd, "regs")) { /* r0 a r12, sp, lr, pc, cpsr dos dois núcleos (depuração de paradas) */
+      char b9[400], b7[400];
+      int n9 = 0, n7 = 0;
+      for (int k = 0; k < 15; k++) { n9 += snprintf(b9 + n9, sizeof b9 - (size_t)n9, "%08X ", g->c9.r[k]); n7 += snprintf(b7 + n7, sizeof b7 - (size_t)n7, "%08X ", g->c7.r[k]); }
+      remote_reply(outp, "%u ok a9=%spc=%08X cpsr=%08X a7=%spc=%08X cpsr=%08X | st9 halted=%d irq=%d t=%lld ie=%08X if=%08X ime=%u | st7 halted=%d irq=%d t=%lld ie=%08X if=%08X ime=%u | now=%lld gx fifo=%d cnt=%u halted=%d free=%lld",
+                   id, b9, g->c9.pc, g->c9.cpsr, b7, g->c7.pc, g->c7.cpsr,
+                   g->c9.halted, g->c9.irq_line, (long long)g->c9.time, g->ie[0], g->iflag[0], (unsigned)g->ime[0],
+                   g->c7.halted, g->c7.irq_line, (long long)g->c7.time, g->ie[1], g->iflag[1], (unsigned)g->ime[1],
+                   (long long)g->now, (int)g->g3.gx_fifo, (unsigned)g->g3.gx_cnt, g->g3.gx_halted, (long long)g->g3.gx_free);
+    } else {
+      remote_reply(outp, "%u erro comando=%s", id, cmd);
+    }
+  }
+  if (g_wifilog) wifi_log_dump(g);
+  fprintf(stderr, "remote: %lu quadros, arm9 pc=%08X arm7 pc=%08X\n", frame, g->c9.pc, g->c7.pc);
   return 0;
 }
 
@@ -129,10 +325,12 @@ RomRange g_rom_range; /* --rom-offset e --rom-size: a ROM é essa faixa do arqui
  * e refaz o relógio. false = não carregou de novo: o motor ficou como depois de uma carga que falhou (sem nada a liberar), então quem chamou encerra sem tocar nele (g_dead). */
 static bool restart_machine(NDS *g, const char *rom, const char *sav, ClockCfg *applied, const ClockCfg *want) {
   nds_save(g);
+  nds_link_close(g);
   nds_free(g);
   if (!nds_load_profile_at(g, rom, g_rom_range.offset, g_rom_range.size, sav, g_profile)) { warn_message(g->warn); g_dead = true; return false; }
   clock_engine_apply(g, applied, want); /* o motor novo começa sem o relógio do menu */
   *applied = *want;
+  link_setup(g);
   return true;
 }
 
@@ -154,6 +352,20 @@ static void apply_size(SDL_Window *win, int layout, bool swap, int scale) {
   SDL_SetWindowSize(win, lw * scale, lh * scale);
 }
 
+/* Título da janela com o estado da conexão e um aviso de 3 s no canto (conectou, desconectou, esperando o outro jogo). */
+static void link_overlay(SDL_Window *win, SDL_Renderer *ren, const Menu *menu, bool menu_ok, DsLink *lk, int w, int h) {
+  static char last_title[160], notice[96];
+  static Uint32 until;
+  char st[80], title[160];
+  if (lk->enabled) snprintf(title, sizeof title, "%s - %s", window_title(), dslink_status(lk, st, sizeof st));
+  else snprintf(title, sizeof title, "%s", window_title());
+  if (strcmp(title, last_title)) { snprintf(last_title, sizeof last_title, "%s", title); SDL_SetWindowTitle(win, title); }
+  if (lk->notice_new) { snprintf(notice, sizeof notice, "%s", lk->notice); lk->notice_new = false; until = SDL_GetTicks() + 3000; }
+  if (!menu_ok) return;
+  if (lk->state == DSLINK_CONNECTED && lk->peer_paused) hud_draw(ren, menu, "Aguardando o outro jogo (menu aberto)", w, h);
+  else if (SDL_GetTicks() < until) hud_draw(ren, menu, notice, w, h);
+}
+
 static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int max_frames, const char *config_arg) {
   /* ID da janela (antes do SDL_Init, que é quando o SDL lê isso) = pokemon-<jogo>.desktop, para a barra de tarefas achar o ícone */
   SDL_setenv("SDL_VIDEO_WAYLAND_WMCLASS", GAME_ID, 0);
@@ -166,6 +378,8 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
   Settings cfg;
   settings_defaults(&cfg);
   if (cfg_path) settings_load(&cfg, cfg_path);
+  g_link_want = cfg.link;
+  if (g_link_cli < 0 && cfg.link && !g->link.enabled) dslink_enable(&g->link, true); /* o arquivo de configurações pede a conexão ligada */
   ClockCfg applied = cfg.clock; /* o relógio que o motor está usando */
   if (g_clock_cli) { /* --clock vale só nesta sessão: o arquivo continua com o que estava */
     cfg.clock_keep = cfg.clock;
@@ -203,6 +417,8 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
   bool menu_ok = menu_init(&menu, ren);
   menu.clock_mode = clock_menu_mode(g);
   menu.restart_visible = true;
+  menu.link_visible = true;
+  menu.link_label = "Sem fio local";
   menu.clock_note = clock_menu_note();
   if (!menu_ok) fprintf(stderr, "menu desativado: %s\n", SDL_GetError());
 
@@ -218,6 +434,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
   Uint32 started = SDL_GetTicks();
   while (running) {
     warn_message(g->warn);
+    if (g->link.enabled) nds_link_poll(g);
     int ww, wh, winw, winh;
     SDL_GetRendererOutputSize(ren, &ww, &wh);
     SDL_GetWindowSize(win, &winw, &winh);
@@ -245,6 +462,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
         menu.volume_changed = false;
         if (cfg.layout != last_layout || cfg.swap != last_swap) { apply_size(win, cfg.layout, cfg.swap, auto_scale(cfg.layout, cfg.swap)); last_layout = cfg.layout; last_swap = cfg.swap; }
         if (r == MR_CLOCK) { clock_engine_apply(g, &applied, &cfg.clock); applied = cfg.clock; }
+        if (r == MR_LINK) { g_link_want = cfg.link; dslink_enable(&g->link, g_link_cli >= 0 ? g_link_cli == 1 : cfg.link); }   /* o item "Sem fio local" liga ou desliga; --link/--no-link mandam mais que o menu */
         if (r == MR_QUIT) running = false;
         if (r == MR_RESTART) {
           if (!restart_machine(g, rom, sav, &applied, &cfg.clock)) running = false;
@@ -258,6 +476,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
           }
         }
         if (r == MR_RESUME) {
+          if (g->link.enabled) dslink_set_paused(&g->link, false, (uint64_t)g->now);
           bool dummy;
           in_menu = false;
           kb = 0; kb_turbo = false; turbo_on = false; turbo_was_down = false; pen.down = false;
@@ -268,6 +487,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
         if (!menu_ok) { running = false; continue; }
         in_menu = true;
         menu_open(&menu);
+        if (g->link.enabled) dslink_set_paused(&g->link, true, (uint64_t)g->now);
         nds_set_keys(g, 0);
         nds_set_touch(g, false, 0, 0);
         pen.down = false;
@@ -323,13 +543,19 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
     }
     nds_set_touch(g, pen.down, pen.x, pen.y);
     turbo_on = turbo_update(cfg.turbo_toggle, kb_turbo || pad_turbo, &turbo_was_down, turbo_on);
-    double spd = speed_factor(&cfg, turbo_on);
+    double spd = dslink_connected(&g->link) ? 1.0 : speed_factor(&cfg, turbo_on); /* conectado, o turbo fica de fora: o outro jogo não acompanharia */
     view_set_vsync(&view, vsync_effective(&cfg) && spd == 1.0); /* o vsync só vale na velocidade normal: fora dela a apresentação é limitada por tempo (pace.h) */
 
     bool draw_after;
     bool draw_now = pace_draw_next(&pace, spd, &draw_after); /* o que o monitor não mostraria nem é composto */
     nds_set_draw(g, draw_now, draw_after);
     nds_run_frame(g);
+    if (g->link_waiting) { /* o par ainda não chegou ao tempo que a janela permite: espera um instante sem contar nem desenhar o quadro */
+      static Uint32 last_draw;
+      nds_link_wait(g);
+      if (SDL_GetTicks() - last_draw > 100) { last_draw = SDL_GetTicks(); draw_screens(&view, tex, g, &cfg, &rect); link_overlay(win, ren, &menu, menu_ok, &g->link, ww, wh); SDL_RenderPresent(ren); }
+      continue;
+    }
     if (g->reset_requested) { /* L+R+Start+Select nos jogos: o jogo chama o SoftReset do BIOS, que reinicia o aparelho com o mesmo cartão e save */
       if (!restart_machine(g, rom, sav, &applied, &cfg.clock)) { running = false; continue; }
       kb = 0; kb_turbo = false; pen.down = false; blocked = 0;
@@ -349,6 +575,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
         speed_hud_real(spd, pace_speed(&pace), hud, sizeof hud);
         hud_draw(ren, &menu, hud, ww, wh);
       }
+      link_overlay(win, ren, &menu, menu_ok, &g->link, ww, wh);
       SDL_RenderPresent(ren);
     }
 
@@ -361,6 +588,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
   fprintf(stderr, "[%s] %lu frames in %.1f s = %.2f fps; %s; vsync %s\n", SDL_GetCurrentVideoDriver(), nframes, (SDL_GetTicks() - started) / 1000.0,
           nframes * 1000.0 / (SDL_GetTicks() - started + 1), stats, view.vsync_on ? "ligado" : "desligado");
   pads_close();
+  if (!g_dead) nds_link_close(g);
   menu_free(&menu);
   if (dev) SDL_CloseAudioDevice(dev);
   SDL_FreeCursor(cur_cross);
@@ -382,6 +610,9 @@ static void usage(void) {
           "--clock AAAA-MM-DDTHH:MM: relogio do console so nesta sessao (nao vai para o arquivo; no Game Boy Color muda o contador do save).\n"
           "--draw-every N (so com --headless): compoe a imagem de 1 quadro a cada N (e dos de --shot); os outros so mantem o estado, como o turbo faz (para testar).\n"
           "--restart FRAME (so com --headless): reinicia o jogo nesse quadro, como o item Reiniciar o jogo do menu (para testar).\n"
+          "--dump FRAME:ENDERECO:TAMANHO:ARQUIVO (so com --headless): grava a memoria (lida pelo barramento do ARM9, ex.: 0x02000000) no fim desse quadro (para testar).\n"
+          "--remote DIR (so com --headless): obedece a comandos de DIR/cmd.txt (run N, key BOTAO HOLD, tap X Y HOLD, shot ARQ.ppm, save, info, quit) e responde em DIR/out.txt (para dirigir o jogo ao vivo em testes).\n"
+          "--link / --no-link: liga ou desliga a conexao com outro jogo da mesma geracao (padrao: desligada; ainda sem item no menu); --link-sock CAMINHO: outro ponto de encontro.\n"
           "--vsync / --no-vsync: liga ou desliga o vsync so nesta sessao (padrao: o do menu, Tela e imagem).\n"
           "--speed N|max: roda sempre na velocidade N (0.05 a 1000) ou o mais rapido possivel, so nesta sessao (para medir o turbo).\n"
           "Esc abre o menu (disposicao das telas, remapear teclas/botoes, turbo, volume). F11 = tela cheia.\n"
@@ -427,6 +658,13 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--log-touch")) { log_touch = true; setvbuf(stderr, NULL, _IONBF, 0); } /* o log tem de chegar na hora a quem lê o arquivo ou o cano */
     else if (!strcmp(a, "--vsync")) g_vsync_cli = 1;
     else if (!strcmp(a, "--no-vsync")) g_vsync_cli = 0;
+    else if (!strcmp(a, "--remote") && i + 1 < argc) g_remote_dir = argv[++i];
+    else if (!strcmp(a, "--link")) g_link_cli = 1;
+    else if (!strcmp(a, "--no-link")) g_link_cli = 0;
+    else if (!strcmp(a, "--link-sock") && i + 1 < argc) snprintf(g_link_sock, sizeof g_link_sock, "%s", argv[++i]);
+#ifdef DS_LINK_ENSAIO
+    else if (!strcmp(a, "--link-ensaio") && i + 1 < argc) g_ens_w = strtoull(argv[++i], NULL, 10);
+#endif
     else if (!strcmp(a, "--speed") && i + 1 < argc) { if (!parse_speed_arg(argv[++i])) { fprintf(stderr, "--speed espera um numero de 0.05 a 1000 ou max\n"); return 2; } }
     else if (!strcmp(a, "--press") && i + 1 < argc && np < 4096) {
       char name[16]; int f, h = 5;
@@ -439,6 +677,13 @@ int main(int argc, char **argv) {
       int f, x, y, h = 6;
       if (sscanf(argv[++i], "%d:%d:%d:%d", &f, &x, &y, &h) < 3) { usage(); return 2; }
       touch[nt++] = (Touch){f, h, x, y};
+    } else if (!strcmp(a, "--dump") && i + 1 < argc && g_ndump < 16) { /* FRAME:ENDERECO:TAMANHO:ARQUIVO, endereco e tamanho em decimal ou 0x... */
+      char *arg = argv[++i], *c1 = strchr(arg, ':'), *c2 = c1 ? strchr(c1 + 1, ':') : NULL, *c3 = c2 ? strchr(c2 + 1, ':') : NULL;
+      if (!c3) { usage(); return 2; }
+      *c1 = *c2 = *c3 = 0;
+      unsigned long long sz = strtoull(c2 + 1, NULL, 0);
+      if (sz == 0 || sz > (64u << 20)) { fprintf(stderr, "--dump: tamanho de 1 a 64 MiB\n"); return 2; }
+      g_dump[g_ndump++] = (Dump){atoi(arg), (uint32_t)strtoull(c1 + 1, NULL, 0), (uint32_t)sz, c3 + 1};
     } else if (!strcmp(a, "--shot") && i + 1 < argc && ns < 128) {
       char *arg = argv[++i], *c = strchr(arg, ':');
       if (!c) { usage(); return 2; }
@@ -448,8 +693,11 @@ int main(int argc, char **argv) {
     else { usage(); return 2; }
   }
   if (!rom) { usage(); return 2; }
+  if (g_remote_dir && !hl) { fprintf(stderr, "--remote so vale com --headless\n"); return 2; }
   if (g_draw_every > 1 && !hl) { fprintf(stderr, "--draw-every so vale com --headless"); fputc(10, stderr); return 2; }
   if (restart_at >= 0 && !hl) { fprintf(stderr, "--restart so vale com --headless"); fputc(10, stderr); return 2; }
+  if (restart_at >= 0 && g_link_cli == 1) { fprintf(stderr, "--restart so vale sem --link\n"); return 2; }
+  if (g_ndump && !hl) { fprintf(stderr, "--dump so vale com --headless\n"); return 2; }
 
   char sav_buf[1024];
   if (!sav) {
@@ -467,12 +715,20 @@ int main(int argc, char **argv) {
     if (!(profile = profile_after_busy(profile, profile_auto, hl))) return 1;
   }
   sav = sav_prof;
+  { /* POKE_CLOCK_EMU=1 (só sem janela): o RTC anda com o tempo emulado, e o --clock vale a partir do instante 0 (a mesma base nas duas contas) */
+    const char *ce = getenv("POKE_CLOCK_EMU");
+    if (hl && ce && *ce == '1') { g.clock_emu = true; g.clock_emu_base = (int64_t)time(NULL); }
+  }
   if (hl && g_clock_cli) {
-    ClockCfg pc = {false, 0}, cli = {true, clock_offset_for(g_clock_cli_target, (int64_t)time(NULL))};
+    ClockCfg pc = {false, 0}, cli = {true, clock_offset_for(g_clock_cli_target, g.clock_emu ? g.clock_emu_base : (int64_t)time(NULL))};
     clock_engine_apply(&g, &pc, &cli);
   }
+#ifdef DS_LINK_ENSAIO
+  if (g_ens_w && !ensaio_init(&g, &g_ens, g_ens_w, g_link_sock[0] ? g_link_sock : NULL, profile)) return 1;
+#endif
+  link_setup(&g);
   g_press = press; g_npress = np;
-  int rc = hl ? headless(&g, frames, press, np, touch, nt, shot, ns, rom, sav, restart_at) : window_loop(&g, rom, sav, scale, frames, config);
+  int rc = hl ? (g_remote_dir ? remote_loop(&g, g_remote_dir) : headless(&g, frames, press, np, touch, nt, shot, ns, rom, sav, restart_at)) : window_loop(&g, rom, sav, scale, frames, config);
   if (!g_dead) nds_free(&g); /* depois de um reinício que não carregou, o motor já está vazio */
   return rc;
 }

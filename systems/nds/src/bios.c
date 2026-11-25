@@ -322,6 +322,7 @@ static bool swi_body(Cpu *c, int num, int64_t *t9, int64_t *t7) {
 }
 
 bool bios_swi(Cpu *c, int num) {
+  if (g_wifilog) wifi_log_swi(c->is9 ? 0 : 1, num); /* F0.5: inventário (POKE_WIFI_LOG) */
   int64_t t9 = 200, t7 = 43; /* uma chamada sem corpo no melonDS: entrada, despacho e saída do tratador */
   bool done = swi_body(c, num, &t9, &t7);
   if (c->tmode) bios_add(c, t9, t7);

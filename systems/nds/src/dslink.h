@@ -1,0 +1,77 @@
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* Conexão entre duas janelas do Nintendo DS (docs/plano-conexao-ds-2026-11-17.md, seção 4.3, decisão D10). É o link do DS, separado do common/src/link.c do Game Boy, do Color
+ * e do GBA, que não é tocado: o DS precisa levar quadros do Wi-Fi (centenas de bytes) e o LinkMsg de 64 bytes e a fila de 64 mensagens do link.c não comportam isso.
+ *
+ * O desenho é o do link.c: um socket Unix local (nada de rede) por geração, um único par, passos travados (lockstep): as duas máquinas contam o tempo na mesma unidade
+ * (ciclos do ARM9) a partir do instante da conexão e cada uma só avança enquanto o seu tempo for menor que o último tempo informado pelo par mais a janela W. Um evento do
+ * aparelho (a transmissão de um quadro) demora pelo menos 2W para valer do outro lado, então quem recebe nunca já passou do instante em que o evento precisa valer.
+ *
+ * O que muda: (1) o identificador da mensagem é o próprio ("PKDS"), então um DS nunca conversa com um Game Boy, um Color ou um GBA, nem com um --link-sock comum;
+ * (2) a mensagem tem um cabeçalho fixo de 64 bytes e pode vir seguida de `len` bytes de carga (0 a 4.096): no Linux (SEQPACKET) é um registro só de 64 + len bytes; no
+ * Windows (fluxo) o receptor junta o cabeçalho e depois os `len` bytes; (3) a fila guarda a carga junto de cada evento. */
+
+enum { DSLINK_MAGIC = 0x53444B50 /* "PKDS" */, DSLINK_VERSION = 1 };
+/* tipos de mensagem; a partir de DSLINK_DATA são do aparelho (quadros do Wi-Fi...) e vão para a fila do dispositivo */
+enum { DSLINK_HELLO = 1, DSLINK_TIME, DSLINK_PAUSE, DSLINK_RESUME, DSLINK_BYE, DSLINK_BUSY, DSLINK_DATA = 16 };
+enum { DSLINK_QUEUE = 64, DSLINK_MAX_PAYLOAD = 4096, DSLINK_TIMEOUT_MS = 10000 };
+
+/* O cabeçalho do fio: tamanho fixo de 64 bytes. Só as mensagens do aparelho (DSLINK_DATA em diante) têm carga; as de controle vêm com len = 0, ou a conexão cai. */
+typedef struct {
+  uint32_t magic;
+  uint8_t type, version, pad[2];
+  uint64_t t;           /* tempo do link em que o evento vale (ciclos do ARM9 desde a conexão) */
+  uint32_t a, b, c;     /* argumentos do evento */
+  uint32_t len;         /* bytes de carga depois do cabeçalho: 0 a DSLINK_MAX_PAYLOAD */
+  char text[32];        /* HELLO: nome do jogo; BUSY: nome do jogo do par que já está conectado */
+} DsLinkMsg;
+
+typedef enum { DSLINK_OFF, DSLINK_LISTENING, DSLINK_CONNECTED } DsLinkState;
+
+typedef struct DsLink {
+  DsLinkState state;
+  bool enabled;          /* o usuário ligou a conexão (menu, --link) */
+  bool host;             /* esta janela abriu o ponto de encontro; a que se conectou é a outra */
+  int fd, lfd;           /* par e socket de escuta (-1 = nenhum) */
+  char path[108], gen[16], name[32];
+  int profile;
+  char peer_name[32];
+  int peer_profile;
+  bool hello_sent, peer_hello;
+  uint64_t base;         /* tempo local no instante da conexão: o tempo 0 do link */
+  uint64_t window;       /* W */
+  uint64_t peer_t;       /* último tempo do link informado pelo par */
+  uint64_t sent_t;       /* último tempo que eu informei */
+  bool peer_paused, paused;
+  int64_t last_rx_ms;
+  int64_t retry_ms;      /* quando tentar de novo se nada conectou */
+  struct { DsLinkMsg m; uint8_t data[DSLINK_MAX_PAYLOAD]; } q[DSLINK_QUEUE]; /* eventos do aparelho recebidos, cada um com a sua carga */
+  int qh, qn;
+  char notice[96];       /* aviso para a tela ("Conectado com ...", "Conexão perdida"); a casca mostra e zera */
+  bool notice_new;
+  bool no_net;           /* Windows: o Winsock não iniciou */
+  bool path_bad;         /* --link-sock longo demais para o sun_path: recusado, nunca truncado (duas janelas com caminhos diferentes acabariam no mesmo socket) */
+} DsLink;
+
+void dslink_init(DsLink *l, const char *gen, const char *game_name, int profile, uint64_t window);
+void dslink_enable(DsLink *l, bool on);                        /* liga/desliga; ligado, tenta conectar (ou abrir o ponto de encontro) */
+void dslink_set_path(DsLink *l, const char *path);             /* --link-sock: outro ponto de encontro (testes) */
+bool dslink_attach(DsLink *l, int fd, uint64_t local_now, bool host); /* usa um par já conectado (testes); troca o HELLO como de costume */
+void dslink_poll(DsLink *l, uint64_t local_now);               /* sem bloquear: aceita, lê mensagens, confere o tempo limite */
+void dslink_wait(DsLink *l, int ms);                           /* espera até ms por algo do par (poll) */
+void dslink_close(DsLink *l, const char *why);                 /* derruba a conexão (why != NULL vira aviso) */
+bool dslink_send(DsLink *l, int type, uint64_t t, uint32_t a, uint32_t b, uint32_t c);                                  /* sem carga */
+bool dslink_send_payload(DsLink *l, int type, uint64_t t, uint32_t a, uint32_t b, uint32_t c, const void *data, uint32_t n); /* só tipos do aparelho; n de 0 a DSLINK_MAX_PAYLOAD */
+/* Próximo evento do aparelho. A carga (len bytes) é copiada para data, que precisa ter DSLINK_MAX_PAYLOAD bytes (ou NULL para descartá-la). */
+bool dslink_pop(DsLink *l, DsLinkMsg *m, uint8_t *data);
+
+static inline bool dslink_connected(const DsLink *l) { return l->state == DSLINK_CONNECTED; }
+uint64_t dslink_time(const DsLink *l, uint64_t local_now);     /* tempo local em tempo do link */
+bool dslink_blocked(const DsLink *l, uint64_t local_now);      /* já chegou ao limite que o par permite? */
+uint64_t dslink_limit(const DsLink *l);                        /* o tempo local até onde o par permite avançar (base + peer_t + W); só vale conectado */
+void dslink_publish(DsLink *l, uint64_t local_now, bool force);/* informa meu tempo (a cada W/2, ou na hora com force) */
+void dslink_set_paused(DsLink *l, bool paused, uint64_t local_now); /* menu aberto: o par espera e não conta o tempo limite */
+const char *dslink_status(const DsLink *l, char *buf, size_t n);    /* texto curto para o título da janela */

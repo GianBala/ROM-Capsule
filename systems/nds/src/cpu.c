@@ -855,6 +855,35 @@ void cp15_write(Cpu *c, int opc1, int crn, int crm, int opc2, uint32_t v) {
 /* =================== passo =================== */
 
 
+#ifdef POKE_TRACE
+/* Rastro de instruções para achar esperas de software (só com -DPOKE_TRACE; comando `trace CPU N ARQUIVO` do modo remoto): grava pc, cpsr, r0 e r1 de cada instrução do núcleo escolhido */
+FILE *g_tr_file; int g_tr_cpu; long g_tr_left;
+/* POKE_PCLOG="cpu:pc:max:arquivo" (cpu 9 ou 7, pc em hex): registra os registradores cada vez que o núcleo chega em pc */
+static FILE *pl_fp; static int pl_tried, pl_cpu; static uint32_t pl_pc; static long pl_left;
+static inline void pclog_hit(const Cpu *c) {
+  if (!pl_tried) {
+    pl_tried = 1; const char *e = getenv("POKE_PCLOG");
+    if (e && *e) { char path[300] = ""; int cpu = 0; unsigned pc = 0; long mx = 0; if (sscanf(e, "%d:%x:%ld:%299s", &cpu, &pc, &mx, path) == 4) { pl_fp = fopen(path, "w"); pl_cpu = cpu; pl_pc = pc; pl_left = mx; } }
+  }
+  if (!pl_fp || pl_left <= 0 || c->pc != pl_pc || (c->is9 ? 9 : 7) != pl_cpu) return;
+  pl_left--;
+  fprintf(pl_fp, "t=%lld cpsr=%08X", (long long)c->time, c->cpsr);
+  for (int k = 0; k < 15; k++) fprintf(pl_fp, " r%d=%08X", k, c->r[k]);
+  fputc(10, pl_fp); fflush(pl_fp);
+}
+static inline void trace_hit(const Cpu *c) {
+  pclog_hit(c);
+  if (g_tr_left > 0 && (c->is9 ? 9 : 7) == g_tr_cpu) {
+    uint32_t rec[4] = { c->pc, c->cpsr, c->r[0], c->r[1] };
+    fwrite(rec, sizeof rec, 1, g_tr_file);
+    if (--g_tr_left == 0) { fclose(g_tr_file); g_tr_file = NULL; }
+  }
+}
+#define TRACE_HIT(c) trace_hit(c)
+#else
+#define TRACE_HIT(c) ((void)0)
+#endif
+
 void cpu_run(Cpu *c, int64_t until) {
   int sh = c->is9 ? 0 : 1;
   c->tmode = c->nds->bus_timing;
@@ -872,6 +901,7 @@ void cpu_run(Cpu *c, int64_t until) {
       continue;
     }
     uint32_t pc = c->pc;
+    TRACE_HIT(c);
     uint32_t size, op;
     bool th = thumb(c);
     c->in_exec = true;

@@ -5,7 +5,7 @@
 #include "nds.h"
 
 typedef uint16_t Buttons; /* máscara de botões do aparelho */
-#define HAS_LINK 0      /* conexão entre janelas (link.h): item no menu e opção "link" no arquivo de configurações */
+#define HAS_LINK 1      /* conexão entre janelas (dslink.h): item "Sem fio local" no menu e opção "link" no arquivo de configurações */
 #define HAS_SCREENS 1   /* duas telas: disposição, filtro e troca (menu e configurações) */
 #define MENU_REF_H 360   /* altura de referência do menu na tela principal, em pixels (define a escala) */
 #define SCR_TOP_W 256   /* tamanho de cada tela do aparelho, em pixels (layout.c) */

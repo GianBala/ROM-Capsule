@@ -366,6 +366,11 @@ void fw_init(NDS *n) {
   memcpy(f + 0x08, "MACh", 4);
   f[0x20] = 0xC0; f[0x21] = 0x7F; /* área das configurações do usuário: 0x3FE00 / 8 */
   f[0x36] = 0x00; f[0x37] = 0x09; f[0x38] = 0xBF; f[0x39] = 0x00; f[0x3A] = 0x00; f[0x3B] = n->profile > 1 ? n->profile : 1; /* endereço MAC: o último byte é o perfil */
+  { /* F0.6 (plano da conexão do DS): POKE_FW_MAC=AABBCCDDEEFF troca o MAC só para medir o efeito nos saves; sem a variável nada muda */
+    const char *e = getenv("POKE_FW_MAC");
+    unsigned b[6];
+    if (e && sscanf(e, "%2x%2x%2x%2x%2x%2x", &b[0], &b[1], &b[2], &b[3], &b[4], &b[5]) == 6) for (int i = 0; i < 6; i++) f[0x36 + i] = (uint8_t)b[i];
+  }
   /* configuração de Wi-Fi (DS Lite, rádio tipo 3): a biblioteca WL do ARM7 confere o CRC16 deste bloco; se falhar, ela se declara
    * em erro fatal e o jogo mostra "erro de comunicação" ao iniciar o Wi-Fi. */
   f[0x1D] = 0x20;                              /* modelo: DS Lite */
@@ -373,7 +378,22 @@ void fw_init(NDS *n) {
   f[0x3C] = 0xFE; f[0x3D] = 0x3F;              /* canais 1 a 13 */
   f[0x3E] = 0xFF; f[0x3F] = 0xFF;
   f[0x40] = 3;                                 /* tipo do chip de rádio */
-  f[0x41] = 0x18; f[0x42] = 0x28; f[0x43] = 0x02; /* bits por registrador, quantidade de registradores de rádio, ... */
+  f[0x41] = 0x18; f[0x42] = 0x29; f[0x43] = 0x02; /* bits por registrador, 41 valores iniciais do rádio (0xCE..0xF6, todos 0), 2 registradores de rádio por canal */
+  /* Tabelas por canal (ficha do chip, 3.h): 2 índices de banda-base e 2 de rádio, cada um com 14 dados (um por canal 1 a 14). Os valores são NOSSOS, sintéticos e distintos por canal: a WM só os copia
+   * para o rádio, e o chip deduz o canal pela dupla que ficou programada (wifi_channel). */
+  f[0xF7] = 2;                                   /* quantidade de índices da banda-base por canal (0xCE + 0x29) */
+  { static const uint8_t bb_idx[2] = {0x1E, 0x1F}, rf_idx[2] = {0x06, 0x07};
+    for (int g = 0; g < 2; g++) {
+      uint8_t *t = f + 0xF8 + 15 * g;            /* banda-base: índice e 14 dados */
+      t[0] = bb_idx[g];
+      for (int c = 0; c < 14; c++) t[1 + c] = (uint8_t)((g ? 0x50 : 0x30) + c);
+      t = f + 0x116 + 15 * g;                    /* rádio: índice e 14 dados (distintos por canal e entre os dois índices) */
+      t[0] = rf_idx[g];
+      for (int c = 0; c < 14; c++) t[1 + c] = (uint8_t)(g ? 0xA0 + 3 * c : 0x40 + c);
+    }
+  }
+  memset(f + 0x134, 0xFF, 0x162 - 0x134);        /* o resto do bloco */
+  f[0x162] = 0x1A; f[0x163] = 0xFF;
   { uint16_t crc = nds_crc16(f + 0x2C, 0x138, 0); f[0x2A] = (uint8_t)crc; f[0x2B] = (uint8_t)(crc >> 8); }
   for (int copy = 0; copy < 2; copy++) {
     uint8_t *u = f + 0x3FE00 + 0x100 * copy;
@@ -482,7 +502,7 @@ uint8_t spi_write(NDS *n, uint8_t v, int device, bool hold) {
 static uint8_t bcd(int v) { return (uint8_t)(((v / 10) << 4) | (v % 10)); }
 
 static void rtc_fill(NDS *n, int reg) {
-  time_t t = (time_t)clock_naive(&n->clock, n->clock_now ? n->clock_now : (int64_t)time(NULL)); /* relógio do console: segundos de calendário sem fuso */
+  time_t t = (time_t)clock_naive(&n->clock, n->clock_now ? n->clock_now : n->clock_emu ? n->clock_emu_base + n->now / ARM9_HZ : (int64_t)time(NULL)); /* relógio do console: segundos de calendário sem fuso */
   struct tm tm;
   gmtime_r(&t, &tm);
   n->rtc_pos = 0;

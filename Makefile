@@ -52,7 +52,8 @@ LINK_GEN    := $(SYS_GEN)
 LINK_WINDOW := $(SYS_LINK_WINDOW)
 endif
 include systems/$(SYS)/system.mk
-GAME_GEN_VAL    := $(if $(LINK_SYSTEM),$(LINK_GEN),$(SYS_GEN))
+# LINK_GEN no game.conf (sem LINK_SYSTEM) vale mais que o SYS_GEN do sistema: os jogos de geração 5 do DS conectam em nds5, e o padrão do sistema (nds4) é o da geração 4
+GAME_GEN_VAL    := $(if $(or $(LINK_SYSTEM),$(LINK_GEN)),$(LINK_GEN),$(SYS_GEN))
 GAME_WINDOW_VAL := $(if $(LINK_SYSTEM),$(LINK_WINDOW),$(SYS_LINK_WINDOW))
 NAME    := $(subst ",,$(NAME))
 ROM     := $(subst ",,$(ROM))
@@ -64,7 +65,7 @@ INC     := -Icommon/src -Icommon/tests -Isystems/$(SYS)/src -I$(GENDIR) -I$(GDIR
 SYS_SRC := $(wildcard systems/$(SYS)/src/*.c)
 COMMON_SRC := common/src/compat.c common/src/winpack.c common/src/linuxpack.c common/src/packfmt.c common/src/packrun.c common/src/clock.c common/src/resample.c common/src/settings.c common/src/menu.c common/src/frontend.c \
               common/src/layout.c common/src/view.c common/src/pace.c \
-              $(if $(SYS_GEN),common/src/link.c common/src/main_single.c)
+              $(if $(SYS_OWN_LINK),,$(if $(SYS_GEN),common/src/link.c common/src/main_single.c))
 SRC     := $(SYS_SRC) $(COMMON_SRC)
 HDR     := $(wildcard systems/$(SYS)/src/*.h common/src/*.h) $(GENDIR)/game.h $(GDIR)/icon.h
 # o motor não depende do SDL: testes e ROMs de teste rodam sem janela
@@ -138,6 +139,10 @@ $(T)/engine_test: systems/$(SYS)/tests/engine_test.c $(wildcard systems/$(SYS)/t
 $(T)/link_test: common/tests/link_test.c common/src/link.c $(HDR)
 	@mkdir -p $(T)
 	$(CC) $(CFLAGS) $(INC) common/tests/link_test.c common/src/link.c -o $@ $(WINLIBS)
+# conexão entre janelas do DS (systems/nds/src/dslink.c, link próprio do DS: o link.c não é usado): os cenários do link_test mais os da carga (F2.1 do plano da conexão do DS)
+$(T)/dslink_test: systems/nds/tests/dslink_test.c systems/nds/src/dslink.c $(HDR)
+	@mkdir -p $(T)
+	$(CC) $(CFLAGS) $(INC) systems/nds/tests/dslink_test.c systems/nds/src/dslink.c -o $@ $(WINLIBS)
 # ROMs de teste de terceiros
 $(T)/%_roms: systems/$(SYS)/tests/%_roms.c $(ENGINE) $(HDR)
 	@mkdir -p $(T)

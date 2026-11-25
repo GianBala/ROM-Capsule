@@ -7,8 +7,6 @@
 #include <unistd.h>
 
 #include "gba.h"
-#include "iotrace.h"
-#include "statecap.h"
 #include "romsrc.h"
 #include "savefile.h"
 
@@ -243,7 +241,7 @@ uint32_t bus_read8(GBA *g, uint32_t a) {
   case 0: return a < 0x4000 ? (g->pc < 0x4000 ? g->bios[a] : (g->bios_open >> ((a & 3) * 8)) & 0xFF) : (open_bus(g) >> ((a & 3) * 8)) & 0xFF;
   case 2: return g->ewram[a & 0x3FFFF];
   case 3: return g->iwram[a & 0x7FFF];
-  case 4: { uint32_t v_ = (a & 0xFFFFFF) < 0x400 ? io_r8(g, a & 0x3FF) : io_beyond8(a); IOTRACE(0, 0, a & 0x40003FF, 1, v_, g->pc); return v_; }
+  case 4: return (a & 0xFFFFFF) < 0x400 ? io_r8(g, a & 0x3FF) : io_beyond8(a);
   case 5: return g->pal[a & 0x3FF];
   case 6: return vram_hole(g, a) ? 0 : g->vram[vram_off(a)];
   case 7: return g->oam[a & 0x3FF];
@@ -259,7 +257,7 @@ uint32_t bus_read16(GBA *g, uint32_t a) {
   case 0: return a < 0x4000 ? (g->pc < 0x4000 ? le16(&g->bios[a]) : (g->bios_open >> ((a & 2) * 8)) & 0xFFFF) : (open_bus(g) >> ((a & 2) * 8)) & 0xFFFF;
   case 2: return le16(&g->ewram[a & 0x3FFFF]);
   case 3: return le16(&g->iwram[a & 0x7FFF]);
-  case 4: { uint32_t v_ = (a & 0xFFFFFF) < 0x400 ? (uint32_t)(io_r8(g, a & 0x3FF) | io_r8(g, (a & 0x3FF) + 1) << 8) : io_beyond8(a) | io_beyond8(a + 1) << 8; IOTRACE(0, 0, a & 0x40003FF, 2, v_, g->pc); return v_; }
+  case 4: return (a & 0xFFFFFF) < 0x400 ? (uint32_t)(io_r8(g, a & 0x3FF) | io_r8(g, (a & 0x3FF) + 1) << 8) : io_beyond8(a) | io_beyond8(a + 1) << 8;
   case 5: return le16(&g->pal[a & 0x3FF]);
   case 6: return vram_hole(g, a) ? 0 : le16(&g->vram[vram_off(a)]);
   case 7: return le16(&g->oam[a & 0x3FF]);
@@ -275,7 +273,7 @@ uint32_t bus_read32(GBA *g, uint32_t a) {
   case 0: return a < 0x4000 ? (g->pc < 0x4000 ? le32(&g->bios[a]) : g->bios_open) : open_bus(g);
   case 2: return le32(&g->ewram[a & 0x3FFFF]);
   case 3: return le32(&g->iwram[a & 0x7FFF]);
-  case 4: { uint32_t o = a & 0x3FF; uint32_t v_ = (a & 0xFFFFFF) < 0x400 ? io_r8(g, o) | io_r8(g, o + 1) << 8 | io_r8(g, o + 2) << 16 | (uint32_t)io_r8(g, o + 3) << 24 : io_beyond8(a) | io_beyond8(a + 1) << 8 | io_beyond8(a + 2) << 16 | (uint32_t)io_beyond8(a + 3) << 24; IOTRACE(0, 0, a & 0x40003FF, 4, v_, g->pc); return v_; }
+  case 4: { uint32_t o = a & 0x3FF; return (a & 0xFFFFFF) < 0x400 ? io_r8(g, o) | io_r8(g, o + 1) << 8 | io_r8(g, o + 2) << 16 | (uint32_t)io_r8(g, o + 3) << 24 : io_beyond8(a) | io_beyond8(a + 1) << 8 | io_beyond8(a + 2) << 16 | (uint32_t)io_beyond8(a + 3) << 24; }
   case 5: return le32(&g->pal[a & 0x3FF]);
   case 6: return vram_hole(g, a) ? 0 : le32(&g->vram[vram_off(a)]);
   case 7: return le32(&g->oam[a & 0x3FF]);
@@ -460,9 +458,8 @@ void gba_advance(GBA *g, int cycles) {
       g->flags_hblank = false;
       if (++g->vcount == 228) g->vcount = 0;
       if (g->vcount < 160) g->vstall_mask = stall_mask(g);
-      if (g->vcount == 0) { for (int b = 0; b < 2; b++) { ref_load(g, b, false); ref_load(g, b, true); } STATECAP_START(g); } /* só com -DPOKE_STATECAP (validação contra a referência) */
+      if (g->vcount == 0) for (int b = 0; b < 2; b++) { ref_load(g, b, false); ref_load(g, b, true); }
       if (g->vcount == 160) {
-        STATECAP_END(g);
         ppu_frame_end(g);
         if (g->io[4] & 0x08) gba_raise_irq(g, IRQ_VBLANK);
         dma_trigger(g, 1);

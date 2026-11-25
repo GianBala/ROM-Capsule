@@ -8,8 +8,6 @@
 #include <unistd.h>
 
 #include "nds.h"
-#include "iotrace.h"
-#include "statecap.h"
 #include "savefile.h"
 #include "wifi_ar.h"
 #ifdef DS_LINK_ENSAIO
@@ -378,13 +376,10 @@ void nds_ev_line(NDS *n, int64_t when) {   /* o começo de uma linha de vídeo (
   uint32_t dispcnt_a; memcpy(&dispcnt_a, n->eng_io[0], 4);
   if (n->line < SCREEN_H) n->dfifo_run = ((dispcnt_a >> 16) & 3) == 3 || ((n->dispcapcnt & (1u << 25)) && ((n->dispcapcnt >> 29) & 3) != 0) || dma_in_mode(n, 0, 4);
   if (n->line < SCREEN_H && n->dfifo_run) dfifo_line(n);
-  if (n->line == 0) STATECAP_START(n); /* só com -DPOKE_STATECAP (validação contra a referência) */
   if (n->line == SCREEN_H) {
-    STATECAP_END(n);
     n->dfifo_r = n->dfifo_w = 0;
     ppu_vblank(n);
     g3_vblank(n);
-    IOTRACE_FRAME();
     for (int cpu = 0; cpu < 2; cpu++) {
       if (n->dispstat[cpu] & 8) nds_raise_irq(n, cpu, IRQ_VBLANK);
       dma_trigger(n, cpu, 1);

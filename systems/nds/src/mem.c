@@ -3,7 +3,6 @@
 #include <string.h>
 
 #include "nds.h"
-#include "iotrace.h"
 
 /* Mapa de memória e registradores de E/S dos dois processadores. */
 
@@ -337,13 +336,11 @@ static uint32_t io7_rmask(uint32_t off) {
 static uint32_t io9_read(NDS *n, uint32_t a, int size) {
   uint32_t v = io9_r32(n, a & ~3u) & io_rmask32(IO9_RMASK, sizeof IO9_RMASK / sizeof *IO9_RMASK, a & 0xFFFFFC);
   if (size != 4) { v >>= (a & 3) * 8; v = size == 2 ? v & 0xFFFF : v & 0xFF; }
-  IOTRACE(0, 0, a, size, v, n->c9.pc);
   return v;
 }
 
 static void io9_write(NDS *n, uint32_t a, uint32_t v, int size) {
   int sh = (a & 3) * 8;
-  IOTRACE(0, 1, a, size, size == 4 ? v : v & (size == 2 ? 0xFFFFu : 0xFFu), n->c9.pc);
   if (g_wifilog) wifi_log_io_write(0, a & 0xFFFFFF, size); /* F0.5: escritas em VCOUNT */
   if (size == 4) { io9_w32(n, a & ~3u, v, 0xFFFFFFFF); return; }
   uint32_t m = size == 2 ? 0xFFFFu : 0xFFu;
@@ -514,16 +511,14 @@ static void wifi_bus_write(NDS *n, uint32_t a, uint32_t v, int size) {
 }
 
 static uint32_t io7_read(NDS *n, uint32_t a, int size) {
-  if (is_wifi(a)) { uint32_t w = wifi_bus_read(n, a, size); IOTRACE(1, 0, a, size, w, n->c7.pc); return w; }
+  if (is_wifi(a)) return wifi_bus_read(n, a, size);
   uint32_t v = io7_r32(n, a & ~3u) & io7_rmask(a & 0xFFFFFC);
   if (size != 4) { v >>= (a & 3) * 8; v = size == 2 ? v & 0xFFFF : v & 0xFF; }
-  IOTRACE(1, 0, a, size, v, n->c7.pc);
   return v;
 }
 
 static void io7_write(NDS *n, uint32_t a, uint32_t v, int size) {
   int sh = (a & 3) * 8;
-  IOTRACE(1, 1, a, size, size == 4 ? v : v & (size == 2 ? 0xFFFFu : 0xFFu), n->c7.pc);
   if (is_wifi(a)) { wifi_bus_write(n, a, v, size); return; }
   if (g_wifilog) wifi_log_io_write(1, a & 0xFFFFFF, size); /* F0.5: escritas em VCOUNT */
   if (size == 4) { io7_w32(n, a & ~3u, v, 0xFFFFFFFF); return; }

@@ -18,7 +18,6 @@
 #include <string.h>
 
 #include "nds.h"
-#include "iotrace.h"
 
 /* Motor 3D: comandos de geometria (executados na hora, sem modelar o tempo da FIFO) e rasterizador por software. */
 
@@ -574,7 +573,6 @@ static void gx_entry(NDS *n, int cmd, int np, int idx, uint32_t param) {
   }
   g->gx_tail[slot] = tail;
   g->gx_flag[slot] = flag;
-  IOTRACE_GX(cmd, param, g->gx_pop[slot]);
   if (flag & 1) g->gx_pushpop++;
   if (flag & 2) g->gx_tests++;
   g->gx_cnt++;
@@ -964,30 +962,6 @@ void g3_write(NDS *n, uint32_t a, uint32_t v, uint32_t mask) {
     g->toon[i + 1] = lane16(g->toon[i + 1], v >> 16, mask >> 16);
   }
 }
-
-#ifdef POKE_STATECAP
-/* Seção 3D do .state (statecap.h): a lista de polígonos que está sendo exibida (a renderizada no último VBlank, já na ordem de desenho) e os registradores que o
- * renderizador usou, para o replay_ds_mel.cpp reconstruir o mesmo quadro 3D no melonDS. Tudo em inteiros de 32 bits, little-endian. */
-void g3_statecap_dump(NDS *n, FILE *f) {
-  Gpu3D *g = &n->g3;
-  uint32_t hdr[12] = {(uint32_t)g->nrender, g->rdisp, g->ralpha_ref, g->rclear_color, g->rclear_depth, g->rclear_off, g->rfog_color, g->rfog_offset, g->flush_attr, g->disp3dcnt, n->fb3d_valid, 0};
-  fwrite(hdr, 4, 12, f);
-  fwrite(g->rfog_table, 1, 32, f);
-  fwrite(g->rtoon, 2, 32, f);
-  fwrite(g->redge, 2, 8, f);
-  for (int i = 0; i < g->nrender; i++) {
-    const Poly *p = g->rlist[i];
-    uint32_t flags = (p->facing ? 1u : 0) | (p->translucent ? 2u : 0) | (p->shadow_mask ? 4u : 0) | (p->shadow ? 8u : 0) | (p->degenerate ? 16u : 0) | (p->wbuf ? 32u : 0);
-    int32_t h[14] = {(int32_t)p->attr, (int32_t)p->tex, (int32_t)p->pltt, p->nv, (int32_t)flags, p->vtop, p->vbot, p->ytop, p->ybot, p->xtop, p->xbot, (int32_t)p->sortkey, 0, 0};
-    fwrite(h, 4, 14, f);
-    for (int k = 0; k < 10; k++) {
-      int32_t v[9] = {0, 0, 0, 0, 0, 0, 0, p->fz[k], p->fw[k]};
-      if (k < p->nv) { const Vtx *x = p->v[k]; v[0] = x->fx; v[1] = x->fy; v[2] = x->fcol[0]; v[3] = x->fcol[1]; v[4] = x->fcol[2]; v[5] = x->tc[0]; v[6] = x->tc[1]; }
-      fwrite(v, 4, 9, f);
-    }
-  }
-}
-#endif
 
 /* ---------------- rasterização ---------------- */
 

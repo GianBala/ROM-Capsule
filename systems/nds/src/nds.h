@@ -442,10 +442,6 @@ void g3_dma7_try(NDS *n);
 bool nds_dma7_active(const NDS *n);
 void nds_dma7_burst(NDS *n);
 void g3_render(NDS *n);
-#ifdef POKE_STATECAP
-#include <stdio.h>
-void g3_statecap_dump(NDS *n, FILE *f); /* só para a validação contra a referência: statecap.h */
-#endif
 /* spu.c */
 void wifi_reset(NDS *n);
 void wifi_power_changed(NDS *n, uint16_t old_powcnt2); /* chamado depois de escrever POWCNT2: o relógio do chip anda ou para; old_powcnt2 = o valor de antes */

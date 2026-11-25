@@ -12,8 +12,6 @@
 #include "layout.h"
 #include "menu.h"
 #include "nds.h"
-#include "iotrace.h"
-#include "statecap.h"
 #include "wifi_ar.h"
 #ifdef DS_LINK_ENSAIO /* F0.7: medida do custo do lockstep (link_ensaio.h); só nos executáveis de medida */
 #include "link_ensaio.h"
@@ -622,8 +620,6 @@ static void usage(void) {
 }
 
 int main(int argc, char **argv) {
-  IOTRACE_INIT(); /* só com -DPOKE_IOTRACE (validação contra a referência) */
-  STATECAP_INIT(); /* só com -DPOKE_STATECAP */
 #ifdef _WIN32
   winpack_init(&argc, &argv);
 #elif defined(__linux__)

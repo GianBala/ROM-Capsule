@@ -428,11 +428,19 @@ void View::draw_card(int gi, float cw, float ch) {
   }
   if (g.g->soon) {
     const char *pill = T("Em breve", "Coming soon");
-    float pw = text_w(g_bold, 11, pill) + S(14), phh = F(11) * 1.5f + S(2);
+    // "Coming soon" é bem mais largo que "Em breve" e, no tamanho normal, quase enche o cartão: o selo encostava nos vizinhos e passava da borda do cartão
+    // selecionado. Como o nome acima, a fonte encolhe só o necessário para o selo deixar uma folga nas laterais (em português, que já cabe, nada muda).
+    float padx = S(7), pfs = F(11), phh = pfs * 1.5f + S(2);  // a altura do selo não muda com a fonte: o resto do cartão fica alinhado
+    float tw = g_bold->CalcTextSizeA(pfs, FLT_MAX, 0, pill).x, maxw = cw - S(16);
+    if (tw + padx * 2 > maxw) {
+      pfs = std::max(floorf(S(9) * kText), floorf(pfs * (maxw - padx * 2) / tw));
+      tw = g_bold->CalcTextSizeA(pfs, FLT_MAX, 0, pill).x;
+    }
+    float pw = tw + padx * 2;
     ImVec2 a(p.x + (cw - pw) * 0.5f, ia.y + isz + S(6) + lh * 2 + S(6)), b(a.x + pw, a.y + phh);
     dl->AddRectFilled(a, b, t.inset, phh * 0.5f);
     dl->AddRect(a, b, t.line, phh * 0.5f, 0, S(1));
-    dl->AddText(g_bold, F(11), ImVec2(a.x + S(7), a.y + (phh - F(11)) * 0.5f - S(0.5f)), t.muted, pill);
+    dl->AddText(g_bold, pfs, ImVec2(a.x + padx, a.y + (phh - pfs) * 0.5f - S(0.5f)), t.muted, pill);
   } else {
     ImU32 col;
     switch (g.build) {

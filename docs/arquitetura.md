@@ -124,7 +124,7 @@ Acrescentar um aparelho de uma tela, em tese, é escrever o motor, um `machine.h
 | `view.c/.h` | desenho da imagem com o filtro escolhido ("nítido suave" amplia em escala inteira e desce com filtro linear) e o vsync |
 | `pace.c/.h` | ritmo do jogo: o som é o relógio, a apresentação fora de 1x segue o monitor, o som do turbo (tom alterado, tom mantido ou mudo) e as estatísticas da sessão |
 | `main_single.c` | janela, áudio, laço de tempo, menu, conexão entre janelas e modo sem janela dos aparelhos de uma tela |
-| `link.c/.h` | conexão entre duas janelas por socket Unix (ver [conexao-entre-janelas.md](conexao-entre-janelas.md)) |
+| `link.c/.h` | conexão entre duas janelas por socket Unix (ver [conexao-entre-janelas.md](conexao-entre-janelas.md)); só Game Boy, Color e GBA. O **DS** tem o seu: `systems/nds/src/dslink.c/.h` (mensagens com carga, identificador próprio), `wifi_ar.c` (o "ar" do Wi-Fi sobre ele), `wifi.c` e `wifi_mac.c` (o chip), em teste (seção "Nintendo DS" do mesmo documento) |
 | `resample.c/.h` | reamostragem do áudio para velocidades diferentes de 1x (tom alterado) e esticamento no tempo WSOLA (tom mantido) |
 | `font.h` | fonte 8x16 de 1 bit, Latin-1, gerada por `gen-font.py` |
 

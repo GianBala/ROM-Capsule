@@ -46,7 +46,7 @@ O núcleo reproduz o hardware o bastante para rodar o jogo sem boot ROM, com tem
 | NDS-05 | Som | 16 canais (PCM, ADPCM, ruído, PSG), volume e pan | nds |
 | NDS-06 | Cartão e SPI | leitura da ROM por comando; save Flash de 512 KB; toque (TSC); RTC (S-35199A01) | nds |
 | NDS-07 | Duas telas e toque | empilhadas ou lado a lado; o mouse é a caneta na tela de baixo | nds |
-| NDS-08 | Wi-Fi mínimo | só o que a biblioteca dos jogos confere (identificação, CRC do firmware, registradores com máscara); sem rede | nds |
+| NDS-08 | Wi-Fi | chip de Wi-Fi emulado como o aparelho (registradores, transmissão e recepção de quadros, beacons, ciclo multijogador) e conexão entre duas janelas pela linha de comando (`--link`), em teste (18/11/2026); sem rede de verdade e sem infravermelho | nds |
 
 ## UI: interface
 

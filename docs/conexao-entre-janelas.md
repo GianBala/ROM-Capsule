@@ -1,8 +1,7 @@
 # Conexão entre janelas (troca de Pokémon)
 
 Quando duas janelas de jogos da **mesma geração** estão abertas, elas simulam o cabo link dos consoles, e o jogador pode trocar Pokémon
-entre elas. Vale para Game Boy, Game Boy Color e Game Boy Advance. O DS não tem a conexão: o Wi-Fi e o infravermelho dele não são simuláveis
-nem verificáveis aqui, e o código foi removido.
+entre elas. Vale para Game Boy, Game Boy Color e Game Boy Advance. **No Nintendo DS a conexão (Wi-Fi local, jogos de geração 4 e 5) está em teste desde 18/11/2026**: liga-se pelo item **"Sem fio local"** do menu (ou pela opção `link` do arquivo de configurações, ou por `--link` na linha de comando; `--no-link` desliga). A troca de Pokémon na Union Room e a batalha da geração 4 funcionam; a batalha da geração 5 ainda não (ver a seção "Nintendo DS (em teste)" no fim deste arquivo). O infravermelho do DS continua fora.
 
 ## Como usar
 
@@ -146,7 +145,7 @@ tempo se perdeu: parecia que o motor não conectava, e era o jogo recusando.
 | GB | `link_test` (sockets de verdade, lockstep, pausa, tempo limite, mensagens inválidas, lixo aleatório; 36 checagens), programas sintéticos no `engine_test`, mutação | **Red↔Red**: a troca completou; espécie, apelido e treinador trocaram de lado nos dois processos; em 13/11/2026 os 9 pares ordenados de Red, Blue e Yellow com os saves do usuário (grupo de 6, estrutura de 44 bytes conferida) e a Time Capsule em 18 combinações com Gold, Silver e Crystal |
 | GBC | idem, mais o teste de 64 transferências seguidas do N5-24 | **Gold↔Gold**: "Trade completed!"; os dois saves foram regravados com o Pokémon trocado; em 13/11/2026 os 9 pares ordenados de Gold, Silver e Crystal (só a tela: a segunda geração não grava ao fim da troca) |
 | GBA | idem (SIO multijogador), mais o `engine_test` de chamada longa da BIOS (N5-23) | **Ruby↔Ruby** (20/10/2026): "Bye-bye, ...! / Take good care of ...!" nos dois lados; em 13/11/2026, depois do N5-23, os **25 pares ordenados** de Ruby, Sapphire, Emerald, FireRed e LeafGreen (`troca_gen3.sh`, bytes do grupo conferidos) |
-| DS | não se aplica | não implementado |
+| DS | `dslink_test` (48 checagens), `engine_test` do DS (chip do Wi-Fi, transmissão, recepção, beacon, ciclo multijogador do pai e do filho, **duas máquinas no mesmo processo**), mutação (`wifi-*`) | **HeartGold↔SoulSilver** (18/11/2026): a troca na Union Room completou e o primeiro Pokémon de cada save trocou de lado (conferido nos saves); Diamond↔Pearl: os dois se veem na Union Room e trocam mensagens do chat; geração 5 e batalha: pendentes (ver a seção do DS) |
 
 Também há `make GAME=<Jogo> e2e-link` (Xephyr): abre duas janelas (perfis 1 e 2), confere que as duas mostram "conectado com ..." e que
 fechar uma faz a outra voltar a "aguardando outro jogo". Passa em Red, Gold e Ruby.
@@ -166,3 +165,26 @@ testadas. As trocas reais foram feitas com jogos novos criados para o teste (sav
   mapa novo carregar (pelo menos 40 quadros).
 - **Eventos de história bloqueiam a rota** (a mãe intercepta na saída norte de Littleroot, a May bloqueia a saída sul de Oldale): é preciso
   passar pelos diálogos primeiro.
+
+## Nintendo DS (em teste)
+
+**Estado (24/11/2026):** o item **"Sem fio local"** do menu está ligado (`HAS_LINK 1` em `systems/nds/src/machine.h`), junto com a opção `link` do arquivo de configurações; `--link` e `--no-link` na linha de comando valem mais que o menu e o arquivo. Cada janela precisa do seu perfil (`--perfil 1` e `--perfil 2`). O plano, as medidas e as decisões
+estão em [plano-conexao-ds-2026-11-17.md](plano-conexao-ds-2026-11-17.md); a especificação do chip, em `analise-referencias-2026-10-18/ds-wifi/ficha-chip-wifi.md`.
+
+**Como o DS difere dos outros:** não há cabo; os jogos falam com o chip de Wi-Fi do DS (`systems/nds/src/wifi.c` e `wifi_mac.c`), que o motor emula como o aparelho: transmissão e recepção de quadros 802.11, beacons, filtros de
+recepção, anel de recepção e o ciclo multijogador (CMD do pai, resposta de cada filho e ACK). O "ar" entre as duas janelas (`wifi_ar.c`) leva cada quadro transmitido ao outro lado como uma mensagem do link
+próprio do DS (`systems/nds/src/dslink.c`), **separado do `link.c`** dos Game Boy e do GBA (que não foi tocado). O sincronismo é por lockstep: cada janela só avança até o tempo do par mais a janela W = 2.048 ciclos do ARM9, e só
+roda fatias inteiras, então duas execuções iguais dão o mesmo resultado.
+
+**Como usar (testes):** `--link` nas duas janelas (ou os dois executáveis sem janela), com `--perfil 1` e `--perfil 2` (o endereço MAC do aparelho é derivado do perfil e dois aparelhos com o mesmo MAC se recusam);
+`--link-sock CAMINHO` escolhe outro ponto de encontro. Jogos de geração 4 (Diamond, Pearl, Platinum, HeartGold, SoulSilver) conectam em `nds4` e os de geração 5 em `nds5`. Para repetir uma execução, use `POKE_CLOCK_EMU=1`
+(o relógio do aparelho anda com o tempo emulado, não com o do PC). `POKE_WIFI_LOG=1` imprime o inventário do Wi-Fi e o tráfego do ar (linhas `air`).
+
+**Na Union Room:** a atendente da Union Room fica no balcão do segundo andar do Centro Pokémon; dentro da sala os jogadores aparecem pelos beacons, uma conversa abre o menu (cumprimentar, desenhar, batalhar,
+trocar, recordes, girar) e a troca segue o fluxo normal do jogo. A Union Room só aceita batalha com dois Pokémon de nível 30 ou menos; a batalha com qualquer nível é no Coliseu (outro atendente do balcão).
+Um save usado nos dois lados (o mesmo treinador) faz a descoberta mútua falhar de vez em quando: para testar, use saves de treinadores diferentes.
+
+**Estado em 25/11/2026:** a **troca da Union Room foi conferida nos saves em todos os pares**: geração 4 (Diamond, Pearl, Platinum, HeartGold e SoulSilver: os 20 pares ordenados entre jogos diferentes e os 5 do mesmo jogo) e geração 5 (Black, White, Black 2 e White 2: os 12 pares entre jogos diferentes, com qualquer um dos dois lados iniciando, e os 4 do mesmo jogo). Nos pares do mesmo jogo, cada lado oferece um Pokémon diferente. A **batalha da geração 4 funciona pelo Coliseu** (o atendente mais à direita do balcão; em HeartGold/SoulSilver, o quinto contando da parede esquerda), sem restrições, nos 19 pares testados. **Ainda não funciona:** a **batalha da geração 5** (a Union Room chega à arena e para, com todas as threads do jogo esperando um evento; a causa ainda não foi achada). Quem repetir os testes: o primeiro jogador a entrar na Union Room só vê o outro algumas centenas de quadros depois de ele entrar (quem entra depois o vê na hora); isso é normal e igual em todas as versões.
+
+**Limitações conhecidas:** o canal de rádio é deduzido do que o jogo programa no chip (o firmware sintético traz as tabelas por canal; os jogos usam os canais 1, 7 e 13), mas as duas janelas ainda precisam estar no mesmo canal para se ouvir, como no aparelho; `VCOUNT` (alinhamento do vídeo) é aceito, mas a ambiguidade do valor escrito não foi conferida no oráculo; sem estatísticas de recepção; o ACK dos quadros individuais não é modelado (todo quadro dá certo); o
+infravermelho e o Download Play (Poké Transfer) estão fora desta etapa; Pal Park e Poké Transfer dependem de decisão posterior.

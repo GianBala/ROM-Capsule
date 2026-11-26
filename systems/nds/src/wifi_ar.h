@@ -6,9 +6,13 @@
  *
  * Mensagens do aparelho (a partir de DSLINK_DATA): WIFI_TX leva um quadro transmitido (t = t0 em tempo do link, a = canal | taxa << 8 | tipo << 16 | preâmbulo << 24, b = duração no ar em µs,
  * c = comprimento do quadro, carga = os bytes do quadro sem o cabeçalho de hardware); WIFI_MAC leva o endereço MAC do aparelho, uma vez, logo depois da conexão (a = bytes 0 a 3, b = bytes 4 e 5).
- * Duas janelas com o mesmo MAC (o mesmo perfil) se recusam: o jogo não distinguiria os aparelhos. */
+ * Duas janelas com o mesmo MAC (o mesmo perfil) se recusam: o jogo não distinguiria os aparelhos.
+ *
+ * IR_TX leva um quadro do infravermelho do cartucho (HeartGold, SoulSilver, Black, White, Black 2 e White 2; c = comprimento, t = instante em que o jogo terminou de escrevê-lo, em tempo do link,
+ * carga = os bytes como o jogo os escreveu). Os dois aparelhos estão sempre "de frente um para o outro". O quadro leva `comprimento * 5.818` ciclos no ar (115.200 bit/s) e nunca menos que 2W:
+ * é o mesmo invariante do ar do Wi-Fi, que garante que quem recebe ainda não passou do instante em que o quadro passa a existir. */
 
-enum { DSLINK_WIFI_TX = DSLINK_DATA, DSLINK_WIFI_MAC = DSLINK_DATA + 1 };
+enum { DSLINK_WIFI_TX = DSLINK_DATA, DSLINK_WIFI_MAC = DSLINK_DATA + 1, DSLINK_IR_TX = DSLINK_DATA + 2 };
 
 void nds_link_init(NDS *n, const char *gen, const char *game_name, uint64_t window, const char *sock, bool enable);   /* depois de cada carga do motor: liga o ar ao link; window = W em ciclos do ARM9; enable = ligar a conexão */
 void nds_link_close(NDS *n);                                                                         /* antes de liberar o motor: solta a conexão */

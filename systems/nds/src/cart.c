@@ -27,7 +27,66 @@ static int addr_bytes(const NDS *n) {
   }
 }
 
+#ifdef POKE_IRLOG
+/* só em build de ensaio (-DPOKE_IRLOG; POKE_IR_LOG=arquivo): o que o jogo diz ao dispositivo de infravermelho do cartucho, uma linha por transação do AUXSPI (comando, bytes enviados, bytes devolvidos) */
+static struct { unsigned char in[256], out[256]; int n, cmd, prof; uint32_t pc, lr; int64_t t0; } g_ir;
+static void ir_flush(void) {
+  if (g_ir.n == 0) return;
+  static FILE *fp; static int tentou;
+  if (!tentou) { tentou = 1; const char *p = getenv("POKE_IR_LOG"); char nome[512]; if (p && *p) { snprintf(nome, sizeof nome, "%s.p%d", p, g_ir.prof); fp = fopen(nome, "w"); } }
+  if (fp) {
+    fprintf(fp, "t=%lld pc=%08X lr=%08X cmd=%02X n=%d in:", (long long)g_ir.t0, g_ir.pc, g_ir.lr, g_ir.cmd, g_ir.n);
+    for (int i = 0; i < g_ir.n && i < 256; i++) fprintf(fp, " %02X", g_ir.in[i]);
+    fprintf(fp, " | out:");
+    for (int i = 0; i < g_ir.n && i < 256; i++) fprintf(fp, " %02X", g_ir.out[i]);
+    fputc('\n', fp); fflush(fp);
+  }
+  g_ir.n = 0;
+}
+static void ir_rec(NDS *n, uint8_t b, uint8_t r, bool primeiro) {
+  if (primeiro) { const Cpu *w = (n->exmem & 0x800) ? &n->c7 : &n->c9; g_ir.n = 0; g_ir.cmd = b; g_ir.t0 = n->now; g_ir.prof = n->profile; g_ir.pc = w->pc; g_ir.lr = w->r[14]; }
+  if (g_ir.n < 256) { g_ir.in[g_ir.n] = b; g_ir.out[g_ir.n] = r; }
+  g_ir.n++;
+}
+#define IR_FLUSH() ir_flush()
+#define IR_REC(n, b, r, p) ir_rec(n, b, r, p)
+#else
+#define IR_FLUSH() ((void)0)
+#define IR_REC(n, b, r, p) ((void)0)
+#endif
+
+/* Dispositivo de infravermelho do cartucho (HeartGold, SoulSilver, Black, White, Black 2 e White 2). O primeiro byte de cada transação escolhe o que responde: 0x00 repassa à memória de
+ * backup, 0x08 devolve o ID (0xAA) e, medido no código do jogo (a camada de IR do ARM9: receber em 0x0217A7AC e enviar em 0x0217A8EC no Black): 0x02 ESCREVE um quadro (os bytes que vêm
+ * depois, até o fim da transação) e 0x01 LÊ um quadro (o primeiro byte devolvido é o comprimento, de 0 a 181; depois vêm os bytes do quadro, e com comprimento 0 o jogo ainda lê um byte a
+ * mais). O dispositivo é transparente: os bytes vão e voltam como estão (o XOR com 0xAA dos pacotes é do jogo, nos dois lados). Aqui o quadro escrito vai para `ir_out` (o link, para o
+ * outro jogo) e o que o outro jogo escreveu entra na fila `ir_q` por `nds_ir_rx`. */
+static void ir_fim(NDS *n) {
+  if (n->ir_phase == 3 && n->ir_len > 0 && n->ir_qn > 0) {                      /* o jogo leu o quadro mais antigo inteiro: sai da fila */
+    for (int i = 0; i + 1 < n->ir_qn; i++) n->ir_q[i] = n->ir_q[i + 1];
+    n->ir_qn--;
+  } else if (n->ir_phase == 4 && n->ir_txn > 0 && n->ir_out) {
+    n->ir_out(n->ir_ctx, n->ir_tx, (unsigned)(n->ir_txn > IR_MAXLEN ? IR_MAXLEN : n->ir_txn), n->now);
+  }
+  n->ir_len = n->ir_txn = n->ir_pos = 0;
+}
+
+void nds_ir_set(NDS *n, IrTx tx, void *ctx) { n->ir_out = tx; n->ir_ctx = ctx; }
+
+void nds_ir_rx(NDS *n, int64_t quando, const uint8_t *d, unsigned len) {
+  if (!n->save_ir || len == 0 || len > IR_MAXLEN) return;                        /* cartucho sem infravermelho ouve ninguém; quadro vazio ou grande demais não existe */
+  if (n->ir_qn == IR_QN) {                                                        /* cheia: perde o mais antigo (um quadro velho que ninguém leu) */
+    for (int i = 0; i + 1 < IR_QN; i++) n->ir_q[i] = n->ir_q[i + 1];
+    n->ir_qn--;
+  }
+  memcpy(n->ir_q[n->ir_qn].d, d, len);
+  n->ir_q[n->ir_qn].n = (uint8_t)len;
+  n->ir_q[n->ir_qn].t = quando;
+  n->ir_qn++;
+}
+
 static void save_reset(NDS *n) {
+  IR_FLUSH();
+  if (n->save_ir) ir_fim(n);
   if (n->save_state == ST_DATA || n->save_state == ST_ADDR) {
     if (n->save_cmd == 0x02 || n->save_cmd == 0x0A || n->save_cmd == 0xDB || n->save_cmd == 0xD8 || n->save_cmd == 0x20) n->save_wren = false;
   }
@@ -46,9 +105,23 @@ static void save_erase(NDS *n, uint32_t from, uint32_t len) {
 
 static uint8_t save_byte(NDS *n, uint8_t b) {
   if (n->save_ir) { /* cartuchos de Pokémon com infravermelho (HeartGold, SoulSilver, Black, White, Black 2, White 2): o primeiro byte escolhe o que está do outro lado, como no melonDS */
-    if (n->ir_phase == 0) { n->ir_phase = b == 0x00 ? 1 : b == 0x08 ? 2 : 3; return 0; }
-    if (n->ir_phase == 2) return 0xAA;
-    if (n->ir_phase == 3) return 0;
+    if (n->ir_phase == 0) {
+      n->ir_phase = b == 0x00 ? 1 : b == 0x08 ? 2 : b == 0x01 ? 3 : b == 0x02 ? 4 : 5;
+      n->ir_pos = n->ir_txn = n->ir_len = 0;
+      if (n->ir_phase != 1) IR_REC(n, b, 0, true);
+      return 0;
+    }
+    if (n->ir_phase == 2) { IR_REC(n, b, 0xAA, false); return 0xAA; }
+    if (n->ir_phase == 3) {                                                       /* leitura: comprimento, os bytes do quadro e depois zeros */
+      uint8_t r = 0;
+      if (n->ir_pos == 0) { n->ir_len = n->ir_qn > 0 && n->ir_q[0].t <= n->now ? n->ir_q[0].n : 0; r = (uint8_t)n->ir_len; }
+      else if (n->ir_pos - 1 < n->ir_len) r = n->ir_q[0].d[n->ir_pos - 1];
+      n->ir_pos++;
+      IR_REC(n, b, r, false);
+      return r;
+    }
+    if (n->ir_phase == 4) { if (n->ir_txn < IR_MAXLEN) n->ir_tx[n->ir_txn] = b; n->ir_txn++; IR_REC(n, b, 0, false); return 0; } /* escrita: junta os bytes; o quadro sai quando a transação termina */
+    if (n->ir_phase == 5) { IR_REC(n, b, 0, false); return 0; }
   }
   if (n->save_type == SAVE_NONE || !n->save) return 0xFF;
   uint32_t size = (uint32_t)n->save_size;

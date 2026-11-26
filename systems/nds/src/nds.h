@@ -9,6 +9,10 @@
 
 /* Tempo do emulador: ciclos do ARM9 (67,03 MHz). O barramento e o ARM7 andam a metade disso (33,51 MHz). */
 enum { GX_RING = 8192 }; /* entradas da fila de tempo da FIFO de geometria (potência de 2) */
+/* Infravermelho do cartucho (Pokémon HeartGold, SoulSilver, Black, White, Black 2 e White 2): o maior quadro que o dispositivo entrega numa leitura (o jogo descarta o que passa de 181),
+ * quantos quadros ele guarda e quantos ciclos do ARM9 leva um byte no ar (10 bits, 8N1, a 115.200 bit/s: 67.027.964 * 10 / 115.200 = 5.818). */
+enum { IR_MAXLEN = 181, IR_QN = 8, IR_CICLOS_BYTE = 5818 };
+typedef void (*IrTx)(void *ctx, const uint8_t *d, unsigned n, int64_t t0); /* saída do infravermelho: o quadro que o jogo escreveu, no instante t0 do motor */
 enum { SCREEN_W = 256, SCREEN_H = 192, LINE_CYCLES = 4260, LINES = 263, FRAME_CYCLES = LINE_CYCLES * LINES, ARM9_HZ = 67027964, HBLANK_AT = 3168 };
 /* Botões (1 = apertado). X e Y ficam no registrador EXTKEYIN do ARM7. */
 enum { KEY_A = 1 << 0, KEY_B = 1 << 1, KEY_SELECT = 1 << 2, KEY_START = 1 << 3, KEY_RIGHT = 1 << 4, KEY_LEFT = 1 << 5,
@@ -306,7 +310,13 @@ typedef struct NDS {
   bool save_dirty;
   int save_state, save_cmd, save_addr_bytes, save_addr_n;
   bool save_ir;      /* cartucho com transceptor de infravermelho (código do jogo começa com I): o SPI ganha um byte de comando na frente */
-  int ir_phase;      /* 0 esperando o comando do infravermelho, 1 repassando para a memória de backup (0x00), 2 devolvendo o ID (0x08), 3 comando desconhecido */
+  int ir_phase;      /* 0 esperando o comando do infravermelho, 1 repassando para a memória de backup (0x00), 2 devolvendo o ID (0x08), 3 leitura (0x01), 4 escrita (0x02), 5 comando desconhecido */
+  struct { uint8_t d[IR_MAXLEN]; uint8_t n; int64_t t; } ir_q[IR_QN]; /* quadros recebidos (o mais antigo em [0]) e o instante do motor a partir do qual a leitura os vê */
+  int ir_qn;                      /* quantos quadros há na fila */
+  uint8_t ir_tx[IR_MAXLEN];       /* os bytes do quadro que o jogo está escrevendo (comando 0x02); sai quando a transação termina */
+  int ir_txn;                     /* quantos bytes já vieram (pode passar de IR_MAXLEN: o que passa é ignorado) */
+  int ir_pos, ir_len;             /* na leitura (comando 0x01): quantos bytes já foram devolvidos e o comprimento do quadro que está sendo lido (0 = nada para ler) */
+  IrTx ir_out; void *ir_ctx;      /* para onde vai o quadro escrito (NULL = ninguém ouve, o quadro some) */
   uint32_t save_addr;
   bool save_wren, save_hold;
   int save_jedec;
@@ -452,6 +462,8 @@ void wifi_mac_kick(NDS *n, int64_t agora);                /* wifi_mac.c: começa
 void wifi_mac_event(NDS *n, int64_t quando);              /* wifi_mac.c: as fases da transmissão em curso */
 int64_t wifi_mac_next(const Wifi *w);                     /* wifi_mac.c: o próximo instante do MAC (INT64_MAX = nenhum) */
 void wifi_air_set(NDS *n, WifiAirTx tx, void *ctx);       /* liga a saída do ar (NULL = o quadro some) */
+void nds_ir_set(NDS *n, IrTx tx, void *ctx);              /* cart.c: liga a saída do infravermelho (NULL = o quadro some) */
+void nds_ir_rx(NDS *n, int64_t quando, const uint8_t *d, unsigned len); /* cart.c: um quadro chegou pelo infravermelho; a leitura o vê a partir de `quando` (fila cheia: o mais antigo se perde) */
 void wifi_mac_beacon(NDS *n, int64_t t);                  /* wifi_mac.c: a IRQ14 saiu em t; se W_TXBUF_BEACON.15, o beacon começa (ou espera o transceptor ficar livre) */
 uint16_t wifi_cmd_count(const NDS *n);                    /* wifi.c: W_CMD_COUNT, em passos de 10 µs, no tempo do ARM7 */
 uint16_t wifi_cmd_count_at(const NDS *n, int64_t t);      /* wifi.c: W_CMD_COUNT no ciclo t do ARM9 */

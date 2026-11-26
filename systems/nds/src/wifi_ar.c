@@ -53,6 +53,16 @@ static void ar_tx(void *ctx, const WifiAirFrame *f) {
 
 static void own_mac(const NDS *n, uint8_t mac[6]) { memcpy(mac, n->fw + 0x36, 6); }
 
+/* o jogo terminou de escrever um quadro no dispositivo de infravermelho: vai ao par, com o instante em tempo do link */
+static void ar_ir_tx(void *ctx, const uint8_t *d, unsigned n_bytes, int64_t t0) {
+  NDS *n = ctx;
+  DsLink *l = &n->link;
+  if (!dslink_connected(l) || n_bytes == 0 || n_bytes > IR_MAXLEN) return;
+  int64_t t = t0 - (int64_t)l->base;
+  if (t < 0) t = 0;
+  dslink_send_payload(l, DSLINK_IR_TX, (uint64_t)t, 0, 0, n_bytes, d, n_bytes);
+}
+
 /* entrega ao chip o que o par mandou; ignora (sem derrubar a conexão) mensagem do aparelho que não faz sentido */
 static void pump(NDS *n) {
   DsLink *l = &n->link;
@@ -69,6 +79,11 @@ static void pump(NDS *n) {
       memcpy(f.data, data, m.len);
       AIR_LOG("RX", (int64_t)m.t, &f);
       wifi_air_rx(n, &f);
+    } else if (m.type == DSLINK_IR_TX) {
+      if (m.len != m.c || m.len == 0 || m.len > IR_MAXLEN) continue;                  /* quadro sem sentido: ignorado, sem derrubar a conexão */
+      uint64_t dur = (uint64_t)m.len * IR_CICLOS_BYTE;                                   /* o tempo no ar */
+      if (dur < 2 * l->window) dur = 2 * l->window;                                      /* nunca menos que 2W: quem recebe ainda não passou do instante da chegada */
+      nds_ir_rx(n, (int64_t)(m.t + l->base + dur), data, m.len);
     } else if (m.type == DSLINK_WIFI_MAC) {
       uint8_t mac[6], me[6];
       for (int i = 0; i < 4; i++) mac[i] = (uint8_t)(m.a >> (8 * i));
@@ -81,6 +96,7 @@ static void pump(NDS *n) {
 
 void nds_link_init(NDS *n, const char *gen, const char *game_name, uint64_t window, const char *sock, bool enable) {
   wifi_air_set(n, ar_tx, n);
+  nds_ir_set(n, ar_ir_tx, n);
   dslink_init(&n->link, gen, game_name, n->profile > 0 ? n->profile : 1, window);
   if (sock && *sock) dslink_set_path(&n->link, sock);
   n->link_waiting = false;

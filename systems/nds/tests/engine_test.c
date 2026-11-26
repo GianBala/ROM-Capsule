@@ -926,6 +926,7 @@ static void n_put(NDS *n, int hw, const WifiAirFrame *f, int rate) {   /* TXHDR 
   for (int k = 0; k < f->len; k++) n_ramw8(n, (uint32_t)hw * 2 + 12 + (uint32_t)k, f->data[k]);
 }
 static void chip_up_n(NDS *n, int profile, const uint8_t *mac, const uint8_t *bss, uint16_t aid, uint16_t flt) {
+  if (n->g3.vram[0]) g3_free(n); /* o G vem de um reset() com o 3D alocado: zerar sem liberar vazava (LeakSanitizer) */
   memset(n, 0, sizeof *n);
   n->profile = profile;
   for (int i = 0; i < EV_COUNT; i++) n->ev[i] = INT64_MAX;
@@ -1493,6 +1494,16 @@ static void write_file(const char *path, const void *data, size_t len) {
   fclose(f);
 }
 
+/* saída do infravermelho de teste: guarda o último quadro que o jogo escreveu */
+static uint8_t g_ir_visto[IR_MAXLEN + 8]; static unsigned g_ir_nvisto; static int64_t g_ir_tvisto; static int g_ir_saidas;
+static void ir_cap(void *ctx, const uint8_t *d, unsigned n, int64_t t0) {
+  (void)ctx;
+  g_ir_nvisto = n; g_ir_tvisto = t0; g_ir_saidas++;
+  memcpy(g_ir_visto, d, n > IR_MAXLEN ? IR_MAXLEN : n);
+}
+
+static uint8_t irsv(uint8_t b, bool hold) { return sv(b, hold); }   /* o `sv` fica escondido em wifi_ar_tests pelo vetor do socketpair */
+
 static void save_tests(void) {
   puts("== memória de backup (Flash de 512 KB)");
   reset();
@@ -1520,6 +1531,40 @@ static void save_tests(void) {
     sv(0x08, true); CHECK(sv(0, true) == 0xAA && sv(0, false) == 0xAA, "infravermelho: o comando 0x08 devolve o ID 0xAA");
     sv(0x00, true); sv(0x9F, true); CHECK(sv(0, true) == 0x20 && sv(0, true) == 0x40 && sv(0, false) == 0x12, "...e com o prefixo 0x00 os comandos seguem para a memória de backup (RDID: 20 40 12)");
     sv(0x00, true); sv_cmd3(0x03, 0, true); CHECK(sv(0, false) == 0xFF, "...incluindo uma leitura");
+
+    /* o dispositivo como transporte (medido no código do jogo): 0x02 ESCREVE um quadro, que sai ao fim da transação; 0x01 LÊ o quadro mais antigo (comprimento, bytes, e com comprimento 0 um byte a mais) */
+    nds_ir_set(&G, ir_cap, NULL);
+    G.now = 4242;
+    sv(0x02, true); sv(0x56, false);
+    CHECK(g_ir_saidas == 1 && g_ir_nvisto == 1 && g_ir_visto[0] == 0x56 && g_ir_tvisto == 4242, "infravermelho: o comando 0x02 escreve um quadro de 1 byte, que sai ao fim da transação, com o instante do motor");
+    sv(0x02, true); for (int i = 0; i < 10; i++) sv((uint8_t)(0xA0 + i), i < 9);
+    CHECK(g_ir_saidas == 2 && g_ir_nvisto == 10 && g_ir_visto[0] == 0xA0 && g_ir_visto[9] == 0xA9, "...e de 10 bytes, na ordem");
+    sv(0x02, true); for (int i = 0; i < IR_MAXLEN + 20; i++) sv((uint8_t)i, i < IR_MAXLEN + 19);
+    CHECK(g_ir_saidas == 3 && g_ir_nvisto == IR_MAXLEN && g_ir_visto[IR_MAXLEN - 1] == (uint8_t)(IR_MAXLEN - 1), "...um quadro maior que 181 bytes sai cortado em 181");
+    sv(0x02, false);
+    CHECK(g_ir_saidas == 3, "...escrever sem nenhum byte não manda quadro");
+    sv(0x01, true); CHECK(sv(0, true) == 0 && sv(0, false) == 0, "infravermelho: o comando 0x01 com a fila vazia devolve comprimento 0 e um byte de enchimento");
+    static const uint8_t q1[3] = {0x11, 0x22, 0x33};
+    nds_ir_rx(&G, 5000, q1, 3);
+    G.now = 4999; sv(0x01, true);
+    CHECK(sv(0, false) == 0, "...um quadro que ainda está no ar (disponível só em 5000) não aparece em 4999");
+    G.now = 5000; sv(0x01, true);
+    CHECK(sv(0, true) == 3 && sv(0, true) == 0x11 && sv(0, true) == 0x22 && sv(0, false) == 0x33, "...e aparece em 5000: comprimento 3 e os três bytes");
+    sv(0x01, true); CHECK(sv(0, true) == 0 && sv(0, false) == 0, "...o quadro lido saiu da fila");
+    for (int k = 0; k < IR_QN + 1; k++) { uint8_t q = (uint8_t)(0x40 + k); nds_ir_rx(&G, 0, &q, 1); }
+    sv(0x01, true); CHECK(sv(0, true) == 1 && sv(0, false) == 0x41, "...fila cheia: o quadro mais antigo se perde (o 0x40) e o 0x41 passa a ser o primeiro");
+    for (int k = 2; k < IR_QN; k++) { sv(0x01, true); sv(0, true); sv(0, false); }   /* descarta o 0x42 ao 0x47 */
+    sv(0x01, true); CHECK(sv(0, true) == 1 && sv(0, false) == 0x48, "...e os quadros saem na ordem em que chegaram (do 0x41 ao 0x48)");
+    sv(0x01, true); CHECK(sv(0, true) == 0 && sv(0, false) == 0, "...até esvaziar");
+    nds_ir_rx(&G, 0, q1, 3);
+    sv(0x07, true); CHECK(sv(0, true) == 0 && sv(0, false) == 0, "infravermelho: um comando desconhecido devolve zeros");
+    sv(0x01, true); CHECK(sv(0, true) == 3, "...e não mexe na fila");
+    sv(0, false);                                                              /* termina a transação: o quadro de 3 bytes sai da fila */
+    nds_ir_rx(&G, 0, q1, 0); nds_ir_rx(&G, 0, q1, IR_MAXLEN + 1);
+    sv(0x01, true); CHECK(sv(0, true) == 0 && sv(0, false) == 0, "...quadro vazio ou maior que 181 bytes não entra na fila");
+    nds_ir_set(&G, NULL, NULL); g_ir_saidas = 0;
+    sv(0x02, true); sv(0x56, false);
+    CHECK(g_ir_saidas == 0, "sem saída ligada o quadro escrito some, sem derrubar nada");
     G.rom = NULL; G.rom_size = 0;
     free(G.save); reset(); cart_init(&G); CHECK(!G.save_ir, "sem o código de infravermelho, o SPI não ganha o byte de comando");
   }
@@ -3438,6 +3483,61 @@ static void wifi_ar_tests(void) {
     dslink_close(&Q, NULL);
     nds_link_close(&G);
   }
+
+  /* a base da conexão: o link conta o tempo a partir do instante em que conectou (aqui 1.000.000), e o quadro que entra ou sai troca de um tempo para o outro somando ou tirando essa base */
+  {
+    static DsLink R;
+    reset();
+    memcpy(G.fw + 0x36, mac, 6);
+    nds_link_init(&G, "nds4", "Teste A", 2048, NULL, false);
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, sv) != 0) { perror("socketpair"); exit(2); }
+    dslink_init(&R, "nds4", "Teste B", 2, 2048);
+    G.now = 1000000;
+    dslink_attach(&G.link, sv[0], 0, true);
+    dslink_attach(&R, sv[1], 0, false);
+    for (int i = 0; i < 6; i++) { nds_link_poll(&G); dslink_poll(&R, 0); }
+    CHECK(dslink_connected(&G.link) && dslink_connected(&R) && G.link.base == 1000000, "ar base: o par conecta com o motor já em 1.000.000 e a base da conexão é esse instante");
+    ar_send(&R, 1, 2, AIR_CMD, 96, 96 + 34 * 4, 34, quadro, 34);        /* ar_send marca 5.000 no tempo do link */
+    nds_link_poll(&G);
+    CHECK(G.wifi.mac.rxq_n == 1 && G.wifi.mac.rxq[0].f.t0 == 1000000 + 5000, "ar base, entrada: o instante do quadro no motor é o do link somado à base da conexão");
+    WifiAirFrame g;
+    memset(&g, 0, sizeof g);
+    g.t0 = 1000000 + 777; g.channel = 3; g.rate = 2; g.kind = AIR_CMD; g.preamble_us = 96; g.len = 34; g.dur_us = 96 + 34 * 4;
+    memcpy(g.data, quadro, g.len);
+    G.wifi.mac.air_tx(G.wifi.mac.air_ctx, &g);
+    dslink_poll(&R, 0);
+    DsLinkMsg mm; static uint8_t dd[DSLINK_MAX_PAYLOAD];
+    bool ok = dslink_pop(&R, &mm, dd);
+    CHECK(ok && mm.type == DSLINK_WIFI_TX && mm.t == 777, "ar base, saída: o instante enviado ao par é o do motor menos a base da conexão");
+
+    /* infravermelho sobre o link: o quadro que o jogo escreve vai ao par em tempo do link; o que o par escreve entra na fila depois do tempo no ar (5.818 ciclos por byte, nunca menos que 2W) */
+    G.save_ir = true;
+    G.now = 1000000 + 900;
+    irsv(0x02, true); irsv(0x56, true); irsv(0xFC, false);
+    dslink_poll(&R, 0);
+    ok = dslink_pop(&R, &mm, dd);
+    CHECK(ok && mm.type == DSLINK_IR_TX && mm.t == 900 && mm.len == 2 && mm.c == 2 && dd[0] == 0x56 && dd[1] == 0xFC, "ir saída: o quadro escrito vai ao par como IR_TX, com o instante em tempo do link e os bytes intactos");
+    static const uint8_t qa[3] = {0xDE, 0xAD, 0x01};
+    dslink_send_payload(&R, DSLINK_IR_TX, 2000, 0, 0, 3, qa, 3);
+    nds_link_poll(&G);
+    CHECK(G.ir_qn == 1 && G.ir_q[0].n == 3 && G.ir_q[0].d[0] == 0xDE && G.ir_q[0].d[2] == 0x01 && G.ir_q[0].t == 1000000 + 2000 + 3 * IR_CICLOS_BYTE, "ir entrada: o quadro do par fica disponível depois do tempo no ar (3 bytes) a partir da base da conexão");
+    G.ir_qn = 0;
+    G.link.window = 4096;                                          /* 2W = 8.192 passa de um byte no ar (5.818): vale o piso */
+    dslink_send_payload(&R, DSLINK_IR_TX, 3000, 0, 0, 1, qa, 1);
+    nds_link_poll(&G);
+    CHECK(G.ir_qn == 1 && G.ir_q[0].t == 1000000 + 3000 + 2 * 4096, "ir entrada: o tempo no ar nunca é menor que 2W (aqui W = 4.096)");
+    G.link.window = 2048; G.ir_qn = 0;
+    dslink_send_payload(&R, DSLINK_IR_TX, 4000, 0, 0, 5, qa, 3);   /* comprimento que não bate com a carga */
+    dslink_send_payload(&R, DSLINK_IR_TX, 4000, 0, 0, 0, qa, 0);   /* quadro vazio */
+    nds_link_poll(&G);
+    CHECK(G.ir_qn == 0 && dslink_connected(&G.link), "ir entrada: quadro vazio ou com comprimento que não bate é ignorado, sem derrubar a conexão");
+    G.save_ir = false;
+    dslink_send_payload(&R, DSLINK_IR_TX, 5000, 0, 0, 3, qa, 3);
+    nds_link_poll(&G);
+    CHECK(G.ir_qn == 0, "ir entrada: cartucho sem infravermelho não guarda quadro");
+    dslink_close(&R, NULL);
+    nds_link_close(&G);
+  }
 }
 
 
@@ -3517,6 +3617,7 @@ int main(void) {
   review_tests();
   wifi_canal_tests();
   wifi_ar_tests();
+  if (G.g3.vram[0]) g3_free(&G); /* o último reset() deixa o 3D alocado: libera para o LeakSanitizer não apontar o teste */
   if (tmpdir[0]) { char cmd[300]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", tmpdir); if (system(cmd) != 0) perror("rm"); }
   printf(fails ? "\n%d FALHA(S)\n" : "\ntodos os testes passaram\n", fails);
   return fails != 0;

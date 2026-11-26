@@ -77,7 +77,7 @@ As ROMs são do usuário e não fazem parte do projeto. As somas SHA-1 abaixo id
 | Crystal | idem; cabeçalho 0xC0 (só Color) | idem | sim | sim (`gb2`) | 640x576 |
 | FireRed, LeafGreen | cartucho GBA de 16 MiB | Flash 128 KiB | não | sim (`gba3`) | 960x640 |
 | Ruby, Sapphire, Emerald | cartucho GBA de 16 MiB | Flash 128 KiB | sim (S-3511A) | sim (`gba3`) | 960x640 |
-| os nove do DS | cartão de 64 a 512 MiB | Flash 512 KB | sim (RTC) | não | duas telas, escala automática |
+| os nove do DS | cartão de 64 a 512 MiB | Flash 512 KB | sim (RTC) | sim (`nds4` na geração 4 e `nds5` na geração 5, pelo Wi-Fi local emulado; na geração 5 também pelo infravermelho do C-Gear) | duas telas, escala automática |
 
 ## Fichas
 

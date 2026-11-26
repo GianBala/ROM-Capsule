@@ -197,6 +197,16 @@ int main(void) {
     dslink_close(&b, NULL);
   }
 
+  puts("== o outro jogo foi fechado (BYE)");
+  {
+    static DsLink a, b;
+    pair(&a, &b);
+    dslink_close(&b, NULL); /* b avisa BYE e fecha o socket */
+    dslink_poll(&a, 0);
+    CHECK(!dslink_connected(&a) && strstr(a.notice, "foi fechado"), "BYE: o outro jogo avisou que fechou, e o aviso diz isso (e não só \"conexão encerrada\")");
+    dslink_close(&a, NULL);
+  }
+
   puts("== mensagens do aparelho");
   {
     static DsLink a, b;

@@ -285,7 +285,19 @@ static int remote_loop(NDS *g, const char *dir) {
 
 /* A caneta do DS é o botão esquerdo do mouse: só começa um toque dentro da tela de baixo e, enquanto o botão estiver apertado,
  * acompanha o mouse (preso à borda se ele sair da tela). sx/sy convertem a posição da janela em pixels do renderizador. */
-typedef struct { bool down; int x, y; } Pen;
+typedef struct { bool down; int x, y; bool pin; int pin_x, pin_y; } Pen;
+
+/* O segundo dedo: a tela de toque do aparelho é resistiva e, com dois dedos, devolve o PONTO MÉDIO deles (o Sync Check do Feeling Check, no C-Gear > IR da geração 5, pede
+ * dois polegares ao mesmo tempo e não anda com um só). Com um mouse só há um ponteiro, então o botão DIREITO fixa um dedo onde está o ponteiro (de novo: solta) e o esquerdo
+ * continua sendo o outro dedo, que anda; com os dois, o jogo lê o ponto médio. Só o dedo fixo: o toque fica naquele ponto, como um polegar parado. */
+static bool pen_point(const Pen *p, int *x, int *y) {
+  if (p->pin && p->down) { *x = (p->x + p->pin_x) / 2; *y = (p->y + p->pin_y) / 2; return true; }
+  if (p->pin) { *x = p->pin_x; *y = p->pin_y; return true; }
+  *x = p->x; *y = p->y;
+  return p->down;
+}
+/* Solta os dois dedos (menu, perda de foco, reinício: o botão pode ter sido solto onde o SDL não avisa). */
+static void pen_release(Pen *p) { p->down = false; p->pin = false; }
 
 static void pen_event(Pen *p, const SDL_Event *e, const Rect *bot, double sx, double sy) {
   if (e->type == SDL_MOUSEBUTTONDOWN && e->button.button == SDL_BUTTON_LEFT) {
@@ -295,6 +307,24 @@ static void pen_event(Pen *p, const SDL_Event *e, const Rect *bot, double sx, do
     layout_touch(bot, (int)(e->motion.x * sx), (int)(e->motion.y * sy), true, &p->x, &p->y);
   } else if (e->type == SDL_MOUSEBUTTONUP && e->button.button == SDL_BUTTON_LEFT) {
     p->down = false;
+  } else if (e->type == SDL_MOUSEBUTTONDOWN && e->button.button == SDL_BUTTON_RIGHT) {
+    int x, y;
+    if (p->pin) p->pin = false; /* o segundo clique direito, onde for, solta o dedo fixo */
+    else if (layout_touch(bot, (int)(e->button.x * sx), (int)(e->button.y * sy), false, &x, &y)) { p->pin = true; p->pin_x = x; p->pin_y = y; }
+  }
+}
+
+/* Marca na tela de toque onde está o dedo fixo (sem isso o usuário não saberia que há um toque parado): uma cruz branca com contorno escuro, em pixels do renderizador. */
+static void pen_marker_draw(SDL_Renderer *ren, const Rect *bot, const Pen *p) {
+  if (!p->pin || bot->w <= 0 || bot->h <= 0) return;
+  int cx = bot->x + (p->pin_x * bot->w + SCR_BOT_W / 2) / SCR_BOT_W, cy = bot->y + (p->pin_y * bot->h + SCR_BOT_H / 2) / SCR_BOT_H, r = 7;
+  SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
+  for (int pass = 0; pass < 2; pass++) { /* 0 = contorno escuro (1 px de cada lado), 1 = traço claro */
+    if (pass == 0) SDL_SetRenderDrawColor(ren, 0, 0, 0, 255); else SDL_SetRenderDrawColor(ren, 255, 255, 255, 255);
+    for (int d = pass == 0 ? -1 : 0; d <= (pass == 0 ? 1 : 0); d++) {
+      SDL_RenderDrawLine(ren, cx - r, cy + d, cx + r, cy + d);
+      SDL_RenderDrawLine(ren, cx + d, cy - r, cx + d, cy + r);
+    }
   }
 }
 
@@ -422,7 +452,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
 
   bool running = true, in_menu = false, turbo_on = false, turbo_was_down = false, kb_turbo = false;
   uint16_t kb = 0, blocked = 0; /* blocked: botões do controle que estavam apertados ao sair do menu, ignorados até soltar */
-  Pen pen = {false, 0, 0};
+  Pen pen = {false, 0, 0, false, 0, 0};
   int last_layout = cfg.layout;
   bool last_swap = cfg.swap;
   int dirty_frames = 0;
@@ -467,7 +497,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
           else {
             bool dummy;
             in_menu = false;
-            kb = 0; kb_turbo = false; turbo_on = false; turbo_was_down = false; pen.down = false; dirty_frames = 0;
+            kb = 0; kb_turbo = false; turbo_on = false; turbo_was_down = false; pen_release(&pen); dirty_frames = 0;
             blocked = pad_poll(&cfg, &dummy);
             if (dev) SDL_ClearQueuedAudio(dev); /* o som do jogo antigo não toca no novo */
             pace_reset(&pace);
@@ -477,7 +507,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
           if (g->link.enabled) dslink_set_paused(&g->link, false, (uint64_t)g->now);
           bool dummy;
           in_menu = false;
-          kb = 0; kb_turbo = false; turbo_on = false; turbo_was_down = false; pen.down = false;
+          kb = 0; kb_turbo = false; turbo_on = false; turbo_was_down = false; pen_release(&pen);
           blocked = pad_poll(&cfg, &dummy);
           pace_reset(&pace);
         }
@@ -488,7 +518,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
         if (g->link.enabled) dslink_set_paused(&g->link, true, (uint64_t)g->now);
         nds_set_keys(g, 0);
         nds_set_touch(g, false, 0, 0);
-        pen.down = false;
+        pen_release(&pen);
         nds_save(g);
         if (dev) SDL_ClearQueuedAudio(dev); /* o dispositivo segue ligado: o menu toca um bipe ao mexer no volume */
       } else if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) {
@@ -502,7 +532,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
       } else if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONUP) {
         pen_event(&pen, &e, &rect.bot, px_per_win_x, px_per_win_y);
       } else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
-        pen.down = false; /* o botão pode ter sido solto fora da janela, sem que o SDL avise */
+        pen_release(&pen); /* o botão pode ter sido solto fora da janela, sem que o SDL avise */
       }
     }
     /* cursor em cruz sobre a tela de toque */
@@ -534,12 +564,14 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
     uint16_t pm = pad_poll(&cfg, &pad_turbo);
     blocked &= pm;
     nds_set_keys(g, kb | scripted_keys(nframes) | (pm & ~blocked));
+    int tdx, tdy;
+    bool tdown = pen_point(&pen, &tdx, &tdy); /* um dedo (esquerdo), o dedo fixo (direito) ou o ponto médio dos dois */
     if (log_touch) {
-      static Pen last;
-      if (pen.down != last.down || (pen.down && (pen.x != last.x || pen.y != last.y))) fprintf(stderr, "touch %s %d %d\n", pen.down ? "down" : "up", pen.x, pen.y);
-      last = pen;
+      static struct { bool down; int x, y; } last;
+      if (tdown != last.down || (tdown && (tdx != last.x || tdy != last.y))) fprintf(stderr, "touch %s %d %d\n", tdown ? "down" : "up", tdx, tdy);
+      last.down = tdown; last.x = tdx; last.y = tdy;
     }
-    nds_set_touch(g, pen.down, pen.x, pen.y);
+    nds_set_touch(g, tdown, tdx, tdy);
     turbo_on = turbo_update(cfg.turbo_toggle, kb_turbo || pad_turbo, &turbo_was_down, turbo_on);
     double spd = dslink_connected(&g->link) ? 1.0 : speed_factor(&cfg, turbo_on); /* conectado, o turbo fica de fora: o outro jogo não acompanharia */
     view_set_vsync(&view, vsync_effective(&cfg) && spd == 1.0); /* o vsync só vale na velocidade normal: fora dela a apresentação é limitada por tempo (pace.h) */
@@ -556,7 +588,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
     }
     if (g->reset_requested) { /* L+R+Start+Select nos jogos: o jogo chama o SoftReset do BIOS, que reinicia o aparelho com o mesmo cartão e save */
       if (!restart_machine(g, rom, sav, &applied, &cfg.clock)) { running = false; continue; }
-      kb = 0; kb_turbo = false; pen.down = false; blocked = 0;
+      kb = 0; kb_turbo = false; pen_release(&pen); blocked = 0;
       pace_reset(&pace);
       continue;
     }
@@ -568,6 +600,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
     /* fora de 1x só apresenta o que o monitor mostraria (o turbo não gasta tempo desenhando quadros que ninguém vê) */
     if (pace_present_due(&pace, spd)) {
       draw_screens(&view, tex, g, &cfg, &rect);
+      pen_marker_draw(ren, &rect.bot, &pen);
       if (spd != 1.0 && menu_ok) {
         char hud[40];
         speed_hud_real(spd, pace_speed(&pace), hud, sizeof hud);

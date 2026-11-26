@@ -51,6 +51,12 @@ aberto)
   acompanha o mouse (presa à borda se ele sair da tela). O cursor vira uma cruz sobre a tela de toque. O toque vale **onde a tela de baixo estiver
   desenhada**: em qualquer disposição, com "Trocar as telas" e em tela cheia (conferido com cliques de verdade nas seis combinações de disposição e
   troca do DS e em algumas do 3DS)
+- **DS: o segundo dedo (botão direito).** A tela de toque do aparelho é resistiva: com dois dedos ela devolve o **ponto médio** deles, e o Sync Check do Feeling Check
+  (C-Gear > IR da geração 5) pede os dois polegares ao mesmo tempo e não anda com um só. O mouse só tem um ponteiro, então o **botão direito, dentro da tela de baixo,
+  fixa um dedo onde o ponteiro está** (uma cruz branca marca o ponto) e **o botão esquerdo continua sendo o outro dedo**, que anda; com os dois, o jogo lê o ponto médio.
+  Só o dedo fixo toca no ponto fixado, como um polegar parado. Outro clique direito (em qualquer lugar) solta o dedo fixo; o menu (Esc), perder o foco da janela e reiniciar
+  o jogo também soltam os dois. No Feeling Check: clique direito no contorno da esquerda (o polegar esquerdo), depois, quando aparecer o contorno da direita, segure o
+  esquerdo sobre ele até o Results. `--log-touch` mostra o ponto que o jogo recebe.
 
 ## Menu (Esc)
 

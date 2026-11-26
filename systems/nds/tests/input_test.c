@@ -12,6 +12,8 @@ static int fails;
 static SDL_Event kdown(SDL_Scancode sc) { SDL_Event e; memset(&e, 0, sizeof e); e.type = SDL_KEYDOWN; e.key.keysym.scancode = sc; return e; }
 static SDL_Event cbtn(int b) { SDL_Event e; memset(&e, 0, sizeof e); e.type = SDL_CONTROLLERBUTTONDOWN; e.cbutton.button = b; return e; }
 static SDL_Event mbtn(int type, int button, int x, int y) { SDL_Event e; memset(&e, 0, sizeof e); e.type = type; e.button.button = button; e.button.x = x; e.button.y = y; return e; }
+/* O driver dummy manda "janela perdeu o foco" ao criar a janela e o laço solta os dois dedos nesse evento (de propósito: o botão pode ter sido solto fora da janela); para provar o ponto médio o teste tira esse evento da fila. */
+static int sem_foco_perdido(void *ud, SDL_Event *ev) { (void)ud; return !(ev->type == SDL_WINDOWEVENT && ev->window.event == SDL_WINDOWEVENT_FOCUS_LOST); }
 static SDL_Event mmove(int x, int y) { SDL_Event e; memset(&e, 0, sizeof e); e.type = SDL_MOUSEMOTION; e.motion.x = x; e.motion.y = y; return e; }
 static SDL_Event caxis(int axis, int v) { SDL_Event e; memset(&e, 0, sizeof e); e.type = SDL_CONTROLLERAXISMOTION; e.caxis.axis = axis; e.caxis.value = v; return e; }
 
@@ -532,14 +534,14 @@ int main(void) {
   puts("== caneta (mouse) do DS");
   {
     ScreenRects r = layout_compute(LAYOUT_VERTICAL, SCALE_INTEGER, false, 512, 768);
-    Pen pen = {false, 0, 0};
+    Pen pen = {false, 0, 0, false, 0, 0};
     SDL_Event e = mmove(300, 500);
     pen_event(&pen, &e, &r.bot, 1, 1);
     CHECK(!pen.down, "mover o mouse sem apertar não toca");
     e = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 200, 100); pen_event(&pen, &e, &r.bot, 1, 1);
     CHECK(!pen.down, "apertar sobre a tela de cima não toca");
     e = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_RIGHT, 256, 576); pen_event(&pen, &e, &r.bot, 1, 1);
-    CHECK(!pen.down, "só o botão esquerdo é a caneta");
+    CHECK(!pen.down && pen.pin && pen.pin_x == 128 && pen.pin_y == 96, "o botão direito não é a caneta: fixa o segundo dedo (aqui no meio da tela de baixo)");
     e = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 256, 576); pen_event(&pen, &e, &r.bot, 1, 1);
     CHECK(pen.down && pen.x == 128 && pen.y == 96, "esquerdo apertado no meio da tela de baixo: toque em (128,96)");
     e = mmove(300, 500 + 100); pen_event(&pen, &e, &r.bot, 1, 1);
@@ -554,6 +556,9 @@ int main(void) {
     CHECK(!pen.down, "soltar o esquerdo levanta a caneta");
     e = mmove(300, 600); pen_event(&pen, &e, &r.bot, 1, 1);
     CHECK(!pen.down && pen.x == 50, "depois de soltar, mover não faz nada");
+    e = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_RIGHT, 10, 10); pen_event(&pen, &e, &r.bot, 1, 1);
+    CHECK(!pen.pin, "o segundo clique direito solta o dedo fixo, mesmo fora da tela de toque");
+    pen_release(&pen);
     /* tela de alta densidade: o SDL dá posições em pontos e o renderizador trabalha em pixels (2x aqui) */
     ScreenRects r2 = layout_compute(LAYOUT_VERTICAL, SCALE_INTEGER, false, 1024, 1536);
     e = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 256, 576); pen_event(&pen, &e, &r2.bot, 2, 2);
@@ -565,6 +570,54 @@ int main(void) {
     CHECK(gg2.pen && gg2.pen_x == 128 && gg2.pen_y == 96, "nds_set_touch guarda o ponto");
     nds_set_touch(&gg2, true, 999, -5);
     CHECK(gg2.pen_x == 255 && gg2.pen_y == 0, "ponto fora da tela é limitado a 0-255 x 0-191");
+  }
+
+  puts("== segundo dedo (botão direito): o jogo lê o ponto médio");
+  {
+    ScreenRects r = layout_compute(LAYOUT_VERTICAL, SCALE_INTEGER, false, 512, 768);
+    Pen pen = {false, 0, 0, false, 0, 0};
+    int x = -1, y = -1;
+    SDL_Event e = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_RIGHT, 256, 200); pen_event(&pen, &e, &r.bot, 1, 1);
+    CHECK(!pen.pin && !pen_point(&pen, &x, &y), "o botão direito sobre a tela de cima não fixa nada");
+    e = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_RIGHT, 256, 576); pen_event(&pen, &e, &r.bot, 1, 1);
+    CHECK(pen_point(&pen, &x, &y) && x == 128 && y == 96, "só o dedo fixo: o toque fica no ponto fixado, como um polegar parado");
+    e = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 356, 676); pen_event(&pen, &e, &r.bot, 1, 1);
+    CHECK(pen.down && pen.x == 178 && pen.y == 146 && pen_point(&pen, &x, &y) && x == 153 && y == 121, "com o esquerdo também: o jogo lê o ponto médio dos dois dedos, (128,96) e (178,146) dão (153,121)");
+    e = mmove(456, 576); pen_event(&pen, &e, &r.bot, 1, 1);
+    CHECK(pen_point(&pen, &x, &y) && x == 178 && y == 96, "arrastar o esquerdo move o ponto médio (o dedo fixo não anda): (228,96) com (128,96) dá (178,96)");
+    e = mbtn(SDL_MOUSEBUTTONUP, SDL_BUTTON_RIGHT, 456, 576); pen_event(&pen, &e, &r.bot, 1, 1);
+    CHECK(pen.pin && pen_point(&pen, &x, &y) && x == 178, "soltar o botão direito NÃO solta o dedo fixo (ele fica até o próximo clique direito)");
+    e = mbtn(SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 456, 576); pen_event(&pen, &e, &r.bot, 1, 1);
+    CHECK(!pen.down && pen_point(&pen, &x, &y) && x == 128 && y == 96, "levantar o esquerdo deixa só o dedo fixo tocando em (128,96)");
+    e = mmove(400, 500); pen_event(&pen, &e, &r.bot, 1, 1);
+    CHECK(pen_point(&pen, &x, &y) && x == 128 && y == 96, "mexer o mouse sem apertar não move o dedo fixo");
+    e = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_RIGHT, 20, 600); pen_event(&pen, &e, &r.bot, 1, 1);
+    CHECK(!pen.pin && !pen_point(&pen, &x, &y), "o clique direito seguinte solta o dedo fixo: o toque some");
+    e = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 256, 576); pen_event(&pen, &e, &r.bot, 1, 1);
+    CHECK(pen_point(&pen, &x, &y) && x == 128 && y == 96, "sem o dedo fixo o esquerdo é o toque de sempre");
+    e = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_RIGHT, 0, 384); pen_event(&pen, &e, &r.bot, 1, 1);
+    CHECK(pen.pin && pen.pin_x == 0 && pen.pin_y == 0 && pen_point(&pen, &x, &y) && x == 64 && y == 48, "dedo fixo no canto (0,0) e esquerdo no meio dão (64,48)");
+    pen_release(&pen);
+    CHECK(!pen.down && !pen.pin && !pen_point(&pen, &x, &y), "soltar tudo (menu, perda de foco, reinício) levanta os dois dedos");
+    /* a marca do dedo fixo: cruz branca com contorno escuro no ponto fixado, e nada quando não há dedo fixo */
+    SDL_Surface *surf = SDL_CreateRGBSurfaceWithFormat(0, 512, 768, 32, SDL_PIXELFORMAT_ARGB8888);
+    SDL_Renderer *ren = surf ? SDL_CreateSoftwareRenderer(surf) : NULL;
+    CHECK(ren != NULL, "renderizador de software para conferir a marca");
+    if (ren) {
+      SDL_SetRenderDrawColor(ren, 10, 20, 30, 255); SDL_RenderClear(ren);
+      Pen mk = {false, 0, 0, false, 0, 0}; mk.pin = true; mk.pin_x = 128; mk.pin_y = 96;
+      pen_marker_draw(ren, &r.bot, &mk);
+      SDL_RenderPresent(ren);
+      uint32_t *px = (uint32_t *)surf->pixels; int pitch = surf->pitch / 4;
+      CHECK(px[576 * pitch + 256] == 0xFFFFFFFFu && px[576 * pitch + 260] == 0xFFFFFFFFu && px[570 * pitch + 256] == 0xFFFFFFFFu, "a marca é branca no centro e nos braços da cruz (em 256,576 na janela de 512x768)");
+      CHECK(px[577 * pitch + 262] == 0xFF000000u && px[576 * pitch + 270] == 0xFF0A141Eu, "tem contorno escuro ao lado do traço e não passa do braço (7 px)");
+      SDL_SetRenderDrawColor(ren, 10, 20, 30, 255); SDL_RenderClear(ren);
+      mk.pin = false; pen_marker_draw(ren, &r.bot, &mk);
+      SDL_RenderPresent(ren);
+      CHECK(px[576 * pitch + 256] == 0xFF0A141Eu, "sem dedo fixo nada é desenhado");
+      SDL_DestroyRenderer(ren);
+    }
+    if (surf) SDL_FreeSurface(surf);
   }
 
   puts("== controle desconectado com botão apertado");
@@ -750,6 +803,22 @@ int main(void) {
      * ao zero e o laço ainda roda os 3 quadros que sobram */
     SDL_Init(SDL_INIT_VIDEO);
     SDL_Event k;
+    /* o segundo dedo na janela de verdade: o botão direito fixa um toque em (100,50), o esquerdo toca em (200,150) e o jogo recebe o PONTO MÉDIO (150,100) */
+    SDL_SetEventFilter(sem_foco_perdido, NULL);
+    k = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_RIGHT, 32 + 100, 192 + 50); SDL_PushEvent(&k); /* a janela de 1x tem 320x384, e a tela de toque (256x192) começa em 32,192 */
+    k = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 32 + 200, 192 + 150); SDL_PushEvent(&k);
+    CHECK(window_loop(&w, rom, "", 1, 3, CFG) == 0 && w.pen && w.pen_x == 150 && w.pen_y == 100, "na janela, o dedo fixo (botão direito) e o esquerdo chegam ao jogo como o ponto médio dos dois");
+    SDL_Init(SDL_INIT_VIDEO); /* o laço da janela termina com SDL_Quit */
+    SDL_SetEventFilter(sem_foco_perdido, NULL);
+    k = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_RIGHT, 32 + 100, 192 + 50); SDL_PushEvent(&k); /* fixa... */
+    k = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_RIGHT, 5, 5); SDL_PushEvent(&k); /* ...e solta com o segundo clique direito, mesmo fora da tela de toque */
+    k = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 32 + 200, 192 + 150); SDL_PushEvent(&k);
+    CHECK(window_loop(&w, rom, "", 1, 3, CFG) == 0 && w.pen && w.pen_x == 200 && w.pen_y == 150, "...e sem o dedo fixo o toque volta a ser o do esquerdo");
+    SDL_Init(SDL_INIT_VIDEO);
+    k = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_RIGHT, 32 + 100, 192 + 50); SDL_PushEvent(&k); /* sem o filtro, o "perdeu o foco" que o driver manda solta os dois dedos */
+    k = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 32 + 200, 192 + 150); SDL_PushEvent(&k);
+    CHECK(window_loop(&w, rom, "", 1, 3, CFG) == 0 && !w.pen, "perder o foco da janela solta o dedo fixo e o esquerdo (o botão pode ter sido solto fora dela)");
+    SDL_Init(SDL_INIT_VIDEO);
     k = kdown(SDL_SCANCODE_ESCAPE); SDL_PushEvent(&k);
     k = kdown(SDL_SCANCODE_UP); SDL_PushEvent(&k);
     k = kdown(SDL_SCANCODE_UP); SDL_PushEvent(&k);

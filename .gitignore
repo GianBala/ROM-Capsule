@@ -18,6 +18,8 @@ rom/
 # build (inclui o appimagetool e as ROMs de teste baixadas) e capturas de tela de teste
 build/
 *.ppm
+# recortes de tela de jogo que os pilotos do DS procuram na imagem (arte da Nintendo: ficam só na máquina de quem testa; ver ds-pilotos/README.md)
+docs/analise-referencias-2026-10-18/cenas/ds-pilotos/*.png
 # saves e arquivos auxiliares do save (.lock, .tmp, .invalido)
 *.sav
 *.sav.*

@@ -11,6 +11,15 @@
 
 _Static_assert(sizeof(DsLinkMsg) == 64, "o cabeçalho do fio tem de ter 64 bytes");
 
+#if defined(POKE_TRACE) || defined(POKE_LINKSTAT)
+/* só em build de ensaio (-DPOKE_LINKSTAT, sem os ganchos pesados do POKE_TRACE): quantas chamadas de sistema o sincronismo faz (envios, leituras brutas, leituras que voltam vazias, esperas); impresso na saída do processo */
+static unsigned long long g_ds_nsend, g_ds_nraw, g_ds_nraw_vazia, g_ds_nwait;
+static void ds_stats(void) { fprintf(stderr, "dslink(depuração): envios=%llu leituras=%llu (vazias %llu) esperas=%llu\n", g_ds_nsend, g_ds_nraw, g_ds_nraw_vazia, g_ds_nwait); }
+#define DS_CONTA(x) (x)++
+#else
+#define DS_CONTA(x) ((void)0)
+#endif
+
 #ifdef _WIN32
 /* No Windows o ponto de encontro é um socket Unix (AF_UNIX, Windows 10 1803 ou mais novo) numa pasta do perfil do usuário. Ele só tem SOCK_STREAM, que não
  * preserva as fronteiras das mensagens: pn_recv junta os bytes do cabeçalho (64) e depois os `len` bytes de carga que ele anuncia, como o SOCK_SEQPACKET entrega
@@ -44,6 +53,7 @@ static int pn_close(int fd) {
 
 static int pn_send(int fd, const void *p, size_t n, int flags) {
   (void)flags;
+  DS_CONTA(g_ds_nsend);
   int r = send((SOCKET)fd, (const char *)p, (int)n, 0);
   if (r < 0) errno = WSAGetLastError() == WSAEWOULDBLOCK ? EAGAIN : EIO;
   return r;
@@ -71,9 +81,11 @@ static int pn_recv(int fd, void *p, size_t n, int flags) {
       r->n = 0;
       return (int)need;
     }
+    DS_CONTA(g_ds_nraw);
     int got = recv((SOCKET)fd, (char *)r->buf + r->n, (int)(need - r->n), 0);
     if (got == 0) { r->n = 0; return 0; }
     if (got < 0) {
+      DS_CONTA(g_ds_nraw_vazia);
       int e = WSAGetLastError();
       errno = e == WSAEWOULDBLOCK ? EAGAIN : EIO;
       return -1;
@@ -120,6 +132,10 @@ void dslink_init(DsLink *l, const char *gen, const char *game_name, int profile,
   snprintf(l->name, sizeof l->name, "%s", game_name);
   l->profile = profile;
   l->window = window ? window : 2048;
+#if defined(POKE_TRACE) || defined(POKE_LINKSTAT)
+  atexit(ds_stats);
+  if (getenv("POKE_LINK_W")) l->window = strtoull(getenv("POKE_LINK_W"), NULL, 10);   /* só em build de ensaio: janela W do ensaio de desempenho (os dois lados com o mesmo valor) */
+#endif
 }
 
 void dslink_set_path(DsLink *l, const char *path) {
@@ -399,6 +415,7 @@ void dslink_poll(DsLink *l, uint64_t local_now) {
 }
 
 void dslink_wait(DsLink *l, int ms) {
+  DS_CONTA(g_ds_nwait);
 #ifdef _WIN32
   WSAPOLLFD p[2];
   int n = 0;

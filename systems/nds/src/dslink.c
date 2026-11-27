@@ -3,6 +3,7 @@
 
 #include <errno.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,10 +12,17 @@
 
 _Static_assert(sizeof(DsLinkMsg) == 64, "o cabeçalho do fio tem de ter 64 bytes");
 
+/* Espera ativa curta antes de bloquear: os dois jogos se alternam a cada W/2 ciclos (centenas de vezes por quadro) e o par costuma responder em poucos µs, mas acordar de um poll
+ * bloqueado custa ~25 µs no Windows. Medido com duas janelas de verdade (Black x White, 3.000 quadros, vsync, som mudo): sem espera ativa 57,5 a 59,8 quadros/s e 39 a 476 falhas de
+ * som; com 50 µs, 59,7 a 59,9 quadros/s e 1 a 28 falhas. Só muda QUANDO o jogo espera, nunca o corte das fatias, então o resultado das cenas continua o mesmo. Desligada com uma CPU só
+ * (o par precisaria dela). */
+enum { DS_SPIN_US = 50 };
+static unsigned g_spin_us = DS_SPIN_US;
+
 #if defined(POKE_TRACE) || defined(POKE_LINKSTAT)
 /* só em build de ensaio (-DPOKE_LINKSTAT, sem os ganchos pesados do POKE_TRACE): quantas chamadas de sistema o sincronismo faz (envios, leituras brutas, leituras que voltam vazias, esperas); impresso na saída do processo */
-static unsigned long long g_ds_nsend, g_ds_nraw, g_ds_nraw_vazia, g_ds_nwait;
-static void ds_stats(void) { fprintf(stderr, "dslink(depuração): envios=%llu leituras=%llu (vazias %llu) esperas=%llu\n", g_ds_nsend, g_ds_nraw, g_ds_nraw_vazia, g_ds_nwait); }
+static unsigned long long g_ds_nsend, g_ds_nraw, g_ds_nraw_vazia, g_ds_nwait, g_ds_nsleep, g_ds_nbell;
+static void ds_stats(void) { fprintf(stderr, "dslink(depuração): envios=%llu leituras=%llu (vazias %llu) esperas=%llu (dormiu %llu, campainhas %llu)\n", g_ds_nsend, g_ds_nraw, g_ds_nraw_vazia, g_ds_nwait, g_ds_nsleep, g_ds_nbell); }
 #define DS_CONTA(x) (x)++
 #else
 #define DS_CONTA(x) ((void)0)
@@ -28,6 +36,21 @@ static void ds_stats(void) { fprintf(stderr, "dslink(depuração): envios=%llu l
 #include <winsock2.h>
 #include <afunix.h>
 #include <windows.h>
+static int ds_cpus(void) { SYSTEM_INFO si; GetSystemInfo(&si); return (int)si.dwNumberOfProcessors; }
+/* Lê sem bloquear por até `us` µs; true = há o que ler (ou erro: quem chamou descobre ao ler). */
+static bool ds_spin(const WSAPOLLFD *p, int n, unsigned us) {
+  LARGE_INTEGER f, t0, t;
+  QueryPerformanceFrequency(&f);
+  QueryPerformanceCounter(&t0);
+  for (unsigned it = 0;; it++) {
+    WSAPOLLFD q[2];
+    for (int i = 0; i < n; i++) q[i] = p[i];
+    if (WSAPoll(q, (ULONG)n, 0) != 0) return true;
+    QueryPerformanceCounter(&t);
+    if ((unsigned long long)(t.QuadPart - t0.QuadPart) * 1000000ull / (unsigned long long)f.QuadPart >= us) return false;
+    if (it >= 8) SwitchToThread(); else YieldProcessor(); /* depois de uns giros cede a CPU: com o par no MESMO núcleo lógico, girar sem ceder só o atrasa */
+  }
+}
 
 #undef SOCK_SEQPACKET
 #define SOCK_SEQPACKET SOCK_STREAM
@@ -97,10 +120,27 @@ static int pn_recv(int fd, void *p, size_t n, int flags) {
 #define recv pn_recv
 #define close pn_close
 #else
+#include <fcntl.h>
 #include <poll.h>
+#include <sched.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
+static int ds_cpus(void) { long c = sysconf(_SC_NPROCESSORS_ONLN); return c > 0 ? (int)c : 1; }
+/* Lê sem bloquear por até `us` µs; true = há o que ler (ou erro: quem chamou descobre ao ler). */
+static bool ds_spin(const struct pollfd *p, int n, unsigned us) {
+  struct timespec t0, t;
+  clock_gettime(CLOCK_MONOTONIC, &t0);
+  for (unsigned it = 0;; it++) {
+    struct pollfd q[2];
+    for (int i = 0; i < n; i++) q[i] = p[i];
+    if (poll(q, (nfds_t)n, 0) != 0) return true;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    if (((long long)(t.tv_sec - t0.tv_sec) * 1000000000LL + (t.tv_nsec - t0.tv_nsec)) / 1000 >= (long long)us) return false;
+    if (it >= 8) sched_yield(); /* cede a CPU: com o par no mesmo núcleo, girar sem ceder só o atrasa */
+  }
+}
 #endif
 
 static int64_t now_ms(void) {
@@ -121,6 +161,193 @@ static void note(DsLink *l, const char *fmt, ...) {
   l->notice_new = true;
 }
 
+/* ---------------- canal do tempo por memória compartilhada ----------------
+ * O tempo dos dois lados troca de mãos centenas de vezes por quadro (a cada W/4 ciclos): por socket são ~1.000 envios e ~2.000 leituras por quadro (cerca de 3,4 ms) mais a
+ * latência de acordar de cada espera. Numa página compartilhada cada lado só escreve o próprio tempo e lê o do outro: nenhuma chamada de sistema. O socket continua levando o que
+ * não pode se perder (eventos do aparelho, pausa, adeus). Ordem: quem manda um desses incrementa `nev` (depois do send); quem lê o tempo `t` olha `nev` em seguida e, se há
+ * mensagens que ainda não leu, lê o socket antes de adotar o tempo (senão avançaria além do instante em que o evento precisa valer). Quem espera sem achar nada marca `want`
+ * e dorme no poll do socket; quem publica depois de ver `want` manda um TIME (a campainha). */
+enum { DS_SHM_MAGIC = 0x4D485344 /* "DSHM" */, DS_SHM_VERSION = 1, DS_SHM_DIV = 4, DS_SOCK_CHECK_MS = 20, DS_SPIN_PURE = 64 };
+static unsigned g_shm_div = DS_SHM_DIV;
+typedef struct { _Atomic uint64_t t, nev; _Atomic uint32_t want; char pad[44]; } ShmSlot;
+typedef struct { uint32_t magic, version; uint64_t nonce; char pad[48]; ShmSlot s[2]; } DsShm;
+_Static_assert(sizeof(ShmSlot) == 64 && sizeof(DsShm) == 192, "a página do tempo: um slot por linha de cache");
+_Static_assert(ATOMIC_LLONG_LOCK_FREE == 2, "o tempo na página precisa de atômico de 64 bits sem trava");
+
+static ShmSlot *shm_me(const DsLink *l) { return &((DsShm *)l->shm)->s[l->host ? 0 : 1]; }
+static ShmSlot *shm_peer(const DsLink *l) { return &((DsShm *)l->shm)->s[l->host ? 1 : 0]; }
+static bool ds_counted(int type) { return type == DSLINK_PAUSE || type == DSLINK_RESUME || type == DSLINK_BYE || type >= DSLINK_DATA; }
+
+static uint64_t ds_us(void) {
+#ifdef _WIN32
+  static LARGE_INTEGER f;
+  LARGE_INTEGER q;
+  if (!f.QuadPart) QueryPerformanceFrequency(&f);
+  QueryPerformanceCounter(&q);
+  return (uint64_t)q.QuadPart / (uint64_t)f.QuadPart * 1000000ull + (uint64_t)q.QuadPart % (uint64_t)f.QuadPart * 1000000ull / (uint64_t)f.QuadPart;
+#else
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (uint64_t)t.tv_sec * 1000000ull + (uint64_t)t.tv_nsec / 1000;
+#endif
+}
+
+static inline void ds_yield(void) {
+#ifdef _WIN32
+  SwitchToThread();
+#else
+  sched_yield();
+#endif
+}
+
+static inline void ds_relax(void) {
+#if defined(_WIN32)
+  YieldProcessor();
+#elif defined(__x86_64__) || defined(__i386__)
+  __builtin_ia32_pause();
+#elif defined(__aarch64__)
+  __asm__ __volatile__("yield");
+#endif
+}
+
+/* só para o nome do mapa não repetir entre ligações: não é segredo (quem confere o dono é o socket) */
+static uint64_t shm_nonce(void) {
+  static unsigned long long ctr;
+  uint64_t x = (uint64_t)now_ms() ^ ((uint64_t)(uintptr_t)&x << 20) ^ (++ctr * 0x9E3779B97F4A7C15ull);
+#ifdef _WIN32
+  LARGE_INTEGER q;
+  QueryPerformanceCounter(&q);
+  x ^= (uint64_t)q.QuadPart * 0xBF58476D1CE4E5B9ull ^ ((uint64_t)GetCurrentProcessId() << 32);
+#else
+  struct timespec t;
+  clock_gettime(CLOCK_REALTIME, &t);
+  x ^= ((uint64_t)t.tv_nsec << 24) ^ (uint64_t)t.tv_sec * 0xBF58476D1CE4E5B9ull ^ ((uint64_t)getpid() << 32);
+#endif
+  x ^= x >> 30; x *= 0xBF58476D1CE4E5B9ull; x ^= x >> 27; x *= 0x94D049BB133111EBull; x ^= x >> 31;
+  return x ? x : 1;
+}
+
+#ifdef _WIN32
+/* Objeto de mapeamento com nome (some sozinho quando os dois fecham); quem cria confere que o nome ainda não existia. */
+static bool shm_map(DsLink *l, uint64_t nonce, bool create) {
+  char name[96];
+  snprintf(name, sizeof name, "Local\\rom-capsule-dslink-%016llx", (unsigned long long)nonce);
+  HANDLE h = create ? CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(DsShm), name) : OpenFileMappingA(FILE_MAP_ALL_ACCESS, FALSE, name);
+  if (!h) return false;
+  if (create && GetLastError() == ERROR_ALREADY_EXISTS) { CloseHandle(h); return false; }
+  DsShm *s = (DsShm *)MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(DsShm));
+  if (!s) { CloseHandle(h); return false; }
+  if (create) { s->magic = DS_SHM_MAGIC; s->version = DS_SHM_VERSION; s->nonce = nonce; }
+  else if (s->magic != DS_SHM_MAGIC || s->version != DS_SHM_VERSION || s->nonce != nonce) { UnmapViewOfFile(s); CloseHandle(h); return false; }
+  l->shm = s;
+  l->shm_h = h;
+  return true;
+}
+static void shm_unmap(DsLink *l) {
+  if (l->shm) UnmapViewOfFile(l->shm);
+  if (l->shm_h) CloseHandle((HANDLE)l->shm_h);
+  l->shm = l->shm_h = NULL;
+}
+static void shm_unlink_name(DsLink *l) { (void)l; }
+#else
+/* Arquivo em /dev/shm (0600, do mesmo usuário, conferido ao abrir); quem criou apaga o nome assim que o outro lado abre. */
+static bool shm_map(DsLink *l, uint64_t nonce, bool create) {
+  char name[96];
+  snprintf(name, sizeof name, "/dev/shm/rom-capsule-dslink-%u-%016llx", (unsigned)getuid(), (unsigned long long)nonce);
+  int fd = open(name, (create ? O_CREAT | O_EXCL : 0) | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600);
+  if (fd < 0) return false;
+  struct stat st;
+  bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == getuid() && !(st.st_mode & 077);
+  if (ok && create) ok = ftruncate(fd, sizeof(DsShm)) == 0;
+  else if (ok) ok = (size_t)st.st_size >= sizeof(DsShm);
+  void *p = ok ? mmap(NULL, sizeof(DsShm), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
+  close(fd);
+  if (p == MAP_FAILED) { if (create) unlink(name); return false; }
+  DsShm *s = (DsShm *)p;
+  if (create) {
+    s->magic = DS_SHM_MAGIC; s->version = DS_SHM_VERSION; s->nonce = nonce;
+    snprintf(l->shm_name, sizeof l->shm_name, "%s", name);
+  } else if (s->magic != DS_SHM_MAGIC || s->version != DS_SHM_VERSION || s->nonce != nonce) { munmap(p, sizeof(DsShm)); return false; }
+  l->shm = s;
+  return true;
+}
+static void shm_unlink_name(DsLink *l) {
+  if (l->shm_name[0]) { unlink(l->shm_name); l->shm_name[0] = 0; }
+}
+static void shm_unmap(DsLink *l) {
+  if (l->shm) munmap(l->shm, sizeof(DsShm));
+  shm_unlink_name(l);
+  l->shm = NULL;
+}
+#endif
+
+static void shm_free(DsLink *l) {
+  if (l->shm) shm_unmap(l); else shm_unlink_name(l);
+  l->shm_on = l->shm_offered = l->force_recv = false;
+  l->tx_events = l->rx_events = 0;
+}
+
+/* o canal passa a valer deste lado: a página já mostra o que o par precisa saber (o último tempo e as mensagens mandadas) */
+static void shm_activate(DsLink *l) {
+  ShmSlot *me = shm_me(l);
+  atomic_store_explicit(&me->nev, l->tx_events, memory_order_release);
+  atomic_store_explicit(&me->t, l->sent_t, memory_order_seq_cst);
+  l->shm_on = true;
+  l->force_recv = true;
+  l->last_sock_ms = now_ms();
+  shm_unlink_name(l);
+}
+
+/* o par publicou algo que eu ainda não vi? (o tempo, ou mensagens do socket) */
+static bool shm_changed(const DsLink *l) {
+  const ShmSlot *p = shm_peer(l);
+  return atomic_load_explicit(&p->t, memory_order_acquire) > l->peer_t || atomic_load_explicit(&p->nev, memory_order_acquire) != l->rx_events;
+}
+
+/* gira até `us` µs olhando a página; true = mudou */
+static bool shm_spin(const DsLink *l, unsigned us) {
+  if (shm_changed(l)) return true;
+  if (!us) return false;
+  uint64_t t0 = ds_us();
+  for (unsigned i = 1;; i++) {
+    if (i <= DS_SPIN_PURE) ds_relax(); else ds_yield(); /* uns giros só olhando a página (o par responde em poucos µs) e depois cede a CPU: com o par no MESMO núcleo lógico, girar sem ceder mediu 2x mais lento que nem girar */
+    if (shm_changed(l)) return true;
+    if ((i & 15) == 0 && ds_us() - t0 >= us) return false;
+  }
+}
+
+static void shm_publish(DsLink *l, uint64_t t) {
+  ShmSlot *me = shm_me(l), *pe = shm_peer(l);
+  atomic_store_explicit(&me->t, t, memory_order_seq_cst);
+  if (atomic_load_explicit(&pe->want, memory_order_seq_cst) && atomic_exchange_explicit(&pe->want, 0, memory_order_seq_cst)) {
+    DS_CONTA(g_ds_nbell);
+    dslink_send(l, DSLINK_TIME, t, 0, 0, 0); /* a campainha: o par dorme no poll do socket */
+  }
+}
+
+/* oferta do tempo na página: só quem abriu o ponto de encontro, depois do HELLO do par, se o par sabe usar */
+static void shm_offer(DsLink *l) {
+  if (!l->host || !l->shm_allow || l->shm || l->shm_offered) return;
+  uint64_t nonce = shm_nonce();
+  if (!shm_map(l, nonce, true)) return;
+  l->shm_offered = true;
+  dslink_send(l, DSLINK_SHM, nonce, 1, 0, 0);
+}
+
+static void shm_negotiate(DsLink *l, const DsLinkMsg *m) {
+  if (l->state != DSLINK_CONNECTED) return;
+  if (m->a == 1 && !l->host) { /* a oferta: abre a página e responde */
+    bool ok = l->shm_allow && !l->shm && shm_map(l, m->t, false);
+    dslink_send(l, DSLINK_SHM, m->t, ok ? 2 : 0, 0, 0);
+    if (ok) shm_activate(l);
+  } else if (m->a == 2 && l->host && l->shm_offered && ((DsShm *)l->shm)->nonce == m->t) { /* o par abriu (a resposta repete o nome da oferta) */
+    l->shm_offered = false;
+    shm_activate(l);
+  } else if (m->a == 0 && l->host && l->shm_offered && ((DsShm *)l->shm)->nonce == m->t) { /* o par não quer: segue pelo socket */
+    shm_free(l);
+  }
+}
+
 void dslink_init(DsLink *l, const char *gen, const char *game_name, int profile, uint64_t window) {
   memset(l, 0, sizeof *l);
 #ifdef _WIN32
@@ -132,11 +359,18 @@ void dslink_init(DsLink *l, const char *gen, const char *game_name, int profile,
   snprintf(l->name, sizeof l->name, "%s", game_name);
   l->profile = profile;
   l->window = window ? window : 2048;
+  l->shm_allow = true;
+  if (ds_cpus() < 2) g_spin_us = 0;
 #if defined(POKE_TRACE) || defined(POKE_LINKSTAT)
   atexit(ds_stats);
   if (getenv("POKE_LINK_W")) l->window = strtoull(getenv("POKE_LINK_W"), NULL, 10);   /* só em build de ensaio: janela W do ensaio de desempenho (os dois lados com o mesmo valor) */
+  if (getenv("POKE_LINK_SPIN")) g_spin_us = (unsigned)strtoul(getenv("POKE_LINK_SPIN"), NULL, 10);
+  if (getenv("POKE_LINK_SHM") && !strtoul(getenv("POKE_LINK_SHM"), NULL, 10)) l->shm_allow = false; /* 0: sem o canal por memória compartilhada (comparar com o socket) */
+  if (getenv("POKE_LINK_DIV") && strtoul(getenv("POKE_LINK_DIV"), NULL, 10)) g_shm_div = (unsigned)strtoul(getenv("POKE_LINK_DIV"), NULL, 10); /* o tempo na página a cada W/DIV */
 #endif
 }
+
+void dslink_set_shm(DsLink *l, bool allow) { l->shm_allow = allow; }
 
 void dslink_set_path(DsLink *l, const char *path) {
   l->path_bad = strlen(path) >= sizeof l->path; /* o sun_path também tem 108 bytes, com o zero: truncar faria caminhos diferentes, com o mesmo começo, virarem o mesmo socket */
@@ -182,7 +416,13 @@ bool dslink_send_payload(DsLink *l, int type, uint64_t t, uint32_t a, uint32_t b
   memcpy(buf, &m, sizeof m);
   if (n) memcpy(buf + sizeof m, data, n);
   size_t total = sizeof m + n;
-  if (send(l->fd, buf, total, MSG_NOSIGNAL | MSG_DONTWAIT) == (ssize_t)total) return true;
+  if (send(l->fd, buf, total, MSG_NOSIGNAL | MSG_DONTWAIT) == (ssize_t)total) {
+    if (ds_counted(type)) { /* o par só adota o tempo da página depois de ler as mensagens que ela anuncia */
+      l->tx_events++;
+      if (l->shm_on) atomic_store_explicit(&shm_me(l)->nev, l->tx_events, memory_order_release);
+    }
+    return true;
+  }
   if (type >= DSLINK_DATA || type == DSLINK_HELLO) dslink_close(l, "Conexão perdida"); /* um evento do aparelho não pode se perder */
   return false;
 }
@@ -192,7 +432,7 @@ bool dslink_send(DsLink *l, int type, uint64_t t, uint32_t a, uint32_t b, uint32
 static void send_hello(DsLink *l) {
   if (l->hello_sent) return;
   l->hello_sent = true;
-  dslink_send(l, DSLINK_HELLO, 0, (uint32_t)l->profile, 0, 0);
+  dslink_send(l, DSLINK_HELLO, 0, (uint32_t)l->profile, l->shm_allow ? 1u : 0u, 0); /* b, bit 0: sei usar o tempo na página */
 }
 
 #ifdef _WIN32
@@ -300,6 +540,7 @@ void dslink_close(DsLink *l, const char *why) {
     close(l->fd);
     l->fd = -1;
   }
+  shm_free(l);
   bool was = l->state == DSLINK_CONNECTED;
   l->state = l->lfd >= 0 ? DSLINK_LISTENING : DSLINK_OFF;
   l->hello_sent = l->peer_hello = false;
@@ -340,10 +581,13 @@ static void handle(DsLink *l, const DsLinkMsg *m, const uint8_t *data, uint64_t 
     l->state = DSLINK_CONNECTED;
     l->base = local_now;
     l->peer_t = l->sent_t = 0;
+    l->tx_events = l->rx_events = 0;
     l->peer_paused = l->paused = false;
     note(l, "Conectado com %s", l->peer_name);
+    if (m->b & 1) shm_offer(l);
     return;
   case DSLINK_TIME: if (m->t > l->peer_t) l->peer_t = m->t; return;
+  case DSLINK_SHM: shm_negotiate(l, m); return;
   case DSLINK_PAUSE: l->peer_paused = true; return;
   case DSLINK_RESUME: l->peer_paused = false; return;
   case DSLINK_BYE: dslink_close(l, "O outro jogo foi fechado"); return;
@@ -355,9 +599,33 @@ static void handle(DsLink *l, const DsLinkMsg *m, const uint8_t *data, uint64_t 
   }
 }
 
+static void check_timeout(DsLink *l, int64_t now, uint64_t local_now) {
+  (void)local_now;
+  if (l->fd >= 0 && l->state == DSLINK_CONNECTED && !l->peer_paused && now - l->last_rx_ms > DSLINK_TIMEOUT_MS) {
+#ifdef POKE_TRACE
+    fprintf(stderr, "link(depuração): sem resposta: parado há %lld ms; local=%llu peer_t=%llu sent_t=%llu base=%llu paused=%d peer_paused=%d qn=%d" "\n", (long long)(now - l->last_rx_ms), (unsigned long long)local_now, (unsigned long long)l->peer_t, (unsigned long long)l->sent_t, (unsigned long long)l->base, l->paused, l->peer_paused, l->qn);
+#endif
+    dslink_close(l, "Sem resposta do outro jogo");
+  }
+}
+
 void dslink_poll(DsLink *l, uint64_t local_now) {
   if (!l->enabled) return;
   int64_t now = now_ms();
+  uint64_t st = 0, sn = 0;
+  bool via_shm = l->shm_on && l->shm && l->fd >= 0 && l->state == DSLINK_CONNECTED;
+  if (via_shm) {
+    const ShmSlot *p = shm_peer(l);
+    st = atomic_load_explicit(&p->t, memory_order_acquire);
+    sn = atomic_load_explicit(&p->nev, memory_order_acquire);
+    if (!l->force_recv && sn == l->rx_events && now - l->last_sock_ms < DS_SOCK_CHECK_MS) { /* nada novo pelo socket: só o tempo da página, sem chamada de sistema */
+      if (st > l->peer_t) { l->peer_t = st; l->last_rx_ms = now; }
+      check_timeout(l, now, local_now);
+      return;
+    }
+    l->force_recv = false;
+    l->last_sock_ms = now;
+  }
   if (l->fd < 0 && l->lfd < 0 && now >= l->retry_ms) { start(l); l->retry_ms = now + 2000; }
   while (l->lfd >= 0) {
 #ifdef _WIN32
@@ -404,23 +672,32 @@ void dslink_poll(DsLink *l, uint64_t local_now) {
     if (m.magic != DSLINK_MAGIC || m.version != DSLINK_VERSION || m.len > DSLINK_MAX_PAYLOAD || r != (ssize_t)(sizeof m + m.len)) { dslink_close(l, "Mensagem inválida do outro jogo"); break; }
     m.text[sizeof m.text - 1] = 0;
     l->last_rx_ms = now;
+    if (ds_counted(m.type)) l->rx_events++;
     handle(l, &m, buf + sizeof m, local_now);
   }
-  if (l->fd >= 0 && l->state == DSLINK_CONNECTED && !l->peer_paused && now - l->last_rx_ms > DSLINK_TIMEOUT_MS) {
-#ifdef POKE_TRACE
-    fprintf(stderr, "link(depuração): sem resposta: parado há %lld ms; local=%llu peer_t=%llu sent_t=%llu base=%llu paused=%d peer_paused=%d qn=%d" "\n", (long long)(now - l->last_rx_ms), (unsigned long long)local_now, (unsigned long long)l->peer_t, (unsigned long long)l->sent_t, (unsigned long long)l->base, l->paused, l->peer_paused, l->qn);
-#endif
-    dslink_close(l, "Sem resposta do outro jogo");
+  if (via_shm && l->shm_on && l->fd >= 0 && l->state == DSLINK_CONNECTED) {
+    if (l->rx_events >= sn) { if (st > l->peer_t) { l->peer_t = st; l->last_rx_ms = now; } } /* leu tudo o que o tempo da página anunciava: pode adotar */
+    else l->force_recv = true;                                                                 /* anunciado mas ainda não no socket: tenta de novo, sem adotar o tempo */
   }
+  check_timeout(l, now, local_now);
 }
 
 void dslink_wait(DsLink *l, int ms) {
   DS_CONTA(g_ds_nwait);
+  ShmSlot *me = NULL;
+  if (l->shm_on && l->shm && l->fd >= 0 && ms > 0) { /* o tempo vem da página: gira olhando a página e, sem achar nada, dorme no socket com a campainha armada */
+    if (shm_spin(l, g_spin_us)) return;
+    me = shm_me(l);
+    atomic_store_explicit(&me->want, 1, memory_order_seq_cst);
+    if (shm_changed(l)) { atomic_store_explicit(&me->want, 0, memory_order_seq_cst); return; }
+    DS_CONTA(g_ds_nsleep);
+  }
 #ifdef _WIN32
   WSAPOLLFD p[2];
   int n = 0;
   if (l->fd >= 0) p[n++] = (WSAPOLLFD){(SOCKET)l->fd, POLLIN, 0};
   if (l->lfd >= 0) p[n++] = (WSAPOLLFD){(SOCKET)l->lfd, POLLIN, 0};
+  if (!me && n && ms > 0 && g_spin_us && ds_spin(p, n, g_spin_us)) return; /* o par respondeu enquanto girava: sem bloquear */
   if (n) WSAPoll(p, (ULONG)n, ms);
   else if (ms > 0) Sleep((DWORD)ms);
 #else
@@ -428,9 +705,11 @@ void dslink_wait(DsLink *l, int ms) {
   int n = 0;
   if (l->fd >= 0) p[n++] = (struct pollfd){l->fd, POLLIN, 0};
   if (l->lfd >= 0) p[n++] = (struct pollfd){l->lfd, POLLIN, 0};
+  if (!me && n && ms > 0 && g_spin_us && ds_spin(p, n, g_spin_us)) return;
   if (n) poll(p, (nfds_t)n, ms);
   else if (ms > 0) usleep((useconds_t)ms * 1000);
 #endif
+  if (me) { atomic_store_explicit(&me->want, 0, memory_order_seq_cst); l->force_recv = true; } /* acordou (campainha, evento ou tempo): lê o socket na próxima */
 }
 
 uint64_t dslink_time(const DsLink *l, uint64_t local_now) { return local_now >= l->base ? local_now - l->base : 0; }
@@ -444,8 +723,11 @@ bool dslink_blocked(const DsLink *l, uint64_t local_now) {
 void dslink_publish(DsLink *l, uint64_t local_now, bool force) {
   if (l->state != DSLINK_CONNECTED || l->paused) return;
   uint64_t t = dslink_time(l, local_now);
-  if (force ? t != l->sent_t || t == 0 : t - l->sent_t >= l->window / 2) {
-    if (dslink_send(l, DSLINK_TIME, t, 0, 0, 0)) l->sent_t = t;
+  bool pg = l->shm_on && l->shm;
+  uint64_t period = pg ? l->window / g_shm_div : l->window / 2; /* na página publicar é uma escrita: pode ser mais seguido, e o par quase nunca espera */
+  if (force ? t != l->sent_t || t == 0 : t - l->sent_t >= (period ? period : 1)) {
+    if (pg) { shm_publish(l, t); l->sent_t = t; }
+    else if (dslink_send(l, DSLINK_TIME, t, 0, 0, 0)) l->sent_t = t;
   }
 }
 

@@ -3,6 +3,7 @@
  * Não precisa de jogo nem de janela: cada DsLink é usado direto, com sockets Unix de verdade. */
 #define _GNU_SOURCE
 #include <fcntl.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,16 +17,30 @@ static int fails;
 #define CHECK(cond, msg) do { if (!(cond)) { printf("FALHOU: %s\n", msg); fails++; } else printf("ok: %s\n", msg); } while (0)
 
 static char SOCK[108];
+static int g_shm = 1; /* 1: os pares de teste aceitam o tempo pela memória compartilhada (produção); 0: só pelo socket */
+
+/* espelho da página do tempo (DsShm em dslink.c): o teste lê e mexe nela de propósito; o slot 0 é do anfitrião, o 1 do outro lado */
+typedef struct { uint32_t magic, version; uint64_t nonce; char pad[48]; struct { _Atomic uint64_t t, nev; _Atomic uint32_t want; char pad[44]; } s[2]; } ShmEspelho;
+_Static_assert(sizeof(ShmEspelho) == 192, "espelho da página do tempo");
 
 static void pump(DsLink *a, DsLink *b, int n) {
   for (int i = 0; i < n; i++) { dslink_poll(a, 0); dslink_poll(b, 0); }
 }
+
+#ifdef _WIN32
+#include <windows.h>
+static long long tms(void) { return (long long)GetTickCount64(); }
+#else
+#include <time.h>
+static long long tms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
+#endif
 
 static void pair(DsLink *a, DsLink *b) {
   int sv[2];
   if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, sv) != 0) { perror("socketpair"); exit(2); }
   dslink_init(a, "teste", "Jogo A", 1, 2048);
   dslink_init(b, "teste", "Jogo B", 2, 2048);
+  dslink_set_shm(a, g_shm); dslink_set_shm(b, g_shm);
   dslink_attach(a, sv[0], 0, true);
   dslink_attach(b, sv[1], 0, false);
   pump(a, b, 6);
@@ -58,6 +73,114 @@ static void raw_send_len(int fd, int type, uint64_t t, uint32_t len, const void 
   if (send(fd, buf, sizeof m + npayload, MSG_NOSIGNAL) != (ssize_t)(sizeof m + npayload)) perror("raw_send_len");
 }
 
+/* um segundo fio que publica o tempo de `l` depois de `ms`: a campainha só se prova com quem dorme e quem acorda em fios diferentes */
+typedef struct { DsLink *l; unsigned ms; uint64_t t; } Pub;
+#ifdef _WIN32
+static DWORD WINAPI pub_fio(LPVOID p) { Pub *x = (Pub *)p; Sleep(x->ms); dslink_publish(x->l, x->t, true); return 0; }
+#define FIO_T HANDLE
+#define FIO_INICIA(h, x) ((h) = CreateThread(NULL, 0, pub_fio, (x), 0, NULL))
+#define FIO_ESPERA(h) (WaitForSingleObject((h), INFINITE), CloseHandle(h))
+#else
+#include <pthread.h>
+#include <unistd.h>
+static void *pub_fio(void *p) { Pub *x = (Pub *)p; usleep(x->ms * 1000u); dslink_publish(x->l, x->t, true); return NULL; }
+#define FIO_T pthread_t
+#define FIO_INICIA(h, x) pthread_create(&(h), NULL, pub_fio, (x))
+#define FIO_ESPERA(h) pthread_join((h), NULL)
+#endif
+
+/* as seções que usam um par já conectado: rodam duas vezes, com o tempo pelo socket e pela página compartilhada, e têm de dar o mesmo resultado */
+static void secoes_do_par(void) {
+  puts("== sincronismo (lockstep)");
+  {
+    static DsLink a, b;
+    pair(&a, &b);
+    CHECK(dslink_connected(&a) && dslink_connected(&b) && a.window == 2048, "par de teste conectado, janela de 2048");
+    CHECK(!dslink_blocked(&a, 0) && !dslink_blocked(&a, 2047), "no começo cada lado pode andar até W (o par ainda está em 0)");
+    CHECK(dslink_blocked(&a, 2048), "no limite W sem notícias do par, para");
+    dslink_publish(&b, 3000, true);
+    pump(&a, &b, 2);
+    CHECK(a.peer_t == 3000 && !dslink_blocked(&a, 5047) && dslink_blocked(&a, 5048), "o par informou 3000: o limite sobe para 3000 + W");
+    dslink_publish(&b, 1000, true);
+    pump(&a, &b, 2);
+    CHECK(a.peer_t == 3000, "o tempo do par nunca anda para trás");
+    uint64_t antes = a.sent_t;
+    dslink_publish(&a, 500, false);
+    CHECK(a.sent_t == antes, "sem passar W/2 desde o último aviso, não manda nada");
+    dslink_publish(&a, 1500, false);
+    CHECK(a.sent_t == 1500, "passou W/2: informa o tempo");
+    CHECK(dslink_time(&a, 100) == 100 && dslink_time(&a, 0) == 0, "o tempo do link conta a partir da conexão");
+    dslink_close(&a, NULL); dslink_close(&b, NULL);
+  }
+
+  puts("== menu aberto (pausa) e tempo limite");
+  {
+    static DsLink a, b;
+    pair(&a, &b);
+    dslink_set_paused(&b, true, 0);
+    pump(&a, &b, 2);
+    CHECK(a.peer_paused, "o par avisa que abriu o menu");
+    a.last_rx_ms -= 3 * DSLINK_TIMEOUT_MS;
+    dslink_poll(&a, 0);
+    CHECK(dslink_connected(&a), "com o par em pausa, o tempo limite não vale");
+    dslink_set_paused(&b, false, 0);
+    pump(&a, &b, 2);
+    CHECK(!a.peer_paused, "RESUME tira a pausa");
+    a.last_rx_ms -= 3 * DSLINK_TIMEOUT_MS;
+    dslink_poll(&a, 0);
+    CHECK(!dslink_connected(&a) && strstr(a.notice, "Sem resposta"), "10 s sem nenhuma mensagem do par: desconecta, com aviso");
+    dslink_close(&b, NULL);
+  }
+
+  puts("== o outro jogo foi fechado (BYE)");
+  {
+    static DsLink a, b;
+    pair(&a, &b);
+    dslink_close(&b, NULL); /* b avisa BYE e fecha o socket */
+    dslink_poll(&a, 0);
+    CHECK(!dslink_connected(&a) && strstr(a.notice, "foi fechado"), "BYE: o outro jogo avisou que fechou, e o aviso diz isso (e não só \"conexão encerrada\")");
+    dslink_close(&a, NULL);
+  }
+
+  puts("== espera pelo par (dslink_wait, com a espera ativa curta)");
+  {
+    static DsLink a, b;
+    pair(&a, &b);
+    long long t0 = tms();
+    dslink_wait(&a, 150);
+    long long vazio = tms() - t0;
+    CHECK(vazio >= 100 && vazio < 1000, "sem nada a ler a espera dura o tempo pedido: a espera ativa são µs, depois ela bloqueia (e não gira para sempre nem volta na hora)");
+    dslink_send(&b, DSLINK_DATA, 1, 0, 0, 0);
+    t0 = tms();
+    dslink_wait(&a, 150);
+    CHECK(tms() - t0 < 100, "com o que ler já no socket, volta na hora");
+    dslink_poll(&a, 0);
+    t0 = tms();
+    dslink_wait(&a, 0);
+    CHECK(tms() - t0 < 100, "com 0 ms não espera nada");
+    dslink_close(&b, NULL);
+    dslink_close(&a, NULL);
+  }
+
+  puts("== mensagens do aparelho");
+  {
+    static DsLink a, b;
+    pair(&a, &b);
+    for (int i = 0; i < 5; i++) dslink_send(&b, DSLINK_DATA + 3, 100 + i, (uint32_t)i, 0, 0);
+    pump(&a, &b, 2);
+    DsLinkMsg m;
+    int ordem = 1;
+    for (int i = 0; i < 5; i++) ordem &= dslink_pop(&a, &m, NULL) && m.a == (uint32_t)i && m.type == DSLINK_DATA + 3 && m.t == (uint64_t)(100 + i);
+    CHECK(ordem && !dslink_pop(&a, &m, NULL), "as mensagens do aparelho chegam na ordem, na fila");
+    CHECK(a.peer_t == 104, "elas também adiantam o tempo do par");
+    for (int i = 0; i < DSLINK_QUEUE + 1; i++) dslink_send(&b, DSLINK_DATA, (uint64_t)i, 0, 0, 0);
+    pump(&a, &b, 2);
+    CHECK(!dslink_connected(&a) && strstr(a.notice, "fila cheia"), "fila cheia (o aparelho não consome): derruba a conexão em vez de perder evento");
+    dslink_close(&b, NULL);
+  }
+
+}
+
 int main(void) {
   snprintf(SOCK, sizeof SOCK, PN_TMP GAME_BIN "_dslink_test_%d.sock", (int)getpid());
   unlink(SOCK);
@@ -79,6 +202,7 @@ int main(void) {
     CHECK(a.host && !b.host, "quem abriu o ponto de encontro é o anfitrião (pai do cabo); quem se conectou é o outro");
     CHECK(a.notice_new && strstr(a.notice, "Conectado com Jogo B"), "o aviso de conexão está pronto para a tela");
     dslink_enable(&c, true); dslink_poll(&c, 0);
+    for (long long t0 = tms(); tms() - t0 < 40;) {} /* com o tempo pela página o anfitrião só olha o ponto de encontro a cada 20 ms */
     pump(&a, &c, 8); dslink_poll(&b, 0);
     CHECK(!dslink_connected(&c) && strstr(c.notice, "ocupada") && strstr(c.notice, "Jogo B"), "uma terceira janela recebe BUSY, com o nome de quem já está conectado");
     CHECK(dslink_connected(&a) && dslink_connected(&b), "...e o par original não é afetado");
@@ -156,73 +280,8 @@ int main(void) {
     dslink_enable(&a, false);
   }
 
-  puts("== sincronismo (lockstep)");
-  {
-    static DsLink a, b;
-    pair(&a, &b);
-    CHECK(dslink_connected(&a) && dslink_connected(&b) && a.window == 2048, "par de teste conectado, janela de 2048");
-    CHECK(!dslink_blocked(&a, 0) && !dslink_blocked(&a, 2047), "no começo cada lado pode andar até W (o par ainda está em 0)");
-    CHECK(dslink_blocked(&a, 2048), "no limite W sem notícias do par, para");
-    dslink_publish(&b, 3000, true);
-    pump(&a, &b, 2);
-    CHECK(a.peer_t == 3000 && !dslink_blocked(&a, 5047) && dslink_blocked(&a, 5048), "o par informou 3000: o limite sobe para 3000 + W");
-    dslink_publish(&b, 1000, true);
-    pump(&a, &b, 2);
-    CHECK(a.peer_t == 3000, "o tempo do par nunca anda para trás");
-    uint64_t antes = a.sent_t;
-    dslink_publish(&a, 500, false);
-    CHECK(a.sent_t == antes, "sem passar W/2 desde o último aviso, não manda nada");
-    dslink_publish(&a, 1500, false);
-    CHECK(a.sent_t == 1500, "passou W/2: informa o tempo");
-    CHECK(dslink_time(&a, 100) == 100 && dslink_time(&a, 0) == 0, "o tempo do link conta a partir da conexão");
-    dslink_close(&a, NULL); dslink_close(&b, NULL);
-  }
-
-  puts("== menu aberto (pausa) e tempo limite");
-  {
-    static DsLink a, b;
-    pair(&a, &b);
-    dslink_set_paused(&b, true, 0);
-    pump(&a, &b, 2);
-    CHECK(a.peer_paused, "o par avisa que abriu o menu");
-    a.last_rx_ms -= 3 * DSLINK_TIMEOUT_MS;
-    dslink_poll(&a, 0);
-    CHECK(dslink_connected(&a), "com o par em pausa, o tempo limite não vale");
-    dslink_set_paused(&b, false, 0);
-    pump(&a, &b, 2);
-    CHECK(!a.peer_paused, "RESUME tira a pausa");
-    a.last_rx_ms -= 3 * DSLINK_TIMEOUT_MS;
-    dslink_poll(&a, 0);
-    CHECK(!dslink_connected(&a) && strstr(a.notice, "Sem resposta"), "10 s sem nenhuma mensagem do par: desconecta, com aviso");
-    dslink_close(&b, NULL);
-  }
-
-  puts("== o outro jogo foi fechado (BYE)");
-  {
-    static DsLink a, b;
-    pair(&a, &b);
-    dslink_close(&b, NULL); /* b avisa BYE e fecha o socket */
-    dslink_poll(&a, 0);
-    CHECK(!dslink_connected(&a) && strstr(a.notice, "foi fechado"), "BYE: o outro jogo avisou que fechou, e o aviso diz isso (e não só \"conexão encerrada\")");
-    dslink_close(&a, NULL);
-  }
-
-  puts("== mensagens do aparelho");
-  {
-    static DsLink a, b;
-    pair(&a, &b);
-    for (int i = 0; i < 5; i++) dslink_send(&b, DSLINK_DATA + 3, 100 + i, (uint32_t)i, 0, 0);
-    pump(&a, &b, 2);
-    DsLinkMsg m;
-    int ordem = 1;
-    for (int i = 0; i < 5; i++) ordem &= dslink_pop(&a, &m, NULL) && m.a == (uint32_t)i && m.type == DSLINK_DATA + 3 && m.t == (uint64_t)(100 + i);
-    CHECK(ordem && !dslink_pop(&a, &m, NULL), "as mensagens do aparelho chegam na ordem, na fila");
-    CHECK(a.peer_t == 104, "elas também adiantam o tempo do par");
-    for (int i = 0; i < DSLINK_QUEUE + 1; i++) dslink_send(&b, DSLINK_DATA, (uint64_t)i, 0, 0, 0);
-    pump(&a, &b, 2);
-    CHECK(!dslink_connected(&a) && strstr(a.notice, "fila cheia"), "fila cheia (o aparelho não consome): derruba a conexão em vez de perder evento");
-    dslink_close(&b, NULL);
-  }
+  g_shm = 0; puts("##### o tempo pelo socket (sem a página compartilhada)"); secoes_do_par();
+  g_shm = 1; puts("##### o tempo pela memória compartilhada (como na produção)"); secoes_do_par();
 
   puts("== mensagens inválidas do outro lado");
   {
@@ -352,6 +411,146 @@ int main(void) {
     CHECK(!dslink_connected(&c), "registro menor que o comprimento anunciado derruba a conexão");
     PN_SOCK_CLOSE(fd); dslink_close(&c, NULL);
 #endif
+  }
+
+  puts("== tempo pela memória compartilhada");
+  {
+    static DsLink a, b;
+    g_shm = 1;
+    pair(&a, &b);
+    CHECK(a.shm_on && b.shm_on && a.shm && b.shm && !a.shm_offered, "o anfitrião oferece a página, o outro abre e responde: os dois passam a usar a página");
+    CHECK(a.shm_name[0] == 0, "o arquivo da página (Linux) já foi apagado depois que o outro lado abriu");
+    ShmEspelho *p = (ShmEspelho *)a.shm;
+    char lixo[sizeof(DsLinkMsg) + 16];
+    while (recv(a.fd, lixo, sizeof lixo, MSG_DONTWAIT) > 0) {} /* o que sobrou da negociação */
+    dslink_publish(&b, 3000, true);
+    CHECK(recv(a.fd, lixo, sizeof lixo, MSG_DONTWAIT) <= 0, "publicar o tempo não manda nada pelo socket");
+    CHECK(atomic_load(&p->s[1].t) == 3000, "o tempo publicado está na página, no slot de quem publicou");
+    dslink_poll(&a, 0);
+    CHECK(a.peer_t == 3000 && !dslink_blocked(&a, 5047) && dslink_blocked(&a, 5048), "quem lê adota o tempo da página: o limite sobe para 3000 + W");
+    dslink_publish(&b, 1000, true);
+    dslink_poll(&a, 0);
+    CHECK(a.peer_t == 3000, "o tempo do par nunca anda para trás");
+    dslink_publish(&a, 100, false);
+    CHECK(a.sent_t == 0, "na página o aviso só sai a cada W/4 (512), não a cada chamada");
+    dslink_publish(&a, 600, false);
+    CHECK(a.sent_t == 600 && atomic_load(&p->s[0].t) == 600, "passou W/4: informa o tempo na página");
+
+    /* o evento do aparelho vai pelo socket, o tempo pela página: o tempo só vale depois de o evento ter sido lido */
+    DsLinkMsg m;
+    dslink_send(&b, DSLINK_DATA + 1, 4000, 7, 0, 0);
+    dslink_publish(&b, 9000, true);
+    dslink_poll(&a, 0);
+    CHECK(a.peer_t == 9000 && dslink_pop(&a, &m, NULL) && m.a == 7, "um evento mandado antes do tempo está na fila quando o tempo é adotado");
+    atomic_store(&p->s[1].nev, a.rx_events + 1); /* a página anuncia uma mensagem que ainda não chegou ao socket */
+    atomic_store(&p->s[1].t, 20000);
+    dslink_poll(&a, 0);
+    CHECK(a.peer_t == 9000 && a.force_recv, "mensagem anunciada e ainda não lida: o tempo novo NÃO é adotado (senão passaria do instante do evento)");
+    atomic_store(&p->s[1].nev, a.rx_events); /* chegou (ou foi um engano): o tempo vale */
+    dslink_poll(&a, 0);
+    CHECK(a.peer_t == 20000, "com tudo lido, o tempo da página é adotado");
+
+    /* a espera: sem novidade dorme no socket com a campainha armada; com novidade volta na hora */
+    long long t0 = tms();
+    dslink_wait(&a, 150);
+    CHECK(tms() - t0 >= 100 && tms() - t0 < 1000 && atomic_load(&p->s[0].want) == 0, "sem novidade a espera dura o tempo pedido e desarma a campainha ao acordar");
+    dslink_publish(&b, 30000, true);
+    t0 = tms();
+    dslink_wait(&a, 150);
+    CHECK(tms() - t0 < 100, "com o tempo do par já novo na página, volta na hora");
+    dslink_poll(&a, 0);
+    /* a campainha: quem publica e vê o par dormindo manda um TIME pelo socket, uma vez só */
+    atomic_store(&p->s[0].want, 1);
+    dslink_publish(&b, 40000, true);
+    CHECK(recv(a.fd, lixo, sizeof lixo, MSG_DONTWAIT) >= (int)sizeof(DsLinkMsg) && atomic_load(&p->s[0].want) == 0, "o par dormia: quem publica toca a campainha e a desarma");
+    dslink_publish(&b, 41000, true);
+    CHECK(recv(a.fd, lixo, sizeof lixo, MSG_DONTWAIT) <= 0, "com a campainha desarmada, publicar de novo não manda nada");
+    dslink_poll(&a, 0);
+    CHECK(a.peer_t == 41000, "o tempo segue valendo depois da campainha");
+
+    /* pausa e adeus continuam pelo socket e são vistos mesmo sem o tempo andar */
+    dslink_set_paused(&b, true, 50000);
+    dslink_poll(&a, 0);
+    CHECK(a.peer_paused, "a pausa chega mesmo com o tempo parado (a contagem de mensagens da página avisa)");
+    dslink_set_paused(&b, false, 50000);
+    dslink_poll(&a, 0);
+    CHECK(!a.peer_paused, "e a retomada também");
+    dslink_close(&b, NULL);
+    dslink_poll(&a, 0);
+    CHECK(!dslink_connected(&a) && strstr(a.notice, "foi fechado") && a.shm == NULL && !a.shm_on, "o adeus chega e a página é solta");
+    dslink_close(&a, NULL);
+  }
+
+  puts("== o tempo pela página: quem não sabe, recusa ou some");
+  {
+    static DsLink a, b;
+    g_shm = 1;
+    int sv[2];
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, sv) != 0) { perror("socketpair"); exit(2); }
+    dslink_init(&a, "teste", "Jogo A", 1, 2048);
+    dslink_init(&b, "teste", "Jogo B", 2, 2048);
+    dslink_set_shm(&b, 0);
+    dslink_attach(&a, sv[0], 0, true); dslink_attach(&b, sv[1], 0, false);
+    pump(&a, &b, 8);
+    CHECK(dslink_connected(&a) && dslink_connected(&b) && !a.shm_on && !b.shm_on && !a.shm && !b.shm && !a.shm_offered, "um lado que não aceita o canal: os dois seguem pelo socket, sem nada pendente");
+    dslink_publish(&b, 3000, true);
+    pump(&a, &b, 2);
+    CHECK(a.peer_t == 3000, "e o tempo anda pelo socket como antes");
+    dslink_close(&a, NULL); dslink_close(&b, NULL);
+
+    DsLink *l = &a;
+    int fd = raw_peer(l);
+    raw_send(fd, DSLINK_HELLO, 0, 2, 0); /* um par antigo: HELLO com b = 0 não sabe usar a página */
+    dslink_poll(l, 0);
+    CHECK(dslink_connected(l) && !l->shm && !l->shm_offered, "um HELLO sem o bit da página: nenhuma oferta");
+    dslink_close(l, NULL); PN_SOCK_CLOSE(fd);
+
+    fd = raw_peer(l);
+    raw_send(fd, DSLINK_HELLO, 0, 2, 1); /* sabe usar: o anfitrião oferece */
+    dslink_poll(l, 0);
+    CHECK(dslink_connected(l) && l->shm && l->shm_offered, "um HELLO com o bit da página: o anfitrião cria a página e oferece");
+    uint64_t nonce = 0;
+    DsLinkMsg om;
+    while (recv(fd, (char *)&om, sizeof om, 0) == (int)sizeof om) if (om.type == DSLINK_SHM && om.a == 1) nonce = om.t; /* o nome da oferta */
+    CHECK(nonce != 0, "a oferta chegou ao par, com o nome da página");
+    raw_send(fd, DSLINK_SHM, nonce + 1, 2, 0); /* aceite com o nome trocado: não é resposta a esta oferta, é ignorado */
+    dslink_poll(l, 0);
+    CHECK(l->shm_offered && !l->shm_on, "um aceite com outro nome não liga o canal");
+    raw_send(fd, DSLINK_SHM, nonce, 0, 0); /* recusa de verdade */
+    dslink_poll(l, 0);
+    CHECK(dslink_connected(l) && !l->shm && !l->shm_on && !l->shm_offered, "o par recusou: a página é solta e a conexão segue pelo socket");
+    raw_send(fd, DSLINK_SHM, 1, 2, 0); /* aceite que ninguém pediu */
+    raw_send(fd, DSLINK_SHM, 1, 1, 0); /* oferta a quem é anfitrião */
+    dslink_poll(l, 0);
+    CHECK(dslink_connected(l) && !l->shm && !l->shm_on, "aceite sem oferta e oferta ao anfitrião são ignorados, sem derrubar nem ligar o canal");
+    dslink_close(l, NULL); PN_SOCK_CLOSE(fd);
+  }
+
+
+  puts("== a campainha com dois fios e o par que some sem avisar");
+  {
+    static DsLink a, b;
+    g_shm = 1;
+    pair(&a, &b);
+    char lixo[sizeof(DsLinkMsg) + 16];
+    while (recv(a.fd, lixo, sizeof lixo, MSG_DONTWAIT) > 0) {}
+    static Pub x;
+    x.l = &b; x.ms = 80; x.t = 5000;
+    FIO_T h;
+    FIO_INICIA(h, &x);
+    long long t0 = tms();
+    while (a.peer_t < 5000 && tms() - t0 < 4000) { dslink_wait(&a, 2000); dslink_poll(&a, 0); }
+    long long dt = tms() - t0;
+    FIO_ESPERA(h);
+    CHECK(a.peer_t == 5000 && dt < 1000, "o par publicou de outro fio: quem dormia no poll acorda pela campainha, bem antes dos 2000 ms pedidos");
+    dslink_close(&a, NULL); dslink_close(&b, NULL);
+
+    pair(&a, &b);
+    PN_SOCK_CLOSE(b.fd); b.fd = -1; /* o outro jogo some (fechou o socket sem avisar, como um processo que morre) */
+    for (long long t1 = tms(); tms() - t1 < 40;) {}
+    dslink_poll(&a, 0);
+    CHECK(!dslink_connected(&a) && a.shm == NULL, "mesmo com o tempo pela página, a conexão que some é notada pela leitura periódica do socket");
+    dslink_close(&b, "fim"); dslink_close(&a, NULL);
   }
 
   puts("== lixo aleatório (fuzz com semente fixa)");

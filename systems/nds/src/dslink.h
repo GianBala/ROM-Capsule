@@ -12,11 +12,16 @@
  *
  * O que muda: (1) o identificador da mensagem é o próprio ("PKDS"), então um DS nunca conversa com um Game Boy, um Color ou um GBA, nem com um --link-sock comum;
  * (2) a mensagem tem um cabeçalho fixo de 64 bytes e pode vir seguida de `len` bytes de carga (0 a 4.096): no Linux (SEQPACKET) é um registro só de 64 + len bytes; no
- * Windows (fluxo) o receptor junta o cabeçalho e depois os `len` bytes; (3) a fila guarda a carga junto de cada evento. */
+ * Windows (fluxo) o receptor junta o cabeçalho e depois os `len` bytes; (3) a fila guarda a carga junto de cada evento.
+ *
+ * O TEMPO não vai pelo socket quando os dois lados sabem usar memória compartilhada (HELLO.b bit 0): quem abriu o ponto de encontro cria uma página pequena, oferece o nome
+ * por uma mensagem DSLINK_SHM e, depois da resposta, cada lado publica o próprio tempo ali (uma escrita atômica, sem chamada de sistema) e lê o do outro. O socket fica só
+ * para os eventos do aparelho, a pausa e o adeus, e para uma campainha (TIME) que acorda quem dorme à espera do par. Com menos de 2 CPUs ou sem a página, tudo continua
+ * como antes, pelo socket. O resultado da emulação não depende de QUANDO o tempo do par chega (as fatias são inteiras), então o canal não muda nenhum resultado. */
 
 enum { DSLINK_MAGIC = 0x53444B50 /* "PKDS" */, DSLINK_VERSION = 1 };
 /* tipos de mensagem; a partir de DSLINK_DATA são do aparelho (quadros do Wi-Fi...) e vão para a fila do dispositivo */
-enum { DSLINK_HELLO = 1, DSLINK_TIME, DSLINK_PAUSE, DSLINK_RESUME, DSLINK_BYE, DSLINK_BUSY, DSLINK_DATA = 16 };
+enum { DSLINK_HELLO = 1, DSLINK_TIME, DSLINK_PAUSE, DSLINK_RESUME, DSLINK_BYE, DSLINK_BUSY, DSLINK_SHM, DSLINK_DATA = 16 };
 enum { DSLINK_QUEUE = 64, DSLINK_MAX_PAYLOAD = 4096, DSLINK_TIMEOUT_MS = 10000 };
 
 /* O cabeçalho do fio: tamanho fixo de 64 bytes. Só as mensagens do aparelho (DSLINK_DATA em diante) têm carga; as de controle vêm com len = 0, ou a conexão cai. */
@@ -52,11 +57,21 @@ typedef struct DsLink {
   int qh, qn;
   char notice[96];       /* aviso para a tela ("Conectado com ...", "Conexão perdida"); a casca mostra e zera */
   bool notice_new;
+  /* canal do tempo por memória compartilhada (dslink.c) */
+  void *shm, *shm_h;     /* a página (DsShm) e, no Windows, o HANDLE do mapa */
+  char shm_name[96];     /* Linux, só quem criou: o arquivo a apagar assim que o outro lado abre */
+  bool shm_allow;        /* este lado aceita o canal (padrão sim; dslink_set_shm(false) para os testes do caminho pelo socket) */
+  bool shm_offered;      /* quem criou: ofereceu e espera a resposta */
+  bool shm_on;           /* os dois lados publicam o tempo na página */
+  bool force_recv;       /* a próxima dslink_poll lê o socket de qualquer jeito */
+  uint64_t tx_events, rx_events; /* mensagens do aparelho, pausa e adeus mandadas/recebidas desde a conexão: o par só adota o tempo da página depois de ler as que ela anuncia */
+  int64_t last_sock_ms;  /* quando o socket foi lido pela última vez (o resto do tempo só a página) */
   bool no_net;           /* Windows: o Winsock não iniciou */
   bool path_bad;         /* --link-sock longo demais para o sun_path: recusado, nunca truncado (duas janelas com caminhos diferentes acabariam no mesmo socket) */
 } DsLink;
 
 void dslink_init(DsLink *l, const char *gen, const char *game_name, int profile, uint64_t window);
+void dslink_set_shm(DsLink *l, bool allow);                    /* aceita (padrão) ou recusa o canal do tempo por memória compartilhada; vale antes de conectar */
 void dslink_enable(DsLink *l, bool on);                        /* liga/desliga; ligado, tenta conectar (ou abrir o ponto de encontro) */
 void dslink_set_path(DsLink *l, const char *path);             /* --link-sock: outro ponto de encontro (testes) */
 bool dslink_attach(DsLink *l, int fd, uint64_t local_now, bool host); /* usa um par já conectado (testes); troca o HELLO como de costume */

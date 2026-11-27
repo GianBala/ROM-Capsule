@@ -120,6 +120,7 @@ static int pn_recv(int fd, void *p, size_t n, int flags) {
 #define recv pn_recv
 #define close pn_close
 #else
+#include <dirent.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <sched.h>
@@ -167,7 +168,9 @@ static void note(DsLink *l, const char *fmt, ...) {
  * não pode se perder (eventos do aparelho, pausa, adeus). Ordem: quem manda um desses incrementa `nev` (depois do send); quem lê o tempo `t` olha `nev` em seguida e, se há
  * mensagens que ainda não leu, lê o socket antes de adotar o tempo (senão avançaria além do instante em que o evento precisa valer). Quem espera sem achar nada marca `want`
  * e dorme no poll do socket; quem publica depois de ver `want` manda um TIME (a campainha). */
-enum { DS_SHM_MAGIC = 0x4D485344 /* "DSHM" */, DS_SHM_VERSION = 1, DS_SHM_DIV = 4, DS_SOCK_CHECK_MS = 20, DS_SPIN_PURE = 64 };
+enum { DS_SHM_MAGIC = 0x4D485344 /* "DSHM" */, DS_SHM_VERSION = 1, DS_SHM_DIV = 4, DS_SOCK_CHECK_MS = 20, DS_SPIN_PURE = 64, DS_SHM_STALE_S = 30 };
+#define DS_SHM_DIR "/dev/shm"
+#define DS_SHM_PREFIX "rom-capsule-dslink-"
 static unsigned g_shm_div = DS_SHM_DIV;
 typedef struct { _Atomic uint64_t t, nev; _Atomic uint32_t want; char pad[44]; } ShmSlot;
 typedef struct { uint32_t magic, version; uint64_t nonce; char pad[48]; ShmSlot s[2]; } DsShm;
@@ -249,11 +252,12 @@ static void shm_unmap(DsLink *l) {
   l->shm = l->shm_h = NULL;
 }
 static void shm_unlink_name(DsLink *l) { (void)l; }
+static void shm_sweep(void) {}
 #else
 /* Arquivo em /dev/shm (0600, do mesmo usuário, conferido ao abrir); quem criou apaga o nome assim que o outro lado abre. */
 static bool shm_map(DsLink *l, uint64_t nonce, bool create) {
   char name[96];
-  snprintf(name, sizeof name, "/dev/shm/rom-capsule-dslink-%u-%016llx", (unsigned)getuid(), (unsigned long long)nonce);
+  snprintf(name, sizeof name, DS_SHM_DIR "/" DS_SHM_PREFIX "%u-%016llx", (unsigned)getuid(), (unsigned long long)nonce);
   int fd = open(name, (create ? O_CREAT | O_EXCL : 0) | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600);
   if (fd < 0) return false;
   struct stat st;
@@ -278,6 +282,25 @@ static void shm_unmap(DsLink *l) {
   if (l->shm) munmap(l->shm, sizeof(DsShm));
   shm_unlink_name(l);
   l->shm = NULL;
+}
+/* Sobra de um anfitrião que levou SIGKILL (ou travou) entre criar a página e receber o aceite do par: o nome só sai nesse aceite e quem morreu não o apaga.
+ * Uma página em ligação tem nome por milissegundos, então um arquivo MEU, comum, com o nome exato que este código gera e parado há mais de DS_SHM_STALE_S s é sobra.
+ * Se mesmo assim eu apagasse a de uma ligação muito lenta, o par não abriria e responderia recusa: tudo cairia no socket, como sem a página. */
+static void shm_sweep(void) {
+  DIR *d = opendir(DS_SHM_DIR);
+  if (!d) return;
+  char pre[40];
+  size_t pn = (size_t)snprintf(pre, sizeof pre, DS_SHM_PREFIX "%u-", (unsigned)getuid());
+  time_t agora = time(NULL);
+  const struct dirent *e;
+  while ((e = readdir(d))) {
+    const char *n = e->d_name;
+    if (strncmp(n, pre, pn) != 0 || strlen(n) != pn + 16 || strspn(n + pn, "0123456789abcdef") != 16) continue; /* só o nome que shm_map gera: prefixo, o meu uid e 16 dígitos hexadecimais */
+    char p[128];
+    struct stat st;
+    if (snprintf(p, sizeof p, DS_SHM_DIR "/%s", n) < (int)sizeof p && lstat(p, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == getuid() && agora - st.st_mtime > DS_SHM_STALE_S) unlink(p);
+  }
+  closedir(d);
 }
 #endif
 
@@ -328,6 +351,7 @@ static void shm_publish(DsLink *l, uint64_t t) {
 /* oferta do tempo na página: só quem abriu o ponto de encontro, depois do HELLO do par, se o par sabe usar */
 static void shm_offer(DsLink *l) {
   if (!l->host || !l->shm_allow || l->shm || l->shm_offered) return;
+  shm_sweep(); /* antes de criar a minha: leva embora a de um anfitrião anterior que morreu no meio da oferta */
   uint64_t nonce = shm_nonce();
   if (!shm_map(l, nonce, true)) return;
   l->shm_offered = true;

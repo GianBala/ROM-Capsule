@@ -32,7 +32,24 @@ static void pump(DsLink *a, DsLink *b, int n) {
 static long long tms(void) { return (long long)GetTickCount64(); }
 #else
 #include <time.h>
+#include <unistd.h>
 static long long tms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
+
+/* para a varredura das sobras da página em /dev/shm: cria um arquivo (ou só ajusta o tempo de um que já existe) com a idade pedida, sem seguir links */
+static void idade_do_arquivo(const char *p, long idade_s) {
+  struct timespec ts[2];
+  clock_gettime(CLOCK_REALTIME, &ts[0]);
+  ts[0].tv_sec -= idade_s;
+  ts[1] = ts[0];
+  utimensat(AT_FDCWD, p, ts, AT_SYMLINK_NOFOLLOW);
+}
+static void faz_arquivo(const char *p, long idade_s) {
+  unlink(p);
+  int fd = open(p, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+  if (fd >= 0) close(fd);
+  idade_do_arquivo(p, idade_s);
+}
+static int existe(const char *p) { struct stat st; return lstat(p, &st) == 0; }
 #endif
 
 static void pair(DsLink *a, DsLink *b) {
@@ -526,6 +543,50 @@ int main(void) {
     dslink_close(l, NULL); PN_SOCK_CLOSE(fd);
   }
 
+#ifndef _WIN32
+  puts("== sobras da página em /dev/shm (anfitrião morto entre criar o arquivo e receber o aceite)");
+  {
+    struct stat sd;
+    if (stat("/dev/shm", &sd) != 0 || !S_ISDIR(sd.st_mode)) puts("sem /dev/shm neste sistema: seção pulada");
+    else {
+      static DsLink a, b;
+      g_shm = 1;
+      unsigned uid = (unsigned)getuid();
+      char velho1[96], velho2[96], recente[96], quase[96], outrouid[96], comprido[96], naohex[96], elo[96], pasta[96], estranho[96], alvo[96];
+      snprintf(velho1, sizeof velho1, "/dev/shm/rom-capsule-dslink-%u-00000000deadbe01", uid);
+      snprintf(velho2, sizeof velho2, "/dev/shm/rom-capsule-dslink-%u-00000000deadbe02", uid);
+      snprintf(recente, sizeof recente, "/dev/shm/rom-capsule-dslink-%u-00000000deadbe03", uid);
+      snprintf(quase, sizeof quase, "/dev/shm/rom-capsule-dslink-%u-00000000deadbe04", uid);
+      snprintf(outrouid, sizeof outrouid, "/dev/shm/rom-capsule-dslink-%u-00000000deadbe05", uid + 1);
+      snprintf(comprido, sizeof comprido, "/dev/shm/rom-capsule-dslink-%u-00000000deadbe06x", uid);
+      snprintf(naohex, sizeof naohex, "/dev/shm/rom-capsule-dslink-%u-zzzzzzzzzzzzzzzz", uid);
+      snprintf(elo, sizeof elo, "/dev/shm/rom-capsule-dslink-%u-00000000deadbe07", uid);
+      snprintf(pasta, sizeof pasta, "/dev/shm/rom-capsule-dslink-%u-00000000deadbe08", uid);
+      snprintf(estranho, sizeof estranho, "/dev/shm/rom-capsule-outra-coisa-%u", uid);
+      snprintf(alvo, sizeof alvo, "/dev/shm/rom-capsule-teste-alvo-%u", uid);
+      faz_arquivo(velho1, 120); faz_arquivo(velho2, 3600);
+      faz_arquivo(recente, 0); faz_arquivo(quase, 20);
+      faz_arquivo(outrouid, 3600); faz_arquivo(comprido, 3600); faz_arquivo(naohex, 3600);
+      faz_arquivo(estranho, 3600); faz_arquivo(alvo, 3600);
+      unlink(elo);
+      if (symlink(alvo, elo) == 0) idade_do_arquivo(elo, 3600);
+      rmdir(pasta);
+      if (mkdir(pasta, 0700) == 0) idade_do_arquivo(pasta, 3600);
+
+      pair(&a, &b);
+      CHECK(a.shm_on && b.shm_on, "com sobras em /dev/shm a oferta e o aceite da página funcionam como sempre");
+      CHECK(!existe(velho1) && !existe(velho2), "as páginas órfãs (nome desta ferramenta, do meu usuário, paradas há mais de 30 s) são varridas na oferta");
+      CHECK(existe(recente) && existe(quase), "uma página recente (de outra janela abrindo agora) NÃO é apagada");
+      CHECK(existe(outrouid), "uma página de outro usuário (outro uid no nome) não é tocada");
+      CHECK(existe(comprido) && existe(naohex), "nome parecido mas que a ferramenta não gera (letra a mais, dígitos que não são hexadecimais) não é tocado");
+      CHECK(existe(elo) && existe(alvo), "um link simbólico com o nome da página não é apagado, nem o arquivo para onde ele aponta");
+      CHECK(existe(pasta), "uma pasta com o nome da página não é tocada");
+      CHECK(existe(estranho), "arquivo de outro nome no mesmo prefixo geral não é tocado");
+      dslink_close(&a, NULL); dslink_close(&b, NULL);
+      unlink(recente); unlink(quase); unlink(outrouid); unlink(comprido); unlink(naohex); unlink(elo); rmdir(pasta); unlink(estranho); unlink(alvo);
+    }
+  }
+#endif
 
   puts("== a campainha com dois fios e o par que some sem avisar");
   {

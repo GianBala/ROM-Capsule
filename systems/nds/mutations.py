@@ -255,4 +255,12 @@ M = [
  ('dslink-shm-periodo-grande', 'src/dslink.c', 'uint64_t period = pg ? l->window / g_shm_div : l->window / 2;', 'uint64_t period = pg ? l->window * 8 : l->window / 2;'),
  ('dslink-shm-oferta-sem-bit', 'src/dslink.c', 'if (m->b & 1) shm_offer(l);', 'shm_offer(l);'),
  ('dslink-shm-fecha-sem-soltar', 'src/dslink.c', '  shm_free(l);\n  bool was = l->state == DSLINK_CONNECTED;', '  bool was = l->state == DSLINK_CONNECTED;'),
+ # a varredura das páginas órfãs em /dev/shm só existe no Linux (no Windows o código nem é compilado): o prefixo posix- faz o mutation-check pulá-los lá
+ ('posix-dslink-shm-sem-varredura', 'src/dslink.c', 'shm_sweep(); /* antes de criar a minha: leva embora a de um anfitrião anterior que morreu no meio da oferta */\n  uint64_t nonce = shm_nonce();', 'uint64_t nonce = shm_nonce();'),
+ ('posix-dslink-shm-varre-recente', 'src/dslink.c', ' && agora - st.st_mtime > DS_SHM_STALE_S) unlink(p);', ') unlink(p);'),
+ ('posix-dslink-shm-varre-so-recente', 'src/dslink.c', 'agora - st.st_mtime > DS_SHM_STALE_S', 'agora - st.st_mtime < DS_SHM_STALE_S'),
+ ('posix-dslink-shm-varre-nome-comprido', 'src/dslink.c', ' || strlen(n) != pn + 16', ''),
+ ('posix-dslink-shm-varre-nome-nao-hex', 'src/dslink.c', ' || strspn(n + pn, "0123456789abcdef") != 16', ''),
+ ('posix-dslink-shm-varre-outro-uid', 'src/dslink.c', 'DS_SHM_PREFIX "%u-", (unsigned)getuid());\n  time_t agora', 'DS_SHM_PREFIX "%u-", (unsigned)getuid() + 1);\n  time_t agora'),
+ ('posix-dslink-shm-varre-elo', 'src/dslink.c', 'lstat(p, &st) == 0 && S_ISREG(st.st_mode) && ', 'lstat(p, &st) == 0 && '),
 ]

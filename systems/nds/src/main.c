@@ -394,6 +394,18 @@ static void link_overlay(SDL_Window *win, SDL_Renderer *ren, const Menu *menu, b
   else if (SDL_GetTicks() < until) hud_draw(ren, menu, notice, w, h);
 }
 
+#ifdef POKE_LINKSTAT
+/* só em build de ensaio (-DPOKE_LINKSTAT): para onde vai o tempo de cada quadro da janela (emulação, espera do par, desenho e apresentação, espera do ritmo/som) e quantos quadros
+ * estouram o orçamento de 16,7 ms. Mede o acoplamento de duas janelas pelo lockstep (relatório de 26/11/2026 sobre os 0,97x do par com janela). */
+static Uint64 wl_run, wl_wait, wl_draw, wl_pace, wl_t_pace_end;
+static unsigned long wl_loops, wl_frames, wl_hist[8];
+/* POKE_LINK_TRACE=arquivo: uma linha por quadro (emulação, espera do par, desenho, espera do ritmo, em ms, e a fila de som em ms antes de entregar o quadro), gravada na saída */
+enum { WL_TRACE_MAX = 40000 };
+static float wl_tr[WL_TRACE_MAX][5];
+static double wl_ts[WL_TRACE_MAX]; /* relógio do sistema (ms) no começo do quadro: o mesmo nas duas janelas, para ver o desencontro entre elas */
+static Uint64 wl_fr, wl_fw, wl_fd;
+#define WL_NOW() SDL_GetPerformanceCounter()
+#endif
 static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int max_frames, const char *config_arg) {
   /* ID da janela (antes do SDL_Init, que é quando o SDL lê isso) = pokemon-<jogo>.desktop, para a barra de tarefas achar o ícone */
   SDL_setenv("SDL_VIDEO_WAYLAND_WMCLASS", GAME_ID, 0);
@@ -579,10 +591,22 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
     bool draw_after;
     bool draw_now = pace_draw_next(&pace, spd, &draw_after); /* o que o monitor não mostraria nem é composto */
     nds_set_draw(g, draw_now, draw_after);
+#ifdef POKE_LINKSTAT
+    Uint64 wl_a = WL_NOW();
+#endif
     nds_run_frame(g);
+#ifdef POKE_LINKSTAT
+    wl_run += WL_NOW() - wl_a; wl_fr += WL_NOW() - wl_a;
+#endif
     if (g->link_waiting) { /* o par ainda não chegou ao tempo que a janela permite: espera um instante sem contar nem desenhar o quadro */
       static Uint32 last_draw;
+#ifdef POKE_LINKSTAT
+      Uint64 wl_w = WL_NOW();
+#endif
       nds_link_wait(g);
+#ifdef POKE_LINKSTAT
+      wl_wait += WL_NOW() - wl_w; wl_fw += WL_NOW() - wl_w; wl_loops++;
+#endif
       if (SDL_GetTicks() - last_draw > 100) { last_draw = SDL_GetTicks(); draw_screens(&view, tex, g, &cfg, &rect); link_overlay(win, ren, &menu, menu_ok, &g->link, ww, wh); SDL_RenderPresent(ren); }
       continue;
     }
@@ -598,6 +622,9 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
     if (max_frames && ++nframes >= (unsigned long)max_frames) running = false;
     else if (!max_frames) nframes++;
     /* fora de 1x só apresenta o que o monitor mostraria (o turbo não gasta tempo desenhando quadros que ninguém vê) */
+#ifdef POKE_LINKSTAT
+    Uint64 wl_d = WL_NOW();
+#endif
     if (pace_present_due(&pace, spd)) {
       draw_screens(&view, tex, g, &cfg, &rect);
       pen_marker_draw(ren, &rect.bot, &pen);
@@ -609,15 +636,51 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
       link_overlay(win, ren, &menu, menu_ok, &g->link, ww, wh);
       SDL_RenderPresent(ren);
     }
+#ifdef POKE_LINKSTAT
+    wl_draw += WL_NOW() - wl_d; wl_fd = WL_NOW() - wl_d;
+    Uint64 wl_p = WL_NOW();
+    Uint32 wl_q0 = dev ? SDL_GetQueuedAudioSize(dev) : 0; /* a fila de som antes de entregar o quadro: zero aqui é uma falta de som */
+    if (wl_t_pace_end) { /* do fim da espera do quadro anterior até aqui: o trabalho do quadro */
+      double ms = (double)(wl_p - wl_t_pace_end) * 1000.0 / (double)SDL_GetPerformanceFrequency();
+      wl_hist[ms < 4 ? 0 : ms < 8 ? 1 : ms < 12 ? 2 : ms < 16 ? 3 : ms < 20 ? 4 : ms < 24 ? 5 : ms < 32 ? 6 : 7]++;
+    }
+#endif
 
     pace_audio(&pace, &cfg, spd, g->spu.buf, g->spu.nbuf); /* entrega o som no modo do turbo e espera o tempo do quadro */
     g->spu.nbuf = 0;
+#ifdef POKE_LINKSTAT
+    wl_pace += WL_NOW() - wl_p; wl_t_pace_end = WL_NOW();
+    if (wl_frames < WL_TRACE_MAX) {
+      double ms = 1000.0 / (double)SDL_GetPerformanceFrequency();
+      wl_tr[wl_frames][0] = (float)(wl_fr * ms); wl_tr[wl_frames][1] = (float)(wl_fw * ms); wl_tr[wl_frames][2] = (float)(wl_fd * ms);
+      wl_tr[wl_frames][3] = (float)((WL_NOW() - wl_p) * ms);
+      wl_tr[wl_frames][4] = (float)(wl_q0 / 4.0 * 1000.0 / 44100.0);
+    }
+    if (wl_frames < WL_TRACE_MAX) wl_ts[wl_frames] = (double)wl_t_pace_end * 1000.0 / (double)SDL_GetPerformanceFrequency();
+    wl_fr = wl_fw = wl_fd = 0; wl_frames++;
+#endif
   }
   if (!g_dead) { nds_save(g); warn_message(g->warn); }
   char stats[160];
   pace_stats(&pace, (SDL_GetTicks() - started) / 1000.0, stats, sizeof stats);
   fprintf(stderr, "[%s] %lu frames in %.1f s = %.2f fps; %s; vsync %s\n", SDL_GetCurrentVideoDriver(), nframes, (SDL_GetTicks() - started) / 1000.0,
           nframes * 1000.0 / (SDL_GetTicks() - started + 1), stats, view.vsync_on ? "ligado" : "desligado");
+#ifdef POKE_LINKSTAT
+  if (wl_frames && getenv("POKE_LINK_TRACE")) {
+    char tp[400];
+    snprintf(tp, sizeof tp, "%s.%s.csv", getenv("POKE_LINK_TRACE"), GAME_BIN); /* um arquivo por jogo: as duas janelas herdam a mesma variável */
+    FILE *tf = fopen(tp, "w");
+    if (tf) {
+      for (unsigned long i = 0; i < wl_frames && i < WL_TRACE_MAX; i++) fprintf(tf, "%lu,%.3f,%.3f,%.3f,%.3f,%.2f,%.3f\n", i, wl_tr[i][0], wl_tr[i][1], wl_tr[i][2], wl_tr[i][3], wl_tr[i][4], wl_ts[i]);
+      fclose(tf);
+    }
+  }
+  if (wl_frames) {
+    double f = (double)SDL_GetPerformanceFrequency(), n = (double)wl_frames;
+    fprintf(stderr, "janela(depuracao), ms por quadro: emulacao %.2f, espera do par %.2f (%lu esperas), desenho e apresentacao %.2f, espera do ritmo %.2f; trabalho do quadro (ms) <4:%lu <8:%lu <12:%lu <16:%lu <20:%lu <24:%lu <32:%lu mais:%lu\n",
+            wl_run * 1000.0 / f / n, wl_wait * 1000.0 / f / n, wl_loops, wl_draw * 1000.0 / f / n, wl_pace * 1000.0 / f / n, wl_hist[0], wl_hist[1], wl_hist[2], wl_hist[3], wl_hist[4], wl_hist[5], wl_hist[6], wl_hist[7]);
+  }
+#endif
   pads_close();
   if (!g_dead) nds_link_close(g);
   menu_free(&menu);

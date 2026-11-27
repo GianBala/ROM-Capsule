@@ -5,6 +5,7 @@ PARES = [("Platinum", "HeartGold"), ("Diamond", "SoulSilver"), ("Pearl", "HeartG
          ("Diamond", "Pearl"), ("Diamond", "Platinum"), ("Pearl", "Platinum"), ("Platinum", "Pearl"), ("HeartGold", "SoulSilver"), ("SoulSilver", "HeartGold"),
          ("Diamond", "HeartGold"), ("Pearl", "SoulSilver"), ("Platinum", "SoulSilver"),
          ("Diamond", "Diamond"), ("Pearl", "Pearl"), ("Platinum", "Platinum"), ("HeartGold", "HeartGold"), ("SoulSilver", "SoulSilver")]
+PARES += [("Pearl", "Diamond"), ("Platinum", "Diamond"), ("HeartGold", "Diamond"), ("HeartGold", "Pearl"), ("SoulSilver", "Pearl"), ("SoulSilver", "Platinum")]   # os 6 pares ordenados entre jogos diferentes que faltavam: 25 no total (27/11/2026)
 if len(sys.argv) > 1: PARES = [p for p in PARES if f"{p[0]}-{p[1]}" in sys.argv[1:]]
 out = open(f"{S}/res/matriz_g4.txt", "a", encoding="utf-8")
 for ga, gb in PARES:

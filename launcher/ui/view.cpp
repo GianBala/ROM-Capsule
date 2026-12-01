@@ -593,6 +593,7 @@ void View::draw_content(Game &g) {
   sec_rom(g);
   sec_path(g);
   sec_shortcuts(g);
+  if (app.supports_gba_slot(g)) sec_connect(g);
   if (veil) ImGui::EndDisabled();
   ImVec2 b(a.x + W, ImGui::GetCursorScreenPos().y);
   if (veil) dl->AddRectFilled(a, b, with_alpha(t.panel, g.g->soon ? 0.45f : 0.40f));
@@ -774,6 +775,42 @@ void View::sec_shortcuts(Game &g) {
   if (Check(menu_label, &m, block)) app.set_shortcut(g.idx, true, m);
   Gap(8);
   Hint(T("Os atalhos abrem o jogo no primeiro perfil livre. Dá para escolher o perfil depois que a build terminar.", "Shortcuts open the game in the first free profile. You can pick the profile once the build finishes."));
+  Gap(13);
+}
+
+// o passo 4 dos jogos de DS de geração 4: o cartucho de GBA do slot 2 (Pal Park) e o modo de receber o Poké Transfer de um jogo de geração 5
+void View::sec_connect(Game &g) {
+  const Theme &t = theme();
+  sec_line();
+  SectionTitle(4, T("Com outro jogo (opcional)", "With another game (optional)"));
+  Gap(12);
+  int gi = g.idx;
+  Para(T("Cartucho de GBA no slot 2 (Pal Park)", "GBA cartridge in slot 2 (Pal Park)"), 14, t.fg, g_bold);
+  Gap(6);
+  std::vector<int> ch = app.gba_choices();
+  std::string cur = T("Nenhum", "None");
+  if (!g.slot2.empty()) { int bi = app.find(g.slot2.c_str()); if (bi >= 0) cur = app.games[(size_t)bi].short_name; }
+  std::string lab = "< " + cur + " >";
+  BtnOpt sm;
+  sm.small = true;
+  sm.disabled = ch.empty() && g.slot2.empty();
+  if (Btn(lab.c_str(), sm)) app.cycle_slot2(gi, 1);
+  int kind = 0;
+  std::string note = app.slot2_note(g, &kind);
+  Gap(6);
+  Hint(note.c_str(), kind ? kind_color(kind) : 0);
+  Gap(14);
+  Para(T("Poké Transfer: receber de um jogo de geração 5", "Poké Transfer: receive from a generation 5 game"), 14, t.fg, g_bold);
+  Gap(6);
+  BtnOpt rb;
+  rb.small = true;
+  rb.disabled = g.build != Build::Ready;
+  if (Btn(T("Receber Poké Transfer", "Receive Poké Transfer"), rb)) app.play_receive(gi, g.profile);
+  Gap(6);
+  Hint(g.build == Build::Ready
+           ? T("Abre este jogo como o outro aparelho, no perfil escolhido abaixo e com o sem fio local ligado: em vez de rodar o jogo, ele baixa o programa que o Black, o White, o Black 2 ou o White 2 distribui e o roda com o seu save. No jogo de geração 5, abra o menu (Esc), ligue o Sem fio local e fale com o cientista no Laboratório do Poké Transfer até a tela do Download Play.",
+              "Opens this game as the other device, in the profile chosen below and with local wireless on: instead of running the game, it downloads the program that Black, White, Black 2 or White 2 distributes and runs it with your save. In the generation 5 game, open the menu (Esc), turn on Local wireless and talk to the scientist in the Poké Transfer Lab until the Download Play screen.")
+           : T("Disponível depois de criar a build.", "Available once the build is created."));
   Gap(13);
 }
 

@@ -107,7 +107,7 @@ std::vector<uint8_t> synth_rom(const PknGame *g, uint32_t seed) {
     uint8_t x = 0;
     for (int i = 0x134; i <= 0x14C; i++) x = (uint8_t)(x - r[i] - 1);
     r[0x14D] = x;
-  } else {  // gba
+  } else if (!strcmp(g->system, "gba")) {
     r.resize(1u << 20);
     fill(r, seed);
     r[4] = 0x24; r[5] = 0xFF; r[6] = 0xAE; r[7] = 0x51;
@@ -115,6 +115,17 @@ std::vector<uint8_t> synth_rom(const PknGame *g, uint32_t seed) {
     uint8_t x = 0;
     for (int i = 0xA0; i <= 0xBC; i++) x = (uint8_t)(x - r[i]);
     r[0xBD] = (uint8_t)(x - 0x19);
+  } else {  // nds: uma ROM "aparada" de 32 KiB com os programas em 0x4000 e 0x5000 (a mesma do tests/core_test.c)
+    r.resize(0x8000);
+    fill(r, seed);
+    memset(r.data(), 0, 0x200);
+    memcpy(&r[0x0C], g->rom_code, 3); r[0x0F] = 'O';
+    r[0x14] = 0;  // cartão de 128 KiB
+    uint32_t v[] = {0x20, 0x4000, 0x2C, 0x1000, 0x30, 0x5000, 0x3C, 0x1000};
+    for (int i = 0; i < 8; i += 2) for (int b = 0; b < 4; b++) r[v[i] + b] = (uint8_t)(v[i + 1] >> (8 * b));
+    uint16_t c = 0xFFFF;
+    for (int i = 0; i < 0x15E; i++) { c ^= r[i]; for (int b = 0; b < 8; b++) c = (c & 1) ? (uint16_t)((c >> 1) ^ 0xA001) : (uint16_t)(c >> 1); }
+    r[0x15E] = (uint8_t)c; r[0x15F] = (uint8_t)(c >> 8);
   }
   return r;
 }
@@ -162,6 +173,96 @@ bool build_and_wait(App &app, int gi, App::Req *rq = nullptr) {
   if (r == App::Req::NeedsDecision) return false;
   wait_for(app, [&] { return app.games[(size_t)gi].build != Build::Building; });
   return app.games[(size_t)gi].build == Build::Ready;
+}
+
+// ---------------------------------------------------------------- DS de geração 4: o cartucho de GBA (Pal Park) e o Poké Transfer, sem janela
+
+static bool tem(const std::vector<std::string> &v, const std::string &a) { for (auto &s : v) if (s == a) return true; return false; }
+static std::string depois_de(const std::vector<std::string> &v, const std::string &a) { for (size_t i = 0; i + 1 < v.size(); i++) if (v[i] == a) return v[i + 1]; return std::string("<sem ") + a + ">"; }
+
+void run_gba_slot(const std::string &root) {
+  sandbox(root);
+  std::string roms = J(root, "roms");
+  pkn_mkdir_p(roms.c_str());
+  App app;
+  char err[300] = "";
+  CHECK(app.init(err, sizeof err), "%s", err);
+  set_lang(Lang::Pt);
+  app.no_spawn = true;
+  int em = app.find("Emerald"), fr = app.find("FireRed"), pt = app.find("Platinum"), hg = app.find("HeartGold"), bl = app.find("Black"), red = app.find("Red");
+  CHECK(em >= 0 && fr >= 0 && pt >= 0 && hg >= 0 && bl >= 0 && red >= 0);
+  if (em < 0 || fr < 0 || pt < 0 || hg < 0 || bl < 0 || red < 0) return;
+  Game &gem = app.games[(size_t)em], &gpt = app.games[(size_t)pt];
+  CHECK(app.supports_gba_slot(gpt) && app.supports_gba_slot(app.games[(size_t)hg]), "os jogos de DS de geração 4 aceitam o cartucho");
+  CHECK(!app.supports_gba_slot(app.games[(size_t)bl]) && !app.supports_gba_slot(gem) && !app.supports_gba_slot(app.games[(size_t)red]), "...e os de geração 5, os de GBA e os do Game Boy não");
+  // sem nenhuma build de GBA: nada a escolher
+  int kind = -1;
+  CHECK(app.gba_choices().empty());
+  app.cycle_slot2(pt, 1);
+  CHECK(gpt.slot2.empty() && app.slot2_note(gpt, &kind).find("Nenhum jogo de GBA") != std::string::npos && kind == 0, "sem build de GBA o seletor fica em Nenhum");
+  // as builds (ROMs sintéticas): o Emerald e o Platinum
+  auto re = synth_rom(&pkn_games[em], 41), rp = synth_rom(&pkn_games[pt], 42);
+  std::string rom_em = J(roms, "Pokemon - Emerald Version.gba"), rom_pt = J(roms, "Pokemon - Platinum Version.nds");
+  write_all(rom_em, re.data(), re.size());
+  write_all(rom_pt, rp.data(), rp.size());
+  pick_and_wait(app, em, rom_em);
+  pick_and_wait(app, pt, rom_pt);
+  CHECK(build_and_wait(app, em), "Emerald: %s", gem.err.c_str());
+  CHECK(build_and_wait(app, pt), "Platinum: %s", gpt.err.c_str());
+  CHECK(app.gba_choices() == std::vector<int>{em}, "só o Emerald tem build pronta");
+  std::vector<std::string> a;
+  std::string e;
+  CHECK(app.play_args(pt, 1, false, a, e) && a == std::vector<std::string>({"--perfil", "1"}), "sem cartucho, só o perfil");
+  // escolher o cartucho
+  app.cycle_slot2(pt, 1);
+  CHECK(gpt.slot2 == "Emerald", "slot2 '%s'", gpt.slot2.c_str());
+  CHECK(app.slot2_note(gpt, &kind).find("ainda não tem save") != std::string::npos && kind == 2, "sem save do Emerald, o aviso pede para salvar antes");
+  CHECK(app.play_args(pt, 2, false, a, e), "%s", e.c_str());
+  PknPackInfo info;
+  char te[300];
+  CHECK(pkn_read_trailer(gem.built_exe.c_str(), &info, te, sizeof te) == PKN_OK && info.rom_size == (1u << 20), "trailer do Emerald");
+  char sav[2048];
+  pkn_profile_save_path(gem.built_saves_dir.c_str(), gem.g->id, 1, sav, sizeof sav);
+  CHECK(a[0] == "--perfil" && a[1] == "2" && depois_de(a, "--slot2") == gem.built_exe, "o executável do Emerald é o cartucho");
+  CHECK(depois_de(a, "--slot2-offset") == std::to_string((unsigned long long)info.rom_offset) && depois_de(a, "--slot2-size") == std::to_string((unsigned long long)info.rom_size), "a ROM dentro do executável: deslocamento e tamanho do trailer");
+  CHECK(depois_de(a, "--slot2-save") == sav && std::string(sav).find("pokemon-emerald.sav") != std::string::npos, "o save do cartucho é o do perfil 1 do Emerald: %s", depois_de(a, "--slot2-save").c_str());
+  // o perfil escolhido no Emerald é o que vale
+  app.set_profile(em, 2);
+  char sav2[2048];
+  pkn_profile_save_path(gem.built_saves_dir.c_str(), gem.g->id, 2, sav2, sizeof sav2);
+  CHECK(app.play_args(pt, 1, false, a, e) && depois_de(a, "--slot2-save") == sav2 && std::string(sav2).find("perfil2") != std::string::npos, "o perfil 2 do Emerald: %s", depois_de(a, "--slot2-save").c_str());
+  app.set_profile(em, 1);
+  // com o save do Emerald no disco o aviso vira confirmação
+  std::vector<uint8_t> sv(131072, 0xFF);
+  write_all(sav, sv.data(), sv.size());
+  app.poll(clock_s() + 10);
+  CHECK(app.slot2_note(gpt, &kind).find("Cartucho: Emerald") != std::string::npos && kind == 1, "com save: %s", app.slot2_note(gpt, &kind).c_str());
+  // Jogar passa os argumentos; "Receber Poké Transfer" abre com a conexão ligada e sem o cartucho
+  int antes = app.play_calls;
+  app.play(pt, 1);
+  CHECK(app.play_calls == antes + 1 && tem(app.last_args, "--slot2") && tem(app.last_args, "--slot2-save") && app.last_args[1] == "1", "Jogar");
+  app.play_receive(pt, 3);
+  CHECK(app.play_calls == antes + 2 && app.last_args == std::vector<std::string>({"--perfil", "3", "--link", "--receber-download"}), "receber: %zu argumentos", app.last_args.size());
+  CHECK(!app.play_args(bl, 1, true, a, e) && !e.empty(), "só o DS de geração 4 recebe o Poké Transfer");
+  CHECK(!app.play_args(em, 1, true, a, e), "...nem o de GBA");
+  // o estado volta na abertura seguinte do launcher
+  {
+    App app2;
+    char er2[300] = "";
+    CHECK(app2.init(er2, sizeof er2));
+    CHECK(app2.games[(size_t)pt].slot2 == "Emerald" && app2.games[(size_t)pt].built, "o cartucho escolhido fica no launcher.ini");
+  }
+  // a build do Emerald some: o cartucho escolhido deixa de valer, sem abrir o jogo com ele
+  app.remove_build(em, false);
+  CHECK(app.gba_choices().empty() && gpt.slot2 == "Emerald", "a escolha fica guardada");
+  CHECK(app.slot2_note(gpt, &kind).find("já não tem build") != std::string::npos && kind == 2, "aviso");
+  CHECK(!app.play_args(pt, 1, false, a, e) && e.find("build pronta") != std::string::npos, "não abre com um cartucho sem build: %s", e.c_str());
+  antes = app.play_calls;
+  app.play(pt, 1);
+  CHECK(app.play_calls == antes && gpt.play_msg.find("build pronta") != std::string::npos, "o Jogar recusa e diz o motivo");
+  app.cycle_slot2(pt, 1);
+  CHECK(gpt.slot2.empty(), "sem nenhum jogo de GBA com build, o seletor volta para Nenhum");
+  CHECK(app.play_args(pt, 1, false, a, e) && a == std::vector<std::string>({"--perfil", "1"}), "...e o jogo abre normal");
 }
 
 // ---------------------------------------------------------------- a máquina de estados, sem janela
@@ -894,6 +995,34 @@ void run_interaction(const std::string &root) {
     CHECK(g.build == Build::Ready && g.built_exe == J(J(J(root, "home"), "Pok\xC3\xA9mon Red"), App::exe_name(*g.g)) && exists(g.built_exe), "%s | %s", g.err.c_str(), g.built_exe.c_str());
 
     CHECK(app.play_calls == 0, "nenhum Jogar aconteceu sem o teste pedir (%d)", app.play_calls);
+    // DS de geração 4: o passo 4 (cartucho de GBA e Poké Transfer), com o mouse
+    {
+      int em = app.find("Emerald"), pt = app.find("Platinum"), bl = app.find("Black");
+      auto re = synth_rom(&pkn_games[em], 51), rp = synth_rom(&pkn_games[pt], 52);
+      std::string rom_em = J(roms, "Pokemon - Emerald Version.gba"), rom_pt = J(roms, "Pokemon - Platinum Version.nds");
+      write_all(rom_em, re.data(), re.size());
+      write_all(rom_pt, rp.data(), rp.size());
+      pick_and_wait(app, em, rom_em);
+      pick_and_wait(app, pt, rom_pt);
+      CHECK(build_and_wait(app, em) && build_and_wait(app, pt), "builds do Emerald e do Platinum");
+      view.select(pt);
+      ui.run(4);
+      Game &gp = app.games[(size_t)pt];
+      ui.move(900, 400);  // sobre o painel: rola até o fim, onde fica o passo 4
+      ImGui::GetIO().AddMouseWheelEvent(0, -40.0f);
+      ui.run(4);
+      ui.click_on("< Nenhum >");
+      CHECK(gp.slot2 == "Emerald", "o seletor passa ao Emerald: '%s'", gp.slot2.c_str());
+      ui.click_on("< Emerald >");
+      CHECK(gp.slot2.empty(), "...e volta para Nenhum");
+      int antes = app.play_calls;
+      ui.click_on("Receber Poké Transfer");
+      CHECK(app.play_calls == antes + 1 && app.last_args.size() == 4 && app.last_args[2] == "--link" && app.last_args[3] == "--receber-download", "o botão abre o jogo para receber o Poké Transfer (%zu argumentos)", app.last_args.size());
+      view.select(bl);
+      ui.run(4);
+      ImVec2 c;
+      CHECK(!tracked("Receber Poké Transfer", &c), "o jogo de geração 5 não tem o passo 4");
+    }
     // o botão do tema e o menu
     int antes = app.theme_pref;
     ui.click_on("##tema");
@@ -924,6 +1053,7 @@ int run_selftest(const char *dir, bool shots) {
   } else {
     sandbox(root);
     run_logic(root);
+    run_gba_slot(J(root, "slot2"));
     run_interaction(J(root, "ui"));
 #ifdef _WIN32
     if (getenv("PKN_SELFTEST_DIALOGO")) {  // abre de verdade o seletor moderno do Windows por um instante (e o fecha): só quando pedido

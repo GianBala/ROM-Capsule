@@ -76,6 +76,7 @@ class View {
   void sec_rom(Game &g);
   void sec_path(Game &g);
   void sec_shortcuts(Game &g);
+  void sec_connect(Game &g);
   void draw_footer(float w, float h);
   void draw_modals();
   void draw_toast();

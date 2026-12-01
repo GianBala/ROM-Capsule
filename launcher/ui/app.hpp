@@ -79,6 +79,9 @@ struct Game {
   // o que a configuração de agora dá
   std::string exe_path, game_dir, data_dir, saves_dir, rom_dir;  // game_dir: a pasta do jogo (o executável e o atalho); data_dir: onde fica o settings.cfg; saves_dir: os saves por perfil
 
+  // DS de geração 4: o jogo de GBA do slot 2 (a chave do catálogo, "Emerald"; vazio = sem cartucho). Vale para o Pal Park
+  std::string slot2;
+
   // jogar
   int profile = 1;
   PknProfileInfo prof[4]{};
@@ -114,6 +117,16 @@ class App {
   bool migration_conflicts(const Game &g) const;
   void cancel_build(int gi);
   void play(int gi, int profile);
+  // DS de geração 4 (Pal Park e Poké Transfer, D5 b do plano da conexão do DS)
+  bool supports_gba_slot(const Game &g) const;                   // jogo de DS de geração 4: aceita o cartucho de GBA e recebe o Poké Transfer
+  std::vector<int> gba_choices() const;                          // os jogos de GBA com build pronta: o que o seletor oferece
+  void set_slot2(int gi, const std::string &key);                // "" = sem cartucho
+  void cycle_slot2(int gi, int dir);                             // "Nenhum" e cada jogo de GBA com build pronta, em ordem; dir = +1 ou -1
+  std::string slot2_note(const Game &g, int *kind) const;        // o que dizer sobre o cartucho escolhido (kind como em status_chip: 0 neutro, 1 ok, 2 aviso)
+  void play_receive(int gi, int profile);                        // abre o jogo como o outro aparelho do Poké Transfer (--link --receber-download)
+  // os argumentos do jogo (depois do nome do programa) ou, se não dá para abrir, o motivo em err; público para o autoteste
+  bool play_args(int gi, int profile, bool receive, std::vector<std::string> &args, std::string &err);
+  std::vector<std::string> last_args;                            // os argumentos da última abertura (o autoteste, com no_spawn, confere por aqui)
   void explore(int gi);            // abre a pasta dos saves e das configurações
   void open_game_folder(int gi);   // abre a pasta do jogo (o executável e o atalho dos perfis)
   bool game_folder_separate(int gi) const;  // a pasta do executável é outra que a dos dados (só no caminho padrão; na pasta escolhida é a mesma e "Explorar arquivos" já a abre)
@@ -154,6 +167,7 @@ class App {
   void apply_val(Game &g);
   void apply_build(Game &g);
   void tick_proc(Game &g);
+  void launch(int gi, int profile, bool receive);
   void load_trailer(Game &g);
   bool make_shortcut(const Game &g, bool menu, std::string &out, std::string &err) const;
 

@@ -261,6 +261,7 @@ void App::load_state() {
     g.menu = sget(state, sec, "atalho_menu") == "1";
     int pf = atoi(sget(state, sec, "ultimo_perfil").c_str());
     g.profile = pf >= 1 && pf <= 4 ? pf : 1;
+    g.slot2 = sget(state, sec, "cartucho_gba");
     // a ROM de origem (só se foi aceita; o SHA-1 não se recalcula a cada abertura)
     std::string rp = sget(state, sec, "rom_origem"), ver = sget(state, sec, "rom_veredito");
     PknRomVerdict vv = PKN_ROM_UNKNOWN;
@@ -312,7 +313,7 @@ void App::load_trailer(Game &g) {
 void App::save_game(const Game &g) {
   if (!state || g.g->soon) return;
   const char *sec = g.g->key;
-  if (!g.has_rom && !g.built && !g.custom && g.desk && !g.menu && g.folder.empty() && g.profile == 1) {  // nada a lembrar: o jogo não tem seção no launcher.ini
+  if (!g.has_rom && !g.built && !g.custom && g.desk && !g.menu && g.folder.empty() && g.profile == 1 && g.slot2.empty()) {  // nada a lembrar: o jogo não tem seção no launcher.ini
     pkn_state_del_section(state, sec);
     return;
   }
@@ -338,6 +339,7 @@ void App::save_game(const Game &g) {
   sset(state, sec, "lnk_menu", g.built ? g.lnk_menu : "");
   sset(state, sec, "construido_em", g.built ? std::to_string((long long)g.built_at) : "");
   sset(state, sec, "ultimo_perfil", std::to_string(g.profile));
+  sset(state, sec, "cartucho_gba", g.slot2);
 }
 
 void App::save_state() {
@@ -619,16 +621,113 @@ void App::set_profile(int gi, int p) {
   save_state();
 }
 
-void App::play(int gi, int profile) {
+// ---------------------------------------------------------------- DS de geração 4: cartucho de GBA (Pal Park) e Poké Transfer
+
+bool App::supports_gba_slot(const Game &g) const { return !g.g->soon && !strcmp(g.g->system, "nds") && g.gen == 4; }
+
+std::vector<int> App::gba_choices() const {
+  std::vector<int> v;
+  for (const auto &o : games) if (!strcmp(o.g->system, "gba") && o.built && o.build == Build::Ready) v.push_back(o.idx);
+  return v;
+}
+
+void App::set_slot2(int gi, const std::string &key) {
+  Game &g = games[(size_t)gi];
+  if (!supports_gba_slot(g) || g.slot2 == key) return;
+  g.slot2 = key;
+  save_state();
+}
+
+void App::cycle_slot2(int gi, int dir) {
+  Game &g = games[(size_t)gi];
+  std::vector<int> ch = gba_choices();
+  int cur = 0, n = (int)ch.size() + 1;  // 0 = "Nenhum"; 1... = os jogos de GBA com build pronta
+  for (size_t i = 0; i < ch.size(); i++) if (g.slot2 == games[(size_t)ch[i]].g->key) cur = (int)i + 1;
+  cur = (cur + (dir < 0 ? -1 : 1) + n) % n;
+  set_slot2(gi, cur == 0 ? std::string() : std::string(games[(size_t)ch[(size_t)cur - 1]].g->key));
+}
+
+std::string App::slot2_note(const Game &g, int *kind) const {
+  *kind = 0;
+  std::vector<int> ch = gba_choices();
+  if (g.slot2.empty()) {
+    if (ch.empty()) return T("Nenhum jogo de GBA tem build pronta: crie a build do Ruby, do Sapphire, do Emerald, do FireRed ou do LeafGreen para usar o Pal Park.", "No GBA game has a ready build: build Ruby, Sapphire, Emerald, FireRed or LeafGreen to use Pal Park.");
+    return T("Sem cartucho, o menu inicial do jogo não oferece o Pal Park. Escolha um jogo de GBA para migrar Pokémon.", "Without a cartridge the game's title menu does not offer Pal Park. Choose a GBA game to migrate Pokémon.");
+  }
+  int bi = find(g.slot2.c_str());
+  bool ok = false;
+  for (int c : ch) if (c == bi) ok = true;
+  if (!ok) { *kind = 2; return T("O jogo de GBA escolhido já não tem build pronta: escolha outro ou crie a build dele.", "The chosen GBA game no longer has a ready build: choose another one or build it again."); }
+  const Game &b = games[(size_t)bi];
+  const PknProfileInfo &pi = b.prof[b.profile - 1];
+  char buf[400];
+  if (pi.open) {
+    *kind = 2;
+    snprintf(buf, sizeof buf, T("%s está aberto no perfil %d: feche-o para usá-lo como cartucho.", "%s is open in profile %d: close it to use it as the cartridge."), b.short_name.c_str(), b.profile);
+  } else if (!pi.exists) {
+    *kind = 2;
+    snprintf(buf, sizeof buf, T("%s ainda não tem save no perfil %d: abra o jogo de GBA e salve antes de migrar.", "%s has no save in profile %d yet: open the GBA game and save before migrating."), b.short_name.c_str(), b.profile);
+  } else {
+    *kind = 1;
+    snprintf(buf, sizeof buf, T("Cartucho: %s, com o save do perfil %d dele (de %s). Quem migra grava nesse save.", "Cartridge: %s, with its profile %d save (from %s). Migrating writes to that save."), b.short_name.c_str(), b.profile, fmt_time(pi.mtime).c_str());
+  }
+  return buf;
+}
+
+bool App::play_args(int gi, int profile, bool receive, std::vector<std::string> &args, std::string &err) {
+  Game &g = games[(size_t)gi];
+  args = {"--perfil", std::to_string(profile)};
+  if (receive) {
+    if (!supports_gba_slot(g)) { err = T("Só os jogos de geração 4 do DS recebem o Poké Transfer.", "Only generation 4 DS games can receive Poké Transfer."); return false; }
+    args.push_back("--link");              // a conexão ligada: o distribuidor (geração 5) a procura
+    args.push_back("--receber-download");  // a janela faz o papel do Download Play e roda o programa baixado com o cartão deste jogo
+    return true;
+  }
+  if (g.slot2.empty() || !supports_gba_slot(g)) return true;
+  int bi = find(g.slot2.c_str());
+  std::vector<int> ch = gba_choices();
+  bool ok = false;
+  for (int c : ch) if (c == bi) ok = true;
+  if (!ok) { err = T("O jogo de GBA escolhido não tem build pronta. Crie a build dele ou escolha outro cartucho.", "The chosen GBA game has no ready build. Build it or choose another cartridge."); return false; }
+  Game &b = games[(size_t)bi];
+  refresh_profiles(b);
+  if (b.prof[b.profile - 1].open) {
+    err = std::string(b.g->name) + T(" está aberto no perfil ", " is open in profile ") + std::to_string(b.profile) + T(": feche-o para usá-lo como cartucho.", ": close it to use it as the cartridge.");
+    return false;
+  }
+  PknPackInfo info;
+  char e[300] = "";
+  if (pkn_read_trailer(b.built_exe.c_str(), &info, e, sizeof e) != PKN_OK) { err = T("Não foi possível ler a ROM embutida em ", "Could not read the ROM embedded in ") + b.built_exe; return false; }
+  char sav[2048];
+  pkn_profile_save_path(b.built_saves_dir.c_str(), b.g->id, b.profile, sav, sizeof sav);  // o save de verdade do jogo de GBA (o do perfil escolhido nele), com a mesma trava que o impede de abrir junto
+  args.push_back("--slot2");
+  args.push_back(b.built_exe);                                    // o executável do jogo de GBA traz a ROM no fim
+  args.push_back("--slot2-offset");
+  args.push_back(std::to_string((unsigned long long)info.rom_offset));
+  args.push_back("--slot2-size");
+  args.push_back(std::to_string((unsigned long long)info.rom_size));
+  args.push_back("--slot2-save");
+  args.push_back(sav);
+  return true;
+}
+
+void App::play(int gi, int profile) { launch(gi, profile, false); }
+void App::play_receive(int gi, int profile) { launch(gi, profile, true); }
+
+void App::launch(int gi, int profile, bool receive) {
   Game &g = games[(size_t)gi];
   if (!g.built || g.build != Build::Ready) return;
   refresh_profiles(g);
   if (g.prof[profile - 1].open) { g.play_msg = T("O perfil ", "Profile ") + std::to_string(profile) + T(" já está aberto em outra janela.", " is already open in another window."); return; }
-  if (no_spawn) { play_calls++; g.profile = profile; return; }
-  std::string num = std::to_string(profile);
-  const char *args[] = {"--perfil", num.c_str(), nullptr};
+  std::vector<std::string> args;
+  std::string aerr;
+  if (!play_args(gi, profile, receive, args, aerr)) { g.play_msg = aerr; return; }
+  if (no_spawn) { play_calls++; last_args = args; g.play_msg.clear(); g.profile = profile; return; }
+  std::vector<const char *> av;
+  for (const auto &s : args) av.push_back(s.c_str());
+  av.push_back(nullptr);
   char e[400] = "";
-  PknProc *p = pkn_spawn(g.built_exe.c_str(), args, path_dir(g.built_exe).c_str(), e, sizeof e);
+  PknProc *p = pkn_spawn(g.built_exe.c_str(), av.data(), path_dir(g.built_exe).c_str(), e, sizeof e);
   if (!p) { g.play_msg = e; return; }
   if (g.proc) pkn_proc_close(g.proc);
   g.proc = p;

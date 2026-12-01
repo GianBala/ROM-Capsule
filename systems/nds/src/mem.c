@@ -537,17 +537,66 @@ static uint8_t *wram9_ptr(NDS *n, uint32_t a) {
   }
 }
 
+#ifdef POKE_TRACE
+/* Registro dos acessos ao slot 2 (só com -DPOKE_TRACE): POKE_S2_LOG=arquivo[|máximo]. Uma linha por acesso: CPU, tempo, pc, endereço, valor, largura, leitura ou escrita e os direitos do slot
+ * (EXMEMCNT bit 7). Acessos seguidos da mesma CPU e instrução a endereços sequenciais saem um por linha de propósito: é o que mostra o padrão de leitura do jogo (F5.1 do plano). */
+static void s2log(NDS *n, int cpu, uint32_t a, uint32_t v, int size, bool wr) {
+  static FILE *fp; static int tried; static long left = 200000;
+  if (!tried) {
+    tried = 1; const char *e = getenv("POKE_S2_LOG"); char path[300] = ""; long mx = 0;
+    if (e && *e) { if (sscanf(e, "%299[^|]|%ld", path, &mx) >= 1) { fp = fopen(path, "w"); if (mx > 0) left = mx; } }
+  }
+  if (!fp || left <= 0) return;
+  left--;
+  const Cpu *c = cpu ? &n->c7 : &n->c9;
+  fprintf(fp, "%d t=%lld pc=%08X lr=%08X %c a=%08X v=%08X s=%d own=%c\n", cpu, (long long)c->time, c->pc, c->r[14], wr ? 'W' : 'R', a, v, size, (n->exmem & 0x80) ? '7' : '9');
+  fflush(fp);
+}
+#define S2LOG(n, cpu, a, v, size, wr) s2log(n, cpu, a, v, size, wr)
+#else
+#define S2LOG(n, cpu, a, v, size, wr) ((void)0)
+#endif
+
+#ifdef POKE_TRACE
+/* Vigia de LEITURA da memória principal (só com -DPOKE_TRACE): POKE_WATCHR="inicio:fim:max:arquivo" (inicio e fim em hex, comparados pelo endereço físico de 4 MiB). Uma linha por leitura de dados dos
+ * dois núcleos (a busca de instruções não passa por aqui): serve para ver o que um programa que não é o jogo lê dos dados que o firmware deixa em 0x027FFxxx (F6, o filho do Poké Transfer). */
+static void watch_r(NDS *n, int cpu, uint32_t a, uint32_t v, int size) {
+  static FILE *fp; static int tried; static uint32_t lo, hi; static long left;
+  if (!tried) { tried = 1; const char *e = getenv("POKE_WATCHR"); char path[300] = ""; unsigned long long l = 0, h = 0, mx = 0; if (e && sscanf(e, "%llx:%llx:%llu:%299s", &l, &h, &mx, path) == 4) { fp = fopen(path, "w"); lo = (uint32_t)l & 0x3FFFFF; hi = (uint32_t)h & 0x3FFFFF; left = (long)mx; } }
+  uint32_t pa = a & 0x3FFFFF;
+  if (!fp || left <= 0 || pa < lo || pa >= hi) return;
+  left--;
+  const Cpu *c = cpu ? &n->c7 : &n->c9;
+  fprintf(fp, "%d t=%lld pc=%08X lr=%08X a=%08X v=%08X s=%d" "\n", cpu, (long long)c->time, c->pc, c->r[14], a, v, size); fflush(fp);
+}
+#define WATCH_R(n, cpu, a, v, size) watch_r(n, cpu, a, v, size)
+#else
+#define WATCH_R(n, cpu, a, v, size) ((void)0)
+#endif
+
+enum { BIOS9_LOGO = 0x20, BIOS9_LOGO_LEN = 156 }; /* onde a BIOS do ARM9 guarda o logotipo da Nintendo e o tamanho dele (GBATEK, cabeçalho de ROM: 0xC0, 156 bytes) */
+
 static uint32_t mem9_read(NDS *n, uint32_t a, int size) {
   switch (a >> 24) {
-  case 2: { uint32_t v = LD(&n->ram[a & 0x3FFFFF], size); return v; }
+  case 2: { uint32_t v = LD(&n->ram[a & 0x3FFFFF], size); WATCH_R(n, 0, a, v, size); return v; }
   case 3: { uint8_t *p = wram9_ptr(n, a); return p ? LD(p, size) : 0; }
   case 4: return io9_read(n, a, size);
   case 5: return LD(&n->pal[a & 0x7FF], size);
   case 6: return vram9_read(n, a, size);
   case 7: return LD(&n->oam[a & 0x7FF], size);
-  case 8: case 9: return size == 4 ? 0xFFFFFFFF : size == 2 ? 0xFFFF : 0xFF;
-  case 0xA: return 0xFF;
-  case 0xFF: if (a >= 0xFFFF0000) return LD(&n->bios9[a & 0x7FFF], size); return 0;
+  case 8: case 9: case 0xA: if (n->s2.rom) { uint32_t v = slot2_read(&n->s2, a, size, !(n->exmem & 0x80)); S2LOG(n, 0, a, v, size, false); return v; }
+    return (a >> 24) == 0xA ? 0xFF : size == 4 ? 0xFFFFFFFF : size == 2 ? 0xFFFF : 0xFF;
+  case 0xFF:
+    if (a >= 0xFFFF0000) {
+      uint32_t o = a & 0x7FFF;
+      /* O logotipo da Nintendo (156 bytes) fica na BIOS do ARM9, em 0xFFFF0020. O NitroSDK o copia dali (CTRDG_Init) e o ARM7 confere o logotipo do cartucho de GBA contra essa cópia: sem ele o SDK diz
+       * "não é cartucho de GBA" e o Pal Park nem aparece (descoberto com o Platinum e o Emerald, 29/11/2026). Nossa BIOS simulada tem a rotina de IRQ em 0x18..0x3B, em cima dessa faixa, então só a LEITURA DE
+       * DADOS devolve o logotipo (a busca de instrução, por outro caminho, segue vendo a rotina). A imagem é a do cabeçalho do próprio jogo (0xC0), igual à da BIOS de verdade nos jogos comerciais: não
+       * há cópia da imagem da Nintendo no código do motor. */
+      if (o >= BIOS9_LOGO && o + (uint32_t)size <= BIOS9_LOGO + BIOS9_LOGO_LEN) return LD(&n->rom_hdr[0xC0 + (o - BIOS9_LOGO)], size);
+      return LD(&n->bios9[o], size);
+    }
+    return 0;
   default: return 0;
   }
 }
@@ -606,6 +655,7 @@ static void mem9_write(NDS *n, uint32_t a, uint32_t v, int size) {
   case 5: if (size > 1) ST(&n->pal[a & 0x7FF], v, size); break;
   case 6: vram9_write(n, a, v, size); break;
   case 7: if (size > 1) ST(&n->oam[a & 0x7FF], v, size); break;
+  case 8: case 9: case 0xA: if (n->s2.rom) { S2LOG(n, 0, a, v, size, true); slot2_write(&n->s2, a, v, size, !(n->exmem & 0x80)); } break; /* slot 2: só a Flash do cartucho grava */
   default: break;
   }
 }
@@ -666,12 +716,12 @@ static uint8_t *wram7_ptr(NDS *n, uint32_t a) {
 static uint32_t mem7_read(NDS *n, uint32_t a, int size) {
   switch (a >> 24) {
   case 0: return a < 0x4000 ? LD(&n->bios7[a], size) : 0;
-  case 2: return LD(&n->ram[a & 0x3FFFFF], size);
+  case 2: { uint32_t v = LD(&n->ram[a & 0x3FFFFF], size); WATCH_R(n, 1, a, v, size); return v; }
   case 3: return LD(wram7_ptr(n, a), size);
   case 4: return io7_read(n, a, size);
   case 6: { uint8_t *p = page_ptr(n->pg_arm7, a & 0x3FFFF); return p ? LD(p, size) : 0; }
-  case 8: case 9: return size == 4 ? 0xFFFFFFFF : size == 2 ? 0xFFFF : 0xFF;
-  case 0xA: return 0xFF;
+  case 8: case 9: case 0xA: if (n->s2.rom) { uint32_t v = slot2_read(&n->s2, a, size, (n->exmem & 0x80) != 0); S2LOG(n, 1, a, v, size, false); return v; }
+    return (a >> 24) == 0xA ? 0xFF : size == 4 ? 0xFFFFFFFF : size == 2 ? 0xFFFF : 0xFF;
   default: return 0;
   }
 }
@@ -682,6 +732,7 @@ static void mem7_write(NDS *n, uint32_t a, uint32_t v, int size) {
   case 3: WATCH_W7(n, a, v, size); ST(wram7_ptr(n, a), v, size); break;
   case 4: io7_write(n, a, v, size); break;
   case 6: { uint8_t *p = page_ptr(n->pg_arm7, a & 0x3FFFF); if (p) ST(p, v, size); break; }
+  case 8: case 9: case 0xA: if (n->s2.rom) { S2LOG(n, 1, a, v, size, true); slot2_write(&n->s2, a, v, size, (n->exmem & 0x80) != 0); } break;
   default: break;
   }
 }

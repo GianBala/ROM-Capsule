@@ -78,7 +78,7 @@ static void pump(NDS *n) {
       f.channel = (uint8_t)ch; f.rate = (uint8_t)rate; f.kind = (uint8_t)kind; f.preamble_us = (uint16_t)pre; f.dur_us = m.b; f.len = (uint16_t)m.len;
       memcpy(f.data, data, m.len);
       AIR_LOG("RX", (int64_t)m.t, &f);
-      wifi_air_rx(n, &f);
+      if (n->dl_on) dlplay_rx(&n->dl, &f); else wifi_air_rx(n, &f);
     } else if (m.type == DSLINK_IR_TX) {
       if (m.len != m.c || m.len == 0 || m.len > IR_MAXLEN) continue;                  /* quadro sem sentido: ignorado, sem derrubar a conexão */
       uint64_t dur = (uint64_t)m.len * IR_CICLOS_BYTE;                                   /* o tempo no ar */
@@ -102,6 +102,17 @@ void nds_link_init(NDS *n, const char *gen, const char *game_name, uint64_t wind
   n->link_waiting = false;
   n->link_mac_sent = false;
   dslink_enable(&n->link, enable);
+}
+
+void nds_dl_start(NDS *n) {
+  n->fw[0x3A] = 0x01; /* o receptor do Poké Transfer tem endereço próprio (00:09:BF:00:01:<perfil>): o distribuidor, de outro jogo, pode estar no mesmo perfil (00:09:BF:00:00:<perfil>) e dois aparelhos com o mesmo endereço se recusam */
+  { uint16_t crc = nds_crc16(n->fw + 0x2C, 0x138, 0); n->fw[0x2A] = (uint8_t)crc; n->fw[0x2B] = (uint8_t)(crc >> 8); } /* o MAC está no bloco de Wi-Fi do firmware, cujo CRC16 a biblioteca WL do ARM7 confere: com ele errado o jogo mostra "erro de comunicação" */
+  uint8_t mac[6];
+  own_mac(n, mac);
+  const uint8_t *u = n->fw + 0x3FE00;                  /* as configurações do usuário (cópia 0): cor favorita em 2, apelido (UCS-2) em 6, tamanho em 0x1A */
+  dlplay_init(&n->dl, mac, u + 6, u[0x1A], u[2], ar_tx, n);
+  n->dl_on = true;
+  n->c9.halted = n->c7.halted = true;                 /* nenhum jogo roda: o tempo anda pelos eventos do vídeo e o ar é só do cliente */
 }
 
 void nds_link_close(NDS *n) {

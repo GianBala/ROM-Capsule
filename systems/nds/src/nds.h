@@ -6,6 +6,8 @@
 #include "clock.h"
 #include "wifi_mac.h"
 #include "dslink.h"
+#include "slot2.h"
+#include "dlplay.h"
 
 /* Tempo do emulador: ciclos do ARM9 (67,03 MHz). O barramento e o ARM7 andam a metade disso (33,51 MHz). */
 enum { GX_RING = 8192 }; /* entradas da fila de tempo da FIFO de geometria (potência de 2) */
@@ -308,6 +310,7 @@ typedef struct NDS {
   size_t save_size;
   int save_type;
   bool save_dirty;
+  Slot2 s2;                       /* cartucho de GBA no slot 2 (Pal Park): s2.rom == NULL = sem cartucho, o barramento vazio de sempre */
   int save_state, save_cmd, save_addr_bytes, save_addr_n;
   bool save_ir;      /* cartucho com transceptor de infravermelho (código do jogo começa com I): o SPI ganha um byte de comando na frente */
   int ir_phase;      /* 0 esperando o comando do infravermelho, 1 repassando para a memória de backup (0x00), 2 devolvendo o ID (0x08), 3 leitura (0x01), 4 escrita (0x02), 5 comando desconhecido */
@@ -340,6 +343,8 @@ typedef struct NDS {
   Wifi wifi;
   /* conexão com outro DS (dslink.h, wifi_ar.c): desligada (link.enabled = false) até o --link ou o menu */
   DsLink link;
+  DlPlay dl;           /* o cliente do Download Play (--receber-download): enquanto dl_on, a máquina não roda jogo e os quadros do ar vão para ele (dlplay.h) */
+  bool dl_on;
   bool link_waiting;   /* o par ainda não chegou ao tempo que a janela permite: nds_run_frame voltou no meio do quadro */
   bool link_mac_sent;  /* o MAC já foi para o par nesta conexão */
   uint64_t link_poll_tick; /* sem par, tenta conectar no máximo uma vez a cada 2^20 ciclos */
@@ -354,6 +359,7 @@ bool nds_load_profile(NDS *n, const char *rom_path, const char *sav_path, int pr
 /* como nds_load_profile, com a ROM na faixa [rom_offset, rom_offset + rom_size) do arquivo (rom_size 0 = até o fim): o executável com a ROM embutida a lê dele mesmo (common/src/romsrc.h) */
 bool nds_load_profile_at(NDS *n, const char *rom_path, uint64_t rom_offset, uint64_t rom_size, const char *sav_path, int profile);
 void nds_save(NDS *n);
+bool nds_slot2_attach(NDS *n, const char *rom_path, uint64_t rom_offset, uint64_t rom_size, const char *sav_path); /* põe o cartucho de GBA no slot 2 (depois de nds_load); false: o motivo fica em n->warn */
 void nds_free(NDS *n);
 uint32_t bus9_rd8(NDS *n, uint32_t a);
 uint32_t bus9_rd16(NDS *n, uint32_t a);
@@ -397,6 +403,7 @@ void nds_set_touch(NDS *n, bool down, int x, int y);
 void nds_raise_irq(NDS *n, int cpu, int bit);
 void irq_update(NDS *n);
 void nds_boot(NDS *n);
+void nds_boot_download(NDS *n);   /* sys.c: o cliente do Download Play terminou: carrega o programa recebido e dá a partida nele (com o cartão do slot 1 onde está) */
 void nds_event_set(NDS *n, int id, int64_t when);
 void dma_ctrl_write(NDS *n, int cpu, int ch);
 void dma_trigger(NDS *n, int cpu, int timing);

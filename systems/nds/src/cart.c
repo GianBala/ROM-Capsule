@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -198,7 +199,26 @@ static uint8_t save_byte(NDS *n, uint8_t b) {
   return 0;
 }
 
+#ifdef POKE_TRACE
+/* Registro do cartão do slot 1 (só com -DPOKE_TRACE): POKE_CARD_LOG=arquivo[|máximo]. Uma linha por comando de ROM (os 8 bytes do comando, ROMCTRL, quem tem os direitos) e por byte do AUXSPI
+ * (o save): serve para ver o que um programa que não é o jogo (o filho do Poké Transfer, F6) pergunta ao cartão. */
+static void card_log(const NDS *n, const char *fmt, ...) {
+  static FILE *fp; static int tried; static long left = 100000;
+  if (!tried) { tried = 1; const char *e = getenv("POKE_CARD_LOG"); char path[300] = ""; long mx = 0; if (e && *e && sscanf(e, "%299[^|]|%ld", path, &mx) >= 1) { fp = fopen(path, "w"); if (mx > 0) left = mx; } }
+  if (!fp || left <= 0) return;
+  left--;
+  va_list ap; va_start(ap, fmt);
+  fprintf(fp, "t=%lld own=%c ", (long long)((n->exmem & 0x800) ? n->c7.time : n->c9.time), (n->exmem & 0x800) ? '7' : '9');
+  vfprintf(fp, fmt, ap); fputc(10, fp); fflush(fp);
+  va_end(ap);
+}
+#define CARDLOG(n, ...) card_log(n, __VA_ARGS__)
+#else
+#define CARDLOG(n, ...) ((void)0)
+#endif
+
 void auxspi_ctrl(NDS *n, uint16_t v) {
+  CARDLOG(n, "AUXSPICNT=%04X", (unsigned)v);
   n->aux_spicnt = (n->aux_spicnt & 0x0080) | (v & 0xE043);
   if (!(v & 0x8000)) save_reset(n); /* o chip é desselecionado ao desligar a interface; soltar o "hold" só vale depois do próximo byte */
 }
@@ -216,6 +236,7 @@ uint8_t auxspi_data(NDS *n, uint8_t v) {
     return 0;
   }
   uint8_t out = save_byte(n, v);
+  CARDLOG(n, "AUXSPI %02X -> %02X", (unsigned)v, (unsigned)out);
   n->aux_data = out;
   if (!(n->aux_spicnt & 0x40)) save_reset(n);
   return out;
@@ -283,6 +304,7 @@ void cart_romctrl_write(NDS *n, uint32_t v) {
   uint32_t old = n->romctrl;
   n->romctrl = (v & 0x7F7F7FFFu) | (old & 0x00800000u) | (old & 0x80000000u);
   if (!(old & 0x80000000) && (v & 0x80000000) && !n->card_busy) {
+    CARDLOG(n, "ROM cmd %02X %02X %02X %02X %02X %02X %02X %02X romctrl=%08X", n->romcmd[0], n->romcmd[1], n->romcmd[2], n->romcmd[3], n->romcmd[4], n->romcmd[5], n->romcmd[6], n->romcmd[7], (unsigned)v);
     unsigned bs = (n->romctrl >> 24) & 7;
     n->card_total = bs == 0 ? 0 : bs == 7 ? 4 : 0x100u << bs;
     n->card_pos = 0;

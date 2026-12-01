@@ -19,4 +19,5 @@ void nds_link_close(NDS *n);                                                    
 int64_t nds_link_limit(NDS *n, int64_t target);   /* chamada por run_slice com a conexão ligada: o alvo da fatia limitado ao tempo do par + W (<= now = bloqueado: n->link_waiting) */
 void nds_link_wait(NDS *n);                       /* o laço, com n->link_waiting: avisa o tempo na hora e espera um instante o par */
 bool nds_link_wait_peer(NDS *n, unsigned max_ms); /* sem janela, antes do primeiro quadro: espera o par conectar (relógio real) */
+void nds_dl_start(NDS *n);                      /* --receber-download: a máquina fica parada e o cliente do Download Play (dlplay.c) trabalha no ar, no lugar do firmware */
 void nds_link_poll(NDS *n);                       /* o laço da janela: lê o socket e entrega o que chegou */

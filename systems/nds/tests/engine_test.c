@@ -3381,6 +3381,402 @@ static void ar_send(DsLink *p, int canal, int taxa, int tipo, int pre, uint32_t 
   dslink_send_payload(p, DSLINK_WIFI_TX, 5000, (uint32_t)canal | (uint32_t)taxa << 8 | (uint32_t)tipo << 16 | (uint32_t)pre << 24, dur, c, d, n);
 }
 
+/* ---------------- slot 2: cartucho de GBA (Pal Park) ---------------- */
+static void flash_cmd(uint8_t cmd) { W9B(0x0A005555, 0xAA); W9B(0x0A002AAA, 0x55); W9B(0x0A005555, cmd); } /* os três passos da Flash, pelo ARM9 */
+static uint32_t rom32(const uint8_t *r, size_t o) { return (uint32_t)(r[o] | r[o + 1] << 8 | r[o + 2] << 16 | (uint32_t)r[o + 3] << 24); }
+static bool arquivo_igual(const char *p, const uint8_t *d, size_t n) {
+  FILE *f = fopen(p, "rb");
+  if (!f) return false;
+  static uint8_t buf[S2_FLASH_SIZE + 16];
+  size_t got = fread(buf, 1, sizeof buf, f);
+  fclose(f);
+  return got == n && !memcmp(buf, d, n);
+}
+
+/* ---- o cliente do Download Play (dlplay.c) contra um distribuidor de mentira: os formatos são os do GBATEK e os que o Black e o White 2 mandaram de verdade (docs/plano-conexao-ds-2026-11-17.md, F6.1) ---- */
+enum { DLT_MAX = 64 };
+typedef struct { WifiAirFrame f[DLT_MAX]; int n; } DlSink;
+static void dlt_sink(void *ctx, const WifiAirFrame *f) { DlSink *s = ctx; if (s->n < DLT_MAX) s->f[s->n++] = *f; }
+static const uint8_t DLT_HOST[6] = {0x00, 0x09, 0xBF, 0x00, 0x00, 0x01}, DLT_ME[6] = {0x00, 0x09, 0xBF, 0x00, 0x00, 0x02}, DLT_CMD[6] = {0x03, 0x09, 0xBF, 0x00, 0x00, 0x00}, DLT_REPLY[6] = {0x03, 0x09, 0xBF, 0x00, 0x00, 0x10};
+static int64_t dlt_us(uint64_t us) { return (int64_t)((us * (uint64_t)ARM9_HZ + 999999u) / 1000000u); }
+enum { DLT_GGID = 0x1380, DLT_TGID = 0x0039, DLT_PSIZE = 250 };
+
+/* o FCS por conta própria (a tabela de bits, escrita aqui de novo para o teste não depender do código que confere) */
+static uint32_t dlt_crc(const uint8_t *p, unsigned n) {
+  uint32_t c = 0xFFFFFFFFu;
+  for (unsigned i = 0; i < n; i++) { c ^= p[i]; for (int k = 0; k < 8; k++) c = (c & 1) ? (c >> 1) ^ 0xEDB88320u : c >> 1; }
+  return ~c;
+}
+
+/* um quadro IEEE: cabeçalho de 24 bytes, o corpo e o FCS; t0 = o começo do preâmbulo (curto, 96 µs) a 2 Mbit/s */
+static void dlt_frame(WifiAirFrame *f, int64_t t0, unsigned fc, const uint8_t *a1, const uint8_t *a2, const uint8_t *a3, const uint8_t *body, unsigned blen) {
+  memset(f, 0, sizeof *f);
+  f->data[0] = (uint8_t)fc; f->data[1] = (uint8_t)(fc >> 8);
+  memcpy(f->data + 4, a1, 6); memcpy(f->data + 10, a2, 6); memcpy(f->data + 16, a3, 6);
+  memcpy(f->data + 24, body, blen);
+  uint32_t c = dlt_crc(f->data, 24 + blen);
+  for (int i = 0; i < 4; i++) f->data[24 + blen + i] = (uint8_t)(c >> (8 * i));
+  f->len = (uint16_t)(24 + blen + 4); f->t0 = t0; f->channel = 7; f->rate = 2; f->preamble_us = 96; f->dur_us = 96 + (uint32_t)f->len * 4;
+}
+static int64_t dlt_end(const WifiAirFrame *f) { return f->t0 + dlt_us(f->dur_us); }
+
+/* o beacon de multiboot do Poké Transfer: trecho `snip` (0 a 9, o 9 é a lista de jogadores), ou o "vazio" (sem informação do usuário) */
+static void dlt_beacon(WifiAirFrame *f, int64_t t0, int snip, int bad_sum, const uint8_t *ad) {
+  uint8_t b[12 + 4 + 3 + 2 + 7 + 2 + 136], *p = b;
+  memset(b, 0, sizeof b);
+  p += 8; *p++ = 211; *p++ = 0; *p++ = 0x21; *p++ = 0;                 /* carimbo de tempo, intervalo (211 TU), capacidade */
+  *p++ = 1; *p++ = 2; *p++ = 0x82; *p++ = 0x84;                         /* taxas */
+  *p++ = 3; *p++ = 1; *p++ = 7;                                         /* canal 7 */
+  *p++ = 5; *p++ = 5; *p++ = 0; *p++ = 2; *p++ = 0; *p++ = 0; *p++ = 0;   /* TIM: período 2 */
+  *p++ = 0xDD; *p++ = snip < 0 ? 0x18 : 0x88;
+  uint8_t *v = p;
+  v[0] = 0x00; v[1] = 0x09; v[2] = 0xBF; v[3] = 0x00; v[4] = 0x0A;
+  v[8] = 1; v[10] = 1;                                                  /* "Fixed ID": 0x00010001 (número mágico 1, versão 1) */
+  v[12] = (uint8_t)DLT_GGID; v[13] = (uint8_t)(DLT_GGID >> 8);
+  v[16] = (uint8_t)DLT_TGID; v[17] = (uint8_t)(DLT_TGID >> 8);
+  v[18] = snip < 0 ? 0 : 0x70; v[19] = snip < 0 ? 0 : 0x03;             /* o tipo 3: aceita entrada e multiboot */
+  v[20] = (uint8_t)(DLT_PSIZE + 6); v[21] = (uint8_t)((DLT_PSIZE + 6) >> 8);   /* o tamanho do CMD (0x100 = 256) */
+  v[22] = 8;
+  if (snip >= 0) {
+    v[24] = (uint8_t)DLT_GGID; v[25] = (uint8_t)(DLT_GGID >> 8);
+    v[0x1C] = snip == 9 ? 2 : 0; v[0x1F] = (uint8_t)snip;
+    v[0x22] = (uint8_t)snip; v[0x23] = 9; v[0x24] = snip < 8 ? 0x62 : snip == 8 ? 0x48 : 0x0F;
+    if (ad) memcpy(v + 0x26, ad, snip < 8 ? 0x62 : snip == 8 ? 0x48 : 0);
+    uint32_t s = 0;
+    for (unsigned i = 0x22; i < 0x88; i += 2) s += (uint32_t)(v[i] | v[i + 1] << 8);
+    uint16_t chk = (uint16_t)~(s + (s >> 16));
+    if (bad_sum) chk ^= 0x0101;
+    v[0x20] = (uint8_t)chk; v[0x21] = (uint8_t)(chk >> 8);
+  }
+  p += snip < 0 ? 0x18 : 0x88;
+  dlt_frame(f, t0, 0x0080, (const uint8_t[6]){0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}, DLT_HOST, DLT_HOST, b, (unsigned)(p - b));
+}
+
+/* o CMD do pai (FromDS): Tc, máscara dos filhos, tamanho em meias-palavras, flags 0x11 e o comando; `payload` entra depois do comando */
+static void dlt_cmd(WifiAirFrame *f, int64_t t0, unsigned tc, unsigned mask, unsigned cmd, const uint8_t *payload, unsigned plen, unsigned size) {
+  uint8_t b[600] = {0};
+  b[0] = (uint8_t)tc; b[1] = (uint8_t)(tc >> 8); b[2] = (uint8_t)mask; b[3] = (uint8_t)(mask >> 8);
+  b[4] = (uint8_t)size; b[5] = 0x11; b[6] = (uint8_t)cmd;
+  if (plen) memcpy(b + 7, payload, plen);
+  dlt_frame(f, t0, 0x0228, DLT_CMD, DLT_HOST, DLT_HOST, b, 7 + plen + 2);
+}
+
+static unsigned dlt_pkt(WifiAirFrame *f, int64_t t0, unsigned pkt, const uint8_t *data, unsigned n) {
+  uint8_t pl[2 + 2 + DLT_PSIZE + 1] = {0};
+  pl[2] = (uint8_t)pkt; pl[3] = (uint8_t)(pkt >> 8);
+  memcpy(pl + 4, data, n);
+  dlt_cmd(f, t0, 262, 0x0002, 4, pl, sizeof pl, (DLT_PSIZE + 6) / 2);
+  return pkt;
+}
+
+/* uma resposta do cliente: confere o cabeçalho (FC 0118, para o pai, de nós, com o endereço de resposta) e devolve o tipo */
+static int dlt_reply_type(const WifiAirFrame *f) {
+  const uint8_t *b = f->data;
+  if (f->len != 38 || b[0] != 0x18 || b[1] != 0x01 || memcmp(b + 4, DLT_HOST, 6) || memcmp(b + 10, DLT_ME, 6) || memcmp(b + 16, DLT_REPLY, 6)) return -1;
+  uint32_t c = dlt_crc(b, 34);
+  if (memcmp(b + 34, &c, 4) && !(b[34] == (uint8_t)c && b[35] == (uint8_t)(c >> 8) && b[36] == (uint8_t)(c >> 16) && b[37] == (uint8_t)(c >> 24))) return -2;
+  return b[26];
+}
+
+static void dlplay_tests(void) {
+  puts("== Download Play: o cliente (dlplay.c) contra um distribuidor de mentira");
+  CHECK(dlplay_crc32((const uint8_t *)"123456789", 9) == 0xCBF43926u, "dlplay: o CRC-32 do FCS (o vetor padrão 123456789 dá CBF43926)");
+  static DlSink sk; static DlPlay d; static WifiAirFrame f;
+  static uint8_t ad[10][0x62], hdr[300], a9[600], a7[250];
+  for (int s = 0; s < 10; s++) for (int i = 0; i < 0x62; i++) ad[s][i] = (uint8_t)(s * 16 + i);
+  for (int i = 0; i < 300; i++) hdr[i] = (uint8_t)(i * 3 + 1);
+  for (int i = 0; i < 600; i++) a9[i] = (uint8_t)(i * 5 + 2);
+  for (int i = 0; i < 250; i++) a7[i] = (uint8_t)(i * 7 + 3);
+  uint8_t name[20] = {'P', 0, 'l', 0, 'a', 0, 'y', 0, 'e', 0, 'r', 0};
+  memset(&sk, 0, sizeof sk);
+  dlplay_init(&d, DLT_ME, name, 6, 3, dlt_sink, &sk);
+  int64_t t = 1000000;
+  /* beacons: o vazio e o de soma errada não contam; só o beacon com os 10 trechos certos liga a autenticação */
+  dlt_beacon(&f, t, -1, 0, NULL); dlplay_rx(&d, &f); t += dlt_us(216000);
+  CHECK(d.state == DL_SCAN && !d.have_host, "dlplay: o beacon vazio (sem informação do usuário) é ignorado");
+  dlt_beacon(&f, t, 0, 1, ad[0]); dlplay_rx(&d, &f); t += dlt_us(216000);
+  CHECK(d.state == DL_SCAN && !(d.snippets & 1), "dlplay: um trecho com a soma de verificação errada não conta");
+  for (int s = 0; s < 10; s++) { dlt_beacon(&f, t, s, 0, ad[s]); dlplay_rx(&d, &f); if (s < 9) CHECK(d.state == DL_SCAN && sk.n == 0, "dlplay: antes da lista completa nada sai"); t += dlt_us(216000); }
+  CHECK(d.state == DL_AUTH && d.snippets == 0x3FF && d.host.ggid == DLT_GGID && d.host.tgid == DLT_TGID && d.host.channel == 7 && d.host.cmd_size == DLT_PSIZE + 6 && d.host.listen == 2, "dlplay: dez trechos certos: o distribuidor é reconhecido (ggid, tgid, canal, tamanho do CMD, período do TIM)");
+  CHECK(!memcmp(d.ad, ad[0], 0x62) && !memcmp(d.ad + 8 * 0x62, ad[8], 0x48), "dlplay: a propaganda é remontada (trechos de 0x62 bytes e o 8 de 0x48)");
+  CHECK(sk.n == 1 && sk.f[0].len == 34 && sk.f[0].data[0] == 0xB0 && sk.f[0].data[1] == 0 && !memcmp(sk.f[0].data + 4, DLT_HOST, 6) && !memcmp(sk.f[0].data + 10, DLT_ME, 6) && !memcmp(sk.f[0].data + 16, DLT_HOST, 6), "dlplay: o pedido de autenticação sai para o distribuidor, do nosso endereço");
+  static const uint8_t auth_body[6] = {0, 0, 1, 0, 0, 0};
+  CHECK(!memcmp(sk.f[0].data + 24, auth_body, 6) && sk.f[0].channel == 7 && sk.f[0].rate == 2 && sk.f[0].preamble_us == 96 && sk.f[0].dur_us == 96 + 34u * 4, "dlplay: sistema aberto, passo 1, canal 7, 2 Mbit/s, o preâmbulo do distribuidor e a duração certa");
+  { uint32_t c = dlt_crc(sk.f[0].data, 30); CHECK(!memcmp(sk.f[0].data + 30, &c, 4) || (sk.f[0].data[30] == (uint8_t)c && sk.f[0].data[31] == (uint8_t)(c >> 8) && sk.f[0].data[32] == (uint8_t)(c >> 16) && sk.f[0].data[33] == (uint8_t)(c >> 24)), "dlplay: o FCS do quadro de autenticação confere"); }
+  CHECK(sk.f[0].t0 == dlt_end(&f) + dlt_us(300), "dlplay: a autenticação sai 300 µs depois do fim do último beacon");
+  /* a resposta: estado 0 -> associação (pedida no beacon seguinte) */
+  { static const uint8_t b[6] = {0, 0, 2, 0, 0, 0}; dlt_frame(&f, t, 0x00B0, DLT_ME, DLT_HOST, DLT_HOST, b, 6); dlplay_rx(&d, &f); }
+  CHECK(d.state == DL_ASSOC && sk.n == 1, "dlplay: a resposta da autenticação leva ao estado de associação (o pedido espera o próximo beacon)");
+  { static const uint8_t b[6] = {0, 0, 2, 0, 0, 0}; uint8_t outro[6] = {0, 9, 0xBF, 0, 0, 7}; dlt_frame(&f, t, 0x00B0, DLT_ME, outro, outro, b, 6); dlplay_rx(&d, &f); }
+  CHECK(d.state == DL_ASSOC, "dlplay: resposta de outro emissor é ignorada");
+  dlt_beacon(&f, t, 3, 0, ad[3]); dlplay_rx(&d, &f); t += dlt_us(216000);
+  CHECK(sk.n == 2 && sk.f[1].data[0] == 0x00 && sk.f[1].data[1] == 0 && sk.f[1].len == 24 + 4 + 34 + 4 + 4, "dlplay: o pedido de associação sai no beacon seguinte (FC 0000, 70 bytes)");
+  CHECK(sk.f[0].data[22] == 0x00 && sk.f[0].data[23] == 0 && sk.f[1].data[22] == 0x10 && sk.f[1].data[23] == 0, "dlplay: o número de sequência (12 bits, nos bits altos do campo) anda de 1 em 1: 0, depois 1");
+  { const uint8_t *b = sk.f[1].data + 24;
+    CHECK(b[0] == 0x21 && b[1] == 0 && b[2] == 2 && b[4] == 0 && b[5] == 32 && b[6] == (uint8_t)DLT_GGID && b[7] == (uint8_t)(DLT_GGID >> 8) && b[8] == 0 && b[10] == (uint8_t)DLT_TGID && b[11] == 0 && b[12] == 0 && b[37] == 0, "dlplay: o SSID da associação é o ggid, o código de fluxo e zeros até 32 bytes");
+    CHECK(b[38] == 1 && b[39] == 2 && b[40] == 0x82 && b[41] == 0x84, "dlplay: ...e as taxas de 1 e 2 Mbit/s"); }
+  { const uint8_t b[10] = {0x21, 0, 0, 0, 0x00, 0xC0, 1, 2, 0x82, 0x84}; dlt_frame(&f, t, 0x0010, DLT_ME, DLT_HOST, DLT_HOST, b, 10); dlplay_rx(&d, &f); }
+  CHECK(d.state == DL_ASSOC, "dlplay: uma associação com AID 0 não vale");
+  { const uint8_t b[10] = {0x21, 0, 0, 0, 0x01, 0xC0, 1, 2, 0x82, 0x84}; dlt_frame(&f, t, 0x0010, DLT_ME, DLT_HOST, DLT_HOST, b, 10); dlplay_rx(&d, &f); }
+  CHECK(d.state == DL_RUN && d.aid == 1, "dlplay: a resposta da associação dá o AID (1) e o estado de recebimento");
+  /* NameRequest: o nome em cinco trechos */
+  int n0 = sk.n;
+  for (int s = 0; s < 5; s++) {
+    dlt_cmd(&f, t, 262, 0x0002, 1, NULL, 0, 3); dlplay_rx(&d, &f);
+    const WifiAirFrame *r = &sk.f[sk.n - 1];
+    CHECK(sk.n == n0 + s + 1 && dlt_reply_type(r) == 7 && r->data[27] == s, "dlplay: NameRequest: resposta de nome, trecho em ordem");
+    if (s == 0) CHECK(r->data[28] == (uint8_t)DLT_GGID && r->data[29] == (uint8_t)(DLT_GGID >> 8) && r->data[32] == 3 && r->data[33] == 6, "dlplay: trecho 0: o ID do jogo, a cor favorita (3) e o tamanho do nome (6)");
+    if (s == 1) CHECK(r->data[28] == 'P' && r->data[30] == 'l' && r->data[32] == 'a', "dlplay: trecho 1: as letras 0 a 2 do nome");
+    if (s == 2) CHECK(r->data[28] == 'y' && r->data[30] == 'e' && r->data[32] == 'r', "dlplay: trecho 2: as letras 3 a 5");
+    if (s == 4) CHECK(r->data[28] == 0 && r->data[30] == 1 && r->data[31] == 0, "dlplay: trecho 4: a letra 9 e o marcador 0001");
+    CHECK(r->t0 == dlt_end(&f) + dlt_us(16), "dlplay: a resposta sai 16 µs depois do fim do CMD (a conta do chip de um filho de AID 1)");
+    t += dlt_us(2400);
+  }
+  dlt_cmd(&f, t, 262, 0x0002, 1, NULL, 0, 3); dlplay_rx(&d, &f);
+  CHECK(dlt_reply_type(&sk.f[sk.n - 1]) == 7 && sk.f[sk.n - 1].data[27] == 0, "dlplay: depois do trecho 4 o nome recomeça no 0");
+  n0 = sk.n;
+  dlt_cmd(&f, t, 262, 0x0004, 1, NULL, 0, 3); dlplay_rx(&d, &f);
+  CHECK(sk.n == n0, "dlplay: um CMD para o AID 2 (a máscara não tem o nosso bit) não recebe resposta");
+  dlt_cmd(&f, t, 300, 0x0006, 1, NULL, 0, 3); dlplay_rx(&d, &f);
+  CHECK(sk.n == n0 + 1 && sk.f[n0].t0 == dlt_end(&f) + dlt_us(16), "dlplay: com os AIDs 1 e 2 na máscara, o AID 1 responde primeiro (16 µs)");
+  dlt_cmd(&f, t, 300, 0x0006, 0, NULL, 0, 3);
+  { DlPlay d2 = d; d2.aid = 2; sk.n = 0; dlplay_rx(&d2, &f);
+    CHECK(sk.n == 1 && sk.f[0].t0 == dlt_end(&f) + dlt_us(16 + 310), "dlplay: o AID 2 espera a vez do AID 1: 16 + (10 + Tc) µs"); }
+  sk.n = 0;
+  dlt_cmd(&f, t, 262, 0x0002, 0, NULL, 0, 3); dlplay_rx(&d, &f);
+  CHECK(sk.n == 1 && dlt_reply_type(&sk.f[0]) == 0, "dlplay: o comando vazio (NameDone) recebe a resposta vazia");
+  /* RSA: o mapa de destinos */
+  uint8_t rsa[0xE4] = {0};
+  #define W32(o, v) do { uint32_t x_ = (v); rsa[o] = (uint8_t)x_; rsa[(o) + 1] = (uint8_t)(x_ >> 8); rsa[(o) + 2] = (uint8_t)(x_ >> 16); rsa[(o) + 3] = (uint8_t)(x_ >> 24); } while (0)
+  W32(0x00, 0x02004000); W32(0x04, 0x02380000); W32(0x0C, 0x027FFE00); W32(0x10, 0x027FFE00); W32(0x14, 300);
+  W32(0x1C, 0x02004000); W32(0x20, 0x02004000); W32(0x24, 600); W32(0x2C, 0x02300000); W32(0x30, 0x02380000); W32(0x34, 250);
+  /* RSA ruim: tamanho de ARM9 zero (nada alocado) */
+  { uint8_t ruim[0xE4]; memcpy(ruim, rsa, sizeof ruim); ruim[0x24] = ruim[0x25] = 0; sk.n = 0;
+    dlt_cmd(&f, t, 262, 0x0002, 3, ruim, sizeof ruim, 0x74); dlplay_rx(&d, &f);
+    CHECK(!d.have_rsa && sk.n == 1 && dlt_reply_type(&sk.f[0]) == 0, "dlplay: um quadro RSA com tamanho zero é recusado (resposta vazia, nada alocado)");
+    memcpy(ruim, rsa, sizeof ruim); ruim[0x27] = 0x20; sk.n = 0;           /* ARM9 de 512 MiB */
+    dlt_cmd(&f, t, 262, 0x0002, 3, ruim, sizeof ruim, 0x74); dlplay_rx(&d, &f);
+    CHECK(!d.have_rsa && dlt_reply_type(&sk.f[0]) == 0, "dlplay: um ARM9 maior que a memória principal é recusado"); }
+  sk.n = 0;
+  dlt_cmd(&f, t, 262, 0x0002, 3, rsa, sizeof rsa, 0x74); dlplay_rx(&d, &f);
+  CHECK(d.have_rsa && d.rsa.a9_dest == 0x02004000 && d.rsa.a7_dest == 0x02380000 && d.rsa.hdr_dest == 0x027FFE00 && d.rsa.entry9 == 0x02004000 && d.rsa.entry7 == 0x02380000, "dlplay: o quadro RSA dá os destinos e as entradas");
+  CHECK(d.psize == DLT_PSIZE && d.n_hdr == 2 && d.n9 == 3 && d.n7 == 1 && d.n_packets == 6 && dlt_reply_type(&sk.f[0]) == 8, "dlplay: pacotes de (CMD - 6) bytes: 2 de cabeçalho, 3 de ARM9 e 1 de ARM7; a resposta é a do RSA");
+  /* pacotes fora de ordem, repetidos e um fora de faixa */
+  uint8_t chunk[DLT_PSIZE];
+  #define PKT(k, src, off, nb) do { memset(chunk, 0, sizeof chunk); memcpy(chunk, (src) + (off), (nb)); dlt_pkt(&f, t, (k), chunk, DLT_PSIZE); sk.n = 0; dlplay_rx(&d, &f); } while (0)
+  PKT(1, hdr, 250, 50);
+  CHECK(dlt_reply_type(&sk.f[0]) == 9 && sk.f[0].data[27] == 0 && sk.f[0].data[29] == 1, "dlplay: o pacote 1 antes do 0: o próximo pedido continua sendo o 0, com 1 pacote recebido");
+  PKT(0, hdr, 0, 250);
+  CHECK(dlt_reply_type(&sk.f[0]) == 9 && sk.f[0].data[27] == 2 && sk.f[0].data[29] == 2, "dlplay: com o 0 e o 1, o próximo é o 2 (2 recebidos)");
+  PKT(0, hdr, 0, 250);
+  CHECK(d.dup_packets == 1 && sk.f[0].data[29] == 2, "dlplay: o pacote repetido não conta");
+  { memset(chunk, 0xEE, sizeof chunk); dlt_pkt(&f, t, 99, chunk, DLT_PSIZE); sk.n = 0; dlplay_rx(&d, &f); CHECK(d.n_got == 2 && dlt_reply_type(&sk.f[0]) == 9, "dlplay: um pacote fora da faixa é ignorado");
+    dlt_pkt(&f, t, 6, chunk, DLT_PSIZE); sk.n = 0; dlplay_rx(&d, &f); CHECK(d.n_got == 2, "dlplay: o pacote de número igual ao total (um além do último) também é ignorado"); }
+  PKT(5, a7, 0, 250);
+  PKT(2, a9, 0, 250); PKT(3, a9, 250, 250);
+  CHECK(d.n_got == 5 && dlt_reply_type(&sk.f[0]) == 9 && sk.f[0].data[27] == 4, "dlplay: faltando só o 4, é ele o pedido");
+  PKT(4, a9, 500, 100);
+  CHECK(d.n_got == 6 && dlt_reply_type(&sk.f[0]) == 10, "dlplay: o último pacote que falta recebe \"recebi tudo\" (GotAll)");
+  sk.n = 0; dlt_cmd(&f, t, 262, 0x0002, 0, NULL, 0, 3); dlplay_rx(&d, &f);
+  CHECK(dlt_reply_type(&sk.f[0]) == 10, "dlplay: com tudo recebido, o comando vazio também recebe GotAll (o estado persiste)");
+  CHECK(d.state == DL_RUN, "dlplay: ainda não terminou: falta o Final");
+  sk.n = 0; dlt_cmd(&f, t, 262, 0x0002, 5, NULL, 0, 3); dlplay_rx(&d, &f);
+  CHECK(sk.n == 2 && dlt_reply_type(&sk.f[0]) == 11 && d.state == DL_DONE && dlplay_done(&d), "dlplay: o Final recebe a resposta final e termina");
+  CHECK(sk.f[1].len == 24 + 2 + 4 && sk.f[1].data[0] == 0xC0 && sk.f[1].data[1] == 0 && sk.f[1].data[24] == 3 && !memcmp(sk.f[1].data + 4, DLT_HOST, 6) && sk.f[1].t0 > sk.f[0].t0, "dlplay: depois da resposta final sai a desautenticação com a razão 3");
+  CHECK(!memcmp(dlplay_header(&d), hdr, 300) && !memcmp(dlplay_arm9(&d), a9, 600) && !memcmp(dlplay_arm7(&d), a7, 250), "dlplay: o cabeçalho, o ARM9 e o ARM7 recebidos são byte a byte os enviados");
+  sk.n = 0; dlt_cmd(&f, t, 262, 0x0002, 1, NULL, 0, 3); dlplay_rx(&d, &f);
+  CHECK(sk.n == 0, "dlplay: depois de pronto o cliente não responde mais");
+  dlplay_free(&d);
+  /* um Final antes de tudo chegar não termina */
+  memset(&sk, 0, sizeof sk);
+  dlplay_init(&d, DLT_ME, name, 6, 3, dlt_sink, &sk);
+  d.state = DL_RUN; d.aid = 1; d.host.cmd_size = DLT_PSIZE + 6; memcpy(d.host.bssid, DLT_HOST, 6); d.host.channel = 7; d.have_host = true;
+  dlt_cmd(&f, t, 262, 0x0002, 5, NULL, 0, 3); dlplay_rx(&d, &f);
+  CHECK(d.state == DL_RUN && !dlplay_done(&d) && dlt_reply_type(&sk.f[0]) == 11, "dlplay: o Final sem o programa inteiro não termina");
+  dlplay_free(&d);
+  /* a autenticação sem resposta: de novo a cada 6 beacons, e desiste na quinta */
+  memset(&sk, 0, sizeof sk);
+  dlplay_init(&d, DLT_ME, name, 6, 3, dlt_sink, &sk);
+  for (int s = 0; s < 10; s++) { dlt_beacon(&f, t, s, 0, ad[s]); dlplay_rx(&d, &f); t += dlt_us(216000); }
+  CHECK(d.state == DL_AUTH && sk.n == 1, "dlplay: (sem resposta) a primeira autenticação saiu");
+  for (int i = 0; i < 24; i++) { dlt_beacon(&f, t, i % 10, 0, ad[i % 10]); dlplay_rx(&d, &f); t += dlt_us(216000); }
+  CHECK(d.state == DL_AUTH && sk.n == 5 && d.tries == 5, "dlplay: sem resposta, o pedido se repete a cada 6 beacons (5 no total)");
+  for (int i = 0; i < 6; i++) { dlt_beacon(&f, t, i, 0, ad[i]); dlplay_rx(&d, &f); t += dlt_us(216000); }
+  CHECK(d.state == DL_FAIL && dlplay_failed(&d), "dlplay: sem resposta à quinta tentativa, desiste");
+  dlplay_free(&d);
+  /* o distribuidor desautentica antes do fim */
+  memset(&sk, 0, sizeof sk);
+  dlplay_init(&d, DLT_ME, name, 6, 3, dlt_sink, &sk);
+  d.state = DL_RUN; d.aid = 1; memcpy(d.host.bssid, DLT_HOST, 6); d.host.channel = 7; d.have_host = true;
+  { static const uint8_t b[2] = {3, 0}; dlt_frame(&f, t, 0x00C0, DLT_ME, DLT_HOST, DLT_HOST, b, 2); dlplay_rx(&d, &f); }
+  CHECK(d.state == DL_FAIL, "dlplay: a desautenticação do distribuidor no meio do download é falha");
+  dlplay_free(&d);
+  /* dois distribuidores: fica com o primeiro */
+  memset(&sk, 0, sizeof sk);
+  dlplay_init(&d, DLT_ME, name, 6, 3, dlt_sink, &sk);
+  dlt_beacon(&f, t, 0, 0, ad[0]); dlplay_rx(&d, &f);
+  { WifiAirFrame g; dlt_beacon(&g, t, 1, 0, ad[1]); g.data[16 + 5] = 9; g.data[10 + 5] = 9; dlplay_rx(&d, &g); }
+  CHECK(d.snippets == 1 && !memcmp(d.host.bssid, DLT_HOST, 6), "dlplay: um segundo distribuidor não se mistura com o primeiro");
+  dlplay_free(&d);
+}
+
+/* o logotipo da Nintendo na BIOS do ARM9 (mem.c): o NitroSDK o copia de 0xFFFF0020 e o ARM7 confere o logotipo do cartucho de GBA contra essa cópia; sem ele o Pal Park nem aparece */
+static void bios9_logo_tests(void) {
+  puts("== BIOS do ARM9: o logotipo da Nintendo em 0xFFFF0020 (leitura de dados)");
+  reset();
+  for (int i = 0; i < 156; i++) G.rom_hdr[0xC0 + i] = (uint8_t)(i * 3 + 1);
+  CHECK(bus9_rd8(&G, 0xFFFF0020) == G.rom_hdr[0xC0] && bus9_rd8(&G, 0xFFFF00BB) == G.rom_hdr[0xC0 + 155], "BIOS9: de 0xFFFF0020 a 0xFFFF00BB (156 bytes) a leitura devolve o logotipo do cabeçalho do jogo");
+  CHECK(bus9_rd16(&G, 0xFFFF0030) == (uint32_t)(G.rom_hdr[0xC0 + 0x10] | G.rom_hdr[0xC0 + 0x11] << 8), "BIOS9: leitura de 16 bits no logotipo");
+  CHECK(rd9(0xFFFF0040) == (uint32_t)(G.rom_hdr[0xC0 + 0x20] | G.rom_hdr[0xC0 + 0x21] << 8 | G.rom_hdr[0xC0 + 0x22] << 16 | (uint32_t)G.rom_hdr[0xC0 + 0x23] << 24), "BIOS9: leitura de 32 bits no logotipo");
+  CHECK(rd9(0xFFFF00B8) == (uint32_t)(G.rom_hdr[0xC0 + 152] | G.rom_hdr[0xC0 + 153] << 8 | G.rom_hdr[0xC0 + 154] << 16 | (uint32_t)G.rom_hdr[0xC0 + 155] << 24), "BIOS9: a última palavra do logotipo (0xFFFF00B8) ainda é do logotipo");
+  CHECK(bus9_rd8(&G, 0xFFFF001F) == G.bios9[0x1F] && bus9_rd8(&G, 0xFFFF00BC) == G.bios9[0xBC] && rd9(0xFFFF0018) == (uint32_t)(G.bios9[0x18] | G.bios9[0x19] << 8 | G.bios9[0x1A] << 16 | (uint32_t)G.bios9[0x1B] << 24), "BIOS9: fora da faixa do logotipo (antes de 0x20 e a partir de 0xBC) a leitura é a da BIOS simulada");
+  CHECK(G.bios9[0x20] != G.rom_hdr[0xC0] || G.bios9[0x21] != G.rom_hdr[0xC1], "BIOS9: a rotina de IRQ continua em 0x18..0x3B (a busca de instrução não vê o logotipo, que só vale na leitura de dados)");
+}
+
+static void slot2_tests(void) {
+  puts("== slot 2: cartucho de GBA (slot2.c)");
+  static uint8_t rom[0xC0000];                                      /* 768 KiB: não é potência de 2, então a capacidade é 1 MiB */
+  for (size_t i = 0; i < sizeof rom; i++) rom[i] = (uint8_t)(i * 7 + 3);
+  char rom_p[300], sav_p[300], bak_p[320], orig_p[320], lock_p[320];
+  tmp_path(rom_p, sizeof rom_p, "slot2_teste.gba"); tmp_path(sav_p, sizeof sav_p, "slot2_teste.sav");
+  snprintf(bak_p, sizeof bak_p, "%s.bak", sav_p); snprintf(orig_p, sizeof orig_p, "%s.orig", sav_p); snprintf(lock_p, sizeof lock_p, "%s.lock", sav_p);
+  write_file(rom_p, rom, sizeof rom);
+  remove(sav_p); remove(bak_p); remove(orig_p);
+
+  reset();
+  CHECK(G.s2.rom == NULL && rd9(0x08000000) == 0xFFFFFFFF && rd7(0x08000000) == 0xFFFFFFFF && bus9_rd8(&G, 0x0A000000) == 0xFF && bus7_rd8(&G, 0x0A000000) == 0xFF, "slot 2 sem cartucho: o barramento vazio de sempre, para as duas CPUs");
+
+  reset();
+  CHECK(nds_slot2_attach(&G, rom_p, 0, 0, sav_p), "slot 2: a ROM e o save (inexistente) carregam");
+  G.exmem = 0x0080;                                                 /* os direitos do slot com o ARM7 (o valor de depois do boot é 0xE880) */
+  CHECK(rd9(0x08000000) == 0 && bus9_rd8(&G, 0x0A000000) == 0 && rd7(0x08000000) == rom32(rom, 0), "slot 2: com os direitos no ARM7, ele lê a ROM e o ARM9 lê zero");
+  G.exmem = 0x0000;                                                 /* com o ARM9 */
+  CHECK(rd7(0x08000000) == 0 && bus7_rd8(&G, 0x0A000000) == 0 && rd9(0x08000000) == rom32(rom, 0), "slot 2: com os direitos no ARM9, ele lê a ROM e o ARM7 lê zero");
+  CHECK(bus9_rd8(&G, 0x08000005) == rom[5] && bus9_rd16(&G, 0x08000004) == (uint32_t)(rom[4] | rom[5] << 8) && rd9(0x08001000) == rom32(rom, 0x1000), "slot 2: leituras de 8, 16 e 32 bits da ROM (pequeno-endian)");
+  CHECK(rd9(0x08100000) == rd9(0x08000000) && rd9(0x09100000) == rd9(0x08000000), "slot 2: a ROM se espelha pela capacidade do chip (1 MiB para 768 KiB)");
+  CHECK(bus9_rd8(&G, 0x080C0000) == 0xFF && rd9(0x080FFFFC) == 0xFFFFFFFF, "slot 2: dentro da capacidade mas depois do fim do arquivo o chip não responde (0xFF)");
+  W9(0x08000000, 0xDEADBEEF); W9B(0x08000010, 0x55);
+  CHECK(rd9(0x08000000) == rom32(rom, 0) && bus9_rd8(&G, 0x08000010) == rom[0x10], "slot 2: a ROM não grava");
+
+  /* a Flash de 128 KiB (GBATEK, "GBA Cart Backup Flash ROM") */
+  CHECK(bus9_rd8(&G, 0x0A000000) == 0xFF && bus9_rd8(&G, 0x0A00FFFF) == 0xFF && bus9_rd8(&G, 0x0A0A0000) == 0xFF, "slot 2: Flash sem save: apagada (0xFF) e repetida de 64 em 64 KiB");
+  flash_cmd(0x90);
+  CHECK(bus9_rd8(&G, 0x0A000000) == 0x62 && bus9_rd8(&G, 0x0A000001) == 0x13 && bus9_rd16(&G, 0x0A000000) == 0x6262, "slot 2: modo de identificação: fabricante 0x62 e dispositivo 0x13 (Sanyo de 128 KiB)");
+  flash_cmd(0xF0);
+  CHECK(bus9_rd8(&G, 0x0A000000) == 0xFF && bus9_rd8(&G, 0x0A000001) == 0xFF, "slot 2: AA, 55, F0 encerra o modo de identificação");
+  flash_cmd(0x90); W9B(0x0A000000, 0xF0);
+  CHECK(bus9_rd8(&G, 0x0A000000) == 0xFF, "slot 2: um F0 sozinho também encerra o modo (o \"terminar\" dos chips Macronix)");
+  flash_cmd(0xA0); W9B(0x0A001234, 0x5A);
+  CHECK(bus9_rd8(&G, 0x0A001234) == 0x5A && bus9_rd8(&G, 0x0A011234) == 0x5A && G.s2.dirty, "slot 2: gravar um byte (AA, 55, A0, dado) suja a Flash, e a janela se repete de 64 em 64 KiB");
+  flash_cmd(0xA0); W9B(0x0A001234, 0xA5);
+  CHECK(bus9_rd8(&G, 0x0A001234) == 0x00, "slot 2: gravar de novo sem apagar só zera bits (0x5A e 0xA5 dão 0x00)");
+  flash_cmd(0xA0); W9B(0x0A001240, 0x5A);
+  CHECK(bus9_rd16(&G, 0x0A001240) == 0x5A5A && rd9(0x0A001240) == 0x5A5A5A5A, "slot 2: leitura larga da Flash repete o byte");
+  flash_cmd(0xA0); W9(0x0A001238, 0x11223344);
+  CHECK(bus9_rd8(&G, 0x0A001238) == 0x44 && bus9_rd8(&G, 0x0A001239) == 0xFF, "slot 2: o barramento é de 8 bits: de uma escrita larga só o byte do endereço chega");
+  W9B(0x0A003000, 0x11);                                            /* sem o comando, escrever não grava */
+  CHECK(bus9_rd8(&G, 0x0A003000) == 0xFF, "slot 2: escrever sem o comando de gravação não muda a Flash");
+  flash_cmd(0xA0); W9B(0x0A002000, 0x77);
+  W9B(0x0A005555, 0xAA); W9B(0x0A001111, 0x55); W9B(0x0A005555, 0xA0); W9B(0x0A003000, 0x12);
+  CHECK(bus9_rd8(&G, 0x0A003000) == 0xFF, "slot 2: o 55 fora de 2AAA desfaz a sequência (nada é gravado)");
+  flash_cmd(0x80); W9B(0x0A005555, 0xAA); W9B(0x0A002AAA, 0x55); W9B(0x0A001111, 0x10);
+  CHECK(bus9_rd8(&G, 0x0A002000) == 0x77 && bus9_rd8(&G, 0x0A001234) == 0x00, "slot 2: o 10 fora de 5555 não apaga o chip");
+  flash_cmd(0x80); W9B(0x0A005555, 0xAA); W9B(0x0A002AAA, 0x55); W9B(0x0A001000, 0x30);   /* apagar setor: o 30 vai ao endereço do setor */
+  CHECK(bus9_rd8(&G, 0x0A001234) == 0xFF && bus9_rd8(&G, 0x0A001238) == 0xFF && bus9_rd8(&G, 0x0A001240) == 0xFF && bus9_rd8(&G, 0x0A002000) == 0x77, "slot 2: apagar o setor de 4 KiB (0x1000 a 0x1FFF) deixa o vizinho como está");
+  flash_cmd(0xB0); W9B(0x0A000000, 1);                              /* trocar de banco */
+  CHECK(bus9_rd8(&G, 0x0A002000) == 0xFF, "slot 2: o banco 1 é outro: o 0x77 do banco 0 não aparece");
+  flash_cmd(0xA0); W9B(0x0A000042, 0x33);
+  flash_cmd(0xB0); W9B(0x0A000000, 0);
+  CHECK(bus9_rd8(&G, 0x0A000042) == 0xFF && bus9_rd8(&G, 0x0A002000) == 0x77, "slot 2: de volta ao banco 0: o byte do banco 1 não aparece");
+  flash_cmd(0xB0); W9B(0x0A000000, 3);
+  CHECK(bus9_rd8(&G, 0x0A000042) == 0x33, "slot 2: o número do banco usa só o bit 0 (3 é o banco 1)");
+  flash_cmd(0x80); flash_cmd(0x10);
+  CHECK(bus9_rd8(&G, 0x0A000042) == 0xFF, "slot 2: apagar o chip (80, depois 10 em 5555) apaga o banco 1");
+  flash_cmd(0xB0); W9B(0x0A000000, 0);
+  CHECK(bus9_rd8(&G, 0x0A002000) == 0xFF, "slot 2: ...e o banco 0");
+  nds_free(&G);
+  remove(sav_p); remove(bak_p);                                     /* o nds_free gravou a Flash apagada: recomeçar sem arquivo nenhum */
+
+  /* o save no disco: gravação atômica, cópia de segurança do original, trava */
+  static uint8_t orig[S2_FLASH_SIZE], depois[S2_FLASH_SIZE];
+  for (size_t i = 0; i < sizeof orig; i++) orig[i] = (uint8_t)(i * 13 + 5);
+  write_file(sav_p, orig, sizeof orig);
+  reset();
+  CHECK(nds_slot2_attach(&G, rom_p, 0, 0, sav_p), "slot 2: o save existente carrega");
+  G.exmem = 0;
+  CHECK(bus9_rd8(&G, 0x0A000007) == orig[7] && bus9_rd8(&G, 0x0A010007) == orig[0x10007] && !G.s2.dirty, "slot 2: a Flash começa com o save (os dois bancos) e não está suja");
+  Slot2 outro;
+  CHECK(!slot2_load(&outro, rom_p, 0, 0, sav_p) && outro.lock_busy, "slot 2: o mesmo save em outra janela é recusado (trava)");
+  slot2_free(&outro);
+  flash_cmd(0x80); W9B(0x0A005555, 0xAA); W9B(0x0A002AAA, 0x55); W9B(0x0A000000, 0x30); /* apaga o setor 0 */
+  CHECK(G.s2.dirty, "slot 2: apagar suja a Flash");
+  nds_save(&G);
+  memcpy(depois, orig, sizeof depois); memset(depois, 0xFF, S2_SECTOR);
+  CHECK(!G.s2.dirty && arquivo_igual(sav_p, depois, sizeof depois), "slot 2: nds_save grava a Flash inteira (131072 bytes) no arquivo e a deixa limpa");
+  CHECK(arquivo_igual(bak_p, orig, sizeof orig), "slot 2: antes da primeira gravação o save original é guardado em <save>.bak");
+  flash_cmd(0xA0); W9B(0x0A000010, 0x00);
+  nds_save(&G);
+  CHECK(arquivo_igual(bak_p, orig, sizeof orig), "slot 2: a cópia de segurança não é refeita nas gravações seguintes");
+  nds_free(&G);
+  reset();
+  CHECK(nds_slot2_attach(&G, rom_p, 0, 0, sav_p), "slot 2: nds_free soltou a trava: o mesmo save carrega de novo");
+  G.exmem = 0;
+  CHECK(bus9_rd8(&G, 0x0A000010) == 0x00 && bus9_rd8(&G, 0x0A000000) == 0xFF && bus9_rd8(&G, 0x0A000FFF) == 0xFF && bus9_rd8(&G, 0x0A001000) == orig[0x1000], "slot 2: o save gravado volta com o que o jogo apagou e escreveu");
+  remove(sav_p); nds_save(&G);
+  CHECK(!G.s2.dirty && access(sav_p, F_OK) != 0, "slot 2: com a Flash limpa nds_save não regrava o arquivo (só grava quando o jogo mudou algo)");
+  nds_free(&G);
+  /* tamanho errado: o original é guardado e a Flash começa apagada */
+  write_file(sav_p, orig, 1000);
+  reset();
+  CHECK(nds_slot2_attach(&G, rom_p, 0, 0, sav_p) && G.s2.warn[0] && G.warn[0] && access(orig_p, F_OK) == 0, "slot 2: save de tamanho errado: aviso e o original guardado em <save>.orig");
+  G.exmem = 0;
+  CHECK(bus9_rd8(&G, 0x0A000007) == 0xFF, "slot 2: ...e a Flash começa apagada");
+  nds_free(&G);
+  /* sem --slot2-save: a Flash começa apagada e nunca vai para o disco */
+  reset();
+  CHECK(nds_slot2_attach(&G, rom_p, 0, 0, NULL), "slot 2: sem save: carrega");
+  G.exmem = 0;
+  flash_cmd(0xA0); W9B(0x0A000001, 0x00);
+  CHECK(G.s2.dirty && !G.s2.sav_path[0], "slot 2: sem save a Flash fica suja mas sem caminho");
+  nds_save(&G);
+  CHECK(G.s2.dirty && !G.s2.failed, "slot 2: sem save nds_save não grava nada e não acusa falha");
+  nds_free(&G);
+  /* ROM inválida */
+  write_file(rom_p, rom, 100);
+  reset();
+  CHECK(!nds_slot2_attach(&G, rom_p, 0, 0, NULL) && G.s2.warn[0], "slot 2: ROM de 100 bytes é recusada com aviso");
+  CHECK(!nds_slot2_attach(&G, "/nao/existe/x.gba", 0, 0, NULL), "slot 2: arquivo inexistente é recusado");
+  /* faixa do arquivo (executável com a ROM embutida): a ROM começa no meio */
+  { static uint8_t emb[0x300 + sizeof rom]; memset(emb, 0xEE, 0x300); memcpy(emb + 0x300, rom, sizeof rom);
+    char emb_p[300]; tmp_path(emb_p, sizeof emb_p, "slot2_embutida.bin"); write_file(emb_p, emb, sizeof emb);
+    reset();
+    CHECK(nds_slot2_attach(&G, emb_p, 0x300, sizeof rom, NULL), "slot 2: a ROM numa faixa do arquivo carrega");
+    G.exmem = 0;
+    CHECK(bus9_rd8(&G, 0x08000009) == rom[9] && bus9_rd8(&G, 0x080BFFFF) == rom[0xBFFFF], "slot 2: ...e começa no deslocamento dado");
+    nds_free(&G);
+    remove(emb_p); }
+  remove(rom_p); remove(sav_p); remove(bak_p); remove(orig_p); remove(lock_p);
+}
+
+/* o receptor do Poké Transfer (nds_dl_start) tem endereço MAC próprio: o distribuidor, de outro jogo, pode estar no mesmo perfil, e dois aparelhos com o mesmo endereço se recusam (o
+ * launcher abre o jogo de geração 4 no perfil escolhido e o de geração 5 noutro processo, os dois muitas vezes no perfil 1, onde está o save de verdade de cada um) */
+static void dl_mac_tests(void) {
+  puts("== o receptor do Poké Transfer tem endereço próprio (wifi_ar.c, nds_dl_start)");
+  static const uint8_t perfil[6] = {0x00, 0x09, 0xBF, 0x00, 0x00, 0x01};
+  for (int p = 1; p <= 4; p++) {
+    reset();
+    G.profile = (uint8_t)p; fw_init(&G);
+    CHECK(!memcmp(&G.fw[0x36], perfil, 5) && G.fw[0x3B] == p, "o endereço de um aparelho que joga é 00:09:BF:00:00:<perfil>");
+    uint8_t antes[6]; memcpy(antes, &G.fw[0x36], 6);
+    nds_dl_start(&G);
+    CHECK(G.fw[0x3A] == 0x01 && G.fw[0x3B] == p && !memcmp(&G.fw[0x36], antes, 4), "receptor, perfil: o quinto byte do endereço vira 01 e o resto (inclusive o perfil no último byte) fica");
+    CHECK(memcmp(&G.fw[0x36], antes, 6) != 0, "...e então é diferente do endereço que o mesmo perfil tem num jogo que não recebe");
+    CHECK(!memcmp(G.dl.mac, &G.fw[0x36], 6), "...e é o endereço que o cliente do Download Play usa na autenticação e na associação");
+    CHECK(G.dl_on && G.c9.halted && G.c7.halted, "...com as CPUs paradas e o cliente ligado");
+    CHECK(nds_crc16(&G.fw[0x2C], 0x138, 0) == (uint16_t)(G.fw[0x2A] | G.fw[0x2B] << 8), "...e o CRC16 do bloco de Wi-Fi do firmware (onde o MAC está) fecha: a biblioteca WL confere e, com ele errado, o jogo mostra erro de comunicação");
+  }
+}
+
 /* a ligação começa no VCOUNT 0 mais recente de cada janela: com as duas em fase, o trabalho de fim de quadro de uma não trava a outra em série (Black 2 x White 2: 50% das rodadas
  * com 17,9 ms por quadro e ~200 faltas de som, as que tinham a base fora do começo do quadro; todas as outras, 16,7 ms e poucas faltas) */
 static void link_align_tests(void) {
@@ -3639,6 +4035,10 @@ int main(void) {
   wifi_canal_tests();
   wifi_ar_tests();
   link_align_tests();
+  dl_mac_tests();
+  bios9_logo_tests();
+  slot2_tests();
+  dlplay_tests();
   if (G.g3.vram[0]) g3_free(&G); /* o último reset() deixa o 3D alocado: libera para o LeakSanitizer não apontar o teste */
   if (tmpdir[0]) { char cmd[300]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", tmpdir); if (system(cmd) != 0) perror("rm"); }
   printf(fails ? "\n%d FALHA(S)\n" : "\ntodos os testes passaram\n", fails);

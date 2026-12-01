@@ -427,6 +427,7 @@ static void dispatch(NDS *n, int id, int64_t when) {
 }
 
 static void run_slice(NDS *n) {
+  if (n->dl_on && dlplay_done(&n->dl)) nds_boot_download(n);   /* terminou o Download Play: dá a partida no programa recebido (sys.c) */
   int64_t next = EV_NONE;
   for (int i = 0; i < EV_COUNT; i++) if (n->ev[i] < next) next = n->ev[i];
   int64_t target = n->now + SLICE;
@@ -488,6 +489,8 @@ static void load_binary(NDS *n, bool arm9, uint32_t rom_off, uint32_t addr, uint
 
 static uint32_t rd32le(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 
+static void boot_set_cpus(NDS *n, uint32_t a9_entry, uint32_t a7_entry);
+
 void nds_boot(NDS *n) {
   const uint8_t *h = n->rom_hdr;
   uint32_t a9_rom = rd32le(h + 0x20), a9_entry = rd32le(h + 0x24), a9_ram = rd32le(h + 0x28), a9_size = rd32le(h + 0x2C);
@@ -520,23 +523,7 @@ void nds_boot(NDS *n) {
   n->ram[0x3FFC40] = 1;
   memcpy(&n->ram[0x3FFC80], &n->fw[0x3FE00], 0x70);
 
-  Cpu *c = &n->c9;
-  c->cp_dtcm = 0x0300000A; c->cp_itcm = 0x20; /* DTCM de 16 KB em 0x03000000, ITCM de 32 MB: o estado em que o firmware entrega o jogo */
-  c->cp_ctrl = 0x00052078; /* TCM e vetores altos ligados, caches e MPU desligados */
-  cpu9_cp15_changed(c);
-  c->cpsr = MODE_SYS | F_I | F_F;
-  c->r[12] = c->r[14] = a9_entry;
-  c->r[13] = 0x03002F7C;
-  c->bank_sp[2] = 0x03003F80;
-  c->bank_sp[3] = 0x03003FC0;
-  c->pc = a9_entry;
-  c = &n->c7;
-  c->cpsr = MODE_SYS | F_I | F_F;
-  c->r[12] = c->r[14] = a7_entry;
-  c->r[13] = 0x0380FD80;
-  c->bank_sp[2] = 0x0380FF80;
-  c->bank_sp[3] = 0x0380FFC0;
-  c->pc = a7_entry;
+  boot_set_cpus(n, a9_entry, a7_entry);
 
   n->rtc_status1 = 0x02; /* modo de 24 horas */
   n->rcnt = 0x8000; /* valor inicial do RCNT depois do boot direto, como na referência */
@@ -559,6 +546,58 @@ void nds_boot(NDS *n) {
   spu_reset(n);
   wifi_reset(n);
   vram_remap(n);
+  irq_update(n);
+}
+
+/* os registradores e o modo dos dois processadores como o firmware os entrega a um programa (a mesma partida do jogo da cartão e do programa baixado) */
+static void boot_set_cpus(NDS *n, uint32_t a9_entry, uint32_t a7_entry) {
+  Cpu *c = &n->c9;
+  c->cp_dtcm = 0x0300000A; c->cp_itcm = 0x20; /* DTCM de 16 KB em 0x03000000, ITCM de 32 MB: o estado em que o firmware entrega o jogo */
+  c->cp_ctrl = 0x00052078; /* TCM e vetores altos ligados, caches e MPU desligados */
+  cpu9_cp15_changed(c);
+  c->cpsr = MODE_SYS | F_I | F_F;
+  c->r[12] = c->r[14] = a9_entry;
+  c->r[13] = 0x03002F7C;
+  c->bank_sp[2] = 0x03003F80;
+  c->bank_sp[3] = 0x03003FC0;
+  c->pc = a9_entry;
+  c = &n->c7;
+  c->cpsr = MODE_SYS | F_I | F_F;
+  c->r[12] = c->r[14] = a7_entry;
+  c->r[13] = 0x0380FD80;
+  c->bank_sp[2] = 0x0380FF80;
+  c->bank_sp[3] = 0x0380FFC0;
+  c->pc = a7_entry;
+}
+
+/* O cliente do Download Play terminou (dlplay.c): o programa baixado entra na memória como o firmware o deixaria e os dois processadores partem dele. O tempo, os eventos e o chip de Wi-Fi seguem
+ * como estão (a ligação com o distribuidor não pode ver o relógio voltar atrás), e o cartão do slot 1 continua o do jogo desta janela: o programa baixado lê dele o que for transferir. */
+void nds_boot_download(NDS *n) {
+  DlPlay *d = &n->dl;
+  const DlRsa *r = &d->rsa;
+  n->dl_on = false;
+  for (uint32_t i = 0; i < r->hdr_size; i++) bus9_wr8(n, r->hdr_dest + i, d->hdr[i]);
+  for (uint32_t i = 0; i < r->a9_size; i++) bus9_wr8(n, r->a9_dest + i, d->img9[i]);
+  for (uint32_t i = 0; i < r->a7_size; i++) bus7_wr8(n, r->a7_dest + i, d->img7[i]);
+  /* O cabeçalho do cartão que está no slot 1: o programa baixado precisa vê-lo em 0x027FFA80 (é dali que ele confere o código do jogo). O crt0 do ARM7 dele, quando o indicador de partida é 2, copia
+   * 0x160 bytes de uma área de passagem que o firmware deixa, 0x027FE940, para 0x027FFA80 (e mais 0x20 bytes de 0x027FE904 para 0x027FFBE0). Descoberto desmontando o filho do Poké Transfer: sem isso
+   * ele copiava zeros e dizia "No compatible Game Card". A área de 0x20 bytes fica zerada (não se sabe o que o firmware põe ali; o programa não reclamou). */
+  memcpy(&n->ram[0x3FE940], n->rom_hdr, 0x160);
+  memcpy(&n->ram[0x3FFA80], n->rom_hdr, 0x160);      /* e já no destino, para o caso de um programa que não passe pela cópia */
+  /* o que o Download Play deixa em 0x027FFC40 (GBATEK): o programa usa para achar o distribuidor de novo */
+  uint8_t *p = &n->ram[0x3FFC40];
+  memset(p, 0, 0x40);
+  p[0] = 2;                                           /* iniciado pelo Download Play, pelo Wi-Fi */
+  p[2] = 0x60;                                        /* tamanho do beacon */
+  p[4] = d->host.rssi;
+  memcpy(p + 6, d->host.bssid, 6);
+  p[0x0C] = 0x20;                                     /* tamanho do SSID */
+  memcpy(p + 0x0E, &d->host.ggid, 4); memcpy(p + 0x12, &d->host.tgid, 2);
+  memcpy(p + 0x2E, &d->host.capab, 2); p[0x30] = 3; p[0x32] = 3;
+  memcpy(p + 0x34, &d->host.interval, 2); p[0x36] = (uint8_t)d->host.listen; p[0x38] = d->host.channel;
+  boot_set_cpus(n, r->entry9, r->entry7);
+  n->c9.halted = n->c7.halted = false;
+  n->c9.time = n->c7.time = n->now;
   irq_update(n);
 }
 
@@ -643,10 +682,20 @@ bool nds_load_profile_at(NDS *n, const char *rom_path, uint64_t rom_offset, uint
   return true;
 }
 
-void nds_save(NDS *n) { save_flush(n); }
+void nds_save(NDS *n) { save_flush(n); slot2_flush(&n->s2); }
+
+/* Põe um cartucho de GBA (ROM e Flash de 128 KiB do save) no slot 2. Chamada depois de nds_load: a carga zera a máquina, então um reinício também refaz isto. false: o motivo vai para n->warn. */
+bool nds_slot2_attach(NDS *n, const char *rom_path, uint64_t rom_offset, uint64_t rom_size, const char *sav_path) {
+  bool ok = slot2_load(&n->s2, rom_path, rom_offset, rom_size, sav_path);
+  if (n->s2.warn[0]) savefile_warn_addf(n->warn, sizeof n->warn, "%s", n->s2.warn);
+  return ok;
+}
 
 void nds_free(NDS *n) {
+  dlplay_free(&n->dl);
   save_flush(n);
+  slot2_flush(&n->s2);
+  slot2_free(&n->s2);
   g3_free(n);
   rom_unmap(n);
   free(n->save);

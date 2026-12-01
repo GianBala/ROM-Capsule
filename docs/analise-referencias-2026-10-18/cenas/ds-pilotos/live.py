@@ -24,14 +24,16 @@ def serve(pasta, ga, gb):
     import hashlib   # caminho curto e único por sessão: o sun_path tem 108 bytes e o do scratchpad estoura (truncado, sessões diferentes caíam no mesmo socket)
     sock = (os.environ.get("TEMP", "/tmp") + "/dsl_" + hashlib.md5(os.path.abspath(pasta).encode()).hexdigest()[:10] + ".sock").replace("\\", "/")
     if os.path.exists(sock): os.remove(sock)
-    env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy", MSYS2_ARG_CONV_EXCL="*", POKE_CLOCK_EMU="1")
+    env = dict(os.environ, SDL_AUDIODRIVER="dummy", MSYS2_ARG_CONV_EXCL="*", POKE_CLOCK_EMU="1")
+    if os.environ.get("SHOW"): env.pop("SDL_VIDEODRIVER", None)   # SHOW=1: abre as duas janelas só para VER o piloto (--show: desenha todos os quadros no tempo real; POKE_SHOW_SPEED=N muda a velocidade)
+    else: env["SDL_VIDEODRIVER"] = "dummy"
     env["PATH"] = SDL + os.pathsep + env["PATH"]
     if os.environ.get("WLOG"): env["POKE_WIFI_LOG"] = "1"
     P = []
     for t, g, perfil, sv in (("a", ga, 1, "a.sav"), ("b", gb, 2, "b.sav")):
         exe = f"{os.environ['DBG_EXE_DIR']}/{BIN[g]}_dbg.exe" if os.environ.get("DBG_EXE_DIR") else f"{R}/games/Pokemon-{g}/build/{BIN[g]}.exe"   # DBG_EXE_DIR: executáveis de depuração (não mexe nos de produção em uso)
         a = [exe, rom(g), "--headless", "--remote", f"{os.path.abspath(pasta)}/r{t}".replace("\\", "/"), "--perfil", str(perfil), "--save", f"{os.path.abspath(pasta)}/{sv}".replace("\\", "/"),
-             "--clock", os.environ.get("CLOCK", "2026-11-18T12:00")] + ([] if os.environ.get("NOLINK") else ["--link", "--link-sock", sock])   # NOLINK=1: sem conexão (linha de base de desempenho)
+             "--clock", os.environ.get("CLOCK", "2026-11-18T12:00")] + ([] if os.environ.get("NOLINK") else ["--link", "--link-sock", sock]) + (["--show"] if os.environ.get("SHOW") else [])   # NOLINK=1: sem conexão (linha de base de desempenho)
         e2 = dict(env, POKE_AIR_LOG=f"{os.path.abspath(pasta)}/air_{t}.log".replace("\\", "/")) if os.environ.get("AIRLOG") else env   # AIRLOG=1: registro dos quadros do ar (só nos executáveis -DPOKE_TRACE)
         if os.environ.get("WEV"): e2 = dict(e2, POKE_WIFI_EV_FILE=f"{os.path.abspath(pasta)}/wev_{t}.log".replace("\\", "/"), POKE_WIFI_EV_FROM=os.environ.get("WEV_FROM", "0"), POKE_WIFI_EV_MAX=os.environ.get("WEV_MAX", "6000"))   # WEV=1: rastro temporizado do chip
         if os.environ.get("WATCH_SPEC"):   # WATCH_SPEC="inicio:fim:max:tempo": vigia de escrita (executáveis -DPOKE_TRACE); um arquivo por instância

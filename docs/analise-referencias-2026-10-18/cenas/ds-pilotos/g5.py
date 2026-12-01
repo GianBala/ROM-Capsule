@@ -66,6 +66,75 @@ def conversa(g):
         yield ("wait", 50)
     return False
 
+# ---- Black: seguir o OUTRO JOGADOR pelo anel ciano (29/11/2026)
+# A Union Room do Black tem NPCs (uma moça de cabelo castanho, por exemplo) e o outro jogador anda pela sala. O detector por "o que não é piso" (outro, outro2) pegava a NPC e, de perto,
+# perdia o jogador de verdade (a máscara do próprio sprite o escondia), então o piloto gastava ~1.000 quadros virando e apertando A para ninguém, passava direto e perseguia a NPC até a
+# parede. O outro JOGADOR é o único com um anel ciano embaixo e cabelo ciano, e essas cores têm vermelho 0 (o muro azul tem vermelho >= 69; a marca verde de entrada não tem azul forte).
+CEL_X, CEL_Y = 16.0, 17.0     # pixels por casa na tela de cima (medido: o passo à direita anda 16, o passo para cima ~17 no meio da sala)
+PE = (127, 106)               # onde ficam os pés do jogador na tela de cima (a câmera o mantém no centro)
+
+def _log(*a):
+    if os.environ.get("G5LOG"): open(os.environ["G5LOG"], "a").write(" ".join(str(x) for x in a) + chr(10))
+
+def anel(img):
+    """(cx, cy, área) do centro do anel do outro jogador na tela de cima, ou None. Máscara: vermelho ~0 com verde e azul fortes (anel e cabelo); o centro do anel fica uns 6 px acima da base do conjunto."""
+    from scipy import ndimage
+    a = _reg(img, (0, 0, 256, 192)); r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    m = (r < 24) & (g > 170) & (b > 225)
+    m[:20, :] = False; m[188:, :] = False                  # fora da sala: a parede de cima e a última linha (o diálogo é conferido antes, por dialogo())
+    lab, n = ndimage.label(ndimage.binary_dilation(m, structure=np.ones((3, 3)), iterations=2), structure=np.ones((3, 3)))
+    melhor = None
+    for i in range(1, n + 1):
+        ys, xs = np.nonzero((lab == i) & m)
+        if len(ys) < 20: continue
+        if melhor is None or len(ys) > melhor[0]: melhor = (len(ys), float(xs.min() + xs.max()) / 2, float(ys.max()) - 6.0)
+    return None if melhor is None else (melhor[1], melhor[2], melhor[0])
+
+def persegue_anel(g):
+    """anda uma casa por vez na direção do anel do outro jogador e, quando ele está numa das quatro casas coladas, vira para ele e aperta 'a'. Devolve True quando a caixa 'Talking to...' abre
+    e False quando a sala acaba ou o anel não aparece por muito tempo (o chamador tenta o caminho antigo). Nunca desce abaixo da casa da entrada (a porta de baixo sai da sala)."""
+    alt = 0                                               # casas subidas menos descidas: 0 é a entrada
+    def mover(k):
+        nonlocal alt
+        yield from passos(k, 1, 16, 70)
+        alt += 1 if k == "up" else -1 if k == "down" else 0
+    def fala(k):
+        _log("fala", k, "alt", alt)
+        yield from key(k, 3, 25); yield from key("a", 4, 10)  # toque curto: só vira para a casa (a casa está ocupada pelo outro, então um toque longo também não andaria)
+        for q in range(8):                               # a caixa demora até ~320 quadros no Black (BW1)
+            img = yield ("shot",)
+            if dialogo(img):
+                _log("  dialogo aberto após", q, "esperas"); return True
+            yield ("wait", 40)
+        return False
+    ausente = 0
+    for it in range(150):
+        img = yield ("shot",)
+        if not sala(img): return False
+        if dialogo(img): return True
+        p = anel(img)
+        if p is None:
+            ausente += 1
+            _log("it", it, "sem anel", ausente)
+            if ausente >= 40: return False
+            yield ("wait", 60)
+            continue
+        ausente = 0
+        nx, ny = round((p[0] - PE[0]) / CEL_X), round((p[1] - PE[1]) / CEL_Y)
+        _log("it", it, "alt", alt, "anel", p, "casas", (nx, ny))
+        if (abs(nx), abs(ny)) in ((1, 0), (0, 1)):        # colado, numa das quatro casas: vira para ele e fala
+            if (yield from fala(("right" if nx > 0 else "left") if ny == 0 else ("down" if ny > 0 else "up"))): return True
+            continue
+        if (nx, ny) == (0, 0):                            # em cima de nós: o anel mal se vê (o sprite o cobre); espera ele se mexer
+            yield ("wait", 60)
+            continue
+        vert = abs(ny) >= 2 or (abs(ny) == 1 and abs(nx) == 1) # linhas primeiro; na diagonal (1, 1) alinha a linha, que deixa o outro colado de lado
+        if vert and ny > 0 and alt < 1: vert = False          # o outro está abaixo e a entrada é aqui: não desce (a porta de baixo sai da sala)
+        if vert and ny != 0: yield from mover("down" if ny > 0 else "up")
+        elif nx != 0: yield from passos("right" if nx > 0 else "left", 1, 16, 70)
+        else: yield ("wait", 60)
+    return False
+
 def persegue(g):
     """persegue o avatar do outro pela imagem: anda na direção dele; perto dele (ou sem o enxergar, quando está colado em nós, dentro da máscara do próprio avatar) vira para ele nas quatro direções apertando 'a'.
     Nunca desce abaixo da casa da entrada (a porta de baixo sai da sala). Devolve True quando a caixa 'Talking to...' abre."""
@@ -158,7 +227,8 @@ def iniciador(g, fim):
     """a: contata o outro, escolhe Battle > Battles for two > Confirm. `fim` é o gerador de etapas depois do contato"""
     yield from entrar(g)
     if g == "Black" and not os.environ.get("G5VARRE"):    # no Black o outro avatar anda pela sala: a perseguição pela imagem primeiro (G5VARRE=1: varredura de colunas, como nos demais)
-        ok = yield from persegue(g)
+        ok = False if os.environ.get("G5ANTIGO") else (yield from persegue_anel(g))   # pelo anel do outro jogador (G5ANTIGO=1: só o detector antigo, para comparar)
+        if not ok: ok = yield from persegue(g)
         if not ok:
             img = yield ("shot",)
             if sala(img): ok = yield from ate_avatar(g)

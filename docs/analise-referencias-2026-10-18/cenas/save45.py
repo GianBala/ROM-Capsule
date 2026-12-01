@@ -8,7 +8,7 @@ Não confia em deslocamentos de memória: os Pokémon são achados por VALIDADE.
 no próprio registro (1 chance em 65.536 por acaso), a espécie tem de ser plausível e o registro não pode ser todo zero.
 
 Estrutura usada (geração 4, save de 512 KiB):
-  - dois espelhos, em 0x00000 e 0x40000; cada um tem blocos com rodapé de 16 bytes: contador (u32), tamanho do bloco (u32), a data de compilação 0x20060623 (u32),
+  - dois espelhos, em 0x00000 e 0x40000; cada um tem blocos com rodapé de 16 bytes (20 no Diamond, Pearl e Platinum; a soma cobre o bloco sem o rodapé inteiro): contador (u32), tamanho do bloco (u32), a data de compilação 0x20060623 (u32),
     número do bloco (u16) e soma de verificação (u16). A soma é CRC16-CCITT (polinômio 0x1021, valor inicial 0xFFFF) sobre o bloco sem o rodapé. O espelho atual é o de contador maior.
   - o primeiro bloco de cada espelho é o geral (o grupo de até 6 Pokémon, de 236 bytes cada) e o seguinte é o de armazenamento (as caixas do PC, de 136 bytes cada).
 Pokémon (gerações 4 e 5 compartilham os primeiros 136 bytes): identificador de personalidade (PID, u32), soma (u16 no deslocamento 6) e, a partir do 8, quatro blocos de 32 bytes
@@ -53,6 +53,9 @@ def blocks(d):
         if size < 0x20 or start < 0 or size > len(d):
             continue
         calc = crc16_ccitt(d[start:start + size - 0x10])
+        if calc != stored:                                       # Diamond, Pearl e Platinum: o rodapé tem 20 bytes (o do HeartGold e do SoulSilver, 16)
+            alt = crc16_ccitt(d[start:start + size - 0x14])
+            if alt == stored: calc = alt
         out.append({"start": start, "size": size, "counter": counter, "id": bid, "stored": stored, "calc": calc, "half": start // 0x40000})
     return out
 
@@ -161,11 +164,25 @@ def cmd_blocks(path):
         print(f"  espelho {b['half']} início {b['start']:06X} tamanho {b['size']:06X} contador {b['counter']:08X} bloco {b['id']} soma guardada {b['stored']:04X} calculada {b['calc']:04X} {ok}")
 
 
+def current_ranges(d):
+    """O que o jogo lê de verdade: o bloco geral e o de armazenamento têm contadores INDEPENDENTES, e vale a cópia de contador maior (com soma válida) de cada um, que pode estar em espelhos
+    diferentes. [(início, fim)] dos dois (vazio se nenhum bloco tem soma válida)."""
+    best = {}
+    for b in blocks(d):
+        if b["calc"] == b["stored"] and b["id"] in (0, 1) and (b["id"] not in best or b["counter"] > best[b["id"]]["counter"]):
+            best[b["id"]] = b
+    return sorted((b["start"], b["start"] + b["size"]) for b in best.values())
+
+
 def list_pkm(path, species_max, everything):
     d = open(path, "rb").read()
     h = current_half(d)
-    lo, hi = (0, len(d)) if everything else (h * 0x40000, h * 0x40000 + 0x40000)
-    return d, h, scan(d, species_max, lo, hi)
+    if everything:
+        return d, h, scan(d, species_max, 0, len(d))
+    rs = current_ranges(d)
+    if rs:
+        return d, h, [r for lo, hi in rs for r in scan(d, species_max, lo, hi)]
+    return d, h, scan(d, species_max, h * 0x40000, h * 0x40000 + 0x40000)
 
 
 def cmd_list(path, species_max, everything):

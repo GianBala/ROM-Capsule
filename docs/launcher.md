@@ -15,6 +15,13 @@ O launcher é o programa com janela que transforma a sua ROM num executável ind
    pastas na nuvem). "Explorar arquivos" abre a pasta dos saves e das configurações. No caminho padrão o executável fica em outra pasta, e então aparece também "Abrir a pasta do executável"; na pasta escolhida é tudo uma pasta só, e o primeiro botão já a abre.
 4. **Passo 3, atalhos:** área de trabalho e menu, se quiser.
 5. **Criar build**, depois **Jogar** no perfil escolhido (1 a 4; as teclas 1 a 4 também valem). Um perfil aberto numa janela fica desabilitado.
+6. **Passo 4, com outro jogo** (só nos cinco jogos de DS de geração 4: Diamond, Pearl, Platinum, HeartGold e SoulSilver; ver [conexao-entre-janelas.md](conexao-entre-janelas.md)):
+   - **Cartucho de GBA (Pal Park):** o botão `< Nenhum >` passa por "Nenhum" e pelos jogos de GBA que já têm build pronta (Ruby, Sapphire, Emerald, FireRed e LeafGreen). Com um escolhido, **Jogar** abre o DS com
+     `--slot2 <executável do jogo de GBA> --slot2-offset N --slot2-size M --slot2-save <save>`: a ROM do GBA é lida de dentro do executável dele (o trailer diz onde ela está) e o save do cartucho é o
+     **save de verdade do jogo de GBA**, o do perfil que está escolhido nele, com a mesma trava que o impede de abrir junto com o DS. Se o jogo de GBA está aberto, ou se a build dele sumiu, o launcher recusa e diz o motivo; sem save no perfil
+     escolhido do GBA, avisa para abrir o jogo de GBA e salvar antes. O Pal Park grava nesse save: os 6 migrados saem dele. A escolha fica no `launcher.ini` (`cartucho_gba`); o cartucho do launcher vale mais que o `slot2` do menu do jogo.
+   - **Receber Poké Transfer:** abre o jogo com `--perfil N --link --receber-download` (o perfil escolhido, o sem fio local ligado): ele baixa o programa que o Black, o White, o Black 2 ou o White 2 distribui e o roda com o seu save. No jogo de
+     geração 5, abra o menu (Esc), ligue o "Sem fio local" e fale com o cientista no Laboratório do Poké Transfer até a tela do Download Play. Os dois jogos podem estar no perfil 1 (o receptor procura o ponto de encontro da geração 5 sozinho e tem endereço próprio).
 
 Atalhos do teclado: Ctrl+O escolhe a ROM, Ctrl+B cria a build, Ctrl+F busca, Tab e setas navegam, Esc fecha. O menu (canto superior direito)
 tem o idioma (inglês ou português do Brasil), a opção de minimizar o launcher enquanto o jogo roda e o acesso ao `launcher.ini`. **Sobre** (rodapé)
@@ -51,7 +58,7 @@ make -j6 stubs-windows        # (ou stubs-linux) os motores dos 20 jogos
 make launcher-windows         # build/launcher/RomCapsuleLauncher.exe
 make launcher-appimage        # no contêiner de launcher/docker
 make launcher-test            # o núcleo
-make launcher-ui-test         # a interface sem janela, com ROMs sintéticas e entrada sintética
+make launcher-ui-test         # a interface sem janela, com ROMs sintéticas (inclusive de DS) e entrada sintética: 158 verificações, entre elas o passo 4
 make launcher-ui-shots        # as capturas de cada estado (PKN_SHOTS_LANG=en para inglês)
 ```
 

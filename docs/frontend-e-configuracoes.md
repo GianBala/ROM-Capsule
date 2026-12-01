@@ -76,6 +76,8 @@ janela estreita, **rola** a lista (com setas no canto) quando ela não cabe na a
 | Tela e imagem | abre a tela "Tela e imagem" (abaixo) |
 | Data e hora | só nos jogos com relógio (da segunda geração em diante): ver [data-e-hora.md](data-e-hora.md) |
 | Cabo link (Game Boy, Color e GBA) | liga ou desliga a conexão com outra janela (ver [conexao-entre-janelas.md](conexao-entre-janelas.md)) |
+| Cartucho de GBA (DS) | escolhe o cartucho de GBA do slot 2 (Pal Park): esquerda e direita (ou Enter) passam por "Nenhum" e pelos `.gba` da pasta (a `slot2_dir` do arquivo de configurações ou, sem ela, a pasta `GameBoyAdvance` ao lado da pasta da ROM do DS); **cada passo grava a escolha em `slot2` e reinicia o jogo**, porque o jogo só vê o cartucho quando liga; o save do cartucho é `slot2-<nome do .gba>.sav` na pasta do save do DS (com a trava e a cópia `.bak` de `--slot2-save`); sem nenhum `.gba` na pasta, só avisa |
+| Receber Poké Transfer (DS) | liga ou desliga, **só nesta sessão**, o modo em que esta janela é o outro aparelho do Poké Transfer (`--receber-download`): reinicia o jogo, que não roda: o cliente do Download Play baixa o programa filho do jogo de geração 5 e roda o programa baixado com o cartão do jogo desta janela; precisa do "Sem fio local" ligado (senão o menu avisa e não liga); procura o distribuidor no ponto de encontro da geração 5 e tem endereço próprio, então pode estar no mesmo perfil dele; desligar reinicia o jogo de novo |
 | Remapear teclado / controle | uma ação por linha; Enter captura a próxima tecla ou botão |
 | Restaurar padrões | volta tudo (inclusive o relógio) ao padrão |
 | Reiniciar o jogo | liga o jogo de novo sem fechar a janela, como desligar e ligar o aparelho com o mesmo cartucho e o mesmo save: grava o save que já estava no disco, solta a conexão com outra janela, libera o motor, carrega tudo de novo e refaz o relógio e a conexão do menu. **O que não foi salvo dentro do jogo se perde**, como no aparelho (a frase do rodapé avisa). Fica logo acima de "Sair do jogo"; não aparece no 3DS |
@@ -173,6 +175,8 @@ com o nome da pasta de dados.
 | `turbo_mode` | `hold` ou `toggle` | todos |
 | `volume` | 0 a 100 | todos |
 | `link` | `on` ou `off` | Game Boy, Color, GBA |
+| `slot2` | caminho do `.gba` do cartucho de GBA do slot 2 (vazio ou ausente: nenhum); um caminho que não cabe em 399 caracteres é ignorado, nunca cortado | DS |
+| `slot2_dir` | a pasta onde o menu procura os `.gba` (ausente: a pasta `GameBoyAdvance` ao lado da pasta da ROM do DS) | DS |
 | `clock` | `pc` ou `set` | todos (só tem efeito onde há relógio) |
 | `clock_offset` | segundos somados ao relógio do PC (só vale com `clock=set`) | todos |
 | `layout` | `vertical`, `horizontal` ou `large` | DS, 3DS |
@@ -200,6 +204,8 @@ para fora de 2000–2099 volta para o relógio do PC. O fuzz do arquivo (`make f
 ```
 <binário> ROM [--scale N] [--save ARQUIVO] [--config ARQUIVO] [--perfil N|auto] [--clock AAAA-MM-DDTHH:MM]
           [--link | --no-link] [--link-sock CAMINHO] [--vsync | --no-vsync] [--speed N|max]
+          [--slot2 CAMINHO.gba [--slot2-save ARQUIVO] [--slot2-offset N --slot2-size M]]
+          [--receber-download]
 <binário> ROM --headless --frames N [--press QUADRO:BOTÃO[:DURAÇÃO]]... [--shot QUADRO:ARQUIVO.ppm]... [--touch QUADRO:X:Y[:DURAÇÃO]]...
 ```
 
@@ -213,6 +219,9 @@ para fora de 2000–2099 volta para o relógio do PC. O fuzz do arquivo (`make f
 | `--vsync`, `--no-vsync` | liga ou desliga o vsync só nesta sessão (valem mais que o arquivo) |
 | `--speed N` ou `--speed max` | roda sempre na velocidade N (0,05 a 1000) ou o mais rápido possível, só nesta sessão, como um turbo que não desliga (serve para medir) |
 | `--link`, `--no-link` | liga ou desliga a conexão com outra janela (valem mais que o arquivo); `--link-sock` troca o ponto de encontro (testes) |
+| `--receber-download` | (DS, exige `--link`) esta janela é o outro aparelho do Poké Transfer: em vez de rodar o jogo, faz o papel do Download Play (baixa o programa filho do jogo de geração 5 que está distribuindo) e depois roda o programa baixado, com o cartão do jogo desta janela no slot 1; o item "Receber Poké Transfer" do menu faz o mesmo sem linha de comando (só na sessão: não vai para o arquivo de configurações) |
+| `--slot2 CAMINHO.gba`, `--slot2-save ARQUIVO` | (DS) põe um cartucho de GBA no slot 2, para o Pal Park; o save é a Flash de 128 KiB (131.072 bytes) com trava (`ARQUIVO.lock`, a mesma do jogo de GBA, então o DS e o GBA nunca abrem o mesmo save juntos) e gravação atômica quando a Flash assenta e ao sair; antes da primeira gravação o original é copiado para `ARQUIVO.bak`; sem `--slot2-save` a Flash começa apagada e nada vai para o disco; `--slot2-offset N --slot2-size M` dizem onde a ROM está num executável de GBA com ela embutida; o reinício do jogo refaz o cartucho |
+| `--show` | (DS; só com `--headless --remote`) abre uma janela só para ver o piloto de teste trabalhando: desenha todos os quadros no tempo real (`POKE_SHOW_SPEED=N` muda a velocidade) e ignora teclado e mouse |
 | `--headless --frames N` | roda N quadros sem janela e sem som (os testes e as capturas usam este modo) |
 | `--restart QUADRO` | (Game Boy, Color, GBA e DS; só com `--headless` e sem `--link`) reinicia o jogo nesse quadro com a mesma rotina do item "Reiniciar o jogo" do menu; `common/scripts/reiniciar.sh` confere que o jogo volta como numa execução nova |
 | `--press QUADRO:BOTÃO[:DURAÇÃO]` | aperta um botão (`up`, `down`, `left`, `right`, `a`, `b`, `start`, `select`, `l`, `r`, `x`, `y`, conforme o aparelho) no quadro indicado, por DURAÇÃO quadros (padrão 5); vale também na janela, por quadro do jogo e não por relógio (serve para testar o turbo, o som e o salvamento) |

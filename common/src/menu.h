@@ -7,6 +7,9 @@ enum { MI_RESUME, MI_VOLUME, MI_TURBO, MI_VIDEO,
 #if HAS_LINK
        MI_LINK,
 #endif
+#if HAS_SLOT2
+       MI_SLOT2, MI_DLRX,
+#endif
        MI_KEYS, MI_PAD, MI_RESET, MI_RESTART, MI_QUIT, MI_COUNT };
 /* itens da tela "Turbo" */
 enum { TI_SPEED, TI_MODE, TI_AUDIO, TI_BACK, TI_COUNT };
@@ -17,9 +20,12 @@ enum {
 #endif
   VI_SCALE, VI_FILTER, VI_VSYNC, VI_MENU_SIZE, VI_BACK, VI_COUNT };
 typedef enum { SCR_MAIN, SCR_KEYS, SCR_PAD, SCR_CLOCK, SCR_VIDEO, SCR_TURBO } Screen;
-typedef enum { MR_NONE, MR_RESUME, MR_QUIT, MR_RESTART, MR_CLOCK,
+typedef enum { MR_NONE, MR_RESUME, MR_QUIT, MR_RESTART, MR_CLOCK
 #if HAS_LINK
-               MR_LINK
+               , MR_LINK
+#endif
+#if HAS_SLOT2
+               , MR_SLOT2, MR_DLRX
 #endif
 } MenuResult; /* MR_CLOCK: o relógio do console mudou (Settings.clock); o jogo precisa saber. MR_RESTART: "Reiniciar o jogo": quem abriu o menu liga o aparelho de novo sem fechar a janela */
 /* Item "Data e hora": escondido (jogos da 1ª geração), ativo, ou aparece mas sem efeito (o cartucho não tem relógio). */
@@ -39,6 +45,12 @@ typedef struct {
 #if HAS_LINK
   bool link_visible;        /* item da conexão com outro jogo (some nos testes e no modo sem janela) */
   const char *link_label;   /* nome do item: "Cabo link" ou "Comunicação local" */
+#endif
+#if HAS_SLOT2
+  bool slot2_visible;       /* itens do cartucho de GBA e do Poké Transfer (some nos testes e no modo sem janela) */
+  const char *const *slot2_names; /* os cartuchos de GBA que o menu oferece (nomes para mostrar; quem abre o menu preenche antes de menu_open) */
+  int slot2_n;              /* quantos */
+  int slot2_cur;            /* o escolhido: de 0 a slot2_n - 1, ou -1 = nenhum; MR_SLOT2 diz que mudou, e quem abriu o menu põe o caminho em Settings.slot2 e reinicia o jogo */
 #endif
   const char *clock_note;   /* dica da tela de data e hora, específica do jogo (NULL = sem dica) */
   bool draft_set;           /* rascunho da tela de data e hora: horário específico (true) ou relógio do PC */

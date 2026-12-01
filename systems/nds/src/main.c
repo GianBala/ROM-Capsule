@@ -1,4 +1,5 @@
 #include <SDL.h>
+#include <dirent.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -416,6 +417,103 @@ static void clock_engine_apply(NDS *g, const ClockCfg *old, const ClockCfg *now)
 
 RomRange g_rom_range; /* --rom-offset e --rom-size: a ROM é essa faixa do arquivo dado (o executável com a ROM embutida) */
 
+/* ---- cartucho de GBA e Poké Transfer pelo menu (D5 do plano da conexão do DS) ----
+ * "Cartucho de GBA" passa pelos .gba da pasta (Settings.slot2_dir, ou a "GameBoyAdvance" ao lado da pasta da ROM) e pelo "Nenhum"; cada passo grava o escolhido em Settings.slot2 e reinicia o jogo,
+ * porque o jogo só vê o cartucho quando liga. O save do cartucho é "slot2-<nome do .gba>.sav", na pasta do save do DS (--slot2-save manda mais). "Receber Poké Transfer" liga o modo de
+ * recepção do Download Play (dlplay.c) só nesta sessão e também reinicia; precisa do "Sem fio local" ligado. */
+#define SLOT2_MAX 48
+static char g_s2_path[SLOT2_MAX][SLOT2_PATH_MAX]; /* os .gba que o menu oferece: caminho inteiro... */
+static char g_s2_label[SLOT2_MAX][64];            /* ...e o nome para mostrar (sem a pasta nem o .gba) */
+static const char *g_s2_names[SLOT2_MAX];
+static char g_s2_sav_buf[SLOT2_PATH_MAX + 40];
+
+static const char *path_base(const char *p) {
+  const char *a = strrchr(p, '/'), *b = strrchr(p, '\\'), *s = a > b ? a : b;
+  return s ? s + 1 : p;
+}
+
+static bool ends_gba(const char *n) {
+  size_t l = strlen(n);
+  return l > 4 && (n[l - 4] == '.') && (n[l - 3] | 32) == 'g' && (n[l - 2] | 32) == 'b' && (n[l - 1] | 32) == 'a';
+}
+
+static int ci_cmp(const char *a, const char *b) {
+  for (; *a && *b; a++, b++) { int d = ((*a | 32) - (*b | 32)); if (d) return d; }
+  return (unsigned char)*a - (unsigned char)*b;
+}
+
+static void s2_label_of(const char *path, char *out, size_t n) { /* o nome do arquivo sem a extensão, cortado se não couber */
+  const char *b = path_base(path);
+  size_t l = strlen(b);
+  if (l > 4) l -= 4;
+  if (l >= n) l = n - 1;
+  memcpy(out, b, l);
+  out[l] = 0;
+}
+
+/* A pasta onde procurar: a das configurações, ou "<pasta da ROM>/../GameBoyAdvance". */
+static void s2_dir_for(const Settings *cfg, const char *rom, char *out, size_t n) {
+  if (cfg->slot2_dir[0]) { snprintf(out, n, "%s", cfg->slot2_dir); return; }
+  snprintf(out, n, "%s", rom);
+  char *cut = (char *)path_base(out);
+  if (cut > out) cut[-1] = 0; else out[0] = 0;
+  size_t l = strlen(out);
+  snprintf(out + l, n - l, "%s../GameBoyAdvance", l ? "/" : "");
+}
+
+/* Enche a lista do menu: os .gba da pasta em ordem alfabética (mais o do arquivo de configurações, se ficar de fora), e marca o que está em uso. */
+static void slot2_refresh(Menu *m, const Settings *cfg, const char *rom) {
+  int n = 0;
+  char dir[SLOT2_PATH_MAX];
+  s2_dir_for(cfg, rom, dir, sizeof dir);
+  DIR *d = opendir(dir);
+  if (d) {
+    struct dirent *e;
+    while (n < SLOT2_MAX && (e = readdir(d))) {
+      size_t ld = strlen(dir), le = strlen(e->d_name);
+      if (!ends_gba(e->d_name) || ld + 1 + le >= SLOT2_PATH_MAX) continue;
+      memcpy(g_s2_path[n], dir, ld);
+      g_s2_path[n][ld] = '/';
+      memcpy(g_s2_path[n] + ld + 1, e->d_name, le + 1);
+      n++;
+    }
+    closedir(d);
+  }
+  if (cfg->slot2[0]) { /* o que está em uso fica na lista mesmo vindo de outra pasta */
+    int k = 0;
+    while (k < n && strcmp(g_s2_path[k], cfg->slot2)) k++;
+    if (k == n && n < SLOT2_MAX) { snprintf(g_s2_path[n], SLOT2_PATH_MAX, "%s", cfg->slot2); n++; }
+  }
+  for (int i = 1; i < n; i++) { /* inserção, por nome sem diferenciar maiúsculas */
+    char t[SLOT2_PATH_MAX]; snprintf(t, sizeof t, "%s", g_s2_path[i]);
+    int j = i;
+    while (j > 0 && ci_cmp(path_base(g_s2_path[j - 1]), path_base(t)) > 0) { memcpy(g_s2_path[j], g_s2_path[j - 1], SLOT2_PATH_MAX); j--; }
+    memcpy(g_s2_path[j], t, sizeof t);
+  }
+  m->slot2_cur = -1;
+  for (int i = 0; i < n; i++) {
+    s2_label_of(g_s2_path[i], g_s2_label[i], sizeof g_s2_label[i]);
+    g_s2_names[i] = g_s2_label[i];
+    if (cfg->slot2[0] && !strcmp(g_s2_path[i], cfg->slot2)) m->slot2_cur = i;
+  }
+  m->slot2_names = g_s2_names;
+  m->slot2_n = n;
+}
+
+/* Põe o cartucho das configurações no lugar do --slot2 (ou tira o cartucho); ds_sav = o save do DS, ao lado de quem fica o do cartucho. */
+static void slot2_apply(const Settings *cfg, const char *ds_sav) {
+  g_slot2_off = g_slot2_size = 0;
+  if (!cfg->slot2[0]) { g_slot2_rom = g_slot2_sav = NULL; return; }
+  g_slot2_rom = cfg->slot2;
+  char stem[64], dir[SLOT2_PATH_MAX];
+  s2_label_of(cfg->slot2, stem, sizeof stem);
+  snprintf(dir, sizeof dir, "%s", ds_sav ? ds_sav : "");
+  char *cut = (char *)path_base(dir);
+  if (cut > dir) cut[-1] = 0; else dir[0] = 0;
+  snprintf(g_s2_sav_buf, sizeof g_s2_sav_buf, "%s%sslot2-%s.sav", dir, dir[0] ? "/" : "", stem);
+  g_slot2_sav = g_s2_sav_buf;
+}
+
 /* Liga o aparelho de novo com o mesmo cartão e o mesmo save: o item "Reiniciar o jogo" do menu e o reset do próprio jogo (L+R+Start+Select, o SoftReset do BIOS). Grava, libera o motor e carrega de novo,
  * e refaz o relógio. false = não carregou de novo: o motor ficou como depois de uma carga que falhou (sem nada a liberar), então quem chamou encerra sem tocar nele (g_dead). */
 static bool restart_machine(NDS *g, const char *rom, const char *sav, ClockCfg *applied, const ClockCfg *want) {
@@ -492,6 +590,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
   if (cfg_path) settings_load(&cfg, cfg_path);
   g_link_want = cfg.link;
   if (g_link_cli < 0 && cfg.link && !g->link.enabled) dslink_enable(&g->link, true); /* o arquivo de configurações pede a conexão ligada */
+  cfg.dl_receive = g_dl_receive; /* --receber-download já deixou o motor em recepção; o menu mostra "Ligado" */
   ClockCfg applied = cfg.clock; /* o relógio que o motor está usando */
   if (g_clock_cli) { /* --clock vale só nesta sessão: o arquivo continua com o que estava */
     cfg.clock_keep = cfg.clock;
@@ -531,8 +630,13 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
   menu.restart_visible = true;
   menu.link_visible = true;
   menu.link_label = "Sem fio local";
+  menu.slot2_visible = true;
   menu.clock_note = clock_menu_note();
   if (!menu_ok) fprintf(stderr, "menu desativado: %s\n", SDL_GetError());
+  if (!g_slot2_rom && cfg.slot2[0] && !g_dl_receive) { /* o arquivo de configurações guarda um cartucho de GBA e a linha de comando não mandou outro: liga o aparelho de novo com ele */
+    slot2_apply(&cfg, sav);
+    if (!restart_machine(g, rom, sav, &applied, &cfg.clock)) return 1;
+  }
 
   bool running = true, in_menu = false, turbo_on = false, turbo_was_down = false, kb_turbo = false;
   uint16_t kb = 0, blocked = 0; /* blocked: botões do controle que estavam apertados ao sair do menu, ignorados até soltar */
@@ -575,11 +679,22 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
         if (cfg.layout != last_layout || cfg.swap != last_swap) { apply_size(win, cfg.layout, cfg.swap, auto_scale(cfg.layout, cfg.swap)); last_layout = cfg.layout; last_swap = cfg.swap; }
         if (r == MR_CLOCK) { clock_engine_apply(g, &applied, &cfg.clock); applied = cfg.clock; }
         if (r == MR_LINK) { g_link_want = cfg.link; dslink_enable(&g->link, g_link_cli >= 0 ? g_link_cli == 1 : cfg.link); }   /* o item "Sem fio local" liga ou desliga; --link/--no-link mandam mais que o menu */
+        if (r == MR_SLOT2) { /* trocou o cartucho de GBA: grava a escolha e liga o aparelho de novo com ele */
+          snprintf(cfg.slot2, sizeof cfg.slot2, "%s", menu.slot2_cur >= 0 ? g_s2_path[menu.slot2_cur] : "");
+          if (cfg_path) settings_save(&cfg, cfg_path);
+          slot2_apply(&cfg, sav);
+          r = MR_RESTART;
+        }
+        if (r == MR_DLRX) { /* Receber Poké Transfer: precisa da conexão ligada; reinicia para entrar (ou sair) do modo de recepção */
+          if (cfg.dl_receive && !g->link.enabled) { cfg.dl_receive = false; snprintf(menu.msg, sizeof menu.msg, "Ligue o Sem fio local antes"); r = MR_NONE; }
+          else { g_dl_receive = cfg.dl_receive; r = MR_RESTART; }   /* link_setup, no reinício, usa o ponto de encontro de quem recebe (nds5) ou o do jogo (nds4) */
+        }
         if (r == MR_QUIT) running = false;
         if (r == MR_RESTART) {
           if (!restart_machine(g, rom, sav, &applied, &cfg.clock)) running = false;
           else {
             bool dummy;
+            if (cfg.dl_receive) nds_dl_start(g); /* o modo de recepção vale para cada reinício enquanto estiver ligado */
             in_menu = false;
             kb = 0; kb_turbo = false; turbo_on = false; turbo_was_down = false; pen_release(&pen); dirty_frames = 0;
             blocked = pad_poll(&cfg, &dummy);
@@ -599,6 +714,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
         if (!menu_ok) { running = false; continue; }
         in_menu = true;
         menu_open(&menu);
+        slot2_refresh(&menu, &cfg, rom);
         if (g->link.enabled) dslink_set_paused(&g->link, true, (uint64_t)g->now);
         nds_set_keys(g, 0);
         nds_set_touch(g, false, 0, 0);

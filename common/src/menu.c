@@ -186,6 +186,9 @@ static bool item_visible(const Menu *m, int item) {
 #if HAS_LINK
   if (item == MI_LINK && !m->link_visible) return false;
 #endif
+#if HAS_SLOT2
+  if ((item == MI_SLOT2 || item == MI_DLRX) && !m->slot2_visible) return false;
+#endif
   return true;
 }
 
@@ -223,6 +226,15 @@ static int row_of_item(const Menu *m, int item) {
 
 static int cycle(int v, int dir, int count) { return (v + dir + count) % count; }
 
+#if HAS_SLOT2
+/* Passa ao cartucho de GBA seguinte (dir = +1) ou anterior (-1), com "Nenhum" na volta. MR_SLOT2 se mudou; sem nenhum cartucho para escolher, só avisa. */
+static MenuResult slot2_step(Menu *m, int dir) {
+  if (m->slot2_n <= 0) { snprintf(m->msg, sizeof m->msg, "Nenhum cartucho de GBA (.gba) na pasta"); return MR_NONE; }
+  m->slot2_cur = cycle(m->slot2_cur + 1, dir, m->slot2_n + 1) - 1;
+  return MR_SLOT2;
+}
+#endif
+
 /* O item aceita esquerda e direita? (o mouse usa isso: clicar na metade esquerda diminui, na direita aumenta) */
 static bool adjustable(const Menu *m, int item) {
   switch (m->scr) {
@@ -230,6 +242,9 @@ static bool adjustable(const Menu *m, int item) {
     return item == MI_VOLUME
 #if HAS_LINK
            || item == MI_LINK
+#endif
+#if HAS_SLOT2
+           || item == MI_SLOT2 || item == MI_DLRX
 #endif
         ;
   case SCR_VIDEO: return item != VI_BACK;
@@ -330,6 +345,10 @@ static MenuResult nav_apply(Menu *m, Settings *s, Nav n, const char *cfg_path, b
 #if HAS_LINK
     else if (m->sel == MI_LINK) { s->link = !s->link; save(s, cfg_path); return MR_LINK; }
 #endif
+#if HAS_SLOT2
+    else if (m->sel == MI_SLOT2) return slot2_step(m, dir);
+    else if (m->sel == MI_DLRX) { s->dl_receive = !s->dl_receive; return MR_DLRX; }
+#endif
     break;
   }
   case NAV_OK:
@@ -339,6 +358,10 @@ static MenuResult nav_apply(Menu *m, Settings *s, Nav n, const char *cfg_path, b
     case MI_VIDEO: m->scr = SCR_VIDEO; m->sel = 0; m->scroll = 0; break;
 #if HAS_LINK
     case MI_LINK: s->link = !s->link; save(s, cfg_path); return MR_LINK;
+#endif
+#if HAS_SLOT2
+    case MI_SLOT2: return slot2_step(m, 1);
+    case MI_DLRX: s->dl_receive = !s->dl_receive; return MR_DLRX;
 #endif
     case MI_CLOCK:
       if (m->clock_mode == CLOCK_NONE) snprintf(m->msg, sizeof m->msg, "Este cartucho n\xc3\xa3o tem rel\xc3\xb3gio");
@@ -399,6 +422,9 @@ MenuResult menu_event(Menu *m, Settings *s, const SDL_Event *e, const char *cfg_
 
 MenuResult menu_update(Menu *m, Settings *s, Uint32 now, const char *cfg_path, bool pad_connected) {
   if (!m->held || m->capturing) return MR_NONE;
+#if HAS_SLOT2
+  if (m->scr == SCR_MAIN && (m->sel == MI_SLOT2 || m->sel == MI_DLRX) && (m->held == NAV_LEFT || m->held == NAV_RIGHT)) return MR_NONE; /* cada passo reinicia o jogo: segurar não repete */
+#endif
   if (now - m->held_since < REPEAT_DELAY || now - m->held_last < REPEAT_EVERY) return MR_NONE;
   m->held_last = now;
   return nav_apply(m, s, (Nav)m->held, cfg_path, pad_connected);
@@ -545,6 +571,9 @@ static int build_rows(const Menu *m, const Settings *s, Row *rows) {
 #if HAS_LINK
           [MI_LINK] = "Cabo link",
 #endif
+#if HAS_SLOT2
+          [MI_SLOT2] = "Cartucho de GBA", [MI_DLRX] = "Receber Pok\xc3\xa9 Transfer",
+#endif
           [MI_KEYS] = "Remapear teclado", [MI_PAD] = "Remapear controle", [MI_RESET] = "Restaurar padr\xc3\xb5" "es", [MI_RESTART] = "Reiniciar o jogo", [MI_QUIT] = "Sair do jogo"};
 #if HAS_LINK
       snprintf(r->label, sizeof r->label, "%s", item == MI_LINK && m->link_label ? m->link_label : L[item]);
@@ -559,6 +588,13 @@ static int build_rows(const Menu *m, const Settings *s, Row *rows) {
       if (item == MI_CLOCK) { if (m->clock_mode == CLOCK_NONE) { snprintf(r->value, sizeof r->value, "(sem rel\xc3\xb3gio)"); r->dim = true; } else snprintf(r->value, sizeof r->value, s->clock.set ? "Hor\xc3\xa1rio espec" "\xc3\xad" "fico" : "Igual ao PC"); }
 #if HAS_LINK
       if (item == MI_LINK) snprintf(r->value, sizeof r->value, s->link ? "< Ligado >" : "< Desligado >");
+#endif
+#if HAS_SLOT2
+      if (item == MI_SLOT2) {
+        if (m->slot2_cur >= 0 && m->slot2_cur < m->slot2_n) snprintf(r->value, sizeof r->value, "< %s >", m->slot2_names[m->slot2_cur]);
+        else snprintf(r->value, sizeof r->value, "< Nenhum >");
+      }
+      if (item == MI_DLRX) snprintf(r->value, sizeof r->value, s->dl_receive ? "< Ligado >" : "< Desligado >");
 #endif
     } else {
       snprintf(r->label, sizeof r->label, "%s", act_name(i));
@@ -576,6 +612,10 @@ static const char *item_help(const Menu *m) {
     case MI_TURBO: return "Velocidade, modo e som do turbo e da c\xc3\xa2mera lenta";
     case MI_VIDEO: return "Disposi\xc3\xa7\xc3\xa3o, escala, filtro, vsync e tamanho do menu";
     case MI_RESTART: return "Liga o jogo de novo; o que n\xc3\xa3o foi salvo se perde";
+#if HAS_SLOT2
+    case MI_SLOT2: return "Cartucho de GBA no slot 2 (Pal Park); reinicia o jogo";
+    case MI_DLRX: return "Esta janela recebe o Pok\xc3\xa9 Transfer pelo sem fio local; reinicia o jogo";
+#endif
     default: return NULL;
     }
   }

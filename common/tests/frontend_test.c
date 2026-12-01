@@ -579,6 +579,36 @@ static void test_settings(void) {
   settings_defaults(&l);
   settings_load(&l, CFG);
   CHECK(l.scale == d.scale && l.filter == d.filter, "sem as linhas, ficam os padrões");
+#if HAS_SLOT2
+  CHECK(!d.slot2[0] && !d.slot2_dir[0] && !d.dl_receive, "padrões do slot 2: sem cartucho, sem pasta, sem recepção do Poké Transfer");
+  s = d;
+  snprintf(s.slot2, sizeof s.slot2, "%s", "E:/GBA/Pokemon - Emerald Version.gba");
+  snprintf(s.slot2_dir, sizeof s.slot2_dir, "%s", "E:/GBA");
+  s.dl_receive = true;
+  CHECK(settings_save(&s, CFG), "grava com o cartucho de GBA e a recepção ligada");
+  settings_defaults(&l);
+  CHECK(settings_load(&l, CFG) && !strcmp(l.slot2, "E:/GBA/Pokemon - Emerald Version.gba") && !strcmp(l.slot2_dir, "E:/GBA"), "o cartucho e a pasta (com espaços no caminho) voltam do arquivo");
+  CHECK(!l.dl_receive, "a recepção do Poké Transfer NÃO vai para o arquivo (a janela voltaria sem jogo, esperando um distribuidor)");
+  { FILE *f = fopen(CFG, "r"); char all[2048] = {0}; size_t n = f ? fread(all, 1, sizeof all - 1, f) : 0; if (f) fclose(f); all[n] = 0; CHECK(!strstr(all, "dl_receive") && !strstr(all, "receber"), "...nem o nome da opção aparece no arquivo"); }
+  s.slot2[0] = s.slot2_dir[0] = 0;
+  CHECK(settings_save(&s, CFG), "grava sem cartucho");
+  { FILE *f = fopen(CFG, "r"); char all[2048] = {0}; size_t n = f ? fread(all, 1, sizeof all - 1, f) : 0; if (f) fclose(f); all[n] = 0; CHECK(!strstr(all, "slot2"), "sem cartucho nem pasta, o arquivo não tem as linhas"); }
+  { char big[SLOT2_PATH_MAX + 64], txt[SLOT2_PATH_MAX + 128]; memset(big, 'a', sizeof big); big[sizeof big - 1] = 0;
+    snprintf(txt, sizeof txt, "slot2=%s\nvolume=40\n", big); write_cfg(txt);
+    settings_defaults(&l); settings_load(&l, CFG);
+    CHECK(!l.slot2[0] && l.volume == 40, "um caminho maior que o buffer é ignorado, nunca cortado, e as linhas seguintes valem"); }
+  { char just[SLOT2_PATH_MAX], txt[SLOT2_PATH_MAX + 32]; memset(just, 'b', sizeof just); just[sizeof just - 1] = 0;
+    snprintf(txt, sizeof txt, "slot2=%s\n", just); write_cfg(txt);
+    settings_defaults(&l); settings_load(&l, CFG);
+    CHECK(strlen(l.slot2) == SLOT2_PATH_MAX - 1, "um caminho que cabe por um byte é lido inteiro"); }
+  { char exato[SLOT2_PATH_MAX + 1], txt[2 * SLOT2_PATH_MAX + 64]; memset(exato, 'c', SLOT2_PATH_MAX); exato[SLOT2_PATH_MAX] = 0;
+    snprintf(txt, sizeof txt, "slot2=%s\nslot2_dir=%s\n", exato, exato); write_cfg(txt);
+    settings_defaults(&l); settings_load(&l, CFG);
+    CHECK(!l.slot2[0] && !l.slot2_dir[0], "um caminho com o tamanho exato do buffer (sem lugar para o fim do texto) é ignorado nos dois campos"); }
+  write_cfg("slot2_dir=E:/GBA\n");
+  settings_defaults(&l); settings_load(&l, CFG);
+  CHECK(!l.slot2[0] && !strcmp(l.slot2_dir, "E:/GBA"), "só a pasta no arquivo: a pasta vale e continua sem cartucho");
+#endif
   remove(CFG);
 }
 
@@ -620,6 +650,9 @@ static void test_menu(void) {
 #if HAS_LINK
   m.link_visible = true;
   m.link_label = "Cabo link";
+#endif
+#if HAS_SLOT2
+  m.slot2_visible = true;
 #endif
   menu_open(&m);
   int rows_main = 0;
@@ -670,6 +703,9 @@ static void test_menu(void) {
     m.link_visible = true;
     m.link_label = "Cabo link";
 #endif
+#if HAS_SLOT2
+    m.slot2_visible = true;
+#endif
     for (int scr = 0; scr < 6; scr++) {
       for (int size = 0; size < MENU_SIZE_COUNT; size++) {
         s.menu_size = size;
@@ -704,6 +740,9 @@ static void test_menu(void) {
 #if HAS_LINK
   m.link_visible = true;
   m.link_label = "Cabo link";
+#endif
+#if HAS_SLOT2
+  m.slot2_visible = true;
 #endif
   settings_defaults(&s);
 
@@ -805,6 +844,60 @@ static void test_menu(void) {
   CHECK(m.held != 0, "o analógico no centro não corta a repetição do d-pad que está segurado");
   menu_open(&m);
   CHECK(m.held == 0, "abrir o menu zera a repetição");
+#if HAS_SLOT2
+  {
+    /* cartucho de GBA e Poké Transfer (D5): itens escondidos sem o frontend, o ciclo por "Nenhum" e pelos .gba, a recepção e que segurar o botão não repete */
+    static const char *const nomes[] = {"Pokemon - Emerald Version", "Pokemon - Ruby Version"};
+    settings_defaults(&s);
+    m.slot2_visible = false;
+    menu_open(&m);
+    int vis = 0, achou = 0;
+    for (int i = 0; i < MI_COUNT; i++) { ev(&m, &s, key(SDL_SCANCODE_DOWN)); vis += m.sel == MI_SLOT2 || m.sel == MI_DLRX; }
+    CHECK(vis == 0, "sem o frontend ligar os itens do slot 2, 'Cartucho de GBA' e 'Receber Poké Transfer' nem aparecem");
+    m.slot2_visible = true;
+    m.slot2_names = nomes; m.slot2_n = 2; m.slot2_cur = -1;
+    menu_open(&m);
+    for (int i = 0; i < MI_COUNT * 2; i++) { ev(&m, &s, key(SDL_SCANCODE_DOWN)); achou += m.sel == MI_SLOT2; }
+    CHECK(achou == 2, "ligados, aparecem uma vez por volta do menu");
+    menu_open(&m);
+    for (int g = 0; m.sel != MI_SLOT2 && g < MI_COUNT; g++) ev(&m, &s, key(SDL_SCANCODE_DOWN));
+    CHECK(m.sel == MI_SLOT2 && MI_SLOT2 + 1 == MI_DLRX, "'Cartucho de GBA' e, logo abaixo, 'Receber Poké Transfer'");
+    CHECK(ev(&m, &s, key(SDL_SCANCODE_RIGHT)) == MR_SLOT2 && m.slot2_cur == 0, "direita: de 'Nenhum' para o primeiro cartucho (MR_SLOT2: o frontend grava e reinicia)");
+    CHECK(ev(&m, &s, key(SDL_SCANCODE_RIGHT)) == MR_SLOT2 && m.slot2_cur == 1, "...para o segundo");
+    CHECK(ev(&m, &s, key(SDL_SCANCODE_RIGHT)) == MR_SLOT2 && m.slot2_cur == -1, "...e do último volta para 'Nenhum'");
+    CHECK(ev(&m, &s, key(SDL_SCANCODE_LEFT)) == MR_SLOT2 && m.slot2_cur == 1, "esquerda: de 'Nenhum' para o último");
+    CHECK(ev(&m, &s, key(SDL_SCANCODE_LEFT)) == MR_SLOT2 && m.slot2_cur == 0, "...e para o anterior");
+    CHECK(ev(&m, &s, key(SDL_SCANCODE_RETURN)) == MR_SLOT2 && m.slot2_cur == 1, "Enter anda como a direita");
+    menu_draw(ren, &m, &s, true, 1920, 1080);
+    CHECK(m.n_rows == MI_COUNT, "o menu desenha todas as linhas com os itens do slot 2");
+    m.slot2_visible = false;
+    menu_draw(ren, &m, &s, true, 1920, 1080);
+    CHECK(m.n_rows == MI_COUNT - 2, "...e duas a menos sem eles");
+    m.slot2_visible = true;
+    m.slot2_n = 0; m.slot2_cur = -1; m.slot2_names = NULL;
+    m.msg[0] = 0;
+    CHECK(ev(&m, &s, key(SDL_SCANCODE_RIGHT)) == MR_NONE && m.slot2_cur == -1 && m.msg[0], "sem nenhum .gba na pasta: não muda nada e avisa");
+    m.sel = MI_DLRX;
+    CHECK(!s.dl_receive && ev(&m, &s, key(SDL_SCANCODE_RIGHT)) == MR_DLRX && s.dl_receive, "'Receber Poké Transfer': direita liga (MR_DLRX)");
+    CHECK(ev(&m, &s, key(SDL_SCANCODE_LEFT)) == MR_DLRX && !s.dl_receive, "...esquerda desliga");
+    CHECK(ev(&m, &s, key(SDL_SCANCODE_RETURN)) == MR_DLRX && s.dl_receive, "...e Enter alterna");
+    m.sel = MI_SLOT2; m.slot2_n = 2; m.slot2_names = nomes; m.slot2_cur = 0;
+    /* segurar a direção no controle repete a cada passo; nestes dois itens cada passo reinicia o jogo, então não repete */
+    ev(&m, &s, cbtn(SDL_CONTROLLERBUTTONDOWN, SDL_CONTROLLER_BUTTON_DPAD_RIGHT));
+    CHECK(m.slot2_cur == 1 && m.held != 0, "o d-pad para a direita no item do cartucho dá um passo e fica segurado");
+    CHECK(menu_update(&m, &s, m.held_since + 5000, NULL, true) == MR_NONE && m.slot2_cur == 1, "...e segurar não repete (cada passo reinicia o jogo)");
+    ev(&m, &s, cbtn(SDL_CONTROLLERBUTTONUP, SDL_CONTROLLER_BUTTON_DPAD_RIGHT));
+    m.sel = MI_DLRX; s.dl_receive = false;
+    ev(&m, &s, cbtn(SDL_CONTROLLERBUTTONDOWN, SDL_CONTROLLER_BUTTON_DPAD_RIGHT));
+    CHECK(menu_update(&m, &s, m.held_since + 5000, NULL, true) == MR_NONE && s.dl_receive, "...igual em 'Receber Poké Transfer'");
+    ev(&m, &s, cbtn(SDL_CONTROLLERBUTTONUP, SDL_CONTROLLER_BUTTON_DPAD_RIGHT));
+    m.sel = MI_VOLUME; s.volume = 50;
+    ev(&m, &s, cbtn(SDL_CONTROLLERBUTTONDOWN, SDL_CONTROLLER_BUTTON_DPAD_RIGHT));
+    menu_update(&m, &s, m.held_since + 5000, NULL, true);
+    CHECK(s.volume > 60, "...mas o volume continua repetindo");
+    ev(&m, &s, cbtn(SDL_CONTROLLERBUTTONUP, SDL_CONTROLLER_BUTTON_DPAD_RIGHT));
+  }
+#endif
   menu_free(&m);
   SDL_DestroyRenderer(ren);
   SDL_FreeSurface(surf);

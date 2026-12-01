@@ -31,6 +31,10 @@ void settings_defaults(Settings *s) {
 #if HAS_LINK
   s->link = false; /* desligada até o jogador ligar no menu: ligada, o título mostra "aguardando outro jogo" mesmo para quem não vai trocar nada */
 #endif
+#if HAS_SLOT2
+  s->slot2[0] = s->slot2_dir[0] = 0; /* sem cartucho de GBA; só o jogador põe um */
+  s->dl_receive = false;
+#endif
 #if HAS_SCREENS
   s->layout = LAYOUT_VERTICAL;
   s->swap = false;
@@ -76,7 +80,7 @@ static int name_index(const char *val, const char *const *names, int n) {
 bool settings_load(Settings *s, const char *path) {
   FILE *f = fopen(path, "r");
   if (!f) return false;
-  char line[256];
+  char line[SLOT2_PATH_MAX + 64]; /* cabe o nome da opção e um caminho inteiro */
   bool scale_seen = false, filter_seen = false;
   while (fgets(line, sizeof line, f)) {
     char *eq = strchr(line, '=');
@@ -93,6 +97,12 @@ bool settings_load(Settings *s, const char *path) {
 #if HAS_LINK
     } else if (!strcmp(name, "link")) {
       if (!strcmp(val, "on") || !strcmp(val, "off")) s->link = !strcmp(val, "on");
+#endif
+#if HAS_SLOT2
+    } else if (!strcmp(name, "slot2")) {
+      if (strlen(val) < sizeof s->slot2) memcpy(s->slot2, val, strlen(val) + 1);        /* um caminho que não cabe é ignorado, nunca cortado */
+    } else if (!strcmp(name, "slot2_dir")) {
+      if (strlen(val) < sizeof s->slot2_dir) memcpy(s->slot2_dir, val, strlen(val) + 1);
 #endif
 #if HAS_SCREENS
     } else if (!strcmp(name, "layout")) {
@@ -151,6 +161,10 @@ bool settings_save(const Settings *s, const char *path) {
   fprintf(f, "volume=%d\n", s->volume);
 #if HAS_LINK
   fprintf(f, "link=%s\n", s->link ? "on" : "off");
+#endif
+#if HAS_SLOT2
+  if (s->slot2[0]) fprintf(f, "slot2=%s\n", s->slot2);          /* dl_receive não vai para o arquivo: a janela voltaria sem jogo, esperando um distribuidor */
+  if (s->slot2_dir[0]) fprintf(f, "slot2_dir=%s\n", s->slot2_dir);
 #endif
   const ClockCfg *ck = s->clock_temp ? &s->clock_keep : &s->clock; /* o relógio de --clock não vai para o arquivo */
   fprintf(f, "clock=%s\nclock_offset=%lld\n", ck->set ? "set" : "pc", (long long)ck->offset);

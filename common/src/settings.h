@@ -6,6 +6,11 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#ifndef HAS_SLOT2
+#define HAS_SLOT2 0 /* só o DS liga: cartucho de GBA no slot 2 (Pal Park) e recepção do Poké Transfer; itens no menu e opções no arquivo de configurações */
+#endif
+#define SLOT2_PATH_MAX 400 /* tamanho dos caminhos guardados nas configurações (com o fim do texto) */
+
 /* Ações remapeáveis: os botões do aparelho (BUTTONS, em machine.h) + o turbo. Esc (menu) e F11 (tela cheia) são fixos. */
 #define ACT_ENUM(a, ...) ACT_##a,
 enum { BUTTONS(ACT_ENUM) ACT_TURBO, ACT_COUNT };
@@ -34,6 +39,11 @@ typedef struct {
   ClockCfg clock;     /* relógio do console: do PC ou um horário específico que segue andando (clock.h) */
 #if HAS_LINK
   bool link;          /* conexão com outro jogo da mesma geração ligada (link.h) */
+#endif
+#if HAS_SLOT2
+  char slot2[SLOT2_PATH_MAX];     /* o cartucho de GBA do slot 2: caminho do .gba (vazio = nenhum); o jogo o vê depois de um reinício */
+  char slot2_dir[SLOT2_PATH_MAX]; /* a pasta onde o menu procura os .gba (vazio = a pasta GameBoyAdvance ao lado da pasta da ROM) */
+  bool dl_receive;                /* SÓ NESTA SESSÃO (não vai para o arquivo): esta janela é o outro aparelho do Poké Transfer (Download Play) */
 #endif
 #if HAS_SCREENS
   int layout;         /* telas uma sobre a outra, lado a lado ou uma grande e a outra pequena */

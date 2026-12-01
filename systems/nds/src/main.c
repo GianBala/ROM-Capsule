@@ -404,6 +404,10 @@ enum { WL_TRACE_MAX = 40000 };
 static float wl_tr[WL_TRACE_MAX][5];
 static double wl_ts[WL_TRACE_MAX]; /* relógio do sistema (ms) no começo do quadro: o mesmo nas duas janelas, para ver o desencontro entre elas */
 static Uint64 wl_fr, wl_fw, wl_fd;
+static unsigned wl_tsl[WL_TRACE_MAX], wl_twl[WL_TRACE_MAX], wl_tto[WL_TRACE_MAX]; /* por quadro: esperas que dormiram no poll, voltas do laço de espera, polls que estouraram o tempo */
+static float wl_tsu[WL_TRACE_MAX]; /* ms dentro do poll no quadro */
+static unsigned wl_tlo[WL_TRACE_MAX]; /* campainhas perdidas no quadro */
+static unsigned long long wl_s0, wl_l0, wl_to0, wl_su0, wl_lo0;
 #define WL_NOW() SDL_GetPerformanceCounter()
 #endif
 static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int max_frames, const char *config_arg) {
@@ -656,7 +660,14 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
       wl_tr[wl_frames][3] = (float)((WL_NOW() - wl_p) * ms);
       wl_tr[wl_frames][4] = (float)(wl_q0 / 4.0 * 1000.0 / 44100.0);
     }
-    if (wl_frames < WL_TRACE_MAX) wl_ts[wl_frames] = (double)wl_t_pace_end * 1000.0 / (double)SDL_GetPerformanceFrequency();
+    if (wl_frames < WL_TRACE_MAX) {
+      wl_ts[wl_frames] = (double)wl_t_pace_end * 1000.0 / (double)SDL_GetPerformanceFrequency();
+      wl_tsl[wl_frames] = (unsigned)(dslink_stat_sleeps() - wl_s0); wl_s0 = dslink_stat_sleeps();
+      wl_twl[wl_frames] = (unsigned)(wl_loops - wl_l0); wl_l0 = wl_loops;
+      wl_tto[wl_frames] = (unsigned)(dslink_stat_timeouts() - wl_to0); wl_to0 = dslink_stat_timeouts();
+      wl_tsu[wl_frames] = (float)((double)(dslink_stat_sleep_us() - wl_su0) / 1000.0); wl_su0 = dslink_stat_sleep_us();
+      wl_tlo[wl_frames] = (unsigned)(dslink_stat_lost() - wl_lo0); wl_lo0 = dslink_stat_lost();
+    }
     wl_fr = wl_fw = wl_fd = 0; wl_frames++;
 #endif
   }
@@ -671,7 +682,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
     snprintf(tp, sizeof tp, "%s.%s.csv", getenv("POKE_LINK_TRACE"), GAME_BIN); /* um arquivo por jogo: as duas janelas herdam a mesma variável */
     FILE *tf = fopen(tp, "w");
     if (tf) {
-      for (unsigned long i = 0; i < wl_frames && i < WL_TRACE_MAX; i++) fprintf(tf, "%lu,%.3f,%.3f,%.3f,%.3f,%.2f,%.3f\n", i, wl_tr[i][0], wl_tr[i][1], wl_tr[i][2], wl_tr[i][3], wl_tr[i][4], wl_ts[i]);
+      for (unsigned long i = 0; i < wl_frames && i < WL_TRACE_MAX; i++) fprintf(tf, "%lu,%.3f,%.3f,%.3f,%.3f,%.2f,%.3f,%u,%u,%u,%.3f,%u\n", i, wl_tr[i][0], wl_tr[i][1], wl_tr[i][2], wl_tr[i][3], wl_tr[i][4], wl_ts[i], wl_tsl[i], wl_twl[i], wl_tto[i], wl_tsu[i], wl_tlo[i]);
       fclose(tf);
     }
   }

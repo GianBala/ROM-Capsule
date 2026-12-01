@@ -108,9 +108,16 @@ void nds_link_close(NDS *n) {
   if (n->link.enabled || n->link.state != DSLINK_OFF) dslink_enable(&n->link, false);
 }
 
+/* O VCOUNT 0 mais recente: a ligação começa nele (dslink.h, `align`). Vale o contador de linhas que o jogo vê, então uma escrita em VCOUNT também vale. */
+static void poll_aligned(NDS *n) {
+  int64_t inicio = n->line_start - (int64_t)n->line * LINE_CYCLES;
+  n->link.align = n->now > inicio ? (uint64_t)(n->now - inicio) : 0;
+  dslink_poll(&n->link, (uint64_t)n->now);
+}
+
 void nds_link_poll(NDS *n) {
   DsLink *l = &n->link;
-  dslink_poll(l, (uint64_t)n->now);
+  poll_aligned(n);
   if (dslink_connected(l)) pump(n);
 }
 
@@ -130,7 +137,7 @@ int64_t nds_link_limit(NDS *n, int64_t target) {
   }
   dslink_publish(l, now, false);
   if ((uint64_t)target > dslink_limit(l)) {                         /* o alvo passaria do limite que se conhece: só agora vale ler o socket */
-    dslink_poll(l, now);
+    poll_aligned(n);
     if (!dslink_connected(l)) return target;                        /* o par saiu */
     pump(n);
   }
@@ -149,14 +156,14 @@ void nds_link_wait(NDS *n) {
   uint64_t now = (uint64_t)n->now;
   dslink_publish(l, now, true);
   dslink_wait(l, 2);
-  dslink_poll(l, now);
+  poll_aligned(n);
   if (dslink_connected(l)) pump(n);
 }
 
 bool nds_link_wait_peer(NDS *n, unsigned max_ms) {
   DsLink *l = &n->link;
   for (int64_t t0 = ticks_ms(); ticks_ms() - t0 < (int64_t)max_ms;) {
-    dslink_poll(l, (uint64_t)n->now);
+    poll_aligned(n);
     if (dslink_connected(l)) return true;
     dslink_wait(l, 1);
   }

@@ -21,11 +21,18 @@ static unsigned g_spin_us = DS_SPIN_US;
 
 #if defined(POKE_TRACE) || defined(POKE_LINKSTAT)
 /* só em build de ensaio (-DPOKE_LINKSTAT, sem os ganchos pesados do POKE_TRACE): quantas chamadas de sistema o sincronismo faz (envios, leituras brutas, leituras que voltam vazias, esperas); impresso na saída do processo */
-static unsigned long long g_ds_nsend, g_ds_nraw, g_ds_nraw_vazia, g_ds_nwait, g_ds_nsleep, g_ds_nbell;
-static void ds_stats(void) { fprintf(stderr, "dslink(depuração): envios=%llu leituras=%llu (vazias %llu) esperas=%llu (dormiu %llu, campainhas %llu)\n", g_ds_nsend, g_ds_nraw, g_ds_nraw_vazia, g_ds_nwait, g_ds_nsleep, g_ds_nbell); }
+static unsigned long long g_ds_nsend, g_ds_nraw, g_ds_nraw_vazia, g_ds_nwait, g_ds_nsleep, g_ds_nbell, g_ds_ntimeout, g_ds_sleep_us, g_ds_nlost, g_ds_nready, g_ds_base;
+static void ds_stats(void) { fprintf(stderr, "dslink(depuração): envios=%llu leituras=%llu (vazias %llu) esperas=%llu (dormiu %llu, campainhas %llu, estouros do poll %llu, %.1f ms dormindo, campainhas perdidas %llu, acordou por dado %llu)\n", g_ds_nsend, g_ds_nraw, g_ds_nraw_vazia, g_ds_nwait, g_ds_nsleep, g_ds_nbell, g_ds_ntimeout, (double)g_ds_sleep_us / 1000.0, g_ds_nlost, g_ds_nready); fprintf(stderr, "dslink(depuração): base=%llu base_no_quadro=%llu\n", g_ds_base, g_ds_base % 1120380ull); }
 #define DS_CONTA(x) (x)++
+#define DS_BASE(t) (g_ds_base = (t))
+unsigned long long dslink_stat_base(void) { return g_ds_base; }       /* o tempo local do ARM9 em que a ligação começou (a fase do quadro do LCD no tempo comum vem dele) */
+unsigned long long dslink_stat_lost(void) { return g_ds_nlost; }       /* polls que estouraram o tempo com o par já tendo publicado: a campainha se perdeu */
+unsigned long long dslink_stat_timeouts(void) { return g_ds_ntimeout; } /* polls que acabaram por tempo (a campainha não veio) */
+unsigned long long dslink_stat_sleep_us(void) { return g_ds_sleep_us; }  /* µs gastos dentro do poll */
+unsigned long long dslink_stat_sleeps(void) { return g_ds_nsleep; } /* para o traço por quadro da janela (main.c): quantas esperas passaram da espera ativa e foram dormir no poll */
 #else
 #define DS_CONTA(x) ((void)0)
+#define DS_BASE(t) ((void)0)
 #endif
 
 #ifdef _WIN32
@@ -603,7 +610,8 @@ static void handle(DsLink *l, const DsLinkMsg *m, const uint8_t *data, uint64_t 
     send_hello(l);
     if (l->fd < 0) return;
     l->state = DSLINK_CONNECTED;
-    l->base = local_now;
+    l->base = local_now >= l->align ? local_now - l->align : 0; /* no começo do quadro de vídeo do chamador: com os dois lados assim, o VCOUNT 0 cai no mesmo instante da ligação nos dois e o trabalho de fim de quadro (desenhar, esperar o som) de um acontece junto com o do outro, em vez de travar o par em série */
+    DS_BASE(l->base);
     l->peer_t = l->sent_t = 0;
     l->tx_events = l->rx_events = 0;
     l->peer_paused = l->paused = false;
@@ -722,16 +730,32 @@ void dslink_wait(DsLink *l, int ms) {
   if (l->fd >= 0) p[n++] = (WSAPOLLFD){(SOCKET)l->fd, POLLIN, 0};
   if (l->lfd >= 0) p[n++] = (WSAPOLLFD){(SOCKET)l->lfd, POLLIN, 0};
   if (!me && n && ms > 0 && g_spin_us && ds_spin(p, n, g_spin_us)) return; /* o par respondeu enquanto girava: sem bloquear */
-  if (n) WSAPoll(p, (ULONG)n, ms);
-  else if (ms > 0) Sleep((DWORD)ms);
+  if (n) {
+#if defined(POKE_TRACE) || defined(POKE_LINKSTAT)
+    uint64_t t0 = ds_us();
+    int r = WSAPoll(p, (ULONG)n, ms);
+    g_ds_sleep_us += ds_us() - t0;
+    if (r == 0) { g_ds_ntimeout++; if (me && shm_changed(l)) g_ds_nlost++; } else g_ds_nready++;
+#else
+    WSAPoll(p, (ULONG)n, ms);
+#endif
+  } else if (ms > 0) Sleep((DWORD)ms);
 #else
   struct pollfd p[2];
   int n = 0;
   if (l->fd >= 0) p[n++] = (struct pollfd){l->fd, POLLIN, 0};
   if (l->lfd >= 0) p[n++] = (struct pollfd){l->lfd, POLLIN, 0};
   if (!me && n && ms > 0 && g_spin_us && ds_spin(p, n, g_spin_us)) return;
-  if (n) poll(p, (nfds_t)n, ms);
-  else if (ms > 0) usleep((useconds_t)ms * 1000);
+  if (n) {
+#if defined(POKE_TRACE) || defined(POKE_LINKSTAT)
+    uint64_t t0 = ds_us();
+    int r = poll(p, (nfds_t)n, ms);
+    g_ds_sleep_us += ds_us() - t0;
+    if (r == 0) { g_ds_ntimeout++; if (me && shm_changed(l)) g_ds_nlost++; } else g_ds_nready++;
+#else
+    poll(p, (nfds_t)n, ms);
+#endif
+  } else if (ms > 0) usleep((useconds_t)ms * 1000);
 #endif
   if (me) { atomic_store_explicit(&me->want, 0, memory_order_seq_cst); l->force_recv = true; } /* acordou (campainha, evento ou tempo): lê o socket na próxima */
 }

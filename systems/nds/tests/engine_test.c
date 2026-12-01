@@ -3381,6 +3381,27 @@ static void ar_send(DsLink *p, int canal, int taxa, int tipo, int pre, uint32_t 
   dslink_send_payload(p, DSLINK_WIFI_TX, 5000, (uint32_t)canal | (uint32_t)taxa << 8 | (uint32_t)tipo << 16 | (uint32_t)pre << 24, dur, c, d, n);
 }
 
+/* a ligação começa no VCOUNT 0 mais recente de cada janela: com as duas em fase, o trabalho de fim de quadro de uma não trava a outra em série (Black 2 x White 2: 50% das rodadas
+ * com 17,9 ms por quadro e ~200 faltas de som, as que tinham a base fora do começo do quadro; todas as outras, 16,7 ms e poucas faltas) */
+static void link_align_tests(void) {
+  puts("== a ligação começa no VCOUNT 0 (wifi_ar.c, align_link)");
+  static DsLink P;
+  reset();
+  nds_link_init(&G, "nds4", "Teste A", 2048, NULL, false);
+  int sv[2];
+  if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, sv) != 0) { perror("socketpair"); exit(2); }
+  dslink_init(&P, "nds4", "Teste B", 2, 2048);
+  G.now = 3 * (int64_t)FRAME_CYCLES + 5 * LINE_CYCLES + 1234; /* no meio da linha 5 do quarto quadro */
+  G.line = 5; G.line_start = 3 * (int64_t)FRAME_CYCLES + 5 * LINE_CYCLES;
+  dslink_attach(&G.link, sv[0], (uint64_t)G.now, true);
+  dslink_attach(&P, sv[1], 0, false);
+  for (int i = 0; i < 6; i++) { nds_link_poll(&G); dslink_poll(&P, 0); }
+  CHECK(dslink_connected(&G.link) && dslink_connected(&P), "align: o par conecta");
+  CHECK(G.link.base == 3 * (uint64_t)FRAME_CYCLES, "align: a base da ligação é o começo do quadro de vídeo (VCOUNT 0), não a linha nem o instante do HELLO");
+  CHECK(dslink_time(&G.link, (uint64_t)G.now) == 5 * (uint64_t)LINE_CYCLES + 1234, "align: o tempo do link começa no que já tinha passado do quadro");
+  dslink_close(&G.link, NULL); dslink_close(&P, NULL);
+}
+
 static void wifi_ar_tests(void) {
   puts("== ar do Wi-Fi sobre o link (wifi_ar.c)");
   static DsLink P;
@@ -3492,7 +3513,7 @@ static void wifi_ar_tests(void) {
     nds_link_init(&G, "nds4", "Teste A", 2048, NULL, false);
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, sv) != 0) { perror("socketpair"); exit(2); }
     dslink_init(&R, "nds4", "Teste B", 2, 2048);
-    G.now = 1000000;
+    G.now = 1000000; G.line_start = 1000000; G.line = 0;            /* no começo de um quadro de vídeo (VCOUNT 0): a base da conexão é o próprio instante (a base cai sempre no começo do quadro, ver link_align_tests) */
     dslink_attach(&G.link, sv[0], 0, true);
     dslink_attach(&R, sv[1], 0, false);
     for (int i = 0; i < 6; i++) { nds_link_poll(&G); dslink_poll(&R, 0); }
@@ -3617,6 +3638,7 @@ int main(void) {
   review_tests();
   wifi_canal_tests();
   wifi_ar_tests();
+  link_align_tests();
   if (G.g3.vram[0]) g3_free(&G); /* o último reset() deixa o 3D alocado: libera para o LeakSanitizer não apontar o teste */
   if (tmpdir[0]) { char cmd[300]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", tmpdir); if (system(cmd) != 0) perror("rm"); }
   printf(fails ? "\n%d FALHA(S)\n" : "\ntodos os testes passaram\n", fails);

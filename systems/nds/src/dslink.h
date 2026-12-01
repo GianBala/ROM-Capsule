@@ -67,6 +67,7 @@ typedef struct DsLink {
   uint64_t tx_events, rx_events; /* mensagens do aparelho, pausa e adeus mandadas/recebidas desde a conexão: o par só adota o tempo da página depois de ler as que ela anuncia */
   int64_t last_sock_ms;  /* quando o socket foi lido pela última vez (o resto do tempo só a página) */
   bool no_net;           /* Windows: o Winsock não iniciou */
+  uint64_t align;        /* quanto do quadro de vídeo já passou no tempo local de quem chama (a distância até o último VCOUNT 0); o instante zero da ligação cai no começo desse quadro, e as duas janelas ficam com o LCD em fase */
   bool path_bad;         /* --link-sock longo demais para o sun_path: recusado, nunca truncado (duas janelas com caminhos diferentes acabariam no mesmo socket) */
 } DsLink;
 
@@ -77,6 +78,12 @@ void dslink_set_path(DsLink *l, const char *path);             /* --link-sock: o
 bool dslink_attach(DsLink *l, int fd, uint64_t local_now, bool host); /* usa um par já conectado (testes); troca o HELLO como de costume */
 void dslink_poll(DsLink *l, uint64_t local_now);               /* sem bloquear: aceita, lê mensagens, confere o tempo limite */
 void dslink_wait(DsLink *l, int ms);                           /* espera até ms por algo do par (poll) */
+#if defined(POKE_TRACE) || defined(POKE_LINKSTAT)
+unsigned long long dslink_stat_sleeps(void);                   /* só em build de ensaio: esperas que dormiram no poll desde o início */
+unsigned long long dslink_stat_lost(void);                     /* ... e quantos desses estouros tinham o par já publicado (campainha perdida) */
+unsigned long long dslink_stat_timeouts(void);                 /* ... e quantos polls acabaram por tempo, sem a campainha */
+unsigned long long dslink_stat_sleep_us(void);                 /* ... e os µs gastos dentro do poll */
+#endif
 void dslink_close(DsLink *l, const char *why);                 /* derruba a conexão (why != NULL vira aviso) */
 bool dslink_send(DsLink *l, int type, uint64_t t, uint32_t a, uint32_t b, uint32_t c);                                  /* sem carga */
 bool dslink_send_payload(DsLink *l, int type, uint64_t t, uint32_t a, uint32_t b, uint32_t c, const void *data, uint32_t n); /* só tipos do aparelho; n de 0 a DSLINK_MAX_PAYLOAD */

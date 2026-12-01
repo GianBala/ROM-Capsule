@@ -374,6 +374,16 @@ uint32_t nds_fetch32(Cpu *c, uint32_t a);
 uint32_t nds_fetch16(Cpu *c, uint32_t a);
 /* sys.c */
 void nds_run_frame(NDS *n);
+#ifdef POKE_LINKSTAT
+void lp_enter(NDS *n); void lp_leave(NDS *n); void lp_line(NDS *n); /* lineprof.c: custo por linha de vídeo (só em build de ensaio) */
+#define LP_ENTER(n) lp_enter(n)
+#define LP_LEAVE(n) lp_leave(n)
+#define LP_LINE(n) lp_line(n)
+#else
+#define LP_ENTER(n) ((void)0)
+#define LP_LEAVE(n) ((void)0)
+#define LP_LINE(n) ((void)0)
+#endif
 void nds_ev_line(NDS *n, int64_t when);   /* sys.c: o começo de uma linha de vídeo (o motor chama pela agenda; o teste do VCOUNT, direto) */
 /* Antes de nds_run_frame: on = false: o quadro não será apresentado (o turbo só mostra o que o monitor mostraria), então não precisa compor a imagem; next: o seguinte será
  * (o 3D dele é renderizado no VBlank deste, no mesmo instante de sempre, antes do DMA de VBlank). O resultado do jogo não muda: o 2D guarda o estado que o desenho deixa

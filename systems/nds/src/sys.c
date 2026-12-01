@@ -370,6 +370,7 @@ void nds_ev_line(NDS *n, int64_t when) {   /* o começo de uma linha de vídeo (
     n->vcount_next = 0;
   }   /* VCOUNT escrito: no começo da linha seguinte a contagem passa a ser o valor escrito e segue dali (a linha seguinte é o valor + 1; escrever o valor atual não muda nada) */
   else n->line = (n->line + 1) % LINES;
+  LP_LINE(n);
   n->ev[EV_LINE] = when + LINE_CYCLES;
   n->ev[EV_HBLANK] = when + HBLANK_AT;
   dispstat_line(n);
@@ -454,7 +455,9 @@ void nds_set_draw(NDS *n, bool on, bool next) {
   n->next_draw = next;
 }
 
-void nds_run_frame(NDS *n) {
+static void run_frame_core(NDS *n);
+void nds_run_frame(NDS *n) { LP_ENTER(n); run_frame_core(n); LP_LEAVE(n); }
+static void run_frame_core(NDS *n) {
   n->frame_ready = false;
   if (n->fb3d_stale && !n->skip_draw) g3_render(n); /* quadro desenhado depois de um 3D pulado (depois de uma pausa, por exemplo): renderiza antes de rodar */
   n->link_waiting = false;

@@ -130,6 +130,34 @@ static void secoes_do_par(void) {
     dslink_close(&a, NULL); dslink_close(&b, NULL);
   }
 
+  puts("== o instante zero da ligação cai no começo do quadro de vídeo (align)");
+  {
+    static DsLink a, b;
+    int sv[2];
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, sv) != 0) { perror("socketpair"); exit(2); }
+    dslink_init(&a, "teste", "Jogo A", 1, 2048);
+    dslink_init(&b, "teste", "Jogo B", 2, 2048);
+    dslink_set_shm(&a, g_shm); dslink_set_shm(&b, g_shm);
+    a.align = 3000; b.align = 700; /* quanto do quadro de vídeo já tinha passado em cada lado quando o HELLO foi lido */
+    dslink_attach(&a, sv[0], 5000, true);
+    dslink_attach(&b, sv[1], 9000, false);
+    for (int i = 0; i < 6; i++) { dslink_poll(&a, 5000); dslink_poll(&b, 9000); }
+    CHECK(dslink_connected(&a) && dslink_connected(&b), "align: o par conecta");
+    CHECK(a.base == 2000 && b.base == 8300, "align: a base fica `align` ciclos antes do tempo local em que o HELLO foi lido (o começo do quadro de cada lado)");
+    CHECK(dslink_time(&a, 5000) == 3000 && dslink_time(&b, 9000) == 700, "align: o tempo do link de cada lado começa no que já tinha passado do quadro");
+    dslink_close(&a, NULL); dslink_close(&b, NULL);
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, sv) != 0) { perror("socketpair"); exit(2); }
+    dslink_init(&a, "teste", "Jogo A", 1, 2048);
+    dslink_init(&b, "teste", "Jogo B", 2, 2048);
+    dslink_set_shm(&a, g_shm); dslink_set_shm(&b, g_shm);
+    a.align = 9000; /* mais do que o tempo local: a base para em zero (nunca um tempo negativo) */
+    dslink_attach(&a, sv[0], 5000, true);
+    dslink_attach(&b, sv[1], 5000, false);
+    for (int i = 0; i < 6; i++) { dslink_poll(&a, 5000); dslink_poll(&b, 5000); }
+    CHECK(dslink_connected(&a) && a.base == 0 && dslink_time(&a, 5000) == 5000, "align: maior que o tempo local, a base fica em 0");
+    dslink_close(&a, NULL); dslink_close(&b, NULL);
+  }
+
   puts("== menu aberto (pausa) e tempo limite");
   {
     static DsLink a, b;

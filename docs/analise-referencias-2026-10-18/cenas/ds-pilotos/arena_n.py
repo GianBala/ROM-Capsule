@@ -6,6 +6,12 @@ import numpy as np
 from scipy import ndimage
 
 CX, CY = 128, 88
+OFFX, OFFY = 12, 8   # a barra de uma marca fica a (+-OFFX, +OFFY) do jogador quando ele está sobre ela (geração 4: 12 e 8; a geração 5 tem outra câmera, ver config)
+
+
+def config(offx=12, offy=8, cx=128, cy=88):
+    global CX, CY, OFFX, OFFY
+    CX, CY, OFFX, OFFY = cx, cy, offx, offy
 
 
 def barras(img):
@@ -33,7 +39,7 @@ def onde(img):
     bs = barras(img)
     for x, y in bs:
         dx, dy = x - CX, y - CY
-        if abs(abs(dx) - 12) <= 3 and abs(dy - 8) <= 3:
+        if abs(abs(dx) - OFFX) <= 3 and abs(dy - OFFY) <= 3:
             lado = "L" if dx > 0 else "R"
             acima = any(abs(x2 - x) <= 2 and abs((y2 - y) - -25) <= 4 for x2, y2 in bs)
             abaixo = any(abs(x2 - x) <= 2 and abs((y2 - y) - 25) <= 4 for x2, y2 in bs)
@@ -60,8 +66,8 @@ def falta(img, alvo):
     else: return None
     desejado_x = bx - 12 if lado == "L" else bx + 12      # a marca da esquerda tem a barra à direita dela; a da direita, à esquerda
     # (mantido simples: o jogador está sobre a marca quando a barra está a +-12; a marca é o ponto "barra -+ 12")
-    desejado_x = bx - 12 if lado == "L" else bx + 12
-    desejado_y = by - 8
+    desejado_x = bx - OFFX if lado == "L" else bx + OFFX
+    desejado_y = by - OFFY
     return desejado_x - CX, desejado_y - CY
 
 

@@ -77,7 +77,7 @@ Um motor está pronto quando todos os itens abaixo se cumprem:
 | Game Boy | CPU completa, tempo por instrução, PPU por linha, som em 4 canais | os jogos de Pokémon do DMG funcionam assim; precisão de ciclo seria trabalho sem ganho aqui | sem testes de temporização fina; sem bloqueio de acesso à VRAM e à OAM |
 | Game Boy Color | o mesmo mais modo Color, HDMA, velocidade dupla, relógio com a regra real do chip | Gold, Silver e Crystal usam tudo isso; o relógio é lido com valores fora da faixa em alguns casos | 23 ROMs de terceiros passam; som e temporização fina sem ROM de teste |
 | Game Boy Advance | ARM7TDMI completo, BIOS HLE, DMA e temporizadores com cascata, PPU nos modos 0–5, 4 canais PSG + 2 FIFOs | os cinco jogos usam todos esses recursos | batalha, HBlank e clima só vistos em jogo no FireRed; sem EEPROM |
-| Nintendo DS | dois processadores num só interpretador, boot direto, 2D completo, 3D por software, 16 canais, SPI (save, toque, RTC), Wi-Fi mínimo | os nove jogos precisam de tudo isso para chegar ao controle do personagem | 3D aproximado, sem temporização do barramento, som não ouvido |
+| Nintendo DS | dois processadores num só interpretador, boot direto, 2D completo, 3D por software, 16 canais, SPI (save, toque, RTC), Wi-Fi local (chip emulado, link entre duas janelas, slot 2 com cartucho de GBA, receptor do Download Play) | os nove jogos precisam de tudo isso para chegar ao controle do personagem | 3D aproximado, sem temporização do barramento, som não ouvido |
 
 ## Criar um jogo
 
@@ -117,7 +117,7 @@ o que ficou sem verificar está escrito na ficha.
 | Crystal | cabeçalho 0xC0 (só Color); endereços do relógio diferentes, achados pelo padrão de código |
 | FireRed e LeafGreen | Flash de 128 KiB; sem relógio; o item "Data e hora" aparece como "(sem relógio)" |
 | Ruby, Sapphire e Emerald | Flash de 128 KiB; relógio S-3511A; o deslocamento do save é achado pelo padrão de código (Emerald por ponteiro) |
-| Os nove do DS | save Flash de 512 KB; o RTC no formato do NitroSDK; o Wi-Fi mínimo para o jogo não acusar erro; o toque pelo mouse |
+| Os nove do DS | save Flash de 512 KB; o RTC no formato do NitroSDK; o chip de Wi-Fi emulado (sem rede de verdade; entre duas janelas, pelo link próprio do DS); o toque pelo mouse |
 
 ## Criar um recurso do frontend
 

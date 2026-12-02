@@ -25,7 +25,7 @@ um segundo emulador para parear, rede para configurar nem porta para abrir: as j
 
 1. **Abra o jogo e abra de novo.** O atalho adaptativo dá à segunda janela o próximo perfil livre sozinho, então ela começa como o perfil 2,
    com o save dela (ou escolha o perfil 2 no launcher).
-2. **Ligue o cabo.** Em cada janela, aperte `Esc` e ligue **Cabo link**. O título da janela mostra se ela está aguardando ou já conectada ao
+2. **Ligue o cabo.** Em cada janela, aperte `Esc` (o menu abre em inglês: o item **Language** passa para português) e ligue **Cabo link**. O título da janela mostra se ela está aguardando ou já conectada ao
    outro jogo.
 3. **Entre no Cable Club** (ou na sala de troca) nas duas janelas e troque exatamente como nos consoles de verdade.
 
@@ -34,11 +34,22 @@ um segundo emulador para parear, rede para configurar nem porta para abrir: as j
 | Game Boy | Red, Blue, Yellow |
 | Game Boy Color | Gold, Silver, Crystal |
 | Game Boy Advance | Ruby, Sapphire, Emerald, FireRed, LeafGreen |
+| Nintendo DS, quarta geração (em teste) | Diamond, Pearl, Platinum, HeartGold, SoulSilver |
+| Nintendo DS, quinta geração (em teste) | Black, White, Black 2, White 2 |
 
 Qualquer par dentro de uma geração funciona, inclusive o mesmo jogo duas vezes (Red ↔ Blue, Yellow ↔ Yellow, Ruby ↔ FireRed...), e a Time
 Capsule entre a primeira e a segunda geração também (ela precisa da opção `--link-sock`). Cada par foi testado trocando na tela, com ROMs de
-verdade: veja [a verificação](docs/conexao-entre-janelas.md). O DS não tem conexão (o Wi-Fi e o infravermelho dele não são simulados), e as
-batalhas por cabo ainda não foram verificadas.
+verdade: veja [a verificação](docs/conexao-entre-janelas.md). As batalhas por cabo do Game Boy, do Color e do Game Boy Advance ainda não
+foram verificadas.
+
+O DS não tem cabo: as duas janelas conversam por um chip de Wi-Fi local emulado (ligue **Sem fio local** no menu e dê um perfil a cada
+janela), e a troca e a batalha da Union Room foram conferidas em todos os pares de cada geração (a quinta geração também troca e batalha
+pelo infravermelho do C-Gear). Duas funções dos jogos de quarta geração funcionam sem console de verdade e seguem em teste: o **Pal Park**
+(escolha um jogo de Game Boy Advance no item **Cartucho de GBA** do menu e o jogo oferece "MIGRATE FROM"; o jogo do DS grava num arquivo de
+save de GBA, e o launcher usa o save de verdade desse jogo, com cópia de segurança antes da primeira gravação) e o **Poké Transfer** (abra
+um jogo de quinta geração no Laboratório do Poké Transfer e uma janela de quarta geração com **Receber Poké Transfer**). O launcher
+oferece as duas no passo 4. Não são simulados: rede de verdade, o Pokéwalker e a
+Wi-Fi Connection. Detalhes e o que foi verificado: [a conexão do DS](docs/conexao-entre-janelas.md#nintendo-ds-em-teste).
 
 ### Quatro perfis por jogo, e saves que não se corrompem
 
@@ -74,7 +85,8 @@ janela é recusado com uma mensagem que explica como usar outro perfil, e os sav
 
 Todos os jogos jogáveis têm: teclado e controle com remapeamento, menu no jogo (Esc), turbo e câmera lenta, volume, quatro perfis por
 jogo com trava do save, relógio configurável (da segunda geração em diante) e modo sem janela para testes. Game Boy, Game Boy Color e
-Game Boy Advance também têm cabo link entre duas janelas (troca de Pokémon); o DS tem as duas telas e o mouse como caneta.
+Game Boy Advance também têm cabo link entre duas janelas (troca de Pokémon); o DS tem as duas telas, o mouse como caneta e o Wi-Fi local
+entre duas janelas (troca, batalha, Pal Park e Poké Transfer).
 
 ## Início rápido: o launcher
 

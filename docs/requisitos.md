@@ -70,6 +70,7 @@ O núcleo reproduz o hardware o bastante para rodar o jogo sem boot ROM, com tem
 | UI-14 | Texto do menu | fonte bitmap 8x16 de 1 bit (Latin-1) em escala inteira; painel de 38 colunas | todos |
 | UI-15 | Toque pelo mouse | o botão esquerdo, dentro da tela de baixo, é um toque; acompanha o mouse apertado, preso à borda | nds |
 | UI-16 | Disposição das telas | empilhadas ou lado a lado; nítido ou suave; trocar as telas | nds |
+| UI-17 | Idioma do menu | o menu (Esc), as dicas e os avisos têm duas línguas: inglês (o padrão) e português; o item "Language" ("Idioma") troca na hora, sem reiniciar o jogo, e grava `language=en` ou `language=pt`; "Restaurar padrões" não muda o idioma; o título da janela e os avisos da conexão seguem o mesmo idioma | todos |
 
 ## PER: persistência
 

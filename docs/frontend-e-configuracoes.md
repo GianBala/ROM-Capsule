@@ -7,7 +7,7 @@ arquivo de configurações e a linha de comando. Vale para os 20 jogos; o que é
 
 | Item | Comportamento |
 | --- | --- |
-| Título | o nome do jogo (`NAME` do `game.conf`); com `--perfil N` (N > 1), "<nome> (perfil N)"; com a conexão ligada, acrescenta o estado ("conectado com Pokémon Red", "aguardando outro jogo") |
+| Título | o nome do jogo (`NAME` do `game.conf`); com `--perfil N` (N > 1), "<nome> (perfil N)"; com a conexão ligada, acrescenta o estado, na língua do menu ("connected to Pokémon Red" e "waiting for another game" em inglês, o padrão; "conectado com Pokémon Red" e "aguardando outro jogo" em português) |
 | ID da janela | `ID` do `game.conf`, definido antes do `SDL_Init` (`SDL_VIDEO_X11_WMCLASS` e `SDL_VIDEO_WAYLAND_WMCLASS`) para a barra de tarefas achar o ícone certo |
 | Ícone | o `icon.h` do jogo (64x64) |
 | Tamanho inicial | Game Boy e Color: 4x (640x576); GBA: 4x (960x640); DS: a maior escala inteira (até 4x) que cabe na área útil do monitor; `--scale N` troca (de 1 a 32; um número maior vira 32 e texto ou negativo vira o tamanho padrão) |
@@ -74,14 +74,33 @@ janela estreita, **rola** a lista (com setas no canto) quando ela não cabe na a
 | Volume | de 0 a 100% em passos de 10; 0% mostra "Mudo"; cada ajuste toca um bipe de 100 ms (440 Hz) no volume novo |
 | Turbo | abre a tela "Turbo" (abaixo) |
 | Tela e imagem | abre a tela "Tela e imagem" (abaixo) |
+| Idioma | troca a língua do menu entre inglês (o padrão) e português, na hora e sem reiniciar o jogo (setas, Enter e o mouse trocam; segurar o botão não fica trocando); grava `language`. O item se chama "Language" em inglês e "Idioma" em português: ver "Idioma do menu" abaixo |
 | Data e hora | só nos jogos com relógio (da segunda geração em diante): ver [data-e-hora.md](data-e-hora.md) |
 | Cabo link (Game Boy, Color e GBA) | liga ou desliga a conexão com outra janela (ver [conexao-entre-janelas.md](conexao-entre-janelas.md)) |
 | Cartucho de GBA (DS) | escolhe o cartucho de GBA do slot 2 (Pal Park): esquerda e direita (ou Enter) passam por "Nenhum" e pelos `.gba` da pasta (a `slot2_dir` do arquivo de configurações ou, sem ela, a pasta `GameBoyAdvance` ao lado da pasta da ROM do DS); **cada passo grava a escolha em `slot2` e reinicia o jogo**, porque o jogo só vê o cartucho quando liga; o save do cartucho é `slot2-<nome do .gba>.sav` na pasta do save do DS (com a trava e a cópia `.bak` de `--slot2-save`); sem nenhum `.gba` na pasta, só avisa |
 | Receber Poké Transfer (DS) | liga ou desliga, **só nesta sessão**, o modo em que esta janela é o outro aparelho do Poké Transfer (`--receber-download`): reinicia o jogo, que não roda: o cliente do Download Play baixa o programa filho do jogo de geração 5 e roda o programa baixado com o cartão do jogo desta janela; precisa do "Sem fio local" ligado (senão o menu avisa e não liga); procura o distribuidor no ponto de encontro da geração 5 e tem endereço próprio, então pode estar no mesmo perfil dele; desligar reinicia o jogo de novo |
 | Remapear teclado / controle | uma ação por linha; Enter captura a próxima tecla ou botão |
-| Restaurar padrões | volta tudo (inclusive o relógio) ao padrão |
+| Restaurar padrões | volta tudo (inclusive o relógio) ao padrão, **menos o idioma** (o menu não vira outra língua no meio do aviso) |
 | Reiniciar o jogo | liga o jogo de novo sem fechar a janela, como desligar e ligar o aparelho com o mesmo cartucho e o mesmo save: grava o save que já estava no disco, solta a conexão com outra janela, libera o motor, carrega tudo de novo e refaz o relógio e a conexão do menu. **O que não foi salvo dentro do jogo se perde**, como no aparelho (a frase do rodapé avisa). Fica logo acima de "Sair do jogo"; não aparece no 3DS |
 | Sair do jogo | fecha |
+
+### Idioma do menu
+
+O menu abre em **inglês**; o item "Language" passa para português (e "Idioma" volta para inglês). A escolha vale na hora e vai para o arquivo de configurações (`language=en` ou `language=pt`); um arquivo sem a chave, como os de antes do item existir, abre em inglês. **O que muda de língua:** os nomes e os valores de todas as telas (principal, turbo, tela e imagem, data e hora, remapeamento), as frases de ajuda do rodapé, os avisos, as dicas de teclas, o nome do item da conexão ("Link cable" e "Cabo link" no Game Boy, Color e GBA; "Local wireless" e "Sem fio local" no DS), os nomes das direções e dos botões do controle, o "Max" ("Máx") do turbo e do indicador de velocidade no canto e o aviso "Waiting for the other game (menu open)" ("Aguardando o outro jogo (menu aberto)"). **O título da janela e os avisos da conexão também seguem o idioma** (o `link.c` e o `dslink.c` têm o campo `lang`, que o laço principal copia do menu a cada volta; as notas "link: ..." do terminal saem na mesma língua). **O que não muda:** a ajuda da linha de comando, as outras mensagens do terminal e o launcher. Os documentos citam os nomes do menu em português: troque o idioma para vê-los assim.
+
+| Português | English |
+| --- | --- |
+| Voltar ao jogo | Back to the game |
+| Tela e imagem | Screen and image |
+| Idioma | Language |
+| Data e hora | Date and time |
+| Cabo link (DS: Sem fio local) | Link cable (DS: Local wireless) |
+| Cartucho de GBA | GBA cartridge |
+| Receber Poké Transfer | Receive Poké Transfer |
+| Remapear teclado / controle | Remap keyboard / controller |
+| Restaurar padrões | Restore defaults |
+| Reiniciar o jogo | Restart the game |
+| Sair do jogo | Quit the game |
 
 ### Turbo
 
@@ -186,6 +205,7 @@ com o nome da pasta de dados.
 | `vsync` | `on` ou `off` | todos |
 | `turbo_audio` | `pitch`, `keep` ou `mute` | todos |
 | `menu_size` | `small`, `normal` ou `large` | todos |
+| `language` | `en` (padrão) ou `pt`: a língua do menu | todos |
 | `key.<ação>` | nome SDL da tecla (por exemplo `Return`, `Left Shift`) | todos |
 | `pad.<ação>` | nome SDL do botão, `lefttrigger`, `righttrigger` ou `none` | todos |
 

@@ -25,8 +25,7 @@ no second emulator to pair, no network to configure and no port to open: the win
 
 1. **Open the game, then open it again.** The adaptive shortcut gives the second window the next free profile by itself, so it starts as
    profile 2 with its own save (or pick profile 2 in the launcher).
-2. **Switch the cable on.** In each window press `Esc` and turn on **Cabo link** (the engine menu is in Portuguese for now; it means "link
-   cable"). The title bar tells you whether the window is waiting or already connected to the other game.
+2. **Switch the cable on.** In each window press `Esc` and turn on **Link cable** . The title bar tells you whether the window is waiting or already connected to the other game.
 3. **Walk into the Cable Club** (or the trade room) in both windows and trade exactly as you would on the real consoles.
 
 | Generation | Games that trade with each other |
@@ -34,11 +33,22 @@ no second emulator to pair, no network to configure and no port to open: the win
 | Game Boy | Red, Blue, Yellow |
 | Game Boy Color | Gold, Silver, Crystal |
 | Game Boy Advance | Ruby, Sapphire, Emerald, FireRed, LeafGreen |
+| Nintendo DS, 4th generation (in testing) | Diamond, Pearl, Platinum, HeartGold, SoulSilver |
+| Nintendo DS, 5th generation (in testing) | Black, White, Black 2, White 2 |
 
 Any pair inside a generation works, including the same game twice (Red ↔ Blue, Yellow ↔ Yellow, Ruby ↔ FireRed...), and the Time Capsule between
 the first and second generations works too (it needs the `--link-sock` option). Every pair was tested by trading on screen with real ROMs: see
-[the verification](docs/conexao-entre-janelas.md) (in Portuguese). The DS has no link (its Wi-Fi and infrared are not simulated), and link
-battles have not been verified yet.
+[the verification](docs/conexao-entre-janelas.md) (in Portuguese). Cable battles of the Game Boy, Color and Game Boy Advance have not been
+verified yet.
+
+The DS has no cable: its two windows talk through an emulated local Wi-Fi chip (turn on **Local wireless** in the menu and give each window
+its own profile), and the Union Room trades and battles were checked in all pairs of each generation (the 5th generation also trades and
+battles through the C-Gear infrared). Two more features of the 4th-generation games work without a real console and are still in testing:
+**Pal Park** (pick a Game Boy Advance game in the menu item **GBA cartridge** and the game offers "MIGRATE FROM"; the DS game writes to
+a GBA save file, and the launcher uses that game's real save, backed up before the first write) and **Poké Transfer** (open a
+5th-generation game at the Poké Transfer Lab and a 4th-generation window with **Receive Poké Transfer**). The launcher offers both in
+its step 4. Not simulated: real networks, the
+Pokéwalker and Wi-Fi Connection. Details and what was verified: [the DS connection](docs/conexao-entre-janelas.md#nintendo-ds-em-teste).
 
 ### Four profiles per game, and saves that do not get corrupted
 
@@ -74,7 +84,7 @@ another window is refused with a message that explains how to use another profil
 Every playable game has: keyboard and controller with remapping, an in-game menu (Esc), turbo and slow motion, volume, four
 profiles per game with a save lock, a configurable clock (second generation onwards) and a windowless mode for testing. Game Boy,
 Game Boy Color and Game Boy Advance games also have a link cable between two windows (Pokémon trading); the DS has both screens and
-the mouse as the stylus.
+the mouse as the stylus, and a local Wi-Fi between two windows (trading, battles, Pal Park and Poké Transfer).
 
 ## Quick start: the launcher
 

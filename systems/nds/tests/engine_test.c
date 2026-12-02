@@ -992,6 +992,82 @@ static uint32_t pair_test(int *erros) {
   return resumo;
 }
 
+/* ---- N9 (TM-MP3): o ciclo multijogador de um pai com TRÊS filhos (AIDs 1 a 3), quatro máquinas no mesmo processo ---- */
+static NDS H2, H3;
+static NDS *const KID[3] = {&H, &H2, &H3};
+static void air_g_to_kids(void *ctx, const WifiAirFrame *f) { (void)ctx; for (int i = 0; i < 3; i++) wifi_air_rx(KID[i], f); }   /* o CMD chega aos três */
+static void air_kid_to_g(void *ctx, const WifiAirFrame *f) { (void)ctx; wifi_air_rx(&G, f); }                                     /* a resposta de um filho só interessa ao pai */
+static void quad_run(void) {   /* os eventos dos quatro chips em ordem de tempo, até nenhum ter mais nada */
+  NDS *p[4] = {&G, &H, &H2, &H3};
+  for (int g = 0; g < 1200; g++) {
+    int64_t best = INT64_MAX; int bi = -1;
+    for (int i = 0; i < 4; i++) if (p[i]->ev[EV_WIFI] < best) { best = p[i]->ev[EV_WIFI]; bi = i; }
+    if (bi < 0) break;
+    wifi_event(p[bi], best);
+  }
+}
+static bool ring_has(NDS *n, const uint8_t *sig, int len) {   /* a sequência sig está em algum ponto do anel (512 bytes, circular) */
+  uint8_t lin[512 + 16];
+  for (int i = 0; i < 512 + len; i++) { unsigned off = (unsigned)i % 512; uint16_t h = n->wifi.ram[off >> 1]; lin[i] = (uint8_t)((off & 1) ? h >> 8 : h); }
+  for (int i = 0; i < 512; i++) if (!memcmp(lin + i, sig, (size_t)len)) return true;
+  return false;
+}
+/* 100 rodadas: 80 com os três presentes (as respostas chegam na ordem dos AIDs, cada uma nos dados da rodada) e nas 20 últimas, em ciclo, o filho 2, o 3, o 1 e os três ausentes e uma rodada normal de novo.
+ * Confere o TXHDR do CMD (0001, ou 0005 se alguém faltou), o TXHDR[02h] (os filhos que faltaram, um bit por AID), o W_CMD_STAT (um byte por filho), as respostas no anel do pai e o CMD no anel dos três. */
+static uint32_t trio_test(int *erros) {
+  static const uint8_t PAR[6] = {0x00, 0x09, 0xBF, 0xAA, 0xBB, 0xCC};
+  static const uint8_t FIL[3][6] = {{0x00, 0x11, 0x22, 0x33, 0x44, 0x55}, {0x00, 0x11, 0x22, 0x33, 0x44, 0x66}, {0x00, 0x11, 0x22, 0x33, 0x44, 0x77}};
+  static const uint8_t AUSC[5] = {0x04, 0x08, 0x02, 0x0E, 0x00};   /* bit a = o filho de AID a falta: o 2, o 3, o 1, os três e ninguém */
+  chip_up_n(&G, 1, PAR, PAR, 0, 0x0000);
+  for (int i = 0; i < 3; i++) { chip_up_n(KID[i], 2 + i, FIL[i], PAR, (uint16_t)(i + 1), 0x0080); KID[i]->wifi.mac.air_tx = air_kid_to_g; }
+  G.wifi.mac.air_tx = air_g_to_kids;
+  uint32_t resumo = 2166136261u;
+  int64_t t = 300000;
+  *erros = 0;
+  for (int r = 0; r < 100; r++) {
+    unsigned aus = r < 80 ? 0 : AUSC[(r - 80) % 5];                                    /* 80 rodadas com os três e, nas 20 últimas, as faltas em ciclo (entram e saem) */
+    WifiAirFrame c, y[3];
+    rx_frame(&c, 0, 0x0228, M_CMD, M_BSS, M_BSS, 68, 0); c.data[24] = 0x06; c.data[25] = 0x01; c.data[26] = 0x0E; c.data[27] = 0x00;
+    for (int k = 28; k < 64; k++) c.data[k] = (uint8_t)(r * 3 + k);
+    n_put(&G, 0x100, &c, 0x14);
+    unsigned wk[3];
+    for (int i = 0; i < 3; i++) {
+      rx_frame(&y[i], 0, 0x0108, M_BSS, M_MY, M_REP, 40, 0);
+      for (int k = 24; k < 36; k++) y[i].data[k] = (uint8_t)(r * 7 + k + 40 * i + 1);
+      w7n(KID[i], 0x04808028, (aus >> (i + 1)) & 1 ? 0 : (uint16_t)(i + 1));
+      n_put(KID[i], 0x180, &y[i], 0x14);
+      w7n(KID[i], 0x04808094, 0x8180);
+      w7n(KID[i], 0x04808010, 0xFFFF);
+      wk[i] = r7n(KID[i], 0x04808054);
+      KID[i]->c7.time = t;
+    }
+    w7n(&G, 0x04808010, 0xFFFF);
+    G.c7.time = t;
+    w7n(&G, 0x048080C4, 0x0106); w7n(&G, 0x04808118, 200); w7n(&G, 0x04808090, 0x8100); w7n(&G, 0x048080AE, 0x0002);
+    quad_run();
+    bool pai_ok = n_ramr8(&G, 0x200) == (aus ? 5 : 1) && (r7n(&G, 0x04808010) & 0x1000) && n_ramr8(&G, 0x202) == aus;
+    if (!pai_ok) { (*erros)++; if (getenv("PAIR_DEBUG") && *erros < 6) printf("  r=%d pai: TXHDR0=%u TXHDR2=%u esperado %u IF=%04X\n", r, n_ramr8(&G, 0x200), n_ramr8(&G, 0x202), aus, r7n(&G, 0x04808010)); }
+    uint16_t cs[2] = {r7n(&G, 0x048081D0), r7n(&G, 0x048081D2)};                       /* W_CMD_STAT: um byte por filho (zera ao ler) */
+    for (int a = 1; a <= 3; a++) {
+      unsigned v = (cs[a / 2] >> ((a & 1) * 8)) & 0xFF;
+      if (v != ((aus >> a) & 1)) { (*erros)++; if (getenv("PAIR_DEBUG") && *erros < 6) printf("  r=%d W_CMD_STAT do filho %d = %u, esperado %u\n", r, a, v, (aus >> a) & 1); }
+    }
+    resumo = (resumo ^ cs[0]) * 16777619u; resumo = (resumo ^ cs[1]) * 16777619u;
+    for (int i = 0; i < 3; i++) {
+      bool presente = !((aus >> (i + 1)) & 1);
+      if (presente && !ring_has(&G, y[i].data + 24, 12)) { (*erros)++; if (getenv("PAIR_DEBUG") && *erros < 6) printf("  r=%d a resposta do filho %d não está no anel do pai\n", r, i + 1); }
+      if (!presente && ring_has(&G, y[i].data + 24, 12)) { (*erros)++; if (getenv("PAIR_DEBUG") && *erros < 6) printf("  r=%d o filho %d faltou mas a resposta dele está no anel do pai\n", r, i + 1); }
+      for (int k = 28; k < 64; k++) { uint8_t v = ring_byte(KID[i], wk[i], (unsigned)k); if (v != c.data[k]) { (*erros)++; if (getenv("PAIR_DEBUG") && *erros < 6) printf("  r=%d filho %d: CMD k=%d v=%02X esperado=%02X\n", r, i + 1, k, v, c.data[k]); break; } }
+    }
+    w7n(&G, 0x0480805A, r7n(&G, 0x04808054));
+    for (int i = 0; i < 3; i++) w7n(KID[i], 0x0480805A, r7n(KID[i], 0x04808054));
+    t += 600000;
+  }
+  resumo = (resumo ^ r7n(&G, 0x04808210)) * 16777619u;
+  for (int i = 0; i < 3; i++) resumo = (resumo ^ r7n(KID[i], 0x04808210)) * 16777619u;
+  return resumo;
+}
+
 static void wifi_tests(void) {
   puts("== Wi-Fi (sem rede)");
   reset();
@@ -1461,6 +1537,12 @@ static void wifi_tests(void) {
     CHECK(r7n(&G, 0x04808210) == 202 && r7n(&H, 0x04808210) == 100, "o pai gastou 2 números de sequência por rodada (o do CMD e o do ACK, também na rodada sem filho) e o filho 1 (a resposta); a rodada sem filho deixa TXHDR 0005, filho 1 faltando, IRQ12 e W_CMD_STAT 1");
     uint32_t h2 = pair_test(&e2);
     CHECK(e2 == 0 && h1 == h2, "uma segunda rodada de tudo dá exatamente o mesmo resultado (determinismo)");
+    int e3, e4;
+    uint32_t t1 = trio_test(&e3);
+    CHECK(e3 == 0, "100 rodadas do ciclo MP entre um pai e TRÊS filhos (AIDs 1 a 3): as respostas chegam na ordem dos AIDs com os dados da rodada, o CMD chega aos três, e quando o filho 2, o 3, o 1 ou os três faltam o TXHDR do CMD fica 0005, o TXHDR[02h] marca quem faltou e o W_CMD_STAT conta um por filho");
+    CHECK(r7n(&G, 0x04808210) == 200, "o pai gastou 2 números de sequência por rodada (o CMD e o ACK), 100 rodadas");
+    uint32_t t2 = trio_test(&e4);
+    CHECK(e4 == 0 && t1 == t2, "uma segunda rodada de tudo dá exatamente o mesmo resultado (determinismo, pai com 3 filhos)");
   }
 
   puts("== firmware: bloco de configuração do Wi-Fi");
@@ -3828,6 +3910,11 @@ static void fila_tests(void) {
   CHECK(G.wifi.mac.rxq_n == 3 && G.wifi.mac.rxq[0].f.from == 10 && G.wifi.mac.rxq[1].f.from == 20 && G.wifi.mac.rxq[2].f.from == 30, "três quadros que começam juntos entram ordenados pelo emissor (10, 20, 30), não pela ordem de chegada (30, 10, 20)");
   rx_frame(&f, 500000, 0x0108, M_BSS, M_MY, M_REP, 40, 0); f.from = 99; wifi_air_rx(&G, &f);
   CHECK(G.wifi.mac.rxq_n == 4 && G.wifi.mac.rxq[0].f.from == 99 && G.wifi.mac.rxq[1].f.from == 10, "um quadro que começa antes vai para a frente, seja qual for o emissor");
+  G.wifi.mac.rxq_n = 0; G.wifi.mac.rxq_max = G.wifi.mac.rxq_lost = 0;
+  static const struct { int64_t t0; uint32_t from; } ov[4] = {{4000010, 40}, {4000000, 30}, {4000010, 10}, {4000000, 20}};   /* TM-OVL: quatro emissores, dois a dois começando juntos e sobrepostos (a duração de cada quadro passa das poucas unidades de diferença) */
+  for (int i = 0; i < 4; i++) { rx_frame(&f, ov[i].t0, 0x0108, M_BSS, M_MY, M_REP, 40, 0); f.from = ov[i].from; wifi_air_rx(&G, &f); }
+  CHECK(G.wifi.mac.rxq_n == 4 && G.wifi.mac.rxq[0].f.from == 20 && G.wifi.mac.rxq[1].f.from == 30 && G.wifi.mac.rxq[2].f.from == 10 && G.wifi.mac.rxq[3].f.from == 40 && G.wifi.mac.rxq_lost == 0,
+        "quatro emissores sobrepostos entram ordenados pelo início e, no mesmo início, pelo emissor (20, 30, 10, 40), sem perda");
   G.wifi.mac.rxq_n = 0;
   for (int i = 0; i < 3; i++) { rx_frame(&f, 2000000, 0x0108, M_BSS, M_MY, M_REP, 40, 0); f.data[30] = (uint8_t)(0x40 + i); f.from = 0; wifi_air_rx(&G, &f); }
   CHECK(G.wifi.mac.rxq[0].f.data[30] == 0x40 && G.wifi.mac.rxq[1].f.data[30] == 0x41 && G.wifi.mac.rxq[2].f.data[30] == 0x42, "no par de sempre (emissor 0 em todos) o desempate continua sendo a ordem de chegada");

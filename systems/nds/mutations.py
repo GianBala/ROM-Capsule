@@ -360,4 +360,6 @@ M = [
  ('dlplay-beacon-vazio-conta', 'src/dlplay.c', 'return (vendor[19] & 2) != 0 && vendor[18] == 0x70;', 'return 1;'),
  ('dlplay-rsa-sem-limite', 'src/dlplay.c', 'n.a9_size > DL_MAX_BIN', '0'),
  ('dlplay-nome-6-trechos', 'src/dlplay.c', 'd->name_snip = (s + 1) % 5;', 'd->name_snip = (s + 1) % 6;'),
+ ('chip-mp3-pai-so-dois-filhos', 'src/wifi_mac.c', 'for (unsigned a = 1; a <= 15; a++) if (m->mp_mask & (1u << a)) { if (k-- == 0) { m->mp_replied |= (uint16_t)(1u << a); return; } }', 'for (unsigned a = 1; a <= 2; a++) if (m->mp_mask & (1u << a)) { if (k-- == 0) { m->mp_replied |= (uint16_t)(1u << a); return; } }'),
+ ('chip-mp3-cmd-stat-so-dois-filhos', 'src/wifi_mac.c', 'for (int a = 1; a <= 15; a++) if (falta & (1u << a))', 'for (int a = 1; a <= 2; a++) if (falta & (1u << a))'),
 ]

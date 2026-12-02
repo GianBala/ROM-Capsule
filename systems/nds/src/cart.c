@@ -454,13 +454,32 @@ void cart_init(NDS *n) {
 
 /* ---------------- firmware ---------------- */
 
+/* O byte do jogo no endereço MAC (D3 do plano de até 4 janelas): o perfil é o SAVE do jogo (`<jogo>.sav`), então dois jogos diferentes abertos no perfil 1, cada um com o save de verdade,
+ * tinham o mesmo endereço (00:09:BF:00:00:01) e a ligação os recusava. Agora o MAC é 00:09:BF:<jogo>:<papel>:<perfil>. O byte vem das três primeiras letras do código do cartão (a quarta é a
+ * região, que não muda o jogo); um código fora da tabela cai em 0x80 | hash, longe dos da tabela (1 a 9). */
+uint8_t nds_mac_game_byte(const uint8_t *hdr) {
+#ifdef POKE_MAC_LEGACY /* só para comparar com o MAC de antes (00:09:BF:00:<papel>:<perfil>) em executáveis de ensaio (CFX=-DPOKE_MAC_LEGACY) */
+  (void)hdr;
+  return 0;
+#endif
+  static const struct { char c[4]; uint8_t b; } t[] = {
+    {"ADA", 1}, {"APA", 2}, {"CPU", 3}, {"IPK", 4}, {"IPG", 5}, /* Diamond, Pearl, Platinum, HeartGold, SoulSilver */
+    {"IRB", 6}, {"IRA", 7}, {"IRE", 8}, {"IRD", 9},             /* Black, White, Black 2, White 2 */
+  };
+  for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++)
+    if (!memcmp(hdr + 0x0C, t[i].c, 3)) return t[i].b;
+  uint32_t h = 2166136261u;
+  for (int i = 0; i < 3; i++) { h ^= hdr[0x0C + i]; h *= 16777619u; }
+  return (uint8_t)(0x80 | (h & 0x7F));
+}
+
 void fw_init(NDS *n) {
   memset(n->fw, 0xFF, sizeof n->fw);
   uint8_t *f = n->fw;
   memset(f, 0, 0x200);
   memcpy(f + 0x08, "MACh", 4);
   f[0x20] = 0xC0; f[0x21] = 0x7F; /* área das configurações do usuário: 0x3FE00 / 8 */
-  f[0x36] = 0x00; f[0x37] = 0x09; f[0x38] = 0xBF; f[0x39] = 0x00; f[0x3A] = 0x00; f[0x3B] = n->profile > 1 ? n->profile : 1; /* endereço MAC: o último byte é o perfil */
+  f[0x36] = 0x00; f[0x37] = 0x09; f[0x38] = 0xBF; f[0x39] = nds_mac_game_byte(n->rom_hdr); f[0x3A] = 0x00; f[0x3B] = n->profile > 1 ? n->profile : 1; /* endereço MAC: 00:09:BF:<jogo>:<papel>:<perfil> */
   { /* F0.6 (plano da conexão do DS): POKE_FW_MAC=AABBCCDDEEFF troca o MAC só para medir o efeito nos saves; sem a variável nada muda */
     const char *e = getenv("POKE_FW_MAC");
     unsigned b[6];

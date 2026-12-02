@@ -77,6 +77,7 @@ void dslink_init(DsLink *l, const char *gen, const char *game_name, int profile,
 void dslink_set_shm(DsLink *l, bool allow);                    /* aceita (padrão) ou recusa o canal do tempo por memória compartilhada; vale antes de conectar */
 void dslink_enable(DsLink *l, bool on);                        /* liga/desliga; ligado, tenta conectar (ou abrir o ponto de encontro) */
 void dslink_set_path(DsLink *l, const char *path);             /* --link-sock: outro ponto de encontro (testes) */
+bool dslink_default_path(const char *gen, char *out, size_t n); /* o ponto de encontro padrão da geração (a pasta só do usuário, criada se faltar): <pasta>/dslink-<gen>.sock; false se a pasta não é segura */
 bool dslink_attach(DsLink *l, int fd, uint64_t local_now, bool host); /* usa um par já conectado (testes); troca o HELLO como de costume */
 void dslink_poll(DsLink *l, uint64_t local_now);               /* sem bloquear: aceita, lê mensagens, confere o tempo limite */
 void dslink_wait(DsLink *l, int ms);                           /* espera até ms por algo do par (poll) */

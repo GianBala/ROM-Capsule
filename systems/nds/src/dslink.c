@@ -412,18 +412,20 @@ void dslink_set_path(DsLink *l, const char *path) {
 /* A pasta do ponto de encontro é só do usuário (0700); com /tmp no lugar do XDG_RUNTIME_DIR, confere o dono para ninguém plantar uma. */
 #ifdef _WIN32
 /* %LOCALAPPDATA% é só do usuário (a ACL do perfil), o que no Linux é o 0700 da pasta. */
-static bool make_path(DsLink *l) {
-  if (l->path[0]) return true;
+bool dslink_default_path(const char *gen, char *out, size_t n) {
   const char *base = getenv("LOCALAPPDATA");
   char dir[100];
   if (!base || !*base || strlen(base) > 60) return false;
   snprintf(dir, sizeof dir, "%s\\rom-capsule", base);
   if (!CreateDirectoryA(dir, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) return false;
-  return snprintf(l->path, sizeof l->path, "%s\\dslink-%s.sock", dir, l->gen) < (int)sizeof l->path;
+  return snprintf(out, n, "%s\\dslink-%s.sock", dir, gen) < (int)n;
 }
-#else
 static bool make_path(DsLink *l) {
   if (l->path[0]) return true;
+  return dslink_default_path(l->gen, l->path, sizeof l->path);
+}
+#else
+bool dslink_default_path(const char *gen, char *out, size_t n) {
   char dir[100];
   const char *x = getenv("XDG_RUNTIME_DIR");
   if (x && *x && strlen(x) < 60) snprintf(dir, sizeof dir, "%s/rom-capsule", x);
@@ -431,7 +433,11 @@ static bool make_path(DsLink *l) {
   if (mkdir(dir, 0700) != 0 && errno != EEXIST) return false;
   struct stat st;
   if (lstat(dir, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != getuid() || (st.st_mode & 077)) return false;
-  return snprintf(l->path, sizeof l->path, "%s/dslink-%s.sock", dir, l->gen) < (int)sizeof l->path;
+  return snprintf(out, n, "%s/dslink-%s.sock", dir, gen) < (int)n;
+}
+static bool make_path(DsLink *l) {
+  if (l->path[0]) return true;
+  return dslink_default_path(l->gen, l->path, sizeof l->path);
 }
 #endif
 

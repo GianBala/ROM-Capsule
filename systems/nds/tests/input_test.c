@@ -844,6 +844,66 @@ int main(void) {
     remove(CFG);
   }
 
+  { /* o cartucho de GBA do menu (Esc > "Cartucho de GBA"): o que o launcher passa na linha de comando tem de aparecer (antes o menu dizia "nenhum cartucho na pasta" com um cartucho dentro) */
+    Settings c;
+    settings_defaults(&c);
+    char dir[64];
+    snprintf(dir, sizeof dir, "s2_menu_%ld", (long)getpid());
+    mkdir(dir, 0700);
+    snprintf(c.slot2_dir, sizeof c.slot2_dir, "%s", dir);
+    Menu m;
+    memset(&m, 0, sizeof m);
+    g_slot2_rom = g_slot2_sav = NULL;
+    g_slot2_off = g_slot2_size = 0;
+    g_s2_cli = false;
+    slot2_refresh(&m, &c, "jogo.exe");
+    CHECK(m.slot2_n == 0 && m.slot2_cur == -1, "cartucho no slot 2: sem pasta com .gba e sem cartucho, a lista fica vazia (o aviso \"nenhum cartucho\" é verdadeiro)");
+
+    /* como o launcher abre o jogo: o executável do jogo de GBA, a faixa da ROM nele e o save de verdade */
+    g_slot2_rom = "C:/jogos/Pokemon FireRed/PokemonFireRed.exe";
+    g_slot2_off = 2128896; g_slot2_size = 16777216;
+    g_slot2_sav = "C:/jogos/Pokemon FireRed/saves/pokemon-firered.sav";
+    slot2_remember_cli();
+    slot2_refresh(&m, &c, "jogo.exe");
+    CHECK(m.slot2_n == 1 && m.slot2_cur == 0 && !strcmp(m.slot2_names[0], "PokemonFireRed"), "o cartucho da linha de comando entra na lista e vem marcado (o menu não diz mais \"nenhum\")");
+
+    /* uma pasta com .gba: o da linha de comando fica ao lado deles, e o marcado continua sendo o ligado de verdade */
+    char a[128], b[128];
+    snprintf(a, sizeof a, "%s/Alfa.gba", dir); snprintf(b, sizeof b, "%s/Zeta.gba", dir);
+    FILE *fa = fopen(a, "wb"), *fb = fopen(b, "wb");
+    if (fa) fclose(fa);
+    if (fb) fclose(fb);
+    slot2_refresh(&m, &c, "jogo.exe");
+    CHECK(m.slot2_n == 3 && m.slot2_cur >= 0 && !strcmp(m.slot2_names[m.slot2_cur], "PokemonFireRed"), "com .gba na pasta, a lista tem os três e o marcado é o do launcher");
+
+    /* trocar para um .gba da pasta: o cartucho passa a ser ele, inteiro, sem faixa nem o save do launcher; fica gravado nas configurações */
+    for (int i = 0; i < m.slot2_n; i++) if (!strcmp(m.slot2_names[i], "Zeta")) m.slot2_cur = i;
+    slot2_choose(&m, &c, "saves/pokemon-platinum.sav");
+    CHECK(g_slot2_rom && !strcmp(g_slot2_rom, b) && g_slot2_off == 0 && g_slot2_size == 0 && !strcmp(c.slot2, b), "escolher um .gba da pasta: o caminho dele, sem faixa, e a escolha vai para as configurações");
+    CHECK(g_slot2_sav && strstr(g_slot2_sav, "slot2-Zeta.sav"), "...e o save é o 'slot2-<nome>.sav' ao lado do save do DS");
+    slot2_refresh(&m, &c, "jogo.exe");
+    CHECK(m.slot2_cur >= 0 && !strcmp(m.slot2_names[m.slot2_cur], "Zeta") && m.slot2_n == 3, "depois da troca o marcado é o escolhido e o do launcher segue na lista");
+
+    /* voltar ao cartucho do launcher: a faixa e o save dele voltam, e nada dele vai para as configurações */
+    for (int i = 0; i < m.slot2_n; i++) if (!strcmp(m.slot2_names[i], "PokemonFireRed")) m.slot2_cur = i;
+    slot2_choose(&m, &c, "saves/pokemon-platinum.sav");
+    CHECK(g_slot2_rom && !strcmp(g_slot2_rom, "C:/jogos/Pokemon FireRed/PokemonFireRed.exe") && g_slot2_off == 2128896 && g_slot2_size == 16777216, "voltar ao do launcher: o executável com a faixa da ROM (e não o arquivo inteiro como ROM)");
+    CHECK(g_slot2_sav && !strcmp(g_slot2_sav, "C:/jogos/Pokemon FireRed/saves/pokemon-firered.sav"), "...e o save de verdade do jogo de GBA (não um 'slot2-...sav' ao lado do DS)");
+    CHECK(c.slot2[0] == 0, "o cartucho do launcher não é gravado nas configurações (vale só nesta sessão)");
+
+    /* "Nenhum": tira o cartucho; o do launcher continua oferecido para voltar */
+    m.slot2_cur = -1;
+    slot2_choose(&m, &c, "saves/pokemon-platinum.sav");
+    slot2_refresh(&m, &c, "jogo.exe");
+    CHECK(g_slot2_rom == NULL && m.slot2_cur == -1 && m.slot2_n == 3, "\"Nenhum\" tira o cartucho e o marcado fica em nenhum, com a lista intacta");
+
+    remove(a); remove(b);
+    rmdir(dir);
+    g_slot2_rom = g_slot2_sav = NULL;
+    g_slot2_off = g_slot2_size = 0;
+    g_s2_cli = false;
+  }
+
   printf(fails ? "\n%d FALHA(S)\n" : "\ntodos os testes passaram\n", fails);
   return fails != 0;
 }

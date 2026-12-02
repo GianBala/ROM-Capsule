@@ -79,10 +79,11 @@ static bool g_dead; /* o reinício não conseguiu carregar de novo: o motor est�
 static int g_link_cli = -1; /* -1 = segue o menu e o arquivo; 0 = --no-link; 1 = --link */
 static bool g_link_want;    /* o que o menu/arquivo pedem (vale quando g_link_cli = -1); o reinício do jogo refaz a conexão com isto */
 static char g_link_sock[108];
+static int g_link_peers = 1; /* --link-peers N: quantas outras janelas esperar no modo sem janela antes do primeiro quadro (padrão 1; o grupo vai a 3) */
 static bool g_dl_receive;   /* --receber-download: esta janela é o outro aparelho do Poké Transfer: em vez de rodar o jogo, faz o papel do Download Play (dlplay.c) e depois roda o programa baixado */
 static const char *g_slot2_rom, *g_slot2_sav; /* --slot2 e --slot2-save: o cartucho de GBA do slot 2 (Pal Park) e o save dele */
 static uint64_t g_slot2_off, g_slot2_size;    /* --slot2-offset e --slot2-size: a ROM do GBA é essa faixa do arquivo (o executável do jogo de GBA com a ROM embutida) */
-static void link_setup(NDS *g) { nds_link_init(g, g_dl_receive ? "nds5" : GAME_GEN, GAME_NAME, GAME_LINK_WINDOW, g_link_sock, g_link_cli >= 0 ? g_link_cli == 1 : g_link_want); } /* quem recebe o Poké Transfer procura o distribuidor, que é de geração 5: o ponto de encontro dele (nds5) */
+static void link_setup(NDS *g) { nds_group_init(g, g_dl_receive ? "nds5" : GAME_GEN, GAME_NAME, GAME_LINK_WINDOW, g_link_sock, g_link_cli >= 0 ? g_link_cli == 1 : g_link_want); } /* quem recebe o Poké Transfer procura o distribuidor, que é de geração 5: o ponto de encontro dele (nds5) */
 static bool restart_machine(NDS *g, const char *rom, const char *sav, ClockCfg *applied, const ClockCfg *want);
 
 static const char *g_remote_dir; /* --remote DIR (só com --headless): o motor obedece a comandos de DIR/cmd.txt (remote_loop) */
@@ -90,7 +91,7 @@ static int g_draw_every; /* --draw-every N (só com --headless): compõe a image
 
 static int headless(NDS *g, int frames, Press *p, int np, Touch *t, int nt, Shot *s, int ns, const char *rom, const char *sav, int restart_at) {
   uint16_t keys = 0;
-  if (g->link.enabled && !nds_link_wait_peer(g, 10000)) fprintf(stderr, "%s", TR(g->link.lang, "link: no other game in 10 s, going on alone\n", "link: nenhum outro jogo em 10 s, segue sozinho\n")); /* os dois começam juntos no quadro 0 */
+  if (g->link.enabled && !nds_link_wait_peers(g, g_link_peers, 10000)) fprintf(stderr, "%s", TR(g->link.lang, "link: no other game in 10 s, going on alone\n", "link: nenhum outro jogo em 10 s, segue sozinho\n")); /* os dois começam juntos no quadro 0 */
 #ifdef DS_LINK_ENSAIO
   double ens_t0 = 0;
   if (g->ensaio) { if (!ensaio_wait_peer(g, 10000)) fprintf(stderr, "ensaio: nenhum par em 10 s, segue sozinho\n"); ens_t0 = ensaio_now_ms(); }
@@ -227,13 +228,13 @@ static int remote_loop(NDS *g, const char *dir) {
   int tx = 0, ty = 0;
   RemoteView rv;
   bool show = g_remote_show && rv_open(&rv, g);
-  if (g->link.enabled && !nds_link_wait_peer(g, 20000)) fprintf(stderr, "%s", TR(g->link.lang, "link: no other game in 20 s, going on alone\n", "link: nenhum outro jogo em 20 s, segue sozinho\n"));
+  if (g->link.enabled && !nds_link_wait_peers(g, g_link_peers, 20000)) fprintf(stderr, "%s", TR(g->link.lang, "link: no other game in 20 s, going on alone\n", "link: nenhum outro jogo em 20 s, segue sozinho\n"));
   remote_reply(outp, "0 pronto");
   for (;;) {
     if (!remote_poll(cmdp, &off, line, sizeof line)) {
       /* Ocioso entre dois comandos (quem dirige pode levar segundos): avisa o par que está parado (como o menu aberto), para ele não contar o tempo limite e derrubar a conexão, e
        * continua atendendo o socket (aceita, lê, nota o fechamento do outro lado). */
-      if (g->link.enabled) { dslink_set_paused(&g->link, true, (uint64_t)g->now); nds_link_poll(g); }
+      if (g->link.enabled) { nds_link_set_paused(g, true); nds_link_poll(g); }
       if (show) rv_events();
       SDL_Delay(2);
       continue;
@@ -246,7 +247,7 @@ static int remote_loop(NDS *g, const char *dir) {
     if (!strcmp(cmd, "quit")) { remote_reply(outp, "%u ok f=%lu", id, frame); if (show) rv_close(&rv); break; }
     if (!strcmp(cmd, "run")) {
       n = strtoul(a1, NULL, 10);
-      if (g->link.enabled) dslink_set_paused(&g->link, false, (uint64_t)g->now); /* volta a andar com o par (no-op se já andava) */
+      if (g->link.enabled) nds_link_set_paused(g, false); /* volta a andar com o grupo (no-op se já andava) */
       for (unsigned long i = 0; i < n; i++) {
         uint16_t keys = 0;
         for (int k = 0; k < nh; k++) if (frame < hold[k].until) keys |= hold[k].mask;
@@ -297,7 +298,8 @@ static int remote_loop(NDS *g, const char *dir) {
       nds_save(g);
       remote_reply(outp, "%u ok f=%lu", id, frame);
     } else if (!strcmp(cmd, "info")) {
-      remote_reply(outp, "%u ok f=%lu now=%lld arm9=%08X arm7=%08X link=%d pow=%04X", id, frame, (long long)g->now, g->c9.pc, g->c7.pc, (int)g->link.state, (unsigned)g->powcnt1);
+      remote_reply(outp, "%u ok f=%lu now=%lld arm9=%08X arm7=%08X link=%d pow=%04X peers=%d rxmax=%u rxlost=%u", id, frame, (long long)g->now, g->c9.pc, g->c7.pc, (int)g->link.state, (unsigned)g->powcnt1,
+                   g->grp_on ? dsgroup_nup(&g->grp) : (dslink_connected(&g->link) ? 1 : 0), g->wifi.mac.rxq_max, g->wifi.mac.rxq_lost); /* peers: quantas janelas estão no grupo; rxmax e rxlost: a fila de recepção do chip (o máximo e o que se perdeu) */
     } else if (!strcmp(cmd, "dump")) { /* dump CPU ENDERECO TAMANHO ARQUIVO (CPU 9 ou 7; endereço e tamanho em decimal ou 0x...) */
       int cpu = 9;
       char addr_s[40] = "", size_s[40] = "", path[300] = "";
@@ -426,6 +428,11 @@ static char g_s2_path[SLOT2_MAX][SLOT2_PATH_MAX]; /* os .gba que o menu oferece:
 static char g_s2_label[SLOT2_MAX][64];            /* ...e o nome para mostrar (sem a pasta nem o .gba) */
 static const char *g_s2_names[SLOT2_MAX];
 static char g_s2_sav_buf[SLOT2_PATH_MAX + 40];
+/* O cartucho que a linha de comando mandou (o launcher passa o executável do jogo de GBA, com a ROM no fim, a faixa dela e o save de verdade): guardado inteiro, porque o menu o oferece na lista
+ * ao lado dos .gba da pasta e, escolhido outro e depois ele de novo, tem de voltar a ele com a faixa e o save certos (um caminho só não basta: o arquivo todo não é a ROM). */
+static bool g_s2_cli;
+static char g_s2_cli_rom[SLOT2_PATH_MAX], g_s2_cli_sav[SLOT2_PATH_MAX];
+static uint64_t g_s2_cli_off, g_s2_cli_size;
 
 static const char *path_base(const char *p) {
   const char *a = strrchr(p, '/'), *b = strrchr(p, '\\'), *s = a > b ? a : b;
@@ -461,7 +468,13 @@ static void s2_dir_for(const Settings *cfg, const char *rom, char *out, size_t n
   snprintf(out + l, n - l, "%s../GameBoyAdvance", l ? "/" : "");
 }
 
-/* Enche a lista do menu: os .gba da pasta em ordem alfabética (mais o do arquivo de configurações, se ficar de fora), e marca o que está em uso. */
+static void s2_keep(int *n, const char *p) { /* põe `p` na lista se ainda não estiver */
+  int k = 0;
+  while (k < *n && strcmp(g_s2_path[k], p)) k++;
+  if (k == *n && *n < SLOT2_MAX) { snprintf(g_s2_path[*n], SLOT2_PATH_MAX, "%s", p); (*n)++; }
+}
+
+/* Enche a lista do menu: os .gba da pasta em ordem alfabética (mais o do arquivo de configurações e o da linha de comando, se ficarem de fora), e marca o que está em uso. */
 static void slot2_refresh(Menu *m, const Settings *cfg, const char *rom) {
   int n = 0;
   char dir[SLOT2_PATH_MAX];
@@ -479,11 +492,8 @@ static void slot2_refresh(Menu *m, const Settings *cfg, const char *rom) {
     }
     closedir(d);
   }
-  if (cfg->slot2[0]) { /* o que está em uso fica na lista mesmo vindo de outra pasta */
-    int k = 0;
-    while (k < n && strcmp(g_s2_path[k], cfg->slot2)) k++;
-    if (k == n && n < SLOT2_MAX) { snprintf(g_s2_path[n], SLOT2_PATH_MAX, "%s", cfg->slot2); n++; }
-  }
+  if (cfg->slot2[0]) s2_keep(&n, cfg->slot2); /* o que está em uso fica na lista mesmo vindo de outra pasta */
+  if (g_s2_cli) s2_keep(&n, g_s2_cli_rom);    /* e o cartucho do launcher (ou da linha de comando): sem ele o menu diria "nenhum cartucho" com um cartucho dentro, e depois de trocar por outro não haveria como voltar a ele */
   for (int i = 1; i < n; i++) { /* inserção, por nome sem diferenciar maiúsculas */
     char t[SLOT2_PATH_MAX]; snprintf(t, sizeof t, "%s", g_s2_path[i]);
     int j = i;
@@ -494,7 +504,7 @@ static void slot2_refresh(Menu *m, const Settings *cfg, const char *rom) {
   for (int i = 0; i < n; i++) {
     s2_label_of(g_s2_path[i], g_s2_label[i], sizeof g_s2_label[i]);
     g_s2_names[i] = g_s2_label[i];
-    if (cfg->slot2[0] && !strcmp(g_s2_path[i], cfg->slot2)) m->slot2_cur = i;
+    if (g_slot2_rom && !strcmp(g_s2_path[i], g_slot2_rom)) m->slot2_cur = i; /* o marcado é o que está ligado de verdade (g_slot2_rom), não o que as configurações guardam */
   }
   m->slot2_names = g_s2_names;
   m->slot2_n = n;
@@ -512,6 +522,31 @@ static void slot2_apply(const Settings *cfg, const char *ds_sav) {
   if (cut > dir) cut[-1] = 0; else dir[0] = 0;
   snprintf(g_s2_sav_buf, sizeof g_s2_sav_buf, "%s%sslot2-%s.sav", dir, dir[0] ? "/" : "", stem);
   g_slot2_sav = g_s2_sav_buf;
+}
+
+/* O cartucho que a linha de comando mandou fica guardado inteiro (g_s2_cli_*, declarado junto das outras variáveis do slot 2): ver slot2_choose. */
+static void slot2_remember_cli(void) { /* chamada uma vez, depois de ler a linha de comando */
+  g_s2_cli = g_slot2_rom != NULL;
+  if (!g_s2_cli) return;
+  snprintf(g_s2_cli_rom, sizeof g_s2_cli_rom, "%s", g_slot2_rom);
+  snprintf(g_s2_cli_sav, sizeof g_s2_cli_sav, "%s", g_slot2_sav ? g_slot2_sav : "");
+  g_s2_cli_off = g_slot2_off;
+  g_s2_cli_size = g_slot2_size;
+}
+
+/* O jogador trocou o cartucho no menu (m->slot2_cur: -1 = nenhum): grava a escolha e põe o cartucho no lugar do --slot2. O da linha de comando não se grava nas configurações (vale só nesta sessão,
+ * quem manda nele é o launcher); os outros, sim. */
+static void slot2_choose(const Menu *m, Settings *cfg, const char *ds_sav) {
+  const char *pick = m->slot2_cur >= 0 ? g_s2_path[m->slot2_cur] : "";
+  bool cli = g_s2_cli && pick[0] && !strcmp(pick, g_s2_cli_rom);
+  snprintf(cfg->slot2, sizeof cfg->slot2, "%s", cli ? "" : pick);
+  slot2_apply(cfg, ds_sav);
+  if (cli) {
+    g_slot2_rom = g_s2_cli_rom;
+    g_slot2_sav = g_s2_cli_sav[0] ? g_s2_cli_sav : NULL;
+    g_slot2_off = g_s2_cli_off;
+    g_slot2_size = g_s2_cli_size;
+  }
 }
 
 /* Liga o aparelho de novo com o mesmo cartão e o mesmo save: o item "Reiniciar o jogo" do menu e o reset do próprio jogo (L+R+Start+Select, o SoftReset do BIOS). Grava, libera o motor e carrega de novo,
@@ -589,7 +624,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
   settings_defaults(&cfg);
   if (cfg_path) settings_load(&cfg, cfg_path);
   g_link_want = cfg.link;
-  if (g_link_cli < 0 && cfg.link && !g->link.enabled) dslink_enable(&g->link, true); /* o arquivo de configurações pede a conexão ligada */
+  if (g_link_cli < 0 && cfg.link && !g->link.enabled) nds_link_enable(g, true); /* o arquivo de configurações pede a conexão ligada */
   cfg.dl_receive = g_dl_receive; /* --receber-download já deixou o motor em recepção; o menu mostra "Ligado" */
   ClockCfg applied = cfg.clock; /* o relógio que o motor está usando */
   if (g_clock_cli) { /* --clock vale só nesta sessão: o arquivo continua com o que estava */
@@ -680,11 +715,10 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
         menu.volume_changed = false;
         if (cfg.layout != last_layout || cfg.swap != last_swap) { apply_size(win, cfg.layout, cfg.swap, auto_scale(cfg.layout, cfg.swap)); last_layout = cfg.layout; last_swap = cfg.swap; }
         if (r == MR_CLOCK) { clock_engine_apply(g, &applied, &cfg.clock); applied = cfg.clock; }
-        if (r == MR_LINK) { g_link_want = cfg.link; dslink_enable(&g->link, g_link_cli >= 0 ? g_link_cli == 1 : cfg.link); }   /* o item "Sem fio local" liga ou desliga; --link/--no-link mandam mais que o menu */
+        if (r == MR_LINK) { g_link_want = cfg.link; nds_link_enable(g, g_link_cli >= 0 ? g_link_cli == 1 : cfg.link); }   /* o item "Sem fio local" liga ou desliga; --link/--no-link mandam mais que o menu */
         if (r == MR_SLOT2) { /* trocou o cartucho de GBA: grava a escolha e liga o aparelho de novo com ele */
-          snprintf(cfg.slot2, sizeof cfg.slot2, "%s", menu.slot2_cur >= 0 ? g_s2_path[menu.slot2_cur] : "");
+          slot2_choose(&menu, &cfg, sav);
           if (cfg_path) settings_save(&cfg, cfg_path);
-          slot2_apply(&cfg, sav);
           r = MR_RESTART;
         }
         if (r == MR_DLRX) { /* Enviar pelo Poké Transfer: precisa da conexão ligada; reinicia para entrar (ou sair) do modo de recepção */
@@ -705,7 +739,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
           }
         }
         if (r == MR_RESUME) {
-          if (g->link.enabled) dslink_set_paused(&g->link, false, (uint64_t)g->now);
+          if (g->link.enabled) nds_link_set_paused(g, false);
           bool dummy;
           in_menu = false;
           kb = 0; kb_turbo = false; turbo_on = false; turbo_was_down = false; pen_release(&pen);
@@ -717,7 +751,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
         in_menu = true;
         menu_open(&menu);
         slot2_refresh(&menu, &cfg, rom);
-        if (g->link.enabled) dslink_set_paused(&g->link, true, (uint64_t)g->now);
+        if (g->link.enabled) nds_link_set_paused(g, true);
         nds_set_keys(g, 0);
         nds_set_touch(g, false, 0, 0);
         pen_release(&pen);
@@ -954,6 +988,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--link")) g_link_cli = 1;
     else if (!strcmp(a, "--no-link")) g_link_cli = 0;
     else if (!strcmp(a, "--link-sock") && i + 1 < argc) snprintf(g_link_sock, sizeof g_link_sock, "%s", argv[++i]);
+    else if (!strcmp(a, "--link-peers") && i + 1 < argc) { g_link_peers = atoi(argv[++i]); if (g_link_peers < 1) g_link_peers = 1; if (g_link_peers > 3) g_link_peers = 3; }
     else if (!strcmp(a, "--slot2") && i + 1 < argc) g_slot2_rom = argv[++i];
     else if (!strcmp(a, "--receber-download")) g_dl_receive = true;
     else if (!strcmp(a, "--slot2-save") && i + 1 < argc) g_slot2_sav = argv[++i];
@@ -997,6 +1032,7 @@ int main(int argc, char **argv) {
   if (restart_at >= 0 && g_link_cli == 1) { fprintf(stderr, "--restart so vale sem --link\n"); return 2; }
   if (g_ndump && !hl) { fprintf(stderr, "--dump so vale com --headless\n"); return 2; }
   if ((g_slot2_sav || g_slot2_off || g_slot2_size) && !g_slot2_rom) { fprintf(stderr, "--slot2-save, --slot2-offset e --slot2-size precisam de --slot2 CAMINHO\n"); return 2; }
+  slot2_remember_cli();
 
   char sav_buf[1024];
   if (!sav) {

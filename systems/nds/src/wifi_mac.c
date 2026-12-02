@@ -296,11 +296,12 @@ static void tx_f3(NDS *n, int64_t quando) {                                     
 /* o ar entrega um quadro de outro aparelho: o chip o ouve a partir de tr = t0 + preâmbulo (decide então, olhando o próprio estado) e o recebe até t0 + duração */
 void wifi_air_rx(NDS *n, const WifiAirFrame *f) {
   WifiMac *m = &n->wifi.mac;
-  if (m->rxq_n >= 4) return;                                      /* fila cheia: o quadro some (não deveria acontecer no lockstep) */
+  if (m->rxq_n >= 16) { m->rxq_lost++; return; }                  /* fila cheia: o quadro some, mas agora conta (não deveria acontecer no lockstep) */
   int64_t tr = f->t0 + us2cyc(f->preamble_us), tf = f->t0 + us2cyc(f->dur_us);
   int k = m->rxq_n++;
-  while (k > 0 && m->rxq[k - 1].tr > tr) { m->rxq[k] = m->rxq[k - 1]; k--; }                   /* ordenado por início; os de mesmo início ficam na ordem de chegada */
+  while (k > 0 && (m->rxq[k - 1].tr > tr || (m->rxq[k - 1].tr == tr && m->rxq[k - 1].f.from > f->from))) { m->rxq[k] = m->rxq[k - 1]; k--; } /* ordenado por início; os de mesmo início, pelo emissor (no par, todos com 0: a ordem de chegada) */
   m->rxq[k].f = *f; m->rxq[k].tr = tr; m->rxq[k].tf = tf;
+  if ((unsigned)m->rxq_n > m->rxq_max) m->rxq_max = (unsigned)m->rxq_n;
   wifi_resched(n, n->now);
 }
 

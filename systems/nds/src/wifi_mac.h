@@ -23,6 +23,7 @@ typedef struct {
   uint16_t preamble_us;     /* 96 (curto, só a 2 Mbit/s) ou 192 */
   uint32_t dur_us;          /* duração no ar: preâmbulo + dados */
   uint16_t len;             /* bytes do quadro IEEE: cabeçalho + corpo + FCS (sem o TXHDR de 12 bytes) */
+  uint32_t from;            /* os 24 bits baixos do MAC do emissor (0 no par de sempre): desempata quadros que começam no mesmo instante */
   uint8_t data[WIFI_AIR_MAXLEN];
 } WifiAirFrame;
 
@@ -61,8 +62,9 @@ typedef struct {
   uint32_t rep_hdr;
   uint16_t rep_len;
   /* recepção: quadros que chegaram do ar e ainda não começaram a ser ouvidos (ordenados por início), e o que está sendo recebido */
-  struct { WifiAirFrame f; int64_t tr, tf; } rxq[4];
+  struct { WifiAirFrame f; int64_t tr, tf; } rxq[16];
   int rxq_n;
+  unsigned rxq_max, rxq_lost; /* o máximo que a fila já teve e quantos quadros se perderam por ela estar cheia */
   bool rx_on;               /* recebendo um quadro (E4) */
   int rx_back;              /* o estado a que voltar quando a recepção acabar (E3 ou E6) */
   int64_t rx_tf;            /* ciclo do ARM9 do fim da recepção em curso */

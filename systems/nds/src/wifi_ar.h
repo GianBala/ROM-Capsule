@@ -14,6 +14,11 @@
 
 enum { DSLINK_WIFI_TX = DSLINK_DATA, DSLINK_WIFI_MAC = DSLINK_DATA + 1, DSLINK_IR_TX = DSLINK_DATA + 2 };
 
+void nds_group_init(NDS *n, const char *gen, const char *game_name, uint64_t window, const char *sock, bool enable); /* o modo grupo (até 4 janelas, dsgroup.h): o que a casca usa; n->link vira o espelho */
+void nds_link_enable(NDS *n, bool on);            /* liga ou desliga a conexão (no modo de sempre, dslink_enable; no grupo, dsgroup_enable e o espelho) */
+void nds_link_set_paused(NDS *n, bool paused);    /* menu aberto: os outros esperam e não contam o tempo limite */
+bool nds_link_up(const NDS *n);                   /* tem alguém no grupo (ou o par conectado) */
+bool nds_link_wait_peers(NDS *n, int count, unsigned max_ms); /* espera até `count` janelas no grupo (relógio real) */
 void nds_link_init(NDS *n, const char *gen, const char *game_name, uint64_t window, const char *sock, bool enable);   /* depois de cada carga do motor: liga o ar ao link; window = W em ciclos do ARM9; enable = ligar a conexão */
 void nds_link_close(NDS *n);                                                                         /* antes de liberar o motor: solta a conexão */
 int64_t nds_link_limit(NDS *n, int64_t target);   /* chamada por run_slice com a conexão ligada: o alvo da fatia limitado ao tempo do par + W (<= now = bloqueado: n->link_waiting) */

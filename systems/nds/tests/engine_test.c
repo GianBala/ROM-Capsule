@@ -3067,7 +3067,7 @@ static void review_tests(void) {
     CHECK(nds_load_profile(&B, path, sv2, 2), "um save de outro perfil abre ao mesmo tempo");
     CHECK(B.fw[0x3B] == 2 && nds_crc16(B.fw + 0x2C, 0x138, 0) == (B.fw[0x2A] | B.fw[0x2B] << 8), "o perfil 2 muda o último byte do MAC e o CRC do firmware continua certo");
     nds_free(&B);
-    CHECK(A.fw[0x3B] == 1, "o perfil 1 mantém o MAC de sempre (nenhum save existente é tratado como de outro aparelho)");
+    CHECK(A.fw[0x3B] == 1 && A.fw[0x39] == nds_mac_game_byte(A.rom_hdr), "o perfil 1 tem o último byte 1 e o byte do jogo no quarto");
     nds_free(&A);
     CHECK(nds_load(&B, path, sv_file), "com a primeira fechada, o save fica livre");
     nds_free(&B);
@@ -3767,11 +3767,12 @@ static void slot2_tests(void) {
  * launcher abre o jogo de geração 4 no perfil escolhido e o de geração 5 noutro processo, os dois muitas vezes no perfil 1, onde está o save de verdade de cada um) */
 static void dl_mac_tests(void) {
   puts("== o receptor do Poké Transfer tem endereço próprio (wifi_ar.c, nds_dl_start)");
-  static const uint8_t perfil[6] = {0x00, 0x09, 0xBF, 0x00, 0x00, 0x01};
+  uint8_t perfil[6] = {0x00, 0x09, 0xBF, 0x00, 0x00, 0x01};
   for (int p = 1; p <= 4; p++) {
     reset();
     G.profile = (uint8_t)p; fw_init(&G);
-    CHECK(!memcmp(&G.fw[0x36], perfil, 5) && G.fw[0x3B] == p, "o endereço de um aparelho que joga é 00:09:BF:00:00:<perfil>");
+    perfil[3] = nds_mac_game_byte(G.rom_hdr);
+    CHECK(!memcmp(&G.fw[0x36], perfil, 5) && G.fw[0x3B] == p, "o endereço de um aparelho que joga é 00:09:BF:<jogo>:00:<perfil>");
     uint8_t antes[6]; memcpy(antes, &G.fw[0x36], 6);
     nds_dl_start(&G);
     CHECK(G.fw[0x3A] == 0x01 && G.fw[0x3B] == p && !memcmp(&G.fw[0x36], antes, 4), "receptor, perfil: o quinto byte do endereço vira 01 e o resto (inclusive o perfil no último byte) fica");
@@ -3780,6 +3781,62 @@ static void dl_mac_tests(void) {
     CHECK(G.dl_on && G.c9.halted && G.c7.halted, "...com as CPUs paradas e o cliente ligado");
     CHECK(nds_crc16(&G.fw[0x2C], 0x138, 0) == (uint16_t)(G.fw[0x2A] | G.fw[0x2B] << 8), "...e o CRC16 do bloco de Wi-Fi do firmware (onde o MAC está) fecha: a biblioteca WL confere e, com ele errado, o jogo mostra erro de comunicação");
   }
+}
+
+/* o endereço MAC por jogo e perfil (D3 do plano de até 4 janelas): o perfil é o save do jogo, então dois jogos diferentes no perfil 1 não podem ter o mesmo endereço */
+static void mac_game_tests(void) {
+  puts("== o endereço MAC por jogo e perfil (cart.c, nds_mac_game_byte)");
+  static const char *const jogos[9] = {"ADAE", "APAE", "CPUE", "IPKE", "IPGE", "IRBO", "IRAO", "IREO", "IRDO"}; /* Diamond, Pearl, Platinum, HeartGold, SoulSilver, Black, White, Black 2, White 2 */
+  static uint8_t mac[9 * 4 * 2][6];
+  int n = 0, crc_ok = 1, forma_ok = 1;
+  for (int j = 0; j < 9; j++)
+    for (int p = 1; p <= 4; p++)
+      for (int papel = 0; papel < 2; papel++) {
+        reset();
+        memcpy(G.rom_hdr + 0x0C, jogos[j], 4);
+        G.profile = (uint8_t)p; fw_init(&G);
+        if (papel) nds_dl_start(&G);
+        memcpy(mac[n++], &G.fw[0x36], 6);
+        if (nds_crc16(&G.fw[0x2C], 0x138, 0) != (uint16_t)(G.fw[0x2A] | G.fw[0x2B] << 8)) crc_ok = 0;
+        if (G.fw[0x36] != 0x00 || G.fw[0x37] != 0x09 || G.fw[0x38] != 0xBF || G.fw[0x39] != j + 1 || G.fw[0x3A] != papel || G.fw[0x3B] != p) forma_ok = 0;
+      }
+  int iguais = 0;
+  for (int a = 0; a < n; a++) for (int b = a + 1; b < n; b++) if (!memcmp(mac[a], mac[b], 6)) iguais++;
+  CHECK(n == 72 && iguais == 0, "os 9 jogos x 4 perfis x 2 papéis dão 72 endereços, todos diferentes");
+  CHECK(forma_ok, "cada endereço é 00:09:BF:<jogo 1 a 9>:<papel>:<perfil>");
+  CHECK(crc_ok, "o CRC16 do bloco de Wi-Fi do firmware fecha em todos os 72 (a biblioteca WL confere)");
+  reset(); memcpy(G.rom_hdr + 0x0C, "ADAE", 4); uint8_t us = nds_mac_game_byte(G.rom_hdr);
+  memcpy(G.rom_hdr + 0x0C, "ADAP", 4);
+  CHECK(nds_mac_game_byte(G.rom_hdr) == us, "a região (a quarta letra do código) não muda o byte do jogo: é o mesmo jogo");
+  memcpy(G.rom_hdr + 0x0C, "SOLO", 4); uint8_t d1 = nds_mac_game_byte(G.rom_hdr);
+  memcpy(G.rom_hdr + 0x0C, "ZULU", 4); uint8_t d2 = nds_mac_game_byte(G.rom_hdr);
+  CHECK(d1 >= 0x80 && d2 >= 0x80 && d1 != d2, "um código fora da tabela cai em 0x80 ou mais (longe dos nove jogos) e códigos diferentes dão bytes diferentes");
+  memcpy(G.rom_hdr + 0x0C, "IPKE", 4); G.profile = 1; fw_init(&G); uint8_t hg[6]; memcpy(hg, &G.fw[0x36], 6);
+  memcpy(G.rom_hdr + 0x0C, "IPGE", 4); fw_init(&G);
+  CHECK(memcmp(hg, &G.fw[0x36], 6) != 0, "HeartGold no perfil 1 e SoulSilver no perfil 1 (os saves de verdade) têm endereços diferentes e podem se ligar");
+}
+
+/* a fila de recepção do chip com vários emissores (plano de até 4 janelas, F3.1): ordem por (início, emissor), 16 lugares e o que se perde é contado */
+static void fila_tests(void) {
+  puts("== a fila de recepção: ordem por início e emissor, 16 quadros, perdidos contados (wifi_mac.c, wifi_air_rx)");
+  WifiAirFrame f;
+  rx_up(M_MY, M_BSS, 0x0080, 0x0008);
+  W7H(0x048080BC, 7);
+  G.wifi.mac.rxq_n = 0; G.wifi.mac.rxq_max = G.wifi.mac.rxq_lost = 0;
+  static const uint32_t quem[3] = {30, 10, 20};
+  for (int i = 0; i < 3; i++) { rx_frame(&f, 1000000, 0x0108, M_BSS, M_MY, M_REP, 40, 0); f.from = quem[i]; wifi_air_rx(&G, &f); }
+  CHECK(G.wifi.mac.rxq_n == 3 && G.wifi.mac.rxq[0].f.from == 10 && G.wifi.mac.rxq[1].f.from == 20 && G.wifi.mac.rxq[2].f.from == 30, "três quadros que começam juntos entram ordenados pelo emissor (10, 20, 30), não pela ordem de chegada (30, 10, 20)");
+  rx_frame(&f, 500000, 0x0108, M_BSS, M_MY, M_REP, 40, 0); f.from = 99; wifi_air_rx(&G, &f);
+  CHECK(G.wifi.mac.rxq_n == 4 && G.wifi.mac.rxq[0].f.from == 99 && G.wifi.mac.rxq[1].f.from == 10, "um quadro que começa antes vai para a frente, seja qual for o emissor");
+  G.wifi.mac.rxq_n = 0;
+  for (int i = 0; i < 3; i++) { rx_frame(&f, 2000000, 0x0108, M_BSS, M_MY, M_REP, 40, 0); f.data[30] = (uint8_t)(0x40 + i); f.from = 0; wifi_air_rx(&G, &f); }
+  CHECK(G.wifi.mac.rxq[0].f.data[30] == 0x40 && G.wifi.mac.rxq[1].f.data[30] == 0x41 && G.wifi.mac.rxq[2].f.data[30] == 0x42, "no par de sempre (emissor 0 em todos) o desempate continua sendo a ordem de chegada");
+  G.wifi.mac.rxq_n = 0; G.wifi.mac.rxq_max = G.wifi.mac.rxq_lost = 0;
+  for (int i = 0; i < 16; i++) { rx_frame(&f, 3000000 + 10 * i, 0x0108, M_BSS, M_MY, M_REP, 40, 0); f.from = (uint32_t)i; wifi_air_rx(&G, &f); }
+  CHECK(G.wifi.mac.rxq_n == 16 && G.wifi.mac.rxq_max == 16 && G.wifi.mac.rxq_lost == 0, "a fila guarda 16 quadros e anota o máximo que já teve");
+  rx_frame(&f, 3000500, 0x0108, M_BSS, M_MY, M_REP, 40, 0); wifi_air_rx(&G, &f);
+  CHECK(G.wifi.mac.rxq_n == 16 && G.wifi.mac.rxq_lost == 1, "o 17º quadro não cabe: some, mas agora é contado (rxq_lost)");
+  G.wifi.mac.rxq_n = 0;
 }
 
 /* a ligação começa no VCOUNT 0 mais recente de cada janela: com as duas em fase, o trabalho de fim de quadro de uma não trava a outra em série (Black 2 x White 2: 50% das rodadas
@@ -4055,7 +4112,7 @@ static void fuzz_wifi_tests(void) {
           for (int i = 0; i < 3 && G.ev[EV_WIFI] != INT64_MAX; i++) { if (G.c7.time < G.ev[EV_WIFI]) G.c7.time = G.ev[EV_WIFI]; wifi_event(&G, G.ev[EV_WIFI]); avancos++; }
         }
       }
-      if (G.wifi.mac.rxq_n < 0 || G.wifi.mac.rxq_n > 4 || G.wifi.mac.tx_phase < 0 || G.wifi.mac.tx_phase > 2) ok = 0;
+      if (G.wifi.mac.rxq_n < 0 || G.wifi.mac.rxq_n > 16 || G.wifi.mac.tx_phase < 0 || G.wifi.mac.tx_phase > 2) ok = 0;
     }
   }
   CHECK(ok, "fuzz do chip: 80 rodadas de acessos (8, 16 e 32 bits), quadros e saltos de tempo: nenhuma queda e a fila de recepção e a fase de transmissão ficam em faixa");
@@ -4224,6 +4281,8 @@ int main(void) {
   wifi_ar_tests();
   link_align_tests();
   dl_mac_tests();
+  mac_game_tests();
+  fila_tests();
   bios9_logo_tests();
   slot2_tests();
   dlplay_tests();

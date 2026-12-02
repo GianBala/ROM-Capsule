@@ -6,6 +6,7 @@
 #include "clock.h"
 #include "wifi_mac.h"
 #include "dslink.h"
+#include "dsgroup.h"
 #include "slot2.h"
 #include "dlplay.h"
 
@@ -343,6 +344,8 @@ typedef struct NDS {
   Wifi wifi;
   /* conexão com outro DS (dslink.h, wifi_ar.c): desligada (link.enabled = false) até o --link ou o menu */
   DsLink link;
+  bool grp_on;         /* modo grupo (wifi_ar.c, nds_group_init): n->link é só o espelho e as ligações estão em n->grp */
+  DsGroup grp;
   DlPlay dl;           /* o cliente do Download Play (--receber-download): enquanto dl_on, a máquina não roda jogo e os quadros do ar vão para ele (dlplay.h) */
   bool dl_on;
   bool link_waiting;   /* o par ainda não chegou ao tempo que a janela permite: nds_run_frame voltou no meio do quadro */
@@ -446,6 +449,7 @@ uint8_t spi_write(NDS *n, uint8_t v, int device, bool hold);
 void rtc_write(NDS *n, uint16_t v);
 uint16_t rtc_read(NDS *n);
 void fw_init(NDS *n);
+uint8_t nds_mac_game_byte(const uint8_t *hdr); /* o byte do jogo no MAC (cart.c): cada jogo tem o seu */
 uint32_t cart_chip_id(uint64_t rom_size);
 void save_flush(NDS *n);
 /* ppu.c */

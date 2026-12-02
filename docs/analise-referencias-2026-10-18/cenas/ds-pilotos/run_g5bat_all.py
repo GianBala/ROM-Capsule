@@ -41,6 +41,7 @@ def batalha(L, rel, snaps):
         if k >= 3 and g5.arena(a) and g5.arena(b) and not g5.luta(a) and not g5.luta(b): turno = "fim"; break   # o primeiro golpe derrubou e a batalha acabou (WIN e LOSE) e os dois voltaram à arena: o sorteio do golpe depende do MAC (a semente da batalha), então também vale
         if k % 2 == 1: L.key("ab", "a", 4)                                        # avança os textos do turno
     rel["turno"] = turno; foto("depois do turno")
+    for _ in range(8 if n_poke > 1 else 0): L.key("ab", "b", 4); L.run(80)      # Double e Triple: a tela pode ser a escolha de alvo ou o menu do 2º ou do 3º Pokémon, que não tem RUN; B várias vezes volta ao menu do 1º (no 1º, B não faz nada)
     L.tap("a", 128, 172, 8); L.run(150); foto("RUN")                              # RUN
     for k in range(4): L.key("a", "a", 4); L.run(150)                             # texto e YES
     foto("YES")

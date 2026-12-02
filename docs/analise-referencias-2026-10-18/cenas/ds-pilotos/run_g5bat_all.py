@@ -37,6 +37,7 @@ def batalha(L, rel, snaps):
         L.run(150); a, b = L.shot()
         if k % 5 == 4: snaps.append((f"turno {k+1}", a.copy(), b.copy()))
         if k >= 3 and g5.luta(a) and g5.luta(b): turno = True; break
+        if k >= 3 and g5.arena(a) and g5.arena(b) and not g5.luta(a) and not g5.luta(b): turno = "fim"; break   # o primeiro golpe derrubou e a batalha acabou (WIN e LOSE) e os dois voltaram à arena: o sorteio do golpe depende do MAC (a semente da batalha), então também vale
         if k % 2 == 1: L.key("ab", "a", 4)                                        # avança os textos do turno
     rel["turno"] = turno; foto("depois do turno")
     L.tap("a", 128, 172, 8); L.run(150); foto("RUN")                              # RUN

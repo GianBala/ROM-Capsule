@@ -252,6 +252,11 @@ def batalha_a(g):
     yield ("wait", 100)
     yield from key("down", 6, 40); yield from key("a", 4, 300)      # Battle
     yield from key("a", 4, 300)                                      # Battles for two
+    fmt = int(os.environ.get("G5FORMATO", "0"))                       # 0 Single, 1 Double, 2 Triple, 3 Rotation (Battle Format: A abre a lista, 'down' fmt vezes, A escolhe)
+    if fmt:
+        yield from key("a", 4, 80)
+        for _ in range(fmt): yield from key("down", 6, 30)
+        yield from key("a", 4, 80)
     for _ in range(3): yield from key("down", 6, 30)
     yield from key("a", 4, 400)                                      # Confirm
     yield ("wait", 3000)

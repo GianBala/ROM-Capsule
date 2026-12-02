@@ -22,7 +22,8 @@ def batalha(L, rel, snaps):
     for i in range(3): anda("a", "left"); anda("b", "right")
     foto("juiz+posicoes")
     L.run(1200)                                                                  # os dois nas marcas: o jogo abre a escolha dos Pokémon
-    for x, y in ((80, 30), (215, 30), (80, 80), (215, 80), (80, 128), (215, 128)): L.tap("ab", x, y, 8); L.run(60)
+    n_poke = (1, 2, 3, 3)[int(os.environ.get("G5FORMATO", "0"))]                  # Single 1, Double 2, Triple 3, Rotation 3: cada Pokémon é "tocar no slot" e "tocar em ENTER" (menu "Do what with X?")
+    for x, y in ((60, 23), (190, 33), (60, 80), (190, 80), (60, 128), (190, 128))[:n_poke]: L.tap("ab", x, y, 8); L.run(80); L.tap("ab", 200, 133, 8); L.run(80)
     foto("escolha"); L.tap("ab", 215, 180, 8); L.run(120); L.run(600)
     ok = False
     for i in range(14):

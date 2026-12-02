@@ -87,6 +87,14 @@ def cmd(pasta, a):
                 yield
             t, rets = gd.drive(G, [g4hg.persegue_hg(jogos[k]) if k == i else parada() for k in range(len(jogos))])
             print(f"quadros: {t}; falou: {rets[i]}")
+        elif a[1] == "persegue5":   # rot persegue5 I: a janela I (geração 5) anda pela sala até o avatar de algum outro e fala com ele (g5.ate_avatar); as outras ficam paradas
+            import g5
+            i = int(a[2])
+            def parada():
+                return
+                yield
+            t, rets = gd.drive(G, [g5.ate_avatar(jogos[k]) if k == i else parada() for k in range(len(jogos))])
+            print(f"quadros: {t}; falou: {rets[i]}")
         elif a[1] == "aceita":   # rot aceita I [N]: A espaçado nas janelas, menos na I (o lado que só aceita os contatos e as mensagens)
             i = int(a[2]); n = int(a[3]) if len(a) > 3 else 6
             for _ in range(n):

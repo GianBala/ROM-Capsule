@@ -149,7 +149,7 @@ static void permuta(int *a, int k) {
 int main(void) {
   const char *tmp = getenv("TMPDIR"); /* os sockets Unix não nascem em qualquer sistema de arquivos (no WSL, o /mnt/e não deixa): com TMPDIR (/tmp) o teste roda lá; sem ele, em build/tmp */
   if (!tmp || !*tmp) { tmp = "build/tmp"; mkdir(tmp, 0755); }
-  snprintf(TD, sizeof TD, "%s/dsgroup-test-%ld", tmp, (long)time(NULL) % 1000000);
+  snprintf(TD, sizeof TD, "%s/dsgroup-test-%ld-%ld", tmp, (long)time(NULL) % 1000000, (long)getpid()); /* o pid separa execuções que começam no mesmo segundo (a mutação roda várias em paralelo) */
   mkdir(TD, 0755);
   puts("== dois sozinhos formam o grupo (como o par de sempre)");
   {

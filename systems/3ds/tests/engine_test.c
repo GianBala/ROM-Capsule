@@ -912,6 +912,18 @@ static void test_services(void) {
       kernel_svc(&cm, 0x1F);
       lido = 0;
       CHECK(cm.r[0] == 0 && sys_read(n, va2 + 0x1230, &lido, 4) && lido == padrao, "kernel: MapMemoryBlock do bloco mostra os mesmos dados em outro endereço (%08X)", lido);
+      { /* a permissão do processo (r2) vale: com leitura e escrita o jogo escreve no bloco mapeado (o motor mapeava sempre só para leitura) */
+        const uint32_t va3 = 0x08700000u, escrito = 0x5A5AA5A5u;
+        Cpu cw;
+        cpu_reset(&cw, n);
+        cm.r[0] = h; cm.r[1] = va3; cm.r[2] = 3; cm.r[3] = 3;
+        kernel_svc(&cm, 0x1F);
+        mem_wr32(&cw, va3 + 0x1230, escrito);
+        CHECK(cm.r[0] == 0 && sys_rd32(n, va3 + 0x1230) == escrito, "kernel: MapMemoryBlock com permissão de escrita deixa o jogo escrever no bloco (%08X)", sys_rd32(n, va3 + 0x1230));
+        sys_wr32(n, va + 0x1230, padrao);
+        cm.r[0] = h; cm.r[1] = va3; cm.r[2] = 0; cm.r[3] = 0;
+        kernel_svc(&cm, 0x20);                                                                   /* UnmapMemoryBlock */
+      }
       cm.r[0] = h; cm.r[1] = va2; cm.r[2] = 0; cm.r[3] = 0;
       kernel_svc(&cm, 0x20);
       cm.r[0] = 1; cm.r[1] = va; cm.r[2] = 0; cm.r[3] = 0x4000; cm.r[4] = 0;

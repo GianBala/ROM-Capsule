@@ -22,7 +22,7 @@ M = [
  ('serial-bit7', 'src/serial.c', '  g->io[2] &= 0x7F;\n  g->io[0x0F] |= 8;', '  g->io[0x0F] |= 8;'),
  ('timer-recarga-escrita', 'src/bus.c', 'if (g->tima_state == 2) break; /* no ciclo da recarga o TIMA é o TMA e não aceita escrita */', ''),
  ('dma-oam-espera', 'src/bus.c', 'g->dma_wait = 2;', 'g->dma_wait = 1;'),
- ('stat-modo3-duracao', 'src/ppu.c', 'g->ppu_mode0_dot = 80 + 172 + line_sprites(g, g->ppu_ly) * 6 + (g->io[SCX] & 7);', 'g->ppu_mode0_dot = 80 + 168 + line_sprites(g, g->ppu_ly) * 6 + (g->io[SCX] & 7);'),
+ ('stat-modo3-duracao', 'src/ppu.c', 'g->ppu_mode0_dot = 80 + 172 + line_sprites(g, g->ppu_ly) * 6 + (g->io[SCX] & 7) + scx_fim[g->io[SCX] & 7];', 'g->ppu_mode0_dot = 80 + 168 + line_sprites(g, g->ppu_ly) * 6 + (g->io[SCX] & 7) + scx_fim[g->io[SCX] & 7];'),
  ('stat-scx-prolonga', 'src/ppu.c', 'line_sprites(g, g->ppu_ly) * 6 + (g->io[SCX] & 7) + scx_fim[g->io[SCX] & 7];', 'line_sprites(g, g->ppu_ly) * 6;'),
  ('ei-ei-adia', 'src/cpu.c', 'case 0xFB: if (!g->ei_delay) g->ei_delay = 2; break;', 'case 0xFB: g->ei_delay = 2; break;'),
  ('dma-oam-bloqueada', 'src/bus.c', 'if (a >= 0xFE00 && a < 0xFF00) return true;', 'if (0) return true;'),

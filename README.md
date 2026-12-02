@@ -41,8 +41,8 @@ the first and second generations works too (it needs the `--link-sock` option). 
 [the verification](docs/conexao-entre-janelas.md) (in Portuguese). Cable battles of the Game Boy, Color and Game Boy Advance have not been
 verified yet.
 
-The DS has no cable: its two windows talk through an emulated local Wi-Fi chip (turn on **Local wireless** in the menu and give each window
-its own profile), and the Union Room trades and battles were checked in all pairs of each generation (the 5th generation also trades and
+The DS has no cable: its windows (**up to four** of the same generation) talk through an emulated local Wi-Fi chip (turn on **Local wireless** in the menu, or use **Play in a group** in the launcher;
+different games can all be in profile 1, the same game twice needs different profiles), the Union Room was checked with 2, 3 and 4 windows in both generations, and its trades and battles were checked in all pairs of each generation (the 5th generation also trades and
 battles through the C-Gear infrared). Two more features of the 4th-generation games work without a real console and are still in testing:
 **Pal Park** (pick a Game Boy Advance game in the menu item **GBA cartridge** and the game offers "MIGRATE FROM"; the DS game writes to
 a GBA save file, and the launcher uses that game's real save, backed up before the first write) and **Poké Transfer** (open a
@@ -84,7 +84,7 @@ another window is refused with a message that explains how to use another profil
 Every playable game has: keyboard and controller with remapping, an in-game menu (Esc), turbo and slow motion, volume, four
 profiles per game with a save lock, a configurable clock (second generation onwards) and a windowless mode for testing. Game Boy,
 Game Boy Color and Game Boy Advance games also have a link cable between two windows (Pokémon trading); the DS has both screens and
-the mouse as the stylus, and a local Wi-Fi between two windows (trading, battles, Pal Park and Poké Transfer).
+the mouse as the stylus, and a local Wi-Fi between up to four windows (Union Room, trading, battles, Pal Park and Poké Transfer).
 
 ## Quick start: the launcher
 

@@ -42,8 +42,8 @@ Capsule entre a primeira e a segunda geração também (ela precisa da opção `
 verdade: veja [a verificação](docs/conexao-entre-janelas.md). As batalhas por cabo do Game Boy, do Color e do Game Boy Advance ainda não
 foram verificadas.
 
-O DS não tem cabo: as duas janelas conversam por um chip de Wi-Fi local emulado (ligue **Sem fio local** no menu e dê um perfil a cada
-janela), e a troca e a batalha da Union Room foram conferidas em todos os pares de cada geração (a quinta geração também troca e batalha
+O DS não tem cabo: as janelas (**até quatro** da mesma geração) conversam por um chip de Wi-Fi local emulado (ligue **Sem fio local** no menu, ou use **Jogar em grupo** no launcher;
+jogos diferentes podem estar todos no perfil 1, o mesmo jogo duas vezes pede perfis diferentes), a Union Room foi conferida com 2, 3 e 4 janelas nas duas gerações, e a troca e a batalha dela foram conferidas em todos os pares de cada geração (a quinta geração também troca e batalha
 pelo infravermelho do C-Gear). Duas funções dos jogos de quarta geração funcionam sem console de verdade e seguem em teste: o **Pal Park**
 (escolha um jogo de Game Boy Advance no item **Cartucho de GBA** do menu e o jogo oferece "MIGRATE FROM"; o jogo do DS grava num arquivo de
 save de GBA, e o launcher usa o save de verdade desse jogo, com cópia de segurança antes da primeira gravação) e o **Poké Transfer** (abra

@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <thread>
 
 #include "embed.h"
 #include "openfolder.hpp"
@@ -262,6 +263,7 @@ void App::load_state() {
     int pf = atoi(sget(state, sec, "ultimo_perfil").c_str());
     g.profile = pf >= 1 && pf <= 4 ? pf : 1;
     g.slot2 = sget(state, sec, "cartucho_gba");
+    for (int k = 0; k < 3; k++) g.grupo[k] = sget(state, sec, (std::string("grupo_") + std::to_string(k + 1)).c_str());
     // a ROM de origem (só se foi aceita; o SHA-1 não se recalcula a cada abertura)
     std::string rp = sget(state, sec, "rom_origem"), ver = sget(state, sec, "rom_veredito");
     PknRomVerdict vv = PKN_ROM_UNKNOWN;
@@ -313,7 +315,7 @@ void App::load_trailer(Game &g) {
 void App::save_game(const Game &g) {
   if (!state || g.g->soon) return;
   const char *sec = g.g->key;
-  if (!g.has_rom && !g.built && !g.custom && g.desk && !g.menu && g.folder.empty() && g.profile == 1 && g.slot2.empty()) {  // nada a lembrar: o jogo não tem seção no launcher.ini
+  if (!g.has_rom && !g.built && !g.custom && g.desk && !g.menu && g.folder.empty() && g.profile == 1 && g.slot2.empty() && g.grupo[0].empty() && g.grupo[1].empty() && g.grupo[2].empty()) {  // nada a lembrar: o jogo não tem seção no launcher.ini
     pkn_state_del_section(state, sec);
     return;
   }
@@ -340,6 +342,7 @@ void App::save_game(const Game &g) {
   sset(state, sec, "construido_em", g.built ? std::to_string((long long)g.built_at) : "");
   sset(state, sec, "ultimo_perfil", std::to_string(g.profile));
   sset(state, sec, "cartucho_gba", g.slot2);
+  for (int k = 0; k < 3; k++) sset(state, sec, (std::string("grupo_") + std::to_string(k + 1)).c_str(), g.grupo[k]);
 }
 
 void App::save_state() {
@@ -663,7 +666,7 @@ std::string App::slot2_note(const Game &g, int *kind) const {
   char buf[400];
   if (pi.open) {
     *kind = 2;
-    snprintf(buf, sizeof buf, T("%s está aberto no perfil %d: feche-o para usá-lo como cartucho.", "%s is open in profile %d: close it to use it as the cartridge."), b.short_name.c_str(), b.profile);
+    snprintf(buf, sizeof buf, T("%s está aberto no perfil %d: este jogo abre sem cartucho (feche o %s para usá-lo como cartucho).", "%s is open in profile %d: this game opens without a cartridge (close %s to use it as the cartridge)."), b.short_name.c_str(), b.profile, b.short_name.c_str());
   } else if (!pi.exists) {
     *kind = 2;
     snprintf(buf, sizeof buf, T("%s ainda não tem save no perfil %d: abra o jogo de GBA e salve antes de migrar.", "%s has no save in profile %d yet: open the GBA game and save before migrating."), b.short_name.c_str(), b.profile);
@@ -674,9 +677,11 @@ std::string App::slot2_note(const Game &g, int *kind) const {
   return buf;
 }
 
-bool App::play_args(int gi, int profile, bool receive, std::vector<std::string> &args, std::string &err) {
+bool App::play_args(int gi, int profile, bool receive, std::vector<std::string> &args, std::string &err, bool link, std::string *note) {
   Game &g = games[(size_t)gi];
+  if (note) note->clear();
   args = {"--perfil", std::to_string(profile)};
+  if (link && !receive) args.push_back("--link");  // jogar em grupo: o sem fio local ligado
   if (receive) {
     if (!supports_gba_slot(g)) { err = T("Só os jogos de geração 4 do DS recebem o Poké Transfer.", "Only generation 4 DS games can receive Poké Transfer."); return false; }
     args.push_back("--link");              // a conexão ligada: o distribuidor (geração 5) a procura
@@ -691,9 +696,11 @@ bool App::play_args(int gi, int profile, bool receive, std::vector<std::string> 
   if (!ok) { err = T("O jogo de GBA escolhido não tem build pronta. Crie a build dele ou escolha outro cartucho.", "The chosen GBA game has no ready build. Build it or choose another cartridge."); return false; }
   Game &b = games[(size_t)bi];
   refresh_profiles(b);
-  if (b.prof[b.profile - 1].open) {
-    err = std::string(b.g->name) + T(" está aberto no perfil ", " is open in profile ") + std::to_string(b.profile) + T(": feche-o para usá-lo como cartucho.", ": close it to use it as the cartridge.");
-    return false;
+  bool entregue = false;
+  for (const auto &t : cart_taken) entregue = entregue || (t.first == bi && t.second == b.profile);
+  if (b.prof[b.profile - 1].open || entregue) {  // o save de GBA só abre numa janela: este jogo abre sem cartucho (recusar o jogo inteiro por causa do Pal Park era pior) e o aviso diz por quê
+    if (note) *note = std::string(b.g->name) + T(" já está em uso no perfil ", " is already in use in profile ") + std::to_string(b.profile) + T(": ", ": ") + g.g->name + T(" abriu sem cartucho (o Pal Park não aparece nesta janela).", " opened without a cartridge (Pal Park is not offered in this window).");
+    return true;
   }
   PknPackInfo info;
   char e[300] = "";
@@ -711,18 +718,109 @@ bool App::play_args(int gi, int profile, bool receive, std::vector<std::string> 
   return true;
 }
 
+// ---------------------------------------------------------------- DS: jogar em grupo (2 a 4 janelas)
+
+bool App::supports_group(const Game &g) const { return !g.g->soon && !strcmp(g.g->system, "nds") && (g.gen == 4 || g.gen == 5); }
+
+std::vector<int> App::group_choices(const Game &g) const {
+  std::vector<int> v;
+  for (const auto &o : games)
+    if (o.idx != g.idx && supports_group(o) && o.gen == g.gen && o.built && o.build == Build::Ready) v.push_back(o.idx);
+  return v;
+}
+
+void App::cycle_group(int gi, int slot, int dir) {
+  Game &g = games[(size_t)gi];
+  if (slot < 0 || slot > 2 || !supports_group(g)) return;
+  std::vector<std::string> opts{std::string()};  // 0 = "Nenhum"
+  for (int c : group_choices(g)) opts.push_back(games[(size_t)c].g->key);
+  int n = (int)opts.size(), cur = 0;
+  for (int i = 0; i < n; i++) if (g.grupo[slot] == opts[(size_t)i]) cur = i;
+  for (int step = 1; step <= n; step++) {
+    int idx = ((cur + (dir < 0 ? -step : step)) % n + n) % n;
+    const std::string &cand = opts[(size_t)idx];
+    bool usado = false;
+    for (int k = 0; k < 3; k++) if (k != slot && !cand.empty() && g.grupo[k] == cand) usado = true;
+    if (usado) continue;
+    g.grupo[slot] = cand;
+    save_state();
+    return;
+  }
+}
+
+std::string App::group_note(const Game &g, int *kind) const {
+  *kind = 0;
+  int n = 1;
+  for (int k = 0; k < 3; k++) {
+    int bi = g.grupo[k].empty() ? -1 : find(g.grupo[k].c_str());
+    if (bi >= 0 && bi != g.idx && games[(size_t)bi].built && games[(size_t)bi].build == Build::Ready) n++;
+  }
+  if (n == 1) {
+    if (group_choices(g).empty()) return T("Nenhum outro jogo da mesma geração tem build pronta: crie a build de mais um para jogar em grupo.", "No other game of the same generation has a ready build: build one more to play in a group.");
+    return T("Escolha de 1 a 3 outros jogos da mesma geração para abrir junto; cada um abre no perfil escolhido nele.", "Choose 1 to 3 other games of the same generation to open together; each opens in the profile chosen in it.");
+  }
+  char buf[500];
+  unsigned hw = std::thread::hardware_concurrency();
+  snprintf(buf, sizeof buf, T("Abre %d janelas, cada uma no perfil escolhido do seu jogo e com o sem fio local ligado; elas se acham sozinhas.", "Opens %d windows, each in the profile chosen for its game and with local wireless on; they find each other."), n);
+  std::string s = buf;
+  if (hw > 0 && hw < (unsigned)(2 * n)) {
+    snprintf(buf, sizeof buf, T(" Este PC tem %u núcleos: com %d janelas o grupo pode andar abaixo do tempo real (na velocidade da mais lenta).", " This PC has %u cores: with %d windows the group may run below real time (at the speed of the slowest)."), hw, n);
+    s += buf;
+    *kind = 2;
+  } else *kind = 1;
+  return s;
+}
+
+void App::play_group(int gi, int profile) {
+  Game &g = games[(size_t)gi];
+  std::vector<std::pair<int, int>> m{{gi, profile}};  // (jogo, perfil)
+  for (int k = 0; k < 3; k++) {
+    if (g.grupo[k].empty()) continue;
+    int bi = find(g.grupo[k].c_str());
+    if (bi < 0 || bi == gi) continue;
+    bool dup = false;
+    for (auto &x : m) dup = dup || x.first == bi;
+    if (dup) continue;
+    Game &b = games[(size_t)bi];
+    if (!b.built || b.build != Build::Ready) { g.play_msg = b.short_name + T(" não tem build pronta: crie a build dele ou tire-o do grupo.", " has no ready build: build it or take it out of the group."); return; }
+    m.push_back({bi, b.profile});
+  }
+  if (m.size() < 2) { g.play_msg = T("Escolha pelo menos um outro jogo para o grupo.", "Choose at least one other game for the group."); return; }
+  for (auto &x : m) {  // confere todos antes de abrir qualquer janela
+    Game &b = games[(size_t)x.first];
+    refresh_profiles(b);
+    if (b.prof[x.second - 1].open) { g.play_msg = b.short_name + T(" já está aberto no perfil ", " is already open in profile ") + std::to_string(x.second) + T(": feche-o ou escolha outro perfil.", ": close it or choose another profile."); return; }
+  }
+  g.play_msg.clear();
+  cart_taken.clear();
+  grouping = true;
+  for (auto &x : m) {
+    launch(x.first, x.second, false, true);
+    if (!games[(size_t)x.first].play_msg.empty()) { g.play_msg = games[(size_t)x.first].play_msg; break; }
+  }
+  grouping = false;
+  cart_taken.clear();
+}
+
 void App::play(int gi, int profile) { launch(gi, profile, false); }
 void App::play_receive(int gi, int profile) { launch(gi, profile, true); }
 
-void App::launch(int gi, int profile, bool receive) {
+void App::launch(int gi, int profile, bool receive, bool link) {
   Game &g = games[(size_t)gi];
   if (!g.built || g.build != Build::Ready) return;
   refresh_profiles(g);
   if (g.prof[profile - 1].open) { g.play_msg = T("O perfil ", "Profile ") + std::to_string(profile) + T(" já está aberto em outra janela.", " is already open in another window."); return; }
   std::vector<std::string> args;
-  std::string aerr;
-  if (!play_args(gi, profile, receive, args, aerr)) { g.play_msg = aerr; return; }
-  if (no_spawn) { play_calls++; last_args = args; g.play_msg.clear(); g.profile = profile; return; }
+  std::string aerr, note;
+  if (!play_args(gi, profile, receive, args, aerr, link, &note)) { g.play_msg = aerr; return; }
+  if (grouping && !g.slot2.empty()) {  // o cartucho que esta janela leva não vai para a seguinte do grupo
+    bool leva = false;
+    for (const auto &s : args) leva = leva || s == "--slot2";
+    int bi = find(g.slot2.c_str());
+    if (leva && bi >= 0) cart_taken.push_back({bi, games[(size_t)bi].profile});
+  }
+  last_note = note;
+  if (no_spawn) { play_calls++; last_args = args; group_log.push_back(args); g.play_msg.clear(); g.profile = profile; if (!note.empty()) toast(note, 9.0); return; }
   std::vector<const char *> av;
   for (const auto &s : args) av.push_back(s.c_str());
   av.push_back(nullptr);
@@ -736,6 +834,7 @@ void App::launch(int gi, int profile, bool receive) {
   g.play_msg.clear();
   g.profile = profile;
   save_state();
+  if (!note.empty()) toast(note, 9.0);  // só depois de a janela abrir: o aviso diz que ela abriu sem o cartucho
   if (minimize_on_play && window_hook) window_hook(true);
 }
 

@@ -82,6 +82,9 @@ struct Game {
   // DS de geração 4: o jogo de GBA do slot 2 (a chave do catálogo, "Emerald"; vazio = sem cartucho). Vale para o Pal Park
   std::string slot2;
 
+  // DS: os outros jogos do grupo de até 4 janelas (as chaves do catálogo, "HeartGold"; vazio = nenhum). Cada um abre no perfil escolhido nele
+  std::string grupo[3];
+
   // jogar
   int profile = 1;
   PknProfileInfo prof[4]{};
@@ -123,9 +126,20 @@ class App {
   void set_slot2(int gi, const std::string &key);                // "" = sem cartucho
   void cycle_slot2(int gi, int dir);                             // "Nenhum" e cada jogo de GBA com build pronta, em ordem; dir = +1 ou -1
   std::string slot2_note(const Game &g, int *kind) const;        // o que dizer sobre o cartucho escolhido (kind como em status_chip: 0 neutro, 1 ok, 2 aviso)
+  // DS: jogar em grupo (2 a 4 janelas da mesma geração, plano de até 4 janelas, F7)
+  bool supports_group(const Game &g) const;                      // jogo de DS (geração 4 ou 5) com build pronta
+  std::vector<int> group_choices(const Game &g) const;           // os outros jogos de DS da mesma geração com build pronta: o que os seletores oferecem
+  void cycle_group(int gi, int slot, int dir);                   // o seletor `slot` (0 a 2): "Nenhum" e cada jogo oferecido, sem repetir o de outro seletor; dir = +1 ou -1
+  std::string group_note(const Game &g, int *kind) const;        // o que dizer do grupo escolhido (quantas janelas, o aviso de CPU); kind como em status_chip
+  void play_group(int gi, int profile);                          // abre este jogo e os escolhidos, cada um no perfil escolhido nele, com o sem fio local ligado
+  std::vector<std::vector<std::string>> group_log;               // os argumentos de cada abertura (o autoteste, com no_spawn, confere por aqui)
   void play_receive(int gi, int profile);                        // abre o jogo para ENVIAR Pokémon pelo Poké Transfer (no Download Play ele é o receptor: --link --receber-download)
   // os argumentos do jogo (depois do nome do programa) ou, se não dá para abrir, o motivo em err; público para o autoteste
-  bool play_args(int gi, int profile, bool receive, std::vector<std::string> &args, std::string &err);
+  // `note` (se dado) recebe o aviso de um jogo que abre MESMO ASSIM, mas sem o cartucho de GBA escolhido (o save dele já está aberto em outra janela)
+  bool play_args(int gi, int profile, bool receive, std::vector<std::string> &args, std::string &err, bool link = false, std::string *note = nullptr);
+  std::string last_note;                                         // o aviso da última abertura sem o cartucho (vazio se abriu com ele ou sem nunca ter escolhido um)
+  std::vector<std::pair<int, int>> cart_taken;                   // (jogo de GBA, perfil) já entregues a uma janela do grupo que está sendo aberto: o segundo jogo que escolheu o mesmo cartucho abre sem ele
+  bool grouping = false;                                         // true só enquanto play_group abre as janelas (é quando launch anota em cart_taken o cartucho entregue)
   std::vector<std::string> last_args;                            // os argumentos da última abertura (o autoteste, com no_spawn, confere por aqui)
   void explore(int gi);            // abre a pasta dos saves e das configurações
   void open_game_folder(int gi);   // abre a pasta do jogo (o executável e o atalho dos perfis)
@@ -167,7 +181,7 @@ class App {
   void apply_val(Game &g);
   void apply_build(Game &g);
   void tick_proc(Game &g);
-  void launch(int gi, int profile, bool receive);
+  void launch(int gi, int profile, bool receive, bool link = false);
   void load_trailer(Game &g);
   bool make_shortcut(const Game &g, bool menu, std::string &out, std::string &err) const;
 

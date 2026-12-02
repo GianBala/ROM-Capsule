@@ -594,6 +594,7 @@ void View::draw_content(Game &g) {
   sec_path(g);
   sec_shortcuts(g);
   if (app.supports_gba_slot(g)) sec_connect(g);
+  if (app.supports_group(g)) sec_group(g);
   if (veil) ImGui::EndDisabled();
   ImVec2 b(a.x + W, ImGui::GetCursorScreenPos().y);
   if (veil) dl->AddRectFilled(a, b, with_alpha(t.panel, g.g->soon ? 0.45f : 0.40f));
@@ -812,6 +813,37 @@ void View::sec_connect(Game &g) {
               "First, in the generation 5 game (Black, White, Black 2 or White 2): open the menu (Esc), turn on Local wireless and talk to the scientist in the Poké Transfer Lab until the Download Play screen. Then click here: this game opens in the profile chosen below, with local wireless on, and instead of running the game it downloads the Poké Transfer program and runs it with your save. You pick up to six Pokémon from the box and play the minigame; the ones caught leave this game's save and go to the generation 5 one.")
            : T("Disponível depois de criar a build.", "Available once the build is created."));
   Gap(13);
+}
+
+// o passo de jogar em grupo (2 a 4 janelas) dos jogos de DS: até 3 outros jogos da mesma geração, cada um no perfil escolhido nele
+void View::sec_group(Game &g) {
+  const Theme &t = theme();
+  sec_line();
+  SectionTitle(app.supports_gba_slot(g) ? 5 : 4, T("Jogar em grupo (2 a 4 janelas, opcional)", "Play in a group (2 to 4 windows, optional)"));
+  Gap(12);
+  int gi = g.idx;
+  std::vector<int> ch = app.group_choices(g);
+  for (int k = 0; k < 3; k++) {
+    std::string cur = T("Nenhum", "None");
+    if (!g.grupo[k].empty()) { int bi = app.find(g.grupo[k].c_str()); if (bi >= 0) cur = app.games[(size_t)bi].short_name; }
+    std::string lab = std::to_string(k + 2) + T("ª janela: < ", ": < ") + cur + " >";
+    BtnOpt sm;
+    sm.small = true;
+    sm.disabled = ch.empty() && g.grupo[k].empty();
+    if (Btn(lab.c_str(), sm)) app.cycle_group(gi, k, 1);
+    Gap(4);
+  }
+  int kind = 0;
+  std::string note = app.group_note(g, &kind);
+  Gap(6);
+  Hint(note.c_str(), kind ? kind_color(kind) : 0);
+  Gap(8);
+  BtnOpt pb;
+  pb.small = true;
+  pb.disabled = g.build != Build::Ready;
+  if (Btn(T("Jogar em grupo", "Play in a group"), pb)) app.play_group(gi, g.profile);
+  Gap(13);
+  (void)t;
 }
 
 // ---------------------------------------------------------------- a ação fixa do rodapé

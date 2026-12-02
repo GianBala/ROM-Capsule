@@ -13,6 +13,18 @@
 #include <thread>
 #include <vector>
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
+
 #include "app.hpp"
 #include "backends/imgui_impl_sdl3.h"
 #include "backends/imgui_impl_sdlrenderer3.h"
@@ -56,6 +68,29 @@ void check_impl(bool ok, const char *file, int line, const char *expr, const cha
 #define CHECK(c, ...) check_impl((c), __FILE__, __LINE__, #c, ##__VA_ARGS__)
 
 std::string J(const std::string &a, const std::string &b) { return path_join(a, b); }
+
+// uma trava como a do motor (um byte do <save>.lock, exclusiva e sem espera): enquanto ela é segurada o launcher vê o perfil como aberto em outra janela
+struct Trava { void *h = nullptr; };
+Trava segura_trava(const std::string &path) {
+  Trava t;
+#ifdef _WIN32
+  HANDLE h = CreateFileA(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  OVERLAPPED ov;
+  memset(&ov, 0, sizeof ov);
+  if (h != INVALID_HANDLE_VALUE && LockFileEx(h, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &ov)) t.h = h;
+#else
+  int fd = open(path.c_str(), O_RDWR | O_CREAT, 0666);
+  if (fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0) t.h = (void *)(intptr_t)(fd + 1);
+#endif
+  return t;
+}
+void solta_trava(Trava t) {
+#ifdef _WIN32
+  CloseHandle((HANDLE)t.h);
+#else
+  close((int)(intptr_t)t.h - 1);
+#endif
+}
 
 bool isdir(const std::string &p) { return pkn_is_dir(p.c_str()) != 0; }
 
@@ -245,6 +280,40 @@ void run_gba_slot(const std::string &root) {
   CHECK(app.play_calls == antes + 2 && app.last_args == std::vector<std::string>({"--perfil", "3", "--link", "--receber-download"}), "receber: %zu argumentos", app.last_args.size());
   CHECK(!app.play_args(bl, 1, true, a, e) && !e.empty(), "só o DS de geração 4 envia pelo Poké Transfer");
   CHECK(!app.play_args(em, 1, true, a, e), "...nem o de GBA");
+  // o save do cartucho já está aberto em outra janela (a trava de verdade): o jogo abre MESMO ASSIM, sem cartucho, e o aviso diz por quê (o relato do usuário: Platinum com o FireRed, depois o HeartGold)
+  {
+    Trava t = segura_trava(std::string(sav) + ".lock");
+    CHECK(t.h != nullptr, "a trava do save do Emerald");
+    gem.prof_time = -100;
+    app.poll(clock_s() + 20);
+    CHECK(gem.prof[0].open, "o launcher vê o Emerald aberto");
+    CHECK(app.slot2_note(gpt, &kind).find("abre sem cartucho") != std::string::npos && kind == 2, "a nota avisa que o jogo abre sem cartucho: %s", app.slot2_note(gpt, &kind).c_str());
+    std::string nota;
+    CHECK(app.play_args(pt, 1, false, a, e, false, &nota) && a == std::vector<std::string>({"--perfil", "1"}) && !tem(a, "--slot2"), "com o cartucho em uso, o jogo abre sem ele: %s", e.c_str());
+    CHECK(nota.find("sem cartucho") != std::string::npos && nota.find("Emerald") != std::string::npos, "e o aviso diz qual cartucho está em uso: %s", nota.c_str());
+    int antes_b = app.play_calls;
+    app.last_note.clear();
+    app.play(pt, 1);
+    CHECK(app.play_calls == antes_b + 1 && !tem(app.last_args, "--slot2") && gpt.play_msg.empty() && !app.last_note.empty(), "o Jogar abre o jogo, sem erro e sem o cartucho");
+    solta_trava(t);
+    gem.prof_time = -100;
+    app.poll(clock_s() + 30);
+    CHECK(!gem.prof[0].open, "solta a trava e o Emerald volta a estar livre");
+    CHECK(app.play_args(pt, 1, false, a, e, false, &nota) && tem(a, "--slot2") && nota.empty(), "livre de novo, o cartucho volta a ir junto");
+    // num grupo, o cartucho que uma janela leva não vai para a seguinte (as duas escolheram o mesmo): a segunda abre sem ele, e o Jogar avulso depois volta ao normal
+    app.cart_taken.clear();
+    app.grouping = true;
+    app.play(pt, 1);
+    CHECK(tem(app.last_args, "--slot2") && app.cart_taken.size() == 1 && app.cart_taken[0].first == em, "a primeira janela do grupo leva o Emerald");
+    app.last_note.clear();
+    app.play(pt, 2);
+    CHECK(!tem(app.last_args, "--slot2") && app.last_args[1] == "2" && !app.last_note.empty() && app.cart_taken.size() == 1, "a segunda, com o mesmo cartucho, abre sem ele e avisa");
+    app.grouping = false;
+    app.cart_taken.clear();
+    app.last_note.clear();
+    app.play(pt, 2);
+    CHECK(tem(app.last_args, "--slot2") && app.last_note.empty(), "fora do grupo o cartucho volta a ir junto, sem aviso");
+  }
   // o estado volta na abertura seguinte do launcher
   {
     App app2;
@@ -266,6 +335,80 @@ void run_gba_slot(const std::string &root) {
 }
 
 // ---------------------------------------------------------------- a máquina de estados, sem janela
+
+// ---------------------------------------------------------------- DS: jogar em grupo (2 a 4 janelas), sem janela
+
+void run_group(const std::string &root) {
+  sandbox(root);
+  std::string roms = J(root, "roms");
+  pkn_mkdir_p(roms.c_str());
+  App app;
+  char err[300] = "";
+  CHECK(app.init(err, sizeof err), "%s", err);
+  set_lang(Lang::Pt);
+  app.no_spawn = true;
+  int pt = app.find("Platinum"), hg = app.find("HeartGold"), dia = app.find("Diamond"), bl = app.find("Black"), red = app.find("Red");
+  CHECK(pt >= 0 && hg >= 0 && dia >= 0 && bl >= 0 && red >= 0);
+  if (pt < 0 || hg < 0 || dia < 0 || bl < 0 || red < 0) return;
+  Game &gpt = app.games[(size_t)pt];
+  CHECK(app.supports_group(gpt) && app.supports_group(app.games[(size_t)bl]) && !app.supports_group(app.games[(size_t)red]), "os jogos de DS (geração 4 e 5) jogam em grupo; os do Game Boy não");
+  int kind = -1;
+  CHECK(app.group_choices(gpt).empty() && app.group_note(gpt, &kind).find("Nenhum outro jogo") != std::string::npos && kind == 0, "sem outra build, não há o que escolher");
+  auto rp = synth_rom(&pkn_games[pt], 51), rh = synth_rom(&pkn_games[hg], 52), rd = synth_rom(&pkn_games[dia], 53);
+  std::string rom_pt = J(roms, "Pokemon - Platinum Version.nds"), rom_hg = J(roms, "Pokemon - HeartGold Version.nds"), rom_dia = J(roms, "Pokemon - Diamond Version.nds");
+  write_all(rom_pt, rp.data(), rp.size());
+  write_all(rom_hg, rh.data(), rh.size());
+  write_all(rom_dia, rd.data(), rd.size());
+  pick_and_wait(app, pt, rom_pt);
+  pick_and_wait(app, hg, rom_hg);
+  pick_and_wait(app, dia, rom_dia);
+  CHECK(build_and_wait(app, pt) && build_and_wait(app, hg) && build_and_wait(app, dia), "as três builds de geração 4");
+  std::vector<int> ch = app.group_choices(gpt);
+  CHECK(ch.size() == 2 && ((ch[0] == hg && ch[1] == dia) || (ch[0] == dia && ch[1] == hg)), "os outros dois jogos de geração 4 com build (o Black, de geração 5, e os de outros sistemas não entram)");
+  const std::string k0 = app.games[(size_t)ch[0]].g->key, k1 = app.games[(size_t)ch[1]].g->key;
+  CHECK(app.group_note(gpt, &kind).find("Escolha de 1 a 3") != std::string::npos && kind == 0, "com opções mas sem escolha, a nota explica");
+  app.cycle_group(pt, 0, 1);
+  CHECK(gpt.grupo[0] == k0, "o primeiro seletor passa de Nenhum para o primeiro jogo: '%s'", gpt.grupo[0].c_str());
+  app.cycle_group(pt, 1, 1);
+  CHECK(gpt.grupo[1] == k1, "o segundo seletor pula o que o primeiro já tem: '%s'", gpt.grupo[1].c_str());
+  app.cycle_group(pt, 2, 1);
+  CHECK(gpt.grupo[2].empty(), "o terceiro não tem o que oferecer e fica em Nenhum");
+  app.cycle_group(pt, 1, -1);
+  CHECK(gpt.grupo[1].empty(), "o segundo, para trás, volta a Nenhum");
+  app.cycle_group(pt, 1, 1);
+  CHECK(app.group_note(gpt, &kind).find("Abre 3 janelas") != std::string::npos && kind >= 1, "com dois escolhidos: abre 3 janelas (%s)", app.group_note(gpt, &kind).c_str());
+  // jogar: três janelas, cada uma no perfil escolhido nela, com o sem fio local ligado
+  app.set_profile(hg, 2);
+  app.set_profile(dia, 3);
+  int antes = app.play_calls;
+  app.group_log.clear();
+  app.play_group(pt, 1);
+  CHECK(app.play_calls == antes + 3 && app.group_log.size() == 3, "abriu 3 janelas (%zu)", app.group_log.size());
+  bool todos_link = true;
+  for (auto &a : app.group_log) todos_link = todos_link && tem(a, "--link");
+  CHECK(todos_link, "todas com o sem fio local ligado (--link)");
+  CHECK(app.group_log[0][0] == "--perfil" && app.group_log[0][1] == "1", "o jogo da página abre no perfil escolhido nele (1)");
+  std::vector<std::string> perfis;
+  for (size_t i = 1; i < app.group_log.size(); i++) perfis.push_back(app.group_log[i][1]);
+  CHECK((perfis == std::vector<std::string>{"2", "3"}) || (perfis == std::vector<std::string>{"3", "2"}), "os outros no perfil escolhido em cada um (2 e 3)");
+  // o estado volta na abertura seguinte do launcher
+  {
+    App app2;
+    char er2[300] = "";
+    CHECK(app2.init(er2, sizeof er2));
+    CHECK(app2.games[(size_t)pt].grupo[0] == k0 && app2.games[(size_t)pt].grupo[1] == k1, "a escolha do grupo fica no launcher.ini");
+  }
+  // a build de um dos escolhidos some: recusa, sem abrir nenhuma janela
+  app.remove_build(dia, false);
+  antes = app.play_calls;
+  app.play_group(pt, 1);
+  CHECK(app.play_calls == antes && gpt.play_msg.find("build pronta") != std::string::npos, "sem build de um escolhido: nenhuma janela abre e o motivo aparece: %s", gpt.play_msg.c_str());
+  // sem nenhum outro escolhido
+  gpt.grupo[0].clear(); gpt.grupo[1].clear(); gpt.grupo[2].clear();
+  antes = app.play_calls;
+  app.play_group(pt, 1);
+  CHECK(app.play_calls == antes && gpt.play_msg.find("pelo menos um outro") != std::string::npos, "sem ninguém no grupo: recusa e pede um jogo");
+}
 
 void run_logic(const std::string &root) {
   std::string roms = J(root, "roms");
@@ -1054,6 +1197,7 @@ int run_selftest(const char *dir, bool shots) {
     sandbox(root);
     run_logic(root);
     run_gba_slot(J(root, "slot2"));
+    run_group(J(root, "grupo"));
     run_interaction(J(root, "ui"));
 #ifdef _WIN32
     if (getenv("PKN_SELFTEST_DIALOGO")) {  // abre de verdade o seletor moderno do Windows por um instante (e o fecha): só quando pedido

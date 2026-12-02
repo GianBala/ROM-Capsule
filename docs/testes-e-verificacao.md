@@ -184,6 +184,7 @@ confere o que a janela mostra, com `HOME`, `XDG_DATA_HOME` e `XDG_RUNTIME_DIR` d
 | --- | --- | --- |
 | `e2e-perfil` | abre o mesmo jogo duas vezes com o mesmo save: a segunda janela mostra a caixa de aviso; com `--perfil 2` abre normal, com "(perfil 2)" no título (e "conectado" nos sistemas com link) | Red, Crystal, Ruby, Diamond |
 | `e2e-link` | duas janelas (perfis 1 e 2) se conectam e mostram "conectado com ..." ou "connected to ..." (a língua do menu); fechar uma faz a outra voltar a "aguardando outro jogo" ou "waiting for another game" | Red, Gold, Ruby, Diamond e Black (os dois do DS em 27/11/2026, numa cópia limpa do repositório no Linux); depois do canal de memória compartilhada, de novo em Diamond, Black, Pearl e HeartGold no Linux (27/11/2026, HEAD 05077de), conferindo em /proc/PID/maps que os dois processos mapearam a página (o teste só confere os títulos, não uma troca nem uma batalha) |
+| `e2e-link-grupo` | só no DS, sob `xvfb-run -a`: o mesmo jogo aberto 3 ou 4 vezes (perfis 1 a N, `JANELAS=3` ou `4`); cada janela nova conecta todas, fechar de trás para a frente mantém as outras conectadas e a última volta a esperar | HeartGold, com 3 e com 4 janelas, no Linux (WSL) |
 | `e2e` (DS) | o clique do mouse na tela de baixo vira o toque que o jogo registra (`touch down`, `touch up` com as coordenadas) | Diamond |
 
 ## Verificação do AppImage

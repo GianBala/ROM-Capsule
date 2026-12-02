@@ -580,7 +580,7 @@ static int build_rows(const Menu *m, const Settings *s, Row *rows) {
           [MI_LINK] = TR(lang, "Link cable", "Cabo link"),
 #endif
 #if HAS_SLOT2
-          [MI_SLOT2] = TR(lang, "GBA cartridge", "Cartucho de GBA"), [MI_DLRX] = TR(lang, "Receive Pok\xc3\xa9 Transfer", "Receber Pok\xc3\xa9 Transfer"),
+          [MI_SLOT2] = TR(lang, "GBA cartridge", "Cartucho de GBA"), [MI_DLRX] = TR(lang, "Send via Pok\xc3\xa9 Transfer", "Enviar pelo Pok\xc3\xa9 Transfer"),
 #endif
           [MI_KEYS] = TR(lang, "Remap keyboard", "Remapear teclado"), [MI_PAD] = TR(lang, "Remap controller", "Remapear controle"),
           [MI_RESET] = TR(lang, "Restore defaults", "Restaurar padr\xc3\xb5" "es"), [MI_RESTART] = TR(lang, "Restart the game", "Reiniciar o jogo"), [MI_QUIT] = TR(lang, "Quit the game", "Sair do jogo")};
@@ -644,7 +644,7 @@ const char *menu_help(const Menu *m, int lang) {
     case MI_RESTART: return TR(lang, "Starts the game again; unsaved progress is lost", "Liga o jogo de novo; o que n\xc3\xa3o foi salvo se perde");
 #if HAS_SLOT2
     case MI_SLOT2: return TR(lang, "GBA cartridge in slot 2 (Pal Park); restarts the game", "Cartucho de GBA no slot 2 (Pal Park); reinicia o jogo");
-    case MI_DLRX: return TR(lang, "This window receives Pok\xc3\xa9 Transfer over local wireless; restarts the game", "Esta janela recebe o Pok\xc3\xa9 Transfer pelo sem fio local; reinicia o jogo");
+    case MI_DLRX: return TR(lang, "Sends Pok\xc3\xa9mon to a gen 5 game (Pok\xc3\xa9 Transfer); restarts the game", "Envia Pok\xc3\xa9mon a um jogo de gera\xc3\xa7\xc3\xa3o 5 (Pok\xc3\xa9 Transfer); reinicia o jogo");
 #endif
     default: return NULL;
     }

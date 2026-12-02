@@ -419,7 +419,7 @@ RomRange g_rom_range; /* --rom-offset e --rom-size: a ROM é essa faixa do arqui
 
 /* ---- cartucho de GBA e Poké Transfer pelo menu (D5 do plano da conexão do DS) ----
  * "Cartucho de GBA" passa pelos .gba da pasta (Settings.slot2_dir, ou a "GameBoyAdvance" ao lado da pasta da ROM) e pelo "Nenhum"; cada passo grava o escolhido em Settings.slot2 e reinicia o jogo,
- * porque o jogo só vê o cartucho quando liga. O save do cartucho é "slot2-<nome do .gba>.sav", na pasta do save do DS (--slot2-save manda mais). "Receber Poké Transfer" liga o modo de
+ * porque o jogo só vê o cartucho quando liga. O save do cartucho é "slot2-<nome do .gba>.sav", na pasta do save do DS (--slot2-save manda mais). "Enviar pelo Poké Transfer" liga o modo de
  * recepção do Download Play (dlplay.c) só nesta sessão e também reinicia; precisa do "Sem fio local" ligado. */
 #define SLOT2_MAX 48
 static char g_s2_path[SLOT2_MAX][SLOT2_PATH_MAX]; /* os .gba que o menu oferece: caminho inteiro... */
@@ -687,7 +687,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
           slot2_apply(&cfg, sav);
           r = MR_RESTART;
         }
-        if (r == MR_DLRX) { /* Receber Poké Transfer: precisa da conexão ligada; reinicia para entrar (ou sair) do modo de recepção */
+        if (r == MR_DLRX) { /* Enviar pelo Poké Transfer: precisa da conexão ligada; reinicia para entrar (ou sair) do modo de recepção */
           if (cfg.dl_receive && !g->link.enabled) { cfg.dl_receive = false; snprintf(menu.msg, sizeof menu.msg, "%s", TR(cfg.lang, "Turn on Local wireless first", "Ligue o Sem fio local antes")); r = MR_NONE; }
           else { g_dl_receive = cfg.dl_receive; r = MR_RESTART; }   /* link_setup, no reinício, usa o ponto de encontro de quem recebe (nds5) ou o do jogo (nds4) */
         }

@@ -123,7 +123,7 @@ class App {
   void set_slot2(int gi, const std::string &key);                // "" = sem cartucho
   void cycle_slot2(int gi, int dir);                             // "Nenhum" e cada jogo de GBA com build pronta, em ordem; dir = +1 ou -1
   std::string slot2_note(const Game &g, int *kind) const;        // o que dizer sobre o cartucho escolhido (kind como em status_chip: 0 neutro, 1 ok, 2 aviso)
-  void play_receive(int gi, int profile);                        // abre o jogo como o outro aparelho do Poké Transfer (--link --receber-download)
+  void play_receive(int gi, int profile);                        // abre o jogo para ENVIAR Pokémon pelo Poké Transfer (no Download Play ele é o receptor: --link --receber-download)
   // os argumentos do jogo (depois do nome do programa) ou, se não dá para abrir, o motivo em err; público para o autoteste
   bool play_args(int gi, int profile, bool receive, std::vector<std::string> &args, std::string &err);
   std::vector<std::string> last_args;                            // os argumentos da última abertura (o autoteste, com no_spawn, confere por aqui)

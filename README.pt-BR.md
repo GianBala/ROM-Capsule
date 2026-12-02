@@ -47,7 +47,7 @@ janela), e a troca e a batalha da Union Room foram conferidas em todos os pares 
 pelo infravermelho do C-Gear). Duas funções dos jogos de quarta geração funcionam sem console de verdade e seguem em teste: o **Pal Park**
 (escolha um jogo de Game Boy Advance no item **Cartucho de GBA** do menu e o jogo oferece "MIGRATE FROM"; o jogo do DS grava num arquivo de
 save de GBA, e o launcher usa o save de verdade desse jogo, com cópia de segurança antes da primeira gravação) e o **Poké Transfer** (abra
-um jogo de quinta geração no Laboratório do Poké Transfer e uma janela de quarta geração com **Receber Poké Transfer**). O launcher
+um jogo de quinta geração no Laboratório do Poké Transfer e uma janela de quarta geração com **Enviar pelo Poké Transfer**; o jogo de quarta geração envia os Pokémon). O launcher
 oferece as duas no passo 4. Não são simulados: rede de verdade, o Pokéwalker e a
 Wi-Fi Connection. Detalhes e o que foi verificado: [a conexão do DS](docs/conexao-entre-janelas.md#nintendo-ds-em-teste).
 

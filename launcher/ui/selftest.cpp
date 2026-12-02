@@ -237,13 +237,13 @@ void run_gba_slot(const std::string &root) {
   write_all(sav, sv.data(), sv.size());
   app.poll(clock_s() + 10);
   CHECK(app.slot2_note(gpt, &kind).find("Cartucho: Emerald") != std::string::npos && kind == 1, "com save: %s", app.slot2_note(gpt, &kind).c_str());
-  // Jogar passa os argumentos; "Receber Poké Transfer" abre com a conexão ligada e sem o cartucho
+  // Jogar passa os argumentos; "Enviar pelo Poké Transfer" abre com a conexão ligada e sem o cartucho
   int antes = app.play_calls;
   app.play(pt, 1);
   CHECK(app.play_calls == antes + 1 && tem(app.last_args, "--slot2") && tem(app.last_args, "--slot2-save") && app.last_args[1] == "1", "Jogar");
   app.play_receive(pt, 3);
   CHECK(app.play_calls == antes + 2 && app.last_args == std::vector<std::string>({"--perfil", "3", "--link", "--receber-download"}), "receber: %zu argumentos", app.last_args.size());
-  CHECK(!app.play_args(bl, 1, true, a, e) && !e.empty(), "só o DS de geração 4 recebe o Poké Transfer");
+  CHECK(!app.play_args(bl, 1, true, a, e) && !e.empty(), "só o DS de geração 4 envia pelo Poké Transfer");
   CHECK(!app.play_args(em, 1, true, a, e), "...nem o de GBA");
   // o estado volta na abertura seguinte do launcher
   {
@@ -1016,12 +1016,12 @@ void run_interaction(const std::string &root) {
       ui.click_on("< Emerald >");
       CHECK(gp.slot2.empty(), "...e volta para Nenhum");
       int antes = app.play_calls;
-      ui.click_on("Receber Poké Transfer");
+      ui.click_on("Enviar pelo Poké Transfer");
       CHECK(app.play_calls == antes + 1 && app.last_args.size() == 4 && app.last_args[2] == "--link" && app.last_args[3] == "--receber-download", "o botão abre o jogo para receber o Poké Transfer (%zu argumentos)", app.last_args.size());
       view.select(bl);
       ui.run(4);
       ImVec2 c;
-      CHECK(!tracked("Receber Poké Transfer", &c), "o jogo de geração 5 não tem o passo 4");
+      CHECK(!tracked("Enviar pelo Poké Transfer", &c), "o jogo de geração 5 não tem o passo 4");
     }
     // o botão do tema e o menu
     int antes = app.theme_pref;

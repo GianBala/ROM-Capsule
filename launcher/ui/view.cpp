@@ -778,7 +778,7 @@ void View::sec_shortcuts(Game &g) {
   Gap(13);
 }
 
-// o passo 4 dos jogos de DS de geração 4: o cartucho de GBA do slot 2 (Pal Park) e o modo de receber o Poké Transfer de um jogo de geração 5
+// o passo 4 dos jogos de DS de geração 4: o cartucho de GBA do slot 2 (Pal Park) e o envio de Pokémon a um jogo de geração 5 pelo Poké Transfer (o jogo de geração 4 ENVIA os Pokémon; só no Download Play é ele quem recebe o programa, daí o nome do argumento --receber-download)
 void View::sec_connect(Game &g) {
   const Theme &t = theme();
   sec_line();
@@ -800,16 +800,16 @@ void View::sec_connect(Game &g) {
   Gap(6);
   Hint(note.c_str(), kind ? kind_color(kind) : 0);
   Gap(14);
-  Para(T("Poké Transfer: receber de um jogo de geração 5", "Poké Transfer: receive from a generation 5 game"), 14, t.fg, g_bold);
+  Para(T("Poké Transfer: enviar Pokémon a um jogo de geração 5", "Poké Transfer: send Pokémon to a generation 5 game"), 14, t.fg, g_bold);
   Gap(6);
   BtnOpt rb;
   rb.small = true;
   rb.disabled = g.build != Build::Ready;
-  if (Btn(T("Receber Poké Transfer", "Receive Poké Transfer"), rb)) app.play_receive(gi, g.profile);
+  if (Btn(T("Enviar pelo Poké Transfer", "Send via Poké Transfer"), rb)) app.play_receive(gi, g.profile);
   Gap(6);
   Hint(g.build == Build::Ready
-           ? T("Abre este jogo como o outro aparelho, no perfil escolhido abaixo e com o sem fio local ligado: em vez de rodar o jogo, ele baixa o programa que o Black, o White, o Black 2 ou o White 2 distribui e o roda com o seu save. No jogo de geração 5, abra o menu (Esc), ligue o Sem fio local e fale com o cientista no Laboratório do Poké Transfer até a tela do Download Play.",
-              "Opens this game as the other device, in the profile chosen below and with local wireless on: instead of running the game, it downloads the program that Black, White, Black 2 or White 2 distributes and runs it with your save. In the generation 5 game, open the menu (Esc), turn on Local wireless and talk to the scientist in the Poké Transfer Lab until the Download Play screen.")
+           ? T("Primeiro, no jogo de geração 5 (Black, White, Black 2 ou White 2): abra o menu (Esc), ligue o Sem fio local e fale com o cientista no Laboratório do Poké Transfer até a tela do Download Play. Depois clique aqui: este jogo abre no perfil escolhido abaixo, com o sem fio local ligado, e em vez de rodar o jogo baixa o programa do Poké Transfer e o roda com o seu save. Você escolhe até seis Pokémon da caixa e joga o minijogo; os capturados saem do save deste jogo e vão para o de geração 5.",
+              "First, in the generation 5 game (Black, White, Black 2 or White 2): open the menu (Esc), turn on Local wireless and talk to the scientist in the Poké Transfer Lab until the Download Play screen. Then click here: this game opens in the profile chosen below, with local wireless on, and instead of running the game it downloads the Poké Transfer program and runs it with your save. You pick up to six Pokémon from the box and play the minigame; the ones caught leave this game's save and go to the generation 5 one.")
            : T("Disponível depois de criar a build.", "Available once the build is created."));
   Gap(13);
 }

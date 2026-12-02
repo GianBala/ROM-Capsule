@@ -46,7 +46,7 @@ its own profile), and the Union Room trades and battles were checked in all pair
 battles through the C-Gear infrared). Two more features of the 4th-generation games work without a real console and are still in testing:
 **Pal Park** (pick a Game Boy Advance game in the menu item **GBA cartridge** and the game offers "MIGRATE FROM"; the DS game writes to
 a GBA save file, and the launcher uses that game's real save, backed up before the first write) and **Poké Transfer** (open a
-5th-generation game at the Poké Transfer Lab and a 4th-generation window with **Receive Poké Transfer**). The launcher offers both in
+5th-generation game at the Poké Transfer Lab and a 4th-generation window with **Send via Poké Transfer**; the 4th-generation game sends its Pokémon). The launcher offers both in
 its step 4. Not simulated: real networks, the
 Pokéwalker and Wi-Fi Connection. Details and what was verified: [the DS connection](docs/conexao-entre-janelas.md#nintendo-ds-em-teste).
 

@@ -857,7 +857,7 @@ static void test_menu(void) {
     menu_open(&m);
     int vis = 0, achou = 0;
     for (int i = 0; i < MI_COUNT; i++) { ev(&m, &s, key(SDL_SCANCODE_DOWN)); vis += m.sel == MI_SLOT2 || m.sel == MI_DLRX; }
-    CHECK(vis == 0, "sem o frontend ligar os itens do slot 2, 'Cartucho de GBA' e 'Receber Poké Transfer' nem aparecem");
+    CHECK(vis == 0, "sem o frontend ligar os itens do slot 2, 'Cartucho de GBA' e 'Enviar pelo Poké Transfer' nem aparecem");
     m.slot2_visible = true;
     m.slot2_names = nomes; m.slot2_n = 2; m.slot2_cur = -1;
     menu_open(&m);
@@ -865,7 +865,7 @@ static void test_menu(void) {
     CHECK(achou == 2, "ligados, aparecem uma vez por volta do menu");
     menu_open(&m);
     for (int g = 0; m.sel != MI_SLOT2 && g < MI_COUNT; g++) ev(&m, &s, key(SDL_SCANCODE_DOWN));
-    CHECK(m.sel == MI_SLOT2 && MI_SLOT2 + 1 == MI_DLRX, "'Cartucho de GBA' e, logo abaixo, 'Receber Poké Transfer'");
+    CHECK(m.sel == MI_SLOT2 && MI_SLOT2 + 1 == MI_DLRX, "'Cartucho de GBA' e, logo abaixo, 'Enviar pelo Poké Transfer'");
     CHECK(ev(&m, &s, key(SDL_SCANCODE_RIGHT)) == MR_SLOT2 && m.slot2_cur == 0, "direita: de 'Nenhum' para o primeiro cartucho (MR_SLOT2: o frontend grava e reinicia)");
     CHECK(ev(&m, &s, key(SDL_SCANCODE_RIGHT)) == MR_SLOT2 && m.slot2_cur == 1, "...para o segundo");
     CHECK(ev(&m, &s, key(SDL_SCANCODE_RIGHT)) == MR_SLOT2 && m.slot2_cur == -1, "...e do último volta para 'Nenhum'");
@@ -882,7 +882,7 @@ static void test_menu(void) {
     m.msg[0] = 0;
     CHECK(ev(&m, &s, key(SDL_SCANCODE_RIGHT)) == MR_NONE && m.slot2_cur == -1 && m.msg[0], "sem nenhum .gba na pasta: não muda nada e avisa");
     m.sel = MI_DLRX;
-    CHECK(!s.dl_receive && ev(&m, &s, key(SDL_SCANCODE_RIGHT)) == MR_DLRX && s.dl_receive, "'Receber Poké Transfer': direita liga (MR_DLRX)");
+    CHECK(!s.dl_receive && ev(&m, &s, key(SDL_SCANCODE_RIGHT)) == MR_DLRX && s.dl_receive, "'Enviar pelo Poké Transfer': direita liga (MR_DLRX)");
     CHECK(ev(&m, &s, key(SDL_SCANCODE_LEFT)) == MR_DLRX && !s.dl_receive, "...esquerda desliga");
     CHECK(ev(&m, &s, key(SDL_SCANCODE_RETURN)) == MR_DLRX && s.dl_receive, "...e Enter alterna");
     m.sel = MI_SLOT2; m.slot2_n = 2; m.slot2_names = nomes; m.slot2_cur = 0;
@@ -893,7 +893,7 @@ static void test_menu(void) {
     ev(&m, &s, cbtn(SDL_CONTROLLERBUTTONUP, SDL_CONTROLLER_BUTTON_DPAD_RIGHT));
     m.sel = MI_DLRX; s.dl_receive = false;
     ev(&m, &s, cbtn(SDL_CONTROLLERBUTTONDOWN, SDL_CONTROLLER_BUTTON_DPAD_RIGHT));
-    CHECK(menu_update(&m, &s, m.held_since + 5000, NULL, true) == MR_NONE && s.dl_receive, "...igual em 'Receber Poké Transfer'");
+    CHECK(menu_update(&m, &s, m.held_since + 5000, NULL, true) == MR_NONE && s.dl_receive, "...igual em 'Enviar pelo Poké Transfer'");
     ev(&m, &s, cbtn(SDL_CONTROLLERBUTTONUP, SDL_CONTROLLER_BUTTON_DPAD_RIGHT));
     m.sel = MI_VOLUME; s.volume = 50;
     ev(&m, &s, cbtn(SDL_CONTROLLERBUTTONDOWN, SDL_CONTROLLER_BUTTON_DPAD_RIGHT));
@@ -1016,6 +1016,27 @@ static void test_language(void) {
   s.lang = LANG_EN;
   CHECK(find_row(&m, &s, "Link cable", v, sizeof v), "...e Link cable em inglês");
   m.link_visible = false;
+#endif
+
+#if HAS_SLOT2
+  /* o item do Poké Transfer diz o que o jogador faz: o jogo de geração 4 ENVIA os Pokémon ("receber" é só o papel dele no Download Play e confundia); rótulo e ajuda nas duas línguas, e a linha cabe com o valor mais longo */
+  m.slot2_visible = true;
+  menu_open(&m);
+  s.dl_receive = false;
+  s.lang = LANG_EN;
+  CHECK(find_row(&m, &s, "Send via Pok\xc3\xa9 Transfer", v, sizeof v) && !strcmp(v, "< Off >"), "Poké Transfer em inglês: \"Send via Poké Transfer\", desligado");
+  CHECK(!find_row(&m, &s, "Receive Pok\xc3\xa9 Transfer", v, sizeof v), "...e o nome antigo (\"Receive\") não existe mais");
+  s.lang = LANG_PT;
+  CHECK(find_row(&m, &s, "Enviar pelo Pok\xc3\xa9 Transfer", v, sizeof v) && !strcmp(v, "< Desligado >"), "...em português: \"Enviar pelo Poké Transfer\"");
+  CHECK(!find_row(&m, &s, "Receber Pok\xc3\xa9 Transfer", v, sizeof v), "...sem o nome antigo (\"Receber\")");
+  CHECK(menu_text_cells("Enviar pelo Pok\xc3\xa9 Transfer") + 2 + menu_text_cells("< Desligado >") <= 41, "o rótulo cabe na linha de 41 células com o valor mais longo (< Desligado >): nada é cortado");
+  m.sel = MI_DLRX;
+  s.lang = LANG_EN;
+  { const char *h = menu_help(&m, s.lang); CHECK(h && strstr(h, "Sends") && strstr(h, "gen 5"), "a ajuda do item diz que envia a um jogo de geração 5 (inglês)"); }
+  s.lang = LANG_PT;
+  { const char *h = menu_help(&m, s.lang); CHECK(h && strstr(h, "Envia") && strstr(h, "gera\xc3\xa7\xc3\xa3o 5"), "...e em português"); }
+  s.lang = LANG_EN;
+  m.slot2_visible = false;
 #endif
 
   /* o item no menu: setas, Enter, mouse, e o idioma sobrevive a "Restaurar padrões" */

@@ -159,7 +159,7 @@ Os três coexistem: atalhos, ícones, classes de janela, pastas de dados e saves
 ### Nintendo DS
 
 Os nove usam o mesmo motor. O que varia é o tamanho da ROM (64 a 512 MiB), o que cada jogo usa do aparelho (os de quinta geração, por exemplo, usam o 3D
-e o som de outra forma) e o que foi visto em jogo. Nos cinco de quarta geração o **Pal Park** (cartucho de GBA no slot 2) e o **Poké Transfer** (receber de um jogo de quinta
+e o som de outra forma) e o que foi visto em jogo. Nos cinco de quarta geração o **Pal Park** (cartucho de GBA no slot 2) e o **Poké Transfer** (enviar Pokémon a um jogo de quinta
 geração pelo Download Play) funcionam entre janelas e foram conferidos pelos bytes dos saves: ver [conexao-entre-janelas.md](conexao-entre-janelas.md#pal-park-cartucho-de-gba-no-slot-2-nintendo-ds).
 
 **Pokémon Diamond.** O jogo de referência do DS: é com ele que o motor foi desenvolvido e o mais verificado.

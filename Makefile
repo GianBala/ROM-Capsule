@@ -171,6 +171,8 @@ e2e-perfil: build
 	$(PYTHON) common/tests/e2e_perfil.py $(GDIR)/build/$(BIN) "$(ROMPATH)"
 e2e-link: build
 	$(PYTHON) common/tests/e2e_link.py $(GDIR)/build/$(BIN) "$(ROMPATH)"
+e2e-link-grupo: build  # só no DS: o grupo de até 4 janelas (JANELAS=3 ou 4; sob um servidor X: xvfb-run -a make ...)
+	$(PYTHON) systems/nds/tests/e2e_link_n.py $(GDIR)/build/$(BIN) "$(ROMPATH)" $(or $(JANELAS),4)
 e2e: build
 	$(PYTHON) systems/$(SYS)/tests/e2e_touch.py $(GDIR)/build/$(BIN) "$(ROMPATH)" "$(NAME)"
 endif

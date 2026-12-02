@@ -3,6 +3,7 @@
 
 /* itens da tela principal */
 enum { MI_RESUME, MI_VOLUME, MI_TURBO, MI_VIDEO,
+       MI_LANG,
        MI_CLOCK,
 #if HAS_LINK
        MI_LINK,
@@ -44,7 +45,8 @@ typedef struct {
   bool restart_visible;     /* item "Reiniciar o jogo" (só aparece onde o frontend sabe ligar o aparelho de novo) */
 #if HAS_LINK
   bool link_visible;        /* item da conexão com outro jogo (some nos testes e no modo sem janela) */
-  const char *link_label;   /* nome do item: "Cabo link" ou "Comunicação local" */
+  const char *link_label;   /* nome do item em inglês (NULL = "Link cable"); o jogo diz o do DS: "Local wireless" */
+  const char *link_label_pt;/* ...e em português (NULL = o mesmo texto de link_label, ou "Cabo link") */
 #endif
 #if HAS_SLOT2
   bool slot2_visible;       /* itens do cartucho de GBA e do Poké Transfer (some nos testes e no modo sem janela) */
@@ -52,7 +54,8 @@ typedef struct {
   int slot2_n;              /* quantos */
   int slot2_cur;            /* o escolhido: de 0 a slot2_n - 1, ou -1 = nenhum; MR_SLOT2 diz que mudou, e quem abriu o menu põe o caminho em Settings.slot2 e reinicia o jogo */
 #endif
-  const char *clock_note;   /* dica da tela de data e hora, específica do jogo (NULL = sem dica) */
+  const char *clock_note;   /* dica da tela de data e hora, específica do jogo, em inglês (NULL = a dica padrão) */
+  const char *clock_note_pt;/* ...e em português (NULL = a mesma de clock_note) */
   bool draft_set;           /* rascunho da tela de data e hora: horário específico (true) ou relógio do PC */
   ClockFields draft;        /* ...e os campos, que só valem no horário específico */
   SDL_Texture *font;
@@ -84,3 +87,7 @@ void menu_fit_text(char *dst, size_t dn, const char *src, int max_cells);
 void menu_fit_row(const char *label, const char *value, int usable, char *lo, size_t ln, char *vo, size_t vn);
 /* Quantos pixels do renderizador vale um pixel de janela (tela de alta densidade): o mouse do menu precisa disso. */
 void menu_pointer_scale(Menu *m, double px_x, double px_y);
+/* O texto (nome e valor) da linha `row` da tela atual na língua de s->lang; false se não existe. Para os testes lerem o menu sem desenhar. */
+bool menu_row_text(const Menu *m, const Settings *s, int row, char *label, size_t ln, char *value, size_t vn);
+const char *menu_title(const Menu *m, int lang); /* o título do painel da tela atual */
+const char *menu_help(const Menu *m, int lang);  /* a frase do rodapé para o item selecionado (NULL = nenhuma) */

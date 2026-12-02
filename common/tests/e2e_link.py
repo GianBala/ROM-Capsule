@@ -19,6 +19,9 @@ def titulos():
             for c in w.query_tree().children: walk(c, depth + 1)
         except Exception: pass
     walk(d.screen().root); d.close(); return out
+def conectado(titulo): return "conectado com" in titulo or "connected to" in titulo          # o título segue o idioma do menu: inglês (padrão) ou português
+def aguardando(titulo): return "aguardando" in titulo or "waiting for another game" in titulo
+
 def espera(pred, s=15):
     for _ in range(int(s * 4)):
         t = titulos()
@@ -34,16 +37,16 @@ try:
     os.makedirs(work, mode=0o700, exist_ok=True)
     cmd = [binp, rom, "--config", work + "/c.cfg", "--scale", "2", "--link"]
     a = subprocess.Popen(cmd + ["--save", work + "/a.sav", "--perfil", "1"], env=env, stderr=subprocess.DEVNULL); procs.append(a)
-    t = espera(lambda t: any("aguardando" in x for x in t))
+    t = espera(lambda t: any(aguardando(x) for x in t))
     print("1 janela:", t)
     b = subprocess.Popen(cmd + ["--save", work + "/b.sav", "--perfil", "2"], env=env, stderr=subprocess.DEVNULL); procs.append(b)
-    t = espera(lambda t: sum("conectado com" in x for x in t) >= 2)
+    t = espera(lambda t: sum(conectado(x) for x in t) >= 2)
     print("2 janelas:", t)
-    ok = sum("conectado com" in x for x in t) >= 2
+    ok = sum(conectado(x) for x in t) >= 2
     b.terminate(); b.wait(5)
-    t = espera(lambda t: any("aguardando" in x for x in t) and not any("conectado com" in x for x in t))
+    t = espera(lambda t: any(aguardando(x) for x in t) and not any(conectado(x) for x in t))
     print("depois de fechar a 2ª:", t)
-    ok = ok and any("aguardando" in x for x in t)
+    ok = ok and any(aguardando(x) for x in t)
     print("RESULTADO:", "OK" if ok else "FALHOU")
 finally:
     for p in procs:

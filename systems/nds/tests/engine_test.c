@@ -3869,7 +3869,7 @@ static void wifi_ar_tests(void) {
   CHECK(dslink_connected(&G.link), "ar MAC: outro endereço é aceito");
   dslink_send(&P, DSLINK_WIFI_MAC, 0, (uint32_t)(mac[0] | mac[1] << 8 | mac[2] << 16 | (uint32_t)mac[3] << 24), (uint32_t)(mac[4] | mac[5] << 8), 0);
   nds_link_poll(&G);
-  CHECK(!dslink_connected(&G.link) && strstr(G.link.notice, "mesmo endere"), "ar MAC: o mesmo endereço (o mesmo perfil) derruba a conexão");
+  CHECK(!dslink_connected(&G.link) && strstr(G.link.notice, "same address"), "ar MAC: o mesmo endereço (o mesmo perfil) derruba a conexão");
 
   /* sem conexão: a saída some em silêncio e o limite não restringe */
   f.len = 34;

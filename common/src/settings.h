@@ -2,6 +2,7 @@
 #include <SDL.h>
 
 #include "clock.h"
+#include "lang.h"
 #include "machine.h"
 #include <stdbool.h>
 #include <stddef.h>
@@ -25,6 +26,7 @@ typedef enum { FILTER_SHARP, FILTER_SMOOTH, FILTER_SHARP_BILINEAR, FILTER_COUNT 
 typedef enum { TURBO_AUDIO_PITCH, TURBO_AUDIO_KEEP, TURBO_AUDIO_MUTE, TURBO_AUDIO_COUNT } TurboAudio;
 /* Tamanho das letras do menu: o normal acompanha a janela; pequeno e grande andam um degrau abaixo e um acima (o grande rola a lista se a altura não bastar). */
 typedef enum { MENU_SIZE_SMALL, MENU_SIZE_NORMAL, MENU_SIZE_LARGE, MENU_SIZE_COUNT } MenuSize;
+/* Idioma da interface: o jogador troca no item "Language"/"Idioma" do menu (lang.h). */
 /* Entrada de controle: um SDL_GameControllerButton, ou um dos gatilhos (que no SDL são eixos). */
 enum { PAD_NONE = -1, PAD_LTRIG = 100, PAD_RTRIG = 101 };
 
@@ -54,6 +56,7 @@ typedef struct {
   bool vsync;         /* apresenta o quadro no ritmo do monitor (só com o jogo em 1x; no turbo e na câmera lenta a apresentação é limitada por tempo) */
   int turbo_audio;    /* TurboAudio */
   int menu_size;      /* MenuSize */
+  int lang;           /* LANG_EN ou LANG_PT: a língua do menu */
   bool clock_temp;    /* --clock: o relógio vale só nesta sessão; settings_save grava clock_keep no lugar de clock */
   ClockCfg clock_keep;
 } Settings;
@@ -69,7 +72,9 @@ bool bind_pad(Settings *s, int act, int code);
 void volume_step(Settings *s, int dir); /* dir = +1 / -1, de 10 em 10, entre 0 e 100 */
 float volume_gain(int volume);          /* ganho de amplitude: curva de volume (nível²), 100 -> 1.0, 0 -> 0 */
 void turbo_speed_step(Settings *s, int dir); /* dir = +1 / -1 pelos degraus fixos; o último é "máx" */
-void turbo_speed_label(double speed, char *out, size_t n);
+void turbo_speed_label(double speed, char *out, size_t n, int lang);
 const char *act_name(int act);
+const char *act_label(int act, int lang); /* o nome da ação na língua do menu (act_name é o texto em português do machine.h) */
+const char *lang_name(int lang);          /* "English" ou "Português", cada um na sua língua */
 void key_label(SDL_Scancode sc, char *out, size_t n);
-void pad_label(int code, char *out, size_t n);
+void pad_label(int code, char *out, size_t n, int lang);

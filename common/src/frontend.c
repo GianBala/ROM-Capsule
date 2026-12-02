@@ -133,21 +133,21 @@ bool parse_speed_arg(const char *a) {
   return true;
 }
 
-void speed_hud(double spd, char *out, size_t n) {
+void speed_hud(double spd, char *out, size_t n, int lang) {
   char t[24];
-  turbo_speed_label(isinf(spd) ? 0 : spd, t, sizeof t);
+  turbo_speed_label(isinf(spd) ? 0 : spd, t, sizeof t, lang);
   snprintf(out, n, "%s %s", spd < 1 ? "<<" : ">>", t);
 }
 
-void speed_hud_real(double spd, double got, char *out, size_t n) {
+void speed_hud_real(double spd, double got, char *out, size_t n, int lang) {
   if (isinf(spd)) {
-    if (isfinite(got)) snprintf(out, n, ">> M\xc3\xa1x (%.1fx)", got);
-    else speed_hud(spd, out, n);
+    if (isfinite(got)) snprintf(out, n, ">> %s (%.1fx)", TR(lang, "Max", "M\xc3\xa1x"), got);
+    else speed_hud(spd, out, n, lang);
   } else if (spd > 1.0 && got < 0.9 * spd) {
     char t[24];
-    turbo_speed_label(spd, t, sizeof t);
-    snprintf(out, n, ">> %.1fx (pedido %s)", got, t);
-  } else speed_hud(spd, out, n);
+    turbo_speed_label(spd, t, sizeof t, lang);
+    snprintf(out, n, ">> %.1fx (%s %s)", got, TR(lang, "requested", "pedido"), t);
+  } else speed_hud(spd, out, n, lang);
 }
 
 /* Volume do jogo, aplicado no áudio do APU antes de qualquer reamostragem. */

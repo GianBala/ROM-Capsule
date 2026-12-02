@@ -157,24 +157,27 @@ int main(void) {
   CHECK(v.turbo_speed == 0.1, "o mínimo é 0.1x e para aí");
   turbo_speed_step(&v, +1); CHECK(v.turbo_speed == 0.25, "sobe de volta");
   v.turbo_speed = 2.7; turbo_speed_step(&v, +1); CHECK(v.turbo_speed == 4, "valor fora da lista: usa o degrau mais próximo (3) e sobe");
-  turbo_speed_label(0, lab, sizeof lab);    CHECK(!strcmp(lab, "M\xc3\xa1x"), "rótulo: Máx");
-  turbo_speed_label(4, lab, sizeof lab);    CHECK(!strcmp(lab, "4.0x"), "rótulo: 4.0x");
-  turbo_speed_label(0.25, lab, sizeof lab); CHECK(!strcmp(lab, "0.25x"), "rótulo: 0.25x");
-  turbo_speed_label(0.5, lab, sizeof lab);  CHECK(!strcmp(lab, "0.5x"), "rótulo: 0.5x");
-  turbo_speed_label(1, lab, sizeof lab);    CHECK(!strcmp(lab, "1.0x"), "rótulo: 1.0x");
-  turbo_speed_label(16, lab, sizeof lab);   CHECK(!strcmp(lab, "16.0x"), "rótulo: 16.0x");
+  turbo_speed_label(0, lab, sizeof lab, LANG_PT);    CHECK(!strcmp(lab, "M\xc3\xa1x"), "rótulo: Máx");
+  turbo_speed_label(4, lab, sizeof lab, LANG_PT);    CHECK(!strcmp(lab, "4.0x"), "rótulo: 4.0x");
+  turbo_speed_label(0.25, lab, sizeof lab, LANG_PT); CHECK(!strcmp(lab, "0.25x"), "rótulo: 0.25x");
+  turbo_speed_label(0.5, lab, sizeof lab, LANG_PT);  CHECK(!strcmp(lab, "0.5x"), "rótulo: 0.5x");
+  turbo_speed_label(1, lab, sizeof lab, LANG_PT);    CHECK(!strcmp(lab, "1.0x"), "rótulo: 1.0x");
+  turbo_speed_label(16, lab, sizeof lab, LANG_PT);   CHECK(!strcmp(lab, "16.0x"), "rótulo: 16.0x");
   v.turbo_speed = 2;
   CHECK(speed_factor(&v, false) == 1.0, "sem turbo ligado: velocidade normal");
   CHECK(speed_factor(&v, true) == 2.0, "turbo ligado: a velocidade escolhida");
   v.turbo_speed = 0.5; CHECK(speed_factor(&v, true) == 0.5, "turbo abaixo de 1 = câmera lenta");
   v.turbo_speed = 0; CHECK(isinf(speed_factor(&v, true)), "máx = sem limite");
-  speed_hud(4, lab, sizeof lab);  CHECK(!strcmp(lab, ">> 4.0x"), "indicador: acelerado");
-  speed_hud(0.5, lab, sizeof lab); CHECK(!strcmp(lab, "<< 0.5x"), "indicador: câmera lenta");
-  speed_hud_real(4, 2.14, lab, sizeof lab); CHECK(!strcmp(lab, ">> 2.1x (pedido 4.0x)"), "indicador: o motor não alcança o pedido, mostra o que alcança");
-  speed_hud_real(4, 3.7, lab, sizeof lab); CHECK(!strcmp(lab, ">> 4.0x"), "indicador: dentro de 10% do pedido, mostra o pedido");
-  speed_hud_real(INFINITY, 38.24, lab, sizeof lab); CHECK(!strcmp(lab, ">> Máx (38.2x)"), "indicador: em 'máx' mostra a velocidade que o motor deu");
-  speed_hud_real(INFINITY, INFINITY, lab, sizeof lab); CHECK(!strcmp(lab, ">> Máx"), "indicador: 'máx' sem medida");
-  speed_hud_real(0.5, 0.3, lab, sizeof lab); CHECK(!strcmp(lab, "<< 0.5x"), "indicador: câmera lenta não é comparada com a medida");
+  speed_hud(4, lab, sizeof lab, LANG_PT);  CHECK(!strcmp(lab, ">> 4.0x"), "indicador: acelerado");
+  speed_hud(0.5, lab, sizeof lab, LANG_PT); CHECK(!strcmp(lab, "<< 0.5x"), "indicador: câmera lenta");
+  speed_hud_real(4, 2.14, lab, sizeof lab, LANG_PT); CHECK(!strcmp(lab, ">> 2.1x (pedido 4.0x)"), "indicador: o motor não alcança o pedido, mostra o que alcança");
+  speed_hud_real(4, 3.7, lab, sizeof lab, LANG_PT); CHECK(!strcmp(lab, ">> 4.0x"), "indicador: dentro de 10% do pedido, mostra o pedido");
+  speed_hud_real(INFINITY, 38.24, lab, sizeof lab, LANG_PT); CHECK(!strcmp(lab, ">> Máx (38.2x)"), "indicador: em 'máx' mostra a velocidade que o motor deu");
+  speed_hud_real(INFINITY, INFINITY, lab, sizeof lab, LANG_PT); CHECK(!strcmp(lab, ">> Máx"), "indicador: 'máx' sem medida");
+  turbo_speed_label(0, lab, sizeof lab, LANG_EN); CHECK(!strcmp(lab, "Max"), "rótulo em inglês: Max");
+  speed_hud_real(INFINITY, 38.24, lab, sizeof lab, LANG_EN); CHECK(!strcmp(lab, ">> Max (38.2x)"), "indicador em inglês: Max com a medida");
+  speed_hud_real(4, 2.14, lab, sizeof lab, LANG_EN); CHECK(!strcmp(lab, ">> 2.1x (requested 4.0x)"), "indicador em inglês: o pedido vira requested");
+  speed_hud_real(0.5, 0.3, lab, sizeof lab, LANG_PT); CHECK(!strcmp(lab, "<< 0.5x"), "indicador: câmera lenta não é comparada com a medida");
 
   puts("== reamostrador de áudio (turbo e câmera lenta)");
   {
@@ -437,6 +440,16 @@ int main(void) {
   press(&m, &c, SDL_SCANCODE_RETURN); CHECK(m.scr == SCR_MAIN && m.sel == MI_VIDEO, "Enter em 'Voltar' volta à tela principal, em 'Tela e imagem'");
   press(&m, &c, SDL_SCANCODE_RETURN); press(&m, &c, SDL_SCANCODE_ESCAPE);
   CHECK(m.scr == SCR_MAIN && m.sel == MI_VIDEO, "Esc também volta da tela de imagem");
+
+  puts("== menu: idioma");
+  press(&m, &c, SDL_SCANCODE_DOWN); CHECK(m.sel == MI_LANG, "baixo de 'Tela e imagem': Idioma (ainda sem restart nem relógio nos testes)");
+  CHECK(c.lang == LANG_EN, "o idioma padrão é inglês");
+  press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(c.lang == LANG_PT, "direita: português");
+  settings_load(&fromfile, CFG); CHECK(fromfile.lang == LANG_PT, "o idioma foi gravado no arquivo");
+  press(&m, &c, SDL_SCANCODE_RETURN); CHECK(c.lang == LANG_EN, "Enter alterna de volta para inglês");
+  press(&m, &c, SDL_SCANCODE_LEFT); CHECK(c.lang == LANG_PT, "esquerda também alterna (são só duas línguas)");
+  press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(c.lang == LANG_EN, "direita: inglês de novo (dá a volta)");
+  settings_load(&fromfile, CFG); CHECK(fromfile.lang == LANG_EN, "e o arquivo volta a dizer inglês");
 
   puts("== menu: remapear teclado");
   press(&m, &c, SDL_SCANCODE_DOWN); press(&m, &c, SDL_SCANCODE_RETURN);

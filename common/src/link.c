@@ -141,7 +141,7 @@ bool link_send(Link *l, int type, uint64_t t, uint32_t a, uint32_t b, uint32_t c
   if (type == LINK_HELLO) snprintf(m.text, sizeof m.text, "%s", l->name);
   if (type == LINK_BUSY) snprintf(m.text, sizeof m.text, "%s", l->peer_name);
   if (send(l->fd, &m, sizeof m, MSG_NOSIGNAL | MSG_DONTWAIT) == (ssize_t)sizeof m) return true;
-  if (type >= LINK_DATA || type == LINK_HELLO) link_close(l, "Conexão perdida"); /* um evento do aparelho não pode se perder */
+  if (type >= LINK_DATA || type == LINK_HELLO) link_close(l, TR(l->lang, "Connection lost", "Conexão perdida")); /* um evento do aparelho não pode se perder */
   return false;
 }
 
@@ -165,7 +165,7 @@ static void win_nonblock(int s) {
 /* Procura o ponto de encontro: conecta se já tem uma janela com ele aberto; senão abre. Um mutex do sistema deixa uma janela por vez nesta
  * sequência (no Linux o ECONNREFUSED/EADDRINUSE do próprio socket faz esse papel). */
 static void start(Link *l) {
-  if (l->no_net || !make_path(l)) { note(l, "Conexão indisponível: pasta do ponto de encontro insegura"); l->retry_ms = now_ms() + 30000; return; }
+  if (l->no_net || !make_path(l)) { note(l, TR(l->lang, "Connection unavailable: unsafe meeting-point folder", "Conexão indisponível: pasta do ponto de encontro insegura")); l->retry_ms = now_ms() + 30000; return; }
   HANDLE mx = CreateMutexA(NULL, FALSE, "Local\\rom-capsule-link");
   if (mx && WaitForSingleObject(mx, 1000) == WAIT_TIMEOUT) { CloseHandle(mx); return; }
   struct sockaddr_un a;
@@ -173,7 +173,7 @@ static void start(Link *l) {
   a.sun_family = AF_UNIX;
   snprintf(a.sun_path, sizeof a.sun_path, "%s", l->path);
   int s = win_socket();
-  if (s < 0) { note(l, "Conexão indisponível: este Windows não tem sockets locais (precisa do Windows 10 1803 ou mais novo)"); l->retry_ms = now_ms() + 30000; goto done; }
+  if (s < 0) { note(l, TR(l->lang, "Connection unavailable: this Windows has no local sockets (needs Windows 10 1803 or newer)", "Conexão indisponível: este Windows não tem sockets locais (precisa do Windows 10 1803 ou mais novo)")); l->retry_ms = now_ms() + 30000; goto done; }
   if (connect((SOCKET)s, (struct sockaddr *)&a, sizeof a) == 0) { /* já tem outra janela com o ponto de encontro aberto */
     win_nonblock(s);
     l->fd = s;
@@ -189,14 +189,14 @@ static void start(Link *l) {
     win_nonblock(s);
     l->lfd = s;
     l->state = LINK_LISTENING;
-    note(l, "Aguardando outro jogo da mesma geração...");
+    note(l, TR(l->lang, "Waiting for another game of the same generation...", "Aguardando outro jogo da mesma geração..."));
   } else if (s >= 0) closesocket((SOCKET)s);
 done:
   if (mx) { ReleaseMutex(mx); CloseHandle(mx); }
 }
 #else
 static void start(Link *l) {
-  if (!make_path(l)) { note(l, "Conexão indisponível: pasta do ponto de encontro insegura"); l->retry_ms = now_ms() + 30000; return; }
+  if (!make_path(l)) { note(l, TR(l->lang, "Connection unavailable: unsafe meeting-point folder", "Conexão indisponível: pasta do ponto de encontro insegura")); l->retry_ms = now_ms() + 30000; return; }
   struct sockaddr_un a;
   memset(&a, 0, sizeof a);
   a.sun_family = AF_UNIX;
@@ -216,7 +216,7 @@ static void start(Link *l) {
     if (bind(s, (struct sockaddr *)&a, sizeof a) == 0 && listen(s, 1) == 0) {
       l->lfd = s;
       l->state = LINK_LISTENING;
-      note(l, "Aguardando outro jogo da mesma geração...");
+      note(l, TR(l->lang, "Waiting for another game of the same generation...", "Aguardando outro jogo da mesma geração..."));
       return;
     }
   }
@@ -262,11 +262,11 @@ void link_close(Link *l, const char *why) {
   l->qh = l->qn = 0;
   l->retry_ms = now_ms() + 500;
   if (why) note(l, "%s", why);
-  else if (was) note(l, "Desconectado");
+  else if (was) note(l, TR(l->lang, "Disconnected", "Desconectado"));
 }
 
 static void queue_push(Link *l, const LinkMsg *m) {
-  if (l->qn == LINK_QUEUE) { link_close(l, "Conexão perdida (fila cheia)"); return; }
+  if (l->qn == LINK_QUEUE) { link_close(l, TR(l->lang, "Connection lost (queue full)", "Conexão perdida (fila cheia)")); return; }
   l->q[(l->qh + l->qn++) % LINK_QUEUE] = *m;
 }
 
@@ -281,7 +281,7 @@ bool link_pop(Link *l, LinkMsg *m) {
 static void handle(Link *l, const LinkMsg *m, uint64_t local_now) {
   switch (m->type) {
   case LINK_HELLO:
-    if (l->peer_hello) { link_close(l, "Mensagem inválida do outro jogo"); return; }
+    if (l->peer_hello) { link_close(l, TR(l->lang, "Invalid message from the other game", "Mensagem inválida do outro jogo")); return; }
     l->peer_hello = true;
     snprintf(l->peer_name, sizeof l->peer_name, "%s", m->text);
     l->peer_profile = (int)m->a;
@@ -291,15 +291,15 @@ static void handle(Link *l, const LinkMsg *m, uint64_t local_now) {
     l->base = local_now;
     l->peer_t = l->sent_t = 0;
     l->peer_paused = l->paused = false;
-    note(l, "Conectado com %s", l->peer_name);
+    note(l, TR(l->lang, "Connected to %s", "Conectado com %s"), l->peer_name);
     return;
   case LINK_TIME: if (m->t > l->peer_t) l->peer_t = m->t; return;
   case LINK_PAUSE: l->peer_paused = true; return;
   case LINK_RESUME: l->peer_paused = false; return;
-  case LINK_BYE: link_close(l, "O outro jogo foi fechado"); return;
-  case LINK_BUSY: link_close(l, NULL); note(l, "Conexão ocupada: %s já está conectado a outro jogo", m->text); l->retry_ms = now_ms() + 3000; return;
+  case LINK_BYE: link_close(l, TR(l->lang, "The other game was closed", "O outro jogo foi fechado")); return;
+  case LINK_BUSY: link_close(l, NULL); note(l, TR(l->lang, "Connection busy: %s is already connected to another game", "Conexão ocupada: %s já está conectado a outro jogo"), m->text); l->retry_ms = now_ms() + 3000; return;
   default:
-    if (m->type < LINK_DATA || l->state != LINK_CONNECTED) { if (m->type < LINK_DATA) link_close(l, "Mensagem inválida do outro jogo"); return; }
+    if (m->type < LINK_DATA || l->state != LINK_CONNECTED) { if (m->type < LINK_DATA) link_close(l, TR(l->lang, "Invalid message from the other game", "Mensagem inválida do outro jogo")); return; }
     if (m->t > l->peer_t) l->peer_t = m->t;
     queue_push(l, m);
   }
@@ -344,16 +344,16 @@ void link_poll(Link *l, uint64_t local_now) {
     if (r < 0) {
       if (errno == EAGAIN || errno == EWOULDBLOCK) break;
       if (errno == EINTR) continue;
-      link_close(l, "Conexão perdida");
+      link_close(l, TR(l->lang, "Connection lost", "Conexão perdida"));
       break;
     }
-    if (r == 0) { link_close(l, l->state == LINK_CONNECTED ? "Conexão encerrada pelo outro jogo" : NULL); break; }
-    if (r != (ssize_t)sizeof m || m.magic != LINK_MAGIC || m.version != LINK_VERSION) { link_close(l, "Mensagem inválida do outro jogo"); break; }
+    if (r == 0) { link_close(l, l->state == LINK_CONNECTED ? TR(l->lang, "Connection closed by the other game", "Conexão encerrada pelo outro jogo") : NULL); break; }
+    if (r != (ssize_t)sizeof m || m.magic != LINK_MAGIC || m.version != LINK_VERSION) { link_close(l, TR(l->lang, "Invalid message from the other game", "Mensagem inválida do outro jogo")); break; }
     m.text[sizeof m.text - 1] = 0;
     l->last_rx_ms = now;
     handle(l, &m, local_now);
   }
-  if (l->fd >= 0 && l->state == LINK_CONNECTED && !l->peer_paused && now - l->last_rx_ms > LINK_TIMEOUT_MS) link_close(l, "Sem resposta do outro jogo");
+  if (l->fd >= 0 && l->state == LINK_CONNECTED && !l->peer_paused && now - l->last_rx_ms > LINK_TIMEOUT_MS) link_close(l, TR(l->lang, "No response from the other game", "Sem resposta do outro jogo"));
 }
 
 void link_wait(Link *l, int ms) {
@@ -399,9 +399,9 @@ void link_set_paused(Link *l, bool paused, uint64_t local_now) {
 }
 
 const char *link_status(const Link *l, char *buf, size_t n) {
-  if (l->state == LINK_CONNECTED) snprintf(buf, n, "conectado com %s%s", l->peer_name, l->peer_paused ? " (menu aberto)" : "");
-  else if (l->state == LINK_LISTENING) snprintf(buf, n, "aguardando outro jogo");
-  else if (l->enabled) snprintf(buf, n, "procurando outro jogo");
-  else snprintf(buf, n, "conexão desligada");
+  if (l->state == LINK_CONNECTED) snprintf(buf, n, TR(l->lang, "connected to %s%s", "conectado com %s%s"), l->peer_name, l->peer_paused ? TR(l->lang, " (menu open)", " (menu aberto)") : "");
+  else if (l->state == LINK_LISTENING) snprintf(buf, n, "%s", TR(l->lang, "waiting for another game", "aguardando outro jogo"));
+  else if (l->enabled) snprintf(buf, n, "%s", TR(l->lang, "looking for another game", "procurando outro jogo"));
+  else snprintf(buf, n, "%s", TR(l->lang, "connection off", "conexão desligada"));
   return buf;
 }

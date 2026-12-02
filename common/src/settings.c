@@ -19,6 +19,18 @@ enum { N_SPEEDS = sizeof SPEEDS / sizeof *SPEEDS };
 
 const char *act_name(int act) { return ACT_NAME[act]; }
 
+/* Os nomes dos botões vêm em português do machine.h; em inglês só as direções mudam (as letras e Start/Select são iguais). */
+const char *act_label(int act, int lang) {
+  static const char *const PAR[][2] = {{"Cima", "Up"}, {"Baixo", "Down"}, {"Esquerda", "Left"}, {"Direita", "Right"},
+                                       {"Anal\xc3\xb3gico cima", "Analog up"}, {"Anal\xc3\xb3gico baixo", "Analog down"}, {"Anal\xc3\xb3gico esquerda", "Analog left"}, {"Anal\xc3\xb3gico direita", "Analog right"}};
+  const char *pt = ACT_NAME[act];
+  if (lang == LANG_PT) return pt;
+  for (size_t i = 0; i < sizeof PAR / sizeof *PAR; i++) if (!strcmp(pt, PAR[i][0])) return PAR[i][1];
+  return pt;
+}
+
+const char *lang_name(int lang) { return lang == LANG_PT ? "Portugu\xc3\xaas" : "English"; }
+
 void settings_defaults(Settings *s) {
   static const SDL_Scancode keys[ACT_COUNT] = {BUTTONS(ACT_SCAN_OF) SDL_SCANCODE_TAB};
   static const int pads[ACT_COUNT] = {BUTTONS(ACT_PAD_OF) PAD_RTRIG};
@@ -44,6 +56,7 @@ void settings_defaults(Settings *s) {
   s->vsync = false;
   s->turbo_audio = TURBO_AUDIO_PITCH;
   s->menu_size = MENU_SIZE_NORMAL;
+  s->lang = LANG_EN;
   s->clock_temp = false;
 }
 
@@ -125,6 +138,10 @@ bool settings_load(Settings *s, const char *path) {
     } else if (!strcmp(name, "menu_size")) {
       int v = name_index(val, MENU_SIZE_NAME, MENU_SIZE_COUNT);
       if (v >= 0) s->menu_size = v;
+    } else if (!strcmp(name, "language")) {
+      static const char *const LANG_KEY[] = {"en", "pt"};
+      int v = name_index(val, LANG_KEY, LANG_COUNT);
+      if (v >= 0) s->lang = v;
     } else if (!strcmp(name, "clock")) {
       s->clock.set = !strcmp(val, "set");
     } else if (!strcmp(name, "clock_offset")) {
@@ -174,6 +191,7 @@ bool settings_save(const Settings *s, const char *path) {
 #endif
   fprintf(f, "scale=%s\nfilter=%s\nvsync=%s\n", SCALE_NAME[s->scale], FILTER_NAME[s->filter], s->vsync ? "on" : "off");
   fprintf(f, "turbo_audio=%s\nmenu_size=%s\n", TURBO_AUDIO_NAME[s->turbo_audio], MENU_SIZE_NAME[s->menu_size]);
+  fprintf(f, "language=%s\n", s->lang == LANG_PT ? "pt" : "en");
   for (int a = 0; a < ACT_COUNT; a++) fprintf(f, "key.%s=%s\n", ACT_KEY[a], SDL_GetScancodeName(s->key[a]));
   for (int a = 0; a < ACT_COUNT; a++) fprintf(f, "pad.%s=%s\n", ACT_KEY[a], pad_to_name(s->pad[a]));
   bool ok = fclose(f) == 0;
@@ -217,8 +235,8 @@ void turbo_speed_step(Settings *s, int dir) {
   s->turbo_speed = SPEEDS[cur < 0 ? 0 : cur >= N_SPEEDS ? N_SPEEDS - 1 : cur];
 }
 
-void turbo_speed_label(double speed, char *out, size_t n) {
-  if (speed <= 0) { snprintf(out, n, "M\xc3\xa1x"); return; } /* "Máx" em UTF-8 */
+void turbo_speed_label(double speed, char *out, size_t n, int lang) {
+  if (speed <= 0) { snprintf(out, n, "%s", TR(lang, "Max", "M\xc3\xa1x")); return; } /* "Máx" em UTF-8 */
   char t[32];
   snprintf(t, sizeof t, "%.2f", speed);
   size_t l = strlen(t);
@@ -228,13 +246,13 @@ void turbo_speed_label(double speed, char *out, size_t n) {
 
 void key_label(SDL_Scancode sc, char *out, size_t n) { snprintf(out, n, "%s", SDL_GetScancodeName(sc)); }
 
-void pad_label(int code, char *out, size_t n) {
-  static const char *const BTN[] = {"A (baixo)", "B (direita)", "X (esquerda)", "Y (cima)", "Back/Select", "Guide", "Start",
-                                    "L3 (anal\xc3\xb3gico)", "R3 (anal\xc3\xb3gico)", "LB / L1", "RB / R1", "D-pad cima",
-                                    "D-pad baixo", "D-pad esq.", "D-pad dir."};
-  if (code == PAD_NONE) snprintf(out, n, "(nenhum)");
+void pad_label(int code, char *out, size_t n, int lang) {
+  static const char *const BTN[LANG_COUNT][15] = {
+      {"A (bottom)", "B (right)", "X (left)", "Y (top)", "Back/Select", "Guide", "Start", "L3 (stick)", "R3 (stick)", "LB / L1", "RB / R1", "D-pad up", "D-pad down", "D-pad left", "D-pad right"},
+      {"A (baixo)", "B (direita)", "X (esquerda)", "Y (cima)", "Back/Select", "Guide", "Start", "L3 (anal\xc3\xb3gico)", "R3 (anal\xc3\xb3gico)", "LB / L1", "RB / R1", "D-pad cima", "D-pad baixo", "D-pad esq.", "D-pad dir."}};
+  if (code == PAD_NONE) snprintf(out, n, "%s", TR(lang, "(none)", "(nenhum)"));
   else if (code == PAD_LTRIG) snprintf(out, n, "LT / L2");
   else if (code == PAD_RTRIG) snprintf(out, n, "RT / R2");
-  else if (code >= 0 && code < (int)(sizeof BTN / sizeof *BTN)) snprintf(out, n, "%s", BTN[code]);
-  else snprintf(out, n, "Bot\xc3\xa3o %d", code);
+  else if (code >= 0 && code < 15) snprintf(out, n, "%s", BTN[lang == LANG_PT ? LANG_PT : LANG_EN][code]);
+  else snprintf(out, n, "%s %d", TR(lang, "Button", "Bot\xc3\xa3o"), code);
 }

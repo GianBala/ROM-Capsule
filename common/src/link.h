@@ -1,4 +1,5 @@
 #pragma once
+#include "lang.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -47,8 +48,9 @@ typedef struct Link {
   int64_t retry_ms;      /* quando tentar de novo se nada conectou */
   LinkMsg q[LINK_QUEUE];
   int qh, qn;            /* fila de mensagens do aparelho recebidas */
-  char notice[96];       /* aviso para a tela ("Conectado com ...", "Conexão perdida"); a casca mostra e zera */
+  char notice[96];       /* aviso para a tela ("Connected to ...", "Connection lost"); a casca mostra e zera */
   bool notice_new;
+  int lang;              /* LANG_EN (padrão) ou LANG_PT: a língua dos avisos e do título da janela; a casca põe a do menu a cada volta do laço */
   bool no_net;           /* Windows: o Winsock não iniciou */
 } Link;
 

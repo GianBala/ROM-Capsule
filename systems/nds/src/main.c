@@ -90,7 +90,7 @@ static int g_draw_every; /* --draw-every N (só com --headless): compõe a image
 
 static int headless(NDS *g, int frames, Press *p, int np, Touch *t, int nt, Shot *s, int ns, const char *rom, const char *sav, int restart_at) {
   uint16_t keys = 0;
-  if (g->link.enabled && !nds_link_wait_peer(g, 10000)) fprintf(stderr, "link: nenhum outro jogo em 10 s, segue sozinho\n"); /* os dois começam juntos no quadro 0 */
+  if (g->link.enabled && !nds_link_wait_peer(g, 10000)) fprintf(stderr, "%s", TR(g->link.lang, "link: no other game in 10 s, going on alone\n", "link: nenhum outro jogo em 10 s, segue sozinho\n")); /* os dois começam juntos no quadro 0 */
 #ifdef DS_LINK_ENSAIO
   double ens_t0 = 0;
   if (g->ensaio) { if (!ensaio_wait_peer(g, 10000)) fprintf(stderr, "ensaio: nenhum par em 10 s, segue sozinho\n"); ens_t0 = ensaio_now_ms(); }
@@ -227,7 +227,7 @@ static int remote_loop(NDS *g, const char *dir) {
   int tx = 0, ty = 0;
   RemoteView rv;
   bool show = g_remote_show && rv_open(&rv, g);
-  if (g->link.enabled && !nds_link_wait_peer(g, 20000)) fprintf(stderr, "link: nenhum outro jogo em 20 s, segue sozinho\n");
+  if (g->link.enabled && !nds_link_wait_peer(g, 20000)) fprintf(stderr, "%s", TR(g->link.lang, "link: no other game in 20 s, going on alone\n", "link: nenhum outro jogo em 20 s, segue sozinho\n"));
   remote_reply(outp, "0 pronto");
   for (;;) {
     if (!remote_poll(cmdp, &off, line, sizeof line)) {
@@ -547,7 +547,7 @@ static void apply_size(SDL_Window *win, int layout, bool swap, int scale) {
 }
 
 /* Título da janela com o estado da conexão e um aviso de 3 s no canto (conectou, desconectou, esperando o outro jogo). */
-static void link_overlay(SDL_Window *win, SDL_Renderer *ren, const Menu *menu, bool menu_ok, DsLink *lk, int w, int h) {
+static void link_overlay(SDL_Window *win, SDL_Renderer *ren, const Menu *menu, bool menu_ok, DsLink *lk, int w, int h, int lang) {
   static char last_title[160], notice[96];
   static Uint32 until;
   char st[80], title[160];
@@ -556,7 +556,7 @@ static void link_overlay(SDL_Window *win, SDL_Renderer *ren, const Menu *menu, b
   if (strcmp(title, last_title)) { snprintf(last_title, sizeof last_title, "%s", title); SDL_SetWindowTitle(win, title); }
   if (lk->notice_new) { snprintf(notice, sizeof notice, "%s", lk->notice); lk->notice_new = false; until = SDL_GetTicks() + 3000; }
   if (!menu_ok) return;
-  if (lk->state == DSLINK_CONNECTED && lk->peer_paused) hud_draw(ren, menu, "Aguardando o outro jogo (menu aberto)", w, h);
+  if (lk->state == DSLINK_CONNECTED && lk->peer_paused) hud_draw(ren, menu, TR(lang, "Waiting for the other game (menu open)", "Aguardando o outro jogo (menu aberto)"), w, h);
   else if (SDL_GetTicks() < until) hud_draw(ren, menu, notice, w, h);
 }
 
@@ -629,7 +629,8 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
   menu.clock_mode = clock_menu_mode(g);
   menu.restart_visible = true;
   menu.link_visible = true;
-  menu.link_label = "Sem fio local";
+  menu.link_label = "Local wireless";
+  menu.link_label_pt = "Sem fio local";
   menu.slot2_visible = true;
   menu.clock_note = clock_menu_note();
   if (!menu_ok) fprintf(stderr, "menu desativado: %s\n", SDL_GetError());
@@ -650,6 +651,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
   Uint32 started = SDL_GetTicks();
   while (running) {
     warn_message(g->warn);
+    g->link.lang = cfg.lang;   /* os avisos e o título da conexão seguem o idioma do menu (o dslink_init zera o campo a cada reinício) */
     if (g->link.enabled) nds_link_poll(g);
     int ww, wh, winw, winh;
     SDL_GetRendererOutputSize(ren, &ww, &wh);
@@ -686,7 +688,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
           r = MR_RESTART;
         }
         if (r == MR_DLRX) { /* Receber Poké Transfer: precisa da conexão ligada; reinicia para entrar (ou sair) do modo de recepção */
-          if (cfg.dl_receive && !g->link.enabled) { cfg.dl_receive = false; snprintf(menu.msg, sizeof menu.msg, "Ligue o Sem fio local antes"); r = MR_NONE; }
+          if (cfg.dl_receive && !g->link.enabled) { cfg.dl_receive = false; snprintf(menu.msg, sizeof menu.msg, "%s", TR(cfg.lang, "Turn on Local wireless first", "Ligue o Sem fio local antes")); r = MR_NONE; }
           else { g_dl_receive = cfg.dl_receive; r = MR_RESTART; }   /* link_setup, no reinício, usa o ponto de encontro de quem recebe (nds5) ou o do jogo (nds4) */
         }
         if (r == MR_QUIT) running = false;
@@ -795,7 +797,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
 #ifdef POKE_LINKSTAT
       wl_wait += WL_NOW() - wl_w; wl_fw += WL_NOW() - wl_w; wl_loops++;
 #endif
-      if (SDL_GetTicks() - last_draw > 100) { last_draw = SDL_GetTicks(); draw_screens(&view, tex, g, &cfg, &rect); link_overlay(win, ren, &menu, menu_ok, &g->link, ww, wh); SDL_RenderPresent(ren); }
+      if (SDL_GetTicks() - last_draw > 100) { last_draw = SDL_GetTicks(); draw_screens(&view, tex, g, &cfg, &rect); link_overlay(win, ren, &menu, menu_ok, &g->link, ww, wh, cfg.lang); SDL_RenderPresent(ren); }
       continue;
     }
     if (g->reset_requested) { /* L+R+Start+Select nos jogos: o jogo chama o SoftReset do BIOS, que reinicia o aparelho com o mesmo cartão e save */
@@ -818,10 +820,10 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
       pen_marker_draw(ren, &rect.bot, &pen);
       if (spd != 1.0 && menu_ok) {
         char hud[40];
-        speed_hud_real(spd, pace_speed(&pace), hud, sizeof hud);
+        speed_hud_real(spd, pace_speed(&pace), hud, sizeof hud, cfg.lang);
         hud_draw(ren, &menu, hud, ww, wh);
       }
-      link_overlay(win, ren, &menu, menu_ok, &g->link, ww, wh);
+      link_overlay(win, ren, &menu, menu_ok, &g->link, ww, wh, cfg.lang);
       SDL_RenderPresent(ren);
     }
 #ifdef POKE_LINKSTAT

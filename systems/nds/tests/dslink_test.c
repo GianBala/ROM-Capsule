@@ -173,7 +173,7 @@ static void secoes_do_par(void) {
     CHECK(!a.peer_paused, "RESUME tira a pausa");
     a.last_rx_ms -= 3 * DSLINK_TIMEOUT_MS;
     dslink_poll(&a, 0);
-    CHECK(!dslink_connected(&a) && strstr(a.notice, "Sem resposta"), "10 s sem nenhuma mensagem do par: desconecta, com aviso");
+    CHECK(!dslink_connected(&a) && strstr(a.notice, "No response"), "10 s sem nenhuma mensagem do par: desconecta, com aviso");
     dslink_close(&b, NULL);
   }
 
@@ -183,7 +183,7 @@ static void secoes_do_par(void) {
     pair(&a, &b);
     dslink_close(&b, NULL); /* b avisa BYE e fecha o socket */
     dslink_poll(&a, 0);
-    CHECK(!dslink_connected(&a) && strstr(a.notice, "foi fechado"), "BYE: o outro jogo avisou que fechou, e o aviso diz isso (e não só \"conexão encerrada\")");
+    CHECK(!dslink_connected(&a) && strstr(a.notice, "was closed"), "BYE: o outro jogo avisou que fechou, e o aviso diz isso (e não só \"conexão encerrada\")");
     dslink_close(&a, NULL);
   }
 
@@ -207,6 +207,35 @@ static void secoes_do_par(void) {
     dslink_close(&a, NULL);
   }
 
+  puts("== idioma dos avisos e do título da janela");
+  {
+    static DsLink a, b;
+    char st[120];
+    pair(&a, &b);
+    CHECK(a.lang == LANG_EN && !strcmp(dslink_status(&a, st, sizeof st), "connected to Jogo B"), "o título da conexão é em inglês por padrão: connected to Jogo B");
+    a.lang = LANG_PT;
+    CHECK(!strcmp(dslink_status(&a, st, sizeof st), "conectado com Jogo B"), "...e em português quando a língua é a do menu: conectado com Jogo B");
+    dslink_set_paused(&b, true, 0);
+    pump(&a, &b, 2);
+    CHECK(!strcmp(dslink_status(&a, st, sizeof st), "conectado com Jogo B (menu aberto)"), "o par com o menu aberto, em português");
+    a.lang = LANG_EN;
+    CHECK(!strcmp(dslink_status(&a, st, sizeof st), "connected to Jogo B (menu open)"), "...e em inglês");
+    dslink_set_paused(&b, false, 0);
+    pump(&a, &b, 2);
+    dslink_close(&b, NULL);
+    pump(&a, &b, 4);
+    CHECK(!dslink_connected(&a) && strstr(a.notice, "The other game was closed"), "o aviso de queda em inglês: The other game was closed");
+    CHECK(strstr(dslink_status(&a, st, sizeof st), "another game") != NULL, "...e o título volta a procurar o outro jogo, em inglês");
+    a.lang = LANG_PT;
+    CHECK(strstr(dslink_status(&a, st, sizeof st), "outro jogo") != NULL && strstr(dslink_status(&a, st, sizeof st), "another") == NULL, "...e em português");
+    pair(&a, &b);
+    a.lang = LANG_PT;
+    dslink_close(&b, NULL);
+    pump(&a, &b, 4);
+    CHECK(!dslink_connected(&a) && strstr(a.notice, "O outro jogo foi fechado"), "o mesmo aviso de queda em português: O outro jogo foi fechado");
+    dslink_close(&a, NULL);
+  }
+
   puts("== mensagens do aparelho");
   {
     static DsLink a, b;
@@ -220,7 +249,7 @@ static void secoes_do_par(void) {
     CHECK(a.peer_t == 104, "elas também adiantam o tempo do par");
     for (int i = 0; i < DSLINK_QUEUE + 1; i++) dslink_send(&b, DSLINK_DATA, (uint64_t)i, 0, 0, 0);
     pump(&a, &b, 2);
-    CHECK(!dslink_connected(&a) && strstr(a.notice, "fila cheia"), "fila cheia (o aparelho não consome): derruba a conexão em vez de perder evento");
+    CHECK(!dslink_connected(&a) && strstr(a.notice, "queue full"), "fila cheia (o aparelho não consome): derruba a conexão em vez de perder evento");
     dslink_close(&b, NULL);
   }
 
@@ -245,11 +274,11 @@ int main(void) {
     CHECK(dslink_connected(&a) && dslink_connected(&b), "a segunda janela se conecta: as duas ficam conectadas");
     CHECK(!strcmp(a.peer_name, "Jogo B") && !strcmp(b.peer_name, "Jogo A") && a.peer_profile == 2 && b.peer_profile == 1, "cada uma sabe o nome e o perfil do outro");
     CHECK(a.host && !b.host, "quem abriu o ponto de encontro é o anfitrião (pai do cabo); quem se conectou é o outro");
-    CHECK(a.notice_new && strstr(a.notice, "Conectado com Jogo B"), "o aviso de conexão está pronto para a tela");
+    CHECK(a.notice_new && strstr(a.notice, "Connected to Jogo B"), "o aviso de conexão está pronto para a tela");
     dslink_enable(&c, true); dslink_poll(&c, 0);
     for (long long t0 = tms(); tms() - t0 < 40;) {} /* com o tempo pela página o anfitrião só olha o ponto de encontro a cada 20 ms */
     pump(&a, &c, 8); dslink_poll(&b, 0);
-    CHECK(!dslink_connected(&c) && strstr(c.notice, "ocupada") && strstr(c.notice, "Jogo B"), "uma terceira janela recebe BUSY, com o nome de quem já está conectado");
+    CHECK(!dslink_connected(&c) && strstr(c.notice, "busy") && strstr(c.notice, "Jogo B"), "uma terceira janela recebe BUSY, com o nome de quem já está conectado");
     CHECK(dslink_connected(&a) && dslink_connected(&b), "...e o par original não é afetado");
     dslink_enable(&c, false);
     dslink_close(&b, NULL);
@@ -271,7 +300,7 @@ int main(void) {
     dslink_enable(&a, true); dslink_poll(&a, 0);
     dslink_enable(&b, true); dslink_poll(&b, 0);
     CHECK(a.path_bad && b.path_bad && a.state == DSLINK_OFF && b.state == DSLINK_OFF && a.lfd < 0 && b.lfd < 0, "caminho que não cabe no sun_path (108 bytes) é recusado, em vez de truncado");
-    CHECK(strstr(a.notice, "longo demais") && !dslink_connected(&a) && !dslink_connected(&b), "o aviso diz o motivo e as duas janelas não se conectam por engano");
+    CHECK(strstr(a.notice, "too long") && !dslink_connected(&a) && !dslink_connected(&b), "o aviso diz o motivo e as duas janelas não se conectam por engano");
     dslink_enable(&a, false); dslink_enable(&b, false);
     {
       static DsLink c;
@@ -298,7 +327,7 @@ int main(void) {
     setenv("XDG_RUNTIME_DIR", base, 1);
     dslink_init(&a, "teste", "Jogo A", 1, 2048);
     dslink_enable(&a, true); dslink_poll(&a, 0);
-    CHECK(a.state == DSLINK_OFF && a.lfd < 0 && strstr(a.notice, "insegura"), "pasta com permissão aberta (0755) é recusada: nenhum socket é criado ali");
+    CHECK(a.state == DSLINK_OFF && a.lfd < 0 && strstr(a.notice, "unsafe"), "pasta com permissão aberta (0755) é recusada: nenhum socket é criado ali");
     chmod(dir, 0700);
     dslink_init(&a, "teste", "Jogo A", 1, 2048);
     dslink_enable(&a, true); dslink_poll(&a, 0);
@@ -352,7 +381,7 @@ int main(void) {
     CHECK(dslink_connected(&a), "(Windows, fluxo) mensagem curta espera o resto, sem derrubar a conexão");
     { char resto[sizeof(DsLinkMsg)]; memset(resto, 0xEE, sizeof resto); send(fd, resto, sizeof(DsLinkMsg) - sizeof curto, 0); dslink_poll(&a, 0); }
 #endif
-    CHECK(!dslink_connected(&a) && strstr(a.notice, "inválida"), "mensagem truncada derruba a conexão");
+    CHECK(!dslink_connected(&a) && strstr(a.notice, "Invalid"), "mensagem truncada derruba a conexão");
     PN_SOCK_CLOSE(fd); dslink_close(&a, NULL);
 
     fd = raw_peer(&a);
@@ -419,7 +448,7 @@ int main(void) {
     CHECK(dslink_pop(&a, &m, NULL) && m.len == 40 && !dslink_pop(&a, &m, NULL), "a carga pode ser descartada (data = NULL) e o próximo evento não se confunde");
     for (int i = 0; i < DSLINK_QUEUE + 1; i++) dslink_send_payload(&b, DSLINK_DATA, 600 + (uint64_t)i, 0, 0, 0, buf, 16);
     pump(&a, &b, 2);
-    CHECK(!dslink_connected(&a) && strstr(a.notice, "fila cheia"), "fila cheia de eventos com carga: derruba a conexão em vez de perder evento");
+    CHECK(!dslink_connected(&a) && strstr(a.notice, "queue full"), "fila cheia de eventos com carga: derruba a conexão em vez de perder evento");
     dslink_close(&b, NULL);
 
     static DsLink c;
@@ -428,7 +457,7 @@ int main(void) {
     dslink_poll(&c, 0);
     raw_send_len(fd, DSLINK_DATA, 5, DSLINK_MAX_PAYLOAD + 1, NULL, 0, DSLINK_MAGIC);
     dslink_poll(&c, 0);
-    CHECK(!dslink_connected(&c) && strstr(c.notice, "inválida"), "comprimento anunciado acima de 4.096 derruba a conexão");
+    CHECK(!dslink_connected(&c) && strstr(c.notice, "Invalid"), "comprimento anunciado acima de 4.096 derruba a conexão");
     PN_SOCK_CLOSE(fd); dslink_close(&c, NULL);
 
     fd = raw_peer(&c);
@@ -522,7 +551,7 @@ int main(void) {
     CHECK(!a.peer_paused, "e a retomada também");
     dslink_close(&b, NULL);
     dslink_poll(&a, 0);
-    CHECK(!dslink_connected(&a) && strstr(a.notice, "foi fechado") && a.shm == NULL && !a.shm_on, "o adeus chega e a página é solta");
+    CHECK(!dslink_connected(&a) && strstr(a.notice, "was closed") && a.shm == NULL && !a.shm_on, "o adeus chega e a página é solta");
     dslink_close(&a, NULL);
   }
 

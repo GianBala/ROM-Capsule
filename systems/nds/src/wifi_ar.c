@@ -89,7 +89,7 @@ static void pump(NDS *n) {
       for (int i = 0; i < 4; i++) mac[i] = (uint8_t)(m.a >> (8 * i));
       mac[4] = (uint8_t)m.b; mac[5] = (uint8_t)(m.b >> 8);
       own_mac(n, me);
-      if (!memcmp(mac, me, 6)) dslink_close(l, "O outro jogo tem o mesmo endereço (o mesmo perfil): use perfis diferentes");
+      if (!memcmp(mac, me, 6)) dslink_close(l, TR(l->lang, "The other game has the same address (the same profile): use different profiles", "O outro jogo tem o mesmo endereço (o mesmo perfil): use perfis diferentes"));
     }
   }
 }

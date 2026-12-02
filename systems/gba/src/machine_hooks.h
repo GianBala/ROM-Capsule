@@ -28,5 +28,5 @@ static inline void m_report(const Machine *g, int frames) { fprintf(stderr, "ran
 
 /* Só Ruby, Sapphire e Emerald têm o chip de relógio; FireRed e LeafGreen não leem a hora. */
 static inline int clock_menu_mode(Machine *g) { return g->has_rtc ? CLOCK_ON : CLOCK_NONE; }
-static inline const char *clock_menu_note(Machine *g) { return rtc_can_align(g) ? "O jogo passa a mostrar esse horário" : "O chip do cartucho segue esse horário"; }
+static inline const char *clock_menu_note(Machine *g, int lang) { return rtc_can_align(g) ? TR(lang, "The game now shows this time", "O jogo passa a mostrar esse hor\xc3\xa1rio") : TR(lang, "The cartridge chip follows this time", "O chip do cartucho segue esse hor\xc3\xa1rio"); }
 static inline void clock_engine_apply(Machine *g, const ClockCfg *old, const ClockCfg *now) { (void)old; g->clock = *now; }

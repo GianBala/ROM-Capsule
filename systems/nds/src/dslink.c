@@ -454,7 +454,7 @@ bool dslink_send_payload(DsLink *l, int type, uint64_t t, uint32_t a, uint32_t b
     }
     return true;
   }
-  if (type >= DSLINK_DATA || type == DSLINK_HELLO) dslink_close(l, "Conexão perdida"); /* um evento do aparelho não pode se perder */
+  if (type >= DSLINK_DATA || type == DSLINK_HELLO) dslink_close(l, TR(l->lang, "Connection lost", "Conexão perdida")); /* um evento do aparelho não pode se perder */
   return false;
 }
 
@@ -480,8 +480,8 @@ static void win_nonblock(int s) {
 /* Procura o ponto de encontro: conecta se já tem uma janela com ele aberto; senão abre. Um mutex do sistema deixa uma janela por vez nesta
  * sequência (no Linux o ECONNREFUSED/EADDRINUSE do próprio socket faz esse papel). */
 static void start(DsLink *l) {
-  if (l->path_bad) { note(l, "Conexão indisponível: caminho do ponto de encontro longo demais"); l->retry_ms = now_ms() + 30000; return; }
-  if (l->no_net || !make_path(l)) { note(l, "Conexão indisponível: pasta do ponto de encontro insegura"); l->retry_ms = now_ms() + 30000; return; }
+  if (l->path_bad) { note(l, TR(l->lang, "Connection unavailable: meeting-point path too long", "Conexão indisponível: caminho do ponto de encontro longo demais")); l->retry_ms = now_ms() + 30000; return; }
+  if (l->no_net || !make_path(l)) { note(l, TR(l->lang, "Connection unavailable: unsafe meeting-point folder", "Conexão indisponível: pasta do ponto de encontro insegura")); l->retry_ms = now_ms() + 30000; return; }
   HANDLE mx = CreateMutexA(NULL, FALSE, "Local\\rom-capsule-dslink");
   if (mx && WaitForSingleObject(mx, 1000) == WAIT_TIMEOUT) { CloseHandle(mx); return; }
   struct sockaddr_un a;
@@ -489,7 +489,7 @@ static void start(DsLink *l) {
   a.sun_family = AF_UNIX;
   snprintf(a.sun_path, sizeof a.sun_path, "%s", l->path);
   int s = win_socket();
-  if (s < 0) { note(l, "Conexão indisponível: este Windows não tem sockets locais (precisa do Windows 10 1803 ou mais novo)"); l->retry_ms = now_ms() + 30000; goto done; }
+  if (s < 0) { note(l, TR(l->lang, "Connection unavailable: this Windows has no local sockets (needs Windows 10 1803 or newer)", "Conexão indisponível: este Windows não tem sockets locais (precisa do Windows 10 1803 ou mais novo)")); l->retry_ms = now_ms() + 30000; goto done; }
   if (connect((SOCKET)s, (struct sockaddr *)&a, sizeof a) == 0) { /* já tem outra janela com o ponto de encontro aberto */
     win_nonblock(s);
     l->fd = s;
@@ -505,15 +505,15 @@ static void start(DsLink *l) {
     win_nonblock(s);
     l->lfd = s;
     l->state = DSLINK_LISTENING;
-    note(l, "Aguardando outro jogo da mesma geração...");
+    note(l, TR(l->lang, "Waiting for another game of the same generation...", "Aguardando outro jogo da mesma geração..."));
   } else if (s >= 0) closesocket((SOCKET)s);
 done:
   if (mx) { ReleaseMutex(mx); CloseHandle(mx); }
 }
 #else
 static void start(DsLink *l) {
-  if (l->path_bad) { note(l, "Conexão indisponível: caminho do ponto de encontro longo demais"); l->retry_ms = now_ms() + 30000; return; }
-  if (!make_path(l)) { note(l, "Conexão indisponível: pasta do ponto de encontro insegura"); l->retry_ms = now_ms() + 30000; return; }
+  if (l->path_bad) { note(l, TR(l->lang, "Connection unavailable: meeting-point path too long", "Conexão indisponível: caminho do ponto de encontro longo demais")); l->retry_ms = now_ms() + 30000; return; }
+  if (!make_path(l)) { note(l, TR(l->lang, "Connection unavailable: unsafe meeting-point folder", "Conexão indisponível: pasta do ponto de encontro insegura")); l->retry_ms = now_ms() + 30000; return; }
   struct sockaddr_un a;
   memset(&a, 0, sizeof a);
   a.sun_family = AF_UNIX;
@@ -533,7 +533,7 @@ static void start(DsLink *l) {
     if (bind(s, (struct sockaddr *)&a, sizeof a) == 0 && listen(s, 1) == 0) {
       l->lfd = s;
       l->state = DSLINK_LISTENING;
-      note(l, "Aguardando outro jogo da mesma geração...");
+      note(l, TR(l->lang, "Waiting for another game of the same generation...", "Aguardando outro jogo da mesma geração..."));
       return;
     }
   }
@@ -580,11 +580,11 @@ void dslink_close(DsLink *l, const char *why) {
   l->qh = l->qn = 0;
   l->retry_ms = now_ms() + 500;
   if (why) note(l, "%s", why);
-  else if (was) note(l, "Desconectado");
+  else if (was) note(l, TR(l->lang, "Disconnected", "Desconectado"));
 }
 
 static void queue_push(DsLink *l, const DsLinkMsg *m, const uint8_t *data) {
-  if (l->qn == DSLINK_QUEUE) { dslink_close(l, "Conexão perdida (fila cheia)"); return; }
+  if (l->qn == DSLINK_QUEUE) { dslink_close(l, TR(l->lang, "Connection lost (queue full)", "Conexão perdida (fila cheia)")); return; }
   int i = (l->qh + l->qn++) % DSLINK_QUEUE;
   l->q[i].m = *m;
   if (m->len) memcpy(l->q[i].data, data, m->len);
@@ -600,10 +600,10 @@ bool dslink_pop(DsLink *l, DsLinkMsg *m, uint8_t *data) {
 }
 
 static void handle(DsLink *l, const DsLinkMsg *m, const uint8_t *data, uint64_t local_now) {
-  if (m->len && m->type < DSLINK_DATA) { dslink_close(l, "Mensagem inválida do outro jogo"); return; } /* só os eventos do aparelho têm carga */
+  if (m->len && m->type < DSLINK_DATA) { dslink_close(l, TR(l->lang, "Invalid message from the other game", "Mensagem inválida do outro jogo")); return; } /* só os eventos do aparelho têm carga */
   switch (m->type) {
   case DSLINK_HELLO:
-    if (l->peer_hello) { dslink_close(l, "Mensagem inválida do outro jogo"); return; }
+    if (l->peer_hello) { dslink_close(l, TR(l->lang, "Invalid message from the other game", "Mensagem inválida do outro jogo")); return; }
     l->peer_hello = true;
     snprintf(l->peer_name, sizeof l->peer_name, "%s", m->text);
     l->peer_profile = (int)m->a;
@@ -615,17 +615,17 @@ static void handle(DsLink *l, const DsLinkMsg *m, const uint8_t *data, uint64_t 
     l->peer_t = l->sent_t = 0;
     l->tx_events = l->rx_events = 0;
     l->peer_paused = l->paused = false;
-    note(l, "Conectado com %s", l->peer_name);
+    note(l, TR(l->lang, "Connected to %s", "Conectado com %s"), l->peer_name);
     if (m->b & 1) shm_offer(l);
     return;
   case DSLINK_TIME: if (m->t > l->peer_t) l->peer_t = m->t; return;
   case DSLINK_SHM: shm_negotiate(l, m); return;
   case DSLINK_PAUSE: l->peer_paused = true; return;
   case DSLINK_RESUME: l->peer_paused = false; return;
-  case DSLINK_BYE: dslink_close(l, "O outro jogo foi fechado"); return;
-  case DSLINK_BUSY: dslink_close(l, NULL); note(l, "Conexão ocupada: %s já está conectado a outro jogo", m->text); l->retry_ms = now_ms() + 3000; return;
+  case DSLINK_BYE: dslink_close(l, TR(l->lang, "The other game was closed", "O outro jogo foi fechado")); return;
+  case DSLINK_BUSY: dslink_close(l, NULL); note(l, TR(l->lang, "Connection busy: %s is already connected to another game", "Conexão ocupada: %s já está conectado a outro jogo"), m->text); l->retry_ms = now_ms() + 3000; return;
   default:
-    if (m->type < DSLINK_DATA || l->state != DSLINK_CONNECTED) { if (m->type < DSLINK_DATA) dslink_close(l, "Mensagem inválida do outro jogo"); return; }
+    if (m->type < DSLINK_DATA || l->state != DSLINK_CONNECTED) { if (m->type < DSLINK_DATA) dslink_close(l, TR(l->lang, "Invalid message from the other game", "Mensagem inválida do outro jogo")); return; }
     if (m->t > l->peer_t) l->peer_t = m->t;
     queue_push(l, m, data);
   }
@@ -637,7 +637,7 @@ static void check_timeout(DsLink *l, int64_t now, uint64_t local_now) {
 #ifdef POKE_TRACE
     fprintf(stderr, "link(depuração): sem resposta: parado há %lld ms; local=%llu peer_t=%llu sent_t=%llu base=%llu paused=%d peer_paused=%d qn=%d" "\n", (long long)(now - l->last_rx_ms), (unsigned long long)local_now, (unsigned long long)l->peer_t, (unsigned long long)l->sent_t, (unsigned long long)l->base, l->paused, l->peer_paused, l->qn);
 #endif
-    dslink_close(l, "Sem resposta do outro jogo");
+    dslink_close(l, TR(l->lang, "No response from the other game", "Sem resposta do outro jogo"));
   }
 }
 
@@ -695,13 +695,13 @@ void dslink_poll(DsLink *l, uint64_t local_now) {
     if (r < 0) {
       if (errno == EAGAIN || errno == EWOULDBLOCK) break;
       if (errno == EINTR) continue;
-      dslink_close(l, "Conexão perdida");
+      dslink_close(l, TR(l->lang, "Connection lost", "Conexão perdida"));
       break;
     }
-    if (r == 0) { dslink_close(l, l->state == DSLINK_CONNECTED ? "Conexão encerrada pelo outro jogo" : NULL); break; }
-    if (r < (ssize_t)sizeof m) { dslink_close(l, "Mensagem inválida do outro jogo"); break; }
+    if (r == 0) { dslink_close(l, l->state == DSLINK_CONNECTED ? TR(l->lang, "Connection closed by the other game", "Conexão encerrada pelo outro jogo") : NULL); break; }
+    if (r < (ssize_t)sizeof m) { dslink_close(l, TR(l->lang, "Invalid message from the other game", "Mensagem inválida do outro jogo")); break; }
     memcpy(&m, buf, sizeof m);
-    if (m.magic != DSLINK_MAGIC || m.version != DSLINK_VERSION || m.len > DSLINK_MAX_PAYLOAD || r != (ssize_t)(sizeof m + m.len)) { dslink_close(l, "Mensagem inválida do outro jogo"); break; }
+    if (m.magic != DSLINK_MAGIC || m.version != DSLINK_VERSION || m.len > DSLINK_MAX_PAYLOAD || r != (ssize_t)(sizeof m + m.len)) { dslink_close(l, TR(l->lang, "Invalid message from the other game", "Mensagem inválida do outro jogo")); break; }
     m.text[sizeof m.text - 1] = 0;
     l->last_rx_ms = now;
     if (ds_counted(m.type)) l->rx_events++;
@@ -790,9 +790,9 @@ void dslink_set_paused(DsLink *l, bool paused, uint64_t local_now) {
 }
 
 const char *dslink_status(const DsLink *l, char *buf, size_t n) {
-  if (l->state == DSLINK_CONNECTED) snprintf(buf, n, "conectado com %s%s", l->peer_name, l->peer_paused ? " (menu aberto)" : "");
-  else if (l->state == DSLINK_LISTENING) snprintf(buf, n, "aguardando outro jogo");
-  else if (l->enabled) snprintf(buf, n, "procurando outro jogo");
-  else snprintf(buf, n, "conexão desligada");
+  if (l->state == DSLINK_CONNECTED) snprintf(buf, n, TR(l->lang, "connected to %s%s", "conectado com %s%s"), l->peer_name, l->peer_paused ? TR(l->lang, " (menu open)", " (menu aberto)") : "");
+  else if (l->state == DSLINK_LISTENING) snprintf(buf, n, "%s", TR(l->lang, "waiting for another game", "aguardando outro jogo"));
+  else if (l->enabled) snprintf(buf, n, "%s", TR(l->lang, "looking for another game", "procurando outro jogo"));
+  else snprintf(buf, n, "%s", TR(l->lang, "connection off", "conexão desligada"));
   return buf;
 }

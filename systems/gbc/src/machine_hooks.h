@@ -34,7 +34,7 @@ static inline void m_report(const Machine *g, int frames) { fprintf(stderr, "ran
 /* O MBC3 não guarda a data e o jogo soma ao contador o próprio "início": o motor confere o relógio do jogo (dia da semana e hora) com o do
  * console e corrige o contador quando diferem (rtc.c). A data (dia, mês, ano) não existe na 2ª geração; só o dia da semana vale. */
 static inline int clock_menu_mode(Machine *g) { return rtc_can_align(g) ? CLOCK_ON : CLOCK_NONE; }
-static inline const char *clock_menu_note(Machine *g) { (void)g; return "Acerta o dia da semana e a hora do jogo"; }
+static inline const char *clock_menu_note(Machine *g, int lang) { (void)g; return TR(lang, "Sets the weekday and the time of the game", "Acerta o dia da semana e a hora do jogo"); }
 static inline void clock_engine_apply(Machine *g, const ClockCfg *old, const ClockCfg *now) {
   (void)old;
   g->clock = *now;

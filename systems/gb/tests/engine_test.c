@@ -396,7 +396,7 @@ int main(void) {
     link_close(&LB.link, NULL);                          /* o cabo é puxado */
     for (int i = 0; i < 8; i++) gb_run_frame(&LA);
     CHECK(LA.wram[0] == 0xFF && !LA.ser_master && !link_connected(&LA.link), "cabo puxado no meio: o mestre termina como sem par (0xFF) e não trava");
-    CHECK(strstr(LA.link.notice, "encerrada") || strstr(LA.link.notice, "fechado"), "...com um aviso para a tela");
+    CHECK(strstr(LA.link.notice, "closed"), "...com um aviso para a tela");
 
     load_prog(&LA, SER_PROG_IDLE, sizeof SER_PROG_IDLE, "a");
     load_prog(&LB, SER_PROG_IDLE, sizeof SER_PROG_IDLE, "b");

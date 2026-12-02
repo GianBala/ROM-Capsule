@@ -1,4 +1,5 @@
 #pragma once
+#include "lang.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -55,8 +56,9 @@ typedef struct DsLink {
   int64_t retry_ms;      /* quando tentar de novo se nada conectou */
   struct { DsLinkMsg m; uint8_t data[DSLINK_MAX_PAYLOAD]; } q[DSLINK_QUEUE]; /* eventos do aparelho recebidos, cada um com a sua carga */
   int qh, qn;
-  char notice[96];       /* aviso para a tela ("Conectado com ...", "Conexão perdida"); a casca mostra e zera */
+  char notice[96];       /* aviso para a tela ("Connected to ...", "Connection lost"); a casca mostra e zera */
   bool notice_new;
+  int lang;              /* LANG_EN (padrão) ou LANG_PT: a língua dos avisos e do título da janela; a casca põe a do menu a cada volta do laço */
   /* canal do tempo por memória compartilhada (dslink.c) */
   void *shm, *shm_h;     /* a página (DsShm) e, no Windows, o HANDLE do mapa */
   char shm_name[96];     /* Linux, só quem criou: o arquivo a apagar assim que o outro lado abre */

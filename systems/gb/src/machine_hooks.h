@@ -33,7 +33,7 @@ static inline void m_report(const Machine *g, int frames) { fprintf(stderr, "ran
 
 /* Jogos da 1ª geração não têm relógio: o item "Data e hora" nem aparece no menu. */
 static inline int clock_menu_mode(Machine *g) { (void)g; return CLOCK_HIDDEN; }
-static inline const char *clock_menu_note(Machine *g) { (void)g; return NULL; }
+static inline const char *clock_menu_note(Machine *g, int lang) { (void)g; (void)lang; return NULL; }
 static inline void clock_engine_apply(Machine *g, const ClockCfg *old, const ClockCfg *now) { (void)g; (void)old; (void)now; }
 
 /* textos e dados do teste de cartuchos (common/tests/input_test_gb.c): o motor do Game Boy só aceita MBC3 e MBC5 */

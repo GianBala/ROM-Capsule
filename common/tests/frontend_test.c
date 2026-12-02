@@ -666,15 +666,19 @@ static void test_menu(void) {
 #if HAS_SCREENS
   m.scr = SCR_VIDEO;
   s.layout = LAYOUT_LARGE;
+  s.lang = LANG_PT;
   menu_draw(ren, &m, &s, true, 1920, 1080);
-  CHECK(m.cols == 41, "a tela de imagem tem uma linha de 20 + 15 + 6 = 41 colunas (nome, valor e margens): o painel cresce até ela, nada se sobrepõe");
+  CHECK(m.cols == 41, "a tela de imagem tem uma linha de 20 + 15 + 6 = 41 colunas (nome, valor e margens): o painel cresce até ela, nada se sobrepõe (em português)");
+  s.lang = LANG_EN;
+  menu_draw(ren, &m, &s, true, 1920, 1080);
+  CHECK(m.cols == menu_text_cells("Arrows/D-pad: move  Left/Right: adjust") + 4, "em inglês a dica de cima é mais larga que as linhas (13 + 16 + 6): o painel cresce até ela");
   s.layout = LAYOUT_VERTICAL;
 #endif
 #if HAS_LINK
   m.link_label = "Um nome de item bem comprido para a conexao";
   menu_open(&m);
   menu_draw(ren, &m, &s, true, 1920, 1080);
-  CHECK(m.cols == menu_text_cells(m.link_label) + menu_text_cells("< Desligado >") + 6, "o menu principal cresce para o nome mais comprido (o da conexão): nome + valor + 6");
+  CHECK(m.cols == menu_text_cells(m.link_label) + menu_text_cells("< Off >") + 6, "o menu principal cresce para o nome mais comprido (o da conexão): nome + valor + 6");
   m.link_label = "Cabo link";
 #endif
   menu_open(&m);
@@ -898,9 +902,187 @@ static void test_menu(void) {
     ev(&m, &s, cbtn(SDL_CONTROLLERBUTTONUP, SDL_CONTROLLER_BUTTON_DPAD_RIGHT));
   }
 #endif
+  { /* o mouse no item Idioma (são duas línguas: as duas metades da linha trocam, como o Enter) */
+    char l[96], v[96];
+    int row = -1;
+    menu_open(&m); s.lang = LANG_EN;
+    menu_draw(ren, &m, &s, true, 1920, 1080);
+    for (int i = 0; menu_row_text(&m, &s, i, l, sizeof l, v, sizeof v); i++) if (!strcmp(l, "Language")) row = i;
+    CHECK(row >= 0, "o item Language aparece na tela principal desenhada");
+    int y = m.hit_y + row * m.hit_h + m.hit_h / 2;
+    ev(&m, &s, click(SDL_BUTTON_LEFT, m.hit_x + m.hit_w - 4, y));
+    CHECK(s.lang == LANG_PT && m.sel == MI_LANG, "clicar na metade direita do item Idioma troca para português");
+    menu_draw(ren, &m, &s, true, 1920, 1080);
+    ev(&m, &s, click(SDL_BUTTON_LEFT, m.hit_x + 4, y));
+    CHECK(s.lang == LANG_EN, "clicar na metade esquerda também troca");
+  }
   menu_free(&m);
   SDL_DestroyRenderer(ren);
   SDL_FreeSurface(surf);
+}
+
+
+/* ---- idioma do menu: inglês é o padrão; português é a tradução; o arquivo guarda a escolha ---- */
+
+/* acha a linha da tela atual com esse nome e devolve o valor dela (false = não há) */
+static bool find_row(const Menu *m, const Settings *s, const char *label, char *value, size_t vn) {
+  char l[96], v[96];
+  for (int i = 0; menu_row_text(m, s, i, l, sizeof l, v, sizeof v); i++)
+    if (!strcmp(l, label)) { snprintf(value, vn, "%s", v); return true; }
+  return false;
+}
+
+static void test_language(void) {
+  puts("== idioma do menu");
+  Settings s, r;
+  settings_defaults(&s);
+  CHECK(s.lang == LANG_EN, "o idioma padrão é inglês");
+  s.lang = LANG_PT;
+  CHECK(settings_save(&s, CFG), "grava as configurações em português");
+  settings_defaults(&r);
+  CHECK(settings_load(&r, CFG) && r.lang == LANG_PT, "o arquivo guarda \"language=pt\" e volta como português");
+  s.lang = LANG_EN;
+  settings_save(&s, CFG);
+  r.lang = LANG_PT;
+  settings_load(&r, CFG);
+  CHECK(r.lang == LANG_EN, "...e \"language=en\" volta como inglês");
+  write_cfg("language=xx\n");
+  settings_defaults(&r); r.lang = LANG_PT;
+  settings_load(&r, CFG);
+  CHECK(r.lang == LANG_PT, "um idioma que não existe é ignorado (fica o que estava)");
+  write_cfg("volume=50\n");
+  settings_defaults(&r);
+  settings_load(&r, CFG);
+  CHECK(r.lang == LANG_EN && r.volume == 50, "um arquivo sem a chave (os de antes do idioma) abre em inglês");
+  remove(CFG);
+
+  CHECK(!strcmp(lang_name(LANG_EN), "English") && !strcmp(lang_name(LANG_PT), "Portugu\xc3\xaas"), "o nome de cada língua vem escrito na própria língua");
+  CHECK(!strcmp(act_label(ACT_UP, LANG_EN), "Up") && !strcmp(act_label(ACT_DOWN, LANG_EN), "Down") && !strcmp(act_label(ACT_LEFT, LANG_EN), "Left") && !strcmp(act_label(ACT_RIGHT, LANG_EN), "Right"), "os nomes das direções em inglês");
+  CHECK(!strcmp(act_label(ACT_UP, LANG_PT), "Cima") && !strcmp(act_label(ACT_DOWN, LANG_PT), "Baixo") && !strcmp(act_label(ACT_LEFT, LANG_PT), "Esquerda") && !strcmp(act_label(ACT_RIGHT, LANG_PT), "Direita"), "...e em português");
+  CHECK(!strcmp(act_label(ACT_A, LANG_EN), "A") && !strcmp(act_label(ACT_A, LANG_PT), "A") && !strcmp(act_label(ACT_TURBO, LANG_EN), "Turbo"), "as letras dos botões e o Turbo são iguais nas duas");
+  char b[64];
+  pad_label(PAD_NONE, b, sizeof b, LANG_EN); CHECK(!strcmp(b, "(none)"), "controle sem botão: (none)");
+  pad_label(PAD_NONE, b, sizeof b, LANG_PT); CHECK(!strcmp(b, "(nenhum)"), "controle sem botão: (nenhum)");
+  pad_label(SDL_CONTROLLER_BUTTON_DPAD_UP, b, sizeof b, LANG_EN); CHECK(!strcmp(b, "D-pad up"), "botão do controle em inglês: D-pad up");
+  pad_label(SDL_CONTROLLER_BUTTON_DPAD_UP, b, sizeof b, LANG_PT); CHECK(!strcmp(b, "D-pad cima"), "botão do controle em português: D-pad cima");
+  pad_label(SDL_CONTROLLER_BUTTON_LEFTSTICK, b, sizeof b, LANG_PT); CHECK(!strcmp(b, "L3 (anal\xc3\xb3gico)"), "L3 em português");
+  pad_label(SDL_CONTROLLER_BUTTON_LEFTSTICK, b, sizeof b, LANG_EN); CHECK(!strcmp(b, "L3 (stick)"), "L3 em inglês");
+  pad_label(99, b, sizeof b, LANG_EN); CHECK(!strcmp(b, "Button 99"), "botão desconhecido em inglês");
+  pad_label(99, b, sizeof b, LANG_PT); CHECK(!strcmp(b, "Bot\xc3\xa3o 99"), "botão desconhecido em português");
+  pad_label(PAD_LTRIG, b, sizeof b, LANG_EN); CHECK(!strcmp(b, "LT / L2"), "o gatilho tem o mesmo nome nas duas");
+  turbo_speed_label(0, b, sizeof b, LANG_EN); CHECK(!strcmp(b, "Max"), "velocidade máxima em inglês: Max");
+  turbo_speed_label(0, b, sizeof b, LANG_PT); CHECK(!strcmp(b, "M\xc3\xa1x"), "velocidade máxima em português: Máx");
+  turbo_speed_label(2, b, sizeof b, LANG_EN); CHECK(!strcmp(b, "2.0x"), "as velocidades numéricas não mudam");
+
+  Menu m;
+  memset(&m, 0, sizeof m);
+  m.px_x = m.px_y = 1.0;
+  menu_open(&m);
+  m.clock_mode = CLOCK_ON;
+  m.restart_visible = true;
+  settings_defaults(&s);
+  char v[96], l[96];
+  CHECK(find_row(&m, &s, "Language", v, sizeof v) && !strcmp(v, "< English >"), "em inglês o item é \"Language\" e o valor é \"< English >\"");
+  CHECK(find_row(&m, &s, "Back to the game", v, sizeof v) && find_row(&m, &s, "Screen and image", v, sizeof v) && find_row(&m, &s, "Date and time", v, sizeof v), "o menu principal em inglês: Back to the game, Screen and image, Date and time");
+  CHECK(find_row(&m, &s, "Remap keyboard", v, sizeof v) && find_row(&m, &s, "Remap controller", v, sizeof v) && find_row(&m, &s, "Restore defaults", v, sizeof v) && find_row(&m, &s, "Restart the game", v, sizeof v) && find_row(&m, &s, "Quit the game", v, sizeof v), "...e os de baixo: Remap, Restore defaults, Restart, Quit");
+  CHECK(find_row(&m, &s, "Volume", v, sizeof v) && !strcmp(v, "< 100% >"), "o volume é igual nas duas línguas");
+  s.volume = 0;
+  CHECK(find_row(&m, &s, "Volume", v, sizeof v) && !strcmp(v, "< Muted >"), "volume zero em inglês: Muted");
+  s.volume = 100;
+  s.lang = LANG_PT;
+  CHECK(find_row(&m, &s, "Idioma", v, sizeof v) && !strcmp(v, "< Portugu\xc3\xaas >"), "em português o item é \"Idioma\" e o valor é \"< Português >\"");
+  CHECK(find_row(&m, &s, "Voltar ao jogo", v, sizeof v) && find_row(&m, &s, "Tela e imagem", v, sizeof v) && find_row(&m, &s, "Data e hora", v, sizeof v), "o menu principal em português: Voltar ao jogo, Tela e imagem, Data e hora");
+  CHECK(find_row(&m, &s, "Remapear teclado", v, sizeof v) && find_row(&m, &s, "Restaurar padr\xc3\xb5" "es", v, sizeof v) && find_row(&m, &s, "Sair do jogo", v, sizeof v), "...e os de baixo em português");
+  s.volume = 0;
+  CHECK(find_row(&m, &s, "Volume", v, sizeof v) && !strcmp(v, "< Mudo >"), "volume zero em português: Mudo");
+  s.volume = 100;
+  s.lang = LANG_EN;
+  { int r_video = -1, r_lang = -1;
+    for (int i = 0; menu_row_text(&m, &s, i, l, sizeof l, v, sizeof v); i++) { if (!strcmp(l, "Screen and image")) r_video = i; if (!strcmp(l, "Language")) r_lang = i; }
+    CHECK(r_video >= 0 && r_lang == r_video + 1, "o Idioma fica logo abaixo de \"Tela e imagem\""); }
+  CHECK(!menu_row_text(&m, &s, 999, l, sizeof l, v, sizeof v) && !menu_row_text(&m, &s, -1, l, sizeof l, v, sizeof v), "linha que não existe: false");
+
+  /* o dono do jogo dá o nome do item da conexão nas duas línguas */
+#if HAS_LINK
+  m.link_visible = true;
+  m.link_label = "Link cable"; m.link_label_pt = "Cabo link";
+  CHECK(find_row(&m, &s, "Link cable", v, sizeof v) && !strcmp(v, "< Off >"), "item da conexão em inglês, desligado: < Off >");
+  s.lang = LANG_PT;
+  CHECK(find_row(&m, &s, "Cabo link", v, sizeof v) && !strcmp(v, "< Desligado >"), "...e em português: < Desligado >");
+  m.link_label_pt = NULL;
+  CHECK(find_row(&m, &s, "Link cable", v, sizeof v), "sem o nome em português o item usa o de inglês");
+  m.link_label = NULL;
+  CHECK(find_row(&m, &s, "Cabo link", v, sizeof v), "sem nenhum nome, o padrão: Cabo link em português");
+  s.lang = LANG_EN;
+  CHECK(find_row(&m, &s, "Link cable", v, sizeof v), "...e Link cable em inglês");
+  m.link_visible = false;
+#endif
+
+  /* o item no menu: setas, Enter, mouse, e o idioma sobrevive a "Restaurar padrões" */
+  menu_open(&m);
+  s.lang = LANG_EN;
+  while (m.sel != MI_LANG) ev(&m, &s, key(SDL_SCANCODE_DOWN));
+  ev(&m, &s, key(SDL_SCANCODE_RIGHT));
+  CHECK(s.lang == LANG_PT, "direita no item Idioma: português");
+  ev(&m, &s, key(SDL_SCANCODE_RIGHT));
+  CHECK(s.lang == LANG_EN, "direita de novo: dá a volta, inglês");
+  ev(&m, &s, key(SDL_SCANCODE_LEFT));
+  CHECK(s.lang == LANG_PT, "esquerda também troca (são duas línguas)");
+  ev(&m, &s, key(SDL_SCANCODE_RETURN));
+  CHECK(s.lang == LANG_EN && m.sel == MI_LANG && m.scr == SCR_MAIN, "Enter troca e fica na mesma tela e no mesmo item");
+  ev(&m, &s, cbtn(SDL_CONTROLLERBUTTONDOWN, SDL_CONTROLLER_BUTTON_DPAD_RIGHT));
+  CHECK(s.lang == LANG_PT, "o d-pad direita no item Idioma troca uma vez");
+  menu_update(&m, &s, m.held_since + 5000, NULL, true);
+  CHECK(s.lang == LANG_PT, "...e segurar o botão não fica trocando de língua (só há duas)");
+  ev(&m, &s, cbtn(SDL_CONTROLLERBUTTONUP, SDL_CONTROLLER_BUTTON_DPAD_RIGHT));
+  s.lang = LANG_PT;
+  while (m.sel != MI_RESET) ev(&m, &s, key(SDL_SCANCODE_DOWN));
+  ev(&m, &s, key(SDL_SCANCODE_RETURN));
+  CHECK(s.lang == LANG_PT && s.volume == 100, "Restaurar padrões não muda o idioma (o menu não vira outra língua no meio do aviso)");
+  CHECK(!strcmp(m.msg, "Padr\xc3\xb5" "es restaurados"), "...e o aviso sai na língua que estava");
+  s.lang = LANG_EN;
+  menu_open(&m);
+  while (m.sel != MI_RESET) ev(&m, &s, key(SDL_SCANCODE_DOWN));
+  ev(&m, &s, key(SDL_SCANCODE_RETURN));
+  CHECK(!strcmp(m.msg, "Defaults restored"), "o mesmo aviso em inglês: Defaults restored");
+  menu_open(&m);
+  m.scr = SCR_CLOCK; m.sel = CK_MODE;
+  CHECK(find_row(&m, &s, "Clock", v, sizeof v) && find_row(&m, &s, "Apply", v, sizeof v) && find_row(&m, &s, "Back", v, sizeof v), "a tela de data e hora em inglês: Clock, Apply, Back");
+  s.lang = LANG_PT;
+  CHECK(find_row(&m, &s, "Rel\xc3\xb3gio", v, sizeof v) && find_row(&m, &s, "Aplicar", v, sizeof v) && find_row(&m, &s, "Voltar", v, sizeof v), "...e em português: Relógio, Aplicar, Voltar");
+  s.lang = LANG_EN;
+  m.scr = SCR_TURBO; m.sel = 0;
+  CHECK(find_row(&m, &s, "Speed", v, sizeof v) && find_row(&m, &s, "Turbo sound", v, sizeof v), "a tela do turbo em inglês: Speed, Turbo sound");
+  s.turbo_audio = TURBO_AUDIO_KEEP;
+  CHECK(find_row(&m, &s, "Turbo sound", v, sizeof v) && !strcmp(v, "< Pitch kept >"), "...com o valor em inglês: Pitch kept");
+  s.lang = LANG_PT;
+  CHECK(find_row(&m, &s, "Som no turbo", v, sizeof v) && !strcmp(v, "< Tom mantido >"), "...e em português: Tom mantido");
+  s.lang = LANG_EN;
+  m.scr = SCR_VIDEO; m.sel = 0;
+  CHECK(find_row(&m, &s, "Image size", v, sizeof v) && !strcmp(v, "< Fill >") && find_row(&m, &s, "Menu size", v, sizeof v) && !strcmp(v, "< Normal >"), "a tela de imagem em inglês: Image size < Fill >, Menu size < Normal >");
+  s.lang = LANG_PT;
+  CHECK(find_row(&m, &s, "Tamanho da imagem", v, sizeof v) && !strcmp(v, "< Preencher >") && find_row(&m, &s, "Tamanho do menu", v, sizeof v), "...e em português: Tamanho da imagem < Preencher >");
+  s.lang = LANG_EN;
+  m.scr = SCR_KEYS; m.sel = 0;
+  CHECK(menu_row_text(&m, &s, ACT_UP, l, sizeof l, v, sizeof v) && !strcmp(l, "Up"), "o remapeamento do teclado em inglês começa em Up");
+  s.lang = LANG_PT;
+  CHECK(menu_row_text(&m, &s, ACT_UP, l, sizeof l, v, sizeof v) && !strcmp(l, "Cima"), "...e em português em Cima");
+
+  /* o título do painel e a frase de ajuda do item, nas duas línguas */
+  menu_open(&m);
+  CHECK(!strcmp(menu_title(&m, LANG_EN), "SETTINGS") && !strcmp(menu_title(&m, LANG_PT), "CONFIGURA\xc3\x87\xc3\x95" "ES"), "o título da tela principal: SETTINGS e CONFIGURAÇÕES");
+  m.scr = SCR_CLOCK; CHECK(!strcmp(menu_title(&m, LANG_EN), "DATE AND TIME") && !strcmp(menu_title(&m, LANG_PT), "DATA E HORA"), "o título da tela de data e hora nas duas línguas");
+  m.scr = SCR_VIDEO; CHECK(!strcmp(menu_title(&m, LANG_EN), "SCREEN AND IMAGE") && !strcmp(menu_title(&m, LANG_PT), "TELA E IMAGEM"), "o título da tela de imagem nas duas línguas");
+  m.scr = SCR_TURBO; CHECK(!strcmp(menu_title(&m, LANG_EN), "TURBO") && !strcmp(menu_title(&m, LANG_PT), "TURBO"), "o título do turbo é igual nas duas");
+  m.scr = SCR_KEYS; CHECK(!strcmp(menu_title(&m, LANG_EN), "REMAP KEYBOARD") && !strcmp(menu_title(&m, LANG_PT), "REMAPEAR TECLADO"), "o título do remapeamento do teclado nas duas línguas");
+  m.scr = SCR_PAD; CHECK(!strcmp(menu_title(&m, LANG_EN), "REMAP CONTROLLER") && !strcmp(menu_title(&m, LANG_PT), "REMAPEAR CONTROLE"), "o título do remapeamento do controle nas duas línguas");
+  menu_open(&m); m.sel = MI_LANG;
+  CHECK(!strcmp(menu_help(&m, LANG_EN), "Language of this menu") && !strcmp(menu_help(&m, LANG_PT), "Idioma deste menu"), "a ajuda do item Idioma nas duas línguas");
+  m.sel = MI_RESUME; CHECK(menu_help(&m, LANG_EN) == NULL, "o item que não tem ajuda devolve NULL");
+  m.sel = MI_VIDEO; CHECK(!strcmp(menu_help(&m, LANG_EN), "Layout, scale, filter, vsync and menu size") && !strcmp(menu_help(&m, LANG_PT), "Disposi\xc3\xa7\xc3\xa3o, escala, filtro, vsync e tamanho do menu"), "a ajuda de 'Tela e imagem' nas duas línguas");
+  m.scr = SCR_TURBO; m.sel = TI_MODE; CHECK(!strcmp(menu_help(&m, LANG_EN), "Hold: lasts while the button is pressed"), "a ajuda do modo do turbo em inglês");
+  m.scr = SCR_VIDEO; m.sel = VI_FILTER; CHECK(!strcmp(menu_help(&m, LANG_EN), "How pixels are enlarged in the window") && !strcmp(menu_help(&m, LANG_PT), "Como os pixels s\xc3\xa3o ampliados na janela"), "a ajuda do filtro nas duas línguas");
+  menu_open(&m);
 }
 
 int main(int argc, char **argv) {
@@ -919,6 +1101,7 @@ int main(int argc, char **argv) {
   test_pace();
   test_settings();
   test_menu();
+  test_language();
   SDL_Quit();
   if (fails) { printf("\n%d verificações falharam\n", fails); return 1; }
   puts("\ntodos os testes passaram");

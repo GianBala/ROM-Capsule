@@ -107,7 +107,7 @@ static MenuResult capture_event(Menu *m, Settings *s, const SDL_Event *e, const 
     if (sc == SDL_SCANCODE_ESCAPE) { m->capturing = false; m->msg[0] = 0; return MR_NONE; }
     if (m->scr == SCR_KEYS) {
       if (bind_key(s, m->sel, sc)) done = true;
-      else snprintf(m->msg, sizeof m->msg, "Essa tecla \xc3\xa9 reservada");
+      else snprintf(m->msg, sizeof m->msg, "%s", TR(s->lang, "That key is reserved", "Essa tecla \xc3\xa9 reservada"));
     }
   } else if (m->scr == SCR_PAD) {
     int code = -1;
@@ -169,7 +169,7 @@ static MenuResult clock_event(Menu *m, Settings *s, Nav n, const char *cfg_path)
       s->clock_temp = false;
       save(s, cfg_path);
       to_main(m, MI_CLOCK);
-      snprintf(m->msg, sizeof m->msg, "Rel\xc3\xb3gio aplicado");
+      snprintf(m->msg, sizeof m->msg, "%s", TR(s->lang, "Clock applied", "Rel\xc3\xb3gio aplicado"));
       return MR_CLOCK;
     } else if (m->sel == CK_BACK) to_main(m, MI_CLOCK);
     break;
@@ -228,8 +228,8 @@ static int cycle(int v, int dir, int count) { return (v + dir + count) % count; 
 
 #if HAS_SLOT2
 /* Passa ao cartucho de GBA seguinte (dir = +1) ou anterior (-1), com "Nenhum" na volta. MR_SLOT2 se mudou; sem nenhum cartucho para escolher, só avisa. */
-static MenuResult slot2_step(Menu *m, int dir) {
-  if (m->slot2_n <= 0) { snprintf(m->msg, sizeof m->msg, "Nenhum cartucho de GBA (.gba) na pasta"); return MR_NONE; }
+static MenuResult slot2_step(Menu *m, int dir, int lang) {
+  if (m->slot2_n <= 0) { snprintf(m->msg, sizeof m->msg, "%s", TR(lang, "No GBA cartridge (.gba) in the folder", "Nenhum cartucho de GBA (.gba) na pasta")); return MR_NONE; }
   m->slot2_cur = cycle(m->slot2_cur + 1, dir, m->slot2_n + 1) - 1;
   return MR_SLOT2;
 }
@@ -239,7 +239,7 @@ static MenuResult slot2_step(Menu *m, int dir) {
 static bool adjustable(const Menu *m, int item) {
   switch (m->scr) {
   case SCR_MAIN:
-    return item == MI_VOLUME
+    return item == MI_VOLUME || item == MI_LANG
 #if HAS_LINK
            || item == MI_LINK
 #endif
@@ -322,7 +322,7 @@ static MenuResult nav_apply(Menu *m, Settings *s, Nav n, const char *cfg_path, b
     case NAV_PGUP: m->sel = m->sel - page < 0 ? 0 : m->sel - page; break;
     case NAV_PGDN: m->sel = m->sel + page >= ACT_COUNT ? ACT_COUNT - 1 : m->sel + page; break;
     case NAV_OK:
-      if (m->scr == SCR_PAD && !pad_connected) snprintf(m->msg, sizeof m->msg, "Conecte um controle para remapear");
+      if (m->scr == SCR_PAD && !pad_connected) snprintf(m->msg, sizeof m->msg, "%s", TR(s->lang, "Connect a controller to remap", "Conecte um controle para remapear"));
       else m->capturing = true;
       break;
     case NAV_BACK: to_main(m, m->scr == SCR_KEYS ? MI_KEYS : MI_PAD); break;
@@ -342,11 +342,12 @@ static MenuResult nav_apply(Menu *m, Settings *s, Nav n, const char *cfg_path, b
   case NAV_LEFT: case NAV_RIGHT: {
     int dir = n == NAV_RIGHT ? 1 : -1;
     if (m->sel == MI_VOLUME) { volume_step(s, dir); m->volume_changed = true; save(s, cfg_path); }
+    else if (m->sel == MI_LANG) { s->lang = cycle(s->lang, dir, LANG_COUNT); save(s, cfg_path); }
 #if HAS_LINK
     else if (m->sel == MI_LINK) { s->link = !s->link; save(s, cfg_path); return MR_LINK; }
 #endif
 #if HAS_SLOT2
-    else if (m->sel == MI_SLOT2) return slot2_step(m, dir);
+    else if (m->sel == MI_SLOT2) return slot2_step(m, dir, s->lang);
     else if (m->sel == MI_DLRX) { s->dl_receive = !s->dl_receive; return MR_DLRX; }
 #endif
     break;
@@ -356,20 +357,21 @@ static MenuResult nav_apply(Menu *m, Settings *s, Nav n, const char *cfg_path, b
     case MI_RESUME: return MR_RESUME;
     case MI_TURBO: m->scr = SCR_TURBO; m->sel = 0; m->scroll = 0; break;
     case MI_VIDEO: m->scr = SCR_VIDEO; m->sel = 0; m->scroll = 0; break;
+    case MI_LANG: s->lang = cycle(s->lang, 1, LANG_COUNT); save(s, cfg_path); break;
 #if HAS_LINK
     case MI_LINK: s->link = !s->link; save(s, cfg_path); return MR_LINK;
 #endif
 #if HAS_SLOT2
-    case MI_SLOT2: return slot2_step(m, 1);
+    case MI_SLOT2: return slot2_step(m, 1, s->lang);
     case MI_DLRX: s->dl_receive = !s->dl_receive; return MR_DLRX;
 #endif
     case MI_CLOCK:
-      if (m->clock_mode == CLOCK_NONE) snprintf(m->msg, sizeof m->msg, "Este cartucho n\xc3\xa3o tem rel\xc3\xb3gio");
+      if (m->clock_mode == CLOCK_NONE) snprintf(m->msg, sizeof m->msg, "%s", TR(s->lang, "This cartridge has no clock", "Este cartucho n\xc3\xa3o tem rel\xc3\xb3gio"));
       else if (m->clock_mode == CLOCK_ON) clock_enter(m, s);
       break;
     case MI_KEYS: m->scr = SCR_KEYS; m->sel = 0; m->scroll = 0; break;
     case MI_PAD: m->scr = SCR_PAD; m->sel = 0; m->scroll = 0; break;
-    case MI_RESET: settings_defaults(s); m->volume_changed = true; save(s, cfg_path); snprintf(m->msg, sizeof m->msg, "Padr\xc3\xb5" "es restaurados"); break;
+    case MI_RESET: { int keep = s->lang; settings_defaults(s); s->lang = keep; m->volume_changed = true; save(s, cfg_path); snprintf(m->msg, sizeof m->msg, "%s", TR(s->lang, "Defaults restored", "Padr\xc3\xb5" "es restaurados")); break; } /* o idioma fica: o menu não vira outra língua no meio do aviso */
     case MI_RESTART: return MR_RESTART;
     case MI_QUIT: return MR_QUIT;
     default: break;
@@ -422,6 +424,7 @@ MenuResult menu_event(Menu *m, Settings *s, const SDL_Event *e, const char *cfg_
 
 MenuResult menu_update(Menu *m, Settings *s, Uint32 now, const char *cfg_path, bool pad_connected) {
   if (!m->held || m->capturing) return MR_NONE;
+  if (m->scr == SCR_MAIN && m->sel == MI_LANG && (m->held == NAV_LEFT || m->held == NAV_RIGHT)) return MR_NONE; /* só há duas línguas: segurar o botão ficaria trocando sem parar */
 #if HAS_SLOT2
   if (m->scr == SCR_MAIN && (m->sel == MI_SLOT2 || m->sel == MI_DLRX) && (m->held == NAV_LEFT || m->held == NAV_RIGHT)) return MR_NONE; /* cada passo reinicia o jogo: segurar não repete */
 #endif
@@ -506,18 +509,21 @@ static void arrow(SDL_Renderer *ren, int cx, int y, int sc, bool up, SDL_Color c
 
 typedef struct { char label[72], value[72]; int item; bool dim; } Row;
 
-static const char *const TURBO_AUDIO_LABEL[] = {"Tom alterado", "Tom mantido", "Mudo"};
-static const char *const SCALE_LABEL[] = {"Preencher", "Inteira", "Mista"};
-static const char *const FILTER_LABEL[] = {"N\xc3\xadtido", "Suave", "N\xc3\xadtido suave"};
-static const char *const MENU_SIZE_LABEL[] = {"Pequeno", "Normal", "Grande"};
+/* Os textos do menu têm duas línguas (settings.h): LANG_EN é o padrão e LANG_PT a tradução; TR(lang, inglês, português) escolhe. As listas de valores guardam as duas. */
+static const char *const TURBO_AUDIO_LABEL[LANG_COUNT][3] = {{"Pitch changes", "Pitch kept", "Muted"}, {"Tom alterado", "Tom mantido", "Mudo"}};
+static const char *const SCALE_LABEL[LANG_COUNT][3] = {{"Fill", "Integer", "Mixed"}, {"Preencher", "Inteira", "Mista"}};
+static const char *const FILTER_LABEL[LANG_COUNT][3] = {{"Sharp", "Smooth", "Sharp smooth"}, {"N\xc3\xadtido", "Suave", "N\xc3\xadtido suave"}};
+static const char *const MENU_SIZE_LABEL[LANG_COUNT][3] = {{"Small", "Normal", "Large"}, {"Pequeno", "Normal", "Grande"}};
 #if HAS_SCREENS
-static const char *const LAYOUT_LABEL[] = {"Empilhadas", "Lado a lado", "Tela grande"};
+static const char *const LAYOUT_LABEL[LANG_COUNT][3] = {{"Stacked", "Side by side", "Large screen"}, {"Empilhadas", "Lado a lado", "Tela grande"}};
 #endif
 
 static void set_value(Row *r, const char *fmt, const char *arg) { snprintf(r->value, sizeof r->value, fmt, arg); }
+static const char *on_off(int lang, bool on) { return on ? TR(lang, "On", "Ligado") : TR(lang, "Off", "Desligado"); }
 
 /* Monta as linhas da tela atual: texto do nome e do valor de cada uma. */
 static int build_rows(const Menu *m, const Settings *s, Row *rows) {
+  const int lang = s->lang;
   int n = row_count(m);
   for (int i = 0; i < n; i++) {
     Row *r = &rows[i];
@@ -525,7 +531,8 @@ static int build_rows(const Menu *m, const Settings *s, Row *rows) {
     r->item = item_at_row(m, i);
     int item = r->item;
     if (m->scr == SCR_CLOCK) {
-      static const char *const C[CK_COUNT] = {"Rel\xc3\xb3gio", "Dia", "M\xc3\xaas", "Ano", "Hora", "Minuto", "Aplicar", "Voltar"};
+      const char *const C[CK_COUNT] = {TR(lang, "Clock", "Rel\xc3\xb3gio"), TR(lang, "Day", "Dia"), TR(lang, "Month", "M\xc3\xaas"), TR(lang, "Year", "Ano"),
+                                       TR(lang, "Hour", "Hora"), TR(lang, "Minute", "Minuto"), TR(lang, "Apply", "Aplicar"), TR(lang, "Back", "Voltar")};
       ClockCfg pc = pc_clock();
       ClockFields live;
       const ClockFields *f = &live;
@@ -533,110 +540,133 @@ static int build_rows(const Menu *m, const Settings *s, Row *rows) {
       else clock_fields(clock_naive(&pc, (int64_t)time(NULL)), &live);
       const int v[CK_COUNT] = {0, f->day, f->month, f->year, f->hour, f->minute, 0, 0};
       snprintf(r->label, sizeof r->label, "%s", C[i]);
-      if (i == CK_MODE) snprintf(r->value, sizeof r->value, m->draft_set ? "< Hor\xc3\xa1rio espec" "\xc3\xad" "fico >" : "< Sincronizar com o PC >");
+      if (i == CK_MODE) snprintf(r->value, sizeof r->value, "%s", m->draft_set ? TR(lang, "< Specific time >", "< Hor\xc3\xa1rio espec" "\xc3\xad" "fico >") : TR(lang, "< Sync with the PC >", "< Sincronizar com o PC >"));
       else if (i >= CK_DAY && i <= CK_MINUTE) snprintf(r->value, sizeof r->value, m->draft_set ? (i == CK_YEAR ? "< %04d >" : "< %02d >") : (i == CK_YEAR ? "%04d" : "%02d"), v[i]);
       r->dim = !m->draft_set && i >= CK_DAY && i <= CK_MINUTE;
     } else if (m->scr == SCR_TURBO) {
-      static const char *const T[TI_COUNT] = {[TI_SPEED] = "Velocidade", [TI_MODE] = "Modo", [TI_AUDIO] = "Som no turbo", [TI_BACK] = "Voltar"};
+      const char *const T[TI_COUNT] = {[TI_SPEED] = TR(lang, "Speed", "Velocidade"), [TI_MODE] = TR(lang, "Mode", "Modo"), [TI_AUDIO] = TR(lang, "Turbo sound", "Som no turbo"), [TI_BACK] = TR(lang, "Back", "Voltar")};
       snprintf(r->label, sizeof r->label, "%s", T[item]);
       if (item == TI_SPEED) { /* "Máx" não tem tom que faça sentido: fica sem som, e o menu diz isso */
         char t[24];
-        turbo_speed_label(s->turbo_speed, t, sizeof t);
-        snprintf(r->value, sizeof r->value, s->turbo_speed > 0 ? "< %s >" : "< %s, mudo >", t);
+        turbo_speed_label(s->turbo_speed, t, sizeof t, lang);
+        snprintf(r->value, sizeof r->value, s->turbo_speed > 0 ? "< %s >" : (lang == LANG_PT ? "< %s, mudo >" : "< %s, muted >"), t);
       }
-      if (item == TI_MODE) snprintf(r->value, sizeof r->value, s->turbo_toggle ? "< Alternar >" : "< Segurar >");
-      if (item == TI_AUDIO) set_value(r, "< %s >", TURBO_AUDIO_LABEL[s->turbo_audio]);
+      if (item == TI_MODE) snprintf(r->value, sizeof r->value, "%s", s->turbo_toggle ? TR(lang, "< Toggle >", "< Alternar >") : TR(lang, "< Hold >", "< Segurar >"));
+      if (item == TI_AUDIO) set_value(r, "< %s >", TURBO_AUDIO_LABEL[lang][s->turbo_audio]);
     } else if (m->scr == SCR_VIDEO) {
-      static const char *const V[VI_COUNT] = {
+      const char *const V[VI_COUNT] = {
 #if HAS_SCREENS
-          [VI_LAYOUT] = "Disposi\xc3\xa7\xc3\xa3o das telas", [VI_SWAP] = "Trocar as telas",
+          [VI_LAYOUT] = TR(lang, "Screen layout", "Disposi\xc3\xa7\xc3\xa3o das telas"), [VI_SWAP] = TR(lang, "Swap screens", "Trocar as telas"),
 #endif
-          [VI_SCALE] = "Tamanho da imagem", [VI_FILTER] = "Filtro da imagem", [VI_VSYNC] = "Vsync", [VI_MENU_SIZE] = "Tamanho do menu", [VI_BACK] = "Voltar"};
+          [VI_SCALE] = TR(lang, "Image size", "Tamanho da imagem"), [VI_FILTER] = TR(lang, "Image filter", "Filtro da imagem"), [VI_VSYNC] = "Vsync",
+          [VI_MENU_SIZE] = TR(lang, "Menu size", "Tamanho do menu"), [VI_BACK] = TR(lang, "Back", "Voltar")};
       snprintf(r->label, sizeof r->label, "%s", V[item]);
       switch (item) {
 #if HAS_SCREENS
-      case VI_LAYOUT: set_value(r, "< %s >", LAYOUT_LABEL[s->layout]); break;
-      case VI_SWAP: set_value(r, "< %s >", s->swap ? "Sim" : "N\xc3\xa3o"); break;
+      case VI_LAYOUT: set_value(r, "< %s >", LAYOUT_LABEL[lang][s->layout]); break;
+      case VI_SWAP: set_value(r, "< %s >", s->swap ? TR(lang, "Yes", "Sim") : TR(lang, "No", "N\xc3\xa3o")); break;
 #endif
-      case VI_SCALE: set_value(r, "< %s >", SCALE_LABEL[s->scale]); break;
-      case VI_FILTER: set_value(r, "< %s >", FILTER_LABEL[s->filter]); break;
-      case VI_VSYNC: set_value(r, "< %s >", s->vsync ? "Ligado" : "Desligado"); break;
-      case VI_MENU_SIZE: set_value(r, "< %s >", MENU_SIZE_LABEL[s->menu_size]); break;
+      case VI_SCALE: set_value(r, "< %s >", SCALE_LABEL[lang][s->scale]); break;
+      case VI_FILTER: set_value(r, "< %s >", FILTER_LABEL[lang][s->filter]); break;
+      case VI_VSYNC: set_value(r, "< %s >", on_off(lang, s->vsync)); break;
+      case VI_MENU_SIZE: set_value(r, "< %s >", MENU_SIZE_LABEL[lang][s->menu_size]); break;
       default: break;
       }
     } else if (m->scr == SCR_MAIN) {
-      static const char *const L[MI_COUNT] = {
-          [MI_RESUME] = "Voltar ao jogo", [MI_VOLUME] = "Volume", [MI_TURBO] = "Turbo", [MI_VIDEO] = "Tela e imagem",
-          [MI_CLOCK] = "Data e hora",
+      const char *const L[MI_COUNT] = {
+          [MI_RESUME] = TR(lang, "Back to the game", "Voltar ao jogo"), [MI_VOLUME] = "Volume", [MI_TURBO] = "Turbo", [MI_VIDEO] = TR(lang, "Screen and image", "Tela e imagem"),
+          [MI_LANG] = TR(lang, "Language", "Idioma"), [MI_CLOCK] = TR(lang, "Date and time", "Data e hora"),
 #if HAS_LINK
-          [MI_LINK] = "Cabo link",
+          [MI_LINK] = TR(lang, "Link cable", "Cabo link"),
 #endif
 #if HAS_SLOT2
-          [MI_SLOT2] = "Cartucho de GBA", [MI_DLRX] = "Receber Pok\xc3\xa9 Transfer",
+          [MI_SLOT2] = TR(lang, "GBA cartridge", "Cartucho de GBA"), [MI_DLRX] = TR(lang, "Receive Pok\xc3\xa9 Transfer", "Receber Pok\xc3\xa9 Transfer"),
 #endif
-          [MI_KEYS] = "Remapear teclado", [MI_PAD] = "Remapear controle", [MI_RESET] = "Restaurar padr\xc3\xb5" "es", [MI_RESTART] = "Reiniciar o jogo", [MI_QUIT] = "Sair do jogo"};
+          [MI_KEYS] = TR(lang, "Remap keyboard", "Remapear teclado"), [MI_PAD] = TR(lang, "Remap controller", "Remapear controle"),
+          [MI_RESET] = TR(lang, "Restore defaults", "Restaurar padr\xc3\xb5" "es"), [MI_RESTART] = TR(lang, "Restart the game", "Reiniciar o jogo"), [MI_QUIT] = TR(lang, "Quit the game", "Sair do jogo")};
 #if HAS_LINK
-      snprintf(r->label, sizeof r->label, "%s", item == MI_LINK && m->link_label ? m->link_label : L[item]);
+      const char *link_text = lang == LANG_PT && m->link_label_pt ? m->link_label_pt : m->link_label; /* o jogo dá o nome do item nas duas línguas (NULL = o padrão) */
+      snprintf(r->label, sizeof r->label, "%s", item == MI_LINK && link_text ? link_text : L[item]);
 #else
       snprintf(r->label, sizeof r->label, "%s", L[item]);
 #endif
       if (item == MI_VOLUME) {
         if (s->volume > 0) snprintf(r->value, sizeof r->value, "< %d%% >", s->volume);
-        else snprintf(r->value, sizeof r->value, "< Mudo >");
+        else snprintf(r->value, sizeof r->value, "%s", TR(lang, "< Muted >", "< Mudo >"));
       }
       if (item == MI_TURBO || item == MI_VIDEO) snprintf(r->value, sizeof r->value, ">");
-      if (item == MI_CLOCK) { if (m->clock_mode == CLOCK_NONE) { snprintf(r->value, sizeof r->value, "(sem rel\xc3\xb3gio)"); r->dim = true; } else snprintf(r->value, sizeof r->value, s->clock.set ? "Hor\xc3\xa1rio espec" "\xc3\xad" "fico" : "Igual ao PC"); }
+      if (item == MI_LANG) set_value(r, "< %s >", lang_name(lang));
+      if (item == MI_CLOCK) {
+        if (m->clock_mode == CLOCK_NONE) { snprintf(r->value, sizeof r->value, "%s", TR(lang, "(no clock)", "(sem rel\xc3\xb3gio)")); r->dim = true; }
+        else snprintf(r->value, sizeof r->value, "%s", s->clock.set ? TR(lang, "Specific time", "Hor\xc3\xa1rio espec" "\xc3\xad" "fico") : TR(lang, "Same as the PC", "Igual ao PC"));
+      }
 #if HAS_LINK
-      if (item == MI_LINK) snprintf(r->value, sizeof r->value, s->link ? "< Ligado >" : "< Desligado >");
+      if (item == MI_LINK) set_value(r, "< %s >", on_off(lang, s->link));
 #endif
 #if HAS_SLOT2
       if (item == MI_SLOT2) {
         if (m->slot2_cur >= 0 && m->slot2_cur < m->slot2_n) snprintf(r->value, sizeof r->value, "< %s >", m->slot2_names[m->slot2_cur]);
-        else snprintf(r->value, sizeof r->value, "< Nenhum >");
+        else snprintf(r->value, sizeof r->value, "%s", TR(lang, "< None >", "< Nenhum >"));
       }
-      if (item == MI_DLRX) snprintf(r->value, sizeof r->value, s->dl_receive ? "< Ligado >" : "< Desligado >");
+      if (item == MI_DLRX) set_value(r, "< %s >", on_off(lang, s->dl_receive));
 #endif
     } else {
-      snprintf(r->label, sizeof r->label, "%s", act_name(i));
+      snprintf(r->label, sizeof r->label, "%s", act_label(i, lang));
       if (m->scr == SCR_KEYS) key_label(s->key[i], r->value, sizeof r->value);
-      else pad_label(s->pad[i], r->value, sizeof r->value);
+      else pad_label(s->pad[i], r->value, sizeof r->value, lang);
     }
   }
   return n;
 }
 
-/* Frase que explica o item selecionado, no lugar da mensagem (que vence quando existe). */
-static const char *item_help(const Menu *m) {
+/* O texto da linha `row` da tela atual (nome e valor), na língua de s->lang; false se a linha não existe. Os testes leem o texto por aqui, sem desenhar. */
+bool menu_row_text(const Menu *m, const Settings *s, int row, char *label, size_t ln, char *value, size_t vn) {
+  Row rows[MAX_ROWS];
+  int n = build_rows(m, s, rows);
+  if (row < 0 || row >= n) return false;
+  snprintf(label, ln, "%s", rows[row].label);
+  snprintf(value, vn, "%s", rows[row].value);
+  return true;
+}
+
+/* O título do painel da tela atual, na língua dada. */
+const char *menu_title(const Menu *m, int lang) {
+  return m->scr == SCR_MAIN ? TR(lang, "SETTINGS", "CONFIGURA\xc3\x87\xc3\x95" "ES") : m->scr == SCR_CLOCK ? TR(lang, "DATE AND TIME", "DATA E HORA") : m->scr == SCR_VIDEO ? TR(lang, "SCREEN AND IMAGE", "TELA E IMAGEM") : m->scr == SCR_TURBO ? "TURBO" : m->scr == SCR_KEYS ? TR(lang, "REMAP KEYBOARD", "REMAPEAR TECLADO") : TR(lang, "REMAP CONTROLLER", "REMAPEAR CONTROLE");
+}
+
+/* Frase que explica o item selecionado, no lugar da mensagem (que vence quando existe); NULL se o item não tem. */
+const char *menu_help(const Menu *m, int lang) {
   if (m->scr == SCR_MAIN) {
     switch (m->sel) {
-    case MI_TURBO: return "Velocidade, modo e som do turbo e da c\xc3\xa2mera lenta";
-    case MI_VIDEO: return "Disposi\xc3\xa7\xc3\xa3o, escala, filtro, vsync e tamanho do menu";
-    case MI_RESTART: return "Liga o jogo de novo; o que n\xc3\xa3o foi salvo se perde";
+    case MI_TURBO: return TR(lang, "Speed, mode and sound of turbo and slow motion", "Velocidade, modo e som do turbo e da c\xc3\xa2mera lenta");
+    case MI_VIDEO: return TR(lang, "Layout, scale, filter, vsync and menu size", "Disposi\xc3\xa7\xc3\xa3o, escala, filtro, vsync e tamanho do menu");
+    case MI_LANG: return TR(lang, "Language of this menu", "Idioma deste menu");
+    case MI_RESTART: return TR(lang, "Starts the game again; unsaved progress is lost", "Liga o jogo de novo; o que n\xc3\xa3o foi salvo se perde");
 #if HAS_SLOT2
-    case MI_SLOT2: return "Cartucho de GBA no slot 2 (Pal Park); reinicia o jogo";
-    case MI_DLRX: return "Esta janela recebe o Pok\xc3\xa9 Transfer pelo sem fio local; reinicia o jogo";
+    case MI_SLOT2: return TR(lang, "GBA cartridge in slot 2 (Pal Park); restarts the game", "Cartucho de GBA no slot 2 (Pal Park); reinicia o jogo");
+    case MI_DLRX: return TR(lang, "This window receives Pok\xc3\xa9 Transfer over local wireless; restarts the game", "Esta janela recebe o Pok\xc3\xa9 Transfer pelo sem fio local; reinicia o jogo");
 #endif
     default: return NULL;
     }
   }
   if (m->scr == SCR_TURBO) {
     switch (m->sel) {
-    case TI_SPEED: return "Quantas vezes mais r\xc3\xa1pido o jogo anda com o turbo";
-    case TI_MODE: return "Segurar: vale enquanto o bot\xc3\xa3o est\xc3\xa1 apertado";
-    case TI_AUDIO: return "Tom alterado, tom mantido ou mudo fora da velocidade normal";
+    case TI_SPEED: return TR(lang, "How many times faster the game runs with turbo", "Quantas vezes mais r\xc3\xa1pido o jogo anda com o turbo");
+    case TI_MODE: return TR(lang, "Hold: lasts while the button is pressed", "Segurar: vale enquanto o bot\xc3\xa3o est\xc3\xa1 apertado");
+    case TI_AUDIO: return TR(lang, "Pitch changes, pitch kept or muted outside normal speed", "Tom alterado, tom mantido ou mudo fora da velocidade normal");
     default: return NULL;
     }
   }
   if (m->scr == SCR_VIDEO) {
     switch (m->sel) {
 #if HAS_SCREENS
-    case VI_LAYOUT: return "Telas empilhadas, lado a lado ou uma grande e uma pequena";
-    case VI_SWAP: return "Troca as telas de lugar; o toque vai junto com a tela de baixo";
+    case VI_LAYOUT: return TR(lang, "Stacked screens, side by side, or one large and one small", "Telas empilhadas, lado a lado ou uma grande e uma pequena");
+    case VI_SWAP: return TR(lang, "Swaps the screens; touch follows the bottom screen", "Troca as telas de lugar; o toque vai junto com a tela de baixo");
 #endif
-    case VI_SCALE: return "Preencher usa a janela toda; Inteira s\xc3\xb3 m\xc3\xbaltiplos exatos";
-    case VI_FILTER: return "Como os pixels s\xc3\xa3o ampliados na janela";
-    case VI_VSYNC: return "Sincroniza com o monitor (vale s\xc3\xb3 na velocidade normal)";
-    case VI_MENU_SIZE: return "Tamanho das letras deste menu";
+    case VI_SCALE: return TR(lang, "Fill uses the whole window; Integer only exact multiples", "Preencher usa a janela toda; Inteira s\xc3\xb3 m\xc3\xbaltiplos exatos");
+    case VI_FILTER: return TR(lang, "How pixels are enlarged in the window", "Como os pixels s\xc3\xa3o ampliados na janela");
+    case VI_VSYNC: return TR(lang, "Syncs with the monitor (only at normal speed)", "Sincroniza com o monitor (vale s\xc3\xb3 na velocidade normal)");
+    case VI_MENU_SIZE: return TR(lang, "Size of this menu's letters", "Tamanho das letras deste menu");
     default: return NULL;
     }
   }
@@ -649,9 +679,11 @@ void menu_draw(SDL_Renderer *ren, Menu *m, const Settings *s, bool pad_connected
   (void)pad_connected;
   Row rows[MAX_ROWS];
   int n = build_rows(m, s, rows);
-  const char *title = m->scr == SCR_MAIN ? "CONFIGURA\xc3\x87\xc3\x95" "ES" : m->scr == SCR_CLOCK ? "DATA E HORA" : m->scr == SCR_VIDEO ? "TELA E IMAGEM" : m->scr == SCR_TURBO ? "TURBO" : m->scr == SCR_KEYS ? "REMAPEAR TECLADO" : "REMAPEAR CONTROLE";
-  const char *h1 = m->capturing ? "Esc cancela" : m->scr == SCR_CLOCK ? (m->clock_note ? m->clock_note : "Cima/Baixo: mover  Esq/Dir: ajustar") : (m->scr == SCR_MAIN || m->scr == SCR_VIDEO || m->scr == SCR_TURBO) ? "Setas/D-pad: mover  Esq/Dir: ajustar" : "Enter/A: trocar o bot\xc3\xa3o escolhido";
-  const char *h2 = m->capturing ? "" : (m->scr == SCR_CLOCK || m->scr == SCR_MAIN || m->scr == SCR_VIDEO || m->scr == SCR_TURBO) ? "Enter/A: escolher    Esc/B: voltar" : "Esc/B: voltar";
+  const int lang = s->lang;
+  const char *title = menu_title(m, lang);
+  const char *clock_note = lang == LANG_PT && m->clock_note_pt ? m->clock_note_pt : m->clock_note; /* a dica da tela de data e hora, dada pelo jogo nas duas línguas */
+  const char *h1 = m->capturing ? TR(lang, "Esc cancels", "Esc cancela") : m->scr == SCR_CLOCK ? (clock_note ? clock_note : TR(lang, "Up/Down: move  Left/Right: adjust", "Cima/Baixo: mover  Esq/Dir: ajustar")) : (m->scr == SCR_MAIN || m->scr == SCR_VIDEO || m->scr == SCR_TURBO) ? TR(lang, "Arrows/D-pad: move  Left/Right: adjust", "Setas/D-pad: mover  Esq/Dir: ajustar") : TR(lang, "Enter/A: change the chosen button", "Enter/A: trocar o bot\xc3\xa3o escolhido");
+  const char *h2 = m->capturing ? "" : (m->scr == SCR_CLOCK || m->scr == SCR_MAIN || m->scr == SCR_VIDEO || m->scr == SCR_TURBO) ? TR(lang, "Enter/A: choose    Esc/B: back", "Enter/A: escolher    Esc/B: voltar") : TR(lang, "Esc/B: back", "Esc/B: voltar");
 
   /* largura: a maior linha (nome, folga de 2 células, valor e as margens) decide quantas colunas o painel tem */
   int cols = MIN_COLS;
@@ -722,14 +754,14 @@ void menu_draw(SDL_Renderer *ren, Menu *m, const Settings *s, bool pad_connected
     int ty = r.y + (row - 16 * sc) / 2;
     put_text(ren, m->font, r.x + cw, ty, sc, label, sel ? WHITE : DIM);
     if (sel && m->capturing) {
-      const char *p = m->scr == SCR_KEYS ? "Pressione uma tecla..." : "Pressione um bot\xc3\xa3o...";
+      const char *p = m->scr == SCR_KEYS ? TR(lang, "Press a key...", "Pressione uma tecla...") : TR(lang, "Press a button...", "Pressione um bot\xc3\xa3o...");
       put_text(ren, m->font, r.x + r.w - (text_cells(p) + 1) * cw, ty, sc, p, ORANGE);
     } else {
       put_text(ren, m->font, r.x + r.w - (text_cells(value) + 1) * cw, ty, sc, value, rw->dim ? GRAY : CYAN);
     }
   }
 
-  const char *note = m->msg[0] ? m->msg : item_help(m);
+  const char *note = m->msg[0] ? m->msg : menu_help(m, lang);
   if (note) {
     fit_text(buf, sizeof buf, note, cols - 4);
     put_text(ren, m->font, panel.x + (cols - text_cells(buf)) / 2 * cw, y_msg, sc, buf, m->msg[0] ? ORANGE : GRAY);

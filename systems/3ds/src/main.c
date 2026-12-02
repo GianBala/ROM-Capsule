@@ -508,7 +508,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
       draw_screens(&view, tex, n, &cfg, &rect);
       if (spd != 1.0 && menu_ok) {
         char hud[32];
-        speed_hud(spd, hud, sizeof hud);
+        speed_hud(spd, hud, sizeof hud, cfg.lang);
         hud_draw(ren, &menu, hud, ww, wh);
       }
       SDL_RenderPresent(ren);

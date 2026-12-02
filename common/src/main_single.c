@@ -128,7 +128,7 @@ static bool link_wait_peer(Machine *g, Uint32 max_ms) {
 }
 
 /* Título da janela com o estado da conexão e um aviso de 3 s no canto (conectou, desconectou, esperando o outro jogo). */
-static void link_overlay(SDL_Window *win, SDL_Renderer *ren, const Menu *menu, bool menu_ok, Link *lk, int w, int h) {
+static void link_overlay(SDL_Window *win, SDL_Renderer *ren, const Menu *menu, bool menu_ok, Link *lk, int w, int h, int lang) {
   static char last_title[160], notice[96];
   static Uint32 until;
   char st[80], title[160];
@@ -137,7 +137,7 @@ static void link_overlay(SDL_Window *win, SDL_Renderer *ren, const Menu *menu, b
   if (strcmp(title, last_title)) { snprintf(last_title, sizeof last_title, "%s", title); SDL_SetWindowTitle(win, title); }
   if (lk->notice_new) { snprintf(notice, sizeof notice, "%s", lk->notice); lk->notice_new = false; until = SDL_GetTicks() + 3000; }
   if (!menu_ok) return;
-  if (lk->state == LINK_CONNECTED && lk->peer_paused) hud_draw(ren, menu, "Aguardando o outro jogo (menu aberto)", w, h);
+  if (lk->state == LINK_CONNECTED && lk->peer_paused) hud_draw(ren, menu, TR(lang, "Waiting for the other game (menu open)", "Aguardando o outro jogo (menu aberto)"), w, h);
   else if (SDL_GetTicks() < until) hud_draw(ren, menu, notice, w, h);
 }
 
@@ -183,9 +183,11 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
   Menu menu;
   bool menu_ok = menu_init(&menu, ren);
   menu.clock_mode = clock_menu_mode(g);
-  menu.clock_note = clock_menu_note(g);
+  menu.clock_note = clock_menu_note(g, LANG_EN);
+  menu.clock_note_pt = clock_menu_note(g, LANG_PT);
   menu.link_visible = true;
-  menu.link_label = "Cabo link";
+  menu.link_label = "Link cable";
+  menu.link_label_pt = "Cabo link";
   menu.restart_visible = true;
   link_setup(g, cfg.link);
   Link *lk = &g->link;
@@ -200,6 +202,7 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
   Uint32 started = SDL_GetTicks();
   while (running) {
     warn_message(g->warn);
+    lk->lang = cfg.lang;   /* os avisos e o título da conexão seguem o idioma do menu (o link_init zera o campo a cada reinício) */
     link_poll(lk, m_ticks(g));
     int ww, wh, winw, winh;
     SDL_GetRendererOutputSize(ren, &ww, &wh);
@@ -272,7 +275,7 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
       view_set_vsync(&view, vsync_effective(&cfg));
       draw_game(&view, tex, g, &cfg, ww, wh);
       menu_draw(ren, &menu, &cfg, pad_count() > 0, ww, wh);
-      link_overlay(win, ren, &menu, menu_ok, lk, ww, wh);
+      link_overlay(win, ren, &menu, menu_ok, lk, ww, wh, cfg.lang);
       SDL_RenderPresent(ren);
       SDL_Delay(16);
       continue;
@@ -292,7 +295,7 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
       static Uint32 last_draw;
       link_publish(lk, m_ticks(g), true);
       link_wait(lk, 2);
-      if (SDL_GetTicks() - last_draw > 100) { last_draw = SDL_GetTicks(); draw_game(&view, tex, g, &cfg, ww, wh); link_overlay(win, ren, &menu, menu_ok, lk, ww, wh); SDL_RenderPresent(ren); }
+      if (SDL_GetTicks() - last_draw > 100) { last_draw = SDL_GetTicks(); draw_game(&view, tex, g, &cfg, ww, wh); link_overlay(win, ren, &menu, menu_ok, lk, ww, wh, cfg.lang); SDL_RenderPresent(ren); }
       continue;
     }
     apply_volume(g->apu.buf, g->apu.nbuf, cfg.volume);
@@ -305,10 +308,10 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
       draw_game(&view, tex, g, &cfg, ww, wh);
       if (spd != 1.0 && menu_ok) {
         char hud[40];
-        speed_hud_real(spd, pace_speed(&pace), hud, sizeof hud);
+        speed_hud_real(spd, pace_speed(&pace), hud, sizeof hud, cfg.lang);
         hud_draw(ren, &menu, hud, ww, wh);
       }
-      link_overlay(win, ren, &menu, menu_ok, lk, ww, wh);
+      link_overlay(win, ren, &menu, menu_ok, lk, ww, wh, cfg.lang);
       SDL_RenderPresent(ren);
     }
 

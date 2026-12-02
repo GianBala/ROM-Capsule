@@ -65,10 +65,10 @@ int main(void) {
     CHECK(link_connected(&a) && link_connected(&b), "a segunda janela se conecta: as duas ficam conectadas");
     CHECK(!strcmp(a.peer_name, "Jogo B") && !strcmp(b.peer_name, "Jogo A") && a.peer_profile == 2 && b.peer_profile == 1, "cada uma sabe o nome e o perfil do outro");
     CHECK(a.host && !b.host, "quem abriu o ponto de encontro é o anfitrião (pai do cabo); quem se conectou é o outro");
-    CHECK(a.notice_new && strstr(a.notice, "Conectado com Jogo B"), "o aviso de conexão está pronto para a tela");
+    CHECK(a.notice_new && strstr(a.notice, "Connected to Jogo B"), "o aviso de conexão está pronto para a tela");
     link_enable(&c, true); link_poll(&c, 0);
     pump(&a, &c, 8); link_poll(&b, 0);
-    CHECK(!link_connected(&c) && strstr(c.notice, "ocupada") && strstr(c.notice, "Jogo B"), "uma terceira janela recebe BUSY, com o nome de quem já está conectado");
+    CHECK(!link_connected(&c) && strstr(c.notice, "busy") && strstr(c.notice, "Jogo B"), "uma terceira janela recebe BUSY, com o nome de quem já está conectado");
     CHECK(link_connected(&a) && link_connected(&b), "...e o par original não é afetado");
     link_enable(&c, false);
     link_close(&b, NULL);
@@ -91,7 +91,7 @@ int main(void) {
     setenv("XDG_RUNTIME_DIR", base, 1);
     link_init(&a, "teste", "Jogo A", 1, 2048);
     link_enable(&a, true); link_poll(&a, 0);
-    CHECK(a.state == LINK_OFF && a.lfd < 0 && strstr(a.notice, "insegura"), "pasta com permissão aberta (0755) é recusada: nenhum socket é criado ali");
+    CHECK(a.state == LINK_OFF && a.lfd < 0 && strstr(a.notice, "unsafe"), "pasta com permissão aberta (0755) é recusada: nenhum socket é criado ali");
     chmod(dir, 0700);
     link_init(&a, "teste", "Jogo A", 1, 2048);
     link_enable(&a, true); link_poll(&a, 0);
@@ -155,8 +155,37 @@ int main(void) {
     CHECK(!a.peer_paused, "RESUME tira a pausa");
     a.last_rx_ms -= 3 * LINK_TIMEOUT_MS;
     link_poll(&a, 0);
-    CHECK(!link_connected(&a) && strstr(a.notice, "Sem resposta"), "10 s sem nenhuma mensagem do par: desconecta, com aviso");
+    CHECK(!link_connected(&a) && strstr(a.notice, "No response"), "10 s sem nenhuma mensagem do par: desconecta, com aviso");
     link_close(&b, NULL);
+  }
+
+  puts("== idioma dos avisos e do título da janela");
+  {
+    static Link a, b;
+    char st[120];
+    pair(&a, &b);
+    CHECK(a.lang == LANG_EN && !strcmp(link_status(&a, st, sizeof st), "connected to Jogo B"), "o título da conexão é em inglês por padrão: connected to Jogo B");
+    a.lang = LANG_PT;
+    CHECK(!strcmp(link_status(&a, st, sizeof st), "conectado com Jogo B"), "...e em português quando a língua é a do menu: conectado com Jogo B");
+    link_set_paused(&b, true, 0);
+    pump(&a, &b, 2);
+    CHECK(!strcmp(link_status(&a, st, sizeof st), "conectado com Jogo B (menu aberto)"), "o par com o menu aberto, em português");
+    a.lang = LANG_EN;
+    CHECK(!strcmp(link_status(&a, st, sizeof st), "connected to Jogo B (menu open)"), "...e em inglês");
+    link_set_paused(&b, false, 0);
+    pump(&a, &b, 2);
+    link_close(&b, NULL);
+    pump(&a, &b, 4);
+    CHECK(!link_connected(&a) && strstr(a.notice, "The other game was closed"), "o aviso de queda em inglês: The other game was closed");
+    CHECK(strstr(link_status(&a, st, sizeof st), "another game") != NULL, "...e o título volta a procurar o outro jogo, em inglês");
+    a.lang = LANG_PT;
+    CHECK(strstr(link_status(&a, st, sizeof st), "outro jogo") != NULL && strstr(link_status(&a, st, sizeof st), "another") == NULL, "...e em português");
+    pair(&a, &b);
+    a.lang = LANG_PT;
+    link_close(&b, NULL);
+    pump(&a, &b, 4);
+    CHECK(!link_connected(&a) && strstr(a.notice, "O outro jogo foi fechado"), "o mesmo aviso de queda em português: O outro jogo foi fechado");
+    link_close(&a, NULL);
   }
 
   puts("== mensagens do aparelho");
@@ -172,7 +201,7 @@ int main(void) {
     CHECK(a.peer_t == 104, "elas também adiantam o tempo do par");
     for (int i = 0; i < LINK_QUEUE + 1; i++) link_send(&b, LINK_DATA, (uint64_t)i, 0, 0, 0);
     pump(&a, &b, 2);
-    CHECK(!link_connected(&a) && strstr(a.notice, "fila cheia"), "fila cheia (o aparelho não consome): derruba a conexão em vez de perder evento");
+    CHECK(!link_connected(&a) && strstr(a.notice, "queue full"), "fila cheia (o aparelho não consome): derruba a conexão em vez de perder evento");
     link_close(&b, NULL);
   }
 
@@ -200,7 +229,7 @@ int main(void) {
     CHECK(link_connected(&a), "(Windows, fluxo) mensagem curta espera o resto, sem derrubar a conexão");
     { char resto[sizeof(LinkMsg)]; memset(resto, 0xEE, sizeof resto); send(fd, resto, sizeof(LinkMsg) - sizeof curto, 0); link_poll(&a, 0); }
 #endif
-    CHECK(!link_connected(&a) && strstr(a.notice, "inválida"), "mensagem truncada derruba a conexão");
+    CHECK(!link_connected(&a) && strstr(a.notice, "Invalid"), "mensagem truncada derruba a conexão");
     PN_SOCK_CLOSE(fd); link_close(&a, NULL);
 
     fd = raw_peer(&a);

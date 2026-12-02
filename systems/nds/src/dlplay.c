@@ -220,19 +220,21 @@ static void on_mgmt(DlPlay *d, const WifiAirFrame *f) {
 static unsigned ceil_div(unsigned a, unsigned b) { return b ? (a + b - 1) / b : 0; }
 
 static bool take_rsa(DlPlay *d, const uint8_t *r) {
+  DlRsa n;                                                           /* lido para uma cópia: um quadro RSA que chega depois do primeiro nunca reescreve o mapa que já serviu para alocar os buffers */
+  n.entry9 = get32(r + 0x00); n.entry7 = get32(r + 0x04);
+  n.hdr_tmp = get32(r + 0x0C); n.hdr_dest = get32(r + 0x10); n.hdr_size = get32(r + 0x14);
+  n.a9_tmp = get32(r + 0x1C); n.a9_dest = get32(r + 0x20); n.a9_size = get32(r + 0x24);
+  n.a7_tmp = get32(r + 0x2C); n.a7_dest = get32(r + 0x30); n.a7_size = get32(r + 0x34);
+  if (n.hdr_size == 0 || n.hdr_size > sizeof d->hdr || n.a9_size == 0 || n.a9_size > DL_MAX_BIN || n.a7_size == 0 || n.a7_size > DL_MAX_BIN) return false;
+  if (d->have_rsa) return true;                                      /* o mesmo quadro de novo: o que já veio vale (ainda que o novo diga outra coisa) */
+  d->rsa = n;
   DlRsa *s = &d->rsa;
-  s->entry9 = get32(r + 0x00); s->entry7 = get32(r + 0x04);
-  s->hdr_tmp = get32(r + 0x0C); s->hdr_dest = get32(r + 0x10); s->hdr_size = get32(r + 0x14);
-  s->a9_tmp = get32(r + 0x1C); s->a9_dest = get32(r + 0x20); s->a9_size = get32(r + 0x24);
-  s->a7_tmp = get32(r + 0x2C); s->a7_dest = get32(r + 0x30); s->a7_size = get32(r + 0x34);
-  if (s->hdr_size == 0 || s->hdr_size > sizeof d->hdr || s->a9_size == 0 || s->a9_size > DL_MAX_BIN || s->a7_size == 0 || s->a7_size > DL_MAX_BIN) return false;
-  if (d->have_rsa) return true;                                      /* o mesmo quadro de novo: o que já veio vale */
   d->psize = d->host.cmd_size > 6 ? (unsigned)d->host.cmd_size - 6 : 0;
   if (d->psize == 0) return false;
   d->n_hdr = ceil_div(s->hdr_size, d->psize); d->n9 = ceil_div(s->a9_size, d->psize); d->n7 = ceil_div(s->a7_size, d->psize);
   d->n_packets = d->n_hdr + d->n9 + d->n7;
   d->img9 = calloc(1, (size_t)d->n9 * d->psize); d->img7 = calloc(1, (size_t)d->n7 * d->psize); d->got = calloc(1, d->n_packets);
-  if (!d->img9 || !d->img7 || !d->got) return false;
+  if (!d->img9 || !d->img7 || !d->got) { free(d->img9); free(d->img7); free(d->got); d->img9 = d->img7 = NULL; d->got = NULL; return false; }
   d->n_got = 0; d->next_wanted = 0; d->have_rsa = true;
   dlog(d, "RSA: ARM9 %08X <- %u bytes, ARM7 %08X <- %u bytes, cabeçalho %u; %u pacotes de %u bytes", s->a9_dest, s->a9_size, s->a7_dest, s->a7_size, s->hdr_size, d->n_packets, d->psize);
   return true;

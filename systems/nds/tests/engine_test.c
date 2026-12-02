@@ -3561,6 +3561,11 @@ static void dlplay_tests(void) {
   dlt_cmd(&f, t, 262, 0x0002, 3, rsa, sizeof rsa, 0x74); dlplay_rx(&d, &f);
   CHECK(d.have_rsa && d.rsa.a9_dest == 0x02004000 && d.rsa.a7_dest == 0x02380000 && d.rsa.hdr_dest == 0x027FFE00 && d.rsa.entry9 == 0x02004000 && d.rsa.entry7 == 0x02380000, "dlplay: o quadro RSA dá os destinos e as entradas");
   CHECK(d.psize == DLT_PSIZE && d.n_hdr == 2 && d.n9 == 3 && d.n7 == 1 && d.n_packets == 6 && dlt_reply_type(&sk.f[0]) == 8, "dlplay: pacotes de (CMD - 6) bytes: 2 de cabeçalho, 3 de ARM9 e 1 de ARM7; a resposta é a do RSA");
+  /* um segundo quadro RSA com outros tamanhos (achado pelo fuzz sob o ASan: o quadro novo reescrevia o mapa, e o último pacote do ARM9 passava do buffer alocado com os tamanhos do primeiro) */
+  { uint8_t outro[0xE4]; memcpy(outro, rsa, sizeof outro); outro[0x24] = 0; outro[0x25] = 0; outro[0x26] = 0x20; outro[0x27] = 0;   /* ARM9 de 2 MiB */
+    outro[0x14] = 0xFF; outro[0x15] = 0x01; sk.n = 0;                                                                                  /* cabeçalho de 511 bytes */
+    dlt_cmd(&f, t, 262, 0x0002, 3, outro, sizeof outro, 0x74); dlplay_rx(&d, &f);
+    CHECK(d.rsa.a9_size == 600 && d.rsa.hdr_size == 300 && d.n_packets == 6 && dlt_reply_type(&sk.f[0]) == 8, "dlplay: um segundo quadro RSA com outros tamanhos não reescreve o mapa (os buffers já foram alocados com os do primeiro)"); }
   /* pacotes fora de ordem, repetidos e um fora de faixa */
   uint8_t chunk[DLT_PSIZE];
   #define PKT(k, src, off, nb) do { memset(chunk, 0, sizeof chunk); memcpy(chunk, (src) + (off), (nb)); dlt_pkt(&f, t, (k), chunk, DLT_PSIZE); sk.n = 0; dlplay_rx(&d, &f); } while (0)
@@ -4012,6 +4017,189 @@ static void wifi_canal_tests(void) {
   CHECK(g_ncap == 1 && g_cap[0].channel == 13, "canal 13: o quadro transmitido vai ao ar no canal 13");
 }
 
+/* ---- F7.3: fuzz com semente fixa (as mesmas entradas em toda execução; o valor está em rodar sob ASan, UBSan e LSan: nenhum acesso fora dos limites, nenhum overflow, nenhum vazamento) ---- */
+static uint64_t fz_rs = 88172645463325252ull;
+static uint32_t fz(void) { fz_rs ^= fz_rs << 13; fz_rs ^= fz_rs >> 7; fz_rs ^= fz_rs << 17; return (uint32_t)(fz_rs >> 11); }
+static void fz_bytes(uint8_t *p, size_t n) { for (size_t i = 0; i < n; i++) p[i] = (uint8_t)fz(); }
+
+/* o chip do Wi-Fi: o ARM7 escreve e lê registradores e a RAM do chip em qualquer largura, pede transmissões, o tempo anda aos saltos e do ar chegam quadros de lixo ou quase certos */
+static void fuzz_wifi_tests(void) {
+  puts("== fuzz: o chip do Wi-Fi com acessos e quadros aleatórios");
+  fz_rs = 0x9E3779B97F4A7C15ull;
+  static WifiAirFrame af;
+  static const uint16_t FCS[] = {0x0080, 0x0208, 0x0228, 0x0118, 0x00D4, 0x0010, 0x00B0, 0x0040, 0x0000, 0xFFFF};
+  int ok = 1; unsigned acessos = 0, quadros = 0, avancos = 0;
+  for (int rodada = 0; rodada < 80; rodada++) {
+    wifi_up();
+    for (int k = 0; k < 500; k++) {
+      uint32_t r = fz() % 14, reg = 0x04808000u + (fz() % 0x180) * 2u;
+      switch (r) {
+        case 0: case 1: case 2: W7H(reg, (uint16_t)fz()); acessos++; break;
+        case 3: W7(reg & ~3u, fz()); acessos++; break;
+        case 4: W7B(reg + (fz() & 1), fz()); acessos++; break;
+        case 5: (void)bus7_rd16(&G, reg); (void)bus7_rd32(&G, reg & ~3u); (void)bus7_rd8(&G, reg + 1); acessos += 3; break;
+        case 6: W7H(0x04804000u + (fz() % 0x1000) * 2u, (uint16_t)fz()); acessos++; break;      /* a RAM do chip */
+        case 7: W7H(0x048080AE, (uint16_t)(1u << (fz() % 4))); acessos++; break;                 /* W_TXREQ_SET: pede a transmissão de um dos slots */
+        case 8: W7H(0x048080D0, (uint16_t)fz()); W7H(0x048080E0, (uint16_t)fz()); acessos += 2; break;   /* filtros de recepção */
+        case 9: case 10: {                                                                       /* um quadro do ar */
+          memset(&af, 0, sizeof af);
+          af.t0 = G.c7.time + (int64_t)(fz() % 60000) - 1000; af.channel = (uint8_t)(fz() % 16); af.rate = (uint8_t)(fz() % 4); af.kind = (uint8_t)(fz() % 5);
+          af.preamble_us = (fz() & 1) ? 96 : 192; af.dur_us = fz() % 12000;
+          af.len = (uint16_t)(fz() % (WIFI_AIR_MAXLEN + 1));
+          fz_bytes(af.data, af.len);
+          if ((fz() & 1) && af.len >= 24) { uint16_t fc = FCS[fz() % (sizeof FCS / sizeof *FCS)]; af.data[0] = (uint8_t)fc; af.data[1] = (uint8_t)(fc >> 8); if (fz() & 1) memcpy(af.data + 4, M_MY, 6); }
+          wifi_air_rx(&G, &af); quadros++; break;
+        }
+        default: {                                                                               /* o tempo anda: o próximo evento do chip e às vezes um salto */
+          if (fz() & 1) G.c7.time += (int64_t)(fz() % 150000);
+          for (int i = 0; i < 3 && G.ev[EV_WIFI] != INT64_MAX; i++) { if (G.c7.time < G.ev[EV_WIFI]) G.c7.time = G.ev[EV_WIFI]; wifi_event(&G, G.ev[EV_WIFI]); avancos++; }
+        }
+      }
+      if (G.wifi.mac.rxq_n < 0 || G.wifi.mac.rxq_n > 4 || G.wifi.mac.tx_phase < 0 || G.wifi.mac.tx_phase > 2) ok = 0;
+    }
+  }
+  CHECK(ok, "fuzz do chip: 80 rodadas de acessos (8, 16 e 32 bits), quadros e saltos de tempo: nenhuma queda e a fila de recepção e a fase de transmissão ficam em faixa");
+  printf("   (%u acessos, %u quadros do ar, %u eventos)\n", acessos, quadros, avancos);
+}
+
+/* o cliente do Download Play: quadros aleatórios antes e depois de o distribuidor ser aceito; o programa baixado nunca passa do que foi alocado */
+static void fuzz_dlplay_tests(void) {
+  puts("== fuzz: o cliente do Download Play com quadros aleatórios");
+  fz_rs = 0xD1B54A32D192ED03ull;
+  static DlSink sk; static DlPlay d; static WifiAirFrame f;
+  static uint8_t ad[10][0x62], pl[0x300], chunk[DLT_PSIZE];
+  uint8_t name[20] = {'P', 0, 'l', 0, 'a', 0, 'y', 0, 'e', 0, 'r', 0};
+  int ok = 1, concluiu = 0; unsigned quadros = 0, em_run = 0, com_rsa = 0;
+  for (int rodada = 0; rodada < 150; rodada++) {
+    memset(&sk, 0, sizeof sk);
+    dlplay_init(&d, DLT_ME, name, 6, 3, dlt_sink, &sk);
+    int64_t t = 1000000;
+    for (int s = 0; s < 10; s++) fz_bytes(ad[s], sizeof ad[s]);
+    if (fz() % 10 < 8) {                                                    /* o começo certo: os 10 trechos, a autenticação e a associação aceitas */
+      for (int s = 0; s < 10; s++) { dlt_beacon(&f, t, s, 0, ad[s]); dlplay_rx(&d, &f); t += dlt_us(216000); quadros++; }
+      { static const uint8_t b[6] = {0, 0, 2, 0, 0, 0}; dlt_frame(&f, t, 0x00B0, DLT_ME, DLT_HOST, DLT_HOST, b, 6); dlplay_rx(&d, &f); }
+      { uint8_t b[10] = {0x21, 0, 0, 0, 0x00, 0xC0, 1, 2, 0x82, 0x84}; b[4] = (uint8_t)((fz() % 8 == 0) ? fz() % 4 : 1); b[5] = 0xC0;   /* o AID (1 é o certo; 0 é inválido) */ dlt_frame(&f, t, 0x0010, DLT_ME, DLT_HOST, DLT_HOST, b, 10); dlplay_rx(&d, &f); }
+      quadros += 2;
+    }
+    if (d.state == DL_RUN) em_run++;
+    for (int k = 0; k < 220; k++) {
+      uint32_t r = fz() % 9;
+      t += (fz() % 8 == 0) ? -(int64_t)dlt_us(fz() % 5000) : dlt_us(fz() % 400000);   /* o tempo às vezes anda para trás */
+      switch (r) {
+        case 0: dlt_beacon(&f, t, (int)(fz() % 11) - 1, (int)(fz() % 4 == 0), ad[fz() % 10]); break;
+        case 1: case 2: {                                                   /* quadro comum: FC, três endereços e um corpo aleatórios */
+          uint8_t a1[6], a2[6], a3[6]; fz_bytes(a1, 6); fz_bytes(a2, 6); fz_bytes(a3, 6);
+          if (fz() & 1) memcpy(a1, DLT_ME, 6);
+          if (fz() & 1) memcpy(a2, DLT_HOST, 6);
+          if (fz() & 1) memcpy(a3, (fz() & 1) ? DLT_CMD : DLT_HOST, 6);
+          unsigned blen = fz() % 320; fz_bytes(pl, blen);
+          static const unsigned FC[] = {0x0080, 0x00B0, 0x0010, 0x00C0, 0x00A0, 0x0228, 0x0218, 0x0208};
+          dlt_frame(&f, t, (fz() & 3) ? FC[fz() % (sizeof FC / sizeof *FC)] : (fz() & 0xFFFF), a1, a2, a3, pl, blen); break;
+        }
+        case 3: case 4: {                                                   /* CMD do pai com comando, máscara e tamanhos aleatórios */
+          unsigned plen = (fz() & 1) ? fz() % 0x200 : fz() % 8; fz_bytes(pl, plen);
+          dlt_cmd(&f, t, 200 + fz() % 200, (fz() & 3) ? 0x0002 : (fz() & 0xFFFF), fz() % 16, pl, plen, (fz() & 3) ? 3 + fz() % 0x80 : fz() % 0x100); break;
+        }
+        case 5: {                                                           /* o quadro RSA com destinos e tamanhos que cabem, que não cabem e que estouram */
+          uint8_t rsa[0xE4]; fz_bytes(rsa, sizeof rsa);
+          #define FZ32(o, v) do { uint32_t x_ = (v); rsa[o] = (uint8_t)x_; rsa[(o) + 1] = (uint8_t)(x_ >> 8); rsa[(o) + 2] = (uint8_t)(x_ >> 16); rsa[(o) + 3] = (uint8_t)(x_ >> 24); } while (0)
+          uint32_t base = 0x02000000u + (fz() % 0x300000u), tam = (fz() % 3 == 0) ? fz() : fz() % 6000;
+          FZ32(0x00, base); FZ32(0x04, base + 0x1000); FZ32(0x0C, base); FZ32(0x10, (fz() & 3) ? 0x027FFE00u : fz()); FZ32(0x14, (fz() & 3) ? 0x100 + fz() % 0x100 : fz());
+          FZ32(0x1C, base); FZ32(0x20, (fz() & 3) ? base : fz()); FZ32(0x24, tam);
+          FZ32(0x2C, base); FZ32(0x30, (fz() & 3) ? base + 0x1000 : fz()); FZ32(0x34, (fz() % 3 == 0) ? fz() : fz() % 4000);
+          #undef FZ32
+          dlt_cmd(&f, t, 262, 0x0002, 3, rsa, sizeof rsa, 0x74); break;
+        }
+        default: {                                                          /* pacote de dados: número dentro da faixa, logo além e qualquer um de 16 bits */
+          unsigned n = d.have_rsa ? d.n_packets : 8;
+          unsigned pkt = (fz() & 3) ? fz() % (n + 3) : (fz() & 0xFFFF);
+          fz_bytes(chunk, sizeof chunk); dlt_pkt(&f, t, pkt, chunk, DLT_PSIZE); break;
+        }
+      }
+      if (fz() % 16 == 0) {                                                 /* de vez em quando o quadro cru: comprimento e conteúdo aleatórios, com o FCS certo ou errado */
+        memset(&f, 0, sizeof f);
+        f.t0 = t; f.channel = (uint8_t)(fz() % 16); f.rate = (uint8_t)(fz() % 4); f.preamble_us = 96; f.dur_us = fz() % 12000;
+        f.len = (uint16_t)(fz() % (WIFI_AIR_MAXLEN + 1)); fz_bytes(f.data, f.len);
+        if ((fz() & 1) && f.len >= 28) { uint32_t c = dlt_crc(f.data, (unsigned)f.len - 4u); for (int i = 0; i < 4; i++) f.data[f.len - 4 + i] = (uint8_t)(c >> (8 * i)); }
+      }
+      sk.n = 0; dlplay_rx(&d, &f); quadros++;
+      if (d.state < DL_SCAN || d.state > DL_FAIL || sk.n < 0 || sk.n > DLT_MAX) ok = 0;
+      if (d.have_rsa && (d.n_got > d.n_packets || d.n_hdr + d.n9 + d.n7 != d.n_packets)) ok = 0;
+    }
+    if (d.have_rsa) com_rsa++;
+    if (dlplay_done(&d)) { concluiu++; if (!dlplay_header(&d) || !dlplay_arm9(&d) || !dlplay_arm7(&d)) ok = 0; }
+    dlplay_free(&d);
+  }
+  CHECK(ok, "fuzz do dlplay: 150 rodadas de quadros aleatórios (beacons, comuns, CMD, RSA, pacotes, crus): nenhuma queda, o estado fica em faixa e o mapa de pacotes nunca passa do total");
+  printf("   (%u quadros; %u rodadas começaram aceitas no distribuidor, %u aceitaram um quadro RSA, %d chegaram ao fim)\n", quadros, em_run, com_rsa, concluiu);
+  CHECK(em_run > 60 && com_rsa > 20 && concluiu > 0, "fuzz do dlplay: o fuzz chega ao estado de recepção e a um RSA aceito (não fica só nos quadros recusados)");
+}
+
+/* o slot 2: leituras e escritas aleatórias nas duas CPUs, com e sem o direito do slot, comandos de Flash certos e quebrados, e carregar a ROM com faixas absurdas do arquivo */
+static void fuzz_slot2_tests(void) {
+  puts("== fuzz: o slot 2 (cartucho de GBA) com acessos aleatórios");
+  fz_rs = 0xA24BAED4963EE407ull;
+  static uint8_t rom[0x30000];
+  fz_bytes(rom, sizeof rom);
+  char rom_p[300], sav_p[300], bak_p[320], orig_p[320], lock_p[320];
+  tmp_path(rom_p, sizeof rom_p, "slot2_fuzz.gba"); tmp_path(sav_p, sizeof sav_p, "slot2_fuzz.sav");
+  snprintf(bak_p, sizeof bak_p, "%s.bak", sav_p); snprintf(orig_p, sizeof orig_p, "%s.orig", sav_p); snprintf(lock_p, sizeof lock_p, "%s.lock", sav_p);
+  write_file(rom_p, rom, sizeof rom); remove(sav_p); remove(bak_p); remove(orig_p);
+  int rom_ok = 1, dono_ok = 1, banco_ok = 1, save_ok = 1; unsigned ops = 0;
+  for (int rodada = 0; rodada < 16; rodada++) {
+    reset();
+    if (!nds_slot2_attach(&G, rom_p, 0, 0, (rodada & 1) ? sav_p : NULL)) { rom_ok = 0; break; }
+    for (int k = 0; k < 3000; k++) {
+      uint32_t dono7 = fz() & 1, a = 0x08000000u + fz() % 0x03000000u, w = 1u << (fz() % 3);
+      G.exmem = dono7 ? 0x0080 : 0x0000;
+      bool cpu7 = fz() & 1;                                                  /* quem acessa: pode ser o dono do slot ou não */
+      switch (fz() % 10) {
+        case 0: case 1: case 2: {                                            /* leitura: quem não tem o direito lê 0 */
+          uint32_t v = cpu7 ? (w == 1 ? bus7_rd8(&G, a) : w == 2 ? bus7_rd16(&G, a & ~1u) : bus7_rd32(&G, a & ~3u)) : (w == 1 ? bus9_rd8(&G, a) : w == 2 ? bus9_rd16(&G, a & ~1u) : bus9_rd32(&G, a & ~3u));
+          if (cpu7 != (bool)dono7 && v != 0) dono_ok = 0;
+          break;
+        }
+        case 3: case 4: if (cpu7) { if (w == 1) bus7_wr8(&G, a, fz()); else if (w == 2) bus7_wr16(&G, a & ~1u, fz()); else bus7_wr32(&G, a & ~3u, fz()); }
+                else        { if (w == 1) bus9_wr8(&G, a, fz()); else if (w == 2) bus9_wr16(&G, a & ~1u, fz()); else bus9_wr32(&G, a & ~3u, fz()); } break;
+        case 5: { static const uint8_t C[] = {0x90, 0xF0, 0xA0, 0x80, 0xB0, 0x10}; G.exmem = 0; flash_cmd((fz() & 3) ? C[fz() % sizeof C] : (uint8_t)fz()); break; }
+        case 6: G.exmem = 0; flash_cmd(0xA0); W9B(0x0A000000u + (fz() % 0x10000), fz()); break;                         /* grava um byte */
+        case 7: G.exmem = 0; flash_cmd(0x80); W9B(0x0A005555, 0xAA); W9B(0x0A002AAA, 0x55); W9B(0x0A000000u + (fz() % 16) * 0x1000u, (fz() & 3) ? 0x30 : (uint8_t)fz()); break;   /* apaga um setor */
+        case 8: G.exmem = 0; flash_cmd(0xB0); W9B(0x0A000000, fz()); break;                                               /* troca de banco (o valor é qualquer um) */
+        default: G.exmem = 0; W9B(0x0A005555, (fz() & 1) ? 0xAA : fz()); W9B(0x0A002AAA, (fz() & 1) ? 0x55 : fz()); W9B(0x0A005555, fz()); break;   /* sequência quebrada */
+      }
+      ops++;
+      if (G.s2.bank > 1) banco_ok = 0;
+    }
+    G.exmem = 0;
+    if (memcmp(G.s2.rom, rom, sizeof rom) != 0) rom_ok = 0;                  /* a ROM não grava, qualquer que seja a escrita */
+    nds_save(&G);
+    if ((rodada & 1) && access(sav_p, F_OK) == 0) { FILE *fp = fopen(sav_p, "rb"); if (fp) { fseek(fp, 0, SEEK_END); if (ftell(fp) != S2_FLASH_SIZE) save_ok = 0; fclose(fp); } }
+    nds_free(&G);
+  }
+  CHECK(rom_ok && banco_ok, "fuzz do slot 2: 16 rodadas (48.000 acessos) com os dois CPUs, comandos de Flash certos e quebrados: a ROM nunca muda e o banco da Flash fica em 0 ou 1");
+  CHECK(dono_ok, "fuzz do slot 2: quem não tem os direitos do EXMEMCNT lê sempre 0, em qualquer endereço e largura");
+  CHECK(save_ok, "fuzz do slot 2: o save gravado depois do fuzz tem sempre 131072 bytes");
+  printf("   (%u acessos)\n", ops);
+  /* carregar a ROM com faixas absurdas do arquivo (o executável do jogo de GBA embute a ROM; o deslocamento e o tamanho vêm do trailer) */
+  static const uint64_t OFF[] = {0, 1, 0xC0, 0x1000, 0x2FFFF, 0x30000, 0x30001, 0xFFFFFFFFull, 0xFFFFFFFFFFFFFFFFull, 0xFFFFFFFFFFFFFF00ull, 0x7FFFFFFFFFFFFFFFull};
+  static const uint64_t TAM[] = {0, 1, 0xBF, 0xC0, 0x100, 0x2F000, 0x30000, 0x30001, 0x2000000, 0x2000001, 0xFFFFFFFFull, 0xFFFFFFFFFFFFFFFFull, 0xFFFFFFFFFFFFFF00ull, 0x8000000000000000ull};
+  int carga_ok = 1; unsigned aceitas = 0, recusadas = 0;
+  for (unsigned i = 0; i < sizeof OFF / sizeof *OFF; i++)
+    for (unsigned j = 0; j < sizeof TAM / sizeof *TAM; j++) {
+      static Slot2 s;
+      bool r = slot2_load(&s, rom_p, OFF[i], TAM[j], NULL);
+      if (r) {
+        aceitas++;
+        if (s.rom_size < S2_ROM_MIN || s.rom_size > S2_ROM_MAX || s.rom_cap < s.rom_size || OFF[i] >= 0x30000) carga_ok = 0;
+        else if (OFF[i] + s.rom_size > sizeof rom || memcmp(s.rom, rom + OFF[i], s.rom_size) != 0) carga_ok = 0;
+      } else recusadas++;
+      slot2_free(&s);
+    }
+  CHECK(carga_ok && aceitas > 0 && recusadas > 0, "fuzz do slot 2: carregar a ROM com 154 combinações de deslocamento e tamanho (inclusive 2^64-1 e somas que estouram): nenhuma queda; o que é aceito é exatamente a faixa pedida, dentro do arquivo");
+  printf("   (%u aceitas, %u recusadas)\n", aceitas, recusadas);
+  remove(rom_p); remove(sav_p); remove(bak_p); remove(orig_p); remove(lock_p);
+}
+
 int main(void) {
   cpu_tests();
   memory_tests();
@@ -4039,6 +4227,9 @@ int main(void) {
   bios9_logo_tests();
   slot2_tests();
   dlplay_tests();
+  fuzz_wifi_tests();
+  fuzz_dlplay_tests();
+  fuzz_slot2_tests();
   if (G.g3.vram[0]) g3_free(&G); /* o último reset() deixa o 3D alocado: libera para o LeakSanitizer não apontar o teste */
   if (tmpdir[0]) { char cmd[300]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", tmpdir); if (system(cmd) != 0) perror("rm"); }
   printf(fails ? "\n%d FALHA(S)\n" : "\ntodos os testes passaram\n", fails);

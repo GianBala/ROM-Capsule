@@ -291,6 +291,7 @@ M = [
  ('dlplay-mac-do-receptor-igual-ao-do-perfil', 'src/wifi_ar.c', 'n->fw[0x3A] = 0x01;', 'n->fw[0x3A] = 0x00;'),
  ('dlplay-mac-do-receptor-sem-refazer-o-crc', 'src/wifi_ar.c', '{ uint16_t crc = nds_crc16(n->fw + 0x2C, 0x138, 0); n->fw[0x2A] = (uint8_t)crc; n->fw[0x2B] = (uint8_t)(crc >> 8); }', '{ }'),
  ('dlplay-mac-do-receptor-perde-o-perfil', 'src/wifi_ar.c', 'n->fw[0x3A] = 0x01;', 'n->fw[0x3A] = 0x01; n->fw[0x3B] = 0x01;'),
+ ('dlplay-rsa-novo-reescreve-o-mapa', 'src/dlplay.c', 'if (d->have_rsa) return true;', 'if (d->have_rsa) { d->rsa = n; return true; }'),
  ('dlplay-crc-nao-inverte', 'src/dlplay.c', 'return ~c;', 'return c;'),
  ('dlplay-soma-sem-inverter', 'src/dlplay.c', 'return (uint16_t)~(s + (s >> 16));', 'return (uint16_t)(s + (s >> 16));'),
  ('dlplay-soma-sem-carry', 'src/dlplay.c', 'return (uint16_t)~(s + (s >> 16));', 'return (uint16_t)~s;'),
@@ -312,6 +313,6 @@ M = [
  ('dlplay-beacon-sem-soma', 'src/dlplay.c', 'dlplay_snippet_sum(vendor) == get16(vendor + 32)', '1'),
  ('dlplay-lista-incompleta', 'src/dlplay.c', 'd->snippets == 0x3FF', 'd->snippets != 0'),
  ('dlplay-beacon-vazio-conta', 'src/dlplay.c', 'return (vendor[19] & 2) != 0 && vendor[18] == 0x70;', 'return 1;'),
- ('dlplay-rsa-sem-limite', 'src/dlplay.c', 's->a9_size > DL_MAX_BIN', '0'),
+ ('dlplay-rsa-sem-limite', 'src/dlplay.c', 'n.a9_size > DL_MAX_BIN', '0'),
  ('dlplay-nome-6-trechos', 'src/dlplay.c', 'd->name_snip = (s + 1) % 5;', 'd->name_snip = (s + 1) % 6;'),
 ]

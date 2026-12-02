@@ -60,6 +60,7 @@ def passos(k, n, hold=16, wait=60):
 def entrar(g):
     yield ("wait", 700); yield from key("start", 4, 150)
     for _ in range(3): yield from key("a", 4, 150)
+    for _ in range(6): yield from key("b", 4, 200)      # o Diário (Diamond, Pearl, Platinum) tem uma página por sessão e cada A vira uma página: B fecha; no mundo, B não faz nada
     yield ("wait", 450)
 
 def ate_npc(g):

@@ -35,6 +35,7 @@ class View {
   int br_game = -1;
   Dlg dlg = Dlg::None;
   bool menu_open_now = false;
+  bool scroll_bottom = false;  // só as capturas e os testes: mantém o painel rolado até o fim
   double now = 0;
 
  private:

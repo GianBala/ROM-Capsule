@@ -891,6 +891,29 @@ void run_shots(const std::string &root, const std::string &out) {
     app.toast("Build pronta: Pokémon FireRed.");
     view.select(fr);
     shot(gx, app, view, out, "17-aviso.png");
+    // jogar em grupo (DS de geração 4): três jogos com build e o painel do Platinum com dois escolhidos, com o aviso de CPU se o PC tiver poucos núcleos
+    {
+      int pt = app.find("Platinum"), dia = app.find("Diamond");
+      CHECK(pt >= 0 && dia >= 0);
+      if (pt >= 0 && dia >= 0) {
+        auto rp = synth_rom(&pkn_games[pt], 61), rh = synth_rom(&pkn_games[hg], 62), rd = synth_rom(&pkn_games[dia], 63);
+        std::string rom_pt = J(roms, "Pokemon - Platinum Version.nds"), rom_hg = J(roms, "Pokemon - HeartGold Version.nds"), rom_dia = J(roms, "Pokemon - Diamond Version.nds");
+        write_all(rom_pt, rp.data(), rp.size());
+        write_all(rom_hg, rh.data(), rh.size());
+        write_all(rom_dia, rd.data(), rd.size());
+        pick_and_wait(app, pt, rom_pt);
+        pick_and_wait(app, hg, rom_hg);
+        pick_and_wait(app, dia, rom_dia);
+        CHECK(build_and_wait(app, pt) && build_and_wait(app, hg) && build_and_wait(app, dia), "as três builds de geração 4 para a captura do grupo");
+        app.cycle_group(pt, 0, 1);
+        app.cycle_group(pt, 1, 1);
+        view.select(pt);
+        view.scroll_bottom = true;  // a seção do grupo fica no fim do painel
+        frames(gx, app, view, 4);
+        shot(gx, app, view, out, "21-jogar-em-grupo.png");
+        view.scroll_bottom = false;
+      }
+    }
     // o idioma padrão (inglês) e, por último (o menu aberto fica aberto), o menu com a troca de idioma no idioma das capturas
     const Lang base_lang = (getenv("PKN_SHOTS_LANG") && !strcmp(getenv("PKN_SHOTS_LANG"), "en")) ? Lang::En : Lang::Pt;
     set_lang(Lang::En);

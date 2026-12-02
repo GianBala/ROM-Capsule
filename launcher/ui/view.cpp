@@ -533,6 +533,7 @@ void View::draw_pane(float w, float h) {
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(S(26), S(18)));
   ImGui::BeginChild("##conteudo", ImVec2(0, h - ah), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_None);
   if (scroll_top) { ImGui::SetScrollY(0); scroll_top = false; }
+  if (scroll_bottom) ImGui::SetScrollY(ImGui::GetScrollMaxY());
   draw_content(g);
   Gap(4);
   content_scrolls = ImGui::GetScrollMaxY() > 0.5f;

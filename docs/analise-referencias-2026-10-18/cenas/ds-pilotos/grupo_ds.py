@@ -3,7 +3,7 @@
 Uso como biblioteca:  G = Grupo(PASTA, ["HeartGold", "SoulSilver", "Diamond", "Pearl"]); G.run(600); G.shot_all(); G.info(); G.quit()
 O perfil de cada janela: 1 na primeira vez que o jogo aparece, 2, 3 e 4 nas seguintes (o mesmo jogo duas vezes usa o `<save>-perfilN.sav`, que é uma cópia do save de verdade do jogo).
 Todas as janelas andam juntas (lockstep): `run N` vale para todas; `key`/`tap` valem para uma. `drive(G, geradores)` dirige um gerador por janela (como o g4.drive, para N lados).
-Variáveis: CLOCK (padrão 2026-12-02T12:00), DS_EXE_DIR / EXE_DIR (executáveis <bin>.exe de outra pasta), SHOW=1 (abre as janelas), GRUPO_AR=1 (POKE_AIR_LOG, só nos executáveis -DPOKE_TRACE)."""
+Variáveis: CLOCK (padrão 2026-12-02T12:00), DS_EXE_DIR / EXE_DIR (executáveis <bin>.exe de outra pasta), SHOW=1 (abre as janelas), GRUPO_AR=1 (POKE_AIR_LOG e POKE_IR_LOG, só nos executáveis -DPOKE_TRACE e -DPOKE_IRLOG)."""
 import os, sys, time, subprocess, shutil, glob, hashlib
 D = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, D)
 import dspaths
@@ -52,7 +52,7 @@ class Grupo:
             shutil.copy(origem, destino)
             a = [exe_de(g), dspaths.rom(g), "--headless", "--remote", d, "--perfil", str(perfil), "--save", base, "--clock", os.environ.get("CLOCK", "2026-12-02T12:00"),
                  "--link", "--link-sock", self.sock, "--link-peers", str(peers if peers is not None else self.n - 1)] + (["--show"] if os.environ.get("SHOW") else [])
-            e2 = dict(env, POKE_AIR_LOG=f"{self.p}/air_{i}.log") if os.environ.get("GRUPO_AR") else env
+            e2 = dict(env, POKE_AIR_LOG=f"{self.p}/air_{i}.log", POKE_IR_LOG=f"{self.p}/ir_{i}.log") if os.environ.get("GRUPO_AR") else env
             self.procs.append(subprocess.Popen(a, env=e2, stderr=open(f"{self.p}/j{i}.err", "w"), stdout=subprocess.DEVNULL))
 
     @classmethod

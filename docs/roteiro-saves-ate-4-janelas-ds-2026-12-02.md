@@ -27,7 +27,7 @@ O que falta de tudo, com quem faz, está em [pendencias-ate-4-janelas-ds-2026-12
 | 2 Coliseu | **recebido e provado** (`multi_n.py`: Multi Battle de 4 janelas, um turno nas 4, desistência e volta à arena). A batalha em dupla de 2 não precisou de save novo (o Multi cobre o grupo) |
 | 3 Geração 5 | **conferido**: os 3 saves têm o Xtransceiver (Itens-chave da mochila) e o Entralink. Em **C-Gear > WIRELESS** estão os botões ENTRALINK e XTRANSCEIVER. O modo de rede local do Xtransceiver não acha o par nem com 2 janelas (investigar); o Entralink abre |
 | 4 Pokéathlon | o primeiro save estava no balcão da **admissão** ("Will you try the Pokéathlon?"), não no do Link; o save corrigido (balcão do Link Pokéathlon) foi **provado com 2 janelas**: o grupo se forma e as 2 chegam à escolha de Pokémon do percurso |
-| 4 Poffin e concursos | **ainda sem save** (o usuário disse que viria depois) |
+| 4 Poffin e concursos | **recebido em 4/12/2026 e provado com 2 e 3 janelas** (`hearthome_n.py`): os dois recursos têm multijogador local |
 
 ## Distribuição dos perfis, jogo por jogo
 

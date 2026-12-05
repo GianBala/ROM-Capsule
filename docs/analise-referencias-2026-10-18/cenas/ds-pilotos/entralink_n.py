@@ -13,7 +13,7 @@ Roteiro (achado com a sessão, determinístico: relógio e saves fixos):
   4. cada uma das outras, uma de cada vez: toca na barra do Tag Log, o jogo pergunta "Do you want to join ...?" (CHECK, YES, NO) e ela responde YES: "joined the mission!".
 Confere: (1) cada janela foi registrada no Friend Roster e recebeu a pergunta do Tag Log; (2) o número de participantes que o anfitrião mostra deixa de ser 1, se estabiliza (os dados da missão viajam nos beacons, com atraso)
 e as janelas que entraram mostram o mesmo; com N=2 é o número 2; (3) cada janela tem as outras N-1 no grupo do link (peers) e o chip não perdeu quadro (rxq_perdidos=0).
-NÃO FECHADO: com N=3 e 4 o número fica em 2 (o aviso AVISO impresso no fim), mesmo com todas amigas entre si (ENTRALINK_TODOS=1 registra todos os pares); só a missão de 2 está provada.
+NÃO FECHADO: com N=3 e 4 o número fica em 2 (o aviso AVISO impresso no fim), mesmo com todas amigas entre si (ENTRALINK_TODOS=1 registra todos os pares); só a missão de 2 está provada. O jogo aceita até 100 (Serebii e Bulbapedia); com ENTRALINK_JOGOS=White2,White2,Black2 (treinadores diferentes) a janela do 2º White 2 chegou a mostrar 3, o anfitrião e o Black 2 ficaram em 2: a contagem depende de treinadores diferentes e de quem detecta quem; faltam saves de treinadores diferentes para provar 3 e 4.
 ENTRALINK_TODOS=1 também registra as janelas que entram como amigas entre si (experimento).
 Saída: PASTA/entralink_*.png e uma linha por conferência; o código de saída é 0 se tudo passou."""
 import sys, os, time
@@ -27,7 +27,8 @@ JOGO = "White2"
 PERFIS = [2, 3, 4, 1]       # o MAC é por jogo e perfil: janelas do mesmo jogo precisam de números de perfil diferentes
 
 
-def save_origem():
+def save_origem(jogo=JOGO):
+    if jogo == "Black2": return os.environ.get("ENTRALINK_SAVE_BLACK2") or f"{dspaths.SAVES}/Pokémon Black 2/saves/pokemon-black2-perfil2.sav"
     return os.environ.get("ENTRALINK_SAVE") or f"{dspaths.SAVES}/Pokémon White 2/saves/pokemon-white2-perfil2.sav"
 
 
@@ -110,11 +111,14 @@ def main(a):
     pasta = a[0]
     n = int(a[1]) if len(a) > 1 else 2
     t0 = time.time()
-    G = gd.Grupo(pasta, [JOGO] * n, perfis=PERFIS[:n], sav_de={i: save_origem() for i in range(n)})
+    jogos = os.environ["ENTRALINK_JOGOS"].split(",") if os.environ.get("ENTRALINK_JOGOS") else [JOGO] * n     # ENTRALINK_JOGOS=White2,White2,Black2: treinadores diferentes (experimento)
+    n = len(jogos)
+    perfis = [PERFIS[jogos[:i].count(g)] for i, g in enumerate(jogos)]          # a cópia de um jogo que já está no grupo usa outro número de perfil
+    G = gd.Grupo(pasta, jogos, perfis=perfis, sav_de={i: save_origem(g) for i, g in enumerate(jogos)})
     ok = {}
     try:
         def L(txt): print("  --", txt, flush=True)
-        L(f"{n} janelas de White 2 (perfis {PERFIS[:n]}): do título ao mundo")
+        L(f"{n} janelas ({', '.join(jogos)}; perfis {perfis}): do título ao mundo")
         ate_o_mundo(G)
         G.shot_all("entralink_mundo")
         pares = [(0, b) for b in range(1, n)]
@@ -151,7 +155,7 @@ def main(a):
         if n == 2: ok["o número é o do 2 (a assinatura aprendida com 2 participantes)"] = sigs[0].hex() == SIG2
         elif sigs[0].hex() == SIG2:
             print(f"  AVISO (não fechado): com {n} janelas o número de participantes ficou em 2, não em {n}, nas {n} telas (também com ENTRALINK_TODOS=1, todas amigas entre si); as {n - 1} receberam a pergunta do Tag Log e "
-                  "responderam YES e cada uma mostra \"joined the mission!\". Limite do jogo ou da emulação: não esclarecido", flush=True)
+                  "responderam YES e cada uma mostra \"joined the mission!\". O jogo aceita até 100: causa provável, a identidade repetida (mesmo treinador em todas) e a detecção de amigos assimétrica (N2); ENTRALINK_JOGOS=White2,White2,Black2 testa treinadores diferentes", flush=True)
         ps = G.peers()
         for k, v in ok.items(): print(f"  {k}: {v}", flush=True)
         for i, p in enumerate(ps): print(f"  janela {i}: peers={p[0]} (esperado {n - 1}) rxq_max={p[1]} rxq_perdidos={p[2]}", flush=True)

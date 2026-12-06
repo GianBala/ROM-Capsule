@@ -3,6 +3,7 @@
 extern "C" {
 #include "../core/assets.h"
 #include "../core/catalog.h"
+#include "../core/hash.h"
 #include "../core/pack.h"
 #include "../core/paths.h"
 #include "../core/plat.h"

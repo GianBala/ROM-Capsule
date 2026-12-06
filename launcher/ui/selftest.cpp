@@ -689,6 +689,64 @@ void run_logic(const std::string &root) {
   CHECK(!g.built && !exists(nsp1) && !exists(nsp2) && !exists(J(ddir, "settings.cfg")));
   CHECK(app.games[(size_t)blue].build == Build::None);
 
+  // escolher uma pasta que já tem o jogo: a pasta do próprio jogo vale pela de cima e a build que estiver lá é adotada
+  {
+    CHECK(build_and_wait(app, red), "%s", g.err.c_str());
+    std::string exe1 = g.built_exe;
+    std::vector<uint8_t> bin = read_all(exe1);
+    std::string base2 = J(root, "adocao-a"), gdir2 = J(base2, "Pokémon Red"), exe2 = J(gdir2, App::exe_name(*g.g));
+    pkn_mkdir_p(gdir2.c_str());
+    write_all(exe2, bin.data(), bin.size());  // uma cópia da build, de outra instalação
+    CHECK(App::is_game_folder(gdir2, "Pokémon Red") && !App::is_game_folder(base2, "Pokémon Red"), "reconhece a pasta que tem o nome do jogo");
+    CHECK(!App::is_game_folder(J(base2, "Pokemon Red"), "Pokémon Red"), "sem o acento já não é a pasta do jogo (o nome faz parte do caminho)");
+    app.set_folder(red, gdir2);  // a pasta do próprio jogo
+    app.commit_folder(red);
+    CHECK(g.folder == base2, "a pasta do jogo vale pela de cima: '%s'", g.folder.c_str());
+    CHECK(g.built && g.built_exe == exe2 && g.build == Build::Ready, "a build que estava lá é adotada e fica pronta (estado %d)", (int)g.build);
+    CHECK(g.built_saves_dir == J(gdir2, "saves") && exists(exe1), "os saves seguem o layout do executável, e a build anterior continua no disco");
+
+    std::string base3 = J(root, "adocao-b"), exe3 = J(J(base3, "Pokémon Red"), App::exe_name(*g.g));
+    pkn_mkdir_p(path_dir(exe3).c_str());
+    std::vector<uint8_t> velho = bin;
+    velho[100] ^= 0xFF;  // um byte do motor muda; o trailer segue válido
+    write_all(exe3, velho.data(), velho.size());
+    app.set_folder(red, base3);  // desta vez a pasta de cima
+    app.commit_folder(red);
+    CHECK(g.folder == base3 && g.built_exe == exe3, "com a pasta de cima também acha a build");
+    CHECK(g.build == Build::Outdated, "o motor é diferente do deste launcher: desatualizada (estado %d)", (int)g.build);
+
+    std::string base4 = J(root, "adocao-c"), gdir4 = J(base4, "Pokémon Red");
+    pkn_mkdir_p(gdir4.c_str());
+    app.set_folder(red, gdir4);  // a pasta do jogo, ainda vazia
+    app.commit_folder(red);
+    CHECK(g.folder == base4 && g.exe_path == J(gdir4, App::exe_name(*g.g)) && !exists(g.exe_path), "pasta do jogo vazia: vale a de cima, e o executável nasceria direto nela");
+    CHECK(g.built_exe == exe3 && g.build == Build::Outdated, "sem build ali, a registrada continua a mesma");
+
+    // uma build do caminho padrão, escolhida como pasta (portátil): o layout dos dados gravado nela é outro
+    auto build_any = [&] {
+      if (app.request_build(red) == App::Req::NeedsDecision) app.start_build(red, PKN_MIG_SKIP);
+      wait_for(app, [&] { return g.build != Build::Building; });
+    };
+    app.set_custom(red, false);
+    build_any();
+    std::string exeD = g.built_exe;
+    std::vector<uint8_t> bind = read_all(exeD);
+    CHECK(g.build == Build::Ready && !bind.empty(), "build no caminho padrão (estado %d)", (int)g.build);
+    app.set_custom(red, true);
+    app.set_folder(red, J(root, "adocao-d"));
+    build_any();  // uma build portátil: a do caminho padrão sai
+    CHECK(g.build == Build::Ready && !exists(exeD), "agora a registrada é a portátil e a do caminho padrão saiu");
+    pkn_mkdir_p(path_dir(exeD).c_str());
+    write_all(exeD, bind.data(), bind.size());  // a build do caminho padrão volta ao lugar
+    app.set_folder(red, path_dir(exeD));
+    app.commit_folder(red);
+    CHECK(g.built_exe == exeD && g.build == Build::Outdated && g.built_data_dir != g.data_dir, "build do caminho padrão adotada como pasta escolhida: os dados ficam em outro lugar, então desatualizada (estado %d)", (int)g.build);
+    app.set_custom(red, false);
+    CHECK(g.built_exe == exeD && g.build == Build::Ready, "e no caminho padrão ela está pronta (estado %d)", (int)g.build);
+    app.remove_build(red, true);
+    CHECK(!g.built);
+  }
+
   // o launcher.ini nunca guarda a ROM
   app.save_state();
   auto ini = read_all(app.state_path);

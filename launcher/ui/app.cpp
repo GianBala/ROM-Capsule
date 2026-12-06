@@ -478,6 +478,7 @@ void App::set_custom(int gi, bool custom) {
   g.custom = custom;
   if (g.build == Build::Error) { g.build = Build::None; g.err.clear(); }
   recompute(g);
+  adopt_existing(g);  // o executável do caminho de agora já pode ser uma build deste jogo
   refresh_pathcheck(g, now, true);
   save_state();
 }
@@ -488,6 +489,154 @@ void App::set_folder(int gi, const std::string &f) {
   g.folder = f;
   if (g.build == Build::Error) { g.build = Build::None; g.err.clear(); }
   recompute(g);
+  save_state();
+}
+
+// ---------------------------------------------------------------- escolher uma pasta que já tem o jogo: reconhecer a pasta do próprio jogo e adotar a build que estiver lá
+
+// o nome de uma pasta é o do jogo? Exato (o nome faz parte do caminho que o launcher monta, "<pasta>/Pokémon Blue"); no Windows também sem diferença de maiúsculas, como o sistema de arquivos
+static bool same_name(const std::string &a, const std::string &b) {
+#ifdef _WIN32
+  if (a.size() != b.size()) return false;
+  for (size_t i = 0; i < a.size(); i++)
+    if (tolower((unsigned char)a[i]) != tolower((unsigned char)b[i])) return false;
+  return true;
+#else
+  return a == b;
+#endif
+}
+
+bool App::is_game_folder(const std::string &folder, const char *game_name) {
+  std::string f = norm_folder(folder);
+  size_t k = f.find_last_of("/\\");
+  std::string last = k == std::string::npos ? f : f.substr(k + 1);
+  return !last.empty() && same_name(last, clean_name(game_name));
+}
+
+// a pasta que contém `f`; vazio se não tiver (a raiz do disco conta como pasta)
+static std::string parent_dir(const std::string &f) {
+  size_t k = f.find_last_of("/\\");
+  if (k == std::string::npos) return std::string();
+  if (k == 0) return f.substr(0, 1);                 // "/jogo": a raiz
+  if (k == 2 && f[1] == ':') return f.substr(0, 3);  // "E:\jogo": a raiz do disco
+  return f.substr(0, k);
+}
+
+static int seek64(FILE *f, uint64_t pos) {
+#ifdef _WIN32
+  return _fseeki64(f, (long long)pos, SEEK_SET);
+#else
+  return fseeko(f, (off_t)pos, SEEK_SET);
+#endif
+}
+
+// o SHA-256 dos `n` primeiros bytes do arquivo (o motor, que vem antes da ROM no executável), em hexadecimal; vazio se não leu tudo
+static std::string hash_prefix(const std::string &path, uint64_t n) {
+  FILE *f = pkn_fopen(path.c_str(), "rb");
+  if (!f) return std::string();
+  PknSha256 c;
+  pkn_sha256_init(&c);
+  std::vector<uint8_t> buf((size_t)1 << 20);
+  uint64_t left = n;
+  while (left > 0) {
+    size_t want = (size_t)std::min<uint64_t>(left, buf.size());
+    size_t got = fread(buf.data(), 1, want, f);
+    if (got == 0) break;
+    pkn_sha256_update(&c, buf.data(), got);
+    left -= got;
+  }
+  fclose(f);
+  if (left != 0) return std::string();
+  uint8_t d[32];
+  pkn_sha256_final(&c, d);
+  return hex32(d);
+}
+
+// a ROM de dentro do executável é a que o usuário escolheu? Tamanho e os primeiros 64 KiB (o cabeçalho, com o código, o título e a versão do jogo)
+static bool same_rom(const std::string &exe, const PknPackInfo &info, const std::string &rom, uint64_t rom_size) {
+  if (!rom_size || info.rom_size != rom_size) return false;
+  FILE *a = pkn_fopen(exe.c_str(), "rb");
+  FILE *b = pkn_fopen(rom.c_str(), "rb");
+  bool same = false;
+  if (a && b && seek64(a, info.rom_offset) == 0) {
+    size_t n = (size_t)std::min<uint64_t>(rom_size, 65536);
+    std::vector<uint8_t> x(n), y(n);
+    same = fread(x.data(), 1, n, a) == n && fread(y.data(), 1, n, b) == n && x == y;
+  }
+  if (a) fclose(a);
+  if (b) fclose(b);
+  return same;
+}
+
+// O executável do caminho de agora é uma build deste jogo? Então o launcher a registra como a build do jogo: o estado fica "pronto" ou "desatualizado" pelos motivos de sempre (motor, ROM, onde os saves ficam).
+// O motor se reconhece pelo SHA-256 dos bytes antes da ROM (o motor entra no executável sem alteração); o layout dos dados é o que está gravado no trailer. A build antiga, se havia, continua no disco, sem ser apagada.
+bool App::adopt_existing(Game &g) {
+  if (g.build == Build::Building || g.g->soon || !stubs_ok || g.exe_path.empty()) return false;
+  if (g.built && g.built_exe == g.exe_path) return false;  // já é a registrada
+  PknPackInfo info;
+  char e[300];
+  if (pkn_read_trailer(g.exe_path.c_str(), &info, e, sizeof e) != PKN_OK) return false;  // sem arquivo, ou sem ROM embutida: não é uma build
+  if (strcmp(info.ext, g.g->rom_ext) != 0) return false;
+  int idx = pkn_stubs_find(&stubs, g.g->key);
+  if (idx < 0) return false;
+  std::string motor = hash_prefix(g.exe_path, info.rom_offset);
+  if (motor.empty()) return false;
+  bool rom_ok = g.has_rom && !g.val && g.rom.sha1[0] && same_rom(g.exe_path, info, g.rom_path, g.rom.size);
+  // onde esta build guarda os saves: o que o trailer manda (vazio: o caminho padrão do sistema)
+  std::string dir = path_dir(g.exe_path), dd, sd, rd;
+  if (info.data_dir[0] == 0) {
+    char b[2048];
+    if (pkn_path_default_data_dir(g.g->dir, b, sizeof b) == 0) dd = sd = b;
+    if (pkn_path_default_rom_dir(g.g->dir, b, sizeof b) == 0) rd = b;
+  } else {
+    std::string v = info.data_dir;
+    bool abs = v[0] == '/' || v[0] == '\\' || (v.size() > 1 && v[1] == ':');
+    dd = v == "." ? dir : abs ? v : path_join(dir, v);
+    sd = (info.flags & PKN_FLAG_SUBFOLDERS) ? path_join(dd, "saves") : dd;
+    rd = path_join(dd, "rom");
+  }
+  if (dd.empty()) return false;
+  std::string antes = g.built ? path_dir(g.built_exe) : std::string();
+  g.built = true;
+  g.built_exe = g.exe_path;
+  g.built_rom_id = info.id;
+  g.built_rom_sha1 = rom_ok ? g.rom.sha1 : std::string();  // sem a ROM conferida o estado fica "desatualizado" (ROM): atualizar põe a escolhida
+  g.built_motor = motor;
+  g.built_data_dir = dd;
+  g.built_saves_dir = sd;
+  g.built_rom_dir = rd;
+  int64_t mt = 0;
+  g.built_at = pkn_file_mtime(g.exe_path.c_str(), &mt) == 0 ? mt : (int64_t)time(nullptr);
+  g.lnk_desk.clear();  // os atalhos da build anterior eram dela
+  g.lnk_menu.clear();
+  g.lnk_game.clear();
+#ifdef _WIN32
+  std::string lnk = path_join(dir, std::string(g.g->name) + ".lnk");
+  uint64_t sz = 0;
+  if (pkn_file_size(lnk.c_str(), &sz) == 0) g.lnk_game = lnk;
+#endif
+  recompute(g);
+  refresh_profiles(g);
+  if (g.desk && g.lnk_desk.empty()) set_shortcut(g.idx, false, true);  // as caixas de atalho marcadas valem para a build adotada
+  if (g.menu && g.lnk_menu.empty()) set_shortcut(g.idx, true, true);
+  toast(T("Build encontrada nesta pasta e adotada.", "Build found in this folder and adopted.") + (antes.empty() || antes == dir ? std::string() : T(" A anterior continua em ", " The previous one is still in ") + antes + T(", mas o launcher deixou de cuidar dela.", ", but the launcher no longer manages it.")), 7.0);
+  return true;
+}
+
+// A pasta foi escolhida (Procurar, ou o campo confirmado). Se é a pasta do próprio jogo, vale a pasta de cima (o launcher cria "<pasta>/<Jogo>" dentro da que se escolhe), mesmo vazia, para não nascer "<Jogo>/<Jogo>".
+// Depois, a build que já estiver no lugar calculado é adotada.
+void App::commit_folder(int gi) {
+  Game &g = games[(size_t)gi];
+  if (g.build == Build::Building || !g.custom) return;
+  std::string f = norm_folder(g.folder), parent = parent_dir(f);
+  if (!f.empty() && !parent.empty() && is_game_folder(f, g.g->name)) {
+    g.folder = parent;
+    toast(T("Essa é a pasta do próprio jogo: usei a pasta de cima (", "That is the game's own folder: using the folder above (") + parent + ").", 7.0);
+  }
+  if (g.build == Build::Error) { g.build = Build::None; g.err.clear(); }
+  recompute(g);
+  adopt_existing(g);
+  refresh_pathcheck(g, now, true);
   save_state();
 }
 
@@ -718,6 +867,7 @@ bool App::exe_knows(const std::string &path, const char *needle) {
   FILE *f = pkn_fopen(path.c_str(), "rb");
   if (!f) return false;
   const size_t n = strlen(needle), chunk = (size_t)1 << 20, limit = (size_t)16 << 20;
+  if (n == 0) { fclose(f); return true; }
   std::vector<char> buf(chunk + n);
   size_t keep = 0, total = 0;
   bool found = false;

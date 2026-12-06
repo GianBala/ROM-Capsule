@@ -39,6 +39,7 @@ mostra a versão e, em "Ver os textos das licenças", a licença do projeto (GPL
 | ROM extraída (`<Nome>.<ext>` e o `.rom-id` escondido) | `%LOCALAPPDATA%\<jogo>-native` | `<Pasta>/<Nome>/rom/` |
 | Estado do launcher | `%APPDATA%\rom-capsule-launcher\launcher.ini` (Linux: `~/.config/rom-capsule-launcher/`) | |
 
+Ao escolher uma pasta (Procurar, ou confirmar o campo), o launcher **adota a build que já estiver lá**: se o executável do jogo (`<pasta>/<Nome>/<Jogo>.exe`) tem a mesma ROM, o estado fica pronto, sem recriar; se o motor dele não é o deste launcher, ou os dados dele ficam em outro lugar (uma build do caminho padrão, por exemplo), fica "desatualizada", e Atualizar build resolve. Se a pasta escolhida é a do próprio jogo (o nome é exatamente o do jogo, como `Pokémon Blue`, mesmo vazia), vale a pasta de cima; o nome tem de bater inclusive no acento, porque faz parte do caminho (o Windows ignora só maiúsculas). A build anterior não é apagada nem copiada: continua no disco, mas deixa de ser a do jogo. A conferência da ROM de dentro compara o tamanho e os primeiros 64 KiB com a ROM escolhida (não o SHA-1 inteiro).
 Na pasta escolhida o jogo é portátil: dá para mover a pasta `<Nome>` inteira. O atalho é refeito pelo próprio jogo a cada abertura, então
 continua valendo depois de mover. Trocar de pasta **copia** os saves (nunca move, nunca sobrescreve sem perguntar; se os dois lados têm um save
 com o mesmo nome, o launcher pergunta e, ao substituir, guarda um `.bak-AAAAMMDD`). Remover uma build apaga o executável e os atalhos (a ROM está dentro do

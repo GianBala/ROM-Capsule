@@ -116,6 +116,9 @@ class App {
   // passo 2
   void set_custom(int gi, bool custom);
   void set_folder(int gi, const std::string &folder);
+  void commit_folder(int gi);  // a pasta foi escolhida (Procurar, ou o campo confirmado): a pasta do próprio jogo vale pela de cima, e a build que já estiver lá é adotada
+  bool adopt_existing(Game &g);  // o executável do caminho de agora é uma build deste jogo? Registra-a (pronta ou desatualizada, com o motivo)
+  static bool is_game_folder(const std::string &folder, const char *game_name);
   bool path_blocks(const Game &g) const { return g.custom && g.pc.blocks; }
   void refresh_pathcheck(Game &g, double now, bool force = false);
   // passo 3

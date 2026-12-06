@@ -207,7 +207,7 @@ void View::consume_pending() {
   if (p.error) { open_builtin(kind, game); return; }
   if (!p.ok) return;
   if (kind == 0) app.pick_rom(game, p.path);
-  else { app.set_custom(game, true); app.set_folder(game, p.path); }
+  else { app.set_custom(game, true); app.set_folder(game, p.path); app.commit_folder(game); }
 }
 
 void View::open_builtin(int kind, int gi) {
@@ -751,6 +751,7 @@ void View::sec_path(Game &g, bool step) {
   if (block) ImGui::BeginDisabled();
   // no caminho padrão o campo só mostra a pasta (somente leitura, sem apagar o texto como num controle desligado)
   if (ImGui::InputTextWithHint("##pasta", T("Escolha uma pasta…", "Choose a folder…"), buf, sizeof buf, g.custom ? 0 : ImGuiInputTextFlags_ReadOnly) && g.custom) app.set_folder(g.idx, buf);
+  if (ImGui::IsItemDeactivatedAfterEdit() && g.custom) app.commit_folder(g.idx);  // ao confirmar (Enter ou sair do campo), não a cada tecla
   if (block) ImGui::EndDisabled();
   ImGui::PopStyleColor(3);
   ImGui::PopStyleVar(2);

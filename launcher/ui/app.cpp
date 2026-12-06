@@ -264,6 +264,7 @@ void App::load_state() {
     int pf = atoi(sget(state, sec, "ultimo_perfil").c_str());
     g.profile = pf >= 1 && pf <= 4 ? pf : 1;
     g.slot2 = sget(state, sec, "cartucho_gba");
+    { int sp = atoi(sget(state, sec, "cartucho_gba_perfil").c_str()); g.slot2_profile = sp >= 1 && sp <= 4 ? sp : 0; }
     for (int k = 0; k < 3; k++) {
       std::string nome = std::string("grupo_") + std::to_string(k + 1);
       g.grupo[k].key = sget(state, sec, nome.c_str());
@@ -348,6 +349,7 @@ void App::save_game(const Game &g) {
   sset(state, sec, "construido_em", g.built ? std::to_string((long long)g.built_at) : "");
   sset(state, sec, "ultimo_perfil", std::to_string(g.profile));
   sset(state, sec, "cartucho_gba", g.slot2);
+  sset(state, sec, "cartucho_gba_perfil", g.slot2.empty() || !g.slot2_profile ? std::string() : std::to_string(g.slot2_profile));
   for (int k = 0; k < 3; k++) {
     std::string nome = std::string("grupo_") + std::to_string(k + 1);
     sset(state, sec, nome.c_str(), g.grupo[k].key);
@@ -648,7 +650,23 @@ void App::set_slot2(int gi, const std::string &key) {
   Game &g = games[(size_t)gi];
   if (!supports_gba_slot(g) || g.slot2 == key) return;
   g.slot2 = key;
+  g.slot2_profile = 0;  // outro jogo de GBA: volta a seguir o perfil escolhido nele
   save_state();
+}
+
+void App::set_slot2_profile(int gi, int profile) {
+  Game &g = games[(size_t)gi];
+  if (!supports_gba_slot(g) || g.slot2.empty() || profile < 0 || profile > 4 || g.slot2_profile == profile) return;
+  g.slot2_profile = profile;
+  save_state();
+}
+
+int App::slot2_profile_of(const Game &g) const {
+  int bi = g.slot2.empty() ? -1 : find(g.slot2.c_str());
+  if (bi < 0) return 0;
+  int p = g.slot2_profile;
+  if (p < 1 || p > 4) p = games[(size_t)bi].profile;  // 0: o perfil escolhido no jogo de GBA
+  return p >= 1 && p <= 4 ? p : 1;
 }
 
 void App::cycle_slot2(int gi, int dir) {
@@ -672,17 +690,18 @@ std::string App::slot2_note(const Game &g, int *kind) const {
   for (int c : ch) if (c == bi) ok = true;
   if (!ok) { *kind = 2; return T("O jogo de GBA escolhido já não tem build pronta.", "The chosen GBA game no longer has a ready build."); }
   const Game &b = games[(size_t)bi];
-  const PknProfileInfo &pi = b.prof[b.profile - 1];
+  int sp = slot2_profile_of(g);
+  const PknProfileInfo &pi = b.prof[sp - 1];
   char buf[400];
   if (pi.open) {
     *kind = 2;
-    snprintf(buf, sizeof buf, T("%s está aberto no perfil %d: este jogo abre sem cartucho.", "%s is open in profile %d: this game opens without a cartridge."), b.short_name.c_str(), b.profile);
+    snprintf(buf, sizeof buf, T("%s está aberto no perfil %d: este jogo abre sem cartucho.", "%s is open in profile %d: this game opens without a cartridge."), b.short_name.c_str(), sp);
   } else if (!pi.exists) {
     *kind = 2;
-    snprintf(buf, sizeof buf, T("%s ainda não tem save no perfil %d: salve nele antes de migrar.", "%s has no save in profile %d yet: save in it before migrating."), b.short_name.c_str(), b.profile);
+    snprintf(buf, sizeof buf, T("%s ainda não tem save no perfil %d: salve nele antes de migrar.", "%s has no save in profile %d yet: save in it before migrating."), b.short_name.c_str(), sp);
   } else {
     *kind = 1;
-    snprintf(buf, sizeof buf, T("Cartucho: %s, save do perfil %d (de %s).", "Cartridge: %s, profile %d save (from %s)."), b.short_name.c_str(), b.profile, fmt_time(pi.mtime).c_str());
+    snprintf(buf, sizeof buf, T("Cartucho: %s, save do perfil %d (de %s).", "Cartridge: %s, profile %d save (from %s)."), b.short_name.c_str(), sp, fmt_time(pi.mtime).c_str());
   }
   return buf;
 }
@@ -706,17 +725,18 @@ bool App::play_args(int gi, int profile, bool receive, std::vector<std::string> 
   if (!ok) { err = T("O jogo de GBA escolhido não tem build pronta. Crie a build dele ou escolha outro cartucho.", "The chosen GBA game has no ready build. Build it or choose another cartridge."); return false; }
   Game &b = games[(size_t)bi];
   refresh_profiles(b);
+  int sp = slot2_profile_of(g);
   bool entregue = false;
-  for (const auto &t : cart_taken) entregue = entregue || (t.first == bi && t.second == b.profile);
-  if (b.prof[b.profile - 1].open || entregue) {  // o save de GBA só abre numa janela: este jogo abre sem cartucho (recusar o jogo inteiro por causa do Pal Park era pior) e o aviso diz por quê
-    if (note) *note = std::string(b.g->name) + T(" já está em uso no perfil ", " is already in use in profile ") + std::to_string(b.profile) + T(": ", ": ") + g.g->name + T(" abriu sem cartucho (o Pal Park não aparece nesta janela).", " opened without a cartridge (Pal Park is not offered in this window).");
+  for (const auto &t : cart_taken) entregue = entregue || (t.first == bi && t.second == sp);
+  if (b.prof[sp - 1].open || entregue) {  // o save de GBA só abre numa janela: este jogo abre sem cartucho (recusar o jogo inteiro por causa do Pal Park era pior) e o aviso diz por quê
+    if (note) *note = std::string(b.g->name) + T(" já está em uso no perfil ", " is already in use in profile ") + std::to_string(sp) + T(": ", ": ") + g.g->name + T(" abriu sem cartucho (o Pal Park não aparece nesta janela).", " opened without a cartridge (Pal Park is not offered in this window).");
     return true;
   }
   PknPackInfo info;
   char e[300] = "";
   if (pkn_read_trailer(b.built_exe.c_str(), &info, e, sizeof e) != PKN_OK) { err = T("Não foi possível ler a ROM embutida em ", "Could not read the ROM embedded in ") + b.built_exe; return false; }
   char sav[2048];
-  pkn_profile_save_path(b.built_saves_dir.c_str(), b.g->id, b.profile, sav, sizeof sav);  // o save de verdade do jogo de GBA (o do perfil escolhido nele), com a mesma trava que o impede de abrir junto
+  pkn_profile_save_path(b.built_saves_dir.c_str(), b.g->id, sp, sav, sizeof sav);  // o save de verdade do jogo de GBA (o do perfil escolhido para o cartucho), com a mesma trava que o impede de abrir junto
   args.push_back("--slot2");
   args.push_back(b.built_exe);                                    // o executável do jogo de GBA traz a ROM no fim
   args.push_back("--slot2-offset");
@@ -872,7 +892,7 @@ void App::launch(int gi, int profile, bool receive, bool link) {
     bool leva = false;
     for (const auto &s : args) leva = leva || s == "--slot2";
     int bi = find(g.slot2.c_str());
-    if (leva && bi >= 0) cart_taken.push_back({bi, games[(size_t)bi].profile});
+    if (leva && bi >= 0) cart_taken.push_back({bi, slot2_profile_of(g)});
   }
   last_note = note;
   if (no_spawn) { play_calls++; last_args = args; group_log.push_back(args); g.play_msg.clear(); if (!grouping) g.profile = profile; if (!note.empty()) toast(note, 9.0); return; }

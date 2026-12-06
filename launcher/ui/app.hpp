@@ -87,6 +87,7 @@ struct Game {
 
   // DS de geração 4: o jogo de GBA do slot 2 (a chave do catálogo, "Emerald"; vazio = sem cartucho). Vale para o Pal Park
   std::string slot2;
+  int slot2_profile = 0;  // o perfil do jogo de GBA que vai de cartucho (1 a 4); 0 = o perfil escolhido no próprio jogo de GBA (o padrão)
 
   // DS: as janelas extras do grupo de até 4 janelas. Cada uma é um jogo da mesma geração (pode ser este mesmo, em outro perfil) e o perfil em que abre
   GroupSlot grupo[3];
@@ -131,6 +132,8 @@ class App {
   bool supports_gba_slot(const Game &g) const;                   // jogo de DS de geração 4: aceita o cartucho de GBA e recebe o Poké Transfer
   std::vector<int> gba_choices() const;                          // os jogos de GBA com build pronta: o que o seletor oferece
   void set_slot2(int gi, const std::string &key);                // "" = sem cartucho
+  void set_slot2_profile(int gi, int profile);                   // fixa o perfil do cartucho (1 a 4); 0 volta a seguir o perfil escolhido no jogo de GBA
+  int slot2_profile_of(const Game &g) const;                     // o perfil do cartucho de agora (1 a 4), resolvido; 0 sem cartucho
   void cycle_slot2(int gi, int dir);                             // "Nenhum" e cada jogo de GBA com build pronta, em ordem; dir = +1 ou -1
   std::string slot2_note(const Game &g, int *kind) const;        // o que dizer sobre o cartucho escolhido (kind como em status_chip: 0 neutro, 1 ok, 2 aviso)
   // DS: jogar em grupo (2 a 4 janelas da mesma geração, plano de até 4 janelas, F7)

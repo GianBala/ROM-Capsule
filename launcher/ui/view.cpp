@@ -1065,7 +1065,7 @@ void View::sec_connect(Game &g) {
   Gap(6);
   bool open = section_open(gi, SecConnect);
   std::string cart = T("sem cartucho", "no cartridge");
-  if (!g.slot2.empty()) { int bi = app.find(g.slot2.c_str()); if (bi >= 0) cart = std::string(T("cartucho: ", "cartridge: ")) + app.games[(size_t)bi].short_name; }
+  if (!g.slot2.empty()) { int bi = app.find(g.slot2.c_str()); if (bi >= 0) cart = std::string(T("cartucho: ", "cartridge: ")) + app.games[(size_t)bi].short_name + ", " + T("perfil ", "profile ") + std::to_string(app.slot2_profile_of(g)); }
   float y0 = ImGui::GetCursorPosY();
   if (SectionToggle("sec:conexao", T("Pal Park e Poké Transfer", "Pal Park and Poké Transfer"), cart.c_str(), open)) { open_section(gi, SecConnect, !open); open = !open; if (open) scroll_to_sec = SecConnect; }
   if (scroll_to_sec == SecConnect) { ImGui::SetScrollY(std::max(0.0f, y0 - S(12))); scroll_to_sec = -1; }
@@ -1075,9 +1075,30 @@ void View::sec_connect(Game &g) {
   Gap(6);
   std::vector<std::pair<std::string, std::string>> opts{{std::string(), T("Nenhum", "None")}};
   for (int c : app.gba_choices()) opts.push_back({app.games[(size_t)c].g->key, app.games[(size_t)c].short_name});
-  float W = ImGui::GetContentRegionAvail().x;
-  int pick = GameField("cartucho", g.slot2, opts, std::min(W, S(340)));
+  float W = ImGui::GetContentRegionAvail().x, chipw = S(4 * 46 + 3 * 6), gapx = S(10), fh = S(38);
+  bool wide = W >= S(190) + gapx + chipw;
+  float fw = wide ? std::min(S(300), W - chipw - gapx) : std::min(W, S(340));
+  ImVec2 p0 = ImGui::GetCursorScreenPos();
+  int pick = GameField("cartucho", g.slot2, opts, fw);
   if (pick >= 0) app.set_slot2(gi, opts[(size_t)pick].first);
+  int cbi = g.slot2.empty() ? -1 : app.find(g.slot2.c_str());
+  if (cbi >= 0 && app.games[(size_t)cbi].built) {  // o perfil do jogo de GBA que vai de cartucho: as mesmas abas do grupo
+    Game &b = app.games[(size_t)cbi];
+    bool off[4], saved[4];
+    static char tipc[4][96];
+    const char *tip[4];
+    for (int n = 1; n <= 4; n++) {
+      off[n - 1] = b.prof[n - 1].open;
+      saved[n - 1] = b.prof[n - 1].exists;
+      snprintf(tipc[n - 1], sizeof tipc[0], "%s", b.prof[n - 1].open ? T("Aberto agora em outra janela", "Open now in another window") : b.prof[n - 1].exists ? T("Perfil com save", "Profile with a save") : T("Perfil sem save", "Profile without a save"));
+      tip[n - 1] = tipc[n - 1];
+    }
+    ImGui::SetCursorScreenPos(wide ? ImVec2(p0.x + fw + gapx, p0.y + (fh - S(36)) * 0.5f) : ImVec2(p0.x, p0.y + fh + S(6)));
+    int hit = ProfileChips("cartucho", app.slot2_profile_of(g), off, saved, tip);
+    if (hit) app.set_slot2_profile(gi, hit);
+    ImGui::SetCursorScreenPos(ImVec2(p0.x, p0.y + fh + (wide ? 0 : S(6) + S(36))));
+    ImGui::Dummy(ImVec2(0, 0));
+  }
   int kind = 0;
   std::string note = app.slot2_note(g, &kind);
   Gap(6);

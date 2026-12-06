@@ -640,7 +640,7 @@ static void handle(DsLink *l, const DsLinkMsg *m, const uint8_t *data, uint64_t 
 static void check_timeout(DsLink *l, int64_t now, uint64_t local_now) {
   (void)local_now;
   if (l->fd >= 0 && l->state == DSLINK_CONNECTED && !l->peer_paused && now - l->last_rx_ms > DSLINK_TIMEOUT_MS) {
-#ifdef POKE_TRACE
+#if defined(POKE_TRACE) || defined(POKE_LINKSTAT)
     fprintf(stderr, "link(depuração): sem resposta: parado há %lld ms; local=%llu peer_t=%llu sent_t=%llu base=%llu paused=%d peer_paused=%d qn=%d" "\n", (long long)(now - l->last_rx_ms), (unsigned long long)local_now, (unsigned long long)l->peer_t, (unsigned long long)l->sent_t, (unsigned long long)l->base, l->paused, l->peer_paused, l->qn);
 #endif
     dslink_close(l, TR(l->lang, "No response from the other game", "Sem resposta do outro jogo"));

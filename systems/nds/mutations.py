@@ -203,6 +203,7 @@ M = [
  ('canal-fixo', 'src/wifi_mac.c', 'static uint8_t channel_of(const NDS *n) { return wifi_channel(n); }', 'static uint8_t channel_of(const NDS *n) { (void)n; return 1; }'),
  ('dslink-janela-larga', 'src/dslink.c', 'return l->base + l->peer_t + l->window;', 'return l->base + l->peer_t + 2 * l->window;'),
  ('dslink-bloqueio-por-um', 'src/dslink.c', 'dslink_time(l, local_now) >= l->peer_t + l->window;', 'dslink_time(l, local_now) > l->peer_t + l->window;'),
+ ('dslink-tempo-base-negativa', 'src/dslink.c', 'int64_t d = (int64_t)(local_now - l->base);', 'int64_t d = local_now >= l->base ? (int64_t)(local_now - l->base) : -1;'),
  ('dslink-tempo-nao-monotono', 'src/dslink.c', 'case DSLINK_TIME: if (m->t > l->peer_t) l->peer_t = m->t; return;', 'case DSLINK_TIME: l->peer_t = m->t; return;'),
  ('dslink-pausa-ignorada', 'src/dslink.c', 'case DSLINK_PAUSE: l->peer_paused = true; return;', 'case DSLINK_PAUSE: return;'),
  ('dslink-retoma-ignorada', 'src/dslink.c', 'case DSLINK_RESUME: l->peer_paused = false; return;', 'case DSLINK_RESUME: return;'),

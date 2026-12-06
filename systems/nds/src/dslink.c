@@ -766,7 +766,12 @@ void dslink_wait(DsLink *l, int ms) {
   if (me) { atomic_store_explicit(&me->want, 0, memory_order_seq_cst); l->force_recv = true; } /* acordou (campainha, evento ou tempo): lê o socket na próxima */
 }
 
-uint64_t dslink_time(const DsLink *l, uint64_t local_now) { return local_now >= l->base ? local_now - l->base : 0; }
+uint64_t dslink_time(const DsLink *l, uint64_t local_now) {
+  /* a conta é módulo 2^64: a base de quem entra num grupo que já roda é "negativa" (o relógio local dela está atrás do tempo do grupo; dsgroup.h), e comparar sem sinal dava 0, então a janela nova
+   * publicava o tempo 0 para sempre e os vizinhos esperavam por ela até o limite de 10 s desfazer a ligação. A diferença é lida com sinal: um pouco atrás (o par, no começo) continua valendo 0. */
+  int64_t d = (int64_t)(local_now - l->base);
+  return d < 0 ? 0 : (uint64_t)d;
+}
 
 uint64_t dslink_limit(const DsLink *l) { return l->base + l->peer_t + l->window; }
 

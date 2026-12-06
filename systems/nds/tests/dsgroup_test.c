@@ -204,6 +204,29 @@ int main(void) {
     fechar(N, 3);
   }
 
+  puts("== a terceira entra com o relogio local ATRASADO em relacao ao tempo do grupo (base negativa: quem abre depois de o grupo rodar um tempo)");
+  {
+    node_init(&N[0], 0, 1, 5000000, 1234);
+    node_init(&N[1], 1, 2, 90000000, 777);
+    ligar(&N[0], &N[1]);
+    Node *v2[2] = {&N[0], &N[1]};
+    rodar(v2, 2, 5000);
+    node_init(&N[2], 2, 3, 100000, 4000);  /* acabou de abrir: o relogio local dela esta bem atras do tempo do grupo */
+    CHECK(N[2].now + 1000000 < tempo(&N[0]), "(a janela nova esta bem atras do tempo do grupo)");
+    ligar(&N[0], &N[2]); ligar(&N[1], &N[2]);
+    Node *v[3] = {&N[0], &N[1], &N[2]};
+    rodar(v, 3, 800);
+    CHECK(N[2].g.gid == N[0].g.gid && dsgroup_nup(&N[2].g) == 2 && dsgroup_nup(&N[0].g) == 2 && dsgroup_nup(&N[1].g) == 2, "as tres ficam no mesmo grupo");
+    CHECK(N[2].g.base > N[2].now, "a base de quem entrou tarde e negativa (maior que o relogio local, em modulo 2^64)");
+    CHECK(dslink_time(&N[2].g.peer[0], N[2].now) == tempo(&N[2]) && dslink_time(&N[2].g.peer[1], N[2].now) == tempo(&N[2]), "o tempo que a janela nova publica e o do grupo, nao 0");
+    uint64_t t2 = tempo(&N[2]);
+    CHECK(N[0].g.peer[2].peer_t + 4 * W >= t2 && N[1].g.peer[2].peer_t + 4 * W >= t2, "os membros veem o tempo dela perto do tempo real dela");
+    uint64_t antes = tempo(&N[0]);
+    rodar(v, 3, 800);
+    CHECK(tempo(&N[0]) > antes + 50000 && tempo(&N[1]) > antes + 50000 && tempo(&N[2]) > antes + 50000, "o grupo anda depois da entrada (nao fica parado esperando o tempo de quem entrou)");
+    fechar(N, 3);
+  }
+
   puts("== a linha do tempo única, em todas as ordens de entrada de 4 janelas");
   {
     int a[4] = {0, 1, 2, 3};

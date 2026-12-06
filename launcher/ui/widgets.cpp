@@ -177,6 +177,22 @@ void draw_icon(ImDrawList *dl, Icon ic, ImVec2 c, float size, ImU32 col, ImU32 b
       dl->AddCircle(P(8.5f, 8.5f), 5.5f * k, col, 22, th);
       dl->AddLine(P(13, 13), P(17, 17), col, th);
       break;
+    case Icon::ChevronRight: {
+      ImVec2 a[3] = {P(7.5f, 4.5f), P(13, 10), P(7.5f, 15.5f)};
+      dl->AddPolyline(a, 3, col, 0, std::max(1.0f, 2.0f * k));
+      break;
+    }
+    case Icon::ChevronDown: {
+      ImVec2 a[3] = {P(4.5f, 7.5f), P(10, 13), P(15.5f, 7.5f)};
+      dl->AddPolyline(a, 3, col, 0, std::max(1.0f, 2.0f * k));
+      break;
+    }
+    case Icon::Group: {  // duas janelas lado a lado
+      float w = std::max(1.0f, 1.6f * k);
+      dl->AddRect(P(2.5f, 5.5f), P(10, 14.5f), col, 1.5f * k, 0, w);
+      dl->AddRect(P(10.5f, 8), P(17.5f, 16.5f), col, 1.5f * k, 0, w);
+      break;
+    }
     case Icon::Menu:
       dl->AddLine(P(3, 5.5f), P(17, 5.5f), col, th);
       dl->AddLine(P(3, 10), P(17, 10), col, th);
@@ -382,6 +398,93 @@ void SectionTitle(int n, const char *title) {
   float w = text_w(g_bold, 12, b);
   dl->AddText(g_bold, F(12), ImVec2(c.x - w * 0.5f, c.y - F(12) * 0.5f - F(12) * 0.07f), t.muted, b);
   dl->AddText(g_bold, F(15), ImVec2(p.x + d + S(10), c.y - F(15) * 0.5f - F(15) * 0.07f), t.fg, title);
+}
+
+std::string ellipsize(ImFont *f, float px, const std::string &s, float maxw) {
+  if (text_w(f, px, s.c_str()) <= maxw) return s;
+  static const char *dots = "…";  // ellipsis
+  float dw = text_w(f, px, dots);
+  std::string o;
+  size_t i = 0;
+  while (i < s.size()) {
+    size_t n = 1;
+    unsigned char c = (unsigned char)s[i];
+    if (c >= 0xF0) n = 4; else if (c >= 0xE0) n = 3; else if (c >= 0xC0) n = 2;
+    std::string t = o + s.substr(i, n);
+    if (text_w(f, px, t.c_str()) + dw > maxw) break;
+    o = t;
+    i += n;
+  }
+  return o + dots;
+}
+
+bool SectionToggle(const char *id, const char *title, const char *summary, bool open) {
+  const Theme &t = theme();
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+  float W = ImGui::GetContentRegionAvail().x, d = S(26), hh = d + S(14);
+  ImVec2 p = ImGui::GetCursorScreenPos();
+  ImGui::PushID(id);
+  bool clicked = ImGui::InvisibleButton("##sec", ImVec2(W, hh), ImGuiButtonFlags_EnableNav);
+  track(id);
+  ImGui::PopID();
+  bool hov = ImGui::IsItemHovered();
+  if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+  ImVec2 q(p.x + W, p.y + hh);
+  if (hov) dl->AddRectFilled(p, q, t.inset, S(8));
+  ImVec2 c(p.x + S(6) + d * 0.5f, p.y + hh * 0.5f);
+  dl->AddCircleFilled(c, d * 0.5f, hov ? t.panel : t.inset, 24);
+  dl->AddCircle(c, d * 0.5f, t.line_strong, 24, S(1));
+  draw_icon(dl, open ? Icon::ChevronDown : Icon::ChevronRight, c, S(14), t.muted);
+  float x = c.x + d * 0.5f + S(10);
+  dl->AddText(g_bold, F(15), ImVec2(x, c.y - F(15) * 0.5f - F(15) * 0.07f), t.fg, title);
+  if (summary && *summary && !open) {  // aberta, o resumo é redundante: o conteúdo está logo abaixo
+    float tx = x + text_w(g_bold, 15, title) + S(16), avail = q.x - S(12) - tx;
+    if (avail > S(60)) {
+      std::string e = ellipsize(g_font, 13, summary, avail);
+      float sw = text_w(g_font, 13, e.c_str());
+      dl->AddText(g_font, F(13), ImVec2(q.x - S(12) - sw, c.y - F(13) * 0.5f - F(13) * 0.07f), t.muted, e.c_str());
+    }
+  }
+  if (Focused()) focus_ring(dl, p, q, S(8));
+  return clicked;
+}
+
+int ProfileChips(const char *id, int sel, const bool off[4], const bool saved[4], const char *const tip[4]) {
+  const Theme &t = theme();
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+  float w = S(46), h = S(36), gap = S(6);
+  int hit = 0;
+  ImVec2 p0 = ImGui::GetCursorScreenPos();
+  ImGui::PushID(id);
+  for (int n = 1; n <= 4; n++) {
+    ImGui::SetCursorScreenPos(ImVec2(p0.x + (float)(n - 1) * (w + gap), p0.y));
+    ImGui::PushID(n);
+    bool click = ImGui::InvisibleButton("##p", ImVec2(w, h), ImGuiButtonFlags_EnableNav) && !off[n - 1];
+    char nm[128];
+    snprintf(nm, sizeof nm, "%s:perfil%d", id, n);
+    track(nm);
+    bool over = ImGui::IsItemHovered(), hov = over && !off[n - 1];
+    if (over && tip && tip[n - 1] && *tip[n - 1]) ImGui::SetItemTooltip("%s", tip[n - 1]);
+    if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+    bool s = sel == n;
+    float al = off[n - 1] ? 0.45f : 1.0f;
+    ImU32 bg = s ? mix(t.panel, t.accent, 0.07f) : hov ? t.inset : t.panel;
+    dl->AddRectFilled(a, b, with_alpha(bg, al), S(8));
+    dl->AddRect(a, b, with_alpha(s ? t.accent : t.line_strong, al), S(8), 0, s ? S(2) : S(1));
+    char l[4];
+    snprintf(l, sizeof l, "%d", n);
+    float tw = text_w(g_bold, 14, l);
+    dl->AddText(g_bold, F(14), ImVec2((a.x + b.x) * 0.5f - tw * 0.5f, (a.y + b.y) * 0.5f - F(14) * 0.5f - F(14) * 0.07f), with_alpha(t.fg, al), l);
+    if (saved && saved[n - 1]) dl->AddCircleFilled(ImVec2(b.x - S(8), a.y + S(8)), S(3), with_alpha(t.ok, al));
+    if (Focused()) focus_ring(dl, a, b, S(8));
+    if (click) hit = n;
+    ImGui::PopID();
+  }
+  ImGui::PopID();
+  ImGui::SetCursorScreenPos(ImVec2(p0.x, p0.y));
+  ImGui::Dummy(ImVec2(4 * w + 3 * gap, h));  // o cursor avança a altura das abas (as abas foram posicionadas à mão)
+  return hit;
 }
 
 void Hint(const char *text, ImU32 col) {

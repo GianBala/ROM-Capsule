@@ -3,6 +3,7 @@
 // Toda a lógica está em app.cpp; aqui só se desenha e se chamam os métodos do App.
 #include <SDL3/SDL.h>
 
+#include <array>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -29,6 +30,11 @@ class View {
   void ask_folder();  // "Procurar…"
   SDL_Surface *window_icon();
 
+  // as seções que abrem e fecham no painel de um jogo pronto; o estado é por jogo e começa tudo fechado
+  enum Sec { SecGroup = 0, SecConnect = 1, SecConfig = 2, SecHow = 3 };
+  void open_section(int gi, int sec, bool open);
+  bool section_open(int gi, int sec) const;
+
   bool force_builtin = false;  // usa sempre o navegador do próprio launcher (testes e capturas)
   Browser br;
   int br_kind = 0;  // 0 ROM, 1 pasta
@@ -54,6 +60,8 @@ class View {
   float about_body_h = 0;                 // a altura do corpo do "Sobre" no quadro anterior
   char rm_text[64] = "";
   float actions_h = 100;
+  int scroll_to_sec = -1;  // a seção que acabou de abrir: o painel rola até o título dela
+  std::vector<std::array<signed char, 4>> sec_state;  // por jogo: 0 fechada, 1 aberta (Sec)
   bool content_scrolls = false;  // o conteúdo do painel tem barra de rolagem (a barra de ação respeita a largura que ela tira)
   // diálogos nativos (a resposta chega de outra thread)
   std::mutex mu;
@@ -75,10 +83,15 @@ class View {
   void draw_content(Game &g);
   void draw_actions(Game &g);
   void sec_rom(Game &g);
-  void sec_path(Game &g);
-  void sec_shortcuts(Game &g);
-  void sec_connect(Game &g);
-  void sec_group(Game &g);
+  void rom_verdict(Game &g);             // o aviso do que se achou na ROM (verificada, com aviso, de outro jogo, danificada...)
+  void sec_path(Game &g, bool step);     // onde guardar; step = com o número do passo (jogo ainda sem build) ou como parte da configuração
+  void sec_shortcuts(Game &g, bool step);
+  void sec_summary(Game &g);             // jogo pronto: a ROM e a pasta dos saves, numa linha cada
+  void sec_connect(Game &g);             // jogo de DS de geração 4: o cartucho de GBA (Pal Park) e o Poké Transfer
+  void sec_group(Game &g);               // jogo de DS: o grupo de 2 a 4 janelas
+  void sec_config(Game &g);              // jogo pronto: onde guardar, atalhos e a build (recriar, remover)
+  int GameField(const char *id, const std::string &cur, const std::vector<std::pair<std::string, std::string>> &opts, float w);  // a lista de jogos (chave, rótulo) que abre num menu; devolve o índice escolhido ou -1
+  void game_icon(ImDrawList *dl, const std::string &key, ImVec2 a, float sz);
   void draw_footer(float w, float h);
   void draw_modals();
   void draw_toast();

@@ -197,6 +197,7 @@ App::~App() {
     g.val.reset();
     g.job.reset();  // cancela e espera
     if (g.proc) pkn_proc_close(g.proc);  // o jogo continua aberto
+    for (PknProc *x : g.extras) pkn_proc_close(x);
   }
   if (state) pkn_state_free(state);
 }
@@ -263,7 +264,12 @@ void App::load_state() {
     int pf = atoi(sget(state, sec, "ultimo_perfil").c_str());
     g.profile = pf >= 1 && pf <= 4 ? pf : 1;
     g.slot2 = sget(state, sec, "cartucho_gba");
-    for (int k = 0; k < 3; k++) g.grupo[k] = sget(state, sec, (std::string("grupo_") + std::to_string(k + 1)).c_str());
+    for (int k = 0; k < 3; k++) {
+      std::string nome = std::string("grupo_") + std::to_string(k + 1);
+      g.grupo[k].key = sget(state, sec, nome.c_str());
+      int gp = atoi(sget(state, sec, (nome + "_perfil").c_str()).c_str());
+      g.grupo[k].profile = gp >= 1 && gp <= 4 ? gp : 0;
+    }
     // a ROM de origem (só se foi aceita; o SHA-1 não se recalcula a cada abertura)
     std::string rp = sget(state, sec, "rom_origem"), ver = sget(state, sec, "rom_veredito");
     PknRomVerdict vv = PKN_ROM_UNKNOWN;
@@ -315,7 +321,7 @@ void App::load_trailer(Game &g) {
 void App::save_game(const Game &g) {
   if (!state || g.g->soon) return;
   const char *sec = g.g->key;
-  if (!g.has_rom && !g.built && !g.custom && g.desk && !g.menu && g.folder.empty() && g.profile == 1 && g.slot2.empty() && g.grupo[0].empty() && g.grupo[1].empty() && g.grupo[2].empty()) {  // nada a lembrar: o jogo não tem seção no launcher.ini
+  if (!g.has_rom && !g.built && !g.custom && g.desk && !g.menu && g.folder.empty() && g.profile == 1 && g.slot2.empty() && g.grupo[0].key.empty() && g.grupo[1].key.empty() && g.grupo[2].key.empty()) {  // nada a lembrar: o jogo não tem seção no launcher.ini
     pkn_state_del_section(state, sec);
     return;
   }
@@ -342,7 +348,11 @@ void App::save_game(const Game &g) {
   sset(state, sec, "construido_em", g.built ? std::to_string((long long)g.built_at) : "");
   sset(state, sec, "ultimo_perfil", std::to_string(g.profile));
   sset(state, sec, "cartucho_gba", g.slot2);
-  for (int k = 0; k < 3; k++) sset(state, sec, (std::string("grupo_") + std::to_string(k + 1)).c_str(), g.grupo[k]);
+  for (int k = 0; k < 3; k++) {
+    std::string nome = std::string("grupo_") + std::to_string(k + 1);
+    sset(state, sec, nome.c_str(), g.grupo[k].key);
+    sset(state, sec, (nome + "_perfil").c_str(), g.grupo[k].key.empty() || !g.grupo[k].profile ? std::string() : std::to_string(g.grupo[k].profile));
+  }
 }
 
 void App::save_state() {
@@ -725,43 +735,88 @@ bool App::supports_group(const Game &g) const { return !g.g->soon && !strcmp(g.g
 std::vector<int> App::group_choices(const Game &g) const {
   std::vector<int> v;
   for (const auto &o : games)
-    if (o.idx != g.idx && supports_group(o) && o.gen == g.gen && o.built && o.build == Build::Ready) v.push_back(o.idx);
+    if (supports_group(o) && o.gen == g.gen && o.built && o.build == Build::Ready) v.push_back(o.idx);  // inclusive o próprio jogo: de novo, em outro perfil
   return v;
 }
 
-void App::cycle_group(int gi, int slot, int dir) {
+int App::group_profile(const Game &g, int slot) const {
+  if (slot < 0 || slot > 2 || g.grupo[slot].key.empty()) return 0;
+  int bi = find(g.grupo[slot].key.c_str());
+  if (bi < 0) return 0;
+  int p = g.grupo[slot].profile;
+  if (p < 1 || p > 4) p = games[(size_t)bi].profile;  // 0: o perfil escolhido nesse jogo
+  return p >= 1 && p <= 4 ? p : 1;
+}
+
+bool App::group_profile_taken(const Game &g, int slot, const std::string &key, int profile) const {
+  if (key == g.g->key && profile == g.profile) return true;  // a janela principal
+  for (int k = 0; k < 3; k++)
+    if (k != slot && !g.grupo[k].key.empty() && g.grupo[k].key == key && group_profile(g, k) == profile) return true;
+  return false;
+}
+
+void App::set_group_game(int gi, int slot, const std::string &key) {
   Game &g = games[(size_t)gi];
   if (slot < 0 || slot > 2 || !supports_group(g)) return;
-  std::vector<std::string> opts{std::string()};  // 0 = "Nenhum"
-  for (int c : group_choices(g)) opts.push_back(games[(size_t)c].g->key);
-  int n = (int)opts.size(), cur = 0;
-  for (int i = 0; i < n; i++) if (g.grupo[slot] == opts[(size_t)i]) cur = i;
-  for (int step = 1; step <= n; step++) {
-    int idx = ((cur + (dir < 0 ? -step : step)) % n + n) % n;
-    const std::string &cand = opts[(size_t)idx];
-    bool usado = false;
-    for (int k = 0; k < 3; k++) if (k != slot && !cand.empty() && g.grupo[k] == cand) usado = true;
-    if (usado) continue;
-    g.grupo[slot] = cand;
+  if (key.empty()) {
+    g.grupo[slot] = GroupSlot();
     save_state();
     return;
   }
+  int bi = find(key.c_str());
+  bool ok = false;
+  for (int c : group_choices(g)) ok = ok || c == bi;
+  if (bi < 0 || !ok) return;
+  Game &b = games[(size_t)bi];
+  refresh_profiles(b);
+  int pick = 0;
+  for (int pass = 0; pass < 2 && !pick; pass++)  // 1ª volta: um perfil que não esteja aberto agora; 2ª: qualquer um livre no grupo
+    for (int i = 0; i < 4 && !pick; i++) {
+      int p = (b.profile - 1 + i) % 4 + 1;  // começa pelo escolhido nesse jogo
+      if (group_profile_taken(g, slot, key, p)) continue;
+      if (pass == 0 && b.prof[p - 1].open) continue;
+      pick = p;
+    }
+  if (!pick) return;
+  g.grupo[slot].key = key;
+  g.grupo[slot].profile = pick;
+  save_state();
+}
+
+void App::set_group_profile(int gi, int slot, int profile) {
+  Game &g = games[(size_t)gi];
+  if (slot < 0 || slot > 2 || profile < 1 || profile > 4 || g.grupo[slot].key.empty()) return;
+  if (group_profile_taken(g, slot, g.grupo[slot].key, profile)) return;
+  g.grupo[slot].profile = profile;
+  save_state();
+}
+
+int App::group_count(const Game &g) const {
+  int n = 1;
+  for (int k = 0; k < 3; k++) {
+    int bi = g.grupo[k].key.empty() ? -1 : find(g.grupo[k].key.c_str());
+    if (bi >= 0 && games[(size_t)bi].built && games[(size_t)bi].build == Build::Ready) n++;
+  }
+  return n;
+}
+
+bool App::group_conflict(const Game &g) const {
+  for (int k = 0; k < 3; k++) {
+    int p = group_profile(g, k);
+    if (!p) continue;
+    if (group_profile_taken(g, k, g.grupo[k].key, p)) return true;  // a principal ou outra extra já abre esse (jogo, perfil)
+  }
+  return false;
 }
 
 std::string App::group_note(const Game &g, int *kind) const {
   *kind = 0;
-  int n = 1;
-  for (int k = 0; k < 3; k++) {
-    int bi = g.grupo[k].empty() ? -1 : find(g.grupo[k].c_str());
-    if (bi >= 0 && bi != g.idx && games[(size_t)bi].built && games[(size_t)bi].build == Build::Ready) n++;
-  }
-  if (n == 1) {
-    if (group_choices(g).empty()) return T("Nenhum outro jogo da mesma geração tem build pronta: crie a build de mais um para jogar em grupo.", "No other game of the same generation has a ready build: build one more to play in a group.");
-    return T("Escolha de 1 a 3 outros jogos da mesma geração para abrir junto; cada um abre no perfil escolhido nele.", "Choose 1 to 3 other games of the same generation to open together; each opens in the profile chosen in it.");
-  }
+  int n = group_count(g);
+  if (n == 1) return T("Escolha de 1 a 3 janelas extras: outro jogo da mesma geração, ou este mesmo jogo em outro perfil.", "Choose 1 to 3 extra windows: another game of the same generation, or this same game in another profile.");
+  if (group_conflict(g)) { *kind = 3; return T("Duas janelas abririam o mesmo perfil do mesmo jogo: troque o perfil de uma delas.", "Two windows would open the same profile of the same game: change the profile of one of them."); }
   char buf[500];
   unsigned hw = std::thread::hardware_concurrency();
-  snprintf(buf, sizeof buf, T("Abre %d janelas, cada uma no perfil escolhido do seu jogo e com o sem fio local ligado; elas se acham sozinhas.", "Opens %d windows, each in the profile chosen for its game and with local wireless on; they find each other."), n);
+  snprintf(buf, sizeof buf, T("Abre %d janelas com o sem fio local ligado; elas se acham sozinhas.", "Opens %d windows with local wireless on; they find each other on their own."), n);
   std::string s = buf;
   if (hw > 0 && hw < (unsigned)(2 * n)) {
     snprintf(buf, sizeof buf, T(" Este PC tem %u núcleos: com %d janelas o grupo pode andar abaixo do tempo real (na velocidade da mais lenta).", " This PC has %u cores: with %d windows the group may run below real time (at the speed of the slowest)."), hw, n);
@@ -775,17 +830,17 @@ void App::play_group(int gi, int profile) {
   Game &g = games[(size_t)gi];
   std::vector<std::pair<int, int>> m{{gi, profile}};  // (jogo, perfil)
   for (int k = 0; k < 3; k++) {
-    if (g.grupo[k].empty()) continue;
-    int bi = find(g.grupo[k].c_str());
-    if (bi < 0 || bi == gi) continue;
-    bool dup = false;
-    for (auto &x : m) dup = dup || x.first == bi;
-    if (dup) continue;
+    if (g.grupo[k].key.empty()) continue;
+    int bi = find(g.grupo[k].key.c_str());
+    if (bi < 0) continue;
+    int p = group_profile(g, k);
+    for (auto &x : m)
+      if (x.first == bi && x.second == p) { g.play_msg = T("Duas janelas abririam o mesmo perfil do mesmo jogo: troque o perfil de uma delas.", "Two windows would open the same profile of the same game: change the profile of one of them."); return; }
     Game &b = games[(size_t)bi];
     if (!b.built || b.build != Build::Ready) { g.play_msg = b.short_name + T(" não tem build pronta: crie a build dele ou tire-o do grupo.", " has no ready build: build it or take it out of the group."); return; }
-    m.push_back({bi, b.profile});
+    m.push_back({bi, p});
   }
-  if (m.size() < 2) { g.play_msg = T("Escolha pelo menos um outro jogo para o grupo.", "Choose at least one other game for the group."); return; }
+  if (m.size() < 2) { g.play_msg = T("Escolha pelo menos uma janela extra para o grupo.", "Choose at least one extra window for the group."); return; }
   for (auto &x : m) {  // confere todos antes de abrir qualquer janela
     Game &b = games[(size_t)x.first];
     refresh_profiles(b);
@@ -820,19 +875,19 @@ void App::launch(int gi, int profile, bool receive, bool link) {
     if (leva && bi >= 0) cart_taken.push_back({bi, games[(size_t)bi].profile});
   }
   last_note = note;
-  if (no_spawn) { play_calls++; last_args = args; group_log.push_back(args); g.play_msg.clear(); g.profile = profile; if (!note.empty()) toast(note, 9.0); return; }
+  if (no_spawn) { play_calls++; last_args = args; group_log.push_back(args); g.play_msg.clear(); if (!grouping) g.profile = profile; if (!note.empty()) toast(note, 9.0); return; }
   std::vector<const char *> av;
   for (const auto &s : args) av.push_back(s.c_str());
   av.push_back(nullptr);
   char e[400] = "";
   PknProc *p = pkn_spawn(g.built_exe.c_str(), av.data(), path_dir(g.built_exe).c_str(), e, sizeof e);
   if (!p) { g.play_msg = e; return; }
-  if (g.proc) pkn_proc_close(g.proc);
+  if (g.proc) g.extras.push_back(g.proc);  // o mesmo jogo abre de novo (outro perfil, no grupo): a anterior continua sendo acompanhada
   g.proc = p;
   g.proc_start = now;
   g.proc_profile = profile;
   g.play_msg.clear();
-  g.profile = profile;
+  if (!grouping) g.profile = profile;  // no grupo cada jogo mantém o perfil escolhido nele; só o Jogar comum lembra o que abriu
   save_state();
   if (!note.empty()) toast(note, 9.0);  // só depois de a janela abrir: o aviso diz que ela abriu sem o cartucho
   if (minimize_on_play && window_hook) window_hook(true);
@@ -845,10 +900,14 @@ void App::tick_proc(Game &g) {
   pkn_proc_close(g.proc);
   g.proc = nullptr;
   g.prof_time = -100;
-  bool outro = false;
-  for (auto &o : games) if (o.proc) outro = true;
-  if (!outro && minimize_on_play && window_hook) window_hook(false);
+  if (!running() && minimize_on_play && window_hook) window_hook(false);
   if (changed) changed();
+}
+
+bool App::running() const {
+  for (const auto &o : games)
+    if (o.proc || !o.extras.empty()) return true;
+  return false;
 }
 
 void App::explore(int gi) {
@@ -938,6 +997,16 @@ void App::poll(double t) {
     if (g.val && g.val->done) apply_val(g);
     if (g.job && g.job->done) apply_build(g);
     if (g.proc) tick_proc(g);
+    for (size_t i = 0; i < g.extras.size();) {  // as janelas anteriores do mesmo jogo
+      int code = 0;
+      if (pkn_proc_wait(g.extras[i], 0, &code) == 1) {
+        pkn_proc_close(g.extras[i]);
+        g.extras.erase(g.extras.begin() + (long)i);
+        g.prof_time = -100;
+        if (!running() && minimize_on_play && window_hook) window_hook(false);
+        if (changed) changed();
+      } else i++;
+    }
     if ((g.built || g.idx == selected) && !g.g->soon && t - g.prof_time > 1.5) {  // os perfis abertos e os saves novos aparecem sem o usuário fazer nada
       refresh_profiles(g);
       g.prof_time = t;

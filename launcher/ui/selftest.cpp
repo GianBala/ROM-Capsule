@@ -353,7 +353,7 @@ void run_group(const std::string &root) {
   Game &gpt = app.games[(size_t)pt];
   CHECK(app.supports_group(gpt) && app.supports_group(app.games[(size_t)bl]) && !app.supports_group(app.games[(size_t)red]), "os jogos de DS (geração 4 e 5) jogam em grupo; os do Game Boy não");
   int kind = -1;
-  CHECK(app.group_choices(gpt).empty() && app.group_note(gpt, &kind).find("Nenhum outro jogo") != std::string::npos && kind == 0, "sem outra build, não há o que escolher");
+  CHECK(app.group_choices(gpt).empty() && app.group_note(gpt, &kind).find("Escolha de 1 a 3 janelas extras") != std::string::npos && kind == 0, "sem build nenhuma, não há o que escolher");
   auto rp = synth_rom(&pkn_games[pt], 51), rh = synth_rom(&pkn_games[hg], 52), rd = synth_rom(&pkn_games[dia], 53);
   std::string rom_pt = J(roms, "Pokemon - Platinum Version.nds"), rom_hg = J(roms, "Pokemon - HeartGold Version.nds"), rom_dia = J(roms, "Pokemon - Diamond Version.nds");
   write_all(rom_pt, rp.data(), rp.size());
@@ -364,50 +364,80 @@ void run_group(const std::string &root) {
   pick_and_wait(app, dia, rom_dia);
   CHECK(build_and_wait(app, pt) && build_and_wait(app, hg) && build_and_wait(app, dia), "as três builds de geração 4");
   std::vector<int> ch = app.group_choices(gpt);
-  CHECK(ch.size() == 2 && ((ch[0] == hg && ch[1] == dia) || (ch[0] == dia && ch[1] == hg)), "os outros dois jogos de geração 4 com build (o Black, de geração 5, e os de outros sistemas não entram)");
-  const std::string k0 = app.games[(size_t)ch[0]].g->key, k1 = app.games[(size_t)ch[1]].g->key;
-  CHECK(app.group_note(gpt, &kind).find("Escolha de 1 a 3") != std::string::npos && kind == 0, "com opções mas sem escolha, a nota explica");
-  app.cycle_group(pt, 0, 1);
-  CHECK(gpt.grupo[0] == k0, "o primeiro seletor passa de Nenhum para o primeiro jogo: '%s'", gpt.grupo[0].c_str());
-  app.cycle_group(pt, 1, 1);
-  CHECK(gpt.grupo[1] == k1, "o segundo seletor pula o que o primeiro já tem: '%s'", gpt.grupo[1].c_str());
-  app.cycle_group(pt, 2, 1);
-  CHECK(gpt.grupo[2].empty(), "o terceiro não tem o que oferecer e fica em Nenhum");
-  app.cycle_group(pt, 1, -1);
-  CHECK(gpt.grupo[1].empty(), "o segundo, para trás, volta a Nenhum");
-  app.cycle_group(pt, 1, 1);
-  CHECK(app.group_note(gpt, &kind).find("Abre 3 janelas") != std::string::npos && kind >= 1, "com dois escolhidos: abre 3 janelas (%s)", app.group_note(gpt, &kind).c_str());
-  // jogar: três janelas, cada uma no perfil escolhido nela, com o sem fio local ligado
-  app.set_profile(hg, 2);
-  app.set_profile(dia, 3);
+  auto tem_i = [&](int v) { for (int c : ch) if (c == v) return true; return false; };
+  CHECK(ch.size() == 3 && tem_i(pt) && tem_i(hg) && tem_i(dia), "os três jogos de geração 4 com build, INCLUSIVE o próprio Platinum (o mesmo jogo entra de novo, em outro perfil); o Black e os de outros sistemas não entram (%zu)", ch.size());
+  CHECK(app.group_note(gpt, &kind).find("Escolha de 1 a 3 janelas extras") != std::string::npos && kind == 0 && app.group_count(gpt) == 1, "com opções mas sem escolha, a nota explica");
+  // a 1ª janela extra: o HeartGold, no perfil escolhido nele (o 1)
+  app.set_group_game(pt, 0, "HeartGold");
+  CHECK(gpt.grupo[0].key == "HeartGold" && gpt.grupo[0].profile == 1 && app.group_profile(gpt, 0) == 1, "o 1º seletor escolhe o HeartGold no perfil 1: '%s' %d", gpt.grupo[0].key.c_str(), gpt.grupo[0].profile);
+  // a 2ª: o próprio Platinum. O perfil 1 é o da janela principal, então ele fica com o 2
+  app.set_group_game(pt, 1, "Platinum");
+  CHECK(gpt.grupo[1].key == "Platinum" && gpt.grupo[1].profile == 2, "o mesmo jogo de novo pega outro perfil: '%s' %d", gpt.grupo[1].key.c_str(), gpt.grupo[1].profile);
+  // a 3ª: o Diamond, no perfil 1
+  app.set_group_game(pt, 2, "Diamond");
+  CHECK(gpt.grupo[2].key == "Diamond" && gpt.grupo[2].profile == 1, "o 3º seletor: Diamond no perfil 1");
+  CHECK(app.group_count(gpt) == 4 && app.group_note(gpt, &kind).find("Abre 4 janelas") != std::string::npos && kind >= 1 && !app.group_conflict(gpt), "quatro janelas: %s", app.group_note(gpt, &kind).c_str());
+  // um jogo de outra geração (ou sem build) não entra
+  app.set_group_game(pt, 2, "Black");
+  CHECK(gpt.grupo[2].key == "Diamond", "o Black (geração 5) não entra no grupo de um jogo de geração 4");
+  // o perfil de uma janela: recusa o (jogo, perfil) que já está no grupo
+  app.set_group_profile(pt, 1, 1);
+  CHECK(gpt.grupo[1].profile == 2, "o Platinum no perfil 1 já é a janela principal: recusa");
+  app.set_group_profile(pt, 1, 3);
+  CHECK(gpt.grupo[1].profile == 3, "o perfil 3 está livre");
+  app.set_group_profile(pt, 0, 2);
+  CHECK(gpt.grupo[0].profile == 2, "o HeartGold muda para o perfil 2");
+  app.set_group_profile(pt, 0, 9);
+  CHECK(gpt.grupo[0].profile == 2, "um perfil fora de 1 a 4 não vale");
+  // jogar: quatro janelas, cada uma no perfil que mostra, com o sem fio local ligado; o grupo não muda o perfil escolhido de cada jogo
   int antes = app.play_calls;
   app.group_log.clear();
   app.play_group(pt, 1);
-  CHECK(app.play_calls == antes + 3 && app.group_log.size() == 3, "abriu 3 janelas (%zu)", app.group_log.size());
+  CHECK(app.play_calls == antes + 4 && app.group_log.size() == 4, "abriu 4 janelas (%zu)", app.group_log.size());
   bool todos_link = true;
   for (auto &a : app.group_log) todos_link = todos_link && tem(a, "--link");
   CHECK(todos_link, "todas com o sem fio local ligado (--link)");
-  CHECK(app.group_log[0][0] == "--perfil" && app.group_log[0][1] == "1", "o jogo da página abre no perfil escolhido nele (1)");
   std::vector<std::string> perfis;
-  for (size_t i = 1; i < app.group_log.size(); i++) perfis.push_back(app.group_log[i][1]);
-  CHECK((perfis == std::vector<std::string>{"2", "3"}) || (perfis == std::vector<std::string>{"3", "2"}), "os outros no perfil escolhido em cada um (2 e 3)");
+  for (auto &a : app.group_log) perfis.push_back(a[1]);
+  CHECK(perfis == (std::vector<std::string>{"1", "2", "3", "1"}), "os perfis de cada janela: principal 1, HeartGold 2, Platinum 3, Diamond 1 (%s %s %s %s)", perfis[0].c_str(), perfis[1].c_str(), perfis[2].c_str(), perfis[3].c_str());
+  CHECK(gpt.profile == 1 && app.games[(size_t)hg].profile == 1 && app.games[(size_t)dia].profile == 1, "o grupo não mexe no perfil escolhido de cada jogo");
+  // perfil 0 = o perfil escolhido NESSE jogo (o comportamento de antes de poder escolher)
+  gpt.grupo[0].profile = 0;
+  app.set_profile(hg, 3);
+  CHECK(app.group_profile(gpt, 0) == 3, "com o perfil em automático, a janela segue o perfil escolhido no HeartGold");
+  app.group_log.clear();
+  app.play_group(pt, 1);
+  CHECK(app.group_log.size() == 4 && app.group_log[1][1] == "3", "e abre nesse perfil");
+  app.set_profile(hg, 1);
+  // o mesmo perfil do mesmo jogo duas vezes: conflito, recusa
+  app.set_profile(pt, 3);
+  CHECK(app.group_conflict(gpt) && app.group_note(gpt, &kind).find("mesmo perfil") != std::string::npos && kind == 3, "a principal no perfil 3 e a extra Platinum no 3: conflito");
+  antes = app.play_calls;
+  app.play_group(pt, 3);
+  CHECK(app.play_calls == antes && gpt.play_msg.find("mesmo perfil") != std::string::npos, "o conflito recusa e explica: %s", gpt.play_msg.c_str());
+  app.set_profile(pt, 1);
+  gpt.play_msg.clear();
   // o estado volta na abertura seguinte do launcher
   {
     App app2;
     char er2[300] = "";
     CHECK(app2.init(er2, sizeof er2));
-    CHECK(app2.games[(size_t)pt].grupo[0] == k0 && app2.games[(size_t)pt].grupo[1] == k1, "a escolha do grupo fica no launcher.ini");
+    const Game &q = app2.games[(size_t)pt];
+    CHECK(q.grupo[0].key == "HeartGold" && q.grupo[1].key == "Platinum" && q.grupo[1].profile == 3 && q.grupo[2].key == "Diamond", "a escolha do grupo, com o perfil de cada janela, fica no launcher.ini");
   }
   // a build de um dos escolhidos some: recusa, sem abrir nenhuma janela
   app.remove_build(dia, false);
   antes = app.play_calls;
   app.play_group(pt, 1);
   CHECK(app.play_calls == antes && gpt.play_msg.find("build pronta") != std::string::npos, "sem build de um escolhido: nenhuma janela abre e o motivo aparece: %s", gpt.play_msg.c_str());
-  // sem nenhum outro escolhido
-  gpt.grupo[0].clear(); gpt.grupo[1].clear(); gpt.grupo[2].clear();
+  // sem nenhuma janela extra
+  app.set_group_game(pt, 0, "");
+  app.set_group_game(pt, 1, "");
+  app.set_group_game(pt, 2, "");
+  CHECK(gpt.grupo[0].key.empty() && gpt.grupo[1].key.empty() && gpt.grupo[2].key.empty() && app.group_count(gpt) == 1, "Nenhum limpa a janela");
   antes = app.play_calls;
   app.play_group(pt, 1);
-  CHECK(app.play_calls == antes && gpt.play_msg.find("pelo menos um outro") != std::string::npos, "sem ninguém no grupo: recusa e pede um jogo");
+  CHECK(app.play_calls == antes && gpt.play_msg.find("pelo menos uma janela extra") != std::string::npos, "sem ninguém no grupo: recusa e pede uma janela: %s", gpt.play_msg.c_str());
 }
 
 void run_logic(const std::string &root) {
@@ -827,6 +857,11 @@ void run_shots(const std::string &root, const std::string &out) {
       shot(gx, app, view, out, "09c-pronto-900x600-escuro.png");
       app.theme_pref = base_theme;
       resize(gx, (int)(1320 * gx.scale), (int)(780 * gx.scale));
+      view.open_section(fr, View::SecConfig, true);  // a configuração do jogo pronto, aberta
+      view.scroll_bottom = true;
+      shot(gx, app, view, out, "09d-pronto-configuracao.png");
+      view.scroll_bottom = false;
+      view.open_section(fr, View::SecConfig, false);
       // 10. desatualizada (ROM nova)
       auto rf2 = synth_rom(&pkn_games[fr], 99);
       write_all(J(roms, "nova.gba"), rf2.data(), rf2.size());
@@ -905,13 +940,28 @@ void run_shots(const std::string &root, const std::string &out) {
         pick_and_wait(app, hg, rom_hg);
         pick_and_wait(app, dia, rom_dia);
         CHECK(build_and_wait(app, pt) && build_and_wait(app, hg) && build_and_wait(app, dia), "as três builds de geração 4 para a captura do grupo");
-        app.cycle_group(pt, 0, 1);
-        app.cycle_group(pt, 1, 1);
+        app.set_group_game(pt, 0, "HeartGold");
+        app.set_group_game(pt, 1, "Platinum");  // o mesmo jogo de novo, em outro perfil
         view.select(pt);
-        view.scroll_bottom = true;  // a seção do grupo fica no fim do painel
+        frames(gx, app, view, 4);
+        shot(gx, app, view, out, "22-pronto-ds-secoes.png");  // as três seções fechadas, cada uma com o resumo
+        view.open_section(pt, View::SecGroup, true);
+        view.scroll_bottom = true;
         frames(gx, app, view, 4);
         shot(gx, app, view, out, "21-jogar-em-grupo.png");
+        resize(gx, (int)(1080 * gx.scale), (int)(660 * gx.scale));
+        shot(gx, app, view, out, "21b-jogar-em-grupo-900x600.png");
+        resize(gx, (int)(1320 * gx.scale), (int)(780 * gx.scale));
         view.scroll_bottom = false;
+        view.open_section(pt, View::SecGroup, false);
+        view.open_section(pt, View::SecConnect, true);
+        view.open_section(pt, View::SecHow, true);
+        view.scroll_bottom = true;
+        frames(gx, app, view, 4);
+        shot(gx, app, view, out, "23-pal-park-poke-transfer.png");
+        view.scroll_bottom = false;
+        view.open_section(pt, View::SecConnect, false);
+        view.open_section(pt, View::SecHow, false);
       }
     }
     // o idioma padrão (inglês) e, por último (o menu aberto fica aberto), o menu com a troca de idioma no idioma das capturas
@@ -1079,6 +1129,11 @@ void run_interaction(const std::string &root) {
     ui.key(ImGuiKey_3);
     CHECK(g.profile == 3);
     ui.key(ImGuiKey_1);
+    // o painel de um jogo pronto: a configuração começa fechada (com o resumo no título) e abre ao clicar nele
+    CHECK(!view.section_open(red, View::SecConfig) && tracked("sec:config", nullptr) && !tracked("Caminho padrão", nullptr), "pronto: a configuração do jogo começa fechada");
+    CHECK(tracked("Trocar ROM…", nullptr) && tracked("Explorar arquivos", nullptr), "a ROM e os saves ficam à vista");
+    ui.click_on("sec:config");
+    CHECK(view.section_open(red, View::SecConfig) && tracked("Caminho padrão", nullptr) && tracked("Recriar build", nullptr) && tracked("Remover…", nullptr), "o clique no título abre a configuração (onde guardar, atalhos, recriar e remover)");
 
     // a caixa "Caminho padrão" e o campo da pasta: desmarcar habilita o campo; digitar muda a pasta
     ui.click_on("Caminho padrão");
@@ -1133,12 +1188,18 @@ void run_interaction(const std::string &root) {
       app.window_hook = nullptr;
     }
 
-    // Remover…: abre o diálogo; Esc cancela; "Remover" apaga a build
+    // Remover…: abre o diálogo; Esc cancela; "Remover" apaga a build (o botão fica no fim da configuração: rola até lá)
+    view.scroll_bottom = true;
+    ui.run(3);
     ui.click_on("Remover…");
+    view.scroll_bottom = false;
     CHECK(view.dlg == View::Dlg::Remove, "dlg %d", (int)view.dlg);
     ui.key(ImGuiKey_Escape);
     CHECK(view.dlg == View::Dlg::None && g.built);
+    view.scroll_bottom = true;
+    ui.run(3);
     ui.click_on("Remover…");
+    view.scroll_bottom = false;
     CHECK(view.dlg == View::Dlg::Remove);
     std::string exe = g.built_exe;
     ui.click_on("Remover");
@@ -1174,16 +1235,37 @@ void run_interaction(const std::string &root) {
       view.select(pt);
       ui.run(4);
       Game &gp = app.games[(size_t)pt];
-      ui.move(900, 400);  // sobre o painel: rola até o fim, onde fica o passo 4
-      ImGui::GetIO().AddMouseWheelEvent(0, -40.0f);
-      ui.run(4);
-      ui.click_on("< Nenhum >");
-      CHECK(gp.slot2 == "Emerald", "o seletor passa ao Emerald: '%s'", gp.slot2.c_str());
-      ui.click_on("< Emerald >");
+      CHECK(tracked("sec:grupo", nullptr) && tracked("sec:conexao", nullptr) && tracked("sec:config", nullptr) && !tracked("Enviar pelo Poké Transfer", nullptr), "o jogo de DS pronto tem as três seções, fechadas");
+      ui.click_on("sec:conexao");
+      ui.click_on("cartucho");
+      ui.click_on("cartucho:Emerald");
+      CHECK(gp.slot2 == "Emerald", "a lista escolhe o Emerald: '%s'", gp.slot2.c_str());
+      ui.click_on("cartucho");
+      ui.click_on("cartucho:nenhum");
       CHECK(gp.slot2.empty(), "...e volta para Nenhum");
       int antes = app.play_calls;
       ui.click_on("Enviar pelo Poké Transfer");
       CHECK(app.play_calls == antes + 1 && app.last_args.size() == 4 && app.last_args[2] == "--link" && app.last_args[3] == "--receber-download", "o botão abre o jogo para receber o Poké Transfer (%zu argumentos)", app.last_args.size());
+      // o grupo: a 2ª janela é o próprio Platinum em outro perfil; a aba do perfil da principal fica apagada
+      ui.click_on("sec:grupo");
+      ui.click_on("grupo:janela2");
+      ui.click_on("grupo:janela2:Platinum");
+      CHECK(gp.grupo[0].key == "Platinum" && gp.grupo[0].profile == 2, "a lista escolhe o Platinum de novo, no perfil 2: '%s' %d", gp.grupo[0].key.c_str(), gp.grupo[0].profile);
+      ui.click_on("grupo:janela2:perfil3");
+      CHECK(gp.grupo[0].profile == 3, "a aba 3 escolhe o perfil 3");
+      ui.click_on("grupo:janela2:perfil1");
+      CHECK(gp.grupo[0].profile == 3, "a aba 1 é a da janela principal: apagada, não troca nada");
+      antes = app.play_calls;
+      app.group_log.clear();
+      ui.click_on("Jogar em grupo");
+      CHECK(app.play_calls == antes + 2 && app.group_log.size() == 2 && app.group_log[0][1] == "1" && app.group_log[1][1] == "3" && tem(app.group_log[1], "--link"), "o botão do grupo abre a principal (perfil 1) e a extra (perfil 3), com --link (%zu)", app.group_log.size());
+      antes = app.play_calls;
+      app.group_log.clear();
+      ui.click_on("Em grupo · 2 janelas");
+      CHECK(app.play_calls == antes + 2 && app.group_log.size() == 2, "o botão do rodapé faz o mesmo (%zu)", app.group_log.size());
+      app.set_group_game(pt, 0, "");
+      ui.run(3);
+      CHECK(!tracked("Em grupo · 2 janelas", nullptr), "sem janela extra, o botão do rodapé some");
       view.select(bl);
       ui.run(4);
       ImVec2 c;

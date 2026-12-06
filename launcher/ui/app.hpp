@@ -46,6 +46,12 @@ struct BuildJob {
   ~BuildJob() { cancel = true; if (th.joinable()) th.join(); }
 };
 
+// uma janela extra do grupo: o jogo (a chave do catálogo, "HeartGold"; vazio = Nenhum) e o perfil em que abre (1 a 4; 0 = o perfil escolhido nesse jogo, como antes de poder escolher)
+struct GroupSlot {
+  std::string key;
+  int profile = 0;
+};
+
 struct Game {
   const PknGame *g = nullptr;
   int idx = 0;
@@ -82,14 +88,15 @@ struct Game {
   // DS de geração 4: o jogo de GBA do slot 2 (a chave do catálogo, "Emerald"; vazio = sem cartucho). Vale para o Pal Park
   std::string slot2;
 
-  // DS: os outros jogos do grupo de até 4 janelas (as chaves do catálogo, "HeartGold"; vazio = nenhum). Cada um abre no perfil escolhido nele
-  std::string grupo[3];
+  // DS: as janelas extras do grupo de até 4 janelas. Cada uma é um jogo da mesma geração (pode ser este mesmo, em outro perfil) e o perfil em que abre
+  GroupSlot grupo[3];
 
   // jogar
   int profile = 1;
   PknProfileInfo prof[4]{};
   double prof_time = -100;
-  PknProc *proc = nullptr;
+  PknProc *proc = nullptr;                   // a janela aberta por último
+  std::vector<PknProc *> extras;             // as anteriores deste jogo (o mesmo jogo abre de novo, em outro perfil, no grupo): ficam até fechar
   double proc_start = 0;
   int proc_profile = 0;
   std::string play_msg;
@@ -127,11 +134,17 @@ class App {
   void cycle_slot2(int gi, int dir);                             // "Nenhum" e cada jogo de GBA com build pronta, em ordem; dir = +1 ou -1
   std::string slot2_note(const Game &g, int *kind) const;        // o que dizer sobre o cartucho escolhido (kind como em status_chip: 0 neutro, 1 ok, 2 aviso)
   // DS: jogar em grupo (2 a 4 janelas da mesma geração, plano de até 4 janelas, F7)
-  bool supports_group(const Game &g) const;                      // jogo de DS (geração 4 ou 5) com build pronta
-  std::vector<int> group_choices(const Game &g) const;           // os outros jogos de DS da mesma geração com build pronta: o que os seletores oferecem
-  void cycle_group(int gi, int slot, int dir);                   // o seletor `slot` (0 a 2): "Nenhum" e cada jogo oferecido, sem repetir o de outro seletor; dir = +1 ou -1
-  std::string group_note(const Game &g, int *kind) const;        // o que dizer do grupo escolhido (quantas janelas, o aviso de CPU); kind como em status_chip
-  void play_group(int gi, int profile);                          // abre este jogo e os escolhidos, cada um no perfil escolhido nele, com o sem fio local ligado
+  bool supports_group(const Game &g) const;                      // jogo de DS (geração 4 ou 5)
+  std::vector<int> group_choices(const Game &g) const;           // os jogos de DS da mesma geração com build pronta, INCLUSIVE este: o mesmo jogo pode entrar de novo, em outro perfil
+  int group_profile(const Game &g, int slot) const;              // o perfil em que a janela extra `slot` (0 a 2) abre (1 a 4); 0 se está em Nenhum
+  bool group_profile_taken(const Game &g, int slot, const std::string &key, int profile) const;  // (jogo, perfil) já é o da janela principal ou o de outra janela extra
+  void set_group_game(int gi, int slot, const std::string &key); // "" = Nenhum; escolhe o perfil livre mais perto do escolhido nesse jogo (e que não esteja aberto agora)
+  void set_group_profile(int gi, int slot, int profile);         // troca o perfil da janela extra; recusa um (jogo, perfil) que já está no grupo
+  int group_count(const Game &g) const;                          // quantas janelas abre: esta mais as extras com build pronta
+  bool group_conflict(const Game &g) const;                      // duas janelas abririam o mesmo perfil do mesmo jogo
+  std::string group_note(const Game &g, int *kind) const;        // o que dizer do grupo escolhido (quantas janelas, o aviso de CPU, o conflito); kind como em status_chip
+  void play_group(int gi, int profile);                          // abre este jogo no perfil dado e as janelas extras, cada uma no seu perfil, com o sem fio local ligado
+  bool running() const;                                          // há alguma janela de jogo aberta por este launcher
   std::vector<std::vector<std::string>> group_log;               // os argumentos de cada abertura (o autoteste, com no_spawn, confere por aqui)
   void play_receive(int gi, int profile);                        // abre o jogo para ENVIAR Pokémon pelo Poké Transfer (no Download Play ele é o receptor: --link --receber-download)
   // os argumentos do jogo (depois do nome do programa) ou, se não dá para abrir, o motivo em err; público para o autoteste

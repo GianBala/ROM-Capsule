@@ -6,7 +6,7 @@
 #include "imgui.h"
 #include "theme.hpp"
 
-enum class Icon { Check, Warn, X, Info, Folder, File, Play, Explore, Sun, Moon, Search, Menu };
+enum class Icon { Check, Warn, X, Info, Folder, File, Play, Explore, Sun, Moon, Search, Menu, ChevronRight, ChevronDown, Group };
 void draw_icon(ImDrawList *dl, Icon ic, ImVec2 center, float size, ImU32 col, ImU32 bg = 0);
 
 // texto com fonte e tamanho (px do layout) explícitos
@@ -34,6 +34,13 @@ void Chip(const char *text, int kind);                                          
 bool Callout(int kind, const char *title, const char *body, const char *mono = nullptr, const char *btn = nullptr);
 void ProgressBar(float frac, float h = 10);
 void SectionTitle(int n, const char *title);
+// o título de uma seção que abre e fecha: o mesmo círculo dos passos, com a seta no lugar do número; o `summary` (à direita, cortado com … se não couber) diz o que há dentro
+// sem abrir. Devolve true no clique (quem chama inverte o estado). `id` é o nome com que o teste clica.
+bool SectionToggle(const char *id, const char *title, const char *summary, bool open);
+std::string ellipsize(ImFont *f, float px, const std::string &s, float maxw);  // `s` cortado no fim, com …, para caber em maxw
+// as quatro abas pequenas de perfil (1 a 4) de uma janela do grupo: `sel` o escolhido; `off[n-1]` o que não dá (a aba apaga); `saved[n-1]` mostra o ponto de "tem save";
+// `tip[n-1]` explica a aba ao passar o mouse. Devolve o perfil clicado (1 a 4) ou 0. Cada aba se chama "<id>:perfil<n>" para o teste.
+int ProfileChips(const char *id, int sel, const bool off[4], const bool saved[4], const char *const tip[4]);
 void Hint(const char *text, ImU32 col = 0);                                     // texto pequeno e discreto, com quebra de linha
 void track(const std::string &name);                                          // registra o retângulo do item anterior (os testes clicam pelo nome)
 void track_clear();

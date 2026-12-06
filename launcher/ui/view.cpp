@@ -130,6 +130,7 @@ bool is_gbfam(const PknGame *g) { return !strcmp(g->system, "gb") || !strcmp(g->
 // ---------------------------------------------------------------- construção
 
 View::View(App &a, SDL_Window *w, SDL_Renderer *r) : app(a), win(w), ren(r), tex(r) {
+  sec_state.assign(app.games.size(), std::array<signed char, 4>{0, 0, 0, 0});
   for (int i = 0; i < (int)app.games.size(); i++) {
     int gen = app.games[(size_t)i].gen;
     if (groups.empty() || groups.back().gen != gen) groups.push_back({gen, {}});
@@ -146,6 +147,11 @@ SDL_Surface *View::window_icon() {
   return d ? tex.surface(d, n) : nullptr;
 }
 
+void View::open_section(int gi, int sec, bool open) {
+  if (gi >= 0 && gi < (int)sec_state.size() && sec >= 0 && sec < 4) sec_state[(size_t)gi][(size_t)sec] = open ? 1 : 0;
+}
+bool View::section_open(int gi, int sec) const { return gi >= 0 && gi < (int)sec_state.size() && sec >= 0 && sec < 4 && sec_state[(size_t)gi][(size_t)sec] > 0; }
+
 void View::select(int gi) {
   app.selected = gi;
   scroll_top = true;
@@ -154,7 +160,7 @@ void View::select(int gi) {
 
 bool View::animating() const {
   if (!app.toast_text.empty() || br.open || dragging) return true;
-  for (auto &g : app.games) if (g.val || g.job || g.proc) return true;
+  for (auto &g : app.games) if (g.val || g.job || g.proc || !g.extras.empty()) return true;
   return false;
 }
 
@@ -591,11 +597,21 @@ void View::draw_content(Game &g) {
   bool veil = g.g->soon || g.build == Build::Building;
   ImVec2 a = ImGui::GetCursorScreenPos();
   if (veil) ImGui::BeginDisabled();
-  sec_rom(g);
-  sec_path(g);
-  sec_shortcuts(g);
-  if (app.supports_gba_slot(g)) sec_connect(g);
-  if (app.supports_group(g)) sec_group(g);
+  if (g.build == Build::Ready && !g.g->soon) {
+    // jogo pronto: o que importa fica à vista (a ROM e os saves) e o resto abre e fecha, cada um com o resumo do que tem dentro
+    sec_summary(g);
+    if (app.supports_group(g)) sec_group(g);
+    if (app.supports_gba_slot(g)) sec_connect(g);
+    sec_config(g);
+  } else {
+    sec_rom(g);
+    sec_path(g, true);
+    sec_shortcuts(g, true);
+    if (app.supports_group(g) && !g.g->soon) {
+      sec_line();
+      Hint(T("Depois de criar a build: jogar em grupo (2 a 4 janelas) e, nos jogos de geração 4, o Pal Park e o Poké Transfer.", "After creating the build: play in a group (2 to 4 windows) and, in generation 4 games, Pal Park and Poké Transfer."));
+    }
+  }
   if (veil) ImGui::EndDisabled();
   ImVec2 b(a.x + W, ImGui::GetCursorScreenPos().y);
   if (veil) dl->AddRectFilled(a, b, with_alpha(t.panel, g.g->soon ? 0.45f : 0.40f));
@@ -667,38 +683,49 @@ void View::sec_rom(Game &g) {
       Gap(8);
       Para(m, 13, t.muted);
     } else {
-      const PknRomId &r = g.rom;
-      const char *title;
-      int kind = 3;
-      switch (r.verdict) {
-        case PKN_ROM_VERIFIED: title = T("ROM verificada", "Verified ROM"); kind = 1; break;
-        case PKN_ROM_RECOGNIZED: title = T("ROM reconhecida, com aviso", "Recognized ROM, with a warning"); kind = 2; break;
-        case PKN_ROM_OTHER_GAME: title = T("Esta ROM é de outro jogo", "This ROM is for a different game"); break;
-        case PKN_ROM_DAMAGED: title = T("ROM incompleta ou danificada", "Incomplete or damaged ROM"); break;
-        case PKN_ROM_ARCHIVE: title = T("Arquivo compactado", "Compressed file"); break;
-        case PKN_ROM_ENCRYPTED: title = T("Imagem criptografada", "Encrypted image"); break;
-        case PKN_ROM_UNREADABLE: title = T("Não foi possível ler o arquivo", "Could not read the file"); break;
-        default: title = T("ROM não reconhecida", "Unrecognized ROM");
-      }
-      char mono[160] = "";
-      if (kind != 3 && r.code[0]) snprintf(mono, sizeof mono, "%s %s · SHA-1 %s", is_gbfam(g.g) ? T("Título do cartucho", "Cartridge title") : T("Código", "Code"), r.code, kind == 1 ? T("conferido", "checked") : T("desconhecido", "unknown"));
-      const char *go = nullptr;
-      char gobuf[120];
-      if (r.verdict == PKN_ROM_OTHER_GAME && r.game >= 0 && r.game < (int)app.games.size()) {
-        snprintf(gobuf, sizeof gobuf, T("Ir para %s", "Go to %s"), app.games[(size_t)r.game].short_name.c_str());
-        go = gobuf;
-      }
-      if (Callout(kind, title, r.detail, mono, go)) select(r.game);
+      rom_verdict(g);
     }
   }
   Gap(13);
 }
 
-void View::sec_path(Game &g) {
+void View::rom_verdict(Game &g) {
   const Theme &t = theme();
-  sec_line();
-  SectionTitle(2, T("Onde guardar configurações e saves", "Where to keep settings and saves"));
-  Gap(12);
+  (void)t;
+  const PknRomId &r = g.rom;
+  const char *title;
+  int kind = 3;
+  switch (r.verdict) {
+    case PKN_ROM_VERIFIED: title = T("ROM verificada", "Verified ROM"); kind = 1; break;
+    case PKN_ROM_RECOGNIZED: title = T("ROM reconhecida, com aviso", "Recognized ROM, with a warning"); kind = 2; break;
+    case PKN_ROM_OTHER_GAME: title = T("Esta ROM é de outro jogo", "This ROM is for a different game"); break;
+    case PKN_ROM_DAMAGED: title = T("ROM incompleta ou danificada", "Incomplete or damaged ROM"); break;
+    case PKN_ROM_ARCHIVE: title = T("Arquivo compactado", "Compressed file"); break;
+    case PKN_ROM_ENCRYPTED: title = T("Imagem criptografada", "Encrypted image"); break;
+    case PKN_ROM_UNREADABLE: title = T("Não foi possível ler o arquivo", "Could not read the file"); break;
+    default: title = T("ROM não reconhecida", "Unrecognized ROM");
+  }
+  char mono[160] = "";
+  if (kind != 3 && r.code[0]) snprintf(mono, sizeof mono, "%s %s · SHA-1 %s", is_gbfam(g.g) ? T("Título do cartucho", "Cartridge title") : T("Código", "Code"), r.code, kind == 1 ? T("conferido", "checked") : T("desconhecido", "unknown"));
+  const char *go = nullptr;
+  char gobuf[120];
+  if (r.verdict == PKN_ROM_OTHER_GAME && r.game >= 0 && r.game < (int)app.games.size()) {
+    snprintf(gobuf, sizeof gobuf, T("Ir para %s", "Go to %s"), app.games[(size_t)r.game].short_name.c_str());
+    go = gobuf;
+  }
+  if (Callout(kind, title, r.detail, mono, go)) select(r.game);
+}
+
+void View::sec_path(Game &g, bool step) {
+  const Theme &t = theme();
+  if (step) {
+    sec_line();
+    SectionTitle(2, T("Onde guardar configurações e saves", "Where to keep settings and saves"));
+    Gap(12);
+  } else {
+    Para(T("Onde guardar configurações e saves", "Where to keep settings and saves"), 14, t.fg, g_bold);
+    Gap(8);
+  }
   bool block = g.g->soon || g.build == Build::Building;
   bool def = !g.custom;
   if (Check(T("Caminho padrão", "Default location"), &def, block)) app.set_custom(g.idx, !def);
@@ -758,10 +785,15 @@ void View::sec_path(Game &g) {
   Gap(13);
 }
 
-void View::sec_shortcuts(Game &g) {
-  sec_line();
-  SectionTitle(3, T("Atalhos", "Shortcuts"));
-  Gap(12);
+void View::sec_shortcuts(Game &g, bool step) {
+  if (step) {
+    sec_line();
+    SectionTitle(3, T("Atalhos", "Shortcuts"));
+    Gap(12);
+  } else {
+    Para(T("Atalhos", "Shortcuts"), 14, theme().fg, g_bold);
+    Gap(8);
+  }
   bool block = g.g->soon || g.build == Build::Building;
 #ifdef _WIN32
   const char *menu_label = T("Criar atalho no menu Iniciar", "Create a Start menu shortcut");
@@ -780,23 +812,260 @@ void View::sec_shortcuts(Game &g) {
   Gap(13);
 }
 
-// o passo 4 dos jogos de DS de geração 4: o cartucho de GBA do slot 2 (Pal Park) e o envio de Pokémon a um jogo de geração 5 pelo Poké Transfer (o jogo de geração 4 ENVIA os Pokémon; só no Download Play é ele quem recebe o programa, daí o nome do argumento --receber-download)
+// o ícone de um jogo (o mesmo PNG da lista), arredondado, em `sz` px do layout
+void View::game_icon(ImDrawList *dl, const std::string &key, ImVec2 a, float sz) {
+  const Theme &t = theme();
+  ImVec2 b(a.x + sz, a.y + sz);
+  size_t pn = 0;
+  const uint8_t *png = app.icon_png(key.c_str(), &pn);
+  ImTextureID id = png ? tex.get(key, png, pn, sz * ImGui::GetIO().DisplayFramebufferScale.x, false) : 0;
+  if (id) dl->AddImageRounded(ImTextureRef(id), a, b, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, sz * 0.22f);
+  else dl->AddRectFilled(a, b, t.line, sz * 0.22f);
+}
+
+// um campo que mostra o jogo escolhido (com o ícone) e abre, ao clicar, a lista de opções num menu; opts[0] costuma ser "Nenhum" (chave vazia)
+int View::GameField(const char *id, const std::string &cur, const std::vector<std::pair<std::string, std::string>> &opts, float w) {
+  const Theme &t = theme();
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+  float h = S(38);
+  ImGui::PushID(id);
+  ImVec2 p = ImGui::GetCursorScreenPos();
+  bool off = opts.size() <= 1 && cur.empty();  // só "Nenhum" para escolher: o campo fica apagado e não abre
+  bool clicked = ImGui::InvisibleButton("##campo", ImVec2(w, h), ImGuiButtonFlags_EnableNav) && !off;
+  track(id);
+  bool hov = ImGui::IsItemHovered() && !off, foc = Focused();
+  float al = off ? 0.55f : 1.0f;
+  if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+  ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+  std::string label;
+  for (const auto &o : opts) if (o.first == cur) label = o.second;
+  if (label.empty() && !opts.empty()) label = opts[0].second;
+  dl->AddRectFilled(a, b, with_alpha(hov ? t.inset : t.panel, al), S(8));
+  dl->AddRect(a, b, with_alpha(t.line_strong, al), S(8), 0, S(1));
+  float x = a.x + S(10), cy = (a.y + b.y) * 0.5f;
+  if (!cur.empty()) {
+    game_icon(dl, cur, ImVec2(x, cy - S(12)), S(24));
+    x += S(24) + S(9);
+  } else x += S(2);
+  std::string shown = ellipsize(cur.empty() ? g_font : g_font, 14, label, b.x - S(36) - x);
+  dl->AddText(g_font, F(14), ImVec2(x, cy - F(14) * 0.5f - F(14) * 0.07f), with_alpha(cur.empty() ? t.muted : t.fg, al), shown.c_str());
+  draw_icon(dl, Icon::ChevronDown, ImVec2(b.x - S(18), cy), S(14), with_alpha(t.muted, al));
+  if (foc) dl->AddRect(ImVec2(a.x - S(2), a.y - S(2)), ImVec2(b.x + S(2), b.y + S(2)), t.accent_text, S(10), 0, S(2));
+  char pid[160];
+  snprintf(pid, sizeof pid, "##lista_%s", id);
+  if (clicked) ImGui::OpenPopup(pid);
+  int chosen = -1;
+  float pw = std::max(w, S(240));
+  ImGui::SetNextWindowPos(ImVec2(a.x, b.y + S(4)));
+  ImGui::SetNextWindowSizeConstraints(ImVec2(pw, 0), ImVec2(pw, FLT_MAX));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(S(6), S(6)));
+  ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, S(10));
+  ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, S(1));
+  ImGui::PushStyleColor(ImGuiCol_PopupBg, col4(t.panel));
+  ImGui::PushStyleColor(ImGuiCol_Border, col4(t.line_strong));
+  if (ImGui::BeginPopup(pid)) {
+    ImDrawList *pd = ImGui::GetWindowDrawList();
+    for (size_t i = 0; i < opts.size(); i++) {
+      ImGui::PushID((int)i);
+      float rh = S(40), rw = ImGui::GetContentRegionAvail().x;
+      bool pick = ImGui::InvisibleButton("##op", ImVec2(rw, rh), ImGuiButtonFlags_EnableNav);
+      track(std::string(id) + ":" + (opts[i].first.empty() ? std::string("nenhum") : opts[i].first));
+      bool oh = ImGui::IsItemHovered(), is = opts[i].first == cur, of = Focused();
+      if (oh) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+      ImVec2 ra = ImGui::GetItemRectMin(), rb = ImGui::GetItemRectMax();
+      if (oh || is || of) pd->AddRectFilled(ra, rb, is ? mix(t.panel, t.accent, 0.07f) : t.inset, S(7));
+      float ox = ra.x + S(8), oy = (ra.y + rb.y) * 0.5f;
+      if (!opts[i].first.empty()) {
+        game_icon(pd, opts[i].first, ImVec2(ox, oy - S(13)), S(26));
+        ox += S(26) + S(10);
+      } else ox += S(2);
+      pd->AddText(g_font, F(14), ImVec2(ox, oy - F(14) * 0.5f - F(14) * 0.07f), opts[i].first.empty() ? t.muted : t.fg, opts[i].second.c_str());
+      if (is) draw_icon(pd, Icon::Check, ImVec2(rb.x - S(18), oy), S(15), t.accent_text);
+      if (pick) { chosen = (int)i; ImGui::CloseCurrentPopup(); }
+      ImGui::PopID();
+    }
+    ImGui::EndPopup();
+  }
+  ImGui::PopStyleColor(2);
+  ImGui::PopStyleVar(3);
+  ImGui::PopID();
+  return chosen;
+}
+
+// ---------------------------------------------------------------- o painel de um jogo pronto
+
+// a ROM e a pasta dos saves: o que se confere de relance (o resto da configuração fica na seção "Configuração do jogo")
+void View::sec_summary(Game &g) {
+  const Theme &t = theme();
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+  float W = ImGui::GetContentRegionAvail().x;
+  int gi = g.idx;
+  std::string fname;
+  if (g.has_rom) {
+    fname = g.rom_path;
+    size_t k = fname.find_last_of("/\\");
+    if (k != std::string::npos) fname = fname.substr(k + 1);
+  } else fname = T("ROM dentro do executável", "ROM inside the executable");
+  std::string saves = g.built && !g.built_saves_dir.empty() ? g.built_saves_dir : g.saves_dir;
+  BtnOpt rb, eb;
+  rb.small = eb.small = true;
+  eb.has_icon = true;
+  eb.icon = Icon::Explore;
+  const char *rl = T("Trocar ROM…", "Change ROM…"), *el = T("Explorar arquivos", "Explore files");
+  float rw = btn_width(rl, rb), ew = btn_width(el, eb);
+  float bh = line_h(13) + S(5) * 2 + S(2), rowh = bh + S(18), px = S(12), icon = S(22), labw = S(58);
+  ImVec2 p = ImGui::GetCursorScreenPos(), q(p.x + W, p.y + rowh * 2);
+  ImGui::Dummy(ImVec2(W, rowh * 2));
+  dl->AddRectFilled(p, q, t.inset, S(10));
+  dl->AddRect(p, q, t.line, S(10), 0, S(1));
+  hline(dl, p.x + px, q.x - px, p.y + rowh, t.line);
+  for (int r = 0; r < 2; r++) {
+    float y0 = p.y + (float)r * rowh, cy = y0 + rowh * 0.5f;
+    draw_icon(dl, r == 0 ? Icon::File : Icon::Folder, ImVec2(p.x + px + icon * 0.5f, cy), icon, t.muted);
+    float lx = p.x + px + icon + S(10);
+    dl->AddText(g_bold, F(13), ImVec2(lx, cy - F(13) * 0.5f - F(13) * 0.07f), t.muted, r == 0 ? "ROM" : "Saves");
+    float bw = r == 0 ? rw : ew, bx = q.x - px - bw;
+    float vx = lx + labw, avail = bx - S(12) - vx;
+    std::string v = ellipsize(g_font, 14, r == 0 ? fname : saves, std::max(S(40), avail));
+    dl->AddText(g_font, F(14), ImVec2(vx, cy - F(14) * 0.5f - F(14) * 0.07f), t.fg, v.c_str());
+    ImGui::SetCursorScreenPos(ImVec2(bx, cy - bh * 0.5f));
+    if (r == 0) { if (Btn(rl, rb)) ask_rom(); }
+    else if (Btn(el, eb)) app.explore(gi);
+  }
+  ImGui::SetCursorScreenPos(ImVec2(p.x, q.y));
+  ImGui::Dummy(ImVec2(W, 0));
+  Gap(10);
+  if (g.has_rom && !g.val && g.rom.verdict != PKN_ROM_VERIFIED) {  // uma ROM com aviso continua avisando, mesmo com a build pronta
+    rom_verdict(g);
+    Gap(10);
+  }
+}
+
+// o resumo do grupo: "Platinum 2 · HeartGold 1 · Platinum 3" (jogo e perfil de cada janela)
+static std::string group_summary(App &app, const Game &g) {
+  if (app.group_count(g) == 1) return T("nenhuma janela extra", "no extra windows");
+  std::string s = g.short_name + " " + std::to_string(g.profile);
+  for (int k = 0; k < 3; k++) {
+    int bi = g.grupo[k].key.empty() ? -1 : app.find(g.grupo[k].key.c_str());
+    if (bi < 0 || !app.games[(size_t)bi].built) continue;
+    s += " · " + app.games[(size_t)bi].short_name + " " + std::to_string(app.group_profile(g, k));
+  }
+  return s;
+}
+
+// o grupo de 2 a 4 janelas: a janela 1 é este jogo no perfil escolhido embaixo; cada uma das outras (até 3) é um jogo da mesma geração (pode ser este mesmo) e o perfil dele
+void View::sec_group(Game &g) {
+  const Theme &t = theme();
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+  int gi = g.idx;
+  hline(dl, ImGui::GetCursorScreenPos().x, ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x, ImGui::GetCursorScreenPos().y, t.line);
+  Gap(6);
+  bool open = section_open(gi, SecGroup);
+  std::string sum = group_summary(app, g);
+  float y0 = ImGui::GetCursorPosY();
+  if (SectionToggle("sec:grupo", T("Jogar em grupo", "Play in a group"), sum.c_str(), open)) { open_section(gi, SecGroup, !open); open = !open; if (open) scroll_to_sec = SecGroup; }
+  if (scroll_to_sec == SecGroup) { ImGui::SetScrollY(std::max(0.0f, y0 - S(12))); scroll_to_sec = -1; }
+  if (!open) return;
+  Gap(4);
+  Hint(T("Até 4 janelas ligadas pelo sem fio local. Cada janela é um jogo da mesma geração e um perfil; dá para repetir o mesmo jogo em outro perfil.", "Up to 4 windows linked by local wireless. Each window is a game of the same generation and a profile; you can repeat the same game in another profile."));
+  Gap(10);
+  float W = ImGui::GetContentRegionAvail().x, labw = S(70), gapx = S(10), chipw = S(4 * 46 + 3 * 6);
+  bool wide = W >= labw + S(180) + gapx + chipw + gapx;
+  std::vector<int> ch = app.group_choices(g);
+  std::vector<std::pair<std::string, std::string>> opts{{std::string(), T("Nenhum", "None")}};
+  for (int c : ch) {
+    const Game &o = app.games[(size_t)c];
+    opts.push_back({o.g->key, o.short_name + (c == gi ? std::string(" (") + T("este jogo", "this game") + ")" : std::string())});
+  }
+  for (int k = -1; k < 3; k++) {  // k = -1: a janela deste jogo; 0 a 2: as extras
+    char lab[40];
+    snprintf(lab, sizeof lab, T("Janela %d", "Window %d"), k + 2);
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float fh = S(38), fw = wide ? W - labw - gapx - chipw - gapx : W - labw;
+    dl->AddText(g_bold, F(14), ImVec2(p.x, p.y + (fh - F(14)) * 0.5f - F(14) * 0.07f), k < 0 ? t.muted : t.fg, lab);
+    ImGui::SetCursorScreenPos(ImVec2(p.x + labw, p.y));
+    if (k < 0) {  // este jogo: o perfil se escolhe nas abas de baixo
+      ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + fw, a.y + fh);
+      ImGui::Dummy(ImVec2(fw, fh));
+      dl->AddRectFilled(a, b, t.inset, S(8));
+      dl->AddRect(a, b, t.line, S(8), 0, S(1));
+      game_icon(dl, g.g->key, ImVec2(a.x + S(10), a.y + (fh - S(24)) * 0.5f), S(24));
+      std::string nm = ellipsize(g_font, 14, g.short_name + " (" + T("este jogo", "this game") + ")", fw - S(10 + 24 + 9 + 10));
+      dl->AddText(g_font, F(14), ImVec2(a.x + S(10 + 24 + 9), a.y + (fh - F(14)) * 0.5f - F(14) * 0.07f), t.fg, nm.c_str());
+      char pr[80];
+      snprintf(pr, sizeof pr, T("Perfil %d (escolhido embaixo)", "Profile %d (chosen below)"), g.profile);
+      float cx = wide ? b.x + gapx : a.x;
+      float cy = wide ? a.y : b.y + S(6);
+      if (!wide) { ImGui::SetCursorScreenPos(ImVec2(a.x, cy)); ImGui::Dummy(ImVec2(W - labw, line_h(13))); }
+      dl->AddText(g_font, F(13), ImVec2(cx, cy + (wide ? (fh - F(13)) * 0.5f : 0)), t.muted, pr);
+      ImGui::SetCursorScreenPos(ImVec2(p.x, wide ? p.y + fh : cy + line_h(13)));
+      ImGui::Dummy(ImVec2(0, 0));
+      Gap(10);
+      continue;
+    }
+    char fid[40];
+    snprintf(fid, sizeof fid, "grupo:janela%d", k + 2);
+    const std::string &cur = g.grupo[k].key;
+    int pick = GameField(fid, cur, opts, fw);
+    if (pick >= 0) app.set_group_game(gi, k, opts[(size_t)pick].first);
+    int bi = g.grupo[k].key.empty() ? -1 : app.find(g.grupo[k].key.c_str());
+    if (bi >= 0) {
+      Game &b = app.games[(size_t)bi];
+      bool off[4], saved[4];
+      static char tipb[4][96];
+      const char *tip[4];
+      for (int n = 1; n <= 4; n++) {
+        bool taken = app.group_profile_taken(g, k, g.grupo[k].key, n), opn = b.prof[n - 1].open;
+        off[n - 1] = taken || opn;
+        saved[n - 1] = b.prof[n - 1].exists;
+        snprintf(tipb[n - 1], sizeof tipb[0], "%s", taken ? T("Já está em outra janela do grupo", "Already in another window of the group") : opn ? T("Aberto agora em outra janela", "Open now in another window") : b.prof[n - 1].exists ? T("Perfil com save", "Profile with a save") : T("Perfil vazio: começa um jogo novo", "Empty profile: starts a new game"));
+        tip[n - 1] = tipb[n - 1];
+      }
+      float cy;
+      if (wide) { ImGui::SetCursorScreenPos(ImVec2(p.x + W - chipw, p.y + (fh - S(36)) * 0.5f)); cy = p.y + fh; }
+      else { ImGui::SetCursorScreenPos(ImVec2(p.x + labw, p.y + fh + S(6))); cy = p.y + fh + S(6) + S(36); }
+      int hit = ProfileChips(fid, app.group_profile(g, k), off, saved, tip);
+      if (hit) app.set_group_profile(gi, k, hit);
+      ImGui::SetCursorScreenPos(ImVec2(p.x, cy));
+    } else ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + fh));
+    ImGui::Dummy(ImVec2(0, 0));
+    Gap(10);
+  }
+  int kind = 0;
+  std::string note = app.group_note(g, &kind);
+  Hint(note.c_str(), kind ? kind_color(kind) : 0);
+  Gap(8);
+  BtnOpt pb;
+  pb.small = true;
+  pb.has_icon = true;
+  pb.icon = Icon::Group;
+  pb.disabled = g.build != Build::Ready || app.group_count(g) < 2 || app.group_conflict(g);
+  if (Btn(T("Jogar em grupo", "Play in a group"), pb)) app.play_group(gi, g.profile);
+  Gap(10);
+}
+
+// os jogos de DS de geração 4: o cartucho de GBA do slot 2 (Pal Park) e o envio de Pokémon a um jogo de geração 5 pelo Poké Transfer (o jogo de geração 4 ENVIA os Pokémon; só no Download Play é ele quem recebe o programa, daí o nome do argumento --receber-download)
 void View::sec_connect(Game &g) {
   const Theme &t = theme();
-  sec_line();
-  SectionTitle(4, T("Com outro jogo (opcional)", "With another game (optional)"));
-  Gap(12);
+  ImDrawList *dl = ImGui::GetWindowDrawList();
   int gi = g.idx;
+  hline(dl, ImGui::GetCursorScreenPos().x, ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x, ImGui::GetCursorScreenPos().y, t.line);
+  Gap(6);
+  bool open = section_open(gi, SecConnect);
+  std::string cart = T("sem cartucho", "no cartridge");
+  if (!g.slot2.empty()) { int bi = app.find(g.slot2.c_str()); if (bi >= 0) cart = std::string(T("cartucho: ", "cartridge: ")) + app.games[(size_t)bi].short_name; }
+  float y0 = ImGui::GetCursorPosY();
+  if (SectionToggle("sec:conexao", T("Pal Park e Poké Transfer", "Pal Park and Poké Transfer"), cart.c_str(), open)) { open_section(gi, SecConnect, !open); open = !open; if (open) scroll_to_sec = SecConnect; }
+  if (scroll_to_sec == SecConnect) { ImGui::SetScrollY(std::max(0.0f, y0 - S(12))); scroll_to_sec = -1; }
+  if (!open) return;
+  Gap(8);
   Para(T("Cartucho de GBA no slot 2 (Pal Park)", "GBA cartridge in slot 2 (Pal Park)"), 14, t.fg, g_bold);
   Gap(6);
-  std::vector<int> ch = app.gba_choices();
-  std::string cur = T("Nenhum", "None");
-  if (!g.slot2.empty()) { int bi = app.find(g.slot2.c_str()); if (bi >= 0) cur = app.games[(size_t)bi].short_name; }
-  std::string lab = "< " + cur + " >";
-  BtnOpt sm;
-  sm.small = true;
-  sm.disabled = ch.empty() && g.slot2.empty();
-  if (Btn(lab.c_str(), sm)) app.cycle_slot2(gi, 1);
+  std::vector<std::pair<std::string, std::string>> opts{{std::string(), T("Nenhum", "None")}};
+  for (int c : app.gba_choices()) opts.push_back({app.games[(size_t)c].g->key, app.games[(size_t)c].short_name});
+  float W = ImGui::GetContentRegionAvail().x;
+  int pick = GameField("cartucho", g.slot2, opts, std::min(W, S(340)));
+  if (pick >= 0) app.set_slot2(gi, opts[(size_t)pick].first);
   int kind = 0;
   std::string note = app.slot2_note(g, &kind);
   Gap(6);
@@ -808,43 +1077,51 @@ void View::sec_connect(Game &g) {
   rb.small = true;
   rb.disabled = g.build != Build::Ready;
   if (Btn(T("Enviar pelo Poké Transfer", "Send via Poké Transfer"), rb)) app.play_receive(gi, g.profile);
-  Gap(6);
-  Hint(g.build == Build::Ready
-           ? T("Primeiro, no jogo de geração 5 (Black, White, Black 2 ou White 2): abra o menu (Esc), ligue o Sem fio local e fale com o cientista no Laboratório do Poké Transfer até a tela do Download Play. Depois clique aqui: este jogo abre no perfil escolhido abaixo, com o sem fio local ligado, e em vez de rodar o jogo baixa o programa do Poké Transfer e o roda com o seu save. Você escolhe até seis Pokémon da caixa e joga o minijogo; os capturados saem do save deste jogo e vão para o de geração 5.",
-              "First, in the generation 5 game (Black, White, Black 2 or White 2): open the menu (Esc), turn on Local wireless and talk to the scientist in the Poké Transfer Lab until the Download Play screen. Then click here: this game opens in the profile chosen below, with local wireless on, and instead of running the game it downloads the Poké Transfer program and runs it with your save. You pick up to six Pokémon from the box and play the minigame; the ones caught leave this game's save and go to the generation 5 one.")
-           : T("Disponível depois de criar a build.", "Available once the build is created."));
-  Gap(13);
+  ImGui::SameLine(0, S(16));
+  bool how = section_open(gi, SecHow);
+  if (LinkBtn(how ? T("Ocultar como funciona", "Hide how it works") : T("Como funciona", "How it works"))) open_section(gi, SecHow, !how), how = !how;
+  if (how) {
+    Gap(6);
+    Para(T("1. No jogo de geração 5 (Black, White, Black 2 ou White 2): abra o menu (Esc), ligue o Sem fio local e fale com o cientista no Laboratório do Poké Transfer até a tela do Download Play.",
+           "1. In the generation 5 game (Black, White, Black 2 or White 2): open the menu (Esc), turn on Local wireless and talk to the scientist in the Poké Transfer Lab until the Download Play screen."), 13, t.muted);
+    Gap(4);
+    Para(T("2. Aqui, clique em “Enviar pelo Poké Transfer”: este jogo abre no perfil escolhido embaixo, com o sem fio local ligado, e em vez de rodar o jogo baixa o programa do Poké Transfer e o roda com o seu save.",
+           "2. Here, click “Send via Poké Transfer”: this game opens in the profile chosen below, with local wireless on, and instead of running the game it downloads the Poké Transfer program and runs it with your save."), 13, t.muted);
+    Gap(4);
+    Para(T("3. Escolha até seis Pokémon da caixa e jogue o minijogo; os capturados saem do save deste jogo e vão para o de geração 5.",
+           "3. Pick up to six Pokémon from the box and play the minigame; the ones caught leave this game's save and go to the generation 5 one."), 13, t.muted);
+  }
+  if (g.build != Build::Ready) { Gap(6); Hint(T("Disponível depois de criar a build.", "Available once the build is created.")); }
+  Gap(10);
 }
 
-// o passo de jogar em grupo (2 a 4 janelas) dos jogos de DS: até 3 outros jogos da mesma geração, cada um no perfil escolhido nele
-void View::sec_group(Game &g) {
+// a configuração do jogo pronto: onde guardar, atalhos e a build (recriar, remover)
+void View::sec_config(Game &g) {
   const Theme &t = theme();
-  sec_line();
-  SectionTitle(app.supports_gba_slot(g) ? 5 : 4, T("Jogar em grupo (2 a 4 janelas, opcional)", "Play in a group (2 to 4 windows, optional)"));
-  Gap(12);
+  ImDrawList *dl = ImGui::GetWindowDrawList();
   int gi = g.idx;
-  std::vector<int> ch = app.group_choices(g);
-  for (int k = 0; k < 3; k++) {
-    std::string cur = T("Nenhum", "None");
-    if (!g.grupo[k].empty()) { int bi = app.find(g.grupo[k].c_str()); if (bi >= 0) cur = app.games[(size_t)bi].short_name; }
-    std::string lab = std::to_string(k + 2) + T("ª janela: < ", ": < ") + cur + " >";
-    BtnOpt sm;
-    sm.small = true;
-    sm.disabled = ch.empty() && g.grupo[k].empty();
-    if (Btn(lab.c_str(), sm)) app.cycle_group(gi, k, 1);
-    Gap(4);
-  }
-  int kind = 0;
-  std::string note = app.group_note(g, &kind);
+  hline(dl, ImGui::GetCursorScreenPos().x, ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x, ImGui::GetCursorScreenPos().y, t.line);
   Gap(6);
-  Hint(note.c_str(), kind ? kind_color(kind) : 0);
+  bool open = section_open(gi, SecConfig);
+  std::string sum = g.custom ? T("pasta escolhida", "chosen folder") : T("caminho padrão", "default location");
+  if (g.desk || g.menu) sum += std::string(" · ") + (g.desk && g.menu ? T("2 atalhos", "2 shortcuts") : g.desk ? T("atalho na área de trabalho", "desktop shortcut") : T("atalho no menu", "menu shortcut"));
+  float y0 = ImGui::GetCursorPosY();
+  if (SectionToggle("sec:config", T("Configuração do jogo", "Game settings"), sum.c_str(), open)) { open_section(gi, SecConfig, !open); open = !open; if (open) scroll_to_sec = SecConfig; }
+  if (scroll_to_sec == SecConfig) { ImGui::SetScrollY(std::max(0.0f, y0 - S(12))); scroll_to_sec = -1; }
+  if (!open) return;
   Gap(8);
-  BtnOpt pb;
-  pb.small = true;
-  pb.disabled = g.build != Build::Ready;
-  if (Btn(T("Jogar em grupo", "Play in a group"), pb)) app.play_group(gi, g.profile);
-  Gap(13);
-  (void)t;
+  sec_path(g, false);
+  Gap(4);
+  sec_shortcuts(g, false);
+  Gap(4);
+  Para(T("Build", "Build"), 14, t.fg, g_bold);
+  Gap(8);
+  BtnOpt rb;
+  rb.small = true;
+  if (Btn(T("Recriar build", "Rebuild"), rb)) { if (app.request_build(gi) == App::Req::NeedsDecision) open_dialog(Dlg::Migrate); }
+  ImGui::SameLine(0, S(16));
+  if (LinkBtn(T("Remover…", "Remove…"), true)) { rm_saves = false; rm_text[0] = 0; open_dialog(Dlg::Remove); }
+  Gap(10);
 }
 
 // ---------------------------------------------------------------- a ação fixa do rodapé
@@ -902,9 +1179,10 @@ void View::draw_actions(Game &g) {
     return;
   }
   if (g.build == Build::Ready) {
-    float gap = S(18), tg = S(6);
+    float gap = S(14), tg = S(6);
     BtnOpt jo = big;
     jo.has_icon = true;
+    jo.icon = Icon::Play;
     float bw = btn_width(T("Jogar", "Play"), jo);
     // o texto de cada aba (a do perfil 1 diz também que é a padrão) e a largura que a maior pede: as abas se organizam pelo texto, nunca cortam ou passam da borda
     char l1[4][32], l2[4][64];
@@ -916,14 +1194,12 @@ void View::draw_actions(Game &g) {
       need = std::max(need, std::max(text_w(g_bold, 15, l1[n - 1]), text_w(g_font, 14, l2[n - 1])));
     }
     need += S(26);
-    bool wide = W >= need * 4 + tg * 3 + gap + bw;  // as quatro abas e o Jogar na mesma linha
-    bool stacked = !wide;
-    int cols = (wide || W >= need * 4 + tg * 3) ? 4 : 2;  // abas lado a lado, ou em duas linhas de duas
+    int cols = W >= need * 4 + tg * 3 ? 4 : 2;  // abas lado a lado, ou em duas linhas de duas
+    bool compact = cols == 2;                       // em duas linhas de duas cada aba é uma linha só (o nome e, à direita, o estado): sobra altura para o conteúdo
     int rows = 4 / cols;
-    float tabs_w = wide ? W - bw - gap : W;
-    float tw = (tabs_w - tg * (cols - 1)) / (float)cols;
+    float tw = (W - tg * (cols - 1)) / (float)cols;
     ImVec2 p0 = ImGui::GetCursorScreenPos();
-    float th = line_h(15) + line_h(14) + S(16) + S(2);
+    float th = compact ? line_h(15) + S(16) : line_h(15) + line_h(14) + S(16) + S(2);
     for (int n = 1; n <= 4; n++) {
       const PknProfileInfo &pi = g.prof[n - 1];
       int col = (n - 1) % cols, row = (n - 1) / cols;
@@ -940,15 +1216,23 @@ void View::draw_actions(Game &g) {
       float al = pi.open ? 0.55f : 1.0f;
       dl->AddRectFilled(a, b, with_alpha(bg, al), S(9));
       dl->AddRect(a, b, with_alpha(sel ? t.accent : t.line_strong, al), S(9), 0, sel ? S(2) : S(1));
-      dl->AddText(g_bold, F(15), ImVec2(a.x + S(13), a.y + S(8)), with_alpha(t.fg, al), l1[n - 1]);
-      dl->AddText(g_font, F(14), ImVec2(a.x + S(13), a.y + S(8) + line_h(15)), with_alpha(t.faint, al), l2[n - 1]);
+      if (compact) {
+        float lw = text_w(g_bold, 15, l1[n - 1]);
+        dl->AddText(g_bold, F(15), ImVec2(a.x + S(13), a.y + S(8)), with_alpha(t.fg, al), l1[n - 1]);
+        std::string st = ellipsize(g_font, 14, l2[n - 1], std::max(S(30), tw - S(13) * 2 - lw - S(10)));
+        dl->AddText(g_font, F(14), ImVec2(b.x - S(13) - text_w(g_font, 14, st.c_str()), a.y + S(8) + (line_h(15) - line_h(14)) * 0.5f), with_alpha(t.faint, al), st.c_str());
+      } else {
+        dl->AddText(g_bold, F(15), ImVec2(a.x + S(13), a.y + S(8)), with_alpha(t.fg, al), l1[n - 1]);
+        dl->AddText(g_font, F(14), ImVec2(a.x + S(13), a.y + S(8) + line_h(15)), with_alpha(t.faint, al), l2[n - 1]);
+      }
       if (Focused()) dl->AddRect(ImVec2(a.x - S(2), a.y - S(2)), ImVec2(b.x + S(2), b.y + S(2)), t.accent_text, S(11), 0, S(2));
       ImGui::PopID();
       if (clicked) app.set_profile(gi, n);
     }
-    ImGui::SetCursorScreenPos(ImVec2(p0.x, p0.y + rows * th + (rows - 1) * tg));
-    Gap(10);
-    // linha de baixo: o resumo do save, os links e o Jogar
+    ImGui::SetCursorScreenPos(ImVec2(p0.x, p0.y));
+    ImGui::Dummy(ImVec2(W, rows * th + (rows - 1) * tg));
+    Gap(12);
+    // linha de baixo: o resumo do save, à esquerda, e as ações, à direita (o Jogar e, com um grupo montado, o botão do grupo)
     char ps[200];
     const PknProfileInfo &pf = g.prof[g.profile - 1];
     if (pf.exists) {
@@ -956,30 +1240,40 @@ void View::draw_actions(Game &g) {
       pkn_fmt_bytes(pf.size, sz, sizeof sz);
       snprintf(ps, sizeof ps, T("Perfil %d · save de %s (%s)", "Profile %d · save from %s (%s)"), g.profile, fmt_time(pf.mtime).c_str(), sz);
     } else snprintf(ps, sizeof ps, T("Perfil %d · sem save: começa um jogo novo", "Profile %d · no save: starts a new game"), g.profile);
-    BtnOpt play = big;
-    play.has_icon = true;
-    play.icon = Icon::Play;
-    float lw1 = text_w(g_font, 13, T("Recriar build", "Rebuild")) + S(4), lw2 = text_w(g_font, 13, T("Remover…", "Remove…")) + S(4);
-    if (!stacked) {
-      ImVec2 p = ImGui::GetCursorScreenPos();
-      float lx = p0.x + W - lw1 - S(16) - lw2;
-      Para(ps, 13, t.muted);
-      float yb = ImGui::GetCursorScreenPos().y;
-      ImGui::SetCursorScreenPos(ImVec2(p0.x + W - bw, p0.y));
+    BtnOpt play = jo;
+    int ngr = app.supports_group(g) ? app.group_count(g) : 1;
+    char glab[80];
+    snprintf(glab, sizeof glab, T("Em grupo · %d janelas", "Group · %d windows"), ngr);
+    BtnOpt gbo;
+    gbo.has_icon = true;
+    gbo.icon = Icon::Group;
+    gbo.disabled = app.group_conflict(g);
+    float gw = ngr > 1 ? btn_width(glab, gbo) : 0;
+    float bh = line_h(16) + S(12) * 2 + S(2), gh = line_h(14) + S(8) * 2 + S(2);
+    float btns = bw + (ngr > 1 ? gw + gap : 0);
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    if (W >= btns + gap + S(190)) {  // lado a lado
+      float th2 = text_h(g_font, 13, ps, W - btns - gap);
+      text_draw(dl, g_font, 13, ImVec2(p.x, p.y + (bh - th2) * 0.5f), t.muted, ps, W - btns - gap);
+      float x = p.x + W - btns;
+      if (ngr > 1) {
+        ImGui::SetCursorScreenPos(ImVec2(x, p.y + (bh - gh) * 0.5f));
+        if (Btn(glab, gbo)) app.play_group(gi, g.profile);
+        x += gw + gap;
+      }
+      ImGui::SetCursorScreenPos(ImVec2(x, p.y));
       if (Btn(T("Jogar", "Play"), play)) app.play(gi, g.profile);
-      ImGui::SetCursorScreenPos(ImVec2(lx, p.y - S(4)));
-      if (LinkBtn(T("Recriar build", "Rebuild"))) { if (app.request_build(gi) == App::Req::NeedsDecision) open_dialog(Dlg::Migrate); }
-      ImGui::SameLine(0, S(16));
-      if (LinkBtn(T("Remover…", "Remove…"), true)) { rm_saves = false; rm_text[0] = 0; open_dialog(Dlg::Remove); }
-      ImGui::SetCursorScreenPos(ImVec2(p0.x, std::max(yb, p0.y + th + S(10) + line_h(14))));
-    } else {
+      ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + bh));
+      ImGui::Dummy(ImVec2(W, 0));
+    } else {  // janela estreita: o resumo e, embaixo, os botões
       Para(ps, 13, t.muted);
       Gap(10);
       if (Btn(T("Jogar", "Play"), play)) app.play(gi, g.profile);
-      ImGui::SameLine(0, S(18));
-      if (LinkBtn(T("Recriar build", "Rebuild"))) { if (app.request_build(gi) == App::Req::NeedsDecision) open_dialog(Dlg::Migrate); }
-      ImGui::SameLine(0, S(16));
-      if (LinkBtn(T("Remover…", "Remove…"), true)) { rm_saves = false; rm_text[0] = 0; open_dialog(Dlg::Remove); }
+      if (ngr > 1) {
+        if (W >= bw + gw + gap) ImGui::SameLine(0, gap);
+        else Gap(8);
+        if (Btn(glab, gbo)) app.play_group(gi, g.profile);
+      }
     }
     if (!g.play_msg.empty()) { Gap(8); Para(g.play_msg.c_str(), 13, t.bad); }
     return;

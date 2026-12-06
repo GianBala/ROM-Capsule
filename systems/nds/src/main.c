@@ -81,6 +81,7 @@ static bool g_link_want;    /* o que o menu/arquivo pedem (vale quando g_link_cl
 static char g_link_sock[108];
 static int g_link_peers = 1; /* --link-peers N: quantas outras janelas esperar no modo sem janela antes do primeiro quadro (padrão 1; o grupo vai a 3) */
 static bool g_dl_receive;   /* --receber-download: esta janela é o outro aparelho do Poké Transfer: em vez de rodar o jogo, faz o papel do Download Play (dlplay.c) e depois roda o programa baixado */
+static int g_group_i = -1, g_group_n; /* --grupo I/N: esta é a janela I (0 a N-1 aqui; 1 a N na linha de comando) de um grupo de N janelas lado a lado (o launcher passa); 0 = janela solta */
 static const char *g_slot2_rom, *g_slot2_sav; /* --slot2 e --slot2-save: o cartucho de GBA do slot 2 (Pal Park) e o save dele */
 static uint64_t g_slot2_off, g_slot2_size;    /* --slot2-offset e --slot2-size: a ROM do GBA é essa faixa do arquivo (o executável do jogo de GBA com a ROM embutida) */
 static void link_setup(NDS *g) { nds_group_init(g, g_dl_receive ? "nds5" : GAME_GEN, GAME_NAME, GAME_LINK_WINDOW, g_link_sock, g_link_cli >= 0 ? g_link_cli == 1 : g_link_want); } /* quem recebe o Poké Transfer procura o distribuidor, que é de geração 5: o ponto de encontro dele (nds5) */
@@ -611,6 +612,34 @@ static unsigned wl_tlo[WL_TRACE_MAX]; /* campainhas perdidas no quadro */
 static unsigned long long wl_s0, wl_l0, wl_to0, wl_su0, wl_lo0;
 #define WL_NOW() SDL_GetPerformanceCounter()
 #endif
+/* --grupo I/N: põe esta janela no lugar dela na grade do grupo, na tela onde está o mouse (quem acabou de clicar em Jogar), dentro da área útil (sem a barra de tarefas): todas do mesmo tamanho, em simetria,
+ * inteiras, num tamanho intermediário (GROUP_WINDOW_PCT do maior que cabe, com folga em volta) e com a proporção exata do jogo (sem faixa preta: a imagem as preenche, mesmo que a escala das configurações seja a inteira). A conta é a de layout.c (group_cell e
+ * group_window, testadas sem janela); aqui só se medem as bordas da janela e a tela. Vale a disposição das telas das configurações; o tamanho vem da grade, então --scale não conta. */
+#ifdef _WIN32
+enum { GROUP_GAP = 0 };  /* o Windows já deixa cerca de 14 pixels invisíveis entre duas janelas coladas (as bordas de redimensionar) */
+#else
+enum { GROUP_GAP = 6 };
+#endif
+static void group_place(SDL_Window *win, const Settings *cfg) {
+  int mx = 0, my = 0, disp = 0;
+  SDL_GetGlobalMouseState(&mx, &my);
+  for (int d = 0, nd = SDL_GetNumVideoDisplays(); d < nd; d++) {
+    SDL_Rect b;
+    if (SDL_GetDisplayBounds(d, &b) == 0 && mx >= b.x && mx < b.x + b.w && my >= b.y && my < b.y + b.h) { disp = d; break; }
+  }
+  SDL_Rect u;
+  if (SDL_GetDisplayUsableBounds(disp, &u) != 0 || u.w < 1 || u.h < 1) return;
+  int bt = 0, bl = 0, bb = 0, br = 0;
+  if (SDL_GetWindowBordersSize(win, &bt, &bl, &bb, &br) != 0) { bt = 31; bl = br = bb = 8; } /* o sistema não diz (Wayland, alguns X11): um palpite de borda comum, melhor que janelas sobrepostas */
+  int lw, lh, mw, mh;
+  layout_logical(cfg->layout, cfg->swap, &lw, &lh);
+  layout_min_window(cfg->layout, cfg->swap, &mw, &mh);
+  Rect cell = group_cell((Rect){u.x, u.y, u.w, u.h}, g_group_n, g_group_i, lw, lh, bl + br, bt + bb, GROUP_GAP);
+  Rect w = group_window(cell, lw, lh, bl, bt, br, bb, mw, mh, GROUP_WINDOW_PCT);
+  SDL_SetWindowSize(win, w.w, w.h);
+  SDL_SetWindowPosition(win, w.x, w.y);
+}
+
 static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int max_frames, const char *config_arg) {
   /* ID da janela (antes do SDL_Init, que é quando o SDL lê isso) = pokemon-<jogo>.desktop, para a barra de tarefas achar o ícone */
   SDL_setenv("SDL_VIDEO_WAYLAND_WMCLASS", GAME_ID, 0);
@@ -637,11 +666,12 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
   if (scale <= 0) scale = auto_scale(cfg.layout, cfg.swap);
   int lw, lh;
   layout_logical(cfg.layout, cfg.swap, &lw, &lh);
-  SDL_Window *win = SDL_CreateWindow(window_title(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, lw * scale, lh * scale, SDL_WINDOW_RESIZABLE);
+  SDL_Window *win = SDL_CreateWindow(window_title(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, lw * scale, lh * scale, SDL_WINDOW_RESIZABLE | (g_group_n ? SDL_WINDOW_HIDDEN : 0)); /* no grupo, oculta até estar no lugar: a janela não pula pela tela */
   if (win) {
     int mw, mh;
     layout_min_window(cfg.layout, cfg.swap, &mw, &mh); /* o menu de remapeamento (13 ações) precisa de 342 pixels de altura, e as telas em 1x de 384 (vertical) ou 512 de largura (lado a lado) */
     SDL_SetWindowMinimumSize(win, mw, mh);
+    if (g_group_n) { group_place(win, &cfg); SDL_ShowWindow(win); }
     SDL_Surface *ic = SDL_CreateRGBSurfaceWithFormatFrom((void *)ICON_RGBA, 64, 64, 32, 64 * 4, SDL_PIXELFORMAT_RGBA32);
     if (ic) { SDL_SetWindowIcon(win, ic); SDL_FreeSurface(ic); }
   }
@@ -691,7 +721,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
     int ww, wh, winw, winh;
     SDL_GetRendererOutputSize(ren, &ww, &wh);
     SDL_GetWindowSize(win, &winw, &winh);
-    ScreenRects rect = layout_compute(cfg.layout, cfg.scale, cfg.swap, ww, wh);
+    ScreenRects rect = layout_compute(cfg.layout, g_group_n ? SCALE_FILL : cfg.scale, cfg.swap, ww, wh); /* no grupo a janela tem a proporção exata do jogo e a imagem a preenche (a escala inteira deixaria faixas) */
     double px_per_win_x = winw ? (double)ww / winw : 1.0, px_per_win_y = winh ? (double)wh / winh : 1.0;
     menu_pointer_scale(&menu, px_per_win_x, px_per_win_y);
     if (log_touch) {
@@ -939,6 +969,7 @@ static void usage(void) {
           "--remote DIR (so com --headless): obedece a comandos de DIR/cmd.txt (run N, key BOTAO HOLD, tap X Y HOLD, drag X0 Y0 X1 Y1 QUADROS [PARADA], release, shot ARQ.ppm, save, info, quit) e responde em DIR/out.txt (para dirigir o jogo ao vivo em testes).\n"
           "--slot2 CAMINHO.gba [--slot2-save ARQUIVO] [--slot2-offset N --slot2-size M]: poe um cartucho de GBA no slot 2 (Pal Park); o save e a Flash de 128 KiB (131072 bytes), com trava e gravacao atomica; sem --slot2-save a Flash comeca apagada e nao vai para o disco; --slot2-offset/--slot2-size dizem onde a ROM esta num executavel com ela embutida.\n"
           "--show (so com --headless --remote): abre uma janela so para ver o piloto (desenha todos os quadros no tempo real; POKE_SHOW_SPEED=N muda a velocidade; ignora teclado e mouse).\n"
+          "--grupo I/N: esta e a janela I (1 a N) de um grupo de N janelas (2 a 4) lado a lado: cada uma toma o seu lugar numa grade simetrica da tela, inteira e com a proporcao do jogo (o launcher passa; --scale nao conta).\n"
           "--link / --no-link: liga ou desliga a conexao com outro jogo da mesma geracao (padrao: desligada; ainda sem item no menu); --link-sock CAMINHO: outro ponto de encontro.\n"
           "--vsync / --no-vsync: liga ou desliga o vsync so nesta sessao (padrao: o do menu, Tela e imagem).\n"
           "--speed N|max: roda sempre na velocidade N (0.05 a 1000) ou o mais rapido possivel, so nesta sessao (para medir o turbo).\n"
@@ -987,6 +1018,12 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--show")) g_remote_show = true;
     else if (!strcmp(a, "--link")) g_link_cli = 1;
     else if (!strcmp(a, "--no-link")) g_link_cli = 0;
+    else if (!strcmp(a, "--grupo") && i + 1 < argc) {
+      int gi = 0, gn = 0;
+      if (sscanf(argv[++i], "%d/%d", &gi, &gn) != 2 || gn < 2 || gn > 4 || gi < 1 || gi > gn) { fprintf(stderr, "--grupo espera I/N: a janela I (1 a N) de um grupo de N janelas (2 a 4)\n"); return 2; }
+      g_group_i = gi - 1;
+      g_group_n = gn;
+    }
     else if (!strcmp(a, "--link-sock") && i + 1 < argc) snprintf(g_link_sock, sizeof g_link_sock, "%s", argv[++i]);
     else if (!strcmp(a, "--link-peers") && i + 1 < argc) { g_link_peers = atoi(argv[++i]); if (g_link_peers < 1) g_link_peers = 1; if (g_link_peers > 3) g_link_peers = 3; }
     else if (!strcmp(a, "--slot2") && i + 1 < argc) g_slot2_rom = argv[++i];
@@ -1030,6 +1067,7 @@ int main(int argc, char **argv) {
   if (g_draw_every > 1 && !hl) { fprintf(stderr, "--draw-every so vale com --headless"); fputc(10, stderr); return 2; }
   if (restart_at >= 0 && !hl) { fprintf(stderr, "--restart so vale com --headless"); fputc(10, stderr); return 2; }
   if (restart_at >= 0 && g_link_cli == 1) { fprintf(stderr, "--restart so vale sem --link\n"); return 2; }
+  if (g_group_n && hl) { fprintf(stderr, "--grupo so vale com janela (sem --headless)\n"); return 2; }
   if (g_ndump && !hl) { fprintf(stderr, "--dump so vale com --headless\n"); return 2; }
   if ((g_slot2_sav || g_slot2_off || g_slot2_size) && !g_slot2_rom) { fprintf(stderr, "--slot2-save, --slot2-offset e --slot2-size precisam de --slot2 CAMINHO\n"); return 2; }
   slot2_remember_cli();

@@ -718,6 +718,7 @@ bool App::play_args(int gi, int profile, bool receive, std::vector<std::string> 
   if (note) note->clear();
   args = {"--perfil", std::to_string(profile)};
   if (link && !receive) args.push_back("--link");  // jogar em grupo: o sem fio local ligado
+  if (link && !receive && group_n >= 2 && group_pos >= 0) { args.push_back("--grupo"); args.push_back(std::to_string(group_pos + 1) + "/" + std::to_string(group_n)); }  // o lugar desta janela na grade da tela
   if (receive) {
     if (!supports_gba_slot(g)) { err = T("Só os jogos de geração 4 do DS recebem o Poké Transfer.", "Only generation 4 DS games can receive Poké Transfer."); return false; }
     args.push_back("--link");              // a conexão ligada: o distribuidor (geração 5) a procura
@@ -876,11 +877,16 @@ void App::play_group(int gi, int profile) {
   g.play_msg.clear();
   cart_taken.clear();
   grouping = true;
+  group_n = (int)m.size();
+  group_pos = 0;
   for (auto &x : m) {
     launch(x.first, x.second, false, true);
+    group_pos++;
     if (!games[(size_t)x.first].play_msg.empty()) { g.play_msg = games[(size_t)x.first].play_msg; break; }
   }
   grouping = false;
+  group_pos = -1;
+  group_n = 0;
   cart_taken.clear();
 }
 

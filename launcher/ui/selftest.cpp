@@ -419,6 +419,14 @@ void run_group(const std::string &root) {
   bool todos_link = true;
   for (auto &a : app.group_log) todos_link = todos_link && tem(a, "--link");
   CHECK(todos_link, "todas com o sem fio local ligado (--link)");
+  bool grade = true;
+  for (size_t k = 0; k < app.group_log.size(); k++) {
+    std::string esperado = std::to_string(k + 1) + "/4";
+    bool achou = false;
+    for (size_t j = 0; j + 1 < app.group_log[k].size(); j++) achou = achou || (app.group_log[k][j] == "--grupo" && app.group_log[k][j + 1] == esperado);
+    grade = grade && achou;
+  }
+  CHECK(grade, "cada janela leva o lugar dela na grade da tela: --grupo 1/4, 2/4, 3/4 e 4/4");
   std::vector<std::string> perfis;
   for (auto &a : app.group_log) perfis.push_back(a[1]);
   CHECK(perfis == (std::vector<std::string>{"1", "2", "3", "1"}), "os perfis de cada janela: principal 1, HeartGold 2, Platinum 3, Diamond 1 (%s %s %s %s)", perfis[0].c_str(), perfis[1].c_str(), perfis[2].c_str(), perfis[3].c_str());

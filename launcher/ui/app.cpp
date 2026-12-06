@@ -654,9 +654,16 @@ void App::set_slot2(int gi, const std::string &key) {
   save_state();
 }
 
-void App::set_slot2_profile(int gi, int profile) {
+void App::set_slot2_profile(int gi, int profile) {  // 0 = seguir o perfil escolhido no jogo de GBA; 1 a 4 só com save nesse perfil
   Game &g = games[(size_t)gi];
   if (!supports_gba_slot(g) || g.slot2.empty() || profile < 0 || profile > 4 || g.slot2_profile == profile) return;
+  if (profile > 0) {  // sem save no perfil, o cartucho não tem Pokémon para migrar: não se escolhe
+    int bi = find(g.slot2.c_str());
+    if (bi < 0) return;
+    Game &b = games[(size_t)bi];
+    refresh_profiles(b);
+    if (!b.prof[profile - 1].exists) return;
+  }
   g.slot2_profile = profile;
   save_state();
 }

@@ -269,9 +269,13 @@ void run_gba_slot(const std::string &root) {
   app.set_profile(em, 1);
   // o perfil do cartucho se escolhe à parte: por padrão segue o do Emerald; fixo, não segue mais
   CHECK(gpt.slot2_profile == 0 && app.slot2_profile_of(gpt) == 1, "por padrão o cartucho segue o perfil escolhido no Emerald");
-  app.set_slot2_profile(pt, 3);
   char sav3[2048];
   pkn_profile_save_path(gem.built_saves_dir.c_str(), gem.g->id, 3, sav3, sizeof sav3);
+  app.set_slot2_profile(pt, 3);
+  CHECK(gpt.slot2_profile == 0, "sem save no perfil 3 do Emerald, o cartucho não o escolhe");
+  std::vector<uint8_t> sv3(131072, 0xFF);
+  write_all(sav3, sv3.data(), sv3.size());  // agora o perfil 3 tem save
+  app.set_slot2_profile(pt, 3);
   CHECK(gpt.slot2_profile == 3 && app.slot2_profile_of(gpt) == 3 && app.play_args(pt, 1, false, a, e) && depois_de(a, "--slot2-save") == sav3 && std::string(sav3).find("perfil3") != std::string::npos, "o perfil 3 fixo: %s", depois_de(a, "--slot2-save").c_str());
   app.set_profile(em, 2);
   CHECK(app.slot2_profile_of(gpt) == 3, "com o perfil fixo, trocar o do Emerald não muda o cartucho");
@@ -280,6 +284,7 @@ void run_gba_slot(const std::string &root) {
   CHECK(gpt.slot2_profile == 3, "um perfil fora de 1 a 4 não vale");
   app.set_slot2_profile(pt, 0);
   CHECK(gpt.slot2_profile == 0 && app.slot2_profile_of(gpt) == 1, "0 volta a seguir o perfil do Emerald");
+  pkn_remove(sav3);
   // com o save do Emerald no disco o aviso vira confirmação
   std::vector<uint8_t> sv(131072, 0xFF);
   write_all(sav, sv.data(), sv.size());
@@ -328,6 +333,7 @@ void run_gba_slot(const std::string &root) {
     CHECK(tem(app.last_args, "--slot2") && app.last_note.empty(), "fora do grupo o cartucho volta a ir junto, sem aviso");
   }
   // o estado volta na abertura seguinte do launcher
+  write_all(sav2, sv.data(), sv.size());  // o perfil 2 do Emerald com save, para o cartucho poder escolhê-lo
   app.set_slot2_profile(pt, 2);
   {
     App app2;
@@ -336,6 +342,7 @@ void run_gba_slot(const std::string &root) {
     CHECK(app2.games[(size_t)pt].slot2 == "Emerald" && app2.games[(size_t)pt].built && app2.games[(size_t)pt].slot2_profile == 2, "o cartucho escolhido, com o perfil, fica no launcher.ini");
   }
   app.set_slot2_profile(pt, 0);
+  pkn_remove(sav2);
   // a build do Emerald some: o cartucho escolhido deixa de valer, sem abrir o jogo com ele
   app.remove_build(em, false);
   CHECK(app.gba_choices().empty() && gpt.slot2 == "Emerald", "a escolha fica guardada");
@@ -962,6 +969,19 @@ void run_shots(const std::string &root, const std::string &out) {
         write_all(rom_em, rem.data(), rem.size());
         pick_and_wait(app, em, rom_em);
         CHECK(build_and_wait(app, em), "a build do Emerald para a captura do cartucho");
+        {
+          Game &ge = app.games[(size_t)em];  // o Emerald com save nos perfis 1 e 2 (as abas 3 e 4 ficam apagadas)
+          for (int pf = 1; pf <= 2; pf++) {
+            char spp[2048];
+            pkn_profile_save_path(ge.built_saves_dir.c_str(), ge.g->id, pf, spp, sizeof spp);
+            std::vector<uint8_t> svx(131072, 0xFF);
+            write_all(spp, svx.data(), svx.size());
+          }
+          ge.prof_time = -100;
+          app.poll(g_now + 10);
+          g_now += 10;
+          ge.prof_time = g_now + 100;
+        }
         app.set_slot2(pt, "Emerald");
         app.set_slot2_profile(pt, 2);
         app.set_group_game(pt, 0, "HeartGold");
@@ -1268,7 +1288,20 @@ void run_interaction(const std::string &root) {
       ui.click_on("cartucho:Emerald");
       CHECK(gp.slot2 == "Emerald", "a lista escolhe o Emerald: '%s'", gp.slot2.c_str());
       ui.click_on("cartucho:perfil2");
-      CHECK(gp.slot2_profile == 2 && app.slot2_profile_of(gp) == 2, "a aba 2 escolhe o perfil 2 do cartucho (%d)", gp.slot2_profile);
+      CHECK(gp.slot2_profile == 0, "o perfil 2 do Emerald não tem save: a aba está apagada e não escolhe nada (%d)", gp.slot2_profile);
+      {
+        Game &ge = app.games[(size_t)em];
+        char sv2p[2048];
+        pkn_profile_save_path(ge.built_saves_dir.c_str(), ge.g->id, 2, sv2p, sizeof sv2p);
+        std::vector<uint8_t> svx(131072, 0xFF);
+        write_all(sv2p, svx.data(), svx.size());
+        ge.prof_time = -100;
+        ui.run(4);
+        ui.click_on("cartucho:perfil2");
+        CHECK(gp.slot2_profile == 2 && app.slot2_profile_of(gp) == 2, "com save, a aba 2 escolhe o perfil 2 do cartucho (%d)", gp.slot2_profile);
+        pkn_remove(sv2p);
+        ge.prof_time = -100;
+      }
       ui.click_on("cartucho");
       ui.click_on("cartucho:nenhum");
       CHECK(gp.slot2.empty(), "...e volta para Nenhum");

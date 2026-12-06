@@ -1088,9 +1088,9 @@ void View::sec_connect(Game &g) {
     static char tipc[4][96];
     const char *tip[4];
     for (int n = 1; n <= 4; n++) {
-      off[n - 1] = b.prof[n - 1].open;
+      off[n - 1] = b.prof[n - 1].open || !b.prof[n - 1].exists;  // aberto em outra janela, ou sem save (nada para migrar)
       saved[n - 1] = b.prof[n - 1].exists;
-      snprintf(tipc[n - 1], sizeof tipc[0], "%s", b.prof[n - 1].open ? T("Aberto agora em outra janela", "Open now in another window") : b.prof[n - 1].exists ? T("Perfil com save", "Profile with a save") : T("Perfil sem save", "Profile without a save"));
+      snprintf(tipc[n - 1], sizeof tipc[0], "%s", b.prof[n - 1].open ? T("Aberto agora em outra janela", "Open now in another window") : b.prof[n - 1].exists ? T("Perfil com save", "Profile with a save") : T("Sem save: nada para migrar", "No save: nothing to migrate"));
       tip[n - 1] = tipc[n - 1];
     }
     ImGui::SetCursorScreenPos(wide ? ImVec2(p0.x + fw + gapx, p0.y + (fh - S(36)) * 0.5f) : ImVec2(p0.x, p0.y + fh + S(6)));

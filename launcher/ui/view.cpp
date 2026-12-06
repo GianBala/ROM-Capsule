@@ -609,7 +609,7 @@ void View::draw_content(Game &g) {
     sec_shortcuts(g, true);
     if (app.supports_group(g) && !g.g->soon) {
       sec_line();
-      Hint(T("Depois de criar a build: jogar em grupo (2 a 4 janelas) e, nos jogos de geração 4, o Pal Park e o Poké Transfer.", "After creating the build: play in a group (2 to 4 windows) and, in generation 4 games, Pal Park and Poké Transfer."));
+      Hint((std::string(T("Depois da build: jogar em grupo (2 a 4 janelas)", "After the build: play in a group (2 to 4 windows)")) + (app.supports_gba_slot(g) ? T(", Pal Park e Poké Transfer.", ", Pal Park and Poké Transfer.") : ".")).c_str());
     }
   }
   if (veil) ImGui::EndDisabled();
@@ -622,13 +622,13 @@ void View::sec_rom(Game &g) {
   ImDrawList *dl = ImGui::GetWindowDrawList();
   float W = ImGui::GetContentRegionAvail().x;
   sec_line();
-  SectionTitle(1, T("ROM do jogo", "Game ROM"));
+  SectionTitle(1, T("ROM", "ROM"));
   Gap(12);
   bool block = g.g->soon || g.build == Build::Building;
   if (!g.has_rom) {
     char ext[80], msg[200];
     snprintf(ext, sizeof ext, ".%s", g.g->rom_ext);
-    snprintf(msg, sizeof msg, T("ou arraste o arquivo da ROM para esta janela. Aceita %s", "or drag the ROM file onto this window. Accepts %s"), ext);
+    snprintf(msg, sizeof msg, T("ou arraste o arquivo. Aceita %s", "or drop the file. Accepts %s"), ext);
     BtnOpt bo;
     bo.has_icon = true;
     bo.icon = Icon::File;
@@ -678,7 +678,7 @@ void View::sec_rom(Game &g) {
     Gap(10);
     if (g.val) {
       char m[96];
-      snprintf(m, sizeof m, T("Lendo e conferindo a ROM… %d%%", "Reading and checking the ROM… %d%%"), (int)(g.val->prog * 100));
+      snprintf(m, sizeof m, T("Conferindo a ROM… %d%%", "Checking the ROM… %d%%"), (int)(g.val->prog * 100));
       ProgressBar(g.val->prog);
       Gap(8);
       Para(m, 13, t.muted);
@@ -720,10 +720,10 @@ void View::sec_path(Game &g, bool step) {
   const Theme &t = theme();
   if (step) {
     sec_line();
-    SectionTitle(2, T("Onde guardar configurações e saves", "Where to keep settings and saves"));
+    SectionTitle(2, T("Pasta dos saves", "Saves folder"));
     Gap(12);
   } else {
-    Para(T("Onde guardar configurações e saves", "Where to keep settings and saves"), 14, t.fg, g_bold);
+    Para(T("Pasta dos saves", "Saves folder"), 14, t.fg, g_bold);
     Gap(8);
   }
   bool block = g.g->soon || g.build == Build::Building;
@@ -768,11 +768,11 @@ void View::sec_path(Game &g, bool step) {
   int kind = 0;
   char need[40];
   pkn_fmt_bytes(app.need_bytes(g), need, sizeof need);
-  if (!g.custom) snprintf(msg, sizeof msg, T("Aqui ficam as configurações e os saves. O executável, com a sua ROM dentro, ocupa cerca de %s.", "Settings and saves live here. The executable, with your ROM inside, takes about %s."), need);
+  if (!g.custom) snprintf(msg, sizeof msg, T("Configurações e saves ficam aqui. O executável ocupa cerca de %s.", "Settings and saves live here. The executable takes about %s."), need);
   else if (g.pc.kind == PKN_PC_OK) {
     char fr[40];
     pkn_fmt_bytes(g.pc.free_bytes, fr, sizeof fr);
-    snprintf(msg, sizeof msg, T("Pasta pronta. Espaço livre: %s. O launcher cria dentro dela a pasta “%s”, com o executável, o atalho dos perfis e saves/.", "Folder ready. Free space: %s. The launcher creates the folder “%s” inside it, with the executable, the profiles shortcut and saves/."), fr, g.g->name);
+    snprintf(msg, sizeof msg, T("Pasta pronta. Espaço livre: %s. Cria “%s” aqui dentro.", "Folder ready. Free space: %s. Creates “%s” inside it."), fr, g.g->name);
   } else {
     snprintf(msg, sizeof msg, "%s", g.pc.msg);
     kind = g.pc.blocks ? 3 : 2;
@@ -782,8 +782,8 @@ void View::sec_path(Game &g, bool step) {
     Gap(8);
   }
   std::string hint = T("Executável: ", "Executable: ") + app.exe_label(g);
-  if (g.custom) hint += T(" · pasta portátil, dá para levar para outro computador", " · portable folder, you can take it to another computer");
-  if (!can_explore && !bad) hint += T(" · Explorar arquivos fica disponível depois que a build for criada.", " · Explore files becomes available once the build is created.");
+  if (g.custom) hint += T(" · pasta portátil", " · portable folder");
+  if (!can_explore && !bad) hint += T(" · Explorar arquivos: depois da build.", " · Explore files: after the build.");
   if (step) Hint(hint.c_str());
   // no caminho padrão o executável fica numa pasta e os saves em outra, então há dois destinos; na pasta escolhida é uma só, e "Explorar arquivos" já a abre
   if (step && g.built && app.game_folder_separate(g.idx)) { Gap(2); if (LinkBtn(T("Abrir a pasta do executável", "Open the executable folder"))) app.open_game_folder(g.idx); }
@@ -801,20 +801,20 @@ void View::sec_shortcuts(Game &g, bool step) {
   }
   bool block = g.g->soon || g.build == Build::Building;
 #ifdef _WIN32
-  const char *menu_label = T("Criar atalho no menu Iniciar", "Create a Start menu shortcut");
+  const char *menu_label = T("Atalho no menu Iniciar", "Start menu shortcut");
 #else
-  const char *menu_label = T("Criar atalho no menu de aplicativos", "Create an applications menu shortcut");
+  const char *menu_label = T("Atalho no menu de aplicativos", "Applications menu shortcut");
 #endif
   bool d = g.desk, m = g.menu;
   float W = ImGui::GetContentRegionAvail().x;
-  float w1 = S(17 + 9 + 2) + text_w(g_font, 14, T("Criar atalho na área de trabalho", "Create a desktop shortcut")), w2 = S(17 + 9 + 2) + text_w(g_font, 14, menu_label);
-  if (Check(T("Criar atalho na área de trabalho", "Create a desktop shortcut"), &d, block)) app.set_shortcut(g.idx, false, d);
+  float w1 = S(17 + 9 + 2) + text_w(g_font, 14, T("Atalho na área de trabalho", "Desktop shortcut")), w2 = S(17 + 9 + 2) + text_w(g_font, 14, menu_label);
+  if (Check(T("Atalho na área de trabalho", "Desktop shortcut"), &d, block)) app.set_shortcut(g.idx, false, d);
   if (w1 + S(22) + w2 <= W) ImGui::SameLine(0, S(22));
   else Gap(6);
   if (Check(menu_label, &m, block)) app.set_shortcut(g.idx, true, m);
   if (step) {
     Gap(8);
-    Hint(T("Os atalhos abrem o jogo no primeiro perfil livre. Dá para escolher o perfil depois que a build terminar.", "Shortcuts open the game in the first free profile. You can pick the profile once the build finishes."));
+    Hint(T("Abrem no primeiro perfil livre.", "They open in the first free profile."));
   }
   Gap(13);
 }
@@ -1315,17 +1315,17 @@ void View::draw_actions(Game &g) {
     return;
   }
   if (g.build == Build::Outdated) {
-    Callout(2, T("A build ficou desatualizada", "The build is out of date"), T("A ROM, a pasta ou o motor do launcher mudou desde a última build. Os saves continuam onde estão.", "The ROM, the folder or the launcher's engine changed since the last build. Your saves stay where they are."));
+    Callout(2, T("Build desatualizada", "Build out of date"), T("Algo mudou desde a última build. Os saves continuam onde estão.", "Something changed since the last build. Your saves stay where they are."));
     Gap(12);
     big.disabled = !app.can_build(g);
     if (Btn(T("Atualizar build", "Update build"), big)) { if (app.request_build(gi) == App::Req::NeedsDecision) open_dialog(Dlg::Migrate); }
     ImGui::SameLine(0, S(18));
     if (LinkBtn(T("Remover…", "Remove…"), true)) { rm_saves = false; rm_text[0] = 0; open_dialog(Dlg::Remove); }
-    if (big.disabled) { Gap(6); Para(g.has_rom ? T("A ROM selecionada não pode ser usada, ou a pasta do passo 2 precisa de ajuste.", "The selected ROM cannot be used, or the folder in step 2 needs fixing.") : T("Escolha a ROM no passo 1 para atualizar.", "Choose the ROM in step 1 to update."), 13, t.faint); }
+    if (big.disabled) { Gap(6); Para(g.has_rom ? T("Corrija a ROM (passo 1) ou a pasta (passo 2).", "Fix the ROM (step 1) or the folder (step 2).") : T("Escolha a ROM no passo 1.", "Choose the ROM in step 1."), 13, t.faint); }
     return;
   }
   if (g.build == Build::Error) {
-    Callout(3, T("Não foi possível criar a build", "Could not create the build"), g.err.c_str());
+    Callout(3, T("Falha ao criar a build", "Build failed"), g.err.c_str());
     Gap(12);
     if (Btn(T("Tentar de novo", "Try again"), big)) { if (app.request_build(gi) == App::Req::NeedsDecision) open_dialog(Dlg::Migrate); }
     ImGui::SameLine(0, S(18));
@@ -1337,11 +1337,11 @@ void View::draw_actions(Game &g) {
   char exe[512];
   snprintf(exe, sizeof exe, "%s", App::exe_name(*g.g).c_str());
   std::string hint;
-  if (can) hint = T("Monta ", "Builds ") + std::string(exe) + T(" com a ROM dentro. Leva alguns segundos.", " with the ROM inside. Takes a few seconds.");
-  else if (!g.has_rom) hint = std::string(T("Escolha a ROM de ", "Choose the ROM for ")) + g.g->name + T(" para continuar.", " to continue.");
+  if (can) hint = T("Cria ", "Creates ") + std::string(exe) + T(" com a ROM dentro.", " with the ROM inside.");
+  else if (!g.has_rom) hint = T("Escolha a ROM para continuar.", "Choose the ROM to continue.");
   else if (g.val) hint = T("Conferindo a ROM…", "Checking the ROM…");
-  else if (g.custom && g.pc.blocks) hint = T("Corrija a pasta do passo 2 para continuar.", "Fix the folder in step 2 to continue.");
-  else hint = T("A ROM selecionada não pode ser usada. Escolha outra no passo 1.", "The selected ROM cannot be used. Choose another one in step 1.");
+  else if (g.custom && g.pc.blocks) hint = T("Corrija a pasta do passo 2.", "Fix the folder in step 2.");
+  else hint = T("ROM recusada: escolha outra no passo 1.", "ROM rejected: choose another in step 1.");
   float bw = btn_width(T("Criar build", "Create build"), big), hw = W - bw - S(18);
   float hh = text_h(g_font, 13, hint.c_str(), hw), bh = line_h(16) + S(12) * 2 + S(2);
   ImVec2 p = ImGui::GetCursorScreenPos();

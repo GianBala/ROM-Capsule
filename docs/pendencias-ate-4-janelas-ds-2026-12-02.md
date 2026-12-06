@@ -11,7 +11,7 @@ Spin Trade de 3; Multi Battle de 4 do Coliseu; ciclo do chip com pai e 3 filhos 
 **Linux real:** o `e2e-link` de 2 janelas e o novo `e2e-link-grupo` com 3 e 4 janelas passam (HeartGold, SDL sob Xephyr).
 **Mutação completa do `nds`: 495 mutantes, 490 pegos, 0 escaparam** (5 recusados foram atualizados e reexecutados: pegos).
 Suítes: `dsgroup_test` 31 (com o pid no nome da pasta, para rodar várias ao mesmo tempo), `engine_test` 979, `input_test` 391, `frontend_test` 307, `dslink_test` 124, `launcher-ui-test` 189; 15 de 15 mutantes `dsgroup-*` pegos; Linux (WSL) com ASan, UBSan e LSan limpos.
-Launcher: a seção "Jogar em grupo" foi vista desenhada (captura `21-jogar-em-grupo.png` do `make launcher-ui-shots`).
+Launcher: a seção "Jogar em grupo" foi vista desenhada (captura `21-jogar-em-grupo.png` do `make launcher-ui-shots`). Desde 6/12/2026 o painel foi repaginado e o grupo aceita o **mesmo jogo duas vezes, em perfis diferentes** (ver [launcher.md](launcher.md)): o teto de janelas por recurso deixa de ser o número de jogos diferentes (Spin Trade de 4, Poffin e concursos de 4 e Link Pokéathlon de 3 e 4 passam a poder ser abertos pelo launcher).
 
 ## Depende do usuário
 

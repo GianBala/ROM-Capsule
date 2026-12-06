@@ -27,6 +27,13 @@ static int64_t ms_now(void) {
 #endif
 }
 
+#if defined(POKE_TRACE) || defined(POKE_LINKSTAT)
+/* só em build de ensaio (-DPOKE_LINKSTAT): uma linha por decisão do grupo (quem conectou, quem caiu e por quê, HELLO, formação, entrada), com o relógio em ms e o lugar */
+#define GTR(g, ...) do { fprintf(stderr, "[%7lld] S%d ", (long long)(ms_now() % 10000000), (g)->seat); fprintf(stderr, __VA_ARGS__); fputc(10, stderr); } while (0)
+#else
+#define GTR(g, ...) ((void)0)
+#endif
+
 static void gnote(DsGroup *g, const char *fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
@@ -144,6 +151,7 @@ static bool eh_aguardando(const char *s) {
 static void fwd_notice(DsGroup *g, DsLink *l) {
   if (!l->notice_new) return;
   l->notice_new = false;
+  GTR(g, "aviso da ligação: \"%s\"", l->notice);
   if (eh_aguardando(l->notice)) return; /* são três ligações esperando, o que é normal: não vira aviso */
   snprintf(g->notice, sizeof g->notice, "%s", l->notice);
   g->notice_new = true;
@@ -176,6 +184,7 @@ static void refresh_hellos(DsGroup *g, int except) {
 }
 
 static void dissolve(DsGroup *g, const char *why) {
+  GTR(g, "DESFAZ o grupo %08x: %s", g->gid, why ? why : "-");
   for (int j = 0; j < DSGROUP_SEATS; j++) {
     if (j == g->seat) continue;
     if (g->st[j] != GS_DOWN) dslink_close(&g->peer[j], NULL);
@@ -187,6 +196,7 @@ static void dissolve(DsGroup *g, const char *why) {
 }
 
 static void link_lost(DsGroup *g, int j) {
+  GTR(g, "ligação %d CAIU (estava em %d, nup=%d, gid=%08x): %s", j, g->st[j], dsgroup_nup(g), g->gid, g->peer[j].notice);
   if (g->join_seat == j) g->join_seat = -1;
   g->conflito_ms[j] = 0;
   g->st[j] = GS_DOWN;
@@ -198,6 +208,7 @@ static void link_lost(DsGroup *g, int j) {
 static void form(DsGroup *g, int j) { /* os dois estavam sozinhos e eu abri o ponto de encontro: eu dou o identificador, o tempo 0 é o da ligação */
   DsLink *l = &g->peer[j];
   g->gid = make_gid(g);
+  GTR(g, "FORMA o grupo %08x com %d (eu abri o ponto de encontro)", g->gid, j);
   g->base = l->base;
   g->st[j] = GS_UP;
   dslink_send(l, DSGROUP_MSG_FORM, 0, g->gid, 0, 0);
@@ -207,6 +218,7 @@ static void form(DsGroup *g, int j) { /* os dois estavam sozinhos e eu abri o po
 static void join(DsGroup *g, int j, uint32_t pg, uint64_t pt) { /* o outro já é de um grupo: começo a entrar, rodando sozinha até a fase do meu quadro bater com a do tempo dele */
   uint64_t fr = g->frame ? g->frame : 1;
   uint64_t espera = (pt % fr + fr - g->align % fr) % fr;
+  GTR(g, "ENTRA no grupo %08x por %d (t=%llu, espera %llu ciclos)", pg, j, (unsigned long long)pt, (unsigned long long)espera);
   g->join_seat = j;
   g->join_gid = pg;
   g->join_t = pt;
@@ -221,6 +233,7 @@ static void finish_join(DsGroup *g, int j) { /* a fase bateu (a menos de uma fat
   if (d > (int64_t)(fr / 2)) d -= (int64_t)fr; else if (d < -(int64_t)(fr / 2)) d += (int64_t)fr;
   uint64_t ts = pt + (uint64_t)d;  /* igual ao do membro, ou a poucas centenas de ciclos (a conta é módulo 2^64) */
   uint32_t pg = g->join_gid;
+  GTR(g, "ENTROU no grupo %08x por %d", pg, j);
   g->join_seat = -1;
   g->gid = pg;
   g->base = g->now - ts;
@@ -248,6 +261,7 @@ static void add_member(DsGroup *g, int j, uint64_t pt) { /* os dois já são do 
 }
 
 static void conflict(DsGroup *g, int j, uint32_t pg) { /* dois grupos formados: o de identificador maior se desfaz e entra no outro */
+  GTR(g, "CONFLITO com %d: o meu grupo %08x, o dele %08x (%s)", j, g->gid, pg, g->gid < pg ? "eu ganho" : "eu me desfaço");
   if (g->gid < pg) { /* eu ganho: não fecho já (o outro lado, ao ler o meu HELLO, se desfaz e fecha a ligação; se eu fechasse antes, ele nunca saberia e os dois grupos ficariam separados). Segura a ligação parada por 3 s */
     g->st[j] = GS_JOINING;
     g->conflito_ms[j] = ms_now() + 3000;
@@ -256,6 +270,7 @@ static void conflict(DsGroup *g, int j, uint32_t pg) { /* dois grupos formados: 
 }
 
 static void on_hello(DsGroup *g, int j, const DsLinkMsg *m) {
+  GTR(g, "HELLO de %d: grupo dele %08x, o meu %08x, estado %d, join_seat %d", j, m->a, g->gid, g->st[j], g->join_seat);
   if (g->st[j] == GS_UP || g->st[j] == GS_ALIGN) return;
   uint32_t pg = m->a;
   bool peer_member = pg != 0;
@@ -326,6 +341,22 @@ void dsgroup_poll(DsGroup *g, uint64_t local_now, uint64_t align) {
     g->full_noted = false;
     init_links(g);
   }
+#if defined(POKE_TRACE) || defined(POKE_LINKSTAT)
+  { /* uma linha por segundo: o tempo local avançou? e cada ligação, o estado e há quantos ms não chega nada */
+    static int64_t ult;
+    static uint64_t ult_now;
+    int64_t t = ms_now();
+    if (t - ult >= 1000) {
+      char buf[400];
+      int w = snprintf(buf, sizeof buf, "RELOGIO local=%llu (+%llu em %lld ms) T=%llu gid=%08x", (unsigned long long)local_now, (unsigned long long)(local_now - ult_now), (long long)(t - ult), (unsigned long long)t_me(g), g->gid);
+      for (int j = 0; j < DSGROUP_SEATS && w > 0 && (size_t)w < sizeof buf; j++)
+        if (j != g->seat && dslink_connected(&g->peer[j])) w += snprintf(buf + w, sizeof buf - (size_t)w, " | %d:st%d mudo%lld folga%lld peer_t%llu base%llu", j, g->st[j], (long long)(t - g->peer[j].last_rx_ms), (long long)(dslink_limit(&g->peer[j]) - local_now), (unsigned long long)g->peer[j].peer_t, (unsigned long long)g->peer[j].base);
+      GTR(g, "%s", buf);
+      ult = t;
+      ult_now = local_now;
+    }
+  }
+#endif
   for (int j = 0; j < DSGROUP_SEATS; j++) {
     if (j == g->seat) continue;
     DsLink *l = &g->peer[j];
@@ -335,7 +366,7 @@ void dsgroup_poll(DsGroup *g, uint64_t local_now, uint64_t align) {
     fwd_notice(g, l);
     if (g->conflito_ms[j] && ms_now() > g->conflito_ms[j]) { g->conflito_ms[j] = 0; dslink_close(l, NULL); } /* o outro lado não se desfez: a ligação fecha */
     bool c = dslink_connected(l);
-    if (c && g->st[j] == GS_DOWN) { g->st[j] = GS_WAIT; g->mac_sent[j] = false; send_hello(g, j); }
+    if (c && g->st[j] == GS_DOWN) { GTR(g, "ligação %d CONECTOU (host=%d)", j, g->peer[j].host); g->st[j] = GS_WAIT; g->mac_sent[j] = false; send_hello(g, j); }
     else if (!c && g->st[j] != GS_DOWN) link_lost(g, j);
   }
   check_align(g);

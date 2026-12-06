@@ -713,12 +713,33 @@ std::string App::slot2_note(const Game &g, int *kind) const {
   return buf;
 }
 
+// Procura `needle` nos primeiros 16 MiB do arquivo, em blocos (o texto pode cair na emenda de dois blocos). O motor traz as opções na ajuda embutida: quem não tem o texto é uma build de antes da opção.
+bool App::exe_knows(const std::string &path, const char *needle) {
+  FILE *f = pkn_fopen(path.c_str(), "rb");
+  if (!f) return false;
+  const size_t n = strlen(needle), chunk = (size_t)1 << 20, limit = (size_t)16 << 20;
+  std::vector<char> buf(chunk + n);
+  size_t keep = 0, total = 0;
+  bool found = false;
+  while (!found && total < limit) {
+    size_t got = fread(buf.data() + keep, 1, chunk, f);
+    if (got == 0) break;
+    total += got;
+    size_t len = keep + got;
+    found = std::search(buf.begin(), buf.begin() + (long)len, needle, needle + n) != buf.begin() + (long)len;
+    keep = len >= n ? n - 1 : len;
+    memmove(buf.data(), buf.data() + len - keep, keep);
+  }
+  fclose(f);
+  return found;
+}
+
 bool App::play_args(int gi, int profile, bool receive, std::vector<std::string> &args, std::string &err, bool link, std::string *note) {
   Game &g = games[(size_t)gi];
   if (note) note->clear();
   args = {"--perfil", std::to_string(profile)};
   if (link && !receive) args.push_back("--link");  // jogar em grupo: o sem fio local ligado
-  if (link && !receive && group_n >= 2 && group_pos >= 0) { args.push_back("--grupo"); args.push_back(std::to_string(group_pos + 1) + "/" + std::to_string(group_n)); }  // o lugar desta janela na grade da tela
+  if (link && !receive && group_n >= 2 && group_pos >= 0 && (no_spawn || exe_knows(g.built_exe, "--grupo"))) { args.push_back("--grupo"); args.push_back(std::to_string(group_pos + 1) + "/" + std::to_string(group_n)); }  // o lugar desta janela na grade da tela (build antiga não tem a opção e fecharia com erro: abre sem grade)
   if (receive) {
     if (!supports_gba_slot(g)) { err = T("Só os jogos de geração 4 do DS recebem o Poké Transfer.", "Only generation 4 DS games can receive Poké Transfer."); return false; }
     args.push_back("--link");              // a conexão ligada: o distribuidor (geração 5) a procura

@@ -157,6 +157,7 @@ class App {
   std::vector<std::pair<int, int>> cart_taken;                   // (jogo de GBA, perfil) já entregues a uma janela do grupo que está sendo aberto: o segundo jogo que escolheu o mesmo cartucho abre sem ele
   bool grouping = false;                                         // true só enquanto play_group abre as janelas (é quando launch anota em cart_taken o cartucho entregue)
   int group_pos = -1, group_n = 0;  // a janela do grupo que está abrindo (0 a n-1) e o total: o motor põe cada uma no seu lugar da grade (--grupo I/N)
+  static bool exe_knows(const std::string &path, const char *needle);  // o executável contém esse texto? (builds antigas não conhecem opções novas do motor: --grupo)
   std::vector<std::string> last_args;                            // os argumentos da última abertura (o autoteste, com no_spawn, confere por aqui)
   void explore(int gi);            // abre a pasta dos saves e das configurações
   void open_game_folder(int gi);   // abre a pasta do jogo (o executável e o atalho dos perfis)

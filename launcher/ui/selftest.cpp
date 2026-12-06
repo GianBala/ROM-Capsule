@@ -427,6 +427,20 @@ void run_group(const std::string &root) {
     grade = grade && achou;
   }
   CHECK(grade, "cada janela leva o lugar dela na grade da tela: --grupo 1/4, 2/4, 3/4 e 4/4");
+  {  // build antiga (sem --grupo na ajuda do motor) não recebe a opção: o motor velho a recusaria e a janela fecharia com erro
+    std::string novo = J(root, "exe-com-grupo.bin"), velho = J(root, "exe-sem-grupo.bin"), emenda = J(root, "exe-emenda.bin");
+    const char *txt = "xx--grupo I/Nxx";
+    write_all(novo, txt, strlen(txt));
+    std::vector<uint8_t> big((size_t)3 << 20, 'a');
+    memcpy(big.data() + ((size_t)1 << 20) - 3, "--grupo", 7);  // o texto atravessa a emenda do primeiro bloco de 1 MiB
+    write_all(emenda, big.data(), big.size());
+    CHECK(App::exe_knows(novo, "--grupo"), "o executável com --grupo na ajuda é reconhecido");
+    CHECK(!App::exe_knows(J(root, "exe-sem-grupo-2.bin"), "--grupo"), "arquivo que não existe: não conhece");
+    CHECK(App::exe_knows(emenda, "--grupo"), "acha o texto mesmo na emenda entre dois blocos de leitura");
+    std::vector<uint8_t> semtxt((size_t)3 << 20, 'a');
+    write_all(velho, semtxt.data(), semtxt.size());
+    CHECK(!App::exe_knows(velho, "--grupo"), "a build antiga, sem o texto, não conhece");
+  }
   std::vector<std::string> perfis;
   for (auto &a : app.group_log) perfis.push_back(a[1]);
   CHECK(perfis == (std::vector<std::string>{"1", "2", "3", "1"}), "os perfis de cada janela: principal 1, HeartGold 2, Platinum 3, Diamond 1 (%s %s %s %s)", perfis[0].c_str(), perfis[1].c_str(), perfis[2].c_str(), perfis[3].c_str());

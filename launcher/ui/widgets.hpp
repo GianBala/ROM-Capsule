@@ -20,6 +20,7 @@ float line_h(float px);  // altura de uma linha do layout (1,5 x o corpo, como o
 
 struct BtnOpt {
   bool primary = false, small = false, big = false, disabled = false;
+  bool danger = false;  // ação destrutiva: o mesmo botão pequeno, no tom de perigo (Remover…)
   bool has_icon = false;
   Icon icon = Icon::File;
   float min_w = 0;
@@ -45,6 +46,7 @@ void Hint(const char *text, ImU32 col = 0);                                     
 void track(const std::string &name);                                          // registra o retângulo do item anterior (os testes clicam pelo nome)
 void track_clear();
 bool tracked(const std::string &name, ImVec2 *center);
+std::string track_dups();                                                       // os nomes registrados mais de uma vez no quadro (a ImGui reclama de itens com o mesmo ID): vazio se não há
 bool Focused();                                                                 // o item anterior tem o foco do teclado e o cursor de navegação está visível
 ImU32 kind_color(int kind);                                                     // a cor do texto de cada tipo
 ImU32 kind_bg(int kind);

@@ -77,8 +77,13 @@ float text_draw(ImDrawList *dl, ImFont *f, float px, ImVec2 pos, ImU32 col, cons
 }
 
 static std::map<std::string, std::pair<ImVec2, ImVec2>> g_rects;
-void track(const std::string &name) { g_rects[name] = {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()}; }
-void track_clear() { g_rects.clear(); }
+static std::string g_dups;
+void track(const std::string &name) {
+  if (g_rects.count(name)) g_dups += (g_dups.empty() ? "" : ", ") + name;
+  g_rects[name] = {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()};
+}
+void track_clear() { g_rects.clear(); g_dups.clear(); }
+std::string track_dups() { return g_dups; }
 bool tracked(const std::string &name, ImVec2 *center) {
   auto it = g_rects.find(name);
   if (it == g_rects.end()) return false;
@@ -230,9 +235,9 @@ bool Btn(const char *label, const BtnOpt &o) {
   if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
   float r = S(8);
   ImVec2 q(p.x + size.x, p.y + size.y);
-  ImU32 bg = o.primary ? (hov ? t.accent_hover : t.accent) : (act ? t.line : hov ? t.inset : t.panel);
-  ImU32 bd = o.primary ? bg : t.line_strong;
-  ImU32 fg = o.primary ? t.accent_fg : t.fg;
+  ImU32 bg = o.primary ? (hov ? t.accent_hover : t.accent) : o.danger ? (act ? mix(t.panel, t.bad, 0.16f) : hov ? mix(t.panel, t.bad, 0.08f) : t.panel) : (act ? t.line : hov ? t.inset : t.panel);
+  ImU32 bd = o.primary ? bg : o.danger ? with_alpha(t.bad, 0.55f) : t.line_strong;
+  ImU32 fg = o.primary ? t.accent_fg : o.danger ? t.bad : t.fg;
   dl->AddRectFilled(p, q, dim(bg, o.disabled), r);
   dl->AddRect(p, q, dim(bd, o.disabled), r, 0, S(1));
   float x = p.x + (size.x - tw - iw) * 0.5f, cy = p.y + size.y * 0.5f;

@@ -353,7 +353,7 @@ void run_group(const std::string &root) {
   Game &gpt = app.games[(size_t)pt];
   CHECK(app.supports_group(gpt) && app.supports_group(app.games[(size_t)bl]) && !app.supports_group(app.games[(size_t)red]), "os jogos de DS (geração 4 e 5) jogam em grupo; os do Game Boy não");
   int kind = -1;
-  CHECK(app.group_choices(gpt).empty() && app.group_note(gpt, &kind).find("Escolha de 1 a 3 janelas extras") != std::string::npos && kind == 0, "sem build nenhuma, não há o que escolher");
+  CHECK(app.group_choices(gpt).empty() && app.group_note(gpt, &kind).find("Escolha as janelas extras") != std::string::npos && kind == 0, "sem build nenhuma, não há o que escolher");
   auto rp = synth_rom(&pkn_games[pt], 51), rh = synth_rom(&pkn_games[hg], 52), rd = synth_rom(&pkn_games[dia], 53);
   std::string rom_pt = J(roms, "Pokemon - Platinum Version.nds"), rom_hg = J(roms, "Pokemon - HeartGold Version.nds"), rom_dia = J(roms, "Pokemon - Diamond Version.nds");
   write_all(rom_pt, rp.data(), rp.size());
@@ -366,7 +366,7 @@ void run_group(const std::string &root) {
   std::vector<int> ch = app.group_choices(gpt);
   auto tem_i = [&](int v) { for (int c : ch) if (c == v) return true; return false; };
   CHECK(ch.size() == 3 && tem_i(pt) && tem_i(hg) && tem_i(dia), "os três jogos de geração 4 com build, INCLUSIVE o próprio Platinum (o mesmo jogo entra de novo, em outro perfil); o Black e os de outros sistemas não entram (%zu)", ch.size());
-  CHECK(app.group_note(gpt, &kind).find("Escolha de 1 a 3 janelas extras") != std::string::npos && kind == 0 && app.group_count(gpt) == 1, "com opções mas sem escolha, a nota explica");
+  CHECK(app.group_note(gpt, &kind).find("Escolha as janelas extras") != std::string::npos && kind == 0 && app.group_count(gpt) == 1, "com opções mas sem escolha, a nota explica");
   // a 1ª janela extra: o HeartGold, no perfil escolhido nele (o 1)
   app.set_group_game(pt, 0, "HeartGold");
   CHECK(gpt.grupo[0].key == "HeartGold" && gpt.grupo[0].profile == 1 && app.group_profile(gpt, 0) == 1, "o 1º seletor escolhe o HeartGold no perfil 1: '%s' %d", gpt.grupo[0].key.c_str(), gpt.grupo[0].profile);
@@ -734,6 +734,7 @@ bool g_real = false;  // o relógio dos quadros: de mentira (capturas) ou o de v
 double g_now = 1000;
 
 void frames(Gfx &gx, App &app, View &view, int n = 3) {
+  struct Dups { ~Dups() { std::string d = track_dups(); if (!d.empty()) CHECK(false, "itens com o mesmo nome (ID repetido na ImGui) na tela: %s", d.c_str()); } } confere_dups;  // no fim de cada quadro desenhado
   SDL_SetRenderTarget(gx.ren, gx.target);
   for (int i = 0; i < n; i++) {
     g_now = g_real ? clock_s() : g_now + 0.02;

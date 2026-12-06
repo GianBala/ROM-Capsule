@@ -664,25 +664,25 @@ std::string App::slot2_note(const Game &g, int *kind) const {
   *kind = 0;
   std::vector<int> ch = gba_choices();
   if (g.slot2.empty()) {
-    if (ch.empty()) return T("Nenhum jogo de GBA tem build pronta: crie a build do Ruby, do Sapphire, do Emerald, do FireRed ou do LeafGreen para usar o Pal Park.", "No GBA game has a ready build: build Ruby, Sapphire, Emerald, FireRed or LeafGreen to use Pal Park.");
-    return T("Sem cartucho, o menu inicial do jogo não oferece o Pal Park. Escolha um jogo de GBA para migrar Pokémon.", "Without a cartridge the game's title menu does not offer Pal Park. Choose a GBA game to migrate Pokémon.");
+    if (ch.empty()) return T("Nenhum jogo de GBA tem build pronta.", "No GBA game has a ready build.");
+    return T("Sem cartucho, o jogo não oferece o Pal Park.", "Without a cartridge the game does not offer Pal Park.");
   }
   int bi = find(g.slot2.c_str());
   bool ok = false;
   for (int c : ch) if (c == bi) ok = true;
-  if (!ok) { *kind = 2; return T("O jogo de GBA escolhido já não tem build pronta: escolha outro ou crie a build dele.", "The chosen GBA game no longer has a ready build: choose another one or build it again."); }
+  if (!ok) { *kind = 2; return T("O jogo de GBA escolhido já não tem build pronta.", "The chosen GBA game no longer has a ready build."); }
   const Game &b = games[(size_t)bi];
   const PknProfileInfo &pi = b.prof[b.profile - 1];
   char buf[400];
   if (pi.open) {
     *kind = 2;
-    snprintf(buf, sizeof buf, T("%s está aberto no perfil %d: este jogo abre sem cartucho (feche o %s para usá-lo como cartucho).", "%s is open in profile %d: this game opens without a cartridge (close %s to use it as the cartridge)."), b.short_name.c_str(), b.profile, b.short_name.c_str());
+    snprintf(buf, sizeof buf, T("%s está aberto no perfil %d: este jogo abre sem cartucho.", "%s is open in profile %d: this game opens without a cartridge."), b.short_name.c_str(), b.profile);
   } else if (!pi.exists) {
     *kind = 2;
-    snprintf(buf, sizeof buf, T("%s ainda não tem save no perfil %d: abra o jogo de GBA e salve antes de migrar.", "%s has no save in profile %d yet: open the GBA game and save before migrating."), b.short_name.c_str(), b.profile);
+    snprintf(buf, sizeof buf, T("%s ainda não tem save no perfil %d: salve nele antes de migrar.", "%s has no save in profile %d yet: save in it before migrating."), b.short_name.c_str(), b.profile);
   } else {
     *kind = 1;
-    snprintf(buf, sizeof buf, T("Cartucho: %s, com o save do perfil %d dele (de %s). Quem migra grava nesse save.", "Cartridge: %s, with its profile %d save (from %s). Migrating writes to that save."), b.short_name.c_str(), b.profile, fmt_time(pi.mtime).c_str());
+    snprintf(buf, sizeof buf, T("Cartucho: %s, save do perfil %d (de %s).", "Cartridge: %s, profile %d save (from %s)."), b.short_name.c_str(), b.profile, fmt_time(pi.mtime).c_str());
   }
   return buf;
 }
@@ -812,14 +812,14 @@ bool App::group_conflict(const Game &g) const {
 std::string App::group_note(const Game &g, int *kind) const {
   *kind = 0;
   int n = group_count(g);
-  if (n == 1) return T("Escolha de 1 a 3 janelas extras: outro jogo da mesma geração, ou este mesmo jogo em outro perfil.", "Choose 1 to 3 extra windows: another game of the same generation, or this same game in another profile.");
-  if (group_conflict(g)) { *kind = 3; return T("Duas janelas abririam o mesmo perfil do mesmo jogo: troque o perfil de uma delas.", "Two windows would open the same profile of the same game: change the profile of one of them."); }
+  if (n == 1) return T("Escolha as janelas extras do grupo.", "Choose the extra windows of the group.");
+  if (group_conflict(g)) { *kind = 3; return T("Duas janelas abririam o mesmo perfil do mesmo jogo: troque um deles.", "Two windows would open the same profile of the same game: change one of them."); }
   char buf[500];
   unsigned hw = std::thread::hardware_concurrency();
-  snprintf(buf, sizeof buf, T("Abre %d janelas com o sem fio local ligado; elas se acham sozinhas.", "Opens %d windows with local wireless on; they find each other on their own."), n);
+  snprintf(buf, sizeof buf, T("Abre %d janelas.", "Opens %d windows."), n);
   std::string s = buf;
   if (hw > 0 && hw < (unsigned)(2 * n)) {
-    snprintf(buf, sizeof buf, T(" Este PC tem %u núcleos: com %d janelas o grupo pode andar abaixo do tempo real (na velocidade da mais lenta).", " This PC has %u cores: with %d windows the group may run below real time (at the speed of the slowest)."), hw, n);
+    snprintf(buf, sizeof buf, T(" Este PC tem %u núcleos: com %d janelas pode ficar lento.", " This PC has %u cores: with %d windows it may run slowly."), hw, n);
     s += buf;
     *kind = 2;
   } else *kind = 1;

@@ -159,6 +159,94 @@ static int pure_pixels(SDL_Surface *s, int w, int h, Uint32 a, Uint32 b) {
 
 static Uint32 pixel_at(SDL_Surface *s, int x, int y) { return ((Uint32 *)((Uint8 *)s->pixels + y * s->pitch))[x] | 0xFF000000u; }
 
+/* ---- as janelas de um grupo na tela ---- */
+
+static bool rect_in(Rect a, Rect b) { return a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h; }
+static bool rect_overlap(Rect a, Rect b) { return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h; }
+
+static void test_group_grid(void) {
+  puts("== grade das janelas do grupo");
+  const Rect telas[] = {{0, 0, 1920, 1040}, {0, 0, 1366, 728}, {0, 0, 2560, 1400}, {-1920, 0, 1920, 1040}, {0, 0, 3440, 1400}, {0, 0, 1080, 1860}};
+  const int lay[][2] = {{256, 384}, {512, 192}};  /* disposição vertical e lado a lado (o conteúdo lógico em 1x) */
+  bool simetrica = true, dentro = true, sem_choque = true, mesmo_tam = true, ordem = true;
+  for (size_t t = 0; t < sizeof telas / sizeof telas[0]; t++)
+    for (int l = 0; l < 2; l++)
+      for (int n = 2; n <= 4; n++) {
+        Rect c[4];
+        int minx = 1 << 30, miny = 1 << 30, maxx = -(1 << 30), maxy = -(1 << 30);
+        for (int i = 0; i < n; i++) {
+          c[i] = group_cell(telas[t], n, i, lay[l][0], lay[l][1], 16, 40, 8);
+          if (!rect_in(c[i], telas[t])) dentro = false;
+          if (abs(c[i].w - c[0].w) > 1 || abs(c[i].h - c[0].h) > 1) mesmo_tam = false;
+          if (c[i].x < minx) minx = c[i].x;
+          if (c[i].y < miny) miny = c[i].y;
+          if (c[i].x + c[i].w > maxx) maxx = c[i].x + c[i].w;
+          if (c[i].y + c[i].h > maxy) maxy = c[i].y + c[i].h;
+          for (int j = 0; j < i; j++) if (rect_overlap(c[i], c[j])) sem_choque = false;
+          if (i > 0 && (c[i].y < c[i - 1].y || (c[i].y == c[i - 1].y && c[i].x <= c[i - 1].x))) ordem = false;  /* por linha, da esquerda para a direita */
+        }
+        if (abs((minx - telas[t].x) - (telas[t].x + telas[t].w - maxx)) > 1 || abs((miny - telas[t].y) - (telas[t].y + telas[t].h - maxy)) > 1) simetrica = false;
+      }
+  CHECK(dentro, "toda célula fica dentro da área útil (2 a 4 janelas, as duas disposições, seis telas, uma delas à esquerda da principal)");
+  CHECK(mesmo_tam, "as células de um grupo têm o mesmo tamanho (até 1 pixel de arredondamento)");
+  CHECK(sem_choque, "as células não se sobrepõem");
+  CHECK(simetrica, "o grupo é simétrico: a margem da esquerda é a da direita, e a de cima a de baixo");
+  CHECK(ordem, "as janelas andam por linha, da esquerda para a direita");
+  /* a escolha da grade: o conteúdo maior vence */
+  Rect u = {0, 0, 1920, 1040}, a, b, c3, d;
+  a = group_cell(u, 4, 0, 256, 384, 16, 40, 8); b = group_cell(u, 4, 3, 256, 384, 16, 40, 8);
+  CHECK(a.y == b.y && b.x > a.x, "4 janelas verticais (256x384) ficam lado a lado, em 1x4: a janela é mais alta que larga");
+  a = group_cell(u, 4, 0, 512, 192, 16, 40, 8); b = group_cell(u, 4, 1, 512, 192, 16, 40, 8); c3 = group_cell(u, 4, 2, 512, 192, 16, 40, 8);
+  CHECK(a.y == b.y && c3.x == a.x && c3.y > a.y, "4 janelas lado a lado (512x192) ficam em 2x2: a janela é mais larga que alta");
+  a = group_cell(u, 2, 0, 256, 384, 16, 40, 8); b = group_cell(u, 2, 1, 256, 384, 16, 40, 8);
+  CHECK(a.y == b.y && b.x > a.x, "2 janelas verticais: lado a lado");
+  a = group_cell(u, 3, 0, 256, 384, 16, 40, 8); b = group_cell(u, 3, 1, 256, 384, 16, 40, 8); c3 = group_cell(u, 3, 2, 256, 384, 16, 40, 8);
+  CHECK(a.y == b.y && b.y == c3.y && a.x < b.x && b.x < c3.x, "3 janelas verticais: em fila, nunca 2 mais 1 (a simetria não aceita célula vazia)");
+  d = group_cell(u, 1, 0, 256, 384, 16, 40, 8);
+  CHECK(d.x == u.x && d.w == u.w && d.h == u.h, "uma janela só (n fora de 2 a 4): a área toda");
+  d = group_cell(u, 5, 0, 256, 384, 16, 40, 8);
+  CHECK(d.w == u.w, "5 janelas (acima do teto): a área toda");
+  d = group_cell(u, 3, 3, 256, 384, 16, 40, 8);
+  CHECK(d.w == u.w, "índice fora do grupo: a área toda");
+  /* a janela dentro da célula: um tamanho intermediário (GROUP_WINDOW_PCT do maior que cabe), com as bordas e a proporção exata do jogo */
+  bool exata = true, centrada = true, cabe = true, maior = true, folga = true, fracao = true;
+  for (size_t t = 0; t < sizeof telas / sizeof telas[0]; t++)
+    for (int l = 0; l < 2; l++)
+      for (int n = 2; n <= 4; n++)
+        for (int i = 0; i < n; i++) {
+          int lw = lay[l][0], lh = lay[l][1];
+          Rect cell = group_cell(telas[t], n, i, lw, lh, 16, 39, 8);
+          Rect w = group_window(cell, lw, lh, 8, 31, 8, 8, lw / 2, lh / 2, GROUP_WINDOW_PCT);
+          Rect wmax = group_window(cell, lw, lh, 8, 31, 8, 8, lw / 2, lh / 2, 100);
+          Rect ext = {w.x - 8, w.y - 31, w.w + 16, w.h + 39};  /* a janela com bordas e barra de título */
+          Rect emax = {wmax.x - 8, wmax.y - 31, wmax.w + 16, wmax.h + 39};
+          int g = lw, hh = lh;
+          while (hh) { int r = g % hh; g = hh; hh = r; }
+          if (!rect_in(ext, cell)) cabe = false;
+          if (w.w * lh != w.h * lw) exata = false;  /* proporção exata: com a imagem preenchendo a janela, sem faixa preta nem de 1 pixel */
+          if (abs((ext.x - cell.x) - (cell.x + cell.w - ext.x - ext.w)) > 1 || abs((ext.y - cell.y) - (cell.y + cell.h - ext.y - ext.h)) > 1) centrada = false;
+          /* o maior (100%): o próximo passo da proporção (2x3, 8x3...) já não caberia na célula */
+          if (emax.w + lw / g <= cell.w && emax.h + lh / g <= cell.h) maior = false;
+          /* o intermediário: perto de GROUP_WINDOW_PCT do maior (a diferença é de um passo da proporção) e sempre com folga em volta */
+          if (abs(w.w * 100 - wmax.w * GROUP_WINDOW_PCT) > 100 * (lw / g)) fracao = false;
+          if (ext.x - cell.x < cell.w / 20 || ext.y - cell.y < cell.h / 20) folga = false;
+        }
+  CHECK(cabe, "a janela, com as bordas e a barra de título, cabe na célula (e então na tela)");
+  CHECK(exata, "a janela tem a proporção exata do jogo, em qualquer célula: a imagem a preenche sem faixa preta");
+  CHECK(maior, "com 100%, a janela é a maior que cabe na célula: o próximo passo da proporção já não caberia");
+  CHECK(fracao, "o tamanho do grupo é GROUP_WINDOW_PCT (80%) do maior, até um passo da proporção");
+  CHECK(folga, "sobra folga em volta da janela (pelo menos 5% da célula de cada lado), nunca encostada na borda da tela");
+  CHECK(centrada, "a janela fica centralizada na célula");
+  Rect w = group_window((Rect){100, 100, 640, 1000}, 256, 384, 8, 31, 8, 8, 256, 384, 100);
+  CHECK(w.w == 624 && w.h == 936, "numa célula de 640x1000, o maior conteúdo 2x3 é 624x936 (a largura decide: 624 + 16 = 640)");
+  w = group_window((Rect){100, 100, 640, 1000}, 256, 384, 8, 31, 8, 8, 256, 384, 80);
+  CHECK(w.w == 498 && w.h == 747, "a 80%, 498x747 (249 passos de 2x3: 80% de 312)");
+  w = group_window((Rect){0, 0, 100, 100}, 256, 384, 8, 31, 8, 8, 256, 384, 80);
+  CHECK(w.w >= 256 && w.h >= 384 && w.w * 384 == w.h * 256, "numa célula pequena a janela nunca fica abaixo do mínimo do jogo, ainda na proporção exata");
+  w = group_window((Rect){0, 0, 1000, 1000}, 512, 192, 8, 31, 8, 8, 512, 192, 100);
+  CHECK(w.w == 984 && w.h == 369, "no lado a lado (512x192 = 8x3), 984x369: o maior múltiplo de 8x3 que cabe");
+}
+
 static void test_view(void) {
   puts("== filtros de ampliação");
   SDL_Rect s4 = {0, 0, 4, 4}, d10 = {0, 0, 10, 10}, d8 = {0, 0, 8, 8}, d3 = {0, 0, 3, 3};
@@ -1117,6 +1205,7 @@ int main(int argc, char **argv) {
 #if HAS_SCREENS
   test_two_screens();
 #endif
+  test_group_grid();
   test_view();
   test_stretch();
   test_pace();

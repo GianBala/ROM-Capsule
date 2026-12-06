@@ -15,6 +15,17 @@ double scale_factor(int lw, int lh, ScaleMode mode, int win_w, int win_h);
 /* O retângulo de uma imagem única cw x ch, centralizada e com a proporção exata. */
 Rect fit_rect(int cw, int ch, ScaleMode mode, int win_w, int win_h);
 
+/* As janelas de um GRUPO (2 a 4 do mesmo jogo, ligadas pelo sem fio local) lado a lado na tela, em simetria e inteiras (conta pura: cada janela calcula o seu lugar com os mesmos números).
+ * group_cell: a célula (a área externa, com bordas e barra de título) da janela idx (0 a n-1, por linha, da esquerda para a direita). A grade tem linhas x colunas que dividem n sem sobra
+ * (1x2, 1x3, 3x1, 1x4, 2x2, 4x1...) e é a em que o conteúdo lw x lh fica MAIOR (empate: a de menos linhas); todas as células têm o mesmo tamanho, com `gap` entre elas e metade disso nas bordas da área.
+ * extra_w e extra_h são o que a janela gasta além do conteúdo (bordas e barra de título). n fora de 2 a 4, ou idx fora de 0 a n-1, devolve a área toda.
+ * group_window: o retângulo do CONTEÚDO (o que o SDL posiciona) dentro da célula, centralizado, com a proporção EXATA do jogo (um múltiplo da menor razão inteira de lw x lh, ex. 2x3 para 256x384:
+ * com a imagem preenchendo a janela não sobra faixa preta nem de 1 pixel). O tamanho é `pct` por cento do MAIOR que cabe na célula contando as bordas (bl, bt, br, bb): 100 encostaria nas bordas da
+ * tela, e GROUP_WINDOW_PCT deixa uma folga em volta, num tamanho intermediário. Nunca abaixo de min_w x min_h (a janela mínima do jogo, também na proporção exata). */
+#define GROUP_WINDOW_PCT 80
+Rect group_cell(Rect usable, int n, int idx, int lw, int lh, int extra_w, int extra_h, int gap);
+Rect group_window(Rect cell, int lw, int lh, int bl, int bt, int br, int bb, int min_w, int min_h, int pct);
+
 #if HAS_SCREENS
 /* top e bot são onde vão o CONTEÚDO da tela de cima e o da tela de baixo (a de toque), esteja cada um em cima, embaixo, à esquerda ou à direita:
  * o ajuste "trocar as telas" muda as posições, não o significado dos retângulos. O toque vale sempre em bot. */

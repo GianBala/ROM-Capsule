@@ -23,6 +23,47 @@ Rect fit_rect(int cw, int ch, ScaleMode mode, int win_w, int win_h) {
   return (Rect){(win_w - w) / 2, (win_h - h) / 2, w, h};
 }
 
+Rect group_cell(Rect u, int n, int idx, int lw, int lh, int extra_w, int extra_h, int gap) {
+  if (n < 2 || n > 4 || idx < 0 || idx >= n) return u;
+  if (lw < 1) lw = 1;
+  if (lh < 1) lh = 1;
+  int best_c = n, best_r = 1;
+  double best = -1;
+  for (int r = 1; r <= n; r++) {
+    if (n % r) continue;  // só grades sem célula vazia: a simetria não aceita uma janela sobrando
+    int c = n / r;
+    double cw = (u.w - (c + 1) * gap) / (double)c - extra_w, ch = (u.h - (r + 1) * gap) / (double)r - extra_h;
+    double f = fmin(cw / lw, ch / lh);
+    if (f > best + 1e-9) { best = f; best_c = c; best_r = r; }
+  }
+  int c = idx % best_c, r = idx / best_c;
+  int x0 = u.x + (int)((long long)u.w * c / best_c), x1 = u.x + (int)((long long)u.w * (c + 1) / best_c);
+  int y0 = u.y + (int)((long long)u.h * r / best_r), y1 = u.y + (int)((long long)u.h * (r + 1) / best_r);
+  return (Rect){x0 + gap / 2, y0 + gap / 2, x1 - x0 - gap, y1 - y0 - gap};
+}
+
+static int gcd_i(int a, int b) {
+  while (b) { int t = a % b; a = b; b = t; }
+  return a;
+}
+
+Rect group_window(Rect cell, int lw, int lh, int bl, int bt, int br, int bb, int min_w, int min_h, int pct) {
+  if (lw < 1) lw = 1;
+  if (lh < 1) lh = 1;
+  int g = gcd_i(lw, lh), uw = lw / g, uh = lh / g;  // o menor retângulo com a proporção exata do jogo: qualquer múltiplo dele cabe na janela sem faixa nenhuma
+  int aw = cell.w - bl - br, ah = cell.h - bt - bb;
+  int k = aw / uw < ah / uh ? aw / uw : ah / uh;  // o maior múltiplo que cabe
+  if (pct < 1) pct = 1;
+  if (pct < 100 && k > 0) k = k * pct / 100;       // e uma fração dele: folga em volta
+  int kmin = (min_w + uw - 1) / uw > (min_h + uh - 1) / uh ? (min_w + uw - 1) / uw : (min_h + uh - 1) / uh;
+  if (kmin < 1) kmin = 1;
+  if (k < kmin) k = kmin;
+  int w = k * uw, h = k * uh;
+  int ow = w + bl + br, oh = h + bt + bb;
+  int ox = cell.x + (cell.w - ow) / 2, oy = cell.y + (cell.h - oh) / 2;
+  return (Rect){ox + bl, oy + bt, w, h};
+}
+
 #if HAS_SCREENS
 typedef struct { int x, y, w, h; } IRect; /* em pixels lógicos do aparelho */
 

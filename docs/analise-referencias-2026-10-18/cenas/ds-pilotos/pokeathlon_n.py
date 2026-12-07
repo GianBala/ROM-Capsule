@@ -59,6 +59,11 @@ def main(a):
         if n < 4: k(0, "a", 4, 500)                                # com menos de 4 o líder inicia com os membros
         k(0, "a", 4, 600); G.run(900)                              # "Is this group OK?" SIM
         G.shot_all("escolha")
+        if os.environ.get("PAUSA"):                                # PAUSA=1: deixa as janelas no ar para explorar o que vem depois com o grupo_sessao.py (comando cmd) até existir PASTA/fim
+            open(f"{G.p}/jogos.txt", "w").write(" ".join(f"{j}:{pf}" for j, pf in zip(jogos, perfis)))
+            open(f"{G.p}/no_ar", "w").write("1")
+            print("janelas no ar: dirija com grupo_sessao.py PASTA ...; encerre com quit", flush=True)
+            while not os.path.exists(f"{G.p}/fim"): time.sleep(0.5)
         G.run(60)
         ims = G.shot_all("final")
         ps = G.peers()

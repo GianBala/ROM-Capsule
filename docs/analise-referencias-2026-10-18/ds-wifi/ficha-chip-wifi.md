@@ -824,7 +824,18 @@ O ar entrega ao chip receptor o mesmo registro (`t0`, canal, taxa, preâmbulo, d
 
 **Meio-duplex e colisão** (aproximação, plano 4.2): (a) quem está transmitindo em `tr` não ouve; (b) quem já está recebendo um quadro em `tr` não ouve o
 segundo (o primeiro ganha); (c) uma transmissão pedida durante uma recepção espera o fim dela (3.d); (d) não há perda, ruído nem interferência entre
-canais. Com mais de um quadro com o mesmo `tr`, a ordem é a da chegada no ar, e o ar tem de entregá-los numa ordem fixa (por exemplo, por `t0` e depois
+canais. (e) **Acesso ao meio dos quadros de LOC** (acrescentado em 7/12/2026, `wifi_mac.c`, `meio_ocupado_ate`; o rádio de verdade sente a portadora
+poucos µs depois de um quadro começar e respeita o NAV): para um quadro de LOC (autenticação, associação e os outros quadros que o software manda pelas
+posições LOC1 a LOC3), o meio está ocupado por um quadro de outro aparelho no mesmo canal de `t0 + 4 µs` até o fim dele, por um quadro que o chip não ouviu
+até o fim dele, e pelo NAV do **CMD** (a duração do cabeçalho, que cobre as respostas e o ACK). A duração dos outros quadros não conta: o chip de verdade a
+reescreve ao transmitir (o ajuste automático que `W_TX_HDR_CNT.0` desliga) e o nosso manda o que está na RAM (as respostas do Black 2 e do White 2 saem com
+`5A5Ah`). Ocupado, o quadro espera o fim, um DIFS (50 µs) e um recuo de 0 a 15 intervalos de 20 µs (gerador semeado pelo MAC). O **beacon e o CMD saem na
+hora**, como antes (adiar o beacon atrasava a sincronia da arena do "Battles for four" da geração 5); a resposta MP e o ACK do CMD têm hora marcada.
+**Determinismo:** com link, a decisão de um quadro de LOC pedido em `t` é tomada no evento de `t` (depois da fatia) e só quando todos os quadros com
+`t0 <= t - 4 µs` já chegaram (o tempo publicado de cada outra janela passou disso; com o grupo ainda se formando, não espera); senão o laço espera as
+outras janelas e despacha o evento na volta, antes de rodar as CPUs (`sys.c`, `dispatch_due`). Achado com o Xtransceiver de 4 (N2): o pedido de
+autenticação de quem atendia saía no preâmbulo do CMD do pai e se perdia. Continua sem ACK e sem repetição (V5): dois aparelhos que começam a menos de
+4 µs um do outro colidem, e o perdedor não tenta de novo. Com mais de um quadro com o mesmo `tr`, a ordem é a da chegada no ar, e o ar tem de entregá-los numa ordem fixa (por exemplo, por `t0` e depois
 pelo número do par) para as duas máquinas decidirem igual.
 
 **O pai do MP** recebe as respostas pelo mesmo caminho: o quadro do filho chega com `t0` = início do preâmbulo da resposta; o pai o ouve se `tr` cair

@@ -25,7 +25,7 @@ O que falta de tudo, com quem faz, está em [pendencias-ate-4-janelas-ds-2026-12
 | --- | --- |
 | 1 Spin Trade | **recebido e provado com 3 janelas** (`spin_n.py`: os 3 Ovos giraram, cada um para outra janela). Com 4 janelas continua sem save (não há perfil livre para um 4º Ovo) |
 | 2 Coliseu | **recebido e provado** (`multi_n.py`: Multi Battle de 4 janelas, um turno nas 4, desistência e volta à arena). A batalha em dupla de 2 não precisou de save novo (o Multi cobre o grupo) |
-| 3 Geração 5 | **conferido**: os 3 saves têm o Xtransceiver (Itens-chave da mochila) e o Entralink. Em **C-Gear > WIRELESS** estão os botões ENTRALINK e XTRANSCEIVER. O modo de rede local do Xtransceiver não acha o par nem com 2 janelas (investigar); o Entralink abre |
+| 3 Geração 5 | **conferido**: os 3 saves têm o Xtransceiver (Itens-chave da mochila) e o Entralink. Em **C-Gear > WIRELESS** estão os botões ENTRALINK e XTRANSCEIVER. O modo de rede local do Xtransceiver não achava o par (**resolvido em 7/12/2026**: só quem chama abre o Xtransceiver, e o amigo só vai para o save no salvamento completo pelo menu; ver N2 nas pendências); o Entralink abre |
 | 4 Pokéathlon | o primeiro save estava no balcão da **admissão** ("Will you try the Pokéathlon?"), não no do Link; o save corrigido (balcão do Link Pokéathlon) foi **provado com 2 janelas**: o grupo se forma e as 2 chegam à escolha de Pokémon do percurso |
 | 4 Poffin e concursos | **recebido em 4/12/2026 e provado com 2, 3 e 4 janelas** (`hearthome_n.py`; o concurso até o fim): os dois recursos têm multijogador local |
 
@@ -81,7 +81,7 @@ O primeiro passo é **só conferir**, sem criar save:
 3. Se **tem**, falta uma única cópia, sem jogar: `pokemon-white2.sav` para `pokemon-white2-perfil2.sav`. Assim há 4 janelas de Black 2 e White 2
    (dois de cada, com MACs diferentes). O White 2 do perfil 1 está no Laboratório do Poké Transfer e **deve continuar lá**, por isso a cópia.
 
-O Xtransceiver hoje **não acha o par nem com 2 janelas**; a causa é investigada assim que se souber que o save tem o recurso.
+O Xtransceiver não achava o par; **resolvido em 7/12/2026** com 2, 3 e 4 janelas (ver N2 em [pendencias-ate-4-janelas-ds-2026-12-02.md](pendencias-ate-4-janelas-ds-2026-12-02.md)).
 
 ## Bloco 4: Pokéathlon, Poffin e concursos (descobrir se existe multijogador local)
 

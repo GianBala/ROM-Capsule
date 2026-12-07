@@ -42,14 +42,24 @@ Capsule entre a primeira e a segunda geração também (ela precisa da opção `
 verdade: veja [a verificação](docs/conexao-entre-janelas.md). As batalhas por cabo do Game Boy, do Color e do Game Boy Advance ainda não
 foram verificadas.
 
-O DS não tem cabo: as janelas (**até quatro** da mesma geração) conversam por um chip de Wi-Fi local emulado (ligue **Sem fio local** no menu, ou use **Jogar em grupo** no launcher;
-jogos diferentes podem estar todos no perfil 1, o mesmo jogo duas vezes pede perfis diferentes), a Union Room foi conferida com 2, 3 e 4 janelas nas duas gerações, e a troca e a batalha dela foram conferidas em todos os pares de cada geração (a quinta geração também troca e batalha
-pelo infravermelho do C-Gear). Duas funções dos jogos de quarta geração funcionam sem console de verdade e seguem em teste: o **Pal Park**
-(escolha um jogo de Game Boy Advance no item **Cartucho de GBA** do menu e o jogo oferece "MIGRATE FROM"; o jogo do DS grava num arquivo de
-save de GBA, e o launcher usa o save de verdade desse jogo, com cópia de segurança antes da primeira gravação) e o **Poké Transfer** (abra
-um jogo de quinta geração no Laboratório do Poké Transfer e uma janela de quarta geração com **Enviar pelo Poké Transfer**; o jogo de quarta geração envia os Pokémon). O launcher
-oferece as duas no passo 4. Não são simulados: rede de verdade, o Pokéwalker e a
-Wi-Fi Connection. Detalhes e o que foi verificado: [a conexão do DS](docs/conexao-entre-janelas.md#nintendo-ds-em-teste).
+### Jogue junto no DS, com até quatro janelas
+
+O DS não tem cabo: as janelas conversam por um chip de Wi-Fi local emulado. Ligue **Sem fio local** no menu de cada janela, ou use
+**Jogar em grupo** no launcher, que abre de 2 a 4 janelas da mesma geração já conectadas e lado a lado na tela (jogos diferentes podem
+estar todos no perfil 1; o mesmo jogo duas vezes pede perfis diferentes). Conferido na tela, com ROMs de verdade:
+
+- **Union Room** nas duas gerações, com 2, 3 e 4 janelas: troca e batalha em todos os pares de jogos, o Spin Trade e, na quarta
+  geração, o bate-papo.
+- **Atividades em grupo** com até quatro janelas: Multi Battle (quarta geração) e Battles for four (quinta), o Link Pokéathlon
+  (HeartGold e SoulSilver), Poffin e Super Contests (Diamond, Pearl e Platinum), Funfest Missions e o **Xtransceiver**, com chamadas e
+  minijogos (Black 2 e White 2; registre os amigos pelo Friend Code e salve o jogo pelo menu antes de chamar).
+- **Infravermelho da quinta geração** (C-Gear > IR): troca, batalha, Friend Code e Feeling Check.
+- **Pal Park e Poké Transfer**: um jogo de quarta geração pode usar um jogo de Game Boy Advance como cartucho e migrar Pokémon do save
+  de verdade dele (com cópia de segurança antes da primeira gravação), e um jogo de quinta geração pode receber Pokémon pelo Poké
+  Transfer. O launcher prepara os dois.
+
+Não são simulados: rede de verdade, o Pokéwalker e a Wi-Fi Connection. Detalhes e o que foi verificado:
+[a conexão do DS](docs/conexao-entre-janelas.md#nintendo-ds-em-teste).
 
 ### Quatro perfis por jogo, e saves que não se corrompem
 
@@ -62,8 +72,8 @@ janela é recusado com uma mensagem que explica como usar outro perfil, e os sav
 - **Medido contra as referências, não presumido.** Cada motor foi comparado pixel a pixel com a sua referência (mGBA para Game Boy, Color e
   Game Boy Advance; melonDS para o DS): nas cenas testadas dos 20 jogos, 0,00% dos pixels diferem. O
   [relatório](docs/conformidade-2026-11-11.md) separa o que foi medido do que não foi verificado.
-- **Turbo e câmera lenta com som que acompanha.** De 0,1x a 16x, mais um modo de velocidade máxima; o som pode acompanhar a velocidade (mais
-  agudo ou mais grave) ou, entre 0,25x e 4x, ser esticado no tempo mantendo o tom.
+- **Turbo e câmera lenta com som que acompanha.** De 0,1x a 16x (2x por padrão), mais um modo de velocidade máxima; por padrão o som é
+  esticado no tempo mantendo o tom (entre 0,25x e 4x), ou pode acompanhar a velocidade (mais agudo ou mais grave) ou ficar mudo.
 - **Controles sem complicação.** Até quatro ao mesmo tempo, ligados ou desligados com o jogo rodando, com remapeamento completo de teclado e
   controle.
 - **A imagem do seu jeito.** Ampliação inteira ou fracionária, um filtro "nítido suave" que mantém os pixels firmes sem tamanhos desiguais e
@@ -86,7 +96,7 @@ janela é recusado com uma mensagem que explica como usar outro perfil, e os sav
 Todos os jogos jogáveis têm: teclado e controle com remapeamento, menu no jogo (Esc), turbo e câmera lenta, volume, quatro perfis por
 jogo com trava do save, relógio configurável (da segunda geração em diante) e modo sem janela para testes. Game Boy, Game Boy Color e
 Game Boy Advance também têm cabo link entre duas janelas (troca de Pokémon); o DS tem as duas telas, o mouse como caneta e o Wi-Fi local
-entre duas janelas (troca, batalha, Pal Park e Poké Transfer).
+e o infravermelho descritos acima.
 
 ## Início rápido: o launcher
 
@@ -102,6 +112,11 @@ O que o launcher faz por você:
   perfil livre (abra duas vezes para jogar com duas janelas) e, se você escolher a sua pasta, `saves/` e `settings.cfg` ao lado,
   para o jogo inteiro poder ser movido como uma pasta só. A ROM é lida de dentro do executável: nunca é extraída, então não existe uma
   segunda cópia dela no seu disco.
+- **Adota a build que já existe**: apontar um jogo para uma pasta que já tem o executável dele usa esse executável em vez de montar de novo.
+- **Abre um grupo do DS** (Jogar em grupo): escolha até três outros jogos da mesma geração, cada um com o seu perfil, e as janelas abrem
+  conectadas e lado a lado.
+- **Prepara o Pal Park e o Poké Transfer** nos jogos de DS de quarta geração: escolhe o cartucho de Game Boy Advance (e qual perfil dele)
+  ou abre o jogo que envia Pokémon para um de quinta geração.
 - **Cria atalhos** na área de trabalho e no menu, se você quiser.
 - **Protege os seus saves**: trocar de pasta copia os saves em vez de movê-los, e remover uma build nunca apaga os saves sem você pedir.
 - **Fala inglês e português do Brasil** (menu → Idioma; o padrão é o inglês) e tem temas claro e escuro.
@@ -133,7 +148,7 @@ Testes (nenhum usa ROM comercial):
 
 | Comando | O que confere |
 | --- | --- |
-| `make test` | os testes de unidade e de comportamento dos quatro motores (`SYS=nds` para um só) |
+| `make test` | os testes de unidade e de comportamento dos motores (`SYS=nds` para um só) |
 | `make test-roms` | ROMs de teste de terceiros (Mooneye, Blargg, acid2…), baixadas com o SHA-256 conferido |
 | `make launcher-test` | o núcleo do launcher: identificação de ROM, montagem do executável, saves, atalhos |
 | `make launcher-ui-test` | a interface do launcher, comandada sem janela por entrada sintética |

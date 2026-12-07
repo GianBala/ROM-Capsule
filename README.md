@@ -41,14 +41,24 @@ the first and second generations works too (it needs the `--link-sock` option). 
 [the verification](docs/conexao-entre-janelas.md) (in Portuguese). Cable battles of the Game Boy, Color and Game Boy Advance have not been
 verified yet.
 
-The DS has no cable: its windows (**up to four** of the same generation) talk through an emulated local Wi-Fi chip (turn on **Local wireless** in the menu, or use **Play in a group** in the launcher;
-different games can all be in profile 1, the same game twice needs different profiles), the Union Room was checked with 2, 3 and 4 windows in both generations, and its trades and battles were checked in all pairs of each generation (the 5th generation also trades and
-battles through the C-Gear infrared). Two more features of the 4th-generation games work without a real console and are still in testing:
-**Pal Park** (pick a Game Boy Advance game in the menu item **GBA cartridge** and the game offers "MIGRATE FROM"; the DS game writes to
-a GBA save file, and the launcher uses that game's real save, backed up before the first write) and **Poké Transfer** (open a
-5th-generation game at the Poké Transfer Lab and a 4th-generation window with **Send via Poké Transfer**; the 4th-generation game sends its Pokémon). The launcher offers both in
-its step 4. Not simulated: real networks, the
-Pokéwalker and Wi-Fi Connection. Details and what was verified: [the DS connection](docs/conexao-entre-janelas.md#nintendo-ds-em-teste).
+### Play together on the DS, with up to four windows
+
+The DS has no cable: its windows talk through an emulated local Wi-Fi chip. Turn on **Local wireless** in each window's menu, or use
+**Play in a group** in the launcher, which opens 2 to 4 windows of the same generation already connected and side by side on the screen
+(different games can all use profile 1; the same game twice needs different profiles). Checked on screen with real ROMs:
+
+- **Union Room** in both generations, with 2, 3 and 4 windows: trades and battles in every pair of games, the Spin Trade and, in the
+  4th generation, the chat.
+- **Group activities** with up to four windows: Multi Battle (4th generation) and Battles for four (5th), the Link Pokéathlon (HeartGold
+  and SoulSilver), Poffin making and Super Contests (Diamond, Pearl and Platinum), Funfest Missions and the **Xtransceiver**, with calls
+  and minigames (Black 2 and White 2; register friends with a Friend Code and save the game from the menu before calling).
+- **5th-generation infrared** (C-Gear > IR): trades, battles, Friend Code and Feeling Check.
+- **Pal Park and Poké Transfer**: a 4th-generation game can take a Game Boy Advance game as its cartridge and migrate Pokémon from that
+  game's real save (backed up before the first write), and a 5th-generation game can receive Pokémon through the Poké Transfer. The
+  launcher sets both up.
+
+Not simulated: real networks, the Pokéwalker and Wi-Fi Connection. Details and what was verified:
+[the DS connection](docs/conexao-entre-janelas.md#nintendo-ds-em-teste) (in Portuguese).
 
 ### Four profiles per game, and saves that do not get corrupted
 
@@ -61,8 +71,8 @@ another window is refused with a message that explains how to use another profil
 - **Measured against the references, not assumed.** Each engine was compared pixel by pixel with its reference (mGBA for Game Boy, Color and
   Game Boy Advance; melonDS for the DS): in the scenes tested on all 20 games, 0.00% of the pixels differ. The
   [report](docs/conformidade-2026-11-11.md) (in Portuguese) separates what was measured from what was not verified.
-- **Turbo and slow motion that sound right.** From 0.1x to 16x, plus a maximum-speed mode; by default the sound is stretched in time
-  keeping its pitch (between 0.25x and 4x), or it can follow the speed (higher or lower) or be muted.
+- **Turbo and slow motion that sound right.** From 0.1x to 16x (2x by default), plus a maximum-speed mode; by default the sound is
+  stretched in time keeping its pitch (between 0.25x and 4x), or it can follow the speed (higher or lower) or be muted.
 - **Controllers without fuss.** Up to four at once, plugged or unplugged while the game runs, with full remapping of keyboard and controller.
 - **Your picture, your way.** Integer or fractional scaling, a "sharp smooth" filter that keeps pixels crisp without uneven sizes, and
   fullscreen on `F11`. On the DS: three screen arrangements (stacked, side by side, big screen), swapping the screens, and the mouse as the
@@ -83,8 +93,8 @@ another window is refused with a message that explains how to use another profil
 
 Every playable game has: keyboard and controller with remapping, an in-game menu (Esc), turbo and slow motion, volume, four
 profiles per game with a save lock, a configurable clock (second generation onwards) and a windowless mode for testing. Game Boy,
-Game Boy Color and Game Boy Advance games also have a link cable between two windows (Pokémon trading); the DS has both screens and
-the mouse as the stylus, and a local Wi-Fi between up to four windows (Union Room, trading, battles, Pal Park and Poké Transfer).
+Game Boy Color and Game Boy Advance games also have a link cable between two windows (Pokémon trading); the DS has both screens, the
+mouse as the stylus, and the local Wi-Fi and infrared described above.
 
 ## Quick start: the launcher
 
@@ -101,6 +111,11 @@ What the launcher does for you:
   first free profile (open it twice to play two windows at once), and, when you choose your own folder, `saves/` and
   `settings.cfg` next to it, so the whole game can be moved as one folder. The ROM is read from inside the executable: it is never
   extracted, so there is no second copy of it on your disk.
+- **Adopts a build that is already there**: pointing a game to a folder that holds its executable uses it instead of building again.
+- **Opens a DS group** (Play in a group): pick up to three more games of the same generation, each with its profile, and the windows
+  open connected and side by side.
+- **Sets up the Pal Park and the Poké Transfer** for the 4th-generation DS games: it picks the Game Boy Advance cartridge (and which of
+  its profiles), or opens the game that sends Pokémon to a 5th-generation one.
 - **Creates shortcuts** on the desktop and in the start/applications menu, if you want them.
 - **Keeps your saves safe**: changing the folder copies the saves instead of moving them, and removing a build never touches the
   saves unless you explicitly ask for it.
@@ -133,7 +148,7 @@ Tests (none of them needs a commercial ROM):
 
 | Command | What it checks |
 | --- | --- |
-| `make test` | the unit and behaviour tests of the four engines (`SYS=nds` for one) |
+| `make test` | the unit and behaviour tests of the engines (`SYS=nds` for one) |
 | `make test-roms` | third-party test ROMs (Mooneye, Blargg, acid2…), downloaded with a verified SHA-256 |
 | `make launcher-test` | the launcher core: ROM identification, executable building, saves, shortcuts |
 | `make launcher-ui-test` | the launcher interface, driven without a window by synthetic input |

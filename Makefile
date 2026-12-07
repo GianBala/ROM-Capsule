@@ -23,7 +23,7 @@
 CC      ?= gcc
 CFLAGS  ?= -O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter
 # a versão (o arquivo VERSION) e a compilação (git describe; BUILD_ID=... na linha de comando a fixa) vão para o menu do jogo e o log da sessão (common/src/version.h)
-RC_VER  := $(shell cat VERSION 2>/dev/null || echo dev)
+RC_VER  := $(or $(shell tr -d ' \r\n' < VERSION 2>/dev/null),dev)
 ifndef BUILD_ID
 BUILD_ID := $(shell git describe --always --dirty --abbrev=7 2>/dev/null || echo dev)
 endif

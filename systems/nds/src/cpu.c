@@ -858,16 +858,34 @@ void cp15_write(Cpu *c, int opc1, int crn, int crm, int opc2, uint32_t v) {
 #ifdef POKE_TRACE
 /* Rastro de instruções para achar esperas de software (só com -DPOKE_TRACE; comando `trace CPU N ARQUIVO` do modo remoto): grava pc, cpsr, r0 e r1 de cada instrução do núcleo escolhido */
 FILE *g_tr_file; int g_tr_cpu; long g_tr_left;
-/* POKE_PCLOG="cpu:pc:max:arquivo" (cpu 9 ou 7, pc em hex): registra os registradores cada vez que o núcleo chega em pc */
-static FILE *pl_fp; static int pl_tried, pl_cpu; static uint32_t pl_pc; static long pl_left;
+/* POKE_PCLOG="cpu:pc[,pc...]:max:arquivo" (cpu 9 ou 7, até 16 pcs em hex separados por vírgula): registra os registradores cada vez que o núcleo chega num dos pcs */
+static FILE *pl_fp; static int pl_tried, pl_cpu, pl_n; static uint32_t pl_pc[16]; static long pl_left;
+/* POKE_TRTRIG="cpu:pc:n:t0:arquivo": começa o rastro de n instruções (o mesmo formato do comando `trace`) na primeira vez que o núcleo chega em pc depois do ciclo t0 do ARM9 */
+static int tg_tried, tg_cpu, tg_done; static uint32_t tg_pc; static long tg_n; static long long tg_t0; static char tg_path[300];
 static inline void pclog_hit(const Cpu *c) {
   if (!pl_tried) {
     pl_tried = 1; const char *e = getenv("POKE_PCLOG");
-    if (e && *e) { char path[300] = ""; int cpu = 0; unsigned pc = 0; long mx = 0; if (sscanf(e, "%d:%x:%ld:%299s", &cpu, &pc, &mx, path) == 4) { pl_fp = fopen(path, "w"); pl_cpu = cpu; pl_pc = pc; pl_left = mx; } }
+    char lista[300] = "", path[300] = ""; int cpu = 0; long mx = 0;
+    if (e && *e && sscanf(e, "%d:%299[0-9a-fA-FxX,]:%ld:%299s", &cpu, lista, &mx, path) == 4) {
+      for (char *s = lista; *s && pl_n < 16;) { char *f; unsigned long v = strtoul(s, &f, 16); if (f == s) break; pl_pc[pl_n++] = (uint32_t)v; s = *f == ',' ? f + 1 : f; }
+      pl_fp = fopen(path, "w"); pl_cpu = cpu; pl_left = mx;
+    }
   }
-  if (!pl_fp || pl_left <= 0 || c->pc != pl_pc || (c->is9 ? 9 : 7) != pl_cpu) return;
+  if (!tg_tried) {
+    tg_tried = 1; const char *e = getenv("POKE_TRTRIG"); unsigned pc = 0;
+    if (!(e && *e && sscanf(e, "%d:%x:%ld:%lld:%299s", &tg_cpu, &pc, &tg_n, &tg_t0, tg_path) == 5)) tg_done = 1;
+    tg_pc = pc;
+  }
+  if (!tg_done && c->pc == tg_pc && (c->is9 ? 9 : 7) == tg_cpu && !g_tr_file && (long long)c->time >= tg_t0) {
+    tg_done = 1; g_tr_file = fopen(tg_path, "wb");
+    if (g_tr_file) { g_tr_cpu = tg_cpu; g_tr_left = tg_n; fprintf(stderr, "rastro disparado em %08X t=%lld\n", tg_pc, (long long)c->time); }
+  }
+  if (!pl_fp || pl_left <= 0 || (c->is9 ? 9 : 7) != pl_cpu) return;
+  int hit = 0;
+  for (int k = 0; k < pl_n; k++) if (c->pc == pl_pc[k]) { hit = 1; break; }
+  if (!hit) return;
   pl_left--;
-  fprintf(pl_fp, "t=%lld cpsr=%08X", (long long)c->time, c->cpsr);
+  fprintf(pl_fp, "t=%lld pc=%08X cpsr=%08X", (long long)c->time, c->pc, c->cpsr);
   for (int k = 0; k < 15; k++) fprintf(pl_fp, " r%d=%08X", k, c->r[k]);
   fputc(10, pl_fp); fflush(pl_fp);
 }

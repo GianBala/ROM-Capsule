@@ -56,7 +56,7 @@ essas janelas, e é para isso que elas servem.
 ## A3. Vsync, FPS alto e turbo com som
 
 **Feito.**
-- **Vsync** (padrão desligado; `--vsync` e `--no-vsync` valem na sessão): só vale na velocidade normal. Ligado, o laço presenta o quadro e o SDL espera o
+- **Vsync** (removido em 7/12/2026, ver [decisoes.md](decisoes.md); na época: padrão desligado, `--vsync` e `--no-vsync` valiam na sessão): só vale na velocidade normal. Ligado, o laço presenta o quadro e o SDL espera o
   monitor; fora de 1x o vsync é desligado enquanto durar (com ele cada quadro esperaria o monitor e o turbo ficaria preso a 60 quadros).
 - **Apresentação por tempo** (`pace.c`): fora de 1x só se apresenta o que o monitor mostraria (um quadro por 0,9 de período do monitor), no lugar de "1 de
   cada v/2 quadros".

@@ -15,7 +15,7 @@ arquivo de configurações e a linha de comando. Vale para os 20 jogos; o que é
 | Som | o áudio é iniciado à parte do vídeo: sem servidor de som o jogo abre mudo ("audio disabled" no `stderr`) em vez de não abrir |
 | Tamanho mínimo | Game Boy e Color 160x144; GBA 320x312; DS 320x360 (o menu de remapeamento precisa de espaço) |
 | Desenho | o quadro fica centralizado e com a proporção exata, no tamanho que "Tamanho da imagem" dá: **preencher** (padrão: a maior escala, fracionária, que cabe, em janela redimensionada e em tela cheia), **inteira** (só múltiplos exatos, o comportamento de antes) ou **mista** (inteira quando aproveita pelo menos 90% do que preencher aproveitaria). O filtro ("Nítido", "Suave" ou "Nítido suave", o padrão) está em [Tela e imagem](#tela-e-imagem) |
-| Vsync | opção (desligada por padrão): apresenta o quadro no ritmo do monitor; vale só na velocidade normal (veja [Turbo](#turbo-câmera-lenta-e-som)) |
+| Vsync | não há (a opção saiu em 7/12/2026): o ritmo é o do som, e fora de 1x a apresentação segue o tempo de um quadro do monitor (veja [Turbo](#turbo-câmera-lenta-e-som)) |
 | Tela cheia | F11 |
 | Menu | Esc |
 | Fechar | fechar a janela, ou "Sair do jogo" no menu; o save é gravado ao sair |
@@ -108,7 +108,7 @@ O menu abre em **inglês**; o item "Language" passa para português (e "Idioma" 
 | --- | --- |
 | Velocidade | 0,1x, 0,25x, 0,5x, 0,75x, 1x, 1,25x, 1,5x, 2x, 3x, 4x (padrão), 6x, 8x, 16x e Máx ("Máx, mudo") |
 | Modo | Segurar (vale enquanto o botão está apertado) ou Alternar (cada clique liga ou desliga) |
-| Som no turbo | **Tom alterado** (padrão: o som acompanha a velocidade, mais agudo no turbo e mais grave na câmera lenta), **Tom mantido** (esticamento no tempo: o som anda mais rápido ou mais devagar sem mudar o tom; de 0,25x a 4x, fora disso usa o tom alterado) ou **Mudo** |
+| Som no turbo | **Tom mantido** (padrão desde 7/12/2026: esticamento no tempo, o som anda mais rápido ou mais devagar sem mudar o tom; de 0,25x a 4x, fora disso usa o tom alterado), **Tom alterado** (o som acompanha a velocidade, mais agudo no turbo e mais grave na câmera lenta) ou **Mudo** |
 
 ### Tela e imagem
 
@@ -118,7 +118,6 @@ O menu abre em **inglês**; o item "Language" passa para português (e "Idioma" 
 | Trocar as telas (DS e 3DS) | troca as telas de lugar; **o toque vai junto com a tela de baixo** (na tela grande, a trocada é a de toque que fica grande) |
 | Tamanho da imagem | Preencher (padrão), Inteira ou Mista (veja "Desenho" acima) |
 | Filtro da imagem | Nítido (vizinho mais próximo), Suave (linear) ou **Nítido suave** (padrão: amplia com pixels exatos até a escala inteira de cima e dali desce com filtro linear, para os pixels não ficarem desiguais nem borrados; em escala inteira exata é igual ao nítido) |
-| Vsync | Desligado (padrão) ou Ligado |
 | Tamanho do menu | Pequeno, Normal (acompanha a janela) ou Grande (um degrau acima do normal; se a altura não bastar, a lista rola) |
 
 **Remapear.** Cada botão do aparelho e o turbo são ações. Captura a próxima tecla, botão ou gatilho; se a entrada já era de outra ação,
@@ -130,8 +129,8 @@ continua direcional).
 - Com velocidade diferente de 1x aparece um indicador no canto (`>> 4.0x` ou `<< 0.5x`). Abaixo de 1x o turbo vira câmera lenta. **O indicador mostra a velocidade
   que o jogo tem de verdade**: se o motor não alcança o pedido neste computador (menos de 90%), aparece `>> 2.1x (pedido 4.0x)`, e em "Máx", `>> Máx (38.2x)`. O DS,
   por exemplo, passa de ~2x a ~2,3x e não chega a 4x ([turbo-2026-11-13.md](turbo-2026-11-13.md)). O som sai na velocidade que o jogo tem (sem falhas), não na pedida.
-- O som, no modo "Tom alterado" (o padrão), acompanha a velocidade (mais agudo e rápido no turbo, mais grave e lento na câmera lenta), por
-  reamostragem (**em 0,1x o buffer de 4096 amostras por quadro é insuficiente e o som falha**, R6); em "Tom mantido" o esticamento no tempo
+- O som, no modo "Tom alterado", acompanha a velocidade (mais agudo e rápido no turbo, mais grave e lento na câmera lenta), por
+  reamostragem (**em 0,1x o buffer de 4096 amostras por quadro é insuficiente e o som falha**, R6); em "Tom mantido" (o padrão) o esticamento no tempo
   (`resample.c`, WSOLA: janelas de 1024 quadros com a emenda escolhida por correlação) muda a velocidade sem mudar o tom, com uma latência de uma janela
   (cerca de 23 ms); em "Mudo" o turbo fica sem som. "Máx" roda o mais rápido possível e fica sem som, em qualquer modo. Com a conexão entre janelas
   ativa e conectada, o turbo fica de fora (o outro jogo não acompanharia).
@@ -141,11 +140,8 @@ continua direcional).
 - **Quadros que ninguém vê não são compostos** (GBA e DS): o ritmo decide com um quadro de antecedência quais serão apresentados e o motor pula a composição da imagem
   dos outros, guardando só o estado que o desenho deixa. O jogo e a imagem dos quadros mostrados não mudam (`common/scripts/pular-desenho.sh` confere). No DS a captura
   de tela do jogo impede o pulo. O Game Boy e o Color não precisam, e o 3DS não pode.
-- **Vsync.** Ligado, `SDL_RenderPresent` espera o monitor; só vale na velocidade normal: a 2x ou mais, ou em câmera lenta, o vsync é desligado
-  enquanto durar (senão cada quadro esperaria o monitor e o turbo ficaria preso a ele) e volta ao voltar a 1x. Precisa do SDL 2.0.18 (com um SDL mais antigo
-  vale o que foi pedido na abertura). Se o driver recusar o vsync (máquina virtual, desktop remoto), o jogo abre sem ele. Com o monitor a 60 Hz o jogo
-  (59,7 a 59,8 quadros por segundo) repete um quadro de tempos em tempos, o que o som, que é o relógio, não acompanha; com 144 Hz cada quadro dura 2 ou 3
-  atualizações (a cadência é a do monitor).
+- **Sem vsync** (a opção saiu em 7/12/2026: com o som como relógio ela não ajudava, e com o monitor a 60 Hz repetia um quadro de tempos em tempos). Uma linha
+  `vsync=` de um arquivo de configurações antigo é ignorada, e `--vsync`/`--no-vsync` deixaram de existir.
 - O áudio é o relógio do jogo: 44100 Hz (32728 Hz no 3DS), estéreo, 16 bits; o laço espera a fila de som baixar para cerca de 3 quadros (uns 50 ms).
 - Ao sair, o programa imprime uma linha com os quadros por segundo, os apresentados, o tamanho médio e máximo da fila de som e quantas vezes ela secou
   (as medidas de [ajustes-do-frontend.md](ajustes-do-frontend.md) saíram daí).
@@ -202,7 +198,6 @@ com o nome da pasta de dados.
 | `swap` | `0` ou `1` | DS, 3DS |
 | `scale` | `fill`, `integer` ou `mixed` | todos |
 | `filter` | `sharp`, `smooth` ou `sharp-bilinear` | todos |
-| `vsync` | `on` ou `off` | todos |
 | `turbo_audio` | `pitch`, `keep` ou `mute` | todos |
 | `menu_size` | `small`, `normal` ou `large` | todos |
 | `language` | `en` (padrão) ou `pt`: a língua do menu | todos |
@@ -223,7 +218,7 @@ para fora de 2000–2099 volta para o relógio do PC. O fuzz do arquivo (`make f
 
 ```
 <binário> ROM [--scale N] [--save ARQUIVO] [--config ARQUIVO] [--perfil N|auto] [--clock AAAA-MM-DDTHH:MM]
-          [--link | --no-link] [--link-sock CAMINHO] [--vsync | --no-vsync] [--speed N|max]
+          [--link | --no-link] [--link-sock CAMINHO] [--speed N|max]
           [--slot2 CAMINHO.gba [--slot2-save ARQUIVO] [--slot2-offset N --slot2-size M]]
           [--receber-download]
 <binário> ROM --headless --frames N [--press QUADRO:BOTÃO[:DURAÇÃO]]... [--shot QUADRO:ARQUIVO.ppm]... [--touch QUADRO:X:Y[:DURAÇÃO]]...
@@ -236,7 +231,6 @@ para fora de 2000–2099 volta para o relógio do PC. O fuzz do arquivo (`make f
 | `--perfil N` | perfil de 1 a 4 |
 | `--perfil auto` | o primeiro perfil (1 a 4) cujo save não está aberto em outra janela; `common/scripts/perfil-auto.sh` confere com processos vivos ao mesmo tempo |
 | `--clock AAAA-MM-DDTHH:MM` | relógio do console só nesta sessão (não vai para o arquivo; 2000 a 2099); no Game Boy Color muda o contador do save |
-| `--vsync`, `--no-vsync` | liga ou desliga o vsync só nesta sessão (valem mais que o arquivo) |
 | `--speed N` ou `--speed max` | roda sempre na velocidade N (0,05 a 1000) ou o mais rápido possível, só nesta sessão, como um turbo que não desliga (serve para medir) |
 | `--link`, `--no-link` | liga ou desliga a conexão com outra janela (valem mais que o arquivo); `--link-sock` troca o ponto de encontro (testes) |
 | `--grupo I/N` | (DS, com janela) esta é a janela I (1 a N) de um grupo de N janelas (2 a 4): cada uma toma o seu lugar numa grade simétrica da tela onde está o mouse, dentro da área útil, todas do mesmo tamanho, num tamanho intermediário (80% do maior que cabe, com folga em volta) e na proporção exata do jogo, sem faixa preta (a imagem preenche a janela, mesmo com a escala inteira nas configurações; `--scale` não vale). Quem passa é o launcher; a conta é `group_cell` e `group_window`, em `common/src/layout.c` |

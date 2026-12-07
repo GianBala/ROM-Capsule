@@ -61,8 +61,8 @@ another window is refused with a message that explains how to use another profil
 - **Measured against the references, not assumed.** Each engine was compared pixel by pixel with its reference (mGBA for Game Boy, Color and
   Game Boy Advance; melonDS for the DS): in the scenes tested on all 20 games, 0.00% of the pixels differ. The
   [report](docs/conformidade-2026-11-11.md) (in Portuguese) separates what was measured from what was not verified.
-- **Turbo and slow motion that sound right.** From 0.1x to 16x, plus a maximum-speed mode; the sound can follow the speed (higher or
-  lower) or, between 0.25x and 4x, be stretched in time keeping its pitch.
+- **Turbo and slow motion that sound right.** From 0.1x to 16x, plus a maximum-speed mode; by default the sound is stretched in time
+  keeping its pitch (between 0.25x and 4x), or it can follow the speed (higher or lower) or be muted.
 - **Controllers without fuss.** Up to four at once, plugged or unplugged while the game runs, with full remapping of keyboard and controller.
 - **Your picture, your way.** Integer or fractional scaling, a "sharp smooth" filter that keeps pixels crisp without uneven sizes, and
   fullscreen on `F11`. On the DS: three screen arrangements (stacked, side by side, big screen), swapping the screens, and the mouse as the

@@ -121,7 +121,7 @@ Acrescentar um aparelho de uma tela, em tese, é escrever o motor, um `machine.h
 | `menu.c/.h` | máquina de estados do menu (principal, turbo, tela e imagem, teclado, controle, data e hora) com mouse, rolagem e repetição do d-pad; desenho com a fonte bitmap, painel da largura da maior linha e o indicador de turbo |
 | `frontend.c/.h` | controles (`SDL_GameController`), turbo, volume, bipe do menu, título da janela, caminho do save por perfil, aviso de save ocupado, `--clock` |
 | `layout.c/.h` | onde a imagem fica na janela (escala preencher, inteira ou mista; uma tela ou duas, com disposição, troca e tela grande) e a conversão do mouse em ponto de toque na tela de baixo, esteja ela onde estiver; só conta, sem SDL |
-| `view.c/.h` | desenho da imagem com o filtro escolhido ("nítido suave" amplia em escala inteira e desce com filtro linear) e o vsync |
+| `view.c/.h` | desenho da imagem com o filtro escolhido ("nítido suave" amplia em escala inteira e desce com filtro linear); o renderizador é criado sem vsync |
 | `pace.c/.h` | ritmo do jogo: o som é o relógio, a apresentação fora de 1x segue o monitor, o som do turbo (tom alterado, tom mantido ou mudo) e as estatísticas da sessão |
 | `main_single.c` | janela, áudio, laço de tempo, menu, conexão entre janelas e modo sem janela dos aparelhos de uma tela |
 | `link.c/.h` | conexão entre duas janelas por socket Unix (ver [conexao-entre-janelas.md](conexao-entre-janelas.md)); só Game Boy, Color e GBA. O **DS** tem o seu: `systems/nds/src/dslink.c/.h` (mensagens com carga, identificador próprio), `wifi_ar.c` (o "ar" do Wi-Fi sobre ele), `wifi.c` e `wifi_mac.c` (o chip), em teste (seção "Nintendo DS" do mesmo documento) |

@@ -102,6 +102,7 @@ M = [
  ('fe-cfg-padrao-filtro', 'src/settings.c', 's->filter = FILTER_SHARP_BILINEAR;', 's->filter = FILTER_SHARP;', ('gb', 'gbc', 'gba', 'nds', '3ds')),
  ('fe-cfg-vsync-off', 'src/settings.c', 's->vsync = !strcmp(val, "on");', 's->vsync = true;', ('gb', 'gbc', 'gba', 'nds', '3ds')),
  ('fe-cfg-escala-vista', 'src/settings.c', 'if (v >= 0) { s->scale = (ScaleMode)v; scale_seen = true; }', 'if (v >= 0) { s->scale = (ScaleMode)v; }', ('gb', 'gbc', 'gba', 'nds', '3ds')),
+ ('fe-cfg-som-turbo-padrao', 'src/settings.c', 's->turbo_audio = TURBO_AUDIO_KEEP;', 's->turbo_audio = TURBO_AUDIO_PITCH;', ('gb', 'gbc', 'gba', 'nds', '3ds')),
  ('fe-cfg-som-turbo', 'src/settings.c', 'if (v >= 0) s->turbo_audio = v;', 'if (v >= 0) s->turbo_audio = 0;', ('gb', 'gbc', 'gba', 'nds', '3ds')),
  ('fe-cfg-tamanho-menu', 'src/settings.c', 'if (v >= 0) s->menu_size = v;', 'if (v >= 0) s->menu_size = 1;', ('gb', 'gbc', 'gba', 'nds', '3ds')),
  ('fe-cfg-disposicao', 'src/settings.c', 'if (v >= 0) s->layout = v;', 'if (v >= 0) s->layout = 0;', ('nds', '3ds')),

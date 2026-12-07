@@ -626,16 +626,16 @@ static void test_settings(void) {
   puts("== configurações de imagem, vsync, som no turbo e menu");
   Settings d, s;
   settings_defaults(&d);
-  CHECK(d.scale == SCALE_FILL && d.filter == FILTER_SHARP_BILINEAR && !d.vsync && d.turbo_audio == TURBO_AUDIO_PITCH && d.menu_size == MENU_SIZE_NORMAL, "padrões: preencher, nítido suave, sem vsync, tom alterado, menu normal");
+  CHECK(d.scale == SCALE_FILL && d.filter == FILTER_SHARP_BILINEAR && !d.vsync && d.turbo_audio == TURBO_AUDIO_KEEP && d.menu_size == MENU_SIZE_NORMAL, "padrões: preencher, nítido suave, sem vsync, tom mantido, menu normal");
   s = d;
-  s.scale = SCALE_MIXED; s.filter = FILTER_SMOOTH; s.vsync = true; s.turbo_audio = TURBO_AUDIO_KEEP; s.menu_size = MENU_SIZE_SMALL;
+  s.scale = SCALE_MIXED; s.filter = FILTER_SMOOTH; s.vsync = true; s.turbo_audio = TURBO_AUDIO_MUTE; s.menu_size = MENU_SIZE_SMALL;
 #if HAS_SCREENS
   s.layout = LAYOUT_LARGE; s.swap = true;
 #endif
   CHECK(settings_save(&s, CFG), "grava");
   Settings l;
   settings_defaults(&l);
-  CHECK(settings_load(&l, CFG) && l.scale == SCALE_MIXED && l.filter == FILTER_SMOOTH && l.vsync && l.turbo_audio == TURBO_AUDIO_KEEP && l.menu_size == MENU_SIZE_SMALL, "lê o que gravou");
+  CHECK(settings_load(&l, CFG) && l.scale == SCALE_MIXED && l.filter == FILTER_SMOOTH && l.vsync && l.turbo_audio == TURBO_AUDIO_MUTE && l.menu_size == MENU_SIZE_SMALL, "lê o que gravou");
 #if HAS_SCREENS
   CHECK(l.layout == LAYOUT_LARGE && l.swap, "a disposição 'tela grande' e a troca também");
 #endif

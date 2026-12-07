@@ -54,7 +54,7 @@ void settings_defaults(Settings *s) {
   s->scale = SCALE_FILL;
   s->filter = FILTER_SHARP_BILINEAR;
   s->vsync = false;
-  s->turbo_audio = TURBO_AUDIO_PITCH;
+  s->turbo_audio = TURBO_AUDIO_KEEP; /* tom mantido: no turbo e na câmera lenta o som não fica agudo nem grave (fora de 0,25x a 4x, pace.c volta ao tom alterado) */
   s->menu_size = MENU_SIZE_NORMAL;
   s->lang = LANG_EN;
   s->clock_temp = false;

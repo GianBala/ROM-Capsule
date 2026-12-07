@@ -125,7 +125,11 @@ void Camera_Stop(int, void *) {}
 void Camera_CaptureFrame(int, u32 *, int, int, bool, void *) {}
 void Mic_Start(void *) {}
 void Mic_Stop(void *) {}
-int Mic_ReadInput(s16 *, int, void *) { return 0; }
+int Mic_ReadInput(s16 *d, int n, void *) {   // PAIR_MIC=1: entrega ruído como sinal de microfone (hipótese do Xtransceiver, N2); sem ela, nenhuma amostra, como antes
+  static unsigned x = 1; static int on = -1; if (on < 0) on = getenv("PAIR_MIC") ? 1 : 0; if (!on) return 0;
+  for (int i = 0; i < n; i++) { x = x * 1664525u + 1013904223u; d[i] = (s16)(((int)(x >> 20) - 2048) * 8); }
+  return n;
+}
 AACDecoder *AAC_Init() { return nullptr; }
 void AAC_DeInit(AACDecoder *) {}
 bool AAC_Configure(AACDecoder *, int, int) { return false; }

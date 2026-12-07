@@ -15,6 +15,11 @@ import struct, sys, os
 BLOCO, TAM_BLOCO, SOMA_BLOCO = 0x19400, 0xB0, 0x194B2
 TABELA, TAM_TABELA, ENTRADA, SOMA_TABELA = 0x25F00, 0x94, 0x25F36, 0x25FA2
 ESPELHO = 0x26000
+# A identidade da DWC (o "login ID" que o Friend Code leva ao amigo; achado em 7/12/2026, N2) fica no bloco 0x1AA00, de 0x7C4 bytes, com a soma (o mesmo CRC16) em 0x1B1C6 e a entrada 30 da tabela em 0x25F3C:
+# os 0x40 primeiros bytes são os dados do usuário da DWC (tamanho 0x40, a identidade de 12 bytes em +4, com o ID do jogador, u32, em +0x0C) e terminam no CRC32 (o comum, do zlib) dos 0x3C bytes anteriores;
+# a partir de +0x40 vêm os 32 dados de amigo (12 bytes cada: a identidade do amigo) e, de +0x1E0, os dados de cada amigo (0x30 bytes, começando pelo TID e SID). Cópias de um mesmo save têm a mesma
+# identidade, e o jogo guarda UM amigo por identidade, então cópias com treinadores diferentes precisam também de identidades diferentes para entrar juntas no Friend Roster (Xtransceiver de 3 e 4).
+DWC, TAM_DWC, SOMA_DWC, ENTRADA_DWC = 0x1AA00, 0x7C4, 0x1B1C6, 0x25F3C
 
 
 def _tabela():
@@ -62,6 +67,29 @@ def nome(d, base=0):
         if c == 0xFFFF: break
         cs.append(chr(c))
     return "".join(cs)
+
+
+def confere_dwc(d):
+    """[(CRC32 dos dados do usuário, soma do bloco, entrada da tabela)] para o save principal e o espelho"""
+    import zlib
+    r = []
+    for base in (0, ESPELHO):
+        u = d[base + DWC: base + DWC + 0x40]
+        r.append((struct.unpack_from("<I", u, 0x3C)[0] == zlib.crc32(bytes(u[:0x3C])) & 0xFFFFFFFF,
+                  u16(d, base + SOMA_DWC) == crc16(d[base + DWC: base + DWC + TAM_DWC]),
+                  u16(d, base + ENTRADA_DWC) == u16(d, base + SOMA_DWC)))
+    return r
+
+
+def troca_dwc(d, jogador):
+    """troca o ID do jogador da identidade da DWC (u32) e refaz o CRC32, a soma do bloco, a entrada da tabela e a soma da tabela, no save principal e no espelho"""
+    import zlib
+    for base in (0, ESPELHO):
+        struct.pack_into("<I", d, base + DWC + 0x0C, jogador & 0xFFFFFFFF)
+        struct.pack_into("<I", d, base + DWC + 0x3C, zlib.crc32(bytes(d[base + DWC: base + DWC + 0x3C])) & 0xFFFFFFFF)
+        struct.pack_into("<H", d, base + SOMA_DWC, crc16(d[base + DWC: base + DWC + TAM_DWC]))
+        struct.pack_into("<H", d, base + ENTRADA_DWC, u16(d, base + SOMA_DWC))
+        struct.pack_into("<H", d, base + SOMA_TABELA, crc16(d[base + TABELA: base + TABELA + TAM_TABELA]))
 
 
 def troca(d, novo, tid=None, sid=None):

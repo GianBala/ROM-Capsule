@@ -302,7 +302,7 @@ M = [
  ('nds-slot2-menu-nao-reconhece-o-do-launcher', 'src/main.c', 'bool cli = g_s2_cli && pick[0] && !strcmp(pick, g_s2_cli_rom);', 'bool cli = false;'),
  # o grupo de até 4 janelas (dsgroup.c, testado no dsgroup_test) e a fila de recepção do chip (wifi_mac.c, no engine_test)
  ('dsgroup-limite-nao-e-o-minimo', 'src/dsgroup.c', '    if (x < lim) lim = x;', '    if (lim == UINT64_MAX || x > lim) lim = x;'),
- ('dsgroup-form-sem-a-base-da-ligacao', 'src/dsgroup.c', '  g->gid = make_gid(g);\n  g->base = l->base;', '  g->gid = make_gid(g);\n  g->base = g->now;'),
+ ('dsgroup-form-sem-a-base-da-ligacao', 'src/dsgroup.c', '(eu abri o ponto de encontro)", g->gid, j);\n  g->base = l->base;', '(eu abri o ponto de encontro)", g->gid, j);\n  g->base = g->now;'),
  ('dsgroup-entra-sem-esperar-a-fase', 'src/dsgroup.c', '  g->join_until = g->now + espera;', '  g->join_until = g->now;'),
  ('dsgroup-entra-sem-a-base-do-grupo', 'src/dsgroup.c', '  g->base = g->now - ts;\n  l->base = g->base;', '  g->base = g->now - ts;'),
  ('dsgroup-membro-novo-sem-a-base-do-grupo', 'src/dsgroup.c', 'static void add_member(DsGroup *g, int j, uint64_t pt) { /* os dois já são do mesmo grupo (o tempo é o mesmo): é só mais uma ligação */\n  DsLink *l = &g->peer[j];\n  l->base = g->base;', 'static void add_member(DsGroup *g, int j, uint64_t pt) { /* os dois já são do mesmo grupo (o tempo é o mesmo): é só mais uma ligação */\n  DsLink *l = &g->peer[j];'),

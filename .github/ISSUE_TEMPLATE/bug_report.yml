@@ -1,0 +1,98 @@
+name: Bug report
+description: Something does not work in a game or in the launcher
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing ROM Capsule! Please check the [known limitations](https://github.com/GianBala/ROM-Capsule#known-limitations) first.
+
+        **Never attach a ROM or an executable built by the launcher: they contain the game.** Screenshots, videos, the log and saves are welcome.
+
+        *Você pode escrever em português.*
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where is the problem?
+      options:
+        - In a game (picture, sound, controls, menu, crash...)
+        - Playing between windows (trade, battle, group, infrared)
+        - Pal Park or Poké Transfer
+        - The launcher (ROM check, build, profiles, folders)
+        - Something else
+    validations:
+      required: true
+  - type: dropdown
+    id: game
+    attributes:
+      label: Game
+      options:
+        - Not about one game
+        - Red
+        - Blue
+        - Yellow
+        - Gold
+        - Silver
+        - Crystal
+        - FireRed
+        - LeafGreen
+        - Ruby
+        - Sapphire
+        - Emerald
+        - Diamond
+        - Pearl
+        - Platinum
+        - HeartGold
+        - SoulSilver
+        - Black
+        - White
+        - Black 2
+        - White 2
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: In the game, press Esc and look at the line below the menu items (for example "ROM Capsule 1.0"). For the launcher, open About.
+      placeholder: ROM Capsule 1.0
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Windows 10 or 11, or the Linux distribution and desktop.
+      placeholder: Windows 11
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Where you were in the game and what you did, step by step. For a problem between windows, say which games and profiles were open.
+      placeholder: |
+        1. Open Platinum (profile 1) and HeartGold (profile 2) with Play in a group
+        2. Both enter the Union Room
+        3. ...
+  - type: textarea
+    id: files
+    attributes:
+      label: Log, screenshots and save
+      description: |
+        The game writes a log of the last session next to its save. In the launcher, select the game, click **Explore files** and attach `<game>.log` (or `<game>-perfil2.log` for profile 2, and so on). Open the game again only after copying it: each session starts a new log.
+        Screenshots or a short video help a lot. If the problem depends on where you are in the game, put the save (`.sav`) in a `.zip` and attach it (the save shows your trainer name).
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Before sending
+      options:
+        - label: I did not attach a ROM or an executable built by the launcher.
+          required: true

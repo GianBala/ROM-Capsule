@@ -175,11 +175,36 @@ A documentação completa está em [`docs/`](docs/README.md), por enquanto em po
 [testes e verificação](docs/testes-e-verificacao.md), as [decisões](docs/decisoes.md) do projeto e as
 [limitações conhecidas](docs/limitacoes-e-futuro.md). Traduzi-la é uma ótima primeira contribuição.
 
+## Como testar e relatar defeitos
+
+Achou algo errado? [Abra uma issue](https://github.com/GianBala/ROM-Capsule/issues/new/choose), em português ou inglês. O formulário
+pede:
+
+- **A versão**: aperte `Esc` no jogo; a linha abaixo dos itens do menu a mostra (por exemplo `ROM Capsule 1.0`).
+- **O log da sessão**: um jogo aberto pelo launcher ou pelo atalho grava `<jogo>.log` ao lado do save (`pokered.log`, e
+  `pokered-perfil2.log` no perfil 2). No launcher, selecione o jogo e clique em **Explorar arquivos**. Copie-o antes de abrir o jogo de
+  novo: cada sessão começa um log novo.
+- **Capturas de tela ou um vídeo curto**, e o save (`.sav`, num `.zip`) quando o problema depende de onde você está no jogo.
+
+**Nunca anexe uma ROM nem um executável montado pelo launcher**: eles contêm o jogo. Problemas de segurança vão pelo
+[SECURITY.md](SECURITY.md), não por issues públicas.
+
+### Limitações conhecidas
+
+- Windows 10 (1803 ou mais novo) e 11, e Linux, em x86-64. Sem macOS.
+- Jogar entre janelas (cabo link, sem fio e infravermelho do DS) só funciona entre janelas do mesmo computador: nada de rede local nem
+  internet.
+- Sem serviços online: a Wi-Fi Connection (GTS, batalhas online, Global Link), o Pokéwalker e redes sem fio de verdade não são simulados.
+- Os jogos do 3DS ainda não são jogáveis.
+- Os executáveis não são assinados, então o SmartScreen do Windows pode avisar na primeira vez (**Mais informações** → **Executar
+  assim mesmo**). No Linux, torne o AppImage executável; se ele não abrir (algumas distribuições não têm o FUSE), rode-o com
+  `--appimage-extract-and-run`.
+
 ## Contribuir
 
-O projeto está sendo preparado para virar código aberto. Relatos de defeitos, correções, ROMs de teste novas e traduções são bem-vindos.
-Leia antes as [regras de manutenção](docs/manutencao.md): ROMs, executáveis e saves nunca são versionados, e uma mudança num motor deve
-manter `make test` e `make test-roms` passando. Ao contribuir, você concorda que o seu trabalho seja distribuído sob a licença abaixo.
+Correções, ROMs de teste novas e traduções também são bem-vindas. Leia antes as [regras de manutenção](docs/manutencao.md): ROMs,
+executáveis e saves nunca são versionados, e uma mudança num motor deve manter `make test` e `make test-roms` passando. Ao contribuir,
+você concorda que o seu trabalho seja distribuído sob a licença abaixo.
 
 ## Aviso legal
 

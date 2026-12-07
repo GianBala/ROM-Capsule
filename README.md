@@ -175,11 +175,34 @@ The full documentation lives in [`docs/`](docs/README.md) and is currently writt
 the [testing and verification](docs/testes-e-verificacao.md) approach, the [decisions](docs/decisoes.md) behind the project and its
 [known limitations](docs/limitacoes-e-futuro.md). Translating it is a welcome first contribution.
 
+## How to test and report bugs
+
+Found something wrong? [Open an issue](https://github.com/GianBala/ROM-Capsule/issues/new/choose), in English or Portuguese. The form
+asks for:
+
+- **The version**: press `Esc` in the game; the line below the menu items shows it (for example `ROM Capsule 1.0`).
+- **The log of the session**: a game opened by the launcher or by its shortcut writes `<game>.log` next to its save (`pokered.log`, and
+  `pokered-perfil2.log` for profile 2). In the launcher, select the game and click **Explore files**. Copy it before opening the game
+  again: each session starts a new log.
+- **Screenshots or a short video**, and the save (`.sav`, in a `.zip`) when the problem depends on where you are in the game.
+
+**Never attach a ROM or an executable built by the launcher**: they contain the game. Security problems go through
+[SECURITY.md](SECURITY.md), not public issues.
+
+### Known limitations
+
+- Windows 10 (1803 or newer) and 11, and Linux, on x86-64. No macOS.
+- Playing between windows (link cable, DS wireless and infrared) works only between windows on the same computer: no LAN, no internet.
+- No online services: Wi-Fi Connection (GTS, online battles, Global Link), the Pokéwalker and real wireless networks are not simulated.
+- The 3DS games are not playable yet.
+- The executables are not signed, so Windows SmartScreen may warn the first time (**More info** → **Run anyway**). On Linux, make the
+  AppImage executable; if it does not start (some distributions lack FUSE), run it with `--appimage-extract-and-run`.
+
 ## Contributing
 
-The project is being prepared to become open source. Bug reports, fixes, new test ROMs and translations are all welcome. Read the
-[contribution rules](docs/manutencao.md) first: ROMs, executables and saves are never committed, and a change that touches an engine
-should keep `make test` and `make test-roms` green. By contributing you agree that your work is released under the license below.
+Fixes, new test ROMs and translations are welcome too. Read the [contribution rules](docs/manutencao.md) first (in Portuguese): ROMs,
+executables and saves are never committed, and a change that touches an engine should keep `make test` and `make test-roms` green. By
+contributing you agree that your work is released under the license below.
 
 ## Legal
 

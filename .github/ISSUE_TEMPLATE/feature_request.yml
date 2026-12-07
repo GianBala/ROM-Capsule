@@ -1,0 +1,22 @@
+name: Suggestion
+description: An idea to make a game or the launcher better
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea! Things outside the project's scope (online play, other emulators, ROM downloads) are listed in the [known limitations](https://github.com/GianBala/ROM-Capsule#known-limitations).
+
+        *Você pode escrever em português.*
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+      description: What it would do and in which game or part of the launcher.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why?
+      description: What you were trying to do when you missed it.

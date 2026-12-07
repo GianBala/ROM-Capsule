@@ -125,10 +125,14 @@ def fluxo(G, L, shot):
     # ---- 2: as 4 marcas da quadra (líder embaixo à esquerda, parceiro em cima à esquerda, janela 1 em cima à direita, janela 3 embaixo à direita)
     L("as 4 janelas sobem e andam para os lados, cada uma até a sua marca")
     G.run(60)
+    m = {0: 0, 1: 1, 2: 2, 3: 3}                                  # TROCA13=1: as janelas 1 e 3 trocam de marca; TROCA02=1: a líder e a parceira trocam (outras ordens das 4 nas marcas)
+    if os.environ.get('TROCA13'): m[1], m[3] = 3, 1
+    if os.environ.get('TROCA02'): m[0], m[2] = 2, 0
+    alta, baixa = tuple(m[i] for i in (2, 1)), tuple(m[i] for i in (0, 3))
     for k in range(4):
-        for i in (2, 1): G.key(i, 'up', 8)
+        for i in alta: G.key(i, 'up', 8)
         if k < 2:
-            for i in (0, 3): G.key(i, 'up', 8)
+            for i in baixa: G.key(i, 'up', 8)
         G.run(40)
     G.run(60)
     for k in range(3):

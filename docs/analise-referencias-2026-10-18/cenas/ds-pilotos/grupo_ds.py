@@ -53,6 +53,8 @@ class Grupo:
             a = [exe_de(g), dspaths.rom(g), "--headless", "--remote", d, "--perfil", str(perfil), "--save", base, "--clock", os.environ.get("CLOCK", "2026-12-02T12:00"),
                  "--link", "--link-sock", self.sock, "--link-peers", str(peers if peers is not None else self.n - 1)] + (["--show"] if os.environ.get("SHOW") else [])
             e2 = dict(env, POKE_AIR_LOG=f"{self.p}/air_{i}.log", POKE_IR_LOG=f"{self.p}/ir_{i}.log") if os.environ.get("GRUPO_AR") else env
+            for kv in filter(None, os.environ.get(f"GRUPO_ENV_{i}", "").split("|")):   # GRUPO_ENV_<i>="CHAVE=valor|CHAVE=valor": variáveis só da janela i (por exemplo POKE_WATCHR de uma janela, em build -DPOKE_TRACE)
+                k, _, v = kv.partition("="); e2 = dict(e2, **{k: v})
             self.procs.append(subprocess.Popen(a, env=e2, stderr=open(f"{self.p}/j{i}.err", "w"), stdout=subprocess.DEVNULL))
 
     @classmethod

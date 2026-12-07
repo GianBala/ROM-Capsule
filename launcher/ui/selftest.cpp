@@ -873,7 +873,9 @@ void run_shots(const std::string &root, const std::string &out) {
   CHECK(fr >= 0 && red >= 0 && hg >= 0 && sx >= 0);
   if (fr < 0 || red < 0 || hg < 0 || sx < 0) return;
   Gfx gx;
-  if (!gfx_init(gx, 1320, 780)) return;
+  int sw = 1320, sh = 780;  // PKN_SHOTS_SIZE=LARGURAxALTURA: todas as capturas num tamanho só (1080x660 é o mínimo da janela, onde o aperto dos textos aparece)
+  if (const char *ss = getenv("PKN_SHOTS_SIZE")) { int w = 0, h = 0; if (sscanf(ss, "%dx%d", &w, &h) == 2 && w >= 600 && h >= 400) { sw = w; sh = h; } }
+  if (!gfx_init(gx, sw, sh)) return;
   const char *st = getenv("PKN_SHOTS_THEME");
   const int base_theme = (st && !strcmp(st, "dark")) ? 2 : 1;  // claro, salvo PKN_SHOTS_THEME=dark (as do README): o sistema onde isto roda não decide a captura
   app.theme_pref = base_theme;
@@ -959,7 +961,7 @@ void run_shots(const std::string &root, const std::string &out) {
       resize(gx, (int)(1080 * gx.scale), (int)(660 * gx.scale));
       shot(gx, app, view, out, "09c-pronto-900x600-escuro.png");
       app.theme_pref = base_theme;
-      resize(gx, (int)(1320 * gx.scale), (int)(780 * gx.scale));
+      resize(gx, (int)(sw * gx.scale), (int)(sh * gx.scale));
       view.open_section(fr, View::SecConfig, true);  // a configuração do jogo pronto, aberta
       view.scroll_bottom = true;
       shot(gx, app, view, out, "09d-pronto-configuracao.png");
@@ -1015,7 +1017,7 @@ void run_shots(const std::string &root, const std::string &out) {
     shot(gx, app, view, out, "15-sobre.png");
     resize(gx, (int)(1080 * gx.scale), (int)(660 * gx.scale));  // o Sobre inteiro cabe também na janela mínima
     shot(gx, app, view, out, "15c-sobre-minimo.png");
-    resize(gx, (int)(1320 * gx.scale), (int)(780 * gx.scale));
+    resize(gx, (int)(sw * gx.scale), (int)(sh * gx.scale));
     view.show_licenses(true);
     shot(gx, app, view, out, "15b-licencas.png");
     view.show_licenses(false);
@@ -1075,7 +1077,7 @@ void run_shots(const std::string &root, const std::string &out) {
         shot(gx, app, view, out, "21-jogar-em-grupo.png");
         resize(gx, (int)(1080 * gx.scale), (int)(660 * gx.scale));
         shot(gx, app, view, out, "21b-jogar-em-grupo-900x600.png");
-        resize(gx, (int)(1320 * gx.scale), (int)(780 * gx.scale));
+        resize(gx, (int)(sw * gx.scale), (int)(sh * gx.scale));
         view.scroll_bottom = false;
         view.open_section(pt, View::SecGroup, false);
         view.open_section(pt, View::SecConnect, true);
@@ -1085,7 +1087,7 @@ void run_shots(const std::string &root, const std::string &out) {
         shot(gx, app, view, out, "23-pal-park-poke-transfer.png");
         resize(gx, (int)(1080 * gx.scale), (int)(660 * gx.scale));
         shot(gx, app, view, out, "23b-pal-park-900x600.png");
-        resize(gx, (int)(1320 * gx.scale), (int)(780 * gx.scale));
+        resize(gx, (int)(sw * gx.scale), (int)(sh * gx.scale));
         view.scroll_bottom = false;
         view.open_section(pt, View::SecConnect, false);
         view.open_section(pt, View::SecHow, false);

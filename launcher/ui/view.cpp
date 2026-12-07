@@ -935,7 +935,7 @@ void View::sec_summary(Game &g) {
     float bw = r == 0 ? rw : ew, bx = q.x - px - bw;
     float vx = lx + labw, avail = bx - S(12) - vx;
     bool aviso = r == 0 && g.has_rom && !g.val && g.rom.verdict != PKN_ROM_VERIFIED;  // ROM aceita com aviso: uma etiqueta, e o texto inteiro ao passar o mouse
-    const char *al = T("Com aviso", "With warning");
+    const char *al = T("Com aviso", "Warning");
     float cw = aviso ? S(9 + 7 + 6 + 11) + text_w(g_bold, 13, al) : 0;
     std::string v = ellipsize(g_font, 14, r == 0 ? fname : saves, std::max(S(40), avail - (aviso ? cw + S(10) : 0)));
     dl->AddText(g_font, F(14), ImVec2(vx, cy - F(14) * 0.5f - F(14) * 0.07f), t.fg, v.c_str());
@@ -982,7 +982,7 @@ void View::sec_group(Game &g) {
   if (scroll_to_sec == SecGroup) { ImGui::SetScrollY(std::max(0.0f, y0 - S(12))); scroll_to_sec = -1; }
   if (!open) return;
   Gap(8);
-  float W = ImGui::GetContentRegionAvail().x, labw = S(70), gapx = S(10), chipw = S(4 * 46 + 3 * 6);
+  float W = ImGui::GetContentRegionAvail().x, labw = std::max(S(70), text_w(g_bold, 14, T("Janela 4", "Window 4")) + S(12)), gapx = S(10), chipw = S(4 * 46 + 3 * 6);  // o rótulo "Window 4" é mais largo que "Janela 4": a largura segue o texto do idioma
   bool wide = W >= labw + S(180) + gapx + chipw + gapx;
   std::vector<int> ch = app.group_choices(g);
   std::vector<std::pair<std::string, std::string>> opts{{std::string(), T("Nenhum", "None")}};
@@ -1289,7 +1289,7 @@ void View::draw_actions(Game &g) {
     float bh = line_h(16) + S(12) * 2 + S(2), gh = line_h(14) + S(8) * 2 + S(2);
     float btns = bw + (ngr > 1 ? gw + gap : 0);
     ImVec2 p = ImGui::GetCursorScreenPos();
-    if (W >= btns + gap + S(190)) {  // lado a lado
+    if (W >= btns + gap + std::max(S(190), text_w(g_font, 13, ps))) {  // lado a lado, se o resumo cabe numa linha (senão a data e a hora se partem: o resumo vai em cima e os botões embaixo)
       float th2 = text_h(g_font, 13, ps, W - btns - gap);
       text_draw(dl, g_font, 13, ImVec2(p.x, p.y + (bh - th2) * 0.5f), t.muted, ps, W - btns - gap);
       float x = p.x + W - btns;

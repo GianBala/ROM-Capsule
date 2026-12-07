@@ -426,8 +426,23 @@ static void dispatch(NDS *n, int id, int64_t when) {
   else if (id == EV_GX) g3_event(n, when);
 }
 
+/* os eventos vencidos (até now), em ordem de tempo; para se um deles pediu para esperar as outras janelas (a decisão de transmitir do chip, wifi_mac.c): ele fica pendente e é despachado na volta */
+static void dispatch_due(NDS *n) {
+  for (;;) {
+    if (n->link_waiting) return;
+    int best = -1;
+    int64_t bt = EV_NONE;
+    for (int i = 0; i < EV_COUNT; i++) if (n->ev[i] <= n->now && n->ev[i] < bt) { bt = n->ev[i]; best = i; }
+    if (best < 0) return;
+    n->ev[best] = EV_NONE;
+    dispatch(n, best, bt);
+  }
+}
+
 static void run_slice(NDS *n) {
   if (n->dl_on && dlplay_done(&n->dl)) nds_boot_download(n);   /* terminou o Download Play: dá a partida no programa recebido (sys.c) */
+  dispatch_due(n);                                              /* o que ficou de uma espera do chip: antes de rodar as CPUs, como se não tivesse havido espera */
+  if (n->link_waiting) return;
   int64_t next = EV_NONE;
   for (int i = 0; i < EV_COUNT; i++) if (n->ev[i] < next) next = n->ev[i];
   int64_t target = n->now + SLICE;
@@ -440,14 +455,7 @@ static void run_slice(NDS *n) {
   cpu_run(&n->c9, target);
   cpu_run(&n->c7, target);
   n->now = target;
-  for (;;) {
-    int best = -1;
-    int64_t bt = EV_NONE;
-    for (int i = 0; i < EV_COUNT; i++) if (n->ev[i] <= n->now && n->ev[i] < bt) { bt = n->ev[i]; best = i; }
-    if (best < 0) break;
-    n->ev[best] = EV_NONE;
-    dispatch(n, best, bt);
-  }
+  dispatch_due(n);
 }
 
 void nds_set_draw(NDS *n, bool on, bool next) {
@@ -462,7 +470,8 @@ static void run_frame_core(NDS *n) {
   n->frame_ready = false;
   if (n->fb3d_stale && !n->skip_draw) g3_render(n); /* quadro desenhado depois de um 3D pulado (depois de uma pausa, por exemplo): renderiza antes de rodar */
   n->link_waiting = false;
-  while (!n->frame_ready && !n->reset_requested) { run_slice(n); if (n->link_waiting) return; } /* no limite do par: volta no meio do quadro; o laço espera o par e chama de novo */
+  while (!n->frame_ready && !n->reset_requested) { run_slice(n); if (n->link_waiting) break; } /* no limite do par: volta no meio do quadro; o laço espera o par e chama de novo */
+  if (n->frame_ready) n->link_waiting = false;  /* o quadro fechou e depois um evento pediu espera (a decisão de transmitir): vale o quadro; o evento é despachado no começo do próximo, antes das CPUs */
 }
 
 /* ---------------- ROM, partida direta e liberação ---------------- */

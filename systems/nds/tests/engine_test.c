@@ -869,6 +869,8 @@ static uint16_t wr16(uint32_t a) { return (uint16_t)bus7_rd16(&G, a); }
 static WifiAirFrame g_cap[8];
 static int g_ncap;
 static void cap_tx(void *ctx, const WifiAirFrame *f) { (void)ctx; if (g_ncap < 8) g_cap[g_ncap++] = *f; }
+static int64_t g_ar_ate;   /* a consulta falsa de até onde o ar é conhecido (o link, nos pilotos) */
+static bool ar_falso(void *ctx, int64_t t, bool poll) { (void)ctx; (void)poll; return t <= g_ar_ate; }
 #define W_US2C(us) ((int64_t)(((us) * (uint64_t)ARM9_HZ + 999999u) / 1000000u))
 static void wifi_up(void) {
   reset();
@@ -1399,6 +1401,66 @@ static void wifi_tests(void) {
     rx_up(M_MY, M_BSS, 0x0000, 0x0008); put_tx(0x100, 32, 0x14, 0x10); W7H(0x048080BC, 7); W7H(0x048080A0, 0x8100); G.c7.time = 0; W7H(0x048080AE, 0x0001);
     rx_frame(&f, 1000, 0x0080, M_BC, M_BSS, M_BSS, 40, 0); W7H(0x04808010, 0xFFFF); wifi_air_rx(&G, &f); rx_run();
     CHECK(g_ncap == 1 && (wr16(0x04808010) & 0x0040) == 0 && wr16(0x04808054) == 0, "transmitindo, o chip não ouve outro quadro (sem IRQ06 e o anel não anda)");
+    /* ...mas o quadro que ele não ouviu ocupa o meio até o fim: outra transmissão pedida quando a nossa acaba espera o fim dele, um DIFS e o recuo */
+    { int64_t fim_nosso = g_cap[0].t0 + W_US2C(g_cap[0].dur_us), fim_outro = 1000 + W_US2C(96 + 40 * 4);
+      wifi_event(&G, fim_nosso);
+      put_tx(0x200, 32, 0x14, 0x30); W7H(0x048080A4, 0x8200); G.c7.time = fim_nosso; W7H(0x048080AE, 0x0004);
+      CHECK(g_ncap == 1 && (wr16(0x048080B6) & 4), "acesso ao meio: com um quadro não ouvido ainda no ar, a transmissão pedida espera (W_TXBUSY.2)");
+      rx_run();
+      CHECK(g_ncap == 2 && g_cap[1].t0 >= fim_outro + W_US2C(50) && g_cap[1].t0 <= fim_outro + W_US2C(50 + 20 * 15), "...e sai depois do fim dele, de um DIFS (50 µs) e de um recuo de até 15 intervalos de 20 µs");
+    }
+  }
+
+  /* acesso ao meio (wifi_mac.c, meio_ocupado_ate): o chip sente a portadora desde t0 + 4 µs e respeita o NAV do CMD */
+  { WifiAirFrame f; int64_t t0 = 100000, tf = t0 + W_US2C(96 + 40 * 4);
+    rx_up(M_MY, M_BSS, 0x0000, 0x0008); put_tx(0x100, 32, 0x14, 0x10); W7H(0x048080A0, 0x8100);
+    rx_frame(&f, t0, 0x0080, M_BC, M_BSS, M_BSS, 40, 0); wifi_air_rx(&G, &f);
+    G.c7.time = t0 + W_US2C(4); W7H(0x048080AE, 0x0001);
+    CHECK(g_ncap == 0 && wr16(0x048080B6) == 1, "acesso ao meio: pedida no preâmbulo de outro quadro (t0 + 4 µs), a transmissão espera, embora o chip só ouça no fim do preâmbulo");
+    rx_run();
+    CHECK(g_ncap == 1 && g_cap[0].t0 >= tf + W_US2C(50) && g_cap[0].t0 <= tf + W_US2C(50 + 20 * 15), "...e sai depois do fim do quadro, de um DIFS e de um recuo");
+    rx_up(M_MY, M_BSS, 0x0000, 0x0008); put_tx(0x100, 32, 0x14, 0x10); W7H(0x048080A0, 0x8100);
+    rx_frame(&f, t0, 0x0080, M_BC, M_BSS, M_BSS, 40, 0); wifi_air_rx(&G, &f);
+    G.c7.time = t0 + W_US2C(4) - 1; W7H(0x048080AE, 0x0001);
+    CHECK(g_ncap == 1 && g_cap[0].t0 == t0 + W_US2C(4) - 1, "...antes de t0 + 4 µs o chip ainda não sente o quadro e transmite na hora (os dois colidem)");
+    rx_run();
+    rx_up(M_MY, M_BSS, 0x0000, 0x0008); put_tx(0x100, 32, 0x14, 0x10); W7H(0x048080A0, 0x8100);
+    rx_frame(&f, t0, 0x0080, M_BC, M_BSS, M_BSS, 40, 0); f.channel = 6; wifi_air_rx(&G, &f);
+    G.c7.time = t0 + 4096; W7H(0x048080AE, 0x0001);
+    CHECK(g_ncap == 1 && g_cap[0].t0 == t0 + 4096, "...um quadro em outro canal não ocupa o meio");
+    rx_run();
+    /* a decisão só é tomada com o ar conhecido até t - 4 µs (com link, as outras janelas podem estar até W atrás): sem isso vira um evento, e o evento pede ao laço que espere (link_waiting) */
+    rx_up(M_MY, M_BSS, 0x0000, 0x0008); put_tx(0x100, 32, 0x14, 0x10); W7H(0x048080A0, 0x8100);
+    g_ar_ate = 0; wifi_air_set_known(&G, ar_falso);
+    G.c7.time = 50000; W7H(0x048080AE, 0x0001);
+    CHECK(g_ncap == 0 && G.wifi.mac.dec_on && G.wifi.mac.dec_at == 50000, "acesso ao meio: com o ar ainda não conhecido até t - 4 µs, a transmissão pedida não sai na hora (a decisão vira um evento em t)");
+    G.link_waiting = false; wifi_event(&G, 50000);
+    CHECK(g_ncap == 0 && G.link_waiting && G.wifi.mac.dec_on, "...e o evento, ainda sem o ar conhecido, pede ao laço que espere as outras janelas (link_waiting)");
+    g_ar_ate = INT64_MAX; G.link_waiting = false; wifi_event(&G, 50000);
+    CHECK(g_ncap == 1 && g_cap[0].t0 == 50000 && !G.wifi.mac.dec_on && !G.link_waiting, "...com o ar conhecido, a decisão sai no instante do pedido, como se não tivesse esperado");
+    rx_run(); wifi_air_set_known(&G, NULL);
+    /* o NAV do CMD: a duração dele (aqui 500 µs) reserva o meio depois do fim, para as respostas e o ACK */
+    rx_up(M_MY, M_BSS, 0x0000, 0x0008); put_tx(0x100, 32, 0x14, 0x10); W7H(0x048080A0, 0x8100);
+    rx_frame(&f, t0, 0x0228, M_CMD, M_OTH, M_OTH, 40, 0); f.data[2] = 500 & 0xFF; f.data[3] = 500 >> 8; wifi_air_rx(&G, &f); wifi_event(&G, tf);
+    G.c7.time = tf + W_US2C(10); W7H(0x048080AE, 0x0001);
+    CHECK(g_ncap == 0, "acesso ao meio: depois do CMD de outro BSS, o NAV (a duração do CMD) segura a transmissão");
+    rx_run();
+    CHECK(g_ncap == 1 && g_cap[0].t0 >= tf + W_US2C(500 + 50) && g_cap[0].t0 <= tf + W_US2C(500 + 50 + 20 * 15), "...até o fim do NAV, um DIFS e o recuo");
+    /* a duração dos outros quadros não vale: as respostas do Black 2 e do White 2 saem com 5A5Ah (o nosso chip não reescreve o campo, como faria o de verdade) */
+    rx_up(M_MY, M_BSS, 0x0000, 0x0008); put_tx(0x100, 32, 0x14, 0x10); W7H(0x048080A0, 0x8100);
+    rx_frame(&f, t0, 0x0118, M_BSS, M_OTH, M_REP, 40, 0); f.data[2] = 0x5A; f.data[3] = 0x5A; wifi_air_rx(&G, &f); wifi_event(&G, tf);
+    G.c7.time = tf + W_US2C(10); W7H(0x048080AE, 0x0001);
+    CHECK(g_ncap == 1 && g_cap[0].t0 == tf + W_US2C(10), "acesso ao meio: a duração 5A5Ah de uma resposta não liga o NAV (a transmissão sai na hora)");
+    rx_run();
+  }
+
+  /* o beacon não espera o meio (só os quadros de LOC esperam): com outro quadro no ar, sai na hora da IRQ14 */
+  { WifiAirFrame fb; int64_t t0 = 1000000;
+    wifi_up(); W7H(0x048080BC, 7); W7H(0x048080E8, 1); put_tx(0x100, 64, 0x14, 0x20); W7H(0x04808080, 0x8100); W7H(0x04808008, 0x8000);
+    rx_frame(&fb, t0 - 1000, 0x0080, M_BC, M_OTH, M_OTH, 40, 0); wifi_air_rx(&G, &fb);
+    G.c7.time = t0; W7H(0x048080EA, 0x0003);
+    CHECK(g_ncap == 1 && g_cap[0].kind == AIR_BEACON && g_cap[0].t0 == t0, "acesso ao meio: o beacon não espera o meio ocupado e sai na hora da IRQ14 (adiá-lo atrasava a sincronia da arena do Battles for four)");
+    rx_run();
   }
 
   /* passo 10: beacon (ficha 3.g) */

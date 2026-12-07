@@ -363,4 +363,15 @@ M = [
  ('dlplay-nome-6-trechos', 'src/dlplay.c', 'd->name_snip = (s + 1) % 5;', 'd->name_snip = (s + 1) % 6;'),
  ('chip-mp3-pai-so-dois-filhos', 'src/wifi_mac.c', 'for (unsigned a = 1; a <= 15; a++) if (m->mp_mask & (1u << a)) { if (k-- == 0) { m->mp_replied |= (uint16_t)(1u << a); return; } }', 'for (unsigned a = 1; a <= 2; a++) if (m->mp_mask & (1u << a)) { if (k-- == 0) { m->mp_replied |= (uint16_t)(1u << a); return; } }'),
  ('chip-mp3-cmd-stat-so-dois-filhos', 'src/wifi_mac.c', 'for (int a = 1; a <= 15; a++) if (falta & (1u << a))', 'for (int a = 1; a <= 2; a++) if (falta & (1u << a))'),
+ # o acesso ao meio do chip (wifi_mac.c, meio_ocupado_ate; testes "acesso ao meio" no engine_test)
+ ('chip-cca-nao-espera', 'src/wifi_mac.c', 'if (ate > agora) {', 'if (0) {'),
+ ('chip-cca-sem-latencia', 'src/wifi_mac.c', 'm->rxq[k].f.t0 <= agora - lat &&', 'm->rxq[k].f.t0 <= agora &&'),
+ ('chip-cca-qualquer-canal', 'src/wifi_mac.c', 'if (m->rxq[k].f.channel == ch && m->rxq[k].f.t0', 'if (m->rxq[k].f.t0'),
+ ('chip-cca-sem-difs-nem-recuo', 'src/wifi_mac.c', 'm->cca_at = ate + us2cyc(50 + 20 * (uint64_t)recuo(w));', 'm->cca_at = ate;'),
+ ('chip-cca-esquece-o-nao-ouvido', 'src/wifi_mac.c', '  } else if (ch && m->rxq[0].f.channel == ch && m->rxq[0].tf > m->ar_until) m->ar_until = m->rxq[0].tf;', '  }'),
+ ('chip-nav-sem-duracao', 'src/wifi_mac.c', '      m->nav_until = tf + us2cyc(dur);', '      m->nav_until = tf;'),
+ ('chip-decisao-sem-esperar-o-ar', 'src/wifi_mac.c', '    if (m->air_known) {                                                              /* com link:', '    if (0) {                                                              /* com link:'),
+ ('chip-cca-adia-o-beacon', 'src/wifi_mac.c', '  if (p == PX_BEACON) { m->beacon_pending = false; beacon_start(n, agora); return; }', '  if (p == PX_BEACON && meio_ocupado_ate(n, agora) <= agora) { m->beacon_pending = false; beacon_start(n, agora); return; }'),
+ ('chip-decisao-nao-segura-o-laco', 'src/wifi_mac.c', '      if (!ar_conhecido(n, t - us2cyc(CCA_LAT_US), true)) { n->link_waiting = true; return; }\n', ''),
+ ('chip-nav-de-qualquer-quadro', 'src/wifi_mac.c', '!resposta_do_ciclo && ((f->data[0] >> 2) & 3) == 2 && ((f->data[0] >> 4) & 0xF) == 2 && addr_is(f->data + 4, 0x00)) {', '!resposta_do_ciclo) {'),
 ]

@@ -442,6 +442,7 @@ void wifi_event(NDS *n, int64_t when) {
   Wifi *w = &n->wifi;
   if (w->tstate == WS_E2 && when >= w->t_ready) { wifi_tr_state(w, WS_E3); wifi_mac_kick(n, when); }   /* a transmissão pedida com o transceptor desligado começa quando ele liga */
   wifi_mac_event(n, when);
+  if (n->link_waiting && w->mac.dec_on) { wifi_sched(n, when); return; }   /* a decisão de transmitir espera as outras janelas: nada mais anda antes dela (o evento volta em dec_at) */
   if (wifi_counting(n, n->powcnt2)) {
     uint64_t u = wifi_us_at(n, when, n->powcnt2);
     if (w->irq15_at && u >= w->irq15_at) { w->irq15_at = 0; wifi_raise(n, 1 << 15); }

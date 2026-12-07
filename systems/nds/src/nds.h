@@ -483,6 +483,7 @@ void wifi_mac_kick(NDS *n, int64_t agora);                /* wifi_mac.c: começa
 void wifi_mac_event(NDS *n, int64_t quando);              /* wifi_mac.c: as fases da transmissão em curso */
 int64_t wifi_mac_next(const Wifi *w);                     /* wifi_mac.c: o próximo instante do MAC (INT64_MAX = nenhum) */
 void wifi_air_set(NDS *n, WifiAirTx tx, void *ctx);       /* liga a saída do ar (NULL = o quadro some) */
+void wifi_air_set_known(NDS *n, WifiAirKnown fn);         /* liga a consulta de até onde o ar é conhecido (wifi_ar.c; NULL = tudo) */
 void nds_ir_set(NDS *n, IrTx tx, void *ctx);              /* cart.c: liga a saída do infravermelho (NULL = o quadro some) */
 void nds_ir_rx(NDS *n, int64_t quando, const uint8_t *d, unsigned len); /* cart.c: um quadro chegou pelo infravermelho; a leitura o vê a partir de `quando` (fila cheia: o mais antigo se perde) */
 void wifi_mac_beacon(NDS *n, int64_t t);                  /* wifi_mac.c: a IRQ14 saiu em t; se W_TXBUF_BEACON.15, o beacon começa (ou espera o transceptor ficar livre) */

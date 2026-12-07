@@ -28,11 +28,13 @@ typedef struct {
 } WifiAirFrame;
 
 typedef void (*WifiAirTx)(void *ctx, const WifiAirFrame *f);
+typedef bool (*WifiAirKnown)(void *ctx, int64_t t, bool poll);   /* todo quadro de outro aparelho com t0 <= t já chegou? poll = pode ler o link agora (fora da execução da CPU) */
 
 /* estado do MAC: transmissão, recepção, beacon e multijogador (os passos 7 a 12 da ficha; cada passo acrescenta o seu). Tudo zerado = ocioso. */
 typedef struct {
   WifiAirTx air_tx;         /* saída para o ar (NULL = o quadro some) */
   void *air_ctx;
+  WifiAirKnown air_known;   /* até onde o ar é conhecido (NULL = tudo: sem link, como nos testes) */
   uint16_t seqno;           /* W_TX_SEQNO: 12 bits */
   bool off_pending;         /* pediram para desligar o transceptor com um quadro em curso: desliga quando ele terminar (ficha 3.a, T8) */
   /* transmissão em curso */
@@ -71,4 +73,12 @@ typedef struct {
   WifiAirFrame rx_f;        /* o quadro em curso */
   bool cmd_seen;            /* já chegou um CMD: o controle de sequência dele está em cmd_seq (um CMD repetido não é guardado) */
   uint16_t cmd_seq;
+  /* acesso ao meio (wifi_mac.c, meio_ocupado_ate): uma transmissão pedida com o meio ocupado espera o fim dele, um DIFS e um recuo */
+  bool cca_on;              /* esperando o meio ficar livre: em cca_at o chip tenta de novo */
+  int64_t cca_at;
+  bool dec_on;              /* uma transmissão pedida em dec_at espera o ar ser conhecido até dec_at - LAT para decidir (o laço espera as outras janelas) */
+  int64_t dec_at;
+  int64_t nav_until;        /* NAV: o fim do quadro de outro aparelho mais o campo Duração dele */
+  int64_t ar_until;         /* um quadro no ar que o chip não ouviu (estava transmitindo, por exemplo) ocupa o meio até o fim dele */
+  uint32_t bo;              /* estado do recuo: pseudoaleatório, semeado pelo MAC (determinístico) */
 } WifiMac;

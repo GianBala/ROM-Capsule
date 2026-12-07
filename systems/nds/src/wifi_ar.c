@@ -129,8 +129,43 @@ static void pump(NDS *n) {
   while (dslink_pop(l, &m, data)) handle_msg(n, l, -1, true, 0, &m, data);
 }
 
+/* Até onde o ar é conhecido (a decisão de transmitir do chip, wifi_mac.c): o menor tempo local publicado pelas outras janelas do grupo (ou pelo par). O tempo de uma janela só passa de t depois que
+ * os quadros dela com t0 <= t foram lidos (o contador de eventos da página compartilhada, dslink.c), então todo quadro com t0 <= esse tempo já está na fila do chip. poll = pode ler o link agora
+ * (fora da execução da CPU). Uma janela que ainda está entrando no grupo não conta (não transmite para o grupo antes de entrar). */
+static int64_t ar_ate(NDS *n) {
+  int64_t m = INT64_MAX;
+  if (n->grp_on) {
+    for (int j = 0; j < DSGROUP_SEATS; j++) {
+      const DsLink *l = &n->grp.peer[j];
+      if (j == n->grp.seat || n->grp.st[j] != GS_UP || !dslink_connected(l)) continue;
+      int64_t x = (int64_t)(l->base + l->peer_t);
+      if (x < m) m = x;
+    }
+  } else if (dslink_connected(&n->link)) m = (int64_t)(n->link.base + n->link.peer_t);
+  return m;
+}
+
+/* o grupo está formado e parado nas ligações (todas as conectadas em GS_UP e ninguém entrando)? Só então a janela espera as outras para decidir: com alguém entrando, uma ligação segura a outra
+ * no presente (GS_WAIT) ou o grupo para enquanto quem entra se alinha (GS_ALIGN), e esperar aí podia fechar um ciclo de esperas. Com o grupo estável a mais atrasada sempre avança: sem impasse. */
+static bool grupo_estavel(const NDS *n) {
+  if (!n->grp_on) return true;
+  if (n->grp.join_seat >= 0) return false;
+  for (int j = 0; j < DSGROUP_SEATS; j++)
+    if (j != n->grp.seat && dslink_connected(&n->grp.peer[j]) && n->grp.st[j] != GS_UP) return false;
+  return true;
+}
+
+static bool ar_known(void *ctx, int64_t t, bool poll) {
+  NDS *n = ctx;
+  if (!n->link.enabled || !grupo_estavel(n) || ar_ate(n) >= t) return true;
+  if (!poll) return false;
+  nds_link_poll(n);
+  return !grupo_estavel(n) || ar_ate(n) >= t;
+}
+
 void nds_link_init(NDS *n, const char *gen, const char *game_name, uint64_t window, const char *sock, bool enable) {
   wifi_air_set(n, ar_tx, n);
+  wifi_air_set_known(n, ar_known);
   nds_ir_set(n, ar_ir_tx, n);
   n->grp_on = false;
   dslink_init(&n->link, gen, game_name, n->profile > 0 ? n->profile : 1, window);
@@ -143,6 +178,7 @@ void nds_link_init(NDS *n, const char *gen, const char *game_name, uint64_t wind
 /* O modo grupo (até 4 janelas, dsgroup.h): n->link vira só o ESPELHO que a casca lê (estado, nomes, pausa, avisos); as ligações de verdade estão em n->grp. */
 void nds_group_init(NDS *n, const char *gen, const char *game_name, uint64_t window, const char *sock, bool enable) {
   wifi_air_set(n, ar_tx, n);
+  wifi_air_set_known(n, ar_known);
   nds_ir_set(n, ar_ir_tx, n);
   int profile = n->profile > 0 ? n->profile : 1;
   dslink_init(&n->link, gen, game_name, profile, window);

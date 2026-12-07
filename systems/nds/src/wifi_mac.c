@@ -189,19 +189,92 @@ static void rep_begin(NDS *n, int64_t t) {
   tx_go(n, TXK_REPLY, 0, t, SYNTH, true, 28, false);
 }
 
+/* Acesso ao meio dos quadros de LOC (aproximação nossa, 7/12/2026; a ficha, 3.d e 3.e, só tinha "uma transmissão pedida durante uma recepção espera o fim dela"). O rádio de verdade sente a
+ * portadora poucos µs depois de outro quadro começar e respeita o NAV (o do CMD cobre as respostas e o ACK do ciclo MP: EAh..F0h + (T + 0Ah) x filhos µs, ficha 3.f). O nosso chip só "ouvia" no fim
+ * do preâmbulo, então o pedido de autenticação de quem atendia uma chamada de Xtransceiver de 4 saía nos 96 µs do preâmbulo do CMD do pai, e o pai, transmitindo, o perdia ("Communication error").
+ * Agora, para um quadro de LOC, o meio está ocupado: (a) por um quadro de outro aparelho no mesmo canal, de t0 + LAT (4 µs) até o fim dele; (b) por um quadro que o chip não ouviu, até o fim dele;
+ * (c) pelo NAV. Ocupado, o quadro espera o fim, um DIFS (50 µs) e um recuo de 0 a 15 intervalos de 20 µs, sorteado por um gerador semeado pelo MAC. O beacon e o CMD continuam saindo na hora (adiar
+ * o beacon atrasava a sincronia da arena do "Battles for four" da geração 5, que se apoia na hora dele). Sem ACK nem repetição (aproximação V5 da ficha).
+ * Determinismo: com link, a decisão de um quadro de LOC pedido em t é sempre tomada no evento de t, depois da fatia, e só quando todos os quadros com t0 <= t - LAT já chegaram (air_known: o tempo
+ * publicado de cada outra janela passou de t - LAT, e o tempo de uma janela só avança depois que os quadros dela foram lidos); se ainda não chegaram, o evento pede ao laço (sys.c) que espere as
+ * outras janelas e é despachado na volta. Assim o resultado não depende de quando as mensagens chegam. Sem link (testes, janela sozinha), decide na hora. */
+enum { CCA_LAT_US = 4 };
+enum { PX_NADA, PX_BEACON, PX_CMD, PX_LOC };   /* o próximo a transmitir: a ordem é o beacon, LOC3, LOC2, CMD e LOC1 */
+
+void wifi_air_set_known(NDS *n, WifiAirKnown fn) { n->wifi.mac.air_known = fn; }
+
+static bool ar_conhecido(NDS *n, int64_t t, bool poll) {
+  const WifiMac *m = &n->wifi.mac;
+  return !m->air_known || m->air_known(m->air_ctx, t, poll);
+}
+
+static int64_t meio_ocupado_ate(NDS *n, int64_t agora) {                               /* até quando o meio está ocupado (<= agora: livre) */
+  const WifiMac *m = &n->wifi.mac;
+  int64_t ate = m->nav_until > m->ar_until ? m->nav_until : m->ar_until;
+  uint8_t ch = channel_of(n);
+  int64_t lat = us2cyc(CCA_LAT_US);
+  for (int k = 0; k < m->rxq_n; k++)
+    if (m->rxq[k].f.channel == ch && m->rxq[k].f.t0 <= agora - lat && m->rxq[k].tf > ate) ate = m->rxq[k].tf;
+  return ate;
+}
+
+static unsigned recuo(Wifi *w) {                                                       /* 0 a 15 intervalos */
+  WifiMac *m = &w->mac;
+  if (!m->bo) m->bo = 0x9E3779B9u ^ (uint32_t)REG(W_MACADDR_0 + 2) << 16 ^ REG(W_MACADDR_0 + 4) ^ 1u;
+  m->bo = m->bo * 1103515245u + 12345u;
+  return (m->bo >> 16) & 15;
+}
+
+static int proxima(Wifi *w) {
+  if (w->mac.beacon_pending) {
+    if (REG(W_TXBUF_BEACON) & 0x8000) return PX_BEACON;
+    w->mac.beacon_pending = false;                                                   /* o beacon foi desligado antes de sair */
+    busy_update(w);
+  }
+  if (loc_pending(w, 2) || loc_pending(w, 1)) return PX_LOC;
+  if (cmd_pending(w)) return PX_CMD;
+  if (loc_pending(w, 0)) return PX_LOC;
+  return PX_NADA;
+}
+
+static void decide(NDS *n, int64_t agora);
+
 void wifi_mac_kick(NDS *n, int64_t agora) {
   Wifi *w = &n->wifi;
   WifiMac *m = &w->mac;
   busy_update(w);
   if (m->tx_phase || w->tstate != WS_E3 || !(REG(W_RXCNT) & 0x8000)) return;
-  if (m->beacon_pending) {                                                           /* o beacon da IRQ14 tem a vez primeiro */
-    m->beacon_pending = false;
-    if (REG(W_TXBUF_BEACON) & 0x8000) { beacon_start(n, agora); return; }
-    busy_update(w);
+  int p = proxima(w);
+  if (p == PX_LOC) {
+    if (m->cca_on || m->dec_on) return;                                              /* já esperando o meio ou a decisão: o evento chama de novo */
+    if (m->air_known) {                                                              /* com link: decide no evento de agora, depois da fatia e com o ar conhecido até agora - LAT */
+      m->dec_on = true;
+      m->dec_at = agora;
+      wifi_resched(n, agora);
+      return;
+    }
+  }
+  decide(n, agora);
+}
+
+static void decide(NDS *n, int64_t agora) {
+  Wifi *w = &n->wifi;
+  WifiMac *m = &w->mac;
+  if (m->tx_phase || w->tstate != WS_E3 || !(REG(W_RXCNT) & 0x8000)) return;
+  int p = proxima(w);
+  if (p == PX_BEACON) { m->beacon_pending = false; beacon_start(n, agora); return; }   /* o beacon da IRQ14 tem a vez primeiro */
+  if (p == PX_CMD) { cmd_begin(n, agora); return; }
+  if (p != PX_LOC) return;
+  int64_t ate = meio_ocupado_ate(n, agora);
+  if (ate > agora) {                                                                   /* ocupado: tenta de novo no fim, mais um DIFS e o recuo */
+    m->cca_on = true;
+    m->cca_at = ate + us2cyc(50 + 20 * (uint64_t)recuo(w));
+    if (g_wifilog) wifi_logf(n, agora, "meio ocupado até t=%lld: transmissão adiada para t=%lld", (long long)ate, (long long)m->cca_at);
+    wifi_resched(n, agora);
+    return;
   }
   for (int i = 2; i >= 1; i--) if (loc_pending(w, i)) { loc_start(n, i, agora); return; }   /* a ordem é LOC3, LOC2, CMD, LOC1 */
-  if (cmd_pending(w)) { cmd_begin(n, agora); return; }
-  if (loc_pending(w, 0)) loc_start(n, 0, agora);
+  loc_start(n, 0, agora);
 }
 
 static void tx_idle(NDS *n) {                                                         /* a transmissão acabou: volta a E3 (ou desliga, se pediram) */
@@ -324,7 +397,7 @@ static void rx_start(NDS *n) {
     REG(W_RXTX_ADDR) = (uint16_t)p;
     wifi_tr_state(w, WS_E4);
     wifi_raise(n, 1 << 6);                                         /* IRQ06: começa a receber */
-  }
+  } else if (ch && m->rxq[0].f.channel == ch && m->rxq[0].tf > m->ar_until) m->ar_until = m->rxq[0].tf;   /* não ouviu, mas o quadro ocupa o meio até o fim */
   for (int k = 0; k + 1 < m->rxq_n; k++) m->rxq[k] = m->rxq[k + 1];
   m->rxq_n--;
 }
@@ -428,7 +501,18 @@ static void rx_end(NDS *n, int64_t tf) {
   int code = rx_filter(w, f, &igual);
   if (g_wifilog) wifi_log_air(n, code >= 0 ? 'R' : 'r', tf, f->channel, f->rate, f->kind, f->data, f->len, code);
   bool cmd_para_mim = code == 0xC && igual;
-  if (m->mp_parent && m->mp_ack_on && f->len >= 24 && ((f->data[0] >> 2) & 3) == 2 && addr_is(f->data + 16, 0x10)) mp_parent_reply(w, f);   /* uma REPLY na janela do pai */
+  bool resposta_do_ciclo = m->mp_parent && m->mp_ack_on && f->len >= 24 && ((f->data[0] >> 2) & 3) == 2 && addr_is(f->data + 16, 0x10);
+  if (resposta_do_ciclo) mp_parent_reply(w, f);                                       /* uma REPLY na janela do pai */
+  /* O NAV só vem do CMD do ciclo MP (dados, subtipo 2, endereço 1 = 03:09:BF:00:00:00): a duração dele cobre as respostas e o ACK (EAh..F0h + (T + 0Ah) x filhos µs, ficha 3.f). Os outros quadros
+   * não servem: o chip de verdade reescreve o campo ao transmitir (o ajuste automático que W_TX_HDR_CNT.0 desliga) e o nosso manda o que está na RAM (as respostas do Black 2 e do White 2 saem com
+   * 5A5Ah, que viraria um NAV de 23 ms). */
+  if (f->len >= 10 && !resposta_do_ciclo && ((f->data[0] >> 2) & 3) == 2 && ((f->data[0] >> 4) & 0xF) == 2 && addr_is(f->data + 4, 0x00)) {
+    unsigned dur = f->data[2] | f->data[3] << 8;
+    if (dur && !(dur & 0x8000) && tf + us2cyc(dur) > m->nav_until) {
+      m->nav_until = tf + us2cyc(dur);
+      if (g_wifilog) wifi_logf(n, tf, "NAV do CMD: len=%u dur=%u µs (até t=%lld)", f->len, dur, (long long)m->nav_until);
+    }
+  }
   if (code == 1 && igual && f->len >= 32) {                                           /* beacon do próprio BSSID: acerta o contador de µs (ficha 3.g) */
     uint64_t stamp = 0;
     for (int k = 0; k < 8; k++) stamp |= (uint64_t)f->data[24 + k] << (8 * k);
@@ -482,6 +566,8 @@ int64_t wifi_mac_next(const Wifi *w) {
   if (m->mp_ack_on && m->mp_ta < t) t = m->mp_ta;
   if (m->rep_on && m->rep_at < t) t = m->rep_at;
   if (m->cmd_fail_on && m->cmd_fail_at < t) t = m->cmd_fail_at;
+  if (m->cca_on && m->cca_at < t) t = m->cca_at;
+  if (m->dec_on && m->dec_at < t) t = m->dec_at;
   return t;
 }
 
@@ -499,6 +585,11 @@ void wifi_mac_event(NDS *n, int64_t quando) {
     if (m->mp_ack_on && t == m->mp_ta) { ack_begin(n, t); continue; }
     if (m->rep_on && t == m->rep_at) { rep_begin(n, t); continue; }
     if (m->cmd_fail_on && t == m->cmd_fail_at) { cmd_fail(n, t); continue; }
+    if (m->cca_on && t == m->cca_at) { m->cca_on = false; wifi_mac_kick(n, t); continue; }
+    if (m->dec_on && t == m->dec_at) {                                                 /* a decisão espera o ar conhecido até t - LAT; sem isso, o laço espera as outras janelas e volta */
+      if (!ar_conhecido(n, t - us2cyc(CCA_LAT_US), true)) { n->link_waiting = true; return; }
+      m->dec_on = false; decide(n, t); continue;
+    }
     return;
   }
 }

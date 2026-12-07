@@ -17,12 +17,8 @@ void view_init(View *v, SDL_Renderer *ren) {
   if (SDL_GetRendererInfo(ren, &info) == 0) {
     v->targets = (info.flags & SDL_RENDERER_TARGETTEXTURE) != 0;
     v->max_tex = info.max_texture_width < info.max_texture_height ? info.max_texture_width : info.max_texture_height;
-    v->vsync_on = (info.flags & SDL_RENDERER_PRESENTVSYNC) != 0;
   }
   if (v->max_tex <= 0) v->max_tex = 2048;
-#if SDL_VERSION_ATLEAST(2, 0, 18)
-  v->vsync_runtime = true;
-#endif
 }
 
 void view_free(View *v) {
@@ -70,18 +66,8 @@ void view_draw(View *v, int slot, SDL_Texture *tex, const SDL_Rect *src, const S
   SDL_RenderCopy(ren, tex, src, dst);
 }
 
-bool view_set_vsync(View *v, bool on) {
-  if (v->vsync_on == on) return true;
-#if SDL_VERSION_ATLEAST(2, 0, 18)
-  if (SDL_RenderSetVSync(v->ren, on ? 1 : 0) == 0) { v->vsync_on = on; return true; }
-#endif
-  return false;
-}
-
-SDL_Renderer *view_create_renderer(SDL_Window *win, bool vsync) {
-  SDL_Renderer *ren = NULL;
-  if (vsync) ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_PRESENTVSYNC);
-  if (!ren) ren = SDL_CreateRenderer(win, -1, 0); /* sem exigir aceleração: o SDL prefere o acelerado e cai para o de software (VM sem 3D, desktop remoto) */
+SDL_Renderer *view_create_renderer(SDL_Window *win) {
+  SDL_Renderer *ren = SDL_CreateRenderer(win, -1, 0); /* sem exigir aceleração: o SDL prefere o acelerado e cai para o de software (VM sem 3D, desktop remoto) */
   return ren;
 }
 

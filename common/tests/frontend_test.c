@@ -298,7 +298,6 @@ static void test_view(void) {
     view_draw(&v, 1, tex, &s4, &d10, FILTER_SHARP_BILINEAR);
     CHECK(v.pre[1] != NULL && v.pre[0] != v.pre[1], "cada tela do aparelho tem a sua");
   } else puts("pulado: o renderizador não aceita texturas como alvo");
-  CHECK(view_set_vsync(&v, v.vsync_on), "pedir o vsync que já está valendo não falha");
   view_free(&v);
   CHECK(v.pre[0] == NULL && v.pre[1] == NULL, "view_free solta as texturas");
   SDL_DestroyTexture(tex);
@@ -409,7 +408,7 @@ static void test_pace(void) {
   Pace p;
   pace_init(&p, 0, 0.010, 44100, 60.0);
   CHECK(p.unit == 441 && p.rate == 44100, "um quadro de 10 ms a 44100 Hz = 441 quadros de som");
-  CHECK(pace_present_due(&p, 1.0) && pace_present_due(&p, 1.0) && pace_present_due(&p, 1.0), "em 1x todo quadro é apresentado (o vsync é que espera o monitor)");
+  CHECK(pace_present_due(&p, 1.0) && pace_present_due(&p, 1.0) && pace_present_due(&p, 1.0), "em 1x todo quadro é apresentado (o ritmo é o do som)");
   pace_reset(&p);
   CHECK(pace_present_due(&p, 4.0), "no turbo o primeiro quadro é apresentado");
   CHECK(!pace_present_due(&p, 4.0), "...o seguinte, logo em seguida, não (o monitor ainda não mostraria)");
@@ -623,26 +622,26 @@ static char CFG[96];
 static void write_cfg(const char *text) { FILE *f = fopen(CFG, "w"); fputs(text, f); fclose(f); }
 
 static void test_settings(void) {
-  puts("== configurações de imagem, vsync, som no turbo e menu");
+  puts("== configurações de imagem, som no turbo e menu");
   Settings d, s;
   settings_defaults(&d);
-  CHECK(d.scale == SCALE_FILL && d.filter == FILTER_SHARP_BILINEAR && !d.vsync && d.turbo_audio == TURBO_AUDIO_KEEP && d.menu_size == MENU_SIZE_NORMAL, "padrões: preencher, nítido suave, sem vsync, tom mantido, menu normal");
+  CHECK(d.scale == SCALE_FILL && d.filter == FILTER_SHARP_BILINEAR && d.turbo_audio == TURBO_AUDIO_KEEP && d.menu_size == MENU_SIZE_NORMAL, "padrões: preencher, nítido suave, tom mantido, menu normal");
   s = d;
-  s.scale = SCALE_MIXED; s.filter = FILTER_SMOOTH; s.vsync = true; s.turbo_audio = TURBO_AUDIO_MUTE; s.menu_size = MENU_SIZE_SMALL;
+  s.scale = SCALE_MIXED; s.filter = FILTER_SMOOTH; s.turbo_audio = TURBO_AUDIO_MUTE; s.menu_size = MENU_SIZE_SMALL;
 #if HAS_SCREENS
   s.layout = LAYOUT_LARGE; s.swap = true;
 #endif
   CHECK(settings_save(&s, CFG), "grava");
   Settings l;
   settings_defaults(&l);
-  CHECK(settings_load(&l, CFG) && l.scale == SCALE_MIXED && l.filter == FILTER_SMOOTH && l.vsync && l.turbo_audio == TURBO_AUDIO_MUTE && l.menu_size == MENU_SIZE_SMALL, "lê o que gravou");
+  CHECK(settings_load(&l, CFG) && l.scale == SCALE_MIXED && l.filter == FILTER_SMOOTH && l.turbo_audio == TURBO_AUDIO_MUTE && l.menu_size == MENU_SIZE_SMALL, "lê o que gravou");
 #if HAS_SCREENS
   CHECK(l.layout == LAYOUT_LARGE && l.swap, "a disposição 'tela grande' e a troca também");
 #endif
   write_cfg("scale=zzz\nfilter=zzz\nvsync=talvez\nturbo_audio=zzz\nmenu_size=zzz\nlayout=zzz\n");
   settings_defaults(&l);
   settings_load(&l, CFG);
-  CHECK(l.scale == d.scale && l.filter == d.filter && l.vsync == d.vsync && l.turbo_audio == d.turbo_audio && l.menu_size == d.menu_size, "valores inválidos são ignorados");
+  CHECK(l.scale == d.scale && l.filter == d.filter && l.turbo_audio == d.turbo_audio && l.menu_size == d.menu_size, "valores inválidos são ignorados");
   write_cfg("filter=sharp\n");
   settings_defaults(&l);
   settings_load(&l, CFG);
@@ -655,14 +654,9 @@ static void test_settings(void) {
   settings_defaults(&l);
   settings_load(&l, CFG);
   CHECK(l.filter == FILTER_SHARP && l.scale == SCALE_MIXED, "arquivo novo: a escala escrita vale mais que a migração");
-  write_cfg("vsync=on\n");
+  write_cfg("vsync=on\nfilter=smooth\nscale=mixed\n");
   settings_defaults(&l);
-  settings_load(&l, CFG);
-  CHECK(l.vsync, "vsync=on liga");
-  write_cfg("vsync=off\n");
-  l.vsync = true;
-  settings_load(&l, CFG);
-  CHECK(!l.vsync, "vsync=off desliga (o arquivo vale mais que o que estava)");
+  CHECK(settings_load(&l, CFG) && l.filter == FILTER_SMOOTH && l.scale == SCALE_MIXED, "arquivo antigo com vsync=on (a opção saiu em 7/12/2026): a linha é ignorada e o resto vale");
   write_cfg("volume=50\n");
   settings_defaults(&l);
   settings_load(&l, CFG);
@@ -1188,7 +1182,7 @@ static void test_language(void) {
   menu_open(&m); m.sel = MI_LANG;
   CHECK(!strcmp(menu_help(&m, LANG_EN), "Language of this menu") && !strcmp(menu_help(&m, LANG_PT), "Idioma deste menu"), "a ajuda do item Idioma nas duas línguas");
   m.sel = MI_RESUME; CHECK(menu_help(&m, LANG_EN) == NULL, "o item que não tem ajuda devolve NULL");
-  m.sel = MI_VIDEO; CHECK(!strcmp(menu_help(&m, LANG_EN), "Layout, scale, filter, vsync and menu size") && !strcmp(menu_help(&m, LANG_PT), "Disposi\xc3\xa7\xc3\xa3o, escala, filtro, vsync e tamanho do menu"), "a ajuda de 'Tela e imagem' nas duas línguas");
+  m.sel = MI_VIDEO; CHECK(!strcmp(menu_help(&m, LANG_EN), "Layout, scale, filter and menu size") && !strcmp(menu_help(&m, LANG_PT), "Disposi\xc3\xa7\xc3\xa3o, escala, filtro e tamanho do menu"), "a ajuda de 'Tela e imagem' nas duas línguas");
   m.scr = SCR_TURBO; m.sel = TI_MODE; CHECK(!strcmp(menu_help(&m, LANG_EN), "Hold: lasts while the button is pressed"), "a ajuda do modo do turbo em inglês");
   m.scr = SCR_VIDEO; m.sel = VI_FILTER; CHECK(!strcmp(menu_help(&m, LANG_EN), "How pixels are enlarged in the window") && !strcmp(menu_help(&m, LANG_PT), "Como os pixels s\xc3\xa3o ampliados na janela"), "a ajuda do filtro nas duas línguas");
   menu_open(&m);

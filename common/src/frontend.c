@@ -38,8 +38,6 @@ int scale_arg(const char *s) {
 static SDL_GameController *pads[MAX_PADS];
 
 int g_profile = 1;
-int g_vsync_cli = -1;
-bool vsync_effective(const Settings *s) { return g_vsync_cli >= 0 ? g_vsync_cli == 1 : s->vsync; }
 bool g_clock_cli;
 int64_t g_clock_cli_target;
 

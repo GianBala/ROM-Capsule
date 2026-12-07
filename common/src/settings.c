@@ -53,7 +53,6 @@ void settings_defaults(Settings *s) {
 #endif
   s->scale = SCALE_FILL;
   s->filter = FILTER_SHARP_BILINEAR;
-  s->vsync = false;
   s->turbo_audio = TURBO_AUDIO_KEEP; /* tom mantido: no turbo e na câmera lenta o som não fica agudo nem grave (fora de 0,25x a 4x, pace.c volta ao tom alterado) */
   s->menu_size = MENU_SIZE_NORMAL;
   s->lang = LANG_EN;
@@ -130,8 +129,6 @@ bool settings_load(Settings *s, const char *path) {
     } else if (!strcmp(name, "filter")) {
       int v = name_index(val, FILTER_NAME, FILTER_COUNT);
       if (v >= 0) { s->filter = (FilterMode)v; filter_seen = true; }
-    } else if (!strcmp(name, "vsync")) {
-      if (!strcmp(val, "on") || !strcmp(val, "off")) s->vsync = !strcmp(val, "on");
     } else if (!strcmp(name, "turbo_audio")) {
       int v = name_index(val, TURBO_AUDIO_NAME, TURBO_AUDIO_COUNT);
       if (v >= 0) s->turbo_audio = v;
@@ -189,7 +186,7 @@ bool settings_save(const Settings *s, const char *path) {
   fprintf(f, "layout=%s\n", LAYOUT_NAME[s->layout]);
   fprintf(f, "swap=%d\n", s->swap ? 1 : 0);
 #endif
-  fprintf(f, "scale=%s\nfilter=%s\nvsync=%s\n", SCALE_NAME[s->scale], FILTER_NAME[s->filter], s->vsync ? "on" : "off");
+  fprintf(f, "scale=%s\nfilter=%s\n", SCALE_NAME[s->scale], FILTER_NAME[s->filter]);
   fprintf(f, "turbo_audio=%s\nmenu_size=%s\n", TURBO_AUDIO_NAME[s->turbo_audio], MENU_SIZE_NAME[s->menu_size]);
   fprintf(f, "language=%s\n", s->lang == LANG_PT ? "pt" : "en");
   for (int a = 0; a < ACT_COUNT; a++) fprintf(f, "key.%s=%s\n", ACT_KEY[a], SDL_GetScancodeName(s->key[a]));

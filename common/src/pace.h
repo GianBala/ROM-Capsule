@@ -33,7 +33,7 @@ typedef struct {
 void pace_init(Pace *p, SDL_AudioDeviceID dev, double frame_s, int rate, double present_hz);
 /* Recomeça o ritmo (depois do menu ou de um reinício do jogo): zera os reamostradores e o relógio, e limpa a fila de som. */
 void pace_reset(Pace *p);
-/* O quadro que acabou de rodar deve ser apresentado? Em 1x sempre (com vsync ligado quem espera o monitor é o próprio SDL_RenderPresent); fora de 1x,
+/* O quadro que acabou de rodar deve ser apresentado? Em 1x sempre (o ritmo é o do som); fora de 1x,
  * só quando passou o tempo de um quadro do monitor, para o turbo não desenhar mais do que o monitor mostra. */
 bool pace_present_due(Pace *p, double spd);
 /* Antes de rodar o quadro: ele será desenhado (e apresentado)? Se não, o motor pode pular a composição da imagem (m_set_draw) e pace_present_due devolve false.

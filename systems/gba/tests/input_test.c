@@ -34,7 +34,7 @@ static void press(Menu *m, Settings *s, SDL_Scancode sc) { SDL_Event e = kdown(s
 static bool same(const Settings *a, const Settings *b) {
   return !memcmp(a->key, b->key, sizeof a->key) && !memcmp(a->pad, b->pad, sizeof a->pad) && a->turbo_speed == b->turbo_speed &&
          a->turbo_toggle == b->turbo_toggle && a->volume == b->volume &&
-         a->scale == b->scale && a->filter == b->filter && a->vsync == b->vsync && a->turbo_audio == b->turbo_audio && a->menu_size == b->menu_size;
+         a->scale == b->scale && a->filter == b->filter && a->turbo_audio == b->turbo_audio && a->menu_size == b->menu_size;
 }
 
 static int run_chunks(Resampler *r, const int16_t *in, int n, int chunk, double step, int16_t *out, int cap) {
@@ -276,7 +276,7 @@ int main(void) {
   on = turbo_update(true, true, &was, on);   CHECK(!on, "alternar: 2º clique desliga");
   on = turbo_update(true, false, &was, on);  CHECK(!on, "alternar: soltar de novo continua desligado");
 
-  puts("== linha de comando: --speed e --vsync");
+  puts("== linha de comando: --speed");
   {
     Settings v;
     settings_defaults(&v);
@@ -288,16 +288,6 @@ int main(void) {
           "valores inválidos (texto, fora de 0,05 a 1000, lixo no fim) são recusados e não ligam nada");
     CHECK(parse_speed_arg("0.05") && g_speed_cli == 0.05 && parse_speed_arg("1000") && g_speed_cli == 1000, "os limites 0,05 e 1000 valem");
     g_speed_cli_on = false;
-    v.vsync = false;
-    CHECK(!vsync_effective(&v), "sem --vsync: vale o do arquivo (desligado)");
-    v.vsync = true;
-    CHECK(vsync_effective(&v), "...e ligado");
-    g_vsync_cli = 0;
-    CHECK(!vsync_effective(&v), "--no-vsync vale mais que o arquivo ligado");
-    g_vsync_cli = 1;
-    v.vsync = false;
-    CHECK(vsync_effective(&v), "--vsync vale mais que o arquivo desligado");
-    g_vsync_cli = -1;
   }
 
   puts("== salvar e carregar");
@@ -306,7 +296,7 @@ int main(void) {
   bind_key(&a, ACT_A, SDL_SCANCODE_Q); bind_key(&a, ACT_START, SDL_SCANCODE_RSHIFT); bind_pad(&a, ACT_SELECT, PAD_LTRIG);
   bind_pad(&a, ACT_B, SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
   a.turbo_speed = 0.25; a.turbo_toggle = true; a.volume = 40;
-  a.scale = SCALE_MIXED; a.filter = FILTER_SMOOTH; a.vsync = true; a.turbo_audio = TURBO_AUDIO_KEEP; a.menu_size = MENU_SIZE_LARGE;
+  a.scale = SCALE_MIXED; a.filter = FILTER_SMOOTH; a.turbo_audio = TURBO_AUDIO_KEEP; a.menu_size = MENU_SIZE_LARGE;
   CHECK(settings_save(&a, CFG), "salvou o arquivo");
   settings_defaults(&b);
   CHECK(settings_load(&b, CFG) && same(&a, &b), "carregar devolve exatamente o que foi salvo (teclas com espaço no nome, gatilho, 0.25x, alternar)");
@@ -427,10 +417,6 @@ int main(void) {
   press(&m, &c, SDL_SCANCODE_LEFT); CHECK(c.filter == FILTER_SHARP_BILINEAR, "esquerda de novo: dá a volta");
   press(&m, &c, SDL_SCANCODE_RETURN); CHECK(c.filter == FILTER_SHARP, "Enter avança o filtro");
   settings_load(&fromfile, CFG); CHECK(fromfile.filter == FILTER_SHARP, "o filtro foi gravado no arquivo");
-  press(&m, &c, SDL_SCANCODE_DOWN); CHECK(m.sel == VI_VSYNC && !c.vsync, "baixo: Vsync, começa desligado");
-  press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(c.vsync, "direita: ligado");
-  settings_load(&fromfile, CFG); CHECK(fromfile.vsync, "o vsync foi gravado no arquivo");
-  press(&m, &c, SDL_SCANCODE_RETURN); CHECK(!c.vsync, "Enter alterna");
   press(&m, &c, SDL_SCANCODE_DOWN); CHECK(m.sel == VI_MENU_SIZE && c.menu_size == MENU_SIZE_NORMAL, "baixo: Tamanho do menu, começa em 'Normal'");
   press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(c.menu_size == MENU_SIZE_LARGE, "direita: grande");
   press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(c.menu_size == MENU_SIZE_SMALL, "direita: pequeno (dá a volta)");

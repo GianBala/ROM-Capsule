@@ -160,7 +160,7 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
     SDL_Surface *ic = SDL_CreateRGBSurfaceWithFormatFrom((void *)ICON_RGBA, 64, 64, 32, 64 * 4, SDL_PIXELFORMAT_RGBA32);
     if (ic) { SDL_SetWindowIcon(win, ic); SDL_FreeSurface(ic); }
   }
-  SDL_Renderer *ren = win ? view_create_renderer(win, vsync_effective(&cfg)) : NULL; /* sem exigir aceleração: o SDL prefere o acelerado e cai para o de software (VM sem 3D, desktop remoto) */
+  SDL_Renderer *ren = win ? view_create_renderer(win) : NULL; /* sem exigir aceleração: o SDL prefere o acelerado e cai para o de software (VM sem 3D, desktop remoto) */
   if (!ren) { fprintf(stderr, "SDL window/renderer: %s\n", SDL_GetError()); return 1; }
   SDL_Texture *tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, SCREEN_W, SCREEN_H);
   if (!tex) { fprintf(stderr, "SDL texture: %s\n", SDL_GetError()); return 1; }
@@ -272,7 +272,6 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
         SDL_QueueAudio(dev, beep, n * 4);
       }
       menu.volume_changed = false;
-      view_set_vsync(&view, vsync_effective(&cfg));
       draw_game(&view, tex, g, &cfg, ww, wh);
       menu_draw(ren, &menu, &cfg, pad_count() > 0, ww, wh);
       link_overlay(win, ren, &menu, menu_ok, lk, ww, wh, cfg.lang);
@@ -287,7 +286,6 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
     m_set_buttons(g, kb | scripted_keys(nframes) | (pm & ~blocked));
     turbo_on = turbo_update(cfg.turbo_toggle, kb_turbo || pad_turbo, &turbo_was_down, turbo_on);
     double spd = link_connected(lk) ? 1.0 : speed_factor(&cfg, turbo_on); /* conectado, o turbo fica de fora: o outro jogo não acompanharia */
-    view_set_vsync(&view, vsync_effective(&cfg) && spd == 1.0); /* o vsync só vale na velocidade normal: fora dela a apresentação é limitada por tempo (pace.h) */
 
     m_set_draw(g, pace_draw_next(&pace, spd, NULL)); /* o que o monitor não mostraria nem é composto */
     m_run_frame(g);
@@ -321,8 +319,8 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
   if (!g_dead) { m_save(g); warn_message(g->warn); }
   char stats[160];
   pace_stats(&pace, (SDL_GetTicks() - started) / 1000.0, stats, sizeof stats);
-  fprintf(stderr, "[%s] %lu frames in %.1f s = %.2f fps; %s; vsync %s\n", SDL_GetCurrentVideoDriver(), nframes, (SDL_GetTicks() - started) / 1000.0,
-          nframes * 1000.0 / (SDL_GetTicks() - started + 1), stats, view.vsync_on ? "ligado" : "desligado");
+  fprintf(stderr, "[%s] %lu frames in %.1f s = %.2f fps; %s\n", SDL_GetCurrentVideoDriver(), nframes, (SDL_GetTicks() - started) / 1000.0,
+          nframes * 1000.0 / (SDL_GetTicks() - started + 1), stats);
   pads_close();
   if (!g_dead) link_enable(lk, false);
   menu_free(&menu);
@@ -339,7 +337,6 @@ static void usage(void) {
   fprintf(stderr,
           "usage: " GAME_BIN " ROM." M_ROM_EXT " [--scale N] [--save FILE] [--config FILE] [--perfil N|auto] [--clock AAAA-MM-DDTHH:MM]\n"
           "       " GAME_BIN " ROM." M_ROM_EXT " --headless --frames N [--press FRAME:BUTTON[:HOLD]]... [--shot FRAME:FILE.ppm]...\n"
-          "--vsync / --no-vsync: liga ou desliga o vsync so nesta sessao (padrao: o do menu, Tela e imagem).\n"
           "--speed N|max: roda sempre na velocidade N (0.05 a 1000) ou o mais rapido possivel, so nesta sessao (para medir o turbo).\n"
           "--rom-offset N --rom-size M: a ROM comeca no byte N do arquivo dado e tem M bytes (o executavel com a ROM embutida passa o proprio arquivo; sem isto, a ROM e o arquivo inteiro).\n"
           "--perfil N (1 a 4): outro save, para abrir duas copias do mesmo jogo ao mesmo tempo (ex.: trocar Pokemon entre elas).\n"
@@ -378,8 +375,6 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--rom-size") && i + 1 < argc) g_rom_range.size = strtoull(argv[++i], NULL, 10);
     else if (!strcmp(a, "--link")) g_link_cli = 1;
     else if (!strcmp(a, "--no-link")) g_link_cli = 0;
-    else if (!strcmp(a, "--vsync")) g_vsync_cli = 1;
-    else if (!strcmp(a, "--no-vsync")) g_vsync_cli = 0;
     else if (!strcmp(a, "--speed") && i + 1 < argc) { if (!parse_speed_arg(argv[++i])) { fprintf(stderr, "--speed espera um numero de 0.05 a 1000 ou max\n"); return 2; } }
     else if (!strcmp(a, "--link-sock") && i + 1 < argc) snprintf(g_link_sock, sizeof g_link_sock, "%s", argv[++i]);
     else if (!strcmp(a, "--clock") && i + 1 < argc) {

@@ -47,7 +47,7 @@ echo "$JOGOS_TESTE" | while read -r nome sv tipo q c0 c1 passo corpo; do
   for v in $VELOCIDADES; do
     cp "$DEST/$nome.orig.sav" "$DEST/$nome.v$v.sav"
     alinha
-    "$d/build/$BIN" "$rom" --speed "$v" --no-vsync --frames "$q" --save "$DESTJ/$nome.v$v.sav" --config "$DESTJ/$nome.cfg" --clock "$CLK" $rot > /dev/null 2>&1
+    "$d/build/$BIN" "$rom" --speed "$v" --frames "$q" --save "$DESTJ/$nome.v$v.sav" --config "$DESTJ/$nome.cfg" --clock "$CLK" $rot > /dev/null 2>&1
     if [ "$corpo" -ne 0 ] && [ "$v" != max ]; then r="sem comparar com a referência (o relógio do cartucho anda no tempo real)"
     elif iguais "$DEST/$nome.ref.sav" "$DEST/$nome.v$v.sav"; then r="igual à referência"
     else r="DIFERENTE da referência"; falhas=$((falhas + 1)); fi
@@ -61,7 +61,7 @@ echo "$JOGOS_TESTE" | while read -r nome sv tipo q c0 c1 passo corpo; do
     cp "$DEST/$nome.orig.sav" "$DEST/$nome.ch.sav"; cp "$DEST/$nome.orig.sav" "$DEST/$nome.cj.sav"
     alinha
     "$d/build/$BIN" "$rom" --headless --frames "$cut" --save "$DESTJ/$nome.ch.sav" --config "$DESTJ/$nome.cfg" --clock "$CLK" $rot > /dev/null 2>&1
-    "$d/build/$BIN" "$rom" --speed max --no-vsync --frames "$cut" --save "$DESTJ/$nome.cj.sav" --config "$DESTJ/$nome.cfg" --clock "$CLK" $rot > /dev/null 2>&1
+    "$d/build/$BIN" "$rom" --speed max --frames "$cut" --save "$DESTJ/$nome.cj.sav" --config "$DESTJ/$nome.cfg" --clock "$CLK" $rot > /dev/null 2>&1
     if iguais "$DEST/$nome.ch.sav" "$DEST/$nome.cj.sav"; then igs=$((igs + 1)); else echo "$nome: corte no quadro $cut: a janela sem limite gravou outra coisa que o motor sozinho"; falhas=$((falhas + 1)); fi
     if "$PY" "$C/validar_save.py" "$tipo" "$DESTJ/$nome.cj.sav" > /dev/null 2>&1; then validos=$((validos + 1)); fi
   done

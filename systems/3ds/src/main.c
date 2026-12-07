@@ -369,7 +369,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
     SDL_Surface *ic = SDL_CreateRGBSurfaceWithFormatFrom((void *)ICON_RGBA, 64, 64, 32, 64 * 4, SDL_PIXELFORMAT_RGBA32);
     if (ic) { SDL_SetWindowIcon(win, ic); SDL_FreeSurface(ic); }
   }
-  SDL_Renderer *ren = win ? view_create_renderer(win, vsync_effective(&cfg)) : NULL;
+  SDL_Renderer *ren = win ? view_create_renderer(win) : NULL;
   if (!ren) { fprintf(stderr, "SDL window/renderer: %s\n", SDL_GetError()); return 1; }
   SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
   SDL_Texture *tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, TOP_W, 2 * SCREEN_H);
@@ -473,7 +473,6 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
       }
       menu.volume_changed = false;
       if (cfg.layout != last_layout || cfg.swap != last_swap) { apply_size(win, cfg.layout, cfg.swap, auto_scale(cfg.layout, cfg.swap)); last_layout = cfg.layout; last_swap = cfg.swap; }
-      view_set_vsync(&view, vsync_effective(&cfg));
       draw_screens(&view, tex, n, &cfg, &rect);
       menu_draw(ren, &menu, &cfg, pad_count() > 0, ww, wh);
       SDL_RenderPresent(ren);
@@ -495,7 +494,6 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
     }
     turbo_on = turbo_update(cfg.turbo_toggle, kb_turbo || pad_turbo, &turbo_was_down, turbo_on);
     double spd = speed_factor(&cfg, turbo_on);
-    view_set_vsync(&view, vsync_effective(&cfg) && spd == 1.0); /* o vsync só vale na velocidade normal: fora dela a apresentação é limitada por tempo (pace.h) */
 
     n3ds_run_frame(n);
     static int16_t snd[2 * 2048];
@@ -520,8 +518,8 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
   warn_message(n->warn);
   char stats[160];
   pace_stats(&pace, (SDL_GetTicks() - started) / 1000.0, stats, sizeof stats);
-  fprintf(stderr, "[%s] %lu frames in %.1f s = %.2f fps; %s; vsync %s\n", SDL_GetCurrentVideoDriver(), nframes, (SDL_GetTicks() - started) / 1000.0,
-          nframes * 1000.0 / (SDL_GetTicks() - started + 1), stats, view.vsync_on ? "ligado" : "desligado");
+  fprintf(stderr, "[%s] %lu frames in %.1f s = %.2f fps; %s\n", SDL_GetCurrentVideoDriver(), nframes, (SDL_GetTicks() - started) / 1000.0,
+          nframes * 1000.0 / (SDL_GetTicks() - started + 1), stats);
   pads_close();
   menu_free(&menu);
   if (dev) SDL_CloseAudioDevice(dev);
@@ -550,7 +548,6 @@ static void usage(void) {
           "--tempos: so com --headless: mede o tempo de cada quadro (media, mediana, p95, p99, maximo), a divisao entre CPU, GPU e DSP, a media por faixa de 500 quadros e os recursos que o jogo segura no fim.\n"
           "--rom-offset N --rom-size M: a imagem comeca no byte N do arquivo ROM e tem M bytes (o .exe do Windows passa o proprio arquivo, com a ROM no fim dele).\n"
           "--save-lento MS[:DEPOIS]: so para teste de queda de energia: segura cada gravacao do save MS milissegundos entre o arquivo temporario e a troca (so a partir da gravacao DEPOIS+1).\n"
-          "--vsync / --no-vsync: liga ou desliga o vsync so nesta sessao (padrao: o do menu, Tela e imagem).\n"
           "--speed N|max: roda sempre na velocidade N (0.05 a 1000) ou o mais rapido possivel, so nesta sessao (para medir o turbo).\n"
           "Esc abre o menu (disposicao das telas, remapear teclas/botoes, turbo, volume). F11 = tela cheia.\n"
           "A tela de baixo e a tela de toque: clique e arraste com o botao esquerdo do mouse.\n"
@@ -595,8 +592,6 @@ int main(int argc, char **argv) {
     } else if (!strcmp(a, "--perfil") && i + 1 < argc) {
       if (!parse_profile_arg(argv[++i], &profile, &profile_auto)) { fprintf(stderr, "--perfil vai de 1 a 4, ou auto\n"); return 2; }
     } else if (!strcmp(a, "--log-touch")) { log_touch = true; setvbuf(stderr, NULL, _IONBF, 0); } /* o log tem de chegar na hora a quem lê o arquivo ou o cano */
-    else if (!strcmp(a, "--vsync")) g_vsync_cli = 1;
-    else if (!strcmp(a, "--no-vsync")) g_vsync_cli = 0;
     else if (!strcmp(a, "--speed") && i + 1 < argc) { if (!parse_speed_arg(argv[++i])) { fprintf(stderr, "--speed espera um numero de 0.05 a 1000 ou max\n"); return 2; } }
     else if (!strcmp(a, "--press") && i + 1 < argc && np < 4096) {
       char name[16]; int f, h = 5;

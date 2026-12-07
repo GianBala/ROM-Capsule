@@ -53,9 +53,6 @@ extern bool g_speed_cli_on;
 extern double g_speed_cli;
 bool parse_speed_arg(const char *a);
 
-/* --vsync / --no-vsync: vale mais que o arquivo de configurações, só nesta sessão (-1 = segue o arquivo). */
-extern int g_vsync_cli;
-bool vsync_effective(const Settings *s);
 
 /* --clock AAAA-MM-DDTHH:MM: relógio do console só nesta sessão. */
 extern bool g_clock_cli;

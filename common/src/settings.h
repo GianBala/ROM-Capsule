@@ -53,7 +53,6 @@ typedef struct {
 #endif
   ScaleMode scale;    /* como a imagem ocupa a janela */
   FilterMode filter;  /* filtro da ampliação */
-  bool vsync;         /* apresenta o quadro no ritmo do monitor (só com o jogo em 1x; no turbo e na câmera lenta a apresentação é limitada por tempo) */
   int turbo_audio;    /* TurboAudio */
   int menu_size;      /* MenuSize */
   int lang;           /* LANG_EN ou LANG_PT: a língua do menu */

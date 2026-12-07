@@ -262,7 +262,6 @@ static MenuResult video_adjust(Menu *m, Settings *s, int dir, const char *cfg_pa
 #endif
   case VI_SCALE: s->scale = (ScaleMode)cycle(s->scale, dir, SCALE_COUNT); break;
   case VI_FILTER: s->filter = (FilterMode)cycle(s->filter, dir, FILTER_COUNT); break;
-  case VI_VSYNC: s->vsync = !s->vsync; break;
   case VI_MENU_SIZE: s->menu_size = cycle(s->menu_size, dir, MENU_SIZE_COUNT); break;
   default: return MR_NONE;
   }
@@ -558,7 +557,7 @@ static int build_rows(const Menu *m, const Settings *s, Row *rows) {
 #if HAS_SCREENS
           [VI_LAYOUT] = TR(lang, "Screen layout", "Disposi\xc3\xa7\xc3\xa3o das telas"), [VI_SWAP] = TR(lang, "Swap screens", "Trocar as telas"),
 #endif
-          [VI_SCALE] = TR(lang, "Image size", "Tamanho da imagem"), [VI_FILTER] = TR(lang, "Image filter", "Filtro da imagem"), [VI_VSYNC] = "Vsync",
+          [VI_SCALE] = TR(lang, "Image size", "Tamanho da imagem"), [VI_FILTER] = TR(lang, "Image filter", "Filtro da imagem"),
           [VI_MENU_SIZE] = TR(lang, "Menu size", "Tamanho do menu"), [VI_BACK] = TR(lang, "Back", "Voltar")};
       snprintf(r->label, sizeof r->label, "%s", V[item]);
       switch (item) {
@@ -568,7 +567,6 @@ static int build_rows(const Menu *m, const Settings *s, Row *rows) {
 #endif
       case VI_SCALE: set_value(r, "< %s >", SCALE_LABEL[lang][s->scale]); break;
       case VI_FILTER: set_value(r, "< %s >", FILTER_LABEL[lang][s->filter]); break;
-      case VI_VSYNC: set_value(r, "< %s >", on_off(lang, s->vsync)); break;
       case VI_MENU_SIZE: set_value(r, "< %s >", MENU_SIZE_LABEL[lang][s->menu_size]); break;
       default: break;
       }
@@ -639,7 +637,7 @@ const char *menu_help(const Menu *m, int lang) {
   if (m->scr == SCR_MAIN) {
     switch (m->sel) {
     case MI_TURBO: return TR(lang, "Speed, mode and sound of turbo and slow motion", "Velocidade, modo e som do turbo e da c\xc3\xa2mera lenta");
-    case MI_VIDEO: return TR(lang, "Layout, scale, filter, vsync and menu size", "Disposi\xc3\xa7\xc3\xa3o, escala, filtro, vsync e tamanho do menu");
+    case MI_VIDEO: return TR(lang, "Layout, scale, filter and menu size", "Disposi\xc3\xa7\xc3\xa3o, escala, filtro e tamanho do menu");
     case MI_LANG: return TR(lang, "Language of this menu", "Idioma deste menu");
     case MI_RESTART: return TR(lang, "Starts the game again; unsaved progress is lost", "Liga o jogo de novo; o que n\xc3\xa3o foi salvo se perde");
 #if HAS_SLOT2
@@ -665,7 +663,6 @@ const char *menu_help(const Menu *m, int lang) {
 #endif
     case VI_SCALE: return TR(lang, "Fill uses the whole window; Integer only exact multiples", "Preencher usa a janela toda; Inteira s\xc3\xb3 m\xc3\xbaltiplos exatos");
     case VI_FILTER: return TR(lang, "How pixels are enlarged in the window", "Como os pixels s\xc3\xa3o ampliados na janela");
-    case VI_VSYNC: return TR(lang, "Syncs with the monitor (only at normal speed)", "Sincroniza com o monitor (vale s\xc3\xb3 na velocidade normal)");
     case VI_MENU_SIZE: return TR(lang, "Size of this menu's letters", "Tamanho das letras deste menu");
     default: return NULL;
     }

@@ -126,7 +126,7 @@ int main(void) {
   btn(SDL_CONTROLLER_BUTTON_B, 1); CHECK(poll(&t) == KEY_Y, "o botão antigo passa a fazer o Y (as duas ações trocaram)"); btn(SDL_CONTROLLER_BUTTON_B, 0);
   settings_defaults(&S);
 
-  puts("== linha de comando: --speed e --vsync");
+  puts("== linha de comando: --speed");
   {
     Settings v;
     settings_defaults(&v);
@@ -138,16 +138,6 @@ int main(void) {
           "valores inválidos (texto, fora de 0,05 a 1000, lixo no fim) são recusados e não ligam nada");
     CHECK(parse_speed_arg("0.05") && g_speed_cli == 0.05 && parse_speed_arg("1000") && g_speed_cli == 1000, "os limites 0,05 e 1000 valem");
     g_speed_cli_on = false;
-    v.vsync = false;
-    CHECK(!vsync_effective(&v), "sem --vsync: vale o do arquivo (desligado)");
-    v.vsync = true;
-    CHECK(vsync_effective(&v), "...e ligado");
-    g_vsync_cli = 0;
-    CHECK(!vsync_effective(&v), "--no-vsync vale mais que o arquivo ligado");
-    g_vsync_cli = 1;
-    v.vsync = false;
-    CHECK(vsync_effective(&v), "--vsync vale mais que o arquivo desligado");
-    g_vsync_cli = -1;
   }
 
   puts("== disposição das telas");

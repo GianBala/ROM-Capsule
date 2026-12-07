@@ -5,6 +5,7 @@
 #include <time.h>
 
 #include "font.h"
+#include "version.h"
 
 typedef enum { NAV_NONE, NAV_UP, NAV_DOWN, NAV_LEFT, NAV_RIGHT, NAV_OK, NAV_BACK, NAV_PGUP, NAV_PGDN, NAV_HOME, NAV_END } Nav;
 
@@ -636,6 +637,7 @@ const char *menu_title(const Menu *m, int lang) {
 const char *menu_help(const Menu *m, int lang) {
   if (m->scr == SCR_MAIN) {
     switch (m->sel) {
+    case MI_RESUME: return app_version(); /* o item selecionado quando o menu abre: a versão fica à vista para quem relata um defeito */
     case MI_TURBO: return TR(lang, "Speed, mode and sound of turbo and slow motion", "Velocidade, modo e som do turbo e da c\xc3\xa2mera lenta");
     case MI_VIDEO: return TR(lang, "Layout, scale, filter and menu size", "Disposi\xc3\xa7\xc3\xa3o, escala, filtro e tamanho do menu");
     case MI_LANG: return TR(lang, "Language of this menu", "Idioma deste menu");

@@ -76,8 +76,8 @@ SDL3HDR := $(SDL3)/include/SDL3/SDL.h
 UIB     := ../build/launcher/ui-$(PLAT)
 PKG     := ../build/launcher
 IM      := third_party/imgui
-# a versão é a da release ("1.0"; a etiqueta do git é "v" + ela); o BUILD_ID (de onde saiu, com -dirty se há alterações) aparece só na janela "Sobre"
-VERSION ?= 1.0
+# a versão é a da release (o arquivo VERSION da raiz, o mesmo dos jogos; a etiqueta do git é "v" + ela); o BUILD_ID (de onde saiu, com -dirty se há alterações) aparece só na janela "Sobre"
+VERSION ?= $(shell cat ../VERSION 2>/dev/null || echo dev)
 BUILD_ID ?= $(shell git describe --always --dirty --abbrev=7 2>/dev/null || echo dev)
 RCVER   := $(shell echo '$(VERSION)' | sed -E 's/^([0-9]+)\.([0-9]+).*/\1,\2,0,0/')
 CXX     ?= g++

@@ -13,7 +13,9 @@
 #include "menu.h"
 #include "pace.h"
 #include "resample.h"
+#include "sessionlog.h"
 #include "settings.h"
+#include "version.h"
 #include "view.h"
 
 static int fails;
@@ -1181,7 +1183,20 @@ static void test_language(void) {
   m.scr = SCR_PAD; CHECK(!strcmp(menu_title(&m, LANG_EN), "REMAP CONTROLLER") && !strcmp(menu_title(&m, LANG_PT), "REMAPEAR CONTROLE"), "o título do remapeamento do controle nas duas línguas");
   menu_open(&m); m.sel = MI_LANG;
   CHECK(!strcmp(menu_help(&m, LANG_EN), "Language of this menu") && !strcmp(menu_help(&m, LANG_PT), "Idioma deste menu"), "a ajuda do item Idioma nas duas línguas");
-  m.sel = MI_RESUME; CHECK(menu_help(&m, LANG_EN) == NULL, "o item que não tem ajuda devolve NULL");
+  m.sel = MI_RESUME; CHECK(menu_help(&m, LANG_EN) && !strcmp(menu_help(&m, LANG_EN), app_version()) && !strncmp(app_version(), "ROM Capsule ", 12), "a ajuda de 'Voltar ao jogo' (o item selecionado ao abrir) é a versão");
+  m.sel = MI_RESTART; CHECK(menu_help(&m, LANG_EN) && strcmp(menu_help(&m, LANG_EN), app_version()), "...e só a dele");
+  { char b[112];
+    CHECK(!strcmp(version_text_of(b, sizeof b, "1.0", "v1.0"), "ROM Capsule 1.0"), "versão: a compilação da própria etiqueta (v1.0) não aparece");
+    CHECK(!strcmp(version_text_of(b, sizeof b, "1.0", ""), "ROM Capsule 1.0"), "...nem a vazia");
+    CHECK(!strcmp(version_text_of(b, sizeof b, "1.0", "v1.0-3-gabc1234-dirty"), "ROM Capsule 1.0 (v1.0-3-gabc1234-dirty)"), "...e outra aparece entre parênteses");
+    CHECK(!strcmp(version_text_of(b, sizeof b, "1.0", "v1.01"), "ROM Capsule 1.0 (v1.01)"), "...mesmo parecida com a etiqueta");
+    CHECK(session_log_path("C:/x/pokered.sav", b, sizeof b) && !strcmp(b, "C:/x/pokered.log"), "log: o .sav vira .log, ao lado do save");
+    CHECK(session_log_path("/d/pokered-perfil2.sav", b, sizeof b) && !strcmp(b, "/d/pokered-perfil2.log"), "...um por perfil");
+    CHECK(session_log_path("/d/jogo", b, sizeof b) && !strcmp(b, "/d/jogo.log"), "...sem .sav, acrescenta .log");
+    CHECK(!session_log_path("/d/pokered.sav", b, 12) && !session_log_path("", b, sizeof b) && !session_log_path(NULL, b, sizeof b), "...e recusa o que não cabe e o caminho vazio");
+    CHECK(session_log_path("/d/pokered.sav", b, 15) && !strcmp(b, "/d/pokered.log"), "...e cabe na medida exata");
+    CHECK(!session_log_path("/d/pokered.sav", b, 14), "...mas não num byte a menos (o terminador conta)");
+  }
   m.sel = MI_VIDEO; CHECK(!strcmp(menu_help(&m, LANG_EN), "Layout, scale, filter and menu size") && !strcmp(menu_help(&m, LANG_PT), "Disposi\xc3\xa7\xc3\xa3o, escala, filtro e tamanho do menu"), "a ajuda de 'Tela e imagem' nas duas línguas");
   m.scr = SCR_TURBO; m.sel = TI_MODE; CHECK(!strcmp(menu_help(&m, LANG_EN), "Hold: lasts while the button is pressed"), "a ajuda do modo do turbo em inglês");
   m.scr = SCR_VIDEO; m.sel = VI_FILTER; CHECK(!strcmp(menu_help(&m, LANG_EN), "How pixels are enlarged in the window") && !strcmp(menu_help(&m, LANG_PT), "Como os pixels s\xc3\xa3o ampliados na janela"), "a ajuda do filtro nas duas línguas");

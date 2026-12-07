@@ -19,7 +19,7 @@ if [ "${ENSAIO:-0}" = 1 ]; then SUF="-ensaio"; CF="$CF -DDS_LINK_ENSAIO"; EXTRA=
 if [ "${ENSAIO:-0}" = 2 ]; then SUF="-ensaio-dslink"; CF="$CF -DDS_LINK_ENSAIO -DENSAIO_DSLINK"; fi             # gancho de medida com o dslink.c (já em systems/nds/src)
 if [ -n "${CFX:-}" ]; then SUF="$SUF-x"; CF="$CF $CFX"; fi   # CFX: definições extras de depuração (ex.: CFX=-DPOKE_TRACE), com objetos separados
 OBJ=build/dsobj/$GAME$SUF; mkdir -p "$OBJ"
-SRC="$(ls systems/nds/src/*.c) $EXTRA common/src/compat.c common/src/winpack.c common/src/linuxpack.c common/src/packfmt.c common/src/packrun.c common/src/clock.c common/src/resample.c common/src/settings.c common/src/menu.c common/src/frontend.c common/src/layout.c common/src/view.c common/src/pace.c"
+SRC="$(ls systems/nds/src/*.c) $EXTRA common/src/compat.c common/src/winpack.c common/src/linuxpack.c common/src/packfmt.c common/src/packrun.c common/src/clock.c common/src/resample.c common/src/settings.c common/src/menu.c common/src/frontend.c common/src/layout.c common/src/view.c common/src/pace.c common/src/sessionlog.c"
 OBJS=""
 for s in $SRC; do
   o="$OBJ/$(echo "$s" | tr '/' '_').o"; OBJS="$OBJS $o"

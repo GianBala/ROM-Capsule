@@ -22,6 +22,12 @@
 #   make GAME=Red e2e-perfil  janelas de verdade sob Xephyr (precisa do python-xlib: PYTHON=/venv/bin/python)
 CC      ?= gcc
 CFLAGS  ?= -O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter
+# a versão (o arquivo VERSION) e a compilação (git describe; BUILD_ID=... na linha de comando a fixa) vão para o menu do jogo e o log da sessão (common/src/version.h)
+RC_VER  := $(shell cat VERSION 2>/dev/null || echo dev)
+ifndef BUILD_ID
+BUILD_ID := $(shell git describe --always --dirty --abbrev=7 2>/dev/null || echo dev)
+endif
+CFLAGS  += -DRC_VERSION='"$(RC_VER)"' -DRC_BUILD='"$(BUILD_ID)"'
 SDL     := $(shell pkg-config --cflags --libs sdl2)
 TARGET_TRIPLE := $(shell $(CC) -dumpmachine)
 WINLIBS := $(if $(or $(findstring mingw,$(TARGET_TRIPLE)),$(findstring windows,$(TARGET_TRIPLE))),-lws2_32)   # link.c usa Winsock no Windows (MinGW-w64: x86_64-w64-mingw32; clang: x86_64-w64-windows-gnu)
@@ -64,13 +70,13 @@ T       := build/$(SYS)
 INC     := -Icommon/src -Icommon/tests -Isystems/$(SYS)/src -I$(GENDIR) -I$(GDIR)
 SYS_SRC := $(wildcard systems/$(SYS)/src/*.c)
 COMMON_SRC := common/src/compat.c common/src/winpack.c common/src/linuxpack.c common/src/packfmt.c common/src/packrun.c common/src/clock.c common/src/resample.c common/src/settings.c common/src/menu.c common/src/frontend.c \
-              common/src/layout.c common/src/view.c common/src/pace.c \
+              common/src/layout.c common/src/view.c common/src/pace.c common/src/sessionlog.c \
               $(if $(SYS_OWN_LINK),,$(if $(SYS_GEN),common/src/link.c common/src/main_single.c))
 SRC     := $(SYS_SRC) $(COMMON_SRC)
 HDR     := $(wildcard systems/$(SYS)/src/*.h common/src/*.h) $(GENDIR)/game.h $(GDIR)/icon.h
 # o motor não depende do SDL: testes e ROMs de teste rodam sem janela
 INPUT_TEST := $(or $(SYS_INPUT_TEST),systems/$(SYS)/tests/input_test.c)
-ENGINE  := $(filter-out %/main.c %/main_single.c %/frontend.c %/menu.c %/settings.c %/resample.c %/layout.c %/view.c %/pace.c %/winpack.c %/linuxpack.c %/packfmt.c %/packrun.c,$(SRC))
+ENGINE  := $(filter-out %/main.c %/main_single.c %/frontend.c %/menu.c %/settings.c %/resample.c %/layout.c %/view.c %/pace.c %/sessionlog.c %/winpack.c %/linuxpack.c %/packfmt.c %/packrun.c,$(SRC))
 
 # game.h: a identidade do jogo (e a geração do link, nos sistemas que têm) vem do game.conf e do system.mk
 $(GENDIR)/game.h: $(GDIR)/game.conf systems/$(SYS)/system.mk $(if $(LINK_SYSTEM),systems/$(LINK_SYSTEM)/system.mk)
@@ -127,7 +133,7 @@ $(T)/input_test: $(INPUT_TEST) $(SRC) $(HDR)
 	@mkdir -p $(T)
 	$(CC) $(CFLAGS) -Wno-unused-function $(INC) $(INPUT_TEST) $(filter-out %/main.c %/main_single.c,$(SRC)) -o $@ $(SDL) -lm $(WINLIBS)
 # frontend comum: layout e toque, filtros de ampliação, ritmo do jogo, som no turbo, configurações de imagem e geometria do menu (sem janela de verdade)
-FRONTEND_SRC := common/src/layout.c common/src/view.c common/src/pace.c common/src/resample.c common/src/settings.c common/src/clock.c common/src/compat.c common/src/menu.c
+FRONTEND_SRC := common/src/layout.c common/src/view.c common/src/pace.c common/src/resample.c common/src/settings.c common/src/clock.c common/src/compat.c common/src/menu.c common/src/sessionlog.c
 $(T)/frontend_test: common/tests/frontend_test.c $(FRONTEND_SRC) $(HDR)
 	@mkdir -p $(T)
 	$(CC) $(CFLAGS) $(INC) common/tests/frontend_test.c $(FRONTEND_SRC) -o $@ $(SDL) -lm

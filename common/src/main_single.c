@@ -15,6 +15,7 @@
 #include "menu.h"
 #include "romsrc.h"
 #include "machine_hooks.h"
+#include "sessionlog.h"
 
 RomRange g_rom_range; /* --rom-offset e --rom-size: a ROM é essa faixa do arquivo dado (o executável com a ROM embutida) */
 #include "pace.h"
@@ -166,6 +167,7 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
   if (!tex) { fprintf(stderr, "SDL texture: %s\n", SDL_GetError()); return 1; }
   View view;
   view_init(&view, ren);
+  session_log_env(ren);
 
   SDL_AudioSpec want = {.freq = 44100, .format = AUDIO_S16SYS, .channels = 2, .samples = 512}, have;
   SDL_AudioDeviceID dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
@@ -417,6 +419,7 @@ int main(int argc, char **argv) {
     if (!(profile = profile_after_busy(profile, profile_auto, hl))) return 1;
   }
   sav = sav_prof;
+  if (!hl && g_rom_range.size) session_log_start(sav, GAME_NAME); /* o jogo montado pelo launcher, aberto sem terminal: a saída vai para o log ao lado do save (sessionlog.h) */
   if (hl && g_clock_cli) {
     ClockCfg pc = {false, 0}, cli = {true, clock_offset_for(g_clock_cli_target, (int64_t)time(NULL))};
     clock_engine_apply(&g, &pc, &cli);

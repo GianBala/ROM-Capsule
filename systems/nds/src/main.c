@@ -21,6 +21,7 @@ static unsigned long long g_ens_w;
 #endif
 #include "pace.h"
 #include "romsrc.h"
+#include "sessionlog.h"
 #include "resample.h"
 #include "settings.h"
 #include "view.h"
@@ -682,6 +683,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
   if (!tex) { fprintf(stderr, "SDL texture: %s\n", SDL_GetError()); return 1; }
   View view;
   view_init(&view, ren);
+  session_log_env(ren);
   SDL_Cursor *cur_arrow = SDL_GetDefaultCursor(), *cur_cross = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_CROSSHAIR);
 
   SDL_AudioSpec want = {.freq = 44100, .format = AUDIO_S16SYS, .channels = 2, .samples = 512}, have;
@@ -1083,6 +1085,7 @@ int main(int argc, char **argv) {
     if (!(profile = profile_after_busy(profile, profile_auto, hl))) return 1;
   }
   sav = sav_prof;
+  if (!hl && g_rom_range.size) session_log_start(sav, GAME_NAME); /* o jogo montado pelo launcher, aberto sem terminal: a saída vai para o log ao lado do save (sessionlog.h) */
   { /* POKE_CLOCK_EMU=1 (só sem janela): o RTC anda com o tempo emulado, e o --clock vale a partir do instante 0 (a mesma base nas duas contas) */
     const char *ce = getenv("POKE_CLOCK_EMU");
     if (hl && ce && *ce == '1') { g.clock_emu = true; g.clock_emu_base = (int64_t)time(NULL); }

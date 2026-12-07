@@ -13,6 +13,7 @@ arquivo de configurações e a linha de comando. Vale para os 20 jogos; o que é
 | Tamanho inicial | Game Boy e Color: 4x (640x576); GBA: 4x (960x640); DS: a maior escala inteira (até 4x) que cabe na área útil do monitor; `--scale N` troca (de 1 a 32; um número maior vira 32 e texto ou negativo vira o tamanho padrão) |
 | Renderizador | sem exigir aceleração: o SDL prefere o acelerado e cai para o de software (VM sem 3D, desktop remoto); se nem a janela, o renderizador ou as texturas puderem ser criados, o programa escreve o motivo no `stderr` e sai com 1 |
 | Som | o áudio é iniciado à parte do vídeo: sem servidor de som o jogo abre mudo ("audio disabled" no `stderr`) em vez de não abrir |
+| Log da sessão | o jogo montado pelo launcher (com `--rom-offset`) aberto sem terminal (pelo launcher, pelo atalho ou com duplo clique) não tem onde mostrar o `stderr`: ele vai para `<save sem o .sav>.log`, ao lado do save (a pasta do "Explorar arquivos"), refeito a cada sessão e um por perfil. A primeira linha diz versão, jogo, data, sistema e versão do SDL; a segunda, os drivers de vídeo e som e o renderizador. Aberto de um terminal, ou com a saída redirecionada para um arquivo ou um cano, nada muda (`common/src/sessionlog.c`; o 3DS, que ainda não é distribuído, não tem) |
 | Tamanho mínimo | Game Boy e Color 160x144; GBA 320x312; DS 320x360 (o menu de remapeamento precisa de espaço) |
 | Desenho | o quadro fica centralizado e com a proporção exata, no tamanho que "Tamanho da imagem" dá: **preencher** (padrão: a maior escala, fracionária, que cabe, em janela redimensionada e em tela cheia), **inteira** (só múltiplos exatos, o comportamento de antes) ou **mista** (inteira quando aproveita pelo menos 90% do que preencher aproveitaria). O filtro ("Nítido", "Suave" ou "Nítido suave", o padrão) está em [Tela e imagem](#tela-e-imagem) |
 | Vsync | não há (a opção saiu em 7/12/2026): o ritmo é o do som, e fora de 1x a apresentação segue o tempo de um quadro do monitor (veja [Turbo](#turbo-câmera-lenta-e-som)) |
@@ -66,7 +67,9 @@ seleciona; clicar na metade esquerda de uma linha de valor diminui, na direita a
 sobe e desce. Page Up, Page Down, Home e End também andam pela lista.
 
 O painel se ajusta ao texto: tem a largura da maior linha (nome, duas células de folga e valor), encurta com reticências o que não couber numa
-janela estreita, **rola** a lista (com setas no canto) quando ela não cabe na altura e mostra, no rodapé, uma frase que explica o item selecionado.
+janela estreita, **rola** a lista (com setas no canto) quando ela não cabe na altura e mostra, no rodapé, uma frase que explica o item selecionado. A de "Voltar ao
+jogo", o item selecionado quando o menu abre, é a versão ("ROM Capsule 1.0", com a compilação entre parênteses quando não é a da release): quem
+relata um defeito a acha sem procurar. Ela vem do arquivo `VERSION` da raiz, o mesmo do launcher, e do `BUILD_ID` (`common/src/version.h`).
 
 | Item | Efeito |
 | --- | --- |

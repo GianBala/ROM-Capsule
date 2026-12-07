@@ -65,11 +65,27 @@ try:
     t0 = time.time()
     print(run(2700), flush=True); shot("boot")
     print(f"boot em {time.time() - t0:.0f} s", flush=True)
-    if etapa in ("nav", "xt"):
-        for n in range(9 if etapa == "xt" else 14):
+    if etapa in ("nav", "xt", "xtpc"):
+        for n in range(9 if etapa in ("xt", "xtpc") else 14):
             for i in (0, 1): key(i, "start" if n % 2 == 0 else "a", 4)
             run(200)
             if n % 3 == 2: shot(f"nav{n}")
+        if etapa == "xtpc":                                        # amostra os PCs do ARM9 e do ARM7 durante a busca e despeja a RAM (para desmontar o laço de espera)
+            run(120)
+            tap(0, 186, 58); tap(1, 186, 58); run(400); run(300)
+            tap(0, 190, 66); tap(1, 190, 66); run(600); shot("xtpc_inicio")
+            amostras = [[], []]
+            for k in range(60):
+                run(97)
+                for i in (0, 1):
+                    l = wait(i, send(i, "regs")); amostras[i].append(l)
+            for i in (0, 1):
+                open(f"{pasta}/pcs_{i}.txt", "w").write(chr(10).join(amostras[i]))
+            ids = [(i, send(i, f"dump 9 0x02000000 0x400000 {pasta}/ram9_{i}.bin")) for i in (0, 1)]
+            for i, k in ids: wait(i, k)
+            ids = [(i, send(i, f"dump 7 0x02000000 0x400000 {pasta}/ram7_{i}.bin")) for i in (0, 1)]
+            for i, k in ids: wait(i, k)
+            shot("xtpc_fim")
         if etapa == "xt":
             run(120)
             tap(0, 186, 58); tap(1, 186, 58); run(400); run(300); shot("wl")

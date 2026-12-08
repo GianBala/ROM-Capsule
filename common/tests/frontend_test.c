@@ -15,7 +15,7 @@
 #include "resample.h"
 #include "sessionlog.h"
 #include "settings.h"
-#include "version.h"
+#include "app_version.h"
 #include "view.h"
 
 static int fails;

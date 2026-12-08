@@ -69,7 +69,7 @@ sobe e desce. Page Up, Page Down, Home e End também andam pela lista.
 O painel se ajusta ao texto: tem a largura da maior linha (nome, duas células de folga e valor), encurta com reticências o que não couber numa
 janela estreita, **rola** a lista (com setas no canto) quando ela não cabe na altura e mostra, no rodapé, uma frase que explica o item selecionado. A de "Voltar ao
 jogo", o item selecionado quando o menu abre, é a versão ("ROM Capsule 1.0", com a compilação entre parênteses quando não é a da release): quem
-relata um defeito a acha sem procurar. Ela vem do arquivo `VERSION` da raiz, o mesmo do launcher, e do `BUILD_ID` (`common/src/version.h`).
+relata um defeito a acha sem procurar. Ela vem do arquivo `VERSION` da raiz, o mesmo do launcher, e do `BUILD_ID` (`common/src/app_version.h`).
 
 | Item | Efeito |
 | --- | --- |

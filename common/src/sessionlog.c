@@ -5,7 +5,7 @@
 #include <string.h>
 #include <time.h>
 
-#include "version.h"
+#include "app_version.h"
 
 #ifdef _WIN32
 #include <io.h>

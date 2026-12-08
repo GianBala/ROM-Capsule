@@ -101,7 +101,7 @@ M = [
  ('fe-cfg-migra-so-sem-escala', 'src/settings.c', 'if (!scale_seen && filter_seen)', 'if (filter_seen)', ('gb', 'gbc', 'gba', 'nds', '3ds')),
  ('fe-cfg-padrao-filtro', 'src/settings.c', 's->filter = FILTER_SHARP_BILINEAR;', 's->filter = FILTER_SHARP;', ('gb', 'gbc', 'gba', 'nds', '3ds')),
  ('fe-cfg-escala-vista', 'src/settings.c', 'if (v >= 0) { s->scale = (ScaleMode)v; scale_seen = true; }', 'if (v >= 0) { s->scale = (ScaleMode)v; }', ('gb', 'gbc', 'gba', 'nds', '3ds')),
- ('fe-versao-mostra-a-etiqueta', 'src/version.h', 'if (!build || !*build || !strcmp(build, tag))', 'if (!build || !*build)', ('gb', 'gbc', 'gba', 'nds', '3ds')),
+ ('fe-versao-mostra-a-etiqueta', 'src/app_version.h', 'if (!build || !*build || !strcmp(build, tag))', 'if (!build || !*build)', ('gb', 'gbc', 'gba', 'nds', '3ds')),
  ('fe-menu-sem-versao', 'src/menu.c', '    case MI_RESUME: return app_version();', '    case MI_RESUME: return NULL;', ('gb', 'gbc', 'gba', 'nds', '3ds')),
  ('fe-log-fica-com-o-sav', 'src/sessionlog.c', '  if (len >= 4 && !strcmp(save + len - 4, ".sav")) len -= 4;\n', '', ('gb', 'gbc', 'gba', 'nds', '3ds')),
  ('fe-log-sem-limite', 'src/sessionlog.c', '  if (len + 5 > n) return false;', '  if (len + 5 > n + 1) return false;', ('gb', 'gbc', 'gba', 'nds', '3ds')),

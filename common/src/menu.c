@@ -5,7 +5,7 @@
 #include <time.h>
 
 #include "font.h"
-#include "version.h"
+#include "app_version.h"
 
 typedef enum { NAV_NONE, NAV_UP, NAV_DOWN, NAV_LEFT, NAV_RIGHT, NAV_OK, NAV_BACK, NAV_PGUP, NAV_PGDN, NAV_HOME, NAV_END } Nav;
 

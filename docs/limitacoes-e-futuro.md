@@ -52,7 +52,7 @@ O que o projeto **não** faz, o que **não** foi verificado e o que seria o pró
 
 ## Fora do escopo
 
-macOS; save states; trapaças; gravação de vídeo; distribuição de ROMs, BIOS ou AppImages; Super Game Boy; infravermelho e rede de verdade do DS (a conexão Wi-Fi local entre duas janelas do DS está em teste);
+macOS; save states; trapaças; gravação de vídeo; distribuição de ROMs, BIOS ou AppImages; Super Game Boy; rede de verdade do DS (a conexão Wi-Fi local, de até 4 janelas, e o infravermelho da geração 5 funcionam só entre janelas do mesmo computador);
 EEPROM e sensor solar do GBA; no 3DS, a conexão entre janelas (sem fio local e StreetPass), a rede, a câmera, o microfone, o 3D
 estereoscópico e o New 3DS (o motor do 3DS está em construção: [sistemas/nintendo-3ds.md](sistemas/nintendo-3ds.md)).
 

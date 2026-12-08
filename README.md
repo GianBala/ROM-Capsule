@@ -25,7 +25,7 @@ no second emulator to pair, no network to configure and no port to open: the win
 
 1. **Open the game, then open it again.** The adaptive shortcut gives the second window the next free profile by itself, so it starts as
    profile 2 with its own save (or pick profile 2 in the launcher).
-2. **Switch the cable on.** In each window press `Esc` and turn on **Link cable** . The title bar tells you whether the window is waiting or already connected to the other game.
+2. **Switch the cable on.** In each window press `Esc` and turn on **Link cable**. The title bar tells you whether the window is waiting or already connected to the other game.
 3. **Walk into the Cable Club** (or the trade room) in both windows and trade exactly as you would on the real consoles.
 
 | Generation | Games that trade with each other |
@@ -33,11 +33,11 @@ no second emulator to pair, no network to configure and no port to open: the win
 | Game Boy | Red, Blue, Yellow |
 | Game Boy Color | Gold, Silver, Crystal |
 | Game Boy Advance | Ruby, Sapphire, Emerald, FireRed, LeafGreen |
-| Nintendo DS, 4th generation (in testing) | Diamond, Pearl, Platinum, HeartGold, SoulSilver |
-| Nintendo DS, 5th generation (in testing) | Black, White, Black 2, White 2 |
+| Nintendo DS, 4th generation | Diamond, Pearl, Platinum, HeartGold, SoulSilver |
+| Nintendo DS, 5th generation | Black, White, Black 2, White 2 |
 
 Any pair inside a generation works, including the same game twice (Red ↔ Blue, Yellow ↔ Yellow, Ruby ↔ FireRed...), and the Time Capsule between
-the first and second generations works too (it needs the `--link-sock` option). Every pair was tested by trading on screen with real ROMs: see
+the first and second generations works too (from the command line only: both windows need the same `--link-sock`). Every pair was tested by trading on screen with real ROMs: see
 [the verification](docs/conexao-entre-janelas.md) (in Portuguese). Cable battles of the Game Boy, Color and Game Boy Advance have not been
 verified yet.
 
@@ -50,15 +50,16 @@ The DS has no cable: its windows talk through an emulated local Wi-Fi chip. Turn
 - **Union Room** in both generations, with 2, 3 and 4 windows: trades and battles in every pair of games, the Spin Trade and, in the
   4th generation, the chat.
 - **Group activities** with up to four windows: Multi Battle (4th generation) and Battles for four (5th), the Link Pokéathlon (HeartGold
-  and SoulSilver), Poffin making and Super Contests (Diamond, Pearl and Platinum), Funfest Missions and the **Xtransceiver**, with calls
-  and minigames (Black 2 and White 2; register friends with a Friend Code and save the game from the menu before calling).
+  and SoulSilver), Poffin making and Super Contests (Diamond, Pearl and Platinum), joining a Funfest Mission and the **Xtransceiver**,
+  with calls and minigames (Black 2 and White 2; register friends with a Friend Code and save the game from the menu before calling).
 - **5th-generation infrared** (C-Gear > IR): trades, battles, Friend Code and Feeling Check.
 - **Pal Park and Poké Transfer**: a 4th-generation game can take a Game Boy Advance game as its cartridge and migrate Pokémon from that
   game's real save (backed up before the first write), and a 5th-generation game can receive Pokémon through the Poké Transfer. The
   launcher sets both up.
 
-Not simulated: real networks, the Pokéwalker and Wi-Fi Connection. Details and what was verified:
-[the DS connection](docs/conexao-entre-janelas.md#nintendo-ds-em-teste) (in Portuguese).
+Most of this was checked by scripted test runs, plus a manual run-through with the launcher; a Funfest Mission was joined but not
+played to the end. Not simulated: real networks, the Pokéwalker and Wi-Fi Connection. Details and what was verified:
+[the DS connection](docs/conexao-entre-janelas.md#nintendo-ds) (in Portuguese).
 
 ### Four profiles per game, and saves that do not get corrupted
 
@@ -69,7 +70,7 @@ another window is refused with a message that explains how to use another profil
 ### And also
 
 - **Measured against the references, not assumed.** Each engine was compared pixel by pixel with its reference (mGBA for Game Boy, Color and
-  Game Boy Advance; melonDS for the DS): in the scenes tested on all 20 games, 0.00% of the pixels differ. The
+  Game Boy Advance; melonDS for the DS): in the scenes measured on all 20 games in November 2026, 0.00% of the pixels differ. The
   [report](docs/conformidade-2026-11-11.md) (in Portuguese) separates what was measured from what was not verified.
 - **Turbo and slow motion that sound right.** From 0.1x to 16x (2x by default), plus a maximum-speed mode; by default the sound is
   stretched in time keeping its pitch (between 0.25x and 4x), or it can follow the speed (higher or lower) or be muted.
@@ -77,8 +78,8 @@ another window is refused with a message that explains how to use another profil
 - **Your picture, your way.** Integer or fractional scaling, a "sharp smooth" filter that keeps pixels crisp without uneven sizes, and
   fullscreen on `F11`. On the DS: three screen arrangements (stacked, side by side, big screen), swapping the screens, and the mouse as the
   stylus wherever the touch screen is drawn.
-- **A game clock you control.** Gold, Silver, Crystal and the Game Boy Advance and DS games can follow your computer or hold a fixed time that
-  keeps running.
+- **A game clock you control.** The games with a clock (Gold, Silver, Crystal, Ruby, Sapphire, Emerald and all the DS games) can follow
+  your computer or hold a fixed time that keeps running.
 - **Free software.** GPL-3.0 or later, with the source code of each release at the matching tag.
 
 ## The games
@@ -89,10 +90,10 @@ another window is refused with a message that explains how to use another profil
 | Game Boy Color | Gold, Silver, Crystal | `systems/gbc` | playable |
 | Game Boy Advance | FireRed, LeafGreen, Ruby, Sapphire, Emerald | `systems/gba` | playable |
 | Nintendo DS | Diamond, Pearl, Platinum, HeartGold, SoulSilver, Black, White, Black 2, White 2 | `systems/nds` | playable |
-| Nintendo 3DS | X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun, Ultra Moon | `systems/3ds` | **in progress**: the engine boots the games but has no GPU, sound or window yet |
+| Nintendo 3DS | X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun, Ultra Moon | `systems/3ds` | **in progress**: the 8 games reach the language selection, draw both screens, take input and save; 3D scenes are not finished, it builds only on Windows and the launcher does not offer it yet |
 
 Every playable game has: keyboard and controller with remapping, an in-game menu (Esc), turbo and slow motion, volume, four
-profiles per game with a save lock, a configurable clock (second generation onwards) and a windowless mode for testing. Game Boy,
+profiles per game with a save lock, a configurable clock (in the games that have one) and a windowless mode for testing. Game Boy,
 Game Boy Color and Game Boy Advance games also have a link cable between two windows (Pokémon trading); the DS has both screens, the
 mouse as the stylus, and the local Wi-Fi and infrared described above.
 
@@ -121,12 +122,14 @@ What the launcher does for you:
   saves unless you explicitly ask for it.
 - **Speaks English and Brazilian Portuguese** (menu → Language; English is the default) and has light and dark themes.
 
-Where things go with the default location: the executable and its shortcut in `…/ROM-Capsule/games/<Game>/`, the saves and
-settings in the per-game data folder the engine has always used (`%APPDATA%` on Windows, `~/.local/share` on Linux).
+Where things go with the default location: the executable and its shortcut in `%LOCALAPPDATA%\ROM-Capsule\games\<Game>\` (Linux:
+`~/.local/share/rom-capsule/games/<Game>/`); the saves, the settings and the session log in the per-game data folder the engine has
+always used, under `%APPDATA%` on Windows and `~/.local/share` on Linux. **Explore files** opens that folder.
 
 ## Building from source
 
-You need `make`, a C compiler, Python 3 and SDL2. On Windows use the MSYS2 MINGW64 shell; on Linux, the Docker image in
+You need `make`, a C compiler, Python 3 and SDL2. The launcher also needs a C++ compiler, CMake, Ninja and curl: its first build
+downloads SDL 3 (checked by SHA-256) and compiles it statically. On Windows use the MSYS2 MINGW64 shell; on Linux, the Docker image in
 `launcher/docker` builds everything with an old glibc so the result runs on current distributions.
 
 ```sh

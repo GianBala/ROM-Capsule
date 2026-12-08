@@ -34,11 +34,11 @@ um segundo emulador para parear, rede para configurar nem porta para abrir: as j
 | Game Boy | Red, Blue, Yellow |
 | Game Boy Color | Gold, Silver, Crystal |
 | Game Boy Advance | Ruby, Sapphire, Emerald, FireRed, LeafGreen |
-| Nintendo DS, quarta geração (em teste) | Diamond, Pearl, Platinum, HeartGold, SoulSilver |
-| Nintendo DS, quinta geração (em teste) | Black, White, Black 2, White 2 |
+| Nintendo DS, quarta geração | Diamond, Pearl, Platinum, HeartGold, SoulSilver |
+| Nintendo DS, quinta geração | Black, White, Black 2, White 2 |
 
 Qualquer par dentro de uma geração funciona, inclusive o mesmo jogo duas vezes (Red ↔ Blue, Yellow ↔ Yellow, Ruby ↔ FireRed...), e a Time
-Capsule entre a primeira e a segunda geração também (ela precisa da opção `--link-sock`). Cada par foi testado trocando na tela, com ROMs de
+Capsule entre a primeira e a segunda geração também (só pela linha de comando: as duas janelas precisam do mesmo `--link-sock`). Cada par foi testado trocando na tela, com ROMs de
 verdade: veja [a verificação](docs/conexao-entre-janelas.md). As batalhas por cabo do Game Boy, do Color e do Game Boy Advance ainda não
 foram verificadas.
 
@@ -51,15 +51,16 @@ estar todos no perfil 1; o mesmo jogo duas vezes pede perfis diferentes). Confer
 - **Union Room** nas duas gerações, com 2, 3 e 4 janelas: troca e batalha em todos os pares de jogos, o Spin Trade e, na quarta
   geração, o bate-papo.
 - **Atividades em grupo** com até quatro janelas: Multi Battle (quarta geração) e Battles for four (quinta), o Link Pokéathlon
-  (HeartGold e SoulSilver), Poffin e Super Contests (Diamond, Pearl e Platinum), Funfest Missions e o **Xtransceiver**, com chamadas e
-  minijogos (Black 2 e White 2; registre os amigos pelo Friend Code e salve o jogo pelo menu antes de chamar).
+  (HeartGold e SoulSilver), Poffin e Super Contests (Diamond, Pearl e Platinum), a entrada numa Funfest Mission e o **Xtransceiver**,
+  com chamadas e minijogos (Black 2 e White 2; registre os amigos pelo Friend Code e salve o jogo pelo menu antes de chamar).
 - **Infravermelho da quinta geração** (C-Gear > IR): troca, batalha, Friend Code e Feeling Check.
 - **Pal Park e Poké Transfer**: um jogo de quarta geração pode usar um jogo de Game Boy Advance como cartucho e migrar Pokémon do save
   de verdade dele (com cópia de segurança antes da primeira gravação), e um jogo de quinta geração pode receber Pokémon pelo Poké
   Transfer. O launcher prepara os dois.
 
-Não são simulados: rede de verdade, o Pokéwalker e a Wi-Fi Connection. Detalhes e o que foi verificado:
-[a conexão do DS](docs/conexao-entre-janelas.md#nintendo-ds-em-teste).
+Quase tudo isso foi conferido por roteiros de teste automáticos, mais uma rodada manual com o launcher; a Funfest Mission foi iniciada,
+mas não jogada até o fim. Não são simulados: rede de verdade, o Pokéwalker e a Wi-Fi Connection. Detalhes e o que foi verificado:
+[a conexão do DS](docs/conexao-entre-janelas.md#nintendo-ds).
 
 ### Quatro perfis por jogo, e saves que não se corrompem
 
@@ -70,7 +71,7 @@ janela é recusado com uma mensagem que explica como usar outro perfil, e os sav
 ### E também
 
 - **Medido contra as referências, não presumido.** Cada motor foi comparado pixel a pixel com a sua referência (mGBA para Game Boy, Color e
-  Game Boy Advance; melonDS para o DS): nas cenas testadas dos 20 jogos, 0,00% dos pixels diferem. O
+  Game Boy Advance; melonDS para o DS): nas cenas medidas dos 20 jogos em novembro de 2026, 0,00% dos pixels diferem. O
   [relatório](docs/conformidade-2026-11-11.md) separa o que foi medido do que não foi verificado.
 - **Turbo e câmera lenta com som que acompanha.** De 0,1x a 16x (2x por padrão), mais um modo de velocidade máxima; por padrão o som é
   esticado no tempo mantendo o tom (entre 0,25x e 4x), ou pode acompanhar a velocidade (mais agudo ou mais grave) ou ficar mudo.
@@ -79,8 +80,8 @@ janela é recusado com uma mensagem que explica como usar outro perfil, e os sav
 - **A imagem do seu jeito.** Ampliação inteira ou fracionária, um filtro "nítido suave" que mantém os pixels firmes sem tamanhos desiguais e
   tela cheia no `F11`. No DS: três disposições de tela (empilhadas, lado a lado, tela grande), troca das telas e o mouse como caneta onde a
   tela de toque estiver desenhada.
-- **Um relógio de jogo que você controla.** Gold, Silver, Crystal e os jogos de Game Boy Advance e de DS podem seguir o computador ou manter
-  um horário fixo que continua andando.
+- **Um relógio de jogo que você controla.** Os jogos que têm relógio (Gold, Silver, Crystal, Ruby, Sapphire, Emerald e todos os de DS)
+  podem seguir o computador ou manter um horário fixo que continua andando.
 - **Software livre.** GPL-3.0 ou posterior, com o código-fonte de cada release na etiqueta correspondente.
 
 ## Os jogos
@@ -91,10 +92,10 @@ janela é recusado com uma mensagem que explica como usar outro perfil, e os sav
 | Game Boy Color | Gold, Silver, Crystal | `systems/gbc` | jogável |
 | Game Boy Advance | FireRed, LeafGreen, Ruby, Sapphire, Emerald | `systems/gba` | jogável |
 | Nintendo DS | Diamond, Pearl, Platinum, HeartGold, SoulSilver, Black, White, Black 2, White 2 | `systems/nds` | jogável |
-| Nintendo 3DS | X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun, Ultra Moon | `systems/3ds` | **em construção**: o motor executa o início dos jogos, mas ainda não tem GPU, som nem janela |
+| Nintendo 3DS | X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun, Ultra Moon | `systems/3ds` | **em construção**: os 8 jogos chegam à seleção de idioma, desenham as duas telas, aceitam entrada e gravam o save; as cenas 3D não estão completas, ele só compila no Windows e o launcher ainda não o oferece |
 
 Todos os jogos jogáveis têm: teclado e controle com remapeamento, menu no jogo (Esc), turbo e câmera lenta, volume, quatro perfis por
-jogo com trava do save, relógio configurável (da segunda geração em diante) e modo sem janela para testes. Game Boy, Game Boy Color e
+jogo com trava do save, relógio configurável (nos jogos que têm relógio) e modo sem janela para testes. Game Boy, Game Boy Color e
 Game Boy Advance também têm cabo link entre duas janelas (troca de Pokémon); o DS tem as duas telas, o mouse como caneta e o Wi-Fi local
 e o infravermelho descritos acima.
 
@@ -121,13 +122,15 @@ O que o launcher faz por você:
 - **Protege os seus saves**: trocar de pasta copia os saves em vez de movê-los, e remover uma build nunca apaga os saves sem você pedir.
 - **Fala inglês e português do Brasil** (menu → Idioma; o padrão é o inglês) e tem temas claro e escuro.
 
-Onde ficam as coisas no caminho padrão: o executável e o atalho em `…/ROM-Capsule/games/<Jogo>/`, os saves e as configurações na pasta de
-dados de cada jogo que o motor sempre usou (`%APPDATA%` no Windows, `~/.local/share` no Linux).
+Onde ficam as coisas no caminho padrão: o executável e o atalho em `%LOCALAPPDATA%\ROM-Capsule\games\<Jogo>\` (Linux:
+`~/.local/share/rom-capsule/games/<Jogo>/`); os saves, as configurações e o log da sessão na pasta de dados de cada jogo que o motor
+sempre usou, dentro de `%APPDATA%` no Windows e de `~/.local/share` no Linux. O **Explorar arquivos** abre essa pasta.
 
 ## Compilar a partir do código
 
-Você precisa de `make`, um compilador C, Python 3 e SDL2. No Windows use o shell MSYS2 MINGW64; no Linux, a imagem Docker de
-`launcher/docker` compila tudo com uma glibc antiga, para o resultado rodar nas distribuições atuais.
+Você precisa de `make`, um compilador C, Python 3 e SDL2. O launcher precisa também de um compilador C++, CMake, Ninja e curl: a primeira
+compilação dele baixa a SDL 3 (com o SHA-256 conferido) e a compila estática. No Windows use o shell MSYS2 MINGW64; no Linux, a imagem
+Docker de `launcher/docker` compila tudo com uma glibc antiga, para o resultado rodar nas distribuições atuais.
 
 ```sh
 # um jogo a partir do código, para desenvolver (a ROM fica em games/Pokemon-Red/rom/, nunca versionada)

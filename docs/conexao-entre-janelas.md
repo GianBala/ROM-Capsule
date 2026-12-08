@@ -1,7 +1,7 @@
 # Conexão entre janelas (troca de Pokémon)
 
 Quando duas janelas de jogos da **mesma geração** estão abertas, elas simulam o cabo link dos consoles, e o jogador pode trocar Pokémon
-entre elas. Vale para Game Boy, Game Boy Color e Game Boy Advance. **No Nintendo DS a conexão (Wi-Fi local, jogos de geração 4 e 5) está em teste desde 18/11/2026**: liga-se pelo item **"Sem fio local"** do menu (ou pela opção `link` do arquivo de configurações, ou por `--link` na linha de comando; `--no-link` desliga). A troca de Pokémon na Union Room e a batalha das gerações 4 e 5 funcionam (ver a seção "Nintendo DS (em teste)" no fim deste arquivo). O infravermelho do DS continua fora.
+entre elas. Vale para Game Boy, Game Boy Color e Game Boy Advance. **No Nintendo DS a conexão (Wi-Fi local, jogos de geração 4 e 5) existe desde 18/11/2026**: liga-se pelo item **"Sem fio local"** do menu (ou pela opção `link` do arquivo de configurações, ou por `--link` na linha de comando; `--no-link` desliga). A troca de Pokémon na Union Room e a batalha das gerações 4 e 5 funcionam, assim como as atividades em grupo de até 4 janelas e o infravermelho da geração 5 (ver a seção "Nintendo DS" no fim deste arquivo).
 
 ## Como usar
 
@@ -166,7 +166,7 @@ testadas. As trocas reais foram feitas com jogos novos criados para o teste (sav
 - **Eventos de história bloqueiam a rota** (a mãe intercepta na saída norte de Littleroot, a May bloqueia a saída sul de Oldale): é preciso
   passar pelos diálogos primeiro.
 
-## Nintendo DS (em teste)
+## Nintendo DS
 
 **Estado (24/11/2026):** o item **"Sem fio local"** do menu está ligado (`HAS_LINK 1` em `systems/nds/src/machine.h`), junto com a opção `link` do arquivo de configurações; `--link` e `--no-link` na linha de comando valem mais que o menu e o arquivo. Cada janela precisa do seu perfil (`--perfil 1` e `--perfil 2`). O plano, as medidas e as decisões
 estão em [plano-conexao-ds-2026-11-17.md](plano-conexao-ds-2026-11-17.md); a especificação do chip, em `analise-referencias-2026-10-18/ds-wifi/ficha-chip-wifi.md`.
@@ -199,7 +199,7 @@ o Pal Park (cartucho de GBA no slot 2) completo e igual ao melonDS na migração
 
 **Estado (29/11/2026):** com `--slot2 CAMINHO.gba` e `--slot2-save ARQUIVO` (uma **cópia** do save do GBA: a Flash de 128 KiB é gravada pelo próprio jogo), o Platinum mostra "MIGRATE FROM <JOGO>" no menu inicial e migra 6 Pokémon do Emerald e do FireRed; os 6 saem das caixas do save do GBA (a Flash gravada conserva a assinatura e a soma de verificação dos 14 setores nas duas cópias) e chegam ao bloco geral do save do DS com os mesmos PID, TID, SID, experiência, golpes e apelidos. Roteiro: `cenas/ds-pilotos/palpark_migra.py`; conferência: `cenas/party3.py --pal-park ANTES DEPOIS` e `--integro SAVE`, e `cenas/save45.py list`. Para o DS reconhecer o cartucho de GBA, a BIOS do ARM9 tem de devolver o logotipo da Nintendo em `0xFFFF0020` (o NitroSDK o copia e o ARM7 o compara com o do cartucho); o motor usa o logotipo do cabeçalho do próprio jogo. **Estado (1/12/2026):** o Pal Park está completo. (1) O minijogo (Catching Show do Platinum) roda até o fim e grava: os 6 saem do bloco do Pal Park para as caixas, com as somas dos blocos certas, e o save do GBA fica íntegro (`palpark_captura.py`). (2) **Matriz de 25 de 25**: Diamond, Pearl, Platinum, HeartGold e SoulSilver com Ruby, Sapphire, Emerald, FireRed e LeafGreen, com os saves do usuário (`palpark_todas.py`): 6 saem do save do GBA e 6 entram no do DS. (3) **Igual ao melonDS**: o mesmo roteiro no oráculo (`ds-wifi/palpark_mel.cpp`) deixa o save do GBA idêntico byte a byte nos 25 pares, e o do DS com os mesmos Pokémon (0 bytes de diferença em 19 pares; em 6, 3 bytes: um contador de tempo do bloco geral que difere em 1 unidade e a soma que o cobre). (4) **Limite de 24 h** conferido (Platinum e Emerald): no mesmo dia o jogo recusa ("A full day hasn't passed since Pokémon migrated from this Game Pak.") e no dia seguinte migra. (5) **Menu:** "Cartucho de GBA" (ver [frontend-e-configuracoes.md](frontend-e-configuracoes.md)). O plano está em [plano-conexao-ds-2026-11-17.md](plano-conexao-ds-2026-11-17.md) (F5).
 
-## Poké Transfer: Download Play do Nintendo DS (em teste)
+## Poké Transfer: Download Play do Nintendo DS
 
 **Estado (1/12/2026):** uma janela de geração 5 no Laboratório do Poké Transfer (save com o Laboratório aberto, diante do cientista) e uma de geração 4 com `--receber-download` completam a transferência. O jogo de geração 5 vai até a tela do Download Play ("Poké Transfer ID: NNNNN") e **distribui** o programa filho (`/dl_rom/child_r_eng.srl` do NitroFS) por beacons no canal 7; o jogo de geração 4 **não roda**: no lugar do firmware, o cliente do Download Play do motor (`systems/nds/src/dlplay.c`) escuta os beacons, autentica, associa e baixa o programa (2.912 pacotes), dá a partida nele com o cartão do slot 1 (o jogo de geração 4 e o save dele), e o programa baixado, que é código do próprio Poké Transfer, lê o save, mostra as caixas e conversa com o distribuidor pelo Wi-Fi emulado de sempre. Escolhidos os seis Pokémon (arrastados da caixa para o quadro), joga-se o minijogo do estilingue; os capturados saem do save de geração 4 e entram no de geração 5 (conferido por `save45.py compare`: 4 de 6 no ensaio, com os mesmos PID, TID e SID).
 

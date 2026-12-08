@@ -180,7 +180,8 @@ A documentação completa está em [`docs/`](docs/README.md), por enquanto em po
 Achou algo errado? [Abra uma issue](https://github.com/GianBala/ROM-Capsule/issues/new/choose), em português ou inglês. O formulário
 pede:
 
-- **A versão**: aperte `Esc` no jogo; a linha abaixo dos itens do menu a mostra (por exemplo `ROM Capsule 1.0`).
+- **A versão**: aperte `Esc` no jogo; a linha abaixo dos itens do menu a mostra (por exemplo `ROM Capsule 1.0`). É a versão
+  do launcher que montou aquele jogo; a do próprio launcher fica em **Sobre**.
 - **O log da sessão**: um jogo aberto pelo launcher ou pelo atalho grava `<jogo>.log` ao lado do save (`pokered.log`, e
   `pokered-perfil2.log` no perfil 2). No launcher, selecione o jogo e clique em **Explorar arquivos**. Copie-o antes de abrir o jogo de
   novo: cada sessão começa um log novo.

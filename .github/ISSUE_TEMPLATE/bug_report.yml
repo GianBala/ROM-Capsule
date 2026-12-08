@@ -101,9 +101,10 @@ body:
       label: Session log
       description: |
         The game writes `<game>.log` next to its save (`pokemon-red.log`, or `pokemon-red-perfil2.log` for profile 2). In the launcher, select the game and click **Explore files**. Copy it before opening the game again: each session starts a new log.
+        A problem between windows has one log per window: send all of them (or a `.zip` with them).
     validations:
       required: false
-      accept: ".log,.txt"
+      accept: ".log,.txt,.zip"
   - type: upload
     id: save
     attributes:
@@ -118,6 +119,7 @@ body:
     id: media
     attributes:
       label: Screenshots or video
+      description: Images up to 10 MB; videos up to 10 MB (a few seconds around the problem are enough).
     validations:
       required: false
       accept: ".png,.jpg,.jpeg,.gif,.mp4,.mov,.webm"

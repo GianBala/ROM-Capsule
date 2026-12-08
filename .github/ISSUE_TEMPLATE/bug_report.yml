@@ -100,7 +100,7 @@ body:
     attributes:
       label: Session log
       description: |
-        The game writes `<game>.log` next to its save (`pokered.log`, or `pokered-perfil2.log` for profile 2). In the launcher, select the game and click **Explore files**. Copy it before opening the game again: each session starts a new log.
+        The game writes `<game>.log` next to its save (`pokemon-red.log`, or `pokemon-red-perfil2.log` for profile 2). In the launcher, select the game and click **Explore files**. Copy it before opening the game again: each session starts a new log.
     validations:
       required: false
       accept: ".log,.txt"

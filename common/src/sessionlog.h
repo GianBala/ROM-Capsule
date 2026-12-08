@@ -1,7 +1,7 @@
 #pragma once
 /* O log da sessão, para quem relata um defeito. Um jogo montado pelo launcher (o executável com a ROM dentro) e aberto sem terminal (duplo clique, atalho, o próprio
  * launcher) não mostra a saída de erros em lugar nenhum: ela passa a ir para <save sem o .sav>.log, ao lado do save (a pasta que o "Explorar arquivos" do launcher abre),
- * refeito a cada sessão, um por perfil (pokered.log, pokered-perfil2.log). Aberto de um terminal, ou com a saída redirecionada para um arquivo ou um cano, nada muda. */
+ * refeito a cada sessão, um por perfil (pokemon-red.log, pokemon-red-perfil2.log). Aberto de um terminal, ou com a saída redirecionada para um arquivo ou um cano, nada muda. */
 #include <SDL.h>
 #include <stdbool.h>
 #include <stddef.h>

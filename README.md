@@ -182,8 +182,8 @@ asks for:
 
 - **The version**: press `Esc` in the game; the line below the menu items shows it (for example `ROM Capsule 1.0`). It is the
   version of the launcher that built that game; the launcher's own is in **About**.
-- **The log of the session**: a game opened by the launcher or by its shortcut writes `<game>.log` next to its save (`pokered.log`, and
-  `pokered-perfil2.log` for profile 2). In the launcher, select the game and click **Explore files**. Copy it before opening the game
+- **The log of the session**: a game opened by the launcher or by its shortcut writes `<game>.log` next to its save (`pokemon-red.log`, and
+  `pokemon-red-perfil2.log` for profile 2). In the launcher, select the game and click **Explore files**. Copy it before opening the game
   again: each session starts a new log.
 - **Screenshots or a short video**, and the save (`.sav`, in a `.zip`) when the problem depends on where you are in the game.
 

@@ -66,7 +66,23 @@ void stretcher_reset(Stretcher *s) {
   s->prev = 0;
   s->started = 0;
   s->out_len = 0;
+  s->skip = 0;
   memset(s->acc, 0, sizeof s->acc);
+}
+
+void stretcher_prime(Stretcher *s, const int16_t *hist) {
+  stretcher_reset(s);
+  for (int i = 0; i < 2 * STRETCH_H; i++) s->in[i] = hist[i];
+  s->in_len = s->skip = STRETCH_H;
+}
+
+int stretcher_drain(Stretcher *s, int16_t *out, int max_out) {
+  int n = 0;
+  for (int i = s->skip; i < s->out_len && n < max_out; i++, n++) for (int c = 0; c < 2; c++) out[2 * n + c] = clip(s->outq[2 * i + c]);
+  /* a metade que a última janela ainda deve, somada à subida de uma janela que começasse ali, é a própria entrada: segue-se dela, sem corte */
+  for (int i = s->started ? s->prev + STRETCH_H : s->skip; i < s->in_len && n < max_out; i++, n++) for (int c = 0; c < 2; c++) out[2 * n + c] = clip(s->in[2 * i + c]);
+  stretcher_reset(s);
+  return n;
 }
 
 /* Início s (de lo a hi) da janela de entrada que mais se parece com o modelo (a continuação natural da janela anterior). Empate: o mais perto de a. */
@@ -136,6 +152,12 @@ int stretcher_run(Stretcher *s, const int16_t *in, int n, double speed, int16_t 
     }
   }
 
+  if (s->skip && s->out_len) { /* o primeiro bloco já tinha tocado */
+    int k = s->skip < s->out_len ? s->skip : s->out_len;
+    memmove(s->outq, s->outq + 2 * k, sizeof(float) * 2 * (s->out_len - k));
+    s->out_len -= k;
+    s->skip -= k;
+  }
   int produced = s->out_len < max_out ? s->out_len : max_out;
   for (int i = 0; i < 2 * produced; i++) out[i] = clip(s->outq[i]);
   memmove(s->outq, s->outq + 2 * produced, sizeof(float) * 2 * (s->out_len - produced));

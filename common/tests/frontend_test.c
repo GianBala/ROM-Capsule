@@ -396,6 +396,32 @@ static void test_stretch(void) {
   CHECK(rest > 0, "...e sai nas chamadas seguintes");
   stretcher_reset(&st);
   CHECK(st.in_len == 0 && st.out_len == 0 && !st.started, "reset limpa o estado");
+
+  /* ligar e desligar o turbo no meio de um som contínuo: 1x, esticado e 1x de novo, sem estalo nas emendas e sem perder som (o maior salto natural desta senoide é 501) */
+  int16_t *tom = make_sine(N, 440, 8000);
+  const double vel[] = {0.5, 1.5, 2.0, 3.3, 4.0};
+  for (unsigned k = 0; k < sizeof vel / sizeof *vel; k++) {
+    enum { LIGA = 10000 };
+    int o = LIGA, i = LIGA, salto = 0;
+    memcpy(out, tom, sizeof(int16_t) * 2 * LIGA);
+    stretcher_prime(&st, tom + 2 * (LIGA - STRETCH_H));
+    for (int b = 0; b < 27; b++, i += 735) o += stretcher_run(&st, tom + 2 * i, 735, vel[k], out + 2 * o, CAP - o);
+    int antes = o;
+    o += stretcher_drain(&st, out + 2 * o, CAP - o);
+    CHECKF(o > antes && !st.started && !st.in_len, "%.1fx: ao desligar o turbo sai o som que estava na janela", vel[k]);
+    int esticado = o - LIGA;
+    memcpy(out + 2 * o, tom + 2 * i, sizeof(int16_t) * 2 * 5000);
+    o += 5000;
+    for (int j = 1; j < o; j++) { int d = abs(out[2 * j] - out[2 * (j - 1)]); if (d > salto) salto = d; }
+    CHECKF(salto < 620, "%.1fx: sem estalo ao ligar e ao desligar o turbo (maior salto %d)", vel[k], salto);
+    CHECKF(fabs(esticado - 27 * 735 / vel[k]) < 1300, "%.1fx: a troca não perde nem repete som (%d quadros, esperado cerca de %.0f)", vel[k], esticado, 27 * 735 / vel[k]);
+  }
+  stretcher_prime(&st, tom + 2 * (10000 - STRETCH_H));
+  CHECK(stretcher_run(&st, tom + 20000, 100, 2.0, out, CAP) == 0 && stretcher_drain(&st, out, CAP) == 100 && !memcmp(out, tom + 20000, 400), "ligar e desligar logo em seguida devolve o próprio som");
+  stretcher_prime(&st, tom + 2 * (10000 - STRETCH_H));
+  stretcher_run(&st, tom + 20000, 1500, 2.0, out, 0);
+  CHECK(stretcher_drain(&st, out, 50) == 50, "o esvaziamento respeita o limite de saída");
+  free(tom);
   free(in); free(out); free(a); free(b); free(mix);
 }
 
@@ -536,21 +562,40 @@ static void test_pace(void) {
   CHECK(SDL_GetQueuedAudioSize(dev) == 0, "tom mantido a 2x: o primeiro quadro ainda enche a janela do esticamento");
   for (int i = 1; i < 20; i++) pace_audio(&a, &cfg, 2.0, buf, 735);
   qb = SDL_GetQueuedAudioSize(dev);
-  CHECK(qb > 20000 && qb <= 20 * 735 / 2 * 4, "tom mantido: depois de 20 quadros saiu cerca de metade do som");
+  CHECK(qb > 20 * 735 / 2 * 4 && qb <= 20 * 735 * 3 / 4 * 4, "tom mantido com a fila vazia: o som sai mais esticado, para ela encher");
+  SDL_ClearQueuedAudio(dev);
+  pace_init(&a, dev, 0.0167, 44100, 144.0);
+  static int16_t cheio[2 * 800 * 8];
+  Uint32 alvo = (Uint32)(4 * 8 * a.unit);
+  SDL_QueueAudio(dev, cheio, alvo);
+  for (int i = 0; i < 20; i++) pace_audio(&a, &cfg, 2.0, buf, 735);
+  qb = SDL_GetQueuedAudioSize(dev) - alvo;
+  CHECKF(qb > 20000 && qb <= 20 * 735 / 2 * 4, "tom mantido: depois de 20 quadros saiu cerca de metade do som (%u quadros)", qb / 4);
+  /* a volta para 1x: o que o esticamento guardava sai antes do som novo, e a fila pretendida desce aos poucos */
+  Uint32 antes_1x = SDL_GetQueuedAudioSize(dev);
+  pace_audio(&a, &cfg, 1.0, buf, 735);
+  CHECK(SDL_GetQueuedAudioSize(dev) - antes_1x > 735 * 4 + 200 * 4, "ao desligar o turbo, o resto do esticamento sai antes do som do quadro");
+  CHECK(fabs(a.fill - 7.9) < 0.01, "...e a fila pretendida desce aos poucos (de 8 para 7,9 quadros de som)");
+  a.fill = 3.05;
+  pace_audio(&a, &cfg, 1.0, buf, 735);
+  CHECK(a.fill == 3.0 && a.hist_n == STRETCH_H && a.hist[2 * STRETCH_H - 1] == buf[2 * 735 - 1], "...até os 3 de 1x; o fim do som fica guardado para o próximo turbo");
+  pace_init(&a, dev, 0.0167, 44100, 144.0);
+  for (int i = 0; i < 4; i++) pace_audio(&a, &cfg, 1.0, buf + 2 * 200 * i, 200 - 50 * (i == 3));
+  CHECK(a.hist_n == STRETCH_H && !memcmp(a.hist + 2 * (STRETCH_H - 150), buf + 2 * 600, 600) && !memcmp(a.hist, buf + 2 * (750 - STRETCH_H), 4 * (STRETCH_H - 150)), "blocos menores que a janela se juntam na ordem");
   /* acima de 4x o esticamento não vale: cai para o tom alterado */
   SDL_ClearQueuedAudio(dev);
   pace_init(&a, dev, 0.0167, 44100, 144.0);
   pace_audio(&a, &cfg, 8.0, buf, 735);
   qb = SDL_GetQueuedAudioSize(dev);
   CHECK(qb > 0 && qb <= 100 * 4, "tom mantido a 8x: fora da faixa do esticamento, usa o tom alterado (já entrega som no primeiro quadro)");
-  /* motor mais lento que o pedido (2x de 4x): o som sai na velocidade alcançada, senão a fila seca (chiado e falhas). Com a fila no alvo (7 quadros de som) o som sai 3% mais
+  /* motor mais lento que o pedido (2x de 4x): o som sai na velocidade alcançada, senão a fila seca (chiado e falhas). Com a fila no alvo (8 quadros de som) o som sai 3% mais
    * devagar que o jogo; com ela menor, até 13%, para se recompor */
   static int16_t silencio[2 * 800 * 8];
   Uint32 cheia, meia;
   SDL_ClearQueuedAudio(dev);
   pace_init(&a, dev, 0.0167, 44100, 144.0);
   cfg.turbo_audio = TURBO_AUDIO_PITCH;
-  cheia = 4 * 7 * a.unit; meia = 4 * 3 * a.unit;
+  cheia = 4 * 8 * a.unit; meia = 4 * 3 * a.unit;
   SDL_QueueAudio(dev, silencio, cheia);
   a.acc_n = 100; a.acc_work = 100 * 0.0167 / 2.0;
   pace_audio(&a, &cfg, 4.0, buf, 735);
@@ -562,7 +607,7 @@ static void test_pace(void) {
   a.acc_n = 100; a.acc_work = 100 * 0.0167 / 2.0;
   pace_audio(&a, &cfg, 4.0, buf, 735);
   qb = SDL_GetQueuedAudioSize(dev) - meia;
-  CHECK(qb >= 392 * 4 && qb <= 407 * 4, "...com a fila em 3 quadros de som (o alvo é 7): o som sai um pouco mais devagar para ela se recompor (cerca de 400)");
+  CHECK(qb >= 392 * 4 && qb <= 407 * 4, "...com a fila em 3 quadros de som (o alvo é 8): o som sai um pouco mais devagar para ela se recompor (cerca de 400)");
   SDL_ClearQueuedAudio(dev);
   pace_init(&a, dev, 0.0167, 44100, 144.0);
   a.acc_n = 100; a.acc_work = 100 * 0.0167 / 2.0;

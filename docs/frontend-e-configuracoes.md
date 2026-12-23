@@ -137,6 +137,9 @@ continua direcional).
   (`resample.c`, WSOLA: janelas de 1024 quadros com a emenda escolhida por correlação) muda a velocidade sem mudar o tom, com uma latência de uma janela
   (cerca de 23 ms); em "Mudo" o turbo fica sem som. "Máx" roda o mais rápido possível e fica sem som, em qualquer modo. Com a conexão entre janelas
   ativa e conectada, o turbo fica de fora (o outro jogo não acompanharia).
+- **O som não pipoca no turbo (23/12/2026).** Com o turbo ligado a fila de som secava: ela guardava 3 quadros do jogo, que a 4x duram menos que uma oscilação comum do Windows. Agora a fila cresce para 8
+  quadros enquanto a velocidade não é 1x e volta a 3 aos poucos; quando ela fica baixa, o esticamento alonga um pouco o som em vez de deixar um buraco; e ligar e desligar o turbo emenda o som no ponto em que
+  as duas ondas se parecem, sem salto. Medido no Alpha Sapphire a 2x e 4x: de 62 e 66 falhas para nenhuma, na mesma velocidade; no Platinum a 4x, de 30 a 85 para de 4 a 7, sem buraco audível.
 - **Apresentação.** Fora da velocidade normal o quadro só é apresentado quando passou o tempo de um quadro do monitor (`pace.c`; o monitor de 144 Hz
   deste PC mostrou 86 por segundo a 2x e 4x e 156 em Máx), em vez de 1 de cada v/2 quadros como antes: o turbo não gasta tempo desenhando o que o monitor
   não mostraria, e em monitores de 144 Hz ou mais não fica limitado a 60.

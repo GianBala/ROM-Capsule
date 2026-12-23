@@ -20,6 +20,9 @@ typedef struct {
   bool audible;           /* há som tocando (false no turbo mudo e em "máx") */
   bool sched_on, drawn, next_draw; /* pace_draw_next decide com um quadro de antecedência quais quadros são desenhados; quem não foi desenhado não é apresentado */
   int prev_mode;
+  double fill;            /* a fila de som pretendida, em quadros de jogo */
+  int16_t hist[2 * STRETCH_H]; /* o último som entregue a 1x, para o turbo continuar a onda (hist_n: quantos quadros valem) */
+  int hist_n;
   Uint64 freq, next, last_present;
   int win_w, win_h;       /* o último tamanho da janela (pace_window) e quando ele mudou (0 = nunca) */
   Uint64 resized;
@@ -27,6 +30,7 @@ typedef struct {
   /* o que o motor rende de verdade: tempo de trabalho por quadro (motor, desenho, teclas; sem a espera do som), com esquecimento de uns 0,5 s */
   Uint64 t_after;         /* instante em que o último pace_audio terminou (0 = sem medida, como depois do menu) */
   double acc_work, acc_n; /* soma do trabalho em segundos e quantidade de quadros */
+  double fast_work, fast_n; /* a mesma medida com um quarto da memória: numa cena que fica pesada de repente o som não pode esperar a média descer */
   /* estatísticas, impressas no fim da sessão */
   unsigned long presented, frames, underruns, q_n;
   double q_sum;

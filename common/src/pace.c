@@ -23,8 +23,10 @@ void pace_reset(Pace *p) {
   resampler_reset(&p->rs);
   stretcher_reset(&p->st);
   p->prev_spd = 1.0;
+  p->hist_n = 0;
+  p->fill = 0;
   p->t_after = 0;
-  p->acc_work = p->acc_n = 0;
+  p->acc_work = p->acc_n = p->fast_work = p->fast_n = 0;
   p->audible = false;
   p->sched_on = false;
   p->next = SDL_GetPerformanceCounter();
@@ -104,11 +106,28 @@ static void measure_work(Pace *p) {
       double keep = exp(-w * 1000.0 / PACE_TAU_MS);
       p->acc_work = p->acc_work * keep + w;
       p->acc_n = p->acc_n * keep + 1;
+      double k4 = keep * keep * keep * keep;
+      p->fast_work = p->fast_work * k4 + w;
+      p->fast_n = p->fast_n * k4 + 1;
     }
   }
 }
 
 static void deliver(Pace *p, const Settings *cfg, double spd, const int16_t *buf, int n);
+
+/* A fila de som pretendida, em quadros de jogo (16,7 ms cada). A 1x são 3 (uns 50 ms: a latência importa). No turbo são 8: o motor trabalha perto do limite, o tempo de cada quadro
+ * varia muito e a média não mostra isso. Com 3, bastavam alguns quadros pesados seguidos para a fila secar e o som estalar, mesmo num computador que dá conta da velocidade pedida:
+ * 49 vezes em 15 s no Alpha Sapphire a 2x e 85 em 14 s no Platinum a 4x (medido em 23/12/2026). Na volta para 1x a fila desce aos poucos, para o jogo não engasgar esperando. */
+enum { FILL_1X = 3, FILL_TURBO = 8 };
+
+/* guarda o fim do som entregue a 1x */
+static void remember(Pace *p, const int16_t *buf, int n) {
+  if (n > STRETCH_H) { buf += 2 * (n - STRETCH_H); n = STRETCH_H; }
+  int keep = p->hist_n + n > STRETCH_H ? STRETCH_H - n : p->hist_n;
+  memmove(p->hist, p->hist + 2 * (p->hist_n - keep), sizeof(int16_t) * 2 * (size_t)keep);
+  memcpy(p->hist + 2 * keep, buf, sizeof(int16_t) * 2 * (size_t)n);
+  p->hist_n = keep + n;
+}
 
 void pace_audio(Pace *p, const Settings *cfg, double spd, const int16_t *buf, int n) {
   measure_work(p);
@@ -121,6 +140,7 @@ static void deliver(Pace *p, const Settings *cfg, double spd, const int16_t *buf
   bool mute = !fin || (spd != 1.0 && cfg->turbo_audio == TURBO_AUDIO_MUTE);
   if (mute || !p->dev) { /* "máx" e o turbo mudo: sem som e sem fila; no "máx" também sem limite de velocidade */
     if (p->dev && p->audible) { SDL_ClearQueuedAudio(p->dev); p->audible = false; }
+    p->hist_n = 0;
     if (!p->dev || fin) {
       if (p->prev_spd != spd) p->next = SDL_GetPerformanceCounter();
       if (fin) sleep_frame(p, spd);
@@ -129,24 +149,30 @@ static void deliver(Pace *p, const Settings *cfg, double spd, const int16_t *buf
     return;
   }
   int mode = spd == 1.0 ? -1 : cfg->turbo_audio == TURBO_AUDIO_KEEP && spd >= 0.25 && spd <= 4.0 ? TURBO_AUDIO_KEEP : TURBO_AUDIO_PITCH;
-  if (mode != p->prev_mode || !p->audible) { resampler_reset(&p->rs); stretcher_reset(&p->st); p->prev_mode = mode; }
+  if (mode != p->prev_mode || !p->audible) {
+    static int16_t rest[2 * (STRETCH_OUTCAP + STRETCH_CAP)];
+    if (p->audible && p->prev_mode == TURBO_AUDIO_KEEP) SDL_QueueAudio(p->dev, rest, (Uint32)stretcher_drain(&p->st, rest, STRETCH_OUTCAP + STRETCH_CAP) * 4);
+    resampler_reset(&p->rs);
+    if (p->audible && mode == TURBO_AUDIO_KEEP && p->hist_n == STRETCH_H) stretcher_prime(&p->st, p->hist); else stretcher_reset(&p->st);
+    p->hist_n = 0;
+    p->prev_mode = mode;
+  }
   p->audible = true;
 
   /* Se o motor não alcança a velocidade pedida, o som tem de sair na que ele alcança: reamostrado pela pedida, o som produzido por segundo é menor que o
-   * consumido e a fila seca (chiado e falhas). O som sai um pouco mais devagar que o jogo (3%, e até 13% com a fila vazia), então a fila se enche até o alvo, onde a
-   * espera do som volta a ser o relógio. Com o motor no limite um quadro demorado esvazia uma fila de 3 quadros de som, então o alvo é de 7 (uns 120 ms: no turbo a
-   * latência não importa); medido no HeartGold a 4x, 134 falhas em 21 s com o alvo curto e uma folga maior davam 31, mas o jogo andava 33% mais devagar. */
+   * consumido e a fila seca (chiado e falhas). O som sai um pouco mais devagar que o jogo, então a fila se enche até o alvo, onde a
+   * espera do som volta a ser o relógio. Medido no HeartGold a 4x: uma folga maior que essa dava menos falhas com a fila curta, mas o jogo andava 33% mais devagar. */
   Uint32 queued = SDL_GetQueuedAudioSize(p->dev);
   double eff = spd;
-  int alvo_quadros = 3;
+  p->fill = spd > 1.0 ? FILL_TURBO : fmax(FILL_1X, p->fill - 0.1);
   if (spd > 1.0) {
+    /* com a fila abaixo do pretendido o som é esticado um pouco mais: 3% de sobra perto do alvo e até 50% com ela quase vazia. Com o tom mantido isso não se ouve, e é o que segura uma
+     * sequência de quadros pesados; com o tom alterado cada variação muda a nota, então a folga é de 10% no máximo */
     double got = pace_speed(p);
-    if (got < spd) {
-      alvo_quadros = 7;
-      double alvo = 4.0 * alvo_quadros * p->unit; /* bytes */
-      double falta = queued < alvo ? 1.0 - queued / alvo : 0.0;
-      eff = fmax(got / (1.03 + 0.10 * falta), 1.0);
-    }
+    if (p->fast_n >= 3) got = fmin(got, p->fast_n * p->frame_s / p->fast_work);
+    double falta = fmax(0.0, 1.0 - queued / (4.0 * p->fill * p->unit)), k = mode == TURBO_AUDIO_KEEP ? 0.5 * falta * falta : 0.10 * falta;
+    if (got < spd) eff = fmax(fmin(got / (1.03 + k), spd), 1.0);
+    else if (falta > 0.5 && mode == TURBO_AUDIO_KEEP) eff = fmax(spd / (1.0 + k), 1.0);
   }
 
   if (p->frames > 120 && queued == 0) p->underruns++; /* a fila secou: o som falhou */
@@ -155,14 +181,15 @@ static void deliver(Pace *p, const Settings *cfg, double spd, const int16_t *buf
   if (queued > p->q_max) p->q_max = queued;
   if (spd == 1.0) {
     SDL_QueueAudio(p->dev, buf, (Uint32)n * 4);
+    remember(p, buf, n);
   } else {
     static int16_t out[2 * PACE_OUT_FRAMES];
     int k = mode == TURBO_AUDIO_KEEP ? stretcher_run(&p->st, buf, n, eff, out, PACE_OUT_FRAMES) : resampler_run(&p->rs, buf, n, eff, out, PACE_OUT_FRAMES);
     SDL_QueueAudio(p->dev, out, (Uint32)k * 4);
   }
-  /* o áudio é o relógio: espera a fila baixar para ~3 quadros de som normais (uns 50 ms), ou 7 com o motor no limite */
+  /* o áudio é o relógio: espera a fila baixar para ~3 quadros de som normais (uns 50 ms), ou para mais no turbo */
   Uint32 limit = eff >= 1 ? 40 : 40 + (Uint32)(2000.0 / (60.0 * eff)), t0 = SDL_GetTicks();
-  Uint32 target = (Uint32)(4 * fmax((double)alvo_quadros * p->unit, (double)alvo_quadros * p->unit / eff));
+  Uint32 target = (Uint32)(4 * fmax(p->fill * p->unit, p->fill * p->unit / eff));
   while (SDL_GetQueuedAudioSize(p->dev) > target && SDL_GetTicks() - t0 < limit) pump_wait(1);
   p->prev_spd = spd;
 }

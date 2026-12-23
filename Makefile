@@ -67,13 +67,13 @@ GDIR    := games/Pokemon-$(GAME)
 ROMPATH := $(or $(ROMFILE),$(GDIR)/rom/$(ROM))
 GENDIR  := build/gen/$(GAME)
 T       := build/$(SYS)
-INC     := -Icommon/src -Icommon/tests -Isystems/$(SYS)/src -I$(GENDIR) -I$(GDIR)
+INC     := -Icommon/src -Icommon/tests -Isystems/$(SYS)/src -I$(GENDIR) -I$(GDIR) $(call SYS_CC_FLAGS,$(CC))
 SYS_SRC := $(wildcard systems/$(SYS)/src/*.c)
 COMMON_SRC := common/src/compat.c common/src/winpack.c common/src/linuxpack.c common/src/packfmt.c common/src/packrun.c common/src/clock.c common/src/resample.c common/src/settings.c common/src/menu.c common/src/frontend.c \
               common/src/layout.c common/src/view.c common/src/pace.c common/src/sessionlog.c \
               $(if $(SYS_OWN_LINK),,$(if $(SYS_GEN),common/src/link.c common/src/main_single.c))
 SRC     := $(SYS_SRC) $(COMMON_SRC)
-HDR     := $(wildcard systems/$(SYS)/src/*.h common/src/*.h) $(GENDIR)/game.h $(GDIR)/icon.h
+HDR     := $(wildcard systems/$(SYS)/src/*.h systems/$(SYS)/src/*.inc common/src/*.h) $(GENDIR)/game.h $(GDIR)/icon.h
 # o motor não depende do SDL: testes e ROMs de teste rodam sem janela
 INPUT_TEST := $(or $(SYS_INPUT_TEST),systems/$(SYS)/tests/input_test.c)
 ENGINE  := $(filter-out %/main.c %/main_single.c %/frontend.c %/menu.c %/settings.c %/resample.c %/layout.c %/view.c %/pace.c %/sessionlog.c %/winpack.c %/linuxpack.c %/packfmt.c %/packrun.c,$(SRC))
@@ -106,7 +106,7 @@ WINDIR      = $(GDIR)/build/win
 $(WINDIR)/res.o: $(GDIR)/game.conf $(GDIR)/assets/$(BIN).png common/scripts/winres.sh
 	common/scripts/winres.sh $(GAME)
 $(WINDIR)/$(BIN).exe: $(SRC) $(HDR) $(WINDIR)/res.o
-	$(WIN_CC) $(CFLAGS) -D__USE_MINGW_ANSI_STDIO=1 $(INC) $(shell $(WIN_SDL)/bin/sdl2-config --cflags) $(SRC) $(WINDIR)/res.o -o $@ -static -static-libgcc -s $(shell $(WIN_SDL)/bin/sdl2-config --static-libs) -lws2_32 $(WIN_SUBSYS)
+	$(WIN_CC) $(CFLAGS) -D__USE_MINGW_ANSI_STDIO=1 $(INC) $(call SYS_CC_FLAGS,$(WIN_CC)) $(shell $(WIN_SDL)/bin/sdl2-config --cflags) $(SRC) $(WINDIR)/res.o -o $@ -static -static-libgcc -s $(shell $(WIN_SDL)/bin/sdl2-config --static-libs) -lws2_32 $(WIN_SUBSYS)
 build-win: $(WINDIR)/$(BIN).exe
 
 # ---- Linux: a SDL2 estática (common/scripts/sdl2-linux.sh) num ELF só, que só exige a glibc; o launcher anexa a ROM no fim dele (linuxpack.c a lê) ----

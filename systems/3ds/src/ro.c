@@ -19,7 +19,7 @@
 
 /* campos do cabeçalho (deslocamentos a partir do início do arquivo) */
 enum {
-  H_MAGIC = 0x80, H_NAME = 0x84, H_NEXT = 0x88, H_PREV = 0x8C, H_FILESIZE = 0x90, H_FIXED = 0x98,
+  H_MAGIC = 0x80, H_NAME = 0x84, H_NEXT = 0x88, H_PREV = 0x8C, H_FILESIZE = 0x90, H_FIXED = 0x98, H_UNRES = 0xAC,
   H_DATA_OFF = 0xB8, H_DATA_SIZE = 0xBC, H_MODNAME = 0xC0,
   H_SEG = 0xC8, H_SEG_N = 0xCC, H_EXPN = 0xD0, H_EXPN_N = 0xD4, H_EXPI = 0xD8, H_EXPI_N = 0xDC,
   H_IMPMOD = 0xF0, H_IMPMOD_N = 0xF4, H_EXTREL = 0xF8, H_IMPN = 0x100, H_IMPN_N = 0x104, H_IMPI = 0x108, H_IMPI_N = 0x10C, H_IMPA = 0x110, H_IMPA_N = 0x114,
@@ -50,10 +50,17 @@ static bool str_eq(N3DS *n, uint32_t va, const char *s) {
   }
 }
 static bool str_eq_va(N3DS *n, uint32_t a, uint32_t b) {
-  for (;; a++, b++) {
-    uint8_t x = rd8(n, a), y = rd8(n, b);
-    if (x != y) return false;
-    if (!x) return true;
+  /* por trechos que não cruzam página, direto na memória do host: a ligação do Sun compara centenas de milhares de nomes num quadro só */
+  static const uint8_t NADA[PAGE_SIZE]; /* página sem acesso lê zero, como rd8 */
+  for (;;) {
+    uint32_t oa = a & (PAGE_SIZE - 1), ob = b & (PAGE_SIZE - 1), k = PAGE_SIZE - (oa > ob ? oa : ob);
+    const uint8_t *p = n->rpg[a >> PAGE_BITS], *q = n->rpg[b >> PAGE_BITS];
+    p = (p ? p : NADA) + oa; q = (q ? q : NADA) + ob;
+    for (uint32_t i = 0; i < k; i++) {
+      if (p[i] != q[i]) return false;
+      if (!p[i]) return true;
+    }
+    a += k; b += k;
   }
 }
 
@@ -156,7 +163,7 @@ static void link_module(N3DS *n, RoModule *nm) {
   resolve_imports_from(n, nm, nm);
   /* 2) o que os outros importam do módulo novo */
   for (int i = 0; i < RO_MAX; i++) if (n->ro[i].used && &n->ro[i] != nm) resolve_imports_from(n, &n->ro[i], nm);
-  /* 3) símbolos anônimos que o módulo novo entrega ao estático (a leva está nas tabelas do estático) */
+  /* 3) símbolos anônimos que o módulo novo entrega ao estático (a leva vem na imagem do módulo novo e corrige endereços do estático) */
   if (n->ro_crs) {
     uint32_t t = rd(n, nm->base + H_STATA), cnt = rd(n, nm->base + H_STATA_N);
     for (uint32_t i = 0; i < cnt; i++) {
@@ -280,6 +287,41 @@ static RoModule *free_slot(N3DS *n) {
   return NULL;
 }
 
+/* desfaz a ligação de uma leva de `m` com o símbolo em `s` do módulo que sai: ela volta a apontar para a função de "não resolvido" de `m` e fica livre para o próximo módulo que exportar o
+ * símbolo. Uma leva que hoje aponta para outro lugar (o mesmo nome, exportado por outro módulo) não muda. */
+static void unlink_batch(N3DS *n, const RoModule *m, uint32_t batch, uint32_t s) {
+  if (!batch || !batch_done(n, batch)) return;
+  if (rd8(n, batch + 4) == RT_ABS32 && rd(n, tag_addr(n, m, rd(n, batch))) != s + rd(n, batch + 8)) return;
+  uint32_t tag = rd(n, m->base + H_UNRES);
+  apply_batch(n, m, batch, tag == 0xFFFFFFFFu ? 0 : tag_addr(n, m, tag));
+  uint8_t zero = 0;
+  sys_write(n, batch + 6, &zero, 1);
+}
+
+static void unlink_module(N3DS *n, const RoModule *gone) {
+  for (int i = 0; i < RO_MAX; i++) {
+    const RoModule *m = &n->ro[i];
+    if (!m->used || m == gone) continue;
+    uint32_t t = rd(n, m->base + H_IMPN), cnt = rd(n, m->base + H_IMPN_N), s;
+    for (uint32_t k = 0; k < cnt; k++) {
+      uint32_t batch = rd(n, t + 8 * k + 4);
+      if (batch && batch_done(n, batch) && find_export(n, gone, rd(n, t + 8 * k), &s)) unlink_batch(n, m, batch, s);
+    }
+    uint32_t mt = rd(n, m->base + H_IMPMOD), mc = rd(n, m->base + H_IMPMOD_N);
+    for (uint32_t k = 0; k < mc; k++) {
+      uint32_t me = mt + 20 * k;
+      if (module_by_name(n, rd(n, me)) != gone) continue;
+      uint32_t it = rd(n, me + 4), ic = rd(n, me + 8), at = rd(n, me + 12), ac = rd(n, me + 16);
+      for (uint32_t q = 0; q < ic; q++) unlink_batch(n, m, rd(n, it + 8 * q + 4), tag_addr(n, gone, rd(n, rd(n, gone->base + H_EXPI) + 4 * rd(n, it + 8 * q))));
+      for (uint32_t q = 0; q < ac; q++) unlink_batch(n, m, rd(n, at + 8 * q + 4), tag_addr(n, gone, rd(n, at + 8 * q)));
+    }
+  }
+  if (n->ro_crs) {
+    uint32_t t = rd(n, gone->base + H_STATA), cnt = rd(n, gone->base + H_STATA_N);
+    for (uint32_t k = 0; k < cnt; k++) unlink_batch(n, n->ro_crs, rd(n, t + 8 * k + 4), tag_addr(n, gone, rd(n, t + 8 * k)));
+  }
+}
+
 static void unload_module(N3DS *n, RoModule *m) {
   mem_unmap(n, m->base, m->size);
   free(m->host);
@@ -324,6 +366,7 @@ void ldr_request(Cpu *c, KObj *s, uint32_t *cmd) {
     RoModule *m = NULL;
     for (int i = 0; i < RO_MAX; i++) if (n->ro[i].used && n->ro[i].base == cmd[1] && &n->ro[i] != n->ro_crs) m = &n->ro[i];
     if (!m) { res = RO_E_NOT_LOADED; break; }
+    unlink_module(n, m);
     unload_module(n, m);
     break;
   }

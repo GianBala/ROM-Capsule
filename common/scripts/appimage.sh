@@ -9,6 +9,8 @@ D="games/Pokemon-$GAME"
 [ -f "$D/game.conf" ] || { echo "jogo desconhecido: $GAME (falta $D/game.conf)" >&2; exit 1; }
 . "$D/game.conf"
 GAME_NAME="$NAME"
+PERFIL2="Abrir perfil 2 (outro save, para trocar com este jogo)"
+[ "$SYSTEM" != 3ds ] || PERFIL2="Abrir perfil 2 (outro save)" # o 3DS não conecta janelas
 GAME_ID=$ID           # ID da janela (StartupWMClass), nome do .desktop e do ícone
 GAME_DIR=$DIR         # pasta de dados do usuário: ~/.local/share/$GAME_DIR
 OUT="$D/dist/$APPIMAGE"
@@ -48,7 +50,7 @@ StartupWMClass=$GAME_ID
 Actions=perfil2;
 
 [Desktop Action perfil2]
-Name=Abrir perfil 2 (outro save, para trocar com este jogo)
+Name=$PERFIL2
 Exec=AppRun --perfil 2
 EOF
 
@@ -83,7 +85,7 @@ StartupWMClass=$GAME_ID
 Actions=perfil2;
 
 [Desktop Action perfil2]
-Name=Abrir perfil 2 (outro save, para trocar com este jogo)
+Name=$PERFIL2
 Exec="\$APPIMAGE" --perfil 2
 DESK
   if cmp -s "\$desk.new" "\$desk"; then rm -f "\$desk.new"; else mv "\$desk.new" "\$desk"; fi

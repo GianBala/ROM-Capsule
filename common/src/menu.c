@@ -519,7 +519,9 @@ static const char *const LAYOUT_LABEL[LANG_COUNT][3] = {{"Stacked", "Side by sid
 #endif
 
 static void set_value(Row *r, const char *fmt, const char *arg) { snprintf(r->value, sizeof r->value, fmt, arg); }
+#if HAS_LINK || HAS_SLOT2
 static const char *on_off(int lang, bool on) { return on ? TR(lang, "On", "Ligado") : TR(lang, "Off", "Desligado"); }
+#endif
 
 /* Monta as linhas da tela atual: texto do nome e do valor de cada uma. */
 static int build_rows(const Menu *m, const Settings *s, Row *rows) {

@@ -28,7 +28,9 @@ enum { KEY_A = 1 << 0, KEY_B = 1 << 1, KEY_SELECT = 1 << 2, KEY_START = 1 << 3, 
 #define VA_CODE 0x00100000u
 #define VA_HEAP 0x08000000u
 #define VA_STACK_TOP 0x10000000u
-#define VA_LINEAR 0x14000000u /* FCRAM[0] */
+#define VA_LINEAR 0x14000000u     /* FCRAM[0] nos jogos que pedem um kernel anterior ao 2.44 (X, Y, Omega Ruby, Alpha Sapphire) */
+#define VA_LINEAR_NEW 0x30000000u /* e nos que pedem o 2.44 ou mais novo (Sun, Moon, Ultra Sun, Ultra Moon) */
+#define PA_FCRAM 0x20000000u      /* o endereço físico da FCRAM[0]: é o que a GPU e o DSP recebem */
 #define VA_VRAM 0x1F000000u
 #define VA_DSPRAM 0x1FF00000u
 #define VA_CONFIG 0x1FF80000u
@@ -44,6 +46,9 @@ enum { FAULT_NONE = 0, FAULT_DATA, FAULT_PREFETCH, FAULT_UNDEF, FAULT_UNSUPPORTE
 typedef struct N3DS N3DS;
 typedef struct Thread Thread;
 
+/* uma instrução ARM já decodificada (arm11_fast.inc): o tratador e a palavra, ou a distância até a entrada de destino nos desvios dentro da página */
+typedef struct { int32_t fn; uint32_t insn; } FastOp;
+
 typedef struct Cpu {
   uint32_t r[16];
   uint32_t cpsr;           /* N Z C V Q (31..27), GE (19..16), E (9), T (5); o modo é sempre o de usuário */
@@ -55,10 +60,12 @@ typedef struct Cpu {
   bool yield;              /* o laço de execução deve devolver o controle ao agendador */
   int fault;               /* FAULT_*: o processo parou */
   uint32_t fault_addr, fault_pc;
-  uint64_t instr;          /* instruções executadas (estatística) */
+  uint64_t instr;          /* ciclos gastos (estatística; a fatia que um SVC encerra conta inteira) */
   int64_t budget;          /* ciclos que ainda podem ser gastos nesta fatia */
   uint32_t fva;            /* página de código em cache: endereço virtual (base) e ponteiro no host */
   const uint8_t *fpage;
+  FastOp *fast, *tip;      /* a cópia decodificada da página de fva; a próxima entrada, quando os tratadores não se encadeiam sozinhos */
+  FastOp **dpg;
   uint8_t **rpg, **wpg;    /* as tabelas de páginas da máquina (cópia dos ponteiros: um acesso a menos por leitura e gravação) */
   N3DS *sys;
 } Cpu;
@@ -67,6 +74,9 @@ typedef struct Cpu {
 #define CPU_STOP(c) ((c)->yield = true, (c)->budget = 0)
 void cpu_reset(Cpu *c, N3DS *sys);
 void cpu_run(Cpu *c, int64_t cycles); /* roda até gastar `cycles`, parar por falha ou pedir yield */
+void cpu_run_simples(Cpu *c, int64_t cycles); /* o mesmo, sem a cópia decodificada: a referência dos testes */
+void code_drop(N3DS *n, uint32_t pg);                       /* a página mudou de dono ou de permissão: descarta a cópia decodificada */
+void code_written(N3DS *n, uint32_t va, uint32_t len);      /* escrita numa página com cópia decodificada (a faixa cabe na página) */
 uint32_t cpu_pc(const Cpu *c);
 
 /* ---------- objetos do kernel ---------- */
@@ -145,6 +155,7 @@ typedef struct Ncch {
   uint32_t bss_size, stack_size;
   uint8_t sys_mode;             /* 0 = 64 MiB para o aplicativo, 2 = 72, 3 = 80, 4 = 96, 5 = 124 */
   uint8_t ideal_core, main_prio;
+  uint16_t kernel_version;      /* a versão mínima do kernel que o jogo pede (maior << 8 | menor), nos descritores do ExHeader; 0 = não diz */
   uint32_t app_region_size;
   uint64_t exefs_off, exefs_size, romfs_off, romfs_size; /* dentro da imagem, em bytes */
   uint64_t romfs_l3_off;        /* início do nível 3 do RomFS (dentro da imagem) */
@@ -169,11 +180,13 @@ struct N3DS {
   /* memória */
   uint8_t **rpg, **wpg;          /* NPAGES ponteiros cada: NULL = sem acesso */
   uint8_t **hpg;                 /* o ponteiro do host de cada página mapeada, mesmo sem acesso (PROTECT com permissão 0): sem ele não há como devolver o acesso depois */
+  FastOp **dpg;                  /* a cópia decodificada das páginas de código que já rodaram (essas ficam com wpg = NULL) */
   uint8_t *perm;                 /* PERM_* por página (mapeada ou não) */
   uint8_t *fcram, *vram, *dspram;
   uint8_t *kmem;                 /* páginas do kernel: configuração (0x1FF80000), página compartilhada (0x1FF81000) e TLS (0x1FF82000...) */
   uint8_t *fc_used;              /* bitmap de páginas do FCRAM ocupadas (1 byte por página, 0/1) */
   uint32_t app_region_size;
+  uint32_t linear_base;          /* onde a memória linear do jogo começa: VA_LINEAR ou VA_LINEAR_NEW */
   uint32_t heap_brk;             /* bytes confirmados a partir de VA_HEAP */
 
   /* a ROM */
@@ -319,7 +332,7 @@ Thread *kernel_current(Cpu *c);
 enum { SVC_NONE = 0, SVC_SRV, SVC_APT, SVC_GSP, SVC_HID, SVC_FS, SVC_CFG, SVC_PTM, SVC_DSP, SVC_LDR, SVC_STUB, SVC_FSFILE, SVC_FRD, SVC_FSDIR, SVC_Y2R, SVC_ERRF, SVC_COUNT };
 void services_init(N3DS *n);
 void y2r_request(Cpu *c, KObj *s, uint32_t *cmd); void y2r_free(N3DS *n); /* y2r.c */
-void dsp_tick(N3DS *n); void dsp_free(N3DS *n); void dsp_report(const N3DS *n, FILE *f); /* dsp.c */
+void dsp_tick(N3DS *n); void dsp_load_component(N3DS *n, uint32_t addr, uint32_t size); void dsp_free(N3DS *n); void dsp_report(const N3DS *n, FILE *f); /* dsp.c */
 #define AUDIO_TICK_CYCLES 1310703u /* ARM11_HZ * 160 / 32728,5 */
 typedef struct { const char *path; const uint8_t *data; uint64_t size; } RomfsSrc; /* romfs_build.c */
 uint8_t *romfs_build(const RomfsSrc *files, int count, uint32_t *size_out);

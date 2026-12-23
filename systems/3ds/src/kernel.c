@@ -193,6 +193,7 @@ static void mem_protect(N3DS *n, uint32_t va, uint32_t pages, int perm) {
   for (uint32_t i = 0; i < pages; i++) {
     uint32_t pg = (va >> PAGE_BITS) + i;
     uint8_t *h = n->hpg[pg]; /* a página pode estar sem acesso (PROTECT com 0) e ainda assim mapeada: o Omega Ruby protege uma página do heap e depois a devolve */
+    if (n->dpg[pg]) code_drop(n, pg);
     if (!h) continue;
     n->rpg[pg] = (perm & (PERM_R | PERM_X)) ? h : NULL;
     n->wpg[pg] = (perm & PERM_W) ? h : NULL;

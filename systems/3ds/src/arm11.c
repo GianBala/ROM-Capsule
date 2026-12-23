@@ -1,6 +1,7 @@
 /* Interpretador do ARM11 (ARMv6K, modo de usuário): conjunto ARM e Thumb, as extensões do ARMv6 (SIMD de 8/16 bits, saturação, empacotamento,
  * extensão, REV, LDREX/STREX), CP15 mínimo e o VFPv2 (vfp.c). Só o modo de usuário existe: o kernel é o HLE (kernel.c) e SVC chama direto o HLE.
  * Ciclos: 1 por instrução, mais um custo extra para multiplicação, carga e LDM/STM (aproximação; o 3DS não tem tabela pública exata). */
+#include <stdlib.h>
 #include <string.h>
 
 #include "memfast.h"
@@ -44,15 +45,16 @@ static void cond_init(void) {
   cond_ready = true;
 }
 
-static void arm_table_init(void);
+static void fast_init(void);
 
 void cpu_reset(Cpu *c, N3DS *sys) {
   memset(c, 0, sizeof *c);
   c->sys = sys;
   c->rpg = sys->rpg;
   c->wpg = sys->wpg;
+  c->dpg = sys->dpg;
   c->fva = 1;
-  if (!cond_ready) { cond_init(); arm_table_init(); }
+  if (!cond_ready) { cond_init(); fast_init(); }
 }
 
 uint32_t cpu_pc(const Cpu *c) { return c->r[15]; }
@@ -99,16 +101,19 @@ static inline uint32_t shift_reg(uint32_t v, int type, uint32_t amt, bool *carry
 }
 
 /* ---- aritmética com flags ---- */
-static inline uint32_t add_flags(Cpu *c, uint32_t a, uint32_t b, uint32_t cin, bool s) {
+/* sobre um cpsr qualquer: o interpretador simples passa o da thread; o executor rápido, a cópia que anda num registrador do host */
+static inline uint32_t add_fl(uint32_t *fl, uint32_t a, uint32_t b, uint32_t cin, bool s) {
   uint64_t r = (uint64_t)a + b + cin;
   uint32_t res = (uint32_t)r;
   if (s) {
     uint32_t f = (res & FN) | (res == 0 ? FZ : 0) | ((r >> 32) ? FC : 0) | ((~(a ^ b) & (a ^ res)) & FN ? FV : 0);
-    c->cpsr = (c->cpsr & ~(FN | FZ | FC | FV)) | f;
+    *fl = (*fl & ~(FN | FZ | FC | FV)) | f;
   }
   return res;
 }
-static inline uint32_t sub_flags(Cpu *c, uint32_t a, uint32_t b, uint32_t cin, bool s) { return add_flags(c, a, ~b, cin, s); }
+static inline uint32_t sub_fl(uint32_t *fl, uint32_t a, uint32_t b, uint32_t cin, bool s) { return add_fl(fl, a, ~b, cin, s); }
+#define add_flags(c, a, b, cin, s) add_fl(&(c)->cpsr, a, b, cin, s)
+#define sub_flags(c, a, b, cin, s) sub_fl(&(c)->cpsr, a, b, cin, s)
 
 /* ---- saturação ---- */
 static inline int32_t sat_signed(Cpu *c, int64_t v, int bits) {
@@ -127,7 +132,7 @@ static inline uint32_t sat_unsigned(Cpu *c, int64_t v, int bits) {
 static inline int32_t clampi(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 /* ---- SIMD de 16 e 8 bits (SADD16 e família): op1 = 1 S, 2 Q, 3 SH, 5 U, 6 UQ, 7 UH; op2 = 0 ADD16, 1 ASX, 2 SAX, 3 SUB16, 4 ADD8, 7 SUB8 ---- */
-static uint32_t parallel(Cpu *c, int op1, int op2, uint32_t a, uint32_t b) {
+static inline __attribute__((always_inline)) uint32_t parallel_fl(uint32_t *fl, int op1, int op2, uint32_t a, uint32_t b) {
   bool uns = op1 >= 5;
   int kind = op1 & 3; /* 1 = módulo (com GE), 2 = saturado, 3 = pela metade */
   uint32_t res = 0, ge = 0;
@@ -161,9 +166,10 @@ static uint32_t parallel(Cpu *c, int op1, int op2, uint32_t a, uint32_t b) {
       res |= ((uint32_t)v & 0xFF) << (8 * i);
     }
   }
-  if (kind == 1) c->cpsr = (c->cpsr & ~0x000F0000u) | (ge << 16);
+  if (kind == 1) *fl = (*fl & ~0x000F0000u) | (ge << 16);
   return res;
 }
+static uint32_t parallel(Cpu *c, int op1, int op2, uint32_t a, uint32_t b) { return parallel_fl(&c->cpsr, op1, op2, a, b); }
 
 static uint32_t extend(uint32_t v, int kind) { /* 0 SXTB16, 1 SXTB, 2 SXTH, 4 UXTB16, 5 UXTB, 6 UXTH */
   switch (kind) {
@@ -414,32 +420,32 @@ static void arm_misc(Cpu *c, uint32_t insn) {
   undef(c);
 }
 
-/* O miolo do processamento de dados: com op e s constantes (os tratadores especializados abaixo) o compilador dobra o switch inteiro. */
-static inline __attribute__((always_inline)) void dp_do(Cpu *c, uint32_t insn, int op, bool s, uint32_t a, uint32_t b, bool carry) {
-  int rd_ = BITS(insn, 15, 12);
+/* O miolo do processamento de dados: com op e s constantes (os tratadores de arm11_fast.inc) o compilador dobra o switch inteiro. */
+static inline __attribute__((always_inline)) bool dp_calc(uint32_t *fl, int op, bool s, uint32_t a, uint32_t b, bool carry, uint32_t *out) {
   uint32_t r = 0;
   bool logical = false, write = true;
-  uint32_t cin = (c->cpsr & FC) ? 1 : 0;
+  uint32_t cin = (*fl & FC) ? 1 : 0;
   switch (op) {
   case 0: r = a & b; logical = true; break;
   case 1: r = a ^ b; logical = true; break;
-  case 2: r = sub_flags(c, a, b, 1, s); break;
-  case 3: r = sub_flags(c, b, a, 1, s); break;
-  case 4: r = add_flags(c, a, b, 0, s); break;
-  case 5: r = add_flags(c, a, b, cin, s); break;
-  case 6: r = sub_flags(c, a, b, cin, s); break;
-  case 7: r = sub_flags(c, b, a, cin, s); break;
+  case 2: r = sub_fl(fl, a, b, 1, s); break;
+  case 3: r = sub_fl(fl, b, a, 1, s); break;
+  case 4: r = add_fl(fl, a, b, 0, s); break;
+  case 5: r = add_fl(fl, a, b, cin, s); break;
+  case 6: r = sub_fl(fl, a, b, cin, s); break;
+  case 7: r = sub_fl(fl, b, a, cin, s); break;
   case 8: r = a & b; logical = true; write = false; break;
   case 9: r = a ^ b; logical = true; write = false; break;
-  case 10: sub_flags(c, a, b, 1, true); write = false; break;
-  case 11: add_flags(c, a, b, 0, true); write = false; break;
+  case 10: sub_fl(fl, a, b, 1, true); write = false; break;
+  case 11: add_fl(fl, a, b, 0, true); write = false; break;
   case 12: r = a | b; logical = true; break;
   case 13: r = b; logical = true; break;
   case 14: r = a & ~b; logical = true; break;
   default: r = ~b; logical = true; break;
   }
-  if (logical && s) { set_nz(c, r); c->cpsr = (c->cpsr & ~FC) | (carry ? FC : 0); }
-  if (write) { if (rd_ == 15) c->r[15] = r & ~3u; else c->r[rd_] = r; }
+  if (logical && s) *fl = (*fl & ~(FN | FZ | FC)) | (r & FN) | (r == 0 ? FZ : 0) | (carry ? FC : 0);
+  *out = r;
+  return write; /* TST, TEQ, CMP e CMN só mudam as flags */
 }
 
 static void arm_dp(Cpu *c, uint32_t insn, bool imm) {
@@ -462,7 +468,8 @@ static void arm_dp(Cpu *c, uint32_t insn, bool imm) {
       b = shift_imm(c, rd(c, rm), type, BITS(insn, 11, 7), &carry);
     }
   }
-  dp_do(c, insn, op, s, a, b, carry);
+  uint32_t r, rd_ = BITS(insn, 15, 12);
+  if (dp_calc(&c->cpsr, op, s, a, b, carry, &r)) c->r[rd_] = rd_ == 15 ? r & ~3u : r;
 }
 
 static void arm_mul(Cpu *c, uint32_t insn) { /* multiplicações de 32 e 64 bits e UMAAL */
@@ -607,99 +614,6 @@ static void arm_step(Cpu *c, uint32_t insn) {
     if (BITS(insn, 11, 8) == 10 || BITS(insn, 11, 8) == 11) { vfp_exec(c, insn); return; }
     undef(c);
     return;
-  }
-}
-
-/* ---- despacho por tabela: 4096 entradas indexadas por (bits 27:20, bits 7:4). As classes quentes têm tratadores especializados (op, S, tipo de
- * deslocamento, P/U/B/L constantes: o compilador dobra o que sobra, e cada instrução custa uma chamada indireta); o resto cai em arm_step,
- * que decide pelos demais bits. A tabela só usa os bits que o índice já fixa: o que depende de outros bits (SWP, LDREX, mídia, VFP) fica no arm_step. ---- */
-typedef void (*ArmFn)(Cpu *c, uint32_t insn);
-static ArmFn ARMTAB[4096];
-
-static void arm_generic(Cpu *c, uint32_t insn) { arm_step(c, insn); }
-static void arm_ldm_fn(Cpu *c, uint32_t insn) { exec_ldm(c, insn); }
-static void arm_mul_fn(Cpu *c, uint32_t insn) { arm_mul(c, insn); }
-static void arm_extra_fn(Cpu *c, uint32_t insn) { arm_extra_ldst(c, insn); }
-static void arm_b_fn(Cpu *c, uint32_t insn) { int32_t off = (int32_t)(insn << 8) >> 6; c->r[15] = c->r[15] + 4 + off; }
-static void arm_bl_fn(Cpu *c, uint32_t insn) { int32_t off = (int32_t)(insn << 8) >> 6; c->r[14] = c->r[15]; c->r[15] = c->r[15] + 4 + off; }
-
-#define DP_IMM_FN(OP, S) \
-  static void dpi_##OP##_##S(Cpu *c, uint32_t insn) { \
-    unsigned rot = (insn >> 8) & 15; \
-    uint32_t b = ror32(insn & 0xFF, 2 * rot); \
-    bool carry = rot ? (b >> 31) != 0 : (c->cpsr & FC) != 0; \
-    dp_do(c, insn, OP, S, rd(c, (insn >> 16) & 15), b, carry); \
-  }
-#define DP_REG_FN(OP, S, T) \
-  static void dpr_##OP##_##S##_##T(Cpu *c, uint32_t insn) { \
-    bool carry = (c->cpsr & FC) != 0; \
-    uint32_t b = shift_imm(c, rd(c, insn & 15), T, (insn >> 7) & 31, &carry); \
-    dp_do(c, insn, OP, S, rd(c, (insn >> 16) & 15), b, carry); \
-  }
-#define DP_ALL(OP, S) DP_IMM_FN(OP, S) DP_REG_FN(OP, S, 0) DP_REG_FN(OP, S, 1) DP_REG_FN(OP, S, 2) DP_REG_FN(OP, S, 3)
-#define DP_OP(OP) DP_ALL(OP, 0) DP_ALL(OP, 1)
-DP_OP(0) DP_OP(1) DP_OP(2) DP_OP(3) DP_OP(4) DP_OP(5) DP_OP(6) DP_OP(7)
-DP_OP(8) DP_OP(9) DP_OP(10) DP_OP(11) DP_OP(12) DP_OP(13) DP_OP(14) DP_OP(15)
-
-#define DPI_ROW(OP) {dpi_##OP##_0, dpi_##OP##_1}
-#define DPR_ROW(OP) {{dpr_##OP##_0_0, dpr_##OP##_0_1, dpr_##OP##_0_2, dpr_##OP##_0_3}, {dpr_##OP##_1_0, dpr_##OP##_1_1, dpr_##OP##_1_2, dpr_##OP##_1_3}}
-static const ArmFn DPI[16][2] = {DPI_ROW(0), DPI_ROW(1), DPI_ROW(2), DPI_ROW(3), DPI_ROW(4), DPI_ROW(5), DPI_ROW(6), DPI_ROW(7),
-                                 DPI_ROW(8), DPI_ROW(9), DPI_ROW(10), DPI_ROW(11), DPI_ROW(12), DPI_ROW(13), DPI_ROW(14), DPI_ROW(15)};
-static const ArmFn DPR[16][2][4] = {DPR_ROW(0), DPR_ROW(1), DPR_ROW(2), DPR_ROW(3), DPR_ROW(4), DPR_ROW(5), DPR_ROW(6), DPR_ROW(7),
-                                    DPR_ROW(8), DPR_ROW(9), DPR_ROW(10), DPR_ROW(11), DPR_ROW(12), DPR_ROW(13), DPR_ROW(14), DPR_ROW(15)};
-
-/* LDR/STR/LDRB/STRB: deslocamento imediato ou por registrador, pré-indexado sem escrita de volta (LDP), e imediato pós-indexado (LDQ) */
-#define LDST_PRE_FN(I, U, B, L) \
-  static void ldp_##I##_##U##_##B##_##L(Cpu *c, uint32_t insn) { \
-    uint32_t base = rd(c, (insn >> 16) & 15), off; \
-    if (I) { bool carry = (c->cpsr & FC) != 0; off = shift_imm(c, rd(c, insn & 15), (insn >> 5) & 3, (insn >> 7) & 31, &carry); } \
-    else off = insn & 0xFFF; \
-    uint32_t addr = U ? base + off : base - off; \
-    int rt = (insn >> 12) & 15; \
-    if (L) { uint32_t v = B ? fast_rd8(c, addr) : fast_rd32(c, addr); if (rt == 15) branch_ex(c, v); else c->r[rt] = v; c->budget -= 1; } \
-    else { uint32_t v = rd(c, rt) + (rt == 15 ? 4 : 0); if (B) fast_wr8(c, addr, (uint8_t)v); else fast_wr32(c, addr, v); } \
-  }
-#define LDST_POST_FN(U, B, L) \
-  static void ldq_##U##_##B##_##L(Cpu *c, uint32_t insn) { \
-    int rn = (insn >> 16) & 15, rt = (insn >> 12) & 15; \
-    uint32_t base = rd(c, rn), off = insn & 0xFFF, ea = U ? base + off : base - off; \
-    if (L) { uint32_t v = B ? fast_rd8(c, base) : fast_rd32(c, base); c->r[rn] = ea; if (rt == 15) branch_ex(c, v); else c->r[rt] = v; c->budget -= 1; } \
-    else { uint32_t v = rd(c, rt) + (rt == 15 ? 4 : 0); if (B) fast_wr8(c, base, (uint8_t)v); else fast_wr32(c, base, v); c->r[rn] = ea; } \
-  }
-#define LDST_PRE_IU(I, U) LDST_PRE_FN(I, U, 0, 0) LDST_PRE_FN(I, U, 0, 1) LDST_PRE_FN(I, U, 1, 0) LDST_PRE_FN(I, U, 1, 1)
-LDST_PRE_IU(0, 0) LDST_PRE_IU(0, 1) LDST_PRE_IU(1, 0) LDST_PRE_IU(1, 1)
-#define LDST_POST_U(U) LDST_POST_FN(U, 0, 0) LDST_POST_FN(U, 0, 1) LDST_POST_FN(U, 1, 0) LDST_POST_FN(U, 1, 1)
-LDST_POST_U(0) LDST_POST_U(1)
-
-#define LP4(I, U) {{ldp_##I##_##U##_0_0, ldp_##I##_##U##_0_1}, {ldp_##I##_##U##_1_0, ldp_##I##_##U##_1_1}}
-static const ArmFn LDP[2][2][2][2] = {{LP4(0, 0), LP4(0, 1)}, {LP4(1, 0), LP4(1, 1)}};
-#define LQ2(U) {{ldq_##U##_0_0, ldq_##U##_0_1}, {ldq_##U##_1_0, ldq_##U##_1_1}}
-static const ArmFn LDQ[2][2][2] = {LQ2(0), LQ2(1)};
-
-static void arm_table_init(void) {
-  for (int i = 0; i < 4096; i++) ARMTAB[i] = arm_generic;
-  for (int hi = 0; hi < 256; hi++) {
-    int top = hi >> 5, op = (hi >> 1) & 15, s = hi & 1;
-    bool misc = op >= 8 && op <= 11 && !s; /* TST..CMN sem S: MRS, MSR, BX, CLZ, QADD, SMLAxy... (arm_step) */
-    for (int lo = 0; lo < 16; lo++) {
-      ArmFn f = arm_generic;
-      if (top == 1) {
-        if (!misc) f = DPI[op][s];
-      } else if (top == 0) {
-        if ((lo & 9) == 9) {
-          if (lo == 9) { if (hi <= 0x04 || (hi >= 0x08 && hi <= 0x0F)) f = arm_mul_fn; } /* MUL, MLA, UMAAL e as de 64 bits */
-          else f = arm_extra_fn;                                                          /* LDRH, STRH, LDRSB, LDRSH, LDRD, STRD */
-        } else if (!misc && !(lo & 1)) f = DPR[op][s][(lo >> 1) & 3];                      /* deslocamento imediato */
-      } else if (top == 2 || top == 3) {
-        int I = top & 1, P = (hi >> 4) & 1, U = (hi >> 3) & 1, B = (hi >> 2) & 1, W = (hi >> 1) & 1, L = hi & 1;
-        if (!(I && (lo & 1))) { /* com I e o bit 4 ligados é instrução de mídia */
-          if (P && !W) f = LDP[I][U][B][L];
-          else if (!P && !W && !I) f = LDQ[U][B][L];
-        }
-      } else if (top == 4) f = arm_ldm_fn;
-      else if (top == 5) f = (hi & 0x10) ? arm_bl_fn : arm_b_fn;
-      ARMTAB[(hi << 4) | lo] = f;
-    }
   }
 }
 
@@ -898,13 +812,15 @@ static void thumb_step(Cpu *c, uint32_t pc, uint32_t h) {
   }
 }
 
-void cpu_run(Cpu *c, int64_t cycles) {
+/* O interpretador simples: busca, decodifica e executa uma instrução por volta. Roda o conjunto Thumb (so_thumb: para quando o código volta para o ARM) e é a
+ * referência dos testes do executor rápido. */
+static void run_simples(Cpu *c, bool so_thumb) {
   N3DS *n = c->sys;
-  uint64_t cnt = 0;
-  c->budget = cycles;
+  c->fva = 1;
   while (c->budget > 0) { /* falha e yield zeram o orçamento (CPU_STOP) */
     uint32_t pc = c->r[15];
     uint32_t base = pc & ~0xFFFu;
+    if (so_thumb && !(c->cpsr & FT)) break;
     if (base != c->fva) {
       const uint8_t *p = n->rpg[pc >> PAGE_BITS];
       if (!p || !(n->perm[pc >> PAGE_BITS] & PERM_X)) { c->fault = FAULT_PREFETCH; c->fault_addr = pc; c->fault_pc = pc; break; }
@@ -912,7 +828,6 @@ void cpu_run(Cpu *c, int64_t cycles) {
       c->fpage = p;
     }
     c->budget--;
-    cnt++;
     uint32_t o = pc & 0xFFF;
     if (c->cpsr & FT) {
       uint16_t h;
@@ -926,8 +841,10 @@ void cpu_run(Cpu *c, int64_t cycles) {
       c->r[15] = pc + 4;
       uint32_t cond = insn >> 28;
       if (cond == 15) arm_uncond(c, insn);
-      else if (cond == 14 || (CONDM[cond] >> (c->cpsr >> 28)) & 1) ARMTAB[((insn >> 16) & 0xFF0) | ((insn >> 4) & 15)](c, insn);
+      else if ((CONDM[cond] >> (c->cpsr >> 28)) & 1) arm_step(c, insn);
     }
   }
-  c->instr += cnt;
 }
+void cpu_run_simples(Cpu *c, int64_t cycles) { c->budget = cycles; run_simples(c, false); }
+
+#include "arm11_fast.inc"

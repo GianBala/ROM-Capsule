@@ -11,18 +11,22 @@ bool n3ds_mem_init(N3DS *n) {
   n->rpg = calloc(NPAGES, sizeof *n->rpg);
   n->wpg = calloc(NPAGES, sizeof *n->wpg);
   n->hpg = calloc(NPAGES, sizeof *n->hpg);
+  n->dpg = calloc(NPAGES, sizeof *n->dpg);
   n->perm = calloc(NPAGES, 1);
   n->fcram = calloc(FCRAM_SIZE, 1);
   n->vram = calloc(VRAM_SIZE, 1);
   n->dspram = calloc(DSPRAM_SIZE, 1);
   n->fc_used = calloc(FCRAM_SIZE / PAGE_SIZE, 1);
   n->kmem = calloc(KMEM_SIZE, 1);
-  if (!n->rpg || !n->wpg || !n->hpg || !n->perm || !n->fcram || !n->vram || !n->dspram || !n->fc_used || !n->kmem) { n3ds_mem_free(n); return false; }
+  if (!n->rpg || !n->wpg || !n->hpg || !n->dpg || !n->perm || !n->fcram || !n->vram || !n->dspram || !n->fc_used || !n->kmem) { n3ds_mem_free(n); return false; }
   n->app_region_size = 64u << 20;
+  n->linear_base = VA_LINEAR;
   return true;
 }
 
 void n3ds_mem_free(N3DS *n) {
+  if (n->dpg) for (uint32_t i = 0; i < NPAGES; i++) free(n->dpg[i]);
+  free(n->dpg); n->dpg = NULL;
   free(n->rpg); free(n->wpg); free(n->hpg); free(n->perm); free(n->fcram); free(n->vram); free(n->dspram); free(n->fc_used); free(n->kmem);
   n->rpg = n->wpg = n->hpg = NULL; n->perm = n->fcram = n->vram = n->dspram = n->fc_used = n->kmem = NULL;
 }
@@ -74,6 +78,7 @@ void mem_map(N3DS *n, uint32_t va, uint8_t *host, uint32_t len, int perm) {
   uint32_t pages = (len + PAGE_SIZE - 1) >> PAGE_BITS, first = va >> PAGE_BITS;
   for (uint32_t i = 0; i < pages && first + i < NPAGES; i++) {
     uint8_t *h = host + (size_t)i * PAGE_SIZE;
+    if (n->dpg[first + i]) code_drop(n, first + i);
     n->rpg[first + i] = (perm & (PERM_R | PERM_X)) ? h : NULL;
     n->wpg[first + i] = (perm & PERM_W) ? h : NULL;
     n->hpg[first + i] = h;
@@ -83,7 +88,7 @@ void mem_map(N3DS *n, uint32_t va, uint8_t *host, uint32_t len, int perm) {
 
 void mem_unmap(N3DS *n, uint32_t va, uint32_t len) {
   uint32_t pages = (len + PAGE_SIZE - 1) >> PAGE_BITS, first = va >> PAGE_BITS;
-  for (uint32_t i = 0; i < pages && first + i < NPAGES; i++) { n->rpg[first + i] = n->wpg[first + i] = n->hpg[first + i] = NULL; n->perm[first + i] = 0; }
+  for (uint32_t i = 0; i < pages && first + i < NPAGES; i++) { if (n->dpg[first + i]) code_drop(n, first + i); n->rpg[first + i] = n->wpg[first + i] = n->hpg[first + i] = NULL; n->perm[first + i] = 0; }
 }
 
 bool mem_is_mapped(const N3DS *n, uint32_t va) { return n->perm[va >> PAGE_BITS] & MAPPED; }
@@ -123,8 +128,13 @@ uint8_t mem_rd8(Cpu *c, uint32_t a) {
   if (!p) { fault(c, FAULT_DATA, a); return 0; }
   return p[a & 0xFFF];
 }
+/* a página que a CPU pode escrever: a da tabela rápida, ou a que saiu dela por ter código decodificado (arm11_fast.inc) */
+static uint8_t *wr_page(N3DS *n, uint32_t a) {
+  uint32_t pg = a >> PAGE_BITS;
+  return n->wpg[pg] ? n->wpg[pg] : n->dpg[pg] && (n->perm[pg] & PERM_W) ? n->hpg[pg] : NULL;
+}
 void mem_wr8(Cpu *c, uint32_t a, uint8_t v) {
-  uint8_t *p = c->sys->wpg[a >> PAGE_BITS];
+  uint8_t *p = wr_page(c->sys, a);
   if (!p && g_nwh) {
     p = watch_host(a);
     for (int r = 0; p && r < g_nwr; r++) if (a >= g_wr[r].lo && a < g_wr[r].hi) {
@@ -135,6 +145,7 @@ void mem_wr8(Cpu *c, uint32_t a, uint8_t v) {
   }
   if (!p) { fault(c, FAULT_DATA, a); return; }
   p[a & 0xFFF] = v;
+  if (c->sys->dpg[a >> PAGE_BITS]) code_written(c->sys, a, 1);
 }
 
 /* Acessos que cruzam a página (ou caem em página sem acesso): byte a byte. O ARMv6 do 3DS aceita acesso desalinhado em LDR/STR/LDRH/STRH. */
@@ -146,12 +157,12 @@ uint32_t mem_rd32_slow(Cpu *c, uint32_t a) {
 uint16_t mem_rd16_slow(Cpu *c, uint32_t a) { return (uint16_t)(mem_rd8(c, a) | (mem_rd8(c, a + 1) << 8)); }
 void mem_wr32_slow(Cpu *c, uint32_t a, uint32_t v) {
   for (int i = 0; i < 4; i++) {
-    if (!c->sys->wpg[(a + i) >> PAGE_BITS] && !(g_nwh && watch_host(a + i))) { fault(c, FAULT_DATA, a + i); return; } /* nada é gravado se um dos bytes não pode */
+    if (!wr_page(c->sys, a + i) && !(g_nwh && watch_host(a + i))) { fault(c, FAULT_DATA, a + i); return; } /* nada é gravado se um dos bytes não pode */
   }
   for (int i = 0; i < 4; i++) mem_wr8(c, a + i, (uint8_t)(v >> (8 * i)));
 }
 void mem_wr16_slow(Cpu *c, uint32_t a, uint16_t v) {
-  if ((!c->sys->wpg[a >> PAGE_BITS] && !(g_nwh && watch_host(a))) || (!c->sys->wpg[(a + 1) >> PAGE_BITS] && !(g_nwh && watch_host(a + 1)))) { fault(c, FAULT_DATA, a); return; }
+  if ((!wr_page(c->sys, a) && !(g_nwh && watch_host(a))) || (!wr_page(c->sys, a + 1) && !(g_nwh && watch_host(a + 1)))) { fault(c, FAULT_DATA, a); return; }
   mem_wr8(c, a, (uint8_t)v);
   mem_wr8(c, a + 1, (uint8_t)(v >> 8));
 }
@@ -185,6 +196,7 @@ bool sys_write(N3DS *n, uint32_t va, const void *src, uint32_t len) {
       fputc(10, stderr);
     }
     memcpy(p + (va & 0xFFF), s, k);
+    if (n->dpg[va >> PAGE_BITS]) code_written(n, va, k);
     s += k; va += k; len -= k;
   }
   return true;

@@ -193,6 +193,21 @@ void sandbox(const std::string &root) {
 
 double clock_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
+// um CreateProcess de mentira: demora g_fake_ms e abre (ou recusa) um programa que sai na hora
+static std::atomic<int> g_fake_ms{0}, g_fake_calls{0};
+static std::atomic<bool> g_fake_fail{false};
+static std::string g_fake_exe, g_fake_args, g_fake_path;
+static PknProc *fake_open(const char *exe, const char *const *args, const char *workdir, char *err, size_t errn) {
+  g_fake_calls++;
+  g_fake_path = exe;
+  g_fake_args.clear();
+  for (; args && *args; args++) g_fake_args += (g_fake_args.empty() ? "" : " ") + std::string(*args);
+  std::this_thread::sleep_for(std::chrono::milliseconds((int)g_fake_ms));
+  if (g_fake_fail) { snprintf(err, errn, "recusado"); return nullptr; }
+  const char *none[] = {nullptr};
+  return pkn_spawn(g_fake_exe.c_str(), none, workdir, err, errn);
+}
+
 // roda o poll até a condição valer (ou o tempo acabar)
 bool wait_for(App &app, const std::function<bool()> &pred, double secs = 90) {
   double t0 = clock_s();
@@ -957,6 +972,10 @@ void run_shots(const std::string &root, const std::string &out) {
       g.job->with_shortcuts = true;
       g.build = Build::Building;
       shot(gx, app, view, out, "08-construindo.png");
+      g.job->verify = true;
+      g.job->step = 3;
+      g.job->prog = 91;
+      shot(gx, app, view, out, "08b-verificando.png");
       g.job->done = false;
       g.job.reset();
       g.build = Build::None;
@@ -1335,7 +1354,8 @@ void run_interaction(const std::string &root) {
       app.no_spawn = false;  // só aqui: o programa de mentira (whoami, /bin/false), nunca o jogo
       app.play(red, 2);
       app.no_spawn = true;
-      CHECK(g.proc != nullptr && minimizou == 1);
+      wait_for(app, [&] { return !app.opening(); }, 15);
+      CHECK(g.proc_profile == 2 && minimizou == 1);  // o programa de mentira pode já ter saído
       wait_for(app, [&] { return g.proc == nullptr; }, 15);
       CHECK(g.proc == nullptr && restaurou == 1);
       CHECK(g.play_msg.find("fechou com erro") != std::string::npos && g.play_msg.find("código") != std::string::npos, "msg '%s'", g.play_msg.c_str());
@@ -1343,6 +1363,54 @@ void run_interaction(const std::string &root) {
       g.built_exe = real_exe;
       g.play_msg.clear();
       app.window_hook = nullptr;
+    }
+
+    // a verificação do Windows: o Jogar não trava a interface, e a build nova é aberta uma vez no fim da criação (com um executável de mentira que demora a abrir)
+    if (exists(fake)) {
+      g_fake_exe = fake;
+      open_fn = fake_open;
+      app.no_spawn = false;
+      g_fake_ms = 700; g_fake_fail = false; g_fake_calls = 0;
+      double t0 = clock_s();
+      app.play(red, 1);
+      CHECK(clock_s() - t0 < 0.3 && app.opening() && g.opening && !g.proc, "o Jogar volta na hora, com o jogo ainda abrindo");
+      app.play(red, 3);
+      app.remove_build(red, false);
+      CHECK(g.built && !app.can_build(g), "abrindo: não se remove nem se recria a build");
+      ui.run(3);
+      wait_for(app, [&] { return !app.opening(); }, 15);
+      CHECK(g_fake_calls == 1 && !g.opening && g.proc_profile == 1 && g.play_msg != "recusado", "um clique, uma janela (%d)", (int)g_fake_calls);
+      wait_for(app, [&] { return g.proc == nullptr; }, 15);
+      g_fake_ms = 0; g_fake_fail = true;
+      app.play(red, 1);
+      wait_for(app, [&] { return !app.opening(); }, 15);
+      CHECK(g.play_msg == "recusado", "o erro ao abrir aparece no painel: [%s]", g.play_msg.c_str());
+      g.play_msg.clear();
+#ifdef _WIN32
+      g_fake_fail = false; g_fake_ms = 700; g_fake_calls = 0;
+      int passo = 0;
+      CHECK(app.request_build(red) == App::Req::Started);
+      wait_for(app, [&] { if (g.job) passo = std::max(passo, (int)g.job->step); return g.job && g.job->step == 3; }, 60);
+      ui.run(2);
+      CHECK(tracked("Pular", nullptr) && !tracked("Cancelar", nullptr), "na verificação o botão é Pular");
+      wait_for(app, [&] { return g.build != Build::Building; }, 60);
+      CHECK(g.build == Build::Ready && g_fake_calls == 1 && g_fake_args == "--integrate" && g_fake_path == g.built_exe && exists(g.lnk_game), "a build nova é aberta uma vez, só com --integrate (%d, [%s])", (int)g_fake_calls, g_fake_args.c_str());
+      g_fake_ms = 4000; g_fake_calls = 0;
+      CHECK(app.request_build(red) == App::Req::Started);
+      wait_for(app, [&] { return g.job && g.job->step == 3; }, 60);
+      ui.run(2);
+      t0 = clock_s();
+      ui.click_on("Pular");
+      wait_for(app, [&] { return g.build != Build::Building; }, 60);
+      CHECK(clock_s() - t0 < 2.5 && g.build == Build::Ready && exists(g.built_exe) && exists(g.lnk_game), "Pular não espera, e a build fica pronta (%.1f s)", clock_s() - t0);
+      g_fake_ms = 0; g_fake_fail = true;
+      CHECK(app.request_build(red) == App::Req::Started);
+      wait_for(app, [&] { return g.build != Build::Building; }, 60);
+      CHECK(g.build == Build::Ready && app.toast_text.find("recusado") != std::string::npos, "o Windows recusou o executável: a build fica pronta, com o aviso [%s]", app.toast_text.c_str());
+#endif
+      app.no_spawn = true;
+      open_fn = pkn_spawn;
+      ui.run(3);
     }
 
     // Remover…: abre o diálogo; Esc cancela; "Remover" apaga a build (o botão fica no fim da configuração: rola até lá)

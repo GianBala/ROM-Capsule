@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -129,6 +131,49 @@ static int build_progress(void *u, uint64_t done, uint64_t total) {
   return j->cancel ? 1 : 0;
 }
 
+OpenFn open_fn = pkn_spawn;
+
+void OpenJob::start(const std::shared_ptr<OpenJob> &j) {
+  std::thread([j] {
+    for (const Item &it : j->items) {
+      std::vector<const char *> av;
+      for (const auto &s : it.args) av.push_back(s.c_str());
+      av.push_back(nullptr);
+      char e[400] = "";
+      PknProc *p = open_fn(it.exe.c_str(), av.data(), path_dir(it.exe).c_str(), e, sizeof e);
+      std::lock_guard<std::mutex> l(j->m);
+      if (j->dropped) { if (p) { pkn_proc_kill(p); pkn_proc_close(p); } break; }
+      if (!p) { j->err = *e ? e : "?"; break; }
+      j->procs.push_back(p);
+    }
+    j->done = true;
+  }).detach();
+}
+
+void OpenJob::discard() {
+  std::lock_guard<std::mutex> l(m);
+  dropped = true;
+  for (PknProc *p : procs) { pkn_proc_kill(p); pkn_proc_close(p); }
+  procs.clear();
+}
+
+// Abre o executável recém-criado com --integrate (o motor só refaz o atalho ao lado dele e sai, sem janela e sem tocar em saves): é ao abrir que o antivírus o verifica, e o resultado vale
+// para as aberturas seguintes. A barra anda sem chegar ao fim, porque o Windows não diz quanto falta.
+static void verify_build(BuildJob *j) {
+  using clk = std::chrono::steady_clock;
+  auto o = std::make_shared<OpenJob>();
+  o->items.push_back({j->gi, 0, j->exe, {"--integrate"}});
+  auto t0 = clk::now();
+  auto secs = [&] { return std::chrono::duration<double>(clk::now() - t0).count(); };
+  auto wait = [&] { j->prog = 88.f + 7.f * (float)(1.0 - exp(-secs() / 8.0)); std::this_thread::sleep_for(std::chrono::milliseconds(20)); };
+  OpenJob::start(o);
+  while (!o->done && !j->skip && !j->cancel) wait();
+  if (o->done && !o->err.empty()) j->verify_warn = o->err;
+  double aberto = secs();
+  while (o->done && o->procs.size() && !j->skip && !j->cancel && secs() - aberto < 10 && !pkn_proc_wait(o->procs[0], 0, nullptr)) wait();  // sai sozinho em instantes
+  o->discard();
+}
+
 static void build_main(BuildJob *j) {
   char err[600] = "";
   std::string stub = j->exe + ".motor";
@@ -175,8 +220,13 @@ static void build_main(BuildJob *j) {
       (j->portable && strcmp(info.data_dir, ".") != 0))
     return fail(T("A conferência do executável falhou: o arquivo gravado não bate com o esperado. ", "The executable check failed: the file written does not match what was expected. ") + std::string(err));
 
-  {  // os atalhos: o da pasta do jogo (sempre) e, se pedidos, o da área de trabalho e o do menu
+  if (j->verify) {
     j->step = 3;
+    verify_build(j);
+  }
+
+  {  // os atalhos: o da pasta do jogo (sempre) e, se pedidos, o da área de trabalho e o do menu
+    j->step = 4;
     j->prog = 95;
     std::string e;
     if (!create_shortcut(j->pg, j->assets, j->exe, PKN_SC_FOLDER, j->lnk_game, e)) j->shortcut_warn = e;
@@ -193,6 +243,10 @@ static void build_main(BuildJob *j) {
 App::App() {}
 
 App::~App() {
+  window_hook = nullptr;  // a janela está saindo
+  changed = nullptr;
+  while (open_job && !open_job->done) std::this_thread::sleep_for(std::chrono::milliseconds(10));  // o Jogar já foi pedido: o jogo abre mesmo com o launcher fechando
+  if (open_job) apply_open();
   for (auto &g : games) {
     g.val.reset();
     g.job.reset();  // cancela e espera
@@ -658,7 +712,7 @@ void App::set_shortcut(int gi, bool menu, bool on) {
 }
 
 bool App::can_build(const Game &g) const {
-  return stubs_ok && !g.g->soon && g.has_rom && !g.val && verdict_ok(g.rom.verdict) && !path_blocks(g) && g.build != Build::Building && !g.exe_path.empty();
+  return stubs_ok && !g.g->soon && g.has_rom && !g.val && verdict_ok(g.rom.verdict) && !path_blocks(g) && g.build != Build::Building && !g.opening && !g.exe_path.empty();
 }
 
 bool App::migration_conflicts(const Game &g) const {
@@ -723,6 +777,9 @@ void App::start_build(int gi, PknMigratePolicy pol) {
   j->menu = g.menu;
   j->with_shortcuts = true;  // o atalho da pasta do jogo sempre se cria
   j->need = need_bytes(g);
+#ifdef _WIN32
+  j->verify = !no_spawn;
+#endif
   g.err.clear();
   g.play_msg.clear();
   g.build = Build::Building;
@@ -734,7 +791,9 @@ void App::start_build(int gi, PknMigratePolicy pol) {
 
 void App::cancel_build(int gi) {
   Game &g = games[(size_t)gi];
-  if (g.job) g.job->cancel = true;
+  if (!g.job) return;
+  if (g.job->step >= 3) g.job->skip = true;  // a build já está pronta: só não espera a verificação do Windows
+  else g.job->cancel = true;
 }
 
 void App::apply_build(Game &g) {
@@ -775,7 +834,8 @@ void App::apply_build(Game &g) {
   recompute(g);
   refresh_profiles(g);
   save_state();
-  toast(T("Build pronta: ", "Build ready: ") + std::string(g.g->name) + "." + (j->shortcut_warn.empty() ? "" : T(" Mas não foi possível criar o atalho: ", " But the shortcut could not be created: ") + j->shortcut_warn));
+  toast(T("Build pronta: ", "Build ready: ") + std::string(g.g->name) + "." + (j->shortcut_warn.empty() ? "" : T(" Mas não foi possível criar o atalho: ", " But the shortcut could not be created: ") + j->shortcut_warn) +
+        (j->verify_warn.empty() ? "" : T(" Mas o Windows não deixou abrir o jogo: ", " But Windows did not let the game open: ") + j->verify_warn));
 }
 
 void App::set_profile(int gi, int p) {
@@ -1045,6 +1105,7 @@ void App::play_group(int gi, int profile) {
     refresh_profiles(b);
     if (b.prof[x.second - 1].open) { g.play_msg = b.short_name + T(" já está aberto no perfil ", " is already open in profile ") + std::to_string(x.second) + T(": feche-o ou escolha outro perfil.", ": close it or choose another profile."); return; }
   }
+  if (open_job) return;
   g.play_msg.clear();
   cart_taken.clear();
   grouping = true;
@@ -1059,14 +1120,16 @@ void App::play_group(int gi, int profile) {
   group_pos = -1;
   group_n = 0;
   cart_taken.clear();
+  if (g.play_msg.empty()) start_open();
+  else open_next.reset();  // uma das janelas não pode abrir: nenhuma abre
 }
 
-void App::play(int gi, int profile) { launch(gi, profile, false); }
-void App::play_receive(int gi, int profile) { launch(gi, profile, true); }
+void App::play(int gi, int profile) { launch(gi, profile, false); start_open(); }
+void App::play_receive(int gi, int profile) { launch(gi, profile, true); start_open(); }
 
 void App::launch(int gi, int profile, bool receive, bool link) {
   Game &g = games[(size_t)gi];
-  if (!g.built || g.build != Build::Ready) return;
+  if (!g.built || g.build != Build::Ready || open_job) return;
   refresh_profiles(g);
   if (g.prof[profile - 1].open) { g.play_msg = T("O perfil ", "Profile ") + std::to_string(profile) + T(" já está aberto em outra janela.", " is already open in another window."); return; }
   std::vector<std::string> args;
@@ -1080,21 +1143,44 @@ void App::launch(int gi, int profile, bool receive, bool link) {
   }
   last_note = note;
   if (no_spawn) { play_calls++; last_args = args; group_log.push_back(args); g.play_msg.clear(); if (!grouping) g.profile = profile; if (!note.empty()) toast(note, 9.0); return; }
-  std::vector<const char *> av;
-  for (const auto &s : args) av.push_back(s.c_str());
-  av.push_back(nullptr);
-  char e[400] = "";
-  PknProc *p = pkn_spawn(g.built_exe.c_str(), av.data(), path_dir(g.built_exe).c_str(), e, sizeof e);
-  if (!p) { g.play_msg = e; return; }
-  if (g.proc) g.extras.push_back(g.proc);  // o mesmo jogo abre de novo (outro perfil, no grupo): a anterior continua sendo acompanhada
-  g.proc = p;
-  g.proc_start = now;
-  g.proc_profile = profile;
+  if (!open_next) open_next = std::make_shared<OpenJob>();
+  open_next->items.push_back({gi, profile, g.built_exe, args});
+  if (!note.empty()) open_next->note = note;
   g.play_msg.clear();
   if (!grouping) g.profile = profile;  // no grupo cada jogo mantém o perfil escolhido nele; só o Jogar comum lembra o que abriu
+}
+
+// As janelas que launch preparou abrem numa thread, uma depois da outra; poll recebe o resultado.
+void App::start_open() {
+  if (!open_next) return;
+  open_job = std::move(open_next);
+  open_next.reset();
+  open_job->t0 = now;
+  for (const auto &it : open_job->items) games[(size_t)it.gi].opening = true;
   save_state();
-  if (!note.empty()) toast(note, 9.0);  // só depois de a janela abrir: o aviso diz que ela abriu sem o cartucho
-  if (minimize_on_play && window_hook) window_hook(true);
+  OpenJob::start(open_job);
+  if (changed) changed();
+}
+
+void App::apply_open() {
+  std::shared_ptr<OpenJob> j = std::move(open_job);
+  open_job.reset();
+  for (const auto &it : j->items) games[(size_t)it.gi].opening = false;
+  for (size_t i = 0; i < j->procs.size(); i++) {
+    Game &g = games[(size_t)j->items[i].gi];
+    if (g.proc) g.extras.push_back(g.proc);  // o mesmo jogo abre de novo (outro perfil, no grupo): a anterior continua sendo acompanhada
+    g.proc = j->procs[i];
+    g.proc_start = now;
+    g.proc_profile = j->items[i].profile;
+    g.prof_time = -100;
+  }
+  if (!j->err.empty()) {
+    games[(size_t)j->items[j->procs.size()].gi].play_msg = j->err;
+    games[(size_t)j->items[0].gi].play_msg = j->err;  // no grupo, o motivo aparece no jogo em que se clicou
+  }
+  if (!j->note.empty() && !j->procs.empty()) toast(j->note, 9.0);  // só depois de a janela abrir: o aviso diz que ela abriu sem o cartucho
+  if (!j->procs.empty() && minimize_on_play && window_hook) window_hook(true);
+  if (changed) changed();
 }
 
 void App::tick_proc(Game &g) {
@@ -1148,7 +1234,7 @@ bool App::game_folder_separate(int gi) const {
 
 void App::remove_build(int gi, bool also_saves) {
   Game &g = games[(size_t)gi];
-  if (!g.built || g.build == Build::Building) return;
+  if (!g.built || g.build == Build::Building || g.opening) return;
   refresh_profiles(g);
   for (int p = 0; p < 4; p++)
     if (g.prof[p].open) { toast(T("O jogo está aberto (perfil ", "The game is open (profile ") + std::to_string(p + 1) + T("). Feche-o para remover.", "). Close it to remove.")); return; }
@@ -1197,6 +1283,7 @@ void App::remove_build(int gi, bool also_saves) {
 
 void App::poll(double t) {
   now = t;
+  if (open_job && open_job->done) apply_open();
   for (auto &g : games) {
     if (g.val && g.val->done) apply_val(g);
     if (g.job && g.job->done) apply_build(g);

@@ -4,6 +4,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -24,12 +25,34 @@ struct ValJob {
   ~ValJob() { cancel = true; if (th.joinable()) th.join(); }
 };
 
-// criar a build numa thread: motor, ROM, conferência, atalhos
+// abrir um ou mais executáveis, em ordem, fora da thread da interface: na primeira abertura o antivírus do Windows verifica o arquivo inteiro antes de deixá-lo rodar (10 a 15 s num
+// jogo de 3DS, medido em 23/12/2026), e o CreateProcess só volta depois disso. A thread é solta e guarda a sua cópia do trabalho: quem não quiser esperar chama discard e segue.
+struct OpenJob {
+  struct Item { int gi = -1, profile = 0; std::string exe; std::vector<std::string> args; };
+  std::vector<Item> items;
+  std::string note;             // o aviso para mostrar depois de abrir
+  double t0 = 0;                // quando o usuário pediu
+  std::atomic<bool> done{false};
+  // saídas (valem depois de done)
+  std::vector<PknProc *> procs;  // os que abriram, na ordem de items; quem os recebe cuida deles
+  std::string err;               // o erro do primeiro que não abriu (os seguintes não são tentados)
+  static void start(const std::shared_ptr<OpenJob> &j);
+  void discard();                // ninguém quer mais o resultado: o que abriu, ou ainda vier a abrir, é encerrado
+ private:
+  std::mutex m;
+  bool dropped = false;
+};
+using OpenFn = PknProc *(*)(const char *exe, const char *const *args, const char *workdir, char *err, size_t errn);
+extern OpenFn open_fn;  // pkn_spawn; os testes põem um de mentira, demorado, no lugar
+
+// criar a build numa thread: motor, ROM, conferência, a verificação do Windows, atalhos
 struct BuildJob {
   std::thread th;
   std::atomic<bool> done{false}, cancel{false};
   std::atomic<float> prog{0};  // 0 a 100
-  std::atomic<int> step{0};    // 0 motor, 1 ROM, 2 conferindo, 3 atalhos
+  std::atomic<int> step{0};    // 0 motor, 1 ROM, 2 conferindo, 3 o Windows verificando, 4 atalhos
+  std::atomic<bool> skip{false};  // o usuário não quis esperar a verificação do Windows (a build já está pronta)
+  bool verify = false;            // abre o executável no fim, para o antivírus o verificar agora e não no primeiro Jogar
   bool with_shortcuts = false;
   // entradas (cópias: a thread não toca no Game)
   int gi = 0;
@@ -41,7 +64,7 @@ struct BuildJob {
   uint64_t need = 0;
   // saídas
   int rc = PKN_ERR;
-  std::string err, lnk_desk, lnk_menu, lnk_game, shortcut_warn;
+  std::string err, lnk_desk, lnk_menu, lnk_game, shortcut_warn, verify_warn;
   PknBuildResult res{};
   ~BuildJob() { cancel = true; if (th.joinable()) th.join(); }
 };
@@ -101,6 +124,7 @@ struct Game {
   double proc_start = 0;
   int proc_profile = 0;
   std::string play_msg;
+  bool opening = false;  // o Jogar foi pedido e o Windows ainda não deixou o programa começar
 };
 
 class App {
@@ -150,6 +174,8 @@ class App {
   bool group_conflict(const Game &g) const;                      // duas janelas abririam o mesmo perfil do mesmo jogo
   std::string group_note(const Game &g, int *kind) const;        // o que dizer do grupo escolhido (quantas janelas, o aviso de CPU, o conflito); kind como em status_chip
   void play_group(int gi, int profile);                          // abre este jogo no perfil dado e as janelas extras, cada uma no seu perfil, com o sem fio local ligado
+  bool opening() const { return open_job != nullptr; }           // há um Jogar em curso (de qualquer jogo)
+  double opening_for() const { return open_job ? now - open_job->t0 : 0; }
   bool running() const;                                          // há alguma janela de jogo aberta por este launcher
   std::vector<std::vector<std::string>> group_log;               // os argumentos de cada abertura (o autoteste, com no_spawn, confere por aqui)
   void play_receive(int gi, int profile);                        // abre o jogo para ENVIAR Pokémon pelo Poké Transfer (no Download Play ele é o receptor: --link --receber-download)
@@ -202,6 +228,9 @@ class App {
   void apply_val(Game &g);
   void apply_build(Game &g);
   void tick_proc(Game &g);
+  void start_open();
+  void apply_open();
+  std::shared_ptr<OpenJob> open_job, open_next;  // o que está abrindo; o que launch está montando
   void launch(int gi, int profile, bool receive, bool link = false);
   void load_trailer(Game &g);
   bool make_shortcut(const Game &g, bool menu, std::string &out, std::string &err) const;

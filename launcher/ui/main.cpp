@@ -121,6 +121,7 @@ int main(int argc, char **argv) {
     if (max_frames && ++nframes >= max_frames) running = false;
   }
   app.save_state();
+  if (app.opening()) SDL_HideWindow(win);  // o App espera o jogo pedido abrir antes de sair
   }
   ImGui_ImplSDLRenderer3_Shutdown();
   ImGui_ImplSDL3_Shutdown();

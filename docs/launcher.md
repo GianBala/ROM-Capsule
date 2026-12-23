@@ -15,6 +15,10 @@ O launcher é o programa com janela que transforma a sua ROM num executável ind
    pastas na nuvem). "Explorar arquivos" abre a pasta dos saves e das configurações. No caminho padrão o executável fica em outra pasta, e então aparece também "Abrir a pasta do executável"; na pasta escolhida é tudo uma pasta só, e o primeiro botão já a abre.
 4. **Passo 3, atalhos:** área de trabalho e menu, se quiser.
 5. **Criar build**, depois **Jogar** no perfil escolhido (1 a 4; as teclas 1 a 4 também valem). Um perfil aberto numa janela fica desabilitado.
+   No Windows, a criação tem a etapa **Verificação do Windows**: o antivírus verifica o `.exe` inteiro na primeira vez que ele é aberto, e num jogo de 3DS isso leva de 10 a 16 s (medido em 23/12/2026; menos
+   de 1 s nos outros). O launcher abre a build nova uma vez, com `--integrate` (o motor só refaz o atalho ao lado e sai, sem janela e sem tocar em saves), e o primeiro Jogar já abre em 0,2 s. **Pular** deixa a
+   espera para o primeiro Jogar. O **Jogar** abre o jogo fora da thread da interface: se o Windows demorar, o painel mostra "Abrindo…" e o launcher não trava. Não medimos se o antivírus repete a verificação
+   depois de reiniciar o computador ou de se atualizar.
 6. **Com a build pronta o painel muda.** Os passos numerados 1 a 3 valem enquanto o jogo ainda não tem build (a ordem importa). Depois dela, a ROM e a pasta dos saves ficam à vista, uma linha cada ("Trocar ROM…" e "Explorar arquivos"), e o resto vira **seções que abrem e fecham**, cada uma com o resumo do que tem dentro no próprio título: **Jogar em grupo** (jogos de DS), **Pal Park e Poké Transfer** (jogos de DS de geração 4) e **Configuração do jogo** (onde guardar, atalhos, **Recriar build** e **Remover…**). Começam fechadas, e a que você abre rola sozinha até a tela. No rodapé ficam só as abas de perfil, o resumo do save e o **Jogar**; com um grupo montado aparece ao lado o botão **Em grupo · N janelas**.
 7. **Pal Park e Poké Transfer** (seção só nos cinco jogos de DS de geração 4: Diamond, Pearl, Platinum, HeartGold e SoulSilver; ver [conexao-entre-janelas.md](conexao-entre-janelas.md)):
    - **Cartucho de GBA (Pal Park):** a lista oferece "Nenhum" e os jogos de GBA que já têm build pronta (Ruby, Sapphire, Emerald, FireRed e LeafGreen); sem nenhum, o campo fica apagado. Com um escolhido, **Jogar** abre o DS com
@@ -60,7 +64,7 @@ make -j6 stubs-windows        # (ou stubs-linux) os motores dos 28 jogos
 make launcher-windows         # build/launcher/RomCapsuleLauncher.exe
 make launcher-appimage        # no contêiner de launcher/docker
 make launcher-test            # o núcleo
-make launcher-ui-test         # a interface sem janela, com ROMs sintéticas (inclusive de DS) e entrada sintética: 158 verificações, entre elas o passo 4
+make launcher-ui-test         # a interface sem janela, com ROMs sintéticas (inclusive de DS) e entrada sintética: 252 verificações no Windows, entre elas o passo 4
 make launcher-ui-shots        # as capturas de cada estado (PKN_SHOTS_LANG=en para inglês)
 ```
 

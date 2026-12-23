@@ -159,6 +159,7 @@ void View::select(int gi) {
 }
 
 bool View::animating() const {
+  if (app.opening()) return true;
   if (!app.toast_text.empty() || br.open || dragging) return true;
   for (auto &g : app.games) if (g.val || g.job || g.proc || !g.extras.empty()) return true;
   return false;
@@ -1052,7 +1053,7 @@ void View::sec_group(Game &g) {
   pb.small = true;
   pb.has_icon = true;
   pb.icon = Icon::Group;
-  pb.disabled = g.build != Build::Ready || app.group_count(g) < 2 || app.group_conflict(g);
+  pb.disabled = g.build != Build::Ready || app.group_count(g) < 2 || app.group_conflict(g) || app.opening();
   if (Btn(T("Jogar em grupo", "Play in a group"), pb)) app.play_group(gi, g.profile);
   Gap(10);
 }
@@ -1109,7 +1110,7 @@ void View::sec_connect(Game &g) {
   Gap(6);
   BtnOpt rb;
   rb.small = true;
-  rb.disabled = g.build != Build::Ready;
+  rb.disabled = g.build != Build::Ready || app.opening();
   if (Btn(T("Enviar pelo Poké Transfer", "Send via Poké Transfer"), rb)) app.play_receive(gi, g.profile);
   ImGui::SameLine(0, S(16));
   bool how = section_open(gi, SecHow);
@@ -1184,26 +1185,30 @@ void View::draw_actions(Game &g) {
   if (g.build == Build::Building) {
     BuildJob *j = g.job.get();
     bool sc = j && j->with_shortcuts;
-    const char *names[] = {T("Preparando o motor", "Preparing the engine"), T("Copiando a ROM", "Copying the ROM"), T("Conferindo o executável", "Checking the executable"), T("Criando atalhos", "Creating shortcuts")};
+    const char *names[] = {T("Preparando o motor", "Preparing the engine"), T("Copiando a ROM", "Copying the ROM"), T("Conferindo o executável", "Checking the executable"), T("Verificação do Windows", "Windows check"), T("Criando atalhos", "Creating shortcuts")};
     int step = j ? (int)j->step : 0;
     float pr = j ? (float)j->prog : 0.f;
     char head[120];
-    snprintf(head, sizeof head, "%s · %d%%", names[step], (int)pr);
+    bool vf = j && j->verify, checking = step == 3;
+    if (checking) snprintf(head, sizeof head, "%s", T("O Windows está verificando o jogo", "Windows is checking the game"));  // ele não diz quanto falta
+    else snprintf(head, sizeof head, "%s · %d%%", names[step], (int)pr);
+    const char *clab = checking ? T("Pular", "Skip") : T("Cancelar", "Cancel");
     BtnOpt cb;
-    float cw = btn_width(T("Cancelar", "Cancel"), cb);
+    float cw = btn_width(clab, cb);
     ImVec2 p = ImGui::GetCursorScreenPos();
     float rh = line_h(14) + S(10);
     text_draw(dl, g_bold, 14, ImVec2(p.x, p.y + (rh - line_h(14)) * 0.5f), t.fg, head);
     ImGui::SetCursorScreenPos(ImVec2(p.x + W - cw, p.y - S(4)));
-    if (Btn(T("Cancelar", "Cancel"), cb)) app.cancel_build(gi);
+    if (Btn(clab, cb)) app.cancel_build(gi);
     ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + rh + S(2)));
     ProgressBar(pr / 100.f);
     Gap(12);
     // as etapas, com bolinha: concluída, atual, por vir
     ImVec2 sp = ImGui::GetCursorScreenPos();
     float x = sp.x, y = sp.y, rowh = line_h(13);
-    int n = sc ? 4 : 3;
+    int n = sc ? 5 : 4;
     for (int i = 0; i < n; i++) {
+      if (i == 3 && !vf) continue;  // só no Windows
       float lw = text_w(i == step ? g_bold : g_font, 13, names[i]) + S(9 + 7);
       if (x + lw > sp.x + W && x > sp.x) { x = sp.x; y += rowh + S(6); }
       ImVec2 c(x + S(4.5f), y + rowh * 0.5f);
@@ -1214,6 +1219,7 @@ void View::draw_actions(Game &g) {
       x += lw + S(20);
     }
     ImGui::SetCursorScreenPos(ImVec2(sp.x, y + rowh));
+    if (checking) { Gap(8); Para(T("O antivírus verifica cada build nova uma vez; num jogo de 3DS leva uns 15 segundos. Se pular, a espera fica para o primeiro Jogar.", "The antivirus checks each new build once; a 3DS game takes about 15 seconds. If you skip it, the wait moves to the first Play."), 13, t.muted); }
     Gap(2);
     return;
   }
@@ -1278,13 +1284,14 @@ void View::draw_actions(Game &g) {
       snprintf(ps, sizeof ps, T("Perfil %d · save de %s", "Profile %d · save from %s"), g.profile, fmt_time(pf.mtime).c_str());
     } else snprintf(ps, sizeof ps, T("Perfil %d · jogo novo", "Profile %d · new game"), g.profile);
     BtnOpt play = jo;
+    play.disabled = app.opening();
     int ngr = app.supports_group(g) ? app.group_count(g) : 1;
     char glab[80];
     snprintf(glab, sizeof glab, T("Em grupo · %d janelas", "Group · %d windows"), ngr);
     BtnOpt gbo;
     gbo.has_icon = true;
     gbo.icon = Icon::Group;
-    gbo.disabled = app.group_conflict(g);
+    gbo.disabled = app.group_conflict(g) || app.opening();
     float gw = ngr > 1 ? btn_width(glab, gbo) : 0;
     float bh = line_h(16) + S(12) * 2 + S(2), gh = line_h(14) + S(8) * 2 + S(2);
     float btns = bw + (ngr > 1 ? gw + gap : 0);
@@ -1312,6 +1319,7 @@ void View::draw_actions(Game &g) {
         if (Btn(glab, gbo)) app.play_group(gi, g.profile);
       }
     }
+    if (g.opening && app.opening_for() > 0.7) { Gap(8); Para(T("Abrindo… O Windows ainda está verificando o jogo.", "Opening… Windows is still checking the game."), 13, t.muted); }
     if (!g.play_msg.empty()) { Gap(8); Para(g.play_msg.c_str(), 13, t.bad); }
     return;
   }

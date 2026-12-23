@@ -1,21 +1,22 @@
-/* PICA200 em software: lista de comandos, registradores, carregador de atributos, interpretador de shader de vértices, montagem de primitivas com
- * recorte, rasterização com interpolação perspectiva, texturas (todos os formatos, ETC1 incluso), os 6 combinadores de textura, teste de alfa, de
- * estêncil e de profundidade, mistura e operações lógicas. A iluminação por fragmento e a névoa ficam em pica_light.c.
+/* PICA200 em software: lista de comandos, registradores, carregador de atributos, interpretador de shader de vértices, decodificação das texturas (todos os formatos, ETC1 incluso), o
+ * estado de cada desenho, montagem de primitivas com recorte e a fila de desenhos. O que é feito a cada pixel (texturas, iluminação, combinadores, testes e mistura) fica em pica_rast.inc.
  * Mapa de registradores, formatos e instruções da documentação pública (3dbrew: GPU/Internal Registers, GPU/Shader Instruction Set); a ordem dos
  * componentes nas escritas de uniformes e a convenção de profundidade (z de recorte entre -w e 0) foram conferidas contra o que os jogos enviam. */
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "pica.h"
+#include "pica_rast.h"
+#include "pica_sh.h"
 
 
 /* ------------------------------------------------------------------ ponto flutuante de 24 e 31 bits */
 /* float para int sem o comportamento indefinido de C (NaN, infinito e valores enormes): satura em +-2^24, muito além de qualquer alvo (até 4095); NaN vira 0 */
 static inline int f2i(float v) { return v != v ? 0 : v < -16777216.0f ? -16777216 : v > 16777216.0f ? 16777216 : (int)v; }
-/* float (já somado de 0,5 para arredondar) para um canal de 8 bits, sem o comportamento indefinido de NaN e de valores fora da faixa */
-static inline uint8_t f2u8(float v) { return !(v > 0) ? 0 : v >= 255.0f ? 255 : (uint8_t)v; }
+static inline int imin(int a, int b) { return a < b ? a : b; }
+static inline int imax(int a, int b) { return a > b ? a : b; }
 
 float f24_to_f32(uint32_t v) {
   v &= 0xFFFFFF;
@@ -35,28 +36,11 @@ float f31_to_f32(uint32_t v) { /* float1.7.23 nos bits 1-31 do registrador */
   float f; memcpy(&f, &bits, 4); return f;
 }
 /* ------------------------------------------------------------------ memória física */
-/* Endereços dos registradores da GPU. Os framebuffers são físicos (VRAM em 0x18000000). Os dados (vértices, índices, texturas) chegam como o SDK dos
- * jogos os calcula: o endereço virtual da memória linear (0x14000000-0x1BFFFFFF) sem conversão; ele coincide numericamente com o começo da VRAM,
- * então só vale como linear se a página virtual existe (o endereço físico correspondente é o virtual + 0x0C000000). */
-static uint8_t *phys_raw(N3DS *n, uint32_t pa, uint32_t len) {
+/* Os registradores da GPU só guardam endereços físicos: VRAM em 0x18000000 e FCRAM em 0x20000000. Quem converte é o jogo, com o deslocamento que o kernel informa (GetProcessInfo 20). */
+static uint8_t *phys(N3DS *n, uint32_t pa, uint32_t len) {
   if (pa >= 0x18000000u && (uint64_t)pa + len <= 0x18000000u + VRAM_SIZE) return n->vram + (pa - 0x18000000u);
-  if (pa >= 0x20000000u && (uint64_t)pa - 0x20000000u + len <= FCRAM_SIZE) return n->fcram + (pa - 0x20000000u);
+  if (pa >= PA_FCRAM && (uint64_t)pa - PA_FCRAM + len <= FCRAM_SIZE) return n->fcram + (pa - PA_FCRAM);
   return NULL;
-}
-static uint8_t *phys(N3DS *n, uint32_t a, uint32_t len) { /* dados */
-  /* Os registradores da GPU guardam endereços físicos, mas o Sun e o Moon os escrevem como endereço virtual linear (o heap linear deles passa de 0x18000000 porque a região do aplicativo
-   * é maior que 64 MiB). Um endereço dentro da VRAM física (0x18000000, 6 MiB) é VRAM, mesmo que exista uma página virtual de mesmo número, quando cai FORA do heap linear do aplicativo
-   * (VA_LINEAR mais o tamanho da região): no X, com 64 MiB, a textura do cômodo está em 0x181BF880 e, lida como virtual, vinha de uma região zerada do FCRAM (o cômodo saía ~100 vezes mais escuro). */
-  if (a >= 0x18000000u && a < 0x18000000u + VRAM_SIZE) {
-    /* o Sun e o Moon usam como textura o alvo de renderização da conversa (0x18100000 e 0x18300000, em VRAM) e o heap linear deles também cobre esse número: um endereço dentro de um
-     * alvo que a GPU já usou é VRAM */
-    bool alvo = false;
-    if (n->gpu) for (int i = 0; i < n->gpu->rt_n; i++) if (a >= n->gpu->rt_lo[i] && a < n->gpu->rt_hi[i]) alvo = true;
-    if (alvo || a - VA_LINEAR >= n->app_region_size) { uint8_t *p = phys_raw(n, a, len); if (p) return p; }
-  }
-  if (n->trace_gpu && a >= 0x18000000u && a < 0x18000000u + VRAM_SIZE && mem_is_mapped(n, a)) { fprintf(stderr, "[amb] a=%08X len=%u (VRAM física ou virtual linear mapeado)", a, len); fputc(10, stderr); }
-  if (a >= 0x14000000u && a < 0x1C000000u && mem_is_mapped(n, a)) return phys_raw(n, a + 0x0C000000u, len);
-  return phys_raw(n, a, len);
 }
 
 /* ------------------------------------------------------------------ texturas */
@@ -103,17 +87,13 @@ static void etc1_block(const uint8_t *m, uint32_t *out) {
   }
 }
 
-/* lê o texel (x, y) já com a linha invertida aplicada: y = 0 é a linha de baixo da imagem armazenada */
-static uint32_t tex_fetch(TexU *tu, uint32_t x, uint32_t y) {
-  const uint8_t *base = tu->base;
-  int fmt = tu->fmt;
-  uint32_t w = (uint32_t)tu->w;
-  uint32_t tile = (y >> 3) * (w >> 3) + (x >> 3), pi = morton8(x, y);
+/* o texel `i` (na ordem de Morton) de um bloco 8x8, nos formatos sem compressão */
+static uint32_t texel_at(const uint8_t *t, int fmt, uint32_t i) {
   switch (fmt) {
-  case 0: { const uint8_t *p = base + (tile * 64 + pi) * 4; return p[3] | (p[2] << 8) | (p[1] << 16) | ((uint32_t)p[0] << 24); }
-  case 1: { const uint8_t *p = base + (tile * 64 + pi) * 3; return p[2] | (p[1] << 8) | (p[0] << 16) | 0xFF000000u; }
+  case 0: { const uint8_t *p = t + i * 4; return p[3] | (p[2] << 8) | (p[1] << 16) | ((uint32_t)p[0] << 24); }
+  case 1: { const uint8_t *p = t + i * 3; return p[2] | (p[1] << 8) | (p[0] << 16) | 0xFF000000u; }
   case 2: case 3: case 4: case 5: case 6: {
-    const uint8_t *p = base + (tile * 64 + pi) * 2; uint32_t v = p[0] | (p[1] << 8), r, g, b, a = 255;
+    const uint8_t *p = t + i * 2; uint32_t v = p[0] | (p[1] << 8), r, g, b, a = 255;
     if (fmt == 2) { r = (v >> 11) & 31; g = (v >> 6) & 31; b = (v >> 1) & 31; a = (v & 1) ? 255 : 0; r = (r << 3) | (r >> 2); g = (g << 3) | (g >> 2); b = (b << 3) | (b >> 2); }
     else if (fmt == 3) { r = (v >> 11) & 31; g = (v >> 5) & 63; b = v & 31; r = (r << 3) | (r >> 2); g = (g << 2) | (g >> 4); b = (b << 3) | (b >> 2); }
     else if (fmt == 4) { r = ((v >> 12) & 15) * 17; g = ((v >> 8) & 15) * 17; b = ((v >> 4) & 15) * 17; a = (v & 15) * 17; }
@@ -121,208 +101,31 @@ static uint32_t tex_fetch(TexU *tu, uint32_t x, uint32_t y) {
     else { r = p[1]; g = p[0]; b = 0; } /* HILO8 */
     return r | (g << 8) | (b << 16) | (a << 24);
   }
-  case 7: { uint32_t i = base[tile * 64 + pi]; return i | (i << 8) | (i << 16) | 0xFF000000u; }
-  case 8: { uint32_t a = base[tile * 64 + pi]; return a << 24; }
-  case 9: { uint32_t v = base[tile * 64 + pi], i = (v >> 4) * 17, a = (v & 15) * 17; return i | (i << 8) | (i << 16) | (a << 24); }
-  case 0xA: { uint32_t v = base[(tile * 64 + pi) >> 1], i = ((pi & 1) ? v >> 4 : v & 15) * 17; return i | (i << 8) | (i << 16) | 0xFF000000u; }
-  case 0xB: { uint32_t v = base[(tile * 64 + pi) >> 1], a = ((pi & 1) ? v >> 4 : v & 15) * 17; return a << 24; }
-  case 0xC: case 0xD: {
-    /* cada bloco 8x8 tem 4 blocos 4x4 em ordem de Morton (2x2) */
-    uint32_t bs = fmt == 0xC ? 8 : 16, bi = ((y >> 2) & 1) * 2 + ((x >> 2) & 1);
-    const uint8_t *blk = base + (tile * 4 + bi) * bs;
-    uint32_t key = tile * 4 + bi + 1;
-    if (tu->ekey != key) { etc1_block(blk + (fmt == 0xD ? 8 : 0), tu->ecol); tu->ekey = key; }
-    uint32_t px = x & 3, py = y & 3, col = tu->ecol[px * 4 + py];
-    if (fmt == 0xD) { uint32_t ai = px * 4 + py, a4 = (blk[ai >> 1] >> ((ai & 1) * 4)) & 15; col = (col & 0xFFFFFF) | ((a4 * 17) << 24); }
-    return col;
-  }
+  case 7: { uint32_t v = t[i]; return v | (v << 8) | (v << 16) | 0xFF000000u; }
+  case 8: return (uint32_t)t[i] << 24;
+  case 9: { uint32_t v = t[i], l = (v >> 4) * 17, a = (v & 15) * 17; return l | (l << 8) | (l << 16) | (a << 24); }
+  case 0xA: { uint32_t v = t[i >> 1], l = ((i & 1) ? v >> 4 : v & 15) * 17; return l | (l << 8) | (l << 16) | 0xFF000000u; }
+  case 0xB: { uint32_t v = t[i >> 1], a = ((i & 1) ? v >> 4 : v & 15) * 17; return a << 24; }
   default: return 0xFFFF00FFu;
   }
 }
 
-/* ------------------------------------------------------------------ shader */
-static float sh_ex2(float x) { return exp2f(x); }
-
-typedef struct { float v[4]; } V4;
-
-static float swz(const V4 *s, int sel, int comp) { return s->v[(sel >> (6 - 2 * comp)) & 3]; }
-
-enum { SH_DONE = 0, SH_END = 1, SH_BREAK = 2 };
-/* instruções que uma execução do shader pode gastar (somando laços, ifs e chamadas aninhados): um programa corrompido não trava o emulador. Os shaders dos jogos gastam centenas por vértice. */
-enum { SH_MAX_STEPS = 100000, SH_MAX_DEPTH = 32 }; /* a profundidade conta CALL, IF e LOOP aninhados (os do hardware são poucos); sem limite, um IF com destino para trás recursa até estourar a pilha */
-
-struct GsEmit;
-typedef struct {
-  Pica *g;
-  const ShUnit *u;               /* a unidade que roda: o programa, os descritores e os uniformes dela */
-  V4 in[16], out[16], tmp[16];
-  int a0[2], al;
-  bool cx, cy;
-  uint32_t steps;                 /* instruções já executadas nesta execução (limite SH_MAX_STEPS) */
-  struct GsEmit *em;              /* só no shader de geometria: para onde vão os vértices do EMIT */
-} ShState;
-
-static void gs_emit(ShState *s);
-static void gs_set_emit(ShState *s, uint32_t ins);
-
-static V4 fetch_src(ShState *s, int reg, int idxmode, int sel, int neg) {
-  V4 r;
-  if (reg < 0x10) r = s->in[reg];
-  else if (reg < 0x20) r = s->tmp[reg - 0x10];
-  else {
-    int off = idxmode == 1 ? s->a0[0] : idxmode == 2 ? s->a0[1] : idxmode == 3 ? s->al : 0;
-    int ci = reg - 0x20;
-    if (off < -128 || off > 127) off = 0;
-    ci = (ci + off) & 0x7F;
-    if (ci > 95) { r.v[0] = r.v[1] = r.v[2] = r.v[3] = 1.0f; } else r = *(const V4 *)s->u->fconst[ci];
-  }
-  V4 o;
-  for (int i = 0; i < 4; i++) { o.v[i] = swz(&r, sel, i); if (neg) o.v[i] = -o.v[i]; }
-  return o;
-}
-
-static bool cond_eval(ShState *s, uint32_t ins) {
-  int op = (ins >> 22) & 3, refy = (ins >> 24) & 1, refx = (ins >> 25) & 1;
-  bool x = s->cx == (bool)refx, y = s->cy == (bool)refy;
-  return op == 0 ? (x || y) : op == 1 ? (x && y) : op == 2 ? x : y;
-}
-
-static bool cmp_op(int op, float a, float b) {
-  switch (op) { case 0: return a == b; case 1: return a != b; case 2: return a < b; case 3: return a <= b; case 4: return a > b; case 5: return a >= b; default: return true; }
-}
-
-static int sh_run(ShState *s, uint32_t pc, uint32_t end, int depth) {
-  if (depth > SH_MAX_DEPTH) return SH_END;
-  const ShUnit *u = s->u;
-  while (pc < end && pc < 4096) {
-    if (++s->steps > SH_MAX_STEPS) return SH_END;
-    uint32_t ins = u->code[pc];
-    uint32_t opc = ins >> 26;
-    if (opc >= 0x38 || (opc >= 0x30 && opc < 0x38)) { /* MAD / MADI */
-      bool inv = opc < 0x38;
-      uint32_t d = u->desc[ins & 0x1F], dst = (ins >> 24) & 0x1F, i1 = (ins >> 17) & 0x1F, idx = (ins >> 22) & 3, i2, i3;
-      if (inv) { i2 = (ins >> 12) & 0x1F; i3 = (ins >> 5) & 0x7F; } else { i2 = (ins >> 10) & 0x7F; i3 = (ins >> 5) & 0x1F; }
-      V4 a = fetch_src(s, i1, 0, (d >> 5) & 0xFF, (d >> 4) & 1);
-      V4 b = fetch_src(s, i2, inv ? 0 : idx, (d >> 14) & 0xFF, (d >> 13) & 1);
-      V4 c = fetch_src(s, i3, inv ? idx : 0, (d >> 23) & 0xFF, (d >> 22) & 1);
-      V4 *o = dst < 0x10 ? &s->out[dst] : &s->tmp[dst - 0x10];
-      for (int k = 0; k < 4; k++) if ((d >> (3 - k)) & 1) o->v[k] = a.v[k] * b.v[k] + c.v[k];
-      pc++; continue;
-    }
-    switch (opc) {
-    case 0x00: case 0x01: case 0x02: case 0x03: case 0x04: case 0x05: case 0x06: case 0x07: case 0x08: case 0x09: case 0x0A: case 0x0B: case 0x0C: case 0x0D: case 0x0E: case 0x0F:
-    case 0x12: case 0x13: case 0x18: case 0x19: case 0x1A: case 0x1B: {
-      bool inv = opc >= 0x18;
-      uint32_t d = u->desc[ins & 0x7F], dst = (ins >> 21) & 0x1F, idx = (ins >> 19) & 3, i1, i2;
-      if (inv) { i2 = (ins >> 7) & 0x7F; i1 = (ins >> 14) & 0x1F; } else { i2 = (ins >> 7) & 0x1F; i1 = (ins >> 12) & 0x7F; }
-      uint32_t base = inv ? opc - 0x18 + 0x03 : opc; /* DPHI = DPH, DSTI = DST, SGEI = SGE, SLTI = SLT */
-      if (inv) base = opc == 0x18 ? 3 : opc == 0x19 ? 4 : opc == 0x1A ? 9 : 10;
-      V4 a = fetch_src(s, i1, inv ? 0 : idx, (d >> 5) & 0xFF, (d >> 4) & 1);
-      V4 b = fetch_src(s, i2, inv ? idx : 0, (d >> 14) & 0xFF, (d >> 13) & 1);
-      V4 r = {{0, 0, 0, 0}};
-      switch (base) {
-      case 0x00: for (int k = 0; k < 4; k++) r.v[k] = a.v[k] + b.v[k]; break;
-      case 0x01: { float t = a.v[0] * b.v[0] + a.v[1] * b.v[1] + a.v[2] * b.v[2]; r.v[0] = r.v[1] = r.v[2] = r.v[3] = t; break; }
-      case 0x02: { float t = a.v[0] * b.v[0] + a.v[1] * b.v[1] + a.v[2] * b.v[2] + a.v[3] * b.v[3]; r.v[0] = r.v[1] = r.v[2] = r.v[3] = t; break; }
-      case 0x03: { float t = a.v[0] * b.v[0] + a.v[1] * b.v[1] + a.v[2] * b.v[2] + b.v[3]; r.v[0] = r.v[1] = r.v[2] = r.v[3] = t; break; }
-      case 0x04: r.v[0] = 1; r.v[1] = a.v[1] * b.v[1]; r.v[2] = a.v[2]; r.v[3] = b.v[3]; break;
-      case 0x05: { float t = sh_ex2(a.v[0]); r.v[0] = r.v[1] = r.v[2] = r.v[3] = t; break; }
-      case 0x06: { float t = log2f(a.v[0]); r.v[0] = r.v[1] = r.v[2] = r.v[3] = t; break; }
-      case 0x07: { /* LITP */
-        float x = a.v[0] < 0 ? 0 : a.v[0], yv = a.v[1] < -127.9961f ? -127.9961f : a.v[1] > 127.9961f ? 127.9961f : a.v[1];
-        s->cx = a.v[0] >= 0; s->cy = a.v[3] >= 0;
-        r.v[0] = 1; r.v[1] = x; r.v[2] = (a.v[3] > 0 || a.v[3] < 0) ? powf(x > 0 ? x : 0, yv) : 0; r.v[3] = 1; (void)yv; break;
-      }
-      case 0x08: for (int k = 0; k < 4; k++) r.v[k] = (a.v[k] == 0 || b.v[k] == 0) ? 0 : a.v[k] * b.v[k]; break;
-      case 0x09: for (int k = 0; k < 4; k++) r.v[k] = a.v[k] >= b.v[k] ? 1.0f : 0.0f; break;
-      case 0x0A: for (int k = 0; k < 4; k++) r.v[k] = a.v[k] < b.v[k] ? 1.0f : 0.0f; break;
-      case 0x0B: for (int k = 0; k < 4; k++) r.v[k] = floorf(a.v[k]); break;
-      case 0x0C: for (int k = 0; k < 4; k++) r.v[k] = a.v[k] > b.v[k] ? a.v[k] : b.v[k]; break;
-      case 0x0D: for (int k = 0; k < 4; k++) r.v[k] = a.v[k] < b.v[k] ? a.v[k] : b.v[k]; break;
-      case 0x0E: { float t = a.v[0] == 0 ? INFINITY : 1.0f / a.v[0]; r.v[0] = r.v[1] = r.v[2] = r.v[3] = t; break; }
-      case 0x0F: { float t = a.v[0] == 0 ? INFINITY : 1.0f / sqrtf(a.v[0]); r.v[0] = r.v[1] = r.v[2] = r.v[3] = t; break; }
-      case 0x12: { /* MOVA */
-        if ((d >> 3) & 1) s->a0[0] = (int)a.v[0];
-        if ((d >> 2) & 1) s->a0[1] = (int)a.v[1];
-        pc++; continue;
-      }
-      case 0x13: r = a; break;
-      default: break;
-      }
-      V4 *o = dst < 0x10 ? &s->out[dst] : &s->tmp[dst - 0x10];
-      for (int k = 0; k < 4; k++) if ((d >> (3 - k)) & 1) o->v[k] = r.v[k];
-      pc++; continue;
-    }
-    case 0x20: return SH_BREAK;
-    case 0x21: pc++; continue;
-    case 0x22: return SH_END;
-    case 0x23: if (cond_eval(s, ins)) return SH_BREAK; pc++; continue;
-    case 0x24: case 0x25: case 0x26: {
-      uint32_t dst = (ins >> 10) & 0xFFF, num = ins & 0xFF;
-      bool go = opc == 0x24 || (opc == 0x25 ? cond_eval(s, ins) : (u->bools >> ((ins >> 22) & 15)) & 1);
-      if (go && depth < 8) { int r = sh_run(s, dst, dst + num, depth + 1); if (r == SH_END) return SH_END; }
-      pc++; continue;
-    }
-    case 0x27: case 0x28: {
-      uint32_t dst = (ins >> 10) & 0xFFF, num = ins & 0xFF;
-      bool go = opc == 0x27 ? (u->bools >> ((ins >> 22) & 15)) & 1 : cond_eval(s, ins);
-      int r;
-      if (go) r = sh_run(s, pc + 1, dst, depth + 1); else r = sh_run(s, dst, dst + num, depth + 1);
-      if (r == SH_END) return SH_END;
-      if (r == SH_BREAK) return SH_BREAK;
-      pc = dst + num; continue;
-    }
-    case 0x29: { /* LOOP */
-      uint32_t dst = (ins >> 10) & 0xFFF;
-      uint32_t iv = u->ints[(ins >> 22) & 3];
-      int count = (int)(iv & 0xFF), init = (int)((iv >> 8) & 0xFF), step = (int)((iv >> 16) & 0xFF);
-      s->al = init;
-      for (int i = 0; i <= count; i++) {
-        int r = sh_run(s, pc + 1, dst + 1, depth + 1);
-        if (r == SH_END) return SH_END;
-        if (r == SH_BREAK) break;
-        s->al += step;
-      }
-      pc = dst + 1; continue;
-    }
-    case 0x2C: if (cond_eval(s, ins)) { pc = (ins >> 10) & 0xFFF; continue; } pc++; continue;
-    case 0x2D: {
-      bool b = (u->bools >> ((ins >> 22) & 15)) & 1;
-      if (ins & 1) b = !b; /* o bit 0 de NUM inverte o teste */
-      if (b) { pc = (ins >> 10) & 0xFFF; continue; }
-      pc++; continue;
-    }
-    case 0x2E: case 0x2F: { /* CMP */
-      uint32_t d = u->desc[ins & 0x7F], i2 = (ins >> 7) & 0x1F, i1 = (ins >> 12) & 0x7F, idx = (ins >> 19) & 3;
-      int cy = (ins >> 21) & 7, cx = (ins >> 24) & 7;
-      V4 a = fetch_src(s, i1, idx, (d >> 5) & 0xFF, (d >> 4) & 1), b = fetch_src(s, i2, 0, (d >> 14) & 0xFF, (d >> 13) & 1);
-      s->cx = cmp_op(cx, a.v[0], b.v[0]); s->cy = cmp_op(cy, a.v[1], b.v[1]);
-      pc++; continue;
-    }
-    case 0x2A: gs_emit(s); pc++; continue;                         /* EMIT: entrega as saídas atuais ao estágio de montagem da geometria */
-    case 0x2B: if (s->em) gs_set_emit(s, ins); pc++; continue;      /* SETEMIT: o vértice de destino, se fecha a primitiva e se inverte o sentido */
-    default: pc++; continue; /* opcodes desconhecidos */
-    }
-  }
-  return SH_DONE;
-}
-
-/* executa o shader de vértices para um vértice; `attr` = atributos já permutados nos registradores de entrada v0..v15 */
-static void run_vertex_shader(Pica *g, const V4 *in, V4 *out) {
-  ShState s;
-  memset(&s, 0, sizeof s);
-  s.g = g;
-  s.u = &g->vs;
-  memcpy(s.in, in, sizeof s.in);
-  sh_run(&s, g->vs.entry, 4096, 0);
-  memcpy(out, s.out, sizeof s.out);
+/* ------------------------------------------------------------------ shader de vértices */
+/* executa o shader de vértices para o vértice em s->in (os atributos já permutados nos registradores de entrada v0..v15); o programa já foi decodificado */
+static void run_vertex_shader(const Pica *g, ShState *s) {
+  memset(s->out, 0, sizeof *s - offsetof(ShState, out));
+  s->u = &g->vs;
+  sh_run(s);
 }
 
 void pica_run_vs(Pica *g, const float in[16][4], float out[16][4]) {
-  V4 i[16], o[16];
-  memcpy(i, in, sizeof i);
-  run_vertex_shader(g, i, o);
-  memcpy(out, o, sizeof o);
+  ShState s;
+  g->vs.dirty = true; /* os testes escrevem o programa direto em g->vs */
+  g->vs.code_top = 4096;
+  sh_prepare(&g->vs);
+  memcpy(s.in, in, sizeof s.in);
+  run_vertex_shader(g, &s);
+  memcpy(out, s.out, sizeof s.out);
 }
 
 /* ------------------------------------------------------------------ atributos de vértice */
@@ -348,83 +151,120 @@ static void permute_inputs(const Pica *g, const V4 *attr, V4 *in) {
   }
 }
 
-static bool load_vertex(N3DS *n, Pica *g, uint32_t index, V4 *in) {
-  uint32_t base = attr_base(g);
-  uint32_t low = g->regs[0x201], high = g->regs[0x202];
-  int total = (int)(high >> 28) + 1;
-  uint32_t fixed_mask = (high >> 16) & 0xFFF;
+/* de onde vem cada atributo de um desenho, resolvido uma vez */
+typedef struct { uint8_t attr, reg, type, comps; uint8_t buf; uint16_t pos; } VFetch;
+typedef struct {
+  V4 init[16];                    /* os registradores de entrada antes dos buffers: atributos fixos e (0, 0, 0, 1) */
+  VFetch f[12 * 12];
+  int nf, nb;
+  struct { uint32_t addr, stride, len; const uint8_t *p; } b[12]; /* p: o começo do buffer no host quando todos os vértices do desenho estão num trecho contínuo; senão cada vértice resolve o endereço */
+} VPlan;
+
+static void vplan_make(N3DS *n, Pica *g, VPlan *v, uint32_t vmin, uint32_t vmax) {
+  uint32_t base = attr_base(g), low = g->regs[0x201], high = g->regs[0x202], pl = g->regs[0x2BB], ph = g->regs[0x2BC];
+  int nattr = (int)(g->regs[0x242] & 15) + 1;
   V4 attr[16];
-  for (int i = 0; i < 16; i++) { attr[i].v[0] = attr[i].v[1] = attr[i].v[2] = 0; attr[i].v[3] = 1; }
-  for (int i = 0; i < 12; i++) if ((fixed_mask >> i) & 1) attr[i] = *(V4 *)g->fixed[i];
+  for (int i = 0; i < 16; i++) attr[i] = (V4){{0, 0, 0, 1}};
+  for (int i = 0; i < 12; i++) if ((high >> (16 + i)) & 1) memcpy(&attr[i], g->fixed[i], sizeof attr[i]);
+  permute_inputs(g, attr, v->init);
+  v->nf = v->nb = 0;
+  int8_t last[16];                /* qual atributo ficou com cada registrador de entrada: com a permutação repetida vale o último */
+  memset(last, -1, sizeof last);
+  for (int j = 0; j < nattr; j++) last[j < 8 ? (pl >> (4 * j)) & 15 : (ph >> (4 * (j - 8))) & 15] = (int8_t)j;
   for (int b = 0; b < 12; b++) {
     uint32_t off = g->regs[0x203 + 3 * b], c1 = g->regs[0x204 + 3 * b], c2 = g->regs[0x205 + 3 * b];
-    int count = (int)(c2 >> 28), stride = (int)((c2 >> 16) & 0xFF);
+    int count = (int)(c2 >> 28), pos = 0;
     if (!count) continue;
-    const uint8_t *vp = phys(n, base + (off & 0x0FFFFFFF) + stride * index, stride ? stride : 1);
-    if (!vp) return false;
-    int pos = 0;
+    uint32_t stride = (c2 >> 16) & 0xFF;
     for (int k = 0; k < count && k < 12; k++) {
       uint32_t sel = k < 8 ? (c1 >> (4 * k)) & 15 : (c2 >> (4 * (k - 8))) & 15;
       if (sel >= 12) { pos += 4 * (int)(sel - 11); continue; }
       uint32_t fmt = sel < 8 ? (low >> (4 * sel)) & 15 : (high >> (4 * (sel - 8))) & 15;
       int type = (int)(fmt & 3), comps = (int)((fmt >> 2) & 3) + 1, tsz = type == 3 ? 4 : type == 2 ? 2 : 1;
-      for (int c = 0; c < comps; c++) attr[sel].v[c] = read_attr_comp(vp + pos + c * tsz, type);
+      for (int r = 0; r < 16; r++) if (last[r] == (int)sel) v->f[v->nf++] = (VFetch){(uint8_t)sel, (uint8_t)r, (uint8_t)type, (uint8_t)comps, (uint8_t)v->nb, (uint16_t)pos};
       pos += comps * tsz;
     }
+    uint32_t addr = base + (off & 0x0FFFFFFF), len = stride > (uint32_t)pos ? stride : pos ? (uint32_t)pos : 1;
+    const uint8_t *p = phys(n, addr + stride * vmin, stride * (vmax - vmin) + len);
+    v->b[v->nb].addr = addr; v->b[v->nb].stride = stride; v->b[v->nb].len = len; v->b[v->nb].p = p ? p - (size_t)stride * vmin : NULL;
+    v->nb++;
   }
-  (void)total;
-  permute_inputs(g, attr, in);
+}
+
+static bool load_vertex(N3DS *n, const VPlan *v, uint32_t index, V4 *in) {
+  const uint8_t *bp[12];
+  for (int b = 0; b < v->nb; b++) {
+    bp[b] = v->b[b].p ? v->b[b].p + (size_t)v->b[b].stride * index : phys(n, v->b[b].addr + v->b[b].stride * index, v->b[b].len);
+    if (!bp[b]) return false;
+  }
+  memcpy(in, v->init, sizeof v->init);
+  for (int i = 0; i < v->nf; i++) {
+    const VFetch *f = &v->f[i];
+    const uint8_t *p = bp[f->buf] + f->pos;
+    float *o = in[f->reg].v;
+    if (f->type == 3) memcpy(o, p, 4u * f->comps);
+    else for (int c = 0; c < f->comps; c++) o[c] = read_attr_comp(p + c * (f->type == 2 ? 2 : 1), f->type);
+  }
   return true;
 }
 
+/* os atributos de `m` vértices nas posições 0 a m - 1 de um grupo (as que sobram repetem o último); só com todos os buffers num trecho contínuo do host */
+static void load8(const VPlan *v, const uint32_t *uniq, uint32_t first, int m, float in[16][4][8]) {
+  uint32_t vi[8];
+  for (int l = 0; l < 8; l++) { uint32_t k = (uint32_t)(l < m ? l : m - 1); vi[l] = uniq ? uniq[k] : first + k; }
+  for (int i = 0; i < v->nf; i++) {
+    const VFetch *f = &v->f[i];
+    const uint8_t *base = v->b[f->buf].p + f->pos;
+    size_t st = v->b[f->buf].stride;
+    float (*o)[8] = in[f->reg];
+    for (int c = 0; c < f->comps; c++) switch (f->type) {
+      case 0: for (int l = 0; l < 8; l++) o[c][l] = (float)(int8_t)base[st * vi[l] + (size_t)c]; break;
+      case 1: for (int l = 0; l < 8; l++) o[c][l] = (float)base[st * vi[l] + (size_t)c]; break;
+      case 2: for (int l = 0; l < 8; l++) { const uint8_t *p = base + st * vi[l] + (size_t)c * 2; o[c][l] = (float)(int16_t)(p[0] | (p[1] << 8)); } break;
+      default: for (int l = 0; l < 8; l++) memcpy(&o[c][l], base + st * vi[l] + (size_t)c * 4, 4); break;
+    }
+  }
+}
+
 /* ------------------------------------------------------------------ montagem e rasterização */
-typedef struct { float pos[4]; float a[16][4]; } Vtx; /* posição de recorte e as saídas do shader (a[i] = registrador de saída i) */
-
-typedef struct {
-  float x, y, z, w;       /* tela; w guarda 1/w de recorte */
-  float col[4], tc[3][2], tcw, quat[4], view[3];
-} SV;
-
-typedef struct { float p[4]; float a[0x20]; } CV; /* vértice em coordenadas de recorte com os atributos linearizados em a[] (semântica) */
 
 static void cv_lerp(const CV *a, const CV *b, float t, CV *o) {
   for (int i = 0; i < 4; i++) o->p[i] = a->p[i] + (b->p[i] - a->p[i]) * t;
-  for (int i = 0; i < 0x20; i++) o->a[i] = a->a[i] + (b->a[i] - a->a[i]) * t;
+  for (int i = 0; i < A_N; i++) o->a[i] = a->a[i] + (b->a[i] - a->a[i]) * t;
 }
 
-static void vtx_to_cv(Pica *g, const Vtx *v, CV *o) {
-  memset(o, 0, sizeof *o);
+/* distribui as saídas do shader pela semântica que 0x50 a 0x56 dão a cada componente; o que ninguém escreve vale 1 */
+static const uint8_t CV_SEM[A_V + 3] = {8, 9, 10, 11, 12, 13, 14, 15, 22, 23, 16, 4, 5, 6, 7, 18, 19, 20};
+static void vtx_to_cv(const Pica *g, const V4 *v, CV *o) {
+  float s[32];
+  for (int i = 0; i < 32; i++) s[i] = 1.0f;
   int total = (int)(g->regs[0x04F] & 7);
-  o->p[3] = 1;
-  for (int i = 0; i < total && i < 7; i++) {
+  for (int i = 0; i < total; i++) {
     uint32_t m = g->regs[0x050 + i];
-    for (int c = 0; c < 4; c++) { uint32_t sem = (m >> (8 * c)) & 0x1F; if (sem < 0x1F) o->a[sem] = v->a[i][c]; }
+    for (int c = 0; c < 4; c++) s[(m >> (8 * c)) & 0x1F] = v[i].v[c];
   }
-  o->p[0] = o->a[0]; o->p[1] = o->a[1]; o->p[2] = o->a[2]; o->p[3] = o->a[3];
+  memcpy(o->p, s, sizeof o->p);
+  for (int i = 0; i < A_V + 3; i++) o->a[i] = s[CV_SEM[i]];
+  o->a[A_V + 3] = o->a[A_V + 4] = 0;
+  for (int i = 0; i < 4; i++) { float c = fabsf(o->a[A_COL + i]); o->a[A_COL + i] = c < 1.0f ? c : 1.0f; } /* a cor do vértice entra na interpolação em módulo e já saturada */
 }
 
-static void cv_to_sv(Pica *g, const CV *c, SV *s) {
-  float iw = c->p[3] != 0 ? 1.0f / c->p[3] : 0;
-  float hw = f24_to_f32(g->regs[0x041]), hh = f24_to_f32(g->regs[0x043]);
-  int vx = (int)((g->regs[0x068] & 0x3FF) << 22) >> 22, vy = (int)(((g->regs[0x068] >> 16) & 0x3FF) << 22) >> 22;
-  s->x = (c->p[0] * iw + 1.0f) * hw + (float)vx;
-  s->y = (c->p[1] * iw + 1.0f) * hh + (float)vy;
-  float scale = f24_to_f32(g->regs[0x04D]), offs = f24_to_f32(g->regs[0x04E]);
-  float zz = (g->regs[0x06D] & 1) ? c->p[2] * iw : c->p[3]; /* modo Z-buffer: z/w; modo W-buffer: w */
-  s->z = zz * scale + offs;
-  s->w = iw;
-  s->col[0] = c->a[8]; s->col[1] = c->a[9]; s->col[2] = c->a[10]; s->col[3] = c->a[11];
-  s->tc[0][0] = c->a[12]; s->tc[0][1] = c->a[13]; s->tc[1][0] = c->a[14]; s->tc[1][1] = c->a[15]; s->tcw = c->a[16];
-  s->tc[2][0] = c->a[22]; s->tc[2][1] = c->a[23];
-  s->quat[0] = c->a[4]; s->quat[1] = c->a[5]; s->quat[2] = c->a[6]; s->quat[3] = c->a[7];
-  s->view[0] = c->a[18]; s->view[1] = c->a[19]; s->view[2] = c->a[20];
+/* o mesmo mapa, resolvido uma vez por desenho para a versão de 8 vértices (cv8) */
+static void cvmap_make(const Pica *g, CvMap *m) {
+  uint8_t s[32];
+  memset(s, CV_ONE, sizeof s);
+  int total = (int)(g->regs[0x04F] & 7);
+  for (int i = 0; i < total; i++) for (int c = 0; c < 4; c++) s[(g->regs[0x050 + i] >> (8 * c)) & 0x1F] = (uint8_t)(4 * i + c);
+  memcpy(m->src, s, 4);
+  for (int i = 0; i < A_V + 3; i++) m->src[4 + i] = s[CV_SEM[i]];
+  m->src[4 + A_V + 3] = m->src[4 + A_V + 4] = CV_ZERO;
 }
 
-/* ---- fragmento */
 /* ------------------------------------------------------------------ shader de geometria */
 /* O shader de geometria recebe as saídas do shader de vértices e monta as primitivas com SETEMIT/EMIT: o EMIT guarda as saídas atuais numa das três posições de vértice
  * (a do último SETEMIT) e, se o SETEMIT pediu primitiva, entrega o triângulo das três posições; o bit de inversão troca as duas primeiras (o sentido da face). */
 typedef struct GsEmit {
+  const Pica *g;
   V4 buf[3][16];
   int vid;
   bool prim, inv;
@@ -433,7 +273,7 @@ typedef struct GsEmit {
 } GsEmit;
 
 static void gs_set_emit(ShState *s, uint32_t ins) {
-  GsEmit *e = s->em;
+  GsEmit *e = s->ctx;
   e->inv = (ins >> 22) & 1;
   e->prim = (ins >> 23) & 1;
   e->vid = (int)((ins >> 24) & 3);
@@ -441,8 +281,7 @@ static void gs_set_emit(ShState *s, uint32_t ins) {
 }
 
 static void gs_emit(ShState *s) {
-  GsEmit *e = s->em;
-  if (!e) return;
+  GsEmit *e = s->ctx;
   memcpy(e->buf[e->vid], s->out, sizeof s->out);
   if (!e->prim) return;
   if (e->nt >= (1u << 20)) return; /* um shader que não para: o desenho se perde, mas não a memória */
@@ -453,636 +292,507 @@ static void gs_emit(ShState *s) {
     e->tri = p; e->cap = nc;
   }
   static const int ORD[2][3] = {{0, 1, 2}, {1, 0, 2}};
-  for (int k = 0; k < 3; k++) {
-    const V4 *o = e->buf[ORD[e->inv][k]];
-    Vtx vt;
-    for (int i = 0; i < 16; i++) memcpy(vt.a[i], o[i].v, 16);
-    vtx_to_cv(s->g, &vt, &e->tri[e->nt][k]);
-  }
+  for (int k = 0; k < 3; k++) vtx_to_cv(e->g, e->buf[ORD[e->inv][k]], &e->tri[e->nt][k]);
   e->nt++;
 }
 
 /* uma execução do shader de geometria; `attr` são os `na` atributos de entrada em ordem, que a permutação (0x28B/0x28C) distribui pelos registradores de entrada */
-static void gs_run(Pica *g, GsEmit *e, const V4 *attr, int na) {
+static void gs_run(const Pica *g, GsEmit *e, const V4 *attr, int na) {
   ShState s;
   memset(&s, 0, sizeof s);
-  s.g = g; s.u = &g->gs; s.em = e;
+  s.u = &g->gs; s.ctx = e; s.emit = gs_emit; s.set_emit = gs_set_emit;
   for (int i = 0; i < 16; i++) s.in[i].v[3] = 1;
   uint32_t pl = g->regs[0x28B], ph = g->regs[0x28C];
   for (int j = 0; j < na && j < 16; j++) s.in[j < 8 ? (pl >> (4 * j)) & 15 : (ph >> (4 * (j - 8))) & 15] = attr[j];
-  sh_run(&s, g->gs.entry, 4096, 0);
+  sh_run(&s);
 }
 
-typedef struct { uint8_t r, g, b, a; } C8;
+/* ------------------------------------------------------------------ cache de texturas */
+/* A imagem de cada textura é decodificada uma vez para RGBA linear (linha 0 = a de baixo, como as coordenadas) e fica guardada. O jogo pode trocar o conteúdo sem avisar, então a primeira
+ * vez que uma lista de comandos usa a textura o resumo (hash) da memória é conferido; dentro da lista só a própria GPU escreve, e queue_flush marca o que ela tocou. */
+static uint64_t mem_hash(const uint8_t *p, uint32_t n) {
+  uint64_t h[4] = {0x9E3779B97F4A7C15ull, 0xC2B2AE3D27D4EB4Full, 0x165667B19E3779F9ull, 0x27D4EB2F165667C5ull}, w[4];
+  const uint64_t K = 0x9FB21C651E98DF25ull;
+  uint32_t i = 0;
+  for (; i + 32 <= n; i += 32) {
+    memcpy(w, p + i, 32);
+    for (int k = 0; k < 4; k++) { h[k] = (h[k] ^ w[k]) * K; h[k] ^= h[k] >> 29; }
+  }
+  for (; i < n; i += 8) { uint64_t t = 0; memcpy(&t, p + i, n - i < 8 ? n - i : 8); h[(i >> 3) & 3] = (h[(i >> 3) & 3] ^ t) * K; h[(i >> 3) & 3] ^= h[(i >> 3) & 3] >> 29; }
+  uint64_t r = n;
+  for (int k = 0; k < 4; k++) { r = (r ^ h[k]) * K; r ^= r >> 32; }
+  return r;
+}
 
-static const int TEV_BASE_REGS[6] = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8};
-#define TEV_BASE TEV_BASE_REGS
+/* blocos 8x8 que uma imagem de w por h ocupa (a linha de blocos tem w / 8, sem arredondar: larguras que não são múltiplas de 8 não existem em jogo nenhum, mas não podem ler fora) */
+static uint32_t tex_tiles(int w, int h) { return (uint32_t)(((h + 7) >> 3) - 1) * (uint32_t)(w >> 3) + (uint32_t)((w + 7) >> 3); }
 
-static C8 c8_from(uint32_t c) { C8 o = {(uint8_t)c, (uint8_t)(c >> 8), (uint8_t)(c >> 16), (uint8_t)(c >> 24)}; return o; }
-
-static int wrap_coord(int c, int size, int mode, bool *border) {
-  *border = false;
-  switch (mode) {
-  case 0: return c < 0 ? 0 : c >= size ? size - 1 : c;
-  case 1: if (c < 0 || c >= size) { *border = true; return 0; } return c;
-  case 2: { int m = c % size; return m < 0 ? m + size : m; }
-  case 3: { int p = 2 * size, m = c % p; if (m < 0) m += p; return m >= size ? p - 1 - m : m; }
-  default: { int m = c % size; return m < 0 ? m + size : m; }
+static void tex_decode(const uint8_t *src, int w, int h, int fmt, uint32_t *dst) {
+  uint32_t tb = 32u * (uint32_t)tex_bpp_x2(fmt);
+  for (int ty = 0; ty < h; ty += 8) for (int tx = 0; tx < w; tx += 8) {
+    const uint8_t *t = src + ((uint32_t)(ty >> 3) * (uint32_t)(w >> 3) + (uint32_t)(tx >> 3)) * tb;
+    uint32_t px[8][8];
+    if (fmt == 0xC || fmt == 0xD) { /* cada bloco 8x8 tem 4 blocos ETC1 de 4x4; no 0xD cada um vem depois dos 8 bytes de alfa dele */
+      for (int b = 0; b < 4; b++) {
+        const uint8_t *q = t + b * (fmt == 0xC ? 8 : 16);
+        uint32_t c[16];
+        etc1_block(q + (fmt == 0xD ? 8 : 0), c);
+        for (int i = 0; i < 16; i++) {
+          uint32_t v = c[i];
+          if (fmt == 0xD) v = (v & 0xFFFFFF) | ((((uint32_t)q[i >> 1] >> ((i & 1) * 4)) & 15) * 17u) << 24;
+          px[(b >> 1) * 4 + (i & 3)][(b & 1) * 4 + (i >> 2)] = v;
+        }
+      }
+    } else for (uint32_t y = 0; y < 8; y++) for (uint32_t x = 0; x < 8; x++) px[y][x] = texel_at(t, fmt, morton8(x, y));
+    for (int y = 0; y < 8 && ty + y < h; y++) memcpy(dst + (size_t)(h - 1 - ty - y) * (size_t)w + tx, px[y], sizeof(uint32_t) * (size_t)(w - tx < 8 ? w - tx : 8)); /* a imagem está guardada de cabeça para baixo */
   }
 }
 
-/* resolve as três unidades de textura para o desenho: dimensões, endereço no host e modos; o que não existe fica sem base */
-static void tex_setup(N3DS *n, Pica *g) {
-  static const int R[3] = {0x82, 0x92, 0x9A};
-  for (int u = 0; u < 3; u++) {
-    TexU *t = &g->tu[u];
-    memset(t, 0, sizeof *t);
-    uint32_t dim = g->regs[R[u]], param = g->regs[R[u] + 1];
-    t->w = (int)((dim >> 16) & 0x7FF); t->h = (int)(dim & 0x7FF);
-    t->fmt = (int)(g->regs[u == 0 ? 0x8E : u == 1 ? 0x96 : 0x9E] & 15);
-    t->ws = (int)((param >> 12) & 7); t->wt = (int)((param >> 8) & 7);
-    t->linear = (param >> 1) & 1;
-    t->border = g->regs[R[u] - 1];
-    if (!t->w || !t->h) continue;
-    uint32_t addr = (g->regs[u == 0 ? 0x85 : u == 1 ? 0x95 : 0x9D] & 0x0FFFFFFF) << 3;
-    uint32_t bytes = (uint32_t)(((size_t)t->w * t->h * (size_t)tex_bpp_x2(t->fmt)) >> 1);
-    t->base = phys(n, addr, bytes ? bytes : 1);
-    if ((uint32_t)t->w * (uint32_t)t->h > (1u << 20)) t->base = NULL; /* maiores que 1024x1024 não existem no hardware */
+static void tex_cache_clear(Pica *g, bool all) {
+  if (!g->tex) return;
+  TexEnt *old = g->tex;
+  g->tex = calloc(PICA_TEX_SLOTS, sizeof *g->tex);
+  g->tex_n = 0; g->tex_texels = 0;
+  for (int i = 0; i < PICA_TEX_SLOTS; i++) if (old[i].pix) {
+    TexEnt *e = &old[i];
+    if (all || !g->tex || e->epoch + 4 < g->epoch) { free(e->pix); continue; } /* sem uso nas últimas listas */
+    uint32_t k = (uint32_t)(((uintptr_t)e->base >> 7) * 0x9E3779B1u) >> 21;
+    while (g->tex[k].pix) k = (k + 1) % PICA_TEX_SLOTS;
+    g->tex[k] = *e;
+    g->tex_n++; g->tex_texels += e->texels;
   }
-  { uint32_t bf = g->regs[0x101]; g->blend_std = (g->regs[0x100] & 0x100) && (bf & 0xFFFF0707) == 0x76760000u; }
-  /* decodifica os estágios do combinador uma vez por desenho; os que só repassam o anterior (e não atualizam o buffer) são pulados */
-  g->tex_used = 0;
-  for (int st = 0; st < 6; st++) {
-    uint32_t b = TEV_BASE_REGS[st], src = g->regs[b], opr = g->regs[b + 1], cmb = g->regs[b + 2], scl = g->regs[b + 4], upd = g->regs[0xE0];
-    TevCfg *t = &g->tev[st];
-    for (int i = 0; i < 3; i++) {
-      t->rs[i] = (uint8_t)((src >> (4 * i)) & 15); t->as[i] = (uint8_t)((src >> (16 + 4 * i)) & 15);
-      t->ro[i] = (uint8_t)((opr >> (4 * i)) & 15); t->ao[i] = (uint8_t)((opr >> (i == 0 ? 12 : i == 1 ? 16 : 20)) & 7);
-    }
-    t->rop = (uint8_t)(cmb & 15); t->aop = (uint8_t)((cmb >> 16) & 15); t->rscale = (uint8_t)(scl & 3); t->ascale = (uint8_t)((scl >> 16) & 3);
-    uint32_t c = g->regs[b + 3];
-    t->cst[0] = (uint8_t)c; t->cst[1] = (uint8_t)(c >> 8); t->cst[2] = (uint8_t)(c >> 16); t->cst[3] = (uint8_t)(c >> 24);
-    t->updc = st < 4 && ((upd >> (8 + st)) & 1); t->upda = st < 4 && ((upd >> (12 + st)) & 1);
-    g->tev_skip[st] = src == 0x000F000F && (opr & 0x7777777) == 0 && cmb == 0 && scl == 0 && !t->updc && !t->upda;
-    if (g->tev_skip[st]) continue;
-    for (int i = 0; i < 3; i++) for (int k = 0; k < 2; k++) {
-      int sel = k == 0 ? t->rs[i] : t->as[i];
-      if (sel == 3 || sel == 6) g->tex_used |= 1; else if (sel == 4) g->tex_used |= 2; else if (sel == 5) g->tex_used |= 4;
-    }
+  free(old);
+}
+
+/* a imagem decodificada de uma textura (todos os níveis, um depois do outro), ou NULL sem memória */
+static const uint32_t *tex_get(Pica *g, const uint8_t *base, uint32_t bytes, int w, int h, int fmt, int levels) {
+  if (!g->tex && !(g->tex = calloc(PICA_TEX_SLOTS, sizeof *g->tex))) return NULL;
+  uint32_t k = (uint32_t)(((uintptr_t)base >> 7) * 0x9E3779B1u) >> 21;
+  TexEnt *e;
+  for (;; k = (k + 1) % PICA_TEX_SLOTS) {
+    e = &g->tex[k];
+    if (!e->pix || (e->base == base && e->w == w && e->h == h && e->fmt == fmt && e->levels == levels)) break;
   }
-  g->tex_used &= (uint8_t)g->regs[0x80];
-  /* caminhos rápidos para os combinadores mais comuns: um único estágio ativo (o 0), sem escala nem atualização do buffer */
-  g->tev_fast = 0;
-  bool only0 = true;
-  for (int st = 1; st < 6; st++) if (!g->tev_skip[st]) only0 = false;
-  const TevCfg *t0 = &g->tev[0];
-  if (only0 && !g->tev_skip[0] && !t0->updc && !t0->upda && t0->rscale == 0 && t0->ascale == 0 && t0->ro[0] == 0 && t0->ao[0] == 0 && t0->ro[1] == 0 && t0->ao[1] == 0) {
-    bool tex0_on = g->regs[0x80] & 1;
-    if (t0->rop == 0 && t0->aop == 0 && t0->rs[0] == 3 && t0->as[0] == 3 && tex0_on) g->tev_fast = 1;
-    else if (t0->rop == 1 && t0->aop == 1 && t0->rs[0] == 3 && t0->as[0] == 3 && t0->rs[1] <= 1 && t0->as[1] <= 1 && tex0_on) g->tev_fast = 2;
-    else if (t0->rop == 0 && t0->aop == 0 && t0->rs[0] <= 1 && t0->as[0] <= 1) g->tev_fast = 3;
+  if (e->pix && e->epoch == g->epoch) return e->pix;
+  uint64_t hs = mem_hash(base, bytes);
+  if (e->pix && e->hash == hs) { e->epoch = g->epoch; return e->pix; }
+  if (!e->pix) {
+    uint32_t n = 0;
+    for (int l = 0; l < levels; l++) n += (uint32_t)(w >> l) * (uint32_t)(h >> l);
+    uint32_t *p = malloc((size_t)n * 4);
+    if (!p) return NULL;
+    *e = (TexEnt){base, bytes, w, h, fmt, levels, 0, 0, n, p};
+    g->tex_n++; g->tex_texels += n;
   }
-}
-
-/* a thread de rasterização começa o desenho com o cache de blocos de textura vazio */
-static void worker_prepare(Worker *w, const Pica *g) {
-  w->frags = 0;
-  for (int u = 0; u < 3; u++) {
-    TexU *d = &w->tu[u];
-    uint32_t *pix = d->pix; uint8_t *tv = d->tvalid; uint32_t pc = d->pix_cap, tc = d->tv_cap;
-    *d = g->tu[u];
-    d->pix = pix; d->tvalid = tv; d->pix_cap = pc; d->tv_cap = tc; d->ekey = 0;
-    if (!d->base) continue;
-    uint32_t tiles = (((uint32_t)d->w + 7) >> 3) * (((uint32_t)d->h + 7) >> 3);
-    uint32_t px = tiles * 64; /* cada bloco 8x8 guarda 64 texels, mesmo que a imagem não preencha o bloco (2x2, 4x4, 16x4...): com largura * altura o cache ficava menor que os blocos e a decodificação escrevia fora dele */
-    if (px > d->pix_cap) { free(d->pix); d->pix = malloc((size_t)px * 4); d->pix_cap = d->pix ? px : 0; }
-    if (tiles > d->tv_cap) { free(d->tvalid); d->tvalid = malloc(tiles); d->tv_cap = d->tvalid ? tiles : 0; }
-    if (!d->pix || !d->tvalid) { d->base = NULL; continue; }
-    memset(d->tvalid, 0, tiles);
+  const uint8_t *s = base;
+  uint32_t *d = e->pix;
+  for (int l = 0; l < levels; l++) {
+    tex_decode(s, w >> l, h >> l, fmt, d);
+    s += tex_tiles(w >> l, h >> l) * 32u * (uint32_t)tex_bpp_x2(fmt);
+    d += (size_t)(w >> l) * (size_t)(h >> l);
   }
+  e->hash = hs; e->epoch = g->epoch;
+  return e->pix;
 }
 
-/* o texel (x, y), já dentro da imagem: o bloco 8x8 que o contém é decodificado de uma vez e guardado */
-static uint32_t tex_texel_in(TexU *t, int x, int y) {
-  if (!t->base) return 0;
-  uint32_t ry = (uint32_t)(t->h - 1 - y), ux = (uint32_t)x; /* a imagem está guardada de cabeça para baixo */
-  uint32_t tw = ((uint32_t)t->w + 7) >> 3, tile = (ry >> 3) * tw + (ux >> 3);
-  if (!t->tvalid[tile]) { /* decodifica o bloco inteiro de uma vez: os fragmentos vizinhos caem nele */
-    uint32_t bx0 = (ux >> 3) << 3, by0 = (ry >> 3) << 3;
-    for (uint32_t ly = 0; ly < 8; ly++) for (uint32_t lx = 0; lx < 8; lx++) {
-      uint32_t px = bx0 + lx, py = by0 + ly;
-      t->pix[tile * 64 + morton8(lx, ly)] = (px < (uint32_t)t->w && py < (uint32_t)t->h) ? tex_fetch(t, px, py) : 0;
-    }
-    t->tvalid[tile] = 1;
-  }
-  return t->pix[tile * 64 + morton8(ux, ry)];
-}
-
-static uint32_t tex_texel(Worker *g, int unit, int xi, int yi) {
-  TexU *t = &g->tu[unit];
-  bool bx, by;
-  int x = wrap_coord(xi, t->w, t->ws, &bx), y = wrap_coord(yi, t->h, t->wt, &by);
-  if (bx || by) return t->border;
-  return tex_texel_in(t, x, y);
-}
-
-static C8 tex_sample(Worker *g, int unit, float u, float v) {
-  TexU *t = &g->tu[unit];
-  if (!t->w || !t->h) { C8 z = {0, 0, 0, 255}; return z; }
-  float fu = u * (float)t->w, fv = v * (float)t->h;
-  if (!t->linear) return c8_from(tex_texel(g, unit, f2i(floorf(fu)), f2i(floorf(fv))));
-  fu -= 0.5f; fv -= 0.5f;
-  int x0 = f2i(floorf(fu)), y0 = f2i(floorf(fv));
-  float tx = fu - (float)x0, ty = fv - (float)y0;
-  C8 c[4];
-  if (x0 >= 0 && y0 >= 0 && x0 + 1 < t->w && y0 + 1 < t->h) { /* os quatro vizinhos estão dentro da imagem: o modo de repetição não muda nada */
-    c[0] = c8_from(tex_texel_in(t, x0, y0)); c[1] = c8_from(tex_texel_in(t, x0 + 1, y0)); c[2] = c8_from(tex_texel_in(t, x0, y0 + 1)); c[3] = c8_from(tex_texel_in(t, x0 + 1, y0 + 1));
-  } else {
-    c[0] = c8_from(tex_texel(g, unit, x0, y0)); c[1] = c8_from(tex_texel(g, unit, x0 + 1, y0)); c[2] = c8_from(tex_texel(g, unit, x0, y0 + 1)); c[3] = c8_from(tex_texel(g, unit, x0 + 1, y0 + 1));
-  }
-  float wt[4] = {(1 - tx) * (1 - ty), tx * (1 - ty), (1 - tx) * ty, tx * ty};
-  float r = 0, gg = 0, b = 0, a = 0;
-  for (int i = 0; i < 4; i++) { r += c[i].r * wt[i]; gg += c[i].g * wt[i]; b += c[i].b * wt[i]; a += c[i].a * wt[i]; }
-  C8 o = {f2u8(r + 0.5f), f2u8(gg + 0.5f), f2u8(b + 0.5f), f2u8(a + 0.5f)};
-  return o;
-}
-
-#define DIV255(x) (((x) + 1 + ((x) >> 8)) >> 8) /* x / 255 exato para 0 <= x <= 65025 */
-
-static inline C8 op_rgb(C8 c, int op) { /* operando de cor: devolve r, g, b já transformados (o alfa fica de fora) */
-  C8 o = c;
-  switch (op) {
-  case 0: break;
-  case 1: o.r = (uint8_t)(255 - c.r); o.g = (uint8_t)(255 - c.g); o.b = (uint8_t)(255 - c.b); break;
-  case 2: o.r = o.g = o.b = c.a; break;
-  case 3: o.r = o.g = o.b = (uint8_t)(255 - c.a); break;
-  case 4: o.g = o.b = c.r; break;
-  case 5: o.r = o.g = o.b = (uint8_t)(255 - c.r); break;
-  case 8: o.r = o.b = c.g; break;
-  case 9: o.r = o.g = o.b = (uint8_t)(255 - c.g); break;
-  case 12: o.r = o.g = c.b; break;
-  case 13: o.r = o.g = o.b = (uint8_t)(255 - c.b); break;
-  default: break;
-  }
-  return o;
-}
-static inline int op_a(C8 c, int op) {
-  switch (op) { case 0: return c.a; case 1: return 255 - c.a; case 2: return c.r; case 3: return 255 - c.r; case 4: return c.g; case 5: return 255 - c.g; case 6: return c.b; case 7: return 255 - c.b; default: return c.a; }
-}
-
-static inline int imin(int a, int b) { return a < b ? a : b; }
-static inline int imax(int a, int b) { return a > b ? a : b; }
-
-/* combina um canal: `x0..x2` são os três operandos; devolve o resultado antes da escala */
-static inline int tev_comb(int op, int x0, int x1, int x2) {
-  switch (op) {
-  case 0: return x0;
-  case 1: { int p = x0 * x1; return DIV255(p); }
-  case 2: return imin(x0 + x1, 255);
-  case 3: return imax(imin(x0 + x1 - 128, 255), 0);
-  case 4: { int p = x0 * x2 + x1 * (255 - x2); return DIV255(p); }
-  case 5: return imax(x0 - x1, 0);
-  case 8: { int p = x0 * x1; return imin(DIV255(p) + x2, 255); }
-  case 9: { int p = imin(x0 + x1, 255) * x2; return imin(DIV255(p), 255); }
-  default: return x0;
-  }
-}
-
-/* diagnóstico (rastro do pixel de teste): onde a amostra (u, v) da unidade cai e o que o bloco ETC1 daquele texel contém */
-static void tex_debug(const N3DS *n, Worker *wk, int unit, float u, float v) {
-  const TexU *t = &wk->tu[unit];
-  if (!t->base) { fprintf(stderr, "[tex] unidade %d sem base", unit); fputc(10, stderr); return; }
-  bool bx, by;
-  int x = wrap_coord(f2i(floorf(u * (float)t->w)), t->w, t->ws, &bx), y = wrap_coord(f2i(floorf(v * (float)t->h)), t->h, t->wt, &by);
-  uint32_t ry = (uint32_t)(t->h - 1 - y), tile = (ry >> 3) * (((uint32_t)t->w + 7) >> 3) + ((uint32_t)x >> 3), bi = ((ry >> 2) & 1) * 2 + (((uint32_t)x >> 2) & 1);
-  const uint8_t *blk = t->base + (tile * 4 + bi) * (t->fmt == 0xD ? 16 : 8);
-  long dv = (long)(t->base - n->vram), df = (long)(t->base - n->fcram);
-  fprintf(stderr, "[tex] unidade %d fmt=%X %dx%d ws=%d wt=%d linear=%d base=%s+%lX texel(%d,%d) borda=%d ry=%u tile=%u bloco=%u bytes=%02X%02X%02X%02X%02X%02X%02X%02X cor=%08X", unit, t->fmt, t->w, t->h, t->ws, t->wt, t->linear ? 1 : 0,
-          dv >= 0 && dv < (long)VRAM_SIZE ? "VRAM" : df >= 0 && df < (long)FCRAM_SIZE ? "FCRAM" : "?", dv >= 0 && dv < (long)VRAM_SIZE ? dv : df, x, y, bx || by, ry, tile, bi, blk[0], blk[1], blk[2], blk[3], blk[4], blk[5], blk[6], blk[7], tex_fetch((TexU *)t, (uint32_t)x, ry));
-  fputc(10, stderr);
-}
-
-/* combinadores: devolve a cor do fragmento */
-static C8 run_tev(Pica *g, Worker *wk, const float *u0, const float *u1, const float *u2, C8 primary, C8 pfrag, C8 secondary) {
-  if (g->tev_fast == 3) return primary;
-  if (g->tev_fast == 1) return tex_sample(wk, 0, u0[0], u0[1]);
-  if (g->tev_fast == 2) {
-    C8 t = tex_sample(wk, 0, u0[0], u0[1]);
-    int r = t.r * primary.r, gg = t.g * primary.g, b = t.b * primary.b, a = t.a * primary.a;
-    C8 o = {(uint8_t)DIV255(r), (uint8_t)DIV255(gg), (uint8_t)DIV255(b), (uint8_t)DIV255(a)};
-    return o;
-  }
-  C8 sv[7]; /* 0 primária, 1 primária do fragmento, 2 secundária, 3 a 6 as texturas; 0xD é o buffer, 0xE a constante do estágio, e os demais seletores valem o resultado anterior */
-  sv[0] = primary;
-  sv[1] = pfrag;                    /* cor primária do fragmento: a difusa da iluminação, ou a do vértice com a iluminação desligada */
-  sv[2] = secondary;
-  C8 black = {0, 0, 0, 255};
-  sv[3] = sv[4] = sv[5] = sv[6] = black;
-  if (g->tex_used & 1) { sv[3] = sv[6] = tex_sample(wk, 0, u0[0], u0[1]); }
-  if (g->tex_used & 2) sv[4] = tex_sample(wk, 1, u1[0], u1[1]);
-  if (g->tex_used & 4) sv[5] = tex_sample(wk, 2, u2[0], u2[1]);
-  C8 prev = {0, 0, 0, 0}, buf = c8_from(g->regs[0xFD]), kc;
-  /* o seletor vira um ponteiro (só os do estágio são lidos); seletores sem uso, 7 a 12 e 0xF, valem o anterior */
-#define SRC(sel) ((sel) <= 6 ? &sv[sel] : (sel) == 0xD ? &buf : (sel) == 0xE ? &kc : &prev)
-  for (int st = 0; st < 6; st++) {
-    if (g->tev_skip[st]) continue;
-    const TevCfg *t = &g->tev[st];
-    kc.r = t->cst[0]; kc.g = t->cst[1]; kc.b = t->cst[2]; kc.a = t->cst[3];
-    C8 srcs[3];
-    for (int i = 0; i < 3; i++) {
-      const C8 *rc = SRC(t->rs[i]), *ac = SRC(t->as[i]);
-      srcs[i] = t->ro[i] ? op_rgb(*rc, t->ro[i]) : *rc;
-      srcs[i].a = t->ao[i] ? (uint8_t)op_a(*ac, t->ao[i]) : ac->a;
-    }
-    int rop = t->rop, aop = t->aop, rs = t->rscale, as = t->ascale;
-    C8 out;
-    if (rop == 6 || rop == 7) { /* produto escalar de cor, de 3 componentes */
-      int d = ((srcs[0].r * 2 - 255) * (srcs[1].r * 2 - 255) + (srcs[0].g * 2 - 255) * (srcs[1].g * 2 - 255) + (srcs[0].b * 2 - 255) * (srcs[1].b * 2 - 255)) / 255;
-      d = imax(0, imin(255, d));
-      out.r = out.g = out.b = (uint8_t)d;
-      out.a = (uint8_t)d;
-    } else {
-      out.r = (uint8_t)imin(255, tev_comb(rop, srcs[0].r, srcs[1].r, srcs[2].r) << rs);
-      out.g = (uint8_t)imin(255, tev_comb(rop, srcs[0].g, srcs[1].g, srcs[2].g) << rs);
-      out.b = (uint8_t)imin(255, tev_comb(rop, srcs[0].b, srcs[1].b, srcs[2].b) << rs);
-    }
-    if (rop != 7) out.a = (uint8_t)imin(255, tev_comb(aop == 6 || aop == 7 ? 0 : aop, srcs[0].a, srcs[1].a, srcs[2].a) << as);
-    if (t->updc) { buf.r = out.r; buf.g = out.g; buf.b = out.b; }
-    if (t->upda) buf.a = out.a;
-    prev = out;
-  }
-#undef SRC
-  return prev;
-}
-
-/* ---- framebuffer */
-static bool cmp_func(int f, uint32_t a, uint32_t b) {
-  switch (f) { case 0: return false; case 1: return true; case 2: return a == b; case 3: return a != b; case 4: return a < b; case 5: return a <= b; case 6: return a > b; default: return a >= b; }
-}
-
+/* ------------------------------------------------------------------ alvo */
 static uint32_t fb_index(uint32_t x, uint32_t y, uint32_t w) { return (y >> 3) * (w >> 3) * 64 + (x >> 3) * 64 + morton8(x, y); }
 
-static int blend_factor(int f, C8 s, C8 d, C8 k, int ch) { /* ch: 0 r, 1 g, 2 b, 3 a */
-  int sv = ch == 0 ? s.r : ch == 1 ? s.g : ch == 2 ? s.b : s.a, dv = ch == 0 ? d.r : ch == 1 ? d.g : ch == 2 ? d.b : d.a, kv = ch == 0 ? k.r : ch == 1 ? k.g : ch == 2 ? k.b : k.a;
-  switch (f) {
-  case 0: return 0; case 1: return 255; case 2: return sv; case 3: return 255 - sv; case 4: return dv; case 5: return 255 - dv;
-  case 6: return s.a; case 7: return 255 - s.a; case 8: return d.a; case 9: return 255 - d.a;
-  case 10: return kv; case 11: return 255 - kv; case 12: return k.a; case 13: return 255 - k.a;
-  case 14: return ch == 3 ? 255 : imin(s.a, 255 - d.a);
-  default: return 255;
-  }
-}
-
-static int blend_eq(int eq, int s, int sf, int d, int df) {
-  int a = s * sf / 255, b = d * df / 255;
-  switch (eq) { case 0: return imin(255, a + b); case 1: return imax(0, a - b); case 2: return imax(0, b - a); case 3: return imin(s, d); case 4: return imax(s, d); default: return imin(255, a + b); }
-}
-
-static uint32_t logic_op(int op, uint32_t s, uint32_t d) {
-  switch (op) {
-  case 0: return 0; case 1: return s & d; case 2: return s & ~d; case 3: return s; case 4: return 0xFFFFFFFFu; case 5: return ~s; case 6: return d; case 7: return ~d;
-  case 8: return ~(s & d); case 9: return s | d; case 10: return ~(s | d); case 11: return s ^ d; case 12: return ~(s ^ d); case 13: return ~s & d; case 14: return s | ~d; default: return ~s | d;
-  }
-}
-
-typedef struct { uint8_t *color, *depth; uint32_t w, h; int cfmt, dfmt, cbytes; bool flip; } FB;
-
-/* guarda o intervalo de VRAM física de um alvo de renderização (cor ou profundidade) */
-static void rt_note(Pica *g, uint32_t lo, uint32_t len) {
-  if (lo < 0x18000000u || lo >= 0x18000000u + VRAM_SIZE || !len) return;
-  for (int i = 0; i < g->rt_n; i++) if (g->rt_lo[i] == lo) { if (lo + len > g->rt_hi[i]) g->rt_hi[i] = lo + len; return; }
-  int i = g->rt_n < 16 ? g->rt_n++ : 0; /* cheio: recomeça pelo primeiro */
-  g->rt_lo[i] = lo;
-  g->rt_hi[i] = lo + len;
-}
+static int fb_dbytes(const FB *f) { return f->dfmt == 0 ? 2 : f->dfmt == 2 ? 3 : 4; }
+static uint32_t fb_pixels(const FB *f) { return tex_tiles((int)f->w, (int)f->h) * 64u; }
 
 static bool fb_setup(N3DS *n, Pica *g, FB *f) {
+  memset(f, 0, sizeof *f);
   uint32_t dim = g->regs[0x11E];
   f->w = dim & 0x7FF; f->h = ((dim >> 12) & 0x3FF) + 1;
   f->cfmt = (int)((g->regs[0x117] >> 16) & 7);
   f->dfmt = (int)(g->regs[0x116] & 3);
   f->cbytes = f->cfmt == 0 ? 4 : f->cfmt == 1 ? 3 : 2; /* RGBA8, RGB8 (B, G, R) e os de 16 bits */
   f->flip = (dim >> 24) & 1; /* com o bit ligado a imagem fica de cabeça para baixo na memória: a linha 0 da tela é a última do buffer (as telas) */
-  uint32_t cl = (g->regs[0x11D] & 0x0FFFFFFF) << 3, dl = (g->regs[0x11C] & 0x0FFFFFFF) << 3;
-  f->color = phys_raw(n, cl, f->w * f->h * f->cbytes);
-  int dbytes = f->dfmt == 0 ? 2 : f->dfmt == 2 ? 3 : 4;
-  f->depth = phys_raw(n, dl, f->w * f->h * dbytes);
-  rt_note(g, cl, f->w * f->h * (uint32_t)f->cbytes);
-  rt_note(g, dl, f->w * f->h * (uint32_t)dbytes);
-  return f->w && f->h && f->color;
+  if (!f->w) return false;
+  uint32_t cl = (g->regs[0x11D] & 0x0FFFFFFF) << 3, dl = (g->regs[0x11C] & 0x0FFFFFFF) << 3, px = fb_pixels(f);
+  f->color = phys(n, cl, px * (uint32_t)f->cbytes);
+  f->depth = phys(n, dl, px * (uint32_t)fb_dbytes(f));
+  return f->color != NULL;
 }
 
-static uint32_t fb_read_color(const FB *f, uint32_t x, uint32_t y) {
+static uint32_t fb_read_color(const FB *f, uint32_t x, uint32_t y) { /* só para os diagnósticos */
   if (f->flip) y = f->h - 1 - y;
   const uint8_t *p = f->color + (size_t)fb_index(x, y, f->w) * f->cbytes;
-  if (f->cfmt == 0) return p[3] | (p[2] << 8) | (p[1] << 16) | ((uint32_t)p[0] << 24);
-  if (f->cfmt == 1) return p[2] | (p[1] << 8) | (p[0] << 16) | 0xFF000000u;
-  uint32_t v = p[0] | (p[1] << 8), r, g, b, a = 255;
-  if (f->cfmt == 2) { r = (v >> 11) & 31; g = (v >> 6) & 31; b = (v >> 1) & 31; a = (v & 1) * 255; r = r << 3 | r >> 2; g = g << 3 | g >> 2; b = b << 3 | b >> 2; }
-  else if (f->cfmt == 3) { r = (v >> 11) & 31; g = (v >> 5) & 63; b = v & 31; r = r << 3 | r >> 2; g = g << 2 | g >> 4; b = b << 3 | b >> 2; }
-  else { r = ((v >> 12) & 15) * 17; g = ((v >> 8) & 15) * 17; b = ((v >> 4) & 15) * 17; a = (v & 15) * 17; }
-  return r | (g << 8) | (b << 16) | (a << 24);
+  return texel_at(p, f->cfmt, 0); /* os formatos de cor 0 a 4 são os mesmos das texturas */
 }
 
-static void fb_write_color(const FB *f, uint32_t x, uint32_t y, uint32_t c) {
-  if (f->flip) y = f->h - 1 - y;
-  uint8_t *p = f->color + (size_t)fb_index(x, y, f->w) * f->cbytes;
-  uint32_t r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255, a = c >> 24;
-  if (f->cfmt == 0) { p[3] = (uint8_t)r; p[2] = (uint8_t)g; p[1] = (uint8_t)b; p[0] = (uint8_t)a; return; }
-  if (f->cfmt == 1) { p[2] = (uint8_t)r; p[1] = (uint8_t)g; p[0] = (uint8_t)b; return; }
-  uint32_t v;
-  if (f->cfmt == 2) v = ((r >> 3) << 11) | ((g >> 3) << 6) | ((b >> 3) << 1) | (a >> 7);
-  else if (f->cfmt == 3) v = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
-  else v = ((r >> 4) << 12) | ((g >> 4) << 8) | ((b >> 4) << 4) | (a >> 4);
-  p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8);
-}
+/* ------------------------------------------------------------------ fila de desenhos */
+static bool overlap(const uint8_t *a, size_t an, const uint8_t *b, size_t bn) { return a && b && a < b + bn && b < a + an; }
 
-static uint32_t fb_read_depth(const FB *f, uint32_t x, uint32_t y, uint8_t *stencil) {
-  if (f->flip) y = f->h - 1 - y;
-  if (!f->depth) { *stencil = 0; return 0; }
-  size_t i = fb_index(x, y, f->w);
-  if (f->dfmt == 0) { const uint8_t *p = f->depth + i * 2; *stencil = 0; return (uint32_t)(p[0] | (p[1] << 8)) << 8; } /* em 24 bits, como o valor do fragmento (depth_to_int): sem replicar os bits, para a mesma profundidade comparar igual */
-  if (f->dfmt == 2) { const uint8_t *p = f->depth + i * 3; *stencil = 0; return p[0] | (p[1] << 8) | (p[2] << 16); }
-  const uint8_t *p = f->depth + i * 4; *stencil = p[3]; return p[0] | (p[1] << 8) | (p[2] << 16);
-}
-static void fb_write_depth(const FB *f, uint32_t x, uint32_t y, uint32_t d, uint8_t st, bool wd, bool ws) {
-  if (f->flip) y = f->h - 1 - y;
-  if (!f->depth) return;
-  size_t i = fb_index(x, y, f->w);
-  if (f->dfmt == 0) { if (wd) { uint8_t *p = f->depth + i * 2; uint32_t v = d >> 8; p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); } return; }
-  if (f->dfmt == 2) { if (wd) { uint8_t *p = f->depth + i * 3; p[0] = (uint8_t)d; p[1] = (uint8_t)(d >> 8); p[2] = (uint8_t)(d >> 16); } return; }
-  uint8_t *p = f->depth + i * 4;
-  if (wd) { p[0] = (uint8_t)d; p[1] = (uint8_t)(d >> 8); p[2] = (uint8_t)(d >> 16); }
-  if (ws) p[3] = st;
-}
+typedef struct { N3DS *n; Pica *g; const RastOps *ops; int y0, y1; } RasterJob; /* `ops` é escolhido por quem dispara as threads: a escolha guarda o resultado numa variável comum */
+enum { STRIP_ROWS = 16, RASTER_AREA_MIN = 4096 }; /* linhas por faixa; e a área de caixas (pixels) abaixo da qual acordar as threads custa mais do que rasterizar */
 
-static uint32_t depth_to_int(const FB *f, float z) {
-  if (!(z > 0)) z = 0; /* inclui NaN */
-  if (z > 1) z = 1;
-  return f->dfmt == 0 ? (uint32_t)(z * 65535.0f + 0.5f) << 8 : (uint32_t)(z * 16777215.0f + 0.5f);
-}
-
-static int stencil_op_apply(int op, int v, int ref) {
-  switch (op) { case 0: return v; case 1: return 0; case 2: return ref; case 3: return imin(255, v + 1); case 4: return imax(0, v - 1); case 5: return ~v & 255; case 6: return (v + 1) & 255; default: return (v - 1) & 255; }
-}
-
-/* a máscara de escrita do buffer de estêncil (bits 8 a 15 do registrador do teste de estêncil): só os bits dela mudam */
-static uint8_t sten_mask(int old, int nw, uint32_t st) {
-  int m = (int)((st >> 8) & 255);
-  return (uint8_t)((nw & m) | (old & ~m & 255));
-}
-
-static void shade_fragment(N3DS *n, Pica *g, Worker *wk, const FB *fb, int x, int y, const SV *a, const SV *b, const SV *c, float l0, float l1, float l2, float depth) {
-  /* interpolação com correção de perspectiva: os pesos usam 1/w de cada vértice */
-  float p0 = l0 * a->w, p1 = l1 * b->w, p2 = l2 * c->w, s = p0 + p1 + p2;
-  if (s == 0) return;
-  float is = 1.0f / s;
-  p0 *= is; p1 *= is; p2 *= is;
-#define LERP(f) (p0 * a->f + p1 * b->f + p2 * c->f)
-  /* só o que o combinador lê é interpolado: o atalho 1 (só a textura 0) não usa a cor, o 3 (só a cor) não usa textura e o caso geral só as unidades de textura em uso */
-  const int fast = g->tev_fast;
-  const bool need_col = fast != 1, need_t0 = fast == 1 || fast == 2 || (fast == 0 && (g->tex_used & 1)), need_t1 = fast == 0 && (g->tex_used & 2), need_t2 = fast == 0 && (g->tex_used & 4);
-  float col[4] = {0, 0, 0, 0}, t0[2] = {0, 0}, t1[2] = {0, 0}, t2[2] = {0, 0};
-  if (need_col) { col[0] = LERP(col[0]); col[1] = LERP(col[1]); col[2] = LERP(col[2]); col[3] = LERP(col[3]); }
-  if (need_t0) { t0[0] = LERP(tc[0][0]); t0[1] = LERP(tc[0][1]); }
-  if (need_t1) { t1[0] = LERP(tc[1][0]); t1[1] = LERP(tc[1][1]); }
-  if (need_t2) { t2[0] = LERP(tc[2][0]); t2[1] = LERP(tc[2][1]); }
-  float lq[4], lv[3];
-  if (g->light_on) { for (int k = 0; k < 4; k++) lq[k] = LERP(quat[k]); for (int k = 0; k < 3; k++) lv[k] = LERP(view[k]); }
-#undef LERP
-  C8 primary = {0, 0, 0, 0};
-  if (need_col) primary = (C8){(uint8_t)(fminf(fmaxf(col[0], 0), 1) * 255 + 0.5f), (uint8_t)(fminf(fmaxf(col[1], 0), 1) * 255 + 0.5f), (uint8_t)(fminf(fmaxf(col[2], 0), 1) * 255 + 0.5f), (uint8_t)(fminf(fmaxf(col[3], 0), 1) * 255 + 0.5f)};
-  C8 secondary = {0, 0, 0, 0}, pfrag = primary;
-  if (g->light_on) {
-    uint8_t lo[8];
-    pica_light_frag(g, lq, lv, lo);
-    pfrag = (C8){lo[0], lo[1], lo[2], lo[3]};
-    secondary = (C8){lo[4], lo[5], lo[6], lo[7]};
-  }
-  C8 frag = run_tev(g, wk, t0, t1, t2, primary, pfrag, secondary);
-  if (n->trace_gpu && x == 100 && y == 100 && (g->tex_used & 1)) tex_debug(n, wk, 0, t0[0], t0[1]);
-  if (n->trace_gpu && x == 100 && y == 100) fprintf(stderr, "[frag] uv0=(%g %g) texel0=%08X pfrag=%02X%02X%02X%02X sec=%02X%02X%02X%02X primario=%02X%02X%02X%02X frag=%02X%02X%02X%02X cfg80=%08X tev0=%08X,%08X,%08X blend=%08X,%08X dcm=%08X tex0 dim=%08X param=%08X addr=%08X fmt=%08X", t0[0], t0[1], (g->tex_used & 1) ? (unsigned)tex_sample(wk, 0, t0[0], t0[1]).r : 0u, pfrag.r, pfrag.g, pfrag.b, pfrag.a, secondary.r, secondary.g, secondary.b, secondary.a, primary.r, primary.g, primary.b, primary.a, frag.r, frag.g, frag.b, frag.a, g->regs[0x80], g->regs[0xC0], g->regs[0xC1], g->regs[0xC2], g->regs[0x100], g->regs[0x101], g->regs[0x107], g->regs[0x82], g->regs[0x83], g->regs[0x85], g->regs[0x8E]), fputc(10, stderr);
-  /* teste de alfa */
-  uint32_t at = g->regs[0x104];
-  if (at & 1) { if (!cmp_func((int)((at >> 4) & 7), frag.a, (at >> 8) & 255)) return; }
-  uint32_t dcm = g->regs[0x107];
-  /* estêncil */
-  uint32_t st = g->regs[0x105];
-  bool sten_on = (st & 1) && fb->dfmt == 3;
-  bool wdepth = ((dcm >> 12) & 1) && (g->regs[0x115] & 2);
-  /* a profundidade só é lida com teste de profundidade ou de estêncil ligado e só é convertida se vai ser comparada ou escrita (a interface da tela de baixo não usa nenhum dos dois) */
-  uint8_t sold = 0;
-  uint32_t dold = (dcm & 1) || sten_on ? fb_read_depth(fb, (uint32_t)x, (uint32_t)y, &sold) : 0;
-  uint32_t dnew = (dcm & 1) || wdepth ? depth_to_int(fb, depth) : 0;
-  bool spass = true;
-  if (sten_on) spass = cmp_func((int)((st >> 4) & 7), ((st >> 16) & 255) & ((st >> 24) & 255), sold & ((st >> 24) & 255));
-  uint32_t so = g->regs[0x106];
-  if (sten_on && !spass) { fb_write_depth(fb, (uint32_t)x, (uint32_t)y, 0, sten_mask(sold, stencil_op_apply((int)(so & 7), sold, (int)((st >> 16) & 255)), st), false, true); return; }
-  bool dpass = true;
-  if (dcm & 1) dpass = cmp_func((int)((dcm >> 4) & 7), dnew, dold);
-  if (sten_on && !dpass) { fb_write_depth(fb, (uint32_t)x, (uint32_t)y, 0, sten_mask(sold, stencil_op_apply((int)((so >> 4) & 7), sold, (int)((st >> 16) & 255)), st), false, true); return; }
-  if (!dpass) return;
-  bool wsten = sten_on && (g->regs[0x115] & 1);
-  if (wdepth || wsten) fb_write_depth(fb, (uint32_t)x, (uint32_t)y, dnew, sten_on ? sten_mask(sold, stencil_op_apply((int)((so >> 8) & 7), sold, (int)((st >> 16) & 255)), st) : sold, wdepth, wsten);
-  if ((g->regs[0x113] & 0xF) == 0) return;
-  if (g->blend_std && ((g->regs[0x107] >> 8) & 15) == 15) { /* mistura padrão com a máscara de cor cheia */
-    if (frag.a == 0) { wk->frags++; return; }  /* transparente: o pixel não muda (a profundidade já foi escrita acima) */
-    if (frag.a == 255) { fb_write_color(fb, (uint32_t)x, (uint32_t)y, frag.r | (frag.g << 8) | (frag.b << 16) | 0xFF000000u); wk->frags++; return; }
-    { /* alfa parcial: a mesma conta do caminho geral (soma de s*a/255 e d*(255-a)/255 em cada canal), sem os fatores e a equação decididos a cada canal */
-      C8 dd = c8_from(fb_read_color(fb, (uint32_t)x, (uint32_t)y));
-      int sa = frag.a, da = 255 - sa;
-      fb_write_color(fb, (uint32_t)x, (uint32_t)y, (uint32_t)imin(255, frag.r * sa / 255 + dd.r * da / 255) | ((uint32_t)imin(255, frag.g * sa / 255 + dd.g * da / 255) << 8) |
-                                                  ((uint32_t)imin(255, frag.b * sa / 255 + dd.b * da / 255) << 16) | ((uint32_t)imin(255, frag.a * sa / 255 + dd.a * da / 255) << 24));
-      wk->frags++;
-      return;
-    }
-  }
-  uint32_t dst = fb_read_color(fb, (uint32_t)x, (uint32_t)y);
-  C8 d = c8_from(dst), o;
-  if ((g->regs[0x100] >> 8) & 1) {
-    uint32_t bf = g->regs[0x101];
-    C8 k = c8_from(g->regs[0x103]);
-    int sfr = (int)((bf >> 16) & 15), dfr = (int)((bf >> 20) & 15), sfa = (int)((bf >> 24) & 15), dfa = (int)((bf >> 28) & 15), er = (int)(bf & 7), ea = (int)((bf >> 8) & 7);
-    int ch_s[4] = {frag.r, frag.g, frag.b, frag.a}, ch_d[4] = {d.r, d.g, d.b, d.a}, res[4];
-    for (int i = 0; i < 4; i++) {
-      int sf = blend_factor(i == 3 ? sfa : sfr, frag, d, k, i), df = blend_factor(i == 3 ? dfa : dfr, frag, d, k, i);
-      res[i] = blend_eq(i == 3 ? ea : er, ch_s[i], sf, ch_d[i], df);
-    }
-    o.r = (uint8_t)res[0]; o.g = (uint8_t)res[1]; o.b = (uint8_t)res[2]; o.a = (uint8_t)res[3];
-  } else {
-    uint32_t sc = frag.r | (frag.g << 8) | (frag.b << 16) | ((uint32_t)frag.a << 24);
-    o = c8_from(logic_op((int)(g->regs[0x102] & 15), sc, dst));
-  }
-  uint32_t outc = o.r | (o.g << 8) | (o.b << 16) | ((uint32_t)o.a << 24);
-  if (!((dcm >> 8) & 1)) outc = (outc & ~0xFFu) | (dst & 0xFF);
-  if (!((dcm >> 9) & 1)) outc = (outc & ~0xFF00u) | (dst & 0xFF00);
-  if (!((dcm >> 10) & 1)) outc = (outc & ~0xFF0000u) | (dst & 0xFF0000);
-  if (!((dcm >> 11) & 1)) outc = (outc & 0x00FFFFFFu) | (dst & 0xFF000000u);
-  fb_write_color(fb, (uint32_t)x, (uint32_t)y, outc);
-  wk->frags++;
-}
-
-static float edge(float ax, float ay, float bx, float by, float px, float py) { return (px - ax) * (by - ay) - (py - ay) * (bx - ax); }
-
-static void raster_triangle(N3DS *n, Pica *g, Worker *wk, const FB *fb, const SV *a, const SV *b, const SV *c, int band_y0, int band_y1) {
-  float area = edge(a->x, a->y, b->x, b->y, c->x, c->y);
-  if (area == 0 || area != area) return; /* sem área, ou com coordenada NaN: nada a desenhar */
-  int cull = (int)(g->regs[0x040] & 3);
-  /* edge() devolve o NEGATIVO do produto vetorial (b-a)x(c-a): area > 0 é sentido HORÁRIO com y para cima. 1 = manter horário, 2 = manter anti-horário
-   * (medido: com os sentidos ao contrário todo modelo 3D com culling sumia e só ficavam as peças sem culling, como a bola e os logotipos) */
-  if (cull == 1 && area < 0) return;
-  if (cull == 2 && area > 0) return;
-  float minx = fminf(a->x, fminf(b->x, c->x)), maxx = fmaxf(a->x, fmaxf(b->x, c->x)), miny = fminf(a->y, fminf(b->y, c->y)), maxy = fmaxf(a->y, fmaxf(b->y, c->y));
-  int x0 = f2i(floorf(minx)), x1 = f2i(ceilf(maxx)), y0 = f2i(floorf(miny)), y1 = f2i(ceilf(maxy));
-  int sx0 = 0, sy0 = 0, sx1 = (int)fb->w - 1, sy1 = (int)fb->h - 1;
-  if ((g->regs[0x065] & 3) == 3) {
-    sx0 = (int)(g->regs[0x066] & 0x3FF); sy0 = (int)((g->regs[0x066] >> 16) & 0x3FF); sx1 = (int)(g->regs[0x067] & 0x3FF); sy1 = (int)((g->regs[0x067] >> 16) & 0x3FF);
-    if (sx1 > (int)fb->w - 1) sx1 = (int)fb->w - 1;
-    if (sy1 > (int)fb->h - 1) sy1 = (int)fb->h - 1;
-  }
-  bool excl = (g->regs[0x065] & 3) == 1; /* recorte "só fora": o retângulo, com os cantos incluídos, não é desenhado */
-  int ex0 = (int)(g->regs[0x066] & 0x3FF), ey0 = (int)((g->regs[0x066] >> 16) & 0x3FF), ex1 = (int)(g->regs[0x067] & 0x3FF), ey1 = (int)((g->regs[0x067] >> 16) & 0x3FF);
-  if (x0 < sx0) x0 = sx0;
-  if (y0 < sy0) y0 = sy0;
-  if (x1 > sx1) x1 = sx1;
-  if (y1 > sy1) y1 = sy1;
-  if (y0 < band_y0) y0 = band_y0;
-  if (y1 > band_y1 - 1) y1 = band_y1 - 1;
-  if (y0 > y1) return;
-  float inv = 1.0f / area;
-  if (n->trace_gpu) fprintf(stderr, "[tri] (%.1f,%.1f) (%.1f,%.1f) (%.1f,%.1f) z=%.3f,%.3f,%.3f", a->x, a->y, b->x, b->y, c->x, c->y, a->z, b->z, c->z), fputc(10, stderr);
-  /* as três funções de aresta são lineares em (x, y): um passo por pixel e um por linha */
-  float dx0 = c->y - b->y, dx1 = a->y - c->y, dx2 = b->y - a->y;
-  /* regra de cobertura: o pixel cujo centro cai exatamente sobre uma aresta fica com um só dos dois triângulos que a compartilham, o que "possui" a aresta (a direção dela, com o sinal
-   * trocado nos triângulos de sentido contrário, aponta para baixo, ou é horizontal e aponta para a direita); sem isso a diagonal de um quadrado era misturada duas vezes */
-  float sg = area > 0 ? 1.0f : -1.0f;
-  #define OWNS(dxv, dyv) (sg * (dyv) > 0 || (sg * (dyv) == 0 && sg * (dxv) > 0))
-  bool own0 = OWNS(c->x - b->x, c->y - b->y), own1 = OWNS(a->x - c->x, a->y - c->y), own2 = OWNS(b->x - a->x, b->y - a->y);
-  #undef OWNS
-  for (int y = y0; y <= y1; y++) {
-    float px = (float)x0 + 0.5f, py = (float)y + 0.5f;
-    float e0 = edge(b->x, b->y, c->x, c->y, px, py), e1 = edge(c->x, c->y, a->x, a->y, px, py), e2 = edge(a->x, a->y, b->x, b->y, px, py);
-    bool seen = false;
-    for (int x = x0; x <= x1; x++, e0 += dx0, e1 += dx1, e2 += dx2) {
-      float w0 = e0 * inv, w1 = e1 * inv, w2 = e2 * inv;
-      if (w0 < 0 || w1 < 0 || w2 < 0 || (w0 == 0 && !own0) || (w1 == 0 && !own1) || (w2 == 0 && !own2)) { if (seen) break; continue; } /* o triângulo é convexo: saiu, a linha acabou */
-      seen = true;
-      if (excl && x >= ex0 && x <= ex1 && y >= ey0 && y <= ey1) continue;
-      float z = w0 * a->z + w1 * b->z + w2 * c->z;
-      shade_fragment(n, g, wk, fb, x, y, a, b, c, w0, w1, w2, z);
-    }
-  }
-}
-
-typedef struct { SV v[3]; } Tri;
-
-/* rasteriza os triângulos acumulados do desenho, uma faixa de linhas por thread (cada pixel só é tocado por uma thread, na ordem dos triângulos) */
-typedef struct { N3DS *n; Pica *g; const FB *fb; int bands, edge[PICA_MAX_WORKERS + 1]; } RasterJob; /* a faixa i vai das linhas edge[i] a edge[i + 1] - 1 */
-
-static void raster_band(void *p, int i) {
+static void raster_strip(void *p, int i) {
   RasterJob *j = p;
-  Worker *w = &j->g->wk[i];
-  uint64_t b0 = j->n->clock_ns ? j->n->clock_ns() : 0;
-  worker_prepare(w, j->g);
-  int y0 = j->edge[i], y1 = j->edge[i + 1];
-  const Tri *t = j->g->tris;
-  for (uint32_t k = 0; k < j->g->ntris; k++) raster_triangle(j->n, j->g, w, j->fb, &t[k].v[0], &t[k].v[1], &t[k].v[2], y0, y1);
-  if (j->n->clock_ns) w->ns = j->n->clock_ns() - b0;
+  uint64_t t0 = j->n->clock_ns ? j->n->clock_ns() : 0;
+  int a = (j->y0 / STRIP_ROWS + i) * STRIP_ROWS, b = a + STRIP_ROWS;
+  j->ops->strip(j->g->q, a < j->y0 ? j->y0 : a, b > j->y1 ? j->y1 : b, &j->g->wk[i]);
+  if (j->n->clock_ns) j->g->wk[i].ns = j->n->clock_ns() - t0;
 }
 
-enum { RASTER_AREA_PER_BAND = 4096 }; /* área de caixas (pixels) por faixa: abaixo disso acordar e esperar uma thread custa mais do que ela rasteriza */
-
-static void raster_flush(N3DS *n, Pica *g, const FB *fb) {
-  if (!g->ntris) return;
-  /* as linhas que os triângulos podem tocar e uma estimativa do trabalho (a soma das áreas das caixas): um desenho pequeno roda na thread do motor, sem acordar o pool,
-   * e os maiores dividem só as linhas que importam (o alvo do X tem 512 linhas e cada tela usa só parte delas) */
-  const Tri *t = g->tris;
-  float lo = (float)fb->h, hi = -1, area = 0, fw = (float)fb->w, fh = (float)fb->h;
-  for (uint32_t k = 0; k < g->ntris; k++) {
-    const SV *a = &t[k].v[0], *b = &t[k].v[1], *c = &t[k].v[2];
-    float y0 = fminf(a->y, fminf(b->y, c->y)), y1 = fmaxf(a->y, fmaxf(b->y, c->y)), x0 = fminf(a->x, fminf(b->x, c->x)), x1 = fmaxf(a->x, fmaxf(b->x, c->x));
-    if (!(y0 == y0 && y1 == y1 && x0 == x0 && x1 == x1)) continue; /* coordenada NaN: o raster_triangle descarta */
-    y0 = fmaxf(y0, 0); y1 = fminf(y1, fh); x0 = fmaxf(x0, 0); x1 = fminf(x1, fw);
-    if (y1 < y0 || x1 < x0) continue;
-    if (y0 < lo) lo = y0;
-    if (y1 > hi) hi = y1;
-    area += (x1 - x0 + 1) * (y1 - y0 + 1);
+/* rasteriza os desenhos acumulados. As faixas de 16 linhas são independentes: cada pixel só é tocado por uma thread, na ordem dos desenhos; quem termina uma pega a próxima, e o trabalho
+ * se equilibra sozinho mesmo com quase tudo numa parte da tela */
+static void queue_flush(N3DS *n, Pica *g) {
+  RQueue *q = g->q;
+  if (!q || !q->nst) return;
+  uint64_t t0 = n->clock_ns ? n->clock_ns() : 0;
+  const FB *f = &q->st[0].fb;
+  if (q->ntri) {
+    int y0 = (int)f->h, y1 = 0;
+    for (uint32_t i = 0; i < q->ntri; i++) { if (q->tri[i].y0 < y0) y0 = q->tri[i].y0; if (q->tri[i].y1 >= y1) y1 = q->tri[i].y1 + 1; }
+    int strips = (y1 - 1) / STRIP_ROWS - y0 / STRIP_ROWS + 1;
+    RasterJob j = {n, g, pica_rast_ops(), y0, y1};
+    for (int i = 0; i < strips; i++) g->wk[i] = (Worker){0, 0};
+    if (n->parallel_for && n->nthreads > 1 && strips > 1 && q->area >= RASTER_AREA_MIN) n->parallel_for(raster_strip, &j, strips);
+    else for (int i = 0; i < strips; i++) raster_strip(&j, i);
+    uint64_t sum = 0, mx = 0;
+    for (int i = 0; i < strips; i++) { g->frags += g->wk[i].frags; g->tot_frags += g->wk[i].frags; sum += g->wk[i].ns; if (g->wk[i].ns > mx) mx = g->wk[i].ns; }
+    n->prof_pica_ns[3] += sum; n->prof_pica_ns[4] += mx;
+    /* o que foi desenhado pode ser lido depois como textura: a imagem guardada precisa ser conferida */
+    size_t cl = (size_t)fb_pixels(f) * (size_t)f->cbytes, dl = (size_t)fb_pixels(f) * (size_t)fb_dbytes(f);
+    if (g->tex) for (int i = 0; i < PICA_TEX_SLOTS; i++) { TexEnt *e = &g->tex[i]; if (e->pix && (overlap(e->base, e->bytes, f->color, cl) || overlap(e->base, e->bytes, f->depth, dl))) e->epoch = 0; }
   }
-  int ylo = (int)floorf(lo), yhi = (int)ceilf(hi) + 1; /* as linhas de floor(miny) a ceil(maxy), inclusive */
-  if (ylo < 0) ylo = 0;
-  if (yhi > (int)fb->h) yhi = (int)fb->h;
-  int rows = yhi - ylo;
-  if (rows <= 0) { g->ntris = 0; return; }
-  int bands = n->parallel_for && n->nthreads > 1 ? n->nthreads : 1;
-  if (bands > PICA_MAX_WORKERS) bands = PICA_MAX_WORKERS;
-  int by_area = (int)(area / RASTER_AREA_PER_BAND);
-  if (by_area < bands) bands = by_area < 1 ? 1 : by_area;
-  if (rows / 16 < bands) bands = rows / 16 < 1 ? 1 : rows / 16;
-  RasterJob job = {n, g, fb, bands, {0}};
-  job.edge[0] = ylo;
-  job.edge[bands] = yhi;
-  float *rw = bands > 1 ? calloc((size_t)rows, sizeof *rw) : NULL;
-  if (rw) {
-    /* as faixas não têm o mesmo número de linhas e sim o mesmo trabalho estimado: o custo de cada linha é a largura das caixas dos triângulos que a cruzam (botões e ícones
-     * ocupam só parte da tela, e com faixas iguais a mais lenta ditava o tempo do desenho: a soma das faixas era 158 ms e a da mais lenta de cada desenho, 33 ms, no mundo do X) */
-    float total = 0;
-    for (uint32_t k = 0; k < g->ntris; k++) {
-      const SV *a = &t[k].v[0], *b = &t[k].v[1], *c = &t[k].v[2];
-      float y0 = fminf(a->y, fminf(b->y, c->y)), y1 = fmaxf(a->y, fmaxf(b->y, c->y)), x0 = fminf(a->x, fminf(b->x, c->x)), x1 = fmaxf(a->x, fmaxf(b->x, c->x));
-      if (!(y0 == y0 && y1 == y1 && x0 == x0 && x1 == x1)) continue;
-      x0 = fmaxf(x0, 0); x1 = fminf(x1, fw);
-      if (x1 < x0) continue;
-      int r0 = (int)floorf(fmaxf(y0, (float)ylo)) - ylo, r1 = (int)ceilf(fminf(y1, (float)(yhi - 1))) - ylo;
-      for (int r = r0 < 0 ? 0 : r0; r <= r1 && r < rows; r++) { rw[r] += x1 - x0 + 1; total += x1 - x0 + 1; }
-    }
-    float acc = 0;
-    int r = 0;
-    for (int i = 1; i < bands; i++) {
-      float goal = total * (float)i / (float)bands;
-      while (r < rows && acc + rw[r] <= goal) acc += rw[r++];
-      job.edge[i] = ylo + r;
-    }
-    free(rw);
-  } else {
-    for (int i = 1; i < bands; i++) job.edge[i] = ylo + i * rows / bands;
-  }
-  if (bands > 1) n->parallel_for(raster_band, &job, bands); else raster_band(&job, 0);
-  { uint64_t sum = 0, mx = 0; for (int i = 0; i < bands; i++) { g->frags += g->wk[i].frags; g->tot_frags += g->wk[i].frags; sum += g->wk[i].ns; if (g->wk[i].ns > mx) mx = g->wk[i].ns; } n->prof_pica_ns[3] += sum; n->prof_pica_ns[4] += mx; }
-  g->ntris = 0;
+  q->nst = q->ntri = q->nlight = q->nlut = q->nproc = q->nfog = 0;
+  q->area = 0;
+  g->light_dirty = g->lut_dirty = g->fog_dirty = g->proc_dirty = true;
+  if (n->clock_ns) n->prof_pica_ns[2] += n->clock_ns() - t0;
 }
 
-/* recorta o triângulo contra z + w >= 0 e z <= 0 e o rasteriza */
-static void draw_triangle(N3DS *n, Pica *g, const FB *fb, const CV *v0, const CV *v1, const CV *v2) {
-  CV in[3] = {*v0, *v1, *v2}, buf[12];
+/* a posição `*n` de um vetor de ponteiros que só cresce: os blocos são reaproveitados de uma fila para a outra */
+static void *pool_next(void ***v, uint32_t *n, uint32_t *cap, size_t size) {
+  if (*n == *cap) {
+    uint32_t nc = *cap ? *cap * 2 : 16;
+    void **p = realloc(*v, nc * sizeof *p);
+    if (!p) return NULL;
+    memset(p + *cap, 0, (nc - *cap) * sizeof *p);
+    *v = p; *cap = nc;
+  }
+  if (!(*v)[*n] && !((*v)[*n] = malloc(size))) return NULL;
+  return (*v)[(*n)++];
+}
+
+/* ------------------------------------------------------------------ o estado de um desenho */
+static const int TEV_BASE_REGS[6] = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8};
+static const int TEX_REGS[3] = {0x82, 0x92, 0x9A};
+
+static void tev_setup(const Pica *g, RState *s) {
+  static const uint8_t NIN[16] = {1, 2, 2, 2, 3, 2, 2, 2, 3, 3, 1, 1, 1, 1, 1, 1};
+  uint32_t upd = g->regs[0xE0];
+  s->tev_buf = g->regs[0xFD];
+  for (int st = 0; st < 6; st++) {
+    uint32_t b = (uint32_t)TEV_BASE_REGS[st], src = g->regs[b], opr = g->regs[b + 1], cmb = g->regs[b + 2], scl = g->regs[b + 4], c = g->regs[b + 3];
+    TevCfg *t = &s->tev[st];
+    for (int i = 0; i < 3; i++) {
+      t->rs[i] = (uint8_t)((src >> (4 * i)) & 15); t->as[i] = (uint8_t)((src >> (16 + 4 * i)) & 15);
+      t->ro[i] = (uint8_t)((opr >> (4 * i)) & 15); t->ao[i] = (uint8_t)((opr >> (12 + 4 * i)) & 7);
+    }
+    if (st == 0) for (int i = 0; i < 2; i++) if (t->rs[i] == 15) t->rs[i] = t->rs[2]; /* o primeiro estágio não tem anterior: os operandos de cor 1 e 2 que o pedem recebem o terceiro */
+    t->rop = (uint8_t)(cmb & 15); t->aop = (uint8_t)((cmb >> 16) & 15);
+    t->rscale = (uint8_t)(scl & 3); t->ascale = (uint8_t)((scl >> 16) & 3);
+    if (t->rscale == 3) t->rscale = 0;
+    if (t->ascale == 3) t->ascale = 0;
+    if (t->rop > 9) t->rop = 0;
+    if (t->aop > 9 || t->aop == 6 || t->aop == 7) t->aop = 0;
+    t->nin = NIN[t->rop] > NIN[t->aop] ? NIN[t->rop] : NIN[t->aop];
+    for (int k = 0; k < 4; k++) t->cst[k] = (uint8_t)(c >> (8 * k));
+    t->updc = st < 4 && ((upd >> (8 + st)) & 1); t->upda = st < 4 && ((upd >> (12 + st)) & 1);
+    /* os estágios que só repassam o anterior (e não atualizam o buffer) são pulados */
+    s->tev_skip[st] = !t->rop && !t->aop && t->rs[0] == 15 && t->as[0] == 15 && !t->ro[0] && !t->ao[0] && !t->rscale && !t->ascale && !t->updc && !t->upda;
+    if (s->tev_skip[st]) continue;
+    for (int i = 0; i < t->nin; i++) for (int k = 0; k < 2; k++) {
+      if (i >= NIN[k ? t->aop : t->rop]) continue;
+      int e = k ? t->as[i] : t->rs[i];
+      if (e == 0) s->need_col = true; else if (e >= 3 && e <= 6) s->tex_used |= (uint8_t)(1u << (e - 3));
+    }
+  }
+}
+
+/* o endereço da textura no host e o número de níveis que cabem na memória; NULL se não há textura */
+static const uint8_t *tex_src(N3DS *n, uint32_t addr, int w, int h, int fmt, int *levels, uint32_t *bytes) {
+  for (int l = *levels; l >= 1; l = l > 1 ? 1 : 0) {
+    uint32_t b = 0;
+    for (int i = 0; i < l; i++) b += tex_tiles(w >> i, h >> i) * 32u * (uint32_t)tex_bpp_x2(fmt);
+    const uint8_t *p = phys(n, addr, b);
+    if (p) { *levels = l; *bytes = b; return p; }
+  }
+  return NULL;
+}
+
+static void tex_setup(N3DS *n, Pica *g, RState *s, int u) {
+  RTex *t = &s->tex[u];
+  uint32_t dim = g->regs[TEX_REGS[u]], par = g->regs[TEX_REGS[u] + 1], lod = g->regs[TEX_REGS[u] + 2];
+  t->w = (int)((dim >> 16) & 0x7FF); t->h = (int)(dim & 0x7FF);
+  t->mag = (par >> 1) & 1; t->min = (par >> 2) & 1; t->mip = (par >> 24) & 1;
+  t->wt = (int)((par >> 8) & 7); t->ws = (int)((par >> 12) & 7);
+  t->type = u ? 0 : (int)((par >> 28) & 7);
+  if (t->type > 5) t->type = 5;
+  t->border = g->regs[TEX_REGS[u] - 1];
+  int fmt = (int)(g->regs[u == 0 ? 0x8E : u == 1 ? 0x96 : 0x9E] & 15);
+  uint32_t a = g->regs[TEX_REGS[u] + 3] & 0x0FFFFFFF;
+  t->bias = (float)((int32_t)(lod << 19) >> 19) / 256.0f;
+  t->lmax = (int)((lod >> 16) & 15); t->lmin = (int)((lod >> 24) & 15);
+  if (t->type == 5) return;
+  /* endereço nulo: o X e o Y desenham assim dois quadrados nas bochechas do personagem, por engano. No aparelho a unidade repete a última cor lida e eles somem na pele; aqui a textura fica
+   * transparente, que dá o mesmo resultado (é uma aproximação: a última cor lida depende da ordem interna do rasterizador) */
+  if (!a) { t->border = 0; return; }
+  if (!t->w || !t->h || (uint32_t)t->w * (uint32_t)t->h > (1u << 20)) { t->border = t->w && t->h ? 0 : 0xFF000000u; return; } /* sem dimensões: preto opaco; maiores que 1024x1024 não existem no hardware */
+  int lv = t->type ? 1 : t->lmax + 1, m = t->w < t->h ? t->w : t->h, lim = 1;
+  while (lim < 8 && (m >> lim) >= 8) lim++;
+  if (lv > lim) lv = lim;
+  bool cube = t->type == 1 || t->type == 4;
+  for (int f = 0; f < (cube ? 6 : 1); f++) {
+    if (f) a = (a & ~0x3FFFFFu) | (g->regs[0x85 + f] & 0x3FFFFFu); /* as outras faces trocam só os 22 bits de baixo do endereço */
+    uint32_t bytes = 0;
+    int l = lv;
+    const uint8_t *p = tex_src(n, a << 3, t->w, t->h, fmt, &l, &bytes);
+    if (!p) { t->border = 0; continue; }
+    /* uma textura que é um alvo ainda na fila: primeiro se desenha */
+    if (g->q->nst > 1 || g->q->ntri) {
+      const FB *fb = &g->q->st[0].fb;
+      size_t px = fb_pixels(fb);
+      if (overlap(p, bytes, fb->color, px * (size_t)fb->cbytes) || overlap(p, bytes, fb->depth, px * (size_t)fb_dbytes(fb))) queue_flush(n, g);
+    }
+    t->pix[f] = tex_get(g, p, bytes, t->w, t->h, fmt, l);
+    lv = l;
+  }
+  uint32_t off = 0;
+  for (int l = 0; l < lv; l++) { t->off[l] = off; off += (uint32_t)(t->w >> l) * (uint32_t)(t->h >> l); }
+  if (t->lmax > lv - 1) t->lmax = lv - 1;
+  if (t->lmin > t->lmax) t->lmin = t->lmax;
+}
+
+/* as tabelas e parâmetros grandes vão para a fila só quando mudam de um desenho para o outro */
+static bool light_setup(Pica *g, RState *s) {
+  RQueue *q = g->q;
+  if (g->light_dirty || g->lut_dirty || !q->nlight) {
+    pica_light_prepare(g);
+    if (g->lut_dirty || !q->nlut) {
+      void *p = pool_next((void ***)&q->lut, &q->nlut, &q->clut, sizeof g->lutf);
+      if (!p) return false;
+      memcpy(p, g->lutf, sizeof g->lutf);
+    }
+    LightS *l = pool_next((void ***)&q->light, &q->nlight, &q->clight, sizeof *l);
+    if (!l) return false;
+    *l = g->ls;
+    l->lut = (const float (*)[256][2])q->lut[q->nlut - 1];
+    g->light_dirty = g->lut_dirty = false;
+  }
+  s->light = q->light[q->nlight - 1];
+  s->light_on = true;
+  if (s->light->bump) s->tex_used |= (uint8_t)(1u << s->light->bump_tex);
+  if (s->light->shadow) s->tex_used |= (uint8_t)(1u << s->light->sh_tex);
+  return true;
+}
+
+static void pt_table(const uint32_t *raw, float (*o)[2]) {
+  for (int i = 0; i < 128; i++) { o[i][0] = (float)(raw[i] & 0xFFF) / 4095.0f; o[i][1] = (float)((int32_t)(raw[i] << 8) >> 20) / 4095.0f; }
+}
+
+static bool proc_setup(Pica *g, RState *s) {
+  RQueue *q = g->q;
+  if (g->proc_dirty || !q->nproc) {
+    ProcS *p = pool_next((void ***)&q->proc, &q->nproc, &q->cproc, sizeof *p);
+    if (!p) return false;
+    const uint32_t *r = g->regs;
+    p->cfg = r[0xA8]; p->filter = (int)(r[0xAC] & 7); p->width = (int)((r[0xAC] >> 11) & 0xFF); p->offset = (int)(r[0xAD] & 0xFF);
+    p->coord = (int)((r[0x80] >> 8) & 3);
+    for (int k = 0; k < 2; k++) { p->amp[k] = (float)(int16_t)r[0xA9 + k] / 4095.0f; p->phase[k] = f16_to_f32(r[0xA9 + k] >> 16); p->freq[k] = f16_to_f32((r[0xAB] >> (16 * k)) & 0xFFFF); }
+    pt_table(g->pt_noise, p->noise); pt_table(g->pt_cmap, p->cmap); pt_table(g->pt_amap, p->amap);
+    memcpy(p->color, g->pt_color, sizeof p->color); memcpy(p->diff, g->pt_diff, sizeof p->diff);
+    g->proc_dirty = false;
+  }
+  s->proc = q->proc[q->nproc - 1];
+  return true;
+}
+
+static bool fog_setup(Pica *g, RState *s) {
+  RQueue *q = g->q;
+  if (g->fog_dirty || !q->nfog) {
+    float (*p)[2] = pool_next((void ***)&q->fog, &q->nfog, &q->cfog, sizeof(float[128][2]));
+    if (!p) return false;
+    for (int i = 0; i < 128; i++) { uint32_t v = g->fog_raw[i]; p[i][0] = (float)((v >> 13) & 0x7FF) / 2047.0f; p[i][1] = (float)((int32_t)(v << 19) >> 19) / 2047.0f; }
+    g->fog_dirty = false;
+  }
+  s->fog = (const float (*)[2])q->fog[q->nfog - 1];
+  s->fog_flip = (g->regs[0xE0] >> 16) & 1;
+  s->fog_col = g->regs[0xE1];
+  return true;
+}
+
+/* abre na fila o estado do desenho atual, a partir dos registradores; NULL se não há o que desenhar */
+static RState *state_begin(N3DS *n, Pica *g) {
+  FB fb;
+  if (!fb_setup(n, g, &fb)) { if (n->trace_services) fprintf(stderr, "[gpu] framebuffer invalido\n"); return NULL; }
+  if (!g->q && !(g->q = calloc(1, sizeof *g->q))) return NULL;
+  RQueue *q = g->q;
+  if (q->nst && (memcmp(&q->st[0].fb, &fb, sizeof fb) || q->ntri > (1u << 17))) queue_flush(n, g); /* outro alvo */
+  if (g->tex_n > PICA_TEX_SLOTS / 2 || g->tex_texels > (64u << 20)) { queue_flush(n, g); tex_cache_clear(g, false); if (g->tex_n > PICA_TEX_SLOTS / 2 || g->tex_texels > (64u << 20)) tex_cache_clear(g, true); }
+  const uint32_t *r = g->regs;
+  RState s;
+  memset(&s, 0, sizeof s);
+  s.fb = fb;
+  tev_setup(g, &s);
+  bool light = pica_light_enabled(g);
+  if (light && !light_setup(g, &s)) return NULL;
+  s.tex_used &= (uint8_t)((r[0x80] & 7) | (((r[0x80] >> 10) & 1) << 3)); /* unidades desligadas valem zero */
+  s.coord2 = (r[0x80] >> 13) & 1 ? 1 : 2;
+  if (!q->nst) { if (!q->cst) { q->st = malloc(64 * sizeof *q->st); if (!q->st) return NULL; q->cst = 64; } q->st[0].fb = fb; }
+  uint32_t had = q->nst;
+  for (int u = 0; u < 3; u++) if ((s.tex_used >> u) & 1) tex_setup(n, g, &s, u);
+  if (had && !q->nst) { /* a textura era o alvo: a fila foi esvaziada, e com ela as tabelas da luz */
+    q->st[0].fb = fb;
+    if (light && !light_setup(g, &s)) return NULL;
+  }
+  if ((s.tex_used & 8) && !proc_setup(g, &s)) return NULL;
+  if ((r[0xE0] & 7) == 5 && !fog_setup(g, &s)) return NULL;
+  s.shadow_out = (r[0x100] & 3) == 3 && fb.cbytes == 4;
+  s.sh_const = f16_to_f32(r[0x130] & 0xFFFF); s.sh_lin = f16_to_f32(r[0x130] >> 16);
+  s.sh_ortho = r[0x8B] & 1; s.sh_bias = (int32_t)(r[0x8B] & 0xFFFFFE);
+  uint32_t at = r[0x104], st = r[0x105], so = r[0x106], dcm = r[0x107];
+  s.at_on = at & 1; s.at_f = (at >> 4) & 7; s.at_ref = (uint8_t)(at >> 8);
+  s.st_on = (st & 1) && fb.dfmt == 3 && fb.depth;
+  s.st_f = (st >> 4) & 7; s.st_wm = (uint8_t)(st >> 8); s.st_ref = (uint8_t)(st >> 16); s.st_rm = (uint8_t)(st >> 24);
+  for (int k = 0; k < 3; k++) s.st_op[k] = (so >> (4 * k)) & 7;
+  s.dt_on = (dcm & 1) && fb.depth; s.dt_f = (dcm >> 4) & 7;
+  s.wdepth = ((dcm >> 12) & 1) && (r[0x115] & 2) && fb.depth;
+  s.wsten = s.st_on && (r[0x115] & 1);
+  s.wbuf = !(r[0x6D] & 1);
+  s.zfloat = s.dt_on || s.wdepth || s.st_on || s.fog || s.shadow_out;
+  uint32_t bf = r[0x101], cw = (r[0x113] & 15) ? (dcm >> 8) & 15 : 0;
+  if (cw && (fb.cfmt == 1 || fb.cfmt == 3)) cw |= 8; /* sem alfa no alvo não há o que preservar */
+  for (int k = 0; k < 4; k++) if ((cw >> k) & 1) s.cmask |= 0xFFu << (8 * k);
+  s.blend = (r[0x100] >> 8) & 1;
+  s.beq[0] = bf & 7; s.beq[1] = (bf >> 8) & 7;
+  for (int k = 0; k < 4; k++) s.bf[k] = (bf >> (16 + 4 * k)) & 15;
+  s.blend_std = s.blend && (bf & 0xFFFF0707) == 0x76760000u;
+  s.logic = s.blend ? 3 : r[0x102] & 15;
+  s.bconst = r[0x103];
+  s.scis_out = (r[0x65] & 3) == 1;
+  s.ex0 = (int)(r[0x66] & 0x3FF); s.ey0 = (int)((r[0x66] >> 16) & 0x3FF); s.ex1 = (int)(r[0x67] & 0x3FF); s.ey1 = (int)((r[0x67] >> 16) & 0x3FF);
+  if (q->nst == q->cst) { RState *p = realloc(q->st, q->cst * 2 * sizeof *p); if (!p) return NULL; q->st = p; q->cst *= 2; }
+  q->st[q->nst] = s;
+  return &q->st[q->nst++];
+}
+
+/* ------------------------------------------------------------------ montagem dos triângulos */
+
+static void asm_begin(const Pica *g, Asm *a) {
+  const uint32_t *r = g->regs;
+  const RState *s = &g->q->st[g->q->nst - 1];
+  a->hw = f24_to_f32(r[0x41]); a->hh = f24_to_f32(r[0x43]);
+  int vx = (int)((r[0x68] & 0x3FF) << 22) >> 22, vy = (int)(((r[0x68] >> 16) & 0x3FF) << 22) >> 22;
+  a->vx = (float)vx; a->vy = (float)vy;
+  a->zs = f24_to_f32(r[0x4D]); a->zo = f24_to_f32(r[0x4E]);
+  a->uclip = r[0x47] & 1;
+  for (int k = 0; k < 4; k++) a->user[k] = f24_to_f32(r[0x48 + k]);
+  a->cull = (int)(r[0x40] & 3);
+  a->st = g->q->nst - 1;
+  /* os pixels que o desenho pode tocar: o alvo, a janela (o que passa dela seria cortado pelos planos laterais) e o recorte */
+  float ex = a->vx + 2 * a->hw, ey = a->vy + 2 * a->hh;
+  a->x0 = vx > 0 ? vx : 0; a->y0 = vy > 0 ? vy : 0;
+  a->x1 = (int)s->fb.w - 1; a->y1 = (int)s->fb.h - 1;
+  if (ex < 4096) a->x1 = imin(a->x1, f2i(ceilf(ex - 0.5f)) - 1);
+  if (ey < 4096) a->y1 = imin(a->y1, f2i(ceilf(ey - 0.5f)) - 1);
+  if ((r[0x65] & 3) == 3) { a->x0 = imax(a->x0, s->ex0); a->y0 = imax(a->y0, s->ey0); a->x1 = imin(a->x1, s->ex1); a->y1 = imin(a->y1, s->ey1); }
+}
+
+/* distância de um vértice a cada plano de corte: positiva = dentro. A tolerância em z segura as peças de interface desenhadas exatamente sobre o plano. */
+static inline float plane(const Asm *a, const CV *v, int k) {
+  const float *p = v->p;
+  switch (k) {
+  case PL_W: return p[3] - 1e-5f; case PL_NEAR: return p[2] + p[3] + 1e-8f; case PL_FAR: return 1e-8f - p[2];
+  case PL_USER: return a->user[0] * p[0] + a->user[1] * p[1] + a->user[2] * p[2] + a->user[3] * p[3];
+  case PL_X0: return p[0] + p[3]; case PL_X1: return p[3] - p[0]; case PL_Y0: return p[1] + p[3]; default: return p[3] - p[1];
+  }
+}
+
+static int clip_poly(const Asm *a, CV *v, int cnt, int k) { /* Sutherland-Hodgman contra um plano */
+  CV o[16];
+  int c = 0;
+  for (int i = 0; i < cnt && c < 14; i++) {
+    const CV *p = &v[i], *q = &v[(i + 1) % cnt];
+    float dp = plane(a, p, k), dq = plane(a, q, k);
+    bool ip = dp >= 0, iq = dq >= 0;
+    if (ip) o[c++] = *p;
+    if (ip != iq) cv_lerp(p, q, dp / (dp - dq), &o[c++]);
+  }
+  memcpy(v, o, (size_t)c * sizeof *v);
+  return c;
+}
+
+/* a posição na tela e os planos de que o vértice está fora (bits PL_*; o bit PL_N marca uma projeção sem uso) */
+static void project(const Asm *a, CV *v) {
+  v->out = 0;
+  for (int k = 0; k < PL_N; k++) if ((k != PL_USER || a->uclip) && !(plane(a, v, k) >= 0)) v->out |= 1u << k; /* fora também com NaN */
+  float iw = 1.0f / v->p[3];
+  v->x = (v->p[0] * iw + 1.0f) * a->hw + a->vx; v->y = (v->p[1] * iw + 1.0f) * a->hh + a->vy;
+  if (!(fabsf(v->x) < 8192.0f && fabsf(v->y) < 8192.0f)) v->out |= 1u << PL_N;
+}
+
+/* só para os testes: o vértice de um conjunto de saídas pelo caminho de um por um, e o mapa que cv8 usa */
+void pica_out_cv(const Pica *g, const Asm *a, const float out[16][4], CV *cv, CvMap *m) {
+  vtx_to_cv(g, (const V4 *)out, cv);
+  project(a, cv);
+  cvmap_make(g, m);
+}
+
+static void emit_tri(Pica *g, const Asm *a, const CV *v0, const CV *v1, const CV *v2) {
+  RQueue *q = g->q;
+  int32_t x[3] = {(int32_t)lrintf(v0->x * 16), (int32_t)lrintf(v1->x * 16), (int32_t)lrintf(v2->x * 16)}, y[3] = {(int32_t)lrintf(v0->y * 16), (int32_t)lrintf(v1->y * 16), (int32_t)lrintf(v2->y * 16)};
+  int64_t area = (int64_t)(x[2] - x[0]) * (y[1] - y[0]) - (int64_t)(y[2] - y[0]) * (x[1] - x[0]);
+  /* area > 0 é sentido HORÁRIO com y para cima. 1 = manter horário, 2 = manter anti-horário (medido: com os sentidos ao contrário todo modelo 3D com culling sumia e só ficavam as peças
+   * sem culling, como a bola e os logotipos) */
+  if (!area || (a->cull == 1 && area < 0) || (a->cull == 2 && area > 0)) return;
+  if (area < 0) { const CV *t = v1; v1 = v2; v2 = t; int32_t k = x[1]; x[1] = x[2]; x[2] = k; k = y[1]; y[1] = y[2]; y[2] = k; area = -area; }
+  int mnx = imin(x[0], imin(x[1], x[2])), mxx = imax(x[0], imax(x[1], x[2])), mny = imin(y[0], imin(y[1], y[2])), mxy = imax(y[0], imax(y[1], y[2]));
+  if (mxx - mnx > 1026 * 16 || mxy - mny > 1026 * 16) return; /* maior que qualquer janela: as contas das arestas passariam de 32 bits */
+  int x0 = imax((mnx + 7) >> 4, a->x0), x1 = imin((mxx - 8) >> 4, a->x1), y0 = imax((mny + 7) >> 4, a->y0), y1 = imin((mxy - 8) >> 4, a->y1);
+  if (x0 > x1 || y0 > y1) return; /* nenhum centro de pixel na caixa */
+  if (q->ntri == q->ctri) {
+    uint32_t nc = q->ctri ? q->ctri * 2 : 1024;
+    void *p = realloc(q->tri, (size_t)nc * sizeof *q->tri);
+    if (!p) return;
+    q->tri = p; q->ctri = nc;
+  }
+  Tri *t = &q->tri[q->ntri++];
+  memcpy(t->x, x, sizeof x); memcpy(t->y, y, sizeof y);
+  t->x0 = (int16_t)x0; t->x1 = (int16_t)x1; t->y0 = (int16_t)y0; t->y1 = (int16_t)y1;
+  t->st = a->st;
+  t->inv = 1.0f / (float)area;
+  const CV *v[3] = {v0, v1, v2};
+  for (int i = 0; i < 3; i++) { t->w[i] = 1.0f / v[i]->p[3]; t->z[i] = v[i]->p[2] * t->w[i] * a->zs + a->zo; }
+  t->persp = fabsf(t->w[1] - t->w[0]) > 1e-6f * t->w[0] || fabsf(t->w[2] - t->w[0]) > 1e-6f * t->w[0];
+  for (int k = 0; k < A_N; k++) { t->a0[k] = v0->a[k]; t->d1[k] = v1->a[k] - v0->a[k]; t->d2[k] = v2->a[k] - v0->a[k]; }
+  /* q e -q são a mesma rotação: com os sinais trocados a média passaria por zero */
+  for (int j = 1; j < 3; j++) {
+    const float *qa = v0->a + A_Q, *qb = v[j]->a + A_Q;
+    if (qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3] < 0) for (int k = 0; k < 4; k++) (j == 1 ? t->d1 : t->d2)[A_Q + k] = -qb[k] - qa[k];
+  }
+  t->flat = true;
+  for (int k = 0; k < 4; k++) if (t->d1[A_COL + k] != 0 || t->d2[A_COL + k] != 0) t->flat = false;
+  q->area += (uint64_t)(x1 - x0 + 1) * (uint64_t)(y1 - y0 + 1);
+}
+
+/* recorta o triângulo e o põe na fila. Os planos laterais só são aplicados quando a projeção sai grande demais: nos outros casos o limite de pixels da janela dá o mesmo resultado. */
+static void draw_triangle(Pica *g, const Asm *a, const CV *v0, const CV *v1, const CV *v2) {
+  unsigned any = v0->out | v1->out | v2->out;
+  if (!any) { emit_tri(g, a, v0, v1, v2); return; }
+  if (v0->out & v1->out & v2->out & ((1u << PL_N) - 1)) return; /* os três fora do mesmo plano */
+  if (!(any & 15) && !(any >> PL_N)) {
+    float dx = fmaxf(v0->x, fmaxf(v1->x, v2->x)) - fminf(v0->x, fminf(v1->x, v2->x)), dy = fmaxf(v0->y, fmaxf(v1->y, v2->y)) - fminf(v0->y, fminf(v1->y, v2->y));
+    if (dx <= 1024 && dy <= 1024) { emit_tri(g, a, v0, v1, v2); return; }
+  }
+  CV v[16] = {*v0, *v1, *v2};
   int cnt = 3;
-  CV *cur = in, tmp[12];
-  for (int plane = 0; plane < 2; plane++) {
-    CV *out = plane == 0 ? buf : tmp;
-    int oc = 0;
-    for (int i = 0; i < cnt; i++) {
-      const CV *p = &cur[i], *q = &cur[(i + 1) % cnt];
-      float dp = plane == 0 ? p->p[2] + p->p[3] : -p->p[2], dq = plane == 0 ? q->p[2] + q->p[3] : -q->p[2];
-      bool ip = dp >= 0, iq = dq >= 0;
-      if (ip) out[oc++] = *p;
-      if (ip != iq) { float t = dp / (dp - dq); cv_lerp(p, q, t, &out[oc++]); }
-      if (oc > 10) break;
-    }
-    cur = out; cnt = oc;
-    if (cnt < 3) return;
-  }
-  SV sv[12];
-  for (int i = 0; i < cnt; i++) cv_to_sv(g, &cur[i], &sv[i]);
-  (void)fb;
-  for (int i = 1; i + 1 < cnt; i++) {
-    if (g->ntris == g->tris_cap) {
-      uint32_t nc = g->tris_cap ? g->tris_cap * 2 : 256;
-      void *p = realloc(g->tris, (size_t)nc * sizeof(Tri));
-      if (!p) return;
-      g->tris = p; g->tris_cap = nc;
-    }
-    Tri *t = (Tri *)g->tris + g->ntris++;
-    t->v[0] = sv[0]; t->v[1] = sv[i]; t->v[2] = sv[i + 1];
-  }
+  for (int k = 0; k < PL_N; k++) if ((any >> k) & 1 && (cnt = clip_poly(a, v, cnt, k)) < 3) return;
+  for (int i = 0; i < cnt; i++) { project(a, &v[i]); if (v[i].out >> PL_N) return; }
+  for (int i = 1; i + 1 < cnt; i++) emit_tri(g, a, &v[0], &v[i], &v[i + 1]);
 }
 
 /* O estágio de geometria de um desenho: `vso` são as saídas do shader de vértices de cada entrada. No modo ponto (0) o shader roda uma vez por vértice; é o único que algum
@@ -1098,9 +808,11 @@ static void trace_unit(const ShUnit *u, const char *head, const char *code, cons
   for (int i = 0; i < 96; i++) { const float *f = u->fconst[i]; if (f[0] != 0 || f[1] != 0 || f[2] != 0 || f[3] != 0) fprintf(stderr, "[%s] c%d = %g %g %g %g\n", unif, i, f[0], f[1], f[2], f[3]); }
 }
 
-static void gs_stage(N3DS *n, Pica *g, const FB *fb, V4 (*vso)[16], uint32_t count) {
+static void gs_stage(N3DS *n, Pica *g, const Asm *as, V4 (*vso)[16], const uint32_t *slot, uint32_t count) {
   GsEmit e;
   memset(&e, 0, sizeof e);
+  e.g = g;
+  sh_prepare(&g->gs);
   int stride = (int)(g->regs[0x289] & 15) + 1, mode = (int)(g->regs[0x252] & 3);
   int per = mode == 2 ? (int)((g->regs[0x252] >> 8) & 15) + 1 : mode == 1 ? (int)(g->regs[0x254] & 15) + 1 : 1;
   if (per * stride > 16) per = 16 / stride;
@@ -1108,46 +820,71 @@ static void gs_stage(N3DS *n, Pica *g, const FB *fb, V4 (*vso)[16], uint32_t cou
   for (uint32_t i = 0; i + (uint32_t)per <= count; i += (uint32_t)per) {
     V4 attr[16];
     int na = 0;
-    for (int k = 0; k < per; k++) for (int j = 0; j < stride && na < 16; j++) attr[na++] = vso[i + (uint32_t)k][j];
+    for (int k = 0; k < per; k++) for (int j = 0; j < stride && na < 16; j++) attr[na++] = vso[slot ? slot[i + (uint32_t)k] : i + (uint32_t)k][j];
     gs_run(g, &e, attr, na);
   }
   if (n->trace_gpu) fprintf(stderr, "[gs] triangulos emitidos=%u\n", e.nt);
-  for (uint32_t t = 0; t < e.nt; t++) draw_triangle(n, g, fb, &e.tri[t][0], &e.tri[t][1], &e.tri[t][2]);
+  for (uint32_t t = 0; t < e.nt; t++) for (int k = 0; k < 3; k++) project(as, &e.tri[t][k]);
+  for (uint32_t t = 0; t < e.nt; t++) draw_triangle(g, as, &e.tri[t][0], &e.tri[t][1], &e.tri[t][2]);
   free(e.tri);
 }
 
 /* o laço de vértices de um desenho: carrega, roda o shader e linearização; os blocos [count*k/chunks, count*(k+1)/chunks) são independentes */
-enum { VTX_PER_CHUNK = 192 }; /* vértices por bloco: o shader interpretado custa ~1 us por vértice, e acordar uma thread, algumas centenas de us */
-typedef struct { N3DS *n; Pica *g; CV *cv; V4 (*vso)[16]; uint32_t count, first; const uint8_t *idx; bool indexed, idx16; int chunks; } VtxJob;
+enum { VTX_PER_CHUNK = 192 }; /* vértices por bloco: abaixo disso acordar uma thread custa mais do que o shader */
+typedef struct { N3DS *n; Pica *g; const VPlan *vp; const Asm *as; const RastOps *ops; CvMap map; int gsn; CV *cv; V4 (*vso)[16]; const uint32_t *uniq; uint32_t count, first; int chunks; } VtxJob;
 
 static void vtx_chunk(void *p, int k) {
   VtxJob *j = p;
   N3DS *n = j->n;
   Pica *g = j->g;
   uint32_t i0 = (uint32_t)((uint64_t)j->count * (uint32_t)k / (uint32_t)j->chunks), i1 = (uint32_t)((uint64_t)j->count * (uint32_t)(k + 1) / (uint32_t)j->chunks);
+  ShState s;
+  /* em grupos de 8, completando o último com cópias; um grupo que se separa num desvio cai no laço de um por um, e depois de alguns seguidos nem se tenta mais */
+  bool wide = !n->trace_gpu;
+  for (int b = 0; b < j->vp->nb; b++) wide = wide && j->vp->b[b].p;
+  _Alignas(32) float in8[16][4][8], out8[16][4][8];
+  if (wide) for (int r = 0; r < 16; r++) for (int c = 0; c < 4; c++) for (int l = 0; l < 8; l++) in8[r][c][l] = j->vp->init[r].v[c];
+  int split = 0;
   for (uint32_t i = i0; i < i1; i++) {
-    uint32_t vi = j->indexed ? (j->idx16 ? (uint32_t)(j->idx[2 * i] | (j->idx[2 * i + 1] << 8)) : j->idx[i]) : j->first + i;
-    V4 in[16], out[16];
-    Vtx vt;
-    if (!load_vertex(n, g, vi, in)) { memset(&j->cv[i], 0, sizeof j->cv[i]); if (j->vso) memset(j->vso[i], 0, sizeof j->vso[i]); continue; }
-    run_vertex_shader(g, in, out);
-    if (j->vso) memcpy(j->vso[i], out, sizeof j->vso[i]);
-    for (int q = 0; q < 16; q++) memcpy(vt.a[q], out[q].v, 16);
-    vtx_to_cv(g, &vt, &j->cv[i]);
-    if (n->trace_gpu) fprintf(stderr, "[vtx] i=%u in0=(%g %g %g %g) out0=(%g %g %g %g) clip=(%g %g %g %g) outmap0=%08X total=%u v3=(%g %g %g %g) cor=(%g %g %g %g)", vi, in[0].v[0], in[0].v[1], in[0].v[2], in[0].v[3], out[0].v[0], out[0].v[1], out[0].v[2], out[0].v[3], j->cv[i].p[0], j->cv[i].p[1], j->cv[i].p[2], j->cv[i].p[3], g->regs[0x50], g->regs[0x4F], in[3].v[0], in[3].v[1], in[3].v[2], in[3].v[3], j->cv[i].a[8], j->cv[i].a[9], j->cv[i].a[10], j->cv[i].a[11]), fputc(10, stderr);
+    if (wide && split < 4 && (i - i0) % 8 == 0) {
+      int m = (int)(i1 - i < 8 ? i1 - i : 8);
+      load8(j->vp, j->uniq ? j->uniq + i : NULL, j->first + i, m, in8);
+      if (j->ops->sh8(&g->vs, (const float (*)[4][8])in8, out8)) {
+        split = 0;
+        if (j->vso) for (int l = 0; l < m; l++) for (int r = 0; r < j->gsn; r++) for (int c = 0; c < 4; c++) j->vso[i + (uint32_t)l][r].v[c] = out8[r][c][l];
+        else j->ops->cv8(&j->map, j->as, (const float (*)[4][8])out8, &j->cv[i], m);
+        i += (uint32_t)m - 1;
+        continue;
+      }
+      split++;
+    }
+    uint32_t vi = j->uniq ? j->uniq[i] : j->first + i;
+    CV *c = &j->cv[i];
+    if (!load_vertex(n, j->vp, vi, s.in)) { memset(c, 0, sizeof *c); c->out = ~0u; if (j->vso) memset(j->vso[i], 0, sizeof j->vso[i]); continue; }
+    run_vertex_shader(g, &s);
+    if (j->vso) { memcpy(j->vso[i], s.out, sizeof j->vso[i]); if (!n->trace_gpu) continue; }
+    vtx_to_cv(g, s.out, c);
+    project(j->as, c);
+    if (n->trace_gpu) fprintf(stderr, "[vtx] i=%u in0=(%g %g %g %g) out0=(%g %g %g %g) clip=(%g %g %g %g) outmap0=%08X total=%u v3=(%g %g %g %g) cor=(%g %g %g %g)\n", vi, s.in[0].v[0], s.in[0].v[1], s.in[0].v[2], s.in[0].v[3], s.out[0].v[0], s.out[0].v[1], s.out[0].v[2], s.out[0].v[3], c->p[0], c->p[1], c->p[2], c->p[3], g->regs[0x50], g->regs[0x4F], s.in[3].v[0], s.in[3].v[1], s.in[3].v[2], s.in[3].v[3], c->a[A_COL], c->a[A_COL + 1], c->a[A_COL + 2], c->a[A_COL + 3]);
   }
 }
 
-/* PN_DRAWDUMP=pasta e PN_DRAWFRAME=N: no quadro N grava o alvo de renderização (RGB, como está na memória, sem girar) depois de cada desenho, em pasta/dd_000.ppm, dd_001.ppm...
- * (para achar qual desenho deixa uma cena escura ou apaga outra) */
-static void draw_dump(N3DS *n, const FB *fb) {
+/* PN_DRAWDUMP=pasta e PN_DRAWFRAME=N (ou A-B): no quadro N (ou de A a B) grava o alvo de renderização (RGB, como está na memória, sem girar) depois de cada desenho, em pasta/dd_000.ppm, dd_001.ppm...
+ * (para achar qual desenho deixa uma cena escura, apaga outra ou risca a imagem) */
+static bool draw_dump_on(N3DS *n, const char **out) {
   static const char *dir;
-  static long frame = -2;
+  static long frame = -2, frame_hi;
+  if (frame == -2) {
+    dir = getenv("PN_DRAWDUMP"); frame = frame_hi = -1;
+    if (getenv("PN_DRAWFRAME")) { long a = -1, b = -1; int k = sscanf(getenv("PN_DRAWFRAME"), "%ld-%ld", &a, &b); frame = a; frame_hi = k == 2 ? b : a; }
+  }
+  *out = dir;
+  return dir && (long)n->frames >= frame && (long)n->frames <= frame_hi;
+}
+static void draw_dump(N3DS *n, const FB *fb, const char *dir) {
   static int idx;
-  if (frame == -2) { dir = getenv("PN_DRAWDUMP"); frame = getenv("PN_DRAWFRAME") ? atol(getenv("PN_DRAWFRAME")) : -1; }
-  if (!dir || (long)n->frames != frame) return;
   char path[512];
-  snprintf(path, sizeof path, "%s/dd_%03d.ppm", dir, idx++);
+  snprintf(path, sizeof path, "%s/dd_%03d_q%ld.ppm", dir, idx++, (long)n->frames);
   FILE *f = fopen(path, "wb");
   if (!f) return;
   fprintf(f, "P6 %u %u 255", fb->w, fb->h);
@@ -1157,87 +894,112 @@ static void draw_dump(N3DS *n, const FB *fb) {
 }
 
 static void draw(N3DS *n, Pica *g, bool indexed) {
-  FB fb;
   g->tot_draws++;
   if (n->trace_services) fprintf(stderr, "[gpu] desenho %s n=%u fbdim=%08X cor=%08X prof=%08X topo=%u entrada=%u\n", indexed ? "elements" : "arrays", g->regs[0x228], g->regs[0x11E], g->regs[0x11D], g->regs[0x11C], (g->regs[0x25E] >> 8) & 3, g->vs.entry);
   if (n->trace_gpu) fprintf(stderr, "[attr] loc=%08X fl=%08X fh=%08X b0=%08X,%08X,%08X nattr=%u perm=%08X,%08X vstart=%u", g->regs[0x200], g->regs[0x201], g->regs[0x202], g->regs[0x203], g->regs[0x204], g->regs[0x205], g->regs[0x242], g->regs[0x2BB], g->regs[0x2BC], g->regs[0x22A]), fputc(10, stderr);
-  if (!fb_setup(n, g, &fb)) { if (n->trace_services) fprintf(stderr, "[gpu] framebuffer invalido\n"); return; }
   if (n->trace_gpu) { /* os programas dos shaders e os uniformes, para quem for decifrar um desenho */
     trace_unit(&g->vs, "sh", "shcode", "desc", "unif");
     if ((g->regs[0x229] & 3) == 2) trace_unit(&g->gs, "gsh", "gscode", "gdesc", "gunif");
   }
-  uint64_t pt0 = n->clock_ns ? n->clock_ns() : 0;
-  tex_setup(n, g);
-  g->light_on = pica_light_enabled(g);
-  if (g->light_on) pica_light_prepare(g);
-  if (n->trace_gpu && g->light_on) { /* as luzes que o motor decodificou para este desenho */
-    fprintf(stderr, "[luz] n=%d ambiente global=(%g %g %g)", g->lc_n, g->lc_ga[0], g->lc_ga[1], g->lc_ga[2]); fputc(10, stderr);
-    for (int i = 0; i < g->lc_n; i++) {
-      const LightC *l = &g->lc[i];
-      fprintf(stderr, "[luz]   %d dir=%d dois-lados=%d pos/dir=(%g %g %g) dif=(%g %g %g) amb=(%g %g %g) esp0=(%g %g %g) esp1=(%g %g %g)", i, l->dir, l->two, l->lv[0], l->lv[1], l->lv[2], l->cd[0], l->cd[1], l->cd[2], l->ca[0], l->ca[1], l->ca[2], l->c0[0], l->c0[1], l->c0[2], l->c1[0], l->c1[1], l->c1[2]); fputc(10, stderr);
-    }
-  }
-  if (g->light_on) g->tev_fast = 0; /* os atalhos do combinador não conhecem a cor primária do fragmento nem a secundária */
-  uint32_t count = g->regs[0x228];
+  uint32_t count = g->regs[0x228], first = g->regs[0x22A];
+  if (!count) { FB f; fb_setup(n, g, &f); return; } /* nada a desenhar, mas o alvo fica registrado */
   if (count > 65536) return;
-  uint32_t first = g->regs[0x22A];
   const uint8_t *idx = NULL;
   bool idx16 = false;
   if (indexed) {
     uint32_t ic = g->regs[0x227];
     idx16 = (ic >> 31) & 1;
-    uint32_t base = attr_base(g) + (ic & 0x0FFFFFFF);
-    idx = phys(n, base, count * (idx16 ? 2 : 1));
+    idx = phys(n, attr_base(g) + (ic & 0x0FFFFFFF), count * (idx16 ? 2 : 1));
     if (!idx) return;
   }
+  uint64_t pt0 = n->clock_ns ? n->clock_ns() : 0, r0 = n->prof_pica_ns[2];
+  const RState *st = state_begin(n, g);
+  if (!st) return;
+  if (n->trace_gpu && st->light_on) { /* as luzes que o motor decodificou para este desenho */
+    const LightS *ls = st->light;
+    fprintf(stderr, "[luz] n=%d ambiente global=(%g %g %g)\n", ls->n, ls->ga[0], ls->ga[1], ls->ga[2]);
+    for (int i = 0; i < ls->n; i++) {
+      const LightC *l = &ls->c[i];
+      fprintf(stderr, "[luz]   %d dir=%d dois-lados=%d pos/dir=(%g %g %g) dif=(%g %g %g) amb=(%g %g %g) esp0=(%g %g %g) esp1=(%g %g %g)\n", i, l->dir, l->two, l->lv[0], l->lv[1], l->lv[2], l->cd[0], l->cd[1], l->cd[2], l->ca[0], l->ca[1], l->ca[2], l->c0[0], l->c0[1], l->c0[2], l->c1[0], l->c1[1], l->c1[2]);
+    }
+  }
+  FB fb = st->fb;
+  Asm as;
+  asm_begin(g, &as);
   uint64_t pt1 = n->clock_ns ? n->clock_ns() : 0;
   int topo = (int)((g->regs[0x25E] >> 8) & 3);
-  CV *cv = malloc(sizeof(CV) * (count ? count : 1));
+  /* nos desenhos com índices cada vértice aparece em vários triângulos: é processado uma vez só, e `slot` diz onde está o de cada índice */
+  uint32_t *slot = NULL, *uniq = NULL, nv = count, vmin = first, vmax = first + count - 1;
+  if (indexed) {
+    if (!g->vmap && !(g->vmap = calloc(65536, sizeof *g->vmap))) return;
+    slot = malloc(2 * sizeof *slot * count);
+    if (!slot) return;
+    uniq = slot + count;
+    if (++g->vgen > 0xFFFF) { g->vgen = 1; memset(g->vmap, 0, 65536 * sizeof *g->vmap); }
+    nv = 0; vmin = ~0u; vmax = 0;
+    for (uint32_t i = 0; i < count; i++) {
+      uint32_t vi = idx16 ? (uint32_t)(idx[2 * i] | (idx[2 * i + 1] << 8)) : idx[i], m = g->vmap[vi];
+      if (m >> 16 != g->vgen) { m = g->vmap[vi] = (g->vgen << 16) | nv; uniq[nv++] = vi; if (vi < vmin) vmin = vi; if (vi > vmax) vmax = vi; }
+      slot[i] = m & 0xFFFF;
+    }
+  }
+  VPlan vp;
+  vplan_make(n, g, &vp, vmin, vmax);
+  sh_prepare(&g->vs);
+  CV *cv = malloc(sizeof(CV) * nv);
   bool use_gs = (g->regs[0x229] & 3) == 2; /* GEOSTAGE_CONFIG: 2 liga o shader de geometria */
-  V4 (*vso)[16] = use_gs ? malloc(sizeof *vso * (count ? count : 1)) : NULL;
-  if (!cv || (use_gs && !vso)) { free(cv); free(vso); return; }
+  V4 (*vso)[16] = use_gs ? malloc(sizeof *vso * nv) : NULL;
+  if (!cv || (use_gs && !vso)) { free(cv); free(vso); free(slot); return; }
   /* o shader de vértices de cada vértice é independente: com vértices bastantes para compensar acordar as threads, o laço roda em blocos no pool */
-  VtxJob vj = {n, g, cv, vso, count, first, idx, indexed, idx16, 1};
-  int vch = n->parallel_for && n->nthreads > 1 && !n->trace_gpu ? (int)(count / VTX_PER_CHUNK) : 1;
+  VtxJob vj = {.n = n, .g = g, .vp = &vp, .as = &as, .ops = pica_rast_ops(), .gsn = (int)(g->regs[0x289] & 15) + 1, .cv = cv, .vso = vso, .uniq = uniq, .count = nv, .first = first, .chunks = 1};
+  cvmap_make(g, &vj.map);
+  int vch = n->parallel_for && n->nthreads > 1 && !n->trace_gpu ? (int)(nv / VTX_PER_CHUNK) : 1;
   if (vch > n->nthreads) vch = n->nthreads;
   if (vch > 1) { vj.chunks = vch; n->parallel_for(vtx_chunk, &vj, vch); } else vtx_chunk(&vj, 0);
-  if (use_gs) gs_stage(n, g, &fb, vso, count);
-  else if (topo == 0 || topo == 3) { for (uint32_t i = 0; i + 2 < count; i += 3) draw_triangle(n, g, &fb, &cv[i], &cv[i + 1], &cv[i + 2]); }
-  else if (topo == 1) { for (uint32_t i = 0; i + 2 < count; i++) { if (i & 1) draw_triangle(n, g, &fb, &cv[i + 1], &cv[i], &cv[i + 2]); else draw_triangle(n, g, &fb, &cv[i], &cv[i + 1], &cv[i + 2]); } }
-  else { for (uint32_t i = 1; i + 1 < count; i++) draw_triangle(n, g, &fb, &cv[0], &cv[i], &cv[i + 1]); }
+#define AT(i) (&cv[slot ? slot[i] : (i)])
+  if (use_gs) gs_stage(n, g, &as, vso, slot, count);
+  else if (topo == 0 || topo == 3) { for (uint32_t i = 0; i + 2 < count; i += 3) draw_triangle(g, &as, AT(i), AT(i + 1), AT(i + 2)); }
+  else if (topo == 1) { for (uint32_t i = 0; i + 2 < count; i++) draw_triangle(g, &as, AT(i + (i & 1)), AT(i + 1 - (i & 1)), AT(i + 2)); }
+  else { for (uint32_t i = 1; i + 1 < count; i++) draw_triangle(g, &as, AT(0), AT(i), AT(i + 1)); }
+#undef AT
   free(vso);
   free(cv);
-  uint64_t pt2 = n->clock_ns ? n->clock_ns() : 0;
-  { uint32_t f0 = g->frags; raster_flush(n, g, &fb);
-    if (n->clock_ns) { uint64_t pt3 = n->clock_ns(); n->prof_pica_ns[0] += pt1 - pt0; n->prof_pica_ns[1] += pt2 - pt1; n->prof_pica_ns[2] += pt3 - pt2; }
-    draw_dump(n, &fb);
-    if (n->trace_services) fprintf(stderr, "[gpu]   fragmentos=%u tex=%08X dim0=%08X fmt0=%08X addr0=%08X blend=%08X,%08X tev0=%08X,%08X,%08X,%08X cull=%08X depth=%08X alpha=%08X light=%08X fog=%08X l6=%08X gs=%08X,%08X,%08X topo=%u\n", g->frags - f0, g->regs[0x80], g->regs[0x82], g->regs[0x8E], g->regs[0x85], g->regs[0x100], g->regs[0x101], g->regs[0xC0], g->regs[0xC1], g->regs[0xC2], g->regs[0xC3], g->regs[0x40], g->regs[0x107], g->regs[0x104], g->regs[0x8F], g->regs[0xE0], g->regs[0x1C6], g->regs[0x289], g->regs[0x251], g->regs[0x229], topo); }
+  free(slot);
+  if (n->clock_ns) { uint64_t pt2 = n->clock_ns(); n->prof_pica_ns[0] += pt1 - pt0 - (n->prof_pica_ns[2] - r0); n->prof_pica_ns[1] += pt2 - pt1; }
+  const char *dir;
+  bool dump = draw_dump_on(n, &dir);
+  if (dump || n->trace_gpu || n->trace_services) { /* nos diagnósticos cada desenho é rasterizado na hora */
+    uint32_t f0 = g->frags;
+    queue_flush(n, g);
+    if (dump) draw_dump(n, &fb, dir);
+    if (n->trace_services) fprintf(stderr, "[gpu]   fragmentos=%u tex=%08X dim0=%08X fmt0=%08X addr0=%08X blend=%08X,%08X tev0=%08X,%08X,%08X,%08X cull=%08X depth=%08X alpha=%08X light=%08X fog=%08X l6=%08X gs=%08X,%08X,%08X topo=%u\n", g->frags - f0, g->regs[0x80], g->regs[0x82], g->regs[0x8E], g->regs[0x85], g->regs[0x100], g->regs[0x101], g->regs[0xC0], g->regs[0xC1], g->regs[0xC2], g->regs[0xC3], g->regs[0x40], g->regs[0x107], g->regs[0x104], g->regs[0x8F], g->regs[0xE0], g->regs[0x1C6], g->regs[0x289], g->regs[0x251], g->regs[0x229], topo);
+  }
 }
 
 /* modo imediato: o jogo manda os atributos do vértice pelos registradores de atributo fixo (índice 15) em vez de ler um buffer; ao completar um vértice
  * ele passa pelo shader e entra na montagem de primitivas (lista, tira ou leque) como num desenho comum. Os vídeos e os fundos das telas de título usam isto. */
+_Static_assert(sizeof(CV) <= sizeof(((Pica *)0)->imm_cv[0]), "imm_cv guarda um CV por vértice");
 static void imm_vertex(N3DS *n, Pica *g) {
-  FB fb;
-  if (!fb_setup(n, g, &fb)) return;
-  V4 in[16], out[16];
-  permute_inputs(g, (const V4 *)g->imm_attr, in);
-  run_vertex_shader(g, in, out);
-  Vtx vt;
-  for (int k = 0; k < 16; k++) memcpy(vt.a[k], out[k].v, 16);
+  ShState s;
+  permute_inputs(g, (const V4 *)g->imm_attr, s.in);
+  sh_prepare(&g->vs);
+  run_vertex_shader(g, &s);
   CV cv;
-  vtx_to_cv(g, &vt, &cv);
+  vtx_to_cv(g, s.out, &cv);
   int topo = (int)((g->regs[0x25E] >> 8) & 3);
-  CV *q = (CV *)g->imm_cv;
-  if (topo == 2 && g->imm_nv >= 3) g->imm_nv = 2; /* leque: o primeiro vértice fica */
-  else if (topo == 1 && g->imm_nv >= 3) { q[0] = q[1]; q[1] = q[2]; g->imm_nv = 2; } /* tira: desliza */
+  float (*q)[36] = g->imm_cv;
+  if (topo == 2 && g->imm_nv >= 3) { memcpy(q[1], q[2], sizeof q[1]); g->imm_nv = 2; } /* leque: o primeiro vértice fica */
+  else if (topo == 1 && g->imm_nv >= 3) { memcpy(q[0], q[1], sizeof q[0]); memcpy(q[1], q[2], sizeof q[1]); g->imm_nv = 2; } /* tira: desliza */
   else if ((topo == 0 || topo == 3) && g->imm_nv >= 3) g->imm_nv = 0;
-  q[g->imm_nv++] = cv;
+  memcpy(q[g->imm_nv++], &cv, sizeof cv);
   if (g->imm_nv == 3) {
-    tex_setup(n, g);
-    uint32_t f0 = g->frags; (void)f0;
-    if (topo == 1 && (g->imm_tri & 1)) draw_triangle(n, g, &fb, &q[1], &q[0], &q[2]);
-    else draw_triangle(n, g, &fb, &q[0], &q[1], &q[2]);
-      raster_flush(n, g, &fb);
+    if (state_begin(n, g)) {
+      Asm as;
+      asm_begin(g, &as);
+      CV v[3];
+      for (int k = 0; k < 3; k++) { memcpy(&v[k], q[k], sizeof v[k]); project(&as, &v[k]); }
+      if (topo == 1 && (g->imm_tri & 1)) draw_triangle(g, &as, &v[1], &v[0], &v[2]); else draw_triangle(g, &as, &v[0], &v[1], &v[2]);
+    }
     g->imm_tri++;
   }
 }
@@ -1268,12 +1030,15 @@ static void unit_reg(ShUnit *u, uint32_t r, uint32_t val) {
     break;
   case 0x1B: u->code_idx = val & 0xFFF; break;
   case 0x1C: case 0x1D: case 0x1E: case 0x1F: case 0x20: case 0x21: case 0x22: case 0x23:
-    if (u->code_idx < 4096) u->code[u->code_idx] = val;
+    if (u->code_idx < 4096 && (u->code[u->code_idx] != val || u->code_idx >= u->code_top)) { /* reenviar o mesmo programa não custa outra decodificação */
+      u->code[u->code_idx] = val; u->dirty = true;
+      if (u->code_idx >= u->code_top) u->code_top = u->code_idx + 1;
+    }
     u->code_idx++;
     break;
   case 0x25: u->desc_idx = val & 0xFFF; break;
   case 0x26: case 0x27: case 0x28: case 0x29: case 0x2A: case 0x2B: case 0x2C: case 0x2D:
-    if (u->desc_idx < 128) u->desc[u->desc_idx] = val;
+    if (u->desc_idx < 128 && u->desc[u->desc_idx] != val) { u->desc[u->desc_idx] = val; u->dirty = true; }
     u->desc_idx++;
     break;
   default: break;
@@ -1289,7 +1054,21 @@ static void reg_set(N3DS *n, Pica *g, uint32_t id, uint32_t val, uint32_t mask) 
   val = g->regs[id];
   if (id >= 0x280 && id < 0x2B0) unit_reg(&g->gs, id - 0x280, val);
   else if (id >= 0x2B0 && id < 0x2E0) unit_reg(&g->vs, id - 0x2B0, val);
+  if (id >= 0x140 && id < 0x1E0) g->light_dirty = true;
+  else if (id >= 0xA8 && id < 0xB8) g->proc_dirty = true;
+  else if (id == 0x80) g->proc_dirty = true;
   switch (id) {
+  case 0xE8: case 0xE9: case 0xEA: case 0xEB: case 0xEC: case 0xED: case 0xEE: case 0xEF: /* a tabela da névoa: cada escrita grava a próxima entrada */
+    g->fog_raw[g->regs[0xE6] & 127] = val & 0xFFFFFF; g->regs[0xE6]++; g->fog_dirty = true; break;
+  case 0xB0: case 0xB1: case 0xB2: case 0xB3: case 0xB4: case 0xB5: case 0xB6: case 0xB7: { /* as da textura procedural: 0xAF escolhe a tabela e a posição */
+    uint32_t c = g->regs[0xAF], i = c & 255;
+    switch ((c >> 8) & 15) {
+    case 0: g->pt_noise[i & 127] = val; break; case 2: g->pt_cmap[i & 127] = val; break; case 3: g->pt_amap[i & 127] = val; break;
+    case 4: g->pt_color[i] = val; break; case 5: g->pt_diff[i] = val; break; default: break;
+    }
+    g->regs[0xAF] = (c & ~255u) | ((i + 1) & 255);
+    break;
+  }
   case 0x010: /* FINALIZE: o P3D */ break;
   case 0x022E: draw(n, g, false); break;
   case 0x022F: draw(n, g, true); break;
@@ -1334,6 +1113,8 @@ void pica_process_list(N3DS *n, uint32_t va, uint32_t size) {
   uint32_t words = size / 4, i = 0;
   int jumps = 0;
   g->jump = false;
+  g->epoch++; /* o jogo pode ter mudado as texturas desde a última lista */
+  if (!g->epoch) g->epoch = 1;
   while (i + 1 < words) {
     uint32_t param = cur[i], hdr = cur[i + 1];
     i += 2;
@@ -1346,7 +1127,7 @@ void pica_process_list(N3DS *n, uint32_t va, uint32_t size) {
     if (extra & 1) i++; /* o comando (cabeçalho, o primeiro parâmetro e os extras) ocupa um número par de palavras */
     if (g->jump) { /* o buffer do salto substitui a lista: o resto dela se perde; uma cadeia de saltos sem fim para no limite */
       g->jump = false;
-      const uint8_t *nb = jumps++ < 4096 && g->jump_size >= 8 ? phys(n, g->jump_pa, g->jump_size) : NULL; /* como as texturas: o Sun e o Moon escrevem endereços virtuais */
+      const uint8_t *nb = jumps++ < 4096 && g->jump_size >= 8 ? phys(n, g->jump_pa, g->jump_size) : NULL;
       if (!nb) break;
       cur = (const uint32_t *)nb;
       words = g->jump_size / 4;
@@ -1354,6 +1135,7 @@ void pica_process_list(N3DS *n, uint32_t va, uint32_t size) {
     }
   }
   free(buf);
+  queue_flush(n, g);
   if (n->trace_gpu && g->frags) { FB fb; if (fb_setup(n, g, &fb)) fprintf(stderr, "[lista] fim: px(100,200)=%08X frags=%u", fb_read_color(&fb, 100, 200), g->frags), fputc(10, stderr); }
   if (getenv("DUMPLIST") && g->frags) { FB fb; if (fb_setup(n, g, &fb)) { FILE *f = fopen(getenv("DUMPLIST"), "wb"); if (f) { fprintf(f, "P6 %u %u 255 ", fb.w, fb.h); for (uint32_t y = 0; y < fb.h; y++) for (uint32_t x = 0; x < fb.w; x++) { uint32_t c = fb_read_color(&fb, x, y); fputc(c & 255, f); fputc((c >> 8) & 255, f); fputc((c >> 16) & 255, f); } fclose(f); } } }
 }
@@ -1362,7 +1144,19 @@ void pica_stat_reset(N3DS *n) { if (n->gpu) n->gpu->tot_frags = n->gpu->tot_draw
 uint64_t pica_stat(const N3DS *n, int which) { return !n->gpu ? 0 : which ? n->gpu->tot_draws : n->gpu->tot_frags; }
 
 void pica_free(N3DS *n) {
-  if (n->gpu) { for (int w = 0; w < PICA_MAX_WORKERS; w++) for (int u = 0; u < 3; u++) { free(n->gpu->wk[w].tu[u].pix); free(n->gpu->wk[w].tu[u].tvalid); } free(n->gpu->tris); }
-  free(n->gpu);
+  Pica *g = n->gpu;
+  if (!g) return;
+  tex_cache_clear(g, true);
+  free(g->tex);
+  free(g->vmap);
+  if (g->q) {
+    RQueue *q = g->q;
+    for (uint32_t i = 0; i < q->clight; i++) free(q->light[i]);
+    for (uint32_t i = 0; i < q->clut; i++) free(q->lut[i]);
+    for (uint32_t i = 0; i < q->cproc; i++) free(q->proc[i]);
+    for (uint32_t i = 0; i < q->cfog; i++) free(q->fog[i]);
+    free(q->light); free(q->lut); free(q->proc); free(q->fog); free(q->st); free(q->tri); free(q);
+  }
+  free(g);
   n->gpu = NULL;
 }

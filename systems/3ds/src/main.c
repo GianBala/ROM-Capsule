@@ -6,6 +6,7 @@
 #include <sys/time.h>
 #include <time.h>
 
+#include "hires.h"
 #include "frontend.h"
 #include "game.h"
 #include "icon.h"
@@ -21,12 +22,34 @@
 #include "linuxpack.h"
 #include "winpack.h"
 
+/* o que é preciso para ligar o aparelho, na primeira vez e em "Reiniciar o jogo" */
+static struct { const char *rom, *sav, *lang; unsigned long long off, size; bool trace; unsigned save_lento, save_lento_depois; } g_boot;
+static void delay_ms_sdl(unsigned ms) { SDL_Delay(ms); }
+
+static bool boot_begin(N3DS *n) {
+  if (!n3ds_init(n)) { fprintf(stderr, "sem memória\n"); return false; }
+  n->trace_services = g_boot.trace;
+  n->save_pause_ms = g_boot.save_lento;
+  n->save_pause_after = g_boot.save_lento_depois;
+  n->delay_ms = delay_ms_sdl;
+  if (g_boot.lang && !n3ds_set_language(n, g_boot.lang)) { fprintf(stderr, "--lang espera ja, en, fr, de, it, es, zh, ko, nl, pt, ru ou tw\n"); n3ds_free(n); return false; }
+  return true;
+}
+static bool boot_load(N3DS *n) {
+  char err[300] = "";
+  if (n3ds_load_at(n, g_boot.rom, g_boot.off, g_boot.size, err, sizeof err)) return true;
+  fprintf(stderr, "error: %s: %s\n", g_boot.rom, err);
+  n3ds_free(n);
+  return false;
+}
+
 static bool log_touch; /* --log-touch: imprime cada mudança do toque (usado para testar o mouse numa janela de verdade) */
 
 typedef struct { int frame, hold; Buttons mask; } Press;
 typedef struct { int frame, hold, x, y; } Touch;
 typedef struct { int frame; const char *path; } Shot;
 static bool threads_dump; /* --threads: no fim do modo sem janela, imprime o que cada thread viva está fazendo (diagnóstico de travamento) */
+static int restart_at = -1; /* --restart: o quadro em que o modo sem janela reinicia o jogo, como o item do menu */
 static bool tempos; /* --tempos: mede o tempo de cada quadro do modo sem janela e imprime o resumo no fim */
 static const char *wav_path; /* --wav: grava o som do modo sem janela (32728 Hz, estéreo, até 2 minutos) */
 static int16_t *wav_buf;
@@ -85,9 +108,26 @@ static void pool_start(N3DS *n) {
   n3ds_set_parallel(n, pool_for, pool_n);
 }
 
+/* Desliga e liga o aparelho com a mesma ROM e o mesmo save: o que não foi salvo dentro do jogo se perde. false = não ligou de novo, e não há o que liberar. */
+static bool g_dead;
+static bool restart_machine(N3DS *n, const ClockCfg *clock) {
+  void (*breathe_fn)(void) = n->breathe;
+  n3ds_free(n);
+  g_dead = true;
+  if (!boot_begin(n)) return false;
+  if (!n3ds_set_save_path(n, g_boot.sav)) { warn_message(n->warn); n3ds_free(n); return false; }
+  if (!boot_load(n)) return false;
+  g_dead = false;
+  n->breathe = breathe_fn;
+  hires_attach(n);
+  if (pool_n > 1) n3ds_set_parallel(n, pool_for, pool_n);
+  n3ds_set_clock(n, clock->set ? clock->offset : 0, clock->set);
+  return true;
+}
+
 static void pool_stop(N3DS *n) {
   if (pool_n < 2) return;
-  n3ds_set_parallel(n, NULL, 0);
+  if (!g_dead) n3ds_set_parallel(n, NULL, 0);
   SDL_LockMutex(pool_mx);
   pool_quit = true;
   SDL_CondBroadcast(pool_work);
@@ -116,6 +156,31 @@ static void write_ppm(N3DS *n, const char *path) {
   fprintf(f, "P6\n%d %d\n255\n", TOP_W, 2 * SCREEN_H);
   for (int i = 0; i < TOP_W * 2 * SCREEN_H; i++) { fputc(img[i] & 255, f); fputc((img[i] >> 8) & 255, f); fputc((img[i] >> 16) & 255, f); }
   fclose(f);
+}
+
+/* --hires: a mesma tela pelo desenho em alta resolução, em ARQUIVO.hr.ppm; a tela que não saiu dele vem da imagem do aparelho */
+static int hl_hires;
+static bool hl_smooth;
+static void write_hires(N3DS *n, const char *path) {
+  char name[600];
+  int k = hl_hires, w = TOP_W * k, h = 2 * SCREEN_H * k;
+  static uint32_t img[TOP_W * 2 * SCREEN_H];
+  compose(n, img);
+  uint32_t *o = malloc((size_t)w * (size_t)h * 4), *s = malloc((size_t)w * (size_t)SCREEN_H * (size_t)k * 4);
+  snprintf(name, sizeof name, "%s.hr.ppm", path);
+  FILE *f = o && s ? fopen(name, "wb") : NULL;
+  if (f) {
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) o[(size_t)y * (size_t)w + (size_t)x] = img[y / k * TOP_W + x / k];
+    for (int t = 0; t < 2; t++) {
+      int sw = (t ? BOTTOM_W : TOP_W) * k, x0 = t ? 40 * k : 0;
+      if (!hires_screen(n, t, sw, SCREEN_H * k, s)) { fprintf(stderr, "[hires] %s: a tela %d veio do aparelho\n", path, t); continue; }
+      for (int y = 0; y < SCREEN_H * k; y++) memcpy(o + (size_t)(y + t * SCREEN_H * k) * (size_t)w + x0, s + (size_t)y * (size_t)sw, (size_t)sw * 4);
+    }
+    fprintf(f, "P6\n%d %d\n255\n", w, h);
+    for (size_t i = 0; i < (size_t)w * (size_t)h; i++) { fputc((int)(o[i] & 255), f); fputc((int)(o[i] >> 8 & 255), f); fputc((int)(o[i] >> 16 & 255), f); }
+    fclose(f);
+  } else perror(name);
+  free(o); free(s);
 }
 
 static void wav_write(void) {
@@ -276,7 +341,7 @@ static int remote_loop(N3DS *n, const char *dir) {
       } else if (sscanf(line, "m %399s %d %d", a, &v[0], &v[1]) == 3 && v[0] > 0) for (int i = 0; i < v[1]; i++) remote_frame(n, i % v[0] < 6 ? button_by_name(a) : 0, 0, 0, false, 0, 0);
       else if (sscanf(line, "c %d %d %d %d", &v[0], &v[1], &v[2], &v[3]) >= 3) for (int i = 0; i < v[2] + v[3]; i++) remote_frame(n, 0, i < v[2] ? v[0] : 0, i < v[2] ? v[1] : 0, false, 0, 0);
       else if (sscanf(line, "t %d %d %d %d", &v[0], &v[1], &v[2], &v[3]) >= 3) for (int i = 0; i < v[2] + v[3]; i++) remote_frame(n, 0, 0, 0, i < v[2], v[0], v[1]);
-      else if (sscanf(line, "s %399[^\n]", path) == 1) write_ppm(n, path);
+      else if (sscanf(line, "s %399[^\n]", path) == 1) { write_ppm(n, path); if (hl_hires) write_hires(n, path); }
       else if (sscanf(line, "d %x %x %399[^\n]", &lo, &hi, path) == 3) {
         FILE *o = fopen(path, "wb");
         for (uint32_t x = lo; o && x < hi; x += 4) { uint32_t w = sys_rd32(n, x); fwrite(&w, 4, 1, o); }
@@ -293,6 +358,10 @@ static int remote_loop(N3DS *n, const char *dir) {
 }
 
 static int headless(N3DS *n, int frames, Press *p, int np, Touch *t, int nt, Shot *s, int ns, Script *sc, const char *fail_shot) {
+  if (hl_hires) {
+    if (SDL_Init(SDL_INIT_VIDEO) || !hires_start(n)) { fprintf(stderr, "[hires] %s\n", hires_reason()[0] ? hires_reason() : SDL_GetError()); return 1; }
+    hires_config(hl_hires, hl_smooth, 1);
+  }
   if (getenv("PN_REMOTO")) return remote_loop(n, getenv("PN_REMOTO"));
   Buttons keys = 0;
   RotSource rs = {script_rd32, script_screen, script_shot, n};
@@ -308,6 +377,7 @@ static int headless(N3DS *n, int frames, Press *p, int np, Touch *t, int nt, Sho
   tempos_from = getenv("PN_TEMPOS_FROM") ? atoi(getenv("PN_TEMPOS_FROM")) : 0;
   unsigned gpu_from = getenv("PN_GPU_FROM") ? (unsigned)atoi(getenv("PN_GPU_FROM")) : 0, gpu_to = getenv("PN_GPU_TO") ? (unsigned)atoi(getenv("PN_GPU_TO")) : 0; /* PN_GPU_FROM/PN_GPU_TO: o rastro de cada registrador da GPU só nesta janela de quadros */
   for (int f = 0; f < frames && !n->exited; f++) {
+    if (f == restart_at) { ClockCfg c = {g_clock_cli, g_clock_cli ? clock_offset_for(g_clock_cli_target, (int64_t)time(NULL)) : 0}; if (!restart_machine(n, &c)) return 1; keys = 0; }
     if (gpu_to) n->trace_gpu = (unsigned)f >= gpu_from && (unsigned)f < gpu_to;
     if (tempos_from && f == tempos_from) { memset(n->prof_gx_ns, 0, sizeof n->prof_gx_ns); memset(n->prof_pica_ns, 0, sizeof n->prof_pica_ns); pica_stat_reset(n); }
     for (int i = 0; i < np; i++) {
@@ -327,8 +397,10 @@ static int headless(N3DS *n, int frames, Press *p, int np, Touch *t, int nt, Sho
     n3ds_run_frame(n);
     if (tf) { tf[f] = (double)(sdl_clock_ns() - c0) / 1e6; tg[f] = (double)(n->prof_gpu_ns - g0) / 1e6; tdsp[f] = (double)(n->prof_dsp_ns - d0) / 1e6; nf = f + 1; }
     wav_pull(n);
-    for (int i = 0; i < ns; i++) if (f == s[i].frame) write_ppm(n, s[i].path);
+    for (int i = 0; i < ns; i++) if (f == s[i].frame) { write_ppm(n, s[i].path); if (hl_hires) write_hires(n, s[i].path); }
   }
+  hires_report(stderr);
+  hires_stop(n);
   wav_write();
   if (tf) tempos_report(n, tf, tg, tdsp, nf);
   if (threads_dump) threads_report(n);
@@ -374,16 +446,48 @@ static void pen_event(Pen *p, const SDL_Event *e, const Rect *bot, double sx, do
 }
 
 /* Desenha as duas telas onde layout.c pôs: r->top recebe a tela de cima do aparelho e r->bot a de baixo (a de toque), em qualquer disposição e com a troca. */
+typedef struct { SDL_Texture *tex; int w, h; uint32_t *px; } HrTex;
+static HrTex g_hr[2];
+
+/* a tela `k` pelo desenho em alta resolução, já do tamanho em que vai aparecer; false = usar a imagem do aparelho */
+static bool draw_hires(View *v, N3DS *n, int k, const Rect *d, FilterMode filter) {
+  HrTex *t = &g_hr[k];
+  int nw = k ? BOTTOM_W : TOP_W, s = hires_scale(), w = d->w, h = d->h;
+  if (s < 1) return false;
+  if (nw * s < w) { w = nw * s; h = SCREEN_H * s; } /* menos resolução que a janela: a imagem inteira, ampliada com o filtro do jogador */
+  if (t->w != w || t->h != h) {
+    if (t->tex) SDL_DestroyTexture(t->tex);
+    free(t->px);
+    t->px = malloc((size_t)w * (size_t)h * 4);
+    t->tex = SDL_CreateTexture(v->ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, w, h);
+    t->w = t->tex && t->px ? w : 0; t->h = h;
+    if (!t->w) return false;
+  }
+  if (!hires_screen(n, k, w, h, t->px)) return false;
+  hires_done();
+  SDL_UpdateTexture(t->tex, NULL, t->px, w * 4);
+  SDL_Rect sr = {0, 0, w, h}, dr = {d->x, d->y, d->w, d->h};
+  if (w == d->w) SDL_RenderCopy(v->ren, t->tex, &sr, &dr); else view_draw(v, k, t->tex, &sr, &dr, filter);
+  return true;
+}
+
 static void draw_screens(View *v, SDL_Texture *tex, N3DS *n, const Settings *s, const ScreenRects *r) {
   static uint32_t frame[TOP_W * 2 * SCREEN_H];
-  compose(n, frame);
-  SDL_UpdateTexture(tex, NULL, frame, TOP_W * 4);
+  bool hr = !(s->resolution == 1 && !s->smooth_edges);
+  if (!hr) n->hr = NULL; else if (!n->hr && hires_scale()) hires_attach(n);
+  hires_config(s->resolution, s->smooth_edges, fmax((double)r->top.w / TOP_W, (double)r->bot.w / BOTTOM_W));
+  hires_done();
   SDL_SetRenderDrawColor(v->ren, 0, 0, 0, 255);
   SDL_RenderClear(v->ren);
+  bool a = hr && draw_hires(v, n, 0, &r->top, s->filter), b = hr && draw_hires(v, n, 1, &r->bot, s->filter);
+  hires_done();
+  if (a && b) return;
+  compose(n, frame);
+  SDL_UpdateTexture(tex, NULL, frame, TOP_W * 4);
   SDL_Rect st = {0, 0, TOP_W, SCREEN_H}, sb = {40, SCREEN_H, BOTTOM_W, SCREEN_H};
   SDL_Rect dt = {r->top.x, r->top.y, r->top.w, r->top.h}, db = {r->bot.x, r->bot.y, r->bot.w, r->bot.h};
-  view_draw(v, 0, tex, &st, &dt, s->filter);
-  view_draw(v, 1, tex, &sb, &db, s->filter);
+  if (!a) view_draw(v, 0, tex, &st, &dt, s->filter);
+  if (!b) view_draw(v, 1, tex, &sb, &db, s->filter);
 }
 
 static int auto_scale(int layout, bool swap) {
@@ -479,7 +583,10 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
 
   Menu menu;
   bool menu_ok = menu_init(&menu, ren);
+  menu.hires_off = !hires_start(n);
+  if (menu.hires_off) fprintf(stderr, "sem alta resolucao: %s\n", hires_reason());
   menu.clock_mode = CLOCK_ON;
+  menu.restart_visible = true;
   menu.clock_note = NULL;
   if (!menu_ok) fprintf(stderr, "menu desativado: %s\n", SDL_GetError());
 
@@ -495,7 +602,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
   n->breathe = breathe;
   pump_init(win); /* a janela pode ser arrastada sem parar o jogo (winpump.h) */
   Uint32 started = SDL_GetTicks();
-  while (running && !n->exited) {
+  while (running && !g_dead && !n->exited) {
     warn_message(n->warn);
     int ww, wh, winw, winh;
     SDL_GetRendererOutputSize(ren, &ww, &wh);
@@ -511,7 +618,8 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
     }
     SDL_Event e;
     while (pump_poll(&e)) {
-      if (e.type == SDL_QUIT) running = false;
+      /* a janela escondida da alta resolução também conta para o SDL: fechar a do jogo já não é fechar a última, e só vem o aviso dela */
+      if (e.type == SDL_QUIT || (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_CLOSE)) running = false;
       else if (e.type == SDL_CONTROLLERDEVICEADDED) pad_add(e.cdevice.which);
       else if (e.type == SDL_CONTROLLERDEVICEREMOVED) pad_remove(e.cdevice.which);
       else if (in_menu) {
@@ -526,6 +634,11 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
         if (cfg.layout != last_layout || cfg.swap != last_swap) { apply_size(win, cfg.layout, cfg.swap, auto_scale(cfg.layout, cfg.swap)); last_layout = cfg.layout; last_swap = cfg.swap; }
         if (r == MR_CLOCK) { n3ds_set_clock(n, cfg.clock.set ? cfg.clock.offset : 0, cfg.clock.set); applied = cfg.clock; }
         if (r == MR_QUIT) running = false;
+        if (r == MR_RESTART) {
+          if (!restart_machine(n, &cfg.clock)) running = false;
+          else r = MR_RESUME;
+          if (dev) SDL_ClearQueuedAudio(dev); /* o som do jogo antigo não toca no novo */
+        }
         if (r == MR_RESUME) {
           bool dummy;
           in_menu = false;
@@ -616,9 +729,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
     pace_audio(&pace, &cfg, spd, snd, snd_n); /* entrega o som no modo do turbo e espera o tempo do quadro */
   }
   (void)applied; (void)rom; (void)sav;
-  fsstore_save(n);
-  warn_message(n->warn);
-  n->breathe = NULL;
+  if (!g_dead) { fsstore_save(n); warn_message(n->warn); n->breathe = NULL; }
   char stats[160];
   pace_stats(&pace, (SDL_GetTicks() - started) / 1000.0, stats, sizeof stats);
   fprintf(stderr, "[%s] %lu frames in %.1f s = %.2f fps; %s\n", SDL_GetCurrentVideoDriver(), nframes, (SDL_GetTicks() - started) / 1000.0,
@@ -628,6 +739,9 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
   menu_free(&menu);
   if (dev) SDL_CloseAudioDevice(dev);
   SDL_FreeCursor(cur_cross);
+  hires_report(stderr);
+  hires_stop(g_dead ? NULL : n);
+  for (int k = 0; k < 2; k++) { if (g_hr[k].tex) SDL_DestroyTexture(g_hr[k].tex); free(g_hr[k].px); }
   view_free(&view);
   SDL_DestroyTexture(tex);
   SDL_DestroyRenderer(ren);
@@ -635,8 +749,6 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
   SDL_Quit();
   return 0;
 }
-
-static void delay_ms_sdl(unsigned ms) { SDL_Delay(ms); }
 
 static void usage(void) {
   fprintf(stderr,
@@ -650,6 +762,8 @@ static void usage(void) {
           "--trace: imprime cada pedido de servico do sistema (depuracao).\n"
           "--threads: so com --headless: no fim, imprime o que cada thread viva esta fazendo (estado, pc, e o objeto que espera), para diagnosticar travamentos.\n"
           "--tempos: so com --headless: mede o tempo de cada quadro (media, mediana, p95, p99, maximo), a divisao entre CPU, GPU e DSP, a media por faixa de 500 quadros e os recursos que o jogo segura no fim.\n"
+          "--hires N[s]: so com --headless: desenha tambem em N vezes a resolucao (s: com as bordas suavizadas) e grava cada --shot tambem em ARQUIVO.hr.ppm (para comparar).\n"
+          "--restart QUADRO: so com --headless: reinicia o jogo nesse quadro, como o item Reiniciar o jogo do menu (para testar).\n"
           "--rom-offset N --rom-size M: a imagem comeca no byte N do arquivo ROM e tem M bytes (o .exe do Windows passa o proprio arquivo, com a ROM no fim dele).\n"
           "--save-lento MS[:DEPOIS]: so para teste de queda de energia: segura cada gravacao do save MS milissegundos entre o arquivo temporario e a troca (so a partir da gravacao DEPOIS+1).\n"
           "--speed N|max: roda sempre na velocidade N (0.05 a 1000) ou o mais rapido possivel, so nesta sessao (para medir o turbo).\n"
@@ -668,7 +782,6 @@ int main(int argc, char **argv) {
   const char *rom = NULL, *sav = NULL, *config = NULL, *script_path = NULL, *fail_shot = NULL, *lang = NULL;
   int profile = 1, scale = 0, frames = 0;
   bool hl = false, trace = false, profile_auto = false;
-  unsigned save_lento = 0, save_lento_depois = 0;
   unsigned long long rom_offset = 0, rom_size = 0; /* a ROM começa no meio do arquivo (o .exe do Windows traz a ROM no fim dele) */
   static Press press[4096]; int np = 0;
   static Touch touch[1024]; int nt = 0;
@@ -679,9 +792,11 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--trace")) trace = true;
     else if (!strcmp(a, "--tempos")) tempos = true;
     else if (!strcmp(a, "--threads")) threads_dump = true;
+    else if (!strcmp(a, "--hires") && i + 1 < argc) { char c = 0; if (sscanf(argv[++i], "%d%c", &hl_hires, &c) < 1 || hl_hires < 1 || hl_hires > 12) hl_hires = 1; hl_smooth = c == 's'; }
+    else if (!strcmp(a, "--restart") && i + 1 < argc) restart_at = atoi(argv[++i]);
     else if (!strcmp(a, "--rom-offset") && i + 1 < argc) rom_offset = strtoull(argv[++i], NULL, 10);
     else if (!strcmp(a, "--rom-size") && i + 1 < argc) rom_size = strtoull(argv[++i], NULL, 10);
-    else if (!strcmp(a, "--save-lento") && i + 1 < argc) { if (sscanf(argv[++i], "%u:%u", &save_lento, &save_lento_depois) < 1) save_lento = 0; }
+    else if (!strcmp(a, "--save-lento") && i + 1 < argc) { if (sscanf(argv[++i], "%u:%u", &g_boot.save_lento, &g_boot.save_lento_depois) < 1) g_boot.save_lento = 0; }
     else if (!strcmp(a, "--wav") && i + 1 < argc) wav_path = argv[++i];
     else if (!strcmp(a, "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
     else if (!strcmp(a, "--roteiro") && i + 1 < argc) script_path = argv[++i];
@@ -734,25 +849,21 @@ int main(int argc, char **argv) {
   char sav_prof[1100];
 
   static N3DS n;
-  char err[300] = "";
-  if (!n3ds_init(&n)) { fprintf(stderr, "sem memória\n"); return 1; }
-  n.trace_services = trace;
-  n.save_pause_ms = save_lento;
-  n.save_pause_after = save_lento_depois;
-  n.delay_ms = delay_ms_sdl;
-  if (lang && !n3ds_set_language(&n, lang)) { fprintf(stderr, "--lang espera ja, en, fr, de, it, es, zh, ko, nl, pt, ru ou tw\n"); n3ds_free(&n); return 2; }
+  g_boot.rom = rom; g_boot.lang = lang; g_boot.off = rom_offset; g_boot.size = rom_size; g_boot.trace = trace;
+  if (!boot_begin(&n)) return lang ? 2 : 1;
   for (;;) { /* com --perfil auto, um save aberto em outra janela manda para o perfil seguinte; n3ds_set_save_path solta a trava anterior e pode ser chamado de novo */
     profile_path(sav_prof, sizeof sav_prof, sav, profile);
     g_profile = profile;
     if (n3ds_set_save_path(&n, sav_prof)) break;
     if (!(profile = profile_after_busy(profile, profile_auto, hl))) { n3ds_free(&n); return 1; }
   }
-  if (!n3ds_load_at(&n, rom, rom_offset, rom_size, err, sizeof err)) { fprintf(stderr, "error: %s: %s\n", rom, err); n3ds_free(&n); return 1; }
+  g_boot.sav = sav_prof;
+  if (!boot_load(&n)) return 1;
   if (hl && g_clock_cli) { int64_t t0 = (int64_t)time(NULL); n3ds_set_clock_at(&n, clock_offset_for(g_clock_cli_target, t0), true, t0); } /* um instante só: o jogo começa sempre no horário pedido */
   pool_start(&n);
   int rc = hl ? headless(&n, frames, press, np, touch, nt, shot, ns, script, fail_shot) : window_loop(&n, rom, sav_prof, scale, frames, config);
   script_free(script);
   pool_stop(&n);
-  n3ds_free(&n);
+  if (!g_dead) n3ds_free(&n);
   return rc;
 }

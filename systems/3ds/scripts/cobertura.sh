@@ -12,7 +12,7 @@ OUT=build/3ds/cobertura
 rm -rf "$OUT"
 mkdir -p "$OUT"
 [ -f build/gen/X/game.h ] || make -s GAME=X build/gen/X/game.h
-SRCS=$(ls systems/3ds/src/*.c | grep -v '/main.c')
+SRCS=$(ls systems/3ds/src/*.c | grep -v -e '/main.c' -e '/hires_gl.c')
 $CC -O0 -g --coverage -std=gnu11 -w -Icommon/src -Isystems/3ds/src -Ibuild/gen/X -Igames/Pokemon-X systems/3ds/tests/engine_test.c $SRCS common/src/compat.c common/src/clock.c -o "$OUT/engine_test_cov" -lm
 "$PWD/$OUT/engine_test_cov" > "$OUT/saida.txt" 2>&1 || { tail -3 "$OUT/saida.txt"; echo "o engine_test falhou: a cobertura não vale"; exit 1; }
 tail -1 "$OUT/saida.txt"

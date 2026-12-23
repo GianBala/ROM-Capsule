@@ -19,7 +19,7 @@ case "$modo" in
   thr) FL="-O2 -foptimize-sibling-calls -DN3DS_CAUDA -pthread -DPN_THREAD_TEST" ;;
   *) echo "modo desconhecido: $modo (asan, ubsan, tsan ou thr)" >&2; exit 2 ;;
 esac
-SRC="systems/3ds/tests/engine_test.c $(ls systems/3ds/src/*.c | grep -v '/main\.c$') common/src/compat.c common/src/clock.c"
+SRC="systems/3ds/tests/engine_test.c $(ls systems/3ds/src/*.c | grep -v -e '/main\.c$' -e '/hires_gl\.c$') common/src/compat.c common/src/clock.c"
 mkdir -p build/3ds
 out="build/3ds/engine_test_$modo"
 # shellcheck disable=SC2086

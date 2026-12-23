@@ -382,6 +382,26 @@ static void px_run_ex(N3DS *n, const PxCfg *c, uint8_t px[4], uint32_t *dep, uin
   }
 }
 
+/* um espelho da alta resolução que só anota o que o motor avisa (HrOps) */
+static struct { int lb, le, fl, fi, tr, ruim, fora; uint32_t tri, len, val, larg; const uint8_t *p; uint8_t antes[4]; float x0, y0; HrXfer x; } g_hrec;
+static void hrec_lb(void) { g_hrec.lb++; if (g_hrec.lb != g_hrec.le + 1) g_hrec.ruim++; }
+static void hrec_le(void) { g_hrec.le++; if (g_hrec.lb != g_hrec.le) g_hrec.ruim++; }
+static void hrec_fi(const uint8_t *p, uint32_t len, uint32_t v, int w) { g_hrec.fi++; g_hrec.p = p; g_hrec.len = len; g_hrec.val = v; g_hrec.larg = (uint32_t)w; memcpy(g_hrec.antes, p, 4); }
+static void hrec_tr(const HrXfer *x) { g_hrec.tr++; g_hrec.x = *x; }
+static void hrec_fl(const RQueue *q) {
+  g_hrec.fl++; g_hrec.tri += q->ntri;
+  if (g_hrec.lb != g_hrec.le + 1 || !q->nst || !q->ntri) { g_hrec.ruim++; return; }
+  memcpy(g_hrec.antes, q->st[0].fb.color, 4);
+  g_hrec.x0 = q->tri[0].fx[0]; g_hrec.y0 = q->tri[0].fy[0];
+  for (uint32_t i = 0; i < q->ntri; i++) {
+    const Tri *t = &q->tri[i];
+    if (t->st >= q->nst) { g_hrec.ruim++; continue; }
+    g_hrec.fora += t->x1 < t->x0;
+    for (int k = 0; k < 3; k++) if (!(fabsf(t->fx[k] - (float)t->x[k] / 16.0f) <= 0.07f && fabsf(t->fy[k] - (float)t->y[k] / 16.0f) <= 0.07f)) g_hrec.ruim++;
+  }
+}
+static const HrOps HREC = {hrec_lb, hrec_fl, hrec_le, hrec_fi, hrec_tr};
+
 static void px_run(N3DS *n, const PxCfg *c, uint8_t px[4]) { px_run_ex(n, c, px, NULL, NULL); }
 
 /* o caso básico dos testes do estágio final: a cor do fragmento é a do vértice (o combinador repassa a primária) e o destino é d (R, G, B, A) */
@@ -2236,6 +2256,23 @@ static void test_services(void) {
     { uint32_t inv[8] = {3, G + 0x1000, G + 0x4000, (8u << 16) | 8, (8u << 16) | 6, 0x1005, 0, 0};
       memset(gbuf + 0x4000, 0xAB, 0x100); gpu_display_transfer(n, inv);
       CHECK(gbuf[0x4000 + 41] == 0xAB && gbuf[0x4000 + 42] == 7 && gbuf[0x4000 + 43] == 70, "gpu: inverter e recortar desloca a saída (8 - 6) x 7 pixels (%u)", gbuf[0x4000 + 43]); }
+    { /* o espelho da alta resolução ouve os dois, depois de feitos, com os endereços do host */
+      n->hr = &HREC; memset(&g_hrec, 0, sizeof g_hrec);
+      uint32_t f2[8] = {2, G + 0x400, 0xA1B2C3D4, G + 0x500, 0, 0, 0, 0x00000201}, d2[8] = {3, G + 0x1000, G + 0x2000, (8u << 16) | 8, (8u << 16) | 8, 0x1001, 0, 0}, s2[8] = {3, G + 0x1000, G + 0x5800, (8u << 16) | 8, (8u << 16) | 8, 0x1000 | (2u << 24), 0, 0};
+      gpu_memory_fill(n, f2);
+      CHECK(g_hrec.fi == 1 && g_hrec.p == gbuf + 0x400 && g_hrec.len == 0x100 && g_hrec.val == 0xA1B2C3D4 && g_hrec.larg == 4 && g_hrec.antes[0] == 0xD4, "alta resolução: o preenchimento é avisado já feito (%d avisos, %u bytes)", g_hrec.fi, g_hrec.len);
+      gpu_display_transfer(n, d2);
+      const HrXfer *q = &g_hrec.x;
+      CHECK(g_hrec.tr == 1 && q->in == gbuf + 0x1000 && q->out == gbuf + 0x2000 && q->iw == 8 && q->ih == 8 && q->ow == 8 && q->oh == 8 && !q->ifmt && q->ofmt == 1 && q->sx == 1 && q->sy == 1 && q->in_tiled && !q->out_tiled && q->flip,
+            "alta resolução: a transferência é avisada com o que mudou (%d avisos)", g_hrec.tr);
+      gpu_display_transfer(n, s2);
+      CHECK(g_hrec.tr == 2 && q->ow == 4 && q->oh == 4 && q->sx == 2 && q->sy == 2 && !q->flip, "alta resolução: ...e com a redução (%u x %u, %d x %d)", q->ow, q->oh, q->sx, q->sy);
+      d2[1] = 0x05000000; gpu_display_transfer(n, d2); f2[1] = 0x05000000; f2[3] = 0x05000100; gpu_memory_fill(n, f2);
+      CHECK(g_hrec.tr == 2 && g_hrec.fi == 1, "alta resolução: endereço que não existe não é avisado");
+      n->hr = NULL;
+      gpu_memory_fill(n, mf);
+      CHECK(g_hrec.fi == 1, "alta resolução: desligada, o motor não avisa nada");
+    }
     memset(gbuf + 0x5000, 0xAB, 0x100);
     uint32_t sc[8] = {3, G + 0x1000, G + 0x5000, (8u << 16) | 8, (8u << 16) | 8, 0x1000 | (2u << 24) | (0u << 8), 0, 0};
     gpu_display_transfer(n, sc);
@@ -4593,6 +4630,38 @@ static void test_gpu_recursos(N3DS *n) {
       CHECK(liso ? meio > 16 : meio == 0, "pica: %s usa o filtro de %s (%d pixels misturados)", reduz ? "reduzir" : "ampliar", reduz ? "redução" : "ampliação", meio);
     }
   }
+  { /* com o espelho da alta resolução ligado a imagem do jogo é a mesma, e ele recebe os desenhos antes de o alvo mudar */
+    uint8_t ref[256], com[256];
+    static const int s1[4] = {200, 100, 50, 255}, d1[4] = {10, 20, 30, 40};
+    px_base(&c, s1, d1);
+    c.all = ref; px_run(n, &c, px);
+    n->hr = &HREC; memset(&g_hrec, 0, sizeof g_hrec);
+    c.all = com; px_run(n, &c, px);
+    CHECK(!memcmp(ref, com, 256) && g_hrec.fl == 1 && g_hrec.lb == 1 && g_hrec.le == 1 && g_hrec.tri == 2 && !g_hrec.ruim && !memcmp(g_hrec.antes, &c.dst, 4) && memcmp(g_hrec.antes, com, 4), "alta resolução: mesmo resultado, com um aviso antes do desenho (%d avisos, %u triângulos)", g_hrec.fl, g_hrec.tri);
+    /* um triângulo menor que 1/16 de pixel, e outro entre dois centros: o aparelho não desenha nada, mas a alta resolução tem de vê-los */
+    const float a = 0.26f, m = 0.002f, p = 0.03f;
+    float v[6][12] = {{a, a}, {a + m, a}, {a, a + m}, {a, a}, {a + p, a}, {a, a + p}};
+    for (int i = 0; i < 6; i++) { v[i][3] = 1; for (int k = 4; k < 8; k++) v[i][k] = 1; }
+    c.vtx = &v[0][0]; c.nv = 6;
+    memset(&g_hrec, 0, sizeof g_hrec);
+    px_run(n, &c, px);
+    CHECK(g_hrec.tri == 2 && g_hrec.fora == 2 && !g_hrec.ruim && !memcmp(com, com + 4, 252), "alta resolução: os triângulos que não tocam nenhum centro de pixel chegam a ela e não mudam a imagem (%u, %d)", g_hrec.tri, g_hrec.fora);
+    n->hr = NULL; memset(&g_hrec, 0, sizeof g_hrec);
+    px_run(n, &c, px);
+    CHECK(!g_hrec.fl && !g_hrec.lb && !memcmp(com, com + 4, 252), "alta resolução: desligada, eles são descartados como sempre");
+    { /* o resumo da memória: cada bit, a ordem e o tamanho contam */
+      static uint8_t b[512 + 5];
+      for (int i = 0; i < 517; i++) b[i] = (uint8_t)(i * 7 + i / 100);
+      uint64_t h = pica_mem_hash(b, 517);
+      int cego = 0;
+      for (int i = 0; i < 517 * 8; i++) { b[i >> 3] ^= (uint8_t)(1 << (i & 7)); cego += pica_mem_hash(b, 517) == h; b[i >> 3] ^= (uint8_t)(1 << (i & 7)); }
+      uint8_t t[128]; memcpy(t, b, 128); memcpy(b, b + 128, 128); memcpy(b + 128, t, 128);
+      cego += pica_mem_hash(b, 517) == h;
+      memset(b, 0, sizeof b);
+      for (uint32_t i = 0; i < 517; i++) cego += pica_mem_hash(b, i) == pica_mem_hash(b, i + 1);
+      CHECK(!cego, "pica: o resumo da memória muda com qualquer bit, com a ordem e com o tamanho (%d cegos)", cego);
+    }
+  }
   /* --- cubo: 6 faces de 8x8; cada texel diz a coluna, a linha (de baixo para cima) e a face --- */
   static const uint32_t FACES[6][2] = {{0x85, 0x0300A000}, {0x86, 0xA020}, {0x87, 0xA040}, {0x88, 0xA060}, {0x89, 0xA080}, {0x8A, 0xA0A0}};
   for (int f = 0; f < 6; f++) for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) {
@@ -4914,7 +4983,10 @@ static void test_fuzz_gpu(void) {
     float vb[64];
     for (int k = 0; k < 64; k++) vb[k] = fz_rand() % 5 ? (float)(int)(fz_rand() % 40) / 8.0f - 2.0f : (float)(int)fz_rand();
     sys_write(n, 0x1F040000, vb, sizeof vb);
+    n->hr = it & 1 ? &HREC : NULL; /* metade com o espelho da alta resolução ligado */
+    g_hrec.lb = g_hrec.le = 0;
     pica_process_list(n, LIST, (uint32_t)nw * 4);
+    n->hr = NULL;
     double dt = (double)(clock() - ti) / CLOCKS_PER_SEC;
     if (getenv("FUZZ_TIMES") && dt > 0.3 && n->gpu) { const Pica *g = n->gpu; printf("  [fuzz] regs: fbdim=%08X count=%u first=%u view=%08X,%08X scissor=%08X,%08X gs=%08X fragmentos=%u\n", g->regs[0x11E], g->regs[0x228], g->regs[0x22A], g->regs[0x41], g->regs[0x43], g->regs[0x66], g->regs[0x67], g->regs[0x229], g->frags); }
     pica_free(n);

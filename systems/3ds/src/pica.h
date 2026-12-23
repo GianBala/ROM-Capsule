@@ -80,9 +80,11 @@ typedef struct Pica {
   float lutf[24][256][2];         /* e as tabelas dela, já em ponto flutuante */
   uint32_t frags; /* estatísticas desde a última transferência de exibição (traço) */
   uint64_t tot_frags, tot_draws; /* totais da execução (--tempos) */
+  bool hires;                     /* há um espelho em alta resolução (n->hr): os triângulos que não cobrem nenhum centro de pixel também vão para a fila */
 } Pica;
 
 float f24_to_f32(uint32_t v);
+uint64_t pica_mem_hash(const uint8_t *p, uint32_t n); /* o resumo com que o cache de texturas confere a memória */
 float f16_to_f32(uint32_t v);
 /* iluminação por fragmento (pica_light.c): ligada, escrita das tabelas e as cores difusa (out[0..3]) e especular (out[4..7]) de um fragmento */
 bool pica_light_enabled(const Pica *g);

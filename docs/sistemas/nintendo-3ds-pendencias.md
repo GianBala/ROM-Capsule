@@ -23,8 +23,9 @@ Atualizado em 23/12/2026. O que existe está em [nintendo-3ds.md](nintendo-3ds.m
 2. **Cenas próprias de cada geração:** Mega Evolução, Reversão Primitiva e voo da Latias e do Latios, Pokémon-Amie, Super Training, Z-Moves, Poké Finder, Refresh, Festival Plaza, Ultra Wormhole, créditos.
 3. **Batalhas contra o Azahar:** só a do Ultra Sun (um encontro no mato, com o mesmo Pokémon nos dois) foi comparada; as outras foram vistas só no nosso motor. As introduções também: a comparação para na escolha do idioma.
 4. **Computadores mais fracos:** todos os tempos são de um Ryzen 7 5800X3D. O Ultra Sun e o Ultra Moon têm a menor folga (1,6 vez no mundo), e com 2 threads de desenho nem o X chega ao tempo real.
-5. **Linux com janela e som de verdade** (sem janela, imagem e velocidade já foram conferidas), e as AppImages dos outros sete jogos.
-6. **`.exe` de um jogo só com duplo clique**, SmartScreen e antivírus com um arquivo de 1,7 a 3,5 GiB.
+5. **Alta resolução em outras placas:** só foi medida numa RTX 4060. Faltam Intel, AMD e o Linux com placa de verdade, e as batalhas (a comparação foi no mundo dos 8 jogos).
+6. **Linux com janela e som de verdade** (sem janela, imagem e velocidade já foram conferidas), e as AppImages dos outros sete jogos.
+7. **`.exe` de um jogo só com duplo clique**, SmartScreen e antivírus com um arquivo de 1,7 a 3,5 GiB.
 
 ## Diferenças conhecidas
 
@@ -42,7 +43,7 @@ Atualizado em 23/12/2026. O que existe está em [nintendo-3ds.md](nintendo-3ds.m
 | Applets do sistema (teclado de software, menu HOME) | os 8 jogos usam o próprio teclado até onde se jogou |
 | Reverb, atraso, compressor e surround do DSP | nenhum jogo os pediu até onde se mediu; o motor conta se alguém pedir (`PN_DSPSTAT=1`) |
 | Gás e os modos variável e fixo do shader de geometria | idem |
-| 3D estereoscópico e resolução interna maior | fora do objetivo |
+| 3D estereoscópico | fora do objetivo |
 | Importar o save do Azahar ou de um console | o save é o nosso (`PFS3`); a conversão é possível, porque o arquivo `main` do jogo está dentro dele |
 
 ## Ferramentas

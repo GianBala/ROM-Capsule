@@ -8,6 +8,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 #include "pica_rast.h"
 #include "pica_sh.h"
 
@@ -310,17 +313,26 @@ static void gs_run(const Pica *g, GsEmit *e, const V4 *attr, int na) {
 /* ------------------------------------------------------------------ cache de texturas */
 /* A imagem de cada textura é decodificada uma vez para RGBA linear (linha 0 = a de baixo, como as coordenadas) e fica guardada. O jogo pode trocar o conteúdo sem avisar, então a primeira
  * vez que uma lista de comandos usa a textura o resumo (hash) da memória é conferido; dentro da lista só a própria GPU escreve, e queue_flush marca o que ela tocou. */
-static uint64_t mem_hash(const uint8_t *p, uint32_t n) {
-  uint64_t h[4] = {0x9E3779B97F4A7C15ull, 0xC2B2AE3D27D4EB4Full, 0x165667B19E3779F9ull, 0x27D4EB2F165667C5ull}, w[4];
-  const uint64_t K = 0x9FB21C651E98DF25ull;
+uint64_t pica_mem_hash(const uint8_t *p, uint32_t n) {
+  /* 16 contas independentes de 64 bits, cada uma "parte baixa x K + parte alta" (multiplicação com vai um): a ordem dos dados conta, e o processador faz duas por instrução. */
+  enum { L = 16 };
+  const uint32_t K = 0xFFFFFF4Du;
+  uint64_t h[L];
   uint32_t i = 0;
-  for (; i + 32 <= n; i += 32) {
-    memcpy(w, p + i, 32);
-    for (int k = 0; k < 4; k++) { h[k] = (h[k] ^ w[k]) * K; h[k] ^= h[k] >> 29; }
-  }
-  for (; i < n; i += 8) { uint64_t t = 0; memcpy(&t, p + i, n - i < 8 ? n - i : 8); h[(i >> 3) & 3] = (h[(i >> 3) & 3] ^ t) * K; h[(i >> 3) & 3] ^= h[(i >> 3) & 3] >> 29; }
+  for (int k = 0; k < L; k++) h[k] = 0x9E3779B97F4A7C15ull * (uint64_t)(k + 1);
+#if defined(__SSE2__)
+  __m128i v[L / 2], m = _mm_set1_epi64x(K);
+  for (int k = 0; k < L / 2; k++) v[k] = _mm_loadu_si128((const __m128i *)(const void *)&h[2 * k]);
+#define STEP(k) do { __m128i x = _mm_xor_si128(v[k], _mm_loadu_si128((const __m128i *)(const void *)(p + i + 16 * (k)))); v[k] = _mm_add_epi64(_mm_mul_epu32(x, m), _mm_srli_epi64(x, 32)); } while (0)
+  for (; i + 8 * L <= n; i += 8 * L) { STEP(0); STEP(1); STEP(2); STEP(3); STEP(4); STEP(5); STEP(6); STEP(7); }
+#undef STEP
+  for (int k = 0; k < L / 2; k++) _mm_storeu_si128((__m128i *)(void *)&h[2 * k], v[k]);
+#else
+  for (; i + 8 * L <= n; i += 8 * L) for (int k = 0; k < L; k++) { uint64_t w; memcpy(&w, p + i + 8 * k, 8); w ^= h[k]; h[k] = (w & 0xFFFFFFFFu) * K + (w >> 32); }
+#endif
+  for (int k = 0; i < n; i += 8, k++) { uint64_t w = 0; memcpy(&w, p + i, n - i < 8 ? n - i : 8); w ^= h[k]; h[k] = (w & 0xFFFFFFFFu) * K + (w >> 32); }
   uint64_t r = n;
-  for (int k = 0; k < 4; k++) { r = (r ^ h[k]) * K; r ^= r >> 32; }
+  for (int k = 0; k < L; k++) { r = (r ^ h[k]) * 0x9FB21C651E98DF25ull; r ^= r >> 32; }
   return r;
 }
 
@@ -365,7 +377,7 @@ static void tex_cache_clear(Pica *g, bool all) {
 }
 
 /* a imagem decodificada de uma textura (todos os níveis, um depois do outro), ou NULL sem memória */
-static const uint32_t *tex_get(Pica *g, const uint8_t *base, uint32_t bytes, int w, int h, int fmt, int levels) {
+static const uint32_t *tex_get(Pica *g, const uint8_t *base, uint32_t bytes, int w, int h, int fmt, int levels, uint64_t *hash) {
   if (!g->tex && !(g->tex = calloc(PICA_TEX_SLOTS, sizeof *g->tex))) return NULL;
   uint32_t k = (uint32_t)(((uintptr_t)base >> 7) * 0x9E3779B1u) >> 21;
   TexEnt *e;
@@ -373,8 +385,8 @@ static const uint32_t *tex_get(Pica *g, const uint8_t *base, uint32_t bytes, int
     e = &g->tex[k];
     if (!e->pix || (e->base == base && e->w == w && e->h == h && e->fmt == fmt && e->levels == levels)) break;
   }
-  if (e->pix && e->epoch == g->epoch) return e->pix;
-  uint64_t hs = mem_hash(base, bytes);
+  if (e->pix && e->epoch == g->epoch) { *hash = e->hash; return e->pix; }
+  uint64_t hs = *hash = pica_mem_hash(base, bytes);
   if (e->pix && e->hash == hs) { e->epoch = g->epoch; return e->pix; }
   if (!e->pix) {
     uint32_t n = 0;
@@ -443,6 +455,7 @@ static void queue_flush(N3DS *n, Pica *g) {
   if (!q || !q->nst) return;
   uint64_t t0 = n->clock_ns ? n->clock_ns() : 0;
   const FB *f = &q->st[0].fb;
+  if (g->hires && q->ntri) n->hr->flush(q); /* antes: o espelho pode precisar da memória como ela estava */
   if (q->ntri) {
     int y0 = (int)f->h, y1 = 0;
     for (uint32_t i = 0; i < q->ntri; i++) { if (q->tri[i].y0 < y0) y0 = q->tri[i].y0; if (q->tri[i].y1 >= y1) y1 = q->tri[i].y1 + 1; }
@@ -558,11 +571,14 @@ static void tex_setup(N3DS *n, Pica *g, RState *s, int u) {
       size_t px = fb_pixels(fb);
       if (overlap(p, bytes, fb->color, px * (size_t)fb->cbytes) || overlap(p, bytes, fb->depth, px * (size_t)fb_dbytes(fb))) queue_flush(n, g);
     }
-    t->pix[f] = tex_get(g, p, bytes, t->w, t->h, fmt, l);
+    uint64_t hs = 0;
+    t->pix[f] = tex_get(g, p, bytes, t->w, t->h, fmt, l, &hs);
+    if (!f) { t->src = p; t->hash = hs; t->bytes = bytes; t->fmt = fmt; }
     lv = l;
   }
   uint32_t off = 0;
   for (int l = 0; l < lv; l++) { t->off[l] = off; off += (uint32_t)(t->w >> l) * (uint32_t)(t->h >> l); }
+  t->nlev = lv;
   if (t->lmax > lv - 1) t->lmax = lv - 1;
   if (t->lmin > t->lmax) t->lmin = t->lmax;
 }
@@ -684,7 +700,7 @@ static RState *state_begin(N3DS *n, Pica *g) {
 
 static void asm_begin(const Pica *g, Asm *a) {
   const uint32_t *r = g->regs;
-  const RState *s = &g->q->st[g->q->nst - 1];
+  RState *s = &g->q->st[g->q->nst - 1];
   a->hw = f24_to_f32(r[0x41]); a->hh = f24_to_f32(r[0x43]);
   int vx = (int)((r[0x68] & 0x3FF) << 22) >> 22, vy = (int)(((r[0x68] >> 16) & 0x3FF) << 22) >> 22;
   a->vx = (float)vx; a->vy = (float)vy;
@@ -700,6 +716,7 @@ static void asm_begin(const Pica *g, Asm *a) {
   if (ex < 4096) a->x1 = imin(a->x1, f2i(ceilf(ex - 0.5f)) - 1);
   if (ey < 4096) a->y1 = imin(a->y1, f2i(ceilf(ey - 0.5f)) - 1);
   if ((r[0x65] & 3) == 3) { a->x0 = imax(a->x0, s->ex0); a->y0 = imax(a->y0, s->ey0); a->x1 = imin(a->x1, s->ex1); a->y1 = imin(a->y1, s->ey1); }
+  s->cx0 = a->x0; s->cy0 = a->y0; s->cx1 = a->x1; s->cy1 = a->y1;
 }
 
 /* distância de um vértice a cada plano de corte: positiva = dentro. A tolerância em z segura as peças de interface desenhadas exatamente sobre o plano. */
@@ -748,12 +765,21 @@ static void emit_tri(Pica *g, const Asm *a, const CV *v0, const CV *v1, const CV
   int64_t area = (int64_t)(x[2] - x[0]) * (y[1] - y[0]) - (int64_t)(y[2] - y[0]) * (x[1] - x[0]);
   /* area > 0 é sentido HORÁRIO com y para cima. 1 = manter horário, 2 = manter anti-horário (medido: com os sentidos ao contrário todo modelo 3D com culling sumia e só ficavam as peças
    * sem culling, como a bola e os logotipos) */
+  bool tiny = false; /* só a alta resolução o vê */
+  if (!area && g->hires) { /* pequeno demais em 1/16 de pixel: o sentido sai da posição exata */
+    float fa = (v2->x - v0->x) * (v1->y - v0->y) - (v2->y - v0->y) * (v1->x - v0->x);
+    area = fa > 0 ? 1 : fa < 0 ? -1 : 0;
+    tiny = true;
+  }
   if (!area || (a->cull == 1 && area < 0) || (a->cull == 2 && area > 0)) return;
   if (area < 0) { const CV *t = v1; v1 = v2; v2 = t; int32_t k = x[1]; x[1] = x[2]; x[2] = k; k = y[1]; y[1] = y[2]; y[2] = k; area = -area; }
   int mnx = imin(x[0], imin(x[1], x[2])), mxx = imax(x[0], imax(x[1], x[2])), mny = imin(y[0], imin(y[1], y[2])), mxy = imax(y[0], imax(y[1], y[2]));
   if (mxx - mnx > 1026 * 16 || mxy - mny > 1026 * 16) return; /* maior que qualquer janela: as contas das arestas passariam de 32 bits */
   int x0 = imax((mnx + 7) >> 4, a->x0), x1 = imin((mxx - 8) >> 4, a->x1), y0 = imax((mny + 7) >> 4, a->y0), y1 = imin((mxy - 8) >> 4, a->y1);
-  if (x0 > x1 || y0 > y1) return; /* nenhum centro de pixel na caixa */
+  if (tiny || x0 > x1 || y0 > y1) { /* nenhum centro de pixel na caixa */
+    if (!g->hires || a->x0 > a->x1 || a->y0 > a->y1 || mxx < a->x0 * 16 || mxy < a->y0 * 16 || mnx > (a->x1 + 1) * 16 || mny > (a->y1 + 1) * 16) return;
+    x0 = y0 = INT16_MAX; x1 = y1 = -1; /* nenhuma faixa de linhas o encontra */
+  }
   if (q->ntri == q->ctri) {
     uint32_t nc = q->ctri ? q->ctri * 2 : 1024;
     void *p = realloc(q->tri, (size_t)nc * sizeof *q->tri);
@@ -763,6 +789,7 @@ static void emit_tri(Pica *g, const Asm *a, const CV *v0, const CV *v1, const CV
   Tri *t = &q->tri[q->ntri++];
   memcpy(t->x, x, sizeof x); memcpy(t->y, y, sizeof y);
   t->x0 = (int16_t)x0; t->x1 = (int16_t)x1; t->y0 = (int16_t)y0; t->y1 = (int16_t)y1;
+  t->fx[0] = v0->x; t->fx[1] = v1->x; t->fx[2] = v2->x; t->fy[0] = v0->y; t->fy[1] = v1->y; t->fy[2] = v2->y;
   t->st = a->st;
   t->inv = 1.0f / (float)area;
   const CV *v[3] = {v0, v1, v2};
@@ -776,7 +803,7 @@ static void emit_tri(Pica *g, const Asm *a, const CV *v0, const CV *v1, const CV
   }
   t->flat = true;
   for (int k = 0; k < 4; k++) if (t->d1[A_COL + k] != 0 || t->d2[A_COL + k] != 0) t->flat = false;
-  q->area += (uint64_t)(x1 - x0 + 1) * (uint64_t)(y1 - y0 + 1);
+  if (x1 >= x0) q->area += (uint64_t)(x1 - x0 + 1) * (uint64_t)(y1 - y0 + 1);
 }
 
 /* recorta o triângulo e o põe na fila. Os planos laterais só são aplicados quando a projeção sai grande demais: nos outros casos o limite de pixels da janela dá o mesmo resultado. */
@@ -1109,6 +1136,8 @@ void pica_process_list(N3DS *n, uint32_t va, uint32_t size) {
   uint32_t *buf = malloc(size ? size : 4);
   if (!buf) return;
   if (!sys_read(n, va, buf, size)) { free(buf); return; }
+  g->hires = n->hr != NULL;
+  if (g->hires) n->hr->list_begin();
   const uint32_t *cur = buf;
   uint32_t words = size / 4, i = 0;
   int jumps = 0;
@@ -1136,6 +1165,7 @@ void pica_process_list(N3DS *n, uint32_t va, uint32_t size) {
   }
   free(buf);
   queue_flush(n, g);
+  if (g->hires) n->hr->list_end();
   if (n->trace_gpu && g->frags) { FB fb; if (fb_setup(n, g, &fb)) fprintf(stderr, "[lista] fim: px(100,200)=%08X frags=%u", fb_read_color(&fb, 100, 200), g->frags), fputc(10, stderr); }
   if (getenv("DUMPLIST") && g->frags) { FB fb; if (fb_setup(n, g, &fb)) { FILE *f = fopen(getenv("DUMPLIST"), "wb"); if (f) { fprintf(f, "P6 %u %u 255 ", fb.w, fb.h); for (uint32_t y = 0; y < fb.h; y++) for (uint32_t x = 0; x < fb.w; x++) { uint32_t c = fb_read_color(&fb, x, y); fputc(c & 255, f); fputc((c >> 8) & 255, f); fputc((c >> 16) & 255, f); } fclose(f); } } }
 }

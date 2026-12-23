@@ -19,7 +19,11 @@ enum {
 #if HAS_SCREENS
   VI_LAYOUT, VI_SWAP,
 #endif
-  VI_SCALE, VI_FILTER, VI_MENU_SIZE, VI_BACK, VI_COUNT };
+  VI_SCALE, VI_FILTER,
+#if HAS_HIRES
+  VI_RES, VI_SMOOTH,
+#endif
+  VI_MENU_SIZE, VI_BACK, VI_COUNT };
 typedef enum { SCR_MAIN, SCR_KEYS, SCR_PAD, SCR_CLOCK, SCR_VIDEO, SCR_TURBO } Screen;
 typedef enum { MR_NONE, MR_RESUME, MR_QUIT, MR_RESTART, MR_CLOCK
 #if HAS_LINK
@@ -56,6 +60,9 @@ typedef struct {
 #endif
   const char *clock_note;   /* dica da tela de data e hora, específica do jogo, em inglês (NULL = a dica padrão) */
   const char *clock_note_pt;/* ...e em português (NULL = a mesma de clock_note) */
+#if HAS_HIRES
+  bool hires_off;           /* a placa de vídeo não serve para a alta resolução: os dois itens dizem isso e não mudam nada */
+#endif
   bool draft_set;           /* rascunho da tela de data e hora: horário específico (true) ou relógio do PC */
   ClockFields draft;        /* ...e os campos, que só valem no horário específico */
   SDL_Texture *font;

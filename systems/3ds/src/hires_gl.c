@@ -1,0 +1,990 @@
+/* Os desenhos da GPU do 3DS refeitos na placa de vídeo, em resolução maior (hires.h). O motor continua rasterizando tudo em software: a memória do jogo não muda, e daqui só sai a imagem da
+ * janela. Cada alvo de renderização tem um par na placa de vídeo, reconhecido pelo endereço e conferido pelo resumo (hash) da memória: se o conteúdo mudou por um caminho que o espelho não
+ * acompanha (a CPU, uma cópia crua, um recurso raro da GPU), o par é refeito a partir da memória, na resolução do aparelho. Assim um caso não previsto só perde nitidez, nunca mostra outra
+ * imagem.
+ *
+ * As contas do fragmento (luz, combinadores, névoa) são as de pica_rast.inc. As imagens ficam na orientação das texturas: a linha 0 é a última da memória. */
+#include <SDL.h>
+#include <SDL_opengl.h>
+#include <SDL_opengl_glext.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "hires.h"
+#include "pica_rast.h"
+
+/* ------------------------------------------------------------------ funções do OpenGL */
+#define GLF(X) \
+  X(PFNGLGETSTRINGPROC_, GetString) X(PFNGLGETINTEGERVPROC_, GetIntegerv) X(PFNGLGETERRORPROC_, GetError) X(PFNGLENABLEPROC_, Enable) X(PFNGLDISABLEPROC_, Disable) \
+  X(PFNGLVIEWPORTPROC_, Viewport) X(PFNGLSCISSORPROC_, Scissor) X(PFNGLCOLORMASKPROC_, ColorMask) X(PFNGLDEPTHMASKPROC_, DepthMask) X(PFNGLDEPTHFUNCPROC_, DepthFunc) \
+  X(PFNGLSTENCILFUNCPROC_, StencilFunc) X(PFNGLSTENCILOPPROC_, StencilOp) X(PFNGLSTENCILMASKPROC_, StencilMask) X(PFNGLLOGICOPPROC_, LogicOp) X(PFNGLDRAWARRAYSPROC_, DrawArrays) \
+  X(PFNGLREADPIXELSPROC_, ReadPixels) X(PFNGLPIXELSTOREIPROC_, PixelStorei) X(PFNGLGENTEXTURESPROC_, GenTextures) X(PFNGLDELETETEXTURESPROC_, DeleteTextures) \
+  X(PFNGLBINDTEXTUREPROC_, BindTexture) X(PFNGLTEXIMAGE2DPROC_, TexImage2D) X(PFNGLTEXPARAMETERIPROC_, TexParameteri) X(PFNGLFLUSHPROC_, Flush) \
+  X(PFNGLACTIVETEXTUREPROC, ActiveTexture) X(PFNGLBLENDFUNCSEPARATEPROC, BlendFuncSeparate) X(PFNGLBLENDEQUATIONSEPARATEPROC, BlendEquationSeparate) X(PFNGLBLENDCOLORPROC, BlendColor) \
+  X(PFNGLGENBUFFERSPROC, GenBuffers) X(PFNGLDELETEBUFFERSPROC, DeleteBuffers) X(PFNGLBINDBUFFERPROC, BindBuffer) X(PFNGLBUFFERDATAPROC, BufferData) X(PFNGLMAPBUFFERRANGEPROC, MapBufferRange) \
+  X(PFNGLUNMAPBUFFERPROC, UnmapBuffer) X(PFNGLBINDBUFFERRANGEPROC, BindBufferRange) X(PFNGLCREATESHADERPROC, CreateShader) X(PFNGLSHADERSOURCEPROC, ShaderSource) \
+  X(PFNGLCOMPILESHADERPROC, CompileShader) X(PFNGLGETSHADERIVPROC, GetShaderiv) X(PFNGLGETSHADERINFOLOGPROC, GetShaderInfoLog) X(PFNGLDELETESHADERPROC, DeleteShader) \
+  X(PFNGLCREATEPROGRAMPROC, CreateProgram) X(PFNGLATTACHSHADERPROC, AttachShader) X(PFNGLLINKPROGRAMPROC, LinkProgram) X(PFNGLGETPROGRAMIVPROC, GetProgramiv) \
+  X(PFNGLGETPROGRAMINFOLOGPROC, GetProgramInfoLog) X(PFNGLUSEPROGRAMPROC, UseProgram) X(PFNGLGETUNIFORMLOCATIONPROC, GetUniformLocation) X(PFNGLUNIFORM1IPROC, Uniform1i) \
+  X(PFNGLUNIFORM4FPROC, Uniform4f) X(PFNGLGETUNIFORMBLOCKINDEXPROC, GetUniformBlockIndex) X(PFNGLUNIFORMBLOCKBINDINGPROC, UniformBlockBinding) \
+  X(PFNGLGENVERTEXARRAYSPROC, GenVertexArrays) X(PFNGLDELETEVERTEXARRAYSPROC, DeleteVertexArrays) X(PFNGLBINDVERTEXARRAYPROC, BindVertexArray) \
+  X(PFNGLENABLEVERTEXATTRIBARRAYPROC, EnableVertexAttribArray) X(PFNGLVERTEXATTRIBPOINTERPROC, VertexAttribPointer) X(PFNGLGENFRAMEBUFFERSPROC, GenFramebuffers) \
+  X(PFNGLDELETEFRAMEBUFFERSPROC, DeleteFramebuffers) X(PFNGLBINDFRAMEBUFFERPROC, BindFramebuffer) X(PFNGLFRAMEBUFFERTEXTURE2DPROC, FramebufferTexture2D) \
+  X(PFNGLCHECKFRAMEBUFFERSTATUSPROC, CheckFramebufferStatus) X(PFNGLBLITFRAMEBUFFERPROC, BlitFramebuffer) X(PFNGLCLEARBUFFERFVPROC, ClearBufferfv) X(PFNGLCLEARBUFFERFIPROC, ClearBufferfi) \
+  X(PFNGLGENSAMPLERSPROC, GenSamplers) X(PFNGLDELETESAMPLERSPROC, DeleteSamplers) X(PFNGLBINDSAMPLERPROC, BindSampler) X(PFNGLSAMPLERPARAMETERIPROC, SamplerParameteri) \
+  X(PFNGLSAMPLERPARAMETERFPROC, SamplerParameterf) X(PFNGLSAMPLERPARAMETERFVPROC, SamplerParameterfv)
+
+/* as do OpenGL 1.1 não têm tipo pronto em SDL_opengl_glext.h */
+typedef const GLubyte *(APIENTRY *PFNGLGETSTRINGPROC_)(GLenum); typedef void (APIENTRY *PFNGLGETINTEGERVPROC_)(GLenum, GLint *); typedef GLenum (APIENTRY *PFNGLGETERRORPROC_)(void);
+typedef void (APIENTRY *PFNGLENABLEPROC_)(GLenum); typedef void (APIENTRY *PFNGLDISABLEPROC_)(GLenum); typedef void (APIENTRY *PFNGLVIEWPORTPROC_)(GLint, GLint, GLsizei, GLsizei);
+typedef void (APIENTRY *PFNGLSCISSORPROC_)(GLint, GLint, GLsizei, GLsizei); typedef void (APIENTRY *PFNGLCOLORMASKPROC_)(GLboolean, GLboolean, GLboolean, GLboolean);
+typedef void (APIENTRY *PFNGLDEPTHMASKPROC_)(GLboolean); typedef void (APIENTRY *PFNGLDEPTHFUNCPROC_)(GLenum); typedef void (APIENTRY *PFNGLSTENCILFUNCPROC_)(GLenum, GLint, GLuint);
+typedef void (APIENTRY *PFNGLSTENCILOPPROC_)(GLenum, GLenum, GLenum); typedef void (APIENTRY *PFNGLSTENCILMASKPROC_)(GLuint); typedef void (APIENTRY *PFNGLLOGICOPPROC_)(GLenum);
+typedef void (APIENTRY *PFNGLDRAWARRAYSPROC_)(GLenum, GLint, GLsizei); typedef void (APIENTRY *PFNGLREADPIXELSPROC_)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *);
+typedef void (APIENTRY *PFNGLPIXELSTOREIPROC_)(GLenum, GLint); typedef void (APIENTRY *PFNGLGENTEXTURESPROC_)(GLsizei, GLuint *); typedef void (APIENTRY *PFNGLDELETETEXTURESPROC_)(GLsizei, const GLuint *);
+typedef void (APIENTRY *PFNGLBINDTEXTUREPROC_)(GLenum, GLuint); typedef void (APIENTRY *PFNGLTEXPARAMETERIPROC_)(GLenum, GLenum, GLint); typedef void (APIENTRY *PFNGLFLUSHPROC_)(void);
+typedef void (APIENTRY *PFNGLTEXIMAGE2DPROC_)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *);
+
+#define X(t, n) static t p##n;
+GLF(X)
+#undef X
+
+/* ------------------------------------------------------------------ programas */
+/* O estado do desenho (St) e o das luzes (Lt) vão em blocos uniformes: o mesmo layout das estruturas StU e LtU abaixo. */
+static const char VS[] =
+  "#version 330 core\n"
+  "layout(location=0) in vec4 p; layout(location=1) in float z; layout(location=2) in vec4 c; layout(location=3) in vec4 ta; layout(location=4) in vec3 tb; layout(location=5) in vec4 q;\n"
+  "layout(location=6) in vec3 v;\n"
+  "out vec4 vc; out vec4 vta; out vec3 vtb; out vec4 vq; out vec3 vv; noperspective out float vz;\n"
+  "void main() { gl_Position = p; vz = z; vc = c; vta = ta; vtb = tb; vq = q; vv = v; }\n";
+
+static const char FS[] =
+  "in vec4 vc; in vec4 vta; in vec3 vtb; in vec4 vq; in vec3 vv; noperspective in float vz;\n"
+  "out vec4 o;\n"
+  "layout(std140) uniform St { uvec4 tev[6]; uvec4 m; ivec4 ex; vec4 fogc; uvec4 bord; ivec4 dim; };\n"
+  "struct L { vec4 lv, spot, c0, c1, cd, ca, da; uvec4 f; };\n"
+  "layout(std140) uniform Lt { L l[8]; vec4 ga; uvec4 g; uvec4 ua; uvec4 ub; vec4 sa; vec4 sb; };\n"
+  "uniform sampler2D t0, t1, t2, lutT, fogT;\n"
+  "bool bit(uint v, int b) { return ((v >> b) & 1u) != 0u; }\n"
+  "ivec4 unpack(uint v) { return ivec4(uvec4(v, v >> 8, v >> 16, v >> 24) & 255u); }\n"
+  "ivec4 by(vec4 v) { return ivec4(clamp(v, 0.0, 1.0) * 255.0 + 0.5); }\n"
+  /* iluminação (light8) */
+  "vec3 rot(vec4 q, vec3 v) { vec3 a = cross(q.xyz, v) + q.w * v; return v + 2.0 * cross(q.xyz, a); }\n"
+  "vec3 nrm(vec3 a) { float n = length(a); return n > 0.0 ? a / n : a; }\n"
+  "vec3 N, T, V, Ld, H; float nv, ln;\n"
+  "float lin(int i, int s) { switch (s) { case 0: return dot(N, H); case 1: return dot(V, H); case 2: return nv; case 3: return ln; case 4: return dot(Ld, l[i].spot.xyz);\n"
+  "  case 5: return bit(g.y, 20) ? dot(H - N * dot(N, H), T) : 0.0; default: return 0.0; } }\n"
+  "float lut(int t, int i, float d) { vec2 e = texelFetch(lutT, ivec2(i, t), 0).xy; return e.x + e.y * d; }\n"
+  /* u: bit 0 = usada, bit 1 = só a parte positiva, bits 2-4 = a entrada */
+  "float smp(uint u, float sc, int tb, int i, bool two) { float r = lin(i, int((u >> 2) & 7u));\n"
+  "  if (bit(u, 1)) { r = (two ? abs(r) : max(r, 0.0)) * 256.0; int k = int(clamp(r, 0.0, 255.0)); return lut(tb, k, clamp(r - float(k), -1.0, 1.0)) * sc; }\n"
+  "  r = clamp(r * 128.0, -128.0, 128.0); int k = min(int(floor(r)), 127); return lut(tb, k & 255, r - float(k)) * sc; }\n"
+  "void light(ivec4 bump, ivec4 shad, out ivec4 dif, out ivec4 spe) {\n"
+  "  float ql = length(vq); vec4 q = ql > 0.0 ? vq / ql : vec4(0, 0, 0, 1);\n"
+  "  vec3 nn = vec3(0, 0, 1), tt = vec3(1, 0, 0); uint fl = g.y; uint bm = fl & 3u;\n"
+  "  if (bm != 0u) { vec3 p = vec3(bump.rgb) / 127.5 - 1.0; if (bm == 1u) { if (bit(fl, 2)) p.z = sqrt(max(1.0 - p.x * p.x - p.y * p.y, 0.0)); nn = p; } else tt = p; }\n"
+  "  N = rot(q, nn); T = bit(fl, 20) ? rot(q, tt) : tt; V = nrm(vv); nv = dot(N, V);\n"
+  "  vec4 sh = vec4(1.0); if (bit(fl, 3)) { sh = vec4(shad) / 255.0; if (bit(fl, 6)) sh = 1.0 - sh; }\n"
+  "  vec4 ds = vec4(ga.rgb, 1.0), ss = vec4(0, 0, 0, 1);\n"
+  "  int n = int(g.x);\n"
+  "  for (int i = 0; i < n; i++) {\n"
+  "    uint f = l[i].f.x; int num = int(l[i].f.y); bool two = bit(f, 1);\n"
+  "    vec3 D = bit(f, 0) ? l[i].lv.xyz : vv + l[i].lv.xyz; float len = length(D); Ld = len > 0.0 ? D / len : D; vec3 h = V + Ld; H = nrm(h); ln = dot(Ld, N);\n"
+  "    float att = 1.0;\n"
+  "    if (!bit(f, 4)) { float s = clamp(len * l[i].da.y + l[i].da.x, 0.0, 1.0) * 256.0; int k = min(int(s), 255); att = lut(16 + num, k, s - float(k)); }\n"
+  "    if (bit(f, 5)) att *= smp(ub.z, sb.z, 8 + num, i, two);\n"
+  "    float g0 = bit(ua.x, 0) ? smp(ua.x, sa.x, 0, i, two) : 1.0, g1 = bit(ua.y, 0) ? smp(ua.y, sa.y, 1, i, two) : 1.0;\n"
+  "    vec3 rf; rf.r = bit(ua.w, 0) ? smp(ua.w, sa.w, 6, i, two) : 1.0; rf.g = bit(ub.x, 0) ? smp(ub.x, sb.x, 5, i, two) : rf.r; rf.b = bit(ub.y, 0) ? smp(ub.y, sb.y, 4, i, two) : rf.r;\n"
+  "    if (i == n - 1 && bit(ua.z, 0) && (fl & 0x300u) != 0u) { float fr = smp(ua.z, sa.z, 3, i, two); if (bit(fl, 8)) ds.a = fr; if (bit(fl, 9)) ss.a = fr; }\n"
+  "    float nl = two ? abs(ln) : max(ln, 0.0);\n"
+  "    if ((f & 12u) != 0u) { float g2 = dot(h, h), gf = g2 == 0.0 ? 0.0 : min(nl / g2, 1.0); if (bit(f, 2)) g0 *= gf; if (bit(f, 3)) g1 *= gf; }\n"
+  "    float sat = bit(fl, 10) && nl == 0.0 ? 0.0 : att;\n"
+  "    vec3 dk = nl * l[i].cd.rgb, sk = (g0 * l[i].c0.rgb + g1 * rf * l[i].c1.rgb) * sat;\n"
+  "    if (bit(f, 6)) { if (bit(fl, 4)) dk *= sh.rgb; if (bit(fl, 5)) sk *= sh.rgb; }\n"
+  "    ds.rgb += (dk + l[i].ca.rgb) * att; ss.rgb += sk;\n"
+  "  }\n"
+  "  if (bit(fl, 3) && bit(fl, 7)) { if (bit(fl, 8)) ds.a *= sh.a; if (bit(fl, 9)) ss.a *= sh.a; }\n"
+  "  dif = by(ds); spe = by(ss);\n"
+  "}\n"
+  /* combinadores (tev8) */
+  "ivec3 opc(ivec4 c, uint op) { ivec3 r; switch (int(op & 14u)) { case 2: r = c.aaa; break; case 4: r = c.rrr; break; case 8: r = c.ggg; break; case 12: r = c.bbb; break; default: r = c.rgb; break; }\n"
+  "  return (op & 1u) != 0u ? 255 - r : r; }\n"
+  "int opa(ivec4 c, uint op) { int r; switch (int(op & 6u)) { case 0: r = c.a; break; case 2: r = c.r; break; case 4: r = c.g; break; default: r = c.b; break; } return (op & 1u) != 0u ? 255 - r : r; }\n"
+  "ivec4 d255(ivec4 v) { v += 128; return (v + (v >> 8)) >> 8; }\n"
+  "ivec4 comb(uint op, ivec4 a, ivec4 b, ivec4 c) { switch (int(op)) { case 1: return d255(a * b); case 2: return min(a + b, ivec4(255)); case 3: return clamp(a + b - 128, ivec4(0), ivec4(255));\n"
+  "  case 4: return d255(a * c + b * (255 - c)); case 5: return max(a - b, ivec4(0)); case 8: return min(d255(a * b) + c, ivec4(255)); case 9: return d255(min(a + b, ivec4(255)) * c); default: return a; } }\n"
+  "ivec4 sv[7], prv, buf, kc;\n"
+  "ivec4 src(uint k) { return k <= 6u ? sv[int(k)] : k == 13u ? buf : k == 14u ? kc : prv; }\n"
+  "ivec4 combine() {\n"
+  "  prv = ivec4(0); buf = ivec4(0); ivec4 nx = unpack(m.x);\n"
+  "  for (int s = 0; s < 6; s++) {\n"
+  "    uvec4 t = tev[s]; uint k = t.z;\n"
+  "    if (bit(k, 14)) { buf = nx; continue; }\n"
+  "    kc = unpack(t.w); ivec4 a, b, c; uint S = t.x, O = t.y;\n"
+  "    a = ivec4(opc(src(S & 15u), O & 15u), opa(src((S >> 12) & 15u), (O >> 12) & 7u));\n"
+  "    b = ivec4(opc(src((S >> 4) & 15u), (O >> 4) & 15u), opa(src((S >> 16) & 15u), (O >> 16) & 7u));\n"
+  "    c = ivec4(opc(src((S >> 8) & 15u), (O >> 8) & 15u), opa(src((S >> 20) & 15u), (O >> 20) & 7u));\n"
+  "    uint rop = k & 15u, aop = (k >> 4) & 15u; ivec4 r;\n"
+  "    if (rop == 6u || rop == 7u) { ivec3 p = (a.rgb * 2 - 255) * (b.rgb * 2 - 255) + 128; p = (p + ((p >> 31) & 255)) >> 8; r = ivec4(clamp(p.x + p.y + p.z, 0, 255)); if (rop == 6u) r.a = comb(aop, a, b, c).a; }\n"
+  "    else { r = comb(rop, a, b, c); if (aop != rop) r.a = comb(aop, a, b, c).a; }\n"
+  "    r = min(ivec4(r.rgb << int((k >> 8) & 3u), r.a << int((k >> 10) & 3u)), ivec4(255));\n"
+  "    prv = r; buf = nx;\n"
+  "    if (bit(k, 12)) nx.rgb = r.rgb; if (bit(k, 13)) nx.a = r.a;\n"
+  "  }\n"
+  "  return prv;\n"
+  "}\n"
+  "bool cmp(uint f, int a, int b) { switch (int(f)) { case 0: return false; case 1: return true; case 2: return a == b; case 3: return a != b; case 4: return a < b; case 5: return a <= b; case 6: return a > b; default: return a >= b; } }\n"
+  "void main() {\n"
+  "  uint fl = m.y;\n"
+  "  if (bit(fl, 5)) { ivec2 p = ivec2(gl_FragCoord.xy) / dim.x; if (bit(fl, 6)) p.y = dim.y - 1 - p.y; if (p.x >= ex.x && p.x <= ex.z && p.y >= ex.y && p.y <= ex.w) discard; }\n"
+  "  float z = vz;\n"
+  "#ifdef WBUF\n"
+  "  z = clamp(z / gl_FragCoord.w, 0.0, 1.0); gl_FragDepth = z;\n"
+  "#endif\n"
+  "  z = clamp(z, 0.0, 1.0);\n"
+  "  for (int i = 1; i < 7; i++) sv[i] = ivec4(0);\n"
+  "  sv[0] = by(vc);\n"
+  /* unidades: 0 desligada, 1 imagem, 2 projeção, 3 uma cor só */
+  "  uint k0 = m.z & 3u, k1 = (m.z >> 2) & 3u, k2 = (m.z >> 4) & 3u;\n"
+  "  if (k0 == 1u) sv[3] = by(texture(t0, vta.xy)); else if (k0 == 2u) sv[3] = by(textureLod(t0, vta.xy / (vtb.z == 0.0 ? 1.0 : vtb.z), 0.0)); else if (k0 == 3u) sv[3] = unpack(bord.x);\n"
+  "  if (k1 == 1u) sv[4] = by(texture(t1, vta.zw)); else if (k1 == 3u) sv[4] = unpack(bord.y);\n"
+  "  if (k2 == 1u) sv[5] = by(texture(t2, bit(fl, 0) ? vta.zw : vtb.xy)); else if (k2 == 3u) sv[5] = unpack(bord.z);\n"
+  "  if (bit(fl, 1)) light(sv[3 + int(g.z)], sv[3 + int(g.w)], sv[1], sv[2]);\n"
+  "  ivec4 c = combine();\n"
+  "  if (bit(m.w, 0) && !cmp((m.w >> 1) & 7u, c.a, int((m.w >> 8) & 255u))) discard;\n"
+  "  if (bit(fl, 3)) { float fi = (bit(fl, 4) ? 1.0 - z : z) * 128.0; int i = min(int(fi), 127); vec2 e = texelFetch(fogT, ivec2(i, 0), 0).xy; float f = clamp(e.x + e.y * (fi - float(i)), 0.0, 1.0);\n"
+  "    c.rgb = ivec3(f * vec3(c.rgb) + (1.0 - f) * fogc.rgb + 0.5); }\n"
+  "  o = vec4(c) / 255.0;\n"
+  "}\n";
+
+/* a tela: cada linha da imagem do aparelho é uma coluna, de baixo para cima. Cada pixel da janela é a média da área que ele cobre (até 4 x 4 leituras, cada uma já a média de 4 texels) */
+static const char VS2[] = "#version 330 core\nvoid main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }\n";
+static const char FS2[] =
+  "#version 330 core\n"
+  "uniform sampler2D t; uniform vec4 a, b; uniform int k; out vec4 o;\n" /* a: 1 / largura e altura da saída; b: a coordenada de origem e a escala */
+  "void main() { vec3 s = vec3(0.0); for (int j = 0; j < k; j++) for (int i = 0; i < k; i++) { vec2 p = (floor(gl_FragCoord.xy) + (vec2(i, j) + 0.5) / float(k)) * a.xy;\n"
+  "  s += textureLod(t, vec2(b.x - p.y * b.z, b.y - p.x * b.w), 0.0).rgb; } o = vec4(s / float(k * k), 1.0); }\n";
+
+/* A profundidade e o estêncil lidos como uma imagem RGBA8 (todos os jogos fazem isto para achar as bordas e desenhar o contorno dos personagens): R é o estêncil, e G, B e A os três bytes da
+ * profundidade, do mais alto ao mais baixo. O OpenGL 3.3 não lê o estêncil num programa, então cada bit dele é uma passada com o teste de estêncil, somada às outras. */
+static const char FS3[] =
+  "#version 330 core\n"
+  "uniform sampler2D t; uniform vec4 a; out vec4 o;\n"
+  "void main() { if (a.x > 0.0) { o = vec4(a.x, 0.0, 0.0, 0.0); return; } uint d = uint(texelFetch(t, ivec2(gl_FragCoord.xy), 0).r * 16777215.0 + 0.5);\n"
+  "  o = vec4(0.0, vec3(uvec3(d >> 16, d >> 8, d) & 255u) / 255.0); }\n";
+
+/* ------------------------------------------------------------------ estado */
+typedef struct { uint32_t tev[6][4], m[4]; int32_t ex[4]; float fogc[4]; uint32_t bord[4]; int32_t dim[4]; } StU;
+typedef struct { float lv[4], spot[4], c0[4], c1[4], cd[4], ca[4], da[4]; uint32_t f[4]; } LU;
+typedef struct { LU l[8]; float ga[4]; uint32_t g[4], ua[4], ub[4]; float sa[4], sb[4]; } LtU;
+typedef struct { float p[4], z, c[4], t[6], tw, q[4], v[3]; } Vtx;
+_Static_assert(sizeof(Vtx) == 23 * 4 && sizeof(StU) == 11 * 16 && sizeof(LU) == 8 * 16, "o layout dos blocos uniformes");
+
+/* o par de uma imagem da memória do console */
+typedef struct {
+  const uint8_t *p;               /* onde ela está; NULL = vaga */
+  uint32_t w, h, bytes;
+  int fmt;                        /* 0 a 4: formato de cor, na ordem das texturas; -1 a -4: profundidade (-1 - formato) */
+  bool linear;                    /* em linhas (a saída para a tela), e não em blocos 8x8 */
+  GLuint tex;
+  uint64_t hash; uint32_t gen;    /* o resumo da memória depois da última operação, e a última vez em que foi conferido */
+  bool ok, rich;                  /* corresponde à memória; tem desenho em alta resolução (e não só a ampliação do que estava na memória) */
+  bool touched;                   /* mudou nesta lista: o resumo é refeito no fim dela */
+  uint32_t used;
+  GLuint pbo; uint32_t pbo_n;     /* a imagem já reduzida ao tamanho da janela, a caminho da memória (screen_pass) */
+  int sw, sh; uint32_t row, cols; bool sent;
+  GLuint alias; bool alias_ok;    /* a profundidade convertida para RGBA8 (depth_image) */
+  uint8_t st_bits;                /* os bits do estêncil que podem estar ligados */
+} Surf;
+enum { MAX_SURF = 64, TEX_CAP = 8192, SMP_CAP = 256, RING_V = 24 << 20, RING_U = 4 << 20, MAX_S = 12 };
+typedef struct { uint64_t key; GLuint tex; uint32_t bytes, used; } TexGl;
+typedef struct { uint64_t key; uint32_t border; GLuint id; } SmpGl;
+typedef struct { GLuint buf; GLenum target; uint32_t size, at; } Ring;
+
+static struct {
+  bool on, current;
+  char why[200];
+  SDL_Window *win; SDL_GLContext ctx;
+  SDL_Window *old_win; SDL_GLContext old_ctx;
+  GLuint prog[2], prog2, prog3, vao, vao0, fbo, fbo2, dummy, out_tex, scratch;
+  GLint u_a, u_b, u_k, u_a3;
+  int out_w, out_h, scratch_w, scratch_h;
+  int S, cap, max_tex, uba;
+  uint32_t gen, frame;
+  Surf surf[MAX_SURF];
+  TexGl *tex; uint32_t tex_n; uint64_t tex_bytes;
+  SmpGl smp[SMP_CAP]; int smp_n;
+  Ring v, u;
+  double wait_ms, wait_top; int wait_n, over, want; /* a espera pela imagem, por quadro (waited) */
+  bool automatic;
+  uint64_t flushes, natives, uploads, screens, misses;
+} H;
+
+const char *hires_reason(void) { return H.why; }
+int hires_scale(void) { return H.on ? H.S : 0; }
+
+static bool fail(const char *m) { snprintf(H.why, sizeof H.why, "%s", m); return false; }
+
+static void enter(void) {
+  if (H.current) return;
+  H.old_win = SDL_GL_GetCurrentWindow(); H.old_ctx = SDL_GL_GetCurrentContext();
+  SDL_GL_MakeCurrent(H.win, H.ctx);
+  H.current = true;
+}
+void hires_done(void) {
+  if (!H.current) return;
+  if (H.old_ctx) SDL_GL_MakeCurrent(H.old_win, H.old_ctx);
+  H.current = false;
+}
+
+static GLuint shader(GLenum type, const char *a, const char *b) {
+  GLuint s = pCreateShader(type);
+  const char *v[2] = {a, b};
+  pShaderSource(s, 2, v, NULL);
+  pCompileShader(s);
+  GLint ok = 0;
+  pGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+  if (!ok) { char log[1500] = ""; pGetShaderInfoLog(s, sizeof log, NULL, log); fprintf(stderr, "hires: %s\n", log); }
+  return s;
+}
+static GLuint program(const char *vs, const char *fa, const char *fb) {
+  GLuint p = pCreateProgram(), a = shader(GL_VERTEX_SHADER, vs, ""), b = shader(GL_FRAGMENT_SHADER, fa, fb);
+  pAttachShader(p, a); pAttachShader(p, b);
+  pLinkProgram(p);
+  pDeleteShader(a); pDeleteShader(b);
+  GLint ok = 0;
+  pGetProgramiv(p, GL_LINK_STATUS, &ok);
+  if (!ok) { char log[1500] = ""; pGetProgramInfoLog(p, sizeof log, NULL, log); fprintf(stderr, "hires: %s\n", log); return 0; }
+  return p;
+}
+
+/* um pedaço do anel, para escrever. Os dados de um desenho ainda em uso pela placa nunca são sobrescritos: na volta o anel troca de memória */
+static void *ring_map(Ring *r, uint32_t n, uint32_t align, uint32_t *off) {
+  uint32_t at = (r->at + align - 1) / align * align;
+  pBindBuffer(r->target, r->buf);
+  if (n > r->size) { r->size = n; at = 0; pBufferData(r->target, r->size, NULL, GL_STREAM_DRAW); }
+  else if (at + n > r->size) { at = 0; pBufferData(r->target, r->size, NULL, GL_STREAM_DRAW); }
+  void *p = pMapBufferRange(r->target, at, n, GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_RANGE_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
+  *off = at; r->at = at + n;
+  return p;
+}
+
+/* ------------------------------------------------------------------ superfícies */
+static bool is_depth(const Surf *s) { return s->fmt < 0; }
+static bool opaque(int fmt) { return fmt == 1 || fmt == 3; }
+static int bpp_of(int fmt) { return fmt == 0 ? 4 : fmt == 1 ? 3 : fmt > 1 ? 2 : fmt == -1 ? 2 : fmt == -3 ? 3 : 4; }
+
+static void tex_params(GLint filter) {
+  pTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter); pTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+  pTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); pTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  pTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+}
+static GLuint image(int w, int h, bool depth, const void *px) {
+  GLuint t = 0;
+  pGenTextures(1, &t);
+  pBindTexture(GL_TEXTURE_2D, t);
+  if (depth) pTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, w, h, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, px);
+  else pTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+  tex_params(depth ? GL_NEAREST : GL_LINEAR);
+  return t;
+}
+
+static void surf_free(Surf *s) { if (s->tex) pDeleteTextures(1, &s->tex); if (s->alias) pDeleteTextures(1, &s->alias); if (s->pbo) pDeleteBuffers(1, &s->pbo); memset(s, 0, sizeof *s); }
+
+static Surf *surf_find(const uint8_t *p, uint32_t w, uint32_t h, int fmt, bool linear) {
+  for (int i = 0; i < MAX_SURF; i++) { Surf *s = &H.surf[i]; if (s->p == p && s->w == w && s->h == h && s->fmt == fmt && s->linear == linear) return s; }
+  return NULL;
+}
+static Surf *surf_get(const uint8_t *p, uint32_t w, uint32_t h, int fmt, bool linear) {
+  Surf *s = surf_find(p, w, h, fmt, linear);
+  if (!s) {
+    s = &H.surf[0];
+    for (int i = 0; i < MAX_SURF; i++) { if (!H.surf[i].p) { s = &H.surf[i]; break; } if (H.surf[i].used < s->used) s = &H.surf[i]; }
+    surf_free(s);
+    s->p = p; s->w = w; s->h = h; s->fmt = fmt; s->linear = linear;
+    s->bytes = w * h * (uint32_t)bpp_of(fmt);
+    s->tex = image((int)w * H.S, (int)h * H.S, fmt < 0, NULL);
+  }
+  s->used = H.gen;
+  return s;
+}
+/* o que foi escrito em `s` estraga as outras imagens que ocupam a mesma memória */
+static void clobber(const Surf *s) {
+  for (int i = 0; i < MAX_SURF; i++) { Surf *o = &H.surf[i]; if (o != s && o->p && o->p < s->p + s->bytes && s->p < o->p + o->bytes) o->ok = false; }
+}
+static bool surf_ok(Surf *s) {
+  if (s->ok && s->gen != H.gen) { s->ok = pica_mem_hash(s->p, s->bytes) == s->hash; s->gen = H.gen; }
+  return s->ok;
+}
+static void surf_seal(Surf *s) { s->sent = false; s->hash = pica_mem_hash(s->p, s->bytes); s->gen = H.gen; s->ok = true; s->touched = false; }
+
+static void attach(GLuint fbo, const Surf *c, const Surf *d) {
+  pBindFramebuffer(GL_FRAMEBUFFER, fbo);
+  pFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, c ? c->tex : 0, 0);
+  pFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, d ? d->tex : 0, 0);
+}
+
+static void blit(GLuint src, GLuint dst, bool depth, const int a[4], const int b[4], GLenum filter) {
+  GLenum at = depth ? GL_DEPTH_STENCIL_ATTACHMENT : GL_COLOR_ATTACHMENT0;
+  pBindFramebuffer(GL_READ_FRAMEBUFFER, H.fbo2);
+  pFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+  pFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, 0, 0);
+  pFramebufferTexture2D(GL_READ_FRAMEBUFFER, at, GL_TEXTURE_2D, src, 0);
+  pBindFramebuffer(GL_DRAW_FRAMEBUFFER, H.fbo);
+  pFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+  pFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, 0, 0);
+  pFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, at, GL_TEXTURE_2D, dst, 0);
+  pDisable(GL_SCISSOR_TEST);
+  pColorMask(1, 1, 1, 1); pDepthMask(1); pStencilMask(255);
+  pBlitFramebuffer(a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], depth ? GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT : GL_COLOR_BUFFER_BIT, depth ? GL_NEAREST : filter);
+}
+
+static uint32_t px_rgba(const uint8_t *p, int fmt) {
+  uint32_t v = p[0] | (uint32_t)p[1] << 8, r, g, b, a = 255;
+  switch (fmt) {
+  case 0: return p[3] | (uint32_t)p[2] << 8 | (uint32_t)p[1] << 16 | (uint32_t)p[0] << 24;
+  case 1: return p[2] | (uint32_t)p[1] << 8 | (uint32_t)p[0] << 16 | 0xFF000000u;
+  case 2: r = v >> 11 & 31; g = v >> 6 & 31; b = v >> 1 & 31; a = (v & 1) * 255; r = r << 3 | r >> 2; g = g << 3 | g >> 2; b = b << 3 | b >> 2; break;
+  case 3: r = v >> 11 & 31; g = v >> 5 & 63; b = v & 31; r = r << 3 | r >> 2; g = g << 2 | g >> 4; b = b << 3 | b >> 2; break;
+  default: r = (v >> 12 & 15) * 17; g = (v >> 8 & 15) * 17; b = (v >> 4 & 15) * 17; a = (v & 15) * 17; break;
+  }
+  return r | g << 8 | b << 16 | a << 24;
+}
+/* a profundidade como o OpenGL a quer: 24 bits em cima e o estêncil embaixo */
+static uint32_t px_depth(uint32_t v, int fmt) { return fmt == -1 ? ((v & 0xFFFF) * 0x10001u) & 0xFFFFFF00u : fmt == -3 ? v << 8 : v << 8 | v >> 24; }
+
+/* refaz o par a partir da memória, na resolução do aparelho */
+static void surf_load(Surf *s) {
+  static const uint8_t MX[8] = {0, 1, 4, 5, 16, 17, 20, 21};
+  uint32_t *px = malloc((size_t)s->w * s->h * 4);
+  if (!px) return;
+  int b = bpp_of(s->fmt);
+  for (uint32_t y = 0; y < s->h; y++) {
+    uint32_t *d = px + (size_t)(s->h - 1 - y) * s->w;
+    for (uint32_t x = 0; x < s->w; x++) {
+      size_t i = s->linear ? (size_t)y * s->w + x : ((size_t)(y >> 3) * (s->w >> 3) + (x >> 3)) * 64 + MX[x & 7] + MX[y & 7] * 2u;
+      const uint8_t *p = s->p + i * (size_t)b;
+      d[x] = s->fmt >= 0 ? px_rgba(p, s->fmt) : px_depth(p[0] | (uint32_t)p[1] << 8 | (b > 2 ? (uint32_t)p[2] << 16 : 0) | (b > 3 ? (uint32_t)p[3] << 24 : 0), s->fmt);
+    }
+  }
+  GLuint t = image((int)s->w, (int)s->h, is_depth(s), px);
+  free(px);
+  blit(t, s->tex, is_depth(s), (int[]){0, 0, (int)s->w, (int)s->h}, (int[]){0, 0, (int)s->w * H.S, (int)s->h * H.S}, GL_NEAREST);
+  pDeleteTextures(1, &t);
+  H.uploads++;
+  surf_seal(s);
+  s->rich = s->alias_ok = false;
+  s->st_bits = 255;
+}
+
+/* ------------------------------------------------------------------ texturas */
+static TexGl *tex_slot(uint64_t key) {
+  uint32_t k = (uint32_t)(key ^ key >> 32) % TEX_CAP;
+  while (H.tex[k].tex && H.tex[k].key != key) k = (k + 1) % TEX_CAP;
+  return &H.tex[k];
+}
+static void tex_trim(uint32_t age) { /* solta o que não foi usado nos últimos `age` quadros */
+  TexGl *old = H.tex;
+  H.tex = calloc(TEX_CAP, sizeof *H.tex);
+  if (!H.tex) { H.tex = old; return; }
+  H.tex_n = 0; H.tex_bytes = 0;
+  for (int i = 0; i < TEX_CAP; i++) if (old[i].tex) {
+    if (H.frame - old[i].used > age) { pDeleteTextures(1, &old[i].tex); continue; }
+    *tex_slot(old[i].key) = old[i];
+    H.tex_n++; H.tex_bytes += old[i].bytes;
+  }
+  free(old);
+}
+static GLuint tex_put(uint64_t key, GLuint t, uint32_t bytes) {
+  *tex_slot(key) = (TexGl){key, t, bytes, H.frame};
+  H.tex_n++; H.tex_bytes += bytes;
+  return t;
+}
+static GLuint tex_native(const RTex *t) {
+  uint64_t key = (t->hash ^ ((uint64_t)t->w << 40 | (uint64_t)t->h << 20 | (uint64_t)t->nlev << 8 | (uint64_t)t->fmt)) * 0x9FB21C651E98DF25ull;
+  TexGl *e = tex_slot(key);
+  if (e->tex) { e->used = H.frame; return e->tex; }
+  GLuint id = 0;
+  pGenTextures(1, &id);
+  pBindTexture(GL_TEXTURE_2D, id);
+  uint32_t n = 0;
+  for (int l = 0; l < t->nlev; l++) { pTexImage2D(GL_TEXTURE_2D, l, GL_RGBA8, t->w >> l, t->h >> l, 0, GL_RGBA, GL_UNSIGNED_BYTE, t->pix[0] + t->off[l]); n += (uint32_t)(t->w >> l) * (uint32_t)(t->h >> l) * 4; }
+  pTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, t->nlev - 1);
+  return tex_put(key, id, n);
+}
+/* uma tabela de pares (valor, diferença) como imagem de ponto flutuante */
+static GLuint tex_table(const void *p, int w, int h) {
+  uint32_t n = (uint32_t)(w * h) * 8;
+  uint64_t key = pica_mem_hash(p, n) ^ 0x5555555555555555ull;
+  TexGl *e = tex_slot(key);
+  if (e->tex) { e->used = H.frame; return e->tex; }
+  GLuint id = 0;
+  pGenTextures(1, &id);
+  pBindTexture(GL_TEXTURE_2D, id);
+  pTexImage2D(GL_TEXTURE_2D, 0, GL_RG32F, w, h, 0, GL_RG, GL_FLOAT, p);
+  tex_params(GL_NEAREST);
+  return tex_put(key, id, n);
+}
+
+static GLuint sampler(const RTex *t, bool one) { /* one: a imagem só tem um nível (um alvo de renderização) */
+  static const GLint WRAP[8] = {GL_CLAMP_TO_EDGE, GL_CLAMP_TO_BORDER, GL_REPEAT, GL_MIRRORED_REPEAT, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_BORDER, GL_REPEAT, GL_REPEAT};
+  int nl = one ? 1 : t->nlev, bias = (int)lrintf(t->bias * 256.0f);
+  uint64_t key = (uint64_t)t->ws | (uint64_t)t->wt << 3 | (uint64_t)t->mag << 6 | (uint64_t)t->min << 7 | (uint64_t)t->mip << 8 | (uint64_t)(nl > 1) << 9 | (uint64_t)t->lmin << 10 | (uint64_t)t->lmax << 14 |
+                 (uint64_t)(uint16_t)bias << 18;
+  uint32_t border = t->ws == 1 || t->wt == 1 || t->ws == 5 || t->wt == 5 ? t->border : 0;
+  for (int i = 0; i < H.smp_n; i++) if (H.smp[i].key == key && H.smp[i].border == border) return H.smp[i].id;
+  if (H.smp_n == SMP_CAP) { for (int i = 0; i < SMP_CAP; i++) pDeleteSamplers(1, &H.smp[i].id); H.smp_n = 0; }
+  GLuint id = 0;
+  pGenSamplers(1, &id);
+  pSamplerParameteri(id, GL_TEXTURE_WRAP_S, WRAP[t->ws]); pSamplerParameteri(id, GL_TEXTURE_WRAP_T, WRAP[t->wt]);
+  pSamplerParameteri(id, GL_TEXTURE_MAG_FILTER, t->mag ? GL_LINEAR : GL_NEAREST);
+  if (nl == 1) pSamplerParameteri(id, GL_TEXTURE_MIN_FILTER, t->min ? GL_LINEAR : GL_NEAREST);
+  else {
+    pSamplerParameteri(id, GL_TEXTURE_MIN_FILTER, t->mip ? (t->min ? GL_LINEAR_MIPMAP_LINEAR : GL_NEAREST_MIPMAP_LINEAR) : t->min ? GL_LINEAR_MIPMAP_NEAREST : GL_NEAREST_MIPMAP_NEAREST);
+    pSamplerParameterf(id, GL_TEXTURE_MIN_LOD, (float)t->lmin); pSamplerParameterf(id, GL_TEXTURE_MAX_LOD, (float)t->lmax);
+    pSamplerParameterf(id, GL_TEXTURE_LOD_BIAS, t->bias);
+  }
+  const float bc[4] = {(float)(border & 255) / 255.0f, (float)(border >> 8 & 255) / 255.0f, (float)(border >> 16 & 255) / 255.0f, (float)(border >> 24) / 255.0f};
+  pSamplerParameterfv(id, GL_TEXTURE_BORDER_COLOR, bc);
+  H.smp[H.smp_n++] = (SmpGl){key, border, id};
+  return id;
+}
+
+/* uma cópia de um pedaço de `s` (linhas de memória `row` a `row + h`): a textura que o jogo lê é o próprio alvo do desenho, ou só uma parte da imagem */
+static GLuint scratch_copy(const Surf *s, uint32_t row, uint32_t h) {
+  int w = (int)s->w * H.S, hh = (int)h * H.S;
+  if (H.scratch_w != w || H.scratch_h != hh) { if (H.scratch) pDeleteTextures(1, &H.scratch); H.scratch = image(w, hh, false, NULL); H.scratch_w = w; H.scratch_h = hh; }
+  int y0 = (int)(s->h - row - h) * H.S;
+  blit(s->tex, H.scratch, false, (int[]){0, y0, w, y0 + hh}, (int[]){0, 0, w, hh}, GL_NEAREST);
+  return H.scratch;
+}
+
+static GLuint depth_image(Surf *s) {
+  if (s->alias_ok) return s->alias;
+  int w = (int)s->w * H.S, h = (int)s->h * H.S;
+  if (!s->alias) s->alias = image(w, h, false, NULL);
+  attach(H.fbo, &(Surf){.tex = s->alias}, NULL);
+  pViewport(0, 0, w, h);
+  pDisable(GL_SCISSOR_TEST); pDisable(GL_DEPTH_TEST); pDisable(GL_STENCIL_TEST); pDisable(GL_BLEND); pDisable(GL_COLOR_LOGIC_OP);
+  pColorMask(1, 1, 1, 1);
+  pUseProgram(H.prog3);
+  pBindVertexArray(H.vao0);
+  pActiveTexture(GL_TEXTURE0);
+  pBindTexture(GL_TEXTURE_2D, s->tex);
+  pUniform4f(H.u_a3, 0, 0, 0, 0);
+  pDrawArrays(GL_TRIANGLES, 0, 3);
+  pBindTexture(GL_TEXTURE_2D, H.dummy);
+  if (s->st_bits) {
+    attach(H.fbo, &(Surf){.tex = s->alias}, s);
+    pDepthMask(0); pStencilMask(0); pColorMask(1, 0, 0, 0);
+    pEnable(GL_STENCIL_TEST); pStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+    pEnable(GL_BLEND); pBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD); pBlendFuncSeparate(GL_ONE, GL_ONE, GL_ONE, GL_ONE);
+    for (int b = 0; b < 8; b++) if ((s->st_bits >> b) & 1) {
+      pStencilFunc(GL_EQUAL, 255, 1u << b);
+      pUniform4f(H.u_a3, (float)(1 << b) / 255.0f, 0, 0, 0);
+      pDrawArrays(GL_TRIANGLES, 0, 3);
+    }
+    pDisable(GL_STENCIL_TEST); pDisable(GL_BLEND);
+  }
+  pActiveTexture(GL_TEXTURE0 + 5);
+  s->alias_ok = true;
+  return s->alias;
+}
+
+/* a textura é a imagem de um alvo? Então vale o par em alta resolução. `target` é o alvo do desenho atual */
+static GLuint tex_surface(const RTex *t, const Surf *target, bool *copied) {
+  if (t->fmt > 4 || t->nlev != 1) return 0;
+  for (int i = 0; i < MAX_SURF; i++) {
+    Surf *s = &H.surf[i];
+    if (s->fmt == -4 && t->fmt == 0 && s->p == t->src && s->w == (uint32_t)t->w && s->h == (uint32_t)t->h && surf_ok(s) && s->rich) { s->used = H.gen; return depth_image(s); }
+    if (!s->p || s->fmt != t->fmt || s->linear || s->w != (uint32_t)t->w || t->src < s->p || t->src + t->bytes > s->p + s->bytes || (s != target && !surf_ok(s)) || !s->rich) continue;
+    uint32_t line = s->w * 8 * (uint32_t)bpp_of(s->fmt), d = (uint32_t)(t->src - s->p);
+    if (d % line) continue;
+    s->used = H.gen;
+    if (s != target && !d && s->h == (uint32_t)t->h) return s->tex;
+    if (*copied) return 0; /* só há um rascunho por desenho */
+    *copied = true;
+    return scratch_copy(s, d / line * 8, (uint32_t)t->h);
+  }
+  return 0;
+}
+
+/* ------------------------------------------------------------------ os desenhos */
+static void list_begin(void) { H.gen++; }
+static void list_end(void) { for (int i = 0; i < MAX_SURF; i++) if (H.surf[i].p && H.surf[i].touched) surf_seal(&H.surf[i]); }
+
+static bool supported(const RQueue *q) {
+  for (uint32_t i = 0; i < q->nst; i++) {
+    const RState *s = &q->st[i];
+    if ((s->tex_used & 8) || s->shadow_out) return false;
+    for (int k = 0; k < 3; k++) if (((s->tex_used >> k) & 1) && (s->tex[k].type == 1 || s->tex[k].type == 2 || s->tex[k].type == 4)) return false;
+  }
+  return true;
+}
+
+static uint32_t lut_bits(const LutUse *u) { return (uint32_t)u->on | (uint32_t)u->abs << 1 | (uint32_t)u->in << 2; }
+static void light_block(const LightS *l, LtU *o) {
+  memset(o, 0, sizeof *o);
+  for (int i = 0; i < l->n; i++) {
+    const LightC *c = &l->c[i];
+    LU *u = &o->l[i];
+    memcpy(u->lv, c->lv, 12); memcpy(u->spot, c->spot, 12); memcpy(u->c0, c->c0, 12); memcpy(u->c1, c->c1, 12); memcpy(u->cd, c->cd, 12); memcpy(u->ca, c->ca, 12); memcpy(u->da, c->da, 8);
+    u->f[0] = (uint32_t)c->dir | (uint32_t)c->two << 1 | (uint32_t)c->geo0 << 2 | (uint32_t)c->geo1 << 3 | (uint32_t)c->dist_off << 4 | (uint32_t)c->spot_on << 5 | (uint32_t)c->shadow << 6;
+    u->f[1] = (uint32_t)c->num;
+  }
+  memcpy(o->ga, l->ga, 12);
+  o->g[0] = (uint32_t)l->n;
+  o->g[1] = (uint32_t)l->bump | (uint32_t)l->renorm << 2 | (uint32_t)l->shadow << 3 | (uint32_t)l->sh_pri << 4 | (uint32_t)l->sh_sec << 5 | (uint32_t)l->sh_inv << 6 | (uint32_t)l->sh_alpha << 7 | (uint32_t)l->fr_d << 8 |
+            (uint32_t)l->fr_s << 9 | (uint32_t)l->hi_clamp << 10 | (uint32_t)(l->config == 8) << 20;
+  o->g[2] = (uint32_t)(l->bump_tex > 2 ? 2 : l->bump_tex); o->g[3] = (uint32_t)(l->sh_tex > 2 ? 2 : l->sh_tex);
+  const LutUse *u[7] = {&l->d0, &l->d1, &l->fr, &l->rr, &l->rg, &l->rb, &l->sp};
+  for (int i = 0; i < 7; i++) { (i < 4 ? o->ua : o->ub)[i & 3] = lut_bits(u[i]); (i < 4 ? o->sa : o->sb)[i & 3] = u[i]->scale; }
+}
+
+static void state_block(const RState *s, const uint32_t kind[3], StU *o) {
+  memset(o, 0, sizeof *o);
+  for (int i = 0; i < 6; i++) {
+    const TevCfg *t = &s->tev[i];
+    for (int k = 0; k < 3; k++) { o->tev[i][0] |= (uint32_t)t->rs[k] << (4 * k) | (uint32_t)t->as[k] << (12 + 4 * k); o->tev[i][1] |= (uint32_t)t->ro[k] << (4 * k) | (uint32_t)t->ao[k] << (12 + 4 * k); }
+    o->tev[i][2] = (uint32_t)t->rop | (uint32_t)t->aop << 4 | (uint32_t)t->rscale << 8 | (uint32_t)t->ascale << 10 | (uint32_t)t->updc << 12 | (uint32_t)t->upda << 13 | (uint32_t)s->tev_skip[i] << 14;
+    memcpy(&o->tev[i][3], t->cst, 4);
+  }
+  o->m[0] = s->tev_buf;
+  o->m[1] = (uint32_t)(s->coord2 == 1) | (uint32_t)s->light_on << 1 | (uint32_t)(s->fog != NULL) << 3 | (uint32_t)s->fog_flip << 4 | (uint32_t)s->scis_out << 5 | (uint32_t)!s->fb.flip << 6;
+  o->m[2] = kind[0] | kind[1] << 2 | kind[2] << 4;
+  o->m[3] = (uint32_t)s->at_on | (uint32_t)s->at_f << 1 | (uint32_t)s->at_ref << 8;
+  o->ex[0] = s->ex0; o->ex[1] = s->ey0; o->ex[2] = s->ex1; o->ex[3] = s->ey1;
+  for (int k = 0; k < 3; k++) { o->fogc[k] = (float)(s->fog_col >> (8 * k) & 255); o->bord[k] = s->tex[k].border; }
+  o->dim[0] = H.S; o->dim[1] = (int32_t)s->fb.h;
+}
+
+static void enable(GLenum cap, bool on) { if (on) pEnable(cap); else pDisable(cap); }
+
+static void fixed_state(const RState *s) {
+  static const GLenum CMP[8] = {GL_NEVER, GL_ALWAYS, GL_EQUAL, GL_NOTEQUAL, GL_LESS, GL_LEQUAL, GL_GREATER, GL_GEQUAL};
+  static const GLenum FAC[16] = {GL_ZERO, GL_ONE, GL_SRC_COLOR, GL_ONE_MINUS_SRC_COLOR, GL_DST_COLOR, GL_ONE_MINUS_DST_COLOR, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_DST_ALPHA, GL_ONE_MINUS_DST_ALPHA,
+                                 GL_CONSTANT_COLOR, GL_ONE_MINUS_CONSTANT_COLOR, GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA, GL_SRC_ALPHA_SATURATE, GL_ONE};
+  static const GLenum EQ[8] = {GL_FUNC_ADD, GL_FUNC_SUBTRACT, GL_FUNC_REVERSE_SUBTRACT, GL_MIN, GL_MAX, GL_FUNC_ADD, GL_FUNC_ADD, GL_FUNC_ADD};
+  static const GLenum LOGIC[16] = {GL_CLEAR, GL_AND, GL_AND_REVERSE, GL_COPY, GL_SET, GL_COPY_INVERTED, GL_NOOP, GL_INVERT, GL_NAND, GL_OR, GL_NOR, GL_XOR, GL_EQUIV, GL_AND_INVERTED, GL_OR_REVERSE, GL_OR_INVERTED};
+  static const GLenum STOP[8] = {GL_KEEP, GL_ZERO, GL_REPLACE, GL_INCR, GL_DECR, GL_INVERT, GL_INCR_WRAP, GL_DECR_WRAP};
+  enable(GL_DEPTH_TEST, s->dt_on || s->wdepth);
+  pDepthFunc(s->dt_on ? CMP[s->dt_f] : GL_ALWAYS);
+  pDepthMask(s->wdepth);
+  enable(GL_STENCIL_TEST, s->st_on);
+  if (s->st_on) { pStencilFunc(CMP[s->st_f], s->st_ref, s->st_rm); pStencilOp(STOP[s->st_op[0]], STOP[s->st_op[1]], STOP[s->st_op[2]]); pStencilMask(s->wsten ? s->st_wm : 0); }
+  enable(GL_BLEND, s->blend);
+  if (s->blend) {
+    pBlendFuncSeparate(FAC[s->bf[0]], FAC[s->bf[1]], FAC[s->bf[2]], FAC[s->bf[3]]);
+    pBlendEquationSeparate(EQ[s->beq[0]], EQ[s->beq[1]]);
+    pBlendColor((float)(s->bconst & 255) / 255.0f, (float)(s->bconst >> 8 & 255) / 255.0f, (float)(s->bconst >> 16 & 255) / 255.0f, (float)(s->bconst >> 24) / 255.0f);
+  }
+  enable(GL_COLOR_LOGIC_OP, s->logic != 3);
+  if (s->logic != 3) pLogicOp(LOGIC[s->logic]);
+  uint32_t m = s->cmask;
+  pColorMask((m & 0xFF) != 0, (m & 0xFF00) != 0, (m & 0xFF0000) != 0, (m >> 24) != 0 && !opaque(s->fb.cfmt));
+  int S = H.S, w = s->cx1 - s->cx0 + 1, h = s->cy1 - s->cy0 + 1, y = s->fb.flip ? s->cy0 : (int)s->fb.h - 1 - s->cy1;
+  pScissor(s->cx0 * S, y * S, w > 0 ? w * S : 0, h > 0 ? h * S : 0);
+}
+
+static void put_tri(const Tri *t, const FB *f, Vtx *o) {
+  bool snap = H.S == 1; /* em 1x as mesmas posições do motor, para comparar as duas imagens */
+  for (int i = 0; i < 3; i++, o++) {
+    float x = snap ? (float)t->x[i] / 16.0f : t->fx[i], y = snap ? (float)t->y[i] / 16.0f : t->fy[i], w = t->w[i] > 0 ? 1.0f / t->w[i] : 1.0f;
+    float nx = x * 2.0f / (float)f->w - 1.0f, ny = y * 2.0f / (float)f->h - 1.0f;
+    o->p[0] = nx * w; o->p[1] = (f->flip ? ny : -ny) * w; o->p[2] = (t->z[i] * 2.0f - 1.0f) * w; o->p[3] = w;
+    o->z = t->z[i];
+    float a[A_N];
+    memcpy(a, t->a0, sizeof a);
+    if (i) { const float *d = i == 1 ? t->d1 : t->d2; for (int k = 0; k < A_N; k++) a[k] += d[k]; }
+    memcpy(o->c, a + A_COL, 16); memcpy(o->t, a + A_T0, 24); o->tw = a[A_TW]; memcpy(o->q, a + A_Q, 16); memcpy(o->v, a + A_V, 12);
+  }
+}
+
+/* A placa que não dá conta da resolução automática segura o jogo: ele só anda quando a imagem chega. Com a espera média acima de LIMIT_MS por quadro, a resolução desce um degrau. */
+enum { LIMIT_MS = 4, OVER_N = 45 };
+static void waited(double ms) {
+  if (ms > 50) ms = 50; /* um engasgo do sistema não é a placa */
+  H.wait_ms = H.wait_n++ ? H.wait_ms * 0.95 + ms * 0.05 : 0;
+  H.over = H.wait_ms > LIMIT_MS ? H.over + 1 : 0;
+  if (H.automatic && H.over > OVER_N && H.S > 2) { H.cap = H.S - 1; H.over = 0; H.wait_n = 0; }
+}
+
+static void set_scale(int s) {
+  if (s == H.S) return;
+  enter();
+  /* as imagens que valem passam para a escala nova: com o menu aberto o jogo não desenha outras */
+  for (int i = 0; i < MAX_SURF; i++) {
+    Surf *o = &H.surf[i];
+    if (!o->p || !o->ok || !o->rich) { surf_free(o); continue; }
+    const int w = (int)o->w, h = (int)o->h;
+    pActiveTexture(GL_TEXTURE0 + 5);
+    GLuint t = image(w * s, h * s, is_depth(o), NULL);
+    blit(o->tex, t, is_depth(o), (int[]){0, 0, w * H.S, h * H.S}, (int[]){0, 0, w * s, h * s}, GL_LINEAR);
+    pDeleteTextures(1, &o->tex);
+    if (o->alias) pDeleteTextures(1, &o->alias);
+    o->tex = t; o->alias = 0; o->alias_ok = o->sent = false;
+  }
+  if (H.scratch) { pDeleteTextures(1, &H.scratch); H.scratch = 0; H.scratch_w = H.scratch_h = 0; }
+  H.S = s;
+}
+
+static void flush(const RQueue *q) {
+  const FB *f = &q->st[0].fb;
+  int df = -1 - f->dfmt;
+  bool ok = supported(q) && (int)f->w * H.S <= H.max_tex && (int)f->h * H.S <= H.max_tex && !(f->w & 7) && !(f->h & 7);
+  H.flushes++;
+  enter();
+  if (!ok) { /* fica só na memória: o par é refeito de lá quando fizer falta */
+    H.natives++;
+    Surf *c = surf_find(f->color, f->w, f->h, f->cfmt, false), *d = f->depth ? surf_find(f->depth, f->w, f->h, df, false) : NULL;
+    if (c) { c->ok = false; clobber(c); }
+    if (d) { d->ok = false; clobber(d); }
+    return;
+  }
+  bool z = false; /* os desenhos de tela cheia deixam a profundidade no lugar sem usá-la: contá-la refaria a imagem dela, que outro alvo ocupou, a cada quadro */
+  for (uint32_t i = 0; i < q->nst; i++) z |= q->st[i].dt_on || q->st[i].st_on || q->st[i].wdepth || q->st[i].wsten;
+  Surf *c = surf_get(f->color, f->w, f->h, f->cfmt, false), *d = f->depth && z ? surf_get(f->depth, f->w, f->h, df, false) : NULL;
+  if (!surf_ok(c)) surf_load(c);
+  if (d && !surf_ok(d)) surf_load(d);
+  uint32_t vo, uo, su = ((uint32_t)sizeof(StU) + (uint32_t)H.uba - 1) / (uint32_t)H.uba * (uint32_t)H.uba, lu = ((uint32_t)sizeof(LtU) + (uint32_t)H.uba - 1) / (uint32_t)H.uba * (uint32_t)H.uba;
+  Vtx *v = ring_map(&H.v, q->ntri * 3 * (uint32_t)sizeof(Vtx), sizeof(Vtx), &vo);
+  if (!v) return;
+  for (uint32_t i = 0; i < q->ntri; i++) put_tri(&q->tri[i], f, v + 3 * i);
+  pUnmapBuffer(GL_ARRAY_BUFFER);
+  /* as texturas primeiro: uma cópia do próprio alvo troca o framebuffer */
+  typedef struct { GLuint t[3], s[3], lut, fog; } Bind;
+  Bind *bind = calloc(q->nst, sizeof *bind);
+  bool *used = calloc(q->nst, 1);
+  uint8_t *ub = bind && used ? ring_map(&H.u, su * q->nst + lu * (q->nlight ? q->nlight : 1), (uint32_t)H.uba, &uo) : NULL;
+  if (!ub) { free(bind); free(used); return; }
+  for (uint32_t i = 0; i < q->ntri; i++) used[q->tri[i].st] = true;
+  for (uint32_t i = 0; i < q->nlight; i++) light_block(q->light[i], (LtU *)(ub + su * q->nst + lu * i));
+  pActiveTexture(GL_TEXTURE0 + 5); /* uma unidade só para criar imagens */
+  bool copied = false;
+  for (uint32_t i = 0; i < q->nst; i++) if (used[i]) {
+    const RState *s = &q->st[i];
+    uint32_t kind[3] = {0, 0, 0};
+    for (int k = 0; k < 3; k++) if ((s->tex_used >> k) & 1) {
+      const RTex *t = &s->tex[k];
+      if (t->type == 5) continue;
+      if (!t->pix[0]) { kind[k] = 3; continue; }
+      kind[k] = t->type == 3 ? 2 : 1;
+      GLuint id = tex_surface(t, c, &copied);
+      bind[i].t[k] = id ? id : tex_native(t);
+      bind[i].s[k] = sampler(t, id != 0);
+    }
+    if (s->light_on) bind[i].lut = tex_table(s->light->lut, 256, 24);
+    if (s->fog) bind[i].fog = tex_table(s->fog, 128, 1);
+    state_block(s, kind, (StU *)(ub + su * i));
+  }
+  pBindBuffer(GL_UNIFORM_BUFFER, H.u.buf);
+  pUnmapBuffer(GL_UNIFORM_BUFFER);
+  attach(H.fbo, c, d);
+  pViewport(0, 0, (int)f->w * H.S, (int)f->h * H.S);
+  pBindVertexArray(H.vao);
+  pEnable(GL_SCISSOR_TEST); pEnable(GL_DEPTH_CLAMP);
+  Bind cur;
+  memset(&cur, 0, sizeof cur);
+  int prog = -1, light = -1;
+  uint32_t last = ~0u;
+  for (uint32_t i = 0; i < q->ntri;) {
+    uint32_t st = q->tri[i].st, e = i + 1;
+    while (e < q->ntri && q->tri[e].st == st) e++;
+    const RState *s = &q->st[st];
+    if (st != last) {
+      last = st;
+      if (prog != (int)s->wbuf) { prog = s->wbuf; pUseProgram(H.prog[prog]); }
+      const Bind *b = &bind[st];
+      for (int k = 0; k < 3; k++) {
+        if (b->t[k] && b->t[k] != cur.t[k]) { pActiveTexture(GL_TEXTURE0 + (GLenum)k); pBindTexture(GL_TEXTURE_2D, cur.t[k] = b->t[k]); }
+        if (b->s[k] && b->s[k] != cur.s[k]) pBindSampler((GLuint)k, cur.s[k] = b->s[k]);
+      }
+      if (b->lut && b->lut != cur.lut) { pActiveTexture(GL_TEXTURE3); pBindTexture(GL_TEXTURE_2D, cur.lut = b->lut); }
+      if (b->fog && b->fog != cur.fog) { pActiveTexture(GL_TEXTURE4); pBindTexture(GL_TEXTURE_2D, cur.fog = b->fog); }
+      pBindBufferRange(GL_UNIFORM_BUFFER, 0, H.u.buf, uo + su * st, sizeof(StU));
+      int li = 0;
+      if (s->light_on) for (uint32_t k = 0; k < q->nlight; k++) if (q->light[k] == s->light) li = (int)k;
+      if (li != light) pBindBufferRange(GL_UNIFORM_BUFFER, 1, H.u.buf, uo + su * q->nst + lu * (uint32_t)li, sizeof(LtU)), light = li;
+      fixed_state(s);
+    }
+    pDrawArrays(GL_TRIANGLES, (GLint)(vo / sizeof(Vtx) + 3 * i), (GLsizei)(3 * (e - i)));
+    i = e;
+  }
+  for (GLuint k = 0; k < 3; k++) { pBindSampler(k, 0); pActiveTexture(GL_TEXTURE0 + k); pBindTexture(GL_TEXTURE_2D, H.dummy); } /* nenhuma imagem fica presa: ela pode ser o próximo alvo */
+  pFlush(); /* a placa trabalha enquanto o motor rasteriza */
+  free(bind); free(used);
+  clobber(c); if (d) clobber(d);
+  c->ok = c->rich = c->touched = true; c->gen = H.gen; c->sent = false;
+  if (d) {
+    d->ok = d->rich = d->touched = true; d->gen = H.gen; d->alias_ok = false;
+    for (uint32_t i = 0; i < q->nst; i++) {
+      const RState *s = &q->st[i];
+      if (s->wsten) d->st_bits |= s->st_op[0] > 2 || s->st_op[1] > 2 || s->st_op[2] > 2 ? s->st_wm : s->st_ref & s->st_wm;
+    }
+  }
+}
+
+static void fill(const uint8_t *p, uint32_t len, uint32_t value, int width) {
+  H.gen++;
+  for (int i = 0; i < MAX_SURF; i++) {
+    Surf *s = &H.surf[i];
+    if (!s->p || s->p < p || s->p + s->bytes > p + len || bpp_of(s->fmt) != width) continue;
+    enter();
+    uint8_t b[4] = {(uint8_t)value, (uint8_t)(value >> 8), (uint8_t)(value >> 16), (uint8_t)(value >> 24)};
+    pDisable(GL_SCISSOR_TEST);
+    pColorMask(1, 1, 1, 1); pDepthMask(1); pStencilMask(255);
+    if (is_depth(s)) {
+      uint32_t v = px_depth(width == 2 ? value & 0xFFFF : width == 3 ? value & 0xFFFFFF : value, s->fmt);
+      attach(H.fbo, NULL, s);
+      s->alias_ok = false; s->st_bits = (uint8_t)v;
+      pClearBufferfi(GL_DEPTH_STENCIL, 0, (float)((double)(v >> 8) / 16777215.0), (GLint)(v & 255));
+    } else {
+      uint32_t c = px_rgba(b, s->fmt);
+      const float v[4] = {(float)(c & 255) / 255.0f, (float)(c >> 8 & 255) / 255.0f, (float)(c >> 16 & 255) / 255.0f, (float)(c >> 24) / 255.0f};
+      attach(H.fbo, s, NULL);
+      pClearBufferfv(GL_COLOR, 0, v);
+    }
+    surf_seal(s);
+  }
+}
+
+static int fmt_gx(int f) { return f == 2 ? 3 : f == 3 ? 2 : f; } /* as transferências numeram os formatos de 16 bits em outra ordem */
+
+/* Reduz a imagem ao tamanho em que ela aparece e manda trazê-la, sem esperar. O jogo termina uma tela antes de exibi-la: pedida aqui (transfer), ela já chegou quando a janela a quer. */
+static void screen_pass(Surf *s) {
+  const int w = s->sw, h = s->sh;
+  const uint32_t row = s->row, cols = s->cols;
+  if (H.out_w < w || H.out_h < h) {
+    if (H.out_tex) pDeleteTextures(1, &H.out_tex);
+    H.out_w = w > H.out_w ? w : H.out_w; H.out_h = h > H.out_h ? h : H.out_h;
+    pActiveTexture(GL_TEXTURE0 + 5);
+    H.out_tex = image(H.out_w, H.out_h, false, NULL);
+  }
+  attach(H.fbo, &(Surf){.tex = H.out_tex}, NULL);
+  pViewport(0, 0, w, h);
+  pDisable(GL_SCISSOR_TEST); pDisable(GL_DEPTH_TEST); pDisable(GL_STENCIL_TEST); pDisable(GL_BLEND); pDisable(GL_COLOR_LOGIC_OP);
+  pColorMask(1, 1, 1, 1);
+  pUseProgram(H.prog2);
+  pActiveTexture(GL_TEXTURE0);
+  pBindTexture(GL_TEXTURE_2D, s->tex);
+  pBindVertexArray(H.vao0);
+  double r = fmax((double)cols * H.S / w, 240.0 * H.S / h);
+  int k = (int)ceil(r / 2.0 - 0.01); /* cada leitura linear já é a média de 2 x 2 */
+  if (r > 1.001 && r < 2.0) k = 2;
+  pUniform1i(H.u_k, k < 1 ? 1 : k > 6 ? 6 : k);
+  pUniform4f(H.u_a, 1.0f / (float)w, 1.0f / (float)h, 0, 0);
+  pUniform4f(H.u_b, 240.0f / (float)s->w, 1.0f - (float)row / (float)s->h, 240.0f / (float)s->w, (float)cols / (float)s->h);
+  pDrawArrays(GL_TRIANGLES, 0, 3);
+  pBindTexture(GL_TEXTURE_2D, H.dummy);
+  if (!s->pbo) pGenBuffers(1, &s->pbo);
+  pBindBuffer(GL_PIXEL_PACK_BUFFER, s->pbo);
+  if (s->pbo_n != (uint32_t)w * (uint32_t)h * 4) { s->pbo_n = (uint32_t)w * (uint32_t)h * 4; pBufferData(GL_PIXEL_PACK_BUFFER, s->pbo_n, NULL, GL_STREAM_READ); }
+  pPixelStorei(GL_PACK_ALIGNMENT, 4);
+  pReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+  pBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+  s->sent = true;
+}
+
+static void transfer(const HrXfer *x) {
+  H.gen++;
+  Surf *s = NULL;
+  uint32_t row = 0;
+  int fi = fmt_gx(x->ifmt), fo = fmt_gx(x->ofmt);
+  if ((int)x->ow * H.S > H.max_tex || (int)x->oh * H.S > H.max_tex) return;
+  for (int i = 0; i < MAX_SURF && !s; i++) {
+    Surf *c = &H.surf[i];
+    if (!c->p || c->fmt != fi || c->w != x->iw || c->linear == x->in_tiled || x->in < c->p || x->in >= c->p + c->bytes) continue;
+    uint32_t unit = x->in_tiled ? 8 : 1, line = c->w * unit * (uint32_t)bpp_of(fi), d = (uint32_t)(x->in - c->p);
+    if (d % line || d / line * unit + x->oh * (uint32_t)x->sy > c->h || x->ow * (uint32_t)x->sx > c->w || !surf_ok(c) || !c->rich) continue;
+    s = c; row = d / line * unit;
+  }
+  if (!s) return; /* a saída não corresponde mais à memória, e o resumo dela vai dizer isso */
+  enter();
+  Surf *o = surf_get(x->out, x->ow, x->oh, fo, !x->out_tiled);
+  if (o == s) return;
+  int S = H.S, rows = (int)x->oh * x->sy, y0 = ((int)s->h - (int)row - rows) * S, y1 = y0 + rows * S, w = (int)x->ow * S, h = (int)x->oh * S;
+  blit(s->tex, o->tex, false, (int[]){0, y0, (int)x->ow * x->sx * S, y1}, (int[]){0, x->flip ? h : 0, w, x->flip ? 0 : h}, x->sx > 1 ? GL_LINEAR : GL_NEAREST);
+  if (opaque(fo) && !opaque(fi)) {
+    pColorMask(0, 0, 0, 1);
+    pClearBufferfv(GL_COLOR, 0, (const float[4]){1, 1, 1, 1});
+  }
+  clobber(o);
+  surf_seal(o);
+  if (o->linear && o->sw) { screen_pass(o); pFlush(); }
+  o->rich = true;
+  s->used = H.gen;
+}
+
+/* ------------------------------------------------------------------ a tela */
+bool hires_screen(N3DS *n, int screen, int w, int h, uint32_t *out) {
+  uint32_t stride;
+  int fmt;
+  if (!H.on || w < 1 || h < 1 || w > H.max_tex || h > H.max_tex) return false;
+  const uint8_t *p = gpu_screen_src(n, screen, &stride, &fmt);
+  if (!p) return false;
+  if (screen == 0) { /* um quadro novo na janela */
+    H.frame++;
+    if (H.tex_n > TEX_CAP / 2 || H.tex_bytes > (384u << 20)) { enter(); tex_trim(60); if (H.tex_n > TEX_CAP / 2) tex_trim(0); }
+  }
+  fmt = fmt_gx(fmt);
+  uint32_t cols = screen ? 320 : 400, b = (uint32_t)bpp_of(fmt), row = 0;
+  Surf *s = NULL;
+  H.gen++;
+  for (int i = 0; i < MAX_SURF && !s; i++) {
+    Surf *c = &H.surf[i];
+    if (!c->p || !c->linear || c->fmt != fmt || c->w * b != stride || c->w < 240 || p < c->p || p >= c->p + c->bytes || (uint32_t)(p - c->p) % stride) continue;
+    row = (uint32_t)(p - c->p) / stride;
+    if (row + cols > c->h || !surf_ok(c) || !c->rich) continue;
+    s = c;
+  }
+  if (!s) { H.misses++; return false; }
+  H.screens++;
+  s->used = H.gen;
+  enter();
+  if (!s->sent || s->sw != w || s->sh != h || s->row != row) {
+    s->sw = w; s->sh = h; s->row = row; s->cols = cols;
+    screen_pass(s);
+  }
+  pBindBuffer(GL_PIXEL_PACK_BUFFER, s->pbo);
+  uint64_t t0 = SDL_GetPerformanceCounter();
+  const void *px = pMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, s->pbo_n, GL_MAP_READ_BIT);
+  double ms = (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
+  if (screen) waited(H.wait_top + ms);
+  H.wait_top = screen ? 0 : ms;
+  if (px) memcpy(out, px, s->pbo_n);
+  pUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+  pBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+  return px != NULL;
+}
+
+/* ------------------------------------------------------------------ ligar e desligar */
+static const HrOps OPS = {list_begin, flush, list_end, fill, transfer};
+
+void hires_config(int res, bool aa, double ratio) {
+  if (!H.on) return;
+  H.automatic = res <= 0;
+  int s = res > 0 ? res : (int)ceil(ratio - 0.05);
+  if (s < 1) s = 1;
+  if (aa) s *= 2;
+  if (s != H.want) { H.want = s; H.cap = MAX_S; H.over = H.wait_n = 0; } /* outra janela: a placa tem outra chance */
+  int lim = H.max_tex / 512;
+  if (lim > MAX_S) lim = MAX_S;
+  if (H.automatic && lim > H.cap) lim = H.cap;
+  set_scale(s > lim ? lim : s);
+}
+
+void hires_attach(N3DS *n) {
+  if (!H.on) return;
+  enter();
+  for (int i = 0; i < MAX_SURF; i++) surf_free(&H.surf[i]); /* os endereços do motor antigo não valem mais */
+  hires_done();
+  n->hr = &OPS;
+}
+
+static bool build(void) {
+  H.prog[0] = program(VS, "#version 330 core\n", FS);
+  H.prog[1] = program(VS, "#version 330 core\n#define WBUF\n", FS);
+  H.prog2 = program(VS2, FS2, "");
+  H.prog3 = program(VS2, FS3, "");
+  if (!H.prog[0] || !H.prog[1] || !H.prog2 || !H.prog3) return fail("o driver recusou os programas da placa de video");
+  static const char *const T[5] = {"t0", "t1", "t2", "lutT", "fogT"};
+  for (int p = 0; p < 2; p++) {
+    pUseProgram(H.prog[p]);
+    for (int i = 0; i < 5; i++) pUniform1i(pGetUniformLocation(H.prog[p], T[i]), i);
+    pUniformBlockBinding(H.prog[p], pGetUniformBlockIndex(H.prog[p], "St"), 0);
+    pUniformBlockBinding(H.prog[p], pGetUniformBlockIndex(H.prog[p], "Lt"), 1);
+  }
+  pUseProgram(H.prog3);
+  pUniform1i(pGetUniformLocation(H.prog3, "t"), 0);
+  H.u_a3 = pGetUniformLocation(H.prog3, "a");
+  pUseProgram(H.prog2);
+  pUniform1i(pGetUniformLocation(H.prog2, "t"), 0);
+  H.u_a = pGetUniformLocation(H.prog2, "a"); H.u_b = pGetUniformLocation(H.prog2, "b"); H.u_k = pGetUniformLocation(H.prog2, "k");
+  pGenVertexArrays(1, &H.vao0);
+  pGenVertexArrays(1, &H.vao);
+  pBindVertexArray(H.vao);
+  H.v = (Ring){0, GL_ARRAY_BUFFER, RING_V, 0}; H.u = (Ring){0, GL_UNIFORM_BUFFER, RING_U, 0};
+  pGenBuffers(1, &H.v.buf); pGenBuffers(1, &H.u.buf);
+  pBindBuffer(GL_ARRAY_BUFFER, H.v.buf); pBufferData(GL_ARRAY_BUFFER, RING_V, NULL, GL_STREAM_DRAW);
+  pBindBuffer(GL_UNIFORM_BUFFER, H.u.buf); pBufferData(GL_UNIFORM_BUFFER, RING_U, NULL, GL_STREAM_DRAW);
+  static const struct { GLint n; size_t at; } A[7] = {{4, offsetof(Vtx, p)}, {1, offsetof(Vtx, z)}, {4, offsetof(Vtx, c)}, {4, offsetof(Vtx, t)}, {3, offsetof(Vtx, t) + 16}, {4, offsetof(Vtx, q)}, {3, offsetof(Vtx, v)}};
+  for (GLuint i = 0; i < 7; i++) { pEnableVertexAttribArray(i); pVertexAttribPointer(i, A[i].n, GL_FLOAT, GL_FALSE, sizeof(Vtx), (const void *)A[i].at); }
+  pGenFramebuffers(1, &H.fbo); pGenFramebuffers(1, &H.fbo2);
+  static const uint32_t ZERO = 0;
+  H.dummy = image(1, 1, false, &ZERO);
+  for (GLenum k = 0; k < 5; k++) { pActiveTexture(GL_TEXTURE0 + k); pBindTexture(GL_TEXTURE_2D, H.dummy); }
+  /* um alvo de verdade, para saber agora se o driver o aceita */
+  Surf c = {.tex = image(64, 64, false, NULL)}, d = {.tex = image(64, 64, true, NULL)};
+  attach(H.fbo, &c, &d);
+  bool ok = pCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+  pDeleteTextures(1, &c.tex); pDeleteTextures(1, &d.tex);
+  if (!ok || pGetError() != GL_NO_ERROR) return fail("a placa de video recusou o formato dos alvos");
+  return true;
+}
+
+bool hires_start(N3DS *n) {
+  if (H.on) return true;
+  memset(&H, 0, sizeof H);
+  SDL_Window *ow = SDL_GL_GetCurrentWindow();
+  SDL_GLContext oc = SDL_GL_GetCurrentContext();
+  SDL_GL_ResetAttributes();
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3); SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+  SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
+  SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 0);
+  H.win = SDL_CreateWindow("hires", 0, 0, 16, 16, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+  H.ctx = H.win ? SDL_GL_CreateContext(H.win) : NULL;
+  SDL_GL_ResetAttributes();
+  bool ok = H.ctx != NULL;
+  if (!ok) snprintf(H.why, sizeof H.why, "sem OpenGL 3.3: %.150s", SDL_GetError());
+  else {
+#define X(t, nm) p##nm = (t)(void *)SDL_GL_GetProcAddress("gl" #nm); if (!p##nm) ok = fail("falta a funcao gl" #nm);
+    GLF(X)
+#undef X
+    const char *r = ok ? (const char *)pGetString(GL_RENDERER) : NULL;
+    /* o OpenGL por software seria mais lento que o motor */
+    if (r && !getenv("PN_HIRES_SOFT") && (strstr(r, "llvmpipe") || strstr(r, "softpipe") || strstr(r, "SwiftShader") || strstr(r, "GDI Generic"))) ok = fail("sem placa de video (OpenGL por software)");
+    if (ok) {
+      pGetIntegerv(GL_MAX_TEXTURE_SIZE, &H.max_tex);
+      pGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &H.uba);
+      if (H.uba < 16) H.uba = 16;
+      H.tex = calloc(TEX_CAP, sizeof *H.tex);
+      H.S = 1; H.cap = MAX_S;
+      ok = H.tex && build();
+    }
+  }
+  if (!ok) {
+    char why[200];
+    memcpy(why, H.why, sizeof why);
+    if (H.ctx) SDL_GL_DeleteContext(H.ctx);
+    if (H.win) SDL_DestroyWindow(H.win);
+    free(H.tex);
+    memset(&H, 0, sizeof H);
+    memcpy(H.why, why, sizeof why);
+  } else H.on = true;
+  if (oc) SDL_GL_MakeCurrent(ow, oc);
+  if (ok) n->hr = &OPS;
+  return ok;
+}
+
+void hires_stop(N3DS *n) {
+  if (n) n->hr = NULL;
+  if (!H.on) return;
+  hires_done();
+  SDL_GL_DeleteContext(H.ctx); /* leva junto tudo o que foi criado nele */
+  SDL_DestroyWindow(H.win);
+  free(H.tex);
+  memset(&H, 0, sizeof H);
+}
+
+void hires_report(FILE *f) {
+  if (!H.on) return;
+  int ns = 0;
+  for (int i = 0; i < MAX_SURF; i++) if (H.surf[i].p) ns++;
+  enter();
+  fprintf(f, "[hires] %s, %dx, %.2f ms de espera pela placa de video por quadro; %llu filas (%llu so em 1x), %llu recargas da memoria, telas: %llu em alta e %llu do aparelho; %d imagens, %u texturas (%.0f MiB), erro GL %04X\n",
+          (const char *)pGetString(GL_RENDERER), H.S, H.wait_ms, (unsigned long long)H.flushes, (unsigned long long)H.natives, (unsigned long long)H.uploads, (unsigned long long)H.screens,
+          (unsigned long long)H.misses, ns, H.tex_n, (double)H.tex_bytes / 1048576.0, pGetError());
+}

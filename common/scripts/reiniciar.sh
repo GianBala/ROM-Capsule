@@ -2,7 +2,7 @@
 # Confere o "Reiniciar o jogo" do menu nos jogos de Game Boy, Game Boy Color, Game Boy Advance e DS: --restart 600 faz, sem janela, o mesmo reinício que o item do menu (grava, libera o motor e carrega o mesmo
 # cartucho e save de novo). Depois do reinício o jogo tem de ser o de uma execução nova: o quadro 1200 de quem reinicia no 600 é igual ao quadro 600 de quem nunca reiniciou (mesmo save em branco e mesmo
 # relógio), e diferente do quadro 1200 de quem não reiniciou (senão o teste não distingue nada; nesse caso só avisa).
-# Uso: common/scripts/reiniciar.sh DESTINO   (precisa dos binários: make all-games; JOGOS="Red Gold" restringe; os jogos de 3DS ficam de fora, sem o reinício; nunca toca nos saves reais: usa só DESTINO)
+# Uso: common/scripts/reiniciar.sh DESTINO   (precisa dos binários: make all-games; JOGOS="Red Gold" restringe; os jogos de 3DS ficam de fora: o reinício deles se confere rodando duas vezes, com e sem --restart; nunca toca nos saves reais: usa só DESTINO)
 set -eu
 cd "$(dirname "$0")/../.."
 DEST="${1:?uso: common/scripts/reiniciar.sh DESTINO}"

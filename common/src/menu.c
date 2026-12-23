@@ -263,6 +263,19 @@ static MenuResult video_adjust(Menu *m, Settings *s, int dir, const char *cfg_pa
 #endif
   case VI_SCALE: s->scale = (ScaleMode)cycle(s->scale, dir, SCALE_COUNT); break;
   case VI_FILTER: s->filter = (FilterMode)cycle(s->filter, dir, FILTER_COUNT); break;
+#if HAS_HIRES
+  case VI_RES: {
+    if (m->hires_off) return MR_NONE;
+    int i = 0;
+    while (i < RESOLUTION_COUNT - 1 && RESOLUTIONS[i] != s->resolution) i++;
+    s->resolution = RESOLUTIONS[cycle(i, dir, RESOLUTION_COUNT)];
+    break;
+  }
+  case VI_SMOOTH:
+    if (m->hires_off) return MR_NONE;
+    s->smooth_edges = !s->smooth_edges;
+    break;
+#endif
   case VI_MENU_SIZE: s->menu_size = cycle(s->menu_size, dir, MENU_SIZE_COUNT); break;
   default: return MR_NONE;
   }
@@ -561,6 +574,9 @@ static int build_rows(const Menu *m, const Settings *s, Row *rows) {
           [VI_LAYOUT] = TR(lang, "Screen layout", "Disposi\xc3\xa7\xc3\xa3o das telas"), [VI_SWAP] = TR(lang, "Swap screens", "Trocar as telas"),
 #endif
           [VI_SCALE] = TR(lang, "Image size", "Tamanho da imagem"), [VI_FILTER] = TR(lang, "Image filter", "Filtro da imagem"),
+#if HAS_HIRES
+          [VI_RES] = TR(lang, "3D resolution", "Resolu\xc3\xa7\xc3\xa3o 3D"), [VI_SMOOTH] = TR(lang, "Smooth edges", "Suavizar bordas"),
+#endif
           [VI_MENU_SIZE] = TR(lang, "Menu size", "Tamanho do menu"), [VI_BACK] = TR(lang, "Back", "Voltar")};
       snprintf(r->label, sizeof r->label, "%s", V[item]);
       switch (item) {
@@ -570,6 +586,16 @@ static int build_rows(const Menu *m, const Settings *s, Row *rows) {
 #endif
       case VI_SCALE: set_value(r, "< %s >", SCALE_LABEL[lang][s->scale]); break;
       case VI_FILTER: set_value(r, "< %s >", FILTER_LABEL[lang][s->filter]); break;
+#if HAS_HIRES
+      case VI_RES:
+      case VI_SMOOTH:
+        if (m->hires_off) snprintf(r->value, sizeof r->value, "%s", TR(lang, "Unavailable", "Indispon\xc3\xadvel"));
+        else if (item == VI_SMOOTH) set_value(r, "< %s >", s->smooth_edges ? TR(lang, "Yes", "Sim") : TR(lang, "No", "N\xc3\xa3o"));
+        else if (s->resolution == 0) set_value(r, "< %s >", TR(lang, "Automatic", "Autom\xc3\xa1tica"));
+        else if (s->resolution == 1) set_value(r, "< %s >", TR(lang, "Original (1x)", "Original (1x)"));
+        else snprintf(r->value, sizeof r->value, "< %dx >", s->resolution);
+        break;
+#endif
       case VI_MENU_SIZE: set_value(r, "< %s >", MENU_SIZE_LABEL[lang][s->menu_size]); break;
       default: break;
       }
@@ -641,7 +667,11 @@ const char *menu_help(const Menu *m, int lang) {
     switch (m->sel) {
     case MI_RESUME: return app_version(); /* o item selecionado quando o menu abre: a versão fica à vista para quem relata um defeito */
     case MI_TURBO: return TR(lang, "Speed, mode and sound of turbo and slow motion", "Velocidade, modo e som do turbo e da c\xc3\xa2mera lenta");
+#if HAS_HIRES
+    case MI_VIDEO: return TR(lang, "Layout, 3D, filter and menu size", "Telas, 3D, filtro e tamanho do menu");
+#else
     case MI_VIDEO: return TR(lang, "Layout, scale, filter and menu size", "Disposi\xc3\xa7\xc3\xa3o, escala, filtro e tamanho do menu");
+#endif
     case MI_LANG: return TR(lang, "Language of this menu", "Idioma deste menu");
     case MI_RESTART: return TR(lang, "Starts the game again; unsaved progress is lost", "Liga o jogo de novo; o que n\xc3\xa3o foi salvo se perde");
 #if HAS_SLOT2
@@ -667,6 +697,14 @@ const char *menu_help(const Menu *m, int lang) {
 #endif
     case VI_SCALE: return TR(lang, "Fill uses the whole window; Integer only exact multiples", "Preencher usa a janela toda; Inteira s\xc3\xb3 m\xc3\xbaltiplos exatos");
     case VI_FILTER: return TR(lang, "How pixels are enlarged in the window", "Como os pixels s\xc3\xa3o ampliados na janela");
+#if HAS_HIRES
+    case VI_RES:
+      if (m->hires_off) return TR(lang, "Needs a graphics card with OpenGL 3.3", "Exige placa de v\xc3\xad" "deo com OpenGL 3.3");
+      return TR(lang, "Automatic follows the window size", "A autom\xc3\xa1tica acompanha a janela");
+    case VI_SMOOTH:
+      if (m->hires_off) return TR(lang, "Needs a graphics card with OpenGL 3.3", "Exige placa de v\xc3\xad" "deo com OpenGL 3.3");
+      return TR(lang, "Removes the jagged edges of 3D models", "Tira o serrilhado dos modelos 3D");
+#endif
     case VI_MENU_SIZE: return TR(lang, "Size of this menu's letters", "Tamanho das letras deste menu");
     default: return NULL;
     }

@@ -31,6 +31,10 @@ const char *act_label(int act, int lang) {
 
 const char *lang_name(int lang) { return lang == LANG_PT ? "Portugu\xc3\xaas" : "English"; }
 
+#if HAS_HIRES
+const int RESOLUTIONS[RESOLUTION_COUNT] = {0, 1, 2, 3, 4, 5, 6};
+#endif
+
 void settings_defaults(Settings *s) {
   static const SDL_Scancode keys[ACT_COUNT] = {BUTTONS(ACT_SCAN_OF) SDL_SCANCODE_TAB};
   static const int pads[ACT_COUNT] = {BUTTONS(ACT_PAD_OF) PAD_RTRIG};
@@ -55,6 +59,10 @@ void settings_defaults(Settings *s) {
   s->filter = FILTER_SHARP_BILINEAR;
   s->turbo_audio = TURBO_AUDIO_KEEP; /* tom mantido: no turbo e na câmera lenta o som não fica agudo nem grave (fora de 0,25x a 4x, pace.c volta ao tom alterado) */
   s->menu_size = MENU_SIZE_NORMAL;
+#if HAS_HIRES
+  s->resolution = 0;
+  s->smooth_edges = true;
+#endif
   s->lang = LANG_EN;
   s->clock_temp = false;
 }
@@ -132,6 +140,13 @@ bool settings_load(Settings *s, const char *path) {
     } else if (!strcmp(name, "turbo_audio")) {
       int v = name_index(val, TURBO_AUDIO_NAME, TURBO_AUDIO_COUNT);
       if (v >= 0) s->turbo_audio = v;
+#if HAS_HIRES
+    } else if (!strcmp(name, "resolution")) {
+      int v = !strcmp(val, "auto") ? 0 : atoi(val);
+      for (int i = 0; i < RESOLUTION_COUNT; i++) if (RESOLUTIONS[i] == v && (v || !strcmp(val, "auto"))) s->resolution = v;
+    } else if (!strcmp(name, "smooth_edges")) {
+      s->smooth_edges = atoi(val) != 0;
+#endif
     } else if (!strcmp(name, "menu_size")) {
       int v = name_index(val, MENU_SIZE_NAME, MENU_SIZE_COUNT);
       if (v >= 0) s->menu_size = v;
@@ -187,6 +202,10 @@ bool settings_save(const Settings *s, const char *path) {
   fprintf(f, "swap=%d\n", s->swap ? 1 : 0);
 #endif
   fprintf(f, "scale=%s\nfilter=%s\n", SCALE_NAME[s->scale], FILTER_NAME[s->filter]);
+#if HAS_HIRES
+  if (s->resolution) fprintf(f, "resolution=%d\n", s->resolution); else fprintf(f, "resolution=auto\n");
+  fprintf(f, "smooth_edges=%d\n", s->smooth_edges ? 1 : 0);
+#endif
   fprintf(f, "turbo_audio=%s\nmenu_size=%s\n", TURBO_AUDIO_NAME[s->turbo_audio], MENU_SIZE_NAME[s->menu_size]);
   fprintf(f, "language=%s\n", s->lang == LANG_PT ? "pt" : "en");
   for (int a = 0; a < ACT_COUNT; a++) fprintf(f, "key.%s=%s\n", ACT_KEY[a], SDL_GetScancodeName(s->key[a]));

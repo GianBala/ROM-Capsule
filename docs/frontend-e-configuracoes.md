@@ -20,7 +20,7 @@ arquivo de configurações e a linha de comando. Vale para os 20 jogos; o que é
 | Tela cheia | F11 |
 | Menu | Esc |
 | Fechar | fechar a janela, ou "Sair do jogo" no menu; o save é gravado ao sair |
-| Reiniciar | "Reiniciar o jogo" no menu, sem fechar a janela (Game Boy, Color, GBA e DS; o 3DS ainda não tem) |
+| Reiniciar | "Reiniciar o jogo" no menu, sem fechar a janela (todos os aparelhos) |
 
 Game Boy e Color: 160x144. GBA: 240x160. DS: duas telas de 256x192.
 
@@ -84,7 +84,7 @@ relata um defeito a acha sem procurar. Ela vem do arquivo `VERSION` da raiz, o m
 | Enviar pelo Poké Transfer (DS) | liga ou desliga, **só nesta sessão**, o modo em que esta janela envia Pokémon a um jogo de geração 5 pelo Poké Transfer (`--receber-download`: o nome vem do Download Play, em que esta janela é quem recebe o programa; para o jogador ela envia os Pokémon): reinicia o jogo, que não roda: o cliente do Download Play baixa o programa filho do jogo de geração 5 e roda o programa baixado com o cartão do jogo desta janela; precisa do "Sem fio local" ligado (senão o menu avisa e não liga); procura o distribuidor no ponto de encontro da geração 5 e tem endereço próprio, então pode estar no mesmo perfil dele; desligar reinicia o jogo de novo |
 | Remapear teclado / controle | uma ação por linha; Enter captura a próxima tecla ou botão |
 | Restaurar padrões | volta tudo (inclusive o relógio) ao padrão, **menos o idioma** (o menu não vira outra língua no meio do aviso) |
-| Reiniciar o jogo | liga o jogo de novo sem fechar a janela, como desligar e ligar o aparelho com o mesmo cartucho e o mesmo save: grava o save que já estava no disco, solta a conexão com outra janela, libera o motor, carrega tudo de novo e refaz o relógio e a conexão do menu. **O que não foi salvo dentro do jogo se perde**, como no aparelho (a frase do rodapé avisa). Fica logo acima de "Sair do jogo"; não aparece no 3DS |
+| Reiniciar o jogo | liga o jogo de novo sem fechar a janela, como desligar e ligar o aparelho com o mesmo cartucho e o mesmo save: grava o save que já estava no disco, solta a conexão com outra janela, libera o motor, carrega tudo de novo e refaz o relógio e a conexão do menu. **O que não foi salvo dentro do jogo se perde**, como no aparelho (a frase do rodapé avisa). Fica logo acima de "Sair do jogo" |
 | Sair do jogo | fecha |
 
 ### Idioma do menu
@@ -121,6 +121,8 @@ O menu abre em **inglês**; o item "Language" passa para português (e "Idioma" 
 | Trocar as telas (DS e 3DS) | troca as telas de lugar; **o toque vai junto com a tela de baixo** (na tela grande, a trocada é a de toque que fica grande) |
 | Tamanho da imagem | Preencher (padrão), Inteira ou Mista (veja "Desenho" acima) |
 | Filtro da imagem | Nítido (vizinho mais próximo), Suave (linear) ou **Nítido suave** (padrão: amplia com pixels exatos até a escala inteira de cima e dali desce com filtro linear, para os pixels não ficarem desiguais nem borrados; em escala inteira exata é igual ao nítido) |
+| Resolução 3D (3DS) | **Automática** (padrão: a menor que cobre a janela), Original (1x) ou de 2x a 6x a resolução do aparelho; a placa de vídeo redesenha a cena, então as bordas e as texturas ganham detalhe de verdade em vez de só crescerem |
+| Suavizar bordas (3DS) | Sim (padrão) ou Não: desenha com o dobro da resolução nos dois sentidos e reduz pela média, o que tira o serrilhado. "Original (1x)" com "Não" é a imagem do aparelho, sem usar a placa. Sem OpenGL 3.3 os dois itens mostram "Indisponível" e o jogo usa a imagem do aparelho |
 | Tamanho do menu | Pequeno, Normal (acompanha a janela) ou Grande (um degrau acima do normal; se a altura não bastar, a lista rola) |
 
 **Remapear.** Cada botão do aparelho e o turbo são ações. Captura a próxima tecla, botão ou gatilho; se a entrada já era de outra ação,
@@ -215,6 +217,8 @@ com o nome da pasta de dados.
 | `swap` | `0` ou `1` | DS, 3DS |
 | `scale` | `fill`, `integer` ou `mixed` | todos |
 | `filter` | `sharp`, `smooth` ou `sharp-bilinear` | todos |
+| `resolution` | `auto` (padrão) ou de `1` a `6` | 3DS |
+| `smooth_edges` | `1` (padrão) ou `0` | 3DS |
 | `turbo_audio` | `pitch`, `keep` ou `mute` | todos |
 | `menu_size` | `small`, `normal` ou `large` | todos |
 | `language` | `en` (padrão) ou `pt`: a língua do menu | todos |
@@ -256,7 +260,8 @@ para fora de 2000–2099 volta para o relógio do PC. O fuzz do arquivo (`make f
 | `--slot2 CAMINHO.gba`, `--slot2-save ARQUIVO` | (DS) põe um cartucho de GBA no slot 2, para o Pal Park; o save é a Flash de 128 KiB (131.072 bytes) com trava (`ARQUIVO.lock`, a mesma do jogo de GBA, então o DS e o GBA nunca abrem o mesmo save juntos) e gravação atômica quando a Flash assenta e ao sair; antes da primeira gravação o original é copiado para `ARQUIVO.bak`; sem `--slot2-save` a Flash começa apagada e nada vai para o disco; `--slot2-offset N --slot2-size M` dizem onde a ROM está num executável de GBA com ela embutida; o reinício do jogo refaz o cartucho |
 | `--show` | (DS; só com `--headless --remote`) abre uma janela só para ver o piloto de teste trabalhando: desenha todos os quadros no tempo real (`POKE_SHOW_SPEED=N` muda a velocidade) e ignora teclado e mouse |
 | `--headless --frames N` | roda N quadros sem janela e sem som (os testes e as capturas usam este modo) |
-| `--restart QUADRO` | (Game Boy, Color, GBA e DS; só com `--headless` e sem `--link`) reinicia o jogo nesse quadro com a mesma rotina do item "Reiniciar o jogo" do menu; `common/scripts/reiniciar.sh` confere que o jogo volta como numa execução nova |
+| `--hires N` ou `--hires Ns` | (3DS; só com `--headless`) desenha também em N vezes a resolução do aparelho na placa de vídeo (`s`: com as bordas suavizadas) e grava cada `--shot` também em `ARQUIVO.hr.ppm`; com N = 1 as duas imagens têm de ser quase iguais |
+| `--restart QUADRO` | (só com `--headless` e sem `--link`) reinicia o jogo nesse quadro com a mesma rotina do item "Reiniciar o jogo" do menu; `common/scripts/reiniciar.sh` confere que o jogo volta como numa execução nova |
 | `--press QUADRO:BOTÃO[:DURAÇÃO]` | aperta um botão (`up`, `down`, `left`, `right`, `a`, `b`, `start`, `select`, `l`, `r`, `x`, `y`, conforme o aparelho) no quadro indicado, por DURAÇÃO quadros (padrão 5); vale também na janela, por quadro do jogo e não por relógio (serve para testar o turbo, o som e o salvamento) |
 | `--draw-every N` | (Game Boy, Color, GBA e DS; só com `--headless`) compõe a imagem de 1 quadro a cada N e dos de `--shot`; os outros só mantêm o estado, como o turbo faz (para testar) |
 | `--shot QUADRO:ARQUIVO.ppm` | grava o quadro em PPM (no DS, as duas telas, uma sobre a outra) |

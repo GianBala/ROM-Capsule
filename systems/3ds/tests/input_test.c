@@ -13,6 +13,15 @@ static int fails;
 static SDL_Event mbtn(int type, int button, int x, int y) { SDL_Event e; memset(&e, 0, sizeof e); e.type = type; e.button.button = button; e.button.x = x; e.button.y = y; return e; }
 static SDL_Event mmove(int x, int y) { SDL_Event e; memset(&e, 0, sizeof e); e.type = SDL_MOUSEMOTION; e.motion.x = x; e.motion.y = y; return e; }
 
+static Uint32 fecha_janela(Uint32 ms, void *u) {
+  (void)u;
+  SDL_Event e;
+  memset(&e, 0, sizeof e);
+  e.type = SDL_WINDOWEVENT; e.window.event = SDL_WINDOWEVENT_CLOSE;
+  SDL_PushEvent(&e);
+  return ms;
+}
+
 static void pump(void) {
   SDL_Event e;
   SDL_PumpEvents();
@@ -253,6 +262,17 @@ int main(void) {
     static N3DS w;
     CHECK(n3ds_init(&w), "motor inicializa");
     CHECK(window_loop(&w, "", "", 1, 3, CFG) == 0, "a janela abre e roda 3 quadros sem renderizador acelerado e sem som");
+    { /* fechar a janela encerra, mesmo sem o SDL_QUIT (que não vem quando existe outra janela, a da alta resolução) */
+      SDL_InitSubSystem(SDL_INIT_TIMER);
+      SDL_TimerID tm = SDL_AddTimer(50, fecha_janela, NULL);
+      uint64_t t0 = w.now;
+      CHECK(window_loop(&w, "", "", 1, 120, CFG) == 0 && w.now - t0 < 60ull * FRAME_CYCLES, "o botão de fechar da janela encerra o jogo");
+      SDL_RemoveTimer(tm);
+    }
+    /* o driver dummy não tem OpenGL: a alta resolução fica desligada, com o motivo, e as chamadas não fazem nada */
+    CHECK(!hires_start(&w) && hires_reason()[0] && !hires_scale() && !w.hr, "sem OpenGL a alta resolução não liga, e diz o motivo");
+    { static uint32_t px[4]; hires_attach(&w); hires_config(0, true, 3.0); CHECK(!w.hr && !hires_scale() && !hires_screen(&w, 0, 2, 2, px), "...e o jogo segue com a imagem do aparelho"); }
+    hires_done(); hires_stop(&w);
     n3ds_free(&w);
     remove(CFG);
   }

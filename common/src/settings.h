@@ -10,6 +10,9 @@
 #ifndef HAS_SLOT2
 #define HAS_SLOT2 0 /* só o DS liga: cartucho de GBA no slot 2 (Pal Park) e recepção do Poké Transfer; itens no menu e opções no arquivo de configurações */
 #endif
+#ifndef HAS_HIRES
+#define HAS_HIRES 0 /* só o 3DS liga: os gráficos em 3D numa resolução maior que a do aparelho */
+#endif
 #define SLOT2_PATH_MAX 400 /* tamanho dos caminhos guardados nas configurações (com o fim do texto) */
 
 /* Ações remapeáveis: os botões do aparelho (BUTTONS, em machine.h) + o turbo. Esc (menu) e F11 (tela cheia) são fixos. */
@@ -22,6 +25,10 @@ enum { LAYOUT_VERTICAL, LAYOUT_HORIZONTAL, LAYOUT_LARGE, LAYOUT_COUNT }; /* LAYO
 typedef enum { SCALE_FILL, SCALE_INTEGER, SCALE_MIXED, SCALE_COUNT } ScaleMode;
 /* Filtro da ampliação: vizinho mais próximo, linear, ou "nítido suave" (ampliação inteira nítida e depois linear até o tamanho final; view.h). */
 typedef enum { FILTER_SHARP, FILTER_SMOOTH, FILTER_SHARP_BILINEAR, FILTER_COUNT } FilterMode;
+#if HAS_HIRES
+enum { RESOLUTION_COUNT = 7 };
+extern const int RESOLUTIONS[RESOLUTION_COUNT]; /* os valores que o menu oferece */
+#endif
 /* Som com o jogo em velocidade diferente de 1x: tom acompanha a velocidade, tom mantido (esticamento no tempo) ou mudo. */
 typedef enum { TURBO_AUDIO_PITCH, TURBO_AUDIO_KEEP, TURBO_AUDIO_MUTE, TURBO_AUDIO_COUNT } TurboAudio;
 /* Tamanho das letras do menu: o normal acompanha a janela; pequeno e grande andam um degrau abaixo e um acima (o grande rola a lista se a altura não bastar). */
@@ -53,6 +60,10 @@ typedef struct {
 #endif
   ScaleMode scale;    /* como a imagem ocupa a janela */
   FilterMode filter;  /* filtro da ampliação */
+#if HAS_HIRES
+  int resolution;     /* quantas vezes a resolução do aparelho (RESOLUTIONS); 0 = automática, pelo tamanho da janela */
+  bool smooth_edges;  /* desenha no dobro da resolução em cada eixo e reduz: bordas sem serrilhado */
+#endif
   int turbo_audio;    /* TurboAudio */
   int menu_size;      /* MenuSize */
   int lang;           /* LANG_EN ou LANG_PT: a língua do menu */

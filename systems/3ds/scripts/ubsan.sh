@@ -12,7 +12,7 @@ cd "$(dirname "$0")/../../.."
 CC=${CC:-gcc}
 SAN=${SAN:--fsanitize=undefined -fsanitize=float-cast-overflow -fsanitize=bounds-strict -fsanitize=float-divide-by-zero}
 OUT=build/3ds/engine_test_ubsan
-SRCS=$(ls systems/3ds/src/*.c | grep -v '/main.c')
+SRCS=$(ls systems/3ds/src/*.c | grep -v -e '/main.c' -e '/hires_gl.c')
 mkdir -p build/3ds
 [ -f build/gen/X/game.h ] || make -s GAME=X build/gen/X/game.h
 compila() {

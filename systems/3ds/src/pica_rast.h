@@ -17,6 +17,7 @@ typedef struct {
   int lmin, lmax;                 /* níveis que o desenho pode usar */
   bool mag, min, mip;             /* filtro linear na ampliação, na redução e entre níveis */
   float bias;                     /* deslocamento do nível */
+  const uint8_t *src; uint64_t hash; uint32_t bytes; int fmt, nlev; /* de onde a imagem (a face 0) veio, o resumo dela e quantos níveis tem: só o espelho em alta resolução usa */
 } RTex;
 
 typedef struct {
@@ -42,10 +43,12 @@ typedef struct {
   uint8_t bf[4], beq[2], logic;   /* bf: fator da fonte e do destino da cor, e os do alfa */
   uint32_t bconst, cmask;         /* a cor constante e a máscara de escrita (um byte por canal) */
   int ex0, ey0, ex1, ey1;         /* o retângulo que o recorte "só fora" deixa de fora */
+  int cx0, cy0, cx1, cy1;         /* os pixels que o desenho pode tocar (alvo, janela e recorte) */
 } RState;
 
 typedef struct {
   int32_t x[3], y[3];             /* em 1/16 de pixel */
+  float fx[3], fy[3];             /* a posição sem arredondar, em pixels (alta resolução) */
   int16_t x0, x1, y0, y1;         /* os pixels que a caixa cobre, já cortada pelo alvo, pela janela e pelo recorte */
   uint32_t st;                    /* o estado, na fila */
   float inv;                      /* 1 / (dobro da área) */

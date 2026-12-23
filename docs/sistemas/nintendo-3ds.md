@@ -257,7 +257,21 @@ turbo e sincronia pelo áudio; no modo `--headless`, `--wav arquivo.wav` grava o
 
 **Frontend (`main.c`; a posição das telas, o filtro e o ritmo vêm do código comum: `layout.c`, `view.c` e `pace.c`)**: janela com as duas telas (empilhadas 400x480, lado a lado 720x240 ou tela grande 560x240, com troca das telas e o toque na tela de baixo onde ela estiver), menu comum, turbo, mouse como toque, o
 analógico esquerdo como círculo analógico (as teclas I/K/J/L inclinam o círculo por inteiro), controles, saves e `--headless` com `--press`,
-`--touch`, `--shot`, `--wav`, `--perfil`, `--clock`, `--lang` (o idioma do console, só na sessão: `ja en fr de it es zh ko nl pt ru tw`; o padrão é o inglês; **a região do console acompanha o idioma**: `ja` Japão, `ko` Coreia, `zh` China, `tw` Taiwan, `de it nl ru` Europa e o resto as Américas, porque o Sun ignora o japonês, o coreano e os chineses numa região americana) e `--trace`.
+`--touch`, `--shot`, `--hires`, `--restart`, `--wav`, `--perfil`, `--clock`, `--lang` (o idioma do console, só na sessão: `ja en fr de it es zh ko nl pt ru tw`; o padrão é o inglês; **a região do console acompanha o idioma**: `ja` Japão, `ko` Coreia, `zh` China, `tw` Taiwan, `de it nl ru` Europa e o resto as Américas, porque o Sun ignora o japonês, o coreano e os chineses numa região americana) e `--trace`.
+
+**Alta resolução (`hires_gl.c`, 23/12/2026).** O 3DS desenha 400x240; ampliada, a imagem mostra degraus que nenhum filtro tira, porque o detalhe não está nela. Os emuladores resolvem desenhando a cena
+numa resolução maior na placa de vídeo, e aqui é igual, com código próprio. **O motor continua o mesmo:** a GPU em software desenha na memória do jogo como sempre, e é essa imagem que o jogo lê e que os testes comparam.
+A alta resolução é um espelho só para a janela: o motor avisa (`HrOps`, em `n3ds.h`) cada fila de triângulos, preenchimento e transferência, e o espelho repete tudo em OpenGL 3.3, numa janela escondida, com
+os alvos N vezes maiores.
+
+- **Confere com a memória:** cada imagem em alta guarda o resumo (hash) da memória que representa. Se o jogo escreveu ali por outro caminho, o par é refeito a partir da memória, em 1x, em vez de mostrar algo velho.
+- **O contorno dos personagens** sai de uma leitura da profundidade e do estêncil como se fossem uma imagem RGBA8; o espelho faz a mesma conversão na placa (`depth_image`).
+- **A leitura não segura o jogo:** a imagem é pedida quando o jogo termina a tela, antes de exibi-la, e já chegou quando a janela a quer. Se mesmo assim a espera passar de 4 ms por quadro, a resolução automática desce um degrau.
+- **O que não tem:** textura de cubo, sombra e procedural, e o alvo de sombra. Um desenho que os use fica com a imagem do aparelho. Nenhum dos 8 jogos os pediu nas cenas medidas.
+- **Prova:** em 1x a imagem da placa e a do motor têm de coincidir. Nos 8 jogos, no mundo, de 99,5% a 100% dos pixels diferem no máximo 2 níveis em 255; o resto são bordas de folhas recortadas por transparência. E a imagem
+  do aparelho é idêntica, byte a byte, com o espelho ligado ou desligado.
+- **Custo** (Ryzen 7 5800X3D e RTX 4060, tela cheia em 1080p, 6x): todos a 60 quadros por segundo; a folga do Ultra Sun cai de 1,5 para 1,3 vez, a do X de 1,8 para 1,4 e a do Omega Ruby de 2,8 para 1,7. No turbo a 4x,
+  com a janela em 1184x1001, o Omega Ruby vai de 170 para 135 quadros por segundo e o Ultra Sun de 94 para 88.
 
 **Roteiro de jogo (`script.c`; `--headless --roteiro ARQ.txt [--falha TELA.ppm]`)**: o `--press` por número de quadro desalinha a cada ajuste de ritmo (depois da correção do DSP o diálogo do Sun
 passou a andar em outro compasso), então o roteiro é uma lista de **passos**, cada um com a condição que o encerra e o que apertar enquanto espera (`aperta`, `toca`, `spam`). As condições são a

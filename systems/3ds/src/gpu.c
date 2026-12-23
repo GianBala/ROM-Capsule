@@ -44,6 +44,9 @@ static uint32_t morton8(uint32_t x, uint32_t y) {
 /* deslocamento em pixels de (x, y) numa imagem em blocos 8x8 (blocos em linhas) de largura w */
 static uint32_t tiled_index(uint32_t x, uint32_t y, uint32_t w) { return (y >> 3) * (w >> 3) * 64 + (x >> 3) * 64 + morton8(x, y); }
 
+/* o endereço no host; a VRAM e a memória linear, onde ficam as imagens, são contíguas */
+static const uint8_t *host_of(N3DS *n, uint32_t va) { const uint8_t *p = n->hpg[va >> 12]; return p ? p + (va & 0xFFF) : NULL; }
+
 void gpu_memory_fill(N3DS *n, const uint32_t *w) {
   for (int k = 0; k < 2; k++) {
     uint32_t start = w[1 + 3 * k], value = w[2 + 3 * k], end = w[3 + 3 * k], ctl = (w[7] >> (16 * k)) & 0xFFFF;
@@ -54,10 +57,12 @@ void gpu_memory_fill(N3DS *n, const uint32_t *w) {
     uint32_t chunk = len < sizeof buf ? len : (uint32_t)sizeof buf;
     for (uint32_t i = 0; i < chunk; i++) buf[i] = i < (uint32_t)width ? (uint8_t)(value >> (8 * i)) : buf[i - (uint32_t)width];
     for (uint32_t at = 0; at < len; at += chunk) sys_write(n, start + at, buf, len - at < chunk ? len - at : chunk);
+    const uint8_t *p = n->hr ? host_of(n, start) : NULL;
+    if (p) n->hr->fill(p, len, value, width);
   }
 }
 
-void gpu_display_transfer(N3DS *n, const uint32_t *w) {
+static void display_transfer(N3DS *n, const uint32_t *w, HrXfer *x) {
   if (n->trace_services && n->gpu) { fprintf(stderr, "[gpu] transferencia: %u fragmentos desde a anterior", *(uint32_t *)((uint8_t *)n->gpu + offsetof(Pica, frags))), fputc(10, stderr); *(uint32_t *)((uint8_t *)n->gpu + offsetof(Pica, frags)) = 0; }
   uint32_t in = w[1], out = w[2], flags = w[5];
   uint32_t iw = w[3] & 0xFFFF, ih = w[3] >> 16, ow = w[4] & 0xFFFF, oh = w[4] >> 16;
@@ -73,7 +78,9 @@ void gpu_display_transfer(N3DS *n, const uint32_t *w) {
   if (!iw || !ih || !ow || !oh || iw > 1024 || ih > 1024 || ow > 1024 || oh > 1024 || ifmt > 4 || ofmt > 4) return;
   if (!raw && ((in_tiled && ((iw | ih) & 7)) || (out_tiled && ((ow | oh) & 7)))) return; /* a imagem em blocos 8x8 só existe com largura e altura múltiplas de 8: sem isso o índice passaria do buffer */
   int ib = fmt_bpp(ifmt), ob = fmt_bpp(ofmt);
+  if (!raw) *x = (HrXfer){.in = host_of(n, in), .iw = iw, .ih = ih, .ow = ow, .oh = oh, .ifmt = ifmt, .ofmt = ofmt, .sx = scale >= 1 ? 2 : 1, .sy = scale >= 2 ? 2 : 1, .in_tiled = in_tiled, .out_tiled = out_tiled, .flip = flip};
   if (!raw && flip && (flags & 4) && iw > full) out += (iw - full) * (oh - 1) * (uint32_t)ob; /* inverter e recortar ao mesmo tempo desloca a saída no aparelho (medido por outros projetos) */
+  x->out = host_of(n, out);
   uint8_t *src = malloc((size_t)iw * ih * ib), *dst = malloc((size_t)ow * oh * ob);
   if (!src || !dst) { free(src); free(dst); return; }
   sys_read(n, in, src, iw * ih * ib);
@@ -126,6 +133,20 @@ void gpu_display_transfer(N3DS *n, const uint32_t *w) {
   }
   sys_write(n, out, dst, ow * oh * ob);
   free(src); free(dst);
+}
+
+void gpu_display_transfer(N3DS *n, const uint32_t *w) {
+  HrXfer x = {0};
+  display_transfer(n, w, &x);
+  if (n->hr && x.in && x.out) n->hr->transfer(&x);
+}
+
+/* onde está a tela que o jogo exibe: o endereço no host, os bytes por coluna e o formato; NULL se ele não mandou exibir nada */
+const uint8_t *gpu_screen_src(N3DS *n, int screen, uint32_t *stride, int *fmt) {
+  if (!n->fb[screen].valid) return NULL;
+  *fmt = (int)(n->fb[screen].format & 7);
+  *stride = n->fb[screen].stride;
+  return *fmt > 4 ? NULL : host_of(n, n->fb[screen].addr_left);
 }
 
 /* RequestDma(origem, destino, tamanho): cópia de memória (endereços virtuais do processo) */

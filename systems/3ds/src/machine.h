@@ -8,6 +8,7 @@ typedef uint16_t Buttons; /* máscara de botões do aparelho */
 #define HAS_LINK 0      /* o 3DS não tem conexão entre janelas (o sem fio local e o StreetPass ficam fora do escopo) */
 #define STICK_AS_DPAD 0 /* o analógico esquerdo é o círculo analógico do 3DS (circle_pad em main.c), não o direcional */
 #define HAS_SCREENS 1   /* duas telas: disposição, filtro e troca (menu e configurações) */
+#define HAS_HIRES 1     /* a GPU redesenhada em alta resolução (hires_gl.c): itens "Resolução 3D" e "Suavizar bordas" no menu e nas configurações */
 #define MENU_REF_H 480   /* altura de referência do menu na tela principal, em pixels (as duas telas do 3DS somam 480 de altura em vertical) */
 #define SCR_TOP_W 400   /* tamanho de cada tela do aparelho, em pixels (layout.c) */
 #define SCR_TOP_H 240

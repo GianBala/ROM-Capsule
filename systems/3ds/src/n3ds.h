@@ -176,6 +176,17 @@ typedef struct { uint32_t base, size; uint8_t *host; bool used, linked; } RoModu
 /* um comando de serviço (ou um svc, no serviço "svc"; ou um serviço que não existe, com o comando 0xFFFFFFFF) que o jogo chamou e o motor só responde com sucesso ou com erro, com a contagem */
 typedef struct { char svc[20]; uint32_t cmd, count; } SvcMiss;
 
+/* O espelho da GPU em alta resolução (hires_gl.c), só para a imagem da janela: o motor avisa o que fez com a memória de vídeo, e nada do que o espelho desenha volta para ele. */
+typedef struct { const uint8_t *in, *out; uint32_t iw, ih, ow, oh; int ifmt, ofmt, sx, sy; bool in_tiled, out_tiled, flip; } HrXfer; /* uma transferência de exibição; sx, sy: a redução */
+struct RQueue;
+typedef struct {
+  void (*list_begin)(void);
+  void (*flush)(const struct RQueue *q); /* os desenhos de um alvo, antes de o motor os rasterizar */
+  void (*list_end)(void);
+  void (*fill)(const uint8_t *p, uint32_t len, uint32_t value, int width); /* depois do preenchimento; width: bytes por elemento */
+  void (*transfer)(const HrXfer *x);     /* depois da transferência */
+} HrOps;
+
 struct N3DS {
   /* memória */
   uint8_t **rpg, **wpg;          /* NPAGES ponteiros cada: NULL = sem acesso */
@@ -251,6 +262,7 @@ struct N3DS {
   unsigned save_count;           /* gravações concluídas (só conta com a espera ligada) */
   void (*delay_ms)(unsigned ms); /* a espera em si (o motor não conhece o SDL); NULL = sem espera */
   char fs_prefix[16][32];        /* prefixo de cada archive gravável aberto em fs_arch */
+  const HrOps *hr;               /* NULL = só a resolução do aparelho */
   struct Pica *gpu;              /* estado da GPU em software (criado na primeira lista de comandos) */
   uint8_t gsp_pend[8];           /* interrupções dos comandos GX já executados, entregues pouco depois (a GPU de verdade é assíncrona) */
   uint64_t gsp_due;              /* instante (em ciclos) em que as interrupções pendentes saem; 0 = nenhuma agendada */
@@ -367,6 +379,7 @@ void gpu_display_transfer(N3DS *n, const uint32_t *w);
 void gpu_texture_copy(N3DS *n, const uint32_t *w);
 void gpu_dma(N3DS *n, const uint32_t *w);
 bool gpu_screen_rgba(N3DS *n, int screen, uint32_t *out);
+const uint8_t *gpu_screen_src(N3DS *n, int screen, uint32_t *stride, int *fmt);
 void ldr_request(Cpu *c, KObj *s, uint32_t *cmd); /* ro.c */
 uint8_t *host_block_new(N3DS *n, size_t size);
 uint32_t service_connect(N3DS *n, const char *name, KObj **session_out);

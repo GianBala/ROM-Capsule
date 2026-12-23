@@ -76,7 +76,7 @@ SRC     := $(SYS_SRC) $(COMMON_SRC)
 HDR     := $(wildcard systems/$(SYS)/src/*.h systems/$(SYS)/src/*.inc common/src/*.h) $(GENDIR)/game.h $(GDIR)/icon.h
 # o motor não depende do SDL: testes e ROMs de teste rodam sem janela
 INPUT_TEST := $(or $(SYS_INPUT_TEST),systems/$(SYS)/tests/input_test.c)
-ENGINE  := $(filter-out %/main.c %/main_single.c %/frontend.c %/menu.c %/settings.c %/resample.c %/layout.c %/view.c %/pace.c %/sessionlog.c %/winpump.c %/winpack.c %/linuxpack.c %/packfmt.c %/packrun.c,$(SRC))
+ENGINE  := $(filter-out %/main.c %/hires_gl.c %/main_single.c %/frontend.c %/menu.c %/settings.c %/resample.c %/layout.c %/view.c %/pace.c %/sessionlog.c %/winpump.c %/winpack.c %/linuxpack.c %/packfmt.c %/packrun.c,$(SRC))
 
 # game.h: a identidade do jogo (e a geração do link, nos sistemas que têm) vem do game.conf e do system.mk
 $(GENDIR)/game.h: $(GDIR)/game.conf systems/$(SYS)/system.mk $(if $(LINK_SYSTEM),systems/$(LINK_SYSTEM)/system.mk)

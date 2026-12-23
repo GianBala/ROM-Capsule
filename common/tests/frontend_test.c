@@ -687,6 +687,18 @@ static void test_settings(void) {
 #if HAS_SCREENS
   CHECK(l.layout == LAYOUT_LARGE && l.swap, "a disposição 'tela grande' e a troca também");
 #endif
+#if HAS_HIRES
+  CHECK(d.resolution == 0 && d.smooth_edges, "padrões do 3D: resolução automática, bordas suavizadas");
+  s = d; s.resolution = 4; s.smooth_edges = false;
+  settings_defaults(&l);
+  CHECK(settings_save(&s, CFG) && settings_load(&l, CFG) && l.resolution == 4 && !l.smooth_edges, "a resolução 3D e a suavização são gravadas");
+  CHECK(settings_save(&d, CFG) && settings_load(&l, CFG) && l.resolution == 0 && l.smooth_edges, "...e a automática também, por cima da outra");
+  s.resolution = 3;
+  write_cfg("resolution=7\n"); settings_load(&s, CFG); CHECK(s.resolution == 3, "resolução que o menu não oferece é ignorada (7)");
+  write_cfg("resolution=zzz\n"); settings_load(&s, CFG); CHECK(s.resolution == 3, "...texto");
+  write_cfg("resolution=0\n"); settings_load(&s, CFG); CHECK(s.resolution == 3, "...e 0 (a automática se escreve auto)");
+  write_cfg("resolution=-1\n"); settings_load(&s, CFG); CHECK(s.resolution == 3, "...e negativa");
+#endif
   write_cfg("scale=zzz\nfilter=zzz\nvsync=talvez\nturbo_audio=zzz\nmenu_size=zzz\nlayout=zzz\n");
   settings_defaults(&l);
   settings_load(&l, CFG);
@@ -1056,6 +1068,16 @@ static void test_menu(void) {
 /* ---- idioma do menu: inglês é o padrão; português é a tradução; o arquivo guarda a escolha ---- */
 
 /* acha a linha da tela atual com esse nome e devolve o valor dela (false = não há) */
+#if HAS_HIRES
+static void menu_key(Menu *m, Settings *s, SDL_Scancode k, const char *cfg) {
+  SDL_Event e;
+  memset(&e, 0, sizeof e);
+  e.type = SDL_KEYDOWN; e.key.keysym.scancode = k;
+  menu_event(m, s, &e, cfg, false);
+  e.type = SDL_KEYUP;
+  menu_event(m, s, &e, cfg, false);
+}
+#endif
 static bool find_row(const Menu *m, const Settings *s, const char *label, char *value, size_t vn) {
   char l[96], v[96];
   for (int i = 0; menu_row_text(m, s, i, l, sizeof l, v, sizeof v); i++)
@@ -1131,6 +1153,41 @@ static void test_language(void) {
   { int r_video = -1, r_lang = -1;
     for (int i = 0; menu_row_text(&m, &s, i, l, sizeof l, v, sizeof v); i++) { if (!strcmp(l, "Screen and image")) r_video = i; if (!strcmp(l, "Language")) r_lang = i; }
     CHECK(r_video >= 0 && r_lang == r_video + 1, "o Idioma fica logo abaixo de \"Tela e imagem\""); }
+#if HAS_HIRES
+  { /* os dois itens da alta resolução do 3DS */
+    const int scr = m.scr, sel = m.sel;
+    m.scr = SCR_VIDEO;
+    CHECK(find_row(&m, &s, "3D resolution", v, sizeof v) && !strcmp(v, "< Automatic >"), "resolução 3D: começa na automática");
+    CHECK(find_row(&m, &s, "Smooth edges", v, sizeof v) && !strcmp(v, "< Yes >"), "suavizar bordas: começa ligado");
+    const char *const VAL[7] = {"< Original (1x) >", "< 2x >", "< 3x >", "< 4x >", "< 5x >", "< 6x >", "< Automatic >"};
+    bool ok = true;
+    m.sel = VI_RES;
+    for (int i = 0; i < 7; i++) { menu_key(&m, &s, SDL_SCANCODE_RIGHT, CFG); ok &= find_row(&m, &s, "3D resolution", v, sizeof v) && !strcmp(v, VAL[i]); }
+    CHECK(ok && s.resolution == 0, "a direita passa por todas e volta à automática");
+    menu_key(&m, &s, SDL_SCANCODE_LEFT, CFG);
+    CHECK(s.resolution == 6, "a esquerda dá a volta: 6x");
+    Settings g; settings_defaults(&g);
+    CHECK(settings_load(&g, CFG) && g.resolution == 6, "...e foi gravada");
+    m.sel = VI_SMOOTH; menu_key(&m, &s, SDL_SCANCODE_LEFT, CFG);
+    CHECK(!s.smooth_edges && find_row(&m, &s, "Smooth edges", v, sizeof v) && !strcmp(v, "< No >"), "suavizar bordas: desliga");
+    CHECK(settings_load(&g, CFG) && !g.smooth_edges, "...e foi gravada");
+    s.lang = LANG_PT; s.resolution = 0;
+    CHECK(find_row(&m, &s, "Resolu\xc3\xa7\xc3\xa3o 3D", v, sizeof v) && !strcmp(v, "< Autom\xc3\xa1tica >") && find_row(&m, &s, "Suavizar bordas", v, sizeof v) && !strcmp(v, "< N\xc3\xa3o >"), "os dois itens em português");
+    m.hires_off = true;
+    CHECK(find_row(&m, &s, "Resolu\xc3\xa7\xc3\xa3o 3D", v, sizeof v) && !strcmp(v, "Indispon\xc3\xadvel") && find_row(&m, &s, "Suavizar bordas", v, sizeof v) && !strcmp(v, "Indispon\xc3\xadvel"), "sem placa que sirva, os dois dizem que não estão disponíveis");
+    menu_key(&m, &s, SDL_SCANCODE_RIGHT, CFG); m.sel = VI_RES; menu_key(&m, &s, SDL_SCANCODE_RIGHT, CFG);
+    CHECK(s.resolution == 0 && !s.smooth_edges, "...e não mudam");
+    CHECK(strstr(menu_help(&m, LANG_EN), "OpenGL 3.3") && strstr(menu_help(&m, LANG_PT), "OpenGL 3.3"), "...e a ajuda diz o motivo");
+    m.hires_off = false;
+    { size_t maior = 0;
+      for (int k = 0; k < 4; k++) { m.hires_off = k & 1; m.sel = k & 2 ? VI_RES : VI_SMOOTH; for (int g2 = 0; g2 < 2; g2++) { size_t c = (size_t)menu_text_cells(menu_help(&m, g2 ? LANG_PT : LANG_EN)); if (c > maior) maior = c; } }
+      CHECK(maior <= 38, "as ajudas dos dois itens cabem no menu, sem reticências"); }
+    m.hires_off = false; m.sel = VI_RES;
+    CHECK(strcmp(menu_help(&m, LANG_EN), menu_help(&m, LANG_PT)) && !strstr(menu_help(&m, LANG_EN), "OpenGL"), "com a placa, a ajuda explica a automática nas duas línguas");
+    s.lang = LANG_EN; s.smooth_edges = true; m.scr = scr; m.sel = sel;
+    remove(CFG);
+  }
+#endif
   CHECK(!menu_row_text(&m, &s, 999, l, sizeof l, v, sizeof v) && !menu_row_text(&m, &s, -1, l, sizeof l, v, sizeof v), "linha que não existe: false");
 
   /* o dono do jogo dá o nome do item da conexão nas duas línguas */
@@ -1244,7 +1301,11 @@ static void test_language(void) {
     CHECK(session_log_path("/d/pokered.sav", b, 15) && !strcmp(b, "/d/pokered.log"), "...e cabe na medida exata");
     CHECK(!session_log_path("/d/pokered.sav", b, 14), "...mas não num byte a menos (o terminador conta)");
   }
+#if HAS_HIRES
+  m.sel = MI_VIDEO; CHECK(!strcmp(menu_help(&m, LANG_EN), "Layout, 3D, filter and menu size") && !strcmp(menu_help(&m, LANG_PT), "Telas, 3D, filtro e tamanho do menu"), "a ajuda de 'Tela e imagem' nas duas línguas");
+#else
   m.sel = MI_VIDEO; CHECK(!strcmp(menu_help(&m, LANG_EN), "Layout, scale, filter and menu size") && !strcmp(menu_help(&m, LANG_PT), "Disposi\xc3\xa7\xc3\xa3o, escala, filtro e tamanho do menu"), "a ajuda de 'Tela e imagem' nas duas línguas");
+#endif
   m.scr = SCR_TURBO; m.sel = TI_MODE; CHECK(!strcmp(menu_help(&m, LANG_EN), "Hold: lasts while the button is pressed"), "a ajuda do modo do turbo em inglês");
   m.scr = SCR_VIDEO; m.sel = VI_FILTER; CHECK(!strcmp(menu_help(&m, LANG_EN), "How pixels are enlarged in the window") && !strcmp(menu_help(&m, LANG_PT), "Como os pixels s\xc3\xa3o ampliados na janela"), "a ajuda do filtro nas duas línguas");
   menu_open(&m);

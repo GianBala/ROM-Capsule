@@ -1828,18 +1828,51 @@ static void test_services(void) {
   CHECK(req(n, cfg, reg) == 0 && reg[2] == 1, "cfg:u: região dos EUA");
   { /* páginas de configuração e compartilhada: versão do kernel, ganho do relógio e a hora do PC em milissegundos desde 1900 */
     uint64_t ms = (uint64_t)sys_rd32(n, 0x1FF81040) | ((uint64_t)sys_rd32(n, 0x1FF81044) << 32);
-    uint64_t pc_ms = (uint64_t)time(NULL) * 1000 + 2208988800000ull;
+    long zone = 0;
+    pn_gmtoff(time(NULL), &zone);
+    uint64_t utc_ms = (uint64_t)time(NULL) * 1000 + 2208988800000ull, pc_ms = utc_ms + (uint64_t)((int64_t)zone * 1000);
     CHECK(sys_rd32(n, 0x1FF80000) == 0x023A0000 && sys_rd32(n, 0x1FF81050) == 268111856u && sys_rd32(n, 0x1FF81000) == 1, "páginas do sistema: versão do kernel e ganho do relógio");
-    CHECK(ms + 3600000ull > pc_ms && ms < pc_ms + 3600000ull, "página compartilhada: a data e a hora são as do PC (desde 1900)");
+    CHECK(ms + 120000ull > pc_ms && ms < pc_ms + 120000ull, "página compartilhada: a data e a hora são as locais do PC, com o fuso (desde 1900)");
     n3ds_set_clock(n, 86400, true);
     ms = (uint64_t)sys_rd32(n, 0x1FF81040) | ((uint64_t)sys_rd32(n, 0x1FF81044) << 32);
-    CHECK(ms > pc_ms + 86400000ull - 3600000ull && ms < pc_ms + 86400000ull + 3600000ull, "o deslocamento do relógio (--clock) entra na página compartilhada");
+    CHECK(ms > utc_ms + 86400000ull - 120000ull && ms < utc_ms + 86400000ull + 120000ull, "o deslocamento do relógio (--clock) entra na página compartilhada");
     n3ds_set_clock_at(n, 86400, true, 1000000000);                  /* com o instante do PC dado, o valor é exato: nada lê o relógio do computador */
     ms = (uint64_t)sys_rd32(n, 0x1FF81040) | ((uint64_t)sys_rd32(n, 0x1FF81044) << 32);
     CHECK(ms == (1000000000ull + 86400ull) * 1000ull + 2208988800000ull, "n3ds_set_clock_at: o deslocamento soma ao instante dado, em milissegundos desde 1900");
     n3ds_set_clock_at(n, 86400, false, 1000000000);
     ms = (uint64_t)sys_rd32(n, 0x1FF81040) | ((uint64_t)sys_rd32(n, 0x1FF81044) << 32);
-    CHECK(ms == 1000000000ull * 1000ull + 2208988800000ull, "n3ds_set_clock_at: sem horário específico o deslocamento é ignorado");
+    pn_gmtoff(1000000000, &zone);
+    CHECK(ms == (uint64_t)(1000000000ll + zone) * 1000ull + 2208988800000ull, "n3ds_set_clock_at: sem horário específico vale a hora local do PC, e o deslocamento é ignorado");
+    { /* o relógio do jogo acompanha o do PC quando o jogo não anda no tempo real */
+      const uint64_t t0 = n->now;
+      const int64_t h0 = 1000000000000ll;
+      int64_t host = h0, prev = 0, pior = 0, volta = 0;
+      n3ds_set_clock_at(n, 0, true, h0 / 1000);
+      for (int f = 0; f < 3600; f++) { /* 60 s de jogo a 4x: 15 s no PC */
+        n3ds_clock_sync(n, host);
+        n->now += ARM11_HZ / 60;
+        int64_t c = n3ds_clock_now(n);
+        if (f % 4 == 3) host += 1000 / 60 + (f % 12 == 3 ? 0 : 1);
+        if (c < prev) volta++;
+        prev = c;
+        if (f > 60 && llabs(c - host) > pior) pior = llabs(c - host);
+      }
+      CHECK(pior < 300 && !volta, "relógio a 4x: segue a hora do PC (diferença máxima %lld ms) e nunca anda para trás (%lld vezes)", (long long)pior, (long long)volta);
+      host += 600000; /* 10 minutos com o menu aberto */
+      n->now += ARM11_HZ / 4;
+      n3ds_clock_sync(n, host);
+      CHECK(llabs(n3ds_clock_now(n) - host) < 5, "relógio: depois de uma pausa ele pula para a hora do PC");
+      uint32_t sel = sys_rd32(n, 0x1FF81000);
+      for (int f = 0; f < 600; f++) { n->now += ARM11_HZ / 60; if (f % 3) host += 17; else host += 16; n3ds_clock_sync(n, host); }
+      CHECK(sys_rd32(n, 0x1FF81000) - sel <= 2 && llabs(n3ds_clock_now(n) - host) < 60, "relógio a 1x: anda sozinho, sem correção a cada quadro");
+      host -= 3600000; /* o relógio do PC foi atrasado em 1 hora */
+      n->now += ARM11_HZ / 4;
+      n3ds_clock_sync(n, host);
+      CHECK(llabs(n3ds_clock_now(n) - host) < 5, "relógio: uma mudança grande no relógio do PC vale na hora");
+      n->now = t0;
+      sys_wr32(n, 0x1FF81000, 1);
+      uint32_t hz = ARM11_HZ, zero = 0; memcpy(n->kmem + 0x1050, &hz, 4); memcpy(n->kmem + 0x1054, &zero, 4);
+    }
     n3ds_set_clock(n, 0, false);
   }
   uint32_t ster[64] = {0x00010082, 32, 0x00050005, (32 << 4) | 0xC, BUF + 0x400};

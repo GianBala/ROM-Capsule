@@ -1,6 +1,6 @@
 # Data e hora
 
-Os jogos de Game Boy Color, Game Boy Advance e Nintendo DS leem um relógio. O primeiro Game Boy (Red, Blue, Yellow) não tem relógio, e o item
+Os jogos de Game Boy Color, Game Boy Advance, Nintendo DS e Nintendo 3DS leem um relógio. O primeiro Game Boy (Red, Blue, Yellow) não tem relógio, e o item
 "Data e hora" nem aparece no menu desses três. Nos outros, o jogador escolhe entre **seguir o PC** e **fixar um horário** que continua
 andando. Este documento explica o desenho, como cada sistema entrega a hora ao jogo e os defeitos que já apareceram.
 
@@ -35,6 +35,7 @@ com o horário ("Acerta o dia da semana e a hora do jogo", "O jogo passa a mostr
 | GBA (Ruby, Sapphire, Emerald) | mostra "chip menos deslocamento", com o deslocamento guardado no save | faz o chip dizer "horário do console mais o deslocamento" |
 | GBA (FireRed, LeafGreen) | nada | o item aparece como "(sem relógio)" |
 | DS | lê o relógio virtual pelo RTC do NitroSDK | entrega a data e a hora do console pelo RTC |
+| 3DS | soma ao horário da página compartilhada o tempo passado em ticks do processador | escreve a hora local nessa página e a corrige quatro vezes por segundo de jogo |
 
 O ponto comum: **o relógio que o jogo mostra não é o do chip, e sim uma conta que o próprio jogo faz.** Entregar a hora do PC ao chip não
 basta; o motor precisa fazer o resultado da conta do jogo bater com o horário escolhido. A primeira versão do menu não fazia isso e foi o
@@ -110,6 +111,17 @@ O motor ignora escritas na data e hora (o relógio é o do console); só trata a
 
 Verificado em jogo apenas no Diamond (os outros oito usam o mesmo código e passam nos mesmos testes). A hora do dia no DS foi inferida da
 mesma leitura de 7 bytes (a data apareceu correta); não foi conferida visualmente em outro ponto do jogo.
+
+## Nintendo 3DS: a página compartilhada (`systems/3ds/src/sys.c`)
+
+O console guarda em `0x1FF81000` duas cópias do relógio (em `+0x20` e `+0x40`; o bit 0 do contador em `+0` diz qual vale): os milissegundos desde 1900, o tick do processador em que foram escritos e quantos
+ticks valem um segundo. O jogo soma ao horário os ticks passados. **O console não tem fuso: o valor é a hora local.**
+
+- **O defeito (23/12/2026):** com "Igual ao PC" o motor escrevia a hora UTC, então no Brasil o jogo mostrava 3 horas a mais. Agora escreve a hora local do computador, com o fuso e o horário de verão.
+- **O turbo e o menu:** como o jogo conta ticks, a 4x o relógio adiantava 3 segundos por segundo, e com o menu aberto parava. `n3ds_clock_sync` compara as duas horas a cada quarto de segundo de jogo. Atrasado,
+  o relógio pula para a hora certa; adiantado, **nunca volta** (o jogo pode comparar duas leituras): os ticks passam a valer menos até a hora do computador alcançá-lo. Só uma diferença de mais de 10 s
+  (alguém mudou o relógio do PC) vale na hora. A cópia nova é escrita na que o jogo não está lendo.
+- Sem janela (`--headless`) não há correção: o relógio anda só com o jogo, para a execução se repetir igual.
 
 ## Defeitos e lições (resumo)
 

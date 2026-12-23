@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/time.h>
 #include <time.h>
 
 #include "frontend.h"
@@ -426,6 +427,12 @@ static void circle_pad(Buttons kb_and_pad, int16_t *cx, int16_t *cy) {
 static const Pace *g_pace;
 static void breathe(void) { if (!pace_resize_short(g_pace)) pump_tick(); }
 
+static int64_t wall_ms(void) {
+  struct timeval tv;
+  gettimeofday(&tv, NULL);
+  return (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
+}
+
 static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int max_frames, const char *config_arg) {
   SDL_setenv("SDL_VIDEO_WAYLAND_WMCLASS", GAME_ID, 0);
   SDL_setenv("SDL_VIDEO_X11_WMCLASS", GAME_ID, 0);
@@ -587,6 +594,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
     turbo_on = turbo_update(cfg.turbo_toggle, kb_turbo || pad_turbo, &turbo_was_down, turbo_on);
     double spd = speed_factor(&cfg, turbo_on);
 
+    n3ds_clock_sync(n, wall_ms());
     n3ds_run_frame(n);
     static int16_t snd[2 * 2048];
     int snd_n = n3ds_take_audio(n, snd, 2048);

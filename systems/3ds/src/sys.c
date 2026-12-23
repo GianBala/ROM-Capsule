@@ -57,7 +57,7 @@ void n3ds_map_kernel_pages(N3DS *n) {
                                                       {0x44, 0x06400000}, {0x48, 0x02000000}, {0x60, 0x023A0000}, {0x64, 2}, {0x68, 0xF450}};
   for (size_t i = 0; i < sizeof cfg / sizeof cfg[0]; i++) sys_wr32(n, VA_CONFIG + cfg[i].off, cfg[i].val);
   sys_wr32(n, VA_SHARED + 0x00, 1); sys_wr32(n, VA_SHARED + 0x04, 1);
-  sys_wr32(n, VA_SHARED + 0x50, ARM11_HZ); sys_wr32(n, VA_SHARED + 0x58, 0);
+  sys_wr32(n, VA_SHARED + 0x58, 0);
   sys_wr32(n, VA_SHARED + 0x60, 0x7CBD2F34); sys_wr32(n, VA_SHARED + 0x64, 0x0203DAC2); sys_wr32(n, VA_SHARED + 0x84, 0x00011700);
   n3ds_set_clock(n, n->clock_offset, n->clock_set);
 }
@@ -118,17 +118,67 @@ void n3ds_set_parallel(N3DS *n, void (*pf)(void (*fn)(void *, int), void *ctx, i
   n->nthreads = nthreads > 8 ? 8 : nthreads;
 }
 
-/* a data e a hora do console vivem na página compartilhada: milissegundos desde 1900-01-01 (+0x40), o tick do ARM11 em que foram escritos (+0x48) e o
- * ganho do relógio (+0x50); o jogo soma o tempo decorrido em ticks a esse valor. O deslocamento do menu (--clock) entra em segundos sobre a hora do PC. */
+/* A data e a hora do console vivem na página compartilhada, em duas cópias (+0x20 e +0x40) que o contador em +0 escolhe pelo bit 0: milissegundos desde 1900-01-01, o tick do ARM11 em
+ * que foram escritos (+8) e quantos ticks valem um segundo (+0x10). O jogo soma o tempo decorrido em ticks a esse valor. O console guarda a hora local, sem fuso. */
+#define MS_1900 2208988800000ll
+static uint8_t *clock_slot(const N3DS *n, uint32_t *sel) {
+  uint8_t *p = n->kmem + 0x1000;
+  memcpy(sel, p, 4);
+  return p + 0x20 + (*sel & 1) * 0x20;
+}
+
+static int64_t clock_zone(const N3DS *n, int64_t host_now) {
+  long off = 0;
+  if (n->clock_set) return n->clock_offset;
+  return pn_gmtoff((time_t)host_now, &off) ? off : 0;
+}
+
 void n3ds_set_clock_at(N3DS *n, int64_t offset, bool set, int64_t host_now) {
   n->clock_offset = offset; n->clock_set = set;
+  n->clk_host = 0;
   if (!n->kmem) return;
-  uint64_t ms = (uint64_t)((host_now + (set ? offset : 0)) * 1000) + 2208988800000ull, tick = n->now;
-  memcpy(n->kmem + 0x1000 + 0x40, &ms, 8); memcpy(n->kmem + 0x1000 + 0x48, &tick, 8);
+  uint32_t sel;
+  uint8_t *p = clock_slot(n, &sel);
+  uint64_t ms = (uint64_t)((host_now + clock_zone(n, host_now)) * 1000 + MS_1900), tick = n->now, hz = ARM11_HZ;
+  memcpy(p, &ms, 8); memcpy(p + 8, &tick, 8); memcpy(p + 16, &hz, 8);
 }
 
 void n3ds_set_clock(N3DS *n, int64_t offset, bool set) { n3ds_set_clock_at(n, offset, set, (int64_t)time(NULL)); }
 
+int64_t n3ds_clock_now(const N3DS *n) {
+  uint32_t sel;
+  const uint8_t *p = clock_slot(n, &sel);
+  uint64_t ms, tick, hz;
+  memcpy(&ms, p, 8); memcpy(&tick, p + 8, 8); memcpy(&hz, p + 16, 8);
+  return (int64_t)ms - MS_1900 + (int64_t)((double)(n->now - tick) * 1000.0 / (double)(hz ? hz : ARM11_HZ));
+}
+
+/* O relógio do jogo anda em ticks do console: a 4x ele adiantaria 3 s por segundo, e com o menu aberto pararia. Atrasado, ele pula para a hora certa. Adiantado, nunca volta (o jogo pode
+ * comparar duas leituras): o valor segue de onde está e os ticks passam a valer menos, até a hora do PC o alcançar. A cópia nova é a que o jogo não está lendo. */
+void n3ds_clock_sync(N3DS *n, int64_t host_ms) {
+  enum { EVERY = ARM11_HZ / 4, TOL_MS = 40, HARD_MS = 10000, SLOW_MAX = 7 };
+  if (!n->kmem) return;
+  if (n->clk_host && n->now - n->clk_tick < EVERY) return;
+  int64_t want = host_ms + clock_zone(n, host_ms / 1000) * 1000, have = n3ds_clock_now(n), e = want - have;
+  double span = (double)(n->now - n->clk_tick) * 1000.0 / ARM11_HZ, real = (double)(host_ms - n->clk_host);
+  bool first = !n->clk_host;
+  n->clk_tick = n->now; n->clk_host = host_ms;
+  uint32_t sel;
+  uint8_t *p = clock_slot(n, &sel);
+  uint64_t old, hz = ARM11_HZ, tick = n->now, ms;
+  memcpy(&old, p + 16, 8);
+  if (e > -TOL_MS && e < TOL_MS && old == hz) return;
+  if (e >= 0 || e < -HARD_MS) ms = (uint64_t)(want + MS_1900);
+  else { /* rate: quanto do tempo do jogo conta como tempo de relógio até a próxima vez */
+    double rate = (first || span <= 0 ? 1.0 : real / span) + (double)e / 250.0;
+    ms = (uint64_t)(have + MS_1900);
+    hz = (uint64_t)(ARM11_HZ / (rate < 1.0 / SLOW_MAX ? 1.0 / SLOW_MAX : rate > 1.0 ? 1.0 : rate));
+  }
+  p = n->kmem + 0x1000 + 0x20 + (~sel & 1) * 0x20;
+  memcpy(p, &ms, 8); memcpy(p + 8, &tick, 8); memcpy(p + 16, &hz, 8); memset(p + 24, 0, 8);
+  sel++;
+  memcpy(n->kmem + 0x1000, &sel, 4);
+}
 
 void mem_watch_apply(N3DS *n);
 void n3ds_run_frame(N3DS *n) {

@@ -264,6 +264,7 @@ struct N3DS {
   int16_t circle_x, circle_y;
   int64_t clock_offset;          /* o relógio do console: segundos somados ao do PC quando clock_set */
   bool clock_set;
+  uint64_t clk_tick; int64_t clk_host; /* o último n3ds_clock_sync: o tick do console e o instante do PC (ms; 0 = nenhum) */
   bool touch_down;
   int touch_x, touch_y;
 
@@ -386,5 +387,7 @@ void dsp_aac_request(N3DS *n, const uint8_t req[32], uint8_t resp[32]);
 void n3ds_set_parallel(N3DS *n, void (*pf)(void (*fn)(void *, int), void *ctx, int count), int nthreads);
 void n3ds_set_input(N3DS *n, uint32_t keys, int cx, int cy, bool touch, int tx, int ty); /* botões, círculo analógico (-156 a 156) e toque (0-319, 0-239) */
 void n3ds_set_clock_at(N3DS *n, int64_t offset, bool set, int64_t host_now); /* igual, com o instante do PC dado: quem calculou `offset` a partir dele usa o mesmo instante e o segundo não pode virar no meio */
-void n3ds_set_clock(N3DS *n, int64_t offset, bool set);   /* o relógio do console: o do PC ou o tempo real mais `offset` segundos */
+void n3ds_set_clock(N3DS *n, int64_t offset, bool set);   /* o relógio do console: a hora local do PC ou o tempo real (UTC) mais `offset` segundos */
+void n3ds_clock_sync(N3DS *n, int64_t host_ms);           /* a cada quadro, com janela: mantém o relógio do jogo no do PC quando o jogo não anda no tempo real (turbo, menu aberto); host_ms: ms desde 1970, UTC */
+int64_t n3ds_clock_now(const N3DS *n);                    /* a hora que o jogo lê agora, em ms desde 1970 (sem fuso) */
 int n3ds_take_audio(N3DS *n, int16_t *out, int max_frames); /* quadros estéreo de som gerados desde a última chamada (0 enquanto o DSP não gera som) */

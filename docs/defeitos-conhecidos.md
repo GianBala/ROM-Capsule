@@ -148,17 +148,16 @@ nome; os novos têm IDs próprios. **Em 20/10 quase todos foram feitos**: o esta
 - **Fuzz do relógio e das configurações:** 50.000 casos por sistema (200.000) passam sob ASan/UBSan; ele não cobre os carregadores de ROM e de save.
 - O compilador também aponta, com `-fanalyzer`, avisos de ponteiros nulos possíveis em alocações: sete no relatório e oito na minha execução (GCC 13.3, `-O1`), todos em `gba/bios.c` (não são defeitos independentes).
 
-## Nintendo 3DS (3/11/2026)
+## Nintendo 3DS (23/12/2026)
 
-O motor do 3DS é o mais novo e o menos verificado; a lista completa do que falta está em [sistemas/nintendo-3ds-pendencias.md](sistemas/nintendo-3ds-pendencias.md). Defeitos **abertos**:
+O motor do 3DS é o mais novo; a lista do que falta verificar está em [sistemas/nintendo-3ds-pendencias.md](sistemas/nintendo-3ds-pendencias.md). Defeitos **abertos**:
 
-- **A abertura do X e do Y para** depois de "We live together with these Pokémon…" (reproduzido por roteiro, até 7.200 quadros); a causa não foi achada (o som, o relógio e a fome de threads foram descartados).
-- **Omega Ruby e Alpha Sapphire:** a cena 3D de cima (o Birch no palco) fica preta; o comportamento depende dos segundos do relógio.
-- **Sun, Moon, Ultra Sun e Ultra Moon:** a janela do modelo 3D (o visor de modelo do jogo) fica cinza; o jogo não desenha nada fora do alvo principal. Não é o rasterizador.
-- **Música muda:** o decodificador de AAC devolve silêncio (só o protocolo está feito).
-- **Desempenho:** o X anda a ~25 quadros/s com o pool de threads e a 9 com uma thread; o gargalo é o pipeline de fragmentos (70%) e o ganho das threads bate com a lei de Amdahl.
-- **Y2R: a rotação é aceita e guardada, mas não aplicada:** a conversão nunca gira a imagem.
+- **Y2R: a rotação é aceita e guardada, mas não aplicada:** a conversão nunca gira a imagem (nenhum dos 8 jogos a pediu até onde se jogou).
 - **`SETEND BE` é ignorado:** a flag E do cpsr liga, mas leituras e escritas seguem little-endian (nenhum jogo deveria usar dados em big-endian).
+- **Caracteres que só existem na fonte do sistema** saem em branco: a fonte é parte do firmware e não vem nas ROMs.
+
+Os defeitos que estavam abertos em 3/11/2026 foram corrigidos: a abertura do X e do Y parava (agendador), as cenas 3D do Omega Ruby e do Alpha Sapphire saíam pretas, a janela do modelo 3D dos jogos da
+geração 7 ficava cinza, a música do X e do Y era muda (faltava o AAC) e nenhum jogo rodava em tempo real. A história de cada um está em [sistemas/nintendo-3ds-historico.md](sistemas/nintendo-3ds-historico.md).
 
 Defeitos **corrigidos** em 3/11/2026 (todos com teste e mutação): o sentido do culling de faces estava ao contrário (todo modelo 3D com culling sumia); o DSP lia os campos de 32 bits sem trocar as
 metades de 16 bits (os buffers de som reais eram descartados), tinha o estado de buffer diferente do console e o ciclo das duas regiões errado; o **cache de blocos de textura corrompia o heap** em textura
@@ -166,9 +165,8 @@ com largura ou altura que não é múltipla de 8; laços e IFs aninhados do shad
 e infinito, o deslocamento da unidade de mídia vindo da imagem, **contagens de tabela do CRO sem validar** (uma contagem de milhões de entradas prendia o `LoadCRO`), o **deslocamento dos dados do CRO
 dando a volta em 32 bits** (a cópia lia fora do buffer) o **`DisplayTransfer` com largura ou altura que não é múltipla de 8** em imagem em blocos (escrevia além do buffer) a **máscara de escrita do estêncil**, que era ignorada (o estêncil era sempre gravado inteiro), o **buffer de cor RGB8**, que não era tratado (lido e gravado como 16 bits), e a **profundidade D16**, em que o valor lido replicava os bits e o do fragmento não (um empate virava "menor"), o **pixel sobre uma aresta compartilhada**, contado nos dois triângulos (a diagonal de um quadrado era misturada duas vezes), e o **recorte "só fora"**, que era ignorado.
 
-Verificação com sanitizadores: o **UBSan** (modo armadilha, porque o GCC do MinGW-w64 não traz a biblioteca; `systems/3ds/scripts/ubsan.sh`) passa no `engine_test`, nas 8 ROMs (2.000 a 2.500 quadros) e em
-campanhas de fuzz (30 mil listas de comandos da GPU, 16.500 imagens de contêiner, 120 mil comandos IPC, 23 mil módulos CRO e 23 mil filas de comandos GX). **ASan e TSan não foram rodados** (sem biblioteca no MinGW-w64): leitura fora de limites e corrida
-entre as threads de rasterização **não estão verificadas**.
+Verificação com sanitizadores: ASan, UBSan, LeakSanitizer e TSan (com a rasterização em threads de verdade) passam no `engine_test` no Linux, e o UBSan em modo armadilha no Windows, também em campanhas de fuzz
+(listas de comandos da GPU, contêineres, comandos IPC, módulos CRO e filas GX). Os números de cada rodada estão em [sistemas/nintendo-3ds.md](sistemas/nintendo-3ds.md#testes-e-como-rodar).
 
 ## Quinta revisão, no Windows (11/11/2026)
 

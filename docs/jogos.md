@@ -31,13 +31,12 @@ sistema ([sistemas/](sistemas/)). Esta página reúne a identidade, o que o cart
 Os campos `ID`, `DIR` e `APPIMAGE` existem desde as primeiras versões e **não podem mudar** sem quebrar saves e atalhos (regras em
 [construcao-e-empacotamento.md](construcao-e-empacotamento.md#o-arquivo-gameconf)).
 
-## Os jogos de 3DS (em construção)
+## Os jogos de 3DS
 
-Os 8 jogos de 3DS (X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun e Ultra Moon) têm a pasta, o `game.conf`, o ícone e a ROM conferida (`SYSTEM=3ds`) e,
-desde 29/10/2026, **abrem no motor, passam da seleção de idioma, gravam o save e chegam à primeira cena, mas nenhum passa dela** (e a música sai muda: falta o
-decodificador de AAC). **Ainda não há AppImage deles; o `.exe` do Windows existe (`make windows-exes-3ds`, a ROM é lida de dentro do arquivo) e foi testado com o X e o Sun.** As fichas estão na seção "Nintendo 3DS" abaixo; a lista do que falta está em
-[sistemas/nintendo-3ds-pendencias.md](sistemas/nintendo-3ds-pendencias.md), e identidade, tamanhos e o resto em [sistemas/nintendo-3ds.md](sistemas/nintendo-3ds.md#os-jogos).
-As seções de identidade, de ROMs e de critérios valem para os 20 jogos dos outros sistemas; os de 3DS têm a ficha própria abaixo.
+Os 8 jogos de 3DS (X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun e Ultra Moon) têm a pasta, o `game.conf`, o ícone e a ROM conferida (`SYSTEM=3ds`). Desde 23/12/2026 os
+oito são **jogáveis no começo da história**: chegam ao mundo, vencem uma batalha, abrem o menu, salvam e continuam, com imagem e som comparados ao Azahar. O resto da história **não foi
+percorrido**. As fichas estão na seção "Nintendo 3DS" abaixo; o que falta está em [sistemas/nintendo-3ds-pendencias.md](sistemas/nintendo-3ds-pendencias.md), e identidade, tamanhos e o
+resto em [sistemas/nintendo-3ds.md](sistemas/nintendo-3ds.md#os-jogos). A tabela de recursos e os critérios das próximas seções valem para os 20 jogos dos outros sistemas; os de 3DS têm a ficha própria.
 
 ## As ROMs usadas
 
@@ -66,6 +65,14 @@ As ROMs são do usuário e não fazem parte do projeto. As somas SHA-1 abaixo id
 | Pokémon White | `Pokemon - White Version.nds` | 256 MiB | `bc696a0dfb448c7b3a8a206f0f8214411a039208` |
 | Pokémon Black 2 | `Pokemon - Black Version 2.nds` | 512 MiB | `e51e6dfb8678a3d19dcd2a10691b96a569ca0abb` |
 | Pokémon White 2 | `Pokemon - White Version 2.nds` | 512 MiB | `b5d7490be7b415b8f1e672a53e978a9cc667e56a` |
+| Pokémon X | `Pokemon X (USA).3ds` | 2 GiB | `20b7278f10a32ab440b4dff1d382a1401590aceb` |
+| Pokémon Y | `Pokemon Y (USA).3ds` | 2 GiB | `d41e08f879c741c1866eb33447c6a8d4e9b1a1f5` |
+| Pokémon Omega Ruby | `Pokemon Omega Ruby (USA).3ds` | 2 GiB | `d8f31e313bbe2503a0d02c3cf5e5ad37afe8505e` |
+| Pokémon Alpha Sapphire | `Pokemon Alpha Sapphire (USA).3ds` | 2 GiB | `ecee5558f2365f11f6f12ba37508f793c78ca011` |
+| Pokémon Sun | `Pokemon Sun (USA) (En,Ja,Fr,De,Es,It,Zh,Ko).3ds` | 4 GiB | `ee95c40e484c4ad51fee190abe11a5b6b55365e0` |
+| Pokémon Moon | `Pokemon Moon (USA) (En,Ja,Fr,De,Es,It,Zh,Ko).3ds` | 4 GiB | `deb6831605df5ccad1a6c7fe910d779ea508e5c1` |
+| Pokémon Ultra Sun | `Pokemon Ultra Sun (USA) (En,Ja,Fr,De,Es,It,Zh,Ko).3ds` | 4 GiB | `51957bc32b3e96bda2197496bf0b462dc3da0130` |
+| Pokémon Ultra Moon | `Pokemon Ultra Moon (USA) (En,Ja,Fr,De,Es,It,Zh,Ko).3ds` | 4 GiB | `f974b991347c2fae5836a88a82c7fcbb9aac9e80` |
 
 ## O que cada jogo tem
 
@@ -194,46 +201,33 @@ geração pelo Download Play) funcionam entre janelas e foram conferidos pelos b
 ### Nintendo 3DS
 
 Os oito usam o mesmo motor (HLE do Horizon, ARM11 em interpretador, PICA200 em software e DSP em alto nível; veja [sistemas/nintendo-3ds.md](sistemas/nintendo-3ds.md)). A referência
-para comparar é o Azahar 2126.2, **que ainda não foi usada para comparar imagem nem som**: tudo abaixo é o que se viu no próprio motor, em modo sem janela, com capturas conferidas a olho.
-Vale para os oito: abrem a ROM descriptografada, passam da seleção de idioma, gravam o save e entram na primeira cena; `--lang` muda o idioma do console (conferido no X: com `fr` as falas saem
-em francês; no Sun, com `fr`, `ja`, `ko`, `zh` e `tw` a conversa com o Professor Kukui sai em francês, japonês, coreano e chinês simplificado e tradicional; em japonês também no Moon, no Ultra Sun e no Ultra Moon); **sem música** (o AAC devolve silêncio); **não verificado**: criar personagem, entrar no mundo, andar, batalhar, salvar e continuar de verdade.
+para comparar é o Azahar 2126.2: nada foi medido num console de verdade. Vale para os oito: só abrem a ROM **descriptografada**; `--lang` muda o idioma do console (conferido no X em francês; no
+Sun em francês, japonês, coreano e chinês simplificado e tradicional; em japonês também no Moon, no Ultra Sun e no Ultra Moon); não há conexão entre janelas, câmera, microfone nem 3D estereoscópico.
 
-### Painel de status do 3DS (5/11/2026)
+### Painel de status do 3DS (23/12/2026)
 
-Cada célula diz o que se **viu em captura do próprio motor** (sem janela, conferida a olho; não há comparação com o Azahar). ✔ visto; ◐ visto só em parte; ✖ defeito conhecido; — não alcançado,
-portanto **não verificado**. Os hashes de 3 capturas por jogo estão em `docs/referencia/SHA256SUMS-3ds` (`systems/3ds/scripts/capturas.sh` confere).
+✔ visto no motor, jogando a partir de um jogo novo. Os hashes de 3 capturas por jogo estão em `docs/referencia/SHA256SUMS-3ds` (`systems/3ds/scripts/capturas.sh` confere).
 
-| Jogo | Abre e chega ao idioma | Abertura e título | Nome do jogador | Andar pelo mundo | Batalha | Menu do jogo | Salvar e continuar de verdade |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| X | ✔ | ◐ para depois de "We live together…"; fundo do título preto | — | — | — | — | — |
-| Y | ✔ | ◐ como o X (não conferido à parte) | — | — | — | — | — |
-| Omega Ruby | ✔ | ◐ caixa de diálogo e logo; cena 3D preta | — | — | — | — | — |
-| Alpha Sapphire | ✔ | ◐ como o Omega Ruby | — | — | — | — | — |
-| Sun | ✔ | ✔ cena do Professor Kukui | ✔ teclado na tela de baixo | — | — | — | — |
-| Moon | ✔ | ✔ como o Sun | ✔ como o Sun | — | — | — | — |
-| Ultra Sun | ✔ | ✔ como o Sun | ✔ como o Sun | — | — | — | — |
-| Ultra Moon | ✔ | ✔ como o Sun | ✔ como o Sun | — | — | — | — |
+| Jogo | Abertura, título e nome | Andar pelo mundo | Batalha vencida | Menu do jogo | Salvar e Continuar | Imagem × Azahar (mundo) | Menu × Azahar (tela de baixo: % iguais / % a até 8 níveis) | Som × Azahar (correlação) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| X | ✔ | ✔ | ✔ | ✔ | ✔ | embaixo 95,4% dos pixels iguais e 100% a até 1 nível; em cima 35% iguais (a sombra das nuvens anda) | 97 / 99 | 1,000 |
+| Y | ✔ | ✔ | ✔ | ✔ | ✔ | como o X | 97 / 99 | 1,000 |
+| Omega Ruby | ✔ | ✔ | ✔ | ✔ | ✔ | em cima 91,4% iguais | 98 / 100 | 1,000 |
+| Alpha Sapphire | ✔ | ✔ | ✔ | ✔ | ✔ | em cima 93,6% iguais | 98 / 100 | 1,000 |
+| Sun | ✔ | ✔ | ✔ | ✔ | ✔ | embaixo 100% iguais; em cima 59 a 70% iguais e 96,5 a 98% a até 8 níveis | 69 / 98 | 0,993 |
+| Moon | ✔ | ✔ | ✔ | ✔ | ✔ | como o Sun | 99 / 100 | 0,993 |
+| Ultra Sun | ✔ | ✔ | ✔ | ✔ | ✔ | como o Sun | 100 / 100 | 0,998 |
+| Ultra Moon | ✔ | ✔ | ✔ | ✔ | ✔ | como o Sun | 100 / 100 | 0,999 |
 
-Vale para todas as linhas: o motor grava o arquivo de save (a gravação atômica e a trava foram testadas), mas **gravar dentro do jogo e escolher "Continuar" não foi alcançado em nenhum**;
-a música sai muda (o AAC devolve silêncio); a janela do modelo 3D do Sun, Moon, Ultra Sun e Ultra Moon sai cinza; e o X anda a ~25 quadros/s (com o pool de threads), abaixo do tempo real.
-O Sun foi conferido até a pergunta da foto do Passaporte de Treinador; o Moon, o Ultra Sun e o Ultra Moon, até o nome do jogador.
+Como ler: a imagem é a de um ponto parado do mundo, com o mesmo save e o mesmo relógio nos dois; o que sobra de diferença em cima é a fase das animações (nuvens, grama, água) e pontos isolados.
+O som é a mediana da correlação em janelas curtas, no mesmo ponto; por faixa de frequência a diferença fica em cerca de 0,5 dB, com duas exceções: os agudos do X e do Y (−3,5 dB acima de 10 kHz,
+porque usamos a interpolação do firmware e essa versão do Azahar, a linear) e o canal direito do Ultra Sun entre 1,6 e 3,2 kHz (−2,35 dB, não investigado).
 
-**Pokémon X.** O jogo de referência do 3DS no projeto (o motor foi desenvolvido com ele).
-- Verificado: a abertura com a bola de Poké, o chão em grade e as falas "Welcome to the world of Pokémon!", "I am Augustine Sycamore…", a pintura emoldurada e "We live together with these
-  Pokémon…" (o roteiro `3ds/roteiros/X/abertura.txt` chega a 4 de 5 passos, com os mesmos quadros por passo em duas execuções); a tela de título com o vídeo na tela de baixo.
-- **Defeito conhecido:** a abertura **para** depois de "We live together…" e não mostra mais caixa de texto (testado até 7.200 quadros); a causa não foi achada (o som foi descartado). O fundo
-  verde-água do título sai preto.
-- Não verificado: o que vem depois da abertura; se o Professor Sycamore deveria aparecer na abertura (as peças com iluminação sem fragmentos parecem escondidas pelo próprio jogo).
+A primeira tela (a escolha do idioma, comparada no X, no Omega Ruby, no Sun e no Ultra Sun) e o menu também batem: a diferença que sobra é a fase do que se mexe (o cursor que pisca, o fundo que
+pulsa ou ondula, como no Sun). No Ultra Sun, um encontro no mato com os mesmos comandos deu o mesmo Pokémon nos dois, com a tela de baixo da batalha idêntica, fora o botão que pulsa.
 
-**Pokémon Y.** Mesmo comportamento do X (mesmo motor de jogo): chega à mesma abertura e para no mesmo ponto. Não verificado separadamente além disso.
-
-**Pokémon Omega Ruby, Alpha Sapphire.** Mesmo comportamento entre si.
-- Verificado: a caixa de diálogo da apresentação ("And this... is what we call a POKéMON"); depois do shader de geometria o logo da abertura e a bola de Poké são desenhados.
-- **Defeito conhecido:** a cena 3D de cima (Birch no palco) fica preta. O comportamento depende dos segundos do relógio (sem `--clock` cada execução pode seguir um caminho diferente).
-
-**Pokémon Sun, Moon, Ultra Sun, Ultra Moon.** Os quatro se comportam do mesmo jeito.
-- Verificado: a cena do Professor Kukui até o nome do jogador (teclado na tela de baixo); no Sun também a pergunta da foto do Passaporte de Treinador (nos outros três não foi conferida).
-- **Defeito conhecido:** a janela do modelo 3D (o visor de modelo do jogo) fica **cinza**: o jogo não chega a desenhar nada fora do alvo principal. Causa não achada; não é o rasterizador.
+**Não verificado em nenhum dos oito:** a história depois da primeira batalha e do primeiro save, as Mega Evoluções, os Z-Moves, o Pokémon-Amie e o Refresh e o vídeo de créditos. A imagem das batalhas dos outros
+sete e a das introduções foram vistas só no nosso motor, sem comparar com o Azahar.
 
 ## Critérios aplicados a todo jogo
 

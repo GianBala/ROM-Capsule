@@ -11,7 +11,7 @@ critérios usados em cada decisão, como compilar, empacotar e testar, e o que a
 | compilar, abrir um jogo ou gerar o AppImage | [construcao-e-empacotamento.md](construcao-e-empacotamento.md) |
 | usar o launcher (transforma a sua ROM num executável independente por jogo) e saber o que ele grava no disco | [launcher.md](launcher.md) |
 | saber como o código está dividido e por quê | [arquitetura.md](arquitetura.md) |
-| ver os 20 jogos, com ROM, save, relógio e o que foi verificado em cada um | [jogos.md](jogos.md) |
+| ver os 28 jogos, com ROM, save, relógio e o que foi verificado em cada um | [jogos.md](jogos.md) |
 | saber os critérios usados para criar cada motor, cada jogo e cada recurso | [criterios-de-criacao.md](criterios-de-criacao.md) |
 | ver o catálogo de requisitos com identificadores | [requisitos.md](requisitos.md) |
 | mexer num emulador | [sistemas/](sistemas/) e [manutencao.md](manutencao.md) |
@@ -29,7 +29,7 @@ critérios usados em cada decisão, como compilar, empacotar e testar, e o que a
 | retomar o trabalho de conformidade com as referências (metodologia, ambiente, parâmetros, decisões e roteiro para uma quinta revisão) | [guia-revisao-de-conformidade.md](guia-revisao-de-conformidade.md) |
 | ligar a temporização do barramento do DS (`POKE_DS_TIMING=1`) e saber o que ela mede | [temporizacao-do-ds.md](temporizacao-do-ds.md) |
 | saber o resultado da quinta revisão, no Windows: linha de base refeita, suíte e mutação no Windows, sanitizadores, fuzz de ROM e o que não foi verificado (11/11/2026) | [conformidade-2026-11-11.md](conformidade-2026-11-11.md) |
-| ver o estado do motor do Nintendo 3DS (em construção: CPU, kernel e leitor da ROM prontos; sem GPU, som nem janela) | [sistemas/nintendo-3ds.md](sistemas/nintendo-3ds.md) |
+| ver o estado do motor do Nintendo 3DS (os 8 jogos rodam em tempo real; o que foi e o que não foi verificado) | [sistemas/nintendo-3ds.md](sistemas/nintendo-3ds.md) |
 
 ## Índice dos documentos
 
@@ -39,7 +39,7 @@ critérios usados em cada decisão, como compilar, empacotar e testar, e o que a
 - [decisoes.md](decisoes.md): registro das decisões, com a alternativa descartada e o motivo.
 
 **Jogos e emuladores**
-- [jogos.md](jogos.md): tabela dos 20 jogos e a ficha de cada um (identidade, cartucho, save, relógio, conexão, verificação, lacunas).
+- [jogos.md](jogos.md): tabela dos 28 jogos e a ficha de cada um (identidade, cartucho, save, relógio, conexão, verificação, lacunas).
 - [sistemas/game-boy.md](sistemas/game-boy.md): Red e Blue.
 - [sistemas/game-boy-color.md](sistemas/game-boy-color.md): Gold, Silver, Crystal e Yellow.
 - [sistemas/game-boy-advance.md](sistemas/game-boy-advance.md): FireRed, LeafGreen, Ruby, Sapphire e Emerald.

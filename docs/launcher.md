@@ -8,7 +8,7 @@ O launcher é o programa com janela que transforma a sua ROM num executável ind
 ## Como usar
 
 1. Escolha o jogo na lista (agrupada por geração; um ponto colorido mostra o estado: cinza ainda sem build, verde pronto, âmbar
-   desatualizado, vermelho com erro). Os jogos de 3DS aparecem como "Em breve".
+   desatualizado, vermelho com erro).
 2. **Passo 1, a ROM:** escolha o arquivo ou arraste-o para a janela. O launcher lê o cabeçalho e confere o jogo, o tamanho e o SHA-1: uma cópia
    verificada é aceita, outra região ou revisão é aceita com aviso, e uma ROM de outro jogo, danificada ou compactada é recusada.
 3. **Passo 2, onde guardar:** o caminho padrão ou uma pasta sua (a pasta é conferida: permissão, espaço livre, caminho curto, aviso para
@@ -56,7 +56,7 @@ chama. A ferramenta `pkn-pack` (`make -C launcher all`) faz o mesmo na linha de 
 ## Compilar e testar
 
 ```sh
-make -j6 stubs-windows        # (ou stubs-linux) os motores dos 20 jogos
+make -j6 stubs-windows        # (ou stubs-linux) os motores dos 28 jogos
 make launcher-windows         # build/launcher/RomCapsuleLauncher.exe
 make launcher-appimage        # no contêiner de launcher/docker
 make launcher-test            # o núcleo

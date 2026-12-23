@@ -90,7 +90,7 @@ another window is refused with a message that explains how to use another profil
 | Game Boy Color | Gold, Silver, Crystal | `systems/gbc` | playable |
 | Game Boy Advance | FireRed, LeafGreen, Ruby, Sapphire, Emerald | `systems/gba` | playable |
 | Nintendo DS | Diamond, Pearl, Platinum, HeartGold, SoulSilver, Black, White, Black 2, White 2 | `systems/nds` | playable |
-| Nintendo 3DS | X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun, Ultra Moon | `systems/3ds` | **in progress**: the 8 games reach the language selection, draw both screens, take input and save; 3D scenes are not finished, it builds only on Windows and the launcher does not offer it yet |
+| Nintendo 3DS | X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun, Ultra Moon | `systems/3ds` | playable, and the newest engine: each game was taken from the opening to the overworld, saved and continued, but no story was played to the end ([what was checked, game by game](docs/jogos.md#painel-de-status-do-3ds-23122026), in Portuguese) |
 
 Every playable game has: keyboard and controller with remapping, an in-game menu (Esc), turbo and slow motion, volume, four
 profiles per game with a save lock, a configurable clock (in the games that have one) and a windowless mode for testing. Game Boy,
@@ -162,7 +162,7 @@ Tests (none of them needs a commercial ROM):
 
 ```
 games/Pokemon-<Game>/   only what belongs to a game: game.conf and its assets (rom/, build/, dist/ are git-ignored)
-systems/<console>/      one emulation engine per console: gb, gbc, gba, nds, 3ds (in progress)
+systems/<console>/      one emulation engine per console: gb, gbc, gba, nds, 3ds
 common/                 everything that does not depend on the console: window, input, menu, settings, clock, link, packaging
 launcher/               the launcher: C core, Dear ImGui interface, tests, packaging
 docs/                   the documentation (in Portuguese for now)
@@ -198,7 +198,8 @@ asks for:
 - Windows 10 (1803 or newer) and 11, and Linux, on x86-64. No macOS.
 - Playing between windows (link cable, DS wireless and infrared) works only between windows on the same computer: no LAN, no internet.
 - No online services: Wi-Fi Connection (GTS, online battles, Global Link), the Pokéwalker and real wireless networks are not simulated.
-- The 3DS games are not playable yet.
+- 3DS: the ROM must be a decrypted `.3ds`/`.cci` image; no stereoscopic 3D, no local wireless between windows, no online services. It is the
+  heaviest engine: it needs a processor with several fast cores (the measurements are in the [3DS page](docs/sistemas/nintendo-3ds.md#tempo-por-quadro), in Portuguese).
 - The executables are not signed, so Windows SmartScreen may warn the first time (**More info** → **Run anyway**). On Linux, make the
   AppImage executable; if it does not start (some distributions lack FUSE), run it with `--appimage-extract-and-run`.
 

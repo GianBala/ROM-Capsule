@@ -33,7 +33,7 @@ Todos a partir da raiz do projeto. `GAME` é o nome da pasta sem `Pokemon-` (Red
 | `make GAME=Red windows` | monta `games/Pokemon-Red/dist/PokemonRed.exe` (Windows; veja [O executável do Windows](#o-executável-do-windows)) |
 | `make windows-exes` | monta os 20 `.exe` (os de 3DS ficam de fora) |
 | `make windows-exes-3ds` | monta os 8 `.exe` de 3DS, de 1,7 a 3,5 GiB cada (veja [O executável dos jogos de 3DS](#o-executável-dos-jogos-de-3ds)) |
-| `make -j6 stubs-windows` / `stubs-linux` | os motores dos 20 jogos, sem ROM, que o launcher leva dentro |
+| `make -j6 stubs-windows` / `stubs-linux` | os motores dos 28 jogos, sem ROM, que o launcher leva dentro |
 | `make launcher-windows` / `launcher-appimage` | o launcher que se entrega: `build/launcher/RomCapsuleLauncher.exe` e `RomCapsuleLauncher-x86_64.AppImage` (ver [launcher.md](launcher.md)) |
 | `make launcher-test` / `launcher-ui-test` | o núcleo do launcher e a interface dele, sem janela |
 | `make docs-check` | links, âncoras e tabelas da documentação |

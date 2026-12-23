@@ -190,6 +190,16 @@ static void tempos_report(const N3DS *n, const double *tf, const double *tg, con
   qsort(ord, (size_t)nf, sizeof *ord, cmp_double);
   fprintf(stderr, "[tempos] %d quadros em %.1f s: media %.1f ms (%.1f quadros/s), mediana %.1f, p95 %.1f, p99 %.1f, maximo %.1f\n", nf, sum / 1000.0, sum / nf, 1000.0 * nf / sum,
           percentil(ord, nf, 50), percentil(ord, nf, 95), percentil(ord, nf, 99), ord[nf - 1]);
+  fprintf(stderr, "[tempos] quadros mais lentos:");
+  double teto = 1e30;
+  for (int k = 0; k < 6 && k < nf; k++) { /* os picos: um só quadro muito longo esvazia a fila de som, e a média não mostra */
+    int m = -1;
+    for (int i = 0; i < nf; i++) if (tf[i] < teto && (m < 0 || tf[i] > tf[m])) m = i;
+    if (m < 0) break;
+    teto = tf[m];
+    fprintf(stderr, "%s %d (%.0f ms, GPU %.0f)", k ? "," : "", m + 1, tf[m], tg[m]);
+  }
+  fputc('\n', stderr);
   fprintf(stderr, "[tempos] onde vai o tempo: CPU e servicos %.0f%%, GPU (comandos GX) %.0f%%, DSP %.0f%%\n", 100.0 * (sum - gsum - dsum) / sum, 100.0 * gsum / sum, 100.0 * dsum / sum);
   fprintf(stderr, "[tempos] GPU por comando (ms por quadro): listas %.1f, preenchimentos %.1f, transferencias de exibicao %.1f, copias de textura %.1f, DMA %.1f; %.0f desenhos e %.0f mil fragmentos por quadro (%.0f ns de parede por fragmento)\n",
           n->prof_gx_ns[1] / 1e6 / (nf - tempos_from), n->prof_gx_ns[2] / 1e6 / (nf - tempos_from), n->prof_gx_ns[3] / 1e6 / (nf - tempos_from), n->prof_gx_ns[4] / 1e6 / (nf - tempos_from), n->prof_gx_ns[0] / 1e6 / (nf - tempos_from),
@@ -209,7 +219,79 @@ static void tempos_report(const N3DS *n, const double *tf, const double *tg, con
   free(ord);
 }
 
+/* PN_REMOTO=pasta: o jogo sem janela fica parado à espera de comandos, para avançar numa cena vendo o resultado de cada passo. Quem controla grava PASTA/cmd (de preferência com outro nome
+ * e renomeando) e espera PASTA/feito, que traz o número do quadro. Um comando por linha:
+ *   r N               roda N quadros sem apertar nada
+ *   b A[+B] D [N]     segura os botões por D quadros e roda mais N soltos
+ *   m A P N           aperta o botão por 6 quadros a cada P, durante N quadros
+ *   c X Y D [N]       inclina o círculo analógico (-156 a 156) por D quadros
+ *   t X Y D [N]       toca na tela de baixo
+ *   s ARQ.ppm         grava as duas telas
+ *   d LO HI ARQ       grava a memória do jogo de LO a HI (hexadecimal)
+ *   i                 mostra o que cada thread faz ou espera e os serviços sem implementação
+ *   g 0|1             liga ou desliga o rastro dos serviços (e dos desenhos)
+ *   q                 termina */
+/* tira o som pronto da fila do motor e, com uma gravação aberta, guarda (o que passa do limite se perde) */
+static void wav_pull(N3DS *n) {
+  int16_t tmp[2 * 2048];
+  int k;
+  if (!wav_buf) return;
+  while ((k = n3ds_take_audio(n, tmp, 2048)) > 0) if (wav_n + k < WAV_MAX) { memcpy(wav_buf + 2 * wav_n, tmp, (size_t)k * 4); wav_n += k; }
+}
+
+static void remote_frame(N3DS *n, uint32_t keys, int cx, int cy, bool td, int tx, int ty) {
+  int16_t fora[4096];
+  n3ds_set_input(n, keys, (int16_t)cx, (int16_t)cy, td, tx, ty);
+  n3ds_run_frame(n);
+  wav_pull(n);
+  while (n3ds_take_audio(n, fora, 2048) > 0) {}
+}
+
+static int remote_loop(N3DS *n, const char *dir) {
+  char cmd[600], done[600], line[600];
+  snprintf(cmd, sizeof cmd, "%s/cmd", dir); snprintf(done, sizeof done, "%s/feito", dir);
+  for (bool quit = false; !quit && !n->exited;) {
+    FILE *f = fopen(cmd, "r");
+    if (!f) { SDL_Delay(5); continue; }
+    while (!quit && fgets(line, sizeof line, f)) {
+      char a[400] = "", path[400] = "";
+      int v[4] = {0, 0, 0, 0};
+      unsigned lo, hi;
+      line[strcspn(line, "\r\n")] = 0;
+      if (line[0] == 'q') quit = true;
+      else if (!strcmp(line, "i")) { threads_report(n); svc_miss_report(n, stderr); dsp_report(n, stderr); }
+      else if (sscanf(line, "a %399[^\n]", path) == 1) { /* som: "a ARQUIVO" começa a gravar, "a 0" fecha o arquivo */
+        static char wav_name[400];
+        if (strcmp(path, "0")) { snprintf(wav_name, sizeof wav_name, "%s", path); wav_path = wav_name; wav_n = 0; if (!wav_buf) wav_buf = malloc((size_t)WAV_MAX * 4); }
+        else { wav_write(); free(wav_buf); wav_buf = NULL; }
+      }
+      else if (sscanf(line, "g %d", &v[0]) == 1) n->trace_services = v[0] != 0;
+      else if (sscanf(line, "r %d", &v[0]) == 1) for (int i = 0; i < v[0]; i++) remote_frame(n, 0, 0, 0, false, 0, 0);
+      else if (sscanf(line, "b %399s %d %d", a, &v[0], &v[1]) >= 2) {
+        uint32_t k = 0;
+        for (char *t = strtok(a, "+"); t; t = strtok(NULL, "+")) k |= button_by_name(t);
+        for (int i = 0; i < v[0] + v[1]; i++) remote_frame(n, i < v[0] ? k : 0, 0, 0, false, 0, 0);
+      } else if (sscanf(line, "m %399s %d %d", a, &v[0], &v[1]) == 3 && v[0] > 0) for (int i = 0; i < v[1]; i++) remote_frame(n, i % v[0] < 6 ? button_by_name(a) : 0, 0, 0, false, 0, 0);
+      else if (sscanf(line, "c %d %d %d %d", &v[0], &v[1], &v[2], &v[3]) >= 3) for (int i = 0; i < v[2] + v[3]; i++) remote_frame(n, 0, i < v[2] ? v[0] : 0, i < v[2] ? v[1] : 0, false, 0, 0);
+      else if (sscanf(line, "t %d %d %d %d", &v[0], &v[1], &v[2], &v[3]) >= 3) for (int i = 0; i < v[2] + v[3]; i++) remote_frame(n, 0, 0, 0, i < v[2], v[0], v[1]);
+      else if (sscanf(line, "s %399[^\n]", path) == 1) write_ppm(n, path);
+      else if (sscanf(line, "d %x %x %399[^\n]", &lo, &hi, path) == 3) {
+        FILE *o = fopen(path, "wb");
+        for (uint32_t x = lo; o && x < hi; x += 4) { uint32_t w = sys_rd32(n, x); fwrite(&w, 4, 1, o); }
+        if (o) fclose(o);
+      } else if (line[0]) fprintf(stderr, "[remoto] comando desconhecido: %s\n", line);
+    }
+    fclose(f);
+    remove(cmd);
+    if ((f = fopen(done, "w"))) { fprintf(f, "%llu%s%s\n", (unsigned long long)n->frames, n->exited ? " saiu" : "", n->warn[0] ? " aviso" : ""); fclose(f); }
+  }
+  svc_miss_report(n, stderr);
+  if (n->warn[0]) fprintf(stderr, "%s\n", n->warn);
+  return 0;
+}
+
 static int headless(N3DS *n, int frames, Press *p, int np, Touch *t, int nt, Shot *s, int ns, Script *sc, const char *fail_shot) {
+  if (getenv("PN_REMOTO")) return remote_loop(n, getenv("PN_REMOTO"));
   Buttons keys = 0;
   RotSource rs = {script_rd32, script_screen, script_shot, n};
   int sstate = ROT_RUNNING;
@@ -242,7 +324,7 @@ static int headless(N3DS *n, int frames, Press *p, int np, Touch *t, int nt, Sho
     uint64_t c0 = tf ? sdl_clock_ns() : 0, g0 = n->prof_gpu_ns, d0 = n->prof_dsp_ns;
     n3ds_run_frame(n);
     if (tf) { tf[f] = (double)(sdl_clock_ns() - c0) / 1e6; tg[f] = (double)(n->prof_gpu_ns - g0) / 1e6; tdsp[f] = (double)(n->prof_dsp_ns - d0) / 1e6; nf = f + 1; }
-    if (wav_buf) { int16_t tmp[2 * 2048]; int k; while ((k = n3ds_take_audio(n, tmp, 2048)) > 0) { if (wav_n + k < WAV_MAX) memcpy(wav_buf + 2 * wav_n, tmp, (size_t)k * 4); wav_n += k; } }
+    wav_pull(n);
     for (int i = 0; i < ns; i++) if (f == s[i].frame) write_ppm(n, s[i].path);
   }
   wav_write();

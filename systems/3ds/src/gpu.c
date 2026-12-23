@@ -50,11 +50,10 @@ void gpu_memory_fill(N3DS *n, const uint32_t *w) {
     if (!(ctl & 1) || end <= start || end - start > (32u << 20)) continue;
     int width = (ctl & 0x200) ? 4 : (ctl & 0x100) ? 3 : 2; /* 32, 24 ou 16 bits */
     uint32_t len = end - start;
-    uint8_t *buf = malloc(len);
-    if (!buf) continue;
-    for (uint32_t i = 0; i < len; i++) buf[i] = (uint8_t)(value >> (8 * (i % width)));
-    sys_write(n, start, buf, len);
-    free(buf);
+    uint8_t buf[3 * 4096]; /* um pedaço com um número inteiro de pixels em qualquer das três larguras, repetido até o fim */
+    uint32_t chunk = len < sizeof buf ? len : (uint32_t)sizeof buf;
+    for (uint32_t i = 0; i < chunk; i++) buf[i] = i < (uint32_t)width ? (uint8_t)(value >> (8 * i)) : buf[i - (uint32_t)width];
+    for (uint32_t at = 0; at < len; at += chunk) sys_write(n, start + at, buf, len - at < chunk ? len - at : chunk);
   }
 }
 
@@ -62,14 +61,19 @@ void gpu_display_transfer(N3DS *n, const uint32_t *w) {
   if (n->trace_services && n->gpu) { fprintf(stderr, "[gpu] transferencia: %u fragmentos desde a anterior", *(uint32_t *)((uint8_t *)n->gpu + offsetof(Pica, frags))), fputc(10, stderr); *(uint32_t *)((uint8_t *)n->gpu + offsetof(Pica, frags)) = 0; }
   uint32_t in = w[1], out = w[2], flags = w[5];
   uint32_t iw = w[3] & 0xFFFF, ih = w[3] >> 16, ow = w[4] & 0xFFFF, oh = w[4] >> 16;
-  int flip = flags & 1, out_tiled = (flags >> 1) & 1, raw = (flags >> 3) & 1, ifmt = (flags >> 8) & 7, ofmt = (flags >> 12) & 7, scale = (flags >> 24) & 3;
+  /* bit 1: a entrada está em linhas (sem ele, em blocos 8x8). A saída sai na outra ordem, a menos que o bit 5 peça a mesma da entrada: é assim que o X e o Y copiam a cena para a textura
+   * do fundo na escolha do primeiro Pokémon */
+  int in_tiled = !((flags >> 1) & 1), out_tiled = in_tiled == (int)((flags >> 5) & 1);
+  int flip = flags & 1, raw = (flags >> 3) & 1, ifmt = (flags >> 8) & 7, ofmt = (flags >> 12) & 7, scale = (flags >> 24) & 3;
+  uint32_t full = ow;
   if (!raw) { /* o registrador de dimensão de saída guarda o tamanho antes da redução: a saída real tem a metade em cada eixo reduzido (o X escreve com escala 2 e 128x256 e só reserva a saída de 64x128; sem isso o motor zerava 96 KiB de objetos vizinhos e o jogo parava no quadro 7527) */
     if (scale >= 1) ow >>= 1;
     if (scale >= 2) oh >>= 1;
   }
   if (!iw || !ih || !ow || !oh || iw > 1024 || ih > 1024 || ow > 1024 || oh > 1024 || ifmt > 4 || ofmt > 4) return;
-  if (!raw && (((iw | ih) & 7) || (out_tiled && ((ow | oh) & 7)))) return; /* a imagem em blocos 8x8 só existe com largura e altura múltiplas de 8: sem isso o índice passaria do buffer */
+  if (!raw && ((in_tiled && ((iw | ih) & 7)) || (out_tiled && ((ow | oh) & 7)))) return; /* a imagem em blocos 8x8 só existe com largura e altura múltiplas de 8: sem isso o índice passaria do buffer */
   int ib = fmt_bpp(ifmt), ob = fmt_bpp(ofmt);
+  if (!raw && flip && (flags & 4) && iw > full) out += (iw - full) * (oh - 1) * (uint32_t)ob; /* inverter e recortar ao mesmo tempo desloca a saída no aparelho (medido por outros projetos) */
   uint8_t *src = malloc((size_t)iw * ih * ib), *dst = malloc((size_t)ow * oh * ob);
   if (!src || !dst) { free(src); free(dst); return; }
   sys_read(n, in, src, iw * ih * ib);
@@ -82,6 +86,23 @@ void gpu_display_transfer(N3DS *n, const uint32_t *w) {
     free(src); free(dst);
     return;
   }
+  if (!scale && !flip && in_tiled == out_tiled && ifmt == ofmt && iw == ow) { /* a mesma imagem na mesma ordem */
+    uint32_t len = iw * (oh < ih ? oh : ih) * (uint32_t)ib;
+    sys_write(n, out, src, len);
+    free(src); free(dst);
+    return;
+  }
+  if (!scale && in_tiled && !out_tiled && ifmt == FMT_RGBA8 && ofmt == FMT_RGB8 && ow <= iw && oh <= ih) { /* o caso de toda tela de jogo: blocos RGBA8 para linhas RGB8 */
+    static const uint8_t MX[8] = {0, 1, 4, 5, 16, 17, 20, 21};
+    for (uint32_t y = 0; y < oh; y++) {
+      const uint8_t *s = src + ((size_t)(y >> 3) * (iw >> 3) * 64 + MX[y & 7] * 2u) * 4;
+      uint8_t *d = dst + (size_t)(flip ? oh - 1 - y : y) * ow * 3;
+      for (uint32_t x = 0; x < ow; x++) { const uint8_t *p = s + ((size_t)(x >> 3) * 64 + MX[x & 7]) * 4; d[3 * x] = p[1]; d[3 * x + 1] = p[2]; d[3 * x + 2] = p[3]; }
+    }
+    sys_write(n, out, dst, ow * oh * ob);
+    free(src); free(dst);
+    return;
+  }
   int sx = scale >= 1 ? 2 : 1, sy = scale >= 2 ? 2 : 1; /* a entrada é maior que a saída por esses fatores; os pixels vizinhos são promediados */
   for (uint32_t y = 0; y < oh; y++) {
     for (uint32_t x = 0; x < ow; x++) {
@@ -91,7 +112,7 @@ void gpu_display_transfer(N3DS *n, const uint32_t *w) {
           uint32_t px = x * sx + i, py = y * sy + j;
           if (px >= iw) px = iw - 1;
           if (py >= ih) py = ih - 1;
-          uint32_t c = px_decode(src + (size_t)tiled_index(px, py, iw) * ib, ifmt);
+          uint32_t c = px_decode(src + (in_tiled ? (size_t)tiled_index(px, py, iw) : (size_t)py * iw + px) * ib, ifmt);
           for (int k = 0; k < 4; k++) acc[k] += (c >> (8 * k)) & 255;
         }
       }

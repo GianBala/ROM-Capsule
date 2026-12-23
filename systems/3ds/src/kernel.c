@@ -86,11 +86,10 @@ static void wake(N3DS *n, Thread *t, uint32_t result, int index) {
   (void)n;
 }
 
-/* uma thread que espera pode passar? */
+/* passa uma thread que espera; na espera por todos, quem chama já viu que todos estão prontos */
 static bool try_wait(N3DS *n, Thread *t) {
   if (t->state != TS_WAIT) return false;
   if (t->wait_all) {
-    for (int i = 0; i < t->nwait; i++) if (!obj_ready(t->wait[i], t)) return false;
     for (int i = 0; i < t->nwait; i++) obj_take(t->wait[i], t);
     wake(n, t, RES_OK, 0);
     return true;
@@ -193,8 +192,8 @@ static void mem_protect(N3DS *n, uint32_t va, uint32_t pages, int perm) {
   for (uint32_t i = 0; i < pages; i++) {
     uint32_t pg = (va >> PAGE_BITS) + i;
     uint8_t *h = n->hpg[pg]; /* a página pode estar sem acesso (PROTECT com 0) e ainda assim mapeada: o Omega Ruby protege uma página do heap e depois a devolve */
-    if (n->dpg[pg]) code_drop(n, pg);
     if (!h) continue;
+    if (n->dpg[pg]) code_drop(n, pg);
     n->rpg[pg] = (perm & (PERM_R | PERM_X)) ? h : NULL;
     n->wpg[pg] = (perm & PERM_W) ? h : NULL;
     n->perm[pg] = (uint8_t)(perm | 0x80);
@@ -212,7 +211,7 @@ static uint32_t svc_control_memory(Cpu *c) {
     if (!pages) { c->r[1] = a0; return RES_OK; }
     long first = fcram_alloc_run(n, pages);
     if (first < 0) return RES_OUT_OF_MEMORY;
-    uint32_t va = linear ? VA_LINEAR + (uint32_t)first * PAGE_SIZE : a0;
+    uint32_t va = linear ? n->linear_base + (uint32_t)first * PAGE_SIZE : a0;
     if (!linear && (!va || !range_free(n, va, pages))) { fcram_free_run(n, (uint32_t)first, pages); return RES_INVALID_ADDR_STATE; }
     if (linear && !range_free(n, va, pages)) { fcram_free_run(n, (uint32_t)first, pages); return RES_INVALID_ADDR_STATE; }
     mem_map(n, va, n->fcram + (size_t)first * PAGE_SIZE, pages * PAGE_SIZE, perm ? (int)perm : PERM_R | PERM_W);
@@ -576,8 +575,19 @@ void kernel_svc(Cpu *c, uint32_t num) {
     if (!c->r[1]) res = RES_OUT_OF_MEMORY;
     break;
   }
-  case 0x2A: c->r[1] = c->r[2] = 0; break; /* GetSystemInfo: tipo e parâmetro desconhecidos valem 0 até a fase de serviços */
-  case 0x2B: c->r[1] = c->r[2] = 0; break; /* GetProcessInfo */
+  case 0x2A: { /* GetSystemInfo(tipo, parâmetro): 0 = memória em uso (0 todas as regiões, 1 a do aplicativo), 26 = processos que o kernel abriu sozinho; o resto vale 0 */
+    uint32_t type = c->r[1], param = c->r[2];
+    c->r[1] = type == 0 && param <= 1 ? n->app_region_size - fcram_free_pages(n) * PAGE_SIZE : type == 26 ? 5 : 0;
+    c->r[2] = 0;
+    break;
+  }
+  case 0x2B: { /* GetProcessInfo(processo, tipo): 0 e 2 = memória em uso; 20 = o que somar a um endereço da memória linear para ter o físico (é com isto que o SDK calcula os endereços
+                * que entrega à GPU e ao DSP; respondido com 0, o jogo entregava endereços virtuais, que na faixa 0x18000000 se confundem com a VRAM: no Ultra Sun o quarto perdia móveis e jogador) */
+    uint32_t type = c->r[2];
+    c->r[1] = type == 20 ? PA_FCRAM - n->linear_base : type == 0 || type == 2 ? n->app_region_size - fcram_free_pages(n) * PAGE_SIZE : 0;
+    c->r[2] = 0;
+    break;
+  }
   case 0x28: c->r[0] = (uint32_t)n->now; c->r[1] = (uint32_t)(n->now >> 32); return; /* GetSystemTick */
   case 0x2D: { /* ConnectToPort: r1 = nome do porto */
     char name[12] = {0};

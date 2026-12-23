@@ -139,6 +139,8 @@ bool ncch_parse(N3DS *n, const char *path, uint64_t offset, uint64_t size, char 
   x->sys_mode = e[0x20E] >> 4;
   x->main_prio = e[0x20F];
   x->app_region_size = SYS_MODE_MB[x->sys_mode & 7] << 20;
+  x->kernel_version = 0;
+  for (int i = 0; i < 28; i++) { uint32_t cap = le32(e + 0x370 + 4 * i); if (cap >> 25 == 0x7E) x->kernel_version = (uint16_t)cap; } /* descritores do kernel: 1111110 nos bits altos = a versão mínima */
   for (int i = 0; i < 34; i++) {
     memcpy(x->services[i], e + 0x250 + 8 * i, 8);
     x->services[i][8] = 0;
@@ -162,6 +164,7 @@ bool ncch_parse(N3DS *n, const char *path, uint64_t offset, uint64_t size, char 
     x->romfs_data_off = le32(rh + 0x24);
   }
   n->app_region_size = x->app_region_size;
+  n->linear_base = x->kernel_version >= 0x22C ? VA_LINEAR_NEW : VA_LINEAR;
   return true;
 }
 

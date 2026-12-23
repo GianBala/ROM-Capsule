@@ -25,6 +25,7 @@ static unsigned long long g_ens_w;
 #include "resample.h"
 #include "settings.h"
 #include "view.h"
+#include "winpump.h"
 #include "linuxpack.h"
 #include "winpack.h"
 
@@ -715,6 +716,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
   Pace pace;
   pace_init(&pace, dev, (double)FRAME_CYCLES / ARM9_HZ, 44100, view_refresh_hz(win));
   unsigned long nframes = 0;
+  pump_init(win); /* a janela pode ser arrastada sem parar o jogo (winpump.h) */
   Uint32 started = SDL_GetTicks();
   while (running) {
     warn_message(g->warn);
@@ -732,7 +734,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
       lw_ = ww; lh_ = wh; lww_ = winw; lwh_ = winh;
     }
     SDL_Event e;
-    while (SDL_PollEvent(&e)) {
+    while (pump_poll(&e)) {
       if (e.type == SDL_QUIT) running = false;
       else if (e.type == SDL_CONTROLLERDEVICEADDED) pad_add(e.cdevice.which);
       else if (e.type == SDL_CONTROLLERDEVICEREMOVED) pad_remove(e.cdevice.which);
@@ -793,9 +795,10 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
         bool down = e.type == SDL_KEYDOWN;
         SDL_Scancode k = e.key.keysym.scancode;
         int a = key_action(&cfg, k);
-        if (down && !e.key.repeat && k == SDL_SCANCODE_F11)
+        if (down && !e.key.repeat && k == SDL_SCANCODE_F11) {
+          pump_release(); /* a janela que está sendo arrastada é solta antes de mudar */
           SDL_SetWindowFullscreen(win, (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN_DESKTOP) ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
-        else if (a == ACT_TURBO) kb_turbo = down;
+        } else if (a == ACT_TURBO) kb_turbo = down;
         else if (a >= 0) kb = down ? (kb | ACT_MASK[a]) : (kb & ~ACT_MASK[a]);
       } else if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONUP) {
         pen_event(&pen, &e, &rect.bot, px_per_win_x, px_per_win_y);
@@ -942,6 +945,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
             wl_run * 1000.0 / f / n, wl_wait * 1000.0 / f / n, wl_loops, wl_draw * 1000.0 / f / n, wl_pace * 1000.0 / f / n, wl_hist[0], wl_hist[1], wl_hist[2], wl_hist[3], wl_hist[4], wl_hist[5], wl_hist[6], wl_hist[7]);
   }
 #endif
+  pump_end();
   pads_close();
   if (!g_dead) nds_link_close(g);
   menu_free(&menu);

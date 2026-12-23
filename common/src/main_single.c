@@ -22,6 +22,7 @@ RomRange g_rom_range; /* --rom-offset e --rom-size: a ROM é essa faixa do arqui
 #include "resample.h"
 #include "settings.h"
 #include "view.h"
+#include "winpump.h"
 #include "linuxpack.h"
 #include "winpack.h"
 
@@ -201,6 +202,7 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
   Pace pace;
   pace_init(&pace, dev, M_FRAME_SECONDS, 44100, view_refresh_hz(win));
   unsigned long nframes = 0;
+  pump_init(win); /* a janela pode ser arrastada sem parar o jogo (winpump.h) */
   Uint32 started = SDL_GetTicks();
   while (running) {
     warn_message(g->warn);
@@ -211,7 +213,7 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
     SDL_GetWindowSize(win, &winw, &winh);
     menu_pointer_scale(&menu, winw ? (double)ww / winw : 1.0, winh ? (double)wh / winh : 1.0);
     SDL_Event e;
-    while (SDL_PollEvent(&e)) {
+    while (pump_poll(&e)) {
       if (e.type == SDL_QUIT) running = false;
       else if (e.type == SDL_CONTROLLERDEVICEADDED) pad_add(e.cdevice.which);
       else if (e.type == SDL_CONTROLLERDEVICEREMOVED) pad_remove(e.cdevice.which);
@@ -258,9 +260,10 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
         bool down = e.type == SDL_KEYDOWN;
         SDL_Scancode k = e.key.keysym.scancode;
         int a = key_action(&cfg, k);
-        if (down && !e.key.repeat && k == SDL_SCANCODE_F11)
+        if (down && !e.key.repeat && k == SDL_SCANCODE_F11) {
+          pump_release(); /* a janela que está sendo arrastada é solta antes de mudar */
           SDL_SetWindowFullscreen(win, (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN_DESKTOP) ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
-        else if (a == ACT_TURBO) kb_turbo = down;
+        } else if (a == ACT_TURBO) kb_turbo = down;
         else if (a >= 0) kb = down ? (kb | ACT_MASK[a]) : (kb & ~ACT_MASK[a]);
       }
     }
@@ -323,6 +326,7 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
   pace_stats(&pace, (SDL_GetTicks() - started) / 1000.0, stats, sizeof stats);
   fprintf(stderr, "[%s] %lu frames in %.1f s = %.2f fps; %s\n", SDL_GetCurrentVideoDriver(), nframes, (SDL_GetTicks() - started) / 1000.0,
           nframes * 1000.0 / (SDL_GetTicks() - started + 1), stats);
+  pump_end();
   pads_close();
   if (!g_dead) link_enable(lk, false);
   menu_free(&menu);

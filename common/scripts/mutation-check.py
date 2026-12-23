@@ -7,6 +7,7 @@ em silêncio. O arquivo "src/<x>" vale para systems/<sistema>/src/<x> ou, se nã
 MUT_MAKE_ARGS (opcional) acrescenta argumentos ao make, por exemplo SDL="..." onde não há pkg-config (Windows).
 MUT_UBSAN=1 roda só os mutantes "ubsan-*" (precisam de MUT_MAKE_ARGS com CC=clang e CFLAGS com -fsanitize=undefined -fno-sanitize-recover=undefined).
 As mutações "posix-*" são de código que só existe fora do Windows: lá são puladas (rodam no Linux).
+As mutações "win-*" são de código que só existe no Windows: fora dele são puladas.
 MUT_SHARD=K/N (opcional) roda só as mutações de índice ≡ K (mod N): N processos com K = 0..N-1 cobrem tudo, em paralelo.
 Resultado: "pego" (algum teste falhou ou o build quebrou) ou "ESCAPOU"."""
 import importlib.util, os, re, shlex, shutil, subprocess, sys, tempfile
@@ -76,7 +77,7 @@ for idx, (nome, arq, velho, novo) in enumerate(M):
         continue
     if idx % shard[1] != shard[0]:
         continue
-    if nome.startswith("posix-") and os.name == "nt":
+    if nome.startswith("posix-") and os.name == "nt" or nome.startswith("win-") and os.name != "nt":
         continue
     if nome.startswith("ubsan-") != bool(os.environ.get("MUT_UBSAN")):
         continue # os "ubsan-*" são comportamento indefinido que só o UBSan vê: rodam só com MUT_UBSAN=1 (e um CC com -fsanitize=undefined em MUT_MAKE_ARGS); os outros, só sem ele

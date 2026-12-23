@@ -16,6 +16,7 @@
 #include "script.h"
 #include "settings.h"
 #include "view.h"
+#include "winpump.h"
 #include "linuxpack.h"
 #include "winpack.h"
 
@@ -479,6 +480,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
   Pace pace;
   pace_init(&pace, dev, (double)FRAME_CYCLES / ARM11_HZ, 32728, view_refresh_hz(win));
   unsigned long nframes = 0;
+  pump_init(win); /* a janela pode ser arrastada sem parar o jogo (winpump.h) */
   Uint32 started = SDL_GetTicks();
   while (running && !n->exited) {
     warn_message(n->warn);
@@ -494,7 +496,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
       lw_ = ww; lh_ = wh; lww_ = winw; lwh_ = winh;
     }
     SDL_Event e;
-    while (SDL_PollEvent(&e)) {
+    while (pump_poll(&e)) {
       if (e.type == SDL_QUIT) running = false;
       else if (e.type == SDL_CONTROLLERDEVICEADDED) pad_add(e.cdevice.which);
       else if (e.type == SDL_CONTROLLERDEVICEREMOVED) pad_remove(e.cdevice.which);
@@ -529,9 +531,10 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
         bool down = e.type == SDL_KEYDOWN;
         SDL_Scancode k = e.key.keysym.scancode;
         int a = key_action(&cfg, k);
-        if (down && !e.key.repeat && k == SDL_SCANCODE_F11)
+        if (down && !e.key.repeat && k == SDL_SCANCODE_F11) {
+          pump_release(); /* a janela que está sendo arrastada é solta antes de mudar */
           SDL_SetWindowFullscreen(win, (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN_DESKTOP) ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
-        else if (a == ACT_TURBO) kb_turbo = down;
+        } else if (a == ACT_TURBO) kb_turbo = down;
         else if (a >= 0) kb = down ? (Buttons)(kb | ACT_MASK[a]) : (Buttons)(kb & ~ACT_MASK[a]);
       } else if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONUP) {
         pen_event(&pen, &e, &rect.bot, px_x, px_y);
@@ -602,6 +605,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
   pace_stats(&pace, (SDL_GetTicks() - started) / 1000.0, stats, sizeof stats);
   fprintf(stderr, "[%s] %lu frames in %.1f s = %.2f fps; %s\n", SDL_GetCurrentVideoDriver(), nframes, (SDL_GetTicks() - started) / 1000.0,
           nframes * 1000.0 / (SDL_GetTicks() - started + 1), stats);
+  pump_end();
   pads_close();
   menu_free(&menu);
   if (dev) SDL_CloseAudioDevice(dev);

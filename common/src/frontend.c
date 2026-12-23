@@ -8,6 +8,7 @@
 #include <time.h>
 
 #include "game.h"
+#include "winpump.h"
 
 /* Máscara do aparelho de cada ação remapeável (ACT_TURBO, a última, não é um botão do aparelho). */
 #define ACT_MASK_OF(a, key, name, scan, pad, mask) mask,
@@ -235,6 +236,7 @@ int profile_after_busy(int profile, bool automatic, bool headless) {
 /* Aviso do motor para o usuário (erro ao gravar o save, save de tamanho inesperado...): a mesma frase já foi para o terminal quando o motor a escreveu. */
 void warn_message(char *warn) {
   if (!warn[0]) return;
+  pump_release(); /* com o mouse preso à janela arrastada, a caixa não receberia os cliques */
   SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, GAME_NAME, warn, NULL);
   warn[0] = 0;
 }

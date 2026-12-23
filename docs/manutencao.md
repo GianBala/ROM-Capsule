@@ -12,6 +12,7 @@ pronta e as convenções do código.
 | mudar onde a imagem fica na janela (escala, tela cheia, disposição das duas telas, toque) | `common/src/layout.c` (e `SCR_*` no `machine.h` dos de duas telas) | todos os sistemas |
 | mudar o filtro de ampliação ou o renderizador | `common/src/view.c` | todos os sistemas |
 | mudar o ritmo do jogo, a apresentação no turbo ou o som no turbo | `common/src/pace.c` e `resample.c` | todos os sistemas |
+| mudar como os eventos da janela são lidos (o arrasto no Windows) | `common/src/winpump.c` | todos os sistemas |
 | mudar a janela de Game Boy, Color e GBA | `common/src/main_single.c` | os três sistemas |
 | mudar a janela do DS (duas telas, toque, reinício) | `systems/nds/src/main.c` | os nove jogos de DS |
 | dar um botão novo a um aparelho, ou mudar teclas padrão | `systems/<sistema>/src/machine.h` (tabela `BUTTONS`) | o sistema |

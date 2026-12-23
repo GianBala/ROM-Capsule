@@ -143,6 +143,11 @@ continua direcional).
 - **Quadros que ninguém vê não são compostos** (GBA e DS): o ritmo decide com um quadro de antecedência quais serão apresentados e o motor pula a composição da imagem
   dos outros, guardando só o estado que o desenho deixa. O jogo e a imagem dos quadros mostrados não mudam (`common/scripts/pular-desenho.sh` confere). No DS a captura
   de tela do jogo impede o pulo. O Game Boy e o Color não precisam, e o 3DS não pode.
+- **A janela arrastada não para o jogo (23/12/2026).** No Windows, segurar a barra de título ou a borda, ou abrir o menu do sistema, prende o programa num laço do próprio Windows até soltar;
+  como o jogo roda na mesma thread, ele congelava, e a outra janela de uma conexão parava junto. Agora a leitura de eventos roda numa fiber (`winpump.c`) e devolve a vez ao jogo no meio desse laço.
+  Medido nesta máquina com o mouse de verdade: 60 quadros por segundo no Red, no Crystal, no Emerald, no Platinum e no X durante o arrasto, sem falha de som, e dois Crystal e dois Platinum conectados
+  seguem juntos (antes, 3 s de arrasto somavam 3 s nas duas janelas). O que continua do Windows: **segurar** (não clicar) o botão de fechar, maximizar ou minimizar ainda para o jogo até soltar,
+  e uma tecla **nova** apertada com a janela presa não chega ao jogo (soltar uma já apertada chega).
 - **Sem vsync** (a opção saiu em 7/12/2026: com o som como relógio ela não ajudava, e com o monitor a 60 Hz repetia um quadro de tempos em tempos). Uma linha
   `vsync=` de um arquivo de configurações antigo é ignorada, e `--vsync`/`--no-vsync` deixaram de existir.
 - O áudio é o relógio do jogo: 44100 Hz (32728 Hz no 3DS), estéreo, 16 bits; o laço espera a fila de som baixar para cerca de 3 quadros (uns 50 ms).

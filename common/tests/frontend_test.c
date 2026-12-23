@@ -1,5 +1,5 @@
 /* Testes do frontend comum, sem janela de verdade: onde a imagem fica (layout.c) e onde o toque vale, os filtros de ampliação (view.c), o ritmo do jogo e o som
- * no turbo (pace.c, resample.c), as configurações de imagem (settings.c) e a geometria do menu (menu.c: linhas, rolagem, mouse, repetição).
+ * no turbo (pace.c, resample.c), os eventos com a janela presa pelo Windows (winpump.c), as configurações de imagem (settings.c) e a geometria do menu (menu.c: linhas, rolagem, mouse, repetição).
  * Compila para cada sistema (o machine.h dele dá o tamanho das telas): make test SYS=<sistema> roda este e os outros. */
 #include <SDL.h>
 #include <math.h>
@@ -17,6 +17,7 @@
 #include "settings.h"
 #include "app_version.h"
 #include "view.h"
+#include "winpump.h"
 
 static int fails;
 #define CHECK(cond, msg) do { if (!(cond)) { printf("FALHOU: %s\n", msg); fails++; } else printf("ok: %s\n", msg); } while (0)
@@ -1203,6 +1204,156 @@ static void test_language(void) {
   menu_open(&m);
 }
 
+/* ---- eventos com a janela presa num laço do Windows (winpump.c) ---- */
+#ifdef _WIN32
+#include <SDL_syswm.h>
+/* Uma janela oculta com um tratador que imita o DefWindowProc: MSG_LACO roda um laço de mensagens próprio até WM_CANCELMODE ou o fim do prazo, como o do arrasto. Não mexe no mouse. */
+enum { MSG_LACO = WM_APP + 1, MSG_CHEIO = WM_APP + 2 }; /* MSG_CHEIO: a fila nunca esvazia (WM_MOVING sem parar), como com um mouse muito rápido */
+static struct { WNDPROC sdl; bool turbo, sai, no_quadro, invadiu, cutucou; int entradas; } W;
+static LRESULT CALLBACK laco_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+  if (W.no_quadro) W.invadiu = true;
+  if (m == WM_CANCELMODE) { W.sai = true; return 0; }
+  if (m == WM_MOUSEMOVE && (w & MK_LBUTTON)) W.cutucou = true;
+  if (m == WM_NCLBUTTONDOWN) { PostMessageW(h, MSG_LACO, 60, 0); return 0; } /* o de verdade começaria um arrasto */
+  if (m != MSG_LACO && m != MSG_CHEIO) return CallWindowProcW(W.sdl, h, m, w, l);
+  W.entradas++; W.sai = false;
+  SendMessageW(h, WM_ENTERSIZEMOVE, 0, 0);
+  DWORD t0 = GetTickCount();
+  while (!W.sai && GetTickCount() - t0 < (DWORD)w) {
+    MSG g;
+    RECT r = {0, 0, 10, 10};
+    if (m == MSG_CHEIO) { SendMessageW(h, WM_MOVING, 0, (LPARAM)&r); continue; }
+    if (GetMessageW(&g, NULL, 0, 0) > 0) { TranslateMessage(&g); DispatchMessageW(&g); }
+  }
+  SendMessageW(h, WM_EXITSIZEMOVE, 0, 0);
+  return 0;
+}
+/* roda "quadros" de 5 ms (W.turbo: sem espera nenhuma) por `ms`, colhendo os eventos como o laço do jogo; conta os quadros com a janela presa e a maior distância entre dois */
+typedef struct { int quadros, presos, gap, down, up, joy; } Rodada;
+static Rodada roda(int ms, SDL_Joystick *joy) {
+  Rodada r = {0};
+  Uint32 t0 = SDL_GetTicks(), ant = t0;
+  while (SDL_GetTicks() - t0 < (Uint32)ms) {
+    SDL_Event e;
+    while (pump_poll(&e)) {
+      if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_RIGHT) r.down++;
+      if (e.type == SDL_KEYUP && e.key.keysym.scancode == SDL_SCANCODE_RIGHT) r.up++;
+      if (e.type == SDL_JOYBUTTONDOWN && pump_held()) r.joy++;
+    }
+    W.no_quadro = true;
+    Uint32 agora = SDL_GetTicks();
+    if ((int)(agora - ant) > r.gap) r.gap = (int)(agora - ant);
+    ant = agora;
+    r.quadros++;
+    if (pump_held()) r.presos++;
+    if (joy && r.presos == 3) SDL_JoystickSetVirtualButton(joy, 0, 1);
+    if (!W.turbo) SDL_Delay(5);
+    W.no_quadro = false;
+  }
+  return r;
+}
+static void test_pump(void) {
+  puts("== eventos com a janela presa num laço do Windows");
+  SDL_Quit();
+  SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
+  SDL_Event e;
+  SDL_Init(SDL_INIT_VIDEO);
+  SDL_Window *win = SDL_CreateWindow("t", 0, 0, 64, 64, SDL_WINDOW_HIDDEN);
+  CHECK(!pump_init(win) && pump_poll(&e) >= 0 && !pump_held(), "sem uma janela do Windows, pump_init recusa e os eventos seguem pela SDL");
+  pump_release(); pump_end();
+  SDL_Quit();
+  SDL_setenv("SDL_VIDEODRIVER", "windows", 1);
+  SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+  if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK) != 0 || !(win = SDL_CreateWindow("t", 0, 0, 64, 64, SDL_WINDOW_HIDDEN))) { printf("pulado: sem área de trabalho (%s)\n", SDL_GetError()); return; }
+  SDL_SysWMinfo info;
+  SDL_VERSION(&info.version);
+  SDL_GetWindowWMInfo(win, &info);
+  HWND h = info.info.win.window;
+  int vj = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 2, 4, 0);
+  SDL_Joystick *joy = vj >= 0 ? SDL_JoystickOpen(vj) : NULL;
+  W.sdl = (WNDPROC)SetWindowLongPtrW(h, GWLP_WNDPROC, (LONG_PTR)laco_proc);
+  CHECK(pump_init(win), "pump_init aceita a janela");
+  CHECK(!pump_init(win), "e não se instala duas vezes");
+  roda(30, NULL);
+  LPARAM dir = 1 | (LPARAM)0x4D << 16 | 1 << 24; /* seta para a direita */
+
+  PostMessageW(h, WM_KEYDOWN, VK_RIGHT, dir);
+  Rodada r = roda(60, NULL);
+  CHECK(r.down == 1 && r.up == 0 && r.presos == 0, "fora do laço a tecla chega uma vez, ninguém a solta e nada fica preso");
+
+  PostMessageW(h, MSG_LACO, 400, 0);
+  r = roda(500, joy);
+  printf("   laço de 400 ms: %d quadros, %d com a janela presa, maior intervalo %d ms\n", r.quadros, r.presos, r.gap);
+  CHECK(W.entradas == 1 && r.presos >= 12 && r.gap < 100, "o jogo segue rodando dentro do laço, sem parada longa");
+  CHECK(r.up == 1, "a tecla que o laço engoliu solta é solta para o jogo, uma vez só");
+  CHECK(!joy || r.joy == 1, "o botão do controle chega com a janela presa");
+  CHECK(!pump_held() && r.quadros > r.presos, "quando o laço acaba, tudo volta ao normal");
+
+  W.entradas = 1;
+  for (int i = 0; i < 3; i++) { /* o limite é apertado (a volta pelo laço dura uns 3 ms): uma máquina ocupada tem outra chance */
+    PostMessageW(h, MSG_CHEIO, 300, 0);
+    r = roda(400, NULL);
+    if (r.gap < 28) break;
+  }
+  printf("   laço de 300 ms sem folga na fila: %d com a janela presa, maior intervalo %d ms\n", r.presos, r.gap);
+  CHECK(W.entradas >= 2 && r.presos >= 10 && r.gap < 28, "um mouse que não deixa a fila esvaziar também não para o jogo");
+
+  W.turbo = true;
+  PostMessageW(h, MSG_LACO, 200, 0);
+  r = roda(250, NULL);
+  W.turbo = false;
+  CHECK(r.presos > 200, "no turbo, a janela presa não limita a velocidade: ninguém espera pelo temporizador");
+
+  W.cutucou = false; W.entradas = 0;
+  PostMessageW(h, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+  roda(120, NULL);
+  CHECK(W.cutucou && W.entradas == 1, "segurar a barra de título encerra a espera de meio segundo do Windows");
+  W.cutucou = false;
+  PostMessageW(h, WM_NCLBUTTONDOWN, HTCLOSE, 0);
+  roda(120, NULL);
+  CHECK(!W.cutucou, "o clique no botão de fechar fica como o Windows o faz");
+
+  PostMessageW(h, MSG_LACO, 5000, 0);
+  roda(60, NULL);
+  bool preso = pump_held();
+  for (Uint32 t = SDL_GetTicks(); SDL_GetTicks() - t < 60;) { MSG g; if (PeekMessageW(&g, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&g); } /* uma caixa de mensagem aberta pelo jogo */
+  CHECK(preso && pump_held(), "outro laço, aberto pelo jogo, não troca a vez");
+  Uint32 t0 = SDL_GetTicks();
+  pump_release();
+  CHECK(!pump_held() && SDL_GetTicks() - t0 < 500, "pump_release solta a janela na hora");
+  pump_release();
+  r = roda(60, NULL);
+  CHECK(r.presos == 0 && r.quadros > 3, "depois de soltar, o jogo segue");
+  CHECK(!W.invadiu, "nenhuma mensagem da janela é tratada no meio de um quadro");
+
+  PostMessageW(h, MSG_LACO, 5000, 0);
+  roda(60, NULL);
+  preso = pump_held();
+  pump_end();
+  CHECK(preso && !pump_held() && (WNDPROC)GetWindowLongPtrW(h, GWLP_WNDPROC) == laco_proc, "pump_end no meio do laço o encerra e devolve a janela à SDL");
+  PostMessageW(h, WM_KEYDOWN, VK_RIGHT, dir);
+  r = roda(40, NULL);
+  CHECK(r.down == 1, "depois de pump_end os eventos seguem pela SDL");
+  CHECK(pump_init(win), "e dá para instalar de novo");
+  pump_end();
+  if (joy) SDL_JoystickClose(joy);
+  SetWindowLongPtrW(h, GWLP_WNDPROC, (LONG_PTR)W.sdl);
+  SDL_DestroyWindow(win);
+}
+#else
+static void test_pump(void) {
+  puts("== eventos: fora do Windows, os da SDL");
+  SDL_Event e, k = {.type = SDL_USEREVENT};
+  SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
+  SDL_PushEvent(&k);
+  bool veio = false;
+  CHECK(pump_init(NULL), "pump_init não tem o que instalar");
+  while (pump_poll(&e)) veio |= e.type == SDL_USEREVENT;
+  pump_release(); pump_end();
+  CHECK(veio && !pump_held(), "pump_poll entrega os eventos");
+}
+#endif
+
 int main(int argc, char **argv) {
   (void)argc; (void)argv;
   SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
@@ -1221,6 +1372,7 @@ int main(int argc, char **argv) {
   test_settings();
   test_menu();
   test_language();
+  test_pump(); /* o último: troca o driver de vídeo */
   SDL_Quit();
   if (fails) { printf("\n%d verificações falharam\n", fails); return 1; }
   puts("\ntodos os testes passaram");

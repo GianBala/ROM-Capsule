@@ -73,7 +73,7 @@ double pace_speed(const Pace *p) {
   return p->acc_n * p->frame_s / p->acc_work;
 }
 
-/* Mede o trabalho do quadro que acabou de rodar: do fim da espera anterior até agora. Pausas longas (arrastar a janela, outro programa) não contam. */
+/* Mede o trabalho do quadro que acabou de rodar: do fim da espera anterior até agora. Pausas longas (outro programa, o computador suspenso) não contam. */
 static void measure_work(Pace *p) {
   Uint64 now = SDL_GetPerformanceCounter();
   if (p->t_after) {

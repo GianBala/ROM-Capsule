@@ -1,4 +1,5 @@
 #include "pace.h"
+#include "winpump.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -43,8 +44,8 @@ void pace_window(Pace *p, int w, int h) {
   p->win_h = h;
 }
 
-static bool resize_skip(const Pace *p, double spd) {
-  if (spd != 1.0 || !p->dev || p->skipped || !p->resized) return false;
+bool pace_resize_short(const Pace *p) {
+  if (!p->dev || !p->resized) return false;
   if (SDL_GetPerformanceCounter() - p->resized >= p->freq * RESIZE_MS / 1000) return false;
   return SDL_GetQueuedAudioSize(p->dev) < (Uint32)(4 * p->unit * 3 / 2);
 }
@@ -52,7 +53,7 @@ static bool resize_skip(const Pace *p, double spd) {
 bool pace_present_due(Pace *p, double spd) {
   p->frames++;
   if (p->sched_on && !p->drawn) return false;
-  p->skipped = resize_skip(p, spd);
+  p->skipped = spd == 1.0 && !p->skipped && pace_resize_short(p);
   if (p->skipped) return false;
   Uint64 now = SDL_GetPerformanceCounter();
   if (spd != 1.0 && !p->sched_on && (now - p->last_present) < (Uint64)(0.9 / p->present_hz * p->freq)) return false; /* sem pace_draw_next, pelo tempo */
@@ -77,7 +78,7 @@ bool pace_draw_next(Pace *p, double spd, bool *depois) {
 static void sleep_frame(Pace *p, double spd) {
   p->next += (Uint64)(p->frame_s / spd * p->freq);
   Uint64 now = SDL_GetPerformanceCounter();
-  if (p->next > now) SDL_Delay((Uint32)((p->next - now) * 1000 / p->freq));
+  if (p->next > now) pump_wait((Uint32)((p->next - now) * 1000 / p->freq));
   else p->next = now;
 }
 
@@ -162,7 +163,7 @@ static void deliver(Pace *p, const Settings *cfg, double spd, const int16_t *buf
   /* o áudio é o relógio: espera a fila baixar para ~3 quadros de som normais (uns 50 ms), ou 7 com o motor no limite */
   Uint32 limit = eff >= 1 ? 40 : 40 + (Uint32)(2000.0 / (60.0 * eff)), t0 = SDL_GetTicks();
   Uint32 target = (Uint32)(4 * fmax((double)alvo_quadros * p->unit, (double)alvo_quadros * p->unit / eff));
-  while (SDL_GetQueuedAudioSize(p->dev) > target && SDL_GetTicks() - t0 < limit) SDL_Delay(1);
+  while (SDL_GetQueuedAudioSize(p->dev) > target && SDL_GetTicks() - t0 < limit) pump_wait(1);
   p->prev_spd = spd;
 }
 

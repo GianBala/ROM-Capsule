@@ -38,6 +38,8 @@ void pace_init(Pace *p, SDL_AudioDeviceID dev, double frame_s, int rate, double 
 void pace_reset(Pace *p);
 /* O tamanho da área de desenho, a cada volta do laço: enquanto ele muda (a borda sendo puxada), pace_present_due protege o som. */
 void pace_window(Pace *p, int w, int h);
+/* A janela está mudando de tamanho e o som está quase acabando? Cada tamanho novo custa 1 a 2 ms, além da superfície: o meio do quadro fica para o motor. */
+bool pace_resize_short(const Pace *p);
 /* O quadro que acabou de rodar deve ser apresentado? Em 1x sempre (o ritmo é o do som), menos enquanto a janela muda de tamanho
  * com o som quase acabando: aí um quadro fica sem aparecer, e nunca dois seguidos. Fora de 1x,
  * só quando passou o tempo de um quadro do monitor, para o turbo não desenhar mais do que o monitor mostra. */

@@ -141,6 +141,7 @@ void n3ds_run_frame(N3DS *n) {
     kernel_run(n, slice);
     n->audio_next -= slice;
     left -= slice;
+    if (n->breathe) n->breathe();
     if (!n->audio_next) {
       uint64_t t0 = n->clock_ns ? n->clock_ns() : 0;
       dsp_tick(n);

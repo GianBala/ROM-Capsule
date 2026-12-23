@@ -827,7 +827,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
       draw_screens(&view, tex, g, &cfg, &rect);
       menu_draw(ren, &menu, &cfg, pad_count() > 0, ww, wh);
       SDL_RenderPresent(ren);
-      SDL_Delay(16);
+      pump_wait(16);
       continue;
     }
 
@@ -884,6 +884,8 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
     Uint64 wl_d = WL_NOW();
 #endif
     if (pace_present_due(&pace, spd)) {
+      SDL_GetRendererOutputSize(ren, &ww, &wh); /* a janela presa ao mouse pode ter mudado de tamanho depois da leitura de eventos (winpump.h) */
+      rect = layout_compute(cfg.layout, g_group_n ? SCALE_FILL : cfg.scale, cfg.swap, ww, wh);
       draw_screens(&view, tex, g, &cfg, &rect);
       pen_marker_draw(ren, &rect.bot, &pen);
       if (spd != 1.0 && menu_ok) {

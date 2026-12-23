@@ -5129,16 +5129,21 @@ static void test_fuzz_gx(void) {
 /* o laço do quadro (sem processo carregado: só o tempo anda), as esperas de vários objetos e os comandos de sistema que só os jogos exercitavam */
 static uint64_t g_relogio;
 static uint64_t relogio_falso(void) { return g_relogio += 1000; }
+static int g_respiros;
+static void respiro(void) { g_respiros++; }
 static void test_quadro(void) {
   N3DS *n = &g_n;
   CHECK(n3ds_init(n), "init");
   n->clock_ns = relogio_falso;
+  n->breathe = respiro;
   uint64_t t0 = n->now, p0 = n->prof_dsp_ns;
   for (int i = 0; i < 40; i++) n3ds_run_frame(n);
   uint64_t cyc = 40ull * FRAME_CYCLES, tk = cyc / AUDIO_TICK_CYCLES;
   CHECK(n->frames == 40 && n->now - t0 == cyc, "quadro: 40 quadros avançam %llu ciclos (%llu)", (unsigned long long)cyc, (unsigned long long)(n->now - t0));
   CHECK(n->prof_dsp_ns - p0 == tk * 1000 && n->audio_next == AUDIO_TICK_CYCLES - cyc % AUDIO_TICK_CYCLES, "quadro: o som anda a cada 160 amostras, sem perder a sobra entre quadros (%llu de %llu)", (unsigned long long)(n->prof_dsp_ns - p0) / 1000, (unsigned long long)tk);
+  CHECK(g_respiros >= 40 * 3 && g_respiros <= 40 * 5, "quadro: a janela tem a vez de 3 a 5 vezes por quadro (%d em 40)", g_respiros);
   n->clock_ns = NULL;
+  n->breathe = NULL;
   n3ds_set_keys(n, 5);
   CHECK(n->buttons == 5, "quadro: os botões soltos do roteiro");
 

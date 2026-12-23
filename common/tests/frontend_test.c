@@ -21,6 +21,7 @@
 
 static int fails;
 #define CHECK(cond, msg) do { if (!(cond)) { printf("FALHOU: %s\n", msg); fails++; } else printf("ok: %s\n", msg); } while (0)
+#define CHECKF(cond, ...) do { char m_[300]; snprintf(m_, sizeof m_, __VA_ARGS__); CHECK(cond, m_); } while (0) /* a mensagem mostra o que foi medido */
 
 static const int WIN[][2] = {{160, 144}, {320, 288}, {400, 360}, {640, 576}, {720, 480}, {800, 600}, {1024, 768}, {1280, 720}, {1366, 768}, {1920, 1080},
                              {2560, 1080}, {2560, 1440}, {3440, 1440}, {3840, 2160}, {700, 1400}, {1080, 1920}};
@@ -1216,17 +1217,18 @@ static void test_pace_resize(void) {
   pace_init(&p, dev, 0.010, 44100, 60.0); /* 441 quadros de som por quadro: o limite é de 661 (1,5 quadro) */
   SDL_ClearQueuedAudio(dev);
   pace_window(&p, 640, 480);
-  CHECK(pace_present_due(&p, 1.0) && pace_present_due(&p, 1.0), "o primeiro tamanho da janela não é uma mudança: tudo é apresentado, mesmo sem som na fila");
+  CHECK(!pace_resize_short(&p) && pace_present_due(&p, 1.0) && pace_present_due(&p, 1.0), "o primeiro tamanho da janela não é uma mudança: tudo é apresentado, mesmo sem som na fila");
   pace_window(&p, 640, 480);
   CHECK(pace_present_due(&p, 1.0) && pace_present_due(&p, 1.0), "o mesmo tamanho também não");
   pace_window(&p, 641, 480);
   bool alterna = true;
   for (int i = 0; i < 6; i++) alterna &= pace_present_due(&p, 1.0) == (i % 2 == 1);
   CHECK(alterna && p.presented == 7, "mudando de largura e sem som na fila, um quadro sim e outro não, e nunca dois seguidos sem aparecer");
+  CHECK(pace_resize_short(&p), "...e o meio do quadro fica para o motor");
   SDL_QueueAudio(dev, som, 660 * 4);
   CHECK(!pace_present_due(&p, 1.0) && pace_present_due(&p, 1.0), "com pouco menos de 1,5 quadro de som na fila, ainda pula");
   SDL_QueueAudio(dev, som, 2 * 4);
-  CHECK(pace_present_due(&p, 1.0) && pace_present_due(&p, 1.0), "com 1,5 quadro ou mais, não");
+  CHECK(!pace_resize_short(&p) && pace_present_due(&p, 1.0) && pace_present_due(&p, 1.0), "com 1,5 quadro ou mais, não");
   SDL_ClearQueuedAudio(dev);
   p.last_present = 0;
   CHECK(pace_present_due(&p, 4.0), "no turbo a regra não vale (a apresentação já segue o monitor)");
@@ -1244,21 +1246,34 @@ static void test_pace_resize(void) {
 #ifdef _WIN32
 #include <SDL_syswm.h>
 /* Uma janela oculta com um tratador que imita o DefWindowProc: MSG_LACO roda um laço de mensagens próprio até WM_CANCELMODE ou o fim do prazo, como o do arrasto. Não mexe no mouse. */
-enum { MSG_LACO = WM_APP + 1, MSG_CHEIO = WM_APP + 2 }; /* MSG_CHEIO: a fila nunca esvazia (WM_MOVING sem parar), como com um mouse muito rápido */
-static struct { WNDPROC sdl; bool turbo, sai, no_quadro, invadiu, cutucou; int entradas; } W;
+enum { MSG_LACO = WM_APP + 1, MSG_CHEIO = WM_APP + 2, MSG_ANDA = WM_APP + 3 }; /* MSG_CHEIO: a fila nunca esvazia, como com um mouse muito rápido; MSG_ANDA: o mouse se moveu */
+static struct { WNDPROC sdl; bool turbo, sai, no_quadro, invadiu, cutucou; int entradas, botoes, x; } W;
+/* o que o Windows faz a cada movimento do mouse no arrasto: avisa e só depois move a janela */
+static void anda(HWND h) {
+  RECT r = {++W.x, 0, W.x + 64, 64};
+  SendMessageW(h, WM_MOVING, 0, (LPARAM)&r);
+  SetWindowPos(h, NULL, W.x, 0, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+static int onde(HWND h) { RECT r; GetWindowRect(h, &r); return (int)r.left; }
 static LRESULT CALLBACK laco_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
   if (W.no_quadro) W.invadiu = true;
   if (m == WM_CANCELMODE) { W.sai = true; return 0; }
   if (m == WM_MOUSEMOVE && (w & MK_LBUTTON)) W.cutucou = true;
+  if (m == WM_NCRBUTTONDOWN || (m == WM_NCLBUTTONDOWN && w == HTCLOSE)) { /* o dos botões da janela: só tira da fila as mensagens do mouse */
+    MSG g;
+    for (DWORD t0 = GetTickCount(); GetTickCount() - t0 < 80; Sleep(1)) PeekMessageW(&g, NULL, WM_MOUSEFIRST, WM_MOUSELAST, PM_REMOVE);
+    W.botoes++;
+    return 0;
+  }
   if (m == WM_NCLBUTTONDOWN) { PostMessageW(h, MSG_LACO, 60, 0); return 0; } /* o de verdade começaria um arrasto */
+  if (m == MSG_ANDA) { anda(h); return 0; }
   if (m != MSG_LACO && m != MSG_CHEIO) return CallWindowProcW(W.sdl, h, m, w, l);
   W.entradas++; W.sai = false;
   SendMessageW(h, WM_ENTERSIZEMOVE, 0, 0);
   DWORD t0 = GetTickCount();
   while (!W.sai && GetTickCount() - t0 < (DWORD)w) {
     MSG g;
-    RECT r = {0, 0, 10, 10};
-    if (m == MSG_CHEIO) { SendMessageW(h, WM_MOVING, 0, (LPARAM)&r); continue; }
+    if (m == MSG_CHEIO) { anda(h); continue; }
     if (GetMessageW(&g, NULL, 0, 0) > 0) { TranslateMessage(&g); DispatchMessageW(&g); }
   }
   SendMessageW(h, WM_EXITSIZEMOVE, 0, 0);
@@ -1326,7 +1341,7 @@ static void test_pump(void) {
   CHECK(!pump_held() && r.quadros > r.presos, "quando o laço acaba, tudo volta ao normal");
 
   W.entradas = 1;
-  for (int i = 0; i < 3; i++) { /* o limite é apertado (a volta pelo laço dura uns 3 ms): uma máquina ocupada tem outra chance */
+  for (int i = 0; i < 3; i++) { /* o limite é apertado: uma máquina ocupada tem outra chance */
     PostMessageW(h, MSG_CHEIO, 300, 0);
     r = roda(400, NULL);
     if (r.gap < 28) break;
@@ -1335,10 +1350,61 @@ static void test_pump(void) {
   CHECK(W.entradas >= 2 && r.presos >= 10 && r.gap < 28, "um mouse que não deixa a fila esvaziar também não para o jogo");
 
   W.turbo = true;
-  PostMessageW(h, MSG_LACO, 200, 0);
-  r = roda(250, NULL);
+  for (int i = 0; i < 3; i++) {
+    PostMessageW(h, MSG_LACO, 200, 0);
+    r = roda(250, NULL);
+    if (r.presos > 1000) break;
+  }
   W.turbo = false;
-  CHECK(r.presos > 200, "no turbo, a janela presa não limita a velocidade: ninguém espera pelo temporizador");
+  printf("   no turbo: %d quadros com a janela presa em 200 ms, maior intervalo %d ms\n", r.presos, r.gap);
+  CHECK(r.presos > 1000, "no turbo, a janela presa não limita a velocidade: ninguém espera pelo temporizador");
+
+  /* a janela acompanha o mouse entre duas leituras de eventos: nas esperas e no meio do quadro */
+  Uint32 t0 = SDL_GetTicks();
+  pump_wait(20);
+  CHECK(SDL_GetTicks() - t0 >= 18, "com a janela solta, pump_wait é só uma espera");
+  PostMessageW(h, MSG_LACO, 5000, 0);
+  roda(40, NULL);
+  int x0 = onde(h), junto = 0;
+  t0 = SDL_GetTicks();
+  for (int i = 1; i <= 10; i++) { PostMessageW(h, MSG_ANDA, 0, 0); pump_wait(5); junto += onde(h) == x0 + i; }
+  Uint32 dt = SDL_GetTicks() - t0;
+  t0 = SDL_GetTicks();
+  for (int i = 0; i < 10; i++) SDL_Delay(5);
+  Uint32 ref = SDL_GetTicks() - t0; /* num programa sem janela visível o Windows 11 arredonda cada espera para uns 15 ms */
+  printf("   10 esperas de 5 ms com a janela andando: %u ms (SDL_Delay: %u ms)\n", dt, ref);
+  CHECK(pump_held() && junto == 10, "durante a espera a janela anda, uma vez por movimento do mouse");
+  CHECK(dt >= 45 && dt < ref + 40, "...e a espera dura o que se pediu");
+  x0 = onde(h); junto = 0;
+  for (int i = 1; i <= 10; i++) { PostMessageW(h, MSG_ANDA, 0, 0); SDL_Delay(2); pump_tick(); junto += onde(h) == x0 + i; }
+  CHECK(junto == 10, "no meio do quadro (pump_tick) também, e já está no lugar novo quando a vez volta");
+  pump_wait(5);
+  Uint32 demora = 99;
+  for (int i = 0; i < 5 && demora > 1; i++) { /* 40 ms de chamadas seguidas: a mais demorada */
+    demora = 0;
+    for (Uint32 ini = SDL_GetTicks(), a = ini, b; a - ini < 40; a = b) { pump_tick(); b = SDL_GetTicks(); if (b - a > demora) demora = b - a; }
+  }
+  CHECK(demora <= 1, "sem movimento, pump_tick não dá a vez a ninguém");
+  Settings cfg;
+  settings_defaults(&cfg);
+  Pace p;
+  pace_init(&p, 0, 0.010, 44100, 60.0);
+  x0 = onde(h);
+  PostMessageW(h, MSG_ANDA, 0, 0);
+  pace_audio(&p, &cfg, 1.0, NULL, 0);
+  CHECK(onde(h) == x0 + 1, "a espera do ritmo sem som deixa a janela andar");
+  SDL_InitSubSystem(SDL_INIT_AUDIO);
+  SDL_AudioSpec want = {.freq = 44100, .format = AUDIO_S16SYS, .channels = 2, .samples = 512};
+  SDL_AudioDeviceID dev = SDL_OpenAudioDevice(NULL, 0, &want, NULL, 0);
+  static const int16_t som[2 * 4096];
+  pace_init(&p, dev, 0.010, 44100, 60.0);
+  x0 = onde(h);
+  PostMessageW(h, MSG_ANDA, 0, 0);
+  pace_audio(&p, &cfg, 1.0, som, 4096);
+  CHECK(dev && onde(h) == x0 + 1, "...e a que espera o som também");
+  if (dev) SDL_CloseAudioDevice(dev);
+  pump_release();
+  roda(30, NULL);
 
   W.cutucou = false; W.entradas = 0;
   PostMessageW(h, WM_NCLBUTTONDOWN, HTCAPTION, 0);
@@ -1346,20 +1412,23 @@ static void test_pump(void) {
   CHECK(W.cutucou && W.entradas == 1, "segurar a barra de título encerra a espera de meio segundo do Windows");
   W.cutucou = false;
   PostMessageW(h, WM_NCLBUTTONDOWN, HTCLOSE, 0);
-  roda(120, NULL);
-  CHECK(!W.cutucou, "o clique no botão de fechar fica como o Windows o faz");
+  r = roda(120, NULL);
+  CHECK(!W.cutucou && W.botoes == 1 && r.presos == 0, "o clique no botão de fechar fica como o Windows o faz: ninguém devolve a vez no meio dele");
+  PostMessageW(h, WM_NCRBUTTONDOWN, HTCAPTION, 0);
+  r = roda(120, NULL);
+  CHECK(W.botoes == 2 && r.presos == 0, "...e o botão direito no título também");
 
   PostMessageW(h, MSG_LACO, 5000, 0);
   roda(60, NULL);
   bool preso = pump_held();
   for (Uint32 t = SDL_GetTicks(); SDL_GetTicks() - t < 60;) { MSG g; if (PeekMessageW(&g, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&g); } /* uma caixa de mensagem aberta pelo jogo */
   CHECK(preso && pump_held(), "outro laço, aberto pelo jogo, não troca a vez");
-  Uint32 t0 = SDL_GetTicks();
+  t0 = SDL_GetTicks();
   pump_release();
   CHECK(!pump_held() && SDL_GetTicks() - t0 < 500, "pump_release solta a janela na hora");
   pump_release();
-  r = roda(60, NULL);
-  CHECK(r.presos == 0 && r.quadros > 3, "depois de soltar, o jogo segue");
+  r = roda(250, NULL);
+  CHECKF(r.presos == 0 && r.quadros > 3, "depois de soltar, o jogo segue (%d quadros, %d presos)", (int)r.quadros, (int)r.presos);
   CHECK(!W.invadiu, "nenhuma mensagem da janela é tratada no meio de um quadro");
 
   PostMessageW(h, MSG_LACO, 5000, 0);
@@ -1385,6 +1454,9 @@ static void test_pump(void) {
   bool veio = false;
   CHECK(pump_init(NULL), "pump_init não tem o que instalar");
   while (pump_poll(&e)) veio |= e.type == SDL_USEREVENT;
+  Uint32 t0 = SDL_GetTicks();
+  pump_wait(20); pump_tick();
+  CHECK(SDL_GetTicks() - t0 >= 18, "pump_wait é uma espera");
   pump_release(); pump_end();
   CHECK(veio && !pump_held(), "pump_poll entrega os eventos");
 }

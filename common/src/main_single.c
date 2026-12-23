@@ -282,7 +282,7 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
       menu_draw(ren, &menu, &cfg, pad_count() > 0, ww, wh);
       link_overlay(win, ren, &menu, menu_ok, lk, ww, wh, cfg.lang);
       SDL_RenderPresent(ren);
-      SDL_Delay(16);
+      pump_wait(16);
       continue;
     }
 
@@ -309,6 +309,7 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
     else if (!max_frames) nframes++;
     /* fora de 1x só apresenta o que o monitor mostraria (o turbo não gasta tempo desenhando quadros que ninguém vê) */
     if (pace_present_due(&pace, spd)) {
+      SDL_GetRendererOutputSize(ren, &ww, &wh); /* a janela presa ao mouse pode ter mudado de tamanho depois da leitura de eventos (winpump.h) */
       draw_game(&view, tex, g, &cfg, ww, wh);
       if (spd != 1.0 && menu_ok) {
         char hud[40];

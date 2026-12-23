@@ -422,6 +422,10 @@ static void circle_pad(Buttons kb_and_pad, int16_t *cx, int16_t *cy) {
   *cx = (int16_t)x; *cy = (int16_t)y;
 }
 
+/* no meio do quadro: a janela arrastada acompanha o mouse, a não ser que isso custe o som */
+static const Pace *g_pace;
+static void breathe(void) { if (!pace_resize_short(g_pace)) pump_tick(); }
+
 static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int max_frames, const char *config_arg) {
   SDL_setenv("SDL_VIDEO_WAYLAND_WMCLASS", GAME_ID, 0);
   SDL_setenv("SDL_VIDEO_X11_WMCLASS", GAME_ID, 0);
@@ -480,6 +484,8 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
   Pace pace;
   pace_init(&pace, dev, (double)FRAME_CYCLES / ARM11_HZ, 32728, view_refresh_hz(win));
   unsigned long nframes = 0;
+  g_pace = &pace;
+  n->breathe = breathe;
   pump_init(win); /* a janela pode ser arrastada sem parar o jogo (winpump.h) */
   Uint32 started = SDL_GetTicks();
   while (running && !n->exited) {
@@ -562,7 +568,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
       draw_screens(&view, tex, n, &cfg, &rect);
       menu_draw(ren, &menu, &cfg, pad_count() > 0, ww, wh);
       SDL_RenderPresent(ren);
-      SDL_Delay(16);
+      pump_wait(16);
       continue;
     }
 
@@ -589,6 +595,8 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
       if (max_frames && ++nframes >= (unsigned long)max_frames) running = false;
     else if (!max_frames) nframes++;
     if (pace_present_due(&pace, spd)) { /* fora de 1x só apresenta o que o monitor mostraria (a rasterização do 3DS não pode pular: o jogo lê alvos de renderização) */
+      SDL_GetRendererOutputSize(ren, &ww, &wh); /* a janela presa ao mouse pode ter mudado de tamanho depois da leitura de eventos (winpump.h) */
+      rect = layout_compute(cfg.layout, cfg.scale, cfg.swap, ww, wh);
       draw_screens(&view, tex, n, &cfg, &rect);
       if (spd != 1.0 && menu_ok) {
         char hud[32];
@@ -602,6 +610,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
   (void)applied; (void)rom; (void)sav;
   fsstore_save(n);
   warn_message(n->warn);
+  n->breathe = NULL;
   char stats[160];
   pace_stats(&pace, (SDL_GetTicks() - started) / 1000.0, stats, sizeof stats);
   fprintf(stderr, "[%s] %lu frames in %.1f s = %.2f fps; %s\n", SDL_GetCurrentVideoDriver(), nframes, (SDL_GetTicks() - started) / 1000.0,

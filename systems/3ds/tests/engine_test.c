@@ -10,9 +10,12 @@
 #include <time.h>
 
 #include "compat.h"
+#include "aac.h"
+#include "aac_fixture.h"
+#include "aac_tab.h"
 #include "n3ds.h"
 #include "savefile.h"
-#include "pica.h"
+#include "pica_rast.h"
 #include "script.h"
 #include "engine_progs.h"
 
@@ -233,13 +236,13 @@ static void gm_encode(int f, uint8_t *p, const int c[4]) {
   }
   p[0] = (uint8_t)(v & 255); p[1] = (uint8_t)(v >> 8);
 }
-static void gm_transfer(const uint8_t *in, int ifmt, int iw, int ih, uint8_t *out, int ofmt, int ow, int oh, int scale, int flip, int otiled) {
+static void gm_transfer(const uint8_t *in, int ifmt, int iw, int ih, uint8_t *out, int ofmt, int ow, int oh, int scale, int flip, int itiled, int otiled) {
   int sx = scale >= 1 ? 2 : 1, sy = scale >= 2 ? 2 : 1;
   (void)ih;
   for (int y = 0; y < oh; y++) for (int x = 0; x < ow; x++) {
     int sum[4] = {0, 0, 0, 0}, c[4];
     for (int j = 0; j < sy; j++) for (int i = 0; i < sx; i++) {
-      gm_decode(ifmt, in + gm_pos(1, x * sx + i, y * sy + j, iw) * gm_bpp(ifmt), c);
+      gm_decode(ifmt, in + gm_pos(itiled, x * sx + i, y * sy + j, iw) * gm_bpp(ifmt), c);
       for (int k = 0; k < 4; k++) sum[k] += c[k];
     }
     for (int k = 0; k < 4; k++) c[k] = sum[k] / (sx * sy);
@@ -266,6 +269,7 @@ typedef struct {
   const uint8_t *texdata;        /* uma textura à escolha (no lugar da 2x2 de quatro texels): os bytes, o formato, a largura e a altura; filtro "vizinho mais próximo" */
   size_t texlen;
   uint32_t texfmt, texw, texh;
+  bool texnull;                  /* o endereço da textura à escolha vale 0 */
   bool tcmap;                    /* a coordenada de textura vem da posição no quadrado (o texel i do alvo lê o texel i da textura), em vez de constante */
   float tcoff, tcscale;          /* com tcmap: a coordenada vale tcoff + tcscale * (posição, de 0 a 1); tcscale 0 = 1 */
   uint32_t texparam, texborder;  /* parâmetros da textura (0x83: filtros e modos de borda) e cor de borda (0x81) da textura à escolha */
@@ -281,6 +285,14 @@ typedef struct {
   const uint8_t *dstraw;         /* os bytes do alvo antes do desenho, no formato escolhido (no lugar do dst de 4 bytes por pixel) */
   size_t dstlen;
   uint32_t dfmt1;                /* formato do buffer de profundidade + 1 (0 = D24S8 com dbuf, ou D24 sem) */
+  int fog;                       /* 1 = névoa com a tabela em rampa (o fator vale a profundidade), 2 = com a profundidade invertida; a cor vai em fogcol */
+  uint32_t fogcol;
+  bool s16;                      /* os vértices do quadrado em inteiros de 16 bits com sinal, no lugar de floats */
+  int first;                     /* quantos vértices de lixo vêm antes (o desenho começa neste) */
+  bool ramo;                     /* o shader pinta de preto, por um desvio, os vértices com x negativo */
+  float tw;                      /* a terceira coordenada de textura do quadrado (0x52 diz para onde ela vai) */
+  const uint32_t (*ex)[2];       /* nex registradores a mais (número, valor), escritos por último, antes do desenho */
+  int nex;
   bool tex;                      /* liga a textura 2x2 RGBA8 com filtro linear e borda "prender": os texels (x, y) valem 0, 200, 100 e 40 em todos os bytes */
 } PxCfg;
 
@@ -297,21 +309,27 @@ static void px_run_ex(N3DS *n, const PxCfg *c, uint8_t px[4], uint32_t *dep, uin
   PUSH(0xF, 0x113); PUSH(c->dwr1 ? c->dwr1 - 1 : 3u, 0x115); PUSH(c->lop ? c->lop - 1 : 3u, 0x102); PUSH(c->b107 ? c->b107 : 0xF00, 0x107); PUSH(c->b103, 0x103); PUSH(c->b104, 0x104); PUSH(c->b105, 0x105); PUSH(c->b106, 0x106); PUSH(c->b100, 0x100); PUSH(c->b101, 0x101);
   PUSH(F24(4.0f), 0x41); PUSH(F24(4.0f), 0x43); PUSH(0, 0x68); PUSH(1, 0x6D); PUSH(F24(c->zoff != 0 ? c->zoff : 0.5f), 0x4E); PUSH(F24(-1.0f), 0x4D);
   PUSH(c->cull, 0x40); PUSH(3, 0x4F); PUSH(0x03020100, 0x50); PUSH(0x0B0A0908, 0x51); PUSH(0x1F1F0D0C, 0x52);
-  if (c->texdata) { PUSH(1, 0x80); PUSH((c->texw << 16) | c->texh, 0x82); PUSH(c->texparam, 0x83); PUSH(c->texborder, 0x81); PUSH(0x0300A000, 0x85); PUSH(c->texfmt, 0x8E); }
+  if (c->texdata) { PUSH(1, 0x80); PUSH((c->texw << 16) | c->texh, 0x82); PUSH(c->texparam, 0x83); PUSH(c->texborder, 0x81); PUSH(c->texnull ? 0 : 0x0300A000, 0x85); PUSH(c->texfmt, 0x8E); }
   else if (c->tex) { PUSH(1, 0x80); PUSH((2u << 16) | 2, 0x82); PUSH(2, 0x83); PUSH(0x0300A000, 0x85); PUSH(0, 0x8E); } else PUSH(0, 0x80);
   for (int st = 0; st < 6; st++) {
     static const int B[6] = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8};
     if (st < 2) { PUSH(c->st[st][0], B[st]); PUSH(c->st[st][1], B[st] + 1); PUSH(c->st[st][2], B[st] + 2); PUSH(c->st[st][3], B[st] + 3); PUSH(c->st[st][4], B[st] + 4); }
     else { PUSH(0x000F000F, B[st]); PUSH(0, B[st] + 1); PUSH(0, B[st] + 2); PUSH(0, B[st] + 3); PUSH(0, B[st] + 4); }
   }
-  PUSH(c->upd, 0xE0); PUSH(c->buf, 0xFD);
-  PUSH(0x03008000, 0x200); PUSH(0xFFF, 0x201); PUSH(2u << 28, 0x202);
-  PUSH(0, 0x203); PUSH(0x210, 0x204); PUSH((3u << 28) | (48u << 16), 0x205);
+  PUSH(c->upd | (c->fog ? 5u | (uint32_t)(c->fog - 1) << 16 : 0u), 0xE0); PUSH(c->buf, 0xFD);
+  if (c->fog) { PUSH(c->fogcol, 0xE1); PUSH(0, 0xE6); for (uint32_t i = 0; i < 128; i++) PUSH(i * 16 << 13 | 16, 0xE8 + (i & 7)); }
+  PUSH(0x03008000, 0x200); PUSH(c->s16 ? 0xEEE : 0xFFF, 0x201); PUSH(2u << 28, 0x202);
+  PUSH(0, 0x203); PUSH(0x210, 0x204); PUSH((3u << 28) | ((c->s16 ? 24u : 48u) << 16), 0x205);
   PUSH(2, 0x242); PUSH(0x210, 0x2BB); PUSH(0, 0x2BA); PUSH((uint32_t)c->prim << 8, 0x25E);
-  PUSH(0, 0x2CB); PUSH((0x13u << 26) | (0u << 21) | (0u << 12), 0x2CC); PUSH((0x13u << 26) | (1u << 21) | (1u << 12), 0x2CC); PUSH((0x13u << 26) | (2u << 21) | (2u << 12), 0x2CC); PUSH(0x22u << 26, 0x2CC);
+  PUSH(0, 0x2CB); PUSH((0x13u << 26) | (0u << 21) | (0u << 12), 0x2CC); PUSH((0x13u << 26) | (1u << 21) | (1u << 12), 0x2CC); PUSH((0x13u << 26) | (2u << 21) | (2u << 12), 0x2CC);
+  if (c->ramo) { /* CMP v0.x < v7.x (v7 = 0, 0, 0, 1); IFC x: MOV o1, v7 */
+    PUSH((0x2Eu << 26) | (2u << 24) | (2u << 21) | (0u << 12) | (7u << 7), 0x2CC); PUSH((0x28u << 26) | (2u << 22) | (1u << 25) | (6u << 10), 0x2CC); PUSH((0x13u << 26) | (1u << 21) | (7u << 12), 0x2CC);
+  }
+  PUSH(0x22u << 26, 0x2CC);
   PUSH(0, 0x2D5); PUSH(0x36F, 0x2D6);
   PUSH(c->scis, 0x65); PUSH(c->scis_a, 0x66); PUSH(c->scis_b, 0x67);
-  PUSH((uint32_t)(c->nidx ? c->nidx : c->nv ? c->nv : 6), 0x228); PUSH(0, 0x22A);
+  for (int i = 0; i < c->nex; i++) PUSH(c->ex[i][1], c->ex[i][0]);
+  PUSH((uint32_t)(c->nidx ? c->nidx : c->nv ? c->nv : 6), 0x228); PUSH((uint32_t)c->first, 0x22A);
   if (c->nidx) { PUSH(0x4000u | (c->idx16 ? 1u << 31 : 0u), 0x227); PUSH(1, 0x22F); } else PUSH(1, 0x22E);
   #undef PUSH
   #undef F24
@@ -320,10 +338,12 @@ static void px_run_ex(N3DS *n, const PxCfg *c, uint8_t px[4], uint32_t *dep, uin
   float verts[6][12];
   for (int i = 0; i < 6; i++) {
     float x = P[ORD[i]][0], y = P[ORD[i]][1];
-    float v[12] = {x, y, 0, 1, c->v[0], c->v[1], c->v[2], c->v[3], c->tcmap ? c->tcoff + (c->tcscale != 0 ? c->tcscale : 1.0f) * (x + 1) / 2 : c->tc[0], c->tcmap ? c->tcoff + (c->tcscale != 0 ? c->tcscale : 1.0f) * (y + 1) / 2 : c->tc[1], 0, 1};
+    float v[12] = {x, y, 0, 1, c->v[0], c->v[1], c->v[2], c->v[3], c->tcmap ? c->tcoff + (c->tcscale != 0 ? c->tcscale : 1.0f) * (x + 1) / 2 : c->tc[0], c->tcmap ? c->tcoff + (c->tcscale != 0 ? c->tcscale : 1.0f) * (y + 1) / 2 : c->tc[1], c->tw, 1};
     memcpy(verts[i], v, sizeof v);
   }
+  if (c->s16) { int16_t sv[6][12]; for (int i = 0; i < 6; i++) for (int k = 0; k < 12; k++) sv[i][k] = (int16_t)verts[i][k]; memcpy(verts, sv, sizeof sv); }
   sys_write(n, 0x1F040000, verts, sizeof verts);
+  if (c->first) { static const uint8_t lixo[48 * 5]; sys_write(n, 0x1F040000, lixo, 48u * (uint32_t)c->first); sys_write(n, 0x1F040000 + 48u * (uint32_t)c->first, verts, sizeof verts); }
   if (c->vtx) sys_write(n, 0x1F040000, c->vtx, (uint32_t)c->nv * 48u);
   if (c->nidx) sys_write(n, 0x1F044000, c->idx, (uint32_t)c->nidx * (c->idx16 ? 2u : 1u));
   uint8_t dst[64 * 4];
@@ -371,6 +391,132 @@ static void px_base(PxCfg *c, const int s[4], const int d[4]) {
   c->st[1][0] = 0x000F000F;
   uint8_t mem[4] = {(uint8_t)d[3], (uint8_t)d[2], (uint8_t)d[1], (uint8_t)d[0]}; /* A, B, G, R na memória */
   memcpy(&c->dst, mem, 4);
+}
+
+/* as contas do combinador e da mistura com o valor exato, os alvos de 16 bits relidos, os limites da textura e do volume de corte */
+static void sh_run_test(Pica *P, const uint32_t *code, int nc, const float in[16][4], float o0[4]);
+static void test_gpu_recursos(N3DS *n);
+static void test_pica_exact(N3DS *n) {
+  PxCfg c;
+  uint8_t px[4], all[256];
+  { static const int S[4] = {100, 255, 128, 255}, D[4] = {0, 0, 0, 0};
+    px_base(&c, S, D); c.st[0][0] = 0x000000E0; c.st[0][2] = 3; c.st[0][3] = 0xFF00003Cu;
+    px_run(n, &c, px);
+    CHECK(px[3] == 32, "pica: somar com sinal: 100 + 60 - 128 = 32 (%u)", px[3]);
+    static const int S2[4] = {255, 128, 128, 255};
+    px_base(&c, S2, D); c.st[0][0] = 0x000000E0; c.st[0][2] = 6; c.st[0][3] = 0xFF8080FFu;
+    px_run(n, &c, px);
+    CHECK(px[3] == 254 && px[2] == 254 && px[1] == 254, "pica: o produto escalar com um só canal cheio dá 254 (%u)", px[3]);
+    static const int S3[4] = {200, 100, 50, 255};
+    px_base(&c, S3, D); c.st[0][0] = 0x00000EF0; c.st[0][2] = 1; c.st[0][3] = 0xFF808080u;   /* fontes: primária, anterior e constante */
+    px_run(n, &c, px);
+    CHECK(px[3] == 100 && px[2] == 50, "pica: no primeiro estágio, que não tem anterior, o operando 1 recebe a fonte do terceiro (%u %u)", px[3], px[2]);
+  }
+  { static const int S[4] = {200, 77, 255, 1}, D[4] = {0, 0, 0, 0};
+    px_base(&c, S, D); c.b100 = 0x100; c.b101 = 0x01010000u;
+    px_run(n, &c, px);
+    CHECK(px[3] == 200 && px[2] == 77 && px[1] == 255 && px[0] == 1, "pica: a mistura com os fatores 1 e 0 devolve a origem exata (%u %u %u %u)", px[3], px[2], px[1], px[0]);
+    c.b101 = 0x76760000u;
+    px_run(n, &c, px);
+    CHECK(px[1] == 1, "pica: a mistura padrão com alfa 1 ainda soma 1 ao azul (%u)", px[1]);
+  }
+  { /* na mesma linha do bloco, metade dos pixels opaca e metade com alfa 128 */
+    uint8_t tx[256];
+    for (int i = 0; i < 64; i++) { memset(tx + 4 * i, 255, 4); if (!(i & 1)) tx[4 * i] = 128; }
+    static const int S[4] = {0, 0, 0, 0}, D[4] = {0, 0, 0, 0};
+    px_base(&c, S, D); c.st[0][0] = 0x00030003; c.b100 = 0x100; c.b101 = 0x76760000u; c.texdata = tx; c.texlen = 256; c.texw = c.texh = 8; c.tcmap = true; c.all = all;
+    px_run(n, &c, px);
+    int ruins = 0;
+    for (int i = 0; i < 64; i++) ruins += all[4 * i + 3] != ((i & 1) ? 255 : 128);
+    CHECK(ruins == 0, "pica: a mistura padrão com pixels opacos e translúcidos vizinhos (%d de 64 errados: %u %u)", ruins, all[3], all[7]);
+    /* a borda colorida só começa depois do último texel */
+    for (int i = 0; i < 256; i++) tx[i] = (uint8_t)(i + 1);
+    c.b100 = 0; c.b101 = 0; c.texparam = 0x1100; c.texborder = 0xDEADBEEFu;
+    px_run(n, &c, px);
+    ruins = 0;
+    for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) { /* a imagem é guardada de cabeça para baixo */
+      #define MT(X, Y) (((X) & 1) | ((Y) & 1) << 1 | ((X) & 2) << 1 | ((Y) & 2) << 2 | ((X) & 4) << 2 | ((Y) & 4) << 3)
+      ruins += memcmp(all + 4 * MT(x, y), tx + 4 * MT(x, 7 - y), 4) != 0;
+      #undef MT
+    }
+    CHECK(ruins == 0, "pica: com borda colorida os 64 texels ainda aparecem, inclusive os da última linha e coluna (%d errados)", ruins);
+  }
+  { /* os alvos de 16 bits relidos para a soma: cada canal expande repetindo os bits de cima */
+    static const struct { uint32_t fmt; uint16_t dst, want; int s[4]; const char *what; } T[] = {
+      {3, 32 << 5, 33 << 5, {0, 2, 0, 0}, "RGB565: verde 32 lido como 130"}, {2, 16 << 1, 16 << 1, {0, 0, 0, 0}, "RGB5A1: o azul nos bits 1 a 5"}, {4, 8, 9, {0, 0, 0, 8}, "RGBA4: alfa 8 lido como 136"}};
+    for (size_t k = 0; k < 3; k++) {
+      static const int D[4] = {0, 0, 0, 0};
+      uint16_t raw[64], w;
+      for (int i = 0; i < 64; i++) raw[i] = T[k].dst;
+      px_base(&c, T[k].s, D); c.cfmt1 = T[k].fmt + 1; c.dstraw = (const uint8_t *)raw; c.dstlen = 128; c.b100 = 0x100; c.b101 = 0x11110000u; c.all = all;
+      px_run(n, &c, px);
+      memcpy(&w, all + 2 * 21, 2);
+      CHECK(w == T[k].want, "pica: %s (%04X, esperado %04X)", T[k].what, w, T[k].want);
+    }
+  }
+  { /* textura ligada com endereço nulo: transparente, e a mistura deixa o fundo como estava */
+    static const int S[4] = {255, 255, 255, 255}, D[4] = {40, 50, 60, 255};
+    static const uint8_t NADA[4] = {0};
+    px_base(&c, S, D); c.st[0][0] = 0x00030003; c.b100 = 0x100; c.b101 = 0x76760000u; c.texdata = NADA; c.texlen = 4; c.texnull = true;
+    px_run(n, &c, px);
+    CHECK(px[3] == 40 && px[2] == 50 && px[1] == 60, "pica: a textura de endereço nulo é transparente (%u %u %u)", px[3], px[2], px[1]);
+  }
+  for (int k = 0; k < 2; k++) { /* tudo além do plano de longe (z > 0) ou aquém do de perto (z < -w): nada é desenhado */
+    static const int S[4] = {255, 255, 255, 255}, D[4] = {9, 9, 9, 9};
+    static const float XY[6][2] = {{-1, -1}, {1, -1}, {-1, 1}, {-1, 1}, {1, -1}, {1, 1}};
+    float vt[6][12];
+    for (int i = 0; i < 6; i++) { float q[12] = {XY[i][0], XY[i][1], k ? -2.0f : 0.5f, 1, 1, 1, 1, 1, 0, 0, 0, 1}; memcpy(vt[i], q, sizeof q); }
+    px_base(&c, S, D); c.nv = 6; c.vtx = &vt[0][0];
+    px_run(n, &c, px);
+    CHECK(px[3] == 9 && px[0] == 9, "pica: o plano de %s corta o que está fora (%u)", k ? "perto" : "longe", px[3]);
+  }
+  { /* numa mesma lista: desenhar num alvo, usá-lo como textura, redesenhá-lo e usá-lo de novo; trocar de alvo sem perder o que estava na fila; e um alvo de 32x16 */
+    enum { LIST = 0x0B070000, T1 = 0x03000000, T2 = 0x03001000, T3 = 0x03002000 };
+    static const int S[4] = {0, 0, 0, 0}, D[4] = {0, 0, 0, 0};
+    px_base(&c, S, D); px_run(n, &c, px);
+    uint32_t w[256]; int nw = 0;
+    #define PUT(val, id) do { w[nw++] = (val); w[nw++] = (id) | (0xFu << 16); } while (0)
+    #define PINTA(alvo, cor) do { PUT(alvo, 0x11D); PUT(0, 0x80); PUT(0x000E000E, 0xC0); PUT(cor, 0xC3); PUT(1, 0x22E); } while (0)
+    #define COPIA(alvo, de) do { PUT(alvo, 0x11D); PUT(1, 0x80); PUT((8u << 16) | 8, 0x82); PUT(0, 0x83); PUT(de, 0x85); PUT(0, 0x8E); PUT(0x00030003, 0xC0); PUT(1, 0x22E); } while (0)
+    PINTA(T1, 0xFF0000AAu); COPIA(T2, T1); PINTA(T1, 0xFF0000BBu); COPIA(T3, T1);
+    sys_write(n, LIST, w, (uint32_t)nw * 4); pica_process_list(n, LIST, (uint32_t)nw * 4);
+    uint8_t a[4], b[4];
+    sys_read(n, 0x1F008000, a, 4); sys_read(n, 0x1F010000, b, 4);
+    CHECK(a[3] == 0xAA && b[3] == 0xBB, "pica: a textura que é um alvo acompanha o que foi desenhado nele (%02X %02X)", a[3], b[3]);
+    nw = 0;
+    PINTA(T1, 0xFF0000C1u); PINTA(T2, 0xFF0000D2u); COPIA(T3, T2);
+    sys_write(n, LIST, w, (uint32_t)nw * 4); pica_process_list(n, LIST, (uint32_t)nw * 4);
+    sys_read(n, 0x1F000000, a, 4); sys_read(n, 0x1F010000, b, 4);
+    CHECK(a[3] == 0xC1 && b[3] == 0xD2, "pica: trocar de alvo desenha o que estava na fila do anterior (%02X %02X)", a[3], b[3]);
+    uint8_t big[4 * 32 * 24];
+    memset(big, 0, sizeof big); sys_write(n, 0x1F000000, big, sizeof big);
+    nw = 0;
+    PUT((15u << 12) | 32, 0x11E); PUT(0x43 << 16, 0x41); PUT(0x42 << 16, 0x43);               /* 16 e 8: metade de 32x16 */
+    PINTA(T1, 0xFF0000E7u);
+    PUT((7u << 12) | 8, 0x11E); PUT(0x41 << 16, 0x41); PUT(0x41 << 16, 0x43);
+    sys_write(n, LIST, w, (uint32_t)nw * 4); pica_process_list(n, LIST, (uint32_t)nw * 4);
+    sys_read(n, 0x1F000000, big, sizeof big);
+    int ruins = 0;
+    for (int i = 0; i < 32 * 24; i++) ruins += big[4 * i + 3] != (i < 512 ? 0xE7 : 0);
+    CHECK(ruins == 0, "pica: um alvo de 32x16 é coberto inteiro e nada além dele (%d pixels errados)", ruins);
+    #undef PUT
+    #undef PINTA
+    #undef COPIA
+  }
+  { /* FLR em cada componente; e um deslocamento relativo fora de -128..127 vale 0 */
+    Pica *P = calloc(1, sizeof *P);
+    float in[16][4] = {{0}}, o0[4];
+    static const uint32_t FLR[2] = {0x0Bu << 26, 0x22u << 26}, REL[3] = {0x12u << 26, 0x13u << 26 | 1u << 19 | 0x20u << 12, 0x22u << 26};
+    P->vs.desc[0] = 0x36F;
+    in[0][0] = 1.5f; in[0][1] = -1.5f; in[0][2] = 2.25f; in[0][3] = -0.25f;
+    sh_run_test(P, FLR, 2, in, o0);
+    CHECK(o0[0] == 1 && o0[1] == -2 && o0[2] == 2 && o0[3] == -1, "shader: FLR nos quatro componentes (%g %g %g %g)", o0[0], o0[1], o0[2], o0[3]);
+    in[0][0] = 200; in[0][1] = 0;
+    P->vs.dirty = true; P->vs.fconst[0][0] = 5; P->vs.fconst[72][0] = 6;
+    sh_run_test(P, REL, 3, in, o0);
+    CHECK(o0[0] == 5, "shader: o deslocamento 200 não anda (%g)", o0[0]);
+    free(P);
+  }
 }
 
 /* instruções de sistema que os jogos quase não usam e que o gerador de programas não cobre, escritas à mão: o resultado vem da arquitetura ARMv6, não do código do motor */
@@ -436,6 +582,144 @@ static void test_programs(void) {
 #endif
     n3ds_free(n);
   }
+}
+
+/* ---------------------------------------------------------------- o executor rápido contra o interpretador simples */
+static uint32_t g_seq = 0x2545F491u;
+static uint32_t rnd(void) { g_seq ^= g_seq << 13; g_seq ^= g_seq >> 17; g_seq ^= g_seq << 5; return g_seq; }
+static uint32_t rnd_n(uint32_t n) { return (rnd() >> 7) % n; }
+
+enum { XC = 0x00200000, XD = 0x00300000, XCODE = 2 * PAGE_SIZE, XDATA = 3 * PAGE_SIZE }; /* duas páginas de código (com escrita, como as de um CRO) e três de dados */
+
+/* Uma instrução sorteada. Os registradores 8 a 11 costumam apontar para os dados (ou para o código), e são os preferidos como base. Ficam de fora o SVC (precisa do kernel) e o PC como
+ * destino das instruções em que ele é imprevisível na arquitetura. */
+static uint32_t rnd_insn(void) {
+  static const uint32_t COND[8] = {14, 14, 14, 14, 14, 14, 14, 99};
+  uint32_t cc = COND[rnd_n(8)], i, base = 8 + rnd_n(4), r = rnd();
+  if (cc == 99) cc = rnd_n(14);
+  cc <<= 28;
+  switch (rnd_n(17)) {
+  case 0: case 1: i = 0x02000000 | (r & 0x01FFFFFF); if ((i & 0x01900000) == 0x01000000) i |= 0x00100000; return cc | i;                       /* dados, imediato */
+  case 2: case 3: i = r & 0x01FFFFEF; if ((i & 0x01900000) == 0x01000000) i |= 0x00100000; return cc | i;                                       /* deslocamento imediato */
+  case 4: i = (r & 0x01FFFF7F) | 0x10; if ((i & 0x01900000) == 0x01000000) i |= 0x00100000; if ((i & 0xF000) == 0xF000) i ^= 0x1000; return cc | i; /* por registrador */
+  case 5: i = 0x04000000 | (r & 0x01F0F0FF) | (base << 16); if (rnd_n(4) == 0) i = (i & ~0x00200000u) | 0x010F0000; if (rnd_n(8)) i &= ~0xF000u | (rnd_n(15) << 12); return cc | i; /* LDR, STR */
+  case 6: i = 0x06000000 | (r & 0x01F0F06F) | (base << 16) | (rnd_n(4) << 7); if (rnd_n(8)) i &= ~0xF000u | (rnd_n(15) << 12); return cc | i;   /* com registrador */
+  case 7: i = 0x00000090 | (r & 0x01F00F6F) | (base << 16) | (rnd_n(15) << 12); if (!(i & 0x60)) i |= 0x20; return cc | i;                      /* meia palavra e dupla */
+  case 8: case 9: i = 0x08000000 | (r & 0x01F0FFFF) | (base << 16); if (rnd_n(2)) i &= ~0xFF00u; if (rnd_n(6)) i &= ~0x8000u; return cc | i;    /* LDM, STM */
+  case 10: return cc | 0x0A000000 | (rnd_n(3) ? 0 : 0x01000000) | ((rnd_n(40) - (rnd_n(4) ? 2u : 30u)) & 0xFFFFFF);                              /* B, BL para perto */
+  case 11: return cc | (r & 0x00F00F0F) | 0x90 | (rnd_n(15) << 12) | (rnd_n(15) << 16);                                                    /* multiplicações (e as indefinidas da faixa) */
+  case 12: return cc | 0x06000F10 | (rnd_n(8) << 20) | (rnd_n(8) << 5) | (r & 0x000F000F) | (rnd_n(15) << 12);                                   /* SIMD paralelo */
+  case 13: { static const uint32_t M[14] = {0x06800FB0, 0x06800010, 0x06800050, 0x06800070, 0x06A00070, 0x06B00070, 0x06C00070, 0x06E00070, 0x06F00070, 0x06B00F30, 0x06B00FB0, 0x06F00FB0, 0x06A00010, 0x06E00010};
+    return cc | M[rnd_n(14)] | (r & 0x000F0F8F & (rnd_n(2) ? ~0u : ~0xF80u)) | (rnd_n(15) << 12); }                                             /* SEL, PKH, extensões, REV, saturação */
+  case 14: { static const uint32_t M[8] = {0x01900F9F, 0x01800F90, 0x01900F9F, 0x01800F90, 0x0E1D0F70, 0x0320F000, 0x016F0F10, 0x010F0000};
+    uint32_t k = rnd_n(8); i = M[k] | (rnd_n(15) << 12); if (k < 4) i |= base << 16; if (k == 1 || k == 3 || k == 6) i |= rnd_n(15); return cc | (k == 5 ? M[5] : i); } /* LDREX, STREX, TLS, NOP, CLZ, MRS */
+  case 15: { static const uint32_t M[4] = {0x028F0000, 0x024F0000, 0x051F0000, 0x059F0000}; return cc | M[rnd_n(4)] | (rnd_n(rnd_n(6) ? 15 : 16) << 12) | (rnd_n(2) ? rnd_n(64) * 4 : r & 0xFFF); } /* ADR e literais */
+  default: return rnd_n(3) ? cc | 0x012FFF10 | (rnd_n(2) << 5) | (12 + rnd_n(3)) : rnd_n(2) ? 0xF57FF01Fu : cc | 0x0E000A00 | (r & 0x00FF01EF & ~0x00100010u) | 0x00300000; /* BX, BLX, CLREX, VFP */
+  }
+}
+
+static bool fast_same(const Cpu *a, const Cpu *b) {
+  return !memcmp(a->r, b->r, sizeof a->r) && a->cpsr == b->cpsr && !memcmp(&a->vfp, &b->vfp, sizeof a->vfp) && a->fpscr == b->fpscr && a->excl_valid == b->excl_valid && (!a->excl_valid || a->excl_addr == b->excl_addr)
+      && a->fault == b->fault && (!a->fault || (a->fault_addr == b->fault_addr && a->fault_pc == b->fault_pc)) && (a->budget > 0 ? a->budget : 0) == (b->budget > 0 ? b->budget : 0) && a->budget == b->budget;
+}
+
+static void test_arm_fast(void) {
+  N3DS *n = &g_n;
+  CHECK(n3ds_init(n), "init");
+  if (getenv("TEST_SEED")) g_seq = (uint32_t)strtoul(getenv("TEST_SEED"), NULL, 0) | 1;
+  uint8_t *code = n->fcram + 0x100000, *data = n->fcram + 0x200000;
+  static uint32_t code0[XCODE / 4], data0[XDATA / 4];
+  static uint8_t code1[XCODE], data1[XDATA];
+  mem_map(n, XC, code, XCODE, PERM_R | PERM_W | PERM_X);
+  static const int ORD[3] = {2, 1, 0}; /* as páginas de dados fora de ordem no host: um acesso que cruza a página e segue em linha reta pega a memória errada */
+  for (int k = 0; k < 3; k++) mem_map(n, XD + k * PAGE_SIZE, data + ORD[k] * PAGE_SIZE, PAGE_SIZE, PERM_R | PERM_W);
+  Cpu ini, a, b;
+  int bad = 0, faults = 0, fora = 0;
+  long total = 0;
+  for (int i = 0; i < XDATA / 4; i++) data0[i] = rnd();
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+  const int rounds = 30000;
+#else
+  const int rounds = 300000;
+#endif
+  for (int k = 0; k < XCODE / 4; k++) code0[k] = rnd_insn();
+  for (int it = 0; it < rounds && bad < 5; it++) {
+    uint32_t at = rnd_n(8) ? rnd_n(1000) : 1010 + rnd_n(14); /* de vez em quando no fim da página: a passagem de uma para a outra */
+    for (int k = 0; k < 14; k++) code0[at + k] = rnd_insn();
+    memcpy(data, data0, XDATA);
+    sys_write(n, XC, code0, PAGE_SIZE); sys_write(n, XC + PAGE_SIZE, code0 + PAGE_SIZE / 4, PAGE_SIZE);
+    cpu_reset(&ini, n);
+    for (int k = 0; k < 15; k++) ini.r[k] = rnd_n(4) ? rnd() : rnd_n(3) ? rnd_n(40) : 0x80000000u - rnd_n(2);
+    for (int k = 8; k < 12; k++) ini.r[k] = rnd_n(12) ? XD + (rnd_n(4) ? 0x400 + rnd_n(0x400) * 4 : rnd_n(2) ? PAGE_SIZE - 16 + rnd_n(32) : rnd_n(XDATA)) : XC + 4 * (at + rnd_n(16)); /* os dados; às vezes o próprio código */
+    if (rnd_n(4) == 0) ini.r[rnd_n(8)] = 4 * rnd_n(64);
+    for (int k = 12; k < 15; k++) ini.r[k] = XC + (rnd_n(2) ? 4 * (at + rnd_n(16)) : 4 * rnd_n(XCODE / 4));
+    ini.r[15] = XC + 4 * at;
+    ini.cpsr = 0x10 | (rnd() & 0xF80F0000u);
+    ini.tls = 0x1FF82000;
+    for (int k = 0; k < 32; k++) ini.vfp.s[k] = 0x3F800000u + (rnd() & 0x00FFFFFF);
+    ini.excl_valid = rnd_n(2); ini.excl_addr = ini.r[8 + rnd_n(4)];
+    int64_t cycles = 1 + rnd_n(24);
+    a = b = ini;
+    cpu_run_simples(&a, cycles);
+    memcpy(code1, code, XCODE); memcpy(data1, data, XDATA);
+    memcpy(data, data0, XDATA);
+    if (rnd_n(2)) { sys_write(n, XC, code0, PAGE_SIZE); sys_write(n, XC + PAGE_SIZE, code0 + PAGE_SIZE / 4, PAGE_SIZE); }
+    else for (int k = 0; k < XCODE / 4; k++) if (((uint32_t *)code)[k] != code0[k]) mem_wr32(&ini, XC + 4 * k, code0[k]);
+    cpu_run(&b, cycles);
+    total += cycles;
+    faults += a.fault != 0;
+    if (!fast_same(&a, &b) || memcmp(code1, code, XCODE) || memcmp(data1, data, XDATA)) {
+      /* O código se sobrescreve às vezes, e a palavra gravada pode ser uma forma que a arquitetura deixa imprevisível (o PC como destino ou com escrita de volta): o PC fica desalinhado e
+       * cada executor segue de um jeito. Só essas sequências ficam de fora: refaz uma instrução de cada vez para ver. */
+      bool imprevisivel = false;
+      for (int64_t cy = 1; cy <= cycles && !imprevisivel; cy++) {
+        memcpy(data, data0, XDATA); sys_write(n, XC, code0, PAGE_SIZE); sys_write(n, XC + PAGE_SIZE, code0 + PAGE_SIZE / 4, PAGE_SIZE);
+        Cpu p = ini;
+        cpu_run_simples(&p, cy);
+        imprevisivel = !(p.cpsr & 0x20) && (p.r[15] & 3);
+      }
+      if (imprevisivel) { fora++; continue; }
+      bad++;
+      CHECK(0, "executor rápido difere na sequência %d: pc %08X/%08X cpsr %08X/%08X ciclos %lld/%lld falha %d/%d em %08X/%08X, memória %d %d", it, a.r[15], b.r[15], a.cpsr, b.cpsr, (long long)a.budget, (long long)b.budget,
+            a.fault, b.fault, a.fault_addr, b.fault_addr, memcmp(code1, code, XCODE) != 0, memcmp(data1, data, XDATA) != 0);
+      for (int k = 0; k < 15; k++) if (a.r[k] != b.r[k]) printf("    r%d %08X/%08X (antes %08X)\n", k, a.r[k], b.r[k], ini.r[k]);
+      printf("    código:"); for (int k = 0; k < 14; k++) printf(" %08X", code0[at + k]);
+      printf("\n");
+    }
+  }
+  CHECK(bad == 0, "executor rápido igual ao interpretador simples em %d sequências", rounds);
+  CHECK(fora < rounds / 10000, "poucas sequências caem em forma imprevisível (%d)", fora);
+  CHECK(faults > rounds / 50 && faults < rounds * 3 / 4, "as sequências sorteadas exercitam as falhas sem parar todas nelas (%d de %d)", faults, rounds);
+  printf("  executor rápido: %d sequências sorteadas, %ld ciclos, %d com falha\n", rounds, total, faults);
+
+  { /* a cópia decodificada acompanha o código: escrita da CPU, escrita do sistema, troca de mapa, troca de permissão */
+    static const uint32_t P[3] = {0xE3A00001, 0xE3A01002, 0xEAFFFFFE}; /* MOV r0,#1; MOV r1,#2; B . */
+    for (int modo = 0; modo < 4; modo++) {
+      const uint32_t novo = 0xE3A00007; /* MOV r0,#7 */
+      sys_write(n, XC, P, sizeof P);
+      cpu_reset(&a, n); a.r[15] = XC; cpu_run(&a, 2);
+      CHECK(a.r[0] == 1 && a.r[1] == 2 && a.r[15] == XC + 8, "código rodado uma vez (%u %u)", a.r[0], a.r[1]);
+      if (modo == 0) mem_wr32(&a, XC, novo);
+      else if (modo == 1) sys_write(n, XC, &novo, 4);
+      else if (modo == 2) { memcpy(code + PAGE_SIZE, P, sizeof P); memcpy(code + PAGE_SIZE, &novo, 4); mem_map(n, XC, code + PAGE_SIZE, PAGE_SIZE, PERM_R | PERM_X); }
+      else { mem_wr8(&a, XC, 7); mem_wr16(&a, XC + 4, 0x1003); }
+      CHECK(!a.fault, "escrita em página de código com escrita não falha (modo %d)", modo);
+      a.r[15] = XC; cpu_run(&a, 2);
+      CHECK(a.r[0] == 7 && a.r[1] == (modo == 3 ? 3u : 2u), "o código novo é o que roda (modo %d: %u %u)", modo, a.r[0], a.r[1]);
+      if (modo == 2) { mem_wr32(&a, XC, 0); CHECK(a.fault == FAULT_DATA, "página de código sem escrita continua sem escrita depois de rodar"); mem_map(n, XC, code, XCODE, PERM_R | PERM_W | PERM_X); }
+    }
+    cpu_reset(&a, n); a.r[15] = XC; cpu_run(&a, 2);
+    a.r[0] = 5; a.r[1] = XC; a.r[2] = 0; a.r[3] = PAGE_SIZE; a.r[0] = 6; a.r[4] = PERM_R; kernel_svc(&a, 0x01); /* ControlMemory PROTECT: só leitura */
+    cpu_reset(&a, n); a.r[15] = XC; cpu_run(&a, 2);
+    CHECK(a.fault == FAULT_PREFETCH && a.fault_pc == XC, "página que perdeu a execução não roda mais (falha %d)", a.fault);
+    sys_write(n, XC + PAGE_SIZE, P, sizeof P);
+    cpu_reset(&a, n); a.r[15] = XC + PAGE_SIZE; cpu_run(&a, 2);
+    CHECK(!a.fault && a.r[1] == 2, "a segunda página, que ainda pode executar, roda");
+    mem_unmap(n, XC, XCODE);
+    cpu_reset(&a, n); a.r[15] = XC + PAGE_SIZE; cpu_run(&a, 2);
+    CHECK(a.fault == FAULT_PREFETCH, "página desmapeada não roda mais");
+  }
+  n3ds_free(n);
 }
 
 /* ---------------------------------------------------------------- memória */
@@ -582,6 +866,7 @@ static uint8_t *build_image(void) {
   put32(e + 0x3C, 0x1000);
   put64(e + 0x1C0, 0x20000);
   e[0x20E] = 0; e[0x20F] = 0x30;
+  e[0x370] = 0x32; e[0x371] = 0x02; e[0x373] = 0xFC; /* descritor do kernel: versão mínima 2.50 */
   memcpy(e + 0x250, "srv:", 4); memcpy(e + 0x258, "APT:U", 5); memcpy(e + 0x260, "gsp::Gpu", 8);
   uint8_t *x = c + 0xA00; /* ExeFS: cabeçalho e o .code de 3 páginas */
   memcpy(x, ".code", 5); put32(x + 8, 0); put32(x + 12, 0x3000);
@@ -632,6 +917,7 @@ static void test_container(void) {
   Ncch *x = &n->ncch;
   CHECK(x->title_id == 0x0004000000ABCDEFull && !strcmp(x->product, "CTR-P-TEST") && !strcmp(x->app_name, "TESTAPP"), "título e código do produto");
   CHECK(!x->code_compressed && x->text.addr == 0x00100000 && x->text.pages == 1 && x->ro.addr == 0x00101000 && x->data.addr == 0x00102000 && x->bss_size == 0x1000 && x->stack_size == 0x4000, "segmentos do ExHeader");
+  CHECK(x->kernel_version == 0x232 && n->linear_base == 0x30000000u, "a versão do kernel do ExHeader (2.50) manda a memória linear para 0x30000000");
   CHECK(x->main_prio == 0x30 && x->sys_mode == 0 && x->app_region_size == (64u << 20) && x->save_size == 0x20000, "prioridade, modo de memória e save");
   CHECK(x->nservices == 3 && !strcmp(x->services[0], "srv:") && !strcmp(x->services[1], "APT:U") && !strcmp(x->services[2], "gsp::Gpu"), "lista de serviços do ExHeader");
   RomfsEntry e;
@@ -787,6 +1073,7 @@ static void build_crs(uint8_t *img) {
   P32(0xF8, 0x260); P32(0x100, 0x240); P32(0x104, 1); P32(0x240, 0x320); P32(0x244, 0x260);     /* importa cro_func */
   memcpy(img + 0x320, "cro_func", 9);
   P32(0x260, (0x80 << 4) | 0); P8(0x264, 2); P8(0x265, 1); P32(0x268, 4);                       /* ABS32 em +0x80, adendo 4 */
+  P32(0xAC, (0x70 << 4) | 0);                                                                    /* a função de "não resolvido" fica em +0x70 */
   P32(0xD8, 0x2C0); P32(0xDC, 1); P32(0x2C0, (0x50 << 4) | 0);                                    /* exportação por índice: o símbolo 0 fica em +0x50 */
   P32(0x90, 0x1000);
 }
@@ -826,6 +1113,409 @@ static void build_cro(uint8_t *img) {
 }
 #undef P32
 #undef P8
+
+/* ---- aac: os livros de Huffman, os trechos sintéticos contra o decodificador do Windows, e dados estragados */
+static void test_aac(void) {
+  static const struct { const uint32_t *t; int n; } LIVROS[12] = {{HCBSF, 121}, {HCB1, 81}, {HCB2, 81}, {HCB3, 81}, {HCB4, 81}, {HCB5, 81}, {HCB6, 81}, {HCB7, 64}, {HCB8, 64}, {HCB9, 169}, {HCB10, 169}, {HCB11, 289}};
+  for (int b = 0; b < 12; b++) {
+    uint32_t soma = 0;
+    for (int i = 0; i < LIVROS[b].n; i++) soma += 1u << (24 - (LIVROS[b].t[i] >> 24));
+    CHECK(soma == 1u << 24, "aac: o livro %d é completo (Kraft %u)", b, soma);
+  }
+  static const struct { const uint8_t *d; size_t n; const int16_t *pcm; int ch, frames, rate; } T[4] = {
+    {AAC_A, sizeof AAC_A, PCM_A, 2, 16, 4}, {AAC_B, sizeof AAC_B, PCM_B, 2, 6, 3}, {AAC_C, sizeof AAC_C, PCM_C, 1, 8, 4}, {AAC_D, sizeof AAC_D, PCM_D, 1, 4, 4}};
+  static int16_t pcm[2][AAC_FRAME], de_novo[2][AAC_FRAME];
+  AacInfo info;
+  for (int t = 0; t < 4; t++) {
+    Aac *a = aac_new();
+    size_t at = 0;
+    int f = 0, pior = 0;
+    const int16_t *e = T[t].pcm;
+    while (at < T[t].n) {
+      int u = aac_decode(a, T[t].d + at, T[t].n - at, pcm, &info);
+      if (u < 0) break;
+      CHECK(info.rate == T[t].rate && info.channels == T[t].ch, "aac: taxa e canais do trecho %d", t);
+      if (f) for (int i = 0; i < AAC_FRAME; i += 16) for (int c = 0; c < T[t].ch; c++) { int d = abs(*e++ - pcm[c][i]); if (d > pior) pior = d; }
+      if (T[t].ch == 1) CHECK(!memcmp(pcm[0], pcm[1], sizeof pcm[0]), "aac: com um canal os dois lados saem iguais");
+      at += (size_t)u; f++;
+    }
+    CHECK(f == T[t].frames && at == T[t].n && pior <= 2, "aac: o trecho %d bate com o decodificador de referência (%d quadros, maior diferença %d)", t, f, pior);
+    aac_reset(a);
+    aac_decode(a, T[t].d, T[t].n, de_novo, &info);
+    Aac *b = aac_new();
+    aac_decode(b, T[t].d, T[t].n, pcm, &info);
+    CHECK(!memcmp(pcm, de_novo, sizeof pcm), "aac: depois do reset o trecho %d sai como num decodificador novo", t);
+    for (size_t n = 0; n < 40; n++) CHECK(aac_decode(a, T[t].d, n, pcm, &info) == -1, "aac: um quadro cortado em %zu bytes é recusado", n);
+    aac_free(b);
+    uint8_t *ruim = malloc(T[t].n); /* do tamanho exato: o sanitizador pega uma leitura além do fim */
+    srand(7 + (unsigned)t);
+    int aceitos = 0;
+    for (int k = 0; k < 1500; k++) {
+      memcpy(ruim, T[t].d, T[t].n);
+      for (int q = 0; q < 1 + k % 4; q++) ruim[7 + (size_t)rand() % (k & 1 ? 40 : T[t].n - 7)] ^= (uint8_t)(1 << (rand() & 7));
+      size_t p = 0;
+      int u;
+      while (p < T[t].n && (u = aac_decode(a, ruim + p, T[t].n - p, pcm, &info)) > 0) { p += (size_t)u; aceitos++; }
+    }
+    CHECK(aceitos > 0, "aac: dados estragados não derrubam o decodificador");
+    free(ruim);
+    aac_free(a);
+  }
+  Aac *a = aac_new();
+  CHECK(aac_decode(a, AAC_RUIM, sizeof AAC_RUIM, pcm, &info) == -1, "aac: um fator de escala negativo é recusado");
+  uint8_t curto[sizeof AAC_D];
+  memcpy(curto, AAC_D, sizeof curto);
+  curto[4] = 6; /* o cabeçalho diz 48 bytes e o bloco continua depois deles: nada além do quadro pode ser lido */
+  CHECK(aac_decode(a, curto, sizeof curto, pcm, &info) == -1, "aac: um bloco que passa do fim do quadro é recusado");
+  aac_free(a);
+}
+
+/* ---- dsp: as fontes e o mixer. Cada teste publica a configuração como o jogo (na região que o DSP acabou de preencher, com o contador seguinte) e a vê soar a partir do tick seguinte.
+ * Sem interpolação (modo 2) a saída é a própria amostra, duas posições atrás da que a janela lê; com volume 1,0 (0x7FFF) a amostra v sai como (v * 32767) >> 15. */
+enum { DS_EN = 1 << 16, DS_INTERP = 1 << 17, DS_RATE = 1 << 18, DS_QUEUE = 1 << 19, DS_POS = 1 << 21, DS_GAIN0 = 1 << 25, DS_GAIN1 = 1 << 26, DS_RESET = 1 << 29, DS_EMB = 1 << 30, DS_START = DS_EN | DS_INTERP | DS_RATE | DS_GAIN0 | DS_EMB | DS_POS | DS_RESET };
+#define VOL1(v) (((v) * 32767) >> 15)
+static uint8_t *ds_reg(N3DS *n, int k) { return n->dspram + (k ? 0x70000 : 0x50000); }
+static int ds_cur(N3DS *n) { return (ds_reg(n, 0)[0x7FFE] | ds_reg(n, 0)[0x7FFF] << 8) > (ds_reg(n, 1)[0x7FFE] | ds_reg(n, 1)[0x7FFF] << 8) ? 0 : 1; }
+static uint8_t *ds_publish(N3DS *n) { /* a região nova, com as configurações limpas */
+  int c = ds_cur(n);
+  uint16_t k = (uint16_t)((ds_reg(n, c)[0x7FFE] | ds_reg(n, c)[0x7FFF] << 8) + 1);
+  uint8_t *r = ds_reg(n, !c);
+  memset(r + 0x2860, 0, 196); memset(r + 0x3D24, 0, 192 * 24);
+  memcpy(r + 0x7FFE, &k, 2);
+  return r;
+}
+static const uint8_t *ds_tick(N3DS *n) { int c = ds_cur(n); dsp_tick(n); return ds_reg(n, !c); }
+static int ds_out(const uint8_t *r, int i, int c) { int16_t v; memcpy(&v, r + 0x0A80 + 320 * c + 2 * i, 2); return v; }
+static uint8_t *ds_src(uint8_t *r, int k, uint32_t dirty, int codec, int ch, float left, float right, float rate) {
+  uint8_t *c = r + 0x3D24 + 192 * k;
+  float g[4] = {left, right, 0, 0};
+  uint16_t en = 1, fmt = (uint16_t)(ch | codec << 2);
+  memcpy(c, &dirty, 4); memcpy(c + 4, g, 16); memcpy(c + 52, &rate, 4); c[56] = 2; memcpy(c + 160, &en, 2); memcpy(c + 180, &fmt, 2);
+  return c;
+}
+static void ds_emb(uint8_t *c, uint32_t pa, uint32_t len, int loop, uint16_t id) { uint16_t f = loop ? 2 : 0; w32d(c + 172, pa); w32d(c + 176, len); memcpy(c + 188, &f, 2); memcpy(c + 190, &id, 2); }
+static void ds_queue(uint8_t *c, int slot, uint32_t pa, uint32_t len, uint16_t id) { c[74] |= (uint8_t)(1 << slot); w32d(c + 76 + 20 * slot, pa); w32d(c + 80 + 20 * slot, len); memcpy(c + 76 + 20 * slot + 16, &id, 2); }
+typedef struct { int on, changed, id, last; uint32_t pos; } DsStat;
+static DsStat ds_stat(const uint8_t *r, int k) {
+  const uint8_t *p = r + 0x0D00 + 12 * k;
+  DsStat s = {p[0], p[1], p[8] | p[9] << 8, p[10] | p[11] << 8, (uint32_t)(p[6] | p[7] << 8) | (uint32_t)(p[4] | p[5] << 8) << 16};
+  return s;
+}
+static void ds_stop(N3DS *n) { uint8_t *r = ds_publish(n); for (int k = 0; k < 24; k++) { uint32_t d = DS_RESET; memcpy(r + 0x3D24 + 192 * k, &d, 4); } ds_tick(n); ds_tick(n); }
+
+static void test_dsp_sources(N3DS *n, KObj *ev) {
+  enum { PCM = 0x100000 };
+  int16_t *m = (int16_t *)(void *)(n->fcram + PCM);
+  const uint32_t PA = 0x20000000u + PCM;
+  for (int i = 0; i < 2000; i++) m[i] = (int16_t)(10 * i + 100);
+  { /* sem volume mestre nada soa; com ele, o buffer embutido traz o próprio formato (o X e o Y não ligam o bit de formato: o som deles saía como PCM8, uma escada) */
+    uint8_t *r = ds_publish(n);
+    ds_emb(ds_src(r, 0, DS_START, 1, 1, 0.5f, 0.25f, 1), PA, 1000, 0, 7);
+    const uint8_t *o = ds_tick(n);
+    DsStat st = ds_stat(o, 0);
+    CHECK(st.on == 1 && st.id == 7 && st.last == 0 && st.changed == 0 && st.pos == 0, "dsp: o buffer embutido liga a fonte, informa o id e não avisa a mudança (%d %d %d %d %u)", st.on, st.id, st.last, st.changed, st.pos);
+    o = ds_tick(n);
+    CHECK(ds_out(o, 50, 0) == 0, "dsp: com o volume mestre em zero não sai som");
+    r = ds_publish(n);
+    uint32_t d = 1u << 16 | 1u << 26; float v = 1; uint16_t f = 1;
+    memcpy(r + 0x2860, &d, 4); memcpy(r + 0x2864, &v, 4); memcpy(r + 0x2860 + 22, &f, 2);
+    ds_tick(n);
+    int16_t lixo[2 * 1024]; while (n3ds_take_audio(n, lixo, 1024) > 0) {}
+    ev->signaled = 0;
+    o = ds_tick(n);
+    CHECK(ev->signaled, "dsp: sem região nova do jogo o DSP ainda dispara o evento do pipe 2");
+    int e = m[2 * 160 + 30 - 2];
+    CHECK(ds_out(o, 30, 0) == VOL1(e / 2) && ds_out(o, 30, 1) == VOL1(e / 4), "dsp: PCM16 mono nos dois lados, com os ganhos (%d %d, amostra %d)", ds_out(o, 30, 0), ds_out(o, 30, 1), e);
+    st = ds_stat(o, 0);
+    CHECK(st.pos >= 477 && st.pos <= 480, "dsp: a posição no buffer depois de três ticks tocados (%u)", st.pos);
+    int16_t got[2 * 400];
+    int k = n3ds_take_audio(n, got, 400);
+    CHECK(k == 160 && got[60] == ds_out(o, 30, 0) && got[61] == ds_out(o, 30, 1), "dsp: a mistura vai para a fila de áudio do frontend (%d)", k);
+    for (int i = 0; i < 4; i++) o = ds_tick(n);
+    st = ds_stat(o, 0);
+    CHECK(st.on == 0 && st.id == 0 && st.last == 7 && st.changed == 1, "dsp: ao acabar a fonte desliga, o último é o 7 e o aviso sobe (%d %d %d %d)", st.on, st.id, st.last, st.changed);
+    r = ds_publish(n);
+    ds_emb(ds_src(r, 0, DS_EMB | DS_POS, 1, 1, 0, 0, 1), PA, 1000, 0, 8);
+    ds_tick(n); o = ds_tick(n);
+    CHECK(ds_stat(o, 0).on == 0, "dsp: um buffer novo não religa uma fonte que acabou (só o bit de ligar)");
+  }
+  { /* a fila de quatro lugares dá a volta e os buffers emendam sem buraco: 6 buffers de 100 amostras, repostos à medida que tocam */
+    ds_stop(n);
+    uint8_t *r = ds_publish(n), *c = ds_src(r, 1, DS_START | DS_QUEUE, 1, 1, 1, 1, 1);
+    ds_emb(c, PA, 100, 0, 1);
+    for (int i = 0; i < 3; i++) ds_queue(c, i, PA + 200 * (uint32_t)(i + 1), 100, (uint16_t)(i + 2));
+    const uint8_t *o = ds_tick(n);
+    r = ds_publish(n); c = ds_src(r, 1, DS_QUEUE, 1, 1, 0, 0, 1);
+    ds_queue(c, 3, PA + 800, 100, 5);
+    int bad = -1, avisos = 0;
+    for (int t = 0; t < 3; t++) {
+      if (t == 1) { r = ds_publish(n); c = ds_src(r, 1, DS_QUEUE, 1, 1, 0, 0, 1); ds_queue(c, 0, PA + 1000, 100, 6); }
+      o = ds_tick(n);
+      avisos += ds_stat(o, 1).changed;
+      for (int i = 0; i < 160; i++) { int p = 160 * t + i - 2; if (ds_out(o, i, 0) != (p < 0 ? 0 : VOL1(m[p])) && bad < 0) bad = p; }
+    }
+    CHECK(bad < 0, "dsp: a fila emenda os buffers sem buraco (primeira diferença na amostra %d)", bad);
+    CHECK(ds_stat(o, 1).id == 5 && avisos == 3, "dsp: o buffer da fila avisa a mudança (id %d, %d avisos)", ds_stat(o, 1).id, avisos);
+    r = ds_publish(n); ds_src(r, 1, 1 << 4, 1, 1, 0, 0, 1);                    /* reset parcial: a fila esvazia, o atual segue */
+    ds_tick(n);
+    CHECK(ds_stat(ds_tick(n), 1).on == 0, "dsp: o reset parcial esvazia a fila (o buffer 6 não toca)");
+  }
+  { /* laço; o embutido troca o que toca na hora; o tamanho e o laço do atual mudam pelo id; e o reset para a fonte sem perder os ganhos */
+    ds_stop(n);
+    uint8_t *r = ds_publish(n);
+    ds_emb(ds_src(r, 2, DS_START, 1, 1, 1, 1, 1), PA, 4, 1, 11);
+    ds_tick(n);
+    const uint8_t *o = ds_tick(n);
+    bool ok = true;
+    for (int i = 2; i < 160; i++) ok &= ds_out(o, i, 0) == VOL1(m[(i - 2) % 4]);
+    CHECK(ok && ds_stat(o, 2).on && ds_stat(o, 2).changed == 0, "dsp: o laço repete as quatro amostras e não avisa mudança");
+    r = ds_publish(n);
+    ds_emb(ds_src(r, 2, DS_EMB | DS_POS, 1, 1, 0, 0, 1), PA + 2000, 500, 0, 12);
+    o = ds_tick(n);
+    CHECK(ds_stat(o, 2).id == 12, "dsp: um buffer embutido novo entra no lugar do laço");
+    o = ds_tick(n);
+    CHECK(ds_out(o, 10, 0) == VOL1(m[1008]), "dsp: e toca do começo (%d)", ds_out(o, 10, 0));
+    r = ds_publish(n); ds_emb(ds_src(r, 2, 1 << 3, 1, 1, 0, 0, 1), 0, 200, 0, 99); ds_tick(n);
+    CHECK(ds_stat(ds_tick(n), 2).on == 1, "dsp: a mudança parcial com outro id não vale");
+    r = ds_publish(n); ds_emb(ds_src(r, 2, 1 << 3, 1, 1, 0, 0, 1), 0, 200, 0, 12);
+    CHECK(ds_stat(ds_tick(n), 2).on == 0, "dsp: com o id do atual, o buffer encurtado acaba");
+    r = ds_publish(n); ds_emb(ds_src(r, 2, DS_RESET | DS_EN | DS_EMB | DS_POS, 1, 1, 0, 0, 1), PA, 500, 0, 13);
+    ds_tick(n); o = ds_tick(n);
+    CHECK(ds_out(o, 20, 0) == VOL1(m[18]), "dsp: o reset guarda os ganhos e a taxa (%d)", ds_out(o, 20, 0));
+    r = ds_publish(n); { uint8_t *c = ds_src(r, 2, DS_EN, 1, 1, 0, 0, 1); c[160] = 0; }
+    CHECK(ds_stat(ds_tick(n), 2).on == 0, "dsp: o jogo desliga a fonte");
+  }
+  { /* ADPCM de 4 bits (escala 2, coeficientes nulos: nibble * 4) e PCM8 estéreo */
+    ds_stop(n);
+    static const uint8_t ADP[8] = {0x02, 0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE};
+    static const int8_t P8[6] = {10, -10, 20, -20, 30, -30};
+    memcpy(n->fcram + 0x112000, ADP, 8); memcpy(n->fcram + 0x113000, P8, 6);
+    uint8_t *r = ds_publish(n);
+    memset(r + 0x4F24 + 32 * 3, 0, 32);
+    ds_emb(ds_src(r, 3, DS_START | 1 << 2, 2, 1, 1, 0, 1), 0x20112000, 14, 0, 31);
+    ds_emb(ds_src(r, 4, DS_START, 0, 2, 0, 1, 1), 0x20113000, 3, 0, 32);
+    ds_tick(n);
+    const uint8_t *o = ds_tick(n);
+    bool ok = true;
+    for (int i = 0; i < 14; i++) { int nib = i + 1; if (nib > 7) nib -= 16; ok &= ds_out(o, i + 2, 0) == VOL1(4 * nib); }
+    CHECK(ok && ds_out(o, 16, 0) == 0, "dsp: o quadro ADPCM dá as 14 amostras e o silêncio (%d %d %d)", ds_out(o, 2, 0), ds_out(o, 9, 0), ds_out(o, 15, 0));
+    CHECK(ds_out(o, 2, 1) == VOL1(-2560) && ds_out(o, 4, 1) == VOL1(-7680), "dsp: PCM8 estéreo: o canal direito, com cada amostra valendo << 8 (%d %d)", ds_out(o, 2, 1), ds_out(o, 4, 1));
+  }
+  { /* os dois filtros contra a recorrência: primeiro o biquad (Q14, estado de 32 bits), depois o simples (Q15); com entrada constante o passa-baixas a deixa passar e o passa-altas a zera */
+    static const int16_t SF[2] = {10532, 22235}, BQ[5] = {-15410, 31749, 14997, -29994, 14997};
+    for (int en = 0; en < 4; en++) for (int dc = 0; dc < 2; dc++) {
+      ds_stop(n);
+      int16_t *in = (int16_t *)(void *)(n->fcram + 0x114000);
+      for (int i = 0; i < 400; i++) in[i] = dc ? 8000 : (int16_t)((i * 7919) % 20001 - 10000);
+      uint8_t *r = ds_publish(n), *c = ds_src(r, 10 + 2 * en + dc, DS_START | 7 << 22, 1, 1, 1, 1, 1);
+      c[58] = (uint8_t)en; memcpy(c + 60, SF, 4); memcpy(c + 64, BQ, 10);
+      ds_emb(c, 0x20114000, 400, 0, 1);
+      ds_tick(n);
+      const uint8_t *o = ds_tick(n);
+      int32_t sy = 0, x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+      int bad = -1;
+      for (int i = 0; i < 160; i++) {
+        int32_t v = i < 2 ? 0 : in[i - 2];
+        if (en & 2) { int32_t y = (int32_t)(((int64_t)BQ[4] * v + (int64_t)BQ[3] * x1 + (int64_t)BQ[2] * x2 + (int64_t)BQ[1] * y1 + (int64_t)BQ[0] * y2) >> 14); x2 = x1; x1 = v; y2 = y1; y1 = y; v = y > 32767 ? 32767 : y < -32768 ? -32768 : y; }
+        if (en & 1) { sy = (SF[0] * v + SF[1] * sy) >> 15; v = sy; }
+        if (ds_out(o, i, 0) != VOL1(v) && bad < 0) bad = i;
+      }
+      CHECK(bad < 0, "dsp: filtros %d (constante %d) seguem a recorrência (primeira diferença na amostra %d)", en, dc, bad);
+      if (dc && en == 1) CHECK(ds_out(o, 159, 0) > 7900, "dsp: o passa-baixas deixa passar a entrada constante (%d)", ds_out(o, 159, 0));
+      if (dc && en == 2) CHECK(abs(ds_out(o, 159, 0)) < 500, "dsp: o passa-altas zera a entrada constante (%d)", ds_out(o, 159, 0));
+    }
+  }
+  { /* os ganhos entram em rampa ao longo de um tick; a taxa meia repete com a interpolação linear no meio; a taxa zero segura a posição */
+    ds_stop(n);
+    int16_t *in = (int16_t *)(void *)(n->fcram + 0x115000);
+    for (int i = 0; i < 1000; i++) in[i] = 10000;
+    uint8_t *r = ds_publish(n);
+    ds_emb(ds_src(r, 5, DS_START, 1, 1, 0.25f, 1, 1), 0x20115000, 1000, 0, 1);
+    ds_tick(n); ds_tick(n);
+    r = ds_publish(n); ds_src(r, 5, DS_GAIN0, 1, 1, 0.75f, 1, 1);
+    const uint8_t *o = ds_tick(n);
+    CHECK(ds_out(o, 80, 0) == VOL1(2500), "dsp: o ganho novo vale no tick seguinte");
+    o = ds_tick(n);
+    CHECK(ds_out(o, 0, 0) == VOL1(2500) && abs(ds_out(o, 80, 0) - 5000) < 30 && abs(ds_out(o, 159, 0) - 7470) < 30, "dsp: e sobe em rampa de um tick (%d %d %d)", ds_out(o, 0, 0), ds_out(o, 80, 0), ds_out(o, 159, 0));
+    ds_stop(n);
+    r = ds_publish(n);
+    { uint8_t *c = ds_src(r, 6, DS_START, 1, 1, 1, 1, 0.5f); c[56] = 1; ds_emb(c, PA, 1000, 0, 1); }
+    ds_tick(n); o = ds_tick(n);
+    CHECK(ds_out(o, 20, 0) == VOL1(m[8]) && ds_out(o, 21, 0) == VOL1((m[8] + m[9]) / 2), "dsp: a meia taxa a interpolação linear dá o ponto do meio (%d %d)", ds_out(o, 20, 0), ds_out(o, 21, 0));
+    r = ds_publish(n); ds_src(r, 6, DS_RATE, 1, 1, 0, 0, 0); ds_tick(n);
+    uint32_t p0 = ds_stat(ds_tick(n), 6).pos; o = ds_tick(n);
+    CHECK(ds_stat(o, 6).pos == p0 && ds_stat(o, 6).on && ds_out(o, 9, 0) == 0, "dsp: a taxa zero segura a posição, calada (%u %u)", ds_stat(o, 6).pos, p0);
+  }
+  { /* a interpolação polifásica usa as tabelas achadas no componente do jogo pela simetria (aqui um componente sintético com lixo em volta) */
+    int16_t comp[4000], tab[3][128][4];
+    for (int i = 0; i < 4000; i++) comp[i] = (int16_t)(i * 31 + 5);
+    for (int t = 0; t < 3; t++) for (int p = 0; p < 64; p++) for (int k = 0; k < 4; k++) {
+      int16_t v = (int16_t)(k == 1 ? 20000 - 90 * p - 400 * t : k == 2 ? 10000 + 70 * p : k ? 100 + p : 2500 + t - 3 * p);
+      tab[t][p][k] = v; tab[t][127 - p][3 - k] = v;
+    }
+    memcpy(comp + 1234, tab, sizeof tab);
+    mem_map(n, 0x0C100000u, n->fcram + 0x118000, 0x2000, PERM_R | PERM_W);
+    sys_write(n, 0x0C100000u, comp, sizeof comp);
+    dsp_load_component(n, 0x0C100000u, sizeof comp);
+    mem_unmap(n, 0x0C100000u, 0x2000);
+    ds_stop(n);
+    uint8_t *r = ds_publish(n), *c = ds_src(r, 7, DS_START, 1, 1, 1, 1, 0.75f);
+    c[56] = 0; c[57] = 1;
+    ds_emb(c, PA, 1000, 0, 1);
+    ds_tick(n);
+    const uint8_t *o = ds_tick(n);
+    int bad = -1;
+    for (int i = 8; i < 160; i++) {
+      int at = 3 * i / 4 - 3, f = (3 * i % 4) * 32, v = 0;
+      for (int k = 0; k < 4; k++) v += tab[1][f][k] * m[at + k];
+      if (ds_out(o, i, 0) != VOL1(v >> 15) && bad < 0) bad = i;
+    }
+    CHECK(bad < 0, "dsp: a interpolação polifásica usa a fase e a tabela certas (primeira diferença em %d: %d)", bad, bad < 0 ? 0 : ds_out(o, bad, 0));
+  }
+  { /* o mixer: o barramento auxiliar ligado passa pelo jogo e volta dois ticks depois; saída mono; canais traseiros; corte suave */
+    ds_stop(n);
+    int16_t *in = (int16_t *)(void *)(n->fcram + 0x115000);
+    for (int i = 0; i < 1000; i++) in[i] = 8000;
+    uint8_t *r = ds_publish(n), *c = ds_src(r, 8, (DS_START & ~DS_GAIN0) | DS_GAIN1, 1, 1, 0, 0, 1);
+    float g1[4] = {1, 0.5f, 0, 0}, v = 1;
+    memcpy(c + 20, g1, 16);
+    ds_emb(c, 0x20115000, 4, 1, 1);
+    uint32_t d = 1u << 8 | 1u << 24; uint16_t on = 1;
+    memcpy(r + 0x2860, &d, 4); memcpy(r + 0x2868, &v, 4); memcpy(r + 0x2860 + 40, &on, 2);
+    memset(ds_reg(n, 0) + 0x2924, 0, 5120); memset(ds_reg(n, 1) + 0x2924, 0, 5120);
+    ds_tick(n);
+    const uint8_t *o = ds_tick(n);
+    int32_t env[2]; memcpy(&env[0], o + 0x2924 + 4 * 50, 4); memcpy(&env[1], o + 0x2924 + 640 + 4 * 50, 4);
+    CHECK(env[0] == 8000 && env[1] == 4000 && ds_out(o, 50, 0) == 0, "dsp: o auxiliar ligado manda a mistura ao jogo e ainda não soa (%d %d %d)", env[0], env[1], ds_out(o, 50, 0));
+    int32_t eco = 1234; memcpy((uint8_t *)(uintptr_t)o + 0x2924 + 4 * 50, &eco, 4);        /* o jogo troca a amostra */
+    o = ds_tick(n);
+    CHECK(ds_out(o, 50, 0) == VOL1(VOL1(1234)), "dsp: a volta do auxiliar soa quando a região retorna ao DSP (%d)", ds_out(o, 50, 0));
+    r = ds_publish(n); d = 1u << 8; memcpy(r + 0x2860, &d, 4); ds_tick(n);
+    ds_stop(n);
+    r = ds_publish(n); c = ds_src(r, 9, DS_START, 1, 1, 1, 0, 1);
+    float g0[4] = {1, 0, 0, 0.5f}; memcpy(c + 4, g0, 16);
+    ds_emb(c, 0x20115000, 4, 1, 1);
+    ds_tick(n); o = ds_tick(n);
+    CHECK(ds_out(o, 50, 0) == VOL1(8000) && ds_out(o, 50, 1) == 0, "dsp: sem a razão dos traseiros eles não soam");
+    r = ds_publish(n); d = 1u << 31; uint16_t rr = 0x8000; memcpy(r + 0x2860, &d, 4); memcpy(r + 0x2860 + 34, &rr, 2); ds_tick(n); o = ds_tick(n);
+    CHECK(ds_out(o, 50, 1) == VOL1(4000), "dsp: a razão 0x8000 soma os traseiros inteiros (%d)", ds_out(o, 50, 1));
+    r = ds_publish(n); d = 1u << 26; memcpy(r + 0x2860, &d, 4); ds_tick(n); o = ds_tick(n);
+    CHECK(ds_out(o, 50, 0) == VOL1(6000) && ds_out(o, 50, 1) == VOL1(6000), "dsp: a saída mono é a média dos dois lados (%d)", ds_out(o, 50, 0));
+    r = ds_publish(n); d = 1u << 26 | 1u << 27; memcpy(r + 0x2860, &d, 4); memcpy(r + 0x2860 + 22, &on, 2); memcpy(r + 0x2860 + 24, &on, 2); ds_tick(n);
+    int antes = -40000; bool cresce = true;
+    for (int k = -3; k <= 3; k++) {
+      for (int i = 0; i < 8; i++) in[i] = (int16_t)(k * 10000);
+      ds_tick(n); int s = ds_out(ds_tick(n), 50, 0); cresce &= s > antes && abs(s) <= 32767 && (!k || abs(s - k * 10000) < 4000); antes = s;
+    }
+    CHECK(cresce, "dsp: o corte suave cresce sempre e acompanha a entrada");
+    r = ds_publish(n); d = 1u << 27 | 1u << 31; memcpy(r + 0x2860, &d, 4); ds_tick(n);
+    ds_stop(n);
+  }
+  int16_t fim[2 * 1024]; while (n3ds_take_audio(n, fim, 1024) > 0) {}
+}
+
+/* os casos que só um valor exato separa do defeito: cada bit "sujo" no seu campo, os canais, o volume, a rampa que termina, o histórico do ADPCM, a taxa mínima e o corte suave */
+static void test_dsp_edges(N3DS *n) {
+  const uint32_t PA = 0x20115000u;
+  int16_t *in = (int16_t *)(void *)(n->fcram + 0x115000);
+  for (int i = 0; i < 1000; i++) in[i] = 8000;
+  uint8_t *r = ds_publish(n), *c;
+  const uint8_t *o;
+  uint32_t d = 1u << 8 | 1u << 9 | 1u << 16 | 1u << 26 | 1u << 27 | 1u << 31;
+  float v = 1; uint16_t f = 1;
+  memcpy(r + 0x2860, &d, 4); memcpy(r + 0x2864, &v, 4); memcpy(r + 0x2860 + 22, &f, 2);       /* volume 1, estéreo, sem auxiliares, sem corte suave, sem traseiros */
+  ds_tick(n); ds_stop(n);
+  { /* os três campos dos filtros têm cada um o seu bit; os outros campos da configuração vêm com lixo de propósito */
+    static const struct { uint32_t dirty; int en, sf, b0, want; const char *what; } F[] = {
+      {7u << 22, 0, 16384, 16384, 7999, "os três, tudo desligado"}, {1u << 22, 1, 0, 0, 3999, "só o de ligar: o simples entra com o coeficiente antigo"},
+      {1u << 23, 0, 8192, 0, 1999, "só o do simples"}, {1u << 22, 2, 0, 0, 7999, "só o de ligar: agora o biquad antigo"}, {1u << 24, 0, 0, 8192, 3999, "só o do biquad"}};
+    for (size_t k = 0; k < sizeof F / sizeof F[0]; k++) {
+      r = ds_publish(n); c = ds_src(r, 0, F[k].dirty | (k ? 0 : DS_START), 1, 1, 1, 1, 1);
+      int16_t sf[2] = {(int16_t)F[k].sf, 0}, bq[5] = {0, 0, 0, 0, (int16_t)F[k].b0};
+      c[58] = (uint8_t)F[k].en; memcpy(c + 60, sf, 4); memcpy(c + 64, bq, 10);
+      if (!k) ds_emb(c, PA, 4, 1, 1);
+      ds_tick(n); o = ds_tick(n);
+      CHECK(ds_out(o, 100, 0) == F[k].want, "dsp: bits dos filtros: %s (%d, esperado %d)", F[k].what, ds_out(o, 100, 0), F[k].want);
+    }
+  }
+  { /* PCM8 e PCM16 estéreo: cada canal no seu lado */
+    ds_stop(n);
+    static const int8_t P8[6] = {10, -10, 20, -20, 30, -30};
+    memcpy(n->fcram + 0x113000, P8, 6);
+    int16_t *e = (int16_t *)(void *)(n->fcram + 0x114000);
+    for (int i = 0; i < 200; i++) { e[2 * i] = (int16_t)(50 * i); e[2 * i + 1] = (int16_t)(-30 * i); }
+    r = ds_publish(n);
+    ds_emb(ds_src(r, 1, DS_START, 0, 2, 1, 1, 1), 0x20113000, 3, 0, 1);
+    ds_tick(n); o = ds_tick(n);
+    CHECK(ds_out(o, 3, 0) == VOL1(5120) && ds_out(o, 3, 1) == VOL1(-5120), "dsp: PCM8 estéreo nos dois lados (%d %d)", ds_out(o, 3, 0), ds_out(o, 3, 1));
+    ds_stop(n);
+    r = ds_publish(n);
+    ds_emb(ds_src(r, 2, DS_START, 1, 2, 1, 1, 1), 0x20114000, 200, 0, 1);
+    ds_tick(n); o = ds_tick(n);
+    CHECK(ds_out(o, 102, 0) == VOL1(5000) && ds_out(o, 102, 1) == VOL1(-3000), "dsp: PCM16 estéreo nos dois lados (%d %d)", ds_out(o, 102, 0), ds_out(o, 102, 1));
+  }
+  { /* o volume mestre pela metade; e o ganho que terminou a rampa fica onde chegou */
+    ds_stop(n);
+    r = ds_publish(n);
+    ds_emb(ds_src(r, 3, DS_START, 1, 1, 0.25f, 1, 1), PA, 4, 1, 1);
+    d = 1u << 16; v = 0.5f; memcpy(r + 0x2860, &d, 4); memcpy(r + 0x2864, &v, 4);
+    ds_tick(n); ds_tick(n); o = ds_tick(n);
+    CHECK(ds_out(o, 50, 1) == 4000, "dsp: o volume mestre 0,5 (%d)", ds_out(o, 50, 1));
+    r = ds_publish(n); ds_src(r, 3, DS_GAIN0, 1, 1, 0.75f, 1, 1); v = 1; memcpy(r + 0x2860, &d, 4); memcpy(r + 0x2864, &v, 4);
+    ds_tick(n); ds_tick(n); o = ds_tick(n);
+    CHECK(ds_out(o, 0, 0) == VOL1(6000) && ds_out(o, 159, 0) == VOL1(6000), "dsp: depois da rampa o ganho fica no valor novo (%d %d)", ds_out(o, 0, 0), ds_out(o, 159, 0));
+  }
+  { /* ADPCM: com o preditor 1,0 e os nibbles em zero cada amostra repete a anterior, então o histórico que o buffer traz é o que se ouve */
+    ds_stop(n);
+    memset(n->fcram + 0x112000, 0, 8);
+    r = ds_publish(n);
+    int16_t co[2] = {2048, 0}, y1 = 1000; uint16_t fl = 1;
+    memset(r + 0x4F24 + 32 * 4, 0, 32); memcpy(r + 0x4F24 + 32 * 4, co, 4);
+    c = ds_src(r, 4, DS_START | 1 << 2, 2, 1, 1, 1, 1);
+    ds_emb(c, 0x20112000, 14, 0, 1); memcpy(c + 188, &fl, 2); memcpy(c + 184, &y1, 2);
+    ds_tick(n); o = ds_tick(n);
+    CHECK(ds_out(o, 5, 0) == VOL1(1000) && ds_out(o, 13, 0) == VOL1(1000), "dsp: o ADPCM parte do histórico que o buffer traz (%d %d)", ds_out(o, 5, 0), ds_out(o, 13, 0));
+  }
+  { /* o reset parcial tira da fila o que ainda não tocou; e a taxa quase nula anda uma amostra por tick */
+    ds_stop(n);
+    r = ds_publish(n); c = ds_src(r, 5, DS_START | DS_QUEUE, 1, 1, 1, 1, 1);
+    ds_emb(c, PA, 400, 0, 1); ds_queue(c, 0, PA, 400, 2);
+    ds_tick(n);
+    r = ds_publish(n); ds_src(r, 5, 1 << 4, 1, 1, 0, 0, 1);
+    for (int t = 0; t < 4; t++) o = ds_tick(n);
+    CHECK(ds_stat(o, 5).on == 0 && ds_stat(o, 5).last == 1, "dsp: o reset parcial tira o segundo buffer da fila (ligada %d, id %d, último %d)", ds_stat(o, 5).on, ds_stat(o, 5).id, ds_stat(o, 5).last);
+    r = ds_publish(n);
+    ds_emb(ds_src(r, 6, DS_START, 1, 1, 1, 1, 0.001f), PA, 900, 0, 1);
+    for (int t = 0; t < 41; t++) o = ds_tick(n);
+    CHECK(abs((int)ds_stat(o, 6).pos - 40) <= 2, "dsp: a taxa mínima é uma amostra por tick (%u amostras em 40)", ds_stat(o, 6).pos);
+  }
+  { /* sem interpolação, a meia taxa cada amostra sai duas vezes; e o auxiliar desligado não soa nem com o que o jogo deixou nele */
+    ds_stop(n);
+    int16_t *e = (int16_t *)(void *)(n->fcram + 0x114000);
+    for (int i = 0; i < 400; i++) e[i] = (int16_t)(100 * i);
+    r = ds_publish(n);
+    ds_emb(ds_src(r, 7, DS_START, 1, 1, 1, 1, 0.5f), 0x20114000, 400, 0, 1);
+    ds_tick(n); o = ds_tick(n);
+    CHECK(ds_out(o, 20, 0) == VOL1(800) && ds_out(o, 21, 0) == VOL1(800) && ds_out(o, 22, 0) == VOL1(900), "dsp: sem interpolação a amostra se repete (%d %d %d)", ds_out(o, 20, 0), ds_out(o, 21, 0), ds_out(o, 22, 0));
+    ds_stop(n);
+    for (int k = 0; k < 2; k++) for (int i = 0; i < 320; i++) { int32_t x = 9999; memcpy(ds_reg(n, k) + 0x2924 + 4 * i, &x, 4); }
+    o = ds_tick(n);
+    CHECK(ds_out(o, 50, 0) == 0, "dsp: o auxiliar desligado não soa (%d)", ds_out(o, 50, 0));
+  }
+  { /* o corte suave tem a curva a - 0,2963 a^3 (com a = 1/2 e a saída em dobro): 30000 vira 26274, e duas fontes somadas passam do fundo de escala sem estalar */
+    ds_stop(n);
+    for (int i = 0; i < 4; i++) in[i] = 30000;
+    r = ds_publish(n);
+    ds_emb(ds_src(r, 8, DS_START, 1, 1, 1, 1, 1), PA, 4, 1, 1);
+    d = 1u << 27; f = 1; memcpy(r + 0x2860, &d, 4); memcpy(r + 0x2860 + 24, &f, 2);
+    ds_tick(n); o = ds_tick(n);
+    CHECK(abs(ds_out(o, 50, 0) - 26274) <= 3, "dsp: o corte suave de 30000 (%d)", ds_out(o, 50, 0));
+    r = ds_publish(n); memcpy(r + 0x2860, &d, 4); ds_tick(n);
+    ds_stop(n);
+  }
+  int16_t fim[2 * 1024]; while (n3ds_take_audio(n, fim, 1024) > 0) {}
+}
+#undef VOL1
 
 static void test_services(void) {
   uint8_t *img = build_image();
@@ -872,6 +1562,31 @@ static void test_services(void) {
       uint32_t r = req(n, ef, ce);
       CHECK(r == 0 && strstr(n->warn, "tipo=3") && strstr(n->warn, "resultado=12345678") && strstr(n->warn, "pc=00200000") && strstr(n->warn, "falha de teste"), "err:f: o Throw deixa tipo, resultado, endereço e texto no aviso (%s)", n->warn);
       n->warn[0] = 0;
+    }
+    { /* a memória linear e o deslocamento que o jogo usa para calcular endereços físicos (GetProcessInfo 20): na faixa antiga e na nova (kernel 2.44 em diante) */
+      Cpu cm;
+      cpu_reset(&cm, n);
+      static const struct { uint32_t base, off; } LIN[2] = {{0x14000000u, 0x0C000000u}, {0x30000000u, 0xF0000000u}};
+      for (int k = 0; k < 2; k++) {
+        n->linear_base = LIN[k].base;
+        uint32_t usado0 = n->app_region_size - fcram_free_pages(n) * PAGE_SIZE;
+        cm.r[0] = 0x10003; cm.r[1] = 0; cm.r[2] = 0; cm.r[3] = 0x2000; cm.r[4] = 3;             /* COMMIT linear: o endereço quem escolhe é o kernel */
+        kernel_svc(&cm, 0x01);
+        uint32_t va = cm.r[1], marca = 0x600DF00Du + (uint32_t)k;
+        CHECK(cm.r[0] == 0 && va >= LIN[k].base && va < LIN[k].base + n->app_region_size && sys_write(n, va + 8, &marca, 4), "kernel: a memória linear sai na faixa de %08X (%08X)", LIN[k].base, va);
+        cm.r[1] = 0xFFFF8001u; cm.r[2] = 20; kernel_svc(&cm, 0x2B);
+        CHECK(cm.r[0] == 0 && cm.r[1] == LIN[k].off && cm.r[2] == 0, "kernel: GetProcessInfo 20 devolve %08X (%08X %08X)", LIN[k].off, cm.r[1], cm.r[2]);
+        uint32_t pa = va + cm.r[1];
+        CHECK(pa >= 0x20000000u && pa < 0x20000000u + FCRAM_SIZE && !memcmp(n->fcram + (pa - 0x20000000u) + 8, &marca, 4), "kernel: o virtual linear mais o deslocamento é o endereço físico na FCRAM");
+        cm.r[1] = 0xFFFF8001u; cm.r[2] = 2; kernel_svc(&cm, 0x2B);
+        CHECK(cm.r[1] == usado0 + 0x2000, "kernel: GetProcessInfo 2 conta a memória em uso (%u, esperado %u)", cm.r[1], usado0 + 0x2000);
+        cm.r[1] = 0; cm.r[2] = 1; kernel_svc(&cm, 0x2A);
+        CHECK(cm.r[1] == usado0 + 0x2000, "kernel: GetSystemInfo 0 conta a memória em uso do aplicativo");
+        cm.r[1] = 26; cm.r[2] = 0; kernel_svc(&cm, 0x2A);
+        CHECK(cm.r[1] == 5, "kernel: GetSystemInfo 26 diz 5 processos abertos pelo kernel");
+        cm.r[0] = 1; cm.r[1] = va; cm.r[2] = 0; cm.r[3] = 0x2000; cm.r[4] = 0; kernel_svc(&cm, 0x01);
+      }
+      n->linear_base = 0x14000000u;
     }
     { /* ControlMemory: PROTECT com permissão 0 e de volta devolve a página com os dados (o Omega Ruby protege uma página do heap, usa um alias e depois a lê: o motor perdia o ponteiro e o jogo caía) */
       Cpu cm;
@@ -1205,6 +1920,26 @@ static void test_services(void) {
     CHECK(req(n, dsp, rd4) == 0 && sys_rd32(n, BUF + 0x684) == 0 && sys_rd32(n, BUF + 0x688) == 0 && sys_rd32(n, BUF + 0x68C) == 2 && sys_rd32(n, BUF + 0x690) == 0x12C && sys_rd32(n, BUF + 0x69C) == 1024,
           "dsp: a decodificação responde sucesso, 48 kHz, 2 canais, o tamanho do pedido e 1.024 amostras");
     CHECK(n->fcram[0x200000] == 0 && n->fcram[0x200FFF] == 0 && n->fcram[0x201000] == 0x55, "dsp: as duas saídas (2 x 2048 bytes) ficam em silêncio e o que vem depois não é tocado");
+    { /* o mesmo pedido com três quadros AAC de verdade: as saídas levam o som e a resposta diz a taxa e as amostras */
+      uint32_t tam = 0;
+      for (int k = 0; k < 3; k++) tam += (AAC_A[tam + 3] & 3u) << 11 | (uint32_t)AAC_A[tam + 4] << 3 | AAC_A[tam + 5] >> 5;
+      memcpy(n->fcram + 0x100000, AAC_A, tam);
+      memset(n->fcram + 0x200000, 0x55, 0x8000);
+      uint32_t p[8] = {0x00000001, 0, 0, 0, 0, 0, 0, 0};
+      uint8_t resp[32];
+      dsp_aac_request(n, (const uint8_t *)p, resp);                                      /* Init: esquece o que veio antes */
+      p[0] = 0x00010001; p[2] = 0x20100000; p[3] = tam; p[4] = 0x20200000; p[5] = 0x20204000;
+      dsp_aac_request(n, (const uint8_t *)p, resp);
+      uint32_t r[8];
+      memcpy(r, resp, 32);
+      CHECK(r[1] == 0 && r[2] == 1 && r[3] == 2 && r[4] == tam && r[7] == 3072, "dsp: três quadros AAC de 44,1 kHz (taxa %u, canais %u, amostras %u)", r[2], r[3], r[7]);
+      int pior = 0;
+      for (int k = 0; k < 2048; k += 16) for (int c = 0; c < 2; c++) {
+        int16_t v; memcpy(&v, n->fcram + 0x200000 + 0x4000 * c + 2 * (1024 + k), 2);
+        int d = abs(v - PCM_A[k / 16 * 2 + c]); if (d > pior) pior = d;
+      }
+      CHECK(pior <= 2 && n->fcram[0x201800] == 0x55 && n->fcram[0x205800] == 0x55, "dsp: o som AAC chega às duas saídas, sem passar do fim (diferença %d)", pior);
+    }
     const uint32_t other[8] = {0x00000002, 0, 0, 0, 0, 0, 0, 0};                        /* outro codec */
     sys_write(n, BUF + 0x600, other, 32);
     uint32_t w3c[64] = {0x000D0082, 3, 0x20, 0, BUF + 0x600};
@@ -1328,6 +2063,13 @@ static void test_services(void) {
     CHECK(req(n, ro, ul) == 0 && !mem_is_mapped(n, CRO_AT), "ldr:ro: UnloadCRO libera o módulo");
     uint32_t ul2[64] = {0x00050042, CRO_AT};
     CHECK(req(n, ro, ul2) == 0xD8A12C1Fu, "ldr:ro: descarregar de novo é erro");
+    CHECK(sys_rd32(n, CRS_AT + 0x80) == CRS_AT + 0x70 + 4, "ldr:ro: ao descarregar, o que o estático importava do módulo volta à função de não resolvido (%08X)", sys_rd32(n, CRS_AT + 0x80));
+    {
+      uint32_t outra[64] = {0x000900C2, SRC_CRO, CRO_AT + 0x10000, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
+      CHECK(req(n, ro, outra) == 0 && sys_rd32(n, CRS_AT + 0x80) == CRO_AT + 0x10000 + 0x100 + 0x20 + 4, "ldr:ro: recarregado em outro endereço, o estático passa a apontar para o novo (%08X)", sys_rd32(n, CRS_AT + 0x80));
+      uint32_t fim[64] = {0x00050042, CRO_AT + 0x10000};
+      CHECK(req(n, ro, fim) == 0, "ldr:ro: descarrega o módulo recarregado");
+    }
     { /* a imagem do módulo fica na memória do anfitrião e não no FCRAM da aplicação: com todas as páginas ocupadas o LoadCRO funciona do mesmo jeito (o X usa 62,9 dos 64 MiB e o módulo de 1,2 MiB do quadro 8.742 não cabia) */
       static long uso[32768];
       int nu = 0;
@@ -1380,6 +2122,39 @@ static void test_services(void) {
     CHECK(req(n, ro, lk2) == 0xD8A12C1Fu, "ldr:ro: LinkCRO de um endereço sem módulo é erro");
     uint32_t ulk[64] = {0x00050042, CRO_AT};
     req(n, ro, ulk);
+    { /* um módulo que importa de outro módulo (não do estático): por índice e por símbolo anônimo; quando o exportador sai, as duas voltam para a função de "não resolvido" do importador */
+      enum { EXP_AT = CRO_AT + 0x30000 };
+      build_crs(img);
+      memcpy(img + 0x200, "outro\0", 7); memcpy(img + 0x300, "ou_func", 8); put32(img + 0xC4, 6); put32(img + 0x210, 0); put32(img + 0x104, 0);
+      put32(img + 0x120, 0x900); put32(img + 0x124, 1); put32(img + 0x900, (0x24 << 4) | 0); put32(img + 0x904, 0x910); /* e entrega um símbolo anônimo ao estático: corrige +0x90 dele */
+      put32(img + 0x910, (0x600 << 4) | 0); img[0x914] = 2; img[0x915] = 1; put32(img + 0x918, 4);
+      sys_write(n, SRC_CRO, img, sizeof img);
+      uint32_t la[64] = {0x000900C2, SRC_CRO, EXP_AT, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
+      CHECK(req(n, ro, la) == 0, "ldr:ro: carrega um segundo módulo");
+      CHECK(sys_rd32(n, CRS_AT + 0x600) == EXP_AT + 0x24 + 4, "ldr:ro: o símbolo anônimo que o módulo entrega chega ao estático (%08X)", sys_rd32(n, CRS_AT + 0x600));
+      build_cro(img);
+      memcpy(img + 0x360, "outro\0", 7); put32(img + 0xAC, (0x70 << 4) | 0);
+      sys_write(n, SRC_CRO, img, sizeof img);
+      uint32_t lb[64] = {0x000900C2, SRC_CRO, CRO_AT, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
+      CHECK(req(n, ro, lb) == 0 && sys_rd32(n, CRO_AT + 0x144) == EXP_AT + 0x50 && sys_rd32(n, CRO_AT + 0x148) == EXP_AT + 0x58 + 4, "ldr:ro: as importações vêm do módulo pedido pelo nome");
+      uint32_t ua[64] = {0x00050042, EXP_AT}, ub[64] = {0x00050042, CRO_AT};
+      CHECK(req(n, ro, ua) == 0 && sys_rd32(n, CRO_AT + 0x144) == CRO_AT + 0x170 && sys_rd32(n, CRO_AT + 0x148) == CRO_AT + 0x170 + 4, "ldr:ro: o exportador saiu: as importações voltam a não resolvidas (%08X %08X)",
+            sys_rd32(n, CRO_AT + 0x144), sys_rd32(n, CRO_AT + 0x148));
+      CHECK(sys_rd32(n, CRO_AT + 0x110) == CRS_AT + 0x40 + 8, "ldr:ro: e a que vem do estático não muda");
+      CHECK(sys_rd32(n, CRS_AT + 0x600) == CRS_AT + 0x70 + 4, "ldr:ro: o estático também volta (%08X)", sys_rd32(n, CRS_AT + 0x600));
+      req(n, ro, ub);
+    }
+    { /* nomes que atravessam a divisa de página: o do importador e o do exportador em posições diferentes dentro dela */
+      static uint8_t big[0x2000];
+      build_cro(img);
+      memcpy(big, img, 0x1000); memset(big + 0x1000, 0, 0x1000);
+      memcpy(big + 0xFFC, "crs_func", 9); memcpy(big + 0x250, "\xFC\x0F\0\0", 4);
+      sys_write(n, SRC_CRO, big, sizeof big);
+      uint32_t lb[64] = {0x000900C2, SRC_CRO, CRO_AT, 0x2000, DATA_VA + 0x1800, 0, 0x10, BSS_VA, 0x10, 1, 0};
+      CHECK(req(n, ro, lb) == 0 && sys_rd32(n, CRO_AT + 0x110) == CRS_AT + 0x40 + 8, "ldr:ro: um nome que atravessa a divisa de página também resolve (%08X)", sys_rd32(n, CRO_AT + 0x110));
+      uint32_t ub[64] = {0x00050042, CRO_AT};
+      req(n, ro, ub);
+    }
   }
 
   /* ---- gpu: MemoryFill, DisplayTransfer, TextureCopy e a leitura das telas */
@@ -1420,7 +2195,14 @@ static void test_services(void) {
     dt[5] = 0x0002 | 0x1000; dt[2] = G + 0x4000;
     gpu_display_transfer(n, dt);
     sys_read(n, G + 0x4000 + 3 * ((0 * 8 + 1) * 1), px, 3);
-    CHECK(px[2] == 10 || px[2] == 0, "gpu: DisplayTransfer com saída em blocos (sem travar)");
+    CHECK(px[2] == tiled[7] && px[1] == tiled[6] && px[0] == 7, "gpu: DisplayTransfer de linhas para blocos (%u %u %u)", px[2], px[1], px[0]);
+    dt[5] = 0x0021; dt[2] = G + 0x4000;
+    gpu_display_transfer(n, dt);
+    sys_read(n, G + 0x4000, t, 4);
+    CHECK(t[2] == 70 && t[3] == 0, "gpu: DisplayTransfer de blocos para blocos com inversão: a linha 0 vem da 7 (%u %u)", t[3], t[2]);
+    { uint32_t inv[8] = {3, G + 0x1000, G + 0x4000, (8u << 16) | 8, (8u << 16) | 6, 0x1005, 0, 0};
+      memset(gbuf + 0x4000, 0xAB, 0x100); gpu_display_transfer(n, inv);
+      CHECK(gbuf[0x4000 + 41] == 0xAB && gbuf[0x4000 + 42] == 7 && gbuf[0x4000 + 43] == 70, "gpu: inverter e recortar desloca a saída (8 - 6) x 7 pixels (%u)", gbuf[0x4000 + 43]); }
     memset(gbuf + 0x5000, 0xAB, 0x100);
     uint32_t sc[8] = {3, G + 0x1000, G + 0x5000, (8u << 16) | 8, (8u << 16) | 8, 0x1000 | (2u << 24) | (0u << 8), 0, 0};
     gpu_display_transfer(n, sc);
@@ -1459,31 +2241,32 @@ static void test_services(void) {
     sys_read(n, G + 0x7000, t, 32);
     CHECK(t[0] == 1 && t[15] == 16 && t[16] == 33 && t[31] == 48, "gpu: TextureCopy respeita a largura de linha e o intervalo da entrada");
 
-    /* DisplayTransfer contra o modelo: os 5 formatos de entrada e de saída, as 3 escalas (1:1, 2:1 na horizontal e 2:1 nas duas), com e sem inversão, saída linear e em blocos (300 casos de dados
+    /* DisplayTransfer contra o modelo: os 5 formatos de entrada e de saída, as 3 escalas (1:1, 2:1 na horizontal e 2:1 nas duas), com e sem inversão, entrada e saída em linhas e em blocos (600 casos de dados
      * aleatórios de semente fixa); o resultado tem de bater byte a byte, inclusive o que fica depois do fim da saída */
     {
       static uint8_t src[32 * 16 * 4], want[16 * 8 * 4 + 64];
       uint32_t seed = 0x1234567u;
       int ruins = 0, total = 0;
-      for (int ifmt = 0; ifmt < 5; ifmt++) for (int ofmt = 0; ofmt < 5; ofmt++) for (int scale = 0; scale < 3; scale++) for (int flip = 0; flip < 2; flip++) for (int otiled = 0; otiled < 2; otiled++) {
+      for (int ifmt = 0; ifmt < 5; ifmt++) for (int ofmt = 0; ofmt < 5; ofmt++) for (int scale = 0; scale < 3; scale++) for (int flip = 0; flip < 2; flip++) for (int ord = 0; ord < 4; ord++) {
+        int itiled = !(ord & 1), otiled = itiled == ord >> 1; /* bit 1: entrada em linhas; bit 5: a saída na mesma ordem da entrada */
         int sx = scale >= 1 ? 2 : 1, sy = scale >= 2 ? 2 : 1, ow = 16, oh = 8, iw = ow * sx, ih = oh * sy, ib = gm_bpp(ifmt);
         for (int i = 0; i < iw * ih * ib; i++) { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; src[i] = (uint8_t)(seed >> 11); }
         memset(want, 0xEE, sizeof want);
-        gm_transfer(src, ifmt, iw, ih, want, ofmt, ow, oh, scale, flip, otiled);
+        gm_transfer(src, ifmt, iw, ih, want, ofmt, ow, oh, scale, flip, itiled, otiled);
         sys_write(n, G + 0x10000, src, (uint32_t)(iw * ih * ib));
         memset(gbuf + 0x12000, 0xEE, sizeof want);
         uint32_t dtw[8] = {3, G + 0x10000, G + 0x12000, ((uint32_t)ih << 16) | (uint32_t)iw, ((uint32_t)ih << 16) | (uint32_t)iw, /* a dimensão de saída informada é a de antes da redução */
-                           (uint32_t)flip | ((uint32_t)otiled << 1) | ((uint32_t)ifmt << 8) | ((uint32_t)ofmt << 12) | ((uint32_t)scale << 24), 0, 0};
+                           (uint32_t)flip | ((uint32_t)(ord & 1) << 1) | ((uint32_t)(ord >> 1) << 5) | ((uint32_t)ifmt << 8) | ((uint32_t)ofmt << 12) | ((uint32_t)scale << 24), 0, 0};
         gpu_display_transfer(n, dtw);
         total++;
         if (memcmp(gbuf + 0x12000, want, sizeof want)) {
           ruins++;
           int at = 0;
           while (gbuf[0x12000 + at] == want[at]) at++;
-          if (ruins <= 4) CHECK(0, "gpu: DisplayTransfer do formato %d para o %d, escala %d, inversão %d, blocos %d difere do modelo (primeiro byte diferente: %d)", ifmt, ofmt, scale, flip, otiled, at);
+          if (ruins <= 4) CHECK(0, "gpu: DisplayTransfer do formato %d para o %d, escala %d, inversão %d, ordem %d difere do modelo (primeiro byte diferente: %d)", ifmt, ofmt, scale, flip, ord, at);
         }
       }
-      CHECK(ruins == 0, "gpu: DisplayTransfer bate com o modelo nos 5 formatos de entrada e de saída, nas 3 escalas, com e sem inversão, linear e em blocos (%d de %d casos errados)", ruins, total);
+      CHECK(ruins == 0, "gpu: DisplayTransfer bate com o modelo nos 5 formatos de entrada e de saída, nas 3 escalas, com e sem inversão, nas 4 combinações de linhas e blocos (%d de %d casos errados)", ruins, total);
 
       /* cópia crua (bit 3): os bytes passam sem conversão, no menor dos dois tamanhos (o que o motor faz; o comportamento do aparelho não foi conferido) */
       static const struct { int iw, ih, ifmt, ow, oh, ofmt; } RAW[] = {{16, 8, 0, 8, 8, 2}, {8, 8, 2, 16, 8, 0}};
@@ -1655,15 +2438,18 @@ static void test_services(void) {
       PUSHB(w, nw, 0, 0x238); PUSHB(w, nw, pa0 >> 3, 0x23A); PUSHB(w, nw, 1, 0x23C); PUSHB(w, nw, 0x66, 0xF5);
       pica_process_list(n, LIST, (uint32_t)nw * 4);
       CHECK(g->regs[0xF5] == 0, "pica: o salto para um buffer de tamanho zero termina a lista e a GPU não trava com um buffer que salta para si mesmo");
-      /* o Sun e o Moon escrevem o endereço do buffer como virtual linear (0x14000000 mais o deslocamento no FCRAM): o salto também tem de achá-lo */
-      uint32_t va0 = 0x14000000u + (uint32_t)pg * PAGE_SIZE;
-      mem_map(n, va0, (uint8_t *)b0, PAGE_SIZE, PERM_R | PERM_W);
+      /* o endereço é sempre físico: um virtual da memória linear que cai na faixa da VRAM lê a VRAM, e um que não é físico só termina a lista */
       k0 = 0; nw = 0;
       PUSHB(b0, k0, 0x77, 0xF6);
-      PUSHB(w, nw, (uint32_t)k0 * 4 / 8, 0x238); PUSHB(w, nw, va0 >> 3, 0x23A); PUSHB(w, nw, 1, 0x23C); PUSHB(w, nw, 0x88, 0xF7);
+      mem_map(n, 0x18480000u, (uint8_t *)b0, PAGE_SIZE, PERM_R | PERM_W);
+      memset(n->vram + 0x480000, 0, 64); { uint32_t vr[2] = {0x99, 0x000F00F8u}; memcpy(n->vram + 0x480000, vr, 8); }
+      PUSHB(w, nw, 1, 0x238); PUSHB(w, nw, 0x18480000u >> 3, 0x23A); PUSHB(w, nw, 1, 0x23C);
       pica_process_list(n, LIST, (uint32_t)nw * 4);
-      CHECK(g->regs[0xF6] == 0x77 && g->regs[0xF7] == 0, "pica: o salto com o endereço do buffer virtual linear (como no Sun e no Moon) executa o buffer");
-      mem_unmap(n, va0, PAGE_SIZE);
+      CHECK(g->regs[0xF6] == 0 && g->regs[0xF8] == 0x99, "pica: 0x18480000 é VRAM mesmo com uma página virtual de mesmo número mapeada");
+      nw = 0; PUSHB(w, nw, 1, 0x238); PUSHB(w, nw, (0x14000000u + (uint32_t)pg * PAGE_SIZE) >> 3, 0x23A); PUSHB(w, nw, 1, 0x23C);
+      pica_process_list(n, LIST, (uint32_t)nw * 4);
+      CHECK(g->regs[0xF6] == 0, "pica: um endereço que não é físico não é lido");
+      mem_unmap(n, 0x18480000u, PAGE_SIZE);
       #undef PUSHB
       fcram_free_run(n, (uint32_t)pg, 2);
     }
@@ -1689,6 +2475,16 @@ static void test_services(void) {
     P.regs[0x140 + 4] = 0x3AEE; P.regs[0x140 + 5] = 0x3800; /* (0,866, 0, 0,5): 60 graus, N.L = 0,5 */
     pica_light_prepare(&P); pica_light_frag(&P, qi, view, o);
     CHECK(o[0] >= 126 && o[0] <= 128, "luz: a 60 graus a difusa é metade");
+    LRESET();
+    P.regs[0x140 + 5] = 0x3C00;
+    for (int v = 1; v < 255; v += 3) { /* a cor da luz passa intacta: 8 bits que viram fração e voltam arredondados */
+      P.regs[0x140 + 2] = (uint32_t)v << 20 | (uint32_t)v << 10 | (uint32_t)v;
+      pica_light_prepare(&P); pica_light_frag(&P, qi, view, o);
+      if (o[0] != v) { CHECK(0, "luz: a cor difusa %d saiu %d", v, o[0]); break; }
+    }
+    P.regs[0x140 + 4] = 0x3A00; P.regs[0x140 + 5] = 0x394A; P.regs[0x140 + 2] = 201u << 20 | 201u << 10 | 201u; /* (0,75, 0, 0,661): N.L = 0,661 */
+    pica_light_prepare(&P); pica_light_frag(&P, qi, view, o);
+    CHECK(o[0] == 133 && o[1] == 133 && o[2] == 133, "luz: 201 x 0,661 = 132,9 arredonda para 133 (%d)", o[0]);
     LRESET();
     P.regs[0x140 + 5] = 0xBC00; P.regs[0x140 + 3] = (51u << 20) | (51u << 10) | 51u;     /* atrás, com ambiente 0,2 */
     pica_light_prepare(&P); pica_light_frag(&P, qi, view, o);
@@ -1814,7 +2610,8 @@ static void test_services(void) {
     for (int st = 0; st < 6; st++) { static const int B[6] = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8}; PUSH(st ? 0x000F000F : 0x00010001, B[st]); PUSH(0, B[st] + 1); PUSH(0, B[st] + 2); PUSH(0, B[st] + 4); } /* o estágio 0 lê a cor primária do fragmento (a da luz) */
     PUSH(1, 0x8F);                                                          /* iluminação ligada */
     PUSH(0, 0x1C2); PUSH(0, 0x1D9); PUSH(0, 0x1C3); PUSH(0xFF7FFFFFu, 0x1C4); PUSH(0, 0x1C0);
-    PUSH((255u << 10), 0x142); PUSH(0x3C00, 0x145); PUSH(1, 0x149);          /* uma luz direcional de frente com a difusa verde */
+    PUSH((255u << 10), 0x142); PUSH(0x3C00, 0x144); PUSH(0, 0x145); PUSH(1, 0x149); /* uma luz direcional com a difusa verde. O shader não escreve o quatérnion, e o que ele não escreve
+                                                                              * vale 1: (1, 1, 1, 1) leva o normal (0, 0, 1) para (1, 0, 0), e a luz vem de lá */
     PUSH(0x03008000, 0x200); PUSH(0xFF, 0x201); PUSH(1u << 28, 0x202);
     PUSH(0, 0x203); PUSH(0x10, 0x204); PUSH((2u << 28) | (32u << 16), 0x205);
     PUSH(1, 0x242); PUSH(0x10, 0x2BB); PUSH(0, 0x2BA); PUSH(0, 0x25E);
@@ -1834,6 +2631,7 @@ static void test_services(void) {
     #undef F24
   }
 
+  test_pica_exact(n); test_gpu_recursos(n);
   /* ---- pica: o combinador geral (operandos, seletores de constante, anterior e buffer), a mistura padrão com alfa parcial e a amostragem linear de textura: um quadrado 8x8 por caso */
   {
     uint8_t px[4];
@@ -1864,7 +2662,7 @@ static void test_services(void) {
     c.v[0] = 1; c.v[1] = 0; c.v[2] = 0; c.v[3] = 0.5f; c.b100 = 0x100; c.b101 = 0x76760000u;
     { uint8_t d[4] = {255, 255, 0, 60}; memcpy(&c.dst, d, 4); }                                       /* A, B, G, R na memória */
     px_run(n, &c, px);
-    CHECK(px[3] == 157 && px[2] == 0 && px[1] == 127 && px[0] == 191, "pica: a mistura padrão com alfa 128: R = 128 + 60 * 127 / 255, B = 255 * 127 / 255, A = 64 + 127 (R G B A: %u %u %u %u)", px[3], px[2], px[1], px[0]);
+    CHECK(px[3] == 158 && px[2] == 0 && px[1] == 127 && px[0] == 191, "pica: a mistura padrão com alfa 128: R = 128 + 60 * 127 / 255 = 157,9, B = 255 * 127 / 255, A = 64 + 127 (R G B A: %u %u %u %u)", px[3], px[2], px[1], px[0]);
     /* textura 2x2 com filtro linear: os texels valem 0, 200 (primeira linha) e 100, 40 (segunda) */
     CFG_RESET();
     c.tex = true; c.st[0][0] = 0x00030003; c.tc[0] = 0.5f; c.tc[1] = 0.5f;
@@ -1879,7 +2677,42 @@ static void test_services(void) {
     c.tc[0] = 0.5f; c.tc[1] = 1.0f;                                                                    /* e na borda de baixo */
     px_run(n, &c, px);
     CHECK(px[3] == 70, "pica: na borda de baixo o vizinho repete a última linha: (100 + 40) / 2 = 70 (R G B A: %u %u %u %u)", px[3], px[2], px[1], px[0]);
+    /* o caminho dos vértices: inteiros de 16 bits com sinal, primeiro vértice diferente de zero e um desvio que separa o grupo de 8 */
+    CFG_RESET();
+    c.v[1] = 0; c.s16 = true;
+    px_run(n, &c, px);
+    CHECK(px[3] == 255 && px[2] == 0 && px[1] == 255 && px[0] == 255, "pica: vértices em inteiros de 16 bits com sinal (R G B A: %u %u %u %u)", px[3], px[2], px[1], px[0]);
+    CFG_RESET();
+    uint8_t todos[256];
+    c.v[1] = 0; c.first = 3; c.all = todos;
+    px_run(n, &c, px);
+    int pintados = 0;
+    for (int i = 0; i < 64; i++) pintados += todos[4 * i + 3] == 255 && todos[4 * i + 2] == 0 && todos[4 * i] == 255;
+    CHECK(pintados == 64, "pica: o desenho começa no vértice de 0x22A e cobre o alvo (%d pixels de 64)", pintados);
+    CFG_RESET();
+    c.ramo = true;
+    px_run(n, &c, px);
+    CHECK(px[3] == 112 && px[2] == 112 && px[0] == 255, "pica: o desvio que só os vértices com x negativo tomam dá o degradê de preto a branco: 255 * 3,5 / 8 = 111,6 (R G B A: %u %u %u %u)", px[3], px[2], px[1], px[0]);
     #undef CFG_RESET
+  }
+
+  /* ---- pica: a névoa mistura a cor do fragmento com a da névoa pelo fator da tabela, lida (e interpolada) pela profundidade; o alfa não muda */
+  {
+    static const int C[4] = {200, 60, 10, 90}, F[3] = {40, 180, 250}, Z[4] = {1, 5, 11, 15};
+    static const int DD[4] = {0, 0, 0, 0};
+    int ruins = 0;
+    for (int m = 1; m <= 2; m++) for (int k = 0; k < 4; k++) {
+      PxCfg c;
+      uint8_t px[4];
+      px_base(&c, C, DD);
+      c.fog = m; c.fogcol = (uint32_t)F[0] | (uint32_t)F[1] << 8 | (uint32_t)F[2] << 16;
+      c.zoff = ((float)Z[k] + 0.03f) / 16;
+      px_run(n, &c, px);
+      double z = m == 1 ? c.zoff : 1 - c.zoff, f = z * 128 * 16 / 2047;
+      for (int ch = 0; ch < 3; ch++) { int want = (int)(C[ch] * f + F[ch] * (1 - f) + 0.5); if (abs(px[3 - ch] - want) > (fabs(C[ch] * f + F[ch] * (1 - f) + 0.5 - want) < 0.02 ? 1 : 0)) { ruins++; CHECK(0, "pica: névoa modo %d z %g canal %d: saiu %d, esperado %d", m, z, ch, px[3 - ch], want); } }
+      if (px[0] != C[3]) ruins++;
+    }
+    CHECK(ruins == 0, "pica: a névoa bate com a conta real, nas duas direções da profundidade (%d diferentes)", ruins);
   }
 
   /* ---- pica: o estágio final inteiro contra a conta com números reais: 5 equações x 15 fatores de origem x 15 de destino em RGB e em alfa (as combinações do alfa são outras, trocadas por uma
@@ -1900,13 +2733,13 @@ static void test_services(void) {
       for (int ch = 0; ch < 4; ch++) {
         int want = mix_ref(ch == 3 ? ea : er, ch == 3 ? sa : sf, ch == 3 ? da : df, S, Dd, K, ch);
         total++;
-        if (abs(got[ch] - want) > 2) {
+        if (got[ch] != want) {
           ruins++;
           if (mostrados++ < 6) CHECK(0, "pica: mistura equação %d fatores %d e %d no canal %d: saiu %d, esperado %d", ch == 3 ? ea : er, ch == 3 ? sa : sf, ch == 3 ? da : df, ch, got[ch], want);
         }
       }
     }
-    CHECK(ruins == 0, "pica: a mistura (5 equações x 225 pares de fatores, RGB e alfa) bate com a conta real: %d de %d canais fora da tolerância de 2", ruins, total);
+    CHECK(ruins == 0, "pica: a mistura (5 equações x 225 pares de fatores, RGB e alfa) bate com a conta real arredondada: %d de %d canais diferentes", ruins, total);
     ruins = 0; total = 0;
     for (int op = 0; op < 16; op++) {
       px_base(&c, S, Dd);
@@ -2091,22 +2924,9 @@ static void test_services(void) {
     c.texdata = tex; c.texlen = sizeof tex; c.texfmt = 0; c.texw = 8; c.texh = 8; c.tcmap = true; c.tcoff = 0; c.tcscale = 1; c.texparam = 0;
     px_run(n, &c, px);
     CHECK(px[0] == 200 && px[3] == 200, "pica: a textura em endereço da VRAM física é lida da VRAM e não do FCRAM mesmo com uma página virtual de mesmo número (%d %d)", px[0], px[3]);
-    /* com a região do aplicativo maior (80 MiB, como no Sun e no Moon) o mesmo endereço está DENTRO do heap linear e vale o virtual mapeado, que aponta para o FCRAM */
-    memset(n->fcram + 0x4050000u, 77, 256);
-    n->app_region_size = 80u << 20;
+    n->app_region_size = 96u << 20; /* nem com a região maior (Sun e Moon), em que a memória linear teria esse número na faixa antiga */
     px_run(n, &c, px);
-    CHECK(px[0] == 77 && px[3] == 77, "pica: dentro do heap linear (região de 80 MiB) o endereço de 0x18050000 vale como virtual e a textura vem do FCRAM (%d %d)", px[0], px[3]);
-    /* ... salvo se o endereço está dentro de um alvo de renderização que a GPU já usou: então é VRAM (o Sun e o Moon usam como textura o alvo da janela da conversa) */
-    {
-      uint32_t marca[16] = {0x03009000, 0x11D | (0xFu << 16), (63u << 12) | 256, 0x11E | (0xFu << 16), 0, 0x117 | (0xFu << 16), 0, 0x228 | (0xFu << 16), 1, 0x22E | (0xFu << 16)};
-      static uint8_t lista[0x100] __attribute__((aligned(4096)));
-      mem_map(n, 0x0B080000u, lista, sizeof lista, PERM_R | PERM_W);
-      memcpy(lista, marca, sizeof marca);
-      pica_process_list(n, 0x0B080000u, sizeof marca);       /* alvo de cor 256x64 RGBA8 em 0x18048000 a 0x18058000: cobre a textura em 0x18050000 */
-      mem_unmap(n, 0x0B080000u, sizeof lista);
-    }
-    px_run(n, &c, px);
-    CHECK(px[0] == 200 && px[3] == 200, "pica: um endereço dentro de um alvo de renderização já usado é VRAM mesmo dentro do heap linear (%d %d)", px[0], px[3]);
+    CHECK(px[0] == 200 && px[3] == 200, "pica: a VRAM física vence também com a região do aplicativo de 96 MiB (%d %d)", px[0], px[3]);
     n->app_region_size = 64u << 20;
     memset(n->fcram + 0x4050000u, 0, 256);
     mem_unmap(n, 0x18050000u, sizeof colide);
@@ -2221,25 +3041,38 @@ static void test_services(void) {
     for (int i = 0; i < 8; i++) for (int rs = 0; rs < 3; rs++) {
       int rop = OPS[i], aop = OPS[(i + 3) % 8], as = (rs + 1) % 3;
       px_base(&c, A, Dd);
-      c.st[0][0] = 0x0DE00DE0u;                                        /* fontes 0, 1 e 2 de cor e de alfa: a primária, a constante do estágio e o buffer */
-      c.st[0][2] = (uint32_t)rop | ((uint32_t)aop << 16);
-      c.st[0][3] = (uint32_t)B[0] | ((uint32_t)B[1] << 8) | ((uint32_t)B[2] << 16) | ((uint32_t)B[3] << 24);
-      c.st[0][4] = (uint32_t)rs | ((uint32_t)as << 16);
+      c.st[0][0] = 0;                                                  /* o estágio 0 passa a cor primária; o buffer vale zero nele, e só do estágio 1 em diante tem a cor do registrador */
+      c.st[1][0] = 0x0DE00DE0u;                                        /* fontes 0, 1 e 2 de cor e de alfa: a primária, a constante do estágio e o buffer */
+      c.st[1][2] = (uint32_t)rop | ((uint32_t)aop << 16);
+      c.st[1][3] = (uint32_t)B[0] | ((uint32_t)B[1] << 8) | ((uint32_t)B[2] << 16) | ((uint32_t)B[3] << 24);
+      c.st[1][4] = (uint32_t)rs | ((uint32_t)as << 16);
       c.buf = (uint32_t)C[0] | ((uint32_t)C[1] << 8) | ((uint32_t)C[2] << 16) | ((uint32_t)C[3] << 24);
       px_run(n, &c, px);
       const int got[4] = {px[3], px[2], px[1], px[0]};
       for (int ch = 0; ch < 4; ch++) {
-        double v = tev_ref(ch == 3 ? aop : rop, A[ch] / 255.0, B[ch] / 255.0, C[ch] / 255.0) * (double)(1 << (ch == 3 ? as : rs));
-        v = v < 0 ? 0 : v > 1 ? 1 : v;
-        int want = (int)(v * 255 + 0.5);
+        double v = tev_ref(ch == 3 ? aop : rop, A[ch] / 255.0, B[ch] / 255.0, C[ch] / 255.0);
+        int esc = 1 << (ch == 3 ? as : rs), want = v <= 0 ? 0 : (int)(v * 255 + 0.5) * esc; /* o estágio arredonda para 8 bits e só depois multiplica pela escala */
+        if (want > 255) want = 255;
         total++;
-        if (abs(got[ch] - want) > 1 + (1 << (ch == 3 ? as : rs))) { /* a conta de 8 bits trunca antes da escala: o erro de 1 vira 2 ou 4 */
+        if (abs(got[ch] - want) > ((ch == 3 ? aop : rop) == 3 ? esc : 0)) { /* na soma com sinal (A + B - 0,5) a conta cai sempre no meio de dois valores: vale qualquer um dos dois */
           ruins++;
           if (mostrados++ < 6) CHECK(0, "pica: combinador função %d escala %d no canal %d: saiu %d, esperado %d", ch == 3 ? aop : rop, ch == 3 ? as : rs, ch, got[ch], want);
         }
       }
     }
-    CHECK(ruins == 0, "pica: as 8 funções do combinador com as escalas 1, 2 e 4, em RGB e em alfa, batem com a conta real (%d de %d canais fora da tolerância: 1 mais o fator da escala)", ruins, total);
+    CHECK(ruins == 0, "pica: as 8 funções do combinador com as escalas 1, 2 e 4, em RGB e em alfa, batem com a conta real arredondada (%d de %d canais diferentes)", ruins, total);
+    { /* o que um estágio grava no buffer aparece dois estágios depois: o seguinte ainda lê a cor inicial */
+      px_base(&c, A, Dd);
+      c.upd = 0x1100;                                                  /* o estágio 0 grava cor e alfa no buffer */
+      c.st[0][0] = 0;
+      c.st[1][0] = 0x000D000Du;                                        /* e o 1 devolve o buffer */
+      c.buf = 0x11223344;
+      px_run(n, &c, px);
+      CHECK(px[3] == 0x44 && px[2] == 0x33 && px[1] == 0x22 && px[0] == 0x11, "pica: o estágio 1 lê a cor inicial do buffer e não a que o estágio 0 acabou de gravar (%02X%02X%02X%02X)", px[0], px[1], px[2], px[3]);
+      c.st[0][0] = 0x000D000Du; c.st[1][0] = 0x000F000Fu; c.upd = 0;
+      px_run(n, &c, px);
+      CHECK(px[0] == 0 && px[1] == 0 && px[2] == 0 && px[3] == 0, "pica: no estágio 0 o buffer vale zero (%02X%02X%02X%02X)", px[0], px[1], px[2], px[3]);
+    }
     ruins = 0; total = 0;
     static const int ROPS[10] = {0, 1, 2, 3, 4, 5, 8, 9, 12, 13};
     for (int k = 0; k < 10; k++) {
@@ -2545,7 +3378,7 @@ static void test_services(void) {
       clock_t t_ = clock();
       SHT("o orçamento de passos corta laços aninhados sem fim", 0, 0, 0, 0, SH_FLOW(0x29, 8, 0), SH_FLOW(0x29, 7, 0) | (1u << 22), SH_FLOW(0x29, 6, 0) | (2u << 22), SH_FLOW(0x29, 5, 0) | (3u << 22),
           SH_A(0x00, RT(0), V(0), RT(0), 0, 0), SH_NOP, SH_NOP, SH_NOP, SH_NOP, SH_MOV(0, RT(0), 0, 0), SH_END);
-      CHECK((double)(clock() - t_) / CLOCKS_PER_SEC < 2.0, "shader: o orçamento de passos faz o programa sem fim terminar em menos de 2 s");
+      CHECK((double)(clock() - t_) / CLOCKS_PER_SEC < 0.25, "shader: o orçamento de passos faz o programa sem fim terminar em menos de 0,25 s");
       SP.vs.ints[0] = ints_; SP.vs.ints[1] = ints1_; SP.vs.ints[2] = ints2_; SP.vs.ints[3] = ints3_;
     }
     { /* um IFU falso cujo "senão" volta para o próprio IFU recursaria para sempre: a profundidade máxima corta e o programa termina sem estourar a pilha (o MOV depois dele não roda) */
@@ -2696,7 +3529,7 @@ static void test_services(void) {
     #define PXIDX(x, y) ((((y) >> 3) * 8 * 64 + ((x) >> 3) * 64 + ((x) & 1) + (((y) & 1) << 1) + (((x) & 2) << 1) + (((y) & 2) << 2) + (((x) & 4) << 2) + (((y) & 4) << 3)) * 4)
     uint8_t g1 = n->vram[PXIDX(5, 5) + 2], g2 = n->vram[PXIDX(5, 100) + 2], g3 = n->vram[PXIDX(50, 100) + 2], g4 = n->vram[PXIDX(5, 64) + 2], g5 = n->vram[PXIDX(5, 63) + 2];
     CHECK(g1 == 255 && g2 == 255 && g4 == 255 && g5 == 255 && g3 == 0, "pica: com as faixas, o triângulo cobre as faixas de cima e de baixo e deixa o resto");
-    CHECK(serial_calls == 2, "pica: o desenho de 128 linhas e cerca de 8.400 pixels de caixa usa 2 faixas (4.096 pixels de caixa por faixa)");
+    CHECK(serial_calls == 8, "pica: o desenho de 128 linhas e cerca de 8.400 pixels de caixa usa 8 faixas de 16 linhas (%d)", serial_calls);
     #undef PXIDX
   }
 
@@ -3011,6 +3844,73 @@ static void test_services(void) {
     uint8_t rdbuf[8] = {0};
     uint32_t rd2[64] = {0x080200C2, 4, 0, 8, (8 << 4) | 0xC, BUF + 0x900};
     CHECK(hf && req(n, hf, rd2) == 0 && rd2[2] == 8 && sys_read(n, BUF + 0x900, rdbuf, 8) && !memcmp(rdbuf, "SAVEDATA", 8), "save/ipc: Read devolve os bytes lidos");
+    /* o resto dos comandos de arquivo, na ordem de palavras da documentação pública (3dbrew, FS:USER e fs:FILE) */
+    #define FS(o, ...) do { uint32_t c_[64] = {__VA_ARGS__}; memcpy(o, c_, sizeof c_); } while (0)
+    uint32_t q[64];
+    FS(q, 0x08040000); CHECK(req(n, hf, q) == 0 && q[2] == 32 && q[3] == 0, "save/ipc: GetSize (%u)", q[2]);
+    FS(q, 0x08050080, 6, 0); CHECK(req(n, hf, q) == 0, "save/ipc: SetSize encurta o arquivo");
+    FS(q, 0x08050080, 12, 0); CHECK(req(n, hf, q) == 0, "save/ipc: SetSize estica o arquivo");
+    FS(q, 0x080200C2, 0, 0, 40, (40 << 4) | 0xC, BUF + 0x900);
+    uint8_t m12[12];
+    CHECK(req(n, hf, q) == 0 && q[2] == 12 && sys_read(n, BUF + 0x900, m12, 12) && !memcmp(m12 + 4, "SA\0\0\0\0\0\0", 8), "save/ipc: o que o SetSize cortou volta como zeros (%u bytes)", q[2]);
+    FS(q, 0x080C0000); CHECK(req(n, hf, q) == 0 && kobj_get(n, q[3], KT_SESSION) && kobj_get(n, q[3], KT_SESSION)->hnode == hf->hnode && q[3] != of3[3], "save/ipc: OpenLinkFile dá outro handle para o mesmo arquivo");
+    FS(q, 0x08020280, 0, slot2, 0, 4, 8, 1, 0, (8 << 14) | 2, BUF + 0x700);
+    CHECK(req(n, fs, q) == 0, "save/ipc: OpenFile só para leitura");
+    KObj *so = kobj_get(n, q[3], KT_SESSION);
+    FS(q, 0x08030102, 0, 0, 8, 0, (8 << 4) | 0xA, BUF + 0x800); CHECK(so && req(n, so, q) == 0xC8804464u, "save/ipc: Write num arquivo aberto só para leitura é erro");
+    FS(q, 0x08050080, 1, 0); CHECK(so && req(n, so, q) == 0xC8804464u, "save/ipc: SetSize também");
+    FS(q, 0x08090000); CHECK(req(n, hf, q) == 0, "save/ipc: Flush");
+    sys_write(n, BUF + 0x700, "/pasta\0/a.txt\0/pasta/b.bin", 27); /* +0: /pasta, +7: /a.txt, +14: /pasta/b.bin */
+    FS(q, 0x08090182, 0, slot2, 0, 3, 7, 0, (7 << 14) | 2, BUF + 0x700); CHECK(req(n, fs, q) == 0, "save/ipc: CreateDirectory");
+    FS(q, 0x08080202, 0, slot2, 0, 3, 7, 0, 5, 0, (7 << 14) | 2, BUF + 0x707); CHECK(req(n, fs, q) == 0, "save/ipc: CreateFile com caminho ASCII");
+    FS(q, 0x080B0102, slot2, 0, 3, 2, (2 << 14) | 2, BUF + 0x780);
+    sys_write(n, BUF + 0x780, "/", 2);
+    CHECK(req(n, fs, q) == 0, "save/ipc: OpenDirectory da raiz");
+    KObj *dh = kobj_get(n, q[3], KT_SESSION);
+    static uint8_t ent[4][0x228];
+    int vistos = 0;
+    FS(q, 0x08010042, 2, (2 * 0x228 << 4) | 0xC, BUF + 0xA00);
+    CHECK(dh && req(n, dh, q) == 0 && q[2] == 2, "save/ipc: a leitura da pasta para na quantidade pedida (%u)", q[2]);
+    sys_read(n, BUF + 0xA00, ent[0], 2 * 0x228);
+    FS(q, 0x08010042, 2, (2 * 0x228 << 4) | 0xC, BUF + 0xA00);
+    CHECK(dh && req(n, dh, q) == 0 && q[2] == 1, "save/ipc: e continua de onde parou (%u)", q[2]);
+    sys_read(n, BUF + 0xA00, ent[2], 0x228);
+    for (int i = 0; i < 3; i++) {
+      const uint8_t *e = ent[i];
+      uint64_t sz;
+      memcpy(&sz, e + 0x220, 8);
+      if (e[0] == 'p') vistos += !memcmp(e, "p\0a\0s\0t\0a\0\0", 12) && e[0x21A] == 1 && e[0x21C] == 1 && e[0x21E] == 0 && !memcmp(e + 0x20C, "PASTA\0", 6);
+      else if (e[2] == '.') vistos += 10 * (sz == 5 && e[0x21A] == 1 && e[0x21C] == 0 && e[0x21E] == 1 && !memcmp(e + 0x20C, "A\0", 2) && !memcmp(e + 0x216, "TXT", 4));
+      else vistos += 100 * (sz == 12 && e[0] == 'a' && e[2] == 'b' && e[0x21C] == 0);
+    }
+    CHECK(vistos == 111, "save/ipc: nome, nome curto, atributos e tamanho das entradas da pasta (%d)", vistos);
+    FS(q, 0x08020000); CHECK(dh && req(n, dh, q) == 0, "save/ipc: fecha a pasta");
+    FS(q, 0x08050244, 0, slot2, 0, 3, 7, slot2, 0, 3, 13, (7 << 14) | 2, BUF + 0x707, (13 << 14) | 2, BUF + 0x70E); CHECK(req(n, fs, q) == 0, "save/ipc: RenameFile leva o arquivo para a pasta");
+    FS(q, 0x08060142, 0, slot2, 0, 3, 7, (7 << 14) | 2, BUF + 0x700); CHECK(req(n, fs, q) == 0xC82044B1u, "save/ipc: DeleteDirectory não apaga pasta com conteúdo");
+    FS(q, 0x08040142, 0, slot2, 0, 3, 13, (13 << 14) | 2, BUF + 0x70E); CHECK(req(n, fs, q) == 0, "save/ipc: DeleteFile");
+    FS(q, 0x08040142, 0, slot2, 0, 3, 13, (13 << 14) | 2, BUF + 0x70E); CHECK(req(n, fs, q) == 0xC8804464u, "save/ipc: DeleteFile de novo é erro");
+    FS(q, 0x080A0244, 0, slot2, 0, 3, 7, slot2, 0, 3, 7, (7 << 14) | 2, BUF + 0x700, (7 << 14) | 2, BUF + 0x707); CHECK(req(n, fs, q) == 0, "save/ipc: RenameDirectory");
+    FS(q, 0x08070142, 0, slot2, 0, 3, 7, (7 << 14) | 2, BUF + 0x707); CHECK(req(n, fs, q) == 0, "save/ipc: DeleteDirectoryRecursively");
+    FS(q, 0x080B0102, slot2, 0, 3, 7, (7 << 14) | 2, BUF + 0x707); req(n, fs, q);
+    FS(q, 0x080F0180, 0x200, 7, 9, 11, 13, 1); CHECK(req(n, fs, q) == 0, "save/ipc: FormatThisUserSaveData");
+    FS(q, 0x084500C2, 4, 1, 0, 2, BUF + 0x600); CHECK(req(n, fs, q) == 0 && q[3] == 7 && q[4] == 9, "save/ipc: GetFormatInfo devolve pastas e arquivos (%u %u)", q[3], q[4]);
+    FS(q, 0x08020280, 0, slot2, 0, 4, 8, 1, 0, (8 << 14) | 2, BUF + 0x700); CHECK(req(n, fs, q) == 0xC8804464u, "save/ipc: formatar apagou os arquivos");
+    FS(q, 0x084C0242, 4, 1, 0, 0x200, 3, 4, 5, 7, 1, 2, BUF + 0x600); CHECK(req(n, fs, q) == 0, "save/ipc: FormatSaveData");
+    FS(q, 0x084500C2, 4, 1, 0, 2, BUF + 0x600); CHECK(req(n, fs, q) == 0 && q[3] == 3 && q[4] == 4, "save/ipc: GetFormatInfo depois do FormatSaveData (%u %u)", q[3], q[4]);
+    static const uint32_t EXT[3] = {1, 0x1234, 0};
+    sys_write(n, BUF + 0x780, EXT, 12);
+    FS(q, 0x084500C2, 6, 2, 12, (12 << 14) | 2, BUF + 0x780); CHECK(req(n, fs, q) == 0xC8804478u, "save/ipc: o ExtSaveData ainda não existe (%08X)", q[1]);
+    FS(q, 0x08510242, 1, 0x1234, 0, 0, 5, 6, 0xFFFFFFFFu, 0xFFFFFFFFu, 0, 0xA, BUF); CHECK(req(n, fs, q) == 0, "save/ipc: CreateExtSaveData");
+    FS(q, 0x084500C2, 6, 2, 12, (12 << 14) | 2, BUF + 0x780); CHECK(req(n, fs, q) == 0 && q[3] == 5 && q[4] == 6, "save/ipc: e o mesmo id o encontra (%u %u)", q[3], q[4]);
+    sys_write(n, BUF + 0x700, "/extra", 7);
+    FS(q, 0x08030204, 0, 6, 2, 12, 3, 7, 7, 0, (12 << 14) | 0x802, BUF + 0x780, (7 << 14) | 2, BUF + 0x700); CHECK(req(n, fs, q) == 0 && kobj_get(n, q[3], KT_SESSION)->hwrite, "save/ipc: OpenFileDirectly cria um arquivo no ExtSaveData");
+    FS(q, 0x08520100, 1, 0x1234, 0, 0); CHECK(req(n, fs, q) == 0, "save/ipc: DeleteExtSaveData");
+    FS(q, 0x08030204, 0, 6, 2, 12, 3, 7, 1, 0, (12 << 14) | 0x802, BUF + 0x780, (7 << 14) | 2, BUF + 0x700); CHECK(req(n, fs, q) == 0xC8804478u, "save/ipc: depois dele o ExtSaveData não abre (%08X)", q[1]);
+    FS(q, 0x08520100, 1, 0x1234, 0, 0); CHECK(req(n, fs, q) != 0, "save/ipc: apagar de novo é erro");
+    FS(q, 0x080E0080, slot2, 0); req(n, fs, q);
+    FS(q, 0x08040142, 0, slot2, 0, 3, 7, (7 << 14) | 2, BUF + 0x700); req(n, fs, q);
+    CHECK(q[0] >> 16 == 0x0804, "save/ipc: um comando num archive fechado responde sem derrubar o motor");
+    #undef FS
   }
 
   /* ---- y2r:u: YUV420 em planos para RGB24, linear e em blocos 8x8 */
@@ -3196,281 +4096,8 @@ static void test_services(void) {
   CHECK(dspev->signaled, "dsp: o quadro de áudio dispara o evento do pipe 2");
   CHECK(n->dspram[0x70000 + 0x7FFE] == 0 && n->dspram[0x50000 + 0x7FFE] == 4, "dsp: o DSP não mexe nos contadores de quadro (quem os incrementa é o jogo)");
 
-  /* ---- dsp: uma fonte PCM16 mono com o buffer embutido sai na mistura (com o atraso de uma amostra da interpolação) e o estado volta ao jogo */
-  {
-    int16_t pcm[160];
-    for (int i = 0; i < 160; i++) pcm[i] = (int16_t)(1000 * (i + 1));
-    memcpy(n->fcram + 0x100000, pcm, sizeof pcm);
-    uint8_t *cfg = n->dspram + 0x70000 + 0x3D24;         /* o jogo escreve a configuração do quadro seguinte na região que o DSP acabou de preencher (a 1) e publica com 6 */
-    n->dspram[0x70000 + 0x7FFE] = 6; n->dspram[0x70000 + 0x7FFF] = 0;
-    memset(cfg, 0, 192);
-    uint32_t dirty = (1u << 16) | (1u << 25) | (1u << 30) | (1u << 0) | (1u << 18);
-    memcpy(cfg, &dirty, 4);
-    float g[2] = {0.5f, 0.25f};
-    memcpy(cfg + 4, g, 8);                                 /* ganho da mistura principal: esquerda 0,5, direita 0,25 */
-    float rate = 1.0f; memcpy(cfg + 52, &rate, 4);
-    uint16_t en = 1, fmt = 1 | (1 << 2), id = 7;           /* ligada; mono, PCM16 */
-    memcpy(cfg + 160, &en, 2); memcpy(cfg + 180, &fmt, 2);
-    uint32_t pa = 0x20100000, len = 160; w32d(cfg + 172, pa); w32d(cfg + 176, len);
-    memcpy(cfg + 190, &id, 2);
-    dsp_tick(n);
-    const uint8_t *fin = n->dspram + 0x50000 + 0x0A80;    /* a saída vai para a outra região (a 0) */
-    int16_t l1, r1, l2, r2;
-    memcpy(&l1, fin + 2, 2); memcpy(&r1, fin + 320 + 2, 2); memcpy(&l2, fin + 4, 2); memcpy(&r2, fin + 320 + 4, 2);
-    CHECK(l1 == 500 && r1 == 250 && l2 == 1000 && r2 == 500, "dsp: a amostra de PCM16 sai com os ganhos da esquerda e da direita (e a de antes dela é 0)");
-    const uint8_t *st = n->dspram + 0x50000 + 0x0D00;
-    CHECK(st[0] == 1 && st[8] == 7 && st[9] == 0, "dsp: o estado da fonte diz ligada e devolve o id do buffer");
-    { uint32_t raw; memcpy(&raw, st + 4, 4); uint32_t pos = (raw << 16) | (raw >> 16); CHECK(pos >= 159 && pos <= 161, "dsp: a posição no buffer atual (160 amostras tocadas) vem com as metades de 16 bits trocadas (%u)", pos); }
-    CHECK(n->dspram[0x50000 + 0x7FFE] == 4 && n->dspram[0x70000 + 0x7FFE] == 6, "dsp: depois do tick os contadores continuam os que o jogo escreveu (4 e 6)");
-    static int16_t got[2 * 400];
-    int k = n3ds_take_audio(n, got, 400);
-    CHECK(k == 320 && got[2 * (160 + 2)] == 1000 && got[2 * (160 + 2) + 1] == 500, "dsp: a mistura vai para a fila de áudio do frontend");
-  }
-  /* o jogo não publicou região nova: o DSP processa o tick do mesmo jeito (as fontes avançam) e dispara o evento. A fonte 0 acabou no tick anterior e solta agora a última amostra dela. */
-  dspev->signaled = 0;
-  dsp_tick(n);
-  CHECK(dspev->signaled, "dsp: sem região nova do jogo o DSP ainda dispara o evento do pipe 2 no quadro");
-  { int16_t last; memcpy(&last, n->dspram + 0x50000 + 0x0A80, 2);
-    CHECK(last == (int16_t)((float)(int16_t)160000 * 0.5f) && n->dspram[0x50000 + 0x0D00] == 0, "dsp: sem região nova do jogo as fontes continuam andando (a última amostra sai e a fonte desliga)"); }
-  { int16_t tmp[2 * 4096]; while (n3ds_take_audio(n, tmp, 4096) > 0) {} } /* o silêncio desse quadro não entra na conta dos testes seguintes */
-
-  /* ---- dsp: laço, fila de buffers, ADPCM e a fonte desligada */
-  {
-    #define DSPR(i) (n->dspram + ((i) ? 0x70000 : 0x50000))
-    int16_t loop[4] = {10, 20, 30, 40};
-    memcpy(n->fcram + 0x110000, loop, sizeof loop);
-    int16_t q2[3] = {-5, -6, -7};
-    memcpy(n->fcram + 0x111000, q2, sizeof q2);
-    int16_t q3[3] = {-50, -60, -70};
-    memcpy(n->fcram + 0x111100, q3, sizeof q3);
-    uint8_t adp[8] = {0x02, 0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE}; /* escala 2, preditor 0, nibbles 1 a 14 */
-    memcpy(n->fcram + 0x112000, adp, sizeof adp);
-    /* o jogo publica na região que não é a atual, com o contador seguinte */
-    uint16_t c0 = (uint16_t)(DSPR(0)[0x7FFE] | (DSPR(0)[0x7FFF] << 8)), c1 = (uint16_t)(DSPR(1)[0x7FFE] | (DSPR(1)[0x7FFF] << 8));
-    int tgt = c0 > c1 ? 1 : 0;
-    uint16_t nc = (uint16_t)((tgt ? c0 : c1) + 1);
-    uint8_t *reg = DSPR(tgt);
-    memcpy(reg + 0x7FFE, &nc, 2);
-    float gone[4] = {1.0f, 1.0f, 0, 0}, rate = 1.0f;
-    /* fonte 1: PCM16 mono em laço; fonte 2: fila com dois buffers; fonte 3: ADPCM */
-    for (int sidx = 1; sidx <= 3; sidx++) {
-      uint8_t *cfg = reg + 0x3D24 + 192 * sidx;
-      memset(cfg, 0, 192);
-      uint32_t dirty = (1u << 16) | (1u << 25) | (1u << 18) | (1u << 0) | (sidx == 2 ? (1u << 19) : (1u << 30)) | (sidx == 3 ? (1u << 2) : 0);
-      memcpy(cfg, &dirty, 4);
-      memcpy(cfg + 4, gone, 16); memcpy(cfg + 52, &rate, 4);
-      uint16_t en = 1, fmt = (uint16_t)(1 | ((sidx == 3 ? 2 : 1) << 2));
-      memcpy(cfg + 160, &en, 2); memcpy(cfg + 180, &fmt, 2);
-    }
-    { /* fonte 1: embutido, em laço */
-      uint8_t *cfg = reg + 0x3D24 + 192 * 1;
-      uint32_t pa = 0x20110000, len = 4; uint16_t fl = 2, id = 11;
-      w32d(cfg + 172, pa); w32d(cfg + 176, len); memcpy(cfg + 188, &fl, 2); memcpy(cfg + 190, &id, 2);
-    }
-    { /* fonte 2: dois buffers na fila (bits 0 e 1 do "sujo da fila") */
-      uint8_t *cfg = reg + 0x3D24 + 192 * 2;
-      uint16_t dirtyq = 3; memcpy(cfg + 74, &dirtyq, 2);
-      uint32_t pa = 0x20111000, len = 2; uint16_t id1 = 21, id2 = 22;
-      w32d(cfg + 76, pa); w32d(cfg + 80, len); memcpy(cfg + 76 + 16, &id1, 2);
-      uint32_t pb = 0x20111100;
-      w32d(cfg + 96, pb); w32d(cfg + 100, len); memcpy(cfg + 96 + 16, &id2, 2);
-    }
-    { /* fonte 3: ADPCM embutido com coeficientes zero */
-      uint8_t *cfg = reg + 0x3D24 + 192 * 3;
-      uint32_t pa = 0x20112000, len = 14; uint16_t id = 31;
-      w32d(cfg + 172, pa); w32d(cfg + 176, len); memcpy(cfg + 190, &id, 2);
-      cfg[182] = 0x02;                                  /* parâmetro do preditor/escala do buffer embutido */
-      memset(reg + 0x4F24 + 32 * 3, 0, 32);
-    }
-    dsp_tick(n);
-    uint8_t *out = DSPR(tgt ? 0 : 1);                  /* o DSP escreveu na outra região */
-    int16_t a[16], b[16], c2[16];
-    for (int i = 0; i < 16; i++) {
-      memcpy(&a[i], out + 0x0A80 + 2 * i, 2);
-    }
-    /* as três fontes somam na mesma saída: laço (10 20 30 40 repetindo), fila (-5 -6 e -5 -6...), ADPCM (4 8 12 ...) com o atraso de uma amostra */
-    (void)b; (void)c2;
-    int expect[16];
-    int loopv[8] = {10, 20, 30, 40, 10, 20, 30, 40}, qv[2] = {-5, -6}, qw[2] = {-50, -60}, adv[14] = {4, 8, 12, 16, 20, 24, 28, -32, -28, -24, -20, -16, -12, -8};
-    expect[0] = 0;                                    /* a fonte 0 do teste anterior já soltou a última amostra dela no tick sem região nova */
-    for (int i = 1; i < 16; i++) {
-      int k = i - 1;
-      int q = k < 2 ? qv[k] : (k < 4 ? qw[k - 2] : 0);  /* o segundo buffer da fila tem dados próprios: a fila anda */
-      expect[i] = loopv[k % 8] + q + (k < 14 ? adv[k] : 0);
-    }
-    bool ok = true;
-    for (int i = 0; i < 16; i++) if (a[i] != expect[i]) ok = false;
-    CHECK(ok, "dsp: laço, fila de dois buffers e ADPCM de 4 bits somam na mistura (%d %d %d %d %d %d %d %d)", a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8]);
-    const uint8_t *st = out + 0x0D00;
-    uint16_t id_q = (uint16_t)(st[12 * 2 + 8] | (st[12 * 2 + 9] << 8));
-    CHECK(st[12 * 1] == 1 && st[12 * 3] == 0 && st[12 * 2] == 0, "dsp: a fonte em laço segue ligada e as de buffers finitos acabam");
-    uint16_t last_q = (uint16_t)(st[12 * 2 + 10] | (st[12 * 2 + 11] << 8));
-    CHECK(id_q == 0 && last_q == 22, "dsp: ao esvaziar a fila o buffer atual volta a 0 e o último terminado é o 22 (veio %u e %u)", id_q, last_q);
-    CHECK(st[12 * 2 + 1] == 1, "dsp: ao esvaziar a fila o aviso de mudança do buffer sobe");
-    uint16_t id_l = (uint16_t)(st[12 * 1 + 8] | (st[12 * 1 + 9] << 8)), last_l = (uint16_t)(st[12 * 1 + 10] | (st[12 * 1 + 11] << 8));
-    CHECK(id_l == 11 && last_l == 0 && st[12 * 1 + 1] == 0, "dsp: o buffer embutido em laço informa o id 11, sem último terminado e sem aviso de mudança (veio %u, %u, %u)", id_l, last_l, st[12 * 1 + 1]);
-    uint16_t id_a = (uint16_t)(st[12 * 3 + 8] | (st[12 * 3 + 9] << 8)), last_a = (uint16_t)(st[12 * 3 + 10] | (st[12 * 3 + 11] << 8));
-    CHECK(id_a == 0 && last_a == 31 && st[12 * 3 + 1] == 1, "dsp: o buffer embutido que acaba deixa o último terminado em 31 e avisa a mudança (veio %u, %u, %u)", id_a, last_a, st[12 * 3 + 1]);
-    /* desligar a fonte 1 */
-    uint16_t c0b = (uint16_t)(DSPR(0)[0x7FFE] | (DSPR(0)[0x7FFF] << 8)), c1b = (uint16_t)(DSPR(1)[0x7FFE] | (DSPR(1)[0x7FFF] << 8));
-    int tgt2 = c0b > c1b ? 1 : 0;
-    uint16_t nc2 = (uint16_t)((tgt2 ? c0b : c1b) + 1);
-    uint8_t *reg2 = DSPR(tgt2);
-    memcpy(reg2 + 0x7FFE, &nc2, 2);
-    { uint8_t *cfg = reg2 + 0x3D24 + 192 * 1; memset(cfg, 0, 192); uint32_t dirty = 1u << 16; uint16_t en = 0; memcpy(cfg, &dirty, 4); memcpy(cfg + 160, &en, 2); }
-    dsp_tick(n);
-    CHECK(DSPR(tgt2 ? 0 : 1)[0x0D00 + 12 * 1] == 0, "dsp: desligar a fonte aparece no estado (desligada)");
-    /* uma fonte que acabou fica desligada: um buffer novo sem o bit de ligar não a faz tocar de novo; e o bit de reset desliga e zera uma fonte que toca */
-    {
-      uint16_t ca = (uint16_t)(DSPR(0)[0x7FFE] | (DSPR(0)[0x7FFF] << 8)), cb = (uint16_t)(DSPR(1)[0x7FFE] | (DSPR(1)[0x7FFF] << 8));
-      int t3 = ca > cb ? 1 : 0;
-      uint16_t c3 = (uint16_t)((t3 ? ca : cb) + 1);
-      uint8_t *rg = DSPR(t3);
-      memcpy(rg + 0x7FFE, &c3, 2);
-      uint8_t *c4 = rg + 0x3D24 + 192 * 4;
-      memset(c4, 0, 192);
-      uint32_t d4 = (1u << 16) | (1u << 25) | (1u << 18) | (1u << 0) | (1u << 30);
-      uint16_t en = 1, fmt = (uint16_t)(1 | (1 << 2)), fl = 2, id4 = 41;
-      uint32_t pa = 0x20110000, len = 4;
-      memcpy(c4, &d4, 4); memcpy(c4 + 4, gone, 16); memcpy(c4 + 52, &rate, 4); memcpy(c4 + 160, &en, 2); memcpy(c4 + 180, &fmt, 2);
-      w32d(c4 + 172, pa); w32d(c4 + 176, len); memcpy(c4 + 188, &fl, 2); memcpy(c4 + 190, &id4, 2);
-      dsp_tick(n);
-      CHECK(DSPR(t3 ? 0 : 1)[0x0D00 + 12 * 4] == 1, "dsp: a fonte 4 (laço) liga");
-      uint16_t ca2 = (uint16_t)(DSPR(0)[0x7FFE] | (DSPR(0)[0x7FFF] << 8)), cb2 = (uint16_t)(DSPR(1)[0x7FFE] | (DSPR(1)[0x7FFF] << 8));
-      int t4 = ca2 > cb2 ? 1 : 0;
-      uint16_t c5 = (uint16_t)((t4 ? ca2 : cb2) + 1);
-      uint8_t *rg2 = DSPR(t4);
-      memcpy(rg2 + 0x7FFE, &c5, 2);
-      uint32_t dr = 1u << 29;
-      memset(rg2 + 0x3D24 + 192 * 4, 0, 192);
-      memcpy(rg2 + 0x3D24 + 192 * 4, &dr, 4);
-      uint8_t *c3b = rg2 + 0x3D24 + 192 * 3;
-      memset(c3b, 0, 192);
-      uint32_t d3 = 1u << 30, pa3 = 0x20110000, len3 = 4000; /* longo: se religasse, ainda tocaria no fim do quadro */ uint16_t id3 = 32;
-      memcpy(c3b, &d3, 4); w32d(c3b + 172, pa3); w32d(c3b + 176, len3); memcpy(c3b + 190, &id3, 2);
-      dsp_tick(n);
-      CHECK(DSPR(t4 ? 0 : 1)[0x0D00 + 12 * 4] == 0, "dsp: o bit de reset desliga a fonte que tocava");
-      CHECK(DSPR(t4 ? 0 : 1)[0x0D00 + 12 * 3] == 0, "dsp: um buffer novo não religa uma fonte que acabou (só o bit de ligar)");
-    }
-    /* filtros por fonte (os formatos vêm do que o Sun escreve, medido: veja dsp.c): o simples é Q15 (b0 + a1 = 32767) e o biquad Q14 (a2, a1, b2, b1, b0). O modelo é a recorrência escrita aqui, e há
-     * propriedades que não dependem do código: com entrada constante o passa-baixas converge para ela e o passa-altas (numerador g, -2g, g) vai a zero. Cada caso religa a fonte 20 (nenhum outro teste a usa, e o filtro de uma fonte não some sozinho) com o bit de reset. */
-    {
-      struct { uint16_t en; int16_t b0, a1, bq[5]; bool dc; } fc[6] = {
-        {1, 10532, 22235, {0, 0, 0, 0, 0}, false}, {2, 0, 0, {-15410, 31749, 14997, -29994, 14997}, false},
-        {3, 10532, 22235, {-15410, 31749, 14997, -29994, 14997}, false}, {0, 10532, 22235, {-15410, 31749, 14997, -29994, 14997}, false},
-        {1, 10532, 22235, {0, 0, 0, 0, 0}, true}, {2, 0, 0, {-15410, 31749, 14997, -29994, 14997}, true}};
-      #define CL16(v) ((v) > 32767 ? 32767 : (v) < -32768 ? -32768 : (int32_t)(v))
-      for (int k = 0; k < 6; k++) {
-        int16_t in[160];
-        for (int i = 0; i < 160; i++) in[i] = fc[k].dc ? 8000 : (int16_t)(((i * 7919) % 20001) - 10000);
-        memcpy(n->fcram + 0x113000, in, sizeof in);
-        uint16_t ca = (uint16_t)(DSPR(0)[0x7FFE] | (DSPR(0)[0x7FFF] << 8)), cb = (uint16_t)(DSPR(1)[0x7FFE] | (DSPR(1)[0x7FFF] << 8));
-        int tg = ca > cb ? 1 : 0;
-        uint16_t nc = (uint16_t)((tg ? ca : cb) + 1);
-        uint8_t *rg = DSPR(tg);
-        memcpy(rg + 0x7FFE, &nc, 2);
-        uint8_t *cf = rg + 0x3D24 + 192 * 20;
-        memset(cf, 0, 192);
-        uint32_t dirty = (1u << 16) | (1u << 25) | (1u << 30) | (1u << 0) | (1u << 18) | (1u << 22) | (1u << 23) | (1u << 24) | (1u << 29);
-        uint16_t en = 1, fmt = (uint16_t)(1 | (1 << 2)), id = (uint16_t)(60 + k);
-        memcpy(cf, &dirty, 4); memcpy(cf + 4, gone, 16); memcpy(cf + 52, &rate, 4);
-        memcpy(cf + 160, &en, 2); memcpy(cf + 180, &fmt, 2); memcpy(cf + 190, &id, 2);
-        w32d(cf + 172, 0x20113000u); w32d(cf + 176, 160);
-        memcpy(cf + 58, &fc[k].en, 2); memcpy(cf + 60, &fc[k].b0, 2); memcpy(cf + 62, &fc[k].a1, 2); memcpy(cf + 64, fc[k].bq, 10);
-        dsp_tick(n);
-        const uint8_t *o = DSPR(tg ? 0 : 1) + 0x0A80;
-        int32_t sy = 0, x1 = 0, x2 = 0, y1 = 0, y2 = 0;
-        int bad = -1;
-        int16_t last = 0;
-        for (int i = 0; i < 160; i++) {
-          int32_t v = i ? in[i - 1] : 0;                 /* a interpolação atrasa uma amostra */
-          if (fc[k].en & 1) { int64_t a = ((int64_t)fc[k].b0 * v + (int64_t)fc[k].a1 * sy) >> 15; v = CL16(a); sy = v; }
-          if (fc[k].en & 2) {
-            int64_t a = ((int64_t)fc[k].bq[4] * v + (int64_t)fc[k].bq[3] * x1 + (int64_t)fc[k].bq[2] * x2 + (int64_t)fc[k].bq[1] * y1 + (int64_t)fc[k].bq[0] * y2) >> 14;
-            int32_t y = CL16(a);
-            x2 = x1; x1 = v; y2 = y1; y1 = y; v = y;
-          }
-          int16_t got; memcpy(&got, o + 2 * i, 2);
-          if (got != v && bad < 0) bad = i;
-          last = got;
-        }
-        CHECK(bad < 0, "dsp: filtros (ligados=%u, caso %d) seguem a recorrência (primeira diferença na amostra %d)", (unsigned)fc[k].en, k, bad);
-        if (k == 3) { int16_t s5, s6; memcpy(&s5, o + 2 * 5, 2); memcpy(&s6, o + 2 * 6, 2); CHECK(s5 == in[4] && s6 == in[5], "dsp: com os filtros desligados os coeficientes escritos não mudam o som (%d, %d)", s5, s6); }
-        if (k == 4) CHECK(last > 7900 && last <= 8000, "dsp: o filtro simples deixa a entrada constante passar (ganho 1 em frequência zero): %d", last);
-        if (k == 5) CHECK(last > -500 && last < 500, "dsp: o biquad passa-altas zera a entrada constante: %d", last);
-      }
-      #undef CL16
-      dsp_tick(n);                                      /* a última amostra do último caso sai no tick seguinte: tira-a daqui para não entrar na conta dos testes que vêm depois */
-      { int16_t tmp[2 * 4096]; while (n3ds_take_audio(n, tmp, 4096) > 0) {} }
-    }
-    #undef DSPR
-  }
-
-  /* ---- dsp: o aviso de mudança de buffer: um buffer embutido que começa a tocar não avisa; um da fila avisa na primeira vez (e só nela) */
-  {
-    #define DSPR3(i) (n->dspram + ((i) ? 0x70000 : 0x50000))
-    memset(n->fcram + 0x113000, 0, 0x2000);
-    uint16_t ca = (uint16_t)(DSPR3(0)[0x7FFE] | (DSPR3(0)[0x7FFF] << 8)), cb = (uint16_t)(DSPR3(1)[0x7FFE] | (DSPR3(1)[0x7FFF] << 8));
-    int tg = ca > cb ? 1 : 0;
-    uint16_t nc = (uint16_t)((tg ? ca : cb) + 1);
-    uint8_t *reg = DSPR3(tg);
-    memcpy(reg + 0x7FFE, &nc, 2);
-    float gone[4] = {1.0f, 1.0f, 0, 0}, rate = 1.0f;
-    for (int sidx = 5; sidx <= 6; sidx++) {
-      uint8_t *cfg = reg + 0x3D24 + 192 * sidx;
-      memset(cfg, 0, 192);
-      uint32_t dirty = (1u << 16) | (1u << 25) | (1u << 18) | (1u << 0) | (sidx == 6 ? (1u << 19) : (1u << 30));
-      memcpy(cfg, &dirty, 4);
-      memcpy(cfg + 4, gone, 16); memcpy(cfg + 52, &rate, 4);
-      uint16_t en = 1, fmt = (uint16_t)(1 | (1 << 2));
-      memcpy(cfg + 160, &en, 2); memcpy(cfg + 180, &fmt, 2);
-    }
-    { /* fonte 5: buffer embutido de 2000 amostras (id 51) */
-      uint8_t *cfg = reg + 0x3D24 + 192 * 5;
-      uint32_t pa = 0x20113000, len = 2000; uint16_t id = 51;
-      w32d(cfg + 172, pa); w32d(cfg + 176, len); memcpy(cfg + 190, &id, 2);
-    }
-    { /* fonte 6: o mesmo buffer na fila (id 61) */
-      uint8_t *cfg = reg + 0x3D24 + 192 * 6;
-      uint16_t dirtyq = 1; memcpy(cfg + 74, &dirtyq, 2);
-      uint32_t pa = 0x20113000, len = 2000; uint16_t id = 61;
-      w32d(cfg + 76, pa); w32d(cfg + 80, len); memcpy(cfg + 76 + 16, &id, 2);
-    }
-    dsp_tick(n);
-    const uint8_t *st = DSPR3(tg ? 0 : 1) + 0x0D00;
-    uint16_t id5 = (uint16_t)(st[12 * 5 + 8] | (st[12 * 5 + 9] << 8)), id6 = (uint16_t)(st[12 * 6 + 8] | (st[12 * 6 + 9] << 8));
-    CHECK(st[12 * 5] == 1 && id5 == 51 && st[12 * 5 + 1] == 0, "dsp: o buffer embutido que começa a tocar informa o id e não avisa a mudança (id %u, aviso %u)", id5, st[12 * 5 + 1]);
-    CHECK(st[12 * 6] == 1 && id6 == 61 && st[12 * 6 + 1] == 1, "dsp: o buffer da fila que começa a tocar informa o id e avisa a mudança (id %u, aviso %u)", id6, st[12 * 6 + 1]);
-    #undef DSPR3
-  }
-
-  /* ---- dsp: PCM8 estéreo (os canais vão para a esquerda e a direita pela matriz de ganhos) */
-  {
-    #define DSPR2(i) (n->dspram + ((i) ? 0x70000 : 0x50000))
-    int8_t p8[4] = {10, -10, 20, -20};
-    memcpy(n->fcram + 0x113000, p8, sizeof p8);
-    uint16_t a0 = (uint16_t)(DSPR2(0)[0x7FFE] | (DSPR2(0)[0x7FFF] << 8)), a1 = (uint16_t)(DSPR2(1)[0x7FFE] | (DSPR2(1)[0x7FFF] << 8));
-    int tg = a0 > a1 ? 1 : 0;
-    uint16_t nc = (uint16_t)((tg ? a0 : a1) + 1);
-    uint8_t *rg = DSPR2(tg);
-    memcpy(rg + 0x7FFE, &nc, 2);
-    for (int sidx = 0; sidx < 4; sidx++) { uint8_t *c = rg + 0x3D24 + 192 * sidx; memset(c, 0, 192); uint32_t d = (1u << 29) | (1u << 16); memcpy(c, &d, 4); }
-    uint8_t *cfg = rg + 0x3D24 + 192 * 4;
-    memset(cfg, 0, 192);
-    uint32_t dirty = (1u << 16) | (1u << 25) | (1u << 30) | (1u << 0) | (1u << 18);
-    memcpy(cfg, &dirty, 4);
-    float gm[4] = {1.0f, 0.0f, 0.0f, 1.0f}, rt = 1.0f;
-    memcpy(cfg + 4, gm, 16); memcpy(cfg + 52, &rt, 4);
-    uint16_t en = 1, fmt = 2 | (0 << 2), id = 41;
-    memcpy(cfg + 160, &en, 2); memcpy(cfg + 180, &fmt, 2);
-    uint32_t pa = 0x20113000, len = 2; w32d(cfg + 172, pa); w32d(cfg + 176, len); memcpy(cfg + 190, &id, 2);
-    dsp_tick(n);
-    const uint8_t *o = DSPR2(tg ? 0 : 1) + 0x0A80;
-    int16_t l1, r1, l2, r2;
-    memcpy(&l1, o + 2, 2); memcpy(&r1, o + 320 + 2, 2); memcpy(&l2, o + 4, 2); memcpy(&r2, o + 320 + 4, 2);
-    CHECK(l1 == 10 * 256 && r1 == -10 * 256 && l2 == 20 * 256 && r2 == -20 * 256, "dsp: PCM8 estéreo: os dois canais, cada amostra de 8 bits vale <<8");
-    #undef DSPR2
-  }
+  test_dsp_sources(n, dspev);
+  test_dsp_edges(n);
 
   /* ---- APT: Initialize, Enable, o parâmetro de "acordar" e a fonte compartilhada */
   KObj *apt = conn(n, "APT:U");
@@ -3499,10 +4126,16 @@ static void test_services(void) {
   cp->r[0] = font[4]; cp->r[1] = 0; cp->r[2] = 1; cp->r[3] = 0x10000000;
   kernel_svc(cp, 0x1F);
   CHECK(cp->r[0] == 0 && mem_is_mapped(n, 0x18000000) && mem_is_mapped(n, 0x18331000) && !mem_is_mapped(n, 0x18332000), "MapMemoryBlock com endereço 0 usa o endereço padrão do bloco");
-  { uint8_t mg[4]; CHECK(sys_read(n, 0x18000080, mg, 4) && !memcmp(mg, "CFNU", 4) && sys_rd32(n, 0x18000080 + 12) == 0x21C8 && sys_rd32(n, 0x18000008) == 0x21C8,
+  { uint8_t mg[4]; CHECK(sys_read(n, 0x18000080, mg, 4) && !memcmp(mg, "CFNU", 4) && sys_rd32(n, 0x18000080 + 12) == 0xC1C8 && sys_rd32(n, 0x18000008) == 0xC1C8,
                        "a fonte mínima é um BCFNT já ligado (assinatura CFNU e tamanho)"); }
-  CHECK(sys_rd32(n, 0x18000080 + 0x24) == 0x18000080 + 0x34 + 8 && sys_rd32(n, 0x18000080 + 0x34 + 28) == 0x18000080 + 0x80 && sys_rd32(n, 0x18000080 + 0x28) == 0x18000080 + 0x2080 + 8,
+  CHECK(sys_rd32(n, 0x18000080 + 0x24) == 0x18000080 + 0x34 + 8 && sys_rd32(n, 0x18000080 + 0x34 + 28) == 0x18000080 + 0x80 && sys_rd32(n, 0x18000080 + 0x28) == 0x18000080 + 0xC080 + 8,
         "a fonte mínima já vem relocada: ponteiros absolutos para o TGLP, a folha e o CWDH");
+  { uint8_t fi[0x20], tg[0x20], cm[0x18]; /* as medidas da fonte do console: os jogos põem a fonte deles em par com esta e a escala do texto sai da maior altura */
+    CHECK(sys_read(n, 0x18000094, fi, 0x20) && sys_read(n, 0x180000B4, tg, 0x20) && sys_read(n, sys_rd32(n, 0x18000080 + 0x2C) - 8, cm, 0x18) && !memcmp(fi, "FINF", 4) && !memcmp(tg, "TGLP", 4) && !memcmp(cm, "CMAP", 4), "a fonte mínima tem os blocos FINF, TGLP e CMAP");
+    CHECK(fi[9] == 30 && fi[0x1C] == 30 && fi[0x1D] == 25 && fi[0x1E] == 25, "a fonte mínima tem a entrelinha, a altura, a largura e o ascendente da fonte do console (%u %u %u %u)", fi[9], fi[0x1C], fi[0x1D], fi[0x1E]);
+    CHECK(tg[8] == 24 && tg[9] == 30 && tg[10] == 25, "a fonte mínima tem a célula e a linha de base da fonte do console (%u %u %u)", tg[8], tg[9], tg[10]);
+    unsigned nch = (unsigned)(cm[10] | cm[11] << 8) - (unsigned)(cm[8] | cm[9] << 8) + 1, cab = (unsigned)tg[16] * tg[20] * tg[22], bytes = (unsigned)(tg[12] | tg[13] << 8 | tg[14] << 16);
+    CHECK(nch <= cab && tg[20] * (tg[8] + 1) <= (tg[24] | tg[25] << 8) && tg[22] * (tg[9] + 1) <= (tg[26] | tg[27] << 8) && bytes * tg[16] + 0x80 == 0xC080, "a fonte mínima tem folhas para todos os caracteres (%u de %u)", nch, cab); }
   CHECK(sys_rd32(n, 0x18000000) == 2 && sys_rd32(n, 0x18000004) == 1 && sys_rd32(n, 0x18000010) == 0, "a fonte entregue diz \"carregada\" (estado 2) e não tem dados (a fonte do console não faz parte das ROMs)");
   cp->r[0] = 0; cp->r[1] = 0; cp->r[2] = 1; cp->r[3] = 0x10000000;
   kernel_svc(cp, 0x1F);
@@ -3862,6 +4495,341 @@ static uint32_t fz_val(uint32_t base) {
   }
 }
 
+/* O shader de 8 vértices por vez (pica_sh8.inc, nas versões básica e AVX2) contra o de um vértice (pica_sh.c): programas aleatórios com todas as instruções, desvios, laços, chamadas e endereçamento
+ * relativo, e entradas com zeros, infinitos e NaN. Cada componente de cada saída tem de ser igual bit a bit (ou NaN nos dois). O grupo só pode desistir se o programa tem um desvio que depende do vértice. */
+static uint64_t s8_s;
+static uint32_t s8_r(void) { s8_s ^= s8_s << 13; s8_s ^= s8_s >> 7; s8_s ^= s8_s << 17; return (uint32_t)(s8_s >> 20); }
+static float s8_val(void) {
+  static const float E[14] = {0.0f, -0.0f, 1.0f, -1.0f, INFINITY, -INFINITY, NAN, 0.5f, 2.0f, 127.0f, -128.0f, 200.0f, 1e-20f, 3e18f};
+  uint32_t k = s8_r() % 8;
+  return k == 0 ? E[s8_r() % 14] : k < 4 ? (float)((int)(s8_r() % 41) - 20) : (float)((int)(s8_r() & 0xFFFF) - 32768) / 777.0f;
+}
+/* Recursos da GPU que os quadrados simples não exercitam: níveis de detalhe, cubo, projeção, sombra (leitura e escrita), textura procedural, mapa de normais, sombra na luz, profundidade W e o
+ * plano de corte do jogo. O valor esperado sai da definição de cada recurso (o cubo é o do OpenGL), não do motor. */
+static int gx_mort(int x, int y) { int m = 0; for (int b = 0; b < 3; b++) m |= ((x >> b) & 1) << (2 * b) | ((y >> b) & 1) << (2 * b + 1); return m; }
+static void gx_tex(PxCfg *c, const uint8_t *d, size_t len, int w, int h, uint32_t par) {
+  static const int Z[4] = {0, 0, 0, 0};
+  px_base(c, Z, Z);
+  c->st[0][0] = 0x00030003; /* a textura 0 */
+  c->texdata = d; c->texlen = len; c->texw = (uint32_t)w; c->texh = (uint32_t)h; c->texparam = par;
+}
+static void test_gpu_recursos(N3DS *n) {
+  static uint8_t tx[8192];
+  uint8_t px[4], all[256];
+  PxCfg c;
+  /* --- níveis de detalhe: 32x16, nível 0 = 40, nível 1 = 120 --- */
+  memset(tx, 40, 32 * 16 * 4); memset(tx + 32 * 16 * 4, 120, 16 * 8 * 4);
+  static const struct { const char *nome; int w, h, bias, lmin, lmax; float esc; uint32_t mip; int quer, tol; } L[] = {
+    {"2 texels por pixel: o nível 1", 16, 16, 0, 0, 1, 1, 1, 120, 1},
+    {"sem níveis no registrador: o 0", 16, 16, 0, 0, 0, 1, 1, 40, 0},
+    {"o bias de -0,5 mistura os dois níveis ao meio", 16, 16, -128, 0, 1, 1, 1, 80, 1},
+    {"o bias de -0,25 dá três quartos do nível 1", 16, 16, -64, 0, 1, 1, 1, 100, 1},
+    {"sem mistura entre níveis, 0,7 arredonda para o 1", 16, 16, -77, 0, 1, 1, 0, 120, 0},
+    {"sem mistura entre níveis, 0,3 arredonda para o 0", 16, 16, -179, 0, 1, 1, 0, 40, 0},
+    {"o nível mínimo vale mesmo ampliando", 16, 16, 0, 1, 1, 0.25f, 1, 120, 0},
+    {"ampliando, o nível 0", 16, 16, 0, 0, 1, 0.25f, 1, 40, 0},
+    {"o bias de +1 compensa a ampliação de 2 vezes", 16, 16, 256, 0, 1, 0.25f, 1, 40, 1},
+    {"o bias de +3 passa da ampliação", 16, 16, 768, 0, 1, 0.5f, 1, 120, 0},
+    {"4 texels por pixel em x e 2 em y: vale o maior (2 - 1,5 = 0,5)", 32, 16, -384, 0, 1, 1, 1, 80, 1},
+    {"2 em x e 4 em y: vale o maior", 16, 32, -384, 0, 1, 1, 1, 80, 1},
+    {"entre os níveis 0 e 1 com o mínimo em 1, o nível 1", 32, 32, -384, 1, 2, 1, 1, 120, 0},
+    {"4 texels por pixel: o nível 2, depois dos outros dois na memória", 32, 32, 0, 0, 2, 1, 1, 220, 0},
+  };
+  for (size_t i = 0; i < sizeof L / sizeof *L; i++) {
+    int n0 = L[i].w * L[i].h * 4;
+    memset(tx, 40, (size_t)n0); memset(tx + n0, 120, (size_t)n0 / 4); memset(tx + n0 * 5 / 4, 220, (size_t)n0 / 16);
+    gx_tex(&c, tx, (size_t)n0 * 21 / 16, L[i].w, L[i].h, 6u | L[i].mip << 24 | 2u << 8 | 2u << 12);
+    c.tcmap = true; c.tcscale = L[i].esc;
+    const uint32_t ex[1][2] = {{0x84, ((uint32_t)L[i].bias & 0x1FFF) | (uint32_t)L[i].lmax << 16 | (uint32_t)L[i].lmin << 24}};
+    c.ex = ex; c.nex = 1;
+    px_run(n, &c, px);
+    CHECK(abs(px[3] - L[i].quer) <= L[i].tol, "pica: nível de detalhe: %s (%u, esperado %d)", L[i].nome, px[3], L[i].quer);
+  }
+  { /* reduzindo vale o filtro de redução e ampliando o de ampliação: xadrez de 0 e 200 com o ponto a meio caminho entre dois texels */
+    for (int i = 0; i < 16 * 16; i++) memset(tx + 4 * i, (i & 1) ? 200 : 0, 4); /* colunas alternadas */
+    for (int k = 0; k < 4; k++) {
+      bool reduz = k & 1, liso = k >> 1;
+      gx_tex(&c, tx, 1024, 16, 16, (reduz == liso ? 4u : 2u) | 2u << 8 | 2u << 12); /* só um dos dois filtros é o liso */
+      c.tcmap = true; c.tcscale = reduz ? 1.5f : 0.25f; c.tcoff = 1.0f / 64;
+      static const uint32_t ex[1][2] = {{0x84, 0}};
+      c.ex = ex; c.nex = 1;
+      c.all = all;
+      px_run(n, &c, px);
+      int meio = 0;
+      for (int i = 0; i < 64; i++) meio += all[4 * i + 3] > 20 && all[4 * i + 3] < 180;
+      CHECK(liso ? meio > 16 : meio == 0, "pica: %s usa o filtro de %s (%d pixels misturados)", reduz ? "reduzir" : "ampliar", reduz ? "redução" : "ampliação", meio);
+    }
+  }
+  /* --- cubo: 6 faces de 8x8; cada texel diz a coluna, a linha (de baixo para cima) e a face --- */
+  static const uint32_t FACES[6][2] = {{0x85, 0x0300A000}, {0x86, 0xA020}, {0x87, 0xA040}, {0x88, 0xA060}, {0x89, 0xA080}, {0x8A, 0xA0A0}};
+  for (int f = 0; f < 6; f++) for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) {
+    uint8_t *q = tx + 256 * f + 4 * gx_mort(x, 7 - y);
+    q[3] = (uint8_t)(10 * x); q[2] = (uint8_t)(10 * y); q[1] = (uint8_t)(10 * f); q[0] = 255;
+  }
+  uint32_t semw[8][2] = {{0x52, 0x1F100D0C}};
+  for (int f = 0; f < 6; f++) memcpy(semw[1 + f], FACES[f], sizeof FACES[f]);
+  srand(77);
+  int erros = 0, face[6] = {0};
+  for (int k = 0; k < 120; k++) {
+    float d[3];
+    for (int i = 0; i < 3; i++) d[i] = (float)(rand() % 2001 - 1000) / 640.0f;
+    int e = fabsf(d[0]) >= fabsf(d[1]) && fabsf(d[0]) >= fabsf(d[2]) ? 0 : fabsf(d[1]) >= fabsf(d[2]) ? 1 : 2, f = 2 * e + (d[e] < 0);
+    float s = f == 0 ? -d[2] : f == 1 ? d[2] : f == 5 ? -d[0] : d[0], v = f == 2 ? d[2] : f == 3 ? -d[2] : -d[1], ma = fabsf(d[e]);
+    if (ma < 0.1f) continue;
+    float ps = (s / ma + 1) * 4, pv = (v / ma + 1) * 4;
+    if (fabsf(ps - roundf(ps)) < 0.01f || fabsf(pv - roundf(pv)) < 0.01f) continue; /* na divisa de dois texels o arredondamento decide */
+    gx_tex(&c, tx, 256 * 6, 8, 8, 1u << 28);
+    c.tc[0] = d[0]; c.tc[1] = d[1]; c.tw = d[2]; c.ex = (const uint32_t (*)[2])semw; c.nex = 7;
+    px_run(n, &c, px);
+    face[f]++;
+    if (px[1] != 10 * f || px[3] != 10 * (int)ps || px[2] != 10 * (int)pv) { if (!erros++) printf("  cubo (%.2f %.2f %.2f): face %d texel %d %d, esperado %d %d %d\n", d[0], d[1], d[2], px[1] / 10, px[3] / 10, px[2] / 10, f, (int)ps, (int)pv); }
+  }
+  CHECK(erros == 0 && face[0] && face[1] && face[2] && face[3] && face[4] && face[5], "pica: textura de cubo: %d de 120 direções caem no texel errado", erros);
+  /* --- projeção: u/w e v/w --- */
+  for (int k = 0; k < 16; k++) {
+    float w = 0.5f + (float)k * 0.25f, u = ((float)(k % 8) + 0.5f) / 8, v = ((float)(k * 5 % 8) + 0.5f) / 8;
+    gx_tex(&c, tx, 256, 8, 8, 3u << 28);
+    c.tc[0] = u * w; c.tc[1] = v * w; c.tw = w; c.ex = (const uint32_t (*)[2])semw; c.nex = 1;
+    px_run(n, &c, px);
+    if (px[3] != 10 * (k % 8) || px[2] != 10 * (k * 5 % 8)) { CHECK(0, "pica: textura projetada com w = %.2f: texel %d %d, esperado %d %d", w, px[3] / 10, px[2] / 10, k % 8, k * 5 % 8); break; }
+  }
+  CHECK(1, "pica: a textura projetada divide a coordenada por w");
+  /* --- mapa de sombras: 24 bits de profundidade (o maior primeiro) e a intensidade; o fragmento mais longe que o guardado fica na sombra --- */
+  for (int i = 0; i < 64; i++) { tx[4 * i] = 0x80; tx[4 * i + 1] = 0x12; tx[4 * i + 2] = 0x34; tx[4 * i + 3] = 200; }
+  static const struct { const char *nome; float z; uint32_t reg; int quer; } SM[] = {
+    {"mais perto que o guardado", 0.49f, 1, 200}, {"mais longe", 0.51f, 1, 0}, {"mais longe, mas dentro do bias", 0.51f, 1 | 0x40000, 200},
+    {"logo antes, pelos bytes baixos", (8393268.0f - 60) / 16777215.0f, 1, 200}, {"logo depois, pelos bytes baixos", (8393268.0f + 60) / 16777215.0f, 1, 0}, {"em perspectiva", 0.49f, 0, 200},
+  };
+  for (size_t i = 0; i < sizeof SM / sizeof *SM; i++) for (int tipo = 2; tipo <= 4; tipo += 2) {
+    gx_tex(&c, tx, 256, 8, 8, (uint32_t)tipo << 28);
+    uint32_t ex[4][2] = {{0x52, 0x1F100D0C}, {0x8B, SM[i].reg}, {0x89, 0xA000}, {0x85, 0x0300A000}};
+    c.tw = SM[i].z; c.ex = (const uint32_t (*)[2])ex; c.nex = 4; /* no cubo a face é a +Z */
+    px_run(n, &c, px);
+    CHECK(px[3] == SM[i].quer && px[0] == SM[i].quer, "pica: mapa de sombras %s: %s (%u, esperado %d)", tipo == 2 ? "2D" : "em cubo", SM[i].nome, px[3], SM[i].quer);
+  }
+  { /* a perspectiva divide a coordenada: só a coluna 6 está iluminada */
+    for (int i = 0; i < 64; i++) tx[4 * i + 3] = 0;
+    for (int y = 0; y < 8; y++) tx[4 * gx_mort(6, y) + 3] = 200;
+    for (int orto = 0; orto < 2; orto++) {
+      gx_tex(&c, tx, 256, 8, 8, 2u << 28);
+      uint32_t ex[2][2] = {{0x52, 0x1F100D0C}, {0x8B, (uint32_t)orto}};
+      c.tc[0] = 6.5f / 8 * (orto ? 1 : 0.4f); c.tw = 0.4f; c.ex = (const uint32_t (*)[2])ex; c.nex = 2;
+      px_run(n, &c, px);
+      CHECK(px[3] == 200, "pica: mapa de sombras %s (%u)", orto ? "ortográfico: a coordenada não se divide" : "em perspectiva: a coordenada se divide por w", px[3]);
+    }
+  }
+  /* --- escrita no mapa de sombras --- */
+  static const struct { const char *nome; float z; int verde; uint32_t pen; int d, i, antes; /* a intensidade que já estava lá; 0 = 0xFF */ } SO[] = {
+    {"o ocluidor mais perto grava a profundidade e deixa a intensidade", 0.25f, 0, 0x00003C00, 0x400000, 0xFF, 0},
+    {"o mais longe não grava nada", 0.75f, 0, 0x00003C00, 0x800000, 0xFF, 0},
+    {"a penumbra constante grava só a intensidade", 0.25f, 100, 0x00003C00, 0x800000, 100, 0},
+    {"a constante 2 divide a penumbra por 2", 0.25f, 100, 0x00004000, 0x800000, 50, 0},
+    {"a parte linear: 1 + 2 x (0,25 / 0,5) = 2", 0.25f, 100, 0x40003C00, 0x800000, 50, 0},
+    {"a penumbra mais longe não grava nada", 0.75f, 100, 0x00003C00, 0x800000, 0xFF, 0},
+    {"a penumbra mais clara que a guardada não muda nada", 0.25f, 100, 0x00003C00, 0x800000, 60, 60},
+  };
+  for (size_t i = 0; i < sizeof SO / sizeof *SO; i++) {
+    const int s[4] = {0, SO[i].verde, 0, 0}, z[4] = {0, 0, 0, 0};
+    px_base(&c, s, z);
+    const uint32_t ex[1][2] = {{0x130, SO[i].pen}};
+    const uint8_t D[4] = {0x80, 0, 0, (uint8_t)(SO[i].antes ? SO[i].antes : 0xFF)};
+    memcpy(&c.dst, D, 4); c.b100 = 3; c.zoff = SO[i].z; c.ex = ex; c.nex = 1;
+    px_run(n, &c, px);
+    int d = px[0] << 16 | px[1] << 8 | px[2];
+    CHECK(abs(d - SO[i].d) <= 1 && px[3] == SO[i].i, "pica: escrita no mapa de sombras: %s (%06X %d)", SO[i].nome, d, px[3]);
+  }
+  /* --- textura procedural: tabelas em rampa (a saída é a própria entrada) e 128 cores numeradas --- */
+  static uint32_t pt[1200][2];
+  int np = 0;
+  #define PT(tab, i0, m, val) do { pt[np][0] = 0xAF; pt[np++][1] = (uint32_t)(tab) << 8 | (i0); for (int i = 0; i < (m); i++) { pt[np][0] = 0xB0 + (i & 7); pt[np++][1] = (uint32_t)(val); } } while (0)
+  #define RAMPA(i) ((uint32_t)((i) * 4095 / 128) | (uint32_t)(((i) + 1) * 4095 / 128 - (i) * 4095 / 128) << 12)
+  PT(2, 0, 128, RAMPA(i)); PT(3, 0, 128, RAMPA(i));
+  PT(4, 0, 256, (i < 200 ? i : 255) * 0x010101u | 0x50000000u); PT(5, 0, 256, 0x7FF60A00u); /* a diferença do azul é negativa (-10) */
+  int base = np;
+  static const float UV[8][2] = {{0.3f, 0.8f}, {0.9f, 0.2f}, {1.3f, 0.6f}, {-0.7f, 0.4f}, {2.25f, 1.6f}, {0.45f, -1.2f}, {3.7f, 2.9f}, {0.55f, 0.05f}};
+  int ruins = 0;
+  for (int cl = 0; cl < 25; cl++) for (int op = 0; op < 10; op++) for (int k = 0; k < 8; k++) {
+    float w[2];
+    for (int e = 0; e < 2; e++) {
+      float a = fabsf(UV[k][e]);
+      int m = e ? cl / 5 : cl % 5;
+      w[e] = m == 0 ? (a > 1 ? 0 : a) : m == 1 ? (a > 1 ? 1 : a) : m == 2 ? a - floorf(a) : m == 3 ? 1 - fabsf(fmodf(a, 2) - 1) : a > 0.5f; /* zero, borda, repetir, espelhar, pulso */
+    }
+    float u = w[0], v = w[1], r = hypotf(u, v), md = (u + v) / 2;
+    const float O[10] = {u, u * u, v, v * v, md, (u * u + v * v) / 2, r, u < v ? u : v, u > v ? u : v, (md + r) / 2};
+    float q = O[op] > 1 ? 1 : O[op];
+    np = base;
+    pt[np][0] = 0x80; pt[np++][1] = 1u << 10; pt[np][0] = 0xA8; pt[np++][1] = (uint32_t)(cl % 5) | (uint32_t)(cl / 5) << 3 | (uint32_t)op << 6;
+    pt[np][0] = 0xAC; pt[np++][1] = 100u << 11; pt[np][0] = 0xAD; pt[np++][1] = 20;
+    static const int Z[4] = {0, 0, 0, 0};
+    px_base(&c, Z, Z); c.st[0][0] = 0x00060006; c.tc[0] = UV[k][0]; c.tc[1] = UV[k][1]; c.ex = (const uint32_t (*)[2])(cl || op || k ? pt + base : pt); c.nex = cl || op || k ? np - base : np;
+    px_run(n, &c, px);
+    if (fabsf((float)px[3] - (20 + q * 99)) > 1.01f || px[0] != 0x50) { if (!ruins++) printf("  procedural: modos %d %d, conta %d, (%.2f %.2f): %u, esperado %.1f\n", cl % 5, cl / 5, op, UV[k][0], UV[k][1], px[3], 20 + q * 99); }
+  }
+  CHECK(ruins == 0, "pica: textura procedural: %d das 2.000 combinações de modo de borda e de conta fora do modelo", ruins);
+  static const struct { const char *nome; uint32_t cfg, filt; float u, v; int r, a; } PR[] = {
+    {"o deslocamento par soma meio na faixa ímpar de v", 1 | 1 << 16, 0, 0.2f, 2.3f, 20 + 69, 0x50}, {"e nada na faixa par", 1 | 1 << 16, 0, 0.2f, 1.3f, 20 + 20, 0x50},
+    {"o deslocamento ímpar começa uma faixa antes", 1 | 2 << 16, 0, 0.2f, 1.3f, 20 + 69, 0x50}, {"e termina antes", 1 | 2 << 16, 0, 0.2f, 3.3f, 20 + 20, 0x50},
+    {"o deslocamento de v segue u", 1 << 3 | 1 | 2 << 6 | 1 << 18, 0, 2.3f, 0.2f, 20 + 69, 0x50}, {"no espelhado o deslocamento é de um inteiro", 3 | 1 << 16, 0, 0.2f, 2.3f, 20 + 79, 0x50},
+    {"o alfa à parte lê a sua tabela com a outra conta", 1 | 1 << 3 | 1 << 14 | 2 << 10, 0, 0.2f, 0.6f, 20 + 20, 153},
+  };
+  for (size_t i = 0; i < sizeof PR / sizeof *PR; i++) {
+    np = base;
+    pt[np][0] = 0x80; pt[np++][1] = 1u << 10; pt[np][0] = 0xA8; pt[np++][1] = PR[i].cfg; pt[np][0] = 0xAC; pt[np++][1] = 100u << 11 | PR[i].filt; pt[np][0] = 0xAD; pt[np++][1] = 20;
+    static const int Z[4] = {0, 0, 0, 0};
+    px_base(&c, Z, Z); c.st[0][0] = 0x00060006; c.tc[0] = PR[i].u; c.tc[1] = PR[i].v; c.ex = (const uint32_t (*)[2])(pt + base); c.nex = np - base;
+    px_run(n, &c, px);
+    CHECK(abs(px[3] - PR[i].r) <= 1 && abs(px[0] - PR[i].a) <= 1, "pica: textura procedural: %s (%u %u, esperado %d %d)", PR[i].nome, px[3], px[0], PR[i].r, PR[i].a);
+  }
+  { /* o filtro linear soma a diferença da cor pela fração da posição: a posição 20 + 99 x 0,505 = 69,995; a diferença do verde é 10 por meia unidade (o dobro na conta) */
+    for (int k = 0; k < 2; k++) {
+      np = base;
+      pt[np][0] = 0x80; pt[np++][1] = 1u << 10; pt[np][0] = 0xA8; pt[np++][1] = 1; pt[np][0] = 0xAC; pt[np++][1] = 100u << 11 | (uint32_t)k; pt[np][0] = 0xAD; pt[np++][1] = 20;
+      static const int Z[4] = {0, 0, 0, 0};
+      px_base(&c, Z, Z); c.st[0][0] = 0x00060006; c.tc[0] = 0.5f; c.ex = (const uint32_t (*)[2])(pt + base); c.nex = np - base;
+      px_run(n, &c, px); /* posição 69,5: sem filtro a cor 70 (ou 69); com filtro 69 + 0,5 x 2 x 10 = 79 no verde e 69 no vermelho */
+      CHECK(k ? px[3] == 69 && abs(px[2] - 79) <= 1 && abs(px[1] - 59) <= 1 : (px[2] == 69 || px[2] == 70), "pica: textura procedural: filtro %s (R %u, G %u, B %u)", k ? "linear" : "mais próximo", px[3], px[2], px[1]);
+    }
+  }
+  #undef PT
+  #undef RAMPA
+  /* --- mapa de normais e sombra na iluminação: o quatérnion (0, 0, 0, 1) entra pela cor do vértice, a vista (0, 0, 1) pela terceira coordenada --- */
+  static const struct { const char *nome; int r, g, b, luz; uint32_t cfg; int fonte, quer, tol, ta, qa; /* o alfa da textura (0 = 255) e o esperado na saída (0 = não conferir) */ } NM[] = {
+    {"o normal (0,6, 0, 0,8) com a luz de frente", 204, 128, 0, 2, 1u << 28, 1, 204, 2, 0, 0}, {"e com a luz do lado x", 204, 128, 0, 0, 1u << 28, 1, 153, 1, 0, 0}, {"o y vem do verde", 128, 204, 0, 1, 1u << 28, 1, 153, 1, 0, 0},
+    {"sem reconstruir, o z vem do azul", 128, 128, 191, 2, 1u << 28 | 1u << 30, 1, 127, 2, 0, 0}, {"o mapa de tangentes não mexe no normal", 204, 128, 0, 0, 2u << 28, 1, 0, 0, 0, 0}, {"desligado, o normal é o do vértice", 204, 128, 0, 2, 0, 1, 255, 0, 0, 0},
+    {"a sombra escurece a difusa", 128, 128, 128, 2, 1 | 1u << 16, 1, 128, 0, 0, 0}, {"a sombra invertida", 100, 100, 100, 2, 1 | 1u << 16 | 1u << 18, 1, 155, 0, 0, 0}, {"sem o bit da difusa ela não muda", 100, 100, 100, 2, 1 | 1u << 17, 1, 255, 0, 0, 0},
+    {"a sombra escurece o brilho", 100, 100, 100, 2, 1 | 1u << 17, 2, 100, 0, 0, 0}, {"sem o bit do brilho ele não muda", 100, 100, 100, 2, 1 | 1u << 16, 2, 255, 0, 0, 0}, {"sem a sombra ligada nada muda", 100, 100, 100, 2, 1u << 16 | 1u << 17, 1, 255, 0, 0, 0},
+    {"a sombra escurece o alfa da difusa", 100, 100, 100, 2, 1 | 1u << 19 | 1u << 2, 1, 255, 0, 90, 90}, {"e o do brilho", 100, 100, 100, 2, 1 | 1u << 19 | 1u << 3, 2, 255, 0, 90, 90},
+    {"sem o bit do alfa ele não muda", 100, 100, 100, 2, 1 | 1u << 2 | 1u << 3, 1, 255, 0, 90, 255}, {"nem sem o Fresnel na difusa", 100, 100, 100, 2, 1 | 1u << 19 | 1u << 3, 1, 255, 0, 90, 255},
+  };
+  for (size_t i = 0; i < sizeof NM / sizeof *NM; i++) for (int un = 0; un < 2; un++) {
+    for (int k = 0; k < 64; k++) { tx[4 * k] = (uint8_t)(NM[i].ta ? NM[i].ta : 255); tx[4 * k + 1] = (uint8_t)NM[i].b; tx[4 * k + 2] = (uint8_t)NM[i].g; tx[4 * k + 3] = (uint8_t)NM[i].r; }
+    gx_tex(&c, tx, 256, 8, 8, 0);
+    static const uint32_t DIR[3][2] = {{0x00003C00, 0}, {0x3C000000, 0}, {0, 0x3C00}};
+    uint32_t ex[24][2] = {{0x51, 0x07060504}, {0x52, 0x1F140D0C}, {0x8F, 1}, {0x1C6, 0}, {0x1C2, 0}, {0x1C3, NM[i].cfg | (un ? 5u << 22 : 0)}, {0x1C4, 0xFFFFFF00u}, {0x1D9, 0}, {0x1C0, 0},
+      {0x140, 255u << 20 | 255u << 10 | 255}, {0x141, 0}, {0x142, 255u << 20 | 255u << 10 | 255}, {0x143, 0}, {0x144, DIR[NM[i].luz][0]}, {0x145, DIR[NM[i].luz][1]}, {0x149, 1}, {0x80, un ? 2 : 1},
+      {0x92, 8u << 16 | 8}, {0x93, 0}, {0x94, 0}, {0x95, 0x0300A000}, {0x96, 0}};
+    c.v[3] = 1; c.tw = 1; c.st[0][0] = (uint32_t)NM[i].fonte * 0x10001u; c.ex = (const uint32_t (*)[2])ex; c.nex = 22;
+    px_run(n, &c, px);
+    CHECK(abs(px[3] - NM[i].quer) <= NM[i].tol, "pica: luz com a textura %d: %s (%u, esperado %d)", un, NM[i].nome, px[3], NM[i].quer);
+    if (NM[i].qa) CHECK(px[0] == NM[i].qa, "pica: luz com a textura %d: %s (alfa %u, esperado %d)", un, NM[i].nome, px[0], NM[i].qa);
+  }
+  { /* desliga a luz para os testes seguintes */
+    static const int Z[4] = {9, 9, 9, 9};
+    static const uint32_t ex[2][2] = {{0x8F, 0}, {0x1C3, 0}};
+    px_base(&c, Z, Z); c.ex = ex; c.nex = 2; px_run(n, &c, px);
+    CHECK(px[3] == 9, "pica: com a luz desligada volta a cor do vértice");
+  }
+  /* --- profundidade W: com w = 2 a profundidade guardada é o dobro da Z --- */
+  for (int k = 0; k < 2; k++) {
+    static const int Z[4] = {9, 9, 9, 9};
+    static const float Q[6][2] = {{-1, -1}, {1, -1}, {-1, 1}, {-1, 1}, {1, -1}, {1, 1}};
+    float v[6][12] = {{0}};
+    for (int i = 0; i < 6; i++) { v[i][0] = 2 * Q[i][0]; v[i][1] = 2 * Q[i][1]; v[i][3] = 2; v[i][11] = 1; }
+    const uint32_t ex[1][2] = {{0x6D, (uint32_t)k}};
+    uint32_t dep = 0;
+    px_base(&c, Z, Z); c.vtx = v[0]; c.nv = 6; c.zoff = 0.25f; c.dbuf = true; c.dold = 0xFFFFFF; c.b107 = 1u << 12 | 0xF00 | 1 << 4 | 1; c.ex = ex; c.nex = 1;
+    px_run_ex(n, &c, px, &dep, NULL);
+    CHECK(abs((int)dep - (k ? 0x400000 : 0x800000)) <= 2, "pica: a profundidade em modo %s com w = 2 (%06X)", k ? "Z" : "W", dep);
+  }
+  /* --- o plano de corte do jogo: fica o lado em que plano . posição >= 0 --- */
+  static const struct { uint32_t p[4]; int liga, quer; } UC[] = {
+    {{0x3F0000, 0, 0, 0}, 1, 32}, {{0x3F0000, 0, 0, 0}, 0, 64}, {{0, 0x3F0000, 0, 0x3E0000}, 1, 48}, {{0, 0xBF0000, 0, 0xBE0000}, 1, 16}, {{0, 0, 0, 0xBF0000}, 1, 0}, {{0, 0, 0, 0x3F0000}, 1, 64},
+  };
+  for (size_t i = 0; i < sizeof UC / sizeof *UC; i++) {
+    static const int F[4] = {255, 255, 255, 255}, Z[4] = {0, 0, 0, 0};
+    const uint32_t ex[5][2] = {{0x47, (uint32_t)UC[i].liga}, {0x48, UC[i].p[0]}, {0x49, UC[i].p[1]}, {0x4A, UC[i].p[2]}, {0x4B, UC[i].p[3]}};
+    px_base(&c, F, Z); c.all = all; c.ex = ex; c.nex = 5;
+    px_run(n, &c, px);
+    int k = 0;
+    for (int j = 0; j < 64; j++) k += all[4 * j] == 255;
+    CHECK(k == UC[i].quer, "pica: plano de corte %d: %d pixels, esperado %d", (int)i, k, UC[i].quer);
+  }
+  { static const int Z[4] = {0, 0, 0, 0}; static const uint32_t ex[2][2] = {{0x47, 0}, {0x6D, 1}}; px_base(&c, Z, Z); c.ex = ex; c.nex = 2; px_run(n, &c, px); }
+}
+
+static void test_shader8(void) {
+  static Pica P;
+  static ShState st;
+  static _Alignas(32) float in[16][4][8], out[16][4][8];
+  static const uint8_t OPC[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0x12, 0x12, 0x13, 0x13, 0x18, 0x19, 0x1A, 0x1B, 0x2E, 0x2F, 0x30, 0x34, 0x38, 0x3C, 0x3F, 0, 8, 2};
+  const RastOps *vs[2] = {&pica_rast_base, __builtin_cpu_supports("avx2") ? pica_rast_avx2 : NULL};
+  int ruins = 0, juntos = 0, separados = 0, indevidos = 0;
+  s8_s = 0x9E3779B97F4A7C15ull;
+  for (int it = 0; it < 3000; it++) {
+    ShUnit *u = &P.vs;
+    bool cond = false;
+    int len = 8 + (int)(s8_r() % 40);
+    memset(u->code, 0, sizeof u->code[0] * 128);
+    for (int i = 0; i < 128; i++) u->desc[i] = s8_r();
+    for (int i = 0; i < 96; i++) for (int k = 0; k < 4; k++) u->fconst[i][k] = s8_val();
+    u->bools = s8_r() & 0xFFFF; u->entry = 0; u->code_top = 128; u->dirty = true;
+    for (int i = 0; i < 4; i++) u->ints[i] = s8_r() % 4 | (s8_r() % 100) << 8 | (s8_r() % 4) << 16;
+    for (int i = 0; i < len; i++) {
+      uint32_t k = s8_r() % 24, to = (uint32_t)i + 1 + s8_r() % 6, num = s8_r() % 5, flags = (s8_r() & 0xF) << 22;
+      uint32_t alvo = to << 10 | num | flags;
+      if (k == 0) u->code[i] = 0x27u << 26 | alvo;                                                          /* IFU */
+      else if (k == 1 && it % 3) { u->code[i] = 0x28u << 26 | alvo; cond = true; }                          /* IFC */
+      else if (k == 2) u->code[i] = 0x29u << 26 | (to << 10) | (s8_r() & 3) << 22;                          /* LOOP */
+      else if (k == 3) u->code[i] = (s8_r() & 1 ? 0x24u : 0x26u) << 26 | ((64 + s8_r() % 40) << 10) | (1 + s8_r() % 6) | flags; /* CALL e CALLU */
+      else if (k == 4 && it % 3) { u->code[i] = (s8_r() & 1 ? 0x2Cu : 0x23u) << 26 | alvo; cond = true; }   /* JMPC e BREAKC */
+      else if (k == 5) u->code[i] = 0x2Du << 26 | alvo;                                                     /* JMPU */
+      else u->code[i] = (uint32_t)OPC[s8_r() % sizeof OPC] << 26 | (s8_r() & 0x3FFFFFF);
+    }
+    u->code[len] = 0x22u << 26;                                                                             /* END */
+    for (int i = 64; i < 112; i++) u->code[i] = (uint32_t)OPC[s8_r() % sizeof OPC] << 26 | (s8_r() & 0x3FFFFFF); /* o corpo das chamadas */
+    sh_prepare(u);
+    for (int r = 0; r < 16; r++) for (int c = 0; c < 4; c++) {
+      float v = s8_val();
+      bool igual = it % 2 || s8_r() % 4 == 0;                                                               /* metade dos programas com entradas iguais: os desvios não separam o grupo */
+      for (int l = 0; l < 8; l++) in[r][c][l] = igual ? v : s8_val();
+    }
+    for (int v = 0; v < 2; v++) {
+      if (!vs[v]) continue;
+      if (!vs[v]->sh8(u, (const float (*)[4][8])in, out)) { separados++; if (!cond || it % 2) indevidos++; continue; }
+      juntos++;
+      for (int l = 0; l < 8; l++) {
+        memset(&st, 0, sizeof st);
+        st.u = u;
+        for (int r = 0; r < 16; r++) for (int c = 0; c < 4; c++) st.in[r].v[c] = in[r][c][l];
+        sh_run(&st);
+        for (int r = 0; r < 16; r++) for (int c = 0; c < 4; c++) {
+          float a = st.out[r].v[c], b = out[r][c][l];
+          if (memcmp(&a, &b, 4) && !(a != a && b != b)) { if (ruins++ < 3) CHECK(0, "shader8 (%s): programa %d, vértice %d, o%d[%d]: %g, um por um %g", vs[v]->name, it, l, r, c, b, a); }
+        }
+      }
+    }
+  }
+  CHECK(ruins == 0, "shader8: 8 vértices de uma vez dão os mesmos bits que um por um (%d diferenças em %d grupos)", ruins, juntos);
+  /* a segunda metade do caminho: das saídas aos vértices prontos (semânticas, cor em módulo e saturada, planos de corte, janela) */
+  int cvr = 0;
+  for (int it = 0; it < 2000; it++) {
+    Asm as = {.hw = 1 + (float)(s8_r() % 200), .hh = 1 + (float)(s8_r() % 200), .vx = (float)(s8_r() % 40), .vy = (float)(s8_r() % 40), .uclip = it & 1};
+    for (int k = 0; k < 4; k++) as.user[k] = s8_val();
+    P.regs[0x4F] = 1 + s8_r() % 7;
+    for (int k = 0; k < 7; k++) P.regs[0x50 + k] = s8_r() & 0x1F1F1F1F;
+    if (it % 4) { P.regs[0x50] = 0x03020100; P.regs[0x51] = 0x0B0A0908; }
+    for (int r = 0; r < 16; r++) for (int c = 0; c < 4; c++) for (int l = 0; l < 8; l++) out[r][c][l] = s8_val();
+    CV um[8], oito[8];
+    CvMap m;
+    for (int l = 0; l < 8; l++) { float o1[16][4]; for (int r = 0; r < 16; r++) for (int c = 0; c < 4; c++) o1[r][c] = out[r][c][l]; pica_out_cv(&P, &as, (const float (*)[4])o1, &um[l], &m); }
+    for (int v = 0; v < 2; v++) if (vs[v]) {
+      memset(oito, 0x5A, sizeof oito);
+      vs[v]->cv8(&m, &as, (const float (*)[4][8])out, oito, 7);
+      for (int l = 0; l < 7; l++) {
+        const float *a = um[l].p, *b = oito[l].p; /* 26 floats seguidos: posição, atributos, x e y */
+        bool ok = um[l].out == oito[l].out;
+        for (int k = 0; k < 4 + A_N + 2; k++) ok = ok && (!memcmp(&a[k], &b[k], 4) || (a[k] != a[k] && b[k] != b[k]));
+        if (!ok && cvr++ < 3) CHECK(0, "shader8 (%s): caso %d, vértice %d: planos %X, um por um %X", vs[v]->name, it, l, oito[l].out, um[l].out);
+      }
+      uint32_t resto; memcpy(&resto, oito[7].p, 4);
+      if (resto != 0x5A5A5A5Au) cvr++;
+    }
+  }
+  CHECK(cvr == 0, "shader8: as saídas viram os mesmos vértices prontos que um por um, e só os pedidos são escritos (%d diferenças)", cvr);
+  CHECK(indevidos == 0 && juntos > 3000 && separados > 50, "shader8: o grupo só se separa num desvio que depende do vértice (%d juntos, %d separados, %d sem motivo)", juntos, separados, indevidos);
+}
+
 static void test_fuzz_gpu(void) {
   enum { LIST = 0x0B010000, LISTSZ = 0x10000, ITER_PADRAO = 300 };
   /* FUZZ_N (listas) e FUZZ_SEED (semente) permitem rodar uma campanha maior sob o UBSan (systems/3ds/scripts/ubsan.sh); o padrão é curto e fixo */
@@ -4158,14 +5126,97 @@ static void test_fuzz_gx(void) {
   remove(path);
 }
 
+/* o laço do quadro (sem processo carregado: só o tempo anda), as esperas de vários objetos e os comandos de sistema que só os jogos exercitavam */
+static uint64_t g_relogio;
+static uint64_t relogio_falso(void) { return g_relogio += 1000; }
+static void test_quadro(void) {
+  N3DS *n = &g_n;
+  CHECK(n3ds_init(n), "init");
+  n->clock_ns = relogio_falso;
+  uint64_t t0 = n->now, p0 = n->prof_dsp_ns;
+  for (int i = 0; i < 40; i++) n3ds_run_frame(n);
+  uint64_t cyc = 40ull * FRAME_CYCLES, tk = cyc / AUDIO_TICK_CYCLES;
+  CHECK(n->frames == 40 && n->now - t0 == cyc, "quadro: 40 quadros avançam %llu ciclos (%llu)", (unsigned long long)cyc, (unsigned long long)(n->now - t0));
+  CHECK(n->prof_dsp_ns - p0 == tk * 1000 && n->audio_next == AUDIO_TICK_CYCLES - cyc % AUDIO_TICK_CYCLES, "quadro: o som anda a cada 160 amostras, sem perder a sobra entre quadros (%llu de %llu)", (unsigned long long)(n->prof_dsp_ns - p0) / 1000, (unsigned long long)tk);
+  n->clock_ns = NULL;
+  n3ds_set_keys(n, 5);
+  CHECK(n->buttons == 5, "quadro: os botões soltos do roteiro");
+
+  mem_map(n, BUF, n->fcram + 0x300000, PAGE_SIZE, PERM_R | PERM_W);
+  Thread *t = &n->thread[0];
+  t->used = true; t->id = 1; t->state = TS_READY; n->running = t;
+  Cpu *c = &t->cpu;
+  cpu_reset(c, n);
+  KObj *a = kobj_new(n, KT_EVENT), *b = kobj_new(n, KT_EVENT);
+  uint32_t hs[2] = {kobj_handle(n, a), kobj_handle(n, b)};
+  a->refs--; b->refs--;
+  a->reset = b->reset = RESET_ONESHOT;
+  sys_write(n, BUF, hs, 8);
+  #define ESPERA(todos, ns) do { c->r[0] = (ns); c->r[1] = BUF; c->r[2] = 2; c->r[3] = (todos); c->r[4] = 0; kernel_svc(c, 0x25); } while (0)
+  a->signaled = true;
+  ESPERA(1, 0);
+  CHECK(c->r[0] == 0x09401BFEu && a->signaled, "espera por todos: com um só pronto o tempo acaba e nenhum é consumido (%08X)", c->r[0]);
+  ESPERA(0, 0);
+  CHECK(c->r[0] == 0 && c->r[1] == 0 && !a->signaled, "espera por qualquer um: devolve o índice do pronto e o consome");
+  b->signaled = true;
+  ESPERA(1, 0);
+  CHECK(c->r[0] == 0x09401BFEu && b->signaled, "espera por todos: só com o segundo também não");
+  ESPERA(0, 0);
+  CHECK(c->r[0] == 0 && c->r[1] == 1 && !b->signaled, "espera por qualquer um: o segundo");
+  a->signaled = b->signaled = true;
+  ESPERA(1, 0);
+  CHECK(c->r[0] == 0 && !a->signaled && !b->signaled, "espera por todos: com os dois prontos consome os dois");
+  ESPERA(1, 1000000000);
+  CHECK(t->state == TS_WAIT, "espera por todos: sem nenhum pronto a thread dorme");
+  c->r[0] = hs[0]; n->running = NULL;
+  Thread *o = &n->thread[1]; /* outra thread sinaliza um evento de cada vez */
+  o->used = true; o->id = 2; o->state = TS_READY; cpu_reset(&o->cpu, n); n->running = o;
+  o->cpu.r[0] = hs[0]; kernel_svc(&o->cpu, 0x18);
+  CHECK(t->state == TS_WAIT && a->signaled, "espera por todos: um evento só não acorda, e ele continua sinalizado");
+  o->cpu.r[0] = hs[0]; kernel_svc(&o->cpu, 0x19);
+  CHECK(o->cpu.r[0] == 0 && !a->signaled, "ClearEvent apaga o sinal");
+  o->cpu.r[0] = 0xBAD; kernel_svc(&o->cpu, 0x19);
+  CHECK(o->cpu.r[0] == 0xD8E007F7u, "ClearEvent com um handle inválido é erro (%08X)", o->cpu.r[0]);
+  o->cpu.r[0] = hs[1]; kernel_svc(&o->cpu, 0x18);
+  CHECK(t->state == TS_WAIT && b->signaled, "espera por todos: só com o segundo ela continua dormindo");
+  o->cpu.r[0] = hs[0]; kernel_svc(&o->cpu, 0x18);
+  CHECK(t->state != TS_WAIT && !a->signaled && !b->signaled, "espera por todos: com o segundo a thread acorda e os dois são consumidos (estado %d)", t->state);
+  #undef ESPERA
+  o->cpu.r[1] = hs[0]; kernel_svc(&o->cpu, 0x27);
+  CHECK(o->cpu.r[0] == 0 && o->cpu.r[1] != hs[0] && kobj_get(n, o->cpu.r[1], KT_EVENT) == a, "DuplicateHandle: outro handle, o mesmo objeto");
+  o->cpu.r[1] = 0xFFFF8001u; kernel_svc(&o->cpu, 0x27);
+  CHECK(o->cpu.r[0] == 0 && kobj_get(n, o->cpu.r[1], 0) == n->process_obj, "DuplicateHandle do processo atual");
+  o->cpu.r[1] = 0xBAD; kernel_svc(&o->cpu, 0x27);
+  CHECK(o->cpu.r[0] == 0xD8E007F7u, "DuplicateHandle de um handle inválido é erro");
+  n->running = NULL;
+
+  uint32_t q[64] = {0x00010040, 0};
+  KObj *apt = conn(n, "APT:U"), *dsp = conn(n, "dsp::DSP"), *ptm = conn(n, "ptm:u"), *srv = conn(n, "srv:");
+  CHECK(req(n, apt, q) == 0 && q[0] == 0x000100C2 && q[2] == 0 && q[3] == 0 && q[4] == 0 && kobj_get(n, q[5], KT_MUTEX) && kobj_get(n, q[5], KT_MUTEX)->signaled, "APT: GetLockHandle entrega o mutex, livre, na palavra 5");
+  n->dsp_on = true; q[0] = 0x00010040; q[1] = 0;
+  CHECK(req(n, dsp, q) == 0 && q[2] == 0, "dsp: RecvData com o som ligado");
+  n->dsp_on = false; q[0] = 0x00010040; q[1] = 0;
+  CHECK(req(n, dsp, q) == 0 && q[2] == 1, "dsp: RecvData com o som desligado");
+  q[0] = 0x00020040; q[1] = 0;
+  CHECK(req(n, dsp, q) == 0 && q[2] == 1, "dsp: RecvDataIsReady");
+  q[0] = 0x00050000; CHECK(req(n, ptm, q) == 0 && q[2] == 0, "ptm: sem carregador");
+  q[0] = 0x00080000; CHECK(req(n, ptm, q) == 0 && q[2] == 0, "ptm: a bateria não está carregando");
+  q[0] = 0x000B0000; CHECK(req(n, srv, q) == 0 && q[2] == 0, "srv: nenhuma notificação");
+  n3ds_free(n);
+}
+
 int main(void) {
   printf("== 3ds: engine_test\n");
+  test_quadro();
+  test_arm_fast();
   test_memory();
   test_lz();
   test_container();
+  test_aac();
   test_services();
   test_programs();
   test_script();
+  test_shader8();
   test_fuzz_gpu();
   test_fuzz_container();
   test_fuzz_ipc();

@@ -4,7 +4,8 @@
 #   asan   AddressSanitizer + UBSan + LeakSanitizer (estouros de buffer, uso depois de liberar, comportamento indefinido e vazamentos)
 #   ubsan  só o UBSan, em modo fatal
 #   tsan   ThreadSanitizer com a rasterização em 4 threads de verdade (procura corridas de dados nas faixas de linhas)
-#   thr    sem sanitizador, só com a rasterização em 4 threads de verdade: as mesmas verificações têm de passar como em série
+#   thr    sem sanitizador, só com a rasterização em 4 threads de verdade: as mesmas verificações têm de passar como em série.
+#          Também é o modo que roda o interpretador com os tratadores encadeados por chamada de cauda, como no jogo (os sanitizadores o desligam)
 # Precisa de gcc com libasan, libubsan e libtsan (no Ubuntu vêm com o gcc). O TSan do GCC 13 recusa o mapeamento aleatório de endereços de kernels novos
 # ("unexpected memory mapping"): o script roda esse modo com `setarch -R`, que desliga a randomização só para o processo e não precisa de root.
 # Sem ROM de jogo: a parte das ROMs reais é pulada. Fica em build/3ds/engine_test_<modo> (ignorado pelo git).
@@ -15,7 +16,7 @@ case "$modo" in
   asan) FL="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fsanitize-recover=address" ;;
   ubsan) FL="-fsanitize=undefined -fno-sanitize-recover=undefined" ;;
   tsan) FL="-fsanitize=thread -pthread -DPN_THREAD_TEST" ;;
-  thr) FL="-pthread -DPN_THREAD_TEST" ;;
+  thr) FL="-O2 -foptimize-sibling-calls -DN3DS_CAUDA -pthread -DPN_THREAD_TEST" ;;
   *) echo "modo desconhecido: $modo (asan, ubsan, tsan ou thr)" >&2; exit 2 ;;
 esac
 SRC="systems/3ds/tests/engine_test.c $(ls systems/3ds/src/*.c | grep -v '/main\.c$') common/src/compat.c common/src/clock.c"

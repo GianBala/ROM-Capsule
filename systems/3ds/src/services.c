@@ -1,6 +1,7 @@
 /* Serviços do sistema (HLE): srv:, APT, GSP, HID e uma lista de serviços de mentira que respondem "sucesso" (a rodada 1 só precisa deixar o
  * jogo andar e registrar o que ele pede: n->svc_name e n->last_unsupported_*; a lista completa de comandos por serviço sai desse registro).
  * O formato do buffer de comando (cabeçalho = id << 16 | parâmetros normais << 6 | parâmetros de tradução) segue a documentação pública. */
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -148,28 +149,31 @@ enum { APPID_SYSAPPLET = 0x100, APPID_HOMEMENU = 0x101, APPID_APPLICATION = 0x30
 enum { APTCMD_NONE = 0, APTCMD_WAKEUP = 1 };
 
 /* A fonte do sistema (BCFNT, no bloco compartilhado a partir de +0x80) vem do firmware do console e não está nas ROMs. Aqui vai uma fonte válida e mínima
- * (uma folha A4 de 128x128 com células de 16x16, caracteres ASCII 0x20 a 0x7E, todos os glifos em branco): o suficiente para o jogo montar a tabela de
- * glifos sem acessar ponteiros nulos. O texto que depender dela fica em branco (documentado em docs/sistemas/nintendo-3ds.md). */
-static void build_min_bcfnt(uint8_t *f) {
+ * (três folhas A4 de 128x256, caracteres ASCII 0x20 a 0x7E, todos os glifos em branco): o suficiente para o jogo montar a tabela de
+ * glifos sem acessar ponteiros nulos. O texto que depender dela fica em branco (documentado em docs/sistemas/nintendo-3ds.md).
+ * As medidas (entrelinha, altura, largura, ascendente, célula e linha de base) são as da fonte do console: os jogos usam a fonte deles em par com esta, e a
+ * altura do par, que entra na escala do texto, é a maior das duas (28 na fonte do X e do Y, 30 aqui). Com uma altura menor o texto saía 7% mais alto. */
+static uint32_t build_min_bcfnt(uint8_t *f, uint32_t base) { /* base: o endereço virtual da fonte; devolve o tamanho dela */
   #define W8(o, v) (f[(o)] = (uint8_t)(v))
   #define W16(o, v) do { f[(o)] = (uint8_t)(v); f[(o) + 1] = (uint8_t)((v) >> 8); } while (0)
   #define W32(o, v) do { for (int k_ = 0; k_ < 4; k_++) f[(o) + k_] = (uint8_t)((uint32_t)(v) >> (8 * k_)); } while (0)
-  enum { FONT_BASE = 0x18000080, TGLP = 0x34, SHEET = 0x80, SHEET_BYTES = 128 * 128 / 2, CWDH = SHEET + SHEET_BYTES, NCH = 0x7E - 0x20 + 1, CWDH_SIZE = 16 + NCH * 3 + 1, CMAP = CWDH + ((CWDH_SIZE + 3) & ~3), FILE_SIZE = CMAP + 0x18 };
+  enum { CELL_W = 24, CELL_H = 30, BASE = 25, COLS = 5, ROWS = 8, NSHEET = 3, TGLP = 0x34, SHEET = 0x80, SHEET_BYTES = 128 * 256 / 2, CWDH = SHEET + NSHEET * SHEET_BYTES, NCH = 0x7E - 0x20 + 1, CWDH_SIZE = 16 + NCH * 3 + 1, CMAP = CWDH + ((CWDH_SIZE + 3) & ~3), FILE_SIZE = CMAP + 0x18 };
   memcpy(f, "CFNU", 4); W16(4, 0xFEFF); W16(6, 0x14); W32(8, 0x03000000); W32(12, FILE_SIZE); W32(16, 4);
   memcpy(f + 0x14, "FINF", 4); W32(0x18, 0x20);
-  W8(0x1C, 1); W8(0x1D, 16); W16(0x1E, 0); W8(0x20, 0); W8(0x21, 8); W8(0x22, 9); W8(0x23, 1);   /* tipo, entrelinha, glifo alternativo, largura padrão, codificação */
-  W32(0x24, FONT_BASE + TGLP + 8); W32(0x28, FONT_BASE + CWDH + 8); W32(0x2C, FONT_BASE + CMAP + 8);   /* ponteiros absolutos: a fonte já vem relocada */
-  W8(0x30, 16); W8(0x31, 16); W8(0x32, 13); W8(0x33, 0);                                          /* altura, largura, ascendente */
+  W8(0x1C, 1); W8(0x1D, 30); W16(0x1E, 0); W8(0x20, 0); W8(0x21, CELL_W); W8(0x22, CELL_W); W8(0x23, 1);   /* tipo, entrelinha, glifo alternativo, largura padrão, codificação */
+  W32(0x24, base + TGLP + 8); W32(0x28, base + CWDH + 8); W32(0x2C, base + CMAP + 8);   /* ponteiros absolutos: a fonte já vem relocada */
+  W8(0x30, 30); W8(0x31, 25); W8(0x32, 25); W8(0x33, 0);                                          /* altura, largura, ascendente */
   memcpy(f + TGLP, "TGLP", 4); W32(TGLP + 4, CWDH - TGLP);
-  W8(TGLP + 8, 16); W8(TGLP + 9, 16); W8(TGLP + 10, 13); W8(TGLP + 11, 9);                        /* célula, linha de base, largura máxima */
-  W32(TGLP + 12, SHEET_BYTES); W16(TGLP + 16, 1); W16(TGLP + 18, 11);                             /* uma folha, formato A4 */
-  W16(TGLP + 20, 8); W16(TGLP + 22, 8); W16(TGLP + 24, 128); W16(TGLP + 26, 128); W32(TGLP + 28, FONT_BASE + SHEET);
+  W8(TGLP + 8, CELL_W); W8(TGLP + 9, CELL_H); W8(TGLP + 10, BASE); W8(TGLP + 11, CELL_W);        /* célula, linha de base, largura máxima */
+  W32(TGLP + 12, SHEET_BYTES); W16(TGLP + 16, NSHEET); W16(TGLP + 18, 11);                        /* as folhas, formato A4 */
+  W16(TGLP + 20, COLS); W16(TGLP + 22, ROWS); W16(TGLP + 24, 128); W16(TGLP + 26, 256); W32(TGLP + 28, base + SHEET);
   memcpy(f + CWDH, "CWDH", 4); W32(CWDH + 4, (CWDH_SIZE + 3) & ~3); W16(CWDH + 8, 0); W16(CWDH + 10, NCH - 1); W32(CWDH + 12, 0);
-  for (int i = 0; i < NCH; i++) { W8(CWDH + 16 + 3 * i, 0); W8(CWDH + 17 + 3 * i, 8); W8(CWDH + 18 + 3 * i, 9); }
+  for (int i = 0; i < NCH; i++) { W8(CWDH + 16 + 3 * i, 0); W8(CWDH + 17 + 3 * i, 12); W8(CWDH + 18 + 3 * i, 13); }
   memcpy(f + CMAP, "CMAP", 4); W32(CMAP + 4, 0x18); W16(CMAP + 8, 0x20); W16(CMAP + 10, 0x7E); W16(CMAP + 12, 0); W16(CMAP + 14, 0); W32(CMAP + 16, 0); W16(CMAP + 20, 0);
   #undef W8
   #undef W16
   #undef W32
+  return FILE_SIZE;
 }
 
 static void apt_request(Cpu *c, KObj *s, uint32_t *cmd) {
@@ -181,9 +185,9 @@ static void apt_request(Cpu *c, KObj *s, uint32_t *cmd) {
     KObj *m = kobj_new(n, KT_MUTEX);
     if (!m) { reply(cmd, id, 1, 0, 0xD86007F3); return; }
     m->signaled = true;
-    reply(cmd, id, 2, 2, RES_OK);
-    cmd[2] = 0; /* atributos */
-    put_handle(n, cmd, 3, m);
+    reply(cmd, id, 3, 2, RES_OK);
+    cmd[2] = 0; cmd[3] = 0; /* atributos do applet e estado do botão de força */
+    put_handle(n, cmd, 4, m);
     return;
   }
   case 0x0002: { /* Initialize(appid, atributos): devolve o evento de notificação e o de retomada */
@@ -203,22 +207,22 @@ static void apt_request(Cpu *c, KObj *s, uint32_t *cmd) {
     if (n->apt_resume) kobj_signal(n, n->apt_resume);
     reply(cmd, id, 1, 0, RES_OK);
     return;
-  case 0x0044: { /* GetSharedFont: o bloco da fonte do sistema (0x332000 bytes em 0x18000000). A fonte vem do firmware do console e não está nas ROMs: o bloco
+  case 0x0044: { /* GetSharedFont: o bloco da fonte do sistema (0x332000 bytes, na FCRAM logo depois da região do aplicativo: a GPU lê a folha de glifos pelo endereço físico). A fonte vem do firmware do console e não está nas ROMs: o bloco
                   * é entregue zerado (os jogos que a lerem precisam de outra solução; fica registrado em docs/sistemas/nintendo-3ds.md) */
     KObj *m = kobj_new(n, KT_SHMEM);
     if (!m) { reply(cmd, id, 1, 0, 0xD86007F3); return; }
     m->shm_size = 0x332000;
     if (!n->font_host) {
-      n->font_host = host_block_new(n, m->shm_size);
+      n->font_host = n->app_region_size + m->shm_size <= FCRAM_SIZE ? n->fcram + n->app_region_size : NULL;
       if (n->font_host) { /* cabeçalho do bloco: estado 2 = carregada (os jogos esperam isso), região e tamanho dos dados da fonte (sem dados: ver acima) */
         uint32_t hdr[3] = {2, 1, 0};
         memcpy(n->font_host, hdr, sizeof hdr);
-        build_min_bcfnt(n->font_host + 0x80);
-        hdr[0] = 0x21C8; memcpy(n->font_host + 8, hdr, 4);
+        hdr[0] = build_min_bcfnt(n->font_host + 0x80, VA_LINEAR + n->app_region_size + 0x80);
+        memcpy(n->font_host + 8, hdr, 4);
       }
     }
     m->shm_host = n->font_host;
-    m->shm_def = 0x18000000;
+    m->shm_def = VA_LINEAR + n->app_region_size; /* o bloco do sistema fica sempre na faixa antiga, seja qual for a do jogo */
     if (!m->shm_host) { free(m); reply(cmd, id, 1, 0, 0xD86007F3); return; }
     reply(cmd, id, 2, 2, RES_OK);
     cmd[2] = m->shm_def;
@@ -348,7 +352,7 @@ static void hid_request(Cpu *c, KObj *s, uint32_t *cmd) {
 
 /* dsp::DSP: só o que o jogo precisa para ligar o áudio. Não há DSP de verdade: o componente "carrega" sem ser lido, os eventos são guardados e o pipe 2
  * (o protocolo de áudio) devolve a lista fixa de endereços das estruturas na RAM do DSP (valores medidos no traço do Citra com o Pokémon Sun).
- * Nenhum áudio é produzido; a fase 5 troca isto pela mistura de verdade. */
+ * A mistura, a partir dessas estruturas, é a de dsp.c. */
 static const uint16_t DSP_PIPE2_BOOT[16] = {0x000F, 0xBFFF, 0x9E92, 0x8680, 0xA792, 0x9430, 0x8400, 0x8540, 0x9492, 0x8710, 0x8410, 0xA912, 0xAA12, 0xAAD2, 0xAC52, 0xAC5C};
 
 static void dsp_request(Cpu *c, KObj *s, uint32_t *cmd) {
@@ -358,12 +362,13 @@ static void dsp_request(Cpu *c, KObj *s, uint32_t *cmd) {
   switch (id) {
   case 0x0001: reply(cmd, id, 2, 0, RES_OK); cmd[2] = n->dsp_on ? 0 : 1; return; /* RecvData(registrador 0): o jogo pede o desligamento do DSP e lê isto até ele dizer que desligou (1 = desligado) */
   case 0x0002: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 1; return;                   /* RecvDataIsReady: sempre pronto */
-  case 0x0011: /* LoadComponent(tamanho, máscara de programa, máscara de dados, buffer): [res, carregado, buffer] */
+  case 0x0011: { /* LoadComponent(tamanho, máscara de programa, máscara de dados, descritor, endereço): [res, carregado, o buffer de volta] */
+    uint32_t desc = cmd[4], at = cmd[5];
+    dsp_load_component(n, at, cmd[1]);
     reply(cmd, id, 2, 2, RES_OK);
-    cmd[2] = 1;
-    cmd[3] = 0x00000000 | (cmd[2] ? 0 : 0); /* descritor de buffer de leitura devolvido ao jogo */
-    cmd[4] = 0;
+    cmd[2] = 1; cmd[3] = desc; cmd[4] = at;
     return;
+  }
   case 0x0015: { /* RegisterInterruptEvents(interrupção, canal, evento) */
     uint32_t ch = cmd[2];
     KObj *ev = kobj_get(n, cmd[4], KT_EVENT);
@@ -735,7 +740,8 @@ static bool fsfile_host_request(N3DS *n, KObj *s, uint32_t id, uint32_t *cmd) {
   }
 }
 
-/* sessão de pasta: Read(quantidade, buffer) devolve entradas de 0x228 bytes (nome em UTF-16 no início, tipo em +0x21B, tamanho de 64 bits em +0x220) */
+/* sessão de pasta: Read(quantidade, buffer) devolve entradas de 0x228 bytes (nome em UTF-16 no início, nome curto 8.3 em +0x20C, 1 em +0x21A, os
+ * atributos em +0x21C (pasta, oculto, arquivo, só leitura: um byte cada) e o tamanho de 64 bits em +0x220) */
 static void fsdir_request(Cpu *c, KObj *s, uint32_t *cmd) {
   N3DS *n = c->sys;
   uint32_t id = cmd[0] >> 16;
@@ -749,7 +755,11 @@ static void fsdir_request(Cpu *c, KObj *s, uint32_t *cmd) {
       uint8_t ent[0x228];
       memset(ent, 0, sizeof ent);
       for (int i = 0; name[i] && i < 0x105; i++) { ent[2 * i] = (uint8_t)name[i]; }
-      ent[0x219] = 1; ent[0x21B] = is_dir ? 1 : 0;
+      const char *ext = is_dir ? NULL : strrchr(name, '.');
+      size_t stem = ext ? (size_t)(ext - name) : strlen(name);
+      for (size_t i = 0; i < stem && i < 8; i++) ent[0x20C + i] = (uint8_t)toupper((unsigned char)name[i]);
+      for (int i = 0; ext && ext[1 + i] && i < 3; i++) ent[0x216 + i] = (uint8_t)toupper((unsigned char)ext[1 + i]);
+      ent[0x21A] = 1; ent[0x21C] = is_dir; ent[0x21E] = !is_dir;
       memcpy(ent + 0x220, &size, 8);
       sys_write(n, dst + done * 0x228, ent, sizeof ent);
       s->dir_pos++;

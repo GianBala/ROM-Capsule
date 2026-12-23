@@ -16,7 +16,7 @@ typedef enum {
   PKN_ROM_UNKNOWN,    /* cabeçalho válido, mas o código não está no catálogo (ou nem é ROM): bloqueia */
   PKN_ROM_DAMAGED,    /* checksum errado, tamanho que não bate, truncada: bloqueia */
   PKN_ROM_ARCHIVE,    /* .zip, .7z ou .rar: bloqueia */
-  PKN_ROM_ENCRYPTED,  /* imagem de 3DS criptografada (reservado: os jogos de 3DS ainda não abrem) */
+  PKN_ROM_ENCRYPTED,  /* imagem de 3DS criptografada: bloqueia (o motor não tem chaves) */
   PKN_ROM_UNREADABLE  /* não foi possível ler o arquivo */
 } PknRomVerdict;
 
@@ -33,7 +33,10 @@ typedef struct {
   char detail[256];        /* a frase pronta para mostrar ao usuário, em português */
 } PknRomId;
 
-/* Só o cabeçalho (os primeiros 16 KiB bastam; `size` é o tamanho do arquivo inteiro). Preenche family, code, raw, size e, se a ROM está
+/* Quantos bytes do começo do arquivo bastam: a primeira partição de uma imagem de 3DS começa em 0x4000, e o código do jogo está no cabeçalho dela. */
+#define PKN_ROM_HDR_N 0x4200
+
+/* Só o cabeçalho (os primeiros PKN_ROM_HDR_N bytes bastam; `size` é o tamanho do arquivo inteiro). Preenche family, code, raw, size e, se a ROM está
  * danificada ou é um arquivo compactado, verdict e detail. Devolve 1 quando o cabeçalho é aceitável e falta casar com o catálogo, 0 se já há veredito. */
 int pkn_rom_header(const uint8_t *hdr, size_t n, uint64_t size, PknRomId *out);
 

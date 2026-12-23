@@ -591,7 +591,7 @@ void View::draw_content(Game &g) {
     Gap(14);
   }
   if (g.g->soon) {
-    Callout(4, T("Em breve", "Coming soon"), T("Este motor abre o jogo e chega à primeira cena, mas ainda não dá para jogar. O andamento está em docs/sistemas/nintendo-3ds.md.", "This engine opens the game and reaches the first scene, but it is not playable yet. See the project documentation for progress."));
+    Callout(4, T("Em breve", "Coming soon"), T("Este jogo ainda não dá para jogar. O andamento está na documentação do projeto.", "This game is not playable yet. See the project documentation for progress."));
     Gap(6);
   }
   bool veil = g.g->soon || g.build == Build::Building;
@@ -1178,7 +1178,7 @@ void View::draw_actions(Game &g) {
     Btn(T("Criar build", "Create build"), big);
     ImGui::SameLine(0, S(18));
     ImGui::AlignTextToFramePadding();
-    Hint(T("Disponível quando o motor de 3DS abrir os jogos.", "Available once the 3DS engine can open the games."));
+    Hint(T("Disponível quando o motor abrir o jogo.", "Available once the engine can open the game."));
     return;
   }
   if (g.build == Build::Building) {
@@ -1360,7 +1360,8 @@ void View::draw_footer(float W, float h) {
   int avail = 0, soon = 0;
   for (auto &g : app.games) (g.g->soon ? soon : avail)++;
   char c[160];
-  snprintf(c, sizeof c, T("v%s · %d jogos disponíveis · %d em breve", "v%s · %d games available · %d coming soon"), PKN_LAUNCHER_VERSION, avail, soon);
+  if (!soon) snprintf(c, sizeof c, T("v%s · %d jogos disponíveis", "v%s · %d games available"), PKN_LAUNCHER_VERSION, avail);
+  else snprintf(c, sizeof c, T("v%s · %d jogos disponíveis · %d em breve", "v%s · %d games available · %d coming soon"), PKN_LAUNCHER_VERSION, avail, soon);
   dl->AddText(g_font, F(13), ImVec2(p.x + S(14), p.y + (h - F(13)) * 0.5f - S(0.5f)), t.muted, c);
   ImGui::SetCursorScreenPos(ImVec2(p.x + W - S(14) - text_w(g_font, 13, T("Sobre", "About")) - S(4) - S(16) - text_w(g_font, 13, T("Ajuda", "Help")) - S(4), p.y + (h - line_h(13) - S(8)) * 0.5f));
   if (LinkBtn(T("Sobre", "About"))) open_dialog(Dlg::About);

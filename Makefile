@@ -15,7 +15,7 @@
 #   make capturas-3ds         as 24 capturas dos 8 jogos de 3DS, comparadas com docs/referencia/SHA256SUMS-3ds (DEST=pasta, BASE=outra base; só vale na mesma plataforma e compilador)
 #   make docs-check           confere os links e as tabelas da documentação
 #   make GAME=Red build-linux monta games/Pokemon-Red/build/linux/pokered (ELF estático; precisa de common/scripts/sdl2-linux.sh, que o contêiner de launcher/docker roda)
-#   make -j6 stubs-windows    os motores dos 20 jogos para o Windows (stubs-linux: para o Linux); o launcher os leva dentro, sem ROM
+#   make -j6 stubs-windows    os motores dos 28 jogos para o Windows (stubs-linux: para o Linux); o launcher os leva dentro, sem ROM
 #   make launcher-test        testes do núcleo do launcher (launcher-test-san: sob ASan/UBSan; launcher-equiv: o executável montado == o do windows.sh)
 #   make launcher-ui          o launcher com janela (SDL3 + Dear ImGui, um arquivo só); launcher-ui-test: o autoteste sem janela; launcher-ui-shots: as capturas de cada estado
 #   make launcher-windows     o que se entrega: build/launcher/RomCapsuleLauncher.exe (no MSYS2 MINGW64); launcher-appimage: RomCapsuleLauncher-x86_64.AppImage (no contêiner Linux); ambos com o .sha256
@@ -207,15 +207,15 @@ windows-exes:
 	@for g in $(GAMES_PKG); do common/scripts/windows.sh $$g || exit 1; done
 windows-exes-3ds:
 	@for g in $(GAMES_3DS); do common/scripts/windows.sh $$g || exit 1; done
-# os motores que o launcher leva dentro (um por jogo, sem ROM): stubs-windows e stubs-linux compilam os 20 jogos em paralelo (make -j6); refazem sempre o executável
+# os motores que o launcher leva dentro (um por jogo, sem ROM): stubs-windows e stubs-linux compilam os 28 jogos em paralelo (make -j6); refazem sempre o executável
 # do Windows (o subsistema, janela ou console, não entra nas dependências do make)
 stub-win-%:
 	@rm -f games/Pokemon-$*/build/win/*.exe
 	@$(MAKE) --no-print-directory GAME=$* build-win
 stub-linux-%:
 	@$(MAKE) --no-print-directory GAME=$* build-linux
-stubs-windows: $(addprefix stub-win-,$(GAMES_PKG))
-stubs-linux: $(addprefix stub-linux-,$(GAMES_PKG))
+stubs-windows: $(addprefix stub-win-,$(GAMES))
+stubs-linux: $(addprefix stub-linux-,$(GAMES))
 # o launcher (launcher/PLANO.md): o núcleo e as provas dele; o Makefile de launcher/ faz o trabalho
 launcher-test launcher-test-san launcher-equiv launcher-ui launcher-ui-test launcher-ui-shots launcher-pacote launcher-windows launcher-appimage:
 	$(MAKE) --no-print-directory -C launcher $(patsubst launcher-%,%,$@)

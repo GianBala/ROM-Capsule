@@ -537,6 +537,15 @@ static uint8_t *rom_sintetica(const PknGame *g, size_t *n, uint32_t seed) {
     r[4] = 0x24; r[5] = 0xFF; r[6] = 0xAE; r[7] = 0x51;
     memcpy(r + 0xAC, g->rom_code, 3); r[0xAF] = 'E'; r[0xB2] = 0x96;
     gba_checksum(r);
+  } else if (!strcmp(g->system, "3ds")) { /* 32 KiB: a tabela de partições, o jogo em 0x4000 (até 0x7000) e o preenchimento do cartucho depois dela */
+    *n = 0x8000;
+    r = malloc(*n); fill(r, *n, seed);
+    memcpy(r + 0x100, "NCSD", 4);
+    memset(r + 0x120, 0, 64);
+    r[0x120] = 0x20; r[0x124] = 0x18;
+    memcpy(r + 0x4100, "NCCH", 4);
+    memcpy(r + 0x4150, "CTR-P-", 6); memcpy(r + 0x4156, g->rom_code, 3); r[0x4159] = 'A';
+    r[0x418F] = 4; /* sem criptografia */
   } else { /* nds: uma ROM "aparada" de 32 KiB com os programas em 0x4000 e 0x5000 */
     *n = 0x8000;
     r = malloc(*n); fill(r, *n, seed);
@@ -562,16 +571,16 @@ static void test_catalogo(void) {
     CHECK(g->out_name[0] && !strchr(g->out_name, ' ') && g->dir[0] && g->id[0]);
     const char *pt = strrchr(g->rom_file, '.');
     CHECK(pt && !strcmp(pt + 1, g->rom_ext));
-    if (g->soon) { CHECK(!strcmp(g->system, "3ds")); CHECK(g->rom_code[0] == 0); continue; }
+    if (g->soon) { CHECK(g->rom_code[0] == 0); continue; }
     disp++;
     CHECK(g->rom_code[0] != 0);
     CHECK(strlen(g->rom_sha1) >= 40 && strlen(g->rom_sha1) % 41 == 40); /* um ou mais SHA-1 de 40 dígitos separados por espaço */
-    CHECK(!strcmp(g->system, "gb") || !strcmp(g->system, "gbc") || !strcmp(g->system, "gba") || !strcmp(g->system, "nds"));
+    CHECK(!strcmp(g->system, "gb") || !strcmp(g->system, "gbc") || !strcmp(g->system, "gba") || !strcmp(g->system, "nds") || !strcmp(g->system, "3ds"));
   }
-  CHECK(disp >= 20);
+  CHECK(disp >= 28);
   int y = idx_de("Yellow");
   CHECK(y >= 0 && pkn_games[y].link_system && !strcmp(pkn_games[y].link_system, "gb")); /* o Yellow roda no motor do Color mas troca com a geração do Red e do Blue */
-  CHECK(idx_de("Red") >= 0 && idx_de("X") >= 0 && pkn_games[idx_de("X")].soon);
+  CHECK(idx_de("Red") >= 0 && idx_de("X") >= 0 && !pkn_games[idx_de("X")].soon);
 }
 
 static void test_identificar_todos(void) {
@@ -612,7 +621,7 @@ static void test_identificar_todos(void) {
 static void test_rom_danificada_e_afins(void) {
   PknRomId id;
   size_t n;
-  const PknGame *red = &pkn_games[idx_de("Red")], *emerald = &pkn_games[idx_de("Emerald")], *dia = &pkn_games[idx_de("Diamond")];
+  const PknGame *red = &pkn_games[idx_de("Red")], *emerald = &pkn_games[idx_de("Emerald")], *dia = &pkn_games[idx_de("Diamond")], *px = &pkn_games[idx_de("X")];
 
   /* Game Boy */
   uint8_t *gb = rom_sintetica(red, &n, 1);
@@ -643,7 +652,7 @@ static void test_rom_danificada_e_afins(void) {
   CHECK(pkn_rom_header(nds, n, n, &id) == 0 && id.verdict == PKN_ROM_UNKNOWN && id.family == PKN_FAM_NONE);
   free(nds);
 
-  /* compactados, lixo, vazio e 3DS */
+  /* compactados, lixo e vazio */
   uint8_t zip[64] = {'P', 'K', 3, 4}, sz7[64] = {'7', 'z', 0xBC, 0xAF, 0x27, 0x1C}, rar[64] = {'R', 'a', 'r', '!', 0x1A, 7};
   CHECK(pkn_rom_header(zip, sizeof zip, 5000000, &id) == 0 && id.verdict == PKN_ROM_ARCHIVE && strstr(id.detail, "compactado"));
   CHECK(pkn_rom_header(sz7, sizeof sz7, 5000000, &id) == 0 && id.verdict == PKN_ROM_ARCHIVE);
@@ -652,9 +661,28 @@ static void test_rom_danificada_e_afins(void) {
   fill(lixo, sizeof lixo, 42);
   CHECK(pkn_rom_header(lixo, sizeof lixo, sizeof lixo, &id) == 0 && id.verdict == PKN_ROM_UNKNOWN && id.family == PKN_FAM_NONE);
   CHECK(pkn_rom_header(lixo, 0, 0, &id) == 0 && id.verdict == PKN_ROM_UNKNOWN);
-  uint8_t ds3[0x4000] = {0};
-  memcpy(ds3 + 0x100, "NCSD", 4);
-  CHECK(pkn_rom_header(ds3, sizeof ds3, 2u << 30, &id) == 0 && id.family == PKN_FAM_3DS && id.verdict == PKN_ROM_UNKNOWN && strstr(id.detail, "3DS"));
+
+  /* Nintendo 3DS */
+  uint8_t *ds3 = rom_sintetica(px, &n, 6);
+  CHECK(pkn_rom_header(ds3, PKN_ROM_HDR_N, n, &id) == 1 && id.family == PKN_FAM_3DS && !strcmp(id.code, "EKJA"));
+  CHECK(pkn_rom_header(ds3, PKN_ROM_HDR_N, 4ull << 30, &id) == 1); /* o cartucho inteiro, com o preenchimento */
+  CHECK(pkn_rom_header(ds3, PKN_ROM_HDR_N, 0x7000, &id) == 1);     /* aparada no fim da última partição */
+  CHECK(pkn_rom_header(ds3, PKN_ROM_HDR_N, 0x6FFF, &id) == 0 && id.verdict == PKN_ROM_DAMAGED && id.expected_size == 0x7000 && strstr(id.detail, "incompleta"));
+  ds3[0x120 + 8 * 7 + 2] = 0x60; /* a última das 8 partições conta: 0x600000 unidades = 3 GiB */
+  CHECK(pkn_rom_header(ds3, PKN_ROM_HDR_N, (uint64_t)5 << 29, &id) == 0 && id.verdict == PKN_ROM_DAMAGED && id.expected_size == (uint64_t)3 << 30 && strstr(id.detail, "3 GiB") && strstr(id.detail, "2,5 GiB"));
+  ds3[0x120 + 8 * 7 + 2] = 0;
+  ds3[0x418F] = 0xFB; /* todos os outros bits ligados: só o bit 2 diz que não há criptografia */
+  CHECK(pkn_rom_header(ds3, PKN_ROM_HDR_N, n, &id) == 0 && id.verdict == PKN_ROM_ENCRYPTED && !strcmp(id.code, "EKJA") && strstr(id.detail, "criptografada"));
+  ds3[0x418F] = 4;
+  CHECK(pkn_rom_header(ds3, 0x4000, n, &id) == 0 && id.verdict == PKN_ROM_DAMAGED); /* o cabeçalho do jogo não coube no que foi lido */
+  CHECK(pkn_rom_header(ds3, 0x104, n, &id) == 0 && id.verdict == PKN_ROM_UNKNOWN);
+  ds3[0x123] = 0xFF; /* a partição começa a terabytes daqui */
+  CHECK(pkn_rom_header(ds3, PKN_ROM_HDR_N, n, &id) == 0 && id.verdict == PKN_ROM_DAMAGED);
+  ds3[0x123] = 0; ds3[0x4150] = 'X';
+  CHECK(pkn_rom_header(ds3, PKN_ROM_HDR_N, n, &id) == 0 && id.verdict == PKN_ROM_DAMAGED);
+  ds3[0x4150] = 'C'; ds3[0x4100] = 'X';
+  CHECK(pkn_rom_header(ds3, PKN_ROM_HDR_N, n, &id) == 0 && id.verdict == PKN_ROM_DAMAGED);
+  free(ds3);
 }
 
 static void test_identificar_arquivos(void) {

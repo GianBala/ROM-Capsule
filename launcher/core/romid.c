@@ -9,7 +9,7 @@
 #include "hash.h"
 #include "plat.h"
 
-#define HDR_N 0x4000
+#define HDR_N PKN_ROM_HDR_N
 
 /* o logotipo da Nintendo em 0x104..0x133 de todo cartucho de Game Boy */
 static const uint8_t GB_LOGO[48] = {0xCE, 0xED, 0x66, 0x66, 0xCC, 0x0D, 0x00, 0x0B, 0x03, 0x73, 0x00, 0x83, 0x00, 0x0C, 0x00, 0x0D, 0x00, 0x08, 0x11, 0x1F, 0x88, 0x89, 0x00, 0x0E,
@@ -33,9 +33,12 @@ static PknFamily fam_of_system(const char *s) {
   return PKN_FAM_NONE;
 }
 
-/* "16 MiB", "1,5 MiB", "786 KiB", "300 B" */
+/* "3,5 GiB", "16 MiB", "1,5 MiB", "786 KiB", "300 B" */
 static void fmt_size(uint64_t n, char *out, size_t cap) {
-  if (n >= (1u << 20)) {
+  if (n >= (1u << 30)) {
+    if (n % (1u << 30) == 0) snprintf(out, cap, "%llu GiB", (unsigned long long)(n >> 30));
+    else { snprintf(out, cap, "%.1f GiB", (double)n / (1 << 30)); for (char *p = out; *p; p++) if (*p == '.') *p = ','; }
+  } else if (n >= (1u << 20)) {
     if (n % (1u << 20) == 0) snprintf(out, cap, "%llu MiB", (unsigned long long)(n >> 20));
     else { snprintf(out, cap, "%.1f MiB", (double)n / (1 << 20)); for (char *p = out; *p; p++) if (*p == '.') *p = ','; }
   } else if (n >= 1024) snprintf(out, cap, "%llu KiB", (unsigned long long)((n + 512) >> 10));
@@ -125,14 +128,35 @@ int pkn_rom_header(const uint8_t *h, size_t n, uint64_t size, PknRomId *o) {
     return 1;
   }
 
-  /* 3DS: só reconhecido pelo formato; os jogos de 3DS ainda não abrem (a identificação deles vem quando o motor abrir os jogos) */
-  if (n >= 0x104 && !memcmp(h + 0x100, "NCSD", 4)) {
+  /* 3DS: a imagem do cartucho (NCSD) tem uma tabela de até 8 partições em 0x120 (início e tamanho, em unidades de 512 bytes); a primeira é o jogo (NCCH), com o código
+   * do produto ("CTR-P-EKJA") em 0x150 e, em 0x18F, o bit 2 que diz se o conteúdo está sem criptografia (o motor não tem chaves) */
+  if (n >= 0x200 && !memcmp(h + 0x100, "NCSD", 4)) {
     o->family = PKN_FAM_3DS;
-    snprintf(o->detail, sizeof o->detail, PKN_T("Imagem de Nintendo 3DS: os jogos de 3DS ainda não abrem no ROM-Capsule.", "Nintendo 3DS image: 3DS games do not open in ROM Capsule yet."));
-    return 0;
+    const uint64_t p0 = (uint64_t)rd32(h + 0x120) * 0x200;
+    const uint8_t *c = p0 <= n - 0x200 ? h + p0 : NULL;
+    if (!c || memcmp(c + 0x100, "NCCH", 4) != 0 || memcmp(c + 0x150, "CTR-", 4) != 0 || !printable(c + 0x156, 4)) {
+      damaged(o, PKN_T("A imagem de Nintendo 3DS não tem o cabeçalho do jogo no lugar esperado: ROM danificada.", "The Nintendo 3DS image does not have the game header in the expected place: damaged ROM."));
+      return 0;
+    }
+    set_code(o, c + 0x156, 4);
+    uint64_t fim = 0;
+    for (int i = 0; i < 8; i++) { uint64_t e = ((uint64_t)rd32(h + 0x120 + 8 * i) + rd32(h + 0x124 + 8 * i)) * 0x200; if (e > fim) fim = e; }
+    if (size < fim) {
+      char a[32], b[32];
+      o->expected_size = fim;
+      fmt_size(size, a, sizeof a); fmt_size(fim, b, sizeof b);
+      damaged(o, PKN_T("As partições da imagem vão até %s, mas o arquivo tem %s: ROM incompleta.", "The image's partitions extend to %s, but the file is %s: incomplete ROM."), b, a);
+      return 0;
+    }
+    if (!(c[0x18F] & 4)) {
+      o->verdict = PKN_ROM_ENCRYPTED;
+      snprintf(o->detail, sizeof o->detail, PKN_T("Esta imagem de Nintendo 3DS está criptografada (código %s): o jogo só abre com uma cópia descriptografada.", "This Nintendo 3DS image is encrypted (code %s): the game only opens from a decrypted copy."), o->code);
+      return 0;
+    }
+    return 1;
   }
 
-  snprintf(o->detail, sizeof o->detail, PKN_T("Este arquivo não parece ser uma ROM de Game Boy, Game Boy Color, Game Boy Advance ou Nintendo DS.", "This file does not look like a Game Boy, Game Boy Color, Game Boy Advance or Nintendo DS ROM."));
+  snprintf(o->detail, sizeof o->detail, PKN_T("Este arquivo não parece ser uma ROM de Game Boy, Game Boy Color, Game Boy Advance, Nintendo DS ou Nintendo 3DS.", "This file does not look like a Game Boy, Game Boy Color, Game Boy Advance, Nintendo DS or Nintendo 3DS ROM."));
   return 0;
 }
 

@@ -5,7 +5,7 @@ Uso: stubs_test.py CAMINHO_DO_PKN_PACK
   1. motores sintéticos (vários sistemas, tamanhos diferentes) -> bloco -> `stubs list` e `stubs extract`: cada motor volta idêntico, byte a byte;
   2. a política: um executável com ROM embutida (trailer PKNPACK), um motor grande demais, chave repetida e sistema desconhecido são recusados;
   3. o bloco corrompido (bytes trocados, trechos zerados, truncado) nunca trava o leitor: sai com 0 ou 2, e quando sai com 0 o motor extraído é idêntico ao original;
-  4. se os motores de verdade estiverem compilados (make -j6 stubs-windows / stubs-linux), os 20 jogos viram um bloco de até 6 MB e cada motor volta com o SHA-256 certo.
+  4. se os motores de verdade estiverem compilados (make -j6 stubs-windows / stubs-linux), os 28 jogos viram um bloco de até 10 MB e cada motor volta com o SHA-256 certo.
 """
 import glob
 import hashlib
@@ -174,7 +174,7 @@ def main():
         ok(r.returncode == 0, "pack-stubs com os motores reais falhou: " + r.stderr.decode())
         print(r.stdout.decode().rstrip())
         tam = os.path.getsize(real)
-        ok(tam <= 6_000_000, "o bloco dos %d motores tem %.2f MB (o orçamento é 6 MB)" % (len(jogos), tam / 1e6))
+        ok(tam <= 10_000_000, "o bloco dos %d motores tem %.2f MB (o orçamento é 10 MB)" % (len(jogos), tam / 1e6))
         rc, itens = lista(real)
         ok(rc == 0 and sorted(x[0] for x in itens) == sorted(k for k, _ in jogos), "o bloco real não tem exatamente os %d jogos" % len(jogos))
         for chave, caminho in jogos:

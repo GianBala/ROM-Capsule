@@ -255,7 +255,7 @@ void App::load_state() {
   last_rom_dir = sget(state, "launcher", "ultima_pasta_rom");
   for (auto &g : games) {
     const char *sec = g.g->key;
-    if (g.g->soon) { recompute(g); continue; }  // o 3DS não guarda nada, mas mostra onde o executável ficaria
+    if (g.g->soon) { recompute(g); continue; }  // um jogo "em breve" não guarda nada, mas mostra onde o executável ficaria
     g.custom = sget(state, sec, "modo_dados") == "pasta";
     g.folder = sget(state, sec, "pasta");
     std::string v = sget(state, sec, "atalho_desktop");
@@ -413,7 +413,7 @@ uint64_t App::need_bytes(const Game &g) const {
   uint64_t rom = g.has_rom && g.rom.size ? g.rom.size : 0;
   if (!rom) {
     const char *s = g.g->system;
-    rom = (!strcmp(s, "gb") || !strcmp(s, "gbc")) ? (2u << 20) : !strcmp(s, "gba") ? (16u << 20) : (!strcmp(g.g->key, "Black2") || !strcmp(g.g->key, "White2")) ? ((uint64_t)512 << 20) : ((uint64_t)128 << 20);
+    rom = (!strcmp(s, "gb") || !strcmp(s, "gbc")) ? (2u << 20) : !strcmp(s, "gba") ? (16u << 20) : (!strcmp(g.g->key, "Black2") || !strcmp(g.g->key, "White2")) ? ((uint64_t)512 << 20) : !strcmp(s, "nds") ? ((uint64_t)128 << 20) : g.gen == 6 ? ((uint64_t)2 << 30) : ((uint64_t)4 << 30);
   }
   int idx = stubs_ok ? pkn_stubs_find(&stubs, g.g->key) : -1;
   uint64_t stub = idx >= 0 ? pkn_stubs_size(&stubs, idx) : (uint64_t)20 << 20;

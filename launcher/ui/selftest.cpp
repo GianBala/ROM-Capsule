@@ -150,6 +150,15 @@ std::vector<uint8_t> synth_rom(const PknGame *g, uint32_t seed) {
     uint8_t x = 0;
     for (int i = 0xA0; i <= 0xBC; i++) x = (uint8_t)(x - r[i]);
     r[0xBD] = (uint8_t)(x - 0x19);
+  } else if (!strcmp(g->system, "3ds")) {  // 32 KiB: a tabela de partições, o jogo em 0x4000 (até 0x7000) e o preenchimento do cartucho depois dela
+    r.resize(0x8000);
+    fill(r, seed);
+    memcpy(&r[0x100], "NCSD", 4);
+    memset(&r[0x120], 0, 64);
+    r[0x120] = 0x20; r[0x124] = 0x18;
+    memcpy(&r[0x4100], "NCCH", 4);
+    memcpy(&r[0x4150], "CTR-P-", 6); memcpy(&r[0x4156], g->rom_code, 3); r[0x4159] = 'A';
+    r[0x418F] = 4;  // sem criptografia
   } else {  // nds: uma ROM "aparada" de 32 KiB com os programas em 0x4000 e 0x5000 (a mesma do tests/core_test.c)
     r.resize(0x8000);
     fill(r, seed);
@@ -502,9 +511,27 @@ void run_logic(const std::string &root) {
   CHECK(app.icon_png("Red", &pn) != nullptr && pn > 100);
   CHECK(app.icon_png("_launcher", &pn) != nullptr);
 
-  // um jogo "em breve" não aceita nada
-  app.pick_rom(x, J(roms, "qualquer.3ds"));
-  CHECK(!app.games[(size_t)x].has_rom && !app.can_build(app.games[(size_t)x]));
+  // um jogo de 3DS: a imagem criptografada não passa; a descriptografada vira um executável sem o preenchimento do cartucho
+  {
+    Game &gx3 = app.games[(size_t)x];
+    std::string cif = J(roms, "x-criptografada.3ds"), boa = J(roms, "x.3ds");
+    auto r3 = synth_rom(&pkn_games[x], 9);
+    write_all(boa, r3.data(), r3.size());
+    r3[0x418F] = 0;
+    write_all(cif, r3.data(), r3.size());
+    pick_and_wait(app, x, cif);
+    CHECK(gx3.has_rom && gx3.rom.verdict == PKN_ROM_ENCRYPTED && !app.can_build(gx3), "veredito %s", pkn_verdict_name(gx3.rom.verdict));
+    pick_and_wait(app, x, boa);
+    CHECK(gx3.rom.verdict == PKN_ROM_RECOGNIZED && app.can_build(gx3), "veredito %s", pkn_verdict_name(gx3.rom.verdict));
+    CHECK(build_and_wait(app, x), "X: %s", gx3.err.c_str());
+    PknPackInfo info;
+    char te[300];
+    CHECK(pkn_read_trailer(gx3.built_exe.c_str(), &info, te, sizeof te) == PKN_OK && info.rom_size == 0x7000 && !strcmp(info.ext, "3ds"), "o executável do X");
+    std::vector<std::string> a3;
+    std::string e3;
+    CHECK(app.play_args(x, 2, false, a3, e3) && a3 == std::vector<std::string>({"--perfil", "2"}), "Jogar o X só passa o perfil");
+    CHECK(!app.supports_gba_slot(gx3) && !app.supports_group(gx3), "o 3DS não tem cartucho de GBA nem conexão entre janelas");
+  }
 
   // as ROMs: boa (reconhecida), de outro jogo, truncada, compactada, lixo
   std::string ok1 = J(roms, "red1.gb"), ok2 = J(roms, "red2.gb"), outro = J(roms, "blue.gb"), cut = J(roms, "red-cortada.gb"), zip = J(roms, "red.zip"), lixo = J(roms, "lixo.gb");
@@ -980,9 +1007,9 @@ void run_shots(const std::string &root, const std::string &out) {
       g.build = Build::None;
       app.recompute(g);
     }
-    // 12. 3DS em breve
+    // 12. um jogo de 3DS
     view.select(sx);
-    shot(gx, app, view, out, "12-3ds-em-breve.png");
+    shot(gx, app, view, out, "12-3ds.png");
     // 13. pasta inválida
     view.select(red);
     {
@@ -1284,11 +1311,12 @@ void run_interaction(const std::string &root) {
     wait_for(app, [&] { return !g.val; });
     ui.run(2);
     CHECK(g.build == Build::Ready);
-    // um jogo "em breve" não aceita ROM nem por arrastar
+    // a ROM de outro jogo, arrastada para um de 3DS, é recusada
     view.select(sx);
     ui.run(2);
     view.on_drop(rom);
-    CHECK(!app.games[(size_t)sx].has_rom);
+    wait_for(app, [&] { return !app.games[(size_t)sx].val; });
+    CHECK(app.games[(size_t)sx].rom.verdict == PKN_ROM_OTHER_GAME && !app.can_build(app.games[(size_t)sx]));
     view.select(red);
     ui.run(2);
 

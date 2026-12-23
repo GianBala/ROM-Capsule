@@ -487,6 +487,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
     int ww, wh, winw, winh;
     SDL_GetRendererOutputSize(ren, &ww, &wh);
     SDL_GetWindowSize(win, &winw, &winh);
+    pace_window(&pace, ww, wh);
     ScreenRects rect = layout_compute(cfg.layout, cfg.scale, cfg.swap, ww, wh);
     double px_x = winw ? (double)ww / winw : 1.0, px_y = winh ? (double)wh / winh : 1.0;
     menu_pointer_scale(&menu, px_x, px_y);

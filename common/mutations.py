@@ -190,4 +190,16 @@ M = [
  ('win-arrasto-fim-tratador', 'src/winpump.c', '  SetWindowLongPtrW(P.wnd, GWLP_WNDPROC, (LONG_PTR)P.next);\n', '', ('gb', 'gbc', 'gba', 'nds', '3ds')),
  ('win-arrasto-duas-vezes', 'src/winpump.c', 'if (P.game || !SDL_GetWindowWMInfo', 'if (!SDL_GetWindowWMInfo', ('gb', 'gbc', 'gba', 'nds', '3ds')),
  ('win-arrasto-tempo-do-temporizador', 'src/winpump.c', 'LOST_MS = 100', 'LOST_MS = 0', ('gb', 'gbc', 'gba', 'nds', '3ds')),
+# ---- a janela mudando de tamanho (pace_window) ----
+ ('fe-borda-nao-pula', 'src/pace.c', '  p->skipped = resize_skip(p, spd);\n', '  p->skipped = false;\n', ('gb', 'gbc', 'gba', 'nds', '3ds')),
+ ('fe-borda-dois-seguidos', 'src/pace.c', '|| p->skipped || !p->resized) return false;', '|| !p->resized) return false;', ('gb', 'gbc', 'gba', 'nds', '3ds')),
+ ('fe-borda-primeiro-tamanho', 'src/pace.c', 'if (p->win_w) p->resized', 'if (1) p->resized', ('gb', 'gbc', 'gba', 'nds', '3ds')),
+ ('fe-borda-sempre-mudando', 'src/pace.c', 'if (w == p->win_w && h == p->win_h) return;', '', ('gb', 'gbc', 'gba', 'nds', '3ds')),
+ ('fe-borda-so-largura', 'src/pace.c', 'if (w == p->win_w && h == p->win_h) return;', 'if (w == p->win_w) return;', ('gb', 'gbc', 'gba', 'nds', '3ds')),
+ ('fe-borda-so-altura', 'src/pace.c', 'if (w == p->win_w && h == p->win_h) return;', 'if (h == p->win_h) return;', ('gb', 'gbc', 'gba', 'nds', '3ds')),
+ ('fe-borda-sem-fim', 'src/pace.c', 'if (SDL_GetPerformanceCounter() - p->resized >= p->freq * RESIZE_MS / 1000) return false;', '', ('gb', 'gbc', 'gba', 'nds', '3ds')),
+ ('fe-borda-limite-1', 'src/pace.c', '(4 * p->unit * 3 / 2)', '(4 * p->unit)', ('gb', 'gbc', 'gba', 'nds', '3ds')),
+ ('fe-borda-limite-2', 'src/pace.c', '(4 * p->unit * 3 / 2)', '(4 * p->unit * 2)', ('gb', 'gbc', 'gba', 'nds', '3ds')),
+ ('fe-borda-no-turbo', 'src/pace.c', 'if (spd != 1.0 || !p->dev || p->skipped', 'if (!p->dev || p->skipped', ('gb', 'gbc', 'gba', 'nds', '3ds')),
+ ('fe-borda-sem-som', 'src/pace.c', 'if (spd != 1.0 || !p->dev || p->skipped', 'if (spd != 1.0 || p->skipped', ('gb', 'gbc', 'gba', 'nds', '3ds')),
 ]

@@ -211,6 +211,7 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
     int ww, wh, winw, winh;
     SDL_GetRendererOutputSize(ren, &ww, &wh);
     SDL_GetWindowSize(win, &winw, &winh);
+    pace_window(&pace, ww, wh);
     menu_pointer_scale(&menu, winw ? (double)ww / winw : 1.0, winh ? (double)wh / winh : 1.0);
     SDL_Event e;
     while (pump_poll(&e)) {

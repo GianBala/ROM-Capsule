@@ -63,6 +63,7 @@ common/scripts/ci.sh                                 # tudo de uma vez, para int
   **configurações de imagem** (gravar e ler, valores inválidos, conversão do arquivo antigo) e o **menu** (texto em células e reticências, largura pela maior
   linha, rolagem com a seleção sempre visível em janelas de 160x144 a 640x576, mouse com e sem tela de alta densidade, roda, repetição do d-pad). 147 verificações
   no DS e no 3DS, 123 nos outros.
+  **A janela mudando de tamanho** (`pace_window`; 23/12/2026): quando um quadro deixa de ser apresentado para o som não secar, e quando não (mutações `fe-borda-*`).
   **Eventos com a janela presa** (`winpump.c`, só no Windows; 23/12/2026): uma janela oculta com um laço igual ao do arrasto confere que o jogo segue rodando, a tecla solta, o controle, um mouse
   que não deixa a fila esvaziar, o turbo e o encerramento no meio do laço; as mutações `win-arrasto-*` são puladas fora do Windows. As contagens acima são anteriores a esses.
 - **`engine_test`**: o motor com cartuchos e programas sintéticos. No DS, programas ARM/Thumb escritos à mão em

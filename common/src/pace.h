@@ -21,6 +21,9 @@ typedef struct {
   bool sched_on, drawn, next_draw; /* pace_draw_next decide com um quadro de antecedência quais quadros são desenhados; quem não foi desenhado não é apresentado */
   int prev_mode;
   Uint64 freq, next, last_present;
+  int win_w, win_h;       /* o último tamanho da janela (pace_window) e quando ele mudou (0 = nunca) */
+  Uint64 resized;
+  bool skipped;           /* o último quadro deixou de ser apresentado por causa disso */
   /* o que o motor rende de verdade: tempo de trabalho por quadro (motor, desenho, teclas; sem a espera do som), com esquecimento de uns 0,5 s */
   Uint64 t_after;         /* instante em que o último pace_audio terminou (0 = sem medida, como depois do menu) */
   double acc_work, acc_n; /* soma do trabalho em segundos e quantidade de quadros */
@@ -33,7 +36,10 @@ typedef struct {
 void pace_init(Pace *p, SDL_AudioDeviceID dev, double frame_s, int rate, double present_hz);
 /* Recomeça o ritmo (depois do menu ou de um reinício do jogo): zera os reamostradores e o relógio, e limpa a fila de som. */
 void pace_reset(Pace *p);
-/* O quadro que acabou de rodar deve ser apresentado? Em 1x sempre (o ritmo é o do som); fora de 1x,
+/* O tamanho da área de desenho, a cada volta do laço: enquanto ele muda (a borda sendo puxada), pace_present_due protege o som. */
+void pace_window(Pace *p, int w, int h);
+/* O quadro que acabou de rodar deve ser apresentado? Em 1x sempre (o ritmo é o do som), menos enquanto a janela muda de tamanho
+ * com o som quase acabando: aí um quadro fica sem aparecer, e nunca dois seguidos. Fora de 1x,
  * só quando passou o tempo de um quadro do monitor, para o turbo não desenhar mais do que o monitor mostra. */
 bool pace_present_due(Pace *p, double spd);
 /* Antes de rodar o quadro: ele será desenhado (e apresentado)? Se não, o motor pode pular a composição da imagem (m_set_draw) e pace_present_due devolve false.

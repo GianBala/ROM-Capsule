@@ -31,9 +31,29 @@ void pace_reset(Pace *p) {
   if (p->dev) SDL_ClearQueuedAudio(p->dev);
 }
 
+/* Com a borda sendo puxada, cada tamanho novo faz o SDL recriar a superfície da janela na apresentação seguinte (uns 4 a 5 ms por quadro no Direct3D). Somado aos eventos do arrasto,
+ * um jogo de 3DS passa do tempo do quadro várias vezes seguidas e o som seca (até 7 falhas em 6 s no Pokémon X; medido em 23/12/2026). Pular uma apresentação devolve esse tempo
+ * sem mexer no ritmo. O limite é a fila de 1,5 quadro de som: com 1 ela chegava a 3 ms do fim, e com 2 quase metade dos quadros não aparecia. */
+enum { RESIZE_MS = 500 }; /* por quanto tempo depois da última mudança a janela conta como mudando de tamanho */
+
+void pace_window(Pace *p, int w, int h) {
+  if (w == p->win_w && h == p->win_h) return;
+  if (p->win_w) p->resized = SDL_GetPerformanceCounter(); /* o primeiro tamanho não é uma mudança */
+  p->win_w = w;
+  p->win_h = h;
+}
+
+static bool resize_skip(const Pace *p, double spd) {
+  if (spd != 1.0 || !p->dev || p->skipped || !p->resized) return false;
+  if (SDL_GetPerformanceCounter() - p->resized >= p->freq * RESIZE_MS / 1000) return false;
+  return SDL_GetQueuedAudioSize(p->dev) < (Uint32)(4 * p->unit * 3 / 2);
+}
+
 bool pace_present_due(Pace *p, double spd) {
   p->frames++;
   if (p->sched_on && !p->drawn) return false;
+  p->skipped = resize_skip(p, spd);
+  if (p->skipped) return false;
   Uint64 now = SDL_GetPerformanceCounter();
   if (spd != 1.0 && !p->sched_on && (now - p->last_present) < (Uint64)(0.9 / p->present_hz * p->freq)) return false; /* sem pace_draw_next, pelo tempo */
   p->last_present = now;

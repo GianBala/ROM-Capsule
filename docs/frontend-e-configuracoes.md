@@ -148,6 +148,9 @@ continua direcional).
   Medido nesta máquina com o mouse de verdade: 60 quadros por segundo no Red, no Crystal, no Emerald, no Platinum e no X durante o arrasto, sem falha de som, e dois Crystal e dois Platinum conectados
   seguem juntos (antes, 3 s de arrasto somavam 3 s nas duas janelas). O que continua do Windows: **segurar** (não clicar) o botão de fechar, maximizar ou minimizar ainda para o jogo até soltar,
   e uma tecla **nova** apertada com a janela presa não chega ao jogo (soltar uma já apertada chega).
+- **Redimensionar não corta o som (23/12/2026).** Cada tamanho novo faz o SDL recriar a superfície da janela (uns 4 a 5 ms por quadro); no 3DS, que já usa mais da metade do quadro para emular, a fila de
+  som secava (até 7 falhas em cerca de 6 s puxando a borda depressa no Pokémon X). Enquanto o tamanho muda, e só com menos de 1,5 quadro de som na fila, um quadro deixa de ser apresentado, nunca dois
+  seguidos (`pace_window` e `pace_present_due`, em `pace.c`). O ritmo do jogo e do som não muda. A alternativa medida, uma reserva maior de som durante o gesto, também resolvia, mas o jogo acelerava para encher a fila.
 - **Sem vsync** (a opção saiu em 7/12/2026: com o som como relógio ela não ajudava, e com o monitor a 60 Hz repetia um quadro de tempos em tempos). Uma linha
   `vsync=` de um arquivo de configurações antigo é ignorada, e `--vsync`/`--no-vsync` deixaram de existir.
 - O áudio é o relógio do jogo: 44100 Hz (32728 Hz no 3DS), estéreo, 16 bits; o laço espera a fila de som baixar para cerca de 3 quadros (uns 50 ms).

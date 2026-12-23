@@ -1204,6 +1204,42 @@ static void test_language(void) {
   menu_open(&m);
 }
 
+/* A borda sendo puxada (pace_window): com o som quase acabando, um quadro fica sem ser apresentado, nunca dois seguidos, e só nesse caso. Um dispositivo do driver "dummy" pausado:
+ * a fila só muda com o que o teste põe nela. */
+static void test_pace_resize(void) {
+  puts("== ritmo com a janela mudando de tamanho");
+  SDL_AudioSpec want = {.freq = 44100, .format = AUDIO_S16SYS, .channels = 2, .samples = 512};
+  SDL_AudioDeviceID dev = SDL_OpenAudioDevice(NULL, 0, &want, NULL, 0);
+  CHECK(dev != 0, "abre o dispositivo do driver dummy");
+  static const int16_t som[2 * 4096];
+  Pace p;
+  pace_init(&p, dev, 0.010, 44100, 60.0); /* 441 quadros de som por quadro: o limite é de 661 (1,5 quadro) */
+  SDL_ClearQueuedAudio(dev);
+  pace_window(&p, 640, 480);
+  CHECK(pace_present_due(&p, 1.0) && pace_present_due(&p, 1.0), "o primeiro tamanho da janela não é uma mudança: tudo é apresentado, mesmo sem som na fila");
+  pace_window(&p, 640, 480);
+  CHECK(pace_present_due(&p, 1.0) && pace_present_due(&p, 1.0), "o mesmo tamanho também não");
+  pace_window(&p, 641, 480);
+  bool alterna = true;
+  for (int i = 0; i < 6; i++) alterna &= pace_present_due(&p, 1.0) == (i % 2 == 1);
+  CHECK(alterna && p.presented == 7, "mudando de largura e sem som na fila, um quadro sim e outro não, e nunca dois seguidos sem aparecer");
+  SDL_QueueAudio(dev, som, 660 * 4);
+  CHECK(!pace_present_due(&p, 1.0) && pace_present_due(&p, 1.0), "com pouco menos de 1,5 quadro de som na fila, ainda pula");
+  SDL_QueueAudio(dev, som, 2 * 4);
+  CHECK(pace_present_due(&p, 1.0) && pace_present_due(&p, 1.0), "com 1,5 quadro ou mais, não");
+  SDL_ClearQueuedAudio(dev);
+  p.last_present = 0;
+  CHECK(pace_present_due(&p, 4.0), "no turbo a regra não vale (a apresentação já segue o monitor)");
+  p.dev = 0;
+  CHECK(pace_present_due(&p, 1.0) && pace_present_due(&p, 1.0), "nem sem som");
+  p.dev = dev;
+  SDL_Delay(520);
+  CHECK(pace_present_due(&p, 1.0) && pace_present_due(&p, 1.0), "meio segundo depois da última mudança, tudo volta a ser apresentado");
+  pace_window(&p, 641, 481);
+  CHECK(!pace_present_due(&p, 1.0), "mudar só a altura também conta");
+  SDL_CloseAudioDevice(dev);
+}
+
 /* ---- eventos com a janela presa num laço do Windows (winpump.c) ---- */
 #ifdef _WIN32
 #include <SDL_syswm.h>
@@ -1369,6 +1405,7 @@ int main(int argc, char **argv) {
   test_view();
   test_stretch();
   test_pace();
+  test_pace_resize();
   test_settings();
   test_menu();
   test_language();

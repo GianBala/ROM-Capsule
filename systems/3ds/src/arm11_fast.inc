@@ -127,6 +127,81 @@ F_CALL(f_mul, arm_mul)
 F_CALL(f_media, arm_media)
 F_CALL(f_vfp, vfp_exec)
 
+/* ---- ponto flutuante: o que os jogos mais usam, sem guardar o estado (nenhum destes lê o PC, o orçamento ou o cpsr pela estrutura). O que sai do comum (arredondamento, modo vetorial, subnormal, NaN,
+ * acesso que cruza a página ou falha) segue para f_vfp sem ter mudado nada ---- */
+#define F_VS(OP) static void fv_##OP(FARGS) { if (__builtin_expect(!single_fast(c, ip->insn, OP), 0)) TO(f_vfp, ip); GO(ip + 1); }
+F_VS(0) F_VS(1) F_VS(2) F_VS(3) F_VS(4) F_VS(5) F_VS(6) F_VS(7) F_VS(8)
+static FastFn *const FVS[9] = {fv_0, fv_1, fv_2, fv_3, fv_4, fv_5, fv_6, fv_7, fv_8};
+#define VLEN 0x00070000u /* FPSCR: o comprimento do modo vetorial */
+#define VSD(i) (((i) >> 11 & 30) | BIT(i, 22))
+#define VSM(i) (((i) << 1 & 30) | BIT(i, 5))
+#define VSN(i) (((i) >> 15 & 30) | BIT(i, 7))
+#define F_VUN(NAME, EXPR) static void NAME(FARGS) { /* VMOV, VABS e VNEG: só bits */ \
+    uint32_t i = ip->insn, v = c->vfp.s[VSM(i)]; \
+    if (__builtin_expect(c->fpscr & VLEN, 0)) TO(f_vfp, ip); \
+    c->vfp.s[VSD(i)] = (EXPR); \
+    GO(ip + 1); }
+F_VUN(fv_mov, v) F_VUN(fv_abs, v & 0x7FFFFFFFu) F_VUN(fv_neg, v ^ 0x80000000u)
+#define F_VCMP(NAME, B) static void NAME(FARGS) { \
+    uint32_t i = ip->insn; \
+    float x = getf(c, (int)VSD(i)), y = (B); \
+    if (__builtin_expect(odd32(x) || odd32(y), 0)) TO(f_vfp, ip); \
+    c->fpscr = (c->fpscr & 0x0FFFFFFFu) | (isnan(x) || isnan(y) ? 0x30000000u : x == y ? 0x60000000u : x < y ? 0x80000000u : 0x20000000u); \
+    GO(ip + 1); }
+F_VCMP(fv_cmp, getf(c, (int)VSM(i))) F_VCMP(fv_cmpz, 0.0f)
+static void fv_flags(FARGS) { fl = (fl & 0x0FFFFFFFu) | (c->fpscr & 0xF0000000u); GO(ip + 1); } /* VMRS APSR_nzcv, FPSCR */
+static void fv_tocore(FARGS) { uint32_t i = ip->insn; c->r[(i >> 12) & 15] = c->vfp.s[VSN(i)]; GO(ip + 1); }
+static void fv_fromcore(FARGS) { uint32_t i = ip->insn; c->vfp.s[VSN(i)] = c->r[(i >> 12) & 15]; GO(ip + 1); }
+/* VLDR e VSTR: W palavras (1 ou 2) */
+#define F_VLS(NAME, L, W) static void NAME(FARGS) { \
+    uint32_t i = ip->insn, rn = (i >> 16) & 15, base = rn == 15 ? FPC(ip) + 8 : c->r[rn], off = (i & 255) * 4, a = BIT(i, 23) ? base + off : base - off, o = a & 0xFFF; \
+    uint8_t *p = (L ? c->rpg : c->wpg)[a >> PAGE_BITS]; \
+    uint32_t *v = &c->vfp.s[W == 1 ? VSD(i) : (i >> 11) & 30]; \
+    if (__builtin_expect(!p || o + 4 * W > PAGE_SIZE, 0)) TO(f_vfp, ip); \
+    if (L) memcpy(v, p + o, 4 * W); else memcpy(p + o, v, 4 * W); \
+    bud--; \
+    GO(ip + 1); }
+F_VLS(fv_ldrs, 1, 1) F_VLS(fv_strs, 0, 1) F_VLS(fv_ldrd, 1, 2) F_VLS(fv_strd, 0, 2)
+/* VLDM e VSTM (e VPUSH e VPOP) de registradores simples ou duplos que cabem na página e no banco; vfp_pick só manda para cá as formas válidas */
+#define F_VLSM(NAME, L) static void NAME(FARGS) { \
+    uint32_t i = ip->insn, rn = (i >> 16) & 15, n4 = (i & 255) * 4, base = c->r[rn], a = BIT(i, 24) ? base - n4 : base, o = a & 0xFFF; \
+    uint8_t *p = (L ? c->rpg : c->wpg)[a >> PAGE_BITS]; \
+    uint32_t *v = &c->vfp.s[BIT(i, 8) ? (i >> 11) & 30 : VSD(i)]; \
+    if (__builtin_expect(!p || o + n4 > PAGE_SIZE, 0)) TO(f_vfp, ip); \
+    if (L) memcpy(v, p + o, n4); else memcpy(p + o, v, n4); \
+    bud -= 1 + (BIT(i, 8) ? n4 / 8 : n4 / 4); \
+    if (BIT(i, 21)) c->r[rn] = BIT(i, 24) ? a : base + n4; \
+    GO(ip + 1); }
+F_VLSM(fv_ldm, 1) F_VLSM(fv_stm, 0)
+
+/* o tratador de uma instrução de coprocessador que roda sempre (condição 14) */
+static FastFn *vfp_pick(uint32_t i) {
+  const bool dbl = BIT(i, 8);
+  const uint32_t rn = (i >> 16) & 15, rt = (i >> 12) & 15, w = i & 255;
+  if ((i & 0xE00) != 0xA00) return f_vfp; /* só os coprocessadores 10 e 11 existem */
+  if ((i & 0x0F000000) == 0x0E000000) {
+    if (dbl) return f_vfp;
+    if (!BIT(i, 4)) {
+      const unsigned op = SINGLE_OP(i);
+      if (op <= 8) return FVS[op];
+      if (op != 15) return f_vfp;
+      switch (rn << 1 | BIT(i, 7)) {
+      case 0: return fv_mov; case 1: return fv_abs; case 2: return fv_neg;
+      case 8: case 9: return fv_cmp; case 10: case 11: return fv_cmpz;
+      default: return f_vfp;
+      }
+    }
+    if ((i & 0x0FFFFF00) == 0x0EF1FA00) return fv_flags;
+    if ((i & 0x00E00000) == 0 && rt != 15) return BIT(i, 20) ? fv_tocore : fv_fromcore;
+    return f_vfp;
+  }
+  if (dbl && BIT(i, 22)) return f_vfp; /* só há D0 a D15 */
+  if ((i & 0x0F200000) == 0x0D000000) return dbl ? (BIT(i, 20) ? fv_ldrd : fv_strd) : BIT(i, 20) ? fv_ldrs : fv_strs;
+  if (rn == 15 || !w || (dbl && (w & 1)) || (BIT(i, 24) ? !BIT(i, 21) || BIT(i, 23) : !BIT(i, 23))) return f_vfp;
+  if ((dbl ? (rt << 1) : (rt << 1 | BIT(i, 22))) + w > 32) return f_vfp;
+  return BIT(i, 20) ? fv_ldm : fv_stm;
+}
+
 static FastFn *FASTTAB[4096]; /* mesmo índice de sempre: bits 27:20 e 7:4 */
 #define FIDX(i) ((((i) >> 16) & 0xFF0) | (((i) >> 4) & 15))
 
@@ -430,7 +505,7 @@ static void f_decode(FARGS) {
       ip->insn = (uint32_t)((t - (int32_t)idx) * (int32_t)sizeof *ip);
     } else {
       FastFn *f = fast_pick(i);
-      FN_SET(ip, cc == 14 ? f : f == FASTTAB[FIDX(i)] ? f_cond : f_cond_slow);
+      FN_SET(ip, cc != 14 ? (f == FASTTAB[FIDX(i)] ? f_cond : f_cond_slow) : f == f_vfp ? vfp_pick(i) : f);
     }
   }
   TO(FN_OF(ip), ip);

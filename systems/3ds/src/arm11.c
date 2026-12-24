@@ -6,6 +6,7 @@
 
 #include "memfast.h"
 #include "n3ds.h"
+#include "vfpfast.h"
 
 void vfp_exec(Cpu *c, uint32_t insn); /* vfp.c: dados, transferências e LDC/STC dos coprocessadores 10 e 11 */
 
@@ -60,8 +61,6 @@ void cpu_reset(Cpu *c, N3DS *sys) {
 uint32_t cpu_pc(const Cpu *c) { return c->r[15]; }
 
 static inline uint32_t ror32(uint32_t v, unsigned n) { n &= 31; return n ? (v >> n) | (v << (32 - n)) : v; }
-#define BIT(x, n) (((x) >> (n)) & 1u)
-#define BITS(x, hi, lo) (((x) >> (lo)) & ((1u << ((hi) - (lo) + 1)) - 1u))
 
 static void undef(Cpu *c) {
   if (!c->fault) { c->fault = FAULT_UNDEF; c->fault_pc = c->r[15] - ((c->cpsr & FT) ? 2 : 4); c->fault_addr = 0; c->budget = 0; }

@@ -8,9 +8,8 @@
 
 #include "memfast.h"
 #include "n3ds.h"
+#include "vfpfast.h"
 
-#define BIT(x, n) (((x) >> (n)) & 1u)
-#define BITS(x, hi, lo) (((x) >> (lo)) & ((1u << ((hi) - (lo) + 1)) - 1u))
 
 #define FPSCR_DN (1u << 25) /* macros e não enum, porque FPSCR_MASK passa do intervalo de int */
 #define FPSCR_FZ (1u << 24)
@@ -18,8 +17,6 @@
 #define DEFAULT_NAN32 0x7FC00000u
 #define DEFAULT_NAN64 0x7FF8000000000000ull
 
-static inline float getf(const Cpu *c, int i) { float f; memcpy(&f, &c->vfp.s[i], 4); return f; }
-static inline void setf(Cpu *c, int i, float f) { memcpy(&c->vfp.s[i], &f, 4); }
 static inline double getd(const Cpu *c, int i) { double d; memcpy(&d, &c->vfp.d[i], 8); return d; }
 static inline void setd(Cpu *c, int i, double d) { memcpy(&c->vfp.d[i], &d, 8); }
 
@@ -64,12 +61,6 @@ static int round_enter(const Cpu *c) { /* devolve o modo antigo, ou -1 se o arre
 static void round_leave(int old) { if (old >= 0) fesetround(old); }
 
 /* operações escalares; `volatile` impede o compilador de dobrar ou reordenar a conta em volta de fesetround */
-/* a divisão de ponto flutuante por zero é definida pelo IEEE 754 (infinito ou NaN) e é exatamente o que o VFP faz: o verificador opcional float-divide-by-zero do UBSan não vale para estas contas */
-#if defined(__GNUC__)
-#define IEEE_DIV __attribute__((no_sanitize("float-divide-by-zero")))
-#else
-#define IEEE_DIV
-#endif
 IEEE_DIV static float f_arith(int op, float a, float b) {
   volatile float x = a, y = b, r;
   switch (op) {
@@ -295,41 +286,8 @@ static void transfer(Cpu *c, uint32_t insn, bool dbl) { /* bits 27:24 = 1110 e b
   fault_undef(c);
 }
 
-/* As quatro operações em precisão simples, com o arredondamento padrão e fora do modo vetorial: quase tudo o que os jogos calculam. As contas são as de f_arith, direto; um operando ou
- * resultado subnormal, ou um NaN, fica para data_proc, que segue o FPSCR. Devolve false sem ter mudado nada. */
-static inline bool odd32(float f) { uint32_t u; memcpy(&u, &f, 4); return (u & 0x7FFFFFFFu) - 1u < 0x007FFFFFu; }
-#if defined(__x86_64__) && !defined(__FMA__)
-#define PROD(v) (v)
-#else
-static inline float prod_store(float f) { volatile float v = f; return v; } /* o produto é arredondado antes da soma: nada de multiplicar e somar numa instrução só */
-#define PROD(v) prod_store(v)
-#endif
-IEEE_DIV static bool single_fast(Cpu *c, uint32_t insn) {
-  if (c->fpscr & 0x00C70000u) return false;
-  int d = (int)((BITS(insn, 15, 12) << 1) | BIT(insn, 22));
-  float n = getf(c, (int)((BITS(insn, 19, 16) << 1) | BIT(insn, 7))), m = getf(c, (int)((BITS(insn, 3, 0) << 1) | BIT(insn, 5))), r;
-  if (odd32(n) || odd32(m)) return false;
-  switch ((BIT(insn, 23) << 3) | (BIT(insn, 21) << 2) | (BIT(insn, 20) << 1) | BIT(insn, 6)) {
-  case 0: case 1: case 2: case 3: {
-    float a = getf(c, d), p = PROD(n * m);
-    if (odd32(a) || odd32(p)) return false;
-    r = BIT(insn, 20) ? (BIT(insn, 6) ? -p - a : p - a) : BIT(insn, 6) ? a - p : a + p;
-    break;
-  }
-  case 4: r = n * m; break;
-  case 5: r = -(n * m); break;
-  case 6: r = n + m; break;
-  case 7: r = n - m; break;
-  case 8: r = n / m; break;
-  default: return false;
-  }
-  if (isnan(r) || odd32(r)) return false;
-  setf(c, d, r);
-  return true;
-}
-
 void vfp_exec(Cpu *c, uint32_t insn) {
-  if ((insn & 0x0F000F10u) == 0x0E000A00u && single_fast(c, insn)) return;
+  if ((insn & 0x0F000F10u) == 0x0E000A00u && single_fast(c, insn, SINGLE_OP(insn))) return;
   uint32_t cp = BITS(insn, 11, 8);
   if (cp != 10 && cp != 11) { fault_undef(c); return; }
   bool dbl = cp == 11;

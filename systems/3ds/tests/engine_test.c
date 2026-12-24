@@ -619,7 +619,7 @@ static uint32_t rnd_insn(void) {
   uint32_t cc = COND[rnd_n(8)], i, base = 8 + rnd_n(4), r = rnd();
   if (cc == 99) cc = rnd_n(14);
   cc <<= 28;
-  switch (rnd_n(17)) {
+  switch (rnd_n(21)) {
   case 0: case 1: i = 0x02000000 | (r & 0x01FFFFFF); if ((i & 0x01900000) == 0x01000000) i |= 0x00100000; return cc | i;                       /* dados, imediato */
   case 2: case 3: i = r & 0x01FFFFEF; if ((i & 0x01900000) == 0x01000000) i |= 0x00100000; return cc | i;                                       /* deslocamento imediato */
   case 4: i = (r & 0x01FFFF7F) | 0x10; if ((i & 0x01900000) == 0x01000000) i |= 0x00100000; if ((i & 0xF000) == 0xF000) i ^= 0x1000; return cc | i; /* por registrador */
@@ -635,6 +635,11 @@ static uint32_t rnd_insn(void) {
   case 14: { static const uint32_t M[8] = {0x01900F9F, 0x01800F90, 0x01900F9F, 0x01800F90, 0x0E1D0F70, 0x0320F000, 0x016F0F10, 0x010F0000};
     uint32_t k = rnd_n(8); i = M[k] | (rnd_n(15) << 12); if (k < 4) i |= base << 16; if (k == 1 || k == 3 || k == 6) i |= rnd_n(15); return cc | (k == 5 ? M[5] : i); } /* LDREX, STREX, TLS, NOP, CLZ, MRS */
   case 15: { static const uint32_t M[4] = {0x028F0000, 0x024F0000, 0x051F0000, 0x059F0000}; return cc | M[rnd_n(4)] | (rnd_n(rnd_n(6) ? 15 : 16) << 12) | (rnd_n(2) ? rnd_n(64) * 4 : r & 0xFFF); } /* ADR e literais */
+  case 16: return cc | 0x0E000A00 | (r & 0x00FFF0EF);                                                                                            /* VFP: contas em precisão simples, de um operando e imediato */
+  case 17: { static const uint32_t FNS[8] = {0, 1, 4, 5, 4, 5, 8, 13}; return cc | 0x0EB00A40 | (FNS[rnd_n(8)] << 16) | (r & 0x0040F0AF); }       /* ...VMOV, VABS, VNEG, VSQRT, comparações e conversões */
+  case 18: return rnd_n(3) ? cc | 0x0E000A10 | (r & 0x001F0080) | (rnd_n(rnd_n(6) ? 15 : 16) << 12) : rnd_n(8) ? cc | 0x0EF1FA10 : cc | 0x0EE10A10 | (rnd_n(8) << 12); /* ...de e para o núcleo, VMRS e VMSR */
+  case 19: return rnd_n(2) ? cc | 0x0D000A00 | (r & 0x00D0F100) | (rnd_n(8) ? base << 16 : 0xF0000) | (rnd_n(4) ? r & 15 : r & 255)              /* ...VLDR e VSTR */
+                           : cc | 0x0C000A00 | (r & 0x01B0F100 & (rnd_n(4) ? ~0xC000u : ~0u)) | (rnd_n(4) ? 0 : r & 0x00400000) | (base << 16) | rnd_n(rnd_n(4) ? 17 : 36); /* ...VLDM e VSTM */
   default: return rnd_n(3) ? cc | 0x012FFF10 | (rnd_n(2) << 5) | (12 + rnd_n(3)) : rnd_n(2) ? 0xF57FF01Fu : cc | 0x0E000A00 | (r & 0x00FF01EF & ~0x00100010u) | 0x00300000; /* BX, BLX, CLREX, VFP */
   }
 }
@@ -724,7 +729,9 @@ static void test_arm_fast(void) {
     ini.r[15] = XC + 4 * at;
     ini.cpsr = 0x10 | (rnd() & 0xF80F0000u);
     ini.tls = 0x1FF82000;
-    for (int k = 0; k < 32; k++) ini.vfp.s[k] = 0x3F800000u + (rnd() & 0x00FFFFFF);
+    const bool raros = rnd_n(3) == 0; /* subnormais, infinitos e NaN */
+    for (int k = 0; k < 32; k++) ini.vfp.s[k] = raros ? rnd_float() : 0x3F800000u + (rnd() & 0x00FFFFFF);
+    if (rnd_n(4) == 0) ini.fpscr = rnd() & 0xF3F79F9Fu & (rnd_n(2) ? ~0u : ~0x00F70000u); /* arredondamento, modo vetorial, DN e FZ */
     ini.excl_valid = rnd_n(2); ini.excl_addr = ini.r[8 + rnd_n(4)];
     int64_t cycles = 1 + rnd_n(24);
     a = b = ini;

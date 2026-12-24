@@ -260,6 +260,37 @@ Fatos medidos:
 
 **Deduzido:** o bit da Pokédex (evento 0x25 na geração 1, bit 0 dos estados na 2) vem do código do menu, que o consulta; não foi testado apagando-o num save.
 
+### 3.8 Do Virtual Console para a geração 7 (24/12/2026)
+
+A aba faz o papel do Poké Transporter com o Red, Blue, Yellow, Gold, Silver e Crystal; recebem o Sun, o Moon, o Ultra Sun e o Ultra Moon. O aplicativo original não roda aqui, então **não houve com o que comparar a conversão**: as regras vêm de guias lidos, e a prova é a leitura do resultado pelos próprios jogos.
+
+| Prova | Resultado |
+| --- | --- |
+| sete Pokémon montados (brilhantes, Mew GF, Celebi, Unown, apelido com letras juntas) abertos no Sun e no Ultra Sun | fichas certas: natureza, habilidade, brilho, sexo, marca de Game Boy e "from the Kanto region in the good old days"; o Mew e o Celebi, com "a fateful encounter" [M] |
+| os dois jogos salvando depois | as 960 vagas e o grupo voltam iguais, byte a byte [M] |
+| cópias dos saves reais para os quatro jogos | as 20 combinações com Pokémon nas caixas gravam e relêem; a caixa do Yellow está vazia [M] |
+| teste sintético, queda em cada passo, bytes ao acaso, ASan e UBSan no Linux | sem perda e sem erro de memória [M] |
+
+Regras com fonte:
+
+- **Natureza:** a experiência total, módulo 25. **Experiência:** volta ao começo do nível.
+- **Potencial:** três valores em 31 e o resto sorteado; cinco no Mew e no Celebi. **Esforço:** zero.
+- **Habilidade:** a oculta; quem não tem uma própria (na tabela da ROM ela repete a primeira) fica com a comum.
+- **Brilho:** pelos DVs, como na geração 2. **Sexo:** pelo DV de ataque. Aqui as fontes divergem: Serebii e Smogon dizem que é sorteado, e a PokéBase, que uma versão mais nova passou a seguir a geração 2. Fica a segunda.
+- **Origem:** o jogo de onde saiu, Poké Ball, número secreto zero, país e aparelho de quem recebe. O local é o texto 30013 (Kanto) ou 30017 (Johto). O Sun e o Moon sem a atualização não têm o 30017 e mostram "a distant land"; no Ultra Sun aparece "the Johto region" [M].
+- **Recusas:** ovos; o Mew que não é o de distribuição (treinador GF, número 22796); o Celebi abaixo do nível 30; quem nasce do Odd Egg e sabe Dizzy Punch; quem segura um item. Sobre o item, a Smogon diz que ele impede a ida; por isso é preciso tirá-lo no jogo.
+
+Deduzido, sem fonte lida:
+
+- PP cheio com os PP Ups mantidos, amizade da espécie, dados de quem recebe iguais aos do caminho DS → 3DS, letra do Unown pela conta da geração 2.
+- Sem apelido, o nome passa a ser o da geração 7 ("Farfetch’d"); com apelido, as letras juntas viram duas ("'s", "PK").
+- Quem nasce do Odd Egg é reconhecido pela espécie, evoluções inclusive, e pelo golpe.
+- O que era sorteado sai aqui de uma conta sobre o próprio Pokémon e o treinador que recebe: refazer a transferência dá sempre o mesmo resultado, e a aba mostra antes o que vai chegar.
+
+**Não refeito:** o exame do Transporter contra Pokémon adulterados, que nenhuma das páginas lidas descreve.
+
+Fontes: [Serebii](https://www.serebii.net/bank/poketransporter.shtml), [guia da Smogon](https://www.smogon.com/ingame/guides/pokemon_transfer_guide), [fórum da Smogon](https://www.smogon.com/forums/threads/pokemon-bank-update-gen-1-tms.3593429/), [PokéBase](https://pokemondb.net/pokebase/401401/anything-happens-pokemon-transfer-virtual-console-pokemon). Da Bulbapedia só se leu o que a busca mostrou.
+
 ## 4. O que falta no nosso motor
 
 | Serviço | Para quê | Hoje [R] | Trabalho |
@@ -343,7 +374,7 @@ O Azahar serve de comparação na rede local: o projeto Citra, de que ele deriva
 | D4 | Quando fazer a F6 | logo depois da F2, ou antes se for a sua prioridade |
 | D5 | Servidor local para GTS, Wonder Trade e Battle Spot (F7) | decidir depois da F5; manter a regra de nenhuma rede externa |
 | D6 | Game Chat por voz | deixar de fora: as janelas estão no mesmo computador |
-| D7 | Geração 1 e 2 → 3DS com os nossos Red, Blue, Yellow, Gold, Silver e Crystal (no aparelho, só as versões do Virtual Console) | opcional, depois da F6 |
+| D7 | Geração 1 e 2 → 3DS com os nossos Red, Blue, Yellow, Gold, Silver e Crystal (no aparelho, só as versões do Virtual Console) | **aprovada; feita em 24/12/2026** (seção 3.8) |
 
 ## 9. O que não foi verificado
 

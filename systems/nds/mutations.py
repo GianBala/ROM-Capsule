@@ -17,7 +17,7 @@ M = [
  ('crc-firmware', 'src/cart.c', 'uint16_t crc = nds_crc16(u, 0x70, 0xFFFF);', 'uint16_t crc = nds_crc16(u, 0x70, 0);'),
  ('tile-vflip', 'src/ppu.c', 'if (m & 0x800) ty = 7 - ty;', 'if (0) ty = 7 - ty;'),
  ('obj-prioridade', 'src/ppu.c', 'if (!op[x].valid || pri < op[x].pri)', 'if (!op[x].valid || pri <= op[x].pri)'),
- ('brilho-mestre', 'src/ppu.c', 'return pack6(r + (((63 - r) * f + bias) >> 4), ', 'return pack6(r + (((63 - r) * f + bias) >> 3), '),
+ ('brilho-mestre', 'src/ppu.c', 'return (rb + ((((RB - rb) * f + bias * 0x10001) >> 4) & RB))', 'return (rb + ((((RB - rb) * f + bias * 0x10001) >> 5) & RB))'),
  ('matriz-recorte', 'src/gpu3d.c', 'mtx_mul(g->clip, g->pos);', 'mtx_mul(g->clip, g->proj);'),
  ('som-pan', 'src/spu.c', 'rmix += (v * pan) >> 10;', 'rmix += (v * (128 - pan)) >> 10;'),
  ('bios-crc16', 'src/bios.c', '(crc >> 1) ^ 0xA001', '(crc >> 1) ^ 0xA000'),
@@ -433,4 +433,14 @@ M = [
  ('hires-janela-nova-sem-chance', 'src/hires.c', '{ h->cap = MAX_S; h->limit = (ResLimit){0}; }', '{ }'),
  ('hires-lenta-nao-desce', 'src/hires.c', '  h->cap = s;\n', '  ;\n'),
  ('hires-limite-da-espera', 'src/hires.c', '* 263 / 33513982, 5);', '* 263 / 33513982, 12);'),
+ # a composição por linha
+ ('compoe-ordem', 'src/ppu.c', 'for (int i = no - 1; i >= 0; i--) {', 'for (int i = 0; i < no; i++) {'),
+ ('compoe-janela', 'src/ppu.c', '(0u - ((uint32_t)(wmask[x] >> t) & 1))', '~0u'),
+ ('compoe-objetos-prioridade', 'src/ppu.c', 'objs |= (unsigned)op[x].valid << (op[x].pri & 3);', 'objs |= (unsigned)op[x].valid;'),
+ ('compoe-objeto-janela', 'src/ppu.c', 'op[x].pri == pri && (wmask[x] & 0x10)) line[x]', 'op[x].pri == pri) line[x]'),
+ ('mistura-satura-rb', 'src/ppu.c', 'rb = (rb | ((rb >> 6) & 0x10001) * 63) & RB;', 'rb &= RB;'),
+ ('mistura-satura-g', 'src/ppu.c', '(g > 63 ? 63 : g) << 8', '(g & 63) << 8'),
+ ('mistura-3d-arredonda', 'src/ppu.c', '+ (b & RB) * evb + 0x100010) >> 5', '+ (b & RB) * evb) >> 5'),
+ ('brilho-desce-vies', 'src/ppu.c', '(((rb * f + bias * 0x10001) >> 4) & RB)', '(((rb * f) >> 4) & RB)'),
+ ('cor-8-bits', 'src/ppu.c', 'rb = rb << 2 | ((rb >> 4) & 0x30003);', 'rb = rb << 2;'),
 ]

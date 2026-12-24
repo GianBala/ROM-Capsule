@@ -283,31 +283,33 @@ static void obj_mosaic_x(ObjPx *op, int mosw) {
 /* Cores de 6 bits por canal (R | G << 8 | B << 16); a camada de cima e a de baixo de cada ponto trazem uma marca com a camada de onde vêm:
  * 1 << n = fundo n, 0x10 = objeto, 0x20 = pano de fundo, 0x40 | alfa = camada 3D, 0x80 = objeto semitransparente (modo 1 do objeto) e
  * 0xC0 | alfa = objeto bitmap com alfa. É por elas que se decide a mistura. */
-static inline uint32_t ch6(uint32_t c, int sh) { return (c >> sh) & 63; }
-static inline uint32_t pack6(uint32_t r, uint32_t g, uint32_t b) { return (r > 63 ? 63 : r) | (g > 63 ? 63 : g) << 8 | (b > 63 ? 63 : b) << 16; }
+enum { RB = 0x3F003F }; /* o vermelho e o azul numa conta só: 16 bits para cada um, e nenhuma conta daqui passa de 11 */
 
-/* mistura com coeficientes de 0 a 16 (alvos do BLDCNT) e de 5 bits (alfa do 3D: eva + evb = 32), arredondando */
+/* mistura com coeficientes de 0 a 16 (alvos do BLDCNT; a soma pode passar do máximo, que é 63) e de 5 bits (alfa do 3D: eva + evb = 32), arredondando */
 static inline uint32_t blend4(uint32_t a, uint32_t b, uint32_t eva, uint32_t evb) {
-  return pack6((ch6(a, 0) * eva + ch6(b, 0) * evb + 8) >> 4, (ch6(a, 8) * eva + ch6(b, 8) * evb + 8) >> 4, (ch6(a, 16) * eva + ch6(b, 16) * evb + 8) >> 4);
+  uint32_t rb = (((a & RB) * eva + (b & RB) * evb + 0x80008) >> 4) & 0x7F007F, g = (((a >> 8) & 63) * eva + ((b >> 8) & 63) * evb + 8) >> 4;
+  rb = (rb | ((rb >> 6) & 0x10001) * 63) & RB;
+  return rb | (g > 63 ? 63 : g) << 8;
 }
 static inline uint32_t blend5(uint32_t a, uint32_t b, uint32_t eva) {
   uint32_t evb = 32 - eva;
-  return pack6((ch6(a, 0) * eva + ch6(b, 0) * evb + 16) >> 5, (ch6(a, 8) * eva + ch6(b, 8) * evb + 16) >> 5, (ch6(a, 16) * eva + ch6(b, 16) * evb + 16) >> 5);
+  return ((((a & RB) * eva + (b & RB) * evb + 0x100010) >> 5) & RB) | ((((a >> 8) & 63) * eva + ((b >> 8) & 63) * evb + 16) >> 5) << 8;
 }
-/* brilho: o que sobe soma (63 - c) * fator e o que desce subtrai c * fator, com viés de arredondamento (8 e 7 nos efeitos, 0 e 15 no brilho mestre) */
+/* brilho: o que sobe soma (63 - c) * fator e o que desce subtrai c * fator (de 0 a 16), com viés de arredondamento (8 e 7 nos efeitos, 0 e 15 no brilho mestre) */
 static inline uint32_t bright_up(uint32_t c, uint32_t f, uint32_t bias) {
-  uint32_t r = ch6(c, 0), g = ch6(c, 8), b = ch6(c, 16);
-  return pack6(r + (((63 - r) * f + bias) >> 4), g + (((63 - g) * f + bias) >> 4), b + (((63 - b) * f + bias) >> 4));
+  uint32_t rb = c & RB, g = (c >> 8) & 63;
+  return (rb + ((((RB - rb) * f + bias * 0x10001) >> 4) & RB)) | (g + (((63 - g) * f + bias) >> 4)) << 8;
 }
 static inline uint32_t bright_down(uint32_t c, uint32_t f, uint32_t bias) {
-  uint32_t r = ch6(c, 0), g = ch6(c, 8), b = ch6(c, 16);
-  return pack6(r - ((r * f + bias) >> 4), g - ((g * f + bias) >> 4), b - ((b * f + bias) >> 4));
+  uint32_t rb = c & RB, g = (c >> 8) & 63;
+  return (rb - (((rb * f + bias * 0x10001) >> 4) & RB)) | (g - ((g * f + bias) >> 4)) << 8;
 }
 
 /* de 6 para 8 bits por canal: os dois bits de cima se repetem embaixo */
 static inline uint32_t to_argb(uint32_t c6) {
-  uint32_t r = c6 & 63, g = (c6 >> 8) & 63, b = (c6 >> 16) & 63;
-  return 0xFF000000u | ((r << 2) | (r >> 4)) << 16 | ((g << 2) | (g >> 4)) << 8 | ((b << 2) | (b >> 4));
+  uint32_t rb = c6 & RB, g = (c6 >> 8) & 63;
+  rb = rb << 2 | ((rb >> 4) & 0x30003);
+  return 0xFF000000u | rb << 16 | rb >> 16 | (g << 2 | g >> 4) << 8;
 }
 
 /* A cor final de um ponto: o efeito de cor decidido pelas marcas das duas camadas de cima (v. acima) e pela máscara de janela. */
@@ -428,30 +430,27 @@ static void compose_line(uint32_t *line, Px (*bgl)[256], const ObjPx *op, const 
                          Px backdrop, uint32_t bldcnt, int eva, int evb, int evy) {
   /* camadas na ordem de desenho: por prioridade, objeto antes dos fundos de mesmo nível */
   int ord_t[8], ord_p[8], no = 0;
+  unsigned objs = 0; /* as prioridades que têm objeto nesta linha: as outras nem são percorridas */
+  if (obj_on) for (int x = 0; x < 256; x++) objs |= (unsigned)op[x].valid << (op[x].pri & 3);
   for (int p = 0; p < 4; p++) {
-    if (obj_on) { ord_t[no] = 4; ord_p[no] = p; no++; }
+    if ((objs >> p) & 1) { ord_t[no] = 4; ord_p[no] = p; no++; }
     for (int b = 0; b < 4; b++) if (on[b] && bgpri[b] == p) { ord_t[no] = b; ord_p[no] = p; no++; }
   }
   if ((bldcnt & 0x3F3F) == 0) {
     /* Sem nenhum alvo de mistura no BLDCNT (bits 0 a 5 e 8 a 13), composite() devolve sempre c1: os alvos 2 (target2) caem nos bits 8 a 13 e as marcas que o ramo sem mistura
-     * compara (f1) nos bits 0 a 5, então nenhum efeito pode valer. Aí só a camada de cima importa (a de baixo nem é procurada), e ela é a primeira visível na ordem de desenho:
-     * percorre camada por camada e só preenche os pontos que ainda não têm dono, parando quando todos têm. */
-    uint8_t done[256];
-    memset(done, 0, sizeof done);
+     * compara (f1) nos bits 0 a 5, então nenhum efeito pode valer. Aí só a camada de cima importa (a de baixo nem é procurada): as camadas são pintadas da de baixo para a de cima, cada uma sobre as
+     * anteriores onde é visível, e a última que pinta é a dona do ponto. */
     for (int x = 0; x < 256; x++) line[x] = backdrop & 0xFFFFFF;
-    int left = 256;
-    for (int i = 0; i < no && left > 0; i++) {
+    for (int i = no - 1; i >= 0; i--) {
       const int t = ord_t[i];
       if (t == 4) {
         const int pri = ord_p[i];
-        for (int x = 0; x < 256; x++) {
-          if (!done[x] && op[x].valid && op[x].pri == pri && (wmask[x] & 0x10)) { line[x] = op[x].c & 0xFFFFFF; done[x] = 1; left--; }
-        }
+        for (int x = 0; x < 256; x++) if (op[x].valid && op[x].pri == pri && (wmask[x] & 0x10)) line[x] = op[x].c & 0xFFFFFF;
       } else {
         const Px *bl = bgl[t];
-        const unsigned bit = 1u << t;
         for (int x = 0; x < 256; x++) {
-          if (!done[x] && (wmask[x] & bit) && (bl[x] & OP)) { line[x] = bl[x] & 0xFFFFFF; done[x] = 1; left--; }
+          const uint32_t m = (uint32_t)((int32_t)bl[x] >> 31) & (0u - ((uint32_t)(wmask[x] >> t) & 1)); /* tudo 1 onde a camada é opaca e a janela a mostra */
+          line[x] = (line[x] & ~m) | (bl[x] & 0xFFFFFF & m);
         }
       }
     }
@@ -677,12 +676,9 @@ static void render_engine_line(NDS *n, int e, int y) {
   uint32_t f = mb & 31;
   if (f > 16) f = 16;
   int bm = (mb >> 14) & 3;
-  for (int x = 0; x < 256; x++) {
-    uint32_t c = shown[x];
-    if (bm == 1) c = bright_up(c, f, 0);
-    else if (bm == 2) c = bright_down(c, f, 15);
-    dst[x] = to_argb(c);
-  }
+  if (bm == 1) for (int x = 0; x < 256; x++) dst[x] = to_argb(bright_up(shown[x], f, 0));
+  else if (bm == 2) for (int x = 0; x < 256; x++) dst[x] = to_argb(bright_down(shown[x], f, 15));
+  else for (int x = 0; x < 256; x++) dst[x] = to_argb(shown[x]);
 }
 
 /* No aparelho, ligar fundos e OBJ ou desligar o bloqueio de tela só vale duas linhas depois; desligar camadas ou ligar o bloqueio vale na hora.

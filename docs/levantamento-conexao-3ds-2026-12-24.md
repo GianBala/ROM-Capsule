@@ -236,6 +236,30 @@ Fatos medidos:
 
 **Não verificado:** o Poké Transfer do White 2 como prova (o piloto de teste não chega ao laboratório com o save que há), então Black 2 e White 2 foram conferidos pela abertura do save; a captura em Diamond, Pearl, HeartGold e SoulSilver, cujos campos vêm da leitura do código do jogo [D].
 
+### 3.7 Gerações 1 e 2, nos dois sentidos (24/12/2026)
+
+A aba faz o papel da Time Capsule. Ela funciona no nosso emulador, então as regras foram medidas nela, com a memória e os saves dos dois jogos, e a conversão foi comparada com o resultado.
+
+| Prova | Resultado |
+| --- | --- |
+| trocas reais na Time Capsule (seis pares de jogos trocaram os grupos, mais seis trocas completas) contra a conversão | 462 campos iguais, nenhum diferente [M] |
+| Pokédex depois da troca, partindo de zerada (três pares) | as duas formas de quem evoluiu ficam como vistas e capturadas; é o que gravamos [M] |
+| pares com cópias de saves reais, nos dois sentidos | todos gravam e relêem [M] |
+| os jogos abrindo as caixas que recebemos (Red, Blue, Gold, Silver e Crystal, pelo PC) | listas, fichas, retirada e troca de caixa certas; o Yellow foi só até o mundo [M] |
+| os 1.200 desenhos dos seis jogos | conferidos à vista [M] |
+| queda em cada passo, saves danificados, bytes ao acaso, ASan e UBSan no Linux | sem perda e sem erro de memória [M] |
+
+Fatos medidos:
+
+- **1 para 2:** golpes, PP, número do treinador, experiência, esforço e DVs passam iguais. O item é o byte de captura, trocado por uma tabela da ROM (`19→92 2D→53 32→AE`, e `5A 64 78 87 BE C3 DC FA FF→AD`). Amizade 70, sem Pokérus e sem dados de captura.
+- **2 para 1:** o byte de captura recebe o item; os tipos são os da geração 1 (o Magnemite volta a ser só Elétrico); a espécie vira o número interno.
+- **Evolução por troca:** Kadabra, Machoke, Graveler e Haunter evoluem na chegada, nos dois sentidos. A Everstone impede na geração 2; a geração 1 não a conhece. Quem evolui por troca com item não evolui. Sem apelido, o nome passa a ser o da forma nova.
+- **Recusas:** a geração 2 recusa o grupo com espécie acima de 151, golpe acima de 165 ou carta (lista na ROM), e trata como estranho quem chega com um tipo que não é o da espécie, menos o Magnemite e o Magneton, que o código pula. Aqui a recusa vale para o Pokémon, não para o grupo.
+- **Save da geração 1:** a caixa de agora fica à parte, e a cópia dela entre as doze está velha. O bit 7 do número da caixa diz se o jogador já trocou de caixa; enquanto não, o jogo **apaga as doze** na primeira troca. Ao gravar numa delas fazemos o mesmo antes: esvaziar e ligar o bit.
+- **Save da geração 2:** a caixa de agora fica nos dois lugares, e o resto tem uma segunda cópia (cinco pedaços no Gold e no Silver, um no Crystal), usada quando a soma da primeira não bate.
+
+**Deduzido:** o bit da Pokédex (evento 0x25 na geração 1, bit 0 dos estados na 2) vem do código do menu, que o consulta; não foi testado apagando-o num save.
+
 ## 4. O que falta no nosso motor
 
 | Serviço | Para quê | Hoje [R] | Trabalho |

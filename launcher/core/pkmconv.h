@@ -37,6 +37,12 @@ typedef struct { int year, month, day; } PknDate; /* a data da chegada, gravada 
 /* A Time Capsule, nos dois sentidos: quem evolui por troca chega evoluído */
 int pkn_convert_1_to_2(const uint8_t *mon, const PknTables *src, const PknTables *dst, uint8_t *out);
 int pkn_convert_2_to_1(const uint8_t *mon, const PknTables *src, const PknTables *dst, uint8_t *out);
+/* A experiência em que um nível começa, nas seis curvas, e o nível de uma experiência */
+long pkn_level_exp(int curve, long level);
+int pkn_level(int curve, uint32_t exp);
+/* Do Virtual Console para a geração 7 (seção 3.8). O que estes jogos não têm nasce aqui: a natureza sai da experiência, e o que era sorteado sai de uma conta sobre o próprio Pokémon, então
+ * refazer a transferência não dá outro resultado. */
+int pkn_convert_vc_to_7(const uint8_t *mon, const PknTables *src, const PknTables *dst, const PknTrainer *to, PknDate today, uint8_t out[PKN_MON67]);
 /* As duas travessias seguintes; as mesmas convenções da de baixo */
 int pkn_convert_3_to_4(const uint8_t mon[PKN_MON3], const PknTables *src, const PknTables *dst, PknDate today, uint8_t out[PKN_MON5]);
 int pkn_convert_4_to_5(const uint8_t mon[PKN_MON5], const PknTables *src, const PknTables *dst, PknDate today, uint8_t out[PKN_MON5]);

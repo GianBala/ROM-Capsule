@@ -233,8 +233,8 @@ std::string Transfer::note(int k, int *kind) const {
     if (k == FROM) return T("Crie na aba Jogos a build de um jogo de Game Boy, Game Boy Advance ou DS.", "Create the build of a Game Boy, Game Boy Advance or DS game in the Games tab.");
     int gen = side[FROM].gi >= 0 ? pkn_group_gen(pkn_group_of_game(app.games[(size_t)side[FROM].gi].g->id)) : 0;
     switch (gen) {  // o que pode receber do jogo escolhido
-      case 1: return T("Deste jogo se vai para o Gold, Silver ou Crystal. Crie a build de um deles na aba Jogos.", "This game sends to Gold, Silver or Crystal. Create the build of one of them in the Games tab.");
-      case 2: return T("Deste jogo se vai para o Red, Blue ou Yellow. Crie a build de um deles na aba Jogos.", "This game sends to Red, Blue or Yellow. Create the build of one of them in the Games tab.");
+      case 1: return T("Deste jogo se vai para o Gold, Silver ou Crystal e para os da geração 7 (Sun, Moon, Ultra Sun e Ultra Moon). Crie a build de um deles na aba Jogos.", "This game sends to Gold, Silver or Crystal and to Generation VII (Sun, Moon, Ultra Sun and Ultra Moon). Create the build of one of them in the Games tab.");
+      case 2: return T("Deste jogo se vai para o Red, Blue ou Yellow e para os da geração 7 (Sun, Moon, Ultra Sun e Ultra Moon). Crie a build de um deles na aba Jogos.", "This game sends to Red, Blue or Yellow and to Generation VII (Sun, Moon, Ultra Sun and Ultra Moon). Create the build of one of them in the Games tab.");
       case 3: return T("Deste jogo se vai para o Diamond, Pearl, Platinum, HeartGold ou SoulSilver. Crie a build de um deles na aba Jogos.", "This game sends to Diamond, Pearl, Platinum, HeartGold or SoulSilver. Create the build of one of them in the Games tab.");
       case 4: return T("Deste jogo se vai para o Black, White, Black 2 ou White 2. Crie a build de um deles na aba Jogos.", "This game sends to Black, White, Black 2 or White 2. Create the build of one of them in the Games tab.");
       case 5: return T("Deste jogo se vai para os jogos de 3DS. Crie a build de um deles na aba Jogos.", "This game sends to the 3DS games. Create the build of one of them in the Games tab.");
@@ -372,7 +372,10 @@ std::vector<std::string> Transfer::changes(int pos) const {
   else if (gf == 1 && b.item) v.push_back(std::string(T("Chega segurando ", "Arrives holding ")) + text(TO, PKN_TXT_ITEM, b.item) + ".");
   else if (a.item && !b.item) v.push_back(std::string(T("O item ", "The item ")) + text(FROM, PKN_TXT_ITEM, a.item) + T(" volta para a mochila do ", " goes back to the Bag in ") + app.games[(size_t)side[FROM].gi].short_name + ".");
   if (a.item && b.item && gf > 2) v.push_back(std::string(T("O item vai junto: ", "The item goes along: ")) + text(TO, PKN_TXT_ITEM, b.item) + ".");
-  if (a.ability != b.ability) v.push_back(std::string(T("A habilidade passa a ser ", "The ability becomes ")) + text(TO, PKN_TXT_ABILITY, b.ability) + ".");
+  if (a.nature < 0 && b.nature >= 0) {
+    v.push_back(std::string(T("Ganha a natureza ", "Gets the ")) + text(TO, PKN_TXT_NATURE, b.nature) + T(", que sai da experiência dele, e a habilidade ", " nature, which comes from its experience, and the ") + text(TO, PKN_TXT_ABILITY, b.ability) + T(".", " Ability."));
+    v.push_back(T("O potencial é refeito, com três valores no máximo (cinco no Mew e no Celebi). O esforço volta a zero, e a experiência, ao começo do nível.", "Its potential is redone, with three values at the maximum (five for Mew and Celebi). Effort goes back to zero, and experience to the start of the level."));
+  } else if (a.ability != b.ability) v.push_back(std::string(T("A habilidade passa a ser ", "The ability becomes ")) + text(TO, PKN_TXT_ABILITY, b.ability) + ".");
   if (a.form != b.form) v.push_back(T("Volta à forma normal, porque o item não vai junto.", "Returns to its normal form, because the item doesn't go along."));
   return v;
 }

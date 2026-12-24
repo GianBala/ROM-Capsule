@@ -42,6 +42,7 @@ typedef struct {
   uint16_t form_first[1024]; uint8_t form_count[1024]; /* 3DS: a posição de cada forma nas listas da Pokédex (count 0 = espécie sem formas) */
   uint8_t sign_pub[0x7E], sign_n[96], sign_d[96];    /* geração 7: a chave que o jogo usa para assinar o save, big-endian */
   int has_sign;
+  int version;                        /* gerações 1 e 2: o número do jogo de origem na geração 7 */
   int lang;                                          /* o idioma da ROM, com o número gravado nos Pokémon (gerações 3 e 4) */
   /* gerações 1 a 3 */
   uint16_t *national, internal[387];                 /* o número da Pokédex Nacional de cada número interno (nper linhas) e o contrário */

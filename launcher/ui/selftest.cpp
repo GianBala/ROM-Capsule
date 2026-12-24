@@ -1848,7 +1848,7 @@ void run_transfer(const std::string &root, const std::string &synth) {
     ui.click_on("tr:de");
     ui.click_on("tr:de:Red");
     ui.espera();
-    CHECK(tr.side[0].gi == red && tr.side[0].nboxes == 12 && tr.side[0].slots == 20 && tr.side[0].count(0) == 10 && tr.side[0].count(1) == 2 && tr.choices(1).size() == 2 && (tr.side[1].gi == gld || tr.side[1].gi == cry) && tr.ready(1), "destino %d", tr.side[1].gi);
+    CHECK(tr.side[0].gi == red && tr.side[0].nboxes == 12 && tr.side[0].slots == 20 && tr.side[0].count(0) == 10 && tr.side[0].count(1) == 2 && tr.choices(1).size() == 3 && (tr.side[1].gi == gld || tr.side[1].gi == cry) && tr.ready(1), "destino %d", tr.side[1].gi);
     CHECK(!tr.cell(0, 20) && !tr.cell(0, 29) && tr.cell(0, 30)->why == PKN_WHY_UNKNOWN && tr.cell(0, 9)->why == PKN_WHY_BAD && tr.cell(0, 3)->why == PKN_WHY_OK);
     tr.set_box(0, 0);
     tr.set_box(1, 2);
@@ -1868,6 +1868,21 @@ void run_transfer(const std::string &root, const std::string &synth) {
     ui.espera();
     CHECK(tr.ready(0) && tr.ready(1) && tr.side[1].nboxes == 12 && tr.cell(0, 60)->m.species == 68 && tr.cell(0, 60)->why == PKN_WHY_OK && tr.cell(0, 9)->why == PKN_WHY_MAIL && tr.cell(0, 30)->why == PKN_WHY_EGG);
     CHECK(tr.changes(60).size() == 1 && tr.changes(60)[0].find("ITEM 3") != std::string::npos);
+    // e do Virtual Console para a geração 7: a natureza nova aparece antes, e é a que chega
+    ui.click_on("tr:para");
+    ui.click_on("tr:para:UltraSun");
+    ui.espera();
+    CHECK(tr.side[1].gi == app.find("UltraSun") && tr.ready(1) && tr.cell(0, 60)->why == PKN_WHY_HOLDING && tr.cell(0, 9)->why == PKN_WHY_MAIL && tr.cell(0, 0)->why == PKN_WHY_OK && tr.items_back().empty(), "destino %d", tr.side[1].gi);
+    std::vector<std::string> muda7 = tr.changes(0);
+    int vaga7 = tr.side[1].box * 30 + 29;
+    CHECK(muda7.size() == 2 && muda7[0].find("Natureza 16") != std::string::npos && muda7[0].find("Habilidade 2") != std::string::npos, "%zu mudanças: %s", muda7.size(), muda7.empty() ? "" : muda7[0].c_str());  // 0x155 = 341, e 341 mod 25 = 16
+    CHECK(!tr.cell(1, vaga7)->st);
+    ui.arrasta_e_solta("de:0", "para:" + std::to_string(vaga7));
+    ui.click_on("Transferir…");
+    ui.click_on("Transferir agora");
+    ui.espera();
+    CHECK(tr.phase == Transfer::Phase::Done && tr.went.size() == 1 && tr.cell(1, vaga7)->st == 1 && tr.cell(1, vaga7)->m.nature == 16 && tr.cell(1, vaga7)->m.species == 1, "%s", tr.error.c_str());
+    ui.click_on("Transferir mais");
     ui.key(ImGuiKey_1, true);
     CHECK(view.tab == 0);
   }

@@ -29,6 +29,7 @@ static const char *P(const char *n) { static char b[8][1024]; static int i; i = 
 static void p16(uint8_t *p, unsigned v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
 static void p32(uint8_t *p, uint32_t v) { p16(p, v & 0xFFFF); p16(p + 2, v >> 16); }
 static uint16_t g16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
+static uint32_t g32(const uint8_t *p) { return g16(p) | (uint32_t)g16(p + 2) << 16; }
 static uint32_t rng_s = 1;
 static uint32_t rng(void) { rng_s ^= rng_s << 13; rng_s ^= rng_s >> 17; rng_s ^= rng_s << 5; return rng_s; }
 
@@ -70,7 +71,7 @@ static void garc(B *o, const B *f, int n) {
 static void libera(B *f, int n) { for (int i = 0; i < n; i++) free(f[i].d); }
 
 /* dados inventados: a espécie s tem as habilidades s%150+1 e s%149+2 (a oculta, s%100+1), amizade 70 e curva de experiência s%6 */
-static void pessoal(uint8_t *p, int s) { p[0x14] = 70; p[0x15] = (uint8_t)(s % 6); p[0x18] = (uint8_t)(s % 150 + 1); p[0x19] = (uint8_t)(s % 149 + 2); p[0x1A] = (uint8_t)(s % 100 + 1); p[0x20] = 1; }
+static void pessoal(uint8_t *p, int s) { p[0x12] = s == 29 ? 254 : s > 149 ? 255 : 127; p[0x14] = 70; p[0x15] = (uint8_t)(s % 6); p[0x18] = (uint8_t)(s % 150 + 1); p[0x19] = (uint8_t)(s % 149 + 2); p[0x1A] = (uint8_t)(s % 100 + 1); p[0x20] = 1; }
 static void nome_de(int s, int lang, char *o) { snprintf(o, 13, "Esp%d-%d", s % 1000, lang % 10); }
 static const char *const LISTA[PKN_TXTS] = {"Especie", "Item", "Habilidade", "Natureza"};
 static void linha_de(int kind, int i, int lang, char *o) { if (kind < 0) nome_de(i, lang, o); else snprintf(o, 16, "%s %d", LISTA[kind], i % 1000); }
@@ -349,7 +350,7 @@ static void test_roms(void) {
     char s[16]; nome_de(29, 5, s); int ig = 1; for (size_t j = 0; j <= strlen(s); j++) ig &= TB[i].names[5][29][j] == (uint8_t)s[j]; CHECK(ig);
   }
   CHECK(pkn_group_of_game("pokemon-rede") == PKN_G_NONE);
-  CHECK(pkn_route(PKN_G_RB, PKN_G_C) && pkn_route(PKN_G_GS, PKN_G_Y) && !pkn_route(PKN_G_RB, PKN_G_Y) && !pkn_route(PKN_G_GS, PKN_G_C) && !pkn_route(PKN_G_C, PKN_G_E) && !pkn_route(PKN_G_E, PKN_G_C));
+  CHECK(pkn_route(PKN_G_RB, PKN_G_C) && pkn_route(PKN_G_GS, PKN_G_Y) && !pkn_route(PKN_G_RB, PKN_G_Y) && !pkn_route(PKN_G_GS, PKN_G_C) && !pkn_route(PKN_G_C, PKN_G_E) && pkn_route(PKN_G_Y, PKN_G_SM) && pkn_route(PKN_G_C, PKN_G_USUM) && !pkn_route(PKN_G_RB, PKN_G_XY) && !pkn_route(PKN_G_GS, PKN_G_ORAS) && !pkn_route(PKN_G_SM, PKN_G_RB) && !pkn_route(PKN_G_E, PKN_G_C));
   CHECK(!pkn_rom_open(P("nao-existe"), e, sizeof e) && strstr(e, "nao-existe"));
   CHECK(pkn_route(PKN_G_BW, PKN_G_XY) && pkn_route(PKN_G_B2W2, PKN_G_USUM) && !pkn_route(PKN_G_XY, PKN_G_BW) && !pkn_route(PKN_G_XY, PKN_G_SM) && !pkn_route(PKN_G_BW, PKN_G_BW));
   CHECK(pkn_route(PKN_G_E, PKN_G_DP) && pkn_route(PKN_G_PT, PKN_G_B2W2) && !pkn_route(PKN_G_E, PKN_G_BW) && !pkn_route(PKN_G_DP, PKN_G_HGSS) && !pkn_route(PKN_G_DP, PKN_G_E) && !pkn_route(PKN_G_DP, PKN_G_XY));
@@ -423,7 +424,8 @@ static void novos(int i, int j) { save_de(P("ds.sav"), i, 1); g_vazio = 1; save_
 static const PknMove BONS[] = {{0, 0, 0, 0}, {0, 1, 0, 5}, {0, 2, 3, 29}, {0, 3, 30, 0}, {0, 4, 0, 1}, {0, 5, 0, 2}, {0, 7, 0, 3}, {0, 8, 0, 4}, {1, 1, 0, 6}};
 static const PknMove BONS_DS[] = {{0, 0, 4, 0}, {0, 1, 4, 5}, {0, 2, 3, 29}, {0, 3, 17, 0}, {0, 4, 4, 1}, {0, 5, 4, 2}, {0, 7, 4, 3}, {0, 8, 4, 4}, {1, 1, 4, 6}}; /* os jogos de DS têm menos caixas */
 static const PknMove BONS_GB[] = {{0, 0, 0, 0}, {0, 1, 0, 5}, {0, 2, 3, 19}, {0, 3, 5, 0}, {0, 4, 0, 1}, {0, 5, 0, 2}, {0, 7, 0, 3}, {0, 8, 0, 4}, {1, 1, 0, 6}}; /* caixas de 20 */
-static const PknMove *bons(int j) { return ger(j) < 3 ? BONS_GB : ger(j) > 5 ? BONS : BONS_DS; }
+static const PknMove BONS_VC[] = {{0, 0, 0, 0}, {0, 1, 0, 5}, {0, 2, 3, 29}, {0, 3, 31, 0}, {0, 5, 0, 1}, {0, 6, 0, 2}, {0, 7, 0, 3}, {0, 8, 0, 4}, {1, 1, 0, 6}}; /* do Virtual Console: sem o Mew, que não é o de distribuição; da geração 2 vão só os que não seguram nada */
+static const PknMove *bons(int i, int j) { return ger(i) < 3 && ger(j) == 7 ? BONS_VC : ger(j) < 3 ? BONS_GB : ger(j) > 5 ? BONS : BONS_DS; }
 static int especie(int i, const PknMove *m) { return (ger(i) < 3 ? SP1 : ger(i) == 3 ? SP3 : ger(i) == 4 ? SP4 : SP)[m->from_box * 10 + m->from_slot]; }
 #define NBONS ((int)(sizeof BONS / sizeof *BONS))
 
@@ -467,7 +469,7 @@ static void test_transferir(int i, int j) {
 
 /* as duas travessias mais velhas, campo por campo; as contas estão em pkm_old.h (o que se põe) e nas regras do Pal Park e do Poké Transfer (o que sai) */
 static void test_velhos(int i, int j) {
-  PknSide a, b, a2, b2; PknTransferResult r; int bad, g3 = ger(i) == 3, hg = J[j].g == PKN_G_HGSS; uint8_t u[232], v[232]; const PknMove *L = bons(j); char s[64];
+  PknSide a, b, a2, b2; PknTransferResult r; int bad, g3 = ger(i) == 3, hg = J[j].g == PKN_G_HGSS; uint8_t u[232], v[232]; const PknMove *L = bons(i, j); char s[64];
   novos(i, j); abre_par(&a, &b, i, j);
   pkn_save_box_name(&a.save, 3, s, sizeof s); CHECK(!strcmp(s, "Cxa")); pkn_save_trainer(&a.save, s, sizeof s); CHECK(!strcmp(s, "Zeca"));
   CHECK(a.save.boxes == (g3 ? 14 : 18) && pkn_transfer_ready(&a, &b) == PKN_WHY_OK);
@@ -525,7 +527,7 @@ static void confere_gb(const char *path, int j) { /* as somas, as cópias e as l
   free(x.d);
 }
 static void test_capsula(int i, int j) {
-  PknSide a, b, a2, b2; PknTransferResult r; int bad, g1 = ger(i) == 1; uint8_t u[232], v[232]; char s[64]; const PknMove *L = bons(j);
+  PknSide a, b, a2, b2; PknTransferResult r; int bad, g1 = ger(i) == 1; uint8_t u[232], v[232]; char s[64]; const PknMove *L = bons(i, j);
   novos(i, j); abre_par(&a, &b, i, j);
   pkn_save_box_name(&a.save, 3, s, sizeof s); CHECK(!strcmp(s, g1 ? "" : "Cxa")); pkn_save_trainer(&a.save, s, sizeof s); CHECK(!strcmp(s, "Zeca"));
   CHECK(a.save.boxes == (g1 ? 12 : 14) && a.save.slots == 20 && !pkn_save_slot(&a.save, 0, 20) && pkn_transfer_ready(&a, &b) == PKN_WHY_OK);
@@ -567,6 +569,69 @@ static void test_capsula(int i, int j) {
   }
   /* e volta: o que muda na ida não se perde na volta */
   if (!g1) { PknMonInfo x = {0}, y = {0}; pkn_transfer_preview(&b2, &a2, 0, 5, &x, &y); CHECK(x.species == 65 && y.species == 65 && y.item == 112); }
+  pkn_side_close(&a2); pkn_side_close(&b2); pkn_side_close(&a); pkn_side_close(&b);
+  save_de(P("3ds.sav"), j, 0); abre_par(&a, &b, i, j); CHECK(pkn_transfer_ready(&a, &b) == PKN_WHY_NO_DEX && pkn_transfer_commit(&a, &b, L, 1, &r, NULL, NULL) == PKN_TR_REFUSED); pkn_side_close(&a); pkn_side_close(&b);
+}
+/* do Virtual Console para a geração 7: as contas da seção 3.8, refeitas aqui */
+static int cheios(const uint8_t *u) { int n = 0; for (int q = 0; q < 6; q++) n += (g32(u + 0x74) >> 5 * q & 31) == 31; return n; }
+static void test_vc(int i, int j) {
+  PknSide a, b, a2, b2; PknTransferResult r; PknTrainer t; int g1 = ger(i) == 1, n = 0; uint8_t u[232], w[232], v[232]; char s[64]; PknMonInfo inf;
+  static const int VER[4] = {35, 38, 39, 41}; PknMove L[NBONS]; const PknDate dia = {2026, 12, 24};
+  for (int k = 0; k < NBONS; k++) if (g1 || !IT2[BONS_VC[k].from_box * 10 + BONS_VC[k].from_slot]) L[n++] = BONS_VC[k];
+  novos(i, j); abre_par(&a, &b, i, j); pkn_save_trainer_info(&b.save, &t);
+  CHECK(n == (g1 ? 9 : 4) && TB[i].version == VER[i - 11] && pkn_transfer_ready(&a, &b) == PKN_WHY_OK);
+  for (int k = 0; k < n; k++) CHECK(pkn_transfer_check(&a, &b, L[k].from_box, L[k].from_slot) == PKN_WHY_OK);
+  CHECK(pkn_transfer_check(&a, &b, 5, 5) == PKN_WHY_EMPTY && pkn_transfer_check(&a, &b, 0, 20) == PKN_WHY_BAD);
+  if (!g1) CHECK(pkn_transfer_check(&a, &b, 0, 9) == PKN_WHY_MAIL && pkn_transfer_check(&a, &b, 0, 1) == PKN_WHY_HOLDING && pkn_transfer_check(&a, &b, 1, 0) == PKN_WHY_EGG);
+  { /* o Mew: só o de treinador GF e número 22796 */
+    uint8_t *e = pkn_save_slot(&a.save, 0, 4); int id = g1 ? 13 : 7, ot = g1 ? 34 : 33, dv = g1 ? 28 : 22; if (!g1) e[2] = 0;
+    CHECK(pkn_transfer_check(&a, &b, 0, 4) == PKN_WHY_MEW);
+    e[id] = 22796 >> 8; e[id + 1] = 22796 & 255; CHECK(pkn_transfer_check(&a, &b, 0, 4) == PKN_WHY_MEW);
+    memset(e + ot, 0, 11); txt1(e + ot, "GF", 11); CHECK(pkn_transfer_check(&a, &b, 0, 4) == PKN_WHY_OK);
+    e[id]++; CHECK(pkn_transfer_check(&a, &b, 0, 4) == PKN_WHY_MEW); e[id]--;
+    for (int k = 0; k < 40; k++) { e[dv] = (uint8_t)(k * 7); CHECK(!pkn_convert_vc_to_7(e, &TB[i], &TB[j], &t, dia, u) && cheios(u) >= 5 && u[0x1D] == 5 && g16(u + 0xC) == 22796); }
+  }
+  uint8_t *e = pkn_save_slot(&a.save, 0, 0), g[56]; memcpy(g, e, 56);
+  if (!g1) {
+    e[0] = e[1] = 251; e[32] = 29; CHECK(pkn_transfer_check(&a, &b, 0, 0) == PKN_WHY_CELEBI); e[32] = 30; CHECK(pkn_transfer_check(&a, &b, 0, 0) == PKN_WHY_OK);
+    CHECK(!pkn_convert_vc_to_7(e, &TB[i], &TB[j], &t, dia, u) && u[0x1D] == 5 && cheios(u) >= 5);
+    e[0] = e[1] = 236; e[4] = 146; CHECK(pkn_transfer_check(&a, &b, 0, 0) == PKN_WHY_ODD_EGG); e[0] = e[1] = 237; CHECK(pkn_transfer_check(&a, &b, 0, 0) == PKN_WHY_ODD_EGG); e[0] = e[1] = 115; CHECK(pkn_transfer_check(&a, &b, 0, 0) == PKN_WHY_OK);
+    e[0] = e[1] = 201; e[22] = 0x54; e[23] = 0x32; CHECK(!pkn_convert_vc_to_7(e, &TB[i], &TB[j], &t, dia, u) && u[0x1D] == (16 << 3 | 4)); /* 10 10 01 01 = 165; 165 / 10: a letra Q */
+  } else { e[9] = 166; CHECK(pkn_transfer_check(&a, &b, 0, 0) == PKN_WHY_UNKNOWN); }
+  memcpy(e, g, 56);
+  static const uint8_t LET[2][8] = {{0x92, 0xE1, 0xBD, 0xF5, 0xEF, 0xE4, 0x50}, {0x92, 0xE1, 0xD4, 0xF5, 0xEF, 0xD3, 0x50}}; /* S, PK, 's, a fêmea, o macho e 'r (letras juntas), em cada geração */
+  static const uint16_t QUER[12] = {'S', 'P', 'K', 0x2019, 's', 0xE08F, 0xE08E, 0x2019, 'r'};
+  memcpy(e + (g1 ? 45 : 44), LET[!g1], 7); CHECK(!pkn_convert_vc_to_7(e, &TB[i], &TB[j], &t, dia, u));
+  int ig = 1; for (int k = 0; k < 12; k++) ig &= g16(u + 0x40 + 2 * k) == QUER[k] || (QUER[k] == 0x2019 && g16(u + 0x40 + 2 * k) == '\''); CHECK(ig && u[0x77] >> 7);
+  memcpy(e, g, 56);
+  int brilhos = 0; /* uma amostra dos potenciais, com todos os que brilham e os vizinhos deles: brilha se e só se brilhava, e o sexo sai do ataque */
+  for (int x = 0; x < 1800 + 16 * 5; x++) {
+    int k = x < 1800 ? x * 37 % 65536 : (x - 1800) / 5 << 12 | (0xAA8 + (x - 1800) % 5);
+    if (x < 1800 && (k & 0xFFF) == 0xAAA) continue;
+    e[g1 ? 28 : 22] = (uint8_t)(k >> 8); e[g1 ? 29 : 23] = (uint8_t)k;
+    if (pkn_convert_vc_to_7(e, &TB[i], &TB[j], &t, dia, u)) { CHECK(0); break; }
+    int br = (g16(u + 0xC) ^ g16(u + 0xE) ^ g16(u + 0x18) ^ g16(u + 0x1A)) < 16, at = k >> 12, quer = (k & 0xFFF) == 0xAAA && (at & 2);
+    brilhos += br; if (br != quer || u[0x1D] != (at <= 7) << 1 || cheios(u) < 3) { CHECK(0); break; }
+  }
+  CHECK(brilhos == 8); memcpy(e, g, 56);
+  pkn_side_close(&a); pkn_side_close(&b); abre_par(&a, &b, i, j);
+  CHECK(pkn_transfer_commit(&a, &b, L, n, &r, NULL, NULL) == PKN_TR_OK); pkn_remove(r.backup_from); pkn_remove(r.backup_to);
+  confere_gb(P("ds.sav"), i); abre_par(&a2, &b2, i, j);
+  CHECK(!memcmp(a.hash, a2.hash, 32) && !memcmp(b.hash, b2.hash, 32) && !memcmp(b.save.m, b2.save.m, b.save.m_n));
+  uint32_t dex = J[j].g == PKN_G_SM ? 0x2A00 : 0x2C00;
+  for (int k = 0; k < n; k++) {
+    uint8_t o[33]; int q = L[k].from_box * 10 + L[k].from_slot, sp = SP1[q], cv = sp % 6; mon12(o, g1 ? 1 : 2, q); const uint8_t *c = o + (g1 ? 8 : 2);
+    CHECK(pkn_mon67_open(pkn_save_slot(&b2.save, L[k].to_box, L[k].to_slot), u) == 1); pkn_mon_info(u, &TB[j], &inf);
+    uint32_t ex = (uint32_t)c[6] << 16 | (uint32_t)c[7] << 8 | c[8], e0 = g32(u + 0x10); int lv = pkn_level(cv, ex), oc = sp % 100 != sp % 150, dv = c[19] << 8 | c[20];
+    CHECK(e0 <= ex && (lv == 1 ? e0 == 0 : pkn_level(cv, e0) == lv && pkn_level(cv, e0 - 1) == lv - 1) && (u[0xDD] & 127) == lv && inf.level == lv);
+    CHECK(inf.species == sp && inf.nature == (int)(ex % 25) && inf.ability == (oc ? sp % 100 + 1 : sp % 150 + 1) && u[0x15] == (oc ? 4 : 1) && inf.item == 0 && inf.shiny == (q == 2));
+    CHECK(inf.gender == (sp == 29 ? 1 : sp > 149 ? 2 : dv >> 12 <= 7) && inf.nicknamed == (q == 7) && !strcmp(inf.ot, q & 1 ? "Rui" : "ANA"));
+    nome_de(sp, 2, s); CHECK(!strcmp(inf.name, q == 7 ? "Nini" : s) && g16(u + 0xC) == (c[4] << 8 | c[5]) && !g16(u + 0xE));
+    for (int z = 0; z < 4; z++) { int up = z == 0 ? 3 : z == 1; CHECK(g16(u + 0x5A + 2 * z) == c[z] && u[0x62 + z] == (c[z] ? TB[j].pp[c[z]] * (5 + up) / 5 : 0) && u[0x66 + z] == up); }
+    static const uint8_t zero[6]; CHECK(!memcmp(u + 0x1E, zero, 6) && cheios(u) >= 3 && u[0xDC] == 4 && u[0xDF] == VER[i - 11] && g16(u + 0xDA) == (g1 ? 30013 : 30017) && u[0xE3] == 2 && u[0xE0] == 49 && u[0x93] == 1 && g16(u + 0x78) == 'Z' && u[0xCA] == 70);
+    CHECK(b2.save.m[dex + 0x88 + (uint32_t)((sp - 1) >> 3)] >> ((sp - 1) & 7) & 1);
+    CHECK(!pkn_convert_vc_to_7(pkn_mon_open(J[i].g, pkn_save_slot(&a2.save, 0, 0), v) == 1 ? v : g, &TB[i], &TB[j], &t, dia, u) && !pkn_convert_vc_to_7(v, &TB[i], &TB[j], &t, dia, w) && !memcmp(u, w, 232)); /* refazer dá o mesmo */
+  }
   pkn_side_close(&a2); pkn_side_close(&b2); pkn_side_close(&a); pkn_side_close(&b);
   save_de(P("3ds.sav"), j, 0); abre_par(&a, &b, i, j); CHECK(pkn_transfer_ready(&a, &b) == PKN_WHY_NO_DEX && pkn_transfer_commit(&a, &b, L, 1, &r, NULL, NULL) == PKN_TR_REFUSED); pkn_side_close(&a); pkn_side_close(&b);
 }
@@ -621,7 +686,7 @@ static int quantos(int sp, int i, int j, int *d) { /* onde está a espécie depo
     const PknSide *s = l ? &b : &a; PknMonInfo m;
     if (!pkn_save_slot(&s->save, k / 30, k % 30)) continue;
     if (pkn_mon_open(s->save.group, pkn_save_slot(&s->save, k / 30, k % 30), u) != 1) continue;
-    pkn_mon_info(u, s->tab, &m); if (m.species == sp || (ger(i) < 3 && m.species == troca1(ger(i), sp))) { n++; *d += !l; }
+    pkn_mon_info(u, s->tab, &m); if (m.species == sp || (ger(i) < 3 && ger(j) < 3 && m.species == troca1(ger(i), sp))) { n++; *d += !l; }
   }
   pkn_side_close(&a); pkn_side_close(&b);
   return n;
@@ -643,9 +708,9 @@ static void test_queda(int i, int j) { /* a queda em cada passo, de duas formas:
       e = WEXITSTATUS(e);
 #endif
       CHECK(e == 77);
-    } else { abre_par(&a, &b, i, j); CHECK(pkn_transfer_commit(&a, &b, bons(j), NBONS, &r, para_em, &p) == PKN_TR_IO); pkn_side_close(&a); pkn_side_close(&b); pkn_remove(r.backup_from); pkn_remove(r.backup_to); }
+    } else { abre_par(&a, &b, i, j); CHECK(pkn_transfer_commit(&a, &b, bons(i, j), NBONS, &r, para_em, &p) == PKN_TR_IO); pkn_side_close(&a); pkn_side_close(&b); pkn_remove(r.backup_from); pkn_remove(r.backup_to); }
     for (int k = 0; k < NBONS; k++) {
-      int d, n = quantos(especie(i, &bons(j)[k]), i, j, &d);
+      int d, n = quantos(especie(i, &bons(i, j)[k]), i, j, &d);
       CHECK(n == (p == PKN_STEP_VERIFY_TO || p == PKN_STEP_WRITE_FROM ? 2 : 1)); /* nunca some; só pode haver cópia entre gravar o destino e tirar da origem */
       CHECK(d == (p <= PKN_STEP_WRITE_FROM));
     }
@@ -735,6 +800,8 @@ static void test_estragos(int voltas) { /* saves e ROMs com bytes trocados ou co
     uint8_t p[56], u[232]; PknMonInfo inf; int i = 11 + v % 4, j = ger(i) == 1 ? 13 + (v >> 2 & 1) : 11 + (v >> 2 & 1); for (int k = 0; k < 56; k++) p[k] = (uint8_t)rng();
     pkn_mon_info(p, &TB[i], &inf);
     if (!(ger(i) == 1 ? pkn_convert_1_to_2 : pkn_convert_2_to_1)(p, &TB[i], &TB[j], u)) { CHECK(u[0] == u[1] && TB[j].national[u[1]]); pkn_mon_info(u, &TB[j], &inf); }
+    PknTrainer t = {0}; uint8_t z[232], w[232]; int d = 4 + (int)(rng() & 1); if (rng() & 1) p[0] = p[1];
+    if (!pkn_convert_vc_to_7(p, &TB[i], &TB[d], &t, (PknDate){2026, 12, 24}, u)) { pkn_mon67_seal(u, z); int r = pkn_mon67_open(z, w); CHECK(r == 1 && !memcmp(w + 8, u + 8, 224)); pkn_mon_info(u, &TB[d], &inf); CHECK(inf.level >= 1 && inf.level <= 100 && inf.nature >= 0 && inf.nature < 25); }
   }
   for (int v = 0; v < voltas * 4; v++) { /* o mesmo nas gerações 3 e 4: abre o que fechou e converte qualquer coisa que as regras deixem passar */
     uint8_t p[136], u[136], z[136], w[136]; PknMonInfo inf; int g3 = v & 1, i = g3 ? 6 + (v >> 1 & 1) : 8 + (v >> 1) % 3, j = g3 ? 8 + (int)(rng() % 3) : (int)(rng() & 1);
@@ -757,7 +824,7 @@ int main(int argc, char **argv) {
     snprintf(T, sizeof T, "%s", argv[5]);
     for (int k = 0; k < 2; k++) { int q = k ? j : i; PknRom *r = pkn_rom_open(P(J[q].rom), e, sizeof e); if (!r || pkn_tables_load(r, &TB[q], e, sizeof e)) return 3; pkn_rom_close(r); }
     abre_par(&a, &b, i, j);
-    return pkn_transfer_commit(&a, &b, bons(j), NBONS, NULL, morre, &p) == PKN_TR_OK ? 0 : 4;
+    return pkn_transfer_commit(&a, &b, bons(i, j), NBONS, NULL, morre, &p) == PKN_TR_OK ? 0 : 4;
   }
   if (argc == 3 && !strcmp(argv[1], "--montar")) { /* as ROMs e os saves sintéticos numa pasta, para o teste da interface do launcher (ui/selftest.cpp) */
     snprintf(T, sizeof T, "%s", argv[2]);
@@ -781,7 +848,8 @@ int main(int argc, char **argv) {
   for (int i = 0; i < 2; i++) for (int j = 2; j < 6; j++) test_transferir(i, j);
   test_velhos(6, 8); test_velhos(7, 9); test_velhos(6, 10); test_velhos(8, 0); test_velhos(9, 1); test_velhos(10, 0); test_saves_velhos();
   test_capsula(11, 13); test_capsula(12, 14); test_capsula(13, 12); test_capsula(14, 11); test_saves_gb();
-  test_queda(0, 2); test_queda(1, 5); test_queda(6, 9); test_queda(9, 0); test_queda(12, 13); test_queda(14, 11);
+  test_vc(11, 4); test_vc(12, 5); test_vc(13, 5); test_vc(14, 4);
+  test_queda(0, 2); test_queda(1, 5); test_queda(6, 9); test_queda(9, 0); test_queda(12, 13); test_queda(14, 11); test_queda(11, 5);
   test_recusas();
   test_estragos(argc > 2 ? atoi(argv[2]) : 400);
   for (int i = 0; i < NJ; i++) { pkn_tables_free(&TB[i]); pkn_view_free(&VW[i]); }

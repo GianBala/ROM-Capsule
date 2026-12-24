@@ -27,6 +27,7 @@ void pkn_gb_dex(PknSave *s, int species);
 int pkn_gb_open(int gen, const uint8_t *vaga, uint8_t *out); /* 1, 0 (vazia) ou -1 */
 void pkn_gb_info(const uint8_t *mon, const PknTables *t, PknMonInfo *o);
 int pkn_gb_is_mail(int item);
+int pkn_gb_is_gift_mew(const uint8_t *mon, int gen); /* o Mew de distribuição: treinador GF, número 22796 */
 
 int pkn_gb_view_load(PknRom *r, const PknTables *t, PknView *v);
 int pkn_gb_view_icon(const PknView *v, const PknMonInfo *m, uint8_t *rgba, int *w, int *h);

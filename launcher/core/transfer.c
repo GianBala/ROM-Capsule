@@ -91,7 +91,26 @@ static PknWhy allowed_2(const PknSide *from, const PknSide *to, const uint8_t *u
 static int convert_1(const PknSide *from, const PknSide *to, const uint8_t *mon, uint8_t *out) { return pkn_convert_1_to_2(mon, from->tab, to->tab, out); }
 static int convert_2(const PknSide *from, const PknSide *to, const uint8_t *mon, uint8_t *out) { return pkn_convert_2_to_1(mon, from->tab, to->tab, out); }
 
-static const PknRoute ROUTES[] = {{1, 1u << 2, 0, ready_dex, allowed_1, convert_1}, {2, 1u << 1, 0, ready_dex, allowed_2, convert_2}, {3, 1u << 4, 0, ready_national, allowed_3, convert_3}, {4, 1u << 5, 1, ready_national, allowed_4, convert_4},
+/* ---- do Virtual Console para a geração 7: as regras do Poké Transporter que têm fonte (seção 3.8). O que ele recusava por parecer adulterado não é refeito aqui. */
+static PknWhy allowed_vc(const PknSide *from, const PknSide *to, const uint8_t *u) {
+  static const uint16_t ODD[] = {25, 26, 172, 35, 36, 173, 39, 40, 174, 124, 238, 126, 240, 125, 239, 106, 107, 236, 237}; /* o que nasce do Odd Egg, e no que evolui */
+  int g = pkn_group_gen(from->tab->group), sp = from->tab->national[u[1]], lv = u[g == 1 ? 4 : 32]; const uint8_t *m = u + (g == 1 ? 9 : 3);
+  if (u[0] != u[1]) return PKN_WHY_EGG;
+  if (!pkn_personal(from->tab, sp, 0) || !pkn_personal(to->tab, sp, 0)) return PKN_WHY_UNKNOWN;
+  for (int i = 0; i < 4; i++) if (m[i] >= from->tab->nmoves) return PKN_WHY_UNKNOWN;
+  if (g == 2 && u[2]) return pkn_gb_is_mail(u[2]) ? PKN_WHY_MAIL : PKN_WHY_HOLDING;
+  if (sp == 151 && !pkn_gb_is_gift_mew(u, g)) return PKN_WHY_MEW;
+  if (sp == 251 && lv < 30) return PKN_WHY_CELEBI;
+  if (g == 2 && tem(ODD, sizeof ODD / sizeof *ODD, sp)) for (int i = 0; i < 4; i++) if (m[i] == 146) return PKN_WHY_ODD_EGG;
+  return PKN_WHY_OK;
+}
+static int convert_vc(const PknSide *from, const PknSide *to, const uint8_t *mon, uint8_t *out) {
+  PknTrainer t;
+  pkn_save_trainer_info(&to->save, &t);
+  return pkn_convert_vc_to_7(mon, from->tab, to->tab, &t, hoje(), out);
+}
+
+static const PknRoute ROUTES[] = {{1, 1u << 2, 0, ready_dex, allowed_1, convert_1}, {2, 1u << 1, 0, ready_dex, allowed_2, convert_2}, {1, 1u << 7, 0, ready_dex, allowed_vc, convert_vc}, {2, 1u << 7, 0, ready_dex, allowed_vc, convert_vc}, {3, 1u << 4, 0, ready_national, allowed_3, convert_3}, {4, 1u << 5, 1, ready_national, allowed_4, convert_4},
                                   {5, 1u << 6 | 1u << 7, 1, ready_dex, allowed_5, convert_5}};
 const PknRoute *pkn_route(PknGroup from, PknGroup to) {
   for (size_t i = 0; i < sizeof ROUTES / sizeof *ROUTES; i++)
@@ -145,7 +164,7 @@ static PknWhy aplica(PknSide *from, PknSide *to, const PknMove *mv, int n, int *
     if (rt->item_back && !pkn_save_bag_add(&from->save, from->tab, r16(mon + 0xA), 1)) return PKN_WHY_BAG_FULL;
     pkn_mon_seal(to->save.group, out, dst);
     pkn_save_dex_register(&to->save, to->tab, out);
-    if (rt->from_gen < 3) pkn_gb_dex(&to->save, from->tab->national[mon[1]]); /* quem evoluiu na chegada foi visto dos dois jeitos */
+    if (pkn_group_gen(to->tab->group) < 3) pkn_gb_dex(&to->save, from->tab->national[mon[1]]); /* quem evoluiu na chegada foi visto dos dois jeitos */
     pkn_mon_empty(from->save.group, pkn_save_slot(&from->save, mv[i].from_box, mv[i].from_slot));
   }
   *bad = -1;
@@ -183,6 +202,10 @@ const char *pkn_why_text(PknWhy w) {
     case PKN_WHY_MOVE: return PKN_T("Ele sabe um golpe de HM. Faça-o esquecer o golpe no jogo primeiro.", "It knows an HM move. Make it forget the move in the game first.");
     case PKN_WHY_ITEM: return PKN_T("O item que ele segura não existe no jogo de destino. Tire o item no jogo primeiro.", "The item it holds doesn't exist in the destination game. Take the item in the game first.");
     case PKN_WHY_MAIL: return PKN_T("Ele segura uma carta. Tire a carta no jogo primeiro.", "It is holding Mail. Take the Mail in the game first.");
+    case PKN_WHY_HOLDING: return PKN_T("Ele segura um item, e este caminho não leva itens. Tire o item no jogo primeiro.", "It is holding an item, and this route doesn't carry items. Take the item in the game first.");
+    case PKN_WHY_MEW: return PKN_T("Só o Mew de distribuição (treinador GF, número 22796) podia passar para a geração 7.", "Only the distribution Mew (Trainer GF, ID No. 22796) could move on to Generation VII.");
+    case PKN_WHY_CELEBI: return PKN_T("O Celebi só podia passar a partir do nível 30.", "Celebi could only move on from level 30 up.");
+    case PKN_WHY_ODD_EGG: return PKN_T("Ele sabe Dizzy Punch, o golpe de quem nasce do Odd Egg, e assim não podia passar. Faça-o esquecer o golpe no jogo primeiro.", "It knows Dizzy Punch, the move of those hatched from the Odd Egg, and couldn't move on like that. Make it forget the move in the game first.");
     case PKN_WHY_PICHU: return PKN_T("O Pichu de orelha espetada não pode sair deste jogo.", "The Spiky-eared Pichu can't leave this game.");
   }
   return "";

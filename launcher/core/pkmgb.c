@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "hash.h"
 #include "pkmold.h"
 
 static unsigned b16(const uint8_t *p) { return (unsigned)p[0] << 8 | p[1]; } /* nos dados do Pokémon o byte alto vem primeiro */
@@ -54,6 +55,8 @@ int pkn_tables_gb(PknRom *r, PknTables *t) {
   PknBuf c = {0}; const uint8_t *p, *q; int ret = -1, g1 = pkn_group_gen(t->group) == 1;
   if (pkn_rom_code(r, &c)) return -1;
   t->lang = 2;
+  static const struct { const char *c; int v; } VER[] = {{"POKEMON RED", 35}, {"POKEMON BLUE", 36}, {"POKEMON YELLOW", 38}, {"POKEMON_GLD", 39}, {"POKEMON_SLV", 40}, {"PM_CRYSTAL", 41}}; /* o número de cada jogo na geração 7 */
+  for (size_t i = 0; i < sizeof VER / sizeof *VER; i++) if (!strncmp(pkn_rom_code_str(r), VER[i].c, strlen(VER[i].c))) t->version = VER[i].v;
   t->max_species = g1 ? 151 : 251; t->per_size = g1 ? 28 : 32; t->nper = t->max_species + 1; t->nmoves = g1 ? 166 : 252;
   if (!(t->personal = calloc((size_t)t->nper, (size_t)t->per_size)) || !(t->raw_name = calloc(256, sizeof *t->raw_name)) || !(t->national = calloc(256, sizeof *t->national))) goto fim;
   if (g1) {
@@ -275,6 +278,69 @@ int pkn_convert_2_to_1(const uint8_t *u, const PknTables *src, const PknTables *
   o[A_HP] = (uint8_t)(hp >> 8); o[A_HP + 1] = (uint8_t)hp; /* na caixa da geração 2 a vida não é guardada: ele sai dela com a vida cheia */
   memcpy(o + A_OT, u + B_OT, 22);
   batiza(o + A_NOME, dst, dst->internal[sp], dst->internal[ev]);
+  return 0;
+}
+
+/* ---- do Virtual Console para a geração 7 */
+int pkn_gb_is_gift_mew(const uint8_t *u, int gen) { static const uint8_t GF[] = {0x86, 0x85, 0x50}; return b16(u + (gen == 1 ? A_ID : B_ID)) == 22796 && !memcmp(u + (gen == 1 ? A_OT : B_OT), GF, 3); }
+static void nome7(uint8_t *out, const uint8_t *p, int gen) { /* 12 letras do 3DS, que tem códigos próprios para macho e fêmea; as letras duplas viram duas */
+  static const char *const JUNTAS[] = {"'d", "'l", "'m", "'r", "'s", "'t", "'v"}; int k = 0;
+  for (int i = 0; i < 11 && p[i] != 0x50 && k < 12; i++) {
+    int c = p[i]; const char *s = c == 0xE1 ? "PK" : c == 0xE2 ? "MN" : c == 0x5D ? "Trainer" : NULL; unsigned u = letra(c, gen);
+    if (gen == 2 && c >= 0xD0 && c <= 0xD6) s = JUNTAS[c - 0xD0];
+    if (gen == 1 && c >= 0xBB && c <= 0xBF) s = JUNTAS[(const int[]){0, 1, 4, 5, 6}[c - 0xBB]];
+    if (gen == 1 && (c == 0xE4 || c == 0xE5)) s = JUNTAS[c == 0xE4 ? 3 : 2];
+    if (s) { for (; *s && k < 12; s++) w16(out + 2 * k++, (unsigned)*s); continue; }
+    w16(out + 2 * k++, !u ? '?' : u == 0x2642 ? 0xE08E : u == 0x2640 ? 0xE08F : u);
+  }
+}
+int pkn_convert_vc_to_7(const uint8_t *m, const PknTables *src, const PknTables *dst, const PknTrainer *to, PknDate hoje, uint8_t u[PKN_MON67]) {
+  int g1 = pkn_group_gen(src->group) == 1; PknMonInfo inf = {0};
+  pkn_gb_info(m, src, &inf);
+  int sp = inf.species; const uint8_t *P = pkn_personal(dst, sp, 0), *g = m + (g1 ? A_GOLPE : B_GOLPE), *pp = m + (g1 ? A_PP : B_PP);
+  if (!P || inf.egg) return -1;
+  uint32_t ex = (uint32_t)g[6] << 16 | b16(g + 7); unsigned dv = b16(g + 19), a = dv >> 12, sorte[8]; uint8_t h[32]; PknSha256 c;
+  int lv = pkn_level(P[0x15], ex), brilha = (dv & 0xFFF) == 0xAAA && a & 2, evento = sp == 151 || sp == 251;
+  pkn_sha256_init(&c); pkn_sha256_update(&c, m, PKN_MONGB); pkn_sha256_update(&c, to->name, sizeof to->name); pkn_sha256_final(&c, h);
+  for (int i = 0; i < 8; i++) sorte[i] = h[4 * i] | (unsigned)h[4 * i + 1] << 8 | (unsigned)h[4 * i + 2] << 16 | (unsigned)h[4 * i + 3] << 24;
+  memset(u, 0, PKN_MON67);
+  memcpy(u, h, 4); w16(u + 8, (unsigned)sp);
+  w16(u + 0xC, b16(g + 4)); /* o número secreto não existia: fica zero */
+  uint32_t e0 = lv > 1 ? (uint32_t)pkn_level_exp(P[0x15], lv) : 0; /* a experiência volta ao começo do nível */ w16(u + 0x10, e0 & 0xFFFF); w16(u + 0x12, e0 >> 16);
+  int ab = P[0x1A] != P[0x18] ? 2 : 0; /* a oculta; quem não tem uma própria repete a primeira na tabela, e fica com a comum */
+  u[0x14] = P[0x18 + ab]; u[0x15] = (uint8_t)(1 << ab);
+  unsigned pb = sorte[1] & 0xFFFF, pa = sorte[1] >> 16, id = b16(g + 4), x = pa ^ pb ^ id; /* brilhante se x < 16 */
+  if (brilha) pa = pb ^ id; else if (x < 16) pa ^= 0x8000;
+  w16(u + 0x18, pb); w16(u + 0x1A, pa);
+  u[0x1C] = (uint8_t)(ex % 25);
+  int r = P[0x12], fem = r == 255 ? 2 : r == 254 ? 1 : r && (int)a <= r >> 4; /* sai do DV de ataque, como na geração 2 */
+  u[0x1D] = (uint8_t)(evento | fem << 1 | (sp == 201 ? inf.form : 0) << 3);
+  if (inf.nicknamed || !dst->names[2]) nome7(u + 0x40, m + (g1 ? A_NOME : B_NOME), g1 ? 1 : 2);
+  else for (int i = 0; i < 12; i++) w16(u + 0x40 + 2 * i, dst->names[2][sp][i]);
+  for (int i = 0, k = 0; i < 4; i++) {
+    int mv = g[i], up = pp[i] >> 6;
+    if (!mv) continue;
+    if (mv >= dst->nmoves) return -1;
+    w16(u + 0x5A + 2 * k, (unsigned)mv); u[0x62 + k] = (uint8_t)(dst->pp[mv] * (5 + up) / 5); u[0x66 + k] = (uint8_t)up; k++;
+  }
+  uint32_t iv = (uint32_t)inf.nicknamed << 31; int cheio = 0;
+  for (int i = 0; i < 6; i++) iv |= (sorte[2] >> 5 * i & 31) << 5 * i;
+  for (unsigned i = 0, n = evento ? 5 : 3; n; i++) { /* três no máximo, cinco no Mew e no Celebi: quais, também por sorteio */
+    int q = (int)((sorte[3 + i % 4] >> 4 * (i / 4 % 8) & 15) + i / 32) % 6;
+    if (cheio >> q & 1) continue;
+    cheio |= 1 << q; iv |= 31u << 5 * q; n--;
+  }
+  w16(u + 0x74, iv & 0xFFFF); w16(u + 0x76, iv >> 16);
+  memcpy(u + 0x78, to->name, 24);
+  u[0x92] = to->sex; u[0x93] = 1; u[0x94] = to->region; u[0x95] = to->country;
+  u[0xA2] = P[0x14]; u[0xA4] = 1; u[0xA5] = 4;
+  nome7(u + 0xB0, m + (g1 ? A_OT : B_OT), g1 ? 1 : 2);
+  u[0xCA] = P[0x14];
+  u[0xD4] = (uint8_t)(hoje.year - 2000); u[0xD5] = (uint8_t)hoje.month; u[0xD6] = (uint8_t)hoje.day;
+  w16(u + 0xDA, g1 ? 30013 : 30017); /* "the Kanto region" e "the Johto region" */
+  u[0xDC] = 4; u[0xDD] = (uint8_t)(lv | (src->group == PKN_G_C ? m[B_ORIGEM + 1] & 0x80 : 0)); /* só o Crystal guarda o sexo do treinador */
+  u[0xDF] = (uint8_t)src->version;
+  u[0xE0] = to->country; u[0xE1] = to->region; u[0xE2] = to->console; u[0xE3] = 2;
   return 0;
 }
 

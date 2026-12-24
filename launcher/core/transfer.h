@@ -35,6 +35,10 @@ typedef enum {
   PKN_WHY_MOVE,       /* sabe um golpe de HM */
   PKN_WHY_ITEM,       /* segura um item que não existe na geração seguinte */
   PKN_WHY_MAIL,       /* segura uma carta */
+  PKN_WHY_HOLDING,    /* segura um item, e o caminho não os leva nem devolve */
+  PKN_WHY_MEW,        /* só o de distribuição vai para a geração 7 */
+  PKN_WHY_CELEBI,     /* abaixo do nível 30 */
+  PKN_WHY_ODD_EGG,    /* sabe o golpe do Odd Egg do Crystal */
   PKN_WHY_PICHU       /* o de orelha espetada não sai do HeartGold e do SoulSilver */
 } PknWhy;
 

@@ -93,7 +93,7 @@ void pkn_mon_empty(PknGroup g, uint8_t *enc) {
 }
 
 /* ---- nível: a experiência que cada curva de crescimento pede */
-static long exp_do(int curva, long n) {
+long pkn_level_exp(int curva, long n) {
   long q = n * n * n;
   switch (curva) {
     case 0: return q;
@@ -104,7 +104,7 @@ static long exp_do(int curva, long n) {
     default: return 5 * q / 4;
   }
 }
-static int nivel(int curva, uint32_t xp) { int n = 1; while (n < 100 && (long)xp >= exp_do(curva, n + 1)) n++; return n; }
+int pkn_level(int curva, uint32_t xp) { int n = 1; while (n < 100 && (long)xp >= pkn_level_exp(curva, n + 1)) n++; return n; }
 
 /* o que nas gerações 3 e 4 sai do número de personalidade */
 static int genero(int proporcao, uint32_t pid) { return proporcao == 255 ? 2 : proporcao == 254 ? 1 : proporcao && (int)(pid & 255) < proporcao; }
@@ -126,7 +126,7 @@ static void info3(const uint8_t *u, const PknTables *t, PknMonInfo *o) {
   if (!(p = pkn_personal(t, o->species, 0))) return;
   o->form = forma3(o->species, pid, t); o->gender = genero(p[16], pid);
   o->ability = iv >> 31 && p[23] ? p[23] : p[22]; o->nicknamed = apelido3(u, t);
-  o->level = nivel(p[19], r32(u + 36));
+  o->level = pkn_level(p[19], r32(u + 36));
   pkn_text3(u + 8, 10, o->lang == 1, o->name, sizeof o->name);
   pkn_text3(u + 0x14, 7, o->lang == 1, o->ot, sizeof o->ot);
 }
@@ -144,7 +144,7 @@ void pkn_mon_info(const uint8_t *u, const PknTables *t, PknMonInfo *o) {
   o->ability = u[g5 ? 0x15 : 0x14]; o->nature = gen == 4 ? (int)(pid % 25) : u[g5 ? 0x41 : 0x1C];
   o->shiny = (r16(u + 0xC) ^ r16(u + 0xE) ^ (pid & 0xFFFF) ^ (pid >> 16)) < (g5 ? 8u : 16u);
   const uint8_t *p = pkn_personal(t, o->species, o->form);
-  o->level = p ? nivel(p[gen == 4 ? 0x13 : 0x15], r32(u + 0x10)) : 0;
+  o->level = p ? pkn_level(p[gen == 4 ? 0x13 : 0x15], r32(u + 0x10)) : 0;
   if (gen == 4) { pkn_text4(u + 0x48, 11, o->name, sizeof o->name); pkn_text4(u + 0x68, 8, o->ot, sizeof o->ot); return; }
   pkn_utf16_to_utf8(u + (g5 ? 0x48 : 0x40), g5 ? 11 : 13, o->name, sizeof o->name);
   pkn_utf16_to_utf8(u + (g5 ? 0x68 : 0xB0), g5 ? 8 : 13, o->ot, sizeof o->ot);
@@ -270,7 +270,7 @@ int pkn_convert_3_to_4(const uint8_t u[PKN_MON3], const PknTables *src, const Pk
   w16(q + 0x80, 55); /* "Pal Park" */
   if (dst->group != PKN_G_DP) w16(q + 0x46, 55);
   q[0x82] = u[0x44]; q[0x83] = org >> 11 & 15;
-  q[0x84] = (uint8_t)(nivel(b[19], r32(u + 36)) | (org >> 8 & 0x80));
+  q[0x84] = (uint8_t)(pkn_level(b[19], r32(u + 36)) | (org >> 8 & 0x80));
   if (dst->group == PKN_G_HGSS) q[0x86] = org >> 11 & 15;
   return 0;
 }
@@ -301,7 +301,7 @@ int pkn_convert_4_to_5(const uint8_t p[PKN_MON5], const PknTables *src, const Pk
   }
   w16(q + 0x80, (unsigned)novo);
   q[0x7B] = (uint8_t)(hoje.year - 2000); q[0x7C] = (uint8_t)hoje.month; q[0x7D] = (uint8_t)hoje.day;
-  q[0x84] = (uint8_t)((p[0x84] & 0x80) | nivel(a[19], r32(p + 0x10)));
+  q[0x84] = (uint8_t)((p[0x84] & 0x80) | pkn_level(a[19], r32(p + 0x10)));
   for (int i = 0; i < 4; i++) {
     int m = r16(p + 0x28 + 2 * i);
     if (m >= dst->nmoves) return -1;

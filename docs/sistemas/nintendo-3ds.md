@@ -276,7 +276,8 @@ os alvos N vezes maiores.
 - **Um programa por configuração:** o shader que interpreta os registradores a cada pixel serve para tudo, mas custava de 13 a 16 ms por quadro em 6x com as bordas suavizadas. Agora cada combinação de
   registradores ganha um programa próprio, com as constantes já resolvidas, compilado em outra thread (`spec_thread`, com um contexto OpenGL compartilhado); enquanto ele não fica pronto, o geral desenha, e a
   imagem é a mesma. Uma cena usa de 21 a 28 programas, de uns 30 ms cada na primeira vez; depois o cache do
-  driver, que é por executável, os devolve em menos de 1 ms. Enquanto faltam programas e a espera passa de 4 ms, o desenho cai para 4x, por cerca de um segundo.
+  driver, que é por executável, os devolve em menos de 1 ms. Enquanto faltam programas e a placa se atrasa (a espera passa de 4 ms, ou a imagem
+  já se repetiu duas vezes), o desenho cai para 4x, por cerca de um segundo.
 - **Trocar de escala não para o jogo** (24/12/2026): as imagens das duas escalas ficam prontas na placa. Antes elas eram refeitas a cada troca, e a cena da escolha do Pokémon inicial, que pede programas novos, parava até 174 ms
   à espera da placa. A espera da janela também respeita a hora do quadro (`pace_left`): se a imagem nova não chega a tempo, a anterior fica mais um quadro, e o jogo e o som seguem.
 - **Armadilhas da thread de compilação** (medidas num driver da NVIDIA): `glFinish` nela segura o driver até a placa acabar o trabalho do jogo, e o jogo para junto (por isso a marca `glFenceSync`); compilar durante
@@ -284,7 +285,9 @@ os alvos N vezes maiores.
 - **Se a máquina não dá conta,** a resolução automática desce: o limitador (`common/src/reslimit.h`, o mesmo do DS) olha a espera pela imagem **e** o que sobra do quadro. Um excesso grande vai direto para a
   resolução que cabe, em cerca de 20 quadros (4, se o quadro já passa do tempo); um pequeno desce um degrau depois de 50. Depois de dez segundos com folga ele tenta subir um degrau, e espera o dobro se não der certo. No turbo ele não age.
 - **Uma cena nova não para o jogo.** O primeiro uso do programa geral pode prender a placa por até 200 ms. Enquanto há programas por compilar a janela repete a imagem por até 20 quadros, e o jogo e o som seguem; fora
-  disso são 2, e depois a placa é esperada.
+  disso são 2, e depois a placa é esperada. O atraso que começou numa cena nova conserva os 20 até a imagem chegar, mesmo que os programas fiquem prontos antes. A regra fica em `hires.h`.
+- **Armadilha: espera zero não quer dizer placa folgada.** Num quadro que já passou da hora a janela não espera pela imagem, e a queda para 4x, que só olhava a espera, não vinha: a cena da escolha do Pokémon inicial ia
+  inteira para a placa em 12x com o programa geral, e o jogo parava de 100 a 300 ms por ela. Por isso as repetições também contam.
 - **O que não tem:** textura de cubo, sombra e procedural, e o alvo de sombra. Um desenho que os use fica com a imagem do aparelho. Nenhum dos 8 jogos os pediu nas cenas medidas.
 - **Prova:** em 1x a imagem da placa e a do motor têm de coincidir. Nos 8 jogos, no mundo, de 99,5% a 100% dos pixels diferem no máximo 2 níveis em 255; o resto são bordas de folhas recortadas por transparência. E a imagem
   do aparelho é idêntica, byte a byte, com o espelho ligado ou desligado.

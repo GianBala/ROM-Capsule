@@ -7,6 +7,7 @@
 
 #include "hires_rast.h"
 #include "nds.h"
+#include "reslimit.h"
 
 enum { TEX_BUCKETS = 1024, TEX_LIMIT = 48 << 20, MAX_S = 6, BAND = 4, NBANDS = SCREEN_H / BAND }; /* BAND: linhas do aparelho por tarefa */
 
@@ -30,8 +31,8 @@ struct Hires {
   bool aa;
   double ratio;
   int S, R, O;                    /* a resolução pedida, a dos pontos (o dobro, com aa) e a da imagem */
-  int cap, slow;                  /* o teto da automática, e há quantos quadros a espera passa do limite */
-  double wait_ms;
+  int cap;                        /* o teto da automática, que o limitador ajusta à máquina */
+  ResLimit limit;
   HrScene sc;
   bool have, pending;             /* há cena; ela ainda não foi desenhada */
   HrPlanes pl;
@@ -226,20 +227,16 @@ void hires_config(Hires *h, int res, bool aa, double ratio) {
   if (!h) return;
   if (res < 0 || res > MAX_S) res = 0;
   if (!(ratio > 0)) ratio = 1;
-  if (whole(ratio) != whole(h->ratio) || res != h->res || aa != h->aa) { h->cap = MAX_S; h->slow = 0; h->wait_ms = 0; } /* outra janela ou outro pedido: a máquina tem outra chance */
+  if (whole(ratio) != whole(h->ratio) || res != h->res || aa != h->aa) { h->cap = MAX_S; h->limit = (ResLimit){0}; } /* outra janela ou outro pedido: a máquina tem outra chance */
   h->res = res; h->aa = aa; h->ratio = ratio;
   resize(h);
 }
 
-/* A espera média acima de LIMIT_MS por quadro, por OVER quadros seguidos, tira um degrau da resolução automática. */
-void hires_waited(Hires *h, double ms) {
-  enum { LIMIT_MS = 5, OVER = 60 };
-  if (!h) return;
-  h->wait_ms += (ms - h->wait_ms) * 0.05;
-  h->slow = h->wait_ms > LIMIT_MS ? h->slow + 1 : 0;
-  if (h->slow < OVER || h->res || h->S < 2) return;
-  h->cap = h->S - 1;
-  h->slow = 0; h->wait_ms = 0;
+void hires_waited(Hires *h, double ms, double frame) {
+  if (!h || h->res) return;
+  int s = reslimit_step(&h->limit, h->S, 1, whole(h->ratio), ms, frame, 1000.0 * 355 * 6 * 263 / 33513982, 5);
+  if (s == h->S || h->S < 1) return;
+  h->cap = s;
   resize(h);
 }
 

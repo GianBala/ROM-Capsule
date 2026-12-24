@@ -396,8 +396,6 @@ M = [
  ('hires-auto-arredonda', 'src/hires.c', 'ceil(ratio - 0.01)', 'ceil(ratio)'),
  ('hires-saida-sem-divisor', 'src/hires.c', 'if (*R % o == 0 && o >= w)', 'if (o >= w)'),
  ('hires-pausa-nao-refaz', 'src/hires.c', 'if (shown) { run_final(h); h->shown = true; }', 'if (0) { }'),
- ('hires-janela-nova-sem-chance', 'src/hires.c', '{ h->cap = MAX_S; h->slow = 0; h->wait_ms = 0; }', '{ }'),
- ('hires-lenta-nao-desce', 'src/hires.c', '  h->cap = h->S - 1;\n', '  h->cap = h->S;\n'),
  ('hires-textura-velha', 'src/hires.c', 'if (t && t->sum == sum && t->pal_sum == sum_pal(n, t->pal_lo, t->pal_hi))', 'if (t)'),
  ('hires-paleta-velha', 'src/hires.c', 't->sum == sum && t->pal_sum == sum_pal(n, t->pal_lo, t->pal_hi)', 't->sum == sum'),
  ('hires-textura-cresce', 'src/hires.c', 'if (h->tex_bytes + bytes > TEX_LIMIT)', 'if (0)'),
@@ -429,4 +427,7 @@ M = [
  ('hires-janela-textura-parada', 'src/main.c', 'if (hr_serial != hires_serial(g_hires)) { SDL_UpdateTexture', 'if (0) { SDL_UpdateTexture'),
  ('hires-reiniciar-perde', 'src/main.c', '  if (hr) hires_attach(g_hires, g);\n', ''),
  ('hires-threads-ficam', 'src/main.c', '    pool_quit = true;\n    SDL_CondBroadcast(pool_work);', '    SDL_CondBroadcast(pool_work);'),
+ ('hires-janela-nova-sem-chance', 'src/hires.c', '{ h->cap = MAX_S; h->limit = (ResLimit){0}; }', '{ }'),
+ ('hires-lenta-nao-desce', 'src/hires.c', '  h->cap = s;\n', '  ;\n'),
+ ('hires-limite-da-espera', 'src/hires.c', '* 263 / 33513982, 5);', '* 263 / 33513982, 12);'),
 ]

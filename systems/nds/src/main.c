@@ -988,9 +988,9 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
 #ifdef POKE_LINKSTAT
     Uint64 wl_a = WL_NOW();
 #endif
+    Uint64 frame_t = SDL_GetPerformanceCounter();
     pool_waited = 0;
     nds_run_frame(g);
-    if (draw_now && spd == 1.0 && !g->link_waiting) hires_waited(g_hires, (double)pool_waited * 1000.0 / (double)SDL_GetPerformanceFrequency());
 #ifdef POKE_LINKSTAT
     wl_run += WL_NOW() - wl_a; wl_fr += WL_NOW() - wl_a;
 #endif
@@ -1032,6 +1032,8 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
         hud_draw(ren, &menu, hud, ww, wh);
       }
       link_overlay(win, ren, &menu, menu_ok, &g->link, ww, wh, cfg.lang);
+      double ms = 1000.0 / (double)SDL_GetPerformanceFrequency();
+      if (draw_now && spd == 1.0) hires_waited(g_hires, (double)pool_waited * ms, (double)(SDL_GetPerformanceCounter() - frame_t) * ms);
       SDL_RenderPresent(ren);
     }
 #ifdef POKE_LINKSTAT

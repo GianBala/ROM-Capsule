@@ -24,8 +24,8 @@ int hires_scale(const Hires *h);              /* pixels desenhados por pixel do 
 /* A imagem da tela do motor A (a do 3D), ARGB, *w x *h; NULL quando o quadro não tem 3D na tela: aí vale a do aparelho */
 const uint32_t *hires_image(const Hires *h, int *w, int *hh);
 unsigned hires_serial(const Hires *h);        /* muda a cada imagem nova */
-/* Quanto o jogo esperou pela imagem neste quadro (ms): uma máquina que não dá conta da resolução automática desce um degrau */
-void hires_waited(Hires *h, double ms);
+/* Depois de cada quadro apresentado em velocidade normal: quanto o jogo esperou pela imagem e quanto o quadro levou ao todo, em ms. É por aqui que a resolução automática se ajusta à máquina (reslimit.h). */
+void hires_waited(Hires *h, double ms, double frame);
 
 /* ---- chamadas do motor ---- */
 bool hires_has_scene(const Hires *h);

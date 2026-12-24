@@ -3002,20 +3002,29 @@ static void hires_flow_tests(void) {
 
   /* a máquina que não acompanha */
   hires_config(h, 0, true, 3);
-  for (int i = 0; i < 400; i++) hires_waited(h, 3);
+  for (int i = 0; i < 400; i++) hires_waited(h, 3, 12);
   CHECK(hires_scale(h) == 6, "3 ms de espera por quadro cabem");
-  for (int i = 0; i < 40; i++) hires_waited(h, i % 10 ? 1 : 30);
+  for (int i = 0; i < 40; i++) hires_waited(h, i % 10 ? 1 : 30, i % 10 ? 10 : 39);
   CHECK(hires_scale(h) == 6, "...um engasgo de vez em quando também");
-  for (int i = 0; i < 120; i++) hires_waited(h, 9);
-  CHECK(hires_scale(h) == 4, "9 ms seguidos tiram um degrau da automática");
+  for (int i = 0; i < 49; i++) hires_waited(h, 9, 18);
+  CHECK(hires_scale(h) == 6, "9 ms ainda não");
+  hires_waited(h, 9, 18);
+  CHECK(hires_scale(h) == 4, "...mas 50 quadros assim tiram um degrau da automática");
   hires_config(h, 0, true, 3);
   CHECK(hires_scale(h) == 4, "...que fica assim enquanto a janela for a mesma");
-  for (int i = 0; i < 2000; i++) hires_waited(h, 9);
+  for (int i = 0; i < 2000; i++) hires_waited(h, 9, 18);
   CHECK(hires_scale(h) == 2, "...e desce no máximo até 1x");
   hires_config(h, 0, true, 2);
   CHECK(hires_scale(h) == 4, "outra janela: outra chance");
+  for (int i = 0; i < 50; i++) hires_waited(h, 8, 11);
+  CHECK(hires_scale(h) == 2, "8 ms são demais mesmo com o jogo leve");
+  hires_config(h, 0, true, 6);
+  for (int i = 0; i < 20; i++) hires_waited(h, 40, 50);
+  CHECK(hires_scale(h) == 6, "muito acima do que cabe: em 20 quadros vai direto de 6x a 3x");
+  for (int i = 0; i < 600; i++) hires_waited(h, 0, 9);
+  CHECK(hires_scale(h) == 8, "...e com folga por dez segundos volta a subir");
   hires_config(h, 3, true, 3);
-  for (int i = 0; i < 400; i++) hires_waited(h, 20);
+  for (int i = 0; i < 400; i++) hires_waited(h, 20, 30);
   CHECK(hires_scale(h) == 6, "a resolução escolhida no menu não desce sozinha");
   hr_end(h);
 
@@ -3079,7 +3088,7 @@ static void hires_flow_tests(void) {
   }
   hr_end(h);
   CHECK(!g_job.fn, "e, ao ser desligada, espera o desenho que estiver correndo");
-  hires_config(NULL, 0, true, 1); hires_waited(NULL, 1); hires_free(NULL); hires_attach(NULL, &G); hires_set_pool(NULL, NULL, NULL);
+  hires_config(NULL, 0, true, 1); hires_waited(NULL, 1, 1); hires_free(NULL); hires_attach(NULL, &G); hires_set_pool(NULL, NULL, NULL);
   CHECK(!hires_scale(NULL) && !hires_serial(NULL) && !hires_image(NULL, &w, &hh) && !G.hr, "sem ela (falta de memória), as chamadas não fazem nada");
 
   /* o conjunto de instruções não muda a imagem: triângulos ao acaso, com tudo ligado */

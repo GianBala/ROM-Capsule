@@ -14,6 +14,7 @@
 #include "pace.h"
 #include "resample.h"
 #include "sessionlog.h"
+#include "reslimit.h"
 #include "settings.h"
 #include "app_version.h"
 #include "view.h"
@@ -1571,12 +1572,52 @@ static void test_pump(void) {
 }
 #endif
 
+/* o limitador da resolução automática (reslimit.h) */
+static int limit_run(ResLimit *l, int s, int lo, int top, int frames, double spent, double rest) {
+  while (frames--) s = reslimit_step(l, s, lo, top, spent, spent + rest, 16.7, 4);
+  return s;
+}
+static void test_reslimit(void) {
+  ResLimit l = {0};
+  CHECK(limit_run(&l, 8, 2, 8, 5000, 3, 9) == 8, "3 ms de espera com o jogo em 9 cabem");
+  l = (ResLimit){0};
+  CHECK(limit_run(&l, 8, 2, 8, 49, 3, 13) == 8 && limit_run(&l, 8, 2, 8, 1, 3, 13) == 7, "a mesma espera com o jogo em 13 não cabe no quadro: um degrau, depois de 50 quadros");
+  l = (ResLimit){0};
+  CHECK(limit_run(&l, 12, 2, 12, 19, 15, 12) == 12 && limit_run(&l, 12, 2, 12, 1, 15, 12) == 9, "15 ms de espera: em 20 quadros, direto para a resolução que cabe");
+  l = (ResLimit){0};
+  CHECK(limit_run(&l, 12, 2, 12, 20, 4000, 10) == 2, "uma placa muito lenta desce tudo de uma vez, e não passa do mínimo");
+  CHECK(limit_run(&l, 2, 2, 12, 500, 400, 10) == 2 && limit_run(&l, 1, 2, 12, 500, 400, 10) == 1, "...nem depois, nem sobe até ele");
+  l = (ResLimit){0};
+  int s = 8;
+  for (int i = 0; i < 3000; i++) s = reslimit_step(&l, s, 2, 8, i % 10 == 3 ? 200 : 1, i % 10 == 3 ? 210 : 10, 16.7, 4);
+  CHECK(s == 8, "um engasgo por bloco não conta");
+  l = (ResLimit){0};
+  s = 8;
+  for (int i = 0; i < 3000; i++) s = reslimit_step(&l, s, 2, 8, 3, i % 10 == 3 ? 300 : 12, 16.7, 4);
+  CHECK(s == 8, "...nem no resto do quadro");
+  l = (ResLimit){0};
+  s = 8;
+  for (int i = 0; i < 300; i++) s = reslimit_step(&l, s, 2, 8, i / 10 % 5 == 4 ? 1 : 3, i / 10 % 5 == 4 ? 14 : 16, 16.7, 4);
+  CHECK(s == 8, "pouco acima, mas com alívio a cada cinco blocos: fica");
+  /* a volta */
+  l = (ResLimit){0};
+  CHECK(limit_run(&l, 4, 2, 6, 599, 0.5, 9) == 4 && limit_run(&l, 4, 2, 6, 1, 0.5, 9) == 5, "dez segundos de folga sobem um degrau");
+  CHECK(limit_run(&l, 5, 2, 6, 5000, 0.5, 9) == 6, "...até a resolução pedida, e não além");
+  l = (ResLimit){0};
+  CHECK(limit_run(&l, 4, 2, 6, 5000, 2, 9) == 4, "2 ms não são folga: subir passaria do limite");
+  l = (ResLimit){0};
+  CHECK(limit_run(&l, 4, 2, 6, 600, 0, 9) == 5 && limit_run(&l, 5, 2, 6, 50, 6, 9) == 4, "a subida que não se sustenta volta atrás");
+  CHECK(limit_run(&l, 4, 2, 6, 1199, 0, 9) == 4 && limit_run(&l, 4, 2, 6, 1, 0, 9) == 5, "...e a tentativa seguinte espera o dobro");
+  CHECK(limit_run(&l, 5, 2, 6, 800, 2, 9) == 5 && limit_run(&l, 5, 2, 6, 50, 6, 9) == 4 && l.hold == 2 * RESLIMIT_HOLD, "a que durou não conta como tentativa perdida");
+}
+
 int main(int argc, char **argv) {
   (void)argc; (void)argv;
   SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
   SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
   snprintf(CFG, sizeof CFG, PN_TMP GAME_BIN "_frontend_test_%d.cfg", (int)getpid());
   if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_AUDIO)) { printf("SDL_Init: %s\n", SDL_GetError()); return 2; }
+  test_reslimit();
   test_scale();
   test_fit();
 #if HAS_SCREENS

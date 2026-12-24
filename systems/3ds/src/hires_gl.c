@@ -215,6 +215,7 @@ enum { SPEC_CAP = 1024 };
 #define COARSE_S 4
 #define LIMIT_MS 4.0 /* a espera pela imagem que cabe num quadro */
 #define LATE_MS 5.0 /* quanto um quadro espera pela imagem antes de repetir a anterior; mais que o limite de hires_paced, para o limitador enxergar o atraso */
+enum { LATE_MAX = 2, LATE_NEW = 20, STEADY = 15 }; /* quantos quadros seguidos a janela repete a imagem: sempre e com programas por compilar; e em quantos sem nenhum a cena deixa de ser nova */
 
 static struct {
   bool on, current;
@@ -721,7 +722,7 @@ void hires_paced(double frame) {
   if (H.pending && ms > LIMIT_MS) H.coarse = true;
   H.pending = 0;
   if (H.coarse) {
-    if (H.steady >= 15) { H.coarse = false; H.limit = (ResLimit){0}; }
+    if (H.steady >= STEADY) { H.coarse = false; H.limit = (ResLimit){0}; }
     return; /* a resolução de antes volta no próximo quadro */
   }
   if (!H.automatic) return;
@@ -976,11 +977,11 @@ int hires_screen(N3DS *n, int screen, int w, int h, uint32_t *out, bool must) {
     s->sw = w; s->sh = h; s->row = row; s->cols = cols;
     screen_pass(s);
   }
-  /* uma cena nova ainda usa o programa geral, várias vezes mais pesado: por um ou dois quadros a janela repete a imagem em vez de o jogo parar (e o som falhar). Sempre atrasada, a placa é esperada, e
-   * aí é a resolução que tem de descer (hires_paced) */
+  /* uma cena nova ainda usa o programa geral, várias vezes mais pesado, e o primeiro uso dele prende a placa por até 200 ms: por até LATE_NEW quadros a janela repete a imagem em vez de o jogo parar (e
+   * o som falhar). Fora disso são LATE_MAX: sempre atrasada, a placa é esperada, e aí é a resolução que tem de descer (hires_paced) */
   uint64_t t0 = SDL_GetPerformanceCounter();
   double left = H.wait < LATE_MS ? LATE_MS - H.wait : 0;
-  bool late = !must && H.late[screen] < 2 && pClientWaitSync(s->fence, GL_SYNC_FLUSH_COMMANDS_BIT, (GLuint64)(left * 1e6)) == GL_TIMEOUT_EXPIRED;
+  bool late = !must && H.late[screen] < (H.pending || H.steady < STEADY ? LATE_NEW : LATE_MAX) && pClientWaitSync(s->fence, GL_SYNC_FLUSH_COMMANDS_BIT, (GLuint64)(left * 1e6)) == GL_TIMEOUT_EXPIRED;
   pBindBuffer(GL_PIXEL_PACK_BUFFER, s->pbo);
   const void *px = late ? NULL : pMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, s->pbo_n, GL_MAP_READ_BIT);
   H.wait += (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();

@@ -28,7 +28,28 @@ O launcher é o programa com janela que transforma a sua ROM num executável ind
    - **Enviar pelo Poké Transfer:** primeiro, no jogo de geração 5 (Black, White, Black 2 ou White 2), abra o menu (Esc), ligue o "Sem fio local" e fale com o cientista no Laboratório do Poké Transfer até a tela do Download Play. Depois clique no botão: o launcher abre o jogo de geração 4 com `--perfil N --link --receber-download` (o perfil escolhido, o sem fio local ligado); em vez de rodar o jogo, ele baixa o programa que o jogo de geração 5 distribui (no Download Play é ele quem *recebe* o programa, daí o nome do argumento) e o roda com o seu save: você escolhe os Pokémon e **os capturados saem do save do jogo de geração 4**. Os dois jogos podem estar no perfil 1 (o receptor procura o ponto de encontro da geração 5 sozinho e tem endereço próprio).
    - **Jogar em grupo (2 a 4 janelas):** nos jogos de DS (gerações 4 e 5) a seção **Jogar em grupo** monta as janelas: a **janela 1** é o jogo da página, no perfil escolhido nas abas de baixo, e cada uma das **janelas 2 a 4** é um jogo da mesma geração com build pronta **e o perfil dele** (uma lista de jogos e as abas 1 a 4). **O mesmo jogo pode entrar de novo, em outro perfil** (por exemplo, Platinum no perfil 1 e Platinum no perfil 2): a aba de um perfil que já está no grupo, ou aberto agora em outra janela, fica apagada (com uma dica), e o ponto verde marca o perfil que tem save. As janelas abrem **lado a lado na tela, em simetria** (o launcher passa `--grupo I/N` a cada uma: grade que deixa as janelas maiores, tamanho intermediário com folga em volta, proporção exata do jogo e sem faixa preta). O botão **Jogar em grupo** (e, ao lado do Jogar, **Em grupo · N janelas**) abre as janelas com o sem fio local ligado (`--link`); elas se acham sozinhas, em qualquer ordem (o grupo de até 4 janelas está em [conexao-entre-janelas.md](conexao-entre-janelas.md#até-4-janelas-nintendo-ds)). Antes de abrir qualquer janela o launcher confere se todos têm build pronta, se nenhum perfil já está aberto e se duas janelas não abririam o mesmo perfil do mesmo jogo; a nota diz quantas janelas vão abrir e **avisa quando o PC tem menos núcleos que o dobro das janelas** (o grupo anda na velocidade da mais lenta). Abrir o grupo não muda o perfil escolhido de cada jogo. A escolha fica no `launcher.ini` (`grupo_1` a `grupo_3` e `grupo_N_perfil`). Cuidado com treinadores iguais: dois perfis de um mesmo jogo que são cópias do mesmo save funcionam na Union Room, nos concursos, no Poffin e nas trocas, mas a Funfest Mission (Black 2 e White 2) conta cópias do mesmo treinador como um participante só.
 
-Atalhos do teclado: Ctrl+O escolhe a ROM, Ctrl+B cria a build, Ctrl+F busca, Tab e setas navegam, Esc fecha. O menu (canto superior direito)
+### A aba Transferir
+
+Leva Pokémon dos jogos de DS da geração 5 (Black, White, Black 2 e White 2) para os oito de 3DS, no papel que era do Poké Transporter e do Pokémon Bank. As duas builds precisam existir, e os dois jogos precisam estar fechados.
+
+1. Escolha o jogo e o perfil de cada lado: o DS à esquerda, o 3DS à direita. As caixas aparecem como no PC do jogo, com os ícones lidos da sua ROM.
+2. Arraste de uma caixa para a outra. Clicar em vários os escolhe para irem juntos; "Escolher a caixa toda" escolhe quem pode ir; o botão do meio leva os escolhidos para as vagas livres. Segurar o arrasto sobre a seta vira a caixa.
+   Quem está separado aparece como "indo" de um lado e "novo" do outro, e **nada é gravado ainda**: dá para rearrumar, arrastar de volta ou usar "Devolver tudo". Pelo teclado: setas, Enter para escolher, Delete para devolver.
+3. **Transferir…** mostra quem vai e o que volta para a mochila, e pede a confirmação. **É só de ida**, como era no aparelho.
+
+O cartão do meio diz o que muda em cada um. As regras são as do original, menos o minijogo, o limite de seis por vez e a espera:
+
+- não vão ovos nem o Kyurem fundido (Black ou White Kyurem); Pokémon com golpe de HM vão;
+- o item que o Pokémon segura volta para a mochila do jogo de DS; se ela está cheia, ele não vai (o item nunca é apagado);
+- o jogo de 3DS precisa já ter recebido a Pokédex.
+
+**O que protege os saves.** Os dois ficam travados durante a gravação, e antes de tudo cada um é copiado ao lado, com a data no nome e o final `.bak` (as cópias ficam; apague-as quando quiser). O do 3DS é gravado e relido primeiro, e só depois
+o do DS muda. Se o computador cair no meio, o pior caso é o Pokémon ficar nos dois jogos, nunca em nenhum. Se um dos saves mudar por fora enquanto a aba está aberta, ela o relê e desfaz a lista.
+
+Os jogos e perfis escolhidos ficam no `launcher.ini` (`transferir_de`, `transferir_para` e os `_perfil`). Como a conversão foi provada está em
+[levantamento-conexao-3ds-2026-12-24.md](levantamento-conexao-3ds-2026-12-24.md#34-conversão-provada-fase-1-24122026).
+
+Atalhos do teclado: Ctrl+1 e Ctrl+2 trocam de aba; na aba Jogos, Ctrl+O escolhe a ROM, Ctrl+B cria a build, Ctrl+F busca, Tab e setas navegam, Esc fecha. O menu (canto superior direito)
 tem o idioma (inglês ou português do Brasil), a opção de minimizar o launcher enquanto o jogo roda e o acesso ao `launcher.ini`. **Sobre** (rodapé)
 mostra a versão e, em "Ver os textos das licenças", a licença do projeto (GPL-3.0 ou posterior) e os avisos dos componentes de terceiros que o programa leva dentro
 (o mesmo texto de [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md), embutido no executável para o arquivo único continuar completo). O Sobre traz também o aviso legal: o projeto é independente, *Pokémon* e os nomes dos jogos são marcas dos seus donos, e o executável que o launcher monta leva a sua ROM dentro, então é para uso seu e não se compartilha.
@@ -63,9 +84,9 @@ chama. A ferramenta `pkn-pack` (`make -C launcher all`) faz o mesmo na linha de 
 make -j6 stubs-windows        # (ou stubs-linux) os motores dos 28 jogos
 make launcher-windows         # build/launcher/RomCapsuleLauncher.exe
 make launcher-appimage        # no contêiner de launcher/docker
-make launcher-test            # o núcleo
-make launcher-ui-test         # a interface sem janela, com ROMs sintéticas (inclusive de DS) e entrada sintética: 252 verificações no Windows, entre elas o passo 4
-make launcher-ui-shots        # as capturas de cada estado (PKN_SHOTS_LANG=en para inglês)
+make launcher-test            # o núcleo, com a transferência em ROMs e saves sintéticos (queda em cada passo da gravação, saves danificados)
+make launcher-ui-test         # a interface sem janela, com ROMs sintéticas (inclusive de DS) e entrada sintética: 318 verificações no Windows, entre elas o passo 4 e a aba Transferir (os jogos dela são montados por `pkm_test --montar`)
+make launcher-ui-shots        # as capturas de cada estado (PKN_SHOTS_LANG=en para inglês; PKN_TRANSF_REAL=<pasta com lista.txt> fotografa a aba Transferir com cópias de verdade)
 ```
 
 A versão vem do arquivo `VERSION` da raiz, que o launcher (janela "Sobre" e recursos do `.exe`) e os motores (menu do jogo e log da sessão)

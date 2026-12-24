@@ -1,0 +1,318 @@
+# Levantamento: mecânicas online e multijogador dos jogos de 3DS (24/12/2026)
+
+Pesquisa pedida pelo usuário para que os oito jogos de 3DS tenham, como os dos outros consoles, tudo o que se joga com outra pessoa: da passagem de um Pokémon do DS
+para o 3DS às trocas e batalhas dentro do 3DS. **Nada daqui foi implementado no motor nem no launcher**; só a prova da escrita no save (seção 3.2) foi feita. As decisões que faltam estão na [seção 8](#8-decisões-do-usuário).
+
+Fontes: **[M]** medido ou lido nos jogos (código, módulos, textos em inglês e execução do nosso motor em cópias de saves), **[N]** manual eletrônico oficial da Nintendo,
+**[D]** outra documentação pública, **[L]** lido no código do Azahar (só referência, nada copiado), **[R]** nosso repositório, **[H]** hipótese a verificar.
+
+## 1. Resumo
+
+- **O caminho principal é o sem fio local (`nwm::UDS`).** Ele leva troca, batalha (também Multi e Battle Royal, de 4), O-Power, Contest em grupo, Festival Plaza e missões.
+- **Os jogos já procuram vizinhos sozinhos.** Com um save carregado, X, Alpha Sapphire, Sun e Ultra Sun abrem e fecham uma rede local e escutam as dos outros o tempo todo,
+  sem ninguém pedir [M]. O nosso motor responde "sucesso" sem dados; falta existir alguém do outro lado.
+- **Deve ser mais simples que no DS.** Lá foi preciso emular o chip de Wi-Fi com passos travados. No 3DS o jogo pede ao sistema para enviar e receber pacotes prontos [L], e as janelas
+  talvez não precisem andar travadas [H].
+- **O DS → 3DS nunca foi uma conexão direta.** É o Poké Transporter mais o Pokémon Bank, dois aplicativos que dependem de servidor. O serviço do Bank **fecha em 25/02/2027** [D].
+  A proposta é uma transferência própria, local, com as mesmas regras.
+- **O que só existia pela internet** (GTS, Wonder Trade, Battle Spot, Global Link) pede um servidor local nosso. É a parte mais cara e com mais incerteza; fica por último e com decisão à parte.
+
+## 2. O que existe em cada jogo
+
+"Entre janelas" diz se dá para fazer com os nossos jogos abertos no mesmo PC, e em que fase da [seção 6](#6-ordem-proposta).
+
+### 2.1 Geração 6: X, Y, Omega Ruby e Alpha Sapphire
+
+Quase tudo sai do PSS (Player Search System), na tela de baixo. Até 4 aparelhos; os quatro jogos aparecem uns para os outros [N].
+
+| Mecânica | Jogos | Meio | Pessoas | Entre janelas |
+| --- | --- | --- | --- | --- |
+| Lista do PSS: Friends, Acquaintances e Passersby | todos | local ou internet [N] | até 100 ícones | sim, F1 |
+| Link Trade | todos | infravermelho, local ou internet [N] | 2 | sim, F2 (local) e F4 (infravermelho) |
+| Link Battle Single, Double, Triple e Rotation, com e sem regras | todos | infravermelho, local ou internet [N] | 2 | sim, F2 e F4 |
+| Link Battle Multi | todos | os mesmos [M] | 4 | sim, F3 |
+| O-Power: dar e receber | todos | local ou internet [N] | 2 | sim, F2 |
+| Shout-Out, perfil, favoritos, "Nice!" | todos | local ou internet [N] | todos à vista | sim, F2 |
+| Game Chat (voz, só entre Friends) | todos | local ou internet [N] | 2 | pede microfone; decisão D6 |
+| Trainer PR Video | X e Y no manual [N]; textos também no ORAS [M] | local ou internet | 2 | sim, F2 |
+| Battle Maison com um amigo | X e Y | texto do jogo: "team up with friends" [M] | 2 | F3; falta ver se é a pessoa ou só a equipe dela [H] |
+| Battle Institute em dupla, com Friend ou Acquaintance | ORAS | idem [M] | 2 | F3, mesma dúvida [H] |
+| Contest Spectacular em grupo | ORAS | só local [N] | até 4 | sim, F3 |
+| Pokémon de jogos vizinhos no Pokémon-Amie | X, Y (texto [M]) | a confirmar [H] | todos à vista | F2 |
+| Friend Safari | X e Y | lista de amigos do console [D] | um safári por amigo | sim, F5 |
+| Holo Caster: dados de quem passou por perto | X e Y | StreetPass [N] | sem limite prático | sim, F5 |
+| BuzzNav, Secret Bases e Mirage spots de outros jogadores | ORAS | StreetPass, PSS local ou internet [N] | sem limite prático | sim, F2 (PSS) e F5 (StreetPass) |
+| Secret Base por QR Code | ORAS | câmera [N] | 1 | sim, F5, com imagem no lugar da câmera |
+| Mystery Gift | todos | local, internet, infravermelho e código [M] | 1 | F5 (local); depende do arquivo do presente |
+| Pokémon Link: presentes do Bank | todos | programa do próprio console [M] | 1 | possível porta da F6 (seção 3.2) |
+| GTS, Wonder Trade | todos | só internet [N] | 2 | só com servidor local, F7 |
+| Battle Spot (Free, Rating, Online Competition) | todos | só internet; Rating e Competition pediam o Global Link [N] | 2 | Free: F7; o resto, ver a seção 5 |
+| Vs. Recorder: enviar e procurar vídeos | todos | só internet [N] | 1 | F7 |
+| Game Sync e Global Link | todos | site e servidor próprios [N] | 1 | não proposto |
+| Holo Caster por SpotPass; demonstração do Battle Test | X e Y; todos | internet [N][M] | 1 | não proposto |
+
+### 2.2 Geração 7: Sun, Moon, Ultra Sun e Ultra Moon
+
+| Mecânica | Jogos | Meio | Pessoas | Entre janelas |
+| --- | --- | --- | --- | --- |
+| Quick Link: troca ou batalha rápida com quem está perto | todos | só local [N] | 2 | sim, F2 |
+| Festival Plaza: visitantes, Guests, VIP e Friends | todos | local ou internet [N] | até 4 no local | sim, F2 |
+| Link Trade | todos | local ou internet [M] | 2 | sim, F2 |
+| Link Battle Single e Double | todos | local ou internet [M] | 2 | sim, F2 |
+| Link Battle Multi e Battle Royal | todos | local ou internet [M] | 4 | sim, F3 |
+| Missões da Festival Plaza: organizar ou entrar | todos | local ou internet [M] | até 4 no local [N] | sim, F3 |
+| Battle Agency com Pokémon dos visitantes | US e UM | usa quem está na praça [M] | 1, com dados de 2 | sim, F3 |
+| Battle Tree em dupla com outro jogador | todos | "communicate with another player" [M] | 2 | sim, F3 |
+| Mystery Gift | todos | local, internet, infravermelho e código [M] | 1 | F5 (local); depende do arquivo |
+| Digital Player ID e regras de competição por infravermelho | todos | infravermelho [M] | 1 | F4, só se houver quem envie [H] |
+| QR Scanner e Island Scan | todos | câmera [N] | 1 | sim, F5, com imagem |
+| GTS, Wonder Trade, Battle Spot, vídeos de batalha | todos | só internet [M] | 2 | F7 |
+| Global Missions, Game Sync, times alugados por QR, Rating e competições | todos | Global Link, fechado em 24/02/2020 [D] | 1 | não proposto |
+
+- **O código principal da geração 7 não cita o StreetPass (`cecd:`), e nenhum módulo examinado (Sun e Ultra Sun) cita** [M]; por isso ela não aparece na F5 do StreetPass.
+- O Download Play (`dlp:`) está declarado pelos oito jogos, mas não aparece no código principal de nenhum nem nos módulos examinados [M]. Não há sinal de que seja preciso.
+
+### 2.3 Quem conversa com quem
+
+| Par | Troca e batalha |
+| --- | --- |
+| X, Y ↔ Omega Ruby, Alpha Sapphire | sim [N], menos com itens, Mega Evolutions e golpes que o X e o Y não conhecem [D] |
+| Sun, Moon ↔ Ultra Sun, Ultra Moon | sim, menos com o que só existe nos Ultra [D] |
+| geração 6 ↔ geração 7 | **não** existe: o manual do Sun diz que ele não troca nem batalha com jogos anteriores [N]; só pelo Bank |
+| DS ↔ 3DS | **não** existe direto; só pelo Transporter e pelo Bank, em uma direção |
+
+No launcher isso dá dois grupos novos, como `nds4` e `nds5`: `3ds6` e `3ds7`.
+
+## 3. Do DS para o 3DS
+
+### 3.1 Como era no aparelho
+
+1. O **Poké Transporter** lê a **BOX 1** de um Black, White, Black 2 ou White 2, na entrada de cartuchos, e envia os Pokémon pela internet para o Transport Box do Bank [N].
+2. O **Pokémon Bank** (100 caixas, serviço pago) passa os Pokémon para o X, o Y, o Omega Ruby ou o Alpha Sapphire [N] e, depois de uma atualização, para a geração 7 [N].
+
+Regras confirmadas: só ida, e os Pokémon somem do jogo de DS [N]; não passam ovos, Black Kyurem e White Kyurem; o item segurado volta para a mochila; golpes HM podem ir [D].
+O Transporter também lê os jogos de geração 1 e 2 do **Virtual Console**, com regras próprias: Hidden Ability, Nature pela experiência, três IVs no máximo [D].
+
+**Não havia um método direto, como o Pal Park (3 → 4) e o Poké Transfer (4 → 5).** Os textos do X, ORAS, Sun e Ultra Sun não têm tela para ligar um jogo de DS [M], o Sun diz que não troca
+com jogos anteriores [N] e o Transporter diz que não se comunica direto com o X, o Y nem outro Pokémon [N].
+
+A cadeia que já temos (GBA → DS pelo Pal Park, geração 4 → 5 pelo Poké Transfer) ganharia o último elo: **um Pokémon do Ruby chegaria ao Ultra Moon**.
+
+### 3.2 Os caminhos possíveis
+
+| | A. Transferência própria (**recomendada**) | B. Rodar o Transporter e o Bank de verdade |
+| --- | --- | --- |
+| O que é | tela no launcher: escolhe o save de geração 5, mostra a BOX 1, escolhe o destino e a caixa; converte e grava | os dois aplicativos no nosso motor, com um servidor do Bank escrito por nós |
+| Do que depende | das regras de conversão, que precisam de fonte campo a campo | de cópias dos dois aplicativos, tiradas de um 3DS que já os tenha: não estão na pasta de jogos [M], e a loja fechou para novas aquisições em 2023 [D] |
+| Rede | nenhuma | servidor local que imita o da Nintendo, inclusive a conta |
+| Fidelidade | o resultado, não as telas | telas e resultado, se o servidor for fiel |
+| Risco | escrever no save do 3DS | grande e com muito desconhecido |
+
+Pontos a resolver na opção A, antes de qualquer tela:
+
+- **Regras de conversão** (identidade, brilho, habilidade, bola, origem, fitas): é o que falta (abaixo).
+- **Conferência do save de geração 7:** resolvida em 24/12/2026 (ver a prova da escrita, abaixo).
+- **Segurança:** cópia automática dos dois saves e gravação "tudo ou nada". O Pokémon só sai do DS depois de o destino ser relido e conferido.
+
+**Uma porta que já existe na geração 6: o Pokémon Link.** No menu do título, o X, o Y e o ORAS recebem Pokémon e itens de "programas para baixar do 3DS", direto nas caixas; o jogo pede seis vagas [M].
+Servia para presentes do Bank, como o Celebi [D], não para os Pokémon do jogador. Se der para entregar por ali os convertidos, o próprio jogo os recebe e salva, sem mexermos nas caixas [H];
+a verificar na F0: de onde ele lê, quantos aceita e se mantém o treinador original. Não aparece nos textos da geração 7 [M].
+
+**Desenho aprovado pelo usuário (24/12/2026):** opção A, numa tela do launcher com duas caixas lado a lado (DS à esquerda, 3DS à direita), arrastando de uma para a outra. Só do DS para o 3DS,
+sem editar nada, com os dois jogos fechados. **Todas as caixas** do jogo de DS ficam liberadas, não só a BOX 1. Nada é gravado antes do botão "Transferir". O Pokémon Link vira o plano B.
+
+**Prova da escrita no save: passou nas duas gerações [M].** Em cópias de saves, um Pokémon da equipe foi copiado para a primeira vaga das caixas, e o jogo foi aberto:
+
+| Save | Y e Omega Ruby | Sun e Ultra Sun |
+| --- | --- | --- |
+| original | abre | abre |
+| caixa alterada, sem refazer a soma | "The saved game data is corrupted" | idem |
+| caixa alterada, soma refeita | **abre** | recusado: há uma assinatura além da soma |
+| soma e assinatura refeitas | (não tem assinatura) | **abre** |
+
+- O arquivo `main` termina com uma tabela de blocos (tamanho, número e soma). A soma é um CRC-16 com valor inicial FFFF: polinômio 1021 na geração 6 (todos os blocos dos 5 saves conferidos batem);
+  A001 refletido, com o resultado invertido, na geração 7 (todos os blocos batem; o 36, que guarda a assinatura, é somado com ela em zero).
+- As caixas têm 30 vagas de 232 bytes. Bloco 53 no X e Y (31 caixas), 56 no ORAS (31) e 14 na geração 7 (32).
+- A assinatura da geração 7 tem 128 bytes: o SHA-256 da tabela e um bloco cifrado (AES-128 e RSA de 768 bits). O método foi lido **no código do próprio jogo**, que assina ao salvar, e
+  a nossa versão refaz **byte a byte** as assinaturas de quatro saves gravados pelo Sun, Moon, Ultra Sun e Ultra Moon. A chave está na ROM do usuário; o launcher deve lê-la de lá, sem guardá-la no repositório.
+- **Ida e volta:** nos quatro jogos, depois de abrir o save alterado e salvar pelo menu, o Pokémon continua na vaga, as somas batem e a assinatura que o jogo gravou é igual à nossa.
+- **O lado do DS também foi lido [M]:** em cópias dos saves do usuário (Black, White, Black 2 e White 2), as 24 caixas começam em 0x400, uma a cada 0x1000 bytes, com 30 vagas de 136 bytes.
+  Todas as vagas decifram, sem nenhuma ilegível (696 Pokémon num só save), e a soma da caixa 1 (CRC-16, polinômio 1021) está em 0x13F2.
+- **Pokémon convertido, na tela do PC e em batalha:** visto depois, nas duas gerações (ver 3.4).
+
+**O que falta: as regras de conversão.** As páginas que as documentam (Project Pokémon e Bulbapedia) recusam leitura automática. Do que a busca mostrou [D]: a constante de cifra recebe o valor de
+personalidade antigo; esse valor muda um bit em alguns casos, para o Pokémon não virar brilhante; a habilidade fica presa à vaga que tinha; o local de encontro é mantido; as fitas de Contest e de Tower
+viram uma fita de lembrança cada. Falta o detalhe de cada campo (fitas, felicidade, memórias, treinador atual).
+
+**Como a assinatura da geração 7 é montada**, lido no código do Sun e conferido contra os quatro saves:
+
+1. `corpo` = SHA-256 da tabela de blocos (a partir de 0x6BC00, 0x140 bytes, no Sun e Moon; de 0x6CA00, 0x150 bytes, nos Ultra).
+2. `texto` = 88 zeros + os 8 primeiros bytes do SHA-1 de (`corpo` + 88 zeros).
+3. Chave AES-128 = os 16 primeiros bytes do SHA-1 de (chave pública em DER, 126 bytes + `corpo`). A chave pública é a que faz par com a única chave privada RSA de 768 bits da ROM.
+4. Cifra dos 6 blocos em três passos: CBC com vetor zero; XOR de todos com `S`, o dobro em GF(2^128) (constante 0x87) do XOR entre o primeiro e o último; e, do último para o primeiro, cifra de cada um,
+   XOR com o bloco seguinte de antes dessa cifra (zero no último).
+5. Zera o bit mais alto do resultado e aplica o RSA com a chave privada. `corpo` + esses 96 bytes são a assinatura, gravada em 0x100 do bloco 36.
+
+### 3.3 O prazo
+
+O anúncio de 13/08/2026 dá **25/02/2027, 19 h do Pacífico** (26/02, 0 h em Brasília) como fim do Bank; as notícias divergem se o Transporter para no mesmo instante [D]. **Se você tem um 3DS com o Bank
+instalado**, vale fazer antes disso algumas transferências de teste e guardar os saves de antes e depois. É a única prova de que a nossa conversão dá o mesmo resultado; depois da data, ela
+não pode mais ser obtida.
+
+### 3.4 Conversão provada (fase 1, 24/12/2026)
+
+Protótipo fora do repositório, em cópias de saves. Dezoito Pokémon vindos de saves de geração 5 (origens Sapphire, Emerald, FireRed, HeartGold, SoulSilver, Platinum, Colosseum/XD, Black e Black 2) foram
+convertidos e postos na equipe e na caixa 1 de um Y, Omega Ruby, Sun e Ultra Sun.
+
+| O que foi visto | Geração 6 | Geração 7 |
+| --- | --- | --- |
+| o jogo abre o save | Y e Omega Ruby [M] | Sun e Ultra Sun [M] |
+| tela de resumo: nome, golpes, habilidade, atributos, brilho, Pokérus, marcas, fitas e texto de origem | Y [M] | Sun [M] |
+| batalha com o convertido | Omega Ruby [M] | Sun e Ultra Sun [M] |
+| caixa no PC | Omega Ruby [M] | Sun [M] |
+| salvar no jogo e reler | Omega Ruby: as 18 vagas voltam iguais byte a byte e todas as somas batem [M] | Sun: idem, e a assinatura gravada pelo jogo é igual à nossa [M] |
+
+- **Conta geral:** 2.122 Pokémon de dez saves de geração 5 (730 diferentes; alguns saves são cópias uns dos outros) convertidos para os quatro destinos. Todos decifram de volta e nenhum mudou de brilho [M]. A habilidade mudou em três casos: o Gengar na geração 7 e o Basculin azul, porque a espécie mudou de habilidade, e um Eelektross que tinha no save uma habilidade que não é da espécie.
+- **Fitas:** as 40 fitas comuns da geração 5, mais o primeiro e o último bit de cada grupo de Contest, foram lidas pelo nome no Black 2, uma por Pokémon, e batem com a tabela da conversão [M].
+- **Obediência:** o convertido de nível 100 desobedece a quem não tem insígnias, como um Pokémon trocado [M].
+- **Pokédex:** o jogo não registra sozinho quem aparece na caixa [M]; quem grava tem de registrar. Com o registro, o Y mostra a ficha completa e o Sun conta a espécie como obtida [M].
+  As formas têm listas à parte, na ordem de uma tabela que está no código de cada jogo: sem elas, um Burmy de lixo aparece no Y como o de folhas; com elas, aparece certo [M]. Na geração 7 o bit
+  da forma é `maior espécie + primeira posição + forma − 1`, confirmado no jogo [M]. Se o Bank registrava do mesmo jeito não foi verificado.
+- **Save do DS:** a equipe do Black 2 foi alterada, com a soma no bloco, a cópia da soma na tabela do fim e a segunda cópia do save (em 0x26000), e o jogo abriu [M].
+- **Não há prova de que o resultado seja idêntico ao do Transporter:** sem um 3DS, o que se prova é a aceitação pelos jogos.
+
+### 3.5 A transferência no launcher (fases 2 a 5, 24/12/2026)
+
+Feita: núcleo em `launcher/core` (`pkmrom`, `pkmsign`, `pkmsave`, `pkmconv`, `pkmview`, `transfer`) e a aba Transferir em `launcher/ui`. O uso está em [launcher.md](launcher.md#a-aba-transferir).
+
+| Prova | Resultado |
+| --- | --- |
+| o C contra o protótipo, em 80 pares de saves reais | saves de DS idênticos nos oito destinos; os de 3DS idênticos em Y, Sun e Moon (nos outros, o preparo do teste ligou a Pokédex) [M] |
+| pela aba, os 32 pares (4 jogos de DS × 8 de 3DS), com cópias | todos transferem e relêem; o White 2 usou uma cópia do save do Black 2, porque o próprio só tinha o Kyurem fundido [M] |
+| lendo builds criadas pelo launcher (Black, Black 2, Alpha Sapphire e Sun) | iguais às ROMs soltas [M] |
+| Black e Black 2 abrem o save de onde os Pokémon saíram | mundo, menu e mochila, com os itens devolvidos [M] |
+| ícones contra o protótipo | todos os dos 8 jogos de 3DS e os de macho e fêmea dos 4 de DS, sem diferença; formas e ovos do DS conferidos a olho [M] |
+| queda em cada passo da gravação, saves danificados, ASan e UBSan | sem perda de Pokémon e sem erro de memória [M] |
+
+Fatos medidos que a conversão e a tela usam:
+
+- **Save da geração 5:** Black e White têm as cópias em 0x0 e 0x24000 (rodapé em 0x23F00); Black 2 e White 2, em 0x0 e 0x26000 (rodapé em 0x25F00). A mochila começa em 0x18400: itens em +0 (310 vagas), itens-chave em +0x4D8 (83), TMs em
+  +0x624 (109), remédios em +0x7D8 (48) e frutas em +0x898 (64). O bolso de cada item está na ROM (`a/0/2/4`, bits 7 a 9 do u16 em +8), e o item devolvido entra no fim do bolso.
+- **"Já tem a Pokédex":** X e Y, 0x17A00 bit 1; Omega Ruby e Alpha Sapphire, 0x18400 bit 1; Sun e Moon, 0x4200 bit 17; Ultra Sun e Ultra Moon, 0x462C bit 16.
+- **Vaga vazia:** nos saves de 3DS é um Pokémon cifrado sem espécie; nos nunca usados pode ser tudo zero. As duas valem como vazia.
+- **Ícones do DS** (`a/0/0/7`): a tabela de paletas está no arm9 e é achada pela assinatura dos primeiros 24 bytes; ovo em 650 (Black e White) ou 683 (Black 2 e White 2), o ovo do Manaphy a seguir, e as formas depois deles, pela posição em `personal` +0x1E.
+- **Ícones do 3DS:** uma tabela no código, 16 bytes por espécie (macho, fêmea, lista de formas, quantidade); o ovo é o último. Na geração 7 o desenho é o quadro de 40 × 30 em (12, 1).
+- **Textos** (espécie, item, habilidade, natureza): `a/0/0/2`, 70, 54, 182 e 24 (Black e White) e 90, 64, 374 e 27 (Black 2 e White 2); `a/0/7/4`, 80, 98, 34 e 47 (X e Y); `a/0/7/3`, 98, 116, 37 e 51 (Omega Ruby e Alpha Sapphire);
+  `a/0/3/2`, 55, 36, 96 e 87 (Sun e Moon) e 60, 40, 101 e 92 (Ultra Sun e Ultra Moon).
+
+**Não verificado:** a aba com o mouse numa janela de verdade (os testes usam cliques e arrastos sintéticos, sem janela); a igualdade com o Transporter (falta um 3DS).
+
+**Defeito achado de passagem, no motor de 3DS, não corrigido:** o bloco de configuração 0x000B0000 (`systems/3ds/src/services.c`) está com os bytes na ordem errada, e os jogos registram o país 0.
+
+## 4. O que falta no nosso motor
+
+| Serviço | Para quê | Hoje [R] | Trabalho |
+| --- | --- | --- | --- |
+| `nwm::UDS` | sem fio local | responde sucesso, sem dados | **a peça central**: criar, achar, entrar e sair de uma rede; anúncio; envio e recepção; quem está conectado. Até 16 nós no sistema [L]; os jogos usam até 4 [N] |
+| `frd:u` | identidade e amigos | "não conectado", chave zerada | identidade estável **por perfil**: duas janelas não podem parecer o mesmo console; depois, a lista de amigos |
+| `cfg:u` | nome e identificador do console | iguais para todos ("PLAYER") | valores por perfil |
+| `ir:USER` | infravermelho | vazio | envio, recepção e conexão entre janelas. O Azahar deixa sem implementar parte desses comandos [L]: **não há com quem comparar** |
+| `cecd:u` | StreetPass (geração 6) | vazio | caixas de mensagens em disco e entrega entre perfis, mesmo sem as duas janelas abertas ao mesmo tempo |
+| `cam:u` | QR Code | vazio | entregar ao jogo uma imagem escolhida no menu, no formato da câmera |
+| `mic:u` | Game Chat (geração 6) | vazio | microfone real, ou responder "silêncio" |
+| `ac:u`, `act:u`, `soc:U`, `ssl:C`, `http:C` | internet | vazio | só para a F7 |
+
+**O que os jogos já pedem hoje**, com um save no mundo e sem abrir menu de conexão [M]:
+
+| Jogo | Quadros | Abrir rede (`001D`) | Fechar rede (`0008`) | Escutar (`000F`) |
+| --- | --- | --- | --- | --- |
+| Pokémon X | 3.000 | 45 | 44 | 107 |
+| Pokémon Alpha Sapphire | 2.800 | 32 | 31 | 77 |
+| Pokémon Sun | 3.000 | 41 | 40 | 108 |
+| Pokémon Ultra Sun | 3.000 | 40 | 39 | 105 |
+
+Sem carregar o save (medido no Alpha Sapphire), o rádio não é chamado. Os quatro usam os mesmos comandos, então uma implementação deve servir aos oito.
+
+**Desempenho com várias janelas.** Início de jogo, 1.600 quadros, sem janela, duas rodadas (a diferença entre elas foi de 2 quadros por segundo no máximo), no Ryzen 7 5800X3D [M]. O tempo real pede 60:
+
+| Juntos | Quadros por segundo de cada um |
+| --- | --- |
+| X sozinho; Ultra Sun sozinho | 125; 114 |
+| X e Y | 109 e 120 |
+| Ultra Sun e Ultra Moon | 98 e 98 |
+| X, Y, Omega Ruby e Alpha Sapphire | 92, 100, 154 e 157 |
+
+Há folga para 4 neste computador. **Não foi medido**: com as janelas abertas, com a alta resolução na placa de vídeo, em batalha de 4, nem com quatro jogos de geração 7, os mais pesados.
+
+## 5. O que só existia pela internet
+
+- **Os servidores:** o jogo online do 3DS acabou em 8/04/2024, e o Global Link, em 24/02/2020 [D].
+- **GTS, Wonder Trade, Battle Spot Free e vídeos** poderiam funcionar entre janelas com um servidor local nosso. Os jogos usam a biblioteca de rede NEX da Nintendo [M]; o servidor teria de
+  imitar conta, entrada, formação de pares e armazenamento, e a ligação direta entre os jogos.
+- **O ganho é menor do que parece:** trocar e batalhar já funciona pelo sem fio local. O que se ganha são as telas e a surpresa do Wonder Trade, com no máximo 4 participantes.
+- **Rating, competições, Global Missions e Game Sync** dependiam também do site. Fora da proposta.
+- **O servidor comunitário Pretendo** não atende a geração 7, e o estado da geração 6 não está claro [D]. Usá-lo quebraria o requisito [NF-08](requisitos.md) (nenhuma rede durante o jogo).
+
+## 6. Ordem proposta
+
+Cada fase termina com os oito jogos iguais nas comparações de imagem e com a conexão do Game Boy, do GBA e do DS intacta.
+
+| Fase | Entrega | Como se prova |
+| --- | --- | --- |
+| **F0** Preparação | registro do que os jogos trocam com `nwm::UDS`, `frd:u` e `ir:USER`; identidade por perfil; prova da escrita no save de geração 6 e 7 | um save alterado por nós abre no jogo, sem aviso |
+| **F1** Rede local entre 2 janelas | um jogo aparece no PSS e na Festival Plaza do outro | X vê Y; Sun vê Moon; janela que fecha some da lista |
+| **F2** Troca e batalha de 2 | Link Trade, Link Battle, Quick Link, O-Power, mensagens; os pares da seção 2.3 | troca conferida nos dois saves; batalha até o fim; queda no meio não duplica nem perde Pokémon |
+| **F3** Até 4 janelas | Multi, Battle Royal, missões, Contest em grupo, duplas da Maison, do Institute, da Tree e da Agency | uma partida de cada, com 4 janelas |
+| **F4** Infravermelho | troca e batalha da geração 6 | igual à F2, por outro meio |
+| **F5** Encontros e QR | StreetPass, Friend Safari, Secret Base e QR por imagem, Mystery Gift local | dado de um perfil aparece no outro |
+| **F6** DS → 3DS | transferência da BOX 1 (seção 3) | conversão conferida com transferências reais, se houver |
+| **F7** Servidor local | GTS, Wonder Trade, Battle Spot Free, vídeos | só depois de um estudo próprio |
+
+**A F6 não depende das outras** e pode vir antes; a F0 já tira a maior dúvida dela. O launcher ganha "Jogar em grupo" para o 3DS a partir da F2.
+
+## 7. Riscos
+
+| Risco | Tratamento |
+| --- | --- |
+| O jogo espera o tempo real do outro lado, e o turbo ou uma janela lenta derruba a conexão | medir na F1; se preciso, travar o turbo enquanto houver conexão, ou os passos, como no DS |
+| Perder ou duplicar Pokémon numa queda | testes que cortam a conexão em cada etapa; cópia do save antes de cada sessão |
+| Infravermelho sem referência para comparar | só a conduta dos próprios jogos; por isso vem depois da rede local |
+| Saves de teste no começo da história: várias mecânicas só abrem mais tarde | aproveitar os saves do usuário, em cópia, ou combinar um roteiro como o do DS |
+| Fase grande demais para conferir de uma vez | cada fase é entregue e testada sozinha |
+
+O Azahar serve de comparação na rede local: o projeto Citra, de que ele deriva, anunciou troca e batalha funcionando no X, Y, ORAS, Sun e Moon; Ultra Sun e Ultra Moon não foram citados [D].
+
+## 8. Decisões do usuário
+
+| # | Decisão | Recomendação |
+| --- | --- | --- |
+| D1 | Reverter "conexão entre janelas fora do escopo" no 3DS e aprovar a F0 à F3 | **sim**: é onde está quase todo o valor |
+| D2 | DS → 3DS: transferência própria (A) ou os aplicativos originais (B) | **A, aprovada em 24/12/2026** |
+| D3 | Você tem um 3DS com o Bank e o Transporter instalados? | se tiver, guardar transferências de teste **antes de 25/02/2027** |
+| D4 | Quando fazer a F6 | logo depois da F2, ou antes se for a sua prioridade |
+| D5 | Servidor local para GTS, Wonder Trade e Battle Spot (F7) | decidir depois da F5; manter a regra de nenhuma rede externa |
+| D6 | Game Chat por voz | deixar de fora: as janelas estão no mesmo computador |
+| D7 | Geração 1 e 2 → 3DS com os nossos Red, Blue, Yellow, Gold, Silver e Crystal (no aparelho, só as versões do Virtual Console) | opcional, depois da F6 |
+
+## 9. O que não foi verificado
+
+- **Nenhuma troca de dados entre duas janelas foi tentada.** As fases são proposta, não resultado.
+- As páginas do 3dbrew e da Bulbapedia recusaram a leitura automática; delas só há o que a busca mostrou. As regras de conversão campo a campo seguem sem fonte lida.
+- Não há manual lido do Y, do Ultra Sun e do Ultra Moon (os endereços testados não existem). O que se diz dos Ultra vem dos textos do jogo e da Serebii.
+- Não achar algo nos textos não prova que não existe: o Contest em grupo do ORAS, por exemplo, só apareceu no manual.
+- Dos módulos carregados à parte, foram examinados os do X, Alpha Sapphire, Sun e Ultra Sun.
+
+## 10. Fontes
+
+- Manuais oficiais [N]: [Omega Ruby](https://csassets.nintendo.com/noaext/image/private/t_KA_PDF/manual-3DS-pokemon-omega-ruby-version-en),
+  [Pokémon X](https://csassets.nintendo.com/noaext/image/private/t_KA_PDF/manual-3DS-pokemon-x-version-en),
+  [Pokémon Sun](https://csassets.nintendo.com/noaext/image/private/t_KA_PDF/manual-3DS-pokemon-sun-en),
+  [Pokémon Bank](https://csassets.nintendo.com/noaext/image/private/t_KA_PDF/manual-3DS-pokemon-bank-en),
+  [Poké Transporter](https://csassets.nintendo.com/noaext/image/private/t_KA_PDF/manual-3DS-poke-transporter-en).
+- Transferência: [Serebii, Poké Transporter](https://www.serebii.net/bank/poketransporter.shtml).
+- Fim do Bank: [Kotaku](https://kotaku.com/pokemon-3ds-bank-transporter-app-shutdown-online-services-2000724131), [RPG Site](https://www.rpgsite.net/news/21103-pokemon-bank-will-be-completely-shut-down-on-february-25-2027),
+  [gaming.net](https://www.gaming.net/pokemon-bank-ends-service-in-february-2027-as-the-pokemon-company-completes-its-move-off-the-3ds/).
+- Fim da rede e do Global Link: [Nintendo Network](https://en.wikipedia.org/wiki/Nintendo_Network), [Nintendo Everything](https://nintendoeverything.com/pokemon-global-link-service-ending-late-february-2020/).
+- Compatibilidade: [Serebii, Ultra Sun e Ultra Moon](https://www.serebii.net/ultrasunultramoon/compatibility.shtml), [Serebii, Battle Maison](https://serebii.net/omegarubyalphasapphire/battlemaison.shtml).
+- Friend Safari: [PokéCommunity](https://www.pokecommunity.com/threads/pokemon-x-y-faq.344637/). Proteção do save da geração 7: [GBAtemp](https://gbatemp.net/threads/pokemon-sun-and-moon-save-editor.445376/post-6767651).
+- Emulação e servidor comunitário: [Citra](https://citra.azahar-emu.org/entry/announcing-networking-support/), [fórum do Pretendo](https://forum.pretendo.network/t/pokemon-x-y-oras/20019).

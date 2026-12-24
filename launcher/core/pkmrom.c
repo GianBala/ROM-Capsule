@@ -6,6 +6,7 @@
 
 #include "lang.h"
 #include "pack.h"
+#include "pkmold.h"
 #include "plat.h"
 
 static uint16_t r16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
@@ -19,7 +20,7 @@ struct PknRom {
   PknGroup group;
   char code[17];
   /* DS */
-  uint32_t fnt, fnt_n, fat, fat_n;
+  uint32_t fnt, fnt_n, fat, fat_n, ovt, ovt_n;
   uint8_t *names, *alloc;
   /* 3DS */
   uint64_t exefs, romfs3, fdata;
@@ -27,9 +28,11 @@ struct PknRom {
   uint8_t *dirs, *files; uint32_t dirs_n, files_n;
 };
 
-int pkn_group_gen(PknGroup g) { return g == PKN_G_NONE ? 0 : g <= PKN_G_B2W2 ? 5 : g <= PKN_G_ORAS ? 6 : 7; }
+int pkn_group_gen(PknGroup g) { return g == PKN_G_NONE ? 0 : g <= PKN_G_FRLG ? 3 : g <= PKN_G_HGSS ? 4 : g <= PKN_G_B2W2 ? 5 : g <= PKN_G_ORAS ? 6 : 7; }
 PknGroup pkn_group_of_game(const char *id) {
   static const struct { const char *id; PknGroup g; } T[] = {
+    {"pokemon-ruby", PKN_G_RS}, {"pokemon-sapphire", PKN_G_RS}, {"pokemon-emerald", PKN_G_E}, {"pokemon-firered", PKN_G_FRLG}, {"pokemon-leafgreen", PKN_G_FRLG},
+    {"pokemon-diamond", PKN_G_DP}, {"pokemon-pearl", PKN_G_DP}, {"pokemon-platinum", PKN_G_PT}, {"pokemon-heartgold", PKN_G_HGSS}, {"pokemon-soulsilver", PKN_G_HGSS},
     {"pokemon-black", PKN_G_BW}, {"pokemon-white", PKN_G_BW}, {"pokemon-black2", PKN_G_B2W2}, {"pokemon-white2", PKN_G_B2W2}, {"pokemon-x", PKN_G_XY}, {"pokemon-y", PKN_G_XY},
     {"pokemon-omegaruby", PKN_G_ORAS}, {"pokemon-alphasapphire", PKN_G_ORAS}, {"pokemon-sun", PKN_G_SM}, {"pokemon-moon", PKN_G_SM}, {"pokemon-ultrasun", PKN_G_USUM}, {"pokemon-ultramoon", PKN_G_USUM}};
   for (size_t i = 0; i < sizeof T / sizeof *T; i++) if (!strcmp(T[i].id, id)) return T[i].g;
@@ -215,7 +218,7 @@ static int n3ds_file(PknRom *r, const char *path, uint64_t *off, uint64_t *size)
 int pkn_rom_file(PknRom *r, const char *path, PknBuf *out) {
   uint64_t o = 0, z = 0;
   out->d = NULL; out->n = 0;
-  if ((pkn_group_gen(r->group) == 5 ? nds_file : n3ds_file)(r, path, &o, &z)) return -1;
+  if (pkn_group_gen(r->group) == 3 || (pkn_group_gen(r->group) <= 5 ? nds_file : n3ds_file)(r, path, &o, &z)) return -1;
   if (!(out->d = rd_new(r, o, z))) return -1;
   out->n = (size_t)z;
   return 0;
@@ -233,7 +236,8 @@ int pkn_rom_pack(PknRom *r, const char *path, PknPack *out) {
 int pkn_rom_code(PknRom *r, PknBuf *out) {
   uint8_t h[0x200]; uint64_t off = 0, n = 0; int packed = r->code_packed;
   out->d = NULL; out->n = 0;
-  if (pkn_group_gen(r->group) == 5) {
+  if (pkn_group_gen(r->group) == 3) { off = 0; n = r->size; packed = 0; }
+  else if (pkn_group_gen(r->group) <= 5) {
     if (rd(r, 0, h, 0x40)) return -1;
     off = r32(h + 0x20); n = r32(h + 0x2C); packed = 1;
   } else {
@@ -242,8 +246,32 @@ int pkn_rom_code(PknRom *r, PknBuf *out) {
   }
   uint8_t *d = rd_new(r, off, n);
   if (!d) return -1;
+  if (pkn_group_gen(r->group) == 4) { /* o Diamond, o Pearl e o Platinum não comprimem: a marca do SDK diz, no próprio código, onde a parte comprimida acaba (0 = não há) */
+    size_t i = 8;
+    while (i + 4 <= n && r32(d + i) != 0xDEC00621u) i += 4;
+    if (i + 4 > n) { free(d); return -1; }
+    packed = r32(d + i - 8) != 0;
+  }
   if (!packed) { out->d = d; out->n = (size_t)n; return 0; }
   int e = pkn_blz(d, (size_t)n, out);
+  free(d);
+  return e;
+}
+int pkn_rom_overlay(PknRom *r, int i, PknBuf *out) {
+  uint8_t w[32], f[8];
+  out->d = NULL; out->n = 0;
+  if (i < 0 || (uint64_t)i * 32 + 32 > r->ovt_n || rd(r, r->ovt + 32u * (unsigned)i, w, sizeof w)) return -1;
+  uint32_t id = r32(w + 24), z = r32(w + 28);
+  if (8 * (uint64_t)id + 8 > r->fat_n) return -1;
+  memcpy(f, r->alloc + 8 * id, 8);
+  uint32_t a = r32(f), b = r32(f + 4);
+  if (b < a) return -1;
+  if (a == b) { out->d = calloc(1, 1); return out->d ? 0 : -1; }
+  uint8_t *d = rd_new(r, a, b - a);
+  if (!d) return -1;
+  if (!(z >> 24 & 1)) { out->d = d; out->n = b - a; return 0; }
+  z &= 0xFFFFFF;
+  int e = z > b - a ? -1 : pkn_blz(d, z, out);
   free(d);
   return e;
 }
@@ -252,14 +280,21 @@ static int open_nds(PknRom *r) {
   uint8_t h[0x60];
   if (rd(r, 0, h, sizeof h)) return -1;
   memcpy(r->code, h + 0xC, 4);
-  if (r->code[0] != 'I' || r->code[1] != 'R') return -1;
-  if (r->code[2] == 'B' || r->code[2] == 'A') r->group = PKN_G_BW;
-  else if (r->code[2] == 'E' || r->code[2] == 'D') r->group = PKN_G_B2W2;
-  else return -1;
+  static const struct { char c[4]; PknGroup g; } T[] = {{"ADA", PKN_G_DP}, {"APA", PKN_G_DP}, {"CPU", PKN_G_PT}, {"IPK", PKN_G_HGSS}, {"IPG", PKN_G_HGSS}, {"IRB", PKN_G_BW}, {"IRA", PKN_G_BW}, {"IRE", PKN_G_B2W2}, {"IRD", PKN_G_B2W2}};
+  for (size_t i = 0; i < sizeof T / sizeof *T; i++) if (!memcmp(r->code, T[i].c, 3)) r->group = T[i].g;
+  if (!r->group) return -1;
   r->fnt = r32(h + 0x40); r->fnt_n = r32(h + 0x44); r->fat = r32(h + 0x48); r->fat_n = r32(h + 0x4C);
+  r->ovt = r32(h + 0x50); r->ovt_n = r32(h + 0x54);
   r->names = rd_new(r, r->fnt, r->fnt_n);
   r->alloc = rd_new(r, r->fat, r->fat_n);
   return r->names && r->alloc ? 0 : -1;
+}
+static int open_gba(PknRom *r, const uint8_t *h) {
+  static const struct { char c[4]; PknGroup g; } T[] = {{"AXV", PKN_G_RS}, {"AXP", PKN_G_RS}, {"BPE", PKN_G_E}, {"BPR", PKN_G_FRLG}, {"BPG", PKN_G_FRLG}};
+  if (h[0xB2] != 0x96) return -1;
+  memcpy(r->code, h + 0xAC, 4);
+  for (size_t i = 0; i < sizeof T / sizeof *T; i++) if (!memcmp(r->code, T[i].c, 3)) r->group = T[i].g;
+  return r->group ? 0 : -1;
 }
 static int open_3ds(PknRom *r, const uint8_t *ncsd) {
   static const struct { char c[4]; PknGroup g; } T[] = {{"EKJ", PKN_G_XY}, {"EK2", PKN_G_XY}, {"ECR", PKN_G_ORAS}, {"ECL", PKN_G_ORAS}, {"BND", PKN_G_SM}, {"BNE", PKN_G_SM}, {"A2A", PKN_G_USUM}, {"A2B", PKN_G_USUM}};
@@ -296,7 +331,7 @@ PknRom *pkn_rom_open(const char *path, char *err, size_t errn) {
   if (pkn_file_size(path, &r->size) || !(r->f = pkn_fopen(path, "rb"))) { snprintf(err, errn, PKN_T("Não consegui abrir a ROM do jogo: %s", "Could not open the game ROM: %s"), path); goto fim; }
   PknPackInfo in;
   if (pkn_trailer_read(r->f, r->size, &in, e, sizeof e) == PKN_TRAILER_OK) { r->base = in.rom_offset; r->size = in.rom_size; }
-  if (rd(r, 0, h, sizeof h) || (memcmp(h + 0x100, "NCSD", 4) ? open_nds(r) : open_3ds(r, h))) {
+  if (rd(r, 0, h, sizeof h) || (memcmp(h + 0x100, "NCSD", 4) ? open_gba(r, h) && open_nds(r) : open_3ds(r, h))) {
     snprintf(err, errn, PKN_T("A ROM não é de um jogo que a transferência conhece, ou está danificada: %s", "The ROM is not from a game that transfers support, or it is damaged: %s"), path);
     goto fim;
   }
@@ -406,6 +441,7 @@ int pkn_tables_load(PknRom *r, PknTables *t, char *err, size_t errn) {
   memset(t, 0, sizeof *t);
   t->group = r->group;
   int g5 = pkn_group_gen(r->group) == 5;
+  if (pkn_group_gen(r->group) < 5) { if ((pkn_group_gen(r->group) == 3 ? pkn_tables_gen3 : pkn_tables_gen4)(r, t)) goto ruim; return 0; }
   t->per_size = CFG[r->group].per_size;
   t->max_species = g5 ? 649 : r->group <= PKN_G_ORAS ? 721 : r->group == PKN_G_SM ? 802 : 807;
   if (pkn_rom_pack(r, CFG[r->group].per, &p) || p.count < 2) goto ruim;
@@ -422,6 +458,7 @@ int pkn_tables_load(PknRom *r, PknTables *t, char *err, size_t errn) {
     }
     t->nitems = p.count;
     pkn_pack_free(&p);
+    if (pkn_tables_gen5(r, t)) goto ruim;
     return 0;
   }
   t->nper = (int)p.at[p.count - 1][1] / t->per_size; /* o último arquivo é a tabela inteira */
@@ -453,13 +490,16 @@ ruim:
   return -1;
 }
 void pkn_tables_free(PknTables *t) {
-  free(t->personal); free(t->pp); free(t->pocket);
+  free(t->personal); free(t->pp); free(t->pocket); free(t->national); free(t->raw_name); free(t->item_from3); free(t->charset);
   for (int i = 0; i < PKN_LANGS; i++) free(t->names[i]);
   memset(t, 0, sizeof *t);
 }
 const uint8_t *pkn_personal(const PknTables *t, int sp, int f) {
-  if (sp < 1 || sp > t->max_species || sp >= t->nper) return NULL;
+  if (sp < 1 || sp > t->max_species) return NULL;
+  if (t->national) return t->personal + t->internal[sp] * t->per_size; /* geração 3 */
+  if (sp >= t->nper) return NULL;
   const uint8_t *p = t->personal + sp * t->per_size;
+  if (t->per_size < 0x22) return p;
   int i = r16(p + 0x1C);
   if (f && i && f < p[0x20] && i + f - 1 < t->nper) return t->personal + (i + f - 1) * t->per_size;
   return p;

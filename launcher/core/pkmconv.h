@@ -1,13 +1,16 @@
 #pragma once
-/* Um Pokémon: abrir e fechar a cifra dos formatos das gerações 5 (136 bytes) e 6/7 (232 bytes) e converter da 5 para a 6 ou 7, com as regras do Poké Transporter. Fontes e o que foi
- * conferido nos jogos: docs/levantamento-conexao-3ds-2026-12-24.md, seções 3.1 e 3.4. */
+/* Um Pokémon: abrir e fechar a cifra dos formatos das gerações 3 (80 bytes), 4 e 5 (136) e 6/7 (232) e converter de uma para a outra, com as regras do Pal Park (3 para 4), do Poké
+ * Transfer (4 para 5) e do Poké Transporter (5 para 6 ou 7). Fontes e o que foi conferido nos jogos: docs/levantamento-conexao-3ds-2026-12-24.md, seções 3.1, 3.4 e 3.6.
+ *
+ * "Em claro" = decifrado e com as partes na ordem. No de GBA o cabeçalho tem 32 bytes e as quatro partes de 12 vêm a seguir (crescimento, golpes, esforço, resto). */
 #include <stddef.h>
 #include <stdint.h>
 
 #include "pkmrom.h"
 #include "pkmsave.h"
 
-#define PKN_MON5 136
+#define PKN_MON3 80
+#define PKN_MON5 136 /* o da geração 4 tem o mesmo tamanho, a mesma cifra e quase os mesmos campos */
 #define PKN_MON67 232
 
 int pkn_mon5_open(const uint8_t enc[PKN_MON5], uint8_t out[PKN_MON5]);     /* 1 = tem um Pokémon e a soma bate; 0 = vazio; -1 = dados estragados */
@@ -15,13 +18,22 @@ void pkn_mon5_empty(uint8_t enc[PKN_MON5]);                                /* a 
 int pkn_mon67_open(const uint8_t enc[PKN_MON67], uint8_t out[PKN_MON67]);  /* o mesmo, no 3DS */
 void pkn_mon67_seal(const uint8_t mon[PKN_MON67], uint8_t enc[PKN_MON67]); /* calcula a soma, embaralha e cifra */
 
-/* O que a tela mostra de um Pokémon, dos dois formatos */
+/* os mesmos, escolhidos pela geração do jogo */
+int pkn_mon_open(PknGroup g, const uint8_t *enc, uint8_t *out);
+void pkn_mon_seal(PknGroup g, const uint8_t *mon, uint8_t *enc);
+void pkn_mon_empty(PknGroup g, uint8_t *enc);
+
+/* O que a tela mostra de um Pokémon, de todos os formatos */
 typedef struct {
   int species, form, gender; /* 0 macho, 1 fêmea, 2 sem gênero */
   int level, item, lang, egg, shiny, nicknamed, ability, nature;
   char name[40], ot[40];
 } PknMonInfo;
-void pkn_mon_info(const uint8_t *mon, int size, const PknTables *t, PknMonInfo *o); /* mon em claro; t = as tabelas do jogo em que ele está */
+void pkn_mon_info(const uint8_t *mon, const PknTables *t, PknMonInfo *o); /* mon em claro; t = as tabelas do jogo em que ele está */
 
+typedef struct { int year, month, day; } PknDate; /* a data da chegada, gravada nele como a do encontro */
+/* As duas primeiras conversões; as mesmas convenções da de baixo */
+int pkn_convert_3_to_4(const uint8_t mon[PKN_MON3], const PknTables *src, const PknTables *dst, PknDate today, uint8_t out[PKN_MON5]);
+int pkn_convert_4_to_5(const uint8_t mon[PKN_MON5], const PknTables *src, const PknTables *dst, PknDate today, uint8_t out[PKN_MON5]);
 /* Converte (mon e out em claro). `src` são as tabelas do jogo de DS, `dst` as do de 3DS e `to` o treinador que recebe. 0 ok, -1 se algum dado não existe no destino. */
 int pkn_convert_5_to_67(const uint8_t mon[PKN_MON5], const PknTables *src, const PknTables *dst, const PknTrainer *to, uint8_t out[PKN_MON67]);

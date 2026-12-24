@@ -21,7 +21,7 @@ struct TrRom {  // o que se lê da ROM de um jogo, numa thread; fica guardado en
 struct TrCell {
   int st = 0;  // 0 vaga livre, 1 Pokémon, -1 dados estragados
   PknMonInfo m{};
-  PknWhy why = PKN_WHY_OK;  // no DS: por que não pode ir (a falta da Pokédex no destino vale para todos e não entra aqui)
+  PknWhy why = PKN_WHY_OK;  // na origem: por que não pode ir (o que falta no destino vale para todos e não entra aqui)
 };
 struct TrSide {
   int gi = -1, profile = 1, box = 0, nboxes = 0;
@@ -40,14 +40,14 @@ class Transfer {
   ~Transfer();
   Transfer(const Transfer &) = delete;
 
-  enum { DS = 0, N3DS = 1 };
+  enum { FROM = 0, TO = 1 };  // a origem (à esquerda) e o destino; a geração da origem diz quais destinos existem (pkn_route)
   TrSide side[2];
   std::vector<PknMove> staged;  // o que vai, na ordem em que foi separado
-  std::vector<int> sel;         // no DS: as posições escolhidas
+  std::vector<int> sel;         // na origem: as posições escolhidas
   int focus_side = -1, focus_pos = -1;  // o Pokémon do cartão do meio
 
   void poll();  // a cada quadro com a aba aberta: escolhe os jogos na primeira vez, termina leituras e relê um save que mudou
-  std::vector<int> choices(int k) const;  // os jogos deste lado com build
+  std::vector<int> choices(int k) const;  // os jogos deste lado com build: os que têm para onde ir e os que recebem do escolhido na origem
   void set_game(int k, int gi);
   void set_profile(int k, int p);
   void set_box(int k, int b);  // dá a volta
@@ -56,25 +56,26 @@ class Transfer {
   std::string note(int k, int *kind) const;  // o que dizer deste lado ("" se está tudo certo); kind como em status_chip
 
   const TrCell *cell(int k, int pos) const;  // o que a vaga guarda no save (nullptr fora do alcance)
-  int staged_from(int pos) const;  // o índice em `staged` de quem sai desta vaga do DS, ou -1
-  int staged_to(int pos) const;    // de quem chega nesta vaga do 3DS, ou -1
-  bool can_go(int pos) const;      // no DS: há alguém, ele pode ir e ainda não está separado
+  int staged_from(int pos) const;  // o índice em `staged` de quem sai desta vaga da origem, ou -1
+  int staged_to(int pos) const;    // de quem chega nesta vaga do destino, ou -1
+  bool can_go(int pos) const;      // na origem: há alguém, ele pode ir e ainda não está separado
   bool chosen(int pos) const;
-  void click(int k, int pos);      // escolhe (DS), devolve o foco ao cartão ou põe os escolhidos na vaga livre (3DS)
-  void choose_box();               // todos os da caixa do DS que podem ir (ou nenhum, se já estavam todos)
+  void click(int k, int pos);      // escolhe (origem), devolve o foco ao cartão ou põe os escolhidos na vaga livre (destino)
+  void choose_box();               // todos os da caixa da origem que podem ir (ou nenhum, se já estavam todos)
   int stage(const std::vector<int> &from, int to_pos);  // separa: cada um na primeira vaga livre a partir de to_pos; devolve quantos entraram
   void move_staged(int i, int to_pos);
   void unstage(int i);
   void unstage_all();
-  const PknMonInfo *info(int k, int pos, int *from_side) const;  // quem aparece na vaga: o do save ou o separado (que ainda é o do DS)
-  std::vector<std::string> changes(int pos) const;  // o que a conversão muda neste Pokémon do DS
-  std::vector<std::string> items_back() const;      // os itens que voltam para a mochila
+  const PknMonInfo *info(int k, int pos, int *from_side) const;  // quem aparece na vaga: o do save ou o separado (que ainda é o da origem)
+  std::vector<std::string> changes(int pos) const;  // o que a conversão muda neste Pokémon da origem
+  std::vector<std::string> items_back() const;      // os itens que voltam para a mochila (vazio se o caminho leva os itens)
+  std::vector<std::string> items_kept() const;      // os que vão junto
   const char *text(int k, int kind, int i) const;   // nome na ROM deste lado
   const char *species(int k, const PknMonInfo &m) const;
 
   enum class Phase { Idle, Running, Done, Failed };
   Phase phase = Phase::Idle;
-  std::vector<PknMonInfo> went;     // depois de Done: quem chegou, já como o 3DS o guarda
+  std::vector<PknMonInfo> went;     // depois de Done: quem chegou, já como o destino o guarda
   std::string error;                // depois de Failed
   bool blocked() const;             // há um jogo aberto num dos perfis, ou falta algo: não dá para gravar agora
   void start();                     // grava a lista (thread); poll() recolhe o resultado
@@ -93,4 +94,5 @@ class Transfer {
   void close(int k);
   void fill();  // refaz as células dos dois lados a partir dos saves em memória
   void remember();
+  std::vector<std::string> items(bool back) const;
 };

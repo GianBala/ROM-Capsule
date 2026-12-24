@@ -1531,8 +1531,8 @@ void run_interaction(const std::string &root) {
 // ---------------------------------------------------------------- a aba Transferir
 
 // Lê a lista.txt de uma pasta de `pkm_test --montar` (ou de cópias de verdade): "chave do jogo|ROM" por linha, com os saves na mesma pasta. O jogo passa a valer como build pronta.
-bool monta_transferencia(App &app, const std::string &dir) {
-  std::vector<uint8_t> l = read_all(J(dir, "lista.txt"));
+bool monta_transferencia(App &app, const std::string &dir, const char *lista = "lista.txt") {
+  std::vector<uint8_t> l = read_all(J(dir, lista));
   std::string s(l.begin(), l.end());
   int n = 0;
   for (size_t i = 0; i < s.size();) {
@@ -1597,7 +1597,7 @@ void run_transfer(const std::string &root, const std::string &synth) {
     ui.click_on("aba:transferir");
     CHECK(view.tab == 1 && tr.side[0].gi < 0 && tr.side[1].gi < 0);
     int kind;
-    CHECK(tr.note(0, &kind).find("Black") != std::string::npos && !tracked("ds:0", nullptr));
+    CHECK(tr.note(0, &kind).find("Game Boy Advance") != std::string::npos && !tracked("de:0", nullptr));
     ui.click_on("aba:jogos");
     CHECK(view.tab == 0);
     CHECK(monta_transferencia(app, dir), "lista.txt em %s", dir.c_str());
@@ -1611,36 +1611,36 @@ void run_transfer(const std::string &root, const std::string &synth) {
 
     // arrastar um: fica separado, nada é gravado
     std::vector<uint8_t> ds0 = read_all(tr.side[0].s.path), d30 = read_all(tr.side[1].s.path);
-    ui.arrasta(ui.onde("ds:0"), ui.onde("3ds:4"));
+    ui.arrasta(ui.onde("de:0"), ui.onde("para:4"));
     CHECK(view.animating());
     ui.solta();
     CHECK(tr.staged.size() == 1 && tr.staged_to(4) == 0 && tr.staged_from(0) == 0 && tr.sel.empty(), "separados %zu", tr.staged.size());
     CHECK(read_all(tr.side[0].s.path) == ds0 && read_all(tr.side[1].s.path) == d30, "arrastar não grava");
     // o que está indo não se arrasta de novo; quem não pode ir também não
-    ui.arrasta_e_solta("ds:0", "3ds:8");
-    ui.arrasta_e_solta("ds:9", "3ds:8");
+    ui.arrasta_e_solta("de:0", "para:8");
+    ui.arrasta_e_solta("de:9", "para:8");
     CHECK(tr.staged.size() == 1);
-    ui.click_on("ds:9");
+    ui.click_on("de:9");
     CHECK(tr.focus_side == 0 && tr.focus_pos == 9 && tr.sel.empty(), "o que não vai mostra o motivo no cartão e não se escolhe");
     // vários de uma vez: clicar em três e arrastar um deles leva os três, na ordem da caixa, a partir da vaga
-    ui.click_on("ds:3");
-    ui.click_on("ds:1");
-    ui.click_on("ds:2");
+    ui.click_on("de:3");
+    ui.click_on("de:1");
+    ui.click_on("de:2");
     CHECK(tr.sel.size() == 3);
-    ui.arrasta_e_solta("ds:3", "3ds:3");
+    ui.arrasta_e_solta("de:3", "para:3");
     CHECK(tr.staged.size() == 4 && tr.staged_to(3) >= 0 && tr.staged_to(5) >= 0 && tr.staged_to(6) >= 0 && tr.staged[1].from_slot == 1 && tr.staged[3].from_slot == 3, "separados %zu", tr.staged.size());
     // rearrumar no 3DS, trocar de lugar e devolver arrastando
-    ui.arrasta_e_solta("3ds:4", "3ds:20");
+    ui.arrasta_e_solta("para:4", "para:20");
     CHECK(tr.staged_to(4) < 0 && tr.staged_to(20) == 0);
-    ui.arrasta_e_solta("3ds:20", "3ds:3");
+    ui.arrasta_e_solta("para:20", "para:3");
     CHECK(tr.staged_to(3) == 0 && tr.staged_to(20) == 1);
-    ui.arrasta_e_solta("3ds:20", "ds:20");
+    ui.arrasta_e_solta("para:20", "de:20");
     CHECK(tr.staged.size() == 3 && tr.staged_from(1) < 0);
     // soltar fora das caixas e Esc no meio do arrasto não fazem nada
-    ui.arrasta(ui.onde("ds:4"), ImVec2(660, 740));
+    ui.arrasta(ui.onde("de:4"), ImVec2(660, 740));
     ui.solta();
     CHECK(tr.staged.size() == 3 && tr.sel.size() == 1);
-    ui.arrasta(ui.onde("ds:4"), ui.onde("3ds:10"));
+    ui.arrasta(ui.onde("de:4"), ui.onde("para:10"));
     ui.key(ImGuiKey_Escape);
     ui.solta();
     CHECK(tr.staged.size() == 3, "Esc larga o arrasto");
@@ -1650,8 +1650,8 @@ void run_transfer(const std::string &root, const std::string &synth) {
     ui.click_on("tr:levar");
     CHECK(tr.staged.size() == 3 && tr.staged_from(4) < 0, "devolver");
     // clicar numa vaga livre do 3DS põe os escolhidos ali
-    ui.click_on("ds:4");
-    ui.click_on("3ds:29");
+    ui.click_on("de:4");
+    ui.click_on("para:29");
     CHECK(tr.staged.size() == 4 || tr.sel.size() <= 1);
     CHECK(tr.staged_to(29) == 3);
     // as setas das caixas dão a volta; segurar um arrasto sobre a seta vira a caixa
@@ -1659,10 +1659,10 @@ void run_transfer(const std::string &root, const std::string &synth) {
     CHECK(tr.side[1].box == 30);
     ui.click_on("tr:para:depois");
     CHECK(tr.side[1].box == 0);
-    ui.arrasta(ui.onde("ds:5"), ui.onde("tr:para:depois"), 100);
+    ui.arrasta(ui.onde("de:5"), ui.onde("tr:para:depois"), 100);
     CHECK(tr.side[1].box >= 1, "a caixa virou com o arrasto em cima da seta");
     int bx = tr.side[1].box;
-    ImVec2 alvo = ui.onde("3ds:" + std::to_string(bx * 30 + 7));
+    ImVec2 alvo = ui.onde("para:" + std::to_string(bx * 30 + 7));
     ImGui::GetIO().AddMousePosEvent(alvo.x, alvo.y);
     ui.run(3);
     ui.solta();
@@ -1674,14 +1674,14 @@ void run_transfer(const std::string &root, const std::string &synth) {
     CHECK(tr.sel.empty());
     // só com o teclado: a seta anda entre as vagas, Enter escolhe, e Delete devolve um recém-chegado
     tr.set_box(1, 0);
-    ui.click_on("ds:6");
-    ui.click_on("ds:6");
+    ui.click_on("de:6");
+    ui.click_on("de:6");
     CHECK(tr.sel.empty());
     ui.key(ImGuiKey_RightArrow);
     ui.key(ImGuiKey_Enter);
     CHECK(tr.sel.size() == 1 && tr.sel[0] == 7, "seta e Enter escolhem o vizinho");
-    ui.click_on("ds:7");
-    ui.click_on("3ds:29");
+    ui.click_on("de:7");
+    ui.click_on("para:29");
     ui.key(ImGuiKey_LeftArrow);
     ui.key(ImGuiKey_RightArrow);
     ui.key(ImGuiKey_Delete);
@@ -1690,7 +1690,7 @@ void run_transfer(const std::string &root, const std::string &synth) {
     ui.click_on("tr:para:perfil2");
     ui.espera();
     CHECK(tr.side[1].profile == 2 && tr.staged.empty() && tr.note(1, &kind) == pkn_why_text(PKN_WHY_NO_DEX) && kind == 2 && !tr.can_go(0));
-    ui.arrasta_e_solta("ds:0", "3ds:0");
+    ui.arrasta_e_solta("de:0", "para:0");
     CHECK(tr.staged.empty());
     ui.click_on("tr:para:perfil3");
     CHECK(tr.side[1].profile == 2, "perfil sem save não se escolhe");
@@ -1718,7 +1718,7 @@ void run_transfer(const std::string &root, const std::string &synth) {
     ui.run(2);
     CHECK(!tr.blocked() && tr.note(0, &kind).empty());
     // o save muda por fora: relê e desfaz a lista
-    ui.arrasta_e_solta("ds:0", "3ds:0");
+    ui.arrasta_e_solta("de:0", "para:0");
     CHECK(tr.staged.size() == 1);
     {
       std::vector<uint8_t> v = read_all(tr.side[0].s.path);
@@ -1733,9 +1733,9 @@ void run_transfer(const std::string &root, const std::string &synth) {
     // a transferência inteira: conferir, cancelar, conferir de novo, gravar, conferir o resultado
     ds0 = read_all(tr.side[0].s.path);
     d30 = read_all(tr.side[1].s.path);
-    ui.click_on("ds:3");
-    ui.click_on("ds:4");
-    ui.click_on("ds:8");
+    ui.click_on("de:3");
+    ui.click_on("de:4");
+    ui.click_on("de:8");
     ui.click_on("tr:levar");
     CHECK(tr.staged.size() == 3 && tr.items_back().size() == 2 && tr.items_back()[0] == "Item 300", "itens %zu", tr.items_back().size());
     CHECK(tr.changes(3).size() >= 2, "o item volta e a forma também");
@@ -1763,7 +1763,7 @@ void run_transfer(const std::string &root, const std::string &synth) {
     ui.run(3);
     CHECK(tr.ready(0) && tr.ready(1) && tr.cell(1, 0)->st == 1, "o save novo não conta como mudança de fora");
     // recusada na hora de gravar (o jogo abriu depois da última olhada): nada muda, a lista fica
-    ui.arrasta_e_solta("ds:0", "3ds:10");
+    ui.arrasta_e_solta("de:0", "para:10");
     ds0 = read_all(tr.side[0].s.path);
     d30 = read_all(tr.side[1].s.path);
     ui.click_on("Transferir…");
@@ -1789,8 +1789,58 @@ void run_transfer(const std::string &root, const std::string &synth) {
     set_lang(Lang::En);
     resize(gx, 1080, 660);
     ui.run(3);
-    CHECK(tracked("3ds:" + std::to_string(tr.side[1].box * 30 + 29), nullptr) && tracked("Transfer…", nullptr));
+    CHECK(tracked("para:" + std::to_string(tr.side[1].box * 30 + 29), nullptr) && tracked("Transfer…", nullptr));
     set_lang(Lang::Pt);
+    resize(gx, 1320, 780);
+    // os jogos de GBA e da geração 4: cada origem só oferece os destinos que ela tem, e o destino que não serve é trocado sozinho
+    CHECK(monta_transferencia(app, dir, "lista-velhos.txt"));
+    ui.run(3);
+    int esm = app.find("Emerald"), prl = app.find("Pearl"), ss = app.find("SoulSilver"), pt = app.find("Platinum");
+    CHECK(tr.choices(0).size() == 7 && tr.choices(1).size() == 3, "%zu origens e %zu destinos", tr.choices(0).size(), tr.choices(1).size());
+    ui.click_on("tr:de");
+    ui.click_on("tr:de:Emerald");
+    ui.espera();
+    CHECK(tr.side[0].gi == esm && tr.side[0].nboxes == 14 && tr.side[0].count(0) == 10 && tr.choices(1).size() == 3 && tr.side[1].gi != moon && tr.ready(1) && tr.side[1].nboxes == 18, "destino %d", tr.side[1].gi);
+    CHECK(tr.cell(0, 9)->why == PKN_WHY_MOVE && tr.cell(0, 30)->why == PKN_WHY_EGG && tr.cell(0, 0)->why == PKN_WHY_OK && tr.cell(0, 3)->m.form == 3);
+    ui.click_on("tr:para");
+    ui.click_on("tr:para:SoulSilver");
+    ui.espera();
+    ui.click_on("tr:para:perfil2");  // sem a Pokédex Nacional: avisa e ninguém vai
+    ui.espera();
+    CHECK(tr.side[1].gi == ss && tr.side[1].profile == 2 && tr.note(1, &kind) == pkn_why_text(PKN_WHY_NO_NATIONAL) && !tr.can_go(0) && tr.cell(0, 0)->why == PKN_WHY_OK);
+    ui.click_on("tr:para:perfil1");
+    ui.espera();
+    tr.set_box(1, 4);
+    ui.run(2);
+    ui.arrasta_e_solta("de:2", "para:122");
+    CHECK(tr.staged.size() == 1 && tr.items_back().empty() && tr.items_kept().size() == 1 && tr.items_kept()[0] == "ITEM 200" && tr.changes(2).size() == 1 && tr.changes(2)[0].find("Item 190") != std::string::npos);
+    ui.click_on("Transferir…");
+    ui.click_on("Transferir agora");
+    ui.espera();
+    CHECK(tr.phase == Transfer::Phase::Done && tr.went.size() == 1 && tr.went[0].species == 25 && tr.cell(0, 2)->st == 0 && tr.cell(1, 122)->st == 1 && tr.cell(1, 122)->m.item == 190, "%s", tr.error.c_str());
+    ui.click_on("Transferir mais");
+    // o mesmo jogo é destino de um e origem do outro
+    ui.click_on("tr:de");
+    ui.click_on("tr:de:SoulSilver");
+    ui.espera();
+    CHECK(tr.side[0].gi == ss && tr.side[0].nboxes == 18 && tr.choices(1).size() == 2 && tr.ready(1) && tr.side[1].nboxes == 24 && tr.cell(0, 122)->m.species == 25);
+    CHECK(tr.cell(0, 9)->why == PKN_WHY_PICHU);
+    tr.set_box(1, 9);
+    ui.run(2);
+    ui.arrasta_e_solta("de:3", "para:270");
+    CHECK(tr.staged.size() == 1 && tr.items_back().size() == 1 && tr.items_kept().empty() && tr.changes(3).size() == 3, "%zu mudanças", tr.changes(3).size());
+    ui.click_on("Transferir…");
+    ui.click_on("Transferir agora");
+    ui.espera();
+    CHECK(tr.phase == Transfer::Phase::Done && tr.went.size() == 1 && tr.went[0].species == 493 && tr.went[0].form == 0, "%s", tr.error.c_str());
+    ui.click_on("Transferir mais");
+    // sem nenhum destino com build, o lado direito diz quais servem
+    app.games[(size_t)prl].built = app.games[(size_t)ss].built = app.games[(size_t)pt].built = false;
+    ui.click_on("tr:de");
+    ui.click_on("tr:de:Emerald");
+    ui.espera();
+    ui.run(2);
+    CHECK(tr.side[0].gi == esm && tr.side[1].gi < 0 && tr.note(1, &kind).find("Platinum") != std::string::npos);
     ui.key(ImGuiKey_1, true);
     CHECK(view.tab == 0);
   }
@@ -1839,7 +1889,7 @@ void run_transfer_shots(const std::string &root, const std::string &src, const s
     app.theme_pref = 2;
     shot(gx, app, view, out, "33-transferir-escuro.png");
     app.theme_pref = 1;
-    if (v.size() > 3) { ui.arrasta(ui.onde("ds:" + std::to_string(v[3])), ui.onde("3ds:" + std::to_string(tr.side[1].box * 30 + 14))); shot(gx, app, view, out, "34-transferir-arrastando.png"); ui.solta(); }
+    if (v.size() > 3) { ui.arrasta(ui.onde("de:" + std::to_string(v[3])), ui.onde("para:" + std::to_string(tr.side[1].box * 30 + 14))); shot(gx, app, view, out, "34-transferir-arrastando.png"); ui.solta(); }
     ui.click_on("tr:para");
     shot(gx, app, view, out, "35-transferir-lista.png");
     ui.key(ImGuiKey_Escape);

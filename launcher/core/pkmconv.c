@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include "pkmold.h"
+
 static uint16_t r16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
 static uint32_t r32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 static void w16(uint8_t *p, unsigned v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
@@ -46,6 +48,48 @@ void pkn_mon67_seal(const uint8_t u[PKN_MON67], uint8_t enc[PKN_MON67]) {
   memcpy(enc + 8, d, sizeof d);
 }
 
+
+/* o de GBA: o cabeçalho fica em claro e as quatro partes são cifradas com uma chave só, sem gerador */
+static int abre_mon3(const uint8_t *enc, uint8_t *out) {
+  uint8_t d[48]; int o[4], z = 0;
+  while (z < PKN_MON3 && !enc[z]) z++;
+  if (z == PKN_MON3) { memset(out, 0, PKN_MON3); return 0; }
+  uint32_t pid = r32(enc), k = pid ^ r32(enc + 4);
+  for (int i = 0; i < 48; i += 4) w32(d + i, r32(enc + 32 + i) ^ k);
+  ordem(pid % 24, o);
+  memcpy(out, enc, 32);
+  for (int i = 0; i < 4; i++) memcpy(out + 32 + 12 * o[i], d + 12 * i, 12);
+  if (soma(d, 48) != r16(enc + 0x1C)) return -1;
+  return r16(out + 32) ? 1 : 0;
+}
+static void fecha_mon3(const uint8_t *u, uint8_t *enc) {
+  uint8_t d[48]; int o[4]; uint32_t pid = r32(u), k = pid ^ r32(u + 4);
+  ordem(pid % 24, o);
+  for (int i = 0; i < 4; i++) memcpy(d + 12 * i, u + 32 + 12 * o[i], 12);
+  memcpy(enc, u, 32); w16(enc + 0x1C, soma(d, 48));
+  for (int i = 0; i < 48; i += 4) w32(enc + 32 + i, r32(d + i) ^ k);
+}
+static void fecha_mon5(const uint8_t *u, uint8_t *enc) {
+  uint8_t d[4 * 32]; int o[4];
+  ordem((r32(u) >> 13 & 31) % 24, o);
+  for (int k = 0; k < 4; k++) memcpy(d + 32 * k, u + 8 + 32 * o[k], 32);
+  memcpy(enc, u, 4); w16(enc + 4, 0); w16(enc + 6, soma(d, sizeof d));
+  cifra(d, sizeof d, r16(enc + 6));
+  memcpy(enc + 8, d, sizeof d);
+}
+int pkn_mon_open(PknGroup g, const uint8_t *enc, uint8_t *out) {
+  int n = pkn_group_gen(g);
+  return n == 3 ? abre_mon3(enc, out) : n < 6 ? pkn_mon5_open(enc, out) : pkn_mon67_open(enc, out);
+}
+void pkn_mon_seal(PknGroup g, const uint8_t *u, uint8_t *enc) {
+  int n = pkn_group_gen(g);
+  if (n == 3) fecha_mon3(u, enc); else if (n < 6) fecha_mon5(u, enc); else pkn_mon67_seal(u, enc);
+}
+void pkn_mon_empty(PknGroup g, uint8_t *enc) {
+  int n = pkn_group_gen(g);
+  if (n == 4 || n == 5) pkn_mon5_empty(enc); else memset(enc, 0, n == 3 ? PKN_MON3 : PKN_MON67);
+}
+
 /* ---- nível: a experiência que cada curva de crescimento pede */
 static long exp_do(int curva, long n) {
   long q = n * n * n;
@@ -60,19 +104,45 @@ static long exp_do(int curva, long n) {
 }
 static int nivel(int curva, uint32_t xp) { int n = 1; while (n < 100 && (long)xp >= exp_do(curva, n + 1)) n++; return n; }
 
-void pkn_mon_info(const uint8_t *u, int size, const PknTables *t, PknMonInfo *o) {
-  int g5 = size == PKN_MON5;
+/* o que nas gerações 3 e 4 sai do número de personalidade */
+static int genero(int proporcao, uint32_t pid) { return proporcao == 255 ? 2 : proporcao == 254 ? 1 : proporcao && (int)(pid & 255) < proporcao; }
+static int forma3(int sp, uint32_t pid, const PknTables *t) {
+  return sp == 201 ? (int)(((pid >> 24 & 3) << 6 | (pid >> 16 & 3) << 4 | (pid >> 8 & 3) << 2 | (pid & 3)) % 28) : sp == 386 ? t->deoxys_form : 0;
+}
+static int especie3(const PknTables *t, int interno) { return interno > 0 && interno < t->nper ? t->national[interno] : 0; }
+static int brilha(uint32_t ids, uint32_t pid) { return ((ids & 0xFFFF) ^ (ids >> 16) ^ (pid & 0xFFFF) ^ (pid >> 16)) < 8; }
+static int apelido3(const uint8_t *u, const PknTables *t) { /* 0 = o nome é o da espécie, no idioma do cartucho */
+  const uint8_t *a = u + 8, *b = t->raw_name[r16(u + 32)];
+  if (u[0x12] != t->lang) return 1;
+  for (int i = 0; i < 10; i++) { if (a[i] != b[i]) return 1; if (a[i] == 0xFF) return 0; }
+  return b[10] != 0xFF;
+}
+static void info3(const uint8_t *u, const PknTables *t, PknMonInfo *o) {
+  uint32_t pid = r32(u), iv = r32(u + 0x48); const uint8_t *p;
+  o->species = especie3(t, r16(u + 32)); o->item = r16(u + 34); o->lang = u[0x12];
+  o->egg = iv >> 30 & 1; o->nature = (int)(pid % 25); o->shiny = brilha(r32(u + 4), pid);
+  if (!(p = pkn_personal(t, o->species, 0))) return;
+  o->form = forma3(o->species, pid, t); o->gender = genero(p[16], pid);
+  o->ability = iv >> 31 && p[23] ? p[23] : p[22]; o->nicknamed = apelido3(u, t);
+  o->level = nivel(p[19], r32(u + 36));
+  pkn_text3(u + 8, 10, o->lang == 1, o->name, sizeof o->name);
+  pkn_text3(u + 0x14, 7, o->lang == 1, o->ot, sizeof o->ot);
+}
+void pkn_mon_info(const uint8_t *u, const PknTables *t, PknMonInfo *o) {
+  int gen = pkn_group_gen(t->group), g5 = gen < 6;
   memset(o, 0, sizeof *o);
+  if (gen == 3) { info3(u, t, o); return; }
   uint8_t f = u[g5 ? 0x40 : 0x1D];
   uint32_t iv = r32(u + (g5 ? 0x38 : 0x74)), pid = r32(u + (g5 ? 0 : 0x18));
   o->species = r16(u + 8); o->item = r16(u + 0xA);
   o->form = f >> 3; o->gender = f & 4 ? 2 : f >> 1 & 1;
   o->lang = u[g5 ? 0x17 : 0xE3];
   o->egg = iv >> 30 & 1; o->nicknamed = iv >> 31 & 1;
-  o->ability = u[g5 ? 0x15 : 0x14]; o->nature = u[g5 ? 0x41 : 0x1C];
+  o->ability = u[g5 ? 0x15 : 0x14]; o->nature = gen == 4 ? (int)(pid % 25) : u[g5 ? 0x41 : 0x1C];
   o->shiny = (r16(u + 0xC) ^ r16(u + 0xE) ^ (pid & 0xFFFF) ^ (pid >> 16)) < (g5 ? 8u : 16u);
   const uint8_t *p = pkn_personal(t, o->species, o->form);
-  o->level = p ? nivel(p[0x15], r32(u + 0x10)) : 0;
+  o->level = p ? nivel(p[gen == 4 ? 0x13 : 0x15], r32(u + 0x10)) : 0;
+  if (gen == 4) { pkn_text4(u + 0x48, 11, o->name, sizeof o->name); pkn_text4(u + 0x68, 8, o->ot, sizeof o->ot); return; }
   pkn_utf16_to_utf8(u + (g5 ? 0x48 : 0x40), g5 ? 11 : 13, o->name, sizeof o->name);
   pkn_utf16_to_utf8(u + (g5 ? 0x68 : 0xB0), g5 ? 8 : 13, o->ot, sizeof o->ot);
 }
@@ -153,5 +223,87 @@ int pkn_convert_5_to_67(const uint8_t p[PKN_MON5], const PknTables *src, const P
   memcpy(u + 0xD8, p + 0x7E, 4); /* locais */
   u[0xDC] = p[0x83]; u[0xDD] = p[0x84]; u[0xDE] = g7 ? 0 : p[0x85]; u[0xDF] = p[0x5F];
   u[0xE0] = to->country; u[0xE1] = to->region; u[0xE2] = to->console; u[0xE3] = (uint8_t)lang;
+  return 0;
+}
+
+/* ---- 3 para 4: o que o Pal Park grava quando o Pokémon é capturado lá */
+static unsigned letra34(const PknTables *t, int c, int lang) {
+  static const uint16_t ABRE[9] = {0xEA, 0xEA, 0x1B4, 0x1B7, 0x1B4, 0x1B6, 0xEA, 0x1B4, 0xEA}, FECHA[9] = {0xEB, 0xEB, 0x1B5, 0x1B8, 0x1B5, 0x1B4, 0xEB, 0x1B5, 0xEB};
+  if (!c) return lang == 1 ? 1 : 0x1DE;
+  if (lang == 1) return t->letters[c][0];
+  if (c == 0xB1 || c == 0xB2) return (c == 0xB1 ? ABRE : FECHA)[lang < 9 ? lang : 0]; /* as aspas mudam com o idioma */
+  return t->letters[c][1];
+}
+static void nome34(const PknTables *t, uint8_t *out, int cabe, const uint8_t *p, int n, int lang) { /* cabe: letras do campo, com o fim */
+  int k = 0;
+  memset(out, 0xFF, 2 * (size_t)cabe);
+  while (k < n && p[k] != 0xFF && p[k] < 0xF7) { w16(out + 2 * k, letra34(t, p[k], lang)); k++; }
+  if (k < n && p[k] != 0xFF) for (int i = 0; i < cabe - 1 && i < 10; i++) w16(out + 2 * i, 0x1AC); /* um código sem letra: o jogo troca o nome inteiro por interrogações */
+}
+int pkn_convert_3_to_4(const uint8_t u[PKN_MON3], const PknTables *src, const PknTables *dst, PknDate hoje, uint8_t q[PKN_MON5]) {
+  uint32_t pid = r32(u), iv = r32(u + 0x48), rb = r32(u + 0x4C), fitas4 = 0;
+  int sp = especie3(src, r16(u + 32)), it = r16(u + 34), lang = u[0x12], org = r16(u + 0x46);
+  const uint8_t *a = pkn_personal(src, sp, 0), *b = pkn_personal(dst, sp, 0);
+  if (!a || !b || it >= dst->nfrom3) return -1;
+  memset(q, 0, PKN_MON5);
+  w32(q, pid); w16(q + 8, (unsigned)sp); w16(q + 0xA, it ? dst->item_from3[it] : 0);
+  memcpy(q + 0xC, u + 4, 4); memcpy(q + 0x10, u + 36, 4);
+  q[0x14] = 70; q[0x15] = iv >> 31 && a[23] ? a[23] : a[22]; q[0x16] = u[0x1B]; q[0x17] = (uint8_t)lang;
+  memcpy(q + 0x18, u + 0x38, 12); /* esforço e concurso */
+  for (int i = 0; i < 4; i++) {
+    int m = r16(u + 0x2C + 2 * i), up = u[40] >> 2 * i & 3;
+    if (m >= dst->nmoves) return -1;
+    w16(q + 0x28 + 2 * i, (unsigned)m);
+    q[0x30 + i] = m ? (uint8_t)(dst->pp[m] * (5 + up) / 5) : 0; q[0x34 + i] = (uint8_t)up;
+  }
+  w32(q + 0x38, (iv & 0x3FFFFFFF) | (apelido3(u, src) ? 0x80000000u : 0));
+  for (int k = 0; k < 5; k++) { unsigned v = rb >> 3 * k & 7; if (v < 5) fitas4 |= ((1u << v) - 1) << 4 * k; } /* a contagem de cada concurso vira uma fita por nível */
+  w32(q + 0x3C, fitas4 | (rb >> 15 & 0xFFF) << 20);
+  q[0x40] = (uint8_t)(rb >> 31 | (unsigned)genero(b[16], pid) << 1 | (unsigned)forma3(sp, pid, src) << 3);
+  nome34(dst, q + 0x48, 11, u + 8, 10, lang);
+  nome34(dst, q + 0x68, 8, u + 0x14, 7, lang);
+  q[0x5F] = org >> 7 & 15;
+  q[0x7B] = (uint8_t)(hoje.year - 2000); q[0x7C] = (uint8_t)hoje.month; q[0x7D] = (uint8_t)hoje.day;
+  w16(q + 0x80, 55); /* "Pal Park" */
+  if (dst->group != PKN_G_DP) w16(q + 0x46, 55);
+  q[0x82] = u[0x44]; q[0x83] = org >> 11 & 15;
+  q[0x84] = (uint8_t)(nivel(b[19], r32(u + 36)) | (org >> 8 & 0x80));
+  if (dst->group == PKN_G_HGSS) q[0x86] = org >> 11 & 15;
+  return 0;
+}
+
+/* ---- 4 para 5: o Poké Transfer. O item volta para a mochila de origem (quem chama cuida disso). */
+static void nome45(const PknTables *t, uint8_t *q, int cabe) { /* o que vem depois do fim fica como estava: o jogo não o troca */
+  for (int i = 0; i < cabe; i++) {
+    int c = r16(q + 2 * i);
+    if (c == 0xFFFF) break;
+    w16(q + 2 * i, c < t->ncharset && t->charset[c] ? t->charset[c] : '?');
+  }
+  w16(q + 2 * (cabe - 1), 0xFFFF);
+}
+int pkn_convert_4_to_5(const uint8_t p[PKN_MON5], const PknTables *src, const PknTables *dst, PknDate hoje, uint8_t q[PKN_MON5]) {
+  uint32_t pid = r32(p); int sp = r16(p + 8), loc = r16(p + 0x80), novo = 30001;
+  const uint8_t *a = pkn_personal(src, sp, 0);
+  if (!a || !pkn_personal(dst, sp, 0)) return -1;
+  memcpy(q, p, PKN_MON5);
+  if (r16(p + 0xA) && (sp == 487 || sp == 493)) { q[0x40] &= 7; q[0x15] = a[23] && (pid & 1) ? a[23] : a[22]; } /* a forma vinha do item */
+  w16(q + 0xA, 0);
+  q[0x14] = 70; q[0x41] = (uint8_t)(pid % 25); memset(q + 0x44, 0, 4);
+  if ((p[0x5F] == 7 || p[0x5F] == 8) && p[0x86]) q[0x83] = p[0x86]; /* as bolas do HeartGold e do SoulSilver ficavam num campo à parte */
+  w16(q + 0x86, 0);
+  nome45(dst, q + 0x48, 11); nome45(dst, q + 0x68, 8);
+  if ((loc == 3008 || loc == 3060) && (p[0x40] & 1)) { /* os Pokémon de evento que abrem os encontros do Zorua e do Zoroark */
+    if (sp == 251) novo = 30010;
+    else if (sp >= 243 && sp <= 245 && brilha(r32(p + 0xC), pid)) novo = 30012;
+  }
+  w16(q + 0x80, (unsigned)novo);
+  q[0x7B] = (uint8_t)(hoje.year - 2000); q[0x7C] = (uint8_t)hoje.month; q[0x7D] = (uint8_t)hoje.day;
+  q[0x84] = (uint8_t)((p[0x84] & 0x80) | nivel(a[19], r32(p + 0x10)));
+  for (int i = 0; i < 4; i++) {
+    int m = r16(p + 0x28 + 2 * i);
+    if (m >= dst->nmoves) return -1;
+    q[0x30 + i] = m ? (uint8_t)(dst->pp[m] * (5 + p[0x34 + i]) / 5) : 0;
+  }
+  q[0x40] = (uint8_t)((q[0x40] & 0xF9) | genero(a[16], pid) << 1);
   return 0;
 }

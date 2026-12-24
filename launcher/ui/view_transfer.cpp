@@ -90,30 +90,30 @@ void View::tr_slot(int k, int pos, ImVec2 a, ImVec2 b, int mult) {
   const Theme &t = theme();
   ImDrawList *dl = ImGui::GetWindowDrawList();
   const TrCell *c = tr.cell(k, pos);
-  int fs, going = k == Transfer::DS ? tr.staged_from(pos) : -1, coming = k == Transfer::N3DS ? tr.staged_to(pos) : -1;
+  int fs, going = k == Transfer::FROM ? tr.staged_from(pos) : -1, coming = k == Transfer::TO ? tr.staged_to(pos) : -1;
   const PknMonInfo *m = tr.info(k, pos, &fs);
-  bool bad = c->st == -1, sel = k == Transfer::DS && tr.chosen(pos), foc = tr.focus_side == k && tr.focus_pos == pos;
-  bool stay = k == Transfer::DS && c->st && c->why != PKN_WHY_OK;
+  bool bad = c->st == -1, sel = k == Transfer::FROM && tr.chosen(pos), foc = tr.focus_side == k && tr.focus_pos == pos;
+  bool stay = k == Transfer::FROM && c->st && c->why != PKN_WHY_OK;
   ImGui::SetCursorScreenPos(a);
   ImGui::PushID(k * 1000 + pos % PKN_BOX_SLOTS);
   bool clicked = ImGui::InvisibleButton("##vaga", ImVec2(b.x - a.x, b.y - a.y), ImGuiButtonFlags_EnableNav);
   bool pressed = ImGui::IsItemActive(), kb = Focused();
   char nm[32];
-  snprintf(nm, sizeof nm, "%s:%d", k ? "3ds" : "ds", pos);
+  snprintf(nm, sizeof nm, "%s:%d", k ? "para" : "de", pos);
   track(nm);
   ImGui::PopID();
   bool over = ImGui::IsMouseHoveringRect(a, b) && (drag_k >= 0 || ImGui::IsItemHovered());
   if (over) drop_pos[k] = pos;
 
-  // pegar: um do DS que pode ir (com ele vão os escolhidos) ou um recém-separado no 3DS
+  // pegar: um da origem que pode ir (com ele vão os escolhidos) ou um recém-separado no destino
   if (pressed && drag_k < 0 && ImGui::IsMouseDragging(0, S(6)) && !tr.busy()) {
-    if (k == Transfer::DS && tr.can_go(pos)) {
+    if (k == Transfer::FROM && tr.can_go(pos)) {
       if (!sel) { tr.sel.assign(1, pos); tr.focus_side = k; tr.focus_pos = pos; sel = true; }
       drag_k = k; drag_pos = pos;
     } else if (coming >= 0) { drag_k = k; drag_pos = pos; }
   }
-  bool target = drag_k >= 0 && over && k == Transfer::N3DS && !c->st;
-  bool lifted = drag_k == k && (k == Transfer::DS ? sel : drag_pos == pos);
+  bool target = drag_k >= 0 && over && k == Transfer::TO && !c->st;
+  bool lifted = drag_k == k && (k == Transfer::FROM ? sel : drag_pos == pos);
 
   ImU32 bg = 0, bd = 0;
   float bw = S(1);
@@ -160,7 +160,7 @@ void View::tr_side(int k, float x, float y, float w, float h) {
   std::vector<std::pair<std::string, std::string>> opts;
   std::vector<int> ch = tr.choices(k);
   for (int gi : ch) opts.push_back({app.games[(size_t)gi].g->key, fw < S(230) ? app.games[(size_t)gi].short_name : app.games[(size_t)gi].g->name});  // na janela estreita, "Black" em vez de "Pokémon Bl…"
-  if (opts.empty()) opts.push_back({std::string(), k ? T("Nenhum jogo de 3DS", "No 3DS game") : T("Nenhum jogo de DS", "No DS game")});
+  if (opts.empty()) opts.push_back({std::string(), k ? T("Nenhum jogo para receber", "No game to receive") : T("Nenhum jogo para enviar", "No game to send from")});
   ImGui::SetCursorScreenPos(ImVec2(x, y));
   int pick = GameField(k ? "tr:para" : "tr:de", s.gi >= 0 ? app.games[(size_t)s.gi].g->key : std::string(), opts, fw);
   if (pick >= 0 && pick < (int)ch.size()) tr.set_game(k, ch[(size_t)pick]);
@@ -224,7 +224,7 @@ void View::tr_side(int k, float x, float y, float w, float h) {
   ImGui::SetCursorScreenPos(ImVec2(x, b.y + S(6)));
   if (ok) {
     if (!note.empty()) text_draw(dl, g_font, 13, ImVec2(x, b.y + S(6)), kind_color(kind), note.c_str(), w);
-    else if (k == Transfer::DS) {
+    else if (k == Transfer::FROM) {
       const char *lk = T("Escolher a caixa toda", "Choose the whole box");
       const char *tx = T("Clique em vários para levar todos juntos.", "Click several to send them together.");
       float lw = text_w(g_font, 13, lk) + S(4);
@@ -242,12 +242,12 @@ void View::tr_side(int k, float x, float y, float w, float h) {
 void View::tr_middle(float x, float y, float w, float h) {
   const Theme &t = theme();
   ImDrawList *dl = ImGui::GetWindowDrawList();
-  int back = tr.focus_side == Transfer::N3DS ? tr.staged_to(tr.focus_pos) : -1, n = (int)tr.sel.size();
+  int back = tr.focus_side == Transfer::TO ? tr.staged_to(tr.focus_pos) : -1, n = (int)tr.sel.size();
   bool giving = n == 0 && back >= 0, on = n > 0 || giving;
   char lab[80];
-  if (giving) snprintf(lab, sizeof lab, "%s", T("Devolver ao DS", "Return to the DS"));
+  if (giving) snprintf(lab, sizeof lab, "%s", T("Devolver", "Return"));
   else if (n > 1) snprintf(lab, sizeof lab, T("Levar os %d", "Send all %d"), n);
-  else snprintf(lab, sizeof lab, "%s", T("Levar para o 3DS", "Send to the 3DS"));
+  else snprintf(lab, sizeof lab, "%s", T("Levar", "Send"));
   float top = y + S(48), bh = S(46);
   ImGui::SetCursorScreenPos(ImVec2(x, top));
   bool c = ImGui::InvisibleButton("##levar", ImVec2(w, bh), ImGuiButtonFlags_EnableNav) && on;
@@ -268,7 +268,7 @@ void View::tr_middle(float x, float y, float w, float h) {
   if (Focused()) ring(dl, a, b, S(10));
   if (c) {
     if (giving) tr.unstage(back);
-    else { std::vector<int> v = tr.sel; std::sort(v.begin(), v.end()); tr.stage(v, tr.side[Transfer::N3DS].box * PKN_BOX_SLOTS); }
+    else { std::vector<int> v = tr.sel; std::sort(v.begin(), v.end()); tr.stage(v, tr.side[Transfer::TO].box * PKN_BOX_SLOTS); }
   }
 
   ImVec2 p(x, b.y + S(10)), q(x + w, y + h);
@@ -284,7 +284,7 @@ void View::tr_middle(float x, float y, float w, float h) {
   if (!m) {
     Para(T("Escolha um Pokémon", "Choose a Pokémon"), 16, t.fg, g_bold);
     Gap(4);
-    Para(T("Clique para ver os detalhes, ou arraste direto para a caixa do 3DS.", "Click to see the details, or drag it straight to the 3DS box."), 13, t.faint);
+    Para(T("Clique para ver os detalhes, ou arraste direto para a caixa da direita.", "Click to see the details, or drag it straight to the box on the right."), 13, t.faint);
   } else {
     float W = ImGui::GetContentRegionAvail().x;
     ImVec2 o = ImGui::GetCursorScreenPos();
@@ -320,11 +320,11 @@ void View::tr_middle(float x, float y, float w, float h) {
     }
     std::string title, body;
     bool warn = false;
-    int from = tr.focus_side == Transfer::DS ? tr.focus_pos : back >= 0 ? tr.staged[(size_t)std::min(back, (int)tr.staged.size() - 1)].from_box * PKN_BOX_SLOTS + tr.staged[(size_t)std::min(back, (int)tr.staged.size() - 1)].from_slot : -1;
-    if (tr.staged.empty() && tr.focus_side == Transfer::N3DS) from = -1;
-    if (from < 0) { title = T("Já mora aqui", "Already lives here"); body = T("Os Pokémon do jogo de 3DS ficam onde estão.", "The Pokémon in the 3DS game stay where they are."); }
-    else if (tr.cell(Transfer::DS, from)->why != PKN_WHY_OK) { warn = true; title = T("Este não pode ir", "This one can't go"); body = pkn_why_text(tr.cell(Transfer::DS, from)->why); }
-    else if (tr.ready(Transfer::N3DS)) {
+    int from = tr.focus_side == Transfer::FROM ? tr.focus_pos : back >= 0 ? tr.staged[(size_t)std::min(back, (int)tr.staged.size() - 1)].from_box * PKN_BOX_SLOTS + tr.staged[(size_t)std::min(back, (int)tr.staged.size() - 1)].from_slot : -1;
+    if (tr.staged.empty() && tr.focus_side == Transfer::TO) from = -1;
+    if (from < 0) { title = T("Já mora aqui", "Already lives here"); body = T("Os Pokémon do jogo de destino ficam onde estão.", "The Pokémon in the destination game stay where they are."); }
+    else if (tr.cell(Transfer::FROM, from)->why != PKN_WHY_OK) { warn = true; title = T("Este não pode ir", "This one can't go"); body = pkn_why_text(tr.cell(Transfer::FROM, from)->why); }
+    else if (tr.ready(Transfer::TO)) {
       title = T("O que muda", "What changes");
       for (auto &l : tr.changes(from)) body += (body.empty() ? "" : "\n") + l;
       if (body.empty()) body = T("Vai do jeito que está: mesmo nível, golpes e treinador original.", "It goes as it is: same level, moves and original Trainer.");
@@ -357,15 +357,15 @@ void View::draw_transfer(float W, float H) {
   drop_pos[0] = drop_pos[1] = -1;
   flip_seen = false;
   if (was && (dlg != Dlg::None || tr.busy() || ImGui::IsKeyPressed(ImGuiKey_Escape, false))) { drag_k = -1; was = false; drag_done = true; }
-  tr_side(Transfer::DS, o.x + pad, y, sw, h);
+  tr_side(Transfer::FROM, o.x + pad, y, sw, h);
   tr_middle(o.x + pad + sw + gap, y, mid, h - line_h(13) * 2 - S(6));
-  tr_side(Transfer::N3DS, o.x + pad + sw + gap + mid + gap, y, sw, h);
+  tr_side(Transfer::TO, o.x + pad + sw + gap + mid + gap, y, sw, h);
   if (!flip_seen) flip_at = -1;
 
   if (drag_k >= 0) {  // quem está na mão, junto do mouse
     ImDrawList *fd = ImGui::GetForegroundDrawList();
     ImVec2 mp = ImGui::GetIO().MousePos;
-    int fs, n = drag_k == Transfer::DS ? (int)tr.sel.size() : 1, mult = sprite_mult(S(70), S(66));
+    int fs, n = drag_k == Transfer::FROM ? (int)tr.sel.size() : 1, mult = sprite_mult(S(70), S(66));
     if (const PknMonInfo *m = tr.info(drag_k, drag_pos, &fs)) {
       if (n > 1) sprite(fd, fs, *m, ImVec2(mp.x + S(7), mp.y - S(5)), mult, 0.45f);
       sprite(fd, fs, *m, mp, mult, 0.95f);
@@ -379,12 +379,12 @@ void View::draw_transfer(float W, float H) {
     }
     ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     if (!ImGui::IsMouseDown(0)) {  // soltou
-      int k = drag_k, pos = drag_pos, box = tr.side[Transfer::N3DS].box * PKN_BOX_SLOTS;
+      int k = drag_k, pos = drag_pos, box = tr.side[Transfer::TO].box * PKN_BOX_SLOTS;
       drag_k = -1;
       drag_done = true;
-      if (k == Transfer::DS && drop_side == Transfer::N3DS) { std::vector<int> v = tr.sel; std::sort(v.begin(), v.end()); tr.stage(v, drop_pos[1] >= 0 ? drop_pos[1] : box); }
-      else if (k == Transfer::N3DS && drop_side == Transfer::DS) tr.unstage(tr.staged_to(pos));
-      else if (k == Transfer::N3DS && drop_side == Transfer::N3DS && drop_pos[1] >= 0 && drop_pos[1] != pos) tr.move_staged(tr.staged_to(pos), drop_pos[1]);
+      if (k == Transfer::FROM && drop_side == Transfer::TO) { std::vector<int> v = tr.sel; std::sort(v.begin(), v.end()); tr.stage(v, drop_pos[1] >= 0 ? drop_pos[1] : box); }
+      else if (k == Transfer::TO && drop_side == Transfer::FROM) tr.unstage(tr.staged_to(pos));
+      else if (k == Transfer::TO && drop_side == Transfer::TO && drop_pos[1] >= 0 && drop_pos[1] != pos) tr.move_staged(tr.staged_to(pos), drop_pos[1]);
     }
   }
 
@@ -446,7 +446,9 @@ void View::tr_modal() {
     if (Btn(T("Fechar", "Close"), ok) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) { close = true; tr.phase = Transfer::Phase::Idle; }
   } else if (tr.busy()) {
     modal_head(T("Transferindo…", "Transferring…"));
-    Para(T("Copiando os dois saves, gravando o 3DS e conferindo. Só depois disso o DS muda.", "Copying both saves, writing the 3DS one and checking it. Only then does the DS change."), 14, t.fg);
+    char s[300];
+    snprintf(s, sizeof s, T("Copiando os dois saves, gravando o do %s e conferindo. Só depois disso o do %s muda.", "Copying both saves, writing the %s one and checking it. Only then does the %s one change."), nb.c_str(), na.c_str());
+    Para(s, 14, t.fg);
     Gap(8);
   } else {
     char h[240];
@@ -490,9 +492,10 @@ void View::tr_modal() {
       bullet(1, s);
       bullet(1, T("Os dois saves de antes ficaram guardados ao lado dos novos, com a data no nome e o final .bak.", "Both previous saves were kept next to the new ones, with the date in the name and ending in .bak."));
     } else {
-      snprintf(s, sizeof s, T("É só de ida: do %s não dá para voltar ao DS.", "It's one way: from %s there is no going back to the DS."), nb.c_str());
+      snprintf(s, sizeof s, T("É só de ida: do %s não dá para voltar ao %s.", "It's one way: from %s there is no going back to %s."), nb.c_str(), na.c_str());
       bullet(2, s);
       std::vector<std::string> it = tr.items_back();
+      if (!tr.items_kept().empty()) bullet(1, n == 1 ? T("O item que ele segura vai junto.", "The item it holds goes along.") : T("Os itens que eles seguram vão junto.", "The items they hold go along."));
       if (!it.empty()) {
         std::string l;
         for (size_t i = 0; i < it.size() && i < 8; i++) l += (i ? ", " : "") + it[i];
@@ -500,7 +503,8 @@ void View::tr_modal() {
         snprintf(s, sizeof s, it.size() == 1 ? T("Volta para a mochila do %s: %s.", "Goes back to the Bag in %s: %s.") : T("Voltam para a mochila do %s: %s.", "Go back to the Bag in %s: %s."), na.c_str(), l.c_str());
         bullet(1, s);
       }
-      bullet(1, T("Os dois saves são copiados antes, e o DS só muda depois de o 3DS ser conferido.", "Both saves are copied first, and the DS only changes after the 3DS is checked."));
+      snprintf(s, sizeof s, T("Os dois saves são copiados antes, e o do %s só muda depois de o do %s ser conferido.", "Both saves are copied first, and the %s one only changes after the %s one is checked."), na.c_str(), nb.c_str());
+      bullet(1, s);
     }
     Gap(6);
     BtnOpt no, yes;

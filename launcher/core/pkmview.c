@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "lang.h"
+#include "pkmold.h"
 
 #define PKN_FLIM_X 12 /* na geração 7 o quadro é maior que o ícone: medido em todos os ícones dos quatro jogos, ele ocupa 40 x 30 a partir daqui */
 #define PKN_FLIM_Y 1
@@ -13,6 +14,8 @@ static uint32_t r32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uin
 
 /* onde estão os ícones e os textos: o pacote dos ícones, o dos textos e o arquivo de cada lista */
 static const struct { const char *icons, *text; int idx[PKN_TXTS]; } CFG[] = {
+  [PKN_G_DP] = {"poketool/icongra/poke_icon.narc", "msgdata/msg.narc", {362, 344, 552, 190}}, [PKN_G_PT] = {"poketool/icongra/pl_poke_icon.narc", "msgdata/pl_msg.narc", {412, 392, 610, 202}},
+  [PKN_G_HGSS] = {"a/0/2/0", "a/0/2/7", {237, 222, 720, 34}},
   [PKN_G_BW] = {"a/0/0/7", "a/0/0/2", {70, 54, 182, 24}},   [PKN_G_B2W2] = {"a/0/0/7", "a/0/0/2", {90, 64, 374, 27}},
   [PKN_G_XY] = {"a/0/9/3", "a/0/7/4", {80, 98, 34, 47}},    [PKN_G_ORAS] = {"a/0/9/1", "a/0/7/3", {98, 116, 37, 51}},
   [PKN_G_SM] = {"a/0/6/2", "a/0/3/2", {55, 36, 96, 87}},    [PKN_G_USUM] = {"a/0/6/2", "a/0/3/2", {60, 40, 101, 92}}};
@@ -81,15 +84,101 @@ static int icones_3ds(PknView *v, const PknTables *t, const PknBuf *code) { /* 1
   return 0;
 }
 
+static int texto4(PknView *v, const PknPack *p, int kind, int idx) { /* geração 4: uma chave por arquivo, misturada ao número da linha */
+  if (idx >= p->count || p->at[idx][1] < 4) return -1;
+  const uint8_t *d = p->d + p->at[idx][0]; size_t n = p->at[idx][1];
+  int cnt = r16(d); uint32_t k = r16(d + 2);
+  if (!cnt || cnt > 1023 || 4 + 8 * (size_t)cnt > n || !(v->txt[kind] = calloc((size_t)cnt, PKN_TXT_MAX))) return -1;
+  v->ntxt[kind] = cnt;
+  for (int i = 1; i <= cnt; i++) {
+    uint32_t q = k * 0x2FDu * (uint32_t)i & 0xFFFF, o, l; uint8_t w[2 * PKN_TXT_MAX];
+    q |= q << 16; o = r32(d + 8 * i - 4) ^ q; l = r32(d + 8 * i) ^ q;
+    if (o > n || l > (n - o) / 2) return -1;
+    memset(w, 0xFF, sizeof w);
+    uint16_t x = (uint16_t)(0x91BD3u * (uint32_t)i);
+    for (uint32_t j = 0; j < l && j < PKN_TXT_MAX - 1; j++, x = (uint16_t)(x + 0x493D)) { unsigned c = r16(d + o + 2 * j) ^ x; w[2 * j] = (uint8_t)c; w[2 * j + 1] = (uint8_t)(c >> 8); }
+    pkn_text4(w, PKN_TXT_MAX, v->txt[kind][i - 1], PKN_TXT_MAX);
+  }
+  return 0;
+}
+static int icones_4(PknView *v, const PknBuf *code) { /* arquivo 0: as paletas; do 7 em diante, um por ícone */
+  static const uint8_t SIG[] = {0, 1, 1, 1, 0, 0, 0, 0, 2, 2, 1, 1, 0, 1, 2, 2, 0, 0, 0, 2, 1, 0, 0, 2};
+  const PknPack *p = &v->icons; int n = p->count - 7;
+  const uint8_t *tab = n < 533 || n > (int)sizeof v->pal ? NULL : acha(code, SIG, sizeof SIG, (size_t)n), *q;
+  if (!tab) return -1;
+  memcpy(v->pal, tab, (size_t)n);
+  v->first = 7;
+  if (!(q = pkn_find(p->d + p->at[0][0], p->at[0][1], (const uint8_t *)"TTLP", 4, 0x18 + 96))) return -1;
+  for (int i = 0; i < 48; i++) v->color[i] = r16(q + 0x18 + 2 * i);
+  return 0;
+}
+
+/* ---- GBA: a ROM é um bloco só; cada tabela é achada pelas suas primeiras linhas */
+static const uint8_t *acha3(const PknBuf *c, const char *a, const char *b, size_t passo, size_t linhas) { /* a tabela de textos cujas linhas 1 e 2 são estas; devolve a linha 0 */
+  const char *s[2] = {a, b}; uint8_t e[2][24]; size_t n[2];
+  for (int k = 0; k < 2; k++) {
+    for (n[k] = 0; s[k][n[k]]; n[k]++) e[k][n[k]] = s[k][n[k]] == ' ' ? 0 : (uint8_t)(0xBB + s[k][n[k]] - 'A');
+    e[k][n[k]++] = 0xFF;
+  }
+  for (const uint8_t *p = c->d; (p = pkn_find(p, c->n - (size_t)(p - c->d), e[0], n[0], passo * (linhas - 1))); p++)
+    if ((size_t)(p - c->d) >= passo && !memcmp(p + passo, e[1], n[1])) return p - passo;
+  return NULL;
+}
+static int lista3(PknView *v, int kind, int n) { v->ntxt[kind] = n; return (v->txt[kind] = calloc((size_t)n, PKN_TXT_MAX)) ? 0 : -1; }
+static int carrega3(PknView *v, const PknTables *t, const PknBuf *c) {
+  const uint8_t *p, *fim = c->d + c->n; int jp = t->lang == 1;
+  if (lista3(v, PKN_TXT_SPECIES, 387) || lista3(v, PKN_TXT_ITEM, 377) || lista3(v, PKN_TXT_ABILITY, 78) || lista3(v, PKN_TXT_NATURE, 25)) return -1;
+  for (int s = 1; s <= 386; s++) pkn_text3(t->raw_name[t->internal[s]], 11, jp, v->txt[PKN_TXT_SPECIES][s], PKN_TXT_MAX);
+  if (!(p = acha3(c, "MASTER BALL", "ULTRA BALL", 44, 377))) return -1;
+  for (int i = 1; i < 377; i++) pkn_text3(p + 44 * i, 14, jp, v->txt[PKN_TXT_ITEM][i], PKN_TXT_MAX);
+  if (!(p = acha3(c, "STENCH", "DRIZZLE", 13, 78))) return -1;
+  for (int i = 1; i < 78; i++) pkn_text3(p + 13 * i, 13, jp, v->txt[PKN_TXT_ABILITY][i], PKN_TXT_MAX);
+  if (!(p = acha3(c, "HARDY", "LONELY", 6, 2))) return -1; /* as naturezas vêm em seguida, cada uma do seu tamanho */
+  p += 6;
+  for (int i = 0; i < 25; i++) {
+    const uint8_t *e = memchr(p, 0xFF, (size_t)(fim - p));
+    if (!e || e - p > 12) return -1;
+    pkn_text3(p, 12, jp, v->txt[PKN_TXT_NATURE][i], PKN_TXT_MAX);
+    p = e + 1;
+  }
+  /* os ícones: 440 endereços, a paleta de cada um e as três paletas, cada uma com a sua etiqueta */
+  memcpy(v->internal, t->internal, sizeof v->internal);
+  for (size_t o = 440 * 5; o + 24 <= c->n; o += 4) {
+    if (r32(c->d + o + 4) != 56000 || r32(c->d + o + 12) != 56001 || r32(c->d + o + 20) != 56002) continue;
+    const uint8_t *pal = c->d + o - 440, *end = pal - 440 * 4;
+    if (!(v->icons.d = malloc(440 * 512)) || !(v->icons.at = malloc(440 * sizeof *v->icons.at))) return -1;
+    v->icons.n = 440 * 512; v->icons.count = 440;
+    memcpy(v->pal, pal, 440);
+    for (int k = 0; k < 3; k++) {
+      uint32_t a = r32(c->d + o + 8 * k) - 0x08000000u;
+      if (a > c->n - 32) return -1;
+      for (int i = 0; i < 16; i++) v->color[16 * k + i] = r16(c->d + a + 2 * i);
+    }
+    for (int i = 0; i < 440; i++) {
+      uint32_t a = r32(end + 4 * i) - 0x08000000u;
+      if (a > c->n - 512) return -1;
+      memcpy(v->icons.d + 512 * i, c->d + a, 512);
+      v->icons.at[i][0] = 512 * (uint32_t)i; v->icons.at[i][1] = 512;
+    }
+    return 0;
+  }
+  return -1;
+}
+
 int pkn_view_load(PknRom *r, const PknTables *t, PknView *v, char *err, size_t errn) {
   PknPack p = {0}; PknBuf code = {0};
   memset(v, 0, sizeof *v);
   v->group = pkn_rom_group(r); v->nspecies = t->max_species;
+  if (pkn_group_gen(v->group) == 3) {
+    if (pkn_rom_code(r, &code) || carrega3(v, t, &code)) goto ruim;
+    pkn_buf_free(&code);
+    return 0;
+  }
   if (t->max_species > 1022 || pkn_rom_pack(r, CFG[v->group].text, &p)) goto ruim;
-  for (int k = 0; k < PKN_TXTS; k++) if (texto(v, &p, k, CFG[v->group].idx[k])) goto ruim;
+  for (int k = 0; k < PKN_TXTS; k++) if ((pkn_group_gen(v->group) == 4 ? texto4 : texto)(v, &p, k, CFG[v->group].idx[k])) goto ruim;
   pkn_pack_free(&p);
   if (pkn_rom_pack(r, CFG[v->group].icons, &v->icons) || v->icons.count < 2 || pkn_rom_code(r, &code)) goto ruim;
-  if (pkn_group_gen(v->group) == 5 ? icones_ds(v, t, &code) : icones_3ds(v, t, &code)) goto ruim;
+  if (pkn_group_gen(v->group) == 4 ? icones_4(v, &code) : pkn_group_gen(v->group) == 5 ? icones_ds(v, t, &code) : icones_3ds(v, t, &code)) goto ruim;
   pkn_buf_free(&code);
   return 0;
 ruim:
@@ -107,15 +196,7 @@ const char *pkn_view_text(const PknView *v, int kind, int i) { return kind >= 0 
 
 static void cor(uint8_t *o, unsigned r, unsigned g, unsigned b, unsigned a) { o[0] = (uint8_t)(r * 255 / 31); o[1] = (uint8_t)(g * 255 / 31); o[2] = (uint8_t)(b * 255 / 31); o[3] = a ? 255 : 0; }
 
-static int icone_ds(const PknView *v, const PknMonInfo *m, uint8_t *o, int *w, int *h) { /* 32 x 32 em 16 azulejos de 16 cores; o arquivo tem dois quadros, um embaixo do outro */
-  int b2 = v->group == PKN_G_B2W2, ovo = b2 ? 683 : 650, i = m->species, f = m->gender == 1;
-  if (m->egg) { i = ovo + (m->species == 490); f = 0; } /* o do Manaphy é outro */
-  else if (m->form > 0 && m->form < v->form_count[m->species]) { i = ovo + 2 + v->form_first[m->species] + m->form - 1; f = 0; }
-  int k = v->first + 2 * i, pi = i + (b2 && i >= ovo ? 2 : 0); /* na tabela das paletas do Black 2 e do White 2 os ovos e as formas estão duas posições adiante */
-  if (f && k + 1 < v->icons.count && v->icons.at[k + 1][1]) k++; else f = 0;
-  if (k >= v->icons.count || v->icons.at[k][1] < 0x30 + 512 || pi >= (int)sizeof v->pal) return -1;
-  const uint8_t *d = v->icons.d + v->icons.at[k][0] + 0x30;
-  int pal = f ? v->pal[pi] >> 4 : v->pal[pi] & 15;
+static int desenha(const PknView *v, const uint8_t *d, int pal, uint8_t *o, int *w, int *h) { /* 32 x 32 em 16 azulejos de 16 cores; o arquivo tem dois quadros, um embaixo do outro */
   if (pal > 2) return -1;
   *w = *h = 32;
   for (int n = 0; n < 1024; n++) {
@@ -123,6 +204,29 @@ static int icone_ds(const PknView *v, const PknMonInfo *m, uint8_t *o, int *w, i
     if (c) { uint16_t p = v->color[16 * pal + c]; cor(o + 4 * (32 * y + x), p & 31, p >> 5 & 31, p >> 10 & 31, 1); }
   }
   return 0;
+}
+static int icone_3(const PknView *v, const PknMonInfo *m, uint8_t *o, int *w, int *h) { /* o ovo e as letras do Unown vêm depois das espécies */
+  int i = m->egg ? 412 : m->species > 386 ? 0 : m->species == 201 && m->form > 0 && m->form < 28 ? 412 + m->form : v->internal[m->species];
+  return i ? desenha(v, v->icons.d + v->icons.at[i][0], v->pal[i], o, w, h) : -1;
+}
+static int icone_4(const PknView *v, const PknMonInfo *m, uint8_t *o, int *w, int *h) { /* depois das espécies: os dois ovos e as outras formas */
+  static const struct { uint16_t sp, em; uint8_t n; } F[] = {{386, 496, 3}, {201, 500, 27}, {412, 527, 2}, {413, 529, 2}, {422, 531, 1}, {423, 532, 1}, {487, 533, 1}, {492, 534, 1}, {479, 535, 5}};
+  int i = m->egg ? 494 + (m->species == 490) : m->species;
+  if (!m->egg && m->form) for (size_t k = 0; k < sizeof F / sizeof *F; k++) if (F[k].sp == m->species && m->form <= F[k].n) i = F[k].em + m->form - 1;
+  if (v->first + i >= v->icons.count) i = m->species; /* o Diamond e o Pearl não têm as formas mais novas */
+  int k = v->first + i; size_t n = v->icons.at[k][1];
+  const uint8_t *a = v->icons.d + v->icons.at[k][0], *d = pkn_find(a, n, (const uint8_t *)"RAHC", 4, 0x20 + 512);
+  return d ? desenha(v, d + 0x20, v->pal[i], o, w, h) : -1;
+}
+static int icone_ds(const PknView *v, const PknMonInfo *m, uint8_t *o, int *w, int *h) {
+  int b2 = v->group == PKN_G_B2W2, ovo = b2 ? 683 : 650, i = m->species, f = m->gender == 1;
+  if (m->egg) { i = ovo + (m->species == 490); f = 0; } /* o do Manaphy é outro */
+  else if (m->form > 0 && m->form < v->form_count[m->species]) { i = ovo + 2 + v->form_first[m->species] + m->form - 1; f = 0; }
+  int k = v->first + 2 * i, pi = i + (b2 && i >= ovo ? 2 : 0); /* na tabela das paletas do Black 2 e do White 2 os ovos e as formas estão duas posições adiante */
+  if (f && k + 1 < v->icons.count && v->icons.at[k + 1][1]) k++; else f = 0;
+  if (k >= v->icons.count || v->icons.at[k][1] < 0x30 + 512 || pi >= (int)sizeof v->pal) return -1;
+  const uint8_t *d = v->icons.d + v->icons.at[k][0] + 0x30;
+  return desenha(v, d, f ? v->pal[pi] >> 4 : v->pal[pi] & 15, o, w, h);
 }
 static int icone_3ds(const PknView *v, const PknMonInfo *m, uint8_t *o, int *w, int *h) {
   int i = m->egg ? v->icons.count - 1 : m->form < v->form_count[m->species] ? v->form[v->form_first[m->species] + m->form] : v->icon[m->species][m->gender == 1];
@@ -151,5 +255,6 @@ fim:
 int pkn_view_icon(const PknView *v, const PknMonInfo *m, uint8_t rgba[PKN_ICON_W * PKN_ICON_H * 4], int *w, int *h) {
   if (m->species < 1 || m->species > v->nspecies || m->form < 0) return -1;
   memset(rgba, 0, PKN_ICON_W * PKN_ICON_H * 4);
-  return pkn_group_gen(v->group) == 5 ? icone_ds(v, m, rgba, w, h) : icone_3ds(v, m, rgba, w, h);
+  int g = pkn_group_gen(v->group);
+  return (g == 3 ? icone_3 : g == 4 ? icone_4 : g == 5 ? icone_ds : icone_3ds)(v, m, rgba, w, h);
 }

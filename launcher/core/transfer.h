@@ -1,6 +1,6 @@
 #pragma once
 /* Transferência de Pokémon entre dois jogos, com os dois fechados. Cada CAMINHO (PknRoute) diz de que geração para qual, quem pode ir, o que o destino precisa ter e como converter;
- * o resto (abrir os lados, a lista do que vai, a gravação segura) é igual em todos. Por ora existe um caminho: geração 5 (DS) para as gerações 6 e 7 (3DS).
+ * o resto (abrir os lados, a lista do que vai, a gravação segura) é igual em todos. Os caminhos: geração 3 para 4 (Pal Park), 4 para 5 (Poké Transfer) e 5 para 6 e 7 (Poké Transporter).
  *
  * A gravação (pkn_transfer_commit) nunca perde um Pokémon: com os dois perfis travados, copia os dois saves, grava o do destino, relê do disco e confere cada Pokémon, e só então o
  * tira da origem. Uma queda no meio pode deixar uma cópia nos dois jogos, nunca em nenhum. */
@@ -30,11 +30,16 @@ typedef enum {
   PKN_WHY_UNKNOWN,    /* espécie ou golpe que o destino não conhece */
   PKN_WHY_BAG_FULL,   /* o item que ele segura não cabe na mochila da origem */
   PKN_WHY_BOX_TAKEN,  /* a vaga de destino está ocupada */
-  PKN_WHY_NO_DEX      /* o destino ainda não recebeu a Pokédex */
+  PKN_WHY_NO_DEX,     /* o destino ainda não recebeu a Pokédex */
+  PKN_WHY_NO_NATIONAL, /* nem a Pokédex Nacional, que o Pal Park e o Poké Transfer exigem */
+  PKN_WHY_MOVE,       /* sabe um golpe de HM */
+  PKN_WHY_ITEM,       /* segura um item que não existe na geração seguinte */
+  PKN_WHY_PICHU       /* o de orelha espetada não sai do HeartGold e do SoulSilver */
 } PknWhy;
 
 typedef struct PknRoute {
   int from_gen; unsigned to_gens;                                                    /* to_gens: bit N = geração N */
+  int item_back;                                                                     /* o item que ele segura volta para a mochila de origem; senão, vai convertido */
   PknWhy (*ready)(const PknSide *to);                                                /* o que o destino precisa ter alcançado: uma regra por caminho, fácil de mudar */
   PknWhy (*allowed)(const PknSide *from, const PknSide *to, const uint8_t *mon);     /* quem pode ir (mon em claro) */
   int (*convert)(const PknSide *from, const PknSide *to, const uint8_t *mon, uint8_t *out);
@@ -48,6 +53,9 @@ typedef struct { int from_box, from_slot, to_box, to_slot; } PknMove;
 PknWhy pkn_transfer_check(const PknSide *from, const PknSide *to, int box, int slot);
 /* A lista inteira cabe? Devolve o primeiro motivo e o índice em *bad (-1 se está tudo certo). */
 PknWhy pkn_transfer_check_all(const PknSide *from, const PknSide *to, const PknMove *mv, int n, int *bad);
+PknWhy pkn_transfer_ready(const PknSide *from, const PknSide *to); /* o que falta no destino, seja quem for o Pokémon */
+/* Como este Pokémon é e como ficaria no destino. 0 ok, -1 se não dá para converter. */
+int pkn_transfer_preview(const PknSide *from, const PknSide *to, int box, int slot, PknMonInfo *before, PknMonInfo *after);
 const char *pkn_why_text(PknWhy w); /* a frase para o usuário, no idioma de agora */
 
 typedef enum {

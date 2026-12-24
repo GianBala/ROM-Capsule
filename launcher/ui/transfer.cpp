@@ -13,17 +13,23 @@ int TrSide::count(int b) const {
 
 Transfer::~Transfer() {
   if (th.joinable()) th.join();  // nunca larga uma gravação no meio
-  close(DS);
-  close(N3DS);
+  close(FROM);
+  close(TO);
 }
 
 static bool save_changed(const PknProfileInfo &a, const PknProfileInfo &b) { return a.exists != b.exists || a.size != b.size || a.mtime != b.mtime; }
 
 std::vector<int> Transfer::choices(int k) const {
   std::vector<int> v;
+  static const PknGroup ALL[] = {PKN_G_DP, PKN_G_PT, PKN_G_HGSS, PKN_G_BW, PKN_G_B2W2, PKN_G_XY, PKN_G_ORAS, PKN_G_SM, PKN_G_USUM};
+  PknGroup from = side[FROM].gi >= 0 ? pkn_group_of_game(app.games[(size_t)side[FROM].gi].g->id) : PKN_G_NONE;
   for (auto &g : app.games) {
-    int gen = pkn_group_gen(pkn_group_of_game(g.g->id));
-    if (g.built && (k == DS ? gen == 5 : gen >= 6)) v.push_back(g.idx);
+    PknGroup me = pkn_group_of_game(g.g->id);
+    bool ok = false;
+    if (!g.built || me == PKN_G_NONE) continue;
+    if (k == FROM) for (PknGroup d : ALL) ok |= pkn_route(me, d) != nullptr;
+    else ok = from != PKN_G_NONE && pkn_route(from, me);
+    if (ok) v.push_back(g.idx);
   }
   return v;
 }
@@ -36,8 +42,8 @@ void Transfer::close(int k) {
   s.names.clear();
   s.nboxes = 0;
   staged.clear();
-  if (k == DS) sel.clear();
-  if (focus_side == k || focus_side == N3DS) focus_side = focus_pos = -1;
+  if (k == FROM) sel.clear();
+  if (focus_side == k || focus_side == TO) focus_side = focus_pos = -1;
 }
 
 void Transfer::remember() {
@@ -123,17 +129,17 @@ void Transfer::fill() {
       uint8_t u[PKN_MON67];
       const uint8_t *e = pkn_save_slot(&s.s.save, (int)i / PKN_BOX_SLOTS, (int)i % PKN_BOX_SLOTS);
       TrCell &c = s.cells[i];
-      c.st = !e ? -1 : k == DS ? pkn_mon5_open(e, u) : pkn_mon67_open(e, u);
-      if (c.st == 1) pkn_mon_info(u, s.s.save.slot_size, s.s.tab, &c.m);
-      if (k == DS && c.st == -1) c.why = PKN_WHY_BAD;
+      c.st = !e ? -1 : pkn_mon_open(s.s.save.group, e, u);
+      if (c.st == 1) pkn_mon_info(u, s.s.tab, &c.m);
+      if (k == FROM && c.st == -1) c.why = PKN_WHY_BAD;
     }
   }
-  if (ready(DS) && ready(N3DS))
-    for (size_t i = 0; i < side[DS].cells.size(); i++) {
-      TrCell &c = side[DS].cells[i];
+  if (ready(FROM) && ready(TO))
+    for (size_t i = 0; i < side[FROM].cells.size(); i++) {
+      TrCell &c = side[FROM].cells[i];
       if (c.st != 1) continue;
-      c.why = pkn_transfer_check(&side[DS].s, &side[N3DS].s, (int)i / PKN_BOX_SLOTS, (int)i % PKN_BOX_SLOTS);
-      if (c.why == PKN_WHY_NO_DEX) c.why = PKN_WHY_OK;
+      c.why = pkn_transfer_check(&side[FROM].s, &side[TO].s, (int)i / PKN_BOX_SLOTS, (int)i % PKN_BOX_SLOTS);
+      if (c.why == PKN_WHY_NO_DEX || c.why == PKN_WHY_NO_NATIONAL) c.why = PKN_WHY_OK;
     }
 }
 
@@ -144,7 +150,7 @@ void Transfer::poll() {
     if (result == PKN_TR_OK) {
       fill();
       went.clear();
-      for (auto &m : staged) if (const TrCell *c = cell(N3DS, m.to_box * PKN_BOX_SLOTS + m.to_slot)) went.push_back(c->m);
+      for (auto &m : staged) if (const TrCell *c = cell(TO, m.to_box * PKN_BOX_SLOTS + m.to_slot)) went.push_back(c->m);
       staged.clear();
       sel.clear();
       focus_side = focus_pos = -1;
@@ -152,7 +158,7 @@ void Transfer::poll() {
     } else {
       error = pkn_transfer_text(result);
       if (result == PKN_TR_REFUSED && detail.why) error += std::string(" ") + pkn_why_text(detail.why);
-      if (result == PKN_TR_DUPLICATED || result == PKN_TR_CHANGED) { close(DS); close(N3DS); }  // os dois saves mudaram: relê tudo do disco
+      if (result == PKN_TR_DUPLICATED || result == PKN_TR_CHANGED) { close(FROM); close(TO); }  // os dois saves mudaram: relê tudo do disco
       phase = Phase::Failed;
     }
     for (int k = 0; k < 2; k++) if (side[k].gi >= 0) {  // o save novo é o nosso: não conta como mudança de fora
@@ -215,7 +221,16 @@ void Transfer::poll() {
 std::string Transfer::note(int k, int *kind) const {
   const TrSide &s = side[k];
   *kind = 0;
-  if (s.gi < 0) return k == DS ? T("Crie a build do Black, White, Black 2 ou White 2 na aba Jogos.", "Create the build of Black, White, Black 2 or White 2 in the Games tab.") : T("Crie a build de um jogo de 3DS na aba Jogos.", "Create the build of a 3DS game in the Games tab.");
+  if (s.gi < 0) {
+    if (k == FROM) return T("Crie na aba Jogos a build de um jogo de Game Boy Advance ou de DS.", "Create the build of a Game Boy Advance or DS game in the Games tab.");
+    int gen = side[FROM].gi >= 0 ? pkn_group_gen(pkn_group_of_game(app.games[(size_t)side[FROM].gi].g->id)) : 0;
+    switch (gen) {  // o que pode receber do jogo escolhido
+      case 3: return T("Deste jogo se vai para o Diamond, Pearl, Platinum, HeartGold ou SoulSilver. Crie a build de um deles na aba Jogos.", "This game sends to Diamond, Pearl, Platinum, HeartGold or SoulSilver. Create the build of one of them in the Games tab.");
+      case 4: return T("Deste jogo se vai para o Black, White, Black 2 ou White 2. Crie a build de um deles na aba Jogos.", "This game sends to Black, White, Black 2 or White 2. Create the build of one of them in the Games tab.");
+      case 5: return T("Deste jogo se vai para os jogos de 3DS. Crie a build de um deles na aba Jogos.", "This game sends to the 3DS games. Create the build of one of them in the Games tab.");
+      default: return T("Escolha antes o jogo da esquerda.", "Choose the game on the left first.");
+    }
+  }
   if (s.rom && s.rom->done && !s.rom->ok) { *kind = 3; return s.rom->err; }
   if (!s.loaded) return T("Lendo o jogo…", "Reading the game…");
   switch (s.s.status) {
@@ -227,7 +242,7 @@ std::string Transfer::note(int k, int *kind) const {
   }
   *kind = 2;
   if (app.games[(size_t)s.gi].prof[s.profile - 1].open) return T("Este perfil está aberto. Feche o jogo para transferir.", "This profile is open. Close the game to transfer.");
-  if (k == N3DS && !pkn_save_has_dex(&s.s.save)) return pkn_why_text(PKN_WHY_NO_DEX);
+  if (k == TO && ready(FROM)) if (PknWhy w = pkn_transfer_ready(&side[FROM].s, &s.s)) return pkn_why_text(w);
   *kind = 0;
   return "";
 }
@@ -236,22 +251,22 @@ const TrCell *Transfer::cell(int k, int pos) const { return pos >= 0 && pos < (i
 int Transfer::staged_from(int pos) const { for (size_t i = 0; i < staged.size(); i++) if (staged[i].from_box * PKN_BOX_SLOTS + staged[i].from_slot == pos) return (int)i; return -1; }
 int Transfer::staged_to(int pos) const { for (size_t i = 0; i < staged.size(); i++) if (staged[i].to_box * PKN_BOX_SLOTS + staged[i].to_slot == pos) return (int)i; return -1; }
 bool Transfer::can_go(int pos) const {
-  const TrCell *c = cell(DS, pos);
-  return c && c->st == 1 && c->why == PKN_WHY_OK && staged_from(pos) < 0 && ready(N3DS) && pkn_save_has_dex(&side[N3DS].s.save);
+  const TrCell *c = cell(FROM, pos);
+  return c && c->st == 1 && c->why == PKN_WHY_OK && staged_from(pos) < 0 && ready(TO) && pkn_transfer_ready(&side[FROM].s, &side[TO].s) == PKN_WHY_OK;
 }
 bool Transfer::chosen(int pos) const { return std::find(sel.begin(), sel.end(), pos) != sel.end(); }
 
 void Transfer::click(int k, int pos) {
   if (busy() || !cell(k, pos)) return;
   int dummy;
-  if (k == N3DS && !info(k, pos, &dummy)) {
+  if (k == TO && !info(k, pos, &dummy)) {
     if (!sel.empty()) stage(std::vector<int>(sel), pos);
     return;
   }
   if (!info(k, pos, &dummy) && cell(k, pos)->st == 0) return;
   focus_side = k;
   focus_pos = pos;
-  if (k == DS && can_go(pos)) {
+  if (k == FROM && can_go(pos)) {
     auto it = std::find(sel.begin(), sel.end(), pos);
     if (it != sel.end()) sel.erase(it);
     else sel.push_back(pos);
@@ -260,7 +275,7 @@ void Transfer::click(int k, int pos) {
 
 void Transfer::choose_box() {
   std::vector<int> v;
-  for (int i = 0; i < PKN_BOX_SLOTS; i++) if (can_go(side[DS].box * PKN_BOX_SLOTS + i)) v.push_back(side[DS].box * PKN_BOX_SLOTS + i);
+  for (int i = 0; i < PKN_BOX_SLOTS; i++) if (can_go(side[FROM].box * PKN_BOX_SLOTS + i)) v.push_back(side[FROM].box * PKN_BOX_SLOTS + i);
   bool todos = true;
   for (int p : v) todos &= chosen(p);
   for (int p : v) {
@@ -271,19 +286,19 @@ void Transfer::choose_box() {
 }
 
 int Transfer::stage(const std::vector<int> &from, int to_pos) {
-  if (busy() || !ready(DS) || !ready(N3DS)) return 0;
-  int total = (int)side[N3DS].cells.size(), ok = 0, p = std::max(0, to_pos), last = -1;
+  if (busy() || !ready(FROM) || !ready(TO)) return 0;
+  int total = (int)side[TO].cells.size(), ok = 0, p = std::max(0, to_pos), last = -1;
   for (int f : from) {
     if (!can_go(f)) continue;
     int q = -1;
-    for (int i = 0; i < total && q < 0; i++) { int t = (p + i) % total; if (!side[N3DS].cells[(size_t)t].st && staged_to(t) < 0) q = t; }
-    if (q < 0) { app.toast(T("Não há mais vagas livres neste jogo de 3DS.", "There are no free slots left in this 3DS game.")); break; }
+    for (int i = 0; i < total && q < 0; i++) { int t = (p + i) % total; if (!side[TO].cells[(size_t)t].st && staged_to(t) < 0) q = t; }
+    if (q < 0) { app.toast(T("Não há mais vagas livres no jogo de destino.", "There are no free slots left in the destination game.")); break; }
     staged.push_back({f / PKN_BOX_SLOTS, f % PKN_BOX_SLOTS, q / PKN_BOX_SLOTS, q % PKN_BOX_SLOTS});
     int bad;
-    PknWhy w = pkn_transfer_check_all(&side[DS].s, &side[N3DS].s, staged.data(), (int)staged.size(), &bad);
+    PknWhy w = pkn_transfer_check_all(&side[FROM].s, &side[TO].s, staged.data(), (int)staged.size(), &bad);
     if (w) {  // só a mochila cheia depende dos outros que já vão
       staged.pop_back();
-      focus_side = DS;
+      focus_side = FROM;
       focus_pos = f;
       app.toast(pkn_why_text(w), 6);
       continue;
@@ -293,44 +308,44 @@ int Transfer::stage(const std::vector<int> &from, int to_pos) {
     sel.erase(std::remove(sel.begin(), sel.end(), f), sel.end());
   }
   if (ok) {
-    focus_side = N3DS;
+    focus_side = TO;
     focus_pos = last;
-    if (last / PKN_BOX_SLOTS != side[N3DS].box) {
-      side[N3DS].box = last / PKN_BOX_SLOTS;
-      app.toast(T("A caixa encheu: continuei na caixa ", "The box is full: continued in box ") + std::to_string(side[N3DS].box + 1) + ".");
+    if (last / PKN_BOX_SLOTS != side[TO].box) {
+      side[TO].box = last / PKN_BOX_SLOTS;
+      app.toast(T("A caixa encheu: continuei na caixa ", "The box is full: continued in box ") + std::to_string(side[TO].box + 1) + ".");
     }
   }
   return ok;
 }
 
 void Transfer::move_staged(int i, int to_pos) {
-  if (busy() || i < 0 || i >= (int)staged.size() || !cell(N3DS, to_pos) || cell(N3DS, to_pos)->st) return;
+  if (busy() || i < 0 || i >= (int)staged.size() || !cell(TO, to_pos) || cell(TO, to_pos)->st) return;
   int o = staged_to(to_pos);
   if (o >= 0) { std::swap(staged[(size_t)o].to_box, staged[(size_t)i].to_box); std::swap(staged[(size_t)o].to_slot, staged[(size_t)i].to_slot); }
   else { staged[(size_t)i].to_box = to_pos / PKN_BOX_SLOTS; staged[(size_t)i].to_slot = to_pos % PKN_BOX_SLOTS; }
-  focus_side = N3DS;
+  focus_side = TO;
   focus_pos = to_pos;
 }
 void Transfer::unstage(int i) {
   if (busy() || i < 0 || i >= (int)staged.size()) return;
-  focus_side = DS;
+  focus_side = FROM;
   focus_pos = staged[(size_t)i].from_box * PKN_BOX_SLOTS + staged[(size_t)i].from_slot;
   staged.erase(staged.begin() + i);
 }
 void Transfer::unstage_all() {
   if (busy()) return;
   staged.clear();
-  if (focus_side == N3DS) focus_side = focus_pos = -1;
+  if (focus_side == TO) focus_side = focus_pos = -1;
 }
 
 const PknMonInfo *Transfer::info(int k, int pos, int *from_side) const {
   *from_side = k;
   const TrCell *c = cell(k, pos);
   if (c && c->st == 1) return &c->m;
-  int i = k == N3DS ? staged_to(pos) : -1;
+  int i = k == TO ? staged_to(pos) : -1;
   if (i < 0) return nullptr;
-  *from_side = DS;
-  c = cell(DS, staged[(size_t)i].from_box * PKN_BOX_SLOTS + staged[(size_t)i].from_slot);
+  *from_side = FROM;
+  c = cell(FROM, staged[(size_t)i].from_box * PKN_BOX_SLOTS + staged[(size_t)i].from_slot);
   return c ? &c->m : nullptr;
 }
 
@@ -339,41 +354,39 @@ const char *Transfer::species(int k, const PknMonInfo &m) const { return m.egg ?
 
 std::vector<std::string> Transfer::changes(int pos) const {
   std::vector<std::string> v;
-  uint8_t u[PKN_MON5], o[PKN_MON67];
-  const uint8_t *e = ready(DS) && ready(N3DS) ? pkn_save_slot(&side[DS].s.save, pos / PKN_BOX_SLOTS, pos % PKN_BOX_SLOTS) : nullptr;
-  if (!e || pkn_mon5_open(e, u) != 1) return v;
-  PknTrainer t;
-  pkn_save_trainer_info(&side[N3DS].s.save, &t);
-  if (pkn_convert_5_to_67(u, side[DS].s.tab, side[N3DS].s.tab, &t, o)) return v;
   PknMonInfo a, b;
-  pkn_mon_info(u, PKN_MON5, side[DS].s.tab, &a);
-  pkn_mon_info(o, PKN_MON67, side[N3DS].s.tab, &b);
-  if (a.item) v.push_back(std::string(T("O item ", "The item ")) + text(DS, PKN_TXT_ITEM, a.item) + T(" volta para a mochila do ", " goes back to the Bag in ") + app.games[(size_t)side[DS].gi].short_name + ".");
-  if (a.ability != b.ability) v.push_back(std::string(T("A habilidade passa a ser ", "The ability becomes ")) + text(N3DS, PKN_TXT_ABILITY, b.ability) + ".");
-  if (a.form != b.form) v.push_back(T("Volta à forma normal, porque o item fica no DS.", "Returns to its normal form, because the item stays on the DS."));
+  if (!ready(FROM) || !ready(TO) || pkn_transfer_preview(&side[FROM].s, &side[TO].s, pos / PKN_BOX_SLOTS, pos % PKN_BOX_SLOTS, &a, &b)) return v;
+  if (a.item && !b.item) v.push_back(std::string(T("O item ", "The item ")) + text(FROM, PKN_TXT_ITEM, a.item) + T(" volta para a mochila do ", " goes back to the Bag in ") + app.games[(size_t)side[FROM].gi].short_name + ".");
+  if (a.item && b.item) v.push_back(std::string(T("O item vai junto: ", "The item goes along: ")) + text(TO, PKN_TXT_ITEM, b.item) + ".");
+  if (a.ability != b.ability) v.push_back(std::string(T("A habilidade passa a ser ", "The ability becomes ")) + text(TO, PKN_TXT_ABILITY, b.ability) + ".");
+  if (a.form != b.form) v.push_back(T("Volta à forma normal, porque o item não vai junto.", "Returns to its normal form, because the item doesn't go along."));
   return v;
 }
 
-std::vector<std::string> Transfer::items_back() const {
+std::vector<std::string> Transfer::items(bool back) const {
   std::vector<std::string> v;
+  const PknRoute *r = ready(FROM) && ready(TO) ? pkn_route(side[FROM].s.tab->group, side[TO].s.tab->group) : nullptr;
+  if (!r || (r->item_back != 0) != back) return v;
   for (auto &m : staged)
-    if (const TrCell *c = cell(DS, m.from_box * PKN_BOX_SLOTS + m.from_slot)) if (c->m.item) v.push_back(text(DS, PKN_TXT_ITEM, c->m.item));
+    if (const TrCell *c = cell(FROM, m.from_box * PKN_BOX_SLOTS + m.from_slot)) if (c->m.item) v.push_back(text(FROM, PKN_TXT_ITEM, c->m.item));
   return v;
 }
+std::vector<std::string> Transfer::items_back() const { return items(true); }
+std::vector<std::string> Transfer::items_kept() const { return items(false); }
 
 bool Transfer::blocked() const {
-  if (!ready(DS) || !ready(N3DS)) return true;
+  if (!ready(FROM) || !ready(TO)) return true;
   for (auto &s : side) if (app.games[(size_t)s.gi].prof[s.profile - 1].open) return true;
   return false;
 }
 
 void Transfer::start() {
-  if (busy() || staged.empty() || !ready(DS) || !ready(N3DS)) return;
+  if (busy() || staged.empty() || !ready(FROM) || !ready(TO)) return;
   phase = Phase::Running;
   error.clear();
   th_done = false;
   th = std::thread([this] {
-    result = pkn_transfer_commit(&side[DS].s, &side[N3DS].s, staged.data(), (int)staged.size(), &detail, nullptr, nullptr);
+    result = pkn_transfer_commit(&side[FROM].s, &side[TO].s, staged.data(), (int)staged.size(), &detail, nullptr, nullptr);
     th_done = true;
   });
 }

@@ -38,7 +38,43 @@ static int convert_5(const PknSide *from, const PknSide *to, const uint8_t *mon,
   pkn_save_trainer_info(&to->save, &t);
   return pkn_convert_5_to_67(mon, from->tab, to->tab, &t, out);
 }
-static const PknRoute ROUTES[] = {{5, 1u << 6 | 1u << 7, ready_dex, allowed_5, convert_5}};
+/* ---- as duas travessias mais velhas: o destino precisa da Pokédex Nacional; ovo e golpe de HM não passam */
+static PknWhy ready_national(const PknSide *to) { return pkn_save_has_national(&to->save) ? PKN_WHY_OK : PKN_WHY_NO_NATIONAL; }
+static PknDate hoje(void) {
+  time_t t = time(NULL); const struct tm *x = localtime(&t);
+  return (PknDate){x->tm_year + 1900, x->tm_mon + 1, x->tm_mday};
+}
+static int tem(const uint16_t *l, int n, int v) { for (int i = 0; i < n; i++) if (l[i] == v) return 1; return 0; }
+static PknWhy allowed_3(const PknSide *from, const PknSide *to, const uint8_t *u) {
+  const PknTables *d = to->tab;
+  int in = r16(u + 32), it = r16(u + 34), sp = in < from->tab->nper ? from->tab->national[in] : 0;
+  if ((u[0x13] >> 2 & 1) || (u[0x4B] >> 6 & 1)) return PKN_WHY_EGG;
+  if ((u[0x13] & 1) || !sp || !pkn_personal(from->tab, sp, 0) || !pkn_personal(d, sp, 0)) return PKN_WHY_UNKNOWN;
+  for (int i = 0; i < 4; i++) {
+    int m = r16(u + 0x2C + 2 * i);
+    if (m > 354) return PKN_WHY_UNKNOWN;
+    if (m && tem(d->no_move, 8, m)) return PKN_WHY_MOVE;
+  }
+  return it && (it >= d->nfrom3 || !d->item_from3[it] || tem(d->no_item, d->nno_item, it)) ? PKN_WHY_ITEM : PKN_WHY_OK;
+}
+static int convert_3(const PknSide *from, const PknSide *to, const uint8_t *mon, uint8_t *out) { return pkn_convert_3_to_4(mon, from->tab, to->tab, hoje(), out); }
+static PknWhy allowed_4(const PknSide *from, const PknSide *to, const uint8_t *u) {
+  static const uint16_t HM[2][8] = {{15, 19, 57, 70, 127, 249, 431, 432}, {15, 19, 57, 70, 127, 249, 250, 431}}; /* Defog no Diamond, Pearl e Platinum; Whirlpool nos outros dois */
+  int sp = r16(u + 8);
+  if (u[0x3B] >> 6 & 1) return PKN_WHY_EGG;
+  if (!pkn_personal(from->tab, sp, 0) || !pkn_personal(to->tab, sp, 0)) return PKN_WHY_UNKNOWN;
+  if (sp == 172 && u[0x40] >> 3) return PKN_WHY_PICHU;
+  for (int i = 0; i < 4; i++) {
+    int m = r16(u + 0x28 + 2 * i);
+    if (m >= from->tab->nmoves) return PKN_WHY_UNKNOWN;
+    if (tem(HM[from->tab->group == PKN_G_HGSS], 8, m)) return PKN_WHY_MOVE;
+  }
+  return PKN_WHY_OK;
+}
+static int convert_4(const PknSide *from, const PknSide *to, const uint8_t *mon, uint8_t *out) { return pkn_convert_4_to_5(mon, from->tab, to->tab, hoje(), out); }
+
+static const PknRoute ROUTES[] = {{3, 1u << 4, 0, ready_national, allowed_3, convert_3}, {4, 1u << 5, 1, ready_national, allowed_4, convert_4},
+                                  {5, 1u << 6 | 1u << 7, 1, ready_dex, allowed_5, convert_5}};
 const PknRoute *pkn_route(PknGroup from, PknGroup to) {
   for (size_t i = 0; i < sizeof ROUTES / sizeof *ROUTES; i++)
     if (ROUTES[i].from_gen == pkn_group_gen(from) && ROUTES[i].to_gens >> pkn_group_gen(to) & 1) return &ROUTES[i];
@@ -48,7 +84,7 @@ const PknRoute *pkn_route(PknGroup from, PknGroup to) {
 static int abre_vaga(const PknSide *s, int box, int slot, uint8_t *mon) { /* 1, 0 (vazia) ou -1 */
   const uint8_t *e = pkn_save_slot(&s->save, box, slot);
   if (!e) return -1;
-  return s->save.slot_size == PKN_MON5 ? pkn_mon5_open(e, mon) : pkn_mon67_open(e, mon);
+  return pkn_mon_open(s->save.group, e, mon);
 }
 static PknWhy confere(const PknSide *from, const PknSide *to, int box, int slot, uint8_t *mon) {
   const PknRoute *rt = from->status == PKN_SV_OK && to->status == PKN_SV_OK ? pkn_route(from->tab->group, to->tab->group) : NULL;
@@ -63,6 +99,20 @@ PknWhy pkn_transfer_check(const PknSide *from, const PknSide *to, int box, int s
   return confere(from, to, box, slot, mon);
 }
 
+static const PknRoute *caminho(const PknSide *from, const PknSide *to) { return from->status == PKN_SV_OK && to->status == PKN_SV_OK ? pkn_route(from->tab->group, to->tab->group) : NULL; }
+PknWhy pkn_transfer_ready(const PknSide *from, const PknSide *to) {
+  const PknRoute *rt = caminho(from, to);
+  return rt ? rt->ready(to) : PKN_WHY_BAD;
+}
+int pkn_transfer_preview(const PknSide *from, const PknSide *to, int box, int slot, PknMonInfo *a, PknMonInfo *b) {
+  uint8_t mon[PKN_MON67], out[PKN_MON67];
+  const PknRoute *rt = caminho(from, to);
+  if (!rt || abre_vaga(from, box, slot, mon) != 1 || rt->allowed(from, to, mon) || rt->convert(from, to, mon, out)) return -1;
+  pkn_mon_info(mon, from->tab, a);
+  pkn_mon_info(out, to->tab, b);
+  return 0;
+}
+
 /* Faz a lista inteira nas cópias em memória `from` e `to`. Tudo é conferido aqui: a mesma função serve para responder à tela e para gravar. */
 static PknWhy aplica(PknSide *from, PknSide *to, const PknMove *mv, int n, int *bad) {
   const PknRoute *rt = pkn_route(from->tab->group, to->tab->group);
@@ -74,21 +124,19 @@ static PknWhy aplica(PknSide *from, PknSide *to, const PknMove *mv, int n, int *
     uint8_t *dst = pkn_save_slot(&to->save, mv[i].to_box, mv[i].to_slot);
     if (!dst || abre_vaga(to, mv[i].to_box, mv[i].to_slot, tmp) != 0) return PKN_WHY_BOX_TAKEN;
     if (rt->convert(from, to, mon, out)) return PKN_WHY_UNKNOWN;
-    if (!pkn_save_bag_add(&from->save, from->tab, r16(mon + 0xA), 1)) return PKN_WHY_BAG_FULL;
-    pkn_mon67_seal(out, dst);
+    if (rt->item_back && !pkn_save_bag_add(&from->save, from->tab, r16(mon + 0xA), 1)) return PKN_WHY_BAG_FULL;
+    pkn_mon_seal(to->save.group, out, dst);
     pkn_save_dex_register(&to->save, to->tab, out);
-    pkn_mon5_empty(pkn_save_slot(&from->save, mv[i].from_box, mv[i].from_slot));
+    pkn_mon_empty(from->save.group, pkn_save_slot(&from->save, mv[i].from_box, mv[i].from_slot));
   }
   *bad = -1;
   return PKN_WHY_OK;
 }
 static int copia(const PknSide *s, PknSide *c) { /* o mesmo save em outro buffer; o status já é OK */
-  uint8_t *b = malloc(s->save.file_n);
-  if (!b) return -1;
-  memcpy(b, s->save.file, s->save.file_n);
+  PknSave b;
+  if (pkn_save_copy(&s->save, &b)) return -1;
   *c = *s;
-  c->save.m = b + (s->save.m - s->save.file);
-  c->save.file = b;
+  c->save = b;
   return 0;
 }
 PknWhy pkn_transfer_check_all(const PknSide *from, const PknSide *to, const PknMove *mv, int n, int *bad) {
@@ -112,6 +160,10 @@ const char *pkn_why_text(PknWhy w) {
     case PKN_WHY_BAG_FULL: return PKN_T("O item que ele segura não cabe na mochila. Abra espaço no jogo ou tire o item.", "The item it holds doesn't fit in the Bag. Make room in the game or take the item.");
     case PKN_WHY_BOX_TAKEN: return PKN_T("Esta vaga já está ocupada.", "This slot is already taken.");
     case PKN_WHY_NO_DEX: return PKN_T("O jogo de destino ainda não tem a Pokédex. Avance na história até recebê-la.", "The destination game doesn't have the Pokédex yet. Play until you receive it.");
+    case PKN_WHY_NO_NATIONAL: return PKN_T("O jogo de destino ainda não tem a Pokédex Nacional. Avance na história até recebê-la.", "The destination game doesn't have the National Pokédex yet. Play until you receive it.");
+    case PKN_WHY_MOVE: return PKN_T("Ele sabe um golpe de HM. Faça-o esquecer o golpe no jogo primeiro.", "It knows an HM move. Make it forget the move in the game first.");
+    case PKN_WHY_ITEM: return PKN_T("O item que ele segura não existe no jogo de destino. Tire o item no jogo primeiro.", "The item it holds doesn't exist in the destination game. Take the item in the game first.");
+    case PKN_WHY_PICHU: return PKN_T("O Pichu de orelha espetada não pode sair deste jogo.", "The Spiky-eared Pichu can't leave this game.");
   }
   return "";
 }
@@ -150,7 +202,7 @@ static int destino_certo(const PknSide *novo, const PknMove *mv, int n) {
   int ok = 1;
   for (int i = 0; i < n && ok; i++) {
     const uint8_t *a = pkn_save_slot(&s, mv[i].to_box, mv[i].to_slot), *b = pkn_save_slot(&novo->save, mv[i].to_box, mv[i].to_slot);
-    ok = a && b && !memcmp(a, b, PKN_MON67) && pkn_mon67_open(a, u) == 1;
+    ok = a && b && !memcmp(a, b, (size_t)s.slot_size) && pkn_mon_open(s.group, a, u) == 1;
   }
   pkn_save_free(&s);
   return ok;

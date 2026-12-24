@@ -404,6 +404,160 @@ static void idle_both(void) {
   start(A7, 0x02000000, false);
 }
 
+/* O interpretador é compilado uma vez para cada processador, com atalhos para a memória principal, a TCM e a WRAM do ARM7 (cpu_core.inc). A versão da temporização do barramento não tem atalhos: aqui as
+ * mesmas instruções sorteadas rodam nas duas, uma de cada vez, e registradores e memória têm de sair iguais. */
+static uint32_t g_sorte = 0x2545F491;
+static uint32_t sorte(void) { g_sorte ^= g_sorte << 13; g_sorte ^= g_sorte >> 17; g_sorte ^= g_sorte << 5; return g_sorte; }
+static uint32_t sorte_n(uint32_t n) { return (uint32_t)(((uint64_t)sorte() * n) >> 32); }
+enum { NW = 6 };
+static const struct { uint32_t off, len; } CW[NW] = { /* as faixas da memória que as sequências podem tocar */
+  {offsetof(NDS, ram) + 0x8000, 0x4000}, {offsetof(NDS, ram) + 0x10000, 0x4000}, {offsetof(NDS, itcm), 0x8000}, {offsetof(NDS, dtcm), 0x4000}, {offsetof(NDS, wram), 0x8000}, {offsetof(NDS, wram7), 0x10000}};
+static bool core_mem_ok(const Cpu *c, uint32_t a, bool wr) { /* escritas só nas faixas acompanhadas; leituras em qualquer memória que não seja E/S */
+  if (c->is9 && (a - c->dtcm_base < (wr ? c->dtcm_size : c->dtcm_rsize) || a < (wr ? c->itcm_size : c->itcm_rsize))) return true;
+  if (a >> 24 == 2) return !wr || (a & 0x3FFFFF) - 0x8000 < 0x4000 || (a & 0x3FFFFF) - 0x10000 < 0x4000;
+  return a >> 24 == 3;
+}
+static bool core_pc_ok(const Cpu *c, uint32_t a) { return (c->is9 && a < c->itcm_rsize) || a >> 24 == 2 || a >> 24 == 3; }
+static uint32_t core_arm(void) {
+  uint32_t r = sorte(), cc = sorte_n(6) ? 14u << 28 : sorte_n(14) << 28, b = 4 + sorte_n(8);
+  switch (sorte_n(9)) {
+  case 0: return cc | 0x02000000 | (r & 0x01FF7FFF);
+  case 1: return cc | (r & 0x01FF7FEF);
+  case 2: return cc | (r & 0x01FF7F7F) | 0x10;
+  case 3: case 4: return cc | 0x04000000 | (r & 0x01F0F07F & (sorte_n(8) ? ~0x8000u : ~0u)) | b << 16;
+  case 5: return cc | 0x00400090 | (r & 0x01B0706F) | 0x20 | b << 16;
+  case 6: return cc | 0x08000000 | (r & 0x01B0FFFF & (sorte_n(6) ? ~0x8000u : ~0u)) | b << 16;
+  case 7: return cc | 0x0A000000 | (sorte_n(2) << 24) | ((sorte_n(16) - 6) & 0xFFFFFF);
+  default: return sorte_n(2) ? cc | 0x01000090 | (r & 0x0040700F) | b << 16 : cc | 0x012FFF10 | sorte_n(2) << 5 | (12 + sorte_n(3));
+  }
+}
+static uint32_t core_thumb(void) {
+  for (;;) { uint32_t r = sorte() >> 16; if ((r & 0xFF00) != 0xDF00) return sorte_n(4) ? r : 0x6000 | (r & 0x3FFF); } /* sem SWI */
+}
+static bool core_same(const Cpu *a, const Cpu *b) {
+  return !memcmp(a->r, b->r, 15 * 4) && a->pc == b->pc && a->cpsr == b->cpsr && a->spsr == b->spsr && !memcmp(a->bank_sp, b->bank_sp, sizeof a->bank_sp) && !memcmp(a->bank_lr, b->bank_lr, sizeof a->bank_lr) &&
+         a->undefined_count == b->undefined_count && a->halted == b->halted;
+}
+static void core_tests(void) {
+  puts("== o interpretador de cada processador contra o que passa sempre pelo barramento");
+  static uint8_t antes[NW][0x10000], ref[NW][0x10000];
+  long rodadas = 0, instr = 0, ruins = 0, tcm_sobre_ram = 0, no[4] = {0};
+  reset();
+  for (int w = 0; w < NW; w++) for (uint32_t i = 0; i < CW[w].len; i++) ((uint8_t *)&G + CW[w].off)[i] = (uint8_t)sorte();
+  for (int it = 0; it < 30000 && ruins < 5; it++) {
+    Cpu *c = it & 1 ? A9 : A7;
+    cpu_reset(c, &G, c->is9);
+    G.wramcnt = c->is9 ? 0 : 3; /* a WRAM compartilhada fica com quem roda */
+    c->cpsr = MODE_SYS | (sorte() & 0xF0000000u);
+    if (c->is9) { /* a DTCM no lugar de sempre ou por cima da memória principal; a ITCM pequena ou por cima dela; às vezes no modo de carga (só as escritas vão para a TCM) */
+      static const uint32_t DT[4] = {0x027C000A, 0x0080000A, 0x0200800A, 0x0201000A};
+      c->cp_dtcm = DT[sorte_n(4)]; c->cp_itcm = sorte_n(3) ? 0x20 : 17 << 1;
+      c->cp_ctrl = 0x00052078 | (sorte_n(6) ? 0 : 1u << 17) | (sorte_n(6) ? 0 : 1u << 19);
+      cpu9_cp15_changed(c);
+      tcm_sobre_ram += c->itcm_size > 0x02000000 || c->dtcm_base >> 20 == 0x20;
+    }
+    const uint32_t LUGAR9[4] = {0x02008000, 0x00000400, 0x02410000, 0x0300A000}, LUGAR7[4] = {0x02008000, 0x0380C400, 0x02410000, 0x0300A000};
+    const int l = (int)sorte_n(4);
+    const uint32_t pc = (c->is9 ? LUGAR9 : LUGAR7)[l] + 0x100 + 4 * sorte_n(64) + (l == 1 && c->is9 ? 0x4000 * sorte_n(2) : 0);
+    const bool th = sorte_n(2);
+    c->pc = pc;
+    if (th) c->cpsr |= F_T;
+    for (int k = 0; k < 24; k++) { /* o código entra por onde o processador busca: no modo de carga e com regiões sobrepostas não é a mesma memória da escrita */
+      uint32_t a = pc - 16 + (uint32_t)k * (th ? 2 : 4), v = th ? core_thumb() : core_arm();
+      uint8_t *p = c->is9 && a < c->itcm_rsize ? &G.itcm[a & 0x7FFF] : a >> 24 == 2 ? &G.ram[a & 0x3FFFFF] : a >> 23 == 7 ? &G.wram7[a & 0xFFFF] : &G.wram[a & 0x7FFF];
+      memcpy(p, &v, th ? 2 : 4);
+    }
+    for (int k = 0; k < 4; k++) c->r[k] = sorte_n(3) ? sorte_n(64) : sorte();
+    for (int k = 4; k < 12; k++) {
+      static const uint32_t B9[6] = {0x02009000, 0x02011000, 0x00001000, 0x027C1000, 0x03001000, 0x00801000}, B7[6] = {0x02009000, 0x02411000, 0x03801000, 0x0380F000, 0x03009000, 0x0380FF80};
+      c->r[k] = (c->is9 ? B9 : B7)[sorte_n(6)] + (sorte_n(6) ? 4 * sorte_n(256) : sorte_n(1024));
+    }
+    for (int k = 12; k < 15; k++) c->r[k] = k == 13 && sorte_n(3) ? 0x02009800 : pc + 4 * sorte_n(4) + sorte_n(2);
+    for (int w = 0; w < NW; w++) memcpy(antes[w], (uint8_t *)&G + CW[w].off, CW[w].len);
+    const Cpu c0 = *c;
+    static Cpu est[12];
+    int n = 0;
+    bool ok = true;
+    G.bus_timing = 1; /* a referência, até a instrução que sairia das faixas acompanhadas */
+    while (n < 12 && ok && core_pc_ok(c, c->pc)) {
+      cpu_run(c, c->time + 1);
+      for (int k = 0; k < c->nacc; k++) ok &= core_mem_ok(c, c->acc[k].a, c->acc[k].wr);
+      if (ok) est[n++] = *c;
+    }
+    if (!ok) { /* a última saiu das faixas: volta tudo e refaz sem ela */
+      for (int k = 0; k < c->nacc; k++) if (c->acc[k].wr && c->acc[k].a >> 24 == 2) memset(&G.ram[c->acc[k].a & 0x3FFFFC], 0, 4); /* fora das faixas a memória principal é toda zero */
+      *c = c0;
+      for (int w = 0; w < NW; w++) memcpy((uint8_t *)&G + CW[w].off, antes[w], CW[w].len);
+      for (int k = 0; k < n; k++) cpu_run(c, c->time + 1);
+    }
+    for (int w = 0; w < NW; w++) { memcpy(ref[w], (uint8_t *)&G + CW[w].off, CW[w].len); memcpy((uint8_t *)&G + CW[w].off, antes[w], CW[w].len); }
+    *c = c0;
+    G.bus_timing = 0;
+    int k = 0;
+    for (; k < n; k++) { /* na referência a segunda instrução Thumb de uma palavra não custa nada, e um passo dela pode valer duas */
+      cpu_run(c, c->time + 1); instr++;
+      if (!core_same(&est[k], c) && c->is9 && (c->cpsr & F_T)) { cpu_run(c, c->time + 1); instr++; }
+      if (!core_same(&est[k], c)) break;
+    }
+    bool mem = true;
+    for (int w = 0; w < NW; w++) mem &= !memcmp(ref[w], (uint8_t *)&G + CW[w].off, CW[w].len);
+    rodadas += n > 0; no[l] += n > 0;
+    if (k < n || !mem) {
+      ruins++;
+      const Cpu *a = &est[k < n ? k : n - 1];
+      printf("  sequência %d (ARM%d, %s, código em %08X), passo %d de %d: pc %08X/%08X cpsr %08X/%08X memória %d\n", it, c->is9 ? 9 : 7, th ? "Thumb" : "ARM", pc, k, n, a->pc, c->pc, a->cpsr, c->cpsr, mem);
+    }
+  }
+  printf("  %ld sequências (%ld %ld %ld %ld por lugar do código), %ld instruções, %ld com a TCM sobre a memória principal\n", rodadas, no[0], no[1], no[2], no[3], instr, tcm_sobre_ram);
+  CHECK(ruins == 0, "sequências sorteadas: os atalhos de cada processador dão o mesmo que o barramento");
+  CHECK(rodadas > 25000 && instr > 100000 && tcm_sobre_ram > 6000 && no[0] > 5000 && no[1] > 5000 && no[2] > 5000 && no[3] > 5000, "...com as sequências cobrindo a TCM por cima da memória e os quatro lugares do código");
+
+  int erradas = 0; /* as condições, pela definição */
+  reset();
+  for (int f = 0; f < 16; f++) for (uint32_t cc = 0; cc < 15; cc++) {
+    const bool N = f & 8, Z = f & 4, C = f & 2, V = f & 1;
+    const bool e[15] = {Z, !Z, C, !C, N, !N, V, !V, C && !Z, !C || Z, N == V, N != V, !Z && N == V, Z || N != V, true};
+    const uint32_t mov = cc << 28 | 0x03A00001; /* MOVcc r0, #1 */
+    put_arm(A7, 0x02000000, &mov, 1);
+    A7->r[0] = 0; A7->pc = 0x02000000; A7->cpsr = MODE_SYS | (uint32_t)f << 28;
+    step(A7, 1);
+    erradas += A7->r[0] != e[cc];
+  }
+  CHECK(erradas == 0, "as 15 condições com as 16 combinações de N, Z, C e V");
+
+  /* Com os dois processadores parados o motor vai direto ao próximo evento; com um só parado não pode: o outro o acorda a qualquer momento. Os dois leem o próprio temporizador (ligados juntos), um antes de
+   * pedir a interrupção de sincronização e o outro ao acordar. */
+  for (int quem = 0; quem < 2; quem++) {
+    int pior = 0;
+    for (uint32_t voltas = 40; voltas < 400; voltas += 45) {
+      static const uint32_t acorda[] = {0xE1D410B0, 0xEAFFFFFE}, chama[] = {0xE2500001, 0x1AFFFFFD, 0xE1D410B0, 0xE1C650B0, 0xEAFFFFFE};
+      Cpu *par = quem ? A7 : A9, *vai = quem ? A9 : A7;
+      reset();
+      put_arm(A9, 0x02000000, acorda, 2); put_arm(A9, 0x02000100, chama, 5);
+      start(par, 0x02000000, false); start(vai, 0x02000100, false);
+      par->halted = true; par->r[4] = vai->r[4] = 0x04000100;
+      vai->r[0] = voltas; vai->r[5] = 0x2000; vai->r[6] = 0x04000180;
+      if (quem) { W7H(0x04000180, 0x4000); W7(0x04000210, 1u << IRQ_IPCSYNC); } else { W9H(0x04000180, 0x4000); W9(0x04000210, 1u << IRQ_IPCSYNC); }
+      W9H(0x04000100, 0); W9H(0x04000102, 0x80); W7H(0x04000100, 0); W7H(0x04000102, 0x80);
+      nds_run_frame(&G);
+      const int atraso = (int)par->r[1] - (int)vai->r[1];
+      if (!par->r[1] || !vai->r[1] || abs(atraso) > pior) pior = !par->r[1] || !vai->r[1] ? 99999 : abs(atraso);
+    }
+    CHECK(pior <= 80, quem ? "o ARM7 parado acorda logo que o ARM9 chama" : "o ARM9 parado acorda logo que o ARM7 chama");
+    if (pior > 80) printf("  atraso de %d ticks\n", pior);
+  }
+  reset(); /* os dois parados: o quadro fecha, com todas as linhas e a interrupção do fim da imagem na hora */
+  idle_both();
+  A9->halted = A7->halted = true;
+  W9H(0x04000004, 8); W9(0x04000210, 1); W9H(0x04000100, 0); W9H(0x04000102, 0x80);
+  A9->r[4] = 0x04000100;
+  { static const uint32_t le[] = {0xE1D410B0, 0xEAFFFFFE}; put_arm(A9, 0x02000000, le, 2); }
+  nds_run_frame(&G); /* o quadro fecha no mesmo evento que acorda o ARM9: ele só roda no seguinte */
+  const bool acordou = G.frame_ready && !A9->halted && A7->halted && bus9_rd16(&G, 0x04000006) == 192;
+  nds_run_frame(&G);
+  CHECK(acordou && A9->r[1] > 0, "com os dois parados o quadro anda até a interrupção do VBlank");
+}
+
 static void empty_list_tests(void) {
   puts("== LDM/STM com lista vazia (ARMv5 x ARMv4)");
   static const uint32_t target[] = {0xE3A06007, 0xEAFFFFFE};      /* mov r6, #7 ; b . */
@@ -4878,6 +5032,7 @@ int main(void) {
   cpu_tests();
   memory_tests();
   empty_list_tests();
+  core_tests();
   irq_ipc_tests();
   timer_dma_tests();
   math_input_tests();

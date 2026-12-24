@@ -452,7 +452,7 @@ static void run_slice(NDS *n) {
   if (next <= n->now) { dispatch_due(n); next = next_event(n); } /* o que ficou de uma espera do chip: antes de rodar as CPUs, como se não tivesse havido espera */
   if (n->link_waiting) return;
   int64_t target = n->now + SLICE;
-  if (next < target) target = next;
+  if (next < target || (n->c9.halted && n->c7.halted && next != EV_NONE)) target = next; /* com os dois processadores parados só um evento muda alguma coisa: vai direto a ele */
   if (target <= n->now) target = n->now + 1;
   if (n->link.enabled) { target = nds_link_limit(n, target); if (target <= n->now) return; } /* conectado: não passa do tempo do par + W (wifi_ar.c) */
 #ifdef DS_LINK_ENSAIO

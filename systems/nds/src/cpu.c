@@ -47,24 +47,6 @@ void cpu_reset(Cpu *c, NDS *n, bool is9) {
   if (is9) cpu9_cp15_changed(c);
 }
 
-/* ---- acesso à memória (com um custo simples por região) ---- */
-static inline int mem_cost(uint32_t a) { return (a >> 24) == 2 ? 2 : 0; } /* (sem a temporização do barramento; com ela, timing.h não usa c->cyc) */
-/* com a temporização do barramento ligada (timing.h), cada acesso é anotado e o custo da instrução sai de tm_instr */
-static inline void rec(Cpu *c, uint32_t a, int sz, int wr) { if (c->tmode && c->nacc < 17) { c->acc[c->nacc].a = a; c->acc[c->nacc].sz = (uint8_t)sz; c->acc[c->nacc].wr = (uint8_t)wr; c->nacc++; } }
-static inline uint32_t rd8(Cpu *c, uint32_t a) { rec(c, a, 1, 0); c->cyc += mem_cost(a); return c->is9 ? bus9_rd8(c->nds, a) : bus7_rd8(c->nds, a); }
-static inline uint32_t rd16(Cpu *c, uint32_t a) { rec(c, a, 2, 0); c->cyc += mem_cost(a); return c->is9 ? bus9_rd16(c->nds, a) : bus7_rd16(c->nds, a); }
-static inline uint32_t rd32(Cpu *c, uint32_t a) { rec(c, a, 4, 0); c->cyc += mem_cost(a); return c->is9 ? bus9_rd32(c->nds, a) : bus7_rd32(c->nds, a); }
-static inline void wr8(Cpu *c, uint32_t a, uint32_t v) { rec(c, a, 1, 1); c->cyc += mem_cost(a); if (c->is9) bus9_wr8(c->nds, a, v); else bus7_wr8(c->nds, a, v); }
-static inline void wr16(Cpu *c, uint32_t a, uint32_t v) { rec(c, a, 2, 1); c->cyc += mem_cost(a); if (c->is9) bus9_wr16(c->nds, a, v); else bus7_wr16(c->nds, a, v); }
-static inline void wr32(Cpu *c, uint32_t a, uint32_t v) { rec(c, a, 4, 1); c->cyc += mem_cost(a); if (c->is9) bus9_wr32(c->nds, a, v); else bus7_wr32(c->nds, a, v); }
-static inline uint32_t ldr_word(Cpu *c, uint32_t a) { return ror32(rd32(c, a & ~3u), (a & 3) * 8); }
-/* LDRH desalinhado: o ARM7 gira o byte, o ARM9 ignora o bit 0 */
-static inline uint32_t ldr_half(Cpu *c, uint32_t a) { return c->is9 ? rd16(c, a & ~1u) : ror32(rd16(c, a & ~1u), (a & 1) * 8); }
-static inline uint32_t ldr_shalf(Cpu *c, uint32_t a) {
-  if (c->is9) return (uint32_t)(int16_t)rd16(c, a & ~1u);
-  return (a & 1) ? (uint32_t)(int8_t)rd8(c, a) : (uint32_t)(int16_t)rd16(c, a);
-}
-
 /* ---- flags e ALU ---- */
 static inline void set_nz(Cpu *c, uint32_t r) { c->cpsr = (c->cpsr & ~(F_N | F_Z)) | (r & F_N) | (r == 0 ? F_Z : 0); }
 static inline void set_c(Cpu *c, int cf) { c->cpsr = (c->cpsr & ~F_C) | (cf ? F_C : 0); }
@@ -79,27 +61,19 @@ static uint32_t add_cc(Cpu *c, uint32_t a, uint32_t b, uint32_t cin, bool set) {
   return res;
 }
 
-static bool cond_ok(Cpu *c, uint32_t cd) {
-  uint32_t f = c->cpsr;
-  bool n = f & F_N, z = f & F_Z, cc = f & F_C, v = f & F_V;
-  switch (cd) {
-  case 0: return z;
-  case 1: return !z;
-  case 2: return cc;
-  case 3: return !cc;
-  case 4: return n;
-  case 5: return !n;
-  case 6: return v;
-  case 7: return !v;
-  case 8: return cc && !z;
-  case 9: return !cc || z;
-  case 10: return n == v;
-  case 11: return n != v;
-  case 12: return !z && n == v;
-  case 13: return z || n != v;
-  case 14: return true;
-  default: return false;
-  }
+/* a condição de cada instrução: um bit para cada combinação de N, Z, C e V (os 4 bits de cima do CPSR, com o N em cima) */
+static inline bool cond_ok(const Cpu *c, uint32_t cd) {
+  static const uint16_t OK[16] = {
+    0xF0F0, 0x0F0F, /* EQ: Z; NE */
+    0xCCCC, 0x3333, /* CS: C; CC */
+    0xFF00, 0x00FF, /* MI: N; PL */
+    0xAAAA, 0x5555, /* VS: V; VC */
+    0x0C0C, 0xF3F3, /* HI: C e não Z; LS */
+    0xAA55, 0x55AA, /* GE: N igual a V; LT */
+    0x0A05, 0xF5FA, /* GT: não Z e N igual a V; LE */
+    0xFFFF, 0x0000, /* sempre; a 15 não é condição (ARMv5: arm_exec_nv) */
+  };
+  return (OK[cd & 15] >> (c->cpsr >> 28)) & 1;
 }
 
 static uint32_t shift_imm(Cpu *c, int type, uint32_t v, int amt, int *carry) {
@@ -311,125 +285,6 @@ static void arm_multiply(Cpu *c, uint32_t op) {
   if (s) c->cpsr = (c->cpsr & ~(F_N | F_Z)) | ((r >> 63) ? F_N : 0) | (r == 0 ? F_Z : 0);
 }
 
-static void arm_single(Cpu *c, uint32_t op) {
-  bool I = op & (1u << 25), P = op & (1u << 24), U = op & (1u << 23), B = op & (1u << 22), W = op & (1u << 21), L = op & (1u << 20);
-  int rn = (op >> 16) & 15, rd = (op >> 12) & 15;
-  uint32_t off;
-  if (!I) off = op & 0xFFF;
-  else { int cf = 0; off = shift_imm(c, (op >> 5) & 3, reg(c, op & 15), (op >> 7) & 31, &cf); }
-  uint32_t base = reg(c, rn);
-  uint32_t wb = U ? base + off : base - off;
-  uint32_t addr = P ? wb : base;
-  if (L) {
-    uint32_t v = B ? rd8(c, addr) : ldr_word(c, addr);
-    c->cyc += 1;
-    if ((!P || W) && rn != rd) c->r[rn] = wb;
-    if (rd == 15) { if (c->is9 && !B) jump_x(c, v); else jump(c, v); }
-    else c->r[rd] = v;
-  } else {
-    uint32_t v = rd == 15 ? c->pc + 12 : c->r[rd];
-    if (B) wr8(c, addr, v);
-    else wr32(c, addr & ~3u, v);
-    if (!P || W) c->r[rn] = wb;
-  }
-}
-
-static void arm_half(Cpu *c, uint32_t op) {
-  bool P = op & (1u << 24), U = op & (1u << 23), imm = op & (1u << 22), W = op & (1u << 21), L = op & (1u << 20);
-  int rn = (op >> 16) & 15, rd = (op >> 12) & 15, sh = (op >> 5) & 3;
-  uint32_t off = imm ? ((op >> 4) & 0xF0) | (op & 0xF) : c->r[op & 15];
-  uint32_t base = reg(c, rn);
-  uint32_t wb = U ? base + off : base - off;
-  uint32_t addr = P ? wb : base;
-  if (L) {
-    uint32_t v;
-    c->cyc += 1;
-    if (sh == 1) v = ldr_half(c, addr);
-    else if (sh == 2) v = (uint32_t)(int8_t)rd8(c, addr);
-    else v = ldr_shalf(c, addr);
-    if ((!P || W) && rn != rd) c->r[rn] = wb;
-    if (rd == 15) jump(c, v);
-    else c->r[rd] = v;
-  } else {
-    uint32_t v = rd == 15 ? c->pc + 12 : c->r[rd];
-    wr16(c, addr & ~1u, v);
-    if (!P || W) c->r[rn] = wb;
-  }
-}
-
-/* LDRD / STRD (ARMv5TE) */
-static void arm_dword(Cpu *c, uint32_t op) {
-  bool P = op & (1u << 24), U = op & (1u << 23), imm = op & (1u << 22), W = op & (1u << 21), store = (op & 0x20) != 0;
-  int rn = (op >> 16) & 15, rd = (op >> 12) & 15;
-  if (rd & 1) { undefined(c, op); return; }
-  uint32_t off = imm ? ((op >> 4) & 0xF0) | (op & 0xF) : c->r[op & 15];
-  uint32_t base = reg(c, rn);
-  uint32_t wb = U ? base + off : base - off;
-  uint32_t addr = (P ? wb : base) & ~3u;
-  if (store) {
-    wr32(c, addr, c->r[rd]);
-    wr32(c, addr + 4, rd + 1 == 15 ? c->pc + 12 : c->r[rd + 1]);
-  } else {
-    c->r[rd] = rd32(c, addr);
-    c->r[rd + 1] = rd32(c, addr + 4);
-    c->cyc += 1;
-  }
-  if (!P || W) c->r[rn] = wb;
-}
-
-static void arm_block(Cpu *c, uint32_t op) {
-  bool P = op & (1u << 24), U = op & (1u << 23), S = op & (1u << 22), W = op & (1u << 21), L = op & (1u << 20);
-  int rn = (op >> 16) & 15;
-  uint32_t rlist = op & 0xFFFF, base = c->r[rn];
-  bool empty = rlist == 0;
-  int n = empty ? 16 : __builtin_popcount(rlist);
-  uint32_t start, final;
-  if (U) { start = base + (P ? 4 : 0); final = base + 4 * n; }
-  else { start = base - 4 * n + (P ? 0 : 4); final = base - 4 * n; }
-  if (empty && c->is9) { /* ARMv5: lista vazia não transfere nada, mas a base anda 0x40 (como o ARM946E-S é descrito e como outros emuladores o tratam; não conferido num aparelho); o ARM7 transfere o R15 */
-    if (W) c->r[rn] = final;
-    return;
-  }
-  if (empty) rlist = 1u << 15;
-  bool pc_in = rlist & (1u << 15), user = S && !(L && pc_in);
-  uint32_t addr = start & ~3u;
-  int lowest = __builtin_ctz(rlist), highest = 31 - __builtin_clz(rlist);
-  for (int i = 0; i < 16; i++) {
-    if (!(rlist & (1u << i))) continue;
-    if (L) {
-      uint32_t v = rd32(c, addr);
-      if (i == 15) {
-        if (S) cpu_set_cpsr(c, c->spsr);
-        if (c->is9 && !S) jump_x(c, v); else jump(c, v);
-      } else if (user) user_reg_write(c, i, v);
-      else c->r[i] = v;
-    } else {
-      uint32_t v;
-      if (i == 15) v = c->pc + 12;
-      else if (i == rn && W && !c->is9 && i != lowest) v = final;
-      else if (user) v = user_reg_read(c, i);
-      else v = c->r[i];
-      wr32(c, addr, v);
-    }
-    addr += 4;
-  }
-  if (L) c->cyc += 1;
-  if (W) {
-    bool in = rlist & (1u << rn);
-    if (!L || !in) c->r[rn] = final;
-    else if (c->is9 && (rlist == (1u << rn) || rn != highest)) c->r[rn] = final; /* ARMv5: LDM com a base na lista só não escreve de volta se ela for a última */
-  }
-}
-
-static void arm_swap(Cpu *c, uint32_t op) {
-  bool B = op & (1u << 22);
-  uint32_t addr = c->r[(op >> 16) & 15], src = c->r[op & 15], v;
-  if (B) { v = rd8(c, addr); wr8(c, addr, src); }
-  else { v = ldr_word(c, addr); wr32(c, addr & ~3u, src); }
-  c->cyc += 1;
-  c->r[(op >> 12) & 15] = v;
-}
-
 /* ---- ARMv5TE: saturação e multiplicações de 16 bits ---- */
 static int32_t sat_add(Cpu *c, int32_t a, int32_t b) {
   int64_t r = (int64_t)a + b;
@@ -490,99 +345,6 @@ static void arm_smul(Cpu *c, uint32_t op) {
   c->cyc += 1;
 }
 
-static void arm_mcr_mrc(Cpu *c, uint32_t op) {
-  int cp = (op >> 8) & 15, opc1 = (op >> 21) & 7, crn = (op >> 16) & 15, rd = (op >> 12) & 15, opc2 = (op >> 5) & 7, crm = op & 15;
-  if (!c->is9 || cp != 15 || (c->cpsr & 0x1F) == MODE_USR) { undefined(c, op); return; }
-  if (op & (1u << 20)) { /* MRC */
-    uint32_t v = cp15_read(c, opc1, crn, crm, opc2);
-    if (rd == 15) c->cpsr = (c->cpsr & 0x0FFFFFFF) | (v & 0xF0000000);
-    else c->r[rd] = v;
-  } else {
-    cp15_write(c, opc1, crn, crm, opc2, rd == 15 ? c->pc + 12 : c->r[rd]);
-  }
-  c->cyc += 2;
-}
-
-static void arm_exec(Cpu *c, uint32_t op) {
-  /* Todos os padrões especiais daqui até o switch (BX, BLX, CLZ, QADD e afins, SMUL e afins, LDRD/STRD, BKPT) têm os bits 27 a 25 da instrução em 000; nas outras classes
-   * (dados com imediato, load/store, bloco, desvio, coprocessador) nenhum deles pode valer, e as comparações são puladas. */
-  if (((op >> 25) & 7) == 0) {
-    if ((op & 0x0FFFFFF0) == 0x012FFF10) { jump_x(c, c->r[op & 15]); return; } /* BX */
-    if (c->is9) {
-      if ((op & 0x0FFFFFF0) == 0x012FFF30) { /* BLX registrador */
-        uint32_t t = c->r[op & 15];
-        c->r[14] = c->pc + 4;
-        jump_x(c, t);
-        return;
-      }
-      if ((op & 0x0FFF0FF0) == 0x016F0F10) { /* CLZ */
-        uint32_t v = c->r[op & 15];
-        c->r[(op >> 12) & 15] = v ? (uint32_t)__builtin_clz(v) : 32;
-        return;
-      }
-      if ((op & 0x0F900FF0) == 0x01000050) { arm_qop(c, op); return; }
-      if ((op & 0x0F900090) == 0x01000080) { arm_smul(c, op); return; }
-      if ((op & 0x0E1000D0) == 0x000000D0) { arm_dword(c, op); return; }
-      if ((op & 0xFFF000F0) == 0xE1200070) { undefined(c, op); return; } /* BKPT */
-    }
-  }
-  switch ((op >> 25) & 7) {
-  case 0:
-    if ((op & 0x0FC000F0) == 0x00000090 || (op & 0x0F8000F0) == 0x00800090) { arm_multiply(c, op); return; }
-    if ((op & 0x0FB00FF0) == 0x01000090) { arm_swap(c, op); return; }
-    if ((op & 0x90) == 0x90) {
-      if ((op & 0x60) == 0 || (!(op & (1u << 20)) && (op & 0x40))) undefined(c, op);
-      else arm_half(c, op);
-      return;
-    }
-    __attribute__((fallthrough));
-  case 1: {
-    int opc = (op >> 21) & 15;
-    if (opc >= 8 && opc <= 11 && !(op & (1u << 20))) {
-      if ((op & 0x0FBF0FFF) == 0x010F0000 || (op & 0x0DB0F000) == 0x0120F000) { arm_psr(c, op); return; }
-      undefined(c, op);
-      return;
-    }
-    arm_dataproc(c, op);
-    return;
-  }
-  case 2: arm_single(c, op); return;
-  case 3:
-    if (op & 0x10) { undefined(c, op); return; }
-    arm_single(c, op);
-    return;
-  case 4: arm_block(c, op); return;
-  case 5: {
-    int32_t off = (int32_t)(op << 8) >> 6;
-    if (op & (1u << 24)) c->r[14] = c->pc + 4;
-    jump(c, c->pc + 8 + off);
-    return;
-  }
-  case 6: undefined(c, op); return;
-  default:
-    if (op & (1u << 24)) { /* SWI */
-      if (!bios_swi(c, (op >> 16) & 0xFF)) c->retry = true;
-      return;
-    }
-    if (op & 0x10) arm_mcr_mrc(c, op);
-    else undefined(c, op);
-  }
-}
-
-/* ARMv5: instruções que usam a condição 1111 (BLX imediato e PLD) */
-static void arm_exec_nv(Cpu *c, uint32_t op) {
-  if (!c->is9) return;
-  if ((op & 0x0E000000) == 0x0A000000) { /* BLX imediato */
-    int32_t off = (int32_t)(op << 8) >> 6;
-    c->r[14] = c->pc + 4;
-    c->cpsr |= F_T;
-    jump(c, c->pc + 8 + off + ((op >> 23) & 2));
-    return;
-  }
-  if ((op & 0x0D70F000) == 0x0550F000) { c->cyc += 1; return; } /* PLD */
-  undefined(c, op);
-}
-
 /* =================== Thumb =================== */
 
 static void thumb_alu(Cpu *c, int opc, int rd, uint32_t rs) {
@@ -610,186 +372,6 @@ static void thumb_alu(Cpu *c, int opc, int rd, uint32_t rs) {
   set_nz(c, r);
 store:
   if (write) c->r[rd] = r;
-}
-
-static void thumb_exec(Cpu *c, uint32_t op) {
-  switch (op >> 13) {
-  case 0: {
-    if (((op >> 11) & 3) == 3) { /* formato 2: soma e subtração */
-      int rd = op & 7;
-      uint32_t a = c->r[(op >> 3) & 7], b = (op & (1u << 10)) ? (op >> 6) & 7 : c->r[(op >> 6) & 7];
-      c->r[rd] = (op & (1u << 9)) ? add_cc(c, a, ~b, 1, true) : add_cc(c, a, b, 0, true);
-      return;
-    }
-    int cf = (c->cpsr & F_C) ? 1 : 0;
-    uint32_t r = shift_imm(c, (op >> 11) & 3, c->r[(op >> 3) & 7], (op >> 6) & 31, &cf);
-    c->r[op & 7] = r;
-    set_nz(c, r);
-    set_c(c, cf);
-    return;
-  }
-  case 1: { /* formato 3: imediato de 8 bits */
-    int rd = (op >> 8) & 7;
-    uint32_t imm = op & 0xFF, a = c->r[rd];
-    switch ((op >> 11) & 3) {
-    case 0: c->r[rd] = imm; set_nz(c, imm); break;
-    case 1: add_cc(c, a, ~imm, 1, true); break;
-    case 2: c->r[rd] = add_cc(c, a, imm, 0, true); break;
-    default: c->r[rd] = add_cc(c, a, ~imm, 1, true); break;
-    }
-    return;
-  }
-  case 2:
-    if ((op & 0xFC00) == 0x4000) { thumb_alu(c, (op >> 6) & 15, op & 7, c->r[(op >> 3) & 7]); return; }
-    if ((op & 0xFC00) == 0x4400) { /* formato 5: registradores altos, BX e BLX */
-      int rd = (op & 7) | ((op >> 4) & 8), rs = (op >> 3) & 15;
-      uint32_t b = reg(c, rs), a = reg(c, rd);
-      switch ((op >> 8) & 3) {
-      case 0: { uint32_t r = a + b; if (rd == 15) jump(c, r); else c->r[rd] = r; return; }
-      case 1: add_cc(c, a, ~b, 1, true); return;
-      case 2: if (rd == 15) jump(c, b); else c->r[rd] = b; return;
-      default:
-        if (op & 0x80) { /* BLX registrador */
-          if (!c->is9) { undefined(c, op); return; }
-          c->r[14] = (c->pc + 2) | 1;
-        }
-        jump_x(c, b);
-        return;
-      }
-    }
-    if ((op & 0xF800) == 0x4800) { /* formato 6: ldr rd, [pc, #imm] */
-      uint32_t addr = ((c->pc + 4) & ~2u) + ((op & 0xFF) << 2);
-      c->r[(op >> 8) & 7] = ldr_word(c, addr);
-      c->cyc += 1;
-      return;
-    }
-    {
-      uint32_t addr = c->r[(op >> 3) & 7] + c->r[(op >> 6) & 7];
-      int rd = op & 7;
-      if (!(op & (1u << 9))) { /* formato 7: carga e gravação com registrador */
-        bool L = op & (1u << 11), B = op & (1u << 10);
-        if (L) { c->r[rd] = B ? rd8(c, addr) : ldr_word(c, addr); c->cyc += 1; }
-        else if (B) wr8(c, addr, c->r[rd]);
-        else wr32(c, addr & ~3u, c->r[rd]);
-      } else { /* formato 8: meia-palavra e bytes com sinal */
-        switch ((op >> 10) & 3) {
-        case 0: wr16(c, addr & ~1u, c->r[rd]); break;
-        case 1: c->r[rd] = (uint32_t)(int8_t)rd8(c, addr); c->cyc += 1; break;
-        case 2: c->r[rd] = ldr_half(c, addr); c->cyc += 1; break;
-        default: c->r[rd] = ldr_shalf(c, addr); c->cyc += 1; break;
-        }
-      }
-    }
-    return;
-  case 3: { /* formato 9: carga e gravação com deslocamento imediato */
-    bool B = op & (1u << 12), L = op & (1u << 11);
-    uint32_t off = (op >> 6) & 31, addr = c->r[(op >> 3) & 7] + (B ? off : off << 2);
-    int rd = op & 7;
-    if (L) { c->r[rd] = B ? rd8(c, addr) : ldr_word(c, addr); c->cyc += 1; }
-    else if (B) wr8(c, addr, c->r[rd]);
-    else wr32(c, addr & ~3u, c->r[rd]);
-    return;
-  }
-  case 4:
-    if (!(op & (1u << 12))) { /* formato 10: meia-palavra com deslocamento */
-      uint32_t addr = c->r[(op >> 3) & 7] + (((op >> 6) & 31) << 1);
-      int rd = op & 7;
-      if (op & (1u << 11)) { c->r[rd] = ldr_half(c, addr); c->cyc += 1; }
-      else wr16(c, addr & ~1u, c->r[rd]);
-    } else { /* formato 11: relativo ao SP */
-      uint32_t addr = c->r[13] + ((op & 0xFF) << 2);
-      int rd = (op >> 8) & 7;
-      if (op & (1u << 11)) { c->r[rd] = ldr_word(c, addr); c->cyc += 1; }
-      else wr32(c, addr & ~3u, c->r[rd]);
-    }
-    return;
-  case 5:
-    if (!(op & (1u << 12))) { /* formato 12: carregar endereço */
-      uint32_t imm = (op & 0xFF) << 2;
-      c->r[(op >> 8) & 7] = (op & (1u << 11)) ? c->r[13] + imm : ((c->pc + 4) & ~2u) + imm;
-      return;
-    }
-    if ((op & 0xFF00) == 0xB000) { /* formato 13: somar ao SP */
-      uint32_t imm = (op & 0x7F) << 2;
-      c->r[13] = (op & 0x80) ? c->r[13] - imm : c->r[13] + imm;
-      return;
-    }
-    if ((op & 0x0600) == 0x0400) { /* formato 14: PUSH e POP */
-      bool L = op & (1u << 11), R = op & (1u << 8);
-      uint32_t list = op & 0xFF;
-      int n = __builtin_popcount(list) + (R ? 1 : 0);
-      if (!L) {
-        uint32_t addr = c->r[13] - 4 * n;
-        c->r[13] = addr;
-        for (int i = 0; i < 8; i++) if (list & (1u << i)) { wr32(c, addr, c->r[i]); addr += 4; }
-        if (R) wr32(c, addr, c->r[14]);
-      } else {
-        uint32_t addr = c->r[13];
-        for (int i = 0; i < 8; i++) if (list & (1u << i)) { c->r[i] = rd32(c, addr); addr += 4; }
-        c->cyc += 1;
-        if (R) { uint32_t v = rd32(c, addr); addr += 4; c->r[13] = addr; if (c->is9) jump_x(c, v); else jump(c, v); return; }
-        c->r[13] = addr;
-      }
-      return;
-    }
-    undefined(c, op); /* inclui BKPT */
-    return;
-  case 6:
-    if (!(op & (1u << 12))) { /* formato 15: carga e gravação múltiplas */
-      int rb = (op >> 8) & 7;
-      uint32_t list = op & 0xFF, addr = c->r[rb];
-      bool L = op & (1u << 11);
-      if (list == 0) { /* lista vazia: transfere só o pc e soma 0x40 */
-        if (L) jump(c, rd32(c, addr));
-        else wr32(c, addr, c->pc + 6);
-        c->r[rb] = addr + 0x40;
-        return;
-      }
-      int n = __builtin_popcount(list);
-      uint32_t final = addr + 4 * n;
-      int lowest = __builtin_ctz(list);
-      for (int i = 0; i < 8; i++) {
-        if (!(list & (1u << i))) continue;
-        if (L) c->r[i] = rd32(c, addr);
-        else wr32(c, addr, (i == rb && i != lowest && !c->is9) ? final : c->r[i]);
-        addr += 4;
-      }
-      if (L) c->cyc += 1;
-      if (!(L && (list & (1u << rb)))) c->r[rb] = final;
-      return;
-    }
-    { /* formatos 16 e 17: desvio condicional e SWI */
-      uint32_t cd = (op >> 8) & 15;
-      if (cd == 15) { if (!bios_swi(c, op & 0xFF)) c->retry = true; return; }
-      if (cd == 14) { undefined(c, op); return; }
-      if (cond_ok(c, cd)) jump(c, c->pc + 4 + (uint32_t)((int32_t)(int8_t)(op & 0xFF) * 2));
-      return;
-    }
-  default:
-    if ((op & 0xF800) == 0xE000) { /* formato 18: desvio incondicional */
-      jump(c, c->pc + 4 + (uint32_t)(((int32_t)(op << 21)) >> 20));
-      return;
-    }
-    if ((op & 0xF800) == 0xF000) { /* BL, primeira metade */
-      c->r[14] = c->pc + 4 + (uint32_t)(((int32_t)(op << 21)) >> 9);
-      return;
-    }
-    if ((op & 0xF800) == 0xF800) { /* BL, segunda metade */
-      uint32_t t = c->r[14] + ((op & 0x7FF) << 1);
-      c->r[14] = (c->pc + 2) | 1;
-      jump(c, t);
-      return;
-    }
-    if ((op & 0xF800) == 0xE800) { /* BLX imediato, segunda metade (ARMv5) */
-      if (!c->is9 || (op & 1)) { undefined(c, op); return; }
-      uint32_t t = (c->r[14] + ((op & 0x7FF) << 1)) & ~3u;
-      c->r[14] = (c->pc + 2) | 1;
-      c->cpsr &= ~F_T;
-      jump(c, t);
-      return;
-    }
-    undefined(c, op);
-  }
 }
 
 /* =================== coprocessador 15 (ARM9) =================== */
@@ -902,43 +484,26 @@ static inline void trace_hit(const Cpu *c) {
 #define TRACE_HIT(c) ((void)0)
 #endif
 
+/* a memória do DS é little-endian como a máquina que roda o motor; o acesso alinhado sai direto dos vetores de bytes */
+typedef uint32_t __attribute__((may_alias, aligned(1))) Word;
+typedef uint16_t __attribute__((may_alias, aligned(1))) Half;
+
+#define CORE(n) n##_arm9
+#define IS9 true
+#define TMODE false
+#include "cpu_core.inc"
+#define CORE(n) n##_arm7
+#define IS9 false
+#define TMODE false
+#include "cpu_core.inc"
+#define CORE(n) n##_bus
+#define IS9 (c->is9)
+#define TMODE true
+#include "cpu_core.inc"
+
 void cpu_run(Cpu *c, int64_t until) {
-  int sh = c->is9 ? 0 : 1;
   c->tmode = c->nds->bus_timing;
-  while (c->time < until) {
-    if (c->halted) { c->time = until; return; }
-    c->cyc = 1;
-    c->branched = false;
-    c->nacc = 0;
-    c->skipped = false;
-    c->dma_stall = 0;
-    c->bios_cyc = 0;
-    if (c->irq_line && !(c->cpsr & F_I)) {
-      take_irq(c);
-      c->time += c->tmode ? tm_irq(c) : (int64_t)c->cyc << sh;
-      continue;
-    }
-    uint32_t pc = c->pc;
-    TRACE_HIT(c);
-    uint32_t size, op;
-    bool th = thumb(c);
-    c->in_exec = true;
-    if (th) {
-      size = 2;
-      if (!c->tmode && (pc >> 24) == 2) c->cyc += c->is9 ? 0 : 1;
-      op = nds_fetch16(c, pc);
-      thumb_exec(c, op);
-    } else {
-      size = 4;
-      if (!c->tmode && (pc >> 24) == 2) c->cyc += c->is9 ? 0 : 2;
-      op = nds_fetch32(c, pc);
-      uint32_t cd = op >> 28;
-      if (cd == 14 || cond_ok(c, cd)) arm_exec(c, op);
-      else { c->skipped = true; if (cd == 15) arm_exec_nv(c, op); }
-    }
-    c->in_exec = false;
-    if (c->retry) { c->retry = false; c->time += c->tmode ? tm_retry(c) + c->bios_cyc : (int64_t)(c->cyc + 2) << sh; continue; } /* a instrução se repete (SWI esperando) */
-    if (!c->branched) c->pc = pc + size;
-    c->time += c->tmode ? (c->dma_stall ? c->dma_stall : c->bios_cyc ? bios_total(c) : tm_instr(c, pc, op, th)) : (int64_t)c->cyc << sh;
-  }
+  if (c->tmode) run_bus(c, until);
+  else if (c->is9) run_arm9(c, until);
+  else run_arm7(c, until);
 }

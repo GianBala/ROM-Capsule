@@ -98,7 +98,7 @@ UICXX   := -std=c++17 $(CXXFLAGS) -Wall -Wextra -I$(IM) -I$(SDL3)/include -I../c
 STUBSBIN := ../build/launcher/stubs-$(PLAT).bin
 IMNAMES := imgui imgui_draw imgui_tables imgui_widgets
 IMOBJ   := $(addprefix $(UIB)/im-,$(addsuffix .o,$(IMNAMES))) $(UIB)/im-sdl3.o $(UIB)/im-sdlrenderer3.o
-UISRC   := main app view widgets theme browser textures fonts lang nativedlg openfolder selftest
+UISRC   := main app view transfer view_transfer widgets theme browser textures fonts lang nativedlg openfolder selftest
 UIOBJ   := $(addprefix $(UIB)/,$(addsuffix .o,$(UISRC)))
 COREOBJ := $(addprefix $(UIB)/c-,$(notdir $(CORE:.c=.o)))
 
@@ -173,11 +173,16 @@ $(UIEXE): $(UIOBJ) $(IMOBJ) $(COREOBJ) $(UIB)/catalog.o $(ZSTD) $(UIB)/embed.o $
 ui: $(UIEXE)
 	@ls -l $(UIEXE)
 
-ui-test: $(UIEXE)
-	@rm -rf ../build/tmp/launcher-ui && mkdir -p ../build/tmp
+# os jogos e saves sintéticos da aba Transferir (o pkm_test os monta)
+TRSYNTH := ../build/tmp/launcher-transf
+ui-test ui-shots: export PKN_TRANSF_SYNTH := $(TRSYNTH)
+ui-test: $(UIEXE) $(B)/pkm_test$(EXE)
+	@rm -rf ../build/tmp/launcher-ui $(TRSYNTH) && mkdir -p ../build/tmp
+	$(B)/pkm_test --montar $(TRSYNTH)
 	$(UIEXE) --selftest ../build/tmp/launcher-ui > ../build/tmp/launcher-ui.log 2>&1; r=$$?; cat ../build/tmp/launcher-ui.log; exit $$r
-ui-shots: $(UIEXE)
-	@rm -rf ../build/tmp/launcher-ui-shots && mkdir -p ../build/tmp
+ui-shots: $(UIEXE) $(B)/pkm_test$(EXE)
+	@rm -rf ../build/tmp/launcher-ui-shots $(TRSYNTH) && mkdir -p ../build/tmp
+	$(B)/pkm_test --montar $(TRSYNTH)
 	$(UIEXE) --screenshots ../build/tmp/launcher-ui-shots > ../build/tmp/launcher-ui-shots.log 2>&1; r=$$?; cat ../build/tmp/launcher-ui-shots.log; exit $$r
 
 # o que se entrega: no Windows o .exe (a mesma coisa que ui, com outro nome); no Linux o AppImage (appimagetool, scripts/appimage.sh)

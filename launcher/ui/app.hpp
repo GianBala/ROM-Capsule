@@ -215,6 +215,8 @@ class App {
   bool minimize_on_play = true;
   int theme_pref = 0;  // 0 automático (segue o sistema), 1 claro, 2 escuro
   std::string last_game, last_rom_dir;
+  std::string tr_game[2];             // a aba Transferir: os jogos (DS e 3DS) e os perfis da última vez
+  int tr_profile[2] = {0, 0};
   int selected = -1;  // o jogo aberto no painel (a interface define)
   std::string toast_text;
   double toast_until = 0, now = 0;

@@ -307,6 +307,10 @@ void App::load_state() {
   last_game = sget(state, "launcher", "ultimo_jogo");
   set_lang(lang_from_code(sget(state, "launcher", "idioma")));  // sem a chave: o inglês, o padrão
   last_rom_dir = sget(state, "launcher", "ultima_pasta_rom");
+  tr_game[0] = sget(state, "launcher", "transferir_de");
+  tr_game[1] = sget(state, "launcher", "transferir_para");
+  tr_profile[0] = atoi(sget(state, "launcher", "transferir_de_perfil").c_str());
+  tr_profile[1] = atoi(sget(state, "launcher", "transferir_para_perfil").c_str());
   for (auto &g : games) {
     const char *sec = g.g->key;
     if (g.g->soon) { recompute(g); continue; }  // um jogo "em breve" não guarda nada, mas mostra onde o executável ficaria
@@ -418,6 +422,10 @@ void App::save_state() {
   sset(state, "launcher", "idioma", lang_code(g_lang));
   sset(state, "launcher", "ultimo_jogo", selected >= 0 ? games[(size_t)selected].g->key : last_game);
   sset(state, "launcher", "ultima_pasta_rom", last_rom_dir);
+  sset(state, "launcher", "transferir_de", tr_game[0]);
+  sset(state, "launcher", "transferir_para", tr_game[1]);
+  sset(state, "launcher", "transferir_de_perfil", tr_profile[0] ? std::to_string(tr_profile[0]) : std::string());
+  sset(state, "launcher", "transferir_para_perfil", tr_profile[1] ? std::to_string(tr_profile[1]) : std::string());
   for (auto &g : games) save_game(g);
   if (!state_path.empty()) pkn_state_save(state, state_path.c_str());
 }

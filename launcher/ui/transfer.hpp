@@ -1,0 +1,96 @@
+#pragma once
+// A aba "Transferir" sem nada de desenho: os dois lados (jogo, perfil, caixas), o que está escolhido, o que está separado para ir e a gravação numa thread.
+// Nada vai para o disco até start(): arrastar só monta a lista. As regras e a gravação segura são do núcleo (core/transfer.h).
+#include <atomic>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "app.hpp"
+
+struct TrRom {  // o que se lê da ROM de um jogo, numa thread; fica guardado enquanto o launcher está aberto
+  std::string exe;
+  PknTables tab{};
+  PknView view{};
+  bool ok = false;
+  std::string err;
+  std::atomic<bool> done{false};
+  ~TrRom() { pkn_view_free(&view); pkn_tables_free(&tab); }
+};
+struct TrCell {
+  int st = 0;  // 0 vaga livre, 1 Pokémon, -1 dados estragados
+  PknMonInfo m{};
+  PknWhy why = PKN_WHY_OK;  // no DS: por que não pode ir (a falta da Pokédex no destino vale para todos e não entra aqui)
+};
+struct TrSide {
+  int gi = -1, profile = 1, box = 0, nboxes = 0;
+  std::shared_ptr<TrRom> rom;
+  PknSide s{};
+  bool loaded = false;  // `s` foi lido (com qualquer resultado)
+  PknProfileInfo seen{};
+  std::vector<TrCell> cells;  // caixa * 30 + vaga
+  std::vector<std::string> names;
+  int count(int b) const;
+};
+
+class Transfer {
+ public:
+  explicit Transfer(App &a) : app(a) {}
+  ~Transfer();
+  Transfer(const Transfer &) = delete;
+
+  enum { DS = 0, N3DS = 1 };
+  TrSide side[2];
+  std::vector<PknMove> staged;  // o que vai, na ordem em que foi separado
+  std::vector<int> sel;         // no DS: as posições escolhidas
+  int focus_side = -1, focus_pos = -1;  // o Pokémon do cartão do meio
+
+  void poll();  // a cada quadro com a aba aberta: escolhe os jogos na primeira vez, termina leituras e relê um save que mudou
+  std::vector<int> choices(int k) const;  // os jogos deste lado com build
+  void set_game(int k, int gi);
+  void set_profile(int k, int p);
+  void set_box(int k, int b);  // dá a volta
+  bool ready(int k) const { return side[k].loaded && side[k].s.status == PKN_SV_OK; }
+  bool loading() const;
+  std::string note(int k, int *kind) const;  // o que dizer deste lado ("" se está tudo certo); kind como em status_chip
+
+  const TrCell *cell(int k, int pos) const;  // o que a vaga guarda no save (nullptr fora do alcance)
+  int staged_from(int pos) const;  // o índice em `staged` de quem sai desta vaga do DS, ou -1
+  int staged_to(int pos) const;    // de quem chega nesta vaga do 3DS, ou -1
+  bool can_go(int pos) const;      // no DS: há alguém, ele pode ir e ainda não está separado
+  bool chosen(int pos) const;
+  void click(int k, int pos);      // escolhe (DS), devolve o foco ao cartão ou põe os escolhidos na vaga livre (3DS)
+  void choose_box();               // todos os da caixa do DS que podem ir (ou nenhum, se já estavam todos)
+  int stage(const std::vector<int> &from, int to_pos);  // separa: cada um na primeira vaga livre a partir de to_pos; devolve quantos entraram
+  void move_staged(int i, int to_pos);
+  void unstage(int i);
+  void unstage_all();
+  const PknMonInfo *info(int k, int pos, int *from_side) const;  // quem aparece na vaga: o do save ou o separado (que ainda é o do DS)
+  std::vector<std::string> changes(int pos) const;  // o que a conversão muda neste Pokémon do DS
+  std::vector<std::string> items_back() const;      // os itens que voltam para a mochila
+  const char *text(int k, int kind, int i) const;   // nome na ROM deste lado
+  const char *species(int k, const PknMonInfo &m) const;
+
+  enum class Phase { Idle, Running, Done, Failed };
+  Phase phase = Phase::Idle;
+  std::vector<PknMonInfo> went;     // depois de Done: quem chegou, já como o 3DS o guarda
+  std::string error;                // depois de Failed
+  bool blocked() const;             // há um jogo aberto num dos perfis, ou falta algo: não dá para gravar agora
+  void start();                     // grava a lista (thread); poll() recolhe o resultado
+  bool busy() const { return phase == Phase::Running; }
+
+ private:
+  App &app;
+  bool first = true;
+  std::vector<std::shared_ptr<TrRom>> roms;
+  std::thread th;
+  std::atomic<bool> th_done{false};
+  PknTransferStatus result = PKN_TR_OK;
+  PknTransferResult detail{};
+
+  void open(int k);
+  void close(int k);
+  void fill();  // refaz as células dos dois lados a partir dos saves em memória
+  void remember();
+};

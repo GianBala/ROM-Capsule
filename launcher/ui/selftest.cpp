@@ -869,6 +869,7 @@ void gfx_done(Gfx &gx) {
   ImGui_ImplSDLRenderer3_Shutdown();
   ImGui_ImplSDL3_Shutdown();
   ImGui::DestroyContext();
+  g_font = g_bold = nullptr;  // eram do atlas que se foi: o próximo gfx_init carrega de novo
   if (gx.target) SDL_DestroyTexture(gx.target);
   SDL_DestroyRenderer(gx.ren);
   SDL_DestroyWindow(gx.win);
@@ -1526,7 +1527,348 @@ void run_interaction(const std::string &root) {
   gfx_done(gx);
 }
 
+
+// ---------------------------------------------------------------- a aba Transferir
+
+// Lê a lista.txt de uma pasta de `pkm_test --montar` (ou de cópias de verdade): "chave do jogo|ROM" por linha, com os saves na mesma pasta. O jogo passa a valer como build pronta.
+bool monta_transferencia(App &app, const std::string &dir) {
+  std::vector<uint8_t> l = read_all(J(dir, "lista.txt"));
+  std::string s(l.begin(), l.end());
+  int n = 0;
+  for (size_t i = 0; i < s.size();) {
+    size_t e = s.find('\n', i), b = s.find('|', i);
+    if (e == std::string::npos) e = s.size();
+    if (b != std::string::npos && b < e) {
+      std::string rom = trim(s.substr(b + 1, e - b - 1));
+      int gi = app.find(s.substr(i, b - i).c_str());
+      if (gi >= 0) {
+        Game &g = app.games[(size_t)gi];
+        g.built = true;
+        g.build = Build::Ready;
+        g.built_exe = rom.find(':') != std::string::npos || rom[0] == '/' ? rom : J(dir, rom);
+        g.built_saves_dir = g.built_data_dir = dir;
+        g.prof_time = -100;
+        n++;
+      }
+    }
+    i = e + 1;
+  }
+  return n > 0;
+}
+
+struct UiTr : Ui {
+  UiTr(Gfx &g, App &a, View &v) : Ui{g, a, v} {}
+  void espera() { for (int k = 0; k < 2000 && (view.tr.loading() || view.tr.busy()); k++) { run(1); std::this_thread::sleep_for(std::chrono::milliseconds(2)); } run(3); }
+  ImVec2 onde(const std::string &n) { ImVec2 c(0, 0); if (!tracked(n, &c)) CHECK(false, "item não encontrado na tela: %s", n.c_str()); return c; }
+  void arrasta(ImVec2 de, ImVec2 para, int parado = 0) {
+    ImGuiIO &io = ImGui::GetIO();
+    io.AddMousePosEvent(de.x, de.y); run(3);
+    io.AddMouseButtonEvent(0, true); run(2);
+    for (int i = 1; i <= 4; i++) { io.AddMousePosEvent(de.x + (para.x - de.x) * (float)i / 4, de.y + (para.y - de.y) * (float)i / 4); run(1); }
+    run(2);
+    for (int i = 0; i < parado; i++) { run(1); std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
+  }
+  void solta() { ImGui::GetIO().AddMouseButtonEvent(0, false); run(3); }
+  void arrasta_e_solta(const std::string &de, const std::string &para) { arrasta(onde(de), onde(para)); solta(); }
+};
+
+// O DS sintético tem, na caixa 1: 1, 412, 25, 493, 550, 151, 649, 29, 500, Kyurem fundido; na caixa 2: um ovo e a 201
+void run_transfer(const std::string &root, const std::string &synth) {
+  sandbox(root);
+  std::string dir = J(root, "jogos");
+  pkn_mkdir_p(dir.c_str());
+  std::error_code ec;
+  for (auto &e : fs::directory_iterator(fs::u8path(synth), ec)) fs::copy_file(e.path(), fs::u8path(dir) / e.path().filename(), fs::copy_options::overwrite_existing, ec);
+  App app;
+  char err[300] = "";
+  CHECK(app.init(err, sizeof err), "%s", err);
+  set_lang(Lang::Pt);
+  app.no_spawn = true;
+  Gfx gx;
+  if (!gfx_init(gx, 1320, 780)) return;
+  g_real = true;
+  app.theme_pref = 1;
+  {
+    View view(app, gx.win, gx.ren);
+    UiTr ui{gx, app, view};
+    Transfer &tr = view.tr;
+    // sem nenhuma build, a aba explica o que falta
+    ui.run(3);
+    ui.click_on("aba:transferir");
+    CHECK(view.tab == 1 && tr.side[0].gi < 0 && tr.side[1].gi < 0);
+    int kind;
+    CHECK(tr.note(0, &kind).find("Black") != std::string::npos && !tracked("ds:0", nullptr));
+    ui.click_on("aba:jogos");
+    CHECK(view.tab == 0);
+    CHECK(monta_transferencia(app, dir), "lista.txt em %s", dir.c_str());
+    ui.key(ImGuiKey_2, true);
+    CHECK(view.tab == 1, "Ctrl+2 abre a aba");
+    ui.espera();
+    int bk = app.find("Black"), w2 = app.find("White2"), y = app.find("Y"), moon = app.find("Moon");
+    CHECK(tr.side[0].gi == bk && tr.side[1].gi == y && tr.ready(0) && tr.ready(1), "lados %d e %d", tr.side[0].gi, tr.side[1].gi);
+    CHECK(tr.side[0].nboxes == 24 && tr.side[1].nboxes == 31 && tr.side[0].count(0) == 10 && tr.side[0].count(1) == 2 && tr.side[0].names[0] == "Cxa");
+    CHECK(tr.cell(0, 9)->why == PKN_WHY_FUSED && tr.cell(0, 30)->why == PKN_WHY_EGG && tr.cell(0, 0)->why == PKN_WHY_OK);
+
+    // arrastar um: fica separado, nada é gravado
+    std::vector<uint8_t> ds0 = read_all(tr.side[0].s.path), d30 = read_all(tr.side[1].s.path);
+    ui.arrasta(ui.onde("ds:0"), ui.onde("3ds:4"));
+    CHECK(view.animating());
+    ui.solta();
+    CHECK(tr.staged.size() == 1 && tr.staged_to(4) == 0 && tr.staged_from(0) == 0 && tr.sel.empty(), "separados %zu", tr.staged.size());
+    CHECK(read_all(tr.side[0].s.path) == ds0 && read_all(tr.side[1].s.path) == d30, "arrastar não grava");
+    // o que está indo não se arrasta de novo; quem não pode ir também não
+    ui.arrasta_e_solta("ds:0", "3ds:8");
+    ui.arrasta_e_solta("ds:9", "3ds:8");
+    CHECK(tr.staged.size() == 1);
+    ui.click_on("ds:9");
+    CHECK(tr.focus_side == 0 && tr.focus_pos == 9 && tr.sel.empty(), "o que não vai mostra o motivo no cartão e não se escolhe");
+    // vários de uma vez: clicar em três e arrastar um deles leva os três, na ordem da caixa, a partir da vaga
+    ui.click_on("ds:3");
+    ui.click_on("ds:1");
+    ui.click_on("ds:2");
+    CHECK(tr.sel.size() == 3);
+    ui.arrasta_e_solta("ds:3", "3ds:3");
+    CHECK(tr.staged.size() == 4 && tr.staged_to(3) >= 0 && tr.staged_to(5) >= 0 && tr.staged_to(6) >= 0 && tr.staged[1].from_slot == 1 && tr.staged[3].from_slot == 3, "separados %zu", tr.staged.size());
+    // rearrumar no 3DS, trocar de lugar e devolver arrastando
+    ui.arrasta_e_solta("3ds:4", "3ds:20");
+    CHECK(tr.staged_to(4) < 0 && tr.staged_to(20) == 0);
+    ui.arrasta_e_solta("3ds:20", "3ds:3");
+    CHECK(tr.staged_to(3) == 0 && tr.staged_to(20) == 1);
+    ui.arrasta_e_solta("3ds:20", "ds:20");
+    CHECK(tr.staged.size() == 3 && tr.staged_from(1) < 0);
+    // soltar fora das caixas e Esc no meio do arrasto não fazem nada
+    ui.arrasta(ui.onde("ds:4"), ImVec2(660, 740));
+    ui.solta();
+    CHECK(tr.staged.size() == 3 && tr.sel.size() == 1);
+    ui.arrasta(ui.onde("ds:4"), ui.onde("3ds:10"));
+    ui.key(ImGuiKey_Escape);
+    ui.solta();
+    CHECK(tr.staged.size() == 3, "Esc larga o arrasto");
+    // o botão do meio: leva os escolhidos para a primeira vaga; com um recém-chegado em foco, devolve
+    ui.click_on("tr:levar");
+    CHECK(tr.staged.size() == 4 && tr.staged_to(0) == 3 && tr.sel.empty());
+    ui.click_on("tr:levar");
+    CHECK(tr.staged.size() == 3 && tr.staged_from(4) < 0, "devolver");
+    // clicar numa vaga livre do 3DS põe os escolhidos ali
+    ui.click_on("ds:4");
+    ui.click_on("3ds:29");
+    CHECK(tr.staged.size() == 4 || tr.sel.size() <= 1);
+    CHECK(tr.staged_to(29) == 3);
+    // as setas das caixas dão a volta; segurar um arrasto sobre a seta vira a caixa
+    ui.click_on("tr:para:antes");
+    CHECK(tr.side[1].box == 30);
+    ui.click_on("tr:para:depois");
+    CHECK(tr.side[1].box == 0);
+    ui.arrasta(ui.onde("ds:5"), ui.onde("tr:para:depois"), 100);
+    CHECK(tr.side[1].box >= 1, "a caixa virou com o arrasto em cima da seta");
+    int bx = tr.side[1].box;
+    ImVec2 alvo = ui.onde("3ds:" + std::to_string(bx * 30 + 7));
+    ImGui::GetIO().AddMousePosEvent(alvo.x, alvo.y);
+    ui.run(3);
+    ui.solta();
+    CHECK(tr.staged_to(bx * 30 + 7) == 4, "caixa %d", tr.side[1].box);
+    // a caixa toda, e de novo para desfazer
+    ui.click_on("Escolher a caixa toda");
+    CHECK(tr.sel.size() == 4, "escolhidos %zu", tr.sel.size());  // 1, 6, 7 e 8: os outros já vão ou não podem
+    ui.click_on("Escolher a caixa toda");
+    CHECK(tr.sel.empty());
+    // só com o teclado: a seta anda entre as vagas, Enter escolhe, e Delete devolve um recém-chegado
+    tr.set_box(1, 0);
+    ui.click_on("ds:6");
+    ui.click_on("ds:6");
+    CHECK(tr.sel.empty());
+    ui.key(ImGuiKey_RightArrow);
+    ui.key(ImGuiKey_Enter);
+    CHECK(tr.sel.size() == 1 && tr.sel[0] == 7, "seta e Enter escolhem o vizinho");
+    ui.click_on("ds:7");
+    ui.click_on("3ds:29");
+    ui.key(ImGuiKey_LeftArrow);
+    ui.key(ImGuiKey_RightArrow);
+    ui.key(ImGuiKey_Delete);
+    CHECK(tr.staged_to(29) < 0 && tr.staged.size() == 4, "Delete devolve");
+    // trocar o perfil do 3DS desfaz a lista; no perfil 2 falta a Pokédex: avisa e não deixa separar
+    ui.click_on("tr:para:perfil2");
+    ui.espera();
+    CHECK(tr.side[1].profile == 2 && tr.staged.empty() && tr.note(1, &kind) == pkn_why_text(PKN_WHY_NO_DEX) && kind == 2 && !tr.can_go(0));
+    ui.arrasta_e_solta("ds:0", "3ds:0");
+    CHECK(tr.staged.empty());
+    ui.click_on("tr:para:perfil3");
+    CHECK(tr.side[1].profile == 2, "perfil sem save não se escolhe");
+    ui.click_on("tr:para:perfil1");
+    ui.espera();
+    // outro jogo pela lista do campo
+    ui.click_on("tr:para");
+    ui.click_on("tr:para:Moon");
+    ui.espera();
+    CHECK(tr.side[1].gi == moon && tr.ready(1) && tr.side[1].nboxes == 32);
+    ui.click_on("tr:de");
+    ui.click_on("tr:de:White2");
+    ui.espera();
+    CHECK(tr.side[0].gi == w2 && tr.ready(0));
+    CHECK(app.tr_game[0] == "White2" && app.tr_game[1] == "Moon", "a escolha fica guardada");
+
+    // um jogo aberto no perfil: avisa e trava o botão
+    Trava tv = segura_trava(tr.side[0].s.path + std::string(".lock"));
+    CHECK(tv.h != nullptr);
+    app.games[(size_t)w2].prof_time = -100;
+    ui.run(2);
+    CHECK(tr.blocked() && tr.note(0, &kind).find("aberto") != std::string::npos);
+    solta_trava(tv);
+    app.games[(size_t)w2].prof_time = -100;
+    ui.run(2);
+    CHECK(!tr.blocked() && tr.note(0, &kind).empty());
+    // o save muda por fora: relê e desfaz a lista
+    ui.arrasta_e_solta("ds:0", "3ds:0");
+    CHECK(tr.staged.size() == 1);
+    {
+      std::vector<uint8_t> v = read_all(tr.side[0].s.path);
+      v[0x70000] ^= 1;
+      write_all(tr.side[0].s.path, v.data(), v.size());
+      fs::last_write_time(fs::u8path(tr.side[0].s.path), fs::file_time_type::clock::now() + std::chrono::seconds(5), ec);
+      app.games[(size_t)w2].prof_time = -100;
+      ui.run(3);
+      CHECK(tr.staged.empty() && tr.ready(0) && !app.toast_text.empty(), "o save mudou por fora");
+    }
+
+    // a transferência inteira: conferir, cancelar, conferir de novo, gravar, conferir o resultado
+    ds0 = read_all(tr.side[0].s.path);
+    d30 = read_all(tr.side[1].s.path);
+    ui.click_on("ds:3");
+    ui.click_on("ds:4");
+    ui.click_on("ds:8");
+    ui.click_on("tr:levar");
+    CHECK(tr.staged.size() == 3 && tr.items_back().size() == 2 && tr.items_back()[0] == "Item 300", "itens %zu", tr.items_back().size());
+    CHECK(tr.changes(3).size() >= 2, "o item volta e a forma também");
+    ui.click_on("Transferir…");
+    CHECK(view.dlg == View::Dlg::Transfer);
+    ui.click_on("Cancelar");
+    CHECK(view.dlg == View::Dlg::None && tr.staged.size() == 3 && read_all(tr.side[0].s.path) == ds0);
+    ui.click_on("Transferir…");
+    ui.key(ImGuiKey_Escape);
+    CHECK(view.dlg == View::Dlg::None && tr.staged.size() == 3);
+    ui.click_on("Transferir…");
+    ui.click_on("Transferir agora");
+    ui.espera();
+    CHECK(tr.phase == Transfer::Phase::Done && tr.went.size() == 3 && tr.staged.empty(), "%s", tr.error.c_str());
+    CHECK(tr.went.size() == 3 && tr.went[0].species == 493 && tr.went[2].species == 500);
+    CHECK(tr.cell(0, 3)->st == 0 && tr.cell(0, 0)->st == 1 && tr.cell(1, 0)->st == 1 && tr.cell(1, 2)->m.species == 500);
+    CHECK(read_all(tr.side[0].s.path) != ds0 && read_all(tr.side[1].s.path) != d30);
+    int baks = 0;
+    for (auto &e : fs::directory_iterator(fs::u8path(dir), ec)) if (e.path().extension() == ".bak") { std::vector<uint8_t> v = read_all(e.path().u8string()); baks += v == ds0 || v == d30; }
+    CHECK(baks == 2, "as duas cópias de antes (%d)", baks);
+    int antes = app.play_calls;
+    ui.click_on("Jogar Moon");
+    CHECK(app.play_calls == antes + 1 && view.dlg == View::Dlg::None && tr.phase == Transfer::Phase::Idle);
+    app.games[(size_t)moon].prof_time = app.games[(size_t)w2].prof_time = -100;
+    ui.run(3);
+    CHECK(tr.ready(0) && tr.ready(1) && tr.cell(1, 0)->st == 1, "o save novo não conta como mudança de fora");
+    // recusada na hora de gravar (o jogo abriu depois da última olhada): nada muda, a lista fica
+    ui.arrasta_e_solta("ds:0", "3ds:10");
+    ds0 = read_all(tr.side[0].s.path);
+    d30 = read_all(tr.side[1].s.path);
+    ui.click_on("Transferir…");
+    app.games[(size_t)moon].prof_time = clock_s() + 1000;
+    tv = segura_trava(tr.side[1].s.path + std::string(".lock"));
+    ui.click_on("Transferir agora");
+    ui.espera();
+    CHECK(tr.phase == Transfer::Phase::Failed && tr.error == pkn_transfer_text(PKN_TR_OPEN) && tr.staged.size() == 1, "%s", tr.error.c_str());
+    solta_trava(tv);
+    CHECK(read_all(tr.side[0].s.path) == ds0 && read_all(tr.side[1].s.path) == d30);
+    ui.click_on("Fechar");
+    CHECK(view.dlg == View::Dlg::None && tr.phase == Transfer::Phase::Idle);
+    app.games[(size_t)moon].prof_time = -100;
+    ui.run(3);
+    ui.click_on("Devolver tudo");
+    CHECK(tr.staged.empty());
+    // a build some enquanto a aba está aberta
+    app.games[(size_t)moon].built = false;
+    ui.run(2);
+    ui.espera();
+    CHECK(tr.side[1].gi >= 0 && tr.side[1].gi != moon && tr.ready(1), "passa para outro jogo");
+    // em inglês e na janela mínima, sem nomes repetidos e com tudo à vista
+    set_lang(Lang::En);
+    resize(gx, 1080, 660);
+    ui.run(3);
+    CHECK(tracked("3ds:" + std::to_string(tr.side[1].box * 30 + 29), nullptr) && tracked("Transfer…", nullptr));
+    set_lang(Lang::Pt);
+    ui.key(ImGuiKey_1, true);
+    CHECK(view.tab == 0);
+  }
+  gfx_done(gx);
+  g_real = false;
+}
+
+// as capturas da aba; com PKN_TRANSF_REAL=<pasta> são as de cópias de verdade (só para olhar: nada delas entra no repositório)
+void run_transfer_shots(const std::string &root, const std::string &src, const std::string &out) {
+  std::string dir = J(root, "jogos-transferir");
+  pkn_mkdir_p(dir.c_str());
+  std::error_code ec;
+  for (auto &e : fs::directory_iterator(fs::u8path(src), ec)) fs::copy_file(e.path(), fs::u8path(dir) / e.path().filename(), fs::copy_options::overwrite_existing, ec);
+  App app;
+  char err[300] = "";
+  CHECK(app.init(err, sizeof err), "%s", err);
+  { const char *sl = getenv("PKN_SHOTS_LANG"); set_lang(sl && !strcmp(sl, "en") ? Lang::En : Lang::Pt); }
+  app.no_spawn = true;
+  Gfx gx;
+  if (!gfx_init(gx, 1320, 780)) return;
+  g_real = true;
+  app.theme_pref = 1;
+  {
+    View view(app, gx.win, gx.ren);
+    UiTr ui{gx, app, view};
+    Transfer &tr = view.tr;
+    view.set_tab(1);
+    shot(gx, app, view, out, "30-transferir-sem-jogos.png");
+    CHECK(monta_transferencia(app, dir));
+    app.tr_game[0] = "White2";
+    app.tr_game[1] = "Moon";
+    ui.run(2);
+    ui.espera();
+    if (const char *d = getenv("PKN_TRANSF_DE")) tr.set_game(0, app.find(d));
+    if (const char *p = getenv("PKN_TRANSF_PARA")) tr.set_game(1, app.find(p));
+    ui.espera();
+    for (int b = 0; b < tr.side[0].nboxes && !tr.side[0].count(tr.side[0].box); b++) tr.set_box(0, b + 1);
+    int b0 = tr.side[0].box * 30;
+    shot(gx, app, view, out, "31-transferir.png");
+    std::vector<int> v;
+    for (int i = 0; i < 30 && v.size() < 5; i++) if (tr.can_go(b0 + i)) v.push_back(b0 + i);
+    std::vector<int> dois(v.begin(), v.begin() + (long)std::min<size_t>(2, v.size()));
+    tr.stage(dois, 3);
+    for (size_t i = 2; i < v.size(); i++) tr.click(0, v[i]);
+    shot(gx, app, view, out, "32-transferir-separados.png");
+    app.theme_pref = 2;
+    shot(gx, app, view, out, "33-transferir-escuro.png");
+    app.theme_pref = 1;
+    if (v.size() > 3) { ui.arrasta(ui.onde("ds:" + std::to_string(v[3])), ui.onde("3ds:" + std::to_string(tr.side[1].box * 30 + 14))); shot(gx, app, view, out, "34-transferir-arrastando.png"); ui.solta(); }
+    ui.click_on("tr:para");
+    shot(gx, app, view, out, "35-transferir-lista.png");
+    ui.key(ImGuiKey_Escape);
+    for (int i = 0; i < 720; i++) if (tr.cell(0, i) && tr.cell(0, i)->why != PKN_WHY_OK) { tr.set_box(0, i / 30); tr.click(0, i); break; }
+    resize(gx, (int)(1080 * gx.scale), (int)(660 * gx.scale));
+    shot(gx, app, view, out, "36-transferir-minima.png");
+    Lang l = g_lang;
+    set_lang(Lang::En);
+    shot(gx, app, view, out, "37-transferir-minima-ingles.png");
+    set_lang(l);
+    resize(gx, (int)(1920 * gx.scale), (int)(1080 * gx.scale));
+    shot(gx, app, view, out, "38-transferir-grande.png");
+    resize(gx, (int)(1320 * gx.scale), (int)(780 * gx.scale));
+    if (!tr.staged.empty()) {
+      view.open_dialog(View::Dlg::Transfer);
+      ui.run(20);
+      shot(gx, app, view, out, "39-transferir-conferir.png");
+      tr.start();
+      ui.espera();
+      CHECK(tr.phase == Transfer::Phase::Done, "%s", tr.error.c_str());
+      shot(gx, app, view, out, "40-transferir-pronto.png");
+    }
+  }
+  gfx_done(gx);
+  g_real = false;
+}
+
 }  // namespace
+
 
 int run_selftest(const char *dir, bool shots) {
   set_lang(Lang::Pt);  // os testes conferem os textos em português (os rótulos dos botões são o nome com que se clica neles); o padrão do launcher é o inglês
@@ -1537,13 +1879,16 @@ int run_selftest(const char *dir, bool shots) {
     std::string sb = J(root, "sandbox");
     sandbox(sb);
     allow_system_font = true;  // as capturas mostram o que o usuário vê: a fonte do sistema
-    run_shots(sb, J(root, "capturas"));
+    const char *tr = getenv("PKN_TRANSF_REAL") ? getenv("PKN_TRANSF_REAL") : getenv("PKN_TRANSF_SYNTH");
+    if (!getenv("PKN_TRANSF_REAL")) run_shots(sb, J(root, "capturas"));
+    if (tr) run_transfer_shots(sb, tr, J(root, "capturas"));
   } else {
     sandbox(root);
     run_logic(root);
     run_gba_slot(J(root, "slot2"));
     run_group(J(root, "grupo"));
     run_interaction(J(root, "ui"));
+    if (const char *tr = getenv("PKN_TRANSF_SYNTH")) run_transfer(J(root, "transferir"), tr);
 #ifdef _WIN32
     if (getenv("PKN_SELFTEST_DIALOGO")) {  // abre de verdade o seletor moderno do Windows por um instante (e o fecha): só quando pedido
       std::string rel;

@@ -187,6 +187,11 @@ void draw_icon(ImDrawList *dl, Icon ic, ImVec2 c, float size, ImU32 col, ImU32 b
       dl->AddPolyline(a, 3, col, 0, std::max(1.0f, 2.0f * k));
       break;
     }
+    case Icon::ChevronLeft: {
+      ImVec2 a[3] = {P(12.5f, 4.5f), P(7, 10), P(12.5f, 15.5f)};
+      dl->AddPolyline(a, 3, col, 0, std::max(1.0f, 2.0f * k));
+      break;
+    }
     case Icon::ChevronDown: {
       ImVec2 a[3] = {P(4.5f, 7.5f), P(10, 13), P(15.5f, 7.5f)};
       dl->AddPolyline(a, 3, col, 0, std::max(1.0f, 2.0f * k));

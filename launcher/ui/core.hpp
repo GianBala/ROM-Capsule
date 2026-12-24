@@ -6,6 +6,7 @@ extern "C" {
 #include "../core/hash.h"
 #include "../core/pack.h"
 #include "../core/paths.h"
+#include "../core/pkmview.h"
 #include "../core/plat.h"
 #include "../core/romid.h"
 #include "../core/saves.h"
@@ -13,4 +14,5 @@ extern "C" {
 #include "../core/spawn.h"
 #include "../core/state.h"
 #include "../core/stubs.h"
+#include "../core/transfer.h"
 }

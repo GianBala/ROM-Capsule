@@ -12,10 +12,11 @@
 #include "browser.hpp"
 #include "nativedlg.hpp"
 #include "textures.hpp"
+#include "transfer.hpp"
 
 class View {
  public:
-  enum class Dlg { None, Remove, Migrate, About };
+  enum class Dlg { None, Remove, Migrate, About, Transfer };
 
   View(App &a, SDL_Window *w, SDL_Renderer *r);
   void frame();  // desenha um quadro (entre o NewFrame e o Render da ImGui)
@@ -34,6 +35,10 @@ class View {
   enum Sec { SecGroup = 0, SecConnect = 1, SecConfig = 2, SecHow = 3 };
   void open_section(int gi, int sec, bool open);
   bool section_open(int gi, int sec) const;
+
+  int tab = 0;      // 0 Jogos, 1 Transferir
+  void set_tab(int i);
+  Transfer tr;
 
   bool force_builtin = false;  // usa sempre o navegador do próprio launcher (testes e capturas)
   Browser br;
@@ -77,6 +82,20 @@ class View {
   bool want_dark() const;
 
   void draw_appbar(float w, float h);
+  float draw_tabs(float x, float y);     // devolve onde as abas terminam
+  void draw_search(float x, float w);
+  // a aba Transferir (view_transfer.cpp)
+  int drag_k = -1, drag_pos = -1;        // quem está sendo arrastado: o lado (-1 ninguém) e a vaga
+  bool drag_done = false;                // soltou neste quadro: não conta também como clique
+  int drop_side = -1, drop_pos[2] = {-1, -1};
+  double flip_at = -1;                   // quando a seta sob o mouse vira a caixa (arrastando)
+  bool flip_seen = false;
+  void draw_transfer(float w, float h);
+  void tr_side(int k, float x, float y, float w, float h);
+  void tr_slot(int k, int pos, ImVec2 a, ImVec2 b, int mult);
+  void tr_middle(float x, float y, float w, float h);
+  void tr_modal();
+  void sprite(ImDrawList *dl, int k, const PknMonInfo &m, ImVec2 center, int mult, float alpha);
   void draw_list(float w, float h);
   void draw_card(int gi, float cw, float ch);
   void draw_pane(float w, float h);

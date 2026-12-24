@@ -8,17 +8,16 @@
 
 #include "embed.h"
 #include "imgui.h"
+#include "layout.hpp"
 #include "openfolder.hpp"
 #include "widgets.hpp"
 
 #include "version.h"  // gerado pelo Makefile (versão e identificação da compilação)
 
-namespace {
-
 void Gap(float px) { ImGui::Dummy(ImVec2(0, S(px))); }
 
 // texto corrido com quebra de linha, que avança o cursor
-void Para(const char *text, float px, ImU32 col, ImFont *f = nullptr) {
+void Para(const char *text, float px, ImU32 col, ImFont *f) {
   float W = ImGui::GetContentRegionAvail().x;
   if (!f) f = g_font;
   float h = text_h(f, px, text, W);
@@ -26,6 +25,8 @@ void Para(const char *text, float px, ImU32 col, ImFont *f = nullptr) {
   ImGui::Dummy(ImVec2(W, h));
   text_draw(ImGui::GetWindowDrawList(), f, px, p, col, text, W);
 }
+
+namespace {
 
 // o texto das licenças (embutido) quebrado em linhas que cabem em W; as linhas em branco e o recuo ficam como estão
 void wrap_text(const std::string &src, float W, std::vector<std::string> &out) {
@@ -129,7 +130,7 @@ bool is_gbfam(const PknGame *g) { return !strcmp(g->system, "gb") || !strcmp(g->
 
 // ---------------------------------------------------------------- construção
 
-View::View(App &a, SDL_Window *w, SDL_Renderer *r) : app(a), win(w), ren(r), tex(r) {
+View::View(App &a, SDL_Window *w, SDL_Renderer *r) : tr(a), app(a), win(w), ren(r), tex(r) {
   sec_state.assign(app.games.size(), std::array<signed char, 4>{0, 0, 0, 0});
   for (int i = 0; i < (int)app.games.size(); i++) {
     int gen = app.games[(size_t)i].gen;
@@ -160,6 +161,7 @@ void View::select(int gi) {
 
 bool View::animating() const {
   if (app.opening()) return true;
+  if (tab == 1 && (tr.busy() || tr.loading() || drag_k >= 0)) return true;
   if (!app.toast_text.empty() || br.open || dragging) return true;
   for (auto &g : app.games) if (g.val || g.job || g.proc || !g.extras.empty()) return true;
   return false;
@@ -284,7 +286,7 @@ void View::ask_folder() {
 void View::on_drop(const std::string &path) {
   dragging = false;
   int gi = app.selected;
-  if (gi < 0 || dlg != Dlg::None || br.open) return;
+  if (tab != 0 || gi < 0 || dlg != Dlg::None || br.open) return;
   Game &g = app.games[(size_t)gi];
   if (g.g->soon || g.build == Build::Building) return;
   app.pick_rom(gi, path);
@@ -308,13 +310,16 @@ void View::frame() {
   ImGui::Begin("##raiz", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus |
                                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
   draw_appbar(W, bar);
-  float lw = std::min(std::max(W * 0.42f, S(548)), S(600));  // largura de sobra para 5 jogos por linha (a maior geração), com o texto de agora
   ImGui::SetCursorPos(ImVec2(0, bar));
-  draw_list(lw, main_h);
-  ImGui::SameLine(0, 0);
-  draw_pane(W - lw, main_h);
-  ImGui::SetCursorPos(ImVec2(0, bar + main_h));
-  draw_footer(W, foot);
+  if (tab == 1) draw_transfer(W, H - bar);
+  else {
+    float lw = std::min(std::max(W * 0.42f, S(548)), S(600));  // largura de sobra para 5 jogos por linha (a maior geração), com o texto de agora
+    draw_list(lw, main_h);
+    ImGui::SameLine(0, 0);
+    draw_pane(W - lw, main_h);
+    ImGui::SetCursorPos(ImVec2(0, bar + main_h));
+    draw_footer(W, foot);
+  }
   ImGui::End();
   ImGui::PopStyleColor();
   draw_modals();
@@ -322,14 +327,10 @@ void View::frame() {
   handle_keys();
 }
 
-void View::draw_appbar(float W, float h) {
+void View::draw_search(float x, float w) {
   const Theme &t = theme();
-  ImDrawList *dl = ImGui::GetWindowDrawList();
-  ImVec2 wp = ImGui::GetWindowPos();
-  hline(dl, wp.x, wp.x + W, wp.y + h - S(1), t.line);
-  float sw = std::min(S(420), W - S(14) * 2 - S(36) * 2 - S(10) * 3);
-  ImGui::SetCursorPos(ImVec2(S(14), S(10)));
-  ImGui::SetNextItemWidth(sw);
+  ImGui::SetCursorPos(ImVec2(x, S(10)));
+  ImGui::SetNextItemWidth(w);
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, input_pad(34));
   ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, S(1));
   ImGui::PushStyleColor(ImGuiCol_Border, col4(t.line_strong));
@@ -340,7 +341,19 @@ void View::draw_appbar(float W, float h) {
   track("busca");
   ImGui::PopStyleColor(2);
   ImGui::PopStyleVar(2);
-  draw_icon(dl, Icon::Search, ImVec2(ip.x + S(18), ip.y + S(18)), S(16), t.faint);
+  draw_icon(ImGui::GetWindowDrawList(), Icon::Search, ImVec2(ip.x + S(18), ip.y + S(18)), S(16), t.faint);
+}
+
+void View::draw_appbar(float W, float h) {
+  const Theme &t = theme();
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+  ImVec2 wp = ImGui::GetWindowPos();
+  hline(dl, wp.x, wp.x + W, wp.y + h - S(1), t.line);
+  float tx = draw_tabs(S(14), S(10));
+  if (tab == 1) {
+    const char *sub = T("Do Nintendo DS para o 3DS, com os dois jogos fechados", "From the Nintendo DS to the 3DS, with both games closed");
+    dl->AddText(g_font, F(13), ImVec2(wp.x + W - S(14) - S(38) * 2 - S(24) - text_w(g_font, 13, sub), wp.y + S(30) - F(13) * 0.57f), t.faint, sub);
+  } else draw_search(tx + S(14), std::min(S(420), W - tx - S(14) * 2 - S(36) * 2 - S(10) * 3));
   ImGui::SetCursorPos(ImVec2(W - S(14) - S(36) * 2 - S(10), S(10)));
   bool dark = theme().dark;
   if (IconBtn("##tema", dark ? Icon::Sun : Icon::Moon, "Alternar tema claro e escuro")) {
@@ -1377,7 +1390,7 @@ void View::draw_footer(float W, float h) {
   if (LinkBtn(T("Ajuda", "Help"))) open_dialog(Dlg::About);
 }
 
-static bool begin_modal(const char *id, float w, bool *open_now) {
+bool begin_modal(const char *id, float w, bool *open_now) {
   ImGuiIO &io = ImGui::GetIO();
   if (*open_now) { ImGui::OpenPopup(id); *open_now = false; }
   ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
@@ -1389,9 +1402,9 @@ static bool begin_modal(const char *id, float w, bool *open_now) {
   if (!o) ImGui::PopStyleVar(3);
   return o;
 }
-static void end_modal() { ImGui::EndPopup(); ImGui::PopStyleVar(3); }
+void end_modal() { ImGui::EndPopup(); ImGui::PopStyleVar(3); }
 
-static void modal_head(const char *title) {
+void modal_head(const char *title) {
   const Theme &t = theme();
   Para(title, 13, t.fg, g_bold);
   Gap(10);
@@ -1525,7 +1538,7 @@ void View::draw_modals() {
       Gap(10);
       Para(T("Atalhos do teclado", "Keyboard shortcuts"), 13, t.fg, g_bold);
       Gap(2);
-      Para(T("Ctrl+O escolhe a ROM · Ctrl+B cria a build · 1 a 4 escolhem o perfil · Ctrl+F busca · Tab e setas navegam · Esc fecha.", "Ctrl+O chooses the ROM · Ctrl+B creates the build · 1 to 4 choose the profile · Ctrl+F searches · Tab and arrows navigate · Esc closes."), 13, t.muted);
+      Para(T("Ctrl+O escolhe a ROM · Ctrl+B cria a build · 1 a 4 escolhem o perfil · Ctrl+F busca · Ctrl+1 e Ctrl+2 trocam de aba · Tab e setas navegam · Esc fecha.", "Ctrl+O chooses the ROM · Ctrl+B creates the build · 1 to 4 choose the profile · Ctrl+F searches · Ctrl+1 and Ctrl+2 switch tabs · Tab and arrows navigate · Esc closes."), 13, t.muted);
       Gap(10);
       Para(T("Acessibilidade", "Accessibility"), 13, t.fg, g_bold);
       Gap(2);
@@ -1553,6 +1566,8 @@ void View::draw_modals() {
     bool close = Btn(T("Fechar", "Close"), ok) || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
     if (close) { dlg = Dlg::None; about_lic = false; ImGui::CloseCurrentPopup(); }
     end_modal();
+  } else if (dlg == Dlg::Transfer && (dlg_open_now || ImGui::IsPopupOpen("##transf"))) {
+    tr_modal();
   } else if (o && !ImGui::IsPopupOpen("##remover") && !ImGui::IsPopupOpen("##migrar") && !ImGui::IsPopupOpen("##sobre") && !dlg_open_now) {
     dlg = Dlg::None;  // o popup foi fechado por fora
   }
@@ -1570,6 +1585,10 @@ void View::draw_toast() {
   float tw = std::min(maxw - pad * 2, text_w(g_font, 13, app.toast_text.c_str()));
   float w = tw + pad * 2, h = th + S(20);
   ImVec2 p(S(16), io.DisplaySize.y - S(42) - S(12) - h);  // embaixo à esquerda, sobre a lista: nunca em cima do Jogar nem dos botões do painel
+  if (tab == 1) {  // na barra de baixo, entre o resumo e os botões; se não couber ali, logo acima dela, no meio
+    float x0 = S(300), x1 = io.DisplaySize.x - S(380);
+    p = w <= x1 - x0 ? ImVec2((x0 + x1 - w) * 0.5f, io.DisplaySize.y - S(39) - h * 0.5f) : ImVec2((io.DisplaySize.x - w) * 0.5f, io.DisplaySize.y - S(78) - S(12) - h);
+  }
   dl->AddRectFilled(ImVec2(p.x + S(2), p.y + S(6)), ImVec2(p.x + w + S(2), p.y + h + S(6)), IM_COL32(0, 0, 0, (int)(70 * al)), S(10));
   dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), with_alpha(t.fg, al), S(9));
   text_draw(dl, g_font, 13, ImVec2(p.x + pad, p.y + S(10)), with_alpha(t.bg, al), app.toast_text.c_str(), maxw - pad * 2);
@@ -1579,6 +1598,9 @@ void View::handle_keys() {
   ImGuiIO &io = ImGui::GetIO();
   bool modal = dlg != Dlg::None || br.open;
   if (modal) return;
+  if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_1, false)) set_tab(0);
+  if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_2, false)) set_tab(1);
+  if (tab == 1) return;  // o resto é da aba Jogos
   if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_O, false)) ask_rom();
   if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false)) focus_search = true;
   int gi = app.selected;

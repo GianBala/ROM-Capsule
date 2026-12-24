@@ -10,6 +10,24 @@
 
 Textures::~Textures() {
   for (auto &kv : tex) SDL_DestroyTexture(kv.second);
+  for (auto &kv : px) if (kv.second.t) SDL_DestroyTexture(kv.second.t);
+}
+
+ImTextureID Textures::pixels(const std::string &key, int *w, int *h, const std::function<bool(uint8_t *, int *, int *)> &make) {
+  auto it = px.find(key);
+  if (it == px.end()) {
+    Px p;
+    static uint8_t rgba[64 * 32 * 4];
+    if (make(rgba, &p.w, &p.h) && (p.t = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, p.w, p.h))) {
+      SDL_UpdateTexture(p.t, nullptr, rgba, p.w * 4);
+      SDL_SetTextureBlendMode(p.t, SDL_BLENDMODE_BLEND);
+      SDL_SetTextureScaleMode(p.t, SDL_SCALEMODE_NEAREST);
+    }
+    it = px.emplace(key, p).first;
+  }
+  *w = it->second.w;
+  *h = it->second.h;
+  return (ImTextureID)(intptr_t)it->second.t;
 }
 
 // média de área (com o alfa como peso, para a borda transparente não escurecer o ícone)

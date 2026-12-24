@@ -123,6 +123,7 @@ Acrescentar um aparelho de uma tela, em tese, é escrever o motor, um `machine.h
 | `layout.c/.h` | onde a imagem fica na janela (escala preencher, inteira ou mista; uma tela ou duas, com disposição, troca e tela grande) e a conversão do mouse em ponto de toque na tela de baixo, esteja ela onde estiver; só conta, sem SDL |
 | `view.c/.h` | desenho da imagem com o filtro escolhido ("nítido suave" amplia em escala inteira e desce com filtro linear); o renderizador é criado sem vsync |
 | `pace.c/.h` | ritmo do jogo: o som é o relógio, a apresentação fora de 1x segue o monitor, o som do turbo (tom alterado, tom mantido ou mudo) e as estatísticas da sessão |
+| `sound.c/.h` | a saída de som: uma fila entregue à placa que, quando seca, continua a onda em vez de cortá-la |
 | `winpump.c/.h` | os eventos da janela sem parar o jogo enquanto ela é arrastada ou redimensionada no Windows (a leitura de eventos roda numa fiber); fora do Windows é o `SDL_PollEvent` |
 | `main_single.c` | janela, áudio, laço de tempo, menu, conexão entre janelas e modo sem janela dos aparelhos de uma tela |
 | `link.c/.h` | conexão entre duas janelas por socket Unix (ver [conexao-entre-janelas.md](conexao-entre-janelas.md)); só Game Boy, Color e GBA. O **DS** tem o seu: `systems/nds/src/dslink.c/.h` (mensagens com carga, identificador próprio), `wifi_ar.c` (o "ar" do Wi-Fi sobre ele), `wifi.c` e `wifi_mac.c` (o chip), em teste (seção "Nintendo DS" do mesmo documento) |
@@ -139,7 +140,7 @@ o único que mexe no arquivo de configurações e o motor é o único que mexe n
 2. `m_set_buttons` entrega a máscara ao motor; `m_run_frame` executa instruções e avança vídeo, som e temporizadores até o fim do quadro.
 3. O quadro vira textura (no maior múltiplo inteiro que cabe na janela, centralizado). O som do quadro recebe o volume e, se a velocidade
    não for 1x, passa pelo reamostrador.
-4. O som entra na fila do SDL. Esperar a fila baixar (cerca de 3 quadros de som, uns 50 ms) é o relógio do jogo; sem dispositivo de áudio,
+4. O som entra na fila de `sound.c`, que preenche o que faltar. A 1x cada quadro tem hora marcada, corrigida aos poucos pela fila (cerca de 4 quadros de som, uns 67 ms): o som é o relógio do jogo; sem dispositivo de áudio,
    um temporizador faz esse papel.
 5. Com a conexão ligada, antes de cada quadro o `main_single.c` publica o tempo do aparelho; se o par ainda não chegou ao tempo permitido,
    o motor para (`link_waiting`) e o laço espera sem desenhar.

@@ -139,6 +139,15 @@ continua direcional).
   (`resample.c`, WSOLA: janelas de 1024 quadros com a emenda escolhida por correlação) muda a velocidade sem mudar o tom, com uma latência de uma janela
   (cerca de 23 ms); em "Mudo" o turbo fica sem som. "Máx" roda o mais rápido possível e fica sem som, em qualquer modo. Com a conexão entre janelas
   ativa e conectada, o turbo fica de fora (o outro jogo não acompanharia).
+- **O som não estala quando um quadro atrasa (24/12/2026).** Medido nos 3DS: o som que o motor gera não tem estalos; eles nasciam na entrega. Num carregamento, um quadro de 60 a 90 ms esvaziava a fila de 50 ms, e o
+  SDL cortava a onda e emendava silêncio: um estalo na ida e outro na volta. São quatro mudanças:
+  - **O que falta é preenchido** (`sound.c`). A saída é nossa, com o callback do SDL: sem som na fila, ela repete o trecho recente que mais se parece com o fim da onda (de 5 a 30 ms), cheio por 12 ms e sumindo até 70, e
+    mistura a volta do som de verdade em 4 ms.
+  - **A reserva é maior e se adapta** (`pace.c`): 4 quadros em vez de 3, mais um a cada falta, até 8. O extra some em um minuto por quadro, sem faltas.
+  - **Cada quadro tem hora marcada.** O laço esperava a fila descer, e a placa a consome em blocos de uns 10 ms: os quadros saíam em intervalos de 11 a 23 ms. Agora a hora vem do relógio do sistema, corrigida pela fila.
+    O desvio caiu de 6 a 7 ms para 1 a 1,5 ms (X e Black 2), e o movimento ficou mais regular.
+  - **A thread do jogo e as de desenho passam à frente dos outros programas** (`pace_thread`). Com 14 dos 16 núcleos ocupados por outra tarefa, o X foi de 46 para 59 quadros por segundo e o som perdido em 1.200 quadros,
+    de 6,1 s para 0,24 s; no Black 2 as falhas em 1.900 quadros foram de 82 para 4.
 - **O som não pipoca no turbo (23/12/2026).** Com o turbo ligado a fila de som secava: ela guardava 3 quadros do jogo, que a 4x duram menos que uma oscilação comum do Windows. Agora a fila cresce para 8
   quadros enquanto a velocidade não é 1x e volta a 3 aos poucos; quando ela fica baixa, o esticamento alonga um pouco o som em vez de deixar um buraco; e ligar e desligar o turbo emenda o som no ponto em que
   as duas ondas se parecem, sem salto. Medido no Alpha Sapphire a 2x e 4x: de 62 e 66 falhas para nenhuma, na mesma velocidade; no Platinum a 4x, de 30 a 85 para de 4 a 7, sem buraco audível.
@@ -161,8 +170,8 @@ continua direcional).
   seguidos (`pace_window` e `pace_present_due`, em `pace.c`), e a janela não recebe a vez no meio do quadro (`pace_resize_short`). O ritmo do jogo e do som não muda. A alternativa medida, uma reserva maior de som durante o gesto, também resolvia, mas o jogo acelerava para encher a fila.
 - **Sem vsync** (a opção saiu em 7/12/2026: com o som como relógio ela não ajudava, e com o monitor a 60 Hz repetia um quadro de tempos em tempos). Uma linha
   `vsync=` de um arquivo de configurações antigo é ignorada, e `--vsync`/`--no-vsync` deixaram de existir.
-- O áudio é o relógio do jogo: 44100 Hz (32728 Hz no 3DS), estéreo, 16 bits; o laço espera a fila de som baixar para cerca de 3 quadros (uns 50 ms).
-- Ao sair, o programa imprime uma linha com os quadros por segundo, os apresentados, o tamanho médio e máximo da fila de som e quantas vezes ela secou
+- O áudio é o relógio do jogo: 44100 Hz (32728 Hz no 3DS), estéreo, 16 bits; a fila de som fica em cerca de 4 quadros (uns 67 ms).
+- Ao sair, o programa imprime uma linha com os quadros por segundo, os apresentados, o tamanho médio e máximo da fila de som, quantas vezes ela secou (e quantos ms foram preenchidos) e o desvio do ritmo a 1x
   (as medidas de [ajustes-do-frontend.md](ajustes-do-frontend.md) saíram daí).
 - **Volume:** curva quadrática (ganho = nível²: 50% é um quarto da amplitude), aplicada antes de qualquer reamostragem.
 

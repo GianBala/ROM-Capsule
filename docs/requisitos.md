@@ -65,7 +65,7 @@ O núcleo reproduz o hardware o bastante para rodar o jogo sem boot ROM, com tem
 | UI-08 | Remapear | uma ação por botão do aparelho mais o turbo; captura a próxima entrada; entradas repetidas trocam; Esc e F11 reservados; sem controle, avisa | todos |
 | UI-09 | Velocidade do turbo | 0,1x a 16x e Máx; padrão 4x; abaixo de 1x é câmera lenta; Máx sem som | todos |
 | UI-10 | Modo do turbo | Segurar ou Alternar; indicador no canto fora de 1x | todos |
-| UI-11 | Som fora da velocidade normal | acompanha a velocidade; o áudio é o relógio; fila de cerca de 3 quadros (~50 ms) | todos |
+| UI-11 | Som fora da velocidade normal | acompanha a velocidade; o áudio é o relógio; fila de cerca de 4 quadros (~67 ms), até 8 depois de uma falta | todos |
 | UI-12 | Volume | 0 a 100% em passos de 10; curva quadrática; bipe de 100 ms a 440 Hz a cada ajuste | todos |
 | UI-13 | Velocidades altas | desenha 1 de cada v/2 quadros (Máx: 1 de cada 8) | todos |
 | UI-14 | Texto do menu | fonte bitmap 8x16 de 1 bit (Latin-1) em escala inteira; painel de 38 colunas | todos |
@@ -121,7 +121,7 @@ O núcleo reproduz o hardware o bastante para rodar o jogo sem boot ROM, com tem
 | --- | --- | --- |
 | NF-01 | Tempo real | 58,3 a 60 quadros por segundo em janela real, com o áudio como relógio |
 | NF-02 | Folga | Game Boy: cerca de 2700 quadros por segundo sem janela; DS: 150 a 250 em cenas 3D |
-| NF-03 | Latência de som | cerca de 50 ms; 44100 Hz, estéreo, 16 bits |
+| NF-03 | Latência de som | cerca de 67 ms, até 130 ms enquanto o som falta; 44100 Hz, estéreo, 16 bits |
 | NF-04 | Tamanho | AppImage de 2 MiB (Game Boy) a 137 MiB (DS), incluindo a ROM comprimida |
 | NF-05 | Dependências em execução | SDL2 embutida; o resto vem do sistema; `libfuse2` para abrir AppImages |
 | NF-06 | Portabilidade | Linux x86_64 (testado só no Zorin OS 18) e Windows 10 x64 (1903 ou mais novo para caminhos com acento) (`.exe` por MinGW-w64; a suíte de testes roda só no Linux) |

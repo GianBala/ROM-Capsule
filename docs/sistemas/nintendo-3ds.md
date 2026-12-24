@@ -155,7 +155,9 @@ alternam quadros leves e pesados (o mundo anda a 30 desenhos por segundo), por i
 - O desenho leva de 60 a 72% do tempo, e a CPU do jogo, de 28 a 40%. Outros pontos: título do X, 10,7 ms por quadro; uma batalha do X, 95 quadros por segundo; a cena antes da batalha do Hau, no Sun, 83.
 - **Na janela, em tempo real:** X, Sun e Ultra Sun ficam em 59,9 a 60,0 quadros por segundo no título e no mundo, com folga de 1,6 vez (Ultra Sun) a 2,3 vezes (Sun). Som sem interrupção, com uma exceção: uma falha
   curta em 35 s no Ultra Sun, durante um carregamento.
-- **Os piores quadros são carregamentos**, isolados: 63 ms no primeiro desenho do mundo do Ultra Sun, 28 ms no Sun (a ligação dos módulos por nome), 16 ms no Omega Ruby.
+- **Os piores quadros são carregamentos**, isolados: 42 ms no primeiro desenho do mundo do Ultra Sun, 21 ms no Sun e no X, 18 ms no Omega Ruby (24/12/2026). Eram 63 ms no Ultra Sun e 28 ms no Sun. O que mudou: os nomes que
+  um módulo exporta são procurados por um índice (`ro.c`; percorrer a tabela a cada nome tomava 22 ms de um quadro do Ultra Sun); as texturas grandes são decodificadas em paralelo, com um laço por formato (`pica.c`); e as contas
+  simples da VFP têm um caminho direto (`vfp.c`), que entrega subnormais, NaN e outros arredondamentos ao geral. As imagens e o som são idênticos aos de antes.
 - **Com menos threads de desenho** (o mesmo processador): com 4, o X faz 93 quadros por segundo no mundo e o Ultra Sun, 80; com **2, eles caem para 56 e 54, abaixo do tempo real**. O 3DS pede um processador de quatro
   núcleos ou mais.
 - **No Linux** (WSL, o motor que vai no launcher, compilado com o GCC 9): X 99 e Ultra Sun 81 quadros por segundo.
@@ -275,7 +277,9 @@ os alvos N vezes maiores.
 - **Armadilhas da thread de compilação** (medidas num driver da NVIDIA): `glFinish` nela segura o driver até a placa acabar o trabalho do jogo, e o jogo para junto (por isso a marca `glFenceSync`); compilar durante
   o envio das texturas também (os pedidos só saem no fim do desenho); e a `KHR_parallel_shader_compile`, no contexto do jogo, é pior: qualquer escrita de vértices espera a compilação, até 500 ms.
 - **Se a máquina não dá conta,** a resolução automática desce: o limitador (`common/src/reslimit.h`, o mesmo do DS) olha a espera pela imagem **e** o que sobra do quadro. Um excesso grande vai direto para a
-  resolução que cabe, em cerca de 20 quadros; um pequeno desce um degrau depois de 50. Depois de dez segundos com folga ele tenta subir um degrau, e espera o dobro se não der certo. No turbo ele não age.
+  resolução que cabe, em cerca de 20 quadros (4, se o quadro já passa do tempo); um pequeno desce um degrau depois de 50. Depois de dez segundos com folga ele tenta subir um degrau, e espera o dobro se não der certo. No turbo ele não age.
+- **Uma cena nova não para o jogo.** O primeiro uso do programa geral pode prender a placa por até 200 ms. Enquanto há programas por compilar a janela repete a imagem por até 20 quadros, e o jogo e o som seguem; fora
+  disso são 2, e depois a placa é esperada.
 - **O que não tem:** textura de cubo, sombra e procedural, e o alvo de sombra. Um desenho que os use fica com a imagem do aparelho. Nenhum dos 8 jogos os pediu nas cenas medidas.
 - **Prova:** em 1x a imagem da placa e a do motor têm de coincidir. Nos 8 jogos, no mundo, de 99,5% a 100% dos pixels diferem no máximo 2 níveis em 255; o resto são bordas de folhas recortadas por transparência. E a imagem
   do aparelho é idêntica, byte a byte, com o espelho ligado ou desligado.

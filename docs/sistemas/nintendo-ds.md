@@ -100,7 +100,7 @@ automática com as bordas suavizadas.
 - **Processador, e não placa de vídeo.** As regras do DS (o estêncil por linha, a comparação de IDs, a mistura do 3D com o 2D por pixel) não cabem no pipeline fixo da placa sem aproximação, e a cena do DS é pequena. O
   desenho usa vetores (8 pontos por vez com AVX2, 4 sem) e até 8 threads, além da do motor; num grupo de janelas, cada uma fica com a sua parte. As duas versões dão a mesma imagem.
 - **Se a máquina não dá conta,** a automática desce. O limitador (`common/src/reslimit.h`, o mesmo do 3DS) olha a espera pelo desenho (até 5 ms) **e** o que sobra do quadro: antes só a espera contava, e com 4 threads
-  o 6x passava do tempo do quadro sem que nada mudasse. Um excesso grande vai direto para a resolução que cabe, em cerca de 20 quadros; um pequeno desce um degrau depois de 50. Depois de dez segundos com folga
+  o 6x passava do tempo do quadro sem que nada mudasse. Um excesso grande vai direto para a resolução que cabe, em cerca de 20 quadros (4, se o quadro já passa do tempo); um pequeno desce um degrau depois de 50. Depois de dez segundos com folga
   ele tenta subir um degrau, e espera o dobro se não der certo. Mudar o tamanho da janela ou o item do menu também dá outra chance.
 - **3D nas duas telas.** Alguns jogos trocam o motor A de tela a cada quadro e mostram na outra a captura do quadro anterior, que tem a resolução do aparelho. Metade dos quadros em alta resolução faria a imagem
   tremer, então nesse caso as duas telas ficam na do aparelho.
@@ -170,6 +170,7 @@ defeito do motor; era o roteiro de teste. Evite tocar as teclas vazias ao varrer
 - O toque funciona nas interfaces das gerações 4 e 5 (no Diamond, o botão YES e a bola de Poké; no Black, a introdução e o teclado de nomes).
 - Salvar e continuar foi verificado no Diamond (quarto), no Black e no Black 2. O Cartão de Treinador do Diamond mostra a data do PC num jogo novo.
 - O 3D foi visto no quarto do Diamond e na introdução e em Nuvema do Black.
+- Em 24/12/2026 o motor ficou 10% mais rápido (Black 2: de 6,65 para 6,03 ms por quadro): a máscara dos registradores de E/S virou uma tabela (`mem.c`) e os eventos são varridos menos vezes por fatia (`sys.c`).
 - Velocidade sem janela: cerca de 220 quadros por segundo em Diamond e Black 2 (medida em 20/10/2026 com o 3D em aritmética inteira, rodando ao lado de outras tarefas; o jogo precisa de 60).
 
 ## Limitações

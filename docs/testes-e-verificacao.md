@@ -113,6 +113,10 @@ Não há outra ROM útil de terceiros para o DS (a lista do GameTechWiki estava 
   em mais de 2 níveis em 0,005% dos pixels no X, 0,001% no Omega Ruby e 0,48% no Ultra Sun. As mutações do 3DS passaram a 834, as do DS a 421 e as comuns a 239; as novas são todas pegas. O limitador (`reslimit.h`) tem
   teste próprio no `frontend_test`; os programas por configuração, como o resto do `hires_gl.c`, só têm a comparação em 1x. Com janela de verdade, em 40 segundos: Black 2 com 2 threads, o som secou 26 a 32 vezes (132
   antes); com 3, 5 (58 antes).
+- **Som sem estalos, ritmo e desempenho (24/12/2026):** as suítes dos cinco sistemas passam no Windows e no WSL (`engine_test` do 3DS: 14.897 verificações), sem relatório de ASan, UBSan e TSan. As 24 capturas do 3DS e as
+  imagens sem janela dos 28 jogos são idênticas às de antes. O `frontend_test` cobre o preenchimento do som que falta (nenhum degrau na onda, a melodia seguida nos primeiros 8 ms, o fim em 70 ms) e o ritmo com hora marcada; o
+  `engine_test` do 3DS compara 400 mil contas da VFP pelos dois caminhos, as texturas com e sem as threads e a ligação de um módulo de 32 nomes. As mutações são 848 no 3DS, 420 no DS e 260 nas comuns; as novas são todas
+  pegas. Com janela de verdade, em 1.900 quadros: Ultra Sun, 2 faltas de som, preenchidas (24 ms ao todo; 8 antes); X em 4x, nenhuma; Black 2 com 2 threads, 2 (15 ms; 17 antes).
 - **DS, alta resolução do 3D (23/12/2026):** as suítes dos cinco sistemas passam no Windows e no WSL (no DS, no Windows: `input_test` 400, `frontend_test` 419, `engine_test` 1.052). A prova principal são 210 cenas ao acaso
   (polígonos retos em pixels inteiros, com todos os modos do 3D e do 2D): nelas a imagem em alta resolução tem de ser, ponto por ponto, a do aparelho com cada pixel repetido, e a do motor tem de ser a mesma com e sem ela. O
   `hires_tests` também confere a forma sem arredondar, o contorno, a perspectiva, as texturas que mudam na VRAM, a troca de resolução com o jogo parado e a igualdade entre a versão básica e a de AVX2; o `input_test` confere o que

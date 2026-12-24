@@ -133,7 +133,7 @@ continua direcional).
 
 - Com velocidade diferente de 1x aparece um indicador no canto (`>> 4.0x` ou `<< 0.5x`). Abaixo de 1x o turbo vira câmera lenta. **O indicador mostra a velocidade
   que o jogo tem de verdade**: se o motor não alcança o pedido neste computador (menos de 90%), aparece `>> 2.1x (pedido 4.0x)`, e em "Máx", `>> Máx (38.2x)`. O DS,
-  por exemplo, passa de ~2x a ~2,3x e não chega a 4x ([turbo-2026-11-13.md](turbo-2026-11-13.md)). O som sai na velocidade que o jogo tem (sem falhas), não na pedida.
+  por exemplo, passa de ~2x a ~2,3x e não chega a 4x ([turbo-2026-11-13.md](turbo-2026-11-13.md)). Vale para todos os consoles; o 3DS mostrava só o pedido até 24/12/2026. O som sai na velocidade que o jogo tem (sem falhas), não na pedida.
 - O som, no modo "Tom alterado", acompanha a velocidade (mais agudo e rápido no turbo, mais grave e lento na câmera lenta), por
   reamostragem (**em 0,1x o buffer de 4096 amostras por quadro é insuficiente e o som falha**, R6); em "Tom mantido" (o padrão) o esticamento no tempo
   (`resample.c`, WSOLA: janelas de 1024 quadros com a emenda escolhida por correlação) muda a velocidade sem mudar o tom, com uma latência de uma janela

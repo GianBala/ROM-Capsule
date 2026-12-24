@@ -724,8 +724,8 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
       rect = layout_compute(cfg.layout, cfg.scale, cfg.swap, ww, wh);
       draw_screens(&view, tex, n, &cfg, &rect);
       if (spd != 1.0 && menu_ok) {
-        char hud[32];
-        speed_hud(spd, hud, sizeof hud, cfg.lang);
+        char hud[40];
+        speed_hud_real(spd, pace_speed(&pace), hud, sizeof hud, cfg.lang);
         hud_draw(ren, &menu, hud, ww, wh);
       }
       hires_paced(spd == 1.0 ? (double)(SDL_GetPerformanceCounter() - frame_t) * 1000.0 / (double)SDL_GetPerformanceFrequency() : -1);

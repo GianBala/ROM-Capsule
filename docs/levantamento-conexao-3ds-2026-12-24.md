@@ -207,7 +207,8 @@ Fatos medidos que a conversão e a tela usam:
 
 **Não verificado:** a aba com o mouse numa janela de verdade (os testes usam cliques e arrastos sintéticos, sem janela); a igualdade com o Transporter (falta um 3DS).
 
-**Defeito achado de passagem, no motor de 3DS, não corrigido:** o bloco de configuração 0x000B0000 (`systems/3ds/src/services.c`) está com os bytes na ordem errada, e os jogos registram o país 0.
+**Defeito achado de passagem, no motor de 3DS, corrigido:** o bloco de configuração 0x000B0000 (`systems/3ds/src/services.c`) estava com os bytes na ordem errada, e os jogos registravam o país 0. Um save começado antes
+continua com o país que gravou.
 
 ## 4. O que falta no nosso motor
 

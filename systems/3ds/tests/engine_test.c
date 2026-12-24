@@ -1898,7 +1898,7 @@ static void test_services(void) {
   sys_write(n, BUF + 0x400, "\x55\x55\x55\x55", 4);
   CHECK(req(n, cfg, other) == 0 && sys_rd32(n, BUF + 0x400) == 0, "cfg:u: um bloco desconhecido vem zerado");
   uint32_t ctry[64] = {0x00010082, 4, 0x000B0000, (4 << 4) | 0xC, BUF + 0x400};
-  CHECK(req(n, cfg, ctry) == 0 && sys_rd32(n, BUF + 0x400) == 0x231, "cfg:u: o bloco do país traz o valor do console de referência (0x231)");
+  CHECK(req(n, cfg, ctry) == 0 && sys_rd32(n, BUF + 0x400) == 0x31020000, "cfg:u: o bloco do país traz o estado no byte 2 e o país (49, Estados Unidos) no 3");
   uint32_t reg[64] = {0x00020000};
   CHECK(req(n, cfg, reg) == 0 && reg[2] == 1, "cfg:u: região dos EUA");
   { /* páginas de configuração e compartilhada: versão do kernel, ganho do relógio e a hora do PC em milissegundos desde 1900 */

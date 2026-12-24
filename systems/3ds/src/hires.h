@@ -20,5 +20,18 @@ int hires_screen(N3DS *n, int screen, int w, int h, uint32_t *out, bool must);
 void hires_paced(double frame);
 /* Antes de desenhar a janela: quantos ms sobram do quadro. A imagem é esperada no máximo por esse tempo; num quadro que já passou da hora ela sai no próximo. */
 void hires_left(double ms);
+/* Quantos quadros seguidos a janela pode repetir a imagem de uma tela quando a placa se atrasa; depois disso o jogo a espera.
+ * Numa cena nova são muitos: a placa fica presa uma vez só, e esperar por ela pararia o jogo e o som. */
+enum { HR_LATE_MAX = 2, HR_LATE_NEW = 20 };
+typedef struct { int n; bool fresh; } HrLate; /* os quadros repetidos até aqui, e se foi uma cena nova que os começou */
+/* a imagem ainda pode atrasar mais um quadro? `fresh` = a cena é nova agora */
+static inline bool hires_may_repeat(HrLate *l, bool fresh) {
+  l->fresh = fresh || (l->n && l->fresh); /* os programas ficam prontos antes de a placa acabar o que tinha na fila: a tolerância vale até a imagem chegar */
+  return l->n < (l->fresh ? HR_LATE_NEW : HR_LATE_MAX);
+}
+/* a placa não acompanha a cena nova (e o desenho cai para pouca resolução)? `waited` = o jogo já esperou demais pela imagem neste quadro. Só isso não basta: num quadro que passou da hora ninguém espera por ela */
+static inline bool hires_behind(bool waited, const HrLate late[2]) {
+  return waited || late[0].n >= HR_LATE_MAX || late[1].n >= HR_LATE_MAX;
+}
 void hires_done(void);                /* devolve o contexto do OpenGL a quem o usava: chamar antes de voltar a usar o SDL_Renderer */
 void hires_report(FILE *f);

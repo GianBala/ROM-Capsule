@@ -253,6 +253,30 @@ int main(void) {
     CHECK(cx == 0 && cy == 0, "sem controle: o círculo volta ao centro");
   }
 
+  puts("== alta resolução: a imagem que a placa atrasa");
+  {
+    /* `fresh` por `cut` quadros e depois não: quantas vezes seguidas a janela repete a imagem antes de o jogo esperar pela placa */
+    struct { int cut, want; const char *msg; } T[] = {
+      {0, HR_LATE_MAX, "cena já conhecida: duas repetições, e depois a placa é esperada (e a resolução desce)"},
+      {17, HR_LATE_NEW, "a cena deixa de ser nova no meio do atraso: a tolerância continua até a imagem chegar"},
+      {1000, HR_LATE_NEW, "cena nova que não acaba: há um limite"},
+    };
+    for (int i = 0; i < 3; i++) {
+      HrLate l = {0};
+      while (l.n < 1000 && hires_may_repeat(&l, l.n < T[i].cut)) l.n++;
+      CHECK(l.n == T[i].want, T[i].msg);
+    }
+    HrLate l = {0};
+    hires_may_repeat(&l, true); /* a imagem chegou a tempo: nada a repetir */
+    int k = 0;
+    while (k < 1000 && hires_may_repeat(&l, false)) l.n = ++k;
+    CHECK(k == HR_LATE_MAX, "a tolerância da cena nova não passa para o atraso seguinte");
+    const HrLate on_time[2] = {{0}}, one[2] = {{HR_LATE_MAX - 1, true}, {HR_LATE_MAX - 1, true}}, top[2] = {{HR_LATE_MAX, true}}, bottom[2] = {{0}, {HR_LATE_MAX, true}};
+    CHECK(hires_behind(true, on_time), "cena nova: o jogo esperou demais pela imagem, e a resolução cai");
+    CHECK(hires_behind(false, top) && hires_behind(false, bottom), "cena nova: sem espera, mas com a imagem repetida em qualquer das telas, a resolução também cai");
+    CHECK(!hires_behind(false, on_time) && !hires_behind(false, one), "cena nova: um atraso só não derruba a resolução");
+  }
+
   puts("== janela: sem aceleração de vídeo, sem som, --scale absurdo");
   CHECK(scale_arg("3") == 3 && scale_arg("0") == 0 && scale_arg("-3") == 0 && scale_arg("abc") == 0, "--scale: número normal passa; negativo e texto viram 0");
   CHECK(scale_arg("2000000000") == MAX_SCALE, "--scale: um número absurdo é limitado");

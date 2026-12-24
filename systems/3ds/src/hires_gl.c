@@ -217,7 +217,7 @@ enum { SPEC_CAP = 1024 };
 #define COARSE_S 4
 #define LIMIT_MS 4.0 /* a espera pela imagem que cabe num quadro */
 #define LATE_MS 5.0 /* quanto um quadro espera pela imagem antes de repetir a anterior; mais que o limite de hires_paced, para o limitador enxergar o atraso */
-enum { LATE_MAX = 2, LATE_NEW = 20, STEADY = 15 }; /* quantos quadros seguidos a janela repete a imagem: sempre e com programas por compilar; e em quantos sem nenhum a cena deixa de ser nova */
+enum { STEADY = 15 }; /* em quantos quadros sem programa por compilar a cena deixa de ser nova */
 
 static struct {
   bool on, current;
@@ -239,7 +239,7 @@ static struct {
   int want; ResLimit limit;
   bool automatic, coarse; int pending, steady; /* pouca resolução enquanto os programas da cena não ficam prontos; os desenhos deste quadro que esperam por um, e há quantos quadros nenhum espera */
   uint64_t flushes, natives, uploads, screens, misses, generic, repeats;
-  int late[2];                    /* quantas vezes seguidas a imagem da tela não chegou a tempo */
+  HrLate late[2];                 /* quantas vezes seguidas a imagem da tela não chegou a tempo */
   /* os programas por configuração, compilados por uma thread com o seu próprio contexto, que divide os objetos com o principal */
   SpecP *spec; uint32_t spec_n, spec_asked; int16_t *spec_at;
   SDL_Window *cwin; SDL_GLContext cctx; SDL_Thread *cth; SDL_sem *csem; SDL_atomic_t cquit;
@@ -727,7 +727,7 @@ void hires_paced(double frame) {
   /* uma cena nova traz dezenas de programas por compilar, e o geral na resolução cheia prenderia a placa por vários quadros: até eles ficarem prontos (menos de um segundo) desenha-se em pouca resolução.
    * O limitador não vê esse tempo, que não diz nada sobre a máquina */
   H.steady = H.pending ? 0 : H.steady + 1;
-  if (H.pending && ms > LIMIT_MS) H.coarse = true;
+  if (H.pending && hires_behind(ms > LIMIT_MS, H.late)) H.coarse = true;
   H.pending = 0;
   if (H.coarse) {
     if (H.steady >= STEADY) { H.coarse = false; H.limit = (ResLimit){0}; H.steady = 0; } /* a volta é cara para a placa: a tolerância de cena nova continua */
@@ -988,21 +988,21 @@ int hires_screen(N3DS *n, int screen, int w, int h, uint32_t *out, bool must) {
     s->sw = w; s->sh = h; s->row = row; s->cols = cols;
     screen_pass(s);
   }
-  /* uma cena nova ainda usa o programa geral, várias vezes mais pesado, e o primeiro uso dele prende a placa por até 200 ms: por até LATE_NEW quadros a janela repete a imagem em vez de o jogo parar (e
-   * o som falhar). Fora disso são LATE_MAX: sempre atrasada, a placa é esperada, e aí é a resolução que tem de descer (hires_paced) */
+  /* uma cena nova ainda usa o programa geral, várias vezes mais pesado, e o primeiro uso dele prende a placa por até 200 ms: por até HR_LATE_NEW quadros a janela repete a imagem em vez de o jogo parar (e
+   * o som falhar). Fora disso são HR_LATE_MAX: sempre atrasada, a placa é esperada, e aí é a resolução que tem de descer (hires_paced) */
   uint64_t t0 = SDL_GetPerformanceCounter();
   double left = fmin(LATE_MS, H.left) - H.wait;
   if (left < 0) left = 0;
-  bool late = !must && H.late[screen] < (H.pending || H.steady < STEADY ? LATE_NEW : LATE_MAX) && pClientWaitSync(s->fence, GL_SYNC_FLUSH_COMMANDS_BIT, (GLuint64)(left * 1e6)) == GL_TIMEOUT_EXPIRED;
+  bool late = !must && hires_may_repeat(&H.late[screen], H.pending || H.steady < STEADY) && pClientWaitSync(s->fence, GL_SYNC_FLUSH_COMMANDS_BIT, (GLuint64)(left * 1e6)) == GL_TIMEOUT_EXPIRED;
   pBindBuffer(GL_PIXEL_PACK_BUFFER, s->pbo);
   const void *px = late ? NULL : pMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, s->pbo_n, GL_MAP_READ_BIT);
   H.wait += (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
-  H.late[screen] = late ? H.late[screen] + 1 : 0;
+  H.late[screen].n = late ? H.late[screen].n + 1 : 0;
   Surf *old = H.owed[screen].s;
   bool pays = late && old && old != s && old->seq == H.owed[screen].seq && old->sw == w && old->sh == h && pClientWaitSync(old->fence, 0, 0) != GL_TIMEOUT_EXPIRED;
   H.owed[screen].s = late ? s : NULL; H.owed[screen].seq = s->seq;
   if (pays) { /* a do quadro anterior, que ficou pronta depois: a janela anda um quadro atrás, sem pular nenhum */
-    H.late[screen] = 0;
+    H.late[screen].n = 0;
     pBindBuffer(GL_PIXEL_PACK_BUFFER, old->pbo);
     px = pMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, old->pbo_n, GL_MAP_READ_BIT);
     s = old;

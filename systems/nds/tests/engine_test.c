@@ -1,17 +1,21 @@
 /* Testes do motor do Nintendo DS sem janela e sem ROM de jogo: processadores ARM7/ARM9 (programas montados à mão em
  * engine_progs.h), memória, interrupções, temporizadores, DMA, IPC, matemática, SPI (save, firmware, toque, relógio), cartucho,
  * BIOS simulado, vídeo 2D, 3D e som. Cada seção usa uma máquina nova (reset()). */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include "testcompat.h"
 
+#include "../src/hires.h"
+#include "../src/hires_rast.h"
 #include "../src/nds.h"
 #include "../src/wifi_ar.h"
 #include "engine_progs.h"
 
 static int fails;
+#define CHECKQ(cond, msg) do { if (!(cond)) { printf("FALHOU: %s\n", msg); fails++; } } while (0) /* sem linha de "ok": para o que se confere muitas vezes */
 #define CHECK(cond, msg) do { if (!(cond)) { printf("FALHOU: %s\n", msg); fails++; } else printf("ok: %s\n", msg); } while (0)
 
 static NDS G;
@@ -2740,6 +2744,461 @@ static void gpu3d_tests(void) {
   CHECK(alpha3(128, 100) == 31 && col3(128, 100) == 0x001F, "comandos empacotados: 4 comandos por palavra seguidos dos seus parâmetros");
 }
 
+/* ---------------- alta resolução (hires.h) ---------------- */
+
+/* As tarefas em outra thread, de mentira: `begin` só anota e `wait` faz tudo, de trás para a frente. O que muda entre os dois não pode aparecer na imagem. */
+static struct { void (*fn)(void *, int); void *ctx; int count, begun; } g_job;
+static void job_begin(void (*fn)(void *, int), void *ctx, int count) {
+  CHECKQ(!g_job.fn, "um desenho só começa depois de o anterior terminar");
+  g_job.fn = fn; g_job.ctx = ctx; g_job.count = count; g_job.begun++;
+}
+static void job_wait(void) {
+  void (*fn)(void *, int) = g_job.fn;
+  g_job.fn = NULL;
+  for (int i = g_job.count; fn && i-- > 0;) fn(g_job.ctx, i);
+}
+
+static uint32_t g_rs = 1;
+static uint32_t rn(uint32_t n) { g_rs ^= g_rs << 13; g_rs ^= g_rs >> 17; g_rs ^= g_rs << 5; return g_rs % n; }
+
+/* um quadro como o motor o faz: as 192 linhas (o que o 2D mostra), a imagem do quadro e o VBlank do 3D com a cena que acabou de ser enviada */
+static void hr_swap(uint32_t how) { G3(OP_SWAP, how); g3_vblank(&G); }
+static void hr_lines(void) {
+  for (int y = 0; y < 192; y++) { ppu_latch_dispcnt(&G); ppu_update_windows(&G, y); ppu_render_line(&G, y); ppu_prerender_objs(&G, y + 1); }
+}
+static void hr_show(void) { hr_lines(); hires_frame(&G); }
+
+/* a imagem tem de ser a do aparelho com cada pixel repetido k vezes; devolve quantos pixels diferem */
+static int hr_diff(const Hires *h, int k) {
+  int w = 0, hh = 0, bad = 0;
+  const uint32_t *p = hires_image(h, &w, &hh);
+  if (!p || w != 256 * k || hh != 192 * k) return -1;
+  for (int y = 0; y < hh; y++) for (int x = 0; x < w; x++) bad += p[y * w + x] != G.fb[0][y / k * 256 + x / k];
+  return bad;
+}
+
+/* pixels exatos: com a projeção identidade, x em 1/32 e y (de 3 em 3) em 1/128 de unidade caem em pixels inteiros */
+static void hr_vtx(int px, int py, int z) { vtx((px - 128) * 32, (96 - py) / 3 * 128, z); }
+static bool hr_back; /* os vértices na ordem contrária: o verso do polígono */
+static void hr_quad(int x0, int y0, int x1, int y1, int z, int s, int t, int step) {
+  G3(OP_BEGIN, 1);
+  if (hr_back) {
+    G3(OP_TEXCOORD, (uint32_t)(s & 0xFFFF) | (uint32_t)(t & 0xFFFF) << 16); hr_vtx(x0, y0, z);
+    G3(OP_TEXCOORD, (uint32_t)((s + (x1 - x0) * step) & 0xFFFF) | (uint32_t)(t & 0xFFFF) << 16); hr_vtx(x1, y0, z);
+    G3(OP_TEXCOORD, (uint32_t)((s + (x1 - x0) * step) & 0xFFFF) | (uint32_t)((t + (y1 - y0) * step) & 0xFFFF) << 16); hr_vtx(x1, y1, z);
+    G3(OP_TEXCOORD, (uint32_t)(s & 0xFFFF) | (uint32_t)((t + (y1 - y0) * step) & 0xFFFF) << 16); hr_vtx(x0, y1, z);
+    G3(OP_END, 0);
+    return;
+  }
+  G3(OP_TEXCOORD, (uint32_t)(s & 0xFFFF) | (uint32_t)(t & 0xFFFF) << 16); hr_vtx(x0, y0, z);
+  G3(OP_TEXCOORD, (uint32_t)(s & 0xFFFF) | (uint32_t)((t + (y1 - y0) * step) & 0xFFFF) << 16); hr_vtx(x0, y1, z);
+  G3(OP_TEXCOORD, (uint32_t)((s + (x1 - x0) * step) & 0xFFFF) | (uint32_t)((t + (y1 - y0) * step) & 0xFFFF) << 16); hr_vtx(x1, y1, z);
+  G3(OP_TEXCOORD, (uint32_t)((s + (x1 - x0) * step) & 0xFFFF) | (uint32_t)(t & 0xFFFF) << 16); hr_vtx(x1, y0, z);
+  G3(OP_END, 0);
+}
+
+/* a cena toda ao acaso: polígonos retos em pixels inteiros, de cor lisa e profundidade constante, com todos os modos; e o 2D com registradores, VRAM, paletas e objetos ao acaso. Nela a alta resolução tem
+ * de dar a imagem do aparelho, ponto por ponto */
+static void hr_random_scene(void) {
+  g3_setup();
+  g_rs = g_rs * 2654435761u + 77;
+  for (int i = 0; i < 0xA4000; i += 4) { uint32_t v = rn(0xFFFFFFFFu); if (rn(3) == 0) v = 0; memcpy(G.vram + i, &v, 4); }
+  for (int i = 0; i < 0x800; i++) { G.pal[i] = (uint8_t)rn(256); G.oam[i] = (uint8_t)rn(256); }
+  const uint8_t bank[] = {0x83, rn(2) ? 0x8B : 0x9B, 0x93, 0x81, 0x83}; /* A: texturas 0; B: texturas 1 ou 3; C: texturas 2 (a 2 e a 3 têm a imagem de fundo do 3D); D: fundos; E: paletas de textura */
+  for (int i = 0; i < 5; i++) W9B(0x04000240 + i, bank[i]);
+  W9B(0x04000245, 0x82);                        /* F: objetos */
+  bool edge = rn(2);
+  W9(0x04000060, (rn(8) ? 1 : 0) | rn(2) << 1 | rn(2) << 2 | (rn(4) ? 8 : 0) | (edge ? 32 : 0) | rn(2) << 6 | rn(2) << 7 | rn(11) << 8 | (rn(5) == 0 ? 1u << 14 : 0));
+  W9(0x04000350, rn(0x8000) | rn(2) << 15 | (rn(3) ? 0 : rn(32)) << 16 | rn(64) << 24);
+  W9(0x04000354, (rn(4) ? 0x7FFF : rn(0x8000)) | rn(0x10000) << 16);
+  W9(0x04000358, rn(0x8000) | rn(32) << 16);
+  W9(0x0400035C, rn(0x8000));
+  W9(0x04000340, rn(24));
+  for (int i = 0; i < 8; i++) W9(0x04000360 + 4 * i, rn(0xFFFFFFFFu) & 0x7F7F7F7F);
+  for (int i = 0; i < 4; i++) W9(0x04000330 + 4 * i, rn(0xFFFFFFFFu));
+  for (int i = 0; i < 16; i++) W9(0x04000380 + 4 * i, rn(0xFFFFFFFFu));
+  int np = 3 + (int)rn(24);
+  for (int i = 0; i < np; i++) {
+    int w = 1 + (int)rn(120), h = 3 * (1 + (int)rn(30)), x = (int)rn(257 - (uint32_t)w), y = 3 * (int)rn(65 - (uint32_t)h / 3);
+    uint32_t alpha = rn(3) ? 31 : rn(32), mode = rn(4), id = rn(5) * 11;
+    if (mode == 3) { alpha = 1 + rn(30); if (rn(2)) id = 0; }            /* sombra (ou a máscara dela), depois dos opacos */
+    if (i < 2) { x = y = 0; w = 256; h = 192; alpha = 31; mode = 0; } /* um opaco e uma máscara cobrem a tela: o aparelho só apaga o estêncil de uma linha na primeira máscara depois de outro polígono */
+    if (i == 1) { mode = 3; id = 0; alpha = 15; }
+    uint32_t eq = edge ? 0 : rn(4) == 0;         /* com profundidade "igual" um ponto mais longe pode ficar na frente, e o contorno do aparelho, que só olha as bordas dos polígonos, não o vê */
+    G3(OP_POLYATTR, mode << 4 | 0xC0 | rn(2) << 11 | eq << 14 | rn(2) << 15 | alpha << 16 | id << 24);
+    G3(OP_COLOR, rn(0x8000));
+    G3(OP_TEXIMAGE, rn(0x4000) | rn(16) << 16 | rn(4) << 20 | rn(4) << 23 | (i > 1 ? rn(8) : 0) << 26 | rn(2) << 29);
+    G3(0x2B, rn(0x800));
+    static const int STEP[] = {16, 8, 4, 2, 0};  /* de um texel por pixel para cima: os pontos de um pixel caem todos no mesmo texel */
+    int st = STEP[rn(5)];
+    hr_back = i > 1 && rn(2);
+    hr_quad(x, y, x + w, y + h, (int)rn(5) * 0x400 - 0x800 + (int)rn(3) * 16, (int)rn(64) * 16 - 512, (int)rn(64) * 16 - 512, st);
+  }
+  hr_back = false;
+  W9(0x04000000, 0x10000u | 8 | rn(6) | rn(16) << 9 | (rn(10) ? 0x100 : 0) | rn(16) << 12 | rn(2) << 30);
+  for (int i = 0x08; i < 0x58; i += 2) W9H(0x04000000 + i, rn(0x10000));
+  for (int i = 0; i < 4; i++) if (rn(2)) W9H(0x04000008 + 2 * i, rn(4)); /* prioridades sem mosaico */
+  W9H(0x04000010, rn(2) ? 0 : rn(512));
+  if (rn(3) == 0) W9H(0x04000050, 0);
+  W9H(0x0400006C, rn(3) ? 0 : rn(3) << 14 | rn(20));
+  G.powcnt1 = 0x820F;
+}
+
+/* a tela só com o 3D, e uma cena pronta para receber polígonos */
+static Hires *hr_start(int res, bool aa, double ratio) {
+  Hires *h = hires_new();
+  g3_setup();
+  hires_config(h, res, aa, ratio);
+  hires_attach(h, &G);
+  W9(0x04000000, 0x00010108);
+  hr_lines();
+  return h;
+}
+static void hr_end(Hires *h) { hires_detach(h, &G); hires_free(h); }
+static uint32_t hr_px(const Hires *h, int x, int y) { int w = 0, hh = 0; const uint32_t *p = hires_image(h, &w, &hh); return p && x >= 0 && y >= 0 && x < w && y < hh ? p[y * w + x] : 0; }
+static int hr_count(const Hires *h, uint32_t c, int x0, int y0, int x1, int y1) { int n = 0; for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) n += hr_px(h, x, y) == c; return n; }
+static int hr_native(uint32_t c) { int n = 0; for (int i = 0; i < 256 * 192; i++) n += G.fb[0][i] == c; return n; }
+static void hr_poly(uint32_t attr, uint32_t color, int n, const int (*v)[2], int z) { /* vértices em unidades de recorte (0x1000 = meia tela) */
+  G3(OP_POLYATTR, attr); G3(OP_COLOR, color); G3(OP_BEGIN, n == 4);
+  for (int i = 0; i < n; i++) vtx(v[i][0], v[i][1], z);
+  G3(OP_END, 0);
+}
+enum { HR_RED = 0xFFFF0000u, HR_GREEN = 0xFF00FF00u };
+
+static void hires_shape_tests(void) {
+  puts("== alta resolução: a forma sem arredondar");
+  Hires *h = hr_start(4, false, 4);
+  static const int T[3][2] = {{-0x7F5, -0x7FB}, {0x3A7, -0x433}, {0x111, 0x7B9}};
+  hr_poly(ATTR_BOTH, 0x001F, 3, T, 0);
+  g3_frame(); hr_show();
+  {
+    double a = fabs((T[1][0] - T[0][0]) * (double)(T[2][1] - T[0][1]) - (T[2][0] - T[0][0]) * (double)(T[1][1] - T[0][1])) / 2 * 128 * 96 / (4096.0 * 4096.0);
+    double got = hr_count(h, HR_RED, 0, 0, 1024, 768) / 16.0;
+    CHECK(fabs(got - a) < a * 0.004, "a área de um triângulo é a dele, com menos de 0,4% de diferença");
+    bool inside = true; /* um ponto é desenhado se, e só se, o centro dele está dentro */
+    for (int y = 0; y < 768; y += 7) for (int x = 0; x < 1024; x += 5) {
+      double px = ((x + 0.5) / 4 - 128) * 32, py = (96 - (y + 0.5) / 4) * 4096 / 96, m = 1e9;
+      for (int i = 0; i < 3; i++) { const int *p = T[i], *q = T[(i + 1) % 3]; double d = ((q[0] - p[0]) * (py - p[1]) - (q[1] - p[1]) * (px - p[0])) / hypot(q[0] - p[0], q[1] - p[1]); if (d < m) m = d; }
+      if (fabs(m) > 0.6) inside &= (m > 0) == (hr_px(h, x, y) == HR_RED);
+    }
+    CHECK(inside, "e cada ponto segue o contorno exato, não o arredondado para pixels inteiros");
+  }
+  hr_end(h);
+
+  h = hr_start(3, false, 3); /* a emenda de dois triângulos: nem buraco, nem ponto pintado duas vezes */
+  W9(0x04000060, 0x08);
+  static const int A[3][2] = {{-0xD13, -0xC05}, {0xB3D, -0x9A7}, {-0x455, 0xD09}}, B[3][2] = {{0xB3D, -0x9A7}, {0xA11, 0xE55}, {-0x455, 0xD09}};
+  hr_poly(0xC0 | 16u << 16 | 1u << 24, 0x001F, 3, A, 0);
+  hr_poly(0xC0 | 16u << 16 | 2u << 24, 0x001F, 3, B, 0);
+  W9(0x04000350, 31u << 16);
+  g3_frame(); hr_show();
+  {
+    uint32_t in = hr_px(h, 300, 300);
+    int one = hr_count(h, in, 0, 0, 768, 576), none = hr_count(h, BLACK, 0, 0, 768, 576);
+    CHECK(in != BLACK && one > 100000 && one + none == 768 * 576, "a emenda de dois polígonos translúcidos não tem buraco nem ponto pintado duas vezes");
+  }
+  hr_end(h);
+
+  /* polígonos sem área: o aparelho os desenha com um pixel de espessura */
+  static const struct { int v[4][2]; int area; const char *msg; } LINE[] = {
+    {{{-0x400, 0}, {0x400, 0}, {0x400, 0}, {-0x400, 0}}, 64, "uma linha horizontal aparece com um pixel do aparelho de espessura"},
+    {{{0, 0x800}, {0, -0x800}, {0, -0x800}, {0, 0x800}}, 96, "...a vertical também"},
+    {{{0x410, 0x410}, {0x410, 0x410}, {0x410, 0x410}, {0x410, 0x410}}, 1, "...e um ponto é um pixel"},
+  };
+  for (int i = 0; i < 3; i++) {
+    h = hr_start(4, false, 4);
+    hr_poly(ATTR_BOTH, 0x001F, 4, LINE[i].v, 0);
+    g3_frame(); hr_show();
+    CHECK(hr_count(h, HR_RED, 0, 0, 1024, 768) == LINE[i].area * 16 && hr_native(0xFFFF0000u) >= LINE[i].area && hr_diff(h, 4) <= 16 * 2, LINE[i].msg);
+    hr_end(h);
+  }
+  h = hr_start(4, false, 4);
+  static const int D[4][2] = {{-0x800, -0x800}, {0x800, 0x800}, {0x800, 0x800}, {-0x800, -0x800}};
+  hr_poly(ATTR_BOTH, 0x001F, 4, D, 0);
+  g3_frame(); hr_show();
+  { int n = hr_count(h, HR_RED, 0, 0, 1024, 768); CHECK(n > 128 * 16 - 64 && n < 128 * 16 + 64, "uma linha inclinada também aparece, com a mesma espessura"); }
+  hr_end(h);
+
+  h = hr_start(4, false, 4); /* arame */
+  static const int Q[4][2] = {{-0x800, 0x800}, {-0x800, -0x800}, {0x800, -0x800}, {0x800, 0x800}};
+  hr_poly(0xC0, 0x001F, 4, Q, 0);
+  g3_frame(); hr_show();
+  CHECK(hr_diff(h, 4) == 0 && hr_px(h, 512, 384) == BLACK, "o polígono de arame só tem as bordas, com um pixel do aparelho de largura");
+  hr_end(h);
+
+  h = hr_start(4, true, 4); /* as bordas suavizadas */
+  hr_poly(ATTR_BOTH, 0x001F, 3, T, 0);
+  g3_frame(); hr_show();
+  {
+    int full = hr_count(h, HR_RED, 0, 0, 1024, 768), none = hr_count(h, BLACK, 0, 0, 1024, 768), mid = 1024 * 768 - full - none;
+    CHECK(mid > 500 && mid < 8000 && full > 50000, "com as bordas suavizadas só os pontos da borda têm cor intermediária");
+  }
+  hr_end(h);
+
+  puts("== alta resolução: contorno e texturas em perspectiva");
+  h = hr_start(4, false, 4);
+  W9(0x04000060, 0x20); W9(0x04000330, 0x03E0); /* contorno verde para os IDs 0 a 7 */
+  W9(0x04000350, 9u << 24);
+  static const int Q2[4][2] = {{-0x555, 0x555}, {-0x555, -0x555}, {0x555, -0x555}, {0x555, 0x555}};
+  hr_poly(ATTR_BOTH | 1u << 24, 0x001F, 4, Q2, 0);
+  g3_frame(); hr_show();
+  {
+    int w = 0; /* quantos pontos de contorno a linha do meio atravessa, na borda esquerda */
+    for (int x = 0; x < 512; x++) w += hr_px(h, x, 384) == HR_GREEN;
+    CHECK(w == 4 && hr_px(h, 512, 384) == HR_RED, "o contorno tem um pixel do aparelho de largura");
+  }
+  W9(0x04000060, 0x30); g3_vblank(&G); hr_show(); /* com o anti-serrilhado o contorno se mistura com o que está atrás; atrás aqui não há nada */
+  CHECK(hr_count(h, HR_GREEN, 0, 380, 512, 381) == 4, "com o anti-serrilhado e nada atrás, o contorno fica inteiro");
+  W9(0x04000350, 0x7FFF | 31u << 16 | 9u << 24); g3_vblank(&G); hr_show();
+  { uint32_t c = hr_px(h, 341, 384); CHECK((c >> 16 & 255) > 100 && (c >> 16 & 255) < 140 && (c >> 8 & 255) == 255, "...e com um fundo atrás dele, mistura 17/32"); }
+  hr_end(h);
+
+  h = hr_start(2, false, 2); /* perspectiva: a textura no meio de um quadrado inclinado não fica no meio da tela */
+  W9(0x04000060, 1);
+  W9B(0x04000240, 0x80);
+  for (int i = 0; i < 64; i++) W9H(0x06800000 + i * 2, i % 8 < 4 ? 0x801F : 0x83E0);
+  W9B(0x04000240, 0x83);
+  G3(OP_TEXIMAGE, 7u << 26); G3(OP_POLYATTR, ATTR_BOTH); G3(OP_COLOR, 0x7FFF);
+  G3(OP_MTX_MODE, 0);
+  { static const uint32_t M[16] = {0x1000, 0, 0, 0, 0, 0x1000, 0, 0, 0, 0, 0x1000, 0x1000, 0, 0, 0, 0x2000}; for (int i = 0; i < 16; i++) G3(0x16, M[i]); } /* w = z + 2 */
+  G3(OP_MTX_MODE, 2);
+  G3(OP_BEGIN, 1);
+  G3(OP_TEXCOORD, 0); vtx(-0x1000, 0x1000, -0x1000); G3(OP_TEXCOORD, 0); vtx(-0x1000, -0x1000, -0x1000);
+  G3(OP_TEXCOORD, 128); vtx(0x3000, -0x1000, 0x1000); G3(OP_TEXCOORD, 128); vtx(0x3000, 0x1000, 0x1000);
+  G3(OP_END, 0);
+  g3_frame(); hr_show();
+  { /* em x = -1 a 1 (w de 1 a 3), a metade da textura cai onde x/w = 1/2: três quartos da tela */
+    int e = 0, n = 0;
+    while (e < 512 && (hr_px(h, e, 192) >> 8 & 255) == 0) e++;
+    while (n < 256 && (G.fb[0][96 * 256 + n] >> 8 & 255) == 0) n++;
+    CHECK(abs(e - 384) <= 1 && abs(n - 192) <= 1, "a textura segue a perspectiva, e muda de texel no mesmo lugar que no aparelho");
+  }
+  hr_end(h);
+}
+
+static void hr_flat(uint32_t color) { W9(0x04000350, color | 31u << 16); g3_frame(); }
+
+static void hires_flow_tests(void) {
+  puts("== alta resolução: o quadro, a janela e as threads");
+  int w = 0, hh = 0;
+  Hires *h = hr_start(0, true, 2.8);
+  CHECK(hires_scale(h) == 6 && !hires_image(h, &w, &hh), "automática numa janela de 2,8x: 3x com o dobro de pontos; sem quadro ainda não há imagem");
+  hr_flat(0x001F); hr_show();
+  CHECK(hires_image(h, &w, &hh) && w == 768 && hh == 576 && hr_px(h, 5, 5) == HR_RED, "a imagem sai com 3x");
+  unsigned ser = hires_serial(h);
+  hr_flat(0x03E0);
+  CHECK(hires_serial(h) == ser && hr_px(h, 5, 5) == HR_RED, "a cena nova não aparece antes de o quadro dela ser montado");
+  hr_show();
+  CHECK(hires_serial(h) != ser && hr_px(h, 5, 5) == HR_GREEN, "...e aparece no quadro seguinte");
+  hires_config(h, 0, true, 4.6);
+  CHECK(hires_image(h, &w, &hh) && w == 1280 && hires_scale(h) == 10 && hr_px(h, 1279, 959) == HR_GREEN, "a janela cresceu com o jogo parado: a imagem é refeita na hora");
+  static const struct { int res; bool aa; double ratio; int r, o; } C[] = {{0, true, 1, 2, 1}, {0, true, 2.004, 4, 2}, {0, true, 2.1, 6, 3}, {0, true, 0.4, 2, 1}, {0, true, 11, 12, 6}, {0, false, 3, 3, 3},
+                                                                       {6, true, 1, 12, 1}, {6, false, 2.5, 6, 3}, {5, false, 2, 5, 5}, {2, true, 5, 4, 4}, {9, false, 2, 2, 2}, {-1, false, 2, 2, 2}};
+  bool ok = true;
+  for (size_t i = 0; i < sizeof C / sizeof *C; i++) { hires_config(h, C[i].res, C[i].aa, C[i].ratio); if (hires_scale(h) != C[i].r || !hires_image(h, &w, &hh) || w != C[i].o * 256) { ok = false; printf("   caso %d: %d %d\n", (int)i, hires_scale(h), w); } }
+  CHECK(ok, "a resolução segue a janela ou o pedido, até 6x, e a imagem nunca é maior que o necessário");
+  hires_config(h, 0, true, 0.0 / 1.0);
+  CHECK(hires_scale(h) == 2, "uma janela sem tamanho não atrapalha");
+
+  /* a máquina que não acompanha */
+  hires_config(h, 0, true, 3);
+  for (int i = 0; i < 400; i++) hires_waited(h, 3);
+  CHECK(hires_scale(h) == 6, "3 ms de espera por quadro cabem");
+  for (int i = 0; i < 40; i++) hires_waited(h, i % 10 ? 1 : 30);
+  CHECK(hires_scale(h) == 6, "...um engasgo de vez em quando também");
+  for (int i = 0; i < 120; i++) hires_waited(h, 9);
+  CHECK(hires_scale(h) == 4, "9 ms seguidos tiram um degrau da automática");
+  hires_config(h, 0, true, 3);
+  CHECK(hires_scale(h) == 4, "...que fica assim enquanto a janela for a mesma");
+  for (int i = 0; i < 2000; i++) hires_waited(h, 9);
+  CHECK(hires_scale(h) == 2, "...e desce no máximo até 1x");
+  hires_config(h, 0, true, 2);
+  CHECK(hires_scale(h) == 4, "outra janela: outra chance");
+  hires_config(h, 3, true, 3);
+  for (int i = 0; i < 400; i++) hires_waited(h, 20);
+  CHECK(hires_scale(h) == 6, "a resolução escolhida no menu não desce sozinha");
+  hr_end(h);
+
+  h = hr_start(2, false, 2); /* quadros que ninguém vê (turbo) */
+  hires_set_pool(h, job_begin, job_wait);
+  G.defer_3d = true; G.next_draw = true; G.skip_draw = false;
+  g_job.begun = 0;
+  hr_flat(0x001F);
+  CHECK(g_job.begun == 1 && g_job.fn, "com o quadro seguinte desenhado, o desenho da cena começa no VBlank e corre por fora");
+  hr_show();
+  CHECK(hr_px(h, 5, 5) == HR_RED && !g_job.fn, "...e a montagem do quadro espera por ele");
+  G.next_draw = false; G.cap_recent = 100; /* com a captura ligada o motor desenha até os quadros que ninguém vê */
+  g_job.begun = 0;
+  hr_flat(0x03E0);
+  CHECK(g_job.begun == 0, "a cena de um quadro que ninguém verá espera");
+  ser = hires_serial(h);
+  G.skip_draw = true; hr_show();
+  CHECK(g_job.begun == 0 && hires_serial(h) == ser && hr_px(h, 5, 5) == HR_RED, "...e a imagem na tela fica como estava");
+  hires_kick(&G); hires_kick(&G);
+  CHECK(g_job.begun == 1, "o desenho começa quando um quadro visível vai rodar, uma vez só");
+  G.skip_draw = false; hr_show();
+  CHECK(hr_px(h, 5, 5) == HR_GREEN, "...e aparece nele");
+  G.defer_3d = false; G.cap_recent = 0;
+  W9(0x04000000, 0x00010100); for (int i = 0; i < 3; i++) hr_show();
+  CHECK(!hires_image(h, &w, &hh), "um quadro sem o 3D na tela não tem imagem: vale a do aparelho");
+  W9(0x04000000, 0x00020108); for (int i = 0; i < 3; i++) hr_show();
+  CHECK(!hires_image(h, &w, &hh), "...nem o que mostra a VRAM direto");
+  W9(0x04000000, 0x00010108); for (int i = 0; i < 3; i++) hr_show();
+  CHECK(hires_image(h, &w, &hh), "...e ela volta com o 3D");
+
+  /* o 3D nas duas telas */
+  G.powcnt1 ^= 0x8000; hr_show();
+  CHECK(hires_image(h, &w, &hh), "o motor A trocou de tela uma vez: continua");
+  G.powcnt1 ^= 0x8000; hr_show();
+  bool off = !hires_image(h, &w, &hh);
+  for (int i = 0; i < 50; i++) { G.powcnt1 ^= 0x8000; hr_show(); off &= !hires_image(h, &w, &hh); }
+  CHECK(off, "trocando a cada quadro (3D nas duas telas), as duas ficam na resolução do aparelho");
+  for (int i = 0; i < 58; i++) hr_show();
+  CHECK(!hires_image(h, &w, &hh), "...por mais um pouco depois da última troca");
+  for (int i = 0; i < 4; i++) hr_show();
+  CHECK(hires_image(h, &w, &hh), "...e depois a alta resolução volta");
+  for (int i = 0; i < 10; i++) hr_show();
+  G.powcnt1 ^= 0x8000; hr_show();
+  CHECK(hires_image(h, &w, &hh), "uma troca isolada depois disso não a desliga");
+
+  /* ligar e desligar com a cena parada, e outro motor */
+  hires_detach(h, &G);
+  CHECK(!G.hr && !hires_image(h, &w, &hh), "desligada, o motor não a avisa e a imagem some");
+  hr_show(); g3_vblank(&G);
+  hires_attach(h, &G); hires_attach(h, &G);
+  g3_vblank(&G); hr_show();
+  CHECK(hires_image(h, &w, &hh) && hr_px(h, 5, 5) == HR_GREEN, "ligada de novo com a cena parada, ela volta no quadro seguinte");
+  hr_flat(0x001F); /* há um desenho correndo */
+  { /* a cena nova só é escrita depois de o desenho da anterior acabar, também quando a imagem dela não foi pedida (um quadro pulado) */
+    hires_set_pool(h, job_begin, job_wait);
+    hr_flat(0x001F);
+    bool busy = g_job.fn != NULL;
+    hires_scene_begin(&G);
+    CHECK(busy && !g_job.fn, "a cena nova espera o desenho da anterior");
+    hires_set_pool(h, NULL, NULL);
+  }
+  hr_end(h);
+  CHECK(!g_job.fn, "e, ao ser desligada, espera o desenho que estiver correndo");
+  hires_config(NULL, 0, true, 1); hires_waited(NULL, 1); hires_free(NULL); hires_attach(NULL, &G); hires_set_pool(NULL, NULL, NULL);
+  CHECK(!hires_scale(NULL) && !hires_serial(NULL) && !hires_image(NULL, &w, &hh) && !G.hr, "sem ela (falta de memória), as chamadas não fazem nada");
+
+  /* o conjunto de instruções não muda a imagem: triângulos ao acaso, com tudo ligado */
+  setenv("PN_SIMD", "0", 1); Hires *a = hires_new();
+  unsetenv("PN_SIMD"); Hires *b = hires_new();
+  int diff = 0, lit = 0;
+  static uint32_t keep[768 * 576];
+  for (int it = 0; it < 30; it++) {
+    for (int k = 0; k < 2; k++) {
+      g_rs = (uint32_t)it * 104729 + 3;
+      hr_random_scene();
+      W9(0x04000000, G.dispcnt_eff[0] | 0x10108 | rn(8) << 9);
+      for (int i = 0; i < 60; i++) {
+        G3(OP_POLYATTR, rn(4) << 4 | 0xC0 | rn(2) << 11 | rn(2) << 14 | rn(2) << 15 | (rn(3) ? 31 : rn(32)) << 16 | rn(64) << 24);
+        G3(OP_TEXIMAGE, rn(0x4000) | rn(16) << 16 | rn(4) << 20 | rn(4) << 23 | rn(8) << 26 | rn(2) << 29);
+        G3(OP_BEGIN, rn(2));
+        for (int v = 0; v < 12; v++) { G3(OP_COLOR, rn(0x8000)); G3(OP_TEXCOORD, rn(0xFFFFFFFFu)); vtx((int)rn(0x2800) - 0x1400, (int)rn(0x2800) - 0x1400, (int)rn(0x2000) - 0x1000); }
+        G3(OP_END, 0);
+      }
+      Hires *q = k ? b : a;
+      hires_config(q, 3, it & 1, 3);
+      hires_attach(q, &G);
+      hr_swap((uint32_t)it & 3);
+      hr_show();
+      const uint32_t *p = hires_image(q, &w, &hh);
+      if (p && !k) memcpy(keep, p, sizeof keep);
+      if (p && k) { lit++; diff += memcmp(keep, p, sizeof keep) != 0; }
+      hires_detach(q, &G);
+    }
+  }
+  hires_free(a); hires_free(b);
+  CHECK(lit > 20 && diff == 0, "a imagem é a mesma com o conjunto de instruções básico e com o AVX2");
+}
+
+static void hires_texture_tests(void) {
+  puts("== alta resolução: texturas que mudam na VRAM");
+  Hires *h = hr_start(1, false, 1);
+  W9(0x04000060, 1);
+  static const struct { int fmt; const char *name; } F[] = {{1, "A3I5"}, {2, "de 4 cores"}, {3, "de 16 cores"}, {4, "de 256 cores"}, {5, "comprimida"}, {6, "A5I3"}, {7, "de cor direta"}};
+  static const int Q[4][2] = {{-0x1000, 0x1000}, {-0x1000, -0x1000}, {0x1000, -0x1000}, {0x1000, 0x1000}};
+  G.vramcnt[0] = 0;
+  W9B(0x04000240, 0x83); W9B(0x04000241, 0x8B); W9B(0x04000244, 0x83);
+  uint8_t *tex = G.vram, *inf = G.vram + 0x20000, *pal = G.vram + 0x80000;
+  for (int i = 0; i < 7; i++) {
+    const int f = F[i].fmt;
+    char msg[160];
+    memset(tex, f == 1 ? 0xE1 : f == 6 ? 0xF9 : f == 2 ? 0x55 : f == 3 ? 0x11 : f == 4 ? 1 : f == 5 ? 0x55 : 0, 0x1000);
+    if (f == 7) for (int k = 0; k < 64; k++) { tex[2 * k] = 0x1F; tex[2 * k + 1] = 0x80; }
+    memset(inf, 0, 0x1000); memset(pal, 0, 0x4000);
+    pal[2] = 0x1F;                             /* cor 1: vermelho */
+    if (f == 5) for (int k = 0; k < 8; k += 2) { inf[k] = 2; inf[k + 1] = 0x80; pal[10] = 0x1F; pal[14] = 0xE0; pal[15] = 3; } /* os blocos usam a paleta em +8 bytes */
+    bool ok = true;
+#define SHOT(want) do { G3(OP_TEXIMAGE, (uint32_t)f << 26); hr_poly(ATTR_BOTH, 0x7FFF, 4, Q, 0); g3_frame(); hr_show(); ok &= hr_diff(h, 1) == 0 && hr_px(h, 3, 3) == (want); } while (0)
+    SHOT(HR_RED); SHOT(HR_RED);
+    if (f != 7) {
+      pal[f == 5 ? 10 : 2] = 0xE0; pal[f == 5 ? 11 : 3] = 3; SHOT(HR_GREEN); /* só a paleta muda */
+      pal[f == 5 ? 10 : 2] = 0x1F; pal[f == 5 ? 11 : 3] = 0; SHOT(HR_RED);
+    }
+    if (f == 5) { for (int k = 0; k < 8; k += 2) inf[k] = 3; SHOT(HR_GREEN); } /* só a descrição dos blocos muda */
+    else if (f == 7) { for (int k = 0; k < 64; k++) { tex[2 * k] = 0xE0; tex[2 * k + 1] = 0x83; } SHOT(HR_GREEN); }
+    else { pal[4] = 0xE0; pal[5] = 3; memset(tex, f == 1 ? 0xE2 : f == 6 ? 0xFA : f == 2 ? 0xAA : f == 3 ? 0x22 : 2, 0x1000); SHOT(HR_GREEN); } /* só a imagem muda */
+    snprintf(msg, sizeof msg, "textura %s: a mudança da imagem, da paleta ou dos blocos aparece na cena seguinte", F[i].name);
+    CHECK(ok, msg);
+#undef SHOT
+  }
+  W9B(0x04000240, 0); /* a VRAM sai do espaço de texturas: lê zero */
+  G3(OP_TEXIMAGE, 4u << 26); hr_poly(ATTR_BOTH, 0x7FFF, 4, Q, 0); g3_frame(); hr_show();
+  CHECK(hr_diff(h, 1) == 0, "textura sem banco de VRAM: a cor 0, como no aparelho");
+  W9B(0x04000240, 0x83);
+  /* mais texturas do que o limite guarda (48 MB): 27 de 512x1024, de 2 MB cada depois de decodificadas, numa cena só, e outra na cena seguinte */
+  g_rs = 99;
+  for (int i = 0; i < 0x20000; i++) tex[i] = (uint8_t)rn(256);
+  for (int i = 0; i < 0x200; i++) pal[i] = (uint8_t)rn(256);
+  W9(0x04000060, 1);
+  for (int i = 0; i < 27; i++) { G3(OP_TEXIMAGE, (uint32_t)i * 32 | 6u << 20 | 7u << 23 | 2u << 26); G3(OP_POLYATTR, ATTR_BOTH); G3(OP_COLOR, 0x7FFF); hr_quad(i * 9, 0, i * 9 + 9, 192, 0, 0, 0, 16); }
+  g3_frame(); hr_show();
+  CHECK(hr_diff(h, 1) == 0 && hires_texture_bytes(h) >= 27u << 21, "uma cena com mais texturas do que o limite: todas ficam até o fim dela");
+  G3(OP_TEXIMAGE, 0x3000u | 6u << 20 | 7u << 23 | 2u << 26); G3(OP_POLYATTR, ATTR_BOTH); G3(OP_COLOR, 0x7FFF); hr_quad(0, 0, 256, 192, 0, 0, 0, 16);
+  g3_frame(); hr_show();
+  CHECK(hr_diff(h, 1) == 0 && hires_texture_bytes(h) == 1u << 21, "...e na cena seguinte as que saíram de uso dão lugar à nova");
+  hr_end(h);
+}
+
+static void hires_tests(void) {
+  puts("== alta resolução: a mesma imagem do aparelho onde nada muda");
+  { /* a resolução sozinha não pode mudar nada: polígonos retos em pixels inteiros, com tudo o que o 3D e o 2D fazem */
+    static const struct { int res; bool aa; double ratio; int out; } CFG[] = {{1, false, 1, 1}, {2, false, 2, 2}, {1, true, 1, 1}, {3, true, 2.5, 3}, {4, true, 1.5, 2}, {5, false, 5, 5}, {6, true, 2.9, 3}};
+    int bad = 0, none = 0, native = 0, shown = 0;
+    static uint32_t fb[2][256 * 192], fb3[256 * 192];
+    for (int it = 0; it < 210; it++) {
+      const int c = it % 7;
+      Hires *h = hires_new();
+      if (it & 1) hires_set_pool(h, job_begin, job_wait);
+      g_rs = (uint32_t)it * 7919 + 5;
+      hires_config(h, CFG[c].res, CFG[c].aa, CFG[c].ratio);
+      hr_random_scene();
+      hires_attach(h, &G);
+      hr_swap(1 | (it % 4 == 3) << 1); /* ordem manual; uma em quatro com o buffer de W */
+      hr_show();
+      int d = hr_diff(h, CFG[c].out);
+      if (d < 0) none++; else { shown++; if (d) { bad++; printf("   cena %d: %d pontos\n", it, d); } }
+      memcpy(fb, G.fb, sizeof fb); memcpy(fb3, G.fb3d, sizeof fb3);
+      hires_detach(h, &G);
+      hires_free(h);
+      g_rs = (uint32_t)it * 7919 + 5; /* de novo, sem ela: o jogo tem de ser o mesmo */
+      hr_random_scene();
+      hr_swap(1 | (it % 4 == 3) << 1);
+      hr_show();
+      native += memcmp(fb, G.fb, sizeof fb) || memcmp(fb3, G.fb3d, sizeof fb3);
+    }
+    CHECK(bad == 0 && shown > 120, "em 210 cenas ao acaso, a imagem é a do aparelho com cada pixel repetido");
+    CHECK(none > 10, "e as cenas com o BG0 desligado ficam com a do aparelho");
+    CHECK(native == 0, "o que o motor desenha é o mesmo com e sem ela");
+  }
+  hires_shape_tests();
+  hires_flow_tests();
+  hires_texture_tests();
+}
+
 /* ---------------- som ---------------- */
 
 static void spu_setup(void) {
@@ -4423,6 +4882,7 @@ int main(void) {
   ppu_tests();
   ppu_other_tests();
   gpu3d_tests();
+  hires_tests();
   spu_tests();
   bios_tests();
   review_tests();

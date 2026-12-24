@@ -19,6 +19,7 @@
 static Ensaio g_ens;
 static unsigned long long g_ens_w;
 #endif
+#include "hires.h"
 #include "pace.h"
 #include "romsrc.h"
 #include "sessionlog.h"
@@ -46,6 +47,108 @@ static void write_ppm(const NDS *g, const char *path) {
     for (int i = 0; i < SCREEN_W * SCREEN_H; i++) { fputc(fb[i] >> 16, f); fputc(fb[i] >> 8, f); fputc(fb[i], f); }
   }
   fclose(f);
+}
+
+/* ---- alta resolução do 3D (hires.h) ----
+ * As threads dela: o desenho da cena começa no VBlank e corre enquanto o motor roda o quadro seguinte; na hora de esperar, quem espera também trabalha. */
+typedef struct { void (*fn)(void *, int); void *ctx; int count, next, done; } PoolJob;
+static SDL_mutex *pool_mx;
+static SDL_cond *pool_work, *pool_idle;
+static PoolJob pool_job;
+static bool pool_quit;
+static SDL_Thread *pool_th[8];
+static int pool_n;              /* quantas threads além da principal */
+static Uint64 pool_waited;      /* o tempo (contador do SDL) em que a principal ficou por conta da alta resolução */
+static Hires *g_hires;
+static int hl_hires;            /* --hires N[s] (só com --headless) */
+static bool hl_smooth;
+
+static bool pool_step(void) { /* faz uma tarefa, com a trava na mão; false = não há mais nenhuma para começar */
+  if (pool_job.next >= pool_job.count) return false;
+  int i = pool_job.next++;
+  void (*fn)(void *, int) = pool_job.fn;
+  void *ctx = pool_job.ctx;
+  SDL_UnlockMutex(pool_mx);
+  fn(ctx, i);
+  SDL_LockMutex(pool_mx);
+  if (++pool_job.done == pool_job.count) SDL_CondSignal(pool_idle);
+  return true;
+}
+
+static int pool_main(void *arg) {
+  (void)arg;
+  SDL_LockMutex(pool_mx);
+  while (!pool_quit) if (!pool_step()) SDL_CondWait(pool_work, pool_mx);
+  SDL_UnlockMutex(pool_mx);
+  return 0;
+}
+
+static void pool_begin(void (*fn)(void *, int), void *ctx, int count) {
+  SDL_LockMutex(pool_mx);
+  pool_job = (PoolJob){fn, ctx, count, 0, 0};
+  SDL_CondBroadcast(pool_work);
+  SDL_UnlockMutex(pool_mx);
+}
+
+static void pool_wait(void) {
+  Uint64 t = SDL_GetPerformanceCounter();
+  SDL_LockMutex(pool_mx);
+  while (pool_step()) {}
+  while (pool_job.done < pool_job.count) SDL_CondWait(pool_idle, pool_mx);
+  SDL_UnlockMutex(pool_mx);
+  pool_waited += SDL_GetPerformanceCounter() - t;
+}
+
+/* PN_THREADS força o número de threads do desenho (1 = tudo na thread do motor); com um grupo de janelas (--grupo) cada uma fica com a parte dela */
+static void hires_open(int windows) {
+  g_hires = hires_new();
+  if (!g_hires) return;
+  int cpus = SDL_getenv("PN_THREADS") ? atoi(SDL_getenv("PN_THREADS")) : SDL_GetCPUCount() / (windows > 1 ? windows : 1);
+  int want = cpus > 9 ? 8 : cpus - 1;
+  if (want < 1) return;
+  pool_mx = SDL_CreateMutex(); pool_work = SDL_CreateCond(); pool_idle = SDL_CreateCond();
+  if (!pool_mx || !pool_work || !pool_idle) return;
+  pool_quit = false;
+  for (pool_n = 0; pool_n < want; pool_n++) if (!(pool_th[pool_n] = SDL_CreateThread(pool_main, "hires", NULL))) break;
+  if (pool_n) hires_set_pool(g_hires, pool_begin, pool_wait);
+}
+
+static void hires_close(NDS *g) { /* g: NULL quando o motor já foi liberado */
+  if (g) hires_detach(g_hires, g);
+  hires_free(g_hires); /* espera o que estiver correndo */
+  g_hires = NULL;
+  if (pool_n) {
+    SDL_LockMutex(pool_mx);
+    pool_quit = true;
+    SDL_CondBroadcast(pool_work);
+    SDL_UnlockMutex(pool_mx);
+    for (int i = 0; i < pool_n; i++) SDL_WaitThread(pool_th[i], NULL);
+  }
+  if (pool_work) SDL_DestroyCond(pool_work);
+  if (pool_idle) SDL_DestroyCond(pool_idle);
+  if (pool_mx) SDL_DestroyMutex(pool_mx);
+  pool_work = pool_idle = NULL; pool_mx = NULL; pool_n = 0;
+}
+
+/* --hires: as duas telas empilhadas na resolução da imagem, em ARQUIVO.hr.ppm; a tela sem 3D (e tudo, num quadro sem 3D) é a do aparelho com os pixels repetidos */
+static void write_hires(const NDS *g, const char *path) {
+  int w = 0, h = 0;
+  const uint32_t *hr = hires_image(g_hires, &w, &h);
+  int k = hr ? w / SCREEN_W : hl_hires;
+  char p[1200];
+  snprintf(p, sizeof p, "%s.hr.ppm", path);
+  FILE *f = fopen(p, "wb");
+  if (!f) { perror(p); return; }
+  fprintf(f, "P6\n%d %d\n255\n", SCREEN_W * k, 2 * SCREEN_H * k);
+  for (int s = 0; s < 2; s++) {
+    const uint32_t *fb = screen_fb(g, s == 0, false);
+    for (int y = 0; y < SCREEN_H * k; y++) for (int x = 0; x < SCREEN_W * k; x++) {
+      uint32_t c = hr && fb == g->fb[0] ? hr[y * w + x] : fb[y / k * SCREEN_W + x / k];
+      fputc(c >> 16 & 255, f); fputc(c >> 8 & 255, f); fputc(c & 255, f);
+    }
+  }
+  fclose(f);
+  if (!hr) fprintf(stderr, "[hires] %s: sem 3D neste quadro, a imagem veio do aparelho\n", path);
 }
 
 typedef struct { int frame, hold; uint16_t mask; } Press;
@@ -130,7 +233,7 @@ static int headless(NDS *g, int frames, Press *p, int np, Touch *t, int nt, Shot
 #endif
     if (g->reset_requested) { fprintf(stderr, "o jogo pediu reinício no quadro %d (sem janela, segue com o estado atual)\n", f); g->reset_requested = false; }
     g->spu.nbuf = 0;
-    for (int i = 0; i < ns; i++) if (f == s[i].frame) write_ppm(g, s[i].path);
+    for (int i = 0; i < ns; i++) if (f == s[i].frame) { write_ppm(g, s[i].path); if (hl_hires) write_hires(g, s[i].path); }
     do_dumps(g, f);
   }
 #ifdef DS_LINK_ENSAIO
@@ -296,6 +399,7 @@ static int remote_loop(NDS *g, const char *dir) {
       remote_reply(outp, "%u ok f=%lu", id, frame);
     } else if (!strcmp(cmd, "shot")) {
       write_ppm(g, a1);
+      if (hl_hires) write_hires(g, a1);
       remote_reply(outp, "%u ok f=%lu", id, frame);
     } else if (!strcmp(cmd, "save")) {
       nds_save(g);
@@ -403,7 +507,34 @@ static void pen_marker_draw(SDL_Renderer *ren, const Rect *bot, const Pen *p) {
 
 /* Desenha as duas telas onde layout.c pôs: cada retângulo recebe o conteúdo da sua tela do aparelho (a troca de lugar já está nas posições, e o toque
  * vale em r->bot, que é sempre a tela de baixo do aparelho). */
-static void draw_screens(View *v, SDL_Texture *tex, const NDS *g, const Settings *s, const ScreenRects *r) {
+/* A tela com o 3D em alta resolução; false = o quadro não a tem, e vale a do aparelho. A textura só é enviada quando a imagem muda. */
+static SDL_Texture *hr_tex;
+static int hr_w, hr_h;
+static unsigned hr_serial;
+static bool draw_hires(View *v, int slot, const SDL_Rect *dst, FilterMode filter) {
+  int w, h;
+  const uint32_t *px = hires_image(g_hires, &w, &h);
+  if (!px) return false;
+  if (!hr_tex || hr_w != w || hr_h != h) {
+    if (hr_tex) SDL_DestroyTexture(hr_tex);
+    hr_tex = SDL_CreateTexture(v->ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
+    hr_w = w; hr_h = h; hr_serial = hires_serial(g_hires) - 1;
+    if (!hr_tex) return false;
+  }
+  if (hr_serial != hires_serial(g_hires)) { SDL_UpdateTexture(hr_tex, NULL, px, w * 4); hr_serial = hires_serial(g_hires); }
+  SDL_Rect src = {0, 0, w, h};
+  view_draw(v, slot, hr_tex, &src, dst, filter);
+  return true;
+}
+
+static void draw_screens(View *v, SDL_Texture *tex, NDS *g, const Settings *s, const ScreenRects *r) {
+  bool a_on_top = screen_fb(g, true, false) == g->fb[0];
+  if (s->resolution == 1 && !s->smooth_edges) hires_detach(g_hires, g);
+  else {
+    const Rect *a = a_on_top ? &r->top : &r->bot;
+    hires_config(g_hires, s->resolution, s->smooth_edges, fmax((double)a->w / SCREEN_W, (double)a->h / SCREEN_H));
+    hires_attach(g_hires, g);
+  }
   static uint32_t frame[SCREEN_W * SCREEN_H * 2];
   memcpy(frame, screen_fb(g, true, false), sizeof(uint32_t) * SCREEN_W * SCREEN_H);
   memcpy(frame + SCREEN_W * SCREEN_H, screen_fb(g, false, false), sizeof(uint32_t) * SCREEN_W * SCREEN_H);
@@ -412,8 +543,8 @@ static void draw_screens(View *v, SDL_Texture *tex, const NDS *g, const Settings
   SDL_RenderClear(v->ren);
   SDL_Rect st = {0, 0, SCREEN_W, SCREEN_H}, sb = {0, SCREEN_H, SCREEN_W, SCREEN_H};
   SDL_Rect dt = {r->top.x, r->top.y, r->top.w, r->top.h}, db = {r->bot.x, r->bot.y, r->bot.w, r->bot.h};
-  view_draw(v, 0, tex, &st, &dt, s->filter);
-  view_draw(v, 1, tex, &sb, &db, s->filter);
+  if (!(a_on_top && draw_hires(v, 0, &dt, s->filter))) view_draw(v, 0, tex, &st, &dt, s->filter);
+  if (!(!a_on_top && draw_hires(v, 1, &db, s->filter))) view_draw(v, 1, tex, &sb, &db, s->filter);
 }
 
 static int clock_menu_mode(const NDS *g) { (void)g; return CLOCK_ON; }
@@ -557,12 +688,15 @@ static void slot2_choose(const Menu *m, Settings *cfg, const char *ds_sav) {
 static bool restart_machine(NDS *g, const char *rom, const char *sav, ClockCfg *applied, const ClockCfg *want) {
   nds_save(g);
   nds_link_close(g);
+  bool hr = g->hr != NULL;
+  if (hr) hires_detach(g_hires, g);
   nds_free(g);
   if (!nds_load_profile_at(g, rom, g_rom_range.offset, g_rom_range.size, sav, g_profile)) { warn_message(g->warn); g_dead = true; return false; }
   clock_engine_apply(g, applied, want); /* o motor novo começa sem o relógio do menu */
   *applied = *want;
   if (g_slot2_rom && !nds_slot2_attach(g, g_slot2_rom, g_slot2_off, g_slot2_size, g_slot2_sav)) { warn_message(g->warn); nds_free(g); g_dead = true; return false; }
   link_setup(g);
+  if (hr) hires_attach(g_hires, g);
   return true;
 }
 
@@ -716,6 +850,8 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
   Pace pace;
   pace_init(&pace, dev, (double)FRAME_CYCLES / ARM9_HZ, 44100, view_refresh_hz(win));
   unsigned long nframes = 0;
+  hires_open(g_group_n); /* sem memória para ela, a imagem fica na resolução do aparelho */
+  menu.hires_off = !g_hires;
   pump_init(win); /* a janela pode ser arrastada sem parar o jogo (winpump.h) */
   Uint32 started = SDL_GetTicks();
   while (running) {
@@ -852,7 +988,9 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
 #ifdef POKE_LINKSTAT
     Uint64 wl_a = WL_NOW();
 #endif
+    pool_waited = 0;
     nds_run_frame(g);
+    if (draw_now && spd == 1.0 && !g->link_waiting) hires_waited(g_hires, (double)pool_waited * 1000.0 / (double)SDL_GetPerformanceFrequency());
 #ifdef POKE_LINKSTAT
     wl_run += WL_NOW() - wl_a; wl_fr += WL_NOW() - wl_a;
 #endif
@@ -950,6 +1088,8 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
 #endif
   pump_end();
   pads_close();
+  hires_close(g_dead ? NULL : g);
+  if (hr_tex) { SDL_DestroyTexture(hr_tex); hr_tex = NULL; }
   if (!g_dead) nds_link_close(g);
   menu_free(&menu);
   if (dev) SDL_CloseAudioDevice(dev);
@@ -971,6 +1111,7 @@ static void usage(void) {
           "--perfil auto: o primeiro perfil (1 a 4) cujo save nao esta aberto em outra janela.\n"
           "--clock AAAA-MM-DDTHH:MM: relogio do console so nesta sessao (nao vai para o arquivo; no Game Boy Color muda o contador do save).\n"
           "--draw-every N (so com --headless): compoe a imagem de 1 quadro a cada N (e dos de --shot); os outros so mantem o estado, como o turbo faz (para testar).\n"
+          "--hires N[s]: so com --headless: desenha o 3D tambem em N vezes a resolucao (1 a 6; s: com as bordas suavizadas) e grava cada --shot tambem em ARQUIVO.hr.ppm (para comparar).\n"
           "--restart FRAME (so com --headless): reinicia o jogo nesse quadro, como o item Reiniciar o jogo do menu (para testar).\n"
           "--dump FRAME:ENDERECO:TAMANHO:ARQUIVO (so com --headless): grava a memoria (lida pelo barramento do ARM9, ex.: 0x02000000) no fim desse quadro (para testar).\n"
           "--remote DIR (so com --headless): obedece a comandos de DIR/cmd.txt (run N, key BOTAO HOLD, tap X Y HOLD, drag X0 Y0 X1 Y1 QUADROS [PARADA], release, shot ARQ.ppm, save, info, quit) e responde em DIR/out.txt (para dirigir o jogo ao vivo em testes).\n"
@@ -1005,6 +1146,7 @@ int main(int argc, char **argv) {
     if (!strcmp(a, "--headless")) hl = true;
     else if (!strcmp(a, "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
     else if (!strcmp(a, "--restart") && i + 1 < argc) restart_at = atoi(argv[++i]);
+    else if (!strcmp(a, "--hires") && i + 1 < argc) { char c = 0; if (sscanf(argv[++i], "%d%c", &hl_hires, &c) < 1 || hl_hires < 1 || hl_hires > 6) hl_hires = 1; hl_smooth = c == 's'; }
     else if (!strcmp(a, "--draw-every") && i + 1 < argc) g_draw_every = atoi(argv[++i]);
     else if (!strcmp(a, "--scale") && i + 1 < argc) scale = scale_arg(argv[++i]);
     else if (!strcmp(a, "--save") && i + 1 < argc) sav = argv[++i];
@@ -1111,7 +1253,14 @@ int main(int argc, char **argv) {
     nds_dl_start(&g);
   }
   g_press = press; g_npress = np;
+  if (hl && hl_hires) {
+    hires_open(1);
+    if (!g_hires) { fprintf(stderr, "[hires] sem memoria\n"); return 1; }
+    hires_config(g_hires, hl_hires, hl_smooth, hl_hires);
+    hires_attach(g_hires, &g);
+  }
   int rc = hl ? (g_remote_dir ? remote_loop(&g, g_remote_dir) : headless(&g, frames, press, np, touch, nt, shot, ns, rom, sav, restart_at)) : window_loop(&g, rom, sav, scale, frames, config);
+  if (hl && hl_hires) hires_close(g_dead ? NULL : &g);
   if (!g_dead) nds_free(&g); /* depois de um reinício que não carregou, o motor já está vazio */
   return rc;
 }

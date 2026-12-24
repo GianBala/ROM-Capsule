@@ -297,6 +297,7 @@ typedef struct NDS {
   Gpu3D g3;
   uint32_t fb3d[SCREEN_W * SCREEN_H];    /* saída do 3D: 6 bits por canal (R | G << 8 | B << 16) e alfa de 5 bits em 0..31 no byte alto */
   bool fb3d_valid;
+  struct Hires *hr;                      /* a imagem em alta resolução para a janela (hires.h); NULL = desligada. O motor só avisa: nada volta dela */
   /* ---- cartucho ---- */
   uint32_t romctrl, aux_spicnt;
   uint8_t romcmd[8];

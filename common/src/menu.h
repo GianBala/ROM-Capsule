@@ -61,7 +61,7 @@ typedef struct {
   const char *clock_note;   /* dica da tela de data e hora, específica do jogo, em inglês (NULL = a dica padrão) */
   const char *clock_note_pt;/* ...e em português (NULL = a mesma de clock_note) */
 #if HAS_HIRES
-  bool hires_off;           /* a placa de vídeo não serve para a alta resolução: os dois itens dizem isso e não mudam nada */
+  bool hires_off;           /* a alta resolução não pode ligar neste computador (o motivo está em HIRES_OFF_EN, machine.h): os dois itens dizem isso e não mudam nada */
 #endif
   bool draft_set;           /* rascunho da tela de data e hora: horário específico (true) ou relógio do PC */
   ClockFields draft;        /* ...e os campos, que só valem no horário específico */

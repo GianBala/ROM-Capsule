@@ -1,5 +1,6 @@
 #include <string.h>
 
+#include "hires_rast.h"
 #include "nds.h"
 
 /* Os dois motores 2D (A em cima/embaixo conforme POWCNT1, B o outro): renderizados linha a linha. */
@@ -481,7 +482,57 @@ static void compose_line(uint32_t *line, Px (*bgl)[256], const ObjPx *op, const 
   }
 }
 
+/* Para a alta resolução (hires.h): o que cada pixel da linha vira conforme a cor do 3D, sem depender dela. Acha as duas camadas de cima sem contar o 3D e em que posição ele entra entre elas, e pergunta a
+ * composite o resto: as regras são as mesmas de compose_line. */
+static void hires_line(HrLine *l, Px (*bgl)[256], const ObjPx *op, const uint8_t *wmask, bool obj_on, const bool *on, const int *bgpri, Px backdrop, uint32_t bldcnt, int eva, int evb, int evy) {
+  int ord_t[8], ord_p[8], no = 0;
+  for (int p = 0; p < 4; p++) {
+    if (obj_on) { ord_t[no] = 4; ord_p[no] = p; no++; }
+    for (int b = 0; b < 4; b++) if (on[b] && bgpri[b] == p) { ord_t[no] = b; ord_p[no] = p; no++; }
+  }
+  l->ops = 0;
+  l->evy = (uint8_t)evy;
+  for (int x = 0; x < 256; x++) {
+    uint32_t wm = wmask[x], c[2] = {backdrop & 0xFFFFFF, 0}, f[2] = {0x20, 0};
+    int found = 0, pos = 2; /* pos: quantas camadas há por cima do 3D (2 = duas ou mais, ou a janela o esconde) */
+    for (int i = 0; i < no && found < 2; i++) {
+      int t = ord_t[i];
+      if (t == 4) {
+        if (!op[x].valid || op[x].pri != ord_p[i] || !(wm & 0x10)) continue;
+        c[found] = op[x].c & 0xFFFFFF;
+        f[found++] = (op[x].flags & 2) ? 0xC0 | op[x].alpha : (op[x].flags & 1) ? 0x80 : 0x10;
+      } else {
+        if (!(wm & (1u << t))) continue;
+        if (t == 0) { pos = found; continue; }
+        if (!(bgl[t][x] & OP)) continue;
+        c[found] = bgl[t][x] & 0xFFFFFF;
+        f[found++] = 1u << t;
+      }
+    }
+    if (found == 1) { c[1] = backdrop & 0xFFFFFF; f[1] = 0x20; }
+    const uint32_t target2 = (f[0] & 0x80) ? 0x1000 : f[0] << 8;
+    uint32_t u = composite(c[0], f[0], c[1], f[1], wm, bldcnt, eva, evb, evy), v = u;
+    int o = HL_CONST;
+    if (pos == 0) { /* o 3D em cima: o alfa dele mistura com um alvo 2; senão valem os efeitos do BG0 */
+      o = HL_COPY;
+      if (bldcnt & target2) { o = HL_ALPHA; v = c[0]; }
+      else if ((bldcnt & 1) && (wm & 0x20)) { int m = (bldcnt >> 6) & 3; if (m >= 2) o = m == 2 ? HL_UP : HL_DOWN; }
+    } else if (pos == 1) { /* o 3D logo abaixo da camada de cima: só conta se ela se misturar com ele */
+      int ea = eva, eb = evb;
+      bool semi = (f[0] & 0x80) && (bldcnt & 0x100);
+      if (semi && (f[0] & 0x40)) { ea = f[0] & 0x1F; eb = 16 - ea; }
+      uint32_t t1 = (f[0] & 0x80) ? 0x10 : f[0];
+      if (semi || ((bldcnt & t1) && (wm & 0x20) && ((bldcnt >> 6) & 3) == 1 && (bldcnt & 0x100))) { o = HL_BLEND; v = c[0]; l->ea[x] = (uint8_t)ea; l->eb[x] = (uint8_t)eb; }
+      else v = composite(c[0], f[0], 0, 0x40, wm, bldcnt, eva, evb, evy);
+    }
+    l->under[x] = u; l->x[x] = v; l->op[x] = (uint8_t)o;
+    l->ops |= (uint8_t)(1u << o);
+  }
+}
+
 static void render_engine_line(NDS *n, int e, int y) {
+  HrLine *hl = e == 0 && n->hr ? hires_line_slot(n->hr, y) : NULL;
+  if (hl) hl->used = false;
   Eng g;
   eng_init(n, e, &g);
   uint32_t *dst = &n->fb[e][y * SCREEN_W];
@@ -590,6 +641,14 @@ static void render_engine_line(NDS *n, int e, int y) {
     if (evb > 16) evb = 16;
     if (evy > 16) evy = 16;
     compose_line(line, bgl, op, wmask, obj_on, on, bgpri, is3d, a3d, pal16(g.pal, 0), bldcnt, eva, evb, evy);
+    if (hl && is3d && on[0] && dmode == 1 && n->fb3d_valid) {
+      uint16_t mb = reg16(g.io, 0x6C);
+      hires_line(hl, bgl, op, wmask, obj_on, on, bgpri, pal16(g.pal, 0), bldcnt, eva, evb, evy);
+      hl->used = true;
+      hl->hofs = reg16(g.io, 0x10) & 0x1FF;
+      hl->mbright = (mb >> 14) & 3;
+      hl->mfactor = (mb & 31) > 16 ? 16 : mb & 31;
+    }
   }
 
   /* o modo de exibição escolhe o que vai à tela: a saída 2D, a VRAM (só se for LCDC; lida antes de a captura da linha gravar) ou a FIFO (não há: preto) */

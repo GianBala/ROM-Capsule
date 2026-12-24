@@ -11,7 +11,7 @@
 #define HAS_SLOT2 0 /* só o DS liga: cartucho de GBA no slot 2 (Pal Park) e recepção do Poké Transfer; itens no menu e opções no arquivo de configurações */
 #endif
 #ifndef HAS_HIRES
-#define HAS_HIRES 0 /* só o 3DS liga: os gráficos em 3D numa resolução maior que a do aparelho */
+#define HAS_HIRES 0 /* o DS e o 3DS ligam: os gráficos em 3D numa resolução maior que a do aparelho */
 #endif
 #define SLOT2_PATH_MAX 400 /* tamanho dos caminhos guardados nas configurações (com o fim do texto) */
 

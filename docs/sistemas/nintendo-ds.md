@@ -35,6 +35,7 @@ Todo o estado do console mora na struct `NDS` (só três buffers de rascunho do 
 | `cart.c` | cartão (leitura da ROM por comando), save Flash por SPI, firmware sintético, o controlador de toque (TSC) e o relógio (RTC) no barramento SPI |
 | `ppu.c` | os dois motores 2D (A e B) em 6 bits por canal como o aparelho: fundos de texto, afins, estendidos e o bitmap grande (modos 0 a 7), objetos (**desenhados no HBlank da linha anterior**, com mosaico), janelas com estado por linha, mistura com o alfa do pixel 3D, efeitos de cor e brilho mestre, modos de exibição (2D, VRAM, FIFO da memória principal) e a captura de tela (fonte B pela VRAM ou pela FIFO); **ligar camadas no `DISPCNT` só vale duas linhas depois** |
 | `gpu3d.c` | motor 3D por software em **aritmética inteira**, como o aparelho: comandos de geometria, pilhas de matrizes (ponteiro de 6 bits, com o erro que ainda lê e grava), `BOX_TEST` pelo recorte das seis faces, iluminação bit a bit, recorte nos seis planos, rasterizador com interpolação de W, textura (inclusive 4x4), translucidez, sombras, bordas, névoa, anti-serrilhado, W-buffer |
+| `hires.c`, `hires_rast.inc` | o 3D em alta resolução, só para a janela (ver "Alta resolução" abaixo): a cena, as texturas guardadas, a escolha da resolução e o desenho em si, compilado duas vezes (`hires_rast.c`, com o conjunto de instruções básico, e `hires_rast_avx2.c`) |
 | `spu.c` | 16 canais de som (PCM, ADPCM, ruído, PSG) com volume e pan na aritmética do melonDS (deslocamento, `>> 10` do pan, `>> 8` no fim), partida adiada para o passo do mixer e passos mudos no começo dos canais PCM e ADPCM; captura de som (as duas unidades gravam a mistura na memória, como o driver de som do NitroSDK usa para o eco), saída direta dos canais 1 e 3, SOUNDBIAS e silêncio pelo POWCNT2 |
 | `wifi.c` | o chip Wi-Fi sem rede: só o que a biblioteca WL dos jogos confere ao iniciar |
 | `dsgroup.c` | o grupo de até 4 janelas, sobre o `dslink.c`: um lugar (0 a 3, por trava) e uma ligação por vizinho (ponto de encontro `<prefixo>-<a><b>.sock`), a formação do grupo (o que abriu o ponto dá o identificador), a entrada de uma janela nova em duas etapas (`GS_ALIGN`: roda sozinha até a fase do quadro bater e entra no tempo de um membro), o conflito de dois grupos (o de identificador maior se desfaz), o limite de avanço (o menor entre os vizinhos), a pausa e o espelho de estado que a casca lê (`n->link`); `--link-peers N` espera N outras janelas antes do primeiro quadro (modo sem janela) |
@@ -83,6 +84,29 @@ O DS não usa `machine_hooks.h` nem o `main_single.c`: tem o seu `main.c` (duas 
 - **Reinício.** L+R+Start+Select nos jogos não usa o SWI 0 do BIOS: é o `OS_ResetSystem` do NitroSDK (handshake IPCSYNC, relê o cartão e salta para a
   entrada), que já funciona nos 9 jogos sem tratamento especial. `systems/nds/scripts/verifica-reset.sh <Jogo>` confere isso (roda duas vezes, uma sem apertar
   nada e outra com o combo, e compara as telas; conferido de novo no Diamond em 18/10/2026).
+
+## Alta resolução (23/12/2026)
+
+O DS desenha o 3D em 256x192. Ampliada, a imagem mostra degraus, e na geração 5 os Pokémon e os personagens, que são modelos pequenos com textura, perdem pontos que só existem na textura. A alta
+resolução desenha os mesmos polígonos de novo, com mais pontos por pixel, e põe por cima as mesmas camadas 2D. Os itens "Resolução 3D" e "Suavizar bordas" do menu a controlam; o padrão é a
+automática com as bordas suavizadas.
+
+- **Nada volta para o motor.** O jogo, a captura de tela, os testes e o `--shot` continuam com a imagem de 256x192 de `gpu3d.c`. O `engine_test` confere que o motor desenha o mesmo com e sem ela.
+- **O quadro.** No VBlank o `gpu3d.c` entrega a cena (`hires_build`: as posições de tela **sem arredondar**, as texturas, a névoa, o contorno e a tabela de realce) e o desenho começa em outras threads,
+  enquanto o motor roda o quadro seguinte. A cada linha o `ppu.c` anota o que fica por cima e por baixo do 3D em cada pixel e com que mistura (`hires_line`). No VBlank seguinte as duas partes se juntam
+  (`hires_frame`). A imagem não atrasa em relação à do aparelho.
+- **As regras são as do aparelho:** profundidade por Z ou W, IDs de polígono, sombras com estêncil, decalque, realce, névoa, translúcidos, janelas, misturas e brilho mestre. O contorno mantém a largura de um
+  pixel do aparelho. Uma linha ou um ponto (polígono sem área) mantém a espessura de um pixel.
+- **Processador, e não placa de vídeo.** As regras do DS (o estêncil por linha, a comparação de IDs, a mistura do 3D com o 2D por pixel) não cabem no pipeline fixo da placa sem aproximação, e a cena do DS é pequena. O
+  desenho usa vetores (8 pontos por vez com AVX2, 4 sem) e até 8 threads, além da do motor; num grupo de janelas, cada uma fica com a sua parte. As duas versões dão a mesma imagem.
+- **Se a máquina não dá conta,** a automática desce um degrau quando o jogo passa a esperar mais de 5 ms por quadro durante um segundo. Mudar o tamanho da janela ou o item do menu dá outra chance.
+- **3D nas duas telas.** Alguns jogos trocam o motor A de tela a cada quadro e mostram na outra a captura do quadro anterior, que tem a resolução do aparelho. Metade dos quadros em alta resolução faria a imagem
+  tremer, então nesse caso as duas telas ficam na do aparelho.
+- **O que não melhora:** os Pokémon da batalha da geração 4 são desenhados na proporção de um ponto da textura para um pixel, então saem iguais; e tudo o que é 2D (textos, menus, a tela de baixo) continua o mesmo.
+- **Custo medido** (Ryzen 7 5800X3D, com as threads): em Nimbasa, no Black 2, 2,2 ms por quadro em 3x e 7 ms em 6x, com as bordas suavizadas. No turbo máximo, a janela foi de 123 para 114 quadros por segundo. Quatro
+  janelas em grupo (Black 2, Platinum, HeartGold e Black) mantiveram 59,9 quadros por segundo cada uma.
+
+Para medir e conferir: `--hires N[s]` com `--headless` (grava `ARQUIVO.hr.ppm`), `PN_THREADS=N` (1 = tudo na thread do motor) e `PN_SIMD=0` (a versão sem AVX2).
 
 ## Testes
 

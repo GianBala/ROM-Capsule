@@ -9,6 +9,8 @@ typedef uint16_t Buttons; /* máscara de botões do aparelho */
 #define STICK_AS_DPAD 0 /* o analógico esquerdo é o círculo analógico do 3DS (circle_pad em main.c), não o direcional */
 #define HAS_SCREENS 1   /* duas telas: disposição, filtro e troca (menu e configurações) */
 #define HAS_HIRES 1     /* a GPU redesenhada em alta resolução (hires_gl.c): itens "Resolução 3D" e "Suavizar bordas" no menu e nas configurações */
+#define HIRES_OFF_EN "Needs a graphics card with OpenGL 3.3" /* a ajuda dos dois itens quando ela não pode ligar */
+#define HIRES_OFF_PT "Exige placa de v\xc3\xad" "deo com OpenGL 3.3"
 #define MENU_REF_H 480   /* altura de referência do menu na tela principal, em pixels (as duas telas do 3DS somam 480 de altura em vertical) */
 #define SCR_TOP_W 400   /* tamanho de cada tela do aparelho, em pixels (layout.c) */
 #define SCR_TOP_H 240

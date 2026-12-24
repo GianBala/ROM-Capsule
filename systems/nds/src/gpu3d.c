@@ -17,6 +17,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "hires.h"
+#include "hires_rast.h"
 #include "nds.h"
 
 /* Motor 3D: comandos de geometria (executados na hora, sem modelar o tempo da FIFO) e rasterizador por software. */
@@ -32,6 +34,7 @@ typedef struct Vtx {
   bool clipped;
   int32_t fx, fy;
   int32_t fcol[3];
+  double hx, hy;                  /* a posição de tela sem arredondar, só para a alta resolução (hires.h) */
 } Vtx;
 
 typedef struct Poly {
@@ -278,6 +281,13 @@ static void submit_polygon(Gpu3D *g) {
     }
     v->fx = px & 0x1FF;
     v->fy = py & 0xFF;
+    v->hx = v->fx;
+    v->hy = v->fy;
+    if (w) { /* a mesma conta sem arredondar; onde a do aparelho deu a volta (coordenada fora dos 9 e 8 bits), vale a dele */
+      double hx = ((double)v->pos[0] + w) * g->viewport[4] / (2.0 * w) + g->viewport[0] + (double)v->fx - (double)px;
+      double hy = ((double)w - v->pos[1]) * g->viewport[5] / (2.0 * w) + g->viewport[3] + (double)v->fy - (double)py;
+      if (fabs(hx - v->fx) < 1.5 && fabs(hy - v->fy) < 1.5) { v->hx = hx; v->hy = hy; }
+    }
   }
 
   /* ponto de profundidade zero: todos os vértices na mesma posição de tela e com W acima do limite do registrador 0x04000610 */
@@ -1719,9 +1729,117 @@ static void clear_buffers(NDS *n) {
   }
 }
 
+/* ---- a cena para a alta resolução (hires.h) ---- */
+
+void g3_texel(NDS *n, uint32_t texparam, uint32_t pltt, int s, int t, uint16_t *color, uint8_t *alpha) {
+  tex_lookup(n, texparam & ~0xF0000u, pltt, (int16_t)(s << 4), (int16_t)(t << 4), color, alpha);
+}
+uint16_t g3_palette(NDS *n, uint32_t off) { return palp(n, off); }
+
+static uint32_t rgb6(uint32_t c) { /* de 5 para 6 bits por canal, como o aparelho faz no 3D */
+  uint32_t r = (c << 1) & 0x3E, g = (c >> 4) & 0x3E, b = (c >> 9) & 0x3E;
+  if (r) r++;
+  if (g) g++;
+  if (b) b++;
+  return r | g << 8 | b << 16;
+}
+
+static void hires_vertex(HrVtx *o, const Poly *p, int i) {
+  const Vtx *v = p->v[i];
+  float iw = 1.0f / (float)(p->fw[i] ? p->fw[i] : 1);
+  o->x = v->hx; o->y = v->hy;
+  o->z = p->wbuf ? 1.0 / (p->fz[i] ? p->fz[i] : 1) : p->fz[i];
+  o->iw = iw;
+  for (int k = 0; k < 3; k++) o->a[k] = (float)v->fcol[k] * iw;
+  o->a[3] = (float)v->tc[0] * iw; o->a[4] = (float)v->tc[1] * iw;
+}
+
+/* Um polígono sem área (uma linha, ou um ponto) aparece no aparelho com um pixel de espessura: vira um retângulo com essa espessura, entre os dois vértices mais afastados. */
+static void hires_line_poly(HrPoly *o) {
+  int a = 0, b = 0;
+  double w = 0, h = 0;
+  for (int i = 0; i < o->nv; i++) for (int j = 0; j < o->nv; j++) {
+    double dx = o->v[j].x - o->v[i].x, dy = o->v[j].y - o->v[i].y;
+    if (dx * dx + dy * dy > w * w + h * h) { a = i; b = j; w = dx; h = dy; }
+  }
+  HrVtx p = o->v[a], q = o->v[b], v[4];
+  bool wide = fabs(w) >= fabs(h);
+  if (wide ? w < 0 : h < 0) { HrVtx t = p; p = q; q = t; }
+  if (wide) {
+    if (floor(p.y) == floor(q.y)) p.y = q.y = floor(p.y) + 0.5; /* na mesma linha do aparelho: é essa linha, inteira */
+    if (q.x - p.x < 1) { p.x = floor(p.x); q.x = p.x + 1; }
+  } else {
+    if (floor(p.x) == floor(q.x)) p.x = q.x = floor(p.x) + 0.5;
+    if (q.y - p.y < 1) { p.y = floor(p.y); q.y = p.y + 1; }
+  }
+  v[0] = v[3] = p; v[1] = v[2] = q;
+  if (wide) { v[0].y -= 0.5; v[1].y -= 0.5; v[2].y += 0.5; v[3].y += 0.5; }
+  else { v[0].x -= 0.5; v[1].x -= 0.5; v[2].x += 0.5; v[3].x += 0.5; }
+  memcpy(o->v, v, sizeof v);
+  o->nv = 4;
+  o->wire = false;
+}
+
+/* Copia a cena que acabou de ser desenhada; chamada logo depois de clear_buffers, com o fundo ainda sem nenhum polígono */
+static void hires_build(NDS *n) {
+  Gpu3D *g = &n->g3;
+  HrScene *sc = hires_scene_begin(n);
+  if (!sc) return;
+  sc->disp = g->rdisp;
+  sc->aref = g->ralpha_ref;
+  sc->border_z = zbuf[0]; sc->border_a = abuf[0];
+  sc->clear_c = cbuf[FIRSTPX]; sc->clear_z = zbuf[FIRSTPX]; sc->clear_a = abuf[FIRSTPX];
+  sc->clear_img = g->rdisp & (1u << 14);
+  if (sc->clear_img) for (int y = 0; y < 192; y++) {
+    memcpy(sc->img_c + y * 256, &cbuf[FIRSTPX + y * SW], 1024);
+    memcpy(sc->img_z + y * 256, &zbuf[FIRSTPX + y * SW], 1024);
+    memcpy(sc->img_a + y * 256, &abuf[FIRSTPX + y * SW], 1024);
+  }
+  for (int i = 0; i < 32; i++) sc->toon[i] = rgb6(g->rtoon[i]);
+  for (int i = 0; i < 8; i++) sc->edge[i] = rgb6(g->redge[i]);
+  sc->fog_c = rgb6(g->rfog_color & 0x7FFF); sc->fog_a = (g->rfog_color >> 16) & 31; sc->fog_off = g->rfog_offset;
+  for (int i = 0; i < 34; i++) sc->fog_tab[i] = g->rfog_table[i < 1 ? 0 : i > 32 ? 31 : i - 1] & 0x7F;
+  sc->npoly = 0;
+  for (int i = 0; i < g->nrender; i++) {
+    const Poly *p = g->rlist[i];
+    if (p->degenerate) continue;
+    HrPoly *o = &sc->poly[sc->npoly++];
+    o->nv = p->nv;
+    for (int k = 0; k < p->nv; k++) hires_vertex(&o->v[k], p, k);
+    o->attr = (p->attr & 0x3F008000) | (p->facing ? 0 : 1u << 4);
+    o->alpha = (p->attr >> 16) & 31;
+    o->mode = (p->attr >> 4) & 3;
+    o->mask = p->shadow_mask; o->shadow = p->shadow; o->wbuf = p->wbuf;
+    o->zwrite = p->attr & (1u << 11);
+    o->wire = o->alpha == 0;
+    o->depth = (p->attr & (1u << 14)) ? (p->wbuf ? 3 : 2) : p->facing;
+    o->tex = NULL;
+    if ((g->rdisp & 1) && ((p->tex >> 26) & 7) != 0 && !p->shadow_mask) {
+      o->tex = hires_texture(n, p->tex, p->pltt);
+      o->tw = 3 + (int)((p->tex >> 20) & 7); o->th = 3 + (int)((p->tex >> 23) & 7);
+      o->ws = !(p->tex & (1u << 16)) ? 0 : (p->tex & (1u << 18)) ? 2 : 1;
+      o->wt = !(p->tex & (1u << 17)) ? 0 : (p->tex & (1u << 19)) ? 2 : 1;
+    }
+    double area = 0, x0 = o->v[0].x, x1 = x0, y0 = o->v[0].y, y1 = y0;
+    for (int k = 0, j = o->nv - 1; k < o->nv; j = k++) {
+      const HrVtx *a = &o->v[j], *b = &o->v[k];
+      area += (a->x - o->v[0].x) * (b->y - o->v[0].y) - (b->x - o->v[0].x) * (a->y - o->v[0].y);
+      x0 = fmin(x0, b->x); x1 = fmax(x1, b->x); y0 = fmin(y0, b->y); y1 = fmax(y1, b->y);
+    }
+    if (fabs(area) < 0.03 * fmax(fmax(x1 - x0, y1 - y0), 1)) hires_line_poly(o); /* menos de 1/64 de pixel de espessura */
+    o->ymin = o->ymax = o->v[0].y;
+    for (int k = 1; k < o->nv; k++) { o->ymin = fmin(o->ymin, o->v[k].y); o->ymax = fmax(o->ymax, o->v[k].y); }
+  }
+  hires_scene_end(n);
+}
+
+/* A mesma cena continua (nada mudou desde o VBlank anterior), mas a alta resolução acabou de ser ligada e ainda não a tem */
+static void hires_scene(NDS *n) { clear_buffers(n); hires_build(n); }
+
 void g3_render(NDS *n) {
   Gpu3D *g = &n->g3;
   clear_buffers(n);
+  if (n->hr) hires_build(n);
   static RPoly rps[MAX_POLYS];
   int j = 0;
   for (int i = 0; i < g->nrender; i++) {
@@ -1777,7 +1895,7 @@ void g3_vblank(NDS *n) {
     regs_same = false;
   }
   g->swap_pending = false;
-  if (regs_same && n->fb3d_valid) return;
+  if (regs_same && n->fb3d_valid) { if (n->hr && !hires_has_scene(n->hr)) hires_scene(n); return; }
   g->rdisp = dcnt;
   g->ralpha_ref = (dcnt & 4) ? g->alpha_ref : 0;
   g->rclear_color = g->clear_color;

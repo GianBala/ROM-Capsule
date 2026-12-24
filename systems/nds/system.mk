@@ -13,3 +13,6 @@ SYS_ROM_ARGS       :=
 # -O3 só no DS: dá cerca de 7% a mais que -O2 no mesmo código, com a saída idêntica quadro a quadro (hash de tela, som e registradores em 9 jogos). Um CFLAGS dado na linha de comando
 # (sanitizadores, por exemplo) vale no lugar deste ajuste, e um CFLAGS sem -O2 não muda.
 CFLAGS := $(subst -O2,-O3,$(CFLAGS))
+# As funções AVX2 da alta resolução (hires_rast_avx2.c) no MinGW: o GCC de lá não alinha a pilha em 32 bytes, e só o montador com -muse-unaligned-vector-move as deixa seguras. $(1) é o compilador;
+# onde a opção não existe, e fora do MinGW (que não precisa dela), nada é acrescentado.
+SYS_CC_FLAGS = $(if $(findstring mingw,$(shell $(1) -dumpmachine 2>/dev/null)),$(shell mkdir -p build/nds; echo 'int x;' > build/nds/avx2.c; $(1) -Wa,-muse-unaligned-vector-move -c build/nds/avx2.c -o build/nds/avx2.o 2>/dev/null && echo -DHIRES_AVX2_OK -Wa,-muse-unaligned-vector-move))

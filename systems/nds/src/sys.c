@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "hires.h"
 #include "nds.h"
 #include "savefile.h"
 #include "wifi_ar.h"
@@ -380,6 +381,7 @@ void nds_ev_line(NDS *n, int64_t when) {   /* o começo de uma linha de vídeo (
   if (n->line == SCREEN_H) {
     n->dfifo_r = n->dfifo_w = 0;
     ppu_vblank(n);
+    hires_frame(n); /* antes de o 3D trocar de cena: o quadro que terminou mostra a anterior */
     g3_vblank(n);
     for (int cpu = 0; cpu < 2; cpu++) {
       if (n->dispstat[cpu] & 8) nds_raise_irq(n, cpu, IRQ_VBLANK);
@@ -469,6 +471,7 @@ void nds_run_frame(NDS *n) { LP_ENTER(n); run_frame_core(n); LP_LEAVE(n); }
 static void run_frame_core(NDS *n) {
   n->frame_ready = false;
   if (n->fb3d_stale && !n->skip_draw) g3_render(n); /* quadro desenhado depois de um 3D pulado (depois de uma pausa, por exemplo): renderiza antes de rodar */
+  if (!n->skip_draw) hires_kick(n);
   n->link_waiting = false;
   while (!n->frame_ready && !n->reset_requested) { run_slice(n); if (n->link_waiting) break; } /* no limite do par: volta no meio do quadro; o laço espera o par e chama de novo */
   if (n->frame_ready) n->link_waiting = false;  /* o quadro fechou e depois um evento pediu espera (a decisão de transmitir): vale o quadro; o evento é despachado no começo do próximo, antes das CPUs */

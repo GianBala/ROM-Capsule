@@ -1154,7 +1154,7 @@ static void test_language(void) {
     for (int i = 0; menu_row_text(&m, &s, i, l, sizeof l, v, sizeof v); i++) { if (!strcmp(l, "Screen and image")) r_video = i; if (!strcmp(l, "Language")) r_lang = i; }
     CHECK(r_video >= 0 && r_lang == r_video + 1, "o Idioma fica logo abaixo de \"Tela e imagem\""); }
 #if HAS_HIRES
-  { /* os dois itens da alta resolução do 3DS */
+  { /* os dois itens da alta resolução (DS e 3DS) */
     const int scr = m.scr, sel = m.sel;
     m.scr = SCR_VIDEO;
     CHECK(find_row(&m, &s, "3D resolution", v, sizeof v) && !strcmp(v, "< Automatic >"), "resolução 3D: começa na automática");
@@ -1174,16 +1174,19 @@ static void test_language(void) {
     s.lang = LANG_PT; s.resolution = 0;
     CHECK(find_row(&m, &s, "Resolu\xc3\xa7\xc3\xa3o 3D", v, sizeof v) && !strcmp(v, "< Autom\xc3\xa1tica >") && find_row(&m, &s, "Suavizar bordas", v, sizeof v) && !strcmp(v, "< N\xc3\xa3o >"), "os dois itens em português");
     m.hires_off = true;
-    CHECK(find_row(&m, &s, "Resolu\xc3\xa7\xc3\xa3o 3D", v, sizeof v) && !strcmp(v, "Indispon\xc3\xadvel") && find_row(&m, &s, "Suavizar bordas", v, sizeof v) && !strcmp(v, "Indispon\xc3\xadvel"), "sem placa que sirva, os dois dizem que não estão disponíveis");
+    CHECK(find_row(&m, &s, "Resolu\xc3\xa7\xc3\xa3o 3D", v, sizeof v) && !strcmp(v, "Indispon\xc3\xadvel") && find_row(&m, &s, "Suavizar bordas", v, sizeof v) && !strcmp(v, "Indispon\xc3\xadvel"), "sem poder ligar, os dois dizem que não estão disponíveis");
     menu_key(&m, &s, SDL_SCANCODE_RIGHT, CFG); m.sel = VI_RES; menu_key(&m, &s, SDL_SCANCODE_RIGHT, CFG);
     CHECK(s.resolution == 0 && !s.smooth_edges, "...e não mudam");
-    CHECK(strstr(menu_help(&m, LANG_EN), "OpenGL 3.3") && strstr(menu_help(&m, LANG_PT), "OpenGL 3.3"), "...e a ajuda diz o motivo");
+    for (int i = 0; i < 2; i++) {
+      m.sel = i ? VI_SMOOTH : VI_RES;
+      CHECK(!strcmp(menu_help(&m, LANG_EN), HIRES_OFF_EN) && !strcmp(menu_help(&m, LANG_PT), HIRES_OFF_PT), "...e a ajuda diz o motivo");
+    }
     m.hires_off = false;
     { size_t maior = 0;
       for (int k = 0; k < 4; k++) { m.hires_off = k & 1; m.sel = k & 2 ? VI_RES : VI_SMOOTH; for (int g2 = 0; g2 < 2; g2++) { size_t c = (size_t)menu_text_cells(menu_help(&m, g2 ? LANG_PT : LANG_EN)); if (c > maior) maior = c; } }
       CHECK(maior <= 38, "as ajudas dos dois itens cabem no menu, sem reticências"); }
     m.hires_off = false; m.sel = VI_RES;
-    CHECK(strcmp(menu_help(&m, LANG_EN), menu_help(&m, LANG_PT)) && !strstr(menu_help(&m, LANG_EN), "OpenGL"), "com a placa, a ajuda explica a automática nas duas línguas");
+    CHECK(strcmp(menu_help(&m, LANG_EN), menu_help(&m, LANG_PT)) && strcmp(menu_help(&m, LANG_EN), HIRES_OFF_EN), "podendo ligar, a ajuda explica a automática nas duas línguas");
     s.lang = LANG_EN; s.smooth_edges = true; m.scr = scr; m.sel = sel;
     remove(CFG);
   }

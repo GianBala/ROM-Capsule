@@ -699,10 +699,10 @@ const char *menu_help(const Menu *m, int lang) {
     case VI_FILTER: return TR(lang, "How pixels are enlarged in the window", "Como os pixels s\xc3\xa3o ampliados na janela");
 #if HAS_HIRES
     case VI_RES:
-      if (m->hires_off) return TR(lang, "Needs a graphics card with OpenGL 3.3", "Exige placa de v\xc3\xad" "deo com OpenGL 3.3");
+      if (m->hires_off) return TR(lang, HIRES_OFF_EN, HIRES_OFF_PT);
       return TR(lang, "Automatic follows the window size", "A autom\xc3\xa1tica acompanha a janela");
     case VI_SMOOTH:
-      if (m->hires_off) return TR(lang, "Needs a graphics card with OpenGL 3.3", "Exige placa de v\xc3\xad" "deo com OpenGL 3.3");
+      if (m->hires_off) return TR(lang, HIRES_OFF_EN, HIRES_OFF_PT);
       return TR(lang, "Removes the jagged edges of 3D models", "Tira o serrilhado dos modelos 3D");
 #endif
     case VI_MENU_SIZE: return TR(lang, "Size of this menu's letters", "Tamanho das letras deste menu");

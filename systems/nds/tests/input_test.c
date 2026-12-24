@@ -389,6 +389,10 @@ int main(void) {
   press(&m, &c, SDL_SCANCODE_LEFT); CHECK(c.filter == FILTER_SHARP_BILINEAR, "esquerda de novo: dá a volta");
   press(&m, &c, SDL_SCANCODE_RETURN); CHECK(c.filter == FILTER_SHARP, "Enter avança o filtro");
   settings_load(&fromfile, CFG); CHECK(fromfile.filter == FILTER_SHARP, "o filtro foi gravado no arquivo");
+  press(&m, &c, SDL_SCANCODE_DOWN); CHECK(m.sel == VI_RES && c.resolution == 0, "baixo: Resolução 3D, começa na automática");
+  press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(c.resolution == 1, "direita: a do aparelho");
+  press(&m, &c, SDL_SCANCODE_LEFT); CHECK(c.resolution == 0, "esquerda: volta à automática");
+  press(&m, &c, SDL_SCANCODE_DOWN); CHECK(m.sel == VI_SMOOTH && c.smooth_edges, "baixo: Suavizar bordas, começa ligado");
   press(&m, &c, SDL_SCANCODE_DOWN); CHECK(m.sel == VI_MENU_SIZE && c.menu_size == MENU_SIZE_NORMAL, "baixo: Tamanho do menu, começa em 'Normal'");
   press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(c.menu_size == MENU_SIZE_LARGE, "direita: grande");
   press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(c.menu_size == MENU_SIZE_SMALL, "direita: pequeno (dá a volta)");
@@ -798,6 +802,62 @@ int main(void) {
     free(m);
     CHECK(nds_load_profile(&w, rom, "", 1), "a ROM sintética abre");
     CHECK(window_loop(&w, rom, "", 1, 3, CFG) == 0, "a janela abre e roda 3 quadros sem renderizador acelerado e sem som");
+    CHECK(!w.hr && !g_hires && !pool_n && !pool_mx && !hr_tex, "ao fechar a janela a alta resolução solta o motor, as threads e a textura");
+    { /* a alta resolução na janela: o 3D só com a cor de fundo (vermelho), e a imagem do aparelho pintada de verde depois de cada quadro, para se saber qual das duas a janela mostra */
+      SDL_Init(SDL_INIT_VIDEO);
+      SDL_Surface *sf = SDL_CreateRGBSurfaceWithFormat(0, 512, 768, 32, SDL_PIXELFORMAT_ARGB8888);
+      View v;
+      view_init(&v, SDL_CreateSoftwareRenderer(sf));
+      SDL_Texture *tex = SDL_CreateTexture(v.ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, SCREEN_W, SCREEN_H * 2);
+      ScreenRects r = {{0, 0, 512, 384}, {0, 384, 512, 384}};
+      Settings c;
+      settings_defaults(&c);
+      SDL_setenv("PN_THREADS", "3", 1);
+      hires_open(1);
+      CHECK(g_hires && pool_n == 2, "PN_THREADS=3: duas threads além da principal");
+#define QUADROS(n) do { for (int q_ = 0; q_ < (n); q_++) nds_run_frame(&w); for (int q_ = 0; q_ < SCREEN_W * SCREEN_H; q_++) { w.fb[0][q_] = 0xFF00FF00u; w.fb[1][q_] = 0xFF0000FFu; } } while (0)
+#define DESENHA() do { draw_screens(&v, tex, &w, &c, &r); SDL_RenderFlush(v.ren); } while (0)
+#define PONTO(x, y) (((uint32_t *)sf->pixels)[(y) * (sf->pitch / 4) + (x)] & 0xFFFFFF)
+      bus9_wr16(&w, 0x04000304, 0x820F);                 /* as duas telas, o 3D e o motor A em cima */
+      bus9_wr32(&w, 0x04000000, 0x00010108);             /* motor A: só o fundo 0, que é o 3D */
+      bus9_wr32(&w, 0x04000350, 0x001F | 31u << 16);     /* a cor de fundo do 3D */
+      bus9_wr32(&w, 0x04000540, 0);
+      QUADROS(2); DESENHA();
+      CHECK(w.hr == g_hires && hires_scale(g_hires) == 4 && PONTO(100, 100) == 0x00FF00, "o primeiro desenho liga a alta resolução (2x com o dobro de pontos) e ainda mostra a imagem do aparelho");
+      QUADROS(3); DESENHA();
+      CHECK(PONTO(0, 0) == 0xFF0000 && PONTO(511, 383) == 0xFF0000 && PONTO(100, 500) == 0x0000FF, "daí em diante a tela de cima é a da alta resolução, inteira, e a de baixo a do aparelho");
+      CHECK(hr_w == 512 && hr_h == 384, "...com um pixel da imagem para cada pixel da janela");
+      SDL_Texture *t0 = hr_tex;
+      bus9_wr32(&w, 0x04000350, 0x7C00 | 31u << 16); bus9_wr32(&w, 0x04000540, 0);
+      QUADROS(3); DESENHA();
+      CHECK(PONTO(100, 100) == 0x0000FF && hr_tex == t0, "a imagem nova vai para a mesma textura");
+      /* no turbo com captura o motor desenha a cena num quadro que não vai para a janela: a alta resolução a deixa para o primeiro que for */
+      bus9_wr32(&w, 0x04000350, 0x03E0 | 31u << 16); bus9_wr32(&w, 0x04000540, 0);
+      nds_set_draw(&w, false, false); w.cap_recent = 9; QUADROS(1);
+      nds_set_draw(&w, true, true); w.cap_recent = 0; QUADROS(1);
+      { int iw, ih; const uint32_t *im = hires_image(g_hires, &iw, &ih); CHECK(im && im[0] == 0xFF00FF00u, "a cena que ficou para depois num quadro pulado é desenhada no quadro seguinte"); }
+      { static ClockCfg a, b;
+        CHECK(restart_machine(&w, rom, "", &a, &b) && w.hr == g_hires && !hires_image(g_hires, &(int){0}, &(int){0}), "reiniciar o jogo: a alta resolução passa para o aparelho novo, sem a imagem do antigo"); }
+      bus9_wr16(&w, 0x04000304, 0x020F);                 /* o motor A na tela de baixo */
+      bus9_wr32(&w, 0x04000000, 0x00010108); bus9_wr32(&w, 0x04000350, 0x001F | 31u << 16); bus9_wr32(&w, 0x04000540, 0);
+      QUADROS(12); DESENHA();
+      CHECK(PONTO(100, 100) == 0x0000FF && PONTO(0, 384) == 0xFF0000 && PONTO(511, 767) == 0xFF0000, "com o 3D na tela de baixo, é ela que sai em alta resolução");
+      c.resolution = 1; DESENHA();
+      CHECK(w.hr && hires_scale(g_hires) == 2 && PONTO(100, 500) == 0xFF0000, "resolução original com as bordas suavizadas continua ligada");
+      c.smooth_edges = false; DESENHA();
+      CHECK(!w.hr && PONTO(100, 500) == 0x00FF00, "resolução original sem suavizar desliga: a imagem é a do aparelho");
+      c.resolution = 3; QUADROS(1); DESENHA(); QUADROS(3); DESENHA();
+      CHECK(w.hr && hr_w == 768 && PONTO(100, 500) == 0xFF0000, "3x fixa: a imagem tem 3x mesmo numa janela de 2x");
+      hires_close(&w);
+      DESENHA();
+      CHECK(!w.hr && !pool_n && PONTO(100, 500) == 0x00FF00, "sem a alta resolução (faltou memória) a janela mostra a imagem do aparelho");
+      SDL_DestroyTexture(hr_tex); hr_tex = NULL;
+      view_free(&v);
+      SDL_DestroyTexture(tex); SDL_DestroyRenderer(v.ren); SDL_FreeSurface(sf);
+#undef QUADROS
+#undef DESENHA
+#undef PONTO
+    }
     /* "Reiniciar o jogo" dentro da janela: Esc, cima, cima e Enter já estão na fila quando o laço começa (Esc abre o menu, cima duas vezes dá a volta até o item acima de "Sair do jogo", Enter o escolhe); o aparelho volta
      * ao zero e o laço ainda roda os 3 quadros que sobram */
     SDL_Init(SDL_INIT_VIDEO);

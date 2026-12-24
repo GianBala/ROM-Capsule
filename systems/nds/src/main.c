@@ -21,6 +21,7 @@ static unsigned long long g_ens_w;
 #endif
 #include "hires.h"
 #include "pace.h"
+#include "sound.h"
 #include "romsrc.h"
 #include "sessionlog.h"
 #include "resample.h"
@@ -77,6 +78,7 @@ static bool pool_step(void) { /* faz uma tarefa, com a trava na mão; false = n�
 
 static int pool_main(void *arg) {
   (void)arg;
+  pace_thread();
   SDL_LockMutex(pool_mx);
   while (!pool_quit) if (!pool_step()) SDL_CondWait(pool_work, pool_mx);
   SDL_UnlockMutex(pool_mx);
@@ -821,10 +823,8 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
   session_log_env(ren);
   SDL_Cursor *cur_arrow = SDL_GetDefaultCursor(), *cur_cross = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_CROSSHAIR);
 
-  SDL_AudioSpec want = {.freq = 44100, .format = AUDIO_S16SYS, .channels = 2, .samples = 512}, have;
-  SDL_AudioDeviceID dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
-  if (dev) SDL_PauseAudioDevice(dev, 0);
-  else fprintf(stderr, "audio disabled: %s\n", SDL_GetError());
+  pace_thread();
+  SDL_AudioDeviceID dev = snd_open(44100);
 
   Menu menu;
   bool menu_ok = menu_init(&menu, ren);
@@ -880,8 +880,8 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
         if (menu.volume_changed && dev) {
           static int16_t beep[2 * 4410];
           int n = make_beep(beep, 4410, cfg.volume);
-          SDL_ClearQueuedAudio(dev);
-          SDL_QueueAudio(dev, beep, n * 4);
+          snd_clear(dev);
+          snd_queue(dev, beep, n);
         }
         menu.volume_changed = false;
         if (cfg.layout != last_layout || cfg.swap != last_swap) { apply_size(win, cfg.layout, cfg.swap, auto_scale(cfg.layout, cfg.swap)); last_layout = cfg.layout; last_swap = cfg.swap; }
@@ -905,7 +905,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
             in_menu = false;
             kb = 0; kb_turbo = false; turbo_on = false; turbo_was_down = false; pen_release(&pen); dirty_frames = 0;
             blocked = pad_poll(&cfg, &dummy);
-            if (dev) SDL_ClearQueuedAudio(dev); /* o som do jogo antigo não toca no novo */
+            if (dev) snd_clear(dev); /* o som do jogo antigo não toca no novo */
             pace_reset(&pace);
           }
         }
@@ -927,7 +927,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
         nds_set_touch(g, false, 0, 0);
         pen_release(&pen);
         nds_save(g);
-        if (dev) SDL_ClearQueuedAudio(dev); /* o dispositivo segue ligado: o menu toca um bipe ao mexer no volume */
+        if (dev) snd_clear(dev); /* o dispositivo segue ligado: o menu toca um bipe ao mexer no volume */
       } else if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) {
         bool down = e.type == SDL_KEYDOWN;
         SDL_Scancode k = e.key.keysym.scancode;
@@ -955,8 +955,8 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
       if (menu.volume_changed && dev) { /* ...e o que a repetição mudou vale como se fosse um evento: bipe do volume e tamanho da janela */
         static int16_t beep[2 * 4410];
         int n = make_beep(beep, 4410, cfg.volume);
-        SDL_ClearQueuedAudio(dev);
-        SDL_QueueAudio(dev, beep, n * 4);
+        snd_clear(dev);
+        snd_queue(dev, beep, n);
       }
       menu.volume_changed = false;
       if (cfg.layout != last_layout || cfg.swap != last_swap) { apply_size(win, cfg.layout, cfg.swap, auto_scale(cfg.layout, cfg.swap)); last_layout = cfg.layout; last_swap = cfg.swap; }
@@ -1039,7 +1039,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
 #ifdef POKE_LINKSTAT
     wl_draw += WL_NOW() - wl_d; wl_fd = WL_NOW() - wl_d;
     Uint64 wl_p = WL_NOW();
-    Uint32 wl_q0 = dev ? SDL_GetQueuedAudioSize(dev) : 0; /* a fila de som antes de entregar o quadro: zero aqui é uma falta de som */
+    Uint32 wl_q0 = dev ? snd_queued(dev) : 0; /* a fila de som antes de entregar o quadro: zero aqui é uma falta de som */
     if (wl_t_pace_end) { /* do fim da espera do quadro anterior até aqui: o trabalho do quadro */
       double ms = (double)(wl_p - wl_t_pace_end) * 1000.0 / (double)SDL_GetPerformanceFrequency();
       wl_hist[ms < 4 ? 0 : ms < 8 ? 1 : ms < 12 ? 2 : ms < 16 ? 3 : ms < 20 ? 4 : ms < 24 ? 5 : ms < 32 ? 6 : 7]++;
@@ -1068,7 +1068,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
 #endif
   }
   if (!g_dead) { nds_save(g); warn_message(g->warn); }
-  char stats[160];
+  char stats[256];
   pace_stats(&pace, (SDL_GetTicks() - started) / 1000.0, stats, sizeof stats);
   fprintf(stderr, "[%s] %lu frames in %.1f s = %.2f fps; %s\n", SDL_GetCurrentVideoDriver(), nframes, (SDL_GetTicks() - started) / 1000.0,
           nframes * 1000.0 / (SDL_GetTicks() - started + 1), stats);
@@ -1094,7 +1094,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
   if (hr_tex) { SDL_DestroyTexture(hr_tex); hr_tex = NULL; }
   if (!g_dead) nds_link_close(g);
   menu_free(&menu);
-  if (dev) SDL_CloseAudioDevice(dev);
+  if (dev) snd_close(dev);
   SDL_FreeCursor(cur_cross);
   view_free(&view);
   SDL_DestroyTexture(tex);

@@ -14,8 +14,10 @@
 #include "menu.h"
 #include "n3ds.h"
 #include "pace.h"
+#include "sound.h"
 #include "resample.h"
 #include "script.h"
+#include "sessionlog.h"
 #include "settings.h"
 #include "view.h"
 #include "winpump.h"
@@ -66,7 +68,7 @@ static SDL_Thread *pool_th[8];
 static int pool_n;
 
 static int pool_main(void *arg) {
-  (void)arg;
+  if (arg) pace_thread();
   SDL_LockMutex(pool_mx);
   for (;;) {
     while (!pool_quit && pool_job.next >= pool_job.count) SDL_CondWait(pool_work, pool_mx);
@@ -99,12 +101,12 @@ static void pool_for(void (*fn)(void *, int), void *ctx, int count) {
   SDL_UnlockMutex(pool_mx);
 }
 
-static void pool_start(N3DS *n) {
+static void pool_start(N3DS *n, bool window) {
   int cpus = getenv("PN_THREADS") ? atoi(getenv("PN_THREADS")) : SDL_GetCPUCount(); /* PN_THREADS força o número de threads de rasterização (1 = tudo na thread do motor) */
   pool_n = cpus > 8 ? 8 : cpus < 1 ? 1 : cpus;
   if (pool_n < 2) return;
   pool_mx = SDL_CreateMutex(); pool_work = SDL_CreateCond(); pool_idle = SDL_CreateCond();
-  for (int i = 0; i < pool_n - 1; i++) pool_th[i] = SDL_CreateThread(pool_main, "raster", NULL);
+  for (int i = 0; i < pool_n - 1; i++) pool_th[i] = SDL_CreateThread(pool_main, "raster", window ? n : NULL);
   n3ds_set_parallel(n, pool_for, pool_n);
 }
 
@@ -578,10 +580,9 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
   view_init(&view, ren);
   SDL_Cursor *cur_arrow = SDL_GetDefaultCursor(), *cur_cross = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_CROSSHAIR);
 
-  SDL_AudioSpec want = {.freq = 32728, .format = AUDIO_S16SYS, .channels = 2, .samples = 512}, have;
-  SDL_AudioDeviceID dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
-  if (dev) SDL_PauseAudioDevice(dev, 0);
-  else fprintf(stderr, "audio disabled: %s\n", SDL_GetError());
+  session_log_env(ren);
+  pace_thread();
+  SDL_AudioDeviceID dev = snd_open(32728);
 
   Menu menu;
   bool menu_ok = menu_init(&menu, ren);
@@ -629,8 +630,8 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
         if (menu.volume_changed && dev) {
           static int16_t beep[2 * 3300];
           int k = make_beep(beep, 3300, cfg.volume);
-          SDL_ClearQueuedAudio(dev);
-          SDL_QueueAudio(dev, beep, k * 4);
+          snd_clear(dev);
+          snd_queue(dev, beep, k);
         }
         menu.volume_changed = false;
         if (cfg.layout != last_layout || cfg.swap != last_swap) { apply_size(win, cfg.layout, cfg.swap, auto_scale(cfg.layout, cfg.swap)); last_layout = cfg.layout; last_swap = cfg.swap; }
@@ -639,7 +640,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
         if (r == MR_RESTART) {
           if (!restart_machine(n, &cfg.clock)) running = false;
           else r = MR_RESUME;
-          if (dev) SDL_ClearQueuedAudio(dev); /* o som do jogo antigo não toca no novo */
+          if (dev) snd_clear(dev); /* o som do jogo antigo não toca no novo */
         }
         if (r == MR_RESUME) {
           bool dummy;
@@ -655,7 +656,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
         n3ds_set_input(n, 0, 0, 0, false, 0, 0);
         pen.down = false;
         fsstore_save(n);
-        if (dev) SDL_ClearQueuedAudio(dev);
+        if (dev) snd_clear(dev);
       } else if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) {
         bool down = e.type == SDL_KEYDOWN;
         SDL_Scancode k = e.key.keysym.scancode;
@@ -682,8 +683,8 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
       if (menu.volume_changed && dev) { /* ...e o que a repetição mudou vale como se fosse um evento: bipe do volume e tamanho da janela */
         static int16_t beep[2 * 3300];
         int k = make_beep(beep, 3300, cfg.volume);
-        SDL_ClearQueuedAudio(dev);
-        SDL_QueueAudio(dev, beep, k * 4);
+        snd_clear(dev);
+        snd_queue(dev, beep, k);
       }
       menu.volume_changed = false;
       if (cfg.layout != last_layout || cfg.swap != last_swap) { apply_size(win, cfg.layout, cfg.swap, auto_scale(cfg.layout, cfg.swap)); last_layout = cfg.layout; last_swap = cfg.swap; }
@@ -734,14 +735,14 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
   }
   (void)applied; (void)rom; (void)sav;
   if (!g_dead) { fsstore_save(n); warn_message(n->warn); n->breathe = NULL; }
-  char stats[160];
+  char stats[256];
   pace_stats(&pace, (SDL_GetTicks() - started) / 1000.0, stats, sizeof stats);
   fprintf(stderr, "[%s] %lu frames in %.1f s = %.2f fps; %s\n", SDL_GetCurrentVideoDriver(), nframes, (SDL_GetTicks() - started) / 1000.0,
           nframes * 1000.0 / (SDL_GetTicks() - started + 1), stats);
   pump_end();
   pads_close();
   menu_free(&menu);
-  if (dev) SDL_CloseAudioDevice(dev);
+  if (dev) snd_close(dev);
   SDL_FreeCursor(cur_cross);
   hires_report(stderr);
   hires_stop(g_dead ? NULL : n);
@@ -862,9 +863,10 @@ int main(int argc, char **argv) {
     if (!(profile = profile_after_busy(profile, profile_auto, hl))) { n3ds_free(&n); return 1; }
   }
   g_boot.sav = sav_prof;
+  if (!hl && rom_size) session_log_start(sav_prof, GAME_NAME); /* o jogo montado pelo launcher, aberto sem terminal: a saída vai para o log ao lado do save (sessionlog.h) */
   if (!boot_load(&n)) return 1;
   if (hl && g_clock_cli) { int64_t t0 = (int64_t)time(NULL); n3ds_set_clock_at(&n, clock_offset_for(g_clock_cli_target, t0), true, t0); } /* um instante só: o jogo começa sempre no horário pedido */
-  pool_start(&n);
+  pool_start(&n, !hl);
   int rc = hl ? headless(&n, frames, press, np, touch, nt, shot, ns, script, fail_shot) : window_loop(&n, rom, sav_prof, scale, frames, config);
   script_free(script);
   pool_stop(&n);

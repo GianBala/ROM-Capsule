@@ -1,5 +1,5 @@
 #pragma once
-/* Ritmo do jogo no frontend: o som é o relógio (a fila do SDL), a apresentação do quadro segue o monitor no turbo e o som no turbo tem três modos.
+/* Ritmo do jogo no frontend: o som é o relógio (a fila de sound.h), a apresentação do quadro segue o monitor no turbo e o som no turbo tem três modos.
  * Comum a todos os motores; o laço de cada um só chama pace_present_due depois de rodar o quadro e pace_audio no fim. */
 #include <SDL.h>
 #include <stdbool.h>
@@ -21,6 +21,8 @@ typedef struct {
   bool sched_on, drawn, next_draw; /* pace_draw_next decide com um quadro de antecedência quais quadros são desenhados; quem não foi desenhado não é apresentado */
   int prev_mode;
   double fill;            /* a fila de som pretendida, em quadros de jogo */
+  double cushion;         /* o que se soma a ela a 1x: cresce a cada falta de som e diminui com o tempo sem faltar */
+  bool beat;              /* a 1x o próximo quadro tem hora marcada (next) */
   int16_t hist[2 * STRETCH_H]; /* o último som entregue a 1x, para o turbo continuar a onda (hist_n: quantos quadros valem) */
   int hist_n;
   Uint64 freq, next, last_present;
@@ -33,11 +35,15 @@ typedef struct {
   double fast_work, fast_n; /* a mesma medida com um quarto da memória: numa cena que fica pesada de repente o som não pode esperar a média descer */
   /* estatísticas, impressas no fim da sessão */
   unsigned long presented, frames, underruns, q_n;
-  double q_sum;
+  double q_sum, beat_sq;  /* e o quadrado do quanto cada quadro a 1x saiu da hora, em ms */
+  unsigned long beat_n;
+  Uint64 beat_last;
+  unsigned long gaps;     /* as faltas de som já contadas */
   Uint32 q_max;
 } Pace;
 
 void pace_init(Pace *p, SDL_AudioDeviceID dev, double frame_s, int rate, double present_hz);
+void pace_thread(void); /* a thread que chama passa à frente dos outros programas (a do jogo e as que desenham para ele): com o computador ocupado, um quadro que espera a vez é som que falta */
 /* Recomeça o ritmo (depois do menu ou de um reinício do jogo): zera os reamostradores e o relógio, e limpa a fila de som. */
 void pace_reset(Pace *p);
 /* O tamanho da área de desenho, a cada volta do laço: enquanto ele muda (a borda sendo puxada), pace_present_due protege o som. */
@@ -54,6 +60,8 @@ bool pace_present_due(Pace *p, double spd);
  * mesmo instante de sempre, e precisa saber se vai ser visto. O que foi decidido vale, mesmo que o tempo tenha andado diferente do previsto. */
 bool pace_draw_next(Pace *p, double spd, bool *depois);
 /* Depois de rodar o quadro: entrega o som (buf, n quadros estéreo, no tempo do jogo) à fila no modo escolhido e espera o tempo do quadro.
+ * A 1x a hora de cada quadro vem do relógio do sistema, corrigida aos poucos pela fila de som: a placa consome o som em blocos, e esperar a fila descer fazia os quadros saírem em intervalos de
+ * 11 e 23 ms em vez de 16,7.
  * spd: velocidade (1 = normal, INFINITY = "máx", sem limite e sem som). */
 void pace_audio(Pace *p, const Settings *cfg, double spd, const int16_t *buf, int n);
 /* Velocidade que o motor consegue neste computador, em múltiplos do normal (quadros do jogo por quadro de tempo real se não houvesse espera nenhuma).

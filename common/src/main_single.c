@@ -19,6 +19,7 @@
 
 RomRange g_rom_range; /* --rom-offset e --rom-size: a ROM é essa faixa do arquivo dado (o executável com a ROM embutida) */
 #include "pace.h"
+#include "sound.h"
 #include "resample.h"
 #include "settings.h"
 #include "view.h"
@@ -170,10 +171,8 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
   view_init(&view, ren);
   session_log_env(ren);
 
-  SDL_AudioSpec want = {.freq = 44100, .format = AUDIO_S16SYS, .channels = 2, .samples = 512}, have;
-  SDL_AudioDeviceID dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
-  if (dev) SDL_PauseAudioDevice(dev, 0);
-  else fprintf(stderr, "audio disabled: %s\n", SDL_GetError());
+  pace_thread();
+  SDL_AudioDeviceID dev = snd_open(44100);
 
   ClockCfg applied = cfg.clock; /* o relógio que o motor está usando */
   if (g_clock_cli) { /* --clock vale só nesta sessão: o arquivo continua com o que estava */
@@ -223,8 +222,8 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
         if (menu.volume_changed && dev) {
           static int16_t beep[2 * 4410];
           int n = make_beep(beep, 4410, cfg.volume);
-          SDL_ClearQueuedAudio(dev);
-          SDL_QueueAudio(dev, beep, n * 4);
+          snd_clear(dev);
+          snd_queue(dev, beep, n);
         }
         menu.volume_changed = false;
         if (r == MR_LINK) link_enable(lk, cfg.link && g_link_cli != 0);
@@ -237,7 +236,7 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
             in_menu = false;
             kb = 0; kb_turbo = false; turbo_on = false; turbo_was_down = false; dirty_frames = 0;
             blocked = pad_poll(&cfg, &dummy);
-            if (dev) SDL_ClearQueuedAudio(dev); /* o som do jogo antigo não toca no novo */
+            if (dev) snd_clear(dev); /* o som do jogo antigo não toca no novo */
             pace_reset(&pace);
           }
         }
@@ -256,7 +255,7 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
         link_set_paused(lk, true, m_ticks(g));
         m_set_buttons(g, 0);
         m_save(g);
-        if (dev) SDL_ClearQueuedAudio(dev); /* o dispositivo segue ligado: o menu toca um bipe ao mexer no volume */
+        if (dev) snd_clear(dev); /* o dispositivo segue ligado: o menu toca um bipe ao mexer no volume */
       } else if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) {
         bool down = e.type == SDL_KEYDOWN;
         SDL_Scancode k = e.key.keysym.scancode;
@@ -274,8 +273,8 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
       if (menu.volume_changed && dev) { /* o volume mudou pela repetição do d-pad: bipe, como num evento */
         static int16_t beep[2 * 4410];
         int n = make_beep(beep, 4410, cfg.volume);
-        SDL_ClearQueuedAudio(dev);
-        SDL_QueueAudio(dev, beep, n * 4);
+        snd_clear(dev);
+        snd_queue(dev, beep, n);
       }
       menu.volume_changed = false;
       draw_game(&view, tex, g, &cfg, ww, wh);
@@ -324,7 +323,7 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
     g->apu.nbuf = 0;
   }
   if (!g_dead) { m_save(g); warn_message(g->warn); }
-  char stats[160];
+  char stats[256];
   pace_stats(&pace, (SDL_GetTicks() - started) / 1000.0, stats, sizeof stats);
   fprintf(stderr, "[%s] %lu frames in %.1f s = %.2f fps; %s\n", SDL_GetCurrentVideoDriver(), nframes, (SDL_GetTicks() - started) / 1000.0,
           nframes * 1000.0 / (SDL_GetTicks() - started + 1), stats);
@@ -332,7 +331,7 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
   pads_close();
   if (!g_dead) link_enable(lk, false);
   menu_free(&menu);
-  if (dev) SDL_CloseAudioDevice(dev);
+  if (dev) snd_close(dev);
   view_free(&view);
   SDL_DestroyTexture(tex);
   SDL_DestroyRenderer(ren);

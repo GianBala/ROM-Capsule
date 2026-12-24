@@ -3019,8 +3019,8 @@ static void hires_flow_tests(void) {
   for (int i = 0; i < 50; i++) hires_waited(h, 8, 11);
   CHECK(hires_scale(h) == 2, "8 ms são demais mesmo com o jogo leve");
   hires_config(h, 0, true, 6);
-  for (int i = 0; i < 20; i++) hires_waited(h, 40, 50);
-  CHECK(hires_scale(h) == 6, "muito acima do que cabe: em 20 quadros vai direto de 6x a 3x");
+  for (int i = 0; i < 4; i++) hires_waited(h, 40, 50);
+  CHECK(hires_scale(h) == 6, "muito acima do que cabe e o quadro atrasado: em 4 quadros vai direto de 6x a 3x");
   for (int i = 0; i < 600; i++) hires_waited(h, 0, 9);
   CHECK(hires_scale(h) == 8, "...e com folga por dez segundos volta a subir");
   hires_config(h, 3, true, 3);

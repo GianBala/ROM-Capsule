@@ -15,6 +15,7 @@
 #include "resample.h"
 #include "sessionlog.h"
 #include "reslimit.h"
+#include "sound.h"
 #include "settings.h"
 #include "app_version.h"
 #include "view.h"
@@ -539,8 +540,8 @@ static void test_pace(void) {
   SDL_AudioDeviceID dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
   if (!dev) { printf("pulado: sem dispositivo de som (%s)\n", SDL_GetError()); return; }
   SDL_PauseAudioDevice(dev, 1);
-  static int16_t buf[2 * 735];
-  for (int i = 0; i < 735; i++) buf[2 * i] = buf[2 * i + 1] = (int16_t)(8000 * sin(2 * 3.14159265358979323846 * 440 * i / 44100.0));
+  static int16_t buf[2 * 750];
+  for (int i = 0; i < 750; i++) buf[2 * i] = buf[2 * i + 1] = (int16_t)(8000 * sin(2 * 3.14159265358979323846 * 440 * i / 44100.0));
   Pace a;
   pace_init(&a, dev, 0.0167, 44100, 144.0);
   pace_audio(&a, &cfg, 1.0, buf, 735);
@@ -577,9 +578,9 @@ static void test_pace(void) {
   pace_audio(&a, &cfg, 1.0, buf, 735);
   CHECK(SDL_GetQueuedAudioSize(dev) - antes_1x > 735 * 4 + 200 * 4, "ao desligar o turbo, o resto do esticamento sai antes do som do quadro");
   CHECK(fabs(a.fill - 7.9) < 0.01, "...e a fila pretendida desce aos poucos (de 8 para 7,9 quadros de som)");
-  a.fill = 3.05;
+  a.fill = 4.05;
   pace_audio(&a, &cfg, 1.0, buf, 735);
-  CHECK(a.fill == 3.0 && a.hist_n == STRETCH_H && a.hist[2 * STRETCH_H - 1] == buf[2 * 735 - 1], "...até os 3 de 1x; o fim do som fica guardado para o próximo turbo");
+  CHECK(a.fill == 4.0 && a.hist_n == STRETCH_H && a.hist[2 * STRETCH_H - 1] == buf[2 * 735 - 1], "...até os 4 de 1x; o fim do som fica guardado para o próximo turbo");
   pace_init(&a, dev, 0.0167, 44100, 144.0);
   for (int i = 0; i < 4; i++) pace_audio(&a, &cfg, 1.0, buf + 2 * 200 * i, 200 - 50 * (i == 3));
   CHECK(a.hist_n == STRETCH_H && !memcmp(a.hist + 2 * (STRETCH_H - 150), buf + 2 * 600, 600) && !memcmp(a.hist, buf + 2 * (750 - STRETCH_H), 4 * (STRETCH_H - 150)), "blocos menores que a janela se juntam na ordem");
@@ -1508,10 +1509,15 @@ static void test_pump(void) {
   SDL_AudioDeviceID dev = SDL_OpenAudioDevice(NULL, 0, &want, NULL, 0);
   static const int16_t som[2 * 4096];
   pace_init(&p, dev, 0.010, 44100, 60.0);
+  pace_audio(&p, &cfg, 1.0, som, 4096); /* o primeiro quadro não espera: marca a hora do seguinte */
   x0 = onde(h);
   PostMessageW(h, MSG_ANDA, 0, 0);
   pace_audio(&p, &cfg, 1.0, som, 4096);
-  CHECK(dev && onde(h) == x0 + 1, "...e a que espera o som também");
+  CHECK(dev && onde(h) == x0 + 1, "...e a que espera a hora do quadro com som também");
+  x0 = onde(h);
+  PostMessageW(h, MSG_ANDA, 0, 0);
+  pace_audio(&p, &cfg, 2.0, som, 4096);
+  CHECK(dev && onde(h) == x0 + 1, "...e, no turbo, a que espera a fila baixar");
   if (dev) SDL_CloseAudioDevice(dev);
   pump_release();
   roda(30, NULL);
@@ -1572,6 +1578,121 @@ static void test_pump(void) {
 }
 #endif
 
+/* o som que falta (sound.c): preenchido com a continuação da onda, sem degraus na ida nem na volta */
+static void test_gap(void) {
+  puts("== som que falta");
+  enum { FS = 44100, N = FS };
+  static int16_t in[2 * N], out[2 * N];
+  static GapFill g;
+  static const struct { const char *nome; int falta_ms; } C[] = {{"10 ms", 10}, {"40 ms", 40}, {"200 ms", 200}, {"menos de um milissegundo", 0}};
+  for (size_t c = 0; c < sizeof C / sizeof *C; c++) {
+    for (int i = 0; i < N; i++) { /* duas notas, com volumes diferentes nos dois canais */
+      double a = sin(2 * 3.14159265358979 * 261.6 * i / FS), b = sin(2 * 3.14159265358979 * 392.0 * i / FS + 1);
+      in[2 * i] = (int16_t)(6000 * a + 5000 * b); in[2 * i + 1] = (int16_t)(3000 * a - 5000 * b);
+    }
+    gap_init(&g, FS);
+    const int corte = 9001, falta = C[c].falta_ms ? FS * C[c].falta_ms / 1000 : 30, total = 24000;
+    int lido = 0, feito = 0;
+    while (feito < total) { /* blocos de 480, como os da placa; o som de verdade para no corte e volta de onde parou */
+      int n = total - feito < 480 ? total - feito : 480, tem = 0;
+      if (feito + n <= corte) tem = n;
+      else if (feito < corte) tem = corte - feito;
+      else if (feito >= corte + falta) tem = n;
+      if (feito < corte && feito + n > corte + falta) n = corte + falta - feito; /* a falta acaba no meio do bloco: a placa pede o resto no seguinte */
+      else if (feito >= corte && feito < corte + falta && feito + n > corte + falta) n = corte + falta - feito;
+      gap_run(&g, in + 2 * lido, tem < n ? tem : n, out + 2 * feito, n, 12, 70);
+      lido += tem < n ? tem : n; feito += n;
+    }
+    int passo = 0, normal = 0, resto = 0, comeco = 0;
+    for (int i = 1; i < corte; i++) for (int k = 0; k < 2; k++) { int d = abs(in[2 * i + k] - in[2 * (i - 1) + k]); if (d > normal) normal = d; }
+    for (int i = 1; i < total; i++) for (int k = 0; k < 2; k++) { int d = abs(out[2 * i + k] - out[2 * (i - 1) + k]); if (d > passo) passo = d; }
+    for (int i = corte + FS * 75 / 1000; i < corte + falta; i++) resto |= out[2 * i] | out[2 * i + 1];
+    for (int i = corte; i < corte + 400 && i < corte + falta; i++) if (abs(out[2 * i]) > comeco) comeco = abs(out[2 * i]);
+    CHECKF(!memcmp(in, out, (size_t)corte * 4), "%s: antes da falta o som passa intacto", C[c].nome);
+    CHECKF(passo < normal * 5 / 4, "%s: nenhum degrau na onda (maior passo %d, o da música %d)", C[c].nome, passo, normal);
+    CHECKF(!memcmp(in + 2 * (corte + 200), out + 2 * (corte + falta + 200), 4000 * 4), "%s: passada a volta, o som é o de verdade, de onde parou", C[c].nome);
+    if (falta >= 400) CHECKF(comeco > 7000, "%s: o começo da falta é preenchido (pico %d)", C[c].nome, comeco);
+    CHECKF(!resto, "%s: uma falta longa some em 70 ms", C[c].nome);
+    int erro = 0;
+    for (int i = corte; i < corte + 350 && i < corte + falta; i++) if (abs(out[2 * i] - in[2 * i]) > erro) erro = abs(out[2 * i] - in[2 * i]);
+    CHECKF(erro < 2500, "%s: nos primeiros 8 ms o preenchimento segue a melodia (maior diferença %d)", C[c].nome, erro);
+  }
+  { /* uma onda que não se repete: nenhum pedaço combina com o fim, e a emenda tem de ser desfeita aos poucos */
+    uint32_t r = 77;
+    int v = 0, degrau = 0;
+    gap_init(&g, FS);
+    for (int i = 0; i < 6000; i++) { r = r * 1664525u + 1013904223u; v += (int)(r >> 16) % 401 - 200 + (i > 5000 ? 12 : 0); in[2 * i] = in[2 * i + 1] = (int16_t)v; }
+    gap_run(&g, in, 6000, out, 6400, 12, 70);
+    degrau = abs(out[2 * 6000] - out[2 * 5999]);
+    CHECKF(degrau < 500, "uma onda sem repetição: a falta começa de onde o som parou (degrau de %d, com passos de até 212)", degrau);
+    for (int i = 0; i < 24000; i++) { double a = sin(2 * 3.14159265358979 * 261.6 * i / FS), b = sin(2 * 3.14159265358979 * 392.0 * i / FS + 1); in[2 * i] = (int16_t)(6000 * a + 5000 * b); in[2 * i + 1] = (int16_t)(3000 * a - 5000 * b); }
+  }
+  gap_init(&g, FS);
+  memset(out, 1, 2000 * 4);
+  gap_run(&g, in, 0, out, 2000, 12, 70);
+  int soma = 0;
+  for (int i = 0; i < 4000; i++) soma |= out[i];
+  CHECK(!soma, "sem nada antes, o preenchimento é silêncio");
+  /* faltando um pouco em todo bloco, por muito tempo: nada estoura nem cresce */
+  gap_init(&g, FS);
+  int lido = 0, pico = 0;
+  for (int b = 0; b < 60; b++) { gap_run(&g, in + 2 * lido, 300, out, 480, 12, 70); lido += 300; for (int i = 0; i < 960; i++) if (abs(out[i]) > pico) pico = abs(out[i]); }
+  CHECKF(pico < 15000 && pico > 8000, "faltando som em todos os blocos, o volume não cresce (pico %d)", pico);
+
+  /* o dispositivo */
+  SDL_AudioDeviceID dev = snd_open(FS);
+  CHECK(dev != 0, "abre a saída de som");
+  if (!dev) return;
+  SDL_Delay(60);
+  CHECK(snd_gaps(dev, NULL) == 0, "antes do primeiro som, o silêncio não é uma falta");
+  snd_queue(dev, in, FS / 5);
+  Uint32 q0 = snd_queued(dev);
+  CHECKF(q0 > FS / 10 && q0 <= FS / 5 && snd_queued_now(dev) >= q0, "a fila guarda o som entregue (%u)", q0);
+  SDL_Delay(100);
+  Uint32 q1 = snd_queued(dev);
+  CHECKF(q1 < q0, "...e a placa a consome (%u)", q1);
+  for (int i = 0; i < 100 && snd_queued(dev); i++) SDL_Delay(10);
+  SDL_Delay(120);
+  double ms;
+  CHECKF(snd_gaps(dev, &ms) == 1 && ms > 20, "a fila que seca é uma falta só, por mais que dure (%lu, %.0f ms)", snd_gaps(dev, NULL), ms);
+  snd_queue(dev, in, FS / 5);
+  snd_clear(dev);
+  CHECK(snd_queued(dev) == 0, "esvaziar a fila");
+  snd_gaps(dev, &ms);
+  SDL_Delay(80);
+  double ms2;
+  CHECK(snd_gaps(dev, &ms2) == 1 && ms2 == ms, "...de propósito não é uma falta");
+  for (int i = 0; i < 8; i++) snd_queue(dev, in, N);
+  CHECK(snd_queued(dev) <= 1 << 18, "a fila tem limite");
+  snd_clear(dev);
+
+  /* o ritmo: a hora de cada quadro não depende dos blocos da placa, e a reserva fica no pretendido */
+  Pace p;
+  Settings cfg;
+  settings_defaults(&cfg);
+  pace_init(&p, dev, 1.0 / 60, FS, 60.0);
+  snd_queue(dev, in, 735 * 8); /* começa com som demais: o ritmo gasta a sobra aos poucos */
+  Uint64 t0 = 0;
+  for (int i = 0; i < 150; i++) {
+    if (i == 30) { t0 = SDL_GetPerformanceCounter(); p.beat_sq = 0; p.beat_n = 0; }
+    if (i % 2) SDL_Delay(20); /* um quadro caro e um barato, como nos jogos de 30 quadros por segundo: em média cabe */
+    pace_audio(&p, &cfg, 1.0, in, 735);
+  }
+  double s = (double)(SDL_GetPerformanceCounter() - t0) / (double)SDL_GetPerformanceFrequency(), nivel = (double)snd_queued(dev) / 735;
+  CHECKF(s > 1.85 && s < 2.25, "120 quadros levam 2 segundos (%.2f)", s);
+  CHECKF(nivel > 2 && nivel < 6, "a reserva de som fica perto de 4 quadros (%.1f)", nivel);
+  SDL_Delay(150); /* a fila seca */
+  pace_audio(&p, &cfg, 1.0, in, 735);
+  p.frames = 200;
+  SDL_Delay(150);
+  pace_audio(&p, &cfg, 1.0, in, 735);
+  CHECKF(p.underruns >= 1 && p.cushion > 0.9 && p.cushion <= 1.1, "depois de uma falta a reserva pretendida cresce (%.2f)", p.cushion);
+  for (int i = 0; i < 60; i++) pace_audio(&p, &cfg, 1.0, in, 735);
+  nivel = (double)snd_queued(dev) / 735;
+  CHECKF(nivel > 3, "...e a fila chega lá (%.1f)", nivel);
+  snd_close(dev);
+}
+
 /* o limitador da resolução automática (reslimit.h) */
 static int limit_run(ResLimit *l, int s, int lo, int top, int frames, double spent, double rest) {
   while (frames--) s = reslimit_step(l, s, lo, top, spent, spent + rest, 16.7, 4);
@@ -1583,9 +1704,15 @@ static void test_reslimit(void) {
   l = (ResLimit){0};
   CHECK(limit_run(&l, 8, 2, 8, 49, 3, 13) == 8 && limit_run(&l, 8, 2, 8, 1, 3, 13) == 7, "a mesma espera com o jogo em 13 não cabe no quadro: um degrau, depois de 50 quadros");
   l = (ResLimit){0};
-  CHECK(limit_run(&l, 12, 2, 12, 19, 15, 12) == 12 && limit_run(&l, 12, 2, 12, 1, 15, 12) == 9, "15 ms de espera: em 20 quadros, direto para a resolução que cabe");
+  CHECK(limit_run(&l, 12, 2, 12, 19, 9, 7) == 12 && limit_run(&l, 12, 2, 12, 1, 9, 7) == 9, "9 ms de espera sem passar do quadro: em 20 quadros, direto para a resolução que cabe");
   l = (ResLimit){0};
-  CHECK(limit_run(&l, 12, 2, 12, 20, 4000, 10) == 2, "uma placa muito lenta desce tudo de uma vez, e não passa do mínimo");
+  CHECK(limit_run(&l, 12, 2, 12, 3, 15, 12) == 12 && limit_run(&l, 12, 2, 12, 1, 15, 12) == 9, "15 ms de espera e o quadro em 27: bastam quatro quadros");
+  l = (ResLimit){0};
+  CHECK(limit_run(&l, 8, 2, 8, 3, 9, 14) == 8 && limit_run(&l, 8, 2, 8, 1, 1, 9) == 8 && limit_run(&l, 8, 2, 8, 3, 9, 14) == 8, "...seguidos");
+  l = (ResLimit){0};
+  CHECK(limit_run(&l, 8, 2, 8, 9, 3, 30) == 8, "...e por causa da espera, não do jogo");
+  l = (ResLimit){0};
+  CHECK(limit_run(&l, 12, 2, 12, 4, 4000, 10) == 2, "uma placa muito lenta desce tudo de uma vez, e não passa do mínimo");
   CHECK(limit_run(&l, 2, 2, 12, 500, 400, 10) == 2 && limit_run(&l, 1, 2, 12, 500, 400, 10) == 1, "...nem depois, nem sobe até ele");
   l = (ResLimit){0};
   int s = 8;
@@ -1618,6 +1745,7 @@ int main(int argc, char **argv) {
   snprintf(CFG, sizeof CFG, PN_TMP GAME_BIN "_frontend_test_%d.cfg", (int)getpid());
   if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_AUDIO)) { printf("SDL_Init: %s\n", SDL_GetError()); return 2; }
   test_reslimit();
+  test_gap();
   test_scale();
   test_fit();
 #if HAS_SCREENS

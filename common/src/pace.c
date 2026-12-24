@@ -1,9 +1,12 @@
 #include "pace.h"
+#include "sound.h"
 #include "winpump.h"
 
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+
+void pace_thread(void) { SDL_SetThreadPriority(SDL_THREAD_PRIORITY_HIGH); } /* sem permissão no Linux nada muda, e o jogo segue como antes */
 
 void pace_init(Pace *p, SDL_AudioDeviceID dev, double frame_s, int rate, double present_hz) {
   *p = (Pace){0};
@@ -31,7 +34,9 @@ void pace_reset(Pace *p) {
   p->sched_on = false;
   p->next = SDL_GetPerformanceCounter();
   p->last_present = 0;
-  if (p->dev) SDL_ClearQueuedAudio(p->dev);
+  p->beat = false;
+  p->beat_last = 0;
+  if (p->dev) snd_clear(p->dev);
 }
 
 /* Com a borda sendo puxada, cada tamanho novo faz o SDL recriar a superfície da janela na apresentação seguinte (uns 4 a 5 ms por quadro no Direct3D). Somado aos eventos do arrasto,
@@ -49,7 +54,7 @@ void pace_window(Pace *p, int w, int h) {
 bool pace_resize_short(const Pace *p) {
   if (!p->dev || !p->resized) return false;
   if (SDL_GetPerformanceCounter() - p->resized >= p->freq * RESIZE_MS / 1000) return false;
-  return SDL_GetQueuedAudioSize(p->dev) < (Uint32)(4 * p->unit * 3 / 2);
+  return snd_queued(p->dev) < (Uint32)(p->unit * 3 / 2);
 }
 
 bool pace_present_due(Pace *p, double spd) {
@@ -115,10 +120,28 @@ static void measure_work(Pace *p) {
 
 static void deliver(Pace *p, const Settings *cfg, double spd, const int16_t *buf, int n);
 
-/* A fila de som pretendida, em quadros de jogo (16,7 ms cada). A 1x são 3 (uns 50 ms: a latência importa). No turbo são 8: o motor trabalha perto do limite, o tempo de cada quadro
+/* A fila de som pretendida, em quadros de jogo (16,7 ms cada). A 1x são 4 (uns 67 ms: a latência importa), e até 4 a mais enquanto o som falta. No turbo são 8: o motor trabalha perto do limite, o tempo de cada quadro
  * varia muito e a média não mostra isso. Com 3, bastavam alguns quadros pesados seguidos para a fila secar e o som estalar, mesmo num computador que dá conta da velocidade pedida:
  * 49 vezes em 15 s no Alpha Sapphire a 2x e 85 em 14 s no Platinum a 4x (medido em 23/12/2026). Na volta para 1x a fila desce aos poucos, para o jogo não engasgar esperando. */
-enum { FILL_1X = 3, FILL_TURBO = 8 };
+enum { FILL_1X = 4, FILL_TURBO = 8, CUSHION = 4 };
+
+/* A 1x: espera a hora do quadro e marca a do seguinte, um período depois. O período é o do jogo, corrigido pelo que há na fila: 3% por quadro de som a mais ou a menos (ninguém nota, e segue
+ * o relógio da placa de som), e a metade enquanto faltar mais de um quadro, para refazer a reserva depois de um atraso. Um quadro que demora e o seguinte que não custa nada (os jogos de 30
+ * quadros por segundo) cabem nos dois períodos; um atraso maior que isso não vira dívida. */
+static void beat_wait(Pace *p) {
+  Uint64 now = SDL_GetPerformanceCounter();
+  const double frame = p->frame_s * (double)p->freq;
+  if (!p->beat || (now > p->next && (double)(now - p->next) > 1.5 * frame)) p->next = now;
+  p->beat = true;
+  while (now + p->freq / 2000 < p->next) {
+    pump_wait((Uint32)((p->next - now) * 1000 / p->freq > 2 ? (p->next - now) * 1000 / p->freq - 1 : 1));
+    now = SDL_GetPerformanceCounter();
+  }
+  double level = snd_queued_now(p->dev) + ((double)now - (double)p->next) / (double)p->freq * p->rate, err = level / p->unit - p->fill, k = err < -1 ? -0.5 : err > 8 ? 0 : fmin(0.03 * err, 0.1);
+  p->next += (Uint64)(frame * (1 + k)); /* mais de 8 quadros de sobra: a placa parou de tocar, e a fila não serve de relógio */
+  if (p->beat_last) { double e = ((double)(now - p->beat_last) / (double)p->freq - p->frame_s) * 1000; p->beat_sq += e * e; p->beat_n++; }
+  p->beat_last = now;
+}
 
 /* guarda o fim do som entregue a 1x */
 static void remember(Pace *p, const int16_t *buf, int n) {
@@ -139,7 +162,7 @@ static void deliver(Pace *p, const Settings *cfg, double spd, const int16_t *buf
   bool fin = isfinite(spd);
   bool mute = !fin || (spd != 1.0 && cfg->turbo_audio == TURBO_AUDIO_MUTE);
   if (mute || !p->dev) { /* "máx" e o turbo mudo: sem som e sem fila; no "máx" também sem limite de velocidade */
-    if (p->dev && p->audible) { SDL_ClearQueuedAudio(p->dev); p->audible = false; }
+    if (p->dev && p->audible) { snd_clear(p->dev); p->audible = false; }
     p->hist_n = 0;
     if (!p->dev || fin) {
       if (p->prev_spd != spd) p->next = SDL_GetPerformanceCounter();
@@ -151,7 +174,7 @@ static void deliver(Pace *p, const Settings *cfg, double spd, const int16_t *buf
   int mode = spd == 1.0 ? -1 : cfg->turbo_audio == TURBO_AUDIO_KEEP && spd >= 0.25 && spd <= 4.0 ? TURBO_AUDIO_KEEP : TURBO_AUDIO_PITCH;
   if (mode != p->prev_mode || !p->audible) {
     static int16_t rest[2 * (STRETCH_OUTCAP + STRETCH_CAP)];
-    if (p->audible && p->prev_mode == TURBO_AUDIO_KEEP) SDL_QueueAudio(p->dev, rest, (Uint32)stretcher_drain(&p->st, rest, STRETCH_OUTCAP + STRETCH_CAP) * 4);
+    if (p->audible && p->prev_mode == TURBO_AUDIO_KEEP) snd_queue(p->dev, rest, stretcher_drain(&p->st, rest, STRETCH_OUTCAP + STRETCH_CAP));
     resampler_reset(&p->rs);
     if (p->audible && mode == TURBO_AUDIO_KEEP && p->hist_n == STRETCH_H) stretcher_prime(&p->st, p->hist); else stretcher_reset(&p->st);
     p->hist_n = 0;
@@ -162,9 +185,9 @@ static void deliver(Pace *p, const Settings *cfg, double spd, const int16_t *buf
   /* Se o motor não alcança a velocidade pedida, o som tem de sair na que ele alcança: reamostrado pela pedida, o som produzido por segundo é menor que o
    * consumido e a fila seca (chiado e falhas). O som sai um pouco mais devagar que o jogo, então a fila se enche até o alvo, onde a
    * espera do som volta a ser o relógio. Medido no HeartGold a 4x: uma folga maior que essa dava menos falhas com a fila curta, mas o jogo andava 33% mais devagar. */
-  Uint32 queued = SDL_GetQueuedAudioSize(p->dev);
+  Uint32 queued = snd_queued(p->dev) * 4;
   double eff = spd;
-  p->fill = spd > 1.0 ? FILL_TURBO : fmax(FILL_1X, p->fill - 0.1);
+  p->fill = spd > 1.0 ? FILL_TURBO : fmax(FILL_1X + p->cushion, p->fill - 0.1);
   if (spd > 1.0) {
     /* com a fila abaixo do pretendido o som é esticado um pouco mais: 3% de sobra perto do alvo e até 50% com ela quase vazia. Com o tom mantido isso não se ouve, e é o que segura uma
      * sequência de quadros pesados; com o tom alterado cada variação muda a nota, então a folga é de 10% no máximo */
@@ -175,22 +198,32 @@ static void deliver(Pace *p, const Settings *cfg, double spd, const int16_t *buf
     else if (falta > 0.5 && mode == TURBO_AUDIO_KEEP) eff = fmax(spd / (1.0 + k), 1.0);
   }
 
-  if (p->frames > 120 && queued == 0) p->underruns++; /* a fila secou: o som falhou */
+  unsigned long gaps = snd_gaps(p->dev, NULL);
+  if (p->frames > 120 && (gaps != p->gaps || (!gaps && queued == 0))) { /* a fila secou: o som falhou */
+    p->underruns++;
+    if (spd == 1.0) p->cushion = fmin(p->cushion + 1.0, CUSHION);
+  } else p->cushion = fmax(p->cushion - 1.0 / 3600, 0);
+  p->gaps = gaps;
   p->q_sum += queued / 4.0 * 1000.0 / p->rate;
   p->q_n++;
   if (queued > p->q_max) p->q_max = queued;
   if (spd == 1.0) {
-    SDL_QueueAudio(p->dev, buf, (Uint32)n * 4);
+    snd_queue(p->dev, buf, n);
     remember(p, buf, n);
-  } else {
+    beat_wait(p);
+    p->prev_spd = spd;
+    return;
+  }
+  p->beat = false;
+  {
     static int16_t out[2 * PACE_OUT_FRAMES];
     int k = mode == TURBO_AUDIO_KEEP ? stretcher_run(&p->st, buf, n, eff, out, PACE_OUT_FRAMES) : resampler_run(&p->rs, buf, n, eff, out, PACE_OUT_FRAMES);
-    SDL_QueueAudio(p->dev, out, (Uint32)k * 4);
+    snd_queue(p->dev, out, k);
   }
-  /* o áudio é o relógio: espera a fila baixar para ~3 quadros de som normais (uns 50 ms), ou para mais no turbo */
+  /* fora de 1x, espera a fila baixar até a pretendida */
   Uint32 limit = eff >= 1 ? 40 : 40 + (Uint32)(2000.0 / (60.0 * eff)), t0 = SDL_GetTicks();
   Uint32 target = (Uint32)(4 * fmax(p->fill * p->unit, p->fill * p->unit / eff));
-  while (SDL_GetQueuedAudioSize(p->dev) > target && SDL_GetTicks() - t0 < limit) pump_wait(1);
+  while (snd_queued(p->dev) * 4 > target && SDL_GetTicks() - t0 < limit) pump_wait(1);
   p->prev_spd = spd;
 }
 
@@ -200,4 +233,10 @@ void pace_stats(const Pace *p, double seconds, char *out, size_t n) {
   size_t l = strlen(out);
   if (isfinite(pace_speed(p)) && l < n) { snprintf(out + l, n - l, ", motor alcan\xc3\xa7" "a %.1fx", pace_speed(p)); l = strlen(out); }
   if (p->dev && p->q_n && l < n) snprintf(out + l, n - l, ", som: fila media %.0f ms, maxima %.0f ms, %lu vezes sem som", p->q_sum / p->q_n, p->q_max / 4.0 * 1000.0 / p->rate, p->underruns);
+  double lost = 0;
+  snd_gaps(p->dev, &lost);
+  l = strlen(out);
+  if (lost > 0 && l < n) snprintf(out + l, n - l, " (%.0f ms preenchidos)", lost);
+  l = strlen(out);
+  if (p->beat_n && l < n) snprintf(out + l, n - l, ", ritmo: desvio de %.1f ms", sqrt(p->beat_sq / p->beat_n));
 }

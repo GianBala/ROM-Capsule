@@ -17,15 +17,16 @@ typedef enum {
 typedef struct {
   PknGroup group;
   uint8_t *file; size_t file_n; /* o arquivo inteiro */
-  size_t extra;                 /* depois do arquivo, no mesmo espaço de memória: as caixas remontadas (GBA) */
+  size_t extra;                 /* depois do arquivo, no mesmo espaço de memória: as caixas remontadas (Game Boy e GBA) */
   uint8_t *m; size_t m_n;       /* o save do jogo dentro dele: a cópia válida mais nova (geração 5), o bloco das caixas dela (3 e 4) ou o arquivo "main" (3DS) */
   uint8_t *gen;                 /* gerações 3 e 4: o bloco do treinador */
-  int boxes, slot_size;         /* 14 a 32 caixas de 30 vagas; 80 bytes por Pokémon no GBA, 136 no DS, 232 no 3DS */
+  int boxes, slot_size;         /* 12 a 32 caixas; 56 bytes por Pokémon no Game Boy, 80 no GBA, 136 no DS, 232 no 3DS */
+  int slots;                    /* vagas por caixa: 30, e 20 no Game Boy, onde a caixa é uma lista e ao gravar os de baixo sobem */
   uint32_t box_off, box_step;
   int nblocks;
 } PknSave;
 
-#define PKN_BOX_SLOTS 30
+#define PKN_BOX_SLOTS 30 /* o máximo: a tela numera as vagas por caixa * 30 + vaga em todos os jogos */
 
 PknSaveStatus pkn_save_parse(uint8_t *file, size_t n, PknGroup g, PknSave *s); /* fica com `file` (malloc), que é liberado por pkn_save_free mesmo se der erro */
 PknSaveStatus pkn_save_load(const char *path, PknGroup g, PknSave *s);
@@ -34,7 +35,7 @@ int pkn_save_copy(const PknSave *s, PknSave *c); /* o mesmo save em outro espaç
 
 uint8_t *pkn_save_slot(const PknSave *s, int box, int slot);                 /* os bytes cifrados da vaga; box e slot a partir de 0 */
 void pkn_save_box_name(const PknSave *s, int box, char *out, size_t n);      /* em UTF-8; vazio se a caixa não tem nome */
-int pkn_save_has_dex(const PknSave *s);                                      /* 3DS: o jogador já recebeu a Pokédex; nos outros, sempre 1 */
+int pkn_save_has_dex(const PknSave *s);                                      /* Game Boy e 3DS: o jogador já recebeu a Pokédex; nos outros, sempre 1 */
 int pkn_save_has_national(const PknSave *s);                                 /* gerações 4 e 5: já tem a Pokédex Nacional */
 void pkn_save_trainer(const PknSave *s, char *out, size_t n);                /* o nome do treinador em UTF-8 */
 

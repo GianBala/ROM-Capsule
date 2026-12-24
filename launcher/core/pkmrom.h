@@ -5,8 +5,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-typedef enum { PKN_G_NONE = 0, PKN_G_RS, PKN_G_E, PKN_G_FRLG, PKN_G_DP, PKN_G_PT, PKN_G_HGSS, PKN_G_BW, PKN_G_B2W2, PKN_G_XY, PKN_G_ORAS, PKN_G_SM, PKN_G_USUM } PknGroup;
-int pkn_group_gen(PknGroup g); /* 3 a 7 (0 = nenhum) */
+typedef enum { PKN_G_NONE = 0, PKN_G_RS, PKN_G_E, PKN_G_FRLG, PKN_G_DP, PKN_G_PT, PKN_G_HGSS, PKN_G_BW, PKN_G_B2W2, PKN_G_XY, PKN_G_ORAS, PKN_G_SM, PKN_G_USUM,
+               PKN_G_RB, PKN_G_Y, PKN_G_GS, PKN_G_C } PknGroup; /* os de Game Boy vêm no fim: o número não segue a geração */
+int pkn_group_gen(PknGroup g); /* 1 a 7 (0 = nenhum) */
 PknGroup pkn_group_of_game(const char *game_id); /* "pokemon-black" -> PKN_G_BW; PKN_G_NONE para os jogos que a transferência ainda não conhece */
 
 typedef struct { uint8_t *d; size_t n; } PknBuf;
@@ -16,13 +17,13 @@ typedef struct { uint8_t *d; size_t n; int count; uint32_t (*at)[2]; } PknPack; 
 void pkn_pack_free(PknPack *p);
 
 typedef struct PknRom PknRom;
-PknRom *pkn_rom_open(const char *path, char *err, size_t errn); /* NULL se não abre ou não é de um dos jogos de GBA, DS e 3DS */
+PknRom *pkn_rom_open(const char *path, char *err, size_t errn); /* NULL se não abre ou não é de um dos jogos de Game Boy, GBA, DS e 3DS */
 void pkn_rom_close(PknRom *r);
 PknGroup pkn_rom_group(const PknRom *r);
 const char *pkn_rom_code_str(const PknRom *r);                   /* o código do cabeçalho ("IRBO", "CTR-P-EKJA") */
 int pkn_rom_file(PknRom *r, const char *path, PknBuf *out);      /* um arquivo do sistema de arquivos da ROM ("a/0/0/7"); 0 ok, -1 erro */
 int pkn_rom_pack(PknRom *r, const char *path, PknPack *out);     /* o mesmo, já aberto como pacote */
-int pkn_rom_code(PknRom *r, PknBuf *out);                        /* o código principal, descomprimido; no GBA, a ROM inteira */
+int pkn_rom_code(PknRom *r, PknBuf *out);                        /* o código principal, descomprimido; no Game Boy e no GBA, a ROM inteira */
 int pkn_rom_overlay(PknRom *r, int i, PknBuf *out);              /* DS: a parte i do código carregada à parte, descomprimida; -1 se não existe */
 
 int pkn_lz11(const uint8_t *d, size_t n, PknBuf *out);           /* 0 ok, -1 dados inválidos */
@@ -42,12 +43,12 @@ typedef struct {
   uint8_t sign_pub[0x7E], sign_n[96], sign_d[96];    /* geração 7: a chave que o jogo usa para assinar o save, big-endian */
   int has_sign;
   int lang;                                          /* o idioma da ROM, com o número gravado nos Pokémon (gerações 3 e 4) */
-  /* geração 3 */
+  /* gerações 1 a 3 */
   uint16_t *national, internal[387];                 /* o número da Pokédex Nacional de cada número interno (nper linhas) e o contrário */
   uint8_t (*raw_name)[11];                           /* o nome de cada espécie como o jogo o escreve, por número interno */
   int deoxys_form;                                   /* no GBA a forma do Deoxys não está nele: é a do cartucho */
-  /* geração 4: o que o Pal Park usa */
-  uint16_t *item_from3; int nfrom3;                  /* o item de cada número de item do GBA */
+  /* geração 2 (o item que a Time Capsule põe no lugar de cada byte de captura) e 4 (o que o Pal Park usa) */
+  uint16_t *item_from3; int nfrom3;                  /* o item de cada número da outra geração */
   uint16_t letters[247][2];                          /* cada letra do GBA nas letras do DS: em japonês e nos outros idiomas */
   uint16_t no_move[8], no_item[256]; int nno_item;   /* os golpes e os itens (números do GBA) que não passam */
   /* geração 5: o que o Poké Transfer usa */

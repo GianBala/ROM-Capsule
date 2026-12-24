@@ -1,6 +1,8 @@
 #pragma once
-/* Um Pokémon: abrir e fechar a cifra dos formatos das gerações 3 (80 bytes), 4 e 5 (136) e 6/7 (232) e converter de uma para a outra, com as regras do Pal Park (3 para 4), do Poké
+/* Um Pokémon: abrir e fechar os formatos das gerações 1 e 2 (56 bytes, sem cifra: pkmgb.h), 3 (80 bytes), 4 e 5 (136) e 6/7 (232) e converter de uma para a outra, com as regras do Pal Park (3 para 4), do Poké
  * Transfer (4 para 5) e do Poké Transporter (5 para 6 ou 7). Fontes e o que foi conferido nos jogos: docs/levantamento-conexao-3ds-2026-12-24.md, seções 3.1, 3.4 e 3.6.
+ *
+ * Entre as gerações 1 e 2 valem as regras da Time Capsule (seção 3.7).
  *
  * "Em claro" = decifrado e com as partes na ordem. No de GBA o cabeçalho tem 32 bytes e as quatro partes de 12 vêm a seguir (crescimento, golpes, esforço, resto). */
 #include <stddef.h>
@@ -26,13 +28,16 @@ void pkn_mon_empty(PknGroup g, uint8_t *enc);
 /* O que a tela mostra de um Pokémon, de todos os formatos */
 typedef struct {
   int species, form, gender; /* 0 macho, 1 fêmea, 2 sem gênero */
-  int level, item, lang, egg, shiny, nicknamed, ability, nature;
+  int level, item, lang, egg, shiny, nicknamed, ability, nature; /* habilidade e natureza: -1 = a geração não tem */
   char name[40], ot[40];
 } PknMonInfo;
 void pkn_mon_info(const uint8_t *mon, const PknTables *t, PknMonInfo *o); /* mon em claro; t = as tabelas do jogo em que ele está */
 
 typedef struct { int year, month, day; } PknDate; /* a data da chegada, gravada nele como a do encontro */
-/* As duas primeiras conversões; as mesmas convenções da de baixo */
+/* A Time Capsule, nos dois sentidos: quem evolui por troca chega evoluído */
+int pkn_convert_1_to_2(const uint8_t *mon, const PknTables *src, const PknTables *dst, uint8_t *out);
+int pkn_convert_2_to_1(const uint8_t *mon, const PknTables *src, const PknTables *dst, uint8_t *out);
+/* As duas travessias seguintes; as mesmas convenções da de baixo */
 int pkn_convert_3_to_4(const uint8_t mon[PKN_MON3], const PknTables *src, const PknTables *dst, PknDate today, uint8_t out[PKN_MON5]);
 int pkn_convert_4_to_5(const uint8_t mon[PKN_MON5], const PknTables *src, const PknTables *dst, PknDate today, uint8_t out[PKN_MON5]);
 /* Converte (mon e out em claro). `src` são as tabelas do jogo de DS, `dst` as do de 3DS e `to` o treinador que recebe. 0 ok, -1 se algum dado não existe no destino. */

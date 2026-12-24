@@ -1841,6 +1841,33 @@ void run_transfer(const std::string &root, const std::string &synth) {
     ui.espera();
     ui.run(2);
     CHECK(tr.side[0].gi == esm && tr.side[1].gi < 0 && tr.note(1, &kind).find("Platinum") != std::string::npos);
+    // Game Boy: caixas de 20 em lista, nos dois sentidos, com a evolução por troca
+    CHECK(monta_transferencia(app, dir, "lista-gb.txt"));
+    ui.run(3);
+    int red = app.find("Red"), gld = app.find("Gold"), cry = app.find("Crystal");
+    ui.click_on("tr:de");
+    ui.click_on("tr:de:Red");
+    ui.espera();
+    CHECK(tr.side[0].gi == red && tr.side[0].nboxes == 12 && tr.side[0].slots == 20 && tr.side[0].count(0) == 10 && tr.side[0].count(1) == 2 && tr.choices(1).size() == 2 && (tr.side[1].gi == gld || tr.side[1].gi == cry) && tr.ready(1), "destino %d", tr.side[1].gi);
+    CHECK(!tr.cell(0, 20) && !tr.cell(0, 29) && tr.cell(0, 30)->why == PKN_WHY_UNKNOWN && tr.cell(0, 9)->why == PKN_WHY_BAD && tr.cell(0, 3)->why == PKN_WHY_OK);
+    tr.set_box(0, 0);
+    tr.set_box(1, 2);
+    ui.run(2);
+    CHECK(tracked("de:19", nullptr) && !tracked("de:20", nullptr) && tracked("para:79", nullptr) && !tracked("para:80", nullptr));
+    CHECK(tr.changes(3).size() == 2 && tr.changes(3)[0].find("GB 68") != std::string::npos && tr.changes(3)[1].find("ITEM 3") != std::string::npos && tr.changes(1).size() == 1, "%zu e %zu mudanças", tr.changes(3).size(), tr.changes(1).size());
+    ui.arrasta_e_solta("de:3", "para:75");  // numa vaga do meio: ao gravar ele sobe para o começo da lista
+    ui.arrasta_e_solta("de:7", "para:79");
+    CHECK(tr.staged.size() == 2 && tr.staged[0].to_slot == 15 && tr.staged[1].to_slot == 19, "%zu separados", tr.staged.size());
+    ui.click_on("Transferir…");
+    ui.click_on("Transferir agora");
+    ui.espera();
+    CHECK(tr.phase == Transfer::Phase::Done && tr.went.size() == 2 && tr.went[0].species == 68 && tr.went[1].species == 29 && tr.cell(1, 60)->m.species == 68 && tr.cell(1, 61)->m.species == 29 && !tr.cell(1, 75)->st && tr.side[0].count(0) == 8 && !tr.cell(0, 8)->st, "%s", tr.error.c_str());
+    ui.click_on("Transferir mais");
+    ui.click_on("tr:de");  // e a volta: o destino passa a ser um da geração 1
+    ui.click_on(tr.side[1].gi == gld ? "tr:de:Gold" : "tr:de:Crystal");
+    ui.espera();
+    CHECK(tr.ready(0) && tr.ready(1) && tr.side[1].nboxes == 12 && tr.cell(0, 60)->m.species == 68 && tr.cell(0, 60)->why == PKN_WHY_OK && tr.cell(0, 9)->why == PKN_WHY_MAIL && tr.cell(0, 30)->why == PKN_WHY_EGG);
+    CHECK(tr.changes(60).size() == 1 && tr.changes(60)[0].find("ITEM 3") != std::string::npos);
     ui.key(ImGuiKey_1, true);
     CHECK(view.tab == 0);
   }

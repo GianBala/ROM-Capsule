@@ -351,7 +351,7 @@ void View::draw_appbar(float W, float h) {
   hline(dl, wp.x, wp.x + W, wp.y + h - S(1), t.line);
   float tx = draw_tabs(S(14), S(10));
   if (tab == 1) {
-    const char *sub = T("De um jogo para outro mais novo, com os dois fechados", "From one game to a newer one, with both closed");
+    const char *sub = T("De um jogo para outro, com os dois fechados", "From one game to another, with both closed");
     dl->AddText(g_font, F(13), ImVec2(wp.x + W - S(14) - S(38) * 2 - S(24) - text_w(g_font, 13, sub), wp.y + S(30) - F(13) * 0.57f), t.faint, sub);
   } else draw_search(tx + S(14), std::min(S(420), W - tx - S(14) * 2 - S(36) * 2 - S(10) * 3));
   ImGui::SetCursorPos(ImVec2(W - S(14) - S(36) * 2 - S(10), S(10)));

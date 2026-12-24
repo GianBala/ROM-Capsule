@@ -17,7 +17,7 @@ ImTextureID Textures::pixels(const std::string &key, int *w, int *h, const std::
   auto it = px.find(key);
   if (it == px.end()) {
     Px p;
-    static uint8_t rgba[64 * 32 * 4];
+    static uint8_t rgba[64 * 56 * 4];  // PKN_ICON_W x PKN_ICON_H
     if (make(rgba, &p.w, &p.h) && (p.t = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, p.w, p.h))) {
       SDL_UpdateTexture(p.t, nullptr, rgba, p.w * 4);
       SDL_SetTextureBlendMode(p.t, SDL_BLENDMODE_BLEND);

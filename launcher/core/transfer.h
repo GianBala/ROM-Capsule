@@ -1,6 +1,6 @@
 #pragma once
 /* Transferência de Pokémon entre dois jogos, com os dois fechados. Cada CAMINHO (PknRoute) diz de que geração para qual, quem pode ir, o que o destino precisa ter e como converter;
- * o resto (abrir os lados, a lista do que vai, a gravação segura) é igual em todos. Os caminhos: geração 3 para 4 (Pal Park), 4 para 5 (Poké Transfer) e 5 para 6 e 7 (Poké Transporter).
+ * o resto (abrir os lados, a lista do que vai, a gravação segura) é igual em todos. Os caminhos: gerações 1 e 2, nos dois sentidos (Time Capsule), 3 para 4 (Pal Park), 4 para 5 (Poké Transfer) e 5 para 6 e 7 (Poké Transporter).
  *
  * A gravação (pkn_transfer_commit) nunca perde um Pokémon: com os dois perfis travados, copia os dois saves, grava o do destino, relê do disco e confere cada Pokémon, e só então o
  * tira da origem. Uma queda no meio pode deixar uma cópia nos dois jogos, nunca em nenhum. */
@@ -34,12 +34,13 @@ typedef enum {
   PKN_WHY_NO_NATIONAL, /* nem a Pokédex Nacional, que o Pal Park e o Poké Transfer exigem */
   PKN_WHY_MOVE,       /* sabe um golpe de HM */
   PKN_WHY_ITEM,       /* segura um item que não existe na geração seguinte */
+  PKN_WHY_MAIL,       /* segura uma carta */
   PKN_WHY_PICHU       /* o de orelha espetada não sai do HeartGold e do SoulSilver */
 } PknWhy;
 
 typedef struct PknRoute {
   int from_gen; unsigned to_gens;                                                    /* to_gens: bit N = geração N */
-  int item_back;                                                                     /* o item que ele segura volta para a mochila de origem; senão, vai convertido */
+  int item_back;                                                                     /* o item que ele segura volta para a mochila de origem; senão, vai com ele, convertido */
   PknWhy (*ready)(const PknSide *to);                                                /* o que o destino precisa ter alcançado: uma regra por caminho, fácil de mudar */
   PknWhy (*allowed)(const PknSide *from, const PknSide *to, const uint8_t *mon);     /* quem pode ir (mon em claro) */
   int (*convert)(const PknSide *from, const PknSide *to, const uint8_t *mon, uint8_t *out);

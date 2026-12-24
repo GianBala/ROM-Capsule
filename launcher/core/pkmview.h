@@ -1,5 +1,5 @@
 #pragma once
-/* O que a tela da transferência mostra e que vem da ROM do usuário, na hora: o ícone de cada Pokémon como aparece na caixa do jogo e os nomes de espécies, itens, habilidades e
+/* O que a tela da transferência mostra e que vem da ROM do usuário, na hora: o ícone de cada Pokémon como aparece na caixa do jogo (no Game Boy, que não tem ícone por espécie, o desenho de frente) e os nomes de espécies, itens, habilidades e
  * naturezas (no idioma da ROM de GBA ou DS; em inglês no 3DS). Nada disso é gravado em disco. Onde cada coisa fica: docs/levantamento-conexao-3ds-2026-12-24.md, seções 3.4 e 3.6. */
 #include "pkmconv.h"
 #include "pkmrom.h"
@@ -14,6 +14,7 @@ typedef struct {
   uint16_t internal[387];            /* GBA: os ícones estão pelo número interno */
   uint16_t (*icon)[2];               /* 3DS: o arquivo do macho e o da fêmea */
   uint16_t *form; uint16_t form_first[1024]; uint8_t form_count[1024]; /* 3DS: o arquivo de cada forma; DS: a posição entre os ícones das formas */
+  uint32_t gb[4];                    /* Game Boy: onde começam na ROM os endereços dos desenhos, as cores, os endereços do Unown e o ovo */
   char (*txt[PKN_TXTS])[PKN_TXT_MAX]; int ntxt[PKN_TXTS];
 } PknView;
 
@@ -22,6 +23,6 @@ void pkn_view_free(PknView *v);
 const char *pkn_view_text(const PknView *v, int kind, int i); /* "" se não existe */
 
 #define PKN_ICON_W 64
-#define PKN_ICON_H 32
-/* Desenha o ícone em RGBA de w x h (32 x 32 no GBA e no DS, 40 x 30 no 3DS), sem espaço entre as linhas. 0 ok, -1 se não há ícone. */
+#define PKN_ICON_H 56
+/* Desenha o ícone em RGBA de w x h (56 x 56 no Game Boy, 32 x 32 no GBA e no DS, 40 x 30 no 3DS), sem espaço entre as linhas. 0 ok, -1 se não há ícone. */
 int pkn_view_icon(const PknView *v, const PknMonInfo *m, uint8_t rgba[PKN_ICON_W * PKN_ICON_H * 4], int *w, int *h);

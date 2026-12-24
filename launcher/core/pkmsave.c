@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "pkmgb.h"
 #include "pkmold.h"
 #include "pkmsign.h"
 #include "plat.h"
@@ -10,6 +11,8 @@
 static uint16_t r16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
 static uint32_t r32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 static void w16(uint8_t *p, unsigned v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
+
+#define GB(s) ((s)->slot_size == PKN_MONGB)
 
 /* ---- somas: CRC-16 do polinômio 0x1021 (DS e geração 6) e 0x8005 refletido, com a saída invertida (geração 7) */
 uint16_t pkn_crc_ccitt(const uint8_t *d, size_t n) {
@@ -120,8 +123,8 @@ static PknSaveStatus abre3(PknSave *s) {
 
 PknSaveStatus pkn_save_parse(uint8_t *file, size_t n, PknGroup g, PknSave *s) {
   memset(s, 0, sizeof *s);
-  s->group = g; s->file = file; s->file_n = n;
-  PknSaveStatus r = g == PKN_G_NONE ? PKN_SV_DAMAGED : pkn_group_gen(g) == 3 ? pkn_parse_gen3(s) : pkn_group_gen(g) == 4 ? pkn_parse_gen4(s) : pkn_group_gen(g) == 5 ? abre5(s) : abre3(s);
+  s->group = g; s->file = file; s->file_n = n; s->slots = PKN_BOX_SLOTS;
+  PknSaveStatus r = g == PKN_G_NONE ? PKN_SV_DAMAGED : pkn_group_gen(g) < 3 ? pkn_parse_gb(s) : pkn_group_gen(g) == 3 ? pkn_parse_gen3(s) : pkn_group_gen(g) == 4 ? pkn_parse_gen4(s) : pkn_group_gen(g) == 5 ? abre5(s) : abre3(s);
   if (r != PKN_SV_OK) pkn_save_free(s);
   return r;
 }
@@ -150,7 +153,7 @@ int pkn_save_copy(const PknSave *s, PknSave *c) {
 }
 
 uint8_t *pkn_save_slot(const PknSave *s, int box, int slot) {
-  if (!s->m || box < 0 || box >= s->boxes || slot < 0 || slot >= PKN_BOX_SLOTS) return NULL;
+  if (!s->m || box < 0 || box >= s->boxes || slot < 0 || slot >= s->slots) return NULL;
   return s->m + s->box_off + (size_t)box * s->box_step + (size_t)(slot * s->slot_size);
 }
 
@@ -173,7 +176,8 @@ int pkn_utf16_to_utf8(const uint8_t *p, int max, char *out, size_t n) {
 void pkn_save_box_name(const PknSave *s, int box, char *out, size_t n) {
   if (n) *out = 0;
   if (!s->m || box < 0 || box >= s->boxes) return;
-  if (s->gen) pkn_old_box_name(s, box, out, n);
+  if (GB(s)) pkn_gb_box_name(s, box, out, n);
+  else if (s->gen) pkn_old_box_name(s, box, out, n);
   else if (s->slot_size == 136) pkn_utf16_to_utf8(s->m + 4 + 40 * box, 20, out, n);
   else pkn_utf16_to_utf8(s->m + F3[s->group].names + 34 * box, 17, out, n);
 }
@@ -181,11 +185,13 @@ void pkn_save_box_name(const PknSave *s, int box, char *out, size_t n) {
 void pkn_save_trainer(const PknSave *s, char *out, size_t n) {
   if (n) *out = 0;
   if (!s->m) return;
-  if (s->gen) pkn_old_trainer(s, out, n);
+  if (GB(s)) pkn_gb_trainer(s, out, n);
+  else if (s->gen) pkn_old_trainer(s, out, n);
   else if (s->slot_size == 136) pkn_utf16_to_utf8(s->m + 0x19404, 8, out, n);
   else pkn_utf16_to_utf8(s->m + F3[s->group].trainer + (pkn_group_gen(s->group) == 6 ? 0x48 : 0x38), 12, out, n);
 }
 int pkn_save_has_dex(const PknSave *s) { /* o botão da Pokédex no menu do jogo: é o que ele mesmo consulta */
+  if (GB(s)) return pkn_gb_has_dex(s);
   if (s->slot_size != 232) return 1;
   return r32(s->m + F3[s->group].menu) >> F3[s->group].menu_bit & 1;
 }
@@ -213,6 +219,7 @@ int pkn_save_bag_add(PknSave *s, const PknTables *t, int item, int add) {
 }
 
 int pkn_save_seal(PknSave *s, const PknTables *t) {
+  if (GB(s)) { pkn_seal_gb(s); return 0; }
   if (s->gen) { (pkn_group_gen(s->group) == 3 ? pkn_seal_gen3 : pkn_seal_gen4)(s); return 0; }
   if (s->slot_size == 136) {
     Fmt5 f = fmt5(s->group);
@@ -247,6 +254,7 @@ static void liga(uint8_t *l, int bit) { l[bit >> 3] |= (uint8_t)(1 << (bit & 7))
 static int ligado(const uint8_t *l, int bit) { return l[bit >> 3] >> (bit & 7) & 1; }
 void pkn_save_dex_register(PknSave *s, const PknTables *t, const uint8_t *u) {
   static const int8_t LANG[9] = {-1, 0, 1, 2, 3, 4, -1, 5, 6}; /* a ordem dos bits de idioma */
+  if (GB(s)) { pkn_gb_dex(s, t->national[u[1]]); return; }
   if (s->slot_size != 232) { if (pkn_group_gen(s->group) == 4) pkn_dex_gen4(s, t, u); else if (pkn_group_gen(s->group) == 5) pkn_dex_gen5(s, t, u); return; }
   const Fmt3 *f = &F3[s->group];
   uint8_t *d = s->m + f->dex, *seen = d + f->dex_seen; /* oito listas: vistos ♂, ♀, brilhantes ♂ e ♀; exibidos nas mesmas quatro */

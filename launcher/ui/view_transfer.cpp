@@ -68,7 +68,7 @@ void View::sprite(ImDrawList *dl, int k, const PknMonInfo &m, ImVec2 c, int mult
   const TrSide &s = tr.side[k];
   if (!s.rom || !s.rom->ok) return;
   char key[96];
-  snprintf(key, sizeof key, "pkm:%d:%d:%d:%d:%d", (int)s.rom->view.group, m.species, m.egg ? 0 : m.form, m.egg ? 0 : m.gender == 1, m.egg);
+  snprintf(key, sizeof key, "pkm:%d:%d:%d:%d:%d:%d", (int)s.rom->view.group, m.species, m.egg ? 0 : m.form, m.egg ? 0 : m.gender == 1, m.egg, m.shiny && pkn_group_gen(s.rom->view.group) == 2);
   int w = 0, h = 0;
   ImTextureID id = tex.pixels(key, &w, &h, [&](uint8_t *rgba, int *iw, int *ih) { return pkn_view_icon(&s.rom->view, &m, rgba, iw, ih) == 0; });
   float dens = std::max(1.0f, ImGui::GetIO().DisplayFramebufferScale.x), px = (float)mult / dens;
@@ -79,9 +79,10 @@ void View::sprite(ImDrawList *dl, int k, const PknMonInfo &m, ImVec2 c, int mult
   ImVec2 a(floorf((c.x - (float)w * px * 0.5f) * dens) / dens, floorf((c.y - (float)h * px * 0.5f) * dens) / dens);
   dl->AddImage(ImTextureRef(id), a, ImVec2(a.x + (float)w * px, a.y + (float)h * px), ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, (int)(255 * alpha)));
 }
-static int sprite_mult(float cw, float ch) {  // o maior aumento em que o desenho (uns 27 x 30 pontos, fora a borda vazia) cabe na vaga
+static int sprite_mult(const TrSide &s, float cw, float ch) {  // o maior aumento em que o desenho cabe na vaga: uns 27 x 30 pontos, fora a borda vazia, e 56 x 56 no Game Boy
   float dens = std::max(1.0f, ImGui::GetIO().DisplayFramebufferScale.x);
-  return std::max(1, (int)floorf(std::min(cw * dens / 27.0f, ch * dens / 30.0f)));
+  bool gb = s.slots < PKN_BOX_SLOTS;
+  return std::max(1, (int)floorf(std::min(cw * dens / (gb ? 56.0f : 27.0f), ch * dens / (gb ? 56.0f : 30.0f))));
 }
 
 // ---------------------------------------------------------------- um lado
@@ -200,7 +201,7 @@ void View::tr_side(int k, float x, float y, float w, float h) {
     char l1[120], l2[120];
     int n = s.count(s.box);
     for (auto &m : tr.staged) n += k ? m.to_box == s.box : -(m.from_box == s.box);
-    snprintf(l2, sizeof l2, T("Caixa %d de %d · %d de 30", "Box %d of %d · %d of 30"), s.box + 1, s.nboxes, n);
+    snprintf(l2, sizeof l2, T("Caixa %d de %d · %d de %d", "Box %d of %d · %d of %d"), s.box + 1, s.nboxes, n, s.slots);
     snprintf(l1, sizeof l1, "%s", s.names[(size_t)s.box].c_str());
     float cx = (a.x + b.x) * 0.5f, maxw = w - S(110);
     if (*l1) {
@@ -208,10 +209,11 @@ void View::tr_side(int k, float x, float y, float w, float h) {
       text_at(dl, g_bold, 14, cx - text_w(g_bold, 14, e.c_str()) * 0.5f, a.y + head * 0.5f - S(10), t.fg, e.c_str());
       text_at(dl, g_font, 13, cx - text_w(g_font, 13, l2) * 0.5f, a.y + head * 0.5f + S(11), t.faint, l2);
     } else text_at(dl, g_bold, 14, cx - text_w(g_bold, 14, l2) * 0.5f, a.y + head * 0.5f, t.fg, l2);
-    float pad = S(9), gap = S(5), cw = (w - 2 * pad - 5 * gap) / 6, chh = std::min((b.y - a.y - head - 2 * pad - 4 * gap) / 5, cw * 1.12f);
-    int mult = sprite_mult(cw, chh);
-    for (int i = 0; i < PKN_BOX_SLOTS && ok; i++) {
-      ImVec2 p(a.x + pad + (float)(i % 6) * (cw + gap), a.y + head + pad + (float)(i / 6) * (chh + gap));
+    int cols = s.slots == 20 ? 5 : 6, rows = s.slots / cols;
+    float pad = S(9), gap = S(5), cw = (w - 2 * pad - (float)(cols - 1) * gap) / (float)cols, chh = std::min((b.y - a.y - head - 2 * pad - (float)(rows - 1) * gap) / (float)rows, cw * 1.12f);
+    int mult = sprite_mult(s, cw, chh);
+    for (int i = 0; i < s.slots && ok; i++) {
+      ImVec2 p(a.x + pad + (float)(i % cols) * (cw + gap), a.y + head + pad + (float)(i / cols) * (chh + gap));
       tr_slot(k, s.box * PKN_BOX_SLOTS + i, p, ImVec2(p.x + cw, p.y + chh), mult);
       ok = tr.ready(k);
     }
@@ -289,7 +291,7 @@ void View::tr_middle(float x, float y, float w, float h) {
     float W = ImGui::GetContentRegionAvail().x;
     ImVec2 o = ImGui::GetCursorScreenPos();
     float box = S(66);
-    sprite(dl, fs, *m, ImVec2(o.x + box * 0.5f, o.y + S(29)), sprite_mult(box, S(62)), 1);
+    sprite(dl, fs, *m, ImVec2(o.x + box * 0.5f, o.y + S(29)), sprite_mult(tr.side[fs], box, S(62)), 1);
     float nx = o.x + box + S(8), nw = W - box - S(8);
     const char *sp = tr.species(fs, *m);
     float px = 18;
@@ -302,7 +304,7 @@ void View::tr_middle(float x, float y, float w, float h) {
     ImGui::Dummy(ImVec2(W, S(62)));
     if (!m->egg) {
       const char *rot[5] = {T("Apelido", "Nickname"), T("Natureza", "Nature"), T("Habilidade", "Ability"), T("Item", "Item"), T("Treinador", "Trainer")};
-      std::string val[5] = {m->nicknamed ? m->name : "", tr.text(fs, PKN_TXT_NATURE, m->nature), tr.text(fs, PKN_TXT_ABILITY, m->ability), m->item ? tr.text(fs, PKN_TXT_ITEM, m->item) : T("nenhum", "none"), m->ot};
+      std::string val[5] = {m->nicknamed ? m->name : "", tr.text(fs, PKN_TXT_NATURE, m->nature), tr.text(fs, PKN_TXT_ABILITY, m->ability), tr.side[fs].rom && pkn_group_gen(tr.side[fs].rom->view.group) == 1 ? "" : m->item ? tr.text(fs, PKN_TXT_ITEM, m->item) : T("nenhum", "none"), m->ot};
       float lw = 0;
       for (auto r : rot) lw = std::max(lw, text_w(g_font, 13, r));
       lw += S(10);
@@ -365,8 +367,9 @@ void View::draw_transfer(float W, float H) {
   if (drag_k >= 0) {  // quem está na mão, junto do mouse
     ImDrawList *fd = ImGui::GetForegroundDrawList();
     ImVec2 mp = ImGui::GetIO().MousePos;
-    int fs, n = drag_k == Transfer::FROM ? (int)tr.sel.size() : 1, mult = sprite_mult(S(70), S(66));
+    int fs, n = drag_k == Transfer::FROM ? (int)tr.sel.size() : 1;
     if (const PknMonInfo *m = tr.info(drag_k, drag_pos, &fs)) {
+      int mult = sprite_mult(tr.side[fs], S(70), S(66));
       if (n > 1) sprite(fd, fs, *m, ImVec2(mp.x + S(7), mp.y - S(5)), mult, 0.45f);
       sprite(fd, fs, *m, mp, mult, 0.95f);
     }
@@ -456,14 +459,14 @@ void View::tr_modal() {
     else snprintf(h, sizeof h, T("Transferir %d Pokémon do %s para o %s?", "Transfer %d Pokémon from %s to %s?"), n, na.c_str(), nb.c_str());
     modal_head(h);
     // quem vai (ou foi): o ícone e o nome, em linhas; uma lista longa rola
-    float W = ImGui::GetContentRegionAvail().x, ih = S(44), gp = S(8);
+    float W = ImGui::GetContentRegionAvail().x, gp = S(8), sw = tr.side[done].slots < PKN_BOX_SLOTS ? S(60) : S(44), ih = sw;  // sw: a largura do desenho, maior no Game Boy
     auto cada = [&](auto &&f) {
       float cx = 0, cy = 0;
       for (int i = 0; i < n; i++) {
         const PknMonInfo *m = done ? &tr.went[(size_t)i] : &tr.cell(0, tr.staged[(size_t)i].from_box * PKN_BOX_SLOTS + tr.staged[(size_t)i].from_slot)->m;
         int k = done ? 1 : 0;
         std::string nm = tr.species(k, *m);
-        float w = S(6 + 44 + 6 + 12) + text_w(g_font, 14, nm.c_str());
+        float w = S(6 + 6 + 12) + sw + text_w(g_font, 14, nm.c_str());
         if (cx > 0 && cx + w > W - S(14)) { cx = 0; cy += ih + gp; }
         f(cx, cy, w, k, *m, nm);
         cx += w + gp;
@@ -478,8 +481,8 @@ void View::tr_modal() {
     cada([&](float x, float y, float w, int k, const PknMonInfo &m, const std::string &nm) {
       ImVec2 q(p.x + x, p.y + y);
       dl->AddRectFilled(q, ImVec2(q.x + w, q.y + ih), t.inset, S(9));
-      sprite(dl, k, m, ImVec2(q.x + S(28), q.y + ih * 0.5f), sprite_mult(S(44), ih), 1);
-      text_at(dl, g_font, 14, q.x + S(56), q.y + ih * 0.5f, t.fg, nm.c_str());
+      sprite(dl, k, m, ImVec2(q.x + S(6) + sw * 0.5f, q.y + ih * 0.5f), sprite_mult(tr.side[k], sw, ih), 1);
+      text_at(dl, g_font, 14, q.x + S(12) + sw, q.y + ih * 0.5f, t.fg, nm.c_str());
     });
     ImGui::Dummy(ImVec2(W - S(14), tot));
     ImGui::EndChild();
@@ -492,8 +495,9 @@ void View::tr_modal() {
       bullet(1, s);
       bullet(1, T("Os dois saves de antes ficaram guardados ao lado dos novos, com a data no nome e o final .bak.", "Both previous saves were kept next to the new ones, with the date in the name and ending in .bak."));
     } else {
-      snprintf(s, sizeof s, T("É só de ida: do %s não dá para voltar ao %s.", "It's one way: from %s there is no going back to %s."), nb.c_str(), na.c_str());
-      bullet(2, s);
+      bool volta = tr.ready(0) && tr.ready(1) && pkn_route(tr.side[1].s.tab->group, tr.side[0].s.tab->group);
+      if (!volta) snprintf(s, sizeof s, T("É só de ida: do %s não dá para voltar ao %s.", "It's one way: from %s there is no going back to %s."), nb.c_str(), na.c_str());
+      if (!volta) bullet(2, s);
       std::vector<std::string> it = tr.items_back();
       if (!tr.items_kept().empty()) bullet(1, n == 1 ? T("O item que ele segura vai junto.", "The item it holds goes along.") : T("Os itens que eles seguram vão junto.", "The items they hold go along."));
       if (!it.empty()) {

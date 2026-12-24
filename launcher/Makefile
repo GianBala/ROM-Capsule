@@ -10,7 +10,7 @@ EXE    := $(if $(IS_WIN),.exe,)
 WINLIB := $(if $(IS_WIN),-lshell32 -lole32 -luuid,)
 PYTHON ?= python3
 # packfmt.c (leitor do trailer) e packrun.c (o que o motor do jogo faz com a ROM embutida) são de common/src: os motores usam os mesmos arquivos
-CORE   := core/hash.c core/plat.c core/pack.c core/romid.c core/stubs.c core/lang.c core/assets.c core/pathcheck.c core/paths.c core/saves.c core/state.c core/spawn.c core/shortcut_win.c core/shortcut_linux.c core/pkmrom.c core/pkmold.c core/pkmsign.c core/pkmsave.c core/pkmconv.c core/pkmview.c core/transfer.c ../common/src/packfmt.c ../common/src/packrun.c
+CORE   := core/hash.c core/plat.c core/pack.c core/romid.c core/stubs.c core/lang.c core/assets.c core/pathcheck.c core/paths.c core/saves.c core/state.c core/spawn.c core/shortcut_win.c core/shortcut_linux.c core/pkmrom.c core/pkmold.c core/pkmgb.c core/pkmsign.c core/pkmsave.c core/pkmconv.c core/pkmview.c core/transfer.c ../common/src/packfmt.c ../common/src/packrun.c
 HDR    := $(wildcard core/*.h) ../common/src/packfmt.h ../common/src/packrun.h
 # o decodificador zstd é de terceiros: compilado à parte e sem os avisos do nosso -Wall
 ZSTD   := $(B)/zstddeclib.o
@@ -32,10 +32,10 @@ $(B)/core_test$(EXE): tests/core_test.c $(CORE) $(CATALOG) $(ZSTD) $(HDR)
 	$(CC) $(CFLAGS) tests/core_test.c $(CORE) $(CATALOG) $(ZSTD) -o $@ $(WINLIB)
 
 # a transferência de Pokémon, com ROMs e saves sintéticos
-$(B)/pkm_test$(EXE): tests/pkm_test.c tests/pkm_key.h tests/pkm_old.h $(CORE) $(CATALOG) $(ZSTD) $(HDR)
+$(B)/pkm_test$(EXE): tests/pkm_test.c tests/pkm_key.h tests/pkm_old.h tests/pkm_gb.h $(CORE) $(CATALOG) $(ZSTD) $(HDR)
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) tests/pkm_test.c $(CORE) $(CATALOG) $(ZSTD) -o $@ $(WINLIB)
-$(B)/pkm_test_san: tests/pkm_test.c tests/pkm_key.h tests/pkm_old.h $(CORE) $(CATALOG) $(ZSTD) $(HDR)
+$(B)/pkm_test_san: tests/pkm_test.c tests/pkm_key.h tests/pkm_old.h tests/pkm_gb.h $(CORE) $(CATALOG) $(ZSTD) $(HDR)
 	@mkdir -p $(B)
 	$(CC) $(SAN) tests/pkm_test.c $(CORE) $(CATALOG) $(ZSTD) -o $@ $(WINLIB)
 

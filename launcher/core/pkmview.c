@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "lang.h"
+#include "pkmgb.h"
 #include "pkmold.h"
 
 #define PKN_FLIM_X 12 /* na geração 7 o quadro é maior que o ícone: medido em todos os ícones dos quatro jogos, ele ocupa 40 x 30 a partir daqui */
@@ -169,6 +170,10 @@ int pkn_view_load(PknRom *r, const PknTables *t, PknView *v, char *err, size_t e
   PknPack p = {0}; PknBuf code = {0};
   memset(v, 0, sizeof *v);
   v->group = pkn_rom_group(r); v->nspecies = t->max_species;
+  if (pkn_group_gen(v->group) < 3) {
+    if (pkn_gb_view_load(r, t, v)) goto ruim;
+    return 0;
+  }
   if (pkn_group_gen(v->group) == 3) {
     if (pkn_rom_code(r, &code) || carrega3(v, t, &code)) goto ruim;
     pkn_buf_free(&code);
@@ -256,5 +261,5 @@ int pkn_view_icon(const PknView *v, const PknMonInfo *m, uint8_t rgba[PKN_ICON_W
   if (m->species < 1 || m->species > v->nspecies || m->form < 0) return -1;
   memset(rgba, 0, PKN_ICON_W * PKN_ICON_H * 4);
   int g = pkn_group_gen(v->group);
-  return (g == 3 ? icone_3 : g == 4 ? icone_4 : g == 5 ? icone_ds : icone_3ds)(v, m, rgba, w, h);
+  return (g < 3 ? pkn_gb_view_icon : g == 3 ? icone_3 : g == 4 ? icone_4 : g == 5 ? icone_ds : icone_3ds)(v, m, rgba, w, h);
 }

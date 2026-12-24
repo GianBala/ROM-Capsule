@@ -6,6 +6,7 @@
 
 #include "lang.h"
 #include "pack.h"
+#include "pkmgb.h"
 #include "pkmold.h"
 #include "plat.h"
 
@@ -28,9 +29,10 @@ struct PknRom {
   uint8_t *dirs, *files; uint32_t dirs_n, files_n;
 };
 
-int pkn_group_gen(PknGroup g) { return g == PKN_G_NONE ? 0 : g <= PKN_G_FRLG ? 3 : g <= PKN_G_HGSS ? 4 : g <= PKN_G_B2W2 ? 5 : g <= PKN_G_ORAS ? 6 : 7; }
+int pkn_group_gen(PknGroup g) { return g == PKN_G_NONE ? 0 : g >= PKN_G_RB ? (g <= PKN_G_Y ? 1 : 2) : g <= PKN_G_FRLG ? 3 : g <= PKN_G_HGSS ? 4 : g <= PKN_G_B2W2 ? 5 : g <= PKN_G_ORAS ? 6 : 7; }
 PknGroup pkn_group_of_game(const char *id) {
   static const struct { const char *id; PknGroup g; } T[] = {
+    {"pokemon-red", PKN_G_RB}, {"pokemon-blue", PKN_G_RB}, {"pokemon-yellow", PKN_G_Y}, {"pokemon-gold", PKN_G_GS}, {"pokemon-silver", PKN_G_GS}, {"pokemon-crystal", PKN_G_C},
     {"pokemon-ruby", PKN_G_RS}, {"pokemon-sapphire", PKN_G_RS}, {"pokemon-emerald", PKN_G_E}, {"pokemon-firered", PKN_G_FRLG}, {"pokemon-leafgreen", PKN_G_FRLG},
     {"pokemon-diamond", PKN_G_DP}, {"pokemon-pearl", PKN_G_DP}, {"pokemon-platinum", PKN_G_PT}, {"pokemon-heartgold", PKN_G_HGSS}, {"pokemon-soulsilver", PKN_G_HGSS},
     {"pokemon-black", PKN_G_BW}, {"pokemon-white", PKN_G_BW}, {"pokemon-black2", PKN_G_B2W2}, {"pokemon-white2", PKN_G_B2W2}, {"pokemon-x", PKN_G_XY}, {"pokemon-y", PKN_G_XY},
@@ -218,7 +220,7 @@ static int n3ds_file(PknRom *r, const char *path, uint64_t *off, uint64_t *size)
 int pkn_rom_file(PknRom *r, const char *path, PknBuf *out) {
   uint64_t o = 0, z = 0;
   out->d = NULL; out->n = 0;
-  if (pkn_group_gen(r->group) == 3 || (pkn_group_gen(r->group) <= 5 ? nds_file : n3ds_file)(r, path, &o, &z)) return -1;
+  if (pkn_group_gen(r->group) <= 3 || (pkn_group_gen(r->group) <= 5 ? nds_file : n3ds_file)(r, path, &o, &z)) return -1;
   if (!(out->d = rd_new(r, o, z))) return -1;
   out->n = (size_t)z;
   return 0;
@@ -236,7 +238,7 @@ int pkn_rom_pack(PknRom *r, const char *path, PknPack *out) {
 int pkn_rom_code(PknRom *r, PknBuf *out) {
   uint8_t h[0x200]; uint64_t off = 0, n = 0; int packed = r->code_packed;
   out->d = NULL; out->n = 0;
-  if (pkn_group_gen(r->group) == 3) { off = 0; n = r->size; packed = 0; }
+  if (pkn_group_gen(r->group) <= 3) { off = 0; n = r->size; packed = 0; }
   else if (pkn_group_gen(r->group) <= 5) {
     if (rd(r, 0, h, 0x40)) return -1;
     off = r32(h + 0x20); n = r32(h + 0x2C); packed = 1;
@@ -296,6 +298,13 @@ static int open_gba(PknRom *r, const uint8_t *h) {
   for (size_t i = 0; i < sizeof T / sizeof *T; i++) if (!memcmp(r->code, T[i].c, 3)) r->group = T[i].g;
   return r->group ? 0 : -1;
 }
+static int open_gb(PknRom *r, const uint8_t *h) { /* o cartucho em japonês tem outras tabelas e outro save */
+  static const struct { const char *c; PknGroup g; } T[] = {{"POKEMON RED", PKN_G_RB}, {"POKEMON BLUE", PKN_G_RB}, {"POKEMON YELLOW", PKN_G_Y}, {"POKEMON_GLD", PKN_G_GS}, {"POKEMON_SLV", PKN_G_GS}, {"PM_CRYSTAL", PKN_G_C}};
+  if (h[0x104] != 0xCE || h[0x105] != 0xED || !h[0x14A]) return -1;
+  memcpy(r->code, h + 0x134, 15);
+  for (size_t i = 0; i < sizeof T / sizeof *T; i++) if (!strncmp(r->code, T[i].c, strlen(T[i].c))) r->group = T[i].g;
+  return r->group ? 0 : -1;
+}
 static int open_3ds(PknRom *r, const uint8_t *ncsd) {
   static const struct { char c[4]; PknGroup g; } T[] = {{"EKJ", PKN_G_XY}, {"EK2", PKN_G_XY}, {"ECR", PKN_G_ORAS}, {"ECL", PKN_G_ORAS}, {"BND", PKN_G_SM}, {"BNE", PKN_G_SM}, {"A2A", PKN_G_USUM}, {"A2B", PKN_G_USUM}};
   uint64_t p = (uint64_t)r32(ncsd + 0x120) * 0x200;
@@ -331,7 +340,7 @@ PknRom *pkn_rom_open(const char *path, char *err, size_t errn) {
   if (pkn_file_size(path, &r->size) || !(r->f = pkn_fopen(path, "rb"))) { snprintf(err, errn, PKN_T("Não consegui abrir a ROM do jogo: %s", "Could not open the game ROM: %s"), path); goto fim; }
   PknPackInfo in;
   if (pkn_trailer_read(r->f, r->size, &in, e, sizeof e) == PKN_TRAILER_OK) { r->base = in.rom_offset; r->size = in.rom_size; }
-  if (rd(r, 0, h, sizeof h) || (memcmp(h + 0x100, "NCSD", 4) ? open_gba(r, h) && open_nds(r) : open_3ds(r, h))) {
+  if (rd(r, 0, h, sizeof h) || (memcmp(h + 0x100, "NCSD", 4) ? open_gb(r, h) && open_gba(r, h) && open_nds(r) : open_3ds(r, h))) {
     snprintf(err, errn, PKN_T("A ROM não é de um jogo que a transferência conhece, ou está danificada: %s", "The ROM is not from a game that transfers support, or it is damaged: %s"), path);
     goto fim;
   }
@@ -441,7 +450,7 @@ int pkn_tables_load(PknRom *r, PknTables *t, char *err, size_t errn) {
   memset(t, 0, sizeof *t);
   t->group = r->group;
   int g5 = pkn_group_gen(r->group) == 5;
-  if (pkn_group_gen(r->group) < 5) { if ((pkn_group_gen(r->group) == 3 ? pkn_tables_gen3 : pkn_tables_gen4)(r, t)) goto ruim; return 0; }
+  if (pkn_group_gen(r->group) < 5) { if ((pkn_group_gen(r->group) < 3 ? pkn_tables_gb : pkn_group_gen(r->group) == 3 ? pkn_tables_gen3 : pkn_tables_gen4)(r, t)) goto ruim; return 0; }
   t->per_size = CFG[r->group].per_size;
   t->max_species = g5 ? 649 : r->group <= PKN_G_ORAS ? 721 : r->group == PKN_G_SM ? 802 : 807;
   if (pkn_rom_pack(r, CFG[r->group].per, &p) || p.count < 2) goto ruim;
@@ -496,10 +505,10 @@ void pkn_tables_free(PknTables *t) {
 }
 const uint8_t *pkn_personal(const PknTables *t, int sp, int f) {
   if (sp < 1 || sp > t->max_species) return NULL;
-  if (t->national) return t->personal + t->internal[sp] * t->per_size; /* geração 3 */
+  if (t->national && t->per_size == 28 && pkn_group_gen(t->group) == 3) return t->personal + t->internal[sp] * t->per_size; /* na geração 3 as linhas seguem o número interno */
   if (sp >= t->nper) return NULL;
   const uint8_t *p = t->personal + sp * t->per_size;
-  if (t->per_size < 0x22) return p;
+  if (t->per_size < 0x22) return p; /* gerações 1 e 2: sem formas */
   int i = r16(p + 0x1C);
   if (f && i && f < p[0x20] && i + f - 1 < t->nper) return t->personal + (i + f - 1) * t->per_size;
   return p;

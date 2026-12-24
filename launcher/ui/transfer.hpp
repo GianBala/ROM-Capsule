@@ -24,12 +24,12 @@ struct TrCell {
   PknWhy why = PKN_WHY_OK;  // na origem: por que não pode ir (o que falta no destino vale para todos e não entra aqui)
 };
 struct TrSide {
-  int gi = -1, profile = 1, box = 0, nboxes = 0;
+  int gi = -1, profile = 1, box = 0, nboxes = 0, slots = PKN_BOX_SLOTS;  // slots: as vagas de cada caixa (20 no Game Boy)
   std::shared_ptr<TrRom> rom;
   PknSide s{};
   bool loaded = false;  // `s` foi lido (com qualquer resultado)
   PknProfileInfo seen{};
-  std::vector<TrCell> cells;  // caixa * 30 + vaga
+  std::vector<TrCell> cells;  // caixa * 30 + vaga, em todos os jogos; st -2 = o jogo não tem esta vaga
   std::vector<std::string> names;
   int count(int b) const;
 };

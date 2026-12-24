@@ -7,6 +7,7 @@
 
 #include "hash.h"
 #include "lang.h"
+#include "pkmgb.h"
 #include "plat.h"
 #include "saves.h"
 
@@ -73,7 +74,24 @@ static PknWhy allowed_4(const PknSide *from, const PknSide *to, const uint8_t *u
 }
 static int convert_4(const PknSide *from, const PknSide *to, const uint8_t *mon, uint8_t *out) { return pkn_convert_4_to_5(mon, from->tab, to->tab, hoje(), out); }
 
-static const PknRoute ROUTES[] = {{3, 1u << 4, 0, ready_national, allowed_3, convert_3}, {4, 1u << 5, 1, ready_national, allowed_4, convert_4},
+/* ---- a Time Capsule, nos dois sentidos: só os 151 primeiros e os golpes que os dois jogos conhecem; o item comum vai junto (na geração 1, escondido), carta não */
+static PknWhy allowed_1(const PknSide *from, const PknSide *to, const uint8_t *u) {
+  int sp = from->tab->national[u[1]]; const uint8_t *p = pkn_personal(from->tab, sp, 0);
+  if (!p || !pkn_personal(to->tab, sp, 0)) return PKN_WHY_UNKNOWN;
+  for (int i = 0; i < 4; i++) if (u[9 + i] >= from->tab->nmoves) return PKN_WHY_UNKNOWN;
+  /* o jogo da geração 2 recusa como estranho o que tem gravado um tipo que não é o da espécie; só não confere o Magnemite e o Magneton, que lá ganharam o tipo Aço */
+  return sp == 81 || sp == 82 || (u[6] == p[6] && u[7] == p[7]) ? PKN_WHY_OK : PKN_WHY_BAD;
+}
+static PknWhy allowed_2(const PknSide *from, const PknSide *to, const uint8_t *u) {
+  if (u[0] != u[1]) return PKN_WHY_EGG;
+  if (!pkn_personal(from->tab, u[1], 0) || !pkn_personal(to->tab, u[1], 0)) return PKN_WHY_UNKNOWN;
+  for (int i = 0; i < 4; i++) if (u[3 + i] >= to->tab->nmoves) return PKN_WHY_UNKNOWN;
+  return pkn_gb_is_mail(u[2]) ? PKN_WHY_MAIL : PKN_WHY_OK;
+}
+static int convert_1(const PknSide *from, const PknSide *to, const uint8_t *mon, uint8_t *out) { return pkn_convert_1_to_2(mon, from->tab, to->tab, out); }
+static int convert_2(const PknSide *from, const PknSide *to, const uint8_t *mon, uint8_t *out) { return pkn_convert_2_to_1(mon, from->tab, to->tab, out); }
+
+static const PknRoute ROUTES[] = {{1, 1u << 2, 0, ready_dex, allowed_1, convert_1}, {2, 1u << 1, 0, ready_dex, allowed_2, convert_2}, {3, 1u << 4, 0, ready_national, allowed_3, convert_3}, {4, 1u << 5, 1, ready_national, allowed_4, convert_4},
                                   {5, 1u << 6 | 1u << 7, 1, ready_dex, allowed_5, convert_5}};
 const PknRoute *pkn_route(PknGroup from, PknGroup to) {
   for (size_t i = 0; i < sizeof ROUTES / sizeof *ROUTES; i++)
@@ -127,6 +145,7 @@ static PknWhy aplica(PknSide *from, PknSide *to, const PknMove *mv, int n, int *
     if (rt->item_back && !pkn_save_bag_add(&from->save, from->tab, r16(mon + 0xA), 1)) return PKN_WHY_BAG_FULL;
     pkn_mon_seal(to->save.group, out, dst);
     pkn_save_dex_register(&to->save, to->tab, out);
+    if (rt->from_gen < 3) pkn_gb_dex(&to->save, from->tab->national[mon[1]]); /* quem evoluiu na chegada foi visto dos dois jeitos */
     pkn_mon_empty(from->save.group, pkn_save_slot(&from->save, mv[i].from_box, mv[i].from_slot));
   }
   *bad = -1;
@@ -163,6 +182,7 @@ const char *pkn_why_text(PknWhy w) {
     case PKN_WHY_NO_NATIONAL: return PKN_T("O jogo de destino ainda não tem a Pokédex Nacional. Avance na história até recebê-la.", "The destination game doesn't have the National Pokédex yet. Play until you receive it.");
     case PKN_WHY_MOVE: return PKN_T("Ele sabe um golpe de HM. Faça-o esquecer o golpe no jogo primeiro.", "It knows an HM move. Make it forget the move in the game first.");
     case PKN_WHY_ITEM: return PKN_T("O item que ele segura não existe no jogo de destino. Tire o item no jogo primeiro.", "The item it holds doesn't exist in the destination game. Take the item in the game first.");
+    case PKN_WHY_MAIL: return PKN_T("Ele segura uma carta. Tire a carta no jogo primeiro.", "It is holding Mail. Take the Mail in the game first.");
     case PKN_WHY_PICHU: return PKN_T("O Pichu de orelha espetada não pode sair deste jogo.", "The Spiky-eared Pichu can't leave this game.");
   }
   return "";
@@ -196,13 +216,17 @@ static int copia_de_seguranca(const char *path, const char *hora, char *out, siz
   return r > 0 && r < (int)n && pkn_copy_file(path, out) == 0 ? 0 : -1;
 }
 /* o destino relido do disco tem cada Pokémon da lista, bem-formado e igual ao que se quis gravar */
-static int destino_certo(const PknSide *novo, const PknMove *mv, int n) {
+static int destino_certo(const PknSide *novo, const PknMove *mv, int n, const uint8_t *quer) {
   PknSave s; uint8_t u[PKN_MON67];
   if (!no_disco(novo->path, novo->save.file, novo->save.file_n) || pkn_save_load(novo->path, novo->tab->group, &s) != PKN_SV_OK) return 0;
   int ok = 1;
   for (int i = 0; i < n && ok; i++) {
-    const uint8_t *a = pkn_save_slot(&s, mv[i].to_box, mv[i].to_slot), *b = pkn_save_slot(&novo->save, mv[i].to_box, mv[i].to_slot);
-    ok = a && b && !memcmp(a, b, (size_t)s.slot_size) && pkn_mon_open(s.group, a, u) == 1;
+    int lista = s.slots < PKN_BOX_SLOTS; /* na caixa em lista ele pode ter subido */
+    ok = 0;
+    for (int k = lista ? 0 : mv[i].to_slot; k < (lista ? s.slots : mv[i].to_slot + 1) && !ok; k++) {
+      const uint8_t *a = pkn_save_slot(&s, mv[i].to_box, k), *b = pkn_save_slot(&novo->save, mv[i].to_box, k);
+      ok = a && b && !memcmp(a, b, (size_t)s.slot_size) && !memcmp(a, quer + (size_t)i * PKN_MON67, (size_t)s.slot_size) && pkn_mon_open(s.group, a, u) == 1;
+    }
   }
   pkn_save_free(&s);
   return ok;
@@ -216,6 +240,7 @@ PknTransferStatus pkn_transfer_commit(PknSide *from, PknSide *to, const PknMove 
   char lock[1100], hora[32];
   int tem_a = 0, tem_b = 0;
   void *la = NULL, *lb = NULL;
+  uint8_t *quer = NULL; /* cada Pokémon como tem de aparecer no destino */
   if (!r) r = &lixo;
   memset(r, 0, sizeof *r);
   r->bad = -1;
@@ -231,6 +256,8 @@ PknTransferStatus pkn_transfer_commit(PknSide *from, PknSide *to, const PknMove 
   if (copia(to, &b)) goto fim;
   tem_b = 1;
   if ((r->why = aplica(&a, &b, mv, n, &r->bad))) { st = PKN_TR_REFUSED; goto fim; }
+  if (!(quer = malloc((size_t)n * PKN_MON67))) goto fim;
+  for (int i = 0; i < n; i++) memcpy(quer + (size_t)i * PKN_MON67, pkn_save_slot(&b.save, mv[i].to_box, mv[i].to_slot), (size_t)b.save.slot_size);
   if (pkn_save_seal(&a.save, a.tab) || pkn_save_seal(&b.save, b.tab)) goto fim;
 
   time_t agora = time(NULL);
@@ -240,7 +267,7 @@ PknTransferStatus pkn_transfer_commit(PknSide *from, PknSide *to, const PknMove 
   PASSO(PKN_STEP_WRITE_TO);
   if (pkn_write_file_sync(b.path, b.save.file, b.save.file_n)) goto fim;
   PASSO(PKN_STEP_VERIFY_TO);
-  if (!destino_certo(&b, mv, n)) { /* não ficou como devia: volta o que estava; se nem isso der, a origem continua inteira e há a cópia */
+  if (!destino_certo(&b, mv, n, quer)) { /* não ficou como devia: volta o que estava; se nem isso der, a origem continua inteira e há a cópia */
     pkn_write_file_sync(to->path, to->save.file, to->save.file_n);
     goto fim;
   }
@@ -260,6 +287,7 @@ PknTransferStatus pkn_transfer_commit(PknSide *from, PknSide *to, const PknMove 
   *from = a; *to = b;
   tem_a = tem_b = 0;
 fim:
+  free(quer);
   if (tem_a) pkn_save_free(&a.save);
   if (tem_b) pkn_save_free(&b.save);
   pkn_save_lock_release(lb);

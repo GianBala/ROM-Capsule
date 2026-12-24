@@ -116,6 +116,7 @@ static void mon5(uint8_t *u, int sp, int item) {
   p16(u + 0x68, 'A'); p16(u + 0x6A, 0xFFFF); memcpy(u + 0x78, "\x0B\x03\x04\x0B\x03\x05\x01\x02\x03\x04", 10); u[0x83] = 4; u[0x84] = 0x90;
 }
 #include "pkm_old.h"
+#include "pkm_gb.h"
 
 static void rom_ds(const char *path, const char *code, int b2) {
   int per = b2 ? 76 : 60, n = b2 ? 711 : 669;
@@ -298,20 +299,27 @@ static void test_compressao(void) {
 }
 
 static const struct { const char *id, *rom, *code; PknGroup g; } J[] = {{"pokemon-black", "b.nds", "IRBO", PKN_G_BW}, {"pokemon-white2", "w2.nds", "IRDO", PKN_G_B2W2}, {"pokemon-y", "y.3ds", "EK2A", PKN_G_XY}, {"pokemon-omegaruby", "or.exe", "ECRA", PKN_G_ORAS}, {"pokemon-moon", "m.3ds", "BNEA", PKN_G_SM}, {"pokemon-ultrasun", "us.exe", "A2AA", PKN_G_USUM},
-  {"pokemon-emerald", "e.gba", "BPEE", PKN_G_E}, {"pokemon-firered", "fr.exe", "BPRE", PKN_G_FRLG}, {"pokemon-pearl", "p.nds", "APAE", PKN_G_DP}, {"pokemon-soulsilver", "ss.nds", "IPGE", PKN_G_HGSS}, {"pokemon-platinum", "pt.nds", "CPUE", PKN_G_PT}};
-#define NJ 11 /* os seis primeiros: DS da geração 5 e 3DS; depois, GBA e DS da geração 4 */
+  {"pokemon-emerald", "e.gba", "BPEE", PKN_G_E}, {"pokemon-firered", "fr.exe", "BPRE", PKN_G_FRLG}, {"pokemon-pearl", "p.nds", "APAE", PKN_G_DP}, {"pokemon-soulsilver", "ss.nds", "IPGE", PKN_G_HGSS}, {"pokemon-platinum", "pt.nds", "CPUE", PKN_G_PT},
+  {"pokemon-red", "r.gb", "POKEMON RED", PKN_G_RB}, {"pokemon-yellow", "am.exe", "POKEMON YELLOW", PKN_G_Y}, {"pokemon-gold", "g.gbc", "POKEMON_GLD", PKN_G_GS}, {"pokemon-crystal", "c.exe", "PM_CRYSTAL", PKN_G_C}};
+#define NJ 15 /* os seis primeiros: DS da geração 5 e 3DS; depois, GBA e DS da geração 4; os quatro últimos, Game Boy */
 static PknTables TB[NJ]; static PknView VW[NJ];
 static int ger(int i) { return pkn_group_gen(J[i].g); }
 static void rom_de(int i) {
-  if (ger(i) == 3) rom_gba(P(J[i].rom), J[i].code, i & 1); else if (ger(i) == 4) rom_ds4(P(J[i].rom), J[i].code, J[i].g);
+  if (ger(i) < 3) rom_gb(P(J[i].rom), J[i].code, ger(i), i == 14, !(i & 1)); else if (ger(i) == 3) rom_gba(P(J[i].rom), J[i].code, i & 1); else if (ger(i) == 4) rom_ds4(P(J[i].rom), J[i].code, J[i].g);
   else if (i < 2) rom_ds(P(J[i].rom), J[i].code, i); else rom_3ds(P(J[i].rom), J[i].code, J[i].g, i & 1);
 }
 static void save_de(const char *path, int i, int pronto) { /* pronto: já tem a Pokédex (Nacional) */
-  if (ger(i) == 3) save_gba(path); else if (ger(i) == 4) save_ds4(path, J[i].g, pronto); else if (i < 2) save_ds(path, i, pronto); else save_3ds(path, J[i].g, pronto);
+  if (ger(i) < 3) save_gb(path, ger(i), i == 14, pronto); else if (ger(i) == 3) save_gba(path); else if (ger(i) == 4) save_ds4(path, J[i].g, pronto); else if (i < 2) save_ds(path, i, pronto); else save_3ds(path, J[i].g, pronto);
 }
 static void roms_velhas(int i) {
   const PknTables *t = &TB[i];
   CHECK(t->lang == 2);
+  if (ger(i) < 3) {
+    int g1 = ger(i) == 1; const uint8_t *p = pkn_personal(t, 112, 0);
+    CHECK(p && p[0] == 112 && t->internal[112] == (g1 ? 1 : 112) && t->national[g1 ? dentro1(77) : 77] == 77 && t->max_species == (g1 ? 151 : 251) && t->nmoves == (g1 ? 166 : 252));
+    CHECK(g1 ? !t->item_from3 : t->item_from3[0x19] == 0x92 && t->item_from3[0xFF] == 0xAD && t->item_from3[112] == 112);
+    return;
+  }
   if (ger(i) == 3) {
     CHECK(t->internal[252] == 277 && t->internal[386] == 280 && t->national[411] == 255 && t->national[260] == 0 && t->deoxys_form == (i == 6 ? 3 : 1));
     const uint8_t *p = pkn_personal(t, 300, 0); CHECK(p && p[19] == 0 && p[22] == 21 && p[23] == 0);
@@ -340,7 +348,8 @@ static void test_roms(void) {
     CHECK(TB[i].pp[33] == 10 && TB[i].form_count[201] == 28 && !TB[i].form_count[151] && TB[i].has_sign == (i >= 4));
     char s[16]; nome_de(29, 5, s); int ig = 1; for (size_t j = 0; j <= strlen(s); j++) ig &= TB[i].names[5][29][j] == (uint8_t)s[j]; CHECK(ig);
   }
-  CHECK(pkn_group_of_game("pokemon-red") == PKN_G_NONE);
+  CHECK(pkn_group_of_game("pokemon-rede") == PKN_G_NONE);
+  CHECK(pkn_route(PKN_G_RB, PKN_G_C) && pkn_route(PKN_G_GS, PKN_G_Y) && !pkn_route(PKN_G_RB, PKN_G_Y) && !pkn_route(PKN_G_GS, PKN_G_C) && !pkn_route(PKN_G_C, PKN_G_E) && !pkn_route(PKN_G_E, PKN_G_C));
   CHECK(!pkn_rom_open(P("nao-existe"), e, sizeof e) && strstr(e, "nao-existe"));
   CHECK(pkn_route(PKN_G_BW, PKN_G_XY) && pkn_route(PKN_G_B2W2, PKN_G_USUM) && !pkn_route(PKN_G_XY, PKN_G_BW) && !pkn_route(PKN_G_XY, PKN_G_SM) && !pkn_route(PKN_G_BW, PKN_G_BW));
   CHECK(pkn_route(PKN_G_E, PKN_G_DP) && pkn_route(PKN_G_PT, PKN_G_B2W2) && !pkn_route(PKN_G_E, PKN_G_BW) && !pkn_route(PKN_G_DP, PKN_G_HGSS) && !pkn_route(PKN_G_DP, PKN_G_E) && !pkn_route(PKN_G_DP, PKN_G_XY));
@@ -385,12 +394,37 @@ static void vista_velha(int i) { /* o ícone certo sai da cor, como em test_vist
   CHECK(!strcmp(pkn_view_text(&VW[i], PKN_TXT_NATURE, 24), g3 ? "NAT 24" : "Natureza 24") && !strcmp(pkn_view_text(&VW[i], PKN_TXT_SPECIES, 252), g3 ? "ESP 252" : "Especie 252") && !*pkn_view_text(&VW[i], PKN_TXT_NATURE, 25));
 }
 
+/* o desenho sai da cor e do lugar que rom_gb pôs, com o fundo transparente */
+static void vista_gb(int i) {
+  int g1 = ger(i) == 1; uint8_t o[PKN_ICON_W * PKN_ICON_H * 4]; int w, h;
+  struct { int sp, form, egg, shiny; } Q[] = {{1, 0, 0, 0}, {2, 0, 0, 0}, {77, 0, 0, 0}, {151, 0, 0, 0}, {251, 0, 0, 0}, {30, 0, 0, 1}, {201, 0, 0, 0}, {201, 25, 0, 0}, {25, 0, 1, 1}};
+  for (int k = 0; k < (g1 ? 4 : 9); k++) {
+    PknMonInfo m = {0}; int sp = Q[k].sp, c, pal; uint8_t cor[3]; m.species = sp; m.form = Q[k].form; m.egg = Q[k].egg; m.shiny = Q[k].shiny;
+    CHECK(pkn_view_icon(&VW[i], &m, o, &w, &h) == 0 && w == 56 && h == 56 && o[3] == 0);
+    if (g1) {
+      c = sp % 4 > 2 ? 3 : sp % 4 + 1; pal = sp == 1 || sp == 2 ? 0x16 : sp % 40; int y = 48;
+      cor[0] = (uint8_t)((c * 8 + 1) * 255 / 31); cor[1] = (uint8_t)(pal % 32 * 255 / 31); cor[2] = (uint8_t)(c * 3 * 255 / 31);
+      CHECK(o[4 * (56 * y + 24) + 3] == 255 && o[4 * (56 * y + 31) + 3] == 255 && !o[4 * (56 * y + 32) + 3] && !o[4 * (56 * y + 23) + 3] && !o[4 * (56 * (y + 1) + 24) + 3] && !memcmp(o + 4 * (56 * y + 27), cor, 3));
+      continue;
+    }
+    int un = sp == 201 && !m.egg, idx = un ? m.form : m.egg ? (i == 14 ? 252 : 0) : sp - 1, z = m.egg || sp % 3 ? 40 : 48, x0 = (56 - z) / 2 / 8 * 8, y0 = 56 - z;
+    c = idx % 2 ? 2 : 1; pal = m.egg ? 253 : sp; int n = (c - 1) + (m.shiny && !m.egg ? 2 : 0);
+    unsigned v = pal == 1 ? g16((const uint8_t *)"\xEC\x2F\x5F\x19" + 2 * n) : (unsigned)(pal % 32) | (unsigned)(n * 7 + 3) << 5 | (unsigned)(n < 2 ? 5 : 25) << 10;
+    cor[0] = (uint8_t)((v & 31) * 255 / 31); cor[1] = (uint8_t)((v >> 5 & 31) * 255 / 31); cor[2] = (uint8_t)((v >> 10 & 31) * 255 / 31);
+    const uint8_t *p = o + 4 * (56 * (y0 + 9) + x0 + 9);
+    CHECK(p[3] == 255 && !memcmp(p, cor, 3) && !o[4 * (56 * y0 + x0) + 3] && !o[4 * (56 * (y0 + 7) + x0 + 7) + 3] && o[4 * (56 * 55 + x0 + z - 1) + 3] == 255);
+  }
+  PknMonInfo m = {0}; CHECK(pkn_view_icon(&VW[i], &m, o, &w, &h) == -1); m.species = TB[i].max_species + 1; CHECK(pkn_view_icon(&VW[i], &m, o, &w, &h) == -1);
+  CHECK(!strcmp(pkn_view_text(&VW[i], PKN_TXT_SPECIES, 77), "GB 77") && !strcmp(pkn_view_text(&VW[i], PKN_TXT_ITEM, 234), g1 ? "" : "ITEM 234") && !*pkn_view_text(&VW[i], PKN_TXT_NATURE, 3));
+}
+
 static void abre_par(PknSide *a, PknSide *b, int i, int j) { CHECK(pkn_side_open(a, P("ds.sav"), &TB[i]) == PKN_SV_OK); CHECK(pkn_side_open(b, P("3ds.sav"), &TB[j]) == PKN_SV_OK); }
 static void novos(int i, int j) { save_de(P("ds.sav"), i, 1); g_vazio = 1; save_de(P("3ds.sav"), j, 1); g_vazio = 0; }
 static const PknMove BONS[] = {{0, 0, 0, 0}, {0, 1, 0, 5}, {0, 2, 3, 29}, {0, 3, 30, 0}, {0, 4, 0, 1}, {0, 5, 0, 2}, {0, 7, 0, 3}, {0, 8, 0, 4}, {1, 1, 0, 6}};
 static const PknMove BONS_DS[] = {{0, 0, 4, 0}, {0, 1, 4, 5}, {0, 2, 3, 29}, {0, 3, 17, 0}, {0, 4, 4, 1}, {0, 5, 4, 2}, {0, 7, 4, 3}, {0, 8, 4, 4}, {1, 1, 4, 6}}; /* os jogos de DS têm menos caixas */
-static const PknMove *bons(int j) { return ger(j) > 5 ? BONS : BONS_DS; }
-static int especie(int i, const PknMove *m) { return (ger(i) == 3 ? SP3 : ger(i) == 4 ? SP4 : SP)[m->from_box * 10 + m->from_slot]; }
+static const PknMove BONS_GB[] = {{0, 0, 0, 0}, {0, 1, 0, 5}, {0, 2, 3, 19}, {0, 3, 5, 0}, {0, 4, 0, 1}, {0, 5, 0, 2}, {0, 7, 0, 3}, {0, 8, 0, 4}, {1, 1, 0, 6}}; /* caixas de 20 */
+static const PknMove *bons(int j) { return ger(j) < 3 ? BONS_GB : ger(j) > 5 ? BONS : BONS_DS; }
+static int especie(int i, const PknMove *m) { return (ger(i) < 3 ? SP1 : ger(i) == 3 ? SP3 : ger(i) == 4 ? SP4 : SP)[m->from_box * 10 + m->from_slot]; }
 #define NBONS ((int)(sizeof BONS / sizeof *BONS))
 
 static void test_transferir(int i, int j) {
@@ -482,6 +516,84 @@ static void test_velhos(int i, int j) {
   CHECK(pkn_transfer_ready(&a, &b) == PKN_WHY_NO_NATIONAL && pkn_transfer_commit(&a, &b, L, 1, &r, NULL, NULL) == PKN_TR_REFUSED && r.why == PKN_WHY_NO_NATIONAL);
   pkn_side_close(&a); pkn_side_close(&b);
 }
+/* a Time Capsule, campo por campo; as contas estão em pkm_gb.h (o que se põe) e na seção 3.7 do levantamento (o que sai) */
+static void confere_gb(const char *path, int j) { /* as somas, as cópias e as listas do arquivo, contadas de novo */
+  B x = le(path), y = le(path); int g = ger(j), cr = j == 14, z = g == 1 ? 33 : 32, n = g == 1 ? 12 : 14;
+  fecha12(y.d, g, cr); CHECK(iguais(&x, &y)); free(y.d);
+  for (int k = 0; k <= n; k++) { const uint8_t *b = x.d + (k < n ? CX(g, k) : g == 1 ? 0x30C0 : S2[cr].ativa); int e = b[1 + b[0]] != 0xFF; for (int q = 0; q < b[0]; q++) e |= b[1 + q] != b[22 + z * q] && b[1 + q] != 0xFD; CHECK(b[0] <= 20 && !e); }
+  if (g == 2) CHECK(!memcmp(x.d + CX(2, 1), x.d + S2[cr].ativa, 0x44E) || x.d[S2[cr].caixa] != 1);
+  free(x.d);
+}
+static void test_capsula(int i, int j) {
+  PknSide a, b, a2, b2; PknTransferResult r; int bad, g1 = ger(i) == 1; uint8_t u[232], v[232]; char s[64]; const PknMove *L = bons(j);
+  novos(i, j); abre_par(&a, &b, i, j);
+  pkn_save_box_name(&a.save, 3, s, sizeof s); CHECK(!strcmp(s, g1 ? "" : "Cxa")); pkn_save_trainer(&a.save, s, sizeof s); CHECK(!strcmp(s, "Zeca"));
+  CHECK(a.save.boxes == (g1 ? 12 : 14) && a.save.slots == 20 && !pkn_save_slot(&a.save, 0, 20) && pkn_transfer_ready(&a, &b) == PKN_WHY_OK);
+  CHECK(pkn_transfer_check(&a, &b, 0, 6) == PKN_WHY_OK && pkn_transfer_check(&a, &b, 0, 9) == (g1 ? PKN_WHY_BAD : PKN_WHY_MAIL) && pkn_transfer_check(&a, &b, 1, 0) == (g1 ? PKN_WHY_UNKNOWN : PKN_WHY_EGG));
+  CHECK(pkn_transfer_check(&a, &b, 5, 5) == PKN_WHY_EMPTY && pkn_transfer_check(&a, &b, 0, 20) == PKN_WHY_BAD);
+  if (g1) { /* os dois de quem o tipo gravado não é conferido */
+    uint8_t *e = pkn_save_slot(&a.save, 0, 6), g = e[1];
+    e[0] = e[1] = (uint8_t)dentro1(82); CHECK(pkn_transfer_check(&a, &b, 0, 6) == PKN_WHY_OK); e[0] = e[1] = (uint8_t)dentro1(83); CHECK(pkn_transfer_check(&a, &b, 0, 6) == PKN_WHY_BAD); e[0] = e[1] = g;
+  }
+  if (!g1) { /* o que a geração 1 não conhece */
+    uint8_t *e = pkn_save_slot(&a.save, 0, 6), g[2] = {e[0], e[3]};
+    e[0] = e[1] = 152; CHECK(pkn_transfer_check(&a, &b, 0, 6) == PKN_WHY_UNKNOWN); e[0] = e[1] = g[0];
+    e[3] = 166; CHECK(pkn_transfer_check(&a, &b, 0, 6) == PKN_WHY_UNKNOWN); e[3] = g[1]; CHECK(pkn_transfer_check(&a, &b, 0, 6) == PKN_WHY_OK);
+  }
+  CHECK(pkn_transfer_check_all(&a, &b, L, NBONS, &bad) == PKN_WHY_OK);
+  CHECK(pkn_transfer_check_all(&a, &b, &(PknMove){0, 0, 0, 20}, 1, &bad) == PKN_WHY_BOX_TAKEN);
+  CHECK(pkn_transfer_commit(&a, &b, L, NBONS, &r, NULL, NULL) == PKN_TR_OK); pkn_remove(r.backup_from); pkn_remove(r.backup_to);
+  confere_gb(P("ds.sav"), i); confere_gb(P("3ds.sav"), j);
+  abre_par(&a2, &b2, i, j);
+  CHECK(!memcmp(a.hash, a2.hash, 32) && !memcmp(b.hash, b2.hash, 32) && !memcmp(a.save.m, a2.save.m, a.save.m_n) && !memcmp(b.save.m, b2.save.m, b.save.m_n));
+  CHECK(pkn_mon_open(J[i].g, pkn_save_slot(&a2.save, 0, 0), v) == 1 && TB[i].national[v[1]] == 150 && pkn_mon_open(J[i].g, pkn_save_slot(&a2.save, 0, 1), v) == 1 && TB[i].national[v[1]] == 20); /* os que ficaram subiram */
+  CHECK(!pkn_mon_open(J[i].g, pkn_save_slot(&a2.save, 0, 2), v) && pkn_mon_open(J[i].g, pkn_save_slot(&a2.save, 1, 0), v) == 1 && !pkn_mon_open(J[i].g, pkn_save_slot(&a2.save, 1, 1), v));
+  const uint8_t *dx = b2.save.file + (g1 ? S2[j == 14].dex : 0x25A3); int nd = g1 ? 32 : 19;
+  for (int k = 0; k < NBONS; k++) {
+    PknMonInfo inf; int n = L[k].from_box * 10 + L[k].from_slot, sp = SP1[n], ev = troca1(ger(i), sp), slot = L[k].to_box ? 0 : L[k].to_slot; uint8_t o[33], *q = u + 1;
+    CHECK(pkn_mon_open(J[j].g, pkn_save_slot(&b2.save, L[k].to_box, slot), u) == 1);
+    mon12(o, g1 ? 1 : 2, n); pkn_mon_info(u, &TB[j], &inf); nome1(ev, s);
+    CHECK(inf.species == ev && inf.level == n * 8 + 5 && !strcmp(inf.name, n == 7 ? "Nini" : s) && inf.nicknamed == (n == 7) && !strcmp(inf.ot, n & 1 ? "Rui" : "ANA") && inf.nature == -1 && inf.ability == -1 && !inf.egg);
+    for (int e = 0; e < 2; e++) { int x = (e ? ev : sp) - 1; CHECK(dx[x >> 3] >> (x & 7) & 1 && dx[nd + (x >> 3)] >> (x & 7) & 1); }
+    if (g1) {
+      CHECK(!memcmp(q + 2, o + 8, 21) && !memcmp(q + 23, o + 29, 4) && q[27] == 70 && !q[28] && !q[29] && !q[30] && inf.item == (n == 5 ? 0x53 : n == 11 ? 0xAD : IT2[n]));
+      CHECK(inf.shiny == (n == 2) && inf.gender == (sp == 151 ? 2 : sp == 29 ? 1 : q[21] >> 4 <= 7));
+    } else {
+      int t = ev == 1 ? 22 : ev == 151 ? 24 : tipo1(ev), dv = q[27] << 8 | q[28], hp = (dv >> 12 & 1) << 3 | (dv >> 8 & 1) << 2 | (dv >> 4 & 1) << 1 | (dv & 1);
+      int ex = 0; while (ex < 255 && ex * ex < (q[17] << 8 | q[18])) ex++; /* a raiz, para cima */
+      CHECK(!memcmp(q + 8, o + 2, 21) && !memcmp(q + 29, o + 23, 4) && q[7] == IT2[n] && q[4] == 0 && q[5] == t && q[6] == (ev == 1 ? 3 : t));
+      CHECK((q[1] << 8 | q[2]) == ((base_hp1(ev) + hp) * 2 + ex / 4) * inf.level / 100 + inf.level + 10);
+    }
+  }
+  /* e volta: o que muda na ida não se perde na volta */
+  if (!g1) { PknMonInfo x = {0}, y = {0}; pkn_transfer_preview(&b2, &a2, 0, 5, &x, &y); CHECK(x.species == 65 && y.species == 65 && y.item == 112); }
+  pkn_side_close(&a2); pkn_side_close(&b2); pkn_side_close(&a); pkn_side_close(&b);
+  save_de(P("3ds.sav"), j, 0); abre_par(&a, &b, i, j); CHECK(pkn_transfer_ready(&a, &b) == PKN_WHY_NO_DEX && pkn_transfer_commit(&a, &b, L, 1, &r, NULL, NULL) == PKN_TR_REFUSED); pkn_side_close(&a); pkn_side_close(&b);
+}
+static void test_saves_gb(void) {
+  PknSave s; uint8_t u[232];
+  for (int i = 11; i < NJ; i++) {
+    int g = ger(i), cr = i == 14; save_de(P("v.sav"), i, 1); B x = le(P("v.sav")); uint8_t *d = x.d; size_t ativa = g == 1 ? 0x30C0 : S2[cr].ativa;
+#define ABRE() (grava(P("v.sav"), &x), pkn_save_load(P("v.sav"), J[i].g, &s))
+    CHECK(ABRE() == PKN_SV_OK && !pkn_mon_open(J[i].g, pkn_save_slot(&s, 1, 2), u) && pkn_mon_open(J[i].g, pkn_save_slot(&s, 1, 1), u) == 1 && TB[i].national[u[1]] == 61); /* vale a caixa de agora, não a cópia velha */
+    CHECK(!pkn_save_seal(&s, &TB[i]) && !memcmp(s.file, d, x.n)); pkn_save_free(&s); /* sem nada a mudar, nenhum byte muda */
+    d[ativa] = 21; fecha12(d, g, cr); CHECK(ABRE() == PKN_SV_DAMAGED); d[ativa] = 2;
+    d[ativa + 2] = 0xFF; fecha12(d, g, cr); CHECK(ABRE() == PKN_SV_DAMAGED); d[ativa + 2] = d[ativa + 22 + (g == 1 ? 33 : 32)]; fecha12(d, g, cr);
+    d[0x2700] ^= 1; CHECK(ABRE() == (g == 1 ? PKN_SV_DAMAGED : PKN_SV_OK)); /* a geração 2 tem a segunda cópia */
+    if (g == 2) {
+      d[0x2700] ^= 1; CHECK(!memcmp(s.file + 0x2009, d + 0x2009, S2[cr].fim - 0x2009)); pkn_save_free(&s); d[0x2700] ^= 1;
+      d[S2[cr].outra] ^= 1; CHECK(ABRE() == PKN_SV_DAMAGED);
+    }
+    memset(d, 0xFF, x.n); CHECK(ABRE() == PKN_SV_EMPTY); memset(d, 0, x.n); CHECK(ABRE() == PKN_SV_EMPTY); free(x.d);
+  }
+  /* geração 1, quando o jogador ainda não trocou de caixa: o jogo apagaria as doze na primeira troca, então o que está nelas não existe */
+  save_gb(P("v.sav"), 1, 0, 1); B x = le(P("v.sav")); x.d[0x284C] = 1; fecha12(x.d, 1, 0); grava(P("v.sav"), &x);
+  CHECK(pkn_save_load(P("v.sav"), PKN_G_RB, &s) == PKN_SV_OK && !*pkn_save_slot(&s, 0, 0) && *pkn_save_slot(&s, 1, 0));
+  CHECK(!pkn_save_seal(&s, &TB[11]) && !memcmp(s.file, x.d, x.n)); /* e abrir não muda isso */
+  memcpy(pkn_save_slot(&s, 1, 9), pkn_save_slot(&s, 1, 1), 56); CHECK(!pkn_save_seal(&s, &TB[11]) && s.file[0x284C] == 1 && s.file[0x30C0] == 3 && *pkn_save_slot(&s, 1, 2)); /* na caixa de agora também não */
+  memcpy(pkn_save_slot(&s, 7, 4), pkn_save_slot(&s, 1, 1), 56); CHECK(!pkn_save_seal(&s, &TB[11]) && s.file[0x284C] == 0x81 && s.file[CX(1, 7)] == 1 && !s.file[CX(1, 0)] && !s.file[CX(1, 1)]);
+  pkn_save_free(&s); free(x.d);
+}
 static void test_saves_velhos(void) {
   PknSave s;
   save_gba(P("v.sav")); B x = le(P("v.sav")); /* vale a cópia mais nova; estragada, a outra (que não tem Pokémon); as duas estragadas, nenhuma */
@@ -507,8 +619,9 @@ static int quantos(int sp, int i, int j, int *d) { /* onde está a espécie depo
   abre_par(&a, &b, i, j); *d = 0;
   for (int l = 0; l < 2; l++) for (int k = 0; k < (l ? &b : &a)->save.boxes * 30; k++) {
     const PknSide *s = l ? &b : &a; PknMonInfo m;
+    if (!pkn_save_slot(&s->save, k / 30, k % 30)) continue;
     if (pkn_mon_open(s->save.group, pkn_save_slot(&s->save, k / 30, k % 30), u) != 1) continue;
-    pkn_mon_info(u, s->tab, &m); if (m.species == sp) { n++; *d += !l; }
+    pkn_mon_info(u, s->tab, &m); if (m.species == sp || (ger(i) < 3 && m.species == troca1(ger(i), sp))) { n++; *d += !l; }
   }
   pkn_side_close(&a); pkn_side_close(&b);
   return n;
@@ -587,11 +700,12 @@ static void test_estragos(int voltas) { /* saves e ROMs com bytes trocados ou co
     B o = le(P("f.sav"));
     for (int v = 0; v < voltas; v++) {
       size_t n = v % 5 ? o.n : rng() % (o.n + 1); uint8_t *d = malloc(n + 1); memcpy(d, o.d, n);
-      for (int q = 0; q < 1 + (int)(rng() % 4) && n; q++) { size_t at = rng() % 3 ? rng() % n : gn == 3 ? 0x1000 * (rng() % 28) + 0xFF0 + rng() % 16 : gn == 4 ? (rng() & 1 ? 0x40000 : 0) + (rng() & 1 ? S4[J[k].g].gen_n : S4[J[k].g].box + S4[J[k].g].box_n) - 1 - rng() % 20 : g5 ? (rng() & 1 ? 0x23F00 : 0x25F00) + rng() % 256 : rng() % 2 ? rng() % 40 : n - 1 - rng() % 0x200; if (at < n) d[at] = (uint8_t)rng(); }
+      for (int q = 0; q < 1 + (int)(rng() % 4) && n; q++) { size_t at = rng() % 3 ? rng() % n : gn < 3 ? (rng() & 1 ? 0x2598 + rng() % 0xF90 : CX(gn, rng() % 12) + rng() % 700) : gn == 3 ? 0x1000 * (rng() % 28) + 0xFF0 + rng() % 16 : gn == 4 ? (rng() & 1 ? 0x40000 : 0) + (rng() & 1 ? S4[J[k].g].gen_n : S4[J[k].g].box + S4[J[k].g].box_n) - 1 - rng() % 20 : g5 ? (rng() & 1 ? 0x23F00 : 0x25F00) + rng() % 256 : rng() % 2 ? rng() % 40 : n - 1 - rng() % 0x200; if (at < n) d[at] = (uint8_t)rng(); }
+      if (gn < 3 && n == o.n && v % 3) fecha12(d, gn, k == 14); /* com a soma certa, o estrago chega até as listas */
       PknSave s;
       if (pkn_save_parse(d, n, J[k].g, &s) == PKN_SV_OK) {
         uint8_t u[232]; char nm[64]; PknMonInfo inf; abriu++;
-        for (int i = 0; i < s.boxes * 30; i += 7) { const uint8_t *p = pkn_save_slot(&s, i / 30, i % 30); if (pkn_mon_open(J[k].g, p, u) == 1) pkn_mon_info(u, &TB[k], &inf); }
+        for (int i = 0; i < s.boxes * 30; i += 7) { const uint8_t *p = pkn_save_slot(&s, i / 30, i % 30); if (p && pkn_mon_open(J[k].g, p, u) == 1) pkn_mon_info(u, &TB[k], &inf); }
         pkn_save_box_name(&s, s.boxes - 1, nm, sizeof nm); pkn_save_trainer(&s, nm, sizeof nm); pkn_save_free(&s);
       }
     }
@@ -616,6 +730,11 @@ static void test_estragos(int voltas) { /* saves e ROMs com bytes trocados ou co
     p16(p + 8, 1 + rng() % 649); for (int i = 0; i < 4; i++) p16(p + 0x28 + 2 * i, rng() % 620);
     int d = 2 + (int)(rng() % 4); pkn_mon_info(p, &TB[v & 1], &inf);
     if (!pkn_convert_5_to_67(p, &TB[v & 1], &TB[d], &t, u)) { uint8_t w[232]; pkn_mon67_seal(u, z); int r = pkn_mon67_open(z, w); CHECK(r == 1 && !memcmp(w + 8, u + 8, 224)); pkn_mon_info(u, &TB[d], &inf); }
+  }
+  for (int v = 0; v < voltas * 4; v++) { /* gerações 1 e 2 */
+    uint8_t p[56], u[232]; PknMonInfo inf; int i = 11 + v % 4, j = ger(i) == 1 ? 13 + (v >> 2 & 1) : 11 + (v >> 2 & 1); for (int k = 0; k < 56; k++) p[k] = (uint8_t)rng();
+    pkn_mon_info(p, &TB[i], &inf);
+    if (!(ger(i) == 1 ? pkn_convert_1_to_2 : pkn_convert_2_to_1)(p, &TB[i], &TB[j], u)) { CHECK(u[0] == u[1] && TB[j].national[u[1]]); pkn_mon_info(u, &TB[j], &inf); }
   }
   for (int v = 0; v < voltas * 4; v++) { /* o mesmo nas gerações 3 e 4: abre o que fechou e converte qualquer coisa que as regras deixem passar */
     uint8_t p[136], u[136], z[136], w[136]; PknMonInfo inf; int g3 = v & 1, i = g3 ? 6 + (v >> 1 & 1) : 8 + (v >> 1) % 3, j = g3 ? 8 + (int)(rng() % 3) : (int)(rng() & 1);
@@ -643,23 +762,26 @@ int main(int argc, char **argv) {
   if (argc == 3 && !strcmp(argv[1], "--montar")) { /* as ROMs e os saves sintéticos numa pasta, para o teste da interface do launcher (ui/selftest.cpp) */
     snprintf(T, sizeof T, "%s", argv[2]);
     if (pkn_mkdir_p(T)) return 2;
-    B l = {0}; char e[400], sv[1200]; static const char *const KEY[NJ] = {"Black", "White2", "Y", "OmegaRuby", "Moon", "UltraSun", "Emerald", "FireRed", "Pearl", "SoulSilver", "Platinum"};
+    B l = {0}; char e[400], sv[1200]; static const char *const KEY[NJ] = {"Black", "White2", "Y", "OmegaRuby", "Moon", "UltraSun", "Emerald", "FireRed", "Pearl", "SoulSilver", "Platinum", "Red", "Yellow", "Gold", "Crystal"};
     for (int i = 0; i < NJ; i++) {
       rom_de(i);
       for (int p = 1; p <= 2; p++) { pkn_profile_save_path(T, J[i].id, p, sv, sizeof sv); save_de(sv, i, p == 1); } /* no perfil 2 falta a Pokédex (a Nacional, no DS) */
       if (i == 6) { grava(P("lista.txt"), &l); l.n = 0; } /* os de GBA e da geração 4 ficam noutra lista: o teste os liga depois */
+      if (i == 11) { grava(P("lista-velhos.txt"), &l); l.n = 0; }
       snprintf(e, sizeof e, "%s|%s\n", KEY[i], J[i].rom); poe(&l, e, strlen(e));
     }
-    grava(P("lista-velhos.txt"), &l); free(l.d);
+    grava(P("lista-gb.txt"), &l); free(l.d);
     return 0;
   }
   snprintf(T, sizeof T, "%s", argc > 1 ? argv[1] : "build/tmp/launcher-pkm");
   if (pkn_mkdir_p(T)) { printf("não consegui criar %s\n", T); return 2; }
   test_cripto(); test_compressao(); test_roms(); test_vista();
-  for (int i = 6; i < NJ; i++) vista_velha(i);
+  for (int i = 6; i < 11; i++) vista_velha(i);
+  for (int i = 11; i < NJ; i++) vista_gb(i);
   for (int i = 0; i < 2; i++) for (int j = 2; j < 6; j++) test_transferir(i, j);
   test_velhos(6, 8); test_velhos(7, 9); test_velhos(6, 10); test_velhos(8, 0); test_velhos(9, 1); test_velhos(10, 0); test_saves_velhos();
-  test_queda(0, 2); test_queda(1, 5); test_queda(6, 9); test_queda(9, 0);
+  test_capsula(11, 13); test_capsula(12, 14); test_capsula(13, 12); test_capsula(14, 11); test_saves_gb();
+  test_queda(0, 2); test_queda(1, 5); test_queda(6, 9); test_queda(9, 0); test_queda(12, 13); test_queda(14, 11);
   test_recusas();
   test_estragos(argc > 2 ? atoi(argv[2]) : 400);
   for (int i = 0; i < NJ; i++) { pkn_tables_free(&TB[i]); pkn_view_free(&VW[i]); }

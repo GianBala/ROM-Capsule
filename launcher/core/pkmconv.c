@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "pkmgb.h"
 #include "pkmold.h"
 
 static uint16_t r16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
@@ -79,15 +80,16 @@ static void fecha_mon5(const uint8_t *u, uint8_t *enc) {
 }
 int pkn_mon_open(PknGroup g, const uint8_t *enc, uint8_t *out) {
   int n = pkn_group_gen(g);
+  if (n < 3) return pkn_gb_open(n, enc, out);
   return n == 3 ? abre_mon3(enc, out) : n < 6 ? pkn_mon5_open(enc, out) : pkn_mon67_open(enc, out);
 }
 void pkn_mon_seal(PknGroup g, const uint8_t *u, uint8_t *enc) {
   int n = pkn_group_gen(g);
-  if (n == 3) fecha_mon3(u, enc); else if (n < 6) fecha_mon5(u, enc); else pkn_mon67_seal(u, enc);
+  if (n < 3) memcpy(enc, u, PKN_MONGB); else if (n == 3) fecha_mon3(u, enc); else if (n < 6) fecha_mon5(u, enc); else pkn_mon67_seal(u, enc);
 }
 void pkn_mon_empty(PknGroup g, uint8_t *enc) {
   int n = pkn_group_gen(g);
-  if (n == 4 || n == 5) pkn_mon5_empty(enc); else memset(enc, 0, n == 3 ? PKN_MON3 : PKN_MON67);
+  if (n == 4 || n == 5) pkn_mon5_empty(enc); else memset(enc, 0, n < 3 ? PKN_MONGB : n == 3 ? PKN_MON3 : PKN_MON67);
 }
 
 /* ---- nível: a experiência que cada curva de crescimento pede */
@@ -131,6 +133,7 @@ static void info3(const uint8_t *u, const PknTables *t, PknMonInfo *o) {
 void pkn_mon_info(const uint8_t *u, const PknTables *t, PknMonInfo *o) {
   int gen = pkn_group_gen(t->group), g5 = gen < 6;
   memset(o, 0, sizeof *o);
+  if (gen < 3) { pkn_gb_info(u, t, o); return; }
   if (gen == 3) { info3(u, t, o); return; }
   uint8_t f = u[g5 ? 0x40 : 0x1D];
   uint32_t iv = r32(u + (g5 ? 0x38 : 0x74)), pid = r32(u + (g5 ? 0 : 0x18));

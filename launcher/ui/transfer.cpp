@@ -7,7 +7,7 @@
 
 int TrSide::count(int b) const {
   int n = 0;
-  for (int i = 0; i < PKN_BOX_SLOTS; i++) { size_t p = (size_t)(b * PKN_BOX_SLOTS + i); if (p < cells.size() && cells[p].st) n++; }
+  for (int i = 0; i < slots; i++) { size_t p = (size_t)(b * PKN_BOX_SLOTS + i); if (p < cells.size() && cells[p].st) n++; }
   return n;
 }
 
@@ -21,7 +21,7 @@ static bool save_changed(const PknProfileInfo &a, const PknProfileInfo &b) { ret
 
 std::vector<int> Transfer::choices(int k) const {
   std::vector<int> v;
-  static const PknGroup ALL[] = {PKN_G_DP, PKN_G_PT, PKN_G_HGSS, PKN_G_BW, PKN_G_B2W2, PKN_G_XY, PKN_G_ORAS, PKN_G_SM, PKN_G_USUM};
+  static const PknGroup ALL[] = {PKN_G_RB, PKN_G_Y, PKN_G_GS, PKN_G_C, PKN_G_DP, PKN_G_PT, PKN_G_HGSS, PKN_G_BW, PKN_G_B2W2, PKN_G_XY, PKN_G_ORAS, PKN_G_SM, PKN_G_USUM};
   PknGroup from = side[FROM].gi >= 0 ? pkn_group_of_game(app.games[(size_t)side[FROM].gi].g->id) : PKN_G_NONE;
   for (auto &g : app.games) {
     PknGroup me = pkn_group_of_game(g.g->id);
@@ -124,9 +124,11 @@ void Transfer::fill() {
     TrSide &s = side[k];
     s.cells.clear();
     if (!ready(k)) continue;
+    s.slots = s.s.save.slots;
     s.cells.resize((size_t)(s.nboxes * PKN_BOX_SLOTS));
     for (size_t i = 0; i < s.cells.size(); i++) {
       uint8_t u[PKN_MON67];
+      if ((int)i % PKN_BOX_SLOTS >= s.slots) { s.cells[i].st = -2; continue; }
       const uint8_t *e = pkn_save_slot(&s.s.save, (int)i / PKN_BOX_SLOTS, (int)i % PKN_BOX_SLOTS);
       TrCell &c = s.cells[i];
       c.st = !e ? -1 : pkn_mon_open(s.s.save.group, e, u);
@@ -148,9 +150,15 @@ void Transfer::poll() {
     if (!th_done) return;
     th.join();
     if (result == PKN_TR_OK) {
+      std::vector<int> onde;  // onde cada um está depois de gravado: na caixa em lista (Game Boy) os de baixo sobem
+      for (auto &m : staged) {
+        int p = m.to_box * PKN_BOX_SLOTS, q = p + m.to_slot;
+        if (side[TO].slots < PKN_BOX_SLOTS) for (int i = q - 1, base = p; i >= base; i--) q -= !cell(TO, i)->st && staged_to(i) < 0;
+        onde.push_back(q);
+      }
       fill();
       went.clear();
-      for (auto &m : staged) if (const TrCell *c = cell(TO, m.to_box * PKN_BOX_SLOTS + m.to_slot)) went.push_back(c->m);
+      for (int p : onde) if (const TrCell *c = cell(TO, p)) went.push_back(c->m);
       staged.clear();
       sel.clear();
       focus_side = focus_pos = -1;
@@ -222,9 +230,11 @@ std::string Transfer::note(int k, int *kind) const {
   const TrSide &s = side[k];
   *kind = 0;
   if (s.gi < 0) {
-    if (k == FROM) return T("Crie na aba Jogos a build de um jogo de Game Boy Advance ou de DS.", "Create the build of a Game Boy Advance or DS game in the Games tab.");
+    if (k == FROM) return T("Crie na aba Jogos a build de um jogo de Game Boy, Game Boy Advance ou DS.", "Create the build of a Game Boy, Game Boy Advance or DS game in the Games tab.");
     int gen = side[FROM].gi >= 0 ? pkn_group_gen(pkn_group_of_game(app.games[(size_t)side[FROM].gi].g->id)) : 0;
     switch (gen) {  // o que pode receber do jogo escolhido
+      case 1: return T("Deste jogo se vai para o Gold, Silver ou Crystal. Crie a build de um deles na aba Jogos.", "This game sends to Gold, Silver or Crystal. Create the build of one of them in the Games tab.");
+      case 2: return T("Deste jogo se vai para o Red, Blue ou Yellow. Crie a build de um deles na aba Jogos.", "This game sends to Red, Blue or Yellow. Create the build of one of them in the Games tab.");
       case 3: return T("Deste jogo se vai para o Diamond, Pearl, Platinum, HeartGold ou SoulSilver. Crie a build de um deles na aba Jogos.", "This game sends to Diamond, Pearl, Platinum, HeartGold or SoulSilver. Create the build of one of them in the Games tab.");
       case 4: return T("Deste jogo se vai para o Black, White, Black 2 ou White 2. Crie a build de um deles na aba Jogos.", "This game sends to Black, White, Black 2 or White 2. Create the build of one of them in the Games tab.");
       case 5: return T("Deste jogo se vai para os jogos de 3DS. Crie a build de um deles na aba Jogos.", "This game sends to the 3DS games. Create the build of one of them in the Games tab.");
@@ -247,7 +257,7 @@ std::string Transfer::note(int k, int *kind) const {
   return "";
 }
 
-const TrCell *Transfer::cell(int k, int pos) const { return pos >= 0 && pos < (int)side[k].cells.size() ? &side[k].cells[(size_t)pos] : nullptr; }
+const TrCell *Transfer::cell(int k, int pos) const { return pos >= 0 && pos < (int)side[k].cells.size() && side[k].cells[(size_t)pos].st != -2 ? &side[k].cells[(size_t)pos] : nullptr; }
 int Transfer::staged_from(int pos) const { for (size_t i = 0; i < staged.size(); i++) if (staged[i].from_box * PKN_BOX_SLOTS + staged[i].from_slot == pos) return (int)i; return -1; }
 int Transfer::staged_to(int pos) const { for (size_t i = 0; i < staged.size(); i++) if (staged[i].to_box * PKN_BOX_SLOTS + staged[i].to_slot == pos) return (int)i; return -1; }
 bool Transfer::can_go(int pos) const {
@@ -356,8 +366,12 @@ std::vector<std::string> Transfer::changes(int pos) const {
   std::vector<std::string> v;
   PknMonInfo a, b;
   if (!ready(FROM) || !ready(TO) || pkn_transfer_preview(&side[FROM].s, &side[TO].s, pos / PKN_BOX_SLOTS, pos % PKN_BOX_SLOTS, &a, &b)) return v;
-  if (a.item && !b.item) v.push_back(std::string(T("O item ", "The item ")) + text(FROM, PKN_TXT_ITEM, a.item) + T(" volta para a mochila do ", " goes back to the Bag in ") + app.games[(size_t)side[FROM].gi].short_name + ".");
-  if (a.item && b.item) v.push_back(std::string(T("O item vai junto: ", "The item goes along: ")) + text(TO, PKN_TXT_ITEM, b.item) + ".");
+  int gf = pkn_group_gen(side[FROM].s.tab->group), gt = pkn_group_gen(side[TO].s.tab->group);
+  if (a.species != b.species) v.push_back(std::string(T("Evolui com a troca: chega como ", "Evolves when traded: arrives as ")) + species(TO, b) + ".");
+  if (gt == 1 && a.item) v.push_back(std::string(T("O item vai escondido, porque este jogo não tem itens nos Pokémon, e reaparece se ele voltar: ", "The item goes hidden, because this game has no held items, and shows up again if it comes back: ")) + text(FROM, PKN_TXT_ITEM, a.item) + ".");
+  else if (gf == 1 && b.item) v.push_back(std::string(T("Chega segurando ", "Arrives holding ")) + text(TO, PKN_TXT_ITEM, b.item) + ".");
+  else if (a.item && !b.item) v.push_back(std::string(T("O item ", "The item ")) + text(FROM, PKN_TXT_ITEM, a.item) + T(" volta para a mochila do ", " goes back to the Bag in ") + app.games[(size_t)side[FROM].gi].short_name + ".");
+  if (a.item && b.item && gf > 2) v.push_back(std::string(T("O item vai junto: ", "The item goes along: ")) + text(TO, PKN_TXT_ITEM, b.item) + ".");
   if (a.ability != b.ability) v.push_back(std::string(T("A habilidade passa a ser ", "The ability becomes ")) + text(TO, PKN_TXT_ABILITY, b.ability) + ".");
   if (a.form != b.form) v.push_back(T("Volta à forma normal, porque o item não vai junto.", "Returns to its normal form, because the item doesn't go along."));
   return v;

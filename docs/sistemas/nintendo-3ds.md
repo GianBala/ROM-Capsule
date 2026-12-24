@@ -157,7 +157,10 @@ alternam quadros leves e pesados (o mundo anda a 30 desenhos por segundo), por i
   curta em 35 s no Ultra Sun, durante um carregamento.
 - **Os piores quadros são carregamentos**, isolados: 42 ms no primeiro desenho do mundo do Ultra Sun, 21 ms no Sun e no X, 18 ms no Omega Ruby (24/12/2026). Eram 63 ms no Ultra Sun e 28 ms no Sun. O que mudou: os nomes que
   um módulo exporta são procurados por um índice (`ro.c`; percorrer a tabela a cada nome tomava 22 ms de um quadro do Ultra Sun); as texturas grandes são decodificadas em paralelo, com um laço por formato (`pica.c`); e as contas
-  simples da VFP têm um caminho direto (`vfp.c`), que entrega subnormais, NaN e outros arredondamentos ao geral. As imagens e o som são idênticos aos de antes.
+  simples da VFP têm um caminho direto (`vfpfast.h`), que entrega subnormais, NaN e outros arredondamentos ao geral. As imagens e o som são idênticos aos de antes.
+- **A cena mais pesada conhecida é a escolha do Pokémon inicial** (Alpha Sapphire): três modelos grandes, quadro sim, quadro não. Duas mudanças de 24/12/2026 pesam nela. O shader de vértices faz 8 vértices de cada vez também
+  quando eles tomam lados diferentes de um desvio (`pica_sh8.inc`, com uma máscara por vértice; antes o grupo voltava a um por vez). E as instruções de ponto flutuante têm tratadores próprios no executor rápido
+  (`arm11_fast.inc`, `vfp_pick`). Na janela, com a imagem em 12x, a cena foi de 47 a 49 para 59 a 60 quadros por segundo e, no trecho de 3.400 quadros, as faltas de som foram de 114 para nenhuma.
 - **Com menos threads de desenho** (o mesmo processador): com 4, o X faz 93 quadros por segundo no mundo e o Ultra Sun, 80; com **2, eles caem para 56 e 54, abaixo do tempo real**. O 3DS pede um processador de quatro
   núcleos ou mais.
 - **No Linux** (WSL, o motor que vai no launcher, compilado com o GCC 9): X 99 e Ultra Sun 81 quadros por segundo.
@@ -274,6 +277,8 @@ os alvos N vezes maiores.
   registradores ganha um programa próprio, com as constantes já resolvidas, compilado em outra thread (`spec_thread`, com um contexto OpenGL compartilhado); enquanto ele não fica pronto, o geral desenha, e a
   imagem é a mesma. Uma cena usa de 21 a 28 programas, de uns 30 ms cada na primeira vez; depois o cache do
   driver, que é por executável, os devolve em menos de 1 ms. Enquanto faltam programas e a espera passa de 4 ms, o desenho cai para 4x, por cerca de um segundo.
+- **Trocar de escala não para o jogo** (24/12/2026): as imagens das duas escalas ficam prontas na placa. Antes elas eram refeitas a cada troca, e a cena da escolha do Pokémon inicial, que pede programas novos, parava até 174 ms
+  à espera da placa. A espera da janela também respeita a hora do quadro (`pace_left`): se a imagem nova não chega a tempo, a anterior fica mais um quadro, e o jogo e o som seguem.
 - **Armadilhas da thread de compilação** (medidas num driver da NVIDIA): `glFinish` nela segura o driver até a placa acabar o trabalho do jogo, e o jogo para junto (por isso a marca `glFenceSync`); compilar durante
   o envio das texturas também (os pedidos só saem no fim do desenho); e a `KHR_parallel_shader_compile`, no contexto do jogo, é pior: qualquer escrita de vértices espera a compilação, até 500 ms.
 - **Se a máquina não dá conta,** a resolução automática desce: o limitador (`common/src/reslimit.h`, o mesmo do DS) olha a espera pela imagem **e** o que sobra do quadro. Um excesso grande vai direto para a

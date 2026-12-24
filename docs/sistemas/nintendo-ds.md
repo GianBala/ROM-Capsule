@@ -28,6 +28,7 @@ Todo o estado do console mora na struct `NDS` (só três buffers de rascunho do 
 | --- | --- |
 | `nds.h` | tipos, constantes e a struct `NDS` com CPUs, memórias, vídeo, som, cartão e Wi-Fi |
 | `cpu.c` | um interpretador para os dois processadores: ARM946E-S (ARMv5TE: CLZ, BLX, aritmética saturada, CP15 com ITCM e DTCM) e ARM7TDMI (ARMv4T), separados pelo campo `is9` |
+| `cpu_core.inc` | o núcleo do interpretador, incluído três vezes por `cpu.c`: ARM9, ARM7 (as perguntas sobre o processador somem na compilação, e a TCM, a memória principal e a WRAM do ARM7 são lidas direto) e a versão da temporização do barramento, que passa sempre por `mem.c` e serve de referência para as outras duas nos testes |
 | `mem.c` | barramentos do ARM9 e do ARM7: RAM principal, WRAM compartilhada (WRAMCNT), TCM, os bancos de VRAM mapeáveis, registradores de E/S e a janela do Wi-Fi; a BIOS do ARM9 devolve, na leitura de dados de `0xFFFF0020` a `0xFFFF00BB`, o logotipo da Nintendo do cabeçalho do jogo (o NitroSDK o copia e o ARM7 o compara com o do cartucho de GBA; sem isso o Pal Park nem aparece) |
 | `sys.c` | boot direto sem BIOS (a área de boot da memória principal como a do melonDS, com o ID do chip pelo tamanho arredondado), temporizadores, DMA, interrupções, FIFO de IPC entre as CPUs, divisor e raiz quadrada por hardware (com o bit de ocupado e a espera do melonDS: 18 ou 34 ciclos do barramento no divisor e 13 na raiz, e o resultado só aparece ao fim), a FIFO de exibição pela memória principal (`DISP_MMEM_FIFO`, pedida por DMA de modo 4 a cada 8 pixels, avaliada por linha), o ID `0xAA` do infravermelho dos cartuchos cujo código começa com `I`, e o avanço de um quadro: cada linha dura 2130 ciclos do barramento e **o HBlank começa no ciclo 1584, quando a linha é desenhada**, e só então dispara o DMA de HBlank |
 | `bios.c` | BIOS simulada (HLE): as chamadas SWI que os jogos usam (descompressão, CRC16, divisão, BitUnPack, Huffman...); com `POKE_DS_TIMING=1` cada uma cobra o custo medido no melonDS |
@@ -109,6 +110,14 @@ automática com as bordas suavizadas.
   janelas em grupo (Black 2, Platinum, HeartGold e Black) mantiveram 59,9 quadros por segundo cada uma.
 
 Para medir e conferir: `--hires N[s]` com `--headless` (grava `ARQUIVO.hr.ppm`), `PN_THREADS=N` (1 = tudo na thread do motor) e `PN_SIMD=0` (a versão sem AVX2).
+
+## Desempenho (24/12/2026)
+
+O tempo do motor caiu de 16 a 20% nos jogos de Pokémon (8% no Mario 64), com a imagem, o som, a memória e os registradores iguais quadro a quadro aos de antes, em 8 jogos, com e sem a temporização do barramento:
+
+- o interpretador é compilado para cada processador (`cpu_core.inc`), e a condição das instruções sai de uma tabela;
+- com os dois processadores parados à espera de uma interrupção, o motor vai direto ao próximo evento (`run_slice`); com um só parado não pode, porque o outro o acorda a qualquer momento;
+- a composição das camadas 2D (`ppu.c`) faz vermelho e azul numa conta só e pula as prioridades sem objeto na linha.
 
 ## Testes
 

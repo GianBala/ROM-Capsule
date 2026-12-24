@@ -1,6 +1,7 @@
 /* O shader de vértices em grupos de 8 vértices (incluído por pica_rast.inc, uma vez por conjunto de instruções). Cada componente de cada registrador é um vetor com um valor por vértice, e
- * cada instrução faz as mesmas contas do interpretador de um vértice (pica_sh.c), na mesma ordem: o resultado é igual bit a bit. Os oito andam juntos; quando um desvio que depende do
- * vértice os separa, sh8 desiste (devolve false) e quem chamou refaz o grupo um por um. */
+ * cada instrução faz as mesmas contas do interpretador de um vértice (pica_sh.c), na mesma ordem: o resultado é igual bit a bit. Quando um IF, uma chamada ou a saída de um laço depende do
+ * vértice e separa os oito, os dois caminhos são percorridos, cada um escrevendo só nos vértices que o tomam (`live`): é o caso dos modelos com um, dois ou mais ossos por vértice. Só um salto
+ * (JMPC) que separa o grupo, e o que mais não couber nisso (`fail`), faz sh8 desistir (devolver false), e quem chamou refaz o grupo um por um. */
 
 typedef struct {
   const ShUnit *u;
@@ -10,6 +11,10 @@ typedef struct {
   bool a0u[2];                    /* o registrador de endereço vale o mesmo nos oito */
   int al;
   uint32_t steps;
+  I live, gone, out_loop;         /* os vértices que executam agora, os que já terminaram e os que saíram do laço atual (-1 = sim) */
+  bool all;                       /* os oito executam */
+  bool split;                     /* já se separaram alguma vez */
+  bool al_bad, fail;              /* o contador do laço deixou de ser um só para os oito; e alguém o leu assim */
 } S8;
 
 enum { S8_SPLIT = -1 };
@@ -22,7 +27,7 @@ AI F mulz8(F a, F b) { /* 0 x infinito vale 0 na GPU (em C seria NaN) */
 }
 
 /* os componentes pedidos (bits de `need`) de um operando */
-AI void src8(const S8 *s, const ShSrc *c, unsigned need, F o[4]) {
+AI void src8(S8 *s, const ShSrc *c, unsigned need, F o[4]) {
   if (c->reg < 0x20) {
     const F *r = c->reg < 0x10 ? s->in[c->reg] : s->tmp[c->reg - 0x10];
     for (int k = 0; k < 4; k++) if ((need >> k) & 1) o[k] = r[c->sw[k]];
@@ -36,6 +41,7 @@ AI void src8(const S8 *s, const ShSrc *c, unsigned need, F o[4]) {
     } else {
       if (c->idx) {
         int off = c->idx == 3 ? s->al : s->a0[c->idx - 1][0];
+        if (c->idx == 3 && s->al_bad) s->fail = true;
         if (off < -128 || off > 127) off = 0;
         ci = (ci + off) & 0x7F;
       }
@@ -45,23 +51,35 @@ AI void src8(const S8 *s, const ShSrc *c, unsigned need, F o[4]) {
   if (c->neg) for (int k = 0; k < 4; k++) if ((need >> k) & 1) o[k] = (F)((I)o[k] ^ (int32_t)0x80000000u);
 }
 
-/* 1 e 0: a condição vale em todos ou em nenhum; S8_SPLIT: só em alguns */
-AI int cond8(const S8 *s, uint32_t ins) {
+AI bool any8(I m) { return mm(m) != 0; }
+AI void live8(S8 *s, I m) { s->live = m; s->all = mm(m) == 255; }
+/* depois de um trecho que só parte do grupo executou: voltam os que o tinham começado (`was`), menos os que terminaram ou saíram do laço nele. O resultado é o do grupo que resta */
+AI int join8(S8 *s, I was) {
+  live8(s, was & ~s->gone & ~s->out_loop);
+  return any8(s->live) ? SH_DONE : any8(was & s->out_loop) ? SH_BREAK : SH_END;
+}
+#define ENDED do { s->gone |= s->live; return SH_END; } while (0)
+
+/* 1 e 0: a condição vale em todos os que executam ou em nenhum; S8_SPLIT: só em alguns (os de `*yes`) */
+AI int cond8(S8 *s, uint32_t ins, I *yes) {
   int op = (ins >> 22) & 3;
   I x = (ins >> 25) & 1 ? s->cx : ~s->cx, y = (ins >> 24) & 1 ? s->cy : ~s->cy;
-  int m = mm(op == 0 ? (x | y) : op == 1 ? (x & y) : op == 2 ? x : y);
-  return m == 0 ? 0 : m == 255 ? 1 : S8_SPLIT;
+  *yes = (op == 0 ? (x | y) : op == 1 ? (x & y) : op == 2 ? x : y) & s->live;
+  int m = mm(*yes);
+  if (m == 0 || m == mm(s->live)) return m != 0;
+  s->split = true;
+  return S8_SPLIT;
 }
 AI I cmp_op8(uint32_t op, F a, F b) {
   switch (op) { case 0: return a == b; case 1: return a != b; case 2: return a < b; case 3: return a <= b; case 4: return a > b; case 5: return a >= b; default: return II(-1); }
 }
 
 static int run8(S8 *s, uint32_t pc, uint32_t end, int depth) {
-  if (depth > SH_MAX_DEPTH) return SH_END;
+  if (depth > SH_MAX_DEPTH) ENDED;
   const ShUnit *u = s->u;
   if (end > u->code_top) end = u->code_top;
   while (pc < end) {
-    if (++s->steps > SH_MAX_STEPS) return SH_END;
+    if (++s->steps > SH_MAX_STEPS) { s->fail |= s->split; ENDED; } /* separados, os dois caminhos contam: quem decide é a conta de um por um */
     const ShOp *o = &u->ops[pc++];
     const unsigned wm = o->wm;
     F a[4], b[4], c[4], r[4];
@@ -81,7 +99,7 @@ static int run8(S8 *s, uint32_t pc, uint32_t end, int depth) {
     case O_LG2: src8(s, &o->s[0], 1, a); LANES(log2f(a[0][i])); break;
     case O_LITP:
       src8(s, &o->s[0], 11, a);
-      s->cx = a[0] >= 0.0f; s->cy = a[3] >= 0.0f;
+      s->cx = seli(s->live, a[0] >= 0.0f, s->cx); s->cy = seli(s->live, a[3] >= 0.0f, s->cy);
       r[0] = r[3] = FI(1.0f);
       r[1] = sel(a[0] < 0.0f, FI(0), a[0]);
       for (int i = 0; i < 8; i++) {
@@ -100,23 +118,35 @@ static int run8(S8 *s, uint32_t pc, uint32_t end, int depth) {
       src8(s, &o->s[0], wm & 3, a);
       for (int k = 0; k < 2; k++) if ((wm >> k) & 1) {
         I v = toi(clamp8(a[k], -1000.0f, 1000.0f)); /* NaN vira -1000: fora da faixa, o deslocamento é 0, como no de um vértice */
-        s->a0[k] = v; s->a0u[k] = mm(v == v[0]) == 255;
+        s->a0[k] = v = seli(s->live, v, s->a0[k]); s->a0u[k] = mm(v == v[0]) == 255;
       }
       continue;
-    case O_CMP: src8(s, &o->s[0], 3, a); src8(s, &o->s[1], 3, b); s->cx = cmp_op8((o->ins >> 24) & 7, a[0], b[0]); s->cy = cmp_op8((o->ins >> 21) & 7, a[1], b[1]); continue;
-    case O_BREAK: return SH_BREAK;
-    case O_END: return SH_END;
-    case O_BREAKC: { int go = cond8(s, o->ins); if (go < 0) return go; if (go) return SH_BREAK; continue; }
+    case O_CMP: src8(s, &o->s[0], 3, a); src8(s, &o->s[1], 3, b); s->cx = seli(s->live, cmp_op8((o->ins >> 24) & 7, a[0], b[0]), s->cx); s->cy = seli(s->live, cmp_op8((o->ins >> 21) & 7, a[1], b[1]), s->cy); continue;
+    case O_BREAK: s->out_loop |= s->live; return SH_BREAK;
+    case O_END: ENDED;
+    case O_BREAKC: { I y; if (cond8(s, o->ins, &y)) { s->out_loop |= y; live8(s, s->live & ~y); if (!any8(s->live)) return SH_BREAK; } continue; }
     case O_CALL: {
-      int go = o->kind == 0 ? 1 : o->kind == 1 ? cond8(s, o->ins) : (int)((u->bools >> ((o->ins >> 22) & 15)) & 1);
-      if (go < 0) return go;
-      if (go && depth < 8) { int k = run8(s, o->to, (uint32_t)o->to + o->num, depth + 1); if (k == SH_END || k < 0) return k; }
+      I y = s->live, was = s->live;
+      int go = o->kind == 0 ? 1 : o->kind == 1 ? cond8(s, o->ins, &y) : (int)((u->bools >> ((o->ins >> 22) & 15)) & 1);
+      if (go && depth < 8) {
+        I out = s->out_loop;
+        live8(s, y);
+        if (run8(s, o->to, (uint32_t)o->to + o->num, depth + 1) == S8_SPLIT) return S8_SPLIT;
+        s->out_loop = out; /* um BREAK dentro da função só a encerra */
+        if (join8(s, was) != SH_DONE) return SH_END;
+      }
       continue;
     }
     case O_IFU: case O_IFC: {
-      int go = o->op == O_IFU ? (int)((u->bools >> ((o->ins >> 22) & 15)) & 1) : cond8(s, o->ins);
-      if (go < 0) return go;
-      int k = go ? run8(s, pc, o->to, depth + 1) : run8(s, o->to, (uint32_t)o->to + o->num, depth + 1);
+      I y, was = s->live;
+      int go = o->op == O_IFU ? (int)((u->bools >> ((o->ins >> 22) & 15)) & 1) : cond8(s, o->ins, &y), k;
+      if (go < 0) {
+        live8(s, y);
+        if (run8(s, pc, o->to, depth + 1) == S8_SPLIT) return S8_SPLIT;
+        live8(s, was & ~y);
+        if (run8(s, o->to, (uint32_t)o->to + o->num, depth + 1) == S8_SPLIT) return S8_SPLIT;
+        k = join8(s, was);
+      } else k = go ? run8(s, pc, o->to, depth + 1) : run8(s, o->to, (uint32_t)o->to + o->num, depth + 1);
       if (k != SH_DONE) return k;
       pc = (uint32_t)o->to + o->num;
       continue;
@@ -124,17 +154,24 @@ static int run8(S8 *s, uint32_t pc, uint32_t end, int depth) {
     case O_LOOP: {
       uint32_t iv = u->ints[(o->ins >> 22) & 3];
       int count = (int)(iv & 0xFF), step = (int)((iv >> 16) & 0xFF);
-      s->al = (int)((iv >> 8) & 0xFF);
+      I was = s->live, out = s->out_loop;
+      bool part = false;
+      s->al = (int)((iv >> 8) & 0xFF); s->al_bad = false; s->out_loop = II(0);
       for (int i = 0; i <= count; i++) {
         int k = run8(s, pc, (uint32_t)o->to + 1, depth + 1);
-        if (k == SH_END || k < 0) return k;
-        if (k == SH_BREAK) break;
+        if (k < 0) return k;
+        if (k != SH_DONE) break;
+        part |= any8(s->out_loop); /* uns saíram e outros seguem: o contador deles já não é o mesmo */
         s->al += step;
       }
+      s->out_loop = out;
+      if (part || mm(was | s->gone) != 255) s->al_bad = true;
+      live8(s, was & ~s->gone);
+      if (!any8(s->live)) return SH_END;
       pc = (uint32_t)o->to + 1;
       continue;
     }
-    case O_JMPC: { int go = cond8(s, o->ins); if (go < 0) return go; if (go) pc = o->to; continue; }
+    case O_JMPC: { I y; int go = cond8(s, o->ins, &y); if (go < 0) return go; if (go) pc = o->to; continue; }
     case O_JMPU: if (((u->bools >> ((o->ins >> 22) & 15)) & 1) ^ (o->ins & 1)) pc = o->to; continue;
     default: continue; /* EMIT e SETEMIT só existem no shader de geometria */
     }
@@ -142,7 +179,8 @@ static int run8(S8 *s, uint32_t pc, uint32_t end, int depth) {
 #undef SAME
 #undef LANES
     F *d = o->dst < 0x10 ? s->out[o->dst] : s->tmp[o->dst - 0x10];
-    for (int k = 0; k < 4; k++) if ((wm >> k) & 1) d[k] = r[k];
+    if (s->all) { for (int k = 0; k < 4; k++) if ((wm >> k) & 1) d[k] = r[k]; }
+    else for (int k = 0; k < 4; k++) if ((wm >> k) & 1) d[k] = sel(s->live, r[k], d[k]);
   }
   return SH_DONE;
 }
@@ -155,7 +193,9 @@ static bool sh8(const ShUnit *u, const float in[16][4][8], float out[16][4][8]) 
   s.a0[0] = s.a0[1] = s.cx = s.cy = II(0);
   s.a0u[0] = s.a0u[1] = true;
   s.al = 0; s.steps = 0;
-  return run8(&s, u->entry, 4096, 0) != S8_SPLIT;
+  s.live = II(-1); s.gone = s.out_loop = II(0);
+  s.all = true; s.split = s.al_bad = s.fail = false;
+  return run8(&s, u->entry, 4096, 0) != S8_SPLIT && !s.fail;
 }
 
 AI void turn8(F v[8]) { /* transposta 8x8: a linha i passa a ser a coluna i */

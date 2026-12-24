@@ -5098,11 +5098,11 @@ static void test_shader8(void) {
   static _Alignas(32) float in[16][4][8], out[16][4][8];
   static const uint8_t OPC[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0x12, 0x12, 0x13, 0x13, 0x18, 0x19, 0x1A, 0x1B, 0x2E, 0x2F, 0x30, 0x34, 0x38, 0x3C, 0x3F, 0, 8, 2};
   const RastOps *vs[2] = {&pica_rast_base, __builtin_cpu_supports("avx2") ? pica_rast_avx2 : NULL};
-  int ruins = 0, juntos = 0, separados = 0, indevidos = 0;
+  int ruins = 0, juntos = 0, separados = 0, indevidos = 0, partidos = 0;
   s8_s = 0x9E3779B97F4A7C15ull;
-  for (int it = 0; it < 3000; it++) {
+  for (int it = 0; it < 6000; it++) {
     ShUnit *u = &P.vs;
-    bool cond = false;
+    bool cond = false, salto = false, laco = false;
     int len = 8 + (int)(s8_r() % 40);
     memset(u->code, 0, sizeof u->code[0] * 128);
     for (int i = 0; i < 128; i++) u->desc[i] = s8_r();
@@ -5110,18 +5110,22 @@ static void test_shader8(void) {
     u->bools = s8_r() & 0xFFFF; u->entry = 0; u->code_top = 128; u->dirty = true;
     for (int i = 0; i < 4; i++) u->ints[i] = s8_r() % 4 | (s8_r() % 100) << 8 | (s8_r() % 4) << 16;
     for (int i = 0; i < len; i++) {
-      uint32_t k = s8_r() % 24, to = (uint32_t)i + 1 + s8_r() % 6, num = s8_r() % 5, flags = (s8_r() & 0xF) << 22;
+      uint32_t k = s8_r() % 25, to = (uint32_t)i + 1 + s8_r() % 6, num = s8_r() % 5, flags = (s8_r() & 0xF) << 22;
       uint32_t alvo = to << 10 | num | flags;
       if (k == 0) u->code[i] = 0x27u << 26 | alvo;                                                          /* IFU */
       else if (k == 1 && it % 3) { u->code[i] = 0x28u << 26 | alvo; cond = true; }                          /* IFC */
-      else if (k == 2) u->code[i] = 0x29u << 26 | (to << 10) | (s8_r() & 3) << 22;                          /* LOOP */
+      else if (k == 2) { u->code[i] = 0x29u << 26 | (to << 10) | (s8_r() & 3) << 22; laco = true; }          /* LOOP */
       else if (k == 3) u->code[i] = (s8_r() & 1 ? 0x24u : 0x26u) << 26 | ((64 + s8_r() % 40) << 10) | (1 + s8_r() % 6) | flags; /* CALL e CALLU */
-      else if (k == 4 && it % 3) { u->code[i] = (s8_r() & 1 ? 0x2Cu : 0x23u) << 26 | alvo; cond = true; }   /* JMPC e BREAKC */
+      else if (k == 4 && it % 3) { bool j = it % 3 == 1 && s8_r() & 1; u->code[i] = (j ? 0x2Cu : 0x23u) << 26 | alvo; cond = true; salto |= j; } /* JMPC e BREAKC */
+      else if (k == 6 && it % 3) { u->code[i] = 0x25u << 26 | ((64 + s8_r() % 40) << 10) | (1 + s8_r() % 6) | flags; cond = true; } /* CALLC */
+      else if (k == 7 && it % 3 && s8_r() & 1) u->code[i] = (s8_r() & 1 ? 0x20u : 0x22u) << 26;              /* BREAK e END no meio do programa */
       else if (k == 5) u->code[i] = 0x2Du << 26 | alvo;                                                     /* JMPU */
       else u->code[i] = (uint32_t)OPC[s8_r() % sizeof OPC] << 26 | (s8_r() & 0x3FFFFFF);
     }
+    if (it % 3 == 2) u->code[len - 1] = 0x13u << 26 | (s8_r() & 15) << 21 | 3u << 19 | (0x20 + s8_r() % 80) << 12 | (s8_r() & 0x7F); /* MOV de uma constante pelo contador do último laço */
     u->code[len] = 0x22u << 26;                                                                             /* END */
     for (int i = 64; i < 112; i++) u->code[i] = (uint32_t)OPC[s8_r() % sizeof OPC] << 26 | (s8_r() & 0x3FFFFFF); /* o corpo das chamadas */
+    if (it % 3 == 2) for (int i = 64; i < 112; i += 7 + (int)(s8_r() % 9)) { static const uint8_t F[4] = {0x23, 0x20, 0x22, 0x28}; u->code[i] = (uint32_t)F[s8_r() & 3] << 26 | (uint32_t)(i + 2) << 10 | 1 | (s8_r() & 0xF) << 22; cond = true; }
     sh_prepare(u);
     for (int r = 0; r < 16; r++) for (int c = 0; c < 4; c++) {
       float v = s8_val();
@@ -5130,8 +5134,9 @@ static void test_shader8(void) {
     }
     for (int v = 0; v < 2; v++) {
       if (!vs[v]) continue;
-      if (!vs[v]->sh8(u, (const float (*)[4][8])in, out)) { separados++; if (!cond || it % 2) indevidos++; continue; }
+      if (!vs[v]->sh8(u, (const float (*)[4][8])in, out)) { separados++; if (!cond || it % 2 || (!salto && !laco)) indevidos++; continue; } /* só um salto, ou o contador de um laço de que os vértices saem em voltas diferentes, faz desistir */
       juntos++;
+      partidos += cond && !(it % 2);
       for (int l = 0; l < 8; l++) {
         memset(&st, 0, sizeof st);
         st.u = u;
@@ -5170,8 +5175,9 @@ static void test_shader8(void) {
       if (resto != 0x5A5A5A5Au) cvr++;
     }
   }
+  if (getenv("S8_CONTA")) fprintf(stderr, "shader8: %d juntos, %d partidos, %d refeitos, %d sem motivo\n", juntos, partidos, separados, indevidos);
   CHECK(cvr == 0, "shader8: as saídas viram os mesmos vértices prontos que um por um, e só os pedidos são escritos (%d diferenças)", cvr);
-  CHECK(indevidos == 0 && juntos > 3000 && separados > 50, "shader8: o grupo só se separa num desvio que depende do vértice (%d juntos, %d separados, %d sem motivo)", juntos, separados, indevidos);
+  CHECK(indevidos == 0 && juntos > 9000 && separados > 50 && partidos > 2000, "shader8: o grupo só é refeito num salto ou num contador que depende do vértice (%d juntos, %d deles com desvios, %d refeitos, %d sem motivo)", juntos, partidos, separados, indevidos);
 }
 
 static void test_fuzz_gpu(void) {

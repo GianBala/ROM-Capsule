@@ -173,7 +173,7 @@ static void write_hires(N3DS *n, const char *path) {
     for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) o[(size_t)y * (size_t)w + (size_t)x] = img[y / k * TOP_W + x / k];
     for (int t = 0; t < 2; t++) {
       int sw = (t ? BOTTOM_W : TOP_W) * k, x0 = t ? 40 * k : 0;
-      if (!hires_screen(n, t, sw, SCREEN_H * k, s)) { fprintf(stderr, "[hires] %s: a tela %d veio do aparelho\n", path, t); continue; }
+      if (!hires_screen(n, t, sw, SCREEN_H * k, s, true)) { fprintf(stderr, "[hires] %s: a tela %d veio do aparelho\n", path, t); continue; }
       for (int y = 0; y < SCREEN_H * k; y++) memcpy(o + (size_t)(y + t * SCREEN_H * k) * (size_t)w + x0, s + (size_t)y * (size_t)sw, (size_t)sw * 4);
     }
     fprintf(f, "P6\n%d %d\n255\n", w, h);
@@ -446,7 +446,7 @@ static void pen_event(Pen *p, const SDL_Event *e, const Rect *bot, double sx, do
 }
 
 /* Desenha as duas telas onde layout.c pôs: r->top recebe a tela de cima do aparelho e r->bot a de baixo (a de toque), em qualquer disposição e com a troca. */
-typedef struct { SDL_Texture *tex; int w, h; uint32_t *px; } HrTex;
+typedef struct { SDL_Texture *tex; int w, h; uint32_t *px; bool full; } HrTex;
 static HrTex g_hr[2];
 
 /* a tela `k` pelo desenho em alta resolução, já do tamanho em que vai aparecer; false = usar a imagem do aparelho */
@@ -460,12 +460,14 @@ static bool draw_hires(View *v, N3DS *n, int k, const Rect *d, FilterMode filter
     free(t->px);
     t->px = malloc((size_t)w * (size_t)h * 4);
     t->tex = SDL_CreateTexture(v->ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, w, h);
-    t->w = t->tex && t->px ? w : 0; t->h = h;
+    t->w = t->tex && t->px ? w : 0; t->h = h; t->full = false;
     if (!t->w) return false;
   }
-  if (!hires_screen(n, k, w, h, t->px)) return false;
+  int got = hires_screen(n, k, w, h, t->px, !t->full);
+  if (!got) { t->full = false; return false; } /* depois de uma tela do aparelho, a imagem guardada é de outra cena */
   hires_done();
-  SDL_UpdateTexture(t->tex, NULL, t->px, w * 4);
+  if (got == 1) SDL_UpdateTexture(t->tex, NULL, t->px, w * 4);
+  t->full = true;
   SDL_Rect sr = {0, 0, w, h}, dr = {d->x, d->y, d->w, d->h};
   if (w == d->w) SDL_RenderCopy(v->ren, t->tex, &sr, &dr); else view_draw(v, k, t->tex, &sr, &dr, filter);
   return true;
@@ -708,6 +710,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
     double spd = speed_factor(&cfg, turbo_on);
 
     n3ds_clock_sync(n, wall_ms());
+    Uint64 frame_t = SDL_GetPerformanceCounter();
     n3ds_run_frame(n);
     static int16_t snd[2 * 2048];
     int snd_n = n3ds_take_audio(n, snd, 2048);
@@ -724,6 +727,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
         speed_hud(spd, hud, sizeof hud, cfg.lang);
         hud_draw(ren, &menu, hud, ww, wh);
       }
+      hires_paced(spd == 1.0 ? (double)(SDL_GetPerformanceCounter() - frame_t) * 1000.0 / (double)SDL_GetPerformanceFrequency() : -1);
       SDL_RenderPresent(ren);
     }
     pace_audio(&pace, &cfg, spd, snd, snd_n); /* entrega o som no modo do turbo e espera o tempo do quadro */

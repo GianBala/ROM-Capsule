@@ -271,7 +271,7 @@ int main(void) {
     }
     /* o driver dummy não tem OpenGL: a alta resolução fica desligada, com o motivo, e as chamadas não fazem nada */
     CHECK(!hires_start(&w) && hires_reason()[0] && !hires_scale() && !w.hr, "sem OpenGL a alta resolução não liga, e diz o motivo");
-    { static uint32_t px[4]; hires_attach(&w); hires_config(0, true, 3.0); CHECK(!w.hr && !hires_scale() && !hires_screen(&w, 0, 2, 2, px), "...e o jogo segue com a imagem do aparelho"); }
+    { static uint32_t px[4]; hires_attach(&w); hires_config(0, true, 3.0); CHECK(!w.hr && !hires_scale() && !hires_screen(&w, 0, 2, 2, px, true), "...e o jogo segue com a imagem do aparelho"); }
     hires_done(); hires_stop(&w);
     n3ds_free(&w);
     remove(CFG);

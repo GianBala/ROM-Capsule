@@ -13,7 +13,10 @@ const char *hires_reason(void);
 void hires_config(int res, bool aa, double ratio);
 int hires_scale(void);                /* quantos pixels por pixel do aparelho estão sendo desenhados (0 = desligado) */
 /* A tela (0 = de cima, 1 = de baixo) reduzida para w x h, em RGBA (R no byte baixo) a partir da linha de cima; false se o que está na tela não veio da GPU (vídeo, imagem copiada pela CPU):
- * aí vale a imagem do aparelho. */
-bool hires_screen(N3DS *n, int screen, int w, int h, uint32_t *out);
+ * aí vale a imagem do aparelho. 2 = a placa ainda não terminou, e `out` não mudou: repetir a imagem anterior; não acontece com `must`. */
+int hires_screen(N3DS *n, int screen, int w, int h, uint32_t *out, bool must);
+/* Depois de cada quadro apresentado: `frame` = quanto ele levou, em ms (o jogo e o desenho da janela, sem a espera do ritmo), ou < 0 fora da velocidade normal. É por aqui que a resolução automática
+ * se ajusta à máquina. */
+void hires_paced(double frame);
 void hires_done(void);                /* devolve o contexto do OpenGL a quem o usava: chamar antes de voltar a usar o SDL_Renderer */
 void hires_report(FILE *f);

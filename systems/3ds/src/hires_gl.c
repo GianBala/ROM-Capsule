@@ -14,6 +14,7 @@
 
 #include "hires.h"
 #include "pica_rast.h"
+#include "reslimit.h"
 
 /* ------------------------------------------------------------------ funções do OpenGL */
 #define GLF(X) \
@@ -21,7 +22,7 @@
   X(PFNGLVIEWPORTPROC_, Viewport) X(PFNGLSCISSORPROC_, Scissor) X(PFNGLCOLORMASKPROC_, ColorMask) X(PFNGLDEPTHMASKPROC_, DepthMask) X(PFNGLDEPTHFUNCPROC_, DepthFunc) \
   X(PFNGLSTENCILFUNCPROC_, StencilFunc) X(PFNGLSTENCILOPPROC_, StencilOp) X(PFNGLSTENCILMASKPROC_, StencilMask) X(PFNGLLOGICOPPROC_, LogicOp) X(PFNGLDRAWARRAYSPROC_, DrawArrays) \
   X(PFNGLREADPIXELSPROC_, ReadPixels) X(PFNGLPIXELSTOREIPROC_, PixelStorei) X(PFNGLGENTEXTURESPROC_, GenTextures) X(PFNGLDELETETEXTURESPROC_, DeleteTextures) \
-  X(PFNGLBINDTEXTUREPROC_, BindTexture) X(PFNGLTEXIMAGE2DPROC_, TexImage2D) X(PFNGLTEXPARAMETERIPROC_, TexParameteri) X(PFNGLFLUSHPROC_, Flush) \
+  X(PFNGLBINDTEXTUREPROC_, BindTexture) X(PFNGLTEXIMAGE2DPROC_, TexImage2D) X(PFNGLTEXPARAMETERIPROC_, TexParameteri) X(PFNGLFLUSHPROC_, Flush) X(PFNGLFLUSHPROC_, Finish) \
   X(PFNGLACTIVETEXTUREPROC, ActiveTexture) X(PFNGLBLENDFUNCSEPARATEPROC, BlendFuncSeparate) X(PFNGLBLENDEQUATIONSEPARATEPROC, BlendEquationSeparate) X(PFNGLBLENDCOLORPROC, BlendColor) \
   X(PFNGLGENBUFFERSPROC, GenBuffers) X(PFNGLDELETEBUFFERSPROC, DeleteBuffers) X(PFNGLBINDBUFFERPROC, BindBuffer) X(PFNGLBUFFERDATAPROC, BufferData) X(PFNGLMAPBUFFERRANGEPROC, MapBufferRange) \
   X(PFNGLUNMAPBUFFERPROC, UnmapBuffer) X(PFNGLBINDBUFFERRANGEPROC, BindBufferRange) X(PFNGLCREATESHADERPROC, CreateShader) X(PFNGLSHADERSOURCEPROC, ShaderSource) \
@@ -34,7 +35,8 @@
   X(PFNGLDELETEFRAMEBUFFERSPROC, DeleteFramebuffers) X(PFNGLBINDFRAMEBUFFERPROC, BindFramebuffer) X(PFNGLFRAMEBUFFERTEXTURE2DPROC, FramebufferTexture2D) \
   X(PFNGLCHECKFRAMEBUFFERSTATUSPROC, CheckFramebufferStatus) X(PFNGLBLITFRAMEBUFFERPROC, BlitFramebuffer) X(PFNGLCLEARBUFFERFVPROC, ClearBufferfv) X(PFNGLCLEARBUFFERFIPROC, ClearBufferfi) \
   X(PFNGLGENSAMPLERSPROC, GenSamplers) X(PFNGLDELETESAMPLERSPROC, DeleteSamplers) X(PFNGLBINDSAMPLERPROC, BindSampler) X(PFNGLSAMPLERPARAMETERIPROC, SamplerParameteri) \
-  X(PFNGLSAMPLERPARAMETERFPROC, SamplerParameterf) X(PFNGLSAMPLERPARAMETERFVPROC, SamplerParameterfv)
+  X(PFNGLSAMPLERPARAMETERFPROC, SamplerParameterf) X(PFNGLSAMPLERPARAMETERFVPROC, SamplerParameterfv) \
+  X(PFNGLFENCESYNCPROC, FenceSync) X(PFNGLDELETESYNCPROC, DeleteSync) X(PFNGLCLIENTWAITSYNCPROC, ClientWaitSync)
 
 /* as do OpenGL 1.1 não têm tipo pronto em SDL_opengl_glext.h */
 typedef const GLubyte *(APIENTRY *PFNGLGETSTRINGPROC_)(GLenum); typedef void (APIENTRY *PFNGLGETINTEGERVPROC_)(GLenum, GLint *); typedef GLenum (APIENTRY *PFNGLGETERRORPROC_)(void);
@@ -52,13 +54,19 @@ GLF(X)
 #undef X
 
 /* ------------------------------------------------------------------ programas */
-/* O estado do desenho (St) e o das luzes (Lt) vão em blocos uniformes: o mesmo layout das estruturas StU e LtU abaixo. */
+/* O estado do desenho (St) e o das luzes (Lt) vão em blocos uniformes: o mesmo layout das estruturas StU e LtU abaixo.
+ * O programa que lê a configuração inteira dos blocos (GEN) serve a qualquer desenho, mas a interpreta em cada pixel. Para cada configuração que aparece é compilado outro, com ela escrita como
+ * constante (spec_source), que faz as mesmas contas em uma fração do tempo; enquanto ele não fica pronto, o geral desenha. */
 static const char VS[] =
   "#version 330 core\n"
   "layout(location=0) in vec4 p; layout(location=1) in float z; layout(location=2) in vec4 c; layout(location=3) in vec4 ta; layout(location=4) in vec3 tb; layout(location=5) in vec4 q;\n"
   "layout(location=6) in vec3 v;\n"
   "out vec4 vc; out vec4 vta; out vec3 vtb; out vec4 vq; out vec3 vv; noperspective out float vz;\n"
   "void main() { gl_Position = p; vz = z; vc = c; vta = ta; vtb = tb; vq = q; vv = v; }\n";
+
+static const char GEN[] =
+  "#define FL m.y\n#define KIND m.z\n#define ATEST (m.w & 15u)\n#define GF g.y\n#define GTEX g.z\n#define GSH g.w\n#define UA ua\n#define UB ub\n"
+  "#define STAGES for (int s = 0; s < 6; s++) stage(tev[s].xyz, tev[s].w);\n#define LAMPS for (int i = 0; i < int(g.x); i++) lamp(i, int(g.x), l[i].f.x, int(l[i].f.y));\n";
 
 static const char FS[] =
   "in vec4 vc; in vec4 vta; in vec3 vtb; in vec4 vq; in vec3 vv; noperspective in float vz;\n"
@@ -75,36 +83,37 @@ static const char FS[] =
   "vec3 nrm(vec3 a) { float n = length(a); return n > 0.0 ? a / n : a; }\n"
   "vec3 N, T, V, Ld, H; float nv, ln;\n"
   "float lin(int i, int s) { switch (s) { case 0: return dot(N, H); case 1: return dot(V, H); case 2: return nv; case 3: return ln; case 4: return dot(Ld, l[i].spot.xyz);\n"
-  "  case 5: return bit(g.y, 20) ? dot(H - N * dot(N, H), T) : 0.0; default: return 0.0; } }\n"
+  "  case 5: return bit(GF, 20) ? dot(H - N * dot(N, H), T) : 0.0; default: return 0.0; } }\n"
   "float lut(int t, int i, float d) { vec2 e = texelFetch(lutT, ivec2(i, t), 0).xy; return e.x + e.y * d; }\n"
   /* u: bit 0 = usada, bit 1 = só a parte positiva, bits 2-4 = a entrada */
   "float smp(uint u, float sc, int tb, int i, bool two) { float r = lin(i, int((u >> 2) & 7u));\n"
   "  if (bit(u, 1)) { r = (two ? abs(r) : max(r, 0.0)) * 256.0; int k = int(clamp(r, 0.0, 255.0)); return lut(tb, k, clamp(r - float(k), -1.0, 1.0)) * sc; }\n"
   "  r = clamp(r * 128.0, -128.0, 128.0); int k = min(int(floor(r)), 127); return lut(tb, k & 255, r - float(k)) * sc; }\n"
-  "void light(ivec4 bump, ivec4 shad, out ivec4 dif, out ivec4 spe) {\n"
-  "  float ql = length(vq); vec4 q = ql > 0.0 ? vq / ql : vec4(0, 0, 0, 1);\n"
-  "  vec3 nn = vec3(0, 0, 1), tt = vec3(1, 0, 0); uint fl = g.y; uint bm = fl & 3u;\n"
-  "  if (bm != 0u) { vec3 p = vec3(bump.rgb) / 127.5 - 1.0; if (bm == 1u) { if (bit(fl, 2)) p.z = sqrt(max(1.0 - p.x * p.x - p.y * p.y, 0.0)); nn = p; } else tt = p; }\n"
-  "  N = rot(q, nn); T = bit(fl, 20) ? rot(q, tt) : tt; V = nrm(vv); nv = dot(N, V);\n"
-  "  vec4 sh = vec4(1.0); if (bit(fl, 3)) { sh = vec4(shad) / 255.0; if (bit(fl, 6)) sh = 1.0 - sh; }\n"
-  "  vec4 ds = vec4(ga.rgb, 1.0), ss = vec4(0, 0, 0, 1);\n"
-  "  int n = int(g.x);\n"
-  "  for (int i = 0; i < n; i++) {\n"
-  "    uint f = l[i].f.x; int num = int(l[i].f.y); bool two = bit(f, 1);\n"
+  "vec4 sh, ds, ss;\n"
+  "void lamp(int i, int n, uint f, int num) {\n"
+  "    uint fl = GF; bool two = bit(f, 1);\n"
   "    vec3 D = bit(f, 0) ? l[i].lv.xyz : vv + l[i].lv.xyz; float len = length(D); Ld = len > 0.0 ? D / len : D; vec3 h = V + Ld; H = nrm(h); ln = dot(Ld, N);\n"
   "    float att = 1.0;\n"
   "    if (!bit(f, 4)) { float s = clamp(len * l[i].da.y + l[i].da.x, 0.0, 1.0) * 256.0; int k = min(int(s), 255); att = lut(16 + num, k, s - float(k)); }\n"
-  "    if (bit(f, 5)) att *= smp(ub.z, sb.z, 8 + num, i, two);\n"
-  "    float g0 = bit(ua.x, 0) ? smp(ua.x, sa.x, 0, i, two) : 1.0, g1 = bit(ua.y, 0) ? smp(ua.y, sa.y, 1, i, two) : 1.0;\n"
-  "    vec3 rf; rf.r = bit(ua.w, 0) ? smp(ua.w, sa.w, 6, i, two) : 1.0; rf.g = bit(ub.x, 0) ? smp(ub.x, sb.x, 5, i, two) : rf.r; rf.b = bit(ub.y, 0) ? smp(ub.y, sb.y, 4, i, two) : rf.r;\n"
-  "    if (i == n - 1 && bit(ua.z, 0) && (fl & 0x300u) != 0u) { float fr = smp(ua.z, sa.z, 3, i, two); if (bit(fl, 8)) ds.a = fr; if (bit(fl, 9)) ss.a = fr; }\n"
+  "    if (bit(f, 5)) att *= smp(UB.z, sb.z, 8 + num, i, two);\n"
+  "    float g0 = bit(UA.x, 0) ? smp(UA.x, sa.x, 0, i, two) : 1.0, g1 = bit(UA.y, 0) ? smp(UA.y, sa.y, 1, i, two) : 1.0;\n"
+  "    vec3 rf; rf.r = bit(UA.w, 0) ? smp(UA.w, sa.w, 6, i, two) : 1.0; rf.g = bit(UB.x, 0) ? smp(UB.x, sb.x, 5, i, two) : rf.r; rf.b = bit(UB.y, 0) ? smp(UB.y, sb.y, 4, i, two) : rf.r;\n"
+  "    if (i == n - 1 && bit(UA.z, 0) && (fl & 0x300u) != 0u) { float fr = smp(UA.z, sa.z, 3, i, two); if (bit(fl, 8)) ds.a = fr; if (bit(fl, 9)) ss.a = fr; }\n"
   "    float nl = two ? abs(ln) : max(ln, 0.0);\n"
   "    if ((f & 12u) != 0u) { float g2 = dot(h, h), gf = g2 == 0.0 ? 0.0 : min(nl / g2, 1.0); if (bit(f, 2)) g0 *= gf; if (bit(f, 3)) g1 *= gf; }\n"
   "    float sat = bit(fl, 10) && nl == 0.0 ? 0.0 : att;\n"
   "    vec3 dk = nl * l[i].cd.rgb, sk = (g0 * l[i].c0.rgb + g1 * rf * l[i].c1.rgb) * sat;\n"
   "    if (bit(f, 6)) { if (bit(fl, 4)) dk *= sh.rgb; if (bit(fl, 5)) sk *= sh.rgb; }\n"
   "    ds.rgb += (dk + l[i].ca.rgb) * att; ss.rgb += sk;\n"
-  "  }\n"
+  "}\n"
+  "void light(ivec4 bump, ivec4 shad, out ivec4 dif, out ivec4 spe) {\n"
+  "  float ql = length(vq); vec4 q = ql > 0.0 ? vq / ql : vec4(0, 0, 0, 1);\n"
+  "  vec3 nn = vec3(0, 0, 1), tt = vec3(1, 0, 0); uint fl = GF; uint bm = fl & 3u;\n"
+  "  if (bm != 0u) { vec3 p = vec3(bump.rgb) / 127.5 - 1.0; if (bm == 1u) { if (bit(fl, 2)) p.z = sqrt(max(1.0 - p.x * p.x - p.y * p.y, 0.0)); nn = p; } else tt = p; }\n"
+  "  N = rot(q, nn); T = bit(fl, 20) ? rot(q, tt) : tt; V = nrm(vv); nv = dot(N, V);\n"
+  "  sh = vec4(1.0); if (bit(fl, 3)) { sh = vec4(shad) / 255.0; if (bit(fl, 6)) sh = 1.0 - sh; }\n"
+  "  ds = vec4(ga.rgb, 1.0); ss = vec4(0, 0, 0, 1);\n"
+  "  LAMPS\n"
   "  if (bit(fl, 3) && bit(fl, 7)) { if (bit(fl, 8)) ds.a *= sh.a; if (bit(fl, 9)) ss.a *= sh.a; }\n"
   "  dif = by(ds); spe = by(ss);\n"
   "}\n"
@@ -115,14 +124,12 @@ static const char FS[] =
   "ivec4 d255(ivec4 v) { v += 128; return (v + (v >> 8)) >> 8; }\n"
   "ivec4 comb(uint op, ivec4 a, ivec4 b, ivec4 c) { switch (int(op)) { case 1: return d255(a * b); case 2: return min(a + b, ivec4(255)); case 3: return clamp(a + b - 128, ivec4(0), ivec4(255));\n"
   "  case 4: return d255(a * c + b * (255 - c)); case 5: return max(a - b, ivec4(0)); case 8: return min(d255(a * b) + c, ivec4(255)); case 9: return d255(min(a + b, ivec4(255)) * c); default: return a; } }\n"
-  "ivec4 sv[7], prv, buf, kc;\n"
+  "ivec4 sv[7], prv, buf, nx, kc;\n"
   "ivec4 src(uint k) { return k <= 6u ? sv[int(k)] : k == 13u ? buf : k == 14u ? kc : prv; }\n"
-  "ivec4 combine() {\n"
-  "  prv = ivec4(0); buf = ivec4(0); ivec4 nx = unpack(m.x);\n"
-  "  for (int s = 0; s < 6; s++) {\n"
-  "    uvec4 t = tev[s]; uint k = t.z;\n"
-  "    if (bit(k, 14)) { buf = nx; continue; }\n"
-  "    kc = unpack(t.w); ivec4 a, b, c; uint S = t.x, O = t.y;\n"
+  "void stage(uvec3 t, uint w) {\n"
+  "    uint k = t.z;\n"
+  "    if (bit(k, 14)) { buf = nx; return; }\n"
+  "    kc = unpack(w); ivec4 a, b, c; uint S = t.x, O = t.y;\n"
   "    a = ivec4(opc(src(S & 15u), O & 15u), opa(src((S >> 12) & 15u), (O >> 12) & 7u));\n"
   "    b = ivec4(opc(src((S >> 4) & 15u), (O >> 4) & 15u), opa(src((S >> 16) & 15u), (O >> 16) & 7u));\n"
   "    c = ivec4(opc(src((S >> 8) & 15u), (O >> 8) & 15u), opa(src((S >> 20) & 15u), (O >> 20) & 7u));\n"
@@ -132,12 +139,11 @@ static const char FS[] =
   "    r = min(ivec4(r.rgb << int((k >> 8) & 3u), r.a << int((k >> 10) & 3u)), ivec4(255));\n"
   "    prv = r; buf = nx;\n"
   "    if (bit(k, 12)) nx.rgb = r.rgb; if (bit(k, 13)) nx.a = r.a;\n"
-  "  }\n"
-  "  return prv;\n"
   "}\n"
+  "ivec4 combine() { prv = ivec4(0); buf = ivec4(0); nx = unpack(m.x); STAGES return prv; }\n"
   "bool cmp(uint f, int a, int b) { switch (int(f)) { case 0: return false; case 1: return true; case 2: return a == b; case 3: return a != b; case 4: return a < b; case 5: return a <= b; case 6: return a > b; default: return a >= b; } }\n"
   "void main() {\n"
-  "  uint fl = m.y;\n"
+  "  uint fl = FL;\n"
   "  if (bit(fl, 5)) { ivec2 p = ivec2(gl_FragCoord.xy) / dim.x; if (bit(fl, 6)) p.y = dim.y - 1 - p.y; if (p.x >= ex.x && p.x <= ex.z && p.y >= ex.y && p.y <= ex.w) discard; }\n"
   "  float z = vz;\n"
   "#ifdef WBUF\n"
@@ -147,13 +153,13 @@ static const char FS[] =
   "  for (int i = 1; i < 7; i++) sv[i] = ivec4(0);\n"
   "  sv[0] = by(vc);\n"
   /* unidades: 0 desligada, 1 imagem, 2 projeção, 3 uma cor só */
-  "  uint k0 = m.z & 3u, k1 = (m.z >> 2) & 3u, k2 = (m.z >> 4) & 3u;\n"
+  "  uint k0 = KIND & 3u, k1 = (KIND >> 2) & 3u, k2 = (KIND >> 4) & 3u;\n"
   "  if (k0 == 1u) sv[3] = by(texture(t0, vta.xy)); else if (k0 == 2u) sv[3] = by(textureLod(t0, vta.xy / (vtb.z == 0.0 ? 1.0 : vtb.z), 0.0)); else if (k0 == 3u) sv[3] = unpack(bord.x);\n"
   "  if (k1 == 1u) sv[4] = by(texture(t1, vta.zw)); else if (k1 == 3u) sv[4] = unpack(bord.y);\n"
   "  if (k2 == 1u) sv[5] = by(texture(t2, bit(fl, 0) ? vta.zw : vtb.xy)); else if (k2 == 3u) sv[5] = unpack(bord.z);\n"
-  "  if (bit(fl, 1)) light(sv[3 + int(g.z)], sv[3 + int(g.w)], sv[1], sv[2]);\n"
+  "  if (bit(fl, 1)) light(sv[3 + int(GTEX)], sv[3 + int(GSH)], sv[1], sv[2]);\n"
   "  ivec4 c = combine();\n"
-  "  if (bit(m.w, 0) && !cmp((m.w >> 1) & 7u, c.a, int((m.w >> 8) & 255u))) discard;\n"
+  "  if (bit(ATEST, 0) && !cmp((ATEST >> 1) & 7u, c.a, int((m.w >> 8) & 255u))) discard;\n"
   "  if (bit(fl, 3)) { float fi = (bit(fl, 4) ? 1.0 - z : z) * 128.0; int i = min(int(fi), 127); vec2 e = texelFetch(fogT, ivec2(i, 0), 0).xy; float f = clamp(e.x + e.y * (fi - float(i)), 0.0, 1.0);\n"
   "    c.rgb = ivec3(f * vec3(c.rgb) + (1.0 - f) * fogc.rgb + 0.5); }\n"
   "  o = vec4(c) / 255.0;\n"
@@ -193,7 +199,7 @@ typedef struct {
   bool ok, rich;                  /* corresponde à memória; tem desenho em alta resolução (e não só a ampliação do que estava na memória) */
   bool touched;                   /* mudou nesta lista: o resumo é refeito no fim dela */
   uint32_t used;
-  GLuint pbo; uint32_t pbo_n;     /* a imagem já reduzida ao tamanho da janela, a caminho da memória (screen_pass) */
+  GLsync fence; GLuint pbo; uint32_t pbo_n;     /* a imagem já reduzida ao tamanho da janela, a caminho da memória (screen_pass) */
   int sw, sh; uint32_t row, cols; bool sent;
   GLuint alias; bool alias_ok;    /* a profundidade convertida para RGBA8 (depth_image) */
   uint8_t st_bits;                /* os bits do estêncil que podem estar ligados */
@@ -202,6 +208,13 @@ enum { MAX_SURF = 64, TEX_CAP = 8192, SMP_CAP = 256, RING_V = 24 << 20, RING_U =
 typedef struct { uint64_t key; GLuint tex; uint32_t bytes, used; } TexGl;
 typedef struct { uint64_t key; uint32_t border; GLuint id; } SmpGl;
 typedef struct { GLuint buf; GLenum target; uint32_t size, at; } Ring;
+/* a parte do estado que escolhe o programa: o que muda de quadro em quadro (cores, posições, tabelas) fica de fora */
+typedef struct { uint32_t tev[6][3], fl, kind, atest, wbuf, g[4], ua[4], ub[4], lf[8][2]; } Spec;
+typedef struct { Spec k; SDL_atomic_t state; GLuint prog; } SpecP; /* state: 0 = na fila, 1 = pronto, 2 = o driver recusou */
+enum { SPEC_CAP = 1024 };
+#define COARSE_S 4
+#define LIMIT_MS 4.0 /* a espera pela imagem que cabe num quadro */
+#define LATE_MS 5.0 /* quanto um quadro espera pela imagem antes de repetir a anterior; mais que o limite de hires_paced, para o limitador enxergar o atraso */
 
 static struct {
   bool on, current;
@@ -217,9 +230,14 @@ static struct {
   TexGl *tex; uint32_t tex_n; uint64_t tex_bytes;
   SmpGl smp[SMP_CAP]; int smp_n;
   Ring v, u;
-  double wait_ms, wait_top; int wait_n, over, want; /* a espera pela imagem, por quadro (waited) */
-  bool automatic;
-  uint64_t flushes, natives, uploads, screens, misses;
+  double wait, wait_ms;           /* a espera pela imagem: neste quadro e a média (hires_paced) */
+  int want; ResLimit limit;
+  bool automatic, coarse; int pending, steady; /* pouca resolução enquanto os programas da cena não ficam prontos; os desenhos deste quadro que esperam por um, e há quantos quadros nenhum espera */
+  uint64_t flushes, natives, uploads, screens, misses, generic, repeats;
+  int late[2];                    /* quantas vezes seguidas a imagem da tela não chegou a tempo */
+  /* os programas por configuração, compilados por uma thread com o seu próprio contexto, que divide os objetos com o principal */
+  SpecP *spec; uint32_t spec_n, spec_asked; int16_t *spec_at;
+  SDL_Window *cwin; SDL_GLContext cctx; SDL_Thread *cth; SDL_sem *csem; SDL_atomic_t cquit;
 } H;
 
 const char *hires_reason(void) { return H.why; }
@@ -248,6 +266,14 @@ static GLuint shader(GLenum type, const char *a, const char *b) {
   pGetShaderiv(s, GL_COMPILE_STATUS, &ok);
   if (!ok) { char log[1500] = ""; pGetShaderInfoLog(s, sizeof log, NULL, log); fprintf(stderr, "hires: %s\n", log); }
   return s;
+}
+static void prepare(GLuint p) { /* as texturas e os blocos do programa, sempre nas mesmas unidades */
+  static const char *const T[5] = {"t0", "t1", "t2", "lutT", "fogT"};
+  pUseProgram(p);
+  for (int i = 0; i < 5; i++) pUniform1i(pGetUniformLocation(p, T[i]), i);
+  GLuint st = pGetUniformBlockIndex(p, "St"), lt = pGetUniformBlockIndex(p, "Lt");
+  if (st != GL_INVALID_INDEX) pUniformBlockBinding(p, st, 0);
+  if (lt != GL_INVALID_INDEX) pUniformBlockBinding(p, lt, 1); /* o programa de um desenho sem luz não tem o bloco */
 }
 static GLuint program(const char *vs, const char *fa, const char *fb) {
   GLuint p = pCreateProgram(), a = shader(GL_VERTEX_SHADER, vs, ""), b = shader(GL_FRAGMENT_SHADER, fa, fb);
@@ -291,7 +317,7 @@ static GLuint image(int w, int h, bool depth, const void *px) {
   return t;
 }
 
-static void surf_free(Surf *s) { if (s->tex) pDeleteTextures(1, &s->tex); if (s->alias) pDeleteTextures(1, &s->alias); if (s->pbo) pDeleteBuffers(1, &s->pbo); memset(s, 0, sizeof *s); }
+static void surf_free(Surf *s) { if (s->tex) pDeleteTextures(1, &s->tex); if (s->alias) pDeleteTextures(1, &s->alias); if (s->pbo) pDeleteBuffers(1, &s->pbo); if (s->fence) pDeleteSync(s->fence); memset(s, 0, sizeof *s); }
 
 static Surf *surf_find(const uint8_t *p, uint32_t w, uint32_t h, int fmt, bool linear) {
   for (int i = 0; i < MAX_SURF; i++) { Surf *s = &H.surf[i]; if (s->p == p && s->w == w && s->h == h && s->fmt == fmt && s->linear == linear) return s; }
@@ -560,6 +586,86 @@ static void state_block(const RState *s, const uint32_t kind[3], StU *o) {
   o->dim[0] = H.S; o->dim[1] = (int32_t)s->fb.h;
 }
 
+/* ------------------------------------------------------------------ um programa por configuração */
+static void spec_key(const StU *s, const LtU *l, bool wbuf, Spec *k) {
+  memset(k, 0, sizeof *k);
+  for (int i = 0; i < 6; i++) memcpy(k->tev[i], s->tev[i], 12);
+  k->fl = s->m[1]; k->kind = s->m[2]; k->atest = s->m[3] & 15; k->wbuf = wbuf;
+  if (!(k->fl & 2)) return;
+  memcpy(k->g, l->g, 16); memcpy(k->ua, l->ua, 16); memcpy(k->ub, l->ub, 16);
+  for (uint32_t i = 0; i < l->g[0] && i < 8; i++) { k->lf[i][0] = l->l[i].f[0]; k->lf[i][1] = l->l[i].f[1]; }
+}
+
+static void spec_source(const Spec *k, char *o, size_t cap) {
+  int n = snprintf(o, cap, "#version 330 core\n%s#define FL %uu\n#define KIND %uu\n#define ATEST %uu\n#define GF %uu\n#define GTEX %uu\n#define GSH %uu\n#define UA uvec4(%uu,%uu,%uu,%uu)\n#define UB uvec4(%uu,%uu,%uu,%uu)\n#define STAGES ",
+                   k->wbuf ? "#define WBUF\n" : "", k->fl, k->kind, k->atest, k->g[1], k->g[2], k->g[3], k->ua[0], k->ua[1], k->ua[2], k->ua[3], k->ub[0], k->ub[1], k->ub[2], k->ub[3]);
+  for (int i = 0; i < 6; i++) n += snprintf(o + n, cap - (size_t)n, "stage(uvec3(%uu,%uu,%uu),tev[%d].w);", k->tev[i][0], k->tev[i][1], k->tev[i][2], i);
+  n += snprintf(o + n, cap - (size_t)n, "\n#define LAMPS ");
+  for (uint32_t i = 0; i < k->g[0]; i++) n += snprintf(o + n, cap - (size_t)n, "lamp(%u,%u,%uu,%u);", i, k->g[0], k->lf[i][0], k->lf[i][1]);
+  snprintf(o + n, cap - (size_t)n, "\n");
+}
+
+static int spec_thread(void *u) {
+  (void)u;
+  SDL_SetThreadPriority(SDL_THREAD_PRIORITY_LOW);
+  bool ok = SDL_GL_MakeCurrent(H.cwin, H.cctx) == 0;
+  for (uint32_t i = 0;; i++) {
+    SDL_SemWait(H.csem);
+    if (SDL_AtomicGet(&H.cquit)) break;
+    SpecP *s = &H.spec[i];
+    char src[2048];
+    if (ok) {
+      spec_source(&s->k, src, sizeof src);
+      s->prog = program(VS, src, FS);
+      if (s->prog) { prepare(s->prog); pUseProgram(0); }
+      /* só depois da marca o outro contexto pode usá-lo. Um glFinish aqui seguraria o driver, e com ele o jogo, até a placa acabar o que o jogo pediu */
+      GLsync done = pFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+      while (!SDL_AtomicGet(&H.cquit) && pClientWaitSync(done, GL_SYNC_FLUSH_COMMANDS_BIT, 0) == GL_TIMEOUT_EXPIRED) SDL_Delay(1);
+      pDeleteSync(done);
+    }
+    SDL_AtomicSet(&s->state, s->prog ? 1 : 2);
+  }
+  SDL_GL_MakeCurrent(H.cwin, NULL);
+  return 0;
+}
+
+/* o programa da configuração, ou 0 enquanto ele não existe */
+static GLuint spec_program(const StU *st, const LtU *l, bool wbuf) {
+  if (!H.cth) return 0;
+  Spec k;
+  spec_key(st, l, wbuf, &k);
+  uint32_t h = (uint32_t)pica_mem_hash((const uint8_t *)&k, sizeof k) % (2 * SPEC_CAP);
+  for (; H.spec_at[h]; h = (h + 1) % (2 * SPEC_CAP)) {
+    SpecP *s = &H.spec[H.spec_at[h] - 1];
+    if (memcmp(&s->k, &k, sizeof k)) continue;
+    int state = SDL_AtomicGet(&s->state);
+    H.pending += state == 0;
+    return state == 1 ? s->prog : 0;
+  }
+  if (H.spec_n == SPEC_CAP) return 0;
+  H.pending++;
+  H.spec[H.spec_n].k = k;
+  H.spec_at[h] = (int16_t)++H.spec_n;
+  return 0;
+}
+
+static void spec_start(void) { /* com o contexto principal em uso; sem a thread, o programa geral desenha tudo */
+  H.spec = calloc(SPEC_CAP, sizeof *H.spec); H.spec_at = calloc(2 * SPEC_CAP, sizeof *H.spec_at);
+  SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 1);
+  H.cwin = SDL_CreateWindow("hires", 0, 0, 16, 16, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+  H.cctx = H.cwin ? SDL_GL_CreateContext(H.cwin) : NULL;
+  SDL_GL_MakeCurrent(H.win, H.ctx); /* o contexto novo nasce em uso nesta thread */
+  H.csem = SDL_CreateSemaphore(0);
+  if (H.spec && H.spec_at && H.cctx && H.csem) H.cth = SDL_CreateThread(spec_thread, "hires_prog", NULL);
+}
+static void spec_stop(void) {
+  if (H.cth) { SDL_AtomicSet(&H.cquit, 1); SDL_SemPost(H.csem); SDL_WaitThread(H.cth, NULL); }
+  if (H.csem) SDL_DestroySemaphore(H.csem);
+  if (H.cctx) SDL_GL_DeleteContext(H.cctx);
+  if (H.cwin) SDL_DestroyWindow(H.cwin);
+  free(H.spec); free(H.spec_at);
+}
+
 static void enable(GLenum cap, bool on) { if (on) pEnable(cap); else pDisable(cap); }
 
 static void fixed_state(const RState *s) {
@@ -602,13 +708,24 @@ static void put_tri(const Tri *t, const FB *f, Vtx *o) {
   }
 }
 
-/* A placa que não dá conta da resolução automática segura o jogo: ele só anda quando a imagem chega. Com a espera média acima de LIMIT_MS por quadro, a resolução desce um degrau. */
-enum { LIMIT_MS = 4, OVER_N = 45 };
-static void waited(double ms) {
-  if (ms > 50) ms = 50; /* um engasgo do sistema não é a placa */
-  H.wait_ms = H.wait_n++ ? H.wait_ms * 0.95 + ms * 0.05 : 0;
-  H.over = H.wait_ms > LIMIT_MS ? H.over + 1 : 0;
-  if (H.automatic && H.over > OVER_N && H.S > 2) { H.cap = H.S - 1; H.over = 0; H.wait_n = 0; }
+/* A placa que não dá conta da resolução automática segura o jogo: ele só anda quando a imagem chega. */
+void hires_paced(double frame) {
+  if (!H.on) return;
+  double ms = H.wait;
+  H.wait = 0;
+  if (frame < 0) return;
+  H.wait_ms += (ms - H.wait_ms) * 0.05;
+  /* uma cena nova traz dezenas de programas por compilar, e o geral na resolução cheia prenderia a placa por vários quadros: até eles ficarem prontos (menos de um segundo) desenha-se em pouca resolução.
+   * O limitador não vê esse tempo, que não diz nada sobre a máquina */
+  H.steady = H.pending ? 0 : H.steady + 1;
+  if (H.pending && ms > LIMIT_MS) H.coarse = true;
+  H.pending = 0;
+  if (H.coarse) {
+    if (H.steady >= 15) { H.coarse = false; H.limit = (ResLimit){0}; }
+    return; /* a resolução de antes volta no próximo quadro */
+  }
+  if (!H.automatic) return;
+  H.cap = reslimit_step(&H.limit, H.S, 2, H.want < MAX_S ? H.want : MAX_S, ms, frame, 1000.0 * 4481136 / 268111856, LIMIT_MS); /* vale no próximo hires_config */
 }
 
 static void set_scale(int s) {
@@ -654,13 +771,15 @@ static void flush(const RQueue *q) {
   for (uint32_t i = 0; i < q->ntri; i++) put_tri(&q->tri[i], f, v + 3 * i);
   pUnmapBuffer(GL_ARRAY_BUFFER);
   /* as texturas primeiro: uma cópia do próprio alvo troca o framebuffer */
-  typedef struct { GLuint t[3], s[3], lut, fog; } Bind;
+  typedef struct { GLuint t[3], s[3], lut, fog, prog; } Bind;
   Bind *bind = calloc(q->nst, sizeof *bind);
   bool *used = calloc(q->nst, 1);
   uint8_t *ub = bind && used ? ring_map(&H.u, su * q->nst + lu * (q->nlight ? q->nlight : 1), (uint32_t)H.uba, &uo) : NULL;
   if (!ub) { free(bind); free(used); return; }
   for (uint32_t i = 0; i < q->ntri; i++) used[q->tri[i].st] = true;
-  for (uint32_t i = 0; i < q->nlight; i++) light_block(q->light[i], (LtU *)(ub + su * q->nst + lu * i));
+  LtU *lt = calloc(q->nlight + 1, sizeof *lt); /* a memória da placa é só de escrita: a configuração é lida desta cópia */
+  if (!lt) { pUnmapBuffer(GL_UNIFORM_BUFFER); free(bind); free(used); return; }
+  for (uint32_t i = 0; i < q->nlight; i++) { light_block(q->light[i], &lt[i]); memcpy(ub + su * q->nst + lu * i, &lt[i], sizeof *lt); }
   pActiveTexture(GL_TEXTURE0 + 5); /* uma unidade só para criar imagens */
   bool copied = false;
   for (uint32_t i = 0; i < q->nst; i++) if (used[i]) {
@@ -677,8 +796,15 @@ static void flush(const RQueue *q) {
     }
     if (s->light_on) bind[i].lut = tex_table(s->light->lut, 256, 24);
     if (s->fog) bind[i].fog = tex_table(s->fog, 128, 1);
-    state_block(s, kind, (StU *)(ub + su * i));
+    StU st;
+    state_block(s, kind, &st);
+    memcpy(ub + su * i, &st, sizeof st);
+    uint32_t li = 0;
+    if (s->light_on) while (li + 1 < q->nlight && q->light[li] != s->light) li++;
+    bind[i].prog = spec_program(&st, &lt[li], s->wbuf);
+    if (!bind[i].prog) { bind[i].prog = H.prog[s->wbuf]; H.generic++; }
   }
+  free(lt);
   pBindBuffer(GL_UNIFORM_BUFFER, H.u.buf);
   pUnmapBuffer(GL_UNIFORM_BUFFER);
   attach(H.fbo, c, d);
@@ -687,7 +813,7 @@ static void flush(const RQueue *q) {
   pEnable(GL_SCISSOR_TEST); pEnable(GL_DEPTH_CLAMP);
   Bind cur;
   memset(&cur, 0, sizeof cur);
-  int prog = -1, light = -1;
+  int light = -1;
   uint32_t last = ~0u;
   for (uint32_t i = 0; i < q->ntri;) {
     uint32_t st = q->tri[i].st, e = i + 1;
@@ -695,8 +821,8 @@ static void flush(const RQueue *q) {
     const RState *s = &q->st[st];
     if (st != last) {
       last = st;
-      if (prog != (int)s->wbuf) { prog = s->wbuf; pUseProgram(H.prog[prog]); }
       const Bind *b = &bind[st];
+      if (b->prog != cur.prog) pUseProgram(cur.prog = b->prog);
       for (int k = 0; k < 3; k++) {
         if (b->t[k] && b->t[k] != cur.t[k]) { pActiveTexture(GL_TEXTURE0 + (GLenum)k); pBindTexture(GL_TEXTURE_2D, cur.t[k] = b->t[k]); }
         if (b->s[k] && b->s[k] != cur.s[k]) pBindSampler((GLuint)k, cur.s[k] = b->s[k]);
@@ -714,6 +840,7 @@ static void flush(const RQueue *q) {
   }
   for (GLuint k = 0; k < 3; k++) { pBindSampler(k, 0); pActiveTexture(GL_TEXTURE0 + k); pBindTexture(GL_TEXTURE_2D, H.dummy); } /* nenhuma imagem fica presa: ela pode ser o próximo alvo */
   pFlush(); /* a placa trabalha enquanto o motor rasteriza */
+  for (; H.spec_asked < H.spec_n; H.spec_asked++) SDL_SemPost(H.csem); /* só agora: compilando durante o envio das texturas, a thread seguraria o driver */
   free(bind); free(used);
   clobber(c); if (d) clobber(d);
   c->ok = c->rich = c->touched = true; c->gen = H.gen; c->sent = false;
@@ -784,6 +911,8 @@ static void screen_pass(Surf *s) {
   pPixelStorei(GL_PACK_ALIGNMENT, 4);
   pReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
   pBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+  if (s->fence) pDeleteSync(s->fence);
+  s->fence = pFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
   s->sent = true;
 }
 
@@ -818,7 +947,7 @@ static void transfer(const HrXfer *x) {
 }
 
 /* ------------------------------------------------------------------ a tela */
-bool hires_screen(N3DS *n, int screen, int w, int h, uint32_t *out) {
+int hires_screen(N3DS *n, int screen, int w, int h, uint32_t *out, bool must) {
   uint32_t stride;
   int fmt;
   if (!H.on || w < 1 || h < 1 || w > H.max_tex || h > H.max_tex) return false;
@@ -847,12 +976,16 @@ bool hires_screen(N3DS *n, int screen, int w, int h, uint32_t *out) {
     s->sw = w; s->sh = h; s->row = row; s->cols = cols;
     screen_pass(s);
   }
-  pBindBuffer(GL_PIXEL_PACK_BUFFER, s->pbo);
+  /* uma cena nova ainda usa o programa geral, várias vezes mais pesado: por um ou dois quadros a janela repete a imagem em vez de o jogo parar (e o som falhar). Sempre atrasada, a placa é esperada, e
+   * aí é a resolução que tem de descer (hires_paced) */
   uint64_t t0 = SDL_GetPerformanceCounter();
-  const void *px = pMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, s->pbo_n, GL_MAP_READ_BIT);
-  double ms = (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
-  if (screen) waited(H.wait_top + ms);
-  H.wait_top = screen ? 0 : ms;
+  double left = H.wait < LATE_MS ? LATE_MS - H.wait : 0;
+  bool late = !must && H.late[screen] < 2 && pClientWaitSync(s->fence, GL_SYNC_FLUSH_COMMANDS_BIT, (GLuint64)(left * 1e6)) == GL_TIMEOUT_EXPIRED;
+  pBindBuffer(GL_PIXEL_PACK_BUFFER, s->pbo);
+  const void *px = late ? NULL : pMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, s->pbo_n, GL_MAP_READ_BIT);
+  H.wait += (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
+  H.late[screen] = late ? H.late[screen] + 1 : 0;
+  if (late) { pBindBuffer(GL_PIXEL_PACK_BUFFER, 0); H.repeats++; return 2; }
   if (px) memcpy(out, px, s->pbo_n);
   pUnmapBuffer(GL_PIXEL_PACK_BUFFER);
   pBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
@@ -868,10 +1001,11 @@ void hires_config(int res, bool aa, double ratio) {
   int s = res > 0 ? res : (int)ceil(ratio - 0.05);
   if (s < 1) s = 1;
   if (aa) s *= 2;
-  if (s != H.want) { H.want = s; H.cap = MAX_S; H.over = H.wait_n = 0; } /* outra janela: a placa tem outra chance */
+  if (s != H.want) { H.want = s; H.cap = MAX_S; H.limit = (ResLimit){0}; } /* outra janela: a placa tem outra chance */
   int lim = H.max_tex / 512;
   if (lim > MAX_S) lim = MAX_S;
   if (H.automatic && lim > H.cap) lim = H.cap;
+  if (H.coarse && lim > COARSE_S) lim = COARSE_S;
   set_scale(s > lim ? lim : s);
 }
 
@@ -884,18 +1018,15 @@ void hires_attach(N3DS *n) {
 }
 
 static bool build(void) {
-  H.prog[0] = program(VS, "#version 330 core\n", FS);
-  H.prog[1] = program(VS, "#version 330 core\n#define WBUF\n", FS);
+  for (int i = 0; i < 2; i++) {
+    char head[1024];
+    snprintf(head, sizeof head, "#version 330 core\n%s%s", i ? "#define WBUF\n" : "", GEN);
+    H.prog[i] = program(VS, head, FS);
+  }
   H.prog2 = program(VS2, FS2, "");
   H.prog3 = program(VS2, FS3, "");
   if (!H.prog[0] || !H.prog[1] || !H.prog2 || !H.prog3) return fail("o driver recusou os programas da placa de video");
-  static const char *const T[5] = {"t0", "t1", "t2", "lutT", "fogT"};
-  for (int p = 0; p < 2; p++) {
-    pUseProgram(H.prog[p]);
-    for (int i = 0; i < 5; i++) pUniform1i(pGetUniformLocation(H.prog[p], T[i]), i);
-    pUniformBlockBinding(H.prog[p], pGetUniformBlockIndex(H.prog[p], "St"), 0);
-    pUniformBlockBinding(H.prog[p], pGetUniformBlockIndex(H.prog[p], "Lt"), 1);
-  }
+  prepare(H.prog[0]); prepare(H.prog[1]);
   pUseProgram(H.prog3);
   pUniform1i(pGetUniformLocation(H.prog3, "t"), 0);
   H.u_a3 = pGetUniformLocation(H.prog3, "a");
@@ -936,7 +1067,6 @@ bool hires_start(N3DS *n) {
   SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 0);
   H.win = SDL_CreateWindow("hires", 0, 0, 16, 16, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
   H.ctx = H.win ? SDL_GL_CreateContext(H.win) : NULL;
-  SDL_GL_ResetAttributes();
   bool ok = H.ctx != NULL;
   if (!ok) snprintf(H.why, sizeof H.why, "sem OpenGL 3.3: %.150s", SDL_GetError());
   else {
@@ -953,8 +1083,10 @@ bool hires_start(N3DS *n) {
       H.tex = calloc(TEX_CAP, sizeof *H.tex);
       H.S = 1; H.cap = MAX_S;
       ok = H.tex && build();
+      if (ok) spec_start();
     }
   }
+  SDL_GL_ResetAttributes();
   if (!ok) {
     char why[200];
     memcpy(why, H.why, sizeof why);
@@ -973,6 +1105,7 @@ void hires_stop(N3DS *n) {
   if (n) n->hr = NULL;
   if (!H.on) return;
   hires_done();
+  spec_stop();
   SDL_GL_DeleteContext(H.ctx); /* leva junto tudo o que foi criado nele */
   SDL_DestroyWindow(H.win);
   free(H.tex);
@@ -984,7 +1117,7 @@ void hires_report(FILE *f) {
   int ns = 0;
   for (int i = 0; i < MAX_SURF; i++) if (H.surf[i].p) ns++;
   enter();
-  fprintf(f, "[hires] %s, %dx, %.2f ms de espera pela placa de video por quadro; %llu filas (%llu so em 1x), %llu recargas da memoria, telas: %llu em alta e %llu do aparelho; %d imagens, %u texturas (%.0f MiB), erro GL %04X\n",
+  fprintf(f, "[hires] %s, %dx, %.2f ms de espera pela placa de video por quadro; %llu filas (%llu so em 1x), %llu recargas da memoria, telas: %llu em alta e %llu do aparelho; %d imagens, %u texturas (%.0f MiB), %u programas (%llu usos do geral), %llu imagens repetidas, erro GL %04X\n",
           (const char *)pGetString(GL_RENDERER), H.S, H.wait_ms, (unsigned long long)H.flushes, (unsigned long long)H.natives, (unsigned long long)H.uploads, (unsigned long long)H.screens,
-          (unsigned long long)H.misses, ns, H.tex_n, (double)H.tex_bytes / 1048576.0, pGetError());
+          (unsigned long long)H.misses, ns, H.tex_n, (double)H.tex_bytes / 1048576.0, H.spec_n, (unsigned long long)H.generic, (unsigned long long)H.repeats, pGetError());
 }

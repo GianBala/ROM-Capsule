@@ -1673,12 +1673,14 @@ static void test_gap(void) {
   pace_init(&p, dev, 1.0 / 60, FS, 60.0);
   snd_queue(dev, in, 735 * 8); /* começa com som demais: o ritmo gasta a sobra aos poucos */
   Uint64 t0 = 0;
+  double nivel = 0; /* a média do último segundo: um instante só depende do que mais a máquina faz naquele quadro */
   for (int i = 0; i < 150; i++) {
     if (i == 30) { t0 = SDL_GetPerformanceCounter(); p.beat_sq = 0; p.beat_n = 0; }
     if (i % 2) SDL_Delay(20); /* um quadro caro e um barato, como nos jogos de 30 quadros por segundo: em média cabe */
     pace_audio(&p, &cfg, 1.0, in, 735);
+    if (i >= 90) nivel += snd_queued(dev) / 735.0 / 60;
   }
-  double s = (double)(SDL_GetPerformanceCounter() - t0) / (double)SDL_GetPerformanceFrequency(), nivel = (double)snd_queued(dev) / 735;
+  double s = (double)(SDL_GetPerformanceCounter() - t0) / (double)SDL_GetPerformanceFrequency();
   CHECKF(s > 1.85 && s < 2.25, "120 quadros levam 2 segundos (%.2f)", s);
   CHECKF(nivel > 2 && nivel < 6, "a reserva de som fica perto de 4 quadros (%.1f)", nivel);
   SDL_Delay(150); /* a fila seca */

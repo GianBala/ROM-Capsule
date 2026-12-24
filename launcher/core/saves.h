@@ -16,6 +16,9 @@ void pkn_profile_save_path(const char *data_dir, const char *game_id, int profil
 
 /* 1 = a trava está com outro processo (o perfil está aberto), 0 = livre ou sem arquivo de trava, -1 = não deu para saber. Nunca cria nem altera o arquivo. */
 int pkn_save_lock_busy(const char *lock_path);
+/* Pega a trava do perfil (criando o arquivo se faltar): enquanto estiver conosco, o motor recusa abrir esse perfil. NULL = está com outro processo ou não deu para criar. */
+void *pkn_save_lock_take(const char *lock_path);
+void pkn_save_lock_release(void *lock); /* aceita NULL */
 
 void pkn_profile_info(const char *data_dir, const char *game_id, int profile, PknProfileInfo *out);
 

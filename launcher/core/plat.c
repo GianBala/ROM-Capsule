@@ -4,6 +4,7 @@
 #include <string.h>
 
 #ifdef _WIN32
+#include <io.h>
 #include <windows.h>
 
 static wchar_t *widen(const char *s) {
@@ -98,6 +99,7 @@ int pkn_mkdir_p(const char *dir) {
 #else /* POSIX */
 #define _FILE_OFFSET_BITS 64
 #include <errno.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -138,6 +140,29 @@ int pkn_mkdir_p(const char *dir) {
   return (stat(dir, &st) == 0 && S_ISDIR(st.st_mode)) ? 0 : -1;
 }
 #endif
+
+int pkn_write_file_sync(const char *path, const void *data, size_t n) {
+  char tmp[2048];
+  if (snprintf(tmp, sizeof tmp, "%s.tmp", path) >= (int)sizeof tmp) return -1;
+  FILE *f = pkn_fopen(tmp, "wb");
+  if (!f) return -1;
+  int ok = fwrite(data, 1, n, f) == n && fflush(f) == 0;
+#ifdef _WIN32
+  ok = ok && _commit(_fileno(f)) == 0;
+#else
+  ok = ok && fsync(fileno(f)) == 0;
+#endif
+  if (fclose(f) != 0) ok = 0;
+  if (ok) ok = pkn_replace(tmp, path) == 0;
+  if (!ok) { pkn_remove(tmp); return -1; }
+#ifndef _WIN32
+  char *b = strrchr(tmp, '/'); /* a troca do nome também precisa chegar ao disco: sincroniza a pasta (no Windows o MoveFileEx já espera) */
+  if (b) *b = 0;
+  int d = open(b ? (b == tmp ? "/" : tmp) : ".", O_RDONLY);
+  if (d >= 0) { fsync(d); close(d); }
+#endif
+  return 0;
+}
 
 int pkn_copy_file(const char *src, const char *dst) {
   char tmp[2048];

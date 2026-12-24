@@ -10,7 +10,7 @@ EXE    := $(if $(IS_WIN),.exe,)
 WINLIB := $(if $(IS_WIN),-lshell32 -lole32 -luuid,)
 PYTHON ?= python3
 # packfmt.c (leitor do trailer) e packrun.c (o que o motor do jogo faz com a ROM embutida) são de common/src: os motores usam os mesmos arquivos
-CORE   := core/hash.c core/plat.c core/pack.c core/romid.c core/stubs.c core/lang.c core/assets.c core/pathcheck.c core/paths.c core/saves.c core/state.c core/spawn.c core/shortcut_win.c core/shortcut_linux.c ../common/src/packfmt.c ../common/src/packrun.c
+CORE   := core/hash.c core/plat.c core/pack.c core/romid.c core/stubs.c core/lang.c core/assets.c core/pathcheck.c core/paths.c core/saves.c core/state.c core/spawn.c core/shortcut_win.c core/shortcut_linux.c core/pkmrom.c core/pkmsign.c core/pkmsave.c core/pkmconv.c core/pkmview.c core/transfer.c ../common/src/packfmt.c ../common/src/packrun.c
 HDR    := $(wildcard core/*.h) ../common/src/packfmt.h ../common/src/packrun.h
 # o decodificador zstd é de terceiros: compilado à parte e sem os avisos do nosso -Wall
 ZSTD   := $(B)/zstddeclib.o
@@ -31,6 +31,14 @@ $(B)/core_test$(EXE): tests/core_test.c $(CORE) $(CATALOG) $(ZSTD) $(HDR)
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) tests/core_test.c $(CORE) $(CATALOG) $(ZSTD) -o $@ $(WINLIB)
 
+# a transferência de Pokémon, com ROMs e saves sintéticos
+$(B)/pkm_test$(EXE): tests/pkm_test.c tests/pkm_key.h $(CORE) $(CATALOG) $(ZSTD) $(HDR)
+	@mkdir -p $(B)
+	$(CC) $(CFLAGS) tests/pkm_test.c $(CORE) $(CATALOG) $(ZSTD) -o $@ $(WINLIB)
+$(B)/pkm_test_san: tests/pkm_test.c tests/pkm_key.h $(CORE) $(CATALOG) $(ZSTD) $(HDR)
+	@mkdir -p $(B)
+	$(CC) $(SAN) tests/pkm_test.c $(CORE) $(CATALOG) $(ZSTD) -o $@ $(WINLIB)
+
 # o mesmo teste (e a ferramenta, para o teste do bloco de motores) sob ASan e UBSan (Linux; o gcc do MinGW não tem sanitizadores)
 SAN := -O1 -g -std=gnu11 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined
 $(B)/core_test_san: tests/core_test.c $(CORE) $(CATALOG) $(ZSTD) $(HDR)
@@ -45,13 +53,17 @@ check-docs:
 	@mkdir -p ../build/launcher
 	$(PYTHON) tools/gen-catalog.py .. $(CATALOG) --check-docs
 
-test: check-docs $(B)/core_test$(EXE) $(B)/pkn-pack$(EXE)
+test: check-docs $(B)/core_test$(EXE) $(B)/pkm_test$(EXE) $(B)/pkn-pack$(EXE)
 	@rm -rf ../build/tmp/launcher-core && mkdir -p ../build/tmp
 	$(B)/core_test ../build/tmp/launcher-core
+	@rm -rf ../build/tmp/launcher-pkm
+	$(B)/pkm_test ../build/tmp/launcher-pkm
 	$(PYTHON) tests/stubs_test.py $(B)/pkn-pack$(EXE)
-test-san: check-docs $(B)/core_test_san $(B)/pkn-pack_san
+test-san: check-docs $(B)/core_test_san $(B)/pkm_test_san $(B)/pkn-pack_san
 	@rm -rf ../build/tmp/launcher-core-san && mkdir -p ../build/tmp
 	sh tests/san-retry.sh $(B)/core_test_san ../build/tmp/launcher-core-san
+	@rm -rf ../build/tmp/launcher-pkm-san
+	sh tests/san-retry.sh $(B)/pkm_test_san ../build/tmp/launcher-pkm-san
 	$(PYTHON) tests/stubs_test.py $(B)/pkn-pack_san
 equiv: $(B)/pkn-pack$(EXE)
 	sh tests/equiv.sh

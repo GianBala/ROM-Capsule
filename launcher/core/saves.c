@@ -42,7 +42,38 @@ int pkn_save_lock_busy(const char *lock_path) {
   CloseHandle(h);
   return r;
 }
+void *pkn_save_lock_take(const char *lock_path) {
+  wchar_t w[2048];
+  if (!MultiByteToWideChar(CP_UTF8, 0, lock_path, -1, w, 2048)) return NULL;
+  HANDLE h = CreateFileW(w, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+  if (h == INVALID_HANDLE_VALUE) return NULL;
+  OVERLAPPED ov;
+  memset(&ov, 0, sizeof ov);
+  if (LockFileEx(h, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &ov)) return h;
+  CloseHandle(h);
+  return NULL;
+}
+void pkn_save_lock_release(void *lock) {
+  if (!lock) return;
+  OVERLAPPED ov;
+  memset(&ov, 0, sizeof ov);
+  UnlockFileEx((HANDLE)lock, 0, 1, 0, &ov);
+  CloseHandle((HANDLE)lock);
+}
 #else
+void *pkn_save_lock_take(const char *lock_path) {
+  int fd = open(lock_path, O_RDWR | O_CREAT, 0644);
+  if (fd < 0) return NULL;
+  if (flock(fd, LOCK_EX | LOCK_NB) == 0) return (void *)(intptr_t)(fd + 1); /* + 1: o descritor 0 não pode virar NULL */
+  close(fd);
+  return NULL;
+}
+void pkn_save_lock_release(void *lock) {
+  if (!lock) return;
+  int fd = (int)(intptr_t)lock - 1;
+  flock(fd, LOCK_UN);
+  close(fd);
+}
 int pkn_save_lock_busy(const char *lock_path) {
   int fd = open(lock_path, O_RDWR);
   if (fd < 0) return errno == ENOENT ? 0 : -1;

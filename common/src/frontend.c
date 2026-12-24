@@ -260,5 +260,5 @@ const char *default_config_path(char *buf, size_t n) {
 }
 
 void pads_close(void) {
-  for (int i = 0; i < MAX_PADS; i++) if (pads[i]) SDL_GameControllerClose(pads[i]);
+  for (int i = 0; i < MAX_PADS; i++) if (pads[i]) { SDL_GameControllerClose(pads[i]); pads[i] = NULL; }
 }

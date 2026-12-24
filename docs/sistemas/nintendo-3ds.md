@@ -198,8 +198,8 @@ dos shaders (vértices e geometria); `pica_light.c` prepara a iluminação; `pic
   uma vez e fica guardada; o cache confere se o jogo trocou o conteúdo.
 - **Fragmento:** o combinador de 6 estágios, a iluminação (direcional e posicional, tabelas D0, D1, Fresnel, reflexão, spot e atenuação, mapa de normais e de tangentes, sombra), a névoa, os testes de alfa,
   estêncil e profundidade (Z e W), a mistura, a operação lógica e a escrita em mapa de sombras.
-- **Shader de geometria:** unidade própria, `SETEMIT`/`EMIT`, no **modo ponto** (um disparo por vértice), que é o que o X, o Y, o Omega Ruby e o Alpha Sapphire usam. Nos modos de primitiva variável e
-  fixa o que há é uma aproximação **sem verificação e provavelmente errada**: nenhum jogo os usou.
+- **Shader de geometria:** unidade própria, `SETEMIT`/`EMIT`, nos três modos: **ponto** (o que o X, o Y, o Omega Ruby e o Alpha Sapphire usam), primitiva variável e primitiva fixa. Os dois últimos seguem a
+  documentação e têm teste, mas nenhum jogo os usou, então não foram vistos numa cena de verdade.
 
 **Como ela chega ao tempo real.** Os desenhos entram numa fila e são rasterizados em faixas de 16 linhas pelo pool de threads que o frontend injeta (`n->parallel_for`), enquanto a CPU do jogo segue; qualquer
 leitura do alvo espera a fila. O rasterizador e o shader de vértices trabalham em **8 pixels ou 8 vértices por vez** com os vetores do GCC, e o mesmo código é compilado duas vezes, para SSE2 (`pica_rast.c`) e
@@ -266,12 +266,22 @@ os alvos N vezes maiores.
 
 - **Confere com a memória:** cada imagem em alta guarda o resumo (hash) da memória que representa. Se o jogo escreveu ali por outro caminho, o par é refeito a partir da memória, em 1x, em vez de mostrar algo velho.
 - **O contorno dos personagens** sai de uma leitura da profundidade e do estêncil como se fossem uma imagem RGBA8; o espelho faz a mesma conversão na placa (`depth_image`).
-- **A leitura não segura o jogo:** a imagem é pedida quando o jogo termina a tela, antes de exibi-la, e já chegou quando a janela a quer. Se mesmo assim a espera passar de 4 ms por quadro, a resolução automática desce um degrau.
+- **A leitura não segura o jogo:** a imagem é pedida quando o jogo termina a tela, antes de exibi-la, e já chegou quando a janela a quer. Se em 5 ms
+  ela não chegou, a janela repete a anterior (no máximo duas vezes seguidas), em vez de parar o jogo e o som.
+- **Um programa por configuração:** o shader que interpreta os registradores a cada pixel serve para tudo, mas custava de 13 a 16 ms por quadro em 6x com as bordas suavizadas. Agora cada combinação de
+  registradores ganha um programa próprio, com as constantes já resolvidas, compilado em outra thread (`spec_thread`, com um contexto OpenGL compartilhado); enquanto ele não fica pronto, o geral desenha, e a
+  imagem é a mesma. Uma cena usa de 21 a 28 programas, de uns 30 ms cada na primeira vez; depois o cache do
+  driver, que é por executável, os devolve em menos de 1 ms. Enquanto faltam programas e a espera passa de 4 ms, o desenho cai para 4x, por cerca de um segundo.
+- **Armadilhas da thread de compilação** (medidas num driver da NVIDIA): `glFinish` nela segura o driver até a placa acabar o trabalho do jogo, e o jogo para junto (por isso a marca `glFenceSync`); compilar durante
+  o envio das texturas também (os pedidos só saem no fim do desenho); e a `KHR_parallel_shader_compile`, no contexto do jogo, é pior: qualquer escrita de vértices espera a compilação, até 500 ms.
+- **Se a máquina não dá conta,** a resolução automática desce: o limitador (`common/src/reslimit.h`, o mesmo do DS) olha a espera pela imagem **e** o que sobra do quadro. Um excesso grande vai direto para a
+  resolução que cabe, em cerca de 20 quadros; um pequeno desce um degrau depois de 50. Depois de dez segundos com folga ele tenta subir um degrau, e espera o dobro se não der certo. No turbo ele não age.
 - **O que não tem:** textura de cubo, sombra e procedural, e o alvo de sombra. Um desenho que os use fica com a imagem do aparelho. Nenhum dos 8 jogos os pediu nas cenas medidas.
 - **Prova:** em 1x a imagem da placa e a do motor têm de coincidir. Nos 8 jogos, no mundo, de 99,5% a 100% dos pixels diferem no máximo 2 níveis em 255; o resto são bordas de folhas recortadas por transparência. E a imagem
   do aparelho é idêntica, byte a byte, com o espelho ligado ou desligado.
-- **Custo** (Ryzen 7 5800X3D e RTX 4060, tela cheia em 1080p, 6x): todos a 60 quadros por segundo; a folga do Ultra Sun cai de 1,5 para 1,3 vez, a do X de 1,8 para 1,4 e a do Omega Ruby de 2,8 para 1,7. No turbo a 4x,
-  com a janela em 1184x1001, o Omega Ruby vai de 170 para 135 quadros por segundo e o Ultra Sun de 94 para 88.
+- **Custo** (Ryzen 7 5800X3D e RTX 4060, 6x com as bordas suavizadas, ou seja, 12x em cada eixo): com os programas prontos, a espera pela placa é de cerca de 1,5 ms por quadro, e de 0,7 ms em 4x. No X, no Ultra Sun e
+  no Omega Ruby a resolução fica cheia o tempo todo. Só com o programa geral, como era antes, a espera de 13 a 16 ms derrubava a resolução depois de alguns segundos.
+  O que resta são engasgos curtos ao carregar uma cena, em que o próprio motor leva uns 80 ms num quadro: em 40 segundos de jogo o som secou de 2 a 4 vezes (0 a 4 na versão anterior).
 
 **Roteiro de jogo (`script.c`; `--headless --roteiro ARQ.txt [--falha TELA.ppm]`)**: o `--press` por número de quadro desalinha a cada ajuste de ritmo (depois da correção do DSP o diálogo do Sun
 passou a andar em outro compasso), então o roteiro é uma lista de **passos**, cada um com a condição que o encerra e o que apertar enquanto espera (`aperta`, `toca`, `spam`). As condições são a
@@ -288,7 +298,7 @@ blocos 8x8); `ldr:ro` com as relocações também na cópia original do segmento
 
 ## O que não existe
 
-- **GPU:** o gás, os modos de primitiva variável e fixa do shader de geometria (nenhum dos 8 jogos os pediu até onde se jogou) e o 3D estereoscópico. A precisão é a de `float` de 32 bits, não a
+- **GPU:** o gás (nenhum dos 8 jogos o pediu até onde se jogou) e o 3D estereoscópico. A precisão é a de `float` de 32 bits, não a
   de 24 bits do console.
 - **Som:** reverb, atraso, compressor e a saída surround do DSP. Nas introduções dos 8 jogos nenhuma fonte ativa os usa (medido); o motor avisa se um jogo pedir.
 - **Aparelho:** câmera, microfone, giroscópio, acelerômetro, StreetPass, Wi-Fi, conexão entre janelas, New 3DS.

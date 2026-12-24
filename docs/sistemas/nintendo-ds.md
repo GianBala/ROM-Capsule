@@ -99,7 +99,9 @@ automática com as bordas suavizadas.
   pixel do aparelho. Uma linha ou um ponto (polígono sem área) mantém a espessura de um pixel.
 - **Processador, e não placa de vídeo.** As regras do DS (o estêncil por linha, a comparação de IDs, a mistura do 3D com o 2D por pixel) não cabem no pipeline fixo da placa sem aproximação, e a cena do DS é pequena. O
   desenho usa vetores (8 pontos por vez com AVX2, 4 sem) e até 8 threads, além da do motor; num grupo de janelas, cada uma fica com a sua parte. As duas versões dão a mesma imagem.
-- **Se a máquina não dá conta,** a automática desce um degrau quando o jogo passa a esperar mais de 5 ms por quadro durante um segundo. Mudar o tamanho da janela ou o item do menu dá outra chance.
+- **Se a máquina não dá conta,** a automática desce. O limitador (`common/src/reslimit.h`, o mesmo do 3DS) olha a espera pelo desenho (até 5 ms) **e** o que sobra do quadro: antes só a espera contava, e com 4 threads
+  o 6x passava do tempo do quadro sem que nada mudasse. Um excesso grande vai direto para a resolução que cabe, em cerca de 20 quadros; um pequeno desce um degrau depois de 50. Depois de dez segundos com folga
+  ele tenta subir um degrau, e espera o dobro se não der certo. Mudar o tamanho da janela ou o item do menu também dá outra chance.
 - **3D nas duas telas.** Alguns jogos trocam o motor A de tela a cada quadro e mostram na outra a captura do quadro anterior, que tem a resolução do aparelho. Metade dos quadros em alta resolução faria a imagem
   tremer, então nesse caso as duas telas ficam na do aparelho.
 - **O que não melhora:** os Pokémon da batalha da geração 4 são desenhados na proporção de um ponto da textura para um pixel, então saem iguais; e tudo o que é 2D (textos, menus, a tela de baixo) continua o mesmo.

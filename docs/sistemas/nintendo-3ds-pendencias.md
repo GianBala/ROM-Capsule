@@ -10,7 +10,7 @@ Atualizado em 23/12/2026. O que existe está em [nintendo-3ds.md](nintendo-3ds.m
 | Critério | Estado |
 | --- | --- |
 | Introdução, mundo, uma batalha, menu, salvar e continuar nos 8 jogos | feito |
-| Imagem igual à do Azahar, dentro da tolerância escrita | feito para a primeira tela, o mundo e o menu, e para uma batalha do Ultra Sun; faltam as batalhas dos outros e as introduções |
+| Imagem igual à do Azahar, dentro da tolerância escrita | feito para a primeira tela, o mundo e o menu, e para uma batalha do Ultra Sun e uma do Omega Ruby; faltam as do X e do Y e as introduções |
 | Som igual ao do Azahar | feito num ponto do mundo de cada jogo (correlação de 0,993 a 1,000); duas diferenças conhecidas, abaixo |
 | Testes, mutações, sanitizadores e fuzz | feito |
 | Tempo real | feito no computador de referência, com 4 threads de desenho ou mais; não medido em outros |
@@ -21,9 +21,10 @@ Atualizado em 23/12/2026. O que existe está em [nintendo-3ds.md](nintendo-3ds.m
 
 1. **A história depois da primeira batalha e do primeiro save**, em todos os jogos. O motor avisa no terminal quando um jogo pede um comando que ele não tem (`--headless` lista no fim).
 2. **Cenas próprias de cada geração:** Mega Evolução, Reversão Primitiva e voo da Latias e do Latios, Pokémon-Amie, Super Training, Z-Moves, Poké Finder, Refresh, Festival Plaza, Ultra Wormhole, créditos.
-3. **Batalhas contra o Azahar:** só a do Ultra Sun (um encontro no mato, com o mesmo Pokémon nos dois) foi comparada; as outras foram vistas só no nosso motor. As introduções também: a comparação para na escolha do idioma.
+3. **Batalhas contra o Azahar:** foram comparadas a do Ultra Sun (diferença média de 0,2 a 0,4 em 255) e a do Omega Ruby, com golpes, partículas e sombras (0,12). A do X e a do Y não: o save usado está longe da
+   primeira batalha. O motor gráfico deles é da mesma geração do Omega Ruby, mas isso é indício, não prova. As introduções também: a comparação para na escolha do idioma.
 4. **Computadores mais fracos:** todos os tempos são de um Ryzen 7 5800X3D. O Ultra Sun e o Ultra Moon têm a menor folga (1,6 vez no mundo), e com 2 threads de desenho nem o X chega ao tempo real.
-5. **Alta resolução em outras placas:** só foi medida numa RTX 4060. Faltam Intel, AMD e o Linux com placa de verdade, e as batalhas (a comparação foi no mundo dos 8 jogos).
+5. **Alta resolução em outras placas:** só foi medida numa RTX 4060. Faltam Intel, AMD e o Linux com placa de verdade, e uma placa integrada, em que a resolução automática tem de achar sozinha o que cabe.
 6. **Linux com janela e som de verdade** (sem janela, imagem e velocidade já foram conferidas), e as AppImages dos outros sete jogos.
 7. **`.exe` de um jogo só com duplo clique**, SmartScreen e antivírus com um arquivo de 1,7 a 3,5 GiB.
 
@@ -42,7 +43,7 @@ Atualizado em 23/12/2026. O que existe está em [nintendo-3ds.md](nintendo-3ds.m
 | Câmera, microfone, giroscópio e acelerômetro | o que depende deles não funciona (o leitor de QR Code dos jogos de geração 7, por exemplo) |
 | Applets do sistema (teclado de software, menu HOME) | os 8 jogos usam o próprio teclado até onde se jogou |
 | Reverb, atraso, compressor e surround do DSP | nenhum jogo os pediu até onde se mediu; o motor conta se alguém pedir (`PN_DSPSTAT=1`) |
-| Gás e os modos variável e fixo do shader de geometria | idem |
+| Gás (o efeito de fumaça volumétrica da GPU) | idem |
 | 3D estereoscópico | fora do objetivo |
 | Importar o save do Azahar ou de um console | o save é o nosso (`PFS3`); a conversão é possível, porque o arquivo `main` do jogo está dentro dele |
 

@@ -165,6 +165,18 @@ com largura ou altura que não é múltipla de 8; laços e IFs aninhados do shad
 e infinito, o deslocamento da unidade de mídia vindo da imagem, **contagens de tabela do CRO sem validar** (uma contagem de milhões de entradas prendia o `LoadCRO`), o **deslocamento dos dados do CRO
 dando a volta em 32 bits** (a cópia lia fora do buffer) o **`DisplayTransfer` com largura ou altura que não é múltipla de 8** em imagem em blocos (escrevia além do buffer) a **máscara de escrita do estêncil**, que era ignorada (o estêncil era sempre gravado inteiro), o **buffer de cor RGB8**, que não era tratado (lido e gravado como 16 bits), e a **profundidade D16**, em que o valor lido replicava os bits e o do fragmento não (um empate virava "menor"), o **pixel sobre uma aresta compartilhada**, contado nos dois triângulos (a diagonal de um quadrado era misturada duas vezes), e o **recorte "só fora"**, que era ignorado.
 
+Busca de defeitos de imagem em **23/12/2026** (o motor contra a documentação da GPU, contra o espelho em OpenGL e contra o Azahar): nenhum defeito visível nos jogos. As divergências achadas são de recursos que
+os 8 jogos não usaram nas cenas vistas, e foram **corrigidas**, com teste e mutação:
+
+- **Saídas do shader de vértices:** a máscara de saída salta registradores; os atributos seguintes iam para o lugar errado quando ela tinha um buraco.
+- **Atributos do vértice:** o alinhamento dentro do buffer, e um atributo marcado como fixo que também estava no buffer (o fixo ganha).
+- **Shader de geometria:** os modos de primitiva variável e fixa eram uma aproximação errada; o booleano 15 não ficava ligado depois da primeira execução.
+- **Quarta unidade de shader:** sem shader de geometria, o que se escreve nas unidades de vértices vale também para ela.
+- **`TextureCopy`:** o tamanho é copiado de 16 em 16 bytes, e sem intervalo a largura da linha não conta.
+- **Mapa de sombras:** a leitura comparava um texel só; agora compara os quatro em volta e mistura os resultados.
+
+Dois efeitos que parecem defeito e **não são**, porque o Azahar mostra o mesmo: os pontos brancos na cena do caminhão do Omega Ruby e o corte reto na explosão do Tackle.
+
 Verificação com sanitizadores: ASan, UBSan, LeakSanitizer e TSan (com a rasterização em threads de verdade) passam no `engine_test` no Linux, e o UBSan em modo armadilha no Windows, também em campanhas de fuzz
 (listas de comandos da GPU, contêineres, comandos IPC, módulos CRO e filas GX). Os números de cada rodada estão em [sistemas/nintendo-3ds.md](sistemas/nintendo-3ds.md#testes-e-como-rodar).
 

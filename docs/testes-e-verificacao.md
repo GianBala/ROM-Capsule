@@ -108,6 +108,11 @@ Não há outra ROM útil de terceiros para o DS (a lista do GameTechWiki estava 
   máximo 2 níveis; no Linux, só o Pokémon X, com o OpenGL por software forçado (`PN_HIRES_SOFT=1`). Entraram 14 mutações `hires-*`, `resumo-*` e `relogio-*` do 3DS, 8 `fe-hires-*` e 9 do som no turbo, todas pegas.
   O `hires_gl.c` em si não tem teste automático, porque precisa de uma placa: a conferência dele é a comparação em 1x. O `input_test` cobre a falta de OpenGL e o botão de fechar (com a janela escondida da
   placa, o SDL deixa de mandar o `SDL_QUIT`).
+- **Desempenho da alta resolução e busca de defeitos de imagem no 3DS (23 e 24/12/2026):** as suítes dos cinco sistemas passam no Windows e no WSL (`engine_test` do 3DS: 14.747 verificações), sem relatório de ASan e
+  UBSan (3DS com a alta resolução em OpenGL por software; DS nos testes e em jogo) nem de TSan (DS). As 24 capturas do 3DS e as imagens sem janela dos 28 jogos são idênticas às de antes. O motor e a placa, em 1x, diferem
+  em mais de 2 níveis em 0,005% dos pixels no X, 0,001% no Omega Ruby e 0,48% no Ultra Sun. As mutações do 3DS passaram a 834, as do DS a 421 e as comuns a 239; as novas são todas pegas. O limitador (`reslimit.h`) tem
+  teste próprio no `frontend_test`; os programas por configuração, como o resto do `hires_gl.c`, só têm a comparação em 1x. Com janela de verdade, em 40 segundos: Black 2 com 2 threads, o som secou 26 a 32 vezes (132
+  antes); com 3, 5 (58 antes).
 - **DS, alta resolução do 3D (23/12/2026):** as suítes dos cinco sistemas passam no Windows e no WSL (no DS, no Windows: `input_test` 400, `frontend_test` 419, `engine_test` 1.052). A prova principal são 210 cenas ao acaso
   (polígonos retos em pixels inteiros, com todos os modos do 3D e do 2D): nelas a imagem em alta resolução tem de ser, ponto por ponto, a do aparelho com cada pixel repetido, e a do motor tem de ser a mesma com e sem ela. O
   `hires_tests` também confere a forma sem arredondar, o contorno, a perspectiva, as texturas que mudam na VRAM, a troca de resolução com o jogo parado e a igualdade entre a versão básica e a de AVX2; o `input_test` confere o que

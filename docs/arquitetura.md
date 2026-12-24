@@ -126,6 +126,7 @@ Acrescentar um aparelho de uma tela, em tese, é escrever o motor, um `machine.h
 | `winpump.c/.h` | os eventos da janela sem parar o jogo enquanto ela é arrastada ou redimensionada no Windows (a leitura de eventos roda numa fiber); fora do Windows é o `SDL_PollEvent` |
 | `main_single.c` | janela, áudio, laço de tempo, menu, conexão entre janelas e modo sem janela dos aparelhos de uma tela |
 | `link.c/.h` | conexão entre duas janelas por socket Unix (ver [conexao-entre-janelas.md](conexao-entre-janelas.md)); só Game Boy, Color e GBA. O **DS** tem o seu: `systems/nds/src/dslink.c/.h` (mensagens com carga, identificador próprio), `wifi_ar.c` (o "ar" do Wi-Fi sobre ele), `wifi.c` e `wifi_mac.c` (o chip), em teste (seção "Nintendo DS" do mesmo documento) |
+| `reslimit.h` | o limitador da alta resolução do DS e do 3DS: quando descer e quando tentar subir de novo, pela espera e pela sobra do quadro |
 | `resample.c/.h` | reamostragem do áudio para velocidades diferentes de 1x (tom alterado) e esticamento no tempo WSOLA (tom mantido) |
 | `font.h` | fonte 8x16 de 1 bit, Latin-1, gerada por `gen-font.py` |
 

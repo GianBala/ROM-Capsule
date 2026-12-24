@@ -143,6 +143,14 @@ static void beat_wait(Pace *p) {
   p->beat_last = now;
 }
 
+double pace_left(const Pace *p, double spd) {
+  Uint64 now = SDL_GetPerformanceCounter();
+  double ms;
+  if (spd == 1.0 && p->beat) ms = ((double)p->next - (double)now) * 1000.0 / (double)p->freq;
+  else ms = 1000.0 * p->frame_s / spd - (p->t_after ? (double)(now - p->t_after) * 1000.0 / (double)p->freq : 0);
+  return ms > 0 ? ms : 0;
+}
+
 /* guarda o fim do som entregue a 1x */
 static void remember(Pace *p, const int16_t *buf, int n) {
   if (n > STRETCH_H) { buf += 2 * (n - STRETCH_H); n = STRETCH_H; }

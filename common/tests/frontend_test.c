@@ -1692,6 +1692,19 @@ static void test_gap(void) {
   for (int i = 0; i < 60; i++) pace_audio(&p, &cfg, 1.0, in, 735);
   nivel = (double)snd_queued(dev) / 735;
   CHECKF(nivel > 3, "...e a fila chega lá (%.1f)", nivel);
+  /* o tempo que o quadro ainda tem: a 1x até a hora marcada, e um atraso tira dos seguintes; fora de 1x, do fim do quadro anterior */
+  p.beat = true; p.next = SDL_GetPerformanceCounter() + p.freq / 20;
+  double l = pace_left(&p, 1.0);
+  CHECKF(l > 40 && l <= 50, "faltam 50 ms para a hora do quadro (%.1f)", l);
+  p.next = SDL_GetPerformanceCounter() - p.freq / 20;
+  CHECK(pace_left(&p, 1.0) == 0, "um quadro que passou da hora não tem tempo nenhum");
+  p.t_after = SDL_GetPerformanceCounter(); p.frame_s = 0.2;
+  l = pace_left(&p, 2.0);
+  CHECKF(l > 90 && l <= 100, "em 2x o quadro tem a metade do tempo (%.1f)", l);
+  CHECK(pace_left(&p, INFINITY) == 0, "em 'máx' não se espera por nada");
+  p.beat = false;
+  l = pace_left(&p, 1.0);
+  CHECKF(l > 190 && l <= 200, "sem hora marcada, o tempo de um quadro (%.1f)", l);
   snd_close(dev);
 }
 

@@ -722,6 +722,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
     if (pace_present_due(&pace, spd)) { /* fora de 1x só apresenta o que o monitor mostraria (a rasterização do 3DS não pode pular: o jogo lê alvos de renderização) */
       SDL_GetRendererOutputSize(ren, &ww, &wh); /* a janela presa ao mouse pode ter mudado de tamanho depois da leitura de eventos (winpump.h) */
       rect = layout_compute(cfg.layout, cfg.scale, cfg.swap, ww, wh);
+      hires_left(pace_left(&pace, spd));
       draw_screens(&view, tex, n, &cfg, &rect);
       if (spd != 1.0 && menu_ok) {
         char hud[40];

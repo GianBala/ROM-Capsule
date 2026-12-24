@@ -202,6 +202,8 @@ typedef struct {
   GLsync fence; GLuint pbo; uint32_t pbo_n;     /* a imagem já reduzida ao tamanho da janela, a caminho da memória (screen_pass) */
   int sw, sh; uint32_t row, cols; bool sent;
   GLuint alias; bool alias_ok;    /* a profundidade convertida para RGBA8 (depth_image) */
+  GLuint alt, alt_alias; int alt_s; /* as mesmas imagens na outra escala, prontas para set_scale: criar uma espera a placa acabar o que tem na fila */
+  uint32_t seq;                   /* o número da imagem mandada para a memória */
   uint8_t st_bits;                /* os bits do estêncil que podem estar ligados */
 } Surf;
 enum { MAX_SURF = 64, TEX_CAP = 8192, SMP_CAP = 256, RING_V = 24 << 20, RING_U = 4 << 20, MAX_S = 12 };
@@ -222,16 +224,18 @@ static struct {
   char why[200];
   SDL_Window *win; SDL_GLContext ctx;
   SDL_Window *old_win; SDL_GLContext old_ctx;
-  GLuint prog[2], prog2, prog3, vao, vao0, fbo, fbo2, dummy, out_tex, scratch;
+  GLuint prog[2], prog2, prog3, vao, vao0, fbo, fbo2, dummy, out_tex, scratch[2]; /* o rascunho de cada escala: a cheia e a de COARSE_S */
   GLint u_a, u_b, u_k, u_a3;
-  int out_w, out_h, scratch_w, scratch_h;
-  int S, cap, max_tex, uba;
-  uint32_t gen, frame;
+  int out_w, out_h, scratch_w[2], scratch_h[2];
+  int S, full, cap, max_tex, uba;
+  uint32_t gen, frame, seq;
   Surf surf[MAX_SURF];
   TexGl *tex; uint32_t tex_n; uint64_t tex_bytes;
   SmpGl smp[SMP_CAP]; int smp_n;
   Ring v, u;
   double wait, wait_ms;           /* a espera pela imagem: neste quadro e a média (hires_paced) */
+  double left;                    /* o que sobrava do quadro antes de a janela ser desenhada (hires_left) */
+  struct { Surf *s; uint32_t seq; } owed[2]; /* a imagem que a tela deixou de mostrar por não estar pronta */
   int want; ResLimit limit;
   bool automatic, coarse; int pending, steady; /* pouca resolução enquanto os programas da cena não ficam prontos; os desenhos deste quadro que esperam por um, e há quantos quadros nenhum espera */
   uint64_t flushes, natives, uploads, screens, misses, generic, repeats;
@@ -242,7 +246,8 @@ static struct {
 } H;
 
 const char *hires_reason(void) { return H.why; }
-int hires_scale(void) { return H.on ? H.S : 0; }
+int hires_scale(void) { return !H.on ? 0 : H.coarse && H.full > H.S ? H.full : H.S; } /* a pouca resolução de uma cena nova dura menos de um segundo: a janela não muda por ela */
+void hires_left(double ms) { H.left = ms; }
 
 static bool fail(const char *m) { snprintf(H.why, sizeof H.why, "%s", m); return false; }
 
@@ -318,7 +323,8 @@ static GLuint image(int w, int h, bool depth, const void *px) {
   return t;
 }
 
-static void surf_free(Surf *s) { if (s->tex) pDeleteTextures(1, &s->tex); if (s->alias) pDeleteTextures(1, &s->alias); if (s->pbo) pDeleteBuffers(1, &s->pbo); if (s->fence) pDeleteSync(s->fence); memset(s, 0, sizeof *s); }
+static void drop(GLuint *t) { if (*t) pDeleteTextures(1, t); *t = 0; }
+static void surf_free(Surf *s) { drop(&s->tex); drop(&s->alias); drop(&s->alt); drop(&s->alt_alias); if (s->pbo) pDeleteBuffers(1, &s->pbo); if (s->fence) pDeleteSync(s->fence); memset(s, 0, sizeof *s); }
 
 static Surf *surf_find(const uint8_t *p, uint32_t w, uint32_t h, int fmt, bool linear) {
   for (int i = 0; i < MAX_SURF; i++) { Surf *s = &H.surf[i]; if (s->p == p && s->w == w && s->h == h && s->fmt == fmt && s->linear == linear) return s; }
@@ -333,6 +339,7 @@ static Surf *surf_get(const uint8_t *p, uint32_t w, uint32_t h, int fmt, bool li
     s->p = p; s->w = w; s->h = h; s->fmt = fmt; s->linear = linear;
     s->bytes = w * h * (uint32_t)bpp_of(fmt);
     s->tex = image((int)w * H.S, (int)h * H.S, fmt < 0, NULL);
+    if (H.S > COARSE_S) { s->alt_s = COARSE_S; s->alt = image((int)w * COARSE_S, (int)h * COARSE_S, fmt < 0, NULL); }
   }
   s->used = H.gen;
   return s;
@@ -482,10 +489,11 @@ static GLuint sampler(const RTex *t, bool one) { /* one: a imagem só tem um ní
 /* uma cópia de um pedaço de `s` (linhas de memória `row` a `row + h`): a textura que o jogo lê é o próprio alvo do desenho, ou só uma parte da imagem */
 static GLuint scratch_copy(const Surf *s, uint32_t row, uint32_t h) {
   int w = (int)s->w * H.S, hh = (int)h * H.S;
-  if (H.scratch_w != w || H.scratch_h != hh) { if (H.scratch) pDeleteTextures(1, &H.scratch); H.scratch = image(w, hh, false, NULL); H.scratch_w = w; H.scratch_h = hh; }
+  int k = H.S == COARSE_S;
+  if (H.scratch_w[k] != w || H.scratch_h[k] != hh) { drop(&H.scratch[k]); H.scratch[k] = image(w, hh, false, NULL); H.scratch_w[k] = w; H.scratch_h[k] = hh; }
   int y0 = (int)(s->h - row - h) * H.S;
-  blit(s->tex, H.scratch, false, (int[]){0, y0, w, y0 + hh}, (int[]){0, 0, w, hh}, GL_NEAREST);
-  return H.scratch;
+  blit(s->tex, H.scratch[k], false, (int[]){0, y0, w, y0 + hh}, (int[]){0, 0, w, hh}, GL_NEAREST);
+  return H.scratch[k];
 }
 
 static GLuint depth_image(Surf *s) {
@@ -722,7 +730,7 @@ void hires_paced(double frame) {
   if (H.pending && ms > LIMIT_MS) H.coarse = true;
   H.pending = 0;
   if (H.coarse) {
-    if (H.steady >= STEADY) { H.coarse = false; H.limit = (ResLimit){0}; }
+    if (H.steady >= STEADY) { H.coarse = false; H.limit = (ResLimit){0}; H.steady = 0; } /* a volta é cara para a placa: a tolerância de cena nova continua */
     return; /* a resolução de antes volta no próximo quadro */
   }
   if (!H.automatic) return;
@@ -732,19 +740,21 @@ void hires_paced(double frame) {
 static void set_scale(int s) {
   if (s == H.S) return;
   enter();
+  /* na pouca resolução de uma cena nova as imagens cheias ficam guardadas, e depois dela as pequenas */
+  bool keep = s == COARSE_S ? H.coarse : H.S == COARSE_S;
   /* as imagens que valem passam para a escala nova: com o menu aberto o jogo não desenha outras */
   for (int i = 0; i < MAX_SURF; i++) {
     Surf *o = &H.surf[i];
-    if (!o->p || !o->ok || !o->rich) { surf_free(o); continue; }
+    bool ready = o->alt && o->alt_s == s, good = o->ok && o->rich;
+    if (!o->p || (!good && !ready)) { surf_free(o); continue; }
     const int w = (int)o->w, h = (int)o->h;
     pActiveTexture(GL_TEXTURE0 + 5);
-    GLuint t = image(w * s, h * s, is_depth(o), NULL);
-    blit(o->tex, t, is_depth(o), (int[]){0, 0, w * H.S, h * H.S}, (int[]){0, 0, w * s, h * s}, GL_LINEAR);
-    pDeleteTextures(1, &o->tex);
-    if (o->alias) pDeleteTextures(1, &o->alias);
-    o->tex = t; o->alias = 0; o->alias_ok = o->sent = false;
+    GLuint t = ready ? o->alt : image(w * s, h * s, is_depth(o), NULL), a = ready ? o->alt_alias : 0;
+    if (ready) o->alt = o->alt_alias = 0;
+    if (good) blit(o->tex, t, is_depth(o), (int[]){0, 0, w * H.S, h * H.S}, (int[]){0, 0, w * s, h * s}, GL_LINEAR); else o->ok = false;
+    if (keep) { drop(&o->alt); drop(&o->alt_alias); o->alt = o->tex; o->alt_alias = o->alias; o->alt_s = H.S; } else { drop(&o->tex); drop(&o->alias); }
+    o->tex = t; o->alias = a; o->alias_ok = o->sent = false;
   }
-  if (H.scratch) { pDeleteTextures(1, &H.scratch); H.scratch = 0; H.scratch_w = H.scratch_h = 0; }
   H.S = s;
 }
 
@@ -915,6 +925,7 @@ static void screen_pass(Surf *s) {
   if (s->fence) pDeleteSync(s->fence);
   s->fence = pFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
   s->sent = true;
+  s->seq = ++H.seq;
 }
 
 static void transfer(const HrXfer *x) {
@@ -980,13 +991,22 @@ int hires_screen(N3DS *n, int screen, int w, int h, uint32_t *out, bool must) {
   /* uma cena nova ainda usa o programa geral, várias vezes mais pesado, e o primeiro uso dele prende a placa por até 200 ms: por até LATE_NEW quadros a janela repete a imagem em vez de o jogo parar (e
    * o som falhar). Fora disso são LATE_MAX: sempre atrasada, a placa é esperada, e aí é a resolução que tem de descer (hires_paced) */
   uint64_t t0 = SDL_GetPerformanceCounter();
-  double left = H.wait < LATE_MS ? LATE_MS - H.wait : 0;
+  double left = fmin(LATE_MS, H.left) - H.wait;
+  if (left < 0) left = 0;
   bool late = !must && H.late[screen] < (H.pending || H.steady < STEADY ? LATE_NEW : LATE_MAX) && pClientWaitSync(s->fence, GL_SYNC_FLUSH_COMMANDS_BIT, (GLuint64)(left * 1e6)) == GL_TIMEOUT_EXPIRED;
   pBindBuffer(GL_PIXEL_PACK_BUFFER, s->pbo);
   const void *px = late ? NULL : pMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, s->pbo_n, GL_MAP_READ_BIT);
   H.wait += (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
   H.late[screen] = late ? H.late[screen] + 1 : 0;
-  if (late) { pBindBuffer(GL_PIXEL_PACK_BUFFER, 0); H.repeats++; return 2; }
+  Surf *old = H.owed[screen].s;
+  bool pays = late && old && old != s && old->seq == H.owed[screen].seq && old->sw == w && old->sh == h && pClientWaitSync(old->fence, 0, 0) != GL_TIMEOUT_EXPIRED;
+  H.owed[screen].s = late ? s : NULL; H.owed[screen].seq = s->seq;
+  if (pays) { /* a do quadro anterior, que ficou pronta depois: a janela anda um quadro atrás, sem pular nenhum */
+    H.late[screen] = 0;
+    pBindBuffer(GL_PIXEL_PACK_BUFFER, old->pbo);
+    px = pMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, old->pbo_n, GL_MAP_READ_BIT);
+    s = old;
+  } else if (late) { pBindBuffer(GL_PIXEL_PACK_BUFFER, 0); H.repeats++; return 2; }
   if (px) memcpy(out, px, s->pbo_n);
   pUnmapBuffer(GL_PIXEL_PACK_BUFFER);
   pBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
@@ -1006,6 +1026,7 @@ void hires_config(int res, bool aa, double ratio) {
   int lim = H.max_tex / 512;
   if (lim > MAX_S) lim = MAX_S;
   if (H.automatic && lim > H.cap) lim = H.cap;
+  H.full = s > lim ? lim : s;
   if (H.coarse && lim > COARSE_S) lim = COARSE_S;
   set_scale(s > lim ? lim : s);
 }

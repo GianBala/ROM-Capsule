@@ -64,6 +64,9 @@ bool pace_draw_next(Pace *p, double spd, bool *depois);
  * 11 e 23 ms em vez de 16,7.
  * spd: velocidade (1 = normal, INFINITY = "máx", sem limite e sem som). */
 void pace_audio(Pace *p, const Settings *cfg, double spd, const int16_t *buf, int n);
+/* Quantos ms o quadro que está rodando ainda tem até a hora dele (0 = já passou): o que dá para esperar por outra coisa, como a imagem da placa de vídeo, sem atrasar o jogo. A 1x um quadro que
+ * demorou tira o tempo dos seguintes, até o atraso ser recuperado. */
+double pace_left(const Pace *p, double spd);
 /* Velocidade que o motor consegue neste computador, em múltiplos do normal (quadros do jogo por quadro de tempo real se não houvesse espera nenhuma).
  * INFINITY enquanto não há medida. Se for menor que a pedida, o turbo não chega lá: pace_audio entrega o som na velocidade alcançada (sem faltar som)
  * e o indicador mostra o valor real. */

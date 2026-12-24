@@ -263,5 +263,8 @@ M = [
  ('fe-ritmo-sem-hora-marcada', 'src/pace.c', '    beat_wait(p);\n', '', ('gb', 'gbc', 'gba', 'nds', '3ds')),
  ('fe-ritmo-fila-nao-corrige', 'src/pace.c', 'fmin(0.03 * err, 0.1)', '0', ('gb', 'gbc', 'gba', 'nds', '3ds')),
  ('fe-ritmo-reserva-nao-cresce', 'src/pace.c', 'if (spd == 1.0) p->cushion = fmin(p->cushion + 1.0, CUSHION);', '', ('gb', 'gbc', 'gba', 'nds', '3ds')),
+ ('fe-ritmo-sobra-hora', 'src/pace.c', 'if (spd == 1.0 && p->beat) ms =', 'if (0) ms =', ('gb', 'gbc', 'gba', 'nds', '3ds')),
+ ('fe-ritmo-sobra-negativa', 'src/pace.c', 'return ms > 0 ? ms : 0;', 'return ms;', ('gb', 'gbc', 'gba', 'nds', '3ds')),
+ ('fe-ritmo-sobra-velocidade', 'src/pace.c', 'ms = 1000.0 * p->frame_s / spd -', 'ms = 1000.0 * p->frame_s -', ('gb', 'gbc', 'gba', 'nds', '3ds')),
  ('fe-ritmo-reserva-de-3', 'src/pace.c', 'FILL_1X = 4', 'FILL_1X = 3', ('gb', 'gbc', 'gba', 'nds', '3ds')),
 ]

@@ -30,24 +30,32 @@ O launcher é o programa com janela que transforma a sua ROM num executável ind
 
 ### A aba Transferir
 
-Leva Pokémon dos jogos de DS da geração 5 (Black, White, Black 2 e White 2) para os oito de 3DS, no papel que era do Poké Transporter e do Pokémon Bank. As duas builds precisam existir, e os dois jogos precisam estar fechados.
+Leva Pokémon de um jogo para outro de geração mais nova, sem passar pelo minijogo. As duas builds precisam existir, e os dois jogos precisam estar fechados. Os caminhos:
 
-1. Escolha o jogo e o perfil de cada lado: o DS à esquerda, o 3DS à direita. As caixas aparecem como no PC do jogo, com os ícones lidos da sua ROM.
+| De | Para | No aparelho era | O item que ele segura | O destino precisa ter | Não vão |
+| --- | --- | --- | --- | --- | --- |
+| Ruby, Sapphire, Emerald, FireRed, LeafGreen | Diamond, Pearl, Platinum, HeartGold, SoulSilver | Pal Park | vai junto | a Pokédex Nacional | ovos, quem sabe golpe de HM, quem segura um item que a geração 4 não tem ou recusa |
+| Diamond, Pearl, Platinum, HeartGold, SoulSilver | Black, White, Black 2, White 2 | Poké Transfer | volta para a mochila | a Pokédex Nacional | ovos, quem sabe golpe de HM (a lista é a do jogo de origem), o Pichu de orelha espetada |
+| Black, White, Black 2, White 2 | os oito de 3DS | Poké Transporter e Pokémon Bank | volta para a mochila | a Pokédex | ovos e o Kyurem fundido (golpe de HM pode ir) |
+
+O Pal Park e o Poké Transfer de dentro dos jogos continuam funcionando; a aba é outro jeito de fazer o mesmo.
+
+1. Escolha o jogo e o perfil de cada lado: quem manda à esquerda, quem recebe à direita (só aparecem os destinos que o jogo da esquerda alcança). As caixas aparecem como no PC do jogo, com os ícones lidos da sua ROM.
 2. Arraste de uma caixa para a outra. Clicar em vários os escolhe para irem juntos; "Escolher a caixa toda" escolhe quem pode ir; o botão do meio leva os escolhidos para as vagas livres. Segurar o arrasto sobre a seta vira a caixa.
    Quem está separado aparece como "indo" de um lado e "novo" do outro, e **nada é gravado ainda**: dá para rearrumar, arrastar de volta ou usar "Devolver tudo". Pelo teclado: setas, Enter para escolher, Delete para devolver.
-3. **Transferir…** mostra quem vai e o que volta para a mochila, e pede a confirmação. **É só de ida**, como era no aparelho.
+3. **Transferir…** mostra quem vai e o que acontece com os itens, e pede a confirmação. **É só de ida**, como era no aparelho.
 
 O cartão do meio diz o que muda em cada um. As regras são as do original, menos o minijogo, o limite de seis por vez e a espera:
 
-- não vão ovos nem o Kyurem fundido (Black ou White Kyurem); Pokémon com golpe de HM vão;
-- o item que o Pokémon segura volta para a mochila do jogo de DS; se ela está cheia, ele não vai (o item nunca é apagado);
-- o jogo de 3DS precisa já ter recebido a Pokédex.
+- quem não pode ir aparece apagado, com "não vai", e o cartão diz o motivo;
+- quando o item volta para a mochila e ela está cheia, o Pokémon não vai (o item nunca é apagado);
+- do GBA para o DS e da geração 4 para a 5, a amizade recomeça em 70 e o lugar de encontro passa a ser o Pal Park ou o Poké Transfer, com a data de hoje, como nos jogos.
 
-**O que protege os saves.** Os dois ficam travados durante a gravação, e antes de tudo cada um é copiado ao lado, com a data no nome e o final `.bak` (as cópias ficam; apague-as quando quiser). O do 3DS é gravado e relido primeiro, e só depois
-o do DS muda. Se o computador cair no meio, o pior caso é o Pokémon ficar nos dois jogos, nunca em nenhum. Se um dos saves mudar por fora enquanto a aba está aberta, ela o relê e desfaz a lista.
+**O que protege os saves.** Os dois ficam travados durante a gravação, e antes de tudo cada um é copiado ao lado, com a data no nome e o final `.bak` (as cópias ficam; apague-as quando quiser). O de quem recebe é gravado e relido primeiro, e só depois
+o de quem manda muda. Se o computador cair no meio, o pior caso é o Pokémon ficar nos dois jogos, nunca em nenhum. Se um dos saves mudar por fora enquanto a aba está aberta, ela o relê e desfaz a lista.
 
 Os jogos e perfis escolhidos ficam no `launcher.ini` (`transferir_de`, `transferir_para` e os `_perfil`). Como a conversão foi provada está em
-[levantamento-conexao-3ds-2026-12-24.md](levantamento-conexao-3ds-2026-12-24.md#34-conversão-provada-fase-1-24122026).
+[levantamento-conexao-3ds-2026-12-24.md](levantamento-conexao-3ds-2026-12-24.md#34-conversão-provada-fase-1-24122026) (DS para 3DS) e na seção 3.6 do mesmo documento (GBA para DS e geração 4 para 5).
 
 Atalhos do teclado: Ctrl+1 e Ctrl+2 trocam de aba; na aba Jogos, Ctrl+O escolhe a ROM, Ctrl+B cria a build, Ctrl+F busca, Tab e setas navegam, Esc fecha. O menu (canto superior direito)
 tem o idioma (inglês ou português do Brasil), a opção de minimizar o launcher enquanto o jogo roda e o acesso ao `launcher.ini`. **Sobre** (rodapé)
@@ -85,7 +93,7 @@ make -j6 stubs-windows        # (ou stubs-linux) os motores dos 28 jogos
 make launcher-windows         # build/launcher/RomCapsuleLauncher.exe
 make launcher-appimage        # no contêiner de launcher/docker
 make launcher-test            # o núcleo, com a transferência em ROMs e saves sintéticos (queda em cada passo da gravação, saves danificados)
-make launcher-ui-test         # a interface sem janela, com ROMs sintéticas (inclusive de DS) e entrada sintética: 318 verificações no Windows, entre elas o passo 4 e a aba Transferir (os jogos dela são montados por `pkm_test --montar`)
+make launcher-ui-test         # a interface sem janela, com ROMs sintéticas (inclusive de DS) e entrada sintética: 330 verificações no Windows, entre elas o passo 4 e a aba Transferir (os jogos dela são montados por `pkm_test --montar`)
 make launcher-ui-shots        # as capturas de cada estado (PKN_SHOTS_LANG=en para inglês; PKN_TRANSF_REAL=<pasta com lista.txt> fotografa a aba Transferir com cópias de verdade)
 ```
 

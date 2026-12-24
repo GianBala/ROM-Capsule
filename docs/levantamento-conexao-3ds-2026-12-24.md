@@ -210,6 +210,32 @@ Fatos medidos que a conversão e a tela usam:
 **Defeito achado de passagem, no motor de 3DS, corrigido:** o bloco de configuração 0x000B0000 (`systems/3ds/src/services.c`) estava com os bytes na ordem errada, e os jogos registravam o país 0. Um save começado antes
 continua com o país que gravou.
 
+### 3.6 Geração 3 para 4 e 4 para 5 (24/12/2026)
+
+A mesma aba faz o papel do Pal Park e do Poké Transfer. Aqui há com o que comparar: os dois funcionam no nosso emulador, então a conversão foi conferida contra o que os próprios jogos gravaram.
+
+| Prova | Resultado |
+| --- | --- |
+| 120 migrações reais do Pal Park (os cinco de GBA, vários destinos) | iguais byte a byte; diferem só os campos que o jogo põe na captura [M] |
+| captura no show do Pal Park (Platinum, seis Pokémon) | os campos da captura e os 26 bytes que mudaram na Pokédex são iguais aos nossos [M] |
+| 23 transferências reais do Poké Transfer (Black; Diamond, Pearl, Platinum, HeartGold e SoulSilver de origem) | iguais byte a byte [M] |
+| Pokédex do Black depois de seis dessas transferências | igual, fora o contador e a soma do bloco, que mudam a cada salvamento [M] |
+| os 45 pares (25 da 3 para a 4, 20 da 4 para a 5), com cópias de saves reais | todos gravam e relêem [M] |
+| os nove jogos de DS abrindo um save que recebeu Pokémon | todos chegam ao mundo, sem aviso de save estragado [M] |
+| ROMs dentro das builds criadas pelo launcher | lidas iguais às soltas [M] |
+| queda em cada passo, saves danificados, bytes ao acaso, ASan e UBSan no Linux | sem perda e sem erro de memória [M] |
+
+Fatos medidos:
+
+- **Pal Park:** a espécie passa pela tabela nacional da ROM de GBA; amizade 70; habilidade da tabela de espécies da geração 3; PP cheio, com os PP Ups; a marca de apelido só sai se o idioma é o da ROM e o nome é o da espécie; o Deoxys
+  toma a forma do cartucho de origem (Ruby e Sapphire normal, FireRed ataque, LeafGreen defesa, Emerald velocidade). O item é traduzido pela tabela de itens da geração 4, que guarda o número da 3, e 145 deles são recusados. Golpes recusados: 15, 19, 57, 70, 127, 148, 249 e 291.
+- **Na captura:** lugar de encontro 55 (em 0x80; no Platinum, HeartGold e SoulSilver também em 0x46), a data do dia e o nível atual; no HeartGold e SoulSilver a bola vai também em 0x86.
+- **Poké Transfer:** item fora; amizade 70; a natureza passa a ter um byte próprio (PID mod 25); os nomes trocam de alfabeto por uma tabela de 2.815 pares do programa que o Black manda ao outro DS (`dl_rom/child_r_eng.srl`); lugar 30001 (Celebi do evento 30010, os cães brilhantes do evento 30012).
+  Golpes recusados: 15, 19, 57, 70, 127, 249, 431 e, conforme a origem, 432 (Diamond, Pearl e Platinum) ou 250 (HeartGold e SoulSilver). O Arceus com placa e a Giratina com a esfera voltam à forma normal, porque o item não vai.
+- **Pokédex da geração 4:** o jogo recalcula o sexo pelo PID em vez de ler o que está no Pokémon, e um dos vetores de idioma tem o alemão antes do italiano.
+
+**Não verificado:** o Poké Transfer do White 2 como prova (o piloto de teste não chega ao laboratório com o save que há), então Black 2 e White 2 foram conferidos pela abertura do save; a captura em Diamond, Pearl, HeartGold e SoulSilver, cujos campos vêm da leitura do código do jogo [D].
+
 ## 4. O que falta no nosso motor
 
 | Serviço | Para quê | Hoje [R] | Trabalho |

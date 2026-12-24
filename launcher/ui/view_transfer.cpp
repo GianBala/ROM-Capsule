@@ -68,7 +68,7 @@ void View::sprite(ImDrawList *dl, int k, const PknMonInfo &m, ImVec2 c, int mult
   const TrSide &s = tr.side[k];
   if (!s.rom || !s.rom->ok) return;
   char key[96];
-  snprintf(key, sizeof key, "pkm:%d:%d:%d:%d:%d:%d", (int)s.rom->view.group, m.species, m.egg ? 0 : m.form, m.egg ? 0 : m.gender == 1, m.egg, m.shiny && pkn_group_gen(s.rom->view.group) == 2);
+  snprintf(key, sizeof key, "pkm:%d:%d:%d:%d:%d:%d", s.gi, m.species, m.egg ? 0 : m.form, m.egg ? 0 : m.gender == 1, m.egg, m.shiny && pkn_group_gen(s.rom->view.group) == 2);
   int w = 0, h = 0;
   ImTextureID id = tex.pixels(key, &w, &h, [&](uint8_t *rgba, int *iw, int *ih) { return pkn_view_icon(&s.rom->view, &m, rgba, iw, ih) == 0; });
   float dens = std::max(1.0f, ImGui::GetIO().DisplayFramebufferScale.x), px = (float)mult / dens;

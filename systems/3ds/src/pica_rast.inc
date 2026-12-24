@@ -137,13 +137,23 @@ static __attribute__((noinline)) C tex_lod(const RTex *t, const uint32_t *pix, F
   return o;
 }
 
-/* comparação de profundidade de um mapa de sombras: o texel guarda a intensidade no byte de R e a profundidade nos outros três */
-AI C shadow_cmp(const RState *s, C c, F z) {
-  U v = c_pack(c);
-  I ref = (I)(((v >> 24) << 16) | (((v >> 16) & 255) << 8) | ((v >> 8) & 255)), zi = toi(clamp8(z, 0.0f, 1.0f) * 16777215.0f) - s->sh_bias;
-  U d = (U)((I)(v & 255) & (ref >= zi));
-  C o = {(H)(d * 0x10001u), (H)(d * 0x10001u)};
-  return o;
+/* A leitura de um mapa de sombras: o texel guarda a intensidade no byte de R e a profundidade nos outros três, e quem está mais perto que ela recebe a intensidade; os outros recebem 0. Os quatro
+ * texels em volta são comparados e os resultados é que se misturam (o filtro nas profundidades não faria sentido). Fora da imagem não há sombra; nas faces do cubo a borda se repete. */
+static __attribute__((noinline)) C shadow_tex(const RState *s, const RTex *t, const uint32_t *pix, F u, F v, F z) {
+  const int w = t->w, h = t->h;
+  I ref = imax8(toi(clamp8(z, 0.0f, 1.0f) * 16777215.0f) - s->sh_bias, II(0));
+  I xf = floori(clamp8(u * ((float)w * 256.0f) - 127.5f, -1073741824.0f, 1073741824.0f)), yf = floori(clamp8(v * ((float)h * 256.0f) - 127.5f, -1073741824.0f, 1073741824.0f));
+  I fx = xf & 255, fy = yf & 255, r[4];
+  for (int k = 0; k < 4; k++) {
+    I x = (xf >> 8) + (k & 1), y = (yf >> 8) + (k >> 1), cx = imax8(imin8(x, II(w - 1)), II(0)), cy = imax8(imin8(y, II(h - 1)), II(0));
+    U p = gather(pix + t->off[0], cy * w + cx);
+    I d = (I)(((p >> 24) << 16) | (((p >> 16) & 255) << 8) | ((p >> 8) & 255));
+    r[k] = (I)(p & 255) & (d > ref);
+    if (t->type == 2) r[k] = seli((x != cx) | (y != cy), II(255), r[k]);
+  }
+  U o = (U)(((r[0] * (256 - fx) + r[1] * fx) * (256 - fy) + (r[2] * (256 - fx) + r[3] * fx) * fy + 32768) >> 16);
+  C c = {(H)(o * 0x10001u), (H)(o * 0x10001u)};
+  return c;
 }
 
 static __attribute__((noinline)) C tex_cube(const RState *s, const RTex *t, F u, F v, F w) {
@@ -157,9 +167,9 @@ static __attribute__((noinline)) C tex_cube(const RState *s, const RTex *t, F u,
   for (int f = 0; f < 6; f++) {
     I m = face == f;
     if (!mm(m) || !t->pix[f]) continue;
-    o = c_sel(m, tex_level(t, t->pix[f], tu, tv, 0, t->mag && t->type == 1), o);
+    o = c_sel(m, t->type == 4 ? shadow_tex(s, t, t->pix[f], tu, tv, abs8(z)) : tex_level(t, t->pix[f], tu, tv, 0, t->mag), o);
   }
-  return t->type == 4 ? shadow_cmp(s, o, abs8(z)) : o;
+  return o;
 }
 
 /* ------------------------------------------------------------------ textura procedural (rara: um pixel de cada vez) */
@@ -573,8 +583,7 @@ AI C tex_unit(const RState *s, const Tri *t, const Grad *g, int un) {
     if (x->type == 1 || x->type == 4) return tex_cube(s, x, u, v, w);
     if (!x->pix[0]) return c_splat(x->border);
     if (x->type == 3 || !s->sh_ortho) { F k = 1.0f / sel(w == 0.0f, FI(1.0f), w); u *= k; v *= k; }
-    C c = tex_level(x, x->pix[0], u, v, 0, x->type == 3 && x->mag);
-    return x->type == 2 ? shadow_cmp(s, c, abs8(w)) : c;
+    return x->type == 2 ? shadow_tex(s, x, x->pix[0], u, v, abs8(w)) : tex_level(x, x->pix[0], u, v, 0, x->mag);
   }
   if (!x->pix[0]) return c_splat(x->border);
   if (x->lmax == x->lmin && x->mag == x->min) return tex_level(x, x->pix[0], u, v, x->lmin, x->mag);

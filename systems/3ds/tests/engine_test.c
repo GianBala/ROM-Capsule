@@ -416,6 +416,7 @@ static void px_base(PxCfg *c, const int s[4], const int d[4]) {
 /* as contas do combinador e da mistura com o valor exato, os alvos de 16 bits relidos, os limites da textura e do volume de corte */
 static void sh_run_test(Pica *P, const uint32_t *code, int nc, const float in[16][4], float o0[4]);
 static void test_gpu_recursos(N3DS *n);
+static void test_pica_vertices(N3DS *n);
 static void test_pica_exact(N3DS *n) {
   PxCfg c;
   uint8_t px[4], all[256];
@@ -2355,10 +2356,10 @@ static void test_services(void) {
     }
 
     /* TextureCopy contra o modelo de fluxo: o byte k do fluxo sai de entrada + (k / larguraE) * (larguraE + intervaloE) + k % larguraE e vai para saída + (k / larguraS) * (larguraS + intervaloS) + k % larguraS,
-     * com larguras e intervalos diferentes dos dois lados e tamanhos que não fecham uma linha */
+     * com larguras e intervalos diferentes dos dois lados e tamanhos que não fecham uma linha. O tamanho é cortado para um múltiplo de 16, e sem intervalo o fluxo é contínuo seja qual for a largura */
     {
       static const struct { uint32_t size, iw, ig, ow, og; } TC2[] = {   /* larguras e intervalos em unidades de 16 bytes */
-        {64, 1, 1, 1, 1}, {96, 1, 2, 3, 1}, {96, 3, 1, 1, 2}, {80, 2, 0, 5, 3}, {80, 5, 3, 2, 0}, {48, 1, 0, 3, 0}, {100, 2, 1, 3, 2}, {128, 4, 4, 4, 0},
+        {64, 1, 1, 1, 1}, {96, 1, 2, 3, 1}, {96, 3, 1, 1, 2}, {80, 2, 0, 5, 3}, {80, 5, 3, 2, 0}, {48, 1, 0, 3, 0}, {100, 2, 1, 3, 2}, {128, 4, 4, 4, 0}, {96, 0, 0, 2, 1}, {96, 2, 1, 0, 0}, {111, 0, 0, 0, 0}, {80, 2, 1, 3, 1},
       };
       static uint8_t src[0x2000], want[0x2000];
       uint32_t seed = 0x9E3779B9u;
@@ -2367,7 +2368,7 @@ static void test_services(void) {
         uint32_t iw = TC2[q].iw * 16, ig = TC2[q].ig * 16, ow = TC2[q].ow * 16, og = TC2[q].og * 16, size = TC2[q].size;
         for (int i = 0; i < 0x2000; i++) { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; src[i] = (uint8_t)(seed >> 11); }
         memset(want, 0xEE, sizeof want);
-        for (uint32_t k = 0; k < size; k++) want[(k / ow) * (ow + og) + k % ow] = src[(k / iw) * (iw + ig) + k % iw];
+        for (uint32_t k = 0; k < (size & ~15u); k++) want[og ? (k / ow) * (ow + og) + k % ow : k] = src[ig ? (k / iw) * (iw + ig) + k % iw : k];
         sys_write(n, G + 0xC000, src, sizeof src);
         memset(gbuf + 0xE000, 0xEE, sizeof want);
         uint32_t tcw[8] = {4, G + 0xC000, G + 0xE000, size, (TC2[q].ig << 16) | TC2[q].iw, (TC2[q].og << 16) | TC2[q].ow, 0, 0};
@@ -2702,6 +2703,7 @@ static void test_services(void) {
   }
 
   test_pica_exact(n); test_gpu_recursos(n);
+  test_pica_vertices(n);
   /* ---- pica: o combinador geral (operandos, seletores de constante, anterior e buffer), a mistura padrão com alfa parcial e a amostragem linear de textura: um quadrado 8x8 por caso */
   {
     uint8_t px[4];
@@ -3527,7 +3529,7 @@ static void test_services(void) {
       PUSH((0x13u << 26) | (0u << 21) | (0u << 12), 0x2CC); PUSH((0x13u << 26) | (1u << 21) | (1u << 12), 0x2CC); PUSH(0x22u << 26, 0x2CC);
       PUSH(0, 0x2D5); PUSH(0x36F, 0x2D6);
       /* o de geometria: o modo ponto, dois atributos de entrada (posição e cor) que a permutação leva para v3 e v2 */
-      PUSH(K[k].gs ? 2 : 0, 0x229); PUSH(0x08000001, 0x289); PUSH(0, 0x252); PUSH(0x76540123, 0x28B); PUSH(0xFEDCBA98, 0x28C); PUSH(0, 0x28A);
+      PUSH(K[k].gs ? 2 : 0, 0x229); PUSH(0x08000001, 0x289); PUSH(1, 0x24A); PUSH(0, 0x252); PUSH(0x76540123, 0x28B); PUSH(0xFEDCBA98, 0x28C); PUSH(0, 0x28A);
       uint32_t flags = ((uint32_t)K[k].prim << 23) | ((uint32_t)K[k].inv << 22);
       PUSH(0, 0x29B);
       PUSH((0x13u << 26) | (1u << 21) | (2u << 12), 0x29C);                                                    /* MOV o1, v2 */
@@ -4583,6 +4585,129 @@ static void gx_tex(PxCfg *c, const uint8_t *d, size_t len, int w, int h, uint32_
   c->st[0][0] = 0x00030003; /* a textura 0 */
   c->texdata = d; c->texlen = len; c->texw = (uint32_t)w; c->texh = (uint32_t)h; c->texparam = par;
 }
+/* o caminho dos vértices até o rasterizador: a máscara das saídas do shader, o alinhamento dos atributos no buffer, os atributos fixos, o espelho das unidades de shader e os modos do shader de geometria */
+static void test_pica_vertices(N3DS *n) {
+  #define MOV(d, s) (0x13u << 26 | (uint32_t)(d) << 21 | (uint32_t)(s) << 12)
+  #define FIM (0x22u << 26)
+  static const int COR[4] = {255, 0, 204, 255}, FUNDO[4] = {0, 0, 0, 0};
+  PxCfg c;
+  uint8_t px[4], all[256];
+  uint32_t ex[64][2];
+  Pica *g = n->gpu;
+  #define EX(r, v) do { ex[c.nex][0] = (r); ex[c.nex++][1] = (v); } while (0)
+  #define BASE() do { px_base(&c, COR, FUNDO); c.ex = (const uint32_t (*)[2])ex; } while (0)
+  #define COR_OK (px[3] == 255 && px[2] == 0 && px[1] == 204 && px[0] == 255)
+  /* a cor sai em o3 e a máscara liga o0 e o3: a segunda ligada é o atributo 1. Com um desvio que separa os vértices o shader roda de um em um, e o resultado é o mesmo */
+  for (int ramo = 0; ramo < 2; ramo++) {
+    BASE();
+    EX(0x2BD, 9); EX(0x2CB, 0); EX(0x2CC, MOV(0, 0)); EX(0x2CC, MOV(3, 1));
+    if (ramo) { EX(0x2CC, 0x2Eu << 26 | 2u << 24 | 2u << 21 | 7u << 7); EX(0x2CC, 0x28u << 26 | 2u << 22 | 1u << 25 | 5u << 10); EX(0x2CC, MOV(3, 1)); }
+    EX(0x2CC, FIM);
+    EX(0x4F, 2);
+    px_run(n, &c, px);
+    CHECK(COR_OK, "pica: as saídas ligadas na máscara saem do shader uma atrás da outra%s (%u %u %u %u)", ramo ? ", também de um vértice em um" : "", px[3], px[2], px[1], px[0]);
+  }
+  { /* o mesmo no vértice imediato: os atributos vêm pelo índice 15 */
+    BASE();
+    static const float V[3][2][4] = {{{-1, -1, 0, 1}, {1, 0, 1, 1}}, {{3, -1, 0, 1}, {1, 0, 1, 1}}, {{-1, 3, 0, 1}, {1, 0, 1, 1}}};
+    EX(0x2BD, 9); EX(0x2CB, 0); EX(0x2CC, MOV(0, 0)); EX(0x2CC, MOV(3, 1)); EX(0x2CC, FIM); EX(0x4F, 2); EX(0x242, 1); EX(0x25F, 1); EX(0x232, 15);
+    for (int i = 0; i < 3; i++) for (int a = 0; a < 2; a++) {
+      uint32_t q[4];
+      for (int k = 0; k < 4; k++) { uint32_t b; memcpy(&b, &V[i][a][k], 4); q[k] = b ? (b >> 31 << 23) | (((b >> 23 & 0xFF) - 64) << 16) | (b >> 7 & 0xFFFF) : 0; }
+      EX(0x233, q[3] << 8 | q[2] >> 16); EX(0x234, q[2] << 16 | q[1] >> 8); EX(0x235, q[1] << 24 | q[0]);
+    }
+    c.nv = 1; c.vtx = (const float[12]){0}; /* o desenho do fim tem um vértice só */
+    px_run(n, &c, px);
+    CHECK(px[3] == 255 && px[2] == 0 && px[1] == 255 && px[0] == 255, "pica: a máscara de saída vale também no vértice imediato (%u %u %u %u)", px[3], px[2], px[1], px[0]);
+  }
+  /* o buffer: a posição (16 bytes), um byte e a cor, em inteiros de 16 bits ou em floats, com ou sem enchimento */
+  static const struct { const char *nome; uint32_t fmt, comp, cnt; int at; bool sh; } AL[] = {
+    {"16 bits depois de um byte começam no múltiplo de 2", 0x1EF, 0x120, 3, 18, true}, {"um float depois de um byte começa no múltiplo de 4", 0x1FF, 0x120, 3, 20, false},
+    {"o enchimento de 4 bytes parte do múltiplo de 4", 0x1EF, 0x1C20, 4, 24, true}, {"e o de 8 também", 0x1FF, 0x1D20, 4, 28, false}, {"um atributo já alinhado não anda", 0x1EF, 0x210, 3, 16, true},
+  };
+  static const float P[6][2] = {{-1, -1}, {1, -1}, {-1, 1}, {-1, 1}, {1, -1}, {1, 1}};
+  for (size_t k = 0; k < sizeof AL / sizeof *AL; k++) {
+    static float v[6][12];
+    memset(v, 0x7F, sizeof v);
+    for (int i = 0; i < 6; i++) {
+      const float p[4] = {P[i][0], P[i][1], 0, 1}, cf[4] = {1, 0, 1, 1};
+      const int16_t cs[4] = {1, 0, 1, 1};
+      memcpy(v[i], p, 16);
+      memcpy((uint8_t *)v[i] + AL[k].at, AL[k].sh ? (const void *)cs : (const void *)cf, AL[k].sh ? 8 : 16);
+    }
+    BASE();
+    EX(0x2BD, 0); EX(0x201, AL[k].fmt); EX(0x204, AL[k].comp); EX(0x205, AL[k].cnt << 28 | 48u << 16);
+    c.vtx = v[0]; c.nv = 6;
+    px_run(n, &c, px);
+    CHECK(px[3] == 255 && px[2] == 0 && px[1] == 255 && px[0] == 255, "pica: atributos no buffer: %s (%u %u %u %u)", AL[k].nome, px[3], px[2], px[1], px[0]);
+  }
+  /* um atributo marcado como fixo ignora o que houver para ele no buffer */
+  BASE();
+  EX(0x202, 2u << 28 | 1u << 17); EX(0x232, 1); EX(0x233, 0x3F0000u << 8); EX(0x234, 0x3F00u); EX(0x235, 0);
+  px_run(n, &c, px);
+  CHECK(px[3] == 0 && px[2] == 255 && px[1] == 0 && px[0] == 255, "pica: o atributo fixo ganha do buffer (%u %u %u %u)", px[3], px[2], px[1], px[0]);
+  /* sem shader de geometria, o que se escreve nas unidades de vértices vai também para a quarta unidade */
+  for (int k = 0; k < 3; k++) {
+    BASE();
+    ShUnit *u = &g->gs;
+    u->code[7] = u->desc[5] = u->ints[1] = u->bools = 0; u->fconst[9][2] = u->fconst[10][0] = 0; g->regs[0x28D] = 0;
+    EX(0x244, k == 1); EX(0x229, k == 2 ? 2 : 0);
+    EX(0x2BD, 0x35); EX(0x2B0, 0x1234); EX(0x2B2, 0x00030201); EX(0x2CB, 7); EX(0x2CC, FIM | 3); EX(0x2D5, 5); EX(0x2D7, 0x36E);
+    EX(0x2C0, 0x80000009); for (int i = 0; i < 4; i++) EX(0x2C1, 0x40400000);
+    EX(0x2C0, 10); EX(0x2C1, 0x3F000000); EX(0x2C2, 0); EX(0x2C3, 0x3F0000);
+    EX(0x2CB, 0); EX(0x2D5, 0); EX(0x229, 0); EX(0x244, 1); EX(0x2BD, 0);
+    px_run(n, &c, px);
+    bool tudo = u->code[7] == (FIM | 3) && u->desc[5] == 0x36E && u->ints[1] == 0x00030201 && u->bools == 0x1234 && u->fconst[9][2] == 3 && u->fconst[10][0] == 1 && g->regs[0x28D] == 0x35;
+    bool nada = !u->code[7] && !u->desc[5] && !u->ints[1] && !u->bools && u->fconst[9][2] == 0 && u->fconst[10][0] == 0 && !g->regs[0x28D];
+    CHECK(k ? nada : tudo, "pica: a escrita nas unidades de vértices %s", k == 0 ? "vale também para a quarta, quando não há shader de geometria" : k == 1 ? "não passa para a quarta quando ela tem configuração própria" : "não passa para a que roda o shader de geometria");
+    CHECK(g->vs.code[7] == (FIM | 3) && g->vs.fconst[9][2] == 3 && g->vs.fconst[10][0] == 1, "pica: e chega sempre às de vértices (%d)", k);
+  }
+  /* os modos do shader de geometria. O programa monta um triângulo com as posições dos registradores PG[k] e as cores de CG[k]; os seis vértices do quadrado dão dois */
+  static const struct { const char *nome; uint32_t cfg, in, nv, main; int pos[3], cor[3], idx; bool so1, om; int cheios; } GS[] = {
+    {"modo ponto: três vértices enchem os registradores de entrada", 0, 5, 1, 0, {0, 2, 4}, {1, 3, 5}, 0, false, false, 64},
+    {"modo ponto, com a cor em outra saída ligada na máscara", 0, 5, 1, 0, {0, 2, 4}, {1, 3, 5}, 0, false, true, 64},
+    {"o booleano 15 separa a primeira execução das outras", 0, 5, 1, 0, {0, 2, 4}, {1, 3, 5}, 0, true, false, 0},
+    {"primitiva fixa: três vértices nos uniformes a partir de c10", 2 | 2 << 8 | 1 << 12 | 10 << 16, 0, 1, 0, {0x2A, 0x2C, 0x2E}, {0x2B, 0x2D, 0x2F}, 0, false, false, 64},
+    {"primitiva variável: o número de vértices no índice, e só o primeiro com todos os atributos", 1, 0, 1, 0, {0x21, 0x23, 0x24}, {0x22, 0x22, 0x22}, 1, false, false, 64},
+    {"primitiva variável com dois vértices principais", 1, 0, 1, 1, {0x21, 0x23, 0x25}, {0x22, 0x24, 0x24}, 1, false, false, 64},
+    {"primitiva variável sem índices: nada é desenhado", 1, 0, 1, 0, {0x21, 0x23, 0x24}, {0x22, 0x22, 0x22}, 0, false, false, 0},
+    {"primitiva variável com zero vértices: o desenho acaba ali", 1, 0, 1, 0, {0x21, 0x23, 0x24}, {0x22, 0x22, 0x22}, 2, false, false, 0},
+  };
+  int um = 0;
+  for (size_t k = 0; k < sizeof GS / sizeof *GS; k++) {
+    static const uint8_t IDXS[2][8] = {{3, 0, 1, 2, 3, 3, 4, 5}, {0, 5, 3, 0, 1, 2, 0, 0}};
+    const uint8_t *IDX = IDXS[GS[k].idx == 2];
+    BASE();
+    EX(0x229, 2); EX(0x244, 1); EX(0x252, GS[k].cfg); EX(0x254, GS[k].main); EX(0x24A, GS[k].nv); EX(0x289, 0x08000000u | GS[k].in); EX(0x28B, 0x76543210); EX(0x28C, 0xFEDCBA98); EX(0x28A, 0); EX(0x280, 0x7FFF);
+    EX(0x28D, GS[k].om ? 9 : 3); EX(0x4F, 2);
+    EX(0x29B, 0);
+    if (GS[k].so1) EX(0x29C, 0x2Du << 26 | 15u << 22 | 13u << 10); /* JMPU b15: a segunda execução vai direto para o fim */
+    for (uint32_t i = 0; i < 3; i++) { EX(0x29C, 0x2Bu << 26 | i << 24 | (i == 2 ? 1u << 23 : 0)); EX(0x29C, MOV(0, GS[k].pos[i])); EX(0x29C, MOV(GS[k].om ? 3 : 1, GS[k].cor[i])); if (i < 2) EX(0x29C, 0x2Au << 26); }
+    EX(0x29C, 0x2Au << 26); EX(0x29C, FIM); EX(0x29C, FIM);
+    EX(0x2A5, 0); EX(0x2A6, 0x36F);
+    if (GS[k].idx) { c.idx = IDX; c.nidx = 8; }
+    c.all = all;
+    px_run(n, &c, px);
+    int cheios = 0;
+    for (int i = 0; i < 64; i++) cheios += all[4 * i + 3] == 255 && all[4 * i + 2] == 0 && all[4 * i + 1] == 204 && all[4 * i] == 255;
+    if (GS[k].so1) { um = cheios; CHECK(cheios >= 28 && cheios <= 36, "pica: geometria: %s (%d pixels)", GS[k].nome, cheios); }
+    else CHECK(cheios == GS[k].cheios, "pica: geometria: %s (%d pixels, esperado %d)", GS[k].nome, cheios, GS[k].cheios);
+    if (GS[k].cheios) CHECK(g->gs.bools == 0xFFFF, "pica: geometria: o booleano 15 fica ligado depois da execução");
+    if (GS[k].idx == 1) CHECK(g->gs.fconst[0][0] == 3 && g->gs.fconst[0][3] == 3, "pica: geometria: o número de vértices da primitiva fica em c0");
+  }
+  CHECK(um > 0, "pica: geometria: a primeira execução desenhou");
+  /* o estado da GPU é um só: volta ao que os outros testes esperam */
+  BASE();
+  EX(0x229, 0); EX(0x244, 0); EX(0x24A, 0); EX(0x252, 0); EX(0x254, 0); EX(0x289, 0); EX(0x28D, 0); EX(0x2BD, 0);
+  px_run(n, &c, px);
+  CHECK(COR_OK, "pica: sem o shader de geometria o quadrado sai como antes");
+  #undef COR_OK
+  #undef BASE
+  #undef EX
+  #undef FIM
+  #undef MOV
+}
+
 static void test_gpu_recursos(N3DS *n) {
   static uint8_t tx[8192];
   uint8_t px[4], all[256];
@@ -4706,6 +4831,7 @@ static void test_gpu_recursos(N3DS *n) {
     gx_tex(&c, tx, 256, 8, 8, (uint32_t)tipo << 28);
     uint32_t ex[4][2] = {{0x52, 0x1F100D0C}, {0x8B, SM[i].reg}, {0x89, 0xA000}, {0x85, 0x0300A000}};
     c.tw = SM[i].z; c.ex = (const uint32_t (*)[2])ex; c.nex = 4; /* no cubo a face é a +Z */
+    if (tipo == 2) c.tc[0] = c.tc[1] = SM[i].reg & 1 ? 0.5f : 0.5f * SM[i].z;
     px_run(n, &c, px);
     CHECK(px[3] == SM[i].quer && px[0] == SM[i].quer, "pica: mapa de sombras %s: %s (%u, esperado %d)", tipo == 2 ? "2D" : "em cubo", SM[i].nome, px[3], SM[i].quer);
   }
@@ -4715,9 +4841,27 @@ static void test_gpu_recursos(N3DS *n) {
     for (int orto = 0; orto < 2; orto++) {
       gx_tex(&c, tx, 256, 8, 8, 2u << 28);
       uint32_t ex[2][2] = {{0x52, 0x1F100D0C}, {0x8B, (uint32_t)orto}};
-      c.tc[0] = 6.5f / 8 * (orto ? 1 : 0.4f); c.tw = 0.4f; c.ex = (const uint32_t (*)[2])ex; c.nex = 2;
+      c.tc[0] = 6.5f / 8 * (orto ? 1 : 0.4f); c.tc[1] = 0.5f * (orto ? 1 : 0.4f); c.tw = 0.4f; c.ex = (const uint32_t (*)[2])ex; c.nex = 2;
       px_run(n, &c, px);
       CHECK(px[3] == 200, "pica: mapa de sombras %s (%u)", orto ? "ortográfico: a coordenada não se divide" : "em perspectiva: a coordenada se divide por w", px[3]);
+    }
+  }
+  { /* os quatro texels em volta são comparados e os resultados se misturam; quem está na mesma profundidade fica na sombra; fora da imagem 2D há luz, e a face do cubo repete a borda */
+    static const struct { const char *nome; int tipo; float u, v, z; uint32_t bias, prof; int quer; } SF[] = {
+      {"no meio de duas colunas, uma na sombra: metade", 2, 0.5f, 0.5f, 0.25f, 0, 0x800000, 100}, {"a um quarto da coluna iluminada", 2, 4.25f / 8, 0.5f, 0.25f, 0, 0x800000, 150},
+      {"no meio da coluna iluminada", 2, 4.5f / 8, 0.5f, 0.25f, 0, 0x800000, 200}, {"no canto entre quatro texels", 2, 0.5f, 4.0f / 8, 0.25f, 0, 0x800000, 100},
+      {"fora da imagem há luz", 2, -0.5f, 0.5f, 0.75f, 0, 0x800000, 255}, {"fora da imagem, na vertical", 2, 0.5f, 1.5f, 0.75f, 0, 0x800000, 255}, {"passando da borda de cima: um quarto do texel e três do que está fora", 2, 5.5f / 8, 8.25f / 8, 0.25f, 0, 0x800000, 241},
+      {"na borda da imagem: metade luz de fora", 2, 1, 0.5f, 0.75f, 0, 0x800000, 128}, {"no cubo a borda se repete", 4, 1, 0, 1, 0, 0xFFFFFF, 0},
+      {"no cubo, no meio de duas colunas", 4, 0, 0, 0.25f, 0, 0x800000, 100}, {"a mesma profundidade fica na sombra", 2, 5.5f / 8, 0.5f, 0.5f, 0, 0x7FFFFF, 0},
+      {"uma unidade à frente tem luz", 2, 5.5f / 8, 0.5f, 0.5f, 0, 0x800000, 200}, {"o bias não passa de zero", 2, 5.5f / 8, 0.5f, 0, 0x40000, 0, 0},
+    };
+    for (size_t i = 0; i < sizeof SF / sizeof *SF; i++) {
+      for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) { uint8_t *q = tx + 4 * gx_mort(x, y); uint32_t d = x < 4 ? 0 : SF[i].prof; q[0] = (uint8_t)(d >> 16); q[1] = (uint8_t)(d >> 8); q[2] = (uint8_t)d; q[3] = 200; }
+      gx_tex(&c, tx, 256, 8, 8, (uint32_t)SF[i].tipo << 28);
+      uint32_t ex[4][2] = {{0x52, 0x1F100D0C}, {0x8B, 1 | SF[i].bias}, {0x89, 0xA000}, {0x85, 0x0300A000}};
+      c.tc[0] = SF[i].u; c.tc[1] = SF[i].v; c.tw = SF[i].z; c.ex = (const uint32_t (*)[2])ex; c.nex = 4;
+      px_run(n, &c, px);
+      CHECK(abs(px[3] - SF[i].quer) <= 1 && px[0] == px[3], "pica: mapa de sombras: %s (%u, esperado %d)", SF[i].nome, px[3], SF[i].quer);
     }
   }
   /* --- escrita no mapa de sombras --- */

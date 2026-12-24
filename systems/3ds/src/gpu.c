@@ -160,8 +160,10 @@ void gpu_dma(N3DS *n, const uint32_t *w) {
 }
 
 void gpu_texture_copy(N3DS *n, const uint32_t *w) {
-  uint32_t in = w[1], out = w[2], size = w[3];
+  uint32_t in = w[1], out = w[2], size = w[3] & ~15u; /* o hardware copia de 16 em 16 bytes */
   uint32_t iw = (w[4] & 0xFFFF) * 16, ig = (w[4] >> 16) * 16, ow = (w[5] & 0xFFFF) * 16, og = (w[5] >> 16) * 16;
+  if (!ig) iw = size; /* sem pulo as linhas são contínuas, e a largura não conta (nem quando vale 0) */
+  if (!og) ow = size;
   if (!size || size > (32u << 20) || !iw || !ow) return;
   uint8_t *line = malloc(iw > ow ? iw : ow);
   if (!line) return;

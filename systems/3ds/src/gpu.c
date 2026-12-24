@@ -85,7 +85,6 @@ static void display_transfer(N3DS *n, const uint32_t *w, HrXfer *x) {
   if (!src || !dst) { free(src); free(dst); return; }
   sys_read(n, in, src, iw * ih * ib);
   if (n->trace_services) { size_t diff = 0; for (size_t i = 0; i + ib <= (size_t)iw * ih * ib; i += ib) if (memcmp(src + i, src, ib)) diff++; fprintf(stderr, "[gpu] transferencia de %08X: %zu pixels diferentes do primeiro; px(100,199)=%08X", in, diff, px_decode(src + (size_t)tiled_index(100, 199, iw) * ib, ifmt)), fputc(10, stderr); }
-  if (getenv("DUMPIN") && n->gpu && *(uint32_t *)((uint8_t *)n->gpu + offsetof(Pica, frags)) + 1 > 1) { { char nm[300]; snprintf(nm, sizeof nm, "%s_%u.ppm", getenv("DUMPIN"), oh); FILE *f = fopen(nm, "wb"); if (f) { fprintf(f, "P6 %u %u 255 ", iw, ih); for (uint32_t y = 0; y < ih; y++) for (uint32_t x = 0; x < iw; x++) { uint32_t c = px_decode(src + (size_t)tiled_index(x, y, iw) * ib, ifmt); fputc(c & 255, f); fputc((c >> 8) & 255, f); fputc((c >> 16) & 255, f); } fclose(f); } } }
   if (raw) { /* cópia crua: o mesmo número de bytes */
     uint32_t len = ow * oh * ob < iw * ih * ib ? ow * oh * ob : iw * ih * ib;
     memcpy(dst, src, len);

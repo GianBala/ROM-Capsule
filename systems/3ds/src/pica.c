@@ -1257,7 +1257,6 @@ void pica_process_list(N3DS *n, uint32_t va, uint32_t size) {
   queue_flush(n, g);
   if (g->hires) n->hr->list_end();
   if (n->trace_gpu && g->frags) { FB fb; if (fb_setup(n, g, &fb)) fprintf(stderr, "[lista] fim: px(100,200)=%08X frags=%u", fb_read_color(&fb, 100, 200), g->frags), fputc(10, stderr); }
-  if (getenv("DUMPLIST") && g->frags) { FB fb; if (fb_setup(n, g, &fb)) { FILE *f = fopen(getenv("DUMPLIST"), "wb"); if (f) { fprintf(f, "P6 %u %u 255 ", fb.w, fb.h); for (uint32_t y = 0; y < fb.h; y++) for (uint32_t x = 0; x < fb.w; x++) { uint32_t c = fb_read_color(&fb, x, y); fputc(c & 255, f); fputc((c >> 8) & 255, f); fputc((c >> 16) & 255, f); } fclose(f); } } }
 }
 
 void pica_stat_reset(N3DS *n) { if (n->gpu) n->gpu->tot_frags = n->gpu->tot_draws = 0; }

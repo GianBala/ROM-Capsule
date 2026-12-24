@@ -313,18 +313,29 @@ static const IoRMask IO7_RMASK[] = {
   {0x504, 0x504, 0x03FF}, {0x502, 0x502, 0}, {0x506, 0x506, 0}, {0x50A, 0x51E, 0},
   {0x0B0, 0x0B6, 0}, {0x0BC, 0x0C2, 0}, {0x0C8, 0x0CE, 0}, {0x0D4, 0x0DA, 0}, /* SAD e DAD dos DMAs: só escrita */
 };
-static uint32_t io_rmask32(const IoRMask *t, size_t n, uint32_t off) {
-  uint32_t m = 0xFFFFFFFF;
-  for (size_t i = 0; i < n; i++)
-    for (int h = 0; h < 2; h++) {
-      uint32_t o = off + 2 * h;
-      if (o >= t[i].lo && o <= t[i].hi) m = (m & ~(0xFFFFu << (16 * h))) | ((uint32_t)t[i].mask << (16 * h));
-    }
-  return m;
+/* As faixas abertas numa tabela por meia palavra, montada na primeira leitura: os jogos leem esses registradores o tempo todo à espera de algo, e percorrer as faixas a cada leitura custava 4% do quadro. */
+enum { RMASK9_END = 0x1070, RMASK7_END = 0x520 };
+static uint16_t rmask9[RMASK9_END / 2], rmask7[RMASK7_END / 2];
+static void rmask_fill(uint16_t *o, uint32_t end, const IoRMask *t, size_t n) {
+  for (uint32_t a = 0; a < end; a += 2) {
+    uint16_t m = 0xFFFF;
+    for (size_t i = 0; i < n; i++) if (a >= t[i].lo && a <= t[i].hi) m = t[i].mask;
+    o[a / 2] = m;
+  }
+}
+static bool rmask_ready;
+static __attribute__((noinline)) void rmask_init(void) {
+  rmask_fill(rmask9, RMASK9_END, IO9_RMASK, sizeof IO9_RMASK / sizeof *IO9_RMASK);
+  rmask_fill(rmask7, RMASK7_END, IO7_RMASK, sizeof IO7_RMASK / sizeof *IO7_RMASK);
+  rmask_ready = true;
+}
+static inline uint32_t io_rmask32(const uint16_t *t, uint32_t end, uint32_t off) {
+  if (__builtin_expect(!rmask_ready, 0)) rmask_init();
+  return off < end ? t[off / 2] | (uint32_t)t[off / 2 + 1] << 16 : 0xFFFFFFFFu; /* off é múltiplo de 4 */
 }
 /* Os 16 canais do SPU: o controle (SOUNDxCNT) só tem os bits que existem; fonte, período, laço e tamanho são só de escrita. */
 static uint32_t io7_rmask(uint32_t off) {
-  uint32_t m = io_rmask32(IO7_RMASK, sizeof IO7_RMASK / sizeof *IO7_RMASK, off);
+  uint32_t m = io_rmask32(rmask7, RMASK7_END, off);
   if (off >= 0x400 && off < 0x500) {
     uint32_t f = off & 0xF;
     m = f == 0 ? 0xFF7F837Fu : 0;
@@ -334,7 +345,7 @@ static uint32_t io7_rmask(uint32_t off) {
 }
 
 static uint32_t io9_read(NDS *n, uint32_t a, int size) {
-  uint32_t v = io9_r32(n, a & ~3u) & io_rmask32(IO9_RMASK, sizeof IO9_RMASK / sizeof *IO9_RMASK, a & 0xFFFFFC);
+  uint32_t v = io9_r32(n, a & ~3u) & io_rmask32(rmask9, RMASK9_END, a & 0xFFFFFC);
   if (size != 4) { v >>= (a & 3) * 8; v = size == 2 ? v & 0xFFFF : v & 0xFF; }
   return v;
 }

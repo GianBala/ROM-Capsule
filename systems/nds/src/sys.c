@@ -429,6 +429,11 @@ static void dispatch(NDS *n, int id, int64_t when) {
 }
 
 /* os eventos vencidos (até now), em ordem de tempo; para se um deles pediu para esperar as outras janelas (a decisão de transmitir do chip, wifi_mac.c): ele fica pendente e é despachado na volta */
+static inline int64_t next_event(const NDS *n) {
+  int64_t t = EV_NONE;
+  for (int i = 0; i < EV_COUNT; i++) t = n->ev[i] < t ? n->ev[i] : t;
+  return t;
+}
 static void dispatch_due(NDS *n) {
   for (;;) {
     if (n->link_waiting) return;
@@ -443,10 +448,9 @@ static void dispatch_due(NDS *n) {
 
 static void run_slice(NDS *n) {
   if (n->dl_on && dlplay_done(&n->dl)) nds_boot_download(n);   /* terminou o Download Play: dá a partida no programa recebido (sys.c) */
-  dispatch_due(n);                                              /* o que ficou de uma espera do chip: antes de rodar as CPUs, como se não tivesse havido espera */
+  int64_t next = next_event(n);
+  if (next <= n->now) { dispatch_due(n); next = next_event(n); } /* o que ficou de uma espera do chip: antes de rodar as CPUs, como se não tivesse havido espera */
   if (n->link_waiting) return;
-  int64_t next = EV_NONE;
-  for (int i = 0; i < EV_COUNT; i++) if (n->ev[i] < next) next = n->ev[i];
   int64_t target = n->now + SLICE;
   if (next < target) target = next;
   if (target <= n->now) target = n->now + 1;
@@ -457,7 +461,7 @@ static void run_slice(NDS *n) {
   cpu_run(&n->c9, target);
   cpu_run(&n->c7, target);
   n->now = target;
-  dispatch_due(n);
+  if (next_event(n) <= target) dispatch_due(n);
 }
 
 void nds_set_draw(NDS *n, bool on, bool next) {

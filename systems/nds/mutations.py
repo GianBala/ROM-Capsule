@@ -1,5 +1,8 @@
 """Mutações do motor nds (arquivo -> texto exato antes/depois; src/<arq> vale para systems/nds/src ou common/src). Rodar: common/scripts/mutation-check.py nds"""
 M = [
+ ('es-mascara-9-sem-tabela', 'src/mem.c', '  rmask_fill(rmask9, RMASK9_END, IO9_RMASK, sizeof IO9_RMASK / sizeof *IO9_RMASK);\n', ''),
+ ('es-mascara-7-sem-tabela', 'src/mem.c', '  rmask_fill(rmask7, RMASK7_END, IO7_RMASK, sizeof IO7_RMASK / sizeof *IO7_RMASK);\n', ''),
+ ('es-mascara-meia-palavra', 'src/mem.c', '| (uint32_t)t[off / 2 + 1] << 16', '| (uint32_t)t[off / 2] << 16'),
  ('div-zero-sinal', 'src/sys.c', 'q = num < 0 ? 1 : -1;', 'q = num < 0 ? -1 : 1;'),
  ('prescaler-64', 'src/sys.c', '{1, 7, 9, 11}', '{1, 6, 9, 11}'),
  ('fifo-cheia', 'src/sys.c', 'if (f->cnt >= 16) { n->fifocnt[cpu] |= 0x4000; return; }', 'if (f->cnt > 16) { n->fifocnt[cpu] |= 0x4000; return; }'),

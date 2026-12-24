@@ -114,7 +114,47 @@ static void apply_batch(N3DS *n, const RoModule *m, uint32_t batch, uint32_t s) 
 }
 static bool batch_done(N3DS *n, uint32_t batch) { return rd8(n, batch + 6) != 0; }
 
-static bool find_export(N3DS *n, const RoModule *m, uint32_t name_va, uint32_t *addr) {
+/* O índice dos nomes que um módulo exporta, montado uma vez para cada par de módulos a ligar: o executável do Ultra Sun importa milhares de nomes, e procurar cada um na tabela inteira tomava
+ * mais de 20 ms do quadro que carrega o módulo. O primeiro nome igual da tabela é o que vale, como na busca simples. */
+typedef struct { uint32_t cnt, mask, *slot, *hash; bool built; } ExpIndex; /* slot: 1 + a posição na tabela, 0 = vazio */
+
+static uint32_t name_hash(N3DS *n, uint32_t va) {
+  uint32_t h = 2166136261u;
+  for (;;) {
+    const uint8_t *p = n->rpg[va >> PAGE_BITS];
+    if (!p) return h; /* página sem acesso lê zero: o nome acaba nela */
+    for (uint32_t o = va & (PAGE_SIZE - 1); o < PAGE_SIZE; o++) { if (!p[o]) return h; h = (h ^ p[o]) * 16777619u; }
+    va = (va | (PAGE_SIZE - 1)) + 1;
+  }
+}
+
+static void index_build(N3DS *n, const RoModule *m, ExpIndex *x) {
+  uint32_t t = rd(n, m->base + H_EXPN), cap = 16;
+  x->built = true;
+  x->cnt = rd(n, m->base + H_EXPN_N);
+  if (x->cnt < 8 || x->cnt > 1u << 20) return; /* poucos: a busca simples basta */
+  while (cap < x->cnt * 2) cap *= 2;
+  x->slot = calloc(cap, sizeof *x->slot); x->hash = malloc(x->cnt * sizeof *x->hash);
+  if (!x->slot || !x->hash) { free(x->slot); free(x->hash); x->slot = x->hash = NULL; return; }
+  x->mask = cap - 1;
+  for (uint32_t i = 0; i < x->cnt; i++) {
+    uint32_t k = x->hash[i] = name_hash(n, rd(n, t + 8 * i));
+    for (k &= x->mask; x->slot[k]; k = (k + 1) & x->mask) {}
+    x->slot[k] = i + 1;
+  }
+}
+static void index_free(ExpIndex *x) { free(x->slot); free(x->hash); }
+
+static bool find_export(N3DS *n, const RoModule *m, ExpIndex *x, uint32_t name_va, uint32_t *addr) {
+  if (!x->built) index_build(n, m, x);
+  if (x->slot) {
+    uint32_t t = rd(n, m->base + H_EXPN), h = name_hash(n, name_va);
+    for (uint32_t k = h & x->mask; x->slot[k]; k = (k + 1) & x->mask) { /* nomes repetidos entram na ordem da tabela: o primeiro aparece antes */
+      uint32_t i = x->slot[k] - 1;
+      if (x->hash[i] == h && str_eq_va(n, rd(n, t + 8 * i), name_va)) { *addr = tag_addr(n, m, rd(n, t + 8 * i + 4)); return true; }
+    }
+    return false;
+  }
   uint32_t t = rd(n, m->base + H_EXPN), cnt = rd(n, m->base + H_EXPN_N);
   for (uint32_t i = 0; i < cnt; i++) {
     if (str_eq_va(n, rd(n, t + 8 * i), name_va)) { *addr = tag_addr(n, m, rd(n, t + 8 * i + 4)); return true; }
@@ -134,11 +174,13 @@ static RoModule *module_by_name(N3DS *n, uint32_t name_va) {
 /* resolve os símbolos de importação de `m` que o módulo `ex` exporta (e as ligações por módulo que apontam para ele) */
 static void resolve_imports_from(N3DS *n, const RoModule *m, const RoModule *ex) {
   uint32_t t = rd(n, m->base + H_IMPN), cnt = rd(n, m->base + H_IMPN_N);
+  ExpIndex x = {0};
   for (uint32_t i = 0; i < cnt; i++) {
     uint32_t batch = rd(n, t + 8 * i + 4), s;
     if (!batch || batch_done(n, batch)) continue;
-    if (find_export(n, ex, rd(n, t + 8 * i), &s)) { apply_batch(n, m, batch, s); if (n->trace_services) { char nm[80]; sys_read(n, rd(n, t + 8 * i), nm, 79); nm[79] = 0; fprintf(stderr, "ro: %s -> %08X\n", nm, s); } }
+    if (find_export(n, ex, &x, rd(n, t + 8 * i), &s)) { apply_batch(n, m, batch, s); if (n->trace_services) { char nm[80]; sys_read(n, rd(n, t + 8 * i), nm, 79); nm[79] = 0; fprintf(stderr, "ro: %s -> %08X\n", nm, s); } }
   }
+  index_free(&x);
   uint32_t mt = rd(n, m->base + H_IMPMOD), mc = rd(n, m->base + H_IMPMOD_N);
   for (uint32_t i = 0; i < mc; i++) {
     uint32_t me = mt + 20 * i;
@@ -303,10 +345,12 @@ static void unlink_module(N3DS *n, const RoModule *gone) {
     const RoModule *m = &n->ro[i];
     if (!m->used || m == gone) continue;
     uint32_t t = rd(n, m->base + H_IMPN), cnt = rd(n, m->base + H_IMPN_N), s;
+    ExpIndex x = {0};
     for (uint32_t k = 0; k < cnt; k++) {
       uint32_t batch = rd(n, t + 8 * k + 4);
-      if (batch && batch_done(n, batch) && find_export(n, gone, rd(n, t + 8 * k), &s)) unlink_batch(n, m, batch, s);
+      if (batch && batch_done(n, batch) && find_export(n, gone, &x, rd(n, t + 8 * k), &s)) unlink_batch(n, m, batch, s);
     }
+    index_free(&x);
     uint32_t mt = rd(n, m->base + H_IMPMOD), mc = rd(n, m->base + H_IMPMOD_N);
     for (uint32_t k = 0; k < mc; k++) {
       uint32_t me = mt + 20 * k;

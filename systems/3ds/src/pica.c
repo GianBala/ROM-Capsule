@@ -48,6 +48,12 @@ static uint8_t *phys(N3DS *n, uint32_t pa, uint32_t len) {
 
 /* ------------------------------------------------------------------ texturas */
 static uint32_t morton8(uint32_t x, uint32_t y) { return (x & 1) | ((y & 1) << 1) | ((x & 2) << 1) | ((y & 2) << 2) | ((x & 4) << 2) | ((y & 4) << 3); }
+static const uint8_t MORTON_XY[64] = { /* o inverso: linha e coluna (y * 8 + x) do pixel i do bloco */
+  0, 1, 8, 9, 2, 3, 10, 11, 16, 17, 24, 25, 18, 19, 26, 27,
+  4, 5, 12, 13, 6, 7, 14, 15, 20, 21, 28, 29, 22, 23, 30, 31,
+  32, 33, 40, 41, 34, 35, 42, 43, 48, 49, 56, 57, 50, 51, 58, 59,
+  36, 37, 44, 45, 38, 39, 46, 47, 52, 53, 60, 61, 54, 55, 62, 63,
+};
 
 static int tex_bpp_x2(int fmt) { /* meio byte por pixel */
   switch (fmt) {
@@ -351,9 +357,16 @@ uint64_t pica_mem_hash(const uint8_t *p, uint32_t n) {
 /* blocos 8x8 que uma imagem de w por h ocupa (a linha de blocos tem w / 8, sem arredondar: larguras que não são múltiplas de 8 não existem em jogo nenhum, mas não podem ler fora) */
 static uint32_t tex_tiles(int w, int h) { return (uint32_t)(((h + 7) >> 3) - 1) * (uint32_t)(w >> 3) + (uint32_t)((w + 7) >> 3); }
 
-static void tex_decode(const uint8_t *src, int w, int h, int fmt, uint32_t *dst) {
+typedef struct { const uint8_t *src; int w, h, fmt; uint32_t *dst; } TexJob;
+enum { TEX_JOB_ROWS = 2, TEX_JOB_MIN = 64 * 64 }; /* linhas de blocos por tarefa, e a área a partir da qual acordar as threads compensa */
+
+/* o formato chega constante a cada cópia desta função: a escolha dele sai de dentro do laço dos pixels */
+static inline __attribute__((always_inline)) void tex_rows(const TexJob *j, int fmt, int ty0, int ty1) {
+  const uint8_t *src = j->src;
+  const int w = j->w, h = j->h;
+  uint32_t *dst = j->dst;
   uint32_t tb = 32u * (uint32_t)tex_bpp_x2(fmt);
-  for (int ty = 0; ty < h; ty += 8) for (int tx = 0; tx < w; tx += 8) {
+  for (int ty = ty0; ty < ty1; ty += 8) for (int tx = 0; tx < w; tx += 8) {
     const uint8_t *t = src + ((uint32_t)(ty >> 3) * (uint32_t)(w >> 3) + (uint32_t)(tx >> 3)) * tb;
     uint32_t px[8][8];
     if (fmt == 0xC || fmt == 0xD) { /* cada bloco 8x8 tem 4 blocos ETC1 de 4x4; no 0xD cada um vem depois dos 8 bytes de alfa dele */
@@ -367,9 +380,29 @@ static void tex_decode(const uint8_t *src, int w, int h, int fmt, uint32_t *dst)
           px[(b >> 1) * 4 + (i & 3)][(b & 1) * 4 + (i >> 2)] = v;
         }
       }
-    } else for (uint32_t y = 0; y < 8; y++) for (uint32_t x = 0; x < 8; x++) px[y][x] = texel_at(t, fmt, morton8(x, y));
-    for (int y = 0; y < 8 && ty + y < h; y++) memcpy(dst + (size_t)(h - 1 - ty - y) * (size_t)w + tx, px[y], sizeof(uint32_t) * (size_t)(w - tx < 8 ? w - tx : 8)); /* a imagem está guardada de cabeça para baixo */
+    } else for (uint32_t i = 0; i < 64; i++) px[MORTON_XY[i] >> 3][MORTON_XY[i] & 7] = texel_at(t, fmt, i);
+    if (w - tx >= 8 && h - ty >= 8) for (int y = 0; y < 8; y++) memcpy(dst + (size_t)(h - 1 - ty - y) * (size_t)w + tx, px[y], sizeof px[y]); /* a imagem está guardada de cabeça para baixo */
+    else for (int y = 0; y < 8 && ty + y < h; y++) memcpy(dst + (size_t)(h - 1 - ty - y) * (size_t)w + tx, px[y], sizeof(uint32_t) * (size_t)(w - tx < 8 ? w - tx : 8));
   }
+}
+
+static void tex_part(void *p, int i) {
+  const TexJob *j = p;
+  int a = i * TEX_JOB_ROWS * 8, b = a + TEX_JOB_ROWS * 8;
+  if (b > j->h) b = j->h;
+  switch (j->fmt) {
+#define F(k) case k: tex_rows(j, k, a, b); break;
+  F(0) F(1) F(2) F(3) F(4) F(5) F(6) F(7) F(8) F(9) F(10) F(11) F(12) F(13)
+#undef F
+  default: tex_rows(j, j->fmt, a, b); break;
+  }
+}
+
+void pica_tex_decode(const N3DS *n, const uint8_t *src, int w, int h, int fmt, uint32_t *dst) {
+  TexJob j = {src, w, h, fmt, dst};
+  int parts = (h + TEX_JOB_ROWS * 8 - 1) / (TEX_JOB_ROWS * 8);
+  if (n->parallel_for && n->nthreads > 1 && parts > 1 && w * h >= TEX_JOB_MIN) n->parallel_for(tex_part, &j, parts);
+  else for (int i = 0; i < parts; i++) tex_part(&j, i);
 }
 
 static void tex_cache_clear(Pica *g, bool all) {
@@ -389,7 +422,7 @@ static void tex_cache_clear(Pica *g, bool all) {
 }
 
 /* a imagem decodificada de uma textura (todos os níveis, um depois do outro), ou NULL sem memória */
-static const uint32_t *tex_get(Pica *g, const uint8_t *base, uint32_t bytes, int w, int h, int fmt, int levels, uint64_t *hash) {
+static const uint32_t *tex_get(const N3DS *n, Pica *g, const uint8_t *base, uint32_t bytes, int w, int h, int fmt, int levels, uint64_t *hash) {
   if (!g->tex && !(g->tex = calloc(PICA_TEX_SLOTS, sizeof *g->tex))) return NULL;
   uint32_t k = (uint32_t)(((uintptr_t)base >> 7) * 0x9E3779B1u) >> 21;
   TexEnt *e;
@@ -401,17 +434,17 @@ static const uint32_t *tex_get(Pica *g, const uint8_t *base, uint32_t bytes, int
   uint64_t hs = *hash = pica_mem_hash(base, bytes);
   if (e->pix && e->hash == hs) { e->epoch = g->epoch; return e->pix; }
   if (!e->pix) {
-    uint32_t n = 0;
-    for (int l = 0; l < levels; l++) n += (uint32_t)(w >> l) * (uint32_t)(h >> l);
-    uint32_t *p = malloc((size_t)n * 4);
+    uint32_t texels = 0;
+    for (int l = 0; l < levels; l++) texels += (uint32_t)(w >> l) * (uint32_t)(h >> l);
+    uint32_t *p = malloc((size_t)texels * 4);
     if (!p) return NULL;
-    *e = (TexEnt){base, bytes, w, h, fmt, levels, 0, 0, n, p};
-    g->tex_n++; g->tex_texels += n;
+    *e = (TexEnt){base, bytes, w, h, fmt, levels, 0, 0, texels, p};
+    g->tex_n++; g->tex_texels += texels;
   }
   const uint8_t *s = base;
   uint32_t *d = e->pix;
   for (int l = 0; l < levels; l++) {
-    tex_decode(s, w >> l, h >> l, fmt, d);
+    pica_tex_decode(n, s, w >> l, h >> l, fmt, d);
     s += tex_tiles(w >> l, h >> l) * 32u * (uint32_t)tex_bpp_x2(fmt);
     d += (size_t)(w >> l) * (size_t)(h >> l);
   }
@@ -584,7 +617,7 @@ static void tex_setup(N3DS *n, Pica *g, RState *s, int u) {
       if (overlap(p, bytes, fb->color, px * (size_t)fb->cbytes) || overlap(p, bytes, fb->depth, px * (size_t)fb_dbytes(fb))) queue_flush(n, g);
     }
     uint64_t hs = 0;
-    t->pix[f] = tex_get(g, p, bytes, t->w, t->h, fmt, l, &hs);
+    t->pix[f] = tex_get(n, g, p, bytes, t->w, t->h, fmt, l, &hs);
     if (!f) { t->src = p; t->hash = hs; t->bytes = bytes; t->fmt = fmt; }
     lv = l;
   }

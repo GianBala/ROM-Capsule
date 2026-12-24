@@ -84,6 +84,7 @@ typedef struct Pica {
 } Pica;
 
 float f24_to_f32(uint32_t v);
+void pica_tex_decode(const N3DS *n, const uint8_t *src, int w, int h, int fmt, uint32_t *dst); /* uma textura em RGBA, a linha 0 embaixo; as grandes são repartidas entre as threads */
 uint64_t pica_mem_hash(const uint8_t *p, uint32_t n); /* o resumo com que o cache de texturas confere a memória */
 float f16_to_f32(uint32_t v);
 /* iluminação por fragmento (pica_light.c): ligada, escrita das tabelas e as cores difusa (out[0..3]) e especular (out[4..7]) de um fragmento */

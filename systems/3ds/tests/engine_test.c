@@ -644,6 +644,53 @@ static bool fast_same(const Cpu *a, const Cpu *b) {
       && a->fault == b->fault && (!a->fault || (a->fault_addr == b->fault_addr && a->fault_pc == b->fault_pc)) && (a->budget > 0 ? a->budget : 0) == (b->budget > 0 ? b->budget : 0) && a->budget == b->budget;
 }
 
+/* o caminho direto das contas em precisão simples contra o geral: com LEN = 2 e o destino no banco 0 a operação continua escalar, mas sai do caminho direto */
+void vfp_exec(Cpu *c, uint32_t insn);
+static uint32_t rnd_float(void) {
+  uint32_t r = rnd();
+  switch (rnd_n(12)) {
+  case 0: return r & 0x807FFFFF;                         /* subnormal */
+  case 1: return r & 0x80000000;                         /* zero */
+  case 2: return (r & 0x80000000) | 0x7F800000;          /* infinito */
+  case 3: return r | 0x7F800000;                         /* NaN (ou infinito) */
+  case 4: return (r & 0x80FFFFFF) | (rnd_n(3) << 23);    /* perto do menor normal */
+  case 5: return (r & 0x807FFFFF) | ((0x3F - 8 + rnd_n(16)) << 23); /* o produto de dois destes é subnormal ou quase */
+  case 6: return (r & 0x807FFFFF) | ((0xF0 + rnd_n(15)) << 23);     /* transborda */
+  default: return (r & 0x80FFFFFF) + 0x3E800000;
+  }
+}
+static void test_vfp_fast(void) {
+  static const uint32_t OP[9] = {0x0E000A00, 0x0E000A40, 0x0E100A00, 0x0E100A40, 0x0E200A00, 0x0E200A40, 0x0E300A00, 0x0E300A40, 0x0E800A00};
+  int bad = 0, nans = 0, subs = 0;
+  for (int it = 0; it < 400000 && bad < 5; it++) {
+    Cpu a, b;
+    memset(&a, 0, sizeof a);
+    for (int k = 0; k < 32; k++) a.vfp.s[k] = rnd_float();
+    a.fpscr = (rnd() & 0xF0000000u) | (rnd_n(2) << 25) | (rnd_n(2) << 24);
+    uint32_t d = rnd_n(8), sn = rnd_n(32), sm = rnd_n(32), insn = 0xE0000000u | OP[it % 9] | (d >> 1) << 12 | (d & 1) << 22 | (sn >> 1) << 16 | (sn & 1) << 7 | sm >> 1 | (sm & 1) << 5;
+    b = a;
+    b.fpscr |= 1u << 16;
+    vfp_exec(&a, insn); vfp_exec(&b, insn);
+    b.fpscr &= ~(1u << 16);
+    nans += (a.vfp.s[d] & 0x7FFFFFFF) > 0x7F800000; subs += (a.vfp.s[d] & 0x7F800000) == 0 && (a.vfp.s[d] & 0x7FFFFFFF);
+    if (memcmp(&a, &b, sizeof a)) { bad++; CHECK(0, "vfp: %08X com fpscr %08X: s%u = %08X, pelo caminho geral %08X", insn, a.fpscr, d, a.vfp.s[d], b.vfp.s[d]); }
+  }
+  CHECK(!bad && nans > 1000 && subs > 1000, "vfp: o caminho direto dá o mesmo que o geral em 400 mil contas (%d NaN e %d subnormais)", nans, subs);
+  Cpu c;
+  memset(&c, 0, sizeof c); /* 1 + 2^-24 fica em 1 no arredondamento padrão e sobe com RMode = mais infinito: o modo pedido não pode ser ignorado */
+  c.vfp.s[1] = 0x3F800000; c.vfp.s[2] = 0x33800000;
+  vfp_exec(&c, 0xEE300A81);
+  CHECK(c.vfp.s[0] == 0x3F800000, "vfp: 1 + 2^-24 para o mais próximo (%08X)", c.vfp.s[0]);
+  c.fpscr = 1u << 22;
+  vfp_exec(&c, 0xEE300A81);
+  CHECK(c.vfp.s[0] == 0x3F800001, "vfp: ...e para cima (%08X)", c.vfp.s[0]);
+  memset(&c, 0, sizeof c); /* vetorial: s8 e s9 recebem s16 + s24 e s17 + s25 */
+  c.fpscr = 1u << 16;
+  c.vfp.s[16] = 0x3F800000; c.vfp.s[17] = 0x40000000; c.vfp.s[24] = 0x3F800000; c.vfp.s[25] = 0x3F800000;
+  vfp_exec(&c, 0xEE384A0C);
+  CHECK(c.vfp.s[8] == 0x40000000 && c.vfp.s[9] == 0x40400000, "vfp: o modo vetorial segue pelo caminho geral (%08X %08X)", c.vfp.s[8], c.vfp.s[9]);
+}
+
 static void test_arm_fast(void) {
   N3DS *n = &g_n;
   CHECK(n3ds_init(n), "init");
@@ -2123,6 +2170,27 @@ static void test_services(void) {
       CHECK(req(n, ro, outra) == 0 && sys_rd32(n, CRS_AT + 0x80) == CRO_AT + 0x10000 + 0x100 + 0x20 + 4, "ldr:ro: recarregado em outro endereço, o estático passa a apontar para o novo (%08X)", sys_rd32(n, CRS_AT + 0x80));
       uint32_t fim[64] = {0x00050042, CRO_AT + 0x10000};
       CHECK(req(n, ro, fim) == 0, "ldr:ro: descarrega o módulo recarregado");
+    }
+    { /* um módulo com muitos nomes é procurado pelo índice (ro.c): vale o primeiro de dois iguais, e um nome que falta continua sem resolver */
+      for (int falta = 0; falta < 2; falta++) {
+        build_cro(img);
+        uint32_t t = 0x600, q = 32;
+        memcpy(img + 0xD0, &t, 4); memcpy(img + 0xD4, &q, 4);
+        for (uint32_t i = 0; i < q; i++) {
+          uint32_t nm = 0x700 + 16 * i, tag = (0x200 + 4 * i) << 4;
+          bool eh = i == 12 || i == 15;
+          snprintf((char *)img + nm, 16, eh ? falta ? "cro_fun%c" : "cro_func" : "cro_func%u", eh && falta ? 'x' : (unsigned)i);
+          memcpy(img + t + 8 * i, &nm, 4); memcpy(img + t + 8 * i + 4, &tag, 4);
+        }
+        sys_write(n, SRC_CRO, img, sizeof img);
+        uint32_t l3[64] = {0x000900C2, SRC_CRO, CRO_AT, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0}, u3[64] = {0x00050042, CRO_AT};
+        CHECK(req(n, ro, l3) == 0, "ldr:ro: carrega o módulo de 32 nomes");
+        uint32_t v = sys_rd32(n, CRS_AT + 0x80), e = falta ? CRS_AT + 0x70 + 4 : CRO_AT + 0x100 + 0x200 + 4 * 12 + 4;
+        CHECK(v == e, "ldr:ro: 32 nomes, %s (%08X, esperado %08X)", falta ? "nenhum é o pedido" : "o primeiro dos dois iguais", v, e);
+        CHECK(req(n, ro, u3) == 0 && sys_rd32(n, CRS_AT + 0x80) == CRS_AT + 0x70 + 4, "ldr:ro: ...e ao descarregar a importação volta à função de não resolvido");
+      }
+      build_cro(img);
+      sys_write(n, SRC_CRO, img, sizeof img);
     }
     { /* a imagem do módulo fica na memória do anfitrião e não no FCRAM da aplicação: com todas as páginas ocupadas o LoadCRO funciona do mesmo jeito (o X usa 62,9 dos 64 MiB e o módulo de 1,2 MiB do quadro 8.742 não cabia) */
       static long uso[32768];
@@ -3675,6 +3743,36 @@ static void test_services(void) {
     int pq_vistos = 0;
     for (int i = 0; i < 0x10000; i += 4) pq_vistos += n->vram[i] == 255;
     CHECK(rev_calls == 0 && pq_vistos > 20, "pica: um desenho pequeno roda na thread do motor, sem o laço paralelo, e desenha (%d pixels)", pq_vistos);
+  }
+
+  /* ---- pica: a textura repartida entre as threads sai igual à decodificada numa só, com cada pixel no lugar; as pequenas não acordam as threads */
+  {
+    static const int BPP2[14] = {8, 6, 4, 4, 4, 4, 4, 2, 2, 2, 1, 1, 1, 2};
+    static const int WH[5][2] = {{128, 128}, {256, 24}, {64, 72}, {32, 32}, {20, 12}};
+    static uint8_t src[128 * 128 * 4];
+    static uint32_t a[128 * 128], b[128 * 128];
+    for (size_t i = 0; i < sizeof src; i++) src[i] = (uint8_t)rnd();
+    for (int s = 0; s < 5; s++) for (int f = 0; f < 14; f++) {
+      const int tw = WH[s][0], th = WH[s][1];
+      n3ds_set_parallel(n, NULL, 0);
+      memset(a, 1, sizeof a); memset(b, 1, sizeof b);
+      pica_tex_decode(n, src, tw, th, f, a);
+      rev_calls = 0;
+      n3ds_set_parallel(n, rev_for, 8);
+      pica_tex_decode(n, src, tw, th, f, b);
+      n3ds_set_parallel(n, NULL, 0);
+      CHECK(!memcmp(a, b, sizeof a) && rev_calls == (tw * th >= 4096), "pica: textura %dx%d no formato %d igual com e sem as threads (%d chamadas)", tw, th, f, rev_calls);
+      int fora = 0;
+      for (int y = 0; y < th; y++) for (int x = 0; x < tw; x++) { /* cada bloco 8x8 sozinho é uma textura de 8x8 */
+        static uint32_t t[64];
+        if (!(x & 7) && !(y & 7)) {
+          pica_tex_decode(n, src + ((y >> 3) * (tw >> 3) + (x >> 3)) * 32 * BPP2[f], 8, 8, f, t);
+          for (int j = 0; j < 8 && y + j < th; j++) for (int i = 0; i < 8 && x + i < tw; i++) fora += a[(th - 1 - y - j) * tw + x + i] != t[(7 - j) * 8 + i];
+        }
+        if (f == 7) { uint32_t m = (uint32_t)((x & 1) | (y & 1) << 1 | (x & 2) << 1 | (y & 2) << 2 | (x & 4) << 2 | (y & 4) << 3); fora += (a[(th - 1 - y) * tw + x] & 0xFF) != src[((y >> 3) * (tw >> 3) + (x >> 3)) * 64 + (int)m]; }
+      }
+      CHECK(!fora, "pica: textura %dx%d no formato %d: cada pixel no seu lugar (%d fora)", tw, th, f, fora);
+    }
   }
 
   /* ---- pica: um quad com textura em cada formato (todos os texels iguais) e o combinador "substituir" */
@@ -5463,6 +5561,7 @@ int main(void) {
   printf("== 3ds: engine_test\n");
   test_quadro();
   test_arm_fast();
+  test_vfp_fast();
   test_memory();
   test_lz();
   test_container();

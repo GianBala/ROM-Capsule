@@ -270,7 +270,7 @@ bool Transfer::can_go(int pos) const {
 }
 bool Transfer::chosen(int pos) const { return std::find(sel.begin(), sel.end(), pos) != sel.end(); }
 
-void Transfer::click(int k, int pos) {
+void Transfer::click(int k, int pos, bool add) {
   if (busy() || !cell(k, pos)) return;
   int dummy;
   if (k == TO && !info(k, pos, &dummy)) {
@@ -280,7 +280,9 @@ void Transfer::click(int k, int pos) {
   if (!info(k, pos, &dummy) && cell(k, pos)->st == 0) return;
   focus_side = k;
   focus_pos = pos;
-  if (k == FROM && can_go(pos)) {
+  if (k != FROM) return;
+  if (!add) sel.clear();
+  if (can_go(pos)) {
     auto it = std::find(sel.begin(), sel.end(), pos);
     if (it != sel.end()) sel.erase(it);
     else sel.push_back(pos);

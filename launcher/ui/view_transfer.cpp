@@ -224,7 +224,7 @@ void View::tr_slot(int k, int pos, ImVec2 a, ImVec2 b) {
   // pegar: um da origem que pode ir (com ele vão os escolhidos) ou um recém-separado no destino
   if (pressed && drag_k < 0 && ImGui::IsMouseDragging(0, S(6)) && !tr.busy()) {
     if (k == Transfer::FROM && tr.can_go(pos)) {
-      if (!sel) { tr.sel.assign(1, pos); tr.focus_side = k; tr.focus_pos = pos; sel = true; }
+      if (!sel) { if (!ImGui::GetIO().KeyCtrl) tr.sel.clear(); tr.sel.push_back(pos); tr.focus_side = k; tr.focus_pos = pos; sel = true; }
       drag_k = k; drag_pos = pos;
     } else if (coming >= 0) { drag_k = k; drag_pos = pos; }
   }
@@ -265,7 +265,7 @@ void View::tr_slot(int k, int pos, ImVec2 a, ImVec2 b) {
     ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     tr_tip(fs, *m, stay ? pkn_why_text(c->why) : nullptr, a, b);
   } else if (over && drag_k < 0 && bad) ImGui::SetItemTooltip("%s", pkn_why_text(PKN_WHY_BAD));
-  if (clicked && !drag_done && drag_k < 0) tr.click(k, pos);
+  if (clicked && !drag_done && drag_k < 0) tr.click(k, pos, ImGui::GetIO().KeyCtrl);
   if (kb && coming >= 0 && (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false))) tr.unstage(coming);
 }
 
@@ -345,7 +345,7 @@ void View::tr_side(int k, float x, float y, float w, float h) {
     if (!note.empty()) text_draw(dl, g_font, 13, ImVec2(x, b.y + S(6)), kind_color(kind), note.c_str(), w);
     else if (k == Transfer::FROM) {
       const char *lk = T("Escolher a caixa toda", "Choose the whole box");
-      const char *tx = T("Clique em vários para levar todos juntos.", "Click several to send them together.");
+      const char *tx = T("Ctrl + clique para escolher vários.", "Ctrl + click to choose several.");
       float lw = text_w(g_font, 13, lk) + S(4);
       bool fits = text_w(g_font, 13, tx) + lw + S(14) <= w;
       text_draw(dl, g_font, 13, ImVec2(x, b.y + S(6)), t.faint, tx, w);

@@ -1184,6 +1184,16 @@ struct Ui {
     run(2);
     if (ctrl) { io.AddKeyEvent(ImGuiKey_LeftCtrl, false); io.AddKeyEvent(ImGuiMod_Ctrl, false); run(2); }
   }
+  bool ctrl_click(const std::string &name) {
+    ImGuiIO &io = ImGui::GetIO();
+    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    io.AddKeyEvent(ImGuiKey_LeftCtrl, true);
+    bool ok = click_on(name);
+    io.AddKeyEvent(ImGuiKey_LeftCtrl, false);
+    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    run(2);
+    return ok;
+  }
   bool click_on(const std::string &name) {  // clica no centro de um item registrado pela interface (o nome do botão, "card:<jogo>"...)
     ImVec2 c;
     for (int k = 0; k < 8 && !tracked(name, &c); k++) run(2);  // nos primeiros quadros as janelas internas ainda não têm tamanho
@@ -1651,10 +1661,25 @@ void run_transfer(const std::string &root, const std::string &synth) {
     CHECK(tr.staged.size() == 1);
     ui.click_on("de:9");
     CHECK(tr.focus_side == 0 && tr.focus_pos == 9 && tr.sel.empty(), "o que não vai mostra o motivo no cartão e não se escolhe");
-    // vários de uma vez: clicar em três e arrastar um deles leva os três, na ordem da caixa, a partir da vaga
+    // o clique troca o escolhido; com Ctrl ele soma, ou tira quem já estava. Quem não pode ir larga os escolhidos no clique e não mexe neles com Ctrl
     ui.click_on("de:3");
     ui.click_on("de:1");
-    ui.click_on("de:2");
+    CHECK(tr.sel == std::vector<int>{1} && tr.focus_pos == 1);
+    ui.click_on("de:1");
+    CHECK(tr.sel == std::vector<int>{1}, "clicar de novo mantém");
+    ui.ctrl_click("de:3");
+    CHECK((tr.sel == std::vector<int>{1, 3}) && tr.focus_pos == 3);
+    ui.ctrl_click("de:9");
+    CHECK(tr.sel.size() == 2 && tr.focus_pos == 9);
+    ui.ctrl_click("de:1");
+    CHECK(tr.sel == std::vector<int>{3});
+    ui.ctrl_click("de:1");
+    ui.click_on("de:9");
+    CHECK(tr.sel.empty() && tr.focus_pos == 9);
+    // vários de uma vez: Ctrl + clique em três e arrastar um deles leva os três, na ordem da caixa, a partir da vaga
+    ui.click_on("de:3");
+    ui.ctrl_click("de:1");
+    ui.ctrl_click("de:2");
     CHECK(tr.sel.size() == 3);
     ui.arrasta_e_solta("de:3", "para:3");
     CHECK(tr.staged.size() == 4 && tr.staged_to(3) >= 0 && tr.staged_to(5) >= 0 && tr.staged_to(6) >= 0 && tr.staged[1].from_slot == 1 && tr.staged[3].from_slot == 3, "separados %zu", tr.staged.size());
@@ -1704,12 +1729,16 @@ void run_transfer(const std::string &root, const std::string &synth) {
     // só com o teclado: a seta anda entre as vagas, Enter escolhe, e Delete devolve um recém-chegado
     tr.set_box(1, 0);
     ui.click_on("de:6");
-    ui.click_on("de:6");
-    CHECK(tr.sel.empty());
+    CHECK(tr.sel == std::vector<int>{6});
     ui.key(ImGuiKey_RightArrow);
     ui.key(ImGuiKey_Enter);
     CHECK(tr.sel.size() == 1 && tr.sel[0] == 7, "seta e Enter escolhem o vizinho");
+    ui.key(ImGuiKey_LeftArrow);
+    ui.key(ImGuiKey_Enter, true);
+    CHECK((tr.sel == std::vector<int>{7, 6}), "Ctrl + Enter soma (%zu)", tr.sel.size());
     ui.click_on("de:7");
+    ui.ctrl_click("de:7");
+    CHECK(tr.sel.empty());
     ui.click_on("para:29");
     ui.key(ImGuiKey_LeftArrow);
     ui.key(ImGuiKey_RightArrow);
@@ -1783,8 +1812,8 @@ void run_transfer(const std::string &root, const std::string &synth) {
     ds0 = read_all(tr.side[0].s.path);
     d30 = read_all(tr.side[1].s.path);
     ui.click_on("de:3");
-    ui.click_on("de:4");
-    ui.click_on("de:8");
+    ui.ctrl_click("de:4");
+    ui.ctrl_click("de:8");
     ui.click_on("tr:levar");
     CHECK(tr.staged.size() == 3 && tr.items_back().size() == 2 && tr.items_back()[0] == "Item 300", "itens %zu", tr.items_back().size());
     CHECK(diz(tr.changes(3), "O item Item 300 volta para a mochila") && diz(tr.changes(3), "forma normal") && diz(tr.changes(3), "É só de ida") && diz(tr.changes(3), "A amizade recomeça: de 200 para 70"), "%s", tudo(tr.changes(3)).c_str());
@@ -1999,7 +2028,7 @@ void run_transfer_shots(const std::string &root, const std::string &src, const s
     for (int i = 0; i < 30 && v.size() < n + 3; i++) if (tr.can_go(b0 + i)) v.push_back(b0 + i);
     std::vector<int> dois(v.begin(), v.begin() + (long)std::min(n, v.size()));
     tr.stage(dois, 3);
-    for (size_t i = n; i < v.size(); i++) tr.click(0, v[i]);
+    for (size_t i = n; i < v.size(); i++) tr.click(0, v[i], true);
     shot(gx, app, view, out, "32-transferir-separados.png");
     app.theme_pref = 2;
     shot(gx, app, view, out, "33-transferir-escuro.png");

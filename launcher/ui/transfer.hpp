@@ -61,7 +61,7 @@ class Transfer {
   int staged_to(int pos) const;    // de quem chega nesta vaga do destino, ou -1
   bool can_go(int pos) const;      // na origem: há alguém, ele pode ir e ainda não está separado
   bool chosen(int pos) const;
-  void click(int k, int pos);      // escolhe (origem), devolve o foco ao cartão ou põe os escolhidos na vaga livre (destino)
+  void click(int k, int pos, bool add = false);  // escolhe só este ou, com `add` (Ctrl), o soma aos escolhidos ou o tira deles (origem), devolve o foco ao cartão ou põe os escolhidos na vaga livre (destino)
   void choose_box();               // todos os da caixa da origem que podem ir (ou nenhum, se já estavam todos)
   int stage(const std::vector<int> &from, int to_pos);  // separa: cada um na primeira vaga livre a partir de to_pos; devolve quantos entraram
   void move_staged(int i, int to_pos);

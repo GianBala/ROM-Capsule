@@ -44,7 +44,7 @@ Leva Pokémon de um jogo para outro, sem passar pelo minijogo nem pelo cabo. As 
 A Time Capsule, o Pal Park e o Poké Transfer de dentro dos jogos continuam funcionando; a aba é outro jeito de fazer o mesmo.
 
 1. Escolha o jogo e o perfil de cada lado: quem manda à esquerda, quem recebe à direita (só aparecem os destinos que o jogo da esquerda alcança). Cada Pokémon aparece de frente, como em batalha ou na ficha, com as cores do brilhante quando é um; a imagem é lida da sua ROM na hora. O X e o Y não guardam esse desenho: ali o launcher desenha o modelo 3D do próprio jogo. No Game Boy a caixa tem 20 vagas em lista (ao gravar, os de baixo sobem).
-2. Arraste de uma caixa para a outra. Clicar em vários os escolhe para irem juntos; "Escolher a caixa toda" escolhe quem pode ir; o botão do meio leva os escolhidos para as vagas livres. Segurar o arrasto sobre a seta vira a caixa.
+2. Arraste de uma caixa para a outra. Um clique escolhe só aquele Pokémon e larga o anterior; com **Ctrl + clique** (ou Ctrl + Enter) dá para somar vários, ou tirar um deles, para irem juntos; "Escolher a caixa toda" escolhe quem pode ir; o botão do meio leva os escolhidos para as vagas livres. Segurar o arrasto sobre a seta vira a caixa.
    Quem está separado aparece como "Indo" de um lado e "Novo" do outro, e **nada é gravado ainda**: dá para rearrumar, arrastar de volta ou usar "Devolver tudo". Pelo teclado: setas, Enter para escolher, Delete para devolver.
 3. **Transferir…** mostra quem vai e o que acontece com os itens, e pede a confirmação. **É só de ida**, como era no aparelho; entre as gerações 1 e 2 dá para voltar.
 

@@ -274,6 +274,7 @@ struct N3DS {
   struct Nex *nex;               /* o servidor de jogos (nex.c) */
   char gts_path[600];            /* o depósito do GTS (gts.h); vazio = só em memória */
   struct NexGame *nexgame;       /* o que os métodos guardam (nexgame.c) */
+  struct NexP2p *nexp2p;         /* a tradução da conversa direta entre os jogos (nexp2p.c) */
   struct Cec *cec;               /* o StreetPass (cecd.c) */
   struct Cam *cam;               /* as câmeras (cam.c) */
   N3dsIdent ident;

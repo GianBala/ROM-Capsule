@@ -28,6 +28,10 @@ bool nex_headers(const N3DS *n);
 uint32_t rd_begin(const N3DS *n, Rd *r); void rd_end(Rd *r, uint32_t end); /* devolve onde a estrutura acaba (0 = sem cabeçalho); rd_end pula o que não foi lido */
 uint32_t wr_begin(const N3DS *n, Wr *w, uint32_t rev); void wr_end(Wr *w, uint32_t at);
 uint32_t nex_random(N3DS *n);
+bool nexgame_translate(N3DS *n, int seat, uint8_t key[32], bool *known); /* este jogo e o do outro lugar falam em formatos diferentes? known: já dá para saber (estão numa sala); key: a chave dela */
+void nexp2p_send(N3DS *n, int seat, uint16_t from, uint16_t to, uint8_t *d, uint32_t len); /* um datagrama que sai para outra janela; muda no lugar, se for o caso (nexp2p.c) */
+void nexp2p_heard(N3DS *n, int seat, uint16_t from, uint16_t to, const uint8_t *d, uint32_t len);  /* um que chega de outra janela */
+void nexp2p_free(N3DS *n);
 void nexgame_free(N3DS *n);
 void nexgame_leave(N3DS *n);                                  /* o jogo saiu do servidor */
 void nexgame_tick(N3DS *n);

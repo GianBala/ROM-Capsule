@@ -527,6 +527,91 @@ static Seen find(Con *c, uint32_t mode, const char *attr, uint32_t mine, uint32_
   return s;
 }
 static uint32_t by_id(Con *c, uint32_t proto, uint32_t method, uint32_t id) { Wr w = args(); wr32(&w, id); wr_str(&w, ""); wr16(&w, 0); rmc(c, proto, method, &w); return c->err; }
+/* ---------- a conversa direta entre X/Y (aberta) e Omega Ruby/Alpha Sapphire (cifrada) ---------- */
+enum { DIRECT = 0x11, SESS_X = 0x8E, SESS_O = 0x46 };
+static uint32_t direct(uint8_t *d, uint32_t tf, uint8_t sess, uint8_t sub, uint16_t seq, const char *opt, uint32_t on, const void *pay, uint32_t pn, const uint8_t conn[16], const uint8_t key[32]) {
+  uint8_t b[2000]; uint32_t at = 0;
+  uint8_t h[14] = {0xEA, 0xD0, 1, (uint8_t)on, (uint8_t)pn, (uint8_t)(pn >> 8), DIRECT, DIRECT, (uint8_t)tf, (uint8_t)(tf >> 8), sess, sub, (uint8_t)seq, (uint8_t)(seq >> 8)};
+  memcpy(d, h, 14); memcpy(d + 30, opt, on); memcpy(d + 30 + on, pay, pn);
+  memcpy(b, h + 6, 8); memset(b + 8, 0, 4); at = 12;
+  if (conn) { memcpy(b + at, conn, 16); at += 16; }
+  memcpy(b + at, d + 30, on + pn); at += on + pn; memcpy(b + at, key, 32); at += 32;
+  md5(b, at, d + 14);
+  return 30 + on + pn;
+}
+static void one_shot(const uint8_t key[32], uint16_t seq, uint8_t sess, uint8_t *d, uint32_t n) { /* a chave de um pacote sem garantia */
+  static const uint8_t SALT[2][8] = {{0x18, 0xD8, 0x23, 0x34, 0x37, 0xE4, 0xE3, 0xFE}, {0x23, 0x3E, 0x60, 0x01, 0x23, 0xCD, 0xAB, 0x80}};
+  uint8_t b[40], k[32]; Rc4 r;
+  memcpy(b, key, 32); memcpy(b + 32, SALT[0], 8); md5(b, 40, k); memcpy(b + 32, SALT[1], 8); md5(b, 40, k + 16);
+  k[0] = (uint8_t)(k[0] + seq); k[1] = (uint8_t)(k[1] + (seq >> 8)); k[31] = (uint8_t)(k[31] + sess);
+  rc4_init(&r, k, 32); rc4_run(&r, d, n);
+}
+static uint32_t cross(Con **c, int from, const uint32_t *fd, const uint8_t *d, uint32_t n) { /* manda de uma janela à outra; devolve quanto chegou, em OUT */
+  uint16_t port = sk_port(c[!from], fd[!from]);
+  sk_send(c[from], fd[from], SOC_IP(10, 0, 1, !from + 1), port, d, n);
+  for (int i = 0; i < 4; i++) run(c[!from], 20);
+  int32_t k = sk_recv(c[!from], fd[!from], SOC_DGRAM_MAX, 4);
+  return k < 0 ? 0 : (uint32_t)k;
+}
+static void test_direct(void) {
+  static const uint64_t X = 0x0004000000055D00, Y = 0x0004000000055E00, O = 0x000400000011C400;
+  static const char TEXT[] = "mensagem com garantia", OPT[] = {2, 1, 0};
+  for (int pair = 0; pair < 3; pair++) { /* X e Omega Ruby; X e Y; dois iguais do outro lado */
+    new_tag();
+    Con *c[2] = {con_new("d/1", true), con_new("d/2", true)};
+    c[0]->n->ncch.title_id = pair == 2 ? O : X; c[1]->n->ncch.title_id = pair == 1 ? Y : O;
+    meet(c, 2);
+    for (int i = 0; i < 2; i++) CHECK(login(c[i], false), "entra");
+    uint32_t fd[2]; for (int i = 0; i < 2; i++) { fd[i] = sk_open(c[i]); sk_bind(c[i], fd[i], 0); }
+    uint8_t d[1400], sig[2][16], want[1400], key[32], opt[18] = {1, 16}; uint32_t n, len = sizeof TEXT;
+    bool change = pair == 0;
+    for (int i = 0; i < 2; i++) for (int j = 0; j < 16; j++) sig[i][j] = (uint8_t)(rnd() | 1);
+    const uint8_t *in[2] = {c[0]->mem + (OUT - MEM), c[1]->mem + (OUT - MEM)};
+    memset(key, 0x5A, 32);
+    n = direct(d, 0xE2, SESS_X, 0, 1, OPT, 3, TEXT, len, sig[1], key);
+    CHECK(cross(c, 0, fd, d, n) == n && !memcmp(in[1], d, n), "fora de uma sala, nada muda");
+    Seen a = find(c[0], 7, "", 5, 2, 0), b = find(c[1], 7, "5", 5, 2, 0); CHECK(a.id && a.id == b.id, "na mesma sala"); memcpy(key, a.key, 32);
+    /* as assinaturas das conexões: a de cada um vai no SYN ou no CONNECT que ele manda */
+    for (int i = 0; i < 2; i++) { memcpy(opt + 2, sig[i], 16); n = direct(d, i ? 0xE1 : 0x90, i ? SESS_O : 0, 0, 0, (char *)opt, 18, "", 0, NULL, key); CHECK(cross(c, i, fd, d, n) == n && !memcmp(in[!i], d, n), "a apresentação passa como está"); }
+    Rc4 st; uint8_t k[32]; memcpy(k, key, 32); k[16] = (uint8_t)(k[16] + SESS_X); rc4_init(&st, k, 32);
+    uint8_t first[1400]; uint32_t first_n = 0;
+    for (uint16_t q = 1; q <= 40; q++) { /* de X para o outro: um fluxo só */
+      uint8_t t[sizeof TEXT]; memcpy(t, TEXT, len); t[0] = (uint8_t)q;
+      n = direct(d, 0xE2, SESS_X, 0, q, OPT, 3, t, len, sig[1], key);
+      if (change) rc4_run(&st, t, len);
+      direct(want, 0xE2, SESS_X, 0, q, OPT, 3, t, len, sig[1], key);
+      if (q == 39) { memcpy(first, d, n); first_n = n; }
+      if (cross(c, 0, fd, d, n) != n || memcmp(in[1], want, n)) { CHECK(false, "par %d, mensagem %u", pair, q); break; }
+      if (q == 39) memcpy(first + 700, want, n);
+    }
+    CHECK(cross(c, 0, fd, first, first_n) == first_n && !memcmp(in[1], first + 700, first_n), "a repetida sai igual à primeira vez");
+    /* do outro para X: cifrado na ida, aberto na chegada; e dois pacotes no mesmo datagrama */
+    memcpy(k, key, 32); k[16] = (uint8_t)(k[16] + SESS_O); rc4_init(&st, k, 32);
+    uint8_t t[sizeof TEXT], u[42]; memcpy(t, TEXT, len); memset(u, 7, 42); if (pair != 1) { one_shot(key, 0x2B41, SESS_O, u, 42); rc4_run(&st, t, len); }
+    n = direct(d, 0x82, SESS_O, 0, 0x2B41, OPT, 3, u, 42, sig[0], key); n += direct(d + n, 0xE2, SESS_O, 0, 3, OPT, 3, t, len, sig[0], key);
+    if (change) { uint8_t v[42]; memset(v, 7, 42); uint32_t m = direct(want, 0x82, SESS_O, 0, 0x2B41, OPT, 3, v, 42, sig[0], key); direct(want + m, 0xE2, SESS_O, 0, 3, OPT, 3, TEXT, len, sig[0], key); } else memcpy(want, d, n);
+    CHECK(cross(c, 1, fd, d, n) == n && !memcmp(in[0], want, n), "par %d: dois pacotes num datagrama", pair);
+    /* o segundo canal começa de outra chave */
+    memcpy(k, key, 32); for (int i = 0; i < 16; i++) k[i] = (uint8_t)(k[i] + 17 - i); k[16] = (uint8_t)(k[16] + SESS_X); rc4_init(&st, k, 32);
+    memcpy(t, TEXT, len); n = direct(d, 0xE2, SESS_X, 1, 1, OPT, 3, t, len, sig[1], key); if (change) rc4_run(&st, t, len); direct(want, 0xE2, SESS_X, 1, 1, OPT, 3, t, len, sig[1], key);
+    CHECK(cross(c, 0, fd, d, n) == n && !memcmp(in[1], want, n), "o segundo canal");
+    static const uint16_t SAME[] = {0xC4, 0x94, 0x2082, 0x92, 0xE2}; /* ping, confirmações e mensagem vazia */
+    for (int i = 0; i < 5; i++) { n = direct(d, SAME[i], SESS_X, 0, 7, OPT, 3, "\1\2\3\4", i == 2 ? 4 : 0, sig[1], key); CHECK(cross(c, 0, fd, d, n) == n && !memcmp(in[1], d, n), "%X não muda", SAME[i]); }
+    /* depois de um silêncio, a conversa é outra: a chave é a da sala de agora e o fluxo recomeça */
+    by_id(c[0], 50, 1, a.id); by_id(c[1], 50, 1, a.id);
+    a = find(c[0], 7, "", 6, 2, 0); b = find(c[1], 7, "6", 6, 2, 0); CHECK(a.id == b.id && memcmp(a.key, key, 32), "outra sala, outra chave");
+    c[0]->n->frames += 2000; memcpy(key, a.key, 32); memcpy(k, key, 32); k[16] = (uint8_t)(k[16] + SESS_X); rc4_init(&st, k, 32);
+    memcpy(t, TEXT, len); n = direct(d, 0xE2, SESS_X, 0, 1, OPT, 3, t, len, sig[1], key); if (change) rc4_run(&st, t, len); direct(want, 0xE2, SESS_X, 0, 1, OPT, 3, t, len, sig[1], key);
+    CHECK(cross(c, 0, fd, d, n) == n && !memcmp(in[1], want, n), "par %d: a conversa seguinte", pair);
+    for (int it = 0; it < 4000; it++) { /* pacotes tortos: nada de ler fora, e o tamanho nunca muda */
+      n = rnd() % 400; for (uint32_t j = 0; j < n; j++) d[j] = (uint8_t)rnd();
+      if (n > 14 && rnd() % 8) { d[0] = 0xEA; d[1] = 0xD0; d[2] = 1; d[3] = (uint8_t)(rnd() % 40); uint32_t p = rnd() % 300; d[4] = (uint8_t)p; d[5] = (uint8_t)(p >> 8); d[8] = (uint8_t)(rnd() % 3 | (rnd() & 0xF0)); d[9] = 0; d[11] = (uint8_t)(rnd() % 3); if (n > 32) { d[30] = 1; d[31] = 16; } }
+      if (n && cross(c, it & 1, fd, d, n) != n) { CHECK(false, "o tamanho mudou"); break; }
+    }
+    con_free(c[0]); con_free(c[1]);
+  }
+}
+
 /* ---------- o encontro rápido da Festival Plaza ---------- */
 static uint32_t browse(Con *c, const char *attr, uint32_t skip_, uint32_t most, Seen *s) { /* BrowseMatchmakeSession: quantas vieram, e a primeira */
   Wr w = args();
@@ -929,7 +1014,7 @@ int main(void) {
   test_soc();
   test_login();
   test_presence(false); test_presence(true);
-  test_rooms(false); test_rooms(true); test_quick();
+  test_rooms(false); test_rooms(true); test_quick(); test_direct();
   test_gts(false, path); test_gts(true, path); test_gts_full();
   CHECK(!g_bad, "nenhum pacote do servidor veio errado");
   test_http();

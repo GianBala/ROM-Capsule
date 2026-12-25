@@ -27,6 +27,7 @@ enum { ROOM_OWNER_MOVES = 0x10, ROOM_VERBOSE = 0x200 }; /* a sala sobrevive ao d
 
 typedef struct {
   uint32_t session, pid;       /* a janela (air_my_session) e a conta; session 0 = lugar vazio */
+  bool open_talk;              /* fala aberto com os outros jogos (X e Y; ver nexp2p.c) */
   bool shown;                  /* já se apresentou (CreateMySubscriptionData) */
   uint32_t sub_len;
   uint8_t sub[SUB_MAX];        /* a ficha que os outros veem */
@@ -108,6 +109,7 @@ static void room_leave(N3DS *n, World *w, Room *m, int s, uint32_t type) {
 static void news(N3DS *n, const World *w, uint32_t type, uint32_t pid) {
   for (int s = 0; s < AIR_SEATS; s++) if (w->who[s].session && w->who[s].shown && w->who[s].pid != pid) notice(n, s, type, 0, pid);
 }
+static bool open_talk(const N3DS *n) { return n->ncch.title_id == 0x0004000000055D00 || n->ncch.title_id == 0x0004000000055E00; }
 static World *enter(N3DS *n) {
   Air *a = n3ds_air(n);
   struct NexGame *g = get(n);
@@ -127,7 +129,7 @@ static World *enter(N3DS *n) {
     if (pid) news(n, w, EV_GONE, pid);
   }
   Who *me = &w->who[seat(n)];
-  me->session = mine; me->pid = n->ident.principal;
+  me->session = mine; me->pid = n->ident.principal; me->open_talk = open_talk(n);
   memcpy(me->url, g->url, sizeof me->url);
   return w;
 }
@@ -144,6 +146,18 @@ void nexgame_leave(N3DS *n) {
 }
 void nexgame_station(N3DS *n, const char *url) { struct NexGame *g = get(n); if (g) snprintf(g->url, sizeof g->url, "%s", url); }
 void nexgame_free(N3DS *n) { if (!n->nexgame) return; free(n->nexgame->alone); free(n->nexgame->store); free(n->nexgame); n->nexgame = NULL; }
+
+bool nexgame_translate(N3DS *n, int seat_, uint8_t key[32], bool *known) {
+  World *w = enter(n);
+  const Room *m = NULL;
+  if (!w) return false;
+  int me = seat(n);
+  for (int i = 0; i < ROOMS; i++) if (w->room[i].id && w->room[i].in[me] && w->room[i].in[seat_] && (!m || w->room[i].id > m->id)) m = &w->room[i];
+  bool differ = m && w->who[me].open_talk != w->who[seat_].open_talk;
+  if (m) { memcpy(key, m->key, KEY); *known = true; }
+  leave(n);
+  return differ;
+}
 
 /* ---------- presença ---------- */
 /* a ficha herda de Data, que não tem campos: com cabeçalhos, o dela vem depois de um vazio */

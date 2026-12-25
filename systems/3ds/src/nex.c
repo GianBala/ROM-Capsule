@@ -426,6 +426,7 @@ void nex_tick(N3DS *n) { nexgame_tick(n); }
 
 void nex_free(N3DS *n) {
   nexgame_free(n);
+  nexp2p_free(n);
   if (!n->nex) return;
   for (int i = 0; i < CONNS; i++) drop(&n->nex->c[i]);
   free(n->nex);

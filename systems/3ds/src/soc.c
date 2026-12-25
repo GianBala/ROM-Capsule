@@ -75,6 +75,7 @@ void soc_message(N3DS *n, int from, uint32_t type, const uint8_t *d, uint32_t le
   if (type == SOC_MSG_NEX) { nexgame_message(n, from, d, len); return; }
   if (type != M_UDP || len < sizeof h) return;
   memcpy(&h, d, sizeof h);
+  nexp2p_heard(n, from, h.from, h.to, d + sizeof h, len - (uint32_t)sizeof h);
   bool heard = soc_deliver(n, h.to, h.ip, h.from, d + sizeof h, len - (uint32_t)sizeof h);
   if (TRACE(n)) fprintf(stderr, "[soc] %u chegam %u bytes de %u.%u.%u.%u:%u em :%u%s\n", (unsigned)n->frames, len - (uint32_t)sizeof h, h.ip >> 24, h.ip >> 16 & 255, h.ip >> 8 & 255, h.ip & 255, h.from, h.to, heard ? "" : " (ninguém ouve)");
 }
@@ -111,6 +112,7 @@ static int32_t send_to(N3DS *n, Sock *s, uint32_t ip, uint16_t port, uint32_t va
   else if ((ip & 0xFFFFFF00u) == SOC_IP(10, 0, 1, 0) && (ip & 255) >= 1 && (ip & 255) <= AIR_SEATS && n3ds_air(n)) {
     UdpHead h = {me, s->port, port};
     memcpy(b, &h, sizeof h);
+    nexp2p_send(n, (int)(ip & 255) - 1, s->port, port, b + sizeof h, len);
     air_send(n3ds_air(n), (int)(ip & 255) - 1, M_UDP, b, (uint32_t)sizeof h + len);
   }
   return (int32_t)len; /* UDP: quem envia não fica sabendo se chegou */

@@ -15,6 +15,7 @@ void n3ds_net_close(N3DS *n);
 Air *n3ds_air(N3DS *n);                                           /* NULL = desligada */
 int n3ds_net_peers(N3DS *n);                                      /* quantas janelas estão na mesma rede que esta agora (0 = fora de uma rede) */
 bool n3ds_net_wait(N3DS *n, bool paused_too);                     /* esta janela está adiantada em relação a uma da mesma rede (paused_too: também conta a que está no menu): não roda o próximo quadro ainda */
+bool n3ds_net_near(N3DS *n, bool restart); /* sem janela: esta está adiantada em relação a um vizinho que está andando; restart = passa a contar daqui */
 void n3ds_net_paused(N3DS *n, bool paused);
 
 void uds_request(Cpu *c, KObj *s, uint32_t *cmd);

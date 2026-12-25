@@ -10,7 +10,6 @@ D="games/Pokemon-$GAME"
 . "$D/game.conf"
 GAME_NAME="$NAME"
 PERFIL2="Abrir perfil 2 (outro save, para trocar com este jogo)"
-[ "$SYSTEM" != 3ds ] || PERFIL2="Abrir perfil 2 (outro save)" # o 3DS não conecta janelas
 GAME_ID=$ID           # ID da janela (StartupWMClass), nome do .desktop e do ícone
 GAME_DIR=$DIR         # pasta de dados do usuário: ~/.local/share/$GAME_DIR
 OUT="$D/dist/$APPIMAGE"

@@ -57,6 +57,7 @@ struct Uds {
   int host_seat;
   Bind bind[BINDS];
   uint64_t base_me, base_peer[AIR_SEATS]; bool base_ok[AIR_SEATS]; /* o tempo de cada um quando entraram na mesma rede: daí em diante andam juntos */
+  uint64_t near_me, near_peer[AIR_SEATS]; bool near_ok[AIR_SEATS]; /* o mesmo para os vizinhos de fora da rede, no modo sem janela (n3ds_net_near) */
   /* a resposta que ainda vai ser dada: a thread dorme até lá */
   struct { int kind; Thread *t; uint64_t at; uint32_t cmd[80]; uint8_t join; } wait[4];
   uint32_t lost;
@@ -325,7 +326,7 @@ static void finish(N3DS *n, int w, uint32_t res) {
     if (res != RES_OK) { net_clear(u); u->status = ST_OFF; u->why = WHY_NONE; signal_ev(n, u->status_ev); }
     reply(cmd, id, 1, 0, res);
   }
-  if (n->trace_services) fprintf(stderr, "[uds] comando %04X respondido: %08X\n", id, res);
+  if (n->trace_services || n->trace_net) fprintf(stderr, "[uds] comando %04X respondido: %08X\n", id, res);
   if (!t->used || t->state != TS_SLEEP) return;
   sys_write(n, t->tls_va + 0x80, cmd, 16);
   kernel_wake(n, t);
@@ -388,6 +389,13 @@ static uint32_t beacon_frame(const Beacon *b, uint8_t *o) {
 }
 
 /* RecvBeaconBroadcastData e ScanOnConnection: as redes deste jogo que estão no ar */
+static void trace_net(const N3DS *n, const char *what, const uint8_t *f) { /* a rede e os dados que o jogo anuncia nela */
+  if (!n->trace_services && !n->trace_net) return;
+  fprintf(stderr, "[uds] %s %02X%02X de %u/%u atributos %02X%02X:", what, f[4], f[5], f[0x1C], f[0x1D], f[0x16], f[0x17]);
+  for (int i = 0; i < f[0x3F] && i < APPDATA_MAX; i++) fprintf(stderr, "%s%02X", i % 4 ? "" : " ", f[0x40 + i]);
+  fputc('\n', stderr);
+}
+
 static uint32_t scan_write(N3DS *n, const uint32_t *cmd, bool on_connection) {
   Uds *u = n->uds;
   uint32_t size = cmd[1], comm = cmd[15], id8 = cmd[16] & 0xFF, out = on_connection ? cmd[18] : cmd[20], at = 12, count = 0;
@@ -407,10 +415,11 @@ static uint32_t scan_write(N3DS *n, const uint32_t *cmd, bool on_connection) {
     if (at + k > size) break;
     sys_write(n, out + at, o, k);
     at += k; count++;
+    trace_net(n, "achada", f);
   }
   uint32_t h[3] = {size, at, count};
   if (size >= 12) sys_write(n, out, h, 12);
-  if (n->trace_services) fprintf(stderr, "[uds] procura %08X/%u: %u rede(s)\n", comm, id8, count);
+  if (n->trace_services || n->trace_net) fprintf(stderr, "[uds] procura %08X/%u: %u rede(s)\n", comm, id8, count);
   return count;
 }
 
@@ -715,5 +724,18 @@ bool n3ds_net_wait(N3DS *n, bool paused_too) {
     if ((int64_t)(mine - his) > (int64_t)LEAD_FRAMES * FRAME_CYCLES) return true;
   }
   return false;
+}
+/* sem janela nada segura o tempo real, e vizinhos de fora da mesma rede (que só se veem pelos anúncios) se afastariam: esta espera os mantém a menos de meio segundo */
+bool n3ds_net_near(N3DS *n, bool restart) {
+  Uds *u = n->uds;
+  bool ahead = false;
+  if (!u || !u->air) return false;
+  if (restart) { memset(u->near_ok, 0, sizeof u->near_ok); u->near_me = n->now; }
+  for (int s = 0; s < AIR_SEATS; s++) {
+    if (!air_present(u->air, s) || air_paused(u->air, s)) continue;
+    if (!u->near_ok[s]) { u->near_ok[s] = true; u->near_peer[s] = air_now(u->air, s) - (n->now - u->near_me); }
+    ahead |= (int64_t)((n->now - u->near_me) - (air_now(u->air, s) - u->near_peer[s])) > (int64_t)30 * FRAME_CYCLES;
+  }
+  return ahead;
 }
 void n3ds_net_paused(N3DS *n, bool paused) { if (n->uds) air_set_paused(n->uds->air, paused); }

@@ -206,17 +206,38 @@ int main(void) {
     CHECK(mono, "a conversão é monotônica e fica em 0..319");
   }
 
+  puts("== --grupo I/N");
+  {
+    int gi = 7, gn = 7;
+    CHECK(parse_group_arg("1/2", &gi, &gn) && gi == 0 && gn == 2 && parse_group_arg("4/4", &gi, &gn) && gi == 3 && gn == 4, "a janela conta de 1 a N, e aqui de 0");
+    CHECK(!parse_group_arg("0/2", &gi, &gn) && !parse_group_arg("3/2", &gi, &gn) && !parse_group_arg("1/1", &gi, &gn) && !parse_group_arg("1/5", &gi, &gn) && !parse_group_arg("2", &gi, &gn) && !parse_group_arg("1/2x", &gi, &gn) && gi == 3 && gn == 4, "o que não vale não muda nada");
+  }
+
   puts("== caneta (mouse) do 3DS");
   {
     ScreenRects r = layout_compute(LAYOUT_VERTICAL, SCALE_INTEGER, false, 800, 960);
-    Pen pen = {false, 0, 0};
+    Pen pen = {false, false, 0, 0};
     SDL_Event e = mmove(300, 500);
     pen_event(&pen, &e, &r.bot, 1, 1);
     CHECK(!pen.down, "mover o mouse sem apertar não toca");
     e = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 200, 100); pen_event(&pen, &e, &r.bot, 1, 1);
     CHECK(!pen.down, "apertar sobre a tela de cima não toca");
     e = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_RIGHT, 400, 720); pen_event(&pen, &e, &r.bot, 1, 1);
-    CHECK(!pen.down, "só o botão esquerdo é a caneta");
+    CHECK(pen.down && pen.held && pen.x == 160 && pen.y == 120, "o botão direito prende a caneta no lugar");
+    e = mmove(500, 820); pen_event(&pen, &e, &r.bot, 1, 1);
+    e = mbtn(SDL_MOUSEBUTTONUP, SDL_BUTTON_RIGHT, 500, 820); pen_event(&pen, &e, &r.bot, 1, 1);
+    e = mbtn(SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 500, 820); pen_event(&pen, &e, &r.bot, 1, 1);
+    CHECK(pen.down && pen.x == 160 && pen.y == 120, "presa, não acompanha o mouse nem solta com ele");
+    e = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_RIGHT, 200, 100); pen_event(&pen, &e, &r.bot, 1, 1);
+    CHECK(pen.down && pen.held, "clicar fora da tela de toque não a solta");
+    e = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_RIGHT, 410, 730); pen_event(&pen, &e, &r.bot, 1, 1);
+    CHECK(!pen.down && !pen.held, "outro clique do direito a solta");
+    e = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_MIDDLE, 400, 720); pen_event(&pen, &e, &r.bot, 1, 1);
+    CHECK(!pen.down, "os outros botões não são a caneta");
+    e = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_RIGHT, 410, 730); pen_event(&pen, &e, &r.bot, 1, 1);
+    e = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 420, 740); pen_event(&pen, &e, &r.bot, 1, 1);
+    e = mbtn(SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 420, 740); pen_event(&pen, &e, &r.bot, 1, 1);
+    CHECK(!pen.down && !pen.held, "o esquerdo toma a caneta presa de volta e a solta");
     e = mbtn(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 400, 720); pen_event(&pen, &e, &r.bot, 1, 1);
     CHECK(pen.down && pen.x == 160 && pen.y == 120, "esquerdo apertado no meio da tela de baixo: toque em (160,120)");
     e = mmove(500, 720 + 100); pen_event(&pen, &e, &r.bot, 1, 1);

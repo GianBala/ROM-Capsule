@@ -546,7 +546,8 @@ void run_logic(const std::string &root) {
     std::vector<std::string> a3;
     std::string e3;
     CHECK(app.play_args(x, 2, false, a3, e3) && a3 == std::vector<std::string>({"--perfil", "2"}), "Jogar o X só passa o perfil");
-    CHECK(!app.supports_gba_slot(gx3) && !app.supports_group(gx3), "o 3DS não tem cartucho de GBA nem conexão entre janelas");
+    CHECK(!app.supports_gba_slot(gx3) && app.supports_group(gx3), "o 3DS não tem cartucho de GBA, mas joga em grupo");
+    CHECK(app.play_args(x, 2, false, a3, e3, true) && a3 == std::vector<std::string>({"--perfil", "2", "--link"}), "no grupo, com o sem fio local ligado");
   }
 
   // as ROMs: boa (reconhecida), de outro jogo, truncada, compactada, lixo

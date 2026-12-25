@@ -284,6 +284,16 @@ static void test_uds(void) {
   c[1].n->now += 6ull * FRAME_CYCLES; c[2].n->now += 6ull * FRAME_CYCLES; uds_tick(c[1].n); uds_tick(c[2].n);
   CHECK(!n3ds_net_wait(c[0].n, true), "alcançada, anda de novo");
   n3ds_net_paused(c[1].n, false); n3ds_net_paused(c[2].n, false);
+  /* o mesmo entre vizinhos de fora da rede, no modo sem janela: folga maior, contada de quando se pede */
+  CHECK(!n3ds_net_near(c[3].n, true), "a contagem começa agora");
+  c[3].n->now += 20ull * FRAME_CYCLES; uds_tick(c[3].n);
+  CHECK(!n3ds_net_near(c[3].n, false), "vinte quadros ainda cabem na folga");
+  c[3].n->now += 20ull * FRAME_CYCLES; uds_tick(c[3].n);
+  CHECK(n3ds_net_near(c[3].n, false) && !n3ds_net_near(c[0].n, true), "quarenta não; a atrasada não espera ninguém");
+  for (int k = 0; k < 3; k++) n3ds_net_paused(c[k].n, true);
+  CHECK(!n3ds_net_near(c[3].n, false), "parada não segura quem anda");
+  for (int k = 0; k < 3; k++) n3ds_net_paused(c[k].n, false);
+  CHECK(!n3ds_net_near(c[3].n, true), "e a contagem recomeça");
   /* um sai, outro é tirado, o anfitrião fecha */
   call(&c[1], 0xA0000);
   CHECK(status(&c[1]).status == 3 && pull(&c[1], 2, 0x5DC, &src) == -1, "saiu, e os canais fecharam");

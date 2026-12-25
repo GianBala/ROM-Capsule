@@ -995,9 +995,9 @@ bool App::play_args(int gi, int profile, bool receive, std::vector<std::string> 
   return true;
 }
 
-// ---------------------------------------------------------------- DS: jogar em grupo (2 a 4 janelas)
+// ---------------------------------------------------------------- DS e 3DS: jogar em grupo (2 a 4 janelas da mesma geração)
 
-bool App::supports_group(const Game &g) const { return !g.g->soon && !strcmp(g.g->system, "nds") && (g.gen == 4 || g.gen == 5); }
+bool App::supports_group(const Game &g) const { return !g.g->soon && ((!strcmp(g.g->system, "nds") && (g.gen == 4 || g.gen == 5)) || (!strcmp(g.g->system, "3ds") && (g.gen == 6 || g.gen == 7))); }
 
 std::vector<int> App::group_choices(const Game &g) const {
   std::vector<int> v;

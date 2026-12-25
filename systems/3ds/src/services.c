@@ -1008,6 +1008,10 @@ void service_request(Cpu *c, KObj *session, uint32_t *cmd) {
     fprintf(stderr, "[%s] cmd %04X (%u normais, %u de tradução)", session->name, id, (cmd[0] >> 6) & 63, cmd[0] & 63);
     for (uint32_t i = 0; i < ((cmd[0] >> 6) & 63) + (cmd[0] & 63) && i < 12; i++) fprintf(stderr, " %08X", cmd[1 + i]);
     fprintf(stderr, "\n");
+  } else if (n->trace_net && session->service == SVC_UDS && id != 0x14 && id != 0x17 && id != 0x1F && id != 0x0B) {
+    fprintf(stderr, "[uds] %llu comando %04X", (unsigned long long)n->frames, id);
+    for (int i = 1; i < 6; i++) fprintf(stderr, " %08X", cmd[i]);
+    fputc('\n', stderr);
   }
   if (session->service != SVC_SRV) count_service(n, session->name);
   snprintf(n->creator, sizeof n->creator, "%.15s", session->name);

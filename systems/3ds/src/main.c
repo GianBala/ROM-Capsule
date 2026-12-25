@@ -34,6 +34,7 @@ static void delay_ms_sdl(unsigned ms) { SDL_Delay(ms); }
 static int g_link_cli = -1; /* -1 = segue o menu e o arquivo; 0 = --no-link; 1 = --link */
 static bool g_link_want;    /* o que o menu/arquivo pedem (vale quando g_link_cli = -1) */
 static const char *g_link_sock, *g_who;
+static int g_group_i, g_group_n; /* --grupo I/N: o lugar desta janela no grupo que o launcher abriu; 0 = janela solta */
 static bool g_remote;       /* PN_REMOTO: a janela parada à espera de comandos conta como pausada, e quem está andando não a espera */
 static bool g_windowed;     /* sem janela e sem --link nem --aparelho, o console é o padrão: as capturas de referência não mudam */
 static bool link_on(void) { return g_link_cli >= 0 ? g_link_cli == 1 : g_link_want; }
@@ -337,6 +338,7 @@ static void remote_frame(N3DS *n, uint32_t keys, int cx, int cy, bool td, int tx
   int16_t fora[4096];
   n3ds_set_input(n, keys, (int16_t)cx, (int16_t)cy, td, tx, ty);
   link_hold(n, 20000);
+  for (int ms = 0; ms < 20000 && n3ds_net_near(n, false); ms++) { SDL_Delay(1); uds_tick(n); }
   n3ds_run_frame(n);
   wav_pull(n);
   while (n3ds_take_audio(n, fora, 2048) > 0) {}
@@ -349,7 +351,7 @@ static int remote_loop(N3DS *n, const char *dir) {
   for (bool quit = false; !quit && !n->exited;) {
     FILE *f = fopen(cmd, "r");
     if (!f) { n3ds_net_paused(n, true); uds_tick(n); SDL_Delay(5); continue; }
-    n3ds_net_paused(n, false);
+    n3ds_net_paused(n, false); n3ds_net_near(n, true);
     while (!quit && fgets(line, sizeof line, f)) {
       char a[400] = "", path[400] = "";
       int v[4] = {0, 0, 0, 0};
@@ -362,7 +364,7 @@ static int remote_loop(N3DS *n, const char *dir) {
         if (strcmp(path, "0")) { snprintf(wav_name, sizeof wav_name, "%s", path); wav_path = wav_name; wav_n = 0; if (!wav_buf) wav_buf = malloc((size_t)WAV_MAX * 4); }
         else { wav_write(); free(wav_buf); wav_buf = NULL; }
       }
-      else if (sscanf(line, "g %d", &v[0]) == 1) n->trace_services = v[0] != 0;
+      else if (sscanf(line, "g %d", &v[0]) == 1) { n->trace_services = v[0] == 1; n->trace_net = v[0] == 2; } /* 2 = só a rede local */
       else if (sscanf(line, "r %d", &v[0]) == 1) for (int i = 0; i < v[0]; i++) remote_frame(n, 0, 0, 0, false, 0, 0);
       else if (sscanf(line, "b %399s %d %d", a, &v[0], &v[1]) >= 2) {
         uint32_t k = 0;
@@ -463,15 +465,19 @@ static int headless(N3DS *n, int frames, Press *p, int np, Touch *t, int nt, Sho
 }
 
 /* O toque é o botão esquerdo do mouse sobre a tela de baixo; enquanto apertado, acompanha o mouse (preso à borda se ele sair da tela). */
-typedef struct { bool down; int x, y; } Pen;
+/* O botão direito prende a caneta onde ela tocou, e outro clique a solta: o Quick Link da geração 7 pede o toque nas duas janelas ao mesmo tempo, e há um mouse só. */
+typedef struct { bool down, held; int x, y; } Pen;
 
 static void pen_event(Pen *p, const SDL_Event *e, const Rect *bot, double sx, double sy) {
-  if (e->type == SDL_MOUSEBUTTONDOWN && e->button.button == SDL_BUTTON_LEFT) {
+  if (e->type == SDL_MOUSEBUTTONDOWN && (e->button.button == SDL_BUTTON_LEFT || e->button.button == SDL_BUTTON_RIGHT)) {
     int x, y;
-    if (layout_touch(bot, (int)(e->button.x * sx), (int)(e->button.y * sy), false, &x, &y)) { p->down = true; p->x = x; p->y = y; }
-  } else if (e->type == SDL_MOUSEMOTION && p->down) {
+    bool right = e->button.button == SDL_BUTTON_RIGHT;
+    if (!layout_touch(bot, (int)(e->button.x * sx), (int)(e->button.y * sy), false, &x, &y)) return;
+    if (right && p->held) { p->down = p->held = false; return; }
+    p->down = true; p->held = right; p->x = x; p->y = y;
+  } else if (e->type == SDL_MOUSEMOTION && p->down && !p->held) {
     layout_touch(bot, (int)(e->motion.x * sx), (int)(e->motion.y * sy), true, &p->x, &p->y);
-  } else if (e->type == SDL_MOUSEBUTTONUP && e->button.button == SDL_BUTTON_LEFT) {
+  } else if (e->type == SDL_MOUSEBUTTONUP && e->button.button == SDL_BUTTON_LEFT && !p->held) {
     p->down = false;
   }
 }
@@ -627,13 +633,14 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
   if (scale <= 0) scale = auto_scale(cfg.layout, cfg.swap);
   int lw, lh;
   layout_logical(cfg.layout, cfg.swap, &lw, &lh);
-  SDL_Window *win = SDL_CreateWindow(window_title(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, lw * scale, lh * scale, SDL_WINDOW_RESIZABLE);
+  SDL_Window *win = SDL_CreateWindow(window_title(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, lw * scale, lh * scale, SDL_WINDOW_RESIZABLE | (g_group_n ? SDL_WINDOW_HIDDEN : 0)); /* no grupo, oculta até estar no lugar */
   if (win) {
     int mw, mh;
     layout_min_window(cfg.layout, cfg.swap, &mw, &mh);
     SDL_SetWindowMinimumSize(win, mw, mh);
     SDL_Surface *ic = SDL_CreateRGBSurfaceWithFormatFrom((void *)ICON_RGBA, 64, 64, 32, 64 * 4, SDL_PIXELFORMAT_RGBA32);
     if (ic) { SDL_SetWindowIcon(win, ic); SDL_FreeSurface(ic); }
+    if (g_group_n) { group_place(win, &cfg, g_group_i, g_group_n); SDL_ShowWindow(win); }
   }
   SDL_Renderer *ren = win ? view_create_renderer(win) : NULL;
   if (!ren) { fprintf(stderr, "SDL window/renderer: %s\n", SDL_GetError()); return 1; }
@@ -662,7 +669,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
 
   bool running = true, in_menu = false, turbo_on = false, turbo_was_down = false, kb_turbo = false;
   Buttons kb = 0, blocked = 0;
-  Pen pen = {false, 0, 0};
+  Pen pen = {false, false, 0, 0};
   int last_layout = cfg.layout;
   bool last_swap = cfg.swap;
   Pace pace;
@@ -679,7 +686,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
     SDL_GetRendererOutputSize(ren, &ww, &wh);
     SDL_GetWindowSize(win, &winw, &winh);
     pace_window(&pace, ww, wh);
-    ScreenRects rect = layout_compute(cfg.layout, cfg.scale, cfg.swap, ww, wh);
+    ScreenRects rect = layout_compute(cfg.layout, g_group_n ? SCALE_FILL : cfg.scale, cfg.swap, ww, wh);
     double px_x = winw ? (double)ww / winw : 1.0, px_y = winh ? (double)wh / winh : 1.0;
     menu_pointer_scale(&menu, px_x, px_y);
     if (log_touch) {
@@ -715,7 +722,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
           bool dummy;
           in_menu = false;
           n3ds_net_paused(n, false);
-          kb = 0; kb_turbo = false; turbo_on = false; turbo_was_down = false; pen.down = false;
+          kb = 0; kb_turbo = false; turbo_on = false; turbo_was_down = false; pen.down = pen.held = false;
           blocked = pad_poll(&cfg, &dummy);
           pace_reset(&pace);
         }
@@ -725,7 +732,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
         n3ds_net_paused(n, true);
         menu_open(&menu);
         n3ds_set_input(n, 0, 0, 0, false, 0, 0);
-        pen.down = false;
+        pen.down = pen.held = false;
         fsstore_save(n);
         if (dev) snd_clear(dev);
       } else if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) {
@@ -740,7 +747,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
       } else if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONUP) {
         pen_event(&pen, &e, &rect.bot, px_x, px_y);
       } else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
-        pen.down = false;
+        pen.down = pen.held; /* a caneta presa continua na tela enquanto se usa a outra janela */
       }
     }
     {
@@ -797,7 +804,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
     else if (!max_frames) nframes++;
     if (pace_present_due(&pace, spd)) { /* fora de 1x só apresenta o que o monitor mostraria (a rasterização do 3DS não pode pular: o jogo lê alvos de renderização) */
       SDL_GetRendererOutputSize(ren, &ww, &wh); /* a janela presa ao mouse pode ter mudado de tamanho depois da leitura de eventos (winpump.h) */
-      rect = layout_compute(cfg.layout, cfg.scale, cfg.swap, ww, wh);
+      rect = layout_compute(cfg.layout, g_group_n ? SCALE_FILL : cfg.scale, cfg.swap, ww, wh);
       hires_left(pace_left(&pace, spd));
       draw_screens(&view, tex, n, &cfg, &rect);
       if (spd != 1.0 && menu_ok) {
@@ -806,6 +813,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
         hud_draw(ren, &menu, hud, ww, wh);
       }
       link_overlay(win, ren, &menu, menu_ok, n, ww, wh, cfg.lang);
+      if (pen.held && menu_ok) hud_draw(ren, &menu, TR(cfg.lang, "Touch held (right-click to release)", "Toque preso (botão direito solta)"), ww, wh);
       hires_paced(spd == 1.0 ? (double)(SDL_GetPerformanceCounter() - frame_t) * 1000.0 / (double)SDL_GetPerformanceFrequency() : -1);
       SDL_RenderPresent(ren);
     }
@@ -848,12 +856,13 @@ static void usage(void) {
           "--hires N[s]: so com --headless: desenha tambem em N vezes a resolucao (s: com as bordas suavizadas) e grava cada --shot tambem em ARQUIVO.hr.ppm (para comparar).\n"
           "--link / --no-link: liga ou desliga a conexao com os outros jogos da mesma geracao (mandam mais que o menu); --link-sock NOME: outro ponto de encontro;\n"
           "                    --aparelho NOME: a identidade do console no lugar da do jogo e do perfil (testes).\n"
+          "--grupo I/N: esta e a janela I (1 a N) de um grupo de N janelas (2 a 4) lado a lado na tela (o launcher passa).\n"
           "--restart QUADRO: so com --headless: reinicia o jogo nesse quadro, como o item Reiniciar o jogo do menu (para testar).\n"
           "--rom-offset N --rom-size M: a imagem comeca no byte N do arquivo ROM e tem M bytes (o .exe do Windows passa o proprio arquivo, com a ROM no fim dele).\n"
           "--save-lento MS[:DEPOIS]: so para teste de queda de energia: segura cada gravacao do save MS milissegundos entre o arquivo temporario e a troca (so a partir da gravacao DEPOIS+1).\n"
           "--speed N|max: roda sempre na velocidade N (0.05 a 1000) ou o mais rapido possivel, so nesta sessao (para medir o turbo).\n"
           "Esc abre o menu (disposicao das telas, remapear teclas/botoes, turbo, volume). F11 = tela cheia.\n"
-          "A tela de baixo e a tela de toque: clique e arraste com o botao esquerdo do mouse.\n"
+          "A tela de baixo e a tela de toque: clique e arraste com o botao esquerdo do mouse. O direito prende o toque no lugar (para tocar em duas janelas ao mesmo tempo); outro clique o solta.\n"
           "padrao: setas, Z=A, X=B, S=X, A=Y, Q=L, W=R, Enter=Start, Backspace=Select, I/K/J/L = circulo analogico, Tab=turbo;\n"
           "        controle: d-pad, analogico esquerdo = circulo, botao da direita=A, de baixo=B, de cima=X, da esquerda=Y, LB/RB=L/R, gatilho direito=turbo\n");
 }
@@ -879,6 +888,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--threads")) threads_dump = true;
     else if (!strcmp(a, "--link")) g_link_cli = 1;
     else if (!strcmp(a, "--no-link")) g_link_cli = 0;
+    else if (!strcmp(a, "--grupo") && i + 1 < argc) { if (!parse_group_arg(argv[++i], &g_group_i, &g_group_n)) return 2; }
     else if (!strcmp(a, "--link-sock") && i + 1 < argc) g_link_sock = argv[++i];
     else if (!strcmp(a, "--aparelho") && i + 1 < argc) g_who = argv[++i];
     else if (!strcmp(a, "--hires") && i + 1 < argc) { char c = 0; if (sscanf(argv[++i], "%d%c", &hl_hires, &c) < 1 || hl_hires < 1 || hl_hires > 12) hl_hires = 1; hl_smooth = c == 's'; }
@@ -920,6 +930,7 @@ int main(int argc, char **argv) {
     else { usage(); return 2; }
   }
   if (!rom) { usage(); return 2; }
+  if (g_group_n && hl) { fprintf(stderr, "--grupo so vale com janela (sem --headless)\n"); return 2; }
   if (script_path && !hl) { fprintf(stderr, "--roteiro so vale com --headless\n"); return 2; }
   Script *script = NULL;
   if (script_path) {

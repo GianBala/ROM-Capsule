@@ -8,6 +8,7 @@
 #include <time.h>
 
 #include "game.h"
+#include "layout.h"
 #include "winpump.h"
 
 /* Máscara do aparelho de cada ação remapeável (ACT_TURBO, a última, não é um botão do aparelho). */
@@ -261,4 +262,40 @@ const char *default_config_path(char *buf, size_t n) {
 
 void pads_close(void) {
   for (int i = 0; i < MAX_PADS; i++) if (pads[i]) { SDL_GameControllerClose(pads[i]); pads[i] = NULL; }
+}
+
+/* --grupo I/N: põe esta janela no lugar dela na grade do grupo, na tela onde está o mouse (quem acabou de clicar em Jogar), dentro da área útil (sem a barra de tarefas): todas do mesmo tamanho, em simetria,
+ * inteiras, num tamanho intermediário (GROUP_WINDOW_PCT do maior que cabe, com folga em volta) e com a proporção exata do jogo (sem faixa preta: a imagem as preenche, mesmo que a escala das configurações seja a inteira). A conta é a de layout.c (group_cell e
+ * group_window, testadas sem janela); aqui só se medem as bordas da janela e a tela. Vale a disposição das telas das configurações; o tamanho vem da grade, então --scale não conta. */
+#ifdef _WIN32
+enum { GROUP_GAP = 0 };  /* o Windows já deixa cerca de 14 pixels invisíveis entre duas janelas coladas (as bordas de redimensionar) */
+#else
+enum { GROUP_GAP = 6 };
+#endif
+void group_place(SDL_Window *win, const Settings *cfg, int i, int n) {
+  int mx = 0, my = 0, disp = 0;
+  SDL_GetGlobalMouseState(&mx, &my);
+  for (int d = 0, nd = SDL_GetNumVideoDisplays(); d < nd; d++) {
+    SDL_Rect b;
+    if (SDL_GetDisplayBounds(d, &b) == 0 && mx >= b.x && mx < b.x + b.w && my >= b.y && my < b.y + b.h) { disp = d; break; }
+  }
+  SDL_Rect u;
+  if (SDL_GetDisplayUsableBounds(disp, &u) != 0 || u.w < 1 || u.h < 1) return;
+  int bt = 0, bl = 0, bb = 0, br = 0;
+  if (SDL_GetWindowBordersSize(win, &bt, &bl, &bb, &br) != 0) { bt = 31; bl = br = bb = 8; } /* o sistema não diz (Wayland, alguns X11): um palpite de borda comum, melhor que janelas sobrepostas */
+  int lw, lh, mw, mh;
+  layout_logical(cfg->layout, cfg->swap, &lw, &lh);
+  layout_min_window(cfg->layout, cfg->swap, &mw, &mh);
+  Rect cell = group_cell((Rect){u.x, u.y, u.w, u.h}, n, i, lw, lh, bl + br, bt + bb, GROUP_GAP);
+  Rect w = group_window(cell, lw, lh, bl, bt, br, bb, mw, mh, GROUP_WINDOW_PCT);
+  SDL_SetWindowSize(win, w.w, w.h);
+  SDL_SetWindowPosition(win, w.x, w.y);
+}
+
+bool parse_group_arg(const char *a, int *i, int *n) {
+  int gi = 0, gn = 0;
+  char extra;
+  if (sscanf(a, "%d/%d%c", &gi, &gn, &extra) != 2 || gn < 2 || gn > 4 || gi < 1 || gi > gn) { fprintf(stderr, "--grupo espera I/N: a janela I (1 a N) de um grupo de N janelas (2 a 4)\n"); return false; }
+  *i = gi - 1; *n = gn;
+  return true;
 }

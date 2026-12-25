@@ -287,6 +287,7 @@ struct N3DS {
   /* diagnóstico */
   char warn[512];
   bool trace_services;           /* imprime cada pedido de serviço (stderr) */
+  bool trace_net;                /* só os da rede local, sem os de dados, com o quadro */
   uint32_t last_unsupported_svc;
   char last_unsupported_service[24];
   uint32_t last_unsupported_cmd;

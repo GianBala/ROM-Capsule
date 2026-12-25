@@ -750,34 +750,6 @@ static unsigned wl_tlo[WL_TRACE_MAX]; /* campainhas perdidas no quadro */
 static unsigned long long wl_s0, wl_l0, wl_to0, wl_su0, wl_lo0;
 #define WL_NOW() SDL_GetPerformanceCounter()
 #endif
-/* --grupo I/N: põe esta janela no lugar dela na grade do grupo, na tela onde está o mouse (quem acabou de clicar em Jogar), dentro da área útil (sem a barra de tarefas): todas do mesmo tamanho, em simetria,
- * inteiras, num tamanho intermediário (GROUP_WINDOW_PCT do maior que cabe, com folga em volta) e com a proporção exata do jogo (sem faixa preta: a imagem as preenche, mesmo que a escala das configurações seja a inteira). A conta é a de layout.c (group_cell e
- * group_window, testadas sem janela); aqui só se medem as bordas da janela e a tela. Vale a disposição das telas das configurações; o tamanho vem da grade, então --scale não conta. */
-#ifdef _WIN32
-enum { GROUP_GAP = 0 };  /* o Windows já deixa cerca de 14 pixels invisíveis entre duas janelas coladas (as bordas de redimensionar) */
-#else
-enum { GROUP_GAP = 6 };
-#endif
-static void group_place(SDL_Window *win, const Settings *cfg) {
-  int mx = 0, my = 0, disp = 0;
-  SDL_GetGlobalMouseState(&mx, &my);
-  for (int d = 0, nd = SDL_GetNumVideoDisplays(); d < nd; d++) {
-    SDL_Rect b;
-    if (SDL_GetDisplayBounds(d, &b) == 0 && mx >= b.x && mx < b.x + b.w && my >= b.y && my < b.y + b.h) { disp = d; break; }
-  }
-  SDL_Rect u;
-  if (SDL_GetDisplayUsableBounds(disp, &u) != 0 || u.w < 1 || u.h < 1) return;
-  int bt = 0, bl = 0, bb = 0, br = 0;
-  if (SDL_GetWindowBordersSize(win, &bt, &bl, &bb, &br) != 0) { bt = 31; bl = br = bb = 8; } /* o sistema não diz (Wayland, alguns X11): um palpite de borda comum, melhor que janelas sobrepostas */
-  int lw, lh, mw, mh;
-  layout_logical(cfg->layout, cfg->swap, &lw, &lh);
-  layout_min_window(cfg->layout, cfg->swap, &mw, &mh);
-  Rect cell = group_cell((Rect){u.x, u.y, u.w, u.h}, g_group_n, g_group_i, lw, lh, bl + br, bt + bb, GROUP_GAP);
-  Rect w = group_window(cell, lw, lh, bl, bt, br, bb, mw, mh, GROUP_WINDOW_PCT);
-  SDL_SetWindowSize(win, w.w, w.h);
-  SDL_SetWindowPosition(win, w.x, w.y);
-}
-
 static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int max_frames, const char *config_arg) {
   /* ID da janela (antes do SDL_Init, que é quando o SDL lê isso) = pokemon-<jogo>.desktop, para a barra de tarefas achar o ícone */
   SDL_setenv("SDL_VIDEO_WAYLAND_WMCLASS", GAME_ID, 0);
@@ -809,7 +781,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
     int mw, mh;
     layout_min_window(cfg.layout, cfg.swap, &mw, &mh); /* o menu de remapeamento (13 ações) precisa de 342 pixels de altura, e as telas em 1x de 384 (vertical) ou 512 de largura (lado a lado) */
     SDL_SetWindowMinimumSize(win, mw, mh);
-    if (g_group_n) { group_place(win, &cfg); SDL_ShowWindow(win); }
+    if (g_group_n) { group_place(win, &cfg, g_group_i, g_group_n); SDL_ShowWindow(win); }
     SDL_Surface *ic = SDL_CreateRGBSurfaceWithFormatFrom((void *)ICON_RGBA, 64, 64, 32, 64 * 4, SDL_PIXELFORMAT_RGBA32);
     if (ic) { SDL_SetWindowIcon(win, ic); SDL_FreeSurface(ic); }
   }
@@ -1166,12 +1138,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--show")) g_remote_show = true;
     else if (!strcmp(a, "--link")) g_link_cli = 1;
     else if (!strcmp(a, "--no-link")) g_link_cli = 0;
-    else if (!strcmp(a, "--grupo") && i + 1 < argc) {
-      int gi = 0, gn = 0;
-      if (sscanf(argv[++i], "%d/%d", &gi, &gn) != 2 || gn < 2 || gn > 4 || gi < 1 || gi > gn) { fprintf(stderr, "--grupo espera I/N: a janela I (1 a N) de um grupo de N janelas (2 a 4)\n"); return 2; }
-      g_group_i = gi - 1;
-      g_group_n = gn;
-    }
+    else if (!strcmp(a, "--grupo") && i + 1 < argc) { if (!parse_group_arg(argv[++i], &g_group_i, &g_group_n)) return 2; }
     else if (!strcmp(a, "--link-sock") && i + 1 < argc) snprintf(g_link_sock, sizeof g_link_sock, "%s", argv[++i]);
     else if (!strcmp(a, "--link-peers") && i + 1 < argc) { g_link_peers = atoi(argv[++i]); if (g_link_peers < 1) g_link_peers = 1; if (g_link_peers > 3) g_link_peers = 3; }
     else if (!strcmp(a, "--slot2") && i + 1 < argc) g_slot2_rom = argv[++i];

@@ -878,8 +878,13 @@ int View::GameField(const char *id, const std::string &cur, const std::vector<st
   if (clicked) ImGui::OpenPopup(pid);
   int chosen = -1;
   float pw = std::max(w, S(240));
-  ImGui::SetNextWindowPos(ImVec2(a.x, b.y + S(4)));
-  ImGui::SetNextWindowSizeConstraints(ImVec2(pw, 0), ImVec2(pw, FLT_MAX));
+  // a lista cabe sempre na janela: abre para o lado com mais espaço quando embaixo não dá, e rola quando são muitos jogos (a última linha à vista fica pela metade, para mostrar que há mais)
+  float need = S(12) + (float)opts.size() * (S(40) + ImGui::GetStyle().ItemSpacing.y), below = ImGui::GetIO().DisplaySize.y - b.y - S(12), above = a.y - S(12);
+  bool up = below < std::min(need, S(220)) && above > below;
+  float room = up ? above : below, step = S(40) + ImGui::GetStyle().ItemSpacing.y;
+  if (need > room) room = std::max(S(100), S(6) + (floorf((room - S(6)) / step - 0.5f) + 0.5f) * step);
+  ImGui::SetNextWindowPos(ImVec2(a.x, up ? a.y - S(4) : b.y + S(4)), 0, ImVec2(0, up ? 1.0f : 0.0f));
+  ImGui::SetNextWindowSizeConstraints(ImVec2(pw, 0), ImVec2(pw, room));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(S(6), S(6)));
   ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, S(10));
   ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, S(1));
@@ -893,6 +898,7 @@ int View::GameField(const char *id, const std::string &cur, const std::vector<st
       bool pick = ImGui::InvisibleButton("##op", ImVec2(rw, rh), ImGuiButtonFlags_EnableNav);
       track(std::string(id) + ":" + (opts[i].first.empty() ? std::string("nenhum") : opts[i].first));
       bool oh = ImGui::IsItemHovered(), is = opts[i].first == cur, of = Focused();
+      if (is && ImGui::IsWindowAppearing()) ImGui::SetScrollHereY(0.5f);
       if (oh) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
       ImVec2 ra = ImGui::GetItemRectMin(), rb = ImGui::GetItemRectMax();
       if (oh || is || of) pd->AddRectFilled(ra, rb, is ? mix(t.panel, t.accent, 0.07f) : t.inset, S(7));
@@ -972,7 +978,7 @@ void View::sec_summary(Game &g) {
 
 // o resumo do grupo: "Platinum 2 · HeartGold 1 · Platinum 3" (jogo e perfil de cada janela)
 static std::string group_summary(App &app, const Game &g) {
-  if (app.group_count(g) == 1) return T("nenhuma janela extra", "no extra windows");
+  if (app.group_count(g) == 1) return T("Nenhuma janela extra", "No extra windows");
   std::string s = g.short_name + " " + std::to_string(g.profile);
   for (int k = 0; k < 3; k++) {
     int bi = g.grupo[k].key.empty() ? -1 : app.find(g.grupo[k].key.c_str());
@@ -1079,8 +1085,8 @@ void View::sec_connect(Game &g) {
   hline(dl, ImGui::GetCursorScreenPos().x, ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x, ImGui::GetCursorScreenPos().y, t.line);
   Gap(6);
   bool open = section_open(gi, SecConnect);
-  std::string cart = T("sem cartucho", "no cartridge");
-  if (!g.slot2.empty()) { int bi = app.find(g.slot2.c_str()); if (bi >= 0) cart = std::string(T("cartucho: ", "cartridge: ")) + app.games[(size_t)bi].short_name + ", " + T("perfil ", "profile ") + std::to_string(app.slot2_profile_of(g)); }
+  std::string cart = T("Sem cartucho", "No cartridge");
+  if (!g.slot2.empty()) { int bi = app.find(g.slot2.c_str()); if (bi >= 0) cart = std::string(T("Cartucho: ", "Cartridge: ")) + app.games[(size_t)bi].short_name + ", " + T("perfil ", "profile ") + std::to_string(app.slot2_profile_of(g)); }
   float y0 = ImGui::GetCursorPosY();
   if (SectionToggle("sec:conexao", T("Pal Park e Poké Transfer", "Pal Park and Poké Transfer"), cart.c_str(), open)) { open_section(gi, SecConnect, !open); open = !open; if (open) scroll_to_sec = SecConnect; }
   if (scroll_to_sec == SecConnect) { ImGui::SetScrollY(std::max(0.0f, y0 - S(12))); scroll_to_sec = -1; }
@@ -1248,7 +1254,7 @@ void View::draw_actions(Game &g) {
     for (int n = 1; n <= 4; n++) {
       const PknProfileInfo &pi = g.prof[n - 1];
       snprintf(l1[n - 1], sizeof l1[0], T("Perfil %d", "Profile %d"), n);
-      snprintf(l2[n - 1], sizeof l2[0], "%s", pi.open ? T("Aberto agora", "Open now") : pi.exists ? T("com save", "saved") : T("vazio", "empty"));
+      snprintf(l2[n - 1], sizeof l2[0], "%s", pi.open ? T("Aberto agora", "Open now") : pi.exists ? T("Com save", "Saved") : T("Vazio", "Empty"));
       need = std::max(need, std::max(text_w(g_bold, 15, l1[n - 1]), text_w(g_font, 14, l2[n - 1])));
     }
     need += S(26);

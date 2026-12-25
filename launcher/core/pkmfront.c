@@ -115,29 +115,13 @@ static int unpack(PknBuf *b) { /* os arquivos do DS e do 3DS podem ou não estar
 }
 static int load(const PknIndex *x, int i, PknBuf *b) { if (pkn_index_read(x, i, b)) return -1; if (unpack(b)) { pkn_buf_free(b); return -1; } return 0; }
 
-static int lz10(const PknBuf *b, uint8_t *out, size_t need) { /* enche `out` até `need`; -1 se os dados acabam antes */
-  size_t p = 4, o = 0;
-  if (b->n < 5 || b->d[0] != 0x10 || r32(b->d) >> 8 < need) return -1;
-  while (o < need) {
-    if (p >= b->n) return -1;
-    for (int f = b->d[p++], k = 7; k >= 0 && o < need; k--) {
-      if (f >> k & 1) {
-        if (p + 2 > b->n) return -1;
-        size_t len = (b->d[p] >> 4) + 3u, back = ((b->d[p] & 15u) << 8 | b->d[p + 1]) + 1u;
-        if (back > o) return -1;
-        for (p += 2; len && o < need; len--, o++) out[o] = out[o - back];
-      } else { if (p >= b->n) return -1; out[o++] = b->d[p++]; }
-    }
-  }
-  return 0;
-}
 static int draw3(const PknFront *f, const PknView *v, const PknMonInfo *m, PknImg *out) {
   int i = m->egg ? 412 : m->species > 386 ? 0 : m->species == 201 && m->form > 0 && m->form < 28 ? 412 + m->form : v->internal[m->species], ret = -1; uint8_t px[0x1000], pal[32]; PknBuf a, b;
   if (i < 1 || i >= N3 || pkn_index_read(&f->img, i, &a)) return -1;
   if (!pkn_index_read(&f->img, N3 * (m->shiny && !m->egg ? 2 : 1) + i, &b)) {
     /* o Deoxys do Emerald, do FireRed e do LeafGreen: o segundo quadro é a forma do cartucho */
     int second = !m->egg && m->species == 386 && m->form && a.n > 4 && r32(a.d) >> 8 >= 0x1000;
-    if (!lz10(&b, pal, 32) && !lz10(&a, px, second ? 0x1000 : 0x800) && !img_new(out, 64, 64)) { tiles(out, px + (second ? 0x800 : 0), 0, 0, 8, 8, pal); ret = trim(out); }
+    if (!pkn_lz10(b.d, b.n, pal, 32) && !pkn_lz10(a.d, a.n, px, second ? 0x1000 : 0x800) && !img_new(out, 64, 64)) { tiles(out, px + (second ? 0x800 : 0), 0, 0, 8, 8, pal); ret = trim(out); }
     pkn_buf_free(&b);
   }
   pkn_buf_free(&a);
@@ -235,7 +219,7 @@ static int flat(const PknFront *f, int i, int *cut, PknImg *out) { /* o desenho 
       if (c & 15) for (int j = 0; j < 4; j++) out->px[4 * (128 * y + x) + j] = (uint8_t)((c >> (12 - 4 * j) & 15) * 17);
     }
     for (int k = 0; !g6 && k < 1024; k++) { int t = k >> 2; etc_block(b.d + 128 + 16 * k, out->px + 4 * (128 * (t / 16 * 8 + (k >> 1 & 1) * 4) + t % 16 * 8 + (k & 1) * 4), 512); }
-    *cut = tidy(out); ret = trim(out);
+    *cut = tidy(out); ret = trim(out); out->frame = 128;
   }
   pkn_buf_free(&b);
   return ret;
@@ -331,7 +315,11 @@ int pkn_front_draw(const PknFront *f, const PknView *v, const PknMonInfo *m, int
     if (pkn_view_icon(v, m, out->px, &out->w, &out->h)) { pkn_img_free(out); return -1; }
     if (trim(out)) return -1;
     if (!m->egg) holes(out, f->gb, m->species);
+    out->frame = 56;
     return 0;
   }
-  return g == 3 ? draw3(f, v, m, out) : g == 4 ? draw4(f, m, out) : g == 5 ? draw5(f, v, m, out) : draw67(f, m, size, out);
+  if (g > 5) return draw67(f, m, size, out);
+  if (g == 3 ? draw3(f, v, m, out) : g == 4 ? draw4(f, m, out) : draw5(f, v, m, out)) return -1;
+  out->frame = g == 3 ? 64 : g == 4 ? 80 : 96;
+  return 0;
 }

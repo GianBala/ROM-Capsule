@@ -52,6 +52,7 @@ static const uint8_t ORDEM[] = {112, 115, 32, 35, 21, 100, 34, 80}, BASE1[] = {1
                      NOMES1[] = {0x91, 0x87, 0x98, 0x83, 0x8E, 0x8D, 0x50, 0x50, 0x50, 0x50}, CORES1[] = {0x10, 0x16, 0x16, 0x16, 0x12, 0x12, 0x12, 0x13, 0x13, 0x13},
                      BASE2[] = {1, 45, 49, 49, 45, 65, 65, 22, 3, 45, 64}, NOMES2[] = {0x81, 0x94, 0x8B, 0x81, 0x80, 0x92, 0x80, 0x94, 0x91, 0x50}, CORES2[] = {0xEC, 0x2F, 0x5F, 0x19, 0x94, 0x2F, 0x5F, 0x19},
                      ITENS2[] = {0x8C, 0x80, 0x92, 0x93, 0x84, 0x91, 0x7F, 0x81, 0x80, 0x8B, 0x8B, 0x50}, TROCA2[] = {0x19, 0x92, 0x2D, 0x53};
+static const uint8_t DADOS1[] = {1, 0, 40, 0, 255, 35, 2, 0, 50, 0, 255, 25}, DADOS2[] = {1, 0, 40, 0, 255, 35, 0, 2, 0, 50, 1, 255, 25, 0}; /* os golpes 1 e 2: número, efeito, força, tipo, acerto e PP (e a chance, na 2) */
 int pkn_tables_gb(PknRom *r, PknTables *t) {
   PknBuf c = {0}; const uint8_t *p, *q; int ret = -1, g1 = pkn_group_gen(t->group) == 1;
   if (pkn_rom_code(r, &c)) return -1;
@@ -84,6 +85,8 @@ int pkn_tables_gb(PknRom *r, PknTables *t) {
     for (int i = 0; i < 20 && p[2 * i]; i++) t->item_from3[p[2 * i]] = p[2 * i + 1];
   }
   for (int i = 1; i <= t->max_species; i++) if (t->personal[i * t->per_size] != i) goto fim;
+  int linha = g1 ? 6 : 7;
+  if (!(p = g1 ? acha(&c, DADOS1, sizeof DADOS1, 165 * 6) : acha(&c, DADOS2, sizeof DADOS2, 251 * 7)) || p - c.d < linha || pkn_load_move_types(t, p - linha, t->nmoves, linha, 3)) goto fim;
   ret = 0;
 fim:
   pkn_buf_free(&c);
@@ -243,11 +246,15 @@ void pkn_gb_info(const uint8_t *u, const PknTables *t, PknMonInfo *o) {
   texto(u + (g1 ? A_OT : B_OT), 11, gen, o->ot, sizeof o->ot);
   texto(u + (g1 ? A_NOME : B_NOME), 11, gen, o->name, sizeof o->name);
   const uint8_t *p = pkn_personal(t, o->species, 0);
-  for (int i = 0; i < 4; i++) o->moves[i] = u[(g1 ? A_GOLPE : B_GOLPE) + i];
+  const uint8_t *g = u + (g1 ? A_GOLPE : B_GOLPE); /* golpes, número do treinador, experiência, esforço e DVs */
+  for (int i = 0; i < 4; i++) { o->moves[i] = g[i]; o->pp[i] = u[(g1 ? A_PP : B_PP) + i] & 63; }
+  o->exp = (uint32_t)g[6] << 16 | b16(g + 7); o->friendship = g1 ? -1 : u[B_AMIZADE]; o->pokerus = g1 ? 0 : u[B_VIRUS];
+  for (int i = 0; i < 6; i++) { int k = i > 4 ? 4 : i; o->iv[i] = potencial(dv, k); o->ev[i] = (int)b16(u + (g1 ? A_EV : B_EV) + 2 * k); }
   for (int i = 0; p && i < 6; i++) { /* o potencial e o esforço dos dois especiais são os mesmos; na geração 1 a base também */
     int k = i > 4 ? 4 : i, v = ((p[1 + (g1 ? k : i)] + potencial(dv, k)) * 2 + raiz(b16(u + (g1 ? A_EV : B_EV) + 2 * k)) / 4) * o->level / 100;
     o->stats[i] = v + (i ? 5 : o->level + 10);
   }
+  pkn_mon_types(t, o);
   if (g1) return;
   o->item = u[B_ITEM]; o->egg = u[0] == NOVA; o->shiny = (dv & 0xFFF) == 0xAAA && a & 2;
   if (p) o->gender = p[13] == 255 ? 2 : p[13] == 254 ? 1 : a <= p[13] >> 4 && p[13]; /* sai do ataque, não de um número à parte */

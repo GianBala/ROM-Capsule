@@ -72,7 +72,23 @@ static void garc(B *o, const B *f, int n) {
 static void libera(B *f, int n) { for (int i = 0; i < n; i++) free(f[i].d); }
 
 /* dados inventados: a espécie s tem as habilidades s%150+1 e s%149+2 (a oculta, s%100+1), amizade 70 e curva de experiência s%6 */
-static void pessoal(uint8_t *p, int s) { p[0x12] = s == 29 ? 254 : s > 149 ? 255 : 127; p[0x14] = 70; p[0x15] = (uint8_t)(s % 6); p[0x18] = (uint8_t)(s % 150 + 1); p[0x19] = (uint8_t)(s % 149 + 2); p[0x1A] = (uint8_t)(s % 100 + 1); p[0x20] = 1; }
+/* os tipos: o número que cada geração usa e, na mesma posição, o que o núcleo tem de responder (PKN_TYPE_*) */
+static const uint8_t CRU[8][19] = {{0}, {0, 1, 2, 3, 4, 5, 7, 8, 20, 21, 22, 23, 24, 25, 26}, {0, 1, 2, 3, 4, 5, 7, 8, 9, 19, 20, 21, 22, 23, 24, 25, 26, 27}, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17}, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17},
+  {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17}, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17}};
+static const uint8_t VALE[8][19] = {{0}, {0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15}, {0, 1, 2, 3, 4, 5, 6, 7, 8, 18, 9, 10, 11, 12, 13, 14, 15, 16}, {0, 1, 2, 3, 4, 5, 6, 7, 8, 18, 9, 10, 11, 12, 13, 14, 15, 16}, {0, 1, 2, 3, 4, 5, 6, 7, 8, 18, 9, 10, 11, 12, 13, 14, 15, 16},
+  {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17}, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17}};
+static const int NTIPO[8] = {1, 15, 18, 18, 18, 17, 18, 18};
+static uint8_t cru(int gen, int i) { return CRU[gen][(i - 1 + NTIPO[gen]) % NTIPO[gen]]; } /* os golpes 1 e 2 são Normal e Lutador, como nos jogos */
+/* os ícones dos itens: só o primeiro azulejo tem cor, a do número do item, e o segundo ponto dele fica vazio */
+static B item_ds(int n) {
+  static B f[1400]; B o; memset(f, 0, sizeof f);
+  for (int i = 0; i < n + 2; i++) {
+    poe(&f[2 * i], NULL, 0x30 + 512); memcpy(f[2 * i].d, "RGCN", 4); memset(f[2 * i].d + 0x30, (i % 15 + 1) * 17, 32); f[2 * i].d[0x30] &= 15;
+    poe(&f[2 * i + 1], NULL, 0x28 + 512); memcpy(f[2 * i + 1].d, "RLCN", 4); for (int k = 0; k < 16; k++) p16(f[2 * i + 1].d + 0x28 + 2 * k, (unsigned)k | (unsigned)(i % 32) << 5 | (unsigned)(i / 32) << 10);
+  }
+  narc(&o, f, 2 * n + 4); libera(f, 2 * n + 4); return o;
+}
+static void pessoal(uint8_t *p, int s) { p[6] = (uint8_t)(s % 17); p[7] = (uint8_t)(s * 3 % 17); p[0x12] = s == 29 ? 254 : s > 149 ? 255 : 127; p[0x14] = 70; p[0x15] = (uint8_t)(s % 6); p[0x18] = (uint8_t)(s % 150 + 1); p[0x19] = (uint8_t)(s % 149 + 2); p[0x1A] = (uint8_t)(s % 100 + 1); p[0x20] = 1; }
 static void nome_de(int s, int lang, char *o) { snprintf(o, 13, "Esp%d-%d", s % 1000, lang % 10); }
 static const char *const LISTA[PKN_TXTS] = {"Especie", "Item", "Habilidade", "Natureza", "Golpe"};
 static void linha_de(int kind, int i, int lang, char *o) { if (kind < 0) nome_de(i, lang, o); else snprintf(o, 16, "%s %d", LISTA[kind], i % 1000); }
@@ -149,8 +165,10 @@ static void rom_ds(const char *path, const char *code, int b2) {
   static const uint8_t PAL[24] = {0x00, 0x11, 0x11, 0x11, 0, 0, 0, 0, 0x22, 0x22, 0x11, 0x11, 0, 0x11, 0x22, 0x22, 0, 0, 0, 0x22, 0x11, 0, 0, 0x22};
   B arm = {0}; poe(&arm, NULL, 0x800); memcpy(arm.d + 0x100, PAL, 24); arm.d[0x100 + 521] = 0x21; /* macho 1, fêmea 2 */
   arm.d[0x100 + (b2 ? 685 : 650)] = 0x11; arm.d[0x100 + (b2 ? 686 : 651)] = 0x22;
-  ArqN a[6] = {{"a/0/0/2", textos}, {"a/0/0/7", icones}, {"a/0/1/6", pers}, {"a/0/2/4", itens}, {"a/0/2/1", golpes5()}, {"dl_rom/child_r_eng.srl", filho5()}};
-  rom_nds(path, code, a, 6, &arm, NULL); free(arm.d);
+  alinha(&arm, 4); for (int i = 0; i < 700; i++) u16_(&arm, (unsigned)i); /* uma lista parecida, que não é a certa */
+  u16_(&arm, 1254); u16_(&arm, 1255); for (int i = 1; i < 627; i++) { u16_(&arm, 2 * (unsigned)i); u16_(&arm, 2 * (unsigned)i + 1); } poe(&arm, NULL, 64); /* os últimos bytes são o rodapé da compressão: zero = sem */
+  ArqN a[7] = {{"a/0/0/2", textos}, {"a/0/0/7", icones}, {"a/0/1/6", pers}, {"a/0/2/4", itens}, {"a/0/2/1", golpes5()}, {"dl_rom/child_r_eng.srl", filho5()}, {"a/0/2/5", item_ds(627)}};
+  rom_nds(path, code, a, 7, &arm, NULL); free(arm.d);
 }
 
 static void no16(B *b, const char *s) { for (; *s; s++) u16_(b, (uint8_t)*s); alinha(b, 4); }
@@ -163,10 +181,10 @@ static void rom_3ds(const char *path, const char *code, PknGroup g, int embutida
   for (int i = 1; i <= C[g].mx; i++) pessoal(f[1].d + i * C[g].size, i);
   snprintf(a[na].path, 16, "%s", C[g].per); garc(&a[na++].b, f, 2); libera(f, 2); memset(f, 0, sizeof f);
   snprintf(a[na].path, 16, "%s", C[g].mov);
-  if (g == PKN_G_XY) { for (int i = 0; i < 618; i++) { poe(&f[i], NULL, 36); f[i].d[5] = (uint8_t)(i % 8 * 5 + 5); } garc(&a[na++].b, f, 618); libera(f, 618); }
+  if (g == PKN_G_XY) { for (int i = 0; i < 618; i++) { poe(&f[i], NULL, 36); f[i].d[0] = cru(6, i); f[i].d[5] = (uint8_t)(i % 8 * 5 + 5); } garc(&a[na++].b, f, 618); libera(f, 618); }
   else {
     poe(&m, "WD", 2); u16_(&m, 720); for (int i = 0; i <= 720; i++) u32(&m, 4 + 4 * 721 + 36 * (uint32_t)i);
-    for (int i = 0; i < 720; i++) { poe(&m, NULL, 36); m.d[m.n - 31] = (uint8_t)(i % 8 * 5 + 5); }
+    for (int i = 0; i < 720; i++) { poe(&m, NULL, 36); m.d[m.n - 36] = cru(6, i); m.d[m.n - 31] = (uint8_t)(i % 8 * 5 + 5); }
     garc(&a[na++].b, &m, 1); free(m.d);
   }
   memset(f, 0, sizeof f);
@@ -190,6 +208,14 @@ static void rom_3ds(const char *path, const char *code, PknGroup g, int embutida
     if (i & 1) { ic[i] = lz_literal(&x); free(x.d); } else ic[i] = x;
   }
   snprintf(a[na].path, 16, "%s", g == PKN_G_XY ? "a/0/9/3" : g == PKN_G_ORAS ? "a/0/9/1" : "a/0/6/2"); garc(&a[na++].b, ic, ni); libera(ic, ni);
+  memset(ic, 0, sizeof ic); /* os itens, no mesmo formato: o arquivo n é do item n + 1, e o último é o vazio */
+  for (int i = 0; i < 701; i++) {
+    unsigned cor = (unsigned)(i % 31 + 1) << 11 | (unsigned)(i * 5 % 32) << 6 | (unsigned)(i * 11 % 32) << 1 | 1; B x = {0};
+    if (g7) for (int q = 0; q < 1024 + 20; q++) u16_(&x, q < 64 && q != 1 && i < 700 ? cor : 0);
+    else { u16_(&x, 2); u16_(&x, 2); u16_(&x, 0); u16_(&x, cor); poe(&x, NULL, 512 + 40); if (i < 700) { memset(x.d + 8, 0x11, 32); x.d[8] = 0x10; } }
+    if (i & 1) { ic[i] = lz_literal(&x); free(x.d); } else ic[i] = x;
+  }
+  snprintf(a[na].path, 16, "%s", g == PKN_G_XY ? "a/0/9/4" : g == PKN_G_ORAS ? "a/0/9/2" : "a/0/6/1"); garc(&a[na++].b, ic, 701); libera(ic, 701);
   /* RomFS: raiz, "a", e uma pasta por nível; os metadados guardam só o que o leitor usa (irmã, primeira filha, primeiro arquivo) */
   struct { char p[16]; uint32_t off, pai, irma, filha, arq; } D[40] = {0}; int nd = 1; struct { uint32_t off, irmao, dir; int i; } F[14]; B dm = {0}, fm = {0}, da = {0};
   D[0].irma = D[0].filha = D[0].arq = 0xFFFFFFFF;
@@ -219,6 +245,8 @@ static void rom_3ds(const char *path, const char *code, PknGroup g, int embutida
     int q = i == 201 ? 28 : i == 412 ? 3 : 0;
     u16_(&c, (unsigned)i); u16_(&c, i == 521 ? 522 : (unsigned)i); u32(&c, q ? 0x100000 + (uint32_t)fo + (i == 412 ? 56 : 0) : 0); u32(&c, 0); u16_(&c, (unsigned)q); u16_(&c, 0);
   }
+  for (int i = 0; i < 800; i++) u32(&c, (uint32_t)i); /* uma lista parecida, que não é a certa */
+  for (int i = 0; i < 700; i++) u32(&c, i ? (uint32_t)i - 1 : 700);
   poe(&c, NULL, 0x103); poe(&c, TEST_PRIV, sizeof TEST_PRIV); poe(&c, NULL, 0x51); poe(&c, TEST_PUB, sizeof TEST_PUB); alinha(&c, 512);
   B r = {0};
   if (embutida) { poe(&r, NULL, 777); memcpy(r.d, "MZ", 2); } /* o executável montado: motor + ROM + trailer */
@@ -381,6 +409,30 @@ static void test_vista(void) {
   }
 }
 
+/* os tipos dos golpes e das espécies e os ícones dos itens, em todos os jogos */
+static void test_tipos(void) {
+  for (int i = 0; i < NJ; i++) {
+    int g = ger(i), n = g == 1 ? 165 : g == 2 ? 251 : g == 3 ? 354 : g == 4 ? 467 : g == 5 ? 559 : 617, mal = 0, o[2]; uint8_t p[PKN_ITEM_W * PKN_ITEM_W * 4];
+    CHECK(TB[i].nmove_type > n && TB[i].move_type[0] == PKN_TYPE_NONE);
+    for (int k = 1; k <= n; k++) mal += TB[i].move_type[k] != (g == 1 && k == 2 ? PKN_TYPE_NORMAL : VALE[g][(k - 1) % NTIPO[g]]);
+    CHECK(!mal);
+    pkn_types(&TB[i], 1, 0, o); if (g < 5) CHECK(o[0] == PKN_TYPE_GRASS && o[1] == PKN_TYPE_POISON); else CHECK(o[0] == 1 && o[1] == 3);
+    pkn_types(&TB[i], 5000, 0, o); CHECK(o[0] == PKN_TYPE_NONE && o[1] == PKN_TYPE_NONE);
+    if (g > 3) { pkn_types(&TB[i], 493, 10, o); CHECK(o[0] == (g == 4 ? PKN_TYPE_FIRE : PKN_TYPE_WATER) && o[1] == o[0]); } /* o Arceus tem o tipo da placa */
+    int tem = g > 3 || J[i].g == PKN_G_E || J[i].g == PKN_G_FRLG, ult = VW[i].nitem - 1;
+    CHECK((VW[i].nitem > 300) == tem && pkn_view_item(&VW[i], 0, p) == -1 && pkn_view_item(&VW[i], 5000, p) == -1 && pkn_view_item(&VW[i], -1, p) == -1);
+    for (int k = 0; tem && k < 4; k++) {
+      int it = k == 0 ? 1 : k == 1 ? 2 : k == 2 ? 200 : ult, f = it - 1; uint8_t c[3];
+      CHECK(pkn_view_item(&VW[i], it, p) == 0);
+      if (g > 5) { c[0] = (uint8_t)((f % 31 + 1) * 255 / 31); c[1] = (uint8_t)(f * 5 % 32 * 255 / 31); c[2] = (uint8_t)(f * 11 % 32 * 255 / 31); }
+      else { c[0] = (uint8_t)((it % 15 + 1) * 255 / 31); c[1] = (uint8_t)(it % 32 * 255 / 31); c[2] = (uint8_t)(it / 32 * 255 / 31); }
+      int cheios = 0; for (int q = 0; q < PKN_ITEM_W * PKN_ITEM_W; q++) cheios += p[4 * q + 3] != 0;
+#define EM(x, y) (p + 4 * (PKN_ITEM_W * (y) + (x)))
+      CHECK(cheios == 63 && EM(12, 12 + (g == 7 ? 7 : 0))[3] == 255 && EM(19, 19)[3] == 255 && !memcmp(EM(16, 16), c, 3) && !EM(g == 7 ? 12 : 13, g == 7 ? 18 : 12)[3]); /* no meio do quadro, e de pé */
+#undef EM
+    }
+  }
+}
 static void vista_velha(int i) { /* o ícone certo sai da cor, como em test_vista */
   int g3 = ger(i) == 3; uint8_t o[PKN_ICON_W * PKN_ICON_H * 4]; int w, h;
   struct { int sp, form, egg, arq; } Q3[] = {{4, 0, 0, 4}, {252, 0, 0, 277}, {386, 3, 0, 280}, {201, 0, 0, 201}, {201, 27, 0, 439}, {25, 0, 1, 412}},
@@ -437,6 +489,7 @@ static void test_stats(void) {
     else { p32(u + (velho ? 0 : 0x18), 3); p16(u + 8, 1); p32(u + 0x10, xp); p16(u + (velho ? 0x28 : 0x5A), 33); p16(u + (velho ? 0x2E : 0x60), 354); memcpy(u + (velho ? 0x18 : 0x1E), EV, 6); p32(u + (velho ? 0x38 : 0x74), iv); u[velho ? 0x41 : 0x1C] = 3; }
     PknMonInfo m; pkn_mon_info(u, &t, &m);
     CHECK(m.level == 78 && m.nature == 3 && !memcmp(m.stats, CERTO, sizeof CERTO) && m.moves[0] == 33 && !m.moves[1] && !m.moves[2] && m.moves[3] == 354);
+    CHECK(m.iv[0] == 24 && m.iv[1] == 12 && m.iv[2] == 30 && m.iv[3] == 5 && m.iv[4] == 16 && m.iv[5] == 23 && m.ev[0] == 74 && m.ev[1] == 190 && m.ev[5] == 84 && m.exp == xp && !m.pokerus);
     if (g == 7) { u[0xDE] = 1 | 32; static const int Q[6] = {294, 278, 193, 192, 135, 171}; CHECK(stats_ok(&t, u, Q)); } /* treino especial nos PS e na velocidade, que é o último bit */
     if (g > 3) { memcpy(t.personal + 292 * t.per_size, p, (size_t)t.per_size); p16(u + 8, 292); pkn_mon_info(u, &t, &m); CHECK(m.stats[0] == 1 && m.stats[1] == 278); }
     if (g == 4) { /* a forma 2 do Deoxys está na linha 497; uma forma que não existe usa a da espécie */
@@ -453,7 +506,9 @@ static void test_stats(void) {
     u[0] = u[1] = 1; u[g1 ? 4 : 32] = 100; u[g1 ? 9 : 3] = 94; u[g1 ? 12 : 6] = 165;
     static const int MIN[2][6] = {{322, 225, 185, 265, 313, 313}, {322, 225, 185, 265, 313, 185}}, MAX[2][6] = {{415, 318, 278, 358, 406, 406}, {415, 318, 278, 358, 406, 278}};
     PknMonInfo m; pkn_mon_info(u, &t, &m); CHECK(!memcmp(m.stats, MIN[g - 1], sizeof m.stats) && m.moves[0] == 94 && !m.moves[1] && m.moves[3] == 165);
+    CHECK(!m.iv[0] && !m.iv[5] && !m.ev[0] && m.friendship == (g1 ? -1 : 0));
     memset(u + (g1 ? 18 : 12), 0xFF, 12); pkn_mon_info(u, &t, &m); CHECK(!memcmp(m.stats, MAX[g - 1], sizeof m.stats));
+    CHECK(m.iv[0] == 15 && m.iv[4] == 15 && m.iv[5] == 15 && m.ev[0] == 65535 && m.ev[5] == 65535 && m.ev[3] == 65535);
     free(t.personal); free(t.raw_name);
   }
 }
@@ -919,7 +974,7 @@ int main(int argc, char **argv) {
   }
   snprintf(T, sizeof T, "%s", argc > 1 ? argv[1] : "build/tmp/launcher-pkm");
   if (pkn_mkdir_p(T)) { printf("não consegui criar %s\n", T); return 2; }
-  test_cripto(); test_compressao(); test_roms(); test_vista(); test_stats();
+  test_cripto(); test_compressao(); test_roms(); test_vista(); test_stats(); test_tipos();
   for (int i = 6; i < 11; i++) vista_velha(i);
   for (int i = 11; i < NJ; i++) vista_gb(i);
   for (int i = 0; i < 2; i++) for (int j = 2; j < 6; j++) test_transferir(i, j);

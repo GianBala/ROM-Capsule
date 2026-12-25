@@ -37,7 +37,7 @@ static void txt3(uint8_t *o, const char *s, int cabe) { int i = 0; for (; s[i] &
 static int nac(int interno) { return interno < 252 ? interno : interno < 277 ? 135 + interno : interno < 280 ? interno - 25 : 666 - interno; } /* depois do 251 a ordem é outra; aqui, ao contrário */
 static int inter(int s) { return s < 252 ? s : s < 255 ? s + 25 : 666 - s; }
 static void nome3(int s, char *o) { if (s == 1) strcpy(o, "BULBASAUR"); else if (s == 2) strcpy(o, "IVYSAUR"); else snprintf(o, 11, "ESP %d", s % 1000); }
-static void pessoal3(uint8_t *p, int s) { p[16] = s == 201 || s == 386 || s == 151 || s == 385 ? 255 : 127; p[18] = 70; p[19] = (uint8_t)(s % 6); p[22] = (uint8_t)(s % 70 + 1); p[23] = (uint8_t)(s % 3 ? s % 69 + 2 : 0); }
+static void pessoal3(uint8_t *p, int s) { p[6] = s == 1 ? 12 : cru(3, s); p[7] = s == 1 ? 3 : cru(3, 3 * s); p[16] = s == 201 || s == 386 || s == 151 || s == 385 ? 255 : 127; p[18] = 70; p[19] = (uint8_t)(s % 6); p[22] = (uint8_t)(s % 70 + 1); p[23] = (uint8_t)(s % 3 ? s % 69 + 2 : 0); }
 static void rom_gba(const char *path, const char *code, int embutida) {
   B r = {0}; char s[24]; size_t z = 0;
   if (embutida) { poe(&r, NULL, 900); memcpy(r.d, "MZ", 2); z = r.n; }
@@ -53,6 +53,8 @@ static void rom_gba(const char *path, const char *code, int embutida) {
   o = r.n; poe(&r, NULL, 377 * 44); for (int i = 0; i < 377; i++) { snprintf(s, sizeof s, i == 1 ? "MASTER BALL" : i == 2 ? "ULTRA BALL" : "ITEM %d", i); txt3(r.d + o + 44 * i, s, 14); }
   o = r.n; poe(&r, NULL, 78 * 13); for (int i = 0; i < 78; i++) { snprintf(s, sizeof s, i == 1 ? "STENCH" : i == 2 ? "DRIZZLE" : "HAB %d", i); txt3(r.d + o + 13 * i, s, 13); }
   o = r.n; poe(&r, NULL, 355 * 13); for (int i = 0; i < 355; i++) { snprintf(s, sizeof s, i == 1 ? "POUND" : i == 2 ? "KARATE CHOP" : "GOLPE %d", i); txt3(r.d + o + 13 * i, s, 13); }
+  while (POS % 4) poe(&r, NULL, 1);
+  o = r.n; poe(&r, NULL, 355 * 12); for (int i = 1; i < 355; i++) { uint8_t *p = r.d + o + 12 * i; memcpy(p, i == 1 ? "\0\x28\0\x64\x23" : i == 2 ? "\x2B\x32\1\x64\x19" : "\1\1\0\1\1", 5); p[2] = cru(3, i); }
   for (int i = 0; i < 25; i++) { uint8_t b[16]; snprintf(s, sizeof s, i == 0 ? "HARDY" : i == 1 ? "LONELY" : "NAT %d", i); txt3(b, s, 16); poe(&r, b, strlen(s) + 1); }
   while (POS % 4) poe(&r, NULL, 1);
   uint32_t pal = POS; for (int i = 0; i < 48; i++) u16_(&r, (unsigned)(i % 16) | (unsigned)(i * 7 % 32) << 5 | (unsigned)(i / 16 * 15) << 10);
@@ -60,6 +62,13 @@ static void rom_gba(const char *path, const char *code, int embutida) {
   for (int i = 0; i < 440; i++) u32(&r, 0x08000000u + ic + 512 * (uint32_t)i);
   for (int i = 0; i < 440; i++) poe(&r, i % 3 == 0 ? "\0" : i % 3 == 1 ? "\1" : "\2", 1);
   for (int i = 0; i < 3; i++) { u32(&r, 0x08000000u + pal + 32 * (uint32_t)i); u32(&r, 56000 + (uint32_t)i); }
+  if (!memcmp(code, "BPE", 3) || !memcmp(code, "BPR", 3) || !memcmp(code, "BPG", 3)) { /* os ícones dos itens, em LZ10 só com literais; o Ruby e o Sapphire não têm */
+    uint32_t im = POS; for (int i = 0; i < 377; i++) for (int k = 0; k < 2; k++) {
+      uint8_t x[288] = {0}; int z2 = k ? 32 : 288; if (k) for (int q = 0; q < 16; q++) p16(x + 2 * q, (unsigned)q | (unsigned)(i % 32) << 5 | (unsigned)(i / 32) << 10); else { memset(x, (i % 15 + 1) * 17, 32); x[0] &= 15; }
+      u32(&r, (uint32_t)z2 << 8 | 0x10); for (int q = 0; q < z2; q += 8) { poe(&r, "", 1); poe(&r, x + q, 8); }
+    }
+    for (int i = 0; i < 377; i++) { u32(&r, 0x08000000u + im + 368 * (uint32_t)i); u32(&r, 0x08000000u + im + 368 * (uint32_t)i + 328); }
+  }
   while (POS % 512) poe(&r, NULL, 1);
   if (embutida) { uint32_t n = POS; poe(&r, "PKNPACK1", 8); u32(&r, n); u32(&r, 0); poe(&r, "gba\0\0\0\0\0" "0123456789abcde", 24); }
 #undef POS
@@ -111,11 +120,11 @@ static void rom_ds4(const char *path, const char *code, PknGroup g) {
     [PKN_G_DP] = {"poketool/personal_pearl/personal.narc", "poketool/waza/waza_tbl.narc", "itemtool/itemdata/item_data.narc", "msgdata/msg.narc", "poketool/icongra/poke_icon.narc", 465, {362, 344, 552, 190, 588}, 600, 533},
     [PKN_G_PT] = {"poketool/personal/pl_personal.narc", "poketool/waza/pl_waza_tbl.narc", "itemtool/itemdata/pl_item_data.narc", "msgdata/pl_msg.narc", "poketool/icongra/pl_poke_icon.narc", 468, {412, 392, 610, 202, 647}, 660, 540},
     [PKN_G_HGSS] = {"a/0/0/2", "a/0/1/1", "a/0/1/7", "a/0/2/7", "a/0/2/0", 537, {237, 222, 720, 34, 750}, 760, 544}};
-  static B f[760]; static ArqN a[5]; B arm = {0}, ov = {0}; int n = C[g].nitems;
+  static B f[760]; static ArqN a[6]; B arm = {0}, ov = {0}; int n = C[g].nitems;
   memset(f, 0, sizeof f); memset(a, 0, sizeof a);
   for (int i = 0; i < 501; i++) { poe(&f[i], NULL, 44); if (i) { pessoal3(f[i].d, i < 496 ? i : i < 499 ? 386 : 413); /* depois dos ovos, as formas do Deoxys e do Wormadam */ f[i].d[22] = (uint8_t)(i % 110 + 1); f[i].d[23] = 0; } }
   snprintf(a[0].path, 48, "%s", C[g].per); narc(&a[0].b, f, 501); libera(f, 501); memset(f, 0, sizeof f);
-  for (int i = 0; i < 471; i++) { poe(&f[i], NULL, 16); f[i].d[6] = (uint8_t)(i % 7 * 5 + 5); }
+  for (int i = 0; i < 471; i++) { poe(&f[i], NULL, 16); f[i].d[4] = cru(4, i); f[i].d[6] = (uint8_t)(i % 7 * 5 + 5); }
   snprintf(a[1].path, 48, "%s", C[g].mov); narc(&a[1].b, f, 471); libera(f, 471); memset(f, 0, sizeof f);
   for (int i = 0; i < n; i++) { poe(&f[i], NULL, 34); p16(f[i].d + 8, (unsigned)bolso4(i) << 7 | 0x1F); }
   snprintf(a[2].path, 48, "%s", C[g].item); narc(&a[2].b, f, n); libera(f, n); memset(f, 0, sizeof f);
@@ -140,10 +149,11 @@ static void rom_ds4(const char *path, const char *code, PknGroup g) {
   static const uint32_t HM[8] = {15, 19, 57, 70, 148, 249, 127, 291}; for (int i = 0; i < 16; i++) u32(&ov, i < 8 ? HM[i] : 0);
   for (unsigned i = 260; i < 365; i++) u16_(&ov, i);
   poe(&ov, NULL, 64); poe(&arm, NULL, 64);
-  rom_nds(path, code, a, 5, &arm, &ov); free(arm.d); free(ov.d);
+  snprintf(a[5].path, 48, "%s", g == PKN_G_HGSS ? "a/0/1/8" : "itemtool/itemdata/item_icon.narc"); a[5].b = item_ds(n);
+  rom_nds(path, code, a, 6, &arm, &ov); free(arm.d); free(ov.d);
 }
 /* o que falta à geração 5 para receber: os golpes e o programa do Poké Transfer, com as letras */
-static B golpes5(void) { static B f[560]; B o; memset(f, 0, sizeof f); for (int i = 0; i < 560; i++) { poe(&f[i], NULL, 36); f[i].d[5] = (uint8_t)(i % 6 * 5 + 5); } narc(&o, f, 560); libera(f, 560); return o; }
+static B golpes5(void) { static B f[560]; B o; memset(f, 0, sizeof f); for (int i = 0; i < 560; i++) { poe(&f[i], NULL, 36); f[i].d[0] = cru(5, i); f[i].d[5] = (uint8_t)(i % 6 * 5 + 5); } narc(&o, f, 560); libera(f, 560); return o; }
 static B filho5(void) {
   B x = {0}; int n = 0;
   poe(&x, NULL, 0x200); p32(x.d + 0x20, 0x200); poe(&x, NULL, 32);

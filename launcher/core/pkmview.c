@@ -14,6 +14,8 @@ static uint16_t r16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
 static uint32_t r32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
 /* onde estão os ícones e os textos: o pacote dos ícones, o dos textos e o arquivo de cada lista */
+static const char *const ITENS[] = {[PKN_G_DP] = "itemtool/itemdata/item_icon.narc", [PKN_G_PT] = "itemtool/itemdata/item_icon.narc", [PKN_G_HGSS] = "a/0/1/8", [PKN_G_BW] = "a/0/2/5", [PKN_G_B2W2] = "a/0/2/5",
+  [PKN_G_XY] = "a/0/9/4", [PKN_G_ORAS] = "a/0/9/2", [PKN_G_SM] = "a/0/6/1", [PKN_G_USUM] = "a/0/6/1"};
 static const struct { const char *icons, *text; int idx[PKN_TXTS]; } CFG[] = {
   [PKN_G_DP] = {"poketool/icongra/poke_icon.narc", "msgdata/msg.narc", {362, 344, 552, 190, 588}}, [PKN_G_PT] = {"poketool/icongra/pl_poke_icon.narc", "msgdata/pl_msg.narc", {412, 392, 610, 202, 647}},
   [PKN_G_HGSS] = {"a/0/2/0", "a/0/2/7", {237, 222, 720, 34, 750}},
@@ -168,6 +170,34 @@ static int carrega3(PknView *v, const PknTables *t, const PknBuf *c) {
   return -1;
 }
 
+/* ---- os ícones dos itens. Sem eles a tela usa um desenho genérico, então nada aqui impede a ROM de abrir */
+static void itens_gba(PknView *v, const PknBuf *c) { /* pares de endereços: a imagem de 24 x 24 e a paleta, comprimidas */
+#define PONTA(p, z) (r32(p) >= 0x08000000u && r32(p) - 0x08000000u < c->n - 4 && r32(c->d + r32(p) - 0x08000000u) == ((uint32_t)(z) << 8 | 0x10))
+  size_t o = 0; int n = 0;
+  if (c->n < 0x10000) return;
+  for (; o + 8 * 375 <= c->n; o += 4) { for (n = 0; n < 377 && o + 8 * (size_t)n + 8 <= c->n && PONTA(c->d + o + 8 * n, 288) && PONTA(c->d + o + 8 * n + 4, 32); n++) {} if (n >= 375) break; }
+#undef PONTA
+  if (n < 375 || !(v->items.d = malloc((size_t)n * 320)) || !(v->item = calloc((size_t)n, sizeof *v->item))) return;
+  v->items.n = (size_t)n * 320;
+  for (int i = 0; i < n; i++) for (int k = 0; k < 2; k++) {
+    uint32_t a = r32(c->d + o + 8 * i + 4 * k) - 0x08000000u;
+    if (pkn_lz10(c->d + a, c->n - a, v->items.d + 320 * i + (k ? 288 : 0), k ? 32 : 288)) return;
+  }
+  v->nitem = n;
+}
+static void itens(PknView *v, PknRom *r, const PknTables *t, const PknBuf *c) {
+  static const uint8_t S5[] = {2, 0, 3, 0, 4, 0, 5, 0, 6, 0, 7, 0, 8, 0, 9, 0, 10, 0, 11, 0, 12, 0, 13, 0}, S6[] = {0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 5, 0, 0, 0, 6, 0, 0, 0, 7, 0, 0, 0, 8, 0, 0, 0};
+  int g = pkn_group_gen(v->group), n = g == 4 || g == 5 ? t->nitems : v->ntxt[PKN_TXT_ITEM]; const uint8_t *q = NULL;
+  if (n < 2 || pkn_rom_pack(r, ITENS[v->group], &v->items) || (g == 4 && !t->item_icon) || !(v->item = calloc((size_t)n, sizeof *v->item))) return;
+  if (g > 4) { /* no código, do item 0 em diante: no DS, o arquivo da imagem e o da paleta; no 3DS, um arquivo só. Há outras listas 0, 1, 2...: nesta, o item 0 é o ícone vazio, do fim do pacote */
+    size_t sn = g == 5 ? sizeof S5 : sizeof S6;
+    for (q = c->d; (q = pkn_find(q, c->n - (size_t)(q - c->d), g == 5 ? S5 : S6, sn, 4 * (size_t)(n - 1))) && (q - c->d < 4 || (q - c->d) % 4 || r16(q - 4) >= v->items.count || r16(q - 4) + 4 < v->items.count); q++) {}
+  }
+  if (g > 4 && !q) return;
+  for (int i = 1; i < n; i++) for (int k = 0; k < 2; k++) v->item[i][k] = g == 4 ? t->item_icon[i][k] : g == 5 ? r16(q + 4 * (i - 1) + 2 * k) : k ? 0 : r16(q + 4 * (i - 1));
+  v->nitem = n;
+}
+
 int pkn_view_load(PknRom *r, const PknTables *t, PknView *v, char *err, size_t errn) {
   PknPack p = {0}; PknBuf code = {0};
   memset(v, 0, sizeof *v);
@@ -178,6 +208,7 @@ int pkn_view_load(PknRom *r, const PknTables *t, PknView *v, char *err, size_t e
   }
   if (pkn_group_gen(v->group) == 3) {
     if (pkn_rom_code(r, &code) || carrega3(v, t, &code)) goto ruim;
+    itens_gba(v, &code);
     pkn_buf_free(&code);
     return 0;
   }
@@ -186,6 +217,7 @@ int pkn_view_load(PknRom *r, const PknTables *t, PknView *v, char *err, size_t e
   pkn_pack_free(&p);
   if (pkn_rom_pack(r, CFG[v->group].icons, &v->icons) || v->icons.count < 2 || pkn_rom_code(r, &code)) goto ruim;
   if (pkn_group_gen(v->group) == 4 ? icones_4(v, &code) : pkn_group_gen(v->group) == 5 ? icones_ds(v, t, &code) : icones_3ds(v, t, &code)) goto ruim;
+  itens(v, r, t, &code);
   pkn_buf_free(&code);
   return 0;
 ruim:
@@ -194,8 +226,8 @@ ruim:
   return -1;
 }
 void pkn_view_free(PknView *v) {
-  pkn_pack_free(&v->icons);
-  free(v->icon); free(v->form);
+  pkn_pack_free(&v->icons); pkn_pack_free(&v->items);
+  free(v->icon); free(v->item); free(v->form);
   for (int k = 0; k < PKN_TXTS; k++) free(v->txt[k]);
   memset(v, 0, sizeof *v);
 }
@@ -258,6 +290,54 @@ static int icone_3ds(const PknView *v, const PknMonInfo *m, uint8_t *o, int *w, 
 fim:
   pkn_buf_free(&b);
   return ret;
+}
+static int item_cru(const PknView *v, int item, uint8_t *o) {
+  int g = pkn_group_gen(v->group);
+  memset(o, 0, PKN_ITEM_W * PKN_ITEM_W * 4);
+  if (item < 1 || item >= v->nitem) return -1;
+  if (g < 6) { /* azulejos de 16 cores: 3 x 3 no GBA e 4 x 4 no DS */
+    int l = g == 3 ? 3 : 4, m = g == 3 ? 4 : 0, a = v->item[item][0], b = v->item[item][1]; const uint8_t *d, *p;
+    if (g == 3) { d = v->items.d + 320 * item; p = d + 288; }
+    else {
+      if (a >= v->items.count || b >= v->items.count || v->items.at[a][1] < 0x30 + 512 || v->items.at[b][1] < 0x28 + 32) return -1;
+      d = v->items.d + v->items.at[a][0] + 0x30; p = v->items.d + v->items.at[b][0] + 0x28;
+    }
+    for (int k = 0; k < l * l * 64; k++) {
+      int c = d[k / 2] >> 4 * (k & 1) & 15, q = k >> 6, x = m + q % l * 8 + (k & 7), y = m + q / l * 8 + (k >> 3 & 7);
+      if (c) { uint16_t w = r16(p + 2 * c); cor(o + 4 * (32 * y + x), w & 31, w >> 5 & 31, w >> 10 & 31, 1); }
+    }
+    return 0;
+  }
+  int i = v->item[item][0], ret = -1, nc = 0; PknBuf b = {0};
+  if (i >= v->items.count) return -1;
+  const uint8_t *d = v->items.d + v->items.at[i][0], *px; size_t n = v->items.at[i][1];
+  if (n && d[0] == 0x11) { if (pkn_lz11(d, n, &b)) return -1; d = b.d; n = b.n; }
+  px = d;
+  if (g == 6) {
+    if (n < 4) goto fim;
+    nc = r16(d + 2); px = d + 4 + 2 * nc;
+    if (!nc || nc > 256 || 4 + 2 * (size_t)nc + (nc <= 16 ? 512 : 1024) > n) goto fim;
+  } else if (n < 2048) goto fim;
+  for (int k = 0; k < 1024; k++) { /* o mesmo formato dos ícones dos Pokémon, num quadro de 32 x 32 */
+    int q = k >> 6, x = q % 4 * 8 + ((k & 1) | (k >> 1 & 2) | (k >> 2 & 4)), y = q / 4 * 8 + ((k >> 1 & 1) | (k >> 2 & 2) | (k >> 3 & 4)); uint16_t p;
+    if (g == 6) { int c = nc <= 16 ? px[k / 2] >> 4 * (1 - (k & 1)) & 15 : px[k]; if (c >= nc) continue; p = r16(d + 4 + 2 * c); }
+    else { int a = y; y = 31 - x; x = a; p = r16(d + 2 * k); }
+    if (p & 1) cor(o + 4 * (32 * y + x), p >> 11, p >> 6 & 31, p >> 1 & 31, 1);
+  }
+  ret = 0;
+fim:
+  pkn_buf_free(&b);
+  return ret;
+}
+int pkn_view_item(const PknView *v, int item, uint8_t o[PKN_ITEM_W * PKN_ITEM_W * 4]) {
+  enum { W = PKN_ITEM_W }; int x0 = W, y0 = W, x1 = -1, y1 = -1; uint8_t t[W * W * 4];
+  if (item_cru(v, item, t)) return -1;
+  for (int y = 0; y < W; y++) for (int x = 0; x < W; x++) if (t[4 * (y * W + x) + 3]) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  memset(o, 0, W * W * 4);
+  if (x1 < 0) return -1;
+  int dx = (W - (x1 - x0 + 1)) / 2, dy = (W - (y1 - y0 + 1)) / 2; /* cada jogo encosta o desenho num canto diferente do quadro */
+  for (int y = y0; y <= y1; y++) memcpy(o + 4 * ((y - y0 + dy) * W + dx), t + 4 * (y * W + x0), 4 * (size_t)(x1 - x0 + 1));
+  return 0;
 }
 int pkn_view_icon(const PknView *v, const PknMonInfo *m, uint8_t rgba[PKN_ICON_W * PKN_ICON_H * 4], int *w, int *h) {
   if (m->species < 1 || m->species > v->nspecies || m->form < 0) return -1;

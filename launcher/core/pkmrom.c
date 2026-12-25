@@ -534,10 +534,14 @@ int pkn_tables_load(PknRom *r, PknTables *t, char *err, size_t errn) {
   if (pkn_rom_pack(r, CFG[r->group].moves, &p)) goto ruim;
   const uint8_t *m = p.d + p.at[0][0]; size_t mn = p.count == 1 ? p.at[0][1] : 0; /* um arquivo por golpe (X e Y) ou todos num "WD" com os inícios em u32 */
   t->nmoves = p.count == 1 ? mn >= 4 ? r16(m + 2) : 0 : p.count;
-  if (t->nmoves < 560 || (mn && 8 + 4ull * (unsigned)t->nmoves > mn) || !(t->pp = calloc((size_t)t->nmoves, 1))) goto ruim;
+  if (t->nmoves < 560 || (mn && 8 + 4ull * (unsigned)t->nmoves > mn) || !(t->pp = calloc((size_t)t->nmoves, 1)) || !(t->move_type = malloc((size_t)t->nmoves))) goto ruim;
+  t->nmove_type = t->nmoves;
+  memset(t->move_type, PKN_TYPE_NONE, (size_t)t->nmoves);
   for (int i = 0; i < t->nmoves; i++) {
-    if (mn) { uint32_t o = r32(m + 4 + 4 * i); if ((uint64_t)o + 6 <= mn) t->pp[i] = m[o + 5]; }
-    else if (p.at[i][1] > 5) t->pp[i] = p.d[p.at[i][0] + 5];
+    const uint8_t *q = NULL;
+    if (mn) { uint32_t o = r32(m + 4 + 4 * i); if ((uint64_t)o + 6 <= mn) q = m + o; }
+    else if (p.at[i][1] > 5) q = p.d + p.at[i][0];
+    if (q) { t->pp[i] = q[5]; if (i) t->move_type[i] = (uint8_t)pkn_type_of(6, q[0]); }
   }
   pkn_pack_free(&p);
   for (int j = 1; j < 8; j++) {
@@ -555,9 +559,45 @@ ruim:
   return -1;
 }
 void pkn_tables_free(PknTables *t) {
-  free(t->personal); free(t->pp); free(t->pocket); free(t->national); free(t->raw_name); free(t->item_from3); free(t->charset);
+  free(t->personal); free(t->pp); free(t->pocket); free(t->national); free(t->raw_name); free(t->item_from3); free(t->charset); free(t->move_type); free(t->item_icon);
   for (int i = 0; i < PKN_LANGS; i++) free(t->names[i]);
   memset(t, 0, sizeof *t);
+}
+int pkn_lz10(const uint8_t *d, size_t n, uint8_t *out, size_t need) {
+  size_t p = 4, o = 0;
+  if (n < 5 || d[0] != 0x10 || r32(d) >> 8 < need) return -1;
+  while (o < need) {
+    if (p >= n) return -1;
+    for (int f = d[p++], k = 7; k >= 0 && o < need; k--) {
+      if (f >> k & 1) {
+        if (p + 2 > n) return -1;
+        size_t len = (d[p] >> 4) + 3u, back = ((d[p] & 15u) << 8 | d[p + 1]) + 1u;
+        if (back > o) return -1;
+        for (p += 2; len && o < need; len--, o++) out[o] = out[o - back];
+      } else { if (p >= n) return -1; out[o++] = d[p++]; }
+    }
+  }
+  return 0;
+}
+
+int pkn_type_of(int gen, int v) { /* nas gerações 1 e 2 os especiais começam no 20; nas 3 e 4 o 9 é o "???"; o Fada só existe da 6 em diante */
+  if (gen < 3) return v < 6 ? v : v >= 7 && v <= 9 ? v - 1 : v >= 20 && v <= 27 ? v - 11 : PKN_TYPE_NONE;
+  if (gen < 5) return v < 9 ? v : v > 9 && v < 18 ? v - 1 : PKN_TYPE_NONE;
+  return v >= 0 && v < PKN_TYPE_NONE ? v : PKN_TYPE_NONE;
+}
+int pkn_load_move_types(PknTables *t, const uint8_t *rows, int n, int step, int at) {
+  if (!(t->move_type = malloc((size_t)n))) return -1;
+  t->nmove_type = n;
+  for (int i = 0; i < n; i++) t->move_type[i] = (uint8_t)(i ? pkn_type_of(pkn_group_gen(t->group), rows[i * step + at]) : PKN_TYPE_NONE);
+  return 0;
+}
+void pkn_types(const PknTables *t, int sp, int f, int out[2]) {
+  const uint8_t *p = pkn_personal(t, sp, f); int gen = pkn_group_gen(t->group);
+  out[0] = out[1] = PKN_TYPE_NONE;
+  if (!p) return;
+  if (gen > 3 && (sp == 493 || sp == 773)) { out[0] = out[1] = pkn_type_of(gen, f); return; } /* o Arceus e o Silvally: o número da forma é o do tipo */
+  p += gen == 2 ? 7 : 6;
+  for (int i = 0; i < 2; i++) out[i] = pkn_type_of(gen, p[i]);
 }
 const uint8_t *pkn_personal(const PknTables *t, int sp, int f) {
   if (sp < 1 || sp > t->max_species) return NULL;

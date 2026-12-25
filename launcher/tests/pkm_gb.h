@@ -50,6 +50,8 @@ static void rom_gb(const char *path, const char *titulo, int gen, int crystal, i
     if (!crystal) { static const uint8_t E[] = {0xFE, 0xFD, 0x20, 0x0C, 0x21, 0x00, 0x40, 0x3E, 0x15}; memcpy(d + 0x517CC, E, sizeof E); }
   }
   uint8_t *q = d + (gen == 1 ? 0xB0000 : 0x1B1574); for (int i = 1; i < (gen == 1 ? 166 : 252); i++) { snprintf(s, sizeof s, i == 1 ? "POUND" : i == 2 ? "KARATE CHOP" : "GOLPE %d", i); txt1(q, s, 13); q += strlen(s) + 1; }
+  int lin = gen == 1 ? 6 : 7; q = d + (gen == 1 ? 0x38000 : 0x41AFE); /* os golpes: número, efeito, força, tipo, acerto e PP */
+  for (int i = 1; i < (gen == 1 ? 166 : 252); i++) { uint8_t *p = q + lin * (i - 1); memcpy(p, i == 1 ? "\1\0\x28\0\xFF\x23" : i == 2 ? "\2\0\x32\1\xFF\x19" : "\0\1\1\0\1\1", 6); p[0] = (uint8_t)i; p[3] = gen == 1 && i == 2 ? 0 : cru(gen, i); } /* na geração 1 o Karate Chop era Normal */
   if (embutida) { poe(&r, NULL, (512 - tam % 512) % 512); uint32_t n = (uint32_t)(r.n - z); poe(&r, "PKNPACK1", 8); u32(&r, n); u32(&r, 0); poe(&r, "gb\0\0\0\0\0\0" "0123456789abcde", 24); }
   grava(path, &r); free(r.d);
 }

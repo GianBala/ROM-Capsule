@@ -30,9 +30,16 @@ typedef struct {
   int species, form, gender; /* 0 macho, 1 fêmea, 2 sem gênero */
   int level, item, lang, egg, shiny, nicknamed, ability, nature; /* habilidade e natureza: -1 = a geração não tem */
   int stats[6];   /* PS, ataque, defesa, velocidade, ataque e defesa especiais, calculados como o jogo faz ao tirar o Pokémon da caixa; na geração 1 os dois especiais são um só */
-  int moves[4];   /* 0 = sem golpe */
+  int iv[6], ev[6]; /* na mesma ordem; nas gerações 1 e 2, os DVs (0 a 15) e o esforço (0 a 65535) */
+  int types[2];   /* PKN_TYPE_*; quem tem um só repete */
+  int moves[4], pp[4], move_type[4]; /* golpe 0 = nenhum */
+  int friendship; /* com quem está com ele agora; -1 na geração 1, que não guarda */
+  int pokerus;    /* o byte do Pokérus: 0 = nunca teve */
+  int memories;   /* 3DS: fitas de concurso e da Battle Tower que viraram contagem */
+  uint32_t exp;
   char name[40], ot[40];
 } PknMonInfo;
+void pkn_mon_types(const PknTables *t, PknMonInfo *o); /* os tipos dele e os dos golpes, com a espécie, a forma e os golpes já preenchidos */
 void pkn_mon_info(const uint8_t *mon, const PknTables *t, PknMonInfo *o); /* mon em claro; t = as tabelas do jogo em que ele está */
 
 typedef struct { int year, month, day; } PknDate; /* a data da chegada, gravada nele como a do encontro */

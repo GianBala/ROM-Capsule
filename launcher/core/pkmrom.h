@@ -34,6 +34,11 @@ int pkn_rom_overlay(PknRom *r, int i, PknBuf *out);              /* DS: a parte 
 int pkn_lz11(const uint8_t *d, size_t n, PknBuf *out);           /* 0 ok, -1 dados inválidos */
 int pkn_blz(const uint8_t *d, size_t n, PknBuf *out);            /* compressão "de trás para a frente" do código do DS e do 3DS */
 
+/* Os tipos, com os números das gerações 6 e 7. As de antes têm outros, e pkn_type_of os traduz. */
+enum { PKN_TYPE_NORMAL = 0, PKN_TYPE_FIGHTING, PKN_TYPE_FLYING, PKN_TYPE_POISON, PKN_TYPE_GROUND, PKN_TYPE_ROCK, PKN_TYPE_BUG, PKN_TYPE_GHOST, PKN_TYPE_STEEL, PKN_TYPE_FIRE, PKN_TYPE_WATER, PKN_TYPE_GRASS,
+  PKN_TYPE_ELECTRIC, PKN_TYPE_PSYCHIC, PKN_TYPE_ICE, PKN_TYPE_DRAGON, PKN_TYPE_DARK, PKN_TYPE_FAIRY, PKN_TYPE_NONE /* o "???" do Curse até a geração 4 */, PKN_TYPES };
+int pkn_type_of(int gen, int raw);
+
 #define PKN_NAME_MAX 12
 enum { PKN_POCKET_ITEMS = 0, PKN_POCKET_MEDICINE = 1, PKN_POCKET_TM = 2, PKN_POCKET_BERRIES = 3, PKN_POCKET_KEY = 4, PKN_POCKETS = 5 }; /* os números são os da ROM */
 #define PKN_LANGS 9 /* índice = o idioma gravado no Pokémon: 1 japonês, 2 inglês, 3 francês, 4 italiano, 5 alemão, 7 espanhol, 8 coreano */
@@ -42,6 +47,8 @@ typedef struct {
   uint8_t *personal; int nper, per_size;             /* dados por espécie e forma */
   uint8_t *pocket; int nitems;                       /* DS: o bolso da mochila de cada item (PKN_POCKET_*) */
   uint8_t *pp; int nmoves;                           /* PP de cada golpe (gerações 4 a 7) */
+  uint8_t *move_type; int nmove_type;                /* o tipo de cada golpe (PKN_TYPE_*), em todas as gerações */
+  uint16_t (*item_icon)[2];                          /* geração 4: o arquivo da imagem e o da paleta de cada item (nitems linhas) */
   uint16_t (*names[PKN_LANGS])[PKN_NAME_MAX + 1];    /* 3DS: nome da espécie por idioma, em UTF-16 terminado em 0 */
   int nspecies, max_species;                         /* linhas de `names`; a última espécie que o jogo conhece */
   uint16_t form_first[1024]; uint8_t form_count[1024]; /* 3DS: a posição de cada forma nas listas da Pokédex (count 0 = espécie sem formas) */
@@ -63,4 +70,7 @@ typedef struct {
 /* 0 ok; -1 com err preenchido */
 int pkn_tables_load(PknRom *r, PknTables *t, char *err, size_t errn);
 void pkn_tables_free(PknTables *t);
+int pkn_lz10(const uint8_t *d, size_t n, uint8_t *out, size_t need); /* enche `out` até `need`; -1 se os dados acabam antes */
+void pkn_types(const PknTables *t, int species, int form, int out[2]); /* os tipos da espécie; quem tem um só repete */
+int pkn_load_move_types(PknTables *t, const uint8_t *rows, int n, int step, int at); /* a linha 0 em `rows`; o tipo no byte `at` de cada uma */
 const uint8_t *pkn_personal(const PknTables *t, int species, int form); /* NULL se a espécie não existe neste jogo */

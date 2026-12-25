@@ -5,7 +5,7 @@
  * O Omega Ruby, o Alpha Sapphire e a geração 7 têm desenhos prontos, mas uns 90 por jogo cortados na borda do quadro: esses e os ovos também vêm daqui. */
 #include "pkmrom.h"
 
-typedef struct { uint8_t *px; int w, h; } PknImg; /* RGBA, sem espaço entre as linhas */
+typedef struct { uint8_t *px; int w, h, frame; } PknImg; /* RGBA, sem espaço entre as linhas; frame = o lado do quadro de onde o desenho foi recortado (0: veio de um modelo 3D, no tamanho pedido) */
 void pkn_img_free(PknImg *g);
 
 /* `model`, `tex` e `anim` são os arquivos do pacote já descomprimidos; `anim` pode estar vazio (o modelo sai na pose de repouso). O maior lado do desenho fica com `size` pontos, e a

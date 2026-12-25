@@ -124,11 +124,16 @@ static void stats(PknMonInfo *o, const uint8_t *base, uint32_t iv, const uint8_t
   static const int BIT[6] = {0, 1, 2, 5, 3, 4}; /* a ordem dos bits do treino especial (geração 7), em que a velocidade é a última */
   for (int i = 0; i < 6; i++) {
     int v = (2 * base[i] + (treinado >> BIT[i] & 1 ? 31 : (int)(iv >> 5 * i & 31)) + ev[i] / 4) * o->level / 100;
+    o->iv[i] = (int)(iv >> 5 * i & 31); o->ev[i] = ev[i];
     if (!i) { o->stats[0] = o->species == 292 ? 1 : v + o->level + 10; continue; } /* o Shedinja tem sempre 1 */
     v += 5;
     if (o->nature / 5 != o->nature % 5) { if (o->nature / 5 == i - 1) v = v * 110 / 100; else if (o->nature % 5 == i - 1) v = v * 90 / 100; }
     o->stats[i] = v;
   }
+}
+void pkn_mon_types(const PknTables *t, PknMonInfo *o) {
+  pkn_types(t, o->species, o->form, o->types);
+  for (int i = 0; i < 4; i++) o->move_type[i] = o->moves[i] > 0 && o->moves[i] < t->nmove_type ? t->move_type[o->moves[i]] : PKN_TYPE_NONE;
 }
 static void info3(const uint8_t *u, const PknTables *t, PknMonInfo *o) {
   uint32_t pid = r32(u), iv = r32(u + 0x48); const uint8_t *p;
@@ -138,8 +143,10 @@ static void info3(const uint8_t *u, const PknTables *t, PknMonInfo *o) {
   o->form = forma3(o->species, pid, t); o->gender = genero(p[16], pid);
   o->ability = iv >> 31 && p[23] ? p[23] : p[22]; o->nicknamed = apelido3(u, t);
   o->level = pkn_level(p[19], r32(u + 36));
-  for (int i = 0; i < 4; i++) o->moves[i] = r16(u + 44 + 2 * i);
+  for (int i = 0; i < 4; i++) { o->moves[i] = r16(u + 44 + 2 * i); o->pp[i] = u[52 + i]; }
+  o->exp = r32(u + 36); o->friendship = u[41]; o->pokerus = u[0x44];
   stats(o, p, iv, u + 56, 0);
+  pkn_mon_types(t, o);
   pkn_text3(u + 8, 10, o->lang == 1, o->name, sizeof o->name);
   pkn_text3(u + 0x14, 7, o->lang == 1, o->ot, sizeof o->ot);
 }
@@ -158,7 +165,11 @@ void pkn_mon_info(const uint8_t *u, const PknTables *t, PknMonInfo *o) {
   o->shiny = (r16(u + 0xC) ^ r16(u + 0xE) ^ (pid & 0xFFFF) ^ (pid >> 16)) < (g5 ? 8u : 16u);
   const uint8_t *p = pkn_personal(t, o->species, o->form);
   o->level = p ? pkn_level(p[gen == 4 ? 0x13 : 0x15], r32(u + 0x10)) : 0;
-  for (int i = 0; i < 4; i++) o->moves[i] = r16(u + (g5 ? 0x28 : 0x5A) + 2 * i);
+  for (int i = 0; i < 4; i++) { o->moves[i] = r16(u + (g5 ? 0x28 : 0x5A) + 2 * i); o->pp[i] = u[(g5 ? 0x30 : 0x62) + i]; }
+  o->exp = r32(u + 0x10); o->friendship = g5 ? u[0x14] : u[u[0x93] ? 0xA2 : 0xCA];
+  o->pokerus = u[g5 ? 0x82 : 0x2B];
+  if (!g5) o->memories = u[0x38] + u[0x39];
+  pkn_mon_types(t, o);
   if (p) stats(o, p, iv, u + (g5 ? 0x18 : 0x1E), gen == 7 ? u[0xDE] : 0);
   if (gen == 4) { pkn_text4(u + 0x48, 11, o->name, sizeof o->name); pkn_text4(u + 0x68, 8, o->ot, sizeof o->ot); return; }
   pkn_utf16_to_utf8(u + (g5 ? 0x48 : 0x40), g5 ? 11 : 13, o->name, sizeof o->name);

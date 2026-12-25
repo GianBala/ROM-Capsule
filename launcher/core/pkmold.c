@@ -90,6 +90,9 @@ int pkn_tables_gen3(PknRom *r, PknTables *t) {
   memcpy(t->personal, p - 28, 412 * 28);
   static const uint8_t DEOXYS[4][6] = {{50, 150, 50, 150, 150, 50}, {50, 180, 20, 150, 180, 20}, {50, 70, 160, 90, 70, 160}, {50, 95, 90, 180, 95, 90}};
   memcpy(t->personal + 28 * t->internal[386], DEOXYS[t->deoxys_form], 6); /* a tabela tem sempre a forma normal: a do jogo está à parte, no código */
+  static const uint8_t GOLPES[] = {0, 40, 0, 100, 35}, GOLPE2[] = {43, 50, 1, 100, 25}; /* o Pound e o Karate Chop, em linhas de 12 bytes: efeito, força, tipo, acerto e PP */
+  for (q = c.d; (q = pkn_find(q, c.n - (size_t)(q - c.d), GOLPES, sizeof GOLPES, 354 * 12)) && memcmp(q + 12, GOLPE2, sizeof GOLPE2); q++) {}
+  if (!q || q - c.d < 12 || pkn_load_move_types(t, q - 12, 355, 12, 2)) goto fim;
   if (!(q = pkn_find(c.d, c.n, NOME, sizeof NOME, 11 * 411)) || q - c.d < 11 || !(t->raw_name = malloc(412 * 11))) goto fim;
   memcpy(t->raw_name, q - 11, 412 * 11);
   ret = 0;
@@ -129,17 +132,19 @@ int pkn_tables_gen4(PknRom *r, PknTables *t) {
   for (int i = 1; i < p.count; i++) { if (p.at[i][1] < 44) goto ruim; memcpy(t->personal + 44 * i, p.d + p.at[i][0], 44); }
   t->nper = p.count;
   pkn_pack_free(&p);
-  if (pkn_rom_pack(r, CFG[t->group].mov, &p) || p.count < 468 || !(t->pp = calloc((size_t)p.count, 1))) goto ruim;
-  for (int i = 1; i < p.count; i++) if (p.at[i][1] > 6) t->pp[i] = p.d[p.at[i][0] + 6];
+  if (pkn_rom_pack(r, CFG[t->group].mov, &p) || p.count < 468 || !(t->pp = calloc((size_t)p.count, 1)) || !(t->move_type = malloc(468))) goto ruim;
+  t->nmove_type = 468; memset(t->move_type, PKN_TYPE_NONE, 468);
+  for (int i = 1; i < p.count; i++) if (p.at[i][1] > 6) { t->pp[i] = p.d[p.at[i][0] + 6]; if (i < 468) t->move_type[i] = (uint8_t)pkn_type_of(4, p.d[p.at[i][0] + 4]); }
   t->nmoves = 468; /* a tabela tem linhas sem golpe depois do Shadow Force */
   pkn_pack_free(&p);
   t->nitems = CFG[t->group].nitems; t->nfrom3 = 377;
-  if (pkn_rom_code(r, &c) || pkn_rom_pack(r, CFG[t->group].item, &p) || !(t->pocket = malloc((size_t)t->nitems)) || !(t->item_from3 = calloc((size_t)t->nfrom3, sizeof *t->item_from3))) goto ruim;
+  if (pkn_rom_code(r, &c) || pkn_rom_pack(r, CFG[t->group].item, &p) || !(t->pocket = malloc((size_t)t->nitems)) || !(t->item_icon = calloc((size_t)t->nitems, sizeof *t->item_icon)) || !(t->item_from3 = calloc((size_t)t->nfrom3, sizeof *t->item_from3))) goto ruim;
   const uint8_t *q = pkn_find(c.d, c.n, ITENS, sizeof ITENS, 8 * (size_t)(t->nitems - 1));
   if (!q) goto ruim;
   memset(t->pocket, 0xFF, (size_t)t->nitems);
   for (int i = 1; i < t->nitems; i++, q += 8) {
     int f = r16(q), velho = r16(q + 6);
+    t->item_icon[i][0] = r16(q + 2); t->item_icon[i][1] = r16(q + 4);
     if (f > 0 && f < p.count && p.at[f][1] >= 10) t->pocket[i] = r16(p.d + p.at[f][0] + 8) >> 7 & 7; /* os números sem item apontam para o arquivo 0 */
     if (velho && velho < t->nfrom3 && !t->item_from3[velho]) t->item_from3[velho] = (uint16_t)i;
   }
@@ -161,8 +166,9 @@ ruim:
 int pkn_tables_gen5(PknRom *r, PknTables *t) {
   static const uint8_t SIG[] = {0x00, 0x30, 1, 0, 0x41, 0x30, 2, 0, 0x42, 0x30, 3, 0};
   PknPack p = {0}; PknBuf f = {0}, c = {0}; int ret = -1, n = 0;
-  if (pkn_rom_pack(r, "a/0/2/1", &p) || p.count < 560 || !(t->pp = calloc((size_t)p.count, 1))) goto fim;
-  for (int i = 1; i < p.count; i++) if (p.at[i][1] > 5) t->pp[i] = p.d[p.at[i][0] + 5];
+  if (pkn_rom_pack(r, "a/0/2/1", &p) || p.count < 560 || !(t->pp = calloc((size_t)p.count, 1)) || !(t->move_type = malloc((size_t)p.count))) goto fim;
+  t->nmove_type = p.count; memset(t->move_type, PKN_TYPE_NONE, (size_t)p.count);
+  for (int i = 1; i < p.count; i++) if (p.at[i][1] > 5) { t->pp[i] = p.d[p.at[i][0] + 5]; t->move_type[i] = (uint8_t)pkn_type_of(5, p.d[p.at[i][0]]); }
   t->nmoves = p.count;
   if (pkn_rom_file(r, "dl_rom/child_r_eng.srl", &f) || f.n < 0x200) goto fim;
   uint32_t o = r32(f.d + 0x20), z = r32(f.d + 0x2C);

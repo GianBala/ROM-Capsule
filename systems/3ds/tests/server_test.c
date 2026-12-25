@@ -622,12 +622,13 @@ typedef struct { uint64_t id, pass; } Key2;
 static void wr_k(Con *c, Wr *w, Key2 k) { uint32_t e = mark(c, w); wr64(w, k.id); wr64(w, k.pass); done(w, e); }
 static Key2 rd_k(Con *c, Rd *r) { skip(c, r); Key2 k; k.id = rd64(r); k.pass = rd64(r); return k; }
 static void index_(uint8_t o[160], uint32_t sp, uint32_t sex, uint32_t range, uint32_t special) { memset(o, 0, 160); o[0] = (uint8_t)sp; o[1] = (uint8_t)(sp >> 8); o[2] = (uint8_t)sex; o[3] = (uint8_t)range; o[8] = (uint8_t)!special; }
-static Key2 reserve(Con *c) { Rd r = rmc(c, 115, 40, NULL); return rd_k(c, &r); }
+#define GTS(c, m) ((c)->headers ? (m) + 7 : (m)) /* na 7ª geração os oito métodos são os 47 a 54 */
+static Key2 reserve(Con *c) { Rd r = rmc(c, 115, GTS(c, 40), NULL); return rd_k(c, &r); }
 static Key2 leave_one(Con *c, uint32_t sp, uint32_t sex, uint32_t range, uint32_t special, const char *poke) {
   uint8_t ix[160]; index_(ix, sp, sex, range, special);
   Key2 k = reserve(c);
   Wr w = args(); uint32_t e = mark(c, &w); wr_k(c, &w, k); wr16(&w, 30); wr_qbuf(&w, ix, 160); wr_qbuf(&w, poke, (uint32_t)strlen(poke)); wr_qbuf(&w, "sig", 3); done(&w, e);
-  rmc(c, 115, 41, &w);
+  rmc(c, 115, GTS(c, 41), &w);
   return k;
 }
 typedef struct { uint32_t total, given, version; uint64_t id; uint32_t species; } Hit;
@@ -636,31 +637,49 @@ static Hit seek(Con *c, uint32_t sp, uint32_t sex, uint32_t range, uint32_t plai
   Hit h; memset(&h, 0, sizeof h);
   Wr w = args(); uint32_t e = mark(c, &w); wr_k(c, &w, (Key2){0, 0}); wr32(&w, 16); for (int i = 0; i < 16; i++) wr32(&w, cond[i]);
   wr8(&w, 0); wr8(&w, 0); wr64(&w, 0); wr64(&w, 0); uint32_t e2 = mark(c, &w); wr32(&w, off); wr32(&w, size); done(&w, e2); done(&w, e);
-  Rd r = rmc(c, 115, 42, &w); skip(c, &r); h.total = rd32(&r); h.given = rd32(&r);
+  Rd r = rmc(c, 115, GTS(c, 42), &w); skip(c, &r); h.total = rd32(&r); h.given = rd32(&r);
   if (h.given) { skip(c, &r); h.id = rd64(&r); (void)rd32(&r); (void)rd64(&r); const uint8_t *i = rd_qbuf(&r, &n); h.version = rd32(&r); if (i) h.species = i[0] | (uint32_t)i[1] << 8; }
   if (r.bad) h.total = 0xFFFFFFFF;
   return h;
 }
 static Key2 look(Con *c, Hit h, char *poke) { /* vê o Pokémon e recebe a senha da troca */
   uint32_t n; Wr w = args(); uint32_t e = mark(c, &w), e2 = mark(c, &w); wr64(&w, h.id); wr32(&w, h.version); done(&w, e2); wr_k(c, &w, (Key2){0, 0}); done(&w, e);
-  Rd r = rmc(c, 115, 43, &w); skip(c, &r); skip(c, &r); (void)rd64(&r); rd_qbuf(&r, &n); const uint8_t *p = rd_qbuf(&r, &n); poke[0] = 0; if (p) { memcpy(poke, p, n); poke[n] = 0; }
+  Rd r = rmc(c, 115, GTS(c, 43), &w); skip(c, &r); skip(c, &r); (void)rd64(&r); rd_qbuf(&r, &n); const uint8_t *p = rd_qbuf(&r, &n); poke[0] = 0; if (p) { memcpy(poke, p, n); poke[n] = 0; }
   return rd_k(c, &r);
 }
 static uint64_t swap(Con *c, Hit h, Key2 trade, Key2 mine, const char *poke) {
   uint8_t ix[160]; index_(ix, 9, 1, 1, 0); uint32_t n;
   Wr w = args(); uint32_t e = mark(c, &w), e2 = mark(c, &w); wr64(&w, h.id); wr32(&w, h.version); done(&w, e2); wr_k(c, &w, trade); wr_k(c, &w, mine); wr16(&w, 30);
   wr_qbuf(&w, ix, 160); wr_qbuf(&w, poke, (uint32_t)strlen(poke)); wr_qbuf(&w, "sig", 3); wr8(&w, 0); done(&w, e);
-  Rd r = rmc(c, 115, 44, &w); skip(c, &r); skip(c, &r); (void)rd64(&r); rd_qbuf(&r, &n); rd_qbuf(&r, &n);
+  Rd r = rmc(c, 115, GTS(c, 44), &w); skip(c, &r); skip(c, &r); (void)rd64(&r); rd_qbuf(&r, &n); rd_qbuf(&r, &n);
   return rd64(&r);
 }
 static int mine_is(Con *c, Key2 k, uint32_t method, char *poke) { /* 45 e 46: o Pokémon; devolve se já foi trocado, ou -1 */
   uint32_t n; Wr w = args(); uint32_t e = mark(c, &w); wr_k(c, &w, k); done(&w, e); poke[0] = 0;
-  Rd r = rmc(c, 115, method, &w); skip(c, &r); skip(c, &r); (void)rd64(&r); rd_qbuf(&r, &n); const uint8_t *p = rd_qbuf(&r, &n); if (p) { memcpy(poke, p, n); poke[n] = 0; }
+  Rd r = rmc(c, 115, GTS(c, method), &w); skip(c, &r); skip(c, &r); (void)rd64(&r); rd_qbuf(&r, &n); const uint8_t *p = rd_qbuf(&r, &n); if (p) { memcpy(poke, p, n); poke[n] = 0; }
   if (r.bad) return -1;
   return method == 46 ? rd8(&r) : 1;
 }
-static uint32_t erase(Con *c, Key2 k, uint32_t traded) { Wr w = args(); uint32_t e = mark(c, &w); wr_k(c, &w, k); wr8(&w, traded); done(&w, e); rmc(c, 115, 47, &w); return c->err; }
+static uint32_t erase(Con *c, Key2 k, uint32_t traded) { Wr w = args(); uint32_t e = mark(c, &w); wr_k(c, &w, k); wr8(&w, traded); done(&w, e); rmc(c, 115, GTS(c, 47), &w); return c->err; }
 
+static uint32_t rewrite(Con *c, uint64_t id, uint32_t flags, const char *text) { /* ChangeMetas, com um item só; devolve o resultado dele */
+  Wr w = args(); wr32(&w, 0); wr32(&w, 1);
+  uint32_t e = mark(c, &w);
+  wr64(&w, id); wr32(&w, flags); wr_str(&w, "");
+  for (int i = 0; i < 2; i++) { uint32_t q = mark(c, &w); wr8(&w, 3); wr32(&w, 0); done(&w, q); }
+  wr16(&w, 90); wr_qbuf(&w, text, (uint32_t)strlen(text)); wr32(&w, 1); wr_str(&w, "rotulo"); wr64(&w, 0); wr32(&w, 0); wr16(&w, 0); wr8(&w, 0); wr32(&w, 7);
+  done(&w, e); wr8(&w, 0);
+  Rd r = rmc(c, 115, 39, &w);
+  return c->err || rd32(&r) != 1 ? 0 : rd32(&r);
+}
+static bool card_is(Con *c, uint64_t id, const char *text) {
+  Wr w = args(); wr32(&w, 1); wr64(&w, id);
+  Rd r = rmc(c, 115, 9, &w); uint32_t k;
+  if (rd32(&r) != 1) return false;
+  skip(c, &r); uint64_t got = rd64(&r); (void)rd32(&r); (void)rd32(&r); rd_qbuf(&r, &k); (void)rd16(&r);
+  const uint8_t *q = rd_qbuf(&r, &k);
+  return !r.bad && got == id && k == strlen(text) && q && !memcmp(q, text, k);
+}
 static void test_gts(bool headers, const char *path) {
   new_tag();
   remove(path);
@@ -708,6 +727,10 @@ static void test_gts(bool headers, const char *path) {
   Rd r = rmc(d, 115, 21, &w); uint64_t id = rd64(&r); CHECK(id && !r.bad, "guarda a ficha");
   w = args(); wr32(&w, 2); wr64(&w, id); wr64(&w, 999999); r = rmc(d, 115, 9, &w); CHECK(rd32(&r) == 2 && !r.bad, "duas pedidas, duas respondidas");
   skip(d, &r); uint64_t i2 = rd64(&r); (void)rd32(&r); (void)rd32(&r); rd_qbuf(&r, &n); (void)rd16(&r); const uint8_t *q = rd_qbuf(&r, &n); CHECK(i2 == id && n == 9 && q && !memcmp(q, "treinador", 9), "com o que foi guardado");
+  CHECK(rewrite(d, id, 0x50, "treinador novo") == 0x00690001 && card_is(d, id, "treinador novo"), "a ficha é trocada no lugar");
+  CHECK(rewrite(d, id, 0x40, "nada") == 0x00690001 && card_is(d, id, "treinador novo"), "e só muda o que o pedido diz mudar");
+  CHECK(rewrite(d, id + 500, 0x50, "sumida") == 0x00690001 && card_is(d, id + 500, "sumida") && leave_one(d, 9, 1, 1, 0, "x").id == id + 501, "a que sumiu volta com o mesmo número, e os próximos vêm depois");
+  CHECK(rewrite(d, id + 501, 0x50, "x") >> 31, "um Pokémon não é uma ficha");
   con_free(d);
   /* arquivo estragado: há Pokémon ali, então ele não é mexido */
   FILE *f = fopen(path, "rb+"); long size = 0; if (f) { fseek(f, 0, SEEK_END); size = ftell(f); fseek(f, 8, SEEK_SET); fputc(0xFF, f); fputc(0xFF, f); fclose(f); }
@@ -770,6 +793,8 @@ static void test_http(void) {
   b[at + 5] = 3; http_get(c, s, http_open(c, s, V), b, n, o, &st); CHECK(st == 400, "a quantidade não bate com o tamanho");
   http_get(c, s, http_open(c, s, V), b, 5, o, &st); CHECK(st == 400, "sem o fim da ficha");
   http_get(c, s, http_open(c, s, "https://x/validator2/v1/public_key"), b, n, o, &st); CHECK(st == 200, "a chave da 7ª geração, no endereço dela");
+  b[at + 2] = 0; b[at + 3] = 7; b[at + 5] = 1; /* o registro do GTS: 392 bytes na 6ª geração, 400 na 7ª */
+  for (int g = 0; g < 2; g++) for (int q = 0; q < 2; q++) { http_get(c, s, http_open(c, s, g ? "https://x/validator2/v1/validate" : V), b, at + 6 + (q ? 400 : 392), o, &st); CHECK(st == (g == q ? 200u : 400u), "o registro do GTS %d %d", g, q); }
   http_get(c, s, http_open(c, s, "https://x/validator/v1/validatex"), b, n, o, &st); CHECK(st == 404, "outra página");
   int k = 0; while (k < 50 && http_open(c, s, V)) k++; CHECK(k == 8, "oito pedidos ao mesmo tempo: %d", k);
   for (int it = 0; it < 40000; it++) {

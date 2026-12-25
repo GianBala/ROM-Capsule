@@ -22,16 +22,16 @@ struct Http { Ctx c[CTXS]; };
 static void drop(Ctx *c) { free(c->body); memset(c, 0, sizeof *c); }
 void http_free(N3DS *n) { if (!n->http) return; for (int i = 0; i < CTXS; i++) drop(&n->http->c[i]); free(n->http); n->http = NULL; }
 
-/* O parecer da geração 6. Pedido: a ficha do serviço (texto e um zero), a versão da chave que o save guarda, o tipo e a quantidade (de trás para a frente), e os Pokémon: 232 bytes
- * cada, ou 392 no tipo 0x100. Resposta: 0, a quantidade, um resultado por Pokémon (0 = bom) e a assinatura de tudo o que veio; ou 2, para o jogo buscar a chave pública e repetir. */
+/* O parecer, igual nas gerações 6 e 7. Pedido: a ficha do serviço (texto e um zero), a versão da chave que o save guarda, o tipo e a quantidade (de trás para a frente), e os Pokémon: 232 bytes
+ * cada, ou o registro do GTS (392 bytes na 6 e 400 na 7); o tipo muda com o lugar de onde o jogo pede, então quem diz qual é o caso é o tamanho. Resposta: 0, a quantidade, um resultado por Pokémon (0 = bom) e a assinatura de tudo o que veio; ou 2, para o jogo buscar a chave pública e repetir. */
 enum { KEY_VERSION = 0x5243 };
-static void validate6(Ctx *c) {
+static void validate(Ctx *c, uint32_t record) {
   const uint8_t *z = c->len ? memchr(c->body, 0, c->len) : NULL;
   uint32_t at = z ? (uint32_t)(z - c->body) + 1 : 0, count, size;
   if (!z || c->len - at < 6) { c->status = 400; return; }
   const uint8_t *h = c->body + at;
   count = (uint32_t)(h[4] << 8 | h[5]);
-  size = (h[2] | h[3] << 8) == 0x100 ? 392 : 232;
+  size = count && c->len - at - 6 == count * record ? record : 232;
   if (count > 12 || c->len - at - 6 != count * size) { c->status = 400; return; }
   if ((h[0] | h[1] << 8) != KEY_VERSION) { c->answer[0] = 2; c->size = 3; return; }
   uint8_t sum[32];
@@ -40,7 +40,7 @@ static void validate6(Ctx *c) {
   rsa_sign(valkey_n, valkey_d, sum, c->answer + 3 + count * 4);
   c->size = 3 + count * 4 + 256;
 }
-static void public6(Ctx *c) { c->answer[0] = KEY_VERSION & 0xFF; c->answer[1] = KEY_VERSION >> 8; memcpy(c->answer + 2, valkey_public, 392); c->size = 394; }
+static void public_key(Ctx *c) { c->answer[0] = KEY_VERSION & 0xFF; c->answer[1] = KEY_VERSION >> 8; memcpy(c->answer + 2, valkey_public, 392); c->size = 394; }
 
 /* O nome da página, sem o que vem depois de "?": o Omega Ruby e o Alpha Sapphire acrescentam "?c=1" aos mesmos endereços do X e do Y. */
 static bool page(const char *p, const char *name) { size_t k = strlen(name); return p && !strncmp(p, name, k) && (!p[k] || p[k] == '?'); }
@@ -51,8 +51,9 @@ static void respond(N3DS *n, Ctx *c) {
   c->ready = n->now + DELAY;
   c->status = 200;
   const char *p = strstr(c->url, "/validator");
-  if (page(p, "/validator/v1/validate") || page(p, "/validator2/v1/validate")) validate6(c);
-  else if (page(p, "/validator/v1/public_key") || page(p, "/validator2/v1/public_key")) public6(c);
+  if (page(p, "/validator/v1/validate")) validate(c, 392);
+  else if (page(p, "/validator2/v1/validate")) validate(c, 400);
+  else if (page(p, "/validator/v1/public_key") || page(p, "/validator2/v1/public_key")) public_key(c);
   else c->status = 404;
   if (TRACE(n)) {
     fprintf(stderr, "[http] %u %s (%u bytes):", (unsigned)n->frames, c->url, c->len);

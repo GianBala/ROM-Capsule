@@ -682,6 +682,42 @@ static uint32_t store_do(N3DS *n, Gts *g, uint32_t method, Rd *r, Wr *o) {
     return OK;
   }
   case 22: return OK; /* TouchObject */
+  case 39: { /* ChangeMetas: a 7ª geração reaproveita a mesma ficha a cada depósito. Se ela já não existir, volta com o mesmo número: recusar deixaria o jogo sem GTS */
+    uint32_t res[16];
+    k = rd32(r);
+    for (uint32_t i = 0; i < k && !r->bad; i++) (void)rd64(r); /* os números vêm também em cada item */
+    uint32_t count = rd32(r), len, tags;
+    if (r->bad || count > 16) return ERR_ARGUMENT;
+    for (uint32_t i = 0; i < count; i++) {
+      uint32_t e = rd_begin(n, r);
+      uint64_t id = rd64(r);
+      uint32_t flags = rd32(r);
+      rd_qbuf(r, &len); rd_permission(n, r); rd_permission(n, r);
+      uint32_t period = rd16(r);
+      const uint8_t *m = rd_qbuf(r, &len);
+      tags = rd32(r);
+      for (uint32_t t = 0; t < tags && !r->bad; t++) { uint32_t q; rd_qbuf(r, &q); }
+      (void)rd64(r); (void)rd32(r);
+      uint32_t type = rd16(r);
+      if (r->bad || len > GTS_POKE || !id || id >> 48) return ERR_ARGUMENT;
+      rd_end(r, e);
+      GtsRec *d = gts_by_id(g, id);
+      if (d && (d->kind != GTS_CARD || d->owner != n->ident.principal)) { res[i] = ERR_DENIED; continue; }
+      if (!d) {
+        if (!(d = gts_add(g))) { res[i] = ERR_STORE; continue; }
+        d->id = id; d->kind = GTS_CARD; d->owner = n->ident.principal; d->type = type;
+        if (g->d->next <= id) g->d->next = id + 1;
+      }
+      if (flags & 0x10) { if (len) memcpy(d->poke, m, len); d->poke_len = len; }
+      d->period = period; d->when = nex_time(n);
+      res[i] = 0x00690001u;
+    }
+    if (r->bad) return ERR_ARGUMENT;
+    if (!gts_commit(g)) return ERR_STORE;
+    wr32(o, count);
+    for (uint32_t i = 0; i < count; i++) wr32(o, res[i]);
+    return OK;
+  }
   default: return ERR_NOT_IMPLEMENTED;
   }
 }
@@ -689,7 +725,8 @@ static uint32_t datastore(N3DS *n, uint32_t method, Rd *r, Wr *o) {
   Gts g;
   if (!n->gts_path[0] && !n->nexgame->store && !(n->nexgame->store = calloc(1, sizeof(GtsData)))) return ERR_STORE;
   if (!gts_begin(&g, n->gts_path, n->nexgame->store)) return ERR_STORE;
-  uint32_t res = method >= 40 && method <= 47 ? gts_do(n, &g, method, r, o) : store_do(n, &g, method, r, o);
+  uint32_t first = nex_headers(n) ? 47 : 40; /* os oito do GTS vêm depois dos comuns, que na versão da 7ª geração são sete a mais */
+  uint32_t res = method >= first && method < first + 8 ? gts_do(n, &g, method - first + 40, r, o) : store_do(n, &g, method, r, o);
   gts_end(&g);
   return res;
 }

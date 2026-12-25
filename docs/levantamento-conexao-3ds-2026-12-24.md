@@ -183,7 +183,7 @@ convertidos e postos na equipe e na caixa 1 de um Y, Omega Ruby, Sun e Ultra Sun
 
 ### 3.5 A transferência no launcher (fases 2 a 5, 24/12/2026)
 
-Feita: núcleo em `launcher/core` (`pkmrom`, `pkmsign`, `pkmsave`, `pkmconv`, `pkmview`, `transfer`) e a aba Transferir em `launcher/ui`. O uso está em [launcher.md](launcher.md#a-aba-transferir).
+Feita: núcleo em `launcher/core` (`pkmrom`, `pkmsign`, `pkmsave`, `pkmconv`, `pkmview`, `pkmfront`, `pkmmodel`, `transfer`) e a aba Transferir em `launcher/ui`. O uso está em [launcher.md](launcher.md#a-aba-transferir).
 
 | Prova | Resultado |
 | --- | --- |
@@ -290,6 +290,40 @@ Deduzido, sem fonte lida:
 **Não refeito:** o exame do Transporter contra Pokémon adulterados, que nenhuma das páginas lidas descreve.
 
 Fontes: [Serebii](https://www.serebii.net/bank/poketransporter.shtml), [guia da Smogon](https://www.smogon.com/ingame/guides/pokemon_transfer_guide), [fórum da Smogon](https://www.smogon.com/forums/threads/pokemon-bank-update-gen-1-tms.3593429/), [PokéBase](https://pokemondb.net/pokebase/401401/anything-happens-pokemon-transfer-virtual-console-pokemon). Da Bulbapedia só se leu o que a busca mostrou.
+
+### 3.9 A imagem de frente de cada Pokémon (24/12/2026)
+
+A aba mostra a imagem de frente nas caixas e no cartão, em todas as gerações, lida da ROM do usuário. O código está em `pkmfront` (qual imagem) e `pkmmodel` (o desenho a partir do modelo 3D).
+
+| Jogos | De onde vem |
+| --- | --- |
+| gerações 1 e 2 | o desenho da batalha; o fundo é tirado a partir da borda |
+| geração 3 | a tabela de 440 desenhos e as duas de paletas (normal e brilhante) |
+| geração 4 | `poketool/pokegra/pokegra.narc` (`pl_pokegra` no Platinum, `a/0/0/4` no HeartGold e no SoulSilver) e o pacote das outras formas |
+| geração 5 | `a/0/0/4`, 20 arquivos por espécie |
+| X e Y | nenhum desenho no jogo: o modelo em `a/0/0/7` |
+| Omega Ruby e Alpha Sapphire | os desenhos de `a/2/6/3`; os cortados e os ovos, do modelo em `a/0/0/8` |
+| Sun e Moon; Ultra Sun e Ultra Moon | os desenhos de `a/2/4/0` e `a/2/4/4`; os cortados e os ovos, do modelo em `a/0/9/4` |
+
+Fatos medidos:
+
+- **Desenhos cortados pelo próprio jogo:** uns 90 por jogo do Omega Ruby em diante encostam na borda do quadro de 128 × 128 e perdem uma ponta (as asas do Moltres, a cauda do Mega Charizard Y). A borda é conferida em cada desenho, e esses saem do modelo.
+- **Fundo do Game Boy:** o branco do Pokémon e o do fundo são a mesma cor. A volta da cauda do Raichu fica presa e o branco da Blissey vaza pelo contorno. Os casos foram vistos um a um nos seis jogos, e uma tabela com 92 pontos os acerta.
+- **Pacote de modelos:** o arquivo 0 diz, por espécie, o primeiro modelo, quantos são e se a fêmea é outra. Na geração 6 cada modelo ocupa oito arquivos (0 = modelo, 2 e 3 = texturas, 5 = animações); na 7, nove, a partir do arquivo 1 (0 = modelo, 1 e 2 = texturas, 4 = animações). O último modelo é o ovo.
+- **Formato da geração 6:** BCH, com uma tabela de realocação; o Omega Ruby e o Alpha Sapphire usam uma versão mais nova, com mais uma área de dados. Na animação, posição, rotação e escala vêm nesta ordem.
+- **Formato da geração 7:** seções com o nome em claro (`gfmodel`, `material`, `mesh`, `texture`, `shader`). As listas de comandos da GPU, os programas e os parâmetros de cada material são os mesmos da geração 6. A rotação da
+  animação é um eixo cujo comprimento é a metade do ângulo; as outras seções movem as texturas (3, a expressão dos olhos), trocam cores (5) e escondem malhas (6, a língua comprida do Gengar). Conferido nos 1.154 modelos do Ultra Moon: a leitura das seções e dos materiais acaba no byte esperado.
+- **Câmera e luz:** no X, a ficha mostra o modelo virado 20,8 graus, com uma luz de cima e da frente. Nos desenhos da geração 7 o modelo está uns 22 graus para o outro lado (medido pela silhueta de 16 deles), com a mesma luz.
+- **Quadro da animação:** o primeiro, a não ser que outro mostre bem mais do Pokémon (asas abertas). Quem é fino visto de frente é visto um pouco de cima.
+
+| Prova | Resultado |
+| --- | --- |
+| todas as espécies, formas e sexos, normais e brilhantes, nos 28 jogos | todas com imagem, inclusive os ovos [M] |
+| os modelos do X contra o que o jogo desenha na ficha | mesmas cores, mesmo contorno, à vista [M] |
+| os 95 desenhos cortados do Ultra Moon e os 93 do Sun, refeitos do modelo | inteiros, vistos um a um, normais e brilhantes no Ultra Moon [M] |
+| arquivos com bytes trocados ou cortados, com ASan e UBSan no Linux | sem erro de memória; o pior desenho levou meio segundo [M] |
+
+**Limites:** o Spinda sai sem as manchas, que dependem do número de cada um; os Pokémon de modelo e os de desenho pronto do mesmo jogo não têm exatamente a mesma pose.
 
 ## 4. O que falta no nosso motor
 

@@ -40,13 +40,15 @@ Leva Pokémon de um jogo para outro, sem passar pelo minijogo nem pelo cabo. As 
 | Ruby, Sapphire, Emerald, FireRed, LeafGreen | Diamond, Pearl, Platinum, HeartGold, SoulSilver | Pal Park | vai junto | a Pokédex Nacional | ovos, quem sabe golpe de HM, quem segura um item que a geração 4 não tem ou recusa |
 | Diamond, Pearl, Platinum, HeartGold, SoulSilver | Black, White, Black 2, White 2 | Poké Transfer | volta para a mochila | a Pokédex Nacional | ovos, quem sabe golpe de HM (a lista é a do jogo de origem), o Pichu de orelha espetada |
 | Black, White, Black 2, White 2 | os oito de 3DS | Poké Transporter e Pokémon Bank | volta para a mochila | a Pokédex | ovos e o Kyurem fundido (golpe de HM pode ir) |
+| X, Y, Omega Ruby, Alpha Sapphire | Sun, Moon, Ultra Sun, Ultra Moon | Pokémon Bank | volta para a mochila | a Pokédex | ovos, o Kyurem fundido e a Pikachu fantasiada |
+| qualquer jogo | outro da mesma geração, ou o mesmo jogo em outro perfil | troca pelo cabo ou sem fio | vai junto | a Pokédex | quem tem espécie, forma, golpe ou item que o outro jogo não conhece; fundidos; quem segura carta (até a geração 4); a Pikachu fantasiada |
 
 A Time Capsule, o Pal Park e o Poké Transfer de dentro dos jogos continuam funcionando; a aba é outro jeito de fazer o mesmo.
 
 1. Escolha o jogo e o perfil de cada lado: quem manda à esquerda, quem recebe à direita (só aparecem os destinos que o jogo da esquerda alcança). Cada Pokémon aparece de frente, como em batalha ou na ficha, com as cores do brilhante quando é um; a imagem é lida da sua ROM na hora. O X e o Y não guardam esse desenho: ali o launcher desenha o modelo 3D do próprio jogo. No Game Boy a caixa tem 20 vagas em lista (ao gravar, os de baixo sobem).
 2. Arraste de uma caixa para a outra. Um clique escolhe só aquele Pokémon e larga o anterior; com **Ctrl + clique** (ou Ctrl + Enter) dá para somar vários, ou tirar um deles, para irem juntos; "Escolher a caixa toda" escolhe quem pode ir; o botão do meio leva os escolhidos para as vagas livres. Segurar o arrasto sobre a seta vira a caixa.
    Quem está separado aparece como "Indo" de um lado e "Novo" do outro, e **nada é gravado ainda**: dá para rearrumar, arrastar de volta ou usar "Devolver tudo". Pelo teclado: setas, Enter para escolher, Delete para devolver.
-3. **Transferir…** mostra quem vai e o que acontece com os itens, e pede a confirmação. **É só de ida**, como era no aparelho; entre as gerações 1 e 2 dá para voltar.
+3. **Transferir…** mostra quem vai e o que acontece com os itens, e pede a confirmação. Para uma geração mais nova **é só de ida**, como era no aparelho; dentro da mesma geração, e entre as gerações 1 e 2, dá para voltar.
 
 O cartão do meio mostra o ícone da Poké Ball da captura ao lado do nome (com o mouse nele, o nome da bola), os tipos, a natureza, a habilidade, o item (com o ícone da sua ROM à direita do nome), o treinador, onde, em que nível e em que dia ele foi capturado (ou onde nasceu, se veio de um ovo), uma tabela com os stats, os IVs e os EVs (no Game Boy, os DVs e o esforço; em verde, o máximo, e uma seta no que a natureza aumenta e no que ela diminui) e os golpes, cada um com o símbolo e a cor do tipo. "O que muda" lista tudo o que a transferência altera naquele Pokémon e, no fim, o que continua igual. Ao lado do nome "Ovo" fica o ícone pequeno da espécie que está nele, e com o mouse nesse ícone aparece o nome dela; o cartão mostra o que o save já guarda nele: gênero, brilho, tipos, natureza, habilidade, IVs, golpes, bola, de onde ele veio e uns quantos passos faltam para chocar (pelo contador do ovo, sem descontar habilidades como a Flame Body). No cartão, a ampliação da imagem é a mesma para todos os Pokémon do jogo. Com o mouse parado num Pokémon da caixa, um quadro mostra o resumo dele. Quem veio de outra região mostra a região, porque a ROM só tem o nome dos lugares do próprio jogo; e as gerações 1 e 2 não guardam a bola, e delas só o Crystal guarda o lugar; nos outros jogos aparece "Sem registro". As regras são as do original, menos o minijogo, o limite de seis por vez e a espera:
 
@@ -54,13 +56,15 @@ O cartão do meio mostra o ícone da Poké Ball da captura ao lado do nome (com 
 - quando o item volta para a mochila e ela está cheia, o Pokémon não vai (o item nunca é apagado);
 - entre as gerações 1 e 2, quem evolui por troca (Kadabra, Machoke, Graveler e Haunter) **chega evoluído**, como na troca de verdade; a Everstone segura a evolução só na chegada à geração 2;
 - das gerações 1 e 2 para a 7, ele ganha natureza e habilidade, o potencial é refeito e a experiência volta ao começo do nível; o cartão mostra antes o que ele vai ganhar;
+- entre jogos da mesma geração o Pokémon **só muda de lugar**: até a geração 5 nada muda nele, o ovo pode ir, e quem evolui por troca não evolui. No 3DS, que guarda quem está com o Pokémon, passa a constar o novo treinador e a amizade com ele começa do zero; se ele volta para o dono original, vale a que tinha com o dono. O cristal Z fica na mochila de onde o Pokémon saiu;
+- o Ruby e o Sapphire ligam a Pokédex Nacional quando chega o primeiro Pokémon de fora de Hoenn; o FireRed, o LeafGreen e o Emerald só recebem esses depois que a história a libera;
 - do GBA para o DS e da geração 4 para a 5, a amizade recomeça em 70 e o lugar de encontro passa a ser o Pal Park ou o Poké Transfer, com a data de hoje, como nos jogos.
 
 **O que protege os saves.** Os dois ficam travados durante a gravação, e antes de tudo cada um é copiado ao lado, com a data no nome e o final `.bak` (as cópias ficam; apague-as quando quiser). O de quem recebe é gravado e relido primeiro, e só depois
 o de quem manda muda. Se o computador cair no meio, o pior caso é o Pokémon ficar nos dois jogos, nunca em nenhum. Se um dos saves mudar por fora enquanto a aba está aberta, ela o relê e desfaz a lista.
 
 Os jogos e perfis escolhidos ficam no `launcher.ini` (`transferir_de`, `transferir_para` e os `_perfil`). Como a conversão foi provada está em
-[levantamento-conexao-3ds-2026-12-24.md](levantamento-conexao-3ds-2026-12-24.md#34-conversão-provada-fase-1-24122026) (DS para 3DS) e nas seções 3.6 (GBA para DS e geração 4 para 5), 3.7 (gerações 1 e 2) e 3.8 (gerações 1 e 2 para a 7) do mesmo documento.
+[levantamento-conexao-3ds-2026-12-24.md](levantamento-conexao-3ds-2026-12-24.md#34-conversão-provada-fase-1-24122026) (DS para 3DS) e nas seções 3.6 (GBA para DS e geração 4 para 5), 3.7 (gerações 1 e 2), 3.8 (gerações 1 e 2 para a 7) e 3.11 (geração 6 para 7 e mesma geração) do mesmo documento.
 
 Atalhos do teclado: Ctrl+1 e Ctrl+2 trocam de aba; na aba Jogos, Ctrl+O escolhe a ROM, Ctrl+B cria a build, Ctrl+F busca, Tab e setas navegam, Esc fecha. O menu (canto superior direito)
 tem o idioma (inglês ou português do Brasil), a opção de minimizar o launcher enquanto o jogo roda e o acesso ao `launcher.ini`. **Sobre** (rodapé)
@@ -98,7 +102,7 @@ make -j6 stubs-windows        # (ou stubs-linux) os motores dos 28 jogos
 make launcher-windows         # build/launcher/RomCapsuleLauncher.exe
 make launcher-appimage        # no contêiner de launcher/docker
 make launcher-test            # o núcleo, com a transferência em ROMs e saves sintéticos (queda em cada passo da gravação, saves danificados)
-make launcher-ui-test         # a interface sem janela, com ROMs sintéticas (inclusive de DS) e entrada sintética: 343 verificações no Windows, entre elas o passo 4 e a aba Transferir (os jogos dela são montados por `pkm_test --montar`)
+make launcher-ui-test         # a interface sem janela, com ROMs sintéticas (inclusive de DS) e entrada sintética: 374 verificações no Windows, entre elas o passo 4 e a aba Transferir (os jogos dela são montados por `pkm_test --montar`)
 make launcher-ui-shots        # as capturas de cada estado (PKN_SHOTS_LANG=en para inglês; PKN_TRANSF_REAL=<pasta com lista.txt> fotografa a aba Transferir com cópias de verdade)
 ```
 

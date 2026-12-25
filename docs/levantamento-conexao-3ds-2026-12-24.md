@@ -385,6 +385,48 @@ Conferidos nas 28 ROMs com espécies e golpes conhecidos, inclusive os que mudar
 - A numeração dos lugares muda de geração para geração. Quando o Pokémon veio de outra, o cartão mostra a região do jogo de origem [D].
 - Que 126 e 127 são presente e evento no Crystal, e 253 a 255 ovo, troca e evento no GBA, não foi visto num save [não verificado].
 
+### 3.11 Da geração 6 para a 7 e entre jogos da mesma geração (25/12/2026)
+
+Decisão do usuário: a aba cobre também a 6 → 7 e os jogos da mesma geração, sem evolução por troca ("a aba só muda o Pokémon de lugar"). Isto não é a conexão entre janelas (seção 6): nada acontece dentro do jogo.
+
+**6 → 7.** Segue o Pokémon Bank [D, Bulbapedia, "Pokémon Bank"]: só de ida, e não vão ovos, fundidos nem a Pikachu fantasiada. No Bank o item ia para a mochila e se perdia se ela estivesse cheia; aqui o Pokémon não vai. O registro quase não muda: some o que só a geração 6 usa (bolsa de treino, tipo de encontro), as marcas passam a dois bits cada, e a habilidade e os PP são refeitos com as tabelas do destino. **Não verificado:** o que o Bank fazia com os dados do Super Training (mantidos).
+
+**Quem está com o Pokémon (3DS).** Com outro treinador, entram o nome e o sexo dele, a amizade recomeça na da espécie, a afeição em 0, e o lugar entra no histórico. De volta ao dono (mesmo número, nome e sexo), vale de novo o que ele tinha. O número do treinador lido do save é o mesmo do inicial da equipe em cinco saves [M].
+
+**Mesma geração.** Até a 5 os bytes gravados são idênticos aos de origem. Fica quem o outro jogo não conhece; as quantidades são as de cada ROM [M]:
+
+| | Itens | Golpes |
+| --- | --- | --- |
+| Diamond e Pearl / Platinum / HeartGold e SoulSilver | 465 / 468 / 537 | iguais |
+| Black e White / Black 2 e White 2 | 627 / 639 | 560 |
+| X e Y / Omega Ruby e Alpha Sapphire | 718 / 776 | 618 / 622 |
+| Sun e Moon / Ultra Sun e Ultra Moon | 921 / 960 | 720 / 729 |
+
+As formas de cada espécie também saem da ROM: o Black e o White não têm as formas Therian, a Resolute do Keldeo nem as do Kyurem.
+
+**Mochila da geração 6 [M].** Em `main + 0x400`; cada entrada tem 4 bytes (item e quantidade):
+
+| Bolso | X e Y | Omega Ruby e Alpha Sapphire |
+| --- | --- | --- |
+| Itens | 0 (400) | 0 (400) |
+| Itens importantes | 0x640 (96) | 0x640 (96) |
+| TM e HM | 0x7C0 (106) | 0x7C0 (108) |
+| Remédios | 0x968 (64) | 0x970 (64) |
+| Berries | 0xA68 (72) | 0xA70 (72) |
+
+O bolso de cada item está na ROM (`a/2/2/0` no X e Y, `a/1/9/7` nos outros), no mesmo lugar do registro que no DS.
+
+**Pokédex do GBA [M].** No setor 0: pegos em 0x28 e vistos em 0x5C, com mais duas cópias dos vistos (Ruby e Sapphire 0x938 e 0x3A8C, Emerald 0x988 e 0x3B24, FireRed e LeafGreen 0x5F8 e 0x3A18), iguais entre si em cinco saves reais.
+
+| Prova | Resultado |
+| --- | --- |
+| 12 Pokémon com 12 itens levados ao Sun, e o save de origem aberto no nosso emulador (X e Omega Ruby) | o jogo mostra os 12 nos bolsos certos, e a Potion soma à que já havia [M] |
+| cópias de saves reais, até 60 Pokémon por par: HeartGold → Diamond, Diamond → Platinum, Black → Black 2, Emerald → FireRed, FireRed → Ruby, Crystal → Gold e Red → Blue | todos chegaram, com os bytes iguais [M] |
+| o mesmo com X → Sun, X → Omega Ruby e Ultra Moon → Sun (caixas cheias por transferência) | 60 de 60 em cada, relidos sem erro [M] |
+| todos os pares, com ROMs e saves sintéticos | `pkm_test` [M] |
+
+**Não visto em jogo:** os Pokémon destas rotas novas na caixa do Sun, porque o save disponível ainda não chegou a um PC.
+
 ## 4. O que falta no nosso motor
 
 | Serviço | Para quê | Hoje [R] | Trabalho |

@@ -850,6 +850,7 @@ static void test_frente(void) {
   }
   for (int v = 0; v < 300; v++) { /* um modelo que não é modelo */
     uint8_t d[3][700]; PknBuf b[3]; PknImg q; for (int k = 0; k < 3; k++) { for (int j = 0; j < 700; j++) d[k][j] = (uint8_t)rng(); memcpy(d[k], "PC\1\0\x0C\0\0\0\xBC\2\0\0" "BCH\0\x07", 17); b[k] = (PknBuf){d[k], v % 3 ? 700 : rng() % 700}; }
+    if (v & 1) for (int k = 0; k < 3; k++) { static const uint8_t M[3][4] = {{0x17, 0x21, 0x12, 0x15}, {0x13, 0x12, 4, 0x15}, {0, 0, 6, 0}}; memcpy(d[k] + 12, M[k], 4); for (int j = 17; j < 20; j++) d[k][j] = 0; } /* o da geração 7 */
     CHECK(pkn_model_draw(&b[0], &b[1], &b[2], 64, &q) == -1 && !q.px); pkn_model_moves(&b[2]);
   }
 }

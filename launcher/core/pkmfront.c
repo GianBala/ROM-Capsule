@@ -84,7 +84,7 @@ void pkn_front_free(PknFront *f) {
   free(f->forms);
   memset(f, 0, sizeof *f);
 }
-int pkn_front_slow(const PknFront *f) { return pkn_group_gen(f->group) == 6; }
+int pkn_front_slow(const PknFront *f) { return pkn_group_gen(f->group) > 5; }
 
 /* ---- as imagens */
 static int img_new(PknImg *g, int w, int h) { g->w = w; g->h = h; return (g->px = calloc((size_t)w * (size_t)h, 4)) ? 0 : -1; }
@@ -240,12 +240,12 @@ static int flat(const PknFront *f, int i, int *cut, PknImg *out) { /* o desenho 
   pkn_buf_free(&b);
   return ret;
 }
-static int solid(const PknFront *f, int k, int base, int shiny, int size, PknImg *out) { /* o modelo k: oito arquivos no X, no Y, no Omega Ruby e no Alpha Sapphire */
-  int i = f->model.count % 8 + 8 * k, ret = -1; PknBuf m, t, a = {0};
-  if (i + 8 > f->model.count || f->model.at[i][1] < 512 || load(&f->model, i, &m)) return -1;
-  if (!load(&f->model, i + 2 + shiny, &t)) {
-    if (load(&f->model, i + 5, &a)) memset(&a, 0, sizeof a);
-    if (k != base && !pkn_model_moves(&a)) { pkn_buf_free(&a); if (load(&f->model, i + 5 - 8 * (k - base), &a)) memset(&a, 0, sizeof a); }
+static int solid(const PknFront *f, int k, int base, int shiny, int size, PknImg *out) { /* o modelo k: oito arquivos na geração 6 e nove na 7 (o modelo, as texturas, as do brilhante, ..., as animações da ficha) */
+  int g7 = pkn_group_gen(f->group) == 7, each = g7 ? 9 : 8, tex = g7 ? 1 : 2, mov = g7 ? 4 : 5, i = (g7 ? 1 : f->model.count % 8) + each * k, ret = -1; PknBuf m, t, a = {0};
+  if (i + each > f->model.count || f->model.at[i][1] < 512 || load(&f->model, i, &m)) return -1;
+  if (!load(&f->model, i + tex + shiny, &t)) {
+    if (load(&f->model, i + mov, &a)) memset(&a, 0, sizeof a);
+    if (k != base && !pkn_model_moves(&a)) { pkn_buf_free(&a); if (load(&f->model, i + mov - each * (k - base), &a)) memset(&a, 0, sizeof a); }
     ret = pkn_model_draw(&m, &t, &a, size, out);
     pkn_buf_free(&t); pkn_buf_free(&a);
   }
@@ -254,16 +254,16 @@ static int solid(const PknFront *f, int k, int base, int shiny, int size, PknImg
 }
 static int draw67(const PknFront *f, const PknMonInfo *m, int size, PknImg *out) {
   int s = m->species, g6 = pkn_group_gen(f->group) == 6, own;
-  if (m->egg) { int e = r16(f->forms + 4 * f->nforms); return g6 ? solid(f, e, e, 0, size, out) : -1; } /* o ovo só existe como modelo */
+  if (m->egg) { int e = r16(f->forms + 4 * f->nforms); return solid(f, e, e, 0, size, out); } /* o ovo só existe como modelo */
   if (s > f->nforms) return -1;
   const uint8_t *t = f->forms + 4 * (s - 1); int base = r16(t), n = t[2], fem = t[3] >> 1 & 1, sh = m->shiny ? 1 : 0, k = m->gender == 1 ? fem : 0;
   int at = base + extra(f->group, s, &own);
   if (m->form > 0 && m->form + fem < n + own && (t[3] & 4 || own > 0)) k = m->form + fem;
   for (;; k = 0) { /* a forma sem desenho nem modelo próprio fica com os da espécie */
     PknImg g = {0}; int cut = 0, ok = k < n + own && f->group != PKN_G_XY && !flat(f, g6 ? 1 + at + k + sh * (f->img.count / 2) : 1 + 2 * (at + k) + sh, &cut, &g);
-    if (ok && (!cut || !g6)) { *out = g; return 0; }
-    /* no Omega Ruby e no Alpha Sapphire uns 90 desenhos já vêm cortados pela borda do quadro (as asas do Moltres): esses saem do modelo, que o jogo também tem */
-    if (k < n && g6 && !solid(f, base + k, base, sh, size, out)) { pkn_img_free(&g); return 0; }
+    if (ok && !cut) { *out = g; return 0; }
+    /* em cada jogo uns 90 desenhos já vêm cortados pela borda do quadro (as asas do Moltres): esses saem do modelo, que o jogo também tem */
+    if (k < n && !solid(f, base + k, base, sh, size, out)) { pkn_img_free(&g); return 0; }
     if (ok) { *out = g; return 0; }
     if (!k) return -1;
   }

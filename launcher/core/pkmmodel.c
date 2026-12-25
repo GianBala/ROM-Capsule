@@ -6,10 +6,11 @@
 
 #define PI 3.14159265f
 #define YAW 0.363f      /* a ficha do jogo mostra o modelo virado 20,8 graus */
+#define YAW7 -0.384f    /* nos desenhos da geração 7, uns 22 graus para o outro lado (medido pela silhueta de 16 deles) */
 #define SS 3            /* amostras por ponto em cada direção: é o que suaviza as bordas */
 #define MORE 1.25f      /* quanto a mais outro quadro tem de mostrar para valer a troca */
 #define THIN 0.2f       /* abaixo disto (parte do quadro ocupada) o Pokémon é visto de cima */
-enum { POSES = 6, MAXB = 256, MAXM = 64, MAXT = 64, MAXMESH = 64, MAXSIDE = 512 };
+enum { POSES = 6, MAXB = 256, MAXM = 64, MAXT = 64, MAXMESH = 64, MAXSIDE = 512, PAL = 31 };
 static const float LUZ[3] = {0, 0.765988f, 0.64274f}; /* a única luz da ficha, vista da câmera */
 
 void pkn_img_free(PknImg *g) { free(g->px); g->px = NULL; g->w = g->h = 0; }
@@ -34,6 +35,9 @@ static int part(const PknBuf *p, int i, const uint8_t **d, uint32_t *n) {
   *d = p->d + a; *n = e - a;
   return 0;
 }
+/* os arquivos da geração 7 começam cada parte com um número próprio */
+enum { MOD7 = 0x15122117, SET7 = 0x15041213, MOT7 = 0x00060000 };
+static int is7(const PknBuf *p, uint32_t magic) { const uint8_t *d; uint32_t n; return !part(p, 0, &d, &n) && n > 16 && r32(d) == magic; }
 static int bch_open(const PknBuf *p, int i, Bch *b) {
   const uint8_t *d; uint32_t n;
   memset(b, 0, sizeof *b);
@@ -78,11 +82,17 @@ static void apply(const M34 *a, const float *v, float w, float *o) { for (int i 
 static void norm3(float *v) { float l = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); if (l > 1e-9f) { v[0] /= l; v[1] /= l; v[2] /= l; } }
 
 /* ---- o esqueleto e a pose */
-typedef struct { const char *name; int parent, comp; float s[3], r[3], t[3]; M34 inv, world, turn; } Bone; /* turn = o mundo sem a escala do próprio osso */
+typedef struct { const char *name; int parent, comp, axis; float s[3], r[3], t[3]; M34 inv, world, turn; } Bone; /* turn = o mundo sem a escala do próprio osso; axis = r é um eixo com a metade do ângulo */
 
 static M34 local_of(const Bone *b) { /* escala, rotação em X, Y e Z (nesta ordem) e posição */
   float sx = sinf(b->r[0]), cx = cosf(b->r[0]), sy = sinf(b->r[1]), cy = cosf(b->r[1]), sz = sinf(b->r[2]), cz = cosf(b->r[2]);
   M34 m = {{{cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx, b->t[0]}, {sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx, b->t[1]}, {-sy, cy * sx, cy * cx, b->t[2]}}};
+  float a = sqrtf(b->r[0] * b->r[0] + b->r[1] * b->r[1] + b->r[2] * b->r[2]);
+  if (b->axis) {
+    float x = a > 1e-9f ? b->r[0] / a : 0, y = a > 1e-9f ? b->r[1] / a : 0, z = a > 1e-9f ? b->r[2] / a : 0, s = sinf(2 * a), c = cosf(2 * a), d = 1 - c;
+    float q[3][3] = {{c + x * x * d, x * y * d - z * s, x * z * d + y * s}, {x * y * d + z * s, c + y * y * d, y * z * d - x * s}, {x * z * d - y * s, y * z * d + x * s, c + z * z * d}};
+    for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) m.m[i][j] = q[i][j];
+  }
   for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) m.m[i][j] *= b->s[j];
   return m;
 }
@@ -128,12 +138,14 @@ static int motion(const PknBuf *anim, const uint8_t **d, uint32_t *n, uint32_t *
   *sk = r32(*d + 4); *mo = r32(*d + 8);
   return *mo && *sk < *n && *mo <= *n - 4;
 }
-int pkn_model_moves(const PknBuf *anim) { const uint8_t *d; uint32_t n, sk, mo; return motion(anim, &d, &n, &sk, &mo); }
+int pkn_model_moves(const PknBuf *anim) { if (is7(anim, MOT7)) return 1; const uint8_t *d; uint32_t n, sk, mo; return motion(anim, &d, &n, &sk, &mo); }
 
 /* A animação 1 do pacote (a de espera, a que a ficha mostra), na fração `at` dela. Por osso vêm a posição, a rotação e a escala, nesta ordem; de cada uma, um código de 3 bits: 1 = a de repouso, ou então
  * um código por eixo: 0 = zero, 2 = 90 graus, 3 = 180 graus, 5 = um valor só, 6 = valor por quadro-chave, 7 = valor e inclinação. As listas dos quadros-chave vêm depois dos códigos, que
  * estão em grupos completos de 8, e os valores no fim. */
+static void pose_anim7(const PknBuf *anim, Bone *bone, int nb, float at);
 static void pose_anim(const PknBuf *anim, Bone *bone, int nb, float at) {
+  if (is7(anim, MOT7)) { pose_anim7(anim, bone, nb, at); return; }
   const uint8_t *d; uint32_t n, sk, mo;
   if (!motion(anim, &d, &n, &sk, &mo)) return;
   int nj = d[sk], codes = r16(d + mo), frames = r16(d + mo + 2);
@@ -250,7 +262,7 @@ typedef struct { uint32_t src, opr, cmb, k, scale; } Tev;
 typedef struct {
   uint32_t reg[0x120]; /* os registradores da GPU que o material escreve */
   const Tex *tex[3]; int ws[3], wt[3], map[3]; float c[3][6];
-  Tev tev[6]; const uint8_t *cfg; float lut[3][256], rim[2], phong[2], high; int fire;
+  Tev tev[6]; float lut[3][256], rim[2], phong[2], high; int fire, g7, flat; uint32_t pick[6]; const char *name; /* geração 7: se não há relevo e que cor do material cada etapa usa */
 } Mat;
 static void mat_reg(void *u, uint32_t r, uint32_t v) { Mat *m = u; if (r < 0x120) m->reg[r] = v; }
 typedef struct { float *t; int n; } LutReg;
@@ -342,21 +354,18 @@ static int fetch(const Bch *b, const VtxReg *g, uint32_t i, Raw *o) { /* um vér
   for (int c = 0; c < 3; c++) { o->pos[c] = in[0][c] * s7[0] + g->uni[6][c]; if (has[1]) o->nor[c] = in[1][c]; if (has[2]) o->tan[c] = in[2][c]; }
   for (int c = 0; c < 4; c++) o->col[c] = has[3] && s7[3] != 0 ? in[3][c] * s7[3] : 1;
   for (int c = 0; c < 2; c++) { if (has[4]) o->uv[0][c] = in[4][c] * s8[0]; if (has[5]) o->uv[1][c] = in[5][c] * s8[1]; }
-  for (int c = 0; c < 4; c++) { o->bone[c] = has[7] && in[7][c] >= 0 && in[7][c] < 20 ? (int)in[7][c] : 0; o->w[c] = has[8] ? in[8][c] * s8[3] : c == 0; }
+  for (int c = 0; c < 4; c++) { o->bone[c] = has[7] && in[7][c] >= 0 && in[7][c] < PAL ? (int)in[7][c] : 0; o->w[c] = has[8] ? in[8][c] * s8[3] : c == 0; }
   return 0;
 }
 
-typedef struct { const Mat *mat; Raw *raw; Vtx *v; int nv; uint16_t *idx, bone[20]; int ni, layer; } Mesh;
+typedef struct { const Mat *mat; Raw *raw; Vtx *v; int nv; uint16_t *idx, bone[PAL]; int ni, layer, off; const char *name; } Mesh;
 typedef struct { uint32_t addr, count; } IdxReg;
 static void idx_reg(void *u, uint32_t r, uint32_t v) { IdxReg *i = u; if (r == 0x227) i->addr = v; else if (r == 0x228) i->count = v; }
 
 static void mesh_free(Mesh *m) { free(m->raw); free(m->v); free(m->idx); memset(m, 0, sizeof *m); }
-static int mesh_sub(const Bch *b, const VtxReg *g, uint32_t so, int nb, Mesh *o) {
-  IdxReg ir = {0}; int hi = 0;
-  commands(b, u32(b, so + 44), u32(b, so + 48), idx_reg, &ir);
-  uint32_t a = ir.addr & 0x7FFFFFFF, wide = ir.addr >> 31;
+static int mesh_read(const Bch *b, const VtxReg *g, IdxReg ir, Mesh *o) {
+  uint32_t a = ir.addr & 0x7FFFFFFF, wide = ir.addr >> 31; int hi = 0;
   if (ir.count < 3 || ir.count > 60000 || (uint64_t)a + ((uint64_t)ir.count << wide) > b->n) return -1;
-  for (int k = 0; k < 20; k++) { uint32_t i = u16(b, so + 4 + 2 * (uint32_t)k); o->bone[k] = (uint16_t)(i < (uint32_t)nb ? i : 0); }
   if (!(o->idx = malloc(ir.count * sizeof *o->idx))) return -1;
   o->ni = (int)(ir.count / 3 * 3);
   for (int i = 0; i < o->ni; i++) { o->idx[i] = wide ? r16(b->d + a + 2 * i) : b->d[a + (uint32_t)i]; if (o->idx[i] > hi) hi = o->idx[i]; }
@@ -368,9 +377,15 @@ static int mesh_sub(const Bch *b, const VtxReg *g, uint32_t so, int nb, Mesh *o)
   }
   return 0;
 }
+static int mesh_sub(const Bch *b, const VtxReg *g, uint32_t so, int nb, Mesh *o) {
+  IdxReg ir = {0};
+  commands(b, u32(b, so + 44), u32(b, so + 48), idx_reg, &ir);
+  for (int k = 0; k < 20; k++) { uint32_t i = u16(b, so + 4 + 2 * (uint32_t)k); o->bone[k] = (uint16_t)(i < (uint32_t)nb ? i : 0); }
+  return mesh_read(b, g, ir, o);
+}
 static void mesh_pose(Mesh *o, const Bone *bone, const M34 *view, int only_pos) { /* cada vértice segue até quatro ossos */
-  M34 pal[20]; float t[3];
-  for (int k = 0; k < 20; k++) { const Bone *q = &bone[o->bone[k]]; pal[k] = mul(&q->world, &q->inv); pal[k] = mul(view, &pal[k]); }
+  M34 pal[PAL]; float t[3];
+  for (int k = 0; k < PAL; k++) { const Bone *q = &bone[o->bone[k]]; pal[k] = mul(&q->world, &q->inv); pal[k] = mul(view, &pal[k]); }
   for (int i = 0; i < o->nv; i++) {
     const Raw *r = &o->raw[i]; Vtx *v = &o->v[i];
     memset(v->p, 0, sizeof v->p); memset(v->n, 0, sizeof v->n); memset(v->t, 0, sizeof v->t);
@@ -416,6 +431,230 @@ static int meshes(const Bch *b, uint32_t model, const Mat *mat, int nm, int nb, 
   return k;
 }
 
+/* ---- geração 7 (Sun, Moon, Ultra Sun e Ultra Moon). O mesmo desenho, com os mesmos programas e parâmetros, noutro arquivo: os nomes estão em claro e as listas de comandos da GPU são iguais.
+ * O pacote do modelo tem o modelo na parte 0 e, na parte 2, os programas com as seis etapas de cor */
+typedef struct { Bch b; uint32_t p, left, o, n; char kind[9]; } Sec;
+static uint32_t u8(const Bch *b, uint32_t o) { return o < b->n ? b->d[o] : 0; }
+static int open7(const uint8_t *d, uint32_t n, uint32_t magic, Sec *s) {
+  memset(s, 0, sizeof *s);
+  if (n < 32 || r32(d) != magic || !(s->b.d = malloc(n))) return -1;
+  memcpy(s->b.d, d, n); s->b.n = n; s->p = 16; s->left = r32(d + 4);
+  return 0;
+}
+static int next7(Sec *s) { /* a próxima seção: o nome em 8 letras, o tamanho e os dados a partir de `o` */
+  uint32_t n = u32(&s->b, s->p + 8);
+  if (!s->left || (uint64_t)s->p + 16 + n > s->b.n) return 0;
+  memcpy(s->kind, s->b.d + s->p, 8); s->o = s->p + 16; s->n = n; s->p = s->o + n; s->left--;
+  return 1;
+}
+static const char *name7(Bch *b, uint32_t *o) { /* o tamanho e as letras: anda um para trás, e sobra lugar para o zero do fim */
+  uint32_t n = u8(b, *o), at = *o;
+  if ((uint64_t)at + 1 + n > b->n) { *o = b->n; return ""; }
+  memmove(b->d + at, b->d + at + 1, n); b->d[at + n] = 0; *o = at + 1 + n;
+  return (const char *)b->d + at;
+}
+static int textures7(const PknBuf *p, uint8_t **own, Tex *o) { /* uma textura por parte */
+  static const int8_t F[0x2C] = {[2] = 4, [3] = 2, [4] = 1, [0x16] = 5, [0x17] = 3, [0x23] = 6, [0x24] = 7, [0x25] = 8, [0x26] = 9, [0x27] = 10, [0x28] = 11, [0x29] = 12, [0x2A] = 13, [0x2B] = 14}; /* o número da GPU, mais 1 */
+  static const uint8_t BPP[14] = {32, 24, 16, 16, 16, 16, 16, 8, 8, 8, 4, 4, 4, 8};
+  int n = 0; const uint8_t *d; uint32_t z;
+  if (!(*own = malloc(p->n ? p->n : 1))) return 0;
+  memcpy(*own, p->d, p->n);
+  for (int i = 0; i < MAXT && !part(p, i, &d, &z); i++) {
+    if (z < 128 || r32(d) != SET7) continue;
+    int w = r16(d + 0x68), h = r16(d + 0x6A), f = r16(d + 0x6C) < 0x2C ? F[r16(d + 0x6C)] - 1 : -1;
+    if (f < 0 || w < 8 || h < 8 || w > 1024 || h > 1024 || (w & (w - 1)) || (h & (h - 1)) || 128 + (uint64_t)w * h * BPP[f] / 8 > z || !memchr(d + 0x28, 0, 64)) continue;
+    const uint8_t *q = *own + (d - p->d);
+    o[n++] = (Tex){(const char *)q + 0x28, q + 128, w, h, f};
+  }
+  return n;
+}
+static uint32_t tables7(const Bch *b, uint32_t o) { for (int i = 0; i < 4; i++) { uint32_t n = u32(b, o); if (n > 4096) return b->n; o += 4 + 68 * n; } return o; } /* os nomes de programas, texturas, materiais e malhas */
+static int inverse(const M34 *a, M34 *o) {
+  const float (*m)[4] = a->m; float c[3][3];
+  for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) { int p = (j + 1) % 3, q = (j + 2) % 3, r = (i + 1) % 3, s = (i + 2) % 3; c[i][j] = m[p][r] * m[q][s] - m[p][s] * m[q][r]; }
+  float det = m[0][0] * c[0][0] + m[0][1] * c[1][0] + m[0][2] * c[2][0];
+  if (!(fabsf(det) > 1e-12f)) return -1;
+  for (int i = 0; i < 3; i++) { o->m[i][3] = 0; for (int j = 0; j < 3; j++) { o->m[i][j] = c[i][j] / det; o->m[i][3] -= o->m[i][j] * m[j][3]; } }
+  return 0;
+}
+static int skeleton7(Bch *b, uint32_t *at, Bone *o) { /* o osso traz a posição de repouso em relação ao pai, que vem pelo nome; a inversa se calcula */
+  uint32_t p = *at + 128, n = u32(b, *at + 128);
+  if (!n || n > MAXB) return 0;
+  p += 16;
+  for (uint32_t i = 0; i < n; i++) {
+    Bone *k = &o[i]; k->name = name7(b, &p); k->parent = -1; const char *up = name7(b, &p);
+    for (uint32_t j = 0; j < i && *up; j++) if (!strcmp(o[j].name, up)) { k->parent = (int)j; break; }
+    k->comp = u8(b, p++) & 1;
+    for (int c = 0; c < 3; c++) { k->s[c] = f32(b, p + 4 * c); k->r[c] = f32(b, p + 12 + 4 * c); k->t[c] = f32(b, p + 24 + 4 * c); }
+    p += 36;
+  }
+  pose_world(o, (int)n);
+  for (uint32_t i = 0; i < n; i++) if (inverse(&o[i].world, &o[i].inv)) return 0;
+  *at = p;
+  return (int)n;
+}
+static void stages7(const PknBuf *model, uint32_t hash, Mat *m) { /* as etapas de cor: na parte 2, o programa de cor com o mesmo número */
+  static const uint16_t STAGE[6] = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8};
+  const uint8_t *d, *q; uint32_t n, z;
+  for (int k = 0; k < 6; k++) m->tev[k] = (Tev){0x0FFF0FFF, 0, 0, 0, 0}; /* a etapa que ninguém escreve só passa a cor adiante */
+  m->reg[0xE0] = 0;
+  if (part(model, 2, &d, &n)) return;
+  PknBuf ps = {(uint8_t *)d, n};
+  for (int i = 0; i < 64 && !part(&ps, i, &q, &z); i++) {
+    if (z < 0xD0 || r32(q) != SET7 || r32(q + 0x60) != hash || r32(q + 0x74) != 1) continue;
+    Bch b = {(uint8_t *)q, z, 0, 0, 0, 0, 0};
+    for (int k = 0; k < 6; k++) m->reg[STAGE[k]] = 0x0FFF0FFF;
+    commands(&b, 0xC0, r32(q + 0x70) / 4, mat_reg, m);
+    for (int k = 0; k < 6; k++) m->tev[k] = (Tev){m->reg[STAGE[k]], m->reg[STAGE[k] + 1], m->reg[STAGE[k] + 2], m->reg[STAGE[k] + 3], m->reg[STAGE[k] + 4]};
+    return;
+  }
+}
+static int material7(const PknBuf *model, Sec *s, uint32_t luts, uint32_t nl, uint32_t ln, const Tex *tx, int nt, Mat *m, int *layer) {
+  Bch *b = &s->b; uint32_t o = s->o, hash[4], lut[3];
+  for (int i = 0; i < 4; i++) { hash[i] = u32(b, o); o += 4; const char *q = name7(b, &o); if (!i) m->name = q; if (i == 2) m->fire = !strcmp(q, "PokeFire"); }
+  for (int i = 0; i < 3; i++) lut[i] = u32(b, o + 4 * (uint32_t)i);
+  o += 16;
+  stages7(model, hash[3], m);
+  m->g7 = 1; m->flat = u8(b, o) != 2;
+  for (uint32_t i = 0; i < 6; i++) { uint32_t c = u8(b, o + 1 + i); if (c < 6) m->tev[i].k = u32(b, o + 8 + 4 * c); m->pick[i] = c; } /* cada etapa usa uma das seis cores do material */
+  o += 32;
+  m->rim[0] = f32(b, o + 40); m->rim[1] = f32(b, o + 44); m->phong[0] = f32(b, o + 48); m->phong[1] = f32(b, o + 52); m->high = f32(b, o + 116);
+  uint32_t n = u32(b, o + 120); o += 124;
+  if (n > 3) return -1;
+  for (uint32_t i = 0; i < n; i++) {
+    o += 4; const char *q = name7(b, &o); uint32_t k = u8(b, o), map = u8(b, o + 1); o += 2;
+    if (k > 2) return -1;
+    m->map[k] = (int)map;
+    for (int c = 0; c < 5; c++) m->c[k][c] = f32(b, o + 4 * (uint32_t)c);
+    m->ws[k] = u32(b, o + 20) & 3; m->wt[k] = u32(b, o + 24) & 3; o += 40;
+    for (int c = 0; c < nt; c++) if (!strcmp(tx[c].name, q)) m->tex[k] = &tx[c];
+  }
+  o = s->o + ((o - s->o + 15) & ~15u);
+  *layer = (int)(u32(b, o + 12) & 255);
+  commands(b, o + 32, u32(b, o) / 4, mat_reg, m);
+  for (int k = 0; k < 3; k++) {
+    for (int x = 0; x < 256; x++) m->lut[k][x] = 1;
+    for (uint32_t i = 0, p = luts; i < nl; i++, p += 16 + ln) if (lut[k] && u32(b, p) == lut[k]) { LutReg l = {m->lut[k], 0}; commands(b, p + 16, ln / 4, lut_reg, &l); break; }
+  }
+  return 0;
+}
+static int model7(const PknBuf *model, const PknBuf *tex, Bch *hold, uint8_t **own, Bone *bone, int *nb, Tex *tx, Mat *mat, int *mats, Mesh *me) { /* devolve quantas malhas há; `hold` guarda os dados a que os nomes apontam */
+  const uint8_t *d; uint32_t n, luts = 0, nl = 0, ln = 0; Sec s; int nt, nk = 0, k = 0, layer[MAXM];
+  if (part(model, 0, &d, &n) || open7(d, n, MOD7, &s)) return 0;
+  hold->d = s.b.d; hold->n = s.b.n;
+  if (!(nt = textures7(tex, own, tx))) return 0;
+  while (next7(&s)) {
+    Bch *b = &s.b; uint32_t o = s.o;
+    if (!strcmp(s.kind, "gfmodel")) {
+      o = tables7(b, o);
+      if (o >= b->n || !(*nb = skeleton7(b, &o, bone))) return 0;
+      o = (o + 15) & ~15u; nl = u32(b, o); ln = u32(b, o + 4); luts = o + 16;
+      if (nl > 64 || ln > 8192) nl = 0;
+    } else if (!strcmp(s.kind, "material")) {
+      if (nk == MAXM || material7(model, &s, luts, nl, ln, tx, nt, &mat[nk], &layer[nk])) return 0;
+      *mats = ++nk;
+    } else if (!strcmp(s.kind, "mesh")) {
+      uint32_t ns = u32(b, o + 0x68), q = o + 0x80, cm[3][2];
+      if (!*nb || ns > MAXMESH) return 0;
+      uint32_t lists = q;
+      for (uint32_t i = 0; i < 3 * ns; i++) { uint32_t l = u32(b, q); if (l > b->n || q > b->n) return 0; q += 16 + l; }
+      uint32_t head = q; /* depois dos cabeçalhos vêm, de cada pedaço, os vértices e os índices */
+      for (uint32_t i = 0; i < ns; i++) { uint32_t l = u32(b, q + 4); if (l > 256) return 0; q += 8 + l + 32 + 16; }
+      for (uint32_t i = 0; i < ns && k < MAXMESH; i++) {
+        for (int c = 0; c < 3; c++) { cm[c][1] = u32(b, lists) / 4; cm[c][0] = lists + 16; lists += 16 + 4 * cm[c][1]; }
+        uint32_t l = u32(b, head + 4), h = head + 8 + l, vl = u32(b, h + 40), il = u32(b, h + 44); VtxReg g = {0}; IdxReg ir = {0}; Mesh *x = &me[k]; x->name = memchr(b->d + o + 4, 0, 64) ? (const char *)b->d + o + 4 : "";
+        uint32_t head0 = head; head = h + 48; /* o nome do material vem com o tamanho e pode não ter o zero do fim */
+        if (vl > b->n || il > b->n || q > b->n || head > b->n) return 0;
+        commands(b, cm[0][0], cm[0][1], vtx_reg, &g);
+        commands(b, cm[2][0], cm[2][1], idx_reg, &ir);
+        g.off = q; ir.addr = (ir.addr & 0x80000000u) | (q + vl); q += vl + il;
+        for (int c = 0; c < 4; c++) { g.uni[7][c] = 1; g.uni[8][c] = 1; g.uni[6][c] = 0; }
+        g.uni[7][3] = g.uni[8][3] = 1.0f / 255;
+        for (uint32_t c = 0; c < PAL; c++) { uint32_t w = c < u8(b, h) ? u8(b, h + 1 + c) : 0; x->bone[c] = (uint16_t)(w < (uint32_t)*nb ? w : 0); }
+        for (int c = 0; c < nk && !x->mat; c++) if (strlen(mat[c].name) <= l && !strncmp(mat[c].name, (const char *)b->d + head0 + 8, l)) { x->mat = &mat[c]; x->layer = layer[c]; }
+        if (!x->mat || mesh_read(b, &g, ir, x)) mesh_free(x); else k++;
+      }
+    }
+  }
+  return k;
+}
+/* A animação. Cada número que muda tem um código de 3 bits: 0 = o de repouso, 1 = zero, 2 = um, 3 = um valor só, 4 = valor e inclinação em 16 bits por quadro-chave, 5 = os mesmos em ponto flutuante */
+typedef struct { Bch b; uint32_t frames; float f; } Mot;
+static int value7(const Mot *m, uint32_t c, uint32_t *at, uint32_t end, float *o) { /* 1 = há valor, 0 = fica o de repouso, -1 = dados ruins */
+  const Bch *b = &m->b; uint32_t q = *at;
+  if (c < 3) { if (c) *o = (float)(c - 1); return c != 0; }
+  if (c == 3) { *o = f32(b, q); *at = q + 4; return 1; }
+  uint32_t nk = u32(b, q), z = m->frames > 255 ? 2 : 1, ks = q + 4, k = 0;
+  if (!nk || nk > 4096 || c > 5) return -1;
+  uint32_t v = (ks + nk * z + 3) & ~3u; *at = v + (c == 5 ? 8 * nk : 16 + 4 * nk);
+  if (*at > end) return -1;
+#define KEY(i) (float)(z == 2 ? u16(b, ks + 2 * (i)) : u8(b, ks + (i)))
+  while (k + 1 < nk && m->f >= KEY(k + 1)) k++;
+  uint32_t k2 = k + 1 < nk ? k + 1 : k; float a[2], s[2], t0 = KEY(k), h = KEY(k2) - t0, u = h > 0 ? clamp01((m->f - t0) / h) : 0, u2 = u * u, u3 = u2 * u;
+#undef KEY
+  for (int i = 0; i < 2; i++) {
+    uint32_t r = i ? k2 : k;
+    if (c == 5) { a[i] = f32(b, v + 8 * r); s[i] = f32(b, v + 8 * r + 4); }
+    else { a[i] = (float)u16(b, v + 16 + 4 * r) / 65535 * f32(b, v) + f32(b, v + 4); s[i] = (float)u16(b, v + 18 + 4 * r) / 65535 * f32(b, v + 8) + f32(b, v + 12); }
+  }
+  *o = (2 * u3 - 3 * u2 + 1) * a[0] + (u3 - 2 * u2 + u) * s[0] * h + (3 * u2 - 2 * u3) * a[1] + (u3 - u2) * s[1] * h; /* a inclinação é por quadro */
+  return 1;
+}
+static uint32_t motion7(const PknBuf *anim, uint32_t kind, float at, Mot *m) { /* a seção pedida: 1 = ossos, 3 = lugar das texturas, 5 = cores, 6 = o que aparece */
+  const uint8_t *d; uint32_t n, r = 0;
+  memset(m, 0, sizeof *m);
+  if (part(anim, 0, &d, &n) || n < 16 || r32(d) != MOT7) return 0;
+  m->b.d = (uint8_t *)d; m->b.n = n; /* só para ler */
+  uint32_t ns = u32(&m->b, 4);
+  for (uint32_t i = 0; i < ns && i < 16; i++) { uint32_t k = u32(&m->b, 8 + 12 * i), o = u32(&m->b, 16 + 12 * i); if (k == 0) m->frames = u32(&m->b, o); if (k == kind) r = o; }
+  m->f = at * (float)m->frames;
+  return m->frames && m->frames <= 65535 && r < n ? r : 0;
+}
+static int same7(const Bch *b, uint32_t o, const char *s) { uint32_t l = u8(b, o); return (uint64_t)o + 1 + l <= b->n && strlen(s) == l && !memcmp(b->d + o + 1, s, l); }
+static void pose_anim7(const PknBuf *anim, Bone *bone, int nb, float at) { /* por osso: escala, rotação e posição. A rotação é um eixo com a metade do ângulo, a não ser que o bit 31 diga que são três ângulos */
+  Mot m; uint32_t sk = motion7(anim, 1, at, &m), n = m.b.n, nj = u32(&m.b, sk), nl = u32(&m.b, sk + 4), nm = sk + 8, p = nm + nl;
+  if (!sk || nj > 1024 || nl > n) return;
+  for (uint32_t j = 0; j < nj; j++) {
+    uint32_t fl = u32(&m.b, p), len = u32(&m.b, p + 4), q = p + 8, end = q + len; Bone *w = NULL;
+    if (len > n || q > n || end > n || nm >= n) return;
+    for (int i = 0; i < nb && !w; i++) if (same7(&m.b, nm, bone[i].name)) w = &bone[i];
+    nm += 1 + u8(&m.b, nm); p = end;
+    if (w && (fl >> 9 & 0x1FF)) w->axis = !(fl >> 31);
+    for (int e = 0; e < 9; e++) {
+      float x; int r = value7(&m, fl >> 3 * e & 7, &q, end, &x);
+      if (r < 0) return;
+      if (r && w) (e < 3 ? w->s : e < 6 ? w->r : w->t)[e % 3] = x;
+    }
+  }
+}
+static void looks7(const PknBuf *anim, Mat *mat, int nk, Mesh *me, int nm, float at) { /* a expressão: que pedaço da textura dos olhos aparece, as cores e as malhas escondidas (a língua comprida do Gengar) */
+  for (uint32_t kind = 3; kind <= 5; kind += 2) {
+    Mot m; uint32_t o = motion7(anim, kind, at, &m), n = m.b.n, c = u32(&m.b, o), cnt = o + 8, nm7 = cnt + 4 * c, p = nm7 + u32(&m.b, o + 4);
+    if (!o || c > 256) continue;
+    for (uint32_t i = 0; i < c; i++) {
+      Mat *w = NULL; uint32_t k = u32(&m.b, cnt + 4 * i);
+      if (nm7 >= n || k > 16) break;
+      for (int j = 0; j < nk && !w; j++) if (same7(&m.b, nm7, mat[j].name)) w = &mat[j];
+      nm7 += 1 + u8(&m.b, nm7);
+      for (; k; k--) {
+        uint32_t unit = u32(&m.b, p), fl = u32(&m.b, p + 4), len = u32(&m.b, p + 8), q = p + 12, end = q + len; float x[5]; int has = 0, ok = 1;
+        if (len > n || q > n || end > n) return;
+        for (int e = 0; e < (kind == 3 ? 5 : 4) && ok; e++) { int r = value7(&m, fl >> 3 * e & 7, &q, end, &x[e]); if (r < 0) ok = 0; has |= (r > 0) << e; }
+        p = end;
+        if (!w || !ok) continue;
+        if (kind == 3) { for (int e = 0; e < 5 && unit < 3; e++) if (has >> e & 1) w->c[unit][e] = x[e]; } /* escala, rotação e posição, como no material */
+        else for (int s = 0; s < 6; s++) if (w->pick[s] == unit) for (int e = 0; e < 4; e++) if (has >> e & 1) w->tev[s].k = (w->tev[s].k & ~(255u << 8 * e)) | (uint32_t)(clamp01(x[e]) * 255 + 0.5f) << 8 * e;
+      }
+    }
+  }
+  Mot m; uint32_t o = motion7(anim, 6, at, &m), c = u32(&m.b, o), nm7 = o + 8, bits7 = nm7 + u32(&m.b, o + 4), row = m.frames / 8 + 1, f = (uint32_t)m.f;
+  if (!o || c > 256) return;
+  for (uint32_t i = 0; i < c && nm7 < m.b.n; i++, bits7 += row) { /* um bit por quadro, com o último */
+    for (int j = 0; j < nm; j++) if (same7(&m.b, nm7, me[j].name)) me[j].off = !(u8(&m.b, bits7 + f / 8) >> f % 8 & 1);
+    nm7 += 1 + u8(&m.b, nm7);
+  }
+}
+
 /* ---- o desenho */
 typedef struct { int w, h; float line, *z, *c, *nm; uint8_t *st; } Tela; /* c = cor já multiplicada pela opacidade; nm = para onde a superfície olha e a força do traço */
 
@@ -440,7 +679,7 @@ static void shade(const Mat *m, const Vtx *v, float *out) { /* as seis etapas de
     float cr = cosf(c[2]), sr = sinf(c[2]), ts = c[0] * (cr * s - sr * t) - c[0] * c[3], tt = c[1] * (sr * s + cr * t) - c[1] * c[4];
     if (m->tex[k]) sample(m->tex[k], ts, tt, m->ws[k], m->wt[k], m->reg[0x104] & 1, src[3 + k]); else for (int i = 0; i < 4; i++) src[3 + k][i] = 1;
   }
-  if (v->t[0] != 0 || v->t[1] != 0 || v->t[2] != 0) { /* o relevo: a textura 2 inclina a superfície */
+  if (!m->flat && (v->t[0] != 0 || v->t[1] != 0 || v->t[2] != 0)) { /* o relevo: a textura 2 inclina a superfície */
     float t[3] = {v->t[0], v->t[1], v->t[2]}, d = t[0] * n[0] + t[1] * n[1] + t[2] * n[2], x = src[5][0] * 2 - 1, y = src[5][1] * 2 - 1, z = 1 - x * x - y * y;
     for (int i = 0; i < 3; i++) t[i] -= d * n[i];
     norm3(t); z = z > 0 ? sqrtf(z) : 0;
@@ -448,7 +687,12 @@ static void shade(const Mat *m, const Vtx *v, float *out) { /* as seis etapas de
     if (m->tex[2] && m->tex[2]->fmt <= 1) { for (int i = 0; i < 3; i++) n[i] = x * t[i] + y * bt[i] + z * n[i]; norm3(n); }
   }
   float nl = n[0] * LUZ[0] + n[1] * LUZ[1] + n[2] * LUZ[2]; int li = (int)floorf(clamp01(nl) * 127);
-  for (int i = 0; i < 4; i++) { src[0][i] = v->glow[i]; src[1][i] = i == 3 ? 1 : clamp01(nl); src[2][i] = i == 3 ? 1 : nl > 0 ? m->lut[i][li] : 0; }
+  if (m->g7) { /* as três tabelas vão de -1 a 1, e a metade negativa vem depois da positiva. O material pede o ângulo com a câmera, mas os desenhos do jogo são iluminados de cima: vale o ângulo com a luz */
+    int e = (int)floorf(nl * 128);
+    for (int i = 0; i < 3; i++) src[2][i] = m->lut[i][(e > 127 ? 127 : e < -128 ? -128 : e) & 255];
+    src[2][3] = src[1][3] = 1; for (int i = 0; i < 3; i++) src[1][i] = clamp01(nl);
+    memcpy(src[0], v->glow, sizeof src[0]);
+  } else for (int i = 0; i < 4; i++) { src[0][i] = v->glow[i]; src[1][i] = i == 3 ? 1 : clamp01(nl); src[2][i] = i == 3 ? 1 : nl > 0 ? m->lut[i][li] : 0; }
   rgba8(m->reg[0xFD], buf); memcpy(nbuf, buf, sizeof buf);
   for (int s = 0; s < 6; s++) {
     const Tev *t = &m->tev[s]; float r[4], a[3][3], x[3];
@@ -520,19 +764,29 @@ static float edge(const Tela *t, int x, int y) {
 static int cmp_layer(const void *a, const void *b) { const Mesh *x = a, *y = b; return x->layer != y->layer ? x->layer - y->layer : x->mat < y->mat ? -1 : x->mat > y->mat; }
 
 int pkn_model_draw(const PknBuf *model, const PknBuf *tex, const PknBuf *anim, int size, PknImg *out) {
-  Bch b = {0}, bt = {0}; Tela t = {0}; int ret = -1, nm = 0;
+  Bch b = {0}, bt = {0}; Tela t = {0}; int ret = -1, nm = 0, nb = 0, mats = 0; uint8_t *own = NULL;
   Bone *bone = calloc(MAXB, sizeof *bone), *rest = NULL; Tex *tx = calloc(MAXT, sizeof *tx); Mat *mat = calloc(MAXM, sizeof *mat); Mesh *me = calloc(MAXMESH, sizeof *me);
   memset(out, 0, sizeof *out);
-  if (!bone || !tx || !mat || !me || size < 16 || size > MAXSIDE || bch_open(model, 0, &b) || bch_open(tex, 0, &bt)) goto fim;
-  uint32_t mo = u32(&b, u32(&b, b.main));
-  int nb = skeleton(&b, mo, bone), nt = textures(&bt, tx), nk = materials(&b, mo, tx, nt, mat);
-  if (!nb || !nt || !nk) goto fim;
-  M34 view = {{{cosf(YAW), 0, sinf(YAW), 0}, {0, 1, 0, 0}, {-sinf(YAW), 0, cosf(YAW), 0}}};
-  nm = meshes(&b, mo, mat, nk, nb, me);
+  if (!bone || !tx || !mat || !me || size < 16 || size > MAXSIDE) goto fim;
+  if (is7(model, MOD7)) nm = model7(model, tex, &b, &own, bone, &nb, tx, mat, &mats, me);
+  else {
+    if (bch_open(model, 0, &b) || bch_open(tex, 0, &bt)) goto fim;
+    uint32_t mo = u32(&b, u32(&b, b.main)); int nt = textures(&bt, tx), nk = materials(&b, mo, tx, nt, mat);
+    nb = skeleton(&b, mo, bone);
+    if (nb && nt && nk) nm = meshes(&b, mo, mat, nk, nb, me);
+  }
+  if (!nb || !nm) goto fim;
+  float yaw = mats ? YAW7 : YAW; M34 view = {{{cosf(yaw), 0, sinf(yaw), 0}, {0, 1, 0, 0}, {-sinf(yaw), 0, cosf(yaw), 0}}};
   /* O começo da animação serve para quase todos. Quando outro quadro mostra bem mais do Pokémon (as asas abertas em vez de recolhidas), vale ele; e quem é fino visto de frente
    * (um voador de asas esticadas, o Stunfisk) é visto um pouco de cima. */
   if (!(rest = malloc((size_t)nb * sizeof *rest))) goto fim;
   memcpy(rest, bone, (size_t)nb * sizeof *rest);
+  if (mats) { /* o que a animação esconde no começo não entra */
+    looks7(anim, mat, mats, me, nm, 0);
+    int k = 0;
+    for (int i = 0; i < nm; i++) { if (me[i].off) mesh_free(&me[i]); else { if (k != i) { me[k] = me[i]; memset(&me[i], 0, sizeof me[i]); } k++; } }
+    if (!(nm = k)) goto fim;
+  }
   float best = 0, when = 0, tilt = 0;
   for (int i = 0; i <= POSES + 2; i++) {
     float at = i < POSES ? (float)i / POSES : when, up = i < POSES ? 0 : i < POSES + 2 ? 0.35f * (float)(i - POSES + 1) : tilt;
@@ -590,7 +844,7 @@ int pkn_model_draw(const PknBuf *model, const PknBuf *tex, const PknBuf *anim, i
   ret = 0;
 fim:
   for (int i = 0; i < nm; i++) mesh_free(&me[i]);
-  free(t.z); free(t.c); free(t.nm); free(t.st); free(b.d); free(bt.d); free(bone); free(rest); free(tx); free(mat); free(me);
+  free(t.z); free(t.c); free(t.nm); free(t.st); free(b.d); free(bt.d); free(own); free(bone); free(rest); free(tx); free(mat); free(me);
   if (ret) pkn_img_free(out);
   return ret;
 }

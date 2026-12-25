@@ -262,7 +262,7 @@ typedef struct { uint32_t src, opr, cmb, k, scale; } Tev;
 typedef struct {
   uint32_t reg[0x120]; /* os registradores da GPU que o material escreve */
   const Tex *tex[3]; int ws[3], wt[3], map[3]; float c[3][6];
-  Tev tev[6]; float lut[3][256], rim[2], phong[2], high; int fire, g7, flat; uint32_t pick[6]; const char *name; /* geração 7: se não há relevo e que cor do material cada etapa usa */
+  Tev tev[6]; float lut[3][256], rim[2], phong[2], high; int fire, g7, flat; uint32_t pick[6]; /* geração 7: se não há relevo e que cor do material cada etapa usa */ const char *name;
 } Mat;
 static void mat_reg(void *u, uint32_t r, uint32_t v) { Mat *m = u; if (r < 0x120) m->reg[r] = v; }
 typedef struct { float *t; int n; } LutReg;
@@ -273,7 +273,7 @@ static int materials(const Bch *b, uint32_t model, const Tex *tx, int nt, Mat *o
   uint32_t p = u32(b, model + 0x34), n = u32(b, model + 0x38);
   if (!n || n > MAXM) return 0;
   for (uint32_t i = 0; i < n; i++, p += b->more ? 0x2C : 0x58) {
-    Mat *m = &o[i]; uint32_t q = u32(b, p), wrap = b->more ? u32(b, p + 0x18) : p + 0x18, names = p + (b->more ? 0x1C : 0x48);
+    Mat *m = &o[i]; m->name = str(b, u32(b, p + (b->more ? 0x28 : 0x54))); uint32_t q = u32(b, p), wrap = b->more ? u32(b, p + 0x18) : p + 0x18, names = p + (b->more ? 0x1C : 0x48);
     commands(b, u32(b, q + 0xC8), u32(b, q + 0xCC), mat_reg, m);
     for (int k = 0; k < 6; k++) m->tev[k] = (Tev){m->reg[STAGE[k]], m->reg[STAGE[k] + 1], m->reg[STAGE[k] + 2], m->reg[STAGE[k] + 3], m->reg[STAGE[k] + 4]};
     for (int k = 0; k < 3; k++) {
@@ -415,12 +415,38 @@ static float filled(const Mesh *me, int nm) { /* quanto do quadro o modelo ocupa
   float d = fmaxf(hi[0] - lo[0], hi[1] - lo[1]);
   return d > 0 ? s / (d * d) : 0;
 }
-static int meshes(const Bch *b, uint32_t model, const Mat *mat, int nm, int nb, Mesh *o) {
-  uint32_t p = u32(b, model + 0x40), n = u32(b, model + 0x44), vis = u32(b, model + 0x7C); int k = 0;
+/* O modelo traz todas as peças ligadas, e é a animação que esconde as que só servem para um golpe: o escudo do Chesnaught, a varinha da Delphox, o olho fechado do Froakie. No pacote, as partes 2 em diante dizem o
+ * que aparece em cada animação e as 20 em diante, que pedaço da textura se usa (a boca e os olhos); a primeira de cada é a da espera. Os nomes ligam uma coisa à outra: a lista inclui peças das outras formas */
+static uint32_t list6(const PknBuf *anim, int k, uint32_t kind, Bch *b, uint32_t *n) { /* os elementos da única animação dessa parte */
+  if (bch_open(anim, k, b)) return 0;
+  uint32_t a = u32(b, u32(b, b->main + 12 * kind)); *n = u32(b, a + 16);
+  return u32(b, b->main + 12 * kind + 4) && *n <= 1024 ? u32(b, a + 12) : 0;
+}
+static void shown6(const PknBuf *anim, const Bch *b, uint32_t model, uint8_t *on) { /* on[nó]: primeiro o que o modelo diz, depois o que a animação muda */
+  uint32_t nn = u32(b, model + 0x80), vis = u32(b, model + 0x7C), names = u32(b, model + 0x8C), n = 0; Bch v;
+  for (uint32_t i = 0; i < 256; i++) on[i] = vis + i / 8 >= b->n || (b->d[vis + i / 8] >> i % 8 & 1);
+  uint32_t l = list6(anim, 2, 10, &v, &n);
+  for (uint32_t i = 0; l && i < n; i++) {
+    uint32_t e = u32(&v, l + 4 * i), at = u32(&v, e + 20); const char *nm = str(&v, u32(&v, e));
+    if (*nm && at < v.n) for (uint32_t k = 0; k < nn && k < 256; k++) if (!strcmp(nm, str(b, u32(b, names + 12 + 12 * k + 8)))) on[k] = v.d[at] & 1;
+  }
+  free(v.d);
+}
+static void looks6(const PknBuf *anim, Mat *mat, int nk) {
+  Bch v; uint32_t n = 0, l = list6(anim, 20, 9, &v, &n);
+  for (uint32_t i = 0; l && i < n; i++) {
+    uint32_t e = u32(&v, l + 4 * i), type = u32(&v, e + 4) & 255, fl = u32(&v, e + 8); const char *nm = str(&v, u32(&v, e));
+    if (!*nm || (type != 0x15 && type != 0x18 && type != 0x1B)) continue; /* a posição da textura 0, 1 ou 2 */
+    for (int k = 0; k < nk; k++) if (!strcmp(mat[k].name, nm)) for (uint32_t c = 0; c < 2; c++) if (fl >> c & 1) mat[k].c[(type - 0x15) / 3][3 + c] = f32(&v, e + 12 + 4 * c); /* o bit diz que o valor não muda; os que mudam (o brilho do olhar) ficam como no modelo */
+  }
+  free(v.d);
+}
+static int meshes(const Bch *b, uint32_t model, const Mat *mat, int nm, int nb, const uint8_t *on, Mesh *o) {
+  uint32_t p = u32(b, model + 0x40), n = u32(b, model + 0x44); int k = 0;
   if (n > 256) return 0;
   for (uint32_t i = 0; i < n; i++, p += 0x38) {
     uint32_t w0 = u32(b, p), w1 = u32(b, p + 4), node = w1 & 0xFFFF, sub = u32(b, p + 16), ns = u32(b, p + 20);
-    if ((int)(w0 & 0xFFFF) >= nm || (vis + node / 8 < b->n && !(b->d[vis + node / 8] >> node % 8 & 1))) continue; /* o próprio modelo diz o que fica escondido */
+    if ((int)(w0 & 0xFFFF) >= nm || (node < 256 && !on[node])) continue;
     VtxReg g = {0};
     commands(b, u32(b, p + 8), u32(b, p + 12), vtx_reg, &g);
     for (uint32_t s = 0; s < ns && s < 256 && k < MAXMESH; s++) {
@@ -773,7 +799,9 @@ int pkn_model_draw(const PknBuf *model, const PknBuf *tex, const PknBuf *anim, i
     if (bch_open(model, 0, &b) || bch_open(tex, 0, &bt)) goto fim;
     uint32_t mo = u32(&b, u32(&b, b.main)); int nt = textures(&bt, tx), nk = materials(&b, mo, tx, nt, mat);
     nb = skeleton(&b, mo, bone);
-    if (nb && nt && nk) nm = meshes(&b, mo, mat, nk, nb, me);
+    uint8_t on[256];
+    shown6(anim, &b, mo, on); looks6(anim, mat, nk);
+    if (nb && nt && nk) nm = meshes(&b, mo, mat, nk, nb, on, me);
   }
   if (!nb || !nm) goto fim;
   float yaw = mats ? YAW7 : YAW; M34 view = {{{cosf(yaw), 0, sinf(yaw), 0}, {0, 1, 0, 0}, {-sinf(yaw), 0, cosf(yaw), 0}}};

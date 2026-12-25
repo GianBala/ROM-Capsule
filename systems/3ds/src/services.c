@@ -7,6 +7,7 @@
 
 #include "n3ds.h"
 #include "cam.h"
+#include "ac.h"
 #include "frd.h"
 #include "cecd.h"
 #include "ir.h"
@@ -23,7 +24,7 @@ static const ServiceDef DEFS[] = {
   {"fs:USER", SVC_FS}, {"cfg:u", SVC_CFG}, {"cfg:i", SVC_CFG}, {"cfg:s", SVC_CFG}, {"ptm:u", SVC_PTM}, {"ptm:sysm", SVC_PTM}, {"dsp::DSP", SVC_DSP},
   {"ldr:ro", SVC_LDR},
   /* serviços que os jogos pedem no ExHeader e que, por ora, só respondem sucesso */
-  {"ac:u", SVC_STUB}, {"act:u", SVC_STUB}, {"am:app", SVC_STUB}, {"am:net", SVC_STUB}, {"boss:U", SVC_STUB}, {"cam:u", SVC_CAM}, {"cecd:u", SVC_CEC},
+  {"ac:u", SVC_AC}, {"act:u", SVC_STUB}, {"am:app", SVC_STUB}, {"am:net", SVC_STUB}, {"boss:U", SVC_STUB}, {"cam:u", SVC_CAM}, {"cecd:u", SVC_CEC},
   {"dlp:FKCL", SVC_STUB}, {"dlp:SRVR", SVC_STUB}, {"frd:u", SVC_FRD}, {"frd:a", SVC_FRD}, {"frd:n", SVC_FRD}, {"http:C", SVC_STUB}, {"ir:USER", SVC_IR}, {"ir:u", SVC_STUB}, {"mic:u", SVC_STUB},
   {"ndm:u", SVC_STUB}, {"news:u", SVC_STUB}, {"nfc:u", SVC_STUB}, {"nim:aoc", SVC_STUB}, {"nwm::UDS", SVC_UDS}, {"qtm:u", SVC_STUB}, {"soc:U", SVC_STUB},
   {"ssl:C", SVC_STUB}, {"y2r:u", SVC_Y2R}, {"pxi:dev", SVC_STUB}, {"$hioFIO", SVC_STUB}, {"$hostio0", SVC_STUB}, {"$hostio1", SVC_STUB}, {"err:f", SVC_ERRF},
@@ -1014,8 +1015,8 @@ void service_request(Cpu *c, KObj *session, uint32_t *cmd) {
     fprintf(stderr, "\n");
   } else if (n->trace_net && session->service == SVC_IR) {
     fprintf(stderr, "[ir] %u comando %04X %08X %08X %08X\n", (unsigned)n->frames, id, cmd[1], cmd[2], cmd[3]);
-  } else if (n->trace_net && (session->service == SVC_CEC || session->service == SVC_CAM || session->service == SVC_FRD)) {
-    fprintf(stderr, "[%s] %u comando %04X", session->service == SVC_CEC ? "cec" : session->service == SVC_CAM ? "cam" : "frd", (unsigned)n->frames, id);
+  } else if (n->trace_net && (session->service == SVC_CEC || session->service == SVC_CAM || session->service == SVC_FRD || session->service == SVC_AC)) {
+    fprintf(stderr, "[%s] %u comando %04X", session->service == SVC_CEC ? "cec" : session->service == SVC_CAM ? "cam" : session->service == SVC_AC ? "ac" : "frd", (unsigned)n->frames, id);
     for (int i = 1; i < 9; i++) fprintf(stderr, " %08X", cmd[i]);
     fputc('\n', stderr);
   } else if (n->trace_net && session->service == SVC_UDS && id != 0x14 && id != 0x17 && id != 0x1F && id != 0x0B) {
@@ -1032,6 +1033,7 @@ void service_request(Cpu *c, KObj *session, uint32_t *cmd) {
   case SVC_HID: hid_request(c, session, cmd); break;
   case SVC_DSP: dsp_request(c, session, cmd); break;
   case SVC_FRD: frd_request(c, session, cmd); break;
+  case SVC_AC: ac_request(c, session, cmd); break;
   case SVC_UDS: uds_request(c, session, cmd); break;
   case SVC_CEC: cecd_request(c, session, cmd); break;
   case SVC_CAM: cam_request(c, session, cmd); break;

@@ -781,6 +781,32 @@ static void test_frd(void) {
   con_free(&c[0]);
 }
 
+/* ---------- a internet, que não existe: o jogo espera o evento antes de ler o resultado ---------- */
+static void test_ac(void) {
+  new_tag();
+  Con c = con_new("ac/1", true);
+  KObj *s, *ev = kobj_new(c.n, KT_EVENT);
+  if (service_connect(c.n, "ac:u", &s)) { printf("sem ac:u\n"); exit(2); }
+  uint32_t h = kobj_handle(c.n, ev);
+  ev->refs--; /* a tabela de handles é a dona */
+  static const uint32_t ASK[] = {0x00040006, 0x00080004};
+  for (int i = 0; i < 2; i++) {
+    ev->signaled = 0;
+    c.cmd[1] = 0x20; c.cmd[2] = 0; c.cmd[3] = 0; c.cmd[4] = h;
+    CHECK(!ircall(&c, s, ASK[i])[1] && ev->signaled, "o pedido %d avisa que terminou", i);
+  }
+  CHECK(ircall(&c, s, 0x00050002)[1] >> 31, "e o resultado da ligação é uma recusa");
+  c.cmd[2] = 7; CHECK(!ircall(&c, s, 0x000D0000)[1] && !c.cmd[2], "rede sem fio desligada");
+  c.cmd[2] = 7; CHECK(!ircall(&c, s, 0x003E0042)[1] && !c.cmd[2], "sem ligação");
+  for (int it = 0; it < 20000; it++) {
+    for (int j = 1; j < 68; j++) c.cmd[j] = rnd() % 3 == 0 ? MEM + rnd() % (MEMN + 64) : rnd() % 3 == 0 ? rnd() << 16 | rnd() : rnd() % 110;
+    ircall(&c, s, (rnd() % 0x44) << 16);
+  }
+  CHECK(1, "comandos ao acaso");
+  if (--s->refs == 0) free(s);
+  con_free(&c);
+}
+
 /* ---------- o cartão SD e as fotos ---------- */
 static void test_sd(void) {
   new_tag();
@@ -820,6 +846,7 @@ int main(void) {
   test_ir();
   test_cec();
   test_frd();
+  test_ac();
   test_sd();
   printf("net_test: %d verificações, %d falhas\n", checks, fails);
   return fails != 0;

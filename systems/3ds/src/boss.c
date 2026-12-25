@@ -1,8 +1,11 @@
-/* SpotPass (boss:U). Os jogos registram uma tarefa com um endereço, mandam baixar e leem o arquivo recebido ("NsData"), que tem um número.
- * Só um arquivo existe aqui: as regras da batalha livre do Battle Spot, sem as quais os jogos não procuram adversário. Elas são lidas do cartucho.
- * Na geração 6 são quatro (individual, dupla, tripla, rotação), já no formato exato do download. Na 7 o download é um pacote de seis: individual, dupla e Battle Royal com os Pokémon
- * especiais permitidos e as mesmas três com eles proibidos. O cartucho traz só as três da batalha pontuada, iguais às da livre com os especiais proibidos (Sun e Moon têm as duas
- * cópias, e só muda a categoria); as permitidas são as mesmas sem a lista de proibidos. Para qualquer outro endereço o download termina sem nada. Comandos: o Azahar, só como referência de comportamento. */
+/* SpotPass (boss:U). Os jogos registram uma tarefa com um endereço, mandam baixar e leem o arquivo recebido ("NsData"), que tem um número. Comandos: o Azahar, só como referência de
+ * comportamento.
+ * Só um arquivo existe aqui: as regras da batalha livre do Battle Spot, sem as quais os jogos não procuram adversário. Elas são lidas do cartucho; para qualquer outro endereço o download
+ * termina sem nada.
+ * Na geração 6 são quatro (individual, dupla, tripla, rotação), já no formato exato do download.
+ * Na 7 o download é um pacote de seis: individual, dupla e Battle Royal com os Pokémon especiais permitidos e as mesmas três com eles proibidos. No cartucho estão as da batalha
+ * pontuada, iguais às da livre com os especiais proibidos (Sun e Moon têm as duas cópias, e só muda a categoria), e as do Battle Royal Dome, de onde sai a terceira; as permitidas são as
+ * mesmas sem a lista de proibidos. Os tempos delas vêm zerados, e o jogo entende "sem limite": a contagem fica em 00:00 e ninguém perde a vez. */
 #include <stdio.h>
 #include <string.h>
 
@@ -33,13 +36,14 @@ static uint32_t rd4(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] <
 
 static void wr4(uint8_t *p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> 8 * i); }
 
-/* Onde estão: um GARC de blocos iguais (todos múltiplos de quatro, sem folga entre eles). kind: o byte que diz de que são as regras e o valor dele no cartucho; style: o do estilo. */
-typedef struct { const char *path, *file; uint16_t size, sum; uint8_t first, count, kind_at, kind, style_at, style[4]; uint16_t (*crc)(const uint8_t *, size_t); } Rules;
+/* Onde estão: um GARC de blocos iguais (todos múltiplos de quatro, sem folga entre eles). which: quais; kind: o byte que diz de que são as regras e o valor
+ * dele em cada uma; style: o do estilo (0 individual, 1 dupla; na geração 6, 2 tripla e 3 rotação; na 7, 2 Battle Royal e 3 Multi). */
+typedef struct { const char *path, *file; uint16_t size, sum; uint8_t count, which[4], kind_at, kind[4], style_at, style[4]; uint16_t (*crc)(const uint8_t *, size_t); } Rules;
 static const Rules rules[] = {
-  {"/a/1/8/9", "/battle_match_free_regulation", 0x25C, 0x25A, 24, 4, 1, 1, 2, {0, 1, 2, 3}, crc6}, /* X e Y */
-  {"/a/1/7/0", "/battle_match_free_regulation", 0x25C, 0x25A, 24, 4, 1, 1, 2, {0, 1, 2, 3}, crc6}, /* Omega Ruby e Alpha Sapphire */
-  {"/a/1/3/7", "/free_regulation", 0x4A8, 0x4A4, 15, 3, 4, 6, 5, {0, 1, 3}, crc7},                 /* Sun e Moon */
-  {"/a/1/4/1", "/free_regulation", 0x4A8, 0x4A4, 15, 3, 4, 6, 5, {0, 1, 3}, crc7},                 /* Ultra Sun e Ultra Moon */
+  {"/a/1/8/9", "/battle_match_free_regulation", 0x25C, 0x25A, 4, {24, 25, 26, 27}, 1, {1, 1, 1, 1}, 2, {0, 1, 2, 3}, crc6}, /* X e Y */
+  {"/a/1/7/0", "/battle_match_free_regulation", 0x25C, 0x25A, 4, {24, 25, 26, 27}, 1, {1, 1, 1, 1}, 2, {0, 1, 2, 3}, crc6}, /* Omega Ruby e Alpha Sapphire */
+  {"/a/1/3/7", "/free_regulation", 0x4A8, 0x4A4, 3, {15, 16, 19}, 4, {6, 6, 8}, 5, {0, 1, 2}, crc7},                    /* Sun e Moon */
+  {"/a/1/4/1", "/free_regulation", 0x4A8, 0x4A4, 3, {15, 16, 19}, 4, {6, 6, 8}, 5, {0, 1, 2}, crc7},                    /* Ultra Sun e Ultra Moon */
 };
 static uint32_t cart_rules(N3DS *n, const Rules *q, uint8_t *out) { /* lê e confere as do cartucho; devolve quantas */
   RomfsEntry e;
@@ -48,10 +52,10 @@ static uint32_t cart_rules(N3DS *n, const Rules *q, uint8_t *out) { /* lê e con
   uint8_t *f = malloc(size);
   if (f && romfs_read(n, &e, 0, f, size) && !memcmp(f, "CRAG", 4) && (data = rd4(f + 0x10)) < size) {
     for (; got < q->count; got++) {
-      uint32_t at = data + (uint32_t)(q->first + got) * q->size;
+      uint32_t at = data + (uint32_t)q->which[got] * q->size;
       if (at + q->size > size) break;
       const uint8_t *r = f + at;
-      if (r[q->kind_at] != q->kind || r[q->style_at] != q->style[got] || q->crc(r, q->sum) != (r[q->sum] | r[q->sum + 1] << 8)) break;
+      if (r[q->kind_at] != q->kind[got] || r[q->style_at] != q->style[got] || q->crc(r, q->sum) != (r[q->sum] | r[q->sum + 1] << 8)) break;
       memcpy(out + got * q->size, r, q->size);
     }
   }

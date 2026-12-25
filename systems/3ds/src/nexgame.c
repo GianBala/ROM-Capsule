@@ -1,5 +1,6 @@
-/* Os métodos do servidor de jogos que os oito Pokémon usam: presença, salas (Wonder Trade, Battle Spot) e GTS. O que é de todas as janelas mora na área comum do meio (air.h), que só
+/* Os métodos do servidor de jogos que os oito Pokémon usam: presença, mensagens (o "Nice!"), salas (Wonder Trade, Battle Spot) e GTS. O que é de todas as janelas mora na área comum do meio (air.h), que só
  * uma mexe por vez; sem outra janela, ela é local. O formato dos métodos veio da documentação pública do protocolo e do que os jogos enviam. */
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -19,8 +20,8 @@
 #define ERR_NO_ROOM 0x80030073u
 #define ERR_ROOM_FULL 0x800300C8u
 #define ERR_ROOM_CLOSED 0x800300DBu
-enum { P_NAT = 3, P_NOTICE = 14, P_MATCH = 21, P_MATCH_EXT = 50, P_MATCHMAKE = 109, P_UTILITY = 110, P_RANKING = 112, P_DATASTORE = 115, P_SUBSCRIPTION = 117, P_RATING = 118 };
-enum { SUB_MAX = 512, CARD_MAX = 1024, URL_MAX = 192, ROOMS = 8, ATTRS = 6, APP_MAX = 512, DESC_MAX = 64, KEY = 32, TAIL = 128, EVENTS = 32 };
+enum { P_NAT = 3, P_NOTICE = 14, P_MATCH = 21, P_LETTER = 27, P_MATCH_EXT = 50, P_MATCHMAKE = 109, P_UTILITY = 110, P_RANKING = 112, P_DATASTORE = 115, P_SUBSCRIPTION = 117, P_RATING = 118 };
+enum { SUB_MAX = 512, CARD_MAX = 1024, URL_MAX = 192, ROOMS = 8, ATTRS = 6, APP_MAX = 512, DESC_MAX = 64, KEY = 32, TAIL = 128, EVENTS = 32, LETTER_MAX = 1024 };
 /* os avisos do servidor (NotificationEvent): o tipo é categoria × 1000 + subtipo */
 enum { EV_JOINED = 3001, EV_CANCELLED = 3002, EV_LOST = 3007, EV_LEFT = 3008, EV_OWNER = 4000, EV_CLOSED = 109000, EV_HOST = 110000, EV_GONE = 112000, EV_CHANGED, EV_ARRIVED };
 enum { ROOM_OWNER_MOVES = 0x10, ROOM_VERBOSE = 0x200 }; /* a sala sobrevive ao dono; todos são avisados de quem entra */
@@ -51,19 +52,22 @@ typedef struct { Who who[AIR_SEATS]; Room room[ROOMS]; uint32_t rooms; } World;
 _Static_assert(sizeof(World) <= AIR_COMMON, "o que é de todos tem de caber na área comum");
 
 /* o que o servidor manda ao jogo sem ele pedir; espera a vez para não se misturar com a resposta em curso */
-typedef struct { uint32_t kind, source, type, p1, p2; char url[URL_MAX]; } Event;
-enum { K_NOTICE = 1, K_PROBE };
+typedef struct { uint32_t kind, source, type, p1, p2; union { char url[URL_MAX]; uint8_t letter[LETTER_MAX]; } u; } Event; /* K_LETTER: p1 = o tamanho */
+enum { K_NOTICE = 1, K_PROBE, K_LETTER };
+static uint32_t event_size(const Event *e) { return (uint32_t)offsetof(Event, u) + (e->kind != K_LETTER ? URL_MAX : e->p1 < LETTER_MAX ? e->p1 : LETTER_MAX); }
+_Static_assert(sizeof(Event) <= AIR_MSG_MAX, "um aviso tem de caber numa mensagem do meio");
 struct NexGame { World *alone; GtsData *store; uint32_t target[100]; int targets; Event ev[EVENTS]; int evs; int shape; char url[URL_MAX]; };
 
 static struct NexGame *get(N3DS *n) { if (!n->nexgame) n->nexgame = calloc(1, sizeof *n->nexgame); return n->nexgame; }
 
 static void event_add(N3DS *n, const Event *e) { struct NexGame *g = get(n); if (g && g->evs < EVENTS) g->ev[g->evs++] = *e; }
 void nexgame_message(N3DS *n, int from, const uint8_t *d, uint32_t len) {
-  Event e;
+  Event e = {0};
   (void)from;
-  if (len != sizeof e) return;
-  memcpy(&e, d, sizeof e);
-  e.url[URL_MAX - 1] = 0;
+  if (len < offsetof(Event, u) || len > sizeof e) return;
+  memcpy(&e, d, len);
+  if (len != event_size(&e)) return;
+  if (e.kind == K_PROBE) e.u.url[URL_MAX - 1] = 0;
   event_add(n, &e);
 }
 void nexgame_tick(N3DS *n) {
@@ -73,9 +77,10 @@ void nexgame_tick(N3DS *n) {
   g->evs = 0;
   for (int i = 0; i < k; i++) {
     const Event *e = &g->ev[i];
-    uint8_t b[512];
+    uint8_t b[LETTER_MAX];
     Wr w = {b, 0, sizeof b, false};
-    if (e->kind == K_PROBE) { wr_str(&w, e->url); nex_push(n, P_NAT, 2, &w); continue; }
+    if (e->kind == K_LETTER) { wr_bytes(&w, e->u.letter, e->p1); nex_push(n, P_LETTER, 1, &w); continue; }
+    if (e->kind == K_PROBE) { wr_str(&w, e->u.url); nex_push(n, P_NAT, 2, &w); continue; }
     uint32_t at = wr_begin(n, &w, 0);
     wr32(&w, e->source); wr32(&w, e->type); wr32(&w, e->p1); wr32(&w, e->p2); wr_str(&w, "");
     if (nex_headers(n)) wr32(&w, 0);
@@ -86,7 +91,7 @@ void nexgame_tick(N3DS *n) {
 
 /* ---------- a área comum ---------- */
 static int seat(N3DS *n) { Air *a = n3ds_air(n); int s = a ? air_seat(a) : 0; return s < 0 ? 0 : s; }
-static void tell(N3DS *n, int s, const Event *e) { if (s == seat(n)) event_add(n, e); else air_send(n3ds_air(n), s, SOC_MSG_NEX, e, sizeof *e); }
+static void tell(N3DS *n, int s, const Event *e) { if (s == seat(n)) event_add(n, e); else air_send(n3ds_air(n), s, SOC_MSG_NEX, e, event_size(e)); }
 static void notice(N3DS *n, int s, uint32_t type, uint32_t room, uint32_t pid) { tell(n, s, &(Event){.kind = K_NOTICE, .source = pid, .type = type, .p1 = room, .p2 = pid}); }
 static int people(const Room *m) { int k = 0; for (int s = 0; s < AIR_SEATS; s++) k += m->in[s]; return k; }
 static void room_leave(N3DS *n, World *w, Room *m, int s, uint32_t type) {
@@ -187,6 +192,39 @@ static uint32_t read_pids(Rd *r, uint32_t *o, uint32_t max) {
   uint32_t k = rd32(r), got = 0;
   for (uint32_t i = 0; i < k && !r->bad; i++) { uint32_t v = rd32(r); if (!r->bad && got < max) o[got++] = v; }
   return got;
+}
+
+/* DeliverMessage(mensagem) e DeliverMessageMultiTarget(contas, mensagem): o servidor passa a mensagem adiante chamando no jogo do destinatário o mesmo método, já com o remetente e a hora.
+ * A documentação diz que não há resposta, mas sem a confirmação (vazia) o Pokémon X se dá por ocupado e não manda a segunda. É por aqui que vão o "Nice!" e o O-Power dado a um amigo. A mensagem: o nome da classe, o tamanho duas vezes, e a UserMessage: número, destinatário e o tipo dele (1 = uma
+ * conta, 2 = uma sala), a mensagem a que responde, remetente, hora, validade, opções, assunto... */
+static uint32_t letter(N3DS *n, World *w, uint32_t method, Rd *r) {
+  uint32_t pid[AIR_SEATS], pids = 0, k;
+  Event e = {.kind = K_LETTER};
+  if (method != 1 && method != 2) return ERR_NOT_IMPLEMENTED;
+  if (method == 2) pids = read_pids(r, pid, AIR_SEATS);
+  uint32_t from = r->at;
+  rd_qbuf(r, &k); rd32(r); rd32(r);
+  if (nex_headers(n)) rd_bytes(r, 5);
+  uint32_t at = r->at, room = 0;
+  rd32(r); k = rd32(r);
+  if (method == 1) { if (rd32(r) == 2) room = k; else { pid[0] = k; pids = 1; } } else rd32(r);
+  rd_bytes(r, 16);
+  if (r->bad || r->n - from > LETTER_MAX) return ERR_ARGUMENT;
+  e.p1 = r->n - from;
+  memcpy(e.u.letter, r->p + from, e.p1);
+  Wr p = {e.u.letter + (at - from), 0, 4, false};
+  wr32(&p, nex_random(n));
+  p = (Wr){e.u.letter + (at - from) + 16, 0, 12, false};
+  wr32(&p, n->ident.principal); wr64(&p, nex_time(n));
+  for (int s = 0; s < AIR_SEATS; s++) {
+    if (s == seat(n) || !w->who[s].session) continue;
+    bool to = false;
+    for (uint32_t i = 0; i < pids; i++) to |= pid[i] == w->who[s].pid;
+    for (int i = 0; room && i < ROOMS; i++) to |= w->room[i].id == room && w->room[i].in[s];
+    if (to) tell(n, s, &e);
+  }
+  r->at = r->n;
+  return OK;
 }
 
 static uint32_t subscription(N3DS *n, World *w, uint32_t method, Rd *r, Wr *o) {
@@ -510,7 +548,7 @@ static uint32_t nat(N3DS *n, World *w, uint32_t method, Rd *r, Wr *o) {
     if (k > 8) return ERR_ARGUMENT;
     for (uint32_t i = 0; i < k; i++) rd_text(r, to[i], URL_MAX);
     Event e = {.kind = K_PROBE};
-    if (method == 3) rd_text(r, e.url, URL_MAX); else memcpy(e.url, w->who[seat(n)].url, URL_MAX);
+    if (method == 3) rd_text(r, e.u.url, URL_MAX); else memcpy(e.u.url, w->who[seat(n)].url, URL_MAX);
     for (uint32_t i = 0; i < k && !r->bad; i++) { int s = url_seat(to[i]); if (s >= 0 && s != seat(n)) tell(n, s, &e); }
     return OK;
   }
@@ -809,6 +847,7 @@ uint32_t nexgame_call(N3DS *n, uint32_t proto, uint32_t method, Rd *r, Wr *o) {
   case P_RATING: res = rating(n, w, method, r, o); break;
   case P_RANKING: res = card(n, w, method, false, r, o); break;
   case P_DATASTORE: res = datastore(n, method, r, o); break;
+  case P_LETTER: res = letter(n, w, method, r); break;
   case P_NAT: res = nat(n, w, method, r, o); break;
   case P_MATCH: case P_MATCH_EXT: res = match(n, w, proto, method, r, o); break;
   case P_MATCHMAKE: res = matchmake(n, w, method, r, o); break;

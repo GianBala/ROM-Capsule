@@ -639,6 +639,42 @@ static Quick quick(Con *c, uint32_t group) {
 }
 static bool wait_here(Con *c, uint32_t group, const uint8_t *key, uint32_t k) { Wr w = args(); wr32(&w, group); wr_buf(&w, key, k); rmc(c, 109, 52, &w); return !c->err; }
 static bool give_up(Con *c, uint32_t group) { Wr w = args(); wr32(&w, group); Rd r = rmc(c, 109, 53, &w); return rd8(&r) == 1; }
+/* as mensagens (o "Nice!", o O-Power): chegam só a quem se destinam, com o remetente e a hora, e o resto intacto */
+static void put_letter(Con *c, Wr *w, uint32_t to, uint32_t kind, uint32_t body) {
+  static uint8_t text[2000]; memset(text, 'x', sizeof text);
+  wr_str(w, "TextMessage"); wr32(w, 0); wr32(w, 0);
+  uint32_t e = mark(c, w); wr32(w, 0); wr32(w, to); wr32(w, kind); wr32(w, 0); wr32(w, 0); wr64(w, 0); wr32(w, 0); wr32(w, 1); wr_str(w, "PssPersonalData"); wr_str(w, ""); done(w, e);
+  e = mark(c, w); wr_qbuf(w, text, body); done(w, e);
+}
+static void test_letters(bool headers) {
+  new_tag();
+  Con *c[3] = {con_new("l/1", true), con_new("l/2", true), con_new("l/3", true)};
+  uint32_t pid[3], at = 2 + 12 + 8 + (headers ? 5 : 0);
+  meet(c, 3);
+  for (int i = 0; i < 3; i++) { CHECK(login(c[i], headers), "entra"); pid[i] = c[i]->n->ident.principal; show(c[i], "eu", 1); }
+  meet(c, 3);
+  for (int m = 1; m <= 2; m++) {
+    for (int i = 0; i < 3; i++) c[i]->pushes = 0;
+    Wr w = args(); if (m == 2) { wr32(&w, 2); wr32(&w, pid[1]); wr32(&w, pid[2]); }
+    uint32_t from = w.n; put_letter(c[0], &w, m == 1 ? pid[1] : 0, 1, 205);
+    uint8_t sent[512]; uint32_t k = w.n - from; memcpy(sent, w.p + from, k);
+    Rd r = rmc(c[0], 27, (uint32_t)m, &w); CHECK(!c[0]->err && r.n == r.at, "confirma, sem mais nada");
+    meet(c, 3);
+    CHECK(!c[0]->pushes && c[1]->pushes == 1 && c[2]->pushes == m - 1, "só os destinatários recebem");
+    const uint8_t *d = c[1]->push[0].d;
+    CHECK(c[1]->push[0].proto == 27 && c[1]->push[0].method == 1 && c[1]->push[0].len == k, "o mesmo método, do mesmo tamanho");
+    CHECK(rd(d + at + 16) == pid[0] && (rd(d + at + 20) | rd(d + at + 24)), "com o remetente e a hora");
+    memcpy(sent + at, d + at, 4); memcpy(sent + at + 16, d + at + 16, 12);
+    CHECK(!memcmp(sent, d, k), "e o resto igual");
+  }
+  for (int i = 0; i < 3; i++) c[i]->pushes = 0;
+  Wr w = args(); put_letter(c[0], &w, pid[1], 1, 1500); rmc(c[0], 27, 1, &w); CHECK(c[0]->err, "grande demais");
+  w = args(); put_letter(c[0], &w, pid[1], 1, 20); w.n = 30; rmc(c[0], 27, 1, &w); CHECK(c[0]->err, "cortada");
+  w = args(); put_letter(c[0], &w, 12345, 1, 20); rmc(c[0], 27, 1, &w); CHECK(!c[0]->err, "para quem não está");
+  meet(c, 3); CHECK(!c[1]->pushes && !c[2]->pushes, "ninguém recebe nada");
+  for (int i = 0; i < 3; i++) con_free(c[i]);
+}
+
 static void test_quick(void) {
   new_tag();
   Con *c[4];
@@ -1005,7 +1041,7 @@ static void test_fuzz(void) {
   new_tag();
   Con *c[2] = {con_new("f/1", true), con_new("f/2", true)};
   meet(c, 2);
-  static const uint8_t PROTO[] = {3, 11, 21, 50, 109, 110, 112, 115, 117, 118};
+  static const uint8_t PROTO[] = {3, 11, 21, 27, 50, 109, 110, 112, 115, 117, 118};
   for (int h = 0; h < 2; h++) {
     for (int i = 0; i < 2; i++) CHECK(login(c[i], h), "entra");
     for (int it = 0; it < 6000; it++) {
@@ -1040,7 +1076,7 @@ int main(void) {
   test_soc();
   test_login();
   test_presence(false); test_presence(true);
-  test_rooms(false); test_rooms(true); test_quick(); test_direct();
+  test_rooms(false); test_rooms(true); test_letters(false); test_letters(true); test_quick(); test_direct();
   test_gts(false, path); test_gts(true, path); test_gts_full();
   CHECK(!g_bad, "nenhum pacote do servidor veio errado");
   test_http();

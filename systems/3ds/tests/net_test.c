@@ -27,7 +27,9 @@ static void test_air(void) {
   CHECK(air_count(a[0]) == 3 && air_count(a[4]) == 0 && air_count(other) == 0, "quem vê quem: %d %d %d", air_count(a[0]), air_count(a[4]), air_count(other));
   int prof = 0;
   CHECK(!strcmp(air_name(a[0], 2, &prof), "J2") && prof == 3, "nome e perfil do vizinho");
-  CHECK(air_now(a[0], 3) == 103, "tempo do vizinho");
+  CHECK(air_lead(a[0], 3) == -3, "o avanço do vizinho: %lld", (long long)air_lead(a[0], 3));
+  air_align(a[0], 3); air_poll(a[3], 110);
+  CHECK(air_lead(a[0], 3) == -7 && air_lead(a[3], 0) == 7 && air_lead(a[0], 0) == 0, "acertado, conta do mesmo ponto");
   CHECK(!air_present(a[1], 1), "ninguém é vizinho de si mesmo");
   uint8_t d[AIR_MSG_MAX], o[AIR_MSG_MAX], big[AIR_BOARD_MAX];
   int from; uint32_t type, n;
@@ -294,6 +296,16 @@ static void test_uds(void) {
   CHECK(!n3ds_net_near(c[3].n, false), "parada não segura quem anda");
   for (int k = 0; k < 3; k++) n3ds_net_paused(c[k].n, false);
   CHECK(!n3ds_net_near(c[3].n, true), "e a contagem recomeça");
+  bool circle = false;
+  for (int r = 0; r < 2000; r++) { /* andem como andarem, uma das quatro sempre pode seguir: esperar em círculo travaria todas */
+    bool free_ = false;
+    for (int k = 0; k < 4; k++) {
+      if (rand() % 40 == 0) n3ds_net_near(c[k].n, true);
+      if (!n3ds_net_wait(c[k].n, true) && !n3ds_net_near(c[k].n, false)) { free_ = true; c[k].n->now += (uint64_t)(rand() % 9) * FRAME_CYCLES; uds_tick(c[k].n); }
+    }
+    circle |= !free_;
+  }
+  CHECK(!circle, "nunca as quatro esperam ao mesmo tempo");
   /* um sai, outro é tirado, o anfitrião fecha */
   call(&c[1], 0xA0000);
   CHECK(status(&c[1]).status == 3 && pull(&c[1], 2, 0x5DC, &src) == -1, "saiu, e os canais fecharam");

@@ -23,14 +23,14 @@
 #endif
 
 enum { RING = 1 << 16, DEAD_MS = 1500, RETRY_MS = 1000 };
-#define AIR_LAYOUT 1 /* muda quando a memória compartilhada muda de formato: versões diferentes não se veem */
+#define AIR_LAYOUT 2 /* muda quando a memória compartilhada muda de formato: versões diferentes não se veem */
 
 typedef struct { uint32_t len, type, from, to; } MsgHead; /* from, to: as sessões de quem manda e de quem recebe */
 typedef struct { _Atomic uint32_t head, tail; uint8_t pad[56]; uint8_t buf[RING]; } Ring; /* contam bytes sem dar a volta; a posição é o resto por RING */
 typedef struct { _Atomic uint32_t seq, len; uint8_t data[AIR_BOARD_MAX]; } Board;          /* seq ímpar = sendo escrito */
 typedef struct {
   _Atomic uint32_t session, paused, beat;
-  _Atomic uint64_t now;
+  _Atomic uint64_t walk;
   char name[32];
   int32_t profile;
   Board board[AIR_BOARDS];
@@ -47,6 +47,7 @@ struct Air {
   uint32_t beat[AIR_SEATS]; int64_t beat_ms[AIR_SEATS]; /* o último sinal de vida de cada um e quando ele mudou */
   bool live[AIR_SEATS];
   bool paused;
+  uint64_t now, shift; /* o tempo desta janela, e o que se tira dele para dar o avanço (air_align) */
 #ifdef _WIN32
   HANDLE map, lock;
 #else
@@ -196,9 +197,10 @@ int air_seat(const Air *a) { return a ? a->seat : -1; }
 void air_poll(Air *a, uint64_t now) {
   if (!a) return;
   int64_t t = ms_now();
+  a->now = now;
   if (a->seat < 0) { if (t >= a->retry_ms) take_seat(a); if (a->seat < 0) return; }
   Seat *me = &a->shm->seat[a->seat];
-  atomic_store_explicit(&me->now, now, memory_order_release);
+  atomic_store_explicit(&me->walk, now - a->shift, memory_order_release);
   atomic_fetch_add_explicit(&me->beat, 1, memory_order_relaxed);
   for (int k = 0; k < AIR_SEATS; k++) {
     if (k == a->seat) continue;
@@ -223,7 +225,13 @@ bool air_present(const Air *a, int k) { return a && a->seat >= 0 && k >= 0 && k 
 int air_count(const Air *a) { int c = 0; for (int k = 0; k < AIR_SEATS; k++) c += air_present(a, k); return c; }
 uint32_t air_session(const Air *a, int k) { return air_present(a, k) ? atomic_load_explicit(&a->shm->seat[k].session, memory_order_acquire) : 0; }
 bool air_paused(const Air *a, int k) { return air_present(a, k) && atomic_load(&a->shm->seat[k].paused); }
-uint64_t air_now(const Air *a, int k) { return air_present(a, k) ? atomic_load_explicit(&a->shm->seat[k].now, memory_order_acquire) : 0; }
+static uint64_t walk(const Air *a, int k) { return atomic_load_explicit(&a->shm->seat[k].walk, memory_order_acquire); }
+int64_t air_lead(const Air *a, int k) { return air_present(a, k) ? (int64_t)(a->now - a->shift - walk(a, k)) : 0; }
+void air_align(Air *a, int k) {
+  if (!air_present(a, k)) return;
+  a->shift = a->now - walk(a, k);
+  atomic_store_explicit(&a->shm->seat[a->seat].walk, a->now - a->shift, memory_order_release);
+}
 
 const char *air_name(const Air *a, int k, int *profile) {
   static char nm[32];

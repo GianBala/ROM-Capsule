@@ -56,8 +56,7 @@ struct Uds {
   uint8_t node[NODES][NODE_INFO];
   int host_seat;
   Bind bind[BINDS];
-  uint64_t base_me, base_peer[AIR_SEATS]; bool base_ok[AIR_SEATS]; /* o tempo de cada um quando entraram na mesma rede: daí em diante andam juntos */
-  uint64_t near_me, near_peer[AIR_SEATS]; bool near_ok[AIR_SEATS]; /* o mesmo para os vizinhos de fora da rede, no modo sem janela (n3ds_net_near) */
+  bool with[AIR_SEATS]; /* as janelas da mesma rede: andam juntas (n3ds_net_wait) */
   /* a resposta que ainda vai ser dada: a thread dorme até lá */
   struct { int kind; Thread *t; uint64_t at; uint32_t cmd[80]; uint8_t join; } wait[4];
   uint32_t lost;
@@ -134,20 +133,12 @@ static void bind_drop(N3DS *n, Bind *b) {
   bind_flush(b);
   b->used = false;
 }
-static void base_set(N3DS *n, int seat) {
-  Uds *u = n->uds;
-  if (seat < 0 || seat >= AIR_SEATS || u->base_ok[seat]) return;
-  if (!u->mask || !(u->base_ok[0] || u->base_ok[1] || u->base_ok[2] || u->base_ok[3])) u->base_me = n->now;
-  /* a base do outro é o tempo dele menos o que esta janela já andou desde a sua base */
-  u->base_peer[seat] = air_now(u->air, seat) - (n->now - u->base_me);
-  u->base_ok[seat] = true;
-}
 static void net_clear(Uds *u) {
   u->net = 0; u->mask = 0; u->total = 0; u->watchers = 0; u->host_seat = -1;
   memset(u->node, 0, sizeof u->node);
   memset(u->seat, -1, sizeof u->seat);
   memset(u->sess, 0, sizeof u->sess);
-  memset(u->base_ok, 0, sizeof u->base_ok);
+  memset(u->with, 0, sizeof u->with);
 }
 static void net_end(N3DS *n, int why) { /* saiu da rede, ou ela acabou */
   Uds *u = n->uds;
@@ -199,7 +190,7 @@ static void drop_seat(N3DS *n, int seat) { /* quem hospeda: a janela saiu */
     memset(u->node[i], 0, NODE_INFO);
     any = true;
   }
-  u->sess[seat] = 0; u->base_ok[seat] = false;
+  u->sess[seat] = 0; u->with[seat] = false;
   if (!any) return;
   signal_ev(n, u->status_ev);
   publish(n);
@@ -223,7 +214,7 @@ static void on_join(N3DS *n, int from, const MsgJoin *m) {
     u->seat[k] = (int8_t)from; u->mask |= (uint16_t)(1 << k); u->changed |= (uint16_t)(1 << k); u->total++;
   } else u->watchers |= (uint8_t)(1 << from);
   u->sess[from] = air_session(u->air, from);
-  base_set(n, from);
+  u->with[from] = true;
   MsgMembers w;
   members_msg(u, &w, watch ? 0 : (uint16_t)(k + 1));
   air_send(u->air, from, M_WELCOME, &w, sizeof w);
@@ -244,9 +235,9 @@ static void on_members(N3DS *n, int from, const MsgMembers *m, bool welcome) {
   for (int s = 0; s < AIR_SEATS; s++) {
     bool in = u->watchers >> s & 1;
     for (int i = 0; i < NODES; i++) in |= u->seat[i] == s;
-    if (s == air_seat(u->air)) continue;
-    if (in && !u->base_ok[s]) base_set(n, s); else if (!in) u->base_ok[s] = false;
+    u->with[s] = in && s != air_seat(u->air);
   }
+  if (welcome) air_align(u->air, from); /* quem entra conta do mesmo ponto que o anfitrião */
   if (welcome) {
     u->my_id = m->your_id;
     int w = -1;
@@ -711,7 +702,7 @@ Air *n3ds_air(N3DS *n) { return n->uds ? n->uds->air : NULL; }
 int n3ds_net_peers(N3DS *n) {
   Uds *u = n->uds;
   int k = 0;
-  if (u && u->air) for (int s = 0; s < AIR_SEATS; s++) k += u->base_ok[s];
+  if (u && u->air) for (int s = 0; s < AIR_SEATS; s++) k += u->with[s];
   return k;
 }
 /* Os jogos contam o tempo de espera pela resposta do outro em quadros próprios: se uma janela dispara (ou a outra para no menu), a conexão cai por demora. Por isso a adiantada espera. */
@@ -719,23 +710,18 @@ bool n3ds_net_wait(N3DS *n, bool paused_too) {
   Uds *u = n->uds;
   if (!u || !u->air) return false;
   for (int s = 0; s < AIR_SEATS; s++) {
-    if (!u->base_ok[s] || !air_present(u->air, s) || (!paused_too && air_paused(u->air, s))) continue;
-    uint64_t mine = n->now - u->base_me, his = air_now(u->air, s) - u->base_peer[s];
-    if ((int64_t)(mine - his) > (int64_t)LEAD_FRAMES * FRAME_CYCLES) return true;
+    if (!u->with[s] || !air_present(u->air, s) || (!paused_too && air_paused(u->air, s))) continue;
+    if (air_lead(u->air, s) > (int64_t)LEAD_FRAMES * FRAME_CYCLES) return true;
   }
   return false;
 }
 /* sem janela nada segura o tempo real, e vizinhos de fora da mesma rede (que só se veem pelos anúncios) se afastariam: esta espera os mantém a menos de meio segundo */
 bool n3ds_net_near(N3DS *n, bool restart) {
   Uds *u = n->uds;
-  bool ahead = false;
   if (!u || !u->air) return false;
-  if (restart) { memset(u->near_ok, 0, sizeof u->near_ok); u->near_me = n->now; }
-  for (int s = 0; s < AIR_SEATS; s++) {
-    if (!air_present(u->air, s) || air_paused(u->air, s)) continue;
-    if (!u->near_ok[s]) { u->near_ok[s] = true; u->near_peer[s] = air_now(u->air, s) - (n->now - u->near_me); }
-    ahead |= (int64_t)((n->now - u->near_me) - (air_now(u->air, s) - u->near_peer[s])) > (int64_t)30 * FRAME_CYCLES;
-  }
-  return ahead;
+  if (restart && !n3ds_net_peers(n)) /* dentro de uma rede o avanço já foi acertado */
+    for (int s = 0; s < AIR_SEATS; s++) if (air_present(u->air, s) && !air_paused(u->air, s)) { air_align(u->air, s); break; }
+  for (int s = 0; s < AIR_SEATS; s++) if (air_present(u->air, s) && !air_paused(u->air, s) && air_lead(u->air, s) > (int64_t)30 * FRAME_CYCLES) return true;
+  return false;
 }
 void n3ds_net_paused(N3DS *n, bool paused) { if (n->uds) air_set_paused(n->uds->air, paused); }

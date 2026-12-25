@@ -20,7 +20,10 @@ bool air_present(const Air *a, int seat);         /* há outra janela viva nesse
 int air_count(const Air *a);                      /* quantas outras janelas */
 uint32_t air_session(const Air *a, int seat);     /* muda quando outra janela ocupa o lugar; 0 = vazio */
 bool air_paused(const Air *a, int seat);
-uint64_t air_now(const Air *a, int seat);
+/* O avanço de cada janela mora na memória comum e é um número só. Se cada uma guardasse a sua conta sobre as outras, as contas discordariam e quatro janelas podiam esperar em círculo para sempre;
+ * assim a mais atrasada de todas nunca espera. */
+int64_t air_lead(const Air *a, int seat);         /* quanto esta janela está à frente daquela, em ciclos do ARM11 (negativo = atrás) */
+void air_align(Air *a, int seat);                 /* esta passa a contar do mesmo ponto que aquela (ao entrar na rede dela) */
 const char *air_name(const Air *a, int seat, int *profile);
 bool air_room(const Air *a, int seat, uint32_t n); /* cabe uma mensagem de n bytes? */
 bool air_send(Air *a, int seat, uint32_t type, const void *data, uint32_t n);

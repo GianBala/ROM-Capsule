@@ -1,6 +1,7 @@
 #pragma once
 /* Transferência de Pokémon entre dois jogos, com os dois fechados. Cada CAMINHO (PknRoute) diz de que geração para qual, quem pode ir, o que o destino precisa ter e como converter;
- * o resto (abrir os lados, a lista do que vai, a gravação segura) é igual em todos. Os caminhos: gerações 1 e 2, nos dois sentidos (Time Capsule), 3 para 4 (Pal Park), 4 para 5 (Poké Transfer) e 5 para 6 e 7 (Poké Transporter).
+ * o resto (abrir os lados, a lista do que vai, a gravação segura) é igual em todos. Os caminhos: gerações 1 e 2, nos dois sentidos (Time Capsule), 3 para 4 (Pal Park), 4 para 5 (Poké Transfer), 5 para 6 e 7 (Poké Transporter),
+ * 6 para 7 (Pokémon Bank) e, em todas, entre jogos da mesma geração.
  *
  * A gravação (pkn_transfer_commit) nunca perde um Pokémon: com os dois perfis travados, copia os dois saves, grava o do destino, relê do disco e confere cada Pokémon, e só então o
  * tira da origem. Uma queda no meio pode deixar uma cópia nos dois jogos, nunca em nenhum. */
@@ -26,7 +27,7 @@ typedef enum {
   PKN_WHY_EMPTY,      /* não há Pokémon na vaga */
   PKN_WHY_BAD,        /* os dados dele estão estragados */
   PKN_WHY_EGG,
-  PKN_WHY_FUSED,      /* Kyurem Black ou White */
+  PKN_WHY_FUSED,      /* Kyurem Black ou White, ou o Necrozma com o Solgaleo ou a Lunala */
   PKN_WHY_UNKNOWN,    /* espécie ou golpe que o destino não conhece */
   PKN_WHY_BAG_FULL,   /* o item que ele segura não cabe na mochila da origem */
   PKN_WHY_BOX_TAKEN,  /* a vaga de destino está ocupada */
@@ -39,7 +40,10 @@ typedef enum {
   PKN_WHY_MEW,        /* só o de distribuição vai para a geração 7 */
   PKN_WHY_CELEBI,     /* abaixo do nível 30 */
   PKN_WHY_ODD_EGG,    /* sabe o golpe do Odd Egg do Crystal */
-  PKN_WHY_PICHU       /* o de orelha espetada não sai do HeartGold e do SoulSilver */
+  PKN_WHY_PICHU,      /* o de orelha espetada não sai do HeartGold e do SoulSilver */
+  PKN_WHY_COSPLAY,    /* a Pikachu fantasiada não sai do Omega Ruby e do Alpha Sapphire */
+  PKN_WHY_FORM,       /* uma forma que o destino não conhece */
+  PKN_WHY_NATIONAL    /* este Pokémon não é da região do destino, que ainda não tem a Pokédex Nacional */
 } PknWhy;
 
 typedef struct PknRoute {

@@ -8,6 +8,7 @@
 #include "hash.h"
 #include "lang.h"
 #include "pkmgb.h"
+#include "pkmold.h"
 #include "plat.h"
 #include "saves.h"
 
@@ -116,8 +117,80 @@ static int convert_vc(const PknSide *from, const PknSide *to, const uint8_t *mon
   return pkn_convert_vc_to_7(mon, from->tab, to->tab, &t, hoje(), out);
 }
 
+/* ---- da geração 6 para a 7: as regras do Pokémon Bank. Ovo, Pokémon fundido e a Pikachu fantasiada não entravam nele; o item voltava para a mochila. */
+static int fundido(int sp, int f) { return (sp == 646 && f) || (sp == 800 && (f == 1 || f == 2)); }
+static PknWhy forma_e_golpes(const PknSide *from, const PknSide *to, int sp, int f, const uint8_t *mv) { /* gerações 5 a 7 */
+  const uint8_t *a = pkn_personal(from->tab, sp, 0), *b = pkn_personal(to->tab, sp, 0);
+  if (!a || !b) return PKN_WHY_UNKNOWN;
+  if (f && f < a[0x20] && f >= b[0x20]) return PKN_WHY_FORM; /* se nem a origem conta a forma, ela é só um número guardado, como a do Scatterbug */
+  for (int i = 0; i < 4; i++) if (r16(mv + 2 * i) >= from->tab->nmoves || r16(mv + 2 * i) >= to->tab->nmoves) return PKN_WHY_UNKNOWN;
+  return PKN_WHY_OK;
+}
+static PknWhy allowed_6(const PknSide *from, const PknSide *to, const uint8_t *u) {
+  int sp = r16(u + 8), f = u[0x1D] >> 3;
+  if (u[0x77] >> 6 & 1) return PKN_WHY_EGG;
+  if (fundido(sp, f)) return PKN_WHY_FUSED;
+  if (sp == 25 && f) return PKN_WHY_COSPLAY;
+  return forma_e_golpes(from, to, sp, f, u + 0x5A);
+}
+static int convert_6(const PknSide *from, const PknSide *to, const uint8_t *mon, uint8_t *out) {
+  PknTrainer t;
+  pkn_save_trainer_info(&to->save, &t);
+  return pkn_convert_6_to_7(mon, from->tab, to->tab, &t, out);
+}
+
+/* ---- entre jogos da mesma geração, nos dois sentidos: ele só muda de lugar, com o item e até dentro do ovo, e não evolui. Fica quem o outro jogo não conhece e quem nem numa troca sairia. */
+static int itens_de(PknGroup g) { /* o primeiro número de item que o jogo não tem (contados nas ROMs) */
+  switch (g) {
+    case PKN_G_DP: return 465; case PKN_G_PT: return 468; case PKN_G_HGSS: return 537; case PKN_G_BW: return 627; case PKN_G_B2W2: return 639;
+    case PKN_G_XY: return 718; case PKN_G_ORAS: return 776; case PKN_G_SM: return 921; case PKN_G_USUM: return 960; default: return 0x10000;
+  }
+}
+static PknWhy allowed_gb(const PknSide *from, const PknSide *to, const uint8_t *u) {
+  int g1 = pkn_group_gen(from->tab->group) == 1, sp = from->tab->national[u[1]];
+  if (!pkn_personal(from->tab, sp, 0) || !pkn_personal(to->tab, sp, 0)) return PKN_WHY_UNKNOWN;
+  for (int i = 0; i < 4; i++) if (u[(g1 ? 9 : 3) + i] >= to->tab->nmoves) return PKN_WHY_UNKNOWN;
+  return !g1 && pkn_gb_is_mail(u[2]) ? PKN_WHY_MAIL : PKN_WHY_OK;
+}
+static PknWhy allowed_33(const PknSide *from, const PknSide *to, const uint8_t *u) {
+  int in = r16(u + 32), it = r16(u + 34), sp = in < from->tab->nper ? from->tab->national[in] : 0;
+  if (u[0x13] & 1) return PKN_WHY_BAD;
+  if (!sp || !pkn_personal(from->tab, sp, 0) || !pkn_personal(to->tab, sp, 0)) return PKN_WHY_UNKNOWN;
+  for (int i = 0; i < 4; i++) if (r16(u + 0x2C + 2 * i) > 354) return PKN_WHY_UNKNOWN;
+  if (it >= 121 && it <= 132) return PKN_WHY_MAIL;
+  /* o FireRed, o LeafGreen e o Emerald recusam quem é de fora antes da Pokédex Nacional; no Ruby e no Sapphire é essa chegada que a liga */
+  int fora = to->tab->group == PKN_G_FRLG ? sp > 151 : to->tab->group == PKN_G_E && !pkn_in_hoenn(sp);
+  return fora && !pkn_save_has_national(&to->save) ? PKN_WHY_NATIONAL : PKN_WHY_OK;
+}
+static PknWhy allowed_ds(const PknSide *from, const PknSide *to, const uint8_t *u) {
+  int g4 = pkn_group_gen(from->tab->group) == 4, dp = to->tab->group == PKN_G_DP, sp = r16(u + 8), it = r16(u + 0xA), f = u[0x40] >> 3;
+  if (fundido(sp, f)) return PKN_WHY_FUSED;
+  if (g4 && sp == 172 && f) return PKN_WHY_PICHU;
+  if (it >= 137 && it <= 148) return PKN_WHY_MAIL;
+  if (it >= itens_de(to->tab->group) || (dp && it == 112)) return PKN_WHY_ITEM; /* a Griseous Orb só veio no Platinum */
+  if (!g4) return forma_e_golpes(from, to, sp, f, u + 0x28);
+  if (!pkn_personal(from->tab, sp, 0) || !pkn_personal(to->tab, sp, 0)) return PKN_WHY_UNKNOWN;
+  for (int i = 0; i < 4; i++) if (r16(u + 0x28 + 2 * i) >= to->tab->nmoves) return PKN_WHY_UNKNOWN;
+  return dp && f && (sp == 479 || sp == 487 || sp == 492) ? PKN_WHY_FORM : PKN_WHY_OK;
+}
+static PknWhy allowed_3ds(const PknSide *from, const PknSide *to, const uint8_t *u) {
+  int sp = r16(u + 8), it = r16(u + 0xA), f = u[0x1D] >> 3, g7 = pkn_group_gen(from->tab->group) == 7;
+  if (fundido(sp, f)) return PKN_WHY_FUSED;
+  if (!g7 && sp == 25 && f) return PKN_WHY_COSPLAY;
+  PknWhy w = forma_e_golpes(from, to, sp, f, u + 0x5A);
+  return w ? w : it >= itens_de(to->tab->group) && !(g7 && pkn_is_z_crystal(it)) ? PKN_WHY_ITEM : PKN_WHY_OK;
+}
+static int convert_same(const PknSide *from, const PknSide *to, const uint8_t *mon, uint8_t *out) {
+  PknTrainer t = {0};
+  if (pkn_group_gen(to->tab->group) > 5) pkn_save_trainer_info(&to->save, &t);
+  return pkn_convert_same(from->tab->group, mon, to->tab, &t, out);
+}
+
 static const PknRoute ROUTES[] = {{1, 1u << 2, 0, ready_dex, allowed_1, convert_1}, {2, 1u << 1, 0, ready_dex, allowed_2, convert_2}, {1, 1u << 7, 0, ready_dex, allowed_vc, convert_vc}, {2, 1u << 7, 0, ready_dex, allowed_vc, convert_vc}, {3, 1u << 4, 0, ready_national, allowed_3, convert_3}, {4, 1u << 5, 1, ready_national, allowed_4, convert_4},
-                                  {5, 1u << 6 | 1u << 7, 1, ready_dex, allowed_5, convert_5}};
+                                  {5, 1u << 6 | 1u << 7, 1, ready_dex, allowed_5, convert_5}, {6, 1u << 7, 1, ready_dex, allowed_6, convert_6},
+                                  {1, 1u << 1, 0, ready_dex, allowed_gb, convert_same}, {2, 1u << 2, 0, ready_dex, allowed_gb, convert_same}, {3, 1u << 3, 0, ready_dex, allowed_33, convert_same},
+                                  {4, 1u << 4, 0, ready_dex, allowed_ds, convert_same}, {5, 1u << 5, 0, ready_dex, allowed_ds, convert_same}, {6, 1u << 6, 0, ready_dex, allowed_3ds, convert_same},
+                                  {7, 1u << 7, 0, ready_dex, allowed_3ds, convert_same}};
 const PknRoute *pkn_route(PknGroup from, PknGroup to) {
   for (size_t i = 0; i < sizeof ROUTES / sizeof *ROUTES; i++)
     if (ROUTES[i].from_gen == pkn_group_gen(from) && ROUTES[i].to_gens >> pkn_group_gen(to) & 1) return &ROUTES[i];
@@ -169,8 +242,10 @@ static PknWhy aplica(PknSide *from, PknSide *to, const PknMove *mv, int n, int *
     if (rt->convert(from, to, mon, out)) return PKN_WHY_UNKNOWN;
     if (rt->item_back && !pkn_save_bag_add(&from->save, from->tab, r16(mon + 0xA), 1)) return PKN_WHY_BAG_FULL;
     pkn_mon_seal(to->save.group, out, dst);
-    pkn_save_dex_register(&to->save, to->tab, out);
-    if (pkn_group_gen(to->tab->group) < 3) pkn_gb_dex(&to->save, from->tab->national[mon[1]]); /* quem evoluiu na chegada foi visto dos dois jeitos */
+    PknMonInfo inf;
+    pkn_mon_info(out, to->tab, &inf);
+    if (!inf.egg) pkn_save_dex_register(&to->save, to->tab, out); /* o ovo só entra na Pokédex quando choca */
+    if (!inf.egg && pkn_group_gen(to->tab->group) < 3) pkn_gb_dex(&to->save, from->tab->national[mon[1]]); /* quem evoluiu na chegada foi visto dos dois jeitos */
     pkn_mon_empty(from->save.group, pkn_save_slot(&from->save, mv[i].from_box, mv[i].from_slot));
   }
   *bad = -1;
@@ -199,7 +274,7 @@ const char *pkn_why_text(PknWhy w) {
     case PKN_WHY_EMPTY: return PKN_T("Não há Pokémon nesta vaga.", "There is no Pokémon in this slot.");
     case PKN_WHY_BAD: return PKN_T("Os dados deste Pokémon estão danificados.", "This Pokémon's data is damaged.");
     case PKN_WHY_EGG: return PKN_T("Ovos não podem ser transferidos. Choque o ovo no jogo primeiro.", "Eggs can't be transferred. Hatch it in the game first.");
-    case PKN_WHY_FUSED: return PKN_T("O Kyurem precisa estar na forma normal. Desfaça a fusão no jogo primeiro.", "Kyurem must be in its normal form. Undo the fusion in the game first.");
+    case PKN_WHY_FUSED: return PKN_T("Ele está fundido com outro Pokémon. Desfaça a fusão no jogo primeiro.", "It is fused with another Pokémon. Undo the fusion in the game first.");
     case PKN_WHY_UNKNOWN: return PKN_T("O jogo de destino não conhece este Pokémon ou um dos golpes dele.", "The destination game doesn't know this Pokémon or one of its moves.");
     case PKN_WHY_BAG_FULL: return PKN_T("O item que ele segura não cabe na mochila. Abra espaço no jogo ou tire o item.", "The item it holds doesn't fit in the Bag. Make room in the game or take the item.");
     case PKN_WHY_BOX_TAKEN: return PKN_T("Esta vaga já está ocupada.", "This slot is already taken.");
@@ -213,6 +288,9 @@ const char *pkn_why_text(PknWhy w) {
     case PKN_WHY_CELEBI: return PKN_T("O Celebi só podia passar a partir do nível 30.", "Celebi could only move on from level 30 up.");
     case PKN_WHY_ODD_EGG: return PKN_T("Ele sabe Dizzy Punch, o golpe de quem nasce do Odd Egg, e assim não podia passar. Faça-o esquecer o golpe no jogo primeiro.", "It knows Dizzy Punch, the move of those hatched from the Odd Egg, and couldn't move on like that. Make it forget the move in the game first.");
     case PKN_WHY_PICHU: return PKN_T("O Pichu de orelha espetada não pode sair deste jogo.", "The Spiky-eared Pichu can't leave this game.");
+    case PKN_WHY_COSPLAY: return PKN_T("A Pikachu fantasiada não pode sair deste jogo.", "Cosplay Pikachu can't leave this game.");
+    case PKN_WHY_FORM: return PKN_T("O jogo de destino não conhece esta forma. Volte-o à forma normal no jogo, se der.", "The destination game doesn't know this form. Change it back to its normal form in the game, if you can.");
+    case PKN_WHY_NATIONAL: return PKN_T("Ele não é da região do jogo de destino, que ainda não tem a Pokédex Nacional.", "It isn't from the destination game's region, and that game doesn't have the National Pokédex yet.");
   }
   return "";
 }
@@ -273,7 +351,7 @@ PknTransferStatus pkn_transfer_commit(PknSide *from, PknSide *to, const PknMove 
   if (!r) r = &lixo;
   memset(r, 0, sizeof *r);
   r->bad = -1;
-  if (from->status != PKN_SV_OK || to->status != PKN_SV_OK || !pkn_route(from->tab->group, to->tab->group) || n < 1 || n > PKN_MOVES_MAX) { r->why = PKN_WHY_BAD; return PKN_TR_REFUSED; }
+  if (from->status != PKN_SV_OK || to->status != PKN_SV_OK || !pkn_route(from->tab->group, to->tab->group) || n < 1 || n > PKN_MOVES_MAX || !strcmp(from->path, to->path)) { r->why = PKN_WHY_BAD; return PKN_TR_REFUSED; }
   /* a trava é a mesma do motor: enquanto está conosco, nenhum dos dois jogos abre este perfil */
   snprintf(lock, sizeof lock, "%s.lock", from->path);
   if (!(la = pkn_save_lock_take(lock))) return PKN_TR_OPEN;

@@ -244,6 +244,10 @@ static void nome(uint8_t *out, const uint8_t *p, int n, int lang) { /* ♂ e ♀
   }
 }
 
+static int mesmo_nome(const uint8_t *a, const uint8_t *b) { /* até o fim do texto: depois dele pode haver sobras */
+  for (int i = 0; i < 12; i++) { if (r16(a + 2 * i) != r16(b + 2 * i)) return 0; if (!r16(a + 2 * i)) break; }
+  return 1;
+}
 int pkn_convert_5_to_67(const uint8_t p[PKN_MON5], const PknTables *src, const PknTables *dst, const PknTrainer *to, uint8_t u[PKN_MON67]) {
   int g7 = pkn_group_gen(dst->group) == 7, sp = r16(p + 8), item = r16(p + 0xA), f = p[0x40] >> 3, lang = p[0x17];
   if (item && (sp == 487 || sp == 493 || sp == 649)) f = 0; /* a forma vinha do item, que fica no DS */
@@ -286,6 +290,55 @@ int pkn_convert_5_to_67(const uint8_t p[PKN_MON5], const PknTables *src, const P
   memcpy(u + 0xD8, p + 0x7E, 4); /* locais */
   u[0xDC] = p[0x83]; u[0xDD] = p[0x84]; u[0xDE] = g7 ? 0 : p[0x85]; u[0xDF] = p[0x5F];
   u[0xE0] = to->country; u[0xE1] = to->region; u[0xE2] = to->console; u[0xE3] = (uint8_t)lang;
+  return 0;
+}
+
+/* Quem está com ele passa a ser `to`. Se é o próprio treinador original, ele volta para as mãos dele, com a amizade de antes. */
+static void recebe67(uint8_t *u, const PknTables *dst, const PknTrainer *to, int lembra) {
+  const uint8_t *P = pkn_personal(dst, r16(u + 8), u[0x1D] >> 3);
+  if (u[0x77] >> 6 & 1) return; /* o ovo é de quem o chocar */
+  if (!memcmp(u + 0xC, to->id, 4) && u[0xDD] >> 7 == (to->sex & 1) && mesmo_nome(u + 0xB0, to->name)) { u[0x93] = 0; return; }
+  u[0x93] = 1;
+  if (u[0x92] != to->sex || !mesmo_nome(u + 0x78, to->name)) {
+    memset(u + 0x78, 0, 26);
+    memcpy(u + 0x78, to->name, 24);
+    u[0x92] = to->sex; u[0xA2] = P ? P[0x14] : 70; u[0xA3] = 0;
+    memset(u + 0xA4, 0, 6);
+    if (lembra) { u[0xA4] = 1; u[0xA5] = 4; }
+  }
+  if (u[0x94] != to->region || u[0x95] != to->country) { memmove(u + 0x96, u + 0x94, 8); u[0x94] = to->region; u[0x95] = to->country; } /* os cinco últimos lugares do mundo por onde passou */
+}
+int pkn_convert_6_to_7(const uint8_t p[PKN_MON67], const PknTables *src, const PknTables *dst, const PknTrainer *to, uint8_t u[PKN_MON67]) {
+  int sp = r16(p + 8), f = p[0x1D] >> 3, ab = p[0x14], v = p[0x15] & 4 ? 2 : p[0x15] & 2 ? 1 : 0; unsigned m = 0;
+  if (r16(p + 0xA) && (sp == 487 || sp == 493 || sp == 649)) f = 0; /* a forma vinha do item, que não vai */
+  const uint8_t *P = pkn_personal(dst, sp, f), *P6 = pkn_personal(src, sp, f);
+  if (!P || !P6) return -1;
+  memcpy(u, p, PKN_MON67);
+  w16(u + 0xA, 0);
+  u[0x1D] = (uint8_t)((p[0x1D] & 7) | f << 3);
+  if (v < 2 && P6[0x18] != P6[0x19] && (ab == P6[0x18] || ab == P6[0x19])) v = ab == P6[0x19]; /* a vaga pela própria habilidade, se der */
+  if (!P[0x18 + v]) v = 0;
+  u[0x14] = P[0x18 + v]; u[0x15] = (uint8_t)(1 << v); /* a que a espécie tem nesta vaga no destino: a do Gengar mudou */
+  for (int i = 0; i < 6; i++) m |= (p[0x2A] >> i & 1u) << 2 * i; /* as marcas ganharam duas cores e outro lugar, onde a 6 contava os golpes no saco de treino */
+  w16(u + 0x16, m); u[0x2A] = 0;
+  u[0xDE] = 0; /* era o tipo de terreno do encontro, só da geração 4; na 7 são os IVs treinados */
+  for (int i = 0; i < 4; i++) {
+    int mv = r16(p + 0x5A + 2 * i), up = p[0x66 + i] > 3 ? 3 : p[0x66 + i];
+    if (mv >= dst->nmoves) return -1;
+    u[0x62 + i] = mv ? (uint8_t)(dst->pp[mv] * (5 + up) / 5) : 0;
+    if (r16(p + 0x6A + 2 * i) >= dst->nmoves) w16(u + 0x6A + 2 * i, 0);
+  }
+  recebe67(u, dst, to, 1);
+  return 0;
+}
+int pkn_is_z_crystal(int i) { return (i >= 776 && i <= 836 && (i < 795 || i > 797)) || (i >= 921 && i <= 932) || i == 947; }
+int pkn_convert_same(PknGroup g, const uint8_t *p, const PknTables *dst, const PknTrainer *to, uint8_t *u) {
+  static const uint8_t N[8] = {0, PKN_MONGB, PKN_MONGB, PKN_MON3, PKN_MON5, PKN_MON5, PKN_MON67, PKN_MON67};
+  int gen = pkn_group_gen(g);
+  memcpy(u, p, N[gen]);
+  if (gen < 6) return 0;
+  if (gen == 7 && pkn_is_z_crystal(r16(u + 0xA))) w16(u + 0xA, 0);
+  recebe67(u, dst, to, gen == 6);
   return 0;
 }
 

@@ -1613,7 +1613,7 @@ void run_transfer(const std::string &root, const std::string &synth) {
     ui.click_on("aba:transferir");
     CHECK(view.tab == 1 && tr.side[0].gi < 0 && tr.side[1].gi < 0);
     int kind;
-    CHECK(tr.note(0, &kind).find("Game Boy Advance") != std::string::npos && !tracked("de:0", nullptr));
+    CHECK(tr.note(0, &kind).find("Crie na aba Jogos") != std::string::npos && !tracked("de:0", nullptr));
     ui.click_on("aba:jogos");
     CHECK(view.tab == 0);
     CHECK(monta_transferencia(app, dir), "lista.txt em %s", dir.c_str());
@@ -1874,11 +1874,11 @@ void run_transfer(const std::string &root, const std::string &synth) {
     CHECK(monta_transferencia(app, dir, "lista-velhos.txt"));
     ui.run(3);
     int esm = app.find("Emerald"), prl = app.find("Pearl"), ss = app.find("SoulSilver"), pt = app.find("Platinum");
-    CHECK(tr.choices(0).size() == 7 && tr.choices(1).size() == 3, "%zu origens e %zu destinos", tr.choices(0).size(), tr.choices(1).size());
+    CHECK(tr.choices(0).size() == 10 && tr.choices(1).size() == 5, "%zu origens e %zu destinos", tr.choices(0).size(), tr.choices(1).size());
     ui.click_on("tr:de");
     ui.click_on("tr:de:Emerald");
     ui.espera();
-    CHECK(tr.side[0].gi == esm && tr.side[0].nboxes == 14 && tr.side[0].count(0) == 10 && tr.choices(1).size() == 3 && tr.side[1].gi != moon && tr.ready(1) && tr.side[1].nboxes == 18, "destino %d", tr.side[1].gi);
+    CHECK(tr.side[0].gi == esm && tr.side[0].nboxes == 14 && tr.side[0].count(0) == 10 && tr.choices(1).size() == 5 && tr.side[1].gi != moon && tr.ready(1) && tr.side[1].nboxes == 18, "destino %d", tr.side[1].gi);
     CHECK(tr.cell(0, 9)->why == PKN_WHY_MOVE && tr.cell(0, 30)->why == PKN_WHY_EGG && tr.cell(0, 0)->why == PKN_WHY_OK && tr.cell(0, 3)->m.form == 3);
     {  // o ovo: o ícone de quem está nele, no cartão
       ImVec2 c;
@@ -1932,7 +1932,7 @@ void run_transfer(const std::string &root, const std::string &synth) {
     ui.click_on("tr:de");
     ui.click_on("tr:de:SoulSilver");
     ui.espera();
-    CHECK(tr.side[0].gi == ss && tr.side[0].nboxes == 18 && tr.choices(1).size() == 2 && tr.ready(1) && tr.side[1].nboxes == 24 && tr.cell(0, 122)->m.species == 25);
+    CHECK(tr.side[0].gi == ss && tr.side[0].nboxes == 18 && tr.choices(1).size() == 5 && tr.ready(1) && tr.side[1].nboxes == 24 && tr.cell(0, 122)->m.species == 25);
     CHECK(tr.cell(0, 9)->why == PKN_WHY_PICHU);
     tr.set_box(1, 9);
     ui.run(2);
@@ -1943,13 +1943,35 @@ void run_transfer(const std::string &root, const std::string &synth) {
     ui.espera();
     CHECK(tr.phase == Transfer::Phase::Done && tr.went.size() == 1 && tr.went[0].species == 493 && tr.went[0].form == 0, "%s", tr.error.c_str());
     ui.click_on("Transferir mais");
-    // sem nenhum destino com build, o lado direito diz quais servem
+    // sem destino de outra geração com build, vem o outro jogo da mesma; sem ele, o próprio jogo, noutro perfil
     app.games[(size_t)prl].built = app.games[(size_t)ss].built = app.games[(size_t)pt].built = false;
     ui.click_on("tr:de");
     ui.click_on("tr:de:Emerald");
     ui.espera();
     ui.run(2);
-    CHECK(tr.side[0].gi == esm && tr.side[1].gi < 0 && tr.note(1, &kind).find("Platinum") != std::string::npos);
+    int fr = app.find("FireRed");
+    CHECK(tr.side[0].gi == esm && tr.side[1].gi == fr && tr.ready(1) && tr.side[1].profile == 1 && tr.note(1, &kind).empty() && tr.choices(1).size() == 2);
+    tr.set_box(0, 1);
+    tr.set_box(1, 3);
+    ui.run(2);
+    CHECK(tr.can_go(30) && tr.can_go(9) && diz(tr.changes(0), "Nada: ele só passa") && !diz(tr.changes(0), "É só de ida") && diz(tr.changes(3), "A forma passa a ser a deste jogo"), "%s", tudo(tr.changes(3)).c_str());
+    ui.arrasta_e_solta("de:30", "para:95");  // o ovo, que entre jogos da mesma geração pode ir
+    ui.click_on("Transferir…");
+    ui.click_on("Transferir agora");
+    ui.espera();
+    CHECK(tr.phase == Transfer::Phase::Done && tr.went.size() == 1 && tr.went[0].egg && tr.cell(1, 95)->m.species == 133 && !tr.cell(0, 30)->st, "%s", tr.error.c_str());
+    ui.click_on("Transferir mais");
+    app.games[(size_t)fr].built = false;
+    ui.run(2);
+    ui.espera();
+    CHECK(tr.side[0].gi == esm && tr.side[1].gi == esm && tr.side[0].profile == 1 && tr.side[1].profile == 2 && tr.taken(1, 1) && !tr.taken(1, 3) && tr.note(1, &kind) == pkn_why_text(PKN_WHY_NO_DEX), "perfis %d e %d", tr.side[0].profile, tr.side[1].profile);
+    ui.click_on("tr:para:perfil1");  // o da origem: a aba está apagada
+    ui.run(2);
+    tr.set_profile(1, 1);
+    tr.set_profile(0, 2);
+    CHECK(tr.side[0].profile == 1 && tr.side[1].profile == 2 && tr.ready(0) && tr.ready(1));
+    tr.set_box(0, 0);
+    tr.set_box(1, 0);
     // Game Boy: caixas de 20 em lista, nos dois sentidos, com a evolução por troca
     CHECK(monta_transferencia(app, dir, "lista-gb.txt"));
     ui.run(3);
@@ -1957,7 +1979,7 @@ void run_transfer(const std::string &root, const std::string &synth) {
     ui.click_on("tr:de");
     ui.click_on("tr:de:Red");
     ui.espera();
-    CHECK(tr.side[0].gi == red && tr.side[0].nboxes == 12 && tr.side[0].slots == 20 && tr.side[0].count(0) == 10 && tr.side[0].count(1) == 2 && tr.choices(1).size() == 3 && (tr.side[1].gi == gld || tr.side[1].gi == cry) && tr.ready(1), "destino %d", tr.side[1].gi);
+    CHECK(tr.side[0].gi == red && tr.side[0].nboxes == 12 && tr.side[0].slots == 20 && tr.side[0].count(0) == 10 && tr.side[0].count(1) == 2 && tr.choices(1).size() == 5 && (tr.side[1].gi == gld || tr.side[1].gi == cry) && tr.ready(1), "destino %d", tr.side[1].gi);
     CHECK(!tr.cell(0, 20) && !tr.cell(0, 29) && tr.cell(0, 30)->why == PKN_WHY_UNKNOWN && tr.cell(0, 9)->why == PKN_WHY_BAD && tr.cell(0, 3)->why == PKN_WHY_OK);
     tr.set_box(0, 0);
     tr.set_box(1, 2);

@@ -48,9 +48,10 @@ class Transfer {
   int focus_side = -1, focus_pos = -1;  // o Pokémon do cartão do meio
 
   void poll();  // a cada quadro com a aba aberta: escolhe os jogos na primeira vez, termina leituras e relê um save que mudou
-  std::vector<int> choices(int k) const;  // os jogos deste lado com build: os que têm para onde ir e os que recebem do escolhido na origem
+  std::vector<int> choices(int k) const;  // os jogos deste lado com build: todos na origem, e no destino os que recebem do escolhido nela
   void set_game(int k, int gi);
   void set_profile(int k, int p);
+  bool taken(int k, int p) const;  // o perfil p do jogo do lado k já é o do outro lado
   void set_box(int k, int b);  // dá a volta
   bool ready(int k) const { return side[k].loaded && side[k].s.status == PKN_SV_OK; }
   bool loading() const;

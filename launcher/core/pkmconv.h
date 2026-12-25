@@ -64,5 +64,10 @@ int pkn_convert_vc_to_7(const uint8_t *mon, const PknTables *src, const PknTable
 /* As duas travessias seguintes; as mesmas convenções da de baixo */
 int pkn_convert_3_to_4(const uint8_t mon[PKN_MON3], const PknTables *src, const PknTables *dst, PknDate today, uint8_t out[PKN_MON5]);
 int pkn_convert_4_to_5(const uint8_t mon[PKN_MON5], const PknTables *src, const PknTables *dst, PknDate today, uint8_t out[PKN_MON5]);
+/* Da geração 6 para a 7, como pelo Pokémon Bank: só de ida, e sem o item */
+int pkn_convert_6_to_7(const uint8_t mon[PKN_MON67], const PknTables *src, const PknTables *dst, const PknTrainer *to, uint8_t out[PKN_MON67]);
+/* Para outro jogo da mesma geração: o Pokémon só muda de lugar. Nada muda nele até a geração 5; no 3DS, que guarda quem está com ele agora, isso passa a ser o treinador que recebe. */
+int pkn_convert_same(PknGroup g, const uint8_t *mon, const PknTables *dst, const PknTrainer *to, uint8_t *out);
+int pkn_is_z_crystal(int item); /* geração 7: o cristal que ele segura é uma cópia; o de verdade nunca sai da mochila */
 /* Converte (mon e out em claro). `src` são as tabelas do jogo de DS, `dst` as do de 3DS e `to` o treinador que recebe. 0 ok, -1 se algum dado não existe no destino. */
 int pkn_convert_5_to_67(const uint8_t mon[PKN_MON5], const PknTables *src, const PknTables *dst, const PknTrainer *to, uint8_t out[PKN_MON67]);

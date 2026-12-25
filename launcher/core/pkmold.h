@@ -26,7 +26,10 @@ PknSaveStatus pkn_parse_gen4(PknSave *s);
 void pkn_seal_gen3(PknSave *s);
 void pkn_old_box_name(const PknSave *s, int box, char *out, size_t n);
 void pkn_old_trainer(const PknSave *s, char *out, size_t n);
-int pkn_old_national(const PknSave *s); /* gerações 4 e 5 */
+int pkn_old_national(const PknSave *s); /* gerações 3 a 5 */
+int pkn_gen3_has_dex(const PknSave *s);
+int pkn_in_hoenn(int species);          /* está na Pokédex de Hoenn, a única do Ruby, do Sapphire e do Emerald antes da Nacional */
+void pkn_dex_gen3(PknSave *s, const PknTables *t, const uint8_t *mon);
 void pkn_seal_gen4(PknSave *s);
 int pkn_bag_gen4(PknSave *s, const PknTables *t, int item, int add);
 void pkn_dex_gen4(PknSave *s, const PknTables *t, const uint8_t *mon);

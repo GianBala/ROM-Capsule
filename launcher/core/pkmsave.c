@@ -181,6 +181,7 @@ void pkn_save_box_name(const PknSave *s, int box, char *out, size_t n) {
   else if (s->slot_size == 136) pkn_utf16_to_utf8(s->m + 4 + 40 * box, 20, out, n);
   else pkn_utf16_to_utf8(s->m + F3[s->group].names + 34 * box, 17, out, n);
 }
+#define BAG6 0x400
 #define PARTY5 0x18E00
 void pkn_save_trainer(const PknSave *s, char *out, size_t n) {
   if (n) *out = 0;
@@ -192,19 +193,25 @@ void pkn_save_trainer(const PknSave *s, char *out, size_t n) {
 }
 int pkn_save_has_dex(const PknSave *s) { /* o botão da Pokédex no menu do jogo: é o que ele mesmo consulta */
   if (GB(s)) return pkn_gb_has_dex(s);
+  if (s->slot_size == 80) return pkn_gen3_has_dex(s);
   if (s->slot_size != 232) return 1;
   return r32(s->m + F3[s->group].menu) >> F3[s->group].menu_bit & 1;
 }
 
-int pkn_save_has_national(const PknSave *s) { return s->slot_size == 136 ? pkn_old_national(s) : 1; }
+int pkn_save_has_national(const PknSave *s) { return s->slot_size == 136 || s->slot_size == 80 ? pkn_old_national(s) : 1; }
 
 int pkn_save_bag_add(PknSave *s, const PknTables *t, int item, int add) {
   static const struct { uint16_t off, n; } POC[PKN_POCKETS] = {[PKN_POCKET_ITEMS] = {0, 310}, [PKN_POCKET_KEY] = {0x4D8, 83}, [PKN_POCKET_TM] = {0x624, 109}, [PKN_POCKET_MEDICINE] = {0x7D8, 48}, [PKN_POCKET_BERRIES] = {0x898, 64}};
+  static const struct { uint16_t off, n; } POC6[2][PKN_POCKETS] = { /* X e Y; Omega Ruby e Alpha Sapphire, que têm dois HMs a mais */
+    {[PKN_POCKET_ITEMS] = {0, 400}, [PKN_POCKET_KEY] = {0x640, 96}, [PKN_POCKET_TM] = {0x7C0, 106}, [PKN_POCKET_MEDICINE] = {0x968, 64}, [PKN_POCKET_BERRIES] = {0xA68, 72}},
+    {[PKN_POCKET_ITEMS] = {0, 400}, [PKN_POCKET_KEY] = {0x640, 96}, [PKN_POCKET_TM] = {0x7C0, 108}, [PKN_POCKET_MEDICINE] = {0x970, 64}, [PKN_POCKET_BERRIES] = {0xA70, 72}}};
   if (!item) return 1;
   if (pkn_group_gen(s->group) == 4) return pkn_bag_gen4(s, t, item, add);
-  if (s->slot_size != 136 || !t->pocket || item < 0 || item >= t->nitems || t->pocket[item] >= PKN_POCKETS) return 0;
-  uint8_t *b = s->m + BAG5 + POC[t->pocket[item]].off, *vaga = NULL;
-  for (int i = 0; i < POC[t->pocket[item]].n; i++, b += 4) {
+  int g6 = pkn_group_gen(s->group) == 6;
+  if ((s->slot_size != 136 && !g6) || !t->pocket || item < 0 || item >= t->nitems || t->pocket[item] >= PKN_POCKETS) return 0;
+  int pk = t->pocket[item], vagas = g6 ? POC6[s->group == PKN_G_ORAS][pk].n : POC[pk].n;
+  uint8_t *b = s->m + (g6 ? BAG6 + POC6[s->group == PKN_G_ORAS][pk].off : BAG5 + POC[pk].off), *vaga = NULL;
+  for (int i = 0; i < vagas; i++, b += 4) {
     int id = r16(b), q = r16(b + 2);
     if (id == item) {
       if (q >= 999) return 0;
@@ -245,6 +252,7 @@ int pkn_save_seal(PknSave *s, const PknTables *t) {
 void pkn_save_trainer_info(const PknSave *s, PknTrainer *t) {
   const uint8_t *b = s->m + F3[s->group].trainer;
   int g7 = pkn_group_gen(s->group) == 7;
+  memcpy(t->id, b, 4);
   t->sex = b[5];
   t->region = b[g7 ? 0x2E : 0x26]; t->country = b[g7 ? 0x2F : 0x27]; t->console = b[g7 ? 0x34 : 0x2C];
   memcpy(t->name, b + (g7 ? 0x38 : 0x48), 24);
@@ -255,6 +263,7 @@ static int ligado(const uint8_t *l, int bit) { return l[bit >> 3] >> (bit & 7) &
 void pkn_save_dex_register(PknSave *s, const PknTables *t, const uint8_t *u) {
   static const int8_t LANG[9] = {-1, 0, 1, 2, 3, 4, -1, 5, 6}; /* a ordem dos bits de idioma */
   if (GB(s)) { pkn_gb_dex(s, t->national[u[1]]); return; }
+  if (s->slot_size == 80) { pkn_dex_gen3(s, t, u); return; }
   if (s->slot_size != 232) { if (pkn_group_gen(s->group) == 4) pkn_dex_gen4(s, t, u); else if (pkn_group_gen(s->group) == 5) pkn_dex_gen5(s, t, u); return; }
   const Fmt3 *f = &F3[s->group];
   uint8_t *d = s->m + f->dex, *seen = d + f->dex_seen; /* oito listas: vistos ♂, ♀, brilhantes ♂ e ♀; exibidos nas mesmas quatro */

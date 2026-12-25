@@ -233,6 +233,42 @@ void pkn_seal_gen3(PknSave *s) {
   }
 }
 
+static int ligado(const uint8_t *l, int bit) { return l[bit >> 3] >> (bit & 7) & 1; }
+static void poe_bit(uint8_t *l, int bit, int v) { l[bit >> 3] = (uint8_t)((l[bit >> 3] & ~(1 << (bit & 7))) | (v & 1) << (bit & 7)); }
+
+/* A Pokédex da geração 3: os pegos e uma lista dos vistos no bloco 0, mais duas cópias dos vistos nos blocos 1 a 4 (um espaço só, cortado em setores), onde também estão os sinais e as
+ * variáveis do jogo. A soma do setor é refeita logo depois de cada mudança: é por ela que atual3 acha a cópia em uso. */
+typedef struct { uint16_t visto1, visto2, sinais, tem, vars, var, nacional, valor; uint8_t marca, onde; } Dex3;
+static Dex3 dex3(PknGroup g) {
+  return g == PKN_G_RS ? (Dex3){0x938, 0x3A8C, 0x1220, 0x801, 0x1340, 0x46, 0x836, 0x302, 0xDA, 0x1A} : g == PKN_G_E ? (Dex3){0x988, 0x3B24, 0x1270, 0x861, 0x139C, 0x46, 0x896, 0x302, 0xDA, 0x1A}
+                       : (Dex3){0x5F8, 0x3A18, 0xEE0, 0x829, 0x1000, 0x4E, 0x840, 0x6258, 0xB9, 0x1B};
+}
+static uint8_t *em3(const PknSave *s, const uint32_t set[14], unsigned off) { return s->file + set[1 + off / 0xF80] + off % 0xF80; }
+int pkn_gen3_has_dex(const PknSave *s) {
+  uint32_t set[14]; Dex3 x = dex3(s->group);
+  return !atual3(s, set) && ligado(em3(s, set, x.sinais + (unsigned)x.tem / 8), x.tem & 7);
+}
+int pkn_in_hoenn(int sp) {
+  static const uint8_t VELHOS[] = {25, 26, 27, 28, 37, 38, 39, 40, 41, 42, 43, 44, 45, 54, 55, 63, 64, 65, 66, 67, 68, 72, 73, 74, 75, 76, 81, 82, 84, 85, 88, 89, 100, 101, 109, 110, 111, 112, 116, 117, 118, 119, 120,
+    121, 127, 129, 130, 169, 170, 171, 172, 174, 177, 178, 182, 183, 184, 202, 203, 214, 218, 219, 222, 227, 230, 231, 232};
+  for (size_t i = 0; i < sizeof VELHOS; i++) if (VELHOS[i] == sp) return 1;
+  return sp > 251 && sp < 387;
+}
+void pkn_dex_gen3(PknSave *s, const PknTables *t, const uint8_t *u) {
+  uint32_t set[14]; Dex3 x = dex3(s->group); int in = r16(u + 32), sp = in < t->nper ? t->national[in] : 0, bit = sp - 1;
+  if (sp < 1 || sp > 386 || atual3(s, set)) return;
+  uint8_t *z = s->gen;
+  if (!ligado(z + 0x5C, bit)) { if (sp == 201) memcpy(z + 0x1C, u, 4); if (sp == 327) memcpy(z + 0x20, u, 4); } /* a letra do Unown e as manchas do Spinda que a Pokédex mostra */
+  poe_bit(z + 0x28, bit, 1); poe_bit(z + 0x5C, bit, 1);
+  poe_bit(em3(s, set, x.visto1), bit, 1); poe_bit(em3(s, set, x.visto2), bit, 1);
+  if (s->group == PKN_G_RS && !pkn_in_hoenn(sp) && z[x.onde] != x.marca) { /* no Ruby e no Sapphire é a chegada de um Pokémon de fora que liga a Pokédex Nacional */
+    z[x.onde] = x.marca;
+    w16(em3(s, set, x.vars + 2u * x.var), x.valor);
+    poe_bit(em3(s, set, x.sinais + (unsigned)x.nacional / 8), x.nacional & 7, 1);
+  }
+  for (int i = 0; i < 5; i++) { uint8_t *p = s->file + set[i]; w16(p + 0xFF6, soma3(p)); }
+}
+
 /* ---- saves da geração 4: em cada metade do cartucho, um bloco geral (treinador, mochila, Pokédex) e um das caixas, cada um com contador e soma; o jogo grava ora numa metade, ora na
  * outra. As alterações são feitas no par em uso, no lugar. */
 typedef struct { uint32_t gen_n, box, box_n; int rodape; uint32_t box_off, box_step, nome, treinador, bolsa, dex; } Fmt4;
@@ -298,8 +334,6 @@ int pkn_bag_gen4(PknSave *s, const PknTables *t, int item, int add) { /* posiç�
 
 /* ---- Pokédex. As duas funções refazem o que o jogo faz quando captura um Pokémon (lido no código do Diamond, Platinum, HeartGold, Black e White 2). */
 static void liga(uint8_t *l, int bit) { l[bit >> 3] |= (uint8_t)(1 << (bit & 7)); }
-static int ligado(const uint8_t *l, int bit) { return l[bit >> 3] >> (bit & 7) & 1; }
-static void poe_bit(uint8_t *l, int bit, int v) { l[bit >> 3] = (uint8_t)((l[bit >> 3] & ~(1 << (bit & 7))) | (v & 1) << (bit & 7)); }
 /* listas curtas das formas vistas, na ordem em que apareceram: `n` vagas de `w` bits, com tudo ligado = vaga livre */
 static void lista(uint8_t *p, int n, int w, int visto, unsigned f) {
   uint32_t v = p[0], m = (1u << w) - 1; int i = 0, longa = n * w > 8;
@@ -387,6 +421,7 @@ void pkn_dex_gen5(PknSave *s, const PknTables *t, const uint8_t *u) {
   liga(d + 8, bit);
 }
 int pkn_old_national(const PknSave *s) { /* a Pokédex Nacional, que o Pal Park e o Poké Transfer exigem */
+  if (pkn_group_gen(s->group) == 3) { Dex3 x = dex3(s->group); return s->gen[x.onde] == x.marca; }
   if (pkn_group_gen(s->group) == 5) return s->m[0x20000 + dex5(s->group).off + 4] & 1;
   return s->gen[F4[s->group].dex + (s->group == PKN_G_DP ? 0x139 : s->group == PKN_G_PT ? 0x31B : 0x337)] == 1;
 }

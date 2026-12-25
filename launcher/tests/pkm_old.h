@@ -110,13 +110,14 @@ static void mon3(uint8_t *e, int k) {
   for (int i = 32; i < 80; i += 4) p32(e + i, ((uint32_t)g16(u + i) | (uint32_t)g16(u + i + 2) << 16) ^ pid ^ ot);
 }
 static void fecha3(uint8_t *d) { for (int k = 0; k < 28; k++) { uint8_t *p = d + 0x1000 * k; uint32_t s = 0; for (int i = 0; i < 0xF80; i += 4) s += (uint32_t)g16(p + i) | (uint32_t)g16(p + i + 2) << 16; p16(p + 0xFF6, ((s >> 16) + s) & 0xFFFF); } }
-static void save_gba(const char *path) {
+static void save_gba(const char *path, int pronto) { /* 0: sem Pokédex; 1: com a Nacional; 2: só com a da região. Os sinais dos três grupos de jogos ficam em lugares diferentes, e vão todos */
   B b = {0}; uint8_t pc[8 * 0xF80 + 0x7D0] = {0}; poe(&b, NULL, 0x20000);
   if (!g_vazio) for (int k = 0; k < 12; k++) mon3(pc + 4 + 80 * (30 * (k / 10) + k % 10), k);
   for (int i = 0; i < 14; i++) txt3(pc + 4 + 14 * 30 * 80 + 9 * i, "Cxa", 9);
   for (int v = 0; v < 2; v++) for (int k = 0; k < 14; k++) { /* a segunda cópia é a mais nova; os setores giram a cada gravação */
     int id = (k + 5 + v) % 14; uint8_t *p = b.d + 0xE000 * v + 0x1000 * k;
-    if (id == 0) txt3(p, "Zeca", 7);
+    if (id == 0) { txt3(p, "Zeca", 7); if (pronto == 1) { p[0x1A] = 0xDA; p[0x1B] = 0xB9; } }
+    if (id == 2 && pronto) { p[0x1220 + 0x100 - 0xF80] |= 2; p[0x1270 + 0x10C - 0xF80] |= 2; p[0xEE0 + 0x105 - 0xF80] |= 2; }
     if (id >= 5 && v) memcpy(p, pc + 0xF80 * (id - 5), id < 13 ? 0xF80 : 0x7D0);
     p16(p + 0xFF4, (unsigned)id); p32(p + 0xFF8, 0x08012025); p32(p + 0xFFC, 40 + (uint32_t)v);
   }

@@ -45,7 +45,7 @@ enum { PKN_POCKET_ITEMS = 0, PKN_POCKET_MEDICINE = 1, PKN_POCKET_TM = 2, PKN_POC
 typedef struct {
   PknGroup group;
   uint8_t *personal; int nper, per_size;             /* dados por espécie e forma */
-  uint8_t *pocket; int nitems;                       /* DS: o bolso da mochila de cada item (PKN_POCKET_*) */
+  uint8_t *pocket; int nitems;                       /* DS e geração 6: o bolso da mochila de cada item (PKN_POCKET_*) */
   uint8_t *pp; int nmoves;                           /* PP de cada golpe (gerações 4 a 7) */
   uint8_t *move_type; int nmove_type;                /* o tipo de cada golpe (PKN_TYPE_*), em todas as gerações */
   uint16_t (*item_icon)[2];                          /* geração 4: o arquivo da imagem e o da paleta de cada item (nitems linhas) */

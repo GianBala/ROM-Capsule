@@ -544,6 +544,15 @@ int pkn_tables_load(PknRom *r, PknTables *t, char *err, size_t errn) {
     if (q) { t->pp[i] = q[5]; if (i) t->move_type[i] = (uint8_t)pkn_type_of(6, q[0]); }
   }
   pkn_pack_free(&p);
+  if (pkn_group_gen(r->group) == 6) { /* o mesmo registro de 36 bytes do DS */
+    if (pkn_rom_pack(r, r->group == PKN_G_XY ? "a/2/2/0" : "a/1/9/7", &p) || p.count < 700 || !(t->pocket = calloc((size_t)p.count, 1))) goto ruim;
+    for (int i = 1; i < p.count; i++) {
+      if (p.at[i][1] < 10) goto ruim;
+      t->pocket[i] = r16(p.d + p.at[i][0] + 8) >> 7 & 7;
+    }
+    t->nitems = p.count;
+    pkn_pack_free(&p);
+  }
   for (int j = 1; j < 8; j++) {
     char path[32];
     snprintf(path, sizeof path, "a/0/%d/%d", CFG[r->group].text, CFG[r->group].first + j);

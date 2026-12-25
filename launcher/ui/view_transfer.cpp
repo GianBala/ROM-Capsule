@@ -286,9 +286,9 @@ void View::tr_side(int k, float x, float y, float w, float h) {
     bool off[4], saved[4];
     const char *tip[4];
     for (int n = 0; n < 4; n++) {
-      off[n] = !g.prof[n].exists;
+      off[n] = !g.prof[n].exists || tr.taken(k, n + 1);
       saved[n] = g.prof[n].exists;
-      tip[n] = !g.prof[n].exists ? T("Perfil sem save", "Profile without a save") : g.prof[n].open ? T("Aberto agora: feche o jogo para transferir", "Open now: close the game to transfer") : T("Perfil com save", "Profile with a save");
+      tip[n] = !g.prof[n].exists ? T("Perfil sem save", "Profile without a save") : tr.taken(k, n + 1) ? T("Já é o do outro lado", "Already on the other side") : g.prof[n].open ? T("Aberto agora: feche o jogo para transferir", "Open now: close the game to transfer") : T("Perfil com save", "Profile with a save");
     }
     ImGui::SetCursorScreenPos(ImVec2(x + fw + S(10), y + S(1)));
     int hit = ProfileChips(k ? "tr:para" : "tr:de", s.profile, off, saved, tip);

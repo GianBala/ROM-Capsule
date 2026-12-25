@@ -35,20 +35,20 @@ int pkn_save_copy(const PknSave *s, PknSave *c); /* o mesmo save em outro espaç
 
 uint8_t *pkn_save_slot(const PknSave *s, int box, int slot);                 /* os bytes cifrados da vaga; box e slot a partir de 0 */
 void pkn_save_box_name(const PknSave *s, int box, char *out, size_t n);      /* em UTF-8; vazio se a caixa não tem nome */
-int pkn_save_has_dex(const PknSave *s);                                      /* Game Boy e 3DS: o jogador já recebeu a Pokédex; nos outros, sempre 1 */
-int pkn_save_has_national(const PknSave *s);                                 /* gerações 4 e 5: já tem a Pokédex Nacional */
+int pkn_save_has_dex(const PknSave *s);                                      /* Game Boy, GBA e 3DS: o jogador já recebeu a Pokédex; no DS, sempre 1 */
+int pkn_save_has_national(const PknSave *s);                                 /* gerações 3 a 5: já tem a Pokédex Nacional */
 void pkn_save_trainer(const PknSave *s, char *out, size_t n);                /* o nome do treinador em UTF-8 */
 
-/* Mochila do DS: 1 se cabe mais um; com `add`, guarda. O item 0 sempre cabe. */
+/* Mochila do DS e da geração 6: 1 se cabe mais um; com `add`, guarda. O item 0 sempre cabe. */
 int pkn_save_bag_add(PknSave *s, const PknTables *t, int item, int add);
 
 /* Refaz as somas (e a assinatura, na geração 7) e, na geração 5, iguala as duas cópias do save. 0 ok, -1 sem a chave da ROM. */
 int pkn_save_seal(PknSave *s, const PknTables *t);
 
 /* O que a conversão precisa de quem recebe (3DS) */
-typedef struct { uint8_t sex, region, country, console; uint8_t name[24]; } PknTrainer;
+typedef struct { uint8_t sex, region, country, console; uint8_t name[24], id[4]; } PknTrainer;
 void pkn_save_trainer_info(const PknSave *s, PknTrainer *t);
-/* Registra na Pokédex um Pokémon em claro (gerações 4 a 7), como capturado: os jogos não registram sozinhos o que aparece na caixa. */
+/* Registra na Pokédex um Pokémon em claro (todas as gerações), como capturado: os jogos não registram sozinhos o que aparece na caixa. */
 void pkn_save_dex_register(PknSave *s, const PknTables *t, const uint8_t *mon);
 
 int pkn_utf16_to_utf8(const uint8_t *p, int max, char *out, size_t n); /* para em 0 ou 0xFFFF; troca os símbolos ♂ ♀ particulares dos jogos pelos de verdade; devolve quantos caracteres leu */

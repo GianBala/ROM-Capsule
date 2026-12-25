@@ -24,15 +24,10 @@ static bool save_changed(const PknProfileInfo &a, const PknProfileInfo &b) { ret
 
 std::vector<int> Transfer::choices(int k) const {
   std::vector<int> v;
-  static const PknGroup ALL[] = {PKN_G_RB, PKN_G_Y, PKN_G_GS, PKN_G_C, PKN_G_DP, PKN_G_PT, PKN_G_HGSS, PKN_G_BW, PKN_G_B2W2, PKN_G_XY, PKN_G_ORAS, PKN_G_SM, PKN_G_USUM};
   PknGroup from = side[FROM].gi >= 0 ? pkn_group_of_game(app.games[(size_t)side[FROM].gi].g->id) : PKN_G_NONE;
   for (auto &g : app.games) {
     PknGroup me = pkn_group_of_game(g.g->id);
-    bool ok = false;
-    if (!g.built || me == PKN_G_NONE) continue;
-    if (k == FROM) for (PknGroup d : ALL) ok |= pkn_route(me, d) != nullptr;
-    else ok = from != PKN_G_NONE && pkn_route(from, me);
-    if (ok) v.push_back(g.idx);
+    if (g.built && me != PKN_G_NONE && (k == FROM || (from != PKN_G_NONE && pkn_route(from, me)))) v.push_back(g.idx);  // de qualquer um se sai: há sempre os da mesma geração
   }
   return v;
 }
@@ -57,18 +52,30 @@ void Transfer::remember() {
   app.save_state();
 }
 
+// o mesmo jogo pode estar dos dois lados, em perfis diferentes
+bool Transfer::taken(int k, int p) const { return side[k].gi >= 0 && side[k].gi == side[1 - k].gi && side[1 - k].profile == p; }
+
 void Transfer::set_game(int k, int gi) {
   if (busy() || (side[k].gi == gi && side[k].rom)) return;
   close(k);
+  if (k == FROM && gi >= 0 && side[TO].gi == gi) {  // o jogo que estava no destino virou a origem: o destino é escolhido de novo (poll)
+    close(TO);
+    side[TO].gi = -1;
+    side[TO].rom.reset();
+  }
+
   TrSide &s = side[k];
   s.gi = gi;
   s.box = 0;
   s.rom.reset();
   if (gi < 0) return;
   const Game &g = app.games[(size_t)gi];
-  // o perfil: o escolhido no jogo; se ele não tem save, o primeiro que tiver
+  // o perfil: o escolhido no jogo; se ele não tem save ou já está do outro lado, o primeiro que servir
   s.profile = g.profile;
-  if (!g.prof[s.profile - 1].exists) for (int p = 4; p >= 1; p--) if (g.prof[p - 1].exists) s.profile = p;
+  if (!g.prof[s.profile - 1].exists || taken(k, s.profile)) {
+    if (taken(k, s.profile)) s.profile = s.profile == 1 ? 2 : 1;
+    for (int p = 4; p >= 1; p--) if (g.prof[p - 1].exists && !taken(k, p)) s.profile = p;
+  }
   for (auto &r : roms) if (r->exe == g.built_exe && !(r->done && !r->ok)) s.rom = r;
   if (!s.rom) {
     auto r = std::make_shared<TrRom>();
@@ -91,7 +98,7 @@ void Transfer::set_game(int k, int gi) {
 }
 
 void Transfer::set_profile(int k, int p) {
-  if (busy() || p < 1 || p > 4 || side[k].profile == p) return;
+  if (busy() || p < 1 || p > 4 || side[k].profile == p || taken(k, p)) return;
   close(k);
   side[k].profile = p;
   side[k].box = 0;
@@ -194,14 +201,20 @@ void Transfer::poll() {
       bool lembrado = std::find(v.begin(), v.end(), gi) != v.end();
       if (!lembrado) {
         gi = v[0];
-        for (size_t i = v.size(); i-- > 0;) for (auto &p : app.games[(size_t)v[i]].prof) if (p.exists) { gi = v[i]; break; }
+        int melhor = 0;  // no destino, antes os de outra geração, depois os outros da mesma, e só então o próprio jogo da origem
+        for (int x : v) {
+          const Game &g = app.games[(size_t)x], *de = k == TO && side[FROM].gi >= 0 ? &app.games[(size_t)side[FROM].gi] : nullptr;
+          bool salvo = std::any_of(g.prof, g.prof + 4, [](const PknProfileInfo &p) { return p.exists; });
+          int nota = !salvo ? 0 : !de ? 1 : de->idx == x ? 1 : pkn_group_gen(pkn_group_of_game(de->g->id)) == pkn_group_gen(pkn_group_of_game(g.g->id)) ? 2 : 3;
+          if (nota > melhor) { melhor = nota; gi = x; }
+        }
       }
       int p = app.tr_profile[k];
       bool f = first;
       first = true;  // escolher sozinho não grava nada
       set_game(k, gi);
       first = f;
-      if (lembrado && p >= 1 && p <= 4 && app.games[(size_t)gi].prof[p - 1].exists) side[k].profile = p;
+      if (lembrado && p >= 1 && p <= 4 && app.games[(size_t)gi].prof[p - 1].exists && !taken(k, p)) side[k].profile = p;
     }
   }
   first = false;
@@ -234,16 +247,8 @@ std::string Transfer::note(int k, int *kind) const {
   const TrSide &s = side[k];
   *kind = 0;
   if (s.gi < 0) {
-    if (k == FROM) return T("Crie na aba Jogos a build de um jogo de Game Boy, Game Boy Advance ou DS.", "Create the build of a Game Boy, Game Boy Advance or DS game in the Games tab.");
-    int gen = side[FROM].gi >= 0 ? pkn_group_gen(pkn_group_of_game(app.games[(size_t)side[FROM].gi].g->id)) : 0;
-    switch (gen) {  // o que pode receber do jogo escolhido
-      case 1: return T("Deste jogo se vai para o Gold, Silver ou Crystal e para os da geração 7 (Sun, Moon, Ultra Sun e Ultra Moon). Crie a build de um deles na aba Jogos.", "This game sends to Gold, Silver or Crystal and to Generation VII (Sun, Moon, Ultra Sun and Ultra Moon). Create the build of one of them in the Games tab.");
-      case 2: return T("Deste jogo se vai para o Red, Blue ou Yellow e para os da geração 7 (Sun, Moon, Ultra Sun e Ultra Moon). Crie a build de um deles na aba Jogos.", "This game sends to Red, Blue or Yellow and to Generation VII (Sun, Moon, Ultra Sun and Ultra Moon). Create the build of one of them in the Games tab.");
-      case 3: return T("Deste jogo se vai para o Diamond, Pearl, Platinum, HeartGold ou SoulSilver. Crie a build de um deles na aba Jogos.", "This game sends to Diamond, Pearl, Platinum, HeartGold or SoulSilver. Create the build of one of them in the Games tab.");
-      case 4: return T("Deste jogo se vai para o Black, White, Black 2 ou White 2. Crie a build de um deles na aba Jogos.", "This game sends to Black, White, Black 2 or White 2. Create the build of one of them in the Games tab.");
-      case 5: return T("Deste jogo se vai para os jogos de 3DS. Crie a build de um deles na aba Jogos.", "This game sends to the 3DS games. Create the build of one of them in the Games tab.");
-      default: return T("Escolha antes o jogo da esquerda.", "Choose the game on the left first.");
-    }
+    if (k == FROM) return T("Crie na aba Jogos a build de um jogo.", "Create the build of a game in the Games tab.");
+    return T("Escolha antes o jogo da esquerda.", "Choose the game on the left first.");
   }
   if (s.rom && s.rom->done && !s.rom->ok) { *kind = 3; return s.rom->err; }
   if (!s.loaded) return T("Lendo o jogo…", "Reading the game…");
@@ -445,7 +450,7 @@ std::vector<std::string> Transfer::changes(int pos) const {
   // quem ele é
   if (a.species != b.species) v.push_back(fmt(T("Evolui com a troca: chega como %s.", "Evolves when traded: arrives as %s."), species(TO, b)));
   else if (!a.egg && !a.nicknamed && strcmp(a.name, b.name)) v.push_back(fmt(T("O nome passa de %s para %s.", "Its name goes from %s to %s."), a.name, b.name));
-  if (a.form != b.form) v.push_back(T("Volta à forma normal, porque o item não vai junto.", "Returns to its normal form, because the item doesn't go along."));
+  if (a.form != b.form) v.push_back(gf == gt ? T("A forma passa a ser a deste jogo.", "Its form becomes the one in this game.") : T("Volta à forma normal, porque o item não vai junto.", "Returns to its normal form, because the item doesn't go along."));
   if (!a.egg && a.species == b.species && a.form == b.form && (a.types[0] != b.types[0] || a.types[1] != b.types[1])) v.push_back(fmt(T("Neste jogo o tipo dele é %s, em vez de %s.", "In this game its type is %s instead of %s."), tipos(b).c_str(), tipos(a).c_str()));
   // o item
   const char *ia = text(FROM, PKN_TXT_ITEM, a.item), *ib = text(TO, PKN_TXT_ITEM, b.item);
@@ -489,11 +494,12 @@ std::vector<std::string> Transfer::changes(int pos) const {
   }
   if (a.pokerus && !b.pokerus) v.push_back(T("O Pokérus não vai junto.", "Its Pokérus doesn't go along."));
   if (b.memories) v.push_back(T("As fitas de concurso e da Battle Tower viram uma fita de cada, com a contagem.", "Its contest and Battle Tower ribbons become one of each, with a count."));
-  if (gf == 3) v.push_back(fmt(T("O lugar do encontro passa a ser o Pal Park, com a data de hoje e o nível %d.", "Its met location becomes Pal Park, with today's date and level %d."), b.level));
-  if (gf == 4) v.push_back(fmt(T("O lugar do encontro passa a ser o Poké Transfer, com a data de hoje e o nível %d.", "Its met location becomes the Poké Transfer, with today's date and level %d."), b.level));
-  if (gf == 5 && a.met == PKN_MET_PLACE) v.push_back(fmt(T("O lugar do encontro passa a aparecer só como a região de %s.", "Its met location is shown only as the %s region."), region(pkn_region(a.origin))));
+  if (gf == 3 && gt == 4) v.push_back(fmt(T("O lugar do encontro passa a ser o Pal Park, com a data de hoje e o nível %d.", "Its met location becomes Pal Park, with today's date and level %d."), b.level));
+  if (gf == 4 && gt == 5) v.push_back(fmt(T("O lugar do encontro passa a ser o Poké Transfer, com a data de hoje e o nível %d.", "Its met location becomes the Poké Transfer, with today's date and level %d."), b.level));
+  if ((gf > 4 || gf == gt) && a.met == PKN_MET_PLACE && b.met == PKN_MET_REGION) v.push_back(fmt(T("O lugar do encontro passa a aparecer só como a região de %s.", "Its met location is shown only as the %s region."), region(pkn_region(a.origin))));
   if (gf < 3 && !vc && a.met && !b.met) v.push_back(T("O registro de onde ele foi capturado se perde.", "The record of where it was caught is lost."));
   if (vc) v.push_back(fmt(T("Chega numa Poké Ball, com o encontro na região de %s, na data de hoje e no nível %d.", "Arrives in a Poké Ball, met in the %s region, with today's date and level %d."), gf == 1 ? "Kanto" : "Johto", b.level));
+  if (v.empty()) v.push_back(T("Nada: ele só passa para o outro jogo.", "Nothing: it just moves to the other game."));
   if (!pkn_route(side[TO].s.tab->group, side[FROM].s.tab->group)) v.push_back(fmt(T("É só de ida: do %s ele não volta para o %s.", "It's one way: from %s it can't go back to %s."), para, de));
   return v;
 }
@@ -529,9 +535,10 @@ std::string Transfer::keeps(int pos) const {
 std::vector<std::string> Transfer::items(bool back) const {
   std::vector<std::string> v;
   const PknRoute *r = ready(FROM) && ready(TO) ? pkn_route(side[FROM].s.tab->group, side[TO].s.tab->group) : nullptr;
-  if (!r || (r->item_back != 0) != back) return v;
+  if (!r) return v;
+  bool g7 = pkn_group_gen(side[FROM].s.tab->group) == 7;
   for (auto &m : staged)
-    if (const TrCell *c = cell(FROM, m.from_box * PKN_BOX_SLOTS + m.from_slot)) if (c->m.item) v.push_back(text(FROM, PKN_TXT_ITEM, c->m.item));
+    if (const TrCell *c = cell(FROM, m.from_box * PKN_BOX_SLOTS + m.from_slot)) if (c->m.item && (r->item_back || (g7 && pkn_is_z_crystal(c->m.item))) == back) v.push_back(text(FROM, PKN_TXT_ITEM, c->m.item));
   return v;
 }
 std::vector<std::string> Transfer::items_back() const { return items(true); }

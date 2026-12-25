@@ -6,6 +6,8 @@
 #include <string.h>
 
 #include "n3ds.h"
+#include "svcutil.h"
+#include "uds.h"
 
 #define RES_OK 0u /* macros e não enum, porque os códigos passam do intervalo de int */
 #define RES_SERVICE_NOT_FOUND 0xD8E06406u
@@ -19,7 +21,7 @@ static const ServiceDef DEFS[] = {
   /* serviços que os jogos pedem no ExHeader e que, por ora, só respondem sucesso */
   {"ac:u", SVC_STUB}, {"act:u", SVC_STUB}, {"am:app", SVC_STUB}, {"am:net", SVC_STUB}, {"boss:U", SVC_STUB}, {"cam:u", SVC_STUB}, {"cecd:u", SVC_STUB},
   {"dlp:FKCL", SVC_STUB}, {"dlp:SRVR", SVC_STUB}, {"frd:u", SVC_FRD}, {"frd:a", SVC_FRD}, {"frd:n", SVC_FRD}, {"http:C", SVC_STUB}, {"ir:USER", SVC_STUB}, {"ir:u", SVC_STUB}, {"mic:u", SVC_STUB},
-  {"ndm:u", SVC_STUB}, {"news:u", SVC_STUB}, {"nfc:u", SVC_STUB}, {"nim:aoc", SVC_STUB}, {"nwm::UDS", SVC_STUB}, {"qtm:u", SVC_STUB}, {"soc:U", SVC_STUB},
+  {"ndm:u", SVC_STUB}, {"news:u", SVC_STUB}, {"nfc:u", SVC_STUB}, {"nim:aoc", SVC_STUB}, {"nwm::UDS", SVC_UDS}, {"qtm:u", SVC_STUB}, {"soc:U", SVC_STUB},
   {"ssl:C", SVC_STUB}, {"y2r:u", SVC_Y2R}, {"pxi:dev", SVC_STUB}, {"$hioFIO", SVC_STUB}, {"$hostio0", SVC_STUB}, {"$hostio1", SVC_STUB}, {"err:f", SVC_ERRF},
   {"csnd:SND", SVC_STUB}, {"gpio:CDC", SVC_STUB}, {"i2c:HID", SVC_STUB}, {"mcu::HWC", SVC_STUB}, {"ns:s", SVC_STUB}, {"pm:app", SVC_STUB}, {"ps:ps", SVC_STUB},
   {NULL, 0},
@@ -56,34 +58,6 @@ uint32_t service_connect(N3DS *n, const char *name, KObj **out) {
     return RES_OK;
   }
   return RES_SERVICE_NOT_FOUND;
-}
-
-/* O motor guarda ponteiros para objetos que também estão na tabela de handles do jogo (eventos de interrupção, de notificação, do semáforo...). Cada ponteiro tem a sua referência: fechar o handle,
- * ou o jogo pedir o mesmo evento de novo, não pode liberar o objeto que o motor ainda vai sinalizar (o ASan achou o uso depois de liberar num fuzz do IPC). n3ds_free solta todas. */
-static void kobj_keep(KObj **slot, KObj *o) {
-  KObj *old = *slot;
-  if (o) o->refs++;
-  *slot = o;
-  if (old && --old->refs == 0) free(old);
-}
-
-/* resposta padrão: só o código de resultado */
-static void reply(uint32_t *cmd, uint32_t id, int normal, int translate, uint32_t res) {
-  cmd[0] = (id << 16) | ((uint32_t)normal << 6) | (uint32_t)translate;
-  cmd[1] = res;
-}
-
-/* entrega um handle copiado (descritor 0, depois o handle) em cmd[at], cmd[at + 1] */
-static void put_handle(N3DS *n, uint32_t *cmd, int at, KObj *o) {
-  cmd[at] = 0;
-  cmd[at + 1] = kobj_handle(n, o);
-  o->refs--; /* a tabela de handles é a dona */
-}
-
-static KObj *new_event(N3DS *n, int reset) {
-  KObj *e = kobj_new(n, KT_EVENT);
-  if (e) e->reset = (uint8_t)reset;
-  return e;
 }
 
 void svc_miss(N3DS *n, const char *name, uint32_t cmd) {
@@ -438,11 +412,16 @@ static void dsp_request(Cpu *c, KObj *s, uint32_t *cmd) {
 /* frd:u (amigos): o console nunca entrou na conta de amigos. HasLoggedIn e IsOnline dizem "não" e a chave de amigo (GetMyFriendKey) vem zerada;
  * sem isso o jogo lia o lixo do comando anterior como chave e dava erro fatal. */
 static void frd_request(Cpu *c, KObj *s, uint32_t *cmd) {
-  (void)c; (void)s;
   uint32_t id = cmd[0] >> 16;
   switch (id) {
   case 0x0001: case 0x0002: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 0; return;                       /* HasLoggedIn, IsOnline */
-  case 0x0005: reply(cmd, id, 5, 0, RES_OK); cmd[2] = cmd[3] = cmd[4] = cmd[5] = 0; return;         /* GetMyFriendKey */
+  case 0x0005: { /* GetMyFriendKey: o número da conta e o código de amigo */
+    const N3dsIdent *d = &((N3DS *)c->sys)->ident;
+    reply(cmd, id, 5, 0, RES_OK);
+    cmd[2] = d->principal; cmd[3] = 0;
+    memcpy(&cmd[4], &d->friend_code, 8);
+    return;
+  }
   default: svc_miss(c->sys, s->name, id); reply(cmd, id, 1, 0, RES_OK); return;
   }
 }
@@ -937,6 +916,7 @@ static void cfg_request(Cpu *c, KObj *s, uint32_t *cmd) {
         {0x000A0000, 14, {0x50, 0x00, 0x4C, 0x00, 0x41, 0x00, 0x59, 0x00, 0x45, 0x00, 0x52, 0x00}},
       };
       for (size_t k = 0; k < sizeof T / sizeof T[0]; k++) if (T[k].id == blk) { memcpy(buf, T[k].d, T[k].n < size ? T[k].n : size); break; }
+      if (n->ident.set && (blk == 0x00090000 || blk == 0x00090001) && size >= 8) memcpy(buf, n->ident.console_id, 8); /* o número do aparelho */
     }
     if (n->trace_services) fprintf(stderr, "[cfg:u] bloco %08X, %u bytes\n", blk, size);
     sys_write(n, dst, buf, size);
@@ -946,9 +926,17 @@ static void cfg_request(Cpu *c, KObj *s, uint32_t *cmd) {
     return;
   }
   case 0x0002: reply(cmd, id, 2, 0, RES_OK); cmd[2] = cfg_region(n); return;      /* SecureInfoGetRegion */
-  case 0x0003: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 0; return;                  /* GetSystemModel: 3DS comum */
+  case 0x0003: { /* GenHashConsoleUnique(sal): um número de 64 bits só deste aparelho e deste sal; o console padrão responde zero */
+    uint32_t in[3] = {n->ident.console_id[0], n->ident.console_id[1], cmd[1]};
+    uint8_t h[20] = {0};
+    if (n->ident.set) n3ds_sha1(in, sizeof in, h);
+    reply(cmd, id, 3, 0, RES_OK);
+    memcpy(&cmd[2], h, 8);
+    return;
+  }
   case 0x0004: reply(cmd, id, 2, 0, RES_OK); cmd[2] = cfg_region(n) == 1; return; /* GetRegionCanadaUSA: só nas Américas */
-  case 0x0005: reply(cmd, id, 2, 0, RES_OK); cmd[2] = CFG_REGION_USA; return;     /* GetCountryCodeString / região (valor simples) */
+  case 0x0005: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 0; return;                  /* GetSystemModel: 3DS comum */
+  case 0x0006: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 1; return;                  /* GetModelNintendo2DS: 1 = não é um 2DS */
   default: svc_miss(c->sys, s->name, id); reply(cmd, id, 1, 0, RES_OK); return;
   }
 }
@@ -1030,6 +1018,7 @@ void service_request(Cpu *c, KObj *session, uint32_t *cmd) {
   case SVC_HID: hid_request(c, session, cmd); break;
   case SVC_DSP: dsp_request(c, session, cmd); break;
   case SVC_FRD: frd_request(c, session, cmd); break;
+  case SVC_UDS: uds_request(c, session, cmd); break;
   case SVC_Y2R: y2r_request(c, session, cmd); break;
   case SVC_ERRF: errf_request(c, session, cmd); break;
   case SVC_FS: fs_request(c, session, cmd); break;

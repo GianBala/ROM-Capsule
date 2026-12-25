@@ -45,6 +45,8 @@ enum { FAULT_NONE = 0, FAULT_DATA, FAULT_PREFETCH, FAULT_UNDEF, FAULT_UNSUPPORTE
 
 typedef struct N3DS N3DS;
 typedef struct Thread Thread;
+/* quem é este console para os outros (uds.h); set = false: o console padrão, com tudo em zero */
+typedef struct N3dsIdent { bool set; uint32_t console_id[2]; uint8_t mac[6]; uint32_t principal; uint64_t friend_code, seed; } N3dsIdent;
 
 /* uma instrução ARM já decodificada (arm11_fast.inc): o tratador e a palavra, ou a distância até a entrada de destino nos desvios dentro da página */
 typedef struct { int32_t fn; uint32_t insn; } FastOp;
@@ -256,6 +258,8 @@ struct N3DS {
   struct FsStore *fs;            /* a árvore dos archives graváveis (saves) */
   char save_path[512];           /* arquivo onde ela é gravada (vazio = só em memória) */
   int lock_fd;                   /* trava do save (-1 = sem trava) */
+  struct Uds *uds;               /* a rede local (uds.c) */
+  N3dsIdent ident;
   bool lock_busy;                /* o save já está aberto em outra janela */
   unsigned save_pause_ms;        /* só para teste (--save-lento MS[:DEPOIS]): espera entre o arquivo temporário pronto e a troca pelo save, para o teste de queda de energia matar o processo aí */
   unsigned save_pause_after;     /* a espera só vale a partir da gravação seguinte a esta quantidade (as primeiras deixam um save intermediário íntegro no disco) */
@@ -340,10 +344,12 @@ KObj *kobj_new(N3DS *n, int type);
 uint32_t kobj_handle(N3DS *n, KObj *o);   /* insere na tabela e devolve o handle */
 KObj *kobj_get(N3DS *n, uint32_t handle, int type);
 void kobj_signal(N3DS *n, KObj *o);
+void kernel_sleep(N3DS *n, Thread *t);    /* a thread do pedido em andamento dorme até kernel_wake: é como um serviço deixa a resposta para depois */
+void kernel_wake(N3DS *n, Thread *t);
 Thread *kernel_current(Cpu *c);
 
 /* serviços (services.c) */
-enum { SVC_NONE = 0, SVC_SRV, SVC_APT, SVC_GSP, SVC_HID, SVC_FS, SVC_CFG, SVC_PTM, SVC_DSP, SVC_LDR, SVC_STUB, SVC_FSFILE, SVC_FRD, SVC_FSDIR, SVC_Y2R, SVC_ERRF, SVC_COUNT };
+enum { SVC_NONE = 0, SVC_SRV, SVC_APT, SVC_GSP, SVC_HID, SVC_FS, SVC_CFG, SVC_PTM, SVC_DSP, SVC_LDR, SVC_STUB, SVC_FSFILE, SVC_FRD, SVC_FSDIR, SVC_Y2R, SVC_ERRF, SVC_UDS, SVC_COUNT };
 void services_init(N3DS *n);
 void y2r_request(Cpu *c, KObj *s, uint32_t *cmd); void y2r_free(N3DS *n); /* y2r.c */
 void dsp_tick(N3DS *n); void dsp_load_component(N3DS *n, uint32_t addr, uint32_t size); void dsp_free(N3DS *n); void dsp_report(const N3DS *n, FILE *f); /* dsp.c */
@@ -389,6 +395,7 @@ void services_gsp_deliver(N3DS *n); /* entrega as interrupções dos comandos GX
 
 /* sistema (sys.c) */
 bool n3ds_init(N3DS *n);
+bool uds_init(N3DS *n);                            /* uds.c */
 void n3ds_free(N3DS *n);
 bool n3ds_load(N3DS *n, const char *rom, char *err, size_t errn);
 bool n3ds_load_at(N3DS *n, const char *rom, uint64_t offset, uint64_t size, char *err, size_t errn); /* a imagem começa em `offset` do arquivo e tem `size` bytes (0 = até o fim): o .exe do Windows traz a ROM no fim dele */

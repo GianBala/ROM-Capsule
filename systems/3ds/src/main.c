@@ -19,6 +19,7 @@
 #include "script.h"
 #include "sessionlog.h"
 #include "settings.h"
+#include "uds.h"
 #include "view.h"
 #include "winpump.h"
 #include "linuxpack.h"
@@ -27,6 +28,28 @@
 /* o que é preciso para ligar o aparelho, na primeira vez e em "Reiniciar o jogo" */
 static struct { const char *rom, *sav, *lang; unsigned long long off, size; bool trace; unsigned save_lento, save_lento_depois; } g_boot;
 static void delay_ms_sdl(unsigned ms) { SDL_Delay(ms); }
+
+/* Conexão com outros 3DS da mesma geração em outras janelas (uds.h). Item "Sem fio local" no menu (settings: link=on|off, desligada de início); --link / --no-link mandam mais que o menu e o arquivo;
+ * --link-sock NOME: outro ponto de encontro (testes); --aparelho NOME: a identidade do console no lugar da do jogo e do perfil (testes). */
+static int g_link_cli = -1; /* -1 = segue o menu e o arquivo; 0 = --no-link; 1 = --link */
+static bool g_link_want;    /* o que o menu/arquivo pedem (vale quando g_link_cli = -1) */
+static const char *g_link_sock, *g_who;
+static bool g_remote;       /* PN_REMOTO: a janela parada à espera de comandos conta como pausada, e quem está andando não a espera */
+static bool g_windowed;     /* sem janela e sem --link nem --aparelho, o console é o padrão: as capturas de referência não mudam */
+static bool link_on(void) { return g_link_cli >= 0 ? g_link_cli == 1 : g_link_want; }
+static void link_apply(N3DS *n) {
+  if (!link_on()) n3ds_net_close(n);
+  else if (!n3ds_net_open(n, GAME_GEN, g_link_sock, GAME_NAME, g_profile)) fprintf(stderr, "sem fio local: sem o ponto de encontro com as outras janelas\n");
+}
+/* espera a janela mais atrasada da mesma rede; true = esperou até ela chegar (ou não havia por que esperar) */
+static bool link_hold(N3DS *n, int max_ms) {
+  for (int ms = 0; n3ds_net_wait(n, !g_remote); ms++) {
+    if (ms >= max_ms) return false;
+    SDL_Delay(1);
+    uds_tick(n);
+  }
+  return true;
+}
 
 static bool boot_begin(N3DS *n) {
   if (!n3ds_init(n)) { fprintf(stderr, "sem memória\n"); return false; }
@@ -38,8 +61,10 @@ static bool boot_begin(N3DS *n) {
   return true;
 }
 static bool boot_load(N3DS *n) {
-  char err[300] = "";
-  if (n3ds_load_at(n, g_boot.rom, g_boot.off, g_boot.size, err, sizeof err)) return true;
+  char err[300] = "", who[120];
+  snprintf(who, sizeof who, "%s/%d", GAME_ID, g_profile);
+  if (g_who || g_windowed || g_link_cli == 1) n3ds_set_identity(n, g_who ? g_who : who);
+  if (n3ds_load_at(n, g_boot.rom, g_boot.off, g_boot.size, err, sizeof err)) { link_apply(n); return true; }
   fprintf(stderr, "error: %s: %s\n", g_boot.rom, err);
   n3ds_free(n);
   return false;
@@ -311,6 +336,7 @@ static void wav_pull(N3DS *n) {
 static void remote_frame(N3DS *n, uint32_t keys, int cx, int cy, bool td, int tx, int ty) {
   int16_t fora[4096];
   n3ds_set_input(n, keys, (int16_t)cx, (int16_t)cy, td, tx, ty);
+  link_hold(n, 20000);
   n3ds_run_frame(n);
   wav_pull(n);
   while (n3ds_take_audio(n, fora, 2048) > 0) {}
@@ -318,10 +344,12 @@ static void remote_frame(N3DS *n, uint32_t keys, int cx, int cy, bool td, int tx
 
 static int remote_loop(N3DS *n, const char *dir) {
   char cmd[600], done[600], line[600];
+  g_remote = true;
   snprintf(cmd, sizeof cmd, "%s/cmd", dir); snprintf(done, sizeof done, "%s/feito", dir);
   for (bool quit = false; !quit && !n->exited;) {
     FILE *f = fopen(cmd, "r");
-    if (!f) { SDL_Delay(5); continue; }
+    if (!f) { n3ds_net_paused(n, true); uds_tick(n); SDL_Delay(5); continue; }
+    n3ds_net_paused(n, false);
     while (!quit && fgets(line, sizeof line, f)) {
       char a[400] = "", path[400] = "";
       int v[4] = {0, 0, 0, 0};
@@ -395,6 +423,7 @@ static int headless(N3DS *n, int frames, Press *p, int np, Touch *t, int nt, Sho
       if (sstate != ROT_RUNNING) break;
     }
     n3ds_set_input(n, (uint32_t)keys | in.keys, 0, 0, td || in.touch, in.touch ? in.x : tx, in.touch ? in.y : ty);
+    link_hold(n, 20000);
     uint64_t c0 = tf ? sdl_clock_ns() : 0, g0 = n->prof_gpu_ns, d0 = n->prof_dsp_ns;
     n3ds_run_frame(n);
     if (tf) { tf[f] = (double)(sdl_clock_ns() - c0) / 1e6; tg[f] = (double)(n->prof_gpu_ns - g0) / 1e6; tdsp[f] = (double)(n->prof_dsp_ns - d0) / 1e6; nf = f + 1; }
@@ -541,6 +570,39 @@ static int64_t wall_ms(void) {
   return (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
 }
 
+/* Título da janela com o estado da conexão e um aviso de 3 s no canto quando outra janela aparece ou some. */
+static void link_overlay(SDL_Window *win, SDL_Renderer *ren, const Menu *menu, bool menu_ok, N3DS *n, int w, int h, int lang) {
+  static char last_title[200], notice[96];
+  static Uint32 until, seen[AIR_SEATS];
+  static char who[AIR_SEATS][48];
+  Air *a = n3ds_air(n);
+  char title[200], names[120] = "";
+  bool waiting = false;
+  int count = air_count(a);
+  for (int k = 0; k < AIR_SEATS; k++) {
+    uint32_t s = air_session(a, k);
+    int prof = 1;
+    const char *nm = air_name(a, k, &prof);
+    if (s) {
+      char one[48];
+      snprintf(one, sizeof one, prof > 1 ? "%s (%d)" : "%s", nm, prof);
+      size_t at = strlen(names);
+      snprintf(names + at, sizeof names - at, "%s%s", at ? ", " : "", one);
+      if (s != seen[k]) { snprintf(who[k], sizeof who[k], "%s", one); snprintf(notice, sizeof notice, TR(lang, "%s is in range", "%s está por perto"), one); until = SDL_GetTicks() + 3000; }
+      waiting |= air_paused(a, k);
+    } else if (seen[k]) { snprintf(notice, sizeof notice, TR(lang, "%s left", "%s saiu"), who[k]); until = SDL_GetTicks() + 3000; }
+    seen[k] = s;
+  }
+  if (a && air_seat(a) < 0) snprintf(title, sizeof title, "%s - %s", window_title(), TR(lang, "four games are already connected", "já há quatro jogos conectados"));
+  else if (count) snprintf(title, sizeof title, TR(lang, "%s - in range of %s", "%s - perto de %s"), window_title(), names);
+  else if (a) snprintf(title, sizeof title, "%s - %s", window_title(), TR(lang, "waiting for another game", "aguardando outro jogo"));
+  else snprintf(title, sizeof title, "%s", window_title());
+  if (strcmp(title, last_title)) { snprintf(last_title, sizeof last_title, "%s", title); SDL_SetWindowTitle(win, title); }
+  if (!menu_ok) return;
+  if (waiting && n3ds_net_peers(n) && n3ds_net_wait(n, true)) hud_draw(ren, menu, TR(lang, "Waiting for the other game (menu open)", "Aguardando o outro jogo (menu aberto)"), w, h);
+  else if (SDL_GetTicks() < until) hud_draw(ren, menu, notice, w, h);
+}
+
 static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int max_frames, const char *config_arg) {
   SDL_setenv("SDL_VIDEO_WAYLAND_WMCLASS", GAME_ID, 0);
   SDL_setenv("SDL_VIDEO_X11_WMCLASS", GAME_ID, 0);
@@ -552,6 +614,8 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
   Settings cfg;
   settings_defaults(&cfg);
   if (cfg_path) settings_load(&cfg, cfg_path);
+  g_link_want = cfg.link;
+  link_apply(n); /* o arquivo de configurações pode pedir a conexão ligada */
   ClockCfg applied = cfg.clock;
   if (g_clock_cli) {
     cfg.clock_keep = cfg.clock;
@@ -591,6 +655,9 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
   menu.clock_mode = CLOCK_ON;
   menu.restart_visible = true;
   menu.clock_note = NULL;
+  menu.link_visible = true;
+  menu.link_label = "Local wireless";
+  menu.link_label_pt = "Sem fio local";
   if (!menu_ok) fprintf(stderr, "menu desativado: %s\n", SDL_GetError());
 
   bool running = true, in_menu = false, turbo_on = false, turbo_was_down = false, kb_turbo = false;
@@ -607,6 +674,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
   Uint32 started = SDL_GetTicks();
   while (running && !g_dead && !n->exited) {
     warn_message(n->warn);
+    uds_tick(n); /* com o menu aberto o jogo não anda, mas os outros têm de saber que esta janela está viva */
     int ww, wh, winw, winh;
     SDL_GetRendererOutputSize(ren, &ww, &wh);
     SDL_GetWindowSize(win, &winw, &winh);
@@ -636,6 +704,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
         menu.volume_changed = false;
         if (cfg.layout != last_layout || cfg.swap != last_swap) { apply_size(win, cfg.layout, cfg.swap, auto_scale(cfg.layout, cfg.swap)); last_layout = cfg.layout; last_swap = cfg.swap; }
         if (r == MR_CLOCK) { n3ds_set_clock(n, cfg.clock.set ? cfg.clock.offset : 0, cfg.clock.set); applied = cfg.clock; }
+        if (r == MR_LINK) { g_link_want = cfg.link; link_apply(n); }
         if (r == MR_QUIT) running = false;
         if (r == MR_RESTART) {
           if (!restart_machine(n, &cfg.clock)) running = false;
@@ -645,6 +714,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
         if (r == MR_RESUME) {
           bool dummy;
           in_menu = false;
+          n3ds_net_paused(n, false);
           kb = 0; kb_turbo = false; turbo_on = false; turbo_was_down = false; pen.down = false;
           blocked = pad_poll(&cfg, &dummy);
           pace_reset(&pace);
@@ -652,6 +722,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
       } else if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
         if (!menu_ok) { running = false; continue; }
         in_menu = true;
+        n3ds_net_paused(n, true);
         menu_open(&menu);
         n3ds_set_input(n, 0, 0, 0, false, 0, 0);
         pen.down = false;
@@ -708,7 +779,12 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
       last = pen;
     }
     turbo_on = turbo_update(cfg.turbo_toggle, kb_turbo || pad_turbo, &turbo_was_down, turbo_on);
-    double spd = speed_factor(&cfg, turbo_on);
+    double spd = n3ds_net_peers(n) ? 1.0 : speed_factor(&cfg, turbo_on); /* na mesma rede que outra janela o turbo fica de fora: a outra não acompanharia */
+    if (!link_hold(n, 12)) { /* a outra janela está atrasada (ou com o menu aberto): espera sem travar esta */
+      static Uint32 last_draw;
+      if (SDL_GetTicks() - last_draw > 100) { last_draw = SDL_GetTicks(); draw_screens(&view, tex, n, &cfg, &rect); link_overlay(win, ren, &menu, menu_ok, n, ww, wh, cfg.lang); SDL_RenderPresent(ren); }
+      continue;
+    }
 
     n3ds_clock_sync(n, wall_ms());
     Uint64 frame_t = SDL_GetPerformanceCounter();
@@ -729,6 +805,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
         speed_hud_real(spd, pace_speed(&pace), hud, sizeof hud, cfg.lang);
         hud_draw(ren, &menu, hud, ww, wh);
       }
+      link_overlay(win, ren, &menu, menu_ok, n, ww, wh, cfg.lang);
       hires_paced(spd == 1.0 ? (double)(SDL_GetPerformanceCounter() - frame_t) * 1000.0 / (double)SDL_GetPerformanceFrequency() : -1);
       SDL_RenderPresent(ren);
     }
@@ -769,6 +846,8 @@ static void usage(void) {
           "--threads: so com --headless: no fim, imprime o que cada thread viva esta fazendo (estado, pc, e o objeto que espera), para diagnosticar travamentos.\n"
           "--tempos: so com --headless: mede o tempo de cada quadro (media, mediana, p95, p99, maximo), a divisao entre CPU, GPU e DSP, a media por faixa de 500 quadros e os recursos que o jogo segura no fim.\n"
           "--hires N[s]: so com --headless: desenha tambem em N vezes a resolucao (s: com as bordas suavizadas) e grava cada --shot tambem em ARQUIVO.hr.ppm (para comparar).\n"
+          "--link / --no-link: liga ou desliga a conexao com os outros jogos da mesma geracao (mandam mais que o menu); --link-sock NOME: outro ponto de encontro;\n"
+          "                    --aparelho NOME: a identidade do console no lugar da do jogo e do perfil (testes).\n"
           "--restart QUADRO: so com --headless: reinicia o jogo nesse quadro, como o item Reiniciar o jogo do menu (para testar).\n"
           "--rom-offset N --rom-size M: a imagem comeca no byte N do arquivo ROM e tem M bytes (o .exe do Windows passa o proprio arquivo, com a ROM no fim dele).\n"
           "--save-lento MS[:DEPOIS]: so para teste de queda de energia: segura cada gravacao do save MS milissegundos entre o arquivo temporario e a troca (so a partir da gravacao DEPOIS+1).\n"
@@ -798,6 +877,10 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--trace")) trace = true;
     else if (!strcmp(a, "--tempos")) tempos = true;
     else if (!strcmp(a, "--threads")) threads_dump = true;
+    else if (!strcmp(a, "--link")) g_link_cli = 1;
+    else if (!strcmp(a, "--no-link")) g_link_cli = 0;
+    else if (!strcmp(a, "--link-sock") && i + 1 < argc) g_link_sock = argv[++i];
+    else if (!strcmp(a, "--aparelho") && i + 1 < argc) g_who = argv[++i];
     else if (!strcmp(a, "--hires") && i + 1 < argc) { char c = 0; if (sscanf(argv[++i], "%d%c", &hl_hires, &c) < 1 || hl_hires < 1 || hl_hires > 12) hl_hires = 1; hl_smooth = c == 's'; }
     else if (!strcmp(a, "--restart") && i + 1 < argc) restart_at = atoi(argv[++i]);
     else if (!strcmp(a, "--rom-offset") && i + 1 < argc) rom_offset = strtoull(argv[++i], NULL, 10);
@@ -864,6 +947,7 @@ int main(int argc, char **argv) {
     if (!(profile = profile_after_busy(profile, profile_auto, hl))) { n3ds_free(&n); return 1; }
   }
   g_boot.sav = sav_prof;
+  g_windowed = !hl;
   if (!hl && rom_size) session_log_start(sav_prof, GAME_NAME); /* o jogo montado pelo launcher, aberto sem terminal: a saída vai para o log ao lado do save (sessionlog.h) */
   if (!boot_load(&n)) return 1;
   if (hl && g_clock_cli) { int64_t t0 = (int64_t)time(NULL); n3ds_set_clock_at(&n, clock_offset_for(g_clock_cli_target, t0), true, t0); } /* um instante só: o jogo começa sempre no horário pedido */

@@ -153,6 +153,10 @@ $(T)/dslink_test: systems/nds/tests/dslink_test.c systems/nds/src/dslink.c $(HDR
 $(T)/dsgroup_test: systems/nds/tests/dsgroup_test.c systems/nds/src/dsgroup.c systems/nds/src/dslink.c $(HDR)
 	@mkdir -p $(T)
 	$(CC) $(CFLAGS) $(INC) systems/nds/tests/dsgroup_test.c systems/nds/src/dsgroup.c systems/nds/src/dslink.c -o $@ $(WINLIBS)
+# conexão entre janelas do 3DS (systems/3ds/src/air.c e uds.c): várias máquinas no mesmo processo, chamando a rede local como um jogo
+$(T)/net_test: systems/3ds/tests/net_test.c $(ENGINE) $(HDR)
+	@mkdir -p $(T)
+	$(CC) $(CFLAGS) $(INC) systems/3ds/tests/net_test.c $(ENGINE) -o $@ -lm $(WINLIBS)
 # ROMs de teste de terceiros
 $(T)/%_roms: systems/$(SYS)/tests/%_roms.c $(ENGINE) $(HDR)
 	@mkdir -p $(T)

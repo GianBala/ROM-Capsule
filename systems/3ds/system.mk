@@ -1,6 +1,11 @@
-# Nintendo 3DS: X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun, Ultra Moon (sem conexão entre janelas).
+# Nintendo 3DS: X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun, Ultra Moon.
+# Conexão entre janelas (docs/levantamento-conexao-3ds-2026-12-24.md, decisão D1): o 3DS tem a sua (systems/3ds/src/air.c e uds.c), não o common/src/link.c (SYS_OWN_LINK). A geração do ponto de
+# encontro é 3ds6; os jogos da geração 7 trazem LINK_GEN=3ds7 no game.conf. O SYS_GEN fica SEM comentário na linha: o Make guarda os espaços antes do comentário e eles virariam parte do nome.
 SYS_REF            := X
-SYS_TESTS          := engine_test input_test frontend_test
+SYS_GEN            := 3ds6
+SYS_OWN_LINK       := 1
+SYS_LINK_WINDOW    := 0
+SYS_TESTS          := engine_test net_test input_test frontend_test
 SYS_ROM_TESTS      :=
 SYS_ROM_FETCH      :=
 SYS_ROM_ARGS       :=

@@ -5,7 +5,7 @@
 #include "n3ds.h"
 
 typedef uint16_t Buttons; /* máscara de botões do aparelho */
-#define HAS_LINK 0      /* o 3DS não tem conexão entre janelas (o sem fio local e o StreetPass ficam fora do escopo) */
+#define HAS_LINK 1      /* conexão entre janelas (air.h, uds.h): item "Sem fio local" no menu e opção "link" no arquivo de configurações */
 #define STICK_AS_DPAD 0 /* o analógico esquerdo é o círculo analógico do 3DS (circle_pad em main.c), não o direcional */
 #define HAS_SCREENS 1   /* duas telas: disposição, filtro e troca (menu e configurações) */
 #define HAS_HIRES 1     /* a GPU redesenhada em alta resolução (hires_gl.c): itens "Resolução 3D" e "Suavizar bordas" no menu e nas configurações */

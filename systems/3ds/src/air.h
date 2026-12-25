@@ -1,0 +1,29 @@
+#pragma once
+/* O "ar" entre as janelas do 3DS no mesmo PC: uma região de memória compartilhada com 4 lugares, um por janela. Nada passa pela rede.
+ * Cada lugar tem quadros de aviso (o anúncio de rede local, o infravermelho...), que os outros leem quando quiserem, e uma fila de mensagens por vizinho (um só escreve, um só lê).
+ * O lugar se pega com uma trava que o sistema solta sozinho se a janela morrer. Os tempos das janelas não andam travados como no DS: aqui o jogo entrega pacotes prontos ao sistema e
+ * espera por eles, então basta que uma não se adiante demais (n3ds_net_wait, em uds.c). */
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+enum { AIR_SEATS = 4, AIR_MSG_MAX = 1600, AIR_BOARD_MAX = 1024 };
+enum { AIR_BEACON = 0, AIR_IR, AIR_BOARDS };
+
+typedef struct Air Air;
+Air *air_open(const char *gen, const char *tag, const char *name, int profile); /* gen: só as janelas do mesmo grupo se veem; tag: outro ponto de encontro (testes), ou NULL */
+void air_close(Air *a);
+int air_seat(const Air *a);                       /* 0 a 3; -1 = as quatro vagas estão tomadas (tenta de novo sozinho) */
+void air_poll(Air *a, uint64_t now);              /* a cada tique: o tempo desta janela, a vaga e quem morreu */
+void air_set_paused(Air *a, bool paused);
+bool air_present(const Air *a, int seat);         /* há outra janela viva nesse lugar */
+int air_count(const Air *a);                      /* quantas outras janelas */
+uint32_t air_session(const Air *a, int seat);     /* muda quando outra janela ocupa o lugar; 0 = vazio */
+bool air_paused(const Air *a, int seat);
+uint64_t air_now(const Air *a, int seat);
+const char *air_name(const Air *a, int seat, int *profile);
+bool air_room(const Air *a, int seat, uint32_t n); /* cabe uma mensagem de n bytes? */
+bool air_send(Air *a, int seat, uint32_t type, const void *data, uint32_t n);
+bool air_recv(Air *a, int *seat, uint32_t *type, uint8_t *data, uint32_t *n); /* data: AIR_MSG_MAX bytes */
+void air_publish(Air *a, int board, const void *data, uint32_t n);            /* n = 0: retira o aviso */
+uint32_t air_read(const Air *a, int seat, int board, uint8_t *data);          /* o tamanho, ou 0; data: AIR_BOARD_MAX bytes */

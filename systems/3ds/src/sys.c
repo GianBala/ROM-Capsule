@@ -5,6 +5,7 @@
 
 #include "compat.h"
 #include "n3ds.h"
+#include "uds.h"
 
 bool n3ds_init(N3DS *n) {
   memset(n, 0, sizeof *n);
@@ -12,10 +13,11 @@ bool n3ds_init(N3DS *n) {
   if (!n3ds_mem_init(n)) return false;
   kernel_init(n);
   services_init(n);
-  return true;
+  return uds_init(n);
 }
 
 void n3ds_free(N3DS *n) {
+  uds_free(n);
   for (int i = 0; i < MAX_HANDLES; i++) if (n->handles[i]) { KObj *o = n->handles[i]; n->handles[i] = NULL; if (--o->refs == 0 && o->type != KT_THREAD) free(o); }
   { /* as referências dos ponteiros que o motor guarda (os handles já soltaram as deles acima) */
     KObj **ptrs[] = {&n->srv_notif_event, &n->apt_notif, &n->apt_resume, &n->y2r_event, &n->gsp_event, &n->dsp_sem,
@@ -193,6 +195,7 @@ void n3ds_run_frame(N3DS *n) {
     left -= slice;
     if (n->breathe) n->breathe();
     if (!n->audio_next) {
+      uds_tick(n);
       uint64_t t0 = n->clock_ns ? n->clock_ns() : 0;
       dsp_tick(n);
       if (n->clock_ns) n->prof_dsp_ns += n->clock_ns() - t0;

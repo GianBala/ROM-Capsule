@@ -262,6 +262,14 @@ static void timers_fire(N3DS *n) {
   n->active_timers = active;
 }
 
+void kernel_sleep(N3DS *n, Thread *t) {
+  (void)n;
+  t->state = TS_SLEEP;
+  t->wake_at = NEVER;
+  CPU_STOP(&t->cpu);
+}
+void kernel_wake(N3DS *n, Thread *t) { if (t->used && t->state == TS_SLEEP) wake(n, t, RES_OK, 0); }
+
 static void wake_timeouts(N3DS *n) {
   for (int i = 0; i < MAX_THREADS; i++) {
     Thread *t = &n->thread[i];

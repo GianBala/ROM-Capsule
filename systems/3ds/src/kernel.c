@@ -178,7 +178,7 @@ void kernel_init(N3DS *n) {
   memset(n->handles, 0, sizeof n->handles);
   n->now = 0;
   n->next_wake = NEVER;
-  n->exited = false;
+  n->exited = n->reopen = false;
   n->process_obj = kobj_new(n, KT_PROCESS);
 }
 

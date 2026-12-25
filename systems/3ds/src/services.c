@@ -189,6 +189,11 @@ static void apt_request(Cpu *c, KObj *s, uint32_t *cmd) {
     if (n->apt_resume) kobj_signal(n, n->apt_resume);
     reply(cmd, id, 1, 0, RES_OK);
     return;
+  case 0x0031: /* PrepareToDoApplicationJump(modo, título de 64 bits, mídia): modo 2 = o próprio jogo. É assim que a geração 7 volta do Mystery Gift à abertura */
+    n->reopen = cmd[1] == 2 || (cmd[2] | (uint64_t)cmd[3] << 32) == n->ncch.title_id;
+    reply(cmd, id, 1, 0, RES_OK);
+    return;
+  case 0x0032: reply(cmd, id, 1, 0, RES_OK); return; /* DoApplicationJump: o jogo sai em seguida, e main.c o liga de novo */
   case 0x0044: { /* GetSharedFont: o bloco da fonte do sistema (0x332000 bytes, na FCRAM logo depois da região do aplicativo: a GPU lê a folha de glifos pelo endereço físico). A fonte vem do firmware do console e não está nas ROMs: o bloco
                   * é entregue zerado (os jogos que a lerem precisam de outra solução; fica registrado em docs/sistemas/nintendo-3ds.md) */
     KObj *m = kobj_new(n, KT_SHMEM);

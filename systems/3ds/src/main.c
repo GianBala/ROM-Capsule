@@ -162,6 +162,14 @@ static bool restart_machine(N3DS *n, const ClockCfg *clock) {
   return true;
 }
 
+/* Um quadro. Se o jogo saiu pedindo para ser aberto de novo, o aparelho é religado; clock NULL = o relógio da linha de comando. false = não ligou. */
+static bool run_frame(N3DS *n, const ClockCfg *clock) {
+  n3ds_run_frame(n);
+  if (!n->exited || !n->reopen) return true;
+  ClockCfg c = {g_clock_cli, g_clock_cli ? clock_offset_for(g_clock_cli_target, (int64_t)time(NULL)) : 0};
+  return restart_machine(n, clock ? clock : &c);
+}
+
 static void pool_stop(N3DS *n) {
   if (pool_n < 2) return;
   if (!g_dead) n3ds_set_parallel(n, NULL, 0);
@@ -348,7 +356,7 @@ static void remote_frame(N3DS *n, uint32_t keys, int cx, int cy, bool td, int tx
   n3ds_set_input(n, keys, (int16_t)cx, (int16_t)cy, td, tx, ty);
   link_hold(n, 20000);
   for (int ms = 0; ms < 20000 && n3ds_net_near(n, false); ms++) { SDL_Delay(1); uds_tick(n); }
-  n3ds_run_frame(n);
+  if (!run_frame(n, NULL)) exit(1);
   wav_pull(n);
   while (n3ds_take_audio(n, fora, 2048) > 0) {}
 }
@@ -481,7 +489,7 @@ static int headless(N3DS *n, int frames, Press *p, int np, Touch *t, int nt, Sho
     n3ds_set_input(n, (uint32_t)keys | in.keys, 0, 0, td || in.touch, in.touch ? in.x : tx, in.touch ? in.y : ty);
     link_hold(n, 20000);
     uint64_t c0 = tf ? sdl_clock_ns() : 0, g0 = n->prof_gpu_ns, d0 = n->prof_dsp_ns;
-    n3ds_run_frame(n);
+    if (!run_frame(n, NULL)) exit(1);
     if (tf) { tf[f] = (double)(sdl_clock_ns() - c0) / 1e6; tg[f] = (double)(n->prof_gpu_ns - g0) / 1e6; tdsp[f] = (double)(n->prof_dsp_ns - d0) / 1e6; nf = f + 1; }
     wav_pull(n);
     for (int i = 0; i < ns; i++) if (f == s[i].frame) { write_ppm(n, s[i].path); if (hl_hires) write_hires(n, s[i].path); }
@@ -884,7 +892,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
 
     n3ds_clock_sync(n, wall_ms());
     Uint64 frame_t = SDL_GetPerformanceCounter();
-    n3ds_run_frame(n);
+    if (!run_frame(n, &cfg.clock)) break;
     static int16_t snd[2 * 2048];
     int snd_n = n3ds_take_audio(n, snd, 2048);
     n3ds_take_audio(n, NULL, 0);

@@ -222,7 +222,7 @@ struct N3DS {
   uint64_t next_wake;            /* menor instante de despertar/disparo conhecido (~0 = nenhum) */
   uint64_t rr_counter;
   int next_tid;
-  bool exited;
+  bool exited, reopen; /* reopen: o jogo pediu ao sistema para abrir a si mesmo de novo quando sair */
   uint32_t exit_code;
   uint8_t tls_used[0x100];       /* slots de TLS (8 por página) */
   uint32_t shared_page_tick;

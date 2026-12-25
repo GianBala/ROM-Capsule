@@ -52,6 +52,7 @@ static void rom_gba(const char *path, const char *code, int embutida) {
   o = r.n; poe(&r, NULL, 412 * 11); for (int i = 0; i < 412; i++) { nome3(i && nac(i) < 387 ? nac(i) : 0, s); txt3(r.d + o + 11 * i, s, 11); }
   o = r.n; poe(&r, NULL, 377 * 44); for (int i = 0; i < 377; i++) { snprintf(s, sizeof s, i == 1 ? "MASTER BALL" : i == 2 ? "ULTRA BALL" : "ITEM %d", i); txt3(r.d + o + 44 * i, s, 14); }
   o = r.n; poe(&r, NULL, 78 * 13); for (int i = 0; i < 78; i++) { snprintf(s, sizeof s, i == 1 ? "STENCH" : i == 2 ? "DRIZZLE" : "HAB %d", i); txt3(r.d + o + 13 * i, s, 13); }
+  o = r.n; poe(&r, NULL, 355 * 13); for (int i = 0; i < 355; i++) { snprintf(s, sizeof s, i == 1 ? "POUND" : i == 2 ? "KARATE CHOP" : "GOLPE %d", i); txt3(r.d + o + 13 * i, s, 13); }
   for (int i = 0; i < 25; i++) { uint8_t b[16]; snprintf(s, sizeof s, i == 0 ? "HARDY" : i == 1 ? "LONELY" : "NAT %d", i); txt3(b, s, 16); poe(&r, b, strlen(s) + 1); }
   while (POS % 4) poe(&r, NULL, 1);
   uint32_t pal = POS; for (int i = 0; i < 48; i++) u16_(&r, (unsigned)(i % 16) | (unsigned)(i * 7 % 32) << 5 | (unsigned)(i / 16 * 15) << 10);
@@ -107,18 +108,18 @@ static B texto4(int cnt, int kind) {
 static int bolso4(int i) { return i >= 149 && i <= 212 ? 4 : i >= 17 && i <= 54 ? 1 : i >= 328 && i <= 425 ? 3 : i >= 428 ? 7 : i < 17 ? 2 : 0; }
 static void rom_ds4(const char *path, const char *code, PknGroup g) {
   static const struct { const char *per, *mov, *item, *txt, *ico; int nitems, tx[PKN_TXTS], nt, ni; } C[] = {
-    [PKN_G_DP] = {"poketool/personal_pearl/personal.narc", "poketool/waza/waza_tbl.narc", "itemtool/itemdata/item_data.narc", "msgdata/msg.narc", "poketool/icongra/poke_icon.narc", 465, {362, 344, 552, 190}, 560, 533},
-    [PKN_G_PT] = {"poketool/personal/pl_personal.narc", "poketool/waza/pl_waza_tbl.narc", "itemtool/itemdata/pl_item_data.narc", "msgdata/pl_msg.narc", "poketool/icongra/pl_poke_icon.narc", 468, {412, 392, 610, 202}, 620, 540},
-    [PKN_G_HGSS] = {"a/0/0/2", "a/0/1/1", "a/0/1/7", "a/0/2/7", "a/0/2/0", 537, {237, 222, 720, 34}, 730, 544}};
+    [PKN_G_DP] = {"poketool/personal_pearl/personal.narc", "poketool/waza/waza_tbl.narc", "itemtool/itemdata/item_data.narc", "msgdata/msg.narc", "poketool/icongra/poke_icon.narc", 465, {362, 344, 552, 190, 588}, 600, 533},
+    [PKN_G_PT] = {"poketool/personal/pl_personal.narc", "poketool/waza/pl_waza_tbl.narc", "itemtool/itemdata/pl_item_data.narc", "msgdata/pl_msg.narc", "poketool/icongra/pl_poke_icon.narc", 468, {412, 392, 610, 202, 647}, 660, 540},
+    [PKN_G_HGSS] = {"a/0/0/2", "a/0/1/1", "a/0/1/7", "a/0/2/7", "a/0/2/0", 537, {237, 222, 720, 34, 750}, 760, 544}};
   static B f[760]; static ArqN a[5]; B arm = {0}, ov = {0}; int n = C[g].nitems;
   memset(f, 0, sizeof f); memset(a, 0, sizeof a);
-  for (int i = 0; i < 501; i++) { poe(&f[i], NULL, 44); if (i) { pessoal3(f[i].d, i); f[i].d[22] = (uint8_t)(i % 110 + 1); f[i].d[23] = 0; } }
+  for (int i = 0; i < 501; i++) { poe(&f[i], NULL, 44); if (i) { pessoal3(f[i].d, i < 496 ? i : i < 499 ? 386 : 413); /* depois dos ovos, as formas do Deoxys e do Wormadam */ f[i].d[22] = (uint8_t)(i % 110 + 1); f[i].d[23] = 0; } }
   snprintf(a[0].path, 48, "%s", C[g].per); narc(&a[0].b, f, 501); libera(f, 501); memset(f, 0, sizeof f);
   for (int i = 0; i < 471; i++) { poe(&f[i], NULL, 16); f[i].d[6] = (uint8_t)(i % 7 * 5 + 5); }
   snprintf(a[1].path, 48, "%s", C[g].mov); narc(&a[1].b, f, 471); libera(f, 471); memset(f, 0, sizeof f);
   for (int i = 0; i < n; i++) { poe(&f[i], NULL, 34); p16(f[i].d + 8, (unsigned)bolso4(i) << 7 | 0x1F); }
   snprintf(a[2].path, 48, "%s", C[g].item); narc(&a[2].b, f, n); libera(f, n); memset(f, 0, sizeof f);
-  static const int QT[PKN_TXTS] = {496, 537, 124, 25};
+  static const int QT[PKN_TXTS] = {496, 537, 124, 25, 468};
   for (int i = 0; i < C[g].nt; i++) poe(&f[i], "vazio", 5);
   for (int k = 0; k < PKN_TXTS; k++) { free(f[C[g].tx[k]].d); f[C[g].tx[k]] = texto4(QT[k], k); }
   snprintf(a[3].path, 48, "%s", C[g].txt); narc(&a[3].b, f, C[g].nt); libera(f, C[g].nt); memset(f, 0, sizeof f);

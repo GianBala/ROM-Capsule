@@ -286,6 +286,8 @@ void View::tr_middle(float x, float y, float w, float h) {
   ImGui::BeginChild("##cartao", ImVec2(w - S(2), q.y - p.y - S(2)), ImGuiChildFlags_AlwaysUseWindowPadding);
   dl = ImGui::GetWindowDrawList();
   int fs = 0;
+  int *visto = ImGui::GetStateStorage()->GetIntRef(ImGui::GetID("visto"), -1), agora = tr.focus_side * 10000 + tr.focus_pos;
+  if (*visto != agora) { ImGui::SetScrollY(0); *visto = agora; }  // outro Pokémon: o cartão volta ao começo
   const PknMonInfo *m = tr.focus_side >= 0 ? tr.info(tr.focus_side, tr.focus_pos, &fs) : nullptr;
   if (!m) {
     Para(T("Escolha um Pokémon", "Choose a Pokémon"), 16, t.fg, g_bold);
@@ -299,31 +301,13 @@ void View::tr_middle(float x, float y, float w, float h) {
     float nx = o.x + box + S(8), nw = W - box - S(8);
     const char *sp = tr.species(fs, *m);
     float px = 18;
-    while (px > 14 && text_w(g_bold, px, sp) > nw) px -= 1;
+    while (px > 12 && text_w(g_bold, px, sp) > nw) px -= 1;
     text_at(dl, g_bold, px, nx, o.y + box * 0.5f - S(14), t.fg, ellipsize(g_bold, px, sp, nw).c_str());
     char lv[80];
     if (m->egg) snprintf(lv, sizeof lv, "%s", T("Ainda não chocou", "Not hatched yet"));
     else snprintf(lv, sizeof lv, T("Nível %d%s%s", "Level %d%s%s"), m->level, m->gender == 0 ? "  ♂" : m->gender == 1 ? "  ♀" : "", m->shiny ? "  ★" : "");
     text_at(dl, g_font, 13, nx, o.y + box * 0.5f + S(10), t.faint, lv);
     ImGui::Dummy(ImVec2(W, box));
-    if (!m->egg) {
-      const char *rot[5] = {T("Apelido", "Nickname"), T("Natureza", "Nature"), T("Habilidade", "Ability"), T("Item", "Item"), T("Treinador", "Trainer")};
-      std::string val[5] = {m->nicknamed ? m->name : "", tr.text(fs, PKN_TXT_NATURE, m->nature), tr.text(fs, PKN_TXT_ABILITY, m->ability), tr.side[fs].rom && pkn_group_gen(tr.side[fs].rom->view.group) == 1 ? "" : m->item ? tr.text(fs, PKN_TXT_ITEM, m->item) : T("nenhum", "none"), m->ot};
-      float lw = 0;
-      for (auto r : rot) lw = std::max(lw, text_w(g_font, 13, r));
-      lw += S(10);
-      bool lado = W - lw >= S(96);  // no cartão estreito o valor vai embaixo do rótulo
-      for (int i = 0; i < 5; i++) {
-        if (val[i].empty()) continue;
-        ImVec2 l = ImGui::GetCursorScreenPos();
-        float vw = lado ? W - lw : W, vh = text_h(g_font, 13, val[i].c_str(), vw);
-        text_draw(dl, g_font, 13, l, t.faint, rot[i]);
-        text_draw(dl, g_font, 13, lado ? ImVec2(l.x + lw, l.y) : ImVec2(l.x, l.y + line_h(13)), t.fg, val[i].c_str(), vw);
-        ImGui::Dummy(ImVec2(W, lado ? std::max(vh, line_h(13)) : vh + line_h(13)));
-        Gap(2);
-      }
-      Gap(8);
-    }
     std::string title, body;
     bool warn = false;
     int from = tr.focus_side == Transfer::FROM ? tr.focus_pos : back >= 0 ? tr.staged[(size_t)std::min(back, (int)tr.staged.size() - 1)].from_box * PKN_BOX_SLOTS + tr.staged[(size_t)std::min(back, (int)tr.staged.size() - 1)].from_slot : -1;
@@ -335,14 +319,86 @@ void View::tr_middle(float x, float y, float w, float h) {
       for (auto &l : tr.changes(from)) body += (body.empty() ? "" : "\n") + l;
       if (body.empty()) body = T("Vai do jeito que está: mesmo nível, golpes e treinador original.", "It goes as it is: same level, moves and original Trainer.");
     }
-    if (!title.empty()) {
+    auto aviso = [&] {
+      if (title.empty()) return;
       ImVec2 l = ImGui::GetCursorScreenPos();
       float iw = W - S(20), bh2 = text_h(g_font, 13, body.c_str(), iw), th = line_h(13) + S(2) + bh2 + S(20);
       dl->AddRectFilled(l, ImVec2(l.x + W, l.y + th), warn ? t.warn_bg : t.inset, S(9));
       text_draw(dl, g_bold, 13, ImVec2(l.x + S(10), l.y + S(10)), warn ? t.warn : t.muted, title.c_str(), iw);
       text_draw(dl, g_font, 13, ImVec2(l.x + S(10), l.y + S(12) + line_h(13)), t.fg, body.c_str(), iw);
       ImGui::Dummy(ImVec2(W, th));
+    };
+    if (warn) {  // o motivo de não ir vem antes de tudo, para aparecer sem rolar
+      aviso();
+      Gap(8);
     }
+    if (!m->egg) {
+      const char *rot[5] = {T("Apelido", "Nickname"), T("Natureza", "Nature"), T("Habilidade", "Ability"), T("Item", "Item"), T("Treinador", "Trainer")};
+      std::string val[5] = {m->nicknamed ? m->name : "", tr.text(fs, PKN_TXT_NATURE, m->nature), tr.text(fs, PKN_TXT_ABILITY, m->ability), tr.side[fs].rom && pkn_group_gen(tr.side[fs].rom->view.group) == 1 ? "" : m->item ? tr.text(fs, PKN_TXT_ITEM, m->item) : T("nenhum", "none"), m->ot};
+      float lw = 0;
+      for (auto r : rot) lw = std::max(lw, text_w(g_font, 13, r));
+      lw += S(10);
+      bool lado = W - lw >= S(84);  // no cartão estreito o valor vai embaixo do rótulo
+      for (int i = 0; i < 5; i++) {
+        if (val[i].empty()) continue;
+        ImVec2 l = ImGui::GetCursorScreenPos();
+        float vw = lado ? W - lw : W, vh = text_h(g_font, 13, val[i].c_str(), vw);
+        text_draw(dl, g_font, 13, l, t.faint, rot[i]);
+        text_draw(dl, g_font, 13, lado ? ImVec2(l.x + lw, l.y) : ImVec2(l.x, l.y + line_h(13)), t.fg, val[i].c_str(), vw);
+        ImGui::Dummy(ImVec2(W, lado ? std::max(vh, line_h(13)) : vh + line_h(13)));
+        Gap(2);
+      }
+      bool g1 = tr.side[fs].rom && pkn_group_gen(tr.side[fs].rom->view.group) == 1;
+      auto titulo = [&](const char *s) {
+        Gap(7);
+        ImVec2 l = ImGui::GetCursorScreenPos();
+        dl->AddRectFilled(ImVec2(l.x, floorf(l.y)), ImVec2(l.x + W, floorf(l.y) + S(1)), t.line);
+        text_draw(dl, g_bold, 13, ImVec2(l.x, l.y + S(7)), t.muted, s);
+        ImGui::Dummy(ImVec2(W, S(9) + line_h(13)));
+      };
+      float gc = S(12), half = (W - gc) * 0.5f, lh = line_h(13) + S(2);
+      // os stats em duas colunas (uma, se o nome mais comprido não couber); o que a natureza aumenta e o que ela diminui levam uma seta
+      float nome_w = 0;
+      for (int i = 1; i < 6; i++) nome_w = std::max(nome_w, text_w(g_font, 13, Transfer::stat(i, g1)) + (i == 3 ? 0 : S(12)));
+      bool duas = half >= nome_w + text_w(g_font, 13, "000") + S(4);
+      titulo(T("Stats", "Stats"));
+      ImVec2 l = ImGui::GetCursorScreenPos();
+      static const int ORDEM[2][3] = {{0, 1, 2}, {4, 5, 3}};
+      int up = m->nature >= 0 && m->nature / 5 != m->nature % 5 ? m->nature / 5 + 1 : -1, down = up < 0 ? -1 : m->nature % 5 + 1;
+      int row = 0;
+      for (int c2 = 0; c2 < 2; c2++) {
+        if (duas) row = 0;
+        for (int i : ORDEM[c2]) {
+          if (g1 && i == 5) continue;
+          ImVec2 a2(l.x + (duas ? (float)c2 * (half + gc) : 0), l.y + (float)row++ * lh);
+          std::string v = std::to_string(m->stats[i]);
+          float vw = text_w(g_font, 13, v.c_str()), seta = i == up || i == down ? S(12) : 0;
+          std::string nome = ellipsize(g_font, 13, Transfer::stat(i, g1), (duas ? half : W) - vw - seta - S(4));
+          text_draw(dl, g_font, 13, a2, t.faint, nome.c_str());
+          text_draw(dl, g_font, 13, ImVec2(a2.x + (duas ? half : W) - vw, a2.y), t.fg, v.c_str());
+          if (seta > 0) {
+            float sx = a2.x + text_w(g_font, 13, nome.c_str()) + S(8), sy = a2.y + line_h(13) * 0.5f + S(1), d = i == up ? -S(3) : S(3);
+            ImVec2 tri[3] = {ImVec2(sx - S(4), sy - d), ImVec2(sx + S(4), sy - d), ImVec2(sx, sy + d)};
+            dl->AddTriangleFilled(tri[0], tri[1], tri[2], i == up ? t.accent : t.faint);
+          }
+        }
+      }
+      ImGui::Dummy(ImVec2(W, (float)(duas ? 3 : row) * lh));
+      titulo(T("Golpes", "Moves"));
+      l = ImGui::GetCursorScreenPos();
+      int cols = 2, n = 0;
+      for (int id : m->moves) if (text_w(g_font, 13, tr.text(fs, PKN_TXT_MOVE, id)) > half) cols = 1;  // nenhum nome sai cortado
+      for (int id : m->moves) {
+        if (!id) continue;
+        const char *s = tr.text(fs, PKN_TXT_MOVE, id);
+        float cw = cols == 2 ? half : W;
+        text_draw(dl, g_font, 13, ImVec2(l.x + (float)(n % cols) * (half + gc), l.y + (float)(n / cols) * lh), t.fg, ellipsize(g_font, 13, *s ? s : "?", cw).c_str());
+        n++;
+      }
+      ImGui::Dummy(ImVec2(W, (float)((n + cols - 1) / cols) * lh));
+      Gap(8);
+    }
+    if (!warn) aviso();
   }
   ImGui::EndChild();
   ImGui::PopStyleVar();
@@ -355,7 +411,7 @@ void View::draw_transfer(float W, float H) {
   tr.poll();
   fronts.frame();
   if (tr.phase == Transfer::Phase::Failed && dlg == Dlg::None) open_dialog(Dlg::Transfer);
-  float foot = S(kFoot), pad = S(20), gap = S(16), mid = floorf(std::min(std::max(W * 0.2f, S(212)), S(290))), sw = floorf((W - 2 * pad - 2 * gap - mid) * 0.5f);
+  float foot = S(kFoot), pad = S(20), gap = S(16), mid = floorf(std::min(std::max(W * 0.23f, S(272)), S(320))), sw = floorf((W - 2 * pad - 2 * gap - mid) * 0.5f);
   ImVec2 o = ImGui::GetCursorScreenPos();
   float y = o.y + S(14), h = H - foot - S(14) - S(8);
   bool was = drag_k >= 0;

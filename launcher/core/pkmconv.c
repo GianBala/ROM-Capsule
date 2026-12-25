@@ -119,6 +119,17 @@ static int apelido3(const uint8_t *u, const PknTables *t) { /* 0 = o nome é o d
   for (int i = 0; i < 10; i++) { if (a[i] != b[i]) return 1; if (a[i] == 0xFF) return 0; }
   return b[10] != 0xFF;
 }
+/* Os stats das gerações 3 a 7: bases, potenciais e esforço vêm nesta ordem, PS primeiro e a velocidade antes dos especiais. */
+static void stats(PknMonInfo *o, const uint8_t *base, uint32_t iv, const uint8_t *ev, unsigned treinado) {
+  static const int BIT[6] = {0, 1, 2, 5, 3, 4}; /* a ordem dos bits do treino especial (geração 7), em que a velocidade é a última */
+  for (int i = 0; i < 6; i++) {
+    int v = (2 * base[i] + (treinado >> BIT[i] & 1 ? 31 : (int)(iv >> 5 * i & 31)) + ev[i] / 4) * o->level / 100;
+    if (!i) { o->stats[0] = o->species == 292 ? 1 : v + o->level + 10; continue; } /* o Shedinja tem sempre 1 */
+    v += 5;
+    if (o->nature / 5 != o->nature % 5) { if (o->nature / 5 == i - 1) v = v * 110 / 100; else if (o->nature % 5 == i - 1) v = v * 90 / 100; }
+    o->stats[i] = v;
+  }
+}
 static void info3(const uint8_t *u, const PknTables *t, PknMonInfo *o) {
   uint32_t pid = r32(u), iv = r32(u + 0x48); const uint8_t *p;
   o->species = especie3(t, r16(u + 32)); o->item = r16(u + 34); o->lang = u[0x12];
@@ -127,6 +138,8 @@ static void info3(const uint8_t *u, const PknTables *t, PknMonInfo *o) {
   o->form = forma3(o->species, pid, t); o->gender = genero(p[16], pid);
   o->ability = iv >> 31 && p[23] ? p[23] : p[22]; o->nicknamed = apelido3(u, t);
   o->level = pkn_level(p[19], r32(u + 36));
+  for (int i = 0; i < 4; i++) o->moves[i] = r16(u + 44 + 2 * i);
+  stats(o, p, iv, u + 56, 0);
   pkn_text3(u + 8, 10, o->lang == 1, o->name, sizeof o->name);
   pkn_text3(u + 0x14, 7, o->lang == 1, o->ot, sizeof o->ot);
 }
@@ -145,6 +158,8 @@ void pkn_mon_info(const uint8_t *u, const PknTables *t, PknMonInfo *o) {
   o->shiny = (r16(u + 0xC) ^ r16(u + 0xE) ^ (pid & 0xFFFF) ^ (pid >> 16)) < (g5 ? 8u : 16u);
   const uint8_t *p = pkn_personal(t, o->species, o->form);
   o->level = p ? pkn_level(p[gen == 4 ? 0x13 : 0x15], r32(u + 0x10)) : 0;
+  for (int i = 0; i < 4; i++) o->moves[i] = r16(u + (g5 ? 0x28 : 0x5A) + 2 * i);
+  if (p) stats(o, p, iv, u + (g5 ? 0x18 : 0x1E), gen == 7 ? u[0xDE] : 0);
   if (gen == 4) { pkn_text4(u + 0x48, 11, o->name, sizeof o->name); pkn_text4(u + 0x68, 8, o->ot, sizeof o->ot); return; }
   pkn_utf16_to_utf8(u + (g5 ? 0x48 : 0x40), g5 ? 11 : 13, o->name, sizeof o->name);
   pkn_utf16_to_utf8(u + (g5 ? 0x68 : 0xB0), g5 ? 8 : 13, o->ot, sizeof o->ot);

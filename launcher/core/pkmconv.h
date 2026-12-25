@@ -29,6 +29,8 @@ void pkn_mon_empty(PknGroup g, uint8_t *enc);
 typedef struct {
   int species, form, gender; /* 0 macho, 1 fêmea, 2 sem gênero */
   int level, item, lang, egg, shiny, nicknamed, ability, nature; /* habilidade e natureza: -1 = a geração não tem */
+  int stats[6];   /* PS, ataque, defesa, velocidade, ataque e defesa especiais, calculados como o jogo faz ao tirar o Pokémon da caixa; na geração 1 os dois especiais são um só */
+  int moves[4];   /* 0 = sem golpe */
   char name[40], ot[40];
 } PknMonInfo;
 void pkn_mon_info(const uint8_t *mon, const PknTables *t, PknMonInfo *o); /* mon em claro; t = as tabelas do jogo em que ele está */

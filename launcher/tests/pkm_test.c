@@ -74,7 +74,7 @@ static void libera(B *f, int n) { for (int i = 0; i < n; i++) free(f[i].d); }
 /* dados inventados: a espécie s tem as habilidades s%150+1 e s%149+2 (a oculta, s%100+1), amizade 70 e curva de experiência s%6 */
 static void pessoal(uint8_t *p, int s) { p[0x12] = s == 29 ? 254 : s > 149 ? 255 : 127; p[0x14] = 70; p[0x15] = (uint8_t)(s % 6); p[0x18] = (uint8_t)(s % 150 + 1); p[0x19] = (uint8_t)(s % 149 + 2); p[0x1A] = (uint8_t)(s % 100 + 1); p[0x20] = 1; }
 static void nome_de(int s, int lang, char *o) { snprintf(o, 13, "Esp%d-%d", s % 1000, lang % 10); }
-static const char *const LISTA[PKN_TXTS] = {"Especie", "Item", "Habilidade", "Natureza"};
+static const char *const LISTA[PKN_TXTS] = {"Especie", "Item", "Habilidade", "Natureza", "Golpe"};
 static void linha_de(int kind, int i, int lang, char *o) { if (kind < 0) nome_de(i, lang, o); else snprintf(o, 16, "%s %d", LISTA[kind], i % 1000); }
 static B texto(int cnt, int lang, int kind) { /* kind < 0: os nomes das espécies com o idioma; senão, a lista PKN_TXT_* */
   B x = {0}; uint32_t o = 4 + 8 * (uint32_t)cnt;
@@ -132,8 +132,8 @@ static void rom_ds(const char *path, const char *code, int b2) {
   }
   narc(&itens, f, 627); libera(f, 720);
   /* os textos e os ícones (cada ícone tem uma cor só, a do seu número, e um ponto no canto para se ver a orientação) */
-  static const int TX[2][PKN_TXTS] = {{70, 54, 182, 24}, {90, 64, 374, 27}}, QT[PKN_TXTS] = {652, 639, 165, 25};
-  static B g[1520]; B textos, icones; int nt_ = b2 ? 375 : 183, base = b2 ? 8 : 7, ni = b2 ? 751 : 712;
+  static const int TX[2][PKN_TXTS] = {{70, 54, 182, 24, 203}, {90, 64, 374, 27, 403}}, QT[PKN_TXTS] = {652, 639, 165, 25, 560};
+  static B g[1520]; B textos, icones; int nt_ = b2 ? 404 : 204, base = b2 ? 8 : 7, ni = b2 ? 751 : 712;
   memset(g, 0, sizeof g);
   for (int i = 0; i < nt_; i++) poe(&g[i], "vazio", 5);
   for (int k = 0; k < PKN_TXTS; k++) { free(g[TX[b2][k]].d); g[TX[b2][k]] = texto(QT[k], 2, k); }
@@ -175,8 +175,8 @@ static void rom_3ds(const char *path, const char *code, PknGroup g, int embutida
     int cnt = C[g].mx + 10; B t = texto(cnt, LG[j], -1), z = j & 1 ? lz_literal(&t) : t; /* metade dos arquivos vem comprimida */
     for (int i = 0; i < 120; i++) { memset(&f[i], 0, sizeof f[i]); poe(&f[i], "vazio", 5); }
     free(f[C[g].idx].d); f[C[g].idx] = z;
-    static const int TX[][PKN_TXTS] = {[PKN_G_XY] = {80, 98, 34, 47}, [PKN_G_ORAS] = {98, 116, 37, 51}, [PKN_G_SM] = {55, 36, 96, 87}, [PKN_G_USUM] = {60, 40, 101, 92}};
-    if (j == 2) for (int k = 1; k < PKN_TXTS; k++) { free(f[TX[g][k]].d); f[TX[g][k]] = texto(k == 1 ? 700 : k == 2 ? 234 : 26, 2, k); }
+    static const int TX[][PKN_TXTS] = {[PKN_G_XY] = {80, 98, 34, 47, 14}, [PKN_G_ORAS] = {98, 116, 37, 51, 15}, [PKN_G_SM] = {55, 36, 96, 87, 113}, [PKN_G_USUM] = {60, 40, 101, 92, 118}};
+    if (j == 2) for (int k = 1; k < PKN_TXTS; k++) { free(f[TX[g][k]].d); f[TX[g][k]] = texto(k == 1 ? 700 : k == 2 ? 234 : k == 3 ? 26 : 618, 2, k); }
     snprintf(a[na].path, 16, "a/0/%d/%d", C[g].txt % 10, (C[g].first + j) % 10); garc(&a[na++].b, f, 120); libera(f, 120);
     if (z.d != t.d) free(t.d);
   }
@@ -376,6 +376,7 @@ static void test_vista(void) {
     }
     PknMonInfo m = {0}; CHECK(pkn_view_icon(&VW[i], &m, o, &w, &h) == -1); m.species = mx + 1; CHECK(pkn_view_icon(&VW[i], &m, o, &w, &h) == -1);
     CHECK(!strcmp(pkn_view_text(&VW[i], PKN_TXT_ITEM, 234), "Item 234") && !strcmp(pkn_view_text(&VW[i], PKN_TXT_ABILITY, 26), "Habilidade 26") && !strcmp(pkn_view_text(&VW[i], PKN_TXT_NATURE, 24), "Natureza 24"));
+    CHECK(!strcmp(pkn_view_text(&VW[i], PKN_TXT_MOVE, 33), "Golpe 33") && !strcmp(pkn_view_text(&VW[i], PKN_TXT_MOVE, i < 2 ? 559 : 617), i < 2 ? "Golpe 559" : "Golpe 617"));
     CHECK(!*pkn_view_text(&VW[i], PKN_TXT_NATURE, 99) && !*pkn_view_text(&VW[i], PKN_TXT_ITEM, -1) && !*pkn_view_text(&VW[i], 9, 1) && strstr(pkn_view_text(&VW[i], PKN_TXT_SPECIES, 25), "25"));
   }
 }
@@ -393,7 +394,7 @@ static void vista_velha(int i) { /* o ícone certo sai da cor, como em test_vist
   }
   PknMonInfo m = {0}; CHECK(pkn_view_icon(&VW[i], &m, o, &w, &h) == -1); m.species = TB[i].max_species + 1; CHECK(pkn_view_icon(&VW[i], &m, o, &w, &h) == -1);
   CHECK(!strcmp(pkn_view_text(&VW[i], PKN_TXT_ITEM, 234), g3 ? "ITEM 234" : "Item 234") && !strcmp(pkn_view_text(&VW[i], PKN_TXT_ABILITY, 26), g3 ? "HAB 26" : "Habilidade 26"));
-  CHECK(!strcmp(pkn_view_text(&VW[i], PKN_TXT_NATURE, 24), g3 ? "NAT 24" : "Natureza 24") && !strcmp(pkn_view_text(&VW[i], PKN_TXT_SPECIES, 252), g3 ? "ESP 252" : "Especie 252") && !*pkn_view_text(&VW[i], PKN_TXT_NATURE, 25));
+  CHECK(!strcmp(pkn_view_text(&VW[i], PKN_TXT_NATURE, 24), g3 ? "NAT 24" : "Natureza 24") && !strcmp(pkn_view_text(&VW[i], PKN_TXT_MOVE, 354), g3 ? "GOLPE 354" : "Golpe 354") && !strcmp(pkn_view_text(&VW[i], PKN_TXT_SPECIES, 252), g3 ? "ESP 252" : "Especie 252") && !*pkn_view_text(&VW[i], PKN_TXT_NATURE, 25));
 }
 
 /* o desenho sai da cor e do lugar que rom_gb pôs, com o fundo transparente */
@@ -417,7 +418,44 @@ static void vista_gb(int i) {
     CHECK(p[3] == 255 && !memcmp(p, cor, 3) && !o[4 * (56 * y0 + x0) + 3] && !o[4 * (56 * (y0 + 7) + x0 + 7) + 3] && o[4 * (56 * 55 + x0 + z - 1) + 3] == 255);
   }
   PknMonInfo m = {0}; CHECK(pkn_view_icon(&VW[i], &m, o, &w, &h) == -1); m.species = TB[i].max_species + 1; CHECK(pkn_view_icon(&VW[i], &m, o, &w, &h) == -1);
-  CHECK(!strcmp(pkn_view_text(&VW[i], PKN_TXT_SPECIES, 77), "GB 77") && !strcmp(pkn_view_text(&VW[i], PKN_TXT_ITEM, 234), g1 ? "" : "ITEM 234") && !*pkn_view_text(&VW[i], PKN_TXT_NATURE, 3));
+  CHECK(!strcmp(pkn_view_text(&VW[i], PKN_TXT_SPECIES, 77), "GB 77") && !strcmp(pkn_view_text(&VW[i], PKN_TXT_ITEM, 234), g1 ? "" : "ITEM 234") && !strcmp(pkn_view_text(&VW[i], PKN_TXT_MOVE, 2), "KARATE CHOP") && !strcmp(pkn_view_text(&VW[i], PKN_TXT_MOVE, g1 ? 165 : 251), g1 ? "GOLPE 165" : "GOLPE 251") && !*pkn_view_text(&VW[i], PKN_TXT_MOVE, 252) && !*pkn_view_text(&VW[i], PKN_TXT_NATURE, 3));
+}
+
+/* os stats: casos de conta conhecida, que não saem do código testado. O do Garchomp é o exemplo clássico da fórmula: nível 78, natureza que aumenta o ataque e diminui o ataque especial */
+static int stats_ok(const PknTables *t, const uint8_t *u, const int *q) { PknMonInfo m; pkn_mon_info(u, t, &m); return !memcmp(m.stats, q, sizeof m.stats); }
+static void test_stats(void) {
+  static const PknGroup G[] = {PKN_G_E, PKN_G_PT, PKN_G_BW, PKN_G_XY, PKN_G_SM}; static const uint8_t EV[6] = {74, 190, 91, 23, 48, 84};
+  static const int CERTO[6] = {289, 278, 193, 171, 135, 171};
+  uint32_t iv = 24 | 12 << 5 | 30 << 10 | 5 << 15 | 16 << 20 | 23u << 25;
+  for (int k = 0; k < 5; k++) {
+    int g = k + 3, velho = g < 6, cv = g == 3 || g == 4 ? 0x13 : 0x15; PknTables t = {0}; uint8_t u[232] = {0}; uint16_t nac[2] = {0, 1};
+    t.group = G[k]; t.per_size = g == 3 ? 28 : g == 4 ? 44 : g == 7 ? 84 : 64; t.nper = 510; t.max_species = 493; t.personal = calloc(510, (size_t)t.per_size); t.lang = 2;
+    if (g == 3) { t.nper = 2; t.max_species = 1; t.national = nac; t.internal[1] = 1; t.raw_name = calloc(2, 11); }
+    uint8_t *p = t.personal + t.per_size; memcpy(p, "\x6C\x82\x5F\x66\x50\x55", 6); p[cv] = 5; /* 108 130 95 102 80 85, na curva lenta */
+    uint32_t xp = (uint32_t)pkn_level_exp(5, 78);
+    if (g == 3) { p32(u, 3); p16(u + 32, 1); p32(u + 36, xp); p16(u + 44, 33); p16(u + 50, 354); memcpy(u + 56, EV, 6); p32(u + 0x48, iv); }
+    else { p32(u + (velho ? 0 : 0x18), 3); p16(u + 8, 1); p32(u + 0x10, xp); p16(u + (velho ? 0x28 : 0x5A), 33); p16(u + (velho ? 0x2E : 0x60), 354); memcpy(u + (velho ? 0x18 : 0x1E), EV, 6); p32(u + (velho ? 0x38 : 0x74), iv); u[velho ? 0x41 : 0x1C] = 3; }
+    PknMonInfo m; pkn_mon_info(u, &t, &m);
+    CHECK(m.level == 78 && m.nature == 3 && !memcmp(m.stats, CERTO, sizeof CERTO) && m.moves[0] == 33 && !m.moves[1] && !m.moves[2] && m.moves[3] == 354);
+    if (g == 7) { u[0xDE] = 1 | 32; static const int Q[6] = {294, 278, 193, 192, 135, 171}; CHECK(stats_ok(&t, u, Q)); } /* treino especial nos PS e na velocidade, que é o último bit */
+    if (g > 3) { memcpy(t.personal + 292 * t.per_size, p, (size_t)t.per_size); p16(u + 8, 292); pkn_mon_info(u, &t, &m); CHECK(m.stats[0] == 1 && m.stats[1] == 278); }
+    if (g == 4) { /* a forma 2 do Deoxys está na linha 497; uma forma que não existe usa a da espécie */
+      t.personal[497 * 44 + 2] = 160; t.personal[386 * 44 + 2] = 50; p16(u + 8, 386); u[0x40] = 2 << 3; pkn_mon_info(u, &t, &m); int a = m.stats[2]; u[0x40] = 9 << 3; pkn_mon_info(u, &t, &m); CHECK(a > m.stats[2] + 100);
+      CHECK(pkn_personal(&t, 479, 5) == t.personal + 507 * 44 && pkn_personal(&t, 413, 1) == t.personal + 499 * 44 && pkn_personal(&t, 487, 1) == t.personal + 501 * 44 && pkn_personal(&t, 201, 3) == t.personal + 201 * 44);
+    }
+    free(t.personal); free(t.raw_name);
+  }
+  /* Game Boy, nível 100: o Mewtwo no máximo (415 318 278 358 406) e no mínimo */
+  for (int g = 1; g < 3; g++) {
+    int g1 = g == 1; PknTables t = {0}; uint8_t u[56] = {0}; uint16_t nac[2] = {0, 1};
+    t.group = g1 ? PKN_G_RB : PKN_G_C; t.per_size = g1 ? 28 : 32; t.nper = 2; t.max_species = 1; t.personal = calloc(2, 32); t.national = nac; t.internal[1] = 1; t.raw_name = calloc(2, 11);
+    memcpy(t.personal + t.per_size, g1 ? "\x01\x6A\x6E\x5A\x82\x9A" : "\x01\x6A\x6E\x5A\x82\x9A\x5A", g1 ? 6 : 7);
+    u[0] = u[1] = 1; u[g1 ? 4 : 32] = 100; u[g1 ? 9 : 3] = 94; u[g1 ? 12 : 6] = 165;
+    static const int MIN[2][6] = {{322, 225, 185, 265, 313, 313}, {322, 225, 185, 265, 313, 185}}, MAX[2][6] = {{415, 318, 278, 358, 406, 406}, {415, 318, 278, 358, 406, 278}};
+    PknMonInfo m; pkn_mon_info(u, &t, &m); CHECK(!memcmp(m.stats, MIN[g - 1], sizeof m.stats) && m.moves[0] == 94 && !m.moves[1] && m.moves[3] == 165);
+    memset(u + (g1 ? 18 : 12), 0xFF, 12); pkn_mon_info(u, &t, &m); CHECK(!memcmp(m.stats, MAX[g - 1], sizeof m.stats));
+    free(t.personal); free(t.raw_name);
+  }
 }
 
 static void abre_par(PknSide *a, PknSide *b, int i, int j) { CHECK(pkn_side_open(a, P("ds.sav"), &TB[i]) == PKN_SV_OK); CHECK(pkn_side_open(b, P("3ds.sav"), &TB[j]) == PKN_SV_OK); }
@@ -881,7 +919,7 @@ int main(int argc, char **argv) {
   }
   snprintf(T, sizeof T, "%s", argc > 1 ? argv[1] : "build/tmp/launcher-pkm");
   if (pkn_mkdir_p(T)) { printf("não consegui criar %s\n", T); return 2; }
-  test_cripto(); test_compressao(); test_roms(); test_vista();
+  test_cripto(); test_compressao(); test_roms(); test_vista(); test_stats();
   for (int i = 6; i < 11; i++) vista_velha(i);
   for (int i = 11; i < NJ; i++) vista_gb(i);
   for (int i = 0; i < 2; i++) for (int j = 2; j < 6; j++) test_transferir(i, j);

@@ -363,6 +363,17 @@ const PknMonInfo *Transfer::info(int k, int pos, int *from_side) const {
 const char *Transfer::text(int k, int kind, int i) const { return side[k].rom && side[k].rom->ok ? pkn_view_text(&side[k].rom->view, kind, i) : ""; }
 const char *Transfer::species(int k, const PknMonInfo &m) const { return m.egg ? T("Ovo", "Egg") : text(k, PKN_TXT_SPECIES, m.species); }
 
+const char *Transfer::stat(int i, bool gen1) {
+  switch (i) {
+    case 0: return "HP";
+    case 1: return T("Ataque", "Attack");
+    case 2: return T("Defesa", "Defense");
+    case 3: return T("Velocidade", "Speed");
+    case 4: return gen1 ? T("Especial", "Special") : T("Atq. Esp.", "Sp. Atk");
+    default: return T("Def. Esp.", "Sp. Def");
+  }
+}
+
 std::vector<std::string> Transfer::changes(int pos) const {
   std::vector<std::string> v;
   PknMonInfo a, b;
@@ -377,6 +388,14 @@ std::vector<std::string> Transfer::changes(int pos) const {
     v.push_back(std::string(T("Ganha a natureza ", "Gets the ")) + text(TO, PKN_TXT_NATURE, b.nature) + T(", que sai da experiência dele, e a habilidade ", " nature, which comes from its experience, and the ") + text(TO, PKN_TXT_ABILITY, b.ability) + T(".", " Ability."));
     v.push_back(T("O potencial é refeito, com três valores no máximo (cinco no Mew e no Celebi). O esforço volta a zero, e a experiência, ao começo do nível.", "Its potential is redone, with three values at the maximum (five for Mew and Celebi). Effort goes back to zero, and experience to the start of the level."));
   } else if (a.ability != b.ability) v.push_back(std::string(T("A habilidade passa a ser ", "The ability becomes ")) + text(TO, PKN_TXT_ABILITY, b.ability) + ".");
+  std::string st;
+  for (int i : {0, 1, 2, 4, 5, 3}) {
+    if (a.egg || a.stats[i] == b.stats[i] || (gt == 1 && i == 5)) continue;
+    char l[80];
+    snprintf(l, sizeof l, T("%s%s de %d para %d", "%s%s from %d to %d"), st.empty() ? "" : ", ", stat(i, gt == 1), a.stats[i], b.stats[i]);
+    st += l;
+  }
+  if (!st.empty()) v.push_back(T("Os stats mudam: ", "Its stats change: ") + st + ".");
   if (a.form != b.form) v.push_back(T("Volta à forma normal, porque o item não vai junto.", "Returns to its normal form, because the item doesn't go along."));
   return v;
 }

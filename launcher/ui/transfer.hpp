@@ -73,6 +73,7 @@ class Transfer {
   std::vector<std::string> items_kept() const;      // os que vão junto
   const char *text(int k, int kind, int i) const;   // nome na ROM deste lado
   const char *species(int k, const PknMonInfo &m) const;
+  static const char *stat(int i, bool gen1 = false);  // o nome de PknMonInfo::stats[i]
 
   enum class Phase { Idle, Running, Done, Failed };
   Phase phase = Phase::Idle;

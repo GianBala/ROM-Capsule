@@ -48,6 +48,7 @@ static void texto(const uint8_t *p, int max, int gen, char *out, size_t n) { /* 
 /* ---- ROM: cada tabela é achada pelo começo dela, então a versão do jogo não importa */
 static const uint8_t *acha(const PknBuf *c, const uint8_t *p, size_t n, size_t precisa) { return pkn_find(c->d, c->n, p, n, precisa); }
 static const uint8_t ORDEM[] = {112, 115, 32, 35, 21, 100, 34, 80}, BASE1[] = {1, 45, 49, 49, 45, 65, 22, 3, 45, 64}, MEW1[] = {151, 100, 100, 100, 100, 100, 24, 24, 45, 64},
+                     GOLPES[] = {0x8F, 0x8E, 0x94, 0x8D, 0x83, 0x50, 0x8A, 0x80, 0x91, 0x80, 0x93, 0x84, 0x7F}, /* POUND, KARATE */
                      NOMES1[] = {0x91, 0x87, 0x98, 0x83, 0x8E, 0x8D, 0x50, 0x50, 0x50, 0x50}, CORES1[] = {0x10, 0x16, 0x16, 0x16, 0x12, 0x12, 0x12, 0x13, 0x13, 0x13},
                      BASE2[] = {1, 45, 49, 49, 45, 65, 65, 22, 3, 45, 64}, NOMES2[] = {0x81, 0x94, 0x8B, 0x81, 0x80, 0x92, 0x80, 0x94, 0x91, 0x50}, CORES2[] = {0xEC, 0x2F, 0x5F, 0x19, 0x94, 0x2F, 0x5F, 0x19},
                      ITENS2[] = {0x8C, 0x80, 0x92, 0x93, 0x84, 0x91, 0x7F, 0x81, 0x80, 0x8B, 0x8B, 0x50}, TROCA2[] = {0x19, 0x92, 0x2D, 0x53};
@@ -232,15 +233,23 @@ int pkn_gb_open(int gen, const uint8_t *v, uint8_t *u) {
 }
 int pkn_gb_is_mail(int item) { return item == 158 || (item >= 181 && item <= 189); }
 static int mesmo_nome(const uint8_t *a, const uint8_t *b) { for (int i = 0; i < 11; i++) { if (a[i] != b[i]) return 0; if (a[i] == 0x50) return 1; } return 1; }
+static int raiz(unsigned v) { int r = 0; while (r < 255 && (unsigned)(r * r) < v) r++; return r; }
+/* o potencial dos PS sai do último bit dos outros quatro */
+static int potencial(int dv, int i) { return i ? dv >> (16 - 4 * i) & 15 : (dv >> 12 & 1) << 3 | (dv >> 8 & 1) << 2 | (dv >> 4 & 1) << 1 | (dv & 1); }
 void pkn_gb_info(const uint8_t *u, const PknTables *t, PknMonInfo *o) {
   int gen = pkn_group_gen(t->group), g1 = gen == 1, dv = (int)b16(u + (g1 ? A_DV : B_DV)), a = dv >> 12;
   o->species = t->national[u[1]]; o->lang = t->lang; o->gender = 2; o->nature = o->ability = -1;
   o->level = u[g1 ? A_LV : B_LV]; o->nicknamed = !mesmo_nome(u + (g1 ? A_NOME : B_NOME), t->raw_name[u[1]]);
   texto(u + (g1 ? A_OT : B_OT), 11, gen, o->ot, sizeof o->ot);
   texto(u + (g1 ? A_NOME : B_NOME), 11, gen, o->name, sizeof o->name);
+  const uint8_t *p = pkn_personal(t, o->species, 0);
+  for (int i = 0; i < 4; i++) o->moves[i] = u[(g1 ? A_GOLPE : B_GOLPE) + i];
+  for (int i = 0; p && i < 6; i++) { /* o potencial e o esforço dos dois especiais são os mesmos; na geração 1 a base também */
+    int k = i > 4 ? 4 : i, v = ((p[1 + (g1 ? k : i)] + potencial(dv, k)) * 2 + raiz(b16(u + (g1 ? A_EV : B_EV) + 2 * k)) / 4) * o->level / 100;
+    o->stats[i] = v + (i ? 5 : o->level + 10);
+  }
   if (g1) return;
   o->item = u[B_ITEM]; o->egg = u[0] == NOVA; o->shiny = (dv & 0xFFF) == 0xAAA && a & 2;
-  const uint8_t *p = pkn_personal(t, o->species, 0);
   if (p) o->gender = p[13] == 255 ? 2 : p[13] == 254 ? 1 : a <= p[13] >> 4 && p[13]; /* sai do ataque, não de um número à parte */
   if (o->species == 201) o->form = ((dv >> 13 & 3) << 6 | (dv >> 9 & 3) << 4 | (dv >> 5 & 3) << 2 | (dv >> 1 & 3)) / 10;
 }
@@ -263,7 +272,6 @@ int pkn_convert_1_to_2(const uint8_t *u, const PknTables *src, const PknTables *
   batiza(o + B_NOME, dst, sp, ev);
   return 0;
 }
-static int raiz(unsigned v) { int r = 0; while (r < 255 && (unsigned)(r * r) < v) r++; return r; }
 int pkn_convert_2_to_1(const uint8_t *u, const PknTables *src, const PknTables *dst, uint8_t *o) {
   int sp = u[B_SP], ev = evolui(sp); const uint8_t *p;
   if (!pkn_personal(src, sp, 0) || !pkn_personal(dst, sp, 0) || !(p = pkn_personal(dst, ev, 0))) return -1;
@@ -273,7 +281,7 @@ int pkn_convert_2_to_1(const uint8_t *u, const PknTables *src, const PknTables *
   o[A_CAP] = u[B_ITEM]; /* o item fica escondido no byte da captura, e volta a aparecer se ele voltar */
   memcpy(o + A_GOLPE, u + B_GOLPE, 21);
   memcpy(o + A_PP, u + B_PP, 4);
-  unsigned dv = b16(u + B_DV), hp = (dv >> 12 & 1) << 3 | (dv >> 8 & 1) << 2 | (dv >> 4 & 1) << 1 | (dv & 1);
+  unsigned hp = (unsigned)potencial((int)b16(u + B_DV), 0);
   hp = ((p[1] + hp) * 2 + (unsigned)raiz(b16(u + B_EV)) / 4) * u[B_LV] / 100 + u[B_LV] + 10;
   o[A_HP] = (uint8_t)(hp >> 8); o[A_HP + 1] = (uint8_t)hp; /* na caixa da geração 2 a vida não é guardada: ele sai dela com a vida cheia */
   memcpy(o + A_OT, u + B_OT, 22);
@@ -412,6 +420,18 @@ static size_t solta2(const uint8_t *d, size_t n, uint8_t *o, size_t max) { /* a 
   return k;
 }
 
+static int nomes(const PknBuf *c, const uint8_t *sig, size_t nsig, int n, int gen, PknView *v, int kind) { /* uma lista do 1 em diante: cada nome do seu tamanho, com o 0x50 no fim */
+  const uint8_t *p = acha(c, sig, nsig, (size_t)n);
+  if (!p || !(v->txt[kind] = calloc((size_t)n, PKN_TXT_MAX))) return -1;
+  v->ntxt[kind] = n;
+  for (int i = 1; i < n; i++) {
+    const uint8_t *e = memchr(p, 0x50, (size_t)(c->d + c->n - p));
+    if (!e || e - p > 20) return -1;
+    texto(p, 20, gen, v->txt[kind][i], PKN_TXT_MAX);
+    p = e + 1;
+  }
+  return 0;
+}
 int pkn_gb_view_load(PknRom *r, const PknTables *t, PknView *v) { /* a ROM inteira fica na memória (1 ou 2 MiB); gb[] = onde começam as tabelas dela */
   PknBuf c; const uint8_t *p; int g1 = pkn_group_gen(t->group) == 1;
   if (pkn_rom_code(r, &c)) return -1;
@@ -419,6 +439,7 @@ int pkn_gb_view_load(PknRom *r, const PknTables *t, PknView *v) { /* a ROM intei
   if (!(v->txt[PKN_TXT_SPECIES] = calloc((size_t)t->max_species + 1, PKN_TXT_MAX))) return -1;
   v->ntxt[PKN_TXT_SPECIES] = t->max_species + 1;
   for (int i = 1; i <= t->max_species; i++) { texto(t->raw_name[t->internal[i]], 10, g1 ? 1 : 2, v->txt[PKN_TXT_SPECIES][i], PKN_TXT_MAX); v->internal[i] = t->internal[i]; }
+  if (nomes(&c, GOLPES, sizeof GOLPES, t->nmoves, g1 ? 1 : 2, v, PKN_TXT_MOVE)) return -1;
   if (g1) {
     if (!(p = acha(&c, CORES1, sizeof CORES1, 152 + 8 * 40))) return -1; /* o número da paleta de cada espécie e, em seguida, as paletas do Super Game Boy */
     v->gb[1] = (uint32_t)(p - c.d);
@@ -441,15 +462,7 @@ int pkn_gb_view_load(PknRom *r, const PknTables *t, PknView *v) { /* a ROM intei
     v->gb[3] = (uint32_t)p[8] * 0x4000 + r16(p + 5) - 0x4000;
   }
   for (int i = 1; i <= 251; i++) v->form_count[i] = t->personal[32 * i + 17] & 15; /* o lado do desenho, em azulejos */
-  if (!(p = acha(&c, ITENS2, sizeof ITENS2, 256)) || !(v->txt[PKN_TXT_ITEM] = calloc(256, PKN_TXT_MAX))) return -1;
-  v->ntxt[PKN_TXT_ITEM] = 256;
-  for (int i = 1; i < 256; i++) { /* cada nome do seu tamanho, com o 0x50 no fim */
-    const uint8_t *e = memchr(p, 0x50, (size_t)(c.d + c.n - p));
-    if (!e || e - p > 20) return -1;
-    texto(p, 20, 2, v->txt[PKN_TXT_ITEM][i], PKN_TXT_MAX);
-    p = e + 1;
-  }
-  return 0;
+  return nomes(&c, ITENS2, sizeof ITENS2, 256, 2, v, PKN_TXT_ITEM);
 }
 static int banco2(const PknView *v, int b) { return v->group == PKN_G_C ? b + 0x36 : b == 0x13 ? 0x1F : b == 0x14 ? 0x20 : b == 0x1F ? 0x2E : b; } /* o número gravado na tabela não é o de verdade */
 int pkn_gb_view_icon(const PknView *v, const PknMonInfo *m, uint8_t *rgba, int *w, int *h) {

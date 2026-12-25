@@ -4,7 +4,7 @@
 #include "pkmconv.h"
 #include "pkmrom.h"
 
-enum { PKN_TXT_SPECIES = 0, PKN_TXT_ITEM, PKN_TXT_ABILITY, PKN_TXT_NATURE, PKN_TXTS };
+enum { PKN_TXT_SPECIES = 0, PKN_TXT_ITEM, PKN_TXT_ABILITY, PKN_TXT_NATURE, PKN_TXT_MOVE, PKN_TXTS };
 #define PKN_TXT_MAX 48
 typedef struct {
   PknGroup group;

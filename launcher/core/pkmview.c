@@ -15,11 +15,11 @@ static uint32_t r32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uin
 
 /* onde estão os ícones e os textos: o pacote dos ícones, o dos textos e o arquivo de cada lista */
 static const struct { const char *icons, *text; int idx[PKN_TXTS]; } CFG[] = {
-  [PKN_G_DP] = {"poketool/icongra/poke_icon.narc", "msgdata/msg.narc", {362, 344, 552, 190}}, [PKN_G_PT] = {"poketool/icongra/pl_poke_icon.narc", "msgdata/pl_msg.narc", {412, 392, 610, 202}},
-  [PKN_G_HGSS] = {"a/0/2/0", "a/0/2/7", {237, 222, 720, 34}},
-  [PKN_G_BW] = {"a/0/0/7", "a/0/0/2", {70, 54, 182, 24}},   [PKN_G_B2W2] = {"a/0/0/7", "a/0/0/2", {90, 64, 374, 27}},
-  [PKN_G_XY] = {"a/0/9/3", "a/0/7/4", {80, 98, 34, 47}},    [PKN_G_ORAS] = {"a/0/9/1", "a/0/7/3", {98, 116, 37, 51}},
-  [PKN_G_SM] = {"a/0/6/2", "a/0/3/2", {55, 36, 96, 87}},    [PKN_G_USUM] = {"a/0/6/2", "a/0/3/2", {60, 40, 101, 92}}};
+  [PKN_G_DP] = {"poketool/icongra/poke_icon.narc", "msgdata/msg.narc", {362, 344, 552, 190, 588}}, [PKN_G_PT] = {"poketool/icongra/pl_poke_icon.narc", "msgdata/pl_msg.narc", {412, 392, 610, 202, 647}},
+  [PKN_G_HGSS] = {"a/0/2/0", "a/0/2/7", {237, 222, 720, 34, 750}},
+  [PKN_G_BW] = {"a/0/0/7", "a/0/0/2", {70, 54, 182, 24, 203}},   [PKN_G_B2W2] = {"a/0/0/7", "a/0/0/2", {90, 64, 374, 27, 403}},
+  [PKN_G_XY] = {"a/0/9/3", "a/0/7/4", {80, 98, 34, 47, 14}},    [PKN_G_ORAS] = {"a/0/9/1", "a/0/7/3", {98, 116, 37, 51, 15}},
+  [PKN_G_SM] = {"a/0/6/2", "a/0/3/2", {55, 36, 96, 87, 113}},    [PKN_G_USUM] = {"a/0/6/2", "a/0/3/2", {60, 40, 101, 92, 118}}};
 
 static int texto(PknView *v, const PknPack *p, int kind, int idx) { /* um arquivo de texto: cada linha tem a sua chave */
   PknBuf b = {0}; int ret = -1;
@@ -128,12 +128,14 @@ static const uint8_t *acha3(const PknBuf *c, const char *a, const char *b, size_
 static int lista3(PknView *v, int kind, int n) { v->ntxt[kind] = n; return (v->txt[kind] = calloc((size_t)n, PKN_TXT_MAX)) ? 0 : -1; }
 static int carrega3(PknView *v, const PknTables *t, const PknBuf *c) {
   const uint8_t *p, *fim = c->d + c->n; int jp = t->lang == 1;
-  if (lista3(v, PKN_TXT_SPECIES, 387) || lista3(v, PKN_TXT_ITEM, 377) || lista3(v, PKN_TXT_ABILITY, 78) || lista3(v, PKN_TXT_NATURE, 25)) return -1;
+  if (lista3(v, PKN_TXT_SPECIES, 387) || lista3(v, PKN_TXT_ITEM, 377) || lista3(v, PKN_TXT_ABILITY, 78) || lista3(v, PKN_TXT_NATURE, 25) || lista3(v, PKN_TXT_MOVE, 355)) return -1;
   for (int s = 1; s <= 386; s++) pkn_text3(t->raw_name[t->internal[s]], 11, jp, v->txt[PKN_TXT_SPECIES][s], PKN_TXT_MAX);
   if (!(p = acha3(c, "MASTER BALL", "ULTRA BALL", 44, 377))) return -1;
   for (int i = 1; i < 377; i++) pkn_text3(p + 44 * i, 14, jp, v->txt[PKN_TXT_ITEM][i], PKN_TXT_MAX);
   if (!(p = acha3(c, "STENCH", "DRIZZLE", 13, 78))) return -1;
   for (int i = 1; i < 78; i++) pkn_text3(p + 13 * i, 13, jp, v->txt[PKN_TXT_ABILITY][i], PKN_TXT_MAX);
+  if (!(p = acha3(c, "POUND", "KARATE CHOP", 13, 355))) return -1;
+  for (int i = 1; i < 355; i++) pkn_text3(p + 13 * i, 13, jp, v->txt[PKN_TXT_MOVE][i], PKN_TXT_MAX);
   if (!(p = acha3(c, "HARDY", "LONELY", 6, 2))) return -1; /* as naturezas vêm em seguida, cada uma do seu tamanho */
   p += 6;
   for (int i = 0; i < 25; i++) {

@@ -563,6 +563,11 @@ const uint8_t *pkn_personal(const PknTables *t, int sp, int f) {
   if (sp < 1 || sp > t->max_species) return NULL;
   if (t->national && t->per_size == 28 && pkn_group_gen(t->group) == 3) return t->personal + t->internal[sp] * t->per_size; /* na geração 3 as linhas seguem o número interno */
   if (sp >= t->nper) return NULL;
+  if (f && pkn_group_gen(t->group) == 4) { /* as linhas das formas vêm depois das espécies e de duas dos ovos, sem nada na espécie que aponte para elas */
+    static const struct { int sp, n, linha; } F[] = {{386, 3, 496}, {413, 2, 499}, {487, 1, 501}, {492, 1, 502}, {479, 5, 503}};
+    for (size_t i = 0; i < sizeof F / sizeof *F; i++) if (F[i].sp == sp && f <= F[i].n && F[i].linha + f - 1 < t->nper) return t->personal + (F[i].linha + f - 1) * t->per_size;
+    return t->personal + sp * t->per_size;
+  }
   const uint8_t *p = t->personal + sp * t->per_size;
   if (t->per_size < 0x22) return p; /* gerações 1 e 2: sem formas */
   int i = r16(p + 0x1C);

@@ -88,6 +88,8 @@ int pkn_tables_gen3(PknRom *r, PknTables *t) {
   for (int s = 1; s <= 386; s++) if (!t->internal[s]) goto fim;
   if (!(p = pkn_find(c.d, c.n, PER, sizeof PER, 28 * 411)) || p - c.d < 28 || !(t->personal = malloc(412 * 28))) goto fim;
   memcpy(t->personal, p - 28, 412 * 28);
+  static const uint8_t DEOXYS[4][6] = {{50, 150, 50, 150, 150, 50}, {50, 180, 20, 150, 180, 20}, {50, 70, 160, 90, 70, 160}, {50, 95, 90, 180, 95, 90}};
+  memcpy(t->personal + 28 * t->internal[386], DEOXYS[t->deoxys_form], 6); /* a tabela tem sempre a forma normal: a do jogo está à parte, no código */
   if (!(q = pkn_find(c.d, c.n, NOME, sizeof NOME, 11 * 411)) || q - c.d < 11 || !(t->raw_name = malloc(412 * 11))) goto fim;
   memcpy(t->raw_name, q - 11, 412 * 11);
   ret = 0;

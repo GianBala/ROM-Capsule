@@ -97,6 +97,7 @@ class View {
   void tr_side(int k, float x, float y, float w, float h);
   void tr_slot(int k, int pos, ImVec2 a, ImVec2 b);
   void tr_tip(int fs, const PknMonInfo &m, const char *why, ImVec2 a, ImVec2 b);  // o quadro que aparece com o mouse parado num Pokémon; why: por que ele não pode ir
+  void egg_icon(ImDrawList *dl, int k, const PknMonInfo &m, ImVec2 center);         // o ícone pequeno da espécie que está no ovo
   void item_icon(ImDrawList *dl, int k, int item, ImVec2 center, float side);     // o desenho do item na ROM, ou uma mochila onde o jogo não tem nenhum
   void tr_middle(float x, float y, float w, float h);
   void tr_modal();

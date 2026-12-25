@@ -91,6 +91,23 @@ void View::sprite(ImDrawList *dl, int k, const PknMonInfo &m, ImVec2 c, float bw
   put(id, (float)w * mult, (float)h * mult);
 }
 
+void View::egg_icon(ImDrawList *dl, int k, const PknMonInfo &m, ImVec2 c) {
+  const TrSide &s = tr.side[k];
+  if (!s.rom || !s.rom->ok) return;
+  PknMonInfo n = m;
+  n.egg = 0;
+  float dens = std::max(1.0f, ImGui::GetIO().DisplayFramebufferScale.x);
+  char key[96];
+  snprintf(key, sizeof key, "pkm:%d:%d:%d:%d:%d:%d", s.gi, n.species, n.form, n.gender == 1, 0, n.shiny && pkn_group_gen(s.rom->view.group) == 2);
+  int w = 0, h = 0;
+  ImTextureID id = tex.pixels(key, &w, &h, [&](uint8_t *rgba, int *iw, int *ih) { return pkn_view_icon(&s.rom->view, &n, rgba, iw, ih) == 0; });
+  if (!id) return;
+  float z = s.slots < PKN_BOX_SLOTS ? 0.5f : std::max(1.0f, floorf(S(1) * dens));  // o Game Boy só tem o desenho de 56 x 56: vai pela metade
+  float iw = (float)w * z, ih = (float)h * z;
+  ImVec2 a(floorf(c.x * dens - iw * 0.5f) / dens, floorf(c.y * dens - ih * 0.5f) / dens);
+  dl->AddImage(ImTextureRef(id), a, ImVec2(a.x + iw / dens, a.y + ih / dens));
+}
+
 void View::item_icon(ImDrawList *dl, int k, int item, ImVec2 c, float side) {
   const TrSide &s = tr.side[k];
   if (!s.rom || !s.rom->ok || item < 1) return;
@@ -154,6 +171,7 @@ void View::tr_tip(int fs, const PknMonInfo &m, const char *why, ImVec2 a, ImVec2
     dl->AddRect(p, q, t.line_strong, S(10), 0, S(1));
     float x = p.x + pad, y = p.y + pad;
     text_draw(dl, g_bold, 16, ImVec2(x, y), t.fg, sp.c_str());
+    if (m.egg) egg_icon(dl, fs, m, ImVec2(x + text_w(g_bold, 16, sp.c_str()) + S(20), y + line_h(16) * 0.5f - S(4)));
     if (!ap.empty()) text_at(dl, g_font, 13, x + text_w(g_bold, 16, sp.c_str()) + S(8), y + line_h(16) * 0.5f, t.muted, ap.c_str());
     y += line_h(16);
     nivel(dl, m, x, y + lh * 0.5f);
@@ -394,8 +412,7 @@ void View::tr_middle(float x, float y, float w, float h) {
     float box = S(96);
     sprite(dl, fs, *m, ImVec2(o.x + box * 0.5f, o.y + box * 0.5f - S(2)), box, box, 1, true);
     float nx = o.x + box + S(8), nw = W - box - S(8);
-    std::string nome = tr.species(fs, *m);
-    const char *sp = nome.c_str();
+    const char *sp = tr.species(fs, *m);
     int bola = m->egg ? 0 : m->ball;  // só o ícone, ao lado do nome; o nome da bola aparece com o mouse parado nele
     if (bola) nw -= S(28);
     float px = 18;
@@ -405,6 +422,16 @@ void View::tr_middle(float x, float y, float w, float h) {
       ImVec2 c(nx + std::min(nw, text_w(g_bold, px, sp)) + S(16), o.y + box * 0.5f - S(14));
       item_icon(dl, fs, bola, c, S(24));
       if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ImVec2(c.x - S(12), c.y - S(12)), ImVec2(c.x + S(12), c.y + S(12)))) ImGui::SetTooltip("%s", tr.text(fs, PKN_TXT_ITEM, bola));
+    }
+    if (m->egg) {  // quem está no ovo: o ícone, e o nome com o mouse parado nele
+      ImVec2 c(nx + text_w(g_bold, px, sp) + S(20), o.y + box * 0.5f - S(19));
+      egg_icon(dl, fs, *m, c);
+      const char *de = tr.text(fs, PKN_TXT_SPECIES, m->species);
+      ImGui::SetCursorScreenPos(ImVec2(c.x - S(16), c.y - S(16)));
+      ImGui::Dummy(ImVec2(S(32), S(32)));
+      track("ovo:especie");
+      if (*de && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", de);
+      ImGui::SetCursorScreenPos(o);
     }
     nivel(dl, *m, nx, o.y + box * 0.5f + S(10));
     ImGui::Dummy(ImVec2(W, box));

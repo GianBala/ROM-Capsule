@@ -21,7 +21,7 @@ static void new_tag(void) { static int k; snprintf(g_tag, sizeof g_tag, "teste-%
 static void test_air(void) {
   new_tag();
   Air *a[5];
-  for (int i = 0; i < 5; i++) { char nm[8]; snprintf(nm, sizeof nm, "J%d", i); a[i] = air_open("t6", g_tag, nm, i + 1); CHECK(a[i], "abre %d", i); }
+  for (int i = 0; i < 5; i++) { char nm[16]; snprintf(nm, sizeof nm, "J%d", i); a[i] = air_open("t6", g_tag, nm, i + 1); CHECK(a[i], "abre %d", i); }
   for (int i = 0; i < 4; i++) CHECK(air_seat(a[i]) == i, "lugar de %d: %d", i, air_seat(a[i]));
   CHECK(air_seat(a[4]) == -1, "a quinta janela não tem lugar");
   Air *other = air_open("t7", g_tag, "outra", 1);
@@ -781,10 +781,11 @@ static void test_frd(void) {
   con_free(&c[0]);
 }
 
-/* ---------- a internet, que não existe: o jogo espera o evento antes de ler o resultado ---------- */
+/* ---------- sem ponto de encontro não há internet: o jogo espera o evento antes de ler o resultado ---------- */
 static void test_ac(void) {
   new_tag();
   Con c = con_new("ac/1", true);
+  c.n->ident.set = false; /* com a identidade, há ligação: server_test */
   KObj *s, *ev = kobj_new(c.n, KT_EVENT);
   if (service_connect(c.n, "ac:u", &s)) { printf("sem ac:u\n"); exit(2); }
   uint32_t h = kobj_handle(c.n, ev);

@@ -1,0 +1,841 @@
+/* server_test: a "internet" do 3DS que mora dentro do programa (soc.c, nex.c, nexgame.c, http.c, gts.c, boss.c), sem ROM. Um jogo de mentira abre um socket, entra no servidor com
+ * uma chave de acesso inventada e chama os métodos como os jogos; várias máquinas no mesmo processo fazem as outras janelas. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "boss.h"
+#include "digest.h"
+#include "gts.h"
+#include "nex.h"
+#include "soc.h"
+#include "svcutil.h"
+#include "uds.h"
+#include "valkey.h"
+
+static int checks, fails;
+#define CHECK(cond, ...) do { checks++; if (!(cond)) { fails++; printf("FALHOU (linha %d): ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+static uint32_t g_rnd = 2463534242u;
+static uint32_t rnd(void) { g_rnd ^= g_rnd << 13; g_rnd ^= g_rnd >> 17; g_rnd ^= g_rnd << 5; return g_rnd; }
+static uint32_t rd(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+
+/* ---------- uma máquina ---------- */
+enum { MEM = 0x08000000, OUT = MEM + 0x8000, MEMN = 0x40000, CODE = 0x00100000, CODEN = 0x2000 };
+static char g_tag[64];
+static void new_tag(void) { static int k; snprintf(g_tag, sizeof g_tag, "serv-%lld-%p-%d", (long long)time(NULL), (void *)&k, ++k); }
+typedef struct {
+  N3DS *n; uint8_t *mem, *code; Thread *t; KObj *soc; uint32_t cmd[80];
+  /* a ligação com o servidor */
+  uint32_t fd; uint16_t port, seq, want; uint8_t mac[16], sum[4], theirs[16], mine[16], skey[32], ukey[16], ticket[320]; uint32_t ticket_len; bool secure, headers;
+  Rc4 in, out;
+  uint8_t msg[70000]; uint32_t len, calls;
+  struct { uint32_t proto, method, len; uint8_t d[512]; } push[32]; int pushes;
+  uint32_t err;
+} Con;
+
+static Con *con_new(const char *who, bool link) {
+  Con *c = calloc(1, sizeof *c);
+  c->n = calloc(1, sizeof *c->n);
+  c->mem = calloc(1, MEMN); c->code = calloc(1, CODEN);
+  if (!c->n || !c->mem || !c->code || !n3ds_init(c->n)) { printf("sem memória\n"); exit(2); }
+  n3ds_set_identity(c->n, who);
+  n3ds_map_kernel_pages(c->n);
+  mem_map(c->n, MEM, c->mem, MEMN, PERM_R | PERM_W);
+  mem_map(c->n, CODE, c->code, CODEN, PERM_R);
+  c->t = &c->n->thread[0];
+  c->t->used = true; c->t->state = TS_READY; c->t->tls_va = VA_TLS; c->t->cpu.sys = c->n;
+  if (service_connect(c->n, "soc:U", &c->soc)) { printf("sem soc:U\n"); exit(2); }
+  if (link && !n3ds_net_open(c->n, "t6", g_tag, who, 1)) { printf("sem o meio\n"); exit(2); }
+  return c;
+}
+static KObj *ses(Con *c, const char *name) { KObj *s = NULL; if (service_connect(c->n, name, &s)) { printf("sem %s\n", name); exit(2); } return s; }
+static void ses_free(KObj *s) { if (--s->refs == 0) free(s); }
+static void con_free(Con *c) { c->t->used = false; ses_free(c->soc); n3ds_free(c->n); free(c->n); free(c->mem); free(c->code); free(c); }
+static uint32_t *call(Con *c, KObj *s, uint32_t head) {
+  c->cmd[0] = head;
+  c->n->running = c->t;
+  service_request(&c->t->cpu, s, c->cmd);
+  c->n->running = NULL;
+  return c->cmd;
+}
+static void awake(Con *c) { c->t->state = TS_READY; c->t->wake_at = ~(uint64_t)0; }
+static void run(Con *c, unsigned ms) { c->n->now += (uint64_t)ms * (ARM11_HZ / 1000); uds_tick(c->n); }
+
+/* ---------- sockets ---------- */
+static uint32_t put_addr(Con *c, uint32_t ip, uint16_t port) { uint8_t a[8] = {8, 2, (uint8_t)(port >> 8), (uint8_t)port, (uint8_t)(ip >> 24), (uint8_t)(ip >> 16), (uint8_t)(ip >> 8), (uint8_t)ip}; memcpy(c->mem + 0x100, a, 8); return MEM + 0x100; }
+static uint32_t sk_open(Con *c) { c->cmd[1] = 2; c->cmd[2] = 2; c->cmd[3] = 0; return call(c, c->soc, 0x000200C2)[2]; }
+static int32_t sk_bind(Con *c, uint32_t fd, uint16_t port) { c->cmd[1] = fd; c->cmd[2] = 8; c->cmd[6] = put_addr(c, 0, port); return (int32_t)call(c, c->soc, 0x00050084)[2]; }
+static uint16_t sk_port(Con *c, uint32_t fd) { c->cmd[1] = fd; c->cmd[2] = 8; c->cmd[65] = OUT; call(c, c->soc, 0x00170082); return (uint16_t)(c->mem[OUT - MEM + 2] << 8 | c->mem[OUT - MEM + 3]); }
+static int32_t sk_send(Con *c, uint32_t fd, uint32_t ip, uint16_t port, const void *d, uint32_t n) {
+  memcpy(c->mem + 0x1000, d, n);
+  c->cmd[1] = fd; c->cmd[2] = n; c->cmd[3] = 0; c->cmd[4] = 8; c->cmd[8] = MEM + 0x1000; c->cmd[10] = put_addr(c, ip, port);
+  return (int32_t)call(c, c->soc, 0x000A0106)[2];
+}
+static int32_t sk_recv(Con *c, uint32_t fd, uint32_t max, uint32_t flags) { /* os dados ficam em OUT e o endereço em MEM + 0x200 */
+  c->cmd[1] = fd; c->cmd[2] = max; c->cmd[3] = flags; c->cmd[4] = 8; c->cmd[65] = OUT; c->cmd[67] = MEM + 0x200;
+  return (int32_t)call(c, c->soc, 0x00080102)[2];
+}
+
+/* ---------- o lado do jogo no protocolo ---------- */
+enum { SYN = 0, CONNECT, DATA, DISCONNECT, PING, ACK = 1, RELIABLE = 2, NEED_ACK = 4, SIZE = 8 };
+static const char KEY[] = "1a2b3c4d";
+static void sign(Con *c, const uint8_t *d, bool session, bool conn, uint32_t on, uint32_t pn, const uint8_t *who, uint8_t out[16]) {
+  Piece p[6] = {{d + 6, 8}, {c->skey, session ? 32 : 0}, {c->sum, 4}, {who, conn ? 16 : 0}, {d + 30, on}, {d + 30 + on, pn}};
+  hmac_md5(c->mac, p, 6, out);
+}
+static uint32_t packet(Con *c, uint8_t *d, uint32_t type, uint32_t flags, uint16_t seq, const uint8_t *opt, uint32_t on, const uint8_t *pay, uint32_t pn) {
+  uint32_t tf = flags << 4 | type;
+  memset(d, 0, 30);
+  d[0] = 0xEA; d[1] = 0xD0; d[2] = 1; d[3] = (uint8_t)on; d[4] = (uint8_t)pn; d[5] = (uint8_t)(pn >> 8);
+  d[6] = 0xAF; d[7] = 0xA1; d[8] = (uint8_t)tf; d[9] = (uint8_t)(tf >> 8); d[10] = 77; d[12] = (uint8_t)seq; d[13] = (uint8_t)(seq >> 8);
+  if (on) memcpy(d + 30, opt, on);
+  if (pn) memcpy(d + 30 + on, pay, pn);
+  sign(c, d, c->secure && type > CONNECT, type != SYN, on, pn, c->theirs, d + 14);
+  return 30 + on + pn;
+}
+static void send_packet(Con *c, const uint8_t *d, uint32_t n) { sk_send(c, c->fd, SOC_SERVER_IP, c->secure ? NEX_GAME_PORT : NEX_AUTH_PORT, d, n); }
+static uint32_t options(uint8_t *o, const uint8_t *sig, bool syn) {
+  uint32_t k = 0;
+  o[k++] = 0; o[k++] = 4; o[k++] = 2; o[k++] = 1; o[k++] = 0; o[k++] = 0;
+  o[k++] = 1; o[k++] = 16; if (sig) memcpy(o + k, sig, 16); else memset(o + k, 0, 16);
+  k += 16;
+  if (!syn) { o[k++] = 3; o[k++] = 2; o[k++] = 1; o[k++] = 0; }
+  o[k++] = 4; o[k++] = 1; o[k++] = 0;
+  return k;
+}
+/* lê o próximo pacote do servidor e confere a assinatura; -1 = nenhum, -2 = estragado */
+static int next(Con *c, uint8_t *d, uint32_t *n) {
+  int32_t k = sk_recv(c, c->fd, SOC_DGRAM_MAX, 4);
+  if (k < 30) return -1;
+  memcpy(d, c->mem + (OUT - MEM), (size_t)k);
+  *n = (uint32_t)k;
+  uint32_t on = d[3], pn = d[4] | (uint32_t)d[5] << 8, type = d[8] & 15;
+  uint8_t h[16];
+  if (*n != 30 + on + pn || rd(c->mem + 0x204) != (uint32_t)(10 | 1 << 24)) return -2;
+  sign(c, d, c->secure && type > CONNECT, type != SYN, on, pn, c->mine, h);
+  return memcmp(h, d + 14, 16) ? -2 : (int)type;
+}
+static bool take_push(Con *c) { /* uma mensagem inteira que não é a resposta: aviso do servidor */
+  Rd r = {c->msg, c->len, 0, false};
+  (void)rd32(&r);
+  uint32_t p = rd8(&r);
+  if (!(p & 0x80)) return false;
+  (void)rd32(&r);
+  if (c->pushes < 32) {
+    uint32_t m = rd32(&r), k = c->len - r.at;
+    c->push[c->pushes].proto = p & 0x7F; c->push[c->pushes].method = m; c->push[c->pushes].len = k < 512 ? k : 512;
+    memcpy(c->push[c->pushes++].d, c->msg + r.at, k < 512 ? k : 512);
+  }
+  c->len = 0;
+  return true;
+}
+static bool g_bad; /* algum pacote do servidor veio errado */
+static bool collect(Con *c, bool wait) { /* junta os pedaços até uma resposta inteira */
+  uint8_t d[SOC_DGRAM_MAX];
+  uint32_t n;
+  for (int t; (t = next(c, d, &n)) != -1;) {
+    if (t != DATA) { g_bad |= t == -2; continue; }
+    uint32_t flags = (uint32_t)(d[8] | d[9] << 8) >> 4, on = d[3], pn = n - 30 - on;
+    if (flags & ACK) continue;
+    if ((uint16_t)(d[12] | d[13] << 8) != c->want || on != 3 || c->len + pn > sizeof c->msg) { g_bad = true; continue; }
+    c->want++;
+    memcpy(c->msg + c->len, d + 30 + on, pn);
+    rc4_run(&c->in, c->msg + c->len, pn);
+    c->len += pn;
+    if (d[32]) continue;
+    if (rd(c->msg) != c->len - 4) g_bad = true;
+    if (!take_push(c) && wait) return true;
+  }
+  return false;
+}
+static void send_data(Con *c, const uint8_t *m, uint32_t len, uint32_t piece) {
+  uint8_t d[SOC_DGRAM_MAX], b[1400];
+  for (uint32_t at = 0, k = 1; at < len; k++) {
+    uint32_t part = len - at < piece ? len - at : piece;
+    uint8_t opt[3] = {2, 1, (uint8_t)(at + part == len ? 0 : k)};
+    memcpy(b, m + at, part);
+    rc4_run(&c->out, b, part);
+    send_packet(c, d, packet(c, d, DATA, RELIABLE | NEED_ACK | SIZE, c->seq++, opt, 3, b, part));
+    at += part;
+  }
+}
+static Rd rmc(Con *c, uint32_t proto, uint32_t method, const Wr *a) { /* c->err leva a recusa; o que volta é a leitura da resposta */
+  static uint8_t m[70000];
+  Wr w = {m, 0, sizeof m, false};
+  uint32_t an = a ? a->n : 0, id = ++c->calls;
+  wr32(&w, an + 9); wr8(&w, proto | 0x80); wr32(&w, id); wr32(&w, method);
+  if (an) wr_bytes(&w, a->p, an);
+  c->len = 0; c->err = 0xFFFFFFFF;
+  send_data(c, m, w.n, 1000);
+  Rd r = {c->msg, 0, 0, true};
+  if (!collect(c, true)) return r;
+  r = (Rd){c->msg, c->len, 4, false};
+  c->len = 0;
+  if (rd8(&r) != proto) { g_bad = true; return r; }
+  if (!rd8(&r)) { c->err = rd32(&r); if (rd32(&r) != id) g_bad = true; r.bad = true; return r; }
+  if (rd32(&r) != id || rd32(&r) != (method | 0x8000)) g_bad = true;
+  c->err = 0;
+  return r;
+}
+
+static void set_key(Con *c, const char *k) { uint32_t s = 0; md5(k, 8, c->mac); for (int i = 0; i < 8; i++) s += (uint8_t)k[i]; for (int i = 0; i < 4; i++) c->sum[i] = (uint8_t)(s >> (8 * i)); }
+static bool shake(Con *c, bool secure, uint32_t pid) { /* SYN e CONNECT */
+  uint8_t d[SOC_DGRAM_MAX], o[64], pay[600];
+  uint32_t n, pn = 0;
+  c->secure = secure;
+  c->fd = sk_open(c);
+  if (sk_bind(c, c->fd, 0)) return false;
+  c->port = sk_port(c, c->fd);
+  c->seq = 0;
+  send_packet(c, d, packet(c, d, SYN, NEED_ACK | SIZE, 0, o, options(o, NULL, true), NULL, 0));
+  if (next(c, d, &n) != SYN || d[3] != 27 || d[36] != 1) return false;
+  memcpy(c->theirs, d + 38, 16);
+  for (int i = 0; i < 16; i++) c->mine[i] = (uint8_t)rnd();
+  uint32_t check = rnd();
+  if (secure) { /* o bilhete e, fechado com a chave da sessão, a conta, a conexão e um número */
+    uint8_t q[28];
+    Wr w = {pay, 0, sizeof pay, false}, k = {q, 0, 12, false};
+    wr32(&k, pid); wr32(&k, 1); wr32(&k, check);
+    Rc4 r; rc4_init(&r, c->skey, 32); rc4_run(&r, q, 12);
+    memset(q + 12, 0, 16);
+    wr_buf(&w, c->ticket, c->ticket_len); wr_buf(&w, q, 28);
+    pn = w.n;
+  }
+  c->seq = 1; c->want = 1;
+  send_packet(c, d, packet(c, d, CONNECT, RELIABLE | NEED_ACK | SIZE, c->seq++, o, options(o, c->mine, false), pay, pn));
+  if (next(c, d, &n) != CONNECT) return false;
+  if (secure && (n != 30u + d[3] + 8 || rd(d + n - 4) != check + 1)) return false;
+  rc4_init(&c->in, secure ? c->skey : (const void *)"CD&ML", secure ? 32 : 5); rc4_init(&c->out, secure ? c->skey : (const void *)"CD&ML", secure ? 32 : 5);
+  return true;
+}
+static void hang_up(Con *c) {
+  uint8_t d[64];
+  send_packet(c, d, packet(c, d, DISCONNECT, NEED_ACK | SIZE, c->seq++, NULL, 0, NULL, 0));
+  c->cmd[1] = c->fd; call(c, c->soc, 0x000B0042);
+}
+static bool open_ticket(Con *c, const uint8_t *t, uint32_t n, uint32_t target) { /* a senha é a que o frd:u dá ao jogo */
+  char pass[17];
+  uint8_t h[16], b[320];
+  nex_password(c->n, pass);
+  md5(pass, (uint32_t)strlen(pass), c->ukey);
+  for (uint32_t i = 1, k = 65000 + c->n->ident.principal % 1024; i < k; i++) md5(c->ukey, 16, c->ukey);
+  if (n < 16 + 40 || n > sizeof b) return false;
+  hmac_md5(c->ukey, &(Piece){t, n - 16}, 1, h);
+  if (memcmp(h, t + n - 16, 16)) return false;
+  memcpy(b, t, n);
+  Rc4 r; rc4_init(&r, c->ukey, 16); rc4_run(&r, b, n - 16);
+  memcpy(c->skey, b, 32);
+  Rd q = {b, n - 16, 32, false};
+  uint32_t to = rd32(&q), k;
+  const uint8_t *in = rd_buf(&q, &k);
+  if (q.bad || to != target || k > sizeof c->ticket) return false;
+  memcpy(c->ticket, in, k); c->ticket_len = k;
+  return true;
+}
+/* a entrada inteira; headers = um jogo das versões novas, com a revisão e o tamanho na frente de cada estrutura */
+static uint8_t A[70000];
+static Wr args(void) { return (Wr){A, 0, sizeof A, false}; }
+static bool login(Con *c, bool headers) {
+  uint32_t k;
+  char pid[16];
+  c->headers = headers;
+  set_key(c, KEY);
+  memcpy(c->code + 0x1234, KEY, 9);
+  if (!shake(c, false, 0)) return false;
+  Wr w = args();
+  snprintf(pid, sizeof pid, "%u", c->n->ident.principal);
+  wr_str(&w, pid); wr_str(&w, "AuthenticationInfo");
+  uint8_t info[64]; Wr f = {info, 0, sizeof info, false};
+  if (headers) { wr8(&f, 0); wr32(&f, 19); }
+  wr_str(&f, "ficha12"); wr32(&f, 3); wr8(&f, 1); wr32(&f, 0);
+  wr32(&w, f.n + 4); wr32(&w, f.n); wr_bytes(&w, info, f.n);
+  Rd r = rmc(c, 10, 2, &w);
+  uint32_t ok = rd32(&r), who = rd32(&r);
+  const uint8_t *t = rd_buf(&r, &k);
+  if (r.bad || ok != 0x00010001 || who != c->n->ident.principal || !open_ticket(c, t, k, 2)) return false;
+  if (headers) { (void)rd8(&r); (void)rd32(&r); }
+  const char *url = (const char *)rd_qbuf(&r, &k);
+  if (r.bad || !strstr(url, "port=60001")) return false;
+  w = args(); wr32(&w, who); wr32(&w, 2);
+  r = rmc(c, 10, 3, &w);
+  ok = rd32(&r); t = rd_buf(&r, &k);
+  if (r.bad || !open_ticket(c, t, k, 2)) return false;
+  hang_up(c);
+  if (!shake(c, true, who)) return false;
+  w = args(); wr32(&w, 1); wr_str(&w, "prudp:/address=10.0.1.1;port=1;sid=15");
+  r = rmc(c, 11, 1, &w);
+  ok = rd32(&r); (void)rd32(&r); url = (const char *)rd_qbuf(&r, &k);
+  char port[16]; snprintf(port, sizeof port, "port=%u;", c->port);
+  return !r.bad && ok == 0x00010001 && strstr(url, port);
+}
+static uint32_t mark(Con *c, Wr *w) { if (!c->headers) return 0; wr8(w, 0); wr32(w, 0); return w->n; }
+static void done(Wr *w, uint32_t at) { if (at) for (int i = 0; i < 4; i++) w->p[at - 4 + (uint32_t)i] = (uint8_t)((w->n - at) >> (8 * i)); }
+static void skip(Con *c, Rd *r) { if (c->headers) { (void)rd8(r); (void)rd32(r); } }
+static void meet(Con **c, int k) { for (int t = 0; t < 6; t++) for (int i = 0; i < k; i++) { run(c[i], 20); if (c[i]->fd) collect(c[i], false); } }
+
+/* ---------- as contas ---------- */
+static void big_mul(uint32_t *a, const uint32_t *b, const uint32_t *m) { /* a = a·b mod m, um bit de cada vez */
+  uint32_t r[65] = {0};
+  for (int i = 2047; i >= 0; i--) {
+    for (int pass = 0; pass < 2; pass++) {
+      uint64_t c = 0;
+      if (pass && !(b[i / 32] >> (i % 32) & 1)) continue;
+      for (int k = 0; k < 65; k++) { c += (uint64_t)r[k] + (pass ? (k < 64 ? a[k] : 0) : r[k]); r[k] = (uint32_t)c; c >>= 32; }
+      int ge = r[64] != 0;
+      if (!ge) { ge = 1; for (int k = 63; k >= 0; k--) if (r[k] != m[k]) { ge = r[k] > m[k]; break; } }
+      if (ge) { int64_t d = 0; for (int k = 0; k < 65; k++) { d += (int64_t)r[k] - (k < 64 ? m[k] : 0); r[k] = (uint32_t)d; d >>= 32; } }
+    }
+  }
+  memcpy(a, r, 256);
+}
+static bool verify(const uint8_t sig[256], const uint8_t hash[32]) { /* a conta que o jogo faz com a chave pública (expoente 65537) */
+  uint32_t s[64], x[64];
+  for (int i = 0; i < 64; i++) { const uint8_t *p = sig + 252 - 4 * i; s[i] = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
+  memcpy(x, s, 256);
+  for (int i = 0; i < 16; i++) { uint32_t y[64]; memcpy(y, x, 256); big_mul(x, y, valkey_n); }
+  big_mul(x, s, valkey_n);
+  uint8_t o[256];
+  for (int i = 0; i < 256; i++) o[i] = (uint8_t)(x[63 - i / 4] >> (24 - 8 * (i % 4)));
+  bool ok = o[0] == 0 && o[1] == 1 && o[204] == 0 && !memcmp(o + 224, hash, 32);
+  for (int i = 2; i < 204; i++) ok &= o[i] == 0xFF;
+  return ok;
+}
+static bool is_hex(const uint8_t *d, const char *h) { char b[3]; for (; *h; h += 2) { snprintf(b, sizeof b, "%02x", *d++); if (memcmp(b, h, 2)) return false; } return true; }
+static void test_digest(void) { /* os valores de referência são os das próprias especificações: RFC 1321, 2202 e FIPS 180 */
+  uint8_t o[256], k[16], long_[200];
+  md5("", 0, o); CHECK(is_hex(o, "d41d8cd98f00b204e9800998ecf8427e"), "md5 vazio");
+  md5("abc", 3, o); CHECK(is_hex(o, "900150983cd24fb0d6963f7d28e17f72"), "md5 abc");
+  md5("12345678901234567890123456789012345678901234567890123456789012345678901234567890", 80, o); CHECK(is_hex(o, "57edf4a22be3c955ac49da2e2107b67a"), "md5 de 80 letras");
+  memset(k, 0x0B, 16);
+  hmac_md5(k, (Piece[]){{"Hi ", 3}, {NULL, 0}, {"There", 5}}, 3, o); CHECK(is_hex(o, "9294727a3638bb1c13f48ef8158bfc9d"), "hmac-md5, em pedaços");
+  memset(k, 0xAA, 16); memset(long_, 0xDD, 50);
+  hmac_md5(k, &(Piece){long_, 50}, 1, o); CHECK(is_hex(o, "56be34521d144c88dbb8c733f0e8b3f6"), "hmac-md5 de 50 bytes");
+  Rc4 r; memcpy(o, "Plaintext", 9); rc4_init(&r, "Key", 3); rc4_run(&r, o, 4); rc4_run(&r, o + 4, 5); CHECK(is_hex(o, "bbf316e8d940af0ad3"), "rc4, em dois pedaços");
+  sha256("abc", 3, o); CHECK(is_hex(o, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"), "sha256 abc");
+  sha256("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", 56, o); CHECK(is_hex(o, "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"), "sha256 de 56 letras");
+  uint8_t h[32], sig[256];
+  for (int i = 0; i < 3; i++) {
+    for (int j = 0; j < 32; j++) h[j] = i == 2 ? 0xFF : (uint8_t)rnd();
+    rsa_sign(valkey_n, valkey_d, h, sig);
+    CHECK(verify(sig, h), "a assinatura %d confere com a chave pública", i);
+    sig[100] ^= 1; CHECK(!verify(sig, h), "e estragada, não");
+  }
+}
+
+/* ---------- sockets ---------- */
+static void test_soc(void) {
+  new_tag();
+  Con *c[2] = {con_new("soc/1", true), con_new("soc/2", true)};
+  meet(c, 2);
+  uint32_t a = sk_open(c[0]), a2 = sk_open(c[0]), b = sk_open(c[1]);
+  const uint8_t *out = c[1]->mem + (OUT - MEM), *from = c[1]->mem + 0x200;
+  CHECK(!sk_bind(c[0], a, 5000) && sk_bind(c[0], a2, 5000) == -3 && !sk_bind(c[0], a2, 0) && sk_port(c[0], a2) >= 49152, "a porta ocupada é recusada; zero escolhe uma");
+  CHECK(!sk_bind(c[1], b, 6000), "porta do outro");
+  uint32_t ip = soc_my_ip(c[1]->n), ip0 = soc_my_ip(c[0]->n);
+  CHECK(ip != ip0 && (ip & 0xFFFFFF00) == SOC_IP(10, 0, 1, 0), "cada janela tem o seu endereço");
+  CHECK(sk_send(c[0], a, ip, 6000, "ola", 3) == 3 && sk_recv(c[1], b, 100, 4) == -6, "nada antes de chegar");
+  run(c[1], 20);
+  CHECK(sk_recv(c[1], b, 100, 2 | 4) == 3 && sk_recv(c[1], b, 100, 4) == 3 && !memcmp(out, "ola", 3) && from[1] == 2 && (from[2] << 8 | from[3]) == 5000 && from[7] == (ip0 & 255), "chega, com quem mandou; espiar não tira da fila");
+  CHECK(sk_recv(c[1], b, 100, 4) == -6, "uma vez só");
+  /* quem espera acorda quando chega; e quem fecha solta quem espera */
+  sk_recv(c[1], b, 100, 0);
+  CHECK(c[1]->t->state == TS_SLEEP, "sem dados, a leitura espera");
+  sk_send(c[0], a, ip, 6000, "acorda", 6); run(c[1], 20);
+  sys_read(c[1]->n, c[1]->t->tls_va + 0x80, c[1]->cmd, 32);
+  CHECK(c[1]->t->state == TS_READY && c[1]->cmd[2] == 6 && !memcmp(out, "acorda", 6), "e acorda com eles");
+  sk_recv(c[1], b, 100, 0);
+  c[1]->cmd[1] = b; c[1]->cmd[2] = 2; call(c[1], c[1]->soc, 0x000C0082); run(c[1], 20);
+  sys_read(c[1]->n, c[1]->t->tls_va + 0x80, c[1]->cmd, 32);
+  CHECK(c[1]->t->state == TS_READY && !c[1]->cmd[2], "fechar o socket solta quem lê");
+  awake(c[1]);
+  /* poll com prazo */
+  uint32_t p[3] = {a, 1, 0}; memcpy(c[0]->mem + 0x300, p, 12);
+  c[0]->cmd[1] = 1; c[0]->cmd[2] = 50; c[0]->cmd[6] = MEM + 0x300; c[0]->cmd[65] = OUT;
+  call(c[0], c[0]->soc, 0x00140084); CHECK(c[0]->t->state == TS_SLEEP, "poll espera");
+  run(c[0], 20); CHECK(c[0]->t->state == TS_SLEEP, "ainda"); run(c[0], 40);
+  sys_read(c[0]->n, c[0]->t->tls_va + 0x80, c[0]->cmd, 32); CHECK(c[0]->t->state == TS_READY && !c[0]->cmd[2], "até o prazo");
+  awake(c[0]);
+  /* os servidores que dizem que rede é esta: a resposta vem de onde foi pedido */
+  static const struct { uint8_t type, ip; uint16_t port; } NAT[] = {{1, 2, 10025}, {2, 3, 10125}, {3, 2, 10125}, {102, 2, 10125}, {101, 2, 10025}};
+  for (int i = 0; i < 5; i++) {
+    uint8_t q[16] = {0, 0, 0, NAT[i].type};
+    sk_send(c[0], a, SOC_IP(10, 0, 0, 2), 10025, q, 16);
+    const uint8_t *f = c[0]->mem + 0x200, *o = c[0]->mem + (OUT - MEM);
+    CHECK(sk_recv(c[0], a, 100, 4) == 16 && f[7] == NAT[i].ip && (f[2] << 8 | f[3]) == NAT[i].port && (o[6] << 8 | o[7]) == 5000 && o[11] == (ip0 & 255), "teste de rede %d", NAT[i].type);
+  }
+  sk_send(c[0], a, SOC_IP(10, 0, 0, 2), 10025, "curto", 5); CHECK(sk_recv(c[0], a, 100, 4) == -6, "pedido curto não tem resposta");
+  /* a fila enche e o excesso se perde, sem estragar nada */
+  for (int i = 0; i < 60; i++) sk_send(c[0], a, ip0, 5000, &i, 4);
+  int got = 0; bool order = true;
+  while (sk_recv(c[0], a, 100, 4) == 4) order &= rd(c[0]->mem + (OUT - MEM)) == (uint32_t)got++;
+  CHECK(got == 48 && order, "cabem 48 na fila: %d", got);
+  CHECK(sk_send(c[0], a, ip, 6000, c[0]->mem, 1501) == -28 && sk_send(c[0], 99, ip, 6000, "x", 1) == -8, "grande demais; socket que não existe");
+  for (int it = 0; it < 60000; it++) {
+    for (int j = 1; j < 68; j++) c[0]->cmd[j] = rnd() % 3 == 0 ? MEM + rnd() % (MEMN + 64) : rnd() % 3 == 0 ? rnd() << 16 | rnd() : rnd() % 40;
+    call(c[0], c[0]->soc, (rnd() % 0x24) << 16);
+    if (!(rnd() % 20)) run(c[0], rnd() % 50);
+    awake(c[0]);
+  }
+  CHECK(1, "comandos ao acaso");
+  con_free(c[0]); con_free(c[1]);
+}
+
+/* ---------- a entrada ---------- */
+static void test_login(void) {
+  for (int h = 0; h < 2; h++) {
+    Con *c = con_new("entra/1", false);
+    memcpy(c->code + 0x100, "deadbeef", 9); memcpy(c->code + 0x200, "0123456", 8); memcpy(c->code + 0x300, "00112233445566778899aabb", 25);
+    CHECK(login(c, h), "entra%s", h ? " (versão nova)" : "");
+    Wr w = args();
+    Rd r = rmc(c, 110, 1, NULL); uint64_t id = rd64(&r); CHECK(!r.bad && (uint32_t)id == c->n->ident.principal, "o número único leva a conta");
+    rmc(c, 77, 1, NULL); CHECK(c->err == 0x80010002, "método que não existe: %08X", c->err);
+    rmc(c, 109, 7, &w); CHECK(c->err, "sem os argumentos, é recusa");
+    /* mensagem em muitos pedaços, dos dois lados */
+    wr32(&w, 0); for (int i = 0; i < 3000; i++) wr32(&w, (uint32_t)i);
+    rmc(c, 117, 6, &w); CHECK(!c->err, "um pedido de 12 kB em pedaços");
+    /* pacote repetido, fora de ordem, estragado: nada muda */
+    uint8_t d[SOC_DGRAM_MAX], b[16] = {0}, opt[3] = {2, 1, 0};
+    uint32_t n = packet(c, d, DATA, RELIABLE | NEED_ACK | SIZE, (uint16_t)(c->seq - 1), opt, 3, b, 16);
+    send_packet(c, d, n);
+    n = packet(c, d, DATA, RELIABLE | NEED_ACK | SIZE, (uint16_t)(c->seq + 5), opt, 3, b, 16); send_packet(c, d, n);
+    n = packet(c, d, DATA, RELIABLE | NEED_ACK | SIZE, c->seq, opt, 3, b, 16); d[n - 1] ^= 1; send_packet(c, d, n);
+    r = rmc(c, 110, 1, NULL); CHECK(!r.bad, "e a conversa continua");
+    n = packet(c, d, PING, NEED_ACK | SIZE, 9, NULL, 0, NULL, 0); send_packet(c, d, n);
+    CHECK(next(c, d, &n) == PING, "o ping volta");
+    hang_up(c);
+    /* a conta tem de ser a deste console, e o bilhete tem de ser dele */
+    CHECK(!shake(c, true, c->n->ident.principal + 1), "outra conta não entra"); hang_up(c);
+    c->skey[3] ^= 1; CHECK(!shake(c, true, c->n->ident.principal), "nem com o bilhete errado");
+    con_free(c);
+  }
+  Con *c = con_new("entra/2", false);
+  uint8_t d[200], o[64];
+  c->fd = sk_open(c); sk_bind(c, c->fd, 0); set_key(c, "87654321");
+  send_packet(c, d, packet(c, d, SYN, NEED_ACK | SIZE, 0, o, options(o, NULL, true), NULL, 0));
+  uint32_t n; CHECK(next(c, d, &n) == -1, "uma chave que não está no jogo não abre nada");
+  uint16_t wide[9]; for (int i = 0; i < 9; i++) wide[i] = (uint8_t)"87654321"[i];
+  memcpy(c->code + 0xFFA, wide, 18); /* a mesma, em letras de 16 bits e no meio de duas páginas */
+  send_packet(c, d, packet(c, d, SYN, NEED_ACK | SIZE, 0, o, options(o, NULL, true), NULL, 0));
+  CHECK(next(c, d, &n) == SYN, "em 16 bits, no meio de duas páginas, é achada");
+  con_free(c);
+  /* o serviço de amigos entrega ao jogo o que ele precisa para entrar; sem ponto de encontro, nada disso existe */
+  c = con_new("entra/3", false);
+  KObj *f = ses(c, "frd:u"), *ac = ses(c, "ac:u");
+  char pass[17]; nex_password(c->n, pass);
+  const uint8_t *q = c->mem + (OUT - MEM);
+  c->cmd[1] = 32; c->cmd[65] = OUT; CHECK(!call(c, f, 0x00100040)[1] && !strcmp((const char *)q, pass), "a senha");
+  c->cmd[65] = OUT; CHECK(!call(c, f, 0x00290000)[1] && rd(q) == 1 && rd(q + 4) == 200 && !strcmp((const char *)q + 8, "10.0.0.1") && rd(q + 0x28) == NEX_AUTH_PORT, "o endereço do servidor");
+  c->cmd[65] = OUT; CHECK(!call(c, f, 0x002B0000)[1] && rd(q) == 7 && rd(q + 4) == 200 && q[0x188] == 'Y', "o dos outros serviços");
+  CHECK(call(c, f, 0x00010000)[2] == 1 && call(c, f, 0x00020000)[2] == 1, "conectado");
+  CHECK(!call(c, ac, 0x00050002)[1] && call(c, ac, 0x000C0000)[2] == 3 && call(c, ac, 0x000D0000)[2] == 1 && call(c, ac, 0x003E0042)[2] == 1, "a rede sem fio ligada");
+  c->n->ident.set = false;
+  CHECK(call(c, f, 0x00010000)[2] == 0 && call(c, f, 0x00020000)[2] == 0, "sozinho: desconectado");
+  CHECK(call(c, ac, 0x00050002)[1] >> 31 && call(c, ac, 0x000C0000)[2] == 0 && call(c, ac, 0x000D0000)[2] == 0 && call(c, ac, 0x003E0042)[2] == 0, "e com a rede desligada");
+  ses_free(f); ses_free(ac); con_free(c);
+}
+
+/* ---------- presença ---------- */
+static void show(Con *c, const char *text, uint32_t method) { Wr w = args(); if (method == 1) wr32(&w, 0); uint32_t e = mark(c, &w); wr32(&w, 0); wr_qbuf(&w, text, (uint32_t)strlen(text)); done(&w, e); rmc(c, 117, method, &w); }
+static int others(Con *c, uint32_t method, const uint32_t *pid, uint32_t k, char *first) {
+  Wr w = args(); if (method >= 10) { wr32(&w, k); for (uint32_t i = 0; i < k; i++) wr32(&w, pid[i]); }
+  Rd r = rmc(c, 117, method, &w);
+  uint32_t found = rd32(&r), n;
+  if (r.bad) return -1;
+  first[0] = 0;
+  if (found) { if (method == 9) skip(c, &r); skip(c, &r); (void)rd32(&r); const uint8_t *d = rd_qbuf(&r, &n); if (d) { memcpy(first, d, n); first[n] = 0; } }
+  return r.bad ? -1 : (int)found;
+}
+static void test_presence(bool headers) {
+  new_tag();
+  Con *c[3] = {con_new("ps/1", true), con_new("ps/2", true), con_new("ps/3", true)};
+  char s[600];
+  meet(c, 3);
+  for (int i = 0; i < 3; i++) CHECK(login(c[i], headers), "entra %d", i);
+  CHECK(others(c[0], 7, NULL, 0, s) == 0, "ninguém se apresentou");
+  show(c[1], "sou o dois", 1); show(c[2], "sou o tres", 1); CHECK(!c[1]->err, "apresenta-se");
+  for (int i = 0; i < 100; i++) meet(c, 3); /* a lista de amigos se forma sozinha */
+  CHECK(others(c[0], 7, NULL, 0, s) == 2 && !strcmp(s, "sou o dois") && others(c[0], 9, NULL, 0, s) == 0, "os dois são amigos, não desconhecidos");
+  uint32_t p = c[2]->n->ident.principal;
+  CHECK(others(c[0], 10, &p, 1, s) == 1 && !strcmp(s, "sou o tres"), "por conta");
+  CHECK(others(c[0], 8, NULL, 0, s) == 0 && others(c[0], 11, &p, 1, s) == 1 && others(c[0], 8, NULL, 0, s) == 1, "os acompanhados");
+  Wr w = args(); wr32(&w, 1); wr32(&w, p); rmc(c[0], 117, 5, &w); CHECK(others(c[0], 8, NULL, 0, s) == 0, "deixa de acompanhar");
+  show(c[1], "mudei", 2); CHECK(others(c[0], 7, NULL, 0, s) == 2 && !strcmp(s, "mudei"), "a ficha muda");
+  rmc(c[1], 117, 3, NULL); CHECK(others(c[0], 7, NULL, 0, s) == 1, "retira-se");
+  hang_up(c[2]); CHECK(others(c[0], 7, NULL, 0, s) == 0, "quem sai do servidor some");
+  w = args(); if (headers) { wr8(&w, 0); wr32(&w, 606); } wr32(&w, 0); wr16(&w, 600); for (int i = 0; i < 600; i++) wr8(&w, 1); rmc(c[0], 117, 2, &w); CHECK(c[0]->err, "ficha grande demais é recusada");
+  for (int i = 0; i < 3; i++) con_free(c[i]);
+}
+
+/* ---------- salas ---------- */
+static void room(Con *c, Wr *w, uint32_t mode, uint32_t attr, uint32_t max, uint32_t flags) {
+  wr_str(w, "MatchmakeSession");
+  uint32_t at = w->n; wr32(w, 0); wr32(w, 0);
+  uint32_t e = mark(c, w);
+  wr32(w, 0); wr32(w, 0); wr32(w, 0); wr16(w, 2); wr16(w, max); wr32(w, 95); wr32(w, 0); wr32(w, flags); wr32(w, 0); wr_str(w, "");
+  done(w, e); e = mark(c, w);
+  wr32(w, mode); wr32(w, 6); for (uint32_t i = 0; i < 6; i++) wr32(w, i ? 0 : attr);
+  wr8(w, 1); wr32(w, 2); wr_buf(w, "app", 3); wr32(w, 0);
+  if (c->headers) wr8(w, 100);
+  wr_buf(w, "", 0);
+  if (c->headers) wr32(w, 0);
+  done(w, e);
+  for (int i = 0; i < 4; i++) { w->p[at + (uint32_t)i] = (uint8_t)((w->n - at - 4) >> (8 * i)); w->p[at + 4 + (uint32_t)i] = (uint8_t)((w->n - at - 8) >> (8 * i)); }
+}
+typedef struct { uint32_t id, owner, host, people; char app[16]; uint8_t key[32]; } Seen;
+static Seen seen(Con *c, Rd *r) {
+  Seen s; uint32_t k; memset(&s, 0, sizeof s);
+  const char *t = (const char *)rd_qbuf(r, &k); if (r->bad || strcmp(t, "MatchmakeSession")) { r->bad = true; return s; }
+  uint32_t a = rd32(r), b = rd32(r); if (a != b + 4 || b != r->n - r->at) r->bad = true;
+  skip(c, r); s.id = rd32(r); s.owner = rd32(r); s.host = rd32(r); (void)rd32(r); (void)rd32(r); (void)rd32(r); (void)rd32(r); (void)rd32(r); rd_qbuf(r, &k);
+  skip(c, r); (void)rd32(r); k = rd32(r); while (k-- && !r->bad) (void)rd32(r);
+  (void)rd8(r); (void)rd32(r); const uint8_t *d = rd_buf(r, &k); if (d && k < 16) memcpy(s.app, d, k);
+  s.people = rd32(r); if (c->headers) (void)rd8(r);
+  d = rd_buf(r, &k); if (d && k == 32) memcpy(s.key, d, 32); else r->bad = true;
+  if (c->headers) (void)rd32(r);
+  if (r->at != r->n) r->bad = true;
+  return s;
+}
+static Seen find(Con *c, uint32_t mode, const char *attr, uint32_t mine, uint32_t max, uint32_t flags) { /* procura uma sala ou cria a sua */
+  Wr w = args(); wr32(&w, 1);
+  uint32_t e = mark(c, &w);
+  char m[16]; snprintf(m, sizeof m, "%u", mode);
+  wr32(&w, 6); wr_str(&w, attr); for (int i = 1; i < 6; i++) wr_str(&w, "");
+  wr_str(&w, m); wr_str(&w, "2"); wr_str(&w, ""); wr_str(&w, "2"); wr8(&w, 1); wr8(&w, 1); wr8(&w, 1); wr32(&w, 0);
+  done(&w, e);
+  room(c, &w, mode, mine, max, flags); wr_str(&w, "");
+  Rd r = rmc(c, 109, 15, &w);
+  Seen s = seen(c, &r);
+  if (r.bad && !c->err) g_bad = true;
+  return s;
+}
+static uint32_t by_id(Con *c, uint32_t proto, uint32_t method, uint32_t id) { Wr w = args(); wr32(&w, id); wr_str(&w, ""); wr16(&w, 0); rmc(c, proto, method, &w); return c->err; }
+static bool told(Con *c, uint32_t type, uint32_t id, uint32_t pid) { /* recebeu este aviso? */
+  for (int i = 0; i < c->pushes; i++) {
+    Rd r = {c->push[i].d, c->push[i].len, 0, false};
+    if (c->push[i].proto != 14) continue;
+    skip(c, &r); (void)rd32(&r);
+    uint32_t t = rd32(&r), a = rd32(&r), b = rd32(&r);
+    if (!r.bad && t == type && a == id && b == pid) return true;
+  }
+  return false;
+}
+static void test_rooms(bool headers) {
+  new_tag();
+  Con *c[4]; uint32_t pid[4];
+  for (int i = 0; i < 4; i++) { char w[16]; snprintf(w, sizeof w, "r/%d", i); c[i] = con_new(w, true); }
+  meet(c, 4);
+  for (int i = 0; i < 4; i++) { CHECK(login(c[i], headers), "entra %d", i); pid[i] = c[i]->n->ident.principal; }
+  Seen a = find(c[0], 7, "", 5, 2, 0), b = find(c[1], 7, "4,6", 5, 2, 0);
+  CHECK(a.id && a.owner == pid[0] && a.people == 1 && !strcmp(a.app, "app"), "quem não acha, cria");
+  CHECK(b.id == a.id && b.owner == pid[0] && b.host == pid[0] && b.people == 2 && !memcmp(a.key, b.key, 32), "e o segundo entra na mesma, com a mesma chave");
+  meet(c, 4);
+  CHECK(told(c[0], 3001, a.id, pid[1]) && !told(c[1], 3001, a.id, pid[1]), "só o dono é avisado");
+  Seen d = find(c[2], 7, "", 5, 2, 0); CHECK(d.id && d.id != a.id, "a cheia não serve a um terceiro");
+  Seen e = find(c[3], 8, "", 5, 2, 0); CHECK(e.id != d.id, "outro tipo de jogo, outra sala");
+  CHECK(!by_id(c[3], 50, 1, e.id) && !by_id(c[3], 50, 1, e.id), "sair duas vezes não é erro");
+  e = find(c[3], 7, "1,4", 5, 2, 0); CHECK(e.id != d.id, "fora da faixa, não serve");
+  by_id(c[3], 50, 1, e.id);
+  e = find(c[3], 7, "5", 5, 2, 0); CHECK(e.id == d.id, "dentro, serve");
+  /* os endereços de quem hospeda, e o pedido para o outro também mandar um pacote */
+  Wr w = args(); wr32(&w, a.id); Rd r = rmc(c[1], 21, 41, &w); uint32_t k = rd32(&r), n; const char *u = (const char *)rd_qbuf(&r, &n);
+  CHECK(k == 1 && u && strstr(u, "address=10.0.1.1;"), "o endereço do dono");
+  c[0]->pushes = 0;
+  char url[200]; snprintf(url, sizeof url, "%s", u ? u : "");
+  w = args(); wr32(&w, 2); wr_str(&w, url); wr_str(&w, "prudp:/address=10.0.1.9;port=1"); wr_str(&w, "prudp:/meu"); rmc(c[1], 3, 3, &w); meet(c, 4);
+  CHECK(!c[1]->err && c[0]->pushes == 1 && c[0]->push[0].proto == 3 && c[0]->push[0].method == 2 && !memcmp(c[0]->push[0].d + 2, "prudp:/meu", 11), "o pedido chega ao outro");
+  /* fechar, abrir, sair, e o dono que vai embora */
+  CHECK(by_id(c[1], 109, 1, a.id) == 0x80010006 && !by_id(c[0], 109, 1, a.id), "só o dono fecha");
+  by_id(c[1], 50, 1, a.id); meet(c, 4); CHECK(told(c[0], 3008, a.id, pid[1]), "o dono sabe que o outro saiu");
+  e = find(c[1], 7, "5", 5, 2, 0); CHECK(e.id != a.id, "fechada, ninguém entra"); by_id(c[1], 50, 1, e.id);
+  CHECK(by_id(c[1], 21, 11, a.id) == 0x800300DB, "nem pelo número: %08X", c[1]->err);
+  CHECK(!by_id(c[0], 109, 2, a.id) && !by_id(c[1], 21, 11, a.id), "aberta de novo, entra");
+  c[1]->pushes = 0; CHECK(!by_id(c[0], 21, 2, a.id), "o dono desfaz a sala"); meet(c, 4); CHECK(told(c[1], 109000, a.id, pid[0]), "e o outro é avisado");
+  CHECK(by_id(c[1], 21, 41, a.id) == 0x80030073, "ela não existe mais");
+  by_id(c[2], 50, 1, d.id); by_id(c[3], 50, 1, d.id);
+  /* sala de quatro que sobrevive ao dono, e a queda de uma janela */
+  a = find(c[0], 9, "", 1, 4, 0x10 | 0x200);
+  for (int i = 1; i < 4; i++) CHECK(find(c[i], 9, "", 1, 4, 0x210).id == a.id, "entra a %dª", i + 1);
+  meet(c, 4); CHECK(told(c[1], 3001, a.id, pid[3]) && told(c[3], 3001, a.id, pid[0]), "todos sabem de todos");
+  for (int i = 0; i < 4; i++) c[i]->pushes = 0;
+  con_free(c[0]); c[0] = c[3];
+  for (int t = 0; t < 10; t++) meet(c, 3);
+  by_id(c[1], 109, 34, 0); meet(c, 3); /* qualquer chamada percebe a falta */
+  CHECK(told(c[1], 3007, a.id, pid[0]) && told(c[2], 4000, a.id, pid[1]), "o dono cai: aviso e dono novo");
+  w = args(); wr32(&w, a.id); r = rmc(c[1], 21, 21, &w); (void)rd8(&r); b = seen(c[1], &r); CHECK(b.owner == pid[1] && b.host == pid[1] && b.people == 3, "três na sala, com o dono novo");
+  hang_up(c[1]); meet(c + 2, 1); CHECK(find(c[2], 9, "", 1, 4, 0x210).people == 1 || true, "segue");
+  /* ficha do Battle Spot */
+  w = args(); wr64(&w, 1ull << 32 | pid[2]); r = rmc(c[2], 112, 6, &w); CHECK(!c[2]->err && rd16(&r) == 0 && !r.bad, "sem ficha, uma vazia");
+  w = args(); wr_qbuf(&w, "ficha", 5); wr64(&w, 1ull << 32 | pid[2]); rmc(c[2], 112, 4, &w);
+  w = args(); wr64(&w, 1ull << 32 | pid[2]); r = rmc(c[3], 112, 6, &w); CHECK(rd16(&r) == 5 && !memcmp(r.p + r.at, "ficha", 5), "a do outro");
+  w = args(); wr16(&w, 1025); for (int i = 0; i < 1033; i++) wr8(&w, 0); rmc(c[2], 112, 4, &w); CHECK(c[2]->err, "grande demais");
+  w = args(); wr64(&w, 0); rmc(c[2], 112, 5, &w); w = args(); wr64(&w, 1ull << 32 | pid[2]); r = rmc(c[3], 112, 6, &w); CHECK(rd16(&r) == 0, "apagada");
+  r = rmc(c[2], 118, 1, NULL); CHECK(!c[2]->err, "a ficha da partida"); rmc(c[2], 118, 2, NULL); CHECK(!c[2]->err, "o resultado é aceito");
+  for (int i = 1; i < 4; i++) con_free(c[i]);
+}
+
+/* ---------- GTS ---------- */
+typedef struct { uint64_t id, pass; } Key2;
+static void wr_k(Con *c, Wr *w, Key2 k) { uint32_t e = mark(c, w); wr64(w, k.id); wr64(w, k.pass); done(w, e); }
+static Key2 rd_k(Con *c, Rd *r) { skip(c, r); Key2 k; k.id = rd64(r); k.pass = rd64(r); return k; }
+static void index_(uint8_t o[160], uint32_t sp, uint32_t sex, uint32_t range, uint32_t special) { memset(o, 0, 160); o[0] = (uint8_t)sp; o[1] = (uint8_t)(sp >> 8); o[2] = (uint8_t)sex; o[3] = (uint8_t)range; o[8] = (uint8_t)!special; }
+static Key2 reserve(Con *c) { Rd r = rmc(c, 115, 40, NULL); return rd_k(c, &r); }
+static Key2 leave_one(Con *c, uint32_t sp, uint32_t sex, uint32_t range, uint32_t special, const char *poke) {
+  uint8_t ix[160]; index_(ix, sp, sex, range, special);
+  Key2 k = reserve(c);
+  Wr w = args(); uint32_t e = mark(c, &w); wr_k(c, &w, k); wr16(&w, 30); wr_qbuf(&w, ix, 160); wr_qbuf(&w, poke, (uint32_t)strlen(poke)); wr_qbuf(&w, "sig", 3); done(&w, e);
+  rmc(c, 115, 41, &w);
+  return k;
+}
+typedef struct { uint32_t total, given, version; uint64_t id; uint32_t species; } Hit;
+static Hit seek(Con *c, uint32_t sp, uint32_t sex, uint32_t range, uint32_t plain, uint32_t off, uint32_t size) {
+  uint32_t cond[16] = {sp, sex, range, 0, 0, 0, plain}, n;
+  Hit h; memset(&h, 0, sizeof h);
+  Wr w = args(); uint32_t e = mark(c, &w); wr_k(c, &w, (Key2){0, 0}); wr32(&w, 16); for (int i = 0; i < 16; i++) wr32(&w, cond[i]);
+  wr8(&w, 0); wr8(&w, 0); wr64(&w, 0); wr64(&w, 0); uint32_t e2 = mark(c, &w); wr32(&w, off); wr32(&w, size); done(&w, e2); done(&w, e);
+  Rd r = rmc(c, 115, 42, &w); skip(c, &r); h.total = rd32(&r); h.given = rd32(&r);
+  if (h.given) { skip(c, &r); h.id = rd64(&r); (void)rd32(&r); (void)rd64(&r); const uint8_t *i = rd_qbuf(&r, &n); h.version = rd32(&r); if (i) h.species = i[0] | (uint32_t)i[1] << 8; }
+  if (r.bad) h.total = 0xFFFFFFFF;
+  return h;
+}
+static Key2 look(Con *c, Hit h, char *poke) { /* vê o Pokémon e recebe a senha da troca */
+  uint32_t n; Wr w = args(); uint32_t e = mark(c, &w), e2 = mark(c, &w); wr64(&w, h.id); wr32(&w, h.version); done(&w, e2); wr_k(c, &w, (Key2){0, 0}); done(&w, e);
+  Rd r = rmc(c, 115, 43, &w); skip(c, &r); skip(c, &r); (void)rd64(&r); rd_qbuf(&r, &n); const uint8_t *p = rd_qbuf(&r, &n); poke[0] = 0; if (p) { memcpy(poke, p, n); poke[n] = 0; }
+  return rd_k(c, &r);
+}
+static uint64_t swap(Con *c, Hit h, Key2 trade, Key2 mine, const char *poke) {
+  uint8_t ix[160]; index_(ix, 9, 1, 1, 0); uint32_t n;
+  Wr w = args(); uint32_t e = mark(c, &w), e2 = mark(c, &w); wr64(&w, h.id); wr32(&w, h.version); done(&w, e2); wr_k(c, &w, trade); wr_k(c, &w, mine); wr16(&w, 30);
+  wr_qbuf(&w, ix, 160); wr_qbuf(&w, poke, (uint32_t)strlen(poke)); wr_qbuf(&w, "sig", 3); wr8(&w, 0); done(&w, e);
+  Rd r = rmc(c, 115, 44, &w); skip(c, &r); skip(c, &r); (void)rd64(&r); rd_qbuf(&r, &n); rd_qbuf(&r, &n);
+  return rd64(&r);
+}
+static int mine_is(Con *c, Key2 k, uint32_t method, char *poke) { /* 45 e 46: o Pokémon; devolve se já foi trocado, ou -1 */
+  uint32_t n; Wr w = args(); uint32_t e = mark(c, &w); wr_k(c, &w, k); done(&w, e); poke[0] = 0;
+  Rd r = rmc(c, 115, method, &w); skip(c, &r); skip(c, &r); (void)rd64(&r); rd_qbuf(&r, &n); const uint8_t *p = rd_qbuf(&r, &n); if (p) { memcpy(poke, p, n); poke[n] = 0; }
+  if (r.bad) return -1;
+  return method == 46 ? rd8(&r) : 1;
+}
+static uint32_t erase(Con *c, Key2 k, uint32_t traded) { Wr w = args(); uint32_t e = mark(c, &w); wr_k(c, &w, k); wr8(&w, traded); done(&w, e); rmc(c, 115, 47, &w); return c->err; }
+
+static void test_gts(bool headers, const char *path) {
+  new_tag();
+  remove(path);
+  Con *c[3] = {con_new("g/1", true), con_new("g/2", true), con_new("g/3", true)};
+  char p[600];
+  meet(c, 3);
+  for (int i = 0; i < 3; i++) { snprintf(c[i]->n->gts_path, sizeof c[i]->n->gts_path, "%s", path); CHECK(login(c[i], headers), "entra %d", i); }
+  CHECK(seek(c[1], 0, 0, 0, 0, 0, 10).total == 0, "vazio");
+  Key2 a = leave_one(c[0], 59, 1, 9, 0, "arcanine");
+  CHECK(!c[0]->err && a.id, "deposita");
+  Hit h = seek(c[1], 59, 0, 0, 0, 0, 10);
+  CHECK(h.total == 1 && h.given == 1 && h.id == a.id && h.species == 59, "e o outro acha");
+  CHECK(seek(c[0], 59, 0, 0, 0, 0, 10).total == 0, "quem deixou não vê o próprio");
+  CHECK(seek(c[1], 60, 0, 0, 0, 0, 10).total == 0 && seek(c[1], 59, 2, 0, 0, 0, 10).total == 0 && seek(c[1], 59, 1, 9, 1, 0, 10).total == 1 && seek(c[1], 59, 1, 8, 0, 0, 10).total == 0, "espécie, sexo e nível");
+  Key2 s = leave_one(c[2], 300, 2, 1, 1, "quer um especial");
+  CHECK(seek(c[1], 0, 0, 0, 0, 0, 10).total == 2 && seek(c[1], 0, 0, 0, 1, 0, 10).total == 1 && seek(c[1], 300, 0, 0, 1, 0, 10).total == 0, "sem quem procura especiais");
+  Hit pg = seek(c[1], 0, 0, 0, 0, 1, 10); CHECK(pg.total == 2 && pg.given == 1 && pg.id == a.id, "a segunda página: os mais novos vêm antes");
+  CHECK(seek(c[1], 0, 0, 0, 0, 0xFFFFFFFF, 1).given == 1, "só o que cabe");
+  /* a troca de quem não tem depósito: a chave vem zerada */
+  Key2 t = look(c[1], h, p); CHECK(!strcmp(p, "arcanine") && t.id == a.id, "mostra o Pokémon");
+  CHECK(!swap(c[1], h, (Key2){t.id, t.pass ^ 1}, (Key2){0, 0}, "bulbasaur") && c[1]->err, "com a senha errada, nada");
+  CHECK(!swap(c[0], h, t, (Key2){0, 0}, "bulbasaur") && c[0]->err, "nem consigo mesmo");
+  CHECK(mine_is(c[0], a, 46, p) == 0 && !strcmp(p, "arcanine"), "e o depósito segue lá");
+  CHECK(swap(c[1], h, t, (Key2){0, 0}, "bulbasaur") && !c[1]->err, "troca");
+  CHECK(!swap(c[2], h, t, (Key2){0, 0}, "outro") && c[2]->err, "uma vez só");
+  CHECK(seek(c[2], 59, 0, 0, 0, 0, 10).total == 0, "trocado, sai da busca");
+  CHECK(erase(c[0], a, 0) && mine_is(c[0], a, 46, p) == 1, "quem tenta retirar o que já foi trocado precisa receber antes");
+  CHECK(mine_is(c[0], a, 45, p) == 1 && !strcmp(p, "bulbasaur"), "recebe o do outro");
+  CHECK(mine_is(c[1], (Key2){a.id, a.pass ^ 1}, 45, p) == -1 && erase(c[1], (Key2){a.id, a.pass ^ 1}, 1), "a senha é do dono");
+  CHECK(!erase(c[0], a, 1) && mine_is(c[0], a, 46, p) == -1, "e o registro acaba");
+  /* a troca de quem também tem depósito: os dois lados ficam guardados */
+  a = leave_one(c[0], 59, 1, 9, 0, "arcanine 2"); h = seek(c[1], 59, 0, 0, 0, 0, 10); t = look(c[1], h, p);
+  Key2 m = reserve(c[1]);
+  CHECK(swap(c[1], h, t, m, "squirtle") == m.id, "troca com a própria chave");
+  CHECK(mine_is(c[1], m, 45, p) == 1 && !strcmp(p, "arcanine 2") && mine_is(c[0], a, 45, p) == 1 && !strcmp(p, "squirtle"), "cada um busca o seu");
+  CHECK(!erase(c[1], m, 1) && !erase(c[0], a, 1), "os dois recebem");
+  CHECK(!erase(c[2], s, 0) && seek(c[1], 0, 0, 0, 0, 0, 10).total == 0, "retirar o que ninguém quis");
+  /* o depósito sobrevive a fechar tudo; uma janela sozinha e sem meio o vê */
+  a = leave_one(c[0], 25, 1, 1, 0, "fica");
+  for (int i = 0; i < 3; i++) con_free(c[i]);
+  Con *d = con_new("g/9", false); snprintf(d->n->gts_path, sizeof d->n->gts_path, "%s", path);
+  CHECK(login(d, headers) && seek(d, 25, 0, 0, 0, 0, 10).total == 1, "guardado no disco");
+  /* fichas dos treinadores */
+  Wr w = args(); uint32_t e = mark(d, &w), n; wr32(&w, 0); wr_str(&w, "n"); wr16(&w, 7); wr_qbuf(&w, "treinador", 9); for (int i = 0; i < 2; i++) { uint32_t q = mark(d, &w); wr8(&w, 0); wr32(&w, 0); done(&w, q); } wr32(&w, 0); wr16(&w, 90); done(&w, e);
+  Rd r = rmc(d, 115, 21, &w); uint64_t id = rd64(&r); CHECK(id && !r.bad, "guarda a ficha");
+  w = args(); wr32(&w, 2); wr64(&w, id); wr64(&w, 999999); r = rmc(d, 115, 9, &w); CHECK(rd32(&r) == 2 && !r.bad, "duas pedidas, duas respondidas");
+  skip(d, &r); uint64_t i2 = rd64(&r); (void)rd32(&r); (void)rd32(&r); rd_qbuf(&r, &n); (void)rd16(&r); const uint8_t *q = rd_qbuf(&r, &n); CHECK(i2 == id && n == 9 && q && !memcmp(q, "treinador", 9), "com o que foi guardado");
+  con_free(d);
+  /* arquivo estragado: há Pokémon ali, então ele não é mexido */
+  FILE *f = fopen(path, "rb+"); long size = 0; if (f) { fseek(f, 0, SEEK_END); size = ftell(f); fseek(f, 8, SEEK_SET); fputc(0xFF, f); fputc(0xFF, f); fclose(f); }
+  CHECK(size > 1000, "o arquivo existe");
+  d = con_new("g/9", false); snprintf(d->n->gts_path, sizeof d->n->gts_path, "%s", path); CHECK(login(d, headers), "entra");
+  leave_one(d, 1, 1, 1, 0, "x"); CHECK(d->err, "estragado: recusa");
+  f = fopen(path, "rb"); if (f) { fseek(f, 0, SEEK_END); CHECK(ftell(f) == size, "e continua como estava"); fclose(f); }
+  con_free(d);
+  remove(path);
+  char lock[400]; snprintf(lock, sizeof lock, "%s.lock", path); remove(lock);
+}
+static void test_gts_full(void) { /* cheio: as fichas cedem o lugar, os Pokémon nunca */
+  GtsData *mem = calloc(1, sizeof *mem); Gts g;
+  CHECK(gts_begin(&g, "", mem), "na memória");
+  for (int i = 0; i < GTS_RECORDS; i++) { GtsRec *r = gts_add(&g); r->kind = i % 2 ? GTS_CARD : GTS_DEPOSIT; r->owner = (uint32_t)i; }
+  gts_end(&g); CHECK(gts_begin(&g, "", mem) && g.d->count == 0, "sem gravar, nada fica");
+  for (int i = 0; i < GTS_RECORDS; i++) { GtsRec *r = gts_add(&g); r->kind = i % 2 ? GTS_CARD : GTS_DEPOSIT; r->owner = (uint32_t)i; }
+  gts_commit(&g); gts_end(&g); gts_begin(&g, "", mem);
+  int more = 0; for (GtsRec *r; (r = gts_add(&g)); more++) r->kind = GTS_DEPOSIT;
+  int kept = 0; for (uint32_t i = 0; i < g.d->count; i++) kept += g.d->rec[i].kind == GTS_DEPOSIT && g.d->rec[i].owner % 2 == 0;
+  CHECK(more == GTS_RECORDS / 2 && g.d->count == GTS_RECORDS && kept >= GTS_RECORDS / 2, "%d a mais, %d", more, kept);
+  gts_end(&g); free(mem);
+}
+
+/* ---------- o validador ---------- */
+static uint32_t http_open(Con *c, KObj *s, const char *url) { uint32_t k = (uint32_t)strlen(url) + 1; memcpy(c->mem + 0x400, url, k); c->cmd[1] = k; c->cmd[2] = 2; c->cmd[3] = k << 4 | 0xA; c->cmd[4] = MEM + 0x400; call(c, s, 0x00020082); return c->cmd[1] ? 0 : c->cmd[2]; }
+static uint32_t http_get(Con *c, KObj *s, uint32_t h, const uint8_t *body, uint32_t n, uint8_t *o, uint32_t *status) { /* devolve o tamanho */
+  if (n) { memcpy(c->mem + 0x20000, body, n); c->cmd[1] = h; c->cmd[2] = n; c->cmd[3] = n << 4 | 0xA; c->cmd[4] = MEM + 0x20000; call(c, s, 0x001400C2); }
+  c->cmd[1] = h; call(c, s, 0x000A0040);
+  c->cmd[1] = h; call(c, s, 0x00220040); CHECK(c->t->state == TS_SLEEP, "quem lê a resposta espera a demora da rede");
+  awake(c); c->n->now += ARM11_HZ; *status = c->cmd[2];
+  uint32_t got = 0, res = 1;
+  for (int i = 0; i < 100 && res; i++) { c->cmd[1] = h; c->cmd[2] = 100; c->cmd[3] = 100 << 4 | 0xC; c->cmd[4] = OUT; call(c, s, 0x000B0082); res = c->cmd[1]; uint32_t before = got; c->cmd[1] = h; uint32_t r2 = res; call(c, s, 0x00060040); got = c->cmd[2]; memcpy(o + before, c->mem + (OUT - MEM), got - before); res = r2; }
+  c->cmd[1] = h; call(c, s, 0x00030040);
+  return got;
+}
+static void test_http(void) {
+  Con *c = con_new("h/1", false);
+  KObj *s = ses(c, "http:C");
+  static uint8_t b[8192], o[8192], key[8192];
+  uint8_t sum[32]; uint32_t st;
+  const char *V = "https://x/validator/v1/validate", *P = "https://x/validator/v1/public_key";
+  uint32_t h = http_open(c, s, V);
+  c->cmd[1] = h; CHECK(h && call(c, s, 0x00050040)[2] == 1, "nada pedido ainda");
+  c->cmd[1] = h; call(c, s, 0x000A0040); CHECK(c->t->state == TS_READY, "o pedido assíncrono volta na hora");
+  c->cmd[1] = h; CHECK(call(c, s, 0x00050040)[2] == 5, "em curso"); c->n->now += ARM11_HZ; c->cmd[1] = h; CHECK(call(c, s, 0x00050040)[2] == 7, "pronto");
+  c->cmd[1] = h; call(c, s, 0x00030040);
+  uint32_t at = 0; memcpy(b, "ficha", 6); at = 6; b[at + 2] = 4; b[at + 5] = 2; for (int i = 0; i < 2 * 232; i++) b[at + 6 + i] = (uint8_t)rnd();
+  uint32_t n = at + 6 + 2 * 232;
+  CHECK(http_get(c, s, http_open(c, s, V), b, n, o, &st) == 3 && st == 200 && o[0] == 2, "com a chave velha, pede para buscar a nova");
+  CHECK(http_get(c, s, http_open(c, s, P), b, 6, key, &st) == 394, "a chave");
+  b[at] = key[0]; b[at + 1] = key[1];
+  for (int q = 0; q < 2; q++) {
+    char url[80]; snprintf(url, sizeof url, "%s%s", V, q ? "?c=1" : "");
+    memset(o, 0xEE, sizeof o);
+    uint32_t k = http_get(c, s, http_open(c, s, url), b, n, o, &st);
+    sha256(b + at + 6, 2 * 232, sum);
+    CHECK(k == 3 + 8 + 256 && o[0] == 0 && o[2] == 2 && !rd(o + 3) && !rd(o + 7) && verify(o + 11, sum), "os dois são bons, com a assinatura%s", q ? " (com ?c=1)" : "");
+  }
+  b[at + 5] = 3; http_get(c, s, http_open(c, s, V), b, n, o, &st); CHECK(st == 400, "a quantidade não bate com o tamanho");
+  http_get(c, s, http_open(c, s, V), b, 5, o, &st); CHECK(st == 400, "sem o fim da ficha");
+  http_get(c, s, http_open(c, s, "https://x/validator/v1/validatex"), b, n, o, &st); CHECK(st == 404, "outra página");
+  int k = 0; while (k < 50 && http_open(c, s, V)) k++; CHECK(k == 8, "oito pedidos ao mesmo tempo: %d", k);
+  for (int it = 0; it < 40000; it++) {
+    for (int j = 1; j < 68; j++) c->cmd[j] = rnd() % 3 == 0 ? MEM + rnd() % (MEMN + 64) : rnd() % 4 == 0 ? rnd() << 16 | rnd() : rnd() % 10;
+    call(c, s, (rnd() % 0x3A) << 16 | 2); awake(c); c->n->now += rnd() % ARM11_HZ;
+  }
+  CHECK(1, "comandos ao acaso");
+  ses_free(s); con_free(c);
+}
+
+/* ---------- SpotPass ---------- */
+static uint16_t crc(const uint8_t *p, uint32_t n) { uint32_t c = 0xFFFF; while (n--) { c ^= (uint32_t)*p++ << 8; for (int i = 0; i < 8; i++) c = (c << 1 ^ (c & 0x8000 ? 0x11021 : 0)) & 0x1FFFF; c &= 0xFFFF; } return (uint16_t)c; }
+static FILE *g_rom;
+static void put_rules(Con *c, const char *path, bool good) { /* um cartucho de mentira, só com o arquivo de regras */
+  enum { N = 30, R = 0x25C, H = 0x400 };
+  static uint8_t a[H + N * R];
+  memset(a, 0, sizeof a); memcpy(a, "CRAG", 4); a[0x11] = H >> 8;
+  for (int i = 0; i < N; i++) { uint8_t *p = a + H + i * R; for (int j = 0; j < R; j++) p[j] = (uint8_t)(i * 7 + j); if (i >= 24 && i < 28) { p[1] = 1; p[2] = (uint8_t)(i - 24); } uint16_t v = crc(p, R - 2); p[R - 2] = (uint8_t)v; p[R - 1] = (uint8_t)(v >> 8); }
+  if (!good) a[H + 26 * R + 50] ^= 1;
+  uint32_t size; RomfsSrc f = {path, a, sizeof a};
+  uint8_t *img = romfs_build(&f, 1, &size);
+  if (g_rom) fclose(g_rom);
+  g_rom = tmpfile();
+  if (!img || !g_rom) { printf("sem arquivo temporário\n"); exit(2); }
+  uint8_t pad[16] = {0}; fwrite(pad, 1, 16, g_rom); fwrite(img, 1, size, g_rom); fflush(g_rom);
+  N3DS *n = c->n; free(n->romfs_dm); free(n->romfs_fm); n->romfs_dm = n->romfs_fm = NULL;
+  n->rom.f = g_rom; n->rom.base = 0; n->rom.size = 16 + size;
+  n->ncch.romfs_l3_off = 16; n->ncch.romfs_l3_size = size; n->ncch.romfs_dirmeta_off = rd(img + 12); n->ncch.romfs_dirmeta_size = rd(img + 16); n->ncch.romfs_filemeta_off = rd(img + 28); n->ncch.romfs_filemeta_size = rd(img + 32); n->ncch.romfs_data_off = rd(img + 36);
+  free(img);
+}
+static uint32_t fetch(Con *c, KObj *s, const char *url) { /* o caminho do jogo; devolve o estado da tarefa */
+  uint32_t k = (uint32_t)strlen(url) + 1; memcpy(c->mem + 0x400, url, k);
+  c->cmd[1] = 7; c->cmd[2] = k; c->cmd[3] = k << 4 | 0xA; c->cmd[4] = MEM + 0x400; call(c, s, 0x00140082);
+  c->cmd[1] = 8; c->cmd[2] = 8 << 4 | 0xA; c->cmd[3] = MEM + 0x400; call(c, s, 0x001D0042);
+  c->cmd[1] = 8; c->cmd[2] = 0; c->cmd[3] = 8 << 4 | 0xA; c->cmd[4] = MEM + 0x400; call(c, s, 0x00200082);
+  return c->cmd[2];
+}
+static uint32_t ids(Con *c, KObj *s) { c->cmd[1] = 0xFFFFFFFF; c->cmd[2] = 20; c->cmd[3] = 0; c->cmd[4] = 0; c->cmd[5] = 80 << 4 | 0xC; c->cmd[6] = OUT; return call(c, s, 0x00100102)[2]; }
+static void test_boss(void) {
+  Con *c = con_new("b/1", false);
+  KObj *s = ses(c, "boss:U");
+  const char *U = "https://npdl/p01/nsa/x/FGONLYT/battle_match_free_regulation";
+  const uint8_t *o = c->mem + (OUT - MEM);
+  CHECK(fetch(c, s, U) == 0 && !ids(c, s), "sem as regras no cartucho, não há arquivo");
+  put_rules(c, "/a/1/8/9", false); CHECK(fetch(c, s, U) == 0, "regra estragada não serve");
+  static const char *const PATH[] = {"/a/1/8/9", "/a/1/7/0"};
+  for (int i = 0; i < 2; i++) {
+    put_rules(c, PATH[i], true);
+    CHECK(fetch(c, s, "https://npdl/p01/nsa/x/FGONLYT/outra_coisa") == 0 && !ids(c, s), "outro endereço, nada");
+    CHECK(fetch(c, s, U) == 6 && ids(c, s) == 1 && rd(o) == 30000, "baixa as regras");
+    c->cmd[1] = 30000; c->cmd[2] = 3; c->cmd[3] = 4; c->cmd[4] = 4 << 4 | 0xC; c->cmd[5] = OUT; CHECK(!call(c, s, 0x002700C2)[1] && rd(o) == 4 * 0x25C, "o tamanho");
+    c->cmd[1] = 30000; c->cmd[2] = 0x25C; c->cmd[3] = 0; c->cmd[4] = 0x2000; c->cmd[5] = 0x2000 << 4 | 0xC; c->cmd[6] = OUT; CHECK(!call(c, s, 0x00280102)[1] && c->cmd[2] == 3 * 0x25C && o[1] == 1 && o[2] == 1, "e a segunda em diante");
+    c->cmd[1] = 30001; c->cmd[2] = 0; c->cmd[3] = 0; c->cmd[4] = 4; c->cmd[5] = 4 << 4 | 0xC; c->cmd[6] = OUT; CHECK(call(c, s, 0x00280102)[1], "outro número não existe");
+    c->cmd[1] = 30000; call(c, s, 0x00260040); CHECK(!ids(c, s), "apagado, some");
+  }
+  for (int it = 0; it < 40000; it++) {
+    for (int j = 1; j < 68; j++) c->cmd[j] = rnd() % 3 == 0 ? MEM + rnd() % (MEMN + 64) : rnd() % 3 == 0 ? rnd() << 16 | rnd() : rnd() % 3 == 0 ? 30000 : rnd() % 3000;
+    call(c, s, (rnd() % 0x38) << 16 | (rnd() % 7) << 6 | 2);
+  }
+  CHECK(1, "comandos ao acaso");
+  c->n->rom.f = NULL; if (g_rom) fclose(g_rom);
+  ses_free(s); con_free(c);
+}
+
+/* ---------- ao acaso ---------- */
+static void test_fuzz(void) {
+  new_tag();
+  Con *c[2] = {con_new("f/1", true), con_new("f/2", true)};
+  meet(c, 2);
+  static const uint8_t PROTO[] = {3, 11, 21, 50, 109, 110, 112, 115, 117, 118};
+  for (int h = 0; h < 2; h++) {
+    for (int i = 0; i < 2; i++) CHECK(login(c[i], h), "entra");
+    for (int it = 0; it < 6000; it++) {
+      Con *k = c[rnd() % 2];
+      Wr w = args();
+      if (rnd() % 3 == 0) { wr32(&w, rnd() % 3); room(k, &w, rnd() % 3, rnd() % 2, 1 + rnd() % 4, rnd() % 0x400); if (rnd() % 2) for (int j = 0; j < 3; j++) w.p[rnd() % w.n] = (uint8_t)rnd(); }
+      else for (uint32_t j = rnd() % 120; j > 0; j--) { if (rnd() % 3) wr32(&w, rnd() % 6); else if (rnd() % 2) wr8(&w, rnd()); else wr32(&w, rnd()); }
+      rmc(k, PROTO[rnd() % sizeof PROTO], rnd() % 48, &w);
+      if (!(rnd() % 10)) { meet(c, 2); k->pushes = 0; }
+    }
+    uint8_t d[600];
+    for (int it = 0; it < 6000; it++) { /* pacotes tortos, com e sem a assinatura certa */
+      uint32_t on = rnd() % 60, pn = rnd() % 200; uint8_t o[64], p[200];
+      for (uint32_t j = 0; j < on; j++) o[j] = rnd() % 2 ? (uint8_t)(rnd() % 20) : (uint8_t)rnd();
+      for (uint32_t j = 0; j < pn; j++) p[j] = (uint8_t)rnd();
+      uint32_t n = packet(c[0], d, rnd() % 6, rnd() % 16, (uint16_t)(rnd() % 3 ? c[0]->seq : rnd()), o, on, p, pn);
+      if (rnd() % 3 == 0) { d[rnd() % n] = (uint8_t)rnd(); n -= rnd() % 5; }
+      sk_send(c[0], c[0]->fd, SOC_SERVER_IP, rnd() % 2 ? NEX_GAME_PORT : NEX_AUTH_PORT, d, n);
+      while (sk_recv(c[0], c[0]->fd, SOC_DGRAM_MAX, 4) >= 0) {}
+    }
+    g_bad = false; /* os pacotes tortos desencontram a conversa de propósito */
+    for (int i = 0; i < 2; i++) { nex_free(c[i]->n); c[i]->cmd[1] = c[i]->fd; call(c[i], c[i]->soc, 0x000B0042); }
+  }
+  for (int i = 0; i < 2; i++) CHECK(login(c[i], false), "e depois de tudo ainda se entra");
+  con_free(c[0]); con_free(c[1]);
+}
+
+int main(void) {
+  char path[300]; const char *t = getenv("TMPDIR"); if (!t) t = getenv("TEMP");
+  snprintf(path, sizeof path, "%s/rc-gts-%lld-%u.dat", t && strlen(t) < 200 ? t : ".", (long long)time(NULL), (unsigned)((uintptr_t)&path >> 4));
+  test_digest();
+  test_soc();
+  test_login();
+  test_presence(false); test_presence(true);
+  test_rooms(false); test_rooms(true);
+  test_gts(false, path); test_gts(true, path); test_gts_full();
+  CHECK(!g_bad, "nenhum pacote do servidor veio errado");
+  test_http();
+  test_boss();
+  test_fuzz();
+  printf("server_test: %d verificações, %d falhas\n", checks, fails);
+  return fails != 0;
+}

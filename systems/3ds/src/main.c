@@ -15,6 +15,7 @@
 #include "hires.h"
 #include "frontend.h"
 #include "game.h"
+#include "gts.h"
 #include "icon.h"
 #include "layout.h"
 #include "menu.h"
@@ -40,7 +41,7 @@ static void delay_ms_sdl(unsigned ms) { SDL_Delay(ms); }
  * --link-sock NOME: outro ponto de encontro (testes); --aparelho NOME: a identidade do console no lugar da do jogo e do perfil (testes). */
 static int g_link_cli = -1; /* -1 = segue o menu e o arquivo; 0 = --no-link; 1 = --link */
 static bool g_link_want;    /* o que o menu/arquivo pedem (vale quando g_link_cli = -1) */
-static const char *g_link_sock, *g_who;
+static const char *g_link_sock, *g_who, *g_gts;
 static int g_group_i, g_group_n; /* --grupo I/N: o lugar desta janela no grupo que o launcher abriu; 0 = janela solta */
 static bool g_remote;       /* PN_REMOTO: a janela parada à espera de comandos conta como pausada, e quem está andando não a espera */
 static bool g_windowed;     /* sem janela e sem --link nem --aparelho, o console é o padrão: as capturas de referência não mudam */
@@ -72,6 +73,7 @@ static bool boot_load(N3DS *n) {
   char err[300] = "", who[120];
   snprintf(who, sizeof who, "%s/%d", GAME_ID, g_profile);
   if (g_who || g_windowed || g_link_cli == 1) n3ds_set_identity(n, g_who ? g_who : who);
+  if (g_gts) snprintf(n->gts_path, sizeof n->gts_path, "%s", g_gts); else if (g_windowed) gts_default_path(n->gts_path, sizeof n->gts_path, GAME_GEN);
   if (n3ds_load_at(n, g_boot.rom, g_boot.off, g_boot.size, err, sizeof err)) { link_apply(n); return true; }
   fprintf(stderr, "error: %s: %s\n", g_boot.rom, err);
   n3ds_free(n);
@@ -945,6 +947,7 @@ static void usage(void) {
           "--hires N[s]: so com --headless: desenha tambem em N vezes a resolucao (s: com as bordas suavizadas) e grava cada --shot tambem em ARQUIVO.hr.ppm (para comparar).\n"
           "--link / --no-link: liga ou desliga a conexao com os outros jogos da mesma geracao (mandam mais que o menu); --link-sock NOME: outro ponto de encontro;\n"
           "                    --aparelho NOME: a identidade do console no lugar da do jogo e do perfil (testes).\n"
+          "--gts ARQUIVO: outro lugar para o deposito do GTS (com janela, o padrao e a pasta de dados do usuario; sem janela, so na memoria).\n"
           "--grupo I/N: esta e a janela I (1 a N) de um grupo de N janelas (2 a 4) lado a lado na tela (o launcher passa).\n"
           "--restart QUADRO: so com --headless: reinicia o jogo nesse quadro, como o item Reiniciar o jogo do menu (para testar).\n"
           "--rom-offset N --rom-size M: a imagem comeca no byte N do arquivo ROM e tem M bytes (o .exe do Windows passa o proprio arquivo, com a ROM no fim dele).\n"
@@ -980,6 +983,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--grupo") && i + 1 < argc) { if (!parse_group_arg(argv[++i], &g_group_i, &g_group_n)) return 2; }
     else if (!strcmp(a, "--link-sock") && i + 1 < argc) g_link_sock = argv[++i];
     else if (!strcmp(a, "--aparelho") && i + 1 < argc) g_who = argv[++i];
+    else if (!strcmp(a, "--gts") && i + 1 < argc) g_gts = argv[++i];
     else if (!strcmp(a, "--hires") && i + 1 < argc) { char c = 0; if (sscanf(argv[++i], "%d%c", &hl_hires, &c) < 1 || hl_hires < 1 || hl_hires > 12) hl_hires = 1; hl_smooth = c == 's'; }
     else if (!strcmp(a, "--restart") && i + 1 < argc) restart_at = atoi(argv[++i]);
     else if (!strcmp(a, "--rom-offset") && i + 1 < argc) rom_offset = strtoull(argv[++i], NULL, 10);

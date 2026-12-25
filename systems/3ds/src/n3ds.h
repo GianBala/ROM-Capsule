@@ -268,6 +268,12 @@ struct N3DS {
   struct Uds *uds;               /* a rede local (uds.c) */
   struct Ir *ir;                 /* o infravermelho (ir.c) */
   struct Frd *frd;               /* a lista de amigos (frd.c) */
+  struct Http *http;             /* as páginas (http.c) */
+  struct Boss *boss;             /* o SpotPass (boss.c) */
+  struct Soc *soc;               /* os sockets (soc.c) */
+  struct Nex *nex;               /* o servidor de jogos (nex.c) */
+  char gts_path[600];            /* o depósito do GTS (gts.h); vazio = só em memória */
+  struct NexGame *nexgame;       /* o que os métodos guardam (nexgame.c) */
   struct Cec *cec;               /* o StreetPass (cecd.c) */
   struct Cam *cam;               /* as câmeras (cam.c) */
   N3dsIdent ident;
@@ -361,7 +367,7 @@ void kernel_wake(N3DS *n, Thread *t);
 Thread *kernel_current(Cpu *c);
 
 /* serviços (services.c) */
-enum { SVC_NONE = 0, SVC_SRV, SVC_APT, SVC_GSP, SVC_HID, SVC_FS, SVC_CFG, SVC_PTM, SVC_DSP, SVC_LDR, SVC_STUB, SVC_FSFILE, SVC_IR, SVC_CEC, SVC_CAM, SVC_FRD, SVC_AC, SVC_FSDIR, SVC_Y2R, SVC_ERRF, SVC_UDS, SVC_COUNT };
+enum { SVC_NONE = 0, SVC_SRV, SVC_APT, SVC_GSP, SVC_HID, SVC_FS, SVC_CFG, SVC_PTM, SVC_DSP, SVC_LDR, SVC_STUB, SVC_FSFILE, SVC_IR, SVC_CEC, SVC_CAM, SVC_FRD, SVC_AC, SVC_SOC, SVC_HTTP, SVC_BOSS, SVC_FSDIR, SVC_Y2R, SVC_ERRF, SVC_UDS, SVC_COUNT };
 void services_init(N3DS *n);
 void y2r_request(Cpu *c, KObj *s, uint32_t *cmd); void y2r_free(N3DS *n); /* y2r.c */
 void dsp_tick(N3DS *n); void dsp_load_component(N3DS *n, uint32_t addr, uint32_t size); void dsp_free(N3DS *n); void dsp_report(const N3DS *n, FILE *f); /* dsp.c */

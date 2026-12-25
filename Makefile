@@ -157,6 +157,10 @@ $(T)/dsgroup_test: systems/nds/tests/dsgroup_test.c systems/nds/src/dsgroup.c sy
 $(T)/net_test: systems/3ds/tests/net_test.c $(ENGINE) $(HDR)
 	@mkdir -p $(T)
 	$(CC) $(CFLAGS) $(INC) systems/3ds/tests/net_test.c $(ENGINE) -o $@ -lm $(WINLIBS)
+# a "internet" do 3DS, que mora dentro do programa (soc.c, nex.c, nexgame.c, http.c, gts.c, boss.c): um jogo de mentira entra no servidor e chama os métodos
+$(T)/server_test: systems/3ds/tests/server_test.c $(ENGINE) $(HDR)
+	@mkdir -p $(T)
+	$(CC) $(CFLAGS) $(INC) systems/3ds/tests/server_test.c $(ENGINE) -o $@ -lm $(WINLIBS)
 # a câmera do 3DS (systems/3ds/src/cam.c) e a leitura de imagens (picture.c)
 $(T)/cam_test: systems/3ds/tests/cam_test.c systems/3ds/tests/cam_data.h $(ENGINE) $(HDR)
 	@mkdir -p $(T)

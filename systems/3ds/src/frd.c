@@ -7,6 +7,8 @@
 #include <time.h>
 
 #include "frd.h"
+#include "http.h"
+#include "nex.h"
 #include "svcutil.h"
 #include "uds.h"
 
@@ -78,6 +80,7 @@ static Friend myself(const N3DS *n) {
   return me;
 }
 int frd_count(const N3DS *n) { return n->frd ? n->frd->count : 0; }
+bool frd_is_friend(const N3DS *n, uint32_t principal) { for (int i = 0; i < frd_count(n); i++) if (n->frd->f[i].principal == principal) return true; return false; }
 
 static void meet(N3DS *n, struct Frd *d, Friend f) {
   if (!usable(&f) || f.principal == n->ident.principal) return;
@@ -152,6 +155,47 @@ static void ask_each(N3DS *n, struct Frd *d, uint32_t id, uint32_t count, uint32
   }
 }
 
+/* A conta no "serviço de jogos na internet": o jogo pede um bilhete e recebe o endereço do servidor de autenticação (que é o nosso, nex.c), e pede o dos outros serviços (http.c).
+ * O bilhete e o endereço em si não significam nada: quem confere é o nosso próprio servidor. Os números de resultado, 1 e 7, são os que o jogo exige (lidos no código do Pokémon X). */
+enum { GAME_AUTH = 0x138, SERVICE_AUTH = 0x198, RESULT_GAME = 1, RESULT_SERVICE = 7, HTTP_OK = 200 };
+static void send_buf(N3DS *n, uint32_t *cmd, uint32_t id, uint32_t out, const void *d, uint32_t size) {
+  sys_write(n, out, d, size);
+  reply(cmd, id, 1, 2, RES_OK); cmd[2] = size << 14 | 2; cmd[3] = out;
+}
+static void online(N3DS *n, uint32_t *cmd, uint32_t id, uint32_t out) {
+  uint8_t o[SERVICE_AUTH] = {0};
+  uint64_t now = nex_time(n);
+  KObj *e;
+  switch (id) {
+  case 0x0003: case 0x0028: case 0x002A: /* Login, RequestGameAuthenticationData, RequestServiceLocatorData: o evento diz que terminou */
+    e = kobj_get(n, cmd[id == 0x0003 ? 2 : id == 0x0028 ? 13 : 12], KT_EVENT);
+    if (e) kobj_signal(n, e);
+    reply(cmd, id, 1, 0, RES_OK);
+    return;
+  case 0x0010: { /* GetMyPassword */
+    char pass[0x100] = {0};
+    nex_password(n, pass);
+    send_buf(n, cmd, id, out, pass, cmd[1] < sizeof pass ? cmd[1] : sizeof pass);
+    return;
+  }
+  case 0x0029: /* GetGameAuthenticationData */
+    put32(o, RESULT_GAME); put32(o + 4, HTTP_OK);
+    snprintf((char *)o + 8, 0x20, "%s", NEX_AUTH_HOST);
+    put32(o + 0x28, NEX_AUTH_PORT);
+    snprintf((char *)o + 0x30, 0x100, "rom-capsule");
+    memcpy(o + 0x130, &now, sizeof now);
+    send_buf(n, cmd, id, out, o, GAME_AUTH);
+    return;
+  default: /* GetServiceLocatorData */
+    put32(o, RESULT_SERVICE); put32(o + 4, HTTP_OK);
+    snprintf((char *)o + 8, 0x80, "%s", HTTP_HOST);
+    snprintf((char *)o + 0x88, 0x100, "rom-capsule");
+    o[0x188] = 'Y';
+    memcpy(o + 0x190, &now, sizeof now);
+    send_buf(n, cmd, id, out, o, SERVICE_AUTH);
+  }
+}
+
 void frd_request(Cpu *c, KObj *s, uint32_t *cmd) {
   N3DS *n = c->sys;
   struct Frd *d = get(n);
@@ -159,8 +203,9 @@ void frd_request(Cpu *c, KObj *s, uint32_t *cmd) {
   if (!d) { reply(cmd, id, 1, 0, 0xD86007F3u); return; }
   Friend me = myself(n);
   uint8_t o[ONE_MAX + 32] = {0};
+  if (n->ident.set && (id == 0x0003 || id == 0x0010 || (id >= 0x0028 && id <= 0x002B))) { online(n, cmd, id, out); return; }
   switch (id) {
-  case 0x0001: case 0x0002: case 0x0003: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 0; return; /* HasLoggedIn, IsOnline: não há internet */
+  case 0x0001: case 0x0002: reply(cmd, id, 2, 0, RES_OK); cmd[2] = n->ident.set; return; /* HasLoggedIn, IsOnline */
   case 0x0005: /* GetMyFriendKey */
     reply(cmd, id, 5, 0, RES_OK);
     if (n->ident.set) put_key(o, &me);

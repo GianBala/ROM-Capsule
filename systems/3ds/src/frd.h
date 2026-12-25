@@ -9,3 +9,4 @@ void frd_tick(N3DS *n);                                /* chamado por uds_tick *
 void frd_free(N3DS *n);
 void frd_my_name(const N3DS *n, uint16_t out[FRD_NAME]); /* o nome deste console, que sai do jogo e do perfil */
 int frd_count(const N3DS *n);
+bool frd_is_friend(const N3DS *n, uint32_t principal);

@@ -7,7 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum { AIR_SEATS = 4, AIR_MSG_MAX = 1600, AIR_BOARD_MAX = 1024 };
+enum { AIR_SEATS = 4, AIR_MSG_MAX = 1600, AIR_BOARD_MAX = 1024, AIR_COMMON = 1 << 17 };
 enum { AIR_BEACON = 0, AIR_IR, AIR_CEC, AIR_FRD, AIR_BOARDS };
 
 typedef struct Air Air;
@@ -29,4 +29,7 @@ bool air_room(const Air *a, int seat, uint32_t n); /* cabe uma mensagem de n byt
 bool air_send(Air *a, int seat, uint32_t type, const void *data, uint32_t n);
 bool air_recv(Air *a, int *seat, uint32_t *type, uint8_t *data, uint32_t *n); /* data: AIR_MSG_MAX bytes */
 void air_publish(Air *a, int board, const void *data, uint32_t n);            /* n = 0: retira o aviso */
+void *air_lock(Air *a);                           /* a área comum (AIR_COMMON bytes, zerada quando a primeira janela chega), só para esta janela até air_unlock; NULL = sem vaga ou ocupada demais */
+void air_unlock(Air *a);
+uint32_t air_my_session(const Air *a);
 uint32_t air_read(const Air *a, int seat, int board, uint8_t *data);          /* o tamanho, ou 0; data: AIR_BOARD_MAX bytes */

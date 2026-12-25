@@ -23,7 +23,7 @@
 #endif
 
 enum { RING = 1 << 16, DEAD_MS = 1500, RETRY_MS = 1000 };
-#define AIR_LAYOUT 4 /* muda quando a memória compartilhada muda de formato: versões diferentes não se veem */
+#define AIR_LAYOUT 5 /* muda quando a memória compartilhada muda de formato: versões diferentes não se veem */
 
 typedef struct { uint32_t len, type, from, to; } MsgHead; /* from, to: as sessões de quem manda e de quem recebe */
 typedef struct { _Atomic uint32_t head, tail; uint8_t pad[56]; uint8_t buf[RING]; } Ring; /* contam bytes sem dar a volta; a posição é o resto por RING */
@@ -36,7 +36,7 @@ typedef struct {
   Board board[AIR_BOARDS];
   Ring from[AIR_SEATS]; /* o que o lugar k mandou para este */
 } Seat;
-typedef struct { Seat seat[AIR_SEATS]; } Shm;
+typedef struct { Seat seat[AIR_SEATS]; uint64_t common[AIR_COMMON / 8]; } Shm;
 
 struct Air {
   Shm *shm;
@@ -49,9 +49,9 @@ struct Air {
   bool paused;
   uint64_t now, shift; /* o tempo desta janela, e o que se tira dele para dar o avanço (air_align) */
 #ifdef _WIN32
-  HANDLE map, lock;
+  HANDLE map, lock, gate; /* gate: a trava da área comum, tomada por instantes */
 #else
-  int lock;
+  int lock, gate;
 #endif
 };
 
@@ -94,6 +94,10 @@ static bool shm_open_(Air *a, const char *id) {
   return true;
 }
 static void shm_close_(Air *a) { if (a->shm) UnmapViewOfFile(a->shm); if (a->map) CloseHandle(a->map); a->shm = NULL; a->map = NULL; }
+static bool gate_open(Air *a) { char nm[240]; snprintf(nm, sizeof nm, "%s-gate", a->base); a->gate = CreateMutexA(NULL, FALSE, nm); return a->gate != NULL; }
+static bool gate_take(Air *a) { DWORD r = WaitForSingleObject(a->gate, 250); return r == WAIT_OBJECT_0 || r == WAIT_ABANDONED; } /* abandonada: quem a segurava morreu, e ela passa para cá */
+static void gate_drop(Air *a) { ReleaseMutex(a->gate); }
+static void gate_close(Air *a) { if (a->gate) CloseHandle(a->gate); a->gate = NULL; }
 #else
 static int seat_file(const Air *a, int k) {
   char nm[240];
@@ -134,6 +138,13 @@ static bool shm_open_(Air *a, const char *id) {
   return true;
 }
 static void shm_close_(Air *a) { if (a->shm) munmap(a->shm, sizeof(Shm)); a->shm = NULL; }
+static bool gate_open(Air *a) { char nm[240]; snprintf(nm, sizeof nm, "%s.gate", a->base); a->gate = open(nm, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600); return a->gate >= 0; }
+static bool gate_take(Air *a) { /* o sistema solta a trava sozinho se quem a segura morrer */
+  for (int i = 0; i < 2500; i++) { if (flock(a->gate, LOCK_EX | LOCK_NB) == 0) return true; nanosleep(&(struct timespec){0, 100000}, NULL); }
+  return false;
+}
+static void gate_drop(Air *a) { flock(a->gate, LOCK_UN); }
+static void gate_close(Air *a) { if (a->gate >= 0) close(a->gate); a->gate = -1; }
 #endif
 
 static uint32_t new_session(const Air *a) {
@@ -162,6 +173,12 @@ static void take_seat(Air *a) {
     atomic_fetch_add(&s->beat, 1);
     a->seat = k;
     a->session = new_session(a);
+    if (gate_take(a)) { /* a primeira janela a chegar limpa a área comum: o que há nela é de um grupo que já fechou */
+      bool alone = true;
+      for (int j = 0; j < AIR_SEATS; j++) if (j != k && atomic_load(&a->shm->seat[j].session) && !lock_dead(a, j)) alone = false;
+      if (alone) memset(a->shm->common, 0, sizeof a->shm->common);
+      gate_drop(a);
+    }
     atomic_store(&s->session, a->session);
     return;
   }
@@ -172,7 +189,7 @@ Air *air_open(const char *gen, const char *tag, const char *name, int profile) {
   if (!a) return NULL;
   a->seat = -1;
 #ifndef _WIN32
-  a->lock = -1;
+  a->lock = a->gate = -1;
 #endif
   a->profile = profile;
   snprintf(a->name, sizeof a->name, "%s", name ? name : "");
@@ -181,6 +198,7 @@ Air *air_open(const char *gen, const char *tag, const char *name, int profile) {
   for (const char *p = tag ? tag : ""; *p; p++) h = (h ^ (uint8_t)*p) * 16777619u;
   if (tag && *tag) snprintf(id, sizeof id, "%.20s-%08x", gen, h); else snprintf(id, sizeof id, "%.20s", gen);
   if (!shm_open_(a, id)) { free(a); return NULL; }
+  if (!gate_open(a)) { shm_close_(a); free(a); return NULL; }
   take_seat(a);
   return a;
 }
@@ -188,6 +206,7 @@ Air *air_open(const char *gen, const char *tag, const char *name, int profile) {
 void air_close(Air *a) {
   if (!a) return;
   if (a->seat >= 0) { atomic_store(&a->shm->seat[a->seat].session, 0); lock_drop(a); }
+  gate_close(a);
   shm_close_(a);
   free(a);
 }
@@ -305,6 +324,10 @@ void air_publish(Air *a, int b, const void *data, uint32_t n) {
   atomic_store_explicit(&d->len, n, memory_order_relaxed);
   atomic_store_explicit(&d->seq, s + 2, memory_order_release);
 }
+
+void *air_lock(Air *a) { return a && a->seat >= 0 && gate_take(a) ? a->shm->common : NULL; }
+void air_unlock(Air *a) { gate_drop(a); }
+uint32_t air_my_session(const Air *a) { return a && a->seat >= 0 ? a->session : 0; }
 
 uint32_t air_read(const Air *a, int k, int b, uint8_t *data) {
   if (!air_present(a, k)) return 0;

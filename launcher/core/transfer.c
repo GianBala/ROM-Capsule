@@ -41,10 +41,16 @@ static int convert_5(const PknSide *from, const PknSide *to, const uint8_t *mon,
 }
 /* ---- as duas travessias mais velhas: o destino precisa da Pokédex Nacional; ovo e golpe de HM não passam */
 static PknWhy ready_national(const PknSide *to) { return pkn_save_has_national(&to->save) ? PKN_WHY_OK : PKN_WHY_NO_NATIONAL; }
-static PknDate hoje(void) {
-  time_t t = time(NULL); const struct tm *x = localtime(&t);
-  return (PknDate){x->tm_year + 1900, x->tm_mon + 1, x->tm_mday};
+static struct tm relogio(void) { /* a prévia e a gravação correm em threads diferentes: localtime devolveria a mesma área para as duas */
+  time_t t = time(NULL); struct tm x = {0};
+#ifdef _WIN32
+  localtime_s(&x, &t);
+#else
+  localtime_r(&t, &x);
+#endif
+  return x;
 }
+static PknDate hoje(void) { struct tm x = relogio(); return (PknDate){x.tm_year + 1900, x.tm_mon + 1, x.tm_mday}; }
 static int tem(const uint16_t *l, int n, int v) { for (int i = 0; i < n; i++) if (l[i] == v) return 1; return 0; }
 static PknWhy allowed_3(const PknSide *from, const PknSide *to, const uint8_t *u) {
   const PknTables *d = to->tab;
@@ -283,8 +289,8 @@ PknTransferStatus pkn_transfer_commit(PknSide *from, PknSide *to, const PknMove 
   for (int i = 0; i < n; i++) memcpy(quer + (size_t)i * PKN_MON67, pkn_save_slot(&b.save, mv[i].to_box, mv[i].to_slot), (size_t)b.save.slot_size);
   if (pkn_save_seal(&a.save, a.tab) || pkn_save_seal(&b.save, b.tab)) goto fim;
 
-  time_t agora = time(NULL);
-  strftime(hora, sizeof hora, "%Y%m%d-%H%M%S", localtime(&agora));
+  struct tm agora = relogio();
+  strftime(hora, sizeof hora, "%Y%m%d-%H%M%S", &agora);
   PASSO(PKN_STEP_BACKUP);
   if (copia_de_seguranca(from->path, hora, r->backup_from, sizeof r->backup_from) || copia_de_seguranca(to->path, hora, r->backup_to, sizeof r->backup_to)) goto fim;
   PASSO(PKN_STEP_WRITE_TO);

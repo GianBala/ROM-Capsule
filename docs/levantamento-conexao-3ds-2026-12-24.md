@@ -329,6 +329,26 @@ Fatos medidos:
 
 **Limites:** o Spinda sai sem as manchas, que dependem do número de cada um; os Pokémon de modelo e os de desenho pronto do mesmo jogo não têm exatamente a mesma pose.
 
+### 3.10 Os stats e os golpes no cartão (24/12/2026)
+
+Na caixa o jogo não guarda os stats: ele os calcula quando o Pokémon sai dela. O cartão faz a mesma conta, com as bases da ROM, o potencial, o esforço, a natureza e o nível [M]:
+
+| Gerações | Conta (o HP soma o nível e 10 no lugar do 5) |
+| --- | --- |
+| 1 e 2 | `((base + DV) x 2 + raiz(esforço) / 4) x nível / 100 + 5`; na 1 os dois especiais são um só |
+| 3 a 7 | `(2 x base + IV + EV / 4) x nível / 100 + 5`, e a natureza muda 10% para cima e para baixo; o Shedinja tem sempre 1 de HP |
+
+- **Formas:** na geração 4 elas têm linhas próprias depois das espécies, sem nada que aponte para elas: Deoxys 496 a 498, Wormadam 499 e 500 e, do Platinum em diante, Giratina 501, Shaymin 502 e Rotom 503 a 507 [M, nas ROMs]. No GBA a tabela traz o Deoxys normal, e os stats da forma de cada jogo estão à parte: foram achados no Emerald, no FireRed e no LeafGreen [M].
+- **Golpes:** os nomes vêm da ROM. São 165, 251, 354, 467, 559, 617 (X e Y), 621 (ORAS), 719 (Sun e Moon) e 728 (Ultra), nos 28 jogos sem nome vazio [M].
+
+| Prova | Resultado |
+| --- | --- |
+| os stats calculados contra os que o jogo gravou na equipe, em saves de 24 jogos | iguais em 166 de 183; os outros 17 estão explicados abaixo [M] |
+
+Os 17: oito do Red e do Yellow já estavam no nível 100 quando ganharam mais esforço, e na geração 1 o jogo só refaz a conta ao subir de nível ou ao tirar da caixa [D]; oito são os mesmos dois ovos em quatro perfis do Diamond, e o cartão não mostra stats de ovo; um é de um save de teste, com números inventados.
+
+**Não verificado:** o treino especial da geração 7 (o Bottle Cap), porque nenhum save tem um Pokémon treinado; nenhuma equipe tinha Deoxys, Shedinja ou as outras formas da geração 4.
+
 ## 4. O que falta no nosso motor
 
 | Serviço | Para quê | Hoje [R] | Trabalho |

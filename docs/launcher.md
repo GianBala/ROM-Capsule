@@ -48,7 +48,7 @@ A Time Capsule, o Pal Park e o Poké Transfer de dentro dos jogos continuam func
    Quem está separado aparece como "indo" de um lado e "novo" do outro, e **nada é gravado ainda**: dá para rearrumar, arrastar de volta ou usar "Devolver tudo". Pelo teclado: setas, Enter para escolher, Delete para devolver.
 3. **Transferir…** mostra quem vai e o que acontece com os itens, e pede a confirmação. **É só de ida**, como era no aparelho; entre as gerações 1 e 2 dá para voltar.
 
-O cartão do meio diz o que muda em cada um. As regras são as do original, menos o minijogo, o limite de seis por vez e a espera:
+O cartão do meio mostra a natureza, a habilidade, o item, o treinador, os stats (HP, ataque, defesa, os especiais e a velocidade, com uma seta no que a natureza aumenta e no que ela diminui) e os golpes do Pokémon, e diz o que muda em cada um, inclusive nos stats. As regras são as do original, menos o minijogo, o limite de seis por vez e a espera:
 
 - quem não pode ir aparece apagado, com "não vai", e o cartão diz o motivo;
 - quando o item volta para a mochila e ela está cheia, o Pokémon não vai (o item nunca é apagado);

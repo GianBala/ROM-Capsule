@@ -88,12 +88,14 @@ class Transfer {
   bool blocked() const;             // há um jogo aberto num dos perfis, ou falta algo: não dá para gravar agora
   void start();                     // grava a lista (thread); poll() recolhe o resultado
   bool busy() const { return phase == Phase::Running; }
+  bool written() const { return th_done; }  // a thread já acabou de gravar, mesmo que poll() ainda não tenha recolhido o resultado
 
  private:
   App &app;
   bool first = true;
   std::vector<std::shared_ptr<TrRom>> roms;
   std::thread th;
+  PknSide work[2]{};  // as cópias em que a thread grava: os saves de `side` continuam sendo só da tela
   std::atomic<bool> th_done{false};
   PknTransferStatus result = PKN_TR_OK;
   PknTransferResult detail{};

@@ -102,7 +102,7 @@ make -j6 stubs-windows        # (ou stubs-linux) os motores dos 28 jogos
 make launcher-windows         # build/launcher/RomCapsuleLauncher.exe
 make launcher-appimage        # no contêiner de launcher/docker
 make launcher-test            # o núcleo, com a transferência em ROMs e saves sintéticos (queda em cada passo da gravação, saves danificados)
-make launcher-ui-test         # a interface sem janela, com ROMs sintéticas (inclusive de DS) e entrada sintética: 374 verificações no Windows, entre elas o passo 4 e a aba Transferir (os jogos dela são montados por `pkm_test --montar`)
+make launcher-ui-test         # a interface sem janela, com ROMs sintéticas (inclusive de DS) e entrada sintética: 376 verificações no Windows, entre elas o passo 4 e a aba Transferir (os jogos dela são montados por `pkm_test --montar`)
 make launcher-ui-shots        # as capturas de cada estado (PKN_SHOTS_LANG=en para inglês; PKN_TRANSF_REAL=<pasta com lista.txt> fotografa a aba Transferir com cópias de verdade)
 ```
 

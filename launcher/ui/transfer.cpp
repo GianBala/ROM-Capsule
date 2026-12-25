@@ -18,6 +18,7 @@ Transfer::~Transfer() {
   if (th.joinable()) th.join();  // nunca larga uma gravação no meio
   close(FROM);
   close(TO);
+  for (auto &w : work) pkn_side_close(&w);
 }
 
 static bool save_changed(const PknProfileInfo &a, const PknProfileInfo &b) { return a.exists != b.exists || a.size != b.size || a.mtime != b.mtime; }
@@ -160,6 +161,10 @@ void Transfer::poll() {
   if (busy()) {
     if (!th_done) return;
     th.join();
+    for (int k = 0; k < 2; k++) {  // só aqui, na thread da tela, os saves dela passam a ser os gravados
+      if (result == PKN_TR_OK) std::swap(side[k].s, work[k]);
+      pkn_side_close(&work[k]);
+    }
     if (result == PKN_TR_OK) {
       std::vector<int> onde;  // onde cada um está depois de gravado: na caixa em lista (Game Boy) os de baixo sobem
       for (auto &m : staged) {
@@ -552,11 +557,22 @@ bool Transfer::blocked() const {
 
 void Transfer::start() {
   if (busy() || staged.empty() || !ready(FROM) || !ready(TO)) return;
-  phase = Phase::Running;
   error.clear();
+  for (int k = 0; k < 2; k++) {
+    PknSave c;
+    if (pkn_save_copy(&side[k].s.save, &c)) {  // sem memória: nada foi tocado
+      for (auto &w : work) pkn_side_close(&w);
+      error = pkn_transfer_text(PKN_TR_IO);
+      phase = Phase::Failed;
+      return;
+    }
+    work[k] = side[k].s;
+    work[k].save = c;
+  }
+  phase = Phase::Running;
   th_done = false;
-  th = std::thread([this] {
-    result = pkn_transfer_commit(&side[FROM].s, &side[TO].s, staged.data(), (int)staged.size(), &detail, nullptr, nullptr);
+  th = std::thread([this, lista = staged] {
+    result = pkn_transfer_commit(&work[FROM], &work[TO], lista.data(), (int)lista.size(), &detail, nullptr, nullptr);
     th_done = true;
   });
 }

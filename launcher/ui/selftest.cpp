@@ -1939,7 +1939,14 @@ void run_transfer(const std::string &root, const std::string &synth) {
     ui.arrasta_e_solta("de:3", "para:270");
     CHECK(tr.staged.size() == 1 && tr.items_back().size() == 1 && tr.items_kept().empty() && diz(tr.changes(3), "volta para a mochila") && diz(tr.changes(3), "forma normal") && diz(tr.changes(3), "Poké Transfer, com a data de hoje"), "%s", tudo(tr.changes(3)).c_str());
     ui.click_on("Transferir…");
-    ui.click_on("Transferir agora");
+    {  // o cartão continua na tela enquanto a thread grava: o que ele lê não pode mudar por baixo
+      std::vector<std::string> antes = tr.changes(3);
+      const uint8_t *m0 = tr.side[0].s.save.m, *m1 = tr.side[1].s.save.m;
+      tr.start();
+      while (!tr.written()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      CHECK(tr.busy() && tr.side[0].s.save.m == m0 && tr.side[1].s.save.m == m1);
+      CHECK(!antes.empty() && tr.changes(3) == antes);
+    }
     ui.espera();
     CHECK(tr.phase == Transfer::Phase::Done && tr.went.size() == 1 && tr.went[0].species == 493 && tr.went[0].form == 0, "%s", tr.error.c_str());
     ui.click_on("Transferir mais");

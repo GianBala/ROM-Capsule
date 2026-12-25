@@ -5,6 +5,7 @@
 #include <time.h>
 #include <uchar.h>
 
+#include "cecd.h"
 #include "ir.h"
 #include "svcutil.h"
 #include "uds.h"
@@ -579,6 +580,123 @@ static void test_ir(void) {
   CHECK(links > 100, "o fuzz chegou a ligar: %d", links);
   for (int i = 0; i < 2; i++) { if (--s[i]->refs == 0) free(s[i]); con_free(&c[i]); }
 }
+/* ---------- o StreetPass ---------- */
+enum { BOX = 0x00055D00, BUF = MEM + 0x4000 };
+static uint32_t cec_put(Con *c, KObj *s, uint32_t type, const void *d, uint32_t k, uint32_t flags) { /* OpenAndWrite */
+  if (k) memcpy(c->mem + 0x4000, d, k);
+  uint32_t a[8] = {k, BOX, type, flags, 0x20, 1, k << 4 | 0xA, BUF};
+  memcpy(&c->cmd[1], a, sizeof a);
+  return ircall(c, s, 0x110104)[1];
+}
+static uint32_t cec_get_(Con *c, KObj *s, uint32_t type, uint32_t k) { /* OpenAndRead; o tamanho lido, ou ~0 */
+  uint32_t a[8] = {k, BOX, type, 2, 0x20, 1, k << 4 | 0xC, BUF};
+  memset(c->mem + 0x4000, 0xEE, k);
+  memcpy(&c->cmd[1], a, sizeof a);
+  ircall(c, s, 0x120104);
+  return c->cmd[1] ? ~0u : c->cmd[2];
+}
+static uint32_t cec_open(Con *c, KObj *s, uint32_t type, uint32_t flags, uint32_t *val) {
+  c->cmd[1] = BOX; c->cmd[2] = type; c->cmd[3] = flags; c->cmd[4] = 0x20; c->cmd[5] = 1;
+  ircall(c, s, 0x100C2); *val = c->cmd[2]; return c->cmd[1];
+}
+static KObj *cec_ses(Con *c) { KObj *s = NULL; if (service_connect(c->n, "cecd:u", &s)) { printf("sem cecd:u\n"); exit(2); } return s; }
+static void cec_activate(Con *c, KObj *s) { /* o que o X e o Omega Ruby fazem ao ativar */
+  uint8_t info[0x60] = {0x63, 0x63}, list[0x18C] = {0}, box[0x20] = {0x62, 0x62, 0, 0, 0x20, 0, 0, 0, 0, 0, 8, 0};
+  uint32_t v;
+  cec_open(c, s, 11, 8, &v); cec_open(c, s, 12, 8, &v);
+  box[0x10] = 3; box[0x18] = 3; box[0x1D] = 0x90; box[0x1E] = 1;
+  cec_put(c, s, 3, box, 0x20, 20);
+  cec_open(c, s, 13, 8, &v);
+  box[0x10] = box[0x18] = 1;
+  cec_put(c, s, 4, box, 0x20, 20);
+  cec_put(c, s, 2, info, 0x60, 20);
+  cec_put(c, s, 1, list, 0x18C, 20);
+}
+static uint32_t cec_write(Con *c, KObj *s, uint32_t body, uint8_t seed) { /* WriteMessageWithHMAC de uma mensagem nova: devolve o tamanho */
+  uint8_t *m = c->mem + 0x4000;
+  uint32_t size = 0x70 + body + 32;
+  memset(m, 0, size); m[0] = m[1] = 0x60;
+  memcpy(m + 4, &size, 4); m[8] = 0x70; memcpy(m + 12, &body, 4);
+  for (uint32_t i = 0; i < body; i++) m[0x70 + i] = (uint8_t)(i * 3 + seed);
+  memset(c->mem + 0x3000, 'k', 32); memset(c->mem + 0x3100, 0, 8);
+  uint32_t a[10] = {BOX, 1, 8, size, size << 4 | 0xA, BUF, 0x20A, MEM + 0x3000, 8 << 4 | 0xE, MEM + 0x3100};
+  memcpy(&c->cmd[1], a, sizeof a);
+  if (ircall(c, s, 0x70106)[1]) return 0;
+  memcpy(c->mem + 0x4000, c->mem + 0x3100, 8);
+  c->cmd[1] = BOX; c->cmd[2] = 8; c->cmd[3] = 2; c->cmd[4] = 0x8A; c->cmd[5] = BUF;
+  ircall(c, s, 0x900C2);
+  return size;
+}
+static uint32_t cec_read(Con *c, KObj *s, bool out, const uint8_t *id, uint32_t size) {
+  memcpy(c->mem + 0x3100, id, 8);
+  uint32_t a[8] = {BOX, out, 8, size, 0x8A, MEM + 0x3100, size << 4 | 0xC, BUF};
+  memcpy(&c->cmd[1], a, sizeof a);
+  ircall(c, s, 0x30104);
+  return c->cmd[1] ? ~0u : c->cmd[2];
+}
+static void pass(Con *c, int k, int ms) { for (int t = 0; t < ms; t += 20) for (int i = 0; i < k; i++) run(&c[i], 20); }
+static void test_cec(void) {
+  new_tag();
+  Con c[3]; KObj *s[3]; uint32_t v = 0;
+  for (int i = 0; i < 3; i++) { char w[16]; snprintf(w, sizeof w, "S%d", i); c[i] = con_new(w, true); s[i] = cec_ses(&c[i]); }
+  uint8_t *b = c[0].mem + 0x4000;
+  CHECK(cec_get_(&c[0], s[0], 1, 0x18C) == 0x18C && b[0] == 0x68 && b[1] == 0x68 && b[8] == 0, "a lista começa vazia");
+  CHECK(cec_get_(&c[0], s[0], 2, 0x60) == ~0u && c[0].cmd[1] == 0xC8810BEF, "sem caixa: não existe");
+  CHECK(cec_open(&c[0], s[0], 11, 2, &v) && !cec_open(&c[0], s[0], 10, 2, &v) && v == 1, "pastas: %u", v);
+  for (int i = 0; i < 2; i++) cec_activate(&c[i], s[i]);
+  CHECK(cec_get_(&c[0], s[0], 1, 0x18C) == 0x18C && b[8] == 1 && !memcmp(b + 12, "00055d00\0", 9), "a caixa entrou na lista");
+  cec_activate(&c[0], s[0]);
+  CHECK(cec_get_(&c[0], s[0], 1, 0x18C) == 0x18C && b[8] == 1, "uma vez só");
+  uint32_t size = cec_write(&c[0], s[0], 5000, 1);
+  uint8_t id[8]; memcpy(id, c[0].mem + 0x3100, 8);
+  CHECK(size && rd(id), "o sistema dá o número da mensagem");
+  CHECK(cec_get_(&c[0], s[0], 5, 0x40) == 16 && b[0] == 0x67 && rd(b + 4) == 1 && !memcmp(b + 8, id, 8), "o índice da saída");
+  CHECK(cec_put(&c[0], s[0], 4, "bb", 2, 20) == 0 && cec_get_(&c[0], s[0], 4, 0x200) == 0x90 && rd(b + 0x14) == 1 && rd(b + 0x0C) == size && !memcmp(b + 0x40, id, 8), "o resumo da saída");
+  CHECK(cec_read(&c[0], s[0], true, id, size) == size && b[0x70] == 1 && b[0x71] == 4, "a mensagem lida de volta");
+  { /* HMAC-SHA256 com a chave de 32 'k' sobre os 5000 bytes: calculado com o hashlib do Python */
+    static const uint8_t WANT[8] = {0x31, 0x74, 0x59, 0x5F, 0xC6, 0x36, 0x68, 0xDA};
+    CHECK(!memcmp(b + 0x70 + 5000, WANT, 8), "a assinatura: %02X%02X%02X%02X %02X%02X%02X%02X", b[5112], b[5113], b[5114], b[5115], b[5116], b[5117], b[5118], b[5119]);
+  }
+  /* a entrega: a segunda recebe; a terceira, que ainda não ativou, só depois de ativar */
+  uint32_t h; ircall(&c[1], s[1], 0xF0000); h = c[1].cmd[3];
+  pass(c, 3, 4000);
+  uint8_t *b1 = c[1].mem + 0x4000, *b2 = c[2].mem + 0x4000;
+  CHECK(signaled(&c[1], h) && cec_get_(&c[1], s[1], 3, 0x200) == 0x90 && rd(b1 + 0x14) == 1 && rd(b1 + 0x0C) == size && !memcmp(b1 + 0x40, id, 8), "chegou à segunda");
+  CHECK(cec_read(&c[1], s[1], false, id, size) == size && b1[0x36] == 1 && b1[0x37] == 1 && rd(b1 + 0x54) > 2000 && b1[0x70 + 4999] == (uint8_t)(4999 * 3 + 1), "inteira, fechada, com a hora");
+  CHECK(cec_get_(&c[2], s[2], 3, 0x200) == ~0u, "a terceira não tem caixa");
+  cec_activate(&c[2], s[2]); pass(c, 3, 4000);
+  CHECK(cec_get_(&c[2], s[2], 3, 0x200) == 0x90 && !memcmp(b2 + 0x40, id, 8), "ativada depois, recebe");
+  /* a saída trocada: a anterior sai, a nova só vai à mesma pessoa depois de um tempo; a entrada tem limite */
+  for (uint8_t r = 2; r < 7; r++) {
+    c[0].cmd[1] = BOX; c[0].cmd[2] = 13; c[0].cmd[3] = 1; c[0].cmd[4] = 0; c[0].cmd[5] = 10; c[0].cmd[6] = 0;
+    CHECK(!ircall(&c[0], s[0], 0x80102)[1] && !cec_open(&c[0], s[0], 13, 8, &v), "apaga e recria a saída");
+    uint8_t box[0x20] = {0x62, 0x62}; box[0x0A] = 8; box[0x10] = 1; cec_put(&c[0], s[0], 4, box, 0x20, 20);
+    cec_write(&c[0], s[0], 100u * r, r);
+    if (r == 2) { pass(c, 2, 3000); CHECK(cec_get_(&c[1], s[1], 3, 0x400) == 0x90, "a mesma pessoa não conta de novo logo em seguida"); }
+    for (int i = 0; i < 2; i++) c[i].n->now += 301 * (uint64_t)ARM11_HZ;
+    pass(c, 2, 1000);
+  }
+  CHECK(cec_get_(&c[1], s[1], 3, 0x400) == 0x20 + 3 * 0x70 && rd(b1 + 0x14) == 3, "a entrada cheia para em 3: %u", (unsigned)rd(b1 + 0x14));
+  /* informações do sistema */
+  uint32_t a[7] = {1, 2, 0, 0xA, 0, 0x1C, BUF}; memcpy(&c[0].cmd[1], a, sizeof a); b[0] = 9;
+  CHECK(!ircall(&c[0], s[0], 0xA00C4)[1] && b[0] == 1, "o contrato de uso foi aceito");
+  /* lixo no serviço e no meio */
+  static const uint32_t IDS[] = {1, 1, 2, 3, 4, 5, 5, 6, 7, 8, 9, 0xA, 0xD, 0xE, 0xF, 0x11, 0x11, 0x12, 0x13};
+  static const uint32_t TYPES[] = {1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 100, 101, 150, 0xFFFFFFFF};
+  for (int it = 0; it < 30000; it++) {
+    Con *k = &c[rnd() % 3];
+    int i = (int)(k - c);
+    if (!(rnd() % 6)) { k->n->now += (rnd() % 400) * (uint64_t)ARM11_HZ; uds_tick(k->n); continue; }
+    if (!(rnd() % 6)) { uint32_t z[64]; for (int j = 0; j < 64; j++) z[j] = rnd() % 2 ? BOX : rnd() % 9000; z[2] = rnd(); uint32_t t = 96 + rnd() % 3; air_send(n3ds_air(k->n), (int)(rnd() % 4), t, z, t == 96 ? 16 : rnd() % 257); continue; }
+    for (int j = 1; j < 66; j++) k->cmd[j] = rnd() % 3 == 0 ? MEM + rnd() % (MEMN + 64) : rnd() % 3 == 0 ? rnd() << 16 | rnd() : rnd() % 700;
+    uint32_t q = IDS[rnd() % (sizeof IDS / sizeof IDS[0])], ty = TYPES[rnd() % (sizeof TYPES / sizeof TYPES[0])];
+    if (rnd() % 4) k->cmd[q == 0x11 || q == 0x12 ? 2 : 1] = BOX;
+    k->cmd[q == 0x11 || q == 0x12 ? 3 : 2] = ty;
+    ircall(k, s[i], q << 16);
+  }
+  for (int i = 0; i < 3; i++) { if (--s[i]->refs == 0) free(s[i]); con_free(&c[i]); }
+}
+
 static void test_nap(void) { CHECK(!g_nap_bad, "a consulta sem dados solta o processador, e só ela: %d", g_nap_bad); }
 int main(void) {
   test_air();
@@ -587,6 +705,7 @@ int main(void) {
   test_nap();
   test_applet();
   test_ir();
+  test_cec();
   printf("net_test: %d verificações, %d falhas\n", checks, fails);
   return fails != 0;
 }

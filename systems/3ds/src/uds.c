@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "svcutil.h"
+#include "cecd.h"
 #include "ir.h"
 #include "uds.h"
 
@@ -282,7 +283,7 @@ static void pump(N3DS *n) {
     case M_LEAVE: if (len == 4 && u->status == ST_HOST && get32(buf) == u->net) drop_seat(n, from); break;
     case M_EJECT: if (len == 4 && (u->status == ST_CLIENT || u->status == ST_SPECTATOR) && from == u->host_seat && get32(buf) == u->net) net_end(n, WHY_LOST); break;
     case M_DATA: if (len >= sizeof(MsgData)) { MsgData m; memcpy(&m, buf, sizeof m); on_data(n, &m, buf + sizeof m, len - (uint32_t)sizeof m); } break;
-    default: if (type >= IR_MSG_FIRST) ir_message(n, from, type, buf, len); break;
+    default: if (type >= CEC_MSG_FIRST) cecd_message(n, from, type, buf, len); else if (type >= IR_MSG_FIRST) ir_message(n, from, type, buf, len); break;
     }
   }
 }
@@ -339,7 +340,7 @@ static bool defer(N3DS *n, int kind, const uint32_t *cmd, uint32_t ms) {
 void uds_tick(N3DS *n) {
   Uds *u = n->uds;
   if (!u) return;
-  if (u->air) { air_poll(u->air, n->now); pump(n); check_peers(n); ir_tick(n); }
+  if (u->air) { air_poll(u->air, n->now); pump(n); check_peers(n); ir_tick(n); cecd_tick(n); }
   for (int i = 0; i < 4; i++) if (u->wait[i].kind && n->now >= u->wait[i].at) finish(n, i, u->wait[i].kind == W_CONNECT ? ERR_TIMEOUT : RES_OK);
 }
 
@@ -704,6 +705,7 @@ void uds_free(N3DS *n) {
   if (!u) return;
   ir_close(n);
   ir_free(n);
+  cecd_free(n);
   leave(n);
   air_close(u->air);
   for (int i = 0; i < BINDS; i++) { kobj_keep(&u->bind[i].ev, NULL); bind_flush(&u->bind[i]); }

@@ -8,7 +8,7 @@
 #include <stdint.h>
 
 enum { AIR_SEATS = 4, AIR_MSG_MAX = 1600, AIR_BOARD_MAX = 1024 };
-enum { AIR_BEACON = 0, AIR_IR, AIR_BOARDS };
+enum { AIR_BEACON = 0, AIR_IR, AIR_CEC, AIR_BOARDS };
 
 typedef struct Air Air;
 Air *air_open(const char *gen, const char *tag, const char *name, int profile); /* gen: só as janelas do mesmo grupo se veem; tag: outro ponto de encontro (testes), ou NULL */

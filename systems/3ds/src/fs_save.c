@@ -248,6 +248,13 @@ uint32_t fsstore_create_dir(N3DS *n, const char *prefix, const char *path) {
   return 0;
 }
 
+bool fsstore_has_dir(N3DS *n, const char *prefix, const char *path) {
+  char fp[512];
+  full(fp, sizeof fp, prefix, path);
+  FsNode *nd = n->fs ? find(n->fs, fp) : NULL;
+  return nd && nd->dir;
+}
+
 uint32_t fsstore_delete(N3DS *n, const char *prefix, const char *path, bool want_dir, bool recursive) {
   FsStore *s = store(n);
   char fp[512];

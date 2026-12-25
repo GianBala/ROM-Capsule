@@ -267,6 +267,7 @@ struct N3DS {
   int lock_fd;                   /* trava do save (-1 = sem trava) */
   struct Uds *uds;               /* a rede local (uds.c) */
   struct Ir *ir;                 /* o infravermelho (ir.c) */
+  struct Cec *cec;               /* o StreetPass (cecd.c) */
   N3dsIdent ident;
   bool lock_busy;                /* o save já está aberto em outra janela */
   unsigned save_pause_ms;        /* só para teste (--save-lento MS[:DEPOIS]): espera entre o arquivo temporário pronto e a troca pelo save, para o teste de queda de energia matar o processo aí */
@@ -358,7 +359,7 @@ void kernel_wake(N3DS *n, Thread *t);
 Thread *kernel_current(Cpu *c);
 
 /* serviços (services.c) */
-enum { SVC_NONE = 0, SVC_SRV, SVC_APT, SVC_GSP, SVC_HID, SVC_FS, SVC_CFG, SVC_PTM, SVC_DSP, SVC_LDR, SVC_STUB, SVC_FSFILE, SVC_IR, SVC_FRD, SVC_FSDIR, SVC_Y2R, SVC_ERRF, SVC_UDS, SVC_COUNT };
+enum { SVC_NONE = 0, SVC_SRV, SVC_APT, SVC_GSP, SVC_HID, SVC_FS, SVC_CFG, SVC_PTM, SVC_DSP, SVC_LDR, SVC_STUB, SVC_FSFILE, SVC_IR, SVC_CEC, SVC_FRD, SVC_FSDIR, SVC_Y2R, SVC_ERRF, SVC_UDS, SVC_COUNT };
 void services_init(N3DS *n);
 void y2r_request(Cpu *c, KObj *s, uint32_t *cmd); void y2r_free(N3DS *n); /* y2r.c */
 void dsp_tick(N3DS *n); void dsp_load_component(N3DS *n, uint32_t addr, uint32_t size); void dsp_free(N3DS *n); void dsp_report(const N3DS *n, FILE *f); /* dsp.c */
@@ -377,6 +378,7 @@ bool fsstore_format_info(N3DS *n, const char *prefix, uint32_t out[3]);
 uint32_t fsstore_delete_archive(N3DS *n, uint32_t id, const uint8_t *path, uint32_t len);
 uint32_t fsstore_create_file(N3DS *n, const char *prefix, const char *path, uint64_t size);
 uint32_t fsstore_create_dir(N3DS *n, const char *prefix, const char *path);
+bool fsstore_has_dir(N3DS *n, const char *prefix, const char *path);
 uint32_t fsstore_delete(N3DS *n, const char *prefix, const char *path, bool want_dir, bool recursive);
 int fsstore_open_file(N3DS *n, const char *prefix, const char *path, uint32_t flags, uint32_t *err);
 uint64_t fsstore_size(N3DS *n, int idx);

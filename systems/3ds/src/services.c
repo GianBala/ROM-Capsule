@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "n3ds.h"
+#include "cecd.h"
 #include "ir.h"
 #include "svcutil.h"
 #include "uds.h"
@@ -20,7 +21,7 @@ static const ServiceDef DEFS[] = {
   {"fs:USER", SVC_FS}, {"cfg:u", SVC_CFG}, {"cfg:i", SVC_CFG}, {"cfg:s", SVC_CFG}, {"ptm:u", SVC_PTM}, {"ptm:sysm", SVC_PTM}, {"dsp::DSP", SVC_DSP},
   {"ldr:ro", SVC_LDR},
   /* serviços que os jogos pedem no ExHeader e que, por ora, só respondem sucesso */
-  {"ac:u", SVC_STUB}, {"act:u", SVC_STUB}, {"am:app", SVC_STUB}, {"am:net", SVC_STUB}, {"boss:U", SVC_STUB}, {"cam:u", SVC_STUB}, {"cecd:u", SVC_STUB},
+  {"ac:u", SVC_STUB}, {"act:u", SVC_STUB}, {"am:app", SVC_STUB}, {"am:net", SVC_STUB}, {"boss:U", SVC_STUB}, {"cam:u", SVC_STUB}, {"cecd:u", SVC_CEC},
   {"dlp:FKCL", SVC_STUB}, {"dlp:SRVR", SVC_STUB}, {"frd:u", SVC_FRD}, {"frd:a", SVC_FRD}, {"frd:n", SVC_FRD}, {"http:C", SVC_STUB}, {"ir:USER", SVC_IR}, {"ir:u", SVC_STUB}, {"mic:u", SVC_STUB},
   {"ndm:u", SVC_STUB}, {"news:u", SVC_STUB}, {"nfc:u", SVC_STUB}, {"nim:aoc", SVC_STUB}, {"nwm::UDS", SVC_UDS}, {"qtm:u", SVC_STUB}, {"soc:U", SVC_STUB},
   {"ssl:C", SVC_STUB}, {"y2r:u", SVC_Y2R}, {"pxi:dev", SVC_STUB}, {"$hioFIO", SVC_STUB}, {"$hostio0", SVC_STUB}, {"$hostio1", SVC_STUB}, {"err:f", SVC_ERRF},
@@ -490,6 +491,7 @@ static uint32_t fs_open_in(N3DS *n, int kind, const uint8_t *path, uint32_t len,
     memcpy(p, path, k);
     p[k] = 0;
     RomfsEntry e;
+    if (path_type == 2 && len >= 12 && le32p(path) == 2) return fs_open_in(n, FS_ARCH_SELFNCCH, path, len, path_type, out); /* um arquivo do ExeFS: os jogos leem o "icon", que diz a versão do contrato de uso que o StreetPass pede */
     if (path_type == 2) { /* binário: o RomFS inteiro, sem os níveis de hash (o deslocamento 0 é o cabeçalho do nível 3) */
       if (!n->ncch.romfs_l3_size) return RES_FS_NOT_FOUND;
       off = n->ncch.romfs_l3_off;
@@ -1024,6 +1026,10 @@ void service_request(Cpu *c, KObj *session, uint32_t *cmd) {
     fprintf(stderr, "\n");
   } else if (n->trace_net && session->service == SVC_IR) {
     fprintf(stderr, "[ir] %u comando %04X %08X %08X %08X\n", (unsigned)n->frames, id, cmd[1], cmd[2], cmd[3]);
+  } else if (n->trace_net && session->service == SVC_CEC) {
+    fprintf(stderr, "[cec] %u comando %04X", (unsigned)n->frames, id);
+    for (int i = 1; i < 9; i++) fprintf(stderr, " %08X", cmd[i]);
+    fputc('\n', stderr);
   } else if (n->trace_net && session->service == SVC_UDS && id != 0x14 && id != 0x17 && id != 0x1F && id != 0x0B) {
     fprintf(stderr, "[uds] %llu comando %04X", (unsigned long long)n->frames, id);
     for (int i = 1; i < 6; i++) fprintf(stderr, " %08X", cmd[i]);
@@ -1039,6 +1045,7 @@ void service_request(Cpu *c, KObj *session, uint32_t *cmd) {
   case SVC_DSP: dsp_request(c, session, cmd); break;
   case SVC_FRD: frd_request(c, session, cmd); break;
   case SVC_UDS: uds_request(c, session, cmd); break;
+  case SVC_CEC: cecd_request(c, session, cmd); break;
   case SVC_IR: ir_request(c, session, cmd); break;
   case SVC_Y2R: y2r_request(c, session, cmd); break;
   case SVC_ERRF: errf_request(c, session, cmd); break;

@@ -23,7 +23,7 @@
 #endif
 
 enum { RING = 1 << 16, DEAD_MS = 1500, RETRY_MS = 1000 };
-#define AIR_LAYOUT 2 /* muda quando a memória compartilhada muda de formato: versões diferentes não se veem */
+#define AIR_LAYOUT 3 /* muda quando a memória compartilhada muda de formato: versões diferentes não se veem */
 
 typedef struct { uint32_t len, type, from, to; } MsgHead; /* from, to: as sessões de quem manda e de quem recebe */
 typedef struct { _Atomic uint32_t head, tail; uint8_t pad[56]; uint8_t buf[RING]; } Ring; /* contam bytes sem dar a volta; a posição é o resto por RING */

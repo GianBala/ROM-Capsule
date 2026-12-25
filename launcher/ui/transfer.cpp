@@ -74,6 +74,7 @@ void Transfer::set_game(int k, int gi) {
       char e[400] = "";
       if (PknRom *rom = pkn_rom_open(r->exe.c_str(), e, sizeof e)) {
         r->ok = pkn_tables_load(rom, &r->tab, e, sizeof e) == 0 && pkn_view_load(rom, &r->tab, &r->view, e, sizeof e) == 0;
+        r->has_front = r->ok && pkn_front_load(rom, &r->front) == 0;
         pkn_rom_close(rom);
       }
       r->err = e;

@@ -64,30 +64,35 @@ void View::set_tab(int i) {
 // ---------------------------------------------------------------- os ícones
 
 // o ícone centrado em `c`, ampliado `k` vezes (número inteiro de pixels da tela, para não borrar o desenho)
-void View::sprite(ImDrawList *dl, int k, const PknMonInfo &m, ImVec2 c, int mult, float alpha) {
+void View::sprite(ImDrawList *dl, int k, const PknMonInfo &m, ImVec2 c, float bw, float bh, float alpha) {  // bw x bh: o espaço, no centro c
   const TrSide &s = tr.side[k];
   if (!s.rom || !s.rom->ok) return;
+  float dens = std::max(1.0f, ImGui::GetIO().DisplayFramebufferScale.x);
+  auto put = [&](ImTextureID id, float w, float h) {  // w e h em pixels do monitor; o canto cai num pixel inteiro
+    ImVec2 a(floorf(c.x * dens - w * 0.5f) / dens, floorf(c.y * dens - h * 0.5f) / dens);
+    dl->AddImage(ImTextureRef(id), a, ImVec2(a.x + w / dens, a.y + h / dens), ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, (int)(255 * alpha)));
+  };
+  Fronts::Tex f;
+  Fronts::St st = fronts.get(s.rom, m, floorf(bw * dens), floorf(bh * dens), &f);
+  if (st == Fronts::St::Ready) return put(f.id, f.w, f.h);
+  if (st == Fronts::St::Wait && !f.late) return;  // chega em instantes: sem piscar o ícone antes
+  // o ícone da caixa: enquanto o desenho demora, e para o que o jogo não tem de frente (os ovos na geração 7)
   char key[96];
   snprintf(key, sizeof key, "pkm:%d:%d:%d:%d:%d:%d", s.gi, m.species, m.egg ? 0 : m.form, m.egg ? 0 : m.gender == 1, m.egg, m.shiny && pkn_group_gen(s.rom->view.group) == 2);
   int w = 0, h = 0;
   ImTextureID id = tex.pixels(key, &w, &h, [&](uint8_t *rgba, int *iw, int *ih) { return pkn_view_icon(&s.rom->view, &m, rgba, iw, ih) == 0; });
-  float dens = std::max(1.0f, ImGui::GetIO().DisplayFramebufferScale.x), px = (float)mult / dens;
   if (!id) {  // sem ícone (dados estranhos): um ponto de interrogação, para ele não sumir da caixa
     text_at(dl, g_bold, 18, c.x - text_w(g_bold, 18, "?") * 0.5f, c.y, with_alpha(theme().faint, alpha), "?");
     return;
   }
-  ImVec2 a(floorf((c.x - (float)w * px * 0.5f) * dens) / dens, floorf((c.y - (float)h * px * 0.5f) * dens) / dens);
-  dl->AddImage(ImTextureRef(id), a, ImVec2(a.x + (float)w * px, a.y + (float)h * px), ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, (int)(255 * alpha)));
-}
-static int sprite_mult(const TrSide &s, float cw, float ch) {  // o maior aumento em que o desenho cabe na vaga: uns 27 x 30 pontos, fora a borda vazia, e 56 x 56 no Game Boy
-  float dens = std::max(1.0f, ImGui::GetIO().DisplayFramebufferScale.x);
-  bool gb = s.slots < PKN_BOX_SLOTS;
-  return std::max(1, (int)floorf(std::min(cw * dens / (gb ? 56.0f : 27.0f), ch * dens / (gb ? 56.0f : 30.0f))));
+  bool gb = s.slots < PKN_BOX_SLOTS;  // o maior aumento em que ele cabe: uns 27 x 30 pontos, fora a borda vazia, e 56 x 56 no Game Boy
+  float mult = std::max(1.0f, floorf(std::min(bw * dens / (gb ? 56.0f : 27.0f), bh * dens / (gb ? 56.0f : 30.0f))));
+  put(id, (float)w * mult, (float)h * mult);
 }
 
 // ---------------------------------------------------------------- um lado
 
-void View::tr_slot(int k, int pos, ImVec2 a, ImVec2 b, int mult) {
+void View::tr_slot(int k, int pos, ImVec2 a, ImVec2 b) {
   const Theme &t = theme();
   ImDrawList *dl = ImGui::GetWindowDrawList();
   const TrCell *c = tr.cell(k, pos);
@@ -129,7 +134,7 @@ void View::tr_slot(int k, int pos, ImVec2 a, ImVec2 b, int mult) {
   else if (!m || going >= 0) dashed_box(dl, a, b, with_alpha(t.line_strong, 0.75f), r);
   ImVec2 mid((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f + S(2));
   dl->PushClipRect(ImVec2(a.x - S(12), a.y - S(6)), ImVec2(b.x + S(12), b.y + S(6)), true);
-  if (m) sprite(dl, k, *m, mid, mult, going >= 0 ? 0.22f : lifted ? 0.35f : stay ? 0.45f : 1.0f);
+  if (m) sprite(dl, k, *m, mid, b.x - a.x - S(4), b.y - a.y - S(4), going >= 0 ? 0.22f : lifted ? 0.35f : stay ? 0.45f : 1.0f);
   else if (bad) text_at(dl, g_bold, 18, mid.x - text_w(g_bold, 18, "!") * 0.5f, mid.y, t.bad, "!");
   dl->PopClipRect();
   const char *mark = going >= 0 ? T("indo", "going") : coming >= 0 ? T("novo", "new") : stay ? T("não vai", "stays") : nullptr;
@@ -211,10 +216,9 @@ void View::tr_side(int k, float x, float y, float w, float h) {
     } else text_at(dl, g_bold, 14, cx - text_w(g_bold, 14, l2) * 0.5f, a.y + head * 0.5f, t.fg, l2);
     int cols = s.slots == 20 ? 5 : 6, rows = s.slots / cols;
     float pad = S(9), gap = S(5), cw = (w - 2 * pad - (float)(cols - 1) * gap) / (float)cols, chh = std::min((b.y - a.y - head - 2 * pad - (float)(rows - 1) * gap) / (float)rows, cw * 1.12f);
-    int mult = sprite_mult(s, cw, chh);
     for (int i = 0; i < s.slots && ok; i++) {
       ImVec2 p(a.x + pad + (float)(i % cols) * (cw + gap), a.y + head + pad + (float)(i / cols) * (chh + gap));
-      tr_slot(k, s.box * PKN_BOX_SLOTS + i, p, ImVec2(p.x + cw, p.y + chh), mult);
+      tr_slot(k, s.box * PKN_BOX_SLOTS + i, p, ImVec2(p.x + cw, p.y + chh));
       ok = tr.ready(k);
     }
   } else {
@@ -290,18 +294,18 @@ void View::tr_middle(float x, float y, float w, float h) {
   } else {
     float W = ImGui::GetContentRegionAvail().x;
     ImVec2 o = ImGui::GetCursorScreenPos();
-    float box = S(66);
-    sprite(dl, fs, *m, ImVec2(o.x + box * 0.5f, o.y + S(29)), sprite_mult(tr.side[fs], box, S(62)), 1);
+    float box = S(92);
+    sprite(dl, fs, *m, ImVec2(o.x + box * 0.5f, o.y + box * 0.5f - S(2)), box, box, 1);
     float nx = o.x + box + S(8), nw = W - box - S(8);
     const char *sp = tr.species(fs, *m);
     float px = 18;
     while (px > 14 && text_w(g_bold, px, sp) > nw) px -= 1;
-    text_at(dl, g_bold, px, nx, o.y + S(18), t.fg, ellipsize(g_bold, px, sp, nw).c_str());
+    text_at(dl, g_bold, px, nx, o.y + box * 0.5f - S(14), t.fg, ellipsize(g_bold, px, sp, nw).c_str());
     char lv[80];
     if (m->egg) snprintf(lv, sizeof lv, "%s", T("Ainda não chocou", "Not hatched yet"));
     else snprintf(lv, sizeof lv, T("Nível %d%s%s", "Level %d%s%s"), m->level, m->gender == 0 ? "  ♂" : m->gender == 1 ? "  ♀" : "", m->shiny ? "  ★" : "");
-    text_at(dl, g_font, 13, nx, o.y + S(42), t.faint, lv);
-    ImGui::Dummy(ImVec2(W, S(62)));
+    text_at(dl, g_font, 13, nx, o.y + box * 0.5f + S(10), t.faint, lv);
+    ImGui::Dummy(ImVec2(W, box));
     if (!m->egg) {
       const char *rot[5] = {T("Apelido", "Nickname"), T("Natureza", "Nature"), T("Habilidade", "Ability"), T("Item", "Item"), T("Treinador", "Trainer")};
       std::string val[5] = {m->nicknamed ? m->name : "", tr.text(fs, PKN_TXT_NATURE, m->nature), tr.text(fs, PKN_TXT_ABILITY, m->ability), tr.side[fs].rom && pkn_group_gen(tr.side[fs].rom->view.group) == 1 ? "" : m->item ? tr.text(fs, PKN_TXT_ITEM, m->item) : T("nenhum", "none"), m->ot};
@@ -349,6 +353,7 @@ void View::tr_middle(float x, float y, float w, float h) {
 void View::draw_transfer(float W, float H) {
   const Theme &t = theme();
   tr.poll();
+  fronts.frame();
   if (tr.phase == Transfer::Phase::Failed && dlg == Dlg::None) open_dialog(Dlg::Transfer);
   float foot = S(kFoot), pad = S(20), gap = S(16), mid = floorf(std::min(std::max(W * 0.2f, S(212)), S(290))), sw = floorf((W - 2 * pad - 2 * gap - mid) * 0.5f);
   ImVec2 o = ImGui::GetCursorScreenPos();
@@ -369,9 +374,8 @@ void View::draw_transfer(float W, float H) {
     ImVec2 mp = ImGui::GetIO().MousePos;
     int fs, n = drag_k == Transfer::FROM ? (int)tr.sel.size() : 1;
     if (const PknMonInfo *m = tr.info(drag_k, drag_pos, &fs)) {
-      int mult = sprite_mult(tr.side[fs], S(70), S(66));
-      if (n > 1) sprite(fd, fs, *m, ImVec2(mp.x + S(7), mp.y - S(5)), mult, 0.45f);
-      sprite(fd, fs, *m, mp, mult, 0.95f);
+      if (n > 1) sprite(fd, fs, *m, ImVec2(mp.x + S(7), mp.y - S(5)), S(74), S(74), 0.45f);
+      sprite(fd, fs, *m, mp, S(74), S(74), 0.95f);
     }
     if (n > 1) {
       std::string s = std::to_string(n);
@@ -481,7 +485,7 @@ void View::tr_modal() {
     cada([&](float x, float y, float w, int k, const PknMonInfo &m, const std::string &nm) {
       ImVec2 q(p.x + x, p.y + y);
       dl->AddRectFilled(q, ImVec2(q.x + w, q.y + ih), t.inset, S(9));
-      sprite(dl, k, m, ImVec2(q.x + S(6) + sw * 0.5f, q.y + ih * 0.5f), sprite_mult(tr.side[k], sw, ih), 1);
+      sprite(dl, k, m, ImVec2(q.x + S(6) + sw * 0.5f, q.y + ih * 0.5f), sw, ih - S(2), 1);
       text_at(dl, g_font, 14, q.x + S(12) + sw, q.y + ih * 0.5f, t.fg, nm.c_str());
     });
     ImGui::Dummy(ImVec2(W - S(14), tot));

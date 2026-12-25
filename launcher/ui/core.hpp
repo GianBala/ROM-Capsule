@@ -7,6 +7,7 @@ extern "C" {
 #include "../core/pack.h"
 #include "../core/paths.h"
 #include "../core/pkmview.h"
+#include "../core/pkmfront.h"
 #include "../core/plat.h"
 #include "../core/romid.h"
 #include "../core/saves.h"

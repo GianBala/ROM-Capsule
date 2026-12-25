@@ -898,6 +898,7 @@ void frames(Gfx &gx, App &app, View &view, int n = 3) {
 
 void shot(Gfx &gx, App &app, View &view, const std::string &dir, const char *name) {
   frames(gx, app, view);
+  for (int i = 0; i < 2000 && view.drawing(); i++) { std::this_thread::sleep_for(std::chrono::milliseconds(2)); frames(gx, app, view); }  // os desenhos dos Pokémon vêm de outras threads
   bool ok = save_png(gx, J(dir, name));
   CHECK(ok, "captura %s", name);
   SDL_SetRenderTarget(gx.ren, nullptr);
@@ -1558,7 +1559,7 @@ bool monta_transferencia(App &app, const std::string &dir, const char *lista = "
 
 struct UiTr : Ui {
   UiTr(Gfx &g, App &a, View &v) : Ui{g, a, v} {}
-  void espera() { for (int k = 0; k < 2000 && (view.tr.loading() || view.tr.busy()); k++) { run(1); std::this_thread::sleep_for(std::chrono::milliseconds(2)); } run(3); }
+  void espera() { for (int k = 0; k < 2000 && (view.tr.loading() || view.tr.busy() || view.drawing()); k++) { run(1); std::this_thread::sleep_for(std::chrono::milliseconds(2)); } run(3); }
   ImVec2 onde(const std::string &n) { ImVec2 c(0, 0); if (!tracked(n, &c)) CHECK(false, "item não encontrado na tela: %s", n.c_str()); return c; }
   void arrasta(ImVec2 de, ImVec2 para, int parado = 0) {
     ImGuiIO &io = ImGui::GetIO();
@@ -1606,6 +1607,29 @@ void run_transfer(const std::string &root, const std::string &synth) {
     ui.espera();
     int bk = app.find("Black"), w2 = app.find("White2"), y = app.find("Y"), moon = app.find("Moon");
     CHECK(tr.side[0].gi == bk && tr.side[1].gi == y && tr.ready(0) && tr.ready(1), "lados %d e %d", tr.side[0].gi, tr.side[1].gi);
+    {  // os desenhos de frente: a ROM sintética do Black não tem (ficam os ícones), a do Gold tem, e o que sai cabe no espaço pedido
+      Fronts fr(gx.ren);
+      Fronts::Tex t;
+      auto gb = std::make_shared<TrRom>();
+      char e[300] = "";
+      if (PknRom *r = pkn_rom_open(J(dir, "g.gbc").c_str(), e, sizeof e)) {
+        gb->ok = pkn_tables_load(r, &gb->tab, e, sizeof e) == 0 && pkn_view_load(r, &gb->tab, &gb->view, e, sizeof e) == 0;
+        gb->has_front = gb->ok && pkn_front_load(r, &gb->front) == 0;
+        pkn_rom_close(r);
+      }
+      PknMonInfo m{};
+      m.species = 2;
+      CHECK(gb->has_front && !tr.side[0].rom->has_front && fr.get(tr.side[0].rom, m, 80, 80, &t) == Fronts::St::None, "%s", e);
+      for (float b : {30.0f, 80.0f, 240.0f}) {
+        Fronts::St st = Fronts::St::Wait;
+        for (int i = 0; i < 1000 && st == Fronts::St::Wait; i++) { fr.frame(); if ((st = fr.get(gb, m, b, b, &t)) == Fronts::St::Wait) { CHECK(fr.busy()); std::this_thread::sleep_for(std::chrono::milliseconds(2)); } }
+        CHECK(st == Fronts::St::Ready && t.id && t.w > b * 0.4f && t.w <= b && t.h <= b, "%.0f: %.0f x %.0f", (double)b, (double)t.w, (double)t.h);
+      }
+      m.species = 999;
+      for (int i = 0; i < 1000 && fr.get(gb, m, 80, 80, &t) == Fronts::St::Wait; i++) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      CHECK(fr.get(gb, m, 80, 80, &t) == Fronts::St::None && !fr.busy() && !view.drawing());
+      for (int i = 1; i < 200; i++) { m.species = i; fr.frame(); fr.get(gb, m, 80, 80, &t); }  // sai no meio do trabalho: o destrutor espera as threads
+    }
     CHECK(tr.side[0].nboxes == 24 && tr.side[1].nboxes == 31 && tr.side[0].count(0) == 10 && tr.side[0].count(1) == 2 && tr.side[0].names[0] == "Cxa");
     CHECK(tr.cell(0, 9)->why == PKN_WHY_FUSED && tr.cell(0, 30)->why == PKN_WHY_EGG && tr.cell(0, 0)->why == PKN_WHY_OK);
 
@@ -1922,16 +1946,17 @@ void run_transfer_shots(const std::string &root, const std::string &src, const s
     for (int b = 0; b < tr.side[0].nboxes && !tr.side[0].count(tr.side[0].box); b++) tr.set_box(0, b + 1);
     int b0 = tr.side[0].box * 30;
     shot(gx, app, view, out, "31-transferir.png");
+    size_t n = getenv("PKN_TRANSF_N") ? (size_t)atoi(getenv("PKN_TRANSF_N")) : 2;  // quantos separar
     std::vector<int> v;
-    for (int i = 0; i < 30 && v.size() < 5; i++) if (tr.can_go(b0 + i)) v.push_back(b0 + i);
-    std::vector<int> dois(v.begin(), v.begin() + (long)std::min<size_t>(2, v.size()));
+    for (int i = 0; i < 30 && v.size() < n + 3; i++) if (tr.can_go(b0 + i)) v.push_back(b0 + i);
+    std::vector<int> dois(v.begin(), v.begin() + (long)std::min(n, v.size()));
     tr.stage(dois, 3);
-    for (size_t i = 2; i < v.size(); i++) tr.click(0, v[i]);
+    for (size_t i = n; i < v.size(); i++) tr.click(0, v[i]);
     shot(gx, app, view, out, "32-transferir-separados.png");
     app.theme_pref = 2;
     shot(gx, app, view, out, "33-transferir-escuro.png");
     app.theme_pref = 1;
-    if (v.size() > 3) { ui.arrasta(ui.onde("de:" + std::to_string(v[3])), ui.onde("para:" + std::to_string(tr.side[1].box * 30 + 14))); shot(gx, app, view, out, "34-transferir-arrastando.png"); ui.solta(); }
+    if (v.size() > n + 1) { ui.arrasta(ui.onde("de:" + std::to_string(v[n + 1])), ui.onde("para:" + std::to_string(tr.side[1].box * 30 + 14))); shot(gx, app, view, out, "34-transferir-arrastando.png"); ui.solta(); }
     ui.click_on("tr:para");
     shot(gx, app, view, out, "35-transferir-lista.png");
     ui.key(ImGuiKey_Escape);

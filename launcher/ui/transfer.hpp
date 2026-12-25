@@ -13,10 +13,11 @@ struct TrRom {  // o que se lê da ROM de um jogo, numa thread; fica guardado en
   std::string exe;
   PknTables tab{};
   PknView view{};
-  bool ok = false;
+  PknFront front{};
+  bool ok = false, has_front = false;  // sem os desenhos de frente a aba fica com os ícones
   std::string err;
   std::atomic<bool> done{false};
-  ~TrRom() { pkn_view_free(&view); pkn_tables_free(&tab); }
+  ~TrRom() { pkn_front_free(&front); pkn_view_free(&view); pkn_tables_free(&tab); }
 };
 struct TrCell {
   int st = 0;  // 0 vaga livre, 1 Pokémon, -1 dados estragados

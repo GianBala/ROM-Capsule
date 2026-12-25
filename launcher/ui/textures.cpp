@@ -31,7 +31,7 @@ ImTextureID Textures::pixels(const std::string &key, int *w, int *h, const std::
 }
 
 // média de área (com o alfa como peso, para a borda transparente não escurecer o ícone)
-static std::vector<uint8_t> shrink(const std::vector<uint8_t> &in, int sw, int sh, int dw, int dh) {
+std::vector<uint8_t> shrink_rgba(const std::vector<uint8_t> &in, int sw, int sh, int dw, int dh) {
   std::vector<uint8_t> out((size_t)dw * dh * 4);
   double fx = (double)sw / dw, fy = (double)sh / dh;
   for (int y = 0; y < dh; y++)
@@ -86,7 +86,7 @@ ImTextureID Textures::get(const std::string &key, const uint8_t *png, size_t n, 
     sit = src.emplace(key, std::move(im)).first;
   }
   const Img &im = sit->second;
-  std::vector<uint8_t> px4 = size == im.w ? im.rgba : shrink(im.rgba, im.w, im.h, size, size);
+  std::vector<uint8_t> px4 = size == im.w ? im.rgba : shrink_rgba(im.rgba, im.w, im.h, size, size);
   if (gray)
     for (size_t i = 0; i < px4.size(); i += 4) {
       uint8_t l = (uint8_t)std::lround(0.299 * px4[i] + 0.587 * px4[i + 1] + 0.114 * px4[i + 2]);

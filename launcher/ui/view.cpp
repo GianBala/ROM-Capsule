@@ -130,7 +130,7 @@ bool is_gbfam(const PknGame *g) { return !strcmp(g->system, "gb") || !strcmp(g->
 
 // ---------------------------------------------------------------- construção
 
-View::View(App &a, SDL_Window *w, SDL_Renderer *r) : tr(a), app(a), win(w), ren(r), tex(r) {
+View::View(App &a, SDL_Window *w, SDL_Renderer *r) : tr(a), app(a), win(w), ren(r), tex(r), fronts(r) {
   sec_state.assign(app.games.size(), std::array<signed char, 4>{0, 0, 0, 0});
   for (int i = 0; i < (int)app.games.size(); i++) {
     int gen = app.games[(size_t)i].gen;
@@ -159,9 +159,9 @@ void View::select(int gi) {
   if (gi >= 0) { app.last_game = app.games[(size_t)gi].g->key; app.refresh_pathcheck(app.games[(size_t)gi], app.now, true); }
 }
 
-bool View::animating() const {
+bool View::animating() {
   if (app.opening()) return true;
-  if (tab == 1 && (tr.busy() || tr.loading() || drag_k >= 0)) return true;
+  if (tab == 1 && (tr.busy() || tr.loading() || drag_k >= 0 || fronts.busy())) return true;
   if (!app.toast_text.empty() || br.open || dragging) return true;
   for (auto &g : app.games) if (g.val || g.job || g.proc || !g.extras.empty()) return true;
   return false;

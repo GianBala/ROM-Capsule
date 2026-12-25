@@ -11,6 +11,8 @@
 
 #include "imgui.h"
 
+std::vector<uint8_t> shrink_rgba(const std::vector<uint8_t> &in, int sw, int sh, int dw, int dh);  // média de área
+
 class Textures {
  public:
   explicit Textures(SDL_Renderer *r) : ren(r) {}

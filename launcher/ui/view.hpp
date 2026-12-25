@@ -12,6 +12,7 @@
 #include "browser.hpp"
 #include "nativedlg.hpp"
 #include "textures.hpp"
+#include "fronts.hpp"
 #include "transfer.hpp"
 
 class View {
@@ -24,7 +25,8 @@ class View {
   void on_drop_begin() { dragging = true; }
   void on_drop_end() { dragging = false; }
   void on_drop(const std::string &path);
-  bool animating() const;  // há algo se mexendo (barra, ponto pulsando, aviso): o laço não pode dormir
+  bool animating();  // há algo se mexendo (barra, ponto pulsando, aviso): o laço não pode dormir
+  bool drawing() { return fronts.busy(); }  // aba Transferir: há desenho de Pokémon a caminho
   void open_dialog(Dlg d) { dlg = d; dlg_open_now = true; }
   void show_licenses(bool on) { about_lic = on; lic_lines.clear(); }  // o "Sobre" com os textos das licenças (o teste e as capturas usam)
   void ask_rom();     // Ctrl+O
@@ -55,6 +57,7 @@ class View {
   SDL_Window *win;
   SDL_Renderer *ren;
   Textures tex;
+  Fronts fronts;  // depois de `tr` e de `tex`: as suas threads terminam antes
   std::vector<Group> groups;
   char query[128] = "";
   bool focus_search = false, scroll_top = false, dragging = false, dlg_open_now = false;
@@ -92,10 +95,10 @@ class View {
   bool flip_seen = false;
   void draw_transfer(float w, float h);
   void tr_side(int k, float x, float y, float w, float h);
-  void tr_slot(int k, int pos, ImVec2 a, ImVec2 b, int mult);
+  void tr_slot(int k, int pos, ImVec2 a, ImVec2 b);
   void tr_middle(float x, float y, float w, float h);
   void tr_modal();
-  void sprite(ImDrawList *dl, int k, const PknMonInfo &m, ImVec2 center, int mult, float alpha);
+  void sprite(ImDrawList *dl, int k, const PknMonInfo &m, ImVec2 center, float bw, float bh, float alpha);
   void draw_list(float w, float h);
   void draw_card(int gi, float cw, float ch);
   void draw_pane(float w, float h);

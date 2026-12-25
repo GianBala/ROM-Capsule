@@ -22,7 +22,7 @@
 enum { P_NAT = 3, P_NOTICE = 14, P_MATCH = 21, P_MATCH_EXT = 50, P_MATCHMAKE = 109, P_UTILITY = 110, P_RANKING = 112, P_DATASTORE = 115, P_SUBSCRIPTION = 117, P_RATING = 118 };
 enum { SUB_MAX = 512, CARD_MAX = 1024, URL_MAX = 192, ROOMS = 8, ATTRS = 6, APP_MAX = 512, DESC_MAX = 64, KEY = 32, TAIL = 128, EVENTS = 32 };
 /* os avisos do servidor (NotificationEvent): o tipo é categoria × 1000 + subtipo */
-enum { EV_JOINED = 3001, EV_CANCELLED = 3002, EV_LOST = 3007, EV_LEFT = 3008, EV_OWNER = 4000, EV_CLOSED = 109000, EV_HOST = 110000 };
+enum { EV_JOINED = 3001, EV_CANCELLED = 3002, EV_LOST = 3007, EV_LEFT = 3008, EV_OWNER = 4000, EV_CLOSED = 109000, EV_HOST = 110000, EV_GONE = 112000, EV_CHANGED, EV_ARRIVED };
 enum { ROOM_OWNER_MOVES = 0x10, ROOM_VERBOSE = 0x200 }; /* a sala sobrevive ao dono; todos são avisados de quem entra */
 
 typedef struct {
@@ -103,6 +103,11 @@ static void room_leave(N3DS *n, World *w, Room *m, int s, uint32_t type) {
   if (m->host == pid) m->host = m->owner;
   for (int k = 0; k < AIR_SEATS; k++) if (m->in[k]) notice(n, k, EV_OWNER, m->id, m->owner);
 }
+/* Na 7ª geração o jogo só pergunta pelas fichas ao entrar; depois é o servidor que avisa: alguém saiu, mudou a ficha (o jogo pede a dela) ou chegou (pede as listas de novo). A 6ª pergunta
+ * de tempos em tempos. Nenhuma documentação descreve estes três; foram lidos do tratamento deles no Pokémon Sun (3DB378 e SubscriptionManager). */
+static void news(N3DS *n, const World *w, uint32_t type, uint32_t pid) {
+  if (nex_headers(n)) for (int s = 0; s < AIR_SEATS; s++) if (w->who[s].session && w->who[s].shown && w->who[s].pid != pid) notice(n, s, type, 0, pid);
+}
 static World *enter(N3DS *n) {
   Air *a = n3ds_air(n);
   struct NexGame *g = get(n);
@@ -117,7 +122,9 @@ static World *enter(N3DS *n) {
     bool alive = s == seat(n) ? p->session == mine : p->session && a && air_session(a, s) == p->session;
     if (alive) continue;
     for (int i = 0; i < ROOMS; i++) room_leave(n, w, &w->room[i], s, EV_LOST);
+    uint32_t pid = p->shown ? p->pid : 0;
     memset(p, 0, sizeof *p);
+    if (pid) news(n, w, EV_GONE, pid);
   }
   Who *me = &w->who[seat(n)];
   me->session = mine; me->pid = n->ident.principal;
@@ -130,6 +137,7 @@ void nexgame_leave(N3DS *n) {
   World *w = enter(n);
   if (!w) return;
   for (int i = 0; i < ROOMS; i++) room_leave(n, w, &w->room[i], seat(n), EV_LEFT);
+  if (w->who[seat(n)].shown) news(n, w, EV_GONE, w->who[seat(n)].pid);
   n->nexgame->evs = 0;
   memset(&w->who[seat(n)], 0, sizeof(Who));
   leave(n);
@@ -154,7 +162,9 @@ static uint32_t keep_sub(N3DS *n, World *w, Rd *r) {
   if (r->bad || k > SUB_MAX) return ERR_ARGUMENT;
   Who *me = &w->who[seat(n)];
   if (k) memcpy(me->sub, d, k);
-  me->sub_len = k; me->shown = true;
+  me->sub_len = k;
+  news(n, w, me->shown ? EV_CHANGED : EV_ARRIVED, me->pid);
+  me->shown = true;
   return OK;
 }
 static bool wanted(const struct NexGame *g, uint32_t pid) { for (int i = 0; i < g->targets; i++) if (g->target[i] == pid) return true; return false; }
@@ -172,7 +182,7 @@ static uint32_t subscription(N3DS *n, World *w, uint32_t method, Rd *r, Wr *o) {
   case 1: (void)rd32(r); return keep_sub(n, w, r); /* CreateMySubscriptionData */
   case 2: return keep_sub(n, w, r);                /* UpdateMySubscriptionData */
   case 14: case 15: (void)rd32(r); return keep_sub(n, w, r); /* as da 7ª geração, sem nome conhecido: um número (0) e a ficha nova */
-  case 3: w->who[me].shown = false; return OK;     /* ClearMySubscriptionData */
+  case 3: if (w->who[me].shown) news(n, w, EV_GONE, w->who[me].pid); w->who[me].shown = false; return OK; /* ClearMySubscriptionData */
   case 4: k = read_pids(r, pid, 100); for (uint32_t i = 0; i < k; i++) if (!wanted(g, pid[i]) && g->targets < 100) g->target[g->targets++] = pid[i]; return OK; /* AddTarget */
   case 5: k = read_pids(r, pid, 100); for (uint32_t i = 0; i < k; i++) for (int j = 0; j < g->targets; j++) if (g->target[j] == pid[i]) g->target[j--] = g->target[--g->targets]; return OK;
   case 6: g->targets = 0; return OK;
@@ -325,13 +335,23 @@ static uint32_t matchmake(N3DS *n, World *w, uint32_t method, Rd *r, Wr *o) {
   int me = seat(n);
   switch (method) {
   case 1: case 2: if (!(m = room_by(w, rd32(r)))) return ERR_NO_ROOM; if (m->owner != w->who[me].pid) return ERR_DENIED; m->open = method == 2; return OK; /* Close, OpenParticipation */
+  case 4: { /* BrowseMatchmakeSession(critério, intervalo): na praça da 7ª geração, quem convidou acha assim a sala de quem aceitou (a conta dele é o primeiro atributo) */
+    read_criteria(n, r, &c[0]);
+    uint32_t e = rd_begin(n, r), skip = rd32(r), most = rd32(r), at = o->n;
+    rd_end(r, e);
+    if (r->bad) return ERR_ARGUMENT;
+    wr32(o, 0);
+    for (int i = 0; i < ROOMS && k < most; i++) if (fits(w, &w->room[i], &c[0], me)) { if (skip) { skip--; continue; } write_room(n, o, &w->room[i]); k++; }
+    if (!o->full) for (int i = 0; i < 4; i++) o->p[at + (uint32_t)i] = (uint8_t)(k >> (8 * i));
+    return OK;
+  }
   case 6: /* CreateMatchmakeSession */
     if (!read_room(n, r, &want)) return ERR_ARGUMENT;
     if (!(m = room_create(n, w, &want))) return ERR_ROOM_FULL;
     wr32(o, m->id);
     if (nex_headers(n) || n->nexgame->shape == SHAPE_KEY) wr_buf(o, m->key, KEY);
     return OK;
-  case 7: { /* JoinMatchmakeSession */
+  case 7: case 30: { /* JoinMatchmakeSession(Ex): o número da sala; o recado, a lista de bloqueados e quantos entram não mudam nada aqui */
     if (!(m = room_by(w, rd32(r)))) return ERR_NO_ROOM;
     uint32_t e = room_join(n, w, m);
     if (!e) wr_buf(o, m->key, KEY);

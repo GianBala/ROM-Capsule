@@ -448,6 +448,16 @@ static int others(Con *c, uint32_t method, const uint32_t *pid, uint32_t k, char
   if (found) { skip(c, &r); skip(c, &r); (void)rd32(&r); const uint8_t *d = rd_qbuf(&r, &n); if (d) { memcpy(first, d, n); first[n] = 0; } }
   return r.bad ? -1 : (int)found;
 }
+static bool told(Con *c, uint32_t type, uint32_t id, uint32_t pid) { /* recebeu este aviso? */
+  for (int i = 0; i < c->pushes; i++) {
+    Rd r = {c->push[i].d, c->push[i].len, 0, false};
+    if (c->push[i].proto != 14) continue;
+    skip(c, &r); (void)rd32(&r);
+    uint32_t t = rd32(&r), a = rd32(&r), b = rd32(&r);
+    if (!r.bad && t == type && a == id && b == pid) return true;
+  }
+  return false;
+}
 static void test_presence(bool headers) {
   new_tag();
   Con *c[3] = {con_new("ps/1", true), con_new("ps/2", true), con_new("ps/3", true)};
@@ -463,9 +473,13 @@ static void test_presence(bool headers) {
   CHECK(others(c[0], 8, NULL, 0, s) == 0 && others(c[0], 11, &p, 1, s) == 1 && others(c[0], 8, NULL, 0, s) == 1, "os acompanhados");
   Wr w = args(); wr32(&w, 1); wr32(&w, p); rmc(c[0], 117, 5, &w); CHECK(others(c[0], 8, NULL, 0, s) == 0, "deixa de acompanhar");
   show(c[1], "mudei", 2); CHECK(others(c[0], 7, NULL, 0, s) == 2 && !strcmp(s, "mudei"), "a ficha muda");
-  rmc(c[1], 117, 3, NULL); CHECK(others(c[0], 7, NULL, 0, s) == 1, "retira-se");
-  hang_up(c[2]); CHECK(others(c[0], 7, NULL, 0, s) == 0, "quem sai do servidor some");
-  if (headers) { show(c[1], "de novo", 15); CHECK(!c[1]->err && others(c[0], 7, NULL, 0, s) == 1 && !strcmp(s, "de novo"), "a ficha nova da 7ª geração"); }
+  rmc(c[1], 117, 3, NULL); CHECK(others(c[0], 7, NULL, 0, s) == 1, "retira-se"); meet(c, 3); CHECK(!c[0]->pushes, "quem não se apresentou não recebe aviso");
+  show(c[0], "eu", 1); meet(c, 3); c[0]->pushes = c[2]->pushes = 0; /* os avisos da 7ª geração: só para quem se apresentou, e nunca do que a própria conta fez */
+  show(c[2], "outra", 2); meet(c, 3); CHECK(told(c[0], 112001, 0, p) == headers && !c[2]->pushes, "aviso de que mudou");
+  c[0]->pushes = 0; hang_up(c[2]); CHECK(others(c[0], 7, NULL, 0, s) == 0, "quem sai do servidor some"); meet(c, 2); CHECK(told(c[0], 112000, 0, p) == headers, "aviso de que saiu");
+  c[0]->pushes = 0;
+  if (headers) { show(c[1], "de novo", 15); CHECK(!c[1]->err && others(c[0], 7, NULL, 0, s) == 1 && !strcmp(s, "de novo"), "a ficha nova da 7ª geração"); meet(c, 2); CHECK(told(c[0], 112002, 0, c[1]->n->ident.principal), "aviso de que chegou"); }
+  CHECK(headers || !c[0]->pushes, "a 6ª geração não recebe nenhum");
   w = args(); mark(c[0], &w); if (headers) { wr8(&w, 0); wr32(&w, 606); } wr32(&w, 0); wr16(&w, 600); for (int i = 0; i < 600; i++) wr8(&w, 1); rmc(c[0], 117, 2, &w); CHECK(c[0]->err, "ficha grande demais é recusada");
   for (int i = 0; i < 3; i++) con_free(c[i]);
 }
@@ -513,17 +527,18 @@ static Seen find(Con *c, uint32_t mode, const char *attr, uint32_t mine, uint32_
   return s;
 }
 static uint32_t by_id(Con *c, uint32_t proto, uint32_t method, uint32_t id) { Wr w = args(); wr32(&w, id); wr_str(&w, ""); wr16(&w, 0); rmc(c, proto, method, &w); return c->err; }
-static bool told(Con *c, uint32_t type, uint32_t id, uint32_t pid) { /* recebeu este aviso? */
-  for (int i = 0; i < c->pushes; i++) {
-    Rd r = {c->push[i].d, c->push[i].len, 0, false};
-    if (c->push[i].proto != 14) continue;
-    skip(c, &r); (void)rd32(&r);
-    uint32_t t = rd32(&r), a = rd32(&r), b = rd32(&r);
-    if (!r.bad && t == type && a == id && b == pid) return true;
-  }
-  return false;
-}
 /* ---------- o encontro rápido da Festival Plaza ---------- */
+static uint32_t browse(Con *c, const char *attr, uint32_t skip_, uint32_t most, Seen *s) { /* BrowseMatchmakeSession: quantas vieram, e a primeira */
+  Wr w = args();
+  uint32_t e = mark(c, &w);
+  wr32(&w, 6); wr_str(&w, attr); for (int i = 1; i < 6; i++) wr_str(&w, "");
+  wr_str(&w, "9"); wr_str(&w, "2"); wr_str(&w, ""); wr_str(&w, "2"); wr8(&w, 1); wr8(&w, 1); wr8(&w, 1); wr32(&w, 0);
+  done(&w, e); e = mark(c, &w); wr32(&w, skip_); wr32(&w, most); done(&w, e);
+  Rd r = rmc(c, 109, 4, &w);
+  uint32_t k = rd32(&r);
+  if (k == 1) *s = seen(c, &r);
+  return r.bad ? ~0u : k;
+}
 typedef struct { bool ok, found; uint32_t pid; uint8_t key[32]; char url[200]; } Quick;
 static Quick quick(Con *c, uint32_t group) {
   Quick q = {0};
@@ -560,6 +575,15 @@ static void test_quick(void) {
   CHECK(give_up(c[1], 64) && !quick(c[1], 64).found && !quick(c[1], 64).found, "ninguém acha a si mesmo");
   uint8_t big[80] = {1}; CHECK(!wait_here(c[1], 64, big, 80) && !wait_here(c[1], 64, big, 0), "chave de tamanho impossível");
   hang_up(c[1]); CHECK(!quick(c[0], 64).found, "quem sai do servidor sai da fila");
+  /* o convite da praça: quem aceitou cria a sala com a conta do outro no primeiro atributo, e quem convidou a procura */
+  Seen s = {0}, z = {0};
+  char p0[16]; snprintf(p0, sizeof p0, "%u", c[0]->n->ident.principal);
+  CHECK(browse(c[0], p0, 0, 8, &s) == 0, "ainda não há sala");
+  Wr w = args(); room(c[2], &w, 9, c[0]->n->ident.principal, 2, 0); wr_str(&w, ""); r = rmc(c[2], 109, 6, &w); uint32_t id = rd32(&r); CHECK(!c[2]->err && id, "cria a sala");
+  CHECK(browse(c[0], p0, 0, 8, &s) == 1 && s.id == id && s.owner == c[2]->n->ident.principal, "acha a sala do outro");
+  CHECK(browse(c[0], p0, 1, 8, &z) == 0 && browse(c[0], p0, 0, 0, &z) == 0 && browse(c[0], "5", 0, 8, &z) == 0, "o intervalo e o critério valem");
+  w = args(); wr32(&w, id); wr_str(&w, ""); wr8(&w, 1); wr16(&w, 1); r = rmc(c[0], 109, 30, &w); uint32_t k; const uint8_t *key = rd_buf(&r, &k); CHECK(!c[0]->err && key && k == 32 && !memcmp(key, s.key, 32), "entra nela, com a chave");
+  CHECK(browse(c[3], p0, 0, 8, &z) == 0, "cheia, não aparece mais");
   for (int i = 0; i < 4; i++) con_free(c[i]);
 }
 

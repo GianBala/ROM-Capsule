@@ -1,5 +1,6 @@
 #include "selftest.hpp"
 
+#include <algorithm>
 #include <SDL3/SDL.h>
 
 #include <chrono>
@@ -1532,6 +1533,10 @@ void run_interaction(const std::string &root) {
 // ---------------------------------------------------------------- a aba Transferir
 
 // Lê a lista.txt de uma pasta de `pkm_test --montar` (ou de cópias de verdade): "chave do jogo|ROM" por linha, com os saves na mesma pasta. O jogo passa a valer como build pronta.
+// alguma das linhas de "O que muda" tem este trecho?
+bool diz(const std::vector<std::string> &v, const char *t) { return std::any_of(v.begin(), v.end(), [&](const std::string &s) { return s.find(t) != std::string::npos; }); }
+std::string tudo(const std::vector<std::string> &v) { std::string s; for (auto &l : v) s += "\n    " + l; return s; }
+
 bool monta_transferencia(App &app, const std::string &dir, const char *lista = "lista.txt") {
   std::vector<uint8_t> l = read_all(J(dir, lista));
   std::string s(l.begin(), l.end());
@@ -1754,6 +1759,26 @@ void run_transfer(const std::string &root, const std::string &synth) {
       CHECK(tr.staged.empty() && tr.ready(0) && !app.toast_text.empty(), "o save mudou por fora");
     }
 
+    // com a janela baixa a lista de jogos não cabe inteira: ela fica dentro da janela, abre no escolhido e a roda chega ao último
+    {
+      std::vector<int> postos;
+      for (Game &g : app.games) if (!g.built) { g.built = true; postos.push_back(g.idx); }  // todos os jogos, só para a lista
+      resize(gx, (int)(1080 * gx.scale), (int)(660 * gx.scale));
+      ui.click_on("tr:de");
+      std::string ult = std::string("tr:de:") + app.games[(size_t)tr.choices(0).back()].g->key, pri = std::string("tr:de:") + app.games[(size_t)tr.choices(0)[0]].g->key;
+      ImVec2 c;
+      float alto = ImGui::GetIO().DisplaySize.y;
+      if (tracked("tr:de", &c)) ImGui::GetIO().AddMousePosEvent(c.x, c.y + 80 * gx.scale);
+      for (int i = 0; i < 20; i++) { ImGui::GetIO().AddMouseWheelEvent(0, 3); ui.run(1); }
+      CHECK(tr.choices(0).size() > 15 && tracked(pri, &c) && c.y > 0 && c.y < alto && (!tracked(ult, &c) || c.y > alto), "o último não cabe: %.0f de %.0f, %zu jogos, %d %d", c.y, alto, tr.choices(0).size(), tracked(pri, nullptr), tracked(ult, nullptr));
+      for (int i = 0; i < 30; i++) { ImGui::GetIO().AddMouseWheelEvent(0, -3); ui.run(1); }
+      CHECK(tracked(ult, &c) && c.y > 0 && c.y < alto - 10, "a roda não chega ao último: %.0f de %.0f", c.y, alto);
+      ui.key(ImGuiKey_Escape);
+      for (int i : postos) app.games[(size_t)i].built = false;
+      resize(gx, (int)(1320 * gx.scale), (int)(780 * gx.scale));
+      ui.run(3);
+    }
+
     // a transferência inteira: conferir, cancelar, conferir de novo, gravar, conferir o resultado
     ds0 = read_all(tr.side[0].s.path);
     d30 = read_all(tr.side[1].s.path);
@@ -1762,7 +1787,7 @@ void run_transfer(const std::string &root, const std::string &synth) {
     ui.click_on("de:8");
     ui.click_on("tr:levar");
     CHECK(tr.staged.size() == 3 && tr.items_back().size() == 2 && tr.items_back()[0] == "Item 300", "itens %zu", tr.items_back().size());
-    CHECK(tr.changes(3).size() >= 2, "o item volta e a forma também");
+    CHECK(diz(tr.changes(3), "O item Item 300 volta para a mochila") && diz(tr.changes(3), "forma normal") && diz(tr.changes(3), "É só de ida") && diz(tr.changes(3), "A amizade recomeça: de 200 para 70"), "%s", tudo(tr.changes(3)).c_str());
     ui.click_on("Transferir…");
     CHECK(view.dlg == View::Dlg::Transfer);
     ui.click_on("Cancelar");
@@ -1837,7 +1862,7 @@ void run_transfer(const std::string &root, const std::string &synth) {
     tr.set_box(1, 4);
     ui.run(2);
     ui.arrasta_e_solta("de:2", "para:122");
-    CHECK(tr.staged.size() == 1 && tr.items_back().empty() && tr.items_kept().size() == 1 && tr.items_kept()[0] == "ITEM 200" && tr.changes(2).size() == 1 && tr.changes(2)[0].find("Item 190") != std::string::npos);
+    CHECK(tr.staged.size() == 1 && tr.items_back().empty() && tr.items_kept().size() == 1 && tr.items_kept()[0] == "ITEM 200" && diz(tr.changes(2), "O item Item 190 vai junto") && diz(tr.changes(2), "Pal Park, com a data de hoje") && tr.keeps(2).find("IVs") != std::string::npos, "%s\n%s", tudo(tr.changes(2)).c_str(), tr.keeps(2).c_str());
     ui.click_on("Transferir…");
     ui.click_on("Transferir agora");
     ui.espera();
@@ -1852,7 +1877,7 @@ void run_transfer(const std::string &root, const std::string &synth) {
     tr.set_box(1, 9);
     ui.run(2);
     ui.arrasta_e_solta("de:3", "para:270");
-    CHECK(tr.staged.size() == 1 && tr.items_back().size() == 1 && tr.items_kept().empty() && tr.changes(3).size() == 3, "%zu mudanças", tr.changes(3).size());
+    CHECK(tr.staged.size() == 1 && tr.items_back().size() == 1 && tr.items_kept().empty() && diz(tr.changes(3), "volta para a mochila") && diz(tr.changes(3), "forma normal") && diz(tr.changes(3), "Poké Transfer, com a data de hoje"), "%s", tudo(tr.changes(3)).c_str());
     ui.click_on("Transferir…");
     ui.click_on("Transferir agora");
     ui.espera();
@@ -1878,7 +1903,7 @@ void run_transfer(const std::string &root, const std::string &synth) {
     tr.set_box(1, 2);
     ui.run(2);
     CHECK(tracked("de:19", nullptr) && !tracked("de:20", nullptr) && tracked("para:79", nullptr) && !tracked("para:80", nullptr));
-    CHECK(tr.changes(3).size() == 3 && tr.changes(3)[2].find("HP ") != std::string::npos && tr.changes(3)[0].find("GB 68") != std::string::npos && tr.changes(3)[1].find("ITEM 3") != std::string::npos && tr.changes(1).size() == 2, "%zu e %zu mudanças", tr.changes(3).size(), tr.changes(1).size());
+    CHECK(diz(tr.changes(3), "GB 68") && diz(tr.changes(3), "Chega segurando ITEM 3") && diz(tr.changes(3), "HP de ") && diz(tr.changes(3), "A amizade começa em 70") && !diz(tr.changes(3), "É só de ida") && tr.keeps(3).find("DVs") != std::string::npos, "%s\n%s", tudo(tr.changes(3)).c_str(), tr.keeps(3).c_str());
     ui.arrasta_e_solta("de:3", "para:75");  // numa vaga do meio: ao gravar ele sobe para o começo da lista
     ui.arrasta_e_solta("de:7", "para:79");
     CHECK(tr.staged.size() == 2 && tr.staged[0].to_slot == 15 && tr.staged[1].to_slot == 19, "%zu separados", tr.staged.size());
@@ -1891,7 +1916,7 @@ void run_transfer(const std::string &root, const std::string &synth) {
     ui.click_on(tr.side[1].gi == gld ? "tr:de:Gold" : "tr:de:Crystal");
     ui.espera();
     CHECK(tr.ready(0) && tr.ready(1) && tr.side[1].nboxes == 12 && tr.cell(0, 60)->m.species == 68 && tr.cell(0, 60)->why == PKN_WHY_OK && tr.cell(0, 9)->why == PKN_WHY_MAIL && tr.cell(0, 30)->why == PKN_WHY_EGG);
-    CHECK(tr.changes(60).size() == 2 && tr.changes(60)[0].find("ITEM 3") != std::string::npos);
+    CHECK(diz(tr.changes(60), "O item ITEM 3 vai escondido") && diz(tr.changes(60), "A amizade se perde"), "%s", tudo(tr.changes(60)).c_str());
     // e do Virtual Console para a geração 7: a natureza nova aparece antes, e é a que chega
     ui.click_on("tr:para");
     ui.click_on("tr:para:UltraSun");
@@ -1899,7 +1924,7 @@ void run_transfer(const std::string &root, const std::string &synth) {
     CHECK(tr.side[1].gi == app.find("UltraSun") && tr.ready(1) && tr.cell(0, 60)->why == PKN_WHY_HOLDING && tr.cell(0, 9)->why == PKN_WHY_MAIL && tr.cell(0, 0)->why == PKN_WHY_OK && tr.items_back().empty(), "destino %d", tr.side[1].gi);
     std::vector<std::string> muda7 = tr.changes(0);
     int vaga7 = tr.side[1].box * 30 + 29;
-    CHECK(muda7.size() == 3 && muda7[2].find("HP ") != std::string::npos && muda7[0].find("Natureza 16") != std::string::npos && muda7[0].find("Habilidade 2") != std::string::npos, "%zu mudanças: %s", muda7.size(), muda7.empty() ? "" : muda7[0].c_str());  // 0x155 = 341, e 341 mod 25 = 16
+    CHECK(diz(muda7, "Natureza 16") && diz(muda7, "Habilidade 2") && diz(muda7, "3 deles em 31: HP ") && diz(muda7, "HP de ") && diz(muda7, "região de Johto") && diz(muda7, "começo do nível") && diz(muda7, "É só de ida") && tr.keeps(0).find("IVs") == std::string::npos, "%s", tudo(muda7).c_str());  // 0x155 = 341, e 341 mod 25 = 16
     CHECK(!tr.cell(1, vaga7)->st);
     ui.arrasta_e_solta("de:0", "para:" + std::to_string(vaga7));
     ui.click_on("Transferir…");
@@ -1969,6 +1994,39 @@ void run_transfer_shots(const std::string &root, const std::string &src, const s
     set_lang(l);
     resize(gx, (int)(1920 * gx.scale), (int)(1080 * gx.scale));
     shot(gx, app, view, out, "38-transferir-grande.png");
+    // o mouse parado em cima de um que não pode ir e de um com item (o que houver na caixa), a lista de origem na janela mínima e o fim do cartão
+    auto paira = [&](int pos, const char *nome) {
+      tr.set_box(0, pos / 30);
+      ui.run(3);
+      ImVec2 c;
+      if (!tracked("de:" + std::to_string(pos), &c)) return;
+      ImGui::GetIO().AddMousePosEvent(c.x, c.y);
+      for (int i = 0; i < 40; i++) { SDL_Delay(15); ui.run(1); }
+      shot(gx, app, view, out, nome);
+    };
+    resize(gx, (int)(1320 * gx.scale), (int)(780 * gx.scale));
+    int mal = -1, bom = -1;
+    for (int i = 0; i < 720; i++) if (const TrCell *c = tr.cell(0, i)) if (c->st == 1 && tr.staged_from(i) < 0) {
+      if (mal < 0 && c->why != PKN_WHY_OK) mal = i;
+      if (c->why == PKN_WHY_OK && (bom < 0 || (c->m.item && !tr.cell(0, bom)->m.item))) bom = i;
+    }
+    if (mal >= 0) paira(mal, "41-transferir-mouse-bloqueado.png");
+    if (bom >= 0) {
+      paira(bom, "42-transferir-mouse.png");
+      ui.click_on("de:" + std::to_string(bom));
+      ImGui::GetIO().AddMousePosEvent(660 * gx.scale, 500 * gx.scale);
+      ui.run(2);
+      shot(gx, app, view, out, "43-transferir-cartao.png");
+      for (int i = 0; i < 30; i++) { ImGui::GetIO().AddMouseWheelEvent(0, -3); ui.run(1); }
+      shot(gx, app, view, out, "44-transferir-cartao-fim.png");
+    }
+    resize(gx, (int)(1080 * gx.scale), (int)(660 * gx.scale));
+    ui.click_on("tr:de");
+    shot(gx, app, view, out, "45-transferir-lista-origem.png");
+    { ImVec2 c; if (tracked("tr:de", &c)) ImGui::GetIO().AddMousePosEvent(c.x, c.y + 120 * gx.scale); }  // a roda chega ao último jogo
+    for (int i = 0; i < 30; i++) { ImGui::GetIO().AddMouseWheelEvent(0, -3); ui.run(1); }
+    shot(gx, app, view, out, "46-transferir-lista-fim.png");
+    ui.key(ImGuiKey_Escape);
     resize(gx, (int)(1320 * gx.scale), (int)(780 * gx.scale));
     if (!tr.staged.empty()) {
       view.open_dialog(View::Dlg::Transfer);

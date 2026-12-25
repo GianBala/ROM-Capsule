@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 #include "textures.hpp"
 
@@ -32,11 +33,11 @@ void Fronts::work() {
     bool ok = pkn_front_draw(&rom->front, &rom->view, &m, size, &g) == 0 && g.w > 0 && g.h > 0;
     std::vector<uint8_t> px;
     if (ok) px.assign(g.px, g.px + (size_t)g.w * (size_t)g.h * 4);
-    int w = g.w, h = g.h;
+    int w = g.w, h = g.h, frame = g.frame;
     pkn_img_free(&g);
     rom.reset();
     l.lock();
-    i.w = w; i.h = h;
+    i.w = w; i.h = h; i.frame = frame;
     i.px = std::move(px);
     i.rom.reset();
     i.st = ok ? St::Ready : St::None;
@@ -63,7 +64,7 @@ void Fronts::frame() {
   }
 }
 
-Fronts::St Fronts::get(const std::shared_ptr<TrRom> &rom, const PknMonInfo &m, float bw, float bh, Tex *out) {
+Fronts::St Fronts::get(const std::shared_ptr<TrRom> &rom, const PknMonInfo &m, float bw, float bh, Tex *out, bool even) {
   if (!rom || !rom->ok || !rom->has_front || bw < 8 || bh < 8) return St::None;
   int gen = pkn_group_gen(rom->view.group), size = 0;
   if (pkn_front_slow(&rom->front)) {  // um modelo é desenhado no degrau de cima do espaço que tem e reduzido
@@ -87,23 +88,27 @@ Fronts::St Fronts::get(const std::shared_ptr<TrRom> &rom, const PknMonInfo &m, f
     out->late = SDL_GetTicks() - i.t0 > 250;
     return St::Wait;
   }
-  // O tamanho. Até a geração 5 é desenho de pontos: aumenta só em vezes inteiras, as mesmas para todos os do jogo, e só quem não cabe é reduzido. No 3DS é uma imagem lisa: ocupa o espaço,
-  // mas o desenho pronto (128 x 128, já na proporção de cada Pokémon) não é esticado além do que o quadro dele pede.
+  // O tamanho. Todos os desenhos de um jogo vêm de quadros do mesmo lado (`frame`), já na proporção de cada Pokémon, então a ampliação é uma só para todos, e só quem não cabe é reduzido até caber.
+  // Nas caixas, até a geração 5, ela é um número inteiro (é desenho de pontos) e deixa sobrar as bordas, quase sempre vazias; no 3DS é uma imagem lisa e ocupa o espaço. O que veio de um
+  // modelo 3D não tem quadro (frame 0): já foi desenhado no tamanho pedido.
   float fit = std::min(bw / (float)i.w, bh / (float)i.h), s;
-  if (gen < 6) {
-    float canvas = gen < 3 ? 56.0f : gen == 3 ? 64.0f : gen == 4 ? 80.0f : 96.0f;
-    float mult = std::max(1.0f, floorf(1.3f * std::min(bw, bh) / canvas));
-    while (mult > 1 && mult > fit) mult -= 1;
-    s = std::min(mult, fit);
-  } else s = std::min(fit * 0.94f, std::max(1.0f, std::min(bw, bh) / 110.0f));
+  if (even) s = i.frame ? std::min(bw, bh) / (float)i.frame : fit * 0.94f;
+  else if (gen < 6) s = std::min(fit, std::max(1.0f, floorf(1.3f * std::min(bw, bh) / (float)std::max(i.frame, 1))));
+  else s = std::min(fit * 0.94f, std::max(1.0f, std::min(bw, bh) / 110.0f));
   int w = std::max(1, (int)lroundf((float)i.w * s)), h = std::max(1, (int)lroundf((float)i.h * s));
-  bool small = w < i.w || h < i.h;
+  int k2 = gen < 6 && s > 1 && fabsf(s - roundf(s)) > 0.001f ? (int)ceilf(s) : 1;  // uma ampliação quebrada de desenho de pontos: vai à inteira de cima e é reduzida, para os pontos ficarem iguais
+  bool small = w < i.w || h < i.h || k2 > 1;
   std::string tk = small ? k + "#" + std::to_string(w) + "x" + std::to_string(h) : k;
   Scaled &t = tex[tk];
   t.seen = now;
   if (!t.t) {
     std::vector<uint8_t> red;
-    if (small) red = shrink_rgba(i.px, i.w, i.h, w, h);
+    if (k2 > 1) {
+      int gw = i.w * k2, gh = i.h * k2;
+      std::vector<uint8_t> big((size_t)gw * (size_t)gh * 4);
+      for (int y = 0; y < gh; y++) for (int x = 0; x < gw; x++) memcpy(&big[((size_t)y * (size_t)gw + (size_t)x) * 4], &i.px[((size_t)(y / k2) * (size_t)i.w + (size_t)(x / k2)) * 4], 4);
+      red = shrink_rgba(big, gw, gh, w, h);
+    } else if (small) red = shrink_rgba(i.px, i.w, i.h, w, h);
     t.w = small ? w : i.w;
     t.h = small ? h : i.h;
     t.t = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, t.w, t.h);

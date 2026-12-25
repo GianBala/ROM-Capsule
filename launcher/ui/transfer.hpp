@@ -68,6 +68,7 @@ class Transfer {
   void unstage(int i);
   void unstage_all();
   const PknMonInfo *info(int k, int pos, int *from_side) const;  // quem aparece na vaga: o do save ou o separado (que ainda é o da origem)
+  std::string keeps(int pos) const;                // e o que continua igual
   std::vector<std::string> changes(int pos) const;  // o que a conversão muda neste Pokémon da origem
   std::vector<std::string> items_back() const;      // os itens que voltam para a mochila (vazio se o caminho leva os itens)
   std::vector<std::string> items_kept() const;      // os que vão junto

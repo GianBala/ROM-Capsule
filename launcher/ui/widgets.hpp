@@ -6,7 +6,7 @@
 #include "imgui.h"
 #include "theme.hpp"
 
-enum class Icon { Check, Warn, X, Info, Folder, File, Play, Explore, Sun, Moon, Search, Menu, ChevronRight, ChevronLeft, ChevronDown, Group };
+enum class Icon { Check, Warn, X, Info, Folder, File, Play, Explore, Sun, Moon, Search, Menu, ChevronRight, ChevronLeft, ChevronDown, Group, Block, Bag, Star };
 void draw_icon(ImDrawList *dl, Icon ic, ImVec2 center, float size, ImU32 col, ImU32 bg = 0);
 
 // texto com fonte e tamanho (px do layout) explícitos

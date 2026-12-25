@@ -7,6 +7,7 @@
 #include "lang.hpp"
 #include "layout.hpp"
 #include "openfolder.hpp"
+#include "types.hpp"
 #include "view.hpp"
 #include "widgets.hpp"
 
@@ -64,7 +65,7 @@ void View::set_tab(int i) {
 // ---------------------------------------------------------------- os ícones
 
 // o ícone centrado em `c`, ampliado `k` vezes (número inteiro de pixels da tela, para não borrar o desenho)
-void View::sprite(ImDrawList *dl, int k, const PknMonInfo &m, ImVec2 c, float bw, float bh, float alpha) {  // bw x bh: o espaço, no centro c
+void View::sprite(ImDrawList *dl, int k, const PknMonInfo &m, ImVec2 c, float bw, float bh, float alpha, bool even) {  // bw x bh: o espaço, no centro c
   const TrSide &s = tr.side[k];
   if (!s.rom || !s.rom->ok) return;
   float dens = std::max(1.0f, ImGui::GetIO().DisplayFramebufferScale.x);
@@ -73,7 +74,7 @@ void View::sprite(ImDrawList *dl, int k, const PknMonInfo &m, ImVec2 c, float bw
     dl->AddImage(ImTextureRef(id), a, ImVec2(a.x + w / dens, a.y + h / dens), ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, (int)(255 * alpha)));
   };
   Fronts::Tex f;
-  Fronts::St st = fronts.get(s.rom, m, floorf(bw * dens), floorf(bh * dens), &f);
+  Fronts::St st = fronts.get(s.rom, m, floorf(bw * dens), floorf(bh * dens), &f, even);
   if (st == Fronts::St::Ready) return put(f.id, f.w, f.h);
   if (st == Fronts::St::Wait && !f.late) return;  // chega em instantes: sem piscar o ícone antes
   // o ícone da caixa: enquanto o desenho demora, e para o que o jogo não tem de frente (os ovos na geração 7)
@@ -88,6 +89,97 @@ void View::sprite(ImDrawList *dl, int k, const PknMonInfo &m, ImVec2 c, float bw
   bool gb = s.slots < PKN_BOX_SLOTS;  // o maior aumento em que ele cabe: uns 27 x 30 pontos, fora a borda vazia, e 56 x 56 no Game Boy
   float mult = std::max(1.0f, floorf(std::min(bw * dens / (gb ? 56.0f : 27.0f), bh * dens / (gb ? 56.0f : 30.0f))));
   put(id, (float)w * mult, (float)h * mult);
+}
+
+void View::item_icon(ImDrawList *dl, int k, int item, ImVec2 c, float side) {
+  const TrSide &s = tr.side[k];
+  if (!s.rom || !s.rom->ok || item < 1) return;
+  float dens = std::max(1.0f, ImGui::GetIO().DisplayFramebufferScale.x);
+  char key[48];
+  snprintf(key, sizeof key, "item:%d:%d", s.gi, item);
+  int w = 0, h = 0;
+  ImTextureID id = tex.pixels(key, &w, &h, [&](uint8_t *rgba, int *iw, int *ih) { *iw = *ih = PKN_ITEM_W; return pkn_view_item(&s.rom->view, item, rgba) == 0; });
+  if (!id) return draw_icon(dl, Icon::Bag, c, side * 0.75f, theme().muted);
+  float z = (float)w * std::max(1.0f, floorf(side * dens / 24.0f));  // o desenho tem uns 24 x 24 no meio do quadro
+  ImVec2 a(floorf(c.x * dens - z * 0.5f) / dens, floorf(c.y * dens - z * 0.5f) / dens);
+  dl->AddImage(ImTextureRef(id), a, ImVec2(a.x + z / dens, a.y + z / dens));
+}
+
+// "Nível 23 ♂ ★", com o macho em azul e a fêmea em rosa; devolve onde acabou
+static float nivel(ImDrawList *dl, const PknMonInfo &m, float x, float cy) {
+  const Theme &t = theme();
+  char lv[64];
+  if (m.egg) snprintf(lv, sizeof lv, "%s", T("Ainda não chocou", "Not hatched yet"));
+  else snprintf(lv, sizeof lv, T("Nível %d", "Level %d"), m.level);
+  text_at(dl, g_font, 13, x, cy, t.muted, lv);
+  x += text_w(g_font, 13, lv) + S(7);
+  if (!m.egg && m.gender < 2) {
+    const char *g = m.gender ? "♀" : "♂";
+    ImU32 cor = m.gender ? (t.dark ? IM_COL32(255, 134, 194, 255) : IM_COL32(214, 51, 132, 255)) : (t.dark ? IM_COL32(110, 168, 255, 255) : IM_COL32(37, 99, 214, 255));
+    for (float d : {0.0f, S(0.5f), S(1)}) text_at(dl, g_bold, 16, x + d, cy, cor, g);  // o traço do símbolo é fino em toda fonte: engrossado, a cor aparece
+    x += text_w(g_bold, 16, g) + S(6);
+  }
+  if (!m.egg && m.shiny) { draw_icon(dl, Icon::Star, ImVec2(x + S(8), cy), S(17), t.dark ? IM_COL32(255, 205, 80, 255) : IM_COL32(222, 158, 0, 255)); x += S(17); }
+  return x;
+}
+
+void View::tr_tip(int fs, const PknMonInfo &m, const char *why, ImVec2 a, ImVec2 b) {
+  if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) return;
+  const Theme &t = theme();
+  float pad = S(12), in = S(210), lh = line_h(13), lw = S(24);
+  std::string sp = tr.species(fs, m), ap = m.nicknamed && !m.egg ? std::string("“") + m.name + "”" : "";
+  const char *item = m.item && !m.egg && pkn_group_gen(tr.side[fs].rom->view.group) > 1 ? tr.text(fs, PKN_TXT_ITEM, m.item) : "";
+  bool tipos = !m.egg, dois = m.types[0] != m.types[1];
+  float cw = type_chip_w(m.types[0]) + (dois ? S(6) + type_chip_w(m.types[1]) : 0);
+  // a largura é a do texto mais comprido, entre dois limites
+  in = std::max(in, text_w(g_bold, 16, sp.c_str()) + (ap.empty() ? 0 : S(8) + text_w(g_font, 13, ap.c_str())));
+  if (tipos) in = std::max(in, cw);
+  if (*item) in = std::max(in, lw + S(6) + text_w(g_font, 13, item));
+  float wh = why ? std::max(S(20), text_h(g_font, 13, why, in - S(26) - S(16))) + S(16) : 0;
+  float w = in + 2 * pad, h = pad + line_h(16) + lh + (tipos ? S(8) + S(kChipH) : 0) + (*item ? S(8) + lw : 0) + (why ? S(10) + wh : 0) + pad;
+  ImVec2 scr = ImGui::GetIO().DisplaySize, p((a.x + b.x - w) * 0.5f, b.y + S(6));
+  if (p.y + h > scr.y - S(6)) p.y = a.y - S(6) - h;  // embaixo da vaga; em cima, quando não cabe
+  p = ImVec2(floorf(std::max(S(6), std::min(p.x, scr.x - w - S(6)))), floorf(std::max(S(6), p.y)));
+  float m2 = S(10);  // a margem da sombra
+  ImGui::SetNextWindowPos(ImVec2(p.x - m2, p.y - m2));
+  ImGui::SetNextWindowSize(ImVec2(w + 2 * m2, h + 2 * m2));
+  ImGui::SetNextWindowBgAlpha(0);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+  ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0);
+  if (ImGui::BeginTooltip()) {
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    ImVec2 q(p.x + w, p.y + h);
+    for (int i = 4; i > 0; i--) { float d = S(2) * (float)i; dl->AddRectFilled(ImVec2(p.x - d, p.y - d + S(2)), ImVec2(q.x + d, q.y + d + S(2)), IM_COL32(0, 0, 0, t.dark ? 26 : 12), S(10) + d); }
+    dl->AddRectFilled(p, q, t.panel, S(10));
+    dl->AddRect(p, q, t.line_strong, S(10), 0, S(1));
+    float x = p.x + pad, y = p.y + pad;
+    text_draw(dl, g_bold, 16, ImVec2(x, y), t.fg, sp.c_str());
+    if (!ap.empty()) text_at(dl, g_font, 13, x + text_w(g_bold, 16, sp.c_str()) + S(8), y + line_h(16) * 0.5f, t.muted, ap.c_str());
+    y += line_h(16);
+    nivel(dl, m, x, y + lh * 0.5f);
+    y += lh;
+    if (tipos) {
+      y += S(8);
+      type_chip(dl, m.types[0], ImVec2(x, y));
+      if (dois) type_chip(dl, m.types[1], ImVec2(x + type_chip_w(m.types[0]) + S(6), y));
+      y += S(kChipH);
+    }
+    if (*item) {
+      y += S(8);
+      item_icon(dl, fs, m.item, ImVec2(x + lw * 0.5f, y + lw * 0.5f), lw);
+      text_at(dl, g_font, 13, x + lw + S(6), y + lw * 0.5f, t.fg, item);
+      y += lw;
+    }
+    if (why) {
+      y += S(10);
+      dl->AddRectFilled(ImVec2(x, y), ImVec2(x + in, y + wh), t.bad_bg, S(8));
+      draw_icon(dl, Icon::Block, ImVec2(x + S(8) + S(9), y + S(8) + lh * 0.5f), S(18), t.bad);
+      text_draw(dl, g_font, 13, ImVec2(x + S(34), y + S(8)), t.fg, why, in - S(26) - S(16));
+    }
+    ImGui::Dummy(ImVec2(w + 2 * m2, h + 2 * m2));
+    ImGui::EndTooltip();
+  }
+  ImGui::PopStyleVar(2);
 }
 
 // ---------------------------------------------------------------- um lado
@@ -129,28 +221,31 @@ void View::tr_slot(int k, int pos, ImVec2 a, ImVec2 b) {
   else if (foc && m) { bg = t.inset; bd = t.line_strong; bw = S(1.5f); }
   else if (over && (m || !tr.sel.empty()) && drag_k < 0) bg = t.inset;
   float r = S(9);
-  if (bg) dl->AddRectFilled(a, b, bg, r);
+  if (stay) dl->AddRectFilled(a, b, with_alpha(t.bad, t.dark ? 0.26f : 0.17f), r);
+  if (bg && !(stay && (over || foc))) dl->AddRectFilled(a, b, bg, r);
   if (bd) dl->AddRect(a, b, bd, r, 0, bw);
   else if (!m || going >= 0) dashed_box(dl, a, b, with_alpha(t.line_strong, 0.75f), r);
   ImVec2 mid((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f + S(2));
   dl->PushClipRect(ImVec2(a.x - S(12), a.y - S(6)), ImVec2(b.x + S(12), b.y + S(6)), true);
-  if (m) sprite(dl, k, *m, mid, b.x - a.x - S(4), b.y - a.y - S(4), going >= 0 ? 0.22f : lifted ? 0.35f : stay ? 0.45f : 1.0f);
+  if (m) sprite(dl, k, *m, mid, b.x - a.x - S(4), b.y - a.y - S(4), going >= 0 ? 0.22f : lifted ? 0.35f : stay ? 0.6f : 1.0f);
   else if (bad) text_at(dl, g_bold, 18, mid.x - text_w(g_bold, 18, "!") * 0.5f, mid.y, t.bad, "!");
   dl->PopClipRect();
-  const char *mark = going >= 0 ? T("indo", "going") : coming >= 0 ? T("novo", "new") : stay ? T("não vai", "stays") : nullptr;
+  const char *mark = going >= 0 ? T("Indo", "Going") : coming >= 0 ? T("Novo", "New") : nullptr;
   if (mark) {
     float w = text_w(g_bold, 11, mark), x = std::max(a.x + S(2), b.x - w - S(5));
     dl->AddRectFilled(ImVec2(x - S(3), a.y + S(2)), ImVec2(x + w + S(3), a.y + S(2) + F(11) * 1.15f), with_alpha(coming >= 0 ? t.ok_bg : t.panel, 0.85f), S(4));
     dl->AddText(g_bold, F(11), ImVec2(x, a.y + S(2)), coming >= 0 ? t.ok : t.muted, mark);
   }
+  if (stay) {  // o símbolo de bloqueio, no canto
+    float z = std::min(S(20), (b.x - a.x) * 0.34f);
+    ImVec2 c2(b.x - z * 0.5f - S(3), a.y + z * 0.5f + S(3));
+    dl->AddCircleFilled(c2, z * 0.5f, t.panel, 24);
+    draw_icon(dl, Icon::Block, c2, z, t.bad);
+  }
   if (kb) ring(dl, a, b, r);
   if (over && drag_k < 0 && m) {
-    std::string tip = tr.species(fs, *m);
-    if (!m->egg) tip += T(", nível ", ", level ") + std::to_string(m->level);
-    if (m->nicknamed && !m->egg) tip += std::string("\n“") + m->name + "”";
-    if (stay) tip += std::string("\n") + pkn_why_text(c->why);
     ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-    ImGui::SetItemTooltip("%s", tip.c_str());
+    tr_tip(fs, *m, stay ? pkn_why_text(c->why) : nullptr, a, b);
   } else if (over && drag_k < 0 && bad) ImGui::SetItemTooltip("%s", pkn_why_text(PKN_WHY_BAD));
   if (clicked && !drag_done && drag_k < 0) tr.click(k, pos);
   if (kb && coming >= 0 && (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false))) tr.unstage(coming);
@@ -296,19 +391,24 @@ void View::tr_middle(float x, float y, float w, float h) {
   } else {
     float W = ImGui::GetContentRegionAvail().x;
     ImVec2 o = ImGui::GetCursorScreenPos();
-    float box = S(92);
-    sprite(dl, fs, *m, ImVec2(o.x + box * 0.5f, o.y + box * 0.5f - S(2)), box, box, 1);
+    float box = S(96);
+    sprite(dl, fs, *m, ImVec2(o.x + box * 0.5f, o.y + box * 0.5f - S(2)), box, box, 1, true);
     float nx = o.x + box + S(8), nw = W - box - S(8);
     const char *sp = tr.species(fs, *m);
     float px = 18;
     while (px > 12 && text_w(g_bold, px, sp) > nw) px -= 1;
     text_at(dl, g_bold, px, nx, o.y + box * 0.5f - S(14), t.fg, ellipsize(g_bold, px, sp, nw).c_str());
-    char lv[80];
-    if (m->egg) snprintf(lv, sizeof lv, "%s", T("Ainda não chocou", "Not hatched yet"));
-    else snprintf(lv, sizeof lv, T("Nível %d%s%s", "Level %d%s%s"), m->level, m->gender == 0 ? "  ♂" : m->gender == 1 ? "  ♀" : "", m->shiny ? "  ★" : "");
-    text_at(dl, g_font, 13, nx, o.y + box * 0.5f + S(10), t.faint, lv);
+    nivel(dl, *m, nx, o.y + box * 0.5f + S(10));
     ImGui::Dummy(ImVec2(W, box));
-    std::string title, body;
+    if (!m->egg) {  // os tipos
+      ImVec2 l = ImGui::GetCursorScreenPos();
+      type_chip(dl, m->types[0], l);
+      if (m->types[1] != m->types[0]) type_chip(dl, m->types[1], ImVec2(l.x + type_chip_w(m->types[0]) + S(6), l.y));
+      ImGui::Dummy(ImVec2(W, S(kChipH)));
+      Gap(9);
+    }
+    std::string title, body, fica;
+    std::vector<std::string> muda;
     bool warn = false;
     int from = tr.focus_side == Transfer::FROM ? tr.focus_pos : back >= 0 ? tr.staged[(size_t)std::min(back, (int)tr.staged.size() - 1)].from_box * PKN_BOX_SLOTS + tr.staged[(size_t)std::min(back, (int)tr.staged.size() - 1)].from_slot : -1;
     if (tr.staged.empty() && tr.focus_side == Transfer::TO) from = -1;
@@ -316,16 +416,30 @@ void View::tr_middle(float x, float y, float w, float h) {
     else if (tr.cell(Transfer::FROM, from)->why != PKN_WHY_OK) { warn = true; title = T("Este não pode ir", "This one can't go"); body = pkn_why_text(tr.cell(Transfer::FROM, from)->why); }
     else if (tr.ready(Transfer::TO)) {
       title = T("O que muda", "What changes");
-      for (auto &l : tr.changes(from)) body += (body.empty() ? "" : "\n") + l;
-      if (body.empty()) body = T("Vai do jeito que está: mesmo nível, golpes e treinador original.", "It goes as it is: same level, moves and original Trainer.");
+      muda = tr.changes(from);
+      fica = tr.keeps(from);
     }
     auto aviso = [&] {
       if (title.empty()) return;
       ImVec2 l = ImGui::GetCursorScreenPos();
-      float iw = W - S(20), bh2 = text_h(g_font, 13, body.c_str(), iw), th = line_h(13) + S(2) + bh2 + S(20);
-      dl->AddRectFilled(l, ImVec2(l.x + W, l.y + th), warn ? t.warn_bg : t.inset, S(9));
-      text_draw(dl, g_bold, 13, ImVec2(l.x + S(10), l.y + S(10)), warn ? t.warn : t.muted, title.c_str(), iw);
-      text_draw(dl, g_font, 13, ImVec2(l.x + S(10), l.y + S(12) + line_h(13)), t.fg, body.c_str(), iw);
+      float iw = W - S(20), rec = S(14), vao = S(5), th = line_h(13) + S(24);
+      std::vector<std::string> linhas = muda;  // um item por mudança; no fim, o que não muda
+      if (!fica.empty()) linhas.push_back(fica);
+      if (linhas.empty()) th += text_h(g_font, 13, body.c_str(), iw);
+      for (size_t i = 0; i < linhas.size(); i++) th += text_h(g_font, 13, linhas[i].c_str(), iw - rec) + (i ? vao : 0);
+      dl->AddRectFilled(l, ImVec2(l.x + W, l.y + th), warn ? t.bad_bg : t.inset, S(9));
+      float tx = l.x + S(10), ty = l.y + S(10);
+      if (warn) { draw_icon(dl, Icon::Block, ImVec2(tx + S(8), ty + line_h(13) * 0.5f), S(17), t.bad); tx += S(22); }
+      text_draw(dl, g_bold, 13, ImVec2(tx, ty), warn ? t.bad : t.muted, title.c_str(), iw);
+      tx = l.x + S(10);
+      ty += line_h(13) + S(4);
+      if (linhas.empty()) text_draw(dl, g_font, 13, ImVec2(tx, ty), t.fg, body.c_str(), iw);
+      for (size_t i = 0; i < linhas.size(); i++) {
+        ImVec2 c(tx + S(4), ty + line_h(13) * 0.5f);
+        if (i < muda.size()) dl->AddCircleFilled(c, S(2.5f), t.accent, 12);
+        else draw_icon(dl, Icon::Check, ImVec2(c.x + S(1), c.y), S(12), t.ok);
+        ty += text_draw(dl, g_font, 13, ImVec2(tx + rec, ty), i < muda.size() ? t.fg : t.muted, linhas[i].c_str(), iw - rec) + vao;
+      }
       ImGui::Dummy(ImVec2(W, th));
     };
     if (warn) {  // o motivo de não ir vem antes de tudo, para aparecer sem rolar
@@ -334,7 +448,7 @@ void View::tr_middle(float x, float y, float w, float h) {
     }
     if (!m->egg) {
       const char *rot[5] = {T("Apelido", "Nickname"), T("Natureza", "Nature"), T("Habilidade", "Ability"), T("Item", "Item"), T("Treinador", "Trainer")};
-      std::string val[5] = {m->nicknamed ? m->name : "", tr.text(fs, PKN_TXT_NATURE, m->nature), tr.text(fs, PKN_TXT_ABILITY, m->ability), tr.side[fs].rom && pkn_group_gen(tr.side[fs].rom->view.group) == 1 ? "" : m->item ? tr.text(fs, PKN_TXT_ITEM, m->item) : T("nenhum", "none"), m->ot};
+      std::string val[5] = {m->nicknamed ? m->name : "", tr.text(fs, PKN_TXT_NATURE, m->nature), tr.text(fs, PKN_TXT_ABILITY, m->ability), tr.side[fs].rom && pkn_group_gen(tr.side[fs].rom->view.group) == 1 ? "" : m->item ? tr.text(fs, PKN_TXT_ITEM, m->item) : T("Nenhum", "None"), m->ot};
       float lw = 0;
       for (auto r : rot) lw = std::max(lw, text_w(g_font, 13, r));
       lw += S(10);
@@ -342,9 +456,10 @@ void View::tr_middle(float x, float y, float w, float h) {
       for (int i = 0; i < 5; i++) {
         if (val[i].empty()) continue;
         ImVec2 l = ImGui::GetCursorScreenPos();
-        float vw = lado ? W - lw : W, vh = text_h(g_font, 13, val[i].c_str(), vw);
+        float ic = i == 3 && m->item ? S(30) : 0, vw = (lado ? W - lw : W) - ic, vh = text_h(g_font, 13, val[i].c_str(), vw);
+        if (ic > 0) item_icon(dl, fs, m->item, ImVec2(l.x + (lado ? lw : 0) + S(12), l.y + line_h(13) * (lado ? 0.5f : 1.5f)), S(24));
         text_draw(dl, g_font, 13, l, t.faint, rot[i]);
-        text_draw(dl, g_font, 13, lado ? ImVec2(l.x + lw, l.y) : ImVec2(l.x, l.y + line_h(13)), t.fg, val[i].c_str(), vw);
+        text_draw(dl, g_font, 13, lado ? ImVec2(l.x + lw + ic, l.y) : ImVec2(l.x + ic, l.y + line_h(13)), t.fg, val[i].c_str(), vw);
         ImGui::Dummy(ImVec2(W, lado ? std::max(vh, line_h(13)) : vh + line_h(13)));
         Gap(2);
       }
@@ -356,46 +471,52 @@ void View::tr_middle(float x, float y, float w, float h) {
         text_draw(dl, g_bold, 13, ImVec2(l.x, l.y + S(7)), t.muted, s);
         ImGui::Dummy(ImVec2(W, S(9) + line_h(13)));
       };
-      float gc = S(12), half = (W - gc) * 0.5f, lh = line_h(13) + S(2);
-      // os stats em duas colunas (uma, se o nome mais comprido não couber); o que a natureza aumenta e o que ela diminui levam uma seta
-      float nome_w = 0;
-      for (int i = 1; i < 6; i++) nome_w = std::max(nome_w, text_w(g_font, 13, Transfer::stat(i, g1)) + (i == 3 ? 0 : S(12)));
-      bool duas = half >= nome_w + text_w(g_font, 13, "000") + S(4);
+      // a tabela dos stats: o valor, os IVs e os EVs (no Game Boy, os DVs, de 0 a 15, e o esforço, de 0 a 65535); a seta mostra o que a natureza aumenta e o que ela diminui
+      float lh = line_h(13) + S(2), col[3], gc = S(14);
+      bool gb = pkn_group_gen(tr.side[fs].rom->view.group) < 3;
+      const char *cab[3] = {T("Valor", "Value"), gb ? "DV" : "IV", "EV"};
       titulo(T("Stats", "Stats"));
       ImVec2 l = ImGui::GetCursorScreenPos();
-      static const int ORDEM[2][3] = {{0, 1, 2}, {4, 5, 3}};
-      int up = m->nature >= 0 && m->nature / 5 != m->nature % 5 ? m->nature / 5 + 1 : -1, down = up < 0 ? -1 : m->nature % 5 + 1;
-      int row = 0;
-      for (int c2 = 0; c2 < 2; c2++) {
-        if (duas) row = 0;
-        for (int i : ORDEM[c2]) {
-          if (g1 && i == 5) continue;
-          ImVec2 a2(l.x + (duas ? (float)c2 * (half + gc) : 0), l.y + (float)row++ * lh);
-          std::string v = std::to_string(m->stats[i]);
-          float vw = text_w(g_font, 13, v.c_str()), seta = i == up || i == down ? S(12) : 0;
-          std::string nome = ellipsize(g_font, 13, Transfer::stat(i, g1), (duas ? half : W) - vw - seta - S(4));
-          text_draw(dl, g_font, 13, a2, t.faint, nome.c_str());
-          text_draw(dl, g_font, 13, ImVec2(a2.x + (duas ? half : W) - vw, a2.y), t.fg, v.c_str());
-          if (seta > 0) {
-            float sx = a2.x + text_w(g_font, 13, nome.c_str()) + S(8), sy = a2.y + line_h(13) * 0.5f + S(1), d = i == up ? -S(3) : S(3);
-            ImVec2 tri[3] = {ImVec2(sx - S(4), sy - d), ImVec2(sx + S(4), sy - d), ImVec2(sx, sy + d)};
-            dl->AddTriangleFilled(tri[0], tri[1], tri[2], i == up ? t.accent : t.faint);
-          }
+      float right = l.x + W;
+      for (int c2 = 2; c2 >= 0; c2--) {
+        col[c2] = right;
+        text_draw(dl, g_font, 13, ImVec2(right - text_w(g_font, 13, cab[c2]), l.y - line_h(13) - S(2)), t.faint, cab[c2]);
+        right -= std::max(text_w(g_font, 13, cab[c2]), text_w(g_font, 13, c2 == 2 && gb ? "65535" : "000")) + gc;
+      }
+      int up = m->nature >= 0 && m->nature / 5 != m->nature % 5 ? m->nature / 5 + 1 : -1, down = up < 0 ? -1 : m->nature % 5 + 1, row = 0;
+      for (int i : {0, 1, 2, 4, 5, 3}) {
+        if (g1 && i == 5) continue;
+        float y = l.y + (float)row++ * lh;
+        std::string nome = ellipsize(g_font, 13, Transfer::stat(i, g1), right - l.x - (i == up || i == down ? S(14) : 0));
+        text_draw(dl, g_font, 13, ImVec2(l.x, y), t.muted, nome.c_str());
+        int v[3] = {m->stats[i], m->iv[i], m->ev[i]};
+        for (int c2 = 0; c2 < 3; c2++) {
+          std::string s = std::to_string(v[c2]);
+          bool cheio = c2 == 1 && v[1] == (gb ? 15 : 31);  // o máximo aparece em destaque
+          ImFont *f = !c2 || cheio ? g_bold : g_font;
+          text_draw(dl, f, 13, ImVec2(col[c2] - text_w(f, 13, s.c_str()), y), cheio ? t.ok : !c2 || v[c2] ? t.fg : t.faint, s.c_str());
+        }
+        if (i == up || i == down) {
+          float sx = l.x + text_w(g_font, 13, nome.c_str()) + S(9), sy = y + line_h(13) * 0.5f + S(1), d = i == up ? -S(3) : S(3);
+          ImVec2 tri[3] = {ImVec2(sx - S(4), sy - d), ImVec2(sx + S(4), sy - d), ImVec2(sx, sy + d)};
+          dl->AddTriangleFilled(tri[0], tri[1], tri[2], i == up ? t.accent : t.faint);
         }
       }
-      ImGui::Dummy(ImVec2(W, (float)(duas ? 3 : row) * lh));
+      ImGui::Dummy(ImVec2(W, (float)row * lh));
       titulo(T("Golpes", "Moves"));
-      l = ImGui::GetCursorScreenPos();
-      int cols = 2, n = 0;
-      for (int id : m->moves) if (text_w(g_font, 13, tr.text(fs, PKN_TXT_MOVE, id)) > half) cols = 1;  // nenhum nome sai cortado
-      for (int id : m->moves) {
-        if (!id) continue;
-        const char *s = tr.text(fs, PKN_TXT_MOVE, id);
-        float cw = cols == 2 ? half : W;
-        text_draw(dl, g_font, 13, ImVec2(l.x + (float)(n % cols) * (half + gc), l.y + (float)(n / cols) * lh), t.fg, ellipsize(g_font, 13, *s ? s : "?", cw).c_str());
-        n++;
+      for (int i = 0; i < 4; i++) {  // uma etiqueta por golpe, da cor do tipo dele
+        if (!m->moves[i]) continue;
+        const char *s = tr.text(fs, PKN_TXT_MOVE, m->moves[i]), *tn = type_name(m->move_type[i]);
+        l = ImGui::GetCursorScreenPos();
+        float h2 = S(28), cy = l.y + h2 * 0.5f, tw = text_w(g_font, 12, tn), nw2 = W - S(32) - S(9);
+        dl->AddRectFilled(l, ImVec2(l.x + W, l.y + h2), mix(t.panel, type_color(m->move_type[i]), t.dark ? 0.30f : 0.16f), S(8));
+        draw_type(dl, m->move_type[i], ImVec2(l.x + S(16), cy), S(20));
+        std::string nome = ellipsize(g_bold, 13, *s ? s : "?", nw2);
+        text_at(dl, g_bold, 13, l.x + S(32), cy, t.fg, nome.c_str());
+        if (text_w(g_bold, 13, nome.c_str()) + S(10) + tw <= nw2) text_at(dl, g_font, 12, l.x + W - S(9) - tw, cy, t.muted, tn);  // o nome do tipo, se sobrar lugar: o símbolo já diz
+        ImGui::Dummy(ImVec2(W, h2));
+        Gap(4);
       }
-      ImGui::Dummy(ImVec2(W, (float)((n + cols - 1) / cols) * lh));
       Gap(8);
     }
     if (!warn) aviso();

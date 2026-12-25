@@ -98,7 +98,7 @@ UICXX   := -std=c++17 $(CXXFLAGS) -Wall -Wextra -I$(IM) -I$(SDL3)/include -I../c
 STUBSBIN := ../build/launcher/stubs-$(PLAT).bin
 IMNAMES := imgui imgui_draw imgui_tables imgui_widgets
 IMOBJ   := $(addprefix $(UIB)/im-,$(addsuffix .o,$(IMNAMES))) $(UIB)/im-sdl3.o $(UIB)/im-sdlrenderer3.o
-UISRC   := main app view transfer view_transfer widgets theme browser textures fronts fonts lang nativedlg openfolder selftest
+UISRC   := main app view transfer view_transfer types widgets theme browser textures fronts fonts lang nativedlg openfolder selftest
 UIOBJ   := $(addprefix $(UIB)/,$(addsuffix .o,$(UISRC)))
 COREOBJ := $(addprefix $(UIB)/c-,$(notdir $(CORE:.c=.o)))
 

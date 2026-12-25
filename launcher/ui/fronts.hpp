@@ -23,8 +23,8 @@ class Fronts {
 
   enum class St { Wait, Ready, None };  // None: este jogo não tem o desenho (a tela usa o ícone)
   struct Tex { ImTextureID id = 0; float w = 0, h = 0; bool late = false; };  // w e h em pixels do monitor; late: ainda não veio e já demora
-  // bw x bh: o espaço, em pixels do monitor
-  St get(const std::shared_ptr<TrRom> &rom, const PknMonInfo &m, float bw, float bh, Tex *out);
+  // bw x bh: o espaço, em pixels do monitor; even: a mesma ampliação para todos os do jogo, para os tamanhos serem comparáveis entre si (o cartão)
+  St get(const std::shared_ptr<TrRom> &rom, const PknMonInfo &m, float bw, float bh, Tex *out, bool even = false);
   void frame();  // uma vez por quadro
   bool busy();   // há desenho a caminho
 
@@ -35,7 +35,7 @@ class Fronts {
     int size = 0;
     St st = St::Wait;
     bool taken = false;  // uma thread já pegou
-    int seen = 0, w = 0, h = 0;
+    int seen = 0, w = 0, h = 0, frame = 0;
     uint64_t t0 = 0;
     std::vector<uint8_t> px;
   };

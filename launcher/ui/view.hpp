@@ -96,9 +96,11 @@ class View {
   void draw_transfer(float w, float h);
   void tr_side(int k, float x, float y, float w, float h);
   void tr_slot(int k, int pos, ImVec2 a, ImVec2 b);
+  void tr_tip(int fs, const PknMonInfo &m, const char *why, ImVec2 a, ImVec2 b);  // o quadro que aparece com o mouse parado num Pokémon; why: por que ele não pode ir
+  void item_icon(ImDrawList *dl, int k, int item, ImVec2 center, float side);     // o desenho do item na ROM, ou uma mochila onde o jogo não tem nenhum
   void tr_middle(float x, float y, float w, float h);
   void tr_modal();
-  void sprite(ImDrawList *dl, int k, const PknMonInfo &m, ImVec2 center, float bw, float bh, float alpha);
+  void sprite(ImDrawList *dl, int k, const PknMonInfo &m, ImVec2 center, float bw, float bh, float alpha, bool even = false);
   void draw_list(float w, float h);
   void draw_card(int gi, float cw, float ch);
   void draw_pane(float w, float h);

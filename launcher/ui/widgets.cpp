@@ -135,6 +135,21 @@ void draw_icon(ImDrawList *dl, Icon ic, ImVec2 c, float size, ImU32 col, ImU32 b
       dl->AddLine(P(6.8f, 6.8f), P(13.2f, 13.2f), col, th);
       dl->AddLine(P(13.2f, 6.8f), P(6.8f, 13.2f), col, th);
       break;
+    case Icon::Block:  // o círculo cortado
+      dl->AddCircle(c, 7.4f * k, col, 24, std::max(1.2f, 2.4f * k));
+      dl->AddLine(P(5.2f, 5.2f), P(14.8f, 14.8f), col, std::max(1.2f, 2.4f * k));
+      break;
+    case Icon::Star: {
+      ImVec2 v[10];
+      for (int i = 0; i < 10; i++) { float a = (float)i * 0.6283185f, r = (i % 2 ? 3.7f : 8.6f) * k; v[i] = ImVec2(c.x + sinf(a) * r, c.y - cosf(a) * r); }
+      dl->AddConcavePolyFilled(v, 10, col);
+      break;
+    }
+    case Icon::Bag:  // a mochila
+      dl->AddRect(P(4, 6.5f), P(16, 17), col, 3 * k, 0, std::max(1.0f, 1.6f * k));
+      dl->AddBezierCubic(P(7.2f, 6.5f), P(7.2f, 2), P(12.8f, 2), P(12.8f, 6.5f), col, std::max(1.0f, 1.6f * k));
+      dl->AddLine(P(7, 11.5f), P(13, 11.5f), col, std::max(1.0f, 1.6f * k));
+      break;
     case Icon::Info:
       dl->AddCircle(c, 8 * k, col, 24, th);
       dl->AddLine(P(10, 9), P(10, 14), col, th);

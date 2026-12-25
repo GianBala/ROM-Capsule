@@ -1,9 +1,12 @@
 #include "transfer.hpp"
 
 #include <algorithm>
+#include <cstdarg>
+#include <cstdio>
 #include <cstring>
 
 #include "lang.hpp"
+#include "types.hpp"
 
 int TrSide::count(int b) const {
   int n = 0;
@@ -374,30 +377,107 @@ const char *Transfer::stat(int i, bool gen1) {
   }
 }
 
+static std::string fmt(const char *f, ...) {
+  char b[600];
+  va_list v;
+  va_start(v, f);
+  vsnprintf(b, sizeof b, f, v);
+  va_end(v);
+  return b;
+}
+static std::string junta(const std::vector<std::string> &v) {  // "a, b e c"
+  std::string s;
+  for (size_t i = 0; i < v.size(); i++) s += (!i ? "" : i + 1 < v.size() ? ", " : T(" e ", " and ")) + v[i];
+  return s;
+}
+static std::string tipos(const PknMonInfo &m) { return m.types[0] == m.types[1] ? type_name(m.types[0]) : std::string(type_name(m.types[0])) + "/" + type_name(m.types[1]); }
+
 std::vector<std::string> Transfer::changes(int pos) const {
-  std::vector<std::string> v;
+  std::vector<std::string> v, w;
   PknMonInfo a, b;
   if (!ready(FROM) || !ready(TO) || pkn_transfer_preview(&side[FROM].s, &side[TO].s, pos / PKN_BOX_SLOTS, pos % PKN_BOX_SLOTS, &a, &b)) return v;
   int gf = pkn_group_gen(side[FROM].s.tab->group), gt = pkn_group_gen(side[TO].s.tab->group);
-  if (a.species != b.species) v.push_back(std::string(T("Evolui com a troca: chega como ", "Evolves when traded: arrives as ")) + species(TO, b) + ".");
-  if (gt == 1 && a.item) v.push_back(std::string(T("O item vai escondido, porque este jogo não tem itens nos Pokémon, e reaparece se ele voltar: ", "The item goes hidden, because this game has no held items, and shows up again if it comes back: ")) + text(FROM, PKN_TXT_ITEM, a.item) + ".");
-  else if (gf == 1 && b.item) v.push_back(std::string(T("Chega segurando ", "Arrives holding ")) + text(TO, PKN_TXT_ITEM, b.item) + ".");
-  else if (a.item && !b.item) v.push_back(std::string(T("O item ", "The item ")) + text(FROM, PKN_TXT_ITEM, a.item) + T(" volta para a mochila do ", " goes back to the Bag in ") + app.games[(size_t)side[FROM].gi].short_name + ".");
-  if (a.item && b.item && gf > 2) v.push_back(std::string(T("O item vai junto: ", "The item goes along: ")) + text(TO, PKN_TXT_ITEM, b.item) + ".");
-  if (a.nature < 0 && b.nature >= 0) {
-    v.push_back(std::string(T("Ganha a natureza ", "Gets the ")) + text(TO, PKN_TXT_NATURE, b.nature) + T(", que sai da experiência dele, e a habilidade ", " nature, which comes from its experience, and the ") + text(TO, PKN_TXT_ABILITY, b.ability) + T(".", " Ability."));
-    v.push_back(T("O potencial é refeito, com três valores no máximo (cinco no Mew e no Celebi). O esforço volta a zero, e a experiência, ao começo do nível.", "Its potential is redone, with three values at the maximum (five for Mew and Celebi). Effort goes back to zero, and experience to the start of the level."));
-  } else if (a.ability != b.ability) v.push_back(std::string(T("A habilidade passa a ser ", "The ability becomes ")) + text(TO, PKN_TXT_ABILITY, b.ability) + ".");
-  std::string st;
-  for (int i : {0, 1, 2, 4, 5, 3}) {
-    if (a.egg || a.stats[i] == b.stats[i] || (gt == 1 && i == 5)) continue;
-    char l[80];
-    snprintf(l, sizeof l, T("%s%s de %d para %d", "%s%s from %d to %d"), st.empty() ? "" : ", ", stat(i, gt == 1), a.stats[i], b.stats[i]);
-    st += l;
-  }
-  if (!st.empty()) v.push_back(T("Os stats mudam: ", "Its stats change: ") + st + ".");
+  bool vc = gf < 3 && gt == 7;
+  const char *de = app.games[(size_t)side[FROM].gi].short_name.c_str(), *para = app.games[(size_t)side[TO].gi].short_name.c_str();
+  // quem ele é
+  if (a.species != b.species) v.push_back(fmt(T("Evolui com a troca: chega como %s.", "Evolves when traded: arrives as %s."), species(TO, b)));
+  else if (!a.egg && !a.nicknamed && strcmp(a.name, b.name)) v.push_back(fmt(T("O nome passa de %s para %s.", "Its name goes from %s to %s."), a.name, b.name));
   if (a.form != b.form) v.push_back(T("Volta à forma normal, porque o item não vai junto.", "Returns to its normal form, because the item doesn't go along."));
+  if (!a.egg && a.species == b.species && a.form == b.form && (a.types[0] != b.types[0] || a.types[1] != b.types[1])) v.push_back(fmt(T("Neste jogo o tipo dele é %s, em vez de %s.", "In this game its type is %s instead of %s."), tipos(b).c_str(), tipos(a).c_str()));
+  // o item
+  const char *ia = text(FROM, PKN_TXT_ITEM, a.item), *ib = text(TO, PKN_TXT_ITEM, b.item);
+  if (gt == 1 && a.item) v.push_back(fmt(T("O item %s vai escondido, porque este jogo não tem itens nos Pokémon, e reaparece se ele voltar.", "The item %s goes hidden, because this game has no held items, and shows up again if it comes back."), ia));
+  else if (gf == 1 && b.item) v.push_back(fmt(T("Chega segurando %s.", "Arrives holding %s."), ib));
+  else if (a.item && !b.item) v.push_back(fmt(T("O item %s volta para a mochila do %s.", "The item %s goes back to the Bag in %s."), ia, de));
+  else if (a.item && b.item && gf > 2) v.push_back(fmt(T("O item %s vai junto.", "The item %s goes along."), ib));
+  // natureza, habilidade, IVs, EVs e stats
+  if (a.nature < 0 && b.nature >= 0) v.push_back(fmt(T("Ganha a natureza %s, que sai da experiência dele, e a habilidade %s.", "Gets the %s nature, which comes from its experience, and the %s Ability."), text(TO, PKN_TXT_NATURE, b.nature), text(TO, PKN_TXT_ABILITY, b.ability)));
+  else if (b.ability >= 0 && a.ability != b.ability) v.push_back(fmt(T("A habilidade passa a ser %s.", "The Ability becomes %s."), text(TO, PKN_TXT_ABILITY, b.ability)));
+  if (vc) {
+    for (int i : {0, 1, 2, 4, 5, 3}) w.push_back(fmt("%s %d", stat(i, false), b.iv[i]));
+    v.push_back(fmt(T("Os DVs viram IVs novos, %d deles em 31: %s.", "Its DVs become new IVs, %d of them at 31: %s."), a.species == 151 || a.species == 251 ? 5 : 3, junta(w).c_str()));
+    if (std::any_of(a.ev, a.ev + 6, [](int e) { return e > 0; })) v.push_back(T("Os EVs voltam a zero.", "Its EVs go back to zero."));
+  } else if (gf > 2) {
+    w.clear();
+    for (int i : {0, 1, 2, 4, 5, 3}) if (a.ev[i] != b.ev[i]) w.push_back(fmt(T("%s de %d para %d", "%s from %d to %d"), stat(i, false), a.ev[i], b.ev[i]));
+    if (!w.empty()) v.push_back(fmt(T("Os EVs são cortados no limite deste jogo: %s.", "Its EVs are capped at this game's limit: %s."), junta(w).c_str()));
+  }
+  w.clear();
+  for (int i : {0, 1, 2, 4, 5, 3}) if (!a.egg && a.stats[i] != b.stats[i] && !(gt == 1 && i == 5)) w.push_back(fmt(T("%s de %d para %d", "%s from %d to %d"), stat(i, gt == 1), a.stats[i], b.stats[i]));
+  if (!w.empty()) v.push_back(fmt(T("Os stats mudam: %s.", "Its stats change: %s."), junta(w).c_str()));
+  // golpes
+  w.clear();
+  bool cheios = false;
+  for (int i = 0, k = 0; i < 4; i++) {
+    if (!a.moves[i]) continue;
+    while (k < 4 && b.moves[k] != a.moves[i]) k++;
+    if (k == 4) break;
+    if (b.pp[k] != a.pp[i]) cheios = true;
+    if (a.move_type[i] != b.move_type[k]) w.push_back(fmt(T("%s (%s)", "%s (%s)"), text(TO, PKN_TXT_MOVE, b.moves[k]), type_name(b.move_type[k])));
+  }
+  if (!w.empty()) v.push_back(fmt(w.size() == 1 ? T("Neste jogo este golpe é de outro tipo: %s.", "In this game this move has another type: %s.") : T("Neste jogo estes golpes são de outro tipo: %s.", "In this game these moves have another type: %s."), junta(w).c_str()));
+  if (cheios) v.push_back(T("Os PP dos golpes voltam cheios.", "Its moves' PP are refilled."));
+  // o resto do resumo
+  if (a.exp != b.exp) v.push_back(fmt(T("A experiência volta ao começo do nível: de %u para %u.", "Its experience goes back to the start of the level: from %u to %u."), (unsigned)a.exp, (unsigned)b.exp));
+  if (!a.egg) {
+    if (b.friendship < 0 && a.friendship >= 0) v.push_back(T("A amizade se perde, porque este jogo não a guarda.", "Its friendship is lost, because this game doesn't keep it."));
+    else if (a.friendship < 0) v.push_back(fmt(T("A amizade começa em %d.", "Its friendship starts at %d."), b.friendship));
+    else if (a.friendship != b.friendship) v.push_back(fmt(T("A amizade recomeça: de %d para %d.", "Its friendship starts over: from %d to %d."), a.friendship, b.friendship));
+  }
+  if (a.pokerus && !b.pokerus) v.push_back(T("O Pokérus não vai junto.", "Its Pokérus doesn't go along."));
+  if (b.memories) v.push_back(T("As fitas de concurso e da Battle Tower viram uma fita de cada, com a contagem.", "Its contest and Battle Tower ribbons become one of each, with a count."));
+  if (gf == 3) v.push_back(fmt(T("O lugar do encontro passa a ser o Pal Park, com a data de hoje e o nível %d.", "Its met location becomes Pal Park, with today's date and level %d."), b.level));
+  if (gf == 4) v.push_back(fmt(T("O lugar do encontro passa a ser o Poké Transfer, com a data de hoje e o nível %d.", "Its met location becomes the Poké Transfer, with today's date and level %d."), b.level));
+  if (vc) v.push_back(fmt(T("Chega numa Poké Ball, com o encontro na região de %s, na data de hoje e no nível %d.", "Arrives in a Poké Ball, met in the %s region, with today's date and level %d."), gf == 1 ? "Kanto" : "Johto", b.level));
+  if (!pkn_route(side[TO].s.tab->group, side[FROM].s.tab->group)) v.push_back(fmt(T("É só de ida: do %s ele não volta para o %s.", "It's one way: from %s it can't go back to %s."), para, de));
   return v;
+}
+
+std::string Transfer::keeps(int pos) const {
+  std::vector<std::string> w;
+  PknMonInfo a, b;
+  if (!ready(FROM) || !ready(TO) || pkn_transfer_preview(&side[FROM].s, &side[TO].s, pos / PKN_BOX_SLOTS, pos % PKN_BOX_SLOTS, &a, &b)) return "";
+  auto se = [&](bool sim, const char *s) { if (sim) w.push_back(s); };
+  bool gb = pkn_group_gen(side[TO].s.tab->group) < 3;
+  if (!a.egg) {
+    se(a.nicknamed && !strcmp(a.name, b.name), T("apelido", "nickname"));
+    se(a.level == b.level, T("nível", "level"));
+    se(a.exp == b.exp, T("experiência", "experience"));
+    se(a.gender < 2 && a.gender == b.gender, T("gênero", "gender"));
+    se(a.shiny && b.shiny, T("brilho", "shininess"));
+  }
+  se(a.nature >= 0 && a.nature == b.nature, T("natureza", "nature"));
+  se(a.ability >= 0 && a.ability == b.ability, T("habilidade", "Ability"));
+  int ma[4], mb[4];
+  std::copy(a.moves, a.moves + 4, ma);
+  std::copy(b.moves, b.moves + 4, mb);
+  std::sort(ma, ma + 4);
+  std::sort(mb, mb + 4);
+  se(std::equal(ma, ma + 4, mb), T("golpes", "moves"));
+  se(std::equal(a.iv, a.iv + 6, b.iv), gb ? "DVs" : "IVs");
+  se(std::equal(a.ev, a.ev + 6, b.ev), "EVs");
+  se(!strcmp(a.ot, b.ot), T("treinador original", "original Trainer"));
+  return w.empty() ? "" : T("Continuam iguais: ", "Stay the same: ") + junta(w) + ".";
 }
 
 std::vector<std::string> Transfer::items(bool back) const {

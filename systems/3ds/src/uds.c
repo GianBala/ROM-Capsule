@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "svcutil.h"
+#include "ir.h"
 #include "uds.h"
 
 #define RES_OK 0u
@@ -281,7 +282,7 @@ static void pump(N3DS *n) {
     case M_LEAVE: if (len == 4 && u->status == ST_HOST && get32(buf) == u->net) drop_seat(n, from); break;
     case M_EJECT: if (len == 4 && (u->status == ST_CLIENT || u->status == ST_SPECTATOR) && from == u->host_seat && get32(buf) == u->net) net_end(n, WHY_LOST); break;
     case M_DATA: if (len >= sizeof(MsgData)) { MsgData m; memcpy(&m, buf, sizeof m); on_data(n, &m, buf + sizeof m, len - (uint32_t)sizeof m); } break;
-    default: break;
+    default: if (type >= IR_MSG_FIRST) ir_message(n, from, type, buf, len); break;
     }
   }
 }
@@ -338,7 +339,7 @@ static bool defer(N3DS *n, int kind, const uint32_t *cmd, uint32_t ms) {
 void uds_tick(N3DS *n) {
   Uds *u = n->uds;
   if (!u) return;
-  if (u->air) { air_poll(u->air, n->now); pump(n); check_peers(n); }
+  if (u->air) { air_poll(u->air, n->now); pump(n); check_peers(n); ir_tick(n); }
   for (int i = 0; i < 4; i++) if (u->wait[i].kind && n->now >= u->wait[i].at) finish(n, i, u->wait[i].kind == W_CONNECT ? ERR_TIMEOUT : RES_OK);
 }
 
@@ -690,6 +691,7 @@ bool n3ds_net_open(N3DS *n, const char *gen, const char *tag, const char *name, 
 void n3ds_net_close(N3DS *n) {
   Uds *u = n->uds;
   if (!u || !u->air) return;
+  ir_close(n);
   leave(n);
   if (u->status == ST_HOST) { for (int s = 0; s < AIR_SEATS; s++) if (u->sess[s]) drop_seat(n, s); }
   else if (u->status == ST_CLIENT || u->status == ST_SPECTATOR) net_end(n, WHY_LOST);
@@ -700,6 +702,8 @@ void n3ds_net_close(N3DS *n) {
 void uds_free(N3DS *n) {
   Uds *u = n->uds;
   if (!u) return;
+  ir_close(n);
+  ir_free(n);
   leave(n);
   air_close(u->air);
   for (int i = 0; i < BINDS; i++) { kobj_keep(&u->bind[i].ev, NULL); bind_flush(&u->bind[i]); }
@@ -711,7 +715,7 @@ Air *n3ds_air(N3DS *n) { return n->uds ? n->uds->air : NULL; }
 int n3ds_net_peers(N3DS *n) {
   Uds *u = n->uds;
   int k = 0;
-  if (u && u->air) for (int s = 0; s < AIR_SEATS; s++) k += u->with[s];
+  if (u && u->air) for (int s = 0; s < AIR_SEATS; s++) k += u->with[s] || ir_with(n, s);
   return k;
 }
 /* Os jogos contam o tempo de espera pela resposta do outro em quadros próprios: se uma janela dispara (ou a outra para no menu), a conexão cai por demora. Por isso a adiantada espera. */
@@ -719,7 +723,7 @@ bool n3ds_net_wait(N3DS *n, bool paused_too) {
   Uds *u = n->uds;
   if (!u || !u->air) return false;
   for (int s = 0; s < AIR_SEATS; s++) {
-    if (!u->with[s] || !air_present(u->air, s) || (!paused_too && air_paused(u->air, s))) continue;
+    if (!(u->with[s] || ir_with(n, s)) || !air_present(u->air, s) || (!paused_too && air_paused(u->air, s))) continue;
     if (air_lead(u->air, s) > (int64_t)LEAD_FRAMES * FRAME_CYCLES) return true;
   }
   return false;

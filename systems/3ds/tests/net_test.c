@@ -5,6 +5,7 @@
 #include <time.h>
 #include <uchar.h>
 
+#include "ir.h"
 #include "svcutil.h"
 #include "uds.h"
 
@@ -450,6 +451,134 @@ static void test_applet(void) {
   con_free(&c);
 }
 
+/* ---------- o infravermelho ---------- */
+enum { IRM = 0x1000, RSIZE = 0x25A, SLOTS = 2, CAP = RSIZE - 8 * SLOTS };
+static uint32_t *ircall(Con *c, KObj *ses, uint32_t head) {
+  c->cmd[0] = head;
+  c->n->running = c->t;
+  service_request(&c->t->cpu, ses, c->cmd);
+  c->n->running = NULL;
+  return c->cmd;
+}
+static KObj *ir_ses(Con *c) { KObj *s = NULL; if (service_connect(c->n, "ir:USER", &s)) { printf("sem ir:USER\n"); exit(2); } return s; }
+static uint32_t ir_block(Con *c) { KObj *o = kobj_new(c->n, KT_SHMEM); o->shm_host = c->mem + IRM; o->shm_size = 0x2000; uint32_t h = kobj_handle(c->n, o); o->refs--; return h; }
+static uint32_t ir_begin(Con *c, KObj *s, uint32_t size, uint32_t ring, uint32_t slots, uint32_t h) {
+  c->cmd[1] = size; c->cmd[2] = ring; c->cmd[3] = slots; c->cmd[4] = RSIZE; c->cmd[5] = SLOTS; c->cmd[6] = 3; c->cmd[7] = 0; c->cmd[8] = h;
+  return ircall(c, s, 0x180182)[1];
+}
+static uint32_t ir_send(Con *c, KObj *s, const void *d, uint32_t k) { memcpy(c->mem + 0x8000, d, k); c->cmd[1] = k; c->cmd[2] = k << 14 | 2; c->cmd[3] = OUT; return ircall(c, s, 0xD0042)[1]; }
+static uint32_t rd(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+static int ir_take(Con *c, KObj *s, uint8_t *o) { /* lê o próximo pacote direto do bloco, como o jogo; -1 = nenhum, -2 = estragado */
+  const uint8_t *m = c->mem + IRM, *e = m + 0x20 + 8 * rd(m + 0x10), *data = m + 0x20 + 8 * SLOTS;
+  uint8_t p[1200], crc = 0;
+  if (!rd(m + 0x18)) return -1;
+  uint32_t at = rd(e), len = rd(e + 4), k, h;
+  if (at >= CAP || len > CAP) return -2;
+  for (uint32_t i = 0; i < len; i++) p[i] = data[(at + i) % CAP];
+  for (uint32_t i = 0; i + 1 < len; i++) for (int b = 7; b >= 0; b--) { bool x = (crc >> 7 ^ p[i] >> b) & 1; crc = (uint8_t)(crc << 1); if (x) crc ^= 7; }
+  k = p[2] & 0x40 ? (p[2] & 0x3Fu) << 8 | p[3] : p[2]; h = p[2] & 0x40 ? 4 : 3;
+  c->cmd[1] = 1;
+  if (p[0] != 0xA5 || p[1] != m[13] || len != h + k + 1 || crc != p[len - 1] || ircall(c, s, 0x190040)[1]) return -2;
+  memcpy(o, p + h, k);
+  return (int)k;
+}
+static void ticks(Con *c, int k) { for (int r = 0; r < 4; r++) for (int i = 0; i < k; i++) run(&c[i], 5); }
+static void test_ir(void) {
+  new_tag();
+  Con c[3]; KObj *s[3]; uint32_t ev[3][3], h[3];
+  const uint8_t *m[3];
+  uint8_t d[1100], o[1200];
+  for (int i = 0; i < 1100; i++) d[i] = (uint8_t)(i * 13 + 1);
+  for (int i = 0; i < 3; i++) {
+    char w[16]; snprintf(w, sizeof w, "I%d", i);
+    c[i] = con_new(w, true); s[i] = ir_ses(&c[i]); m[i] = c[i].mem + IRM; h[i] = ir_block(&c[i]);
+  }
+  CHECK(ircall(&c[0], s[0], 0x702C0)[1] == 0xC8A10C01, "sem iniciar não procura");
+  CHECK(ir_begin(&c[0], s[0], 0x2000, RSIZE, SLOTS, 0x1234) && ir_begin(&c[0], s[0], 0x4000, RSIZE, SLOTS, h[0]) && ir_begin(&c[0], s[0], 0x2000, 0x3000, SLOTS, h[0]) && ir_begin(&c[0], s[0], 0x2000, RSIZE, 0, h[0])
+        && ir_begin(&c[0], s[0], 0x2000, 16, 2, h[0]) && ir_begin(&c[0], s[0], 0x2000, RSIZE, 0x20000001, h[0]), "bloco que não serve");
+  for (int i = 0; i < 3; i++) {
+    CHECK(!ir_begin(&c[i], s[i], 0x2000, RSIZE, SLOTS, h[i]) && m[i][14] == 1 && m[i][8] == 0, "inicia %d", i);
+    for (uint32_t k = 0; k < 3; k++) { ircall(&c[i], s[i], (0xA + k) << 16); ev[i][k] = c[i].cmd[3]; CHECK(!c[i].cmd[1] && kobj_get(c[i].n, ev[i][k], KT_EVENT), "evento %u", (unsigned)k); }
+  }
+  CHECK(ir_send(&c[0], s[0], d, 4) == 0xC8A10C0D, "enviar sem ligação");
+  /* um só procurando não acha ninguém; dois se acham, mesmo repetindo o comando a cada quadro (é o que os jogos fazem) */
+  ircall(&c[1], s[1], 0x702C0); ticks(c, 3);
+  CHECK(m[1][8] == 1 && signaled(&c[1], ev[1][2]), "procura sozinho");
+  for (int r = 0; r < 4; r++) for (int i = 0; i < 2; i++) { ircall(&c[i], s[i], 0x702C0); run(&c[i], 5); }
+  CHECK(m[0][8] == 2 && m[1][8] == 2 && signaled(&c[0], ev[0][2]) && signaled(&c[1], ev[1][2]), "ligados: %d %d", m[0][8], m[1][8]);
+  CHECK(m[0][10] + m[1][10] == 3 && m[0][10] && m[1][10] && m[0][13] == m[1][13] && m[0][13], "um pediu e o outro esperou, na mesma ligação: %d %d", m[0][10], m[1][10]);
+  CHECK(n3ds_net_peers(c[0].n) == 1 && n3ds_net_peers(c[1].n) == 1 && !n3ds_net_peers(c[2].n), "andam juntas");
+  ircall(&c[2], s[2], 0x702C0); ticks(c, 3);
+  CHECK(m[2][8] == 1, "a terceira fica procurando");
+  /* pacotes: conteúdo, ordem, volta na fila e a fila do jogo cheia */
+  CHECK(!ir_send(&c[0], s[0], d, 28) && signaled(&c[0], ev[0][1]), "envia");
+  ticks(c, 2);
+  CHECK(signaled(&c[1], ev[1][0]) && ir_take(&c[1], s[1], o) == 28 && !memcmp(o, d, 28) && ir_take(&c[1], s[1], o) == -1, "chega");
+  bool good = true;
+  int put = 0, got = 0;
+  for (int r = 0; r < 300; r++) {
+    uint32_t k = (uint32_t)(r * 31 % 400);
+    good &= !ir_send(&c[0], s[0], d + r % 50, k); put++;
+    run(&c[1], 1);
+    if (r % 3) while (got < put) { int g = ir_take(&c[1], s[1], o); if (g == -1) break; good &= g == got * 31 % 400 && !memcmp(o, d + got % 50, (size_t)g); got++; if (!good) break; }
+    if (!good) break;
+  }
+  for (int g; good && (g = ir_take(&c[1], s[1], o)) != -1; got++) good &= g == got * 31 % 400 && !memcmp(o, d + got % 50, (size_t)g);
+  CHECK(good && got == put, "300 pacotes na ordem, com a fila enchendo: %d de %d", got, put);
+  CHECK(ir_send(&c[0], s[0], d, 1025) == 0xC8610C0F && ir_send(&c[0], s[0], d, CAP - 4) == 0xC8610C0F && !ir_send(&c[0], s[0], d, CAP - 5), "o maior pacote");
+  run(&c[1], 1);
+  CHECK(ir_take(&c[1], s[1], o) == CAP - 5 && !memcmp(o, d, CAP - 5), "o maior pacote chega inteiro");
+  c[1].cmd[1] = 1; CHECK(ircall(&c[1], s[1], 0x190040)[1] == 0xC8810FEF, "soltar o que não há");
+  c[1].mem[IRM + 0x20] = c[1].mem[IRM + 0x23] = c[1].mem[IRM + 0x2F] = 0xFF; /* o jogo pode estragar a tabela: o motor não pode sair do bloco */
+  for (int r = 0; r < 4; r++) ir_send(&c[0], s[0], d, 100);
+  run(&c[1], 1); c[1].cmd[1] = 0; ircall(&c[1], s[1], 0x30000);
+  CHECK(ir_take(&c[1], s[1], o) == -1, "a fila limpa");
+  /* quem desliga avisa o outro, e a terceira acha quem ficou */
+  ircall(&c[0], s[0], 0x90000); ticks(c, 3);
+  CHECK(m[0][8] == 0 && m[1][8] == 0 && signaled(&c[1], ev[1][2]) && !n3ds_net_peers(c[1].n), "desliga os dois lados");
+  ircall(&c[1], s[1], 0x702C0); ticks(c, 3);
+  CHECK(m[1][8] == 2 && m[2][8] == 2, "a que procurava acha: %d %d", m[1][8], m[2][8]);
+  /* três ao mesmo tempo: só um par */
+  for (int i = 0; i < 3; i++) ircall(&c[i], s[i], 0x90000);
+  ticks(c, 3);
+  for (int i = 0; i < 3; i++) ircall(&c[i], s[i], 0x702C0);
+  ticks(c, 3); ticks(c, 3);
+  int on = 0, seek = 0;
+  for (int i = 0; i < 3; i++) { on += m[i][8] == 2; seek += m[i][8] == 1; }
+  CHECK(on == 2 && seek == 1, "três procurando, um par: %d ligadas, %d procurando", on, seek);
+  /* esperar e pedir, e o Circle Pad Pro, que não existe */
+  for (int i = 0; i < 3; i++) ircall(&c[i], s[i], 0x90000);
+  ticks(c, 3);
+  ircall(&c[0], s[0], 0x502C0); ircall(&c[1], s[1], 0x502C0); ticks(c, 3);
+  CHECK(m[0][8] == 1 && m[0][9] == 1 && m[1][8] == 1, "dois esperando não se ligam");
+  c[2].cmd[1] = 1; ircall(&c[2], s[2], 0x60040); ticks(c, 3);
+  CHECK(m[2][8] == 1 && m[0][8] == 1, "o Circle Pad Pro não é uma janela");
+  c[2].cmd[1] = 2; ircall(&c[2], s[2], 0x60040); ticks(c, 3);
+  CHECK(m[2][8] == 2 && m[2][10] == 2 && m[0][8] + m[1][8] == 3, "quem pede acha quem espera");
+  int peer = m[0][8] == 2 ? 0 : 1;
+  /* a janela do outro lado fecha */
+  KObj *gone = s[2];
+  if (--gone->refs == 0) free(gone);
+  con_free(&c[2]); ticks(c, 2);
+  CHECK(m[peer][8] == 0 && !n3ds_net_peers(c[peer].n), "o outro fechou: a ligação cai");
+  /* lixo no serviço e no meio */
+  static const uint32_t IDS[] = {2, 3, 5, 6, 7, 9, 0xA, 0xD, 0xD, 0xE, 0x15, 0x16, 0x18, 0x18, 0x19, 0x19, 0x1A, 0x1C, 7, 7};
+  int links = 0;
+  for (int it = 0; it < 60000; it++) {
+    int i = (int)(rnd() % 2);
+    Con *k = &c[i];
+    uint32_t q = rnd() % 8;
+    if (q == 0) { run(&c[0], 1); run(&c[1], 1); continue; }
+    if (q == 1) { uint8_t z[200]; for (size_t j = 0; j < sizeof z; j++) z[j] = (uint8_t)rnd(); air_send(n3ds_air(k->n), 1 - i, 64 + rnd() % 7, z, rnd() % 201); continue; }
+    if (q == 2) { ir_begin(k, s[i], 0x2000, rnd() % 0x2100, rnd() % 9, h[i]); links += m[i][8] == 2; continue; }
+    if (q == 3) { k->mem[IRM + rnd() % 64] = (uint8_t)rnd(); continue; }
+    for (int j = 1; j < 66; j++) k->cmd[j] = rnd() % 3 == 0 ? MEM + rnd() % MEMN : rnd() % 3 == 0 ? rnd() << 16 | rnd() : rnd() % 700;
+    ircall(k, s[i], IDS[rnd() % (sizeof IDS / sizeof IDS[0])] << 16);
+    links += m[i][8] == 2;
+  }
+  CHECK(links > 100, "o fuzz chegou a ligar: %d", links);
+  for (int i = 0; i < 2; i++) { if (--s[i]->refs == 0) free(s[i]); con_free(&c[i]); }
+}
 static void test_nap(void) { CHECK(!g_nap_bad, "a consulta sem dados solta o processador, e só ela: %d", g_nap_bad); }
 int main(void) {
   test_air();
@@ -457,6 +586,7 @@ int main(void) {
   test_fuzz();
   test_nap();
   test_applet();
+  test_ir();
   printf("net_test: %d verificações, %d falhas\n", checks, fails);
   return fails != 0;
 }

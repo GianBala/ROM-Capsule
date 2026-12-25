@@ -369,6 +369,8 @@ static uint32_t svc_wait(Cpu *c, Thread *t, uint32_t handles_va, int count, bool
     for (int i = 0; i < count; i++) if (obj_ready(objs[i], t)) { obj_take(objs[i], t); c->r[1] = (uint32_t)i; return RES_OK; }
   }
   if (timeout_ns == 0) return RES_TIMEOUT;
+  /* os limites do infravermelho são de poucos milésimos, o tempo da luz mais uma sobra; a outra janela pode estar alguns quadros atrás */
+  if (timeout_ns > 0 && timeout_ns < 1000000000) for (int i = 0; i < count; i++) if (objs[i]->patient) { timeout_ns += 500000000; break; }
   block_on(n, t, objs, count, all, timeout_ns);
   return 0xFFFFFFFFu; /* o resultado vem quando a thread acordar */
 }

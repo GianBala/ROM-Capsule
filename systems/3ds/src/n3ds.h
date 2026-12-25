@@ -108,6 +108,7 @@ typedef struct KObj {
   const uint8_t *f_data;  /* arquivo sintético na memória do host (títulos do sistema que não vêm nas ROMs): f_off não vale */
   Thread *thread;      /* KT_THREAD */
   char name[16];
+  bool patient;        /* quem responde é outra janela: o tempo limite da espera ganha uma folga (ir.c) */
 } KObj;
 
 enum { TS_READY = 0, TS_WAIT, TS_SLEEP, TS_ARB, TS_DEAD };
@@ -265,6 +266,7 @@ struct N3DS {
   char save_path[512];           /* arquivo onde ela é gravada (vazio = só em memória) */
   int lock_fd;                   /* trava do save (-1 = sem trava) */
   struct Uds *uds;               /* a rede local (uds.c) */
+  struct Ir *ir;                 /* o infravermelho (ir.c) */
   N3dsIdent ident;
   bool lock_busy;                /* o save já está aberto em outra janela */
   unsigned save_pause_ms;        /* só para teste (--save-lento MS[:DEPOIS]): espera entre o arquivo temporário pronto e a troca pelo save, para o teste de queda de energia matar o processo aí */
@@ -356,7 +358,7 @@ void kernel_wake(N3DS *n, Thread *t);
 Thread *kernel_current(Cpu *c);
 
 /* serviços (services.c) */
-enum { SVC_NONE = 0, SVC_SRV, SVC_APT, SVC_GSP, SVC_HID, SVC_FS, SVC_CFG, SVC_PTM, SVC_DSP, SVC_LDR, SVC_STUB, SVC_FSFILE, SVC_FRD, SVC_FSDIR, SVC_Y2R, SVC_ERRF, SVC_UDS, SVC_COUNT };
+enum { SVC_NONE = 0, SVC_SRV, SVC_APT, SVC_GSP, SVC_HID, SVC_FS, SVC_CFG, SVC_PTM, SVC_DSP, SVC_LDR, SVC_STUB, SVC_FSFILE, SVC_IR, SVC_FRD, SVC_FSDIR, SVC_Y2R, SVC_ERRF, SVC_UDS, SVC_COUNT };
 void services_init(N3DS *n);
 void y2r_request(Cpu *c, KObj *s, uint32_t *cmd); void y2r_free(N3DS *n); /* y2r.c */
 void dsp_tick(N3DS *n); void dsp_load_component(N3DS *n, uint32_t addr, uint32_t size); void dsp_free(N3DS *n); void dsp_report(const N3DS *n, FILE *f); /* dsp.c */

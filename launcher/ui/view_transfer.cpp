@@ -395,9 +395,16 @@ void View::tr_middle(float x, float y, float w, float h) {
     sprite(dl, fs, *m, ImVec2(o.x + box * 0.5f, o.y + box * 0.5f - S(2)), box, box, 1, true);
     float nx = o.x + box + S(8), nw = W - box - S(8);
     const char *sp = tr.species(fs, *m);
+    int bola = m->egg ? 0 : m->ball;  // só o ícone, ao lado do nome; o nome da bola aparece com o mouse parado nele
+    if (bola) nw -= S(28);
     float px = 18;
     while (px > 12 && text_w(g_bold, px, sp) > nw) px -= 1;
     text_at(dl, g_bold, px, nx, o.y + box * 0.5f - S(14), t.fg, ellipsize(g_bold, px, sp, nw).c_str());
+    if (bola) {
+      ImVec2 c(nx + std::min(nw, text_w(g_bold, px, sp)) + S(16), o.y + box * 0.5f - S(14));
+      item_icon(dl, fs, bola, c, S(24));
+      if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ImVec2(c.x - S(12), c.y - S(12)), ImVec2(c.x + S(12), c.y + S(12)))) ImGui::SetTooltip("%s", tr.text(fs, PKN_TXT_ITEM, bola));
+    }
     nivel(dl, *m, nx, o.y + box * 0.5f + S(10));
     ImGui::Dummy(ImVec2(W, box));
     if (!m->egg) {  // os tipos
@@ -451,7 +458,6 @@ void View::tr_middle(float x, float y, float w, float h) {
       struct Row { const char *rot; std::string val; int item = 0; std::string sub = ""; };  // o desenho do item fica à direita do nome; `sub`, embaixo
       std::vector<Row> rows = {{T("Apelido", "Nickname"), m->nicknamed ? m->name : ""}, {T("Natureza", "Nature"), tr.text(fs, PKN_TXT_NATURE, m->nature)}, {T("Habilidade", "Ability"), tr.text(fs, PKN_TXT_ABILITY, m->ability)},
         {T("Item", "Item"), gen == 1 ? "" : m->item ? tr.text(fs, PKN_TXT_ITEM, m->item) : T("Nenhum", "None"), m->item}, {T("Treinador", "Trainer"), m->ot},
-        {T("Poké Ball", "Poké Ball"), m->ball ? tr.text(fs, PKN_TXT_ITEM, m->ball) : T("Sem registro", "Not recorded"), m->ball},
         {m->hatched ? T("Nasceu em", "Hatched at") : T("Capturado em", "Caught at"), tr.met_place(fs, *m), 0, tr.met_detail(*m)}};
       float lw = 0;
       for (auto &r : rows) lw = std::max(lw, text_w(g_font, 13, r.rot));

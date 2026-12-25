@@ -103,10 +103,10 @@ static void room_leave(N3DS *n, World *w, Room *m, int s, uint32_t type) {
   if (m->host == pid) m->host = m->owner;
   for (int k = 0; k < AIR_SEATS; k++) if (m->in[k]) notice(n, k, EV_OWNER, m->id, m->owner);
 }
-/* Na 7ª geração o jogo só pergunta pelas fichas ao entrar; depois é o servidor que avisa: alguém saiu, mudou a ficha (o jogo pede a dela) ou chegou (pede as listas de novo). A 6ª pergunta
- * de tempos em tempos. Nenhuma documentação descreve estes três; foram lidos do tratamento deles no Pokémon Sun (3DB378 e SubscriptionManager). */
+/* O jogo só pergunta pelas fichas ao entrar; depois é o servidor que avisa: alguém saiu, mudou a ficha (o jogo pede a dela) ou chegou (pede as listas de novo; na 6ª geração, só a de quem
+ * não é amigo, então quem chega também "muda"). Nenhuma documentação descreve estes três; foram lidos do tratamento deles no Pokémon X, no Omega Ruby e no Sun. */
 static void news(N3DS *n, const World *w, uint32_t type, uint32_t pid) {
-  if (nex_headers(n)) for (int s = 0; s < AIR_SEATS; s++) if (w->who[s].session && w->who[s].shown && w->who[s].pid != pid) notice(n, s, type, 0, pid);
+  for (int s = 0; s < AIR_SEATS; s++) if (w->who[s].session && w->who[s].shown && w->who[s].pid != pid) notice(n, s, type, 0, pid);
 }
 static World *enter(N3DS *n) {
   Air *a = n3ds_air(n);
@@ -163,7 +163,8 @@ static uint32_t keep_sub(N3DS *n, World *w, Rd *r) {
   Who *me = &w->who[seat(n)];
   if (k) memcpy(me->sub, d, k);
   me->sub_len = k;
-  news(n, w, me->shown ? EV_CHANGED : EV_ARRIVED, me->pid);
+  if (!me->shown) news(n, w, EV_ARRIVED, me->pid);
+  news(n, w, EV_CHANGED, me->pid);
   me->shown = true;
   return OK;
 }

@@ -474,12 +474,12 @@ static void test_presence(bool headers) {
   Wr w = args(); wr32(&w, 1); wr32(&w, p); rmc(c[0], 117, 5, &w); CHECK(others(c[0], 8, NULL, 0, s) == 0, "deixa de acompanhar");
   show(c[1], "mudei", 2); CHECK(others(c[0], 7, NULL, 0, s) == 2 && !strcmp(s, "mudei"), "a ficha muda");
   rmc(c[1], 117, 3, NULL); CHECK(others(c[0], 7, NULL, 0, s) == 1, "retira-se"); meet(c, 3); CHECK(!c[0]->pushes, "quem não se apresentou não recebe aviso");
-  show(c[0], "eu", 1); meet(c, 3); c[0]->pushes = c[2]->pushes = 0; /* os avisos da 7ª geração: só para quem se apresentou, e nunca do que a própria conta fez */
-  show(c[2], "outra", 2); meet(c, 3); CHECK(told(c[0], 112001, 0, p) == headers && !c[2]->pushes, "aviso de que mudou");
-  c[0]->pushes = 0; hang_up(c[2]); CHECK(others(c[0], 7, NULL, 0, s) == 0, "quem sai do servidor some"); meet(c, 2); CHECK(told(c[0], 112000, 0, p) == headers, "aviso de que saiu");
+  show(c[0], "eu", 1); meet(c, 3); c[0]->pushes = c[2]->pushes = 0; /* os avisos: só para quem se apresentou, e nunca do que a própria conta fez */
+  show(c[2], "outra", 2); meet(c, 3); CHECK(told(c[0], 112001, 0, p) && !c[2]->pushes, "aviso de que mudou");
+  c[0]->pushes = 0; hang_up(c[2]); CHECK(others(c[0], 7, NULL, 0, s) == 0, "quem sai do servidor some"); meet(c, 2); CHECK(told(c[0], 112000, 0, p), "aviso de que saiu");
   c[0]->pushes = 0;
-  if (headers) { show(c[1], "de novo", 15); CHECK(!c[1]->err && others(c[0], 7, NULL, 0, s) == 1 && !strcmp(s, "de novo"), "a ficha nova da 7ª geração"); meet(c, 2); CHECK(told(c[0], 112002, 0, c[1]->n->ident.principal), "aviso de que chegou"); }
-  CHECK(headers || !c[0]->pushes, "a 6ª geração não recebe nenhum");
+  if (headers) { show(c[1], "de novo", 15); CHECK(!c[1]->err && others(c[0], 7, NULL, 0, s) == 1 && !strcmp(s, "de novo"), "a ficha nova da 7ª geração"); }
+  c[0]->pushes = 0; rmc(c[1], 117, 3, NULL); show(c[1], "voltei", 1); meet(c, 2); p = c[1]->n->ident.principal; CHECK(told(c[0], 112002, 0, p) && told(c[0], 112001, 0, p), "aviso de que chegou");
   w = args(); mark(c[0], &w); if (headers) { wr8(&w, 0); wr32(&w, 606); } wr32(&w, 0); wr16(&w, 600); for (int i = 0; i < 600; i++) wr8(&w, 1); rmc(c[0], 117, 2, &w); CHECK(c[0]->err, "ficha grande demais é recusada");
   for (int i = 0; i < 3; i++) con_free(c[i]);
 }

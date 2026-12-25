@@ -361,13 +361,29 @@ Conferidos nas 28 ROMs com espécies e golpes conhecidos, inclusive os que mudar
 
 | Jogos | Ícones | De item para arquivo |
 | --- | --- | --- |
-| gerações 1 e 2, Ruby e Sapphire | não existem | o cartão usa uma mochila desenhada |
+| gerações 1 e 2, Ruby e Sapphire | não existem | o cartão usa uma mochila desenhada (as bolas do Ruby e do Sapphire vêm da batalha) |
 | Emerald, FireRed, LeafGreen | 24 x 24, comprimidos | tabela com os endereços da imagem e da paleta |
 | Diamond, Pearl, Platinum / HeartGold, SoulSilver | `itemtool/itemdata/item_icon.narc` / `a/0/1/8` | a mesma tabela que dá o número do item no GBA |
 | geração 5 | `a/0/2/5` | tabela no código; o item 0 aponta para o ícone vazio do fim do pacote |
 | X e Y / ORAS / geração 7 | `a/0/9/4` / `a/0/9/2` / `a/0/6/1`, 32 x 32 | tabela no código, com um arquivo por item |
 
 **Não verificado:** o treino especial da geração 7 (o Bottle Cap), porque nenhum save tem um Pokémon treinado; nenhuma equipe tinha Deoxys, Shedinja ou as outras formas da geração 4.
+
+**A Poké Ball e o lugar da captura (25/12/2026) [M].** Lidos do Pokémon e dos textos da ROM; conferidos nos saves de teste das sete gerações: nenhum lugar ficou sem nome no jogo que o numera (no 3DS, com o inicial da equipe de um jogo de cada par: Aquacorde Town, Route 101, Iki Town e Route 1).
+
+| Geração | Bola | Lugar, nível e data | Nomes dos lugares |
+|---|---|---|---|
+| 1, Gold e Silver | não guarda | não guarda | |
+| Crystal | não guarda | bytes 29 e 30: hora e nível; sexo do treinador e lugar | tabela no código, com 95 lugares |
+| 3 | 4 bits em 0x46 | 0x45; nível em 0x46; sem data | tabela do mapa: Hoenn (0 a 87) no Ruby e no Sapphire, Kanto (88 a 196) no FireRed e no LeafGreen, as duas e os lugares novos (197 a 212) no Emerald |
+| 4 | 0x83; no Platinum, no HeartGold e no SoulSilver vale antes o 0x86 | 0x80 (0x46 no Platinum e nos dois de Johto); 0x84; 0x7B | três arquivos: do jogo, 2000 em diante (trocas) e 3000 em diante (eventos) |
+| 5 | 0x83 | 0x80; 0x84; 0x7B | quatro arquivos: do jogo, 30001 (trocas e regiões), 40001 (eventos) e 60001 (pessoas) |
+| 6 e 7 | 0xDC | 0xDA; 0xDD; 0xD4 | os mesmos quatro |
+
+- As bolas 1 a 16 são os itens 1 a 16; as 17 a 24, os itens 492 a 499; a 25 é o 576 (Dream Ball) e a 26 o 851 (Beast Ball).
+- O Ruby e o Sapphire não têm ícone de item, mas têm o desenho das doze bolas usado na batalha, e o cartão usa esse.
+- A numeração dos lugares muda de geração para geração. Quando o Pokémon veio de outra, o cartão mostra a região do jogo de origem [D].
+- Que 126 e 127 são presente e evento no Crystal, e 253 a 255 ovo, troca e evento no GBA, não foi visto num save [não verificado].
 
 ## 4. O que falta no nosso motor
 

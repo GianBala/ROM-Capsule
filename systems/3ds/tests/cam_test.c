@@ -1,4 +1,5 @@
 /* cam_test: a câmera do 3DS (cam.c) e a leitura das imagens que vão à frente dela (picture.c), sem ROM. */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -87,6 +88,43 @@ static bool took(uint32_t h) { KObj *o = kobj_get(n, h, KT_EVENT); bool s = o &&
 static void ms(int k) { n->now += (uint64_t)k * (ARM11_HZ / 1000); cam_tick(n); }
 static uint16_t px(int x, int y, int w) { const uint8_t *p = mem + (TO - MEM) + 2 * (y * w + x); return (uint16_t)(p[0] | p[1] << 8); }
 
+/* ---------- achar o QR Code ---------- */
+static void draw_code(uint32_t *p, int w, int h, float cx, float cy, float side, int mods, float turn, uint32_t bg) { /* as três marcas e um miolo qualquer, girados */
+  float c = cosf(turn), s = sinf(turn), u = side / (float)mods;
+  for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+    float dx = (float)x + 0.5f - cx, dy = (float)y + 0.5f - cy;
+    int a = (int)floorf((dx * c + dy * s) / u + (float)mods / 2), b = (int)floorf((-dx * s + dy * c) / u + (float)mods / 2);
+    if (a < -3 || b < -3 || a >= mods + 3 || b >= mods + 3) { p[y * w + x] = bg; continue; }
+    bool dark = false;
+    if (a >= 0 && b >= 0 && a < mods && b < mods) {
+      int ma = a > mods / 2 ? mods - 1 - a : a, mb = b > mods / 2 ? mods - 1 - b : b;
+      if (ma < 8 && mb < 8 && !(a > mods / 2 && b > mods / 2)) { int r = abs(ma - 3) > abs(mb - 3) ? abs(ma - 3) : abs(mb - 3); dark = r < 2 || r == 3; }
+      else { uint32_t z = (uint32_t)(a * 131 + b) * 2654435761u; z ^= z >> 15; z *= 2246822519u; dark = z >> 17 & 1; } /* embaralhado: um desenho regular imitaria as marcas */
+    }
+    p[y * w + x] = dark ? 0xFF202020 : 0xFFF0F0F0;
+  }
+}
+static void test_code(void) {
+  static uint32_t p[640 * 480];
+  static const struct { int mods; float cx, cy, side, turn; uint32_t bg; } T[] = {
+    {21, 100, 90, 84, 0, 0xFFFFFFFF}, {25, 300, 240, 250, 0, 0xFF000000}, {81, 480, 300, 162, 0, 0xFF3070C0}, {81, 320, 240, 405, 0, 0xFFC09060}, {45, 200, 250, 270, 0.12f, 0xFF808080}, {25, 320, 240, 200, 0.7854f, 0xFF404040}, {33, 320, 240, 330, 3.1416f, 0xFFFFFFFF}};
+  for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
+    float b[4] = {0}; int m = 0;
+    draw_code(p, 640, 480, T[i].cx, T[i].cy, T[i].side, T[i].mods, T[i].turn, T[i].bg);
+    bool ok = picture_code(p, 640, 480, &b[0], &b[1], &b[2], &b[3], &m);
+    float half = T[i].side / 2 * (fabsf(cosf(T[i].turn)) + fabsf(sinf(T[i].turn)));
+    bool in = ok && fabsf(b[0] - (T[i].cx - half)) < 4 && fabsf(b[1] - (T[i].cy - half)) < 4 && fabsf(b[2] - (T[i].cx + half)) < 4 && fabsf(b[3] - (T[i].cy + half)) < 4;
+    CHECK(in && abs(m - T[i].mods) <= (T[i].turn != 0 ? 4 : 0), "código %d: %d %.1f %.1f %.1f %.1f, %d módulos", (int)i, ok, b[0], b[1], b[2], b[3], m);
+  }
+  float b[4]; int m, wrong = 0;
+  for (int it = 0; it < 60; it++) { /* imagens sem código, até as minúsculas: nada achado, nada lido fora */
+    int w = it < 30 ? 1 + it : 640, h = it < 30 ? 1 + it * 7 % 31 : 480;
+    for (int i = 0; i < w * h; i++) p[i] = it % 3 == 0 ? rnd() << 16 ^ rnd() : it % 3 == 1 ? ((uint32_t)(i % w * 255 / w) * 0x010101u) : ((i / (it + 1)) & 1 ? 0 : 0xFFFFFF);
+    wrong += picture_code(p, w, h, &b[0], &b[1], &b[2], &b[3], &m);
+  }
+  CHECK(!wrong, "sem código, nada: %d", wrong);
+}
+
 static void test_service(void) {
   n = calloc(1, sizeof *n); mem = calloc(1, MEMN);
   if (!n || !mem || !n3ds_init(n)) { printf("sem memória\n"); exit(2); }
@@ -132,6 +170,17 @@ static void test_service(void) {
   const uint8_t *y = mem + (TO - MEM) + 2 * (60 * 160 + 60);
   CHECK(took(done) && abs(y[0] - 77) < 2 && abs(y[1] - 85) < 2 && y[3] == 255 && y[2] == y[0], "vermelho em YUV: %d %d %d", y[0], y[1], y[3]);
   CHECK(CALL(0x14, 1, 3)[1] == 0xE0E053ED && CALL(0x1F, 1, 8, 1)[1] == 0xE0E053ED && CALL(0x1E, 1, 700, 1, 0, 0, 1, 1, 1)[1] == 0xE0E053FD, "opções que não existem");
+  /* um cartão com o QR Code no canto, visto por um jogo que só usa o miolo do sensor (ORAS): o código aparece inteiro e no centro */
+  static uint32_t card[400 * 240];
+  draw_code(card, 400, 240, 295, 105, 162, 81, 0, 0xFF5080B0);
+  n3ds_cam_picture(n, card, 400, 240);
+  CALL(0x14, 1, 1); CALL(0x1F, 1, 0, 1); CALL(0x25, 1, 1, 1); CALL(0x1D, 1, 0, 1); CALL(0x0E, 1, 1); CALL(0x12, 1, 400, 240, 640, 480);
+  done = CALL(7, TO, 1, 400 * 240 * 2, 3840, 0, 0)[3]; ms(100);
+  static uint32_t seen[400 * 240];
+  for (int i = 0; i < 400 * 240; i++) seen[i] = px(i % 400, i / 400, 400) >> 5 & 32 ? 0xFFFFFFFF : 0xFF000000;
+  float b[4] = {0}; int mods = 0;
+  bool found = picture_code(seen, 400, 240, &b[0], &b[1], &b[2], &b[3], &mods);
+  CHECK(took(done) && found && mods == 81 && fabsf(b[0] + b[2] - 400) < 4 && fabsf(b[1] + b[3] - 240) < 4 && b[3] - b[1] > 200 && b[3] - b[1] < 230, "enquadrado: %d %.1f %.1f %.1f %.1f %d", found, b[0], b[1], b[2], b[3], mods);
   /* memória ruim, e parar no meio */
   done = CALL(7, 0x100, 1, 0xFFFFFFFF, 256, 0, 0)[3]; ms(40);
   CHECK(took(done), "destino inválido não trava nem escreve");
@@ -159,6 +208,7 @@ static void test_service(void) {
 
 int main(void) {
   test_pictures();
+  test_code();
   test_service();
   printf("cam_test: %d verificações, %d falhas\n", checks, fails);
   return fails != 0;

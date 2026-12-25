@@ -507,3 +507,106 @@ uint32_t *picture_clipboard(int *w, int *h) {
 #else
 uint32_t *picture_clipboard(int *w, int *h) { (void)w; (void)h; return NULL; }
 #endif
+
+/* ---------- achar um QR Code ----------
+ * Os três cantos marcados do código têm, em qualquer linha que passe pelo meio deles, faixas escura, clara, escura, clara e escura nas proporções 1:1:3:1:1. Cada marca achada numa linha é conferida na
+ * vertical; as que batem se juntam, e três delas têm de formar os cantos de um quadrado. */
+enum { MARKS_MAX = 64 };
+typedef struct { float x, y, u; int hits; } Mark;
+typedef struct { const uint8_t *lum; int w, h, cut; } Gray;
+static bool dark(const Gray *g, int x, int y) { return g->lum[(size_t)y * (size_t)g->w + (size_t)x] < g->cut; }
+static bool ratio(const int r[5], float *unit) {
+  int sum = r[0] + r[1] + r[2] + r[3] + r[4];
+  float u = (float)sum / 7, slack = u * 0.55f + 0.5f;
+  if (sum < 7) return false;
+  for (int i = 0; i < 5; i++) { float want = i == 2 ? 3 * u : u; if (fabsf((float)r[i] - want) > (i == 2 ? 1.6f * slack : slack)) return false; }
+  *unit = u;
+  return true;
+}
+static bool across(const Gray *g, int x, int y, int dx, int dy, float *mid, float *unit) { /* a partir de um ponto do miolo escuro, mede as cinco faixas nos dois sentidos */
+  int r[5] = {0}, px = x, py = y, back;
+  if (!dark(g, x, y)) return false;
+#define RUN(k, isdark, sx, sy) while (px >= 0 && py >= 0 && px < g->w && py < g->h && dark(g, px, py) == (isdark)) { r[k]++; px += (sx); py += (sy); }
+  RUN(2, true, -dx, -dy) back = r[2];
+  RUN(1, false, -dx, -dy) RUN(0, true, -dx, -dy)
+  px = x + dx; py = y + dy;
+  RUN(2, true, dx, dy) RUN(3, false, dx, dy) RUN(4, true, dx, dy)
+#undef RUN
+  *mid = (float)(dx ? x : y) - (float)back + 1 + (float)r[2] / 2;
+  return ratio(r, unit);
+}
+static void add_mark(Mark *m, int *n, float x, float y, float u) {
+  for (int i = 0; i < *n; i++)
+    if (fabsf(m[i].x - x) < 2 * u && fabsf(m[i].y - y) < 2 * u && fabsf(m[i].u - u) < 0.5f * u) {
+      float k = (float)m[i].hits;
+      m[i].x = (m[i].x * k + x) / (k + 1); m[i].y = (m[i].y * k + y) / (k + 1); m[i].u = (m[i].u * k + u) / (k + 1); m[i].hits++;
+      return;
+    }
+  if (*n < MARKS_MAX) m[(*n)++] = (Mark){x, y, u, 1};
+}
+static bool solid(const Mark *m) { return m->hits >= 2 && (float)m->hits >= 0.8f * m->u; } /* o miolo de uma marca tem três unidades de altura: muitas linhas passam por ele */
+static bool square_of(const Mark *m, int n, float box[4], int *modules) {
+  float best = 0.30f;
+  for (int a = 0; a < n; a++) for (int b = 0; b < n; b++) for (int c = b + 1; c < n; c++) { /* a é o canto entre os outros dois */
+    if (a == b || a == c || !solid(&m[a]) || !solid(&m[b]) || !solid(&m[c])) continue;
+    float ux = m[b].x - m[a].x, uy = m[b].y - m[a].y, vx = m[c].x - m[a].x, vy = m[c].y - m[a].y, lu = hypotf(ux, uy), lv = hypotf(vx, vy), u = (m[a].u + m[b].u + m[c].u) / 3;
+    if (lu < 12 * u || lv < 12 * u) continue;
+    float off = fabsf(lu - lv) / (lu > lv ? lu : lv) + fabsf(ux * vx + uy * vy) / (lu * lv) + (fabsf(m[a].u - u) + fabsf(m[b].u - u) + fabsf(m[c].u - u)) / (3 * u);
+    off += 24 * u / (lu + lv) / 10; /* entre dois quadrados igualmente bons, o maior: dentro do código, um desenho pode imitar uma marca */
+    if (off >= best) continue;
+    float turn = (fabsf(ux) + fabsf(uy)) / lu; /* 1 com o código reto; a marca vista de lado ocupa mais da linha, e a unidade medida nela cresce igual */
+    int k = (int)lroundf((lu + lv) / 2 / (u / turn)) + 7;
+    k = 17 + 4 * (int)lroundf((float)(k - 17) / 4);
+    if (k < 21 || k > 177) continue;
+    float side = (lu + lv) / 2 / (float)(k - 7), pad = 3.5f * side * turn, dx = m[b].x + m[c].x - m[a].x, dy = m[b].y + m[c].y - m[a].y;
+    best = off; *modules = k;
+    box[0] = fminf(fminf(m[a].x, m[b].x), fminf(m[c].x, dx)) - pad; box[2] = fmaxf(fmaxf(m[a].x, m[b].x), fmaxf(m[c].x, dx)) + pad;
+    box[1] = fminf(fminf(m[a].y, m[b].y), fminf(m[c].y, dy)) - pad; box[3] = fmaxf(fmaxf(m[a].y, m[b].y), fmaxf(m[c].y, dy)) + pad;
+  }
+  return best < 0.30f;
+}
+static int otsu(const uint8_t *l, size_t n) { /* o corte que melhor separa o claro do escuro */
+  double hist[256] = {0}, all = 0, below = 0, count = 0, top = -1;
+  int at = 128;
+  for (size_t i = 0; i < n; i++) hist[l[i]]++;
+  for (int i = 0; i < 256; i++) all += i * hist[i];
+  for (int i = 0; i < 255; i++) {
+    count += hist[i]; below += i * hist[i];
+    if (count < 1 || count >= (double)n) continue;
+    double d = below / count - (all - below) / ((double)n - count), v = count * ((double)n - count) * d * d;
+    if (v > top) { top = v; at = i + 1; }
+  }
+  return at;
+}
+bool picture_code(const uint32_t *rgba, int w, int h, float *x0, float *y0, float *x1, float *y1, int *modules) {
+  size_t n = (size_t)w * (size_t)h;
+  uint8_t *lum = w > 0 && h > 0 ? malloc(n) : NULL;
+  if (!lum) return false;
+  for (size_t i = 0; i < n; i++) { uint32_t c = rgba[i]; lum[i] = (uint8_t)((77 * (c & 255) + 150 * (c >> 8 & 255) + 29 * (c >> 16 & 255)) >> 8); }
+  int cuts[2] = {128, otsu(lum, n)};
+  float box[4] = {0};
+  bool found = false;
+  for (int t = 0; t < 2 && !found; t++) {
+    Gray g = {lum, w, h, cuts[t]};
+    Mark m[MARKS_MAX];
+    int count = 0;
+    for (int y = 0; y < h; y++) {
+      int r[5] = {0}; /* as cinco últimas faixas, a última é a que está crescendo; as de índice par são escuras quando r[4] é escura */
+      bool was = false;
+      for (int x = 0; x <= w; x++) {
+        bool now = x < w && dark(&g, x, y);
+        if (x < w && now == was) { r[4]++; continue; }
+        float u, mx, my, uy, ux;
+        if (was && r[0] && ratio(r, &u)) {
+          int cx = x - r[4] - r[3] - (r[2] + 1) / 2;
+          if (across(&g, cx, y, 0, 1, &my, &uy) && across(&g, cx, (int)my, 1, 0, &mx, &ux) && fabsf(ux - uy) < 0.5f * ux) add_mark(m, &count, mx, my, (ux + uy) / 2);
+        }
+        memmove(r, r + 1, 4 * sizeof *r); r[4] = 1; was = now;
+      }
+    }
+    found = square_of(m, count, box, modules);
+  }
+  free(lum);
+  if (found) { *x0 = box[0]; *y0 = box[1]; *x1 = box[2]; *y1 = box[3]; }
+  return found;
+}

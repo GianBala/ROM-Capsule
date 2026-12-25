@@ -364,7 +364,6 @@ const PknMonInfo *Transfer::info(int k, int pos, int *from_side) const {
 }
 
 const char *Transfer::text(int k, int kind, int i) const { return side[k].rom && side[k].rom->ok ? pkn_view_text(&side[k].rom->view, kind, i) : ""; }
-const char *Transfer::species(int k, const PknMonInfo &m) const { return m.egg ? T("Ovo", "Egg") : text(k, PKN_TXT_SPECIES, m.species); }
 
 static std::string fmt(const char *f, ...) {
   char b[600];
@@ -374,6 +373,11 @@ static std::string fmt(const char *f, ...) {
   va_end(v);
   return b;
 }
+std::string Transfer::species(int k, const PknMonInfo &m) const {
+  const char *s = text(k, PKN_TXT_SPECIES, m.species);
+  return !m.egg ? s : *s ? fmt(T("Ovo de %s", "%s Egg"), s) : T("Ovo", "Egg");
+}
+
 const char *Transfer::region(int r) {
   static const char *const N[] = {"", "Kanto", "Johto", "Hoenn", "Sinnoh", "Unova", "Kalos", "Alola"};
   return r > 0 && r < (int)(sizeof N / sizeof *N) ? N[r] : "";
@@ -431,7 +435,7 @@ std::vector<std::string> Transfer::changes(int pos) const {
   bool vc = gf < 3 && gt == 7;
   const char *de = app.games[(size_t)side[FROM].gi].short_name.c_str(), *para = app.games[(size_t)side[TO].gi].short_name.c_str();
   // quem ele é
-  if (a.species != b.species) v.push_back(fmt(T("Evolui com a troca: chega como %s.", "Evolves when traded: arrives as %s."), species(TO, b)));
+  if (a.species != b.species) v.push_back(fmt(T("Evolui com a troca: chega como %s.", "Evolves when traded: arrives as %s."), species(TO, b).c_str()));
   else if (!a.egg && !a.nicknamed && strcmp(a.name, b.name)) v.push_back(fmt(T("O nome passa de %s para %s.", "Its name goes from %s to %s."), a.name, b.name));
   if (a.form != b.form) v.push_back(T("Volta à forma normal, porque o item não vai junto.", "Returns to its normal form, because the item doesn't go along."));
   if (!a.egg && a.species == b.species && a.form == b.form && (a.types[0] != b.types[0] || a.types[1] != b.types[1])) v.push_back(fmt(T("Neste jogo o tipo dele é %s, em vez de %s.", "In this game its type is %s instead of %s."), tipos(b).c_str(), tipos(a).c_str()));

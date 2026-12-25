@@ -394,7 +394,8 @@ void View::tr_middle(float x, float y, float w, float h) {
     float box = S(96);
     sprite(dl, fs, *m, ImVec2(o.x + box * 0.5f, o.y + box * 0.5f - S(2)), box, box, 1, true);
     float nx = o.x + box + S(8), nw = W - box - S(8);
-    const char *sp = tr.species(fs, *m);
+    std::string nome = tr.species(fs, *m);
+    const char *sp = nome.c_str();
     int bola = m->egg ? 0 : m->ball;  // só o ícone, ao lado do nome; o nome da bola aparece com o mouse parado nele
     if (bola) nw -= S(28);
     float px = 18;

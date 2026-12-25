@@ -1851,6 +1851,7 @@ void run_transfer(const std::string &root, const std::string &synth) {
     ui.espera();
     CHECK(tr.side[0].gi == esm && tr.side[0].nboxes == 14 && tr.side[0].count(0) == 10 && tr.choices(1).size() == 3 && tr.side[1].gi != moon && tr.ready(1) && tr.side[1].nboxes == 18, "destino %d", tr.side[1].gi);
     CHECK(tr.cell(0, 9)->why == PKN_WHY_MOVE && tr.cell(0, 30)->why == PKN_WHY_EGG && tr.cell(0, 0)->why == PKN_WHY_OK && tr.cell(0, 3)->m.form == 3);
+    CHECK(tr.cell(0, 30)->m.species == 133 && tr.species(0, tr.cell(0, 30)->m) == std::string("Ovo de ") + tr.text(0, PKN_TXT_SPECIES, 133) && *tr.text(0, PKN_TXT_SPECIES, 133), "%s", tr.species(0, tr.cell(0, 30)->m).c_str());
     ui.click_on("tr:para");
     ui.click_on("tr:para:SoulSilver");
     ui.espera();
@@ -2024,6 +2025,7 @@ void run_transfer_shots(const std::string &root, const std::string &src, const s
       if (c->why == PKN_WHY_OK && (bom < 0 || (c->m.item && !tr.cell(0, bom)->m.item))) bom = i;
     }
     if (mal >= 0) paira(mal, "41-transferir-mouse-bloqueado.png");
+    for (int i = 0; i < 720; i++) if (const TrCell *c = tr.cell(0, i)) if (c->m.egg) { tr.set_box(0, i / 30); tr.click(0, i); paira(i, "47-transferir-ovo.png"); break; }
     if (bom >= 0) {
       paira(bom, "42-transferir-mouse.png");
       ui.click_on("de:" + std::to_string(bom));

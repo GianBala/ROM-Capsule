@@ -73,7 +73,7 @@ class Transfer {
   std::vector<std::string> items_back() const;      // os itens que voltam para a mochila (vazio se o caminho leva os itens)
   std::vector<std::string> items_kept() const;      // os que vão junto
   const char *text(int k, int kind, int i) const;   // nome na ROM deste lado
-  const char *species(int k, const PknMonInfo &m) const;
+  std::string species(int k, const PknMonInfo &m) const;  // o do ovo diz de quem ele é
   std::string met_place(int k, const PknMonInfo &m) const;  // onde ele foi encontrado: o nome na ROM do lado k, a região ou "Sem registro"
   static std::string met_detail(const PknMonInfo &m);       // o nível e a data do encontro, e por onde ele chegou; "" se não há
   static const char *region(int r);                         // PKN_KANTO e as outras

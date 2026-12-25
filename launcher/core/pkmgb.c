@@ -21,7 +21,7 @@ static unsigned letra(int c, int gen) {
   if (c >= 0xA0 && c <= 0xB9) return (unsigned)('a' + c - 0xA0);
   if (c >= 0xF6) return (unsigned)('0' + c - 0xF6);
   switch (c) {
-    case 0x7F: return ' ';    case 0x9A: return '(';    case 0x9B: return ')';    case 0x9C: return ':';    case 0x9D: return ';';    case 0x9E: return '[';    case 0x9F: return ']';
+    case 0x1F: case 0x7F: return ' ';    case 0x9A: return '(';    case 0x9B: return ')';    case 0x9C: return ':';    case 0x9D: return ';';    case 0x9E: return '[';    case 0x9F: return ']';
     case 0xBA: return 0xE9;   case 0xE0: return '\'';   case 0xE3: return '-';    case 0xE6: return '?';    case 0xE7: return '!';    case 0xE8: return '.';    case 0xEF: return 0x2642;
     case 0xF0: return 0xA5;   case 0xF1: return 0xD7;   case 0xF2: return '.';    case 0xF3: return '/';    case 0xF4: return ',';    case 0xF5: return 0x2640;
     default: break;
@@ -257,6 +257,11 @@ void pkn_gb_info(const uint8_t *u, const PknTables *t, PknMonInfo *o) {
   pkn_mon_types(t, o);
   if (g1) return;
   o->item = u[B_ITEM]; o->egg = u[0] == NOVA; o->shiny = (dv & 0xFFF) == 0xAAA && a & 2;
+  if (t->group == PKN_G_C && (u[B_ORIGEM] || u[B_ORIGEM + 1] & 127)) { /* só o Crystal anota a captura: a hora e o nível num byte, o sexo do treinador e o lugar no outro */
+    int l = u[B_ORIGEM + 1] & 127;
+    o->met_level = u[B_ORIGEM] & 63; o->hatched = o->met_level == 1; o->place = l; /* quem sai de um ovo fica com 1 */
+    o->met = l == 126 ? PKN_MET_GIFT : l == 127 ? PKN_MET_EVENT : l ? PKN_MET_PLACE : PKN_MET_NONE;
+  }
   if (p) o->gender = p[13] == 255 ? 2 : p[13] == 254 ? 1 : a <= p[13] >> 4 && p[13]; /* sai do ataque, não de um número à parte */
   if (o->species == 201) o->form = ((dv >> 13 & 3) << 6 | (dv >> 9 & 3) << 4 | (dv >> 5 & 3) << 2 | (dv >> 1 & 3)) / 10;
 }
@@ -439,6 +444,19 @@ static int nomes(const PknBuf *c, const uint8_t *sig, size_t nsig, int n, int ge
   }
   return 0;
 }
+static void lugares2(PknView *v, const PknBuf *c) { /* no Crystal: a posição no mapa e o endereço do nome, no mesmo banco; o lugar 1 é a primeira cidade */
+  static const uint8_t NB[] = {0x8D, 0x84, 0x96, 0x7F, 0x81, 0x80, 0x91, 0x8A, 0x1F, 0x93, 0x8E, 0x96, 0x8D, 0x50};
+  for (const uint8_t *p = c->d; (p = pkn_find(p, c->n - (size_t)(p - c->d), NB, sizeof NB, 0)); p++) {
+    size_t a = (size_t)(p - c->d), b = a / 0x4000 * 0x4000; const uint8_t *d = c->d + b;
+    if (b + 0x4000 > c->n) return;
+    for (int i = 6; i < 0x4000 - 4 * 95; i++) if (r16(d + i) == 0x4000 + a - b) {
+      if (!(v->txt[PKN_TXT_PLACE] = calloc(96, PKN_TXT_MAX))) return;
+      v->ntxt[PKN_TXT_PLACE] = 96;
+      for (int k = 1; k < 96; k++) { unsigned e = r16(d + i + 4 * (k - 1)); if (e >= 0x4000 && e < 0x7FE0) texto(d + e - 0x4000, 24, 2, v->txt[PKN_TXT_PLACE][k], PKN_TXT_MAX); }
+      return;
+    }
+  }
+}
 int pkn_gb_view_load(PknRom *r, const PknTables *t, PknView *v) { /* a ROM inteira fica na memória (1 ou 2 MiB); gb[] = onde começam as tabelas dela */
   PknBuf c; const uint8_t *p; int g1 = pkn_group_gen(t->group) == 1;
   if (pkn_rom_code(r, &c)) return -1;
@@ -469,6 +487,7 @@ int pkn_gb_view_load(PknRom *r, const PknTables *t, PknView *v) { /* a ROM intei
     v->gb[3] = (uint32_t)p[8] * 0x4000 + r16(p + 5) - 0x4000;
   }
   for (int i = 1; i <= 251; i++) v->form_count[i] = t->personal[32 * i + 17] & 15; /* o lado do desenho, em azulejos */
+  if (cr) lugares2(v, &c);
   return nomes(&c, ITENS2, sizeof ITENS2, 256, 2, v, PKN_TXT_ITEM);
 }
 static int banco2(const PknView *v, int b) { return v->group == PKN_G_C ? b + 0x36 : b == 0x13 ? 0x1F : b == 0x14 ? 0x20 : b == 0x1F ? 0x2E : b; } /* o número gravado na tabela não é o de verdade */

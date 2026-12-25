@@ -25,6 +25,10 @@ int pkn_mon_open(PknGroup g, const uint8_t *enc, uint8_t *out);
 void pkn_mon_seal(PknGroup g, const uint8_t *mon, uint8_t *enc);
 void pkn_mon_empty(PknGroup g, uint8_t *enc);
 
+/* Onde ele foi encontrado: sem registro; num lugar deste jogo; em outra região (o número é da tabela de outro jogo, ou ele chegou por transferência); presente, troca com um personagem e evento */
+enum { PKN_MET_NONE = 0, PKN_MET_PLACE, PKN_MET_REGION, PKN_MET_GIFT, PKN_MET_TRADE, PKN_MET_EVENT };
+enum { PKN_REGION_NONE = 0, PKN_KANTO, PKN_JOHTO, PKN_HOENN, PKN_SINNOH, PKN_UNOVA, PKN_KALOS, PKN_ALOLA };
+int pkn_region(int origin); /* a região do jogo de origem */
 /* O que a tela mostra de um Pokémon, de todos os formatos */
 typedef struct {
   int species, form, gender; /* 0 macho, 1 fêmea, 2 sem gênero */
@@ -35,6 +39,10 @@ typedef struct {
   int moves[4], pp[4], move_type[4]; /* golpe 0 = nenhum */
   int friendship; /* com quem está com ele agora; -1 na geração 1, que não guarda */
   int pokerus;    /* o byte do Pokérus: 0 = nunca teve */
+  int ball;       /* a Poké Ball da captura, como número de item do jogo; 0 = o jogo não guarda (gerações 1 e 2) */
+  int origin;     /* o jogo de origem, na numeração que vale da geração 3 em diante; 0 = não guarda */
+  int met, place; /* PKN_MET_*, e o número do lugar na tabela do jogo (pkn_view_text não: pkn_view_place) */
+  int met_level, met_date[3], hatched; /* o nível, o dia, o mês e o ano do encontro (0 = não há); nasceu de um ovo */
   int memories;   /* 3DS: fitas de concurso e da Battle Tower que viraram contagem */
   uint32_t exp;
   char name[40], ot[40];

@@ -135,6 +135,36 @@ void pkn_mon_types(const PknTables *t, PknMonInfo *o) {
   pkn_types(t, o->species, o->form, o->types);
   for (int i = 0; i < 4; i++) o->move_type[i] = o->moves[i] > 0 && o->moves[i] < t->nmove_type ? t->move_type[o->moves[i]] : PKN_TYPE_NONE;
 }
+int pkn_region(int o) {
+  static const uint8_t R[42] = {[1] = PKN_HOENN, [2] = PKN_HOENN, [3] = PKN_HOENN, [4] = PKN_KANTO, [5] = PKN_KANTO, [7] = PKN_JOHTO, [8] = PKN_JOHTO, [10] = PKN_SINNOH, [11] = PKN_SINNOH, [12] = PKN_SINNOH,
+    [20] = PKN_UNOVA, [21] = PKN_UNOVA, [22] = PKN_UNOVA, [23] = PKN_UNOVA, [24] = PKN_KALOS, [25] = PKN_KALOS, [26] = PKN_HOENN, [27] = PKN_HOENN, [30] = PKN_ALOLA, [31] = PKN_ALOLA, [32] = PKN_ALOLA, [33] = PKN_ALOLA,
+    [35] = PKN_KANTO, [36] = PKN_KANTO, [37] = PKN_KANTO, [38] = PKN_KANTO, [39] = PKN_JOHTO, [40] = PKN_JOHTO, [41] = PKN_JOHTO};
+  return o > 0 && o < 42 ? R[o] : PKN_REGION_NONE;
+}
+static int origem_gen(int o) { return o < 1 ? 0 : o < 6 || o == 15 ? 3 : o < 13 ? 4 : o < 20 ? 0 : o < 24 ? 5 : o < 28 ? 6 : o < 34 ? 7 : o == 34 ? 0 : o < 39 ? 1 : 2; }
+static int bola(int gen, int b) { /* as primeiras são os itens 1 a 16; as do HeartGold e do SoulSilver, a Dream Ball e a Beast Ball vieram depois */
+  if (b < 1 || b > (gen == 3 ? 12 : gen == 4 ? 24 : gen < 7 ? 25 : 26)) return 0;
+  return b < 17 ? b : b < 25 ? 475 + b : b == 25 ? 576 : 851;
+}
+static void data(PknMonInfo *o, const uint8_t *d) { /* ano, mês e dia */
+  if (d[0] < 100 && d[1] >= 1 && d[1] <= 12 && d[2] >= 1 && d[2] <= 31) { o->met_date[0] = d[2]; o->met_date[1] = d[1]; o->met_date[2] = 2000 + d[0]; }
+}
+static void encontro3(const uint8_t *u, const PknTables *t, PknMonInfo *o) {
+  int org = r16(u + 0x46), kanto = t->group == PKN_G_FRLG, l = u[0x45];
+  o->ball = bola(3, org >> 11 & 15); o->origin = org >> 7 & 15; o->met_level = org & 127; o->hatched = !o->met_level; o->place = l;
+  /* a numeração é uma só: até 87, Hoenn; dali em diante Kanto; de 197 em diante, os lugares novos do Emerald. O nome de cada um só está nos jogos da região dele e no Emerald */
+  o->met = l == 254 ? PKN_MET_TRADE : l == 255 ? PKN_MET_EVENT : l == 253 ? PKN_MET_GIFT : t->group == PKN_G_E || kanto == (l >= 88 && l < 197) ? PKN_MET_PLACE : PKN_MET_REGION;
+}
+static void encontro(const uint8_t *u, const PknTables *t, PknMonInfo *o) {
+  int gen = pkn_group_gen(t->group), g5 = gen < 6, pt = t->group == PKN_G_PT || t->group == PKN_G_HGSS;
+  int l = r16(u + (g5 ? 0x80 : 0xDA)), ovo = r16(u + (g5 ? 0x7E : 0xD8));
+  if (pt && r16(u + 0x46)) l = r16(u + 0x46); /* os lugares que o Diamond e o Pearl não têm ficam aqui */
+  if (pt && r16(u + 0x44)) ovo = r16(u + 0x44);
+  o->origin = u[g5 ? 0x5F : 0xDF]; o->met_level = u[g5 ? 0x84 : 0xDD] & 127; o->hatched = ovo != 0;
+  o->ball = bola(gen, pt && u[0x86] ? u[0x86] : u[g5 ? 0x83 : 0xDC]);
+  o->place = l; data(o, u + (g5 ? 0x7B : 0xD4));
+  o->met = origem_gen(o->origin) && origem_gen(o->origin) != gen ? PKN_MET_REGION : l ? PKN_MET_PLACE : PKN_MET_NONE;
+}
 static void info3(const uint8_t *u, const PknTables *t, PknMonInfo *o) {
   uint32_t pid = r32(u), iv = r32(u + 0x48); const uint8_t *p;
   o->species = especie3(t, r16(u + 32)); o->item = r16(u + 34); o->lang = u[0x12];
@@ -146,6 +176,7 @@ static void info3(const uint8_t *u, const PknTables *t, PknMonInfo *o) {
   for (int i = 0; i < 4; i++) { o->moves[i] = r16(u + 44 + 2 * i); o->pp[i] = u[52 + i]; }
   o->exp = r32(u + 36); o->friendship = u[41]; o->pokerus = u[0x44];
   stats(o, p, iv, u + 56, 0);
+  encontro3(u, t, o);
   pkn_mon_types(t, o);
   pkn_text3(u + 8, 10, o->lang == 1, o->name, sizeof o->name);
   pkn_text3(u + 0x14, 7, o->lang == 1, o->ot, sizeof o->ot);
@@ -169,6 +200,7 @@ void pkn_mon_info(const uint8_t *u, const PknTables *t, PknMonInfo *o) {
   o->exp = r32(u + 0x10); o->friendship = g5 ? u[0x14] : u[u[0x93] ? 0xA2 : 0xCA];
   o->pokerus = u[g5 ? 0x82 : 0x2B];
   if (!g5) o->memories = u[0x38] + u[0x39];
+  encontro(u, t, o);
   pkn_mon_types(t, o);
   if (p) stats(o, p, iv, u + (g5 ? 0x18 : 0x1E), gen == 7 ? u[0xDE] : 0);
   if (gen == 4) { pkn_text4(u + 0x48, 11, o->name, sizeof o->name); pkn_text4(u + 0x68, 8, o->ot, sizeof o->ot); return; }

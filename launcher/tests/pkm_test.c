@@ -90,7 +90,7 @@ static B item_ds(int n) {
 }
 static void pessoal(uint8_t *p, int s) { p[6] = (uint8_t)(s % 17); p[7] = (uint8_t)(s * 3 % 17); p[0x12] = s == 29 ? 254 : s > 149 ? 255 : 127; p[0x14] = 70; p[0x15] = (uint8_t)(s % 6); p[0x18] = (uint8_t)(s % 150 + 1); p[0x19] = (uint8_t)(s % 149 + 2); p[0x1A] = (uint8_t)(s % 100 + 1); p[0x20] = 1; }
 static void nome_de(int s, int lang, char *o) { snprintf(o, 13, "Esp%d-%d", s % 1000, lang % 10); }
-static const char *const LISTA[PKN_TXTS] = {"Especie", "Item", "Habilidade", "Natureza", "Golpe"};
+static const char *const LISTA[PKN_TXTS] = {"Especie", "Item", "Habilidade", "Natureza", "Golpe", "Lugar", "Troca", "Evento", "Pessoa"};
 static void linha_de(int kind, int i, int lang, char *o) { if (kind < 0) nome_de(i, lang, o); else snprintf(o, 16, "%s %d", LISTA[kind], i % 1000); }
 static B texto(int cnt, int lang, int kind) { /* kind < 0: os nomes das espécies com o idioma; senão, a lista PKN_TXT_* */
   B x = {0}; uint32_t o = 4 + 8 * (uint32_t)cnt;
@@ -148,7 +148,7 @@ static void rom_ds(const char *path, const char *code, int b2) {
   }
   narc(&itens, f, 627); libera(f, 720);
   /* os textos e os ícones (cada ícone tem uma cor só, a do seu número, e um ponto no canto para se ver a orientação) */
-  static const int TX[2][PKN_TXTS] = {{70, 54, 182, 24, 203}, {90, 64, 374, 27, 403}}, QT[PKN_TXTS] = {652, 639, 165, 25, 560};
+  static const int TX[2][PKN_TXTS] = {{70, 54, 182, 24, 203, 89, 92, 90, 91}, {90, 64, 374, 27, 403, 109, 112, 110, 111}}, QT[PKN_TXTS] = {652, 639, 165, 25, 560, 117, 14, 50, 3};
   static B g[1520]; B textos, icones; int nt_ = b2 ? 404 : 204, base = b2 ? 8 : 7, ni = b2 ? 751 : 712;
   memset(g, 0, sizeof g);
   for (int i = 0; i < nt_; i++) poe(&g[i], "vazio", 5);
@@ -193,8 +193,8 @@ static void rom_3ds(const char *path, const char *code, PknGroup g, int embutida
     int cnt = C[g].mx + 10; B t = texto(cnt, LG[j], -1), z = j & 1 ? lz_literal(&t) : t; /* metade dos arquivos vem comprimida */
     for (int i = 0; i < 120; i++) { memset(&f[i], 0, sizeof f[i]); poe(&f[i], "vazio", 5); }
     free(f[C[g].idx].d); f[C[g].idx] = z;
-    static const int TX[][PKN_TXTS] = {[PKN_G_XY] = {80, 98, 34, 47, 14}, [PKN_G_ORAS] = {98, 116, 37, 51, 15}, [PKN_G_SM] = {55, 36, 96, 87, 113}, [PKN_G_USUM] = {60, 40, 101, 92, 118}};
-    if (j == 2) for (int k = 1; k < PKN_TXTS; k++) { free(f[TX[g][k]].d); f[TX[g][k]] = texto(k == 1 ? 700 : k == 2 ? 234 : k == 3 ? 26 : 618, 2, k); }
+    static const int TX[][PKN_TXTS] = {[PKN_G_XY] = {80, 98, 34, 47, 14, 72, 68, 70, 69}, [PKN_G_ORAS] = {98, 116, 37, 51, 15, 90, 85, 87, 86}, [PKN_G_SM] = {55, 36, 96, 87, 113, 67, 70, 68, 69}, [PKN_G_USUM] = {60, 40, 101, 92, 118, 72, 75, 73, 74}};
+    if (j == 2) for (int k = 1; k < PKN_TXTS; k++) { free(f[TX[g][k]].d); f[TX[g][k]] = texto((const int[PKN_TXTS]){0, 700, 234, 26, 618, 350, 17, 50, 4}[k], 2, k); }
     snprintf(a[na].path, 16, "a/0/%d/%d", C[g].txt % 10, (C[g].first + j) % 10); garc(&a[na++].b, f, 120); libera(f, 120);
     if (z.d != t.d) free(t.d);
   }
@@ -409,6 +409,65 @@ static void test_vista(void) {
   }
 }
 
+/* o nome dos lugares: as faixas de números de cada geração; e, no Ruby, o desenho das bolas */
+static int lugar_e(int i, int l, const char *certo) { char s[64] = ""; int r = pkn_view_place(&VW[i], l, s, sizeof s); return certo ? !r && !strcmp(s, certo) : r == -1; }
+static void test_lugares(void) {
+  for (int i = 0; i < NJ; i++) {
+    int g = ger(i); PknGroup q = J[i].g;
+    CHECK(lugar_e(i, -1, NULL) && lugar_e(i, 9999, NULL) && lugar_e(i, 70000, NULL));
+    if (g < 3) CHECK(q == PKN_G_C ? lugar_e(i, 1, "NEW BARK TOWN") && lugar_e(i, 2, "ROUTE 2") && lugar_e(i, 95, "ROUTE 95") && lugar_e(i, 0, NULL) && lugar_e(i, 96, NULL) : lugar_e(i, 1, NULL));
+    else if (g == 3) {
+      int k = q == PKN_G_FRLG, e = q == PKN_G_E;
+      CHECK(lugar_e(i, 0, k ? NULL : "LITTLEROOT TOWN") && lugar_e(i, 66, k ? NULL : !strcmp(J[i].code, "AXVE") ? "MAGMA HIDEOUT" : "AQUA HIDEOUT") && lugar_e(i, 88, k ? "PALLET TOWN" : e ? "LUGAR 88" : NULL));
+      CHECK(lugar_e(i, 196, k || e ? "LUGAR 196" : NULL) && lugar_e(i, 212, e ? "LUGAR 212" : NULL) && lugar_e(i, 213, NULL) && lugar_e(i, 255, NULL));
+    } else if (g == 4) CHECK(lugar_e(i, 55, "Lugar 55") && lugar_e(i, 2002, "Troca 2") && lugar_e(i, 3001, "Evento 1") && lugar_e(i, 2015, NULL) && lugar_e(i, 1999, NULL));
+    else CHECK(lugar_e(i, 55, "Lugar 55") && lugar_e(i, 30001, "Troca 0") && lugar_e(i, 30004, "Troca 3") && lugar_e(i, 40002, "Evento 1") && lugar_e(i, 60002, "Pessoa 1") && lugar_e(i, 60009, NULL) && lugar_e(i, 30000, NULL));
+    if (q == PKN_G_RS) {
+      uint8_t p[PKN_ITEM_W * PKN_ITEM_W * 4]; static const int IT[12] = {4, 3, 5, 2, 1, 6, 7, 8, 9, 10, 11, 12};
+      CHECK(VW[i].nitem == 13 && pkn_view_item(&VW[i], 13, p) == -1);
+      for (int k = 0; k < 12; k++) {
+        CHECK(pkn_view_item(&VW[i], IT[k], p) == 0); int n = 0; for (int y = 0; y < PKN_ITEM_W * PKN_ITEM_W; y++) n += p[4 * y + 3] != 0;
+        CHECK(n == 256 && p[4 * (32 * 8 + 8) + 3] == 255 && p[4 * (32 * 23 + 23) + 3] == 255 && p[4 * (32 * 9 + 9)] == (k + 1) * 255 / 31 && p[4 * (32 * 22 + 22) + 1] == 4 * 255 / 31);
+      }
+    }
+  }
+}
+/* a bola e o encontro, no lugar em que cada formato os guarda */
+static void test_encontro(void) {
+  PknMonInfo m;
+#define ZERA(grupo, tam) PknTables t = {0}; uint8_t u[232] = {0}; t.group = grupo; t.per_size = tam; t.nper = 2; t.max_species = 1; t.personal = calloc(2, tam); t.lang = 2
+#define LE pkn_mon_info(u, &t, &m)
+  { /* GBA */
+    ZERA(PKN_G_E, 28); uint16_t nac[2] = {0, 1}; t.national = nac; t.internal[1] = 1; t.raw_name = calloc(2, 11); p16(u + 32, 1);
+    p16(u + 0x46, 7u | 5u << 7 | 11u << 11 | 0x8000u); u[0x45] = 101; LE;
+    CHECK(m.ball == 11 && m.origin == 5 && m.met == PKN_MET_PLACE && m.place == 101 && m.met_level == 7 && !m.hatched && !m.met_date[0]);
+    t.group = PKN_G_FRLG; LE; CHECK(m.met == PKN_MET_PLACE); t.group = PKN_G_RS; LE; CHECK(m.met == PKN_MET_REGION && pkn_region(m.origin) == PKN_KANTO);
+    u[0x45] = 199; LE; CHECK(m.met == PKN_MET_PLACE); t.group = PKN_G_FRLG; LE; CHECK(m.met == PKN_MET_REGION); u[0x45] = 20; LE; CHECK(m.met == PKN_MET_REGION);
+    p16(u + 0x46, 3u << 7 | 15u << 11); u[0x45] = 253; LE; CHECK(m.hatched && !m.ball && m.met == PKN_MET_GIFT); u[0x45] = 254; LE; CHECK(m.met == PKN_MET_TRADE); u[0x45] = 255; LE; CHECK(m.met == PKN_MET_EVENT);
+    free(t.personal); free(t.raw_name);
+  }
+  for (int k = 0; k < 6; k++) { /* DS e 3DS */
+    static const PknGroup G[6] = {PKN_G_DP, PKN_G_HGSS, PKN_G_B2W2, PKN_G_XY, PKN_G_SM, PKN_G_USUM}; static const uint8_t ORG[6] = {10, 7, 23, 25, 30, 33};
+    int g = pkn_group_gen(G[k]), g5 = g < 6, L = g5 ? 0x80 : 0xDA, D = g5 ? 0x7B : 0xD4, O = g5 ? 0x5F : 0xDF, N = g5 ? 0x84 : 0xDD, C = g5 ? 0x83 : 0xDC;
+    ZERA(G[k], 84); p16(u + 8, 1); p16(u + L, 20); u[O] = ORG[k]; u[N] = 0x80 | 14; memcpy(u + D, "\x0E\x02\x1C", 3); u[C] = 16; LE;
+    CHECK(m.ball == 16 && m.origin == ORG[k] && m.met == PKN_MET_PLACE && m.place == 20 && m.met_level == 14 && m.met_date[0] == 28 && m.met_date[1] == 2 && m.met_date[2] == 2014 && !m.hatched);
+    u[C] = 17; LE; CHECK(m.ball == 492); u[C] = 24; LE; CHECK(m.ball == 499); u[C] = 25; LE; CHECK(m.ball == (g == 4 ? 0 : 576)); u[C] = 26; LE; CHECK(m.ball == (g == 7 ? 851 : 0)); u[C] = 27; LE; CHECK(!m.ball);
+    u[D + 1] = 13; LE; CHECK(!m.met_date[0] && !m.met_date[2]); p16(u + (g5 ? 0x7E : 0xD8), 2000); LE; CHECK(m.hatched);
+    u[O] = 5; LE; CHECK(m.met == PKN_MET_REGION && pkn_region(m.origin) == PKN_KANTO); u[O] = 26; LE; CHECK(m.met == (g == 6 ? PKN_MET_PLACE : PKN_MET_REGION)); u[O] = 41; LE; CHECK(m.met == PKN_MET_REGION && pkn_region(m.origin) == PKN_JOHTO);
+    u[O] = ORG[k]; p16(u + L, 0); LE; CHECK(m.met == PKN_MET_NONE);
+    if (g == 4) { u[0x86] = 20; p16(u + 0x46, 130); u[0x83] = 4; LE; CHECK(k ? m.ball == 495 && m.met == PKN_MET_PLACE && m.place == 130 : m.ball == 4 && m.met == PKN_MET_NONE); }
+    free(t.personal);
+  }
+  for (int k = 0; k < 3; k++) { /* no Game Boy, só o Crystal */
+    ZERA(!k ? PKN_G_GS : k == 1 ? PKN_G_C : PKN_G_RB, 32); uint16_t nac[2] = {0, 1}; t.national = nac; t.internal[1] = 1; t.raw_name = calloc(2, 11); u[0] = u[1] = 1;
+    u[30] = 0x40 | 9; u[31] = 0x80 | 3; LE; CHECK(!m.ball && (k == 1 ? m.met == PKN_MET_PLACE && m.place == 3 && m.met_level == 9 && !m.hatched : !m.met && !m.met_level));
+    if (k == 1) { u[30] = 1; u[31] = 126; LE; CHECK(m.met == PKN_MET_GIFT && m.hatched); u[31] = 127; LE; CHECK(m.met == PKN_MET_EVENT); u[30] = u[31] = 0; LE; CHECK(!m.met && !m.hatched); }
+    free(t.personal); free(t.raw_name);
+  }
+  CHECK(!pkn_region(0) && !pkn_region(15) && !pkn_region(34) && !pkn_region(255) && !pkn_region(-1) && pkn_region(12) == PKN_SINNOH && pkn_region(21) == PKN_UNOVA && pkn_region(24) == PKN_KALOS && pkn_region(27) == PKN_HOENN && pkn_region(31) == PKN_ALOLA);
+#undef ZERA
+#undef LE
+}
 /* os tipos dos golpes e das espécies e os ícones dos itens, em todos os jogos */
 static void test_tipos(void) {
   for (int i = 0; i < NJ; i++) {
@@ -974,7 +1033,7 @@ int main(int argc, char **argv) {
   }
   snprintf(T, sizeof T, "%s", argc > 1 ? argv[1] : "build/tmp/launcher-pkm");
   if (pkn_mkdir_p(T)) { printf("não consegui criar %s\n", T); return 2; }
-  test_cripto(); test_compressao(); test_roms(); test_vista(); test_stats(); test_tipos();
+  test_cripto(); test_compressao(); test_roms(); test_vista(); test_stats(); test_tipos(); test_lugares(); test_encontro();
   for (int i = 6; i < 11; i++) vista_velha(i);
   for (int i = 11; i < NJ; i++) vista_gb(i);
   for (int i = 0; i < 2; i++) for (int j = 2; j < 6; j++) test_transferir(i, j);

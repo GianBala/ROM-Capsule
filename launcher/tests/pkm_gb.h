@@ -47,6 +47,10 @@ static void rom_gb(const char *path, const char *titulo, int gen, int crystal, i
     for (int k = 0; k < 2; k++) memcpy(d + (size_t)real * 0x4000 + 0x100 * (size_t)k, C[k], 16);
     for (int i = 0; i < 256; i++) { uint8_t *q = d + t + 6 * i; q[0] = (uint8_t)b; p16(q + 1, 0x4000 + 0x100 * (unsigned)(i % 2)); }
     for (int i = 0; i < 26; i++) { uint8_t *q = d + un + 6 * i; q[0] = (uint8_t)b; p16(q + 1, 0x4000 + 0x100 * (unsigned)(i % 2)); }
+    if (crystal) { /* os lugares: a posição e o endereço, no mesmo banco dos nomes; e o nome da cidade noutro banco, sem tabela */
+      unsigned a = 0x7000; memcpy(d + 0x9CBF9, "\x8D\x84\x96\x7F\x81\x80\x91\x8A\x1F\x93\x8E\x96\x8D\x50", 14);
+      for (int i = 1; i < 96; i++) { uint8_t *n = d + 0x1C8000 + a - 0x4000; p16(d + 0x1CA8C7 + 4 * (i - 1) + 2, a); if (i == 1) { memcpy(n, d + 0x9CBF9, 14); a += 14; } else { snprintf(s, sizeof s, "ROUTE %d", i); txt1(n, s, 13); a += (unsigned)strlen(s) + 1; } }
+    }
     if (!crystal) { static const uint8_t E[] = {0xFE, 0xFD, 0x20, 0x0C, 0x21, 0x00, 0x40, 0x3E, 0x15}; memcpy(d + 0x517CC, E, sizeof E); }
   }
   uint8_t *q = d + (gen == 1 ? 0xB0000 : 0x1B1574); for (int i = 1; i < (gen == 1 ? 166 : 252); i++) { snprintf(s, sizeof s, i == 1 ? "POUND" : i == 2 ? "KARATE CHOP" : "GOLPE %d", i); txt1(q, s, 13); q += strlen(s) + 1; }

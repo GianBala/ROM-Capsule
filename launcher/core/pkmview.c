@@ -17,15 +17,15 @@ static uint32_t r32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uin
 static const char *const ITENS[] = {[PKN_G_DP] = "itemtool/itemdata/item_icon.narc", [PKN_G_PT] = "itemtool/itemdata/item_icon.narc", [PKN_G_HGSS] = "a/0/1/8", [PKN_G_BW] = "a/0/2/5", [PKN_G_B2W2] = "a/0/2/5",
   [PKN_G_XY] = "a/0/9/4", [PKN_G_ORAS] = "a/0/9/2", [PKN_G_SM] = "a/0/6/1", [PKN_G_USUM] = "a/0/6/1"};
 static const struct { const char *icons, *text; int idx[PKN_TXTS]; } CFG[] = {
-  [PKN_G_DP] = {"poketool/icongra/poke_icon.narc", "msgdata/msg.narc", {362, 344, 552, 190, 588}}, [PKN_G_PT] = {"poketool/icongra/pl_poke_icon.narc", "msgdata/pl_msg.narc", {412, 392, 610, 202, 647}},
-  [PKN_G_HGSS] = {"a/0/2/0", "a/0/2/7", {237, 222, 720, 34, 750}},
-  [PKN_G_BW] = {"a/0/0/7", "a/0/0/2", {70, 54, 182, 24, 203}},   [PKN_G_B2W2] = {"a/0/0/7", "a/0/0/2", {90, 64, 374, 27, 403}},
-  [PKN_G_XY] = {"a/0/9/3", "a/0/7/4", {80, 98, 34, 47, 14}},    [PKN_G_ORAS] = {"a/0/9/1", "a/0/7/3", {98, 116, 37, 51, 15}},
-  [PKN_G_SM] = {"a/0/6/2", "a/0/3/2", {55, 36, 96, 87, 113}},    [PKN_G_USUM] = {"a/0/6/2", "a/0/3/2", {60, 40, 101, 92, 118}}};
+  [PKN_G_DP] = {"poketool/icongra/poke_icon.narc", "msgdata/msg.narc", {362, 344, 552, 190, 588, 382, 384, 383, -1}}, [PKN_G_PT] = {"poketool/icongra/pl_poke_icon.narc", "msgdata/pl_msg.narc", {412, 392, 610, 202, 647, 433, 435, 434, -1}},
+  [PKN_G_HGSS] = {"a/0/2/0", "a/0/2/7", {237, 222, 720, 34, 750, 279, 281, 280, -1}},
+  [PKN_G_BW] = {"a/0/0/7", "a/0/0/2", {70, 54, 182, 24, 203, 89, 92, 90, 91}},   [PKN_G_B2W2] = {"a/0/0/7", "a/0/0/2", {90, 64, 374, 27, 403, 109, 112, 110, 111}},
+  [PKN_G_XY] = {"a/0/9/3", "a/0/7/4", {80, 98, 34, 47, 14, 72, 68, 70, 69}},    [PKN_G_ORAS] = {"a/0/9/1", "a/0/7/3", {98, 116, 37, 51, 15, 90, 85, 87, 86}},
+  [PKN_G_SM] = {"a/0/6/2", "a/0/3/2", {55, 36, 96, 87, 113, 67, 70, 68, 69}},    [PKN_G_USUM] = {"a/0/6/2", "a/0/3/2", {60, 40, 101, 92, 118, 72, 75, 73, 74}}};
 
 static int texto(PknView *v, const PknPack *p, int kind, int idx) { /* um arquivo de texto: cada linha tem a sua chave */
   PknBuf b = {0}; int ret = -1;
-  if (idx >= p->count) return -1;
+  if (idx < 0 || idx >= p->count) return -1;
   const uint8_t *d = p->d + p->at[idx][0]; size_t n = p->at[idx][1];
   if (pkn_group_gen(v->group) > 5 && n && d[0] == 0x11) { if (pkn_lz11(d, n, &b)) return -1; d = b.d; n = b.n; }
   if (n < 16) goto fim;
@@ -170,14 +170,62 @@ static int carrega3(PknView *v, const PknTables *t, const PknBuf *c) {
   return -1;
 }
 
+/* ---- os lugares de encontro */
+static int igual3(const PknBuf *c, uint32_t a, const char *s) {
+  a -= 0x08000000u;
+  if (a >= c->n || strlen(s) > c->n - a) return 0;
+  for (; *s; s++, a++) if (c->d[a] != (uint8_t)(0xBB + *s - 'A')) return 0;
+  return 1;
+}
+static void lugar3(const PknBuf *c, uint32_t a, char *out) { /* no Ruby e no Sapphire o nome das cidades tem um avanço no meio, e o do esconderijo, a equipe do jogo */
+  uint8_t b[24]; int k = 0; a -= 0x08000000u;
+  if (a >= c->n) return;
+  for (size_t i = a; i < c->n && c->d[i] != 0xFF && k < 22; i++) {
+    int x = c->d[i];
+    if (x == 0xFD) { const char *q = c->d[0xAE] == 'V' ? "MAGMA" : "AQUA"; for (; *q && k < 22; q++) b[k++] = (uint8_t)(0xBB + *q - 'A'); i++; }
+    else if (x == 0xFC) { i++; b[k++] = 0; while (i + 1 < c->n && !c->d[i + 1]) i++; }
+    else b[k++] = (uint8_t)x;
+  }
+  b[k] = 0xFF;
+  pkn_text3(b, 24, 0, out, PKN_TXT_MAX);
+}
+static void lugares3(PknView *v, const PknBuf *c) { /* a tabela do mapa da região: em Hoenn, a posição e o endereço do nome; em Kanto, só o endereço, a partir do lugar 88 */
+  int k = v->group == PKN_G_FRLG, passo = k ? 4 : 8, ini = k ? 88 : 0, n = k ? 197 : v->group == PKN_G_E ? 213 : 88;
+  for (size_t o = 0; o + (size_t)(passo * (n - ini)) <= c->n; o += 4) {
+    const uint8_t *p = c->d + o;
+    if (!igual3(c, r32(p), k ? "PALLET" : "LITTLEROOT") || !igual3(c, r32(p + passo), k ? "VIRIDIAN" : "OLDALE") || !igual3(c, r32(p + 2 * passo), k ? "PEWTER" : "DEWFORD")) continue;
+    if (lista3(v, PKN_TXT_PLACE, n)) return;
+    for (int i = ini; i < n; i++) lugar3(c, r32(p + passo * (i - ini)), v->txt[PKN_TXT_PLACE][i]);
+    return;
+  }
+}
+
 /* ---- os ícones dos itens. Sem eles a tela usa um desenho genérico, então nada aqui impede a ROM de abrir */
+static void bolas_gba(PknView *v, const PknBuf *c) { /* o Ruby e o Sapphire só têm o desenho das doze bolas, o da batalha: 16 x 16, com a etiqueta 55000 em diante. Vão para o quadro de 24 x 24 dos itens */
+  static const uint8_t ITEM[12] = {4, 3, 5, 2, 1, 6, 7, 8, 9, 10, 11, 12};
+  uint32_t im = 0, pa = 0;
+  for (size_t o = 0; o + 96 <= c->n && !(im && pa); o += 4) {
+    int a = !im, b = !pa;
+    for (int i = 0; i < 12 && (a || b); i++) { uint32_t w = r32(c->d + o + 8 * i + 4), e = 55000u + (unsigned)i; if (w != (e << 16 | 384)) a = 0; if (w != e) b = 0; }
+    if (a) im = (uint32_t)o; else if (b) pa = (uint32_t)o;
+  }
+  if (!im || !pa || !(v->items.d = calloc(13, 320)) || !(v->item = calloc(13, sizeof *v->item))) return;
+  v->items.n = 13 * 320;
+  for (int i = 0; i < 12; i++) {
+    uint8_t q[128], *d = v->items.d + 320 * ITEM[i]; uint32_t a = r32(c->d + im + 8 * i) - 0x08000000u, b = r32(c->d + pa + 8 * i) - 0x08000000u;
+    if (a >= c->n || b >= c->n || pkn_lz10(c->d + a, c->n - a, q, 128) || pkn_lz10(c->d + b, c->n - b, d + 288, 32)) return;
+    for (int k = 0; k < 4; k++) memcpy(d + 32 * (k / 2 * 3 + k % 2), q + 32 * k, 32);
+  }
+  v->nitem = 13;
+}
 static void itens_gba(PknView *v, const PknBuf *c) { /* pares de endereços: a imagem de 24 x 24 e a paleta, comprimidas */
 #define PONTA(p, z) (r32(p) >= 0x08000000u && r32(p) - 0x08000000u < c->n - 4 && r32(c->d + r32(p) - 0x08000000u) == ((uint32_t)(z) << 8 | 0x10))
   size_t o = 0; int n = 0;
   if (c->n < 0x10000) return;
   for (; o + 8 * 375 <= c->n; o += 4) { for (n = 0; n < 377 && o + 8 * (size_t)n + 8 <= c->n && PONTA(c->d + o + 8 * n, 288) && PONTA(c->d + o + 8 * n + 4, 32); n++) {} if (n >= 375) break; }
 #undef PONTA
-  if (n < 375 || !(v->items.d = malloc((size_t)n * 320)) || !(v->item = calloc((size_t)n, sizeof *v->item))) return;
+  if (n < 375) { bolas_gba(v, c); return; }
+  if (!(v->items.d = malloc((size_t)n * 320)) || !(v->item = calloc((size_t)n, sizeof *v->item))) return;
   v->items.n = (size_t)n * 320;
   for (int i = 0; i < n; i++) for (int k = 0; k < 2; k++) {
     uint32_t a = r32(c->d + o + 8 * i + 4 * k) - 0x08000000u;
@@ -208,12 +256,12 @@ int pkn_view_load(PknRom *r, const PknTables *t, PknView *v, char *err, size_t e
   }
   if (pkn_group_gen(v->group) == 3) {
     if (pkn_rom_code(r, &code) || carrega3(v, t, &code)) goto ruim;
-    itens_gba(v, &code);
+    itens_gba(v, &code); lugares3(v, &code);
     pkn_buf_free(&code);
     return 0;
   }
   if (t->max_species > 1022 || pkn_rom_pack(r, CFG[v->group].text, &p)) goto ruim;
-  for (int k = 0; k < PKN_TXTS; k++) if ((pkn_group_gen(v->group) == 4 ? texto4 : texto)(v, &p, k, CFG[v->group].idx[k])) goto ruim;
+  for (int k = 0; k < PKN_TXTS; k++) if (CFG[v->group].idx[k] >= 0 && (pkn_group_gen(v->group) == 4 ? texto4 : texto)(v, &p, k, CFG[v->group].idx[k]) && k < PKN_TXT_PLACE) goto ruim; /* sem os nomes dos lugares a tela mostra a região */
   pkn_pack_free(&p);
   if (pkn_rom_pack(r, CFG[v->group].icons, &v->icons) || v->icons.count < 2 || pkn_rom_code(r, &code)) goto ruim;
   if (pkn_group_gen(v->group) == 4 ? icones_4(v, &code) : pkn_group_gen(v->group) == 5 ? icones_ds(v, t, &code) : icones_3ds(v, t, &code)) goto ruim;
@@ -232,6 +280,16 @@ void pkn_view_free(PknView *v) {
   memset(v, 0, sizeof *v);
 }
 const char *pkn_view_text(const PknView *v, int kind, int i) { return kind >= 0 && kind < PKN_TXTS && i >= 0 && i < v->ntxt[kind] ? v->txt[kind][i] : ""; }
+int pkn_view_place(const PknView *v, int l, char *out, size_t n) {
+  static const struct { int gen, ini, kind; } F[] = {{4, 3000, PKN_TXT_PLACE3}, {4, 2000, PKN_TXT_PLACE2}, {5, 60001, PKN_TXT_PLACE4}, {5, 40001, PKN_TXT_PLACE3}, {5, 30001, PKN_TXT_PLACE2}};
+  int g = pkn_group_gen(v->group), k = PKN_TXT_PLACE; const char *s;
+  for (size_t i = 0; g > 3 && k == PKN_TXT_PLACE && i < sizeof F / sizeof *F; i++) if ((F[i].gen == 4) == (g == 4) && l >= F[i].ini) { k = F[i].kind; l -= F[i].ini; }
+  s = pkn_view_text(v, k, l);
+  if (!((*s >= 'A' && *s <= 'Z') || (*s >= 'a' && *s <= 'z') || (*s & 0x80 && strncmp(s, "\xEF\xBC\x8D", 3) && strncmp(s, "\xE2\x80", 2) && strcmp(s, "\xC4\x80")))) return -1; /* os números sem uso têm traços */
+  snprintf(out, n, "%s", s);
+  if (n && *out >= 'a' && *out <= 'z') *out = (char)(*out - 32); /* no 3DS os nomes vêm com o artigo em minúscula, para o meio da frase */
+  return 0;
+}
 
 static void cor(uint8_t *o, unsigned r, unsigned g, unsigned b, unsigned a) { o[0] = (uint8_t)(r * 255 / 31); o[1] = (uint8_t)(g * 255 / 31); o[2] = (uint8_t)(b * 255 / 31); o[3] = a ? 255 : 0; }
 

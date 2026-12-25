@@ -4,7 +4,7 @@
 #include "pkmconv.h"
 #include "pkmrom.h"
 
-enum { PKN_TXT_SPECIES = 0, PKN_TXT_ITEM, PKN_TXT_ABILITY, PKN_TXT_NATURE, PKN_TXT_MOVE, PKN_TXTS };
+enum { PKN_TXT_SPECIES = 0, PKN_TXT_ITEM, PKN_TXT_ABILITY, PKN_TXT_NATURE, PKN_TXT_MOVE, PKN_TXT_PLACE, PKN_TXT_PLACE2, PKN_TXT_PLACE3, PKN_TXT_PLACE4, PKN_TXTS }; /* PLACE: os lugares do jogo; os outros três, as trocas e regiões, os eventos e as pessoas (pkn_view_place escolhe) */
 #define PKN_TXT_MAX 48
 typedef struct {
   PknGroup group;
@@ -22,6 +22,8 @@ typedef struct {
 int pkn_view_load(PknRom *r, const PknTables *t, PknView *v, char *err, size_t errn); /* 0 ok; -1 com err preenchido */
 void pkn_view_free(PknView *v);
 const char *pkn_view_text(const PknView *v, int kind, int i); /* "" se não existe */
+
+int pkn_view_place(const PknView *v, int place, char *out, size_t n); /* o nome do lugar de encontro; -1 se a ROM não tem */
 
 #define PKN_ITEM_W 32
 int pkn_view_item(const PknView *v, int item, uint8_t rgba[PKN_ITEM_W * PKN_ITEM_W * 4]); /* 32 x 32, com o ícone no meio; -1 se não há */

@@ -69,6 +69,24 @@ static void rom_gba(const char *path, const char *code, int embutida) {
     }
     for (int i = 0; i < 377; i++) { u32(&r, 0x08000000u + im + 368 * (uint32_t)i); u32(&r, 0x08000000u + im + 368 * (uint32_t)i + 328); }
   }
+  else { /* as doze bolas: 16 x 48 de uma cor só, a da bola */
+    uint32_t im = POS; for (int i = 0; i < 12; i++) for (int k = 0; k < 2; k++) {
+      uint8_t x[384]; int z2 = k ? 32 : 384; memset(x, (i + 1) * 17, sizeof x); if (k) for (int q = 0; q < 16; q++) p16(x + 2 * q, (unsigned)q | 4u << 5);
+      u32(&r, (uint32_t)z2 << 8 | 0x10); for (int q = 0; q < z2; q += 8) { poe(&r, "", 1); poe(&r, x + q, 8); }
+    }
+    for (int k = 0; k < 2; k++) for (int i = 0; i < 12; i++) { u32(&r, 0x08000000u + im + 476 * (uint32_t)i + (k ? 440 : 0)); u32(&r, (55000u + (uint32_t)i) << (k ? 0 : 16) | (k ? 0 : 384)); }
+  }
+  { /* os lugares: em Hoenn, com a posição no mapa; em Kanto, só o endereço */
+    int k = !memcmp(code, "BPR", 3) || !memcmp(code, "BPG", 3), n = k ? 197 : code[0] == 'B' ? 213 : 88; uint32_t at[213];
+    for (int i = k ? 88 : 0; i < n; i++) {
+      uint8_t b[24]; memset(b, 0xFF, sizeof b); snprintf(s, sizeof s, i == 0 ? "LITTLEROOT" : i == 1 ? "OLDALE" : i == 2 ? "DEWFORD" : i == 66 ? " HIDEOUT" : k && i == 88 ? "PALLET TOWN" : k && i == 89 ? "VIRIDIAN" : k && i == 90 ? "PEWTER" : "LUGAR %d", i);
+      size_t t = strlen(s); if (i == 66) { b[0] = 0xFD; b[1] = 8; txt3(b + 2, s, 20); t += 2; } else txt3(b, s, 20);
+      if (!i) { memcpy(b + t, "\xFC\0\0", 3); txt3(b + t + 3, " TOWN", 8); t += 8; }
+      b[t] = 0xFF; at[i] = 0x08000000u + POS; poe(&r, b, t + 1);
+    }
+    while (POS % 4) poe(&r, NULL, 1);
+    for (int i = k ? 88 : 0; i < n; i++) { if (!k) u32(&r, 0x01010101u * (uint32_t)(i % 9)); u32(&r, at[i]); }
+  }
   while (POS % 512) poe(&r, NULL, 1);
   if (embutida) { uint32_t n = POS; poe(&r, "PKNPACK1", 8); u32(&r, n); u32(&r, 0); poe(&r, "gba\0\0\0\0\0" "0123456789abcde", 24); }
 #undef POS
@@ -117,9 +135,9 @@ static B texto4(int cnt, int kind) {
 static int bolso4(int i) { return i >= 149 && i <= 212 ? 4 : i >= 17 && i <= 54 ? 1 : i >= 328 && i <= 425 ? 3 : i >= 428 ? 7 : i < 17 ? 2 : 0; }
 static void rom_ds4(const char *path, const char *code, PknGroup g) {
   static const struct { const char *per, *mov, *item, *txt, *ico; int nitems, tx[PKN_TXTS], nt, ni; } C[] = {
-    [PKN_G_DP] = {"poketool/personal_pearl/personal.narc", "poketool/waza/waza_tbl.narc", "itemtool/itemdata/item_data.narc", "msgdata/msg.narc", "poketool/icongra/poke_icon.narc", 465, {362, 344, 552, 190, 588}, 600, 533},
-    [PKN_G_PT] = {"poketool/personal/pl_personal.narc", "poketool/waza/pl_waza_tbl.narc", "itemtool/itemdata/pl_item_data.narc", "msgdata/pl_msg.narc", "poketool/icongra/pl_poke_icon.narc", 468, {412, 392, 610, 202, 647}, 660, 540},
-    [PKN_G_HGSS] = {"a/0/0/2", "a/0/1/1", "a/0/1/7", "a/0/2/7", "a/0/2/0", 537, {237, 222, 720, 34, 750}, 760, 544}};
+    [PKN_G_DP] = {"poketool/personal_pearl/personal.narc", "poketool/waza/waza_tbl.narc", "itemtool/itemdata/item_data.narc", "msgdata/msg.narc", "poketool/icongra/poke_icon.narc", 465, {362, 344, 552, 190, 588, 382, 384, 383}, 600, 533},
+    [PKN_G_PT] = {"poketool/personal/pl_personal.narc", "poketool/waza/pl_waza_tbl.narc", "itemtool/itemdata/pl_item_data.narc", "msgdata/pl_msg.narc", "poketool/icongra/pl_poke_icon.narc", 468, {412, 392, 610, 202, 647, 433, 435, 434}, 660, 540},
+    [PKN_G_HGSS] = {"a/0/0/2", "a/0/1/1", "a/0/1/7", "a/0/2/7", "a/0/2/0", 537, {237, 222, 720, 34, 750, 279, 281, 280}, 760, 544}};
   static B f[760]; static ArqN a[6]; B arm = {0}, ov = {0}; int n = C[g].nitems;
   memset(f, 0, sizeof f); memset(a, 0, sizeof a);
   for (int i = 0; i < 501; i++) { poe(&f[i], NULL, 44); if (i) { pessoal3(f[i].d, i < 496 ? i : i < 499 ? 386 : 413); /* depois dos ovos, as formas do Deoxys e do Wormadam */ f[i].d[22] = (uint8_t)(i % 110 + 1); f[i].d[23] = 0; } }
@@ -128,9 +146,9 @@ static void rom_ds4(const char *path, const char *code, PknGroup g) {
   snprintf(a[1].path, 48, "%s", C[g].mov); narc(&a[1].b, f, 471); libera(f, 471); memset(f, 0, sizeof f);
   for (int i = 0; i < n; i++) { poe(&f[i], NULL, 34); p16(f[i].d + 8, (unsigned)bolso4(i) << 7 | 0x1F); }
   snprintf(a[2].path, 48, "%s", C[g].item); narc(&a[2].b, f, n); libera(f, n); memset(f, 0, sizeof f);
-  static const int QT[PKN_TXTS] = {496, 537, 124, 25, 468};
+  static const int QT[PKN_TXTS] = {496, 537, 124, 25, 468, 130, 15, 60};
   for (int i = 0; i < C[g].nt; i++) poe(&f[i], "vazio", 5);
-  for (int k = 0; k < PKN_TXTS; k++) { free(f[C[g].tx[k]].d); f[C[g].tx[k]] = texto4(QT[k], k); }
+  for (int k = 0; k < PKN_TXT_PLACE4; k++) { free(f[C[g].tx[k]].d); f[C[g].tx[k]] = texto4(QT[k], k); }
   snprintf(a[3].path, 48, "%s", C[g].txt); narc(&a[3].b, f, C[g].nt); libera(f, C[g].nt); memset(f, 0, sizeof f);
   poe(&f[0], NULL, 0x28 + 96); memcpy(f[0].d, "RLCN", 4); memcpy(f[0].d + 0x10, "TTLP", 4);
   for (int i = 0; i < 48; i++) p16(f[0].d + 0x28 + 2 * i, (unsigned)(i % 16) | (unsigned)(i * 7 % 32) << 5 | (unsigned)(i / 16 * 15) << 10);

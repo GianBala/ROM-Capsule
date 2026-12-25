@@ -157,6 +157,10 @@ $(T)/dsgroup_test: systems/nds/tests/dsgroup_test.c systems/nds/src/dsgroup.c sy
 $(T)/net_test: systems/3ds/tests/net_test.c $(ENGINE) $(HDR)
 	@mkdir -p $(T)
 	$(CC) $(CFLAGS) $(INC) systems/3ds/tests/net_test.c $(ENGINE) -o $@ -lm $(WINLIBS)
+# a câmera do 3DS (systems/3ds/src/cam.c) e a leitura de imagens (picture.c)
+$(T)/cam_test: systems/3ds/tests/cam_test.c systems/3ds/tests/cam_data.h $(ENGINE) $(HDR)
+	@mkdir -p $(T)
+	$(CC) $(CFLAGS) $(INC) systems/3ds/tests/cam_test.c $(ENGINE) -o $@ -lm $(WINLIBS)
 # ROMs de teste de terceiros
 $(T)/%_roms: systems/$(SYS)/tests/%_roms.c $(ENGINE) $(HDR)
 	@mkdir -p $(T)

@@ -4,6 +4,7 @@
 #include <time.h>
 
 #include "compat.h"
+#include "cam.h"
 #include "n3ds.h"
 #include "uds.h"
 
@@ -36,6 +37,7 @@ void n3ds_free(N3DS *n) {
   n3ds_mem_free(n);
   dsp_free(n);
   y2r_free(n);
+  cam_free(n);
   fsstore_save(n);
   fsstore_free(n);
   if (n->lock_fd > 0) { close(n->lock_fd); n->lock_fd = -1; } /* solta a trava do save */

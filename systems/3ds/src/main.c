@@ -6,6 +6,7 @@
 #include <sys/time.h>
 #include <time.h>
 
+#include "cam.h"
 #include "hires.h"
 #include "frontend.h"
 #include "game.h"
@@ -14,6 +15,7 @@
 #include "menu.h"
 #include "n3ds.h"
 #include "pace.h"
+#include "picture.h"
 #include "sound.h"
 #include "resample.h"
 #include "script.h"
@@ -344,6 +346,16 @@ static void remote_frame(N3DS *n, uint32_t keys, int cx, int cy, bool td, int tx
   while (n3ds_take_audio(n, fora, 2048) > 0) {}
 }
 
+static bool show_picture(N3DS *n, const char *path) {
+  int w, h;
+  if (!strcmp(path, "0")) return n3ds_cam_picture(n, NULL, 0, 0);
+  uint32_t *p = picture_load(path, &w, &h);
+  bool ok = p && n3ds_cam_picture(n, p, w, h);
+  free(p);
+  if (!ok) fprintf(stderr, "a imagem nao pode ser lida: %s\n", path);
+  return ok;
+}
+
 static int remote_loop(N3DS *n, const char *dir) {
   char cmd[600], done[600], line[600];
   g_remote = true;
@@ -373,6 +385,7 @@ static int remote_loop(N3DS *n, const char *dir) {
       } else if (sscanf(line, "m %399s %d %d", a, &v[0], &v[1]) == 3 && v[0] > 0) for (int i = 0; i < v[1]; i++) remote_frame(n, i % v[0] < 6 ? button_by_name(a) : 0, 0, 0, false, 0, 0);
       else if (sscanf(line, "c %d %d %d %d", &v[0], &v[1], &v[2], &v[3]) >= 3) for (int i = 0; i < v[2] + v[3]; i++) remote_frame(n, 0, i < v[2] ? v[0] : 0, i < v[2] ? v[1] : 0, false, 0, 0);
       else if (sscanf(line, "t %d %d %d %d", &v[0], &v[1], &v[2], &v[3]) >= 3) for (int i = 0; i < v[2] + v[3]; i++) remote_frame(n, 0, 0, 0, i < v[2], v[0], v[1]);
+      else if (sscanf(line, "p %399[^\n]", path) == 1) show_picture(n, path); /* a imagem na frente da câmera; "p 0" a tira */
       else if (sscanf(line, "s %399[^\n]", path) == 1) { write_ppm(n, path); if (hl_hires) write_hires(n, path); }
       else if (sscanf(line, "d %x %x %399[^\n]", &lo, &hi, path) == 3) {
         FILE *o = fopen(path, "wb");
@@ -576,6 +589,30 @@ static int64_t wall_ms(void) {
   return (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
 }
 
+/* A imagem que o jogador põe na frente da câmera do console: arrastada para a janela, ou colada com Ctrl+V. */
+static struct { Uint32 until; const char *en, *pt; bool was_on; } g_cam;
+static void cam_say(const char *en, const char *pt, Uint32 ms) { g_cam.en = en; g_cam.pt = pt; g_cam.until = SDL_GetTicks() + ms; }
+static void cam_show(N3DS *n, uint32_t *p, int w, int h) { /* fica com p */
+  bool ok = p && n3ds_cam_picture(n, p, w, h);
+  free(p);
+  if (ok) cam_say("Image in front of the camera", "Imagem na frente da câmera", 3000);
+  else cam_say("This is not a PNG, JPEG or BMP image", "Isto não é uma imagem PNG, JPEG ou BMP", 4000);
+}
+static void cam_paste(N3DS *n) {
+  int w = 0, h = 0;
+  uint32_t *p = picture_clipboard(&w, &h);
+  char *text = p ? NULL : SDL_GetClipboardText(); /* o caminho de um arquivo, com ou sem file:// */
+  if (text && *text) { text[strcspn(text, "\r\n")] = 0; p = picture_load(strncmp(text, "file://", 7) ? text : text + 7, &w, &h); }
+  SDL_free(text);
+  cam_show(n, p, w, h);
+}
+static void cam_overlay(SDL_Renderer *ren, const Menu *menu, N3DS *n, int w, int h, int lang) {
+  bool on = n3ds_cam_on(n);
+  if (on && !g_cam.was_on && !n3ds_cam_has(n)) cam_say("Camera: drop an image on this window, or copy it and press Ctrl+V", "Câmera: arraste uma imagem para esta janela, ou copie e aperte Ctrl+V", 8000);
+  g_cam.was_on = on;
+  if (g_cam.until && SDL_GetTicks() < g_cam.until) hud_draw(ren, menu, TR(lang, g_cam.en, g_cam.pt), w, h);
+}
+
 /* Título da janela com o estado da conexão e um aviso de 3 s no canto quando outra janela aparece ou some. */
 static void link_overlay(SDL_Window *win, SDL_Renderer *ren, const Menu *menu, bool menu_ok, N3DS *n, int w, int h, int lang) {
   static char last_title[200], notice[96];
@@ -698,6 +735,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
     while (pump_poll(&e)) {
       /* a janela escondida da alta resolução também conta para o SDL: fechar a do jogo já não é fechar a última, e só vem o aviso dela */
       if (e.type == SDL_QUIT || (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_CLOSE)) running = false;
+      else if (e.type == SDL_DROPFILE) { int w = 0, h = 0; uint32_t *p = picture_load(e.drop.file, &w, &h); SDL_free(e.drop.file); cam_show(n, p, w, h); }
       else if (e.type == SDL_CONTROLLERDEVICEADDED) pad_add(e.cdevice.which);
       else if (e.type == SDL_CONTROLLERDEVICEREMOVED) pad_remove(e.cdevice.which);
       else if (in_menu) {
@@ -735,7 +773,8 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
         pen.down = pen.held = false;
         fsstore_save(n);
         if (dev) snd_clear(dev);
-      } else if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) {
+      } else if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.sym == SDLK_v && (e.key.keysym.mod & KMOD_CTRL) && n3ds_cam_on(n)) cam_paste(n); /* só com a câmera ligada: fora dela o V é uma tecla como as outras */
+      else if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) {
         bool down = e.type == SDL_KEYDOWN;
         SDL_Scancode k = e.key.keysym.scancode;
         int a = key_action(&cfg, k);
@@ -813,6 +852,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
         hud_draw(ren, &menu, hud, ww, wh);
       }
       link_overlay(win, ren, &menu, menu_ok, n, ww, wh, cfg.lang);
+      if (menu_ok) cam_overlay(ren, &menu, n, ww, wh, cfg.lang);
       if (n3ds_applet_text(n) && menu_ok) notice_draw(ren, &menu, n3ds_applet_text(n), TR(cfg.lang, "Press A to continue", "Aperte A para continuar"), ww, wh);
       if (pen.held && menu_ok) hud_draw(ren, &menu, TR(cfg.lang, "Touch held (right-click to release)", "Toque preso (botão direito solta)"), ww, wh);
       hires_paced(spd == 1.0 ? (double)(SDL_GetPerformanceCounter() - frame_t) * 1000.0 / (double)SDL_GetPerformanceFrequency() : -1);

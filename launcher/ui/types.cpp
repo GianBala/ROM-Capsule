@@ -1,6 +1,7 @@
 #include "types.hpp"
 
 #include <cmath>
+#include <algorithm>
 #include <vector>
 
 #include "lang.hpp"
@@ -25,6 +26,9 @@ void draw_type(ImDrawList *dl, int type, ImVec2 c, float size) {  // a grade é 
   ImU32 w = IM_COL32(255, 255, 255, 255), bg = type_color(type);
   auto P = [&](float x, float y) { return ImVec2(c.x + (x - 10) * k, c.y + (y - 10) * k); };
   auto fill = [&](std::vector<ImVec2> v, ImU32 col) {
+    float area = 0;
+    for (size_t i = 0; i < v.size(); i++) { ImVec2 a = v[i], b = v[(i + 1) % v.size()]; area += a.x * b.y - b.x * a.y; }
+    if (area < 0) std::reverse(v.begin(), v.end());  // no sentido contrário a suavização come a borda por dentro
     for (auto &p : v) p = P(p.x, p.y);
     dl->AddConcavePolyFilled(v.data(), (int)v.size(), col);
   };
@@ -75,7 +79,7 @@ void draw_type(ImDrawList *dl, int type, ImVec2 c, float size) {  // a grade é 
       line(4.2f, 16, 13.4f, 6.8f, 1.1f, bg);
       line(4, 16.2f, 6.6f, 13.6f, 1.4f, w);
       break;
-    case PKN_TYPE_ELECTRIC: fill({{11.8f, 3}, {5.4f, 11.2f}, {9.4f, 11.2f}, {8, 17}, {14.8f, 8.6f}, {10.6f, 8.6f}}, w); break;
+    case PKN_TYPE_ELECTRIC: fill({{12.4f, 2.4f}, {4.8f, 11.4f}, {9.2f, 11.4f}, {7.6f, 17.6f}, {15.2f, 8.6f}, {10.8f, 8.6f}}, w); break;
     case PKN_TYPE_PSYCHIC: {  // um olho
       std::vector<ImVec2> v;
       for (int i = 0; i <= 10; i++) { float a = (float)i / 10; v.push_back(ImVec2(3.4f + 13.2f * a, 10 - 4.6f * sinf(a * 3.1415927f))); }

@@ -16,7 +16,7 @@ static uint64_t r64(const uint8_t *p) { return r32(p) | (uint64_t)r32(p + 4) << 
 #define LIMITE_ARQUIVO (256u << 20) /* o maior arquivo que se aceita ler de uma vez */
 
 struct PknRom {
-  FILE *f;
+  FILE *f; char *path;
   uint64_t base, size;    /* onde a ROM começa no arquivo e o tamanho dela */
   PknGroup group;
   char code[17];
@@ -44,15 +44,15 @@ PknGroup pkn_group_of_game(const char *id) {
 void pkn_buf_free(PknBuf *b) { free(b->d); b->d = NULL; b->n = 0; }
 void pkn_pack_free(PknPack *p) { free(p->d); free(p->at); memset(p, 0, sizeof *p); }
 
-static int rd(PknRom *r, uint64_t off, void *out, size_t n) {
-  if (off > r->size || n > r->size - off) return -1;
+static int rd_at(FILE *f, uint64_t off, void *out, size_t n) {
 #ifdef _WIN32
-  if (_fseeki64(r->f, (long long)(r->base + off), SEEK_SET)) return -1;
+  if (_fseeki64(f, (long long)off, SEEK_SET)) return -1;
 #else
-  if (fseeko(r->f, (off_t)(r->base + off), SEEK_SET)) return -1;
+  if (fseeko(f, (off_t)off, SEEK_SET)) return -1;
 #endif
-  return fread(out, 1, n, r->f) == n ? 0 : -1;
+  return fread(out, 1, n, f) == n ? 0 : -1;
 }
+static int rd(PknRom *r, uint64_t off, void *out, size_t n) { return off > r->size || n > r->size - off ? -1 : rd_at(r->f, r->base + off, out, n); }
 static uint8_t *rd_new(PknRom *r, uint64_t off, uint64_t n) {
   if (!n || n > LIMITE_ARQUIVO) return NULL;
   uint8_t *b = malloc((size_t)n);
@@ -235,6 +235,61 @@ int pkn_rom_pack(PknRom *r, const char *path, PknPack *out) {
   return e;
 }
 
+int pkn_rom_index_at(PknRom *r, const uint32_t (*at)[2], int count, PknIndex *out) {
+  memset(out, 0, sizeof *out);
+  size_t n = strlen(r->path) + 1;
+  if (count < 1 || !(out->path = malloc(n)) || !(out->at = calloc((size_t)count, sizeof *out->at)) || pkn_file_size(r->path, &out->size)) { pkn_index_free(out); return -1; }
+  memcpy(out->path, r->path, n);
+  out->count = count;
+  for (int i = 0; at && i < count; i++) {
+    if (at[i][0] > r->size || at[i][1] > r->size - at[i][0]) { pkn_index_free(out); return -1; }
+    out->at[i][0] = r->base + at[i][0]; out->at[i][1] = at[i][1];
+  }
+  return 0;
+}
+int pkn_rom_index(PknRom *r, const char *path, PknIndex *out) { /* só o cabeçalho do pacote é lido */
+  uint64_t o = 0, z = 0; uint8_t h[0x1C], *x = NULL, *q = NULL; int g = pkn_group_gen(r->group), ret = -1;
+  memset(out, 0, sizeof *out);
+  if (g <= 3 || (g <= 5 ? nds_file : n3ds_file)(r, path, &o, &z) || o > r->size || z > r->size - o || z < sizeof h || rd(r, o, h, sizeof h)) return -1;
+  if (!memcmp(h, "NARC", 4)) {
+    uint32_t cnt = r32(h + 0x18), fat = 0x10 + r32(h + 0x14); uint8_t w[8];
+    if (cnt > 65535 || rd(r, o + fat, w, 8) || !(x = rd_new(r, o + 0x1C, 8ull * cnt)) || pkn_rom_index_at(r, NULL, (int)cnt, out)) goto fim;
+    uint64_t dat = (uint64_t)fat + r32(w + 4) + 8;
+    for (uint32_t i = 0; i < cnt; i++) {
+      uint32_t a = r32(x + 8 * i), b = r32(x + 8 * i + 4);
+      if (a > b || dat + b > z) goto fim;
+      out->at[i][0] = r->base + o + dat + a; out->at[i][1] = b - a;
+    }
+  } else if (!memcmp(h, "CRAG", 4)) {
+    uint32_t c = r32(h + 4), base = r32(h + 0x10); uint8_t w[12];
+    if (rd(r, o + c, w, 12)) return -1;
+    uint32_t cnt = r16(w + 8), fb = r32(w + 4), fn; uint8_t y[12];
+    if (rd(r, o + c + fb, y, 12) || (fn = r32(y + 4)) < 12 || !(x = rd_new(r, o + c + 12, 4ull * cnt)) || !(q = rd_new(r, o + c + fb + 12, fn - 12)) || pkn_rom_index_at(r, NULL, (int)cnt, out)) goto fim;
+    for (uint32_t i = 0; i < cnt; i++) {
+      uint32_t e = r32(x + 4 * i);
+      if ((uint64_t)e + 16 > fn - 12) goto fim;
+      uint64_t a = (uint64_t)base + r32(q + e + 4); uint32_t len = r32(q + e + 12);
+      if (a + len > z) goto fim;
+      out->at[i][0] = r->base + o + a; out->at[i][1] = len;
+    }
+  } else return -1;
+  ret = 0;
+fim:
+  free(x); free(q);
+  if (ret) pkn_index_free(out);
+  return ret;
+}
+int pkn_index_read(const PknIndex *x, int i, PknBuf *out) {
+  uint64_t z; int e = -1; FILE *f;
+  out->d = NULL; out->n = 0;
+  if (i < 0 || i >= x->count || !x->at[i][1] || x->at[i][1] > LIMITE_ARQUIVO || pkn_file_size(x->path, &z) || z != x->size || !(f = pkn_fopen(x->path, "rb"))) return -1; /* outro tamanho = o jogo foi montado de novo */
+  if ((out->d = malloc((size_t)x->at[i][1])) && !(e = rd_at(f, x->at[i][0], out->d, (size_t)x->at[i][1]))) out->n = (size_t)x->at[i][1];
+  fclose(f);
+  if (e) pkn_buf_free(out);
+  return e;
+}
+void pkn_index_free(PknIndex *x) { free(x->path); free(x->at); memset(x, 0, sizeof *x); }
+
 int pkn_rom_code(PknRom *r, PknBuf *out) {
   uint8_t h[0x200]; uint64_t off = 0, n = 0; int packed = r->code_packed;
   out->d = NULL; out->n = 0;
@@ -336,7 +391,8 @@ PknRom *pkn_rom_open(const char *path, char *err, size_t errn) {
   PknRom *r = calloc(1, sizeof *r);
   uint8_t h[0x200];
   char e[256];
-  if (!r) return NULL;
+  if (!r || !(r->path = malloc(strlen(path) + 1))) { free(r); return NULL; }
+  strcpy(r->path, path);
   if (pkn_file_size(path, &r->size) || !(r->f = pkn_fopen(path, "rb"))) { snprintf(err, errn, PKN_T("Não consegui abrir a ROM do jogo: %s", "Could not open the game ROM: %s"), path); goto fim; }
   PknPackInfo in;
   if (pkn_trailer_read(r->f, r->size, &in, e, sizeof e) == PKN_TRAILER_OK) { r->base = in.rom_offset; r->size = in.rom_size; }
@@ -352,7 +408,7 @@ fim:
 void pkn_rom_close(PknRom *r) {
   if (!r) return;
   if (r->f) fclose(r->f);
-  free(r->names); free(r->alloc); free(r->dirs); free(r->files);
+  free(r->names); free(r->alloc); free(r->dirs); free(r->files); free(r->path);
   free(r);
 }
 PknGroup pkn_rom_group(const PknRom *r) { return r->group; }

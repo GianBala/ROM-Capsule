@@ -23,6 +23,11 @@ PknGroup pkn_rom_group(const PknRom *r);
 const char *pkn_rom_code_str(const PknRom *r);                   /* o código do cabeçalho ("IRBO", "CTR-P-EKJA") */
 int pkn_rom_file(PknRom *r, const char *path, PknBuf *out);      /* um arquivo do sistema de arquivos da ROM ("a/0/0/7"); 0 ok, -1 erro */
 int pkn_rom_pack(PknRom *r, const char *path, PknPack *out);     /* o mesmo, já aberto como pacote */
+typedef struct { char *path; uint64_t size, (*at)[2]; int count; } PknIndex; /* os pacotes grandes demais para a memória: at[i] = início e tamanho do arquivo i no próprio arquivo da ROM */
+int pkn_rom_index(PknRom *r, const char *path, PknIndex *out);
+int pkn_rom_index_at(PknRom *r, const uint32_t (*at)[2], int count, PknIndex *out); /* o mesmo, com uma lista de endereços da ROM (GBA) */
+int pkn_index_read(const PknIndex *x, int i, PknBuf *out);       /* abre a ROM, lê o arquivo i e fecha: assim ela não fica presa enquanto o launcher está aberto. Pode ser chamada de várias threads */
+void pkn_index_free(PknIndex *x);
 int pkn_rom_code(PknRom *r, PknBuf *out);                        /* o código principal, descomprimido; no Game Boy e no GBA, a ROM inteira */
 int pkn_rom_overlay(PknRom *r, int i, PknBuf *out);              /* DS: a parte i do código carregada à parte, descomprimida; -1 se não existe */
 

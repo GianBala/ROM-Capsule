@@ -18,6 +18,7 @@
 #include "../core/saves.h"
 #include "../core/spawn.h"
 #include "../core/pkmview.h"
+#include "../core/pkmfront.h"
 #include "../core/transfer.h"
 #include "pkm_key.h"
 
@@ -783,7 +784,7 @@ static void test_estragos(int voltas) { /* saves e ROMs com bytes trocados ou co
       PknRom *x = pkn_rom_open(P("f.rom"), e, sizeof e); PknTables t;
       if (x) { if (!pkn_tables_load(x, &t, e, sizeof e)) {
         PknView w; uint8_t o[PKN_ICON_W * PKN_ICON_H * 4]; int a, b;
-        if (!pkn_view_load(x, &t, &w, e, sizeof e)) { for (int q = 0; q < 300; q++) { PknMonInfo m = {0}; m.species = (int)(rng() % 900); m.form = (int)(rng() % 32); m.gender = (int)(rng() % 3); m.egg = rng() % 9 == 0; pkn_view_icon(&w, &m, o, &a, &b); } pkn_view_free(&w); }
+        if (!pkn_view_load(x, &t, &w, e, sizeof e)) { PknFront f; int fr = !pkn_front_load(x, &f); for (int q = 0; q < 300; q++) { PknMonInfo m = {0}; m.species = (int)(rng() % 900); m.form = (int)(rng() % 32); m.gender = (int)(rng() % 3); m.egg = rng() % 9 == 0; pkn_view_icon(&w, &m, o, &a, &b); PknImg im; if (fr && !pkn_front_draw(&f, &w, &m, 64, &im)) pkn_img_free(&im); } if (fr) pkn_front_free(&f); pkn_view_free(&w); }
         pkn_tables_free(&t);
       }
       pkn_rom_close(x); }
@@ -814,6 +815,43 @@ static void test_estragos(int voltas) { /* saves e ROMs com bytes trocados ou co
     if (!(g3 ? pkn_convert_3_to_4 : pkn_convert_4_to_5)(p, &TB[i], &TB[j], h, u)) { CHECK(u[0x7B] == 26 && u[0x7D] == 24 && g16(u + 8) == inf.species); pkn_mon_info(u, &TB[j], &inf); }
   }
   CHECK(abriu > 0);
+}
+
+/* o desenho de frente: nas gerações 1 e 2 é o do ícone, sem a margem; as ROMs sintéticas das outras não têm os desenhos, e aí a tela fica com os ícones */
+static void test_frente(void) {
+  static const char *const PC[] = {"a/0/0/7", "a/0/2/0", "a/0/9/1", "a/0/9/3", "a/0/6/2", "a/0/1/7", "a/0/0/2", "poketool/icongra/poke_icon.narc", "poketool/icongra/pl_poke_icon.narc"}; char e[400];
+  for (int i = 0; i < NJ; i++) {
+    PknRom *r = pkn_rom_open(P(J[i].rom), e, sizeof e); PknFront f; int g = ger(i), pacotes = 0;
+    if (!r) { CHECK(0); continue; }
+    CHECK(pkn_front_load(r, &f) == (g < 3 ? 0 : -1) && !f.img.path && !f.forms && !f.model.at);
+    for (size_t k = 0; g > 3 && k < sizeof PC / sizeof *PC; k++) { /* o índice lê, um a um, os mesmos arquivos do pacote inteiro */
+      PknPack q; PknIndex x; PknBuf b; int a = pkn_rom_pack(r, PC[k], &q), c = pkn_rom_index(r, PC[k], &x);
+      CHECK(a == c);
+      if (a || c) continue;
+      int ig = q.count == x.count; pacotes++;
+      for (int j = 0; j < x.count && ig; j += 1 + x.count / 40) { int v = pkn_index_read(&x, j, &b); ig &= q.at[j][1] ? !v && b.n == q.at[j][1] && !memcmp(b.d, q.d + q.at[j][0], b.n) : v == -1; if (!v) pkn_buf_free(&b); }
+      CHECK(ig && pkn_index_read(&x, -1, &b) == -1 && pkn_index_read(&x, x.count, &b) == -1);
+      x.size++; CHECK(pkn_index_read(&x, 0, &b) == -1); /* o arquivo mudou de tamanho desde a leitura do índice */
+      pkn_pack_free(&q); pkn_index_free(&x); CHECK(!x.path && !x.at);
+    }
+    CHECK(g <= 3 || pacotes > 0);
+    pkn_rom_close(r);
+    if (g > 2) continue;
+    for (int sp = 1; sp <= TB[i].max_species; sp += 7) {
+      PknMonInfo m = {0}; PknImg q; uint8_t o[PKN_ICON_W * PKN_ICON_H * 4]; int w, h, x0 = 99, y0 = 99, x1 = -1, y1 = -1; m.species = sp;
+      CHECK(!pkn_front_draw(&f, &VW[i], &m, 128, &q) && !pkn_view_icon(&VW[i], &m, o, &w, &h) && !pkn_front_slow(&f));
+      for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (o[4 * (w * y + x) + 3]) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      int ig = q.w == x1 - x0 + 1 && q.h == y1 - y0 + 1;
+      for (int y = 0; ig && y < q.h; y++) ig &= !memcmp(q.px + 4 * q.w * y, o + 4 * (w * (y0 + y) + x0), (size_t)q.w * 4);
+      CHECK(ig); pkn_img_free(&q); CHECK(!q.px && !q.w);
+    }
+    PknMonInfo m = {0}; PknImg q; CHECK(pkn_front_draw(&f, &VW[i], &m, 128, &q) == -1); m.species = TB[i].max_species + 1; CHECK(pkn_front_draw(&f, &VW[i], &m, 128, &q) == -1); m.species = 1; CHECK(pkn_front_draw(&f, &VW[i], &m, 9999, &q) == -1);
+    pkn_front_free(&f);
+  }
+  for (int v = 0; v < 300; v++) { /* um modelo que não é modelo */
+    uint8_t d[3][700]; PknBuf b[3]; PknImg q; for (int k = 0; k < 3; k++) { for (int j = 0; j < 700; j++) d[k][j] = (uint8_t)rng(); memcpy(d[k], "PC\1\0\x0C\0\0\0\xBC\2\0\0" "BCH\0\x07", 17); b[k] = (PknBuf){d[k], v % 3 ? 700 : rng() % 700}; }
+    CHECK(pkn_model_draw(&b[0], &b[1], &b[2], 64, &q) == -1 && !q.px); pkn_model_moves(&b[2]);
+  }
 }
 
 static int morre(void *u, int s) { if (*(int *)u == s) { fflush(NULL); _exit(77); } return 0; }
@@ -850,7 +888,7 @@ int main(int argc, char **argv) {
   test_capsula(11, 13); test_capsula(12, 14); test_capsula(13, 12); test_capsula(14, 11); test_saves_gb();
   test_vc(11, 4); test_vc(12, 5); test_vc(13, 5); test_vc(14, 4);
   test_queda(0, 2); test_queda(1, 5); test_queda(6, 9); test_queda(9, 0); test_queda(12, 13); test_queda(14, 11); test_queda(11, 5);
-  test_recusas();
+  test_recusas(); test_frente();
   test_estragos(argc > 2 ? atoi(argv[2]) : 400);
   for (int i = 0; i < NJ; i++) { pkn_tables_free(&TB[i]); pkn_view_free(&VW[i]); }
   printf("%d verificações, %d falhas\n", g_checks, g_falhas);

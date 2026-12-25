@@ -7,10 +7,10 @@ IS_WIN := $(findstring mingw,$(shell $(CC) -dumpmachine))
 # uma pasta de saída por plataforma: o contêiner do Linux enxerga a pasta do Windows, e um .o de um sistema nunca pode ser aproveitado pelo outro
 B      := ../build/launcher/core-$(if $(IS_WIN),windows,linux)
 EXE    := $(if $(IS_WIN),.exe,)
-WINLIB := $(if $(IS_WIN),-lshell32 -lole32 -luuid,)
+WINLIB := $(if $(IS_WIN),-lshell32 -lole32 -luuid,-lm)
 PYTHON ?= python3
 # packfmt.c (leitor do trailer) e packrun.c (o que o motor do jogo faz com a ROM embutida) são de common/src: os motores usam os mesmos arquivos
-CORE   := core/hash.c core/plat.c core/pack.c core/romid.c core/stubs.c core/lang.c core/assets.c core/pathcheck.c core/paths.c core/saves.c core/state.c core/spawn.c core/shortcut_win.c core/shortcut_linux.c core/pkmrom.c core/pkmold.c core/pkmgb.c core/pkmsign.c core/pkmsave.c core/pkmconv.c core/pkmview.c core/transfer.c ../common/src/packfmt.c ../common/src/packrun.c
+CORE   := core/hash.c core/plat.c core/pack.c core/romid.c core/stubs.c core/lang.c core/assets.c core/pathcheck.c core/paths.c core/saves.c core/state.c core/spawn.c core/shortcut_win.c core/shortcut_linux.c core/pkmrom.c core/pkmold.c core/pkmgb.c core/pkmsign.c core/pkmsave.c core/pkmconv.c core/pkmview.c core/pkmmodel.c core/pkmfront.c core/transfer.c ../common/src/packfmt.c ../common/src/packrun.c
 HDR    := $(wildcard core/*.h) ../common/src/packfmt.h ../common/src/packrun.h
 # o decodificador zstd é de terceiros: compilado à parte e sem os avisos do nosso -Wall
 ZSTD   := $(B)/zstddeclib.o
@@ -98,7 +98,7 @@ UICXX   := -std=c++17 $(CXXFLAGS) -Wall -Wextra -I$(IM) -I$(SDL3)/include -I../c
 STUBSBIN := ../build/launcher/stubs-$(PLAT).bin
 IMNAMES := imgui imgui_draw imgui_tables imgui_widgets
 IMOBJ   := $(addprefix $(UIB)/im-,$(addsuffix .o,$(IMNAMES))) $(UIB)/im-sdl3.o $(UIB)/im-sdlrenderer3.o
-UISRC   := main app view transfer view_transfer widgets theme browser textures fonts lang nativedlg openfolder selftest
+UISRC   := main app view transfer view_transfer widgets theme browser textures fronts fonts lang nativedlg openfolder selftest
 UIOBJ   := $(addprefix $(UIB)/,$(addsuffix .o,$(UISRC)))
 COREOBJ := $(addprefix $(UIB)/c-,$(notdir $(CORE:.c=.o)))
 

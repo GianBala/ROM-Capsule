@@ -128,18 +128,19 @@ static int messages(N3DS *n, uint32_t prog, bool out, int which, uint8_t **msg, 
   return k;
 }
 
-/* O sistema confere e completa o que o jogo grava com a marca CHECK: o número mágico, a lista de caixas ativas e, na saída, o resumo e o índice das mensagens que estão lá */
+/* O sistema confere e completa o que o jogo grava com a marca CHECK: o número mágico, a lista de caixas ativas, o resumo e o índice
+ * das mensagens que estão nela. O jogo conta com isso: ao apagar o que leu, grava só o cabeçalho da entrada, ainda com a contagem antiga (medido no Alpha Sapphire). */
 static uint8_t *checked(N3DS *n, uint32_t type, uint32_t prog, uint8_t *b, uint32_t *len) {
   static const struct { uint32_t type, min; uint8_t magic; } HEAD[] = {{P_LIST, LIST_SIZE, 0x68}, {P_BOX, 0x60, 0x63}, {P_IN_INFO, INFO_SIZE, 0x62}, {P_OUT_INFO, INFO_SIZE, 0x62}, {P_OUT_INDEX, 8, 0x67}};
   for (size_t i = 0; i < sizeof HEAD / sizeof HEAD[0]; i++) {
     if (HEAD[i].type != type) continue;
     uint32_t old = *len, want = HEAD[i].min;
-    bool out = type == P_OUT_INFO || type == P_OUT_INDEX;
-    int k = out ? messages(n, prog, true, -1, NULL, NULL) : 0;
+    bool out = type != P_IN_INFO, list = !out || type == P_OUT_INFO || type == P_OUT_INDEX;
+    int k = list ? messages(n, prog, out, -1, NULL, NULL) : 0;
     if (k > BATCH_MAX) k = BATCH_MAX;
-    uint32_t each = type == P_OUT_INFO ? MSG_HEAD : 8;
-    if (out) want += (uint32_t)k * each;
-    if (!out && old > want) want = old;
+    uint32_t each = type == P_OUT_INDEX ? 8 : MSG_HEAD;
+    if (list) want += (uint32_t)k * each;
+    if (!list && old > want) want = old;
     uint8_t *r = calloc(1, want);
     if (!r) return b;
     memcpy(r, b, old < want ? old : want);
@@ -155,20 +156,17 @@ static uint8_t *checked(N3DS *n, uint32_t type, uint32_t prog, uint8_t *b, uint3
       for (uint32_t j = 0; j < boxes; j++) there |= !memcmp(r + 12 + 16 * j, nm, 8);
       if (prog && !there && boxes < BOXES_MAX) { memset(r + 12 + 16 * boxes, 0, 16); memcpy(r + 12 + 16 * boxes, nm, 8); boxes++; }
       r[8] = (uint8_t)boxes; r[9] = 0;
-    } else if (type == P_IN_INFO) {
-      if (!get32(r + 4)) put32(r + 4, INFO_SIZE);
-      if (!get32(r + 0x18)) put32(r + 0x18, get32(r + 0x10));
-    } else if (out) {
-      uint32_t base = type == P_OUT_INFO ? INFO_SIZE : 8, total = 0;
+    } else if (list) {
+      uint32_t base = type == P_OUT_INDEX ? 8 : INFO_SIZE, total = 0;
       memset(r + base, 0, want - base);
       for (int j = 0; j < k; j++) {
         uint8_t *m = NULL; uint32_t ml = 0;
-        messages(n, prog, true, j, &m, &ml);
-        if (m) memcpy(r + base + (uint32_t)j * each, m + (type == P_OUT_INFO ? 0 : 0x20), each);
+        messages(n, prog, out, j, &m, &ml);
+        if (m) memcpy(r + base + (uint32_t)j * each, m + (type == P_OUT_INDEX ? 0x20 : 0), each);
         total += ml;
         free(m);
       }
-      if (type == P_OUT_INFO) { put32(r + 4, want); put32(r + 0x0C, total); put32(r + 0x14, (uint32_t)k); if (!get32(r + 0x18)) put32(r + 0x18, get32(r + 0x10)); }
+      if (type != P_OUT_INDEX) { put32(r + 4, want); put32(r + 0x0C, total); put32(r + 0x14, (uint32_t)k); if (!get32(r + 0x18)) put32(r + 0x18, get32(r + 0x10)); }
       else { r[2] = r[3] = 0; put32(r + 4, (uint32_t)k); }
     }
     return r;
@@ -204,21 +202,15 @@ static void deliver(N3DS *n, uint32_t prog, uint8_t *m, uint32_t len) { /* a men
   path_of(ip, sizeof ip, P_IN_INFO, prog, NULL);
   uint8_t *info = get_file(n, ip, &il);
   if (!info) return;
+  if (il >= INFO_SIZE) info = checked(n, P_IN_INFO, prog, info, &il);
   uint32_t used = get32(info + 0x0C), count = get32(info + 0x14), cap = get32(info + 0x08), many = get32(info + 0x10), one = get32(info + 0x1C);
   path_of(p, sizeof p, P_IN_MSG, prog, m + 0x20);
   if (il < INFO_SIZE || node_of(n, p, false) >= 0 || (many && count >= many) || (cap && (uint64_t)used + len > cap) || (one && len > one)) { free(info); return; }
   m[0x36] = 1; m[0x37] = 1; /* fechada e nova */
   stamp(n, m + 0x54);
   if (put_file(n, p, m, len)) {
-    uint8_t *g = calloc(1, il + MSG_HEAD);
-    if (g) { /* o resumo da entrada leva o cabeçalho de cada mensagem, como o da saída */
-      uint32_t at = INFO_SIZE + count * MSG_HEAD, want = at + MSG_HEAD;
-      memcpy(g, info, il);
-      if (at <= il) memcpy(g + at, m, MSG_HEAD);
-      put32(g + 4, want); put32(g + 0x0C, used + len); put32(g + 0x14, count + 1);
-      put_file(n, ip, g, at <= il ? want : il);
-      free(g);
-    }
+    info = checked(n, P_IN_INFO, prog, info, &il); /* o resumo da entrada leva o cabeçalho de cada mensagem, como o da saída */
+    put_file(n, ip, info, il);
     uint32_t bl = 0;
     path_of(p, sizeof p, P_BOX, prog, NULL);
     uint8_t *box = get_file(n, p, &bl);

@@ -678,6 +678,19 @@ static void test_cec(void) {
     pass(c, 2, 1000);
   }
   CHECK(cec_get_(&c[1], s[1], 3, 0x400) == 0x20 + 3 * 0x70 && rd(b1 + 0x14) == 3, "a entrada cheia para em 3: %u", (unsigned)rd(b1 + 0x14));
+  { /* como o jogo limpa o que leu: apaga a pasta, recria e grava o cabeçalho com a contagem velha; o sistema reconta e a caixa volta a receber */
+    uint8_t old[0x20]; memcpy(old, b1, sizeof old);
+    c[1].cmd[1] = BOX; c[1].cmd[2] = 12; c[1].cmd[3] = 0x100; c[1].cmd[4] = 0; c[1].cmd[5] = 10; c[1].cmd[6] = 0;
+    CHECK(!ircall(&c[1], s[1], 0x80102)[1] && !cec_open(&c[1], s[1], 12, 8, &v), "apaga e recria a entrada");
+    CHECK(!cec_put(&c[1], s[1], 3, old, 0x20, 20) && cec_get_(&c[1], s[1], 3, 0x400) == 0x20 && rd(b1 + 4) == 0x20 && !rd(b1 + 0x0C) && !rd(b1 + 0x14) && rd(b1 + 0x10) == rd(old + 0x10), "a entrada vazia: %u de %u bytes", (unsigned)rd(b1 + 0x14), (unsigned)rd(b1 + 4));
+    c[0].cmd[1] = BOX; c[0].cmd[2] = 13; c[0].cmd[3] = 1; c[0].cmd[4] = 0; c[0].cmd[5] = 10; c[0].cmd[6] = 0;
+    ircall(&c[0], s[0], 0x80102); cec_open(&c[0], s[0], 13, 8, &v);
+    uint8_t box[0x20] = {0x62, 0x62}; box[0x0A] = 8; box[0x10] = 1; cec_put(&c[0], s[0], 4, box, 0x20, 20);
+    size = cec_write(&c[0], s[0], 900, 9);
+    for (int i = 0; i < 2; i++) c[i].n->now += 301 * (uint64_t)ARM11_HZ;
+    pass(c, 2, 3000);
+    CHECK(cec_get_(&c[1], s[1], 3, 0x400) == 0x90 && rd(b1 + 0x14) == 1 && rd(b1 + 0x0C) == size, "depois de esvaziada, recebe de novo: %u", (unsigned)rd(b1 + 0x14));
+  }
   /* informações do sistema */
   uint32_t a[7] = {1, 2, 0, 0xA, 0, 0x1C, BUF}; memcpy(&c[0].cmd[1], a, sizeof a); b[0] = 9;
   CHECK(!ircall(&c[0], s[0], 0xA00C4)[1] && b[0] == 1, "o contrato de uso foi aceito");

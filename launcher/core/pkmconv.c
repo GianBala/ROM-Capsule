@@ -151,7 +151,7 @@ static void data(PknMonInfo *o, const uint8_t *d) { /* ano, mês e dia */
 }
 static void encontro3(const uint8_t *u, const PknTables *t, PknMonInfo *o) {
   int org = r16(u + 0x46), kanto = t->group == PKN_G_FRLG, l = u[0x45];
-  o->ball = bola(3, org >> 11 & 15); o->origin = org >> 7 & 15; o->met_level = org & 127; o->hatched = !o->met_level; o->place = l;
+  o->ball = bola(3, org >> 11 & 15); o->origin = org >> 7 & 15; o->met_level = org & 127; o->hatched = !o->met_level && !o->egg; o->place = l;
   /* a numeração é uma só: até 87, Hoenn; dali em diante Kanto; de 197 em diante, os lugares novos do Emerald. O nome de cada um só está nos jogos da região dele e no Emerald */
   o->met = l == 254 ? PKN_MET_TRADE : l == 255 ? PKN_MET_EVENT : l == 253 ? PKN_MET_GIFT : t->group == PKN_G_E || kanto == (l >= 88 && l < 197) ? PKN_MET_PLACE : PKN_MET_REGION;
 }
@@ -160,9 +160,10 @@ static void encontro(const uint8_t *u, const PknTables *t, PknMonInfo *o) {
   int l = r16(u + (g5 ? 0x80 : 0xDA)), ovo = r16(u + (g5 ? 0x7E : 0xD8));
   if (pt && r16(u + 0x46)) l = r16(u + 0x46); /* os lugares que o Diamond e o Pearl não têm ficam aqui */
   if (pt && r16(u + 0x44)) ovo = r16(u + 0x44);
-  o->origin = u[g5 ? 0x5F : 0xDF]; o->met_level = u[g5 ? 0x84 : 0xDD] & 127; o->hatched = ovo != 0;
+  if (o->egg) l = ovo; /* o encontro fica vazio (ou com a troca) até ele chocar */
+  o->origin = u[g5 ? 0x5F : 0xDF]; o->met_level = u[g5 ? 0x84 : 0xDD] & 127; o->hatched = ovo && !o->egg;
   o->ball = bola(gen, pt && u[0x86] ? u[0x86] : u[g5 ? 0x83 : 0xDC]);
-  o->place = l; data(o, u + (g5 ? 0x7B : 0xD4));
+  o->place = l; data(o, u + (g5 ? 0x7B : 0xD4) - (o->egg ? 3 : 0));
   o->met = origem_gen(o->origin) && origem_gen(o->origin) != gen ? PKN_MET_REGION : l ? PKN_MET_PLACE : PKN_MET_NONE;
 }
 static void info3(const uint8_t *u, const PknTables *t, PknMonInfo *o) {
@@ -174,7 +175,7 @@ static void info3(const uint8_t *u, const PknTables *t, PknMonInfo *o) {
   o->ability = iv >> 31 && p[23] ? p[23] : p[22]; o->nicknamed = apelido3(u, t);
   o->level = pkn_level(p[19], r32(u + 36));
   for (int i = 0; i < 4; i++) { o->moves[i] = r16(u + 44 + 2 * i); o->pp[i] = u[52 + i]; }
-  o->exp = r32(u + 36); o->friendship = u[41]; o->pokerus = u[0x44];
+  o->exp = r32(u + 36); o->friendship = u[41]; o->hatch = o->egg ? u[41] : 0; o->pokerus = u[0x44];
   stats(o, p, iv, u + 56, 0);
   encontro3(u, t, o);
   pkn_mon_types(t, o);
@@ -199,6 +200,7 @@ void pkn_mon_info(const uint8_t *u, const PknTables *t, PknMonInfo *o) {
   for (int i = 0; i < 4; i++) { o->moves[i] = r16(u + (g5 ? 0x28 : 0x5A) + 2 * i); o->pp[i] = u[(g5 ? 0x30 : 0x62) + i]; }
   o->exp = r32(u + 0x10); o->friendship = g5 ? u[0x14] : u[u[0x93] ? 0xA2 : 0xCA];
   o->pokerus = u[g5 ? 0x82 : 0x2B];
+  o->hatch = o->egg ? o->friendship : 0; /* no ovo, a amizade é o contador */
   if (!g5) o->memories = u[0x38] + u[0x39];
   encontro(u, t, o);
   pkn_mon_types(t, o);

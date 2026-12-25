@@ -130,13 +130,13 @@ static float nivel(ImDrawList *dl, const PknMonInfo &m, float x, float cy) {
   else snprintf(lv, sizeof lv, T("Nível %d", "Level %d"), m.level);
   text_at(dl, g_font, 13, x, cy, t.muted, lv);
   x += text_w(g_font, 13, lv) + S(7);
-  if (!m.egg && m.gender < 2) {
+  if (m.gender < 2) {
     const char *g = m.gender ? "♀" : "♂";
     ImU32 cor = m.gender ? (t.dark ? IM_COL32(255, 134, 194, 255) : IM_COL32(214, 51, 132, 255)) : (t.dark ? IM_COL32(110, 168, 255, 255) : IM_COL32(37, 99, 214, 255));
     for (float d : {0.0f, S(0.5f), S(1)}) text_at(dl, g_bold, 16, x + d, cy, cor, g);  // o traço do símbolo é fino em toda fonte: engrossado, a cor aparece
     x += text_w(g_bold, 16, g) + S(6);
   }
-  if (!m.egg && m.shiny) { draw_icon(dl, Icon::Star, ImVec2(x + S(8), cy), S(17), t.dark ? IM_COL32(255, 205, 80, 255) : IM_COL32(222, 158, 0, 255)); x += S(17); }
+  if (m.shiny) { draw_icon(dl, Icon::Star, ImVec2(x + S(8), cy), S(17), t.dark ? IM_COL32(255, 205, 80, 255) : IM_COL32(222, 158, 0, 255)); x += S(17); }
   return x;
 }
 
@@ -146,14 +146,14 @@ void View::tr_tip(int fs, const PknMonInfo &m, const char *why, ImVec2 a, ImVec2
   float pad = S(12), in = S(210), lh = line_h(13), lw = S(24);
   std::string sp = tr.species(fs, m), ap = m.nicknamed && !m.egg ? std::string("“") + m.name + "”" : "";
   const char *item = m.item && !m.egg && pkn_group_gen(tr.side[fs].rom->view.group) > 1 ? tr.text(fs, PKN_TXT_ITEM, m.item) : "";
-  bool tipos = !m.egg, dois = m.types[0] != m.types[1];
+  bool dois = m.types[0] != m.types[1];
   float cw = type_chip_w(m.types[0]) + (dois ? S(6) + type_chip_w(m.types[1]) : 0);
   // a largura é a do texto mais comprido, entre dois limites
   in = std::max(in, text_w(g_bold, 16, sp.c_str()) + (ap.empty() ? 0 : S(8) + text_w(g_font, 13, ap.c_str())));
-  if (tipos) in = std::max(in, cw);
+  in = std::max(in, cw);
   if (*item) in = std::max(in, lw + S(6) + text_w(g_font, 13, item));
   float wh = why ? std::max(S(20), text_h(g_font, 13, why, in - S(26) - S(16))) + S(16) : 0;
-  float w = in + 2 * pad, h = pad + line_h(16) + lh + (tipos ? S(8) + S(kChipH) : 0) + (*item ? S(8) + lw : 0) + (why ? S(10) + wh : 0) + pad;
+  float w = in + 2 * pad, h = pad + line_h(16) + lh + S(8) + S(kChipH) + (*item ? S(8) + lw : 0) + (why ? S(10) + wh : 0) + pad;
   ImVec2 scr = ImGui::GetIO().DisplaySize, p((a.x + b.x - w) * 0.5f, b.y + S(6));
   if (p.y + h > scr.y - S(6)) p.y = a.y - S(6) - h;  // embaixo da vaga; em cima, quando não cabe
   p = ImVec2(floorf(std::max(S(6), std::min(p.x, scr.x - w - S(6)))), floorf(std::max(S(6), p.y)));
@@ -176,12 +176,10 @@ void View::tr_tip(int fs, const PknMonInfo &m, const char *why, ImVec2 a, ImVec2
     y += line_h(16);
     nivel(dl, m, x, y + lh * 0.5f);
     y += lh;
-    if (tipos) {
-      y += S(8);
-      type_chip(dl, m.types[0], ImVec2(x, y));
-      if (dois) type_chip(dl, m.types[1], ImVec2(x + type_chip_w(m.types[0]) + S(6), y));
-      y += S(kChipH);
-    }
+    y += S(8);
+    type_chip(dl, m.types[0], ImVec2(x, y));
+    if (dois) type_chip(dl, m.types[1], ImVec2(x + type_chip_w(m.types[0]) + S(6), y));
+    y += S(kChipH);
     if (*item) {
       y += S(8);
       text_at(dl, g_font, 13, x, y + lw * 0.5f, t.fg, item);
@@ -413,13 +411,13 @@ void View::tr_middle(float x, float y, float w, float h) {
     sprite(dl, fs, *m, ImVec2(o.x + box * 0.5f, o.y + box * 0.5f - S(2)), box, box, 1, true);
     float nx = o.x + box + S(8), nw = W - box - S(8);
     const char *sp = tr.species(fs, *m);
-    int bola = m->egg ? 0 : m->ball;  // só o ícone, ao lado do nome; o nome da bola aparece com o mouse parado nele
+    int bola = m->ball;  // só o ícone, ao lado do nome; o nome da bola aparece com o mouse parado nele
     if (bola) nw -= S(28);
     float px = 18;
     while (px > 12 && text_w(g_bold, px, sp) > nw) px -= 1;
     text_at(dl, g_bold, px, nx, o.y + box * 0.5f - S(14), t.fg, ellipsize(g_bold, px, sp, nw).c_str());
     if (bola) {
-      ImVec2 c(nx + std::min(nw, text_w(g_bold, px, sp)) + S(16), o.y + box * 0.5f - S(14));
+      ImVec2 c(nx + std::min(nw, text_w(g_bold, px, sp)) + S(m->egg ? 52 : 16), o.y + box * 0.5f - S(14));
       item_icon(dl, fs, bola, c, S(24));
       if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ImVec2(c.x - S(12), c.y - S(12)), ImVec2(c.x + S(12), c.y + S(12)))) ImGui::SetTooltip("%s", tr.text(fs, PKN_TXT_ITEM, bola));
     }
@@ -435,7 +433,7 @@ void View::tr_middle(float x, float y, float w, float h) {
     }
     nivel(dl, *m, nx, o.y + box * 0.5f + S(10));
     ImGui::Dummy(ImVec2(W, box));
-    if (!m->egg) {  // os tipos
+    {  // os tipos
       ImVec2 l = ImGui::GetCursorScreenPos();
       type_chip(dl, m->types[0], l);
       if (m->types[1] != m->types[0]) type_chip(dl, m->types[1], ImVec2(l.x + type_chip_w(m->types[0]) + S(6), l.y));
@@ -481,12 +479,16 @@ void View::tr_middle(float x, float y, float w, float h) {
       aviso();
       Gap(8);
     }
-    if (!m->egg) {
+    {
       int gen = pkn_group_gen(tr.side[fs].rom->view.group);
       struct Row { const char *rot; std::string val; int item = 0; std::string sub = ""; };  // o desenho do item fica à direita do nome; `sub`, embaixo
       std::vector<Row> rows = {{T("Apelido", "Nickname"), m->nicknamed ? m->name : ""}, {T("Natureza", "Nature"), tr.text(fs, PKN_TXT_NATURE, m->nature)}, {T("Habilidade", "Ability"), tr.text(fs, PKN_TXT_ABILITY, m->ability)},
         {T("Item", "Item"), gen == 1 ? "" : m->item ? tr.text(fs, PKN_TXT_ITEM, m->item) : T("Nenhum", "None"), m->item}, {T("Treinador", "Trainer"), m->ot},
-        {m->hatched ? T("Nasceu em", "Hatched at") : T("Capturado em", "Caught at"), tr.met_place(fs, *m), 0, tr.met_detail(*m)}};
+        {m->egg ? T("Veio de", "From") : m->hatched ? T("Nasceu em", "Hatched at") : T("Capturado em", "Caught at"), tr.met_place(fs, *m), 0, tr.met_detail(*m)}};
+      if (m->egg) {  // sem apelido, item nem treinador, que é quem chocar; e quanto falta
+        rows = {rows[1], rows[2], rows[5]};
+        rows.insert(rows.begin(), Row{T("Falta", "Left"), Transfer::hatch_steps(*m)});
+      }
       float lw = 0;
       for (auto &r : rows) lw = std::max(lw, text_w(g_font, 13, r.rot));
       lw += S(10);
@@ -514,11 +516,16 @@ void View::tr_middle(float x, float y, float w, float h) {
       float lh = line_h(13) + S(2), col[3], gc = S(14);
       bool gb = pkn_group_gen(tr.side[fs].rom->view.group) < 3;
       const char *cab[3] = {T("Valor", "Value"), gb ? "DV" : "IV", "EV"};
-      titulo(T("Stats", "Stats"));
+      bool ovo = m->egg != 0;  // o ovo só tem os IVs: os stats e o esforço começam quando ele choca
+      titulo(!ovo ? T("Stats", "Stats") : gb ? "DVs" : "IVs");
       ImVec2 l = ImGui::GetCursorScreenPos();
       float right = l.x + W;
       for (int c2 = 2; c2 >= 0; c2--) {
         col[c2] = right;
+        if (ovo) {
+          if (c2 == 1) right -= text_w(g_font, 13, "000") + gc;
+          continue;
+        }
         text_draw(dl, g_font, 13, ImVec2(right - text_w(g_font, 13, cab[c2]), l.y - line_h(13) - S(2)), t.faint, cab[c2]);
         right -= std::max(text_w(g_font, 13, cab[c2]), text_w(g_font, 13, c2 == 2 && gb ? "65535" : "000")) + gc;
       }
@@ -529,7 +536,7 @@ void View::tr_middle(float x, float y, float w, float h) {
         std::string nome = ellipsize(g_font, 13, Transfer::stat(i, g1), right - l.x - (i == up || i == down ? S(14) : 0));
         text_draw(dl, g_font, 13, ImVec2(l.x, y), t.muted, nome.c_str());
         int v[3] = {m->stats[i], m->iv[i], m->ev[i]};
-        for (int c2 = 0; c2 < 3; c2++) {
+        for (int c2 = ovo ? 1 : 0; c2 < (ovo ? 2 : 3); c2++) {
           std::string s = std::to_string(v[c2]);
           bool cheio = c2 == 1 && v[1] == (gb ? 15 : 31);  // o máximo aparece em destaque
           ImFont *f = !c2 || cheio ? g_bold : g_font;

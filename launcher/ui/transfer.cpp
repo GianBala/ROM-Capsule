@@ -408,6 +408,15 @@ std::string Transfer::met_detail(const PknMonInfo &m) {
   return s;
 }
 
+std::string Transfer::hatch_steps(const PknMonInfo &m) {
+  int n = m.hatch * 256;  // a volta tem de 255 a 257 passos, conforme o jogo
+  if (!n) return T("Quase chocando", "About to hatch");
+  n = (n + 50) / 100 * 100;
+  std::string s = std::to_string(n);
+  if (n > 999) s.insert(s.size() - 3, g_lang == Lang::En ? "," : ".");
+  return fmt(T("Uns %s passos", "About %s steps"), s.c_str());
+}
+
 const char *Transfer::stat(int i, bool gen1) {
   switch (i) {
     case 0: return "HP";

@@ -262,6 +262,7 @@ void pkn_gb_info(const uint8_t *u, const PknTables *t, PknMonInfo *o) {
     o->met_level = u[B_ORIGEM] & 63; o->hatched = o->met_level == 1; o->place = l; /* quem sai de um ovo fica com 1 */
     o->met = l == 126 ? PKN_MET_GIFT : l == 127 ? PKN_MET_EVENT : l ? PKN_MET_PLACE : PKN_MET_NONE;
   }
+  if (o->egg) { o->hatch = o->friendship; o->met = PKN_MET_NONE; o->met_level = o->hatched = 0; }
   if (p) o->gender = p[13] == 255 ? 2 : p[13] == 254 ? 1 : a <= p[13] >> 4 && p[13]; /* sai do ataque, não de um número à parte */
   if (o->species == 201) o->form = ((dv >> 13 & 3) << 6 | (dv >> 9 & 3) << 4 | (dv >> 5 & 3) << 2 | (dv >> 1 & 3)) / 10;
 }

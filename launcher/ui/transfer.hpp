@@ -76,6 +76,7 @@ class Transfer {
   const char *species(int k, const PknMonInfo &m) const;  // "Ovo" para o ovo
   std::string met_place(int k, const PknMonInfo &m) const;  // onde ele foi encontrado: o nome na ROM do lado k, a região ou "Sem registro"
   static std::string met_detail(const PknMonInfo &m);       // o nível e a data do encontro, e por onde ele chegou; "" se não há
+  static std::string hatch_steps(const PknMonInfo &m);      // quanto falta para o ovo chocar
   static const char *region(int r);                         // PKN_KANTO e as outras
   static const char *stat(int i, bool gen1 = false);  // o nome de PknMonInfo::stats[i]
 

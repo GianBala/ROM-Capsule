@@ -42,7 +42,8 @@ typedef struct {
   int ball;       /* a Poké Ball da captura, como número de item do jogo; 0 = o jogo não guarda (gerações 1 e 2) */
   int origin;     /* o jogo de origem, na numeração que vale da geração 3 em diante; 0 = não guarda */
   int met, place; /* PKN_MET_*, e o número do lugar na tabela do jogo (pkn_view_text não: pkn_view_place) */
-  int met_level, met_date[3], hatched; /* o nível, o dia, o mês e o ano do encontro (0 = não há); nasceu de um ovo */
+  int met_level, met_date[3], hatched; /* o nível, o dia, o mês e o ano do encontro (0 = não há); nasceu de um ovo. No ovo que ainda não chocou, onde e quando ele foi recebido */
+  int hatch;      /* o ovo: quantas voltas de uns 256 passos faltam para chocar */
   int memories;   /* 3DS: fitas de concurso e da Battle Tower que viraram contagem */
   uint32_t exp;
   char name[40], ot[40];

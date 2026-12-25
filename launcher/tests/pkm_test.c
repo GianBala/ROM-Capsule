@@ -444,6 +444,8 @@ static void test_encontro(void) {
     t.group = PKN_G_FRLG; LE; CHECK(m.met == PKN_MET_PLACE); t.group = PKN_G_RS; LE; CHECK(m.met == PKN_MET_REGION && pkn_region(m.origin) == PKN_KANTO);
     u[0x45] = 199; LE; CHECK(m.met == PKN_MET_PLACE); t.group = PKN_G_FRLG; LE; CHECK(m.met == PKN_MET_REGION); u[0x45] = 20; LE; CHECK(m.met == PKN_MET_REGION);
     p16(u + 0x46, 3u << 7 | 15u << 11); u[0x45] = 253; LE; CHECK(m.hatched && !m.ball && m.met == PKN_MET_GIFT); u[0x45] = 254; LE; CHECK(m.met == PKN_MET_TRADE); u[0x45] = 255; LE; CHECK(m.met == PKN_MET_EVENT);
+    t.group = PKN_G_FRLG; u[0x45] = 146; p16(u + 0x46, 4u << 7 | 4u << 11); u[41] = 18; LE; CHECK(m.hatched && !m.hatch);
+    u[0x4B] = 0x40; LE; CHECK(m.egg && m.hatch == 18 && !m.hatched && m.met == PKN_MET_PLACE && m.place == 146 && m.ball == 4); /* o ovo que ainda não chocou */
     free(t.personal); free(t.raw_name);
   }
   for (int k = 0; k < 6; k++) { /* DS e 3DS */
@@ -456,12 +458,19 @@ static void test_encontro(void) {
     u[O] = 5; LE; CHECK(m.met == PKN_MET_REGION && pkn_region(m.origin) == PKN_KANTO); u[O] = 26; LE; CHECK(m.met == (g == 6 ? PKN_MET_PLACE : PKN_MET_REGION)); u[O] = 41; LE; CHECK(m.met == PKN_MET_REGION && pkn_region(m.origin) == PKN_JOHTO);
     u[O] = ORG[k]; p16(u + L, 0); LE; CHECK(m.met == PKN_MET_NONE);
     if (g == 4) { u[0x86] = 20; p16(u + 0x46, 130); u[0x83] = 4; LE; CHECK(k ? m.ball == 495 && m.met == PKN_MET_PLACE && m.place == 130 : m.ball == 4 && m.met == PKN_MET_NONE); }
+    /* o ovo que ainda não chocou: de onde ele veio, quando, e o contador no lugar da amizade */
+    p16(u + 0x44, 0); if (g == 4) p16(u + 0x46, 0);
+    int E = g5 ? 0x7E : 0xD8; p16(u + L, 0); p16(u + E, 30); memcpy(u + D - 3, "\x19\x0B\x08", 3); u[g5 ? 0x14 : 0xCA] = 20; LE; CHECK(!m.egg && !m.hatch && m.hatched);
+    u[g5 ? 0x3B : 0x77] = 0x40; LE; CHECK(m.egg && m.hatch == 20 && !m.hatched && m.met == PKN_MET_PLACE && m.place == 30 && m.met_date[0] == 8 && m.met_date[1] == 11 && m.met_date[2] == 2025);
+    p16(u + L, 20); LE; CHECK(m.place == 30); /* o ovo trocado guarda a troca no encontro */
+    if (k == 1) { p16(u + 0x44, 99); LE; CHECK(m.place == 99); }
     free(t.personal);
   }
   for (int k = 0; k < 3; k++) { /* no Game Boy, só o Crystal */
     ZERA(!k ? PKN_G_GS : k == 1 ? PKN_G_C : PKN_G_RB, 32); uint16_t nac[2] = {0, 1}; t.national = nac; t.internal[1] = 1; t.raw_name = calloc(2, 11); u[0] = u[1] = 1;
     u[30] = 0x40 | 9; u[31] = 0x80 | 3; LE; CHECK(!m.ball && (k == 1 ? m.met == PKN_MET_PLACE && m.place == 3 && m.met_level == 9 && !m.hatched : !m.met && !m.met_level));
-    if (k == 1) { u[30] = 1; u[31] = 126; LE; CHECK(m.met == PKN_MET_GIFT && m.hatched); u[31] = 127; LE; CHECK(m.met == PKN_MET_EVENT); u[30] = u[31] = 0; LE; CHECK(!m.met && !m.hatched); }
+    if (k == 1) { u[30] = 1; u[31] = 126; LE; CHECK(m.met == PKN_MET_GIFT && m.hatched); u[31] = 127; LE; CHECK(m.met == PKN_MET_EVENT); u[30] = u[31] = 0; LE; CHECK(!m.met && !m.hatched);
+      u[0] = 253; u[28] = 12; u[30] = 1; u[31] = 3; LE; CHECK(m.egg && m.hatch == 12 && !m.hatched && !m.met && !m.met_level); }
     free(t.personal); free(t.raw_name);
   }
   CHECK(!pkn_region(0) && !pkn_region(15) && !pkn_region(34) && !pkn_region(255) && !pkn_region(-1) && pkn_region(12) == PKN_SINNOH && pkn_region(21) == PKN_UNOVA && pkn_region(24) == PKN_KALOS && pkn_region(27) == PKN_HOENN && pkn_region(31) == PKN_ALOLA);

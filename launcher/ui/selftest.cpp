@@ -1885,6 +1885,14 @@ void run_transfer(const std::string &root, const std::string &synth) {
       tr.set_box(0, 1);
       ui.click_on("de:30");
       CHECK(tr.cell(0, 30)->m.species == 133 && !strcmp(tr.species(0, tr.cell(0, 30)->m), "Ovo") && tracked("ovo:especie", &c));
+      PknMonInfo m = tr.cell(0, 30)->m;
+      CHECK(m.hatch == m.friendship && !m.hatched);
+      m.hatch = 0;
+      CHECK(Transfer::hatch_steps(m) == "Quase chocando");
+      m.hatch = 1;
+      CHECK(Transfer::hatch_steps(m) == "Uns 300 passos", "%s", Transfer::hatch_steps(m).c_str());
+      m.hatch = 20;
+      CHECK(Transfer::hatch_steps(m) == "Uns 5.100 passos", "%s", Transfer::hatch_steps(m).c_str());
       tr.set_box(0, 0);
       ui.click_on("de:0");
       CHECK(!tracked("ovo:especie", &c));

@@ -1,6 +1,8 @@
 /* SpotPass (boss:U). Os jogos registram uma tarefa com um endereço, mandam baixar e leem o arquivo recebido ("NsData"), que tem um número.
- * Só um arquivo existe aqui: as regras da batalha livre do Battle Spot, sem as quais a geração 6 não procura adversário. As quatro (individual, dupla, tripla, rotação) já vêm no
- * cartucho, no formato exato do download, e são lidas dele. Para qualquer outro endereço o download termina sem nada. Comandos: o Azahar, só como referência de comportamento. */
+ * Só um arquivo existe aqui: as regras da batalha livre do Battle Spot, sem as quais os jogos não procuram adversário. Elas são lidas do cartucho.
+ * Na geração 6 são quatro (individual, dupla, tripla, rotação), já no formato exato do download. Na 7 o download é um pacote de seis: individual, dupla e Battle Royal com os Pokémon
+ * especiais permitidos e as mesmas três com eles proibidos. O cartucho traz só as três da batalha pontuada, iguais às da livre com os especiais proibidos (Sun e Moon têm as duas
+ * cópias, e só muda a categoria); as permitidas são as mesmas sem a lista de proibidos. Para qualquer outro endereço o download termina sem nada. Comandos: o Azahar, só como referência de comportamento. */
 #include <stdio.h>
 #include <string.h>
 
@@ -10,49 +12,86 @@
 #define RES_OK 0u
 #define ERR_NONE 0xC8A0D02Bu /* não há esse dado */
 #define TRACE(n) ((n)->trace_net || (n)->trace_services)
-enum { PROP_URL = 7, URL_MAX = 0x200, RULE = 0x25C, RULES = 4, FILE_MAX = RULE * RULES, FIRST_RULE = 24, FREE_ID = 30000 };
+enum { PROP_URL = 7, URL_MAX = 0x200, PACK = 0x40, FILE_MAX = PACK + 0x4A8 * 6, FREE_ID = 30000 };
 enum { TASK_FAILED = 0, TASK_DONE = 6 };
 
 struct Boss { char url[URL_MAX + 1]; bool done; uint32_t size, id; uint8_t file[FILE_MAX]; };
 void boss_free(N3DS *n) { free(n->boss); n->boss = NULL; }
 
-/* CRC-16/CCITT a partir de FFFF: a conferência que fecha cada regra. */
-static uint16_t crc16(const uint8_t *p, size_t n) {
+/* As conferências que fecham cada regra: CRC-16/CCITT na geração 6 e, na 7, a refletida de 0xA001, invertida no fim. */
+static uint16_t crc6(const uint8_t *p, size_t n) {
   uint16_t c = 0xFFFF;
   while (n--) { c ^= (uint16_t)(*p++ << 8); for (int i = 0; i < 8; i++) c = (uint16_t)(c & 0x8000 ? c << 1 ^ 0x1021 : c << 1); }
   return c;
 }
+static uint16_t crc7(const uint8_t *p, size_t n) {
+  uint16_t c = 0xFFFF;
+  while (n--) { c ^= *p++; for (int i = 0; i < 8; i++) c = (uint16_t)(c & 1 ? c >> 1 ^ 0xA001 : c >> 1); }
+  return (uint16_t)~c;
+}
 static uint32_t rd4(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
-/* As regras 24 a 27 do arquivo de regras do cartucho (um GARC de blocos de 0x25C bytes). */
-static bool free_rules(N3DS *n, uint8_t out[FILE_MAX]) {
-  static const char *const path[] = {"/a/1/8/9", "/a/1/7/0"}; /* X e Y; Omega Ruby e Alpha Sapphire */
-  for (int k = 0; k < 2; k++) {
-    RomfsEntry e;
-    if (!romfs_lookup(n, path[k], &e) || e.is_dir || e.size < 0x200 || e.size > 1 << 20) continue;
-    uint32_t size = (uint32_t)e.size, data;
-    uint8_t *f = malloc(size);
-    int got = 0;
-    if (f && romfs_read(n, &e, 0, f, size) && !memcmp(f, "CRAG", 4) && (data = rd4(f + 0x10)) < size) {
-      for (uint32_t i = 0; i < RULES; i++) {
-        uint32_t at = data + (FIRST_RULE + i) * RULE; /* cada bloco já é múltiplo de quatro: não há folga entre eles */
-        if (at + RULE > size) break;
-        const uint8_t *r = f + at;
-        if (r[1] != 1 || r[2] != i || crc16(r, RULE - 2) != (r[RULE - 2] | r[RULE - 1] << 8)) break;
-        memcpy(out + i * RULE, r, RULE);
-        got++;
-      }
+static void wr4(uint8_t *p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> 8 * i); }
+
+/* Onde estão: um GARC de blocos iguais (todos múltiplos de quatro, sem folga entre eles). kind: o byte que diz de que são as regras e o valor dele no cartucho; style: o do estilo. */
+typedef struct { const char *path, *file; uint16_t size, sum; uint8_t first, count, kind_at, kind, style_at, style[4]; uint16_t (*crc)(const uint8_t *, size_t); } Rules;
+static const Rules rules[] = {
+  {"/a/1/8/9", "/battle_match_free_regulation", 0x25C, 0x25A, 24, 4, 1, 1, 2, {0, 1, 2, 3}, crc6}, /* X e Y */
+  {"/a/1/7/0", "/battle_match_free_regulation", 0x25C, 0x25A, 24, 4, 1, 1, 2, {0, 1, 2, 3}, crc6}, /* Omega Ruby e Alpha Sapphire */
+  {"/a/1/3/7", "/free_regulation", 0x4A8, 0x4A4, 15, 3, 4, 6, 5, {0, 1, 3}, crc7},                 /* Sun e Moon */
+  {"/a/1/4/1", "/free_regulation", 0x4A8, 0x4A4, 15, 3, 4, 6, 5, {0, 1, 3}, crc7},                 /* Ultra Sun e Ultra Moon */
+};
+static uint32_t cart_rules(N3DS *n, const Rules *q, uint8_t *out) { /* lê e confere as do cartucho; devolve quantas */
+  RomfsEntry e;
+  if (!romfs_lookup(n, q->path, &e) || e.is_dir || e.size < 0x200 || e.size > 1 << 20) return 0;
+  uint32_t size = (uint32_t)e.size, data, got = 0;
+  uint8_t *f = malloc(size);
+  if (f && romfs_read(n, &e, 0, f, size) && !memcmp(f, "CRAG", 4) && (data = rd4(f + 0x10)) < size) {
+    for (; got < q->count; got++) {
+      uint32_t at = data + (uint32_t)(q->first + got) * q->size;
+      if (at + q->size > size) break;
+      const uint8_t *r = f + at;
+      if (r[q->kind_at] != q->kind || r[q->style_at] != q->style[got] || q->crc(r, q->sum) != (r[q->sum] | r[q->sum + 1] << 8)) break;
+      memcpy(out + got * q->size, r, q->size);
     }
-    free(f);
-    if (got == RULES) return true;
   }
-  return false;
+  free(f);
+  return got;
+}
+
+/* O pacote da geração 7: versão 1, quantos arquivos, oito bytes sem uso e, para cada um, posição e tamanho. */
+static uint32_t pack(const Rules *q, uint8_t out[FILE_MAX]) {
+  enum { FREE = 5, BANNED = 0x7C, BANNED_LEN = 101 }; /* a categoria da batalha livre; a lista de proibidos, um bit por espécie */
+  uint32_t half = (uint32_t)q->count * q->size;
+  memcpy(out + PACK + half, out + PACK, half);
+  memset(out, 0, PACK);
+  wr4(out, 1); wr4(out + 4, 2u * q->count);
+  for (uint32_t i = 0; i < 2u * q->count; i++) {
+    uint8_t *r = out + PACK + i * q->size;
+    r[q->kind_at] = FREE;
+    if (i < q->count) memset(r + BANNED, 0, BANNED_LEN);
+    uint16_t c = q->crc(r, q->sum);
+    r[q->sum] = (uint8_t)c; r[q->sum + 1] = (uint8_t)(c >> 8);
+    wr4(out + 0x10 + 8 * i, PACK + i * q->size); wr4(out + 0x14 + 8 * i, q->size);
+  }
+  return PACK + 2 * half;
+}
+
+static uint32_t free_rules(N3DS *n, const char *file, uint8_t out[FILE_MAX]) { /* devolve o tamanho; 0 = não há */
+  for (size_t k = 0; k < sizeof rules / sizeof *rules; k++) {
+    const Rules *q = &rules[k];
+    bool packed = q->crc == crc7;
+    if (strcmp(file, q->file) || cart_rules(n, q, out + (packed ? PACK : 0)) != q->count) continue;
+    return packed ? pack(q, out) : (uint32_t)q->count * q->size;
+  }
+  return 0;
 }
 
 static void download(N3DS *n, struct Boss *b) {
   const char *name = strrchr(b->url, '/');
-  b->done = false; b->size = 0;
-  if (name && !strcmp(name, "/battle_match_free_regulation") && free_rules(n, b->file)) { b->done = true; b->size = FILE_MAX; b->id = FREE_ID; }
+  b->size = name ? free_rules(n, name, b->file) : 0;
+  b->done = b->size != 0;
+  if (b->done) b->id = FREE_ID;
   if (TRACE(n)) fprintf(stderr, "[boss] %u %s: %u bytes\n", (unsigned)n->frames, b->url, b->size);
 }
 

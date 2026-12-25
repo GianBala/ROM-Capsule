@@ -733,12 +733,13 @@ static uint32_t datastore(N3DS *n, uint32_t method, Rd *r, Wr *o) {
 
 /* ---------- a ficha do Battle Spot ---------- */
 /* Cada conta guarda no servidor uma ficha própria ("common data"), que os jogos pedem antes de procurar adversário. Sem ficha, a resposta é uma vazia, e o jogo manda a primeira;
- * o erro de "não encontrado" faria o jogo perguntar de novo para sempre. O número é a conta, com 1 na metade de cima. */
-static uint32_t ranking(N3DS *n, World *w, uint32_t method, Rd *r, Wr *o) {
+ * o erro de "não encontrado" faria o jogo perguntar de novo para sempre. O número é a conta, com 1 na metade de cima. A geração 6 a guarda pelo protocolo 112 (Ranking); a 7, pelo
+ * 118 (Rating), que escreve o tamanho com 32 bits: wide. */
+static uint32_t card(N3DS *n, World *w, uint32_t method, bool wide, Rd *r, Wr *o) { /* method: os números do 112 */
   Who *me = &w->who[seat(n)];
   if (method == 4) { /* UploadCommonData */
     uint32_t len;
-    const uint8_t *d = rd_qbuf(r, &len);
+    const uint8_t *d = wide ? rd_buf(r, &len) : rd_qbuf(r, &len);
     (void)rd64(r);
     if (r->bad || len > CARD_MAX) return ERR_ARGUMENT;
     memcpy(me->card, d, len); me->card_len = len;
@@ -748,15 +749,16 @@ static uint32_t ranking(N3DS *n, World *w, uint32_t method, Rd *r, Wr *o) {
   uint32_t pid = (uint32_t)rd64(r);
   if (r->bad) return ERR_ARGUMENT;
   if (method == 5) { me->card_len = 0; return OK; } /* DeleteCommonData */
-  for (int s = 0; s < AIR_SEATS; s++) if (w->who[s].session && w->who[s].pid == pid && w->who[s].card_len) { wr_qbuf(o, w->who[s].card, w->who[s].card_len); return OK; } /* GetCommonData */
-  wr_qbuf(o, NULL, 0);
+  for (int s = 0; s < AIR_SEATS; s++) if (w->who[s].session && w->who[s].pid == pid && w->who[s].card_len) { me = &w->who[s]; (wide ? wr_buf : wr_qbuf)(o, me->card, me->card_len); return OK; } /* GetCommonData */
+  (wide ? wr_buf : wr_qbuf)(o, NULL, 0);
   return OK;
 }
 
 /* A classificação do Battle Spot não existe aqui (não há contra quem se classificar): a ficha da partida é um número qualquer, e os resultados são aceitos e esquecidos. */
-static uint32_t rating(N3DS *n, uint32_t method, Wr *o) {
+static uint32_t rating(N3DS *n, World *w, uint32_t method, Rd *r, Wr *o) {
+  if (method == 7 || method == 8) return card(n, w, method == 7 ? 4 : 6, true, r, o); /* UploadCommonData e GetCommonData */
   if (method == 1) { uint32_t at = wr_begin(n, o, 0), v = nex_random(n); wr64(o, v); wr_qbuf(o, &v, 4); wr_end(o, at); return OK; }
-  return method == 2 || method == 3 ? OK : ERR_NOT_IMPLEMENTED;
+  return method == 2 || method == 3 || method == 5 ? OK : ERR_NOT_IMPLEMENTED;
 }
 
 uint32_t nexgame_call(N3DS *n, uint32_t proto, uint32_t method, Rd *r, Wr *o) {
@@ -766,8 +768,8 @@ uint32_t nexgame_call(N3DS *n, uint32_t proto, uint32_t method, Rd *r, Wr *o) {
   switch (proto) {
   case P_UTILITY: if (method == 1) { wr64(o, 0x100000000ull | n->ident.principal); res = OK; } break; /* AcquireNexUniqueId */
   case P_SUBSCRIPTION: res = subscription(n, w, method, r, o); break;
-  case P_RATING: res = rating(n, method, o); break;
-  case P_RANKING: res = ranking(n, w, method, r, o); break;
+  case P_RATING: res = rating(n, w, method, r, o); break;
+  case P_RANKING: res = card(n, w, method, false, r, o); break;
   case P_DATASTORE: res = datastore(n, method, r, o); break;
   case P_NAT: res = nat(n, w, method, r, o); break;
   case P_MATCH: case P_MATCH_EXT: res = match(n, w, proto, method, r, o); break;

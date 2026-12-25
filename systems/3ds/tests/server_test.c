@@ -613,6 +613,12 @@ static void test_rooms(bool headers) {
   w = args(); wr64(&w, 1ull << 32 | pid[2]); r = rmc(c[3], 112, 6, &w); CHECK(rd16(&r) == 5 && !memcmp(r.p + r.at, "ficha", 5), "a do outro");
   w = args(); wr16(&w, 1025); for (int i = 0; i < 1033; i++) wr8(&w, 0); rmc(c[2], 112, 4, &w); CHECK(c[2]->err, "grande demais");
   w = args(); wr64(&w, 0); rmc(c[2], 112, 5, &w); w = args(); wr64(&w, 1ull << 32 | pid[2]); r = rmc(c[3], 112, 6, &w); CHECK(rd16(&r) == 0, "apagada");
+  /* a mesma ficha pelo 118 (7ª geração), com o tamanho em 32 bits */
+  w = args(); wr64(&w, 1ull << 32 | pid[2]); r = rmc(c[2], 118, 8, &w); CHECK(!c[2]->err && rd32(&r) == 0 && !r.bad, "118: sem ficha, uma vazia");
+  w = args(); wr_buf(&w, "ficha 7", 7); wr64(&w, 1ull << 32 | pid[2]); rmc(c[2], 118, 7, &w); CHECK(!c[2]->err, "118: guardada");
+  w = args(); wr64(&w, 1ull << 32 | pid[2]); r = rmc(c[3], 118, 8, &w); CHECK(rd32(&r) == 7 && !memcmp(r.p + r.at, "ficha 7", 7), "118: a do outro");
+  w = args(); wr32(&w, 1025); for (int i = 0; i < 1033; i++) wr8(&w, 0); rmc(c[2], 118, 7, &w); CHECK(c[2]->err, "118: grande demais");
+  w = args(); wr32(&w, 0x7FFFFFFF); rmc(c[2], 118, 7, &w); CHECK(c[2]->err, "118: tamanho mentiroso");
   r = rmc(c[2], 118, 1, NULL); CHECK(!c[2]->err, "a ficha da partida"); rmc(c[2], 118, 2, NULL); CHECK(!c[2]->err, "o resultado é aceito");
   for (int i = 1; i < 4; i++) con_free(c[i]);
 }

@@ -831,6 +831,12 @@ static void test_gts(bool headers, const char *path) {
   CHECK(swap(c[1], h, t, m, "squirtle") == m.id, "troca com a própria chave");
   CHECK(mine_is(c[1], m, 45, p) == 1 && !strcmp(p, "arcanine 2") && mine_is(c[0], a, 45, p) == 1 && !strcmp(p, "squirtle"), "cada um busca o seu");
   CHECK(!erase(c[1], m, 1) && !erase(c[0], a, 1), "os dois recebem");
+  /* quem procura manda a chave do depósito que já tem: ele não pode sumir nem mudar */
+  a = leave_one(c[0], 59, 1, 9, 0, "arcanine 3"); m = leave_one(c[1], 61, 2, 3, 0, "poliwhirl"); h = seek(c[1], 59, 0, 0, 0, 0, 10); t = look(c[1], h, p);
+  CHECK(!swap(c[1], h, t, s, "squirtle") && c[1]->err, "com o depósito de um terceiro, não");
+  CHECK(swap(c[1], h, t, m, "squirtle") == m.id && !c[1]->err, "troca com um depósito ativo");
+  CHECK(mine_is(c[1], m, 46, p) == 0 && !strcmp(p, "poliwhirl") && seek(c[0], 61, 0, 0, 0, 0, 10).total == 1, "o depósito continua à espera de alguém");
+  CHECK(mine_is(c[0], a, 45, p) == 1 && !strcmp(p, "squirtle") && !erase(c[0], a, 1) && !erase(c[1], m, 0), "e cada um recebe o seu");
   CHECK(!erase(c[2], s, 0) && seek(c[1], 0, 0, 0, 0, 0, 10).total == 0, "retirar o que ninguém quis");
   /* o depósito sobrevive a fechar tudo; uma janela sozinha e sem meio o vê */
   a = leave_one(c[0], 25, 1, 1, 0, "fica");

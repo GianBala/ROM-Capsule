@@ -615,7 +615,10 @@ static uint32_t gts_do(N3DS *n, Gts *g, uint32_t method, Rd *r, Wr *o) {
     rd_end(r, e2);
     Key trade = rd_key(n, r), mine = rd_key(n, r);
     if (trade.id != d->id || trade.password != (d->password ^ me)) return ERR_DENIED;
-    if (mine.id && (gts_by_id(g, mine.id) || mine.id >= g->d->next)) return ERR_STORE;
+    /* quem procura e também tem um depósito manda a chave dele: o depósito continua lá, e a troca é como a de quem não tem nenhum */
+    GtsRec *left = by_key(g, mine);
+    bool keeps = left && left->owner == me;
+    if (mine.id && !keeps && (gts_by_id(g, mine.id) || mine.id >= g->d->next)) return ERR_STORE;
     uint16_t period = rd16(r);
     uint32_t sig;
     d->other_index_len = d->other_len = 0;
@@ -626,7 +629,7 @@ static uint32_t gts_do(N3DS *n, Gts *g, uint32_t method, Rd *r, Wr *o) {
     d->traded = 1; d->traded_when = nex_time(n); d->version++;
     uint64_t got = mine.id;
     if (!got) got = g->d->next++; /* quem não tem depósito manda a chave zerada, já recebeu o Pokémon no 43 e não pede mais nada: o lado dele não é guardado */
-    else {
+    else if (!keeps) {
       GtsRec *m = gts_add(g);
       if (!m) return ERR_STORE;
       d = gts_by_id(g, id); /* acrescentar pode ter mudado o lugar dele */

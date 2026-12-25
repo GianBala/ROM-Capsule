@@ -262,7 +262,7 @@ typedef struct { uint32_t src, opr, cmb, k, scale; } Tev;
 typedef struct {
   uint32_t reg[0x120]; /* os registradores da GPU que o material escreve */
   const Tex *tex[3]; int ws[3], wt[3], map[3]; float c[3][6];
-  Tev tev[6]; float lut[3][256], rim[2], phong[2], high; int fire, g7, flat; uint32_t pick[6]; /* geração 7: se não há relevo e que cor do material cada etapa usa */ const char *name;
+  Tev tev[6]; float lut[3][256], rim[2], phong[2], high; int fire, g7, flat; /* flat = a luz vem dos vértices, sem a textura 2 */ uint32_t pick[6]; /* geração 7: que cor do material cada etapa usa */ const char *name;
 } Mat;
 static void mat_reg(void *u, uint32_t r, uint32_t v) { Mat *m = u; if (r < 0x120) m->reg[r] = v; }
 typedef struct { float *t; int n; } LutReg;
@@ -274,6 +274,7 @@ static int materials(const Bch *b, uint32_t model, const Tex *tx, int nt, Mat *o
   if (!n || n > MAXM) return 0;
   for (uint32_t i = 0; i < n; i++, p += b->more ? 0x2C : 0x58) {
     Mat *m = &o[i]; m->name = str(b, u32(b, p + (b->more ? 0x28 : 0x54))); uint32_t q = u32(b, p), wrap = b->more ? u32(b, p + 0x18) : p + 0x18, names = p + (b->more ? 0x1C : 0x48);
+    m->flat = u32(b, q + 0xA4) >> 16 != 0x0201; /* a luz usa a direção guardada na textura 2 */
     commands(b, u32(b, q + 0xC8), u32(b, q + 0xCC), mat_reg, m);
     for (int k = 0; k < 6; k++) m->tev[k] = (Tev){m->reg[STAGE[k]], m->reg[STAGE[k] + 1], m->reg[STAGE[k] + 2], m->reg[STAGE[k] + 3], m->reg[STAGE[k] + 4]};
     for (int k = 0; k < 3; k++) {
@@ -308,7 +309,7 @@ static int materials(const Bch *b, uint32_t model, const Tex *tx, int nt, Mat *o
 }
 
 /* ---- a malha */
-typedef struct { float p[3], n[3], t[3], uv[2][2], col[4], glow[4]; float x, y, iz; } Vtx; /* p, n e t vistos da câmera; glow = os brilhos que o programa de vértices calcula; x, y e 1/z na tela */
+typedef struct { float p[3], n[3], ax[3][3], uv[2][2], col[4], glow[4]; float x, y, iz; } Vtx; /* p, n e ax (os eixos do modelo em repouso) vistos da câmera; glow = os brilhos que o programa de vértices calcula; x, y e 1/z na tela */
 typedef struct { uint32_t fl, fh, off, c0, c1, perm[2]; int fi, fn; uint32_t fw[3]; float fix[12][4]; int ui, un; float uni[96][4]; } VtxReg;
 static float f24(uint32_t v) { int e = (int)(v >> 16 & 127); float r = e || (v & 0xFFFF) ? ldexpf(1.0f + (float)(v & 0xFFFF) / 65536.0f, e - 63) : 0; return v >> 23 & 1 ? -r : r; }
 static void vtx_reg(void *u, uint32_t r, uint32_t v) {
@@ -329,7 +330,7 @@ static void vtx_reg(void *u, uint32_t r, uint32_t v) {
       if (r >= 0x2C1 && r <= 0x2C8 && g->ui < 96) { g->uni[g->ui][3 - g->un] = bits(v); if (++g->un == 4) { g->un = 0; g->ui++; } }
   }
 }
-typedef struct { float pos[3], nor[3], tan[3], col[4], uv[2][2]; int bone[4]; float w[4]; } Raw;
+typedef struct { float pos[3], nor[3], col[4], uv[2][2]; int bone[4]; float w[4]; } Raw;
 
 static int fetch(const Bch *b, const VtxReg *g, uint32_t i, Raw *o) { /* um vértice do arquivo */
   static const uint8_t SZ[4] = {1, 1, 2, 4};
@@ -351,14 +352,14 @@ static int fetch(const Bch *b, const VtxReg *g, uint32_t i, Raw *o) { /* um vér
   if (!has[0]) return -1;
   const float *s7 = g->uni[7], *s8 = g->uni[8]; /* as escalas: posição, normal, tangente e cor; as duas UV e o peso */
   memset(o, 0, sizeof *o);
-  for (int c = 0; c < 3; c++) { o->pos[c] = in[0][c] * s7[0] + g->uni[6][c]; if (has[1]) o->nor[c] = in[1][c]; if (has[2]) o->tan[c] = in[2][c]; }
+  for (int c = 0; c < 3; c++) { o->pos[c] = in[0][c] * s7[0] + g->uni[6][c]; if (has[1]) o->nor[c] = in[1][c]; }
   for (int c = 0; c < 4; c++) o->col[c] = has[3] && s7[3] != 0 ? in[3][c] * s7[3] : 1;
   for (int c = 0; c < 2; c++) { if (has[4]) o->uv[0][c] = in[4][c] * s8[0]; if (has[5]) o->uv[1][c] = in[5][c] * s8[1]; }
   for (int c = 0; c < 4; c++) { o->bone[c] = has[7] && in[7][c] >= 0 && in[7][c] < PAL ? (int)in[7][c] : 0; o->w[c] = has[8] ? in[8][c] * s8[3] : c == 0; }
   return 0;
 }
 
-typedef struct { const Mat *mat; Raw *raw; Vtx *v; int nv; uint16_t *idx, bone[PAL]; int ni, layer, off; const char *name; } Mesh;
+typedef struct { const Mat *mat; Raw *raw; Vtx *v; int nv; uint16_t *idx, bone[PAL]; int ni, layer, seq, off; const char *name; } Mesh;
 typedef struct { uint32_t addr, count; } IdxReg;
 static void idx_reg(void *u, uint32_t r, uint32_t v) { IdxReg *i = u; if (r == 0x227) i->addr = v; else if (r == 0x228) i->count = v; }
 
@@ -388,17 +389,17 @@ static void mesh_pose(Mesh *o, const Bone *bone, const M34 *view, int only_pos) 
   for (int k = 0; k < PAL; k++) { const Bone *q = &bone[o->bone[k]]; pal[k] = mul(&q->world, &q->inv); pal[k] = mul(view, &pal[k]); }
   for (int i = 0; i < o->nv; i++) {
     const Raw *r = &o->raw[i]; Vtx *v = &o->v[i];
-    memset(v->p, 0, sizeof v->p); memset(v->n, 0, sizeof v->n); memset(v->t, 0, sizeof v->t);
+    memset(v->p, 0, sizeof v->p); memset(v->n, 0, sizeof v->n); memset(v->ax, 0, sizeof v->ax);
     for (int k = 0; k < 4; k++) {
       if (r->w[k] == 0) continue;
       const M34 *m = &pal[r->bone[k]];
       apply(m, r->pos, 1, t); for (int c = 0; c < 3; c++) v->p[c] += r->w[k] * t[c];
       if (only_pos) continue;
       apply(m, r->nor, 0, t); for (int c = 0; c < 3; c++) v->n[c] += r->w[k] * t[c];
-      apply(m, r->tan, 0, t); for (int c = 0; c < 3; c++) v->t[c] += r->w[k] * t[c];
+      if (!o->mat->flat) for (int e = 0; e < 3; e++) for (int c = 0; c < 3; c++) v->ax[e][c] += r->w[k] * m->m[c][e];
     }
     if (only_pos) continue;
-    norm3(v->n); norm3(v->t);
+    norm3(v->n);
     /* como no programa de vértices do jogo (a câmera olha na direção de -Z): a luz que volta de baixo, o reflexo e o brilho da borda */
     float nl = v->n[0] * LUZ[0] + v->n[1] * LUZ[1] + v->n[2] * LUZ[2], hh = (nl + v->n[2]) / sqrtf(2 + 2 * LUZ[2]); const Mat *m = o->mat;
     v->glow[0] = m->high > 0 ? clamp01(v->p[1] / m->high) : 0; v->glow[1] = clamp01(-nl) * 0.5f;
@@ -705,13 +706,9 @@ static void shade(const Mat *m, const Vtx *v, float *out) { /* as seis etapas de
     float cr = cosf(c[2]), sr = sinf(c[2]), ts = c[0] * (cr * s - sr * t) - c[0] * c[3], tt = c[1] * (sr * s + cr * t) - c[1] * c[4];
     if (m->tex[k]) sample(m->tex[k], ts, tt, m->ws[k], m->wt[k], m->reg[0x104] & 1, src[3 + k]); else for (int i = 0; i < 4; i++) src[3 + k][i] = 1;
   }
-  if (!m->flat && (v->t[0] != 0 || v->t[1] != 0 || v->t[2] != 0)) { /* o relevo: a textura 2 inclina a superfície */
-    float t[3] = {v->t[0], v->t[1], v->t[2]}, d = t[0] * n[0] + t[1] * n[1] + t[2] * n[2], x = src[5][0] * 2 - 1, y = src[5][1] * 2 - 1, z = 1 - x * x - y * y;
-    for (int i = 0; i < 3; i++) t[i] -= d * n[i];
-    norm3(t); z = z > 0 ? sqrtf(z) : 0;
-    float bt[3] = {n[1] * t[2] - n[2] * t[1], n[2] * t[0] - n[0] * t[2], n[0] * t[1] - n[1] * t[0]};
-    if (m->tex[2] && m->tex[2]->fmt <= 1) { for (int i = 0; i < 3; i++) n[i] = x * t[i] + y * bt[i] + z * n[i]; norm3(n); }
-  }
+  /* A textura 2 não é um relevo: ela guarda para onde a superfície olha no modelo em repouso, já alisado, com metade do comprimento (medido nos vértices de todos os modelos do X). Vale assim, sem
+   * normalizar: é o que mais se aproxima dos desenhos prontos do Omega Ruby e do Ultra Moon */
+  if (!m->flat && m->tex[2] && m->tex[2]->fmt <= 1) for (int c = 0; c < 3; c++) { n[c] = 0; for (int e = 0; e < 3; e++) n[c] += (src[5][e] * 2 - 1) * v->ax[e][c]; }
   float nl = n[0] * LUZ[0] + n[1] * LUZ[1] + n[2] * LUZ[2]; int li = (int)floorf(clamp01(nl) * 127);
   if (m->g7) { /* as três tabelas vão de -1 a 1, e a metade negativa vem depois da positiva. O material pede o ângulo com a câmera, mas os desenhos do jogo são iluminados de cima: vale o ângulo com a luz */
     int e = (int)floorf(nl * 128);
@@ -751,7 +748,7 @@ static void triangle(Tela *t, const Mat *m, const Vtx *a, const Vtx *b, const Vt
     if ((st & 1) && !passes(st >> 4, (float)(st >> 16 & st >> 24 & 255), (float)(t->st[i] & st >> 24 & 255))) continue;
     Vtx v; float o[4], ka = wa * a->iz / iz, kb = wb * b->iz / iz, kc = wc * c->iz / iz;
 #define MIX(f) v.f = ka * a->f + kb * b->f + kc * c->f
-    for (int k = 0; k < 3; k++) { MIX(n[k]); MIX(t[k]); }
+    for (int k = 0; k < 3; k++) { MIX(n[k]); if (!m->flat) for (int e = 0; e < 3; e++) MIX(ax[e][k]); }
     MIX(uv[0][0]); MIX(uv[0][1]); MIX(uv[1][0]); MIX(uv[1][1]);
     for (int k = 0; k < 4; k++) { MIX(col[k]); MIX(glow[k]); }
 #undef MIX
@@ -787,7 +784,7 @@ static float edge(const Tela *t, int x, int y) {
   return clamp01(c * clamp01((a - 0.6f) * 4) + 0.4f);
 }
 
-static int cmp_layer(const void *a, const void *b) { const Mesh *x = a, *y = b; return x->layer != y->layer ? x->layer - y->layer : x->mat < y->mat ? -1 : x->mat > y->mat; }
+static int cmp_layer(const void *a, const void *b) { const Mesh *x = a, *y = b; return x->layer != y->layer ? x->layer - y->layer : x->seq - y->seq; } /* na mesma camada vale a ordem do modelo: o rosto do Spiritomb vem depois da névoa, e as pupilas do Venomoth, dos olhos */
 
 int pkn_model_draw(const PknBuf *model, const PknBuf *tex, const PknBuf *anim, int size, PknImg *out) {
   Bch b = {0}, bt = {0}; Tela t = {0}; int ret = -1, nm = 0, nb = 0, mats = 0; uint8_t *own = NULL;
@@ -838,6 +835,7 @@ int pkn_model_draw(const PknBuf *model, const PknBuf *tex, const PknBuf *anim, i
     for (int k = 0; k < me[i].ni; k++) { const Vtx *v = &me[i].v[me[i].idx[k]]; x0 = fminf(x0, v->x); x1 = fmaxf(x1, v->x); y0 = fminf(y0, v->y); y1 = fmaxf(y1, v->y); }
   }
   float mg = 2 + (float)size / 100; int w = 0, h = 0;
+  for (int i = 0; i < nm; i++) me[i].seq = i;
   qsort(me, (size_t)nm, sizeof *me, cmp_layer);
   for (int turn = 0; turn < 2; turn++) {
     float k = ((float)size - 2 * mg) * SS / fmaxf(x1 - x0, y1 - y0);

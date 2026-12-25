@@ -347,6 +347,26 @@ Na caixa o jogo não guarda os stats: ele os calcula quando o Pokémon sai dela.
 
 Os 17: oito do Red e do Yellow já estavam no nível 100 quando ganharam mais esforço, e na geração 1 o jogo só refaz a conta ao subir de nível ou ao tirar da caixa [D]; oito são os mesmos dois ovos em quatro perfis do Diamond, e o cartão não mostra stats de ovo; um é de um save de teste, com números inventados.
 
+**Os tipos (25/12/2026).** Os das espécies estão nos dados de cada uma (bytes 6 e 7; 7 e 8 na geração 2) e os dos golpes na tabela dos golpes, com três numerações [M]:
+
+| Gerações | Numeração | Tipo do golpe |
+| --- | --- | --- |
+| 1 e 2 | os especiais começam no 20; o Aço é 9 e o "???" do Curse é 19 | byte 3 de linhas de 6 (na 1) e 7 bytes (na 2) |
+| 3 e 4 | 0 a 17, com o "???" no 9 | byte 2 de linhas de 12 bytes; na 4, byte 4 de `waza_tbl` |
+| 5 a 7 | sem o "???", e a Fada (17) da 6 em diante | byte 0 do registro de cada golpe |
+
+Conferidos nas 28 ROMs com espécies e golpes conhecidos, inclusive os que mudaram de tipo (o Bite na geração 2, o Charm e o Clefairy na 6). O tipo do Arceus e o do Silvally saem do número da forma [M para o primeiro; D para o segundo]. Os símbolos são desenhados pelo launcher; não saem das ROMs.
+
+**Os ícones dos itens [M].** Vistos em folhas de contato: os 20 jogos que os têm dão um ícone para todos os itens.
+
+| Jogos | Ícones | De item para arquivo |
+| --- | --- | --- |
+| gerações 1 e 2, Ruby e Sapphire | não existem | o cartão usa uma mochila desenhada |
+| Emerald, FireRed, LeafGreen | 24 x 24, comprimidos | tabela com os endereços da imagem e da paleta |
+| Diamond, Pearl, Platinum / HeartGold, SoulSilver | `itemtool/itemdata/item_icon.narc` / `a/0/1/8` | a mesma tabela que dá o número do item no GBA |
+| geração 5 | `a/0/2/5` | tabela no código; o item 0 aponta para o ícone vazio do fim do pacote |
+| X e Y / ORAS / geração 7 | `a/0/9/4` / `a/0/9/2` / `a/0/6/1`, 32 x 32 | tabela no código, com um arquivo por item |
+
 **Não verificado:** o treino especial da geração 7 (o Bottle Cap), porque nenhum save tem um Pokémon treinado; nenhuma equipe tinha Deoxys, Shedinja ou as outras formas da geração 4.
 
 ## 4. O que falta no nosso motor

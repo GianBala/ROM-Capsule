@@ -45,12 +45,12 @@ A Time Capsule, o Pal Park e o Poké Transfer de dentro dos jogos continuam func
 
 1. Escolha o jogo e o perfil de cada lado: quem manda à esquerda, quem recebe à direita (só aparecem os destinos que o jogo da esquerda alcança). Cada Pokémon aparece de frente, como em batalha ou na ficha, com as cores do brilhante quando é um; a imagem é lida da sua ROM na hora. O X e o Y não guardam esse desenho: ali o launcher desenha o modelo 3D do próprio jogo. No Game Boy a caixa tem 20 vagas em lista (ao gravar, os de baixo sobem).
 2. Arraste de uma caixa para a outra. Clicar em vários os escolhe para irem juntos; "Escolher a caixa toda" escolhe quem pode ir; o botão do meio leva os escolhidos para as vagas livres. Segurar o arrasto sobre a seta vira a caixa.
-   Quem está separado aparece como "indo" de um lado e "novo" do outro, e **nada é gravado ainda**: dá para rearrumar, arrastar de volta ou usar "Devolver tudo". Pelo teclado: setas, Enter para escolher, Delete para devolver.
+   Quem está separado aparece como "Indo" de um lado e "Novo" do outro, e **nada é gravado ainda**: dá para rearrumar, arrastar de volta ou usar "Devolver tudo". Pelo teclado: setas, Enter para escolher, Delete para devolver.
 3. **Transferir…** mostra quem vai e o que acontece com os itens, e pede a confirmação. **É só de ida**, como era no aparelho; entre as gerações 1 e 2 dá para voltar.
 
-O cartão do meio mostra a natureza, a habilidade, o item, o treinador, os stats (HP, ataque, defesa, os especiais e a velocidade, com uma seta no que a natureza aumenta e no que ela diminui) e os golpes do Pokémon, e diz o que muda em cada um, inclusive nos stats. As regras são as do original, menos o minijogo, o limite de seis por vez e a espera:
+O cartão do meio mostra os tipos, a natureza, a habilidade, o item (com o ícone da sua ROM), o treinador, uma tabela com os stats, os IVs e os EVs (no Game Boy, os DVs e o esforço; em verde, o máximo, e uma seta no que a natureza aumenta e no que ela diminui) e os golpes, cada um com o símbolo e a cor do tipo. "O que muda" lista tudo o que a transferência altera naquele Pokémon e, no fim, o que continua igual. No cartão, a ampliação da imagem é a mesma para todos os Pokémon do jogo. Com o mouse parado num Pokémon da caixa, um quadro mostra o resumo dele. As regras são as do original, menos o minijogo, o limite de seis por vez e a espera:
 
-- quem não pode ir aparece apagado, com "não vai", e o cartão diz o motivo;
+- quem não pode ir aparece com o fundo vermelho e o símbolo de bloqueio, e o cartão e o quadro do mouse dizem o motivo;
 - quando o item volta para a mochila e ela está cheia, o Pokémon não vai (o item nunca é apagado);
 - entre as gerações 1 e 2, quem evolui por troca (Kadabra, Machoke, Graveler e Haunter) **chega evoluído**, como na troca de verdade; a Everstone segura a evolução só na chegada à geração 2;
 - das gerações 1 e 2 para a 7, ele ganha natureza e habilidade, o potencial é refeito e a experiência volta ao começo do nível; o cartão mostra antes o que ele vai ganhar;

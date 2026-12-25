@@ -2,6 +2,7 @@
  * uma mexe por vez; sem outra janela, ela é local. O formato dos métodos veio da documentação pública do protocolo e do que os jogos enviam. */
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #include "frd.h"
 #include "gts.h"
@@ -19,7 +20,7 @@
 #define ERR_ROOM_FULL 0x800300C8u
 #define ERR_ROOM_CLOSED 0x800300DBu
 enum { P_NAT = 3, P_NOTICE = 14, P_MATCH = 21, P_MATCH_EXT = 50, P_MATCHMAKE = 109, P_UTILITY = 110, P_RANKING = 112, P_DATASTORE = 115, P_SUBSCRIPTION = 117, P_RATING = 118 };
-enum { SUB_MAX = 512, CARD_MAX = 1024, URL_MAX = 192, ROOMS = 8, ATTRS = 6, APP_MAX = 512, DESC_MAX = 64, KEY = 32, EVENTS = 32 };
+enum { SUB_MAX = 512, CARD_MAX = 1024, URL_MAX = 192, ROOMS = 8, ATTRS = 6, APP_MAX = 512, DESC_MAX = 64, KEY = 32, TAIL = 128, EVENTS = 32 };
 /* os avisos do servidor (NotificationEvent): o tipo é categoria × 1000 + subtipo */
 enum { EV_JOINED = 3001, EV_CANCELLED = 3002, EV_LOST = 3007, EV_LEFT = 3008, EV_OWNER = 4000, EV_CLOSED = 109000, EV_HOST = 110000 };
 enum { ROOM_OWNER_MOVES = 0x10, ROOM_VERBOSE = 0x200 }; /* a sala sobrevive ao dono; todos são avisados de quem entra */
@@ -32,13 +33,18 @@ typedef struct {
   uint32_t card_len;
   uint8_t card[CARD_MAX];      /* a ficha do Battle Spot */
   char url[URL_MAX];           /* onde o jogo dele escuta */
+  uint32_t waiting;            /* o encontro rápido da Festival Plaza (W_*): espera alguém deste grupo, com esta chave */
+  uint32_t group, wait_len;
+  int64_t since;
+  uint8_t wait_key[64];
 } Who;
+enum { W_NO = 0, W_SOON, W_TAKEN, W_HERE, SOON = 20 }; /* não espera; vai esperar (vale por SOON segundos); já lhe deram alguém antes de avisar; espera */
 typedef struct { /* uma sala (MatchmakeSession); id 0 = livre */
-  uint32_t id, owner, host, policy, arg, flags, state, mode, system, attrs, attr[ATTRS], app_len, option;
+  uint32_t id, owner, host, policy, arg, flags, state, mode, system, attrs, attr[ATTRS], app_len, rev, tail_len;
   uint16_t min, max;
   uint8_t open, progress, in[AIR_SEATS]; /* quem está dentro, pelo lugar */
   char desc[DESC_MAX];
-  uint8_t app[APP_MAX], key[KEY];
+  uint8_t app[APP_MAX], key[KEY], tail[TAIL];
 } Room;
 typedef struct { Who who[AIR_SEATS]; Room room[ROOMS]; uint32_t rooms; } World;
 _Static_assert(sizeof(World) <= AIR_COMMON, "o que é de todos tem de caber na área comum");
@@ -132,12 +138,15 @@ void nexgame_station(N3DS *n, const char *url) { struct NexGame *g = get(n); if 
 void nexgame_free(N3DS *n) { if (!n->nexgame) return; free(n->nexgame->alone); free(n->nexgame->store); free(n->nexgame); n->nexgame = NULL; }
 
 /* ---------- presença ---------- */
+/* a ficha herda de Data, que não tem campos: com cabeçalhos, o dela vem depois de um vazio */
 static void put_sub(N3DS *n, Wr *w, const Who *p) {
+  wr_end(w, wr_begin(n, w, 0));
   uint32_t at = wr_begin(n, w, 0);
   wr32(w, p->pid); wr_qbuf(w, p->sub, p->sub_len);
   wr_end(w, at);
 }
 static uint32_t keep_sub(N3DS *n, World *w, Rd *r) {
+  rd_end(r, rd_begin(n, r));
   uint32_t end = rd_begin(n, r), k;
   (void)rd32(r);
   const uint8_t *d = rd_qbuf(r, &k);
@@ -162,6 +171,7 @@ static uint32_t subscription(N3DS *n, World *w, uint32_t method, Rd *r, Wr *o) {
   switch (method) {
   case 1: (void)rd32(r); return keep_sub(n, w, r); /* CreateMySubscriptionData */
   case 2: return keep_sub(n, w, r);                /* UpdateMySubscriptionData */
+  case 14: case 15: (void)rd32(r); return keep_sub(n, w, r); /* as da 7ª geração, sem nome conhecido: um número (0) e a ficha nova */
   case 3: w->who[me].shown = false; return OK;     /* ClearMySubscriptionData */
   case 4: k = read_pids(r, pid, 100); for (uint32_t i = 0; i < k; i++) if (!wanted(g, pid[i]) && g->targets < 100) g->target[g->targets++] = pid[i]; return OK; /* AddTarget */
   case 5: k = read_pids(r, pid, 100); for (uint32_t i = 0; i < k; i++) for (int j = 0; j < g->targets; j++) if (g->target[j] == pid[i]) g->target[j--] = g->target[--g->targets]; return OK;
@@ -183,7 +193,8 @@ static uint32_t subscription(N3DS *n, World *w, uint32_t method, Rd *r, Wr *o) {
     bool friend_ = frd_is_friend(n, p->pid), listed = false;
     for (uint32_t i = 0; i < k; i++) listed |= pid[i] == p->pid;
     if (!(method == 7 ? friend_ : method == 8 ? wanted(g, p->pid) : method == 9 ? !friend_ : listed)) continue;
-    if (method == 9) { uint32_t at = wr_begin(n, o, 0); put_sub(n, o, p); wr8(o, 1); wr_end(o, at); } else put_sub(n, o, p);
+    put_sub(n, o, p);
+    if (method == 9) { uint32_t at = wr_begin(n, o, 0); wr8(o, 1); wr_end(o, at); } /* ActivePlayerSubscriptionData: a ficha e mais um campo */
     found++;
   }
   if (!o->full) for (int i = 0; i < 4; i++) o->p[count_at + (uint32_t)i] = (uint8_t)(found >> (8 * i));
@@ -191,14 +202,13 @@ static uint32_t subscription(N3DS *n, World *w, uint32_t method, Rd *r, Wr *o) {
 }
 
 /* ---------- as salas ---------- */
-enum { SHAPE_OLD = 0, SHAPE_KEY, SHAPE_FULL }; /* o fim da estrutura cresceu com as versões: nada; a chave; o andamento, a chave e uma opção */
+/* A estrutura cresceu com as versões. Nos jogos sem cabeçalho (6ª geração) ela acaba na contagem ou leva também a chave; nos outros vêm ainda o andamento, a chave e, conforme a revisão,
+ * um fim que só interessa aos próprios jogos: opção, parâmetros, hora do início, senhas. O fim é guardado como veio e devolvido igual, com a mesma revisão.
+ * Os campos da 7ª geração foram lidos da definição do protocolo que o próprio Pokémon Sun traz. */
+enum { SHAPE_OLD = 0, SHAPE_KEY };
 
-static bool read_room(N3DS *n, Rd *r, Room *m) { /* a sala dentro do seu envelope: o nome do tipo e dois tamanhos */
+static bool read_session(N3DS *n, Rd *r, Room *m, uint32_t end) {
   uint32_t k;
-  rd_qbuf(r, &k);
-  (void)rd32(r);
-  uint32_t size = rd32(r), end = r->at + size;
-  if (r->bad || size > r->n - r->at) { r->bad = true; return false; }
   memset(m, 0, sizeof *m);
   uint32_t e = rd_begin(n, r);
   m->id = rd32(r); m->owner = rd32(r); m->host = rd32(r); m->min = rd16(r); m->max = rd16(r); m->policy = rd32(r); m->arg = rd32(r); m->flags = rd32(r); m->state = rd32(r);
@@ -206,7 +216,9 @@ static bool read_room(N3DS *n, Rd *r, Room *m) { /* a sala dentro do seu envelop
   if (s && k) memcpy(m->desc, s, k < DESC_MAX ? k : DESC_MAX - 1);
   m->desc[DESC_MAX - 1] = 0;
   rd_end(r, e);
+  if (nex_headers(n) && r->at < r->n) m->rev = r->p[r->at];
   e = rd_begin(n, r);
+  if (e) end = e;
   m->mode = rd32(r);
   m->attrs = rd32(r);
   if (m->attrs > ATTRS) { r->bad = true; return false; }
@@ -217,30 +229,43 @@ static bool read_room(N3DS *n, Rd *r, Room *m) { /* a sala dentro do seu envelop
   if (k) memcpy(m->app, s, k);
   m->app_len = k;
   (void)rd32(r); /* quantos estão dentro: quem conta é o servidor */
-  uint32_t left = end - r->at;
-  n->nexgame->shape = nex_headers(n) && left > 4 ? SHAPE_FULL : left >= 4 ? SHAPE_KEY : SHAPE_OLD;
-  if (n->nexgame->shape == SHAPE_FULL) { m->progress = rd8(r); rd_buf(r, &k); if (!r->bad && end - r->at >= 4) m->option = rd32(r); }
-  rd_end(r, e);
   if (r->bad || r->at > end) { r->bad = true; return false; }
+  if (e) {
+    m->progress = rd8(r); rd_buf(r, &k);
+    if (r->bad || r->at > end || end - r->at > TAIL) { r->bad = true; return false; }
+    m->tail_len = end - r->at;
+    if (m->tail_len) memcpy(m->tail, r->p + r->at, m->tail_len);
+  } else n->nexgame->shape = end - r->at >= 4 ? SHAPE_KEY : SHAPE_OLD;
   r->at = end;
   return true;
 }
-static void write_room(N3DS *n, Wr *w, const Room *m) {
-  int shape = n->nexgame->shape;
-  wr_str(w, "MatchmakeSession");
-  uint32_t at = w->n;
-  wr32(w, 0); wr32(w, 0);
+static bool read_room(N3DS *n, Rd *r, Room *m) { /* a sala dentro do seu envelope: o nome do tipo e dois tamanhos */
+  uint32_t k;
+  rd_qbuf(r, &k);
+  (void)rd32(r);
+  uint32_t size = rd32(r), end = r->at + size;
+  if (r->bad || size > r->n - r->at) { r->bad = true; return false; }
+  return read_session(n, r, m, end);
+}
+static void write_session(N3DS *n, Wr *w, const Room *m) {
+  bool heads = nex_headers(n);
   uint32_t e = wr_begin(n, w, 0);
   wr32(w, m->id); wr32(w, m->owner); wr32(w, m->host); wr16(w, m->min); wr16(w, m->max); wr32(w, m->policy); wr32(w, m->arg); wr32(w, m->flags); wr32(w, m->state); wr_str(w, m->desc);
   wr_end(w, e);
-  e = wr_begin(n, w, shape == SHAPE_FULL ? 3 : 0);
+  e = wr_begin(n, w, m->rev);
   wr32(w, m->mode); wr32(w, m->attrs);
   for (uint32_t i = 0; i < m->attrs; i++) wr32(w, m->attr[i]);
   wr8(w, m->open); wr32(w, m->system); wr_buf(w, m->app, m->app_len); wr32(w, (uint32_t)people(m));
-  if (shape == SHAPE_FULL) wr8(w, m->progress);
-  if (shape) wr_buf(w, m->key, KEY);
-  if (shape == SHAPE_FULL) wr32(w, m->option);
+  if (heads) wr8(w, m->progress);
+  if (heads || n->nexgame->shape == SHAPE_KEY) wr_buf(w, m->key, KEY);
+  if (heads) wr_bytes(w, m->tail, m->tail_len);
   wr_end(w, e);
+}
+static void write_room(N3DS *n, Wr *w, const Room *m) {
+  wr_str(w, "MatchmakeSession");
+  uint32_t at = w->n;
+  wr32(w, 0); wr32(w, 0);
+  write_session(n, w, m);
   if (!w->full) for (int i = 0; i < 4; i++) { w->p[at + (uint32_t)i] = (uint8_t)((w->n - at - 4) >> (8 * i)); w->p[at + 4 + (uint32_t)i] = (uint8_t)((w->n - at - 8) >> (8 * i)); }
 }
 
@@ -255,6 +280,7 @@ static uint32_t room_join(N3DS *n, World *w, Room *m) {
   if (m->flags & ROOM_VERBOSE) for (int k = 0; k < AIR_SEATS; k++) if (m->in[k] && k != me) notice(n, me, EV_JOINED, m->id, w->who[k].pid);
   return OK;
 }
+static void new_key(N3DS *n, uint8_t *key) { for (int i = 0; i < KEY; i += 4) { uint32_t v = nex_random(n); memcpy(key + i, &v, 4); } }
 static Room *room_create(N3DS *n, World *w, const Room *from) {
   Room *m = NULL;
   for (int i = 0; i < ROOMS && !m; i++) if (!w->room[i].id) m = &w->room[i];
@@ -262,7 +288,7 @@ static Room *room_create(N3DS *n, World *w, const Room *from) {
   *m = *from;
   memset(m->in, 0, sizeof m->in);
   m->id = ++w->rooms; m->owner = m->host = n->ident.principal; m->open = 1;
-  for (int i = 0; i < KEY; i += 4) { uint32_t v = nex_random(n); memcpy(m->key + i, &v, 4); }
+  new_key(n, m->key);
   m->in[seat(n)] = 1;
   return m;
 }
@@ -303,7 +329,7 @@ static uint32_t matchmake(N3DS *n, World *w, uint32_t method, Rd *r, Wr *o) {
     if (!read_room(n, r, &want)) return ERR_ARGUMENT;
     if (!(m = room_create(n, w, &want))) return ERR_ROOM_FULL;
     wr32(o, m->id);
-    if (n->nexgame->shape) wr_buf(o, m->key, KEY);
+    if (nex_headers(n) || n->nexgame->shape == SHAPE_KEY) wr_buf(o, m->key, KEY);
     return OK;
   case 7: { /* JoinMatchmakeSession */
     if (!(m = room_by(w, rd32(r)))) return ERR_NO_ROOM;
@@ -313,7 +339,81 @@ static uint32_t matchmake(N3DS *n, World *w, uint32_t method, Rd *r, Wr *o) {
   }
   case 8: { if (!(m = room_by(w, rd32(r)))) return ERR_NO_ROOM; uint32_t i = rd32(r); room_change_attr(m, i, rd32(r)); return OK; }
   case 12: { if (!(m = room_by(w, rd32(r)))) return ERR_NO_ROOM; uint32_t q = rd32(r); if (q > ATTRS) return ERR_ARGUMENT; for (uint32_t i = 0; i < q; i++) room_change_attr(m, i, rd32(r)); return OK; }
-  case 34: return OK; /* ClearMyPreviouslyMatchedUserCache */
+  case 34: /* ClearMyPreviouslyMatchedUserCache; na 7ª geração este número é UpdateProgressScore, e aquele passou a 48 */
+    if (!nex_headers(n)) return OK;
+    if (!(m = room_by(w, rd32(r)))) return ERR_NO_ROOM;
+    m->progress = rd8(r);
+    return OK;
+  case 48: return OK;
+  case 38: /* CreateMatchmakeSessionWithParam */
+    (void)rd_begin(n, r);
+    if (!read_session(n, r, &want, r->n)) return ERR_ARGUMENT;
+    if (!(m = room_create(n, w, &want))) return ERR_ROOM_FULL;
+    write_session(n, o, m);
+    return OK;
+  case 39: { /* JoinMatchmakeSessionWithParam */
+    (void)rd_begin(n, r);
+    if (!(m = room_by(w, rd32(r)))) return ERR_NO_ROOM;
+    uint32_t e = room_join(n, w, m);
+    if (!e) write_session(n, o, m);
+    return e;
+  }
+  case 40: { /* AutoMatchmakeWithParam_Postpone: a sala, e no fim os critérios ou os números das salas que servem */
+    uint32_t e = rd_begin(n, r), gid[32];
+    if (!read_session(n, r, &want, r->n)) return ERR_ARGUMENT;
+    read_pids(r, gid, 32); (void)rd32(r); (void)rd32(r); rd_qbuf(r, &k); (void)rd16(r);
+    k = rd32(r);
+    if (k > 4) return ERR_ARGUMENT;
+    for (uint32_t i = 0; i < k; i++) read_criteria(n, r, &c[i]);
+    uint32_t gids = read_pids(r, gid, 32);
+    rd_end(r, e);
+    if (r->bad) return ERR_ARGUMENT;
+    for (uint32_t i = 0; i < gids && !m; i++) { Room *q = room_by(w, gid[i]); if (q && q->open && !q->in[me] && people(q) < q->max) m = q; }
+    for (uint32_t j = 0; j < k && !m; j++) for (int i = 0; i < ROOMS && !m; i++) if (fits(w, &w->room[i], &c[j], me)) m = &w->room[i];
+    if (m) { uint32_t q = room_join(n, w, m); if (q) return q; }
+    else if (!(m = room_create(n, w, &want))) return ERR_ROOM_FULL;
+    write_session(n, o, m);
+    return OK;
+  }
+  case 41: if (!(m = room_by(w, rd32(r)))) return ERR_NO_ROOM; write_session(n, o, m); return OK; /* FindMatchmakeSessionByGatheringIdDetail */
+  case 49: case 50: { /* GetAttractionStatus(WithGroupId): as missões da Festival Plaza. As mundiais eram eventos da época, então não há nenhuma aberta */
+    uint32_t e = wr_begin(n, o, 0);
+    wr16(o, 60); wr8(o, 0); wr16(o, 0); wr16(o, 0); wr32(o, 0);
+    wr_end(o, e);
+    wr16(o, 300); /* de quanto em quanto tempo perguntar de novo, em segundos */
+    return OK;
+  }
+  case 51: { /* SimpleMatchmake(grupo): alguém está esperando? Quem não acha ninguém recebe a própria conta e uma chave nova: é assim que o jogo sabe que vai ser o anfitrião.
+                Entre esta resposta e o aviso de que espera (52) passa meio segundo; para dois que perguntam juntos não virarem dois anfitriões, ele já vale como quem espera, por pouco tempo */
+    Who *mine = &w->who[me];
+    int64_t now = (int64_t)time(NULL);
+    k = rd32(r);
+    if (r->bad) return ERR_ARGUMENT;
+    mine->waiting = W_NO;
+    int s = 0;
+    while (s < AIR_SEATS && (s == me || !w->who[s].session || w->who[s].group != k || !(w->who[s].waiting == W_HERE || (w->who[s].waiting == W_SOON && now - w->who[s].since < SOON)))) s++;
+    bool found = s < AIR_SEATS;
+    if (!found) { new_key(n, mine->wait_key); mine->wait_len = KEY; mine->group = k; mine->waiting = W_SOON; mine->since = now; }
+    Who *p = found ? &w->who[s] : mine;
+    wr8(o, found);
+    uint32_t e = wr_begin(n, o, 0);
+    wr32(o, p->pid); wr_buf(o, p->wait_key, p->wait_len); wr32(o, found && p->url[0]);
+    if (found && p->url[0]) wr_str(o, p->url);
+    wr_end(o, e);
+    if (found) p->waiting = p->waiting == W_SOON ? W_TAKEN : W_NO;
+    return OK;
+  }
+  case 52: { /* EntrySimpleMatchmake(grupo, chave): fico esperando; a chave é a que o 51 deu */
+    Who *p = &w->who[me];
+    uint32_t g = rd32(r);
+    const uint8_t *d = rd_buf(r, &k);
+    if (r->bad || !k || k > sizeof p->wait_key) return ERR_ARGUMENT;
+    if (p->waiting == W_TAKEN && p->group == g && p->wait_len == k && !memcmp(p->wait_key, d, k)) { p->waiting = W_NO; return OK; } /* já tem par, a caminho */
+    memcpy(p->wait_key, d, k);
+    p->wait_len = k; p->group = g; p->waiting = W_HERE;
+    return OK;
+  }
+  case 53: wr8(o, w->who[me].waiting != W_NO); w->who[me].waiting = W_NO; return OK; /* CancelSimpleMatchmakeEntry */
   case 3: /* AutoMatchmake_Postpone: a sala pedida é também o critério */
     if (!read_room(n, r, &want)) return ERR_ARGUMENT;
     for (int i = 0; i < ROOMS && !m; i++) {

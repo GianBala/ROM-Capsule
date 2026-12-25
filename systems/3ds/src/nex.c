@@ -223,8 +223,9 @@ static uint32_t auth_call(N3DS *n, uint32_t method, Rd *r, Wr *w) {
       uint32_t tn;
       rd_qbuf(r, &tn); (void)rd32(r); (void)rd32(r);
       uint32_t left = r->n - r->at, at = r->at;
-      (void)rd8(r);
-      n->nex->headers = rd32(r) == left - 5;
+      bool head = rd8(r) == 0;
+      uint32_t size = rd32(r);
+      n->nex->headers = head && (size == left - 5 || (!size && left >= 10 && !rd8(r) && rd32(r) == left - 10)); /* no segundo caso, a ficha vem depois da estrutura vazia de que ela deriva */
       r->at = at;
       if (r->bad) return ERR_ACCESS;
     }
@@ -390,7 +391,7 @@ void nex_input(N3DS *n, uint32_t ip, uint16_t port, uint16_t from, const uint8_t
     for (int i = 0; !c && i < CONNS; i++) if (!x->c[i].used) c = &x->c[i];
     if (!c) c = &x->c[0];
     drop(c);
-    c->used = true; c->secure = port == NEX_GAME_PORT; c->from = from; c->port = port; c->src = d[6]; c->dst = d[7]; c->functions = functions;
+    c->used = true; c->secure = port == NEX_GAME_PORT; c->from = from; c->port = port; c->src = d[6]; c->dst = d[7]; c->functions = functions & 0xFF; /* só a versão menor: com o resto do que o Sun oferece devolvido, ele desiste */
     fill(x, c->mine, 16);
     uint8_t o[64];
     send_raw(n, c, T_SYN, F_ACK | F_SIZE, seq, o, options(c, o, true, true), NULL, 0);

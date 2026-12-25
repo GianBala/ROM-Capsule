@@ -236,6 +236,7 @@ static bool open_ticket(Con *c, const uint8_t *t, uint32_t n, uint32_t target) {
 /* a entrada inteira; headers = um jogo das versões novas, com a revisão e o tamanho na frente de cada estrutura */
 static uint8_t A[70000];
 static Wr args(void) { return (Wr){A, 0, sizeof A, false}; }
+static bool heirs; /* a ficha de entrada diz também, vazia, a estrutura de que herda, como a do Pokémon Sun */
 static bool login(Con *c, bool headers) {
   uint32_t k;
   char pid[16];
@@ -247,6 +248,7 @@ static bool login(Con *c, bool headers) {
   snprintf(pid, sizeof pid, "%u", c->n->ident.principal);
   wr_str(&w, pid); wr_str(&w, "AuthenticationInfo");
   uint8_t info[64]; Wr f = {info, 0, sizeof info, false};
+  if (headers && heirs) { wr8(&f, 0); wr32(&f, 0); }
   if (headers) { wr8(&f, 0); wr32(&f, 19); }
   wr_str(&f, "ficha12"); wr32(&f, 3); wr8(&f, 1); wr32(&f, 0);
   wr32(&w, f.n + 4); wr32(&w, f.n); wr_bytes(&w, info, f.n);
@@ -436,14 +438,14 @@ static void test_login(void) {
 }
 
 /* ---------- presença ---------- */
-static void show(Con *c, const char *text, uint32_t method) { Wr w = args(); if (method == 1) wr32(&w, 0); uint32_t e = mark(c, &w); wr32(&w, 0); wr_qbuf(&w, text, (uint32_t)strlen(text)); done(&w, e); rmc(c, 117, method, &w); }
+static void show(Con *c, const char *text, uint32_t method) { Wr w = args(); if (method == 1 || method == 15) wr32(&w, 0); mark(c, &w); uint32_t e = mark(c, &w); wr32(&w, 0); wr_qbuf(&w, text, (uint32_t)strlen(text)); done(&w, e); rmc(c, 117, method, &w); }
 static int others(Con *c, uint32_t method, const uint32_t *pid, uint32_t k, char *first) {
   Wr w = args(); if (method >= 10) { wr32(&w, k); for (uint32_t i = 0; i < k; i++) wr32(&w, pid[i]); }
   Rd r = rmc(c, 117, method, &w);
   uint32_t found = rd32(&r), n;
   if (r.bad) return -1;
   first[0] = 0;
-  if (found) { if (method == 9) skip(c, &r); skip(c, &r); (void)rd32(&r); const uint8_t *d = rd_qbuf(&r, &n); if (d) { memcpy(first, d, n); first[n] = 0; } }
+  if (found) { skip(c, &r); skip(c, &r); (void)rd32(&r); const uint8_t *d = rd_qbuf(&r, &n); if (d) { memcpy(first, d, n); first[n] = 0; } }
   return r.bad ? -1 : (int)found;
 }
 static void test_presence(bool headers) {
@@ -463,7 +465,8 @@ static void test_presence(bool headers) {
   show(c[1], "mudei", 2); CHECK(others(c[0], 7, NULL, 0, s) == 2 && !strcmp(s, "mudei"), "a ficha muda");
   rmc(c[1], 117, 3, NULL); CHECK(others(c[0], 7, NULL, 0, s) == 1, "retira-se");
   hang_up(c[2]); CHECK(others(c[0], 7, NULL, 0, s) == 0, "quem sai do servidor some");
-  w = args(); if (headers) { wr8(&w, 0); wr32(&w, 606); } wr32(&w, 0); wr16(&w, 600); for (int i = 0; i < 600; i++) wr8(&w, 1); rmc(c[0], 117, 2, &w); CHECK(c[0]->err, "ficha grande demais é recusada");
+  if (headers) { show(c[1], "de novo", 15); CHECK(!c[1]->err && others(c[0], 7, NULL, 0, s) == 1 && !strcmp(s, "de novo"), "a ficha nova da 7ª geração"); }
+  w = args(); mark(c[0], &w); if (headers) { wr8(&w, 0); wr32(&w, 606); } wr32(&w, 0); wr16(&w, 600); for (int i = 0; i < 600; i++) wr8(&w, 1); rmc(c[0], 117, 2, &w); CHECK(c[0]->err, "ficha grande demais é recusada");
   for (int i = 0; i < 3; i++) con_free(c[i]);
 }
 
@@ -520,6 +523,46 @@ static bool told(Con *c, uint32_t type, uint32_t id, uint32_t pid) { /* recebeu 
   }
   return false;
 }
+/* ---------- o encontro rápido da Festival Plaza ---------- */
+typedef struct { bool ok, found; uint32_t pid; uint8_t key[32]; char url[200]; } Quick;
+static Quick quick(Con *c, uint32_t group) {
+  Quick q = {0};
+  Wr w = args(); wr32(&w, group);
+  Rd r = rmc(c, 109, 51, &w);
+  uint32_t k;
+  q.found = rd8(&r); skip(c, &r); q.pid = rd32(&r);
+  const uint8_t *d = rd_buf(&r, &k); if (d && k == 32) memcpy(q.key, d, 32);
+  q.ok = !r.bad && k == 32;
+  if (rd32(&r)) { d = rd_qbuf(&r, &k); if (d && k < sizeof q.url) memcpy(q.url, d, k); }
+  q.ok = q.ok && !r.bad && r.at == r.n;
+  return q;
+}
+static bool wait_here(Con *c, uint32_t group, const uint8_t *key, uint32_t k) { Wr w = args(); wr32(&w, group); wr_buf(&w, key, k); rmc(c, 109, 52, &w); return !c->err; }
+static bool give_up(Con *c, uint32_t group) { Wr w = args(); wr32(&w, group); Rd r = rmc(c, 109, 53, &w); return rd8(&r) == 1; }
+static void test_quick(void) {
+  new_tag();
+  Con *c[4];
+  for (int i = 0; i < 4; i++) { char w[16]; snprintf(w, sizeof w, "q/%d", i); c[i] = con_new(w, true); }
+  meet(c, 4);
+  heirs = true;
+  for (int i = 0; i < 4; i++) CHECK(login(c[i], true), "entra %d", i);
+  heirs = false;
+  Rd r = rmc(c[0], 109, 49, NULL); CHECK(!c[0]->err && r.n - r.at == 18, "nenhuma missão mundial (%u)", r.n - r.at);
+  static const uint8_t none[32];
+  Quick a = quick(c[0], 64); CHECK(a.ok && !a.found && a.pid == c[0]->n->ident.principal && memcmp(a.key, none, 32), "ninguém: recebe a própria conta e uma chave");
+  CHECK(wait_here(c[0], 64, a.key, 32), "espera");
+  Quick b = quick(c[1], 65); CHECK(b.ok && !b.found, "outro grupo não serve");
+  CHECK(give_up(c[1], 65) && !give_up(c[1], 65), "desiste uma vez só");
+  b = quick(c[1], 64); CHECK(b.ok && b.found && b.pid == a.pid && !memcmp(b.key, a.key, 32) && strstr(b.url, "address="), "acha quem espera, com a chave e o endereço");
+  Quick d = quick(c[2], 64); CHECK(d.ok && !d.found && d.pid == c[2]->n->ident.principal, "e quem já tem par não é dado a um terceiro");
+  Quick e = quick(c[3], 64); CHECK(e.ok && e.found && e.pid == d.pid && !memcmp(e.key, d.key, 32), "quem ainda vai avisar que espera já serve");
+  CHECK(wait_here(c[2], 64, d.key, 32) && !(b = quick(c[1], 64)).found, "e, ao avisar, não volta para a fila");
+  CHECK(give_up(c[1], 64) && !quick(c[1], 64).found && !quick(c[1], 64).found, "ninguém acha a si mesmo");
+  uint8_t big[80] = {1}; CHECK(!wait_here(c[1], 64, big, 80) && !wait_here(c[1], 64, big, 0), "chave de tamanho impossível");
+  hang_up(c[1]); CHECK(!quick(c[0], 64).found, "quem sai do servidor sai da fila");
+  for (int i = 0; i < 4; i++) con_free(c[i]);
+}
+
 static void test_rooms(bool headers) {
   new_tag();
   Con *c[4]; uint32_t pid[4];
@@ -726,6 +769,7 @@ static void test_http(void) {
   }
   b[at + 5] = 3; http_get(c, s, http_open(c, s, V), b, n, o, &st); CHECK(st == 400, "a quantidade não bate com o tamanho");
   http_get(c, s, http_open(c, s, V), b, 5, o, &st); CHECK(st == 400, "sem o fim da ficha");
+  http_get(c, s, http_open(c, s, "https://x/validator2/v1/public_key"), b, n, o, &st); CHECK(st == 200, "a chave da 7ª geração, no endereço dela");
   http_get(c, s, http_open(c, s, "https://x/validator/v1/validatex"), b, n, o, &st); CHECK(st == 404, "outra página");
   int k = 0; while (k < 50 && http_open(c, s, V)) k++; CHECK(k == 8, "oito pedidos ao mesmo tempo: %d", k);
   for (int it = 0; it < 40000; it++) {
@@ -830,7 +874,7 @@ int main(void) {
   test_soc();
   test_login();
   test_presence(false); test_presence(true);
-  test_rooms(false); test_rooms(true);
+  test_rooms(false); test_rooms(true); test_quick();
   test_gts(false, path); test_gts(true, path); test_gts_full();
   CHECK(!g_bad, "nenhum pacote do servidor veio errado");
   test_http();

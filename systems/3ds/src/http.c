@@ -51,8 +51,8 @@ static void respond(N3DS *n, Ctx *c) {
   c->ready = n->now + DELAY;
   c->status = 200;
   const char *p = strstr(c->url, "/validator");
-  if (page(p, "/validator/v1/validate")) validate6(c);
-  else if (page(p, "/validator/v1/public_key")) public6(c);
+  if (page(p, "/validator/v1/validate") || page(p, "/validator2/v1/validate")) validate6(c);
+  else if (page(p, "/validator/v1/public_key") || page(p, "/validator2/v1/public_key")) public6(c);
   else c->status = 404;
   if (TRACE(n)) {
     fprintf(stderr, "[http] %u %s (%u bytes):", (unsigned)n->frames, c->url, c->len);

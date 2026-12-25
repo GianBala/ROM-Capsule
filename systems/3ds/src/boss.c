@@ -1,7 +1,7 @@
 /* SpotPass (boss:U). Os jogos registram uma tarefa com um endereço, mandam baixar e leem o arquivo recebido ("NsData"), que tem um número. Comandos: o Azahar, só como referência de
  * comportamento.
  * Só um arquivo existe aqui: as regras da batalha livre do Battle Spot, sem as quais os jogos não procuram adversário. Elas são lidas do cartucho; para qualquer outro endereço o download
- * termina sem nada.
+ * termina sem nada. A lista de presentes do Mystery Gift também é respondida, mas vazia: o texto vai para um arquivo que o jogo criou e entregou.
  * Na geração 6 são quatro (individual, dupla, tripla, rotação), já no formato exato do download.
  * Na 7 o download é um pacote de seis: individual, dupla e Battle Royal com os Pokémon especiais permitidos e as mesmas três com eles proibidos. No cartucho estão as da batalha
  * pontuada, iguais às da livre com os especiais proibidos (Sun e Moon têm as duas cópias, e só muda a categoria), e as do Battle Royal Dome, de onde sai a terceira; as permitidas são as
@@ -11,15 +11,16 @@
 
 #include "boss.h"
 #include "svcutil.h"
+#include "uds.h"
 
 #define RES_OK 0u
 #define ERR_NONE 0xC8A0D02Bu /* não há esse dado */
 #define TRACE(n) ((n)->trace_net || (n)->trace_services)
-enum { PROP_URL = 7, URL_MAX = 0x200, PACK = 0x40, FILE_MAX = PACK + 0x4A8 * 6, FREE_ID = 30000 };
-enum { TASK_FAILED = 0, TASK_DONE = 6 };
+enum { PROP_URL = 7, PROP_FILE = 0xC, PROP_STATE = 0x1D, URL_MAX = 0x200, PACK = 0x40, FILE_MAX = PACK + 0x4A8 * 6, FREE_ID = 30000 };
+enum { TASK_FAILED = 0, TASK_DONE = 6, HTTP_FAILED = 1 };
 
-struct Boss { char url[URL_MAX + 1]; bool done; uint32_t size, id; uint8_t file[FILE_MAX]; };
-void boss_free(N3DS *n) { free(n->boss); n->boss = NULL; }
+struct Boss { char url[URL_MAX + 1]; bool done; KObj *list; uint32_t size, id; uint8_t file[FILE_MAX]; };
+void boss_free(N3DS *n) { if (n->boss) kobj_keep(&n->boss->list, NULL); free(n->boss); n->boss = NULL; }
 
 /* As conferências que fecham cada regra: CRC-16/CCITT na geração 6 e, na 7, a refletida de 0xA001, invertida no fim. */
 static uint16_t crc6(const uint8_t *p, size_t n) {
@@ -91,11 +92,26 @@ static uint32_t free_rules(N3DS *n, const char *file, uint8_t out[FILE_MAX]) { /
   return 0;
 }
 
+/* A lista de arquivos é texto: o SHA-1 do que vem depois; o tamanho de tudo, em dez algarismos; e uma linha por arquivo, aqui nenhuma. O que sobra do arquivo, que o jogo criou maior, ele
+ * não lê. */
+static bool empty_list(N3DS *n, KObj *f) {
+  static const char rest[] = "0000000054\r\n";
+  uint8_t h[20];
+  char t[64];
+  uint32_t wrote = 0;
+  if (!f) return false;
+  n3ds_sha1(rest, sizeof rest - 1, h);
+  for (int i = 0; i < 20; i++) snprintf(t + 2 * i, 3, "%02x", h[i]);
+  uint32_t size = 40 + (uint32_t)snprintf(t + 40, sizeof t - 40, "\r\n%s", rest);
+  return !fsstore_write(n, f->hnode, 0, (const uint8_t *)t, size, &wrote) && wrote == size;
+}
+
 static void download(N3DS *n, struct Boss *b) {
   const char *name = strrchr(b->url, '/');
   b->size = name ? free_rules(n, name, b->file) : 0;
-  b->done = b->size != 0;
-  if (b->done) b->id = FREE_ID;
+  if (b->size) b->id = FREE_ID;
+  b->done = b->size || (strstr(b->url, "/filelist/") && empty_list(n, b->list));
+  kobj_keep(&b->list, NULL);
   if (TRACE(n)) fprintf(stderr, "[boss] %u %s: %u bytes\n", (unsigned)n->frames, b->url, b->size);
 }
 
@@ -113,6 +129,7 @@ void boss_request(Cpu *cpu, KObj *s, uint32_t *cmd) {
   struct Boss *b = n->boss;
   if (TRACE(n)) fprintf(stderr, "[boss] %u %04X %08X %08X %08X\n", (unsigned)n->frames, id, cmd[1], cmd[2], cmd[3]);
   if (b && id == 0x26) { if (cmd[1] == b->id) b->size = 0; reply(cmd, id, 1, 0, RES_OK); return; } /* DeleteNsData: o único daqui que não traz um espaço de memória */
+  if (b && id == 0x2E) { uint32_t why = cmd[1] & 0xFF; reply(cmd, id, 2, 0, RES_OK); cmd[2] = why; return; } /* GetErrorCode(resultado): o número que aparece para o jogador */
   if (!b || (cmd[0] & 63) != 2) { reply(cmd, id, 1, 0, RES_OK); return; }
   switch (id) {
   case 0x14: { /* SendProperty(qual, tamanho) */
@@ -121,8 +138,27 @@ void boss_request(Cpu *cpu, KObj *s, uint32_t *cmd) {
     answer(cmd, id, 1, RES_OK, desc, va);
     return;
   }
+  case 0x15: { /* SendPropertyHandle(qual, descritor, arquivo) */
+    KObj *f = cmd[1] == PROP_FILE ? kobj_get(n, va, KT_SESSION) : NULL;
+    if (f && f->service == SVC_FSFILE && f->host && f->hwrite) kobj_keep(&b->list, f);
+    reply(cmd, id, 1, 0, RES_OK);
+    return;
+  }
+  case 0x16: { /* ReceiveProperty(qual, tamanho): da tarefa que terminou só importa o estado; o resto (erros, tentativas, horários) fica zerado */
+    uint8_t v[0x40] = {(cmd[1] & 0xFFFF) == PROP_STATE && b->done ? TASK_DONE : 0};
+    for (uint32_t at = 0; at < cmd[2] && at < URL_MAX; at += sizeof v) {
+      sys_write(n, va + at, v, cmd[2] - at < sizeof v ? cmd[2] - at : (uint32_t)sizeof v);
+      v[0] = 0;
+    }
+    uint32_t size = cmd[2];
+    answer(cmd, id, 2, RES_OK, desc, va); cmd[2] = size;
+    return;
+  }
   case 0x1C: case 0x1D: case 0x33: download(n, b); answer(cmd, id, 1, RES_OK, desc, va); return; /* StartTask, StartTaskImmediate, StartBgImmediate */
   case 0x20: answer(cmd, id, 4, RES_OK, desc, va); cmd[2] = b->done ? TASK_DONE : TASK_FAILED; cmd[3] = 0; cmd[4] = 0; return; /* GetTaskState */
+  case 0x21: answer(cmd, id, 4, RES_OK, desc, va); cmd[2] = b->done ? 0 : HTTP_FAILED; cmd[3] = 0; cmd[4] = 0; return; /* GetTaskResult */
+  case 0x22: answer(cmd, id, 4, RES_OK, desc, va); cmd[2] = b->done ? 0 : HTTP_FAILED; cmd[3] = 0; cmd[4] = 0; return; /* GetTaskCommErrorCode */
+  case 0x23: case 0x24: answer(cmd, id, 2, RES_OK, desc, va); cmd[2] = 0; return; /* GetTaskStatus, GetTaskError */
   case 0x10: case 0x11: case 0x12: case 0x13: { /* GetNsDataIdList(filtro, cabem, início, primeiro número) */
     uint32_t k = b->size && cmd[2] ? 1 : 0;
     if (k) sys_write(n, va, &b->id, 4);

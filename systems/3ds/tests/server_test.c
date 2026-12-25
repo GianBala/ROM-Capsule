@@ -971,6 +971,26 @@ static void test_boss(void) {
     c->cmd[1] = 30001; c->cmd[2] = 0; c->cmd[3] = 0; c->cmd[4] = 4; c->cmd[5] = 4 << 4 | 0xC; c->cmd[6] = OUT; CHECK(call(c, s, 0x00280102)[1], "outro número não existe");
     c->cmd[1] = 30000; call(c, s, 0x00260040); CHECK(!ids(c, s), "apagado, some");
   }
+  { /* a lista de presentes: vai para o arquivo do jogo, com o tamanho e o SHA-1 certos, e sem nenhum presente */
+    const char *L = "https://npfl/p01/filelist/x/FGONLYT";
+    char pre[64]; uint32_t err = 0, got = 0; uint8_t t[80], h[20];
+    CHECK(fetch(c, s, L) == 0, "sem o arquivo do jogo, falha");
+    CHECK(!fsstore_open_archive(c->n, 9, (const uint8_t *)"", 1, pre, sizeof pre) && !fsstore_create_file(c->n, pre, "/lista", 500), "o arquivo do jogo");
+    int node = fsstore_open_file(c->n, pre, "/lista", 2, &err);
+    KObj *f = kobj_new(c->n, KT_SESSION); f->service = SVC_FSFILE; f->host = true; f->hnode = node;
+    uint32_t fh = kobj_handle(c->n, f); f->refs--; /* a dona é a tabela */
+    for (int w = 0; w < 2; w++) {
+      f->hwrite = w;
+      c->cmd[1] = 0xC; c->cmd[2] = 0; c->cmd[3] = fh; CHECK(!call(c, s, 0x00150042)[1], "entrega o arquivo");
+      CHECK(fetch(c, s, L) == (w ? 6u : 0u), "só num arquivo aberto para escrita");
+    }
+    c->cmd[1] = 0x1D; c->cmd[2] = 1; c->cmd[3] = 1 << 4 | 0xC; c->cmd[4] = OUT; CHECK(!call(c, s, 0x00160082)[1] && c->cmd[2] == 1 && o[0] == 6, "o estado também pela propriedade");
+    fsstore_read(c->n, node, 0, t, sizeof t, &got);
+    n3ds_sha1(t + 42, 12, h);
+    char hex[41]; for (int i = 0; i < 20; i++) snprintf(hex + 2 * i, 3, "%02x", h[i]);
+    CHECK(got == sizeof t && !memcmp(t, hex, 40) && !memcmp(t + 40, "\r\n0000000054\r\n", 15), "a lista vazia");
+    CHECK(fetch(c, s, L) == 0, "cada arquivo serve uma vez");
+  }
   for (int it = 0; it < 40000; it++) {
     for (int j = 1; j < 68; j++) c->cmd[j] = rnd() % 3 == 0 ? MEM + rnd() % (MEMN + 64) : rnd() % 3 == 0 ? rnd() << 16 | rnd() : rnd() % 3 == 0 ? 30000 : rnd() % 3000;
     call(c, s, (rnd() % 0x38) << 16 | (rnd() % 7) << 6 | 2);

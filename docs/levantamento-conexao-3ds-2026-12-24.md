@@ -314,12 +314,16 @@ Fatos medidos:
 - **Formato da geração 7:** seções com o nome em claro (`gfmodel`, `material`, `mesh`, `texture`, `shader`). As listas de comandos da GPU, os programas e os parâmetros de cada material são os mesmos da geração 6. A rotação da
   animação é um eixo cujo comprimento é a metade do ângulo; as outras seções movem as texturas (3, a expressão dos olhos), trocam cores (5) e escondem malhas (6, a língua comprida do Gengar). Conferido nos 1.154 modelos do Ultra Moon: a leitura das seções e dos materiais acaba no byte esperado.
 - **Câmera e luz:** no X, a ficha mostra o modelo virado 20,8 graus, com uma luz de cima e da frente. Nos desenhos da geração 7 o modelo está uns 22 graus para o outro lado (medido pela silhueta de 16 deles), com a mesma luz.
+- **Peças que só servem aos golpes:** o modelo da geração 6 traz todas ligadas (o escudo do Chesnaught, a varinha da Delphox, o olho fechado do Froakie). No arquivo 5, as partes 2 em diante dizem quais aparecem em cada animação e as 20 em diante, que pedaço da textura vai na boca e nos olhos; vale a primeira de cada, a da espera.
+- **Ordem de desenho:** dentro de uma camada, a ordem em que o modelo lista as malhas. Em outra ordem, a névoa cobre o rosto do Spiritomb e o globo do olho cobre as pupilas do Venomoth.
+- **Textura 2 (`...Nor`):** não é relevo. Guarda para onde a superfície olha no modelo em repouso, com metade do comprimento (correlação de 0,80 a 0,85 com a normal, eixo por eixo, em 6.825 malhas do X), e a luz a usa sem normalizar. Só vale nos materiais marcados com `0x0201` em `0xA6`. Contra os desenhos prontos, a diferença média de cor caiu de 31,5 para 28,0 no Omega Ruby (232 Pokémon) e de 29,2 para 25,3 no Ultra Moon (91).
 - **Quadro da animação:** o primeiro, a não ser que outro mostre bem mais do Pokémon (asas abertas). Quem é fino visto de frente é visto um pouco de cima.
 
 | Prova | Resultado |
 | --- | --- |
 | todas as espécies, formas e sexos, normais e brilhantes, nos 28 jogos | todas com imagem, inclusive os ovos [M] |
 | os modelos do X contra o que o jogo desenha na ficha | mesmas cores, mesmo contorno, à vista [M] |
+| as 984 imagens do X, vistas uma a uma | sem peça sobrando, sem rosto faltando e sem mancha de sombra [M] |
 | os 95 desenhos cortados do Ultra Moon e os 93 do Sun, refeitos do modelo | inteiros, vistos um a um, normais e brilhantes no Ultra Moon [M] |
 | arquivos com bytes trocados ou cortados, com ASan e UBSan no Linux | sem erro de memória; o pior desenho levou meio segundo [M] |
 

@@ -1863,10 +1863,23 @@ void run_transfer(const std::string &root, const std::string &synth) {
     ui.run(2);
     ui.arrasta_e_solta("de:2", "para:122");
     CHECK(tr.staged.size() == 1 && tr.items_back().empty() && tr.items_kept().size() == 1 && tr.items_kept()[0] == "ITEM 200" && diz(tr.changes(2), "O item Item 190 vai junto") && diz(tr.changes(2), "Pal Park, com a data de hoje") && tr.keeps(2).find("IVs") != std::string::npos, "%s\n%s", tudo(tr.changes(2)).c_str(), tr.keeps(2).c_str());
+    {
+      const PknMonInfo &m = tr.cell(0, 2)->m;
+      CHECK(m.ball == 4 && tr.met_place(0, m) == "LUGAR 88" && Transfer::met_detail(m) == "Nível 7" && tr.keeps(2).find("Poké Ball") != std::string::npos, "%s / %s", tr.met_place(0, m).c_str(), Transfer::met_detail(m).c_str());
+      PknMonInfo x = m;
+      x.met = PKN_MET_NONE;
+      CHECK(tr.met_place(0, x) == "Sem registro" && Transfer::met_detail(x).empty());
+      x.met = PKN_MET_PLACE;
+      x.place = 87 + 300;  // um lugar que a ROM não conhece: fica a região do jogo de origem
+      CHECK(tr.met_place(0, x) == "Região de Hoenn");
+      x.origin = 15;
+      CHECK(tr.met_place(0, x) == "Lugar distante");
+    }
     ui.click_on("Transferir…");
     ui.click_on("Transferir agora");
     ui.espera();
     CHECK(tr.phase == Transfer::Phase::Done && tr.went.size() == 1 && tr.went[0].species == 25 && tr.cell(0, 2)->st == 0 && tr.cell(1, 122)->st == 1 && tr.cell(1, 122)->m.item == 190, "%s", tr.error.c_str());
+    CHECK(tr.cell(1, 122)->m.ball == 4 && tr.met_place(1, tr.cell(1, 122)->m) == "Região de Hoenn" && !Transfer::met_detail(tr.cell(1, 122)->m).compare(0, 9, "Pal Park "), "%s", Transfer::met_detail(tr.cell(1, 122)->m).c_str());
     ui.click_on("Transferir mais");
     // o mesmo jogo é destino de um e origem do outro
     ui.click_on("tr:de");

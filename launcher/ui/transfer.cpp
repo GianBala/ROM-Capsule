@@ -366,6 +366,45 @@ const PknMonInfo *Transfer::info(int k, int pos, int *from_side) const {
 const char *Transfer::text(int k, int kind, int i) const { return side[k].rom && side[k].rom->ok ? pkn_view_text(&side[k].rom->view, kind, i) : ""; }
 const char *Transfer::species(int k, const PknMonInfo &m) const { return m.egg ? T("Ovo", "Egg") : text(k, PKN_TXT_SPECIES, m.species); }
 
+static std::string fmt(const char *f, ...) {
+  char b[600];
+  va_list v;
+  va_start(v, f);
+  vsnprintf(b, sizeof b, f, v);
+  va_end(v);
+  return b;
+}
+const char *Transfer::region(int r) {
+  static const char *const N[] = {"", "Kanto", "Johto", "Hoenn", "Sinnoh", "Unova", "Kalos", "Alola"};
+  return r > 0 && r < (int)(sizeof N / sizeof *N) ? N[r] : "";
+}
+
+std::string Transfer::met_place(int k, const PknMonInfo &m) const {
+  char n[64];
+  if (m.met == PKN_MET_NONE) return T("Sem registro", "Not recorded");
+  if (m.met == PKN_MET_GIFT) return T("Presente", "Gift");
+  if (m.met == PKN_MET_TRADE) return T("Troca dentro do jogo", "In-game trade");
+  if (m.met == PKN_MET_EVENT) return T("Evento", "Event");
+  if (m.met == PKN_MET_PLACE && side[k].rom && side[k].rom->ok && !pkn_view_place(&side[k].rom->view, m.place, n, sizeof n)) return n;
+  const char *r = region(pkn_region(m.origin));  // o número é da tabela de outro jogo: a ROM só saberia dizer a região
+  return *r ? fmt(T("Região de %s", "%s region"), r) : T("Lugar distante", "A distant land");
+}
+
+std::string Transfer::met_detail(const PknMonInfo &m) {
+  std::string s;
+  auto mais = [&](const std::string &x) { s += (s.empty() ? "" : " · ") + x; };
+  if (m.met == PKN_MET_NONE) return s;
+  if (m.met == PKN_MET_REGION && m.place == 55) mais("Pal Park");
+  if (m.met == PKN_MET_REGION && m.place >= 30001 && m.origin && m.origin < 16) mais("Poké Transfer");
+  if (m.met_level && !m.hatched) mais(fmt(T("Nível %d", "Level %d"), m.met_level));
+  if (m.met_date[0]) {
+    static const char *const MES[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    const int *d = m.met_date;
+    mais(g_lang == Lang::En ? fmt("%s %d, %d", MES[d[1] - 1], d[0], d[2]) : fmt("%02d/%02d/%d", d[0], d[1], d[2]));
+  }
+  return s;
+}
+
 const char *Transfer::stat(int i, bool gen1) {
   switch (i) {
     case 0: return "HP";
@@ -377,14 +416,6 @@ const char *Transfer::stat(int i, bool gen1) {
   }
 }
 
-static std::string fmt(const char *f, ...) {
-  char b[600];
-  va_list v;
-  va_start(v, f);
-  vsnprintf(b, sizeof b, f, v);
-  va_end(v);
-  return b;
-}
 static std::string junta(const std::vector<std::string> &v) {  // "a, b e c"
   std::string s;
   for (size_t i = 0; i < v.size(); i++) s += (!i ? "" : i + 1 < v.size() ? ", " : T(" e ", " and ")) + v[i];
@@ -448,6 +479,8 @@ std::vector<std::string> Transfer::changes(int pos) const {
   if (b.memories) v.push_back(T("As fitas de concurso e da Battle Tower viram uma fita de cada, com a contagem.", "Its contest and Battle Tower ribbons become one of each, with a count."));
   if (gf == 3) v.push_back(fmt(T("O lugar do encontro passa a ser o Pal Park, com a data de hoje e o nível %d.", "Its met location becomes Pal Park, with today's date and level %d."), b.level));
   if (gf == 4) v.push_back(fmt(T("O lugar do encontro passa a ser o Poké Transfer, com a data de hoje e o nível %d.", "Its met location becomes the Poké Transfer, with today's date and level %d."), b.level));
+  if (gf == 5 && a.met == PKN_MET_PLACE) v.push_back(fmt(T("O lugar do encontro passa a aparecer só como a região de %s.", "Its met location is shown only as the %s region."), region(pkn_region(a.origin))));
+  if (gf < 3 && !vc && a.met && !b.met) v.push_back(T("O registro de onde ele foi capturado se perde.", "The record of where it was caught is lost."));
   if (vc) v.push_back(fmt(T("Chega numa Poké Ball, com o encontro na região de %s, na data de hoje e no nível %d.", "Arrives in a Poké Ball, met in the %s region, with today's date and level %d."), gf == 1 ? "Kanto" : "Johto", b.level));
   if (!pkn_route(side[TO].s.tab->group, side[FROM].s.tab->group)) v.push_back(fmt(T("É só de ida: do %s ele não volta para o %s.", "It's one way: from %s it can't go back to %s."), para, de));
   return v;
@@ -476,6 +509,7 @@ std::string Transfer::keeps(int pos) const {
   se(std::equal(ma, ma + 4, mb), T("golpes", "moves"));
   se(std::equal(a.iv, a.iv + 6, b.iv), gb ? "DVs" : "IVs");
   se(std::equal(a.ev, a.ev + 6, b.ev), "EVs");
+  se(a.ball && a.ball == b.ball, T("Poké Ball", "Poké Ball"));
   se(!strcmp(a.ot, b.ot), T("treinador original", "original Trainer"));
   return w.empty() ? "" : T("Continuam iguais: ", "Stay the same: ") + junta(w) + ".";
 }

@@ -74,6 +74,9 @@ class Transfer {
   std::vector<std::string> items_kept() const;      // os que vão junto
   const char *text(int k, int kind, int i) const;   // nome na ROM deste lado
   const char *species(int k, const PknMonInfo &m) const;
+  std::string met_place(int k, const PknMonInfo &m) const;  // onde ele foi encontrado: o nome na ROM do lado k, a região ou "Sem registro"
+  static std::string met_detail(const PknMonInfo &m);       // o nível e a data do encontro, e por onde ele chegou; "" se não há
+  static const char *region(int r);                         // PKN_KANTO e as outras
   static const char *stat(int i, bool gen1 = false);  // o nome de PknMonInfo::stats[i]
 
   enum class Phase { Idle, Running, Done, Failed };

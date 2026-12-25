@@ -100,7 +100,7 @@ void View::item_icon(ImDrawList *dl, int k, int item, ImVec2 c, float side) {
   int w = 0, h = 0;
   ImTextureID id = tex.pixels(key, &w, &h, [&](uint8_t *rgba, int *iw, int *ih) { *iw = *ih = PKN_ITEM_W; return pkn_view_item(&s.rom->view, item, rgba) == 0; });
   if (!id) return draw_icon(dl, Icon::Bag, c, side * 0.75f, theme().muted);
-  float z = (float)w * std::max(1.0f, floorf(side * dens / 24.0f));  // o desenho tem uns 24 x 24 no meio do quadro
+  float z = (float)w * std::max(1.0f, floorf(side * dens / (s.rom->view.group == PKN_G_RS ? 12.0f : 24.0f)));  // o desenho tem uns 24 x 24 no meio do quadro; as bolas do Ruby e do Sapphire, 12 x 12
   ImVec2 a(floorf(c.x * dens - z * 0.5f) / dens, floorf(c.y * dens - z * 0.5f) / dens);
   dl->AddImage(ImTextureRef(id), a, ImVec2(a.x + z / dens, a.y + z / dens));
 }
@@ -166,8 +166,8 @@ void View::tr_tip(int fs, const PknMonInfo &m, const char *why, ImVec2 a, ImVec2
     }
     if (*item) {
       y += S(8);
-      item_icon(dl, fs, m.item, ImVec2(x + lw * 0.5f, y + lw * 0.5f), lw);
-      text_at(dl, g_font, 13, x + lw + S(6), y + lw * 0.5f, t.fg, item);
+      text_at(dl, g_font, 13, x, y + lw * 0.5f, t.fg, item);
+      item_icon(dl, fs, m.item, ImVec2(x + text_w(g_font, 13, item) + S(6) + lw * 0.5f, y + lw * 0.5f), lw);
       y += lw;
     }
     if (why) {
@@ -447,21 +447,26 @@ void View::tr_middle(float x, float y, float w, float h) {
       Gap(8);
     }
     if (!m->egg) {
-      const char *rot[5] = {T("Apelido", "Nickname"), T("Natureza", "Nature"), T("Habilidade", "Ability"), T("Item", "Item"), T("Treinador", "Trainer")};
-      std::string val[5] = {m->nicknamed ? m->name : "", tr.text(fs, PKN_TXT_NATURE, m->nature), tr.text(fs, PKN_TXT_ABILITY, m->ability), tr.side[fs].rom && pkn_group_gen(tr.side[fs].rom->view.group) == 1 ? "" : m->item ? tr.text(fs, PKN_TXT_ITEM, m->item) : T("Nenhum", "None"), m->ot};
+      int gen = pkn_group_gen(tr.side[fs].rom->view.group);
+      struct Row { const char *rot; std::string val; int item = 0; std::string sub = ""; };  // o desenho do item fica à direita do nome; `sub`, embaixo
+      std::vector<Row> rows = {{T("Apelido", "Nickname"), m->nicknamed ? m->name : ""}, {T("Natureza", "Nature"), tr.text(fs, PKN_TXT_NATURE, m->nature)}, {T("Habilidade", "Ability"), tr.text(fs, PKN_TXT_ABILITY, m->ability)},
+        {T("Item", "Item"), gen == 1 ? "" : m->item ? tr.text(fs, PKN_TXT_ITEM, m->item) : T("Nenhum", "None"), m->item}, {T("Treinador", "Trainer"), m->ot},
+        {T("Poké Ball", "Poké Ball"), m->ball ? tr.text(fs, PKN_TXT_ITEM, m->ball) : T("Sem registro", "Not recorded"), m->ball},
+        {m->hatched ? T("Nasceu em", "Hatched at") : T("Capturado em", "Caught at"), tr.met_place(fs, *m), 0, tr.met_detail(*m)}};
       float lw = 0;
-      for (auto r : rot) lw = std::max(lw, text_w(g_font, 13, r));
+      for (auto &r : rows) lw = std::max(lw, text_w(g_font, 13, r.rot));
       lw += S(10);
       bool lado = W - lw >= S(84);  // no cartão estreito o valor vai embaixo do rótulo
-      for (int i = 0; i < 5; i++) {
-        if (val[i].empty()) continue;
-        ImVec2 l = ImGui::GetCursorScreenPos();
-        float ic = i == 3 && m->item ? S(30) : 0, vw = (lado ? W - lw : W) - ic, vh = text_h(g_font, 13, val[i].c_str(), vw);
-        if (ic > 0) item_icon(dl, fs, m->item, ImVec2(l.x + (lado ? lw : 0) + S(12), l.y + line_h(13) * (lado ? 0.5f : 1.5f)), S(24));
-        text_draw(dl, g_font, 13, l, t.faint, rot[i]);
-        text_draw(dl, g_font, 13, lado ? ImVec2(l.x + lw + ic, l.y) : ImVec2(l.x + ic, l.y + line_h(13)), t.fg, val[i].c_str(), vw);
-        ImGui::Dummy(ImVec2(W, lado ? std::max(vh, line_h(13)) : vh + line_h(13)));
-        Gap(2);
+      for (auto &r : rows) {
+        if (r.val.empty()) continue;
+        ImVec2 l = ImGui::GetCursorScreenPos(), v = lado ? ImVec2(l.x + lw, l.y) : ImVec2(l.x, l.y + line_h(13));
+        float full = lado ? W - lw : W, vw = full - (r.item ? S(25) : 0), vh = text_h(g_font, 13, r.val.c_str(), vw);
+        text_draw(dl, g_font, 13, l, t.faint, r.rot);
+        text_draw(dl, g_font, 13, v, r.val == T("Sem registro", "Not recorded") ? t.muted : t.fg, r.val.c_str(), vw);
+        if (r.item) item_icon(dl, fs, r.item, ImVec2(v.x + std::min(full - S(12), text_w(g_font, 13, r.val.c_str()) + S(16)), v.y + vh * 0.5f), S(24));
+        if (!r.sub.empty()) vh += text_draw(dl, g_font, 13, ImVec2(v.x, v.y + vh), t.muted, r.sub.c_str(), full);
+        ImGui::Dummy(ImVec2(W, std::max(vh, line_h(13)) + (lado ? 0 : line_h(13))));
+        Gap(r.item ? 4 : 2);
       }
       bool g1 = tr.side[fs].rom && pkn_group_gen(tr.side[fs].rom->view.group) == 1;
       auto titulo = [&](const char *s) {

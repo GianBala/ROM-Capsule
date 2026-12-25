@@ -8,6 +8,7 @@
 
 #include "svcutil.h"
 #include "cecd.h"
+#include "frd.h"
 #include "ir.h"
 #include "uds.h"
 
@@ -118,6 +119,8 @@ void n3ds_set_identity(N3DS *n, const char *who) {
   d->principal = (get32(h + 11) & 0x3FFFFFFF) | 0x40000000; /* longe dos números pequenos, que o servidor da Nintendo dava aos primeiros */
   d->friend_code = friend_code_of(d->principal);
   memcpy(&d->seed, h + 4, 8);
+  const char *slash = strrchr(who, '/'); /* "jogo/perfil" (main.c) */
+  d->profile = slash ? atoi(slash + 1) : 0;
 }
 
 /* ---------- a rede ---------- */
@@ -340,7 +343,7 @@ static bool defer(N3DS *n, int kind, const uint32_t *cmd, uint32_t ms) {
 void uds_tick(N3DS *n) {
   Uds *u = n->uds;
   if (!u) return;
-  if (u->air) { air_poll(u->air, n->now); pump(n); check_peers(n); ir_tick(n); cecd_tick(n); }
+  if (u->air) { air_poll(u->air, n->now); pump(n); check_peers(n); ir_tick(n); cecd_tick(n); frd_tick(n); }
   for (int i = 0; i < 4; i++) if (u->wait[i].kind && n->now >= u->wait[i].at) finish(n, i, u->wait[i].kind == W_CONNECT ? ERR_TIMEOUT : RES_OK);
 }
 
@@ -706,6 +709,7 @@ void uds_free(N3DS *n) {
   ir_close(n);
   ir_free(n);
   cecd_free(n);
+  frd_free(n);
   leave(n);
   air_close(u->air);
   for (int i = 0; i < BINDS; i++) { kobj_keep(&u->bind[i].ev, NULL); bind_flush(&u->bind[i]); }

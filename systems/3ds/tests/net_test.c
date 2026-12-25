@@ -6,6 +6,7 @@
 #include <uchar.h>
 
 #include "cecd.h"
+#include "frd.h"
 #include "ir.h"
 #include "svcutil.h"
 #include "uds.h"
@@ -697,6 +698,105 @@ static void test_cec(void) {
   for (int i = 0; i < 3; i++) { if (--s[i]->refs == 0) free(s[i]); con_free(&c[i]); }
 }
 
+/* ---------- a lista de amigos ---------- */
+static void frd_key(uint8_t *o, const Con *c) { uint32_t k[4] = {c->n->ident.principal, 0, c->n->ident.console_id[0], c->n->ident.console_id[1]}; memcpy(o, k, 16); }
+static uint32_t *frd_ask(Con *c, KObj *s, uint32_t head, uint32_t count) { /* chaves em MEM + 0x3000, resposta em OUT */
+  c->cmd[1] = count; c->cmd[2] = (count * 16) << 14 | 2; c->cmd[3] = MEM + 0x3000; c->cmd[4] = 0x7000 << 4 | 0xC; c->cmd[5] = OUT; c->cmd[64] = 0x7000 << 14 | 2; c->cmd[65] = OUT;
+  return ircall(c, s, head);
+}
+static void test_frd(void) {
+  new_tag();
+  Con c[3] = {con_new("jogo/1", true), con_new("jogo/2", true), con_new("outro/1", true)};
+  KObj *s[3];
+  for (int i = 0; i < 3; i++) if (service_connect(c[i].n, "frd:u", &s[i])) { printf("sem frd:u\n"); exit(2); }
+  uint8_t *out = c[0].mem + (OUT - MEM), *key = c[0].mem + 0x3000, want[16];
+  c[0].cmd[65] = OUT; c[0].cmd[1] = 0; c[0].cmd[2] = 100;
+  CHECK(!ircall(&c[0], s[0], 0x110080)[1] && !c[0].cmd[2], "sem janelas, sem amigos");
+  pass(c, 2, 3000);
+  c[0].cmd[65] = OUT; c[0].cmd[1] = 0; c[0].cmd[2] = 100;
+  ircall(&c[0], s[0], 0x110080); frd_key(want, &c[1]);
+  CHECK(c[0].cmd[2] == 1 && c[0].cmd[3] == (16 << 14 | 2) && c[0].cmd[4] == OUT && !memcmp(out, want, 16), "a outra janela vira amiga");
+  pass(c, 3, 3000);
+  CHECK(frd_count(c[0].n) == 2 && frd_count(c[1].n) == 2 && frd_count(c[2].n) == 2, "as três: %d %d %d", frd_count(c[0].n), frd_count(c[1].n), frd_count(c[2].n));
+  c[0].cmd[65] = OUT; c[0].cmd[1] = 1; c[0].cmd[2] = 100;
+  CHECK(ircall(&c[0], s[0], 0x110080)[2] == 1, "a partir do segundo");
+  c[0].cmd[1] = 0xFFFFFFFF; c[0].cmd[2] = 0xFFFFFFFF;
+  CHECK(ircall(&c[0], s[0], 0x110080)[2] == 0, "a partir de depois do fim");
+  /* perguntas sobre três chaves: uma amiga, uma desconhecida, outra amiga */
+  frd_key(key, &c[1]); memset(key + 16, 7, 16); frd_key(key + 32, &c[2]);
+  CHECK(!frd_ask(&c[0], s[0], 0x170042, 3)[1] && rd(out) == 3 && rd(out + 4) == 0 && rd(out + 8) == 3 && c[0].cmd[2] == (12 << 14 | 2), "atributos");
+  CHECK(!frd_ask(&c[0], s[0], 0x160042, 3)[1] && out[0] == 1 && out[1] == 2 && out[2] == 1, "relação");
+  memset(out, 0x5A, 0x400);
+  CHECK(!frd_ask(&c[0], s[0], 0x140044, 3)[1] && !out[0] && !out[3 * 0x60 - 1] && out[3 * 0x60] == 0x5A, "rostos: só o tamanho certo");
+  frd_key(key, &c[1]);
+  memset(out, 0x5A, 0x400);
+  c[0].cmd[1] = 1; c[0].cmd[2] = c[0].cmd[3] = 0; c[0].cmd[4] = 16 << 14 | 2; c[0].cmd[5] = MEM + 0x3000; c[0].cmd[6] = 0xE0 << 4 | 0xC; c[0].cmd[7] = OUT;
+  CHECK(!ircall(&c[0], s[0], 0x1A00C4)[1] && !memcmp(out, key, 16) && out[24] == 1 && out[104] == 'P' && out[0xE0] == 0x5A, "ficha do amigo");
+  c[0].cmd[1] = 101; CHECK(frd_ask(&c[0], s[0], 0x170042, 101)[1] != 0, "mais do que cabe na lista");
+  /* o código que aparece no jogo, e o caminho de volta */
+  c[0].cmd[1] = c[1].n->ident.principal; ircall(&c[0], s[0], 0x240040);
+  uint64_t code = c[0].cmd[2] | (uint64_t)c[0].cmd[3] << 32;
+  CHECK(code == c[1].n->ident.friend_code && code < 1000000000000ull, "código de 12 dígitos: %llu", (unsigned long long)code);
+  c[0].cmd[1] = (uint32_t)code; c[0].cmd[2] = (uint32_t)(code >> 32);
+  CHECK(ircall(&c[0], s[0], 0x250080)[2] == c[1].n->ident.principal, "e de volta");
+  c[0].cmd[1] = (uint32_t)code; c[0].cmd[2] = (uint32_t)(code >> 32); CHECK(ircall(&c[0], s[0], 0x1B0080)[2] == 1, "é amigo");
+  c[0].cmd[1] = (uint32_t)code ^ 1; c[0].cmd[2] = (uint32_t)(code >> 32); CHECK(ircall(&c[0], s[0], 0x1B0080)[2] == 0, "não é");
+  c[0].cmd[1] = (uint32_t)code ^ 1; c[0].cmd[2] = (uint32_t)(code >> 32); CHECK(ircall(&c[0], s[0], 0x260080)[2] == 0, "código com a conferência errada");
+  /* quem está por perto: o jogo embaralha o número do anúncio com uma chave de 16 bits (a conta foi lida no código do X) */
+  for (int i = 0; i < 2; i++) {
+    uint16_t w[6]; memcpy(w, c[1].n->ident.console_id, 8); w[4] = 2; w[5] = 0;
+    if (i) w[0] ^= 1;
+    for (int k = 0; k < 5; k++) w[k] ^= 0xBEEF;
+    w[5] = 0xBEEF;
+    memcpy(key + 12 * i, w, 12);
+  }
+  c[0].cmd[1] = 2; c[0].cmd[2] = 24 << 14 | 1 << 10 | 2; c[0].cmd[3] = MEM + 0x3000; c[0].cmd[65] = OUT; memset(out, 0x5A, 24);
+  CHECK(!ircall(&c[0], s[0], 0x1C0042)[1] && !memcmp(out, c[1].n->ident.console_id, 8) && !rd(out + 8) && !rd(out + 12) && out[16] == 0x5A, "o amigo por perto é reconhecido, o estranho não");
+  /* guardada com o save: continua lá com as outras fechadas e o jogo reaberto */
+  for (int i = 1; i < 3; i++) { if (--s[i]->refs == 0) free(s[i]); con_free(&c[i]); }
+  frd_free(c[0].n); run(&c[0], 2000);
+  CHECK(frd_count(c[0].n) == 2, "a lista volta do save: %d", frd_count(c[0].n));
+  int at; uint32_t err, w; uint8_t junk[200]; memset(junk, 0xEE, sizeof junk);
+  frd_free(c[0].n); at = fsstore_open_file(c[0].n, "frd:", "list", 0, &err); fsstore_write(c[0].n, at, 64, junk, 200, &w); run(&c[0], 2000);
+  CHECK(frd_count(c[0].n) == 1, "lista estragada: fica o que presta (%d)", frd_count(c[0].n));
+  for (int it = 0; it < 60000; it++) {
+    for (int j = 1; j < 68; j++) c[0].cmd[j] = rnd() % 3 == 0 ? MEM + rnd() % (MEMN + 64) : rnd() % 3 == 0 ? rnd() << 16 | rnd() : rnd() % 110;
+    ircall(&c[0], s[0], (rnd() % 0x34) << 16);
+  }
+  CHECK(1, "comandos ao acaso");
+  if (--s[0]->refs == 0) free(s[0]);
+  con_free(&c[0]);
+}
+
+/* ---------- o cartão SD e as fotos ---------- */
+static void test_sd(void) {
+  new_tag();
+  Con c = con_new("sd/1", false);
+  KObj *s = NULL;
+  if (service_connect(c.n, "fs:USER", &s)) { printf("sem fs:USER\n"); exit(2); }
+  uint32_t a[5] = {9, 1, 1, 1 << 14 | 2, MEM}; memcpy(&c.cmd[1], a, sizeof a);
+  CHECK(!ircall(&c, s, 0x80C00C2)[1], "abre o cartão");
+  uint32_t lo = c.cmd[2], hi = c.cmd[3];
+  const char *dir = "/DCIM";
+  for (int i = 0; i < 6; i++) { c.mem[2 * i] = (uint8_t)dir[i]; c.mem[2 * i + 1] = 0; }
+  uint32_t o[6] = {lo, hi, 4, 12, 12 << 14 | 2, MEM}; memcpy(&c.cmd[1], o, sizeof o);
+  CHECK(ircall(&c, s, 0x80B0102)[1] == 0xC8804478u, "pasta que não existe é erro, para o jogo criá-la: %08X", (unsigned)c.cmd[1]); /* sem isso o Omega Ruby não salvava o QR Code */
+  const char *name = NULL; size_t size = 0; uint32_t err, w;
+  CHECK(!fsstore_create_dir(c.n, "9:", "/DCIM") && !fsstore_create_dir(c.n, "9:", "/DCIM/100NIN03") && !fsstore_create_file(c.n, "9:", "/DCIM/100NIN03/HNI_0001.JPG", 6), "cria");
+  memcpy(&c.cmd[1], o, sizeof o); CHECK(!ircall(&c, s, 0x80B0102)[1], "agora abre");
+  int at = fsstore_open_file(c.n, "9:", "/DCIM/100NIN03/HNI_0001.JPG", 2, &err);
+  fsstore_write(c.n, at, 0, (const uint8_t *)"imagem", 6, &w);
+  CHECK(!fsstore_photo(c.n, &name, &size), "ainda aberta, não sai");
+  fsstore_flush(c.n);
+  const uint8_t *d = fsstore_photo(c.n, &name, &size);
+  CHECK(d && size == 6 && !memcmp(d, "imagem", 6) && !strcmp(name, "HNI_0001.JPG"), "a foto pronta");
+  CHECK(!fsstore_photo(c.n, &name, &size), "uma vez só");
+  fsstore_create_file(c.n, "9:", "/outro.bin", 4); at = fsstore_open_file(c.n, "9:", "/outro.bin", 2, &err); fsstore_write(c.n, at, 0, (const uint8_t *)"nada", 4, &w); fsstore_flush(c.n);
+  CHECK(!fsstore_photo(c.n, &name, &size), "o resto do cartão não é foto");
+  if (--s->refs == 0) free(s);
+  con_free(&c);
+}
+
 static void test_nap(void) { CHECK(!g_nap_bad, "a consulta sem dados solta o processador, e só ela: %d", g_nap_bad); }
 int main(void) {
   test_air();
@@ -706,6 +806,8 @@ int main(void) {
   test_applet();
   test_ir();
   test_cec();
+  test_frd();
+  test_sd();
   printf("net_test: %d verificações, %d falhas\n", checks, fails);
   return fails != 0;
 }

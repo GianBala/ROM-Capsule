@@ -3,8 +3,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <time.h>
+#include <unistd.h>
+#ifdef _WIN32
+#include <direct.h>
+#endif
 
 #include "cam.h"
 #include "hires.h"
@@ -346,6 +351,38 @@ static void remote_frame(N3DS *n, uint32_t keys, int cx, int cy, bool td, int tx
   while (n3ds_take_audio(n, fora, 2048) > 0) {}
 }
 
+/* As fotos que o jogo grava no cartão SD (o QR Code de uma Secret Base, as fotos de Alola) viram arquivos numa pasta ao lado do save. Devolve true e o caminho se saiu uma. */
+static bool export_photo(N3DS *n, char *path, size_t cap) {
+  const char *name;
+  size_t size;
+  const uint8_t *d = fsstore_photo(n, &name, &size);
+  if (!d || !n->save_path[0]) return false;
+  char dir[600];
+  snprintf(dir, sizeof dir, "%s", n->save_path);
+  char *dot = strrchr(dir, '.');
+  if (dot && !strpbrk(dot, "/\\")) *dot = 0;
+  size_t l = strlen(dir);
+  snprintf(dir + l, sizeof dir - l, "-photos");
+#ifdef _WIN32
+  mkdir(dir);
+#else
+  mkdir(dir, 0777);
+#endif
+  const char *ext = strrchr(name, '.');
+  if (!ext) ext = name + strlen(name);
+  for (int k = 1; k < 1000; k++) { /* o jogo recomeça a numeração num save novo: nada que já está na pasta é trocado */
+    if (k == 1) snprintf(path, cap, "%s/%s", dir, name);
+    else snprintf(path, cap, "%s/%.*s (%d)%s", dir, (int)(ext - name), name, k, ext);
+    if (access(path, F_OK) == 0) continue;
+    FILE *f = fopen(path, "wb");
+    bool ok = f && fwrite(d, 1, size, f) == size;
+    if (f) ok = fclose(f) == 0 && ok;
+    if (!ok) fprintf(stderr, "a foto do jogo nao pode ser gravada em %s\n", path);
+    return ok;
+  }
+  return false;
+}
+
 static bool show_picture(N3DS *n, const char *path) {
   int w, h;
   if (!strcmp(path, "0")) return n3ds_cam_picture(n, NULL, 0, 0);
@@ -395,6 +432,8 @@ static int remote_loop(N3DS *n, const char *dir) {
     }
     fclose(f);
     remove(cmd);
+    char photo[700];
+    while (export_photo(n, photo, sizeof photo)) fprintf(stderr, "[remoto] foto: %s\n", photo);
     if ((f = fopen(done, "w"))) { fprintf(f, "%llu%s%s\n", (unsigned long long)n->frames, n->exited ? " saiu" : "", n->warn[0] ? " aviso" : ""); fclose(f); }
   }
   svc_miss_report(n, stderr);
@@ -610,6 +649,15 @@ static void cam_overlay(SDL_Renderer *ren, const Menu *menu, N3DS *n, int w, int
   bool on = n3ds_cam_on(n);
   if (on && !g_cam.was_on && !n3ds_cam_has(n)) cam_say("Camera: drop an image on this window, or copy it and press Ctrl+V", "Câmera: arraste uma imagem para esta janela, ou copie e aperte Ctrl+V", 8000);
   g_cam.was_on = on;
+  static char said[2][160];
+  char path[700];
+  if (export_photo(n, path, sizeof path)) {
+    const char *base = strrchr(path, '/'), *dir = base;
+    while (dir > path && dir[-1] != '/' && dir[-1] != '\\') dir--;
+    snprintf(said[0], sizeof said[0], "Photo saved next to the save: %.100s", dir);
+    snprintf(said[1], sizeof said[1], "Foto salva ao lado do save: %.100s", dir);
+    cam_say(said[0], said[1], 7000);
+  }
   if (g_cam.until && SDL_GetTicks() < g_cam.until) hud_draw(ren, menu, TR(lang, g_cam.en, g_cam.pt), w, h);
 }
 

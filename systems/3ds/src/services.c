@@ -7,6 +7,7 @@
 
 #include "n3ds.h"
 #include "cam.h"
+#include "frd.h"
 #include "cecd.h"
 #include "ir.h"
 #include "svcutil.h"
@@ -425,23 +426,6 @@ static void dsp_request(Cpu *c, KObj *s, uint32_t *cmd) {
   }
 }
 
-/* frd:u (amigos): o console nunca entrou na conta de amigos. HasLoggedIn e IsOnline dizem "não" e a chave de amigo (GetMyFriendKey) vem zerada;
- * sem isso o jogo lia o lixo do comando anterior como chave e dava erro fatal. */
-static void frd_request(Cpu *c, KObj *s, uint32_t *cmd) {
-  uint32_t id = cmd[0] >> 16;
-  switch (id) {
-  case 0x0001: case 0x0002: reply(cmd, id, 2, 0, RES_OK); cmd[2] = 0; return;                       /* HasLoggedIn, IsOnline */
-  case 0x0005: { /* GetMyFriendKey: o número da conta e o código de amigo */
-    const N3dsIdent *d = &((N3DS *)c->sys)->ident;
-    reply(cmd, id, 5, 0, RES_OK);
-    cmd[2] = d->principal; cmd[3] = 0;
-    memcpy(&cmd[4], &d->friend_code, 8);
-    return;
-  }
-  default: svc_miss(c->sys, s->name, id); reply(cmd, id, 1, 0, RES_OK); return;
-  }
-}
-
 /* fs:USER e as sessões de arquivo. Por ora só leitura do RomFS (archive 3) e do próprio NCCH (archive 0x2345678A: o RomFS inteiro e os arquivos do ExeFS);
  * o save e os dados extras entram na fase do frontend. IDs, argumentos e respostas da documentação pública (3dbrew); o erro de arquivo inexistente
  * (0xC8804464) não foi conferido. */
@@ -650,6 +634,8 @@ static bool fs_host_request(N3DS *n, uint32_t id, uint32_t *cmd) {
     const char *pre = host_prefix(n, cmd[1]);
     if (!pre) return false;
     read_path(n, cmd[6], cmd[4], cmd[3], path, sizeof path);
+    if (n->trace_services) fprintf(stderr, "[fs] pasta %s%s%s\n", pre, path, fsstore_has_dir(n, pre, path) ? "" : " (não existe)");
+    if (!fsstore_has_dir(n, pre, path)) { reply(cmd, id, 1, 0, pre[0] == '9' ? 0xC8804478u : 0xC8804471u); return true; } /* no cartão SD, "não encontrado"; num save, "caminho não encontrado" */
     KObj *d = kobj_new(n, KT_SESSION);
     if (!d) { reply(cmd, id, 1, 0, 0xD86007F3); return true; }
     d->service = SVC_FSDIR;
@@ -934,6 +920,7 @@ static void cfg_request(Cpu *c, KObj *s, uint32_t *cmd) {
       };
       for (size_t k = 0; k < sizeof T / sizeof T[0]; k++) if (T[k].id == blk) { memcpy(buf, T[k].d, T[k].n < size ? T[k].n : size); break; }
       if (n->ident.set && (blk == 0x00090000 || blk == 0x00090001) && size >= 8) memcpy(buf, n->ident.console_id, 8); /* o número do aparelho */
+      if (n->ident.set && blk == 0x000A0000 && size >= 2 * FRD_NAME) { uint16_t name[FRD_NAME]; frd_my_name(n, name); memset(buf, 0, 2 * FRD_NAME); memcpy(buf, name, 2 * FRD_NAME - 2); } /* o nome do console */
     }
     if (n->trace_services) fprintf(stderr, "[cfg:u] bloco %08X, %u bytes\n", blk, size);
     sys_write(n, dst, buf, size);

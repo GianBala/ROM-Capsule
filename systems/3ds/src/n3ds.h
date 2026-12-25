@@ -48,7 +48,7 @@ enum { FAULT_NONE = 0, FAULT_DATA, FAULT_PREFETCH, FAULT_UNDEF, FAULT_UNSUPPORTE
 typedef struct N3DS N3DS;
 typedef struct Thread Thread;
 /* quem é este console para os outros (uds.h); set = false: o console padrão, com tudo em zero */
-typedef struct N3dsIdent { bool set; uint32_t console_id[2]; uint8_t mac[6]; uint32_t principal; uint64_t friend_code, seed; } N3dsIdent;
+typedef struct N3dsIdent { bool set; uint32_t console_id[2]; uint8_t mac[6]; uint32_t principal; uint64_t friend_code, seed; int profile; } N3dsIdent;
 
 /* uma instrução ARM já decodificada (arm11_fast.inc): o tratador e a palavra, ou a distância até a entrada de destino nos desvios dentro da página */
 typedef struct { int32_t fn; uint32_t insn; } FastOp;
@@ -267,6 +267,7 @@ struct N3DS {
   int lock_fd;                   /* trava do save (-1 = sem trava) */
   struct Uds *uds;               /* a rede local (uds.c) */
   struct Ir *ir;                 /* o infravermelho (ir.c) */
+  struct Frd *frd;               /* a lista de amigos (frd.c) */
   struct Cec *cec;               /* o StreetPass (cecd.c) */
   struct Cam *cam;               /* as câmeras (cam.c) */
   N3dsIdent ident;
@@ -386,6 +387,7 @@ uint64_t fsstore_size(N3DS *n, int idx);
 uint32_t fsstore_read(N3DS *n, int idx, uint64_t off, uint8_t *dst, uint32_t len, uint32_t *got);
 uint32_t fsstore_write(N3DS *n, int idx, uint64_t off, const uint8_t *src, uint32_t len, uint32_t *wrote);
 uint32_t fsstore_set_size(N3DS *n, int idx, uint64_t size);
+const uint8_t *fsstore_photo(N3DS *n, const char **name, size_t *size); /* a próxima foto que o jogo acabou de gravar no cartão SD, uma vez cada; NULL = nenhuma */
 uint32_t fsstore_rename(N3DS *n, const char *prefix, const char *from, const char *to, bool dir);
 int fsstore_list(N3DS *n, const char *prefix, const char *path, int which, char *name, size_t cap, bool *is_dir, uint64_t *size);
 void pica_process_list(N3DS *n, uint32_t va, uint32_t size); /* pica.c */

@@ -22,7 +22,7 @@
 #define FS_E_NOMEM 0xD86007F3u
 enum { MAX_NODES = 4096, MAX_FILE = 16 << 20 };
 
-typedef struct { char *path; bool dir; uint8_t *data; uint64_t size, cap; } FsNode;
+typedef struct { char *path; bool dir; uint8_t photo; uint8_t *data; uint64_t size, cap; } FsNode; /* photo: uma foto que o jogo gravou no cartão SD (1), já fechou (2) e a janela ainda não copiou para o PC */
 struct FsStore { FsNode node[MAX_NODES]; int count; bool dirty; };
 
 static FsStore *store(N3DS *n) {
@@ -330,8 +330,22 @@ uint32_t fsstore_write(N3DS *n, int idx, uint64_t off, const uint8_t *src, uint3
   memcpy(nd->data + off, src, len);
   if (off + len > nd->size) nd->size = off + len;
   s->dirty = true;
+  nd->photo = !strncmp(nd->path, "9:DCIM/", 7);
   *wrote = len;
   return 0;
+}
+
+const uint8_t *fsstore_photo(N3DS *n, const char **name, size_t *size) {
+  FsStore *s = n->fs;
+  if (!s) return NULL;
+  for (int i = 0; i < s->count; i++) {
+    FsNode *nd = &s->node[i];
+    if (!nd->path || nd->photo != 2 || !nd->data) continue;
+    nd->photo = 0;
+    *name = strrchr(nd->path, '/') + 1; *size = (size_t)nd->size;
+    return nd->data;
+  }
+  return NULL;
 }
 
 uint32_t fsstore_set_size(N3DS *n, int idx, uint64_t size) {
@@ -369,7 +383,10 @@ uint32_t fsstore_rename(N3DS *n, const char *prefix, const char *from, const cha
   return 0;
 }
 
-void fsstore_flush(N3DS *n) { fsstore_save(n); }
+void fsstore_flush(N3DS *n) {
+  for (int i = 0; n->fs && i < n->fs->count; i++) if (n->fs->node[i].photo) n->fs->node[i].photo = 2;
+  fsstore_save(n);
+}
 
 /* quantidade de entradas diretas de uma pasta e o i-ésimo nome/tipo (para OpenDirectory/Read) */
 int fsstore_list(N3DS *n, const char *prefix, const char *path, int which, char *name, size_t cap, bool *is_dir, uint64_t *size) {

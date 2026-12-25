@@ -818,3 +818,39 @@ void hud_draw(SDL_Renderer *ren, const Menu *m, const char *text, int w, int h) 
   fill(ren, bg, 0, 0, 0, 170);
   put_text(ren, m->font, bg.x + 8 * sc, bg.y + 2 * sc, sc, text, (SDL_Color){255, 214, 0, 255});
 }
+
+/* Um aviso no meio da tela, por cima do jogo: o texto quebra nas palavras (e onde ele mesmo muda de linha) e embaixo vai o que fazer. */
+void notice_draw(SDL_Renderer *ren, const Menu *m, const char *text, const char *hint, int w, int h) {
+  enum { COLS = 44, MAX_LINES = 14 };
+  char line[MAX_LINES][COLS * 4 + 1];
+  int n = 0, k = 0, cells = 0, sp = -1, sp_cells = 0;
+  line[0][0] = 0;
+  for (const char *p = text; *p && n < MAX_LINES;) {
+    int l = 1;
+    while ((p[l] & 0xC0) == 0x80) l++;
+    if (*p == '\n') { line[n][k] = 0; k = cells = 0; sp = -1; p++; if (++n < MAX_LINES) line[n][0] = 0; continue; }
+    if (*p == ' ') { sp = k; sp_cells = cells; }
+    if (l <= 4) { memcpy(line[n] + k, p, (size_t)l); k += l; cells++; }
+    p += l;
+    if (cells < COLS && k + 4 <= COLS * 4) continue;
+    line[n][k] = 0;
+    if (!*p || *p == ' ' || *p == '\n') { if (*p) p++; k = cells = 0; sp = -1; if (++n < MAX_LINES) line[n][0] = 0; continue; }
+    if (++n == MAX_LINES) break;
+    if (sp > 0) { /* a palavra que não coube desce inteira */
+      size_t rest = (size_t)(k - sp - 1);
+      memcpy(line[n], line[n - 1] + sp + 1, rest); line[n][rest] = 0; line[n - 1][sp] = 0;
+      k = (int)rest; cells -= sp_cells + 1;
+    } else { k = cells = 0; line[n][0] = 0; }
+    sp = -1;
+  }
+  if (n < MAX_LINES) { line[n][k] = 0; if (k) n++; }
+  int sc = 1;
+  while ((COLS + 4) * 8 * (sc + 1) <= w && (n + 4) * 18 * (sc + 1) <= h && h / MENU_REF_H > sc) sc++;
+  SDL_Rect r = {(w - (COLS + 4) * 8 * sc) / 2, (h - (n + 3) * 18 * sc) / 2, (COLS + 4) * 8 * sc, (n + 3) * 18 * sc};
+  if (r.x < 0) r.x = 0;
+  fill(ren, r, 14, 14, 32, 248);
+  SDL_SetRenderDrawColor(ren, 255, 255, 255, 255);
+  for (int i = 0; i < 2 * sc; i++) { SDL_Rect b = {r.x + i, r.y + i, r.w - 2 * i, r.h - 2 * i}; SDL_RenderDrawRect(ren, &b); }
+  for (int i = 0; i < n; i++) put_text(ren, m->font, r.x + (r.w - text_cells(line[i]) * 8 * sc) / 2, r.y + (i * 18 + 12) * sc, sc, line[i], (SDL_Color){255, 255, 255, 255});
+  put_text(ren, m->font, r.x + (r.w - text_cells(hint) * 8 * sc) / 2, r.y + r.h - 28 * sc, sc, hint, (SDL_Color){255, 214, 0, 255});
+}

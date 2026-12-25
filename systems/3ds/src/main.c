@@ -813,6 +813,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
         hud_draw(ren, &menu, hud, ww, wh);
       }
       link_overlay(win, ren, &menu, menu_ok, n, ww, wh, cfg.lang);
+      if (n3ds_applet_text(n) && menu_ok) notice_draw(ren, &menu, n3ds_applet_text(n), TR(cfg.lang, "Press A to continue", "Aperte A para continuar"), ww, wh);
       if (pen.held && menu_ok) hud_draw(ren, &menu, TR(cfg.lang, "Touch held (right-click to release)", "Toque preso (botão direito solta)"), ww, wh);
       hires_paced(spd == 1.0 ? (double)(SDL_GetPerformanceCounter() - frame_t) * 1000.0 / (double)SDL_GetPerformanceFrequency() : -1);
       SDL_RenderPresent(ren);

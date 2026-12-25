@@ -492,6 +492,15 @@ static uint32_t do_send(N3DS *n, const uint32_t *cmd) {
   return RES_OK;
 }
 
+/* No aparelho cada consulta passa por outro processo, e nesse tempo as threads de menor prioridade andam. Há jogo que consulta em laço até uma delas fechar a rede que acabou (a troca do X):
+ * com a resposta instantânea a que fecha nunca rodava, e a tela parava. */
+static void do_pull(N3DS *n, uint32_t *cmd);
+static void pull_wait(N3DS *n, uint32_t *cmd) {
+  do_pull(n, cmd);
+  if (cmd[1] == RES_OK && cmd[2]) return;
+  kernel_sleep(n, n->running);
+  n->running->wake_at = n->now + TICKS_MS(1) / 10;
+}
 static void do_pull(N3DS *n, uint32_t *cmd) {
   Uds *u = n->uds;
   uint32_t id = cmd[0] >> 16, bind = cmd[1], max = cmd[3], cap = (cmd[2] > 0x172 ? 0x172 : cmd[2]) << 2, dst = cmd[65];
@@ -649,7 +658,7 @@ void uds_request(Cpu *c, KObj *s, uint32_t *cmd) {
     cmd[2] = b; cmd[3] = cmd[4] = cmd[5] = 0;
     return;
   }
-  case 0x0014: do_pull(n, cmd); return;
+  case 0x0014: pull_wait(n, cmd); return;
   case 0x0015: reply(cmd, id, 1, 0, RES_OK); return;                               /* SetMaxSendDelay */
   case 0x0017: { uint32_t r = do_send(n, cmd); reply(cmd, id, 1, 0, r); return; }
   case 0x001A: reply(cmd, id, 2, 0, RES_OK); cmd[2] = u->status == ST_OFF ? 0 : u->info[6]; return; /* GetChannel */

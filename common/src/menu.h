@@ -87,6 +87,7 @@ MenuResult menu_event(Menu *m, Settings *s, const SDL_Event *e, const char *cfg_
 MenuResult menu_update(Menu *m, Settings *s, Uint32 now, const char *cfg_path, bool pad_connected);
 void menu_draw(SDL_Renderer *ren, Menu *m, const Settings *s, bool pad_connected, int w, int h);
 void hud_draw(SDL_Renderer *ren, const Menu *m, const char *text, int w, int h); /* indicador no canto da tela */
+void notice_draw(SDL_Renderer *ren, const Menu *m, const char *text, const char *hint, int w, int h); /* aviso no meio da tela */
 /* Texto do menu (UTF-8, fonte Latin-1 de 8 pixels): largura em células e cópia que cabe em max_cells, terminando em "..." se foi cortada. */
 int menu_text_cells(const char *s);
 void menu_fit_text(char *dst, size_t dn, const char *src, int max_cells);

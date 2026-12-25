@@ -5,6 +5,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+
+#include "applet.h"
 #include <stdio.h>
 
 #define ARM11_HZ 268111856u
@@ -234,6 +236,10 @@ struct N3DS {
   int apt_signal;                /* parâmetro à espera do aplicativo (APTCMD_*; 0 = nenhum) */
   uint32_t apt_sender;           /* quem o enviou (APPID_*) */
   uint32_t apt_notification;     /* notificação pendente (0 = nenhuma) */
+  uint8_t apt_buf[APPLET_PARAM]; /* os dados do parâmetro à espera */
+  uint32_t apt_len;
+  KObj *apt_obj;                 /* e o objeto que vai com ele */
+  Applet applet;                 /* o miniaplicativo do sistema aberto por cima do jogo */
   void *y2r;                     /* o conversor de cor (y2r.c) */
   KObj *y2r_event;               /* evento de fim de transferência do conversor */
   struct Dsp *dsp;               /* o DSP em alto nível (dsp.c) */

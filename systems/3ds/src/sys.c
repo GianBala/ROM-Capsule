@@ -20,7 +20,7 @@ void n3ds_free(N3DS *n) {
   uds_free(n);
   for (int i = 0; i < MAX_HANDLES; i++) if (n->handles[i]) { KObj *o = n->handles[i]; n->handles[i] = NULL; if (--o->refs == 0 && o->type != KT_THREAD) free(o); }
   { /* as referências dos ponteiros que o motor guarda (os handles já soltaram as deles acima) */
-    KObj **ptrs[] = {&n->srv_notif_event, &n->apt_notif, &n->apt_resume, &n->y2r_event, &n->gsp_event, &n->dsp_sem,
+    KObj **ptrs[] = {&n->srv_notif_event, &n->apt_notif, &n->apt_resume, &n->apt_obj, &n->y2r_event, &n->gsp_event, &n->dsp_sem,
                      &n->hid_ev[0], &n->hid_ev[1], &n->hid_ev[2], &n->hid_ev[3], &n->hid_ev[4],
                      &n->dsp_pipe_ev[0], &n->dsp_pipe_ev[1], &n->dsp_pipe_ev[2], &n->dsp_pipe_ev[3]};
     for (size_t i = 0; i < sizeof ptrs / sizeof ptrs[0]; i++) if (*ptrs[i]) { if (--(*ptrs[i])->refs == 0) free(*ptrs[i]); *ptrs[i] = NULL; }

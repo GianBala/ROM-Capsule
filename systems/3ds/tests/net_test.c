@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <uchar.h>
 
 #include "svcutil.h"
 #include "uds.h"
@@ -106,11 +107,17 @@ static void con_free(Con *c) {
   memset(c, 0, sizeof *c);
 }
 static void run(Con *c, unsigned ms) { c->n->now += (uint64_t)ms * (ARM11_HZ / 1000); uds_tick(c->n); }
+static int g_nap_bad;
 static uint32_t *call(Con *c, uint32_t head) {
+  bool was = c->t->state == TS_SLEEP;
   c->cmd[0] = head;
   c->n->running = c->t;
   service_request(&c->t->cpu, c->ses, c->cmd);
   c->n->running = NULL;
+  if (head >> 16 == 0x14 && !was) { /* sem dados a consulta custa tempo: as outras threads andam */
+    if (!c->cmd[1] || c->cmd[1] == 0xC8A113EA) g_nap_bad += (c->t->state == TS_SLEEP) != (c->cmd[1] || !c->cmd[2]);
+    c->t->state = TS_READY; c->t->wake_at = ~(uint64_t)0;
+  }
   if (c->t->state == TS_SLEEP) sys_write(c->n, c->t->tls_va + 0x80, c->cmd, 256);
   return c->cmd;
 }
@@ -380,10 +387,76 @@ static void test_fuzz(void) {
   for (int i = 0; i < 3; i++) con_free(&c[i]);
 }
 
+/* o aviso de erro do sistema, na ordem em que o jogo o abre quando a comunicação cai */
+static void frame(Con *c, uint32_t keys, bool touch) { n3ds_set_input(c->n, keys, 0, 0, touch, 10, 10); services_vblank(c->n); }
+static void test_applet(void) {
+  enum { ERR = 0x406, APP = 0x300 };
+  Con c = con_new("aviso", false);
+  KObj *uds = c.ses, *apt;
+  if (service_connect(c.n, "APT:U", &apt)) { printf("sem o APT\n"); exit(2); }
+  c.ses = apt;
+  c.cmd[1] = APP; c.cmd[2] = 0; call(&c, 0x20080);
+  uint32_t resume = c.cmd[4];
+  c.cmd[1] = ERR; CHECK(call(&c, 0x90040)[1] == 0 && c.cmd[2] == 0, "fechado, não está registrado");
+  c.cmd[1] = APP; CHECK(call(&c, 0x90040)[2] == 1, "o jogo está");
+  c.cmd[1] = APP; CHECK(call(&c, 0x180040)[1] != 0, "só abre miniaplicativos");
+  c.cmd[1] = ERR; CHECK(call(&c, 0x180040)[1] == 0, "prepara");
+  c.cmd[1] = ERR; CHECK(call(&c, 0x90040)[2] == 1, "fica registrado");
+  uint32_t cap[8] = {0xBC000, 0}; /* a cópia da tela */
+  memcpy(c.mem, cap, sizeof cap);
+  c.cmd[1] = APP; c.cmd[2] = ERR; c.cmd[3] = 2; c.cmd[4] = 32; c.cmd[5] = 0; c.cmd[6] = 0; c.cmd[7] = 32 << 14 | 2; c.cmd[8] = MEM;
+  CHECK(call(&c, 0xC0104)[1] == 0 && signaled(&c, resume), "pede a memória da cópia, e o jogo é avisado");
+  #define RECV(id) (c.cmd[1] = APP, c.cmd[2] = 0x1000, c.cmd[64] = 0x1000 << 14 | 2, c.cmd[65] = OUT, call(&c, (id) << 16 | 0x80))
+  RECV(0xEu); CHECK(c.cmd[2] == ERR && c.cmd[3] == 3 && c.cmd[6], "olha a resposta sem tirar");
+  RECV(0xDu); KObj *shm = kobj_get(c.n, c.cmd[6], KT_SHMEM);
+  CHECK(c.cmd[2] == ERR && c.cmd[3] == 3 && c.cmd[4] == 0 && shm && shm->shm_size == 0xBC000 && shm->shm_def, "a memória veio");
+  RECV(0xDu); CHECK(c.cmd[3] == 0, "e só uma vez");
+  static const char16_t MSG[] = u"A comunicação caiu.\nVolte \xD800 já";
+  memset(c.mem, 0, 0x1000); c.mem[0] = 1; memcpy(c.mem + 0xC, MSG, sizeof MSG);
+  c.cmd[1] = ERR; c.cmd[2] = 0xF80; c.cmd[3] = 0; c.cmd[4] = 0; c.cmd[5] = 0xF80 << 14 | 2; c.cmd[6] = MEM;
+  CHECK(call(&c, 0x1E0084)[1] == 0, "inicia");
+  const char *t = n3ds_applet_text(c.n);
+  CHECK(t && !strcmp(t, "A comunicação caiu.\nVolte   já"), "o texto: %s", t ? t : "(nenhum)");
+  signaled(&c, resume);
+  frame(&c, KEY_A, false); frame(&c, KEY_A, false);
+  CHECK(n3ds_applet_text(c.n) && !signaled(&c, resume), "o A que já estava apertado não fecha");
+  frame(&c, 0, false); frame(&c, KEY_UP, false); CHECK(n3ds_applet_text(c.n), "nem o direcional");
+  frame(&c, KEY_A, false); CHECK(!n3ds_applet_text(c.n) && signaled(&c, resume), "o A fecha e acorda o jogo");
+  CHECK(applet_owns_input(c.n), "o jogo não vê esse A"); frame(&c, 0, false); CHECK(!applet_owns_input(c.n), "até o jogador soltar");
+  RECV(0xDu); CHECK(c.cmd[2] == ERR && c.cmd[3] == 10 && c.cmd[4] == 0xF80 && c.mem[0x8000] == 1 && c.mem[0x8000 + 0xF70] == 1 && !memcmp(c.mem + 0x800C, MSG, sizeof MSG), "o parâmetro volta com o resultado");
+  c.cmd[1] = ERR; CHECK(call(&c, 0x90040)[2] == 0, "e ele deixa de existir");
+  /* um código em vez de texto, fechado pelo toque; o contrato e os outros miniaplicativos respondem sem tela */
+  for (int k = 0; k < 3; k++) {
+    uint32_t who = k == 2 ? 0x401 : ERR, code = 225001;
+    memset(c.mem, 0, 0x1000); c.mem[0] = k == 1 ? 5 : 0; memcpy(c.mem + 4, &code, 4);
+    c.cmd[1] = who; call(&c, 0x180040);
+    c.cmd[1] = who; c.cmd[2] = 0xF80; c.cmd[5] = 0xF80 << 14 | 2; c.cmd[6] = MEM; call(&c, 0x1E0084);
+    t = n3ds_applet_text(c.n);
+    if (k == 0) { CHECK(t && strstr(t, "022-5001"), "o código: %s", t ? t : "(nenhum)"); frame(&c, 0, false); frame(&c, 0, true); }
+    CHECK(!n3ds_applet_text(c.n), "fechado (%d)", k);
+    RECV(0xDu); CHECK(c.cmd[2] == who && c.cmd[3] == 10, "acorda (%d)", k);
+  }
+  for (int it = 0; it < 40000; it++) {
+    static const uint32_t IDS[] = {0x9, 0xB, 0xC, 0xD, 0xE, 0x16, 0x18, 0x1E, 0x3B};
+    for (int i = 1; i < 66; i++) c.cmd[i] = rnd() % 3 == 0 ? MEM + rnd() % (MEMN + 0x100) : rnd() % 3 == 0 ? rnd() << 16 | rnd() : rnd() % 3 ? rnd() % 40 : ERR;
+    if (rnd() % 2) c.cmd[1] = ERR;
+    call(&c, IDS[rnd() % (sizeof IDS / sizeof IDS[0])] << 16);
+    if (!(rnd() % 20)) frame(&c, rnd() & 0xFFF, rnd() & 1);
+    if (!(it % 500)) for (int h = 1; h < MAX_HANDLES; h++) if (c.n->handles[h] && c.n->handles[h]->type == KT_SHMEM) { KObj *o = c.n->handles[h]; c.n->handles[h] = NULL; if (!--o->refs) free(o); }
+  }
+  CHECK(1, "comandos ao acaso");
+  if (--apt->refs == 0) free(apt);
+  c.ses = uds;
+  con_free(&c);
+}
+
+static void test_nap(void) { CHECK(!g_nap_bad, "a consulta sem dados solta o processador, e só ela: %d", g_nap_bad); }
 int main(void) {
   test_air();
   test_uds();
   test_fuzz();
+  test_nap();
+  test_applet();
   printf("net_test: %d verificações, %d falhas\n", checks, fails);
   return fails != 0;
 }

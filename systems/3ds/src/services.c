@@ -211,15 +211,24 @@ static void apt_request(Cpu *c, KObj *s, uint32_t *cmd) {
     n->apt_notification = 0;
     return;
   case 0x000D: case 0x000E: { /* ReceiveParameter / GlanceParameter(appid, tamanho): [resultado, remetente, comando, tamanho, 0x10, handle, buffer estático] */
+    uint32_t cap = cmd[2];
     reply(cmd, id, 4, 4, RES_OK);
     cmd[2] = n->apt_sender;
     cmd[3] = (uint32_t)n->apt_signal;
-    cmd[4] = 0;
+    cmd[4] = n->apt_signal ? n->apt_len : 0;
     cmd[5] = 0x10; cmd[6] = 0; cmd[7] = 0; cmd[8] = 0;
-    if (id == 0x000D) n->apt_signal = APTCMD_NONE; /* Receive consome; Glance só olha */
+    if (!n->apt_signal) return;
+    if (n->apt_len && cmd[65]) {
+      uint32_t len = n->apt_len < cap ? n->apt_len : cap;
+      sys_write(n, cmd[65], n->apt_buf, len);
+      cmd[7] = len << 14 | 2; cmd[8] = cmd[65];
+    }
+    if (n->apt_obj) cmd[6] = kobj_handle(n, n->apt_obj);
+    if (id == 0x000D) { n->apt_signal = APTCMD_NONE; n->apt_len = 0; kobj_keep(&n->apt_obj, NULL); } /* Receive consome; Glance só olha */
     return;
   }
   default:
+    if (applet_request(n, cmd)) return;
     svc_miss(c->sys, s->name, id);
     reply(cmd, id, 1, 0, RES_OK);
     return;
@@ -293,6 +302,10 @@ static void gsp_request(Cpu *c, KObj *s, uint32_t *cmd) {
     put_handle(n, cmd, 3, m);
     return;
   }
+  case 0x0018: /* ImportDisplayCaptureInfo: onde estão as duas telas, para o jogo guardar uma cópia antes de abrir um miniaplicativo */
+    reply(cmd, id, 9, 0, RES_OK);
+    for (int k = 0; k < 2; k++) { cmd[2 + 4 * k] = n->fb[k].addr_left; cmd[3 + 4 * k] = n->fb[k].addr_right; cmd[4 + 4 * k] = n->fb[k].format; cmd[5 + 4 * k] = n->fb[k].stride; }
+    return;
   case 0x000C: { /* TriggerCmdReqQueue: o jogo enfileirou comandos GX na memória compartilhada; roda todos os pendentes */
     gsp_run_commands(n);
     reply(cmd, id, 1, 0, RES_OK);
@@ -1062,7 +1075,9 @@ static void hid_tick(N3DS *n) {
   if (!n->hid_shm) return;
   uint8_t *m = n->hid_shm;
   uint32_t idx = (le32p(m + 0x10) + 1) & 7, prev_idx = (idx + 7) & 7;
-  uint32_t cur = n->buttons & 0xFFF;
+  bool off = applet_owns_input(n);
+  uint32_t cur = off ? 0 : n->buttons & 0xFFF;
+  if (off) n->circle_x = n->circle_y = 0;
   if (n->circle_x > 40) cur |= 1u << 28;
   if (n->circle_x < -40) cur |= 1u << 29;
   if (n->circle_y > 40) cur |= 1u << 30;
@@ -1077,7 +1092,7 @@ static void hid_tick(N3DS *n) {
   uint32_t tidx = (le32p(m + 0xB8) + 1) & 7;
   uint8_t *t = m + 0xC8 + 8 * tidx;
   uint16_t tx = (uint16_t)n->touch_x, ty = (uint16_t)n->touch_y;
-  uint32_t valid = n->touch_down ? 1 : 0;
+  uint32_t valid = n->touch_down && !off ? 1 : 0;
   memcpy(t, &tx, 2); memcpy(t + 2, &ty, 2); memcpy(t + 4, &valid, 4);
   memcpy(m + 0xA8 + 8, m + 0xA8, 8); memcpy(m + 0xA8, &now, 8);
   memcpy(m + 0xB8, &tidx, 4);
@@ -1091,6 +1106,7 @@ void services_gsp_deliver(N3DS *n) {
 }
 
 void services_vblank(N3DS *n) {
+  applet_tick(n);
   hid_tick(n);
   gsp_apply_framebuffers(n);
   services_gsp_deliver(n);

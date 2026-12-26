@@ -4,6 +4,7 @@
 Uso:
   pack-stubs.py SAIDA.bin --platform windows|linux [--root RAIZ] [--include-soon]
   pack-stubs.py SAIDA.bin --entry CHAVE:SISTEMA:CAMINHO [--entry ...]     (entradas explícitas: os testes usam isto)
+  pack-stubs.py --confere --platform windows|linux [--root RAIZ]           (só confere se os motores são mais novos que o código deles; o pacote do launcher exige)
 
 Sem --entry, procura os motores já compilados pela raiz do repositório: games/Pokemon-<Jogo>/build/win/<binário>.exe (windows) ou
 games/Pokemon-<Jogo>/build/linux/<binário> (linux; make -j6 stubs-windows / stubs-linux os gera). Os jogos com LAUNCHER=em-breve (3DS) ficam de fora,
@@ -67,6 +68,20 @@ def entradas_do_repositorio(raiz, plataforma, incluir_em_breve):
     return [(c, s, p) for _, c, s, p in jogos]
 
 
+def confere_idade(raiz, plataforma):
+    """Um motor mais velho que o código dele iria para o launcher sem as mudanças, e nada mais avisaria: `make launcher-windows` não os recompila."""
+    def mais_novo(*pastas):
+        return max((os.path.getmtime(f), f) for p in pastas for f in glob.glob(os.path.join(raiz, p, "*")) if os.path.isfile(f))
+    fontes, velhos = {}, []
+    for chave, sistema, caminho in entradas_do_repositorio(raiz, plataforma, False):
+        if sistema not in fontes:
+            fontes[sistema] = mais_novo("common/src", "systems/%s/src" % sistema)
+        if os.path.getmtime(caminho) < fontes[sistema][0]:
+            velhos.append("%s (mudou depois: %s)" % (chave, fontes[sistema][1]))
+    if velhos:
+        erro("%d motores são mais velhos que o código deles; rode antes make -j6 stubs-%s:\n  %s" % (len(velhos), plataforma, "\n  ".join(velhos)))
+
+
 def confere_politica(chave, caminho, dados):
     if len(dados) > MAX_STUB:
         erro("%s: o motor tem %d bytes, mais que o limite de %d (será que é um executável com ROM?)" % (caminho, len(dados), MAX_STUB))
@@ -87,6 +102,12 @@ def comprime(dados, nivel):
 
 def main():
     args = sys.argv[1:]
+    if args and args[0] == "--confere":
+        op = dict(zip(args[1::2], args[2::2]))
+        if op.get("--platform") not in ("windows", "linux"):
+            erro("--platform é windows ou linux")
+        confere_idade(op.get("--root", "."), op["--platform"])
+        return
     if not args or args[0].startswith("-"):
         print(__doc__)
         sys.exit(2)

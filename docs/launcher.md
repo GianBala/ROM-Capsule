@@ -101,7 +101,7 @@ chama. A ferramenta `pkn-pack` (`make -C launcher all`) faz o mesmo na linha de 
 
 ```sh
 make -j6 stubs-windows        # (ou stubs-linux) os motores dos 28 jogos
-make launcher-windows         # build/launcher/RomCapsuleLauncher.exe
+make launcher-windows         # build/launcher/RomCapsuleLauncher.exe (para com erro se algum motor for mais velho que o código dele: rode antes o stubs-windows)
 make launcher-appimage        # no contêiner de launcher/docker
 make launcher-test            # o núcleo, com a transferência em ROMs e saves sintéticos (queda em cada passo da gravação, saves danificados)
 make launcher-ui-test         # a interface sem janela, com ROMs sintéticas (inclusive de DS) e entrada sintética: 381 verificações no Windows, entre elas o passo 4 e a aba Transferir (os jogos dela são montados por `pkm_test --montar`)

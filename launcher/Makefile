@@ -196,6 +196,10 @@ $(PACOTE): $(UIEXE)
 	@mkdir -p $(PKG)
 	cp -f $(UIEXE) $@
 endif
+# antes de tudo: um motor mais velho que o código dele iria no pacote sem as mudanças
+motores-em-dia:
+	@$(PYTHON) tools/pack-stubs.py --confere --platform $(PLAT) --root ..
+$(PACOTE): | motores-em-dia
 pacote: $(PACOTE)
 	cd $(PKG) && sha256sum $(notdir $(PACOTE)) > $(notdir $(PACOTE)).sha256
 	@cat $(PACOTE).sha256
@@ -209,4 +213,4 @@ windows: pacote
 appimage:
 	@echo "O AppImage do launcher se monta no Linux (contêiner de launcher/docker): make launcher-appimage"; exit 1
 endif
-.PHONY: ui ui-test ui-shots pacote windows appimage FORCE
+.PHONY: motores-em-dia ui ui-test ui-shots pacote windows appimage FORCE

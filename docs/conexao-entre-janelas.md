@@ -267,7 +267,7 @@ Todas as linhas foram jogadas com os jogos de verdade, sem janela, com saves de 
 | Troca | local, internet por convite e infravermelho; também entre X/Y e Omega Ruby/Alpha Sapphire | local e internet; também entre Sun/Moon e Ultra Sun/Ultra Moon |
 | Batalha de 2 | Single, Double, Triple e Rotation, local e internet; X/Y com Omega Ruby/Alpha Sapphire | Single, local e internet; Double, local |
 | Batalha de 4 | Multi, local e internet | Multi e Battle Royal, local; Battle Royal por convite, internet |
-| Wonder Trade, GTS | sim | sim |
+| Wonder Trade, GTS | sim; no GTS, depositar, procurar, trocar e recolher | idem, e também retirar o próprio depósito |
 | Battle Spot (partidas livres) | Single, Double, Triple e Rotation | Single, Double e Battle Royal |
 | Vídeos de batalha | publicar, procurar pelo código e assistir, no Vs. Recorder | idem, no computador do castelo da Festival Plaza; também a batalha simulada contra o time do vídeo |
 | Quick Link | por toque (o botão direito prende o toque) | por toque |
@@ -278,10 +278,10 @@ Todas as linhas foram jogadas com os jogos de verdade, sem janela, com saves de 
 | Concurso em grupo | Contest Spectacular em Omega Ruby e Alpha Sapphire: o grupo se forma pelo infravermelho e o concurso corre pelo sem fio local | não existe |
 | Batalha em dupla contra o jogo | Battle Maison: "communicate with another player" e o parceiro é achado pelo infravermelho | Battle Tree: a opção é "Multi Battle" e o par se forma pelo Quick Link; a pergunta sobre jogar com outra pessoa vem marcada em "No" |
 | Missões da Festival Plaza | não existem | organizar e entrar, local e internet: os dois somam no mesmo placar |
-| Battle Agency | não existe | Ultra Sun e Ultra Moon: o jogador da outra janela aparece na lista de convidados |
+| Battle Agency | não existe | Ultra Sun e Ultra Moon: o jogador da outra janela aparece na lista de convidados, entra no time e luta com o Pokémon dele |
 | Visitas no Pokémon-Amie | X e Y: o Pokémon da outra janela aparece na sala | não existem |
 | Trainer PR Video | X e Y: o vídeo de uma janela é visto na outra | não existe |
-| Mystery Gift | os modos (local, internet, infravermelho e código) respondem que não há presente | idem |
+| Mystery Gift | os modos (local, internet, infravermelho e código) respondem que não há presente (a procura local segue até o B) | idem |
 | Game Chat | abre e conecta, sem voz (decisão D6) | não existe |
 
 **Fora do escopo:** Pokémon Global Link, Game Sync, Rating Battles, competições oficiais e a voz do Game Chat.

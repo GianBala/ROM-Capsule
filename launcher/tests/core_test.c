@@ -1045,6 +1045,21 @@ static void test_spawn(void) {
   }
   CHECK(p && pkn_proc_pid(p) > 0);
   CHECK(rodando);
+#ifdef _WIN32
+  CHECK(p && pkn_procs_front(&p, 1) == 0); /* ele não tem janela */
+  { /* um com janela (fora da tela, sem tomar o foco): aparece sozinho, e só conta o conjunto quando todos têm a sua */
+    const char *janela[] = {"--janela", "60000", NULL};
+    PknProc *j = pkn_spawn(self_path(), janela, NULL, err, sizeof err);
+    int r = 0;
+    for (int t = 0; j && t < 200 && !r; t++) { r = pkn_procs_front(&j, 1); if (!r) Sleep(25); }
+    CHECK(r == 1);
+    PknProc *dois[2] = {j, p};
+    CHECK(j && p && pkn_procs_front(dois, 2) == 0);
+    if (j) { pkn_proc_kill(j); CHECK(pkn_proc_wait(j, 15000, &code) == 1); pkn_proc_close(j); }
+  }
+#else
+  CHECK(p && pkn_procs_front(&p, 1) == -1);
+#endif
   if (p) { pkn_proc_kill(p); CHECK(pkn_proc_wait(p, 15000, &code) == 1); pkn_proc_close(p); }
 
   const char *curto[] = {"--dorme", "400", NULL}; /* larga um processo que ainda roda: o pkn_reap recolhe quando ele terminar */
@@ -1313,6 +1328,14 @@ int main(int argc, char **argv) {
   }
 #endif
   if (argc >= 3 && !strcmp(argv[1], "--sai")) return atoi(argv[2]);
+#ifdef _WIN32
+  if (argc >= 3 && !strcmp(argv[1], "--janela")) {
+    HWND h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP, -32000, -32000, 8, 8, NULL, NULL, NULL, NULL);
+    ShowWindow(h, SW_SHOWNOACTIVATE);
+    Sleep((DWORD)atoi(argv[2]));
+    return 0;
+  }
+#endif
   if (argc >= 3 && !strcmp(argv[1], "--dorme")) {
 #ifdef _WIN32
     Sleep((DWORD)atoi(argv[2]));

@@ -94,7 +94,7 @@ int main(int argc, char **argv) {
     if (max_frames) draw_left = 3;
     bool idle = draw_left <= 0 && !view.animating();
     if (idle && !pad_started) { pad_started = true; view.pad.init(); }  // só com a janela já desenhada: procurar os controles não pode atrasar a abertura
-    if (idle) got = SDL_WaitEventTimeout(&ev, view.pad.present() ? 16 : 200);  // parado: dorme, mas acorda para os perfis, os avisos e o controle
+    if (idle) got = SDL_WaitEventTimeout(&ev, view.pad.present() ? 16 : app.waiting_window() ? 50 : 200);  // parado: dorme, mas acorda para os perfis, os avisos e o controle
     else got = SDL_PollEvent(&ev);
     while (got) {
       ImGui_ImplSDL3_ProcessEvent(&ev);
@@ -111,7 +111,7 @@ int main(int argc, char **argv) {
       got = SDL_PollEvent(&ev);
     }
     if (view.pad.update((SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) != 0)) draw_left = 3;
-    if (idle && draw_left <= 0 && SDL_GetTicks() - drawn < 190) continue;  // só acordou para ler o controle
+    if (idle && draw_left <= 0 && SDL_GetTicks() - drawn < (app.waiting_window() ? 40 : 190)) continue;  // só acordou para ler o controle
     drawn = SDL_GetTicks();
     app.poll((double)drawn / 1000.0);
     if (SDL_GetWindowFlags(win) & SDL_WINDOW_MINIMIZED) { SDL_Delay(100); continue; }

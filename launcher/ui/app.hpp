@@ -43,6 +43,8 @@ struct OpenJob {
   bool dropped = false;
 };
 using OpenFn = PknProc *(*)(const char *exe, const char *const *args, const char *workdir, char *err, size_t errn);
+using FrontFn = int (*)(PknProc *const *p, int n);
+extern FrontFn front_fn;  // pkn_procs_front; idem
 extern OpenFn open_fn;  // pkn_spawn; os testes põem um de mentira, demorado, no lugar
 
 // criar a build numa thread: motor, ROM, conferência, a verificação do Windows, atalhos
@@ -176,6 +178,7 @@ class App {
   void play_group(int gi, int profile);                          // abre este jogo no perfil dado e as janelas extras, cada uma no seu perfil, com o sem fio local ligado
   bool opening() const { return open_job != nullptr; }           // há um Jogar em curso (de qualquer jogo)
   double opening_for() const { return open_job ? now - open_job->t0 : 0; }
+  bool waiting_window() const { return !awaited.empty(); }       // o jogo começou e a janela dele ainda não apareceu
   bool running() const;                                          // há alguma janela de jogo aberta por este launcher
   std::vector<std::vector<std::string>> group_log;               // os argumentos de cada abertura (o autoteste, com no_spawn, confere por aqui)
   void play_receive(int gi, int profile);                        // abre o jogo para ENVIAR Pokémon pelo Poké Transfer (no Download Play ele é o receptor: --link --receber-download)
@@ -230,6 +233,11 @@ class App {
   void apply_val(Game &g);
   void apply_build(Game &g);
   void tick_proc(Game &g);
+  void tick_window();
+  void end_proc(PknProc *p);
+  void restore_window();
+  std::vector<PknProc *> awaited;  // os jogos cuja janela ainda não apareceu (os objetos são dos Game)
+  bool minimized = false;          // foi este App que minimizou o launcher
   void start_open();
   void apply_open();
   std::shared_ptr<OpenJob> open_job, open_next;  // o que está abrindo; o que launch está montando

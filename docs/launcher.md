@@ -85,7 +85,7 @@ O item da vez tem um contorno, que some quando o mouse volta a ser usado; o prim
 A leitura está em `launcher/ui/pad.cpp`, e o que cada botão faz, em `View::pad_frame` e `View::handle_pad`.
 
 Atalhos do teclado: Ctrl+1 e Ctrl+2 trocam de aba; na aba Jogos, Ctrl+O escolhe a ROM, Ctrl+B cria a build, Ctrl+F busca, Tab e setas navegam, Esc fecha. O menu (canto superior direito)
-tem o idioma (inglês ou português do Brasil), a opção de minimizar o launcher enquanto o jogo roda e o acesso ao `launcher.ini`. **Sobre** (rodapé)
+tem o idioma (inglês ou português do Brasil), a opção de minimizar o launcher enquanto o jogo roda (no Windows ele só se minimiza quando a janela do jogo já apareceu, para o jogo não abrir atrás de outro programa) e o acesso ao `launcher.ini`. **Sobre** (rodapé)
 mostra a versão e, em "Ver os textos das licenças", a licença do projeto (GPL-3.0 ou posterior) e os avisos dos componentes de terceiros que o programa leva dentro
 (o mesmo texto de [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md), embutido no executável para o arquivo único continuar completo). O Sobre traz também o aviso legal: o projeto é independente, *Pokémon* e os nomes dos jogos são marcas dos seus donos, e o executável que o launcher monta leva a sua ROM dentro, então é para uso seu e não se compartilha.
 

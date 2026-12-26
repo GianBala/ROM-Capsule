@@ -211,6 +211,19 @@ static PknProc *fake_open(const char *exe, const char *const *args, const char *
   return pkn_spawn(g_fake_exe.c_str(), none, workdir, err, errn);
 }
 
+// a janela do jogo, de mentira: 0 = ainda não apareceu, 1 = apareceu, -1 = o sistema não diz
+static int g_fake_front = 0, g_front_n = 0;
+static int fake_front(PknProc *const *, int n) { g_front_n = n; return g_fake_front; }
+static PknProc *open_sleeper(const char *, const char *const *, const char *, char *err, size_t errn) {  // um programa sem janela que não sai sozinho
+#ifdef _WIN32
+  const char *a[] = {"-n", "60", "127.0.0.1", nullptr};
+  return pkn_spawn("C:\\Windows\\System32\\PING.EXE", a, nullptr, err, errn);
+#else
+  const char *a[] = {"60", nullptr};
+  return pkn_spawn("/bin/sleep", a, nullptr, err, errn);
+#endif
+}
+
 // roda o poll até a condição valer (ou o tempo acabar)
 bool wait_for(App &app, const std::function<bool()> &pred, double secs = 90) {
   double t0 = clock_s();
@@ -1374,6 +1387,8 @@ void run_interaction(const std::string &root) {
       app.window_hook = [&](bool m) { (m ? minimizou : restaurou)++; };
       std::string real_exe = g.built_exe;
       g.built_exe = fake;
+      front_fn = fake_front;
+      g_fake_front = -1;
       app.no_spawn = false;  // só aqui: o programa de mentira (whoami, /bin/false), nunca o jogo
       app.play(red, 2);
       app.no_spawn = true;
@@ -1382,6 +1397,46 @@ void run_interaction(const std::string &root) {
       wait_for(app, [&] { return g.proc == nullptr; }, 15);
       CHECK(g.proc == nullptr && restaurou == 1);
       CHECK(g.play_msg.find("fechou com erro") != std::string::npos && g.play_msg.find("código") != std::string::npos, "msg '%s'", g.play_msg.c_str());
+      ui.run(3);
+      g.play_msg.clear();
+      // o launcher só se minimiza com a janela do jogo na tela: antes disso o Windows passaria a vez ao programa de trás, e o jogo abriria por baixo dele
+      minimizou = restaurou = g_fake_front = 0;
+      open_fn = open_sleeper;
+      app.no_spawn = false;
+      app.play(red, 2);
+      app.no_spawn = true;
+      wait_for(app, [&] { return !app.opening(); }, 15);
+      wait_for(app, [] { return false; }, 0.3);
+      CHECK(g.proc && app.waiting_window() && minimizou == 0 && g_front_n == 1, "sem a janela do jogo, o launcher fica onde está (%d)", minimizou);
+      g_fake_front = 1;
+      app.poll(clock_s());
+      app.poll(clock_s());
+      CHECK(!app.waiting_window() && minimizou == 1 && restaurou == 0, "com a janela, minimiza uma vez (%d)", minimizou);
+      if (g.proc) pkn_proc_kill(g.proc);
+      wait_for(app, [&] { return g.proc == nullptr; }, 15);
+      CHECK(restaurou == 1 && minimizou == 1, "o jogo fechou: o launcher volta (%d)", restaurou);
+      // fechou sem mostrar janela nenhuma: nada a minimizar nem a restaurar, e a espera acaba
+      minimizou = restaurou = g_fake_front = 0;
+      app.no_spawn = false;
+      app.play(red, 2);
+      app.no_spawn = true;
+      wait_for(app, [&] { return !app.opening(); }, 15);
+      if (g.proc) pkn_proc_kill(g.proc);
+      wait_for(app, [&] { return g.proc == nullptr; }, 15);
+      CHECK(!g.proc && !app.waiting_window() && minimizou == 0 && restaurou == 0, "%d %d", minimizou, restaurou);
+      // sem a opção de minimizar, o jogo ainda é trazido para a frente
+      app.minimize_on_play = false;
+      g_fake_front = 1; g_front_n = 0;
+      app.no_spawn = false;
+      app.play(red, 2);
+      app.no_spawn = true;
+      wait_for(app, [&] { return !app.opening(); }, 15);
+      CHECK(g_front_n == 1 && !app.waiting_window() && minimizou == 0);
+      if (g.proc) pkn_proc_kill(g.proc);
+      wait_for(app, [&] { return g.proc == nullptr; }, 15);
+      app.minimize_on_play = true;
+      open_fn = pkn_spawn;
+      front_fn = pkn_procs_front;
       ui.run(3);
       g.built_exe = real_exe;
       g.play_msg.clear();

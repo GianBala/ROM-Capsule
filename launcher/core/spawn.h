@@ -12,6 +12,10 @@ int pkn_proc_wait(PknProc *p, unsigned timeout_ms, int *exit_code);
 void pkn_proc_kill(PknProc *p);
 long pkn_proc_pid(const PknProc *p);
 
+/* As janelas dos n processos já apareceram? 0 = falta alguma; 1 = todas apareceram e, se quem está em uso é este programa ou um deles, elas passam para a frente das dos outros
+ * programas, a de p[0] por cima (se a pessoa já foi para outro programa, ficam onde estão); -1 = este sistema não deixa saber (Linux). */
+int pkn_procs_front(PknProc *const *p, int n);
+
 /* Larga o processo (ele continua rodando; no Linux, se ainda estiver vivo, passa para a lista que pkn_reap recolhe) e libera o objeto. */
 void pkn_proc_close(PknProc *p);
 

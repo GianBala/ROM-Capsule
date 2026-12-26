@@ -132,6 +132,7 @@ static int build_progress(void *u, uint64_t done, uint64_t total) {
 }
 
 OpenFn open_fn = pkn_spawn;
+FrontFn front_fn = pkn_procs_front;
 
 void OpenJob::start(const std::shared_ptr<OpenJob> &j) {
   std::thread([j] {
@@ -1187,18 +1188,37 @@ void App::apply_open() {
     games[(size_t)j->items[0].gi].play_msg = j->err;  // no grupo, o motivo aparece no jogo em que se clicou
   }
   if (!j->note.empty() && !j->procs.empty()) toast(j->note, 9.0);  // só depois de a janela abrir: o aviso diz que ela abriu sem o cartucho
-  if (!j->procs.empty() && minimize_on_play && window_hook) window_hook(true);
+  awaited.insert(awaited.end(), j->procs.begin(), j->procs.end());
   if (changed) changed();
+}
+
+// O launcher só se minimiza com a janela do jogo já na tela: antes disso o Windows passaria a vez ao programa que estava atrás dele, e o jogo abriria por baixo.
+void App::tick_window() {
+  if (awaited.empty() || !front_fn(awaited.data(), (int)awaited.size())) return;
+  awaited.clear();
+  if (minimize_on_play && window_hook) { window_hook(true); minimized = true; }
+}
+
+// um processo de jogo acabou
+void App::end_proc(PknProc *p) {
+  awaited.erase(std::remove(awaited.begin(), awaited.end(), p), awaited.end());
+  pkn_proc_close(p);
+}
+
+void App::restore_window() {
+  if (running() || !minimized) return;
+  minimized = false;
+  if (minimize_on_play && window_hook) window_hook(false);
 }
 
 void App::tick_proc(Game &g) {
   int code = 0;
   if (pkn_proc_wait(g.proc, 0, &code) != 1) return;
   if (now - g.proc_start < 3.0 && code != 0) g.play_msg = T("O jogo fechou com erro (código ", "The game closed with an error (code ") + std::to_string(code) + ").";
-  pkn_proc_close(g.proc);
+  end_proc(g.proc);
   g.proc = nullptr;
   g.prof_time = -100;
-  if (!running() && minimize_on_play && window_hook) window_hook(false);
+  restore_window();
   if (changed) changed();
 }
 
@@ -1292,6 +1312,7 @@ void App::remove_build(int gi, bool also_saves) {
 void App::poll(double t) {
   now = t;
   if (open_job && open_job->done) apply_open();
+  tick_window();
   for (auto &g : games) {
     if (g.val && g.val->done) apply_val(g);
     if (g.job && g.job->done) apply_build(g);
@@ -1299,10 +1320,10 @@ void App::poll(double t) {
     for (size_t i = 0; i < g.extras.size();) {  // as janelas anteriores do mesmo jogo
       int code = 0;
       if (pkn_proc_wait(g.extras[i], 0, &code) == 1) {
-        pkn_proc_close(g.extras[i]);
+        end_proc(g.extras[i]);
         g.extras.erase(g.extras.begin() + (long)i);
         g.prof_time = -100;
-        if (!running() && minimize_on_play && window_hook) window_hook(false);
+        restore_window();
         if (changed) changed();
       } else i++;
     }

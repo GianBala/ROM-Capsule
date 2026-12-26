@@ -70,6 +70,7 @@ PknProc *pkn_spawn(const char *exe, const char *const *args, const char *workdir
   free(wexe); free(wdir); free(cmd);
   if (!ok) { seterr(err, errn, PKN_T("não foi possível abrir o jogo (erro %lu do Windows)", "could not open the game (Windows error %lu)"), (unsigned long)le); return NULL; }
   CloseHandle(pi.hThread);
+  AllowSetForegroundWindow(pi.dwProcessId); /* a janela dele pode vir para a frente mesmo que a deste programa já tenha saído */
   PknProc *p = malloc(sizeof *p);
   p->h = pi.hProcess; p->pid = pi.dwProcessId;
   return p;
@@ -86,6 +87,34 @@ void pkn_proc_kill(PknProc *p) { TerminateProcess(p->h, 1); }
 long pkn_proc_pid(const PknProc *p) { return (long)p->pid; }
 void pkn_proc_close(PknProc *p) { if (p) { CloseHandle(p->h); free(p); } }
 void pkn_reap(void) {}
+
+typedef struct { DWORD pid; HWND h; } Find;
+static BOOL CALLBACK find_window(HWND h, LPARAM l) {
+  Find *f = (Find *)l;
+  DWORD pid = 0;
+  GetWindowThreadProcessId(h, &pid);
+  if (pid != f->pid || !IsWindowVisible(h)) return TRUE;
+  f->h = h;
+  return FALSE; /* a ordem é a da tela: a primeira é a de cima */
+}
+
+int pkn_procs_front(PknProc *const *p, int n) {
+  DWORD front = 0;
+  GetWindowThreadProcessId(GetForegroundWindow(), &front);
+  int ours = !front || front == GetCurrentProcessId();
+  for (int i = 0; i < n; i++) {
+    Find f = {p[i]->pid, NULL};
+    EnumWindows(find_window, (LPARAM)&f);
+    if (!f.h) return 0;
+    if (p[i]->pid == front) ours = n > 1; /* sozinho, já está na frente */
+  }
+  for (int i = n - 1; ours && i >= 0; i--) {
+    Find f = {p[i]->pid, NULL};
+    EnumWindows(find_window, (LPARAM)&f);
+    if (f.h) SetForegroundWindow(f.h);
+  }
+  return 1;
+}
 
 #else /* Linux */
 #include <errno.h>
@@ -165,6 +194,7 @@ int pkn_proc_wait(PknProc *p, unsigned timeout_ms, int *exit_code) {
     nanosleep(&ts, NULL);
   }
 }
+int pkn_procs_front(PknProc *const *p, int n) { (void)p; (void)n; return -1; }
 void pkn_proc_kill(PknProc *p) { if (!p->done) kill(p->pid, SIGKILL); }
 long pkn_proc_pid(const PknProc *p) { return (long)p->pid; }
 

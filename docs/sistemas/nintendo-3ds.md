@@ -22,7 +22,7 @@ Este documento separa o que foi **verificado** (por teste ou por execução, com
 | Código de terceiros | nada do Citra é copiado: o comportamento vem da documentação pública e de medições; o Citra (nightly de 03/03/2024), o Azahar e o core libretro do Citra (`citra_libretro.dll`, de 07/06/2025, que dá para carregar num programa de teste e capturar os quadros de vídeo) são o oráculo dos testes diferenciais; nenhum deles vai para o repositório (a pasta `3ds/` é ignorada) | o Citra é GPL-2.0 e o projeto ainda não tem licença ([decisoes.md](../decisoes.md)) |
 | CPU | interpretador em C, portátil (mesmo estilo dos outros motores) | decisão do projeto; um JIT não foi necessário (veja "Desempenho da CPU") |
 | Telas | superior 400x240 (sem 3D estereoscópico) e inferior 320x240, com toque | o que os jogos usam |
-| Conexão entre janelas | fora do escopo (`HAS_LINK 0`): o sem fio local e o StreetPass do 3DS não existem aqui | como o Wi-Fi do DS |
+| Conexão entre janelas | até 4 janelas (`HAS_LINK 1`): sem fio local, infravermelho, StreetPass e um servidor próprio no lugar da internet ([conexao-entre-janelas.md](../conexao-entre-janelas.md#nintendo-3ds-x-a-ultra-moon)) | feito em 25/12/2026, com decisão do usuário |
 
 ## Os jogos
 

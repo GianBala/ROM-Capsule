@@ -265,7 +265,7 @@ Todas as linhas foram jogadas com os jogos de verdade, sem janela, com saves de 
 | --- | --- | --- |
 | Ver os outros | PSS (amigos, conhecidos e passantes), local e internet | Festival Plaza, local e internet |
 | Troca | local, internet por convite e infravermelho; também entre X/Y e Omega Ruby/Alpha Sapphire | local e internet; também entre Sun/Moon e Ultra Sun/Ultra Moon |
-| Batalha de 2 | Single, Double, Triple e Rotation, local e internet; X/Y com Omega Ruby/Alpha Sapphire | Single, local e internet |
+| Batalha de 2 | Single, Double, Triple e Rotation, local e internet; X/Y com Omega Ruby/Alpha Sapphire | Single, local e internet; Double, local |
 | Batalha de 4 | Multi, local e internet | Multi e Battle Royal, local; Battle Royal por convite, internet |
 | Wonder Trade, GTS | sim | sim |
 | Battle Spot (partidas livres) | Single, Double, Triple e Rotation | Single, Double e Battle Royal |
@@ -276,7 +276,12 @@ Todas as linhas foram jogadas com os jogos de verdade, sem janela, com saves de 
 | Friend Safari | um por amigo, em X e Y | não existe |
 | QR Code (por imagem) | Secret Base | QR Scanner da Pokédex |
 | Concurso em grupo | Contest Spectacular em Omega Ruby e Alpha Sapphire: o grupo se forma pelo infravermelho e o concurso corre pelo sem fio local | não existe |
-| Mystery Gift | os três modos respondem que não há presente | idem |
+| Batalha em dupla contra o jogo | Battle Maison: "communicate with another player" e o parceiro é achado pelo infravermelho | Battle Tree: a opção é "Multi Battle" e o par se forma pelo Quick Link; a pergunta sobre jogar com outra pessoa vem marcada em "No" |
+| Missões da Festival Plaza | não existem | organizar e entrar, local e internet: os dois somam no mesmo placar |
+| Battle Agency | não existe | Ultra Sun e Ultra Moon: o jogador da outra janela aparece na lista de convidados |
+| Visitas no Pokémon-Amie | X e Y: o Pokémon da outra janela aparece na sala | não existem |
+| Trainer PR Video | X e Y: o vídeo de uma janela é visto na outra | não existe |
+| Mystery Gift | os modos (local, internet, infravermelho e código) respondem que não há presente | idem |
 | Game Chat | abre e conecta, sem voz (decisão D6) | não existe |
 
 **Fora do escopo:** Pokémon Global Link, Game Sync, Rating Battles, competições oficiais e a voz do Game Chat.
@@ -284,6 +289,9 @@ Todas as linhas foram jogadas com os jogos de verdade, sem janela, com saves de 
 ### O que convém saber ao usar
 
 - **O primeiro encontro.** Na primeira vez que duas janelas se veem, uma aparece em "Passersby" para a outra; a partir da abertura seguinte, em "Friends". A amizade fica no save, então o Friend Safari vale com a outra janela fechada.
+- **"Data e hora" igual nas janelas.** Na geração 6, se o relógio do amigo está adiantado em relação ao seu, ele aparece apagado e não responde ao toque.
+- **Battle Agency:** o convidado só aparece se já tiver alugado um Pokémon na agência dele antes de entrar na sua praça. É regra do jogo; sem isso, a lista só traz os convidados fixos.
+- **Missões da Festival Plaza:** a recepcionista fica do lado de fora, à esquerda da escada do castelo, e só aparece com a praça em nível alto. Quem organiza escolhe a missão; os outros entram em "Join a Mission".
 - **Um jogo, uma identidade.** Cada par jogo e perfil é um console: duas janelas do mesmo jogo precisam estar em perfis diferentes.
 - **Sun ou Moon com Ultra Sun ou Ultra Moon:** quem escolhe as regras da batalha tem de ser a janela de Ultra Sun ou Ultra Moon; é regra dos jogos.
 - **Battle Spot separa os jogos:** X e Y só encontram X e Y; Omega Ruby só encontra Alpha Sapphire; o mesmo vale para Sun/Moon e Ultra Sun/Ultra Moon. Cada jogo pede uma sala de número diferente.

@@ -1,7 +1,11 @@
 # Levantamento: mecânicas online e multijogador dos jogos de 3DS (24/12/2026)
 
 Pesquisa pedida pelo usuário para que os oito jogos de 3DS tenham, como os dos outros consoles, tudo o que se joga com outra pessoa: da passagem de um Pokémon do DS
-para o 3DS às trocas e batalhas dentro do 3DS. **Nada daqui foi implementado no motor nem no launcher**; só a prova da escrita no save (seção 3.2) foi feita. As decisões que faltam estão na [seção 8](#8-decisões-do-usuário).
+para o 3DS às trocas e batalhas dentro do 3DS.
+
+> **Situação em 26/12/2026: feito.** O usuário aprovou a conexão entre janelas em 25/12/2026, e as fases F0 a F7 estão implementadas. O que funciona, como usar e os limites estão em
+> [conexao-entre-janelas.md](conexao-entre-janelas.md#nintendo-3ds-x-a-ultra-moon); o roteiro manual do usuário, em [pendencias-ate-4-janelas-ds-2026-12-02.md](pendencias-ate-4-janelas-ds-2026-12-02.md#testes-manuais-do-3ds-u10).
+> As seções abaixo guardam o levantamento como foi escrito, antes da implementação; o que a prova mudou está na [seção 11](#11-o-que-a-implementação-mostrou).
 
 Fontes: **[M]** medido ou lido nos jogos (código, módulos, textos em inglês e execução do nosso motor em cópias de saves), **[N]** manual eletrônico oficial da Nintendo,
 **[D]** outra documentação pública, **[L]** lido no código do Azahar (só referência, nada copiado), **[R]** nosso repositório, **[H]** hipótese a verificar.
@@ -504,11 +508,11 @@ O Azahar serve de comparação na rede local: o projeto Citra, de que ele deriva
 
 | # | Decisão | Recomendação |
 | --- | --- | --- |
-| D1 | Reverter "conexão entre janelas fora do escopo" no 3DS e aprovar a F0 à F3 | **sim**: é onde está quase todo o valor |
+| D1 | Reverter "conexão entre janelas fora do escopo" no 3DS e aprovar a F0 à F3 | **sim**: é onde está quase todo o valor. **Aprovada em 25/12/2026** |
 | D2 | DS → 3DS: transferência própria (A) ou os aplicativos originais (B) | **A, aprovada em 24/12/2026** |
 | D3 | Você tem um 3DS com o Bank e o Transporter instalados? | se tiver, guardar transferências de teste **antes de 25/02/2027** |
 | D4 | Quando fazer a F6 | logo depois da F2, ou antes se for a sua prioridade |
-| D5 | Servidor local para GTS, Wonder Trade e Battle Spot (F7) | decidir depois da F5; manter a regra de nenhuma rede externa |
+| D5 | Servidor local para GTS, Wonder Trade e Battle Spot (F7) | **feito em 25/12/2026**, com o servidor dentro do programa e nenhuma rede externa |
 | D6 | Game Chat por voz | deixar de fora: as janelas estão no mesmo computador |
 | D7 | Geração 1 e 2 → 3DS com os nossos Red, Blue, Yellow, Gold, Silver e Crystal (no aparelho, só as versões do Virtual Console) | **aprovada; feita em 24/12/2026** (seção 3.8) |
 
@@ -534,3 +538,22 @@ O Azahar serve de comparação na rede local: o projeto Citra, de que ele deriva
 - Compatibilidade: [Serebii, Ultra Sun e Ultra Moon](https://www.serebii.net/ultrasunultramoon/compatibility.shtml), [Serebii, Battle Maison](https://serebii.net/omegarubyalphasapphire/battlemaison.shtml).
 - Friend Safari: [PokéCommunity](https://www.pokecommunity.com/threads/pokemon-x-y-faq.344637/). Proteção do save da geração 7: [GBAtemp](https://gbatemp.net/threads/pokemon-sun-and-moon-save-editor.445376/post-6767651).
 - Emulação e servidor comunitário: [Citra](https://citra.azahar-emu.org/entry/announcing-networking-support/), [fórum do Pretendo](https://forum.pretendo.network/t/pokemon-x-y-oras/20019).
+
+## 11. O que a implementação mostrou
+
+Tudo medido nos jogos, sem janela, com saves de teste, em 25 e 26/12/2026 [M].
+
+| Dúvida do levantamento | Resposta |
+| --- | --- |
+| As janelas precisam andar travadas, como no DS? | não: cada jogo anda no próprio passo, e só dividem a hora comum e as caixas de mensagens |
+| Battle Maison com um amigo é a pessoa ou só a equipe dela? | é a pessoa, em X/Y **e também** em Omega Ruby/Alpha Sapphire; o par se acha pelo infravermelho |
+| Battle Institute em dupla | não há como chegar lá: em X e Y a dupla é só para as "Download Tests", provas distribuídas pela rede; Omega Ruby e Alpha Sapphire têm o texto, mas não o lugar |
+| Pokémon de vizinhos no Pokémon-Amie | aparecem na sala (X e Y) |
+| Missões da Festival Plaza | sem fio local e internet; os dois jogadores somam no mesmo placar |
+| Battle Agency | usa o jogador da outra janela, se ele já alugou um Pokémon; a batalha com ele não foi jogada |
+| Battle Tree em dupla | é a outra pessoa; o par se forma pelo Quick Link |
+| Digital Player ID e regras de competição | o jogo abre, espera pelo infravermelho e cancela; ninguém envia essas regras aqui |
+| X e Y falam com Omega Ruby e Alpha Sapphire pela internet? | as mensagens entre consoles têm formatos diferentes (abertas e cifradas), e o programa traduz uma para a outra |
+| Battle Spot junta X/Y com Omega Ruby/Alpha Sapphire? | não: cada dupla de jogos pede uma sala própria. O mesmo vale para Sun/Moon e Ultra Sun/Ultra Moon |
+
+**Não verificado:** batalha com quatro janelas da geração 7 abertas na placa de vídeo, em alta resolução; é o item de desempenho do roteiro manual.

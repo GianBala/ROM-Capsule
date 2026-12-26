@@ -52,7 +52,7 @@ Quando U2 e U3 chegarem, o piloto de cada cena sai de `grupo_sessao.py`, que exp
 ## Testes manuais do 3DS (U10)
 
 Tudo abaixo já passou sem janela, com saves de teste. Falta o que só o olho e as janelas de verdade mostram: o toque com o mouse, o som, a fluidez e os avisos na tela.
-**Antes de começar:** use perfis novos ou cópias dos saves; duas janelas do **mesmo jogo** precisam de perfis diferentes; se algo falhar, anote o jogo, o perfil, a tela e a hora, e guarde o `.log` ao lado do save.
+**Antes de começar:** use perfis novos ou cópias dos saves; duas janelas do **mesmo jogo** precisam de perfis diferentes; deixe "Data e hora" igual em todas (o amigo com o relógio adiantado aparece apagado); se algo falhar, anote o jogo, o perfil, a tela e a hora, e guarde o `.log` ao lado do save.
 
 ### A. Abrir as janelas
 
@@ -75,6 +75,8 @@ Tudo abaixo já passou sem janela, com saves de teste. Falta o que só o olho e 
 - [ ] **StreetPass:** ative-o nas duas janelas. X e Y mostram as novidades no Holo Caster; Omega Ruby e Alpha Sapphire, no BuzzNav. Fique **fora** de uma Secret Base.
 - [ ] **Secret Bases:** a base de uma janela aparece no mapa da outra.
 - [ ] **Secret Base por QR Code:** salve o QR Code da base (ele vai para a pasta `<save>-photos`) e, na outra janela, arraste a imagem quando o jogo abrir a câmera.
+- [ ] **Battle Maison em dupla:** no salão, escolha a Multi Battle e jogar com outra pessoa, nas duas janelas ao mesmo tempo.
+- [ ] **Pokémon-Amie** (X e Y): com as duas janelas ligadas, o Pokémon da outra vem visitar a sala.
 - [ ] **Concurso em grupo** (Omega Ruby e Alpha Sapphire): fale com a recepcionista da **esquerda** no salão; uma janela é "Become a leader" e as outras, "Join a group". Precisa do Contest Pass.
 
 ### C. Geração 7 (Sun, Moon, Ultra Sun, Ultra Moon): Festival Plaza
@@ -83,6 +85,9 @@ Tudo abaixo já passou sem janela, com saves de teste. Falta o que só o olho e 
 - [ ] **Troca, batalha Single, Multi Battle e Battle Royal** (as duas últimas com 4 janelas).
 - [ ] **Sun ou Moon com Ultra Sun ou Ultra Moon:** troca e batalha. Quem escolhe as regras é a janela de Ultra Sun ou Ultra Moon.
 - [ ] **Quick Link:** clique e segure com o **botão direito** na tela de baixo da primeira janela (o toque fica preso) e toque na segunda. Outro clique solta.
+- [ ] **Missão da Festival Plaza** (praça em nível alto): fale com a recepcionista à esquerda da escada do castelo; uma janela escolhe "Host a Mission" e a outra, "Join a Mission". O placar soma os dois.
+- [ ] **Battle Tree em dupla:** escolha a Multi Battle, responda "Yes" (vem marcado "No") e una as janelas pelo Quick Link.
+- [ ] **Battle Agency** (Ultra Sun e Ultra Moon): alugue um Pokémon nas duas janelas, entre na praça de novo e veja se o outro jogador aparece entre os convidados. **Lute com ele:** essa batalha eu não testei.
 - [ ] **QR Scanner:** arraste uma imagem de QR Code, ou copie-a e aperte Ctrl+V. A janela avisa quando a câmera está ligada.
 
 ### D. O modo "Internet"

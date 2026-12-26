@@ -65,8 +65,9 @@ int main(int argc, char **argv) {
   ImGui::CreateContext();
   ImGuiIO &io = ImGui::GetIO();
   io.IniFilename = nullptr;
-  io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+  io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
   ImGui_ImplSDL3_InitForSDLRenderer(win, ren);
+  ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual, nullptr, 0);  // quem lê o controle é a View (pad.hpp)
   ImGui_ImplSDLRenderer3_Init(ren);
   load_fonts(true);
   theme_apply(false, scale);
@@ -85,17 +86,21 @@ int main(int argc, char **argv) {
   view.force_builtin = builtin;
   if (SDL_Surface *ic = view.window_icon()) { SDL_SetWindowIcon(win, ic); SDL_DestroySurface(ic); }
 
-  bool running = true;
+  bool running = true, pad_started = false;
+  Uint64 drawn = 0;
   while (running) {
     SDL_Event ev;
     bool got;
     if (max_frames) draw_left = 3;
-    if (draw_left <= 0 && !view.animating()) got = SDL_WaitEventTimeout(&ev, 200);  // parado: dorme, mas acorda para os perfis e os avisos
+    bool idle = draw_left <= 0 && !view.animating();
+    if (idle && !pad_started) { pad_started = true; view.pad.init(); }  // só com a janela já desenhada: procurar os controles não pode atrasar a abertura
+    if (idle) got = SDL_WaitEventTimeout(&ev, view.pad.present() ? 16 : 200);  // parado: dorme, mas acorda para os perfis, os avisos e o controle
     else got = SDL_PollEvent(&ev);
     while (got) {
       ImGui_ImplSDL3_ProcessEvent(&ev);
       switch (ev.type) {
         case SDL_EVENT_QUIT: running = false; break;
+        case SDL_EVENT_KEY_DOWN: view.on_key(); break;
         case SDL_EVENT_DROP_BEGIN: view.on_drop_begin(); break;
         case SDL_EVENT_DROP_COMPLETE: view.on_drop_end(); break;
         case SDL_EVENT_DROP_FILE: if (ev.drop.data) view.on_drop(ev.drop.data); break;
@@ -105,10 +110,14 @@ int main(int argc, char **argv) {
       draw_left = 3;
       got = SDL_PollEvent(&ev);
     }
-    app.poll((double)SDL_GetTicks() / 1000.0);
+    if (view.pad.update((SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) != 0)) draw_left = 3;
+    if (idle && draw_left <= 0 && SDL_GetTicks() - drawn < 190) continue;  // só acordou para ler o controle
+    drawn = SDL_GetTicks();
+    app.poll((double)drawn / 1000.0);
     if (SDL_GetWindowFlags(win) & SDL_WINDOW_MINIMIZED) { SDL_Delay(100); continue; }
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
+    view.pad_frame();
     ImGui::NewFrame();
     view.frame();
     ImGui::Render();

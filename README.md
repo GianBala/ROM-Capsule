@@ -107,6 +107,7 @@ mouse as the stylus, and the local Wi-Fi and infrared described above.
 
 What the launcher does for you:
 
+- **Works with a controller too** (Xbox, PlayStation and others): everything except typing and choosing files.
 - **Validates the ROM** (verified copy, other region or revision with a warning, wrong game, damaged, compressed) before building.
 - **Builds one executable per game** and keeps it organized in its own folder: the executable, an adaptive shortcut that opens the
   first free profile (open it twice to play two windows at once), and, when you choose your own folder, `saves/` and

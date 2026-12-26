@@ -45,8 +45,11 @@ int ProfileChips(const char *id, int sel, const bool off[4], const bool saved[4]
 void Hint(const char *text, ImU32 col = 0);                                     // texto pequeno e discreto, com quebra de linha
 void track(const std::string &name);                                          // registra o retângulo do item anterior (os testes clicam pelo nome)
 void track_clear();
+std::string focused_name();                                                    // o item com o contorno da navegação ("" se nenhum): só os testes usam
+void focus_on(const std::string &name);                                       // o próximo item com este nome recebe o foco da navegação ("*": o primeiro que puder; "": desiste)
 bool tracked(const std::string &name, ImVec2 *center);
 std::string track_dups();                                                       // os nomes registrados mais de uma vez no quadro (a ImGui reclama de itens com o mesmo ID): vazio se não há
+void focus_ring(ImDrawList *dl, ImVec2 a, ImVec2 b, float rounding);                 // o contorno de quem tem o foco: na cor do texto, com uma folga, para não se confundir com o vermelho do que está escolhido nem sumir em volta do Jogar
 bool Focused();                                                                 // o item anterior tem o foco do teclado e o cursor de navegação está visível
 ImU32 kind_color(int kind);                                                     // a cor do texto de cada tipo
 ImU32 kind_bg(int kind);

@@ -58,6 +58,7 @@ Tudo abaixo já passou sem janela, com saves de teste. Falta o que só o olho e 
 
 - [ ] **Jogar em grupo:** no launcher, na página de um jogo de 3DS, monte um grupo de 2 e outro de 4. As janelas abrem lado a lado, do mesmo tamanho, já com "Sem fio local" ligado.
 - [ ] **Menu pelo controle:** num jogo de cada console, clique no analógico direito (R3): o menu abre e o jogo pausa; clique de novo e o jogo volta. Em Remapear controle, troque "Abrir menu" por outro botão e confira que o novo abre.
+- [ ] **Launcher pelo controle:** sem tocar no mouse, escolha um jogo, troque o perfil (LT/RT), jogue (Start), feche o jogo e volte ao launcher; troque para Transferir (LB/RB), escolha dois Pokémon e leve-os (X). Com o jogo aberto, os botões não podem mexer no launcher.
 - [ ] **Uma por uma:** abra dois jogos da mesma geração e ligue **Esc > Sem fio local** nas duas. O título de cada janela muda de "aguardando" para "conectado".
 - [ ] **Desempenho com 4 janelas:** imagem e som sem engasgos. Se engasgar, tente Esc > Resolução 3D > Original (1x).
 - [ ] **Fechar uma janela no meio de uma troca:** a outra mostra um aviso de erro por cima do jogo; ele fecha com A, B, START ou um toque, e o Pokémon continua no save.

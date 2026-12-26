@@ -77,12 +77,23 @@ float text_draw(ImDrawList *dl, ImFont *f, float px, ImVec2 pos, ImU32 col, cons
 }
 
 static std::map<std::string, std::pair<ImVec2, ImVec2>> g_rects;
-static std::string g_dups;
+static std::string g_dups, g_focus, g_focused;
+void focus_on(const std::string &name) { g_focus = name; }
 void track(const std::string &name) {
   if (g_rects.count(name)) g_dups += (g_dups.empty() ? "" : ", ") + name;
   g_rects[name] = {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()};
+  if (!g_focus.empty() && (g_focus == name || (g_focus == "*" && !(ImGui::GetItemFlags() & (ImGuiItemFlags_Disabled | ImGuiItemFlags_NoNav))))) {
+    // na hora, e não com ImGui::FocusItem(): o pedido dela se perde se o item que tinha o foco for desenhado depois, em outra área da janela
+    g_focus.clear();
+    ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
+    ImGui::GetCurrentContext()->NavIdIsAlive = true;
+    ImGui::SetNavCursorVisible(true);
+    ImGui::ScrollToItem(ImGuiScrollFlags_KeepVisibleEdgeX | ImGuiScrollFlags_KeepVisibleEdgeY);
+  }
+  if (Focused()) g_focused = name;
 }
-void track_clear() { g_rects.clear(); g_dups.clear(); }
+std::string focused_name() { return g_focused; }
+void track_clear() { g_rects.clear(); g_dups.clear(); g_focused.clear(); }
 std::string track_dups() { return g_dups; }
 bool tracked(const std::string &name, ImVec2 *center) {
   auto it = g_rects.find(name);
@@ -93,9 +104,9 @@ bool tracked(const std::string &name, ImVec2 *center) {
 
 bool Focused() { return ImGui::IsItemFocused() && ImGui::GetIO().NavVisible; }
 
-static void focus_ring(ImDrawList *dl, ImVec2 a, ImVec2 b, float rounding) {
-  float g = S(2);
-  dl->AddRect(ImVec2(a.x - g, a.y - g), ImVec2(b.x + g, b.y + g), theme().accent_text, rounding + g, 0, S(2));
+void focus_ring(ImDrawList *dl, ImVec2 a, ImVec2 b, float rounding) {
+  float g = S(3);
+  dl->AddRect(ImVec2(a.x - g, a.y - g), ImVec2(b.x + g, b.y + g), theme().fg, rounding + g, 0, S(2));
 }
 
 static ImU32 dim(ImU32 c, bool disabled) { return disabled ? with_alpha(c, 0.5f) : c; }

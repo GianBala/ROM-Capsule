@@ -229,6 +229,20 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
+SDL reads some controllers (PlayStation and Nintendo) through a copy of HIDAPI that it carries. HIDAPI offers a choice of licenses; this one is used:
+
+```
+ HIDAPI - Multi-Platform library for
+ communication with HID devices.
+
+ Copyright 2009, Alan Ott, Signal 11 Software.
+ All Rights Reserved.
+ 
+ This software may be used by anyone for any reason so
+ long as the copyright notice in the source files
+ remains intact.
+```
+
 ## 6. DejaVu Sans Mono Bold (Bitstream Vera)
 
 `common/scripts/gen-font.py` rasterizes DejaVu Sans Mono Bold into the 8x16 bitmap table of `common/src/font.h`, which draws the text of

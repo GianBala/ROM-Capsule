@@ -13,7 +13,6 @@
 
 static const float kFoot = 78;  // a barra de baixo (px do layout)
 
-static void ring(ImDrawList *dl, ImVec2 a, ImVec2 b, float r) { dl->AddRect(ImVec2(a.x - S(2), a.y - S(2)), ImVec2(b.x + S(2), b.y + S(2)), theme().accent_text, r + S(2), 0, S(2)); }
 static void dashed_box(ImDrawList *dl, ImVec2 a, ImVec2 b, ImU32 col, float r) {  // os cantos redondos e, entre eles, traços
   float d = S(4), g = S(3), th = S(1);
   dl->PathArcTo(ImVec2(a.x + r, a.y + r), r, 3.14159f, 4.71239f, 6); dl->PathStroke(col, 0, th);
@@ -37,19 +36,21 @@ float View::draw_tabs(float x, float y) {
   dl->AddRectFilled(a, ImVec2(a.x + tot, a.y + h), t.inset, S(10));
   dl->AddRect(a, ImVec2(a.x + tot, a.y + h), t.line, S(10), 0, S(1));
   float cx = a.x + S(3);
+  nav_tab = false;
   for (int i = 0; i < 2; i++) {
     ImGui::SetCursorScreenPos(ImVec2(cx, a.y + S(3)));
     ImGui::PushID(i);
     bool c = ImGui::InvisibleButton("##aba", ImVec2(w[i], h - S(6)), ImGuiButtonFlags_EnableNav);
     ImGui::PopID();
     track(i ? "aba:transferir" : "aba:jogos");
+    nav_tab |= ImGui::IsItemFocused();
     bool hov = ImGui::IsItemHovered(), on = tab == i;
     ImVec2 p = ImGui::GetItemRectMin(), q = ImGui::GetItemRectMax();
     if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     if (on) { dl->AddRectFilled(p, q, t.panel, S(7)); dl->AddRect(p, q, t.line_strong, S(7), 0, S(1)); }
     ImFont *f = on ? g_bold : g_font;
     text_at(dl, f, 14, p.x + (w[i] - text_w(f, 14, lab[i])) * 0.5f, (p.y + q.y) * 0.5f, on || hov ? t.fg : t.muted, lab[i]);
-    if (Focused()) ring(dl, p, q, S(7));
+    if (Focused()) focus_ring(dl, p, q, S(7));
     if (c) set_tab(i);
     cx += w[i] + S(4);
   }
@@ -258,12 +259,12 @@ void View::tr_slot(int k, int pos, ImVec2 a, ImVec2 b) {
     dl->AddCircleFilled(c2, z * 0.5f, t.panel, 24);
     draw_icon(dl, Icon::Block, c2, z, t.bad);
   }
-  if (kb) ring(dl, a, b, r);
+  if (kb) { focus_ring(dl, a, b, r); nav_k = k; nav_pos = pos; }
   if (over && drag_k < 0 && m) {
     ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     tr_tip(fs, *m, stay ? pkn_why_text(c->why) : nullptr, a, b);
   } else if (over && drag_k < 0 && bad) ImGui::SetItemTooltip("%s", pkn_why_text(PKN_WHY_BAD));
-  if (clicked && !drag_done && drag_k < 0) tr.click(k, pos, ImGui::GetIO().KeyCtrl);
+  if (clicked && !drag_done && drag_k < 0) tr.click(k, pos, ImGui::GetIO().KeyCtrl || pad_on);  // no controle não há Ctrl: cada um entra ou sai da escolha
   if (kb && coming >= 0 && (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false))) tr.unstage(coming);
 }
 
@@ -343,13 +344,13 @@ void View::tr_side(int k, float x, float y, float w, float h) {
     if (!note.empty()) text_draw(dl, g_font, 13, ImVec2(x, b.y + S(6)), kind_color(kind), note.c_str(), w);
     else if (k == Transfer::FROM) {
       const char *lk = T("Escolher a caixa toda", "Choose the whole box");
-      const char *tx = T("Ctrl + clique para escolher vários.", "Ctrl + click to choose several.");
+      const char *tx = pad_on ? T("X ou Quadrado leva. LT e RT trocam a caixa.", "X or Square sends. LT and RT flip the box.") : T("Ctrl + clique para escolher vários.", "Ctrl + click to choose several.");
       float lw = text_w(g_font, 13, lk) + S(4);
       bool fits = text_w(g_font, 13, tx) + lw + S(14) <= w;
       text_draw(dl, g_font, 13, ImVec2(x, b.y + S(6)), t.faint, tx, w);
       ImGui::SetCursorScreenPos(fits ? ImVec2(x + w - lw, b.y + S(2)) : ImVec2(x - S(2), b.y + S(6) + line_h(13) - S(4)));
       if (LinkBtn(lk)) tr.choose_box();
-    } else text_draw(dl, g_font, 13, ImVec2(x, b.y + S(6)), t.faint, T("Solte numa vaga livre. Para desistir, arraste de volta.", "Drop on a free slot. To change your mind, drag it back."), w);
+    } else text_draw(dl, g_font, 13, ImVec2(x, b.y + S(6)), t.faint, pad_on ? T("X ou Quadrado devolve. LT e RT trocam a caixa.", "X or Square returns. LT and RT flip the box.") : T("Solte numa vaga livre. Para desistir, arraste de volta.", "Drop on a free slot. To change your mind, drag it back."), w);
   }
   ImGui::PopID();
 }
@@ -382,7 +383,7 @@ void View::tr_middle(float x, float y, float w, float h) {
   dl->AddLine(ImVec2(ax, cy), ImVec2(ax + aw, cy), col, S(2));
   dl->AddLine(ImVec2(tip - dir * S(6), cy - S(6)), ImVec2(tip, cy), col, S(2));
   dl->AddLine(ImVec2(tip - dir * S(6), cy + S(6)), ImVec2(tip, cy), col, S(2));
-  if (Focused()) ring(dl, a, b, S(10));
+  if (Focused()) focus_ring(dl, a, b, S(10));
   if (c) {
     if (giving) tr.unstage(back);
     else { std::vector<int> v = tr.sel; std::sort(v.begin(), v.end()); tr.stage(v, tr.side[Transfer::TO].box * PKN_BOX_SLOTS); }
@@ -394,7 +395,8 @@ void View::tr_middle(float x, float y, float w, float h) {
   float in = S(14);
   ImGui::SetCursorScreenPos(ImVec2(p.x + S(1), p.y + S(1)));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(in, in));
-  ImGui::BeginChild("##cartao", ImVec2(w - S(2), q.y - p.y - S(2)), ImGuiChildFlags_AlwaysUseWindowPadding);
+  ImGui::BeginChild("##cartao", ImVec2(w - S(2), q.y - p.y - S(2)), ImGuiChildFlags_AlwaysUseWindowPadding | (pad_on ? ImGuiChildFlags_NavFlattened : 0));
+  pad_scroll(dlg == Dlg::None);
   dl = ImGui::GetWindowDrawList();
   int fs = 0;
   int *visto = ImGui::GetStateStorage()->GetIntRef(ImGui::GetID("visto"), -1), agora = tr.focus_side * 10000 + tr.focus_pos;
@@ -403,7 +405,7 @@ void View::tr_middle(float x, float y, float w, float h) {
   if (!m) {
     Para(T("Escolha um Pokémon", "Choose a Pokémon"), 16, t.fg, g_bold);
     Gap(4);
-    Para(T("Clique para ver os detalhes, ou arraste direto para a caixa da direita.", "Click to see the details, or drag it straight to the box on the right."), 13, t.faint);
+    Para(pad_on ? T("Escolha um da caixa da esquerda para ver os detalhes.", "Choose one from the box on the left to see the details.") : T("Clique para ver os detalhes, ou arraste direto para a caixa da direita.", "Click to see the details, or drag it straight to the box on the right."), 13, t.faint);
   } else {
     float W = ImGui::GetContentRegionAvail().x;
     ImVec2 o = ImGui::GetCursorScreenPos();
@@ -586,6 +588,7 @@ void View::draw_transfer(float W, float H) {
   drop_side = -1;
   drop_pos[0] = drop_pos[1] = -1;
   flip_seen = false;
+  nav_k = nav_pos = -1;
   if (was && (dlg != Dlg::None || tr.busy() || ImGui::IsKeyPressed(ImGuiKey_Escape, false))) { drag_k = -1; was = false; drag_done = true; }
   tr_side(Transfer::FROM, o.x + pad, y, sw, h);
   tr_middle(o.x + pad + sw + gap, y, mid, h - line_h(13) * 2 - S(6));
@@ -628,7 +631,7 @@ void View::draw_transfer(float W, float H) {
   if (!n) snprintf(s1, sizeof s1, "%s", T("Nenhum Pokémon separado", "No Pokémon set aside"));
   else snprintf(s1, sizeof s1, n == 1 ? T("%d Pokémon pronto para ir", "%d Pokémon ready to go") : T("%d Pokémon prontos para ir", "%d Pokémon ready to go"), n);
   text_draw(dl, g_bold, 16, ImVec2(o.x + pad, fy + S(12)), t.fg, s1);
-  text_draw(dl, g_font, 13, ImVec2(o.x + pad, fy + S(12) + line_h(16)), t.faint, n ? T("Nada foi gravado ainda.", "Nothing has been written yet.") : T("Arraste da caixa da esquerda para a da direita.", "Drag from the left box to the right one."));
+  text_draw(dl, g_font, 13, ImVec2(o.x + pad, fy + S(12) + line_h(16)), t.faint, n ? T("Nada foi gravado ainda.", "Nothing has been written yet.") : pad_on ? T("Escolha na caixa da esquerda e leve para a da direita.", "Choose in the box on the left and send to the one on the right.") : T("Arraste da caixa da esquerda para a da direita.", "Drag from the left box to the right one."));
   BtnOpt u, g;
   u.disabled = !n;
   g.big = g.primary = true;
@@ -702,7 +705,8 @@ void View::tr_modal() {
     };
     float tot = cada([](float, float, float, int, const PknMonInfo &, const std::string &) {});
     float vis = std::min(tot, ih * 3.5f + gp * 3);
-    ImGui::BeginChild("##quem", ImVec2(W, vis));
+    ImGui::BeginChild("##quem", ImVec2(W, vis), pad_on ? ImGuiChildFlags_NavFlattened : 0);
+    pad_scroll(true);
     ImDrawList *dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
     cada([&](float x, float y, float w, int k, const PknMonInfo &m, const std::string &nm) {

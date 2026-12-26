@@ -11,6 +11,7 @@
 #include "app.hpp"
 #include "browser.hpp"
 #include "nativedlg.hpp"
+#include "pad.hpp"
 #include "textures.hpp"
 #include "fronts.hpp"
 #include "transfer.hpp"
@@ -41,6 +42,10 @@ class View {
   int tab = 0;      // 0 Jogos, 1 Transferir
   void set_tab(int i);
   Transfer tr;
+
+  Pad pad;
+  void pad_frame();                 // antes do NewFrame da ImGui: passa a ela o que é navegação e guarda o resto para handle_pad
+  void on_key() { pad_on = false; }  // uma tecla de verdade: a mão está no teclado
 
   bool force_builtin = false;  // usa sempre o navegador do próprio launcher (testes e capturas)
   Browser br;
@@ -121,4 +126,22 @@ class View {
   void draw_modals();
   void draw_toast();
   void handle_keys();
+  // o controle
+  bool pad_on = false;                     // é ele que está em uso (até o mouse se mexer ou uma tecla ser apertada): os campos de texto saem do caminho e as dicas mudam
+  unsigned pad_hit = 0, pad_eat = 0;       // o que foi apertado neste quadro; pad_eat: botões que só trouxeram o contorno de volta e não valem até serem soltos
+  float pad_dy = 0, pad_mouse = 0;         // quanto rolar neste quadro; quanto o mouse já andou desde que o controle está em uso
+  enum class PadGo { None, Home, Main } pad_go = PadGo::None;  // para onde levar o foco: o começo da tela ou o botão principal do jogo escolhido
+  int pad_tries = 0, pad_lost = 0;
+  bool pad_content = false;                // o primeiro item do painel recebe o foco (o jogo ainda não tem o que fazer no botão principal)
+  unsigned pad_side = 0, pad_side_id = 0;  // esquerda ou direita acabou de ser apertada, e de que item
+  int pad_side_n = 0;
+  bool nav_tab = false;                    // o foco está numa das abas de cima: é onde a ImGui o deixa ao abrir, sem ninguém ter pedido
+  bool nav_list = false;                   // o foco está na lista de jogos
+  int nav_card = -1;                       // e em qual deles
+  int nav_k = -1, nav_pos = -1;            // a vaga com o foco na aba Transferir
+  void handle_pad();
+  void pad_goto(PadGo g) { pad_go = g; pad_tries = 0; }
+  bool pad_resolve();
+  void pad_scroll(bool here);              // dentro de uma área que rola: o analógico direito move esta
+  std::string main_button(const Game &g) const;
 };

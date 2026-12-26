@@ -98,12 +98,12 @@ UICXX   := -std=c++17 $(CXXFLAGS) -Wall -Wextra -I$(IM) -I$(SDL3)/include -I../c
 STUBSBIN := ../build/launcher/stubs-$(PLAT).bin
 IMNAMES := imgui imgui_draw imgui_tables imgui_widgets
 IMOBJ   := $(addprefix $(UIB)/im-,$(addsuffix .o,$(IMNAMES))) $(UIB)/im-sdl3.o $(UIB)/im-sdlrenderer3.o
-UISRC   := main app view transfer view_transfer types widgets theme browser textures fronts fonts lang nativedlg openfolder selftest
+UISRC   := main app view transfer view_transfer types widgets pad theme browser textures fronts fonts lang nativedlg openfolder selftest
 UIOBJ   := $(addprefix $(UIB)/,$(addsuffix .o,$(UISRC)))
 COREOBJ := $(addprefix $(UIB)/c-,$(notdir $(CORE:.c=.o)))
 
-# a SDL3 estática e o bloco de motores se fazem sozinhos (a SDL3 só na primeira vez; o bloco quando um motor muda)
-$(SDL3HDR):
+# a SDL3 estática e o bloco de motores se fazem sozinhos (a SDL3 na primeira vez e quando as opções dela mudam; o bloco quando um motor muda)
+$(SDL3HDR): scripts/sdl3-static.sh
 	sh scripts/sdl3-static.sh
 $(STUBSBIN): tools/pack-stubs.py $(wildcard ../games/Pokemon-*/build/$(if $(IS_WIN),win,linux)/*)
 	@mkdir -p ../build/launcher
@@ -159,7 +159,7 @@ UILIBS := $(shell PKG_CONFIG_PATH="$(CURDIR)/$(dir $(firstword $(shell find $(SD
 UILINK := -static-libgcc -static-libstdc++ -s
 RESOBJ :=
 else
-UILIBS := -L$(SDL3)/lib -lSDL3 -mwindows -lm -lkernel32 -luser32 -lgdi32 -lwinmm -limm32 -lole32 -loleaut32 -lversion -luuid -ladvapi32 -lsetupapi -lshell32
+UILIBS := -L$(SDL3)/lib -lSDL3 -mwindows -lm -lkernel32 -luser32 -lgdi32 -lwinmm -limm32 -lole32 -loleaut32 -lversion -luuid -ladvapi32 -lsetupapi -lshell32 -ldinput8
 UILINK := -static -s
 # o ícone, o manifesto (UTF-8, DPI por monitor, sem pedir administrador) e as informações da versão: o que o Explorador e o SmartScreen mostram
 WINDRES ?= windres
@@ -168,8 +168,8 @@ $(RESOBJ): assets/launcher.rc assets/launcher.manifest assets/launcher.ico $(UIB
 	$(WINDRES) -I$(UIB) -I. assets/launcher.rc -O coff -o $@
 endif
 UIEXE := $(UIB)/rom-capsule-launcher$(EXE)
-$(UIEXE): $(UIOBJ) $(IMOBJ) $(COREOBJ) $(UIB)/catalog.o $(ZSTD) $(UIB)/embed.o $(RESOBJ)
-	$(CXX) -o $@ $^ $(UILINK) $(UILIBS)
+$(UIEXE): $(UIOBJ) $(IMOBJ) $(COREOBJ) $(UIB)/catalog.o $(ZSTD) $(UIB)/embed.o $(RESOBJ) $(SDL3HDR)
+	$(CXX) -o $@ $(filter-out %.h,$^) $(UILINK) $(UILIBS)
 ui: $(UIEXE)
 	@ls -l $(UIEXE)
 

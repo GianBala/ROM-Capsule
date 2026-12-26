@@ -8,6 +8,7 @@
 
 #include "embed.h"
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "layout.hpp"
 #include "openfolder.hpp"
 #include "widgets.hpp"
@@ -325,6 +326,7 @@ void View::frame() {
   draw_modals();
   draw_toast();
   handle_keys();
+  handle_pad();
 }
 
 void View::draw_search(float x, float w) {
@@ -337,7 +339,9 @@ void View::draw_search(float x, float w) {
   ImGui::PushStyleColor(ImGuiCol_FrameBg, col4(t.panel));
   if (focus_search) { ImGui::SetKeyboardFocusHere(); focus_search = false; }
   ImVec2 ip = ImGui::GetCursorScreenPos();
+  ImGui::PushItemFlag(ImGuiItemFlags_NoNav, pad_on);  // digitar é com o teclado: o controle passa por cima
   ImGui::InputTextWithHint("##busca", T("Buscar jogo…", "Search games…"), query, sizeof query);
+  ImGui::PopItemFlag();
   track("busca");
   ImGui::PopStyleColor(2);
   ImGui::PopStyleVar(2);
@@ -474,15 +478,21 @@ void View::draw_card(int gi, float cw, float ch) {
     dl->AddCircleFilled(c, S(6), sel ? t.panel : t.win, 20);
     dl->AddCircleFilled(c, S(4), col, 20);
   }
-  if (Focused()) dl->AddRect(ImVec2(p.x - S(2), p.y - S(2)), ImVec2(q.x + S(2), q.y + S(2)), t.accent_text, S(12), 0, S(2));
-  if (clicked) select(gi);
+  if (Focused()) { focus_ring(dl, p, q, S(10)); nav_card = gi; }
+  if (clicked) {
+    select(gi);
+    if (pad_on) pad_goto(PadGo::Main);
+  }
 }
 
 void View::draw_list(float w, float h) {
   const Theme &t = theme();
   ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(t.win));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(S(14), S(14)));
-  ImGui::BeginChild("##lista", ImVec2(w, h), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_None);
+  ImGui::BeginChild("##lista", ImVec2(w, h), ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_None);
+  nav_list = ImGui::IsWindowFocused();
+  nav_card = -1;
+  pad_scroll(nav_list);
   ImDrawList *dl = ImGui::GetWindowDrawList();
   float W = ImGui::GetContentRegionAvail().x, gap = S(6);
   int cols = std::max(1, (int)floorf((W + gap) / (S(96) + gap)));
@@ -534,7 +544,7 @@ void View::draw_list(float w, float h) {
 void View::draw_pane(float w, float h) {
   const Theme &t = theme();
   ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(t.panel));
-  ImGui::BeginChild("##painel", ImVec2(w, h), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+  ImGui::BeginChild("##painel", ImVec2(w, h), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
   if (app.selected < 0) {
     const char *a = T("Escolha um jogo à esquerda", "Pick a game on the left"), *b = T("Depois é só escolher a ROM, decidir onde guardar os saves e criar a build.", "Then just choose the ROM, decide where to keep the saves and create the build.");
     ImVec2 p = ImGui::GetCursorScreenPos();
@@ -551,16 +561,19 @@ void View::draw_pane(float w, float h) {
   Game &g = app.games[(size_t)app.selected];
   float ah = std::min(actions_h, h * 0.6f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(S(26), S(18)));
-  ImGui::BeginChild("##conteudo", ImVec2(0, h - ah), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_None);
+  ImGui::BeginChild("##conteudo", ImVec2(0, h - ah), ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_None);
+  pad_scroll(!nav_list);
+  if (pad_content) focus_on("*");
   if (scroll_top) { ImGui::SetScrollY(0); scroll_top = false; }
   if (scroll_bottom) ImGui::SetScrollY(ImGui::GetScrollMaxY());
   draw_content(g);
+  if (pad_content) { focus_on(""); pad_content = false; }
   Gap(4);
   content_scrolls = ImGui::GetScrollMaxY() > 0.5f;
   ImGui::EndChild();
   ImGui::PopStyleVar();
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(S(26), S(16)));
-  ImGui::BeginChild("##acoes", ImVec2(w - (content_scrolls ? ImGui::GetStyle().ScrollbarSize : 0.0f), ah), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+  ImGui::BeginChild("##acoes", ImVec2(w - (content_scrolls ? ImGui::GetStyle().ScrollbarSize : 0.0f), ah), ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
   hline(ImGui::GetWindowDrawList(), ImGui::GetWindowPos().x, ImGui::GetWindowPos().x + ImGui::GetWindowWidth(), ImGui::GetWindowPos().y, t.line);
   draw_actions(g);
   float used = ImGui::GetCursorPosY() + S(16);
@@ -764,8 +777,10 @@ void View::sec_path(Game &g, bool step) {
   ImGui::SetNextItemWidth(iw);
   if (block) ImGui::BeginDisabled();
   // no caminho padrão o campo só mostra a pasta (somente leitura, sem apagar o texto como num controle desligado)
+  ImGui::PushItemFlag(ImGuiItemFlags_NoNav, pad_on);
   if (ImGui::InputTextWithHint("##pasta", T("Escolha uma pasta…", "Choose a folder…"), buf, sizeof buf, g.custom ? 0 : ImGuiInputTextFlags_ReadOnly) && g.custom) app.set_folder(g.idx, buf);
   if (ImGui::IsItemDeactivatedAfterEdit() && g.custom) app.commit_folder(g.idx);  // ao confirmar (Enter ou sair do campo), não a cada tecla
+  ImGui::PopItemFlag();
   if (block) ImGui::EndDisabled();
   ImGui::PopStyleColor(3);
   ImGui::PopStyleVar(2);
@@ -871,7 +886,7 @@ int View::GameField(const char *id, const std::string &cur, const std::vector<st
   std::string shown = ellipsize(cur.empty() ? g_font : g_font, 14, label, b.x - S(36) - x);
   dl->AddText(g_font, F(14), ImVec2(x, cy - F(14) * 0.5f - F(14) * 0.07f), with_alpha(cur.empty() ? t.muted : t.fg, al), shown.c_str());
   draw_icon(dl, Icon::ChevronDown, ImVec2(b.x - S(18), cy), S(14), with_alpha(t.muted, al));
-  if (foc) dl->AddRect(ImVec2(a.x - S(2), a.y - S(2)), ImVec2(b.x + S(2), b.y + S(2)), t.accent_text, S(10), 0, S(2));
+  if (foc) focus_ring(dl, a, b, S(8));
   char pid[160];
   snprintf(pid, sizeof pid, "##lista_%s", id);
   if (clicked) ImGui::OpenPopup(pid);
@@ -1288,7 +1303,7 @@ void View::draw_actions(Game &g) {
         dl->AddText(g_bold, F(15), ImVec2(a.x + S(13), a.y + S(8)), with_alpha(t.fg, al), l1[n - 1]);
         dl->AddText(g_font, F(14), ImVec2(a.x + S(13), a.y + S(8) + line_h(15)), with_alpha(t.faint, al), l2[n - 1]);
       }
-      if (Focused()) dl->AddRect(ImVec2(a.x - S(2), a.y - S(2)), ImVec2(b.x + S(2), b.y + S(2)), t.accent_text, S(11), 0, S(2));
+      if (Focused()) focus_ring(dl, a, b, S(9));
       ImGui::PopID();
       if (clicked) app.set_profile(gi, n);
     }
@@ -1453,7 +1468,9 @@ void View::draw_modals() {
       ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, S(1));
       ImGui::PushStyleColor(ImGuiCol_Border, col4(t.line_strong));
       ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+      ImGui::PushItemFlag(ImGuiItemFlags_NoNav, pad_on);
       ImGui::InputText("##confirma", rm_text, sizeof rm_text);
+      ImGui::PopItemFlag();
       ImGui::PopStyleColor();
       ImGui::PopStyleVar(2);
       okt = fold(trim(rm_text)) == fold(g.short_name);
@@ -1507,7 +1524,8 @@ void View::draw_modals() {
       ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, S(1));
       ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(S(12), S(10)));
       ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
-      if (ImGui::BeginChild("##licencas", ImVec2(0, S(400)), ImGuiChildFlags_Borders)) {
+      if (ImGui::BeginChild("##licencas", ImVec2(0, S(400)), ImGuiChildFlags_Borders | (pad_on ? ImGuiChildFlags_NavFlattened : 0))) {
+        pad_scroll(true);
         ImDrawList *cl = ImGui::GetWindowDrawList();
         ImGuiListClipper clip;
         clip.Begin((int)lic_lines.size(), lh);
@@ -1535,8 +1553,9 @@ void View::draw_modals() {
     float body_max = ImGui::GetIO().DisplaySize.y - S(170);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
-    bool body_open = ImGui::BeginChild("##sobre_corpo", ImVec2(0, std::min(about_body_h > 0 ? about_body_h : body_max, body_max)), ImGuiChildFlags_None);
+    bool body_open = ImGui::BeginChild("##sobre_corpo", ImVec2(0, std::min(about_body_h > 0 ? about_body_h : body_max, body_max)), ImGuiChildFlags_NavFlattened);
     if (body_open) {
+      pad_scroll(true);
       Para((std::string(T("Versão ", "Version ")) + PKN_LAUNCHER_VERSION + T(" (compilação ", " (build ") + PKN_LAUNCHER_BUILD + ")").c_str(), 13, t.muted);
       Gap(8);
       Para(T("O launcher monta o executável de cada jogo a partir da sua ROM e abre o jogo com o perfil que você escolher. Nenhuma ROM acompanha este programa: a sua cópia fica só no seu computador.", "The launcher builds each game's executable from your ROM and opens the game with the profile you choose. No ROM comes with this program: your copy stays on your computer only."), 13, t.fg);
@@ -1544,6 +1563,10 @@ void View::draw_modals() {
       Para(T("Atalhos do teclado", "Keyboard shortcuts"), 13, t.fg, g_bold);
       Gap(2);
       Para(T("Ctrl+O escolhe a ROM · Ctrl+B cria a build · 1 a 4 escolhem o perfil · Ctrl+F busca · Ctrl+1 e Ctrl+2 trocam de aba · Tab e setas navegam · Esc fecha.", "Ctrl+O chooses the ROM · Ctrl+B creates the build · 1 to 4 choose the profile · Ctrl+F searches · Ctrl+1 and Ctrl+2 switch tabs · Tab and arrows navigate · Esc closes."), 13, t.muted);
+      Gap(10);
+      Para(T("Controle (Xbox / PlayStation)", "Controller (Xbox / PlayStation)"), 13, t.fg, g_bold);
+      Gap(2);
+      Para(T("Direcional ou analógico esquerdo navegam · A / Cruz escolhe · B / Círculo volta · Start / Options joga · LB e RB / L1 e R1 trocam de aba · LT e RT / L2 e R2 trocam o perfil ou a caixa · X / Quadrado leva ou devolve um Pokémon · Analógico direito rola. Digitar e escolher arquivos é com o mouse e o teclado.", "D-pad or left stick navigate · A / Cross chooses · B / Circle goes back · Start / Options plays · LB and RB / L1 and R1 switch tabs · LT and RT / L2 and R2 change the profile or the box · X / Square sends or returns a Pokémon · Right stick scrolls. Typing and choosing files need the mouse and keyboard."), 13, t.muted);
       Gap(10);
       Para(T("Acessibilidade", "Accessibility"), 13, t.fg, g_bold);
       Gap(2);
@@ -1618,4 +1641,166 @@ void View::handle_keys() {
     for (int k = 0; k < 4; k++)
       if (ImGui::IsKeyPressed((ImGuiKey)(ImGuiKey_1 + k), false)) app.set_profile(gi, k + 1);
   if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && query[0] && !io.WantTextInput) query[0] = 0;
+}
+
+// ---------------------------------------------------------------- controle
+
+// o botão que resolve o jogo escolhido, ou "" se agora não há nada a fazer nele
+std::string View::main_button(const Game &g) const {
+  if (g.g->soon) return "";
+  switch (g.build) {
+    case Build::Ready: return T("Jogar", "Play");
+    case Build::Outdated: return app.can_build(g) ? T("Atualizar build", "Update build") : "";
+    case Build::Error: return T("Tentar de novo", "Try again");
+    case Build::Building: return "";
+    default: return app.can_build(g) ? T("Criar build", "Create build") : "";
+  }
+}
+
+// leva o foco para onde pad_go manda, com o que o quadro anterior desenhou; false se o lugar ainda não apareceu
+bool View::pad_resolve() {
+  if (pad_go == PadGo::Main && app.selected >= 0) {
+    std::string b = main_button(app.games[(size_t)app.selected]);
+    if (b.empty()) pad_content = true;
+    else if (tracked(b, nullptr)) focus_on(b);
+    else return false;
+    return true;
+  }
+  if (tab == 1) {
+    std::string v = "de:" + std::to_string(tr.side[Transfer::FROM].box * PKN_BOX_SLOTS);
+    if (tracked(v, nullptr)) focus_on(v);
+    else if (tracked("tr:de", nullptr)) focus_on("tr:de");
+    else return false;
+    return true;
+  }
+  if (app.selected >= 0 && tracked(std::string("card:") + app.games[(size_t)app.selected].g->key, nullptr)) {
+    focus_on(std::string("card:") + app.games[(size_t)app.selected].g->key);
+    return true;
+  }
+  for (auto &gr : groups)
+    for (int gi : gr.games)
+      if (tracked(std::string("card:") + app.games[(size_t)gi].g->key, nullptr)) { focus_on(std::string("card:") + app.games[(size_t)gi].g->key); return true; }
+  return false;
+}
+
+void View::pad_frame() {
+  ImGuiIO &io = ImGui::GetIO();
+  ImGuiContext &g = *ImGui::GetCurrentContext();
+  pad_hit = pad.take();
+  pad_dy = 0;
+  if (pad.present()) io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+  if (drag_k >= 0) pad_hit = 0;  // há um Pokémon na mão, no mouse
+  if (pad_hit || pad.scroll != 0) {
+    if (!pad_on && io.WantTextInput) ImGui::ClearActiveID();  // o cursor estava num campo de texto: ele não pode prender as setas
+    pad_on = true;
+    pad_mouse = 0;
+  } else if (pad_on) {  // o mouse voltou: o contorno some
+    pad_mouse += fabsf(io.MouseDelta.x) + fabsf(io.MouseDelta.y);
+    if (pad_mouse > 6 || io.MouseClicked[0] || io.MouseWheel != 0) { pad_on = false; ImGui::SetNavCursorVisible(false); }
+  }
+  bool over = dlg != Dlg::None || br.open || g.OpenPopupStack.Size > 0;  // um diálogo ou um menu está por cima
+  pad_eat &= pad.down;
+  if (pad.scroll != 0) pad_dy = pad.scroll * fabsf(pad.scroll) * S(1500) * std::min(io.DeltaTime, 0.05f);
+
+  if (pad_on) {
+    bool alive = g.NavId != 0 && g.NavIdIsAlive;
+    if (pad_hit & (Pad::Dirs | Pad::Ok) && pad_go == PadGo::None) {
+      // sem contorno na tela, o primeiro toque só o mostra: ninguém escolhe ou anda a partir de algo que não vê
+      if (alive && !g.NavCursorVisible && !nav_tab) { ImGui::SetNavCursorVisible(true); pad_eat |= pad_hit & (Pad::Dirs | Pad::Ok); }
+      else if ((!alive || (nav_tab && !g.NavCursorVisible)) && !over) { pad_goto(PadGo::Home); pad_eat |= pad_hit & (Pad::Dirs | Pad::Ok); }
+    }
+    // o item com o foco saiu da tela (a build acabou e o botão mudou, por exemplo): o contorno não pode sumir com ele
+    pad_lost = !alive && !over && g.NavCursorVisible ? pad_lost + 1 : 0;
+    if (pad_lost > 2 && pad_go == PadGo::None) pad_goto(tab == 0 && !nav_list ? PadGo::Main : PadGo::Home);
+  }
+  if (pad_go != PadGo::None && (over || pad_resolve() || ++pad_tries > 120)) { pad_go = PadGo::None; pad_lost = 0; }
+
+  // entre a lista e o painel: a ImGui só passa de um para o outro se houver algo na mesma altura; senão, vai para o jogo escolhido ou para o botão principal dele
+  if (pad_side && ++pad_side_n > 2) {
+    if (g.NavId != pad_side_id) {}
+    else if (pad_side == Pad::Up) focus_on(T("Ver os textos das licenças", "View the license texts"));  // no Sobre, o link pode estar abaixo do que se vê
+    else if (!over && tab == 0 && nav_list == (pad_side == Pad::Right)) pad_goto(nav_list ? PadGo::Main : PadGo::Home);
+    pad_side = 0;
+  }
+  if (tab == 0 && !over) if (unsigned d = pad_hit & ~pad_eat & (Pad::Left | Pad::Right)) { pad_side = d; pad_side_n = 0; pad_side_id = g.NavId; }
+  if (dlg == Dlg::About && !about_lic && (pad_hit & ~pad_eat & Pad::Up)) { pad_side = Pad::Up; pad_side_n = 0; pad_side_id = g.NavId; }
+  if (dlg == Dlg::About && about_lic && pad_dy == 0) pad_dy = (float)((int)((pad.down & Pad::Down) != 0) - (int)((pad.down & Pad::Up) != 0)) * S(900) * std::min(io.DeltaTime, 0.05f);  // só há o Voltar: as setas rolam o texto
+
+  auto key = [&](ImGuiKey k, unsigned b) {
+    if ((pad_hit | pad.down) & b & ~pad_eat) io.AddKeyEvent(k, true);
+    if (!(pad.down & b) || (pad_eat & b)) io.AddKeyEvent(k, false);
+  };
+  key(ImGuiKey_GamepadDpadUp, Pad::Up);
+  key(ImGuiKey_GamepadDpadDown, Pad::Down);
+  key(ImGuiKey_GamepadDpadLeft, Pad::Left);
+  key(ImGuiKey_GamepadDpadRight, Pad::Right);
+  key(ImGuiKey_GamepadFaceDown, Pad::Ok);
+  if (pad_hit & Pad::Back && (over || g.ActiveId != 0)) {  // voltar num diálogo, num menu ou num campo de texto é o Esc, que todos já conhecem
+    io.AddKeyEvent(ImGuiKey_Escape, true);
+    io.AddKeyEvent(ImGuiKey_Escape, false);
+    pad_hit &= ~(unsigned)Pad::Back;
+  }
+  if (over) pad_hit = 0;  // o resto dos botões é da tela de baixo
+}
+
+void View::pad_scroll(bool here) {
+  if (here && pad_dy != 0) ImGui::SetScrollY(std::max(0.0f, std::min(ImGui::GetScrollY() + pad_dy, ImGui::GetScrollMaxY())));
+}
+
+void View::handle_pad() {
+  if (!pad_hit || dlg != Dlg::None || br.open) return;
+  auto hit = [&](unsigned b) { return (pad_hit & b) != 0; };
+  int was = tab;
+  if (hit(Pad::LB)) set_tab(0);
+  if (hit(Pad::RB)) set_tab(1);
+  if (tab != was) return pad_goto(PadGo::Home);
+  int step = (int)hit(Pad::RT) - (int)hit(Pad::LT);
+  if (tab == 1) {
+    if (tr.busy()) return;
+    ImGuiContext &g = *ImGui::GetCurrentContext();
+    if (step) {  // a caixa do lado em que está o foco
+      ImRect r = g.NavWindow ? ImGui::WindowRectRelToAbs(g.NavWindow, g.NavWindow->NavRectRel[0]) : ImRect();
+      int k = r.GetCenter().x > ImGui::GetIO().DisplaySize.x * 0.5f ? Transfer::TO : Transfer::FROM;
+      if (tr.ready(k)) tr.set_box(k, tr.side[k].box + step);
+    }
+    if (hit(Pad::Third)) {  // leva os escolhidos (ou só este), ou devolve quem já está separado
+      int back = nav_k == Transfer::TO ? tr.staged_to(nav_pos) : nav_k == Transfer::FROM ? tr.staged_from(nav_pos) : -1;
+      if (back >= 0) tr.unstage(back);
+      else {
+        if (nav_k == Transfer::FROM && !tr.chosen(nav_pos)) tr.click(nav_k, nav_pos, true);
+        std::vector<int> v = tr.sel;
+        std::sort(v.begin(), v.end());
+        if (!v.empty()) tr.stage(v, nav_k == Transfer::TO ? nav_pos : tr.side[Transfer::TO].box * PKN_BOX_SLOTS);
+      }
+    }
+    if (hit(Pad::Back)) {
+      if (!tr.sel.empty()) tr.sel.clear();
+      else pad_goto(PadGo::Home);
+    }
+    return;
+  }
+  int gi = app.selected;
+  if (hit(Pad::Start)) {  // joga o que está com o contorno, se ele estiver na lista; senão, o escolhido
+    ImGuiContext &g = *ImGui::GetCurrentContext();
+    if (nav_card >= 0 && g.NavCursorVisible && nav_card != gi) select(gi = nav_card);
+    if (gi >= 0) {
+      Game &gm = app.games[(size_t)gi];
+      if (gm.build == Build::Ready && !gm.g->soon) { if (!app.opening()) app.play(gi, gm.profile); }
+      else if (gm.build != Build::Building) app.toast(gm.build == Build::Outdated ? T("Atualize a build antes de jogar.", "Update the build before playing.") : T("Crie a build deste jogo antes de jogar.", "Create this game's build before playing."));
+    }
+    return;
+  }
+  if (step && gi >= 0 && app.games[(size_t)gi].build == Build::Ready) {
+    Game &gm = app.games[(size_t)gi];
+    int p = gm.profile;
+    for (int i = 0; i < 4; i++) {
+      p = (p - 1 + step + 4) % 4 + 1;
+      if (!gm.prof[p - 1].open) break;
+    }
+    if (p != gm.profile && !gm.prof[p - 1].open) app.set_profile(gi, p);
+  }
+  if (hit(Pad::Back)) {
+    if (nav_list && query[0]) query[0] = 0;
+    pad_goto(PadGo::Home);
+  }
 }

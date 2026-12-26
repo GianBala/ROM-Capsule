@@ -30,6 +30,7 @@
 #include "backends/imgui_impl_sdl3.h"
 #include "backends/imgui_impl_sdlrenderer3.h"
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "embed.h"
 #include "fonts.hpp"
 #include "lang.hpp"
@@ -855,8 +856,9 @@ bool gfx_init(Gfx &gx, int w, int h) {
   ImGui::CreateContext();
   ImGuiIO &io = ImGui::GetIO();
   io.IniFilename = nullptr;
-  io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+  io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
   ImGui_ImplSDL3_InitForSDLRenderer(gx.win, gx.ren);
+  ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual, nullptr, 0);
   ImGui_ImplSDLRenderer3_Init(gx.ren);
   load_fonts(allow_system_font);
   CHECK(g_font && g_bold);
@@ -879,6 +881,8 @@ void gfx_done(Gfx &gx) {
 
 bool g_real = false;  // o relógio dos quadros: de mentira (capturas) ou o de verdade (interação, que espera tarefas)
 double g_now = 1000;
+bool g_blind = false;  // só a lógica, sem desenhar: a varredura do controle passa por milhares de quadros
+bool g_focus = true;  // a janela está em uso (é o que o controle olha)
 
 void frames(Gfx &gx, App &app, View &view, int n = 3) {
   struct Dups { ~Dups() { std::string d = track_dups(); if (!d.empty()) CHECK(false, "itens com o mesmo nome (ID repetido na ImGui) na tela: %s", d.c_str()); } } confere_dups;  // no fim de cada quadro desenhado
@@ -888,10 +892,13 @@ void frames(Gfx &gx, App &app, View &view, int n = 3) {
     app.poll(g_now);
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
+    view.pad.update(g_focus);
+    view.pad_frame();
     ImGui::GetIO().DeltaTime = 1.0f / 60.0f;  // os quadros saem em microssegundos: sem isto o escurecimento dos diálogos nunca aparece
     ImGui::NewFrame();
     view.frame();
     ImGui::Render();
+    if (g_blind) continue;
     SDL_SetRenderDrawColor(gx.ren, 20, 24, 32, 255);
     SDL_RenderClear(gx.ren);
     ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), gx.ren);
@@ -1178,6 +1185,7 @@ struct Ui {
   }
   void key(ImGuiKey k, bool ctrl = false) {
     ImGuiIO &io = ImGui::GetIO();
+    view.on_key();
     if (ctrl) { io.AddKeyEvent(ImGuiMod_Ctrl, true); io.AddKeyEvent(ImGuiKey_LeftCtrl, true); run(2); }
     io.AddKeyEvent(k, true);
     run(2);
@@ -2152,6 +2160,378 @@ void run_transfer_shots(const std::string &root, const std::string &src, const s
   g_real = false;
 }
 
+// ---------------------------------------------------------------- o controle
+
+struct UiPad : UiTr {  // um controle de mentira da SDL: o caminho inteiro é o de um controle de verdade, do botão ao que a tela faz
+  SDL_JoystickID id = 0;
+  SDL_Joystick *js = nullptr;
+  UiPad(Gfx &g, App &a, View &v) : UiTr(g, a, v) {}
+  ~UiPad() { desliga(); }
+  bool liga() {
+    SDL_VirtualJoystickDesc d;
+    SDL_INIT_INTERFACE(&d);
+    d.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+    d.naxes = SDL_GAMEPAD_AXIS_COUNT;
+    d.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+    d.name = "controle do teste";
+    id = SDL_AttachVirtualJoystick(&d);
+    js = id ? SDL_OpenJoystick(id) : nullptr;
+    if (js) { SDL_SetJoystickVirtualAxis(js, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, -32768); SDL_SetJoystickVirtualAxis(js, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -32768); }
+    run(3);
+    return js != nullptr;
+  }
+  void desliga() {
+    if (js) SDL_CloseJoystick(js);
+    if (id) SDL_DetachVirtualJoystick(id);
+    js = nullptr;
+    id = 0;
+  }
+  void aperta(SDL_GamepadButton b) { SDL_SetJoystickVirtualButton(js, b, true); }
+  void larga(SDL_GamepadButton b) { SDL_SetJoystickVirtualButton(js, b, false); }
+  void bt(SDL_GamepadButton b) { aperta(b); run(2); larga(b); run(4); }
+  void eixo(SDL_GamepadAxis a, float v) { SDL_SetJoystickVirtualAxis(js, a, (Sint16)(v * 32767)); }
+  void gatilho(SDL_GamepadAxis a) { eixo(a, 1); run(2); eixo(a, -1); run(4); }
+  std::string foco() { return ImGui::GetIO().NavVisible ? focused_name() : ""; }
+  // o que as setas alcançam, partindo de um item: o contorno tem de chegar a tudo o que se clica
+  std::string inalcancaveis(const std::string &de, const std::vector<std::string> &todos) {
+    const SDL_GamepadButton dir[4] = {SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_DPAD_DOWN, SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT};
+    std::vector<std::string> fila{de};
+    struct Cego { Cego() { g_blind = true; } ~Cego() { g_blind = false; } } cego;
+    for (size_t i = 0; i < fila.size(); i++)
+      for (auto d : dir) {
+        focus_on(fila[i]);
+        run(3);
+        if (foco() != fila[i]) return "(o foco não foi para " + fila[i] + ": está em \"" + foco() + "\")";
+        bt(d);
+        std::string f = foco();
+        if (f.empty()) return "(o contorno sumiu a partir de " + fila[i] + ")";
+        if (std::find(fila.begin(), fila.end(), f) == fila.end()) fila.push_back(f);
+      }
+    if (std::find(fila.begin(), fila.end(), "busca") != fila.end()) return "(o contorno parou na busca, que é do teclado)";
+    std::string r;
+    for (auto &t : todos) if (std::find(fila.begin(), fila.end(), t) == fila.end()) r += (r.empty() ? "" : ", ") + t;
+    return r;
+  }
+};
+
+void run_pad(const std::string &dir, const char *synth) {
+  sandbox(dir);
+  pkn_mkdir_p(dir.c_str());
+  std::error_code ec;
+  for (auto &e : fs::directory_iterator(fs::u8path(synth), ec)) fs::copy_file(e.path(), fs::u8path(dir) / e.path().filename(), fs::copy_options::overwrite_existing, ec);
+  App app;
+  char err[300] = "";
+  CHECK(app.init(err, sizeof err), "%s", err);
+  set_lang(Lang::Pt);
+  app.no_spawn = true;
+  Gfx gx;
+  if (!gfx_init(gx, 1320, 780)) return;
+  g_real = true;
+  app.theme_pref = 1;
+  {
+    View view(app, gx.win, gx.ren);
+    view.force_builtin = true;
+    UiPad ui{gx, app, view};
+    CHECK(monta_transferencia(app, dir));
+    int bk = app.find("Black"), red = app.find("Red"), w2 = app.find("White2"), y = app.find("Y");
+    Game &gb = app.games[(size_t)bk], &gr = app.games[(size_t)red];
+    view.select(bk);
+    ui.run(4);
+    const auto CIMA = SDL_GAMEPAD_BUTTON_DPAD_UP, BAIXO = SDL_GAMEPAD_BUTTON_DPAD_DOWN, DIREITA = SDL_GAMEPAD_BUTTON_DPAD_RIGHT, ESQUERDA = SDL_GAMEPAD_BUTTON_DPAD_LEFT, OK = SDL_GAMEPAD_BUTTON_SOUTH, VOLTA = SDL_GAMEPAD_BUTTON_EAST,
+               TERCEIRO = SDL_GAMEPAD_BUTTON_WEST, LB = SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, RB = SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, START = SDL_GAMEPAD_BUTTON_START;
+    const auto LT = SDL_GAMEPAD_AXIS_LEFT_TRIGGER, RT = SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, EX = SDL_GAMEPAD_AXIS_LEFTX, EY = SDL_GAMEPAD_AXIS_LEFTY, RY = SDL_GAMEPAD_AXIS_RIGHTY;
+    CHECK(!view.pad.present() && !view.pad.update(true), "sem iniciar, o controle não existe");
+    CHECK(view.pad.init(true), "%s", SDL_GetError());
+    if (!ui.liga()) { CHECK(false, "controle virtual: %s", SDL_GetError()); gfx_done(gx); return; }
+    CHECK(view.pad.present());
+
+    // o primeiro toque só mostra o contorno, no jogo escolhido; o segundo anda
+    CHECK(ui.foco().empty(), "contorno antes de tocar no controle: %s", ui.foco().c_str());
+    ui.bt(OK);
+    CHECK(ui.foco() == "card:Black" && app.play_calls == 0, "primeiro toque: foco em \"%s\"", ui.foco().c_str());
+    ui.bt(DIREITA);
+    CHECK(ui.foco() == "card:White", "direita: foco em \"%s\"", ui.foco().c_str());
+    ui.bt(ESQUERDA);
+    CHECK(ui.foco() == "card:Black" && app.selected == bk);
+    // o analógico anda igual, repete enquanto está inclinado e uma direção por vez
+    ui.eixo(EX, 0.9f); ui.eixo(EY, 0.5f); ui.run(2);
+    ui.eixo(EX, 0); ui.eixo(EY, 0); ui.run(4);
+    CHECK(ui.foco() == "card:White", "analógico: foco em \"%s\"", ui.foco().c_str());
+    ui.eixo(EX, -0.3f); ui.run(4); ui.eixo(EX, 0); ui.run(2);
+    CHECK(ui.foco() == "card:White", "uma inclinação pequena não anda");
+    ui.eixo(EY, -1); ui.run(60); ui.eixo(EY, 0); ui.run(4);
+    CHECK(ui.foco().compare(0, 5, "card:") != 0 || ui.foco() == "card:Red" || ui.foco() == "card:Blue" || ui.foco() == "card:Yellow", "segurar para cima repete até o alto: foco em \"%s\"", ui.foco().c_str());
+    // o de baixo escolhe o jogo e leva ao Jogar; de novo, joga; segurado, joga uma vez só
+    focus_on("card:Black"); ui.run(3);
+    ui.bt(OK);
+    CHECK(app.selected == bk && ui.foco() == "Jogar", "escolher: foco em \"%s\"", ui.foco().c_str());
+    ui.aperta(OK); ui.run(60); ui.larga(OK); ui.run(3);
+    CHECK(app.play_calls == 1, "jogou %d vezes", app.play_calls);
+    // o da direita volta para o jogo na lista
+    ui.bt(VOLTA);
+    CHECK(ui.foco() == "card:Black", "voltar: foco em \"%s\"", ui.foco().c_str());
+    // LT e RT trocam o perfil, dão a volta e pulam o que está aberto
+    gb.prof_time = 1e9;
+    int p0 = gb.profile;
+    CHECK(p0 == 1, "perfil %d", p0);
+    ui.gatilho(RT);
+    CHECK(gb.profile == 2, "RT: perfil %d", gb.profile);
+    ui.gatilho(LT); ui.gatilho(LT);
+    CHECK(gb.profile == 4, "LT dá a volta: perfil %d", gb.profile);
+    gb.prof[0].open = true;
+    ui.gatilho(RT);
+    CHECK(gb.profile == 2, "RT pula o perfil aberto: perfil %d", gb.profile);
+    gb.prof[0].open = false;
+    ui.gatilho(LT);
+    CHECK(gb.profile == 1);
+    // Start joga o do contorno; o de um jogo sem build só avisa
+    ui.bt(START);
+    CHECK(app.play_calls == 2 && app.selected == bk, "Start: %d", app.play_calls);
+    focus_on("card:White2"); ui.run(3);
+    ui.bt(START);
+    CHECK(app.play_calls == 3 && app.selected == w2, "Start no jogo do contorno: escolhido %d, %d vezes", app.selected, app.play_calls);
+    focus_on("card:Red"); ui.run(3);
+    ui.bt(START);
+    CHECK(app.play_calls == 3 && app.selected == red && app.toast_text.find("Crie a build") != std::string::npos, "Start sem build: \"%s\"", app.toast_text.c_str());
+    // sem ROM, escolher o jogo leva ao primeiro botão do painel; com ela, ao de criar a build; pronta a build, ao Jogar
+    ui.bt(OK);
+    CHECK(app.selected == red && !ui.foco().empty() && ui.foco().compare(0, 5, "card:") != 0, "jogo sem ROM: foco em \"%s\"", ui.foco().c_str());
+    {
+      auto rr = synth_rom(&pkn_games[red], 21);
+      std::string rom = J(dir, "Pokemon - Red Version.gb");
+      write_all(rom, rr.data(), rr.size());
+      app.pick_rom(red, rom);
+      wait_for(app, [&] { return !gr.val; });
+      ui.run(3);
+      ui.bt(VOLTA);
+      ui.bt(OK);
+      CHECK(ui.foco() == "Criar build", "com a ROM: foco em \"%s\"", ui.foco().c_str());
+      ui.bt(OK);
+      wait_for(app, [&] { return gr.build != Build::Building; });
+      ui.run(10);
+      CHECK(gr.build == Build::Ready && ui.foco() == "Jogar", "build pronta: foco em \"%s\" (%s)", ui.foco().c_str(), gr.err.c_str());
+    }
+    // da lista ao painel e de volta, com as setas
+    ui.bt(ESQUERDA);
+    CHECK(ui.foco().compare(0, 5, "card:") == 0, "esquerda do Jogar: foco em \"%s\"", ui.foco().c_str());
+    for (int i = 0; i < 12 && ui.foco().compare(0, 5, "card:") == 0; i++) ui.bt(DIREITA);
+    CHECK(!ui.foco().empty() && ui.foco().compare(0, 5, "card:") != 0, "direita da lista: foco em \"%s\"", ui.foco().c_str());
+    // o contorno chega a tudo o que se clica na tela de um jogo pronto, menos à busca (digitar é com o teclado)
+    view.select(bk);
+    view.open_section(bk, View::SecConfig, true);
+    view.open_section(bk, View::SecGroup, true);
+    ui.run(4);
+    {
+      std::vector<std::string> t{"aba:jogos", "aba:transferir", "##tema", "##menu", "Sobre", "Ajuda", "Jogar", "tab:1", "tab:2", "tab:3", "tab:4", "Trocar ROM…", "Explorar arquivos", "sec:config", "sec:grupo", "Recriar build", "Remover…"};
+      for (auto &g : app.games) t.push_back(std::string("card:") + g.g->key);
+      std::string f = ui.inalcancaveis("card:Black", t);
+      CHECK(f.empty(), "o controle não chega a: %s", f.c_str());
+      resize(gx, 1080, 660);  // a janela mínima, onde os perfis e os botões mudam de lugar
+      ui.run(6);
+      f = ui.inalcancaveis("card:Black", t);
+      CHECK(f.empty(), "na janela mínima o controle não chega a: %s", f.c_str());
+      resize(gx, 1320, 780);
+      ui.run(6);
+      ui.click_on("busca");
+      CHECK(ImGui::GetIO().WantTextInput);
+      ui.bt(DIREITA); ui.bt(DIREITA);  // para os lados é o campo que manda, enquanto o cursor está nele
+      CHECK(!ImGui::GetIO().WantTextInput && !ui.foco().empty() && ui.foco() != "busca", "com o cursor na busca, o controle volta a andar: foco em \"%s\"", ui.foco().c_str());
+    }
+    // o analógico direito rola o painel (com o foco nele) ou a lista
+    focus_on("Jogar"); ui.run(3);
+    ui.eixo(RY, -1); ui.run(60); ui.eixo(RY, 0); ui.run(3);
+    ImVec2 c0 = ui.onde("sec:config");
+    ui.eixo(RY, 1); ui.run(20); ui.eixo(RY, 0); ui.run(3);
+    CHECK(ui.onde("sec:config").y < c0.y - 20, "rolar o painel: de %.0f para %.0f", c0.y, ui.onde("sec:config").y);
+    focus_on("card:Red"); ui.run(3);
+    c0 = ui.onde("card:Red");
+    ui.eixo(RY, 1); ui.run(20); ui.eixo(RY, 0); ui.run(3);
+    CHECK(ui.onde("card:Red").y < c0.y - 20, "rolar a lista");
+    ui.eixo(RY, -1); ui.run(120); ui.eixo(RY, 0); ui.run(3);
+    CHECK(ui.onde("card:Red").y > c0.y - 1.5f, "e de volta ao alto");
+
+    // o menu do launcher: abre, anda, marca e fecha; o foco volta para onde estava e os botões de baixo não valem
+    focus_on("##menu"); ui.run(3);
+    ui.bt(OK);
+    CHECK(tracked("Sobre e ajuda", nullptr) && !ui.foco().empty(), "menu: foco em \"%s\"", ui.foco().c_str());
+    bool mini = app.minimize_on_play;
+    ui.bt(OK);
+    CHECK(app.minimize_on_play != mini, "marcar no menu (foco em \"%s\")", ui.foco().c_str());
+    ui.bt(OK);
+    ui.bt(RB); ui.bt(START);
+    CHECK(view.tab == 0 && app.play_calls == 3, "com o menu aberto, RB e Start não valem");
+    ui.bt(VOLTA);
+    CHECK(!tracked("Sobre e ajuda", nullptr) && ui.foco() == "##menu", "fechar o menu: foco em \"%s\"", ui.foco().c_str());
+    // o Sobre e as licenças
+    focus_on("Sobre"); ui.run(3);
+    ui.bt(OK);
+    ui.run(4);
+    CHECK(view.dlg == View::Dlg::About && !ui.foco().empty(), "Sobre: foco em \"%s\"", ui.foco().c_str());
+    {
+      std::string f = ui.inalcancaveis("Fechar", {"Fechar", "Ver os textos das licenças"});
+      CHECK(f.empty(), "no Sobre o controle não chega a: %s", f.c_str());
+    }
+    focus_on("Ver os textos das licenças"); ui.run(3);
+    ui.bt(OK);
+    CHECK(tracked("Voltar", nullptr));
+    {
+      auto rolagem = [] { for (ImGuiWindow *w : ImGui::GetCurrentContext()->Windows) if (strstr(w->Name, "##licencas")) return w->Scroll.y; return -1.0f; };
+      float r0 = rolagem();
+      ui.eixo(RY, 1); ui.run(30); ui.eixo(RY, 0); ui.run(2);
+      float r1 = rolagem();
+      ui.aperta(CIMA); ui.run(10); ui.larga(CIMA); ui.run(2);
+      CHECK(r0 == 0 && r1 > 50 && rolagem() < r1 && rolagem() >= 0, "rolar as licenças: %.0f, %.0f, %.0f", r0, r1, rolagem());
+    }
+    ui.bt(VOLTA);
+    CHECK(view.dlg == View::Dlg::About && !tracked("Voltar", nullptr), "voltar das licenças fica no Sobre");
+    ui.bt(VOLTA);
+    CHECK(view.dlg == View::Dlg::None);
+    ui.run(2);
+    ui.bt(BAIXO);
+    CHECK(!ui.foco().empty(), "depois do diálogo o contorno continua na tela");
+    // remover: cancelar com o da direita; o campo de confirmação é do teclado
+    view.select(red);
+    view.open_section(red, View::SecConfig, true);
+    ui.run(4);
+    focus_on("Remover…"); ui.run(3);
+    ui.bt(OK);
+    CHECK(view.dlg == View::Dlg::Remove);
+    ui.bt(VOLTA);
+    CHECK(view.dlg == View::Dlg::None && gr.built, "voltar cancela a remoção");
+    ui.run(2);
+    CHECK(ui.foco() == "Remover…", "e o foco volta ao botão: \"%s\"", ui.foco().c_str());
+    // uma lista de jogos (a do cartucho de GBA, a do grupo) abre, anda e escolhe: vista na aba Transferir
+
+    // fora de uso o launcher não ouve; o botão que já vinha apertado só vale depois de solto
+    view.select(bk);
+    focus_on("Jogar"); ui.run(3);
+    int antes = app.play_calls;
+    g_focus = false; ui.run(2);
+    CHECK(!view.pad.present(), "sem foco o controle é solto");
+    ui.bt(OK); ui.bt(START);
+    CHECK(app.play_calls == antes, "com o jogo na frente o launcher não ouve o controle");
+    ui.aperta(OK);
+    g_focus = true; ui.run(10);
+    CHECK(view.pad.present() && app.play_calls == antes, "um botão que já vinha apertado não vale");
+    ui.larga(OK); ui.run(3);
+    ui.bt(OK);
+    CHECK(app.play_calls == antes + 1 && ui.foco() == "Jogar", "e depois de solto vale (%d, foco em \"%s\")", app.play_calls - antes, ui.foco().c_str());
+    // o mouse volta: o contorno some, e o próximo toque só o traz de volta, onde estava
+    ui.move(300, 300); ui.move(340, 330);
+    CHECK(ui.foco().empty(), "o mouse apaga o contorno: \"%s\"", ui.foco().c_str());
+    antes = app.play_calls;
+    ui.bt(OK);
+    CHECK(ui.foco() == "Jogar" && app.play_calls == antes, "o primeiro toque traz o contorno: \"%s\"", ui.foco().c_str());
+
+    // a aba Transferir
+    ui.bt(LB);
+    CHECK(view.tab == 0);
+    ui.bt(RB);
+    CHECK(view.tab == 1);
+    ui.espera();
+    Transfer &tr = view.tr;
+    CHECK(tr.side[0].gi == bk && tr.side[1].gi == y && tr.ready(0) && tr.ready(1), "lados %d e %d", tr.side[0].gi, tr.side[1].gi);
+    ui.bt(VOLTA);
+    CHECK(ui.foco() == "de:0", "começo da aba: foco em \"%s\"", ui.foco().c_str());
+    {
+      std::vector<std::string> t{"aba:jogos", "aba:transferir", "##tema", "##menu", "tr:de", "tr:para", "tr:de:antes", "tr:de:depois", "tr:para:antes", "tr:para:depois", "tr:levar", "Escolher a caixa toda", "Devolver tudo", "Transferir…"};
+      for (int i = 0; i < 30; i++) { t.push_back("de:" + std::to_string(i)); t.push_back("para:" + std::to_string(i)); }
+      std::string f = ui.inalcancaveis("de:0", t);
+      CHECK(f.empty(), "na aba Transferir o controle não chega a: %s", f.c_str());
+      resize(gx, 1080, 660);
+      ui.run(6);
+      f = ui.inalcancaveis("de:0", t);
+      CHECK(f.empty(), "na aba Transferir e na janela mínima o controle não chega a: %s", f.c_str());
+      resize(gx, 1320, 780);
+      ui.run(6);
+    }
+    // escolher um a um: cada um entra ou sai; o terceiro botão leva todos, e em cima de um recém-chegado o devolve
+    focus_on("de:0"); ui.run(3);
+    ui.bt(OK); ui.bt(DIREITA); ui.bt(OK);
+    CHECK((tr.sel == std::vector<int>{0, 1}), "escolhidos %zu", tr.sel.size());
+    ui.bt(OK);
+    CHECK((tr.sel == std::vector<int>{0}), "e sai da escolha");
+    ui.bt(OK);
+    ui.bt(TERCEIRO);
+    CHECK(tr.staged.size() == 2 && tr.sel.empty() && tr.staged_to(0) == 0 && tr.staged_to(1) == 1 && ui.foco() == "de:1", "levar: %zu, foco em \"%s\"", tr.staged.size(), ui.foco().c_str());
+    ui.bt(TERCEIRO);
+    CHECK(tr.staged.size() == 1 && tr.staged_from(1) < 0, "devolver a partir da origem");
+    ui.bt(DIREITA); ui.bt(TERCEIRO);
+    CHECK(tr.staged.size() == 2 && tr.staged_from(2) >= 0, "o terceiro botão leva o do contorno sem escolher antes");
+    focus_on("para:0"); ui.run(3);
+    ui.bt(TERCEIRO);
+    CHECK(tr.staged.size() == 1 && tr.staged_to(0) < 0, "devolver a partir do destino");
+    // quem não pode ir não vai: mostra o motivo no cartão
+    focus_on("de:9"); ui.run(3);
+    ui.bt(TERCEIRO);
+    CHECK(tr.staged.size() == 1 && tr.focus_side == 0 && tr.focus_pos == 9);
+    // o de voltar desfaz a escolha antes de ir ao começo
+    focus_on("de:4"); ui.run(3);
+    ui.bt(OK);
+    CHECK(tr.sel.size() == 1);
+    ui.bt(VOLTA);
+    CHECK(tr.sel.empty() && ui.foco() == "de:4");
+    // com alguém escolhido, uma vaga livre do destino o recebe
+    ui.bt(OK);
+    focus_on("para:29"); ui.run(3);
+    ui.bt(OK);
+    CHECK(tr.staged_to(29) >= 0, "a vaga livre recebe o escolhido");
+    // LT e RT viram a caixa do lado do contorno, que fica na mesma vaga
+    ui.gatilho(RT);
+    CHECK(tr.side[1].box == 1 && tr.side[0].box == 0 && ui.foco() == "para:59", "RT à direita: caixas %d e %d, foco em \"%s\"", tr.side[0].box, tr.side[1].box, ui.foco().c_str());
+    ui.gatilho(LT);
+    focus_on("de:0"); ui.run(3);
+    ui.gatilho(RT);
+    CHECK(tr.side[0].box == 1 && tr.side[1].box == 0 && ui.foco() == "de:30", "RT à esquerda: foco em \"%s\"", ui.foco().c_str());
+    ui.gatilho(LT);
+    // trocar o jogo do destino pela lista
+    focus_on("tr:para"); ui.run(3);
+    ui.bt(OK);
+    ui.run(3);
+    CHECK(tracked("tr:para:Moon", nullptr) && !ui.foco().empty(), "a lista de jogos: foco em \"%s\"", ui.foco().c_str());
+    for (int i = 0; i < 12 && ui.foco() != "tr:para:Moon"; i++) ui.bt(BAIXO);
+    for (int i = 0; i < 12 && ui.foco() != "tr:para:Moon"; i++) ui.bt(CIMA);
+    CHECK(ui.foco() == "tr:para:Moon", "foco em \"%s\"", ui.foco().c_str());
+    ui.bt(OK);
+    ui.espera();
+    CHECK(tr.side[1].gi == app.find("Moon") && ui.foco() == "tr:para", "o jogo escolhido na lista (foco em \"%s\")", ui.foco().c_str());
+    // conferir e gravar, só com o controle
+    focus_on("de:0"); ui.run(3);
+    ui.bt(TERCEIRO);
+    CHECK(tr.staged.size() == 1);
+    focus_on("Transferir…"); ui.run(3);
+    ui.bt(OK);
+    CHECK(view.dlg == View::Dlg::Transfer && !ui.foco().empty(), "conferir: foco em \"%s\"", ui.foco().c_str());
+    ui.bt(VOLTA);
+    CHECK(view.dlg == View::Dlg::None && tr.staged.size() == 1 && ui.foco() == "Transferir…", "voltar não grava (foco em \"%s\")", ui.foco().c_str());
+    ui.bt(OK);
+    for (int i = 0; i < 6 && ui.foco() != "Transferir agora"; i++) ui.bt(DIREITA);
+    CHECK(ui.foco() == "Transferir agora", "foco em \"%s\"", ui.foco().c_str());
+    ui.bt(OK);
+    ui.espera();
+    CHECK(tr.phase == Transfer::Phase::Done && tr.went.size() == 1, "gravar: %s", tr.error.c_str());
+    ui.bt(VOLTA);
+    CHECK(view.dlg == View::Dlg::None);
+    ui.bt(LB);
+    CHECK(view.tab == 0);
+    ui.run(4);
+    CHECK(ui.foco().compare(0, 5, "card:") == 0, "de volta aos jogos: foco em \"%s\"", ui.foco().c_str());
+
+    // tirar o controle no meio de um aperto não deixa nada preso
+    ui.aperta(BAIXO); ui.run(2);
+    ui.desliga(); ui.run(3);
+    CHECK(!view.pad.present() && view.pad.down == 0);
+    std::string f = ui.foco();
+    ui.run(60);
+    CHECK(ui.foco() == f, "o contorno não anda sozinho");
+    CHECK(ui.liga() && view.pad.present(), "e volta quando é ligado de novo");
+    ui.bt(CIMA);
+    CHECK(!ui.foco().empty());
+  }
+  gfx_done(gx);
+  g_real = false;
+}
+
 }  // namespace
 
 
@@ -2173,7 +2553,7 @@ int run_selftest(const char *dir, bool shots) {
     run_gba_slot(J(root, "slot2"));
     run_group(J(root, "grupo"));
     run_interaction(J(root, "ui"));
-    if (const char *tr = getenv("PKN_TRANSF_SYNTH")) run_transfer(J(root, "transferir"), tr);
+    if (const char *tr = getenv("PKN_TRANSF_SYNTH")) { run_transfer(J(root, "transferir"), tr); run_pad(J(root, "controle"), tr); }
 #ifdef _WIN32
     if (getenv("PKN_SELFTEST_DIALOGO")) {  // abre de verdade o seletor moderno do Windows por um instante (e o fecha): só quando pedido
       std::string rel;

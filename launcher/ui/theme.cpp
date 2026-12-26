@@ -87,6 +87,6 @@ void theme_apply(bool dark, float scale_factor) {
   c[ImGuiCol_ScrollbarGrabHovered] = col4(t.faint);
   c[ImGuiCol_ScrollbarGrabActive] = col4(t.muted);
   c[ImGuiCol_TextSelectedBg] = col4(with_alpha(t.accent, 0.30f));
-  c[ImGuiCol_NavCursor] = col4(t.accent_text);
+  c[ImGuiCol_NavCursor] = col4(t.fg);
   c[ImGuiCol_ModalWindowDimBg] = ImVec4(0.03f, 0.04f, 0.07f, 0.62f);
 }

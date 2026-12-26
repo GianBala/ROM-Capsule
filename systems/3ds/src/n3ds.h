@@ -260,8 +260,8 @@ struct N3DS {
   int nthreads;                  /* quantas threads o laço paralelo usa (0 ou 1 = a rasterização roda na thread do motor) */
   bool trace_gpu;                /* imprime cada escrita de registrador da GPU */
   char creator[16];              /* quem está executando (SVC ou serviço): dá nome aos objetos criados, só para depuração */
-  uint8_t *sys_romfs[2];         /* os RomFS sintéticos dos títulos do sistema (lista de palavras proibidas, lista de países) */
-  uint32_t sys_romfs_size[2];
+  uint8_t *sys_romfs[3];         /* os RomFS sintéticos dos títulos do sistema (lista de palavras proibidas, lista de países, certificados) */
+  uint32_t sys_romfs_size[3];
   struct FsStore *fs;            /* a árvore dos archives graváveis (saves) */
   char save_path[512];           /* arquivo onde ela é gravada (vazio = só em memória) */
   int lock_fd;                   /* trava do save (-1 = sem trava) */
@@ -273,6 +273,7 @@ struct N3DS {
   struct Soc *soc;               /* os sockets (soc.c) */
   struct Nex *nex;               /* o servidor de jogos (nex.c) */
   char gts_path[600];            /* o depósito do GTS (gts.h); vazio = só em memória */
+  void *videos;                  /* os vídeos de batalha, quando não há arquivo (video.c) */
   struct NexGame *nexgame;       /* o que os métodos guardam (nexgame.c) */
   struct NexP2p *nexp2p;         /* a tradução da conversa direta entre os jogos (nexp2p.c) */
   struct Cec *cec;               /* o StreetPass (cecd.c) */

@@ -11,6 +11,7 @@
 #include "soc.h"
 #include "svcutil.h"
 #include "uds.h"
+#include "video.h"
 
 #define TRACE(n) ((n)->trace_net || (n)->trace_services)
 #define OK 0u
@@ -150,7 +151,7 @@ void nexgame_leave(N3DS *n) {
   leave(n);
 }
 void nexgame_station(N3DS *n, const char *url) { struct NexGame *g = get(n); if (g) snprintf(g->url, sizeof g->url, "%s", url); }
-void nexgame_free(N3DS *n) { if (!n->nexgame) return; free(n->nexgame->alone); free(n->nexgame->store); free(n->nexgame); n->nexgame = NULL; }
+void nexgame_free(N3DS *n) { free(n->videos); n->videos = NULL; if (!n->nexgame) return; free(n->nexgame->alone); free(n->nexgame->store); free(n->nexgame); n->nexgame = NULL; }
 
 bool nexgame_translate(N3DS *n, int seat_, uint8_t key[32], bool *known) {
   World *w = enter(n);
@@ -799,6 +800,7 @@ static uint32_t store_do(N3DS *n, Gts *g, uint32_t method, Rd *r, Wr *o) {
 }
 static uint32_t datastore(N3DS *n, uint32_t method, Rd *r, Wr *o) {
   Gts g;
+  if (video_method(method, r, nex_headers(n))) return video_call(n, method, r, o);
   if (!n->gts_path[0] && !n->nexgame->store && !(n->nexgame->store = calloc(1, sizeof(GtsData)))) return ERR_STORE;
   if (!gts_begin(&g, n->gts_path, n->nexgame->store)) return ERR_STORE;
   uint32_t first = nex_headers(n) ? 47 : 40; /* os oito do GTS vêm depois dos comuns, que na versão da 7ª geração são sete a mais */

@@ -1,4 +1,4 @@
-/* server_test: a "internet" do 3DS que mora dentro do programa (soc.c, nex.c, nexgame.c, http.c, gts.c, boss.c), sem ROM. Um jogo de mentira abre um socket, entra no servidor com
+/* server_test: a "internet" do 3DS que mora dentro do programa (soc.c, nex.c, nexgame.c, http.c, gts.c, video.c, boss.c), sem ROM. Um jogo de mentira abre um socket, entra no servidor com
  * uma chave de acesso inventada e chama os métodos como os jogos; várias máquinas no mesmo processo fazem as outras janelas. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,6 +10,7 @@
 #include "gts.h"
 #include "nex.h"
 #include "soc.h"
+#include "video.h"
 #include "svcutil.h"
 #include "uds.h"
 #include "valkey.h"
@@ -920,7 +921,7 @@ static uint32_t http_get(Con *c, KObj *s, uint32_t h, const uint8_t *body, uint3
   c->cmd[1] = h; call(c, s, 0x00220040); CHECK(c->t->state == TS_SLEEP, "quem lê a resposta espera a demora da rede");
   awake(c); c->n->now += ARM11_HZ; *status = c->cmd[2];
   uint32_t got = 0, res = 1;
-  for (int i = 0; i < 100 && res; i++) { c->cmd[1] = h; c->cmd[2] = 100; c->cmd[3] = 100 << 4 | 0xC; c->cmd[4] = OUT; call(c, s, 0x000B0082); res = c->cmd[1]; uint32_t before = got; c->cmd[1] = h; uint32_t r2 = res; call(c, s, 0x00060040); got = c->cmd[2]; memcpy(o + before, c->mem + (OUT - MEM), got - before); res = r2; }
+  for (int i = 0; i < 1000 && res; i++) { c->cmd[1] = h; c->cmd[2] = 100; c->cmd[3] = 100 << 4 | 0xC; c->cmd[4] = OUT; call(c, s, 0x000B0082); res = c->cmd[1]; uint32_t before = got; c->cmd[1] = h; uint32_t r2 = res; call(c, s, 0x00060040); got = c->cmd[2]; memcpy(o + before, c->mem + (OUT - MEM), got - before); res = r2; }
   c->cmd[1] = h; call(c, s, 0x00030040);
   return got;
 }
@@ -960,6 +961,124 @@ static void test_http(void) {
   }
   CHECK(1, "comandos ao acaso");
   ses_free(s); con_free(c);
+}
+
+/* ---------- os vídeos de batalha ---------- */
+enum { ANY = 0xFFFF };
+static void wr_open(Con *c, Wr *w) { uint32_t e = mark(c, w); wr8(w, 0); wr32(w, 0); done(w, e); } /* permissão: todos */
+static uint64_t announce(Con *c, uint32_t size, const char *meta, const char *tag, uint32_t slot, uint32_t replace, char *url) { /* PreparePostObject; 0 = recusado */
+  Wr w = args(); uint32_t e = mark(c, &w), q, p, n;
+  wr32(&w, size); wr_str(&w, "battle video"); wr16(&w, 200); wr_qbuf(&w, meta, (uint32_t)strlen(meta)); wr_open(c, &w); wr_open(c, &w); wr32(&w, 0); wr16(&w, 90); wr32(&w, 0);
+  wr32(&w, 2); wr_str(&w, "T1"); wr_str(&w, tag);
+  wr32(&w, 2); for (uint32_t i = 0; i < 2; i++) { q = mark(c, &w); wr8(&w, i); p = mark(c, &w); wr8(&w, 0); wr8(&w, 0); wr8(&w, 0); wr64(&w, i * 5); wr32(&w, 0); wr32(&w, 0); wr8(&w, 0); wr16(&w, 0); done(&w, p); done(&w, q); }
+  q = mark(c, &w); wr16(&w, slot); wr8(&w, replace); done(&w, q);
+  if (c->headers) wr32(&w, 0);
+  done(&w, e);
+  Rd r = rmc(c, 115, 24, &w);
+  if (c->err) return 0;
+  skip(c, &r); uint64_t id = rd64(&r); const uint8_t *u = rd_qbuf(&r, &n); snprintf(url, 200, "%.*s", u ? (int)n : 0, u ? (const char *)u : "");
+  CHECK(rd32(&r) == 0 && rd32(&r) == 0 && rd32(&r) == 0 && !r.bad && r.at == r.n, "o endereço e mais nada");
+  return id;
+}
+static uint32_t finish(Con *c, uint64_t id, uint32_t good) { Wr w = args(); uint32_t e = mark(c, &w); wr64(&w, id); wr8(&w, good); done(&w, e); rmc(c, 115, 26, &w); return c->err; }
+static uint32_t upload(Con *c, KObj *s, const char *url, const uint8_t *d, uint32_t n) { /* como os jogos: o pedido começa e o formulário vai depois, em dois pedaços */
+  static uint8_t f[40000]; uint8_t o[64]; uint32_t st, h = http_open(c, s, url);
+  int a = snprintf((char *)f, 300, "--------BOUNDARY--AB12\r\nContent-Disposition: form-data; name=\"key\"\r\n\r\nx\r\n--------BOUNDARY--AB12\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\n");
+  memcpy(f + a, d, n); a += (int)n; a += snprintf((char *)f + a, 100, "\r\n--------BOUNDARY--AB12--\r\n");
+  c->cmd[1] = h; c->cmd[2] = 2; c->cmd[3] = (uint32_t)a; call(c, s, 0x003800C0);
+  c->cmd[1] = h; call(c, s, 0x000A0040);
+  c->cmd[1] = h; call(c, s, 0x00050040); CHECK(c->cmd[2] == 5, "ocupado até o corpo chegar");
+  for (int i = 0, k; i < a; i += k) { k = i ? a - i : a / 3; memcpy(c->mem + 0x20000, f + i, (size_t)k); c->cmd[1] = h; c->cmd[2] = (uint32_t)k; c->cmd[3] = (uint32_t)k << 4 | 0xA; c->cmd[4] = MEM + 0x20000; call(c, s, 0x001A0082); CHECK(!c->cmd[1], "um pedaço"); }
+  c->cmd[1] = h; call(c, s, 0x001D0040);
+  http_get(c, s, h, NULL, 0, o, &st);
+  return st;
+}
+static uint64_t publish(Con *c, KObj *s, const uint8_t *d, uint32_t n, const char *tag, uint32_t slot) { char url[200]; uint64_t id = announce(c, n, "ficha", tag, slot, 1, url); return id && upload(c, s, url, d, n) == 200 && !finish(c, id, 1) ? id : 0; }
+static uint32_t fetch_video(Con *c, KObj *s, uint64_t id, uint32_t owner, uint32_t slot, uint64_t pass, uint8_t *o) { /* o tamanho; 0 = recusado */
+  Wr w = args(); uint32_t e = mark(c, &w), n, st; wr64(&w, id); wr32(&w, 0); uint32_t q = mark(c, &w); wr32(&w, owner); wr16(&w, slot); done(&w, q); wr64(&w, pass); if (c->headers) wr32(&w, 0); done(&w, e);
+  Rd r = rmc(c, 115, 25, &w);
+  if (c->err) return 0;
+  char url[200]; skip(c, &r); const uint8_t *u = rd_qbuf(&r, &n); snprintf(url, sizeof url, "%.*s", u ? (int)n : 0, u ? (const char *)u : ""); (void)rd32(&r); uint32_t size = rd32(&r); (void)rd32(&r);
+  if (c->headers) (void)rd64(&r);
+  CHECK(!r.bad && r.at == r.n, "a resposta tem o formato da versão");
+  uint32_t got = http_get(c, s, http_open(c, s, url), NULL, 0, o, &st);
+  return st == 200 && got == size ? got : 0;
+}
+typedef struct { uint64_t id; uint32_t owner, size, type, seen, meta; } Vid;
+static Vid rd_vid(Con *c, Rd *r) {
+  Vid v = {0}; uint32_t n;
+  skip(c, r); v.id = rd64(r); v.owner = rd32(r); v.size = rd32(r); rd_qbuf(r, &n); v.type = rd16(r); rd_qbuf(r, &v.meta);
+  for (int i = 0; i < 2; i++) { skip(c, r); (void)rd8(r); (void)rd32(r); }
+  (void)rd64(r); (void)rd64(r); (void)rd16(r); (void)rd8(r); (void)rd32(r); (void)rd32(r); (void)rd32(r); (void)rd64(r); (void)rd64(r);
+  for (uint32_t k = rd32(r); k > 0 && !r->bad; k--) rd_qbuf(r, &n);
+  for (uint32_t k = rd32(r), i = 0; i < k && !r->bad; i++) { skip(c, r); uint32_t slot = rd8(r); skip(c, r); uint64_t total = rd64(r); (void)rd32(r); (void)rd64(r); if (slot == 1) v.seen = (uint32_t)total; }
+  return v;
+}
+static void wr_ask(Con *c, Wr *w, uint64_t id, uint32_t owner, uint32_t slot, uint32_t what) { uint32_t e = mark(c, w); wr64(w, id); uint32_t q = mark(c, w); wr32(w, owner); wr16(w, slot); done(w, q); wr8(w, what); wr64(w, 0); done(w, e); }
+static Vid about(Con *c, uint64_t id, uint32_t owner, uint32_t slot, uint32_t what) { Wr w = args(); wr_ask(c, &w, id, owner, slot, what); Rd r = rmc(c, 115, 8, &w); Vid v = {0}; if (c->err) return v; v = rd_vid(c, &r); CHECK(!r.bad && r.at == r.n, "a ficha inteira"); return v; }
+static uint32_t hunt(Con *c, uint32_t owner, const char *tag, uint32_t first, uint32_t most, uint64_t *id) { /* SearchObject: quantos no total; id: o primeiro */
+  Wr w = args(); uint32_t e = mark(c, &w);
+  wr8(&w, 1); wr32(&w, owner ? 1 : 0); if (owner) wr32(&w, owner); wr8(&w, 0); wr32(&w, 0); wr16(&w, 200); for (int i = 0; i < 4; i++) wr64(&w, 0); wr32(&w, 0);
+  wr32(&w, tag ? 1 : 0); if (tag) wr_str(&w, tag); wr8(&w, 0); wr8(&w, 0); uint32_t q = mark(c, &w); wr32(&w, first); wr32(&w, most); done(&w, q); wr8(&w, 0); wr32(&w, 0); wr8(&w, 0); done(&w, e);
+  Rd r = rmc(c, 115, 12, &w); skip(c, &r); uint32_t total = rd32(&r), given = rd32(&r);
+  *id = 0; for (uint32_t i = 0; i < given; i++) { Vid v = rd_vid(c, &r); if (!i) *id = v.id; CHECK(!v.meta, "sem os dados que ninguém pediu"); }
+  (void)rd8(&r); CHECK(!r.bad && r.at == r.n, "a lista inteira");
+  return total;
+}
+static uint64_t in_slot(Con *c, uint32_t owner, uint32_t slot) { Wr w = args(); wr32(&w, owner); wr32(&w, 2); wr16(&w, slot); wr16(&w, 999); Rd r = rmc(c, 115, 30, &w); uint64_t id = 0; for (uint32_t i = 0, k = rd32(&r); i < k; i++) { skip(c, &r); (void)rd32(&r); (void)rd16(&r); uint64_t v = rd64(&r); if (!i) id = v; else CHECK(!v, "lugar vazio"); } CHECK(rd32(&r) == 2 && (rd32(&r) >> 31) == !id && rd32(&r) >> 31 && !r.bad, "um resultado para cada"); return id; }
+static uint32_t watched(Con *c, uint64_t id, bool extra) { Wr w = args(); uint32_t e = mark(c, &w); wr64(&w, id); wr8(&w, 1); done(&w, e); e = mark(c, &w); wr32(&w, 1); wr64(&w, 0); done(&w, e); if (extra) wr8(&w, 1); Rd r = rmc(c, 115, 15, &w); skip(c, &r); return c->err ? 0 : (uint32_t)rd64(&r); }
+static uint32_t remove_video(Con *c, uint64_t id) { Wr w = args(); uint32_t e = mark(c, &w); wr64(&w, id); wr64(&w, 0); done(&w, e); rmc(c, 115, 4, &w); return c->err; }
+
+static void test_videos(bool headers, const char *gts) {
+  new_tag();
+  char path[400]; snprintf(path, sizeof path, "%.*s-videos.dat", (int)strlen(gts) - 4, gts); remove(path);
+  Con *c[2] = {con_new("v/1", true), con_new("v/2", true)};
+  KObj *s[2]; uint32_t pid[2]; char url[200];
+  static uint8_t d[20000], o[70000];
+  for (uint32_t i = 0; i < sizeof d; i++) d[i] = (uint8_t)rnd();
+  memcpy(d + 100, "\r\n\r\n\r\n--------BOUNDARY--AB1", 28); /* nada no meio do vídeo pode ser tomado pelo fim dele */
+  meet(c, 2);
+  for (int i = 0; i < 2; i++) { snprintf(c[i]->n->gts_path, sizeof c[i]->n->gts_path, "%s", gts); CHECK(login(c[i], headers), "entra"); pid[i] = c[i]->n->ident.principal; s[i] = ses(c[i], "http:C"); }
+  CHECK(!in_slot(c[0], pid[0], 10), "nada publicado");
+  uint64_t a = announce(c[0], 11840, "ficha", "R0", 10, 1, url), b, first;
+  CHECK(a >= 1 << 28 && !strncmp(url, "http://", 7), "o anúncio");
+  CHECK(!in_slot(c[0], pid[0], 10) && !fetch_video(c[1], s[1], a, 0, ANY, 0, o) && !about(c[1], a, 0, ANY, 2).id, "sem o arquivo, ninguém o vê");
+  CHECK(upload(c[1], s[1], url, d, 11840) == 403, "só quem anunciou envia");
+  CHECK(upload(c[0], s[0], url, d, 11839) == 403, "e no tamanho anunciado");
+  CHECK(upload(c[0], s[0], url, d, 11840) == 200 && finish(c[1], a, 1) && !finish(c[0], a, 1) && finish(c[0], a, 1), "envia e confirma, uma vez");
+  CHECK(upload(c[0], s[0], url, d + 1, 11840) == 403, "publicado, não muda mais");
+  CHECK(in_slot(c[1], pid[0], 10) == a, "está no lugar dele");
+  CHECK(fetch_video(c[1], s[1], a, 0, ANY, 0, o) == 11840 && !memcmp(o, d, 11840), "o outro baixa, igual");
+  CHECK(fetch_video(c[1], s[1], 0, pid[0], 10, 0, o) == 11840 && !memcmp(o, d, 11840), "também pelo lugar");
+  CHECK(!fetch_video(c[1], s[1], a, 0, ANY, 5, o) && c[1]->err, "com uma senha errada, não");
+  Vid v = about(c[1], a, 0, ANY, 6); CHECK(v.id == a && v.owner == pid[0] && v.size == 11840 && v.type == 200 && v.meta == 5 && v.seen == 5, "a ficha");
+  CHECK(about(c[1], 0, pid[0], 10, 2).id == a && !about(c[1], a + 1, 0, ANY, 2).id, "pelo lugar; e um que não existe");
+  CHECK(watched(c[1], a, headers) == 6 && watched(c[1], a, false) == 7 && about(c[0], a, 0, ANY, 2).seen == 7, "as vezes em que foi visto, a partir do número inicial");
+  b = publish(c[1], s[1], d + 50, 300, "R1", 10);
+  CHECK(b && b != a && in_slot(c[0], pid[0], 10) == a && in_slot(c[0], pid[1], 10) == b, "cada conta tem os seus lugares");
+  CHECK(hunt(c[0], 0, NULL, 0, 10, &first) == 2 && first == b && hunt(c[0], 0, NULL, 1, 10, &first) == 2 && first == a && hunt(c[0], 0, NULL, 9, 10, &first) == 2 && !first, "a busca, do mais novo ao mais velho");
+  CHECK(hunt(c[0], 0, "R0", 0, 10, &first) == 1 && first == a && hunt(c[0], pid[1], "T1", 0, 10, &first) == 1 && first == b && !hunt(c[0], pid[1], "R0", 0, 10, &first), "por etiqueta e por dono");
+  { /* as listas: um que existe e um que não */
+    Wr w = args(); wr32(&w, 2); wr64(&w, a); wr64(&w, a + 99); wr_ask(c[1], &w, 0, 0, ANY, 2); Rd r = rmc(c[1], 115, 9, &w); CHECK(rd32(&r) == 2, "GetMetas"); Vid x = rd_vid(c[1], &r), y = rd_vid(c[1], &r); CHECK(x.id == a && !y.id && rd32(&r) == 2 && !(rd32(&r) >> 31) && rd32(&r) >> 31 && !r.bad && r.at == r.n, "um resultado para cada");
+    w = args(); wr32(&w, 2); wr_ask(c[1], &w, 0, pid[1], 10, 0); wr_ask(c[1], &w, a, 0, ANY, 0); r = rmc(c[1], 115, 36, &w); CHECK(rd32(&r) == 2, "GetMetasMultipleParam"); x = rd_vid(c[1], &r); y = rd_vid(c[1], &r); CHECK(x.id == b && y.id == a && !r.bad, "os dois");
+    w = args(); wr64(&w, a); rmc(c[1], 115, 34, &w); CHECK(c[1]->err, "a senha é só do dono"); r = rmc(c[0], 115, 34, &w); skip(c[0], &r); CHECK(rd64(&r) == a && rd64(&r) && rd64(&r) && !r.bad, "que a recebe");
+    w = args(); uint32_t e = mark(c[1], &w); wr64(&w, a); wr32(&w, 0); uint32_t q = mark(c[1], &w); wr32(&w, 0); wr16(&w, ANY); done(&w, q); wr64(&w, 0); done(&w, e); r = rmc(c[1], 115, 33, &w); CHECK(!c[1]->err && r.n > 40, "o arquivo e os dados de uma vez");
+  }
+  uint64_t a2 = publish(c[0], s[0], d + 60, 500, "R0", 10);
+  CHECK(a2 && in_slot(c[1], pid[0], 10) == a2 && !about(c[1], a, 0, ANY, 2).id, "outro no mesmo lugar substitui");
+  { uint64_t x = announce(c[0], 100, "", "R0", 10, 1, url); CHECK(x && !finish(c[0], x, 0) && finish(c[0], x, 1) && in_slot(c[0], pid[0], 10) == a2, "o envio que falhou não derruba o que estava lá"); }
+  CHECK(!announce(c[0], VIDEO_BODY + 1, "", "R0", 11, 1, url), "grande demais");
+  { Wr w = args(); wr16(&w, 10); wr8(&w, 1); rmc(c[1], 115, 32, &w); CHECK(!c[1]->err && !about(c[0], b, 0, ANY, 2).id && in_slot(c[0], pid[0], 10) == a2, "tirar do lugar, só do próprio"); }
+  { Wr w = args(); wr16(&w, 12); wr64(&w, a2); wr8(&w, 0); rmc(c[1], 115, 31, &w); CHECK(c[1]->err, "nem mudar o do outro"); rmc(c[0], 115, 31, &w); CHECK(!c[0]->err && in_slot(c[0], pid[0], 12) == a2 && !in_slot(c[0], pid[0], 10), "muda de lugar"); }
+  CHECK(remove_video(c[1], a2) && !remove_video(c[0], a2) && !about(c[0], a2, 0, ANY, 2).id, "só o dono apaga");
+  uint64_t last = 0; for (uint32_t i = 0; i < 12; i++) last = publish(c[0], s[0], d + i, 200, "R0", 10 + i);
+  CHECK(last && !announce(c[0], 200, "", "R0", 30, 1, url), "cheio de publicados, recusa mais um");
+  CHECK(publish(c[1], s[1], d, 200, "R0", 10), "o outro ainda pode");
+  for (int i = 0; i < 2; i++) { ses_free(s[i]); con_free(c[i]); }
+  Con *z = con_new("v/3", false); snprintf(z->n->gts_path, sizeof z->n->gts_path, "%s", gts); KObj *q = ses(z, "http:C");
+  CHECK(login(z, headers) && fetch_video(z, q, last, 0, ANY, 0, o) == 200 && !memcmp(o, d + 11, 200), "e tudo fica guardado para outro dia");
+  ses_free(q); con_free(z);
+  remove(path); char lock[440]; snprintf(lock, sizeof lock, "%s.lock", path); remove(lock);
 }
 
 /* ---------- SpotPass ---------- */
@@ -1080,6 +1199,7 @@ int main(void) {
   test_gts(false, path); test_gts(true, path); test_gts_full();
   CHECK(!g_bad, "nenhum pacote do servidor veio errado");
   test_http();
+  test_videos(false, path); test_videos(true, path);
   test_boss();
   test_fuzz();
   printf("server_test: %d verificações, %d falhas\n", checks, fails);

@@ -448,7 +448,8 @@ static uint32_t le32p(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 1
 
 /* Os jogos de 6ª geração abrem, pelo archive de NCCH, arquivos de títulos do sistema que moram na NAND do console (lista de palavras proibidas, lista de
  * países...) e não vêm nas ROMs. O Citra entrega substitutos embutidos; aqui cada título ganha um RomFS de nível 3 sintético com os arquivos que os
- * jogos procuram (os nomes saíram do que eles pedem). O conteúdo é o mínimo que o jogo aceita: listas sem entradas. */
+ * jogos procuram (os nomes saíram do que eles pedem). O conteúdo é o mínimo que o jogo aceita: listas sem entradas e, no lugar dos certificados que eles entregam ao http:C antes de
+ * enviar ou baixar um vídeo de batalha, um texto qualquer: nada sai deste computador e ninguém os confere. */
 static uint8_t *lz10_store(const uint8_t *src, uint32_t n, uint32_t *out_size) { /* formato LZ77 do GBA/DS (tipo 0x10) só com literais */
   uint32_t blocks = (n + 7) / 8;
   uint8_t *o = calloc(1, 4 + n + blocks + 4);
@@ -461,7 +462,12 @@ static uint8_t *lz10_store(const uint8_t *src, uint32_t n, uint32_t *out_size) {
 }
 
 static const uint8_t *sys_romfs(N3DS *n, uint32_t title_low, uint32_t *size) {
-  int slot = title_low == 0x00010402 ? 1 : 0;
+  int slot = title_low == 0x00010402 ? 1 : title_low == 0x00010602 ? 2 : 0;
+  if (slot == 2 && !n->sys_romfs[2]) {
+    static const uint8_t none[] = "sem certificado";
+    RomfsSrc files[4] = {{"/CACERT_PUBLIC_CA_5.der", none, sizeof none}, {"/CACERT_PUBLIC_CA_6.der", none, sizeof none}, {"/CACERT_PUBLIC_CA_7.der", none, sizeof none}, {"/CACERT_PUBLIC_CA_8.der", none, sizeof none}};
+    n->sys_romfs[2] = romfs_build(files, 4, &n->sys_romfs_size[2]);
+  }
   if (!n->sys_romfs[slot]) {
     uint8_t zeros[0x40] = {0};
     uint32_t lz_size = 0;

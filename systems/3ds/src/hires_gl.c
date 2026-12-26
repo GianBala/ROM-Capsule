@@ -60,16 +60,16 @@ GLF(X)
 static const char VS[] =
   "#version 330 core\n"
   "layout(location=0) in vec4 p; layout(location=1) in float z; layout(location=2) in vec4 c; layout(location=3) in vec4 ta; layout(location=4) in vec3 tb; layout(location=5) in vec4 q;\n"
-  "layout(location=6) in vec3 v;\n"
-  "out vec4 vc; out vec4 vta; out vec3 vtb; out vec4 vq; out vec3 vv; noperspective out float vz;\n"
-  "void main() { gl_Position = p; vz = z; vc = c; vta = ta; vtb = tb; vq = q; vv = v; }\n";
+  "layout(location=6) in vec3 v; layout(location=7) in vec4 r;\n"
+  "out vec4 vc; out vec4 vta; out vec3 vtb; out vec4 vq; out vec3 vv; noperspective out float vz; flat out vec4 vr;\n"
+  "void main() { gl_Position = p; vz = z; vc = c; vta = ta; vtb = tb; vq = q; vv = v; vr = r; }\n";
 
 static const char GEN[] =
   "#define FL m.y\n#define KIND m.z\n#define ATEST (m.w & 15u)\n#define GF g.y\n#define GTEX g.z\n#define GSH g.w\n#define UA ua\n#define UB ub\n"
   "#define STAGES for (int s = 0; s < 6; s++) stage(tev[s].xyz, tev[s].w);\n#define LAMPS for (int i = 0; i < int(g.x); i++) lamp(i, int(g.x), l[i].f.x, int(l[i].f.y));\n";
 
 static const char FS[] =
-  "in vec4 vc; in vec4 vta; in vec3 vtb; in vec4 vq; in vec3 vv; noperspective in float vz;\n"
+  "in vec4 vc; in vec4 vta; in vec3 vtb; in vec4 vq; in vec3 vv; noperspective in float vz; flat in vec4 vr;\n"
   "out vec4 o;\n"
   "layout(std140) uniform St { uvec4 tev[6]; uvec4 m; ivec4 ex; vec4 fogc; uvec4 bord; ivec4 dim; };\n"
   "struct L { vec4 lv, spot, c0, c1, cd, ca, da; uvec4 f; };\n"
@@ -142,6 +142,19 @@ static const char FS[] =
   "}\n"
   "ivec4 combine() { prv = ivec4(0); buf = ivec4(0); nx = unpack(m.x); STAGES return prv; }\n"
   "bool cmp(uint f, int a, int b) { switch (int(f)) { case 0: return false; case 1: return true; case 2: return a == b; case 3: return a != b; case 4: return a < b; case 5: return a <= b; case 6: return a > b; default: return a >= b; } }\n"
+  /* uma textura do jogo num desenho 2D: a leitura não passa da borda da imagem (hires_edges); o nível continua o da coordenada de verdade */
+  "vec4 tex(sampler2D t, vec2 c, int k) {\n"
+  "  if (!bit(KIND, 6 + k) || vr.x > vr.z) return texture(t, c);\n"
+  "  vec2 dx = dFdx(c), dy = dFdy(c), p = gl_FragCoord.xy / float(dim.x), d = (clamp(p, vr.xy, vr.zw) - p) * float(dim.x);\n"
+  "  c += dx * d.x + dy * d.y;\n"
+  "  if (!bit(KIND, 9 + k)) return textureGrad(t, c, dx, dy);\n"
+  /* a cor pesada pela opacidade (hires_weighted): os quatro texels em volta, cada um lido no meio, para o amostrador resolver as bordas */
+  "  vec2 n = vec2(textureSize(t, 0)), q = c * n - 0.5, i = floor(q), f = q - i;\n"
+  "  vec4 a = textureLod(t, (i + 0.5) / n, 0.0), b = textureLod(t, (i + vec2(1.5, 0.5)) / n, 0.0), e = textureLod(t, (i + vec2(0.5, 1.5)) / n, 0.0), g = textureLod(t, (i + 1.5) / n, 0.0);\n"
+  "  vec4 w = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y), s = w * vec4(a.a, b.a, e.a, g.a);\n"
+  "  float o = s.x + s.y + s.z + s.w;\n"
+  "  if (o <= 0.0) s = w;\n"
+  "  return vec4((a.rgb * s.x + b.rgb * s.y + e.rgb * s.z + g.rgb * s.w) / (s.x + s.y + s.z + s.w), o); }\n"
   "void main() {\n"
   "  uint fl = FL;\n"
   "  if (bit(fl, 5)) { ivec2 p = ivec2(gl_FragCoord.xy) / dim.x; if (bit(fl, 6)) p.y = dim.y - 1 - p.y; if (p.x >= ex.x && p.x <= ex.z && p.y >= ex.y && p.y <= ex.w) discard; }\n"
@@ -154,9 +167,9 @@ static const char FS[] =
   "  sv[0] = by(vc);\n"
   /* unidades: 0 desligada, 1 imagem, 2 projeção, 3 uma cor só */
   "  uint k0 = KIND & 3u, k1 = (KIND >> 2) & 3u, k2 = (KIND >> 4) & 3u;\n"
-  "  if (k0 == 1u) sv[3] = by(texture(t0, vta.xy)); else if (k0 == 2u) sv[3] = by(textureLod(t0, vta.xy / (vtb.z == 0.0 ? 1.0 : vtb.z), 0.0)); else if (k0 == 3u) sv[3] = unpack(bord.x);\n"
-  "  if (k1 == 1u) sv[4] = by(texture(t1, vta.zw)); else if (k1 == 3u) sv[4] = unpack(bord.y);\n"
-  "  if (k2 == 1u) sv[5] = by(texture(t2, bit(fl, 0) ? vta.zw : vtb.xy)); else if (k2 == 3u) sv[5] = unpack(bord.z);\n"
+  "  if (k0 == 1u) sv[3] = by(tex(t0, vta.xy, 0)); else if (k0 == 2u) sv[3] = by(textureLod(t0, vta.xy / (vtb.z == 0.0 ? 1.0 : vtb.z), 0.0)); else if (k0 == 3u) sv[3] = unpack(bord.x);\n"
+  "  if (k1 == 1u) sv[4] = by(tex(t1, vta.zw, 1)); else if (k1 == 3u) sv[4] = unpack(bord.y);\n"
+  "  if (k2 == 1u) sv[5] = by(tex(t2, bit(fl, 0) ? vta.zw : vtb.xy, 2)); else if (k2 == 3u) sv[5] = unpack(bord.z);\n"
   "  if (bit(fl, 1)) light(sv[3 + int(GTEX)], sv[3 + int(GSH)], sv[1], sv[2]);\n"
   "  ivec4 c = combine();\n"
   "  if (bit(ATEST, 0) && !cmp((ATEST >> 1) & 7u, c.a, int((m.w >> 8) & 255u))) discard;\n"
@@ -185,8 +198,8 @@ static const char FS3[] =
 typedef struct { uint32_t tev[6][4], m[4]; int32_t ex[4]; float fogc[4]; uint32_t bord[4]; int32_t dim[4]; } StU;
 typedef struct { float lv[4], spot[4], c0[4], c1[4], cd[4], ca[4], da[4]; uint32_t f[4]; } LU;
 typedef struct { LU l[8]; float ga[4]; uint32_t g[4], ua[4], ub[4]; float sa[4], sb[4]; } LtU;
-typedef struct { float p[4], z, c[4], t[6], tw, q[4], v[3]; } Vtx;
-_Static_assert(sizeof(Vtx) == 23 * 4 && sizeof(StU) == 11 * 16 && sizeof(LU) == 8 * 16, "o layout dos blocos uniformes");
+typedef struct { float p[4], z, c[4], t[6], tw, q[4], v[3], r[4]; } Vtx;
+_Static_assert(sizeof(Vtx) == 27 * 4 && sizeof(StU) == 11 * 16 && sizeof(LU) == 8 * 16, "o layout dos blocos uniformes");
 
 /* o par de uma imagem da memória do console */
 typedef struct {
@@ -588,7 +601,7 @@ static void state_block(const RState *s, const uint32_t kind[3], StU *o) {
   }
   o->m[0] = s->tev_buf;
   o->m[1] = (uint32_t)(s->coord2 == 1) | (uint32_t)s->light_on << 1 | (uint32_t)(s->fog != NULL) << 3 | (uint32_t)s->fog_flip << 4 | (uint32_t)s->scis_out << 5 | (uint32_t)!s->fb.flip << 6;
-  o->m[2] = kind[0] | kind[1] << 2 | kind[2] << 4;
+  for (int k = 0; k < 3; k++) o->m[2] |= (kind[k] & 3) << (2 * k) | (kind[k] >> 2 & 1) << (6 + k) | (kind[k] >> 3) << (9 + k);
   o->m[3] = (uint32_t)s->at_on | (uint32_t)s->at_f << 1 | (uint32_t)s->at_ref << 8;
   o->ex[0] = s->ex0; o->ex[1] = s->ey0; o->ex[2] = s->ex1; o->ex[3] = s->ey1;
   for (int k = 0; k < 3; k++) { o->fogc[k] = (float)(s->fog_col >> (8 * k) & 255); o->bord[k] = s->tex[k].border; }
@@ -703,7 +716,11 @@ static void fixed_state(const RState *s) {
   pScissor(s->cx0 * S, y * S, w > 0 ? w * S : 0, h > 0 ? h * S : 0);
 }
 
-static void put_tri(const Tri *t, const FB *f, Vtx *o) {
+static void put_tri(const Tri *t, const RState *s, const FB *f, Vtx *o) {
+  float yy[3], r[4];
+  for (int i = 0; i < 3; i++) yy[i] = f->flip ? t->fy[i] : (float)f->h - t->fy[i];
+  if (t->persp) { r[0] = r[1] = 1; r[2] = r[3] = 0; } /* só nos desenhos 2D */
+  else if (!hires_edges(t, s, yy, r)) { r[0] = r[1] = -1e6f; r[2] = r[3] = 1e6f; }
   bool snap = H.S == 1; /* em 1x as mesmas posições do motor, para comparar as duas imagens */
   for (int i = 0; i < 3; i++, o++) {
     float x = snap ? (float)t->x[i] / 16.0f : t->fx[i], y = snap ? (float)t->y[i] / 16.0f : t->fy[i], w = t->w[i] > 0 ? 1.0f / t->w[i] : 1.0f;
@@ -713,7 +730,7 @@ static void put_tri(const Tri *t, const FB *f, Vtx *o) {
     float a[A_N];
     memcpy(a, t->a0, sizeof a);
     if (i) { const float *d = i == 1 ? t->d1 : t->d2; for (int k = 0; k < A_N; k++) a[k] += d[k]; }
-    memcpy(o->c, a + A_COL, 16); memcpy(o->t, a + A_T0, 24); o->tw = a[A_TW]; memcpy(o->q, a + A_Q, 16); memcpy(o->v, a + A_V, 12);
+    memcpy(o->c, a + A_COL, 16); memcpy(o->t, a + A_T0, 24); o->tw = a[A_TW]; memcpy(o->q, a + A_Q, 16); memcpy(o->v, a + A_V, 12); memcpy(o->r, r, 16);
   }
 }
 
@@ -779,7 +796,7 @@ static void flush(const RQueue *q) {
   uint32_t vo, uo, su = ((uint32_t)sizeof(StU) + (uint32_t)H.uba - 1) / (uint32_t)H.uba * (uint32_t)H.uba, lu = ((uint32_t)sizeof(LtU) + (uint32_t)H.uba - 1) / (uint32_t)H.uba * (uint32_t)H.uba;
   Vtx *v = ring_map(&H.v, q->ntri * 3 * (uint32_t)sizeof(Vtx), sizeof(Vtx), &vo);
   if (!v) return;
-  for (uint32_t i = 0; i < q->ntri; i++) put_tri(&q->tri[i], f, v + 3 * i);
+  for (uint32_t i = 0; i < q->ntri; i++) put_tri(&q->tri[i], &q->st[q->tri[i].st], f, v + 3 * i);
   pUnmapBuffer(GL_ARRAY_BUFFER);
   /* as texturas primeiro: uma cópia do próprio alvo troca o framebuffer */
   typedef struct { GLuint t[3], s[3], lut, fog, prog; } Bind;
@@ -802,6 +819,7 @@ static void flush(const RQueue *q) {
       if (!t->pix[0]) { kind[k] = 3; continue; }
       kind[k] = t->type == 3 ? 2 : 1;
       GLuint id = tex_surface(t, c, &copied);
+      if (!id && kind[k] == 1) kind[k] |= 4u | (H.S > 1 && hires_weighted(s, k) ? 8u : 0); /* a imagem de um alvo já está em alta resolução: a borda dela é detalhe, e não o desenho vizinho */
       bind[i].t[k] = id ? id : tex_native(t);
       bind[i].s[k] = sampler(t, id != 0);
     }
@@ -1062,8 +1080,8 @@ static bool build(void) {
   pGenBuffers(1, &H.v.buf); pGenBuffers(1, &H.u.buf);
   pBindBuffer(GL_ARRAY_BUFFER, H.v.buf); pBufferData(GL_ARRAY_BUFFER, RING_V, NULL, GL_STREAM_DRAW);
   pBindBuffer(GL_UNIFORM_BUFFER, H.u.buf); pBufferData(GL_UNIFORM_BUFFER, RING_U, NULL, GL_STREAM_DRAW);
-  static const struct { GLint n; size_t at; } A[7] = {{4, offsetof(Vtx, p)}, {1, offsetof(Vtx, z)}, {4, offsetof(Vtx, c)}, {4, offsetof(Vtx, t)}, {3, offsetof(Vtx, t) + 16}, {4, offsetof(Vtx, q)}, {3, offsetof(Vtx, v)}};
-  for (GLuint i = 0; i < 7; i++) { pEnableVertexAttribArray(i); pVertexAttribPointer(i, A[i].n, GL_FLOAT, GL_FALSE, sizeof(Vtx), (const void *)A[i].at); }
+  static const struct { GLint n; size_t at; } A[8] = {{4, offsetof(Vtx, p)}, {1, offsetof(Vtx, z)}, {4, offsetof(Vtx, c)}, {4, offsetof(Vtx, t)}, {3, offsetof(Vtx, t) + 16}, {4, offsetof(Vtx, q)}, {3, offsetof(Vtx, v)}, {4, offsetof(Vtx, r)}};
+  for (GLuint i = 0; i < 8; i++) { pEnableVertexAttribArray(i); pVertexAttribPointer(i, A[i].n, GL_FLOAT, GL_FALSE, sizeof(Vtx), (const void *)A[i].at); }
   pGenFramebuffers(1, &H.fbo); pGenFramebuffers(1, &H.fbo2);
   static const uint32_t ZERO = 0;
   H.dummy = image(1, 1, false, &ZERO);

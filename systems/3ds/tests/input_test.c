@@ -322,6 +322,76 @@ int main(void) {
     CHECK(!hires_behind(false, on_time) && !hires_behind(false, one), "cena nova: um atraso só não derruba a resolução");
   }
 
+  puts("== alta resolução: a borda das texturas nos desenhos 2D");
+  {
+    /* posição e coordenada (em texels) dos três vértices; a faixa que a leitura pode usar, ou `any` = 0 se não há limite */
+    enum { INF = 1000000 };
+    static const struct { float x[3], y[3], u[3], v[3]; int w, h, ws, wt; bool any; float r[4]; const char *msg; } T[] = {
+      {{72, 56, 72}, {136, 136, 264}, {128, 128, 0}, {16, 0, 16}, 32, 16, 3, 2, true, {56.5f, -INF, 71.5f, INF}, "o lado de cima do balão (Alpha Sapphire): só o eixo que se repete é limitado"},
+      {{56, 56, 72}, {136, 264, 264}, {128, 0, 0}, {0, 0, 16}, 32, 16, 3, 2, true, {56.5f, -INF, 71.5f, INF}, "a outra metade do retângulo tem a mesma faixa"},
+      {{72, 56, 72}, {264, 264, 280}, {16, 16, 0}, {16, 0, 16}, 16, 16, 0, 0, false, {0}, "o canto do balão: com a borda repetida nada é limitado"},
+      {{72, 56, 72}, {136, 136, 264}, {128, 128, 0}, {16, 0, 16}, 32, 16, 2, 1, true, {56.5f, 136.5f, 71.5f, 263.5f}, "imagem que se repete e cor de fora: os dois eixos"},
+      {{20, 10, 20}, {0, 0, 8}, {9, 9, 1}, {12, 2, 12}, 16, 16, 2, 2, false, {0}, "um pedaço de dentro da imagem (letra): sem limite"},
+      {{20, 10, 20}, {0, 0, 8}, {9, 9, 1}, {16, 6, 16}, 16, 16, 2, 2, true, {-INF, -INF, 19.5f, INF}, "só o lado que chega à borda da imagem"},
+      {{20.3f, 10.3f, 20.3f}, {0, 0, 8}, {9, 9, 1}, {16, 0, 16}, 16, 16, 2, 2, true, {10.5f, -INF, 19.8f, INF}, "fora do pixel inteiro: o que o aparelho lê continua valendo (à esquerda)"},
+      {{20.7f, 10.7f, 20.7f}, {0, 0, 8}, {9, 9, 1}, {16, 0, 16}, 16, 16, 2, 2, true, {11.2f, -INF, 20.5f, INF}, "fora do pixel inteiro: o mesmo à direita"},
+      {{72, 60, 76}, {136, 140, 264}, {128, 128, 0}, {16, 0, 16}, 32, 16, 2, 2, false, {0}, "um desenho girado não é um retângulo"},
+      {{72, 72, 72}, {136, 136, 264}, {128, 128, 0}, {16, 0, 16}, 32, 16, 2, 2, false, {0}, "um desenho sem área"},
+      {{72, 56, 72}, {136, 136, 264}, {128, 128, 0}, {16, 16, 16}, 32, 16, 0, 2, false, {0}, "uma cor só ao longo do lado: nada a limitar"},
+      {{20, 10, 20}, {0, 0, 8}, {9, 9, 1}, {16, 0, 10}, 16, 16, 2, 2, false, {0}, "imagem inclinada no retângulo: a borda dela não acompanha o lado"},
+    };
+    static RState s;
+    static uint32_t pix[4];
+    for (size_t i = 0; i < sizeof T / sizeof *T; i++) for (int turn = 0; turn < 3; turn++) for (int unit = 0; unit < 3; unit++) {
+      Tri t;
+      memset(&t, 0, sizeof t); memset(&s, 0, sizeof s);
+      int at = unit == 0 ? A_T0 : unit == 1 ? A_T1 : A_T2;
+      s.tex_used = (uint8_t)(1 << unit); s.coord2 = 2;
+      s.tex[unit] = (RTex){.pix = {pix}, .w = T[i].w, .h = T[i].h, .ws = T[i].ws, .wt = T[i].wt, .mag = true, .min = true};
+      float y[3];
+      for (int k = 0; k < 3; k++) { /* o ângulo reto em qualquer um dos três vértices */
+        int o = (k + turn) % 3;
+        float a[2] = {T[i].u[o] / (float)T[i].w, T[i].v[o] / (float)T[i].h};
+        t.fx[k] = T[i].x[o]; y[k] = T[i].y[o];
+        for (int c = 0; c < 2; c++) { if (!k) t.a0[at + c] = a[c]; else (k == 1 ? t.d1 : t.d2)[at + c] = a[c] - t.a0[at + c]; }
+      }
+      float r[4];
+      bool any = hires_edges(&t, &s, y, r), ok = any == T[i].any;
+      for (int k = 0; ok && any && k < 4; k++) ok = SDL_fabsf(r[k] - T[i].r[k]) < 1e-3f;
+      if (!ok) printf("  turno %d unidade %d: %d [%g %g %g %g]\n", turn, unit, any, r[0], r[1], r[2], r[3]);
+      if (!ok || (turn == 2 && unit == 2)) CHECK(ok, T[i].msg);
+      if (!any || !ok) continue;
+      bool clean = true;
+      t.persp = true; clean &= !hires_edges(&t, &s, y, r); t.persp = false; /* 3D */
+      s.tex[unit].mag = s.tex[unit].min = false; clean &= !hires_edges(&t, &s, y, r); s.tex[unit].mag = true; /* sem filtro não há mistura */
+      s.tex[unit].type = 1; clean &= !hires_edges(&t, &s, y, r); s.tex[unit].type = 0;
+      s.tex_used = 0; clean &= !hires_edges(&t, &s, y, r);
+      if (!clean || (turn == 2 && unit == 2 && !i)) CHECK(clean, "3D, textura sem filtro, de outro tipo ou que ninguém lê: sem limite");
+    }
+    /* a unidade 2 com a coordenada da 1 */
+    memset(&s, 0, sizeof s);
+    s.tex_used = 4; s.coord2 = 1; s.tex[2] = (RTex){.pix = {pix}, .w = 16, .h = 16, .ws = 2, .wt = 2, .mag = true};
+    Tri t = {.fx = {20, 10, 20}};
+    const float y[3] = {0, 0, 8};
+    t.a0[A_T1 + 1] = 1; t.d1[A_T1 + 1] = -1; t.d2[A_T1] = 0.4f;
+    float r[4];
+    CHECK(hires_edges(&t, &s, y, r) && r[0] == 10.5f && r[2] == 19.5f, "a unidade 2 pode usar a coordenada da unidade 1");
+
+    memset(&s, 0, sizeof s);
+    for (int i = 0; i < 6; i++) { s.tev_skip[i] = true; s.tev[i].as[0] = 3; }
+    s.tev_skip[1] = false; s.tev[1].as[0] = 15; s.tev[1].as[2] = 4;
+    s.blend = true; s.bf[0] = 6;
+    for (int i = 0; i < 3; i++) s.tex[i] = (RTex){.w = 32, .h = 32, .mag = true, .min = true};
+    CHECK(hires_weighted(&s, 1), "a cor pesa pela opacidade no desenho transparente (o fio cinza dos botões do Alpha Sapphire)");
+    CHECK(!hires_weighted(&s, 0) && !hires_weighted(&s, 2), "a opacidade de uma textura que o desenho não usa não pesa");
+    s.blend = false; CHECK(!hires_weighted(&s, 1), "desenho opaco: a cor da textura fica como está"); s.blend = true;
+    s.bf[0] = 1; CHECK(!hires_weighted(&s, 1), "mistura que não usa a opacidade: idem"); s.bf[0] = 6;
+    s.tex[1].lmax = 1; CHECK(!hires_weighted(&s, 1), "textura com vários níveis: idem"); s.tex[1].lmax = 0;
+    s.tex[1].type = 3; CHECK(!hires_weighted(&s, 1), "projeção: idem"); s.tex[1].type = 0;
+    s.tex[1].mag = false; CHECK(!hires_weighted(&s, 1), "sem filtro na ampliação: idem"); s.tex[1].mag = true;
+    s.tex[1].min = false; CHECK(!hires_weighted(&s, 1), "sem filtro na redução: idem");
+  }
+
   puts("== janela: sem aceleração de vídeo, sem som, --scale absurdo");
   CHECK(scale_arg("3") == 3 && scale_arg("0") == 0 && scale_arg("-3") == 0 && scale_arg("abc") == 0, "--scale: número normal passa; negativo e texto viram 0");
   CHECK(scale_arg("2000000000") == MAX_SCALE, "--scale: um número absurdo é limitado");

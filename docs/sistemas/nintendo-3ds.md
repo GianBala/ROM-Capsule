@@ -294,6 +294,11 @@ os alvos N vezes maiores.
   disso são 2, e depois a placa é esperada. O atraso que começou numa cena nova conserva os 20 até a imagem chegar, mesmo que os programas fiquem prontos antes. A regra fica em `hires.h`.
 - **Armadilha: espera zero não quer dizer placa folgada.** Num quadro que já passou da hora a janela não espera pela imagem, e a queda para 4x, que só olhava a espera, não vinha: a cena da escolha do Pokémon inicial ia
   inteira para a placa em 12x com o programa geral, e o jogo parava de 100 a 300 ms por ela. Por isso as repetições também contam.
+- **Traços nos desenhos 2D** (26/12/2026, relato do usuário no Alpha Sapphire): um fio escuro em cima do balão pontudo, que o aparelho não mostra. O jogo monta balões e botões em escala 1, e ali cada pixel lê no meio de
+  um texel; as leituras a mais da alta resolução caem entre dois, e o filtro mistura o que o jogo nunca esperou mostrar. São dois casos, com uma regra cada em `hires.h`:
+  a borda de uma imagem que se repete ou tem cor de fora (a ponta do balão recebia a sombra da outra ponta), em que a leitura para meio pixel antes (`hires_edges`); e a cor guardada nos texels transparentes,
+  quase sempre branca, que contornava de cinza as molduras escuras (os botões dos menus do X/Y, Omega Ruby/Alpha Sapphire e Sun/Moon), em que a cor passa a pesar pela opacidade (`hires_weighted`).
+  As duas valem só para desenhos 2D e texturas do jogo, e no centro dos pixels do aparelho não mudam nada: em 1x a imagem é a mesma de antes.
 - **O que não tem:** textura de cubo, sombra e procedural, e o alvo de sombra. Um desenho que os use fica com a imagem do aparelho. Nenhum dos 8 jogos os pediu nas cenas medidas.
 - **Prova:** em 1x a imagem da placa e a do motor têm de coincidir. Nos 8 jogos, no mundo, de 99,5% a 100% dos pixels diferem no máximo 2 níveis em 255; o resto são bordas de folhas recortadas por transparência. E a imagem
   do aparelho é idêntica, byte a byte, com o espelho ligado ou desligado.

@@ -114,6 +114,7 @@ Os defeitos de cada motor estão também nas páginas de [sistemas/](sistemas/);
 | DS | uma camada ligada no `DISPCNT` aparecia duas linhas cedo demais; o mosaico de OBJ não existia | ligar fundos e OBJ só vale duas linhas depois; mosaico de OBJ (vertical e horizontal) implementado |
 | DS | o som do canal PCM começava dois passos cedo e a saída direta do canal 1 pesava um oitavo | os canais PCM e ADPCM começam mudos por 2 e 10 passos; a saída direta pesa o mesmo da mistura |
 | GB | um opcode ilegal executava como NOP | trava o aparelho no mesmo endereço, como o hardware |
+| 3DS | em alta resolução, um fio escuro em cima do balão de fala e contornos cinza nos botões, que o aparelho não mostra | entre dois texels o filtro mistura a outra ponta da imagem que se repete e a cor escondida nos texels transparentes. A comparação em 1x não vê isso: procurar linhas finas que só a imagem ampliada tem |
 
 ## Relógio
 

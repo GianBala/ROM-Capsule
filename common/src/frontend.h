@@ -54,8 +54,10 @@ extern double g_speed_cli;
 bool parse_speed_arg(const char *a);
 
 /* --grupo I/N: esta é a janela I (de 1 a N; *i recebe de 0 a N-1) de um grupo de N janelas (2 a 4) lado a lado. false, já com a mensagem, se o texto não vale. */
+#if HAS_SCREENS
 bool parse_group_arg(const char *a, int *i, int *n);
 void group_place(SDL_Window *win, const Settings *cfg, int i, int n);
+#endif
 
 
 /* --clock AAAA-MM-DDTHH:MM: relógio do console só nesta sessão. */

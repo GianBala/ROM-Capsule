@@ -264,6 +264,7 @@ void pads_close(void) {
   for (int i = 0; i < MAX_PADS; i++) if (pads[i]) { SDL_GameControllerClose(pads[i]); pads[i] = NULL; }
 }
 
+#if HAS_SCREENS /* só os aparelhos de duas telas abrem em grupo */
 /* --grupo I/N: põe esta janela no lugar dela na grade do grupo, na tela onde está o mouse (quem acabou de clicar em Jogar), dentro da área útil (sem a barra de tarefas): todas do mesmo tamanho, em simetria,
  * inteiras, num tamanho intermediário (GROUP_WINDOW_PCT do maior que cabe, com folga em volta) e com a proporção exata do jogo (sem faixa preta: a imagem as preenche, mesmo que a escala das configurações seja a inteira). A conta é a de layout.c (group_cell e
  * group_window, testadas sem janela); aqui só se medem as bordas da janela e a tela. Vale a disposição das telas das configurações; o tamanho vem da grade, então --scale não conta. */
@@ -299,3 +300,4 @@ bool parse_group_arg(const char *a, int *i, int *n) {
   *i = gi - 1; *n = gn;
   return true;
 }
+#endif

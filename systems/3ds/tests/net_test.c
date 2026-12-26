@@ -367,6 +367,26 @@ static void test_uds(void) {
 }
 
 /* comandos ao acaso: nada pode travar nem sair da memória (vale sob o ASan) */
+static void test_uds_edges(void) { /* os limites da rede, e o pacote de uma rede que já acabou */
+  new_tag();
+  Con c[2] = {con_new("E0", true), con_new("E1", true)};
+  uint8_t net[0x108], nodes[0x280];
+  for (int i = 0; i < 2; i++) uds_start(&c[i]);
+  for (int r = 0; r < 3; r++) for (int i = 0; i < 2; i++) run(&c[i], 5);
+  CHECK(host(&c[0], 0, 1, "x", "senha") && host(&c[0], 17, 1, "x", "senha"), "rede de nenhum ou de 17 lugares não existe");
+  CHECK(!host(&c[0], 2, 1, "x", "senha"), "a de dois, sim");
+  uds_tick(c[1].n); scan(&c[1], COMM, 0xFF); run(&c[1], 400);
+  CHECK(parse(&c[1], 12, net, nodes), "o anúncio");
+  join(&c[1], net, 1, "senha"); uds_tick(c[0].n); uds_tick(c[1].n);
+  CHECK(status(&c[1]).status == 9 && status(&c[0]).total == 2, "entrou");
+  call(&c[0], 0x80000);
+  CHECK(!host(&c[0], 2, 1, "x", "senha") && bind(&c[0], 7, 5, 0xFFFF), "o anfitrião abre outra rede");
+  struct { uint32_t net; uint16_t src, dst; uint8_t channel, pad[3]; char d[8]; } old = {0xABCD, 2, 1, 5, {0}, "velho"}; /* já estava a caminho */
+  CHECK(air_send(n3ds_air(c[1].n), 0, 7, &old, sizeof old), "manda"); uds_tick(c[0].n);
+  CHECK(pull(&c[0], 7, 0x5DC, NULL) == 0, "o pacote da rede anterior não entra na nova");
+  for (int i = 0; i < 2; i++) con_free(&c[i]);
+}
+
 static uint32_t g_rnd = 12345;
 static uint32_t rnd(void) { g_rnd = g_rnd * 1103515245u + 12345u; return g_rnd >> 16; }
 static void test_fuzz(void) {
@@ -563,6 +583,29 @@ static void test_ir(void) {
   if (--gone->refs == 0) free(gone);
   con_free(&c[2]); ticks(c, 2);
   CHECK(m[peer][8] == 0 && !n3ds_net_peers(c[peer].n), "o outro fechou: a ligação cai");
+  /* quem já fez um pedido recusa os que chegam, e um adeus de outra ligação não derruba esta */
+  for (int i = 0; i < 2; i++) ircall(&c[i], s[i], 0x90000);
+  ticks(c, 2); ticks(c, 2);
+  {
+    Con x = con_new("I3", true); KObj *q = ir_ses(&x);
+    ir_begin(&x, q, 0x2000, RSIZE, SLOTS, ir_block(&x));
+    for (int r = 0; r < 3; r++) { ticks(c, 2); run(&x, 5); }
+    int hi = air_seat(n3ds_air(x.n)); /* o lugar que a terceira deixou: o maior */
+    CHECK(hi == 2, "no lugar vago: %d", hi);
+    for (int i = 0; i < 2; i++) ircall(&c[i], s[i], 0x702C0);
+    ircall(&x, q, 0x702C0); run(&x, 1);
+    run(&c[1], 1); run(&c[0], 1); run(&c[1], 1);
+    CHECK(m[1][8] == 1, "com um pedido na rua, não aceita outro");
+    for (int r = 0; r < 6; r++) { ticks(c, 2); run(&x, 5); }
+    int a = m[0][8] == 2 ? 0 : 1;
+    CHECK(m[a][8] == 2, "e no fim há um par");
+    uint32_t bye[2] = {0x12345678, 0}; int other = 0;
+    for (int k = 0; k < 3; k++) if (k != a && ((k == 2 ? x.mem + IRM : m[k])[8] == 2)) other = k;
+    air_send(n3ds_air(other == 2 ? x.n : c[other].n), a, 67, bye, sizeof bye); run(&c[a], 1);
+    CHECK(m[a][8] == 2, "o adeus de outra ligação");
+    if (--q->refs == 0) free(q);
+    con_free(&x); ticks(c, 2);
+  }
   /* lixo no serviço e no meio */
   static const uint32_t IDS[] = {2, 3, 5, 6, 7, 9, 0xA, 0xD, 0xD, 0xE, 0x15, 0x16, 0x18, 0x18, 0x19, 0x19, 0x1A, 0x1C, 7, 7};
   int links = 0;
@@ -667,6 +710,12 @@ static void test_cec(void) {
   CHECK(cec_get_(&c[2], s[2], 3, 0x200) == ~0u, "a terceira não tem caixa");
   cec_activate(&c[2], s[2]); pass(c, 3, 4000);
   CHECK(cec_get_(&c[2], s[2], 3, 0x200) == 0x90 && !memcmp(b2 + 0x40, id, 8), "ativada depois, recebe");
+  for (int r = 0; r < 2; r++) { /* o que chega tem de ser o que foi anunciado */
+    uint8_t f[0x90] = {0x60, 0x60, 0, 0, 0x90, 0, 0, 0, 0x70}; memset(f + 0x20, 9, 8);
+    uint32_t news[4] = {BOX, sizeof f, 0, 0}; memset(news + 2, r ? 9 : 8, 8);
+    air_send(n3ds_air(c[0].n), 2, 96, news, sizeof news); air_send(n3ds_air(c[0].n), 2, 97, f, sizeof f); run(&c[2], 5);
+    CHECK(cec_get_(&c[2], s[2], 3, 0x400) == (r ? 0x100u : 0x90u), "uma mensagem %s", r ? "com o número anunciado entra" : "com outro número não entra");
+  }
   /* a saída trocada: a anterior sai, a nova só vai à mesma pessoa depois de um tempo; a entrada tem limite */
   for (uint8_t r = 2; r < 7; r++) {
     c[0].cmd[1] = BOX; c[0].cmd[2] = 13; c[0].cmd[3] = 1; c[0].cmd[4] = 0; c[0].cmd[5] = 10; c[0].cmd[6] = 0;
@@ -735,6 +784,15 @@ static void test_frd(void) {
   CHECK(ircall(&c[0], s[0], 0x110080)[2] == 1, "a partir do segundo");
   c[0].cmd[1] = 0xFFFFFFFF; c[0].cmd[2] = 0xFFFFFFFF;
   CHECK(ircall(&c[0], s[0], 0x110080)[2] == 0, "a partir de depois do fim");
+  { /* rever a mesma pessoa não muda desde quando ela é amiga; e o mesmo jogo no mesmo perfil não é outra pessoa */
+    uint32_t e, k = 0, since = 777; int f = fsstore_open_file(c[0].n, "frd:", "list", 0, &e);
+    fsstore_write(c[0].n, f, 56, (const uint8_t *)&since, 4, &k); frd_free(c[0].n); pass(c, 3, 3000); since = 0;
+    f = fsstore_open_file(c[0].n, "frd:", "list", 0, &e); fsstore_read(c[0].n, f, 56, (uint8_t *)&since, 4, &k);
+    CHECK(frd_count(c[0].n) == 2 && since == 777, "a data da amizade: %u", (unsigned)since);
+    Con z = con_new("jogo/1", true); for (int i = 0; i < 200; i++) { run(&z, 20); for (int j = 0; j < 3; j++) run(&c[j], 20); }
+    CHECK(frd_count(z.n) == 2 && frd_count(c[0].n) == 2 && !frd_is_friend(z.n, z.n->ident.principal), "ninguém é amigo de si: %d", frd_count(z.n));
+    con_free(&z);
+  }
   /* perguntas sobre três chaves: uma amiga, uma desconhecida, outra amiga */
   frd_key(key, &c[1]); memset(key + 16, 7, 16); frd_key(key + 32, &c[2]);
   CHECK(!frd_ask(&c[0], s[0], 0x170042, 3)[1] && rd(out) == 3 && rd(out + 4) == 0 && rd(out + 8) == 3 && c[0].cmd[2] == (12 << 14 | 2), "atributos");
@@ -841,6 +899,7 @@ static void test_nap(void) { CHECK(!g_nap_bad, "a consulta sem dados solta o pro
 int main(void) {
   test_air();
   test_uds();
+  test_uds_edges();
   test_fuzz();
   test_nap();
   test_applet();

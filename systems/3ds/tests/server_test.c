@@ -654,6 +654,7 @@ static void test_letters(bool headers) {
   uint32_t pid[3], at = 2 + 12 + 8 + (headers ? 10 : 0);
   meet(c, 3);
   for (int i = 0; i < 3; i++) { CHECK(login(c[i], headers), "entra"); pid[i] = c[i]->n->ident.principal; show(c[i], "eu", 1); }
+  uint8_t odd[13] = {10, 0, 0, 0, 117 | 0x80, 1, 0, 0, 0, 6}; c[0]->len = 0; send_data(c[0], odd, sizeof odd, 100); CHECK(!collect(c[0], true), "um pedido com o tamanho errado fica sem resposta"); c[0]->len = 0;
   meet(c, 3);
   for (int m = 1; m <= 2; m++) {
     for (int i = 0; i < 3; i++) c[i]->pushes = 0;
@@ -740,13 +741,25 @@ static void test_rooms(bool headers) {
   e = find(c[1], 7, "5", 5, 2, 0); CHECK(e.id != a.id, "fechada, ninguém entra"); by_id(c[1], 50, 1, e.id);
   CHECK(by_id(c[1], 21, 11, a.id) == 0x800300DB, "nem pelo número: %08X", c[1]->err);
   CHECK(!by_id(c[0], 109, 2, a.id) && !by_id(c[1], 21, 11, a.id), "aberta de novo, entra");
+  CHECK(by_id(c[2], 21, 11, a.id) == 0x800300C8, "cheia, nem pelo número: %08X", c[2]->err);
   c[1]->pushes = 0; CHECK(!by_id(c[0], 21, 2, a.id), "o dono desfaz a sala"); meet(c, 4); CHECK(told(c[1], 109000, a.id, pid[0]), "e o outro é avisado");
   CHECK(by_id(c[1], 21, 41, a.id) == 0x80030073, "ela não existe mais");
   by_id(c[2], 50, 1, d.id); by_id(c[3], 50, 1, d.id);
+  a = find(c[0], 11, "", 1, 4, 0); find(c[1], 11, "", 1, 4, 0); by_id(c[0], 50, 1, a.id);
+  CHECK(by_id(c[1], 21, 41, a.id) == 0x80030073, "sem a marca, a sala acaba com o dono");
+  { /* a procura em que a sala pedida é o próprio critério */
+    Seen t[3];
+    for (int i = 0; i < 3; i++) { w = args(); room(c[i], &w, 12, i == 1 ? 6 : 5, 2, 0); wr_str(&w, ""); r = rmc(c[i], 109, 3, &w); t[i] = seen(c[i], &r); }
+    CHECK(t[0].id && t[1].id && t[1].id != t[0].id && t[2].id == t[0].id, "só entra na que é igual: %u %u %u", t[0].id, t[1].id, t[2].id);
+    for (int i = 0; i < 3; i++) by_id(c[i], 50, 1, t[i].id);
+  }
   /* sala de quatro que sobrevive ao dono, e a queda de uma janela */
   a = find(c[0], 9, "", 1, 4, 0x10 | 0x200);
   for (int i = 1; i < 4; i++) CHECK(find(c[i], 9, "", 1, 4, 0x210).id == a.id, "entra a %dª", i + 1);
   meet(c, 4); CHECK(told(c[1], 3001, a.id, pid[3]) && told(c[3], 3001, a.id, pid[0]), "todos sabem de todos");
+  for (int i = 0; i < 4; i++) c[i]->pushes = 0;
+  w = args(); put_letter(c[0], &w, a.id, 2, 50); rmc(c[0], 27, 1, &w); meet(c, 4);
+  CHECK(!c[0]->err && !c[0]->pushes && c[1]->pushes == 1 && c[3]->pushes == 1, "a mensagem para a sala vai aos outros, não a quem mandou");
   for (int i = 0; i < 4; i++) c[i]->pushes = 0;
   con_free(c[0]); c[0] = c[3];
   for (int t = 0; t < 10; t++) meet(c, 3);
@@ -825,6 +838,14 @@ static uint32_t rewrite(Con *c, uint64_t id, uint32_t flags, const char *text) {
   Rd r = rmc(c, 115, 39, &w);
   return c->err || rd32(&r) != 1 ? 0 : rd32(&r);
 }
+static uint32_t alter(Con *c, uint64_t id, const char *text) { /* ChangeMeta de um vídeo: troca a ficha */
+  Wr w = args(); uint32_t e = mark(c, &w);
+  wr64(&w, id); wr32(&w, 0x10); wr_str(&w, "");
+  for (int i = 0; i < 2; i++) { uint32_t q = mark(c, &w); wr8(&w, 3); wr32(&w, 0); done(&w, q); }
+  wr16(&w, 90); wr_qbuf(&w, text, (uint32_t)strlen(text)); wr32(&w, 0); wr64(&w, 0); wr32(&w, 0); wr16(&w, 0); wr8(&w, 0); wr32(&w, 7);
+  done(&w, e); rmc(c, 115, 38, &w);
+  return c->err;
+}
 static bool card_is(Con *c, uint64_t id, const char *text) {
   Wr w = args(); wr32(&w, 1); wr64(&w, id);
   Rd r = rmc(c, 115, 9, &w); uint32_t k;
@@ -891,6 +912,21 @@ static void test_gts(bool headers, const char *path) {
   CHECK(rewrite(d, id + 500, 0x50, "sumida") == 0x00690001 && card_is(d, id + 500, "sumida") && leave_one(d, 9, 1, 1, 0, "x").id == id + 501, "a que sumiu volta com o mesmo número, e os próximos vêm depois");
   CHECK(rewrite(d, id + 501, 0x50, "x") >> 31, "um Pokémon não é uma ficha");
   con_free(d);
+  if (headers) { /* uma estrutura que diz ser menor do que é */
+    d = con_new("g/8", false); snprintf(d->n->gts_path, sizeof d->n->gts_path, "%s", path); CHECK(login(d, headers), "entra");
+    w = args(); uint32_t e = mark(d, &w), in = mark(d, &w); wr64(&w, 1); wr64(&w, 2); done(&w, in); w.p[in - 4] = 8; wr8(&w, 0); done(&w, e);
+    rmc(d, 115, GTS(d, 47), &w); CHECK(d->err == 0x80010006, "estrutura menor do que o conteúdo: %08X", d->err);
+    con_free(d);
+  }
+  { /* de outro programa, ou com sobra no fim: também não */
+    static uint8_t all[1 << 20]; FILE *q = fopen(path, "rb"); size_t have = q ? fread(all, 1, sizeof all - 1, q) : 0; if (q) fclose(q);
+    for (int i = 0; i < 2 && have > 100; i++) {
+      all[0] ^= i ? 0 : 1; q = fopen(path, "wb"); if (q) { fwrite(all, 1, have + (size_t)i, q); fclose(q); } all[0] ^= i ? 0 : 1;
+      d = con_new("g/9", false); snprintf(d->n->gts_path, sizeof d->n->gts_path, "%s", path); CHECK(login(d, headers), "entra");
+      leave_one(d, 1, 1, 1, 0, "x"); CHECK(d->err, "%s: recusa", i ? "com um byte a mais" : "com outra marca"); con_free(d);
+    }
+    CHECK(have > 100 && (q = fopen(path, "wb")), "volta ao que era"); if (q) { fwrite(all, 1, have, q); fclose(q); }
+  }
   /* arquivo estragado: há Pokémon ali, então ele não é mexido */
   FILE *f = fopen(path, "rb+"); long size = 0; if (f) { fseek(f, 0, SEEK_END); size = ftell(f); fseek(f, 8, SEEK_SET); fputc(0xFF, f); fputc(0xFF, f); fclose(f); }
   CHECK(size > 1000, "o arquivo existe");
@@ -955,6 +991,9 @@ static void test_http(void) {
   b[at + 2] = 0; b[at + 3] = 7; b[at + 5] = 1; /* o registro do GTS: 392 bytes na 6ª geração, 400 na 7ª */
   for (int g = 0; g < 2; g++) for (int q = 0; q < 2; q++) { http_get(c, s, http_open(c, s, g ? "https://x/validator2/v1/validate" : V), b, at + 6 + (q ? 400 : 392), o, &st); CHECK(st == (g == q ? 200u : 400u), "o registro do GTS %d %d", g, q); }
   http_get(c, s, http_open(c, s, "https://x/validator/v1/validatex"), b, n, o, &st); CHECK(st == 404, "outra página");
+  h = http_open(c, s, V); uint32_t fit = 0;
+  for (; fit < 100; fit++) { c->cmd[1] = h; c->cmd[2] = 0x1000; c->cmd[3] = 0x1000 << 4 | 0xA; c->cmd[4] = MEM; if (call(c, s, 0x001A00C2)[1]) break; }
+  CHECK(fit == 32, "o corpo do pedido tem limite: %u KB", fit * 4); c->cmd[1] = h; call(c, s, 0x00030040);
   int k = 0; while (k < 50 && http_open(c, s, V)) k++; CHECK(k == 8, "oito pedidos ao mesmo tempo: %d", k);
   for (int it = 0; it < 40000; it++) {
     for (int j = 1; j < 68; j++) c->cmd[j] = rnd() % 3 == 0 ? MEM + rnd() % (MEMN + 64) : rnd() % 4 == 0 ? rnd() << 16 | rnd() : rnd() % 10;
@@ -1071,6 +1110,7 @@ static void test_videos(bool headers, const char *gts) {
   CHECK(!announce(c[0], VIDEO_BODY + 1, "", "R0", 11, 1, url), "grande demais");
   { Wr w = args(); wr16(&w, 10); wr8(&w, 1); rmc(c[1], 115, 32, &w); CHECK(!c[1]->err && !about(c[0], b, 0, ANY, 2).id && in_slot(c[0], pid[0], 10) == a2, "tirar do lugar, só do próprio"); }
   { Wr w = args(); wr16(&w, 12); wr64(&w, a2); wr8(&w, 0); rmc(c[1], 115, 31, &w); CHECK(c[1]->err, "nem mudar o do outro"); rmc(c[0], 115, 31, &w); CHECK(!c[0]->err && in_slot(c[0], pid[0], 12) == a2 && !in_slot(c[0], pid[0], 10), "muda de lugar"); }
+  CHECK(alter(c[1], a2, "de outro") == 0x80690003 && about(c[1], a2, 0, ANY, 6).meta == 5 && !alter(c[0], a2, "ficha nova") && about(c[1], a2, 0, ANY, 6).meta == 10, "só o dono muda a ficha: %08X", c[1]->err);
   CHECK(remove_video(c[1], a2) && !remove_video(c[0], a2) && !about(c[0], a2, 0, ANY, 2).id, "só o dono apaga");
   uint64_t last = 0; for (uint32_t i = 0; i < 12; i++) last = publish(c[0], s[0], d + i, 200, "R0", 10 + i);
   CHECK(last && !announce(c[0], 200, "", "R0", 30, 1, url), "cheio de publicados, recusa mais um");
@@ -1088,6 +1128,17 @@ static uint16_t crc_rev(const uint8_t *p, uint32_t n) { /* a da geração 7: a m
   uint32_t c = 0xFFFF; while (n--) for (int i = 0, b = *p++; i < 8; i++, b >>= 1) { uint32_t top = (c ^ (uint32_t)b) & 1; c >>= 1; if (top) c ^= 0xA001; } return (uint16_t)(c ^ 0xFFFF);
 }
 static FILE *g_rom;
+static FILE *scratch(void) { /* um arquivo que some ao fechar. O tmpfile do Windows grava na raiz da unidade, onde nem sempre se pode escrever */
+#ifdef _WIN32
+  static int k;
+  const char *t = getenv("TEMP");
+  char p[300];
+  snprintf(p, sizeof p, "%s/rc-rom-%p-%lld-%d", t && strlen(t) < 200 ? t : ".", (void *)&p, (long long)time(NULL), k++);
+  return fopen(p, "w+bD");
+#else
+  return tmpfile();
+#endif
+}
 static void put_rules(Con *c, const char *path, bool seven, bool good) { /* um cartucho de mentira, só com o arquivo de regras */
   enum { N = 30, H = 0x400 };
   static uint8_t a[H + N * 0x4A8];
@@ -1104,7 +1155,7 @@ static void put_rules(Con *c, const char *path, bool seven, bool good) { /* um c
   uint32_t size; RomfsSrc f = {path, a, all};
   uint8_t *img = romfs_build(&f, 1, &size);
   if (g_rom) fclose(g_rom);
-  g_rom = tmpfile();
+  g_rom = scratch();
   if (!img || !g_rom) { printf("sem arquivo temporário\n"); exit(2); }
   uint8_t pad[16] = {0}; fwrite(pad, 1, 16, g_rom); fwrite(img, 1, size, g_rom); fflush(g_rom);
   N3DS *n = c->n; free(n->romfs_dm); free(n->romfs_fm); n->romfs_dm = n->romfs_fm = NULL;
@@ -1135,6 +1186,7 @@ static void test_boss(void) {
     c->cmd[1] = 30000; c->cmd[2] = 3; c->cmd[3] = 4; c->cmd[4] = 4 << 4 | 0xC; c->cmd[5] = OUT; CHECK(!call(c, s, 0x002700C2)[1] && rd(o) == 4 * 0x25C, "o tamanho");
     c->cmd[1] = 30000; c->cmd[2] = 0x25C; c->cmd[3] = 0; c->cmd[4] = 0x2000; c->cmd[5] = 0x2000 << 4 | 0xC; c->cmd[6] = OUT; CHECK(!call(c, s, 0x00280102)[1] && c->cmd[2] == 3 * 0x25C && o[1] == 3 && o[2] == 1, "e a segunda em diante");
     c->cmd[1] = 30001; c->cmd[2] = 0; c->cmd[3] = 0; c->cmd[4] = 4; c->cmd[5] = 4 << 4 | 0xC; c->cmd[6] = OUT; CHECK(call(c, s, 0x00280102)[1], "outro número não existe");
+    c->cmd[1] = 30001; call(c, s, 0x00260040); CHECK(ids(c, s) == 1, "apagar outro número não mexe neste");
     c->cmd[1] = 30000; call(c, s, 0x00260040); CHECK(!ids(c, s), "apagado, some");
   }
   static const char *const PATH7[] = {"/a/1/3/7", "/a/1/4/1"};

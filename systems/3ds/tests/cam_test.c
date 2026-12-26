@@ -52,6 +52,12 @@ static void test_pictures(void) {
   CHECK(p && w == 2 && h == 2 && p[0] == 0xFF010203, "máscaras, de cima para baixo: %08X", p ? (unsigned)p[0] : 0);
   free(p);
   CHECK(!picture_decode((const uint8_t *)"texto qualquer", 14, &w, &h) && !picture_load("nao/existe.png", &w, &h), "o que não é imagem");
+  { /* um PNG de um ponto só, com os dados sem compressão: o tamanho vem duas vezes, e as duas têm de concordar */
+    uint8_t one[] = {0x89, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0, 0, 0, 0, 0,
+                     0, 0, 0, 13, 'I', 'D', 'A', 'T', 0x78, 1, 1, 2, 0, 0xFD, 0xFF, 0, 0x42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 'I', 'E', 'N', 'D', 0, 0, 0, 0};
+    p = picture_decode(one, sizeof one, &w, &h); CHECK(p && w == 1 && h == 1 && p[0] == 0xFF424242, "sem compressão"); free(p);
+    one[46] ^= 1; p = picture_decode(one, sizeof one, &w, &h); CHECK(!p, "os dois tamanhos não concordam"); free(p);
+  }
   uint8_t huge[sizeof PNG_RGB];
   memcpy(huge, PNG_RGB, sizeof huge); huge[17] = 255;
   CHECK(!picture_decode(huge, sizeof huge, &w, &h), "grande demais");
@@ -170,6 +176,13 @@ static void test_service(void) {
   const uint8_t *y = mem + (TO - MEM) + 2 * (60 * 160 + 60);
   CHECK(took(done) && abs(y[0] - 77) < 2 && abs(y[1] - 85) < 2 && y[3] == 255 && y[2] == y[0], "vermelho em YUV: %d %d %d", y[0], y[1], y[3]);
   CHECK(CALL(0x14, 1, 3)[1] == 0xE0E053ED && CALL(0x1F, 1, 8, 1)[1] == 0xE0E053ED && CALL(0x1E, 1, 700, 1, 0, 0, 1, 1, 1)[1] == 0xE0E053FD, "opções que não existem");
+  for (int i = 0; i < 200 * 100; i++) pic[i] = i / 200 < 50 ? 0xFF0000FF : 0xFFFF0000; /* vermelho em cima, azul embaixo */
+  n3ds_cam_picture(n, pic, 200, 100);
+  CALL(0x14, 1, 1); CALL(0x1F, 1, 7, 1); CALL(0x25, 1, 1, 1); CALL(0x0E, 1, 0);
+  for (int f = 0; f < 2; f++) {
+    CALL(0x1D, 1, f ? 2 : 0, 1); done = CALL(7, TO, 1, 400 * 240 * 2, 3840, 0, 0)[3]; ms(40);
+    CHECK(took(done) && px(200, 80, 400) == (f ? 0x001F : 0xF800) && px(200, 160, 400) == (f ? 0xF800 : 0x001F), "%s: %04X %04X", f ? "de cabeça para baixo" : "de pé", px(200, 80, 400), px(200, 160, 400));
+  }
   /* um cartão com o QR Code no canto, visto por um jogo que só usa o miolo do sensor (ORAS): o código aparece inteiro e no centro */
   static uint32_t card[400 * 240];
   draw_code(card, 400, 240, 295, 105, 162, 81, 0, 0xFF5080B0);

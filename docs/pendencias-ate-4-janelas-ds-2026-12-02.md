@@ -104,6 +104,7 @@ Ligue "Sem fio local" nas duas janelas e toque no ícone de internet do jogo (PS
 ### E. A aba Transferir do launcher
 
 - [ ] **Geração 6 para 7:** transfira um Pokémon e veja-o no PC do jogo de destino (golpes, item, Poké Ball, lugar de captura).
+- [ ] **A caixa de onde ele saiu:** abra também o jogo de origem, sobretudo um de 3DS. A vaga tem de estar vazia, sem um ovo no lugar.
 - [ ] **Mesma geração, ida e volta:** um Pokémon com item vai e volta igual.
 - [ ] **O mesmo jogo em dois perfis**, com o jogo de destino fechado.
 - [ ] **De um Game Boy, GBA ou DS para o 3DS:** um Pokémon de cada, visto dentro do jogo.

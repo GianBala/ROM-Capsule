@@ -830,6 +830,7 @@ static uint8_t *equipes(const PknSave *s) { return s->m + (s->group == PKN_G_USU
 static void poe_equipes(PknSave *s, int destino) {
   uint8_t *e = equipes(s); const PknMove *p = &BONS[1], *u = &BONS[NBONS - 1]; memset(e, 0xFF, EQP);
   if (destino) { e[0] = 0; e[1] = 5; e[4] = 9; e[5] = 4; return; } /* uma vaga em zeros, que é consertada, e uma vazia como o jogo a grava */
+  memset(pkn_save_slot(s, 4, 10), 0, 232); /* o que uma versão antiga deixou */
   e[0] = (uint8_t)p->to_slot; e[1] = (uint8_t)p->to_box; e[2] = 9; e[3] = 4; e[4] = (uint8_t)p->to_box; e[5] = (uint8_t)p->to_slot; /* um que vai, um que fica e a mesma dupla ao contrário */
   e[EQP - 2] = (uint8_t)u->to_slot; e[EQP - 1] = (uint8_t)u->to_box; e[EQP - 14] = (uint8_t)p->to_slot; e[EQP - 13] = (uint8_t)p->to_box; /* o último lugar, e o mesmo Pokémon noutra equipe */
 }
@@ -1101,6 +1102,10 @@ static void test_queda(int i, int j) { /* a queda em cada passo, de duas formas:
 /* estraga o que foi gravado, entre a gravação e a conferência */
 static int estraga_destino(void *u, int s) { (void)u; if (s == PKN_STEP_VERIFY_TO) { B b = le(P("3ds.sav")); b.d[b.n / 2] ^= 1; grava(P("3ds.sav"), &b); free(b.d); } return 0; }
 static int estraga_origem(void *u, int s) { (void)u; if (s == PKN_STEP_VERIFY_FROM) { B b = le(P("ds.sav")); b.d[0x500] ^= 1; grava(P("ds.sav"), &b); free(b.d); } return 0; }
+static int estraga_e_prende(void *u, int s) { /* e nem dá para desfazer: há uma pasta no lugar do arquivo temporário */
+  if (s == PKN_STEP_VERIFY_TO) { estraga_destino(u, s); CHECK(!pkn_mkdir_p(P("3ds.sav.tmp"))); }
+  return 0;
+}
 static void test_recusas(void) {
   PknSide a, b; PknTransferResult r; char l[1100];
   for (int k = 0; k < 2; k++) { /* perfil aberto, de um lado e do outro */
@@ -1123,6 +1128,14 @@ static void test_recusas(void) {
     B a1 = le(P("ds.sav")), b1 = le(P("3ds.sav")); CHECK(iguais(&a0, &a1) && iguais(&b0, &b1)); free(a0.d); free(b0.d); free(a1.d); free(b1.d);
     pkn_side_close(&a); pkn_side_close(&b); pkn_remove(r.backup_from); pkn_remove(r.backup_to);
   }
+  { /* o destino estragou e o desfazer também falha: a mensagem não pode dizer que nada mudou */
+    novos(1, 4); B a0 = le(P("ds.sav")), b0 = le(P("3ds.sav")); abre_par(&a, &b, 1, 4);
+    CHECK(pkn_transfer_commit(&a, &b, BONS, NBONS, &r, estraga_e_prende, NULL) == PKN_TR_DAMAGED); pkn_rmdir(P("3ds.sav.tmp"));
+    B a1 = le(P("ds.sav")), b1 = le(r.backup_to), b2 = le(P("3ds.sav")); CHECK(iguais(&a0, &a1) && iguais(&b0, &b1) && !iguais(&b0, &b2)); free(a0.d); free(b0.d); free(a1.d); free(b1.d); free(b2.d);
+    pkn_side_close(&a); pkn_side_close(&b); pkn_remove(r.backup_from); pkn_remove(r.backup_to);
+    for (int g = 0; g < 2; g++) { pkn_set_lang(g); CHECK(!strstr(pkn_transfer_text(PKN_TR_DAMAGED), g ? "Nothing" : "Nada")); }
+    pkn_set_lang(0);
+  }
   novos(0, 2); save_de(P("3ds.sav"), 2, 0); abre_par(&a, &b, 0, 2); CHECK(!pkn_save_has_dex(&b.save) && pkn_transfer_check(&a, &b, 0, 0) == PKN_WHY_NO_DEX); /* sem Pokédex */
   CHECK(pkn_transfer_commit(&a, &b, BONS, 1, &r, NULL, NULL) == PKN_TR_REFUSED && r.why == PKN_WHY_NO_DEX); pkn_side_close(&a); pkn_side_close(&b);
   novos(0, 2); x = le(P("ds.sav")); p16(x.d + 0x18402, 999); fecha5(x.d, 0); grava(P("ds.sav"), &x); free(x.d); /* mochila cheia: ninguém vai, e o item não some */
@@ -1134,7 +1147,7 @@ static void test_recusas(void) {
   x = le(P("ds.sav")); x.d[0x500] ^= 1; grava(P("ds.sav"), &x); /* a primeira cópia estragou: vale a segunda */
   CHECK(pkn_save_load(P("ds.sav"), PKN_G_BW, &s) == PKN_SV_OK && s.m == s.file + 0x24000); pkn_save_free(&s);
   x.d[0x24500] ^= 1; grava(P("ds.sav"), &x); free(x.d); CHECK(pkn_save_load(P("ds.sav"), PKN_G_BW, &s) == PKN_SV_DAMAGED);
-  for (int w = 0; w <= PKN_WHY_PICHU; w++) for (int g = 0; g < 2; g++) { pkn_set_lang(g); CHECK(w == 0 || *pkn_why_text((PknWhy)w)); CHECK(w > PKN_TR_DUPLICATED || *pkn_transfer_text((PknTransferStatus)w)); }
+  for (int w = 0; w <= PKN_WHY_PICHU; w++) for (int g = 0; g < 2; g++) { pkn_set_lang(g); CHECK(w == 0 || *pkn_why_text((PknWhy)w)); CHECK(w > PKN_TR_DAMAGED || *pkn_transfer_text((PknTransferStatus)w)); }
   pkn_set_lang(0);
 }
 

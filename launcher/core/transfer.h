@@ -73,7 +73,8 @@ typedef enum {
   PKN_TR_OPEN,         /* um dos perfis está aberto */
   PKN_TR_CHANGED,      /* um dos saves mudou desde que a tela o leu */
   PKN_TR_IO,           /* não deu para gravar: os dois saves ficaram como estavam */
-  PKN_TR_DUPLICATED    /* o destino foi gravado e a origem não, nem deu para desfazer: os Pokémon estão nos dois */
+  PKN_TR_DUPLICATED,   /* o destino foi gravado e a origem não, nem deu para desfazer: os Pokémon estão nos dois */
+  PKN_TR_DAMAGED       /* o destino não ficou como devia nem deu para desfazer: a origem está inteira, e o destino de antes está em backup_to */
 } PknTransferStatus;
 typedef struct { PknWhy why; int bad; char backup_from[1100], backup_to[1100]; } PknTransferResult;
 /* Os passos, na ordem; `step` é chamado ANTES de cada um. Só os testes o usam: != 0 simula a queda naquele ponto (a função para sem arrumar nada). */

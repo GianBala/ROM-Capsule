@@ -326,6 +326,7 @@ const char *pkn_transfer_text(PknTransferStatus s) {
     case PKN_TR_CHANGED: return PKN_T("Um dos saves mudou desde que esta tela o leu. Confira as caixas de novo. Nada foi alterado.", "One of the saves changed since this screen read it. Check the boxes again. Nothing was changed.");
     case PKN_TR_IO: return PKN_T("Não consegui gravar os saves. Nada foi alterado.", "Could not write the saves. Nothing was changed.");
     case PKN_TR_DUPLICATED: return PKN_T("Os Pokémon chegaram ao destino, mas não consegui tirá-los da origem: eles estão nos dois jogos.", "The Pokémon reached the destination, but I couldn't remove them from the source: they are in both games.");
+    case PKN_TR_DAMAGED: return PKN_T("O save de destino ficou danificado e não consegui desfazer. O jogo de origem está como estava. Use a cópia de segurança, na mesma pasta do save:", "The destination save was damaged and I couldn't undo it. The source game is as it was. Use the backup, in the same folder as the save:");
   }
   return "";
 }
@@ -400,7 +401,7 @@ PknTransferStatus pkn_transfer_commit(PknSide *from, PknSide *to, const PknMove 
   if (pkn_write_file_sync(b.path, b.save.file, b.save.file_n)) goto fim;
   PASSO(PKN_STEP_VERIFY_TO);
   if (!destino_certo(&b, mv, n, quer)) { /* não ficou como devia: volta o que estava; se nem isso der, a origem continua inteira e há a cópia */
-    pkn_write_file_sync(to->path, to->save.file, to->save.file_n);
+    if (pkn_write_file_sync(to->path, to->save.file, to->save.file_n) || !no_disco(to->path, to->save.file, to->save.file_n)) st = PKN_TR_DAMAGED;
     goto fim;
   }
   PASSO(PKN_STEP_WRITE_FROM);

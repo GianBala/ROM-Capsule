@@ -182,7 +182,8 @@ void Transfer::poll() {
     } else {
       error = pkn_transfer_text(result);
       if (result == PKN_TR_REFUSED && detail.why) error += std::string(" ") + pkn_why_text(detail.why);
-      if (result == PKN_TR_DUPLICATED || result == PKN_TR_CHANGED) { close(FROM); close(TO); }  // os dois saves mudaram: relê tudo do disco
+      if (result == PKN_TR_DAMAGED) { std::string p = detail.backup_to; error += " " + p.substr(p.find_last_of("/\\") + 1); }
+      if (result == PKN_TR_DUPLICATED || result == PKN_TR_CHANGED || result == PKN_TR_DAMAGED) { close(FROM); close(TO); }  // os dois saves mudaram: relê tudo do disco
       phase = Phase::Failed;
     }
     for (int k = 0; k < 2; k++) if (side[k].gi >= 0) {  // o save novo é o nosso: não conta como mudança de fora

@@ -2,10 +2,12 @@
  * comportamento.
  * Só um arquivo existe aqui: as regras da batalha livre do Battle Spot, sem as quais os jogos não procuram adversário. Elas são lidas do cartucho; para qualquer outro endereço o download
  * termina sem nada. A lista de presentes do Mystery Gift também é respondida, mas vazia: o texto vai para um arquivo que o jogo criou e entregou.
- * Na geração 6 são quatro (individual, dupla, tripla, rotação), já no formato exato do download.
- * Na 7 o download é um pacote de seis: individual, dupla e Battle Royal com os Pokémon especiais permitidos e as mesmas três com eles proibidos. No cartucho estão as da batalha
- * pontuada, iguais às da livre com os especiais proibidos (Sun e Moon têm as duas cópias, e só muda a categoria), e as do Battle Royal Dome, de onde sai a terceira; as permitidas são as
- * mesmas sem a lista de proibidos. Os tempos delas vêm zerados, e o jogo entende "sem limite": a contagem fica em 00:00 e ninguém perde a vez. */
+ * Na geração 6 são quatro (individual, dupla, tripla, rotação), já no formato exato do download, com a categoria e os tempos certos. O jogo guarda a regra
+ * no save: com uma já guardada, seguiu com ela mesmo depois de baixar outra.
+ * Na 7 o download é um pacote de seis: individual, dupla e Battle Royal com os Pokémon especiais permitidos e as mesmas três com eles proibidos. O cartucho não traz nenhuma da batalha
+ * livre: servem as da Battle Tree (individual e dupla) e a do Battle Royal Dome, que têm os mesmos limites de equipe, com a categoria trocada (sem isso o vídeo da batalha sai como "Battle
+ * Tree") e com os tempos da batalha entre amigos, porque os delas vêm zerados ("sem limite": a contagem fica em 00:00 e ninguém perde a vez). As permitidas são as mesmas sem a lista de
+ * proibidos. */
 #include <stdio.h>
 #include <string.h>
 
@@ -38,13 +40,12 @@ static uint32_t rd4(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] <
 static void wr4(uint8_t *p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> 8 * i); }
 
 /* Onde estão: um GARC de blocos iguais (todos múltiplos de quatro, sem folga entre eles). which: quais; kind: o byte que diz de que são as regras e o valor
- * dele em cada uma; style: o do estilo (0 individual, 1 dupla; na geração 6, 2 tripla e 3 rotação; na 7, 2 Battle Royal e 3 Multi). limits: os minutos da partida e os segundos para
- * escolher o golpe e para montar o time. As da batalha livre vêm com zero ali, e o jogo mostrava "00:00"; os valores do servidor oficial não estão no cartucho, então valem os da batalha
- * entre amigos (o bloco 0). */
+ * dele em cada uma; style: o do estilo (0 individual, 1 dupla; na geração 6, 2 tripla e 3 rotação; na 7, 2 Battle Royal e 3 Multi). A batalha livre
+ * do Battle Spot é a 3 na geração 6 e a 1 na 7. limits: onde ficam os minutos da partida e os segundos para escolher o golpe e para montar o time; 0 = já estão certos. */
 typedef struct { const char *path, *file; uint16_t size, sum, limits; uint8_t count, which[4], kind_at, kind[4], style_at, style[4]; uint16_t (*crc)(const uint8_t *, size_t); } Rules;
 static const Rules rules[] = {
-  {"/a/1/8/9", "/battle_match_free_regulation", 0x25C, 0x25A, 0x196, 4, {24, 25, 26, 27}, 1, {1, 1, 1, 1}, 2, {0, 1, 2, 3}, crc6}, /* X e Y */
-  {"/a/1/7/0", "/battle_match_free_regulation", 0x25C, 0x25A, 0x196, 4, {24, 25, 26, 27}, 1, {1, 1, 1, 1}, 2, {0, 1, 2, 3}, crc6}, /* Omega Ruby e Alpha Sapphire */
+  {"/a/1/8/9", "/battle_match_free_regulation", 0x25C, 0x25A, 0, 4, {15, 16, 17, 18}, 1, {3, 3, 3, 3}, 2, {0, 1, 2, 3}, crc6}, /* X e Y */
+  {"/a/1/7/0", "/battle_match_free_regulation", 0x25C, 0x25A, 0, 4, {15, 16, 17, 18}, 1, {3, 3, 3, 3}, 2, {0, 1, 2, 3}, crc6}, /* Omega Ruby e Alpha Sapphire */
   {"/a/1/3/7", "/free_regulation", 0x4A8, 0x4A4, 0x207, 3, {15, 16, 19}, 4, {6, 6, 8}, 5, {0, 1, 2}, crc7},                    /* Sun e Moon */
   {"/a/1/4/1", "/free_regulation", 0x4A8, 0x4A4, 0x207, 3, {15, 16, 19}, 4, {6, 6, 8}, 5, {0, 1, 2}, crc7},                    /* Ultra Sun e Ultra Moon */
 };
@@ -60,7 +61,7 @@ static uint32_t cart_rules(N3DS *n, const Rules *q, uint8_t *out) { /* lê e con
       const uint8_t *r = f + at;
       if (r[q->kind_at] != q->kind[got] || r[q->style_at] != q->style[got] || q->crc(r, q->sum) != (r[q->sum] | r[q->sum + 1] << 8)) break;
       uint8_t *o = memcpy(out + got * q->size, r, q->size);
-      for (uint32_t i = 0; i < 6; i += i ? 4 : 1) o[q->limits + i] = f[data + q->limits + i]; /* o 0, o 1 e o 5 */
+      for (uint32_t i = 0; q->limits && i < 6; i += i ? 4 : 1) o[q->limits + i] = f[data + q->limits + i]; /* o 0, o 1 e o 5 */
       uint16_t c = q->crc(o, q->sum);
       o[q->sum] = (uint8_t)c; o[q->sum + 1] = (uint8_t)(c >> 8);
     }
@@ -71,7 +72,7 @@ static uint32_t cart_rules(N3DS *n, const Rules *q, uint8_t *out) { /* lê e con
 
 /* O pacote da geração 7: versão 1, quantos arquivos, oito bytes sem uso e, para cada um, posição e tamanho. */
 static uint32_t pack(const Rules *q, uint8_t out[FILE_MAX]) {
-  enum { FREE = 5, BANNED = 0x7C, BANNED_LEN = 101 }; /* a categoria da batalha livre; a lista de proibidos, um bit por espécie */
+  enum { FREE = 1, BANNED = 0x7C, BANNED_LEN = 101 }; /* a categoria da batalha livre; a lista de proibidos, um bit por espécie */
   uint32_t half = (uint32_t)q->count * q->size;
   memcpy(out + PACK + half, out + PACK, half);
   memset(out, 0, PACK);

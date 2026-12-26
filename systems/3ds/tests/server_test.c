@@ -1083,14 +1083,24 @@ static void test_videos(bool headers, const char *gts) {
 
 /* ---------- SpotPass ---------- */
 static uint16_t crc(const uint8_t *p, uint32_t n) { uint32_t c = 0xFFFF; while (n--) { c ^= (uint32_t)*p++ << 8; for (int i = 0; i < 8; i++) c = (c << 1 ^ (c & 0x8000 ? 0x11021 : 0)) & 0x1FFFF; c &= 0xFFFF; } return (uint16_t)c; }
+static uint16_t crc_rev(const uint8_t *p, uint32_t n) { /* a da geração 7: a mesma conta com os bits ao contrário e o polinômio 0x8005 */
+  uint32_t c = 0xFFFF; while (n--) for (int i = 0, b = *p++; i < 8; i++, b >>= 1) { uint32_t top = (c ^ (uint32_t)b) & 1; c >>= 1; if (top) c ^= 0xA001; } return (uint16_t)(c ^ 0xFFFF);
+}
 static FILE *g_rom;
-static void put_rules(Con *c, const char *path, bool good) { /* um cartucho de mentira, só com o arquivo de regras */
-  enum { N = 30, R = 0x25C, H = 0x400 };
-  static uint8_t a[H + N * R];
+static void put_rules(Con *c, const char *path, bool seven, bool good) { /* um cartucho de mentira, só com o arquivo de regras */
+  enum { N = 30, H = 0x400 };
+  static uint8_t a[H + N * 0x4A8];
+  const uint32_t R = seven ? 0x4A8 : 0x25C, S = seven ? 0x4A4 : 0x25A, all = H + N * R;
   memset(a, 0, sizeof a); memcpy(a, "CRAG", 4); a[0x11] = H >> 8;
-  for (int i = 0; i < N; i++) { uint8_t *p = a + H + i * R; for (int j = 0; j < R; j++) p[j] = (uint8_t)(i * 7 + j); if (i >= 24 && i < 28) { p[1] = 1; p[2] = (uint8_t)(i - 24); } uint16_t v = crc(p, R - 2); p[R - 2] = (uint8_t)v; p[R - 1] = (uint8_t)(v >> 8); }
-  if (!good) a[H + 26 * R + 50] ^= 1;
-  uint32_t size; RomfsSrc f = {path, a, sizeof a};
+  for (uint32_t i = 0; i < N; i++) {
+    uint8_t *p = a + H + i * R;
+    for (uint32_t j = 0; j < R; j++) p[j] = (uint8_t)(i * 7 + j);
+    if (!seven && i >= 15 && i < 19) { p[1] = 3; p[2] = (uint8_t)(i - 15); }
+    if (seven && (i == 15 || i == 16 || i == 19)) { p[4] = i == 19 ? 8 : 6; p[5] = (uint8_t)(i == 19 ? 2 : i - 15); }
+    uint16_t v = seven ? crc_rev(p, S) : crc(p, S); p[S] = (uint8_t)v; p[S + 1] = (uint8_t)(v >> 8);
+  }
+  if (!good) a[H + 16 * R + 50] ^= 1;
+  uint32_t size; RomfsSrc f = {path, a, all};
   uint8_t *img = romfs_build(&f, 1, &size);
   if (g_rom) fclose(g_rom);
   g_rom = tmpfile();
@@ -1115,17 +1125,34 @@ static void test_boss(void) {
   const char *U = "https://npdl/p01/nsa/x/FGONLYT/battle_match_free_regulation";
   const uint8_t *o = c->mem + (OUT - MEM);
   CHECK(fetch(c, s, U) == 0 && !ids(c, s), "sem as regras no cartucho, não há arquivo");
-  put_rules(c, "/a/1/8/9", false); CHECK(fetch(c, s, U) == 0, "regra estragada não serve");
+  put_rules(c, "/a/1/8/9", false, false); CHECK(fetch(c, s, U) == 0, "regra estragada não serve");
   static const char *const PATH[] = {"/a/1/8/9", "/a/1/7/0"};
   for (int i = 0; i < 2; i++) {
-    put_rules(c, PATH[i], true);
+    put_rules(c, PATH[i], false, true);
     CHECK(fetch(c, s, "https://npdl/p01/nsa/x/FGONLYT/outra_coisa") == 0 && !ids(c, s), "outro endereço, nada");
     CHECK(fetch(c, s, U) == 6 && ids(c, s) == 1 && rd(o) == 30000, "baixa as regras");
     c->cmd[1] = 30000; c->cmd[2] = 3; c->cmd[3] = 4; c->cmd[4] = 4 << 4 | 0xC; c->cmd[5] = OUT; CHECK(!call(c, s, 0x002700C2)[1] && rd(o) == 4 * 0x25C, "o tamanho");
-    c->cmd[1] = 30000; c->cmd[2] = 0x25C; c->cmd[3] = 0; c->cmd[4] = 0x2000; c->cmd[5] = 0x2000 << 4 | 0xC; c->cmd[6] = OUT; CHECK(!call(c, s, 0x00280102)[1] && c->cmd[2] == 3 * 0x25C && o[1] == 1 && o[2] == 1, "e a segunda em diante");
-    CHECK(o[0x196] == 0x96 && o[0x197] == 0x97 && o[0x19B] == 0x9B && o[0x198] == (uint8_t)(25 * 7 + 0x198) && crc(o, 0x25A) == (o[0x25A] | o[0x25B] << 8), "com os tempos da batalha entre amigos e a conferência refeita");
+    c->cmd[1] = 30000; c->cmd[2] = 0x25C; c->cmd[3] = 0; c->cmd[4] = 0x2000; c->cmd[5] = 0x2000 << 4 | 0xC; c->cmd[6] = OUT; CHECK(!call(c, s, 0x00280102)[1] && c->cmd[2] == 3 * 0x25C && o[1] == 3 && o[2] == 1, "e a segunda em diante");
     c->cmd[1] = 30001; c->cmd[2] = 0; c->cmd[3] = 0; c->cmd[4] = 4; c->cmd[5] = 4 << 4 | 0xC; c->cmd[6] = OUT; CHECK(call(c, s, 0x00280102)[1], "outro número não existe");
     c->cmd[1] = 30000; call(c, s, 0x00260040); CHECK(!ids(c, s), "apagado, some");
+  }
+  static const char *const PATH7[] = {"/a/1/3/7", "/a/1/4/1"};
+  for (int i = 0; i < 2; i++) { /* na 7, um pacote com índice: as três com os especiais permitidos e as três com eles proibidos */
+    enum { R = 0x4A8, S = 0x4A4, AT = 0x207, BAN = 0x7C };
+    const char *V = "https://npdl/p01/nsa/x/FGONLYT/free_regulation";
+    static const uint8_t from[] = {15, 16, 19};
+    put_rules(c, PATH7[i], true, false); CHECK(fetch(c, s, V) == 0, "regra estragada não serve");
+    put_rules(c, PATH7[i], true, true); CHECK(fetch(c, s, V) == 6 && ids(c, s) == 1, "baixa o pacote");
+    c->cmd[1] = 30000; c->cmd[2] = 0; c->cmd[3] = 0; c->cmd[4] = 0x2000; c->cmd[5] = 0x2000 << 4 | 0xC; c->cmd[6] = OUT; CHECK(!call(c, s, 0x00280102)[1] && rd(o) == 1 && rd(o + 4) == 6, "a versão e quantas são");
+    for (uint32_t k = 0; k < 6; k++) {
+      uint32_t at = rd(o + 0x10 + 8 * k), b = from[k % 3] * 7u;
+      if (at > 0x2000 - R || rd(o + 0x14 + 8 * k) != R) { CHECK(false, "a posição da regra %u", k); continue; }
+      const uint8_t *q = o + at; bool open = true, shut = true;
+      for (uint32_t j = 0; j < 101; j++) { open &= !q[BAN + j]; shut &= q[BAN + j] == (uint8_t)(b + BAN + j); }
+      CHECK(q[4] == 1 && q[5] == k % 3 && (k < 3 ? open : shut) && q[BAN + 101] == (uint8_t)(b + BAN + 101), "categoria, estilo e proibidos da regra %u", k);
+      CHECK(q[AT] == (uint8_t)AT && q[AT + 1] == (uint8_t)(AT + 1) && q[AT + 5] == (uint8_t)(AT + 5) && q[AT + 2] == (uint8_t)(b + AT + 2) && crc_rev(q, S) == (q[S] | q[S + 1] << 8), "tempos e conferência da regra %u", k);
+    }
+    c->cmd[1] = 30000; call(c, s, 0x00260040);
   }
   { /* a lista de presentes: vai para o arquivo do jogo, com o tamanho e o SHA-1 certos, e sem nenhum presente */
     const char *L = "https://npfl/p01/filelist/x/FGONLYT";

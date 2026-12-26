@@ -589,5 +589,10 @@ Tudo medido nos jogos, sem janela, com saves de teste, em 25 e 26/12/2026 [M].
 | Digital Player ID e regras de competição | o jogo abre, espera pelo infravermelho e cancela; ninguém envia essas regras aqui |
 | X e Y falam com Omega Ruby e Alpha Sapphire pela internet? | as mensagens entre consoles têm formatos diferentes (abertas e cifradas), e o programa traduz uma para a outra |
 | Battle Spot junta X/Y com Omega Ruby/Alpha Sapphire? | não: cada dupla de jogos pede uma sala própria. O mesmo vale para Sun/Moon e Ultra Sun/Ultra Moon |
+| O BuzzNav recebe notícias sem StreetPass? | sim, pela internet do PSS: cada jogo guarda a sua no servidor e pede as dos outros pelo número. O servidor recusava esse pedido (método 48 do [Data Store da geração 6](https://nintendo-wiki.pretendo.network/docs/nex/protocols/datastore/pokemon-generation-6)); corrigido em 26/12/2026 e provado com a entrega do StreetPass desligada |
+| As partidas que tinham só começado chegam ao fim? | sim (26/12/2026). Omega Ruby × Alpha Sapphire: Battle Spot Triple e Rotation, até a desistência. Sun × Moon: Double, até a desistência, e Battle Royal com 4 janelas, até o fim natural. X × Omega Ruby: batalha de 2 pela internet, até o fim. O-Power e "Nice!" recebidos de uma janela na outra |
+| Funciona no Linux? | sim: Omega Ruby × Alpha Sapphire na internet (com as notícias) e uma Wonder Trade completa entre X e Y, sem janela, no WSL |
+
+**Sem como verificar aqui:** receber um Mystery Gift de verdade e comparar com o servidor oficial, que não existe mais; os tempos oficiais do Battle Spot da geração 7; e a Battle Agency num save que chegou lá jogando.
 
 **Não verificado:** batalha com quatro janelas da geração 7 abertas na placa de vídeo, em alta resolução; é o item de desempenho do roteiro manual.

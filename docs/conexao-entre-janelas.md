@@ -273,6 +273,7 @@ Todas as linhas foram jogadas com os jogos de verdade, sem janela, com saves de 
 | Quick Link | por toque (o botão direito prende o toque) | por toque |
 | O-Power, "Nice!", mensagens | local e internet | não existem |
 | StreetPass | Holo Caster, BuzzNav e Secret Bases | não existe |
+| Notícias do BuzzNav pela internet | Omega Ruby e Alpha Sapphire: com o StreetPass ativado e o PSS na internet, uma janela recebe as novidades da outra | não existe |
 | Friend Safari | um por amigo, em X e Y | não existe |
 | QR Code (por imagem) | Secret Base | QR Scanner da Pokédex |
 | Concurso em grupo | Contest Spectacular em Omega Ruby e Alpha Sapphire: o grupo se forma pelo infravermelho e o concurso corre pelo sem fio local | não existe |
@@ -300,6 +301,7 @@ Todas as linhas foram jogadas com os jogos de verdade, sem janela, com saves de 
   vídeo no dia seguinte.
 - **O tempo da batalha livre:** na geração 6 o cartucho traz as regras prontas (60 minutos de partida, 60 segundos por golpe e para montar o time). O da 7 não traz: valem os tempos da batalha entre amigos (60 minutos e 99
   segundos), porque os do servidor oficial não foram encontrados.
+- **BuzzNav pela internet:** quem entra no PSS primeiro ainda não vê ninguém; toque em "YES" quando o BuzzNav perguntar se há notícias novas. O jogo só oferece isso com o StreetPass ativado.
 - **StreetPass não entra dentro de uma Secret Base:** o jogo só processa o que chegou depois de sair dela.
 - **A câmera** aceita uma imagem arrastada para a janela, ou colada com Ctrl+V quando o jogo a liga. Se a imagem tem um QR Code, ele aparece enquadrado. Sem imagem, a câmera mostra um cinza liso, inclusive como
   fundo do concurso para quem pediu o "efeito especial" ao atendente do salão.

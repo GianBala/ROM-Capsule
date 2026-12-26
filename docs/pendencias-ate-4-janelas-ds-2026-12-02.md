@@ -72,7 +72,7 @@ Tudo abaixo já passou sem janela, com saves de teste. Falta o que só o olho e 
 - [ ] **Game Chat:** conecta e desliga sem erro. É mudo de propósito.
 - [ ] **Infravermelho:** escolha Infrared nas duas janelas ao mesmo tempo.
 - [ ] **Friend Safari** (X ou Y, em Kiloude City): há um safári com o nome do amigo.
-- [ ] **StreetPass:** ative-o nas duas janelas. X e Y mostram as novidades no Holo Caster; Omega Ruby e Alpha Sapphire, no BuzzNav. Fique **fora** de uma Secret Base.
+- [ ] **StreetPass:** ative-o nas duas janelas. X e Y mostram as novidades no Holo Caster; Omega Ruby e Alpha Sapphire, no BuzzNav (com o PSS na internet, as notícias também chegam por ele). Fique **fora** de uma Secret Base.
 - [ ] **Secret Bases:** a base de uma janela aparece no mapa da outra.
 - [ ] **Secret Base por QR Code:** salve o QR Code da base (ele vai para a pasta `<save>-photos`) e, na outra janela, arraste a imagem quando o jogo abrir a câmera.
 - [ ] **Battle Maison em dupla:** no salão, escolha a Multi Battle e jogar com outra pessoa, nas duas janelas ao mesmo tempo.

@@ -38,13 +38,15 @@ static uint32_t rd4(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] <
 static void wr4(uint8_t *p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> 8 * i); }
 
 /* Onde estão: um GARC de blocos iguais (todos múltiplos de quatro, sem folga entre eles). which: quais; kind: o byte que diz de que são as regras e o valor
- * dele em cada uma; style: o do estilo (0 individual, 1 dupla; na geração 6, 2 tripla e 3 rotação; na 7, 2 Battle Royal e 3 Multi). */
-typedef struct { const char *path, *file; uint16_t size, sum; uint8_t count, which[4], kind_at, kind[4], style_at, style[4]; uint16_t (*crc)(const uint8_t *, size_t); } Rules;
+ * dele em cada uma; style: o do estilo (0 individual, 1 dupla; na geração 6, 2 tripla e 3 rotação; na 7, 2 Battle Royal e 3 Multi). limits: os minutos da partida e os segundos para
+ * escolher o golpe e para montar o time. As da batalha livre vêm com zero ali, e o jogo mostrava "00:00"; os valores do servidor oficial não estão no cartucho, então valem os da batalha
+ * entre amigos (o bloco 0). */
+typedef struct { const char *path, *file; uint16_t size, sum, limits; uint8_t count, which[4], kind_at, kind[4], style_at, style[4]; uint16_t (*crc)(const uint8_t *, size_t); } Rules;
 static const Rules rules[] = {
-  {"/a/1/8/9", "/battle_match_free_regulation", 0x25C, 0x25A, 4, {24, 25, 26, 27}, 1, {1, 1, 1, 1}, 2, {0, 1, 2, 3}, crc6}, /* X e Y */
-  {"/a/1/7/0", "/battle_match_free_regulation", 0x25C, 0x25A, 4, {24, 25, 26, 27}, 1, {1, 1, 1, 1}, 2, {0, 1, 2, 3}, crc6}, /* Omega Ruby e Alpha Sapphire */
-  {"/a/1/3/7", "/free_regulation", 0x4A8, 0x4A4, 3, {15, 16, 19}, 4, {6, 6, 8}, 5, {0, 1, 2}, crc7},                    /* Sun e Moon */
-  {"/a/1/4/1", "/free_regulation", 0x4A8, 0x4A4, 3, {15, 16, 19}, 4, {6, 6, 8}, 5, {0, 1, 2}, crc7},                    /* Ultra Sun e Ultra Moon */
+  {"/a/1/8/9", "/battle_match_free_regulation", 0x25C, 0x25A, 0x196, 4, {24, 25, 26, 27}, 1, {1, 1, 1, 1}, 2, {0, 1, 2, 3}, crc6}, /* X e Y */
+  {"/a/1/7/0", "/battle_match_free_regulation", 0x25C, 0x25A, 0x196, 4, {24, 25, 26, 27}, 1, {1, 1, 1, 1}, 2, {0, 1, 2, 3}, crc6}, /* Omega Ruby e Alpha Sapphire */
+  {"/a/1/3/7", "/free_regulation", 0x4A8, 0x4A4, 0x207, 3, {15, 16, 19}, 4, {6, 6, 8}, 5, {0, 1, 2}, crc7},                    /* Sun e Moon */
+  {"/a/1/4/1", "/free_regulation", 0x4A8, 0x4A4, 0x207, 3, {15, 16, 19}, 4, {6, 6, 8}, 5, {0, 1, 2}, crc7},                    /* Ultra Sun e Ultra Moon */
 };
 static uint32_t cart_rules(N3DS *n, const Rules *q, uint8_t *out) { /* lê e confere as do cartucho; devolve quantas */
   RomfsEntry e;
@@ -57,7 +59,10 @@ static uint32_t cart_rules(N3DS *n, const Rules *q, uint8_t *out) { /* lê e con
       if (at + q->size > size) break;
       const uint8_t *r = f + at;
       if (r[q->kind_at] != q->kind[got] || r[q->style_at] != q->style[got] || q->crc(r, q->sum) != (r[q->sum] | r[q->sum + 1] << 8)) break;
-      memcpy(out + got * q->size, r, q->size);
+      uint8_t *o = memcpy(out + got * q->size, r, q->size);
+      for (uint32_t i = 0; i < 6; i += i ? 4 : 1) o[q->limits + i] = f[data + q->limits + i]; /* o 0, o 1 e o 5 */
+      uint16_t c = q->crc(o, q->sum);
+      o[q->sum] = (uint8_t)c; o[q->sum + 1] = (uint8_t)(c >> 8);
     }
   }
   free(f);

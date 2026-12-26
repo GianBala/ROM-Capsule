@@ -1123,6 +1123,7 @@ static void test_boss(void) {
     CHECK(fetch(c, s, U) == 6 && ids(c, s) == 1 && rd(o) == 30000, "baixa as regras");
     c->cmd[1] = 30000; c->cmd[2] = 3; c->cmd[3] = 4; c->cmd[4] = 4 << 4 | 0xC; c->cmd[5] = OUT; CHECK(!call(c, s, 0x002700C2)[1] && rd(o) == 4 * 0x25C, "o tamanho");
     c->cmd[1] = 30000; c->cmd[2] = 0x25C; c->cmd[3] = 0; c->cmd[4] = 0x2000; c->cmd[5] = 0x2000 << 4 | 0xC; c->cmd[6] = OUT; CHECK(!call(c, s, 0x00280102)[1] && c->cmd[2] == 3 * 0x25C && o[1] == 1 && o[2] == 1, "e a segunda em diante");
+    CHECK(o[0x196] == 0x96 && o[0x197] == 0x97 && o[0x19B] == 0x9B && o[0x198] == (uint8_t)(25 * 7 + 0x198) && crc(o, 0x25A) == (o[0x25A] | o[0x25B] << 8), "com os tempos da batalha entre amigos e a conferência refeita");
     c->cmd[1] = 30001; c->cmd[2] = 0; c->cmd[3] = 0; c->cmd[4] = 4; c->cmd[5] = 4 << 4 | 0xC; c->cmd[6] = OUT; CHECK(call(c, s, 0x00280102)[1], "outro número não existe");
     c->cmd[1] = 30000; call(c, s, 0x00260040); CHECK(!ids(c, s), "apagado, some");
   }

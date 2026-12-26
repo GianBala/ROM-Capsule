@@ -12,8 +12,8 @@
 #define ACT_NAME_OF(a, key, name, ...) name,
 #define ACT_SCAN_OF(a, key, name, scan, ...) scan,
 #define ACT_PAD_OF(a, key, name, scan, pad, ...) pad,
-static const char *const ACT_KEY[ACT_COUNT] = {BUTTONS(ACT_KEY_OF) "turbo"};
-static const char *const ACT_NAME[ACT_COUNT] = {BUTTONS(ACT_NAME_OF) "Turbo"};
+static const char *const ACT_KEY[PAD_ACT_COUNT] = {BUTTONS(ACT_KEY_OF) "turbo", "menu"};
+static const char *const ACT_NAME[PAD_ACT_COUNT] = {BUTTONS(ACT_NAME_OF) "Turbo", "Abrir menu"};
 static const double SPEEDS[] = {0.1, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2, 3, 4, 6, 8, 16, 0 /* máx */};
 enum { N_SPEEDS = sizeof SPEEDS / sizeof *SPEEDS };
 
@@ -22,7 +22,8 @@ const char *act_name(int act) { return ACT_NAME[act]; }
 /* Os nomes dos botões vêm em português do machine.h; em inglês só as direções mudam (as letras e Start/Select são iguais). */
 const char *act_label(int act, int lang) {
   static const char *const PAR[][2] = {{"Cima", "Up"}, {"Baixo", "Down"}, {"Esquerda", "Left"}, {"Direita", "Right"},
-                                       {"Anal\xc3\xb3gico cima", "Analog up"}, {"Anal\xc3\xb3gico baixo", "Analog down"}, {"Anal\xc3\xb3gico esquerda", "Analog left"}, {"Anal\xc3\xb3gico direita", "Analog right"}};
+                                       {"Anal\xc3\xb3gico cima", "Analog up"}, {"Anal\xc3\xb3gico baixo", "Analog down"}, {"Anal\xc3\xb3gico esquerda", "Analog left"}, {"Anal\xc3\xb3gico direita", "Analog right"},
+                                       {"Abrir menu", "Open menu"}};
   const char *pt = ACT_NAME[act];
   if (lang == LANG_PT) return pt;
   for (size_t i = 0; i < sizeof PAR / sizeof *PAR; i++) if (!strcmp(pt, PAR[i][0])) return PAR[i][1];
@@ -37,7 +38,7 @@ const int RESOLUTIONS[RESOLUTION_COUNT] = {0, 1, 2, 3, 4, 5, 6};
 
 void settings_defaults(Settings *s) {
   static const SDL_Scancode keys[ACT_COUNT] = {BUTTONS(ACT_SCAN_OF) SDL_SCANCODE_TAB};
-  static const int pads[ACT_COUNT] = {BUTTONS(ACT_PAD_OF) PAD_RTRIG};
+  static const int pads[PAD_ACT_COUNT] = {BUTTONS(ACT_PAD_OF) PAD_RTRIG, SDL_CONTROLLER_BUTTON_RIGHTSTICK}; /* R3: nenhum dos aparelhos usa o clique do analógico direito */
   memcpy(s->key, keys, sizeof keys);
   memcpy(s->pad, pads, sizeof pads);
   s->turbo_speed = 2;
@@ -163,7 +164,7 @@ bool settings_load(Settings *s, const char *path) {
     } else if (!strcmp(name, "turbo_mode")) {
       s->turbo_toggle = !strcmp(val, "toggle");
     } else if (!strncmp(name, "key.", 4) || !strncmp(name, "pad.", 4)) {
-      for (int a = 0; a < ACT_COUNT; a++) {
+      for (int a = 0; a < (name[0] == 'k' ? ACT_COUNT : PAD_ACT_COUNT); a++) {
         if (strcmp(name + 4, ACT_KEY[a])) continue;
         if (name[0] == 'k') { SDL_Scancode sc = SDL_GetScancodeFromName(val); if (sc != SDL_SCANCODE_UNKNOWN) s->key[a] = sc; }
         else { int c = pad_from_name(val); if (c != -2) s->pad[a] = c; }
@@ -173,6 +174,8 @@ bool settings_load(Settings *s, const char *path) {
   fclose(f);
   /* arquivo de antes do ajuste de escala: "filter=sharp" era escala inteira com pixels nítidos; "filter=smooth", preencher com filtro linear */
   if (!scale_seen && filter_seen) s->scale = s->filter == FILTER_SHARP ? SCALE_INTEGER : SCALE_FILL;
+  /* arquivo de antes do botão do menu, em que outra ação já usa o R3: a escolha do jogador vale e o menu fica sem botão */
+  for (int a = 0; a < ACT_COUNT; a++) if (s->pad[a] == s->pad[ACT_MENU]) s->pad[ACT_MENU] = PAD_NONE;
   /* um deslocamento que leva o relógio para fora de 2000-2099 volta para o relógio do PC */
   if (s->clock.set && !clock_cfg_ok(&s->clock, (int64_t)time(NULL))) s->clock = (ClockCfg){false, 0};
   return true;
@@ -209,7 +212,7 @@ bool settings_save(const Settings *s, const char *path) {
   fprintf(f, "turbo_audio=%s\nmenu_size=%s\n", TURBO_AUDIO_NAME[s->turbo_audio], MENU_SIZE_NAME[s->menu_size]);
   fprintf(f, "language=%s\n", s->lang == LANG_PT ? "pt" : "en");
   for (int a = 0; a < ACT_COUNT; a++) fprintf(f, "key.%s=%s\n", ACT_KEY[a], SDL_GetScancodeName(s->key[a]));
-  for (int a = 0; a < ACT_COUNT; a++) fprintf(f, "pad.%s=%s\n", ACT_KEY[a], pad_to_name(s->pad[a]));
+  for (int a = 0; a < PAD_ACT_COUNT; a++) fprintf(f, "pad.%s=%s\n", ACT_KEY[a], pad_to_name(s->pad[a]));
   bool ok = fclose(f) == 0;
   return ok && rename(tmp, path) == 0;
 }
@@ -224,7 +227,7 @@ bool bind_key(Settings *s, int act, SDL_Scancode sc) {
 
 bool bind_pad(Settings *s, int act, int code) {
   if (code < 0) return false;
-  for (int o = 0; o < ACT_COUNT; o++)
+  for (int o = 0; o < PAD_ACT_COUNT; o++)
     if (o != act && s->pad[o] == code) s->pad[o] = s->pad[act];
   s->pad[act] = code;
   return true;

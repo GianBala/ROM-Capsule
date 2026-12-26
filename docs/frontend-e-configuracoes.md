@@ -18,7 +18,7 @@ arquivo de configurações e a linha de comando. Vale para os 20 jogos; o que é
 | Desenho | o quadro fica centralizado e com a proporção exata, no tamanho que "Tamanho da imagem" dá: **preencher** (padrão: a maior escala, fracionária, que cabe, em janela redimensionada e em tela cheia), **inteira** (só múltiplos exatos, o comportamento de antes) ou **mista** (inteira quando aproveita pelo menos 90% do que preencher aproveitaria). O filtro ("Nítido", "Suave" ou "Nítido suave", o padrão) está em [Tela e imagem](#tela-e-imagem) |
 | Vsync | não há (a opção saiu em 7/12/2026): o ritmo é o do som, e fora de 1x a apresentação segue o tempo de um quadro do monitor (veja [Turbo](#turbo-câmera-lenta-e-som)) |
 | Tela cheia | F11 |
-| Menu | Esc |
+| Menu | Esc; no controle, R3 (o clique do analógico direito) |
 | Fechar | fechar a janela, ou "Sair do jogo" no menu; o save é gravado ao sair |
 | Reiniciar | "Reiniciar o jogo" no menu, sem fechar a janela (todos os aparelhos) |
 
@@ -47,7 +47,9 @@ aberto)
 - Teclado e controle somam o estado: soltar um não solta o outro.
 - Ao sair do menu, botões do controle que estavam apertados ficam ignorados até serem soltos, para o botão que confirmou o menu não virar
   ação do jogo.
-- O Select do controle é botão do jogo e não abre o menu; só o Esc abre.
+- **R3 (o clique do analógico direito) abre o menu**, e apertado de novo o fecha, de qualquer tela dele. Nenhum dos aparelhos usa esse botão, nem o analógico direito, então ele não atrapalha o jogo. Pode ser
+  trocado em "Remapear controle", na linha "Abrir menu" (um controle sem R3 pode usar o LT, por exemplo). Se for trocado por um dos botões que navegam no menu (direcional, A ou B), ele abre o menu e, lá dentro, navega.
+- O Select do controle é botão do jogo e não abre o menu.
 - **DS e 3DS: o mouse é a caneta.** O botão esquerdo do mouse, apertado dentro da tela de baixo, é um toque; enquanto estiver apertado, a caneta
   acompanha o mouse (presa à borda se ele sair da tela). O cursor vira uma cruz sobre a tela de toque. O toque vale **onde a tela de baixo estiver
   desenhada**: em qualquer disposição, com "Trocar as telas" e em tela cheia (conferido com cliques de verdade nas seis combinações de disposição e
@@ -61,7 +63,7 @@ aberto)
   o jogo também soltam os dois. No Feeling Check: clique direito no contorno da esquerda (o polegar esquerdo), depois, quando aparecer o contorno da direita, segure o
   esquerdo sobre ele até o Results. `--log-touch` mostra o ponto que o jogo recebe.
 
-## Menu (Esc)
+## Menu (Esc ou R3)
 
 O jogo pausa, a imagem escurece e o menu aparece por cima. Navegação: setas, Enter (ou Espaço) e Esc no teclado; D-pad (que **repete** se for
 segurado), analógico, A (o botão de baixo do controle) para confirmar e B para voltar. Esq/Dir ajustam valores. **Mouse:** passar sobre uma linha a
@@ -85,7 +87,7 @@ relata um defeito a acha sem procurar. Ela vem do arquivo `VERSION` da raiz, o m
 | Sem fio local (DS e 3DS) | o mesmo, para as janelas de DS e de 3DS da mesma geração; no 3DS vale também para o infravermelho, o StreetPass e o modo "Internet" dos jogos |
 | Cartucho de GBA (DS) | escolhe o cartucho de GBA do slot 2 (Pal Park): esquerda e direita (ou Enter) passam por "Nenhum" e pelos `.gba` da pasta (a `slot2_dir` do arquivo de configurações ou, sem ela, a pasta `GameBoyAdvance` ao lado da pasta da ROM do DS); **cada passo grava a escolha em `slot2` e reinicia o jogo**, porque o jogo só vê o cartucho quando liga; o save do cartucho é `slot2-<nome do .gba>.sav` na pasta do save do DS (com a trava e a cópia `.bak` de `--slot2-save`); sem nenhum `.gba` na pasta (e sem cartucho ligado), só avisa. **O cartucho que o launcher (ou a linha de comando) pôs no aparelho** com `--slot2` também aparece na lista, já marcado (com o nome do arquivo, por exemplo `PokemonFireRed`), e continua oferecido depois de trocar por outro: voltar a ele traz de volta a faixa da ROM dentro do executável e o save de verdade do jogo de GBA. Ele não é gravado em `slot2` (vale só nesta sessão). Antes de 1/12/2026 a lista só tinha os `.gba` da pasta: com o launcher, o menu dizia "nenhum cartucho na pasta" e mostrava "Nenhum" mesmo com o cartucho ligado |
 | Enviar pelo Poké Transfer (DS) | liga ou desliga, **só nesta sessão**, o modo em que esta janela envia Pokémon a um jogo de geração 5 pelo Poké Transfer (`--receber-download`: o nome vem do Download Play, em que esta janela é quem recebe o programa; para o jogador ela envia os Pokémon): reinicia o jogo, que não roda: o cliente do Download Play baixa o programa filho do jogo de geração 5 e roda o programa baixado com o cartão do jogo desta janela; precisa do "Sem fio local" ligado (senão o menu avisa e não liga); procura o distribuidor no ponto de encontro da geração 5 e tem endereço próprio, então pode estar no mesmo perfil dele; desligar reinicia o jogo de novo |
-| Remapear teclado / controle | uma ação por linha; Enter captura a próxima tecla ou botão |
+| Remapear teclado / controle | uma ação por linha; Enter captura a próxima tecla ou botão; a do controle tem no fim "Abrir menu" |
 | Restaurar padrões | volta tudo (inclusive o relógio) ao padrão, **menos o idioma** (o menu não vira outra língua no meio do aviso) |
 | Reiniciar o jogo | liga o jogo de novo sem fechar a janela, como desligar e ligar o aparelho com o mesmo cartucho e o mesmo save: grava o save que já estava no disco, solta a conexão com outra janela, libera o motor, carrega tudo de novo e refaz o relógio e a conexão do menu. **O que não foi salvo dentro do jogo se perde**, como no aparelho (a frase do rodapé avisa). Fica logo acima de "Sair do jogo" |
 | Sair do jogo | fecha |
@@ -104,6 +106,7 @@ O menu abre em **inglês**; o item "Language" passa para português (e "Idioma" 
 | Cartucho de GBA | GBA cartridge |
 | Enviar pelo Poké Transfer | Send via Poké Transfer |
 | Remapear teclado / controle | Remap keyboard / controller |
+| Abrir menu (em Remapear controle) | Open menu |
 | Restaurar padrões | Restore defaults |
 | Reiniciar o jogo | Restart the game |
 | Sair do jogo | Quit the game |
@@ -128,7 +131,7 @@ O menu abre em **inglês**; o item "Language" passa para português (e "Idioma" 
 | Suavizar bordas (DS e 3DS) | Sim (padrão) ou Não: desenha com o dobro da resolução nos dois sentidos e reduz pela média, o que tira o serrilhado. "Original (1x)" com "Não" é a imagem do aparelho, sem nenhum custo. No 3DS, sem OpenGL 3.3, os dois itens mostram "Indisponível" e o jogo usa a imagem do aparelho; o DS não precisa de placa de vídeo |
 | Tamanho do menu | Pequeno, Normal (acompanha a janela) ou Grande (um degrau acima do normal; se a altura não bastar, a lista rola) |
 
-**Remapear.** Cada botão do aparelho e o turbo são ações. Captura a próxima tecla, botão ou gatilho; se a entrada já era de outra ação,
+**Remapear.** Cada botão do aparelho e o turbo são ações; no controle, também "Abrir menu" (no teclado o menu é sempre o Esc). Captura a próxima tecla, botão ou gatilho; se a entrada já era de outra ação,
 as duas trocam; Esc e F11 são reservados; Esc cancela a captura; sem controle conectado, avisa e não captura (o analógico esquerdo
 continua direcional).
 
@@ -240,7 +243,8 @@ com o nome da pasta de dados.
 | `pad.<ação>` | nome SDL do botão, `lefttrigger`, `righttrigger` ou `none` | todos |
 
 As ações são as chaves da tabela `BUTTONS` do sistema (`up`, `down`, `left`, `right`, `a`, `b`, `start`, `select`; `l`, `r` no GBA e no DS;
-`x`, `y` no DS) mais `turbo`.
+`x`, `y` no DS) mais `turbo`; só no controle, `menu` (`pad.menu`, padrão `rightstick`). Num arquivo de antes dessa ação em que outra já usa o R3, a escolha do jogador fica e o menu abre
+sem botão no controle ("(nenhum)"), até ele escolher um.
 
 **Arquivo de antes dos ajustes de escala.** Um arquivo com `filter=sharp` e sem `scale` vira escala **inteira** (era o que "nítido" fazia) e com
 `filter=smooth` e sem `scale`, **preencher**; uma linha `scale` vale sempre mais que essa conversão.

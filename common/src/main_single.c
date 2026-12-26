@@ -248,8 +248,8 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
           blocked = pad_poll(&cfg, &dummy);
           pace_reset(&pace);
         }
-      } else if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
-        if (!menu_ok) { running = false; continue; }
+      } else if ((e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE) || pad_opens_menu(&cfg, &e)) {
+        if (!menu_ok) { if (e.type == SDL_KEYDOWN) running = false; continue; } /* sem menu, o Esc fecha o jogo; o botão do controle não faz nada */
         in_menu = true;
         menu_open(&menu);
         link_set_paused(lk, true, m_ticks(g));

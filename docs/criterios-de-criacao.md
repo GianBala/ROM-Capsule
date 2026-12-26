@@ -126,7 +126,7 @@ Cada recurso nasceu de um pedido e foi aceito pelos critérios abaixo. Quando um
 
 | Recurso | Critérios de criação |
 | --- | --- |
-| Menu (Esc) | pausa o jogo; navegável por teclado e controle; o Select do controle **não** abre o menu (é botão do jogo); testável com eventos simulados; cabe em 320x288 |
+| Menu (Esc; no controle, R3, remapeável) | pausa o jogo; navegável por teclado e controle; o Select do controle **não** abre o menu (é botão do jogo); testável com eventos simulados; cabe em 320x288 |
 | Remapeamento | todas as ações remapeáveis; trocar duas ações quando a entrada já era de outra; Esc e F11 reservados; arquivo tolerante; o analógico esquerdo é sempre direcional |
 | Turbo, câmera lenta, volume | o som acompanha a velocidade (reamostragem); "Máx" sem som; curva de volume quadrática; abaixo de 1x é câmera lenta; o áudio é o relógio |
 | Perfis e trava do save | cada perfil tem o seu save; abrir o mesmo save duas vezes é recusado com aviso, sem corromper; o AppImage oferece "Abrir perfil 2" |

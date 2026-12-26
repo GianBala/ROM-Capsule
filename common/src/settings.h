@@ -15,9 +15,10 @@
 #endif
 #define SLOT2_PATH_MAX 400 /* tamanho dos caminhos guardados nas configurações (com o fim do texto) */
 
-/* Ações remapeáveis: os botões do aparelho (BUTTONS, em machine.h) + o turbo. Esc (menu) e F11 (tela cheia) são fixos. */
+/* Ações remapeáveis: os botões do aparelho (BUTTONS, em machine.h) + o turbo. Esc (menu) e F11 (tela cheia) são fixos.
+ * ACT_MENU (abrir e fechar o menu) só existe no controle: o teclado tem o Esc. */
 #define ACT_ENUM(a, ...) ACT_##a,
-enum { BUTTONS(ACT_ENUM) ACT_TURBO, ACT_COUNT };
+enum { BUTTONS(ACT_ENUM) ACT_TURBO, ACT_COUNT, ACT_MENU = ACT_COUNT, PAD_ACT_COUNT };
 #if HAS_SCREENS
 enum { LAYOUT_VERTICAL, LAYOUT_HORIZONTAL, LAYOUT_LARGE, LAYOUT_COUNT }; /* LAYOUT_LARGE: uma tela grande e a outra pela metade ao lado */
 #endif
@@ -41,7 +42,7 @@ enum { STICK_DEAD = 16000 }; /* zona do analógico/gatilho, de 32767 */
 
 typedef struct {
   SDL_Scancode key[ACT_COUNT];
-  int pad[ACT_COUNT];
+  int pad[PAD_ACT_COUNT];
   double turbo_speed; /* multiplicador do turbo (pode ser < 1 para câmera lenta); 0 = o mais rápido possível, sem som */
   bool turbo_toggle;  /* false: o turbo vale enquanto o botão está apertado; true: cada clique alterna */
   int volume;         /* volume do jogo, de 0 a 100 */

@@ -92,7 +92,7 @@ another window is refused with a message that explains how to use another profil
 | Nintendo DS | Diamond, Pearl, Platinum, HeartGold, SoulSilver, Black, White, Black 2, White 2 | `systems/nds` | playable |
 | Nintendo 3DS | X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun, Ultra Moon | `systems/3ds` | playable, and the newest engine: each game was taken from the opening to the overworld, saved and continued, but no story was played to the end ([what was checked, game by game](docs/jogos.md#painel-de-status-do-3ds-23122026), in Portuguese) |
 
-Every playable game has: keyboard and controller with remapping, an in-game menu (Esc), turbo and slow motion, volume, four
+Every playable game has: keyboard and controller with remapping, an in-game menu (Esc, or R3 on the controller), turbo and slow motion, volume, four
 profiles per game with a save lock, a configurable clock (in the games that have one) and a windowless mode for testing. Game Boy,
 Game Boy Color and Game Boy Advance games also have a link cable between two windows (Pokémon trading); the DS has both screens, the
 mouse as the stylus, and the local Wi-Fi and infrared described above.

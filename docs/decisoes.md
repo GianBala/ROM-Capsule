@@ -12,7 +12,7 @@ Cada decisão importante, com a alternativa descartada e o motivo. A mais recent
 | Embutir só a `libSDL2` | embutir também X11, áudio e libc | AppImage pequeno; o SDL carrega os drivers do sistema |
 | O AppImage se integra sozinho ao desktop a cada execução | exigir um instalador ou o AppImageLauncher | ícone certo na barra e na pasta sem passo extra; o custo é escrever em `~/.local/share` (reversível: PKG-09) |
 | Configurações e saves em `~/.local/share/<DIR>/` | `~/.config` | uma pasta só para saves e configurações, a que o `SDL_GetPrefPath` já entrega |
-| Só o Esc abre o menu | abrir também com o Select do controle | o Select é botão do jogo (pedido do usuário) |
+| O menu abre com o Esc e, no controle, com o R3 (26/12/2026, pedido do usuário) | o Select; o LT; o L3; Start + Select; o botão Guide | o Select é botão do jogo; o LT e o L3 são fáceis de apertar sem querer; Start e Select juntos chegam ao jogo antes do menu e fazem parte do reinício de vários jogos; o Guide costuma ser do Windows ou da Steam. O clique do analógico direito não é usado por nenhum dos aparelhos, e dá para trocar em "Remapear controle" |
 | Som acompanha a velocidade (o tom muda) | esticar o tempo preservando o tom | simples, exato e previsível; esticar sem mudar o tom exigiria um algoritmo bem mais complexo |
 | Turbo padrão 4x e "Máx" sem som | Máx como padrão | Máx não tem velocidade definida, então não há tom que faça sentido |
 | Volume com curva quadrática, em passos de 10 | curva linear | 50% soa como "metade" e não como "quase tudo" |

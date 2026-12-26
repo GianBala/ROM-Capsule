@@ -889,8 +889,8 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
           blocked = pad_poll(&cfg, &dummy);
           pace_reset(&pace);
         }
-      } else if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
-        if (!menu_ok) { running = false; continue; }
+      } else if ((e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE) || pad_opens_menu(&cfg, &e)) {
+        if (!menu_ok) { if (e.type == SDL_KEYDOWN) running = false; continue; } /* sem menu, o Esc fecha o jogo; o botão do controle não faz nada */
         in_menu = true;
         menu_open(&menu);
         slot2_refresh(&menu, &cfg, rom);
@@ -1094,7 +1094,7 @@ static void usage(void) {
           "--grupo I/N: esta e a janela I (1 a N) de um grupo de N janelas (2 a 4) lado a lado: cada uma toma o seu lugar numa grade simetrica da tela, inteira e com a proporcao do jogo (o launcher passa; --scale nao conta).\n"
           "--link / --no-link: liga ou desliga a conexao com outro jogo da mesma geracao (padrao: desligada; ainda sem item no menu); --link-sock CAMINHO: outro ponto de encontro.\n"
           "--speed N|max: roda sempre na velocidade N (0.05 a 1000) ou o mais rapido possivel, so nesta sessao (para medir o turbo).\n"
-          "Esc abre o menu (disposicao das telas, remapear teclas/botoes, turbo, volume). F11 = tela cheia.\n"
+          "Esc (ou R3 no controle) abre o menu (disposicao das telas, remapear teclas/botoes, turbo, volume). F11 = tela cheia.\n"
           "A tela de baixo e a tela de toque: clique e arraste com o botao esquerdo do mouse.\n"
           "padrao: setas, Z=A, X=B, S=X, A=Y, Q=L, W=R, Enter=Start, Backspace=Select, Tab=turbo; controle: d-pad/analogico,\n"
           "        botao da direita=A, de baixo=B, de cima=X, da esquerda=Y, LB/RB=L/R, Start, Back=Select, gatilho direito=turbo\n");

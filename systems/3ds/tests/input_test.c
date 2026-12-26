@@ -36,6 +36,15 @@ static Settings S;
 static uint16_t poll(bool *t) { SDL_JoystickUpdate(); return pad_poll(&S, t); }
 static void btn(SDL_GameControllerButton b, int v) { SDL_JoystickSetVirtualButton(js, b, v); }
 static void axis(SDL_GameControllerAxis a, int v) { SDL_JoystickSetVirtualAxis(js, a, v); }
+static Uint32 fecha_jogo(Uint32 ms, void *u) { (void)u; SDL_Event q; memset(&q, 0, sizeof q); q.type = SDL_QUIT; SDL_PushEvent(&q); return ms; }
+/* quantas vezes os eventos que o SDL manda pelo controle virtual abririam o menu (é o que o laço do jogo pergunta) */
+static int menu_opens(void) {
+  int n = 0;
+  SDL_Event e;
+  SDL_JoystickUpdate(); SDL_PumpEvents();
+  while (SDL_PollEvent(&e)) n += pad_opens_menu(&S, &e);
+  return n;
+}
 
 static char CFG[64]; /* um arquivo por processo: projetos testados ao mesmo tempo não pisam no arquivo um do outro */
 
@@ -128,6 +137,21 @@ int main(void) {
     CHECK(button_by_name("zl") == 0, "o 3DS antigo não tem ZL");
     CHECK(ACT_MASK[ACT_A] == KEY_A && ACT_MASK[ACT_TURBO] == 0, "máscara de cada ação");
   }
+  puts("== o R3 abre o menu e não chega ao jogo");
+  menu_opens(); /* esvazia a fila */
+  btn(SDL_CONTROLLER_BUTTON_RIGHTSTICK, 1); CHECK(poll(&t) == 0 && !t && menu_opens() == 1, "R3: abre o menu uma vez e não aperta nada no aparelho");
+  CHECK(menu_opens() == 0, "...segurar não abre de novo");
+  btn(SDL_CONTROLLER_BUTTON_RIGHTSTICK, 0); CHECK(menu_opens() == 0, "...nem soltar");
+  for (int b = 0; b < SDL_CONTROLLER_BUTTON_MISC1; b++) { if (b != SDL_CONTROLLER_BUTTON_RIGHTSTICK) btn((SDL_GameControllerButton)b, 1); }
+  CHECK(menu_opens() == 0, "nenhum outro botão abre o menu, nem todos juntos");
+  for (int b = 0; b < SDL_CONTROLLER_BUTTON_MISC1; b++) btn((SDL_GameControllerButton)b, 0);
+  bind_pad(&S, ACT_MENU, PAD_LTRIG);
+  int abriu = 0;
+  for (int v = -32768; v < 32767; v += 4096) { axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, v); abriu += menu_opens(); }
+  CHECK(abriu == 1 && poll(&t) == 0 && !t, "no gatilho esquerdo: apertar devagar abre uma vez só");
+  axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, -32768); menu_opens();
+  settings_defaults(&S);
+
   puts("== remapeamento vale no controle de verdade");
   settings_defaults(&S);
   bind_pad(&S, ACT_A, SDL_CONTROLLER_BUTTON_X);
@@ -307,6 +331,19 @@ int main(void) {
     static N3DS w;
     CHECK(n3ds_init(&w), "motor inicializa");
     CHECK(window_loop(&w, "", "", 1, 3, CFG) == 0, "a janela abre e roda 3 quadros sem renderizador acelerado e sem som");
+    { /* o R3 no laço de verdade: aberto o menu, o aparelho para; apertado de novo, o jogo segue */
+      SDL_Event k3, q;
+      memset(&k3, 0, sizeof k3); k3.type = SDL_CONTROLLERBUTTONDOWN; k3.cbutton.button = SDL_CONTROLLER_BUTTON_RIGHTSTICK;
+      memset(&q, 0, sizeof q); q.type = SDL_QUIT;
+      SDL_Init(SDL_INIT_VIDEO);
+      SDL_PushEvent(&k3); SDL_PushEvent(&q);
+      uint64_t t3 = w.now;
+      CHECK(window_loop(&w, "", "", 1, 3, CFG) == 0 && w.now == t3, "R3 na janela abre o menu: o jogo não anda");
+      SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER);
+      SDL_PushEvent(&k3); SDL_PushEvent(&k3);
+      SDL_AddTimer(3000, fecha_jogo, NULL); /* se o menu não fechasse, o laço não acabaria */
+      CHECK(window_loop(&w, "", "", 1, 3, CFG) == 0 && w.now > t3, "...e o segundo aperto o fecha: o jogo segue");
+    }
     { /* fechar a janela encerra, mesmo sem o SDL_QUIT (que não vem quando existe outra janela, a da alta resolução) */
       SDL_InitSubSystem(SDL_INIT_TIMER);
       SDL_TimerID tm = SDL_AddTimer(50, fecha_janela, NULL);

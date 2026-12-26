@@ -20,6 +20,10 @@ int pad_count(void);
 SDL_GameController *pad_at(int i); /* o controle aberto no lugar i (0 a MAX_PADS-1), ou NULL */
 void pads_close(void);
 Buttons pad_poll(const Settings *s, bool *turbo); /* botões apertados em qualquer controle; *turbo = entrada do turbo */
+/* O botão ou gatilho que este evento acabou de apertar (como em Settings.pad), ou PAD_NONE. O gatilho é um eixo e manda um evento por posição: só a passagem
+ * pela zona morta conta. Guarda o estado dos gatilhos, então todo evento de controle passa por aqui uma vez: pelo laço do jogo ou, com o menu aberto, por menu_event. */
+int pad_press(const SDL_Event *e);
+bool pad_opens_menu(const Settings *s, const SDL_Event *e); /* o evento apertou o botão do menu? (chama pad_press) */
 
 bool turbo_update(bool toggle, bool down, bool *was_down, bool on);
 double speed_factor(const Settings *s, bool turbo_on); /* 1 sem turbo, INFINITY = sem limite */

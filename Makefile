@@ -133,7 +133,7 @@ $(T)/input_test: $(INPUT_TEST) $(SRC) $(HDR)
 	@mkdir -p $(T)
 	$(CC) $(CFLAGS) -Wno-unused-function $(INC) $(INPUT_TEST) $(filter-out %/main.c %/main_single.c,$(SRC)) -o $@ $(SDL) -lm $(WINLIBS)
 # frontend comum: layout e toque, filtros de ampliação, ritmo do jogo, som no turbo, configurações de imagem e geometria do menu (sem janela de verdade)
-FRONTEND_SRC := common/src/layout.c common/src/view.c common/src/pace.c common/src/sound.c common/src/resample.c common/src/settings.c common/src/clock.c common/src/compat.c common/src/menu.c common/src/sessionlog.c common/src/winpump.c
+FRONTEND_SRC := common/src/frontend.c common/src/layout.c common/src/view.c common/src/pace.c common/src/sound.c common/src/resample.c common/src/settings.c common/src/clock.c common/src/compat.c common/src/menu.c common/src/sessionlog.c common/src/winpump.c
 $(T)/frontend_test: common/tests/frontend_test.c $(FRONTEND_SRC) $(HDR)
 	@mkdir -p $(T)
 	$(CC) $(CFLAGS) $(INC) common/tests/frontend_test.c $(FRONTEND_SRC) -o $@ $(SDL) -lm

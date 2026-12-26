@@ -17,7 +17,7 @@ dependência de código é o SDL2.
 "Nativo" aqui significa um executável Linux próprio, sem Wine nem emulador externo: o programa **emula o console** e carrega a ROM; não é uma recompilação do código
 dos jogos (por isso o desempenho e a compatibilidade dependem do motor).
 
-Em comum, todos têm: teclado e controle (até 4, com remapeamento), menu de configurações (Esc), turbo e câmera lenta, volume, perfis para
+Em comum, todos têm: teclado e controle (até 4, com remapeamento), menu de configurações (Esc, ou R3 no controle), turbo e câmera lenta, volume, perfis para
 abrir duas cópias do mesmo jogo, trava contra abrir o mesmo save duas vezes, relógio configurável (da segunda geração em diante), modo
 sem janela para testes, integração com o desktop e save gravado de forma atômica. O Game Boy, o Game Boy Color e o Game Boy Advance
 ainda têm o "cabo link" entre duas janelas, que permite trocar Pokémon; o DS não tem.

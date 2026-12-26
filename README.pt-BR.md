@@ -94,7 +94,7 @@ janela é recusado com uma mensagem que explica como usar outro perfil, e os sav
 | Nintendo DS | Diamond, Pearl, Platinum, HeartGold, SoulSilver, Black, White, Black 2, White 2 | `systems/nds` | jogável |
 | Nintendo 3DS | X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun, Ultra Moon | `systems/3ds` | **em construção**: os 8 jogos chegam à seleção de idioma, desenham as duas telas, aceitam entrada e gravam o save; as cenas 3D não estão completas, ele só compila no Windows e o launcher ainda não o oferece |
 
-Todos os jogos jogáveis têm: teclado e controle com remapeamento, menu no jogo (Esc), turbo e câmera lenta, volume, quatro perfis por
+Todos os jogos jogáveis têm: teclado e controle com remapeamento, menu no jogo (Esc, ou R3 no controle), turbo e câmera lenta, volume, quatro perfis por
 jogo com trava do save, relógio configurável (nos jogos que têm relógio) e modo sem janela para testes. Game Boy, Game Boy Color e
 Game Boy Advance também têm cabo link entre duas janelas (troca de Pokémon); o DS tem as duas telas, o mouse como caneta e o Wi-Fi local
 e o infravermelho descritos acima.

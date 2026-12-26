@@ -12,7 +12,7 @@ typedef GB Machine;
 #define M_ROM_EXT "gb"
 #define M_FRAME_SECONDS ((double)T_PER_FRAME / 4194304.0)
 #define M_USAGE_KEYS                                                                                              \
-  "Esc abre o menu (remapear teclas/botoes, turbo). F11 = tela cheia.\n"                                         \
+  "Esc (ou R3 no controle) abre o menu (remapear teclas/botoes, turbo). F11 = tela cheia.\n"                   \
   "padrao: setas, Z=A, X=B, Enter=Start, Backspace=Select, Tab=turbo; controle: d-pad/analogico,\n"              \
   "        botao da direita=A, de baixo=B, Start, Back=Select, gatilho direito=turbo\n"
 

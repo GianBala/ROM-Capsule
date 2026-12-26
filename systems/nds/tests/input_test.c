@@ -31,6 +31,15 @@ static Settings S;
 static uint16_t poll(bool *t) { SDL_JoystickUpdate(); return pad_poll(&S, t); }
 static void btn(SDL_GameControllerButton b, int v) { SDL_JoystickSetVirtualButton(js, b, v); }
 static void axis(SDL_GameControllerAxis a, int v) { SDL_JoystickSetVirtualAxis(js, a, v); }
+static Uint32 fecha_jogo(Uint32 ms, void *u) { (void)u; SDL_Event q; memset(&q, 0, sizeof q); q.type = SDL_QUIT; SDL_PushEvent(&q); return ms; }
+/* quantas vezes os eventos que o SDL manda pelo controle virtual abririam o menu (é o que o laço do jogo pergunta) */
+static int menu_opens(void) {
+  int n = 0;
+  SDL_Event e;
+  SDL_JoystickUpdate(); SDL_PumpEvents();
+  while (SDL_PollEvent(&e)) n += pad_opens_menu(&S, &e);
+  return n;
+}
 
 static char CFG[64]; /* um arquivo por processo: projetos testados ao mesmo tempo não pisam no arquivo um do outro */
 static MenuResult ev(Menu *m, Settings *s, SDL_Event e, bool pad) { return menu_event(m, s, &e, CFG, pad); }
@@ -104,6 +113,21 @@ int main(void) {
   CHECK(bind_pad(&s, ACT_A, SDL_CONTROLLER_BUTTON_A) && s.pad[ACT_B] == SDL_CONTROLLER_BUTTON_Y, "botão já usado: A e B trocam");
   CHECK(bind_pad(&s, ACT_TURBO, PAD_LTRIG) && s.pad[ACT_TURBO] == PAD_LTRIG, "turbo pode ir para o gatilho esquerdo");
   CHECK(!bind_pad(&s, ACT_A, -1), "entrada inválida é recusada");
+
+  puts("== o R3 abre o menu e não chega ao jogo");
+  menu_opens(); /* esvazia a fila */
+  btn(SDL_CONTROLLER_BUTTON_RIGHTSTICK, 1); CHECK(poll(&t) == 0 && !t && menu_opens() == 1, "R3: abre o menu uma vez e não aperta nada no aparelho");
+  CHECK(menu_opens() == 0, "...segurar não abre de novo");
+  btn(SDL_CONTROLLER_BUTTON_RIGHTSTICK, 0); CHECK(menu_opens() == 0, "...nem soltar");
+  for (int b = 0; b < SDL_CONTROLLER_BUTTON_MISC1; b++) { if (b != SDL_CONTROLLER_BUTTON_RIGHTSTICK) btn((SDL_GameControllerButton)b, 1); }
+  CHECK(menu_opens() == 0, "nenhum outro botão abre o menu, nem todos juntos");
+  for (int b = 0; b < SDL_CONTROLLER_BUTTON_MISC1; b++) btn((SDL_GameControllerButton)b, 0);
+  bind_pad(&S, ACT_MENU, PAD_LTRIG);
+  int abriu = 0;
+  for (int v = -32768; v < 32767; v += 4096) { axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, v); abriu += menu_opens(); }
+  CHECK(abriu == 1 && poll(&t) == 0 && !t, "no gatilho esquerdo: apertar devagar abre uma vez só");
+  axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, -32768); menu_opens();
+  settings_defaults(&S);
 
   puts("== remapeamento vale no controle de verdade");
   settings_defaults(&S);
@@ -857,6 +881,19 @@ int main(void) {
 #undef QUADROS
 #undef DESENHA
 #undef PONTO
+    }
+    { /* o R3 no laço de verdade: aberto o menu, o aparelho para; apertado de novo, o jogo segue */
+      SDL_Event k3, q;
+      memset(&k3, 0, sizeof k3); k3.type = SDL_CONTROLLERBUTTONDOWN; k3.cbutton.button = SDL_CONTROLLER_BUTTON_RIGHTSTICK;
+      memset(&q, 0, sizeof q); q.type = SDL_QUIT;
+      SDL_Init(SDL_INIT_VIDEO);
+      SDL_PushEvent(&k3); SDL_PushEvent(&q);
+      int64_t t3 = w.now;
+      CHECK(window_loop(&w, rom, "", 1, 3, CFG) == 0 && w.now == t3, "R3 na janela abre o menu: o jogo não anda");
+      SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER);
+      SDL_PushEvent(&k3); SDL_PushEvent(&k3);
+      SDL_AddTimer(3000, fecha_jogo, NULL); /* se o menu não fechasse, o laço não acabaria */
+      CHECK(window_loop(&w, rom, "", 1, 3, CFG) == 0 && w.now > t3, "...e o segundo aperto o fecha: o jogo segue");
     }
     /* "Reiniciar o jogo" dentro da janela: Esc, cima, cima e Enter já estão na fila quando o laço começa (Esc abre o menu, cima duas vezes dá a volta até o item acima de "Sair do jogo", Enter o escolhe); o aparelho volta
      * ao zero e o laço ainda roda os 3 quadros que sobram */

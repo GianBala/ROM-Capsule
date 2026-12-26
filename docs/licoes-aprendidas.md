@@ -79,7 +79,7 @@ Os defeitos de cada motor estão também nas páginas de [sistemas/](sistemas/);
 | Sintoma | Causa | Correção |
 | --- | --- | --- |
 | mensagem sobreposta à última opção do menu | posições calculadas de baixo para cima com número fixo de linhas | calcular de cima para baixo (título, itens, mensagem, dicas; altura = itens + 6 linhas) |
-| Select do controle abria o menu e atrapalhava o jogo | Select é botão do jogo em vários títulos | só o Esc abre o menu |
+| Select do controle abria o menu e atrapalhava o jogo | Select é botão do jogo em vários títulos | o menu abre com o Esc e, no controle, com um botão que nenhum aparelho usa (o R3) |
 | o botão que confirmou o menu virava ação no jogo | continuava apertado ao voltar | ignorar os botões que estavam apertados ao sair do menu até soltarem |
 | espera de áudio terminava cedo na câmera lenta | o limite de espera (40 ms) era menor que um quadro lento | escalar o limite e o tamanho da fila com a velocidade |
 | gatilho "apertado pela metade" no teste | no SDL o repouso do gatilho é o valor mínimo (-32768), não 0 | soltar o gatilho virtual em -32768 |

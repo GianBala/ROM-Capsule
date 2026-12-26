@@ -8,6 +8,7 @@
 #include <string.h>
 #include "testcompat.h"
 
+#include "frontend.h"
 #include "game.h"
 #include "layout.h"
 #include "menu.h"
@@ -1754,6 +1755,101 @@ static void test_reslimit(void) {
   CHECK(limit_run(&l, 5, 2, 6, 800, 2, 9) == 5 && limit_run(&l, 5, 2, 6, 50, 6, 9) == 4 && l.hold == 2 * RESLIMIT_HOLD, "a que durou não conta como tentativa perdida");
 }
 
+/* ---- o botão do controle que abre o menu (R3 por padrão) ---- */
+
+static SDL_Event pbtn(int b) { SDL_Event e; memset(&e, 0, sizeof e); e.type = SDL_CONTROLLERBUTTONDOWN; e.cbutton.button = (Uint8)b; return e; }
+static SDL_Event paxis(int axis, int v) { SDL_Event e; memset(&e, 0, sizeof e); e.type = SDL_CONTROLLERAXISMOTION; e.caxis.axis = (Uint8)axis; e.caxis.value = (Sint16)v; return e; }
+static int pressed(SDL_Event e) { return pad_press(&e); }
+
+static void test_pad_menu(void) {
+  puts("== o botão do menu no controle");
+  enum { R3 = SDL_CONTROLLER_BUTTON_RIGHTSTICK, LT = SDL_CONTROLLER_AXIS_TRIGGERLEFT, RT = SDL_CONTROLLER_AXIS_TRIGGERRIGHT };
+  Settings s, r;
+  settings_defaults(&s);
+  bool livre = true;
+  for (int a = 0; a < ACT_COUNT; a++) if (s.pad[a] == R3) livre = false;
+  CHECK(s.pad[ACT_MENU] == R3 && livre, "o padrão é o R3, que nenhum botão do aparelho usa");
+  SDL_Event e = pbtn(R3), up = e, outro = pbtn(SDL_CONTROLLER_BUTTON_LEFTSTICK), tecla = {0};
+  up.type = SDL_CONTROLLERBUTTONUP;
+  tecla.type = SDL_KEYDOWN;
+  CHECK(pad_opens_menu(&s, &e) && !pad_opens_menu(&s, &up) && !pad_opens_menu(&s, &outro), "apertar o R3 abre; soltar, ou apertar o L3, não");
+  s.pad[ACT_MENU] = PAD_NONE;
+  CHECK(!pad_opens_menu(&s, &e) && !pad_opens_menu(&s, &tecla) && !pad_opens_menu(&s, &up), "sem botão escolhido nada no controle abre o menu (nem uma tecla)");
+
+  CHECK(pressed(paxis(LT, 5000)) == PAD_NONE && pressed(paxis(LT, 20000)) == PAD_LTRIG && pressed(paxis(LT, 30000)) == PAD_NONE, "gatilho: só a passagem pela zona morta é um aperto");
+  CHECK(pressed(paxis(RT, 32767)) == PAD_RTRIG && pressed(paxis(LT, 32767)) == PAD_NONE, "...cada gatilho tem o seu estado");
+  CHECK(pressed(paxis(LT, 0)) == PAD_NONE && pressed(paxis(LT, 32767)) == PAD_LTRIG, "...e soltar o arma de novo");
+  pressed(paxis(LT, 0)); pressed(paxis(RT, 0));
+  CHECK(pressed(paxis(SDL_CONTROLLER_AXIS_RIGHTX, 32767)) == PAD_NONE && pressed(paxis(SDL_CONTROLLER_AXIS_LEFTY, 32767)) == PAD_NONE, "os analógicos não são botões");
+
+  Menu m;
+  memset(&m, 0, sizeof m);
+  m.clock_mode = CLOCK_ON;
+  settings_defaults(&s); remove(CFG);
+  static const Screen T[] = {SCR_MAIN, SCR_KEYS, SCR_PAD, SCR_CLOCK, SCR_VIDEO, SCR_TURBO};
+  bool fecha = true;
+  for (size_t i = 0; i < sizeof T / sizeof *T; i++) { menu_open(&m); m.scr = T[i]; if (menu_event(&m, &s, &e, CFG, true) != MR_RESUME) fecha = false; }
+  CHECK(fecha, "com o menu aberto o mesmo botão o fecha, de qualquer tela");
+  menu_open(&m);
+  CHECK(menu_event(&m, &s, &up, CFG, true) == MR_NONE && menu_event(&m, &s, &outro, CFG, true) == MR_NONE, "soltar o botão que abriu o menu não o fecha");
+  s.pad[ACT_MENU] = PAD_NONE;
+  CHECK(menu_event(&m, &s, &e, CFG, true) == MR_NONE && menu_event(&m, &s, &up, CFG, true) == MR_NONE, "sem botão escolhido o controle não fecha o menu por engano");
+  s.pad[ACT_MENU] = SDL_CONTROLLER_BUTTON_A;
+  SDL_Event ok = pbtn(SDL_CONTROLLER_BUTTON_A);
+  m.sel = MI_TURBO;
+  CHECK(menu_event(&m, &s, &ok, CFG, true) == MR_NONE && m.scr == SCR_TURBO, "se o botão do menu for um dos que navegam, dentro do menu ele navega");
+
+  /* a linha nova: só na tela do controle, a última */
+  char l[72], v[72];
+  settings_defaults(&s);
+  menu_open(&m); m.scr = SCR_PAD;
+  SDL_Event fim = key(SDL_SCANCODE_END), baixo = key(SDL_SCANCODE_DOWN);
+  menu_event(&m, &s, &fim, CFG, true);
+  CHECK(m.sel == ACT_MENU && menu_row_text(&m, &s, ACT_MENU, l, sizeof l, v, sizeof v) && !strcmp(l, "Open menu") && !strcmp(v, "R3 (stick)"), "Remapear controle termina em Open menu, com R3");
+  CHECK(!strcmp(menu_help(&m, LANG_PT), "Abre e fecha este menu, como o Esc") && !strcmp(menu_help(&m, LANG_EN), "Opens and closes this menu, like Esc"), "...com a frase que o explica, nas duas línguas");
+  s.lang = LANG_PT;
+  CHECK(menu_row_text(&m, &s, ACT_MENU, l, sizeof l, v, sizeof v) && !strcmp(l, "Abrir menu") && !strcmp(v, "R3 (anal\xc3\xb3gico)"), "...e em português: Abrir menu");
+  menu_event(&m, &s, &baixo, CFG, true);
+  CHECK(m.sel == 0, "...e dali para baixo a lista dá a volta");
+  m.scr = SCR_KEYS;
+  menu_event(&m, &s, &fim, CFG, true);
+  CHECK(m.sel == ACT_TURBO && !menu_row_text(&m, &s, ACT_MENU, l, sizeof l, v, sizeof v) && !menu_help(&m, LANG_PT), "a tela do teclado não tem a linha: lá o menu é o Esc");
+
+  /* trocar o botão pelo menu */
+  m.scr = SCR_PAD; m.sel = ACT_MENU;
+  SDL_Event enter = key(SDL_SCANCODE_RETURN), lt = paxis(LT, 20000), lt2 = paxis(LT, 32000), lt0 = paxis(LT, 0);
+  menu_event(&m, &s, &enter, CFG, true);
+  CHECK(m.capturing && menu_event(&m, &s, &lt, CFG, true) == MR_NONE && !m.capturing && s.pad[ACT_MENU] == PAD_LTRIG, "o gatilho esquerdo vira o botão do menu");
+  CHECK(menu_event(&m, &s, &lt2, CFG, true) == MR_NONE, "...e o resto do mesmo aperto não fecha o menu");
+  CHECK(menu_event(&m, &s, &lt0, CFG, true) == MR_NONE && menu_event(&m, &s, &lt, CFG, true) == MR_RESUME, "...mas o aperto seguinte fecha");
+  pad_press(&lt0);
+  settings_defaults(&r);
+  CHECK(settings_load(&r, CFG) && r.pad[ACT_MENU] == PAD_LTRIG, "a troca foi para o arquivo e volta dele");
+  m.sel = ACT_A;
+  menu_event(&m, &s, &enter, CFG, true);
+  int a_antes = s.pad[ACT_A];
+  CHECK(menu_event(&m, &s, &lt, CFG, true) == MR_NONE && s.pad[ACT_A] == PAD_LTRIG && s.pad[ACT_MENU] == a_antes, "dar ao A o botão do menu: os dois trocam, e a captura não fecha o menu");
+  pad_press(&lt0);
+  settings_defaults(&s);
+  m.sel = ACT_A;
+  menu_event(&m, &s, &enter, CFG, true);
+  CHECK(menu_event(&m, &s, &e, CFG, true) == MR_NONE && s.pad[ACT_A] == R3, "...nem quando o botão capturado é o próprio R3");
+
+  /* arquivos de antes desta ação */
+  write_cfg("volume=50\n");
+  settings_defaults(&r); settings_load(&r, CFG);
+  CHECK(r.pad[ACT_MENU] == R3, "arquivo sem a linha: R3");
+  write_cfg("pad.start=rightstick\n");
+  settings_defaults(&r); settings_load(&r, CFG);
+  CHECK(r.pad[ACT_START] == R3 && r.pad[ACT_MENU] == PAD_NONE, "quem já usava o R3 para outra coisa fica com ele, e o menu sem botão");
+  settings_save(&r, CFG); settings_defaults(&r); settings_load(&r, CFG);
+  CHECK(r.pad[ACT_START] == R3 && r.pad[ACT_MENU] == PAD_NONE, "...também depois de gravar e abrir de novo");
+  write_cfg("pad.menu=leftstick\nkey.menu=P\n");
+  settings_defaults(&r); settings_load(&r, CFG); settings_defaults(&s);
+  CHECK(r.pad[ACT_MENU] == SDL_CONTROLLER_BUTTON_LEFTSTICK && !memcmp(r.key, s.key, sizeof r.key) && !memcmp(r.pad, s.pad, ACT_COUNT * sizeof *r.pad), "pad.menu vale; key.menu não existe e é ignorada");
+  remove(CFG);
+}
+
 int main(int argc, char **argv) {
   (void)argc; (void)argv;
   SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
@@ -1774,6 +1870,7 @@ int main(int argc, char **argv) {
   test_pace_resize();
   test_settings();
   test_menu();
+  test_pad_menu();
   test_language();
   test_pump(); /* o último: troca o driver de vídeo */
   SDL_Quit();

@@ -822,8 +822,8 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
           blocked = pad_poll(&cfg, &dummy);
           pace_reset(&pace);
         }
-      } else if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
-        if (!menu_ok) { running = false; continue; }
+      } else if ((e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE) || pad_opens_menu(&cfg, &e)) {
+        if (!menu_ok) { if (e.type == SDL_KEYDOWN) running = false; continue; } /* sem menu, o Esc fecha o jogo; o botão do controle não faz nada */
         in_menu = true;
         n3ds_net_paused(n, true);
         menu_open(&menu);
@@ -961,7 +961,7 @@ static void usage(void) {
           "--rom-offset N --rom-size M: a imagem comeca no byte N do arquivo ROM e tem M bytes (o .exe do Windows passa o proprio arquivo, com a ROM no fim dele).\n"
           "--save-lento MS[:DEPOIS]: so para teste de queda de energia: segura cada gravacao do save MS milissegundos entre o arquivo temporario e a troca (so a partir da gravacao DEPOIS+1).\n"
           "--speed N|max: roda sempre na velocidade N (0.05 a 1000) ou o mais rapido possivel, so nesta sessao (para medir o turbo).\n"
-          "Esc abre o menu (disposicao das telas, remapear teclas/botoes, turbo, volume). F11 = tela cheia.\n"
+          "Esc (ou R3 no controle) abre o menu (disposicao das telas, remapear teclas/botoes, turbo, volume). F11 = tela cheia.\n"
           "A tela de baixo e a tela de toque: clique e arraste com o botao esquerdo do mouse. O direito prende o toque no lugar (para tocar em duas janelas ao mesmo tempo); outro clique o solta.\n"
           "padrao: setas, Z=A, X=B, S=X, A=Y, Q=L, W=R, Enter=Start, Backspace=Select, I/K/J/L = circulo analogico, Tab=turbo;\n"
           "        controle: d-pad, analogico esquerdo = circulo, botao da direita=A, de baixo=B, de cima=X, da esquerda=Y, LB/RB=L/R, gatilho direito=turbo\n");

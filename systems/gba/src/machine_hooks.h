@@ -12,7 +12,7 @@ typedef GBA Machine;
 #define M_ROM_EXT "gba"
 #define M_FRAME_SECONDS ((double)FRAME_CYCLES / CPU_HZ)
 #define M_USAGE_KEYS                                                                                              \
-  "Esc abre o menu (remapear teclas/botoes, turbo, volume). F11 = tela cheia.\n"                                 \
+  "Esc (ou R3 no controle) abre o menu (remapear teclas/botoes, turbo, volume). F11 = tela cheia.\n"           \
   "padrao: setas, Z=A, X=B, A=L, S=R, Enter=Start, Backspace=Select, Tab=turbo; controle: d-pad/analogico,\n"    \
   "        botao da direita=A, de baixo=B, LB/RB=L/R, Start, Back=Select, gatilho direito=turbo\n"
 

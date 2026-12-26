@@ -58,11 +58,11 @@ O núcleo reproduz o hardware o bastante para rodar o jogo sem boot ROM, com tem
 | UI-01 | Janela | título = `NAME`; redimensionável; mínimo 160x144 (GB, GBC), 320x312 (GBA), 320x360 (DS); padrão 4x; quadro no maior múltiplo inteiro que cabe, centralizado, sem suavização; F11 alterna tela cheia | todos |
 | UI-02 | Identificação da janela | ícone 64x64 embutido; classe da janela = `ID`, definida antes do `SDL_Init` | todos |
 | UI-03 | Teclado padrão | setas, Z = A, X = B, Enter = Start, Backspace = Select, Tab = turbo, Esc = menu, F11 = tela cheia; GBA: A = L, S = R; DS: S = X, A = Y, Q = L, W = R | todos |
-| UI-04 | Controle | até 4 (`SDL_GameController`), D-pad ou analógico (zona morta 16000 de 32767), botão da direita = A, de baixo = B, Start, Back = Select, gatilho direito = turbo; só com a janela em foco | todos |
+| UI-04 | Controle | até 4 (`SDL_GameController`), D-pad ou analógico (zona morta 16000 de 32767), botão da direita = A, de baixo = B, Start, Back = Select, gatilho direito = turbo, R3 (clique do analógico direito) = menu; só com a janela em foco | todos |
 | UI-05 | Entrada somada | teclado e controle somam o estado; ao sair do menu, botões do controle apertados ficam ignorados até soltarem | todos |
-| UI-06 | Menu | Esc abre; jogo pausa e a imagem escurece; navegação por teclado ou controle; itens: Voltar, Volume, Velocidade do turbo, Modo do turbo, (DS: Disposição, Filtro, Trocar telas), Data e hora, (GB/GBC/GBA: Cabo link), Remapear teclado, Remapear controle, Restaurar padrões, (GB/GBC/GBA/DS: Reiniciar o jogo), Sair | todos |
+| UI-06 | Menu | Esc abre, e no controle o R3 (que também fecha); jogo pausa e a imagem escurece; navegação por teclado ou controle; itens: Voltar, Volume, Velocidade do turbo, Modo do turbo, (DS: Disposição, Filtro, Trocar telas), Data e hora, (GB/GBC/GBA: Cabo link), Remapear teclado, Remapear controle, Restaurar padrões, (GB/GBC/GBA/DS: Reiniciar o jogo), Sair | todos |
 | UI-07 | Select do controle | não abre o menu (é botão do jogo) | todos |
-| UI-08 | Remapear | uma ação por botão do aparelho mais o turbo; captura a próxima entrada; entradas repetidas trocam; Esc e F11 reservados; sem controle, avisa | todos |
+| UI-08 | Remapear | uma ação por botão do aparelho mais o turbo e, só no controle, o botão do menu; captura a próxima entrada; entradas repetidas trocam; Esc e F11 reservados; sem controle, avisa | todos |
 | UI-09 | Velocidade do turbo | 0,1x a 16x e Máx; padrão 4x; abaixo de 1x é câmera lenta; Máx sem som | todos |
 | UI-10 | Modo do turbo | Segurar ou Alternar; indicador no canto fora de 1x | todos |
 | UI-11 | Som fora da velocidade normal | acompanha a velocidade; o áudio é o relógio; fila de cerca de 4 quadros (~67 ms), até 8 depois de uma falta | todos |

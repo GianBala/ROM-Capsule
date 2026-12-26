@@ -5,6 +5,7 @@
 #include <time.h>
 
 #include "font.h"
+#include "frontend.h"
 #include "app_version.h"
 
 typedef enum { NAV_NONE, NAV_UP, NAV_DOWN, NAV_LEFT, NAV_RIGHT, NAV_OK, NAV_BACK, NAV_PGUP, NAV_PGDN, NAV_HOME, NAV_END } Nav;
@@ -101,7 +102,7 @@ static void save(const Settings *s, const char *path) {
   if (path) settings_save(s, path);
 }
 
-static MenuResult capture_event(Menu *m, Settings *s, const SDL_Event *e, const char *cfg_path) {
+static MenuResult capture_event(Menu *m, Settings *s, const SDL_Event *e, int pressed, const char *cfg_path) {
   bool done = false;
   if (e->type == SDL_KEYDOWN && !e->key.repeat) {
     SDL_Scancode sc = e->key.keysym.scancode;
@@ -111,13 +112,7 @@ static MenuResult capture_event(Menu *m, Settings *s, const SDL_Event *e, const 
       else snprintf(m->msg, sizeof m->msg, "%s", TR(s->lang, "That key is reserved", "Essa tecla \xc3\xa9 reservada"));
     }
   } else if (m->scr == SCR_PAD) {
-    int code = -1;
-    if (e->type == SDL_CONTROLLERBUTTONDOWN) code = e->cbutton.button;
-    else if (e->type == SDL_CONTROLLERAXISMOTION && e->caxis.value > STICK_DEAD) {
-      if (e->caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT) code = PAD_LTRIG;
-      else if (e->caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) code = PAD_RTRIG;
-    }
-    if (code >= 0 && bind_pad(s, m->sel, code)) done = true;
+    if (pressed != PAD_NONE && bind_pad(s, m->sel, pressed)) done = true;
   }
   if (done) { m->capturing = false; m->msg[0] = 0; save(s, cfg_path); }
   return MR_NONE;
@@ -208,6 +203,7 @@ static int row_count(const Menu *m) {
   case SCR_VIDEO: return VI_COUNT;
   case SCR_TURBO: return TI_COUNT;
   case SCR_MAIN: { int n = 0; for (int k = 0; k < MI_COUNT; k++) n += item_visible(m, k); return n; }
+  case SCR_PAD: return PAD_ACT_COUNT;
   default: return ACT_COUNT;
   }
 }
@@ -326,14 +322,14 @@ static MenuResult nav_apply(Menu *m, Settings *s, Nav n, const char *cfg_path, b
   if (m->scr == SCR_VIDEO) return sub_event(m, s, n, cfg_path, VI_COUNT, VI_BACK, MI_VIDEO, video_adjust);
   if (m->scr == SCR_TURBO) return sub_event(m, s, n, cfg_path, TI_COUNT, TI_BACK, MI_TURBO, turbo_adjust);
   if (m->scr != SCR_MAIN) {
-    int page = m->vis_rows > 1 ? m->vis_rows - 1 : 1;
+    int page = m->vis_rows > 1 ? m->vis_rows - 1 : 1, count = row_count(m);
     switch (n) {
-    case NAV_UP: m->sel = (m->sel + ACT_COUNT - 1) % ACT_COUNT; break;
-    case NAV_DOWN: m->sel = (m->sel + 1) % ACT_COUNT; break;
+    case NAV_UP: m->sel = (m->sel + count - 1) % count; break;
+    case NAV_DOWN: m->sel = (m->sel + 1) % count; break;
     case NAV_HOME: m->sel = 0; break;
-    case NAV_END: m->sel = ACT_COUNT - 1; break;
+    case NAV_END: m->sel = count - 1; break;
     case NAV_PGUP: m->sel = m->sel - page < 0 ? 0 : m->sel - page; break;
-    case NAV_PGDN: m->sel = m->sel + page >= ACT_COUNT ? ACT_COUNT - 1 : m->sel + page; break;
+    case NAV_PGDN: m->sel = m->sel + page >= count ? count - 1 : m->sel + page; break;
     case NAV_OK:
       if (m->scr == SCR_PAD && !pad_connected) snprintf(m->msg, sizeof m->msg, "%s", TR(s->lang, "Connect a controller to remap", "Conecte um controle para remapear"));
       else m->capturing = true;
@@ -404,7 +400,8 @@ static int row_at(const Menu *m, int x, int y) {
 }
 
 MenuResult menu_event(Menu *m, Settings *s, const SDL_Event *e, const char *cfg_path, bool pad_connected) {
-  if (m->capturing) return capture_event(m, s, e, cfg_path);
+  int pressed = pad_press(e);
+  if (m->capturing) return capture_event(m, s, e, pressed, cfg_path);
 
   if (e->type == SDL_MOUSEMOTION || e->type == SDL_MOUSEBUTTONDOWN || e->type == SDL_MOUSEWHEEL) {
     if (e->type == SDL_MOUSEWHEEL) {
@@ -431,7 +428,7 @@ MenuResult menu_event(Menu *m, Settings *s, const SDL_Event *e, const char *cfg_
     if (n != NAV_NONE) { m->held = n; m->held_axis = true; m->held_since = m->held_last = SDL_GetTicks(); }
     else if (m->held && m->held_axis && !m->stick[0] && !m->stick[1]) m->held = 0; /* o analógico voltou ao centro (o d-pad segurado não é afetado por ele) */
   }
-  if (n == NAV_NONE) return MR_NONE;
+  if (n == NAV_NONE) return pressed != PAD_NONE && pressed == s->pad[ACT_MENU] ? MR_RESUME : MR_NONE; /* o botão que abre o menu também fecha, de qualquer tela; se for um dos que navegam, navega */
   return nav_apply(m, s, n, cfg_path, pad_connected);
 }
 
@@ -681,6 +678,7 @@ const char *menu_help(const Menu *m, int lang) {
     default: return NULL;
     }
   }
+  if (m->scr == SCR_PAD && m->sel == ACT_MENU) return TR(lang, "Opens and closes this menu, like Esc", "Abre e fecha este menu, como o Esc");
   if (m->scr == SCR_TURBO) {
     switch (m->sel) {
     case TI_SPEED: return TR(lang, "How many times faster the game runs with turbo", "Quantas vezes mais r\xc3\xa1pido o jogo anda com o turbo");

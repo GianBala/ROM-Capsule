@@ -38,6 +38,7 @@ int scale_arg(const char *s) {
 
 /* Controles (SDL_GameController: Xbox, PlayStation, 8BitDo...). Teclado e controles somam o estado. */
 static SDL_GameController *pads[MAX_PADS];
+static bool trig_down[MAX_PADS][2]; /* gatilhos esquerdo e direito de cada controle, segundo os eventos (pad_press) */
 
 int g_profile = 1;
 bool g_clock_cli;
@@ -54,6 +55,7 @@ void pad_add(int device_index) {
   for (int i = 0; i < MAX_PADS; i++) {
     if (pads[i]) continue;
     pads[i] = SDL_GameControllerOpen(device_index);
+    trig_down[i][0] = trig_down[i][1] = false;
     if (pads[i]) fprintf(stderr, "controle conectado: %s\n", SDL_GameControllerName(pads[i]));
     return;
   }
@@ -81,6 +83,23 @@ static bool pad_active(SDL_GameController *c, int code) {
   if (code == PAD_LTRIG) return SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > STICK_DEAD;
   if (code == PAD_RTRIG) return SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > STICK_DEAD;
   return SDL_GameControllerGetButton(c, (SDL_GameControllerButton)code);
+}
+
+int pad_press(const SDL_Event *e) {
+  if (e->type == SDL_CONTROLLERBUTTONDOWN) return e->cbutton.button;
+  if (e->type != SDL_CONTROLLERAXISMOTION) return PAD_NONE;
+  bool right = e->caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT;
+  if (!right && e->caxis.axis != SDL_CONTROLLER_AXIS_TRIGGERLEFT) return PAD_NONE;
+  int i = MAX_PADS - 1;
+  while (i > 0 && !(pads[i] && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pads[i])) == e->caxis.which)) i--;
+  bool down = e->caxis.value > STICK_DEAD, was = trig_down[i][right];
+  trig_down[i][right] = down;
+  return down && !was ? (right ? PAD_RTRIG : PAD_LTRIG) : PAD_NONE;
+}
+
+bool pad_opens_menu(const Settings *s, const SDL_Event *e) {
+  int code = pad_press(e);
+  return code != PAD_NONE && code == s->pad[ACT_MENU];
 }
 
 /* Botões do aparelho pressionados em qualquer controle, segundo o mapeamento; *turbo = entrada do turbo.

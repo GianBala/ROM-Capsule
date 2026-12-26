@@ -600,12 +600,15 @@ static int auto_scale(int layout, bool swap) {
   return s < 1 ? 1 : s > 4 ? 4 : s;
 }
 
-static void apply_size(SDL_Window *win, int layout, bool swap, int scale) {
+static void apply_size(SDL_Window *win, const Settings *cfg) {
+  int layout = cfg->layout, scale = auto_scale(cfg->layout, cfg->swap);
+  bool swap = cfg->swap;
   int lw, lh, mw, mh;
   layout_logical(layout, swap, &lw, &lh);
   layout_min_window(layout, swap, &mw, &mh);
   SDL_SetWindowMinimumSize(win, mw, mh);
-  SDL_SetWindowSize(win, lw * scale, lh * scale);
+  if (SDL_GetWindowFlags(win) & SDL_WINDOW_MAXIMIZED) return; /* maximizada, continua assim: a imagem é que se ajusta */
+  if (!window_refit(win, cfg, lw, lh, mw, mh)) SDL_SetWindowSize(win, lw * scale, lh * scale);
 }
 
 /* o círculo analógico: o primeiro controle com o analógico esquerdo fora da zona morta; as quatro teclas de inclinação somam por cima */
@@ -715,6 +718,8 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
   Settings cfg;
   settings_defaults(&cfg);
   if (cfg_path) settings_load(&cfg, cfg_path);
+  window_choice(&cfg, cfg_path);
+  bool own_size = scale <= 0 && !g_group_n; /* sem --scale nem --grupo: vale o tamanho escolhido no launcher */
   g_link_want = cfg.link;
   link_apply(n); /* o arquivo de configurações pode pedir a conexão ligada */
   ClockCfg applied = cfg.clock;
@@ -726,9 +731,10 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
   n3ds_set_clock(n, cfg.clock.set ? cfg.clock.offset : 0, cfg.clock.set);
   applied = cfg.clock;
   if (scale <= 0) scale = auto_scale(cfg.layout, cfg.swap);
+  bool sized = own_size && cfg.window != WINDOW_DEFAULT;
   int lw, lh;
   layout_logical(cfg.layout, cfg.swap, &lw, &lh);
-  SDL_Window *win = SDL_CreateWindow(window_title(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, lw * scale, lh * scale, SDL_WINDOW_RESIZABLE | (g_group_n ? SDL_WINDOW_HIDDEN : 0)); /* no grupo, oculta até estar no lugar */
+  SDL_Window *win = SDL_CreateWindow(window_title(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, lw * scale, lh * scale, SDL_WINDOW_RESIZABLE | (g_group_n || sized ? SDL_WINDOW_HIDDEN : 0)); /* no grupo, oculta até estar no lugar */
   if (win) {
     int mw, mh;
     layout_min_window(cfg.layout, cfg.swap, &mw, &mh);
@@ -736,6 +742,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
     SDL_Surface *ic = SDL_CreateRGBSurfaceWithFormatFrom((void *)ICON_RGBA, 64, 64, 32, 64 * 4, SDL_PIXELFORMAT_RGBA32);
     if (ic) { SDL_SetWindowIcon(win, ic); SDL_FreeSurface(ic); }
     if (g_group_n) { group_place(win, &cfg, g_group_i, g_group_n); SDL_ShowWindow(win); }
+    else if (sized) window_open(win, &cfg, lw, lh, mw, mh);
   }
   SDL_Renderer *ren = win ? view_create_renderer(win) : NULL;
   if (!ren) { fprintf(stderr, "SDL window/renderer: %s\n", SDL_GetError()); return 1; }
@@ -773,6 +780,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
   g_pace = &pace;
   n->breathe = breathe;
   pump_init(win); /* a janela pode ser arrastada sem parar o jogo (winpump.h) */
+  WindowTrack track = {0};
   Uint32 started = SDL_GetTicks();
   while (running && !g_dead && !n->exited) {
     warn_message(n->warn);
@@ -780,6 +788,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
     int ww, wh, winw, winh;
     SDL_GetRendererOutputSize(ren, &ww, &wh);
     SDL_GetWindowSize(win, &winw, &winh);
+    window_track(&track, win, SDL_GetTicks());
     pace_window(&pace, ww, wh);
     ScreenRects rect = layout_compute(cfg.layout, g_group_n ? SCALE_FILL : cfg.scale, cfg.swap, ww, wh);
     double px_x = winw ? (double)ww / winw : 1.0, px_y = winh ? (double)wh / winh : 1.0;
@@ -805,7 +814,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
           snd_queue(dev, beep, k);
         }
         menu.volume_changed = false;
-        if (cfg.layout != last_layout || cfg.swap != last_swap) { apply_size(win, cfg.layout, cfg.swap, auto_scale(cfg.layout, cfg.swap)); last_layout = cfg.layout; last_swap = cfg.swap; }
+        if (cfg.layout != last_layout || cfg.swap != last_swap) { apply_size(win, &cfg); last_layout = cfg.layout; last_swap = cfg.swap; }
         if (r == MR_CLOCK) { n3ds_set_clock(n, cfg.clock.set ? cfg.clock.offset : 0, cfg.clock.set); applied = cfg.clock; }
         if (r == MR_LINK) { g_link_want = cfg.link; link_apply(n); }
         if (r == MR_QUIT) running = false;
@@ -862,7 +871,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
         snd_queue(dev, beep, k);
       }
       menu.volume_changed = false;
-      if (cfg.layout != last_layout || cfg.swap != last_swap) { apply_size(win, cfg.layout, cfg.swap, auto_scale(cfg.layout, cfg.swap)); last_layout = cfg.layout; last_swap = cfg.swap; }
+      if (cfg.layout != last_layout || cfg.swap != last_swap) { apply_size(win, &cfg); last_layout = cfg.layout; last_swap = cfg.swap; }
       draw_screens(&view, tex, n, &cfg, &rect);
       menu_draw(ren, &menu, &cfg, pad_count() > 0, ww, wh);
       SDL_RenderPresent(ren);
@@ -920,6 +929,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
   }
   (void)applied; (void)rom; (void)sav;
   if (!g_dead) { fsstore_save(n); warn_message(n->warn); n->breathe = NULL; }
+  if (own_size && cfg_path && (!max_frames || config_arg)) window_remember(&track, &cfg, cfg_path); /* um teste com --frames não mexe nas configurações do jogador */
   char stats[256];
   pace_stats(&pace, (SDL_GetTicks() - started) / 1000.0, stats, sizeof stats);
   fprintf(stderr, "[%s] %lu frames in %.1f s = %.2f fps; %s\n", SDL_GetCurrentVideoDriver(), nframes, (SDL_GetTicks() - started) / 1000.0,
@@ -947,6 +957,7 @@ static void usage(void) {
           "       " GAME_BIN " ROM.3ds --headless --roteiro ROTEIRO.txt [--falha TELA.ppm] [--frames N]   (passos com condicao em vez de quadro fixo; sai com 1 se um passo falhar)\n"
           "--perfil N (1 a 4): outro save, para abrir duas copias do mesmo jogo ao mesmo tempo.\n"
           "--perfil auto: o primeiro perfil (1 a 4) cujo save nao esta aberto em outra janela.\n"
+          "--janela padrao|ultimo|pequena|media|grande|maximizada|cheia: o tamanho em que a janela abre (o launcher passa); fica nas configuracoes.\n"
           "--clock AAAA-MM-DDTHH:MM: relogio do console so nesta sessao (nao vai para o arquivo).\n"
           "--lang CODIGO: idioma do console so nesta sessao (ja en fr de it es zh ko nl pt ru tw); o padrao e o ingles.\n"
           "--trace: imprime cada pedido de servico do sistema (depuracao).\n"
@@ -1008,6 +1019,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--clock") && i + 1 < argc) {
       if (!parse_clock_arg(argv[++i], &g_clock_cli_target)) { fprintf(stderr, "--clock espera AAAA-MM-DDTHH:MM (2000 a 2099)\n"); return 2; }
       g_clock_cli = true;
+    } else if (!strcmp(a, "--janela") && i + 1 < argc) { if (!parse_window_arg(argv[++i])) return 2;
     } else if (!strcmp(a, "--perfil") && i + 1 < argc) {
       if (!parse_profile_arg(argv[++i], &profile, &profile_auto)) { fprintf(stderr, "--perfil vai de 1 a 4, ou auto\n"); return 2; }
     } else if (!strcmp(a, "--log-touch")) { log_touch = true; setvbuf(stderr, NULL, _IONBF, 0); } /* o log tem de chegar na hora a quem lê o arquivo ou o cano */

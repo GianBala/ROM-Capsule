@@ -1,6 +1,7 @@
 /* Parte do frontend que não depende do aparelho: controles, turbo, volume, perfil, título da janela, --clock. */
 #include "frontend.h"
 
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -283,6 +284,88 @@ void pads_close(void) {
   for (int i = 0; i < MAX_PADS; i++) if (pads[i]) { SDL_GameControllerClose(pads[i]); pads[i] = NULL; }
 }
 
+int g_window_cli = -1;
+bool parse_window_arg(const char *a) {
+  static const char *const NAME[WINDOW_COUNT] = {"padrao", "ultimo", "pequena", "media", "grande", "maximizada", "cheia"};
+  for (int i = 0; i < WINDOW_COUNT; i++) if (!strcmp(a, NAME[i])) { g_window_cli = i; return true; }
+  fprintf(stderr, "--janela espera padrao, ultimo, pequena, media, grande, maximizada ou cheia\n");
+  return false;
+}
+
+void window_choice(Settings *cfg, const char *path) {
+  if (g_window_cli < 0 || cfg->window == g_window_cli) return;
+  cfg->window = g_window_cli;
+  if (!path) return;
+  FILE *f = fopen(path, "r");
+  bool missing = !f && errno == ENOENT;
+  if (f) fclose(f);
+  if (f || missing) settings_save(cfg, path); /* um arquivo que existe e não abre (preso por outro programa) não vira os padrões */
+}
+
+static void window_borders(SDL_Window *win, int *bt, int *bl, int *bb, int *br) {
+  if (SDL_GetWindowBordersSize(win, bt, bl, bb, br) != 0) { *bt = 31; *bl = *br = *bb = 8; } /* o sistema não diz (Wayland, alguns X11): um palpite de borda comum, melhor que a janela sair da tela */
+}
+
+/* A área útil (sem a barra de tarefas) do monitor da janela. */
+static bool window_usable(SDL_Window *win, Rect *u) {
+  SDL_Rect r;
+  int d = SDL_GetWindowDisplayIndex(win);
+  if (SDL_GetDisplayUsableBounds(d < 0 ? 0 : d, &r) != 0 || r.w < 1 || r.h < 1) return false;
+  *u = (Rect){r.x, r.y, r.w, r.h};
+  return true;
+}
+
+static void window_set(SDL_Window *win, Rect r) {
+  SDL_SetWindowSize(win, r.w, r.h);
+  SDL_SetWindowPosition(win, r.x, r.y);
+}
+
+bool window_refit(SDL_Window *win, const Settings *cfg, int lw, int lh, int mw, int mh) {
+  int pct = cfg->window == WINDOW_SMALL ? WINDOW_PCT_SMALL : cfg->window == WINDOW_MEDIUM ? WINDOW_PCT_MEDIUM : cfg->window == WINDOW_LARGE ? WINDOW_PCT_LARGE : 0;
+  Rect u;
+  if (!pct || !window_usable(win, &u)) return false;
+  int bt = 0, bl = 0, bb = 0, br = 0;
+  window_borders(win, &bt, &bl, &bb, &br);
+  window_set(win, group_window(u, lw, lh, bl, bt, br, bb, mw, mh, pct));
+  return true;
+}
+
+void window_open(SDL_Window *win, const Settings *cfg, int lw, int lh, int mw, int mh) {
+  Rect u;
+  if (cfg->window == WINDOW_LAST && cfg->win_w > 0 && cfg->win_h > 0 && window_usable(win, &u)) {
+    int bt = 0, bl = 0, bb = 0, br = 0;
+    window_borders(win, &bt, &bl, &bb, &br);
+    window_set(win, window_restore(u, cfg->win_w, cfg->win_h, bl, bt, br, bb, mw, mh));
+  } else window_refit(win, cfg, lw, lh, mw, mh);
+  int st = cfg->window == WINDOW_LAST ? cfg->win_state : cfg->window == WINDOW_MAXIMIZED ? WSTATE_MAXIMIZED : cfg->window == WINDOW_FULLSCREEN ? WSTATE_FULLSCREEN : WSTATE_NORMAL;
+  if (st == WSTATE_FULLSCREEN) SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN_DESKTOP);
+  else if (st == WSTATE_MAXIMIZED) SDL_MaximizeWindow(win);
+  SDL_ShowWindow(win);
+}
+
+void window_track(WindowTrack *t, SDL_Window *win, Uint32 now) {
+  Uint32 f = SDL_GetWindowFlags(win);
+  if (f & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)) return; /* minimizada não é um jeito de abrir: vale o de antes */
+  int st = f & SDL_WINDOW_FULLSCREEN ? WSTATE_FULLSCREEN : f & SDL_WINDOW_MAXIMIZED ? WSTATE_MAXIMIZED : WSTATE_NORMAL;
+  int w = 0, h = 0;
+  SDL_GetWindowSize(win, &w, &h);
+  if (st != t->cand_state || w != t->cand_w || h != t->cand_h) { t->cand_state = st; t->cand_w = w; t->cand_h = h; t->since = now; return; }
+  if (now - t->since < 300) return;
+  t->state = st;
+  if (st == WSTATE_NORMAL) { t->w = w; t->h = h; } /* maximizada ou em tela cheia, o tamanho guardado é o de antes: é para ele que a janela volta */
+}
+
+void window_remember(const WindowTrack *t, const Settings *cfg, const char *path) {
+  Settings s;
+  settings_defaults(&s);
+  if (!settings_load(&s, path)) s = *cfg;
+  int w = t->w > 0 ? t->w : s.win_w, h = t->h > 0 ? t->h : s.win_h;
+  if (w <= 0 || h <= 0) return;
+  if (s.win_w == w && s.win_h == h && s.win_state == t->state) return;
+  s.win_w = w; s.win_h = h; s.win_state = t->state;
+  settings_save(&s, path);
+}
+
 #if HAS_SCREENS /* só os aparelhos de duas telas abrem em grupo */
 /* --grupo I/N: põe esta janela no lugar dela na grade do grupo, na tela onde está o mouse (quem acabou de clicar em Jogar), dentro da área útil (sem a barra de tarefas): todas do mesmo tamanho, em simetria,
  * inteiras, num tamanho intermediário (GROUP_WINDOW_PCT do maior que cabe, com folga em volta) e com a proporção exata do jogo (sem faixa preta: a imagem as preenche, mesmo que a escala das configurações seja a inteira). A conta é a de layout.c (group_cell e
@@ -302,7 +385,7 @@ void group_place(SDL_Window *win, const Settings *cfg, int i, int n) {
   SDL_Rect u;
   if (SDL_GetDisplayUsableBounds(disp, &u) != 0 || u.w < 1 || u.h < 1) return;
   int bt = 0, bl = 0, bb = 0, br = 0;
-  if (SDL_GetWindowBordersSize(win, &bt, &bl, &bb, &br) != 0) { bt = 31; bl = br = bb = 8; } /* o sistema não diz (Wayland, alguns X11): um palpite de borda comum, melhor que janelas sobrepostas */
+  window_borders(win, &bt, &bl, &bb, &br);
   int lw, lh, mw, mh;
   layout_logical(cfg->layout, cfg->swap, &lw, &lh);
   layout_min_window(cfg->layout, cfg->swap, &mw, &mh);

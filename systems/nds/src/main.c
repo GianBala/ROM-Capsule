@@ -712,12 +712,15 @@ static int auto_scale(int layout, bool swap) {
   return s < 1 ? 1 : s > 4 ? 4 : s;
 }
 
-static void apply_size(SDL_Window *win, int layout, bool swap, int scale) {
+static void apply_size(SDL_Window *win, const Settings *cfg) {
+  int layout = cfg->layout, scale = auto_scale(cfg->layout, cfg->swap);
+  bool swap = cfg->swap;
   int lw, lh, mw, mh;
   layout_logical(layout, swap, &lw, &lh);
   layout_min_window(layout, swap, &mw, &mh); /* o mínimo acompanha a disposição: com as telas em 1x nenhuma borda é cortada */
   SDL_SetWindowMinimumSize(win, mw, mh);
-  SDL_SetWindowSize(win, lw * scale, lh * scale);
+  if (SDL_GetWindowFlags(win) & SDL_WINDOW_MAXIMIZED) return; /* maximizada, continua assim: a imagem é que se ajusta */
+  if (!window_refit(win, cfg, lw, lh, mw, mh)) SDL_SetWindowSize(win, lw * scale, lh * scale);
 }
 
 /* Título da janela com o estado da conexão e um aviso de 3 s no canto (conectou, desconectou, esperando o outro jogo). */
@@ -762,6 +765,8 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
   Settings cfg;
   settings_defaults(&cfg);
   if (cfg_path) settings_load(&cfg, cfg_path);
+  window_choice(&cfg, cfg_path);
+  bool own_size = scale <= 0 && !g_group_n; /* sem --scale nem --grupo: vale o tamanho escolhido no launcher */
   g_link_want = cfg.link;
   if (g_link_cli < 0 && cfg.link && !g->link.enabled) nds_link_enable(g, true); /* o arquivo de configurações pede a conexão ligada */
   cfg.dl_receive = g_dl_receive; /* --receber-download já deixou o motor em recepção; o menu mostra "Ligado" */
@@ -774,14 +779,16 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
   clock_engine_apply(g, &applied, &cfg.clock);
   applied = cfg.clock;
   if (scale <= 0) scale = auto_scale(cfg.layout, cfg.swap);
+  bool sized = own_size && cfg.window != WINDOW_DEFAULT;
   int lw, lh;
   layout_logical(cfg.layout, cfg.swap, &lw, &lh);
-  SDL_Window *win = SDL_CreateWindow(window_title(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, lw * scale, lh * scale, SDL_WINDOW_RESIZABLE | (g_group_n ? SDL_WINDOW_HIDDEN : 0)); /* no grupo, oculta até estar no lugar: a janela não pula pela tela */
+  SDL_Window *win = SDL_CreateWindow(window_title(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, lw * scale, lh * scale, SDL_WINDOW_RESIZABLE | (g_group_n || sized ? SDL_WINDOW_HIDDEN : 0)); /* no grupo, oculta até estar no lugar: a janela não pula pela tela */
   if (win) {
     int mw, mh;
     layout_min_window(cfg.layout, cfg.swap, &mw, &mh); /* o menu de remapeamento (13 ações) precisa de 342 pixels de altura, e as telas em 1x de 384 (vertical) ou 512 de largura (lado a lado) */
     SDL_SetWindowMinimumSize(win, mw, mh);
     if (g_group_n) { group_place(win, &cfg, g_group_i, g_group_n); SDL_ShowWindow(win); }
+    else if (sized) window_open(win, &cfg, lw, lh, mw, mh);
     SDL_Surface *ic = SDL_CreateRGBSurfaceWithFormatFrom((void *)ICON_RGBA, 64, 64, 32, 64 * 4, SDL_PIXELFORMAT_RGBA32);
     if (ic) { SDL_SetWindowIcon(win, ic); SDL_FreeSurface(ic); }
   }
@@ -825,6 +832,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
   hires_open(g_group_n); /* sem memória para ela, a imagem fica na resolução do aparelho */
   menu.hires_off = !g_hires;
   pump_init(win); /* a janela pode ser arrastada sem parar o jogo (winpump.h) */
+  WindowTrack track = {0};
   Uint32 started = SDL_GetTicks();
   while (running) {
     warn_message(g->warn);
@@ -833,6 +841,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
     int ww, wh, winw, winh;
     SDL_GetRendererOutputSize(ren, &ww, &wh);
     SDL_GetWindowSize(win, &winw, &winh);
+    window_track(&track, win, SDL_GetTicks());
     pace_window(&pace, ww, wh);
     ScreenRects rect = layout_compute(cfg.layout, g_group_n ? SCALE_FILL : cfg.scale, cfg.swap, ww, wh); /* no grupo a janela tem a proporção exata do jogo e a imagem a preenche (a escala inteira deixaria faixas) */
     double px_per_win_x = winw ? (double)ww / winw : 1.0, px_per_win_y = winh ? (double)wh / winh : 1.0;
@@ -856,7 +865,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
           snd_queue(dev, beep, n);
         }
         menu.volume_changed = false;
-        if (cfg.layout != last_layout || cfg.swap != last_swap) { apply_size(win, cfg.layout, cfg.swap, auto_scale(cfg.layout, cfg.swap)); last_layout = cfg.layout; last_swap = cfg.swap; }
+        if (cfg.layout != last_layout || cfg.swap != last_swap) { apply_size(win, &cfg); last_layout = cfg.layout; last_swap = cfg.swap; }
         if (r == MR_CLOCK) { clock_engine_apply(g, &applied, &cfg.clock); applied = cfg.clock; }
         if (r == MR_LINK) { g_link_want = cfg.link; nds_link_enable(g, g_link_cli >= 0 ? g_link_cli == 1 : cfg.link); }   /* o item "Sem fio local" liga ou desliga; --link/--no-link mandam mais que o menu */
         if (r == MR_SLOT2) { /* trocou o cartucho de GBA: grava a escolha e liga o aparelho de novo com ele */
@@ -931,7 +940,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
         snd_queue(dev, beep, n);
       }
       menu.volume_changed = false;
-      if (cfg.layout != last_layout || cfg.swap != last_swap) { apply_size(win, cfg.layout, cfg.swap, auto_scale(cfg.layout, cfg.swap)); last_layout = cfg.layout; last_swap = cfg.swap; }
+      if (cfg.layout != last_layout || cfg.swap != last_swap) { apply_size(win, &cfg); last_layout = cfg.layout; last_swap = cfg.swap; }
       draw_screens(&view, tex, g, &cfg, &rect);
       menu_draw(ren, &menu, &cfg, pad_count() > 0, ww, wh);
       SDL_RenderPresent(ren);
@@ -1040,6 +1049,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
 #endif
   }
   if (!g_dead) { nds_save(g); warn_message(g->warn); }
+  if (own_size && cfg_path && (!max_frames || config_arg)) window_remember(&track, &cfg, cfg_path); /* um teste com --frames não mexe nas configurações do jogador */
   char stats[256];
   pace_stats(&pace, (SDL_GetTicks() - started) / 1000.0, stats, sizeof stats);
   fprintf(stderr, "[%s] %lu frames in %.1f s = %.2f fps; %s\n", SDL_GetCurrentVideoDriver(), nframes, (SDL_GetTicks() - started) / 1000.0,
@@ -1083,6 +1093,7 @@ static void usage(void) {
           "--rom-offset N --rom-size M: a ROM comeca no byte N do arquivo dado e tem M bytes (o executavel com a ROM embutida passa o proprio arquivo; sem isto, a ROM e o arquivo inteiro).\n"
           "--perfil N (1 a 4): outro save, para abrir duas copias do mesmo jogo ao mesmo tempo (ex.: trocar Pokemon entre elas).\n"
           "--perfil auto: o primeiro perfil (1 a 4) cujo save nao esta aberto em outra janela.\n"
+          "--janela padrao|ultimo|pequena|media|grande|maximizada|cheia: o tamanho em que a janela abre (o launcher passa); fica nas configuracoes.\n"
           "--clock AAAA-MM-DDTHH:MM: relogio do console so nesta sessao (nao vai para o arquivo; no Game Boy Color muda o contador do save).\n"
           "--draw-every N (so com --headless): compoe a imagem de 1 quadro a cada N (e dos de --shot); os outros so mantem o estado, como o turbo faz (para testar).\n"
           "--hires N[s]: so com --headless: desenha o 3D tambem em N vezes a resolucao (1 a 6; s: com as bordas suavizadas) e grava cada --shot tambem em ARQUIVO.hr.ppm (para comparar).\n"
@@ -1130,6 +1141,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--clock") && i + 1 < argc) {
       if (!parse_clock_arg(argv[++i], &g_clock_cli_target)) { fprintf(stderr, "--clock espera AAAA-MM-DDTHH:MM (2000 a 2099)\n"); return 2; }
       g_clock_cli = true;
+    } else if (!strcmp(a, "--janela") && i + 1 < argc) { if (!parse_window_arg(argv[++i])) return 2;
     } else if (!strcmp(a, "--perfil") && i + 1 < argc) {
       if (!parse_profile_arg(argv[++i], &profile, &profile_auto)) { fprintf(stderr, "--perfil vai de 1 a 4, ou auto\n"); return 2; }
     }

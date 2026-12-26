@@ -156,12 +156,17 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
   Settings cfg;
   settings_defaults(&cfg);
   if (cfg_path) settings_load(&cfg, cfg_path);
+  window_choice(&cfg, cfg_path);
+  bool own_size = scale <= 0; /* sem --scale: vale o tamanho escolhido no launcher */
+  if (scale <= 0) scale = 4;
+  bool sized = own_size && cfg.window != WINDOW_DEFAULT;
   SDL_Window *win = SDL_CreateWindow(window_title(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                                     SCREEN_W * scale, SCREEN_H * scale, SDL_WINDOW_RESIZABLE);
+                                     SCREEN_W * scale, SCREEN_H * scale, SDL_WINDOW_RESIZABLE | (sized ? SDL_WINDOW_HIDDEN : 0)); /* oculta até estar no tamanho escolhido */
   if (win) {
     SDL_SetWindowMinimumSize(win, M_MIN_W, M_MIN_H);
     SDL_Surface *ic = SDL_CreateRGBSurfaceWithFormatFrom((void *)ICON_RGBA, 64, 64, 32, 64 * 4, SDL_PIXELFORMAT_RGBA32);
     if (ic) { SDL_SetWindowIcon(win, ic); SDL_FreeSurface(ic); }
+    if (sized) window_open(win, &cfg, SCREEN_W, SCREEN_H, M_MIN_W, M_MIN_H);
   }
   SDL_Renderer *ren = win ? view_create_renderer(win) : NULL; /* sem exigir aceleração: o SDL prefere o acelerado e cai para o de software (VM sem 3D, desktop remoto) */
   if (!ren) { fprintf(stderr, "SDL window/renderer: %s\n", SDL_GetError()); return 1; }
@@ -203,7 +208,9 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
   unsigned long nframes = 0;
   pump_init(win); /* a janela pode ser arrastada sem parar o jogo (winpump.h) */
   Uint32 started = SDL_GetTicks();
+  WindowTrack track = {0};
   while (running) {
+    window_track(&track, win, SDL_GetTicks());
     warn_message(g->warn);
     lk->lang = cfg.lang;   /* os avisos e o título da conexão seguem o idioma do menu (o link_init zera o campo a cada reinício) */
     link_poll(lk, m_ticks(g));
@@ -323,6 +330,7 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
     g->apu.nbuf = 0;
   }
   if (!g_dead) { m_save(g); warn_message(g->warn); }
+  if (own_size && cfg_path && (!max_frames || config_arg)) window_remember(&track, &cfg, cfg_path); /* um teste com --frames não mexe nas configurações do jogador */
   char stats[256];
   pace_stats(&pace, (SDL_GetTicks() - started) / 1000.0, stats, sizeof stats);
   fprintf(stderr, "[%s] %lu frames in %.1f s = %.2f fps; %s\n", SDL_GetCurrentVideoDriver(), nframes, (SDL_GetTicks() - started) / 1000.0,
@@ -348,6 +356,7 @@ static void usage(void) {
           "--rom-offset N --rom-size M: a ROM comeca no byte N do arquivo dado e tem M bytes (o executavel com a ROM embutida passa o proprio arquivo; sem isto, a ROM e o arquivo inteiro).\n"
           "--perfil N (1 a 4): outro save, para abrir duas copias do mesmo jogo ao mesmo tempo (ex.: trocar Pokemon entre elas).\n"
           "--perfil auto: o primeiro perfil (1 a 4) cujo save nao esta aberto em outra janela.\n"
+          "--janela padrao|ultimo|pequena|media|grande|maximizada|cheia: o tamanho em que a janela abre (o launcher passa); fica nas configuracoes.\n"
           "--clock AAAA-MM-DDTHH:MM: relogio do console so nesta sessao (nao vai para o arquivo; no Game Boy Color muda o contador do save).\n"
           "--draw-every N (so com --headless): compoe a imagem de 1 quadro a cada N (e dos de --shot); os outros so mantem o estado, como o turbo faz (para testar).\n"
           "--restart FRAME (so com --headless): reinicia o jogo nesse quadro, como o item \"Reiniciar o jogo\" do menu (para testar).\n"
@@ -364,7 +373,7 @@ int main(int argc, char **argv) {
   const char *rom = NULL, *sav = NULL, *config = NULL;
   int profile = 1;
   bool profile_auto = false;
-  int scale = 4, frames = 0;
+  int scale = 0, frames = 0;
   bool hl = false;
   Press press[256]; int np = 0;
   Shot shot[64]; int ns = 0;
@@ -387,6 +396,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--clock") && i + 1 < argc) {
       if (!parse_clock_arg(argv[++i], &g_clock_cli_target)) { fprintf(stderr, "--clock espera AAAA-MM-DDTHH:MM (2000 a 2099)\n"); return 2; }
       g_clock_cli = true;
+    } else if (!strcmp(a, "--janela") && i + 1 < argc) { if (!parse_window_arg(argv[++i])) return 2;
     } else if (!strcmp(a, "--perfil") && i + 1 < argc) {
       if (!parse_profile_arg(argv[++i], &profile, &profile_auto)) { fprintf(stderr, "--perfil vai de 1 a 4, ou auto\n"); return 2; }
     }
@@ -432,7 +442,7 @@ int main(int argc, char **argv) {
   if (hl && g_link_cli == 1) link_setup(&g, true);
   if (hl && g_link_cli == 1) link_wait_peer(&g, 10000);
   g_press = press; g_npress = np;
-  int rc = hl ? headless(&g, frames, press, np, shot, ns, rom, sav, restart_at) : window_loop(&g, rom, sav, scale < 1 ? 1 : scale, frames, config);
+  int rc = hl ? headless(&g, frames, press, np, shot, ns, rom, sav, restart_at) : window_loop(&g, rom, sav, scale, frames, config);
   if (!g_dead) { link_enable(&g.link, false); m_free(&g); } /* depois de um reinício que não carregou, o motor já está vazio */
   return rc;
 }

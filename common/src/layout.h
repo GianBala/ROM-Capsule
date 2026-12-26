@@ -26,6 +26,13 @@ Rect fit_rect(int cw, int ch, ScaleMode mode, int win_w, int win_h);
 Rect group_cell(Rect usable, int n, int idx, int lw, int lh, int extra_w, int extra_h, int gap);
 Rect group_window(Rect cell, int lw, int lh, int bl, int bt, int br, int bb, int min_w, int min_h, int pct);
 
+/* A janela solta, com a mesma conta: group_window na área útil inteira, com uma destas frações do maior tamanho que cabe. */
+#define WINDOW_PCT_SMALL 50
+#define WINDOW_PCT_MEDIUM 70
+#define WINDOW_PCT_LARGE 90
+/* O CONTEÚDO de w x h (o tamanho da última vez) no centro da área útil; se não couber com as bordas (outro monitor), encolhe sem mudar de proporção. Nunca abaixo do mínimo. */
+Rect window_restore(Rect usable, int w, int h, int bl, int bt, int br, int bb, int min_w, int min_h);
+
 #if HAS_SCREENS
 /* top e bot são onde vão o CONTEÚDO da tela de cima e o da tela de baixo (a de toque), esteja cada um em cima, embaixo, à esquerda ou à direita:
  * o ajuste "trocar as telas" muda as posições, não o significado dos retângulos. O toque vale sempre em bot. */

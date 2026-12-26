@@ -34,6 +34,9 @@ extern const int RESOLUTIONS[RESOLUTION_COUNT]; /* os valores que o menu oferece
 typedef enum { TURBO_AUDIO_PITCH, TURBO_AUDIO_KEEP, TURBO_AUDIO_MUTE, TURBO_AUDIO_COUNT } TurboAudio;
 /* Tamanho das letras do menu: o normal acompanha a janela; pequeno e grande andam um degrau abaixo e um acima (o grande rola a lista se a altura não bastar). */
 typedef enum { MENU_SIZE_SMALL, MENU_SIZE_NORMAL, MENU_SIZE_LARGE, MENU_SIZE_COUNT } MenuSize;
+/* O tamanho em que a janela abre: o de sempre do aparelho, o que ela tinha ao ser fechada, uma fração da tela (WINDOW_PCT, layout.h), maximizada ou em tela cheia. Quem escolhe é o launcher (--janela). */
+typedef enum { WINDOW_DEFAULT, WINDOW_LAST, WINDOW_SMALL, WINDOW_MEDIUM, WINDOW_LARGE, WINDOW_MAXIMIZED, WINDOW_FULLSCREEN, WINDOW_COUNT } WindowMode;
+typedef enum { WSTATE_NORMAL, WSTATE_MAXIMIZED, WSTATE_FULLSCREEN, WSTATE_COUNT } WindowState;
 /* Idioma da interface: o jogador troca no item "Language"/"Idioma" do menu (lang.h). */
 /* Entrada de controle: um SDL_GameControllerButton, ou um dos gatilhos (que no SDL são eixos). */
 enum { PAD_NONE = -1, PAD_LTRIG = 100, PAD_RTRIG = 101 };
@@ -67,6 +70,9 @@ typedef struct {
 #endif
   int turbo_audio;    /* TurboAudio */
   int menu_size;      /* MenuSize */
+  int window;         /* WindowMode */
+  int win_w, win_h;   /* o tamanho da janela (fora de maximizada e de tela cheia) quando foi fechada da última vez; 0 = ainda não se sabe */
+  int win_state;      /* e como ela estava (WindowState) */
   int lang;           /* LANG_EN ou LANG_PT: a língua do menu */
   bool clock_temp;    /* --clock: o relógio vale só nesta sessão; settings_save grava clock_keep no lugar de clock */
   ClockCfg clock_keep;

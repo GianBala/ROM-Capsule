@@ -57,6 +57,20 @@ extern bool g_speed_cli_on;
 extern double g_speed_cli;
 bool parse_speed_arg(const char *a);
 
+/* --janela padrao|ultimo|pequena|media|grande|maximizada|cheia: o tamanho em que a janela abre. O launcher passa a escolha, e ela fica nas configurações: vale também para quem abre pelo atalho. */
+extern int g_window_cli; /* WindowMode; -1 = não veio */
+bool parse_window_arg(const char *a);
+void window_choice(Settings *cfg, const char *path); /* aplica --janela às configurações já lidas de path e, se mudou, grava */
+/* Põe a janela (criada oculta) no tamanho de cfg->window, no centro da área útil, e a mostra. lw x lh é a imagem do aparelho em 1x e mw x mh, a janela mínima. */
+void window_open(SDL_Window *win, const Settings *cfg, int lw, int lh, int mw, int mh);
+/* A disposição das telas mudou: o tamanho da fração escolhida na proporção nova. false = cfg->window não é uma fração (o chamador decide o tamanho). */
+bool window_refit(SDL_Window *win, const Settings *cfg, int lw, int lh, int mw, int mh);
+/* O tamanho da janela enquanto o jogo roda: window_track a cada volta do laço, e window_remember, ao fechar, o grava nas configurações (só ele: o resto do arquivo pode ter mudado em outra
+ * janela do mesmo jogo). Um tamanho só conta depois de parado por um instante: ao maximizar, o sistema pode avisar o tamanho novo antes do estado novo. */
+typedef struct { int w, h, state, cand_w, cand_h, cand_state; Uint32 since; } WindowTrack;
+void window_track(WindowTrack *t, SDL_Window *win, Uint32 now);
+void window_remember(const WindowTrack *t, const Settings *cfg, const char *path);
+
 /* --grupo I/N: esta é a janela I (de 1 a N; *i recebe de 0 a N-1) de um grupo de N janelas (2 a 4) lado a lado. false, já com a mensagem, se o texto não vale. */
 #if HAS_SCREENS
 bool parse_group_arg(const char *a, int *i, int *n);

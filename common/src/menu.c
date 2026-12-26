@@ -380,7 +380,7 @@ static MenuResult nav_apply(Menu *m, Settings *s, Nav n, const char *cfg_path, b
       break;
     case MI_KEYS: m->scr = SCR_KEYS; m->sel = 0; m->scroll = 0; break;
     case MI_PAD: m->scr = SCR_PAD; m->sel = 0; m->scroll = 0; break;
-    case MI_RESET: { int keep = s->lang; settings_defaults(s); s->lang = keep; m->volume_changed = true; save(s, cfg_path); snprintf(m->msg, sizeof m->msg, "%s", TR(s->lang, "Defaults restored", "Padr\xc3\xb5" "es restaurados")); break; } /* o idioma fica: o menu não vira outra língua no meio do aviso */
+    case MI_RESET: { Settings k = *s; settings_defaults(s); s->lang = k.lang; s->window = k.window; s->win_w = k.win_w; s->win_h = k.win_h; s->win_state = k.win_state; m->volume_changed = true; save(s, cfg_path); snprintf(m->msg, sizeof m->msg, "%s", TR(s->lang, "Defaults restored", "Padr\xc3\xb5" "es restaurados")); break; } /* o idioma fica: o menu não vira outra língua no meio do aviso; e o tamanho da janela, que se escolhe no launcher e não aqui */
     case MI_RESTART: return MR_RESTART;
     case MI_QUIT: return MR_QUIT;
     default: break;

@@ -10,7 +10,7 @@ arquivo de configurações e a linha de comando. Vale para os 20 jogos; o que é
 | Título | o nome do jogo (`NAME` do `game.conf`); com `--perfil N` (N > 1), "<nome> (perfil N)"; com a conexão ligada, acrescenta o estado, na língua do menu ("connected to Pokémon Red" e "waiting for another game" em inglês, o padrão; "conectado com Pokémon Red" e "aguardando outro jogo" em português) |
 | ID da janela | `ID` do `game.conf`, definido antes do `SDL_Init` (`SDL_VIDEO_X11_WMCLASS` e `SDL_VIDEO_WAYLAND_WMCLASS`) para a barra de tarefas achar o ícone certo |
 | Ícone | o `icon.h` do jogo (64x64) |
-| Tamanho inicial | Game Boy e Color: 4x (640x576); GBA: 4x (960x640); DS: a maior escala inteira (até 4x) que cabe na área útil do monitor; `--scale N` troca (de 1 a 32; um número maior vira 32 e texto ou negativo vira o tamanho padrão) |
+| Tamanho inicial | Game Boy e Color: 4x (640x576); GBA: 4x (960x640); DS: a maior escala inteira (até 4x) que cabe na área útil do monitor; `--scale N` troca (de 1 a 32; um número maior vira 32 e texto ou negativo vira o tamanho padrão). O launcher oferece outros em "Configuração do jogo > Tamanho da janela ao abrir" (a opção `--janela`): **último tamanho usado** (o que a janela tinha ao ser fechada, inclusive maximizada ou em tela cheia), **pequena**, **média** e **grande** (50%, 70% e 90% do maior que cabe na área útil, na proporção exata do jogo), **maximizada** e **tela cheia**. A escolha fica nas configurações do jogo e vale também para quem abre pelo atalho; no grupo de janelas quem decide é a grade, e `--scale` manda mais. Trocar a disposição das telas (DS e 3DS) refaz a fração na proporção nova |
 | Renderizador | sem exigir aceleração: o SDL prefere o acelerado e cai para o de software (VM sem 3D, desktop remoto); se nem a janela, o renderizador ou as texturas puderem ser criados, o programa escreve o motivo no `stderr` e sai com 1 |
 | Som | o áudio é iniciado à parte do vídeo: sem servidor de som o jogo abre mudo ("audio disabled" no `stderr`) em vez de não abrir |
 | Log da sessão | o jogo montado pelo launcher (com `--rom-offset`) aberto sem terminal (pelo launcher, pelo atalho ou com duplo clique) não tem onde mostrar o `stderr`: ele vai para `<save sem o .sav>.log`, ao lado do save (a pasta do "Explorar arquivos"), refeito a cada sessão e um por perfil. A primeira linha diz versão, jogo, data, sistema e versão do SDL; a segunda, os drivers de vídeo e som e o renderizador. Aberto de um terminal, ou com a saída redirecionada para um arquivo ou um cano, nada muda (`common/src/sessionlog.c`; o 3DS, que ainda não é distribuído, não tem) |
@@ -238,6 +238,8 @@ com o nome da pasta de dados.
 | `smooth_edges` | `1` (padrão) ou `0` | 3DS |
 | `turbo_audio` | `pitch`, `keep` ou `mute` | todos |
 | `menu_size` | `small`, `normal` ou `large` | todos |
+| `window` | `default`, `last`, `small`, `medium`, `large`, `maximized` ou `fullscreen`: o tamanho em que a janela abre | todos |
+| `window_last` | `LARGURAxALTURA,estado` (`normal`, `maximized` ou `fullscreen`) de quando a janela foi fechada da última vez; só isto é regravado ao fechar, para não desfazer o que outra janela do mesmo jogo mudou | todos |
 | `language` | `en` (padrão) ou `pt`: a língua do menu | todos |
 | `key.<ação>` | nome SDL da tecla (por exemplo `Return`, `Left Shift`) | todos |
 | `pad.<ação>` | nome SDL do botão, `lefttrigger`, `righttrigger` ou `none` | todos |
@@ -266,6 +268,7 @@ para fora de 2000–2099 volta para o relógio do PC. O fuzz do arquivo (`make f
 | Opção | Efeito |
 | --- | --- |
 | `--scale N` | escala inicial da janela (1 a 32) |
+| `--janela MODO` | o tamanho em que a janela abre: `padrao`, `ultimo`, `pequena`, `media`, `grande`, `maximizada` ou `cheia`; fica nas configurações (o launcher passa) |
 | `--save`, `--config` | outro caminho para o save e para as configurações |
 | `--perfil N` | perfil de 1 a 4 |
 | `--perfil auto` | o primeiro perfil (1 a 4) cujo save não está aberto em outra janela; `common/scripts/perfil-auto.sh` confere com processos vivos ao mesmo tempo |

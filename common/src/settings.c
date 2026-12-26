@@ -64,6 +64,9 @@ void settings_defaults(Settings *s) {
   s->resolution = 0;
   s->smooth_edges = true;
 #endif
+  s->window = WINDOW_DEFAULT;
+  s->win_w = s->win_h = 0;
+  s->win_state = WSTATE_NORMAL;
   s->lang = LANG_EN;
   s->clock_temp = false;
 }
@@ -91,6 +94,8 @@ static const char *const SCALE_NAME[] = {"fill", "integer", "mixed"};
 static const char *const FILTER_NAME[] = {"sharp", "smooth", "sharp-bilinear"};
 static const char *const TURBO_AUDIO_NAME[] = {"pitch", "keep", "mute"};
 static const char *const MENU_SIZE_NAME[] = {"small", "normal", "large"};
+static const char *const WINDOW_NAME[] = {"default", "last", "small", "medium", "large", "maximized", "fullscreen"};
+static const char *const WSTATE_NAME[] = {"normal", "maximized", "fullscreen"};
 
 /* Índice do nome na lista (que tem n nomes), ou -1 se o texto não for nenhum deles. */
 static int name_index(const char *val, const char *const *names, int n) {
@@ -151,6 +156,16 @@ bool settings_load(Settings *s, const char *path) {
     } else if (!strcmp(name, "menu_size")) {
       int v = name_index(val, MENU_SIZE_NAME, MENU_SIZE_COUNT);
       if (v >= 0) s->menu_size = v;
+    } else if (!strcmp(name, "window")) {
+      int v = name_index(val, WINDOW_NAME, WINDOW_COUNT);
+      if (v >= 0) s->window = v;
+    } else if (!strcmp(name, "window_last")) { /* LARGURAxALTURA,estado */
+      int w = 0, h = 0;
+      char st[16] = "";
+      if (sscanf(val, "%dx%d,%15s", &w, &h, st) == 3 && w > 0 && h > 0 && w <= 32767 && h <= 32767) {
+        int v = name_index(st, WSTATE_NAME, WSTATE_COUNT);
+        if (v >= 0) { s->win_w = w; s->win_h = h; s->win_state = v; }
+      }
     } else if (!strcmp(name, "language")) {
       static const char *const LANG_KEY[] = {"en", "pt"};
       int v = name_index(val, LANG_KEY, LANG_COUNT);
@@ -210,6 +225,8 @@ bool settings_save(const Settings *s, const char *path) {
   fprintf(f, "smooth_edges=%d\n", s->smooth_edges ? 1 : 0);
 #endif
   fprintf(f, "turbo_audio=%s\nmenu_size=%s\n", TURBO_AUDIO_NAME[s->turbo_audio], MENU_SIZE_NAME[s->menu_size]);
+  fprintf(f, "window=%s\n", WINDOW_NAME[s->window]);
+  if (s->win_w > 0 && s->win_h > 0) fprintf(f, "window_last=%dx%d,%s\n", s->win_w, s->win_h, WSTATE_NAME[s->win_state]);
   fprintf(f, "language=%s\n", s->lang == LANG_PT ? "pt" : "en");
   for (int a = 0; a < ACT_COUNT; a++) fprintf(f, "key.%s=%s\n", ACT_KEY[a], SDL_GetScancodeName(s->key[a]));
   for (int a = 0; a < PAD_ACT_COUNT; a++) fprintf(f, "pad.%s=%s\n", ACT_KEY[a], pad_to_name(s->pad[a]));

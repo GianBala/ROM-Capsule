@@ -767,6 +767,120 @@ static SDL_Event wheel(int dy) { SDL_Event e; memset(&e, 0, sizeof e); e.type = 
 static SDL_Event cbtn(int type, int b) { SDL_Event e; memset(&e, 0, sizeof e); e.type = type; e.cbutton.button = b; return e; }
 static MenuResult ev(Menu *m, Settings *s, SDL_Event e) { return menu_event(m, s, &e, NULL, true); }
 
+/* O tamanho em que a janela abre: o arquivo, a conta e a janela de verdade (no vídeo "dummy" do SDL, que não mostra nada). */
+static void test_window(void) {
+  puts("== tamanho da janela ao abrir");
+  Settings d, s, l;
+  settings_defaults(&d);
+  CHECK(d.window == WINDOW_DEFAULT && !d.win_w && !d.win_h && d.win_state == WSTATE_NORMAL, "padrão: o tamanho de sempre");
+  bool modos = true;
+  for (int m = 0; m < WINDOW_COUNT; m++) {
+    s = d; s.window = m;
+    settings_defaults(&l);
+    modos = modos && settings_save(&s, CFG) && settings_load(&l, CFG) && l.window == m && !l.win_w;
+  }
+  CHECK(modos, "cada escolha vai para o arquivo e volta");
+  s = d; s.win_w = 801; s.win_h = 603; s.win_state = WSTATE_MAXIMIZED;
+  settings_defaults(&l);
+  CHECK(settings_save(&s, CFG) && settings_load(&l, CFG) && l.win_w == 801 && l.win_h == 603 && l.win_state == WSTATE_MAXIMIZED, "o último tamanho e o estado também");
+  static const char *const RUIM[] = {"window=enorme\nwindow_last=800x600\n", "window=\nwindow_last=0x600,normal\n", "window=7\nwindow_last=-5x600,normal\n", "window_last=99999x600,normal\n", "window_last=800x600,torta\n", "window_last=,\n"};
+  bool ignora = true;
+  for (size_t i = 0; i < sizeof RUIM / sizeof *RUIM; i++) { l = s; l.window = WINDOW_LARGE; write_cfg(RUIM[i]); settings_load(&l, CFG); ignora = ignora && l.window == WINDOW_LARGE && l.win_w == 801 && l.win_h == 603 && l.win_state == WSTATE_MAXIMIZED; }
+  CHECK(ignora, "valores inválidos são ignorados");
+
+  static const char *const ARG[] = {"padrao", "ultimo", "pequena", "media", "grande", "maximizada", "cheia"};
+  bool args = true;
+  for (int m = 0; m < WINDOW_COUNT; m++) args = args && parse_window_arg(ARG[m]) && g_window_cli == m;
+  g_window_cli = -1;
+  CHECK(args && !parse_window_arg("gigante") && !parse_window_arg("") && g_window_cli == -1, "--janela aceita os sete nomes e recusa o resto");
+
+  remove(CFG);
+  l = d; g_window_cli = WINDOW_LARGE;
+  window_choice(&l, CFG);
+  settings_defaults(&s);
+  CHECK(l.window == WINDOW_LARGE && settings_load(&s, CFG) && s.window == WINDOW_LARGE, "--janela vale na hora e já fica no arquivo, mesmo na primeira vez");
+  s.volume = 30; settings_save(&s, CFG);
+  g_window_cli = WINDOW_DEFAULT; window_choice(&s, CFG);
+  settings_defaults(&l); settings_load(&l, CFG);
+  CHECK(l.window == WINDOW_DEFAULT && l.volume == 30, "voltar ao padrão também se grava, e o resto do arquivo fica");
+  g_window_cli = -1; s.window = WINDOW_SMALL; window_choice(&s, CFG);
+  CHECK(s.window == WINDOW_SMALL, "sem --janela vale o que está no arquivo");
+
+  Rect u = {0, 40, 1920, 1000};
+  Rect r = window_restore(u, 800, 600, 8, 31, 8, 8, 160, 144);
+  CHECK(r.w == 800 && r.h == 600 && r.x == 560 && r.y == 40 + (1000 - 639) / 2 + 31, "o último tamanho volta igual, no centro da área útil");
+  r = window_restore(u, 1600, 2400, 8, 31, 8, 8, 160, 144);
+  CHECK(r.h == 961 && r.w == 640 && r.y == 71, "num monitor menor, encolhe até caber com as bordas, na mesma proporção");
+  r = window_restore(u, 3808, 961, 8, 31, 8, 8, 160, 144);
+  CHECK(r.w == 1904 && r.h == 480 && r.x == 8, "...e também quando sobra só na largura");
+  r = window_restore(u, 10, 10, 8, 31, 8, 8, 160, 144);
+  CHECK(r.w == 160 && r.h == 144, "nunca abaixo da janela mínima");
+
+  if (SDL_InitSubSystem(SDL_INIT_VIDEO) != 0) { CHECK(false, "vídeo de teste"); return; }
+#if HAS_SCREENS
+  int lw, lh;
+  layout_logical(LAYOUT_VERTICAL, false, &lw, &lh);
+#else
+  int lw = SCREEN_W, lh = SCREEN_H;
+#endif
+  int mw = lw / 2, mh = lh / 2, w[WINDOW_COUNT] = {0}, h[WINDOW_COUNT] = {0};
+  Uint32 st[WINDOW_COUNT] = {0};
+  SDL_Rect tela;
+  SDL_GetDisplayUsableBounds(0, &tela);
+  bool visivel = true, cabe = true;
+  for (int m = 1; m < WINDOW_COUNT; m++) {
+    SDL_Window *win = SDL_CreateWindow("t", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, lw, lh, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN);
+    s = d; s.window = m; s.win_w = 333; s.win_h = 444;
+    window_open(win, &s, lw, lh, mw, mh);
+    st[m] = SDL_GetWindowFlags(win);
+    SDL_GetWindowSize(win, &w[m], &h[m]);
+    visivel = visivel && !(st[m] & SDL_WINDOW_HIDDEN);
+    if (m >= WINDOW_SMALL && m <= WINDOW_LARGE) cabe = cabe && w[m] <= tela.w && h[m] <= tela.h && w[m] * lh == h[m] * lw;
+    SDL_DestroyWindow(win);
+  }
+  CHECK(visivel, "a janela, criada oculta, aparece em todos os modos");
+  CHECK(w[WINDOW_LAST] == 333 && h[WINDOW_LAST] == 444, "último");
+  CHECK(cabe && w[WINDOW_SMALL] < w[WINDOW_MEDIUM] && w[WINDOW_MEDIUM] < w[WINDOW_LARGE], "pequena, média e grande crescem, cabem na tela e têm a proporção exata");
+  CHECK((st[WINDOW_FULLSCREEN] & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN_DESKTOP && !(st[WINDOW_LARGE] & SDL_WINDOW_FULLSCREEN), "a tela cheia abre em tela cheia, e só ela");
+
+  /* o tamanho ao fechar */
+  SDL_Window *win = SDL_CreateWindow("t", 0, 0, 400, 300, SDL_WINDOW_RESIZABLE);
+  WindowTrack t = {0};
+  window_track(&t, win, 1000); window_track(&t, win, 1100);
+  CHECK(t.w == 0, "um tamanho recém-chegado ainda não conta");
+  window_track(&t, win, 1300);
+  CHECK(t.w == 400 && t.h == 300 && t.state == WSTATE_NORMAL, "parado, conta");
+  SDL_SetWindowSize(win, 500, 350); window_track(&t, win, 1310);
+  SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN_DESKTOP); window_track(&t, win, 1320); window_track(&t, win, 1700);
+  CHECK(t.state == WSTATE_FULLSCREEN && t.w == 400 && t.h == 300, "em tela cheia guarda o estado, e o tamanho continua o da janela");
+  s = d; s.volume = 40; s.window = WINDOW_LAST; settings_save(&s, CFG);
+  s.volume = 90; /* a memória desta janela está atrasada: outra janela mudou o volume no arquivo */
+  window_remember(&t, &s, CFG);
+  settings_defaults(&l); settings_load(&l, CFG);
+  CHECK(l.volume == 40 && l.window == WINDOW_LAST && l.win_w == 400 && l.win_h == 300 && l.win_state == WSTATE_FULLSCREEN, "ao fechar grava só o tamanho, sem desfazer o que outra janela gravou");
+  SDL_SetWindowFullscreen(win, 0); SDL_SetWindowSize(win, 640, 480);
+  window_track(&t, win, 2000); window_track(&t, win, 2400);
+  remove(CFG);
+  s = d; s.volume = 70;
+  window_remember(&t, &s, CFG);
+  settings_defaults(&l);
+  CHECK(settings_load(&l, CFG) && l.volume == 70 && l.win_w == 640 && l.win_h == 480 && l.win_state == WSTATE_NORMAL, "sem arquivo, grava as configurações em uso com o tamanho");
+  WindowTrack nada = {0};
+  remove(CFG);
+  window_remember(&nada, &d, CFG);
+  FILE *f = fopen(CFG, "r");
+  CHECK(!f, "sem tamanho conhecido, nada é gravado");
+  if (f) fclose(f);
+  CHECK(!window_refit(win, &d, lw, lh, mw, mh), "fora das frações, a disposição nova não muda o tamanho por aqui");
+  s.window = WINDOW_MEDIUM;
+  int nw, nh;
+  bool ok = window_refit(win, &s, lh, lw, mh, mw);
+  SDL_GetWindowSize(win, &nw, &nh);
+  CHECK(ok && nw * lw == nh * lh, "com a fração, segue a proporção da disposição nova");
+  SDL_DestroyWindow(win);
+  SDL_QuitSubSystem(SDL_INIT_VIDEO);
+}
+
 static void test_menu(void) {
   puts("== menu: texto, linhas, rolagem, mouse e repetição");
   char buf[64];
@@ -1251,8 +1365,11 @@ static void test_language(void) {
   CHECK(s.lang == LANG_PT, "...e segurar o botão não fica trocando de língua (só há duas)");
   ev(&m, &s, cbtn(SDL_CONTROLLERBUTTONUP, SDL_CONTROLLER_BUTTON_DPAD_RIGHT));
   s.lang = LANG_PT;
+  s.window = WINDOW_LARGE; s.win_w = 700; s.win_h = 500; s.win_state = WSTATE_MAXIMIZED;
   while (m.sel != MI_RESET) ev(&m, &s, key(SDL_SCANCODE_DOWN));
   ev(&m, &s, key(SDL_SCANCODE_RETURN));
+  CHECK(s.window == WINDOW_LARGE && s.win_w == 700 && s.win_h == 500 && s.win_state == WSTATE_MAXIMIZED, "...nem o tamanho da janela, que se escolhe no launcher");
+  s.window = WINDOW_DEFAULT; s.win_w = s.win_h = 0; s.win_state = WSTATE_NORMAL;
   CHECK(s.lang == LANG_PT && s.volume == 100, "Restaurar padrões não muda o idioma (o menu não vira outra língua no meio do aviso)");
   CHECK(!strcmp(m.msg, "Padr\xc3\xb5" "es restaurados"), "...e o aviso sai na língua que estava");
   s.lang = LANG_EN;
@@ -1869,6 +1986,7 @@ int main(int argc, char **argv) {
   test_pace();
   test_pace_resize();
   test_settings();
+  test_window();
   test_menu();
   test_pad_menu();
   test_language();

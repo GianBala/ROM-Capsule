@@ -64,6 +64,17 @@ Rect group_window(Rect cell, int lw, int lh, int bl, int bt, int br, int bb, int
   return (Rect){ox + bl, oy + bt, w, h};
 }
 
+Rect window_restore(Rect u, int w, int h, int bl, int bt, int br, int bb, int min_w, int min_h) {
+  int aw = u.w - bl - br, ah = u.h - bt - bb;
+  if (aw > 0 && ah > 0 && (w > aw || h > ah)) {
+    if ((int64_t)w * ah > (int64_t)h * aw) { h = (int)((int64_t)h * aw / w); w = aw; }
+    else { w = (int)((int64_t)w * ah / h); h = ah; }
+  }
+  if (w < min_w) w = min_w;
+  if (h < min_h) h = min_h;
+  return (Rect){u.x + (u.w - w - bl - br) / 2 + bl, u.y + (u.h - h - bt - bb) / 2 + bt, w, h};
+}
+
 #if HAS_SCREENS
 typedef struct { int x, y, w, h; } IRect; /* em pixels lógicos do aparelho */
 

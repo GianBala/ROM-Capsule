@@ -77,15 +77,20 @@ void pace_refresh(Pace *p, Refresh r) {
   p->grid = grid;
 }
 
-void pace_follow(Pace *p, SDL_Window *win) {
-  Uint64 now = SDL_GetPerformanceCounter();
-  if (p->looked && now - p->looked < p->freq / 2) return;
-  p->looked = now;
-  pace_refresh(p, view_refresh(win));
-}
-
 /* O jogo faz mais quadros por segundo que o monitor (na velocidade pedida, ou na que o motor alcança)? Então nem todos aparecem. */
 static bool beyond(const Pace *p, double spd) { return spd != 1.0 && fmin(spd, pace_speed(p)) > p->present_hz * p->frame_s * 1.001; }
+
+void pace_follow(Pace *p, SDL_Window *win) {
+  Uint64 now = SDL_GetPerformanceCounter();
+  bool full = win && (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN);
+  if (p->looked && now - p->looked < p->freq / 2 && full == p->full) return;
+  p->looked = now;
+  p->full = full;
+  Refresh r = view_refresh(win);
+  p->leads = view_vsync(win, r.hz * p->frame_s >= 1) && full;
+  if (p->leads && !beyond(p, p->prev_spd)) r.start = 0; /* as atualizações começam com as imagens, e não quando o compositor da tela diz */
+  pace_refresh(p, r);
+}
 
 bool pace_present_due(Pace *p, double spd) {
   p->frames++;
@@ -131,6 +136,7 @@ void pace_present_wait(Pace *p, double spd) {
       p->held += SDL_GetPerformanceCounter() - t;
     }
   p->shown = k;
+  if (p->leads && !beyond(p, spd)) { p->grid = fmax((double)SDL_GetPerformanceCounter(), from); p->shown = 0; }
 }
 
 /* Quadros de saída que um quadro de som pode gerar: a 0,05x (a menor velocidade aceita) os 2.048 quadros de entrada do motor viram 40.960. Com menos que isso, a 0,1x

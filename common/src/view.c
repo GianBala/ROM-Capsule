@@ -1,6 +1,7 @@
 #include "view.h"
 
 #include <math.h>
+#include <string.h>
 
 #if SDL_VERSION_ATLEAST(2, 0, 12)
 #define HAVE_SCALE_MODE 1
@@ -67,8 +68,26 @@ void view_draw(View *v, int slot, SDL_Texture *tex, const SDL_Rect *src, const S
 }
 
 SDL_Renderer *view_create_renderer(SDL_Window *win) {
+#ifdef _WIN32
+  /* O Direct3D 9, o primeiro da lista do SDL, entrega a imagem por cópia, e com ela o G-Sync não age (medido em 26/12/2026: o monitor fica em 144 Hz fixos). Sem Direct3D 11, o SDL tenta os outros.
+   * A variável de ambiente SDL_RENDER_DRIVER continua valendo mais que isto. */
+  SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER, "direct3d11", SDL_HINT_DEFAULT);
+#endif
   SDL_Renderer *ren = SDL_CreateRenderer(win, -1, 0); /* sem exigir aceleração: o SDL prefere o acelerado e cai para o de software (VM sem 3D, desktop remoto) */
   return ren;
+}
+
+bool view_vsync(SDL_Window *win, bool on) {
+#if defined(_WIN32) && SDL_VERSION_ATLEAST(2, 0, 18)
+  SDL_Renderer *ren = win ? SDL_GetRenderer(win) : NULL;
+  SDL_RendererInfo info;
+  if (!ren || SDL_GetRendererInfo(ren, &info) != 0 || strcmp(info.name, "direct3d11") != 0) return false;
+  bool is = (info.flags & SDL_RENDERER_PRESENTVSYNC) != 0;
+  return is == on || SDL_RenderSetVSync(ren, on) == 0 ? on : is;
+#else
+  (void)win; (void)on;
+  return false;
+#endif
 }
 
 #ifdef _WIN32
@@ -120,7 +139,7 @@ Refresh view_refresh(SDL_Window *win) {
     int d = win ? SDL_GetWindowDisplayIndex(win) : 0;
     if (SDL_GetCurrentDisplayMode(d < 0 ? 0 : d, &m) == 0) hz = m.refresh_rate;
   }
-  if (hz >= 24 && hz <= 1000) r.hz = hz;
+  if (hz >= 24 && hz <= 1000) r.hz = hz == 59 ? 60 / 1.001 : hz; /* o Windows corta a fração, e 59 é menos que o jogo faz */
 #ifdef _WIN32
   double start, period;
   if (screen_beat(&start, &period)) {

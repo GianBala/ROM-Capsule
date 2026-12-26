@@ -20,6 +20,9 @@ typedef struct {
   double present_hz, grid, per;
   double shown;           /* o número da última que recebeu (ou vai receber) um quadro */
   Uint64 looked;          /* quando o monitor foi consultado (pace_follow) */
+  bool full;              /* a janela está em tela cheia */
+  bool leads;             /* e cada imagem entregue começa uma atualização (G-Sync, FreeSync), ou espera a seguinte se o monitor tem ritmo fixo: não há em que atualização cair, só a distância da anterior.
+                           * Com mais quadros do que o monitor mostra, vale o ritmo máximo dele: contando da última imagem, um jogo a 239 quadros por segundo mostraria 120 em 144 Hz */
   Uint64 held;            /* o que este quadro já esperou pelo monitor: não é trabalho do motor */
   double prev_spd;
   bool audible;           /* há som tocando (false no turbo mudo e em "máx") */
@@ -57,7 +60,8 @@ void pace_reset(Pace *p);
 void pace_window(Pace *p, int w, int h);
 /* A janela está mudando de tamanho e o som está quase acabando? Cada tamanho novo custa 1 a 2 ms, além da superfície: o meio do quadro fica para o motor. */
 bool pace_resize_short(const Pace *p);
-/* As atualizações do monitor, de quanto em quanto tempo e a partir de quando. pace_follow as lê do monitor em que a janela está, duas vezes por segundo: ela pode ir para outro, e a taxa pode mudar. */
+/* As atualizações do monitor, de quanto em quanto tempo e a partir de quando. pace_follow as lê do monitor em que a janela está, duas vezes por segundo: ela pode ir para outro, e a taxa pode mudar.
+ * Também liga a sincronia da imagem (view_vsync), se o monitor dá conta de todos os quadros do jogo a 1x: num mais lento, ela atrasaria o jogo. */
 void pace_refresh(Pace *p, Refresh r);
 void pace_follow(Pace *p, SDL_Window *win);
 /* O quadro que acabou de rodar deve ser apresentado? Em 1x sempre (o ritmo é o do som), menos enquanto a janela muda de tamanho

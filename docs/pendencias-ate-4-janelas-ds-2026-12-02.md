@@ -87,7 +87,7 @@ Tudo abaixo já passou sem janela, com saves de teste. Falta o que só o olho e 
 - [ ] **Quick Link:** clique e segure com o **botão direito** na tela de baixo da primeira janela (o toque fica preso) e toque na segunda. Outro clique solta.
 - [ ] **Missão da Festival Plaza** (praça em nível alto): fale com a recepcionista à esquerda da escada do castelo; uma janela escolhe "Host a Mission" e a outra, "Join a Mission". O placar soma os dois.
 - [ ] **Battle Tree em dupla:** escolha a Multi Battle, responda "Yes" (vem marcado "No") e una as janelas pelo Quick Link.
-- [ ] **Battle Agency** (Ultra Sun e Ultra Moon): alugue um Pokémon nas duas janelas, entre na praça de novo e veja se o outro jogador aparece entre os convidados. **Lute com ele:** essa batalha eu não testei.
+- [ ] **Battle Agency** (Ultra Sun e Ultra Moon): alugue um Pokémon nas duas janelas, saia da praça e entre de novo, escolha o outro jogador entre os convidados e lute com ele.
 - [ ] **QR Scanner:** arraste uma imagem de QR Code, ou copie-a e aperte Ctrl+V. A janela avisa quando a câmera está ligada.
 
 ### D. O modo "Internet"

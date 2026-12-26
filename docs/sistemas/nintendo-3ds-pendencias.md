@@ -39,9 +39,9 @@ Atualizado em 23/12/2026. O que existe está em [nintendo-3ds.md](nintendo-3ds.m
 
 | Recurso | Consequência |
 | --- | --- |
-| Conexão local, internet, StreetPass e SpotPass | trocas, batalhas entre jogadores, GTS e afins não funcionam; o motor responde ao jogo que não há rede |
-| Câmera, microfone, giroscópio e acelerômetro | o que depende deles não funciona (o leitor de QR Code dos jogos de geração 7, por exemplo) |
-| Applets do sistema (teclado de software, menu HOME) | os 8 jogos usam o próprio teclado até onde se jogou |
+| Global Link, Game Sync, Rating Battles e competições oficiais | o jogo recebe a resposta de "não há"; o resto da conexão existe desde 25/12/2026 ([conexao-entre-janelas.md](../conexao-entre-janelas.md#nintendo-3ds-x-a-ultra-moon)) |
+| Microfone, giroscópio e acelerômetro | o Game Chat conecta, sem voz; nada mais depende deles até onde se jogou |
+| Applets do sistema (teclado de software, menu HOME) | os 8 jogos usam o próprio teclado até onde se jogou; só o aviso de erro tem tela |
 | Reverb, atraso, compressor e surround do DSP | nenhum jogo os pediu até onde se mediu; o motor conta se alguém pedir (`PN_DSPSTAT=1`) |
 | Gás (o efeito de fumaça volumétrica da GPU) | idem |
 | 3D estereoscópico | fora do objetivo |

@@ -21,7 +21,7 @@ na barra de tarefas. Nenhum motor foi comparado com um aparelho real.
 ## Como rodar
 
 ```sh
-make test                  # nível 1: as suítes dos 5 sistemas (SYS=nds para uma só); a do 3ds é só o engine_test (docs/sistemas/nintendo-3ds.md)
+make test                  # nível 1: as suítes dos 5 sistemas (SYS=nds para uma só); a do 3ds inclui net_test, server_test e cam_test, da conexão
 make test-roms             # nível 2: ROMs de terceiros (baixa na primeira vez; SYS= para uma só)
 make fuzz-clock            # fuzz do relógio e das configurações sob ASan/UBSan
 make all-games             # compila os 20 (precisa antes das capturas)

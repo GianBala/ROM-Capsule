@@ -1,7 +1,7 @@
 # Conexão entre janelas (troca de Pokémon)
 
 Quando duas janelas de jogos da **mesma geração** estão abertas, elas simulam o cabo link dos consoles, e o jogador pode trocar Pokémon
-entre elas. Vale para Game Boy, Game Boy Color e Game Boy Advance. **No Nintendo DS a conexão (Wi-Fi local, jogos de geração 4 e 5) existe desde 18/11/2026**: liga-se pelo item **"Sem fio local"** do menu (ou pela opção `link` do arquivo de configurações, ou por `--link` na linha de comando; `--no-link` desliga). A troca de Pokémon na Union Room e a batalha das gerações 4 e 5 funcionam, assim como as atividades em grupo de até 4 janelas e o infravermelho da geração 5 (ver a seção "Nintendo DS" no fim deste arquivo).
+entre elas. Vale para Game Boy, Game Boy Color e Game Boy Advance. **No Nintendo DS a conexão (Wi-Fi local, jogos de geração 4 e 5) existe desde 18/11/2026**: liga-se pelo item **"Sem fio local"** do menu (ou pela opção `link` do arquivo de configurações, ou por `--link` na linha de comando; `--no-link` desliga). A troca de Pokémon na Union Room e a batalha das gerações 4 e 5 funcionam, assim como as atividades em grupo de até 4 janelas e o infravermelho da geração 5 (ver a seção "Nintendo DS"). **No Nintendo 3DS a conexão existe desde 25/12/2026**, também com até 4 janelas (ver ["Nintendo 3DS"](#nintendo-3ds-x-a-ultra-moon), no fim deste arquivo).
 
 ## Como usar
 
@@ -250,3 +250,72 @@ Em todas as cenas todas as janelas entraram na Union Room e cada uma viu as outr
 **10ª rodada (7/12/2026): o Xtransceiver (N2) com 2, 3 e 4 janelas, e o acesso ao meio no chip.** O Xtransceiver nunca tinha achado o par porque os testes faziam o que o jogo não prevê: **só quem chama abre o Xtransceiver** (a ajuda do jogo: a busca lista os amigos por perto com a C-Gear ligada; quem recebe vê o painel do Xtransceiver piscar com o nome de quem chama, no menu Wireless, e atende tocando nele), e o amigo precisa estar na **lista de amigos da DWC** do save (bloco 0x1AA00), que o Friend Code pelo IR só grava no arquivo depois de um **salvamento completo pelo menu** (os saves de teste nunca tinham passado por um). Feito isso, `ds-pilotos/xt_n.py PASTA N` passa com **2 e 3 janelas** (177 s e 226 s): o IR, o salvamento, a lista com os N-1 amigos, CALL FRIEND(S), o atendimento de cada um, a conversa com os N participantes ("AUDIO ONLY": o motor é um DS sem câmera) e o minijogo "Balloon Ka-boom" até o resultado, igual em todas, com `peers=N-1` e 0 perdas. Para 3 e 4, as cópias do White 2 ganham outro treinador e outra identidade da DWC (`cenas/save5_treinador.py`, `troca_dwc`: o jogo guarda um amigo por identidade). **Com 4 apareceu um defeito do chip:** a 4ª janela dava "Communication error" ao atender, porque o pedido de autenticação dela saía no preâmbulo do CMD do pai, que, transmitindo, o perdia (o chip só ouvia no fim do preâmbulo e não repete quadros sem ACK). O chip ganhou acesso ao meio para os quadros de LOC (sente a portadora desde `t0 + 4 µs` e respeita o NAV do CMD; com link, a decisão espera, de forma determinística, as outras janelas chegarem a `t - 4 µs`; o beacon e o CMD saem na hora; ver a ficha, 3.e (e)), e as 4 entram. Resta um limite: dois atendimentos no mesmo quadro de vídeo colidem, e o perdedor desiste. **Regressão com o chip novo (sem janela, executáveis de ensaio):** passaram `xt_n.py` com 2, 3 e 4, `multi_n.py`, `spin_n.py --4`, `pokeathlon_n.py 4`, `ur_n.py` com 4 White, `spin5_n.py 4`, `entralink_n.py 4`, `draw5_n.py`, `hearthome_n.py` (Poffin e concurso, 4) e `multi5_n.py` (este falhava com a 1ª versão, que também adiava o beacon). **À parte, sem relação com o chip:** a Union Room de 4 da geração 4 (`ur_n.py` Diamond, Pearl, HeartGold e SoulSilver), a troca Black 2 × White 2, a batalha White × Black e a troca Platinum × HeartGold dos pilotos de par falham IGUAL com o executável de antes (mesmos quadros e mesmo resultado): os roteiros de entrada usam os saves do perfil 1, que mudaram de lugar desde que foram escritos.
 
 **Aproximações e o que não foi verificado.** (1) Dois quadros que começam juntos no mesmo canal: o chip fica com o primeiro e perde o outro, sem modelar a colisão do rádio (a conta `rxq_lost` só conta o que não cabe na fila); desde 7/12/2026 o chip sente a portadora (de `t0 + 4 µs` em diante) e o NAV do CMD antes de transmitir um quadro de LOC, então só colidem quadros de LOC que começam a menos de 4 µs de outro (o beacon e o CMD saem na hora, como antes), e sem ACK nem repetição o perdedor não tenta de novo. (2) O infravermelho é difundido a todas as janelas do grupo (quem não está com o IR ligado não o usa); o Download Play não mudou. (3) **Sem save para isso, não foram validados em 3 e 4 janelas:** o Spin Trade (cada um com um Ovo), a batalha Multi de 4 do Coliseu, os concursos (de 2 a 4 pessoas, pelo texto do jogo), o Link Pokéathlon, o Poffin, o Xtransceiver, o Entralink e as Funfest Missions. (4) Textos dos jogos (Platinum e HeartGold, lidos da ROM): Union Room com troca, batalha de 2 Pokémon até o nível 30, bater papo, misturar recordes e desenhar (até 5), Spin Trade com um Ovo por jogador (até 5); Multi Battle de 4 (um líder e "JOIN GROUP"); concursos de 2 a 4 pessoas. (5) O teto de 4 deixa a Union Room e o Spin Trade de 5 jogadores sem cobertura (o jogo aceita 5).
+
+## Nintendo 3DS (X a Ultra Moon)
+
+Desde 25/12/2026 as janelas dos oito jogos de 3DS se conectam: item **"Sem fio local"** do menu, `--link` na linha de comando ou **Jogar em grupo** no launcher (2 a 4 janelas). Conectam-se jogos da
+**mesma geração**: X, Y, Omega Ruby e Alpha Sapphire entre si; Sun, Moon, Ultra Sun e Ultra Moon entre si. Com a conexão ligada funcionam o sem fio local, o infravermelho, o StreetPass, a lista de amigos e
+também o modo **"Internet"** dos jogos. Nada sai do computador ([NF-08](requisitos.md)): o "servidor" é parte do programa e atende só às janelas abertas aqui.
+
+### O que funciona, e como foi provado
+
+Todas as linhas foram jogadas com os jogos de verdade, sem janela, com saves de teste. "Local" é o sem fio local; "internet" é o modo online do jogo, atendido pelo nosso servidor.
+
+| Mecânica | Geração 6 | Geração 7 |
+| --- | --- | --- |
+| Ver os outros | PSS (amigos, conhecidos e passantes), local e internet | Festival Plaza, local e internet |
+| Troca | local, internet por convite e infravermelho; também entre X/Y e Omega Ruby/Alpha Sapphire | local e internet; também entre Sun/Moon e Ultra Sun/Ultra Moon |
+| Batalha de 2 | Single, Double, Triple e Rotation, local e internet; X/Y com Omega Ruby/Alpha Sapphire | Single, local e internet |
+| Batalha de 4 | Multi, local e internet | Multi e Battle Royal, local; Battle Royal por convite, internet |
+| Wonder Trade, GTS | sim | sim |
+| Battle Spot (partidas livres) | Single, Double, Triple e Rotation | Single, Double e Battle Royal |
+| Vídeos de batalha | publicar, procurar pelo código e assistir, no Vs. Recorder | idem, no computador do castelo da Festival Plaza; também a batalha simulada contra o time do vídeo |
+| Quick Link | por toque (o botão direito prende o toque) | por toque |
+| O-Power, "Nice!", mensagens | local e internet | não existem |
+| StreetPass | Holo Caster, BuzzNav e Secret Bases | não existe |
+| Friend Safari | um por amigo, em X e Y | não existe |
+| QR Code (por imagem) | Secret Base | QR Scanner da Pokédex |
+| Concurso em grupo | Contest Spectacular em Omega Ruby e Alpha Sapphire: o grupo se forma pelo infravermelho e o concurso corre pelo sem fio local | não existe |
+| Mystery Gift | os três modos respondem que não há presente | idem |
+| Game Chat | abre e conecta, sem voz (decisão D6) | não existe |
+
+**Fora do escopo:** Pokémon Global Link, Game Sync, Rating Battles, competições oficiais e a voz do Game Chat.
+
+### O que convém saber ao usar
+
+- **O primeiro encontro.** Na primeira vez que duas janelas se veem, uma aparece em "Passersby" para a outra; a partir da abertura seguinte, em "Friends". A amizade fica no save, então o Friend Safari vale com a outra janela fechada.
+- **Um jogo, uma identidade.** Cada par jogo e perfil é um console: duas janelas do mesmo jogo precisam estar em perfis diferentes.
+- **Sun ou Moon com Ultra Sun ou Ultra Moon:** quem escolhe as regras da batalha tem de ser a janela de Ultra Sun ou Ultra Moon; é regra dos jogos.
+- **Battle Spot separa os jogos:** X e Y só encontram X e Y; Omega Ruby só encontra Alpha Sapphire; o mesmo vale para Sun/Moon e Ultra Sun/Ultra Moon. Cada jogo pede uma sala de número diferente.
+- **O GTS** só deixa pedir espécies já vistas. O depósito fica no computador, num arquivo por geração (`gts-*.dat` na pasta de dados do usuário), e vale com a outra janela fechada.
+- **Os vídeos de batalha** publicados também ficam no computador (`gts-*-videos.dat`, ao lado do depósito do GTS), até 12 por jogador. O código de busca vale para qualquer janela da mesma geração, e o jogo só deixa retirar o
+  vídeo no dia seguinte.
+- **O tempo da batalha livre:** na geração 6 o cartucho traz as regras prontas (60 minutos de partida, 60 segundos por golpe e para montar o time). O da 7 não traz: valem os tempos da batalha entre amigos (60 minutos e 99
+  segundos), porque os do servidor oficial não foram encontrados.
+- **StreetPass não entra dentro de uma Secret Base:** o jogo só processa o que chegou depois de sair dela.
+- **A câmera** aceita uma imagem arrastada para a janela, ou colada com Ctrl+V quando o jogo a liga. Se a imagem tem um QR Code, ele aparece enquadrado. Sem imagem, a câmera mostra um cinza liso, inclusive como
+  fundo do concurso para quem pediu o "efeito especial" ao atendente do salão.
+- **As fotos** que o jogo grava no cartão SD (o QR Code de uma Secret Base, por exemplo) saem como arquivos na pasta `<save>-photos`.
+- **Sair do Mystery Gift e L + R + Start** fazem o jogo pedir ao console para ser reaberto; a janela religa o aparelho sozinha, como lá.
+- **"Download Rules"** só procura competições oficiais, então nunca acha nada.
+- **Desistir de uma batalha** só tem efeito depois que o outro jogador escolhe o comando do turno; também é do jogo.
+
+### Por dentro
+
+| Arquivo (`systems/3ds/src`) | Papel |
+| --- | --- |
+| `air.c` | o meio entre as janelas: quadro de avisos, caixas de mensagens, a hora comum e a área que o servidor divide entre elas |
+| `uds.c` | `nwm::UDS`, a rede local: anúncio, busca, entrada, nós e pacotes |
+| `ir.c`, `cecd.c`, `cam.c` e `picture.c`, `applet.c` | infravermelho, StreetPass, câmera (com leitura própria de PNG, JPEG e BMP) e o aviso de erro do console |
+| `frd.c` | a identidade de cada console e a lista de amigos |
+| `ac.c`, `soc.c`, `http.c`, `boss.c` | a ligação com a internet, os sockets, o validador de Pokémon e o SpotPass |
+| `nex.c`, `nexgame.c`, `gts.c`, `video.c` | o servidor de jogos: transporte e entrada; presença, convites, mensagens, salas, Wonder Trade e Battle Spot; GTS e vídeos de batalha, cada um com o seu arquivo |
+| `nexp2p.c` | X e Y mandam as mensagens entre consoles abertas, e Omega Ruby e Alpha Sapphire, cifradas (no aparelho uma atualização resolvia isso); aqui uma é traduzida para a outra |
+
+- **Não há servidor à parte.** Cada janela traz o seu, e o que precisa ser comum (quem está presente, salas, depósitos) mora na área dividida de `air.c`, que uma janela mexe por vez.
+- **O que vem do cartucho não vai para o repositório.** A chave de acesso ao servidor é achada na memória do jogo, e as regras do Battle Spot são lidas da ROM, sempre na hora.
+- **O tempo.** As janelas andam juntas: quem se adianta espera, com limite, e nenhuma espera em círculo.
+
+O formato dos comandos veio da libctru; o do servidor, da documentação pública
+([NintendoClients](https://github.com/kinnay/NintendoClients/wiki) e [Pretendo](https://nintendo-wiki.pretendo.network/docs/nex)) e do que os próprios jogos enviam. Nenhum código deles foi usado. Onde
+os dois divergem, vale o jogo: a documentação diz, por exemplo, que a entrega de mensagens não tem resposta, mas sem ela o X nunca manda a segunda.

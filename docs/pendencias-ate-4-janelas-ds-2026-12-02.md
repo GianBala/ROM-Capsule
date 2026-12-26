@@ -26,6 +26,7 @@ Launcher: a seção "Jogar em grupo" foi vista desenhada (captura `21-jogar-em-g
 | U7 | **Roteiro manual com janelas reais** (Windows, com o launcher) | **FECHADO em 6/12/2026 pelo usuário:** correu bem no geral. O único incômodo, uma janela isolada que entra num grupo já formado conectava, caía e reconectava antes de valer, era um defeito real (a base de tempo "negativa" de quem entra tarde: `dslink_time` devolvia 0, a janela publicava o tempo 0 e todas travavam até o limite de 10 s), corrigido em `8a90d88` (teste novo e mutante `dslink-tempo-base-negativa`) | feito |
 | U8 | **Spin da geração 5** (Union Room) | **FECHADO em 6/12/2026, com Ovos fabricados a pedido do usuário:** `cenas/save5_ovo.py` vira Ovo (com PID próprio) um membro da equipe numa CÓPIA do save do White e refaz o CRC do bloco da equipe, a entrada na tabela de somas, o CRC da tabela e a cópia de reserva (os dois layouts da geração 5 foram achados nos saves reais; sem atualizar a tabela e a reserva o jogo ignorava o Ovo: "You need an Egg"); `ds-pilotos/spin5_n.py PASTA N` passa com **2, 3 e 4 participantes** (175, 425 e 657 s): quem entra toca no ícone do Spin e fala com o líder, e cada Ovo vai para outra janela (rotação perfeita, `peers` 1, 3 e 3, 0 quadros perdidos) | feito |
 | U9 | **Treinadores diferentes para a Funfest Mission de 3 e 4** | **FECHADO em 4/12/2026, sem saves novos:** a pedido do usuário, `cenas/save5_treinador.py` troca o nome e o ID de **cópias** do save e refaz as somas de verificação (bloco do treinador, tabela de somas e espelho); o jogo aceitou as cópias (Beatriz, Gabriel e Camilla) e o número de participantes chegou a 4 | feito |
+| U10 | **Roteiro manual do 3DS e da aba Transferir** (Windows, com o launcher) | **ABERTO desde 25/12/2026.** O roteiro completo está em [Testes manuais do 3DS](#testes-manuais-do-3ds-u10), no fim deste documento | cada item marcado, ou a descrição do que falhou |
 
 (O pacote do WSL para o `e2e-link` do Linux já foi instalado: `xserver-xephyr python3-xlib libsdl2-dev pkg-config xvfb`.)
 
@@ -47,3 +48,57 @@ Teto de 5 janelas (Union Room e Spin Trade de 5): a constante tem nome, mas 5 n�
 
 A ordem que mais reduz risco: U2 (dá resultado sem trabalho de engenharia), U7 (olho humano), N5, N2 (o mais incerto, por último).
 Quando U2 e U3 chegarem, o piloto de cada cena sai de `grupo_sessao.py`, que explora uma cena uma instrução por vez (`rot entrar`, `persegue`, `persegue5`, `aceita`, `drag`).
+
+## Testes manuais do 3DS (U10)
+
+Tudo abaixo já passou sem janela, com saves de teste. Falta o que só o olho e as janelas de verdade mostram: o toque com o mouse, o som, a fluidez e os avisos na tela.
+**Antes de começar:** use perfis novos ou cópias dos saves; duas janelas do **mesmo jogo** precisam de perfis diferentes; se algo falhar, anote o jogo, o perfil, a tela e a hora, e guarde o `.log` ao lado do save.
+
+### A. Abrir as janelas
+
+- [ ] **Jogar em grupo:** no launcher, na página de um jogo de 3DS, monte um grupo de 2 e outro de 4. As janelas abrem lado a lado, do mesmo tamanho, já com "Sem fio local" ligado.
+- [ ] **Uma por uma:** abra dois jogos da mesma geração e ligue **Esc > Sem fio local** nas duas. O título de cada janela muda de "aguardando" para "conectado".
+- [ ] **Desempenho com 4 janelas:** imagem e som sem engasgos. Se engasgar, tente Esc > Resolução 3D > Original (1x).
+- [ ] **Fechar uma janela no meio de uma troca:** a outra mostra um aviso de erro por cima do jogo; ele fecha com A, B, START ou um toque, e o Pokémon continua no save.
+- [ ] **L + R + START:** o jogo reinicia na mesma janela, sem fechá-la.
+
+### B. Geração 6 (X, Y, Omega Ruby, Alpha Sapphire): PSS
+
+- [ ] **Encontro:** na primeira vez, o outro jogador aparece em **Passersby** numa das janelas. Salve, feche e abra de novo: agora aparece em **Friends**.
+- [ ] **Troca e batalha** pelo ícone do outro jogador; confira o Pokémon trocado nos dois saves.
+- [ ] **X ou Y com Omega Ruby ou Alpha Sapphire:** uma troca e uma batalha.
+- [ ] **Multi Battle** com 4 janelas.
+- [ ] **O-Power, "Nice!" e mensagem (Shout-Out)** de uma janela para a outra.
+- [ ] **Game Chat:** conecta e desliga sem erro. É mudo de propósito.
+- [ ] **Infravermelho:** escolha Infrared nas duas janelas ao mesmo tempo.
+- [ ] **Friend Safari** (X ou Y, em Kiloude City): há um safári com o nome do amigo.
+- [ ] **StreetPass:** ative-o nas duas janelas. X e Y mostram as novidades no Holo Caster; Omega Ruby e Alpha Sapphire, no BuzzNav. Fique **fora** de uma Secret Base.
+- [ ] **Secret Bases:** a base de uma janela aparece no mapa da outra.
+- [ ] **Secret Base por QR Code:** salve o QR Code da base (ele vai para a pasta `<save>-photos`) e, na outra janela, arraste a imagem quando o jogo abrir a câmera.
+- [ ] **Concurso em grupo** (Omega Ruby e Alpha Sapphire): fale com a recepcionista da **esquerda** no salão; uma janela é "Become a leader" e as outras, "Join a group". Precisa do Contest Pass.
+
+### C. Geração 7 (Sun, Moon, Ultra Sun, Ultra Moon): Festival Plaza
+
+- [ ] **A outra janela aparece** na Festival Plaza como visitante.
+- [ ] **Troca, batalha Single, Multi Battle e Battle Royal** (as duas últimas com 4 janelas).
+- [ ] **Sun ou Moon com Ultra Sun ou Ultra Moon:** troca e batalha. Quem escolhe as regras é a janela de Ultra Sun ou Ultra Moon.
+- [ ] **Quick Link:** clique e segure com o **botão direito** na tela de baixo da primeira janela (o toque fica preso) e toque na segunda. Outro clique solta.
+- [ ] **QR Scanner:** arraste uma imagem de QR Code, ou copie-a e aperte Ctrl+V. A janela avisa quando a câmera está ligada.
+
+### D. O modo "Internet"
+
+Ligue "Sem fio local" nas duas janelas e toque no ícone de internet do jogo (PSS na geração 6, Festival Plaza na 7). Nada sai do seu computador.
+
+- [ ] **Convite de troca e de batalha** entre as duas janelas, já conectadas à internet. Teste também X ou Y com Omega Ruby ou Alpha Sapphire.
+- [ ] **Wonder Trade** nas duas ao mesmo tempo.
+- [ ] **GTS:** deposite um Pokémon numa janela, **feche-a**, e na outra procure e troque. Reabra a primeira: o Pokémon recebido está lá. Só dá para pedir espécies já vistas.
+- [ ] **Battle Spot** (partida livre) entre X e Y, entre Omega Ruby e Alpha Sapphire, entre Sun e Moon, ou entre Ultra Sun e Ultra Moon. Outros pares não se encontram, como no aparelho. O tempo restante aparece na escolha do time e na batalha.
+- [ ] **Vídeos de batalha** (precisa do Vs. Recorder): salve o vídeo no fim de uma batalha e torne-o público. Na outra janela, procure pelo código e assista. Na geração 6 é o próprio Vs. Recorder, ligado na internet; na 7, o computador dentro do castelo da Festival Plaza.
+- [ ] **Mystery Gift > Internet:** responde que não há presentes; ao sair, o jogo reinicia sozinho.
+
+### E. A aba Transferir do launcher
+
+- [ ] **Geração 6 para 7:** transfira um Pokémon e veja-o no PC do jogo de destino (golpes, item, Poké Ball, lugar de captura).
+- [ ] **Mesma geração, ida e volta:** um Pokémon com item vai e volta igual.
+- [ ] **O mesmo jogo em dois perfis**, com o jogo de destino fechado.
+- [ ] **De um Game Boy, GBA ou DS para o 3DS:** um Pokémon de cada, visto dentro do jogo.

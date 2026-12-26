@@ -185,9 +185,15 @@ aparece no traço** (`--trace`), e foi assim que se achou cada passo abaixo. Ver
 | `dsp::DSP` | `LoadComponent` (diz que carregou, sem ler o firmware), `RegisterInterruptEvents`, `GetSemaphoreEventHandle`, pipe 2 (o comando de inicialização devolve a contagem 15 e os 15 endereços das estruturas na RAM do DSP, **medidos no traço do Citra**), `ConvertProcessAddressFromDspDram`; a cada quadro o evento do pipe 2 dispara | o som está em "Som", abaixo |
 | `gsp::Gpu` (telas) | no VBlank, a atualização de framebuffer das duas telas (`+0x200` superior, `+0x240` inferior: flag "sujo" e duas entradas de 0x1C bytes) é aplicada: a flag é limpa e o endereço, o passo e o formato ficam em `n->fb[tela]` | o frontend desenha a partir daí |
 | `ldr:ro` | `Initialize` (o módulo estático, CRS), `LoadCRO` (cmd 4 e 9: copia o arquivo para uma imagem na memória do anfitrião (fora do FCRAM da aplicação, como no console, que mapeia o módulo no lugar) e a mapeia no endereço do módulo, converte os deslocamentos das tabelas em endereços, entrega o segmento de dados e o bss ao buffer do jogo, resolve os símbolos nos dois sentidos e aplica as relocações internas), `LinkCRO`, `UnloadCRO`; relocações ABS32, REL32, desvio ARM, PREL31 e BL do Thumb | LoadCRR e a verificação de assinatura só respondem sucesso; o tamanho "corrigido" devolvido é o do módulo inteiro (o Citra devolve um menor quando o jogo pede); o formato do CRO0 foi conferido num CRO real do Sun (as tabelas e os tamanhos fecham) |
-| `frd:u` | `HasLoggedIn` e `IsOnline` = não, `GetMyFriendKey` zerada | o resto responde sucesso |
+| `frd:u` | identidade própria por jogo e perfil, código de amigo e a lista de amigos: as janelas do mesmo ponto de encontro viram amigas quando se veem, e a lista fica com o save | `frd.c` |
+| `nwm::UDS` | a rede local: anunciar, procurar, entrar, sair, expulsar, enviar e receber; até 4 janelas | `uds.c` e `air.c` |
+| `ir:USER` | o infravermelho (IrNOP) da geração 6 | `ir.c` |
+| `cecd:u` | as caixas do StreetPass, guardadas com o save e trocadas entre janelas abertas | `cecd.c` |
+| `cam:u` | uma câmera de 640x480 que vê a imagem dada pelo jogador; sem ela, um cinza liso | `cam.c` e `picture.c` |
+| `ac:u`, `soc:U`, `http:C`, `boss:U` | o modo "Internet" dos jogos, atendido dentro do programa, sem usar a rede do computador; sem conexão ligada, a resposta é a de um console com a rede desligada | `ac.c`, `soc.c`, `nex.c`, `nexgame.c`, `nexp2p.c`, `http.c`, `boss.c`, `gts.c`, `video.c` |
+| miniaplicativos do sistema | o aviso de erro aparece por cima do jogo e fecha com A, B, START ou um toque; os outros respondem como se o jogador desistisse; "sair e abrir de novo" religa o aparelho | `applet.c` |
 | `ptm:u` | tampa aberta, bateria cheia, sem carregador, pedômetro desligado, **histórico de passos zerado** (o buffer de 24 horas era deixado com o lixo da pilha do jogo) e contagem total zero | o resto responde sucesso, sem dados |
-| os demais (`ndm:u`, `ac:u`, `boss:U`, `cecd:u`...) | sucesso, sem dados; cada chamada é contada | o `--headless` lista no fim o que o jogo pediu e o motor não tem |
+| os demais (`ndm:u`, `act:u`, `mic:u`, `nfc:u`, `news:u`, `dlp:*`...) | sucesso, sem dados; cada chamada é contada | o `--headless` lista no fim o que o jogo pediu e o motor não tem |
 
 **A fonte compartilhada do sistema não vem nas ROMs** (é parte do firmware do console): o bloco leva uma fonte montada em código (`build_min_bcfnt`), com as
 **medidas** da fonte do console (entrelinha e altura 30, largura 25, ascendente 25, célula de 24x30, linha de base 25) e as folhas de letras em branco. As medidas importam: o X e o Y juntam a fonte deles
@@ -313,7 +319,9 @@ blocos 8x8); `ldr:ro` com as relocações também na cópia original do segmento
 - **GPU:** o gás (nenhum dos 8 jogos o pediu até onde se jogou) e o 3D estereoscópico. A precisão é a de `float` de 32 bits, não a
   de 24 bits do console.
 - **Som:** reverb, atraso, compressor e a saída surround do DSP. Nas introduções dos 8 jogos nenhuma fonte ativa os usa (medido); o motor avisa se um jogo pedir.
-- **Aparelho:** câmera, microfone, giroscópio, acelerômetro, StreetPass, Wi-Fi, conexão entre janelas, New 3DS.
+- **Aparelho:** microfone (o Game Chat conecta, sem voz), giroscópio, acelerômetro, New 3DS. A conexão entre janelas, o infravermelho, o StreetPass e a câmera existem desde 25/12/2026: ver
+  [conexao-entre-janelas.md](../conexao-entre-janelas.md#nintendo-3ds-x-a-ultra-moon).
+- **Internet:** nenhuma. O modo online dos jogos liga só as janelas deste computador; Global Link, Game Sync, Rating Battles e competições oficiais não existem.
 - **Fonte do sistema:** um caractere que só exista nela sai em branco (ela é parte do firmware e não vem nas ROMs).
 - **Medição num console:** nenhuma. A referência é o Azahar.
 

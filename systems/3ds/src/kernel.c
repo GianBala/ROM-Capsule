@@ -610,7 +610,7 @@ void kernel_svc(Cpu *c, uint32_t num) {
   case 0x32: { /* SendSyncRequest: r0 = handle da sessão; o comando está em TLS + 0x80 */
     KObj *s = kobj_get(n, c->r[0], KT_SESSION);
     if (!s) { res = RES_INVALID_HANDLE; break; }
-    uint32_t cmd[80]; /* 64 palavras do comando + os 16 dos buffers estáticos (TLS + 0x180): cmd[64] = descritor, cmd[65] = endereço... */
+    uint32_t cmd[IPC_WORDS]; /* 64 palavras do comando + os 16 dos buffers estáticos (TLS + 0x180): cmd[64] = descritor, cmd[65] = endereço... */
     sys_read(n, t->tls_va + 0x80, cmd, sizeof cmd);
     service_request(c, s, cmd);
     sys_write(n, t->tls_va + 0x80, cmd, 64 * sizeof cmd[0]);

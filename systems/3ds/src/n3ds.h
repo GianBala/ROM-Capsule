@@ -411,6 +411,7 @@ const uint8_t *gpu_screen_src(N3DS *n, int screen, uint32_t *stride, int *fmt);
 void ldr_request(Cpu *c, KObj *s, uint32_t *cmd); /* ro.c */
 uint8_t *host_block_new(N3DS *n, size_t size);
 uint32_t service_connect(N3DS *n, const char *name, KObj **session_out);
+#define IPC_WORDS 80 /* o comando de um serviço: 64 palavras e as 16 dos buffers estáticos do TLS; quem chama service_request passa todas, porque os serviços leem de cmd[64] em diante */
 void service_request(Cpu *c, KObj *session, uint32_t *cmd); /* cmd = buffer de comando no TLS (já copiado para o host); a resposta volta nele */
 void services_vblank(N3DS *n);
 void services_gsp_deliver(N3DS *n); /* entrega as interrupções dos comandos GX pendentes */

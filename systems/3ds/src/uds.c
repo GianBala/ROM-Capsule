@@ -64,7 +64,7 @@ struct Uds {
   Bind bind[BINDS];
   bool with[AIR_SEATS]; /* as janelas da mesma rede: andam juntas (n3ds_net_wait) */
   /* a resposta que ainda vai ser dada: a thread dorme até lá */
-  struct { int kind; Thread *t; uint64_t at; uint32_t cmd[80]; uint8_t join; } wait[4];
+  struct { int kind; Thread *t; uint64_t at; uint32_t cmd[IPC_WORDS]; uint8_t join; } wait[4];
   uint32_t lost;
 };
 enum { W_NONE = 0, W_SCAN, W_CONNECT };

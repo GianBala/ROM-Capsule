@@ -1120,14 +1120,14 @@ static uint32_t req(N3DS *n, KObj *s, uint32_t *cmd) {
 enum { BUF = 0x0FFFE000 }; /* um pedaço da pilha do processo, para os buffers dos comandos */
 
 static KObj *fs_open_direct(N3DS *n, KObj *fs, uint32_t archive, uint32_t path_type, const void *path, uint32_t plen, uint32_t *res) {
-  uint32_t cmd[64] = {0x08030204, 0, archive, 1, 1, path_type, plen, 1, 0, 0x4802, BUF + 0x100, (plen << 14) | 2, BUF};
+  uint32_t cmd[IPC_WORDS] = {0x08030204, 0, archive, 1, 1, path_type, plen, 1, 0, 0x4802, BUF + 0x100, (plen << 14) | 2, BUF};
   sys_write(n, BUF, path, plen);
   *res = req(n, fs, cmd);
   return *res == 0 ? kobj_get(n, cmd[3], KT_SESSION) : NULL;
 }
 
 static uint32_t file_read(N3DS *n, KObj *f, uint64_t off, uint32_t len, uint32_t dst, uint32_t *got) {
-  uint32_t cmd[64] = {0x080200C2, (uint32_t)off, (uint32_t)(off >> 32), len, (len << 4) | 0xC, dst};
+  uint32_t cmd[IPC_WORDS] = {0x080200C2, (uint32_t)off, (uint32_t)(off >> 32), len, (len << 4) | 0xC, dst};
   uint32_t r = req(n, f, cmd);
   *got = cmd[2];
   return r;
@@ -1607,16 +1607,16 @@ static void test_services(void) {
   {
     n->nmiss = 0;
     KObj *st = conn(n, "news:u"), *sv = conn(n, "srv:"), *fr = conn(n, "frd:u");
-    uint32_t c1[64] = {0};
+    uint32_t c1[IPC_WORDS] = {0};
     c1[0] = 0x01230000; req(n, st, c1);
     c1[0] = 0x01230000; req(n, st, c1);
     c1[0] = 0x00450000; req(n, st, c1);
     CHECK(n->nmiss == 2 && !strcmp(n->miss[0].svc, "news:u") && n->miss[0].cmd == 0x0123 && n->miss[0].count == 2 && n->miss[1].cmd == 0x0045 && n->miss[1].count == 1, "serviços: o comando de um serviço de mentira é anotado com a contagem");
-    uint32_t c2[64] = {0};
+    uint32_t c2[IPC_WORDS] = {0};
     c2[0] = 0x00050100; memcpy(&c2[1], "nope:u", 6); c2[3] = 6;
     req(n, sv, c2);
     CHECK(n->nmiss == 3 && !strcmp(n->miss[2].svc, "nope:u") && n->miss[2].cmd == 0xFFFFFFFFu && n->miss[2].count == 1, "serviços: pedir um serviço que não existe é anotado");
-    uint32_t c3[64] = {0};
+    uint32_t c3[IPC_WORDS] = {0};
     c3[0] = 0x00050000; req(n, fr, c3);                                     /* GetMyFriendKey: implementado */
     CHECK(n->nmiss == 3, "serviços: um comando que o motor implementa não é anotado como faltando");
     c3[0] = 0x00FF0000; req(n, fr, c3);
@@ -1631,7 +1631,7 @@ static void test_services(void) {
       info[10] = 0x20;
       memcpy(info + 0x28, "falha de teste", 15);
       sys_write(n, BUF + 0x1500, info, sizeof info);
-      uint32_t ce[64] = {0};
+      uint32_t ce[IPC_WORDS] = {0};
       ce[0] = 0x00010800; ce[1] = ((uint32_t)sizeof info << 14) | 2; ce[2] = BUF + 0x1500;
       n->warn[0] = 0;
       uint32_t r = req(n, ef, ce);
@@ -1799,7 +1799,7 @@ static void test_services(void) {
   /* ---- idioma do console (--lang): o bloco 0x000A0002 do cfg:u */
   {
     KObj *cf = conn(n, "cfg:u");
-    uint32_t cl[64];
+    uint32_t cl[IPC_WORDS];
     #define LANG_NOW() (cl[0] = 0x00010082, cl[1] = 1, cl[2] = 0x000A0002, cl[3] = (1u << 4) | 0xC, cl[4] = BUF + 0x400, sys_write(n, BUF + 0x400, "\xEE", 1), req(n, cf, cl), (int)(sys_rd32(n, BUF + 0x400) & 0xFF))
     CHECK(LANG_NOW() == 1, "idioma: o padrão é o inglês");
     CHECK(n3ds_set_language(n, "fr") && LANG_NOW() == 2, "idioma: --lang fr dá 2 (francês)");
@@ -1842,7 +1842,7 @@ static void test_services(void) {
   CHECK(f && file_read(n, f, 0x100, 5, BUF + 0x300, &got) == 0 && got == 5 && sys_read(n, BUF + 0x300, buf, 5) && !memcmp(buf, "HELLO", 5), "leitura dos dados do arquivo pelo deslocamento do RomFS");
   CHECK(f && file_read(n, f, 0xFFE, 100, BUF + 0x300, &got) == 0 && got == 2, "leitura além do fim devolve só o que sobra (%u)", got);
   CHECK(f && file_read(n, f, 0x2000, 16, BUF + 0x300, &got) == 0 && got == 0, "leitura depois do fim devolve 0 bytes");
-  uint32_t size_cmd[64] = {0x08040000};
+  uint32_t size_cmd[IPC_WORDS] = {0x08040000};
   CHECK(f && req(n, f, size_cmd) == 0 && size_cmd[2] == 0x1000 && size_cmd[3] == 0, "GetSize");
 
   f = fs_open_direct(n, fs, 3, 3, "/hello.txt", 10, &r);
@@ -1866,22 +1866,22 @@ static void test_services(void) {
   f = fs_open_direct(n, fs, 0x2345678A, 2, selfrom, 12, &r);
   CHECK(f && f->f_size == 0x1000, "SelfNCCH tipo 0: o RomFS inteiro");
 
-  uint32_t oa[64] = {0x080C00C2, 3, 1, 1, 0x4802, BUF + 0x100};
+  uint32_t oa[IPC_WORDS] = {0x080C00C2, 3, 1, 1, 0x4802, BUF + 0x100};
   CHECK(req(n, fs, oa) == 0 && oa[2] >= 1, "OpenArchive devolve um handle");
   uint32_t slot = oa[2];
   sys_write(n, BUF, "/hello.txt", 10);
-  uint32_t of[64] = {0x08020280, 0, slot, 0, 3, 10, 1, 0, (10 << 14) | 2, BUF};
+  uint32_t of[IPC_WORDS] = {0x08020280, 0, slot, 0, 3, 10, 1, 0, (10 << 14) | 2, BUF};
   CHECK(req(n, fs, of) == 0 && kobj_get(n, of[3], KT_SESSION) && kobj_get(n, of[3], KT_SESSION)->f_size == 5, "OpenFile dentro de um archive aberto");
-  uint32_t ca[64] = {0x080E0080, slot, 0};
+  uint32_t ca[IPC_WORDS] = {0x080E0080, slot, 0};
   CHECK(req(n, fs, ca) == 0, "CloseArchive");
-  uint32_t of2[64] = {0x08020280, 0, slot, 0, 3, 10, 1, 0, (10 << 14) | 2, BUF};
+  uint32_t of2[IPC_WORDS] = {0x08020280, 0, slot, 0, 3, 10, 1, 0, (10 << 14) | 2, BUF};
   CHECK(req(n, fs, of2) != 0, "depois de fechar, o handle do archive não vale mais");
 
   /* ---- fs:USER: arquivo de um título do sistema (não vem na ROM): RomFS vazio sintético */
   {
     uint8_t ap[16] = {0x02, 0x03, 0x01, 0x00, 0xDB, 0x00, 0x04, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 1, 0, 0, 0};
     sys_write(n, BUF + 0x200, ap, 16);
-    uint32_t od[64] = {0x08030204, 0, 0x2345678A, 2, 16, 2, 20, 1, 0, 0x00040802, BUF + 0x200, 0x00050002, BUF + 0x300};
+    uint32_t od[IPC_WORDS] = {0x08030204, 0, 0x2345678A, 2, 16, 2, 20, 1, 0, 0x00040802, BUF + 0x200, 0x00050002, BUF + 0x300};
     CHECK(req(n, fs, od) == 0, "fs: OpenFileDirectly de um título do sistema abre");
     KObj *sf = kobj_get(n, od[3], KT_SESSION);
     CHECK(sf && sf->f_data && sf->f_size >= 0x58 && sys_rd32_host(sf->f_data) == 0x28, "fs: o arquivo do sistema é um RomFS sintético com cabeçalho de 0x28 bytes");
@@ -1891,15 +1891,15 @@ static void test_services(void) {
 
   /* ---- cfg:u */
   KObj *cfg = conn(n, "cfg:u");
-  uint32_t lang[64] = {0x00010082, 1, 0x000A0002, (1 << 4) | 0xC, BUF + 0x400};
+  uint32_t lang[IPC_WORDS] = {0x00010082, 1, 0x000A0002, (1 << 4) | 0xC, BUF + 0x400};
   sys_write(n, BUF + 0x400, "\x77", 1);
   CHECK(req(n, cfg, lang) == 0 && sys_read(n, BUF + 0x400, buf, 1) && buf[0] == 1, "cfg:u: o idioma é o inglês (1)");
-  uint32_t other[64] = {0x00010082, 4, 0x00130000, (4 << 4) | 0xC, BUF + 0x400};
+  uint32_t other[IPC_WORDS] = {0x00010082, 4, 0x00130000, (4 << 4) | 0xC, BUF + 0x400};
   sys_write(n, BUF + 0x400, "\x55\x55\x55\x55", 4);
   CHECK(req(n, cfg, other) == 0 && sys_rd32(n, BUF + 0x400) == 0, "cfg:u: um bloco desconhecido vem zerado");
-  uint32_t ctry[64] = {0x00010082, 4, 0x000B0000, (4 << 4) | 0xC, BUF + 0x400};
+  uint32_t ctry[IPC_WORDS] = {0x00010082, 4, 0x000B0000, (4 << 4) | 0xC, BUF + 0x400};
   CHECK(req(n, cfg, ctry) == 0 && sys_rd32(n, BUF + 0x400) == 0x31020000, "cfg:u: o bloco do país traz o estado no byte 2 e o país (49, Estados Unidos) no 3");
-  uint32_t reg[64] = {0x00020000};
+  uint32_t reg[IPC_WORDS] = {0x00020000};
   CHECK(req(n, cfg, reg) == 0 && reg[2] == 1, "cfg:u: região dos EUA");
   { /* páginas de configuração e compartilhada: versão do kernel, ganho do relógio e a hora do PC em milissegundos desde 1900 */
     uint64_t ms = (uint64_t)sys_rd32(n, 0x1FF81040) | ((uint64_t)sys_rd32(n, 0x1FF81044) << 32);
@@ -1950,7 +1950,7 @@ static void test_services(void) {
     }
     n3ds_set_clock(n, 0, false);
   }
-  uint32_t ster[64] = {0x00010082, 32, 0x00050005, (32 << 4) | 0xC, BUF + 0x400};
+  uint32_t ster[IPC_WORDS] = {0x00010082, 32, 0x00050005, (32 << 4) | 0xC, BUF + 0x400};
   sys_write(n, BUF + 0x400, "UUUU", 4);
   CHECK(req(n, cfg, ster) == 0 && sys_rd32(n, BUF + 0x400) == 0x42780000 && sys_rd32(n, BUF + 0x40C) == 0x423851EC && sys_rd32(n, BUF + 0x41C) == 0x41AC8F5C, "cfg:u: os ajustes estereoscópicos (8 floats) não vêm zerados");
   { /* sem vaga: a de uma thread que terminou (e sem handle aberto) é reaproveitada, senão o jogo que cria threads o tempo todo para no 64º */
@@ -1963,23 +1963,23 @@ static void test_services(void) {
   }
 
   /* ---- fs:USER: o cartão SD existe (os jogos de 7ª geração dão erro fatal sem ele) */
-  uint32_t sd[64] = {0x08170000};
+  uint32_t sd[IPC_WORDS] = {0x08170000};
   CHECK(req(n, fs, sd) == 0 && sd[2] == 1, "fs:USER: IsSdmcDetected diz que há cartão");
 
   /* ---- dsp::DSP: o protocolo do pipe 2 que o jogo usa para ligar o áudio */
   KObj *dsp = conn(n, "dsp::DSP");
-  uint32_t ldc[64] = {0x001100C2, 0xC25C, 0xFF, 0xFF, 0, 0};
+  uint32_t ldc[IPC_WORDS] = {0x001100C2, 0xC25C, 0xFF, 0xFF, 0, 0};
   CHECK(req(n, dsp, ldc) == 0 && ldc[2] == 1, "dsp: LoadComponent diz que carregou");
-  uint32_t ev[64] = {0x00150082, 2, 2, 0, 0};
+  uint32_t ev[IPC_WORDS] = {0x00150082, 2, 2, 0, 0};
   KObj *dspev = kobj_new(n, KT_EVENT);
   dspev->reset = RESET_ONESHOT;
   ev[4] = khandle(n, dspev);
   CHECK(req(n, dsp, ev) == 0 && n->dsp_pipe_ev[2] == dspev, "dsp: RegisterInterruptEvents guarda o evento do canal 2");
   CHECK(dspev->refs == 2, "dsp: o evento do canal 2 tem a referência do motor, além da do handle (referências: %d)", (int)dspev->refs);
-  uint32_t sem[64] = {0x00160000};
+  uint32_t sem[IPC_WORDS] = {0x00160000};
   CHECK(req(n, dsp, sem) == 0 && kobj_get(n, sem[3], KT_EVENT), "dsp: GetSemaphoreEventHandle devolve um evento");
   { /* chamado de novo, devolve outro handle para o mesmo evento; fechar um deles não pode liberar o evento que o outro e o motor ainda usam (o ASan achou o uso depois de liberar num fuzz do IPC) */
-    uint32_t sem2[64] = {0x00160000};
+    uint32_t sem2[IPC_WORDS] = {0x00160000};
     CHECK(req(n, dsp, sem2) == 0 && sem2[3] != sem[3] && kobj_get(n, sem2[3], KT_EVENT) == kobj_get(n, sem[3], KT_EVENT) && n->dsp_sem == kobj_get(n, sem[3], KT_EVENT), "dsp: GetSemaphoreEventHandle de novo dá outro handle para o mesmo evento");
     Cpu cc;
     cpu_reset(&cc, n);
@@ -1988,9 +1988,9 @@ static void test_services(void) {
     CHECK(cc.r[0] == 0 && kobj_get(n, sem2[3], KT_EVENT) == n->dsp_sem && n->dsp_sem->refs == 2, "dsp: fechar um handle do semáforo deixa o evento vivo para o outro handle e para o motor (referências: %d)", n->dsp_sem ? (int)n->dsp_sem->refs : -1);
     sem[3] = sem2[3];
   }
-  uint32_t rsz[64] = {0x000F0080, 2, 0};
+  uint32_t rsz[IPC_WORDS] = {0x000F0080, 2, 0};
   CHECK(req(n, dsp, rsz) == 0 && rsz[2] == 0, "dsp: antes do comando de inicialização o pipe está vazio");
-  uint32_t wp[64] = {0x000D0082, 2, 4, 0, 0};
+  uint32_t wp[IPC_WORDS] = {0x000D0082, 2, 4, 0, 0};
   CHECK(req(n, dsp, wp) == 0 && dspev->signaled, "dsp: escrever no pipe 2 dispara a interrupção");
   CHECK(req(n, dsp, rsz) == 0 && rsz[2] == 32, "dsp: o pipe tem 32 bytes para ler");
   uint32_t rp[80] = {0x001000C0, 2, 0, 0x10002}; /* o jogo manda 0x10002: só os 16 bits baixos são o tamanho */
@@ -2002,26 +2002,26 @@ static void test_services(void) {
   { /* canal 3: o pipe binário do decodificador AAC (pedido de 0x20 bytes, resposta de 0x20 bytes); cada chamada usa um vetor novo porque a resposta sobrescreve o pedido */
     KObj *e3 = kobj_new(n, KT_EVENT);
     e3->reset = RESET_ONESHOT;
-    uint32_t ev3[64] = {0x00150082, 2, 3, 0, khandle(n, e3)};
+    uint32_t ev3[IPC_WORDS] = {0x00150082, 2, 3, 0, khandle(n, e3)};
     CHECK(req(n, dsp, ev3) == 0 && n->dsp_pipe_ev[3] == e3, "dsp: RegisterInterruptEvents guarda o evento do canal 3");
-    uint32_t r3a[64] = {0x000F0080, 3, 0};
+    uint32_t r3a[IPC_WORDS] = {0x000F0080, 3, 0};
     CHECK(req(n, dsp, r3a) == 0 && r3a[2] == 0, "dsp: antes do primeiro pedido o pipe 3 está vazio");
     const uint32_t init[8] = {0x00000001, 0, 1, 0xFFFFFFFFu, 1, 0, 1, 0x20};           /* codec 1 (AAC), comando 0 (Init) */
     sys_write(n, BUF + 0x600, init, 32);
-    uint32_t w3a[64] = {0x000D0082, 3, 0x20, 0, BUF + 0x600};
+    uint32_t w3a[IPC_WORDS] = {0x000D0082, 3, 0x20, 0, BUF + 0x600};
     e3->signaled = 0;
     CHECK(req(n, dsp, w3a) == 0 && e3->signaled, "dsp: escrever no pipe 3 dispara a interrupção do canal 3");
-    uint32_t r3b[64] = {0x000F0080, 3, 0};
+    uint32_t r3b[IPC_WORDS] = {0x000F0080, 3, 0};
     CHECK(req(n, dsp, r3b) == 0 && r3b[2] == 32, "dsp: a resposta do canal 3 tem 32 bytes");
     uint32_t rd3[80] = {0x001000C0, 3, 0, 0x20};
     rd3[64] = (0x20 << 14) | 2; rd3[65] = BUF + 0x640;
     CHECK(req(n, dsp, rd3) == 0 && rd3[2] == 0x20 && sys_rd32(n, BUF + 0x640) == 0x00000001 && sys_rd32(n, BUF + 0x644) == 0, "dsp: o Init é respondido com o resultado sucesso (word 1 = 0)");
-    uint32_t r3c[64] = {0x000F0080, 3, 0};
+    uint32_t r3c[IPC_WORDS] = {0x000F0080, 3, 0};
     CHECK(req(n, dsp, r3c) == 0 && r3c[2] == 0, "dsp: lida a resposta, o pipe 3 fica vazio");
     const uint32_t dec[8] = {0x00010001, 0x17537FF4, 0x20100000, 0x12C, 0x20200000, 0x20200800, 0, 0}; /* comando 1: decodificar 0x12C bytes; o word 1 é lixo no pedido */
     sys_write(n, BUF + 0x600, dec, 32);
     memset(n->fcram + 0x200000, 0x55, 0x2000);                                          /* as duas saídas (2 x 2048 bytes) e o que vem depois */
-    uint32_t w3b[64] = {0x000D0082, 3, 0x20, 0, BUF + 0x600};
+    uint32_t w3b[IPC_WORDS] = {0x000D0082, 3, 0x20, 0, BUF + 0x600};
     CHECK(req(n, dsp, w3b) == 0, "dsp: o pedido de decodificação é aceito");
     uint32_t rd4[80] = {0x001000C0, 3, 0, 0x20};
     rd4[64] = (0x20 << 14) | 2; rd4[65] = BUF + 0x680;
@@ -2050,61 +2050,61 @@ static void test_services(void) {
     }
     const uint32_t other[8] = {0x00000002, 0, 0, 0, 0, 0, 0, 0};                        /* outro codec */
     sys_write(n, BUF + 0x600, other, 32);
-    uint32_t w3c[64] = {0x000D0082, 3, 0x20, 0, BUF + 0x600};
+    uint32_t w3c[IPC_WORDS] = {0x000D0082, 3, 0x20, 0, BUF + 0x600};
     uint32_t rd5[80] = {0x001000C0, 3, 0, 0x20};
     rd5[64] = (0x20 << 14) | 2; rd5[65] = BUF + 0x6C0;
     CHECK(req(n, dsp, w3c) == 0 && req(n, dsp, rd5) == 0 && sys_rd32(n, BUF + 0x6C4) == 1, "dsp: outro codec responde com o resultado erro (1)");
-    uint32_t rdz[64] = {0x000F0080, 2, 0};
+    uint32_t rdz[IPC_WORDS] = {0x000F0080, 2, 0};
     CHECK(req(n, dsp, rdz) == 0 && rdz[2] == 0, "dsp: o pipe 2 não foi mexido pelo canal 3");
   }
-  uint32_t cv[64] = {0x000C0040, 0xBFFF};
+  uint32_t cv[IPC_WORDS] = {0x000C0040, 0xBFFF};
   CHECK(req(n, dsp, cv) == 0 && cv[2] == 0x1FF40000u + 0x17FFE, "dsp: ConvertProcessAddressFromDspDram (endereço em palavras de 16 bits)");
   CHECK(mem_is_mapped(n, VA_DSPRAM) && mem_is_mapped(n, VA_VRAM), "a RAM do DSP e a VRAM estão mapeadas");
 
   /* ---- cfg:u: um bloco grande não é recusado (o jogo pede 0x800 bytes) */
-  uint32_t big[64] = {0x00010082, 0x800, 0x000B0001, (0x800 << 4) | 0xC, BUF + 0x1000};
+  uint32_t big[IPC_WORDS] = {0x00010082, 0x800, 0x000B0001, (0x800 << 4) | 0xC, BUF + 0x1000};
   sys_write(n, BUF + 0x1000, "UUUU", 4);
   CHECK(req(n, cfg, big) == 0 && sys_rd32(n, BUF + 0x1000) == 0x006E0055 && sys_rd32(n, BUF + 0x1100) == 0, "cfg:u: o bloco de 0x800 bytes (nome do país) traz \"Un\" em UTF-16 e o resto zerado");
-  uint32_t huge[64] = {0x00010082, 0x2000, 0x000B0001, (0x2000 << 4) | 0xC, BUF + 0x1000};
+  uint32_t huge[IPC_WORDS] = {0x00010082, 0x2000, 0x000B0001, (0x2000 << 4) | 0xC, BUF + 0x1000};
   CHECK(req(n, cfg, huge) == 0xE0E01BF2u, "cfg:u: acima de 0x1000 bytes é recusado");
 
   /* ---- ptm:u: o estado do aparelho e o histórico de passos (o jogo pede as últimas 24 horas e conta com o buffer preenchido, não com o lixo da pilha) */
   KObj *ptm = conn(n, "ptm:u");
-  uint32_t shell[64] = {0x00060000};
+  uint32_t shell[IPC_WORDS] = {0x00060000};
   CHECK(req(n, ptm, shell) == 0 && shell[2] == 1, "ptm:u: a tampa está aberta");
-  uint32_t batt[64] = {0x00070000};
+  uint32_t batt[IPC_WORDS] = {0x00070000};
   CHECK(req(n, ptm, batt) == 0 && batt[2] == 5, "ptm:u: a bateria está cheia (5)");
-  uint32_t steps[64] = {0x000B00C2, 24, 0x33E4F400, 0xC5, (48 << 4) | 0xC, BUF + 0x1200};
+  uint32_t steps[IPC_WORDS] = {0x000B00C2, 24, 0x33E4F400, 0xC5, (48 << 4) | 0xC, BUF + 0x1200};
   { uint8_t lixo[64]; memset(lixo, 0x55, sizeof lixo); sys_write(n, BUF + 0x1200, lixo, sizeof lixo); }
   CHECK(req(n, ptm, steps) == 0 && sys_rd32(n, BUF + 0x1200) == 0 && sys_rd32(n, BUF + 0x122C) == 0 && sys_rd32(n, BUF + 0x1230) == 0x55555555 && steps[3] == BUF + 0x1200,
         "ptm:u: o histórico de 24 horas (48 bytes) vem zerado, sem passar do tamanho do buffer");
-  uint32_t total[64] = {0x000C0000, 0xAAAAAAAA, 0xBBBBBBBB};
+  uint32_t total[IPC_WORDS] = {0x000C0000, 0xAAAAAAAA, 0xBBBBBBBB};
   CHECK(req(n, ptm, total) == 0 && total[2] == 0, "ptm:u: a contagem total de passos é zero");
 
   /* ---- frd:u: sem conta de amigos; a chave de amigo vem zerada mesmo que o buffer tenha lixo */
   KObj *frd = conn(n, "frd:u");
-  uint32_t fk[64] = {0x00050000, 0, 0xAAAAAAAA, 0xBBBBBBBB, 0xCCCCCCCC, 0xDDDDDDDD};
+  uint32_t fk[IPC_WORDS] = {0x00050000, 0, 0xAAAAAAAA, 0xBBBBBBBB, 0xCCCCCCCC, 0xDDDDDDDD};
   CHECK(req(n, frd, fk) == 0 && fk[2] == 0 && fk[3] == 0 && fk[4] == 0 && fk[5] == 0, "frd:u: GetMyFriendKey zerada");
-  uint32_t fl[64] = {0x00010000};
+  uint32_t fl[IPC_WORDS] = {0x00010000};
   CHECK(req(n, frd, fl) == 0 && fl[2] == 0, "frd:u: HasLoggedIn = não");
 
   /* ---- gsp::Gpu: a fila de interrupções na memória compartilhada */
   KObj *gsp = conn(n, "gsp::Gpu");
   KObj *gev = kobj_new(n, KT_EVENT);
   gev->reset = RESET_ONESHOT;
-  uint32_t rg[64] = {0x00130042, 1, 0, khandle(n, gev)};
+  uint32_t rg[IPC_WORDS] = {0x00130042, 1, 0, khandle(n, gev)};
   CHECK(req(n, gsp, rg) == 0 && n->gsp_shm && n->gsp_event == gev, "gsp: RegisterInterruptRelayQueue cria a memória compartilhada");
   CHECK(gev->refs == 2, "gsp: o motor guarda o evento de interrupção com a sua própria referência, além da do handle (referências: %d)", (int)gev->refs);
   { /* srv: o semáforo de notificações também tem a referência do motor e a do handle */
     KObj *sv = conn(n, "srv:");
-    uint32_t en[64] = {0x00020000};
+    uint32_t en[IPC_WORDS] = {0x00020000};
     CHECK(sv && req(n, sv, en) == 0 && n->srv_notif_event && n->srv_notif_event->refs == 2 && kobj_get(n, en[3], KT_SEMAPHORE) == n->srv_notif_event, "srv: EnableNotification guarda o semáforo com a referência do motor e a do handle");
   }
   uint8_t *gq = n->gsp_shm;
   gq[0x800] = 0; gq[0x801] = 2;                 /* dois comandos GX pendentes */
   gq[0x820] = 2;                                 /* MemoryFill */
   gq[0x840] = 3;                                 /* DisplayTransfer */
-  uint32_t trig[64] = {0x000C0000};
+  uint32_t trig[IPC_WORDS] = {0x000C0000};
   CHECK(req(n, gsp, trig) == 0 && gq[0x801] == 0 && gq[0x800] == 2, "gsp: TriggerCmdReqQueue consome a fila de comandos");
   CHECK(gq[1] == 0 && !gev->signaled && n->gsp_due > n->now, "gsp: as interrupções do GX ainda não saem no instante do comando (ficam agendadas)");
   n->now = n->gsp_due - 1; n->exited = false;  /* os testes de antes terminaram o processo; um ciclo antes do fim da GPU nada chegou */
@@ -2140,15 +2140,15 @@ static void test_services(void) {
 
     build_crs(img);
     sys_write(n, SRC_CRS, img, sizeof img);
-    uint32_t ini[64] = {0x000100C2, SRC_CRS, 0x1000, CRS_AT};
+    uint32_t ini[IPC_WORDS] = {0x000100C2, SRC_CRS, 0x1000, CRS_AT};
     CHECK(req(n, ro, ini) == 0 && n->ro_crs && n->ro_crs->base == CRS_AT, "ldr:ro: Initialize carrega o módulo estático");
     CHECK(sys_rd32(n, CRS_AT + 0x84) == CRS_AT + 0x200 && sys_rd32(n, CRS_AT + 0x210) == CRS_AT, "ldr:ro: o rebase do estático converte os deslocamentos mas deixa os segmentos");
-    uint32_t ini2[64] = {0x000100C2, SRC_CRS, 0x1000, CRS_AT};
+    uint32_t ini2[IPC_WORDS] = {0x000100C2, SRC_CRS, 0x1000, CRS_AT};
     CHECK(req(n, ro, ini2) != 0, "ldr:ro: o módulo estático só inicializa uma vez");
 
     build_cro(img);
     sys_write(n, SRC_CRO, img, sizeof img);
-    uint32_t lc[64] = {0x000900C2, SRC_CRO, CRO_AT, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
+    uint32_t lc[IPC_WORDS] = {0x000900C2, SRC_CRO, CRO_AT, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
     CHECK(req(n, ro, lc) == 0 && lc[2] == 0x1000, "ldr:ro: LoadCRO devolve o tamanho reservado");
     CHECK(sys_rd32(n, CRO_AT + 0x110) == CRS_AT + 0x40 + 8, "ldr:ro: o CRO importa o símbolo do estático (adendo somado)");
     CHECK(sys_rd32(n, CRS_AT + 0x80) == CRO_AT + 0x100 + 0x20 + 4, "ldr:ro: o estático recebe o símbolo que o CRO exporta");
@@ -2164,18 +2164,18 @@ static void test_services(void) {
     CHECK(sys_rd32(n, CRO_AT + 0x144) == CRS_AT + 0x50, "ldr:ro: a importação por índice recebe o símbolo da tabela de índices do exportador");
     CHECK(sys_rd32(n, CRO_AT + 0x148) == CRS_AT + 0x58 + 4, "ldr:ro: a importação anônima recebe o tag do exportador (adendo somado)");
     CHECK(sys_rd32(n, CRO_AT + 0x140) == 0xFFEEF7FFu, "ldr:ro: a relocação de BL do Thumb grava o par de meias palavras de 11 bits");
-    uint32_t bad[64] = {0x000900C2, SRC_CRS, CRO_AT + 0x10000, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
+    uint32_t bad[IPC_WORDS] = {0x000900C2, SRC_CRS, CRO_AT + 0x10000, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
     sys_write(n, SRC_CRS + 0x80, "XXXX", 4);
     CHECK(req(n, ro, bad) == 0xD9012C11u, "ldr:ro: um arquivo sem a assinatura CRO0 é recusado");
-    uint32_t ul[64] = {0x00050042, CRO_AT};
+    uint32_t ul[IPC_WORDS] = {0x00050042, CRO_AT};
     CHECK(req(n, ro, ul) == 0 && !mem_is_mapped(n, CRO_AT), "ldr:ro: UnloadCRO libera o módulo");
-    uint32_t ul2[64] = {0x00050042, CRO_AT};
+    uint32_t ul2[IPC_WORDS] = {0x00050042, CRO_AT};
     CHECK(req(n, ro, ul2) == 0xD8A12C1Fu, "ldr:ro: descarregar de novo é erro");
     CHECK(sys_rd32(n, CRS_AT + 0x80) == CRS_AT + 0x70 + 4, "ldr:ro: ao descarregar, o que o estático importava do módulo volta à função de não resolvido (%08X)", sys_rd32(n, CRS_AT + 0x80));
     {
-      uint32_t outra[64] = {0x000900C2, SRC_CRO, CRO_AT + 0x10000, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
+      uint32_t outra[IPC_WORDS] = {0x000900C2, SRC_CRO, CRO_AT + 0x10000, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
       CHECK(req(n, ro, outra) == 0 && sys_rd32(n, CRS_AT + 0x80) == CRO_AT + 0x10000 + 0x100 + 0x20 + 4, "ldr:ro: recarregado em outro endereço, o estático passa a apontar para o novo (%08X)", sys_rd32(n, CRS_AT + 0x80));
-      uint32_t fim[64] = {0x00050042, CRO_AT + 0x10000};
+      uint32_t fim[IPC_WORDS] = {0x00050042, CRO_AT + 0x10000};
       CHECK(req(n, ro, fim) == 0, "ldr:ro: descarrega o módulo recarregado");
     }
     { /* um módulo com muitos nomes é procurado pelo índice (ro.c): vale o primeiro de dois iguais, e um nome que falta continua sem resolver */
@@ -2190,7 +2190,7 @@ static void test_services(void) {
           memcpy(img + t + 8 * i, &nm, 4); memcpy(img + t + 8 * i + 4, &tag, 4);
         }
         sys_write(n, SRC_CRO, img, sizeof img);
-        uint32_t l3[64] = {0x000900C2, SRC_CRO, CRO_AT, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0}, u3[64] = {0x00050042, CRO_AT};
+        uint32_t l3[IPC_WORDS] = {0x000900C2, SRC_CRO, CRO_AT, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0}, u3[IPC_WORDS] = {0x00050042, CRO_AT};
         CHECK(req(n, ro, l3) == 0, "ldr:ro: carrega o módulo de 32 nomes");
         uint32_t v = sys_rd32(n, CRS_AT + 0x80), e = falta ? CRS_AT + 0x70 + 4 : CRO_AT + 0x100 + 0x200 + 4 * 12 + 4;
         CHECK(v == e, "ldr:ro: 32 nomes, %s (%08X, esperado %08X)", falta ? "nenhum é o pedido" : "o primeiro dos dois iguais", v, e);
@@ -2204,10 +2204,10 @@ static void test_services(void) {
       int nu = 0;
       long pg;
       while (nu < 32768 && (pg = fcram_alloc_run(n, 1)) >= 0) uso[nu++] = pg;
-      uint32_t lc2[64] = {0x000900C2, SRC_CRO, CRO_AT + 0x20000, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 0, 0};
+      uint32_t lc2[IPC_WORDS] = {0x000900C2, SRC_CRO, CRO_AT + 0x20000, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 0, 0};
       CHECK(fcram_free_pages(n) == 0 && req(n, ro, lc2) == 0 && mem_is_mapped(n, CRO_AT + 0x20000) && sys_rd32(n, CRO_AT + 0x20000 + 0x80) == 0x304F5243u,
             "ldr:ro: LoadCRO funciona com o FCRAM da aplicação todo ocupado (a imagem fica na memória do anfitrião)");
-      uint32_t ul3[64] = {0x00050042, CRO_AT + 0x20000};
+      uint32_t ul3[IPC_WORDS] = {0x00050042, CRO_AT + 0x20000};
       CHECK(req(n, ro, ul3) == 0 && !mem_is_mapped(n, CRO_AT + 0x20000), "ldr:ro: UnloadCRO do módulo carregado com o FCRAM cheio");
       for (int i = 0; i < nu; i++) fcram_free_run(n, (uint32_t)uso[i], 1);
     }
@@ -2219,10 +2219,10 @@ static void test_services(void) {
     build_cro(img);
     put32(img + 0xB8, 0xFFFFFFFFu);
     sys_write(n, SRC_CRO, img, sizeof img);
-    uint32_t lf[64] = {0x000900C2, SRC_CRO, CRO_AT, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
+    uint32_t lf[IPC_WORDS] = {0x000900C2, SRC_CRO, CRO_AT, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
     CHECK(req(n, ro, lf) == 0 && sys_read(n, DATA_VA, dd, 16) && !memcmp(dd, keep, 8) && !memcmp(dd + 12, keep, 4),
         "ldr:ro: o deslocamento dos dados fora da imagem (a soma dá a volta em 32 bits) não copia nada (a relocação em +8 é do segmento)");
-    uint32_t ulf[64] = {0x00050042, CRO_AT};
+    uint32_t ulf[IPC_WORDS] = {0x00050042, CRO_AT};
     req(n, ro, ulf);
 
     /* tabelas do cabeçalho que não cabem na imagem: a contagem absurda (milhões de módulos importados), o deslocamento além do fim e a tabela de um módulo importado */
@@ -2237,19 +2237,19 @@ static void test_services(void) {
       if (BADT[q].off2) put32(img + BADT[q].off2, BADT[q].val2);
       if (BADT[q].off3) { put32(img + BADT[q].off3, BADT[q].val3); put32(img + BADT[q].off3 + 4, 4); }
       sys_write(n, SRC_CRO, img, sizeof img);
-      uint32_t lb[64] = {0x000900C2, SRC_CRO, CRO_AT, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
+      uint32_t lb[IPC_WORDS] = {0x000900C2, SRC_CRO, CRO_AT, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
       CHECK(req(n, ro, lb) == 0xD9012C12u && !mem_is_mapped(n, CRO_AT), "ldr:ro: %s é recusada e nada fica mapeado", BADT[q].what);
     }
     /* LoadCRO sem ligar sozinho deixa as importações como estavam; LinkCRO resolve, e um endereço sem módulo é erro */
     build_cro(img);
     sys_write(n, SRC_CRO, img, sizeof img);
-    uint32_t lm[64] = {0x000900C2, SRC_CRO, CRO_AT, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 0, 0};
+    uint32_t lm[IPC_WORDS] = {0x000900C2, SRC_CRO, CRO_AT, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 0, 0};
     CHECK(req(n, ro, lm) == 0 && sys_rd32(n, CRO_AT + 0x144) == 0 && sys_rd32(n, CRO_AT + 0x148) == 0, "ldr:ro: LoadCRO sem ligar deixa as importações como estavam");
-    uint32_t lk[64] = {0x00060042, CRO_AT};
+    uint32_t lk[IPC_WORDS] = {0x00060042, CRO_AT};
     CHECK(req(n, ro, lk) == 0 && sys_rd32(n, CRO_AT + 0x144) == CRS_AT + 0x50 && sys_rd32(n, CRO_AT + 0x148) == CRS_AT + 0x5C, "ldr:ro: LinkCRO resolve as importações");
-    uint32_t lk2[64] = {0x00060042, 0x12340000};
+    uint32_t lk2[IPC_WORDS] = {0x00060042, 0x12340000};
     CHECK(req(n, ro, lk2) == 0xD8A12C1Fu, "ldr:ro: LinkCRO de um endereço sem módulo é erro");
-    uint32_t ulk[64] = {0x00050042, CRO_AT};
+    uint32_t ulk[IPC_WORDS] = {0x00050042, CRO_AT};
     req(n, ro, ulk);
     { /* um módulo que importa de outro módulo (não do estático): por índice e por símbolo anônimo; quando o exportador sai, as duas voltam para a função de "não resolvido" do importador */
       enum { EXP_AT = CRO_AT + 0x30000 };
@@ -2258,15 +2258,15 @@ static void test_services(void) {
       put32(img + 0x120, 0x900); put32(img + 0x124, 1); put32(img + 0x900, (0x24 << 4) | 0); put32(img + 0x904, 0x910); /* e entrega um símbolo anônimo ao estático: corrige +0x90 dele */
       put32(img + 0x910, (0x600 << 4) | 0); img[0x914] = 2; img[0x915] = 1; put32(img + 0x918, 4);
       sys_write(n, SRC_CRO, img, sizeof img);
-      uint32_t la[64] = {0x000900C2, SRC_CRO, EXP_AT, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
+      uint32_t la[IPC_WORDS] = {0x000900C2, SRC_CRO, EXP_AT, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
       CHECK(req(n, ro, la) == 0, "ldr:ro: carrega um segundo módulo");
       CHECK(sys_rd32(n, CRS_AT + 0x600) == EXP_AT + 0x24 + 4, "ldr:ro: o símbolo anônimo que o módulo entrega chega ao estático (%08X)", sys_rd32(n, CRS_AT + 0x600));
       build_cro(img);
       memcpy(img + 0x360, "outro\0", 7); put32(img + 0xAC, (0x70 << 4) | 0);
       sys_write(n, SRC_CRO, img, sizeof img);
-      uint32_t lb[64] = {0x000900C2, SRC_CRO, CRO_AT, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
+      uint32_t lb[IPC_WORDS] = {0x000900C2, SRC_CRO, CRO_AT, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
       CHECK(req(n, ro, lb) == 0 && sys_rd32(n, CRO_AT + 0x144) == EXP_AT + 0x50 && sys_rd32(n, CRO_AT + 0x148) == EXP_AT + 0x58 + 4, "ldr:ro: as importações vêm do módulo pedido pelo nome");
-      uint32_t ua[64] = {0x00050042, EXP_AT}, ub[64] = {0x00050042, CRO_AT};
+      uint32_t ua[IPC_WORDS] = {0x00050042, EXP_AT}, ub[IPC_WORDS] = {0x00050042, CRO_AT};
       CHECK(req(n, ro, ua) == 0 && sys_rd32(n, CRO_AT + 0x144) == CRO_AT + 0x170 && sys_rd32(n, CRO_AT + 0x148) == CRO_AT + 0x170 + 4, "ldr:ro: o exportador saiu: as importações voltam a não resolvidas (%08X %08X)",
             sys_rd32(n, CRO_AT + 0x144), sys_rd32(n, CRO_AT + 0x148));
       CHECK(sys_rd32(n, CRO_AT + 0x110) == CRS_AT + 0x40 + 8, "ldr:ro: e a que vem do estático não muda");
@@ -2279,9 +2279,9 @@ static void test_services(void) {
       memcpy(big, img, 0x1000); memset(big + 0x1000, 0, 0x1000);
       memcpy(big + 0xFFC, "crs_func", 9); memcpy(big + 0x250, "\xFC\x0F\0\0", 4);
       sys_write(n, SRC_CRO, big, sizeof big);
-      uint32_t lb[64] = {0x000900C2, SRC_CRO, CRO_AT, 0x2000, DATA_VA + 0x1800, 0, 0x10, BSS_VA, 0x10, 1, 0};
+      uint32_t lb[IPC_WORDS] = {0x000900C2, SRC_CRO, CRO_AT, 0x2000, DATA_VA + 0x1800, 0, 0x10, BSS_VA, 0x10, 1, 0};
       CHECK(req(n, ro, lb) == 0 && sys_rd32(n, CRO_AT + 0x110) == CRS_AT + 0x40 + 8, "ldr:ro: um nome que atravessa a divisa de página também resolve (%08X)", sys_rd32(n, CRO_AT + 0x110));
-      uint32_t ub[64] = {0x00050042, CRO_AT};
+      uint32_t ub[IPC_WORDS] = {0x00050042, CRO_AT};
       req(n, ro, ub);
     }
   }
@@ -4002,28 +4002,28 @@ static void test_services(void) {
     uint8_t ap[1] = {0};
     sys_write(n, BUF + 0x600, ap, 0);
     fsstore_format(n, 4, ap, 0, 1, 1);
-    uint32_t oa2[64] = {0x080C00C2, 4, 1, 0, 0x00000002, BUF + 0x600};
+    uint32_t oa2[IPC_WORDS] = {0x080C00C2, 4, 1, 0, 0x00000002, BUF + 0x600};
     CHECK(req(n, fs, oa2) == 0 && oa2[2] >= 1, "save/ipc: OpenArchive do SaveData formatado");
     uint32_t slot2 = oa2[2];
     const uint16_t path16[] = {'/', 'a', 'b', 0};
     sys_write(n, BUF + 0x700, path16, sizeof path16);
-    uint32_t cf[64] = {0x08080204, 0, slot2, 0, 4, 8, 0, 32, 0, (8 << 14) | 2, BUF + 0x700};
+    uint32_t cf[IPC_WORDS] = {0x08080204, 0, slot2, 0, 4, 8, 0, 32, 0, (8 << 14) | 2, BUF + 0x700};
     CHECK(req(n, fs, cf) == 0, "save/ipc: CreateFile (UTF-16) cria o arquivo de 32 bytes");
-    uint32_t cf2[64] = {0x08080204, 0, slot2, 0, 4, 8, 0, 32, 0, (8 << 14) | 2, BUF + 0x700};
+    uint32_t cf2[IPC_WORDS] = {0x08080204, 0, slot2, 0, 4, 8, 0, 32, 0, (8 << 14) | 2, BUF + 0x700};
     CHECK(req(n, fs, cf2) == 0xC82044BEu, "save/ipc: CreateFile de novo dá \"já existe\"");
-    uint32_t of3[64] = {0x08020280, 0, slot2, 0, 4, 8, 3, 0, (8 << 14) | 2, BUF + 0x700};
+    uint32_t of3[IPC_WORDS] = {0x08020280, 0, slot2, 0, 4, 8, 3, 0, (8 << 14) | 2, BUF + 0x700};
     CHECK(req(n, fs, of3) == 0, "save/ipc: OpenFile para leitura e escrita");
     KObj *hf = kobj_get(n, of3[3], KT_SESSION);
     CHECK(hf && hf->host && hf->f_size == 32, "save/ipc: o handle é uma sessão do archive gravável");
     sys_write(n, BUF + 0x800, "SAVEDATA", 8);
-    uint32_t wr[64] = {0x08030102, 4, 0, 8, 0, (8 << 4) | 0xA, BUF + 0x800};
+    uint32_t wr[IPC_WORDS] = {0x08030102, 4, 0, 8, 0, (8 << 4) | 0xA, BUF + 0x800};
     CHECK(hf && req(n, hf, wr) == 0 && wr[2] == 8, "save/ipc: Write devolve os bytes gravados");
     uint8_t rdbuf[8] = {0};
-    uint32_t rd2[64] = {0x080200C2, 4, 0, 8, (8 << 4) | 0xC, BUF + 0x900};
+    uint32_t rd2[IPC_WORDS] = {0x080200C2, 4, 0, 8, (8 << 4) | 0xC, BUF + 0x900};
     CHECK(hf && req(n, hf, rd2) == 0 && rd2[2] == 8 && sys_read(n, BUF + 0x900, rdbuf, 8) && !memcmp(rdbuf, "SAVEDATA", 8), "save/ipc: Read devolve os bytes lidos");
     /* o resto dos comandos de arquivo, na ordem de palavras da documentação pública (3dbrew, FS:USER e fs:FILE) */
-    #define FS(o, ...) do { uint32_t c_[64] = {__VA_ARGS__}; memcpy(o, c_, sizeof c_); } while (0)
-    uint32_t q[64];
+    #define FS(o, ...) do { uint32_t c_[IPC_WORDS] = {__VA_ARGS__}; memcpy(o, c_, sizeof c_); } while (0)
+    uint32_t q[IPC_WORDS];
     FS(q, 0x08040000); CHECK(req(n, hf, q) == 0 && q[2] == 32 && q[3] == 0, "save/ipc: GetSize (%u)", q[2]);
     FS(q, 0x08050080, 6, 0); CHECK(req(n, hf, q) == 0, "save/ipc: SetSize encurta o arquivo");
     FS(q, 0x08050080, 12, 0); CHECK(req(n, hf, q) == 0, "save/ipc: SetSize estica o arquivo");
@@ -4099,20 +4099,20 @@ static void test_services(void) {
     uint8_t yp[16 * 8], up[8 * 4], vp[8 * 4];
     memset(yp, 235, sizeof yp); yp[0] = 16; memset(up, 128, sizeof up); memset(vp, 128, sizeof vp);
     sys_write(n, Y, yp, sizeof yp); sys_write(n, Y + 0x100, up, sizeof up); sys_write(n, Y + 0x200, vp, sizeof vp);
-    uint32_t c1[64] = {0x00010040, 1}; CHECK(req(n, y2r, c1) == 0, "y2r: SetInputFormat");
-    uint32_t c2[64] = {0x00030040, 1}; req(n, y2r, c2);
-    uint32_t c3[64] = {0x00070040, 0}; req(n, y2r, c3);
-    uint32_t c3b[64] = {0x00200040, 2}; req(n, y2r, c3b); /* BT.601 de faixa limitada */
-    uint32_t c4[64] = {0x001A0040, 16}; req(n, y2r, c4);
-    uint32_t c5[64] = {0x001C0040, 8}; req(n, y2r, c5);
-    uint32_t s1[64] = {0x00100102, Y, 128, 16, 0}; req(n, y2r, s1);
-    uint32_t s2[64] = {0x00110102, Y + 0x100, 32, 8, 0}; req(n, y2r, s2);
-    uint32_t s3[64] = {0x00120102, Y + 0x200, 32, 8, 0}; req(n, y2r, s3);
-    uint32_t rc[64] = {0x00180102, Y + 0x400, 16 * 8 * 3, 48, 0}; req(n, y2r, rc);
-    uint32_t ev[64] = {0x000F0000};
+    uint32_t c1[IPC_WORDS] = {0x00010040, 1}; CHECK(req(n, y2r, c1) == 0, "y2r: SetInputFormat");
+    uint32_t c2[IPC_WORDS] = {0x00030040, 1}; req(n, y2r, c2);
+    uint32_t c3[IPC_WORDS] = {0x00070040, 0}; req(n, y2r, c3);
+    uint32_t c3b[IPC_WORDS] = {0x00200040, 2}; req(n, y2r, c3b); /* BT.601 de faixa limitada */
+    uint32_t c4[IPC_WORDS] = {0x001A0040, 16}; req(n, y2r, c4);
+    uint32_t c5[IPC_WORDS] = {0x001C0040, 8}; req(n, y2r, c5);
+    uint32_t s1[IPC_WORDS] = {0x00100102, Y, 128, 16, 0}; req(n, y2r, s1);
+    uint32_t s2[IPC_WORDS] = {0x00110102, Y + 0x100, 32, 8, 0}; req(n, y2r, s2);
+    uint32_t s3[IPC_WORDS] = {0x00120102, Y + 0x200, 32, 8, 0}; req(n, y2r, s3);
+    uint32_t rc[IPC_WORDS] = {0x00180102, Y + 0x400, 16 * 8 * 3, 48, 0}; req(n, y2r, rc);
+    uint32_t ev[IPC_WORDS] = {0x000F0000};
     CHECK(req(n, y2r, ev) == 0 && kobj_get(n, ev[3], KT_EVENT), "y2r: GetTransferEndEvent devolve um evento");
     { /* de novo: outro handle para o mesmo evento, e fechar um não libera o que o outro e o motor ainda usam (o ASan achou o uso depois de liberar) */
-      uint32_t ev2[64] = {0x000F0000};
+      uint32_t ev2[IPC_WORDS] = {0x000F0000};
       CHECK(req(n, y2r, ev2) == 0 && ev2[3] != ev[3] && kobj_get(n, ev2[3], KT_EVENT) == n->y2r_event, "y2r: GetTransferEndEvent de novo dá outro handle para o mesmo evento");
       Cpu cy;
       cpu_reset(&cy, n);
@@ -4123,13 +4123,13 @@ static void test_services(void) {
     }
     KObj *yev = kobj_get(n, ev[3], KT_EVENT);
     yev->signaled = 0;
-    uint32_t go[64] = {0x00260000};
+    uint32_t go[IPC_WORDS] = {0x00260000};
     CHECK(req(n, y2r, go) == 0 && yev->signaled, "y2r: StartConversion dispara o evento de fim");
     uint8_t px[6];
     sys_read(n, Y + 0x400, px, 6);
     CHECK(px[0] == 0 && px[1] == 0 && px[2] == 0 && px[3] == 255 && px[4] == 255 && px[5] == 255, "y2r: Y=16 vira preto e Y=235 vira branco (RGB24 linear)");
-    uint32_t bk[64] = {0x00070040, 1}; req(n, y2r, bk);
-    uint32_t rc2[64] = {0x00180102, Y + 0x1000, 16 * 8 * 3, 48, 0}; req(n, y2r, rc2);
+    uint32_t bk[IPC_WORDS] = {0x00070040, 1}; req(n, y2r, bk);
+    uint32_t rc2[IPC_WORDS] = {0x00180102, Y + 0x1000, 16 * 8 * 3, 48, 0}; req(n, y2r, rc2);
     req(n, y2r, go);
     uint8_t px2[3];
     sys_read(n, Y + 0x1000 + 3 * 64, px2, 3);   /* o primeiro pixel do segundo bloco 8x8 */
@@ -4138,19 +4138,19 @@ static void test_services(void) {
     CHECK(px3[0] == 0 && px2[0] == 255 && px2[1] == 255, "y2r: com blocos 8x8 o pixel (0,0) fica no bloco 0 e o (8,0) no bloco 1");
     { /* o pixel (0,1) fica na posição 2 do bloco (ordem de Morton) e não na 16 (linha a linha) */
       yp[16] = 16; sys_write(n, Y, yp, sizeof yp);
-      uint32_t bkm[64] = {0x00070040, 1}; req(n, y2r, bkm);
-      uint32_t o2[64] = {0x00030040, 1}; req(n, y2r, o2);
-      uint32_t rcm[64] = {0x00180102, Y + 0x1000, 16 * 8 * 3, 48, 0}; req(n, y2r, rcm);
+      uint32_t bkm[IPC_WORDS] = {0x00070040, 1}; req(n, y2r, bkm);
+      uint32_t o2[IPC_WORDS] = {0x00030040, 1}; req(n, y2r, o2);
+      uint32_t rcm[IPC_WORDS] = {0x00180102, Y + 0x1000, 16 * 8 * 3, 48, 0}; req(n, y2r, rcm);
       req(n, y2r, go);
       uint8_t m2[3], m16[3];
       sys_read(n, Y + 0x1000 + 3 * 2, m2, 3); sys_read(n, Y + 0x1000 + 3 * 16, m16, 3);
       CHECK(m2[0] == 0 && m16[0] == 255, "y2r: em blocos 8x8 o pixel (0,1) vai para a posição 2 (Morton)");
       yp[16] = 235; sys_write(n, Y, yp, sizeof yp);
     }
-    uint32_t cu[64] = {0x00220040, 0x80}; req(n, y2r, cu);
-    uint32_t o0[64] = {0x00030040, 0}; req(n, y2r, o0);
-    uint32_t bk0[64] = {0x00070040, 0}; req(n, y2r, bk0);
-    uint32_t rc3[64] = {0x00180102, Y + 0x2000, 16 * 8 * 4, 64, 0}; req(n, y2r, rc3);
+    uint32_t cu[IPC_WORDS] = {0x00220040, 0x80}; req(n, y2r, cu);
+    uint32_t o0[IPC_WORDS] = {0x00030040, 0}; req(n, y2r, o0);
+    uint32_t bk0[IPC_WORDS] = {0x00070040, 0}; req(n, y2r, bk0);
+    uint32_t rc3[IPC_WORDS] = {0x00180102, Y + 0x2000, 16 * 8 * 4, 64, 0}; req(n, y2r, rc3);
     req(n, y2r, go);
     uint8_t px4[8];
     sys_read(n, Y + 0x2000 + 4, px4, 4);
@@ -4158,11 +4158,11 @@ static void test_services(void) {
     /* os quatro conjuntos de coeficientes: BT.709 de faixa total com Y=100, U=128, V=200 */
     memset(yp, 100, sizeof yp); memset(vp, 200, sizeof vp);
     sys_write(n, Y, yp, sizeof yp); sys_write(n, Y + 0x200, vp, sizeof vp);
-    uint32_t o1[64] = {0x00030040, 1}; req(n, y2r, o1);
-    uint32_t rc4[64] = {0x00180102, Y + 0x3000, 16 * 8 * 3, 48, 0}; req(n, y2r, rc4);
+    uint32_t o1[IPC_WORDS] = {0x00030040, 1}; req(n, y2r, o1);
+    uint32_t rc4[IPC_WORDS] = {0x00180102, Y + 0x3000, 16 * 8 * 3, 48, 0}; req(n, y2r, rc4);
     int expect[4][3] = {{(256 * 100 + 359 * 72 + 128) >> 8, (256 * 100 - 183 * 72 + 128) >> 8, 100}, {213, 66, 100}, {(298 * 84 + 409 * 72 + 128) >> 8, (298 * 84 - 208 * 72 + 128) >> 8, (298 * 84 + 128) >> 8}, {(298 * 84 + 459 * 72 + 128) >> 8, (298 * 84 - 136 * 72 + 128) >> 8, (298 * 84 + 128) >> 8}};
     for (int m = 0; m < 4; m++) {
-      uint32_t sc[64] = {0x00200040, (uint32_t)m}; req(n, y2r, sc);
+      uint32_t sc[IPC_WORDS] = {0x00200040, (uint32_t)m}; req(n, y2r, sc);
       req(n, y2r, go);
       uint8_t q[3];
       sys_read(n, Y + 0x3000, q, 3);
@@ -4172,9 +4172,9 @@ static void test_services(void) {
     { uint8_t line[32];
       for (int r = 0; r < 8; r++) { memset(line, 0xAA, sizeof line); memset(line, 20 + r * 20, 16); sys_write(n, Y + 0x800 + 32 * (uint32_t)r, line, 32); }
       memset(vp, 128, sizeof vp); sys_write(n, Y + 0x200, vp, sizeof vp);
-      uint32_t sc2[64] = {0x00200040, 2}; req(n, y2r, sc2);
-      uint32_t sg[64] = {0x00100102, Y + 0x800, 128, 16, 16}; req(n, y2r, sg);
-      uint32_t rg[64] = {0x00180102, Y + 0x2800, 16 * 8 * 3, 48, 16}; req(n, y2r, rg);
+      uint32_t sc2[IPC_WORDS] = {0x00200040, 2}; req(n, y2r, sc2);
+      uint32_t sg[IPC_WORDS] = {0x00100102, Y + 0x800, 128, 16, 16}; req(n, y2r, sg);
+      uint32_t rg[IPC_WORDS] = {0x00180102, Y + 0x2800, 16 * 8 * 3, 48, 16}; req(n, y2r, rg);
       memset(ybuf + 0x2800, 0x55, 0x400);
       req(n, y2r, go);
       uint8_t a0[3], a7[3], j[3];
@@ -4185,15 +4185,15 @@ static void test_services(void) {
     {
       uint8_t yuyv[8] = {100, 128, 100, 200, 0, 128, 255, 128};       /* um par de pixels com V alto (divide U e V) e depois um preto e um branco */
       sys_write(n, Y + 0x3800, yuyv, sizeof yuyv);
-      uint32_t i4[64] = {0x00010040, 4}; req(n, y2r, i4);              /* SetInputFormat: YUYV */
-      uint32_t f3[64] = {0x00030040, 3}; req(n, y2r, f3);              /* SetOutputFormat: RGB565 */
-      uint32_t k0[64] = {0x00070040, 0}; req(n, y2r, k0);
-      uint32_t t0[64] = {0x00200040, 0}; req(n, y2r, t0);              /* BT.601 de faixa total */
-      uint32_t al[64] = {0x00220040, 0x80}; req(n, y2r, al);
-      uint32_t w4[64] = {0x001A0040, 4}; req(n, y2r, w4);
-      uint32_t l1[64] = {0x001C0040, 1}; req(n, y2r, l1);
-      uint32_t sy[64] = {0x00130102, Y + 0x3800, 8, 8, 0}; req(n, y2r, sy);
-      uint32_t rr[64] = {0x00180102, Y + 0x3900, 8, 8, 0}; req(n, y2r, rr);
+      uint32_t i4[IPC_WORDS] = {0x00010040, 4}; req(n, y2r, i4);              /* SetInputFormat: YUYV */
+      uint32_t f3[IPC_WORDS] = {0x00030040, 3}; req(n, y2r, f3);              /* SetOutputFormat: RGB565 */
+      uint32_t k0[IPC_WORDS] = {0x00070040, 0}; req(n, y2r, k0);
+      uint32_t t0[IPC_WORDS] = {0x00200040, 0}; req(n, y2r, t0);              /* BT.601 de faixa total */
+      uint32_t al[IPC_WORDS] = {0x00220040, 0x80}; req(n, y2r, al);
+      uint32_t w4[IPC_WORDS] = {0x001A0040, 4}; req(n, y2r, w4);
+      uint32_t l1[IPC_WORDS] = {0x001C0040, 1}; req(n, y2r, l1);
+      uint32_t sy[IPC_WORDS] = {0x00130102, Y + 0x3800, 8, 8, 0}; req(n, y2r, sy);
+      uint32_t rr[IPC_WORDS] = {0x00180102, Y + 0x3900, 8, 8, 0}; req(n, y2r, rr);
       memset(ybuf + 0x3900, 0x77, 16);
       req(n, y2r, go);
       uint8_t o[8];
@@ -4202,7 +4202,7 @@ static void test_services(void) {
       uint16_t c0 = (uint16_t)(((201 >> 3) << 11) | ((49 >> 2) << 5) | (100 >> 3)), cw = 0xFFFF;
       CHECK((o[0] | (o[1] << 8)) == c0 && (o[2] | (o[3] << 8)) == c0 && (o[4] | (o[5] << 8)) == 0 && (o[6] | (o[7] << 8)) == cw,
             "y2r: YUYV em RGB565, o par de pixels divide U e V e o verde tem 6 bits (%02X%02X %02X%02X %02X%02X %02X%02X)", o[1], o[0], o[3], o[2], o[5], o[4], o[7], o[6]);
-      uint32_t pk[64] = {0x00290000, 4 | (2u << 8), 4 | (1u << 16)};  /* SetPackageParameter: entrada YUYV, saída RGB555 com alfa, largura 4 e 1 linha */
+      uint32_t pk[IPC_WORDS] = {0x00290000, 4 | (2u << 8), 4 | (1u << 16)};  /* SetPackageParameter: entrada YUYV, saída RGB555 com alfa, largura 4 e 1 linha */
       CHECK(req(n, y2r, pk) == 0, "y2r: SetPackageParameter é aceito");
       memset(ybuf + 0x3900, 0x77, 16);
       req(n, y2r, go);
@@ -4210,20 +4210,20 @@ static void test_services(void) {
       uint16_t d0 = (uint16_t)(((201 >> 3) << 11) | ((49 >> 3) << 6) | ((100 >> 3) << 1) | 1);
       CHECK((o[0] | (o[1] << 8)) == d0 && (o[4] | (o[5] << 8)) == 0x0001 && (o[6] | (o[7] << 8)) == 0xFFFF,
             "y2r: RGB555 com o bit de alfa vindo do alfa configurado (%02X%02X %02X%02X %02X%02X %02X%02X)", o[1], o[0], o[3], o[2], o[5], o[4], o[7], o[6]);
-      uint32_t fin[64] = {0x00140000};
+      uint32_t fin[IPC_WORDS] = {0x00140000};
       CHECK(req(n, y2r, fin) == 0 && fin[2] == 1, "y2r: IsFinishedSending diz que terminou");
-      uint32_t busy[64] = {0x00280000};
+      uint32_t busy[IPC_WORDS] = {0x00280000};
       CHECK(req(n, y2r, busy) == 0 && busy[2] == 0, "y2r: IsBusyConversion diz que não está ocupado");
-      uint32_t stop[64] = {0x00270000};
+      uint32_t stop[IPC_WORDS] = {0x00270000};
       CHECK(req(n, y2r, stop) == 0, "y2r: StopConversion é aceito");
-      uint32_t rot[64] = {0x00050040, 2};
+      uint32_t rot[IPC_WORDS] = {0x00050040, 2};
       CHECK(req(n, y2r, rot) == 0, "y2r: SetRotation é aceito (a rotação ainda não é aplicada na conversão)");
     }
   }
 
   /* ---- hid:USER: os eventos de pad e de toque disparam a cada quadro e o índice da entrada mais recente avança */
   KObj *hid = conn(n, "hid:USER");
-  uint32_t hh[64] = {0x000A0000};
+  uint32_t hh[IPC_WORDS] = {0x000A0000};
   CHECK(req(n, hid, hh) == 0 && n->hid_shm && n->hid_ev[0] && n->hid_ev[1] && kobj_get(n, hh[4], KT_EVENT) == n->hid_ev[0], "hid: GetIPCHandles guarda a memória e os eventos");
   uint32_t before = (uint32_t)n->hid_shm[0x10];
   n->hid_ev[0]->signaled = 0; n->hid_ev[1]->signaled = 0;
@@ -4287,24 +4287,24 @@ static void test_services(void) {
 
   /* ---- APT: Initialize, Enable, o parâmetro de "acordar" e a fonte compartilhada */
   KObj *apt = conn(n, "APT:U");
-  uint32_t init[64] = {0x00020080, 0x300, 0};
+  uint32_t init[IPC_WORDS] = {0x00020080, 0x300, 0};
   CHECK(req(n, apt, init) == 0 && init[2] == 0x04000000, "APT:Initialize devolve dois handles");
   KObj *notif = kobj_get(n, init[3], KT_EVENT), *resume = kobj_get(n, init[4], KT_EVENT);
   CHECK(notif && resume && notif != resume && !resume->signaled, "os dois eventos existem e ainda não dispararam");
-  uint32_t gl[64] = {0x000E0080, 0x300, 0x1000};
+  uint32_t gl[IPC_WORDS] = {0x000E0080, 0x300, 0x1000};
   CHECK(req(n, apt, gl) == 0 && gl[3] == 0, "antes do Enable não há parâmetro (sinal 0)");
-  uint32_t en[64] = {0x00030040, 0};
+  uint32_t en[IPC_WORDS] = {0x00030040, 0};
   CHECK(req(n, apt, en) == 0 && resume->signaled, "APT:Enable dispara o evento de retomada");
-  uint32_t gl2[64] = {0x000E0080, 0x300, 0x1000};
+  uint32_t gl2[IPC_WORDS] = {0x000E0080, 0x300, 0x1000};
   CHECK(req(n, apt, gl2) == 0 && gl2[2] == 0x101 && gl2[3] == 1 && gl2[0] == 0x000E0104, "GlanceParameter: o menu HOME mandou o sinal de acordar (1)");
-  uint32_t rc[64] = {0x000D0080, 0x300, 0x1000};
+  uint32_t rc[IPC_WORDS] = {0x000D0080, 0x300, 0x1000};
   CHECK(req(n, apt, rc) == 0 && rc[3] == 1 && rc[0] == 0x000D0104, "ReceiveParameter entrega o mesmo sinal");
-  uint32_t rc2[64] = {0x000D0080, 0x300, 0x1000};
+  uint32_t rc2[IPC_WORDS] = {0x000D0080, 0x300, 0x1000};
   CHECK(req(n, apt, rc2) == 0 && rc2[3] == 0, "e o consome: da segunda vez não há nada");
-  uint32_t inq[64] = {0x000B0040, 0x300};
+  uint32_t inq[IPC_WORDS] = {0x000B0040, 0x300};
   CHECK(req(n, apt, inq) == 0 && inq[2] == 0, "InquireNotification: nenhuma notificação pendente");
 
-  uint32_t font[64] = {0x00440000};
+  uint32_t font[IPC_WORDS] = {0x00440000};
   CHECK(req(n, apt, font) == 0 && font[2] == 0x18000000 && font[0] == 0x00440082, "GetSharedFont devolve o endereço padrão 0x18000000");
   KObj *fb = kobj_get(n, font[4], KT_SHMEM);
   CHECK(fb && fb->shm_size == 0x332000, "o bloco da fonte tem 0x332000 bytes");
@@ -5359,7 +5359,7 @@ static void test_fuzz_ipc(void) {
   for (int it = 0; it < ITER; it++) {
     KObj *s = ses[fz_rand() % NN];
     if (!s) continue;
-    uint32_t cmd[80] = {0}; /* como no kernel: 64 palavras do comando e 16 dos buffers estáticos (descritor e endereço em cmd[64], cmd[65]...) */
+    uint32_t cmd[IPC_WORDS] = {0}; /* como no kernel: 64 palavras do comando e 16 dos buffers estáticos (descritor e endereço em cmd[64], cmd[65]...) */
     cmd[0] = ((fz_rand() % 3 ? fz_rand() % 0x60 : fz_rand() % 0x1000) << 16) | ((fz_rand() % 16) << 6) | (fz_rand() % 8);
     for (int k = 1; k < 24; k++) cmd[k] = fz_word();
     for (int k = 64; k < 80; k++) cmd[k] = fz_word();
@@ -5413,17 +5413,17 @@ static void test_fuzz_cro(void) {
     sys_write(n, SRC_CRS, crs, sizeof crs);
     if (getenv("FUZZ_TIMES")) { write_file("build/3ds/fuzz_ro_crs.bin", crs, sizeof crs); fprintf(stderr, "  [fuzz] CRO %d\n", it); }
     clock_t ti = clock();
-    uint32_t ini[64] = {0x000100C2, SRC_CRS, 0x1000, CRS_AT};
+    uint32_t ini[IPC_WORDS] = {0x000100C2, SRC_CRS, 0x1000, CRS_AT};
     if (req(n, ro, ini) == 0) {
       build_cro(cro);
       if (getenv("FUZZ_TIMES")) write_file("build/3ds/fuzz_ro_cro_ok.bin", cro, sizeof cro);
       if (fz_rand() % 4) fz_mutate_cro(cro);
       sys_write(n, SRC_CRO, cro, sizeof cro);
       if (getenv("FUZZ_TIMES")) write_file("build/3ds/fuzz_ro_cro.bin", cro, sizeof cro);
-      uint32_t lc[64] ={0x000900C2, SRC_CRO, CRO_AT, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
+      uint32_t lc[IPC_WORDS] ={0x000900C2, SRC_CRO, CRO_AT, 0x1000, DATA_VA, 0, 0x10, BSS_VA, 0x10, 1, 0};
       if (req(n, ro, lc) == 0) {
         aceitos++;
-        uint32_t ul[64] = {0x00050042, CRO_AT};
+        uint32_t ul[IPC_WORDS] = {0x00050042, CRO_AT};
         req(n, ro, ul);
       } else recusados++;
     } else recusados++;
@@ -5468,7 +5468,7 @@ static void test_fuzz_gx(void) {
   KObj *gsp = conn(n, "gsp::Gpu");
   KObj *gev = kobj_new(n, KT_EVENT);
   gev->reset = RESET_ONESHOT;
-  uint32_t rg[64] = {0x00130042, 1, 0, khandle(n, gev)};
+  uint32_t rg[IPC_WORDS] = {0x00130042, 1, 0, khandle(n, gev)};
   CHECK(req(n, gsp, rg) == 0 && n->gsp_shm, "fuzz do GX: a memória compartilhada do GSP existe");
   double worst = 0;
   for (int it = 0; it < ITER && n->gsp_shm; it++) {
@@ -5483,7 +5483,7 @@ static void test_fuzz_gx(void) {
       memcpy(gq + 0x820 + 0x20 * ((idx + k) % 15), w, sizeof w);
     }
     clock_t ti = clock();
-    uint32_t trig[64] = {0x000C0000};
+    uint32_t trig[IPC_WORDS] = {0x000C0000};
     req(n, gsp, trig);
     services_gsp_deliver(n);
     services_vblank(n);
@@ -5564,7 +5564,7 @@ static void test_quadro(void) {
   CHECK(o->cpu.r[0] == 0xD8E007F7u, "DuplicateHandle de um handle inválido é erro");
   n->running = NULL;
 
-  uint32_t q[64] = {0x00010040, 0};
+  uint32_t q[IPC_WORDS] = {0x00010040, 0};
   KObj *apt = conn(n, "APT:U"), *dsp = conn(n, "dsp::DSP"), *ptm = conn(n, "ptm:u"), *srv = conn(n, "srv:");
   CHECK(req(n, apt, q) == 0 && q[0] == 0x000100C2 && q[2] == 0 && q[3] == 0 && q[4] == 0 && kobj_get(n, q[5], KT_MUTEX) && kobj_get(n, q[5], KT_MUTEX)->signaled, "APT: GetLockHandle entrega o mutex, livre, na palavra 5");
   n->dsp_on = true; q[0] = 0x00010040; q[1] = 0;

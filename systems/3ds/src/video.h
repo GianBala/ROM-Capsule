@@ -1,5 +1,5 @@
 #pragma once
-/* Os vídeos de batalha que os jogos publicam pelo Vs. Recorder: a ficha e o arquivo de cada um, guardados neste computador num arquivo por geração (o do GTS, com "-videos" no nome). */
+/* Os vídeos de batalha que os jogos publicam pelo Vs. Recorder, e as notícias do BuzzNav, que usam o mesmo armazém: a ficha e o arquivo de cada um, guardados neste computador num arquivo por geração (o do GTS, com "-videos" no nome). */
 #include "nex.h"
 
 enum { VIDEO_BODY = 65536, VIDEO_FIRST = 1 << 28 }; /* o maior arquivo aceito; o primeiro número, longe dos do GTS, que nascem em 1 */

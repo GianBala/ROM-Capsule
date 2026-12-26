@@ -1006,9 +1006,10 @@ static void test_http(void) {
 /* ---------- os vídeos de batalha ---------- */
 enum { ANY = 0xFFFF };
 static void wr_open(Con *c, Wr *w) { uint32_t e = mark(c, w); wr8(w, 0); wr32(w, 0); done(w, e); } /* permissão: todos */
+static uint32_t kind = 200; /* 200: um vídeo; 400: uma notícia do BuzzNav */
 static uint64_t announce(Con *c, uint32_t size, const char *meta, const char *tag, uint32_t slot, uint32_t replace, char *url) { /* PreparePostObject; 0 = recusado */
   Wr w = args(); uint32_t e = mark(c, &w), q, p, n;
-  wr32(&w, size); wr_str(&w, "battle video"); wr16(&w, 200); wr_qbuf(&w, meta, (uint32_t)strlen(meta)); wr_open(c, &w); wr_open(c, &w); wr32(&w, 0); wr16(&w, 90); wr32(&w, 0);
+  wr32(&w, size); wr_str(&w, "battle video"); wr16(&w, kind); wr_qbuf(&w, meta, (uint32_t)strlen(meta)); wr_open(c, &w); wr_open(c, &w); wr32(&w, 0); wr16(&w, 90); wr32(&w, 0);
   wr32(&w, 2); wr_str(&w, "T1"); wr_str(&w, tag);
   wr32(&w, 2); for (uint32_t i = 0; i < 2; i++) { q = mark(c, &w); wr8(&w, i); p = mark(c, &w); wr8(&w, 0); wr8(&w, 0); wr8(&w, 0); wr64(&w, i * 5); wr32(&w, 0); wr32(&w, 0); wr8(&w, 0); wr16(&w, 0); done(&w, p); done(&w, q); }
   q = mark(c, &w); wr16(&w, slot); wr8(&w, replace); done(&w, q);
@@ -1119,6 +1120,45 @@ static void test_videos(bool headers, const char *gts) {
   Con *z = con_new("v/3", false); snprintf(z->n->gts_path, sizeof z->n->gts_path, "%s", gts); KObj *q = ses(z, "http:C");
   CHECK(login(z, headers) && fetch_video(z, q, last, 0, ANY, 0, o) == 200 && !memcmp(o, d + 11, 200), "e tudo fica guardado para outro dia");
   ses_free(q); con_free(z);
+  remove(path); char lock[440]; snprintf(lock, sizeof lock, "%s.lock", path); remove(lock);
+}
+
+/* As notícias do BuzzNav: cada um manda a sua ao entrar e baixa as dos outros, vários endereços de uma vez (GetObjectInfos, o 48 da 6ª geração). */
+static uint32_t addresses(Con *c, const uint64_t *id, uint32_t k, uint64_t *got, char url[][200], uint32_t *size) {
+  Wr w = args(); wr32(&w, k); for (uint32_t i = 0; i < k; i++) wr64(&w, id[i]);
+  Rd r = rmc(c, 115, 48, &w); if (c->err) return ANY;
+  uint32_t have = rd32(&r), n; for (uint32_t i = 0; i < have; i++) { got[i] = rd64(&r); const uint8_t *u = rd_qbuf(&r, &n); snprintf(url[i], 200, "%.*s", u ? (int)n : 0, u ? (const char *)u : ""); (void)rd32(&r); size[i] = rd32(&r); (void)rd32(&r); }
+  CHECK(!r.bad && r.at == r.n, "os endereços e mais nada");
+  return have;
+}
+static void test_news(const char *gts) {
+  new_tag();
+  char path[400], url[4][200]; snprintf(path, sizeof path, "%.*s-videos.dat", (int)strlen(gts) - 4, gts); remove(path);
+  Con *c[2] = {con_new("b/1", true), con_new("b/2", true)}; KObj *s[2]; uint64_t got[4]; uint32_t size[4], st;
+  static uint8_t d[4096], o[70000]; for (uint32_t i = 0; i < sizeof d; i++) d[i] = (uint8_t)rnd();
+  meet(c, 2);
+  for (int i = 0; i < 2; i++) { snprintf(c[i]->n->gts_path, sizeof c[i]->n->gts_path, "%s", gts); CHECK(login(c[i], false), "entra"); s[i] = ses(c[i], "http:C"); }
+  CHECK(!addresses(c[0], got, 0, got, url, size), "sem ninguém à vista, a pergunta vai vazia");
+  for (uint32_t i = 0; i < 12; i++) CHECK(publish(c[0], s[0], d, 100, "R0", i), "os doze vídeos dele");
+  kind = 400;
+  uint64_t a = publish(c[0], s[0], d, 696, "", 20), b = publish(c[1], s[1], d + 700, 700, "", 20), first;
+  CHECK(a && b, "com os vídeos cheios, a notícia ainda cabe");
+  CHECK(addresses(c[1], (uint64_t[]){a, a + 99, b}, 3, got, url, size) == 2 && got[0] == a && got[1] == b && size[0] == 696 && size[1] == 700, "os endereços, sem o que não existe");
+  CHECK(http_get(c[1], s[1], http_open(c[1], s[1], url[0]), NULL, 0, o, &st) == 696 && st == 200 && !memcmp(o, d, 696), "e a notícia do outro, igual");
+  uint64_t half = announce(c[0], 50, "", "", 21, 0, url[3]);
+  CHECK(half && !addresses(c[1], &half, 1, got, url, size), "a que ainda não chegou não aparece");
+  uint64_t a2 = 0; for (int i = 0; i < 20; i++) { a2 = announce(c[0], 90, "", "", 20, 0, url[3]); CHECK(a2 && upload(c[0], s[0], url[3], d + i, 90) == 200 && !finish(c[0], a2, 1), "entra de novo %d", i); if (!i) CHECK(!addresses(c[1], &a, 1, got, url, size), "a velha some na hora"); }
+  CHECK(!addresses(c[1], &a, 1, got, url, size) && addresses(c[1], &a2, 1, got, url, size) == 1, "a nova toma o lugar da velha, que some");
+  CHECK(hunt(c[1], 0, NULL, 0, 10, &first) == 12, "e nenhuma aparece entre os vídeos");
+  uint64_t last = 0;
+  for (int i = 0; i < 20; i++) { /* vinte jogadores: cabem dezesseis notícias, e a mais velha sai */
+    char who[16]; snprintf(who, sizeof who, "b/x%d", i); Con *z = con_new(who, false); snprintf(z->n->gts_path, sizeof z->n->gts_path, "%s", gts); CHECK(login(z, false), "entra"); KObj *q = ses(z, "http:C");
+    last = publish(z, q, d + i, 60, "", 20); CHECK(last, "a notícia do jogador %d", i); ses_free(q); con_free(z);
+  }
+  CHECK(!addresses(c[1], &a2, 1, got, url, size) && addresses(c[1], &last, 1, got, url, size) == 1 && hunt(c[1], 0, NULL, 0, 10, &first) == 12, "a mais velha cedeu o lugar, os vídeos não");
+  { Wr w = args(); wr32(&w, 101); for (int i = 0; i < 101; i++) wr64(&w, last); rmc(c[1], 115, 48, &w); CHECK(c[1]->err, "lista grande demais"); w = args(); wr32(&w, 2); wr64(&w, a2); rmc(c[1], 115, 48, &w); CHECK(c[1]->err, "ou cortada"); }
+  kind = 200;
+  for (int i = 0; i < 2; i++) { ses_free(s[i]); con_free(c[i]); }
   remove(path); char lock[440]; snprintf(lock, sizeof lock, "%s.lock", path); remove(lock);
 }
 
@@ -1280,7 +1320,7 @@ int main(void) {
   test_gts(false, path); test_gts(true, path); test_gts_full();
   CHECK(!g_bad, "nenhum pacote do servidor veio errado");
   test_http();
-  test_videos(false, path); test_videos(true, path);
+  test_videos(false, path); test_videos(true, path); test_news(path);
   test_boss();
   test_fuzz();
   printf("server_test: %d verificações, %d falhas\n", checks, fails);

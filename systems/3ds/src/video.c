@@ -1,4 +1,4 @@
-/* Os vídeos do Vs. Recorder (video.h). O jogo manda a ficha (PreparePostObject), recebe um endereço, envia o arquivo para lá e confirma (CompletePostObject). Cada jogador tem lugares numerados
+/* Os vídeos do Vs. Recorder e as notícias do BuzzNav (video.h). O jogo manda a ficha (PreparePostObject), recebe um endereço, envia o arquivo para lá e confirma (CompletePostObject). Cada jogador tem lugares numerados
  * ("persistence slots") que dizem quais vídeos dele estão públicos. O número do vídeo é o que o jogo transforma no código que se dá a um amigo.
  * Métodos e estruturas: a documentação pública do protocolo Data Store (NintendoClients e Pretendo), sem código deles. */
 #include <stdio.h>
@@ -16,7 +16,8 @@
 #define ERR_GONE 0x80690004u
 #define ERR_FULL 0x8069000Au
 #define ERR_PASSWORD 0x8069000Cu
-enum { VIDEOS = 48, EACH = 12, NO_SLOT = 0xFFFF, META = 1024, NAME = 128, TAGS = 512, RATES = 8, LIST = 100 };
+enum { NEWS = 400 }; /* o tipo das notícias do Omega Ruby e do Alpha Sapphire: cada jogador manda uma toda vez que entra, e avisa o número dela aos outros na sua ficha */
+enum { VIDEOS = 48, NEWS_KEPT = 16, ROOM = VIDEOS + NEWS_KEPT, EACH = 12, NO_SLOT = 0xFFFF, META = 1024, NAME = 128, TAGS = 512, RATES = 8, LIST = 100 };
 
 typedef struct { int32_t slot; uint32_t count; int64_t total, initial; } Rate;
 typedef struct {
@@ -30,7 +31,7 @@ static bool sane(const void *p) {
   const Video *v = p;
   return v->size <= VIDEO_BODY && v->name_len <= NAME && v->meta_len <= META && v->tags_len <= TAGS && v->rates <= RATES && v->id >= VIDEO_FIRST;
 }
-static const ShelfKind KIND = {0x56445652u /* "RVDV" */, sizeof(Video), VIDEOS, sane, "o arquivo dos videos de batalha"};
+static const ShelfKind KIND = {0x56445652u /* "RVDV" */, sizeof(Video), ROOM, sane, "o arquivo dos videos de batalha"};
 
 static bool open_shelf(N3DS *n, Shelf *s) {
   char path[640] = "";
@@ -39,7 +40,7 @@ static bool open_shelf(N3DS *n, Shelf *s) {
     if (k > 4 && !strcmp(n->gts_path + k - 4, ".dat")) k -= 4;
     if (k + 12 >= sizeof s->path) return false;
     snprintf(path, sizeof path, "%.*s-videos.dat", (int)k, n->gts_path);
-  } else if (!n->videos && !(n->videos = calloc(1, sizeof(ShelfHead) + VIDEOS * sizeof(Video)))) return false;
+  } else if (!n->videos && !(n->videos = calloc(1, sizeof(ShelfHead) + ROOM * sizeof(Video)))) return false;
   if (!shelf_begin(s, &KIND, path, n->videos)) return false;
   if (s->d->next < VIDEO_FIRST) s->d->next = VIDEO_FIRST;
   return true;
@@ -52,17 +53,22 @@ static Video *by_slot(Shelf *s, uint32_t owner, uint32_t slot) {
 }
 static void drop(Shelf *s, const Video *v) { for (uint32_t i = 0; i < s->d->count; i++) if (shelf_at(s, i) == v) { shelf_remove(s, i); return; } }
 /* Um lugar para mais um: saem primeiro os que o próprio jogador começou a enviar e não acabou, depois os dele que não estão num lugar numerado. */
-static Video *add(Shelf *s, uint32_t owner) {
+static Video *add(Shelf *s, uint32_t owner, uint32_t type) { /* os vídeos e as notícias não disputam lugar entre si; a notícia nova sempre entra, no lugar da mais velha */
+  bool news = type == NEWS;
   for (;;) {
-    uint32_t mine = 0;
-    Video *old = NULL;
+    uint32_t mine = 0, all = 0;
+    Video *old = NULL, *oldest = NULL;
     for (uint32_t i = 0; i < s->d->count; i++) {
       Video *v = shelf_at(s, i);
+      if ((v->type == NEWS) != news) continue;
+      all++;
+      if (!oldest) oldest = v; /* estão na ordem em que chegaram */
       if (v->owner != owner) continue;
       mine++;
       if ((!v->ready || v->slot == NO_SLOT) && (!old || (old->ready && !v->ready))) old = v;
     }
-    if (mine < EACH && s->d->count < VIDEOS) break;
+    if (mine < EACH && all < (news ? NEWS_KEPT : VIDEOS)) break;
+    if (!old && news) old = oldest;
     if (!old) return NULL;
     drop(s, old);
   }
@@ -156,7 +162,7 @@ static uint32_t post(N3DS *n, Shelf *s, Rd *r, Wr *o, bool only_meta) {
   bool erase = rd8(r);
   rd_end(r, p); rd_end(r, e);
   if (r->bad) return ERR_ARGUMENT;
-  if (!(v = add(s, n->ident.principal))) return ERR_FULL;
+  if (!(v = add(s, n->ident.principal, t.type))) return ERR_FULL;
   t.id = v->id; t.owner = v->owner;
   t.access = (uint64_t)nex_random(n) << 32 | nex_random(n); t.update = (uint64_t)nex_random(n) << 32 | nex_random(n);
   t.created = t.changed = nex_time(n);
@@ -178,9 +184,17 @@ static uint32_t post(N3DS *n, Shelf *s, Rd *r, Wr *o, bool only_meta) {
 static void settle(Shelf *s, Video **v, uint32_t slot, bool erase) { /* põe o vídeo no lugar numerado; o que estava lá sai */
   uint64_t id = (*v)->id;
   Video *old = by_slot(s, (*v)->owner, slot);
-  if (old && old != *v) { old->slot = NO_SLOT; if (erase) drop(s, old); }
+  if (old && old != *v) { old->slot = NO_SLOT; if (erase || old->type == NEWS) drop(s, old); } /* a notícia velha não serve a mais ninguém */
   *v = by_id(s, id); /* apagar mudou os outros de lugar */
   (*v)->slot = slot;
+}
+static void wr_file(N3DS *n, Wr *w, const Video *v) { /* de onde baixar */
+  char url[96];
+  snprintf(url, sizeof url, "http://" NEX_AUTH_HOST VIDEO_PAGE "%llu", (unsigned long long)v->id);
+  uint32_t e = wr_begin(n, w, 0);
+  wr_str(w, v->size ? url : ""); wr32(w, 0); wr32(w, v->size); wr_buf(w, NULL, 0);
+  if (nex_headers(n)) wr64(w, v->id);
+  wr_end(w, e);
 }
 static uint32_t get(N3DS *n, Shelf *s, Rd *r, Wr *o, bool meta) {
   uint32_t e = rd_begin(n, r);
@@ -193,19 +207,14 @@ static uint32_t get(N3DS *n, Shelf *s, Rd *r, Wr *o, bool meta) {
   Video *v;
   uint32_t err = look(s, id, p, access, &v);
   if (err) return err;
-  char url[96];
-  snprintf(url, sizeof url, "http://" NEX_AUTH_HOST VIDEO_PAGE "%llu", (unsigned long long)v->id);
-  e = wr_begin(n, o, 0);
-  wr_str(o, v->size ? url : ""); wr32(o, 0); wr32(o, v->size); wr_buf(o, NULL, 0);
-  if (nex_headers(n)) wr64(o, v->id);
-  wr_end(o, e);
+  wr_file(n, o, v);
   if (meta) { e = wr_begin(n, o, 0); wr32(o, v->owner); wr16(o, v->type); wr16(o, 1); wr_qbuf(o, v->meta, v->meta_len); wr_end(o, e); }
   v->referred++;
   shelf_commit(s);
   return OK;
 }
 static uint32_t search(N3DS *n, Shelf *s, Rd *r, Wr *o) {
-  uint32_t e = rd_begin(n, r), owner[LIST], owners, found[VIDEOS], k = 0, len;
+  uint32_t e = rd_begin(n, r), owner[LIST], owners, found[ROOM], k = 0, len;
   uint8_t tag[TAGS];
   (void)rd8(r);
   owners = rd32(r);
@@ -438,6 +447,16 @@ static uint32_t run(N3DS *n, Shelf *s, uint32_t method, Rd *r, Wr *o) {
   }
   case 38: return change(n, s, r); /* ChangeMeta */
   case 40: return rate_many(n, s, r, o); /* RateObjects */
+  case 48: { /* GetObjectInfos, só da 6ª geração: os endereços de vários arquivos de uma vez; o que não existe mais fica de fora */
+    uint64_t id[LIST];
+    uint32_t have = 0;
+    k = rd32(r);
+    if (k > LIST) return ERR_ARGUMENT;
+    for (uint32_t i = 0; i < k; i++) { id[have] = rd64(r); have += !look(s, id[have], (Place){0, NO_SLOT}, 0, &v); }
+    wr32(o, have);
+    for (uint32_t i = 0; i < have; i++) { v = by_id(s, id[i]); wr64(o, v->id); wr_file(n, o, v); }
+    return OK;
+  }
   default: return ERR_ARGUMENT;
   }
 }
@@ -446,6 +465,7 @@ static uint32_t run(N3DS *n, Shelf *s, uint32_t method, Rd *r, Wr *o) {
 bool video_method(uint32_t method, const Rd *r, bool headers) {
   static const uint8_t only[] = {12, 15, 16, 17, 24, 25, 26, 29, 30, 31, 32, 33, 34, 35, 36, 38};
   for (size_t i = 0; i < sizeof only; i++) if (method == only[i]) return true;
+  if (method == 48) return !headers;
   if (method == 40) return headers; /* na 6ª geração, o 40 é o primeiro método do GTS */
   if (method != 4 && method != 8 && method != 9) return false;
   Rd q = *r;

@@ -16,7 +16,7 @@ arquivo de configurações e a linha de comando. Vale para os 20 jogos; o que é
 | Log da sessão | o jogo montado pelo launcher (com `--rom-offset`) aberto sem terminal (pelo launcher, pelo atalho ou com duplo clique) não tem onde mostrar o `stderr`: ele vai para `<save sem o .sav>.log`, ao lado do save (a pasta do "Explorar arquivos"), refeito a cada sessão e um por perfil. A primeira linha diz versão, jogo, data, sistema e versão do SDL; a segunda, os drivers de vídeo e som e o renderizador. Aberto de um terminal, ou com a saída redirecionada para um arquivo ou um cano, nada muda (`common/src/sessionlog.c`; o 3DS, que ainda não é distribuído, não tem) |
 | Tamanho mínimo | Game Boy e Color 160x144; GBA 320x312; DS 320x360 (o menu de remapeamento precisa de espaço) |
 | Desenho | o quadro fica centralizado e com a proporção exata, no tamanho que "Tamanho da imagem" dá: **preencher** (padrão: a maior escala, fracionária, que cabe, em janela redimensionada e em tela cheia), **inteira** (só múltiplos exatos, o comportamento de antes) ou **mista** (inteira quando aproveita pelo menos 90% do que preencher aproveitaria). O filtro ("Nítido", "Suave" ou "Nítido suave", o padrão) está em [Tela e imagem](#tela-e-imagem) |
-| Vsync | não há (a opção saiu em 7/12/2026): o ritmo é o do som, e fora de 1x a apresentação segue o tempo de um quadro do monitor (veja [Turbo](#turbo-câmera-lenta-e-som)) |
+| Taxa do monitor | seguida sempre, sem opção: cada quadro entra na atualização certa do monitor em que a janela está, a 1x e no turbo (veja [Turbo](#turbo-câmera-lenta-e-som)). Não há item de vsync (saiu em 7/12/2026) |
 | Tela cheia | F11 |
 | Menu | Esc; no controle, R3 (o clique do analógico direito) |
 | Fechar | fechar a janela, ou "Sair do jogo" no menu; o save é gravado ao sair |
@@ -157,9 +157,25 @@ continua direcional).
 - **O som não pipoca no turbo (23/12/2026).** Com o turbo ligado a fila de som secava: ela guardava 3 quadros do jogo, que a 4x duram menos que uma oscilação comum do Windows. Agora a fila cresce para 8
   quadros enquanto a velocidade não é 1x e volta a 3 aos poucos; quando ela fica baixa, o esticamento alonga um pouco o som em vez de deixar um buraco; e ligar e desligar o turbo emenda o som no ponto em que
   as duas ondas se parecem, sem salto. Medido no Alpha Sapphire a 2x e 4x: de 62 e 66 falhas para nenhuma, na mesma velocidade; no Platinum a 4x, de 30 a 85 para de 4 a 7, sem buraco audível.
-- **Apresentação.** Fora da velocidade normal o quadro só é apresentado quando passou o tempo de um quadro do monitor (`pace.c`; o monitor de 144 Hz
-  deste PC mostrou 86 por segundo a 2x e 4x e 156 em Máx), em vez de 1 de cada v/2 quadros como antes: o turbo não gasta tempo desenhando o que o monitor
-  não mostraria, e em monitores de 144 Hz ou mais não fica limitado a 60.
+- **Apresentação: a taxa do monitor (26/12/2026).** `pace.c` numera as atualizações do monitor e põe cada quadro na sua. Com o jogo a menos quadros por segundo que o monitor (a 1x, e a 2x em 144 Hz), todos
+  aparecem; com mais, exatamente um por atualização. Se dois cairiam na mesma, o segundo espera a seguinte (`pace_present_wait`), em vez de deixá-la vazia. No Windows a taxa exata (59,94 e não 59) e o instante de cada
+  atualização vêm do compositor da tela (`view_refresh`), consultado duas vezes por segundo: a janela pode mudar de monitor, e a taxa pode mudar com o jogo aberto. Num segundo monitor de outra taxa, e no
+  Linux, vale a taxa informada, sem o instante.
+  - **O defeito que havia.** O turbo esperava a fila de som descer, e a placa a consome em blocos de uns 10 ms: os quadros saíam em rajadas, e a 2x o monitor recebia *menos* quadros que a 1x. Agora cada quadro do
+    turbo também tem hora marcada, corrigida pela fila de som.
+  - **Medido** num monitor de 144 Hz, com o motor de cada console, 8 s por linha (quadros por segundo na tela; entre parênteses, o maior intervalo sem quadro novo):
+
+    | Velocidade | Red | Emerald | Diamond | X |
+    | --- | --- | --- | --- | --- |
+    | 1x (antes e depois) | 59 | 60 | 60 | 60 |
+    | 2x antes | 53 (35 ms) | 60 (34 ms) | 53 (33 ms) | 65 (25 ms) |
+    | 2x depois | 119 (13 ms) | 120 (13 ms) | 120 (13 ms) | 120 (12 ms) |
+    | 4x antes | 86 (31 ms) | 119 (23 ms) | 80 (25 ms) | 104 (18 ms) |
+    | 4x depois | 144 (11 ms) | 144 (10 ms) | 141 (15 ms) | 144 (13 ms) |
+
+    A velocidade do jogo e o som não mudaram (nenhuma falha, inclusive ligando e desligando o turbo a cada 2 s). A 4x o DS roda no limite do motor. Com o relógio de outros monitores simulado (50, 59, 59,94, 60, 75,
+    120, 165 e 240 Hz, Red), o turbo dá um quadro por atualização em todos, e a 1x em 60 Hz as atualizações com quadro repetido caíram de 4,3% para 1,2 a 1,5% (o mínimo com 59,7 quadros por segundo é 0,5%).
+  - **O que não dá para mudar:** o jogo faz cerca de 60 quadros por segundo a 1x. Em 144 Hz cada um fica 2 ou 3 atualizações na tela; mais que isso seria inventar quadros.
 - **Quadros que ninguém vê não são compostos** (GBA e DS): o ritmo decide com um quadro de antecedência quais serão apresentados e o motor pula a composição da imagem
   dos outros, guardando só o estado que o desenho deixa. O jogo e a imagem dos quadros mostrados não mudam (`common/scripts/pular-desenho.sh` confere). No DS a captura
   de tela do jogo impede o pulo. O Game Boy e o Color não precisam, e o 3DS não pode.

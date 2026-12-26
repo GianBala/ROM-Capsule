@@ -1,12 +1,13 @@
 #pragma once
 /* Ritmo do jogo no frontend: o som é o relógio (a fila de sound.h), a apresentação do quadro segue o monitor no turbo e o som no turbo tem três modos.
- * Comum a todos os motores; o laço de cada um só chama pace_present_due depois de rodar o quadro e pace_audio no fim. */
+ * Comum a todos os motores; o laço de cada um chama pace_present_due depois de rodar o quadro, pace_present_wait logo antes de apresentar e pace_audio no fim. */
 #include <SDL.h>
 #include <stdbool.h>
 #include <stdint.h>
 
 #include "resample.h"
 #include "settings.h"
+#include "view.h"
 
 typedef struct {
   SDL_AudioDeviceID dev;  /* 0 = sem som: o relógio do jogo é o do sistema */
@@ -15,17 +16,22 @@ typedef struct {
   double frame_s;         /* duração de um quadro do jogo a 1x, em segundos */
   int rate;               /* taxa do som, em quadros estéreo por segundo */
   int unit;               /* quadros de som por quadro de vídeo a 1x: define quanto som fica na fila (cerca de 3 quadros, ~50 ms) */
-  double present_hz;      /* atualização do monitor: teto da apresentação fora de 1x */
+  /* as atualizações do monitor: a de número k vai de grid + k * per a grid + (k + 1) * per, no relógio de SDL_GetPerformanceCounter */
+  double present_hz, grid, per;
+  double shown;           /* o número da última que recebeu (ou vai receber) um quadro */
+  Uint64 looked;          /* quando o monitor foi consultado (pace_follow) */
+  Uint64 held;            /* o que este quadro já esperou pelo monitor: não é trabalho do motor */
   double prev_spd;
   bool audible;           /* há som tocando (false no turbo mudo e em "máx") */
   bool sched_on, drawn, next_draw; /* pace_draw_next decide com um quadro de antecedência quais quadros são desenhados; quem não foi desenhado não é apresentado */
   int prev_mode;
   double fill;            /* a fila de som pretendida, em quadros de jogo */
   double cushion;         /* o que se soma a ela a 1x: cresce a cada falta de som e diminui com o tempo sem faltar */
-  bool beat;              /* a 1x o próximo quadro tem hora marcada (next) */
+  bool beat;              /* o próximo quadro tem hora marcada (next) */
+  double level;           /* fora de 1x: quanto a fila de som está acima da pretendida, em quadros, suavizado (o esticamento entrega o som em blocos) */
   int16_t hist[2 * STRETCH_H]; /* o último som entregue a 1x, para o turbo continuar a onda (hist_n: quantos quadros valem) */
   int hist_n;
-  Uint64 freq, next, last_present;
+  Uint64 freq, next;
   int win_w, win_h;       /* o último tamanho da janela (pace_window) e quando ele mudou (0 = nunca) */
   Uint64 resized;
   bool skipped;           /* o último quadro deixou de ser apresentado por causa disso */
@@ -33,6 +39,7 @@ typedef struct {
   Uint64 t_after;         /* instante em que o último pace_audio terminou (0 = sem medida, como depois do menu) */
   double acc_work, acc_n; /* soma do trabalho em segundos e quantidade de quadros */
   double fast_work, fast_n; /* a mesma medida com um quarto da memória: numa cena que fica pesada de repente o som não pode esperar a média descer */
+  double cost[2];         /* e o de um quadro que não é desenhado e o de um que é, em segundos (0 = sem medida): no DS o segundo custa de 2 a 6 vezes o primeiro */
   /* estatísticas, impressas no fim da sessão */
   unsigned long presented, frames, underruns, q_n;
   double q_sum, beat_sq;  /* e o quadrado do quanto cada quadro a 1x saiu da hora, em ms */
@@ -50,18 +57,24 @@ void pace_reset(Pace *p);
 void pace_window(Pace *p, int w, int h);
 /* A janela está mudando de tamanho e o som está quase acabando? Cada tamanho novo custa 1 a 2 ms, além da superfície: o meio do quadro fica para o motor. */
 bool pace_resize_short(const Pace *p);
+/* As atualizações do monitor, de quanto em quanto tempo e a partir de quando. pace_follow as lê do monitor em que a janela está, duas vezes por segundo: ela pode ir para outro, e a taxa pode mudar. */
+void pace_refresh(Pace *p, Refresh r);
+void pace_follow(Pace *p, SDL_Window *win);
 /* O quadro que acabou de rodar deve ser apresentado? Em 1x sempre (o ritmo é o do som), menos enquanto a janela muda de tamanho
  * com o som quase acabando: aí um quadro fica sem aparecer, e nunca dois seguidos. Fora de 1x,
- * só quando passou o tempo de um quadro do monitor, para o turbo não desenhar mais do que o monitor mostra. */
+ * quando o monitor ainda não tem quadro para a atualização em curso: com o jogo a mais quadros por segundo que o monitor, um por atualização; com menos, todos. */
 bool pace_present_due(Pace *p, double spd);
 /* Antes de rodar o quadro: ele será desenhado (e apresentado)? Se não, o motor pode pular a composição da imagem (m_set_draw) e pace_present_due devolve false.
- * Em 1x sempre; fora de 1x, quando o fim do quadro (agora mais o que o motor costuma gastar nele) cai no tempo de um quadro do monitor.
+ * Sempre que o jogo faz menos quadros por segundo que o monitor (e a 1x); com mais, o primeiro que acaba (agora mais o que o motor costuma gastar) em cada atualização.
  * A decisão de cada quadro é tomada no anterior, e *depois (se não for NULL) devolve a do quadro seguinte: o DS renderiza o 3D de um quadro no VBlank do anterior, no
  * mesmo instante de sempre, e precisa saber se vai ser visto. O que foi decidido vale, mesmo que o tempo tenha andado diferente do previsto. */
 bool pace_draw_next(Pace *p, double spd, bool *depois);
+/* Logo antes de SDL_RenderPresent: espera a atualização do monitor em que o quadro deve entrar, se a anterior já tem um. Sem isso, dois quadros que caem na mesma atualização deixam a seguinte
+ * sem nenhum, e o movimento engasga. A espera é de uma atualização no máximo, e quase sempre nenhuma. */
+void pace_present_wait(Pace *p, double spd);
 /* Depois de rodar o quadro: entrega o som (buf, n quadros estéreo, no tempo do jogo) à fila no modo escolhido e espera o tempo do quadro.
  * A 1x a hora de cada quadro vem do relógio do sistema, corrigida aos poucos pela fila de som: a placa consome o som em blocos, e esperar a fila descer fazia os quadros saírem em intervalos de
- * 11 e 23 ms em vez de 16,7.
+ * 11 e 23 ms em vez de 16,7. Fora de 1x é igual, com o tempo do quadro dividido pela velocidade.
  * spd: velocidade (1 = normal, INFINITY = "máx", sem limite e sem som). */
 void pace_audio(Pace *p, const Settings *cfg, double spd, const int16_t *buf, int n);
 /* Quantos ms o quadro que está rodando ainda tem até a hora dele (0 = já passou): o que dá para esperar por outra coisa, como a imagem da placa de vídeo, sem atrasar o jogo. A 1x um quadro que

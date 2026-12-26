@@ -121,8 +121,8 @@ Acrescentar um aparelho de uma tela, em tese, é escrever o motor, um `machine.h
 | `menu.c/.h` | máquina de estados do menu (principal, turbo, tela e imagem, teclado, controle, data e hora) com mouse, rolagem e repetição do d-pad; desenho com a fonte bitmap, painel da largura da maior linha e o indicador de turbo |
 | `frontend.c/.h` | controles (`SDL_GameController`), turbo, volume, bipe do menu, título da janela, caminho do save por perfil, aviso de save ocupado, `--clock` |
 | `layout.c/.h` | onde a imagem fica na janela (escala preencher, inteira ou mista; uma tela ou duas, com disposição, troca e tela grande) e a conversão do mouse em ponto de toque na tela de baixo, esteja ela onde estiver; só conta, sem SDL |
-| `view.c/.h` | desenho da imagem com o filtro escolhido ("nítido suave" amplia em escala inteira e desce com filtro linear); o renderizador é criado sem vsync |
-| `pace.c/.h` | ritmo do jogo: o som é o relógio, a apresentação fora de 1x segue o monitor, o som do turbo (tom alterado, tom mantido ou mudo) e as estatísticas da sessão |
+| `view.c/.h` | desenho da imagem com o filtro escolhido ("nítido suave" amplia em escala inteira e desce com filtro linear); o renderizador é criado sem vsync; `view_refresh` diz a taxa do monitor em que a janela está |
+| `pace.c/.h` | ritmo do jogo: o som é o relógio, a apresentação segue as atualizações do monitor em qualquer velocidade, o som do turbo (tom alterado, tom mantido ou mudo) e as estatísticas da sessão |
 | `sound.c/.h` | a saída de som: uma fila entregue à placa que, quando seca, continua a onda em vez de cortá-la |
 | `winpump.c/.h` | os eventos da janela sem parar o jogo enquanto ela é arrastada ou redimensionada no Windows (a leitura de eventos roda numa fiber); fora do Windows é o `SDL_PollEvent` |
 | `main_single.c` | janela, áudio, laço de tempo, menu, conexão entre janelas e modo sem janela dos aparelhos de uma tela |

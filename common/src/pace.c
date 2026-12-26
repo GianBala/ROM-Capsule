@@ -14,8 +14,9 @@ void pace_init(Pace *p, SDL_AudioDeviceID dev, double frame_s, int rate, double 
   p->frame_s = frame_s;
   p->rate = rate;
   p->unit = (int)(rate * frame_s + 0.5);
-  p->present_hz = present_hz >= 24 ? present_hz : 60.0;
   p->freq = SDL_GetPerformanceFrequency();
+  p->shown = -INFINITY;
+  pace_refresh(p, (Refresh){present_hz, 0});
   p->next = SDL_GetPerformanceCounter();
   p->prev_spd = 1.0;
   resampler_reset(&p->rs);
@@ -30,10 +31,12 @@ void pace_reset(Pace *p) {
   p->fill = 0;
   p->t_after = 0;
   p->acc_work = p->acc_n = p->fast_work = p->fast_n = 0;
+  p->cost[0] = p->cost[1] = 0;
   p->audible = false;
   p->sched_on = false;
   p->next = SDL_GetPerformanceCounter();
-  p->last_present = 0;
+  p->shown = -INFINITY;
+  p->held = 0;
   p->beat = false;
   p->beat_last = 0;
   if (p->dev) snd_clear(p->dev);
@@ -57,36 +60,77 @@ bool pace_resize_short(const Pace *p) {
   return snd_queued(p->dev) < (Uint32)(p->unit * 3 / 2);
 }
 
+/* Um quadro que fica pronto quase no fim de uma atualização conta para a seguinte (pace_present_wait espera por ela): um atraso de nada o jogaria para lá de qualquer jeito, às vezes sim e às
+ * vezes não, e o monitor ficaria ora com dois quadros, ora sem nenhum. */
+enum { EDGE_US = 1000 };
+
+static double slot_at(const Pace *p, double t) {
+  double edge = fmin(EDGE_US * 1e-6 * (double)p->freq, p->per * 0.15);
+  return floor((t + edge - p->grid) / p->per);
+}
+
+void pace_refresh(Pace *p, Refresh r) {
+  double hz = r.hz >= 24 ? r.hz : 60.0, per = (double)p->freq / hz, grid = r.start > 0 ? r.start : hz == p->present_hz ? p->grid : (double)SDL_GetPerformanceCounter();
+  if (isfinite(p->shown)) p->shown = floor((p->grid + (p->shown + 0.5) * p->per - grid) / per); /* a mesma atualização, com o número novo */
+  p->present_hz = hz;
+  p->per = per;
+  p->grid = grid;
+}
+
+void pace_follow(Pace *p, SDL_Window *win) {
+  Uint64 now = SDL_GetPerformanceCounter();
+  if (p->looked && now - p->looked < p->freq / 2) return;
+  p->looked = now;
+  pace_refresh(p, view_refresh(win));
+}
+
+/* O jogo faz mais quadros por segundo que o monitor (na velocidade pedida, ou na que o motor alcança)? Então nem todos aparecem. */
+static bool beyond(const Pace *p, double spd) { return spd != 1.0 && fmin(spd, pace_speed(p)) > p->present_hz * p->frame_s * 1.001; }
+
 bool pace_present_due(Pace *p, double spd) {
   p->frames++;
   if (p->sched_on && !p->drawn) return false;
   p->skipped = spd == 1.0 && !p->skipped && pace_resize_short(p);
   if (p->skipped) return false;
-  Uint64 now = SDL_GetPerformanceCounter();
-  if (spd != 1.0 && !p->sched_on && (now - p->last_present) < (Uint64)(0.9 / p->present_hz * p->freq)) return false; /* sem pace_draw_next, pelo tempo */
-  p->last_present = now;
+  if (!p->sched_on && beyond(p, spd) && slot_at(p, (double)SDL_GetPerformanceCounter()) <= p->shown) return false; /* sem pace_draw_next, pelo tempo */
   p->presented++;
   return true;
 }
 
+/* Quanto o motor costuma gastar num quadro (desenhado ou não), em unidades do relógio; sem medida desse tipo, a média de todos. */
+static double cost_of(const Pace *p, bool drawn) {
+  double s = p->cost[drawn] > 0 ? p->cost[drawn] : p->acc_n >= 3 ? p->acc_work / p->acc_n : 0;
+  return s * (double)p->freq;
+}
+
 bool pace_draw_next(Pace *p, double spd, bool *depois) {
-  Uint64 due = (Uint64)(0.9 / p->present_hz * p->freq), now = SDL_GetPerformanceCounter();
-  Uint64 work = p->acc_n >= 3 ? (Uint64)(p->acc_work / p->acc_n * p->freq) : 0;
-  bool cur = spd == 1.0 || (p->sched_on ? p->next_draw : (now - p->last_present) + work >= due);
-  Uint64 last = cur ? now + work : p->last_present; /* o quadro seguinte acaba daqui a 2 quadros de trabalho */
-  p->next_draw = spd == 1.0 || (now + 2 * work) - last >= due;
+  double now = (double)SDL_GetPerformanceCounter(), full = cost_of(p, true);
+  bool all = !beyond(p, spd), cur = all || (p->sched_on ? p->next_draw : slot_at(p, now + full) > p->shown);
+  double last = cur ? fmax(p->shown + 1, slot_at(p, now + full)) : p->shown;
+  double then = fmax(now + cost_of(p, cur), isfinite(spd) && p->beat ? (double)p->next : 0) + full; /* o quadro seguinte começa na hora dele, ou quando este acabar */
+  p->next_draw = all || slot_at(p, then) > last;
   p->sched_on = true;
   p->drawn = cur;
   if (depois) *depois = p->next_draw;
   return cur;
 }
 
-/* Sem som para esperar: o tempo do quadro, no relógio do sistema. */
-static void sleep_frame(Pace *p, double spd) {
-  p->next += (Uint64)(p->frame_s / spd * p->freq);
-  Uint64 now = SDL_GetPerformanceCounter();
-  if (p->next > now) pump_wait((Uint32)((p->next - now) * 1000 / p->freq));
-  else p->next = now;
+void pace_present_wait(Pace *p, double spd) {
+  double now = (double)SDL_GetPerformanceCounter(), k = slot_at(p, now), limit = p->per / 2;
+  if (k <= p->shown) {
+    k = p->shown + 1;
+    if (!beyond(p, spd)) { /* o monitor dá conta de todos os quadros do jogo */
+      bool room = spd == 1.0 || pace_speed(p) > 1.3 * spd; /* num motor no limite, esperar é perder velocidade: só o que sobra até a hora do quadro seguinte */
+      limit = p->present_hz * p->frame_s < 1 ? 0 : room ? p->per * 1.2 : p->beat ? (double)p->next - now : 0; /* monitor mais lento que o jogo: este quadro substitui o anterior */
+    }
+  }
+  double from = p->grid + k * p->per;
+  if (from - now <= limit)
+    for (Uint64 t = (Uint64)now; (double)t < from; t = SDL_GetPerformanceCounter()) { /* as esperas do sistema são de 1 ms ou mais */
+      pump_wait(1);
+      p->held += SDL_GetPerformanceCounter() - t;
+    }
+  p->shown = k;
 }
 
 /* Quadros de saída que um quadro de som pode gerar: a 0,05x (a menor velocidade aceita) os 2.048 quadros de entrada do motor viram 40.960. Com menos que isso, a 0,1x
@@ -101,16 +145,18 @@ double pace_speed(const Pace *p) {
   return p->acc_n * p->frame_s / p->acc_work;
 }
 
-/* Mede o trabalho do quadro que acabou de rodar: do fim da espera anterior até agora. Pausas longas (outro programa, o computador suspenso) não contam. */
+/* Mede o trabalho do quadro que acabou de rodar: do fim da espera anterior até agora, sem o que ele esperou pelo monitor. Pausas longas (outro programa, o computador suspenso) não contam. */
 static void measure_work(Pace *p) {
   Uint64 now = SDL_GetPerformanceCounter();
   if (p->t_after) {
-    double w = (double)(now - p->t_after) / p->freq;
+    double w = (double)(now - p->t_after - SDL_min(p->held, now - p->t_after)) / p->freq;
     if (w < 1e-6) w = 1e-6;
     if (w < 0.25) {
       double keep = exp(-w * 1000.0 / PACE_TAU_MS);
       p->acc_work = p->acc_work * keep + w;
       p->acc_n = p->acc_n * keep + 1;
+      double *c = &p->cost[p->drawn];
+      *c = *c > 0 ? *c + 0.1 * (w - *c) : w;
       double k4 = keep * keep * keep * keep;
       p->fast_work = p->fast_work * k4 + w;
       p->fast_n = p->fast_n * k4 + 1;
@@ -125,28 +171,51 @@ static void deliver(Pace *p, const Settings *cfg, double spd, const int16_t *buf
  * 49 vezes em 15 s no Alpha Sapphire a 2x e 85 em 14 s no Platinum a 4x (medido em 23/12/2026). Na volta para 1x a fila desce aos poucos, para o jogo não engasgar esperando. */
 enum { FILL_1X = 4, FILL_TURBO = 8, CUSHION = 4 };
 
-/* A 1x: espera a hora do quadro e marca a do seguinte, um período depois. O período é o do jogo, corrigido pelo que há na fila: 3% por quadro de som a mais ou a menos (ninguém nota, e segue
+/* Espera a hora do quadro e marca a do seguinte, um período depois. O período é o do jogo, corrigido pelo que há na fila: 3% por quadro de som a mais ou a menos (ninguém nota, e segue
  * o relógio da placa de som), e a metade enquanto faltar mais de um quadro, para refazer a reserva depois de um atraso. Um quadro que demora e o seguinte que não custa nada (os jogos de 30
  * quadros por segundo) cabem nos dois períodos; um atraso maior que isso não vira dívida. */
-static void beat_wait(Pace *p) {
+static Uint64 wait_until(Uint64 t, Uint64 freq) {
   Uint64 now = SDL_GetPerformanceCounter();
-  const double frame = p->frame_s * (double)p->freq;
-  if (!p->beat || (now > p->next && (double)(now - p->next) > 1.5 * frame)) p->next = now;
-  p->beat = true;
-  while (now + p->freq / 2000 < p->next) {
-    pump_wait((Uint32)((p->next - now) * 1000 / p->freq > 2 ? (p->next - now) * 1000 / p->freq - 1 : 1));
+  while (now + freq / 2000 < t) {
+    pump_wait((Uint32)((t - now) * 1000 / freq > 2 ? (t - now) * 1000 / freq - 1 : 1));
     now = SDL_GetPerformanceCounter();
   }
+  return now;
+}
+
+/* debt: o atraso (em quadros a 1x) que ainda se recupera correndo; mais que isso, a contagem recomeça agora */
+static Uint64 beat_reach(Pace *p, double debt) {
+  Uint64 now = SDL_GetPerformanceCounter();
+  if (!p->beat || (now > p->next && (double)(now - p->next) > debt * p->frame_s * (double)p->freq)) p->next = now;
+  p->beat = true;
+  return wait_until(p->next, p->freq);
+}
+
+static void beat_wait(Pace *p) {
+  Uint64 now = beat_reach(p, 1.5);
   double level = snd_queued_now(p->dev) + ((double)now - (double)p->next) / (double)p->freq * p->rate, err = level / p->unit - p->fill, k = err < -1 ? -0.5 : err > 8 ? 0 : fmin(0.03 * err, 0.1);
-  p->next += (Uint64)(frame * (1 + k)); /* mais de 8 quadros de sobra: a placa parou de tocar, e a fila não serve de relógio */
+  p->next += (Uint64)(p->frame_s * (double)p->freq * (1 + k)); /* mais de 8 quadros de sobra: a placa parou de tocar, e a fila não serve de relógio */
   if (p->beat_last) { double e = ((double)(now - p->beat_last) / (double)p->freq - p->frame_s) * 1000; p->beat_sq += e * e; p->beat_n++; }
   p->beat_last = now;
+}
+
+/* Fora de 1x: a mesma hora marcada, a cada quadro dividido pela velocidade. Esperar a fila de som descer até a pretendida, como antes, soltava os quadros em rajadas: a placa a consome em blocos de
+ * uns 10 ms, e a 2x o monitor de 144 Hz recebia 53 quadros por segundo em vez de 119, com buracos de até 38 ms (medido em 26/12/2026).
+ * A fila corrige o período em até 25%. Com ela no alvo e o motor mais lento que o pedido, o período é o da velocidade em que o som sai (eff): senão ela cresceria sem fim. */
+static void beat_turbo(Pace *p, double spd, double eff) {
+  Uint64 now = beat_reach(p, 1.5);
+  double one = p->unit / fmin(eff, 1.0); /* na câmera lenta cada quadro rende mais som, e a fila sobe e desce nesse tanto */
+  double err = (snd_queued_now(p->dev) + ((double)now - (double)p->next) / (double)p->freq * p->rate) / one - p->fill;
+  p->level = p->beat_last ? p->level + 0.1 * (err - p->level) : err;
+  p->beat_last = now;
+  double k = p->level > 8 ? 0 : fmax(-0.25, fmin(0.05 * p->level, 0.25));
+  p->next += (Uint64)(p->frame_s / (p->level >= 0 ? eff : spd) * (double)p->freq * (1 + k));
 }
 
 double pace_left(const Pace *p, double spd) {
   Uint64 now = SDL_GetPerformanceCounter();
   double ms;
-  if (spd == 1.0 && p->beat) ms = ((double)p->next - (double)now) * 1000.0 / (double)p->freq;
+  if (p->beat && p->prev_spd == spd) ms = ((double)p->next - (double)now) * 1000.0 / (double)p->freq;
   else ms = 1000.0 * p->frame_s / spd - (p->t_after ? (double)(now - p->t_after) * 1000.0 / (double)p->freq : 0);
   return ms > 0 ? ms : 0;
 }
@@ -164,6 +233,7 @@ void pace_audio(Pace *p, const Settings *cfg, double spd, const int16_t *buf, in
   measure_work(p);
   deliver(p, cfg, spd, buf, n);
   p->t_after = SDL_GetPerformanceCounter();
+  p->held = 0;
 }
 
 static void deliver(Pace *p, const Settings *cfg, double spd, const int16_t *buf, int n) {
@@ -172,10 +242,8 @@ static void deliver(Pace *p, const Settings *cfg, double spd, const int16_t *buf
   if (mute || !p->dev) { /* "máx" e o turbo mudo: sem som e sem fila; no "máx" também sem limite de velocidade */
     if (p->dev && p->audible) { snd_clear(p->dev); p->audible = false; }
     p->hist_n = 0;
-    if (!p->dev || fin) {
-      if (p->prev_spd != spd) p->next = SDL_GetPerformanceCounter();
-      if (fin) sleep_frame(p, spd);
-    }
+    if (p->prev_spd != spd || !fin) { p->beat = false; p->beat_last = 0; }
+    if (fin) { beat_reach(p, 1.5); p->next += (Uint64)(p->frame_s / spd * (double)p->freq); }
     p->prev_spd = spd;
     return;
   }
@@ -189,6 +257,7 @@ static void deliver(Pace *p, const Settings *cfg, double spd, const int16_t *buf
     p->prev_mode = mode;
   }
   p->audible = true;
+  if (p->prev_spd != spd) { p->beat = false; p->beat_last = 0; }
 
   /* Se o motor não alcança a velocidade pedida, o som tem de sair na que ele alcança: reamostrado pela pedida, o som produzido por segundo é menor que o
    * consumido e a fila seca (chiado e falhas). O som sai um pouco mais devagar que o jogo, então a fila se enche até o alvo, onde a
@@ -222,16 +291,12 @@ static void deliver(Pace *p, const Settings *cfg, double spd, const int16_t *buf
     p->prev_spd = spd;
     return;
   }
-  p->beat = false;
   {
     static int16_t out[2 * PACE_OUT_FRAMES];
     int k = mode == TURBO_AUDIO_KEEP ? stretcher_run(&p->st, buf, n, eff, out, PACE_OUT_FRAMES) : resampler_run(&p->rs, buf, n, eff, out, PACE_OUT_FRAMES);
     snd_queue(p->dev, out, k);
   }
-  /* fora de 1x, espera a fila baixar até a pretendida */
-  Uint32 limit = eff >= 1 ? 40 : 40 + (Uint32)(2000.0 / (60.0 * eff)), t0 = SDL_GetTicks();
-  Uint32 target = (Uint32)(4 * fmax(p->fill * p->unit, p->fill * p->unit / eff));
-  while (snd_queued(p->dev) * 4 > target && SDL_GetTicks() - t0 < limit) pump_wait(1);
+  beat_turbo(p, spd, eff);
   p->prev_spd = spd;
 }
 

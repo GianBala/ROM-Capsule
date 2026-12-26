@@ -827,7 +827,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
   bool last_swap = cfg.swap;
   int dirty_frames = 0;
   Pace pace;
-  pace_init(&pace, dev, (double)FRAME_CYCLES / ARM9_HZ, 44100, view_refresh_hz(win));
+  pace_init(&pace, dev, (double)FRAME_CYCLES / ARM9_HZ, 44100, view_refresh(win).hz);
   unsigned long nframes = 0;
   hires_open(g_group_n); /* sem memória para ela, a imagem fica na resolução do aparelho */
   menu.hires_off = !g_hires;
@@ -843,6 +843,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
     SDL_GetWindowSize(win, &winw, &winh);
     window_track(&track, win, SDL_GetTicks());
     pace_window(&pace, ww, wh);
+    pace_follow(&pace, win);
     ScreenRects rect = layout_compute(cfg.layout, g_group_n ? SCALE_FILL : cfg.scale, cfg.swap, ww, wh); /* no grupo a janela tem a proporção exata do jogo e a imagem a preenche (a escala inteira deixaria faixas) */
     double px_per_win_x = winw ? (double)ww / winw : 1.0, px_per_win_y = winh ? (double)wh / winh : 1.0;
     menu_pointer_scale(&menu, px_per_win_x, px_per_win_y);
@@ -1015,6 +1016,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
       link_overlay(win, ren, &menu, menu_ok, &g->link, ww, wh, cfg.lang);
       double ms = 1000.0 / (double)SDL_GetPerformanceFrequency();
       if (draw_now && spd == 1.0) hires_waited(g_hires, (double)pool_waited * ms, (double)(SDL_GetPerformanceCounter() - frame_t) * ms);
+      pace_present_wait(&pace, spd); /* a atualização do monitor em que ele entra */
       SDL_RenderPresent(ren);
     }
 #ifdef POKE_LINKSTAT

@@ -71,10 +71,62 @@ SDL_Renderer *view_create_renderer(SDL_Window *win) {
   return ren;
 }
 
-double view_refresh_hz(SDL_Window *win) {
-  SDL_DisplayMode m;
-  int d = win ? SDL_GetWindowDisplayIndex(win) : 0;
-  if (d < 0) d = 0;
-  if (SDL_GetCurrentDisplayMode(d, &m) == 0 && m.refresh_rate >= 24 && m.refresh_rate <= 1000) return m.refresh_rate;
-  return 60.0;
+#ifdef _WIN32
+#include <SDL_syswm.h>
+#include <windows.h>
+#include <dwmapi.h>
+
+/* A SDL só diz a taxa inteira, e a que o monitor tinha quando o programa abriu. A do Windows vale para agora. */
+static double screen_hz(SDL_Window *win) {
+  SDL_SysWMinfo info;
+  SDL_VERSION(&info.version);
+  if (!win || !SDL_GetWindowWMInfo(win, &info) || info.subsystem != SDL_SYSWM_WINDOWS) return 0;
+  MONITORINFOEXW mon;
+  DEVMODEW mode;
+  SDL_zero(mon); SDL_zero(mode);
+  mon.cbSize = sizeof mon;
+  mode.dmSize = sizeof mode;
+  if (!GetMonitorInfoW(MonitorFromWindow(info.info.win.window, MONITOR_DEFAULTTONEAREST), (MONITORINFO *)&mon)) return 0;
+  return EnumDisplaySettingsW(mon.szDevice, ENUM_CURRENT_SETTINGS, &mode) ? (double)mode.dmDisplayFrequency : 0;
+}
+
+/* Quando o monitor começou uma atualização e quanto cada uma dura, segundo quem compõe a tela (dwmapi.dll, carregada na hora: é a única função que usamos dela). */
+static bool screen_beat(double *start, double *period) {
+  static HRESULT(WINAPI *timing)(HWND, DWM_TIMING_INFO *);
+  static bool tried;
+  if (!tried) {
+    tried = true;
+    void *dll = SDL_LoadObject("dwmapi.dll");
+    if (dll) *(void **)&timing = SDL_LoadFunction(dll, "DwmGetCompositionTimingInfo");
+  }
+  DWM_TIMING_INFO t;
+  SDL_zero(t);
+  t.cbSize = sizeof t;
+  if (!timing || timing(NULL, &t) != S_OK || !t.qpcRefreshPeriod || !t.qpcVBlank) return false;
+  *start = (double)t.qpcVBlank;
+  *period = (double)t.qpcRefreshPeriod;
+  return true;
+}
+#endif
+
+Refresh view_refresh(SDL_Window *win) {
+  Refresh r = {60.0, 0};
+  double hz = 0;
+#ifdef _WIN32
+  hz = screen_hz(win);
+#endif
+  if (hz < 24 || hz > 1000) { /* 0 e 1 no Windows querem dizer "a padrão do aparelho" */
+    SDL_DisplayMode m;
+    int d = win ? SDL_GetWindowDisplayIndex(win) : 0;
+    if (SDL_GetCurrentDisplayMode(d < 0 ? 0 : d, &m) == 0) hz = m.refresh_rate;
+  }
+  if (hz >= 24 && hz <= 1000) r.hz = hz;
+#ifdef _WIN32
+  double start, period;
+  if (screen_beat(&start, &period)) {
+    double real = (double)SDL_GetPerformanceFrequency() / period;
+    if (fabs(real - r.hz) < 1.5) { r.hz = real; r.start = start; } /* outra taxa: a janela está num monitor que não é o da composição */
+  }
+#endif
+  return r;
 }

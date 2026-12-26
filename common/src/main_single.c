@@ -204,7 +204,7 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
   Buttons kb = 0, blocked = 0; /* blocked: botões do controle que estavam apertados ao sair do menu, ignorados até soltar */
   int dirty_frames = 0;
   Pace pace;
-  pace_init(&pace, dev, M_FRAME_SECONDS, 44100, view_refresh_hz(win));
+  pace_init(&pace, dev, M_FRAME_SECONDS, 44100, view_refresh(win).hz);
   unsigned long nframes = 0;
   pump_init(win); /* a janela pode ser arrastada sem parar o jogo (winpump.h) */
   Uint32 started = SDL_GetTicks();
@@ -218,6 +218,7 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
     SDL_GetRendererOutputSize(ren, &ww, &wh);
     SDL_GetWindowSize(win, &winw, &winh);
     pace_window(&pace, ww, wh);
+    pace_follow(&pace, win);
     menu_pointer_scale(&menu, winw ? (double)ww / winw : 1.0, winh ? (double)wh / winh : 1.0);
     SDL_Event e;
     while (pump_poll(&e)) {
@@ -323,6 +324,7 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
         hud_draw(ren, &menu, hud, ww, wh);
       }
       link_overlay(win, ren, &menu, menu_ok, lk, ww, wh, cfg.lang);
+      pace_present_wait(&pace, spd); /* a atualização do monitor em que ele entra */
       SDL_RenderPresent(ren);
     }
 

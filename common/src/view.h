@@ -21,8 +21,12 @@ void view_free(View *v);
 void view_draw(View *v, int slot, SDL_Texture *tex, const SDL_Rect *src, const SDL_Rect *dst, FilterMode filter);
 /* Renderizador sem vsync (o ritmo é o do som, pace.h), sem exigir aceleração: o SDL prefere o acelerado e cai para o de software se o driver recusar. */
 SDL_Renderer *view_create_renderer(SDL_Window *win);
-/* Taxa de atualização do monitor onde a janela está (60 se o SDL não souber). */
-double view_refresh_hz(SDL_Window *win);
+/* As atualizações do monitor onde a janela está agora. */
+typedef struct {
+  double hz;             /* quantas por segundo (60 se ninguém souber); no monitor que o Windows usa para compor a tela, com a fração (59,94 e não 59) */
+  double start;          /* o instante em que uma delas começou, no relógio de SDL_GetPerformanceCounter; 0 = não se sabe */
+} Refresh;
+Refresh view_refresh(SDL_Window *win);
 /* Escala da ampliação de src para dst (a maior das duas razões). */
 double view_ratio(const SDL_Rect *src, const SDL_Rect *dst);
 /* k usado pela ampliação intermediária do "nítido suave" para essa razão: 0 se não precisa (razão inteira ou abaixo de 1). */

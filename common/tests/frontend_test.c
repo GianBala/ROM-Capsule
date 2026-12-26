@@ -436,21 +436,98 @@ static void work_ms(double ms) {
   while ((SDL_GetPerformanceCounter() - t) * 1000.0 < ms * f) {}
 }
 
+/* Um quadro que é apresentado, como nos laços dos motores. */
+static bool presents(Pace *p, double spd) {
+  if (!pace_present_due(p, spd)) return false;
+  pace_present_wait(p, spd);
+  return true;
+}
+
+/* As atualizações do monitor: em qual cada quadro entra, e a espera por ela. */
+static void test_pace_monitor(const Settings *cfg) {
+  const double f = (double)SDL_GetPerformanceFrequency();
+  Pace p;
+  pace_init(&p, 0, 1.0 / 60, 44100, 60.0);
+  p.shown = 5;
+  pace_refresh(&p, (Refresh){144.0, p.grid});
+  CHECK(p.present_hz == 144.0 && p.shown == 13, "a janela foi para um monitor de 144 Hz: a atualização 5 dos 60 Hz (91,7 ms) é a 13 dele");
+  double g = p.grid;
+  pace_refresh(&p, (Refresh){144.0, 0});
+  CHECK(p.grid == g && p.shown == 13, "a mesma taxa sem o instante: nada muda");
+  pace_refresh(&p, (Refresh){0, 0});
+  CHECK(p.present_hz == 60.0, "taxa desconhecida: 60");
+  pace_follow(&p, NULL);
+  Uint64 at = p.looked;
+  CHECK(at && p.present_hz >= 24 && p.present_hz <= 1000, "pace_follow consulta o monitor");
+  pace_follow(&p, NULL);
+  CHECK(p.looked == at, "...e não de novo antes de meio segundo");
+
+  pace_init(&p, 0, 1.0 / 60, 44100, 100.0); /* uma atualização a cada 10 ms */
+  p.grid = (double)SDL_GetPerformanceCounter() - 0.004 * f;
+  pace_present_wait(&p, 1.0);
+  CHECK(p.shown == 0 && !p.held, "no meio de uma atualização ainda sem quadro, apresenta na hora");
+  p.grid = (double)SDL_GetPerformanceCounter() - 0.002 * f; p.shown = 0;
+  pace_present_wait(&p, 1.0);
+  CHECK(p.shown == 1 && (double)SDL_GetPerformanceCounter() >= p.grid + p.per && p.held > 0.006 * f, "a atualização em curso já tem um quadro: espera a seguinte");
+  p.held = 0; p.shown = 0;
+  p.grid = (double)SDL_GetPerformanceCounter() - 0.0095 * f;
+  pace_present_wait(&p, 4.0);
+  CHECK(p.shown == 1 && (double)SDL_GetPerformanceCounter() >= p.grid + p.per, "a meio milésimo do fim o quadro já é da seguinte, e espera por ela");
+  p.held = 0; p.grid = (double)SDL_GetPerformanceCounter() - 0.002 * f; p.shown = 0;
+  pace_present_wait(&p, 4.0);
+  CHECK(p.shown == 1 && !p.held, "com mais quadros que o monitor mostra, não espera uma atualização inteira");
+  p.grid = (double)SDL_GetPerformanceCounter() - 0.002 * f; p.shown = 0;
+  p.acc_n = 100; p.acc_work = 100 / 60.0 / 1.6;
+  pace_present_wait(&p, 1.5);
+  CHECK(!p.held, "nem com o motor no limite (1,6x de 1,5x)");
+  p.acc_work = 100 / 60.0 / 10;
+  p.grid = (double)SDL_GetPerformanceCounter() - 0.002 * f; p.shown = 0;
+  pace_present_wait(&p, 1.5);
+  CHECK(p.held > 0, "...mas com folga sim");
+  pace_init(&p, 0, 1.0 / 60, 44100, 50.0);
+  p.shown = 0;
+  pace_present_wait(&p, 1.0);
+  CHECK(!p.held, "num monitor de 50 Hz, que não mostra todos os quadros do jogo, a 1x não espera");
+  pace_init(&p, 0, 1.0 / 60, 44100, 60.0);
+  p.t_after = SDL_GetPerformanceCounter() - (Uint64)(0.010 * f); p.held = (Uint64)(0.008 * f);
+  pace_audio(&p, cfg, INFINITY, NULL, 0);
+  CHECK(p.acc_work < 0.008 && !p.held, "a espera pelo monitor não conta como trabalho do motor");
+  pace_reset(&p);
+  p.held = 5; p.shown = 9; pace_reset(&p);
+  CHECK(!p.held && p.shown < 0 && isinf(p.shown), "pace_reset esquece a última atualização e a espera");
+
+  /* o laço inteiro a 4x, 1 ms de trabalho por quadro: um quadro por atualização, nem mais nem menos (com folga: a máquina pode estar ocupada) */
+  pace_init(&p, 0, 1.0 / 60, 44100, 100.0);
+  int seen[80] = {0}, one = 0, two = 0;
+  for (int i = 0; i < 170; i++) {
+    pace_draw_next(&p, 4.0, NULL);
+    work_ms(1);
+    if (pace_present_due(&p, 4.0)) {
+      pace_present_wait(&p, 4.0);
+      int k = (int)floor(((double)SDL_GetPerformanceCounter() - p.grid) / p.per);
+      if (k >= 0 && k < 80) seen[k]++;
+    }
+    pace_audio(&p, cfg, 4.0, NULL, 0);
+  }
+  for (int i = 5; i < 65; i++) { one += seen[i] == 1; two += seen[i] > 1; }
+  CHECKF(one >= 50 && two <= 5, "a 4x, em 60 atualizações do monitor, %d receberam um quadro e %d mais de um", one, two);
+}
+
 static void test_pace(void) {
   puts("== ritmo do jogo");
   Pace p;
   pace_init(&p, 0, 0.010, 44100, 60.0);
   CHECK(p.unit == 441 && p.rate == 44100, "um quadro de 10 ms a 44100 Hz = 441 quadros de som");
-  CHECK(pace_present_due(&p, 1.0) && pace_present_due(&p, 1.0) && pace_present_due(&p, 1.0), "em 1x todo quadro é apresentado (o ritmo é o do som)");
+  CHECK(presents(&p, 1.0) && presents(&p, 1.0) && presents(&p, 1.0), "em 1x todo quadro é apresentado (o ritmo é o do som), mesmo com o monitor mais lento que o jogo");
   pace_reset(&p);
-  CHECK(pace_present_due(&p, 4.0), "no turbo o primeiro quadro é apresentado");
-  CHECK(!pace_present_due(&p, 4.0), "...o seguinte, logo em seguida, não (o monitor ainda não mostraria)");
+  CHECK(presents(&p, 4.0), "no turbo o primeiro quadro é apresentado");
+  CHECK(!presents(&p, 4.0), "...o seguinte, logo em seguida, não (o monitor ainda não mostraria)");
   SDL_Delay(25);
-  CHECK(pace_present_due(&p, 4.0), "...e passado o tempo de um quadro do monitor, sim");
+  CHECK(presents(&p, 4.0), "...e passado o tempo de um quadro do monitor, sim");
   pace_reset(&p);
   int shown = 0;
   Uint32 t0 = SDL_GetTicks();
-  while (SDL_GetTicks() - t0 < 300) { if (pace_present_due(&p, INFINITY)) shown++; }
+  while (SDL_GetTicks() - t0 < 300) { if (presents(&p, INFINITY)) shown++; }
   CHECK(shown >= 12 && shown <= 24, "em 'máx' a apresentação fica perto do que o monitor de 60 Hz mostra (300 ms: 18 quadros)");
   Settings cfg;
   settings_defaults(&cfg);
@@ -508,33 +585,48 @@ static void test_pace(void) {
   pace_init(&d, 0, 1.0 / 60, 44100, 60.0);
   CHECK(pace_draw_next(&d, 1.0, &dep) && dep && pace_present_due(&d, 1.0), "em 1x todo quadro é desenhado e apresentado, e o seguinte também");
   pace_reset(&d);
-  CHECK(pace_draw_next(&d, 4.0, &dep) && pace_present_due(&d, 4.0), "no turbo o primeiro quadro é desenhado e apresentado");
+  CHECK(pace_draw_next(&d, 4.0, &dep) && presents(&d, 4.0), "no turbo o primeiro quadro é desenhado e apresentado");
   CHECK(!dep, "...e o seguinte, que acabaria logo depois, não será desenhado");
   CHECK(!pace_draw_next(&d, 4.0, &dep), "o quadro seguinte foi decidido no anterior: não é desenhado");
   SDL_Delay(25);
-  CHECK(!pace_present_due(&d, 4.0), "...e quem não foi desenhado não é apresentado, nem passado o tempo do monitor (a imagem não foi composta)");
+  CHECK(!presents(&d, 4.0), "...e quem não foi desenhado não é apresentado, nem passado o tempo do monitor (a imagem não foi composta)");
   CHECK(!pace_draw_next(&d, 4.0, &dep) && dep, "o que foi decidido antes vale (este não é desenhado), e a decisão do seguinte, passado o tempo do monitor, é desenhar");
-  CHECK(pace_draw_next(&d, 4.0, &dep) && pace_present_due(&d, 4.0), "o quadro decidido para ser desenhado é desenhado e apresentado");
+  CHECK(pace_draw_next(&d, 4.0, &dep) && presents(&d, 4.0), "o quadro decidido para ser desenhado é desenhado e apresentado");
   CHECK(pace_draw_next(&d, 1.0, &dep) && dep, "em 1x, mesmo logo depois de apresentar, o quadro é desenhado");
   pace_init(&d, 0, 1.0 / 60, 44100, 60.0);
   d.acc_n = 100; d.acc_work = 100 * 0.012; /* o motor gasta 12 ms por quadro */
-  d.last_present = SDL_GetPerformanceCounter() - (Uint64)(0.005 * fq);
+  d.shown = 0; d.grid = (double)SDL_GetPerformanceCounter() - 0.005 * (double)fq; /* a atualização 0, já com um quadro, começou há 5 ms */
   CHECK(pace_draw_next(&d, 4.0, &dep) && !dep, "5 ms depois da última apresentação e 12 ms de trabalho: este quadro acaba depois do tempo do monitor (desenhado); o seguinte, 12 ms depois dele, não");
   pace_init(&d, 0, 1.0 / 60, 44100, 60.0);
-  d.last_present = SDL_GetPerformanceCounter() - (Uint64)(0.005 * fq);
+  d.shown = 0; d.grid = (double)SDL_GetPerformanceCounter() - 0.005 * (double)fq; /* a atualização 0, já com um quadro, começou há 5 ms */
   CHECK(!pace_draw_next(&d, 4.0, &dep) && !dep, "sem medida do trabalho, 5 ms depois da última apresentação ainda não");
   pace_init(&d, 0, 1.0 / 60, 44100, 60.0);
   d.acc_n = 100; d.acc_work = 100 * 0.006; /* 6 ms por quadro */
-  d.last_present = SDL_GetPerformanceCounter() - (Uint64)(0.005 * fq);
+  d.shown = 0; d.grid = (double)SDL_GetPerformanceCounter() - 0.005 * (double)fq; /* a atualização 0, já com um quadro, começou há 5 ms */
   CHECK(!pace_draw_next(&d, 4.0, &dep) && dep, "6 ms de trabalho: este quadro acaba antes do tempo do monitor (não), o seguinte, 12 ms depois da hora, já passa dele (sim)");
   pace_init(&d, 0, 1.0 / 60, 44100, 60.0);
-  d.sched_on = true; d.next_draw = true; d.last_present = SDL_GetPerformanceCounter();
-  CHECK(pace_draw_next(&d, 4.0, NULL) && pace_present_due(&d, 4.0), "um quadro decidido para ser desenhado é apresentado mesmo logo depois de outra apresentação");
+  d.sched_on = true; d.next_draw = true; d.shown = 0;
+  CHECK(pace_draw_next(&d, 4.0, NULL) && presents(&d, 4.0), "um quadro decidido para ser desenhado é apresentado mesmo logo depois de outra apresentação");
   pace_init(&d, 0, 1.0 / 60, 44100, 60.0);
-  d.sched_on = true; d.next_draw = false; d.last_present = 1;
+  d.sched_on = true; d.next_draw = false; d.shown = -5;
   CHECK(!pace_draw_next(&d, 4.0, NULL), "o quadro decidido para não ser desenhado não é, mesmo havendo tempo");
   pace_reset(&d);
-  CHECK(pace_present_due(&d, 4.0), "pace_reset desfaz a decisão do quadro");
+  CHECK(presents(&d, 4.0), "pace_reset desfaz a decisão do quadro");
+  pace_init(&d, 0, 1.0 / 60, 44100, 60.0);
+  d.acc_n = 100; d.acc_work = 100 * 0.004; d.cost[0] = 0.001; d.cost[1] = 0.0145; d.sched_on = true; d.next_draw = false;
+  d.shown = 0; d.grid = (double)SDL_GetPerformanceCounter() - 0.001 * (double)fq;
+  CHECK(!pace_draw_next(&d, 4.0, &dep) && dep, "o quadro desenhado custa mais que o pulado: a previsão usa o custo de cada tipo (o seguinte acaba na atualização de depois), e não a média (que diria que não)");
+  pace_init(&d, 0, 1.0 / 60, 44100, 144.0);
+  pace_draw_next(&d, 2.0, NULL);
+  CHECK(pace_draw_next(&d, 2.0, &dep) && dep && pace_draw_next(&d, 2.0, NULL), "a 2x num monitor de 144 Hz (120 quadros por segundo) todos são desenhados, mesmo um logo depois do outro");
+  pace_init(&d, 0, 1.0 / 60, 44100, 144.0);
+  d.acc_n = 100; d.acc_work = 100 / 60.0 / 2.0; d.cost[0] = d.cost[1] = 0.0005;
+  CHECK(pace_draw_next(&d, 4.0, &dep) && dep, "...e também a 4x, se o motor só alcança 2x");
+  d.cost[0] = d.cost[1] = 0;
+  d.drawn = true; d.t_after = SDL_GetPerformanceCounter(); work_ms(4); pace_audio(&d, &cfg, INFINITY, NULL, 0);
+  d.drawn = false; work_ms(1); pace_audio(&d, &cfg, INFINITY, NULL, 0);
+  CHECK(d.cost[1] > 0.0035 && d.cost[0] > 0.0008 && d.cost[0] < d.cost[1], "o custo é medido por tipo de quadro");
+  test_pace_monitor(&cfg);
 
   /* o som, com um dispositivo de verdade (driver "dummy") pausado: a fila só cresce, então os tamanhos são exatos */
   SDL_AudioSpec want = {.freq = 44100, .format = AUDIO_S16SYS, .channels = 2, .samples = 512}, have;
@@ -639,6 +731,19 @@ static void test_pace(void) {
   qb = SDL_GetQueuedAudioSize(dev) - cheia;
   CHECK(qb > 20 * 735 * 4 / 3 && qb <= 20 * 735 * 4 / 1.7, "tom mantido: o esticamento também segue a velocidade alcançada (cerca de metade do som)");
   cfg.turbo_audio = TURBO_AUDIO_PITCH;
+  /* a hora do quadro seguinte no turbo: pela velocidade pedida, ou pela do som se o motor não a alcança e a fila já está no alvo (senão ela cresceria sem fim) */
+  const double ms = 1000.0 / (double)SDL_GetPerformanceFrequency();
+#define SEGUINTE(q, veloc) (SDL_ClearQueuedAudio(dev), pace_init(&a, dev, 0.0167, 44100, 144.0), SDL_QueueAudio(dev, silencio, q), a.acc_n = 100, a.acc_work = 100 * 0.0167 / (veloc), \
+                            pace_audio(&a, &cfg, 4.0, buf, 735), (double)(a.next - a.beat_last) * ms)
+  double t = SEGUINTE(cheia, 40.0);
+  CHECKF(t > 4.0 && t < 4.6, "turbo de 4x com a fila no alvo: o quadro seguinte sai em um quarto do tempo (%.2f ms)", t);
+  t = SEGUINTE(0, 40.0);
+  CHECKF(t > 2.9 && t < 3.4, "...com a fila vazia, um quarto mais cedo que isso, para ela se recompor (%.2f ms)", t);
+  t = SEGUINTE(cheia, 2.0);
+  CHECKF(t > 8.0 && t < 9.5, "...e com o motor a 2x, na velocidade em que o som sai (%.2f ms)", t);
+  t = SEGUINTE(cheia * 5 / 4, 40.0);
+  CHECKF(t > 4.5 && t < 5.3, "...com som de sobra, um pouco mais tarde (%.2f ms)", t);
+#undef SEGUINTE
   /* R6: a 0,1x cada quadro de som (735 amostras) vira 7.350; com o buffer de 4.096 o excedente se acumulava e a entrada era descartada */
   SDL_ClearQueuedAudio(dev);
   pace_init(&a, dev, 0.0167, 44100, 144.0);
@@ -665,6 +770,25 @@ static void test_pace(void) {
   CHECK(SDL_GetQueuedAudioSize(dev) == 735 * 4, "saindo do 'máx' o som volta");
   pace_reset(&a);
   CHECK(SDL_GetQueuedAudioSize(dev) == 0 && a.prev_spd == 1.0, "pace_reset limpa a fila e volta a 1x");
+  SDL_CloseAudioDevice(dev);
+
+  /* com o som tocando (a placa o tira da fila em blocos de 23 ms): os quadros do turbo saem de tempo em tempo, e não em rajadas entre um bloco e outro */
+  want.samples = 1024;
+  dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+  SDL_PauseAudioDevice(dev, 0);
+  cfg.turbo_audio = TURBO_AUDIO_KEEP;
+  pace_init(&a, dev, 0.0167, 44100, 144.0);
+  SDL_QueueAudio(dev, silencio, cheia);
+  Uint64 was = 0;
+  int late = 0;
+  for (int i = 0; i < 90; i++) {
+    work_ms(1);
+    pace_audio(&a, &cfg, 2.0, buf, 735);
+    Uint64 at = SDL_GetPerformanceCounter();
+    if (i >= 20 && (double)(at - was) * ms > 13) late++;
+    was = at;
+  }
+  CHECKF(late <= 7, "a 2x (8,35 ms por quadro), só %d de 70 quadros demoraram mais de 13 ms", late);
   SDL_CloseAudioDevice(dev);
 }
 
@@ -1459,7 +1583,7 @@ static void test_pace_resize(void) {
   SDL_QueueAudio(dev, som, 2 * 4);
   CHECK(!pace_resize_short(&p) && pace_present_due(&p, 1.0) && pace_present_due(&p, 1.0), "com 1,5 quadro ou mais, não");
   SDL_ClearQueuedAudio(dev);
-  p.last_present = 0;
+  p.shown = -INFINITY;
   CHECK(pace_present_due(&p, 4.0), "no turbo a regra não vale (a apresentação já segue o monitor)");
   p.dev = 0;
   CHECK(pace_present_due(&p, 1.0) && pace_present_due(&p, 1.0), "nem sem som");
@@ -1619,6 +1743,7 @@ static void test_pump(void) {
   settings_defaults(&cfg);
   Pace p;
   pace_init(&p, 0, 0.010, 44100, 60.0);
+  pace_audio(&p, &cfg, 1.0, NULL, 0); /* o primeiro quadro não espera: marca a hora do seguinte */
   x0 = onde(h);
   PostMessageW(h, MSG_ANDA, 0, 0);
   pace_audio(&p, &cfg, 1.0, NULL, 0);
@@ -1628,15 +1753,21 @@ static void test_pump(void) {
   SDL_AudioDeviceID dev = SDL_OpenAudioDevice(NULL, 0, &want, NULL, 0);
   static const int16_t som[2 * 4096];
   pace_init(&p, dev, 0.010, 44100, 60.0);
-  pace_audio(&p, &cfg, 1.0, som, 4096); /* o primeiro quadro não espera: marca a hora do seguinte */
+  pace_audio(&p, &cfg, 1.0, som, 4096);
   x0 = onde(h);
   PostMessageW(h, MSG_ANDA, 0, 0);
   pace_audio(&p, &cfg, 1.0, som, 4096);
   CHECK(dev && onde(h) == x0 + 1, "...e a que espera a hora do quadro com som também");
+  pace_audio(&p, &cfg, 2.0, som, 4096);
   x0 = onde(h);
   PostMessageW(h, MSG_ANDA, 0, 0);
   pace_audio(&p, &cfg, 2.0, som, 4096);
-  CHECK(dev && onde(h) == x0 + 1, "...e, no turbo, a que espera a fila baixar");
+  CHECK(dev && onde(h) == x0 + 1, "...e, no turbo, também");
+  p.shown = 0; p.per = 0.02 * (double)p.freq; p.grid = (double)SDL_GetPerformanceCounter(); p.present_hz = 200;
+  x0 = onde(h);
+  PostMessageW(h, MSG_ANDA, 0, 0);
+  pace_present_wait(&p, 1.0);
+  CHECK(p.held && onde(h) == x0 + 1, "...e a que espera o monitor");
   if (dev) SDL_CloseAudioDevice(dev);
   pump_release();
   roda(30, NULL);
@@ -1972,6 +2103,13 @@ int main(int argc, char **argv) {
   SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
   SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
   snprintf(CFG, sizeof CFG, PN_TMP GAME_BIN "_frontend_test_%d.cfg", (int)getpid());
+#ifdef _WIN32
+  { /* o Windows 11 arredonda para 15,6 ms as esperas de um programa sem janela à vista, como este; o jogo, com a janela aberta, tem as de 1 ms */
+    struct { ULONG version, control, state; } t = {1, 4 /* PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION */, 0};
+    BOOL(WINAPI *set)(HANDLE, int, void *, DWORD) = (BOOL(WINAPI *)(HANDLE, int, void *, DWORD))(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetProcessInformation");
+    if (set) set(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &t, sizeof t);
+  }
+#endif
   if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_AUDIO)) { printf("SDL_Init: %s\n", SDL_GetError()); return 2; }
   test_reslimit();
   test_gap();

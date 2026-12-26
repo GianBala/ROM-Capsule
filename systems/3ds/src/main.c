@@ -775,7 +775,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
   int last_layout = cfg.layout;
   bool last_swap = cfg.swap;
   Pace pace;
-  pace_init(&pace, dev, (double)FRAME_CYCLES / ARM11_HZ, 32728, view_refresh_hz(win));
+  pace_init(&pace, dev, (double)FRAME_CYCLES / ARM11_HZ, 32728, view_refresh(win).hz);
   unsigned long nframes = 0;
   g_pace = &pace;
   n->breathe = breathe;
@@ -790,6 +790,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
     SDL_GetWindowSize(win, &winw, &winh);
     window_track(&track, win, SDL_GetTicks());
     pace_window(&pace, ww, wh);
+    pace_follow(&pace, win);
     ScreenRects rect = layout_compute(cfg.layout, g_group_n ? SCALE_FILL : cfg.scale, cfg.swap, ww, wh);
     double px_x = winw ? (double)ww / winw : 1.0, px_y = winh ? (double)wh / winh : 1.0;
     menu_pointer_scale(&menu, px_x, px_y);
@@ -923,6 +924,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
       if (n3ds_applet_text(n) && menu_ok) notice_draw(ren, &menu, n3ds_applet_text(n), TR(cfg.lang, "Press A to continue", "Aperte A para continuar"), ww, wh);
       if (pen.held && menu_ok) hud_draw(ren, &menu, TR(cfg.lang, "Touch held (right-click to release)", "Toque preso (botão direito solta)"), ww, wh);
       hires_paced(spd == 1.0 ? (double)(SDL_GetPerformanceCounter() - frame_t) * 1000.0 / (double)SDL_GetPerformanceFrequency() : -1);
+      pace_present_wait(&pace, spd); /* a atualização do monitor em que ele entra */
       SDL_RenderPresent(ren);
     }
     pace_audio(&pace, &cfg, spd, snd, snd_n); /* entrega o som no modo do turbo e espera o tempo do quadro */

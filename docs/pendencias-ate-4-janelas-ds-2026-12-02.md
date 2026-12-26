@@ -60,6 +60,7 @@ Tudo abaixo já passou sem janela, com saves de teste. Falta o que só o olho e 
 - [ ] **Menu pelo controle:** num jogo de cada console, clique no analógico direito (R3): o menu abre e o jogo pausa; clique de novo e o jogo volta. Em Remapear controle, troque "Abrir menu" por outro botão e confira que o novo abre.
 - [ ] **Jogo na frente:** com o navegador maximizado atrás do launcher, abra um jogo de 3DS e um de Game Boy. A janela do jogo tem de aparecer na frente do navegador, e o launcher se minimiza logo depois.
 - [ ] **Tamanho da janela:** em "Configuração do jogo", escolha "Grande" e abra o jogo; depois "Último tamanho usado", mude o tamanho com o mouse, feche e abra de novo: a janela volta igual. Repita com a tela cheia (F11).
+- [ ] **Som sem chiado:** com a build atualizada, ouça a música de um jogo de GBA, um de Game Boy Color e um de DS, de preferência com fone. O chiado de TV atrás da música deve ter sumido; no GBA resta um som levemente áspero, que é do próprio aparelho.
 - [ ] **Launcher pelo controle:** sem tocar no mouse, escolha um jogo, troque o perfil (LT/RT), jogue (Start), feche o jogo e volte ao launcher; troque para Transferir (LB/RB), escolha dois Pokémon e leve-os (X). Com o jogo aberto, os botões não podem mexer no launcher.
 - [ ] **Uma por uma:** abra dois jogos da mesma geração e ligue **Esc > Sem fio local** nas duas. O título de cada janela muda de "aguardando" para "conectado".
 - [ ] **Desempenho com 4 janelas:** imagem e som sem engasgos. Se engasgar, tente Esc > Resolução 3D > Original (1x).

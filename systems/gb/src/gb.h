@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "bandlimit.h"
 #include "link.h"
 
 enum { SCREEN_W = 160, SCREEN_H = 144, T_PER_FRAME = 70224 };
@@ -25,7 +26,10 @@ typedef struct {
   bool power, skip;   /* skip: ao ligar o som com o bit do DIV alto, o primeiro passo do sequenciador é pulado */
   int frame;          /* último passo do sequenciador de quadros (0-7) */
   int sample_acc;
-  float prev_l, prev_r, hp_l, hp_r;
+  bool dirty;                     /* a mistura pode ter mudado desde a última conferida */
+  int lev[2];                     /* a mistura em vigor (esquerda, direita) */
+  Band band;                      /* os degraus dela a caminho da saída */
+  float hp[2];                    /* a saída anterior do passa-alta */
   int16_t buf[2 * 2048]; /* stereo samples produced since the last drain */
   int nbuf;
 } APU;

@@ -19,6 +19,7 @@ M = [
  ('obj-prioridade', 'src/ppu.c', 'if (!op[x].valid || pri < op[x].pri)', 'if (!op[x].valid || pri <= op[x].pri)'),
  ('brilho-mestre', 'src/ppu.c', 'return (rb + ((((RB - rb) * f + bias * 0x10001) >> 4) & RB))', 'return (rb + ((((RB - rb) * f + bias * 0x10001) >> 5) & RB))'),
  ('matriz-recorte', 'src/gpu3d.c', 'mtx_mul(g->clip, g->pos);', 'mtx_mul(g->clip, g->proj);'),
+ ('som-taxa-sem-fracao', 'src/spu.c', 'band_add(&s->band, 0, (float)((double)lsum * step), (float)s->rs_phase);', 'band_add(&s->band, 0, (float)((double)lsum * step), 0);'),
  ('som-pan', 'src/spu.c', 'rmix += (v * pan) >> 10;', 'rmix += (v * (128 - pan)) >> 10;'),
  ('bios-crc16', 'src/bios.c', '(crc >> 1) ^ 0xA001', '(crc >> 1) ^ 0xA000'),
  ('bios-lz77', 'src/bios.c', 'disp = (((b1 & 15) << 8) | b2) + 1;', 'disp = (((b1 & 15) << 8) | b2);'),

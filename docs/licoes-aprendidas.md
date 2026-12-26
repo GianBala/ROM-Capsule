@@ -99,6 +99,8 @@ Os defeitos de cada motor estão também nas páginas de [sistemas/](sistemas/);
 | GBA | save em SRAM/Flash gravava no lugar errado | escrita de 16 ou 32 bits no cartucho grava o byte exato, com o valor deslocado |
 | GBA | IRQ de teclas disparava sozinha | avaliar KEYCNT só quando o byte alto é escrito |
 | GBA | som estourava ou distorcia | acumulador `int64` e `apu_step` em fatias de 64 ciclos |
+| GB, GBC, GBA e DS | chiado de TV atrás da música | duas causas. (1) O som dos canais é uma escada e era lido ponto a ponto a 44,1 kHz (no DS, com retas entre os pontos): o que passa de 22 kHz dobra para dentro do audível. `bandlimit.c` entrega cada degrau já filtrado. (2) Só no GBA: com a CPU parada o motor anda até 512 ciclos por passo e a amostra da música (1.254 ciclos) trocava no começo do passo, um tanto adiantada a cada vez; agora o som anda até o estouro do temporizador antes da troca. Fora do tom e dos múltiplos dele sobravam −20 dB; hoje −62 dB na música e −86 dB nas quadradas (26/12/2026). O que resta no GBA é do jogo: música de 8 bits a 13,4 kHz |
+| todos | o conversor de taxa do SDL 2 perde uma fração de amostra por bloco, o que chia | não afeta os jogos: no Windows (WASAPI e DirectSound) quem converte para a taxa da placa é o sistema, conferido vendo com que taxas o SDL cria o conversor. Reconferir ao trocar a versão do SDL |
 | DS | tela branca em todos os jogos | WRAMCNT = 0 no boot; os jogos usam a WRAM em `0x037F8000` no ARM7 |
 | DS | save corrompido, jogo começa em NEW GAME | o comando `0x0A` da Flash apagava a página; deve só sobrescrever os bytes enviados |
 | DS | toque ignorado | CRC das configurações do usuário errado no firmware sintético |

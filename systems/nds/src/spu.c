@@ -3,7 +3,7 @@
 
 #include "nds.h"
 
-/* Som do ARM7: 16 canais (PCM8, PCM16, ADPCM, quadrada e ruído) misturados a 32,7 kHz e reamostrados para 44,1 kHz. */
+/* Som do ARM7: 16 canais (PCM8, PCM16, ADPCM, quadrada e ruído) misturados a 32,7 kHz, como no aparelho, e postos em 44,1 kHz pelo filtro de bandlimit.h. */
 
 enum { MIX_PERIOD = 2048, OUT_HZ = 44100 };
 
@@ -19,6 +19,7 @@ static uint32_t rd32le(const uint8_t *r, int o) { uint32_t v; memcpy(&v, r + o, 
 #define r16(o) ((uint16_t)(n->spu.raw[(o)] | n->spu.raw[(o) + 1] << 8))
 
 void spu_reset(NDS *n) {
+  band_init(0.70); /* 15,4 kHz: a mistura vai até 16,4 kHz, e o que passa daí é repetição dela */
   memset(&n->spu, 0, sizeof n->spu);
   n->spu.raw[0x105] = 0x02; /* SOUNDBIAS = 0x200, como o BIOS deixa */
   n->ev[EV_SPU] = MIX_PERIOD;
@@ -210,17 +211,14 @@ void spu_tick(NDS *n, int64_t when) {
   if (lsum < -32768) lsum = -32768;
   if (rsum > 32767) rsum = 32767;
   if (rsum < -32768) rsum = -32768;
-  /* reamostragem linear de 32,7 kHz para 44,1 kHz */
-  s->prev_l = s->cur_l; s->prev_r = s->cur_r;
-  s->cur_l = (int32_t)lsum; s->cur_r = (int32_t)rsum;
+  /* de 32,7 kHz para 44,1 kHz: cada amostra da mistura entra no filtro no instante dela, com o peso das amostras de saída que ela cobre */
   double step = (double)OUT_HZ / ((double)ARM9_HZ / MIX_PERIOD); /* saídas por amostra nativa */
   s->rs_phase += step;
   while (s->rs_phase >= 1.0) {
     s->rs_phase -= 1.0;
-    double f = 1.0 - s->rs_phase / step; /* posição entre a amostra anterior e a atual */
-    if (f < 0) f = 0;
-    if (f > 1) f = 1;
-    double l = s->prev_l + (s->cur_l - s->prev_l) * f, r = s->prev_r + (s->cur_r - s->prev_r) * f;
+    float o[2];
+    band_take(&s->band, o);
+    double l = o[0], r = o[1];
     /* filtro passa-altas leve contra nível constante */
     s->hp_l += (float)(l - s->hp_l) * 0.0005f;
     s->hp_r += (float)(r - s->hp_r) * 0.0005f;
@@ -230,6 +228,8 @@ void spu_tick(NDS *n, int64_t when) {
       s->nbuf++;
     }
   }
+  band_add(&s->band, 0, (float)((double)lsum * step), (float)s->rs_phase);
+  band_add(&s->band, 1, (float)((double)rsum * step), (float)s->rs_phase);
 }
 
 uint32_t spu_read(NDS *n, uint32_t off, int size) {

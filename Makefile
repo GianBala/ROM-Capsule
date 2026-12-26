@@ -69,7 +69,7 @@ GENDIR  := build/gen/$(GAME)
 T       := build/$(SYS)
 INC     := -Icommon/src -Icommon/tests -Isystems/$(SYS)/src -I$(GENDIR) -I$(GDIR) $(call SYS_CC_FLAGS,$(CC))
 SYS_SRC := $(wildcard systems/$(SYS)/src/*.c)
-COMMON_SRC := common/src/compat.c common/src/winpack.c common/src/linuxpack.c common/src/packfmt.c common/src/packrun.c common/src/clock.c common/src/resample.c common/src/settings.c common/src/menu.c common/src/frontend.c \
+COMMON_SRC := common/src/compat.c common/src/winpack.c common/src/linuxpack.c common/src/packfmt.c common/src/packrun.c common/src/clock.c common/src/bandlimit.c common/src/resample.c common/src/settings.c common/src/menu.c common/src/frontend.c \
               common/src/layout.c common/src/view.c common/src/pace.c common/src/sound.c common/src/sessionlog.c common/src/winpump.c \
               $(if $(SYS_OWN_LINK),,$(if $(SYS_GEN),common/src/link.c common/src/main_single.c))
 SRC     := $(SYS_SRC) $(COMMON_SRC)

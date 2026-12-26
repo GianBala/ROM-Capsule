@@ -402,7 +402,11 @@ static void timer_overflow(GBA *g, int t) {
   }
 }
 
-static void timers_step(GBA *g, int cycles) {
+/* Devolve quantos dos ciclos o som já andou. Os temporizadores 0 e 1 dão o ritmo das amostras da música, e um passo pode ser longo (512 ciclos com a CPU parada, contra
+ * 1.254 de uma amostra): o som anda até o instante do estouro antes de trocar de amostra. Trocá-la no começo do passo a adianta um tanto diferente a cada vez,
+ * e o tremor se ouve como chiado. */
+static int timers_step(GBA *g, int cycles) {
+  int heard = 0;
   static const int shift[4] = {0, 6, 8, 10};
   for (int t = 0; t < 4; t++) {
     uint32_t c = io16(g, 0x102 + 4 * t);
@@ -416,9 +420,12 @@ static void timers_step(GBA *g, int cycles) {
       uint32_t room = 0x10000 - tm->counter;
       if (ticks < room) { tm->counter += ticks; break; }
       ticks -= room;
+      int at = cycles - (int)((ticks << s) + (uint32_t)tm->acc);
+      if (t < 2 && at > heard) { apu_step(g, at - heard); heard = at; }
       timer_overflow(g, t);
     }
   }
+  return heard;
 }
 
 /* ---------------- relógio da máquina ---------------- */
@@ -444,8 +451,7 @@ static unsigned stall_mask(const GBA *g) {
 void gba_advance(GBA *g, int cycles) {
   g->cycles += (uint64_t)cycles;
   if (g->sio_nolink_end && g->cycles >= g->sio_nolink_end) sio_nolink_done(g);
-  timers_step(g, cycles);
-  apu_step(g, cycles);
+  apu_step(g, cycles - timers_step(g, cycles));
   g->ppu_cycle += cycles;
   for (;;) {
     if (g->ppu_cycle >= HDRAW_CYCLES && !(g->flags_hblank)) {

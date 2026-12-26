@@ -1,5 +1,7 @@
 """Mutações do motor gb (arquivo -> texto exato antes/depois; src/<arq> vale para systems/gb/src ou common/src). Rodar: common/scripts/mutation-check.py gb"""
 M = [
+ ('som-sem-fracao', 'src/apu.c', '(float)a->sample_acc / T_HZ);', '0);'),
+ ('som-desligar-sem-conferir', 'src/apu.c', '  a->dirty = true;\n  int r = (addr & 0xFF) - 0x10;', '  int r = (addr & 0xFF) - 0x10;'),
  ('save-trava', 'src/bus.c', 'if (flock(fd, LOCK_EX | LOCK_NB) != 0) {', 'if (0) {'),
  ('save-ocupado', 'src/bus.c', '      g->lock_busy = true;\n', ''),
  ('save-pendente', 'src/bus.c', 'save_write_failed(g, g->sav_path, e); return; }\n  g->sram_dirty = false;', 'save_write_failed(g, g->sav_path, e); }\n  g->sram_dirty = false;'),

@@ -5,6 +5,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include "testcompat.h"
+#include "tone.h"
 
 #include "game.h"
 #include "../src/gb.h"
@@ -86,6 +87,29 @@ static void load(int type, int banks, int ramcode) {
 int main(void) {
   snprintf(ROMF, sizeof ROMF, PN_TMP GAME_BIN "_engine_test_%d.gb", (int)getpid());
   snprintf(SAVF, sizeof SAVF, PN_TMP GAME_BIN "_engine_test_%d.sav", (int)getpid());
+
+  puts("== som sem chiado");
+  {
+    static GB q; /* só o som */
+    apu_reset(&q);
+    apu_write(&q, 0xFF24, 0x77); apu_write(&q, 0xFF25, 0x22);     /* volume 7/7, canal 2 dos dois lados */
+    apu_write(&q, 0xFF16, 0x80); apu_write(&q, 0xFF17, 0xF0);     /* quadrada de 50%, volume 15 sem envelope */
+    apu_write(&q, 0xFF18, 0xD6); apu_write(&q, 0xFF19, 0x86);     /* 1750 (439,8 Hz) e dispara */
+    for (int i = 0; i < 4; i++) { q.apu.nbuf = 0; while (q.apu.nbuf < 2048) apu_tick(&q); } /* o nível contínuo do começo some */
+    double amp, hiss = tone_residue(q.apu.buf + 400, 1800, 44100, 131072.0 / (2048 - 1750), &amp);
+    if (getenv("TOM")) printf("GB quadrada %.1f amp %.0f\n", hiss, amp);
+    CHECK(fabs(amp / (15 * 8 * 46200.0 / 480 * 0.6366 * 0.998) - 1) < 0.01, "a quadrada no volume 15 sai no nível de sempre");
+    CHECK(hiss < -50, "...e limpa: fora do tom e dos múltiplos dele não sobra chiado");
+    while (!q.apu.lev[0]) apu_tick(&q);
+    apu_write(&q, 0xFF26, 0x00);
+    apu_tick(&q);
+    CHECK(q.apu.lev[0] == 0, "desligar o som no trecho alto da onda vale já no ciclo seguinte");
+    q.apu.nbuf = 0; while (q.apu.nbuf < 2048) apu_tick(&q);
+    q.apu.nbuf = 0; while (q.apu.nbuf < 2048) apu_tick(&q);
+    q.apu.nbuf = 0; while (q.apu.nbuf < 2048) apu_tick(&q);
+    bool mute = true; for (int i = 0; i < 2 * 2048; i++) if (q.apu.buf[i]) mute = false;
+    CHECK(mute, "som desligado: silêncio completo");
+  }
 
   puts("== save");
   load(0x13, 128, 0x03);

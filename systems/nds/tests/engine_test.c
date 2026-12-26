@@ -7,6 +7,7 @@
 #include <string.h>
 #include <time.h>
 #include "testcompat.h"
+#include "tone.h"
 
 #include "../src/hires.h"
 #include "../src/hires_rast.h"
@@ -3388,6 +3389,14 @@ static void spu_tests(void) {
   nds_run_frame(&G);
   CHECK(G.spu.nbuf > 0 && peak(0, 0) == 0 && peak(1, 0) == 0, "sem canais tocando: silêncio, mas o mixer produz amostras");
   int silent = G.spu.nbuf;
+
+  spu_setup();
+  for (int i = 0; i < 16; i++) W7B(0x02000800 + i, (uint8_t)(int8_t)lrint(100 * sin(i * 6.283185307179586 / 16)));
+  spu_channel(0, 127 | (64u << 16) | (1u << 27) | (1u << 31), 0x02000800, 0xFC00, 0, 4);
+  while (G.spu.nbuf < 3300) nds_run_frame(&G);
+  { double hiss = tone_residue(G.spu.buf + 400, 3000, 44100, 67027964.0 / 4096 / 16, NULL);
+    if (getenv("TOM")) printf("DS tom %.1f\n", hiss);
+    CHECK(hiss < -55, "a passagem de 32,7 kHz para 44,1 kHz não acrescenta chiado"); }
   CHECK(silent > 530 && silent < 546, "192 linhas (817920 ciclos = 12,2 ms) produzem cerca de 538 amostras a 44100 Hz");
 
   spu_setup();
@@ -3929,7 +3938,9 @@ static void review_tests(void) {
     if (v > hi) hi = v;
     if (i && G.spu.buf[2 * (i - 1)] - v > worst_drop) worst_drop = G.spu.buf[2 * (i - 1)] - v;
   }
-  CHECK(hi == 32767 && worst_drop < 2000, "a saída é presa em 16 bits em vez de dar a volta (estalo) quando o sinal salta de -fundo para +fundo");
+  if (getenv("TOM")) printf("DS queda %d\n", worst_drop);
+  /* um salto do fundo ao topo balança um pouco ao chegar, porque sai sem o que passa de 15 kHz; dar a volta seria uma queda de 65.000 */
+  CHECK(hi == 32767 && worst_drop < 8000, "a saída é presa em 16 bits em vez de dar a volta (estalo) quando o sinal salta de -fundo para +fundo");
 }
 
 /* ---- temporização do barramento (DS-27, opção nds->bus_timing): cada número foi medido no melonDS, instrução por instrução, pelo diferencial de docs/analise-referencias-2026-10-18/cpu/ds ---- */

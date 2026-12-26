@@ -5,6 +5,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include "testcompat.h"
+#include "tone.h"
 
 #include "game.h"
 #include "gba.h"
@@ -1116,15 +1117,16 @@ int main(void) {
   apu_step(&g, 100000);
   CHECK(abs(g.apu.nbuf - 263) <= 1, "uma amostra a cada 380,4 ciclos (100000 ciclos = 263 amostras)");
   /* a mistura é em unidades de 9 bits, como o mGBA: o byte do FIFO entra x 4 (volume cheio) e cada unidade vale 48 no 16 bits */
-  CHECK(abs(g.apu.buf[0] - 12288) <= 1 && abs(g.apu.buf[1] - 12288) <= 1, "amostra digital a 100% de volume: 64 x 4 unidades x 48 = 12288");
+  /* o degrau sai espalhado por 64 amostras, centrado na 31ª, e daí o passa-alta come 0,4% por amostra: na 71ª sobram 85% */
+  const double left = pow(0.996, 40);
+  CHECK(abs(g.apu.buf[142] - (int)(12288 * left)) < 60 && g.apu.buf[142] == g.apu.buf[143], "amostra digital a 100% de volume: 64 x 4 unidades x 48 = 12288");
   reset();
   apu_reset(&g);
   apu_write8(&g, 0x84, 0x80);
   apu_write8(&g, 0x82, 0x0C); apu_write8(&g, 0x83, 0x33);        /* A e B a 100%, nos dois lados */
   g.apu.held[0] = g.apu.held[1] = 127;
-  g.apu.nbuf = 0; g.apu.prev_l = g.apu.prev_r = g.apu.hp_l = g.apu.hp_r = 0;
-  apu_step(&g, 1000);
-  CHECK(g.apu.buf[0] == 24528, "dois canais de PCM cheios somam 1016 unidades e saem presos nas 511 do 9 bits (x 48 = 24528)");
+  apu_step(&g, 40000);
+  CHECK(abs(g.apu.buf[142] - (int)(24528 * left)) < 120, "dois canais de PCM cheios somam 1016 unidades e saem presos nas 511 do 9 bits (x 48 = 24528)");
   reset();
   apu_reset(&g);
   apu_write8(&g, 0x84, 0x80);
@@ -1132,11 +1134,27 @@ int main(void) {
   apu_write8(&g, 0x82, 0x02);                                      /* PSG a 100% */
   apu_write8(&g, 0x68, 0x80); apu_write8(&g, 0x69, 0xF0);          /* quadrada de 50%, volume 15 sem envelope */
   apu_write8(&g, 0x6C, 0xD6); apu_write8(&g, 0x6D, 0x86);          /* 1750 (440 Hz) e dispara */
-  g.apu.nbuf = 0; g.apu.prev_l = g.apu.prev_r = g.apu.hp_l = g.apu.hp_r = 0;
+  apu_step(&g, 1000000);                                           /* o nível contínuo do começo some */
+  g.apu.nbuf = 0;
   apu_step(&g, 1000000);
-  int jump = 0; /* o degrau da quadrada (o filtro passa-alta só come 0,4% do nível anterior por amostra) */
-  for (int i = 2000; i < g.apu.nbuf; i++) { int d = abs(g.apu.buf[2 * i] - g.apu.buf[2 * i - 2]); if (d > jump) jump = d; }
-  CHECK(jump > 11400 && jump < 11650, "canal de onda no volume 15, mestre 7/7, PSG 100%: 15 x 8 x 8 >> 2 = 240 unidades x 48 = 11520 de degrau");
+  double amp, hiss = tone_residue(g.apu.buf, g.apu.nbuf, 44100, 131072.0 / (2048 - 1750), &amp); /* o tom de uma quadrada tem 2/pi do degrau dela */
+  CHECK(fabs(amp / (11520 * 0.6366 * 0.998) - 1) < 0.01, "canal de onda no volume 15, mestre 7/7, PSG 100%: 15 x 8 x 8 >> 2 = 240 unidades x 48 = 11520 de degrau");
+  if (getenv("TOM")) printf("GBA quadrada %.1f\n", hiss);
+  CHECK(hiss < -55, "a quadrada sai limpa: fora do tom e dos múltiplos dele não sobra chiado");
+  /* música: amostras de 8 bits a cada 1.254 ciclos pelo temporizador 0, com a CPU parada (passos longos) */
+  reset();
+  apu_reset(&g);
+  apu_write8(&g, 0x84, 0x80); apu_write8(&g, 0x82, 0x04); apu_write8(&g, 0x83, 0x03);
+  bus_write16(&g, 0x04000100, (uint16_t)(65536 - 1254)); bus_write16(&g, 0x04000102, 0x80);
+  g.apu.nbuf = 0;
+  for (int i = 0, k = 0, at = 0; g.apu.nbuf < 4000; i++) {
+    while (g.apu.fifo_cnt[0] <= 16) { uint32_t w = 0; for (int b = 0; b < 4; b++, at = (at + 1) & 15) w |= (uint32_t)(uint8_t)(int8_t)lrint(100 * sin(at * 6.283185307179586 / 16)) << (8 * b); apu_fifo_push(&g, 0, w); }
+    static const int halt[3] = {512, 496, 224};
+    gba_advance(&g, halt[k]); k = (k + 1) % 3;
+  }
+  hiss = tone_residue(g.apu.buf + 400, 3700, 44100, 16777216.0 / 1254 / 16, &amp);
+  if (getenv("TOM")) printf("GBA musica %.1f\n", hiss);
+  CHECK(hiss < -55, "a música sai limpa mesmo com a CPU parada: cada amostra troca no instante do estouro do temporizador, e não no começo do passo");
   apu_ram_reset(&g);
   CHECK(apu_read8(&g, 0x84) == 0 && apu_read8(&g, 0x80) == 0 && apu_read8(&g, 0x89) == 0x02 && apu_read8(&g, 0x88) == 0, "RegisterRamReset do som: registradores zerados, som desligado e SOUNDBIAS = 0x200");
   /* o FIFO pede mais dados ao DMA quando esvazia: é por aqui que a música do jogo chega */
@@ -1163,7 +1181,7 @@ int main(void) {
   apu_write8(&g, 0x84, 0x80);
   apu_write8(&g, 0x82, 0x04); apu_write8(&g, 0x83, 0x03);
   apu_write8(&g, 0x84, 0x00);
-  g.apu.nbuf = 0; g.apu.prev_l = g.apu.prev_r = g.apu.hp_l = g.apu.hp_r = 0;
+  g.apu.nbuf = 0;
   apu_step(&g, 100000);
   int all0 = 1; for (int i = 0; i < g.apu.nbuf * 2; i++) if (g.apu.buf[i]) all0 = 0;
   CHECK(all0 && g.apu.nbuf > 200, "som mestre desligado: silêncio");

@@ -1,3 +1,4 @@
+#include <math.h>
 #include <string.h>
 
 #include "gba.h"
@@ -50,6 +51,7 @@ static void trigger(APU *a, int i) {
 
 void apu_reset(GBA *g) {
   APU *a = &g->apu;
+  band_init(0.91); /* 20 kHz */
   memset(a, 0, sizeof *a);
   a->ch[3].lfsr = 0x7FFF;
   a->regs[0x89 - 0x60] = 0x02; /* SOUNDBIAS = 0x200; o som começa desligado (SOUNDCNT_X = 0) e o jogo o liga */
@@ -65,6 +67,7 @@ void apu_ram_reset(GBA *g) {
   a->held[0] = a->held[1] = 0;
   a->master_on = false;
   a->regs[0x89 - 0x60] = 0x02;
+  a->dirty = true;
 }
 
 uint8_t apu_read8(GBA *g, uint32_t off) {
@@ -92,6 +95,7 @@ void apu_fifo_push(GBA *g, int which, uint32_t word) {
 
 void apu_write8(GBA *g, uint32_t off, uint8_t v) {
   APU *a = &g->apu;
+  a->dirty = true;
   if (off >= 0xA0 && off < 0xA8) { fifo_push_byte(a, (off - 0xA0) >> 2, (int8_t)v); return; }
   if (off >= 0x90 && off < 0xA0) { int cpu_bank = !((R(a, 0x70) >> 6) & 1); a->wave[cpu_bank][off - 0x90] = v; return; }
   if (off >= 0xA8) return;
@@ -158,13 +162,15 @@ static int ch_out(const APU *a, int i) {
   }
 }
 
-/* Avança 4 ciclos do relógio do Game Boy (16 ciclos do GBA) dos canais de onda. */
-static void psg_tick4(APU *a) {
+/* Avança 4 ciclos do relógio do Game Boy (16 ciclos do GBA) dos canais de onda. true = a saída de algum pode ter mudado. */
+static bool psg_tick4(APU *a) {
+  bool moved = false;
   for (int i = 0; i < 4; i++) {
     Chan *c = &a->ch[i];
     if (!c->on) continue;
     c->timer -= 4;
     while (c->timer <= 0) {
+      moved = true;
       if (i == 3) {
         static const int div[8] = {8, 16, 32, 48, 64, 80, 96, 112};
         uint8_t nr43 = R(a, 0x7C);
@@ -186,6 +192,7 @@ static void psg_tick4(APU *a) {
   a->fs_timer += 4;
   if (a->fs_timer >= 8192) {
     a->fs_timer -= 8192;
+    moved = true;
     int s = a->fs_step;
     if (!(s & 1)) for (int i = 0; i < 4; i++) clock_len(&a->ch[i]);
     if (s == 2 || s == 6) {
@@ -198,6 +205,7 @@ static void psg_tick4(APU *a) {
     if (s == 7) { clock_env(&a->ch[0]); clock_env(&a->ch[1]); clock_env(&a->ch[3]); }
     a->fs_step = (s + 1) & 7;
   }
+  return moved;
 }
 
 void apu_timer_overflow(GBA *g, int timer) {
@@ -211,6 +219,7 @@ void apu_timer_overflow(GBA *g, int timer) {
       a->held[f] = a->fifo[f][a->fifo_rd[f]];
       a->fifo_rd[f] = (a->fifo_rd[f] + 1) & 31;
       a->fifo_cnt[f]--;
+      a->dirty = true;
     }
     if (a->fifo_cnt[f] <= 16) dma_sound(g, f); /* a fila está pela metade: pede mais 16 bytes por DMA */
   }
@@ -218,8 +227,8 @@ void apu_timer_overflow(GBA *g, int timer) {
 
 /* A mistura em unidades de 9 bits, como o aparelho: cada canal de onda vale 0 a 15 e entra multiplicado por 8, o volume do lado (1 a 8) e o do PSG
  * (1/4, 1/2 ou 1/1 do total, em deslocamentos de 4, 3 e 2); cada FIFO entra com 8 bits multiplicados por 4 (volume cheio) ou por 2. A soma sai
- * presa em 9 bits em volta do SOUNDBIAS, e cada unidade vale 48 no nosso 16 bits. */
-static void make_sample(APU *a) {
+ * presa em 9 bits em volta do SOUNDBIAS. */
+static void mix(const APU *a, int out[2]) {
   int l = 0, r = 0;
   if (a->master_on) {
     uint8_t cl = R(a, 0x80), ch = R(a, 0x81), hl = R(a, 0x82), hh = R(a, 0x83);
@@ -243,34 +252,49 @@ static void make_sample(APU *a) {
     l = (l + bias > 0x3FF ? 0x3FF : l + bias < 0 ? 0 : l + bias) - bias;
     r = (r + bias > 0x3FF ? 0x3FF : r + bias < 0 ? 0 : r + bias) - bias;
   }
-  /* filtro passa-alta que tira o nível contínuo, como o capacitor de saída do aparelho */
-  float fl = (float)l * 48.0f, fr = (float)r * 48.0f;
-  float ol = fl - a->prev_l + 0.996f * a->hp_l, orr = fr - a->prev_r + 0.996f * a->hp_r;
-  a->prev_l = fl; a->prev_r = fr; a->hp_l = ol; a->hp_r = orr;
-  if (a->nbuf >= 4096) return;
-  a->buf[a->nbuf * 2] = (int16_t)(ol > 32767 ? 32767 : ol < -32768 ? -32768 : ol);
-  a->buf[a->nbuf * 2 + 1] = (int16_t)(orr > 32767 ? 32767 : orr < -32768 ? -32768 : orr);
-  a->nbuf++;
+  out[0] = l; out[1] = r;
 }
 
-static void apu_slice(APU *a, int cycles) {
-  a->cyc16 += cycles;
-  while (a->cyc16 >= 16) {
-    a->cyc16 -= 16;
-    if (a->master_on) psg_tick4(a);
-  }
-  a->sample_acc += (int64_t)SAMPLE_RATE * cycles;
-  while (a->sample_acc >= CPU_HZ) {
-    a->sample_acc -= CPU_HZ;
-    make_sample(a);
+/* Confere a mistura e, se ela mudou, entrega o degrau ao filtro no instante de agora: sample_acc diz quanto já passou desde a última amostra. */
+static void mix_update(APU *a) {
+  int now[2];
+  a->dirty = false;
+  mix(a, now);
+  for (int c = 0; c < 2; c++) {
+    if (now[c] == a->lev[c]) continue;
+    band_add(&a->band, c, (float)(now[c] - a->lev[c]) * 48.0f, (float)a->sample_acc / CPU_HZ); /* cada unidade vale 48 no nosso 16 bits */
+    a->lev[c] = now[c];
   }
 }
 
-/* Em fatias curtas, para os canais e as amostras andarem juntos mesmo em passos longos (DMA, CPU parada). */
+static void make_sample(APU *a) {
+  int16_t *o = a->nbuf < 4096 ? &a->buf[a->nbuf++ * 2] : NULL;
+  float d[2];
+  band_take(&a->band, d);
+  for (int c = 0; c < 2; c++) { /* a soma dos degraus, com um passa-alta que tira o nível contínuo, como o capacitor de saída do aparelho */
+    float v = d[c] + 0.996f * a->hp[c];
+    if (fabsf(v) < 1e-6f) v = 0; /* no silêncio a conta não fica presa em números minúsculos, que são lentos */
+    a->hp[c] = v;
+    if (o) o[c] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+  }
+}
+
+/* Em passos de até 16 ciclos, o dos canais de onda: a mistura e as amostras andam juntas mesmo em passos longos (DMA, CPU parada). */
 void apu_step(GBA *g, int cycles) {
+  APU *a = &g->apu;
+  if (a->dirty) mix_update(a);
   while (cycles > 0) {
-    int c = cycles > 64 ? 64 : cycles;
-    apu_slice(&g->apu, c);
+    int c = 16 - a->cyc16;
+    if (c > cycles) c = cycles;
     cycles -= c;
+    a->sample_acc += (int64_t)SAMPLE_RATE * c;
+    if (a->sample_acc >= CPU_HZ) {
+      a->sample_acc -= CPU_HZ;
+      make_sample(a);
+    }
+    a->cyc16 += c;
+    if (a->cyc16 < 16) break;
+    a->cyc16 = 0;
+    if (a->master_on && psg_tick4(a)) mix_update(a);
   }
 }

@@ -129,6 +129,7 @@ Acrescentar um aparelho de uma tela, em tese, é escrever o motor, um `machine.h
 | `link.c/.h` | conexão entre duas janelas por socket Unix (ver [conexao-entre-janelas.md](conexao-entre-janelas.md)); só Game Boy, Color e GBA. O **DS** tem o seu: `systems/nds/src/dslink.c/.h` (mensagens com carga, identificador próprio), `wifi_ar.c` (o "ar" do Wi-Fi sobre ele), `wifi.c` e `wifi_mac.c` (o chip), em teste (seção "Nintendo DS" do mesmo documento). O **3DS** também: `systems/3ds/src/air.c` (o ar entre até 4 janelas: sem fio local, infravermelho e StreetPass), `uds.c` (o sem fio local do console) e o servidor do próprio computador que faz o papel da internet (`http.c`, `nex.c`, `nexgame.c`, `gts.c`, `video.c`); nada sai para a rede (seção "Nintendo 3DS") |
 | `reslimit.h` | o limitador da alta resolução do DS e do 3DS: quando descer e quando tentar subir de novo, pela espera e pela sobra do quadro |
 | `resample.c/.h` | reamostragem do áudio para velocidades diferentes de 1x (tom alterado) e esticamento no tempo WSOLA (tom mantido) |
+| `bandlimit.c/.h` | põe o som dos canais (GB, GBC, GBA) e a mistura do DS em 44,1 kHz sem chiado: cada mudança entra filtrada, na fração de amostra em que aconteceu |
 | `font.h` | fonte 8x16 de 1 bit, Latin-1, gerada por `gen-font.py` |
 
 Do código comum o motor só usa o relógio (`clock.c`) e a conexão (`link.c`); o resto chama o motor pela camada da máquina. O `settings.c` é
@@ -163,7 +164,7 @@ recarrega a máquina. Nos cinco aparelhos o desenho passa por `layout.c` e `view
 ## Dependências entre pastas (resumo das regras)
 
 - Os arquivos do motor (tudo em `systems/*/src`, menos `machine*.h` e, no DS e no 3DS, `main.c`, que é do frontend) nunca incluem
-  `menu.h`, `settings.h`, `frontend.h`, `layout.h`, `view.h`, `pace.h` nem `resample.h`; só `link.h` e `clock.h`.
+  `menu.h`, `settings.h`, `frontend.h`, `layout.h`, `view.h`, `pace.h` nem `resample.h`; só `link.h`, `clock.h` e `bandlimit.h`.
 - `common/src` nunca inclui um motor diretamente; inclui `machine.h` e `machine_hooks.h` do sistema escolhido pelo `-I`.
 - Um jogo nunca contém código.
 - Os testes do motor (`engine_test`, ROMs de terceiros) compilam só o motor (sem SDL); os testes de controles (`input_test`) compilam

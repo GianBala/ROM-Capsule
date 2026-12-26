@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "clock.h"
+#include "bandlimit.h"
 #include "link.h"
 
 enum { SCREEN_W = 240, SCREEN_H = 160, LINE_CYCLES = 1232, HDRAW_CYCLES = 1008, FRAME_CYCLES = 280896, CPU_HZ = 16777216 };
@@ -47,7 +48,10 @@ typedef struct {
   int8_t fifo[2][32];
   int fifo_rd[2], fifo_cnt[2];
   int8_t held[2];                 /* última amostra retirada de cada FIFO */
-  float prev_l, prev_r, hp_l, hp_r;
+  bool dirty;                     /* a mistura pode ter mudado desde a última conferida */
+  int lev[2];                     /* a mistura em vigor (esquerda, direita), em unidades de 9 bits */
+  Band band;                      /* os degraus dela a caminho da saída */
+  float hp[2];                    /* a saída anterior do passa-alta */
   int16_t buf[2 * 4096];          /* amostras estéreo produzidas desde a última retirada */
   int nbuf;
 } APU;

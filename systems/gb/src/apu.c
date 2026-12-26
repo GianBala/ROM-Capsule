@@ -1,3 +1,4 @@
+#include <math.h>
 #include <string.h>
 
 #include "gb.h"
@@ -91,6 +92,7 @@ void apu_div_event(GB *g) {
   APU *a = &g->apu;
   if (!a->power) return;
   if (a->skip) { a->skip = false; return; }
+  a->dirty = true;
   int s = a->frame = (a->frame + 1) & 7;
   if (!(s & 1)) {
     if (s == 2 || s == 6) {
@@ -127,6 +129,7 @@ static bool wave_pos(const APU *a, int *pos) {
 
 void apu_reset(GB *g) {
   APU *a = &g->apu;
+  band_init(0.91); /* 20 kHz */
   memset(a, 0, sizeof *a);
 #if APU_CGB
   for (int i = 0; i < 16; i++) a->regs[0x20 + i] = i & 1 ? 0xFF : 0x00;
@@ -204,6 +207,7 @@ static void power_off(APU *a) {
 
 void apu_write(GB *g, uint16_t addr, uint8_t v) {
   APU *a = &g->apu;
+  a->dirty = true;
   int r = (addr & 0xFF) - 0x10;
   if (r >= 0x20) { /* RAM da onda */
     if (a->ch[2].on) {
@@ -309,7 +313,9 @@ void apu_write(GB *g, uint16_t addr, uint8_t v) {
 
 /* ---- passo de 4 ciclos e amostras ---- */
 
-static void advance(APU *a, int n) {
+/* true = a saída de algum canal pode ter mudado */
+static bool advance(APU *a, int n) {
+  bool moved = false;
   for (int i = 0; i < 4; i++) {
     Chan *c = &a->ch[i];
     if (i == 2) {
@@ -317,6 +323,7 @@ static void advance(APU *a, int n) {
       int left = n;
       while (c->timer <= left) {
         left -= c->timer;
+        moved = true;
         c->pos = (c->pos + 1) & 31;
         uint8_t b = a->regs[0x20 + (c->pos >> 1)];
         c->sample = (c->pos & 1) ? b & 0xF : b >> 4;
@@ -331,6 +338,7 @@ static void advance(APU *a, int n) {
     if (!c->on) continue;
     c->timer -= n;
     while (c->timer <= 0) {
+      moved = true;
       if (i == 3) {
         static const int div[8] = {8, 16, 32, 48, 64, 80, 96, 112};
         uint8_t nr43 = a->regs[NR43];
@@ -347,34 +355,47 @@ static void advance(APU *a, int n) {
       }
     }
   }
+  return moved;
+}
+
+/* A mistura: a soma dos canais de cada lado (0 a 15 cada um) vezes o volume dele (1 a 8). */
+static void mix_update(APU *a) {
+  int now[2] = {0, 0};
+  a->dirty = false;
+  if (a->power) {
+    uint8_t nr50 = a->regs[NR50], nr51 = a->regs[NR51];
+    for (int i = 0; i < 4; i++) {
+      int s = ch_out(a, i);
+      if (nr51 & (0x10 << i)) now[0] += s;
+      if (nr51 & (1 << i)) now[1] += s;
+    }
+    now[0] *= ((nr50 >> 4) & 7) + 1;
+    now[1] *= (nr50 & 7) + 1;
+  }
+  for (int c = 0; c < 2; c++) {
+    if (now[c] == a->lev[c]) continue;
+    /* ganho escolhido para o nível do mGBA na mesma cena (RMS 0,31 -> 1,0 e pico de 28.951 de 32.767 no título do Red) */
+    band_add(&a->band, c, (float)(now[c] - a->lev[c]) * (46200.0f / 480), (float)a->sample_acc / T_HZ);
+    a->lev[c] = now[c];
+  }
 }
 
 void apu_tick(GB *g) {
   APU *a = &g->apu;
-  if (a->power) advance(a, 4);
-
+  if (a->dirty) mix_update(a);
+  bool moved = a->power && advance(a, 4);
   a->sample_acc += SAMPLE_RATE * 4;
-  if (a->sample_acc < T_HZ) return;
-  a->sample_acc -= T_HZ;
-  if (a->nbuf >= 2048) return;
-
-  float l = 0, r = 0;
-  if (a->power) {
-    uint8_t nr50 = a->regs[NR50], nr51 = a->regs[NR51];
-    for (int i = 0; i < 4; i++) {
-      float s = ch_out(a, i) / 15.0f;
-      if (nr51 & (0x10 << i)) l += s;
-      if (nr51 & (1 << i)) r += s;
+  if (a->sample_acc >= T_HZ) {
+    a->sample_acc -= T_HZ;
+    int16_t *o = a->nbuf < 2048 ? &a->buf[a->nbuf++ * 2] : NULL;
+    float d[2];
+    band_take(&a->band, d);
+    for (int c = 0; c < 2; c++) { /* a soma dos degraus, com um passa-alta que tira o nível contínuo, como o capacitor de saída do aparelho */
+      float v = d[c] + 0.996f * a->hp[c];
+      if (fabsf(v) < 1e-6f) v = 0; /* no silêncio a conta não fica presa em números minúsculos, que são lentos */
+      a->hp[c] = v;
+      if (o) o[c] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); /* satura em vez de estourar */
     }
-    l *= (((nr50 >> 4) & 7) + 1) / 8.0f / 4.0f;
-    r *= ((nr50 & 7) + 1) / 8.0f / 4.0f;
   }
-  /* filtro passa-alta que tira o nível contínuo, como o capacitor de saída do aparelho */
-  float ol = l - a->prev_l + 0.996f * a->hp_l, or_ = r - a->prev_r + 0.996f * a->hp_r;
-  a->prev_l = l; a->prev_r = r; a->hp_l = ol; a->hp_r = or_;
-  /* ganho escolhido para o nível do mGBA na mesma cena (RMS 0,31 -> 1,0 e pico de 28.951 de 32.767 no título do Red); satura em vez de estourar */
-  float xl = ol * 46200.0f, xr = or_ * 46200.0f;
-  a->buf[a->nbuf * 2] = (int16_t)(xl > 32767 ? 32767 : xl < -32768 ? -32768 : xl);
-  a->buf[a->nbuf * 2 + 1] = (int16_t)(xr > 32767 ? 32767 : xr < -32768 ? -32768 : xr);
-  a->nbuf++;
+  if (moved) mix_update(a);
 }

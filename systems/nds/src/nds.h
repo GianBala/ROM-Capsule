@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "bandlimit.h"
 #include "clock.h"
 #include "wifi_mac.h"
 #include "dslink.h"
@@ -105,7 +106,7 @@ typedef struct {
   SpuCap cap[2];
   int64_t acc;                    /* ciclos até a próxima amostra de 32,7 kHz */
   double rs_phase;                /* reamostragem para 44100 Hz */
-  int32_t prev_l, prev_r, cur_l, cur_r;
+  Band band;                      /* as amostras da mistura a caminho da saída */
   float hp_l, hp_r;
   int16_t buf[2 * 4096];          /* amostras estéreo (44100 Hz) produzidas desde a última retirada */
   int nbuf;

@@ -1106,14 +1106,14 @@ static void hid_tick(N3DS *n) {
   memcpy(e, &cur, 4); memcpy(e + 4, &add, 4); memcpy(e + 8, &rem, 4);
   memcpy(e + 12, &n->circle_x, 2); memcpy(e + 14, &n->circle_y, 2);
   uint64_t now = n->now;
-  memcpy(m + 8, m, 8); memcpy(m, &now, 8);
+  if (!idx) { memcpy(m + 8, m, 8); memcpy(m, &now, 8); }
   memcpy(m + 0x10, &idx, 4);
   uint32_t tidx = (le32p(m + 0xB8) + 1) & 7;
   uint8_t *t = m + 0xC8 + 8 * tidx;
   uint16_t tx = (uint16_t)n->touch_x, ty = (uint16_t)n->touch_y;
   uint32_t valid = n->touch_down && !off ? 1 : 0;
   memcpy(t, &tx, 2); memcpy(t + 2, &ty, 2); memcpy(t + 4, &valid, 4);
-  memcpy(m + 0xA8 + 8, m + 0xA8, 8); memcpy(m + 0xA8, &now, 8);
+  if (!tidx) { memcpy(m + 0xA8 + 8, m + 0xA8, 8); memcpy(m + 0xA8, &now, 8); }
   memcpy(m + 0xB8, &tidx, 4);
   if (n->hid_ev[0]) kobj_signal(n, n->hid_ev[0]);
   if (n->hid_ev[1]) kobj_signal(n, n->hid_ev[1]);

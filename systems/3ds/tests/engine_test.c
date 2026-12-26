@@ -1606,12 +1606,12 @@ static void test_services(void) {
   /* ---- chamadas sem implementação: ficam anotadas com a contagem (serviço, comando); o que o motor implementa não entra */
   {
     n->nmiss = 0;
-    KObj *st = conn(n, "ac:u"), *sv = conn(n, "srv:"), *fr = conn(n, "frd:u");
+    KObj *st = conn(n, "news:u"), *sv = conn(n, "srv:"), *fr = conn(n, "frd:u");
     uint32_t c1[64] = {0};
     c1[0] = 0x01230000; req(n, st, c1);
     c1[0] = 0x01230000; req(n, st, c1);
     c1[0] = 0x00450000; req(n, st, c1);
-    CHECK(n->nmiss == 2 && !strcmp(n->miss[0].svc, "ac:u") && n->miss[0].cmd == 0x0123 && n->miss[0].count == 2 && n->miss[1].cmd == 0x0045 && n->miss[1].count == 1, "serviços: o comando de um serviço de mentira é anotado com a contagem");
+    CHECK(n->nmiss == 2 && !strcmp(n->miss[0].svc, "news:u") && n->miss[0].cmd == 0x0123 && n->miss[0].count == 2 && n->miss[1].cmd == 0x0045 && n->miss[1].count == 1, "serviços: o comando de um serviço de mentira é anotado com a contagem");
     uint32_t c2[64] = {0};
     c2[0] = 0x00050100; memcpy(&c2[1], "nope:u", 6); c2[3] = 6;
     req(n, sv, c2);
@@ -1747,7 +1747,7 @@ static void test_services(void) {
     FILE *rep = fopen("build/3ds/miss_relatorio.txt", "w+");
     char buf[400] = "";
     if (rep) { n->nmiss = 2; svc_miss_report(n, rep); fseek(rep, 0, SEEK_SET); size_t k = fread(buf, 1, sizeof buf - 1, rep); buf[k] = 0; fclose(rep); }
-    CHECK(strstr(buf, "ac:u") && strstr(buf, "cmd 0123: 2 vezes") && strstr(buf, "cmd 0045: 1 vezes"), "serviços: o relatório lista serviço, comando e contagem (%s)", buf);
+    CHECK(strstr(buf, "news:u") && strstr(buf, "cmd 0123: 2 vezes") && strstr(buf, "cmd 0045: 1 vezes"), "serviços: o relatório lista serviço, comando e contagem (%s)", buf);
     n->nmiss = 0;
   }
 
@@ -4231,6 +4231,15 @@ static void test_services(void) {
   CHECK(n->hid_ev[0]->signaled && n->hid_ev[1]->signaled && n->hid_shm[0x10] == ((before + 1) & 7), "hid: o quadro dispara os eventos de pad e avança o índice");
   for (int k = 0; k < 8; k++) services_vblank(n);
   CHECK(n->hid_shm[0x10] == ((before + 9) & 7), "hid: o índice dá a volta nas 8 entradas");
+  /* a marca de tempo das filas só muda quando o índice volta a 0: é por ela que o leitor do jogo conta as amostras novas. Renovada todo quadro, um toque valia por dois nos teclados da geração 7 */
+  int renewed[2] = {0, 0}, early = 0;
+  for (int i = 0; i < 16; i++) {
+    uint8_t mark[2][8]; const uint32_t at[2] = {0, 0xA8};
+    for (int k = 0; k < 2; k++) memcpy(mark[k], n->hid_shm + at[k], 8);
+    n->now += 1000; services_vblank(n);
+    for (int k = 0; k < 2; k++) if (memcmp(mark[k], n->hid_shm + at[k], 8)) { renewed[k]++; early += n->hid_shm[at[k] + 0x10] != 0 || memcmp(mark[k], n->hid_shm + at[k] + 8, 8); }
+  }
+  CHECK(renewed[0] == 2 && renewed[1] == 2 && !early, "hid: a marca de tempo das filas de botões e de toque só muda na volta do índice, e a anterior fica guardada");
 
   /* ---- hid: botões, círculo analógico e toque aparecem nas entradas do pad e do toque */
   n3ds_set_input(n, KEY_A | KEY_START | KEY_Y | KEY_CPAD_LEFT, 100, -100, true, 10, 20);

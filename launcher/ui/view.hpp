@@ -120,7 +120,7 @@ class View {
   void sec_connect(Game &g);             // jogo de DS de geração 4: o cartucho de GBA (Pal Park) e o Poké Transfer
   void sec_group(Game &g);               // jogo de DS: o grupo de 2 a 4 janelas
   void sec_config(Game &g);              // jogo pronto: onde guardar, atalhos e a build (recriar, remover)
-  int GameField(const char *id, const std::string &cur, const std::vector<std::pair<std::string, std::string>> &opts, float w);  // a lista de jogos (chave, rótulo) que abre num menu; devolve o índice escolhido ou -1
+  int GameField(const char *id, const std::string &cur, const std::vector<std::pair<std::string, std::string>> &opts, float w, bool icons = true);  // a lista de jogos (chave, rótulo) que abre num menu; devolve o índice escolhido ou -1
   void game_icon(ImDrawList *dl, const std::string &key, ImVec2 a, float sz);
   void draw_footer(float w, float h);
   void draw_modals();

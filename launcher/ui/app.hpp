@@ -111,6 +111,9 @@ struct Game {
   std::string exe_path, game_dir, data_dir, saves_dir, rom_dir;  // game_dir: a pasta do jogo (o executável e o atalho); data_dir: onde fica o settings.cfg; saves_dir: os saves por perfil
 
   // DS de geração 4: o jogo de GBA do slot 2 (a chave do catálogo, "Emerald"; vazio = sem cartucho). Vale para o Pal Park
+  std::string window;                        // o tamanho em que a janela abre: um dos nomes de --janela (window_modes); vazio = nunca escolhido, o jogo decide
+  std::string window_known;                  // o executável já conferido por knows_window, com a data da build
+  bool window_ok = false;                    // e a resposta
   std::string slot2;
   int slot2_profile = 0;  // o perfil do jogo de GBA que vai de cartucho (1 a 4); 0 = o perfil escolhido no próprio jogo de GBA (o padrão)
 
@@ -172,6 +175,9 @@ class App {
   bool group_profile_taken(const Game &g, int slot, const std::string &key, int profile) const;  // (jogo, perfil) já é o da janela principal ou o de outra janela extra
   void set_group_game(int gi, int slot, const std::string &key); // "" = Nenhum; escolhe o perfil livre mais perto do escolhido nesse jogo (e que não esteja aberto agora)
   void set_group_profile(int gi, int slot, int profile);         // troca o perfil da janela extra; recusa um (jogo, perfil) que já está no grupo
+  static std::vector<std::pair<std::string, std::string>> window_modes();  // o nome de --janela e o texto da lista, na língua da interface
+  void set_window(int gi, const std::string &mode);
+  bool knows_window(Game &g);                                    // a build deste jogo tem a opção (as de antes a recusariam)
   int group_count(const Game &g) const;                          // quantas janelas abre: esta mais as extras com build pronta
   bool group_conflict(const Game &g) const;                      // duas janelas abririam o mesmo perfil do mesmo jogo
   std::string group_note(const Game &g, int *kind) const;        // o que dizer do grupo escolhido (quantas janelas, o aviso de CPU, o conflito); kind como em status_chip

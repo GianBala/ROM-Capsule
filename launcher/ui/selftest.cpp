@@ -1344,6 +1344,36 @@ void run_interaction(const std::string &root) {
     CHECK(!view.section_open(red, View::SecConfig) && tracked("sec:config", nullptr) && !tracked("Caminho padrão", nullptr), "pronto: a configuração do jogo começa fechada");
     CHECK(tracked("Trocar ROM…", nullptr) && tracked("Explorar arquivos", nullptr), "a ROM e os saves ficam à vista");
     ui.click_on("sec:config");
+    // o tamanho em que a janela abre: escolhido na lista, vai para o launcher.ini e para o jogo; sem escolha nenhuma, nada muda no que o jogo recebe
+    {
+      std::vector<std::string> a;
+      std::string e;
+      auto pos = [&](const char *v) { return std::find(a.begin(), a.end(), v); };
+      CHECK(app.play_args(red, 1, false, a, e) && a == std::vector<std::string>({"--perfil", "1"}) && g.window.empty(), "nunca escolhido: o jogo abre como sempre (%zu)", a.size());
+      auto modos = App::window_modes();
+      CHECK(modos.size() == 7 && modos[0].first == "padrao" && modos[1].first == "ultimo");
+      for (const auto &m : modos) {
+        ui.click_on("janela");
+        ui.click_on("janela:" + m.first);
+        CHECK(g.window == m.first && app.play_args(red, 2, false, a, e) && pos("--janela") != a.end() && *(pos("--janela") + 1) == m.first, "escolher %s na lista: [%s]", m.first.c_str(), g.window.c_str());
+        CHECK(std::string(pkn_state_get(app.state, g.g->key, "janela", "")) == m.first, "a escolha é gravada");
+      }
+      CHECK(app.play_args(red, 1, false, a, e, true) && pos("--janela") == a.end(), "no grupo quem decide é a grade");
+      // uma build de antes da opção fecharia com erro ao recebê-la: o launcher não a passa, e avisa
+      std::string real_exe = g.built_exe, falso = J(root, "falso.exe");
+      write_all(falso, "nada aqui", 9);
+      g.built_exe = falso;
+      app.no_spawn = false;
+      CHECK(!app.knows_window(g) && app.play_args(red, 1, false, a, e) && pos("--janela") == a.end(), "build antiga: sem a opção");
+      std::string novo = J(root, "novo.exe");
+      write_all(novo, "xx--janelaxx", 12);
+      g.built_exe = novo;
+      CHECK(app.knows_window(g) && app.play_args(red, 1, false, a, e) && pos("--janela") != a.end(), "build nova: com a opção");
+      app.no_spawn = true;
+      g.built_exe = real_exe;
+      app.set_window(red, "");
+      ui.run(2);
+    }
     CHECK(view.section_open(red, View::SecConfig) && tracked("Caminho padrão", nullptr) && tracked("Recriar build", nullptr) && tracked("Remover…", nullptr), "o clique no título abre a configuração (onde guardar, atalhos, recriar e remover)");
 
     // a caixa "Caminho padrão" e o campo da pasta: desmarcar habilita o campo; digitar muda a pasta

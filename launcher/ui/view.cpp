@@ -860,8 +860,8 @@ void View::game_icon(ImDrawList *dl, const std::string &key, ImVec2 a, float sz)
   else dl->AddRectFilled(a, b, t.line, sz * 0.22f);
 }
 
-// um campo que mostra o jogo escolhido (com o ícone) e abre, ao clicar, a lista de opções num menu; opts[0] costuma ser "Nenhum" (chave vazia)
-int View::GameField(const char *id, const std::string &cur, const std::vector<std::pair<std::string, std::string>> &opts, float w) {
+// um campo que mostra o jogo escolhido (com o ícone) e abre, ao clicar, a lista de opções num menu; opts[0] costuma ser "Nenhum" (chave vazia). Sem icons, as opções não são jogos: só o texto
+int View::GameField(const char *id, const std::string &cur, const std::vector<std::pair<std::string, std::string>> &opts, float w, bool icons) {
   const Theme &t = theme();
   ImDrawList *dl = ImGui::GetWindowDrawList();
   float h = S(38);
@@ -879,7 +879,7 @@ int View::GameField(const char *id, const std::string &cur, const std::vector<st
   dl->AddRectFilled(a, b, with_alpha(hov ? t.inset : t.panel, al), S(8));
   dl->AddRect(a, b, with_alpha(t.line_strong, al), S(8), 0, S(1));
   float x = a.x + S(10), cy = (a.y + b.y) * 0.5f;
-  if (!cur.empty()) {
+  if (icons && !cur.empty()) {
     game_icon(dl, cur, ImVec2(x, cy - S(12)), S(24));
     x += S(24) + S(9);
   } else x += S(2);
@@ -917,7 +917,7 @@ int View::GameField(const char *id, const std::string &cur, const std::vector<st
       ImVec2 ra = ImGui::GetItemRectMin(), rb = ImGui::GetItemRectMax();
       if (oh || is || of) pd->AddRectFilled(ra, rb, is ? mix(t.panel, t.accent, 0.07f) : t.inset, S(7));
       float ox = ra.x + S(8), oy = (ra.y + rb.y) * 0.5f;
-      if (!opts[i].first.empty()) {
+      if (icons && !opts[i].first.empty()) {
         game_icon(pd, opts[i].first, ImVec2(ox, oy - S(13)), S(26));
         ox += S(26) + S(10);
       } else ox += S(2);
@@ -1174,6 +1174,13 @@ void View::sec_config(Game &g) {
   if (scroll_to_sec == SecConfig) { ImGui::SetScrollY(std::max(0.0f, y0 - S(12))); scroll_to_sec = -1; }
   if (!open) return;
   Gap(8);
+  Para(T("Tamanho da janela ao abrir", "Window size when opening"), 14, t.fg, g_bold);
+  Gap(6);
+  auto modes = App::window_modes();
+  int wm = GameField("janela", g.window.empty() ? modes[0].first : g.window, modes, std::min(ImGui::GetContentRegionAvail().x, S(300)), false);
+  if (wm >= 0) app.set_window(gi, modes[(size_t)wm].first);
+  if (!g.window.empty() && !app.knows_window(g)) { Gap(6); Hint(T("Vale depois de atualizar a build deste jogo.", "Takes effect after you update this game's build."), t.warn); }
+  Gap(14);
   sec_path(g, false);
   Gap(4);
   sec_shortcuts(g, false);

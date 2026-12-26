@@ -323,6 +323,7 @@ void App::load_state() {
     int pf = atoi(sget(state, sec, "ultimo_perfil").c_str());
     g.profile = pf >= 1 && pf <= 4 ? pf : 1;
     g.slot2 = sget(state, sec, "cartucho_gba");
+    { std::string jm = sget(state, sec, "janela"); for (const auto &m : window_modes()) if (m.first == jm) g.window = jm; }
     { int sp = atoi(sget(state, sec, "cartucho_gba_perfil").c_str()); g.slot2_profile = sp >= 1 && sp <= 4 ? sp : 0; }
     for (int k = 0; k < 3; k++) {
       std::string nome = std::string("grupo_") + std::to_string(k + 1);
@@ -408,6 +409,7 @@ void App::save_game(const Game &g) {
   sset(state, sec, "construido_em", g.built ? std::to_string((long long)g.built_at) : "");
   sset(state, sec, "ultimo_perfil", std::to_string(g.profile));
   sset(state, sec, "cartucho_gba", g.slot2);
+  sset(state, sec, "janela", g.window);
   sset(state, sec, "cartucho_gba_perfil", g.slot2.empty() || !g.slot2_profile ? std::string() : std::to_string(g.slot2_profile));
   for (int k = 0; k < 3; k++) {
     std::string nome = std::string("grupo_") + std::to_string(k + 1);
@@ -953,12 +955,35 @@ bool App::exe_knows(const std::string &path, const char *needle) {
   return found;
 }
 
+std::vector<std::pair<std::string, std::string>> App::window_modes() {
+  return {{"padrao", T("Padrão do jogo", "Game default")},
+          {"ultimo", T("Último tamanho usado", "Last size used")},
+          {"pequena", T("Pequena (metade da tela)", "Small (half the screen)")},
+          {"media", T("Média (70% da tela)", "Medium (70% of the screen)")},
+          {"grande", T("Grande (90% da tela)", "Large (90% of the screen)")},
+          {"maximizada", T("Maximizada", "Maximized")},
+          {"cheia", T("Tela cheia (F11 sai)", "Full screen (F11 exits)")}};
+}
+
+void App::set_window(int gi, const std::string &mode) {
+  games[(size_t)gi].window = mode;
+  save_state();
+}
+
+bool App::knows_window(Game &g) {
+  if (!g.built) return true;
+  std::string id = g.built_exe + "|" + g.built_motor + "|" + std::to_string((long long)g.built_at);
+  if (id != g.window_known) { g.window_known = id; g.window_ok = exe_knows(g.built_exe, "--janela"); }  // lê o executável: uma vez por build
+  return g.window_ok;
+}
+
 bool App::play_args(int gi, int profile, bool receive, std::vector<std::string> &args, std::string &err, bool link, std::string *note) {
   Game &g = games[(size_t)gi];
   if (note) note->clear();
   args = {"--perfil", std::to_string(profile)};
   if (link && !receive) args.push_back("--link");  // jogar em grupo: o sem fio local ligado
   if (link && !receive && group_n >= 2 && group_pos >= 0 && (no_spawn || exe_knows(g.built_exe, "--grupo"))) { args.push_back("--grupo"); args.push_back(std::to_string(group_pos + 1) + "/" + std::to_string(group_n)); }  // o lugar desta janela na grade da tela (build antiga não tem a opção e fecharia com erro: abre sem grade)
+  if (!link && !g.window.empty() && (no_spawn || knows_window(g))) { args.push_back("--janela"); args.push_back(g.window); }  // no grupo, quem decide é a grade
   if (receive) {
     if (!supports_gba_slot(g)) { err = T("Só os jogos de geração 4 do DS recebem o Poké Transfer.", "Only generation 4 DS games can receive Poké Transfer."); return false; }
     args.push_back("--link");              // a conexão ligada: o distribuidor (geração 5) a procura

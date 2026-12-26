@@ -39,7 +39,7 @@ int pkn_save_has_dex(const PknSave *s);                                      /* 
 int pkn_save_has_national(const PknSave *s);                                 /* gerações 3 a 5: já tem a Pokédex Nacional */
 void pkn_save_trainer(const PknSave *s, char *out, size_t n);                /* o nome do treinador em UTF-8 */
 
-/* Mochila do DS e da geração 6: 1 se cabe mais um; com `add`, guarda. O item 0 sempre cabe. */
+/* Mochila da geração 2, do DS e da geração 6: 1 se cabe mais um; com `add`, guarda. O item 0 sempre cabe. Na geração 2 a mochila é pequena: cheia, o item vai para o PC do jogador. */
 int pkn_save_bag_add(PknSave *s, const PknTables *t, int item, int add);
 
 /* Refaz as somas (e a assinatura, na geração 7) e, na geração 5, iguala as duas cópias do save. 0 ok, -1 sem a chave da ROM. */

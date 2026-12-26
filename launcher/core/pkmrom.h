@@ -45,8 +45,8 @@ enum { PKN_POCKET_ITEMS = 0, PKN_POCKET_MEDICINE = 1, PKN_POCKET_TM = 2, PKN_POC
 typedef struct {
   PknGroup group;
   uint8_t *personal; int nper, per_size;             /* dados por espécie e forma */
-  uint8_t *pocket; int nitems;                       /* DS e geração 6: o bolso da mochila de cada item (PKN_POCKET_*) */
-  uint8_t *pp; int nmoves;                           /* PP de cada golpe (gerações 4 a 7) */
+  uint8_t *pocket; int nitems;                       /* geração 2, DS e geração 6: o bolso da mochila de cada item (PKN_POCKET_*; na 2, 1 comum, 2 importante, 3 bola e 4 TM) */
+  uint8_t *pp; int nmoves;                           /* PP de cada golpe (gerações 3 a 7) */
   uint8_t *move_type; int nmove_type;                /* o tipo de cada golpe (PKN_TYPE_*), em todas as gerações */
   uint16_t (*item_icon)[2];                          /* geração 4: o arquivo da imagem e o da paleta de cada item (nitems linhas) */
   uint16_t (*names[PKN_LANGS])[PKN_NAME_MAX + 1];    /* 3DS: nome da espécie por idioma, em UTF-16 terminado em 0 */
@@ -54,8 +54,8 @@ typedef struct {
   uint16_t form_first[1024]; uint8_t form_count[1024]; /* 3DS: a posição de cada forma nas listas da Pokédex (count 0 = espécie sem formas) */
   uint8_t sign_pub[0x7E], sign_n[96], sign_d[96];    /* geração 7: a chave que o jogo usa para assinar o save, big-endian */
   int has_sign;
-  int version;                        /* gerações 1 e 2: o número do jogo de origem na geração 7 */
-  int lang;                                          /* o idioma da ROM, com o número gravado nos Pokémon (gerações 3 e 4) */
+  int version;                        /* gerações 1 e 2: o número do jogo de origem na geração 7; 3: o que os próprios jogos gravam */
+  int lang;                                          /* o idioma da ROM, com o número gravado nos Pokémon (gerações 1 a 4) */
   /* gerações 1 a 3 */
   uint16_t *national, internal[387];                 /* o número da Pokédex Nacional de cada número interno (nper linhas) e o contrário */
   uint8_t (*raw_name)[11];                           /* o nome de cada espécie como o jogo o escreve, por número interno */

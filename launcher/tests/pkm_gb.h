@@ -10,6 +10,7 @@ static int dentro1(int s) { /* espécie -> número interno: os oito primeiros s�
 }
 static int tipo1(int s) { return s % 26; }
 static int base_hp1(int s) { return s == 1 ? 45 : s == 151 ? 100 : s % 100 + 20; }
+static int bolso2(int i) { return i == 1 || i == 2 || i == 4 || i == 5 ? 3 : i == 7 || i == 54 ? 2 : (i > 190 && i < 250) || i == 180 || i == 250 ? 4 : 1; } /* o 180, o 195, o 220 e o 250 não são TMs, e o bolso errado neles não pode atrapalhar */
 static void rom_gb(const char *path, const char *titulo, int gen, int crystal, int embutida) {
   B r = {0}; size_t z = 0, tam = gen == 1 ? 0x100000 : 0x200000; char s[24];
   if (embutida) { poe(&r, NULL, 901); memcpy(r.d, "MZ", 2); z = r.n; } /* 901: aqui as tabelas podem começar em endereço ímpar */
@@ -39,6 +40,8 @@ static void rom_gb(const char *path, const char *titulo, int gen, int crystal, i
     p = d + 0x1B0B75; memset(p, 0x50, 2510); for (int i = 1; i <= 251; i++) { nome1(i, s); txt1(p + 10 * (i - 1), s, 10); }
     p = d + 0x1C8001; for (int i = 1; i < 256; i++) { snprintf(s, sizeof s, i == 1 ? "MASTER BALL" : i == 2 ? "ULTRA BALL" : "ITEM %d", i); txt1(p, s, 13); p += strlen(s) + 1; }
     memcpy(d + 0x286D7, "\x19\x92\x2D\x53\x32\xAE\x5A\xAD\x64\xAD\x78\xAD\x87\xAD\xBE\xAD\xC3\xAD\xDC\xAD\xFA\xAD\xFF\xAD", 25);
+    p = d + 0x67C1; for (int i = 1; i < 256; i++) p[7 * (i - 1) + 5] = (uint8_t)bolso2(i);
+    memcpy(p, "\0\0\0\0\x40\3\6\xB0\4\0\0\x40\3\6", 14);
     p = d + 0xA8D7; for (int i = 1; i <= 254; i++) for (int k = 0; k < 4; k++) p16(p + 8 * (i - 1) + 2 * k, (unsigned)(i % 32) | (unsigned)(k * 7 + 3) << 5 | (unsigned)(k < 2 ? 5 : 25) << 10);
     memcpy(p, "\xEC\x2F\x5F\x19\x94\x2F\x5F\x19", 8);
     /* o desenho: tudo da cor 1 ou 2, com o primeiro azulejo vazio, por três caminhos da compressão (alternar, repetir e copiar) */
@@ -110,6 +113,8 @@ static void save_gb(const char *path, int gen, int cr, int dex) { /* a caixa de 
   } else {
     d[0x2008] = 99; txt1(d + 0x200B, "Zeca", 11); d[S2[cr].caixa] = 1; if (dex) d[S2[cr].status] = 1;
     d[cr ? 0x2B83 : 0x2D6B] = 127;
+    memcpy(d + 0x241F + cr, "\3\x10\x63\x52\x63\x52\5\xFF", 8); /* a mochila: comuns (o 82 com uma pilha cheia), importantes, bolas e o PC; antes, um TM */
+    memcpy(d + 0x2449 + cr, "\1\7\xFF", 3); memcpy(d + 0x2464 + cr, "\1\5\x62\xFF", 4); d[0x247F + cr] = 0xFF; d[0x23E6 + cr + 8] = 2;
     for (int i = 0; i < 14; i++) txt1(d + S2[cr].nomes + 9 * i, "Cxa", 9);
     lista12(d + S2[cr].ativa, 2, g_vazio ? 0 : 10, g_vazio ? 0 : 12); memcpy(d + CX(2, 1), d + S2[cr].ativa, 0x44E);
   }

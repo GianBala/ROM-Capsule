@@ -55,6 +55,9 @@ typedef struct { int year, month, day; } PknDate; /* a data da chegada, gravada 
 /* A Time Capsule, nos dois sentidos: quem evolui por troca chega evoluído */
 int pkn_convert_1_to_2(const uint8_t *mon, const PknTables *src, const PknTables *dst, uint8_t *out);
 int pkn_convert_2_to_1(const uint8_t *mon, const PknTables *src, const PknTables *dst, uint8_t *out);
+/* Da geração 2 para a 3, que nenhum jogo faz: as regras são nossas (seção 3.12). O item que existe lá vai junto; o que não existe quem chama devolve. */
+int pkn_convert_2_to_3(const uint8_t *mon, const PknTables *src, const PknTables *dst, uint8_t out[PKN_MON3]);
+int pkn_item_2_to_3(int item); /* 0 = não existe lá */
 /* A experiência em que um nível começa, nas seis curvas, e o nível de uma experiência */
 long pkn_level_exp(int curve, long level);
 int pkn_level(int curve, uint32_t exp);

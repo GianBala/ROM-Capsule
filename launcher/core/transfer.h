@@ -36,7 +36,6 @@ typedef enum {
   PKN_WHY_MOVE,       /* sabe um golpe de HM */
   PKN_WHY_ITEM,       /* segura um item que não existe na geração seguinte */
   PKN_WHY_MAIL,       /* segura uma carta */
-  PKN_WHY_HOLDING,    /* segura um item, e o caminho não os leva nem devolve */
   PKN_WHY_MEW,        /* só o de distribuição vai para a geração 7 */
   PKN_WHY_CELEBI,     /* abaixo do nível 30 */
   PKN_WHY_ODD_EGG,    /* sabe o golpe do Odd Egg do Crystal */
@@ -48,12 +47,13 @@ typedef enum {
 
 typedef struct PknRoute {
   int from_gen; unsigned to_gens;                                                    /* to_gens: bit N = geração N */
-  int item_back;                                                                     /* o item que ele segura volta para a mochila de origem; senão, vai com ele, convertido */
+  int item_back;                                                                     /* o item que ele segura: 0 vai com ele, convertido; 1 volta para a mochila de origem; 2 vai se existir no destino, e senão volta */
   PknWhy (*ready)(const PknSide *to);                                                /* o que o destino precisa ter alcançado: uma regra por caminho, fácil de mudar */
   PknWhy (*allowed)(const PknSide *from, const PknSide *to, const uint8_t *mon);     /* quem pode ir (mon em claro) */
   int (*convert)(const PknSide *from, const PknSide *to, const uint8_t *mon, uint8_t *out);
 } PknRoute;
 const PknRoute *pkn_route(PknGroup from, PknGroup to); /* NULL = não há caminho */
+int pkn_item_returns(const PknRoute *rt, int item); /* este item (número da origem) volta para a mochila? */
 
 typedef struct { int from_box, from_slot, to_box, to_slot; } PknMove;
 #define PKN_MOVES_MAX 960

@@ -851,7 +851,6 @@ int View::GameField(const char *id, const std::string &cur, const std::vector<st
   ImDrawList *dl = ImGui::GetWindowDrawList();
   float h = S(38);
   ImGui::PushID(id);
-  ImVec2 p = ImGui::GetCursorScreenPos();
   bool off = opts.size() <= 1 && cur.empty();  // só "Nenhum" para escolher: o campo fica apagado e não abre
   bool clicked = ImGui::InvisibleButton("##campo", ImVec2(w, h), ImGuiButtonFlags_EnableNav) && !off;
   track(id);

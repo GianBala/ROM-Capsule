@@ -51,6 +51,7 @@ static const uint8_t ORDEM[] = {112, 115, 32, 35, 21, 100, 34, 80}, BASE1[] = {1
                      GOLPES[] = {0x8F, 0x8E, 0x94, 0x8D, 0x83, 0x50, 0x8A, 0x80, 0x91, 0x80, 0x93, 0x84, 0x7F}, /* POUND, KARATE */
                      NOMES1[] = {0x91, 0x87, 0x98, 0x83, 0x8E, 0x8D, 0x50, 0x50, 0x50, 0x50}, CORES1[] = {0x10, 0x16, 0x16, 0x16, 0x12, 0x12, 0x12, 0x13, 0x13, 0x13},
                      BASE2[] = {1, 45, 49, 49, 45, 65, 65, 22, 3, 45, 64}, NOMES2[] = {0x81, 0x94, 0x8B, 0x81, 0x80, 0x92, 0x80, 0x94, 0x91, 0x50}, CORES2[] = {0xEC, 0x2F, 0x5F, 0x19, 0x94, 0x2F, 0x5F, 0x19},
+                     BOLSOS2[] = {0, 0, 0, 0, 0x40, 3, 6, 0xB0, 4, 0, 0, 0x40, 3, 6}, /* a Master Ball e a Ultra Ball: preço, efeito, valor, o que se pode fazer, bolso e menus */
                      ITENS2[] = {0x8C, 0x80, 0x92, 0x93, 0x84, 0x91, 0x7F, 0x81, 0x80, 0x8B, 0x8B, 0x50}, TROCA2[] = {0x19, 0x92, 0x2D, 0x53};
 static const uint8_t DADOS1[] = {1, 0, 40, 0, 255, 35, 2, 0, 50, 0, 255, 25}, DADOS2[] = {1, 0, 40, 0, 255, 35, 0, 2, 0, 50, 1, 255, 25, 0}; /* os golpes 1 e 2: número, efeito, força, tipo, acerto e PP (e a chance, na 2) */
 int pkn_tables_gb(PknRom *r, PknTables *t) {
@@ -83,6 +84,9 @@ int pkn_tables_gb(PknRom *r, PknTables *t) {
     t->nfrom3 = 256;
     for (int i = 0; i < 256; i++) t->item_from3[i] = (uint16_t)i;
     for (int i = 0; i < 20 && p[2 * i]; i++) t->item_from3[p[2 * i]] = p[2 * i + 1];
+    if (!(p = acha(&c, BOLSOS2, sizeof BOLSOS2, 7 * 255)) || !(t->pocket = calloc(256, 1))) goto fim;
+    t->nitems = 256;
+    for (int i = 1; i < 256; i++) t->pocket[i] = p[7 * (i - 1) + 5];
   }
   for (int i = 1; i <= t->max_species; i++) if (t->personal[i * t->per_size] != i) goto fim;
   int linha = g1 ? 6 : 7;
@@ -226,6 +230,29 @@ void pkn_gb_dex(PknSave *s, int sp) {
   for (unsigned k = 0; k < 2; k++) s->file[f->dex + f->dex_n * k + (unsigned)(b >> 3)] |= (uint8_t)(1 << (b & 7)); /* os capturados e, em seguida, os vistos */
 }
 
+/* A mochila da geração 2: os TMs são só quantidades, e os outros bolsos, listas de pares sem buracos, com 0xFF no fim. O item que passa de 99 abre outra pilha, como no jogo; se a mochila
+ * está cheia, ele vai para o PC do jogador. Os itens importantes (bolso 2) ninguém segura. */
+static int guarda2(uint8_t *l, int vagas, int item, int add) {
+  int n = l[0];
+  if (n > vagas || l[1 + 2 * n] != 0xFF) return 0;
+  for (int i = 0; i < n; i++) if (l[1 + 2 * i] == item && l[2 + 2 * i] < 99) { if (add) l[2 + 2 * i]++; return 1; }
+  if (n == vagas) return 0;
+  if (add) { l[0]++; l[1 + 2 * n] = (uint8_t)item; l[2 + 2 * n] = 1; l[3 + 2 * n] = 0xFF; }
+  return 1;
+}
+int pkn_bag_gen2(PknSave *s, const PknTables *t, int item, int add) {
+  uint8_t *b = s->file + (s->group == PKN_G_GS ? 0x23E6 : 0x23E7);
+  if (G1(s) || !t->pocket || item < 1 || item > 254) return 0;
+  if (t->pocket[item] == 4) { /* os números 195 e 220, no meio dos TMs, não são de nenhum */
+    uint8_t *q = b + item - 191 - (item > 195) - (item > 220);
+    if (item < 191 || item > 249 || item == 195 || item == 220 || *q >= 99) return 0;
+    if (add) ++*q;
+    return 1;
+  }
+  if (t->pocket[item] != 1 && t->pocket[item] != 3) return 0;
+  return (t->pocket[item] == 1 ? guarda2(b + 0x39, 20, item, add) : guarda2(b + 0x7E, 12, item, add)) || guarda2(b + 0x98, 50, item, add);
+}
+
 /* ---- um Pokémon */
 int pkn_gb_open(int gen, const uint8_t *v, uint8_t *u) {
   memcpy(u, v, PKN_MONGB);
@@ -299,6 +326,68 @@ int pkn_convert_2_to_1(const uint8_t *u, const PknTables *src, const PknTables *
   o[A_HP] = (uint8_t)(hp >> 8); o[A_HP + 1] = (uint8_t)hp; /* na caixa da geração 2 a vida não é guardada: ele sai dela com a vida cheia */
   memcpy(o + A_OT, u + B_OT, 22);
   batiza(o + A_NOME, dst, dst->internal[sp], dst->internal[ev]);
+  return 0;
+}
+
+/* ---- 2 para 3. Nenhum jogo faz esta passagem: as regras são nossas, tiradas da ida do Virtual Console para a geração 7 (seção 3.12 do levantamento) */
+int pkn_item_2_to_3(int item) { /* o mesmo item, achado pelo nome nas duas ROMs; as dez frutas de antes viram as que têm o mesmo efeito. 0 = não há (ou é um TM, que lá ensina outro golpe) */
+  static const uint8_t PAR[] = {
+    0, 1, 2, 179, 3, 4, 0, 0, 94, 14, 15, 16, 17, 18, 19, 20, 21, 22, 13, 85, 86, 37, 95, 96, 97, 0, 63, 64, 65, 66, 222, 67, 68, 78, 98,
+    223, 110, 80, 23, 24, 25, 73, 83, 84, 74, 0, 26, 27, 28, 75, 0, 76, 77, 79, 0, 0, 0, 182, 0, 0, 0, 0, 69, 34, 35, 36, 0, 0, 0, 0,
+    0, 0, 29, 183, 135, 0, 203, 210, 133, 137, 136, 211, 187, 140, 134, 0, 103, 104, 188, 0, 0, 189, 0, 0, 190, 209, 214, 0, 207, 0, 0, 0, 206, 0, 0,
+    225, 194, 212, 208, 141, 106, 107, 195, 213, 0, 0, 0, 205, 224, 196, 0, 30, 31, 32, 33, 204, 197, 0, 0, 0, 0, 108, 109, 0, 0, 0, 0, 0, 215, 44,
+    198, 0, 0, 199, 216, 0, 200, 0, 0, 0, 138, 201, 0, 0, 0, 0, 45, 0, 0, 0, 0, 0, 0, 202, 0, 0, 0, 0, 0, 93, 0, 0, 218, 139, 142};
+  return item > 0 && item < (int)sizeof PAR ? PAR[item] : 0;
+}
+static int letra3(unsigned u) { /* uma letra no código do GBA */
+  if (u == '\'') u = 0x2019;
+  if (u == '[' || u == ']') u = u == '[' ? '(' : ')';
+  for (int c = 0; c < 0xF7; c++) if (pkn_char3(c, 0) == u) return c;
+  return 0xAC; /* interrogação */
+}
+static void nome3(uint8_t *o, int cabe, const uint8_t *p) { /* as letras juntas viram duas, e o que não couber fica de fora */
+  static const char *const JUNTAS[] = {"'d", "'l", "'m", "'r", "'s", "'t", "'v"}; int k = 0;
+  memset(o, 0xFF, (size_t)cabe);
+  for (int i = 0; i < 11 && p[i] != 0x50 && k < cabe; i++) {
+    int c = p[i]; const char *s = c == 0xE1 ? "PK" : c == 0xE2 ? "MN" : c == 0x5D ? "TRAINER" : c >= 0xD0 && c <= 0xD6 ? JUNTAS[c - 0xD0] : NULL; unsigned u = letra(c, 2);
+    if (s) for (; *s && k < cabe; s++) o[k++] = (uint8_t)letra3((unsigned)*s); else o[k++] = (uint8_t)(u ? letra3(u) : 0xAC);
+  }
+}
+int pkn_convert_2_to_3(const uint8_t *m, const PknTables *src, const PknTables *dst, uint8_t u[PKN_MON3]) {
+  PknMonInfo inf = {0}; uint8_t h[32]; PknSha256 c;
+  pkn_gb_info(m, src, &inf);
+  int sp = inf.species, dv = (int)b16(m + B_DV); const uint8_t *P = pkn_personal(dst, sp, 0), *g = m + B_GOLPE; unsigned id = b16(m + B_ID), pps = 0; uint32_t pid = 0, iv = 0;
+  if (!P || inf.egg) return -1;
+  pkn_sha256_init(&c); pkn_sha256_update(&c, m, PKN_MONGB); pkn_sha256_final(&c, h);
+  /* o número de personalidade decide natureza, sexo, brilho e a letra do Unown: procura-se um que dê os que ele já tem, a partir de uma conta sobre ele mesmo, para refazer dar sempre o mesmo */
+  uint32_t r = h[0] | (uint32_t)h[1] << 8 | (uint32_t)h[2] << 16 | (uint32_t)h[3] << 24; int achou = 0;
+  for (int k = 0; k < 1 << 22 && !achou; k++) {
+    r = r * 0x41C64E6Du + 0x6073u; unsigned lo = r >> 16;
+    r = r * 0x41C64E6Du + 0x6073u; unsigned hi = inf.shiny ? lo ^ id ^ (r >> 29) : r >> 16;
+    pid = (uint32_t)hi << 16 | lo;
+    achou = pid % 25 == inf.exp % 25 && (inf.gender > 1 || P[16] < 1 || P[16] > 253 || ((int)(pid & 255) < P[16]) == inf.gender) && ((id ^ hi ^ lo) < 8) == inf.shiny &&
+            (sp != 201 || (int)(((pid >> 24 & 3) << 6 | (pid >> 16 & 3) << 4 | (pid >> 8 & 3) << 2 | (pid & 3)) % 28) == inf.form);
+  }
+  if (!achou) return -1;
+  memset(u, 0, PKN_MON3);
+  w16(u, pid & 0xFFFF); w16(u + 2, pid >> 16); w16(u + 4, id); /* o número secreto não existia: fica zero */
+  if (inf.nicknamed || dst->lang != src->lang) nome3(u + 8, 10, m + B_NOME); else memcpy(u + 8, dst->raw_name[dst->internal[sp]], 10);
+  u[0x12] = (uint8_t)src->lang; u[0x13] = 2; /* 2: há um Pokémon aqui */
+  nome3(u + 0x14, 7, m + B_OT);
+  w16(u + 32, dst->internal[sp]); w16(u + 34, (unsigned)pkn_item_2_to_3(m[B_ITEM])); w16(u + 36, inf.exp & 0xFFFF); w16(u + 38, inf.exp >> 16);
+  for (int i = 0, k = 0; i < 4; i++) {
+    int up = m[B_PP + i] >> 6;
+    if (!g[i]) continue;
+    if (g[i] >= dst->nmoves) return -1;
+    w16(u + 44 + 2 * k, g[i]); u[52 + k] = (uint8_t)(dst->pp[g[i]] * (5 + up) / 5); pps |= (unsigned)up << 2 * k; k++;
+  }
+  u[40] = (uint8_t)pps; u[41] = P[18]; /* o esforço fica zero: lá a conta é outra */
+  for (int i = 0; i < 6; i++) iv |= (uint32_t)(2 * potencial(dv, i > 4 ? 4 : i) + 1) << 5 * i;
+  if (P[23] && P[23] != P[22]) iv |= (pid & 1) << 31; /* a segunda habilidade, quando há, sai do último bit, como em quem é capturado lá */
+  w16(u + 72, iv & 0xFFFF); w16(u + 74, iv >> 16);
+  u[0x45] = 254; /* veio de uma troca: Johto não está na lista de lugares */
+  w16(u + 0x46, (unsigned)(inf.level & 127) | (unsigned)dst->version << 7 | 4u << 11 | (src->group == PKN_G_C ? (m[B_ORIGEM + 1] & 0x80u) << 8 : 0)); /* nível, jogo, Poké Ball e o sexo do treinador, que só o Crystal guarda */
+  if (sp == 151) u[0x4F] = 0x80; /* sem este bit o Mew não obedece */
   return 0;
 }
 

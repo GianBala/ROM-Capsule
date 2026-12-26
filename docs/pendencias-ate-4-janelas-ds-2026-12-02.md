@@ -107,3 +107,5 @@ Ligue "Sem fio local" nas duas janelas e toque no ícone de internet do jogo (PS
 - [ ] **Mesma geração, ida e volta:** um Pokémon com item vai e volta igual.
 - [ ] **O mesmo jogo em dois perfis**, com o jogo de destino fechado.
 - [ ] **De um Game Boy, GBA ou DS para o 3DS:** um Pokémon de cada, visto dentro do jogo.
+- [ ] **Do Gold, Silver ou Crystal para um jogo de GBA:** um Pokémon com fruta (ela vai junto) e um com TM (ele volta para a mochila). Retire os dois do PC do GBA e use-os numa batalha.
+- [ ] **Do Gold, Silver ou Crystal para o 3DS, com item:** o item reaparece na mochila do Game Boy, ou no PC do jogador se ela estiver cheia.

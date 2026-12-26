@@ -726,7 +726,7 @@ void View::tr_modal() {
       if (!volta) snprintf(s, sizeof s, T("É só de ida: do %s não dá para voltar ao %s.", "It's one way: from %s there is no going back to %s."), nb.c_str(), na.c_str());
       if (!volta) bullet(2, s);
       std::vector<std::string> it = tr.items_back();
-      if (!tr.items_kept().empty()) bullet(1, n == 1 ? T("O item que ele segura vai junto.", "The item it holds goes along.") : T("Os itens que eles seguram vão junto.", "The items they hold go along."));
+      if (!tr.items_kept().empty()) bullet(1, !it.empty() ? T("Os outros itens que eles seguram vão junto.", "The other items they hold go along.") : n == 1 ? T("O item que ele segura vai junto.", "The item it holds goes along.") : T("Os itens que eles seguram vão junto.", "The items they hold go along."));
       if (!it.empty()) {
         std::string l;
         for (size_t i = 0; i < it.size() && i < 8; i++) l += (i ? ", " : "") + it[i];

@@ -206,6 +206,7 @@ int pkn_save_bag_add(PknSave *s, const PknTables *t, int item, int add) {
     {[PKN_POCKET_ITEMS] = {0, 400}, [PKN_POCKET_KEY] = {0x640, 96}, [PKN_POCKET_TM] = {0x7C0, 106}, [PKN_POCKET_MEDICINE] = {0x968, 64}, [PKN_POCKET_BERRIES] = {0xA68, 72}},
     {[PKN_POCKET_ITEMS] = {0, 400}, [PKN_POCKET_KEY] = {0x640, 96}, [PKN_POCKET_TM] = {0x7C0, 108}, [PKN_POCKET_MEDICINE] = {0x970, 64}, [PKN_POCKET_BERRIES] = {0xA70, 72}}};
   if (!item) return 1;
+  if (GB(s)) return pkn_bag_gen2(s, t, item, add);
   if (pkn_group_gen(s->group) == 4) return pkn_bag_gen4(s, t, item, add);
   int g6 = pkn_group_gen(s->group) == 6;
   if ((s->slot_size != 136 && !g6) || !t->pocket || item < 0 || item >= t->nitems || t->pocket[item] >= PKN_POCKETS) return 0;

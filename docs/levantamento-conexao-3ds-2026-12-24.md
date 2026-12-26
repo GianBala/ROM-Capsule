@@ -282,7 +282,8 @@ Regras com fonte:
 - **Habilidade:** a oculta; quem não tem uma própria (na tabela da ROM ela repete a primeira) fica com a comum.
 - **Brilho:** pelos DVs, como na geração 2. **Sexo:** pelo DV de ataque. Aqui as fontes divergem: Serebii e Smogon dizem que é sorteado, e a PokéBase, que uma versão mais nova passou a seguir a geração 2. Fica a segunda.
 - **Origem:** o jogo de onde saiu, Poké Ball, número secreto zero, país e aparelho de quem recebe. O local é o texto 30013 (Kanto) ou 30017 (Johto). O Sun e o Moon sem a atualização não têm o 30017 e mostram "a distant land"; no Ultra Sun aparece "the Johto region" [M].
-- **Recusas:** ovos; o Mew que não é o de distribuição (treinador GF, número 22796); o Celebi abaixo do nível 30; quem nasce do Odd Egg e sabe Dizzy Punch; quem segura um item. Sobre o item, a Smogon diz que ele impede a ida; por isso é preciso tirá-lo no jogo.
+- **Recusas:** ovos; o Mew que não é o de distribuição (treinador GF, número 22796); o Celebi abaixo do nível 30; quem nasce do Odd Egg e sabe Dizzy Punch; quem segura uma carta.
+- **Item (diferente do original, decisão do usuário de 26/12/2026):** a Smogon diz que ele impede a ida. Aqui o Pokémon vai e o item volta para a mochila do jogo de origem; se ela está cheia, vai para o PC do jogador (seção 3.12).
 
 Deduzido, sem fonte lida:
 
@@ -430,6 +431,39 @@ O bolso de cada item está na ROM (`a/2/2/0` no X e Y, `a/1/9/7` nos outros), no
 | todos os pares, com ROMs e saves sintéticos | `pkm_test` [M] |
 
 **Não visto em jogo:** os Pokémon destas rotas novas na caixa do Sun, porque o save disponível ainda não chegou a um PC.
+
+### 3.12 Da geração 2 para a 3, e o item na 2 → 7 (26/12/2026)
+
+Nenhum jogo nem aplicativo oficial leva um Pokémon da geração 2 para a 3. **As regras abaixo são nossas**, aprovadas pelo usuário, e seguem as do Virtual Console para a geração 7 onde dá. Vale do Gold, Silver e Crystal para o Ruby, Sapphire, Emerald, FireRed e LeafGreen, só de ida. Da geração 1, passa-se antes pela 2.
+
+| O quê | Regra |
+| --- | --- |
+| quem vai | os 251, sem evoluir na chegada; não vão ovos nem quem segura carta |
+| o que fica igual | espécie, nível, experiência, golpes, PP Ups, apelido, treinador, número, sexo, brilho e letra do Unown |
+| natureza | a experiência total, módulo 25 |
+| habilidade | uma das comuns da espécie |
+| IVs | o dobro do DV mais 1 (0 a 15 vira 1 a 31); o Special serve aos dois |
+| EVs | zero: na geração 2 a conta é outra |
+| item | vai junto se a geração 3 o tem; se não (e todo TM), volta para a mochila |
+| origem | Poké Ball, "de uma troca", o jogo que recebe, número secreto zero, amizade da espécie, sem Pokérus |
+
+A aba mostra tudo isso antes de confirmar. Natureza, sexo, brilho e letra do Unown saem, na geração 3, de um só número; ele é procurado por uma conta sobre o próprio Pokémon, e refazer dá sempre o mesmo resultado.
+
+**Medido nas ROMs [M].** As 251 espécies têm os mesmos stats base, curva de crescimento e proporção de sexos nas duas gerações, e os 251 golpes, os mesmos PP; por isso nível e experiência passam sem conta. Dos itens, 108 têm par: 96 com o mesmo nome, dois que só mudam a grafia (Elixer e Max Elixer) e as dez frutas antigas, que viram as de mesmo efeito (Berry, Oran Berry; Gold Berry, Sitrus Berry; e assim por diante).
+
+**A mochila da geração 2 [M].** O bolso de cada item está na ROM (tabela de 7 bytes por item, achada por assinatura). No save há contagem de TMs, 20 itens, 25 itens-chave e 12 bolas, e 50 vagas no PC do jogador. O item devolvido soma à pilha que já existe, até 99; sem lugar na mochila, vai para esse PC; sem lugar nos dois, o Pokémon não vai.
+
+| Prova | Resultado |
+| --- | --- |
+| cópias de saves reais de Gold e Crystal para os cinco jogos de GBA | as dez combinações gravam e relêem; no FireRed e no LeafGreen foram seis por vez, o que cabia nas caixas [M] |
+| Emerald, Ruby e FireRed abertos no nosso emulador, com seis dos que chegaram | fichas certas: natureza, habilidade, número, brilho do Unown, apelido com letras juntas, item e stats iguais aos que a aba mostrou; o lugar aparece como "obtained in a trade" ou "Met in a trade" [M] |
+| Emerald e Ruby salvando com os Pokémon na caixa | "saved the game", sem aviso de erro [M] |
+| TM19 e Pink Bow devolvidos, vistos no Gold e no Crystal | aparecem nos bolsos; no Crystal, com os 20 itens ocupados, o Pink Bow foi para o PC (lido no save) [M] |
+| os do Crystal seguindo do Emerald para o Platinum | gravam e relêem com os mesmos stats, e as frutas vão junto [M] |
+| 2 → 7 com item, do Crystal para o Sun e o Ultra Moon | gravam, e o item volta para a origem [M] |
+| teste sintético, queda em cada passo, bytes ao acaso, ASan e UBSan no Linux; 28 defeitos plantados | sem falha; 27 pegos, e o que sobra não muda o resultado (só a pressa da busca) [M] |
+
+**Não verificado:** o Mew obedecendo em batalha (o bit que o jogo exige é gravado, mas nenhuma luta foi jogada), e a equipe das fichas foi montada na cópia do save, sem retirar os Pokémon pelo PC do jogo.
 
 ## 4. O que falta no nosso motor
 

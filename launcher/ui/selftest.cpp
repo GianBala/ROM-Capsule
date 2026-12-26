@@ -2007,11 +2007,26 @@ void run_transfer(const std::string &root, const std::string &synth) {
     ui.espera();
     CHECK(tr.ready(0) && tr.ready(1) && tr.side[1].nboxes == 12 && tr.cell(0, 60)->m.species == 68 && tr.cell(0, 60)->why == PKN_WHY_OK && tr.cell(0, 9)->why == PKN_WHY_MAIL && tr.cell(0, 30)->why == PKN_WHY_EGG);
     CHECK(diz(tr.changes(60), "O item ITEM 3 vai escondido") && diz(tr.changes(60), "A amizade se perde"), "%s", tudo(tr.changes(60)).c_str());
+    // da geração 2 para a 3: o item que existe lá vai junto, com o nome novo; o TM volta para a mochila
+    ui.click_on("tr:para");
+    ui.click_on("tr:para:Emerald");
+    ui.espera();
+    CHECK(tr.side[1].gi == app.find("Emerald") && tr.ready(1) && tr.cell(0, 60)->why == PKN_WHY_OK && tr.cell(0, 9)->why == PKN_WHY_MAIL && tr.cell(0, 2)->m.item == 200, "destino %d", tr.side[1].gi);
+    std::vector<std::string> muda3 = tr.changes(60), tm3 = tr.changes(2);
+    CHECK(diz(muda3, "O item ITEM 3 vai junto e vira ITEM 179") && diz(muda3, "Ganha a natureza") && diz(muda3, "o dobro mais 1: HP ") && diz(muda3, "Os EVs voltam a zero") && diz(muda3, "como Pokémon de troca") && diz(muda3, "É só de ida") && tr.keeps(60).find("experiência") != std::string::npos, "%s\n%s", tudo(muda3).c_str(), tr.keeps(60).c_str());
+    CHECK(diz(tm3, "O item ITEM 200 volta para a mochila") && diz(tm3, "ou para o PC") && tr.keeps(2).find("brilho") != std::string::npos, "%s\n%s", tudo(tm3).c_str(), tr.keeps(2).c_str());
+    ui.arrasta_e_solta("de:2", "para:" + std::to_string(tr.side[1].box * 30 + 28));
+    tr.set_box(0, 2);
+    ui.run(2);
+    ui.arrasta_e_solta("de:60", "para:" + std::to_string(tr.side[1].box * 30 + 29));
+    CHECK(tr.staged.size() == 2 && tr.items_back().size() == 1 && tr.items_back()[0] == "ITEM 200" && tr.items_kept().size() == 1 && tr.items_kept()[0] == "ITEM 3", "%zu e %zu", tr.items_back().size(), tr.items_kept().size());
+    tr.staged.clear();
+    tr.set_box(0, 0);
     // e do Virtual Console para a geração 7: a natureza nova aparece antes, e é a que chega
     ui.click_on("tr:para");
     ui.click_on("tr:para:UltraSun");
     ui.espera();
-    CHECK(tr.side[1].gi == app.find("UltraSun") && tr.ready(1) && tr.cell(0, 60)->why == PKN_WHY_HOLDING && tr.cell(0, 9)->why == PKN_WHY_MAIL && tr.cell(0, 0)->why == PKN_WHY_OK && tr.items_back().empty(), "destino %d", tr.side[1].gi);
+    CHECK(tr.side[1].gi == app.find("UltraSun") && tr.ready(1) && tr.cell(0, 60)->why == PKN_WHY_OK && diz(tr.changes(60), "O item ITEM 3 volta para a mochila") && tr.cell(0, 9)->why == PKN_WHY_MAIL && tr.cell(0, 0)->why == PKN_WHY_OK && tr.items_back().empty(), "destino %d", tr.side[1].gi);
     std::vector<std::string> muda7 = tr.changes(0);
     int vaga7 = tr.side[1].box * 30 + 29;
     CHECK(diz(muda7, "Natureza 16") && diz(muda7, "Habilidade 2") && diz(muda7, "3 deles em 31: HP ") && diz(muda7, "HP de ") && diz(muda7, "região de Johto") && diz(muda7, "começo do nível") && diz(muda7, "É só de ida") && tr.keeps(0).find("IVs") == std::string::npos, "%s", tudo(muda7).c_str());  // 0x155 = 341, e 341 mod 25 = 16

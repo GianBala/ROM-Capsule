@@ -23,6 +23,7 @@ void pkn_gb_box_name(const PknSave *s, int box, char *out, size_t n);
 void pkn_gb_trainer(const PknSave *s, char *out, size_t n);
 int pkn_gb_has_dex(const PknSave *s);
 void pkn_gb_dex(PknSave *s, int species);
+int pkn_bag_gen2(PknSave *s, const PknTables *t, int item, int add); /* como pkn_save_bag_add */
 
 int pkn_gb_open(int gen, const uint8_t *vaga, uint8_t *out); /* 1, 0 (vazia) ou -1 */
 void pkn_gb_info(const uint8_t *mon, const PknTables *t, PknMonInfo *o);

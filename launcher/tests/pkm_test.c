@@ -384,7 +384,7 @@ static void test_roms(void) {
     char s[16]; nome_de(29, 5, s); int ig = 1; for (size_t j = 0; j <= strlen(s); j++) ig &= TB[i].names[5][29][j] == (uint8_t)s[j]; CHECK(ig);
   }
   CHECK(pkn_group_of_game("pokemon-rede") == PKN_G_NONE);
-  CHECK(pkn_route(PKN_G_RB, PKN_G_C) && pkn_route(PKN_G_GS, PKN_G_Y) && pkn_route(PKN_G_RB, PKN_G_Y) && pkn_route(PKN_G_GS, PKN_G_C) && !pkn_route(PKN_G_C, PKN_G_E) && pkn_route(PKN_G_Y, PKN_G_SM) && pkn_route(PKN_G_C, PKN_G_USUM) && !pkn_route(PKN_G_RB, PKN_G_XY) && !pkn_route(PKN_G_GS, PKN_G_ORAS) && !pkn_route(PKN_G_SM, PKN_G_RB) && !pkn_route(PKN_G_E, PKN_G_C));
+  CHECK(pkn_route(PKN_G_RB, PKN_G_C) && pkn_route(PKN_G_GS, PKN_G_Y) && pkn_route(PKN_G_RB, PKN_G_Y) && pkn_route(PKN_G_GS, PKN_G_C) && pkn_route(PKN_G_C, PKN_G_E) && !pkn_route(PKN_G_RB, PKN_G_E) && !pkn_route(PKN_G_C, PKN_G_DP) && pkn_route(PKN_G_Y, PKN_G_SM) && pkn_route(PKN_G_C, PKN_G_USUM) && !pkn_route(PKN_G_RB, PKN_G_XY) && !pkn_route(PKN_G_GS, PKN_G_ORAS) && !pkn_route(PKN_G_SM, PKN_G_RB) && !pkn_route(PKN_G_E, PKN_G_C));
   CHECK(!pkn_rom_open(P("nao-existe"), e, sizeof e) && strstr(e, "nao-existe"));
   CHECK(pkn_route(PKN_G_BW, PKN_G_XY) && pkn_route(PKN_G_B2W2, PKN_G_USUM) && !pkn_route(PKN_G_XY, PKN_G_BW) && pkn_route(PKN_G_XY, PKN_G_SM)->item_back && !pkn_route(PKN_G_SM, PKN_G_XY) && !pkn_route(PKN_G_BW, PKN_G_BW)->item_back);
   CHECK(pkn_route(PKN_G_E, PKN_G_DP) && pkn_route(PKN_G_PT, PKN_G_B2W2) && !pkn_route(PKN_G_E, PKN_G_BW) && pkn_route(PKN_G_DP, PKN_G_HGSS) && !pkn_route(PKN_G_DP, PKN_G_E) && !pkn_route(PKN_G_DP, PKN_G_XY));
@@ -591,7 +591,7 @@ static void novos(int i, int j) { save_de(P("ds.sav"), i, 1); g_vazio = 1; save_
 static const PknMove BONS[] = {{0, 0, 0, 0}, {0, 1, 0, 5}, {0, 2, 3, 29}, {0, 3, 30, 0}, {0, 4, 0, 1}, {0, 5, 0, 2}, {0, 7, 0, 3}, {0, 8, 0, 4}, {1, 1, 0, 6}};
 static const PknMove BONS_DS[] = {{0, 0, 4, 0}, {0, 1, 4, 5}, {0, 2, 3, 29}, {0, 3, 17, 0}, {0, 4, 4, 1}, {0, 5, 4, 2}, {0, 7, 4, 3}, {0, 8, 4, 4}, {1, 1, 4, 6}}; /* os jogos de DS têm menos caixas */
 static const PknMove BONS_GB[] = {{0, 0, 0, 0}, {0, 1, 0, 5}, {0, 2, 3, 19}, {0, 3, 5, 0}, {0, 4, 0, 1}, {0, 5, 0, 2}, {0, 7, 0, 3}, {0, 8, 0, 4}, {1, 1, 0, 6}}; /* caixas de 20 */
-static const PknMove BONS_VC[] = {{0, 0, 0, 0}, {0, 1, 0, 5}, {0, 2, 3, 29}, {0, 3, 31, 0}, {0, 5, 0, 1}, {0, 6, 0, 2}, {0, 7, 0, 3}, {0, 8, 0, 4}, {1, 1, 0, 6}}; /* do Virtual Console: sem o Mew, que não é o de distribuição; da geração 2 vão só os que não seguram nada */
+static const PknMove BONS_VC[] = {{0, 0, 0, 0}, {0, 1, 0, 5}, {0, 2, 3, 29}, {0, 3, 31, 0}, {0, 5, 0, 1}, {0, 6, 0, 2}, {0, 7, 0, 3}, {0, 8, 0, 4}, {1, 1, 0, 6}}; /* do Virtual Console: sem o Mew, que não é o de distribuição */
 static const PknMove *bons(int i, int j) { return ger(i) < 3 && ger(j) == 7 ? BONS_VC : ger(j) < 4 ? BONS_GB : ger(j) > 5 ? BONS : BONS_DS; }
 static int especie(int i, const PknMove *m) { return (ger(i) < 3 ? SP1 : ger(i) == 3 ? SP3 : ger(i) == 4 ? SP4 : SP)[m->from_box * 10 + m->from_slot]; }
 #define NBONS ((int)(sizeof BONS / sizeof *BONS))
@@ -862,15 +862,16 @@ static void test_3ds(int i, int j) {
 
 /* do Virtual Console para a geração 7: as contas da seção 3.8, refeitas aqui */
 static int cheios(const uint8_t *u) { int n = 0; for (int q = 0; q < 6; q++) n += (g32(u + 0x74) >> 5 * q & 31) == 31; return n; }
+static int mochila2(const PknSave *s, int cr, const char *itens, size_t ni, const char *bolas, size_t nb, int tm) { const uint8_t *d = s->file + 0x23E6 + cr; return !memcmp(d + 0x39, itens, ni) && !memcmp(d + 0x7E, bolas, nb) && d[8] == tm; }
 static void test_vc(int i, int j) {
   PknSide a, b, a2, b2; PknTransferResult r; PknTrainer t; int g1 = ger(i) == 1, n = 0; uint8_t u[232], w[232], v[232]; char s[64]; PknMonInfo inf;
   static const int VER[4] = {35, 38, 39, 41}; PknMove L[NBONS]; const PknDate dia = {2026, 12, 24};
-  for (int k = 0; k < NBONS; k++) if (g1 || !IT2[BONS_VC[k].from_box * 10 + BONS_VC[k].from_slot]) L[n++] = BONS_VC[k];
+  for (int k = 0; k < NBONS; k++) L[n++] = BONS_VC[k];
   novos(i, j); abre_par(&a, &b, i, j); pkn_save_trainer_info(&b.save, &t);
-  CHECK(n == (g1 ? 9 : 4) && TB[i].version == VER[i - 11] && pkn_transfer_ready(&a, &b) == PKN_WHY_OK);
+  CHECK(TB[i].version == VER[i - 11] && pkn_transfer_ready(&a, &b) == PKN_WHY_OK);
   for (int k = 0; k < n; k++) CHECK(pkn_transfer_check(&a, &b, L[k].from_box, L[k].from_slot) == PKN_WHY_OK);
   CHECK(pkn_transfer_check(&a, &b, 5, 5) == PKN_WHY_EMPTY && pkn_transfer_check(&a, &b, 0, 20) == PKN_WHY_BAD);
-  if (!g1) CHECK(pkn_transfer_check(&a, &b, 0, 9) == PKN_WHY_MAIL && pkn_transfer_check(&a, &b, 0, 1) == PKN_WHY_HOLDING && pkn_transfer_check(&a, &b, 1, 0) == PKN_WHY_EGG);
+  if (!g1) CHECK(pkn_transfer_check(&a, &b, 0, 9) == PKN_WHY_MAIL && pkn_transfer_check(&a, &b, 0, 1) == PKN_WHY_OK && pkn_transfer_check(&a, &b, 1, 0) == PKN_WHY_EGG);
   { /* o Mew: só o de treinador GF e número 22796 */
     uint8_t *e = pkn_save_slot(&a.save, 0, 4); int id = g1 ? 13 : 7, ot = g1 ? 34 : 33, dv = g1 ? 28 : 22; if (!g1) e[2] = 0;
     CHECK(pkn_transfer_check(&a, &b, 0, 4) == PKN_WHY_MEW);
@@ -906,6 +907,7 @@ static void test_vc(int i, int j) {
   CHECK(pkn_transfer_commit(&a, &b, L, n, &r, NULL, NULL) == PKN_TR_OK); pkn_remove(r.backup_from); pkn_remove(r.backup_to);
   confere_gb(P("ds.sav"), i); abre_par(&a2, &b2, i, j);
   CHECK(!memcmp(a.hash, a2.hash, 32) && !memcmp(b.hash, b2.hash, 32) && !memcmp(b.save.m, b2.save.m, b.save.m_n));
+  if (!g1) CHECK(mochila2(&a2.save, i == 14, "\5\x10\x63\x52\x63\x52\6\x70\1\3\1\xFF", 12, "\1\5\x63\xFF", 4, 3)); /* o 112 e o 3 abriram pilhas, o 82 e a bola somaram e o TM também */
   uint32_t dex = J[j].g == PKN_G_SM ? 0x2A00 : 0x2C00;
   for (int k = 0; k < n; k++) {
     uint8_t o[33]; int q = L[k].from_box * 10 + L[k].from_slot, sp = SP1[q], cv = sp % 6; mon12(o, g1 ? 1 : 2, q); const uint8_t *c = o + (g1 ? 8 : 2);
@@ -922,6 +924,67 @@ static void test_vc(int i, int j) {
   }
   pkn_side_close(&a2); pkn_side_close(&b2); pkn_side_close(&a); pkn_side_close(&b);
   save_de(P("3ds.sav"), j, 0); abre_par(&a, &b, i, j); CHECK(pkn_transfer_ready(&a, &b) == PKN_WHY_NO_DEX && pkn_transfer_commit(&a, &b, L, 1, &r, NULL, NULL) == PKN_TR_REFUSED); pkn_side_close(&a); pkn_side_close(&b);
+}
+/* da geração 2 para a 3: as contas são as da seção 3.12 */
+static void test_23(int i, int j) {
+  PknSide a, b, a2, b2; PknTransferResult r; int bad, cr = i == 14, e3 = J[j].g == PKN_G_E; uint8_t u[232], w[232], g[56]; char s[64]; const PknMove *L = bons(i, j); PknMonInfo inf;
+  static const int PAR[12] = {0, 195, 0, 179, 1, 0, 0, 4, 0, 0, 0, 187}; /* o item de cada um depois da passagem; o 200 é um TM */
+  novos(i, j); abre_par(&a, &b, i, j);
+  CHECK(pkn_transfer_ready(&a, &b) == PKN_WHY_OK && pkn_transfer_check(&a, &b, 0, 6) == PKN_WHY_OK && pkn_transfer_check(&a, &b, 0, 9) == PKN_WHY_MAIL && pkn_transfer_check(&a, &b, 1, 0) == PKN_WHY_EGG && pkn_transfer_check(&a, &b, 5, 5) == PKN_WHY_EMPTY);
+  CHECK(TB[j].version == (e3 ? 3 : 4) && TB[j].pp[1] == 35 && TB[j].pp[2] == 25 && TB[i].pocket[200] == 4 && TB[i].pocket[1] == 3);
+  const PknRoute *rt = pkn_route(J[i].g, J[j].g); CHECK(!pkn_item_returns(rt, 0) && !pkn_item_returns(rt, 112) && pkn_item_returns(rt, 200) && pkn_item_returns(rt, 255) && !pkn_item_2_to_3(-1) && !pkn_item_2_to_3(175) && pkn_item_2_to_3(174) == 142);
+  uint8_t *e = pkn_save_slot(&a.save, 0, 0); memcpy(g, e, 56);
+  e[3] = 252; CHECK(pkn_transfer_check(&a, &b, 0, 0) == PKN_WHY_UNKNOWN); memcpy(e, g, 56);
+  e[0] = e[1] = 201; e[22] = 0x54; e[23] = 0x32; CHECK(!pkn_convert_2_to_3(e, &TB[i], &TB[j], u)); pkn_mon_info(u, &TB[j], &inf); CHECK(inf.species == 201 && inf.form == 16 && inf.gender == 2); memcpy(e, g, 56);
+  static const uint8_t LET[] = {0x92, 0xE1, 0xD4, 0xF5, 0xEF, 0xD3, 0x9E, 0x7F, 0xE6, 0x50}; /* S, PK, 's, a fêmea, o macho, 'r, o colchete, um espaço e a interrogação */
+  memcpy(e + 44, LET, sizeof LET); CHECK(!pkn_convert_2_to_3(e, &TB[i], &TB[j], u)); pkn_mon_info(u, &TB[j], &inf); CHECK(!strcmp(inf.name, "SPK\xE2\x80\x99s\xE2\x99\x80\xE2\x99\x82\xE2\x80\x99r(") && inf.nicknamed);
+  memcpy(e, g, 56);
+  int brilhos = 0; /* todos os que brilham, os vizinhos deles e uma amostra do resto: brilho, sexo, natureza e IVs */
+  for (int x = 0; x < 700 + 16 * 3; x++) {
+    int k = x < 700 ? x * 97 % 65536 : (x - 700) / 3 << 12 | (0xAA9 + (x - 700) % 3), quer = (k & 0xFFF) == 0xAAA && k >> 12 & 2, hp = (k >> 12 & 1) << 3 | (k >> 8 & 1) << 2 | (k >> 4 & 1) << 1 | (k & 1);
+    if (x < 700 && (k & 0xFFF) == 0xAAA) continue;
+    e[22] = (uint8_t)(k >> 8); e[23] = (uint8_t)k; e[11] = (uint8_t)x; e[9] = (uint8_t)(x % 16);
+    if (pkn_convert_2_to_3(e, &TB[i], &TB[j], u)) { CHECK(0); break; }
+    pkn_mon_info(u, &TB[j], &inf); brilhos += inf.shiny; uint32_t ex = (uint32_t)e[9] << 16 | (uint32_t)e[10] << 8 | e[11];
+    if (inf.shiny != quer || inf.gender != (k >> 12 <= 7) || inf.nature != (int)(ex % 25) || inf.exp != ex || inf.iv[0] != 2 * hp + 1 || inf.iv[1] != 2 * (k >> 12) + 1 || inf.iv[2] != 2 * (k >> 8 & 15) + 1 || inf.iv[3] != 2 * (k >> 4 & 15) + 1 || inf.iv[4] != 2 * (k & 15) + 1 || inf.iv[5] != inf.iv[4]) { CHECK(0); break; }
+  }
+  CHECK(brilhos == 8); memcpy(e, g, 56);
+  if (i == 13 && j == 6) { /* e ninguém passa a brilhar por acaso, o que aconteceria com um em 8192 */
+    int azar = 0; for (int x = 0; x < 60000; x++) { e[10] = (uint8_t)(x >> 8); e[11] = (uint8_t)x; if (pkn_convert_2_to_3(e, &TB[i], &TB[j], u)) { CHECK(0); break; } azar += (g16(u) ^ g16(u + 2) ^ g16(u + 4)) < 8; }
+    CHECK(!azar); memcpy(e, g, 56);
+  }
+  pkn_side_close(&a); pkn_side_close(&b); abre_par(&a, &b, i, j);
+  CHECK(pkn_transfer_check_all(&a, &b, L, NBONS, &bad) == PKN_WHY_OK && pkn_transfer_commit(&a, &b, L, NBONS, &r, NULL, NULL) == PKN_TR_OK); pkn_remove(r.backup_from); pkn_remove(r.backup_to);
+  confere_gb(P("ds.sav"), i); abre_par(&a2, &b2, i, j);
+  CHECK(!memcmp(a.hash, a2.hash, 32) && !memcmp(b.hash, b2.hash, 32) && mochila2(&a2.save, cr, "\3\x10\x63\x52\x63\x52\5\xFF", 8, "\1\5\x62\xFF", 4, 3)); /* só o TM voltou */
+  for (int k = 0; k < NBONS; k++) {
+    uint8_t o[32]; int q = L[k].from_box * 10 + L[k].from_slot, sp = SP1[q], bit = sp - 1; mon12(o, 2, q); const uint8_t *c = o + 2;
+    CHECK(pkn_mon_open(J[j].g, pkn_save_slot(&b2.save, L[k].to_box, L[k].to_slot), u) == 1); pkn_mon_info(u, &TB[j], &inf); nome3(sp, s);
+    uint32_t ex = (uint32_t)c[6] << 16 | (uint32_t)c[7] << 8 | c[8]; int lv = pkn_level(sp % 6, ex);
+    CHECK(inf.species == sp && inf.exp == ex && inf.level == lv && inf.nature == (int)(ex % 25) && inf.item == PAR[q] && inf.shiny == (q == 2) && !inf.egg && inf.nicknamed == (q == 7) && !strcmp(inf.name, q == 7 ? "Nini" : s) && !strcmp(inf.ot, q & 1 ? "Rui" : "ANA"));
+    CHECK(g16(u + 4) == (c[4] << 8 | c[5]) && !g16(u + 6) && u[0x12] == 2 && u[0x13] == 2 && u[41] == 70 && !u[0x44] && inf.met == PKN_MET_TRADE && inf.met_level == o[31] && inf.ball == 4 && inf.origin == TB[j].version && g16(u + 0x46) >> 15 == 0 && u[0x4F] == (sp == 151 ? 0x80 : 0));
+    static const uint8_t zero[12]; CHECK(!memcmp(u + 56, zero, 12) && u[40] == (3 | 1 << 2));
+    for (int z = 0; z < 4; z++) { int up = z == 0 ? 3 : z == 1; CHECK(g16(u + 44 + 2 * z) == c[z] && u[52 + z] == (c[z] ? TB[j].pp[c[z]] * (5 + up) / 5 : 0)); }
+    CHECK(inf.ability == (u[75] >> 7 && sp % 3 ? sp % 69 + 2 : sp % 70 + 1) && (!(sp % 3) || (u[75] >> 7) == (u[0] & 1)));
+    CHECK(b2.save.gen[0x28 + bit / 8] >> (bit & 7) & 1);
+  }
+  CHECK(pkn_mon_open(J[i].g, pkn_save_slot(&a2.save, 0, 0), w) == 1 && !pkn_convert_2_to_3(w, &TB[i], &TB[j], u) && !pkn_convert_2_to_3(w, &TB[i], &TB[j], w + 100) && !memcmp(u, w + 100, 80)); /* refazer dá o mesmo */
+  w[31] = 0x80; CHECK(!pkn_convert_2_to_3(w, &TB[i], &TB[j], u) && g16(u + 0x46) >> 15 == cr); /* o sexo do treinador: só o Crystal o guarda */
+  pkn_side_close(&a2); pkn_side_close(&b2); pkn_side_close(&a); pkn_side_close(&b);
+  novos(i, j); save_de(P("3ds.sav"), j, 0); abre_par(&a, &b, i, j); CHECK(pkn_transfer_ready(&a, &b) == PKN_WHY_NO_DEX); pkn_side_close(&b);
+  save_de(P("3ds.sav"), j, 2); CHECK(pkn_side_open(&b, P("3ds.sav"), &TB[j]) == PKN_SV_OK); e = pkn_save_slot(&a.save, 0, 0); /* sem a Nacional, só os da região */
+  e[0] = e[1] = 152; CHECK(pkn_transfer_check(&a, &b, 0, 0) == PKN_WHY_NATIONAL); e[0] = e[1] = 25; CHECK(pkn_transfer_check(&a, &b, 0, 0) == PKN_WHY_OK);
+  /* a mochila: pilhas, bolsos cheios, o PC e o que não cabe em lugar nenhum */
+  uint8_t *d = a.save.file + 0x23E6 + cr, *it = d + 0x39, *pc = d + 0x98;
+#define GUARDA(x, y) pkn_save_bag_add(&a.save, &TB[i], x, y)
+  CHECK(!GUARDA(7, 1) && !GUARDA(195, 1) && !GUARDA(220, 1) && !GUARDA(180, 1) && !GUARDA(250, 1) && !GUARDA(255, 1) && GUARDA(0, 1) && GUARDA(249, 1) && d[56] == 1 && GUARDA(221, 1) && d[28] == 1 && GUARDA(191, 1) && d[0] == 1 && GUARDA(194, 1) && d[3] == 1);
+  d[8] = 99; CHECK(!GUARDA(200, 0)); it[0] = 20; for (int k = 0; k < 20; k++) { it[1 + 2 * k] = (uint8_t)(10 + k); it[2 + 2 * k] = 99; } it[41] = 0xFF; it[4] = 98;
+  CHECK(GUARDA(11, 0) && it[4] == 98 && GUARDA(11, 1) && it[4] == 99 && !pc[0] && GUARDA(11, 1) && pc[0] == 1 && pc[1] == 11 && pc[2] == 1 && pc[3] == 0xFF && GUARDA(11, 1) && pc[0] == 1 && pc[2] == 2 && it[0] == 20 && it[41] == 0xFF);
+  pc[0] = 50; for (int k = 0; k < 50; k++) { pc[1 + 2 * k] = (uint8_t)(100 + k); pc[2 + 2 * k] = 9; } pc[101] = 0xFF; CHECK(GUARDA(120, 0) && !GUARDA(12, 0)); pc[0] = 51; CHECK(!GUARDA(120, 0)); it[0] = 200; CHECK(!GUARDA(11, 0));
+#undef GUARDA
+  pkn_side_close(&a); pkn_side_close(&b);
+  novos(i, 5); B x = le(P("ds.sav")); d = x.d + 0x23E6 + cr; d[8] = 99; fecha12(x.d, 2, cr); grava(P("ds.sav"), &x); free(x.d); /* o TM não cabe: ninguém vai, nas duas passagens */
+  abre_par(&a, &b, i, 5); CHECK(pkn_transfer_check_all(&a, &b, BONS_VC, NBONS, &bad) == PKN_WHY_BAG_FULL && bad == 2); pkn_side_close(&a); pkn_side_close(&b);
 }
 static void test_saves_gb(void) {
   PknSave s; uint8_t u[232];
@@ -1089,6 +1152,7 @@ static void test_estragos(int voltas) { /* saves e ROMs com bytes trocados ou co
     pkn_mon_info(p, &TB[i], &inf);
     if (!(ger(i) == 1 ? pkn_convert_1_to_2 : pkn_convert_2_to_1)(p, &TB[i], &TB[j], u)) { CHECK(u[0] == u[1] && TB[j].national[u[1]]); pkn_mon_info(u, &TB[j], &inf); }
     PknTrainer t = {0}; uint8_t z[232], w[232]; int d = 4 + (int)(rng() & 1); if (rng() & 1) p[0] = p[1];
+    if (ger(i) == 2 && !pkn_convert_2_to_3(p, &TB[i], &TB[6 + (v >> 3 & 1)], u)) { pkn_mon_seal(PKN_G_E, u, z); int r = pkn_mon_open(PKN_G_E, z, w); CHECK(r == 1 && !memcmp(w + 32, u + 32, 48)); PknMonInfo y; pkn_mon_info(u, &TB[6 + (v >> 3 & 1)], &y); pkn_mon_info(p, &TB[i], &inf); CHECK(y.species == inf.species && y.shiny == inf.shiny && y.form == inf.form); }
     if (!pkn_convert_vc_to_7(p, &TB[i], &TB[d], &t, (PknDate){2026, 12, 24}, u)) { pkn_mon67_seal(u, z); int r = pkn_mon67_open(z, w); CHECK(r == 1 && !memcmp(w + 8, u + 8, 224)); pkn_mon_info(u, &TB[d], &inf); CHECK(inf.level >= 1 && inf.level <= 100 && inf.nature >= 0 && inf.nature < 25); }
   }
   for (int v = 0; v < voltas * 4; v++) { /* o mesmo nas gerações 3 e 4: abre o que fechou e converte qualquer coisa que as regras deixem passar */
@@ -1174,10 +1238,10 @@ int main(int argc, char **argv) {
   for (int i = 0; i < 2; i++) for (int j = 2; j < 6; j++) test_transferir(i, j);
   test_velhos(6, 8); test_velhos(7, 9); test_velhos(6, 10); test_velhos(8, 0); test_velhos(9, 1); test_velhos(10, 0); test_saves_velhos();
   test_capsula(11, 13); test_capsula(12, 14); test_capsula(13, 12); test_capsula(14, 11); test_saves_gb();
-  test_vc(11, 4); test_vc(12, 5); test_vc(13, 5); test_vc(14, 4);
+  test_vc(11, 4); test_vc(12, 5); test_vc(13, 5); test_vc(14, 4); test_23(13, 6); test_23(14, 7); test_23(13, 7); test_23(14, 6);
   for (int i = 0; i < NJ; i++) for (int j = 0; j < NJ; j++) { if (ger(i) == ger(j) && ger(i) < 6) test_mesma(i, j); else if (ger(i) > 5 && ger(j) >= ger(i)) test_3ds(i, j); }
   test_mesma_gba();
-  test_queda(0, 2); test_queda(1, 5); test_queda(6, 9); test_queda(9, 0); test_queda(12, 13); test_queda(14, 11); test_queda(11, 5); test_queda(6, 7); test_queda(1, 0);
+  test_queda(0, 2); test_queda(1, 5); test_queda(6, 9); test_queda(9, 0); test_queda(12, 13); test_queda(14, 11); test_queda(11, 5); test_queda(13, 6); test_queda(6, 7); test_queda(1, 0);
   test_recusas(); test_frente();
   test_estragos(argc > 2 ? atoi(argv[2]) : 400);
   for (int i = 0; i < NJ; i++) { pkn_tables_free(&TB[i]); pkn_view_free(&VW[i]); }

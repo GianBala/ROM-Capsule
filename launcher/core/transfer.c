@@ -98,14 +98,15 @@ static PknWhy allowed_2(const PknSide *from, const PknSide *to, const uint8_t *u
 static int convert_1(const PknSide *from, const PknSide *to, const uint8_t *mon, uint8_t *out) { return pkn_convert_1_to_2(mon, from->tab, to->tab, out); }
 static int convert_2(const PknSide *from, const PknSide *to, const uint8_t *mon, uint8_t *out) { return pkn_convert_2_to_1(mon, from->tab, to->tab, out); }
 
-/* ---- do Virtual Console para a geração 7: as regras do Poké Transporter que têm fonte (seção 3.8). O que ele recusava por parecer adulterado não é refeito aqui. */
+/* ---- do Virtual Console para a geração 7: as regras do Poké Transporter que têm fonte (seção 3.8). O que ele recusava por parecer adulterado não é refeito aqui, e quem segura um item, que
+ * ele também recusava, vai: o item volta para a mochila. */
 static PknWhy allowed_vc(const PknSide *from, const PknSide *to, const uint8_t *u) {
   static const uint16_t ODD[] = {25, 26, 172, 35, 36, 173, 39, 40, 174, 124, 238, 126, 240, 125, 239, 106, 107, 236, 237}; /* o que nasce do Odd Egg, e no que evolui */
   int g = pkn_group_gen(from->tab->group), sp = from->tab->national[u[1]], lv = u[g == 1 ? 4 : 32]; const uint8_t *m = u + (g == 1 ? 9 : 3);
   if (u[0] != u[1]) return PKN_WHY_EGG;
   if (!pkn_personal(from->tab, sp, 0) || !pkn_personal(to->tab, sp, 0)) return PKN_WHY_UNKNOWN;
   for (int i = 0; i < 4; i++) if (m[i] >= from->tab->nmoves) return PKN_WHY_UNKNOWN;
-  if (g == 2 && u[2]) return pkn_gb_is_mail(u[2]) ? PKN_WHY_MAIL : PKN_WHY_HOLDING;
+  if (g == 2 && pkn_gb_is_mail(u[2])) return PKN_WHY_MAIL;
   if (sp == 151 && !pkn_gb_is_gift_mew(u, g)) return PKN_WHY_MEW;
   if (sp == 251 && lv < 30) return PKN_WHY_CELEBI;
   if (g == 2 && tem(ODD, sizeof ODD / sizeof *ODD, sp)) for (int i = 0; i < 4; i++) if (m[i] == 146) return PKN_WHY_ODD_EGG;
@@ -152,16 +153,29 @@ static PknWhy allowed_gb(const PknSide *from, const PknSide *to, const uint8_t *
   for (int i = 0; i < 4; i++) if (u[(g1 ? 9 : 3) + i] >= to->tab->nmoves) return PKN_WHY_UNKNOWN;
   return !g1 && pkn_gb_is_mail(u[2]) ? PKN_WHY_MAIL : PKN_WHY_OK;
 }
+/* o FireRed, o LeafGreen e o Emerald recusam quem é de fora antes da Pokédex Nacional; no Ruby e no Sapphire é essa chegada que a liga */
+static PknWhy de_fora(const PknSide *to, int sp) {
+  int fora = to->tab->group == PKN_G_FRLG ? sp > 151 : to->tab->group == PKN_G_E && !pkn_in_hoenn(sp);
+  return fora && !pkn_save_has_national(&to->save) ? PKN_WHY_NATIONAL : PKN_WHY_OK;
+}
 static PknWhy allowed_33(const PknSide *from, const PknSide *to, const uint8_t *u) {
   int in = r16(u + 32), it = r16(u + 34), sp = in < from->tab->nper ? from->tab->national[in] : 0;
   if (u[0x13] & 1) return PKN_WHY_BAD;
   if (!sp || !pkn_personal(from->tab, sp, 0) || !pkn_personal(to->tab, sp, 0)) return PKN_WHY_UNKNOWN;
   for (int i = 0; i < 4; i++) if (r16(u + 0x2C + 2 * i) > 354) return PKN_WHY_UNKNOWN;
   if (it >= 121 && it <= 132) return PKN_WHY_MAIL;
-  /* o FireRed, o LeafGreen e o Emerald recusam quem é de fora antes da Pokédex Nacional; no Ruby e no Sapphire é essa chegada que a liga */
-  int fora = to->tab->group == PKN_G_FRLG ? sp > 151 : to->tab->group == PKN_G_E && !pkn_in_hoenn(sp);
-  return fora && !pkn_save_has_national(&to->save) ? PKN_WHY_NATIONAL : PKN_WHY_OK;
+  return de_fora(to, sp);
 }
+
+/* ---- da geração 2 para a 3: nenhum jogo faz, e as regras são nossas (seção 3.12). Vão todos, menos ovo e quem segura carta */
+static PknWhy allowed_23(const PknSide *from, const PknSide *to, const uint8_t *u) {
+  if (u[0] != u[1]) return PKN_WHY_EGG;
+  if (!pkn_personal(from->tab, u[1], 0) || !pkn_personal(to->tab, u[1], 0)) return PKN_WHY_UNKNOWN;
+  for (int i = 0; i < 4; i++) if (u[3 + i] >= from->tab->nmoves) return PKN_WHY_UNKNOWN;
+  return pkn_gb_is_mail(u[2]) ? PKN_WHY_MAIL : de_fora(to, u[1]);
+}
+static int convert_23(const PknSide *from, const PknSide *to, const uint8_t *mon, uint8_t *out) { return pkn_convert_2_to_3(mon, from->tab, to->tab, out); }
+
 static PknWhy allowed_ds(const PknSide *from, const PknSide *to, const uint8_t *u) {
   int g4 = pkn_group_gen(from->tab->group) == 4, dp = to->tab->group == PKN_G_DP, sp = r16(u + 8), it = r16(u + 0xA), f = u[0x40] >> 3;
   if (fundido(sp, f)) return PKN_WHY_FUSED;
@@ -186,7 +200,7 @@ static int convert_same(const PknSide *from, const PknSide *to, const uint8_t *m
   return pkn_convert_same(from->tab->group, mon, to->tab, &t, out);
 }
 
-static const PknRoute ROUTES[] = {{1, 1u << 2, 0, ready_dex, allowed_1, convert_1}, {2, 1u << 1, 0, ready_dex, allowed_2, convert_2}, {1, 1u << 7, 0, ready_dex, allowed_vc, convert_vc}, {2, 1u << 7, 0, ready_dex, allowed_vc, convert_vc}, {3, 1u << 4, 0, ready_national, allowed_3, convert_3}, {4, 1u << 5, 1, ready_national, allowed_4, convert_4},
+static const PknRoute ROUTES[] = {{1, 1u << 2, 0, ready_dex, allowed_1, convert_1}, {2, 1u << 1, 0, ready_dex, allowed_2, convert_2}, {1, 1u << 7, 0, ready_dex, allowed_vc, convert_vc}, {2, 1u << 7, 1, ready_dex, allowed_vc, convert_vc}, {2, 1u << 3, 2, ready_dex, allowed_23, convert_23}, {3, 1u << 4, 0, ready_national, allowed_3, convert_3}, {4, 1u << 5, 1, ready_national, allowed_4, convert_4},
                                   {5, 1u << 6 | 1u << 7, 1, ready_dex, allowed_5, convert_5}, {6, 1u << 7, 1, ready_dex, allowed_6, convert_6},
                                   {1, 1u << 1, 0, ready_dex, allowed_gb, convert_same}, {2, 1u << 2, 0, ready_dex, allowed_gb, convert_same}, {3, 1u << 3, 0, ready_dex, allowed_33, convert_same},
                                   {4, 1u << 4, 0, ready_dex, allowed_ds, convert_same}, {5, 1u << 5, 0, ready_dex, allowed_ds, convert_same}, {6, 1u << 6, 0, ready_dex, allowed_3ds, convert_same},
@@ -196,6 +210,8 @@ const PknRoute *pkn_route(PknGroup from, PknGroup to) {
     if (ROUTES[i].from_gen == pkn_group_gen(from) && ROUTES[i].to_gens >> pkn_group_gen(to) & 1) return &ROUTES[i];
   return NULL;
 }
+
+int pkn_item_returns(const PknRoute *rt, int item) { return item && (rt->item_back == 1 || (rt->item_back == 2 && !pkn_item_2_to_3(item))); }
 
 static int abre_vaga(const PknSide *s, int box, int slot, uint8_t *mon) { /* 1, 0 (vazia) ou -1 */
   const uint8_t *e = pkn_save_slot(&s->save, box, slot);
@@ -240,7 +256,8 @@ static PknWhy aplica(PknSide *from, PknSide *to, const PknMove *mv, int n, int *
     uint8_t *dst = pkn_save_slot(&to->save, mv[i].to_box, mv[i].to_slot);
     if (!dst || abre_vaga(to, mv[i].to_box, mv[i].to_slot, tmp) != 0) return PKN_WHY_BOX_TAKEN;
     if (rt->convert(from, to, mon, out)) return PKN_WHY_UNKNOWN;
-    if (rt->item_back && !pkn_save_bag_add(&from->save, from->tab, r16(mon + 0xA), 1)) return PKN_WHY_BAG_FULL;
+    int it = rt->from_gen == 2 ? mon[2] : r16(mon + 0xA); /* só a geração 2, o DS e a 6 devolvem */
+    if (pkn_item_returns(rt, it) && !pkn_save_bag_add(&from->save, from->tab, it, 1)) return PKN_WHY_BAG_FULL;
     pkn_mon_seal(to->save.group, out, dst);
     PknMonInfo inf;
     pkn_mon_info(out, to->tab, &inf);
@@ -283,7 +300,6 @@ const char *pkn_why_text(PknWhy w) {
     case PKN_WHY_MOVE: return PKN_T("Ele sabe um golpe de HM. Faça-o esquecer o golpe no jogo primeiro.", "It knows an HM move. Make it forget the move in the game first.");
     case PKN_WHY_ITEM: return PKN_T("O item que ele segura não existe no jogo de destino. Tire o item no jogo primeiro.", "The item it holds doesn't exist in the destination game. Take the item in the game first.");
     case PKN_WHY_MAIL: return PKN_T("Ele segura uma carta. Tire a carta no jogo primeiro.", "It is holding Mail. Take the Mail in the game first.");
-    case PKN_WHY_HOLDING: return PKN_T("Ele segura um item, e este caminho não leva itens. Tire o item no jogo primeiro.", "It is holding an item, and this route doesn't carry items. Take the item in the game first.");
     case PKN_WHY_MEW: return PKN_T("Só o Mew de distribuição (treinador GF, número 22796) podia passar para a geração 7.", "Only the distribution Mew (Trainer GF, ID No. 22796) could move on to Generation VII.");
     case PKN_WHY_CELEBI: return PKN_T("O Celebi só podia passar a partir do nível 30.", "Celebi could only move on from level 30 up.");
     case PKN_WHY_ODD_EGG: return PKN_T("Ele sabe Dizzy Punch, o golpe de quem nasce do Odd Egg, e assim não podia passar. Faça-o esquecer o golpe no jogo primeiro.", "It knows Dizzy Punch, the move of those hatched from the Odd Egg, and couldn't move on like that. Make it forget the move in the game first.");

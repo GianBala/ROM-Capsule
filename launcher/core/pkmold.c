@@ -77,6 +77,7 @@ int pkn_tables_gen3(PknRom *r, PknTables *t) {
   if (pkn_rom_code(r, &c)) return -1;
   t->per_size = 28; t->nper = 412; t->max_species = 386; t->lang = idioma(pkn_rom_code_str(r));
   t->deoxys_form = t->group == PKN_G_RS ? 0 : t->group == PKN_G_E ? 3 : pkn_rom_code_str(r)[2] == 'R' ? 1 : 2;
+  t->version = t->group == PKN_G_E ? 3 : t->group == PKN_G_RS ? 1 + (pkn_rom_code_str(r)[2] == 'V') : 4 + (pkn_rom_code_str(r)[2] == 'G');
   const uint8_t *p = c.d, *q; /* há mais de uma lista que começa por 1, 2, 3: a certa pula do 251 para as espécies da geração 3 fora de ordem */
   while ((p = pkn_find(p, c.n - (size_t)(p - c.d), NAT, sizeof NAT, 2 * 411)) && !(r16(p + 2 * 276) == 252 && r16(p + 2 * 277) == 253 && r16(p + 2 * 278) == 254)) p++;
   if (!p || !(t->national = calloc(412, sizeof *t->national))) goto fim;
@@ -92,7 +93,9 @@ int pkn_tables_gen3(PknRom *r, PknTables *t) {
   memcpy(t->personal + 28 * t->internal[386], DEOXYS[t->deoxys_form], 6); /* a tabela tem sempre a forma normal: a do jogo está à parte, no código */
   static const uint8_t GOLPES[] = {0, 40, 0, 100, 35}, GOLPE2[] = {43, 50, 1, 100, 25}; /* o Pound e o Karate Chop, em linhas de 12 bytes: efeito, força, tipo, acerto e PP */
   for (q = c.d; (q = pkn_find(q, c.n - (size_t)(q - c.d), GOLPES, sizeof GOLPES, 354 * 12)) && memcmp(q + 12, GOLPE2, sizeof GOLPE2); q++) {}
-  if (!q || q - c.d < 12 || pkn_load_move_types(t, q - 12, 355, 12, 2)) goto fim;
+  if (!q || q - c.d < 12 || pkn_load_move_types(t, q - 12, 355, 12, 2) || !(t->pp = calloc(355, 1))) goto fim;
+  t->nmoves = 355;
+  for (int i = 1; i < 355; i++) t->pp[i] = q[12 * (i - 1) + 4];
   if (!(q = pkn_find(c.d, c.n, NOME, sizeof NOME, 11 * 411)) || q - c.d < 11 || !(t->raw_name = malloc(412 * 11))) goto fim;
   memcpy(t->raw_name, q - 11, 412 * 11);
   ret = 0;

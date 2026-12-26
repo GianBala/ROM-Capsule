@@ -34,6 +34,7 @@
 #include "embed.h"
 #include "fonts.hpp"
 #include "lang.hpp"
+#include "layout.hpp"
 #include "nativedlg.hpp"
 #include "theme.hpp"
 #include "view.hpp"
@@ -892,9 +893,9 @@ void frames(Gfx &gx, App &app, View &view, int n = 3) {
     app.poll(g_now);
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
+    ImGui::GetIO().DeltaTime = 1.0f / 60.0f;  // os quadros saem em microssegundos: sem isto o escurecimento dos diálogos nunca aparece
     view.pad.update(g_focus);
     view.pad_frame();
-    ImGui::GetIO().DeltaTime = 1.0f / 60.0f;  // os quadros saem em microssegundos: sem isto o escurecimento dos diálogos nunca aparece
     ImGui::NewFrame();
     view.frame();
     ImGui::Render();
@@ -2192,6 +2193,23 @@ struct UiPad : UiTr {  // um controle de mentira da SDL: o caminho inteiro é o 
   void eixo(SDL_GamepadAxis a, float v) { SDL_SetJoystickVirtualAxis(js, a, (Sint16)(v * 32767)); }
   void gatilho(SDL_GamepadAxis a) { eixo(a, 1); run(2); eixo(a, -1); run(4); }
   std::string foco() { return ImGui::GetIO().NavVisible ? focused_name() : ""; }
+  // a espessura do contorno do foco, em pixels, à esquerda do item e a meia altura: um segundo traço ao lado do primeiro a aumenta
+  int espessura() {
+    ImGuiContext &g = *ImGui::GetCurrentContext();
+    if (!g.NavWindow) return -1;
+    ImRect r = ImGui::WindowRectRelToAbs(g.NavWindow, g.NavWindow->NavRectRel[0]);
+    SDL_Surface *s = SDL_RenderReadPixels(gx.ren, nullptr);
+    if (!s) return -1;
+    int n = 0;
+    ImVec4 fg = ImGui::ColorConvertU32ToFloat4(theme().fg);
+    for (int x = (int)r.Min.x - 8; x < (int)r.Min.x; x++) {
+      float cr = 0, cg = 0, cb = 0, ca = 0;
+      SDL_ReadSurfacePixelFloat(s, x, (int)r.GetCenter().y, &cr, &cg, &cb, &ca);
+      n += fabsf(cr - fg.x) + fabsf(cg - fg.y) + fabsf(cb - fg.z) < 0.6f;
+    }
+    SDL_DestroySurface(s);
+    return n;
+  }
   // o que as setas alcançam, partindo de um item: o contorno tem de chegar a tudo o que se clica
   std::string inalcancaveis(const std::string &de, const std::vector<std::string> &todos) {
     const SDL_GamepadButton dir[4] = {SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_DPAD_DOWN, SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT};
@@ -2337,6 +2355,16 @@ void run_pad(const std::string &dir, const char *synth) {
       ui.bt(DIREITA); ui.bt(DIREITA);  // para os lados é o campo que manda, enquanto o cursor está nele
       CHECK(!ImGui::GetIO().WantTextInput && !ui.foco().empty() && ui.foco() != "busca", "com o cursor na busca, o controle volta a andar: foco em \"%s\"", ui.foco().c_str());
     }
+    // o contorno é uma linha só, nos dois temas (a ImGui desenha o dela junto, se deixarem: dá 4 pixels); são 2, ou 3 porque o renderizador por software arredonda para fora
+    for (int tema = 1; tema <= 2; tema++) {
+      app.theme_pref = tema;
+      for (const char *n : {"Jogar", "card:Black", "tab:2", "##menu", "aba:transferir", "sec:config", "Trocar ROM…"}) {
+        focus_on(n); ui.run(4);
+        if (gx.scale == 1) CHECK(ui.foco() == n && ui.espessura() >= 2 && ui.espessura() <= 3, "contorno de %s no tema %d: %d pixels de espessura", n, tema, ui.espessura());
+      }
+    }
+    app.theme_pref = 1;
+    ui.run(2);
     // o analógico direito rola o painel (com o foco nele) ou a lista
     focus_on("Jogar"); ui.run(3);
     ui.eixo(RY, -1); ui.run(60); ui.eixo(RY, 0); ui.run(3);

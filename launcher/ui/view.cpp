@@ -406,7 +406,7 @@ void View::draw_card(int gi, float cw, float ch) {
   ImGuiIO &io = ImGui::GetIO();
   ImVec2 p = ImGui::GetCursorScreenPos(), q(p.x + cw, p.y + ch);
   ImGui::PushID(gi);
-  bool clicked = ImGui::InvisibleButton("##card", ImVec2(cw, ch), ImGuiButtonFlags_EnableNav);
+  bool clicked = Hit("##card", ImVec2(cw, ch));
   track(std::string("card:") + g.g->key);
   ImGui::PopID();
   bool hov = ImGui::IsItemHovered(), sel = app.selected == gi;
@@ -867,7 +867,7 @@ int View::GameField(const char *id, const std::string &cur, const std::vector<st
   float h = S(38);
   ImGui::PushID(id);
   bool off = opts.size() <= 1 && cur.empty();  // só "Nenhum" para escolher: o campo fica apagado e não abre
-  bool clicked = ImGui::InvisibleButton("##campo", ImVec2(w, h), ImGuiButtonFlags_EnableNav) && !off;
+  bool clicked = Hit("##campo", ImVec2(w, h)) && !off;
   track(id);
   bool hov = ImGui::IsItemHovered() && !off, foc = Focused();
   float al = off ? 0.55f : 1.0f;
@@ -1284,7 +1284,7 @@ void View::draw_actions(Game &g) {
       ImGui::SetCursorScreenPos(ImVec2(p0.x + col * (tw + tg), p0.y + row * (th + tg)));
       ImGui::PushID(n);
       ImGui::BeginDisabled(pi.open);
-      bool clicked = ImGui::InvisibleButton("##tab", ImVec2(tw, th), ImGuiButtonFlags_EnableNav);
+      bool clicked = Hit("##tab", ImVec2(tw, th));
       track("tab:" + std::to_string(n));
       ImGui::EndDisabled();
       bool hov = ImGui::IsItemHovered() && !pi.open, sel = g.profile == n;

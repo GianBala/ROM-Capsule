@@ -49,6 +49,7 @@ std::string focused_name();                                                    /
 void focus_on(const std::string &name);                                       // o próximo item com este nome recebe o foco da navegação ("*": o primeiro que puder; "": desiste)
 bool tracked(const std::string &name, ImVec2 *center);
 std::string track_dups();                                                       // os nomes registrados mais de uma vez no quadro (a ImGui reclama de itens com o mesmo ID): vazio se não há
+bool Hit(const char *id, ImVec2 size);                                           // o botão invisível dos itens que desenham o próprio contorno (Focused e focus_ring): sem o da ImGui, que sairia como uma segunda linha
 void focus_ring(ImDrawList *dl, ImVec2 a, ImVec2 b, float rounding);                 // o contorno de quem tem o foco: na cor do texto, com uma folga, para não se confundir com o vermelho do que está escolhido nem sumir em volta do Jogar
 bool Focused();                                                                 // o item anterior tem o foco do teclado e o cursor de navegação está visível
 ImU32 kind_color(int kind);                                                     // a cor do texto de cada tipo

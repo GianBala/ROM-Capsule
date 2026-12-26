@@ -40,7 +40,7 @@ float View::draw_tabs(float x, float y) {
   for (int i = 0; i < 2; i++) {
     ImGui::SetCursorScreenPos(ImVec2(cx, a.y + S(3)));
     ImGui::PushID(i);
-    bool c = ImGui::InvisibleButton("##aba", ImVec2(w[i], h - S(6)), ImGuiButtonFlags_EnableNav);
+    bool c = Hit("##aba", ImVec2(w[i], h - S(6)));
     ImGui::PopID();
     track(i ? "aba:transferir" : "aba:jogos");
     nav_tab |= ImGui::IsItemFocused();
@@ -211,7 +211,7 @@ void View::tr_slot(int k, int pos, ImVec2 a, ImVec2 b) {
   bool stay = k == Transfer::FROM && c->st && c->why != PKN_WHY_OK;
   ImGui::SetCursorScreenPos(a);
   ImGui::PushID(k * 1000 + pos % PKN_BOX_SLOTS);
-  bool clicked = ImGui::InvisibleButton("##vaga", ImVec2(b.x - a.x, b.y - a.y), ImGuiButtonFlags_EnableNav);
+  bool clicked = Hit("##vaga", ImVec2(b.x - a.x, b.y - a.y));
   bool pressed = ImGui::IsItemActive(), kb = Focused();
   char nm[32];
   snprintf(nm, sizeof nm, "%s:%d", k ? "para" : "de", pos);
@@ -368,7 +368,7 @@ void View::tr_middle(float x, float y, float w, float h) {
   else snprintf(lab, sizeof lab, "%s", T("Levar", "Send"));
   float top = y + S(48), bh = S(46);
   ImGui::SetCursorScreenPos(ImVec2(x, top));
-  bool c = ImGui::InvisibleButton("##levar", ImVec2(w, bh), ImGuiButtonFlags_EnableNav) && on;
+  bool c = Hit("##levar", ImVec2(w, bh)) && on;
   track("tr:levar");
   ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
   bool hov = ImGui::IsItemHovered() && on;

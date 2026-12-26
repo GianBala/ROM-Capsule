@@ -104,9 +104,16 @@ bool tracked(const std::string &name, ImVec2 *center) {
 
 bool Focused() { return ImGui::IsItemFocused() && ImGui::GetIO().NavVisible; }
 
+bool Hit(const char *id, ImVec2 size) {
+  ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
+  bool c = ImGui::InvisibleButton(id, size, ImGuiButtonFlags_EnableNav);
+  ImGui::PopStyleColor();
+  return c;
+}
+
 void focus_ring(ImDrawList *dl, ImVec2 a, ImVec2 b, float rounding) {
-  float g = S(3);
-  dl->AddRect(ImVec2(a.x - g, a.y - g), ImVec2(b.x + g, b.y + g), theme().fg, rounding + g, 0, S(2));
+  float th = std::max(1.0f, roundf(S(2))), g = roundf(S(3)) + ((int)th % 2 ? 0.0f : 0.5f);  // o traço ocupa pixels inteiros: entre dois, sairia com uma borda apagada de cada lado
+  dl->AddRect(ImVec2(floorf(a.x) - g, floorf(a.y) - g), ImVec2(ceilf(b.x) + g, ceilf(b.y) + g), theme().fg, rounding + g, 0, th);
 }
 
 static ImU32 dim(ImU32 c, bool disabled) { return disabled ? with_alpha(c, 0.5f) : c; }
@@ -259,7 +266,7 @@ bool Btn(const char *label, const BtnOpt &o) {
   ImVec2 size(btn_width(label, o), line_h(px) + S(pady) * 2 + S(2));
   ImVec2 p = ImGui::GetCursorScreenPos();
   ImGui::PushID(label);
-  bool clicked = ImGui::InvisibleButton("##b", size, ImGuiButtonFlags_EnableNav) && !o.disabled;
+  bool clicked = Hit("##b", size) && !o.disabled;
   track(label);
   ImGui::PopID();
   bool hov = ImGui::IsItemHovered() && !o.disabled, act = ImGui::IsItemActive() && !o.disabled;
@@ -289,7 +296,7 @@ bool LinkBtn(const char *label, bool danger) {
   ImVec2 size(tw + S(4), line_h(px) + S(8));
   ImVec2 p = ImGui::GetCursorScreenPos();
   ImGui::PushID(label);
-  bool clicked = ImGui::InvisibleButton("##l", size, ImGuiButtonFlags_EnableNav);
+  bool clicked = Hit("##l", size);
   track(label);
   ImGui::PopID();
   bool hov = ImGui::IsItemHovered();
@@ -307,7 +314,7 @@ bool IconBtn(const char *id, Icon ic, const char *tip) {
   const Theme &t = theme();
   ImDrawList *dl = ImGui::GetWindowDrawList();
   ImVec2 size(S(38), S(38)), p = ImGui::GetCursorScreenPos();
-  bool clicked = ImGui::InvisibleButton(id, size, ImGuiButtonFlags_EnableNav);
+  bool clicked = Hit(id, size);
   track(id);
   bool hov = ImGui::IsItemHovered();
   if (hov) { ImGui::SetMouseCursor(ImGuiMouseCursor_Hand); ImGui::SetItemTooltip("%s", tip); }
@@ -331,7 +338,7 @@ bool Check(const char *label, bool *v, bool disabled) {
   ImVec2 size(wrap ? ImGui::GetContentRegionAvail().x : box + gap + tw + S(2), std::max(box, th) + S(4));
   ImVec2 p = ImGui::GetCursorScreenPos();
   ImGui::PushID(label);
-  bool clicked = ImGui::InvisibleButton("##c", size, ImGuiButtonFlags_EnableNav) && !disabled;
+  bool clicked = Hit("##c", size) && !disabled;
   track(label);
   ImGui::PopID();
   bool hov = ImGui::IsItemHovered() && !disabled;
@@ -460,7 +467,7 @@ bool SectionToggle(const char *id, const char *title, const char *summary, bool 
   float W = ImGui::GetContentRegionAvail().x, d = S(26), hh = d + S(14);
   ImVec2 p = ImGui::GetCursorScreenPos();
   ImGui::PushID(id);
-  bool clicked = ImGui::InvisibleButton("##sec", ImVec2(W, hh), ImGuiButtonFlags_EnableNav);
+  bool clicked = Hit("##sec", ImVec2(W, hh));
   track(id);
   ImGui::PopID();
   bool hov = ImGui::IsItemHovered();
@@ -495,7 +502,7 @@ int ProfileChips(const char *id, int sel, const bool off[4], const bool saved[4]
   for (int n = 1; n <= 4; n++) {
     ImGui::SetCursorScreenPos(ImVec2(p0.x + (float)(n - 1) * (w + gap), p0.y));
     ImGui::PushID(n);
-    bool click = ImGui::InvisibleButton("##p", ImVec2(w, h), ImGuiButtonFlags_EnableNav) && !off[n - 1];
+    bool click = Hit("##p", ImVec2(w, h)) && !off[n - 1];
     char nm[128];
     snprintf(nm, sizeof nm, "%s:perfil%d", id, n);
     track(nm);

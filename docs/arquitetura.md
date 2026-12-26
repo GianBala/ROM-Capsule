@@ -126,7 +126,7 @@ Acrescentar um aparelho de uma tela, em tese, é escrever o motor, um `machine.h
 | `sound.c/.h` | a saída de som: uma fila entregue à placa que, quando seca, continua a onda em vez de cortá-la |
 | `winpump.c/.h` | os eventos da janela sem parar o jogo enquanto ela é arrastada ou redimensionada no Windows (a leitura de eventos roda numa fiber); fora do Windows é o `SDL_PollEvent` |
 | `main_single.c` | janela, áudio, laço de tempo, menu, conexão entre janelas e modo sem janela dos aparelhos de uma tela |
-| `link.c/.h` | conexão entre duas janelas por socket Unix (ver [conexao-entre-janelas.md](conexao-entre-janelas.md)); só Game Boy, Color e GBA. O **DS** tem o seu: `systems/nds/src/dslink.c/.h` (mensagens com carga, identificador próprio), `wifi_ar.c` (o "ar" do Wi-Fi sobre ele), `wifi.c` e `wifi_mac.c` (o chip), em teste (seção "Nintendo DS" do mesmo documento) |
+| `link.c/.h` | conexão entre duas janelas por socket Unix (ver [conexao-entre-janelas.md](conexao-entre-janelas.md)); só Game Boy, Color e GBA. O **DS** tem o seu: `systems/nds/src/dslink.c/.h` (mensagens com carga, identificador próprio), `wifi_ar.c` (o "ar" do Wi-Fi sobre ele), `wifi.c` e `wifi_mac.c` (o chip), em teste (seção "Nintendo DS" do mesmo documento). O **3DS** também: `systems/3ds/src/air.c` (o ar entre até 4 janelas: sem fio local, infravermelho e StreetPass), `uds.c` (o sem fio local do console) e o servidor do próprio computador que faz o papel da internet (`http.c`, `nex.c`, `nexgame.c`, `gts.c`, `video.c`); nada sai para a rede (seção "Nintendo 3DS") |
 | `reslimit.h` | o limitador da alta resolução do DS e do 3DS: quando descer e quando tentar subir de novo, pela espera e pela sobra do quadro |
 | `resample.c/.h` | reamostragem do áudio para velocidades diferentes de 1x (tom alterado) e esticamento no tempo WSOLA (tom mantido) |
 | `font.h` | fonte 8x16 de 1 bit, Latin-1, gerada por `gen-font.py` |
@@ -156,7 +156,7 @@ recarrega a máquina. Nos cinco aparelhos o desenho passa por `layout.c` e `view
 | ROM e save | o motor (`gb_load`, `gba_load`, `nds_load_profile`) | só o motor |
 | Arquivo de configurações | `settings.c` | o menu e o `main` |
 | Relógio do console | `clock.c` (valor) e o motor (como o jogo o lê) | menu, `main`, motor |
-| Socket do link | `link.c` | o motor (serial/SIO) e o `main` (aviso, pausa) |
+| Socket do link | `link.c`; no DS, `dslink.c`; no 3DS, `air.c` | o motor (serial/SIO, Wi-Fi) e o `main` (aviso, pausa) |
 | Janela, textura, áudio | o `main` | ninguém mais |
 | Identidade do jogo | `game.conf` (origem), `game.h` (gerado) | o código comum e o motor, só leitura |
 

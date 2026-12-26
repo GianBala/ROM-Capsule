@@ -405,7 +405,7 @@ std::string Transfer::met_place(int k, const PknMonInfo &m) const {
 
 std::string Transfer::met_detail(const PknMonInfo &m) {
   std::string s;
-  auto mais = [&](const std::string &x) { s += (s.empty() ? "" : " · ") + x; };
+  auto mais = [&](const std::string &x) { s += (s.empty() ? "" : "\xC2\xA0· ") + x; };  // o espaço que não quebra deixa o ponto no fim da linha, e não no começo da outra
   if (m.met == PKN_MET_NONE) return s;
   if (m.met == PKN_MET_REGION && m.place == 55) mais("Pal Park");
   if (m.met == PKN_MET_REGION && m.place >= 30001 && m.origin && m.origin < 16) mais("Poké Transfer");

@@ -483,7 +483,7 @@ void View::tr_middle(float x, float y, float w, float h) {
       int gen = pkn_group_gen(tr.side[fs].rom->view.group);
       struct Row { const char *rot; std::string val; int item = 0; std::string sub = ""; };  // o desenho do item fica à direita do nome; `sub`, embaixo
       std::vector<Row> rows = {{T("Apelido", "Nickname"), m->nicknamed ? m->name : ""}, {T("Natureza", "Nature"), tr.text(fs, PKN_TXT_NATURE, m->nature)}, {T("Habilidade", "Ability"), tr.text(fs, PKN_TXT_ABILITY, m->ability)},
-        {T("Item", "Item"), gen == 1 ? "" : m->item ? tr.text(fs, PKN_TXT_ITEM, m->item) : T("Nenhum", "None"), m->item}, {T("Treinador", "Trainer"), m->ot},
+        {T("Item", "Item"), gen == 1 ? "" : m->item ? tr.text(fs, PKN_TXT_ITEM, m->item) : T("Nenhum", "None"), m->item}, {T("Treinador original", "Original Trainer"), m->ot},
         {m->egg ? T("Veio de", "From") : m->hatched ? T("Nasceu em", "Hatched at") : T("Capturado em", "Caught at"), tr.met_place(fs, *m), 0, tr.met_detail(*m)}};
       if (m->egg) {  // sem apelido, item nem treinador, que é quem chocar; e quanto falta
         rows = {rows[1], rows[2], rows[5]};

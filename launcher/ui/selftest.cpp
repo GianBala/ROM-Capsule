@@ -1927,7 +1927,7 @@ void run_transfer(const std::string &root, const std::string &synth) {
     ui.click_on("Transferir agora");
     ui.espera();
     CHECK(tr.phase == Transfer::Phase::Done && tr.went.size() == 1 && tr.went[0].species == 25 && tr.cell(0, 2)->st == 0 && tr.cell(1, 122)->st == 1 && tr.cell(1, 122)->m.item == 190, "%s", tr.error.c_str());
-    CHECK(tr.cell(1, 122)->m.ball == 4 && tr.met_place(1, tr.cell(1, 122)->m) == "Região de Hoenn" && !Transfer::met_detail(tr.cell(1, 122)->m).compare(0, 9, "Pal Park "), "%s", Transfer::met_detail(tr.cell(1, 122)->m).c_str());
+    CHECK(tr.cell(1, 122)->m.ball == 4 && tr.met_place(1, tr.cell(1, 122)->m) == "Região de Hoenn" && !Transfer::met_detail(tr.cell(1, 122)->m).compare(0, 8, "Pal Park"), "%s", Transfer::met_detail(tr.cell(1, 122)->m).c_str());
     ui.click_on("Transferir mais");
     // o mesmo jogo é destino de um e origem do outro
     ui.click_on("tr:de");

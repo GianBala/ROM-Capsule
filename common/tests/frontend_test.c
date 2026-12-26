@@ -1346,7 +1346,8 @@ static void test_pace_resize(void) {
   p.dev = 0;
   CHECK(pace_present_due(&p, 1.0) && pace_present_due(&p, 1.0), "nem sem som");
   p.dev = dev;
-  SDL_Delay(520);
+  /* pelo mesmo relógio de pace_window: no Linux o SDL_Delay usa outro, e no WSL os dois chegam a diferir em 8% */
+  for (Uint64 t = SDL_GetPerformanceCounter(); SDL_GetPerformanceCounter() - t < SDL_GetPerformanceFrequency() * 51 / 100;) SDL_Delay(5);
   CHECK(pace_present_due(&p, 1.0) && pace_present_due(&p, 1.0), "meio segundo depois da última mudança, tudo volta a ser apresentado");
   pace_window(&p, 641, 481);
   CHECK(!pace_present_due(&p, 1.0), "mudar só a altura também conta");
@@ -1485,7 +1486,7 @@ static void test_pump(void) {
   Uint32 ref = SDL_GetTicks() - t0; /* num programa sem janela visível o Windows 11 arredonda cada espera para uns 15 ms */
   printf("   10 esperas de 5 ms com a janela andando: %u ms (SDL_Delay: %u ms)\n", dt, ref);
   CHECK(pump_held() && junto == 10, "durante a espera a janela anda, uma vez por movimento do mouse");
-  CHECK(dt >= 45 && dt < ref + 40, "...e a espera dura o que se pediu");
+  CHECK(dt >= 40 && dt < ref + 40, /* cada espera arredonda para baixo, em milissegundos inteiros */ "...e a espera dura o que se pediu");
   x0 = onde(h); junto = 0;
   for (int i = 1; i <= 10; i++) { PostMessageW(h, MSG_ANDA, 0, 0); SDL_Delay(2); pump_tick(); junto += onde(h) == x0 + i; }
   CHECK(junto == 10, "no meio do quadro (pump_tick) também, e já está no lugar novo quando a vez volta");

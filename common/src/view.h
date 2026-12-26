@@ -21,7 +21,7 @@ void view_free(View *v);
 void view_draw(View *v, int slot, SDL_Texture *tex, const SDL_Rect *src, const SDL_Rect *dst, FilterMode filter);
 /* Renderizador sem vsync (o ritmo é o do som, pace.h), sem exigir aceleração: o SDL prefere o acelerado e cai para o de software se o driver recusar. */
 SDL_Renderer *view_create_renderer(SDL_Window *win);
-/* Entrega cada imagem na atualização seguinte do monitor (on), ou na hora. É o que deixa o G-Sync e o FreeSync agirem em tela cheia: o monitor espera o quadro do jogo, em vez de seguir um ritmo fixo.
+/* Entrega cada imagem na atualização seguinte do monitor (on), ou na hora. É o que deixa o G-Sync e o FreeSync agirem: o monitor espera o quadro do jogo, em vez de seguir um ritmo fixo.
  * Só com o Direct3D 11 (o que view_create_renderer pede no Windows); com outro, nada muda. Devolve se ficou ligado. */
 bool view_vsync(SDL_Window *win, bool on);
 /* As atualizações do monitor onde a janela está agora. */

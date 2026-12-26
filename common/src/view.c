@@ -67,11 +67,41 @@ void view_draw(View *v, int slot, SDL_Texture *tex, const SDL_Rect *src, const S
   SDL_RenderCopy(ren, tex, src, dst);
 }
 
+#ifdef _WIN32
+#include <SDL_syswm.h>
+#include <windows.h>
+#include <dwmapi.h>
+
+static HWND handle(SDL_Window *win) {
+  SDL_SysWMinfo info;
+  SDL_VERSION(&info.version);
+  return win && SDL_GetWindowWMInfo(win, &info) && info.subsystem == SDL_SYSWM_WINDOWS ? info.info.win.window : NULL;
+}
+
+/* Uma função da dwmapi.dll, carregada na hora: num Windows sem ela, o jogo abre do mesmo jeito. */
+static void *dwm(const char *name) {
+  static void *dll;
+  if (!dll) dll = SDL_LoadObject("dwmapi.dll");
+  return dll ? SDL_LoadFunction(dll, name) : NULL;
+}
+
+/* Com os cantos arredondados do Windows 11 a imagem da janela passa pelo compositor da tela, e o G-Sync só age em tela cheia ou maximizada; com cantos retos, em qualquer tamanho (medido em
+ * 26/12/2026). O Windows 10 não conhece o atributo e recusa, sem efeito. */
+static void square_corners(SDL_Window *win) {
+  HRESULT(WINAPI *set)(HWND, DWORD, LPCVOID, DWORD);
+  HWND h = handle(win);
+  *(void **)&set = dwm("DwmSetWindowAttribute");
+  DWORD square = 1; /* DWMWCP_DONOTROUND */
+  if (h && set) set(h, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &square, sizeof square);
+}
+#endif
+
 SDL_Renderer *view_create_renderer(SDL_Window *win) {
 #ifdef _WIN32
   /* O Direct3D 9, o primeiro da lista do SDL, entrega a imagem por cópia, e com ela o G-Sync não age (medido em 26/12/2026: o monitor fica em 144 Hz fixos). Sem Direct3D 11, o SDL tenta os outros.
    * A variável de ambiente SDL_RENDER_DRIVER continua valendo mais que isto. */
   SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER, "direct3d11", SDL_HINT_DEFAULT);
+  square_corners(win);
 #endif
   SDL_Renderer *ren = SDL_CreateRenderer(win, -1, 0); /* sem exigir aceleração: o SDL prefere o acelerado e cai para o de software (VM sem 3D, desktop remoto) */
   return ren;
@@ -91,32 +121,26 @@ bool view_vsync(SDL_Window *win, bool on) {
 }
 
 #ifdef _WIN32
-#include <SDL_syswm.h>
-#include <windows.h>
-#include <dwmapi.h>
-
 /* A SDL só diz a taxa inteira, e a que o monitor tinha quando o programa abriu. A do Windows vale para agora. */
 static double screen_hz(SDL_Window *win) {
-  SDL_SysWMinfo info;
-  SDL_VERSION(&info.version);
-  if (!win || !SDL_GetWindowWMInfo(win, &info) || info.subsystem != SDL_SYSWM_WINDOWS) return 0;
+  HWND h = handle(win);
+  if (!h) return 0;
   MONITORINFOEXW mon;
   DEVMODEW mode;
   SDL_zero(mon); SDL_zero(mode);
   mon.cbSize = sizeof mon;
   mode.dmSize = sizeof mode;
-  if (!GetMonitorInfoW(MonitorFromWindow(info.info.win.window, MONITOR_DEFAULTTONEAREST), (MONITORINFO *)&mon)) return 0;
+  if (!GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), (MONITORINFO *)&mon)) return 0;
   return EnumDisplaySettingsW(mon.szDevice, ENUM_CURRENT_SETTINGS, &mode) ? (double)mode.dmDisplayFrequency : 0;
 }
 
-/* Quando o monitor começou uma atualização e quanto cada uma dura, segundo quem compõe a tela (dwmapi.dll, carregada na hora: é a única função que usamos dela). */
+/* Quando o monitor começou uma atualização e quanto cada uma dura, segundo quem compõe a tela. */
 static bool screen_beat(double *start, double *period) {
   static HRESULT(WINAPI *timing)(HWND, DWM_TIMING_INFO *);
   static bool tried;
   if (!tried) {
     tried = true;
-    void *dll = SDL_LoadObject("dwmapi.dll");
-    if (dll) *(void **)&timing = SDL_LoadFunction(dll, "DwmGetCompositionTimingInfo");
+    *(void **)&timing = dwm("DwmGetCompositionTimingInfo");
   }
   DWM_TIMING_INFO t;
   SDL_zero(t);

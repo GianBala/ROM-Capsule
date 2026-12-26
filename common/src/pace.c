@@ -80,16 +80,19 @@ void pace_refresh(Pace *p, Refresh r) {
 /* O jogo faz mais quadros por segundo que o monitor (na velocidade pedida, ou na que o motor alcança)? Então nem todos aparecem. */
 static bool beyond(const Pace *p, double spd) { return spd != 1.0 && fmin(spd, pace_speed(p)) > p->present_hz * p->frame_s * 1.001; }
 
+void pace_monitor(Pace *p, SDL_Window *win, bool front) {
+  Refresh r = view_refresh(win);
+  /* com quadros de sobra, a entrega de cada um prenderia o motor até o monitor aceitar; e uma janela atrás de outra ficaria presa ao ritmo do jogo da frente */
+  p->leads = view_vsync(win, front && r.hz * p->frame_s >= 1 && !beyond(p, p->prev_spd));
+  if (p->leads) r.start = 0; /* as atualizações começam com as imagens, e não quando o compositor da tela diz */
+  pace_refresh(p, r);
+}
+
 void pace_follow(Pace *p, SDL_Window *win) {
   Uint64 now = SDL_GetPerformanceCounter();
-  bool full = win && (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN);
-  if (p->looked && now - p->looked < p->freq / 2 && full == p->full) return;
+  if (p->looked && now - p->looked < p->freq / 2) return;
   p->looked = now;
-  p->full = full;
-  Refresh r = view_refresh(win);
-  p->leads = view_vsync(win, r.hz * p->frame_s >= 1) && full;
-  if (p->leads && !beyond(p, p->prev_spd)) r.start = 0; /* as atualizações começam com as imagens, e não quando o compositor da tela diz */
-  pace_refresh(p, r);
+  pace_monitor(p, win, win && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS));
 }
 
 bool pace_present_due(Pace *p, double spd) {

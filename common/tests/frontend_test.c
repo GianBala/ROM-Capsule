@@ -1695,28 +1695,23 @@ static void test_vsync(void) {
     #define SINCRONIA (SDL_GetRendererInfo(ren, &info), (info.flags & SDL_RENDERER_PRESENTVSYNC) != 0)
     CHECK(!SINCRONIA && view_vsync(win, true) && SINCRONIA && view_vsync(win, true) && SINCRONIA && !view_vsync(win, false) && !SINCRONIA, "view_vsync liga e desliga a sincronia da imagem");
     pace_init(&p, 0, 1.0 / 20, 44100, 60.0); /* um jogo de 20 quadros por segundo cabe em qualquer monitor */
-    pace_follow(&p, win);
-    CHECK(SINCRONIA && !p.leads, "numa janela, a sincronia fica ligada, e o monitor segue o ritmo dele");
+    pace_monitor(&p, win, true); /* a taxa do monitor; a contagem só recomeça quando ela muda */
+    p.grid = 1;
+    pace_monitor(&p, win, true);
+    CHECK(SINCRONIA && p.leads && p.grid == 1, "a janela em foco: a sincronia fica ligada, e as atualizações começam com as imagens, e não quando o compositor da tela diz");
+    pace_monitor(&p, win, false);
+    CHECK(!SINCRONIA && !p.leads && (p.grid != 1 || !view_refresh(win).start), "atrás de outra janela, desligada, e o monitor segue o ritmo dele");
+    pace_monitor(&p, win, true);
+    p.prev_spd = INFINITY;
+    pace_monitor(&p, win, true);
+    CHECK(!SINCRONIA && !p.leads, "com quadros de sobra, também: a entrega de cada um prenderia o motor");
     pace_init(&p, 0, 1.0 / 2000, 44100, 60.0);
-    pace_follow(&p, win);
-    CHECK(!SINCRONIA && !p.leads, "com o monitor mais lento que o jogo, desligada: ela o atrasaria");
+    pace_monitor(&p, win, true);
+    CHECK(!SINCRONIA && !p.leads, "com o monitor mais lento que o jogo, também: ela o atrasaria");
     pace_init(&p, 0, 1.0 / 20, 44100, 60.0);
+    pace_monitor(&p, win, true);
     pace_follow(&p, win);
-    SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN_DESKTOP);
-    bool full = (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0;
-    pace_follow(&p, win);
-    CHECK(full && p.leads && SINCRONIA, "ao passar para tela cheia, cada imagem começa uma atualização, sem esperar o meio segundo da consulta");
-    p.looked = 0; p.grid = 1;
-    pace_follow(&p, win);
-    CHECK(p.grid == 1, "...e o instante das atualizações não vem do compositor da tela");
-    bool beat = view_refresh(win).start > 0;
-    p.looked = 0; p.prev_spd = INFINITY;
-    pace_follow(&p, win);
-    CHECK(!beat || p.grid != 1, "...a não ser com quadros de sobra: fora de fase, a entrega de cada imagem prenderia o motor");
-    p.prev_spd = 1.0;
-    SDL_SetWindowFullscreen(win, 0);
-    pace_follow(&p, win);
-    CHECK(!p.leads, "...e ao voltar, não");
+    CHECK(!SINCRONIA && !p.leads, "pace_follow olha o foco (a janela deste teste não tem)");
     #undef SINCRONIA
   } else printf("sem Direct3D 11: a sincronia da imagem não foi testada\n");
   if (ren) SDL_DestroyRenderer(ren);

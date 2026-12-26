@@ -17,7 +17,7 @@ arquivo de configurações e a linha de comando. Vale para os 20 jogos; o que é
 | Tamanho mínimo | Game Boy e Color 160x144; GBA 320x312; DS 320x360 (o menu de remapeamento precisa de espaço) |
 | Desenho | o quadro fica centralizado e com a proporção exata, no tamanho que "Tamanho da imagem" dá: **preencher** (padrão: a maior escala, fracionária, que cabe, em janela redimensionada e em tela cheia), **inteira** (só múltiplos exatos, o comportamento de antes) ou **mista** (inteira quando aproveita pelo menos 90% do que preencher aproveitaria). O filtro ("Nítido", "Suave" ou "Nítido suave", o padrão) está em [Tela e imagem](#tela-e-imagem) |
 | Taxa do monitor | seguida sempre, sem opção: cada quadro entra na atualização certa do monitor em que a janela está, a 1x e no turbo (veja [Turbo](#turbo-câmera-lenta-e-som)). Não há item de vsync (saiu em 7/12/2026) |
-| G-Sync e FreeSync | automáticos em **tela cheia** no Windows, se estiverem ligados no painel da placa de vídeo; em janela o monitor segue o ritmo fixo dele (veja [Turbo](#turbo-câmera-lenta-e-som)) |
+| G-Sync e FreeSync | automáticos no Windows, se estiverem ligados no painel da placa de vídeo: em tela cheia e, com a opção "tela cheia e janela" da NVIDIA, em janela de qualquer tamanho, para a que está em foco (veja [Turbo](#turbo-câmera-lenta-e-som)) |
 | Tela cheia | F11 |
 | Menu | Esc; no controle, R3 (o clique do analógico direito) |
 | Fechar | fechar a janela, ou "Sair do jogo" no menu; o save é gravado ao sair |
@@ -177,14 +177,17 @@ continua direcional).
     A velocidade do jogo e o som não mudaram (nenhuma falha, inclusive ligando e desligando o turbo a cada 2 s). A 4x o DS roda no limite do motor. Com o relógio de outros monitores simulado (50, 59, 59,94, 60, 75,
     120, 165 e 240 Hz, Red), o turbo dá um quadro por atualização em todos, e a 1x em 60 Hz as atualizações com quadro repetido caíram de 4,3% para 1,2 a 1,5% (o mínimo com 59,7 quadros por segundo é 0,5%).
   - **O que não dá para mudar:** o jogo faz cerca de 60 quadros por segundo a 1x. Em 144 Hz cada um fica 2 ou 3 atualizações na tela; mais que isso seria inventar quadros.
-- **G-Sync e FreeSync (26/12/2026).** Em tela cheia o monitor espera o quadro do jogo, em vez de seguir um ritmo fixo: a 1x cada quadro fica na tela o tempo dele, e não ora 2, ora 3 atualizações de 144 Hz.
+- **G-Sync e FreeSync (26/12/2026).** O monitor espera o quadro do jogo, em vez de seguir um ritmo fixo: a 1x cada quadro fica na tela o tempo dele, e não ora 2, ora 3 atualizações de 144 Hz.
   - **O que faltava.** O SDL escolhia o Direct3D 9, que entrega a imagem por cópia. Com o Direct3D 11 e a imagem sincronizada (`view_vsync`) o G-Sync age. A imagem é igual ponto a ponto nos três filtros, e
     mudar o tamanho da janela custa 0,3 ms em vez de 1,8.
   - **Medido** contando as atualizações reais do monitor (RTX 4060, 144 Hz, G-Sync ligado), em tela cheia: Direct3D 9, 144,0 por segundo com o jogo a 59,7; agora Red 59,5, Diamond 60,0 e X 61,8 a 1x, e Red
     119,5 a 2x. A 4x há mais quadros que atualizações, e o monitor fica no máximo (Diamond 144,0, X 143,7).
+  - **Em janela** faltava outra coisa: com os cantos arredondados do Windows 11 a imagem passa pelo compositor da tela, e o G-Sync só agia com a janela maximizada (nem a 1880x1000 em janela solta). O jogo pede
+    cantos retos (`square_corners`), e ele age em qualquer tamanho: X 63,1, Red 62,2 e Diamond a 2x 120,0 atualizações por segundo, em janela pequena ou média. Com X e Diamond abertos juntos, 60 a 61, sem falha de som.
+  - **Só a janela em foco** se sincroniza (`pace_monitor`), e só se todos os quadros cabem no monitor: as outras do grupo não ficam presas ao ritmo dela, e o turbo não espera pela entrega.
   - **O ritmo** (`Pace.leads`): com o monitor esperando o jogo, só importa a distância mínima entre duas imagens; com quadros de sobra, volta a valer a grade do ritmo máximo.
   - **Num monitor mais lento que o jogo** (50 Hz) a sincronia fica desligada: ela atrasaria o jogo.
-  - **Não verificado:** FreeSync numa placa AMD (o caminho é o mesmo, o do Windows), G-Sync em janela (depende da opção "janela e tela cheia" do painel da NVIDIA) e Linux, onde nada mudou.
+  - **Não verificado:** FreeSync numa placa AMD (o caminho é o mesmo, o do Windows), um segundo monitor e Linux, onde nada mudou.
 - **Quadros que ninguém vê não são compostos** (GBA e DS): o ritmo decide com um quadro de antecedência quais serão apresentados e o motor pula a composição da imagem
   dos outros, guardando só o estado que o desenho deixa. O jogo e a imagem dos quadros mostrados não mudam (`common/scripts/pular-desenho.sh` confere). No DS a captura
   de tela do jogo impede o pulo. O Game Boy e o Color não precisam, e o 3DS não pode.

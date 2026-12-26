@@ -203,7 +203,8 @@ Fatos medidos que a conversão e a tela usam:
 - **Save da geração 5:** Black e White têm as cópias em 0x0 e 0x24000 (rodapé em 0x23F00); Black 2 e White 2, em 0x0 e 0x26000 (rodapé em 0x25F00). A mochila começa em 0x18400: itens em +0 (310 vagas), itens-chave em +0x4D8 (83), TMs em
   +0x624 (109), remédios em +0x7D8 (48) e frutas em +0x898 (64). O bolso de cada item está na ROM (`a/0/2/4`, bits 7 a 9 do u16 em +8), e o item devolvido entra no fim do bolso.
 - **"Já tem a Pokédex":** X e Y, 0x17A00 bit 1; Omega Ruby e Alpha Sapphire, 0x18400 bit 1; Sun e Moon, 0x4200 bit 17; Ultra Sun e Ultra Moon, 0x462C bit 16.
-- **Vaga vazia:** nos saves de 3DS é um Pokémon cifrado sem espécie; nos nunca usados pode ser tudo zero. As duas valem como vazia.
+- **Vaga vazia:** nos saves de 3DS é um Pokémon cifrado sem espécie [M]. Tudo em zeros **não** serve: o jogo mostra um "Egg" de "Mystery Zone" na vaga (Moon e Alpha Sapphire [M]) e mantém os zeros ao salvar [M]. Até 26/12/2026 a aba
+  gravava assim a vaga de quem saía de um jogo de 3DS; agora grava a vaga cifrada, e a próxima transferência conserta as que a versão antiga deixou nos dois saves. Não foi testado chocar nem soltar esse ovo.
 - **Ícones do DS** (`a/0/0/7`): a tabela de paletas está no arm9 e é achada pela assinatura dos primeiros 24 bytes; ovo em 650 (Black e White) ou 683 (Black 2 e White 2), o ovo do Manaphy a seguir, e as formas depois deles, pela posição em `personal` +0x1E.
 - **Ícones do 3DS:** uma tabela no código, 16 bytes por espécie (macho, fêmea, lista de formas, quantidade); o ovo é o último. Na geração 7 o desenho é o quadro de 40 × 30 em (12, 1).
 - **Textos** (espécie, item, habilidade, natureza): `a/0/0/2`, 70, 54, 182 e 24 (Black e White) e 90, 64, 374 e 27 (Black 2 e White 2); `a/0/7/4`, 80, 98, 34 e 47 (X e Y); `a/0/7/3`, 98, 116, 37 e 51 (Omega Ruby e Alpha Sapphire);

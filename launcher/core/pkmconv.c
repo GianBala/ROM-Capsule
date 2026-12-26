@@ -27,7 +27,7 @@ static unsigned soma(const uint8_t *d, size_t n) { unsigned c = 0; for (size_t i
 static int abre(const uint8_t *enc, uint8_t *out, size_t parte, uint32_t semente) {
   uint8_t d[4 * 56]; int o[4]; size_t z = 0;
   while (z < 8 + 4 * parte && !enc[z]) z++;
-  if (z == 8 + 4 * parte) { memset(out, 0, z); return 0; } /* tudo zero, sem cifra: também é uma vaga vazia */
+  if (z == 8 + 4 * parte) { memset(out, 0, z); return 0; } /* tudo zero, sem cifra: aqui conta como vaga vazia, mas no 3DS o jogo mostra um ovo (pkn_mon67_empty) */
   memcpy(d, enc + 8, 4 * parte);
   cifra(d, 4 * parte, semente);
   ordem((r32(enc) >> 13 & 31) % 24, o);
@@ -48,7 +48,7 @@ void pkn_mon67_seal(const uint8_t u[PKN_MON67], uint8_t enc[PKN_MON67]) {
   cifra(d, sizeof d, ec);
   memcpy(enc + 8, d, sizeof d);
 }
-
+void pkn_mon67_empty(uint8_t enc[PKN_MON67]) { static const uint8_t nada[PKN_MON67]; pkn_mon67_seal(nada, enc); }
 
 /* o de GBA: o cabeçalho fica em claro e as quatro partes são cifradas com uma chave só, sem gerador */
 static int abre_mon3(const uint8_t *enc, uint8_t *out) {
@@ -89,7 +89,7 @@ void pkn_mon_seal(PknGroup g, const uint8_t *u, uint8_t *enc) {
 }
 void pkn_mon_empty(PknGroup g, uint8_t *enc) {
   int n = pkn_group_gen(g);
-  if (n == 4 || n == 5) pkn_mon5_empty(enc); else memset(enc, 0, n < 3 ? PKN_MONGB : n == 3 ? PKN_MON3 : PKN_MON67);
+  if (n > 5) pkn_mon67_empty(enc); else if (n > 3) pkn_mon5_empty(enc); else memset(enc, 0, n < 3 ? PKN_MONGB : PKN_MON3);
 }
 
 /* ---- nível: a experiência que cada curva de crescimento pede */

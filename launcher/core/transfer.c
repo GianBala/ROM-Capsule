@@ -245,6 +245,14 @@ int pkn_transfer_preview(const PknSide *from, const PknSide *to, int box, int sl
   return 0;
 }
 
+static void esvazia(PknSave *s, int box, int slot) { pkn_mon_empty(s->group, pkn_save_slot(s, box, slot)); }
+/* Até 26/12/2026 quem saía de um jogo de 3DS deixava a vaga toda em zeros, e o jogo mostra um ovo ali. Os jogos nunca gravam uma vaga assim: as que houver são esvaziadas direito. */
+static void conserta_vagas(PknSave *s) {
+  static const uint8_t zeros[PKN_MON67];
+  if (pkn_group_gen(s->group) < 6) return;
+  for (int b = 0; b < s->boxes; b++) for (int k = 0; k < s->slots; k++) if (!memcmp(pkn_save_slot(s, b, k), zeros, PKN_MON67)) esvazia(s, b, k);
+}
+
 /* Faz a lista inteira nas cópias em memória `from` e `to`. Tudo é conferido aqui: a mesma função serve para responder à tela e para gravar. */
 static PknWhy aplica(PknSide *from, PknSide *to, const PknMove *mv, int n, int *bad) {
   const PknRoute *rt = pkn_route(from->tab->group, to->tab->group);
@@ -263,7 +271,7 @@ static PknWhy aplica(PknSide *from, PknSide *to, const PknMove *mv, int n, int *
     pkn_mon_info(out, to->tab, &inf);
     if (!inf.egg) pkn_save_dex_register(&to->save, to->tab, out); /* o ovo só entra na Pokédex quando choca */
     if (!inf.egg && pkn_group_gen(to->tab->group) < 3) pkn_gb_dex(&to->save, from->tab->national[mon[1]]); /* quem evoluiu na chegada foi visto dos dois jeitos */
-    pkn_mon_empty(from->save.group, pkn_save_slot(&from->save, mv[i].from_box, mv[i].from_slot));
+    esvazia(&from->save, mv[i].from_box, mv[i].from_slot);
   }
   *bad = -1;
   return PKN_WHY_OK;
@@ -378,6 +386,7 @@ PknTransferStatus pkn_transfer_commit(PknSide *from, PknSide *to, const PknMove 
   tem_a = 1;
   if (copia(to, &b)) goto fim;
   tem_b = 1;
+  conserta_vagas(&a.save); conserta_vagas(&b.save);
   if ((r->why = aplica(&a, &b, mv, n, &r->bad))) { st = PKN_TR_REFUSED; goto fim; }
   if (!(quer = malloc((size_t)n * PKN_MON67))) goto fim;
   for (int i = 0; i < n; i++) memcpy(quer + (size_t)i * PKN_MON67, pkn_save_slot(&b.save, mv[i].to_box, mv[i].to_slot), (size_t)b.save.slot_size);

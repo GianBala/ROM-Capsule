@@ -19,6 +19,7 @@ int pkn_mon5_open(const uint8_t enc[PKN_MON5], uint8_t out[PKN_MON5]);     /* 1 
 void pkn_mon5_empty(uint8_t enc[PKN_MON5]);                                /* a vaga vazia como o jogo a grava */
 int pkn_mon67_open(const uint8_t enc[PKN_MON67], uint8_t out[PKN_MON67]);  /* o mesmo, no 3DS */
 void pkn_mon67_seal(const uint8_t mon[PKN_MON67], uint8_t enc[PKN_MON67]); /* calcula a soma, embaralha e cifra */
+void pkn_mon67_empty(uint8_t enc[PKN_MON67]);                              /* a vaga vazia: cifrada, senão o jogo mostra um ovo no lugar */
 
 /* os mesmos, escolhidos pela geração do jogo */
 int pkn_mon_open(PknGroup g, const uint8_t *enc, uint8_t *out);

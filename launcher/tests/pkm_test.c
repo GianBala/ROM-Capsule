@@ -811,6 +811,19 @@ static int troca_forma(PknSide *a, PknSide *b, int sp, int f, int it, int mv) { 
   p16(u + 8, (unsigned)sp); u[0x1D] = (uint8_t)(f << 3); p16(u + 0xA, (unsigned)it); if (mv) p16(u + 0x5A, (unsigned)mv); pkn_mon67_seal(u, e);
   int w = pkn_transfer_check(a, b, 0, 0); memcpy(e, g, 232); return w;
 }
+/* A vaga vazia como os jogos de 3DS a gravam, medida nos saves deles: a chave é zero, o que vem depois da soma é o começo da cifra dessa chave (00 00 7E E9) e a soma bate. Tudo em zeros não serve: o
+ * jogo mostra um ovo. A pergunta não é feita a pkn_mon67_open, que aceita zeros para mostrar como vazia a vaga que uma versão antiga deixou. */
+static int vazia_no_jogo(const uint8_t *e) {
+  static const uint8_t INI[] = {0, 0, 0, 0, 0, 0}, CIFRA[] = {0, 0, 0x7E, 0xE9};
+  unsigned c = 0, k = 0; uint32_t x = 0;
+  for (int i = 8; i < 232; i += 2) { x = x * 0x41C64E6Du + 0x6073u; unsigned v = g16(e + i) ^ x >> 16; c += v; if (i == 8) k = v; }
+  return !memcmp(e, INI, 6) && !memcmp(e + 8, CIFRA, 4) && (c & 0xFFFF) == g16(e + 6) && !k;
+}
+static int vagas_em_zeros(const PknSave *s) {
+  static const uint8_t z[232]; int n = 0;
+  for (int k = 0; k < s->boxes * 30; k++) n += !memcmp(pkn_save_slot(s, k / 30, k % 30), z, 232);
+  return n;
+}
 static void test_3ds(int i, int j) {
   PknSide a, b, a2, b2; PknTransferResult r; PknMove L[NBONS]; int n = 0, sobe = ger(i) < ger(j), g7 = ger(i) == 7; uint8_t u[232], v[232]; static uint8_t antes[NBONS][232];
   origem_3ds(i); g_vazio = 1; save_de(P("3ds.sav"), j, 1); g_vazio = 0; mexe(P("3ds.sav"), j, outro_dono, j);
@@ -832,9 +845,11 @@ static void test_3ds(int i, int j) {
   }
   CHECK(pkn_transfer_commit(&a, &b, L, n, &r, NULL, NULL) == PKN_TR_OK); pkn_remove(r.backup_from); pkn_remove(r.backup_to);
   abre_par(&a2, &b2, i, j); CHECK(!memcmp(a.hash, a2.hash, 32) && !memcmp(b.hash, b2.hash, 32));
+  CHECK(!vagas_em_zeros(&a2.save) && !vagas_em_zeros(&b2.save)); /* as que uma versão antiga deixou são consertadas, dos dois lados */
   for (int q = 0; q < n; q++) {
     int k = L[q].to_slot, ovo = k == 7, dono = k == 6, sp; const uint8_t *p = antes[q]; PknMonInfo m;
     CHECK(pkn_mon67_open(pkn_save_slot(&a2.save, L[q].from_box, L[q].from_slot), v) == 0 && pkn_mon67_open(pkn_save_slot(&b2.save, 5, k), u) == 1);
+    CHECK(vazia_no_jogo(pkn_save_slot(&a2.save, L[q].from_box, L[q].from_slot)));
     pkn_mon_info(u, &TB[j], &m); sp = m.species; CHECK(m.egg == ovo);
     CHECK(u[0x93] == (ovo ? p[0x93] : !dono) && g16(u + 0x78) == (ovo || dono ? 'Z' : 'Q') && u[0x92] == (ovo || dono) && u[0xCA] == 99 && u[0xA3] == (ovo || dono ? 40 : 0));
     if (!ovo && !dono) CHECK(u[0xA2] == 70 && u[0xA4] == !g7 && u[0xA5] == (g7 ? 0 : 4) && u[0x95] == 20 && u[0x97] == 49);

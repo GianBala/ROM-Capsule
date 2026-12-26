@@ -644,13 +644,14 @@ static bool give_up(Con *c, uint32_t group) { Wr w = args(); wr32(&w, group); Rd
 static void put_letter(Con *c, Wr *w, uint32_t to, uint32_t kind, uint32_t body) {
   static uint8_t text[2000]; memset(text, 'x', sizeof text);
   wr_str(w, "TextMessage"); wr32(w, 0); wr32(w, 0);
+  done(w, mark(c, w)); /* a classe-base, vazia */
   uint32_t e = mark(c, w); wr32(w, 0); wr32(w, to); wr32(w, kind); wr32(w, 0); wr32(w, 0); wr64(w, 0); wr32(w, 0); wr32(w, 1); wr_str(w, "PssPersonalData"); wr_str(w, ""); done(w, e);
   e = mark(c, w); wr_qbuf(w, text, body); done(w, e);
 }
 static void test_letters(bool headers) {
   new_tag();
   Con *c[3] = {con_new("l/1", true), con_new("l/2", true), con_new("l/3", true)};
-  uint32_t pid[3], at = 2 + 12 + 8 + (headers ? 5 : 0);
+  uint32_t pid[3], at = 2 + 12 + 8 + (headers ? 10 : 0);
   meet(c, 3);
   for (int i = 0; i < 3; i++) { CHECK(login(c[i], headers), "entra"); pid[i] = c[i]->n->ident.principal; show(c[i], "eu", 1); }
   meet(c, 3);
@@ -684,7 +685,7 @@ static void test_quick(void) {
   heirs = true;
   for (int i = 0; i < 4; i++) CHECK(login(c[i], true), "entra %d", i);
   heirs = false;
-  Rd r = rmc(c[0], 109, 49, NULL); CHECK(!c[0]->err && r.n - r.at == 18, "nenhuma missão mundial (%u)", r.n - r.at);
+  Rd r = rmc(c[0], 109, 49, NULL); CHECK(!c[0]->err && r.n - r.at == 18 && r.p[r.at + 5] && r.p[r.at + 7] == 3 && r.p[r.at + 8] == 1, "missões liberadas: organizar, entrar e avisar todos (%u)", r.n - r.at);
   static const uint8_t none[32];
   Quick a = quick(c[0], 64); CHECK(a.ok && !a.found && a.pid == c[0]->n->ident.principal && memcmp(a.key, none, 32), "ninguém: recebe a própria conta e uma chave");
   CHECK(wait_here(c[0], 64, a.key, 32), "espera");

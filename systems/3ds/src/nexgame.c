@@ -196,7 +196,7 @@ static uint32_t read_pids(Rd *r, uint32_t *o, uint32_t max) {
 }
 
 /* DeliverMessage(mensagem) e DeliverMessageMultiTarget(contas, mensagem): o servidor passa a mensagem adiante chamando no jogo do destinatário o mesmo método, já com o remetente e a hora.
- * A documentação diz que não há resposta, mas sem a confirmação (vazia) o Pokémon X se dá por ocupado e não manda a segunda. É por aqui que vão o "Nice!" e o O-Power dado a um amigo. A mensagem: o nome da classe, o tamanho duas vezes, e a UserMessage: número, destinatário e o tipo dele (1 = uma
+ * A documentação diz que não há resposta, mas sem a confirmação (vazia) o Pokémon X se dá por ocupado e não manda a segunda. É por aqui que vão o "Nice!", o O-Power dado a um amigo e, na 7ª geração, o aviso de missão aberta na Festival Plaza. A mensagem: o nome da classe, o tamanho duas vezes, e a UserMessage: número, destinatário e o tipo dele (1 = uma
  * conta, 2 = uma sala), a mensagem a que responde, remetente, hora, validade, opções, assunto... */
 static uint32_t letter(N3DS *n, World *w, uint32_t method, Rd *r) {
   uint32_t pid[AIR_SEATS], pids = 0, k;
@@ -205,7 +205,7 @@ static uint32_t letter(N3DS *n, World *w, uint32_t method, Rd *r) {
   if (method == 2) pids = read_pids(r, pid, AIR_SEATS);
   uint32_t from = r->at;
   rd_qbuf(r, &k); rd32(r); rd32(r);
-  if (nex_headers(n)) rd_bytes(r, 5);
+  rd_end(r, rd_begin(n, r)); rd_begin(n, r); /* na 7ª geração são dois cabeçalhos: o da classe-base, que é vazia, e o da UserMessage */
   uint32_t at = r->at, room = 0;
   rd32(r); k = rd32(r);
   if (method == 1) { if (rd32(r) == 2) room = k; else { pid[0] = k; pids = 1; } } else rd32(r);
@@ -450,9 +450,10 @@ static uint32_t matchmake(N3DS *n, World *w, uint32_t method, Rd *r, Wr *o) {
     return OK;
   }
   case 41: if (!(m = room_by(w, rd32(r)))) return ERR_NO_ROOM; write_session(n, o, m); return OK; /* FindMatchmakeSessionByGatheringIdDetail */
-  case 49: case 50: { /* GetAttractionStatus(WithGroupId): as missões da Festival Plaza. As mundiais eram eventos da época, então não há nenhuma aberta */
+  case 49: case 50: { /* GetAttractionStatus(WithGroupId): as missões da Festival Plaza. Lido no Sun e no Ultra Sun: o intervalo, em segundos, é o de cada aviso de missão aberta;
+                         o bit 0 deixa organizar e o bit 1 deixa entrar; cada visitante é avisado com chance de 1 em N, e com N = 1 todos são */
     uint32_t e = wr_begin(n, o, 0);
-    wr16(o, 60); wr8(o, 0); wr16(o, 0); wr16(o, 0); wr32(o, 0);
+    wr16(o, 10); wr8(o, 3); wr16(o, 1); wr16(o, 1); wr32(o, 0);
     wr_end(o, e);
     wr16(o, 300); /* de quanto em quanto tempo perguntar de novo, em segundos */
     return OK;

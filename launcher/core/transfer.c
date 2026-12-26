@@ -245,7 +245,7 @@ int pkn_transfer_preview(const PknSide *from, const PknSide *to, int box, int sl
   return 0;
 }
 
-static void esvazia(PknSave *s, int box, int slot) { pkn_mon_empty(s->group, pkn_save_slot(s, box, slot)); }
+static void esvazia(PknSave *s, int box, int slot) { pkn_mon_empty(s->group, pkn_save_slot(s, box, slot)); pkn_save_team_forget(s, box, slot); }
 /* Até 26/12/2026 quem saía de um jogo de 3DS deixava a vaga toda em zeros, e o jogo mostra um ovo ali. Os jogos nunca gravam uma vaga assim: as que houver são esvaziadas direito. */
 static void conserta_vagas(PknSave *s) {
   static const uint8_t zeros[PKN_MON67];

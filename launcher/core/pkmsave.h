@@ -35,6 +35,7 @@ int pkn_save_copy(const PknSave *s, PknSave *c); /* o mesmo save em outro espaç
 
 uint8_t *pkn_save_slot(const PknSave *s, int box, int slot);                 /* os bytes cifrados da vaga; box e slot a partir de 0 */
 void pkn_save_box_name(const PknSave *s, int box, char *out, size_t n);      /* em UTF-8; vazio se a caixa não tem nome */
+void pkn_save_team_forget(PknSave *s, int box, int slot);                    /* geração 7: tira das equipes de batalha quem estava nesta vaga; elas só guardam o lugar dele */
 int pkn_save_has_dex(const PknSave *s);                                      /* Game Boy, GBA e 3DS: o jogador já recebeu a Pokédex; no DS, sempre 1 */
 int pkn_save_has_national(const PknSave *s);                                 /* gerações 3 a 5: já tem a Pokédex Nacional */
 void pkn_save_trainer(const PknSave *s, char *out, size_t n);                /* o nome do treinador em UTF-8 */

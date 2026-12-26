@@ -824,10 +824,21 @@ static int vagas_em_zeros(const PknSave *s) {
   for (int k = 0; k < s->boxes * 30; k++) n += !memcmp(pkn_save_slot(s, k / 30, k % 30), z, 232);
   return n;
 }
+/* As equipes de batalha da geração 7: 6 de 6 lugares, cada um com a vaga no primeiro byte e a caixa no segundo; FFFF = ninguém. Na geração 6 não há nada ali, e o que houver fica como está. */
+#define EQP 72
+static uint8_t *equipes(const PknSave *s) { return s->m + (s->group == PKN_G_USUM ? 0x4C00 : s->group == PKN_G_SM ? 0x4800 : 0x4400) + 0x4C4; }
+static void poe_equipes(PknSave *s, int destino) {
+  uint8_t *e = equipes(s); const PknMove *p = &BONS[1], *u = &BONS[NBONS - 1]; memset(e, 0xFF, EQP);
+  if (destino) { e[0] = 0; e[1] = 5; e[4] = 9; e[5] = 4; return; } /* uma vaga em zeros, que é consertada, e uma vazia como o jogo a grava */
+  e[0] = (uint8_t)p->to_slot; e[1] = (uint8_t)p->to_box; e[2] = 9; e[3] = 4; e[4] = (uint8_t)p->to_box; e[5] = (uint8_t)p->to_slot; /* um que vai, um que fica e a mesma dupla ao contrário */
+  e[EQP - 2] = (uint8_t)u->to_slot; e[EQP - 1] = (uint8_t)u->to_box; e[EQP - 14] = (uint8_t)p->to_slot; e[EQP - 13] = (uint8_t)p->to_box; /* o último lugar, e o mesmo Pokémon noutra equipe */
+}
 static void test_3ds(int i, int j) {
   PknSide a, b, a2, b2; PknTransferResult r; PknMove L[NBONS]; int n = 0, sobe = ger(i) < ger(j), g7 = ger(i) == 7; uint8_t u[232], v[232]; static uint8_t antes[NBONS][232];
   origem_3ds(i); g_vazio = 1; save_de(P("3ds.sav"), j, 1); g_vazio = 0; mexe(P("3ds.sav"), j, outro_dono, j);
+  mexe(P("ds.sav"), i, poe_equipes, 0); mexe(P("3ds.sav"), j, poe_equipes, 1);
   abre_par(&a, &b, i, j);
+  uint8_t ea[EQP], eb[EQP]; memcpy(ea, equipes(&a.save), EQP); memcpy(eb, equipes(&b.save), EQP);
   for (int k = 0; k < NBONS; k++) {
     CHECK(pkn_transfer_check(&a, &b, BONS[k].to_box, BONS[k].to_slot) == (sobe && k == 7 ? PKN_WHY_EGG : PKN_WHY_OK));
     if (sobe && k == 7) continue;
@@ -845,6 +856,9 @@ static void test_3ds(int i, int j) {
   }
   CHECK(pkn_transfer_commit(&a, &b, L, n, &r, NULL, NULL) == PKN_TR_OK); pkn_remove(r.backup_from); pkn_remove(r.backup_to);
   abre_par(&a2, &b2, i, j); CHECK(!memcmp(a.hash, a2.hash, 32) && !memcmp(b.hash, b2.hash, 32));
+  if (g7) { memset(ea, 0xFF, 2); memset(ea + EQP - 2, 0xFF, 2); memset(ea + EQP - 14, 0xFF, 2); } /* quem saiu deixa as equipes; os outros lugares não mudam */
+  if (ger(j) == 7) memset(eb, 0xFF, 2);
+  CHECK(!memcmp(ea, equipes(&a2.save), EQP) && !memcmp(eb, equipes(&b2.save), EQP));
   CHECK(!vagas_em_zeros(&a2.save) && !vagas_em_zeros(&b2.save)); /* as que uma versão antiga deixou são consertadas, dos dois lados */
   for (int q = 0; q < n; q++) {
     int k = L[q].to_slot, ovo = k == 7, dono = k == 6, sp; const uint8_t *p = antes[q]; PknMonInfo m;

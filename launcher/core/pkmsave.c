@@ -181,6 +181,11 @@ void pkn_save_box_name(const PknSave *s, int box, char *out, size_t n) {
   else if (s->slot_size == 136) pkn_utf16_to_utf8(s->m + 4 + 40 * box, 20, out, n);
   else pkn_utf16_to_utf8(s->m + F3[s->group].names + 34 * box, 17, out, n);
 }
+void pkn_save_team_forget(PknSave *s, int box, int slot) { /* depois dos nomes das caixas: seis equipes de seis, a vaga no primeiro byte e a caixa no segundo; FFFF = ninguém */
+  if (!s->m || pkn_group_gen(s->group) != 7) return;
+  uint8_t *e = s->m + F3[s->group].names + 0x4C4;
+  for (int i = 0; i < 36; i++, e += 2) if (e[0] == slot && e[1] == box) w16(e, 0xFFFF);
+}
 #define BAG6 0x400
 #define PARTY5 0x18E00
 void pkn_save_trainer(const PknSave *s, char *out, size_t n) {

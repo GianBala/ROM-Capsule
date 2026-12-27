@@ -304,6 +304,7 @@ static uint64_t earliest_event(N3DS *n) {
 void kernel_run(N3DS *n, uint64_t cycles) {
   uint64_t end = n->now + cycles;
   while (n->now < end && !n->exited) {
+    if (n->between) n->between(); /* a fatia inteira leva até 5 ms, e a imagem que espera a hora dela não pode esperar tudo isso */
     if (n->gsp_due && n->now >= n->gsp_due) services_gsp_deliver(n);
     timers_fire(n);
     wake_timeouts(n);

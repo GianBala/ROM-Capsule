@@ -5775,6 +5775,9 @@ static void test_quadro(void) {
   CHECK(g_respiros >= 40 * 3 && g_respiros <= 40 * 5, "quadro: a janela tem a vez de 3 a 5 vezes por quadro (%d em 40)", g_respiros);
   n->clock_ns = NULL;
   CHECK(g_entres >= g_respiros, "quadro: a imagem que espera a hora dela é consultada mais vezes que isso (%d)", g_entres);
+  g_entres = 0;
+  kernel_run(n, 1);
+  CHECK(g_entres > 0, "quadro: ...e também a cada pedaço da CPU, que pode levar milésimos de verdade entre dois desenhos (%d)", g_entres);
   n->breathe = n->between = NULL;
   n3ds_set_keys(n, 5);
   CHECK(n->buttons == 5, "quadro: os botões soltos do roteiro");

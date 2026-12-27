@@ -110,10 +110,11 @@ struct Game {
   // o que a configuração de agora dá
   std::string exe_path, game_dir, data_dir, saves_dir, rom_dir;  // game_dir: a pasta do jogo (o executável e o atalho); data_dir: onde fica o settings.cfg; saves_dir: os saves por perfil
 
-  // DS de geração 4: o jogo de GBA do slot 2 (a chave do catálogo, "Emerald"; vazio = sem cartucho). Vale para o Pal Park
   std::string window;                        // o tamanho em que a janela abre: um dos nomes de --janela (window_modes); vazio = nunca escolhido, o jogo decide
   std::string window_known;                  // o executável já conferido por knows_window, com a data da build
   bool window_ok = false;                    // e a resposta
+
+  // DS de geração 4: o jogo de GBA do slot 2 (a chave do catálogo, "Emerald"; vazio = sem cartucho). Vale para o Pal Park
   std::string slot2;
   int slot2_profile = 0;  // o perfil do jogo de GBA que vai de cartucho (1 a 4); 0 = o perfil escolhido no próprio jogo de GBA (o padrão)
 

@@ -80,7 +80,7 @@ int main(int argc, char **argv) {
     std::string m = std::string("O launcher está incompleto ou corrompido: ") + err;
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "ROM Capsule", m.c_str(), win);
   }
-  app.window_hook = [&](bool minimize) { if (minimize) SDL_MinimizeWindow(win); else SDL_RestoreWindow(win); };
+  app.window_hook = [&](bool minimize) { if (minimize) SDL_MinimizeWindow(win); else if (SDL_GetWindowFlags(win) & SDL_WINDOW_MINIMIZED) SDL_RestoreWindow(win); };  // já de volta à tela, por quem o usa: restaurar desfaria a janela maximizada
   app.changed = [&] { draw_left = 3; };
   View view(app, win, ren);
   view.force_builtin = builtin;

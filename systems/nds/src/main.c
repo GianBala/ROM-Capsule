@@ -1018,7 +1018,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
       link_overlay(win, ren, &menu, menu_ok, &g->link, ww, wh, cfg.lang);
       double ms = 1000.0 / (double)SDL_GetPerformanceFrequency();
       if (draw_now && spd == 1.0) hires_waited(g_hires, (double)pool_waited * ms, (double)(SDL_GetPerformanceCounter() - frame_t) * ms);
-      if (g->g3.mid) pace_present_even(&pace, spd);
+      if (g->g3.mid) pace_present_even(&pace, spd, 0);
       pace_present_wait(&pace, spd); /* a atualização do monitor em que ele entra */
       SDL_RenderPresent(ren);
     }

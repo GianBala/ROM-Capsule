@@ -519,7 +519,8 @@ static void test_pace_monitor(const Settings *cfg) {
   CHECK(p.grid == t && p.shown == 1, "com mais quadros do que o monitor mostra, vale o ritmo máximo dele, e não a distância da última");
   { /* o quadro extra: todos os quadros à mesma distância da hora em que começaram */
     double fr = p.frame_s;
-#define EVEN(work, spd) (p.held = 0, p.due = SDL_GetPerformanceCounter() - (Uint64)((work) * f), pace_present_even(&p, spd), ((double)SDL_GetPerformanceCounter() - (double)p.due) / f)
+#define EVEN(work, spd) EVEN_LATE(work, spd, 0)
+#define EVEN_LATE(work, spd, late) (p.held = 0, p.due = SDL_GetPerformanceCounter() - (Uint64)((work) * f), pace_present_even(&p, spd, late), ((double)SDL_GetPerformanceCounter() - (double)p.due) / f)
     p.beat = true; p.lead = 0.010;
     double e = EVEN(0.003, 1.0);
     CHECK(e >= 0.0099 && e < 0.0125, "quadro extra: um quadro que ficou pronto cedo espera a hora de todos");
@@ -531,6 +532,11 @@ static void test_pace_monitor(const Settings *cfg) {
     p.lead = 0.0145;
     e = EVEN(0.010, 1.0) - EVEN(0.014, 1.0);
     CHECK(fabs(e) < 0.002, "quadro extra: um quadro de 14 ms e um de 10 saem à mesma distância da hora");
+    p.lead = 0.003; e = EVEN_LATE(0.001, 1.0, 0.5);
+    CHECK(e > 0.003 + fr * 0.49 && e < 0.003 + fr * 0.5 + 0.0025, "quadro extra: a imagem adiada (a câmera da geração 1) sai depois da hora dela");
+    p.lead = 0.010; e = EVEN_LATE(0.001, 1.0, 0.94);
+    CHECK(e < fr * 1.2 + 0.0025, "quadro extra: ...com um limite");
+    CHECK(EVEN_LATE(0.001, 2.0, 0.5) < 0.003, "quadro extra: ...e nunca no turbo");
     p.lead = 0.010;
     CHECK(EVEN(0.001, 2.0) < 0.003, "quadro extra: no turbo não há essa espera");
     p.lead = 0.004;
@@ -538,6 +544,7 @@ static void test_pace_monitor(const Settings *cfg) {
     p.beat = false; p.lead = 0.010;
     CHECK(EVEN(0.001, 1.0) < 0.003, "quadro extra: antes de o ritmo começar também não");
 #undef EVEN
+#undef EVEN_LATE
     /* a cena que passa de um quadro inteiro: a imagem fica pronta e o quadro seguinte já roda */
     Uint64 now = SDL_GetPerformanceCounter();
     p.beat = true; p.held = 0; p.lead = fr * 1.4; p.due = now - (Uint64)(0.002 * f); p.next = p.due + (Uint64)(fr * f);

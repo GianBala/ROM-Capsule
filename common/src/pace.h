@@ -80,8 +80,9 @@ bool pace_draw_next(Pace *p, double spd, bool *depois);
  * sem nenhum, e o movimento engasga. A espera é de uma atualização no máximo, e quase sempre nenhuma. */
 void pace_present_wait(Pace *p, double spd);
 /* Antes de pace_present_wait, com o quadro extra ligado: a 1x, apresenta todos os quadros à mesma distância da hora em que começaram. Um quadro com cena nova demora mais que o seguinte, e num
- * monitor que acompanha o jogo (G-Sync, FreeSync) essa diferença aparece: 14 ms para um e 20 ms para o outro, quando cada imagem tem um pedaço igual do movimento. */
-void pace_present_even(Pace *p, double spd);
+ * monitor que acompanha o jogo (G-Sync, FreeSync) essa diferença aparece: 14 ms para um e 20 ms para o outro, quando cada imagem tem um pedaço igual do movimento.
+ * late: quanto depois disso esta imagem sai, em quadros: o passo da câmera que o jogo dá em menos imagens do que quadros é espalhado por todos eles (halfstep.h). */
+void pace_present_even(Pace *p, double spd, double late);
 /* O mesmo para um motor em que a cena nova pode passar de um quadro inteiro (no 3DS, 24 ms de 16,7, e o quadro seguinte 1 ms): esperar parado atrasaria o começo do quadro seguinte, o atraso
  * viraria dívida e o jogo andaria devagar. true = ainda não é hora, e o quadro seguinte já pode rodar: quem chama deixa a imagem pronta e a apresenta quando pace_later_due disser, consultada
  * no meio do quadro, ou antes de desenhar a próxima. false = pode apresentar (a espera curta já foi feita). */

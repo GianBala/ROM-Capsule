@@ -115,6 +115,29 @@ static void half_tests(void) {
   ht_sprite(0, 62, 80, 2); ht_sprite(1, 70, 80, 2); ht_sprite(2, 78, 80, 2); ht_sprite(3, 54, 80, 2); ht_run(5);
   CHECK(ht_wide(ht_img(), 82) == 32, "um corpo que muda de pose e ganha partes não sai com um buraco");
   ht_run(5); ht_run(5); ht_run(7);
+  { /* a câmera da geração 1: 16 pixels em 16 quadros e um parado. As imagens de um pixel ocupam o tempo dos 17 quadros */
+    int s = 7, prev = 0, n = 0, skips = 0;
+    double last = 0, lo = 9, hi = 0;
+    memset(g.oam, 0, sizeof g.oam);
+    for (int i = 0; i < 4; i++) ht_run(s);
+    prev = ht_half.at[1];
+    for (int f = 0; f < 17 * 5; f++) {
+      if (f % 17 < 16 && f % 2 == (f / 17) % 2) s += 2;
+      ht_run(s);
+      if (half_skip(&ht_half)) { skips++; CHECK(ht_half.at[1] == prev, "geração 1: só a imagem que repete a anterior não sai"); continue; }
+      double at = f + half_late(&ht_half);
+      if (f > 17 * 2 && (uint8_t)(ht_half.at[1] - prev) == 1) { n++; lo = fmin(lo, at - last); hi = fmax(hi, at - last); }
+      last = at; prev = ht_half.at[1];
+    }
+    CHECK(skips >= 3 && n > 40 && lo > 1.05 && hi < 1.08, "geração 1: a câmera que para um quadro a cada 17 anda sem a freada");
+    for (int i = 0; i < 3; i++) ht_run(s);
+    CHECK(!half_skip(&ht_half) && half_late(&ht_half) == 0, "geração 1: parado, a imagem volta a sair na hora");
+    for (int f = 0; f < 60; f++) { if (f % 2) s += 2; ht_run(s); }
+    CHECK(!ht_half.beat && half_late(&ht_half) == 0, "uma câmera que passa de 16 pixels sem parar (geração 2) não é adiada");
+    ht_run(s); ht_run(s);
+  }
+  for (int i = 0; i < 4; i++) ht_run(5);
+  ht_run(7);
   bool was_moved = ht_half.moved;
   gb_write(&g, 0xFF40, 0);
   CHECK(was_moved && !ht_half.moved, "a tela apagada não fica com a última imagem do meio do caminho");

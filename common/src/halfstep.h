@@ -22,9 +22,31 @@ typedef struct Half {
   int cur;                     /* o que está sendo anotado; os dois anteriores vêm antes dele, em círculo */
   bool moved;                  /* img vale; senão, a imagem é a do aparelho */
   uint32_t img[HALF_W * HALF_H];
+  /* o andar da câmera na imagem mostrada (half_walk) */
+  uint8_t at[2];               /* SCY e SCX no meio da tela */
+  int run, dist, still;        /* quadros seguidos andando e quantos pixels neles, e quadros parados desde então */
+  int beat;                    /* o jogo para um quadro a cada tantos andando (0 = não para, ou ainda não se sabe) */
 } Half;
 
-static inline void half_reset(Half *h) { for (int i = 0; i < 3; i++) h->f[i].lines = 0; h->moved = false; }
+static inline void half_reset(Half *h) { for (int i = 0; i < 3; i++) h->f[i].lines = 0; h->moved = false; h->run = h->dist = h->still = h->beat = 0; }
+
+/* Na geração 1 a câmera anda um quadrado do mapa (16 pixels) em 16 quadros e para um, sempre: com 1 pixel por quadro, a parada é uma freada, três vezes e meia por segundo. As 16 imagens podem ocupar o tempo dos 17
+ * quadros: cada uma sai um pouco depois da hora dela (half_late, em quadros), e a do quadro parado, que repete a anterior, não sai (half_skip). Vale depois da primeira parada vista, e até a câmera passar dela sem parar. */
+enum { HALF_TILE = 16 };
+static inline void half_walk(Half *h, uint8_t y, uint8_t x) {
+  int d = abs((int8_t)(uint8_t)(y - h->at[0])) + abs((int8_t)(uint8_t)(x - h->at[1]));
+  h->at[0] = y; h->at[1] = x;
+  if (!d) { if (h->still < 100) h->still++; return; }
+  if (h->still) {
+    if (h->still == 1 && h->dist == HALF_TILE) h->beat = h->run;
+    h->run = h->dist = h->still = 0;
+  }
+  if (d > HALF_JUMP) { h->run = h->dist = 0; return; } /* outra tela */
+  h->run++; h->dist += d;
+  if (h->run > h->beat) h->beat = 0;
+}
+static inline double half_late(const Half *h) { return h->beat && !h->still && h->run ? (h->run - 1) / (double)h->beat : 0; }
+static inline bool half_skip(const Half *h) { return h->beat && h->still == 1 && h->run == h->beat; }
 
 /* antes de pintar a linha ly */
 static inline void half_line(Half *h, int ly, const uint8_t *io, int win) {
@@ -103,6 +125,7 @@ static inline void half_frame(Half *h, const uint8_t *oam, const uint32_t *fb, v
   const HalfFrame *was = &h->f[(h->cur + 2) % 3], *before = &h->f[(h->cur + 1) % 3];
   memcpy(f->oam, oam, 160);
   h->moved = false;
+  uint8_t at[2] = {f->io[HALF_H / 2][2], f->io[HALF_H / 2][3]};
   if (f->lines == HALF_H && was->lines == HALF_H && before->lines == HALF_H) {
     uint8_t mid[160];
     half_oam(h, mid);
@@ -117,9 +140,11 @@ static inline void half_frame(Half *h, const uint8_t *oam, const uint32_t *fb, v
       if (!memcmp(h->img, fb, sizeof h->img)) {
         for (int y = 0; y < HALF_H; y++) draw(ctx, io[y], mid, y, f->win[y], h->img + y * HALF_W);
         h->moved = true;
+        at[0] = io[HALF_H / 2][2]; at[1] = io[HALF_H / 2][3];
       }
     }
   }
+  half_walk(h, at[0], at[1]);
   h->cur = (h->cur + 1) % 3;
   h->f[h->cur].lines = 0;
 }

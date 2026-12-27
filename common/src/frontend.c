@@ -360,7 +360,10 @@ void window_remember(const WindowTrack *t, const Settings *cfg, const char *path
   settings_defaults(&s);
   if (!settings_load(&s, path)) s = *cfg;
   int w = t->w > 0 ? t->w : s.win_w, h = t->h > 0 ? t->h : s.win_h;
-  if (w <= 0 || h <= 0) return;
+  if (w <= 0 || h <= 0) { /* quem sempre jogou maximizado ou em tela cheia: não há tamanho a guardar, mas o jeito de abrir há */
+    if (t->state == WSTATE_NORMAL) return;
+    w = h = 0;
+  }
   if (s.win_w == w && s.win_h == h && s.win_state == t->state) return;
   s.win_w = w; s.win_h = h; s.win_state = t->state;
   settings_save(&s, path);

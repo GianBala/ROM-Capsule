@@ -1048,11 +1048,24 @@ static void test_window(void) {
   window_remember(&t, &s, CFG);
   settings_defaults(&l);
   CHECK(settings_load(&l, CFG) && l.volume == 70 && l.win_w == 640 && l.win_h == 480 && l.win_state == WSTATE_NORMAL, "sem arquivo, grava as configurações em uso com o tamanho");
+  /* quem só joga em tela cheia (ou maximizada): a janela nunca teve um tamanho seu, e o jeito de abrir vale assim mesmo */
+  for (int st = WSTATE_MAXIMIZED; st <= WSTATE_FULLSCREEN; st++) {
+    remove(CFG);
+    s = d; s.window = WINDOW_LAST;
+    WindowTrack cheia = {0};
+    cheia.state = st;
+    window_remember(&cheia, &s, CFG);
+    settings_defaults(&l);
+    CHECKF(settings_load(&l, CFG) && l.win_state == st && l.win_w == 0 && l.win_h == 0, "sem tamanho conhecido, grava ao menos como a janela estava (%d)", st);
+    window_open(win, &l, lw, lh, mw, mh);
+    CHECK(st != WSTATE_FULLSCREEN || (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN), "...e o último tamanho usado abre em tela cheia de novo");
+    SDL_SetWindowFullscreen(win, 0);
+  }
   WindowTrack nada = {0};
   remove(CFG);
   window_remember(&nada, &d, CFG);
   FILE *f = fopen(CFG, "r");
-  CHECK(!f, "sem tamanho conhecido, nada é gravado");
+  CHECK(!f, "sem tamanho nem jeito conhecidos, nada é gravado");
   if (f) fclose(f);
   CHECK(!window_refit(win, &d, lw, lh, mw, mh), "fora das frações, a disposição nova não muda o tamanho por aqui");
   s.window = WINDOW_MEDIUM;

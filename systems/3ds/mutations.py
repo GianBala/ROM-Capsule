@@ -399,6 +399,7 @@ M = [
  ('dsp-pipe-evento-referencia-do-motor', 'src/services.c', '    if (ch < 4) kobj_keep(&n->dsp_pipe_ev[ch], ev);\n', '    if (ch < 4) n->dsp_pipe_ev[ch] = ev;\n'),
  ('kernel-agenda-rodizio-por-fatia', 'src/kernel.c', '        ran = true;\n        if (t->cpu.fault) {', '        t->rr = ++n->rr_counter;\n        ran = true;\n        if (t->cpu.fault) {'),
  ('kernel-agenda-interrompe-na-hora', 'src/kernel.c', 'if (b && b->prio < t->prio) {', 'if (0) {'),
+ ('kernel-agenda-cede-a-igual', 'src/kernel.c', '  Thread *b = pick(n, n->core);\n  if (b && b->prio < t->prio) {', '  t->rr = ++n->rr_counter;\n  Thread *b = pick(n, n->core);\n  if (b && b != t && b->prio <= t->prio) {'),
  ('kernel-agenda-resto-da-fatia', 'src/kernel.c', 'if (!n->preempted || n->exited) break;', 'break;'),
  ('kernel-agenda-acordar-na-frente', 'src/kernel.c', '  t->rr = ++n->rr_counter; /* a thread que acorda vai para o fim da fila', '  /* a thread que acorda vai para o fim da fila'),
  ('kernel-agenda-dormir-zero-nao-cede', 'src/kernel.c', 'if (ns <= 0) { t->rr = ++n->rr_counter; CPU_STOP(c); break; }', 'if (ns <= 0) { CPU_STOP(c); break; }'),

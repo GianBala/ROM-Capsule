@@ -484,6 +484,61 @@ static void test_mid_scenery(void) {
   mid_mix(from, grass[1], NV, o);
   mid_parts(from, grass[1], NV, slot, NI, 0, &go, false, o);
   CHECK(o[4 * NOVO].p[3] > 5, "quadro extra: sem a conta desta cena, o recolhido também sai da frente da câmera (%g)", o[4 * NOVO].p[3]);
+  CHECK(o[80].p[0] == (from[80].p[0] + grass[1][80].p[0]) * 0.5f, "quadro extra: ...e só ele: os outros dependem de saber como a câmera andou agora");
+  { /* o mesmo capim numa tira só, com os tufos ligados por vértices repetidos */
+    uint32_t strip[6 * TUFOS], n = 0;
+    for (uint32_t i = 0; i < TUFOS; i++) { if (i) { strip[n] = strip[n - 1]; n++; strip[n++] = i * 4; } for (uint32_t k = 0; k < 4; k++) strip[n++] = i * 4 + k; }
+    mid_mix(from, grass[1], NV, o);
+    mid_parts(from, grass[1], NV, strip, n, 1, &go, true, o);
+    int whole = 0;
+    for (int i = 0; i < TUFOS; i++) {
+      mid_cam((float)A[1][i] * 0.4f, 0, 6, 0, p); mid_cam((float)A[1][i] * 0.4f, 0, 6, 1, q);
+      for (int k = 0; k < 4; k++) want[k] = (p[k] + q[k]) * 0.5f;
+      whole += mid_off(o[i * 4].p, want, &(MidGo){0}) < 0.004f;
+    }
+    CHECK(whole == TUFOS, "quadro extra: os vértices repetidos que ligam uma tira não fazem dela um pedaço só (%d de %d)", whole, TUFOS);
+  }
+  { /* pedaços de três vértices (o último pode ter quatro), cada um num lugar da fileira em cada cena; run: a média, e depois os pedaços */
+    enum { NP = 8, BIG = 600 };
+    static CV v[2][BIG * 3 + 1], w[BIG * 3 + 1], mix[BIG * 3 + 1];
+    static const float OFF[4][2] = {{-0.05f, -0.05f}, {0.05f, -0.05f}, {0, 0.1f}, {0, 0}};
+    static float at[2][BIG];
+#define MP_RUN(np, last4) do { \
+      const uint32_t nn = (uint32_t)(np) * 3 + (last4); \
+      static uint32_t ix[BIG * 3 + 3]; uint32_t ni = 0; \
+      memset(v, 0, sizeof v); \
+      for (int t = 0; t < 2; t++) for (uint32_t i = 0; i < nn; i++) { \
+        const uint32_t part = i / 3 < (uint32_t)(np) ? i / 3 : (uint32_t)(np) - 1, k = i - part * 3; \
+        mid_cam(at[t][part] + OFF[k][0], OFF[k][1], 6, t, v[t][i].p); v[t][i].a[A_COL] = at[t][part]; \
+      } \
+      for (uint32_t i = 0; i < (uint32_t)(np) * 3; i++) ix[ni++] = i; \
+      if (last4) { ix[ni++] = nn - 3; ix[ni++] = nn - 2; ix[ni++] = nn - 1; } \
+      mid_mix(v[0], v[1], nn, w); memcpy(mix, w, sizeof w); \
+      mid_parts(v[0], v[1], nn, ix, ni, 0, &go, true, w); \
+    } while (0)
+#define MP_OK(part, k) (mid_cam(at[1][part] + OFF[k][0], OFF[k][1], 6, 0, p), mid_cam(at[1][part] + OFF[k][0], OFF[k][1], 6, 1, q), want[0] = (p[0] + q[0]) / 2, want[1] = (p[1] + q[1]) / 2, want[2] = 0, want[3] = (p[3] + q[3]) / 2, mid_off(w[(part) * 3 + (k)].p, want, &(MidGo){0}) < 0.004f)
+    for (int i = 0; i < NP; i++) at[0][i] = at[1][i] = (float)(i - 4) * 0.5f;
+    at[1][1] = at[0][2]; at[1][2] = at[0][1];
+    MP_RUN(NP, 0);
+    CHECK(MP_OK(1, 0) && MP_OK(2, 2) && w[3].a[A_COL] == v[1][3].a[A_COL], "quadro extra: dois pedaços que trocam de lugar no buffer ficam cada um no seu, com a cor que têm agora");
+    at[1][5] += 0.21f; at[1][6] += 0.23f; at[1][7] += 1.3f; at[1][4] += 0.27f; /* metade anda por conta própria: só dois continuam parados */
+    MP_RUN(NP, 0);
+    CHECK(MP_OK(1, 0) && MP_OK(2, 2), "quadro extra: ...mesmo com a maior parte dos outros andando por conta própria");
+    for (int i = 0; i < NP; i++) at[1][i] = at[0][i] + 0.5f;
+    at[1][7] += 0.4f;
+    MP_RUN(NP, 0);
+    CHECK(!memcmp(w, mix, sizeof w), "quadro extra: um corpo que anda o espaço entre dois pedaços dele não é um cenário parado que trocou de ordem");
+    for (int i = 0; i < NP; i++) at[1][i] = at[0][i];
+    at[1][6] = at[0][7]; at[1][7] = at[0][6];
+    MP_RUN(NP, 1);
+    CHECK(MP_OK(6, 0) && MP_OK(7, 0) && MP_OK(7, 3), "quadro extra: um pedaço não é par de outro com mais vértices: os dois andam com o cenário");
+    for (int i = 0; i < BIG; i++) at[0][i] = at[1][i] = (float)(i - BIG / 2) * 0.01f;
+    at[1][590] = at[0][560]; at[1][560] = at[0][590];
+    MP_RUN(BIG, 0);
+    CHECK(!memcmp(w, mix, sizeof w), "quadro extra: com pedaços demais, vale a média");
+#undef MP_RUN
+#undef MP_OK
+  }
   { /* o mesmo num desenho sem índices, em que cada vértice é o da vez (slot = NULL): dois triângulos soltos trocam de lugar no buffer */
     CV v[2][24], w[24];
     memset(v, 0, sizeof v);
@@ -526,8 +581,136 @@ static void test_mid_scenery(void) {
   free(o); mid_free(m);
 }
 
+/* na cena atual, `n` peças únicas (chaves a partir de `key`) nos lugares de sempre, vistas na cena t; own: cada uma anda para o seu lado */
+static void mid_pieces(Mid *m, uint64_t key, int n, int t, bool own) {
+  for (int i = 0; i < n; i++) {
+    CV *v = mid_room(m, 12);
+    memset(v, 0, 12 * sizeof *v);
+    for (int k = 0; k < 12; k++) mid_cam((float)i * 0.7f - 7 + 0.05f * (float)(k % 3) + (own ? (float)(i * 7 % 5 - 2) * 0.12f * (float)t : 0), 0.1f * (float)(k % 4) + (float)(i % 3) + (own ? (float)(i * 3 % 7 - 3) * 0.1f * (float)t : 0), 8 + (float)(i % 7) + 0.02f * (float)k, t, v[k].p);
+    mid_push(m, key + (uint64_t)i, v, 12);
+  }
+}
+/* a conta da câmera e o corte entre duas cenas, cada regra sozinha */
+static void test_mid_rules(void) {
+  MidGo go;
+  for (int k = 0; k < 3; k++) {
+    Mid *m = calloc(1, sizeof *m);
+    const int n = k == 1 ? 8 : 20;
+    for (int t = 0; t < 2; t++) { mid_pieces(m, 100, n, t, k == 2); if (!t) mid_next(m, 0); }
+    const bool fit = mid_fit(&m->s[m->cur], &go);
+    CHECK(fit == (k == 0), "quadro extra: %s", k == 0 ? "vinte peças dizem como a câmera andou" : k == 1 ? "oito são poucas para dizer" : "...e vinte que andam cada uma para o seu lado não dizem");
+    if (!k) { /* depois de um corte, o que se sabia da câmera não vale mais */
+      mid_next(m, 0);
+      CHECK(m->go.m[0][3] != 0, "quadro extra: o quanto a câmera andou fica para a cena seguinte");
+      mid_pieces(m, 900, n, 1, false); mid_next(m, 0);
+      CHECK(m->cut && !memcmp(&m->go, &(MidGo){0}, sizeof m->go), "quadro extra: ...a não ser que ela mostre outro lugar");
+    }
+    mid_free(m);
+  }
+  { /* tudo à mesma distância: a conta tem muitas respostas, e vale a da câmera que só anda */
+    Mid *m = calloc(1, sizeof *m);
+    for (int t = 0; t < 2; t++) {
+      for (int i = 0; i < 20; i++) {
+        CV *v = mid_room(m, 12);
+        memset(v, 0, 12 * sizeof *v);
+        for (int k = 0; k < 12; k++) { v[k].p[0] = (float)(i % 5) * 2 - 4 + 0.1f * (float)(k % 3) - 0.8f * (float)t; v[k].p[1] = (float)(i / 5) * 1.5f - 2 + 0.1f * (float)(k % 4); v[k].p[3] = 8 + 0.25f * (float)(k % 2); }
+        mid_push(m, 300 + (uint64_t)i, v, 12);
+      }
+      if (!t) mid_next(m, 0);
+    }
+    float p[4] = {3, 1, 0, 30};
+    CHECK(mid_fit(&m->s[m->cur], &go), "quadro extra: com tudo no mesmo plano ainda dá para saber quanto a câmera andou");
+    mid_move(&go, p, 1, p);
+    CHECK(fabsf(p[0] - 2.2f) < 0.02f && fabsf(p[1] - 1) < 0.02f && fabsf(p[3] - 30) < 0.02f, "quadro extra: ...e o que está mais longe anda o mesmo tanto (%g, %g, %g)", p[0], p[1], p[3]);
+    mid_free(m);
+  }
+  for (int k = 0; k < 2; k++) { /* o corte olha as duas contas: a maior parte dos vértices, e a dos desenhos */
+    Mid *m = calloc(1, sizeof *m);
+    for (int t = 0; t < 2; t++) {
+      mid_push(m, k ? 500 : 500 + (uint64_t)t, mid_mesh(m, 0, 0, 5, 400, true), 400);
+      mid_pieces(m, k ? 600 + 100 * (uint64_t)t : 600, 6, 0, false);
+      mid_next(m, 0);
+    }
+    CHECK(m->cut, "quadro extra: %s", k ? "só o chão é o mesmo, e os seis objetos não: é outro lugar" : "só seis objetos pequenos são os mesmos, e o chão não: é outro lugar");
+    mid_free(m);
+  }
+}
+
+/* doze triângulos pequenos pela GPU, com o primeiro e o segundo em alturas trocadas (swap), o primeiro recolhido num ponto só (gone) e tudo dx para o lado */
+enum { MG_TRI = 12 };
+static void mid_gpu(N3DS *n, PxCfg *c, uint32_t key, float dx, bool swap, bool gone, bool persp) {
+  static const float OFF[3][2] = {{-0.05f, -0.05f}, {0.05f, -0.05f}, {0, 0.1f}};
+  float v[MG_TRI * 3][12];
+  uint32_t ex[1][2] = {{0x101, key}}; /* a cor constante da mistura, que não muda a imagem e diz qual é o desenho */
+  uint8_t px[4];
+  for (int i = 0; i < MG_TRI * 3; i++) {
+    const int t = i / 3;
+    const float cx = t < 2 ? -0.5f : -0.4f + 0.08f * (float)t, cy = t < 2 ? ((t == 1) != swap ? 0.4f : -0.4f) : 0.1f * (float)(t % 3), w = persp ? 1 + 0.1f * (float)(i % 3) : 1;
+    const float q[12] = {cx + OFF[i % 3][0] + dx, cy + OFF[i % 3][1], 0, w, 1, 1, 1, 1};
+    memcpy(v[i], q, sizeof q);
+    if (gone && !t) memset(v[i], 0, 4 * sizeof(float));
+  }
+  c->nv = MG_TRI * 3; c->vtx = &v[0][0]; c->ex = (const uint32_t (*)[2])ex; c->nex = 1;
+  memset(&g_hrec, 0, sizeof g_hrec);
+  px_run(n, c, px);
+}
+/* os mesmos pedaços e a mesma conta da câmera, no caminho de verdade: o que o motor entrega ao espelho */
+static void test_mid_gpu(N3DS *n) {
+  static const int S1[4] = {200, 100, 50, 255}, D1[4] = {10, 20, 30, 40};
+  uint32_t save[4];
+  static const uint32_t TEX[4] = {0x85, 0x95, 0x9D, 0x101};
+  PxCfg c;
+  px_base(&c, S1, D1);
+  for (int i = 0; i < 4; i++) save[i] = n->gpu->regs[TEX[i]];
+  n->hr = &HREC; n->hr_extra = 2;
+#define SCENERY(dx) do { for (uint32_t i_ = 0; i_ < 14; i_++) mid_gpu(n, &c, 1000 + i_, (dx), false, false, true); } while (0)
+  float y0[2];
+  SCENERY(0); mid_gpu(n, &c, 1, 0, false, false, true); y0[0] = g_hrec.y0; mid_gpu(n, &c, 2, 0, false, false, false); pica_mid_screen(n, 0);
+  SCENERY(0); mid_gpu(n, &c, 1, 0, true, false, true); y0[1] = g_hrec.y0;
+  CHECK(g_hrec.nmid == MG_TRI && fabsf(y0[1] - y0[0]) > 2 && fabsf(g_hrec.my - y0[1]) < 1e-3f, "quadro extra: pela GPU, dois pedaços do cenário que trocam de lugar no buffer ficam onde estão (%g; %g e %g)", g_hrec.my, y0[0], y0[1]);
+  mid_gpu(n, &c, 2, 0, true, false, false);
+  CHECK(fabsf(g_hrec.my - (y0[0] + g_hrec.y0) / 2) < 0.2f, "quadro extra: ...e no 2D, que não é cenário, eles andam (%g, %g)", g_hrec.my, g_hrec.y0);
+  pica_mid_screen(n, 0);
+  /* a câmera anda, a cena muda para outro lugar, e nele um pedaço que estava recolhido entra na tela: o que se sabia da câmera de antes não vale */
+  SCENERY(0.2f); pica_mid_screen(n, 0);
+  mid_gpu(n, &c, 3, 0, false, true, true); pica_mid_screen(n, 0);
+  mid_gpu(n, &c, 3, 0, false, false, true);
+  CHECK(g_hrec.nmid == MG_TRI && fabsf(g_hrec.mx - g_hrec.x0) < 1e-3f, "quadro extra: o pedaço que entra na tela não anda com a câmera do lugar de antes (%g, %g)", g_hrec.mx, g_hrec.x0);
+  pica_mid_screen(n, 0);
+  /* a textura faz parte do que o desenho é */
+  mid_gpu(n, &c, 3, 0.1f, false, false, true);
+  CHECK(g_hrec.x0 - g_hrec.mx > 0.1f, "quadro extra: o mesmo desenho com a mesma textura anda (%g, %g)", g_hrec.mx, g_hrec.x0);
+  for (int i = 0; i < 3; i++) {
+    pica_mid_screen(n, 0);
+    n->gpu->regs[TEX[i]] ^= 0x40;
+    mid_gpu(n, &c, 3, i & 1 ? 0.1f : 0, false, false, true);
+    CHECK(g_hrec.nmid == MG_TRI && g_hrec.mx == g_hrec.x0, "quadro extra: ...e com outra na unidade %d é outro desenho (%g, %g)", i, g_hrec.mx, g_hrec.x0);
+  }
+#undef SCENERY
+  /* quem separa as cenas é a cópia de uma tela pronta: a de cima, e nenhuma outra enquanto ela for desenhada */
+  n->hr_extra = 0; mid_gpu(n, &c, 4, 0, false, false, true); n->hr_extra = 2; /* começa de novo */
+  #define READY(h) gpu_display_transfer(n, (uint32_t[8]){3, 0x1F100000, 0x1F180000, (uint32_t)(h) << 16 | 8, (uint32_t)(h) << 16 | 8, 0, 0, 0})
+  mid_gpu(n, &c, 5, 0, false, false, true); mid_gpu(n, &c, 4, 0, false, false, true); READY(64);
+  mid_gpu(n, &c, 4, 0.1f, false, false, true);
+  CHECK(g_hrec.mx == g_hrec.x0, "quadro extra: a cópia de uma imagem que não é uma tela não termina a cena (%g, %g)", g_hrec.mx, g_hrec.x0);
+  READY(320); mid_gpu(n, &c, 4, 0, false, false, true);
+  CHECK(g_hrec.mx == g_hrec.x0, "quadro extra: ...nem a da tela de baixo, com a de cima por vir (%g, %g)", g_hrec.mx, g_hrec.x0);
+  READY(400);
+  CHECK(g_hrec.tr == 1 && g_hrec.x.cut, "quadro extra: o espelho sabe que a primeira cena não tem meio do caminho");
+  mid_gpu(n, &c, 5, 0.1f, false, false, true);
+  CHECK(g_hrec.x0 - g_hrec.mx > 0.1f, "quadro extra: ...e a da tela de cima termina (%g, %g)", g_hrec.mx, g_hrec.x0);
+  READY(320); mid_gpu(n, &c, 5, 0.1f, false, false, true); READY(400);
+  CHECK(!g_hrec.x.cut, "quadro extra: ...e que a segunda tem");
+  #undef READY
+  for (int i = 0; i < 4; i++) n->gpu->regs[TEX[i]] = save[i];
+  n->hr_extra = 0; mid_gpu(n, &c, save[3], 0, false, false, true);
+  n->hr = NULL;
+}
+
 static void test_mid(N3DS *n) {
   test_mid_scenery();
+  test_mid_gpu(n);
+  test_mid_rules();
   Mid *m = calloc(1, sizeof *m);
   CV *a, *b, o[40];
   const CV *f, *f2;
@@ -548,6 +731,11 @@ static void test_mid(N3DS *n) {
   mid_scene(m, 2, 0.6f, 0, 5, true, NULL);
   f = mid_scene(m, 2, 0.6f, 0, 9, true, NULL);
   CHECK(!f && m->cut, "quadro extra: ...e também quando só a distância muda muito");
+  a = mid_mesh(m, 0, 0, 5, 40, true); mid_push(m, 3, a, 40); mid_next(m, 0);
+  b = mid_room(m, 40); memcpy(b, a, 40 * sizeof *b);
+  for (int i = 0; i < 40; i++) b[i].p[3] += 4;
+  CHECK(!mid_push(m, 3, b, 40), "quadro extra: ...mesmo sem sair do meio da tela");
+  mid_next(m, 0);
   for (int g = 0; g < 2; g++) { /* um personagem que vira: 20 graus ainda tem meio, meia-volta não */
     CV *p[2];
     for (int k = 0; k < 2; k++) {
@@ -2794,6 +2982,7 @@ static void test_services(void) {
     n->hr = &HREC; n->hr_extra = 2; memset(&g_hrec, 0, sizeof g_hrec); /* com o quadro extra, e sem nenhum desenho de buffer antes: ainda não há cena guardada (o X abria assim e caía) */
     pica_process_list(n, LIST, (uint32_t)nw * 4);
     n->hr = NULL; n->hr_extra = 0;
+    CHECK(g_hrec.tri == 1 && g_hrec.nmid == 1, "quadro extra: o triângulo do modo imediato também está no meio do caminho (%u e %u)", g_hrec.nmid, g_hrec.tri);
     uint8_t px[4];
     uint32_t idx2 = ((2 >> 3) * 2 * 64 + (2 >> 3) * 64 + ((2 & 1) | ((2 & 1) << 1) | ((2 & 2) << 1) | ((2 & 2) << 2))) * 4;
     sys_read(n, 0x1F080000 + idx2, px, 4);
@@ -3882,7 +4071,10 @@ static void test_services(void) {
       sys_write(n, 0x1F180000, v, sizeof v);
       static uint8_t zeros[0x400];
       sys_write(n, 0x1F100000, zeros, sizeof zeros);
+      n->hr = &HREC; n->hr_extra = 2; memset(&g_hrec, 0, sizeof g_hrec);
       pica_process_list(n, LIST, (uint32_t)nw * 4);
+      n->hr = NULL; n->hr_extra = 0;
+      CHECK(g_hrec.nmid == g_hrec.tri && (g_hrec.tri > 0) == (K[k].d2 || K[k].d13), "quadro extra: os triângulos do shader de geometria também estão no meio do caminho (%u e %u)", g_hrec.nmid, g_hrec.tri);
       uint8_t p2[4], p13[4];
       sys_read(n, 0x1F100000 + PXI(2, 2), p2, 4);
       sys_read(n, 0x1F100000 + PXI(13, 13), p13, 4);

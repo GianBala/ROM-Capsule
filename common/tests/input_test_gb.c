@@ -2,6 +2,12 @@
  * Inclui o main.c real (para alcançar as funções static) e usa um controle virtual do SDL e eventos simulados. */
 #include <stdlib.h>
 #include "testcompat.h"
+#include "pace.h"
+/* o que o laço da janela apresenta, e quanto ele adia cada imagem */
+static int g_shown;
+static double g_late;
+#define SDL_RenderPresent(r) (g_shown++, SDL_RenderPresent(r))
+#define pace_present_even(p, spd, late) (g_late = (late), pace_present_even(p, spd, late))
 #define main app_main
 #include "main_single.c"
 #undef main
@@ -563,13 +569,14 @@ int main(void) {
 
   puts("== menu: restaurar padrões");
   menu_open(&m);
-  c.volume = 30;
+  c.volume = 30; c.extra_frame = true;
   for (int guard = 0; m.sel != MI_RESET && guard < MI_COUNT; guard++) press(&m, &c, SDL_SCANCODE_DOWN); /* o relógio escondido não conta */
   m.volume_changed = false;
   press(&m, &c, SDL_SCANCODE_RETURN);
   Settings def; settings_defaults(&def);
   CHECK(c.volume == 100 && m.volume_changed, "restaurar padrões: volume volta a 100% (com bipe)");
   CHECK(same(&c, &def) && m.msg[0], "restaurar padrões zera tudo e avisa");
+  CHECK(!c.extra_frame, "...e desliga o quadro extra");
   settings_load(&fromfile, CFG); CHECK(same(&fromfile, &def), "e grava os padrões no arquivo");
 
   puts("== controle desconectado com botão apertado");
@@ -747,6 +754,19 @@ int main(void) {
     make_rom(0x13, 2, 0x00, 0x00);
     CHECK(m_load(&w, FAKE_ROM, FAKE_SAV), "a ROM sintética abre");
     CHECK(window_loop(&w, FAKE_ROM, FAKE_SAV, 1, 3, CFG) == 0, "a janela abre e roda 3 quadros sem renderizador acelerado e sem som");
+    { /* a freada da câmera na geração 1 (halfstep.h) no laço de verdade: a imagem repetida não sai, e as outras saem um pouco depois */
+      Settings x;
+      settings_defaults(&x); x.extra_frame = true; settings_save(&x, CFG);
+      m_set_extra(&w, true);
+      gb_write(&w, 0xFF40, 0); /* sem imagem nova, o andar fica como o teste o deixou */
+      for (int k = 0; k < 3; k++) {
+        w.half->beat = 16; w.half->run = k == 1 ? 9 : 16; w.half->still = k == 2; g_shown = 0; g_late = -1;
+        CHECK(window_loop(&w, FAKE_ROM, FAKE_SAV, 1, 3, CFG) == 0 && (k == 2 ? g_shown == 0 : g_shown == 3 && g_late == (k ? 0.5 : 15 / 16.0)),
+              k == 0 ? "quadro extra: a última imagem do passo sai quase um quadro depois da hora" : k == 1 ? "...e a do meio, meio quadro" : "...e a que repete a anterior não sai");
+      }
+      m_set_extra(&w, false);
+      remove(CFG);
+    }
     { /* o R3 no laço de verdade: aberto o menu, o aparelho para; apertado de novo, o jogo segue */
       SDL_Event k3, q;
       memset(&k3, 0, sizeof k3); k3.type = SDL_CONTROLLERBUTTONDOWN; k3.cbutton.button = SDL_CONTROLLER_BUTTON_RIGHTSTICK;

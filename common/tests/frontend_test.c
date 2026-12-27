@@ -525,8 +525,12 @@ static void test_pace_monitor(const Settings *cfg) {
     double e = EVEN(0.003, 1.0);
     CHECK(e >= 0.0099 && e < 0.0125, "quadro extra: um quadro que ficou pronto cedo espera a hora de todos");
     CHECK(p.held > 0.006 * f && p.held < 0.0095 * f, "...e a espera não conta como trabalho");
+    p.lead = 0.010; EVEN(0.003, 1.0);
+    CHECK(p.lead < 0.010 && p.lead > 0.00998, "quadro extra: quando todos ficam prontos cedo, a distância encolhe aos poucos");
     p.lead = 0.004; e = EVEN(0.008, 1.0);
     CHECK(e < 0.0095 && p.lead > 0.004 && p.lead < 0.0045, "quadro extra: o que passou da hora sai na hora, e a distância cresce aos poucos");
+    p.lead = 0; EVEN(0.006, 1.0);
+    CHECK(p.lead > 0.0055 && p.lead < 0.009, "quadro extra: a primeira distância é a do primeiro quadro");
     p.lead = 1; e = EVEN(0.001, 1.0);
     CHECK(e < fr * 0.92 + 0.0025 && e > fr * 0.89, "quadro extra: a distância tem limite, e o quadro seguinte começa na hora");
     p.lead = 0.0145;
@@ -992,7 +996,7 @@ static void test_window(void) {
   s = d; s.win_w = 801; s.win_h = 603; s.win_state = WSTATE_MAXIMIZED;
   settings_defaults(&l);
   CHECK(settings_save(&s, CFG) && settings_load(&l, CFG) && l.win_w == 801 && l.win_h == 603 && l.win_state == WSTATE_MAXIMIZED, "o último tamanho e o estado também");
-  static const char *const RUIM[] = {"window=enorme\nwindow_last=800x600\n", "window=\nwindow_last=0x600,normal\n", "window=7\nwindow_last=-5x600,normal\n", "window_last=99999x600,normal\n", "window_last=800x600,torta\n", "window_last=,\n"};
+  static const char *const RUIM[] = {"window=enorme\nwindow_last=800x600\n", "window=\nwindow_last=0x600,normal\n", "window=7\nwindow_last=-5x600,normal\n", "window_last=99999x600,normal\n", "window_last=800x600,torta\n", "window_last=,\n", "window_last=0x0,normal\n", "window_last=0x0,torta\n"};
   bool ignora = true;
   for (size_t i = 0; i < sizeof RUIM / sizeof *RUIM; i++) { l = s; l.window = WINDOW_LARGE; write_cfg(RUIM[i]); settings_load(&l, CFG); ignora = ignora && l.window == WINDOW_LARGE && l.win_w == 801 && l.win_h == 603 && l.win_state == WSTATE_MAXIMIZED; }
   CHECK(ignora, "valores inválidos são ignorados");
@@ -1093,6 +1097,10 @@ static void test_window(void) {
   FILE *f = fopen(CFG, "r");
   CHECK(!f, "sem tamanho nem jeito conhecidos, nada é gravado");
   if (f) fclose(f);
+  l = d; l.window = WINDOW_LAST; l.win_state = WSTATE_FULLSCREEN; settings_save(&l, CFG);
+  window_remember(&nada, &d, CFG);
+  settings_defaults(&l);
+  CHECK(settings_load(&l, CFG) && l.win_state == WSTATE_FULLSCREEN, "...nem desfaz o que outra janela gravou");
   CHECK(!window_refit(win, &d, lw, lh, mw, mh), "fora das frações, a disposição nova não muda o tamanho por aqui");
   s.window = WINDOW_MEDIUM;
   int nw, nh;
@@ -1407,7 +1415,7 @@ static void test_menu(void) {
 /* ---- idioma do menu: inglês é o padrão; português é a tradução; o arquivo guarda a escolha ---- */
 
 /* acha a linha da tela atual com esse nome e devolve o valor dela (false = não há) */
-#if HAS_HIRES
+#if HAS_HIRES || HAS_EXTRA
 static void menu_key(Menu *m, Settings *s, SDL_Scancode k, const char *cfg) {
   SDL_Event e;
   memset(&e, 0, sizeof e);
@@ -1492,6 +1500,20 @@ static void test_language(void) {
   { int r_video = -1, r_lang = -1;
     for (int i = 0; menu_row_text(&m, &s, i, l, sizeof l, v, sizeof v); i++) { if (!strcmp(l, "Screen and image")) r_video = i; if (!strcmp(l, "Language")) r_lang = i; }
     CHECK(r_video >= 0 && r_lang == r_video + 1, "o Idioma fica logo abaixo de \"Tela e imagem\""); }
+#if HAS_EXTRA
+  { /* o quadro extra */
+    const int scr = m.scr, sel = m.sel, lang = s.lang;
+    m.scr = SCR_VIDEO; m.sel = VI_EXTRA; s.lang = LANG_EN; s.extra_frame = false;
+    CHECK(find_row(&m, &s, "Extra frame", v, sizeof v) && !strcmp(v, "< No >"), "quadro extra: desligado, o menu diz No");
+    menu_key(&m, &s, SDL_SCANCODE_RIGHT, CFG);
+    CHECK(s.extra_frame && find_row(&m, &s, "Extra frame", v, sizeof v) && !strcmp(v, "< Yes >"), "...e ligado, Yes");
+    s.lang = LANG_PT;
+    CHECK(find_row(&m, &s, "Quadro extra", v, sizeof v) && !strcmp(v, "< Sim >"), "...ou Sim, em português");
+    menu_key(&m, &s, SDL_SCANCODE_RIGHT, CFG);
+    CHECK(!s.extra_frame, "...e desliga de novo");
+    m.scr = scr; m.sel = sel; s.lang = lang;
+  }
+#endif
 #if HAS_HIRES
   { /* os dois itens da alta resolução (DS e 3DS) */
     const int scr = m.scr, sel = m.sel;

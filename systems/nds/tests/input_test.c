@@ -491,13 +491,14 @@ int main(void) {
 
   puts("== menu: restaurar padrões");
   menu_open(&m);
-  c.volume = 30;
+  c.volume = 30; c.extra_frame = true;
   for (int guard = 0; m.sel != MI_RESET && guard < MI_COUNT; guard++) press(&m, &c, SDL_SCANCODE_DOWN); /* o relógio escondido não conta */
   m.volume_changed = false;
   press(&m, &c, SDL_SCANCODE_RETURN);
   Settings def; settings_defaults(&def);
   CHECK(c.volume == 100 && m.volume_changed, "restaurar padrões: volume volta a 100% (com bipe)");
   CHECK(same(&c, &def) && m.msg[0], "restaurar padrões zera tudo e avisa");
+  CHECK(!c.extra_frame, "...e desliga o quadro extra");
   settings_load(&fromfile, CFG); CHECK(same(&fromfile, &def), "e grava os padrões no arquivo");
 
   puts("== disposição das telas e toque com o mouse");
@@ -873,6 +874,12 @@ int main(void) {
       CHECK(w.hr && hires_scale(g_hires) == 2 && PONTO(100, 500) == 0xFF0000, "resolução original com as bordas suavizadas continua ligada");
       c.smooth_edges = false; DESENHA();
       CHECK(!w.hr && PONTO(100, 500) == 0x00FF00, "resolução original sem suavizar desliga: a imagem é a do aparelho");
+      c.extra_frame = true; DESENHA();
+      CHECK(w.hr && w.g3.mid, "...mas o quadro extra a mantém ligada: é ela que o desenha");
+      normal_speed = false; DESENHA();
+      CHECK(w.hr && !w.g3.mid, "no turbo não há quadro extra");
+      normal_speed = true; c.extra_frame = false; DESENHA();
+      CHECK(!w.hr && !w.g3.mid, "desligado, os dois saem");
       c.resolution = 3; QUADROS(1); DESENHA(); QUADROS(3); DESENHA();
       CHECK(w.hr && hr_w == 768 && PONTO(100, 500) == 0xFF0000, "3x fixa: a imagem tem 3x mesmo numa janela de 2x");
       hires_close(&w);

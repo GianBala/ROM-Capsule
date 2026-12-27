@@ -3331,12 +3331,19 @@ static void hires_texture_tests(void) {
 static void ex_at(double px) { G3(OP_IDENTITY, 0); G3(OP_TRANS, (uint32_t)(int)(px * 32)); G3(OP_TRANS, 0); G3(OP_TRANS, 0); } /* em pixels do aparelho, a partir do meio */
 static const int EX_FLOOR[4][2] = {{-0x400, -0x400}, {0x400, -0x400}, {0x400, 0}, {-0x400, 0}}, EX_THING[4][2] = {{-0x80, 0x400}, {0x80, 0x400}, {0x80, 0x600}, {-0x80, 0x600}};
 static int ex_more; /* polígonos de um pedaço novo do mapa, fora da vista */
+static int ex_groups; /* objetos (cada um com a sua matriz), fora da vista */
+static double ex_new = NAN; /* onde aparece uma coisa que não havia: um triângulo azul */
+static bool ex_glass; /* um vidro azul na frente do chão, que o jogo manda antes dele */
+static const int EX_NEW[3][2] = {{-0xC0, 0x400}, {0xC0, 0x400}, {-0xC0, 0x600}}, EX_GLASS[4][2] = {{-0x80, -0x300}, {0x80, -0x300}, {0x80, -0x200}, {-0x80, -0x200}};
 /* um VBlank e o quadro seguinte: `floor` é onde está o chão da cena nova (NAN = o jogo não mandou cena), e a, b são duas coisas iguais por cima. Devolve onde o chão aparece, em pixels do aparelho */
 static double ex_tick(Hires *h, double floor, double a, double b) {
   if (!isnan(floor)) {
+    if (ex_glass) { ex_at(floor); hr_poly((ATTR_BOTH & ~0x1F0000u) | 16u << 16, 0x7C00, 4, EX_GLASS, -0x100); }
     ex_at(floor); hr_poly(ATTR_BOTH, 0x001F, 4, EX_FLOOR, 0);
     ex_at(a); hr_poly(ATTR_BOTH, 0x03E0, 4, EX_THING, 0);
     ex_at(b); hr_poly(ATTR_BOTH, 0x03E0, 4, EX_THING, 0);
+    if (!isnan(ex_new)) { ex_at(ex_new); hr_poly(ATTR_BOTH, 0x7C00, 3, EX_NEW, 0); }
+    for (int i = 0; i < ex_groups; i++) { static const int q[4][2] = {{0, 0}, {9, 0}, {9, 9}, {0, 9}}; ex_at(floor + 500); hr_poly(ATTR_BOTH, 0x7C00, 4, q, 0); }
     if (ex_more) { ex_at(floor + 500); for (int i = 0; i < ex_more; i++) { int q[4][2] = {{i, 0}, {i + 9, 0}, {i + 9, 9}, {i, 9}}; hr_poly(ATTR_BOTH, 0x7C00, 4, q, 0); } }
     G3(OP_SWAP, 0);
   }
@@ -3346,6 +3353,11 @@ static double ex_tick(Hires *h, double floor, double a, double b) {
 }
 static Hires *h_ex;
 static double ex_floor(double x) { return ex_tick(h_ex, x, x, x + 40); }
+/* a coisa verde de 8 pixels aparece inteira com o meio em x */
+static bool ex_seen(double x) {
+  const int y = 4 * 66, l = (int)(4 * (x + 124)), r = l + 32;
+  return hr_px(h_ex, l + 2, y) == HR_GREEN && hr_px(h_ex, l - 2, y) != HR_GREEN && hr_px(h_ex, r - 2, y) == HR_GREEN && hr_px(h_ex, r + 2, y) != HR_GREEN;
+}
 
 static void extra_tests(void) {
   puts("== quadro extra: a cena do meio do caminho");
@@ -3407,6 +3419,77 @@ static void extra_tests(void) {
   g3_extra(&G, true);
   ex_floor(x += 8);
   CHECK(G.g3.mid && ex_floor(NAN) == x, "ligado no meio do jogo, começa pela cena de verdade");
+
+  /* quem é quem, com a câmera andando: cada regra sozinha */
+  x = -40;
+  for (int i = 0; i < 2; i++) { ex_tick(h, x, x, x + 20); ex_floor(NAN); }
+  x += 16; ex_tick(h, x, x, x + 20);
+  CHECK(ex_seen(x - 8) && ex_seen(x + 12), "a câmera anda quase a distância entre duas coisas iguais e paradas: cada uma é ela mesma");
+  ex_floor(NAN);
+  x += 8; ex_tick(h, x, x + 14, x + 20);
+  CHECK(ex_seen(x + 3) && ex_seen(x + 16), "uma que anda até perto da outra não toma o lugar da que está parada");
+  ex_floor(NAN);
+  x += 8; ex_floor(x); ex_floor(NAN);
+  x += 8; ex_new = x - 20; ex_floor(x);
+  { const int y = 4 * 66 + 20, l = 4 * (int)(x + 128 - 20 - 4 - 6); /* no meio do caminho da câmera */
+    int blue = hr_count(h, 0xFF0000FFu, 0, 0, 1024, 768);
+    CHECK(hr_px(h, l + 2, y) == 0xFF0000FFu && hr_px(h, l - 2, y) != 0xFF0000FFu, "o que acabou de aparecer anda junto com a câmera");
+    CHECK(blue > 950 && blue < 1350, "...e um triângulo continua um triângulo"); }
+  ex_new = NAN; ex_floor(NAN);
+
+  /* o vidro que o jogo manda antes do chão: no meio do caminho ele também é pintado depois */
+  ex_glass = true; ex_new = x + 20;
+  x += 8; ex_floor(x); ex_floor(NAN);
+  x += 8; ex_floor(x);
+  CHECK(hr_px(h, 4 * (int)(x + 128 - 4), 4 * (96 + 15)) == 0xFF0000FFu, "o vidro na frente do chão continua a aparecer no meio do caminho");
+  ex_glass = false; ex_new = NAN; ex_floor(NAN);
+
+  /* cenas que não cabem: a imagem é a de verdade, em vez de uma pela metade */
+  x = -40; ex_floor(x); ex_floor(NAN);
+  ex_more = 6100; x += 8; CHECK(ex_floor(x) == x, "uma cena com polígonos demais aparece logo, inteira");
+  ex_floor(NAN); ex_more = 0; x += 8; CHECK(ex_floor(x) == x, "...e a seguinte não tem de onde vir");
+  ex_floor(NAN); x += 8; CHECK(ex_floor(x) == x - 4, "...mas a outra já tem");
+  ex_floor(NAN);
+  ex_groups = 2100; x += 8; CHECK(ex_floor(x) == x, "o mesmo com objetos demais");
+  ex_floor(NAN); ex_groups = 0;
+
+  /* uma cena a cada três quadros: um terço do caminho em cada */
+  x = -50; ex_floor(x);
+  for (int i = 0; i < 6; i++) { ex_floor(NAN); ex_floor(NAN); ex_floor(x += 9); }
+  { bool third = true;
+    for (int i = 0; i < 3; i++) { double u = ex_floor(NAN), v = ex_floor(NAN); third &= fabs(u - (x - 3)) <= 0.25 && v == x; x += 9; third &= fabs(ex_floor(x) - (x - 6)) <= 0.25; }
+    CHECK(third, "uma cena a cada três quadros: um terço do caminho, dois terços e a cena"); }
+
+  ex_floor(NAN); ex_floor(NAN);
+  CHECK(fabs(ex_floor(NAN) - (x + 2.1)) <= 0.25, "...e quando a seguinte atrasa, a imagem segue, mais devagar");
+
+  /* quanto a imagem segue adiante, e como ela volta */
+  x = -50; ex_floor(x);
+  for (int i = 0; i < 6; i++) { ex_floor(NAN); ex_floor(x += 8); }
+  for (int i = 0; i < 9; i++) p = ex_floor(NAN);
+  CHECK(p == x + 8, "sem cena nova, a imagem segue adiante no máximo um passo");
+  p = ex_floor(x);
+  CHECK(p < x + 8 && p > x + 4, "a mesma cena de novo: o jogo parou, e a imagem volta devagar até ela");
+  for (int i = 0; i < 3; i++) p = ex_floor(NAN);
+  CHECK(p == x, "...e chega");
+
+  /* paradas longas (um menu, uma porta) não são a distância entre as cenas */
+  x = -60; ex_floor(x); ex_floor(NAN); ex_floor(x += 8);
+  for (int i = 0; i < 6; i++) { for (int k = 0; k < 6; k++) ex_floor(NAN); ex_floor(x += i & 1 ? 8 : 2); }
+  ex_floor(NAN);
+  x += 2; ex_floor(x); ex_floor(NAN);
+  x += 8; CHECK(ex_floor(x) == x - 4, "depois de várias paradas longas, uma cena a cada dois quadros ainda aparece no meio do caminho");
+  ex_floor(NAN);
+
+  /* ligado com a cena já mandada pela metade: ela não serve de começo */
+  g3_extra(&G, false);
+  x = 0; ex_floor(x); ex_floor(NAN);
+  x += 8; ex_at(x); hr_poly(ATTR_BOTH, 0x001F, 4, EX_FLOOR, 0);
+  g3_extra(&G, true);
+  ex_at(x); hr_poly(ATTR_BOTH, 0x03E0, 4, EX_THING, 0); ex_at(x + 40); hr_poly(ATTR_BOTH, 0x03E0, 4, EX_THING, 0); G3(OP_SWAP, 0);
+  ex_floor(NAN); ex_floor(NAN);
+  x += 8; ex_floor(x);
+  CHECK(ex_seen(x) && ex_seen(x + 40), "ligado no meio de uma cena, a metade que chegou não é o começo de um caminho");
   hr_end(h);
   g3_extra(&G, false);
 }

@@ -87,3 +87,10 @@ Em ordem aproximada de valor para o jogador:
    - **O que fazer:** ligar a sincronia no renderizador do Linux com as mesmas regras de `pace_monitor` (só a janela em foco, e só se todos os quadros cabem no monitor) e medir em X11 e Wayland, no KDE e no GNOME.
    - **Risco:** em alguns ambientes, uma janela sincronizada que fica escondida pode travar na entrega da imagem, e o jogo pararia junto. A regra do foco ajuda, mas não basta sem teste.
    - **O que falta para começar:** alguém com Linux instalado e um monitor compatível; o WSL não controla o monitor.
+16. **O jogo fecha se o driver de vídeo reiniciar** (defeito do Windows, anotado em 27/12/2026 a pedido do usuário; CNF-001 da [revisão de 27/12](revisao/2026-12-27-commits-371eb58-3ead61b/relatorio.md)).
+   - **Quando acontece:** o driver é atualizado, ou trava e se reinicia, com o jogo aberto. O que não foi salvo no jogo se perde. Existe desde `5675a23`, que passou a usar o Direct3D 11.
+   - **Causa:** são dois erros. A SDL 2.30.11 libera a mesma memória duas vezes ao se refazer (`SDL_render_d3d11.c:267`), e os nossos três laços da janela não tratam `SDL_RENDER_DEVICE_RESET`.
+   - **O que fazer:** compilar a SDL do Windows com o erro corrigido (hoje `common/scripts/windows.sh` a baixa pronta) e recriar as texturas em `common/src/main_single.c`, `systems/nds/src/main.c` e `systems/3ds/src/main.c`.
+   - **Como provar:** provocar a perda da placa e ver o jogo continuar em um jogo de cada laço; depois, conferir de novo janela, som, controle e G-Sync, porque a SDL entra em todos os jogos.
+   - **Não verificado:** se a alta resolução do 3DS, que desenha por OpenGL (`hires_gl.c`), também se perde no reinício.
+   - **Até lá:** salvar e fechar o jogo antes de atualizar o driver.

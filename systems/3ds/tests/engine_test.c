@@ -2229,6 +2229,25 @@ static void test_services(void) {
     SCHED_RUN();
     CHECK(cnt[2] == 1 && cnt[0] > 1000, "kernel: a thread que acorda de uma espera vai para o fim da fila e não interrompe a de mesma prioridade que está rodando (contagens %u e %u)", cnt[2], cnt[0]);
     SCHED_FREE(ta); SCHED_FREE(tc);
+    /* a thread melhor que acorda assume no meio da fatia: quem sinaliza já encontra o trabalho feito na linha seguinte (o Ultra Moon parava na tela de troca sem isso) e não perde o resto da fatia */
+    static const uint32_t ASK[] = {0xE1A04000, 0xE5945100, 0xE1A00005, 0xEF000018, 0xE5941004, 0xE5841008, 0xE1A00005, 0xEF000018, 0xE5941004, 0xE584100C, /* sinaliza e lê a resposta, duas vezes */
+                                   0xE5942000, 0xE2822001, 0xE5842000, 0xE1A00005, 0xEF000018, 0xEAFFFFF9};                                                 /* e segue contando e sinalizando */
+    static const uint32_t WORK[] = {0xE1A04000, 0xE5945100, 0xE1A00005, 0xE3E02000, 0xE3E03000, 0xEF000024, 0xE5941004, 0xE2811001, 0xE5841004, 0xEAFFFFF7}; /* espera o evento e conta uma resposta */
+    memcpy(sbuf + 0x400, ASK, sizeof ASK);
+    memcpy(sbuf + 0x500, WORK, sizeof WORK);
+    KObj *work = kobj_new(n, KT_EVENT);
+    uint32_t work_h = work ? kobj_handle(n, work) : 0;
+    memcpy(sbuf + 0x1100, &work_h, 4);
+    ta = SCHED(0x400, 0, 0x30); tc = SCHED(0x500, 0, 0x20);
+    SCHED_RUN();
+    CHECK(work_h && cnt[2] == 1 && cnt[3] == 2, "kernel: a thread melhor que acorda responde antes da linha seguinte de quem a acordou (respostas vistas %u e %u)", cnt[2], cnt[3]);
+    CHECK(cnt[0] > 50000 && cnt[1] >= cnt[0], "kernel: ser interrompida não custa o resto da fatia (contagens %u e %u)", cnt[0], cnt[1]);
+    SCHED_FREE(ta); SCHED_FREE(tc);
+    tc = SCHED(0x500, 0, 0x30); ta = SCHED(0x400, 0, 0x30); /* a que trabalha espera primeiro */
+    SCHED_RUN();
+    CHECK(cnt[0] > 1000 && cnt[1] == 0, "kernel: a thread de mesma prioridade que acorda não interrompe quem a acordou (contagens %u e %u)", cnt[0], cnt[1]);
+    SCHED_FREE(ta); SCHED_FREE(tc);
+    if (work_h) { n->handles[work_h - 0x1000u] = NULL; free(work); }
     #undef SCHED
     #undef SCHED_RUN
     #undef SCHED_FREE

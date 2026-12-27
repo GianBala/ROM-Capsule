@@ -83,7 +83,7 @@ static void wake(N3DS *n, Thread *t, uint32_t result, int index) {
   t->cpu.r[1] = (uint32_t)index;
   t->nwait = 0;
   t->cpu.yield = false;
-  (void)n;
+  n->woke = true;
 }
 
 /* passa uma thread que espera; na espera por todos, quem chama já viu que todos estão prontos */
@@ -155,6 +155,7 @@ Thread *kernel_create_thread(N3DS *n, uint32_t entry, uint32_t arg, uint32_t sta
   t->obj = kobj_new(n, KT_THREAD);
   if (t->obj) { t->obj->thread = t; snprintf(t->obj->name, sizeof t->obj->name, "thread%d", t->id); }
   t->rr = ++n->rr_counter;
+  n->woke = true;
   return t;
 }
 
@@ -279,11 +280,11 @@ static void wake_timeouts(N3DS *n) {
   }
 }
 
-static Thread *pick(N3DS *n, int core, const bool *taken) {
+static Thread *pick(N3DS *n, int core) {
   Thread *best = NULL;
   for (int i = 0; i < MAX_THREADS; i++) {
     Thread *t = &n->thread[i];
-    if (!t->used || t->state != TS_READY || taken[i]) continue;
+    if (!t->used || t->state != TS_READY || (n->taken[i] && n->taken[i] != core + 1)) continue;
     if (t->core >= 0 && t->core != core) continue;
     if (!best || t->prio < best->prio || (t->prio == best->prio && t->rr < best->rr)) best = t;
   }
@@ -308,29 +309,33 @@ void kernel_run(N3DS *n, uint64_t cycles) {
     if (n->gsp_due && n->now >= n->gsp_due) services_gsp_deliver(n);
     timers_fire(n);
     wake_timeouts(n);
-    bool taken[MAX_THREADS] = {false};
+    memset(n->taken, 0, sizeof n->taken);
     bool ran = false;
     uint64_t slice = end - n->now < SLICE_CYCLES ? end - n->now : SLICE_CYCLES;
     if (n->gsp_due > n->now && n->gsp_due - n->now < slice) slice = n->gsp_due - n->now;
     for (int core = 0; core < 2; core++) {
-      Thread *t = pick(n, core, taken);
-      if (!t) continue;
-      taken[t - n->thread] = true;
-      n->cur[core] = t;
-      t->cpu.yield = false;
-      t->cpu.fva = 1;
-      t->cpu.excl_valid = false;
-      n->running = t;
-      cpu_run(&t->cpu, (int64_t)slice);
-      n->running = NULL;
-      /* Sem rodízio por fatia: a thread que continua pronta mantém o lugar na frente da fila da sua prioridade e só cede a uma de prioridade melhor, ou quando espera, dorme zero ou sai.
-       * É assim no Azahar (que não divide o tempo entre threads de mesma prioridade) e o X depende disso: com rodízio, a thread de polling é revezada com as irmãs e a abertura trava. */
-      ran = true;
-      if (t->cpu.fault) {
-        static const char *K[] = {"", "acesso a memória inválido", "busca de instrução em página inválida", "instrução indefinida", "instrução não suportada"};
-        snprintf(n->warn, sizeof n->warn, "O jogo parou: %s em pc=%08X (endereço %08X) na thread %d.", K[t->cpu.fault], t->cpu.fault_pc, t->cpu.fault_addr, t->id);
-        n->exited = true;
-        return;
+      n->core = core;
+      n->preempted = false;
+      Thread *t;
+      for (int64_t left = (int64_t)slice; left > 0 && (t = pick(n, core)); left = t->cpu.yield ? n->left : 0) {
+        n->taken[t - n->thread] = (uint8_t)(core + 1);
+        n->cur[core] = t;
+        t->cpu.yield = false;
+        t->cpu.fva = 1;
+        t->cpu.excl_valid = false;
+        n->running = t;
+        cpu_run(&t->cpu, left);
+        n->running = NULL;
+        /* Sem rodízio por fatia: a thread que continua pronta mantém o lugar na frente da fila da sua prioridade e só cede a uma de prioridade melhor, ou quando espera, dorme zero ou sai.
+         * É assim no Azahar (que não divide o tempo entre threads de mesma prioridade) e o X depende disso: com rodízio, a thread de polling é revezada com as irmãs e a abertura trava. */
+        ran = true;
+        if (t->cpu.fault) {
+          static const char *K[] = {"", "acesso a memória inválido", "busca de instrução em página inválida", "instrução indefinida", "instrução não suportada"};
+          snprintf(n->warn, sizeof n->warn, "O jogo parou: %s em pc=%08X (endereço %08X) na thread %d.", K[t->cpu.fault], t->cpu.fault_pc, t->cpu.fault_addr, t->id);
+          n->exited = true;
+          return;
+        }
+        if (!n->preempted || n->exited) break; /* quem espera sem ter sido interrompida gasta a fatia inteira; depois de uma interrupção, o que restou dela é de quem continua */
       }
     }
     if (ran) n->now += slice;
@@ -376,7 +381,7 @@ static uint32_t svc_wait(Cpu *c, Thread *t, uint32_t handles_va, int count, bool
   return 0xFFFFFFFFu; /* o resultado vem quando a thread acordar */
 }
 
-void kernel_svc(Cpu *c, uint32_t num) {
+static void svc(Cpu *c, uint32_t num) {
   N3DS *n = c->sys;
   Thread *t = n->running;
   uint32_t res = RES_OK;
@@ -664,4 +669,22 @@ void kernel_svc(Cpu *c, uint32_t num) {
     break;
   }
   c->r[0] = res;
+}
+
+/* Uma thread de prioridade melhor que acorda assume o núcleo na hora, no meio da fatia, como no kernel do console (o Azahar também reagenda ao fim da chamada). O jogo conta com isso: ele manda
+ * um trabalho a uma thread melhor e pergunta logo em seguida se já acabou. Se a troca só viesse no fim da fatia, dois pedidos seguidos teriam respostas diferentes conforme o ponto em que ela
+ * caísse; no Ultra Moon, o encerramento da tela de troca consultava um objeto já liberado e o jogo parava. */
+void kernel_svc(Cpu *c, uint32_t num) {
+  N3DS *n = c->sys;
+  Thread *t = n->running;
+  int64_t left = c->budget;
+  n->woke = false;
+  svc(c, num);
+  n->left = left;
+  if (!n->woke || !t || t->state != TS_READY || c->yield) return;
+  Thread *b = pick(n, n->core);
+  if (b && b->prio < t->prio) {
+    n->preempted = true;
+    CPU_STOP(c);
+  }
 }

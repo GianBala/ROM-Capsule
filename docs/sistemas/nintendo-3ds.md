@@ -112,7 +112,8 @@ recusada, liberar, região linear), IPC com `srv:` (`RegisterClient`, `GetServic
 o cabeçalho da resposta) e uma SVC desconhecida.
 
 O agendador roda cada núcleo por fatias de 4.000 ciclos; a prioridade vence e **não há rodízio entre prioridades iguais** (a thread que continua pronta só cede a uma de prioridade melhor, ou quando espera, dorme zero ou sai; a que acorda vai para o fim da fila da sua prioridade, como no Azahar); sem nada para rodar o tempo salta
-para o próximo despertar. Duas threads de núcleos diferentes rodam "ao mesmo tempo" só no sentido de que cada fatia avança o relógio uma vez.
+para o próximo despertar. Uma thread melhor do mesmo núcleo que acorda (ou é criada) dentro de uma chamada de sistema **assume na hora**, no meio da fatia, e a interrompida continua depois com os ciclos que restarem, como no console (27/12/2026; antes a troca esperava o fim da fatia, e o Ultra Moon podia parar ao concluir uma troca).
+Duas threads de núcleos diferentes rodam "ao mesmo tempo" só no sentido de que cada fatia avança o relógio uma vez.
 
 ### O leitor da ROM
 

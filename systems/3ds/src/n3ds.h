@@ -218,6 +218,10 @@ struct N3DS {
   Thread thread[MAX_THREADS];
   Thread *cur[2];                /* thread em execução em cada núcleo */
   Thread *running;               /* thread cujo SVC está sendo tratado agora */
+  int core;                      /* o núcleo que está rodando agora */
+  uint8_t taken[MAX_THREADS];    /* núcleo + 1 que rodou a thread nesta fatia: ela não roda nos dois */
+  bool woke, preempted;          /* a chamada de sistema acordou ou criou uma thread; a thread foi interrompida por outra de prioridade melhor */
+  int64_t left;                  /* ciclos da fatia que restavam na última chamada de sistema */
   KObj *process_obj, *reslimit_obj;
   int active_timers;
   uint64_t next_wake;            /* menor instante de despertar/disparo conhecido (~0 = nenhum) */

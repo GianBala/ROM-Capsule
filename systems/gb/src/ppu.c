@@ -4,6 +4,7 @@
 
 #include "game.h"
 #include "gb.h"
+#include "halfstep.h"
 
 enum { LCDC = 0x40, STAT = 0x41, SCY = 0x42, SCX = 0x43, LY = 0x44, LYC = 0x45, BGP = 0x47, OBP0 = 0x48, OBP1 = 0x49, WY = 0x4A, WX = 0x4B };
 
@@ -84,50 +85,51 @@ static inline int tile_pixel(const uint8_t *vram, int tile_addr, int row, int bi
   return (((hi >> bit) & 1) << 1) | ((lo >> bit) & 1);
 }
 
-static void render_line(GB *g) {
-  const uint8_t lcdc = g->io[LCDC], ly = g->io[LY];
-  uint32_t *out = &g->fb[ly * SCREEN_W];
+/* Pinta a linha ly com os registradores de vídeo `v` (FF40 em diante) e os sprites `oam`; `win` é a linha da janela. Devolve se a janela apareceu nela. */
+static bool draw_line(const GB *g, const uint8_t *v, const uint8_t *oam, int ly, int win, uint32_t *out) {
+  const uint8_t lcdc = v[0];
+  bool shown = false;
   uint8_t bg[SCREEN_W];
   memset(bg, 0, sizeof bg);
 
   if (lcdc & 1) {
-    int sy = (g->io[SCY] + ly) & 255;
+    int sy = (v[SCY - LCDC] + ly) & 255;
     int map = (lcdc & 8) ? 0x1C00 : 0x1800;
     for (int x = 0; x < SCREEN_W; x++) {
-      int sx = (g->io[SCX] + x) & 255;
+      int sx = (v[SCX - LCDC] + x) & 255;
       uint8_t t = g->vram[map + (sy >> 3) * 32 + (sx >> 3)];
       int addr = (lcdc & 0x10) ? t * 16 : 0x1000 + (int8_t)t * 16;
       bg[x] = tile_pixel(g->vram, addr, sy & 7, 7 - (sx & 7));
     }
-    if ((lcdc & 0x20) && ly >= g->io[WY] && g->io[WX] <= 166) {
-      int map_w = (lcdc & 0x40) ? 0x1C00 : 0x1800, wx = g->io[WX] - 7;
+    if ((lcdc & 0x20) && ly >= v[WY - LCDC] && v[WX - LCDC] <= 166) {
+      int map_w = (lcdc & 0x40) ? 0x1C00 : 0x1800, wx = v[WX - LCDC] - 7;
       for (int x = wx < 0 ? 0 : wx; x < SCREEN_W; x++) {
         int px = x - wx;
-        uint8_t t = g->vram[map_w + (g->win_line >> 3) * 32 + (px >> 3)];
+        uint8_t t = g->vram[map_w + (win >> 3) * 32 + (px >> 3)];
         int addr = (lcdc & 0x10) ? t * 16 : 0x1000 + (int8_t)t * 16;
-        bg[x] = tile_pixel(g->vram, addr, g->win_line & 7, 7 - (px & 7));
+        bg[x] = tile_pixel(g->vram, addr, win & 7, 7 - (px & 7));
       }
-      g->win_line++;
+      shown = true;
     }
   }
 
-  uint8_t bgp = g->io[BGP];
+  uint8_t bgp = v[BGP - LCDC];
   uint8_t obj_idx[SCREEN_W], obj_attr[SCREEN_W];
   memset(obj_idx, 0, sizeof obj_idx);
   if (lcdc & 2) {
     int h = (lcdc & 4) ? 16 : 8, n = 0, sel[10];
     for (int i = 0; i < 40 && n < 10; i++) {
-      int y = g->oam[i * 4] - 16;
+      int y = oam[i * 4] - 16;
       if (ly >= y && ly < y + h) sel[n++] = i;
     }
     for (int i = 1; i < n; i++) { /* stable insertion sort: lower X wins, then lower OAM index */
       int s = sel[i], j = i - 1;
-      while (j >= 0 && g->oam[sel[j] * 4 + 1] > g->oam[s * 4 + 1]) { sel[j + 1] = sel[j]; j--; }
+      while (j >= 0 && oam[sel[j] * 4 + 1] > oam[s * 4 + 1]) { sel[j + 1] = sel[j]; j--; }
       sel[j + 1] = s;
     }
     for (int x = 0; x < SCREEN_W; x++) {
       for (int k = 0; k < n; k++) {
-        const uint8_t *o = &g->oam[sel[k] * 4];
+        const uint8_t *o = &oam[sel[k] * 4];
         int ox = o[1] - 8, col = x - ox;
         if (col < 0 || col > 7) continue;
         uint8_t attr = o[3];
@@ -146,13 +148,22 @@ static void render_line(GB *g) {
   for (int x = 0; x < SCREEN_W; x++) {
     uint32_t c;
     if (obj_idx[x] && !((obj_attr[x] & 0x80) && bg[x])) {
-      uint8_t pal = g->io[(obj_attr[x] & 0x10) ? OBP1 : OBP0];
+      uint8_t pal = v[((obj_attr[x] & 0x10) ? OBP1 : OBP0) - LCDC];
       c = g->shade[(obj_attr[x] & 0x10) ? 2 : 1][(pal >> (obj_idx[x] * 2)) & 3];
     } else {
       c = g->shade[0][(bgp >> (bg[x] * 2)) & 3];
     }
     out[x] = c;
   }
+  return shown;
+}
+
+static void draw_again(void *g, const uint8_t *v, const uint8_t *oam, int ly, int win, uint32_t *out) { draw_line(g, v, oam, ly, win, out); }
+
+static void render_line(GB *g) {
+  int ly = g->io[LY];
+  if (g->half) half_line(g->half, ly, g->io, g->win_line);
+  if (draw_line(g, &g->io[LCDC], g->oam, ly, g->win_line, &g->fb[ly * SCREEN_W])) g->win_line++;
 }
 
 /* Sprites da linha (no máximo 10): cada um acrescenta 6 pontos ao desenho. */
@@ -208,6 +219,7 @@ void ppu_tick(GB *g) {
         g->ppu_phase = 3;
         g->ppu_mode = 1;
         g->frame_ready = true;
+        if (g->half) half_frame(g->half, g->oam, g->fb, draw_again, g);
         if (!before && (g->io[STAT] & 0x20)) g->io[0x0F] |= 2; /* o VBlank também dispara a fonte de OAM do STAT, se habilitada */
         g->io[0x0F] |= 1;
       }

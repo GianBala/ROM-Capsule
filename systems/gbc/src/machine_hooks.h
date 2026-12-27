@@ -3,6 +3,7 @@
 #include <stdio.h>
 
 #include "gb.h"
+#include "halfstep.h"
 #include "clock.h"
 #include "menu.h"
 
@@ -20,6 +21,14 @@ static inline bool m_load(Machine *g, const char *rom, const char *sav) { return
 static inline void m_free(Machine *g) { gb_free(g); }
 static inline void m_run_frame(Machine *g) { gb_run_frame(g); }
 static inline void m_set_draw(Machine *g, bool on) { (void)g; (void)on; } /* o Game Boy é tão rápido que desenhar todo quadro não pesa */
+/* O quadro extra: liga ou desliga, e a imagem a mostrar no lugar da do aparelho (NULL = a dele mesma) */
+static inline void m_set_extra(Machine *g, bool on) {
+  static Half half;
+  if (on == (g->half != NULL)) return;
+  half_reset(&half);
+  g->half = on ? &half : NULL;
+}
+static inline const uint32_t *m_extra(const Machine *g) { return g->half && g->half->moved ? g->half->img : NULL; }
 static inline uint64_t m_ticks(const Machine *g) { return g->dots; } /* tempo do aparelho, para a conexão entre janelas */
 static inline void m_set_buttons(Machine *g, Buttons want) {
   for (int b = 0; b < 8; b++) {

@@ -1,6 +1,7 @@
 #include <string.h>
 
 #include "gb.h"
+#include "halfstep.h"
 
 enum { LCDC = 0x40, STAT = 0x41, SCY = 0x42, SCX = 0x43, LY = 0x44, LYC = 0x45, BGP = 0x47, OBP0 = 0x48, OBP1 = 0x49, WY = 0x4A, WX = 0x4B };
 
@@ -77,7 +78,7 @@ static inline uint32_t rgb555(const uint8_t *pal, int p, int c) {
 
 /* Pixel do fundo ou da janela em (px, py) do mapa. No Color o atributo vem do mesmo endereço no banco 1 da VRAM:
  * bits 0-2 paleta, 3 banco do tile, 5 espelha em X, 6 espelha em Y, 7 fundo na frente dos sprites. */
-static inline void bg_pixel(GB *g, int map, int px, int py, uint8_t lcdc, uint8_t *idx, uint8_t *attr) {
+static inline void bg_pixel(const GB *g, int map, int px, int py, uint8_t lcdc, uint8_t *idx, uint8_t *attr) {
   int off = map + (py >> 3) * 32 + (px >> 3), row = py & 7, bit = 7 - (px & 7);
   uint8_t t = g->vram[off], at = g->cgb ? g->vram[0x2000 + off] : 0;
   int addr = ((lcdc & 0x10) ? t * 16 : 0x1000 + (int8_t)t * 16) + ((at & 8) ? 0x2000 : 0);
@@ -87,42 +88,43 @@ static inline void bg_pixel(GB *g, int map, int px, int py, uint8_t lcdc, uint8_
   *attr = at;
 }
 
-static void render_line(GB *g) {
-  const uint8_t lcdc = g->io[LCDC], ly = g->io[LY];
-  uint32_t *out = &g->fb[ly * SCREEN_W];
+/* Pinta a linha ly com os registradores de vídeo `v` (FF40 em diante) e os sprites `oam`; `win` é a linha da janela. Devolve se a janela apareceu nela. */
+static bool draw_line(const GB *g, const uint8_t *v, const uint8_t *oam, int ly, int win, uint32_t *out) {
+  const uint8_t lcdc = v[0];
+  bool shown = false;
   uint8_t bg[SCREEN_W], bg_attr[SCREEN_W];
   memset(bg, 0, sizeof bg);
   memset(bg_attr, 0, sizeof bg_attr);
 
   if ((lcdc & 1) || g->cgb) { /* no Color o bit 0 não apaga o fundo: só tira a prioridade dele sobre os sprites */
-    int sy = (g->io[SCY] + ly) & 255;
+    int sy = (v[SCY - LCDC] + ly) & 255;
     int map = (lcdc & 8) ? 0x1C00 : 0x1800;
-    for (int x = 0; x < SCREEN_W; x++) bg_pixel(g, map, (g->io[SCX] + x) & 255, sy, lcdc, &bg[x], &bg_attr[x]);
-    if ((lcdc & 0x20) && ly >= g->io[WY] && g->io[WX] <= 166) {
-      int map_w = (lcdc & 0x40) ? 0x1C00 : 0x1800, wx = g->io[WX] - 7;
-      for (int x = wx < 0 ? 0 : wx; x < SCREEN_W; x++) bg_pixel(g, map_w, x - wx, g->win_line, lcdc, &bg[x], &bg_attr[x]);
-      g->win_line++;
+    for (int x = 0; x < SCREEN_W; x++) bg_pixel(g, map, (v[SCX - LCDC] + x) & 255, sy, lcdc, &bg[x], &bg_attr[x]);
+    if ((lcdc & 0x20) && ly >= v[WY - LCDC] && v[WX - LCDC] <= 166) {
+      int map_w = (lcdc & 0x40) ? 0x1C00 : 0x1800, wx = v[WX - LCDC] - 7;
+      for (int x = wx < 0 ? 0 : wx; x < SCREEN_W; x++) bg_pixel(g, map_w, x - wx, win, lcdc, &bg[x], &bg_attr[x]);
+      shown = true;
     }
   }
 
-  uint8_t bgp = g->io[BGP];
+  uint8_t bgp = v[BGP - LCDC];
   uint8_t obj_idx[SCREEN_W], obj_attr[SCREEN_W];
   memset(obj_idx, 0, sizeof obj_idx);
   if (lcdc & 2) {
     int h = (lcdc & 4) ? 16 : 8, n = 0, sel[10];
     for (int i = 0; i < 40 && n < 10; i++) {
-      int y = g->oam[i * 4] - 16;
+      int y = oam[i * 4] - 16;
       if (ly >= y && ly < y + h) sel[n++] = i;
     }
     if (!g->cgb) /* Game Boy original: o menor X vence, e a ordem na OAM desempata. Color: só a ordem na OAM. */
       for (int i = 1; i < n; i++) { /* stable insertion sort */
         int s = sel[i], j = i - 1;
-        while (j >= 0 && g->oam[sel[j] * 4 + 1] > g->oam[s * 4 + 1]) { sel[j + 1] = sel[j]; j--; }
+        while (j >= 0 && oam[sel[j] * 4 + 1] > oam[s * 4 + 1]) { sel[j + 1] = sel[j]; j--; }
         sel[j + 1] = s;
       }
     for (int x = 0; x < SCREEN_W; x++) {
       for (int k = 0; k < n; k++) {
-        const uint8_t *o = &g->oam[sel[k] * 4];
+        const uint8_t *o = &oam[sel[k] * 4];
         int ox = o[1] - 8, col = x - ox;
         if (col < 0 || col > 7) continue;
         uint8_t attr = o[3];
@@ -143,9 +145,18 @@ static void render_line(GB *g) {
     bool bg_wins = bg[x] && ((oa & 0x80) || (g->cgb && (bg_attr[x] & 0x80)));
     bool obj = obj_idx[x] && !(bg_wins && (!g->cgb || (lcdc & 1))); /* Color com o bit 0 desligado: sprites sempre na frente */
     if (g->cgb) out[x] = obj ? rgb555(g->objpal, oa & 7, obj_idx[x]) : rgb555(g->bgpal, bg_attr[x] & 7, bg[x]);
-    else if (obj) out[x] = SHADE[(g->io[(oa & 0x10) ? OBP1 : OBP0] >> (obj_idx[x] * 2)) & 3];
+    else if (obj) out[x] = SHADE[(v[((oa & 0x10) ? OBP1 : OBP0) - LCDC] >> (obj_idx[x] * 2)) & 3];
     else out[x] = SHADE[(bgp >> (bg[x] * 2)) & 3];
   }
+  return shown;
+}
+
+static void draw_again(void *g, const uint8_t *v, const uint8_t *oam, int ly, int win, uint32_t *out) { draw_line(g, v, oam, ly, win, out); }
+
+static void render_line(GB *g) {
+  int ly = g->io[LY];
+  if (g->half) half_line(g->half, ly, g->io, g->win_line);
+  if (draw_line(g, &g->io[LCDC], g->oam, ly, g->win_line, &g->fb[ly * SCREEN_W])) g->win_line++;
 }
 
 /* Sprites da linha (no máximo 10): cada um acrescenta 6 pontos ao desenho. */
@@ -206,6 +217,7 @@ void ppu_tick(GB *g, int dots) {
         g->ppu_phase = 3;
         g->ppu_mode = 1;
         g->frame_ready = true;
+        if (g->half) half_frame(g->half, g->oam, g->fb, draw_again, g);
         if (!before && (g->io[STAT] & 0x20)) g->io[0x0F] |= 2; /* o VBlank também dispara a fonte de OAM do STAT, se habilitada */
         g->io[0x0F] |= 1;
       }

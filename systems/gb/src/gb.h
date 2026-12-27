@@ -86,6 +86,7 @@ typedef struct GB {
   bool lyc_flag;                       /* bit de coincidência do STAT, guardado (muda com a linha e com a escrita do LYC) */
   bool stat_line, frame_ready;
   uint32_t fb[SCREEN_W * SCREEN_H];
+  struct Half *half;    /* o quadro extra (halfstep.h), da casca; NULL = desligado */
   uint32_t shade[3][4]; /* cores dos tons 0 a 3: fundo, sprites 0 e sprites 1 */
   APU apu;
 } GB;

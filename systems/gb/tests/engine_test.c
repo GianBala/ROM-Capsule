@@ -84,6 +84,9 @@ static void load(int type, int banks, int ramcode) {
   if (!gb_load(&g, ROMF, SAVF)) { puts("gb_load falhou"); exit(2); }
 }
 
+#include "halfstep.h"
+#include "half_tests.h"
+
 int main(void) {
   snprintf(ROMF, sizeof ROMF, PN_TMP GAME_BIN "_engine_test_%d.gb", (int)getpid());
   snprintf(SAVF, sizeof SAVF, PN_TMP GAME_BIN "_engine_test_%d.sav", (int)getpid());
@@ -110,6 +113,9 @@ int main(void) {
     bool mute = true; for (int i = 0; i < 2 * 2048; i++) if (q.apu.buf[i]) mute = false;
     CHECK(mute, "som desligado: silêncio completo");
   }
+
+  load(0x13, 128, 0x03);
+  half_tests();
 
   puts("== save");
   load(0x13, 128, 0x03);

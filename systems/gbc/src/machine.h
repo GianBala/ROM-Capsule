@@ -6,6 +6,7 @@
 
 typedef uint16_t Buttons; /* máscara de botões do aparelho */
 #define HAS_LINK 1      /* conexão entre janelas (link.h): item no menu e opção "link" no arquivo de configurações */
+#define HAS_EXTRA 1     /* o quadro extra (halfstep.h): item "Quadro extra" no menu e opção extra_frame no arquivo */
 #define HAS_SCREENS 0   /* duas telas: disposição, filtro e troca (menu e configurações) */
 #define MENU_REF_H 288   /* altura de referência do menu na tela principal, em pixels (define a escala) */
 

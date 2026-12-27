@@ -152,6 +152,8 @@ bool settings_load(Settings *s, const char *path) {
       for (int i = 0; i < RESOLUTION_COUNT; i++) if (RESOLUTIONS[i] == v && (v || !strcmp(val, "auto"))) s->resolution = v;
     } else if (!strcmp(name, "smooth_edges")) {
       s->smooth_edges = atoi(val) != 0;
+#endif
+#if HAS_EXTRA
     } else if (!strcmp(name, "extra_frame")) {
       s->extra_frame = atoi(val) != 0;
 #endif
@@ -225,9 +227,9 @@ bool settings_save(const Settings *s, const char *path) {
 #if HAS_HIRES
   if (s->resolution) fprintf(f, "resolution=%d\n", s->resolution); else fprintf(f, "resolution=auto\n");
   fprintf(f, "smooth_edges=%d\n", s->smooth_edges ? 1 : 0);
+#endif
 #if HAS_EXTRA
   fprintf(f, "extra_frame=%d\n", s->extra_frame ? 1 : 0);
-#endif
 #endif
   fprintf(f, "turbo_audio=%s\nmenu_size=%s\n", TURBO_AUDIO_NAME[s->turbo_audio], MENU_SIZE_NAME[s->menu_size]);
   fprintf(f, "window=%s\n", WINDOW_NAME[s->window]);

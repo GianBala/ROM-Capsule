@@ -489,6 +489,9 @@ int main(void) {
   press(&m, &c, SDL_SCANCODE_LEFT); CHECK(c.filter == FILTER_SHARP_BILINEAR, "esquerda de novo: dá a volta");
   press(&m, &c, SDL_SCANCODE_RETURN); CHECK(c.filter == FILTER_SHARP, "Enter avança o filtro");
   settings_load(&fromfile, CFG); CHECK(fromfile.filter == FILTER_SHARP, "o filtro foi gravado no arquivo");
+  press(&m, &c, SDL_SCANCODE_DOWN); CHECK(m.sel == VI_EXTRA && !c.extra_frame, "baixo: Quadro extra, começa desligado");
+  press(&m, &c, SDL_SCANCODE_RIGHT); settings_load(&fromfile, CFG); CHECK(c.extra_frame && fromfile.extra_frame, "direita: liga, e fica gravado");
+  press(&m, &c, SDL_SCANCODE_LEFT); settings_load(&fromfile, CFG); CHECK(!c.extra_frame && !fromfile.extra_frame, "esquerda: desliga");
   press(&m, &c, SDL_SCANCODE_DOWN); CHECK(m.sel == VI_MENU_SIZE && c.menu_size == MENU_SIZE_NORMAL, "baixo: Tamanho do menu, começa em 'Normal'");
   press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(c.menu_size == MENU_SIZE_LARGE, "direita: grande");
   press(&m, &c, SDL_SCANCODE_RIGHT); CHECK(c.menu_size == MENU_SIZE_SMALL, "direita: pequeno (dá a volta)");

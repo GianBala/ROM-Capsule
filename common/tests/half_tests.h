@@ -1,0 +1,69 @@
+/* Testes do quadro extra (common/src/halfstep.h) no vídeo de verdade, iguais para o Game Boy e o Color. Quem inclui tem o motor em `g`, load() e CHECK. */
+#pragma once
+static Half ht_half;
+static void ht_run(int scx) { gb_write(&g, 0xFF43, (uint8_t)scx); g.frame_ready = false; while (!g.frame_ready) gb_tick(&g, 1); }
+static const uint32_t *ht_img(void) { return ht_half.moved ? ht_half.img : g.fb; }
+/* a coluna do primeiro pixel diferente do canto na linha y */
+static int ht_x(const uint32_t *p, int y) { for (int x = 0; x < SCREEN_W; x++) if (p[y * SCREEN_W + x] != p[SCREEN_W * SCREEN_H - 1]) return x; return -1; }
+static int ht_y(const uint32_t *p, int x) { for (int y = 0; y < SCREEN_H; y++) if (p[y * SCREEN_W + x] != p[SCREEN_W * SCREEN_H - 1]) return y; return -1; }
+static void ht_sprite(int i, int x, int y, int tile) { g.oam[i * 4] = (uint8_t)(y + 16); g.oam[i * 4 + 1] = (uint8_t)(x + 8); g.oam[i * 4 + 2] = (uint8_t)tile; g.oam[i * 4 + 3] = 0; }
+
+static void half_tests(void) {
+  puts("== quadro extra: a câmera e os sprites no meio do passo");
+  gb_write(&g, 0xFF40, 0);
+  memset(g.vram, 0, sizeof g.vram); memset(g.oam, 0, sizeof g.oam);
+  for (int i = 0; i < 16; i++) { g.vram[16 + i] = 0xFF; g.vram[32 + i] = 0xFF; }  /* os tiles 1 e 2, cheios */
+  g.vram[0x1800 + 2 * 32 + 10] = 1;                                         /* o fundo tem um só, em (80, 16) */
+  gb_write(&g, 0xFF47, 0xE4); gb_write(&g, 0xFF48, 0xE4); gb_write(&g, 0xFF42, 0);
+#ifdef HALF_COLORS
+  HALF_COLORS;
+#endif
+  half_reset(&ht_half); ht_half.cur = 0; g.half = &ht_half;
+  gb_write(&g, 0xFF40, 0x93);
+  ht_sprite(5, 40, 60, 2);
+  for (int i = 0; i < 4; i++) ht_run(0);
+  CHECK(!ht_half.moved && ht_x(g.fb, 18) == 80 && ht_x(g.fb, 62) == 40, "parado, a imagem é a do aparelho");
+  bool steps = true, dev = true;
+  for (int s = 2; s <= 12; s += 2) {
+    ht_run(s); steps &= ht_x(ht_img(), 18) == 80 - s + 1; dev &= ht_x(g.fb, 18) == 80 - s;
+    ht_run(s); steps &= ht_x(ht_img(), 18) == 80 - s;
+  }
+  CHECK(steps, "a câmera anda 2 pixels a cada dois quadros: a imagem anda 1 por quadro");
+  CHECK(dev, "...e a do aparelho não muda");
+  ht_sprite(5, 40, 64, 2); ht_run(12);
+  CHECK(ht_y(ht_img(), 42) == 62 && ht_y(g.fb, 42) == 64, "um sprite que desceu 4 aparece com 2");
+  ht_run(12); CHECK(ht_y(ht_img(), 42) == 64, "...e chega no quadro seguinte");
+  memset(g.oam, 0, sizeof g.oam); ht_sprite(9, 44, 64, 2); ht_run(12);
+  CHECK(ht_x(ht_img(), 66) == 42, "um sprite que mudou de lugar na OAM é achado pelo desenho");
+  ht_run(12);
+  g.oam[9 * 4 + 2] = 1; ht_sprite(9, 46, 64, 1); ht_run(12);
+  CHECK(ht_x(ht_img(), 66) == 45, "e um que trocou de desenho (a perna de quem anda), pelo lugar na OAM");
+  ht_run(12);
+  ht_sprite(9, 100, 64, 1); ht_run(12);
+  CHECK(!ht_half.moved && ht_x(g.fb, 66) == 100, "um salto não é um passo");
+  ht_run(12); ht_run(52);
+  CHECK(!ht_half.moved && ht_x(g.fb, 18) == 28, "...nem da câmera (outra tela)");
+  ht_run(52);
+  ht_run(53); bool each = true;
+  for (int s = 54; s < 60; s++) { ht_run(s); each &= !ht_half.moved; }
+  CHECK(each, "o que já anda todo quadro fica como está");
+  ht_run(59); ht_run(59); ht_run(61); each = true;
+  for (int i = 0; i < 4; i++) { ht_run(i & 1 ? 61 : 59); each &= !ht_half.moved; }
+  CHECK(each, "um tremor de um quadro para o outro não some");
+  ht_run(61); ht_run(61);
+  gb_write(&g, 0xFF43, 253); ht_run(253); ht_run(253); ht_run(1);
+  CHECK(ht_half.moved && ht_x(ht_img(), 18) == 81, "a rolagem que dá a volta em 256 também tem meio (253, 255, 1)");
+  ht_run(1); gb_write(&g, 0xFF43, 3); g.frame_ready = false;
+  while (g.io[0x44] != 80) gb_tick(&g, 1);
+  g.vram[0x1800 + 2 * 32 + 10] = 0;
+  while (!g.frame_ready) gb_tick(&g, 1);
+  CHECK(!ht_half.moved, "um quadro que não se refaz igual (a VRAM mudou no meio da tela) fica com a imagem do aparelho");
+  g.vram[0x1800 + 2 * 32 + 10] = 1;
+  ht_run(3); ht_run(3);
+  gb_write(&g, 0xFF40, 0); gb_write(&g, 0xFF40, 0x93); ht_run(5); ht_run(5); ht_run(7);
+  CHECK(ht_half.moved, "a tela desligada e ligada de novo: volta a valer depois de três quadros");
+  gb_write(&g, 0xFF43, 9); for (int i = 0; i < 40 * 114; i++) gb_tick(&g, 1);
+  gb_write(&g, 0xFF40, 0); gb_write(&g, 0xFF40, 0x93); g.frame_ready = false; while (!g.frame_ready) gb_tick(&g, 1);
+  CHECK(!ht_half.moved || ht_x(ht_img(), 18) == ht_x(g.fb, 18) + 1, "a tela desligada no meio de um quadro não mistura os dois");
+  g.half = NULL;
+}

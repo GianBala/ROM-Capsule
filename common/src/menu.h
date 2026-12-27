@@ -22,11 +22,16 @@ enum {
   VI_SCALE, VI_FILTER,
 #if HAS_HIRES
   VI_RES, VI_SMOOTH,
+#endif
 #if HAS_EXTRA
   VI_EXTRA,
 #endif
-#endif
   VI_MENU_SIZE, VI_BACK, VI_COUNT };
+#if HAS_HIRES
+#define EXTRA_OFF(m) ((m)->hires_off) /* no DS e no 3DS o quadro extra é desenhado pela alta resolução */
+#else
+#define EXTRA_OFF(m) false
+#endif
 typedef enum { SCR_MAIN, SCR_KEYS, SCR_PAD, SCR_CLOCK, SCR_VIDEO, SCR_TURBO } Screen;
 typedef enum { MR_NONE, MR_RESUME, MR_QUIT, MR_RESTART, MR_CLOCK
 #if HAS_LINK

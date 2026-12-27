@@ -120,6 +120,7 @@ typedef struct GB {
   uint64_t dots;      /* tempo emulado, em ciclos de 4,19 MHz (não depende da velocidade da CPU) */
   bool stat_line, frame_ready;
   uint32_t fb[SCREEN_W * SCREEN_H];
+  struct Half *half;    /* o quadro extra (halfstep.h), da casca; NULL = desligado */
   APU apu;
 } GB;
 

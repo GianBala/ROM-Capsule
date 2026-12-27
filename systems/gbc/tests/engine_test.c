@@ -96,6 +96,10 @@ static void tile_row(int bank, int tile, int row, uint8_t lo, uint8_t hi) { g.vr
 #define ATTR(i, v) (g.vram[0x2000 + 0x1800 + (i)] = (v))
 static void sprite(int i, int y, int x, int tile, int attr) { W(0xFE00 + i * 4, y); W(0xFE01 + i * 4, x); W(0xFE02 + i * 4, tile); W(0xFE03 + i * 4, attr); }
 
+#include "halfstep.h"
+#define HALF_COLORS (set_bgpal(0, 0, 0x7FFF), set_bgpal(0, 3, 0x001F), set_objpal(0, 3, 0x03E0))
+#include "half_tests.h"
+
 int main(void) {
   snprintf(ROMF, sizeof ROMF, PN_TMP GAME_BIN "_engine_test_%d.gbc", (int)getpid());
   snprintf(SAVF, sizeof SAVF, PN_TMP GAME_BIN "_engine_test_%d.sav", (int)getpid());
@@ -956,6 +960,9 @@ int main(void) {
     snprintf(lk, sizeof lk, "%s.lock", SAVF);
     remove(lk);
   }
+
+  load(0x00, 2, 0, true);
+  half_tests();
 
   remove(ROMF); remove(SAVF);
   printf("\n%s: %d falha(s)\n", fails ? "FALHOU" : "tudo certo", fails);

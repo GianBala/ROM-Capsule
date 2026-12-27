@@ -27,12 +27,19 @@ RomRange g_rom_range; /* --rom-offset e --rom-size: a ROM é essa faixa do arqui
 #include "linuxpack.h"
 #include "winpack.h"
 
+static bool g_extra; /* --extra (com --headless): as imagens do --shot são as do quadro extra */
+#if HAS_EXTRA
+static const uint32_t *picture(const Machine *g) { const uint32_t *p = m_extra(g); return p ? p : g->fb; }
+#else
+static const uint32_t *picture(const Machine *g) { return g->fb; }
+#endif
+
 static void write_ppm(const Machine *g, const char *path) {
   FILE *f = fopen(path, "wb");
   if (!f) { perror(path); return; }
   fprintf(f, "P6\n%d %d\n255\n", SCREEN_W, SCREEN_H);
   for (int i = 0; i < SCREEN_W * SCREEN_H; i++) {
-    uint32_t c = g->fb[i];
+    uint32_t c = picture(g)[i];
     fputc(c >> 16, f); fputc(c >> 8, f); fputc(c, f);
   }
   fclose(f);
@@ -73,6 +80,9 @@ static int headless(Machine *g, int frames, Press *p, int np, Shot *s, int ns, c
       for (int i = 0; i < ns; i++) if (f == s[i].frame) d = true;
       m_set_draw(g, d);
     }
+#if HAS_EXTRA
+    m_set_extra(g, g_extra);
+#endif
     m_run_frame(g);
     if (g->link.enabled) { /* conexão no modo sem janela (testes): enquanto o par não chega ao tempo permitido, espera e continua o mesmo quadro */
       link_poll(&g->link, m_ticks(g));
@@ -90,7 +100,7 @@ static int headless(Machine *g, int frames, Press *p, int np, Shot *s, int ns, c
 static void draw_game(View *v, SDL_Texture *tex, const Machine *g, const Settings *cfg, int w, int h) {
   Rect r = fit_rect(SCREEN_W, SCREEN_H, cfg->scale, w, h);
   SDL_Rect src = {0, 0, SCREEN_W, SCREEN_H}, dst = {r.x, r.y, r.w, r.h};
-  SDL_UpdateTexture(tex, NULL, g->fb, SCREEN_W * 4);
+  SDL_UpdateTexture(tex, NULL, picture(g), SCREEN_W * 4);
   SDL_SetRenderDrawColor(v->ren, 0, 0, 0, 255);
   SDL_RenderClear(v->ren);
   view_draw(v, 0, tex, &src, &dst, cfg->filter);
@@ -301,6 +311,9 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
     double spd = link_connected(lk) ? 1.0 : speed_factor(&cfg, turbo_on); /* conectado, o turbo fica de fora: o outro jogo não acompanharia */
 
     m_set_draw(g, pace_draw_next(&pace, spd, NULL)); /* o que o monitor não mostraria nem é composto */
+#if HAS_EXTRA
+    m_set_extra(g, cfg.extra_frame && spd == 1.0);
+#endif
     m_run_frame(g);
     if (g->link_waiting) { /* o par ainda não chegou ao tempo que a janela permite: espera um instante sem contar nem desenhar o quadro */
       static Uint32 last_draw;
@@ -324,6 +337,9 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
         hud_draw(ren, &menu, hud, ww, wh);
       }
       link_overlay(win, ren, &menu, menu_ok, lk, ww, wh, cfg.lang);
+#if HAS_EXTRA
+      if (cfg.extra_frame) pace_present_even(&pace, spd);
+#endif
       pace_present_wait(&pace, spd); /* a atualização do monitor em que ele entra */
       SDL_RenderPresent(ren);
     }
@@ -385,6 +401,7 @@ int main(int argc, char **argv) {
     if (!strcmp(a, "--headless")) hl = true;
     else if (!strcmp(a, "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
     else if (!strcmp(a, "--restart") && i + 1 < argc) restart_at = atoi(argv[++i]);
+    else if (!strcmp(a, "--extra")) g_extra = true;
     else if (!strcmp(a, "--draw-every") && i + 1 < argc) g_draw_every = atoi(argv[++i]);
     else if (!strcmp(a, "--scale") && i + 1 < argc) scale = scale_arg(argv[++i]);
     else if (!strcmp(a, "--save") && i + 1 < argc) sav = argv[++i];
@@ -417,6 +434,7 @@ int main(int argc, char **argv) {
     else { usage(); return 2; }
   }
   if (!rom) { usage(); return 2; }
+  if (g_extra && !(HAS_EXTRA && hl)) { fprintf(stderr, "--extra so vale com --headless, nos jogos que tem o quadro extra\n"); return 2; }
   if (g_draw_every > 1 && !hl) { fprintf(stderr, "--draw-every so vale com --headless\n"); return 2; }
   if (restart_at >= 0 && (!hl || g_link_cli == 1)) { fprintf(stderr, "--restart so vale com --headless e sem --link\n"); return 2; }
 

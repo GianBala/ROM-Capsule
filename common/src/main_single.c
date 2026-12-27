@@ -375,6 +375,9 @@ static void usage(void) {
           "--janela padrao|ultimo|pequena|media|grande|maximizada|cheia: o tamanho em que a janela abre (o launcher passa); fica nas configuracoes.\n"
           "--clock AAAA-MM-DDTHH:MM: relogio do console so nesta sessao (nao vai para o arquivo; no Game Boy Color muda o contador do save).\n"
           "--draw-every N (so com --headless): compoe a imagem de 1 quadro a cada N (e dos de --shot); os outros so mantem o estado, como o turbo faz (para testar).\n"
+#if HAS_EXTRA
+          "--extra (so com --headless): as imagens de --shot saem com o quadro extra do menu, como na janela.\n"
+#endif
           "--restart FRAME (so com --headless): reinicia o jogo nesse quadro, como o item \"Reiniciar o jogo\" do menu (para testar).\n"
           "--link / --no-link: liga ou desliga a conexao com outro jogo da mesma geracao (padrao: o do menu, desligado); --link-sock CAMINHO: outro ponto de encontro.\n"
           M_USAGE_KEYS);

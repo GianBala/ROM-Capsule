@@ -1069,6 +1069,7 @@ int main(int argc, char **argv) {
     else { usage(); return 2; }
   }
   if (!rom) { usage(); return 2; }
+  if (hl_extra && !(hl && hl_hires)) { fprintf(stderr, "--extra so vale com --headless --hires N\n"); return 2; }
   if (g_group_n && hl) { fprintf(stderr, "--grupo so vale com janela (sem --headless)\n"); return 2; }
   if (script_path && !hl) { fprintf(stderr, "--roteiro so vale com --headless\n"); return 2; }
   Script *script = NULL;

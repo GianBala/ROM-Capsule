@@ -477,7 +477,7 @@ void g3_dma7_try(NDS *n);
 bool nds_dma7_active(const NDS *n);
 void nds_dma7_burst(NDS *n);
 void g3_render(NDS *n);
-void g3_extra(NDS *n, bool on); /* o quadro extra entre duas cenas, na imagem em alta resolução (protótipo) */
+void g3_extra(NDS *n, bool on); /* o quadro extra entre duas cenas, na imagem em alta resolução */
 /* spu.c */
 void wifi_reset(NDS *n);
 void wifi_power_changed(NDS *n, uint16_t old_powcnt2); /* chamado depois de escrever POWCNT2: o relógio do chip anda ou para; old_powcnt2 = o valor de antes */

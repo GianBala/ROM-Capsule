@@ -1102,6 +1102,7 @@ static void usage(void) {
           "--clock AAAA-MM-DDTHH:MM: relogio do console so nesta sessao (nao vai para o arquivo; no Game Boy Color muda o contador do save).\n"
           "--draw-every N (so com --headless): compoe a imagem de 1 quadro a cada N (e dos de --shot); os outros so mantem o estado, como o turbo faz (para testar).\n"
           "--hires N[s]: so com --headless: desenha o 3D tambem em N vezes a resolucao (1 a 6; s: com as bordas suavizadas) e grava cada --shot tambem em ARQUIVO.hr.ppm (para comparar).\n"
+          "--extra: so com --headless --hires: com o quadro extra do menu, como na janela.\n"
           "--restart FRAME (so com --headless): reinicia o jogo nesse quadro, como o item Reiniciar o jogo do menu (para testar).\n"
           "--dump FRAME:ENDERECO:TAMANHO:ARQUIVO (so com --headless): grava a memoria (lida pelo barramento do ARM9, ex.: 0x02000000) no fim desse quadro (para testar).\n"
           "--remote DIR (so com --headless): obedece a comandos de DIR/cmd.txt (run N, key BOTAO HOLD, tap X Y HOLD, drag X0 Y0 X1 Y1 QUADROS [PARADA], release, shot ARQ.ppm, save, info, quit) e responde em DIR/out.txt (para dirigir o jogo ao vivo em testes).\n"
@@ -1200,6 +1201,7 @@ int main(int argc, char **argv) {
   if (g_draw_every > 1 && !hl) { fprintf(stderr, "--draw-every so vale com --headless"); fputc(10, stderr); return 2; }
   if (restart_at >= 0 && !hl) { fprintf(stderr, "--restart so vale com --headless"); fputc(10, stderr); return 2; }
   if (restart_at >= 0 && g_link_cli == 1) { fprintf(stderr, "--restart so vale sem --link\n"); return 2; }
+  if (hl_extra && !(hl && hl_hires)) { fprintf(stderr, "--extra so vale com --headless --hires N\n"); return 2; }
   if (g_group_n && hl) { fprintf(stderr, "--grupo so vale com janela (sem --headless)\n"); return 2; }
   if (g_ndump && !hl) { fprintf(stderr, "--dump so vale com --headless\n"); return 2; }
   if ((g_slot2_sav || g_slot2_off || g_slot2_size) && !g_slot2_rom) { fprintf(stderr, "--slot2-save, --slot2-offset e --slot2-size precisam de --slot2 CAMINHO\n"); return 2; }

@@ -150,7 +150,8 @@ continua direcional).
 - **O som não estala quando um quadro atrasa (24/12/2026).** Medido nos 3DS: o som que o motor gera não tem estalos; eles nasciam na entrega. Num carregamento, um quadro de 60 a 90 ms esvaziava a fila de 50 ms, e o
   SDL cortava a onda e emendava silêncio: um estalo na ida e outro na volta. São quatro mudanças:
   - **O que falta é preenchido** (`sound.c`). A saída é nossa, com o callback do SDL: sem som na fila, ela repete o trecho recente que mais se parece com o fim da onda (de 5 a 30 ms), cheio por 12 ms e sumindo até 70, e
-    mistura a volta do som de verdade em 4 ms.
+    mistura a volta do som de verdade em 4 ms. O preenchimento é só para o som do jogo: o bipe do volume, no menu, acaba sozinho e entra por `snd_once`. Até 26/12/2026 o fim dele era tomado por uma falta, e cada
+    toque no volume deixava 70 ms de chiado depois do bipe.
   - **A reserva é maior e se adapta** (`pace.c`): 4 quadros em vez de 3, mais um a cada falta, até 8. O extra some em um minuto por quadro, sem faltas.
   - **Cada quadro tem hora marcada.** O laço esperava a fila descer, e a placa a consome em blocos de uns 10 ms: os quadros saíam em intervalos de 11 a 23 ms. Agora a hora vem do relógio do sistema, corrigida pela fila.
     O desvio caiu de 6 a 7 ms para 1 a 1,5 ms (X e Black 2), e o movimento ficou mais regular.

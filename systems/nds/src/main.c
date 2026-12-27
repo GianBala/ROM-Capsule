@@ -865,8 +865,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
         if (menu.volume_changed && dev) {
           static int16_t beep[2 * 4410];
           int n = make_beep(beep, 4410, cfg.volume);
-          snd_clear(dev);
-          snd_queue(dev, beep, n);
+          snd_once(dev, beep, n);
         }
         menu.volume_changed = false;
         if (cfg.layout != last_layout || cfg.swap != last_swap) { apply_size(win, &cfg); last_layout = cfg.layout; last_swap = cfg.swap; }
@@ -940,8 +939,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
       if (menu.volume_changed && dev) { /* ...e o que a repetição mudou vale como se fosse um evento: bipe do volume e tamanho da janela */
         static int16_t beep[2 * 4410];
         int n = make_beep(beep, 4410, cfg.volume);
-        snd_clear(dev);
-        snd_queue(dev, beep, n);
+        snd_once(dev, beep, n);
       }
       menu.volume_changed = false;
       if (cfg.layout != last_layout || cfg.swap != last_swap) { apply_size(win, &cfg); last_layout = cfg.layout; last_swap = cfg.swap; }

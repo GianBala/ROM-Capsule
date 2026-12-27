@@ -1890,6 +1890,47 @@ static void test_pump(void) {
 }
 #endif
 
+/* o bipe do volume, no que sai para a placa (o SDL grava num arquivo): acaba em silêncio, sem o preenchimento dos quadros atrasados, e não conta como falta */
+static void test_beep(void) {
+  puts("== bipe do volume");
+  enum { FS = 44100, N = 3 * FS };
+  static int16_t bipe[2 * 4410], som[2 * N];
+  char f[256];
+  snprintf(f, sizeof f, PN_TMP GAME_BIN "_frontend_test_%d.raw", (int)getpid());
+  SDL_QuitSubSystem(SDL_INIT_AUDIO);
+  SDL_setenv("SDL_AUDIODRIVER", "disk", 1);
+  SDL_setenv("SDL_DISKAUDIOFILE", f, 1);
+  SDL_AudioDeviceID dev = SDL_InitSubSystem(SDL_INIT_AUDIO) ? 0 : snd_open(FS);
+  CHECK(dev != 0, "abre a saída de som num arquivo");
+  if (dev) {
+    int n = make_beep(bipe, 4410, 100);
+    snd_once(dev, bipe, n);
+    CHECK(snd_queued(dev) > 0, "o bipe entra na fila");
+    SDL_Delay(350);
+    CHECK(snd_gaps(dev, NULL) == 0, "o fim do bipe não é uma falta de som");
+    for (int i = 0; i < 4; i++) { snd_once(dev, bipe, n); SDL_Delay(45); } /* a direção segurada: um bipe corta o outro */
+    SDL_Delay(250);
+    CHECK(snd_gaps(dev, NULL) == 0, "...nem com a direção segurada");
+    snd_queue(dev, bipe, n / 2);
+    SDL_Delay(250);
+    CHECK(snd_gaps(dev, NULL) == 1, "de volta ao jogo, a fila que seca volta a ser uma falta");
+    snd_close(dev);
+    FILE *a = fopen(f, "rb");
+    int lido = a ? (int)fread(som, 4, N, a) : 0, i0 = 0, fim, passo = 0;
+    if (a) fclose(a);
+    while (i0 < lido && !som[2 * i0]) i0++;
+    fim = i0;
+    for (int i = i0; i < lido && i - fim < FS / 20; i++) if (som[2 * i] || som[2 * i + 1]) fim = i; /* o fim é onde começam 50 ms de silêncio */
+    for (int i = 1; i < lido; i++) { int d = abs(som[2 * i] - som[2 * i - 2]); if (d > passo) passo = d; }
+    CHECKF(lido > FS / 2 && fim - i0 > n * 9 / 10 && fim - i0 <= n, "o bipe dura o que devia, e depois vem silêncio (%d de %d quadros)", fim - i0, n);
+    CHECKF(passo > 400 && passo < 650, "um bipe corta o outro sem degrau (%d; a onda tem 502)", passo);
+  }
+  SDL_QuitSubSystem(SDL_INIT_AUDIO);
+  remove(f);
+  SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
+  SDL_InitSubSystem(SDL_INIT_AUDIO);
+}
+
 /* o som que falta (sound.c): preenchido com a continuação da onda, sem degraus na ida nem na volta */
 static void test_gap(void) {
   puts("== som que falta");
@@ -2175,6 +2216,7 @@ int main(int argc, char **argv) {
   if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_AUDIO)) { printf("SDL_Init: %s\n", SDL_GetError()); return 2; }
   test_reslimit();
   test_gap();
+  test_beep();
   test_scale();
   test_fit();
 #if HAS_SCREENS

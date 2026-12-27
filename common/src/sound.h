@@ -11,6 +11,7 @@ void snd_close(SDL_AudioDeviceID dev);
 void snd_queue(SDL_AudioDeviceID dev, const int16_t *buf, int frames);
 Uint32 snd_queued(SDL_AudioDeviceID dev);             /* quadros estéreo na fila */
 double snd_queued_now(SDL_AudioDeviceID dev);         /* o mesmo, descontado o que já tocou do último bloco entregue: a placa consome em blocos de uns 10 ms, e o ritmo do jogo precisa do valor contínuo */
+void snd_once(SDL_AudioDeviceID dev, const int16_t *buf, int frames); /* no lugar do que tocava, um som que acaba sozinho (o bipe do menu): depois dele vem silêncio, que não é uma falta */
 void snd_clear(SDL_AudioDeviceID dev);                /* joga a fila fora; o que tocava some em 5 ms, sem estalo */
 unsigned long snd_gaps(SDL_AudioDeviceID dev, double *ms); /* quantas vezes o som faltou desde a abertura, e por quanto tempo ao todo */
 

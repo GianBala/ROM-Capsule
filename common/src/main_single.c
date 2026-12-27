@@ -240,8 +240,7 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
         if (menu.volume_changed && dev) {
           static int16_t beep[2 * 4410];
           int n = make_beep(beep, 4410, cfg.volume);
-          snd_clear(dev);
-          snd_queue(dev, beep, n);
+          snd_once(dev, beep, n);
         }
         menu.volume_changed = false;
         if (r == MR_LINK) link_enable(lk, cfg.link && g_link_cli != 0);
@@ -291,8 +290,7 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
       if (menu.volume_changed && dev) { /* o volume mudou pela repetição do d-pad: bipe, como num evento */
         static int16_t beep[2 * 4410];
         int n = make_beep(beep, 4410, cfg.volume);
-        snd_clear(dev);
-        snd_queue(dev, beep, n);
+        snd_once(dev, beep, n);
       }
       menu.volume_changed = false;
       draw_game(&view, tex, g, &cfg, ww, wh);

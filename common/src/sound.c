@@ -88,7 +88,7 @@ static struct {
   uint32_t r, w;                 /* contadores corridos */
   int block;                     /* o tamanho do último bloco pedido pela placa */
   Uint64 at;                     /* e quando */
-  bool idle, cut;                /* a fila foi esvaziada de propósito: o silêncio que vem não é uma falta; o que tocava ainda tem de sumir */
+  bool idle, cut;                /* a fila foi esvaziada de propósito, ou o que está nela acaba sozinho: o silêncio que vem não é uma falta; o que tocava ainda tem de sumir */
   unsigned long gaps;
   double lost;
   GapFill gap;
@@ -111,7 +111,7 @@ static void SDLCALL play(void *u, Uint8 *out, int len) {
       if (!A.gap.on || A.gap.join) A.gaps++;
       A.lost += (m - have) * 1000.0 / A.rate;
     }
-    gap_run(&A.gap, in, have, o, m, 12, 70); /* cheio por 12 ms e sumindo até 70: um quadro atrasado não se ouve, e uma parada longa não vira um zumbido */
+    gap_run(&A.gap, in, have, o, m, A.idle ? 0 : 12, A.idle ? 0 : 70); /* cheio por 12 ms e sumindo até 70: um quadro atrasado não se ouve, e uma parada longa não vira um zumbido. Um som que acabou não continua */
     o += 2 * m; n -= m;
   }
 }
@@ -169,9 +169,18 @@ void snd_clear(SDL_AudioDeviceID dev) {
   if (!dev) return;
   if (!mine(dev)) { SDL_ClearQueuedAudio(dev); return; }
   SDL_LockAudioDevice(dev);
+  if (!A.idle || A.w != A.r) A.cut = true;
   A.r = A.w;
-  if (!A.idle) A.cut = true;
   A.idle = true;
+  SDL_UnlockAudioDevice(dev);
+}
+
+void snd_once(SDL_AudioDeviceID dev, const int16_t *buf, int frames) {
+  if (!dev) return;
+  SDL_LockAudioDevice(dev); /* a trava conta quantas vezes foi pedida: a placa não toca no meio */
+  snd_clear(dev);
+  snd_queue(dev, buf, frames);
+  if (mine(dev)) A.idle = true;
   SDL_UnlockAudioDevice(dev);
 }
 

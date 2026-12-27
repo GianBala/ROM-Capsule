@@ -14,7 +14,7 @@
 #define HAS_HIRES 0 /* o DS e o 3DS ligam: os gráficos em 3D numa resolução maior que a do aparelho */
 #endif
 #ifndef HAS_EXTRA
-#define HAS_EXTRA 0 /* o quadro extra: ligam os aparelhos cujos jogos entregam 30 imagens por segundo (GB, GBC, DS); o GBA já entrega 60 */
+#define HAS_EXTRA 0 /* o quadro extra: ligam os aparelhos cujos jogos entregam 30 imagens por segundo (GB, GBC, DS e 3DS); o GBA já entrega 60 */
 #endif
 #define SLOT2_PATH_MAX 400 /* tamanho dos caminhos guardados nas configurações (com o fim do texto) */
 

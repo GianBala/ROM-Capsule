@@ -68,6 +68,8 @@ typedef struct Pica {
   uint32_t jump_pa, jump_size;
   uint32_t *vmap, vgen;           /* desenhos com índices: em que posição cada vértice já foi processado (marca do desenho e posição) */
   Worker wk[PICA_MAX_STRIPS];
+  struct Mid *mid;                /* o quadro extra: as duas últimas cenas (pica_mid.h) */
+  uint8_t extra;                  /* n->hr_extra nesta lista */
   struct RQueue *q;               /* os desenhos à espera de rasterização (pica_rast.h) */
   TexEnt *tex;                    /* o cache de texturas: PICA_TEX_SLOTS posições, por espalhamento */
   uint32_t tex_n, epoch;          /* posições em uso e a lista de comandos atual */

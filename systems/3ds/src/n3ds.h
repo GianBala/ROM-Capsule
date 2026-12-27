@@ -182,7 +182,7 @@ typedef struct { uint32_t base, size; uint8_t *host; bool used, linked; } RoModu
 typedef struct { char svc[20]; uint32_t cmd, count; } SvcMiss;
 
 /* O espelho da GPU em alta resolução (hires_gl.c), só para a imagem da janela: o motor avisa o que fez com a memória de vídeo, e nada do que o espelho desenha volta para ele. */
-typedef struct { const uint8_t *in, *out; uint32_t iw, ih, ow, oh; int ifmt, ofmt, sx, sy; bool in_tiled, out_tiled, flip; } HrXfer; /* uma transferência de exibição; sx, sy: a redução */
+typedef struct { const uint8_t *in, *out; uint32_t iw, ih, ow, oh; int ifmt, ofmt, sx, sy; bool in_tiled, out_tiled, flip, cut; } HrXfer; /* uma transferência de exibição; sx, sy: a redução; cut: o quadro extra desta cena não vale */
 struct RQueue;
 typedef struct {
   void (*list_begin)(void);
@@ -286,6 +286,7 @@ struct N3DS {
   void (*delay_ms)(unsigned ms); /* a espera em si (o motor não conhece o SDL); NULL = sem espera */
   char fs_prefix[16][32];        /* prefixo de cada archive gravável aberto em fs_arch */
   const HrOps *hr;               /* NULL = só a resolução do aparelho */
+  uint8_t hr_extra;              /* o quadro extra (pica_mid.h), a pedido do espelho: 0 = desligado, 1 = só guarda as cenas, 2 = também monta a do meio */
   struct Pica *gpu;              /* estado da GPU em software (criado na primeira lista de comandos) */
   uint8_t gsp_pend[8];           /* interrupções dos comandos GX já executados, entregues pouco depois (a GPU de verdade é assíncrona) */
   uint64_t gsp_due;              /* instante (em ciclos) em que as interrupções pendentes saem; 0 = nenhuma agendada */
@@ -317,6 +318,7 @@ struct N3DS {
   uint64_t frames;
   uint64_t (*clock_ns)(void);    /* só com --tempos: o relógio monotônico do anfitrião (o motor não conhece o SDL) */
   void (*breathe)(void);         /* chamada de 3 a 4 vezes por quadro, entre dois trechos: a janela arrastada acompanha o mouse (winpump.h); NULL = nada. Não mexe na máquina */
+  void (*between)(void);         /* chamada muitas vezes por quadro, entre dois desenhos: a imagem que espera a hora de aparecer (pace_present_later); NULL = nada. Não mexe na máquina */
   uint64_t prof_gpu_ns, prof_dsp_ns; /* tempo acumulado nos comandos GX e no DSP; o resto do quadro é CPU e serviços */
   uint64_t prof_pica_ns[5];          /* dentro dos desenhos: preparo de texturas e luz, vértices e montagem, rasterização (parede), soma dos tempos das faixas e soma da faixa mais lenta de cada desenho */
   uint64_t prof_gx_ns[5];            /* o tempo dos comandos GX por tipo: DMA, lista de comandos, preenchimento, transferência de exibição e cópia de textura */
@@ -400,6 +402,8 @@ uint32_t fsstore_rename(N3DS *n, const char *prefix, const char *from, const cha
 int fsstore_list(N3DS *n, const char *prefix, const char *path, int which, char *name, size_t cap, bool *is_dir, uint64_t *size);
 void pica_process_list(N3DS *n, uint32_t va, uint32_t size); /* pica.c */
 void pica_free(N3DS *n);
+void pica_mid_screen(N3DS *n, int screen); /* o quadro extra: a imagem de uma tela ficou pronta (0 = de cima) */
+bool pica_mid_cut(const N3DS *n);           /* a última cena não continua a anterior: não há meio entre as duas */
 void pica_stat_reset(N3DS *n);
 uint64_t pica_stat(const N3DS *n, int which); /* 0: fragmentos desenhados, 1: desenhos (totais da execução, para o --tempos) */
 void gpu_memory_fill(N3DS *n, const uint32_t *w);      /* gpu.c: w = o comando GX inteiro (w[0] = id) */

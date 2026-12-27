@@ -218,6 +218,7 @@ typedef struct {
   GLuint alt, alt_alias; int alt_s; /* as mesmas imagens na outra escala, prontas para set_scale: criar uma espera a placa acabar o que tem na fila */
   uint32_t seq;                   /* o número da imagem mandada para a memória */
   uint8_t st_bits;                /* os bits do estêncil que podem estar ligados */
+  uint32_t made; bool cut;        /* a transferência que fez esta imagem de tela, e se a cena não continua a anterior (quadro extra) */
 } Surf;
 enum { MAX_SURF = 64, TEX_CAP = 8192, SMP_CAP = 256, RING_V = 24 << 20, RING_U = 4 << 20, MAX_S = 12 };
 typedef struct { uint64_t key; GLuint tex; uint32_t bytes, used; } TexGl;
@@ -242,7 +243,12 @@ static struct {
   int out_w, out_h, scratch_w[2], scratch_h[2];
   int S, full, cap, max_tex, uba;
   uint32_t gen, frame, seq;
-  Surf surf[MAX_SURF];
+  Surf sets[2][MAX_SURF], *surf;  /* as imagens do jogo e as do quadro extra, no meio do caminho entre duas cenas; `surf` é o conjunto em uso */
+  /* o quadro extra: ligado; o conjunto 1 acompanha as operações (`live`), e há quantas telas de cima (`age`); a tela mostra o conjunto 1 neste quadro */
+  N3DS *n; bool extra, live, use_mid[2]; int age;
+  struct { const uint8_t *p; uint32_t made; int age, gap[2]; } shown[2]; /* a imagem que cada tela mostra, há quantos quadros, e quantos as últimas duas duraram */
+  uint32_t made;
+  struct { const uint8_t *p; uint32_t n; uint64_t h; } memo[16]; int memos; /* resumos da operação atual: os dois conjuntos espelham a mesma memória */
   TexGl *tex; uint32_t tex_n; uint64_t tex_bytes;
   SmpGl smp[SMP_CAP]; int smp_n;
   Ring v, u;
@@ -251,7 +257,7 @@ static struct {
   struct { Surf *s; uint32_t seq; } owed[2]; /* a imagem que a tela deixou de mostrar por não estar pronta */
   int want; ResLimit limit;
   bool automatic, coarse; int pending, steady; /* pouca resolução enquanto os programas da cena não ficam prontos; os desenhos deste quadro que esperam por um, e há quantos quadros nenhum espera */
-  uint64_t flushes, natives, uploads, screens, misses, generic, repeats;
+  uint64_t flushes, natives, uploads, screens, misses, generic, repeats, mids;
   HrLate late[2];                 /* quantas vezes seguidas a imagem da tela não chegou a tempo */
   /* os programas por configuração, compilados por uma thread com o seu próprio contexto, que divide os objetos com o principal */
   SpecP *spec; uint32_t spec_n, spec_asked; int16_t *spec_at;
@@ -357,15 +363,26 @@ static Surf *surf_get(const uint8_t *p, uint32_t w, uint32_t h, int fmt, bool li
   s->used = H.gen;
   return s;
 }
+/* o resumo de um pedaço da memória, que não muda dentro de uma operação */
+static uint64_t mem_hash(const uint8_t *p, uint32_t n) {
+  if (!H.live) return pica_mem_hash(p, n);
+  for (int i = 0; i < H.memos; i++) if (H.memo[i].p == p && H.memo[i].n == n) return H.memo[i].h;
+  uint64_t h = pica_mem_hash(p, n);
+  if (H.memos < 16) { H.memo[H.memos].p = p; H.memo[H.memos].n = n; H.memo[H.memos++].h = h; }
+  return h;
+}
+/* uma operação do jogo: `f` nas imagens dele e, com o quadro extra, nas do meio do caminho, que a janela mostra primeiro */
+#define BOTH(f) do { H.memos = 0; if (H.live) { H.surf = H.sets[1]; f; } H.surf = H.sets[0]; f; } while (0)
+
 /* o que foi escrito em `s` estraga as outras imagens que ocupam a mesma memória */
 static void clobber(const Surf *s) {
   for (int i = 0; i < MAX_SURF; i++) { Surf *o = &H.surf[i]; if (o != s && o->p && o->p < s->p + s->bytes && s->p < o->p + o->bytes) o->ok = false; }
 }
 static bool surf_ok(Surf *s) {
-  if (s->ok && s->gen != H.gen) { s->ok = pica_mem_hash(s->p, s->bytes) == s->hash; s->gen = H.gen; }
+  if (s->ok && s->gen != H.gen) { s->ok = mem_hash(s->p, s->bytes) == s->hash; s->gen = H.gen; }
   return s->ok;
 }
-static void surf_seal(Surf *s) { s->sent = false; s->hash = pica_mem_hash(s->p, s->bytes); s->gen = H.gen; s->ok = true; s->touched = false; }
+static void surf_seal(Surf *s) { s->sent = false; s->hash = mem_hash(s->p, s->bytes); s->gen = H.gen; s->ok = true; s->touched = false; }
 
 static void attach(GLuint fbo, const Surf *c, const Surf *d) {
   pBindFramebuffer(GL_FRAMEBUFFER, fbo);
@@ -560,8 +577,16 @@ static GLuint tex_surface(const RTex *t, const Surf *target, bool *copied) {
 }
 
 /* ------------------------------------------------------------------ os desenhos */
-static void list_begin(void) { H.gen++; }
-static void list_end(void) { for (int i = 0; i < MAX_SURF; i++) if (H.surf[i].p && H.surf[i].touched) surf_seal(&H.surf[i]); }
+static void list_begin(void) {
+  H.gen++;
+  /* o conjunto do quadro extra só acompanha quando ele vai ser visto: com as cenas durando dois quadros ou mais. De volta, o que ele tinha não vale */
+  bool live = H.extra && (SDL_min(H.shown[0].gap[0], H.shown[0].gap[1]) > 1 || SDL_min(H.shown[1].gap[0], H.shown[1].gap[1]) > 1);
+  if (live && !H.live) { for (int i = 0; i < MAX_SURF; i++) H.sets[1][i].ok = false; H.age = 0; }
+  H.live = live;
+  if (H.n) H.n->hr_extra = !H.extra ? 0 : live ? 2 : 1;
+}
+static void seal_all(void) { for (int i = 0; i < MAX_SURF; i++) if (H.surf[i].p && H.surf[i].touched) surf_seal(&H.surf[i]); }
+static void list_end(void) { BOTH(seal_all()); }
 
 static bool supported(const RQueue *q) {
   for (uint32_t i = 0; i < q->nst; i++) {
@@ -760,8 +785,8 @@ static void set_scale(int s) {
   /* na pouca resolução de uma cena nova as imagens cheias ficam guardadas, e depois dela as pequenas */
   bool keep = s == COARSE_S ? H.coarse : H.S == COARSE_S;
   /* as imagens que valem passam para a escala nova: com o menu aberto o jogo não desenha outras */
-  for (int i = 0; i < MAX_SURF; i++) {
-    Surf *o = &H.surf[i];
+  for (int i = 0; i < 2 * MAX_SURF; i++) {
+    Surf *o = &H.sets[i / MAX_SURF][i % MAX_SURF];
     bool ready = o->alt && o->alt_s == s, good = o->ok && o->rich;
     if (!o->p || (!good && !ready)) { surf_free(o); continue; }
     const int w = (int)o->w, h = (int)o->h;
@@ -775,7 +800,17 @@ static void set_scale(int s) {
   H.S = s;
 }
 
-static void flush(const RQueue *q) {
+/* os triângulos de um conjunto, em pedaços que as threads copiam para a placa ao mesmo tempo */
+enum { VTX_PART = 1024 };
+typedef struct { const RQueue *q; const TriSeg *seg; const uint32_t *at; uint32_t nseg, n; Vtx *v; } VtxCopy;
+static void copy_part(void *p, int i) {
+  const VtxCopy *c = p;
+  uint32_t a = (uint32_t)i * VTX_PART, b = SDL_min(a + VTX_PART, c->n), s = 0, hi = c->nseg;
+  while (hi - s > 1) { uint32_t m = (s + hi) / 2; if (c->at[m] <= a) s = m; else hi = m; } /* o trecho em que o pedaço começa */
+  for (; a < b; s++) for (; a < b && a - c->at[s] < c->seg[s].n; a++) { const Tri *t = &c->seg[s].t[a - c->at[s]]; put_tri(t, &c->q->st[t->st], &c->q->st[0].fb, c->v + 3 * a); }
+}
+
+static void draw_queue(const RQueue *q, const TriSeg *seg, uint32_t nseg, uint32_t ntri) {
   const FB *f = &q->st[0].fb;
   int df = -1 - f->dfmt;
   bool ok = supported(q) && (int)f->w * H.S <= H.max_tex && (int)f->h * H.S <= H.max_tex && !(f->w & 7) && !(f->h & 7);
@@ -793,18 +828,27 @@ static void flush(const RQueue *q) {
   Surf *c = surf_get(f->color, f->w, f->h, f->cfmt, false), *d = f->depth && z ? surf_get(f->depth, f->w, f->h, df, false) : NULL;
   if (!surf_ok(c)) surf_load(c);
   if (d && !surf_ok(d)) surf_load(d);
+  if (!ntri) goto done; /* nada aparece neste conjunto, mas a memória muda */
   uint32_t vo, uo, su = ((uint32_t)sizeof(StU) + (uint32_t)H.uba - 1) / (uint32_t)H.uba * (uint32_t)H.uba, lu = ((uint32_t)sizeof(LtU) + (uint32_t)H.uba - 1) / (uint32_t)H.uba * (uint32_t)H.uba;
-  Vtx *v = ring_map(&H.v, q->ntri * 3 * (uint32_t)sizeof(Vtx), sizeof(Vtx), &vo);
+  Vtx *v = ring_map(&H.v, ntri * 3 * (uint32_t)sizeof(Vtx), sizeof(Vtx), &vo);
   if (!v) return;
-  for (uint32_t i = 0; i < q->ntri; i++) put_tri(&q->tri[i], &q->st[q->tri[i].st], f, v + 3 * i);
+  uint32_t *at = malloc(nseg * sizeof *at), sum = 0;
+  if (at) {
+    for (uint32_t k = 0; k < nseg; k++) { at[k] = sum; sum += seg[k].n; }
+    VtxCopy vc = {q, seg, at, nseg, ntri, v};
+    int parts = (int)((ntri + VTX_PART - 1) / VTX_PART);
+    if (parts > 1 && H.n && H.n->parallel_for && H.n->nthreads > 1) H.n->parallel_for(copy_part, &vc, parts); else for (int k = 0; k < parts; k++) copy_part(&vc, k);
+  }
   pUnmapBuffer(GL_ARRAY_BUFFER);
+  if (!at) return;
+  free(at);
   /* as texturas primeiro: uma cópia do próprio alvo troca o framebuffer */
   typedef struct { GLuint t[3], s[3], lut, fog, prog; } Bind;
   Bind *bind = calloc(q->nst, sizeof *bind);
   bool *used = calloc(q->nst, 1);
   uint8_t *ub = bind && used ? ring_map(&H.u, su * q->nst + lu * (q->nlight ? q->nlight : 1), (uint32_t)H.uba, &uo) : NULL;
   if (!ub) { free(bind); free(used); return; }
-  for (uint32_t i = 0; i < q->ntri; i++) used[q->tri[i].st] = true;
+  for (uint32_t k = 0; k < nseg; k++) for (uint32_t i = 0; i < seg[k].n; i++) used[seg[k].t[i].st] = true;
   LtU *lt = calloc(q->nlight + 1, sizeof *lt); /* a memória da placa é só de escrita: a configuração é lida desta cópia */
   if (!lt) { pUnmapBuffer(GL_UNIFORM_BUFFER); free(bind); free(used); return; }
   for (uint32_t i = 0; i < q->nlight; i++) { light_block(q->light[i], &lt[i]); memcpy(ub + su * q->nst + lu * i, &lt[i], sizeof *lt); }
@@ -844,9 +888,11 @@ static void flush(const RQueue *q) {
   memset(&cur, 0, sizeof cur);
   int light = -1;
   uint32_t last = ~0u;
-  for (uint32_t i = 0; i < q->ntri;) {
-    uint32_t st = q->tri[i].st, e = i + 1;
-    while (e < q->ntri && q->tri[e].st == st) e++;
+  uint32_t first = 0;
+  for (uint32_t k = 0; k < nseg; first += seg[k++].n) for (uint32_t i = 0, n = seg[k].n; i < n;) {
+    const Tri *tri = seg[k].t;
+    uint32_t st = tri[i].st, e = i + 1;
+    while (e < n && tri[e].st == st) e++;
     const RState *s = &q->st[st];
     if (st != last) {
       last = st;
@@ -864,13 +910,14 @@ static void flush(const RQueue *q) {
       if (li != light) pBindBufferRange(GL_UNIFORM_BUFFER, 1, H.u.buf, uo + su * q->nst + lu * (uint32_t)li, sizeof(LtU)), light = li;
       fixed_state(s);
     }
-    pDrawArrays(GL_TRIANGLES, (GLint)(vo / sizeof(Vtx) + 3 * i), (GLsizei)(3 * (e - i)));
+    pDrawArrays(GL_TRIANGLES, (GLint)(vo / sizeof(Vtx) + 3 * (first + i)), (GLsizei)(3 * (e - i)));
     i = e;
   }
   for (GLuint k = 0; k < 3; k++) { pBindSampler(k, 0); pActiveTexture(GL_TEXTURE0 + k); pBindTexture(GL_TEXTURE_2D, H.dummy); } /* nenhuma imagem fica presa: ela pode ser o próximo alvo */
   pFlush(); /* a placa trabalha enquanto o motor rasteriza */
   for (; H.spec_asked < H.spec_n; H.spec_asked++) SDL_SemPost(H.csem); /* só agora: compilando durante o envio das texturas, a thread seguraria o driver */
   free(bind); free(used);
+done:
   clobber(c); if (d) clobber(d);
   c->ok = c->rich = c->touched = true; c->gen = H.gen; c->sent = false;
   if (d) {
@@ -882,8 +929,14 @@ static void flush(const RQueue *q) {
   }
 }
 
-static void fill(const uint8_t *p, uint32_t len, uint32_t value, int width) {
-  H.gen++;
+static void flush(const RQueue *q) {
+  H.memos = 0;
+  if (H.live && q->extra) { H.surf = H.sets[1]; draw_queue(q, q->mid, q->nseg, q->nmid); }
+  H.surf = H.sets[0];
+  if (q->ntri || !q->nmid) draw_queue(q, &(TriSeg){q->tri, q->ntri}, 1, q->ntri);
+}
+
+static void fill_set(const uint8_t *p, uint32_t len, uint32_t value, int width) {
   for (int i = 0; i < MAX_SURF; i++) {
     Surf *s = &H.surf[i];
     if (!s->p || s->p < p || s->p + s->bytes > p + len || bpp_of(s->fmt) != width) continue;
@@ -905,6 +958,8 @@ static void fill(const uint8_t *p, uint32_t len, uint32_t value, int width) {
     surf_seal(s);
   }
 }
+
+static void fill(const uint8_t *p, uint32_t len, uint32_t value, int width) { H.gen++; BOTH(fill_set(p, len, value, width)); }
 
 static int fmt_gx(int f) { return f == 2 ? 3 : f == 3 ? 2 : f; } /* as transferências numeram os formatos de 16 bits em outra ordem */
 
@@ -946,8 +1001,7 @@ static void screen_pass(Surf *s) {
   s->seq = ++H.seq;
 }
 
-static void transfer(const HrXfer *x) {
-  H.gen++;
+static void transfer_set(const HrXfer *x) {
   Surf *s = NULL;
   uint32_t row = 0;
   int fi = fmt_gx(x->ifmt), fo = fmt_gx(x->ofmt);
@@ -973,33 +1027,73 @@ static void transfer(const HrXfer *x) {
   surf_seal(o);
   if (o->linear && o->sw) { screen_pass(o); pFlush(); }
   o->rich = true;
+  o->made = H.made; o->cut = x->cut;
   s->used = H.gen;
+}
+static void transfer(const HrXfer *x) {
+  H.gen++; H.made++;
+  BOTH(transfer_set(x));
+  if (x->oh == 400) H.age++;
 }
 
 /* ------------------------------------------------------------------ a tela */
-int hires_screen(N3DS *n, int screen, int w, int h, uint32_t *out, bool must) {
+/* a imagem que o jogo manda uma tela mostrar, e a linha em que ela começa; NULL se ela não veio da GPU */
+static Surf *screen_surf(N3DS *n, int screen, uint32_t *at) {
   uint32_t stride;
   int fmt;
-  if (!H.on || w < 1 || h < 1 || w > H.max_tex || h > H.max_tex) return false;
   const uint8_t *p = gpu_screen_src(n, screen, &stride, &fmt);
-  if (!p) return false;
+  if (!p) return NULL;
+  fmt = fmt_gx(fmt);
+  const uint32_t cols = screen ? 320 : 400, b = (uint32_t)bpp_of(fmt);
+  H.gen++; H.memos = 0;
+  for (int i = 0; i < MAX_SURF; i++) {
+    Surf *c = &H.sets[0][i];
+    if (!c->p || !c->linear || c->fmt != fmt || c->w * b != stride || c->w < 240 || p < c->p || p >= c->p + c->bytes || (uint32_t)(p - c->p) % stride) continue;
+    *at = (uint32_t)(p - c->p) / stride;
+    if (*at + cols <= c->h && surf_ok(c) && c->rich) return c;
+  }
+  return NULL;
+}
+/* a mesma imagem no meio do caminho entre a cena anterior e esta, ou NULL */
+static Surf *mid_of(const Surf *s) {
+  if (!H.live || H.age < 3 || s->cut) return NULL; /* as primeiras depois de ligar foram feitas de imagens incompletas */
+  for (int i = 0; i < MAX_SURF; i++) { Surf *o = &H.sets[1][i]; if (o->p == s->p && o->w == s->w && o->h == s->h && o->fmt == s->fmt && o->linear && o->made == s->made && o->ok && o->rich) return o; }
+  return NULL;
+}
+
+void hires_extra(N3DS *n, bool on) {
+  if (!H.on || !n->hr) { n->hr_extra = 0; return; }
+  if (on != H.extra) {
+    H.extra = on;
+    memset(H.shown, 0, sizeof H.shown);
+    if (!on) { enter(); for (int i = 0; i < MAX_SURF; i++) surf_free(&H.sets[1][i]); H.live = false; H.owed[0].s = H.owed[1].s = NULL; }
+  }
+  for (int k = 0; k < 2; k++) {
+    H.use_mid[k] = false;
+    if (!on) continue;
+    uint32_t row;
+    Surf *s = screen_surf(n, k, &row);
+    if (H.shown[k].age < 60) H.shown[k].age++;
+    if (!s) { H.shown[k].p = NULL; H.shown[k].gap[0] = H.shown[k].gap[1] = 0; continue; }
+    if (s->p == H.shown[k].p && s->made == H.shown[k].made) continue;
+    /* uma cena nova: primeiro o meio do caminho até ela, e ela no quadro seguinte. Com uma cena por quadro não há onde pôr outra imagem */
+    H.shown[k].gap[1] = H.shown[k].gap[0]; H.shown[k].gap[0] = H.shown[k].p ? H.shown[k].age : 0;
+    H.shown[k].p = s->p; H.shown[k].made = s->made; H.shown[k].age = 0;
+    H.use_mid[k] = SDL_min(H.shown[k].gap[0], H.shown[k].gap[1]) > 1 && mid_of(s);
+  }
+}
+
+int hires_screen(N3DS *n, int screen, int w, int h, uint32_t *out, bool must) {
+  if (!H.on || w < 1 || h < 1 || w > H.max_tex || h > H.max_tex) return false;
   if (screen == 0) { /* um quadro novo na janela */
     H.frame++;
     if (H.tex_n > TEX_CAP / 2 || H.tex_bytes > (384u << 20)) { enter(); tex_trim(60); if (H.tex_n > TEX_CAP / 2) tex_trim(0); }
   }
-  fmt = fmt_gx(fmt);
-  uint32_t cols = screen ? 320 : 400, b = (uint32_t)bpp_of(fmt), row = 0;
-  Surf *s = NULL;
-  H.gen++;
-  for (int i = 0; i < MAX_SURF && !s; i++) {
-    Surf *c = &H.surf[i];
-    if (!c->p || !c->linear || c->fmt != fmt || c->w * b != stride || c->w < 240 || p < c->p || p >= c->p + c->bytes || (uint32_t)(p - c->p) % stride) continue;
-    row = (uint32_t)(p - c->p) / stride;
-    if (row + cols > c->h || !surf_ok(c) || !c->rich) continue;
-    s = c;
-  }
+  uint32_t cols = screen ? 320 : 400, row = 0;
+  Surf *s = screen_surf(n, screen, &row), *mid = s && H.use_mid[screen] ? mid_of(s) : NULL;
   if (!s) { H.misses++; return false; }
   H.screens++;
+  if (mid) { s->used = H.gen; s = mid; H.mids++; }
   s->used = H.gen;
   enter();
   if (!s->sent || s->sw != w || s->sh != h || s->row != row) {
@@ -1052,9 +1146,11 @@ void hires_config(int res, bool aa, double ratio) {
 void hires_attach(N3DS *n) {
   if (!H.on) return;
   enter();
-  for (int i = 0; i < MAX_SURF; i++) surf_free(&H.surf[i]); /* os endereços do motor antigo não valem mais */
+  for (int i = 0; i < MAX_SURF; i++) { surf_free(&H.sets[0][i]); surf_free(&H.sets[1][i]); } /* os endereços do motor antigo não valem mais */
+  memset(H.shown, 0, sizeof H.shown); memset(H.owed, 0, sizeof H.owed);
+  H.live = false;
   hires_done();
-  n->hr = &OPS;
+  n->hr = &OPS; H.n = n;
 }
 
 static bool build(void) {
@@ -1098,6 +1194,7 @@ static bool build(void) {
 bool hires_start(N3DS *n) {
   if (H.on) return true;
   memset(&H, 0, sizeof H);
+  H.surf = H.sets[0];
   SDL_Window *ow = SDL_GL_GetCurrentWindow();
   SDL_GLContext oc = SDL_GL_GetCurrentContext();
   SDL_GL_ResetAttributes();
@@ -1137,12 +1234,12 @@ bool hires_start(N3DS *n) {
     memcpy(H.why, why, sizeof why);
   } else H.on = true;
   if (oc) SDL_GL_MakeCurrent(ow, oc);
-  if (ok) n->hr = &OPS;
+  if (ok) { n->hr = &OPS; H.n = n; }
   return ok;
 }
 
 void hires_stop(N3DS *n) {
-  if (n) n->hr = NULL;
+  if (n) { n->hr = NULL; n->hr_extra = 0; }
   if (!H.on) return;
   hires_done();
   spec_stop();
@@ -1155,9 +1252,9 @@ void hires_stop(N3DS *n) {
 void hires_report(FILE *f) {
   if (!H.on) return;
   int ns = 0;
-  for (int i = 0; i < MAX_SURF; i++) if (H.surf[i].p) ns++;
+  for (int i = 0; i < MAX_SURF; i++) ns += (H.sets[0][i].p != NULL) + (H.sets[1][i].p != NULL);
   enter();
-  fprintf(f, "[hires] %s, %dx, %.2f ms de espera pela placa de video por quadro; %llu filas (%llu so em 1x), %llu recargas da memoria, telas: %llu em alta e %llu do aparelho; %d imagens, %u texturas (%.0f MiB), %u programas (%llu usos do geral), %llu imagens repetidas, erro GL %04X\n",
+  fprintf(f, "[hires] %s, %dx, %.2f ms de espera pela placa de video por quadro; %llu filas (%llu so em 1x), %llu recargas da memoria, telas: %llu em alta e %llu do aparelho; %d imagens, %u texturas (%.0f MiB), %u programas (%llu usos do geral), %llu imagens repetidas, %llu quadros extras, erro GL %04X\n",
           (const char *)pGetString(GL_RENDERER), H.S, H.wait_ms, (unsigned long long)H.flushes, (unsigned long long)H.natives, (unsigned long long)H.uploads, (unsigned long long)H.screens,
-          (unsigned long long)H.misses, ns, H.tex_n, (double)H.tex_bytes / 1048576.0, H.spec_n, (unsigned long long)H.generic, (unsigned long long)H.repeats, pGetError());
+          (unsigned long long)H.misses, ns, H.tex_n, (double)H.tex_bytes / 1048576.0, H.spec_n, (unsigned long long)H.generic, (unsigned long long)H.repeats, (unsigned long long)H.mids, pGetError());
 }

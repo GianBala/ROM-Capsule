@@ -52,6 +52,10 @@ Os mesmos do Game Boy (`cpu.c`, `bus.c`, `ppu.c`, `apu.c`, `serial.c`, `gb.h`) c
 o console) e `machine.h`/`machine_hooks.h`. O `apu.c` é idêntico ao do Game Boy original. `cpu.c` ganha a velocidade dupla e o halt bug; `bus.c`
 (371 linhas contra 236) traz o mapa de memória do Color, o HDMA e os tipos de cartucho.
 
+## Quadro extra (26/12/2026)
+
+Igual ao do Game Boy, com o mesmo código (`common/src/halfstep.h`): ver [game-boy.md](game-boy.md). No Gold, no Silver e no Crystal a câmera passa a andar exatamente 1 pixel por quadro.
+
 ## Testes
 
 | Teste | O que cobre | Checagens |

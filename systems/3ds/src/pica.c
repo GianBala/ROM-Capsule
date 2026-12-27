@@ -12,6 +12,7 @@
 #include <emmintrin.h>
 #endif
 #include "pica_rast.h"
+#include "pica_mid.h"
 #include "pica_sh.h"
 
 
@@ -480,6 +481,7 @@ static uint32_t fb_read_color(const FB *f, uint32_t x, uint32_t y) { /* só para
 }
 
 /* ------------------------------------------------------------------ fila de desenhos */
+static void mid_run(N3DS *n, Pica *g);
 static bool overlap(const uint8_t *a, size_t an, const uint8_t *b, size_t bn) { return a && b && a < b + bn && b < a + an; }
 
 typedef struct { N3DS *n; Pica *g; const RastOps *ops; int y0, y1; } RasterJob; /* `ops` é escolhido por quem dispara as threads: a escolha guarda o resultado numa variável comum */
@@ -500,7 +502,10 @@ static void queue_flush(N3DS *n, Pica *g) {
   if (!q || !q->nst) return;
   uint64_t t0 = n->clock_ns ? n->clock_ns() : 0;
   const FB *f = &q->st[0].fb;
-  if (g->hires && q->ntri) n->hr->flush(q); /* antes: o espelho pode precisar da memória como ela estava */
+  mid_run(n, g);
+  if (n->between) n->between();
+  if (g->hires && (q->ntri || q->nmid)) n->hr->flush(q); /* antes: o espelho pode precisar da memória como ela estava */
+  if (n->between) n->between();
   if (q->ntri) {
     int y0 = (int)f->h, y1 = 0;
     for (uint32_t i = 0; i < q->ntri; i++) { if (q->tri[i].y0 < y0) y0 = q->tri[i].y0; if (q->tri[i].y1 >= y1) y1 = q->tri[i].y1 + 1; }
@@ -516,7 +521,7 @@ static void queue_flush(N3DS *n, Pica *g) {
     size_t cl = (size_t)fb_pixels(f) * (size_t)f->cbytes, dl = (size_t)fb_pixels(f) * (size_t)fb_dbytes(f);
     if (g->tex) for (int i = 0; i < PICA_TEX_SLOTS; i++) { TexEnt *e = &g->tex[i]; if (e->pix && (overlap(e->base, e->bytes, f->color, cl) || overlap(e->base, e->bytes, f->depth, dl))) e->epoch = 0; }
   }
-  q->nst = q->ntri = q->nlight = q->nlut = q->nproc = q->nfog = 0;
+  q->nst = q->ntri = q->nmid = q->nseg = q->nlight = q->nlut = q->nproc = q->nfog = 0;
   q->area = 0;
   g->light_dirty = g->lut_dirty = g->fog_dirty = g->proc_dirty = true;
   if (n->clock_ns) n->prof_pica_ns[2] += n->clock_ns() - t0;
@@ -690,7 +695,7 @@ static bool fog_setup(Pica *g, RState *s) {
 static RState *state_begin(N3DS *n, Pica *g) {
   FB fb;
   if (!fb_setup(n, g, &fb)) { if (n->trace_services) fprintf(stderr, "[gpu] framebuffer invalido\n"); return NULL; }
-  if (!g->q && !(g->q = calloc(1, sizeof *g->q))) return NULL;
+  if (!g->q) { if (!(g->q = calloc(1, sizeof *g->q))) return NULL; g->q->extra = g->extra > 1; }
   RQueue *q = g->q;
   if (q->nst && (memcmp(&q->st[0].fb, &fb, sizeof fb) || q->ntri > (1u << 17))) queue_flush(n, g); /* outro alvo */
   if (g->tex_n > PICA_TEX_SLOTS / 2 || g->tex_texels > (64u << 20)) { queue_flush(n, g); tex_cache_clear(g, false); if (g->tex_n > PICA_TEX_SLOTS / 2 || g->tex_texels > (64u << 20)) tex_cache_clear(g, true); }
@@ -806,7 +811,8 @@ void pica_out_cv(const Pica *g, const Asm *a, const float out[16][4], CV *cv, Cv
   cvmap_make(g, r, m);
 }
 
-static void emit_tri(Pica *g, const Asm *a, const CV *v0, const CV *v1, const CV *v2) {
+/* o triângulo vai para a fila, ou para `to` (o quadro extra, montado em várias threads: aí nada de `g` pode mudar) */
+static void emit_tri(Pica *g, TriList *to, const Asm *a, const CV *v0, const CV *v1, const CV *v2) {
   RQueue *q = g->q;
   int32_t x[3] = {(int32_t)lrintf(v0->x * 16), (int32_t)lrintf(v1->x * 16), (int32_t)lrintf(v2->x * 16)}, y[3] = {(int32_t)lrintf(v0->y * 16), (int32_t)lrintf(v1->y * 16), (int32_t)lrintf(v2->y * 16)};
   int64_t area = (int64_t)(x[2] - x[0]) * (y[1] - y[0]) - (int64_t)(y[2] - y[0]) * (x[1] - x[0]);
@@ -827,13 +833,13 @@ static void emit_tri(Pica *g, const Asm *a, const CV *v0, const CV *v1, const CV
     if (!g->hires || a->x0 > a->x1 || a->y0 > a->y1 || mxx < a->x0 * 16 || mxy < a->y0 * 16 || mnx > (a->x1 + 1) * 16 || mny > (a->y1 + 1) * 16) return;
     x0 = y0 = INT16_MAX; x1 = y1 = -1; /* nenhuma faixa de linhas o encontra */
   }
-  if (q->ntri == q->ctri) {
-    uint32_t nc = q->ctri ? q->ctri * 2 : 1024;
-    void *p = realloc(q->tri, (size_t)nc * sizeof *q->tri);
+  if (to ? to->n == to->cap : q->ntri == q->ctri) {
+    uint32_t c = to ? to->cap : q->ctri, nc = c ? c * 2 : to ? 64 : 1024;
+    void *p = realloc(to ? to->t : q->tri, (size_t)nc * sizeof *q->tri);
     if (!p) return;
-    q->tri = p; q->ctri = nc;
+    if (to) { to->t = p; to->cap = nc; } else { q->tri = p; q->ctri = nc; }
   }
-  Tri *t = &q->tri[q->ntri++];
+  Tri *t = to ? &to->t[to->n++] : &q->tri[q->ntri++];
   memcpy(t->x, x, sizeof x); memcpy(t->y, y, sizeof y);
   t->x0 = (int16_t)x0; t->x1 = (int16_t)x1; t->y0 = (int16_t)y0; t->y1 = (int16_t)y1;
   t->fx[0] = v0->x; t->fx[1] = v1->x; t->fx[2] = v2->x; t->fy[0] = v0->y; t->fy[1] = v1->y; t->fy[2] = v2->y;
@@ -850,23 +856,23 @@ static void emit_tri(Pica *g, const Asm *a, const CV *v0, const CV *v1, const CV
   }
   t->flat = true;
   for (int k = 0; k < 4; k++) if (t->d1[A_COL + k] != 0 || t->d2[A_COL + k] != 0) t->flat = false;
-  if (x1 >= x0) q->area += (uint64_t)(x1 - x0 + 1) * (uint64_t)(y1 - y0 + 1);
+  if (x1 >= x0 && !to) q->area += (uint64_t)(x1 - x0 + 1) * (uint64_t)(y1 - y0 + 1);
 }
 
 /* recorta o triângulo e o põe na fila. Os planos laterais só são aplicados quando a projeção sai grande demais: nos outros casos o limite de pixels da janela dá o mesmo resultado. */
-static void draw_triangle(Pica *g, const Asm *a, const CV *v0, const CV *v1, const CV *v2) {
+static void draw_triangle(Pica *g, TriList *to, const Asm *a, const CV *v0, const CV *v1, const CV *v2) {
   unsigned any = v0->out | v1->out | v2->out;
-  if (!any) { emit_tri(g, a, v0, v1, v2); return; }
+  if (!any) { emit_tri(g, to, a, v0, v1, v2); return; }
   if (v0->out & v1->out & v2->out & ((1u << PL_N) - 1)) return; /* os três fora do mesmo plano */
   if (!(any & 15) && !(any >> PL_N)) {
     float dx = fmaxf(v0->x, fmaxf(v1->x, v2->x)) - fminf(v0->x, fminf(v1->x, v2->x)), dy = fmaxf(v0->y, fmaxf(v1->y, v2->y)) - fminf(v0->y, fminf(v1->y, v2->y));
-    if (dx <= 1024 && dy <= 1024) { emit_tri(g, a, v0, v1, v2); return; }
+    if (dx <= 1024 && dy <= 1024) { emit_tri(g, to, a, v0, v1, v2); return; }
   }
   CV v[16] = {*v0, *v1, *v2};
   int cnt = 3;
   for (int k = 0; k < PL_N; k++) if ((any >> k) & 1 && (cnt = clip_poly(a, v, cnt, k)) < 3) return;
   for (int i = 0; i < cnt; i++) { project(a, &v[i]); if (v[i].out >> PL_N) return; }
-  for (int i = 1; i + 1 < cnt; i++) emit_tri(g, a, &v[0], &v[i], &v[i + 1]);
+  for (int i = 1; i + 1 < cnt; i++) emit_tri(g, to, a, &v[0], &v[i], &v[i + 1]);
 }
 
 /* o programa e os uniformes de uma unidade de shader, para quem for decifrar um desenho */
@@ -923,9 +929,95 @@ static void gs_stage(N3DS *n, Pica *g, const Asm *as, V4 (*vso)[16], const uint3
   }
   if (n->trace_gpu) fprintf(stderr, "[gs] triangulos emitidos=%u\n", e.nt);
   for (uint32_t t = 0; t < e.nt; t++) for (int k = 0; k < 3; k++) project(as, &e.tri[t][k]);
-  for (uint32_t t = 0; t < e.nt; t++) draw_triangle(g, as, &e.tri[t][0], &e.tri[t][1], &e.tri[t][2]);
+  for (uint32_t t = 0; t < e.nt; t++) draw_triangle(g, NULL, as, &e.tri[t][0], &e.tri[t][1], &e.tri[t][2]);
   free(e.tri);
 }
+
+/* as listas, tiras e leques de um desenho; `slot` diz onde está o vértice de cada índice */
+static void assemble(Pica *g, TriList *to, const Asm *a, const CV *cv, const uint32_t *slot, uint32_t count, int topo) {
+#define AT(i) (&cv[slot ? slot[i] : (i)])
+  if (topo == 0 || topo == 3) { for (uint32_t i = 0; i + 2 < count; i += 3) draw_triangle(g, to, a, AT(i), AT(i + 1), AT(i + 2)); }
+  else if (topo == 1) { for (uint32_t i = 0; i + 2 < count; i++) draw_triangle(g, to, a, AT(i + (i & 1)), AT(i + 1 - (i & 1)), AT(i + 2)); }
+  else { for (uint32_t i = 1; i + 1 < count; i++) draw_triangle(g, to, a, AT(0), AT(i), AT(i + 1)); }
+#undef AT
+}
+
+/* ------------------------------------------------------------------ o quadro extra (pica_mid.h) */
+/* um desenho a montar no meio do caminho: `v` são os vértices dele (de `s[cur]` da Mid) e `from` os do par; sem par, valem os triângulos dele na fila, de t0 a t1 */
+typedef struct MidJob { const CV *from, *v; uint32_t *slot, nv, count, t0, t1; int topo; Asm a; TriList out; CV *tmp; uint32_t ctmp; bool same, persp; } MidJob;
+
+static void mid_job(void *p, int i) {
+  Pica *g = p;
+  MidJob *j = &g->q->job[i];
+  j->out.n = 0;
+  if (j->from && j->nv > j->ctmp) { free(j->tmp); j->tmp = malloc(sizeof *j->tmp * j->nv); j->ctmp = j->tmp ? j->nv : 0; }
+  CV *o = j->from ? j->tmp : NULL;
+  j->same = !o || !mid_mix(j->from, j->v, j->nv, o);
+  if (!j->same) {
+    if (j->persp) mid_parts(j->from, j->v, j->nv, j->slot, j->count, j->topo, &g->mid->now, g->mid->exact, o);
+    for (uint32_t k = 0; k < j->nv; k++) project(&j->a, &o[k]);
+    assemble(g, &j->out, &j->a, o, j->slot, j->count, j->topo);
+  }
+}
+
+/* os triângulos do meio de todos os desenhos da fila, na ordem deles */
+static void mid_run(N3DS *n, Pica *g) {
+  RQueue *q = g->q;
+  q->nseg = q->nmid = 0;
+  if (!q->njob) return;
+  if (g->mid) { /* a cena atual já diz como ela andou */
+    g->mid->exact = mid_fit(&g->mid->s[g->mid->cur], &g->mid->now);
+    if (!g->mid->exact) g->mid->now = g->mid->go;
+  }
+  if (n->parallel_for && n->nthreads > 1 && q->njob > 1) n->parallel_for(mid_job, g, (int)q->njob); else for (uint32_t i = 0; i < q->njob; i++) mid_job(g, (int)i);
+  for (uint32_t i = 0; i < q->njob; i++) {
+    MidJob *j = &q->job[i];
+    TriSeg s = j->same ? (TriSeg){q->tri + j->t0, j->t1 - j->t0} : (TriSeg){j->out.t, j->out.n};
+    if (s.n) { q->mid[q->nseg++] = s; q->nmid += s.n; }
+    free(j->slot);
+  }
+  q->njob = 0;
+}
+static void mid_jobs_free(RQueue *q) {
+  for (uint32_t i = 0; i < q->cjob; i++) { free(q->job[i].out.t); free(q->job[i].tmp); }
+  free(q->job); free(q->mid);
+}
+
+/* mais um desenho na lista, com os triângulos que já estão na fila de `t0` em diante; NULL sem memória */
+static MidJob *mid_add(Pica *g, uint32_t t0) {
+  RQueue *q = g->q;
+  if (q->njob == q->cjob) {
+    uint32_t nc = q->cjob ? q->cjob * 2 : 256;
+    MidJob *p = realloc(q->job, nc * sizeof *p);
+    if (!p) return NULL;
+    memset(p + q->cjob, 0, (nc - q->cjob) * sizeof *p);
+    q->job = p;
+    TriSeg *m = realloc(q->mid, nc * sizeof *m);
+    if (!m) return NULL;
+    q->mid = m; q->cjob = nc;
+  }
+  MidJob *j = &q->job[q->njob++];
+  *j = (MidJob){.t0 = t0, .t1 = q->ntri, .out = j->out, .tmp = j->tmp, .ctmp = j->ctmp}; /* as listas de antes são reaproveitadas */
+  return j;
+}
+
+/* o par do desenho atual, com os vértices em `cv` (de mid_room), e o que falta para montar o meio; `slot` passa a ser da lista, e fica NULL aqui */
+static void mid_draw(Pica *g, const Asm *a, const CV *cv, uint32_t nv, uint32_t **slot, uint32_t count, int topo, uint32_t t0) {
+  const uint32_t *r = g->regs;
+  static const uint16_t KEY[] = {0x200, 0x203, 0x227, 0x228, 0x22A, 0x25E, 0x85, 0x95, 0x9D, 0x82, 0x2BA, 0x11D, 0x68, 0x41, 0x43, 0x40, 0x101, 0x107};
+  uint64_t key = mid_part(g->mid); /* a mesma malha no mesmo lugar da outra tela é outro desenho (o retângulo que escurece cada uma) */
+  for (size_t i = 0; i < sizeof KEY / sizeof *KEY; i++) key = mid_hash(key, r[KEY[i]]);
+  const CV *from = mid_push(g->mid, key, cv, nv);
+  MidJob *j = g->extra > 1 ? mid_add(g, t0) : NULL;
+  if (!j || !from) return;
+  j->from = from; j->v = cv; j->nv = nv; j->count = count; j->topo = topo; j->a = *a;
+  j->slot = *slot; *slot = NULL;
+  const MidScene *s = &g->mid->s[g->mid->cur];
+  j->persp = s->d[s->n - 1].persp; /* o que mid_push acabou de guardar */
+}
+
+void pica_mid_screen(N3DS *n, int screen) { if (n->gpu && n->gpu->mid) mid_next(n->gpu->mid, screen); }
+bool pica_mid_cut(const N3DS *n) { return !n->gpu || !n->gpu->mid || n->gpu->mid->cut; }
 
 /* o laço de vértices de um desenho: carrega, roda o shader e linearização; os blocos [count*k/chunks, count*(k+1)/chunks) são independentes */
 enum { VTX_PER_CHUNK = 192 }; /* vértices por bloco: abaixo disso acordar uma thread custa mais do que o shader */
@@ -992,6 +1084,7 @@ static void draw_dump(N3DS *n, const FB *fb, const char *dir) {
 }
 
 static void draw(N3DS *n, Pica *g, bool indexed) {
+  if (n->between) n->between();
   g->tot_draws++;
   if (n->trace_services) fprintf(stderr, "[gpu] desenho %s n=%u fbdim=%08X cor=%08X prof=%08X topo=%u entrada=%u\n", indexed ? "elements" : "arrays", g->regs[0x228], g->regs[0x11E], g->regs[0x11D], g->regs[0x11C], (g->regs[0x25E] >> 8) & 3, g->vs.entry);
   if (n->trace_gpu) fprintf(stderr, "[attr] loc=%08X fl=%08X fh=%08X b0=%08X,%08X,%08X nattr=%u perm=%08X,%08X vstart=%u", g->regs[0x200], g->regs[0x201], g->regs[0x202], g->regs[0x203], g->regs[0x204], g->regs[0x205], g->regs[0x242], g->regs[0x2BB], g->regs[0x2BC], g->regs[0x22A]), fputc(10, stderr);
@@ -1044,10 +1137,11 @@ static void draw(N3DS *n, Pica *g, bool indexed) {
   VPlan vp;
   vplan_make(n, g, &vp, vmin, vmax);
   sh_prepare(&g->vs);
-  CV *cv = malloc(sizeof(CV) * nv);
   bool use_gs = (g->regs[0x229] & 3) == 2; /* GEOSTAGE_CONFIG: 2 liga o shader de geometria */
+  if (g->extra && !g->mid) g->mid = calloc(1, sizeof *g->mid);
+  CV *keep = g->extra && g->mid && !use_gs ? mid_room(g->mid, nv) : NULL, *cv = keep ? keep : malloc(sizeof(CV) * nv);
   V4 (*vso)[16] = use_gs ? malloc(sizeof *vso * nv) : NULL;
-  if (!cv || (use_gs && !vso)) { free(cv); free(vso); free(slot); return; }
+  if (!cv || (use_gs && !vso)) { if (!keep) free(cv); free(vso); free(slot); return; }
   /* o shader de vértices de cada vértice é independente: com vértices bastantes para compensar acordar as threads, o laço roda em blocos no pool */
   VtxJob vj = {.n = n, .g = g, .vp = &vp, .as = &as, .ops = pica_rast_ops(), .cv = cv, .vso = vso, .uniq = uniq, .count = nv, .first = first, .chunks = 1};
   out_regs(g->regs[0x2BD], vj.r);
@@ -1055,14 +1149,12 @@ static void draw(N3DS *n, Pica *g, bool indexed) {
   int vch = n->parallel_for && n->nthreads > 1 && !n->trace_gpu ? (int)(nv / VTX_PER_CHUNK) : 1;
   if (vch > n->nthreads) vch = n->nthreads;
   if (vch > 1) { vj.chunks = vch; n->parallel_for(vtx_chunk, &vj, vch); } else vtx_chunk(&vj, 0);
-#define AT(i) (&cv[slot ? slot[i] : (i)])
-  if (use_gs) gs_stage(n, g, &as, vso, slot, uniq, count);
-  else if (topo == 0 || topo == 3) { for (uint32_t i = 0; i + 2 < count; i += 3) draw_triangle(g, &as, AT(i), AT(i + 1), AT(i + 2)); }
-  else if (topo == 1) { for (uint32_t i = 0; i + 2 < count; i++) draw_triangle(g, &as, AT(i + (i & 1)), AT(i + 1 - (i & 1)), AT(i + 2)); }
-  else { for (uint32_t i = 1; i + 1 < count; i++) draw_triangle(g, &as, AT(0), AT(i), AT(i + 1)); }
-#undef AT
+  uint32_t t0 = g->q->ntri;
+  if (use_gs) gs_stage(n, g, &as, vso, slot, uniq, count); else assemble(g, NULL, &as, cv, slot, count, topo);
+  if (keep) mid_draw(g, &as, cv, nv, &slot, count, topo, t0);
+  else if (g->extra > 1) mid_add(g, t0);
   free(vso);
-  free(cv);
+  if (!keep) free(cv);
   free(slot);
   if (n->clock_ns) { uint64_t pt2 = n->clock_ns(); n->prof_pica_ns[0] += pt1 - pt0 - (n->prof_pica_ns[2] - r0); n->prof_pica_ns[1] += pt2 - pt1; }
   const char *dir;
@@ -1099,7 +1191,9 @@ static void imm_vertex(N3DS *n, Pica *g) {
       asm_begin(g, &as);
       CV v[3];
       for (int k = 0; k < 3; k++) { memcpy(&v[k], q[k], sizeof v[k]); project(&as, &v[k]); }
-      if (topo == 1 && (g->imm_tri & 1)) draw_triangle(g, &as, &v[1], &v[0], &v[2]); else draw_triangle(g, &as, &v[0], &v[1], &v[2]);
+      uint32_t t0 = g->q->ntri;
+      if (topo == 1 && (g->imm_tri & 1)) draw_triangle(g, NULL, &as, &v[1], &v[0], &v[2]); else draw_triangle(g, NULL, &as, &v[0], &v[1], &v[2]);
+      if (g->extra > 1) mid_add(g, t0);
     }
     g->imm_tri++;
   }
@@ -1228,6 +1322,9 @@ void pica_process_list(N3DS *n, uint32_t va, uint32_t size) {
   if (!sys_read(n, va, buf, size)) { free(buf); return; }
   g->hires = n->hr != NULL;
   if (g->hires) n->hr->list_begin();
+  g->extra = g->hires ? n->hr_extra : 0;
+  if (!g->extra && g->mid) { mid_free(g->mid); g->mid = NULL; }
+  if (g->q) g->q->extra = g->extra > 1;
   const uint32_t *cur = buf;
   uint32_t words = size / 4, i = 0;
   int jumps = 0;
@@ -1274,8 +1371,9 @@ void pica_free(N3DS *n) {
     for (uint32_t i = 0; i < q->clut; i++) free(q->lut[i]);
     for (uint32_t i = 0; i < q->cproc; i++) free(q->proc[i]);
     for (uint32_t i = 0; i < q->cfog; i++) free(q->fog[i]);
-    free(q->light); free(q->lut); free(q->proc); free(q->fog); free(q->st); free(q->tri); free(q);
+    free(q->light); free(q->lut); free(q->proc); free(q->fog); free(q->st); free(q->tri); mid_jobs_free(q); free(q);
   }
+  mid_free(g->mid);
   free(g);
   n->gpu = NULL;
 }

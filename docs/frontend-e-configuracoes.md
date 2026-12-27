@@ -130,7 +130,7 @@ O menu abre em **inglês**; o item "Language" passa para português (e "Idioma" 
 | Filtro da imagem | Nítido (vizinho mais próximo), Suave (linear) ou **Nítido suave** (padrão: amplia com pixels exatos até a escala inteira de cima e dali desce com filtro linear, para os pixels não ficarem desiguais nem borrados; em escala inteira exata é igual ao nítido) |
 | Resolução 3D (DS e 3DS) | **Automática** (padrão: a menor que cobre a janela), Original (1x) ou de 2x a 6x a resolução do aparelho; a cena é desenhada de novo (no 3DS pela placa de vídeo, no DS pelo processador, em várias threads), então as bordas e as texturas ganham detalhe de verdade em vez de só crescerem |
 | Suavizar bordas (DS e 3DS) | Sim (padrão) ou Não: desenha com o dobro da resolução nos dois sentidos e reduz pela média, o que tira o serrilhado. "Original (1x)" com "Não" é a imagem do aparelho, sem nenhum custo. No 3DS, sem OpenGL 3.3, os dois itens mostram "Indisponível" e o jogo usa a imagem do aparelho; o DS não precisa de placa de vídeo |
-| Quadro extra (DS) | Não (padrão) ou Sim: os jogos que desenham 30 imagens por segundo ganham uma no meio de cada duas, e o movimento fica mais liso. Atrasa a imagem em um quadro; só age em velocidade normal |
+| Quadro extra (GB, GBC, DS e 3DS) | Não (padrão) ou Sim: os jogos que desenham 30 imagens por segundo ganham uma no meio de cada duas, e o movimento fica mais liso. Atrasa a imagem em um quadro; só age em velocidade normal |
 | Tamanho do menu | Pequeno, Normal (acompanha a janela) ou Grande (um degrau acima do normal; se a altura não bastar, a lista rola) |
 
 **Remapear.** Cada botão do aparelho e o turbo são ações; no controle, também "Abrir menu" (no teclado o menu é sempre o Esc). Captura a próxima tecla, botão ou gatilho; se a entrada já era de outra ação,
@@ -266,7 +266,7 @@ com o nome da pasta de dados.
 | `filter` | `sharp`, `smooth` ou `sharp-bilinear` | todos |
 | `resolution` | `auto` (padrão) ou de `1` a `6` | 3DS |
 | `smooth_edges` | `1` (padrão) ou `0` | 3DS |
-| `extra_frame` | `0` (padrão) ou `1` | DS |
+| `extra_frame` | `0` (padrão) ou `1` | GB, GBC, DS e 3DS |
 | `turbo_audio` | `pitch`, `keep` ou `mute` | todos |
 | `menu_size` | `small`, `normal` ou `large` | todos |
 | `window` | `default`, `last`, `small`, `medium`, `large`, `maximized` ou `fullscreen`: o tamanho em que a janela abre | todos |

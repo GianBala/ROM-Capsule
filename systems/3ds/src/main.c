@@ -120,6 +120,7 @@ static int pool_main(void *arg) {
   return 0;
 }
 
+static void (*pool_between)(void); /* na thread da janela, entre uma fatia e outra (N3DS.between) */
 static void pool_for(void (*fn)(void *, int), void *ctx, int count) {
   SDL_LockMutex(pool_mx);
   pool_job = (PoolJob){fn, ctx, count, 0, 0};
@@ -128,6 +129,7 @@ static void pool_for(void (*fn)(void *, int), void *ctx, int count) {
     int i = pool_job.next++;
     SDL_UnlockMutex(pool_mx);
     fn(ctx, i);
+    if (pool_between) pool_between();
     SDL_LockMutex(pool_mx);
     pool_job.done++;
   }
@@ -148,14 +150,14 @@ static void pool_start(N3DS *n, bool window) {
 /* Desliga e liga o aparelho com a mesma ROM e o mesmo save: o que não foi salvo dentro do jogo se perde. false = não ligou de novo, e não há o que liberar. */
 static bool g_dead;
 static bool restart_machine(N3DS *n, const ClockCfg *clock) {
-  void (*breathe_fn)(void) = n->breathe;
+  void (*breathe_fn)(void) = n->breathe, (*between_fn)(void) = n->between;
   n3ds_free(n);
   g_dead = true;
   if (!boot_begin(n)) return false;
   if (!n3ds_set_save_path(n, g_boot.sav)) { warn_message(n->warn); n3ds_free(n); return false; }
   if (!boot_load(n)) return false;
   g_dead = false;
-  n->breathe = breathe_fn;
+  n->breathe = breathe_fn; n->between = between_fn;
   hires_attach(n);
   if (pool_n > 1) n3ds_set_parallel(n, pool_for, pool_n);
   n3ds_set_clock(n, clock->set ? clock->offset : 0, clock->set);
@@ -205,7 +207,7 @@ static void write_ppm(N3DS *n, const char *path) {
 
 /* --hires: a mesma tela pelo desenho em alta resolução, em ARQUIVO.hr.ppm; a tela que não saiu dele vem da imagem do aparelho */
 static int hl_hires;
-static bool hl_smooth;
+static bool hl_smooth, hl_extra; /* hl_extra (--extra): com o quadro extra, como na janela */
 static void write_hires(N3DS *n, const char *path) {
   char name[600];
   int k = hl_hires, w = TOP_W * k, h = 2 * SCREEN_H * k;
@@ -393,6 +395,8 @@ static bool export_photo(N3DS *n, char *path, size_t cap) {
   return false;
 }
 
+static void circle_pad(Buttons kb_and_pad, int16_t *cx, int16_t *cy);
+
 static bool show_picture(N3DS *n, const char *path) {
   int w, h;
   if (!strcmp(path, "0")) return n3ds_cam_picture(n, NULL, 0, 0);
@@ -486,12 +490,15 @@ static int headless(N3DS *n, int frames, Press *p, int np, Touch *t, int nt, Sho
       sstate = script_tick(sc, &rs, &in); /* olha o estado depois do quadro anterior e decide a entrada deste */
       if (sstate != ROT_RUNNING) break;
     }
-    n3ds_set_input(n, (uint32_t)keys | in.keys, 0, 0, td || in.touch, in.touch ? in.x : tx, in.touch ? in.y : ty);
+    int16_t cx, cy;
+    circle_pad(keys | (Buttons)in.keys, &cx, &cy);
+    n3ds_set_input(n, (uint32_t)keys | in.keys, cx, cy, td || in.touch, in.touch ? in.x : tx, in.touch ? in.y : ty);
     link_hold(n, 20000);
     uint64_t c0 = tf ? sdl_clock_ns() : 0, g0 = n->prof_gpu_ns, d0 = n->prof_dsp_ns;
     if (!run_frame(n, NULL)) exit(1);
     if (tf) { tf[f] = (double)(sdl_clock_ns() - c0) / 1e6; tg[f] = (double)(n->prof_gpu_ns - g0) / 1e6; tdsp[f] = (double)(n->prof_dsp_ns - d0) / 1e6; nf = f + 1; }
     wav_pull(n);
+    if (hl_hires && hl_extra) hires_extra(n, true);
     for (int i = 0; i < ns; i++) if (f == s[i].frame) { write_ppm(n, s[i].path); if (hl_hires) write_hires(n, s[i].path); }
   }
   hires_report(stderr);
@@ -574,7 +581,7 @@ static bool draw_hires(View *v, N3DS *n, int k, const Rect *d, FilterMode filter
 
 static void draw_screens(View *v, SDL_Texture *tex, N3DS *n, const Settings *s, const ScreenRects *r) {
   static uint32_t frame[TOP_W * 2 * SCREEN_H];
-  bool hr = !(s->resolution == 1 && !s->smooth_edges);
+  bool hr = !(s->resolution == 1 && !s->smooth_edges && !s->extra_frame);
   if (!hr) n->hr = NULL; else if (!n->hr && hires_scale()) hires_attach(n);
   hires_config(s->resolution, s->smooth_edges, fmax((double)r->top.w / TOP_W, (double)r->bot.w / BOTTOM_W));
   hires_done();
@@ -632,8 +639,19 @@ static void circle_pad(Buttons kb_and_pad, int16_t *cx, int16_t *cy) {
 }
 
 /* no meio do quadro: a janela arrastada acompanha o mouse, a não ser que isso custe o som */
-static const Pace *g_pace;
+static Pace *g_pace;
 static void breathe(void) { if (!pace_resize_short(g_pace)) pump_tick(); }
+
+/* com o quadro extra, a imagem pronta que espera a hora dela enquanto o quadro seguinte já roda (pace_present_later) */
+static SDL_Renderer *g_ren;
+static void present(double spd) {
+  SDL_Window *w = SDL_GL_GetCurrentWindow(); /* no meio de um desenho, o contexto em uso pode ser o da alta resolução */
+  SDL_GLContext c = SDL_GL_GetCurrentContext();
+  pace_present_wait(g_pace, spd); /* a atualização do monitor em que ele entra */
+  SDL_RenderPresent(g_ren);
+  if (c && SDL_GL_GetCurrentContext() != c) SDL_GL_MakeCurrent(w, c);
+}
+static void present_due(void) { if (pace_later_due(g_pace)) present(1.0); }
 
 static int64_t wall_ms(void) {
   struct timeval tv;
@@ -779,6 +797,8 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
   unsigned long nframes = 0;
   g_pace = &pace;
   n->breathe = breathe;
+  n->between = pool_between = present_due;
+  g_ren = ren;
   pump_init(win); /* a janela pode ser arrastada sem parar o jogo (winpump.h) */
   WindowTrack track = {0};
   Uint32 started = SDL_GetTicks();
@@ -863,6 +883,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
       SDL_SetCursor(over && !in_menu ? cur_cross : cur_arrow);
     }
     if (in_menu) {
+      pace.later = 0;
       menu_update(&menu, &cfg, SDL_GetTicks(), cfg_path, pad_count() > 0); /* repete a direção segurada no controle... */
       if (menu.volume_changed && dev) { /* ...e o que a repetição mudou vale como se fosse um evento: bipe do volume e tamanho da janela */
         static int16_t beep[2 * 3300];
@@ -907,10 +928,12 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
     apply_volume(snd, snd_n, cfg.volume);
       if (max_frames && ++nframes >= (unsigned long)max_frames) running = false;
     else if (!max_frames) nframes++;
+    if (pace_later_last(&pace)) present(1.0);
     if (pace_present_due(&pace, spd)) { /* fora de 1x só apresenta o que o monitor mostraria (a rasterização do 3DS não pode pular: o jogo lê alvos de renderização) */
       SDL_GetRendererOutputSize(ren, &ww, &wh); /* a janela presa ao mouse pode ter mudado de tamanho depois da leitura de eventos (winpump.h) */
       rect = layout_compute(cfg.layout, g_group_n ? SCALE_FILL : cfg.scale, cfg.swap, ww, wh);
       hires_left(pace_left(&pace, spd));
+      hires_extra(n, cfg.extra_frame && spd == 1.0);
       draw_screens(&view, tex, n, &cfg, &rect);
       if (spd != 1.0 && menu_ok) {
         char hud[40];
@@ -922,13 +945,14 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
       if (n3ds_applet_text(n) && menu_ok) notice_draw(ren, &menu, n3ds_applet_text(n), TR(cfg.lang, "Press A to continue", "Aperte A para continuar"), ww, wh);
       if (pen.held && menu_ok) hud_draw(ren, &menu, TR(cfg.lang, "Touch held (right-click to release)", "Toque preso (botão direito solta)"), ww, wh);
       hires_paced(spd == 1.0 ? (double)(SDL_GetPerformanceCounter() - frame_t) * 1000.0 / (double)SDL_GetPerformanceFrequency() : -1);
-      pace_present_wait(&pace, spd); /* a atualização do monitor em que ele entra */
-      SDL_RenderPresent(ren);
+      if (cfg.extra_frame && !menu.hires_off && pace_present_later(&pace, spd)) SDL_RenderFlush(ren);
+      else present(spd);
     }
     pace_audio(&pace, &cfg, spd, snd, snd_n); /* entrega o som no modo do turbo e espera o tempo do quadro */
   }
   (void)applied; (void)rom; (void)sav;
   if (!g_dead) { fsstore_save(n); warn_message(n->warn); n->breathe = NULL; }
+  n->between = pool_between = NULL;
   if (own_size && cfg_path && (!max_frames || config_arg)) window_remember(&track, &cfg, cfg_path); /* um teste com --frames não mexe nas configurações do jogador */
   char stats[256];
   pace_stats(&pace, (SDL_GetTicks() - started) / 1000.0, stats, sizeof stats);
@@ -964,6 +988,7 @@ static void usage(void) {
           "--threads: so com --headless: no fim, imprime o que cada thread viva esta fazendo (estado, pc, e o objeto que espera), para diagnosticar travamentos.\n"
           "--tempos: so com --headless: mede o tempo de cada quadro (media, mediana, p95, p99, maximo), a divisao entre CPU, GPU e DSP, a media por faixa de 500 quadros e os recursos que o jogo segura no fim.\n"
           "--hires N[s]: so com --headless: desenha tambem em N vezes a resolucao (s: com as bordas suavizadas) e grava cada --shot tambem em ARQUIVO.hr.ppm (para comparar).\n"
+          "--extra: so com --hires: com o quadro extra do menu, como na janela.\n"
           "--link / --no-link: liga ou desliga a conexao com os outros jogos da mesma geracao (mandam mais que o menu); --link-sock NOME: outro ponto de encontro;\n"
           "                    --aparelho NOME: a identidade do console no lugar da do jogo e do perfil (testes).\n"
           "--gts ARQUIVO: outro lugar para o deposito do GTS (com janela, o padrao e a pasta de dados do usuario; sem janela, so na memoria).\n"
@@ -1004,6 +1029,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--aparelho") && i + 1 < argc) g_who = argv[++i];
     else if (!strcmp(a, "--gts") && i + 1 < argc) g_gts = argv[++i];
     else if (!strcmp(a, "--hires") && i + 1 < argc) { char c = 0; if (sscanf(argv[++i], "%d%c", &hl_hires, &c) < 1 || hl_hires < 1 || hl_hires > 12) hl_hires = 1; hl_smooth = c == 's'; }
+    else if (!strcmp(a, "--extra")) hl_extra = true;
     else if (!strcmp(a, "--restart") && i + 1 < argc) restart_at = atoi(argv[++i]);
     else if (!strcmp(a, "--rom-offset") && i + 1 < argc) rom_offset = strtoull(argv[++i], NULL, 10);
     else if (!strcmp(a, "--rom-size") && i + 1 < argc) rom_size = strtoull(argv[++i], NULL, 10);

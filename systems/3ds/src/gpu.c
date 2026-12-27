@@ -137,7 +137,11 @@ static void display_transfer(N3DS *n, const uint32_t *w, HrXfer *x) {
 void gpu_display_transfer(N3DS *n, const uint32_t *w) {
   HrXfer x = {0};
   display_transfer(n, w, &x);
-  if (n->hr && x.in && x.out) n->hr->transfer(&x);
+  if (n->hr && x.in && x.out) {
+    if (!x.out_tiled && (x.oh == 400 || x.oh == 320)) pica_mid_screen(n, x.oh == 320); /* uma tela pronta */
+    x.cut = pica_mid_cut(n);
+    n->hr->transfer(&x);
+  }
 }
 
 /* onde está a tela que o jogo exibe: o endereço no host, os bytes por coluna e o formato; NULL se ele não mandou exibir nada */

@@ -17,6 +17,9 @@ int hires_scale(void);                /* quantos pixels por pixel do aparelho, f
 /* A tela (0 = de cima, 1 = de baixo) reduzida para w x h, em RGBA (R no byte baixo) a partir da linha de cima; false se o que está na tela não veio da GPU (vídeo, imagem copiada pela CPU):
  * aí vale a imagem do aparelho. 2 = a placa ainda não terminou, e `out` não mudou: repetir a imagem anterior; não acontece com `must`. */
 int hires_screen(N3DS *n, int screen, int w, int h, uint32_t *out, bool must);
+/* O quadro extra: uma vez por quadro, antes de hires_screen. Ligado, quando o jogo mostra uma cena nova as telas mostram primeiro o meio do caminho entre a anterior e ela, e a cena no quadro seguinte.
+ * Só vale para as cenas que duram dois quadros ou mais; numa troca de lugar ou de câmera a cena aparece na hora. */
+void hires_extra(N3DS *n, bool on);
 /* Depois de cada quadro apresentado: `frame` = quanto ele levou, em ms (o jogo e o desenho da janela, sem a espera do ritmo), ou < 0 fora da velocidade normal. É por aqui que a resolução automática
  * se ajusta à máquina. */
 void hires_paced(double frame);

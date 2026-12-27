@@ -517,6 +517,43 @@ static void test_pace_monitor(const Settings *cfg) {
   t = p.grid = (double)SDL_GetPerformanceCounter() - 0.014 * f; p.shown = 0;
   pace_present_wait(&p, 4.0);
   CHECK(p.grid == t && p.shown == 1, "com mais quadros do que o monitor mostra, vale o ritmo máximo dele, e não a distância da última");
+  { /* o quadro extra: todos os quadros à mesma distância da hora em que começaram */
+    double fr = p.frame_s;
+#define EVEN(work, spd) (p.held = 0, p.due = SDL_GetPerformanceCounter() - (Uint64)((work) * f), pace_present_even(&p, spd), ((double)SDL_GetPerformanceCounter() - (double)p.due) / f)
+    p.beat = true; p.lead = 0.010;
+    double e = EVEN(0.003, 1.0);
+    CHECK(e >= 0.0099 && e < 0.0125, "quadro extra: um quadro que ficou pronto cedo espera a hora de todos");
+    CHECK(p.held > 0.006 * f && p.held < 0.0095 * f, "...e a espera não conta como trabalho");
+    p.lead = 0.004; e = EVEN(0.008, 1.0);
+    CHECK(e < 0.0095 && p.lead > 0.004 && p.lead < 0.0045, "quadro extra: o que passou da hora sai na hora, e a distância cresce aos poucos");
+    p.lead = 1; e = EVEN(0.001, 1.0);
+    CHECK(e < fr * 0.75 + 0.0025 && e > fr * 0.72, "quadro extra: a distância tem limite, e o quadro seguinte começa na hora");
+    p.lead = 0.010;
+    CHECK(EVEN(0.001, 2.0) < 0.003, "quadro extra: no turbo não há essa espera");
+    p.lead = 0.004;
+    CHECK(EVEN(fr * 2, 1.0) < fr * 2 + 0.002 && p.lead == 0.004, "quadro extra: uma parada longa (outro programa na frente) não muda a distância");
+    p.beat = false; p.lead = 0.010;
+    CHECK(EVEN(0.001, 1.0) < 0.003, "quadro extra: antes de o ritmo começar também não");
+#undef EVEN
+    /* a cena que passa de um quadro inteiro: a imagem fica pronta e o quadro seguinte já roda */
+    Uint64 now = SDL_GetPerformanceCounter();
+    p.beat = true; p.held = 0; p.lead = fr * 1.4; p.due = now - (Uint64)(0.002 * f); p.next = p.due + (Uint64)(fr * f);
+    CHECK(pace_present_later(&p, 1.0) && p.held < 0.001 * f, "quadro extra: com a hora da imagem depois do começo do quadro seguinte, ele não espera");
+    CHECK(!pace_later_due(&p) && p.later, "quadro extra: ...e a imagem não sai antes da hora");
+    while (SDL_GetPerformanceCounter() < p.later) SDL_Delay(1);
+    CHECK(pace_later_due(&p) && !p.later && !pace_later_due(&p) && !pace_later_last(&p), "quadro extra: ...sai uma vez só");
+    p.held = 0; p.lead = 0.006; p.due = SDL_GetPerformanceCounter(); p.next = p.due + (Uint64)(fr * f);
+    CHECK(!pace_present_later(&p, 1.0) && !p.later && p.held > 0.004 * f, "quadro extra: com a hora antes dele, a espera é aqui mesmo");
+    p.later = (now = SDL_GetPerformanceCounter()) + (Uint64)(0.004 * f); p.next = now + (Uint64)(0.050 * f);
+    CHECK(pace_later_last(&p) && !p.later && (double)(SDL_GetPerformanceCounter() - now) > 0.0039 * f, "quadro extra: o quadro que ficou pronto logo espera a imagem que está na frente dele");
+    p.later = (now = SDL_GetPerformanceCounter()) + (Uint64)(0.050 * f); p.next = now + (Uint64)(0.003 * f);
+    CHECK(pace_later_last(&p) && (double)(SDL_GetPerformanceCounter() - now) < 0.010 * f, "quadro extra: ...mas não além da hora do seguinte");
+    p.lead = fr * 1.4; p.due = SDL_GetPerformanceCounter(); p.next = p.due + 1;
+    CHECK(!pace_present_later(&p, 2.0) && !p.later, "quadro extra: no turbo a imagem não fica para depois");
+    p.later = 1; pace_reset(&p);
+    CHECK(!p.later, "quadro extra: recomeçar o ritmo esquece a imagem que esperava");
+    pace_init(&p, 0, fr, 44100, 100.0);
+  }
 
   /* o laço inteiro a 4x, 1 ms de trabalho por quadro: um quadro por atualização, nem mais nem menos (com folga: a máquina pode estar ocupada) */
   pace_init(&p, 0, 1.0 / 60, 44100, 100.0);

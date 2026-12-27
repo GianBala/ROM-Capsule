@@ -55,6 +55,18 @@ O motor não conhece o SDL: `gb_run_frame` produz o quadro em `g->fb` (ARGB) e o
 - `gb_load(g, rom, sav)`, `gb_save`, `gb_free`, `gb_run_frame`, `gb_set_joy(g, máscara, apertado)`.
 - Sem relógio do cartucho: `clock_menu_mode` devolve `CLOCK_HIDDEN`.
 
+## Quadro extra (26/12/2026)
+
+Andando, os jogos das gerações 1 e 2 movem a câmera 2 pixels a cada dois quadros: 30 passos por segundo, medido nos seis jogos. Com "Quadro extra" ligado (menu Vídeo, desligado por padrão) ela anda 1 pixel por quadro.
+O código é um só para o Game Boy e o Color, `common/src/halfstep.h`.
+
+- **A rolagem, e não os pixels.** O PPU guarda a rolagem de cada linha e a OAM dos últimos quadros. No VBlank, o que acabou de andar depois de um quadro parado é desenhado de novo na metade do passo. O que já
+  anda todo quadro fica como está, e um salto de mais de 8 pixels não é um passo.
+- **Só vale se o quadro se refaz igual.** Antes, o mesmo código redesenha o quadro como ele é; se o resultado não for idêntico à imagem do aparelho (a VRAM mudou no meio da tela), a janela mostra a do aparelho.
+- **O preço é meio passo de atraso** na câmera. A imagem do aparelho, a memória e o `--shot` não mudam.
+- Na geração 1 a câmera ainda para um quadro a cada 17: é do próprio jogo, entre um passo e o outro.
+- Para testar sem janela: `--headless --extra`.
+
 ## Testes
 
 | Teste | O que cobre | Checagens |

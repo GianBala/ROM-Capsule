@@ -24,6 +24,7 @@ typedef struct {
                            * Com mais quadros do que o monitor mostra, vale o ritmo máximo dele: contando da última imagem, um jogo a 239 quadros por segundo mostraria 120 em 144 Hz */
   double lead;            /* pace_present_even: da hora em que o quadro começa até a em que ele é apresentado */
   Uint64 due;             /* a hora em que o quadro que está rodando devia começar (0 = sem hora marcada) */
+  Uint64 later;           /* pace_present_later: a hora de apresentar a imagem que já está pronta (0 = nenhuma) */
   Uint64 held;            /* o que este quadro já esperou pelo monitor: não é trabalho do motor */
   double prev_spd;
   bool audible;           /* há som tocando (false no turbo mudo e em "máx") */
@@ -81,6 +82,13 @@ void pace_present_wait(Pace *p, double spd);
 /* Antes de pace_present_wait, com o quadro extra ligado: a 1x, apresenta todos os quadros à mesma distância da hora em que começaram. Um quadro com cena nova demora mais que o seguinte, e num
  * monitor que acompanha o jogo (G-Sync, FreeSync) essa diferença aparece: 14 ms para um e 20 ms para o outro, quando cada imagem tem um pedaço igual do movimento. */
 void pace_present_even(Pace *p, double spd);
+/* O mesmo para um motor em que a cena nova pode passar de um quadro inteiro (no 3DS, 24 ms de 16,7, e o quadro seguinte 1 ms): esperar parado atrasaria o começo do quadro seguinte, o atraso
+ * viraria dívida e o jogo andaria devagar. true = ainda não é hora, e o quadro seguinte já pode rodar: quem chama deixa a imagem pronta e a apresenta quando pace_later_due disser, consultada
+ * no meio do quadro, ou antes de desenhar a próxima. false = pode apresentar (a espera curta já foi feita). */
+bool pace_present_later(Pace *p, double spd);
+bool pace_later_due(Pace *p);
+/* A próxima imagem vai ser desenhada: há uma esperando? Então ela sai agora. O quadro que ficou pronto em 1 ms espera a hora dela, até a do quadro seguinte. */
+bool pace_later_last(Pace *p);
 /* Depois de rodar o quadro: entrega o som (buf, n quadros estéreo, no tempo do jogo) à fila no modo escolhido e espera o tempo do quadro.
  * A 1x a hora de cada quadro vem do relógio do sistema, corrigida aos poucos pela fila de som: a placa consome o som em blocos, e esperar a fila descer fazia os quadros saírem em intervalos de
  * 11 e 23 ms em vez de 16,7. Fora de 1x é igual, com o tempo do quadro dividido pela velocidade.

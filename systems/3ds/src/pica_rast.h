@@ -57,11 +57,19 @@ typedef struct {
   float a0[A_N], d1[A_N], d2[A_N]; /* os atributos no vértice 0 e as diferenças para os outros dois */
 } Tri;
 
+/* uma lista de triângulos que cresce, e um trecho de uma */
+typedef struct { Tri *t; uint32_t n, cap; } TriList;
+typedef struct { const Tri *t; uint32_t n; } TriSeg;
+
 /* os desenhos à espera de rasterização */
 typedef struct RQueue {
   RState *st;
   Tri *tri;
   uint32_t nst, cst, ntri, ctri;
+  /* os mesmos desenhos no meio do caminho até a cena anterior (pica_mid.h), quando `extra`: só o espelho em alta resolução os usa. Um trecho por desenho, na ordem deles; `nmid`: a soma */
+  bool extra;
+  TriSeg *mid; uint32_t nseg, nmid;
+  struct MidJob *job; uint32_t njob, cjob; /* o que falta montar: queue_flush monta todos de uma vez, repartidos entre as threads */
   uint64_t area;                  /* a soma das áreas das caixas: o trabalho estimado */
   LightS **light; uint32_t nlight, clight;
   float (**lut)[256][2]; uint32_t nlut, clut;

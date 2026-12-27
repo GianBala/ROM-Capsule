@@ -319,6 +319,25 @@ Verificado com 57 verificações no `engine_test` (fonte falsa de memória e de 
 gravada num arquivo só); arquivos de títulos do sistema por um RomFS sintético (`romfs_build.c`); `y2r:u` (YUV para RGB, BT.601, saída linear ou em
 blocos 8x8); `ldr:ro` com as relocações também na cópia original do segmento de dados.
 
+## Quadro extra (26/12/2026)
+
+Os oito jogos entregam uma cena a cada dois quadros (30 por segundo, medido em todos). Com "Quadro extra" ligado (menu Vídeo, desligado por padrão), a janela mostra entre duas cenas uma no meio do caminho.
+
+- **Vértices, e não pixels** (`pica_mid.h`). Os vértices de cada desenho, já em coordenadas de recorte, ficam guardados até a cena seguinte. O par de um desenho é o que usa os mesmos buffers, a mesma textura e o
+  mesmo programa, na mesma tela, e entre malhas iguais (árvores, cercas) o mais perto. Nos oito jogos quase todo desenho tem par. A média das duas posições é a vista por uma câmera no meio, e o esqueleto já está aplicado.
+- **O cenário diz como a câmera andou** (`mid_fit`). De uma cena para a outra, todo ponto parado muda pela mesma conta linear, também com a câmera girando. Ela sai dos desenhos que já têm par e serve para
+  escolher entre malhas iguais e para as malhas feitas de muitos objetos (`mid_parts`): o capim que sai da tela volta noutro lugar do mesmo buffer, e a média das duas posições o poria na frente do personagem.
+- **Só o espelho em alta resolução desenha o resultado** (`hires_gl.c`, um segundo conjunto de imagens). Por isso ele exige OpenGL 3.3, e em 1x o espelho fica ligado mesmo assim. A memória do jogo é a mesma.
+- **O que não tem meio:** um desenho que andou demais, um personagem que se virou de uma vez (a média de duas poses opostas é um fio), uma letra trocada. Esses já aparecem como na cena nova. Se a maior parte do 3D está
+  assim, a câmera mudou de lugar e a cena nova aparece na hora.
+- **O ritmo** (`pace_present_later`, em `common/src/pace.c`). Um quadro com cena nova leva até 24 ms no Ultra Sun, e o seguinte 1 ms. Para as imagens saírem a cada 16,7 ms, a que está pronta espera a hora dela enquanto
+  o quadro seguinte já roda, e é apresentada entre dois desenhos. Medido em 27/12/2026, com a alta resolução em 6x, intervalos acima de 20 ms em cerca de 2.030: 34 no Ultra Sun, 11 no X, 4 no Alpha Sapphire. Esperar parado,
+  como antes, deixava 950 no Ultra Sun e o jogo abaixo da velocidade.
+- **O preço:** um quadro de atraso (cerca de 17 ms) e o dobro do trabalho da placa de vídeo. Na resolução automática, uma placa que não acompanhe desce de resolução.
+- As telas que já entregam uma cena por quadro (menus, títulos) ficam como estão, e no turbo ele se desliga.
+- Os desenhos que passam pelo shader de geometria (partículas das telas de título) não ganham meio.
+- Para testar sem janela: `--headless --hires 1 --extra`.
+
 ## O que não existe
 
 - **GPU:** o gás (nenhum dos 8 jogos o pediu até onde se jogou) e o 3D estereoscópico. A precisão é a de `float` de 32 bits, não a

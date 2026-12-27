@@ -64,6 +64,9 @@ void settings_defaults(Settings *s) {
   s->resolution = 0;
   s->smooth_edges = true;
 #endif
+#if HAS_EXTRA
+  s->extra_frame = false;
+#endif
   s->window = WINDOW_DEFAULT;
   s->win_w = s->win_h = 0;
   s->win_state = WSTATE_NORMAL;

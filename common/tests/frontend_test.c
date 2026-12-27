@@ -869,6 +869,22 @@ static void write_cfg(const char *text) { FILE *f = fopen(CFG, "w"); fputs(text,
 static void test_settings(void) {
   puts("== configurações de imagem, som no turbo e menu");
   Settings d, s;
+  { /* os padrões não podem depender do que havia na memória: o quadro extra abria ligado ou desligado conforme o lixo da pilha */
+    char text[2][8192];
+    for (int i = 0; i < 2; i++) {
+      memset(&d, i ? 0xFF : 0, sizeof d); settings_defaults(&d);
+      settings_save(&d, CFG);
+      FILE *f = fopen(CFG, "rb");
+      size_t n = f ? fread(text[i], 1, sizeof text[i] - 1, f) : 0;
+      text[i][n] = 0;
+      if (f) fclose(f);
+    }
+    CHECK(text[0][0] && !strcmp(text[0], text[1]), "os padrões são sempre os mesmos: nenhum campo fica por preencher");
+#if HAS_EXTRA
+    CHECK(!d.extra_frame && strstr(text[1], "extra_frame=0"), "...e o quadro extra começa desligado");
+#endif
+    remove(CFG);
+  }
   settings_defaults(&d);
   CHECK(d.scale == SCALE_FILL && d.filter == FILTER_SHARP_BILINEAR && d.turbo_audio == TURBO_AUDIO_KEEP && d.menu_size == MENU_SIZE_NORMAL, "padrões: preencher, nítido suave, tom mantido, menu normal");
   s = d;

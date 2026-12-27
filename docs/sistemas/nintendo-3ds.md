@@ -291,7 +291,8 @@ os alvos N vezes maiores.
 - **As cópias de memória também são espelhadas** (27/12/2026, relato do usuário no Alpha Sapphire): ao passar por uma porta, entrar numa batalha ou abrir o menu, o X, o Y, o Omega Ruby e o Alpha Sapphire guardam a cena pronta
   (`TextureCopy`, 512 KiB, da VRAM para a memória linear) e a devolvem a cada quadro (`RequestDma`) para escurecê-la. O espelho não ouvia essas cópias: via a memória mudar e recarregava a cena na resolução do aparelho, sem
   as bordas suavizadas, por 20 a 34 quadros. Agora `HrOps.copy` leva junto a imagem em alta (`copy`, em `hires_gl.c`). Só as cópias sem intervalo e contínuas no host são avisadas, que são as que os jogos fazem. Com o quadro
-  extra, a cena guardada é a mesma nos dois conjuntos: ela está parada, e a do meio do caminho tremeria. Sun, Moon, Ultra Sun e Ultra Moon não usam essas cópias.
+  extra, a cena guardada é a mesma nos dois conjuntos: ela está parada, e a do meio do caminho tremeria. O Ultra Sun e o Ultra Moon
+  copiam a cena dentro da própria VRAM (`TextureCopy`, a cada quadro) para o borrão da entrada de uma batalha selvagem, e perdiam o detalhe ali do mesmo jeito.
 - **Se a máquina não dá conta,** a resolução automática desce: o limitador (`common/src/reslimit.h`, o mesmo do DS) olha a espera pela imagem **e** o que sobra do quadro. Um excesso grande vai direto para a
   resolução que cabe, em cerca de 20 quadros (4, se o quadro já passa do tempo); um pequeno desce um degrau depois de 50. Depois de dez segundos com folga ele tenta subir um degrau, e espera o dobro se não der certo. No turbo ele não age.
 - **Uma cena nova não para o jogo.** O primeiro uso do programa geral pode prender a placa por até 200 ms. Enquanto há programas por compilar a janela repete a imagem por até 20 quadros, e o jogo e o som seguem; fora

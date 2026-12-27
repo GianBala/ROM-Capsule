@@ -137,7 +137,8 @@ Não há outra ROM útil de terceiros para o DS (a lista do GameTechWiki estava 
 - **A cena que voltava à resolução do aparelho nas transições do 3DS (27/12/2026):** reproduzido com o Alpha Sapphire em 2x e 4x, sem janela, medindo a cada quadro o detalhe que só a alta resolução tem. Antes: 21 quadros
   crus na porta do laboratório (o mesmo no Omega Ruby), 33 na entrada de uma batalha selvagem e, no X, 34 ao abrir o menu. Depois: nenhum em todos esses casos (na porta do Alpha Sapphire e no menu do X, também com o quadro extra), e nenhum em cinco caminhadas de uns 4.000
   quadros. A imagem do aparelho é idêntica à de antes, e a do espelho em 1x difere dela em no máximo 1 nível. O aviso das cópias (`HrOps.copy`) tem teste no `engine_test` e 11 mutações `hires-copia-*`, todas
-  pegas; a cópia dentro da placa, como o resto do `hires_gl.c`, só tem a comparação das imagens. O Y não foi medido numa transição dessas.
+  pegas; a cópia dentro da placa, como o resto do `hires_gl.c`, só tem a comparação das imagens. No Ultra Sun, a entrada de uma batalha selvagem tinha 28 quadros crus
+  e agora não tem nenhum; no Ultra Moon o defeito também foi medido (32), mas só antes da correção. O Y, o Sun e o Moon não chegaram a uma transição dessas.
 - **DS, alta resolução do 3D (23/12/2026):** as suítes dos cinco sistemas passam no Windows e no WSL (no DS, no Windows: `input_test` 400, `frontend_test` 419, `engine_test` 1.052). A prova principal são 210 cenas ao acaso
   (polígonos retos em pixels inteiros, com todos os modos do 3D e do 2D): nelas a imagem em alta resolução tem de ser, ponto por ponto, a do aparelho com cada pixel repetido, e a do motor tem de ser a mesma com e sem ela. O
   `hires_tests` também confere a forma sem arredondar, o contorno, a perspectiva, as texturas que mudam na VRAM, a troca de resolução com o jogo parado e a igualdade entre a versão básica e a de AVX2; o `input_test` confere o que

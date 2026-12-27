@@ -527,7 +527,10 @@ static void test_pace_monitor(const Settings *cfg) {
     p.lead = 0.004; e = EVEN(0.008, 1.0);
     CHECK(e < 0.0095 && p.lead > 0.004 && p.lead < 0.0045, "quadro extra: o que passou da hora sai na hora, e a distância cresce aos poucos");
     p.lead = 1; e = EVEN(0.001, 1.0);
-    CHECK(e < fr * 0.75 + 0.0025 && e > fr * 0.72, "quadro extra: a distância tem limite, e o quadro seguinte começa na hora");
+    CHECK(e < fr * 0.92 + 0.0025 && e > fr * 0.89, "quadro extra: a distância tem limite, e o quadro seguinte começa na hora");
+    p.lead = 0.0145;
+    e = EVEN(0.010, 1.0) - EVEN(0.014, 1.0);
+    CHECK(fabs(e) < 0.002, "quadro extra: um quadro de 14 ms e um de 10 saem à mesma distância da hora");
     p.lead = 0.010;
     CHECK(EVEN(0.001, 2.0) < 0.003, "quadro extra: no turbo não há essa espera");
     p.lead = 0.004;

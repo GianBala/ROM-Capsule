@@ -163,7 +163,7 @@ static void even_wait(Pace *p, Uint64 t, double to) {
 
 void pace_present_even(Pace *p, double spd) {
   Uint64 t = SDL_GetPerformanceCounter();
-  even_wait(p, t, even_at(p, spd, t, 0.75, 1.5)); /* o quadro seguinte ainda tem de começar na hora */
+  even_wait(p, t, even_at(p, spd, t, 0.92, 1.5)); /* o quadro seguinte ainda tem de começar na hora; o que a resolução automática aceita num quadro (reslimit.h) cabe aqui */
 }
 
 bool pace_present_later(Pace *p, double spd) {

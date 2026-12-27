@@ -1446,6 +1446,13 @@ void modal_head(const char *title) {
 }
 
 void View::draw_modals() {
+  bool lost = dlg_lost > 2;
+  if (lost) focus_on("*");  // o primeiro botão do que o diálogo mostra agora; enquanto não houver nenhum (a transferência em curso), espera
+  draw_modal();
+  if (lost) focus_on("");
+}
+
+void View::draw_modal() {
   const Theme &t = theme();
   ImGuiIO &io = ImGui::GetIO();
   (void)io;
@@ -1803,7 +1810,9 @@ void View::pad_frame() {
     // o item com o foco saiu da tela (a build acabou e o botão mudou, por exemplo): o contorno não pode sumir com ele
     pad_lost = !alive && !over && g.NavCursorVisible ? pad_lost + 1 : 0;
     if (pad_lost > 2 && pad_go == PadGo::None) pad_goto(tab == 0 && !nav_list ? PadGo::Main : PadGo::Home);
-  }
+    // num diálogo também: a conferência da transferência vira o resultado e o Sobre vira as licenças, sem o botão que se apertou
+    dlg_lost = !alive && dlg != Dlg::None && !br.open && g.NavCursorVisible ? dlg_lost + 1 : 0;
+  } else dlg_lost = 0;
   if (pad_go != PadGo::None && (over || pad_resolve() || ++pad_tries > 120)) { pad_go = PadGo::None; pad_lost = 0; }
 
   if (pad_side && ++pad_side_n > 2) {  // no Sobre, o link pode estar abaixo do que se vê, e a ImGui não o acha

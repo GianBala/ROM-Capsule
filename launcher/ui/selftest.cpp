@@ -2495,7 +2495,8 @@ void run_pad(const std::string &dir, const char *synth) {
     }
     focus_on("Ver os textos das licenças"); ui.run(3);
     ui.bt(OK);
-    CHECK(tracked("Voltar", nullptr));
+    ui.run(3);
+    CHECK(tracked("Voltar", nullptr) && ui.foco() == "Voltar", "o link sumiu e o contorno passa ao que ficou no diálogo: \"%s\"", ui.foco().c_str());
     {
       auto rolagem = [] { for (ImGuiWindow *w : ImGui::GetCurrentContext()->Windows) if (strstr(w->Name, "##licencas")) return w->Scroll.y; return -1.0f; };
       float r0 = rolagem();
@@ -2505,7 +2506,8 @@ void run_pad(const std::string &dir, const char *synth) {
       CHECK(r0 == 0 && r1 > 50 && rolagem() < r1 && rolagem() >= 0, "rolar as licenças: %.0f, %.0f, %.0f", r0, r1, rolagem());
     }
     ui.bt(VOLTA);
-    CHECK(view.dlg == View::Dlg::About && !tracked("Voltar", nullptr), "voltar das licenças fica no Sobre");
+    ui.run(3);
+    CHECK(view.dlg == View::Dlg::About && !tracked("Voltar", nullptr) && !ui.foco().empty(), "voltar das licenças fica no Sobre, com o contorno em \"%s\"", ui.foco().c_str());
     ui.bt(VOLTA);
     CHECK(view.dlg == View::Dlg::None);
     ui.run(2);
@@ -2522,6 +2524,36 @@ void run_pad(const std::string &dir, const char *synth) {
     CHECK(view.dlg == View::Dlg::None && gr.built, "voltar cancela a remoção");
     ui.run(2);
     CHECK(ui.foco() == "Remover…", "e o foco volta ao botão: \"%s\"", ui.foco().c_str());
+    // o botão que abriu o diálogo não vale nele enquanto não for solto, nem o que o fechou vale na tela de baixo
+    ui.aperta(OK); ui.run(60);
+    CHECK(view.dlg == View::Dlg::Remove && gr.built, "segurar o botão só abre o diálogo");
+    ui.larga(OK); ui.run(4);
+    CHECK(view.dlg == View::Dlg::Remove && !ui.foco().empty(), "soltar não aperta nada: foco em \"%s\"", ui.foco().c_str());
+    ui.desliga(); ui.run(4);  // o controle some e volta com o diálogo aberto
+    CHECK(view.dlg == View::Dlg::Remove && ui.liga() && !ui.foco().empty(), "o diálogo espera o controle voltar: foco em \"%s\"", ui.foco().c_str());
+    focus_on("Cancelar"); ui.run(3);
+    ui.aperta(OK); ui.run(60); ui.larga(OK); ui.run(4);
+    CHECK(view.dlg == View::Dlg::None && gr.built && ui.foco() == "Remover…", "cancelar com o botão segurado não reabre: foco em \"%s\"", ui.foco().c_str());
+    // trocar o idioma com o menu aberto: os itens mudam de nome e o contorno fica onde estava
+    focus_on("##menu"); ui.run(3);
+    ui.bt(OK);
+    for (int i = 0; i < 12 && ui.foco() != "English"; i++) ui.bt(BAIXO);
+    ui.bt(OK);
+    CHECK(g_lang == Lang::En && ui.foco() == "English", "idioma pelo controle: foco em \"%s\"", ui.foco().c_str());
+    ui.bt(BAIXO); ui.bt(BAIXO);
+    CHECK(ui.foco() == "About and help", "e continua andando: \"%s\"", ui.foco().c_str());
+    ui.bt(VOLTA);
+    CHECK(ui.foco() == "##menu");
+    set_lang(Lang::Pt); app.refresh_texts(); ui.run(3);
+    // o explorador de arquivos fica para o mouse, mas quem o abriu pelo controle sai dele com o de voltar
+    view.select(app.find("Crystal")); ui.run(4);
+    focus_on("Escolher ROM…"); ui.run(3);
+    ui.bt(OK); ui.run(6);
+    CHECK(view.br.open, "o botão abre o explorador");
+    ui.bt(RB); ui.bt(START);
+    CHECK(view.br.open && view.tab == 0 && app.play_calls == 3, "com ele aberto, RB e Start não valem");
+    ui.bt(VOLTA); ui.run(3);
+    CHECK(!view.br.open && ui.foco() == "Escolher ROM…", "sair do explorador: foco em \"%s\"", ui.foco().c_str());
     // uma lista de jogos (a do cartucho de GBA, a do grupo) abre, anda e escolhe: vista na aba Transferir
 
     // fora de uso o launcher não ouve; o botão que já vinha apertado só vale depois de solto
@@ -2632,8 +2664,20 @@ void run_pad(const std::string &dir, const char *synth) {
     ui.bt(OK);
     ui.espera();
     CHECK(tr.phase == Transfer::Phase::Done && tr.went.size() == 1, "gravar: %s", tr.error.c_str());
-    ui.bt(VOLTA);
-    CHECK(view.dlg == View::Dlg::None);
+    ui.run(4);
+    CHECK(ui.foco() == "Transferir mais", "o botão apertado sumiu e o contorno passa ao resultado: \"%s\"", ui.foco().c_str());
+    ui.bt(DIREITA);
+    CHECK(ui.foco() == "Jogar Moon", "no resultado as setas andam: \"%s\"", ui.foco().c_str());
+    ui.bt(ESQUERDA);
+    ui.bt(OK);
+    CHECK(view.dlg == View::Dlg::None && tr.phase == Transfer::Phase::Idle, "e o botão do resultado vale");
+    // a falha também se fecha pelo controle
+    tr.error = "erro de teste";
+    tr.phase = Transfer::Phase::Failed;
+    ui.run(6);
+    CHECK(view.dlg == View::Dlg::Transfer && ui.foco() == "Fechar", "a falha: foco em \"%s\"", ui.foco().c_str());
+    ui.bt(OK);
+    CHECK(view.dlg == View::Dlg::None && tr.phase == Transfer::Phase::Idle);
     ui.bt(LB);
     CHECK(view.tab == 0);
     ui.run(4);
@@ -2655,7 +2699,7 @@ void run_pad(const std::string &dir, const char *synth) {
 }
 
 // Tudo o que se clica com o mouse, em cada tela e estado do launcher, tem de receber o contorno pelas setas e ficar à vista. A lista não é escrita à mão: é o que a tela registrou neste quadro.
-void run_pad_tudo(const std::string &dir, const char *synth) {
+void run_pad_tudo(const std::string &dir, const char *synth, Lang lang) {
   sandbox(dir);
   pkn_mkdir_p(dir.c_str());
   std::error_code ec;
@@ -2663,7 +2707,7 @@ void run_pad_tudo(const std::string &dir, const char *synth) {
   App app;
   char err[300] = "";
   CHECK(app.init(err, sizeof err), "%s", err);
-  set_lang(Lang::Pt);
+  set_lang(lang);
   app.no_spawn = true;
   Gfx gx;
   if (!gfx_init(gx, 1320, 780)) return;
@@ -2735,8 +2779,9 @@ void run_pad_tudo(const std::string &dir, const char *synth) {
 
     struct Tam { int w, h; };
     for (Tam tam : {Tam{1320, 780}, Tam{1080, 660}}) {
+      if (lang == Lang::En && tam.w != 1080) continue;  // em inglês só muda a largura dos textos: basta a janela em que eles mais apertam
       resize(gx, tam.w, tam.h);
-      std::string ts = std::to_string(tam.w) + "x" + std::to_string(tam.h) + " ";
+      std::string ts = (lang == Lang::En ? "em inglês, " : "") + std::to_string(tam.w) + "x" + std::to_string(tam.h) + " ";
       // jogo pronto: cada combinação de seções abertas e fechadas, com e sem as escolhas que fazem aparecer os perfis
       for (const char *key : {"Red", "Platinum", "Black", "X"}) {
         int gi = app.find(key);
@@ -2750,7 +2795,7 @@ void run_pad_tudo(const std::string &dir, const char *synth) {
           for (int m = 0; m < 16; m++) {
             if ((m & 1 && !app.supports_group(g)) || (m & 2 && !app.supports_gba_slot(g)) || (m & 8 && !(m & 2))) continue;
             abre(gi, m);
-            varre({std::string("card:") + key, "Jogar"}, ts + key + (c ? " com grupo" : "") + ", seções " + std::to_string(m));
+            varre({std::string("card:") + key, T("Jogar", "Play")}, ts + key + (c ? " com grupo" : "") + ", seções " + std::to_string(m));
           }
         }
       }
@@ -2774,6 +2819,23 @@ void run_pad_tudo(const std::string &dir, const char *synth) {
         CHECK(view.dlg == View::Dlg::None, "%so diálogo %d não fechou", ts.c_str(), (int)d);
         ui.run(3);
       }
+      // remover com os saves junto, que abre o campo de confirmação, e os textos das licenças: o diálogo muda por dentro
+      view.open_dialog(View::Dlg::Remove);
+      ui.run(6);
+      const std::string caixa = clicaveis()[0].name;
+      focus_on(caixa); ui.run(3);
+      ui.bt(OK);
+      varre({}, ts + "remover com os saves");
+      focus_on(caixa); ui.run(3);
+      ui.bt(OK);  // desmarca: o próximo diálogo começa como o anterior começou
+      ui.bt(VOLTA);
+      view.open_dialog(View::Dlg::About);
+      ui.run(6);
+      focus_on(T("Ver os textos das licenças", "View the license texts")); ui.run(3);
+      ui.bt(OK); ui.run(3);
+      varre({}, ts + "licenças");
+      ui.bt(VOLTA); ui.bt(VOLTA);
+      CHECK(view.dlg == View::Dlg::None);
       // jogo sem build: sem ROM, com a ROM de outro jogo (o aviso tem um atalho para ele), com a ROM certa; e com outra pasta
       view.select(cry);
       Game &g = app.games[(size_t)cry];
@@ -2800,15 +2862,15 @@ void run_pad_tudo(const std::string &dir, const char *synth) {
       g.job.reset();
       g.build = Build::Error;
       g.err = "erro de teste";
-      varre({cc, "Tentar de novo"}, ts + "build com erro");
+      varre({cc, T("Tentar de novo", "Try again")}, ts + "build com erro");
       g.err.clear();
       g.built = true; g.built_exe = J(dir, "g.gbc"); g.built_saves_dir = g.built_data_dir = dir;
       g.build = Build::Outdated;
-      varre({cc, "Atualizar build"}, ts + "build desatualizada");
+      varre({cc, T("Atualizar build", "Update build")}, ts + "build desatualizada");
       g.build = Build::Ready;
       abre(cry, 4);
       CHECK(g.rom.verdict == PKN_ROM_RECOGNIZED);
-      varre({cc, "Jogar"}, ts + "ROM com aviso");
+      varre({cc, T("Jogar", "Play")}, ts + "ROM com aviso");
       // o que o mouse parado mostra aparece também com o contorno
       for (const char *n : {"aviso:rom", "##tema"}) {
         focus_on(n); ui.run(60);
@@ -2826,10 +2888,10 @@ void run_pad_tudo(const std::string &dir, const char *synth) {
     ui.run(4);
     focus_on("card:Platinum"); ui.run(3);
     ui.bt(OK);
-    CHECK(ui.foco() == "Jogar", "A no jogo da lista leva ao Jogar: \"%s\"", ui.foco().c_str());
+    CHECK(ui.foco() == T("Jogar", "Play"), "A no jogo da lista leva ao Jogar: \"%s\"", ui.foco().c_str());
     const char *secs[3] = {"sec:grupo", "sec:conexao", "sec:config"};
     for (int s = 0; s < 3; s++) {
-      for (int i = 0; i < 40 && ui.foco() != "Jogar"; i++) ui.bt(BAIXO);
+      for (int i = 0; i < 40 && ui.foco() != T("Jogar", "Play"); i++) ui.bt(BAIXO);
       for (int i = 0; i < 40 && ui.foco() != secs[s]; i++) ui.bt(CIMA);
       CHECK(ui.foco() == secs[s], "subindo do Jogar até %s: \"%s\"", secs[s], ui.foco().c_str());
       ui.bt(OK);
@@ -2872,13 +2934,18 @@ void run_pad_tudo(const std::string &dir, const char *synth) {
     ui.bt(SDL_GAMEPAD_BUTTON_WEST);
     CHECK(view.tr.staged.size() == 1);
     varre({"de:0"}, "Transferir, com um a caminho");
-    focus_on("Transferir…"); ui.run(3);
+    focus_on(T("Transferir…", "Transfer…")); ui.run(3);
     ui.bt(OK);
     CHECK(view.dlg == View::Dlg::Transfer);
     varre({}, "Transferir, conferência");
+    focus_on(T("Transferir agora", "Transfer now")); ui.run(3);
+    ui.bt(OK);
+    ui.espera();
+    CHECK(view.tr.phase == Transfer::Phase::Done, "%s", view.tr.error.c_str());
+    varre({}, "Transferir, resultado");
     ui.bt(VOLTA);
     g_real = false;
-    CHECK(telas > 100 && itens > 5000, "a varredura encolheu: %d telas, %d itens", telas, itens);
+    CHECK(telas > (lang == Lang::En ? 50 : 100) && itens > (lang == Lang::En ? 2500 : 5000), "a varredura encolheu: %d telas, %d itens", telas, itens);
   }
   gfx_done(gx);
 }
@@ -2904,7 +2971,7 @@ int run_selftest(const char *dir, bool shots) {
     run_gba_slot(J(root, "slot2"));
     run_group(J(root, "grupo"));
     run_interaction(J(root, "ui"));
-    if (const char *tr = getenv("PKN_TRANSF_SYNTH")) { run_transfer(J(root, "transferir"), tr); run_pad(J(root, "controle"), tr); run_pad_tudo(J(root, "controle-tudo"), tr); }
+    if (const char *tr = getenv("PKN_TRANSF_SYNTH")) { run_transfer(J(root, "transferir"), tr); run_pad(J(root, "controle"), tr); run_pad_tudo(J(root, "controle-tudo"), tr, Lang::Pt); run_pad_tudo(J(root, "controle-tudo-en"), tr, Lang::En); set_lang(Lang::Pt); }
 #ifdef _WIN32
     if (getenv("PKN_SELFTEST_DIALOGO")) {  // abre de verdade o seletor moderno do Windows por um instante (e o fecha): só quando pedido
       std::string rel;

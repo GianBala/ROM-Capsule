@@ -124,6 +124,7 @@ class View {
   void game_icon(ImDrawList *dl, const std::string &key, ImVec2 a, float sz);
   void draw_footer(float w, float h);
   void draw_modals();
+  void draw_modal();                       // o diálogo que está aberto
   void draw_toast();
   void handle_keys();
   // o controle
@@ -131,7 +132,7 @@ class View {
   unsigned pad_hit = 0, pad_eat = 0;       // o que foi apertado neste quadro; pad_eat: botões que só trouxeram o contorno de volta e não valem até serem soltos
   float pad_dy = 0, pad_mouse = 0;         // quanto rolar neste quadro; quanto o mouse já andou desde que o controle está em uso
   enum class PadGo { None, Home, Main } pad_go = PadGo::None;  // para onde levar o foco: o começo da tela ou o botão principal do jogo escolhido
-  int pad_tries = 0, pad_lost = 0;
+  int pad_tries = 0, pad_lost = 0, dlg_lost = 0;  // há quantos quadros o item com o contorno sumiu: na tela, no diálogo aberto
   bool pad_content = false;                // o primeiro item do painel recebe o foco (o jogo ainda não tem o que fazer no botão principal)
   unsigned pad_side = 0, pad_side_id = 0;  // para cima acabou de ser apertado no Sobre, e de que item
   float pad_x = 0, pad_held = 0;           // a coluna em que o contorno sobe e desce; há quanto tempo a direção está apertada

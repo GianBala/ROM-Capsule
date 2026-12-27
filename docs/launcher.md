@@ -55,6 +55,7 @@ O cartão do meio mostra o ícone da Poké Ball da captura ao lado do nome (com 
 
 - quem não pode ir aparece com o fundo vermelho e o símbolo de bloqueio, e o cartão e o quadro do mouse dizem o motivo;
 - quando o item volta para a mochila e ela está cheia, o Pokémon não vai (o item nunca é apagado); no Gold, Silver e Crystal, antes disso, o item vai para o PC do jogador;
+- quem veio da geração 4 para a 5 continua com o nome em maiúsculas (METAPOD), como no jogo de verdade; ao ir para o 3DS, sem apelido, ele passa a ser Metapod, e o cartão explica isso, porque ele só mostra o nome da espécie;
 - entre as gerações 1 e 2, quem evolui por troca (Kadabra, Machoke, Graveler e Haunter) **chega evoluído**, como na troca de verdade; a Everstone segura a evolução só na chegada à geração 2;
 - das gerações 1 e 2 para a 7, ele ganha natureza e habilidade, o potencial é refeito e a experiência volta ao começo do nível; o cartão mostra antes o que ele vai ganhar;
 - da geração 2 para a 3, ele também ganha natureza e habilidade, mas o nível e a experiência ficam como estão; cada IV é o dobro do DV mais 1, os EVs começam do zero e o lugar de captura aparece como o de uma troca;

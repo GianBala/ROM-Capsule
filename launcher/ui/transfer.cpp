@@ -449,6 +449,15 @@ static bool mesmas_letras(const char *a, const char *b) {  // "EXP.SHARE" e "EXP
   for (anda(a), anda(b); *a && *a == *b; anda(a), anda(b)) a++, b++;
   return *a == *b;
 }
+static bool so_maiusculas(const char *a, const char *b) {  // "METAPOD" e "Metapod": o mesmo nome, e só o primeiro todo em maiúsculas
+  bool difere = false;
+  for (; *a && *b; a++, b++) {
+    if (*a == *b) continue;
+    if (*b < 'a' || *b > 'z' || *a != *b - 'a' + 'A') return false;
+    difere = true;
+  }
+  return difere && *a == *b;
+}
 static std::string tipos(const PknMonInfo &m) { return m.types[0] == m.types[1] ? type_name(m.types[0]) : std::string(type_name(m.types[0])) + "/" + type_name(m.types[1]); }
 
 std::vector<std::string> Transfer::changes(int pos) const {
@@ -460,6 +469,8 @@ std::vector<std::string> Transfer::changes(int pos) const {
   const char *de = app.games[(size_t)side[FROM].gi].short_name.c_str(), *para = app.games[(size_t)side[TO].gi].short_name.c_str();
   // quem ele é
   if (a.species != b.species) v.push_back(fmt(T("Evolui com a troca: chega como %s.", "Evolves when traded: arrives as %s."), species(TO, b)));
+  else if (!a.egg && !a.nicknamed && so_maiusculas(a.name, b.name) && strcmp(a.name, species(FROM, a)))  // veio de um jogo anterior ao de origem: o cartão mostra "Metapod", mas o jogo o chama de METAPOD
+    v.push_back(fmt(T("O nome dele está gravado em maiúsculas (%s), como nos jogos mais antigos, e passa a ser %s.", "Its name is stored in capitals (%s), as in the older games, and becomes %s."), a.name, b.name));
   else if (!a.egg && !a.nicknamed && strcmp(a.name, b.name)) v.push_back(fmt(T("O nome passa de %s para %s.", "Its name goes from %s to %s."), a.name, b.name));
   if (a.form != b.form) v.push_back(gf == gt ? T("A forma passa a ser a deste jogo.", "Its form becomes the one in this game.") : T("Volta à forma normal, porque o item não vai junto.", "Returns to its normal form, because the item doesn't go along."));
   if (!a.egg && a.species == b.species && a.form == b.form && (a.types[0] != b.types[0] || a.types[1] != b.types[1])) v.push_back(fmt(T("Neste jogo o tipo dele é %s, em vez de %s.", "In this game its type is %s instead of %s."), tipos(b).c_str(), tipos(a).c_str()));

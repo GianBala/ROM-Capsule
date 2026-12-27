@@ -1912,6 +1912,15 @@ void run_transfer(const std::string &root, const std::string &synth) {
     ui.click_on("tr:levar");
     CHECK(tr.staged.size() == 3 && tr.items_back().size() == 2 && tr.items_back()[0] == "Item 300", "itens %zu", tr.items_back().size());
     CHECK(diz(tr.changes(3), "O item Item 300 volta para a mochila") && diz(tr.changes(3), "forma normal") && diz(tr.changes(3), "É só de ida") && diz(tr.changes(3), "A amizade recomeça: de 200 para 70"), "%s", tudo(tr.changes(3)).c_str());
+    // quem veio da geração 4 tem o nome da espécie em maiúsculas no save: o aviso explica, porque o cartão só mostra o nome da espécie
+    {
+      std::string grande = tr.cell(0, 2)->m.name;
+      CHECK(diz(tr.changes(2), ("O nome dele está gravado em maiúsculas (" + grande + "), como nos jogos mais antigos, e passa a ser ").c_str()) && !diz(tr.changes(2), "O nome passa de"), "%s", tudo(tr.changes(2)).c_str());
+      CHECK(diz(tr.changes(0), "O nome passa de") && !diz(tr.changes(0), "maiúsculas"), "%s", tudo(tr.changes(0)).c_str());
+      set_lang(Lang::En);
+      CHECK(diz(tr.changes(2), ("Its name is stored in capitals (" + grande + "), as in the older games, and becomes ").c_str()), "%s", tudo(tr.changes(2)).c_str());
+      set_lang(Lang::Pt);
+    }
     ui.click_on("Transferir…");
     CHECK(view.dlg == View::Dlg::Transfer);
     ui.click_on("Cancelar");

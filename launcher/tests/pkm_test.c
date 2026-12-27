@@ -284,6 +284,7 @@ static void save_ds(const char *path, int b2, int nacional) {
     if (SP[i] == 646) u[0x40] = 4 | 1 << 3; /* Kyurem fundido */
     if (SP[i] == 133) p32(u + 0x38, 0x5FFFFFFF); /* ovo */
     if (SP[i] == 500) p32(u + 0x38, 0x9FFFFFFF); /* com apelido */
+    if (SP[i] == 25) { char s[16]; nome_de(25, 2, s); int k = 0; for (; s[k]; k++) p16(u + 0x48 + 2 * k, (unsigned)(s[k] >= 'a' && s[k] <= 'z' ? s[k] - 32 : s[k])); p16(u + 0x48 + 2 * k, 0xFFFF); } /* veio da geração 4: o nome da espécie todo em maiúsculas */
     if (SP[i] == 29) { uint32_t x = 11111 ^ 22222; p32(u, (x ^ 0x1234 ^ 9u) << 16 | 0x1234); if (((g16(u) | (uint32_t)g16(u + 2) << 16) >> 13 & 31) % 24) p32(u, (x ^ 0x0011 ^ 9u) << 16 | 0x0011); } /* valor de brilho 9 */
     selo5(u, b.d + 0x400 + 0x1000 * (i / 10) + 136 * (i % 10));
   }

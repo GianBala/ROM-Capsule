@@ -758,7 +758,7 @@ static void test_pace(void) {
   CHECK(qb > 0 && qb <= 100 * 4, "tom mantido a 8x: fora da faixa do esticamento, usa o tom alterado (já entrega som no primeiro quadro)");
   /* motor mais lento que o pedido (2x de 4x): o som sai na velocidade alcançada, senão a fila seca (chiado e falhas). Com a fila no alvo (8 quadros de som) o som sai 3% mais
    * devagar que o jogo; com ela menor, até 13%, para se recompor */
-  static int16_t silencio[2 * 800 * 8];
+  static int16_t silencio[2 * 800 * 10]; /* até 5/4 da fila cheia, que tem 8 quadros */
   Uint32 cheia, meia;
   SDL_ClearQueuedAudio(dev);
   pace_init(&a, dev, 0.0167, 44100, 144.0);

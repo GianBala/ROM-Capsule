@@ -18,7 +18,7 @@ static void half_tests(void) {
   puts("== quadro extra: a câmera e os sprites no meio do passo");
   gb_write(&g, 0xFF40, 0);
   memset(g.vram, 0, sizeof g.vram); memset(g.oam, 0, sizeof g.oam);
-  for (int i = 0; i < 16; i++) { g.vram[16 + i] = 0xFF; g.vram[32 + i] = 0xFF; }  /* os tiles 1 e 2, cheios */
+  for (int i = 0; i < 16; i++) for (int k = 1; k < 28; k++) g.vram[k * 16 + i] = 0xFF; /* os tiles 1 a 27, cheios */
   g.vram[0x1800 + 2 * 32 + 10] = 1;                                         /* o fundo tem um só, em (80, 16) */
   gb_write(&g, 0xFF47, 0xE4); gb_write(&g, 0xFF48, 0xE4); gb_write(&g, 0xFF42, 0);
 #ifdef HALF_COLORS
@@ -96,5 +96,27 @@ static void half_tests(void) {
   gb_write(&g, 0xFF43, 9); for (int i = 0; i < 40 * 114; i++) gb_tick(&g, 1);
   gb_write(&g, 0xFF40, 0); gb_write(&g, 0xFF40, 0x93); g.frame_ready = false; while (!g.frame_ready) gb_tick(&g, 1);
   CHECK(!ht_half.moved || ht_x(ht_img(), 18) == ht_x(g.fb, 18) + 1, "a tela desligada no meio de um quadro não mistura os dois");
+  /* a varredura de 27/12/2026: o que saía deformado fora da caminhada */
+  gb_write(&g, 0xFF40, 0); gb_write(&g, 0xFF40, 0x93); memset(g.oam, 0, sizeof g.oam);
+  static const int ico_was[6] = {8, 8, 8, 8, 16, 8}, ico_now[6] = {8, 8, 8, 8, 8, 16}; /* seis ícones de 16x16, um embaixo do outro: o menu de Pokémon da geração 2, com o cursor saindo do quinto para o sexto */
+  for (int k = 0; k < 6; k++) for (int r = 0; r < 2; r++) ht_body(k * 4 + r * 2, ico_was[k], 40 + k * 16 + r * 8, 2 + k * 4 + r * 2, false); /* cada parte com o seu desenho */
+  for (int i = 0; i < 4; i++) ht_run(5);
+  for (int k = 0; k < 6; k++) for (int r = 0; r < 2; r++) ht_body(k * 4 + r * 2, ico_now[k], 40 + k * 16 + r * 8, 2 + k * 4 + r * 2, false);
+  ht_run(5);
+  each = true;
+  for (int y = 40; y < 136; y++) each &= ht_x(ht_img(), y) == (y < 104 ? 8 : 12) && ht_wide(ht_img(), y) == 16;
+  CHECK(ht_half.moved && each, "dois ícones que andam 8 numa coluna de ícones encostados vão inteiros, e os outros ficam");
+  memset(g.oam, 0, sizeof g.oam); ht_sprite(0, 60, 80, 1);
+  for (int i = 0; i < 4; i++) ht_run(5);
+  ht_sprite(0, 64, 72, 1); ht_sprite(1, 60, 80, 1); ht_run(5);
+  CHECK(ht_x(ht_img(), 72) == 64 && ht_x(ht_img(), 79) == 64 && ht_x(ht_img(), 86) == 60, "um sprite que surge ao lado de um igual não sai de dentro dele");
+  memset(g.oam, 0, sizeof g.oam); ht_body(0, 60, 80, 1, false); ht_sprite(2, 76, 80, 1);
+  for (int i = 0; i < 4; i++) ht_run(5);
+  ht_sprite(0, 62, 80, 2); ht_sprite(1, 70, 80, 2); ht_sprite(2, 78, 80, 2); ht_sprite(3, 54, 80, 2); ht_run(5);
+  CHECK(ht_wide(ht_img(), 82) == 32, "um corpo que muda de pose e ganha partes não sai com um buraco");
+  ht_run(5); ht_run(5); ht_run(7);
+  bool was_moved = ht_half.moved;
+  gb_write(&g, 0xFF40, 0);
+  CHECK(was_moved && !ht_half.moved, "a tela apagada não fica com a última imagem do meio do caminho");
   g.half = NULL;
 }

@@ -61,6 +61,7 @@ void ppu_lcdc_write(GB *g, uint8_t old, uint8_t v) {
     g->ppu_ly = 0;
     g->io[LY] = 0;
     g->win_line = 0;
+    if (g->half) half_reset(g->half); /* a janela mostra a tela apagada, e não a última do meio do caminho */
     for (int i = 0; i < SCREEN_W * SCREEN_H; i++) g->fb[i] = g->cgb ? 0xFFFFFFFFu : SHADE[0];
   }
 }

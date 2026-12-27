@@ -44,20 +44,25 @@ static inline uint8_t half_mid(uint8_t now, uint8_t was, uint8_t before) {
 
 static inline bool half_near(const uint8_t *a, const uint8_t *b) { return abs(a[0] - b[0]) <= HALF_JUMP && abs(a[1] - b[1]) <= HALF_JUMP; }
 
+/* o sprite do lugar i da OAM (de 4 em 4 bytes) não saiu de onde estava */
+static inline bool half_still(const uint8_t *now, const uint8_t *was, int i) { return now[i] == was[i] && now[i + 1] == was[i + 1]; }
+
 static inline int half_max(int a, int b) { return a > b ? a : b; }
 
 /* O sprite do quadro anterior que é o sprite i deste (-1 = nenhum). O lugar na OAM sozinho não serve: para trocar a perna de quem anda, os jogos espelham o personagem, e a metade da esquerda passa
  * para a direita. Os 8 pixels entre as duas não são um passo: no meio dele uma ficaria em cima da outra. Vale o passo que explica mais partes do corpo (até quatro sprites encostados, em lugares seguidos da OAM: dois personagens podem
- * estar um em cima do outro); no empate, o que tem o mesmo desenho, depois o mais curto, depois o do mesmo lugar. */
+ * estar um em cima do outro); no empate, o que tem o mesmo desenho, depois o mais curto, depois o do mesmo lugar. Antes da votação, o que não precisa dela: quem não saiu do lugar está parado (e não opina no passo do vizinho), e quem está no mesmo lugar da OAM com o mesmo
+ * desenho é o mesmo. Numa coluna de ícones encostados (o menu de Pokémon da geração 2) andar 8 pixels leva cada parte até onde havia outra, a coluna inteira parecia descer, e o ícone que o cursor escolhe saía espremido. */
 static inline int half_find(const uint8_t *now, const uint8_t *was, int i) {
   const uint8_t *s = now + i;
   int best = -1, top = 0;
+  if (half_still(now, was, i) || (half_near(s, was + i) && s[2] == was[i + 2] && s[3] == was[i + 3])) return i;
   for (int k = 0; k < 160; k += 4) {
     const uint8_t *o = was + k;
     if (!half_near(s, o)) continue;
     int dy = s[0] - o[0], dx = s[1] - o[1], parts = 0;
     for (int a = half_max(i - 12, 0); a < 160 && a <= i + 12; a += 4) {
-      if (!half_near(now + a, s)) continue;
+      if (!half_near(now + a, s) || half_still(now, was, a)) continue;
       for (int b = half_max(k - 12, 0); b < 160 && b <= k + 12; b += 4) if (now[a] - was[b] == dy && now[a + 1] - was[b + 1] == dx) { parts++; break; }
     }
     bool same = s[2] == o[2] && s[3] == o[3];
@@ -68,13 +73,24 @@ static inline int half_find(const uint8_t *now, const uint8_t *was, int i) {
   return best;
 }
 
-/* Os sprites no meio do passo */
+/* os sprites a e b, encostados, são pedaços do mesmo desenho */
+static inline bool half_joined(const uint8_t *a, const uint8_t *b) { return abs(a[0] - b[0]) + abs(a[1] - b[1]) == 8 && (a[0] == b[0] || a[1] == b[1]); }
+
+/* Os sprites no meio do passo. Se dois dizem ter vindo do mesmo, o corpo mudou de pose e não dá para saber o passo de cada parte: ele fica inteiro como o jogo o desenhou, em vez de sair partido. */
 static inline void half_oam(const Half *h, uint8_t out[160]) {
   const uint8_t *now = h->f[h->cur].oam, *was = h->f[(h->cur + 2) % 3].oam, *before = h->f[(h->cur + 1) % 3].oam;
+  int from[40], todo[40], n = 0;
   memcpy(out, now, 160);
+  for (int i = 0; i < 40; i++) from[i] = half_find(now, was, i * 4);
+  bool torn[40] = {false};
+  for (int i = 0; i < 40; i++) for (int j = 0; j < 40 && !torn[i]; j++) if (j != i && from[i] >= 0 && from[j] == from[i] && !half_still(now, was, i * 4)) { torn[i] = true; todo[n++] = i; }
+  while (n > 0) {
+    int i = todo[--n];
+    for (int j = 0; j < 40; j++) if (!torn[j] && half_joined(now + i * 4, now + j * 4)) { torn[j] = true; todo[n++] = j; }
+  }
   for (int i = 0; i < 160; i += 4) {
-    int j = half_find(now, was, i);
-    if (j < 0) continue;
+    int j = from[i / 4];
+    if (j < 0 || torn[i / 4]) continue;
     if (was[j] != before[j] || was[j + 1] != before[j + 1]) continue; /* os dois eixos são do mesmo passo */
     out[i] = half_mid(now[i], was[j], was[j]);
     out[i + 1] = half_mid(now[i + 1], was[j + 1], was[j + 1]);

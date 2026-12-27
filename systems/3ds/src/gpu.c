@@ -47,6 +47,19 @@ static uint32_t tiled_index(uint32_t x, uint32_t y, uint32_t w) { return (y >> 3
 /* o endereço no host; a VRAM e a memória linear, onde ficam as imagens, são contíguas */
 static const uint8_t *host_of(N3DS *n, uint32_t va) { const uint8_t *p = n->hpg[va >> 12]; return p ? p + (va & 0xFFF) : NULL; }
 
+/* o mesmo, para uma faixa inteira: NULL se ela não for contínua no host */
+static const uint8_t *host_run(N3DS *n, uint32_t va, uint32_t len) {
+  const uint8_t *p = host_of(n, va);
+  for (uint32_t pg = (va >> 12) + 1; p && pg <= (va + len - 1) >> 12; pg++) if (n->hpg[pg] != n->hpg[va >> 12] + ((size_t)(pg - (va >> 12)) << 12)) return NULL;
+  return p;
+}
+/* a cópia de uma imagem é a mesma imagem: o espelho leva junto a de alta resolução */
+static void mirror_copy(N3DS *n, uint32_t in, uint32_t out, uint32_t len) {
+  if (!n->hr || in + len < in || out + len < out) return;
+  const uint8_t *a = host_run(n, in, len), *b = host_run(n, out, len);
+  if (a && b) n->hr->copy(a, b, len);
+}
+
 void gpu_memory_fill(N3DS *n, const uint32_t *w) {
   for (int k = 0; k < 2; k++) {
     uint32_t start = w[1 + 3 * k], value = w[2 + 3 * k], end = w[3 + 3 * k], ctl = (w[7] >> (16 * k)) & 0xFFFF;
@@ -158,7 +171,7 @@ void gpu_dma(N3DS *n, const uint32_t *w) {
   if (!size || size > (32u << 20)) return;
   uint8_t *buf = malloc(size);
   if (!buf) return;
-  if (sys_read(n, src, buf, size)) sys_write(n, dst, buf, size);
+  if (sys_read(n, src, buf, size) && sys_write(n, dst, buf, size)) mirror_copy(n, src, dst, size);
   free(buf);
 }
 
@@ -172,17 +185,19 @@ void gpu_texture_copy(N3DS *n, const uint32_t *w) {
   if (!line) return;
   /* o que se copia é um fluxo de `size` bytes: lê-se `iw` bytes e pula-se `ig`, grava-se `ow` bytes e pula-se `og`; as linhas de entrada e de saída não precisam ter o mesmo tamanho */
   uint32_t done = 0, ip = in, op = out, rin = iw, rout = ow;
+  bool whole = !ig && !og; /* a saída é igual à entrada */
   while (done < size) {
     uint32_t k = size - done;
     if (k > rin) k = rin;
     if (k > rout) k = rout;
-    sys_read(n, ip, line, k);
-    sys_write(n, op, line, k);
+    if (!sys_read(n, ip, line, k)) whole = false;
+    if (!sys_write(n, op, line, k)) whole = false;
     done += k; ip += k; op += k; rin -= k; rout -= k;
     if (!rin) { rin = iw; ip += ig; }
     if (!rout) { rout = ow; op += og; }
   }
   free(line);
+  if (whole) mirror_copy(n, in, out, size);
 }
 
 /* tela 0 = superior (400x240), 1 = inferior (320x240) -> RGBA (R no byte baixo); devolve false se o jogo ainda não mandou exibir nada */

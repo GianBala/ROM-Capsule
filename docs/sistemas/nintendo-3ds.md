@@ -272,7 +272,7 @@ analógico esquerdo como círculo analógico (as teclas I/K/J/L inclinam o círc
 
 **Alta resolução (`hires_gl.c`, 23/12/2026).** O 3DS desenha 400x240; ampliada, a imagem mostra degraus que nenhum filtro tira, porque o detalhe não está nela. Os emuladores resolvem desenhando a cena
 numa resolução maior na placa de vídeo, e aqui é igual, com código próprio. **O motor continua o mesmo:** a GPU em software desenha na memória do jogo como sempre, e é essa imagem que o jogo lê e que os testes comparam.
-A alta resolução é um espelho só para a janela: o motor avisa (`HrOps`, em `n3ds.h`) cada fila de triângulos, preenchimento e transferência, e o espelho repete tudo em OpenGL 3.3, numa janela escondida, com
+A alta resolução é um espelho só para a janela: o motor avisa (`HrOps`, em `n3ds.h`) cada fila de triângulos, preenchimento, transferência e cópia, e o espelho repete tudo em OpenGL 3.3, numa janela escondida, com
 os alvos N vezes maiores.
 
 - **Confere com a memória:** cada imagem em alta guarda o resumo (hash) da memória que representa. Se o jogo escreveu ali por outro caminho, o par é refeito a partir da memória, em 1x, em vez de mostrar algo velho.
@@ -288,6 +288,10 @@ os alvos N vezes maiores.
   à espera da placa. A espera da janela também respeita a hora do quadro (`pace_left`): se a imagem nova não chega a tempo, a anterior fica mais um quadro, e o jogo e o som seguem.
 - **Armadilhas da thread de compilação** (medidas num driver da NVIDIA): `glFinish` nela segura o driver até a placa acabar o trabalho do jogo, e o jogo para junto (por isso a marca `glFenceSync`); compilar durante
   o envio das texturas também (os pedidos só saem no fim do desenho); e a `KHR_parallel_shader_compile`, no contexto do jogo, é pior: qualquer escrita de vértices espera a compilação, até 500 ms.
+- **As cópias de memória também são espelhadas** (27/12/2026, relato do usuário no Alpha Sapphire): ao passar por uma porta, entrar numa batalha ou abrir o menu, o X, o Y, o Omega Ruby e o Alpha Sapphire guardam a cena pronta
+  (`TextureCopy`, 512 KiB, da VRAM para a memória linear) e a devolvem a cada quadro (`RequestDma`) para escurecê-la. O espelho não ouvia essas cópias: via a memória mudar e recarregava a cena na resolução do aparelho, sem
+  as bordas suavizadas, por 20 a 34 quadros. Agora `HrOps.copy` leva junto a imagem em alta (`copy`, em `hires_gl.c`). Só as cópias sem intervalo e contínuas no host são avisadas, que são as que os jogos fazem. Com o quadro
+  extra, a cena guardada é a mesma nos dois conjuntos: ela está parada, e a do meio do caminho tremeria. Sun, Moon, Ultra Sun e Ultra Moon não usam essas cópias.
 - **Se a máquina não dá conta,** a resolução automática desce: o limitador (`common/src/reslimit.h`, o mesmo do DS) olha a espera pela imagem **e** o que sobra do quadro. Um excesso grande vai direto para a
   resolução que cabe, em cerca de 20 quadros (4, se o quadro já passa do tempo); um pequeno desce um degrau depois de 50. Depois de dez segundos com folga ele tenta subir um degrau, e espera o dobro se não der certo. No turbo ele não age.
 - **Uma cena nova não para o jogo.** O primeiro uso do programa geral pode prender a placa por até 200 ms. Enquanto há programas por compilar a janela repete a imagem por até 20 quadros, e o jogo e o som seguem; fora

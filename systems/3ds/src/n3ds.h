@@ -190,6 +190,7 @@ typedef struct {
   void (*list_end)(void);
   void (*fill)(const uint8_t *p, uint32_t len, uint32_t value, int width); /* depois do preenchimento; width: bytes por elemento */
   void (*transfer)(const HrXfer *x);     /* depois da transferência */
+  void (*copy)(const uint8_t *in, const uint8_t *out, uint32_t len); /* depois de uma cópia de memória sem pulos (RequestDma, TextureCopy) */
 } HrOps;
 
 struct N3DS {

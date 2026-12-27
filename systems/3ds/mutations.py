@@ -1099,4 +1099,16 @@ M = [
  ('extra-tela-trocada', 'src/gpu.c', 'pica_mid_screen(n, x.oh == 320);', 'pica_mid_screen(n, x.oh != 320);'),
  ('extra-corte-nao-avisado', 'src/gpu.c', '    x.cut = pica_mid_cut(n);\n', ''),
  ('extra-imagem-espera-a-fatia', 'src/kernel.c', 'if (n->between) n->between();', ';'),
+ # ---- a cópia de imagem que o espelho da alta resolução acompanha
+ ('hires-copia-do-dma', 'src/gpu.c', 'sys_write(n, dst, buf, size)) mirror_copy(n, src, dst, size);', 'sys_write(n, dst, buf, size)) {}'),
+ ('hires-copia-do-texturecopy', 'src/gpu.c', '  if (whole) mirror_copy(n, in, out, size);\n', ''),
+ ('hires-copia-com-intervalo-na-entrada', 'src/gpu.c', 'whole = !ig && !og;', 'whole = !og;'),
+ ('hires-copia-com-intervalo-na-saida', 'src/gpu.c', 'whole = !ig && !og;', 'whole = !ig;'),
+ ('hires-copia-que-falhou', 'src/gpu.c', 'if (sys_read(n, src, buf, size) && sys_write(n, dst, buf, size)) mirror_copy', 'if (sys_read(n, src, buf, size) | sys_write(n, dst, buf, size)) mirror_copy'),
+ ('hires-copia-leitura-que-falhou', 'src/gpu.c', 'if (!sys_read(n, ip, line, k)) whole = false;', 'sys_read(n, ip, line, k);'),
+ ('hires-copia-escrita-que-falhou', 'src/gpu.c', 'if (!sys_write(n, op, line, k)) whole = false;', 'sys_write(n, op, line, k);'),
+ ('hires-copia-trocada', 'src/gpu.c', 'n->hr->copy(a, b, len);', 'n->hr->copy(b, a, len);'),
+ ('hires-copia-desligada', 'src/gpu.c', 'if (!n->hr || in + len < in', 'if (in + len < in'),
+ ('hires-copia-faixa-partida', 'src/gpu.c', '  for (uint32_t pg = (va >> 12) + 1; p && pg <=', '  for (uint32_t pg = (va >> 12) + 1; 0 && pg <='),
+ ('hires-copia-pagina-a-mais', 'src/gpu.c', 'pg <= (va + len - 1) >> 12; pg++', 'pg <= (va + len) >> 12; pg++'),
 ]

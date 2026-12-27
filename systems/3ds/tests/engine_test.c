@@ -389,6 +389,8 @@ static void hrec_lb(void) { g_hrec.lb++; if (g_hrec.lb != g_hrec.le + 1) g_hrec.
 static void hrec_le(void) { g_hrec.le++; if (g_hrec.lb != g_hrec.le) g_hrec.ruim++; }
 static void hrec_fi(const uint8_t *p, uint32_t len, uint32_t v, int w) { g_hrec.fi++; g_hrec.p = p; g_hrec.len = len; g_hrec.val = v; g_hrec.larg = (uint32_t)w; memcpy(g_hrec.antes, p, 4); }
 static void hrec_tr(const HrXfer *x) { g_hrec.tr++; g_hrec.x = *x; }
+static struct { int n; const uint8_t *in, *out; uint32_t len; bool feita; } g_hcopy;
+static void hrec_co(const uint8_t *in, const uint8_t *out, uint32_t len) { g_hcopy.n++; g_hcopy.in = in; g_hcopy.out = out; g_hcopy.len = len; g_hcopy.feita = !memcmp(in, out, len); }
 static void hrec_fl(const RQueue *q) {
   g_hrec.fl++; g_hrec.tri += q->ntri; g_hrec.extra = q->extra; g_hrec.nmid = q->nmid; if (q->nmid) { g_hrec.mx = q->mid[0].t[0].fx[0]; g_hrec.my = q->mid[0].t[0].fy[0]; }
   if (g_hrec.lb != g_hrec.le + 1 || !q->nst || !q->ntri) { g_hrec.ruim++; return; }
@@ -401,7 +403,7 @@ static void hrec_fl(const RQueue *q) {
     for (int k = 0; k < 3; k++) if (!(fabsf(t->fx[k] - (float)t->x[k] / 16.0f) <= 0.07f && fabsf(t->fy[k] - (float)t->y[k] / 16.0f) <= 0.07f)) g_hrec.ruim++;
   }
 }
-static const HrOps HREC = {hrec_lb, hrec_fl, hrec_le, hrec_fi, hrec_tr};
+static const HrOps HREC = {hrec_lb, hrec_fl, hrec_le, hrec_fi, hrec_tr, hrec_co};
 
 static void px_base(PxCfg *c, const int s[4], const int d[4]);
 static void px_run(N3DS *n, const PxCfg *c, uint8_t px[4]) { px_run_ex(n, c, px, NULL, NULL); }
@@ -2824,6 +2826,39 @@ static void test_services(void) {
     gpu_texture_copy(n, tc);
     sys_read(n, G + 0x7000, t, 32);
     CHECK(t[0] == 1 && t[15] == 16 && t[16] == 33 && t[31] == 48, "gpu: TextureCopy respeita a largura de linha e o intervalo da entrada");
+
+    { /* as cópias de imagem que o espelho da alta resolução precisa acompanhar: a cena que o jogo guarda (TextureCopy) e devolve a cada quadro (RequestDma) */
+      n->hr = &HREC;
+      for (int i = 0; i < 0x1800; i++) gbuf[0x6000 + i] = (uint8_t)(i * 7 + (i >> 8));
+      memset(&g_hcopy, 0, sizeof g_hcopy); memset(gbuf + 0x9000, 0, 0x1800);
+      uint32_t save[8] = {4, G + 0x6000, G + 0x9000, 0x1808, 0x100, 0x100, 0, 0};
+      gpu_texture_copy(n, save);
+      CHECK(g_hcopy.n == 1 && g_hcopy.in == gbuf + 0x6000 && g_hcopy.out == gbuf + 0x9000 && g_hcopy.len == 0x1800 && g_hcopy.feita, "alta resolução: o TextureCopy sem intervalo avisa a cópia, depois dela e com o tamanho que copiou (%d, %u)", g_hcopy.n, g_hcopy.len);
+      memset(&g_hcopy, 0, sizeof g_hcopy); memset(gbuf + 0x6000, 0, 0x1800);
+      uint32_t back[8] = {0, G + 0x9000, G + 0x6000, 0x1800, 0, 0, 0, 0};
+      gpu_dma(n, back);
+      CHECK(g_hcopy.n == 1 && g_hcopy.in == gbuf + 0x9000 && g_hcopy.out == gbuf + 0x6000 && g_hcopy.len == 0x1800 && g_hcopy.feita, "alta resolução: o RequestDma avisa a cópia, depois dela (%d, %u)", g_hcopy.n, g_hcopy.len);
+      memset(&g_hcopy, 0, sizeof g_hcopy);
+      save[4] = (1u << 16) | 1; gpu_texture_copy(n, save);
+      save[4] = 0x100; save[5] = (1u << 16) | 1; gpu_texture_copy(n, save);
+      CHECK(!g_hcopy.n, "alta resolução: com intervalo na entrada ou na saída a cópia não é a mesma imagem, e não há aviso (%d)", g_hcopy.n);
+      back[1] = 0x00000010; gpu_dma(n, back);
+      CHECK(!g_hcopy.n, "alta resolução: uma cópia que falhou não avisa (%d)", g_hcopy.n);
+      const uint32_t shut[2] = {(G + 0x9000) >> 12, (G + 0x6000) >> 12}; /* a página existe, mas sem acesso: uma vez a origem de uma cópia, outra o destino */
+      back[1] = G + 0x9000; save[4] = save[5] = 0x100;
+      for (int k = 0; k < 2; k++) { uint8_t *had = n->rpg[shut[k]]; n->rpg[shut[k]] = NULL; gpu_dma(n, back); gpu_texture_copy(n, save); n->rpg[shut[k]] = had; }
+      CHECK(!g_hcopy.n, "alta resolução: a cópia recusada na leitura ou na escrita também não avisa (%d)", g_hcopy.n);
+      back[1] = G + 0x9000; /* a memória que não é contínua no host não é uma imagem que o espelho conheça */
+      uint8_t *page = n->hpg[(G + 0xA000) >> 12];
+      n->hpg[(G + 0xA000) >> 12] = page + 0x1000; gpu_dma(n, back);
+      n->hpg[(G + 0xA000) >> 12] = NULL; gpu_dma(n, back);
+      n->hpg[(G + 0xA000) >> 12] = page;
+      CHECK(!g_hcopy.n, "alta resolução: uma faixa que não é contínua no host não é avisada (%d)", g_hcopy.n);
+      back[3] = 0x1000; n->hpg[(G + 0xA000) >> 12] = NULL; gpu_dma(n, back); n->hpg[(G + 0xA000) >> 12] = page;
+      CHECK(g_hcopy.n == 1, "alta resolução: a página seguinte à faixa não conta (%d)", g_hcopy.n);
+      n->hr = NULL; back[3] = 0x1800; gpu_dma(n, back); gpu_texture_copy(n, tc);
+      CHECK(g_hcopy.n == 1, "alta resolução desligada: nada é avisado");
+    }
 
     /* DisplayTransfer contra o modelo: os 5 formatos de entrada e de saída, as 3 escalas (1:1, 2:1 na horizontal e 2:1 nas duas), com e sem inversão, entrada e saída em linhas e em blocos (600 casos de dados
      * aleatórios de semente fixa); o resultado tem de bater byte a byte, inclusive o que fica depois do fim da saída */

@@ -1036,6 +1036,28 @@ static void transfer(const HrXfer *x) {
   if (x->oh == 400) H.age++;
 }
 
+/* O jogo guarda a cena pronta e a devolve a cada quadro para escurecê-la ou abrir um menu por cima (X, Y, Omega Ruby e Alpha Sapphire). Sem levar a imagem junto, a cena voltaria da memória na resolução do aparelho.
+ * A cena guardada está parada: o quadro extra usa a mesma imagem, e não a do meio do caminho, que tremeria. */
+static void copy(const uint8_t *in, const uint8_t *out, uint32_t len) {
+  if (in < out + len && out < in + len) return;
+  H.gen++; H.memos = 0; H.surf = H.sets[0];
+  for (int i = 0; i < MAX_SURF; i++) {
+    Surf *s = &H.sets[0][i];
+    if (!s->p || s->p < in || s->p + s->bytes > in + len || !surf_ok(s) || !s->rich) continue;
+    enter();
+    s->used = H.gen;
+    for (int k = H.live; k >= 0; k--) {
+      H.surf = H.sets[k];
+      Surf *o = surf_get(out + (s->p - in), s->w, s->h, s->fmt, s->linear);
+      const int box[4] = {0, 0, (int)s->w * H.S, (int)s->h * H.S};
+      blit(s->tex, o->tex, is_depth(s), box, box, GL_NEAREST);
+      clobber(o);
+      surf_seal(o);
+      o->rich = true; o->alias_ok = false; o->st_bits = s->st_bits; o->made = s->made; o->cut = s->cut;
+    }
+  }
+}
+
 /* ------------------------------------------------------------------ a tela */
 /* a imagem que o jogo manda uma tela mostrar, e a linha em que ela começa; NULL se ela não veio da GPU */
 static Surf *screen_surf(N3DS *n, int screen, uint32_t *at) {
@@ -1126,7 +1148,7 @@ int hires_screen(N3DS *n, int screen, int w, int h, uint32_t *out, bool must) {
 }
 
 /* ------------------------------------------------------------------ ligar e desligar */
-static const HrOps OPS = {list_begin, flush, list_end, fill, transfer};
+static const HrOps OPS = {list_begin, flush, list_end, fill, transfer, copy};
 
 void hires_config(int res, bool aa, double ratio) {
   if (!H.on) return;

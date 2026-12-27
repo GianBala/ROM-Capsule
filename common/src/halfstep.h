@@ -31,7 +31,7 @@ typedef struct Half {
 static inline void half_reset(Half *h) { for (int i = 0; i < 3; i++) h->f[i].lines = 0; h->moved = false; h->run = h->dist = h->still = h->beat = 0; }
 
 /* Na geração 1 a câmera anda um quadrado do mapa (16 pixels) em 16 quadros e para um, sempre: com 1 pixel por quadro, a parada é uma freada, três vezes e meia por segundo. As 16 imagens podem ocupar o tempo dos 17
- * quadros: cada uma sai um pouco depois da hora dela (half_late, em quadros), e a do quadro parado, que repete a anterior, não sai (half_skip). Vale depois da primeira parada vista, e até a câmera passar dela sem parar. */
+ * quadros: cada uma sai um pouco depois da hora dela (half_late, em quadros), e a do quadro parado não sai (half_skip): a câmera dela é a da anterior, e o resto que mude nela (a perna de quem anda) aparece no quadro seguinte. Vale depois da primeira parada vista, e até a câmera passar dela sem parar. */
 enum { HALF_TILE = 16 };
 static inline void half_walk(Half *h, uint8_t y, uint8_t x) {
   int d = abs((int8_t)(uint8_t)(y - h->at[0])) + abs((int8_t)(uint8_t)(x - h->at[1]));

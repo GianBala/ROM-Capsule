@@ -30,7 +30,7 @@ static inline void m_set_extra(Machine *g, bool on) {
 }
 static inline const uint32_t *m_extra(const Machine *g) { return g->half && g->half->moved ? g->half->img : NULL; }
 static inline double m_extra_late(const Machine *g) { return g->half ? half_late(g->half) : 0; } /* quanto, em quadros, ela sai depois da hora */
-static inline bool m_extra_skip(const Machine *g) { return g->half && half_skip(g->half); }     /* ela repete a anterior, e não precisa sair */
+static inline bool m_extra_skip(const Machine *g) { return g->half && half_skip(g->half); }     /* a câmera dela é a da anterior, e ela não sai */
 static inline uint64_t m_ticks(const Machine *g) { return g->dots; } /* tempo do aparelho, para a conexão entre janelas */
 static inline void m_set_buttons(Machine *g, Buttons want) {
   for (int b = 0; b < 8; b++) {

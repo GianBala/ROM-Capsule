@@ -70,7 +70,7 @@ O código é um só para o Game Boy e o Color, `common/src/halfstep.h`.
 - **Só vale se o quadro se refaz igual.** Antes, o mesmo código redesenha o quadro como ele é; se o resultado não for idêntico à imagem do aparelho (a VRAM mudou no meio da tela), a janela mostra a do aparelho.
 - **O preço é meio passo de atraso** na câmera. A imagem do aparelho, a memória e o `--shot` não mudam.
 - **A freada da geração 1** (`half_walk`, `half_late`, `half_skip`). Red, Blue e Yellow andam 16 pixels em 16 quadros e param um: é do jogo, e sem o quadro extra não se nota. A 1 pixel por quadro virava uma freada, 3,5 vezes
-  por segundo. As 16 imagens passam a ocupar o tempo dos 17 quadros, e a que repetiria a anterior não sai. Medido no Red em 27/12/2026: o maior intervalo entre dois pixels caiu de 33,6 para 18,4 ms (percentil 99). A imagem
+  por segundo. As 16 imagens passam a ocupar o tempo dos 17 quadros, e a do quadro parado não sai (a troca de perna que houver nela aparece no quadro seguinte). Medido no Red em 27/12/2026: o maior intervalo entre dois pixels caiu de 33,6 para 18,4 ms (percentil 99). A imagem
   atrasa até um quadro a mais no fim de cada quadrado do mapa. Num monitor fixo de 60 Hz a parada continua: são 16 imagens para 17 atualizações.
 - Para testar sem janela: `--headless --extra`.
 

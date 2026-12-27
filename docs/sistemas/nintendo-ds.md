@@ -111,6 +111,20 @@ automática com as bordas suavizadas.
 
 Para medir e conferir: `--hires N[s]` com `--headless` (grava `ARQUIVO.hr.ppm`), `PN_THREADS=N` (1 = tudo na thread do motor) e `PN_SIMD=0` (a versão sem AVX2).
 
+## Quadro extra (26/12/2026)
+
+Andando, os jogos do DS desenham uma cena 3D a cada dois quadros e repetem cada uma: 30 imagens por segundo. Com "Quadro extra" ligado (menu Vídeo, desligado por padrão), a repetição dá lugar a uma
+cena no meio do caminho, só na imagem em alta resolução da janela. O motor, a captura e o `--shot` não mudam.
+
+- **Polígonos, e não pixels.** O `gpu3d.c` guarda os polígonos antes do recorte, com a posição no modelo, que é a mesma de uma cena para a outra. Os que usam a mesma matriz formam um grupo; cada grupo é
+  casado com o dele na cena anterior (`mid_match`) e os vértices andam em linha reta de uma à outra. O que acabou de aparecer anda com a câmera. Se quase nada casa, a tela mudou de lugar e a cena nova aparece logo.
+- **O preço é um quadro de atraso** (cerca de 17 ms) mais uns 3 ms do ritmo, abaixo. Um jogo que já manda uma cena por quadro fica como está.
+- **Quando o jogo atrasa** (o HeartGold para de 2 a 3 quadros a cada pedaço do mapa que carrega), a imagem segue adiante na velocidade que a câmera vinha, 30% mais devagar, até o jogo ficar de novo
+  uma cena à frente. Só com a câmera em velocidade constante, e uma cena adiante no máximo (`mid_vblank`).
+- **Ritmo.** Um quadro com cena nova demora mais que o outro, e com G-Sync essa diferença aparecia: 14 e 20 ms alternados. `pace_present_even` apresenta todos à mesma distância da hora em que começaram.
+- Fica de fora no turbo e na câmera lenta. As camadas 2D (caixas de texto, menus) continuam no ritmo do jogo.
+- Para testar sem janela: `--headless --hires 1 --extra`.
+
 ## Desempenho (24/12/2026)
 
 O tempo do motor caiu de 16 a 20% nos jogos de Pokémon (8% no Mario 64), com a imagem, o som, a memória e os registradores iguais quadro a quadro aos de antes, em 8 jogos, com e sem a temporização do barramento:

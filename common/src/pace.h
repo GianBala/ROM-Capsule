@@ -22,6 +22,8 @@ typedef struct {
   Uint64 looked;          /* quando o monitor foi consultado (pace_follow) */
   bool leads;             /* com a imagem sincronizada (view_vsync), cada uma entregue começa uma atualização (G-Sync, FreeSync), ou espera a seguinte se o monitor tem ritmo fixo: não há em que atualização cair, só a distância da anterior.
                            * Com mais quadros do que o monitor mostra, vale o ritmo máximo dele: contando da última imagem, um jogo a 239 quadros por segundo mostraria 120 em 144 Hz */
+  double lead;            /* pace_present_even: da hora em que o quadro começa até a em que ele é apresentado */
+  Uint64 due;             /* a hora em que o quadro que está rodando devia começar (0 = sem hora marcada) */
   Uint64 held;            /* o que este quadro já esperou pelo monitor: não é trabalho do motor */
   double prev_spd;
   bool audible;           /* há som tocando (false no turbo mudo e em "máx") */
@@ -76,6 +78,9 @@ bool pace_draw_next(Pace *p, double spd, bool *depois);
 /* Logo antes de SDL_RenderPresent: espera a atualização do monitor em que o quadro deve entrar, se a anterior já tem um. Sem isso, dois quadros que caem na mesma atualização deixam a seguinte
  * sem nenhum, e o movimento engasga. A espera é de uma atualização no máximo, e quase sempre nenhuma. */
 void pace_present_wait(Pace *p, double spd);
+/* Antes de pace_present_wait, com o quadro extra ligado: a 1x, apresenta todos os quadros à mesma distância da hora em que começaram. Um quadro com cena nova demora mais que o seguinte, e num
+ * monitor que acompanha o jogo (G-Sync, FreeSync) essa diferença aparece: 14 ms para um e 20 ms para o outro, quando cada imagem tem um pedaço igual do movimento. */
+void pace_present_even(Pace *p, double spd);
 /* Depois de rodar o quadro: entrega o som (buf, n quadros estéreo, no tempo do jogo) à fila no modo escolhido e espera o tempo do quadro.
  * A 1x a hora de cada quadro vem do relógio do sistema, corrigida aos poucos pela fila de som: a placa consome o som em blocos, e esperar a fila descer fazia os quadros saírem em intervalos de
  * 11 e 23 ms em vez de 16,7. Fora de 1x é igual, com o tempo do quadro dividido pela velocidade.

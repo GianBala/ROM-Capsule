@@ -533,7 +533,7 @@ static bool draw_hires(View *v, int slot, const SDL_Rect *dst, FilterMode filter
 
 static void draw_screens(View *v, SDL_Texture *tex, NDS *g, const Settings *s, const ScreenRects *r) {
   bool a_on_top = screen_fb(g, true, false) == g->fb[0];
-  if (s->resolution == 1 && !s->smooth_edges) hires_detach(g_hires, g);
+  if (s->resolution == 1 && !s->smooth_edges && !s->extra_frame) hires_detach(g_hires, g);
   else {
     const Rect *a = a_on_top ? &r->top : &r->bot;
     hires_config(g_hires, s->resolution, s->smooth_edges, fmax((double)a->w / SCREEN_W, (double)a->h / SCREEN_H));
@@ -1020,6 +1020,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
       link_overlay(win, ren, &menu, menu_ok, &g->link, ww, wh, cfg.lang);
       double ms = 1000.0 / (double)SDL_GetPerformanceFrequency();
       if (draw_now && spd == 1.0) hires_waited(g_hires, (double)pool_waited * ms, (double)(SDL_GetPerformanceCounter() - frame_t) * ms);
+      if (g->g3.mid) pace_present_even(&pace, spd);
       pace_present_wait(&pace, spd); /* a atualização do monitor em que ele entra */
       SDL_RenderPresent(ren);
     }

@@ -580,7 +580,7 @@ static int build_rows(const Menu *m, const Settings *s, Row *rows) {
 #if HAS_HIRES
           [VI_RES] = TR(lang, "3D resolution", "Resolu\xc3\xa7\xc3\xa3o 3D"), [VI_SMOOTH] = TR(lang, "Smooth edges", "Suavizar bordas"),
 #if HAS_EXTRA
-          [VI_EXTRA] = TR(lang, "Extra frame (test)", "Quadro extra (teste)"),
+          [VI_EXTRA] = TR(lang, "Extra frame", "Quadro extra"),
 #endif
 #endif
           [VI_MENU_SIZE] = TR(lang, "Menu size", "Tamanho do menu"), [VI_BACK] = TR(lang, "Back", "Voltar")};

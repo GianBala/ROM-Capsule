@@ -37,6 +37,7 @@ void pace_reset(Pace *p) {
   p->next = SDL_GetPerformanceCounter();
   p->shown = -INFINITY;
   p->held = 0;
+  p->due = 0;
   p->beat = false;
   p->beat_last = 0;
   if (p->dev) snd_clear(p->dev);
@@ -142,6 +143,22 @@ void pace_present_wait(Pace *p, double spd) {
   if (p->leads && !beyond(p, spd)) { p->grid = fmax((double)SDL_GetPerformanceCounter(), from); p->shown = 0; }
 }
 
+/* A distância que serve para quase todos (uns 98%), achada aos poucos; os mais demorados saem assim que ficam prontos. Mais que LEAD_MAX do quadro não: é atraso nos comandos, e o quadro seguinte
+ * ainda tem de começar na hora. */
+#define LEAD_MAX 0.75
+void pace_present_even(Pace *p, double spd) {
+  if (spd != 1.0 || !p->beat || !p->due) return;
+  Uint64 t = SDL_GetPerformanceCounter();
+  double f = (double)p->freq, work = t > p->due ? (double)(t - p->due) / f : 0;
+  if (work > p->frame_s * 1.5) return; /* outro programa na frente, a janela arrastada */
+  p->lead = p->lead <= 0 ? work : work > p->lead ? p->lead + 0.000245 : p->lead - 0.000005;
+  double lead = fmin(p->lead, p->frame_s * LEAD_MAX), to = (double)p->due + lead * f;
+  for (Uint64 now = t; (double)now < to; now = SDL_GetPerformanceCounter()) {
+    if (to - (double)now > f * 0.002) pump_wait(1); else SDL_Delay(0); /* a espera do sistema passa da hora em até 1 ms */
+  }
+  p->held += SDL_GetPerformanceCounter() - t;
+}
+
 /* Quadros de saída que um quadro de som pode gerar: a 0,05x (a menor velocidade aceita) os 2.048 quadros de entrada do motor viram 40.960. Com menos que isso, a 0,1x
  * (uns 7.350 por quadro) o excedente se acumulava no reamostrador e a entrada era descartada: o som falhava e a câmera lenta não mantinha a velocidade (R6). */
 enum { PACE_OUT_FRAMES = 40960 + 16 };
@@ -203,6 +220,7 @@ static Uint64 beat_reach(Pace *p, double debt) {
 static void beat_wait(Pace *p) {
   Uint64 now = beat_reach(p, 1.5);
   double level = snd_queued_now(p->dev) + ((double)now - (double)p->next) / (double)p->freq * p->rate, err = level / p->unit - p->fill, k = err < -1 ? -0.5 : err > 8 ? 0 : fmin(0.03 * err, 0.1);
+  p->due = p->next;
   p->next += (Uint64)(p->frame_s * (double)p->freq * (1 + k)); /* mais de 8 quadros de sobra: a placa parou de tocar, e a fila não serve de relógio */
   if (p->beat_last) { double e = ((double)(now - p->beat_last) / (double)p->freq - p->frame_s) * 1000; p->beat_sq += e * e; p->beat_n++; }
   p->beat_last = now;

@@ -3327,6 +3327,90 @@ static void hires_texture_tests(void) {
   hr_end(h);
 }
 
+/* ---- o quadro extra ---- */
+static void ex_at(double px) { G3(OP_IDENTITY, 0); G3(OP_TRANS, (uint32_t)(int)(px * 32)); G3(OP_TRANS, 0); G3(OP_TRANS, 0); } /* em pixels do aparelho, a partir do meio */
+static const int EX_FLOOR[4][2] = {{-0x400, -0x400}, {0x400, -0x400}, {0x400, 0}, {-0x400, 0}}, EX_THING[4][2] = {{-0x80, 0x400}, {0x80, 0x400}, {0x80, 0x600}, {-0x80, 0x600}};
+static int ex_more; /* polígonos de um pedaço novo do mapa, fora da vista */
+/* um VBlank e o quadro seguinte: `floor` é onde está o chão da cena nova (NAN = o jogo não mandou cena), e a, b são duas coisas iguais por cima. Devolve onde o chão aparece, em pixels do aparelho */
+static double ex_tick(Hires *h, double floor, double a, double b) {
+  if (!isnan(floor)) {
+    ex_at(floor); hr_poly(ATTR_BOTH, 0x001F, 4, EX_FLOOR, 0);
+    ex_at(a); hr_poly(ATTR_BOTH, 0x03E0, 4, EX_THING, 0);
+    ex_at(b); hr_poly(ATTR_BOTH, 0x03E0, 4, EX_THING, 0);
+    if (ex_more) { ex_at(floor + 500); for (int i = 0; i < ex_more; i++) { int q[4][2] = {{i, 0}, {i + 9, 0}, {i + 9, 9}, {i, 9}}; hr_poly(ATTR_BOTH, 0x7C00, 4, q, 0); } }
+    G3(OP_SWAP, 0);
+  }
+  g3_vblank(&G); hr_show();
+  for (int x = 0; x < 1024; x++) if (hr_px(h, x, 440) == HR_RED) return x / 4.0 - 96;
+  return NAN;
+}
+static Hires *h_ex;
+static double ex_floor(double x) { return ex_tick(h_ex, x, x, x + 40); }
+
+static void extra_tests(void) {
+  puts("== quadro extra: a cena do meio do caminho");
+  Hires *h = h_ex = hr_start(4, false, 4);
+  double x = -60, p, last;
+  g3_extra(&G, true);
+  for (int i = 0; i < 4; i++) { ex_floor(x += 8); last = ex_floor(NAN); }
+  CHECK(last == x, "sem cena nova, o caminho termina na de verdade");
+  bool half = true, whole = true, native = true;
+  for (int i = 0; i < 4; i++) {
+    x += 8; half &= ex_floor(x) == x - 4;
+    native &= G.fb[0][110 * 256 + (int)x + 96] == HR_RED && G.fb[0][110 * 256 + (int)x + 95] != HR_RED;
+    whole &= ex_floor(NAN) == x;
+  }
+  CHECK(half && whole, "uma cena a cada dois quadros: no primeiro a metade do caminho, no segundo a cena");
+  CHECK(native, "a imagem do aparelho é sempre a da cena nova");
+
+  /* cada coisa anda com o seu movimento, mesmo com outra igual por perto */
+  x += 8; ex_floor(x); ex_floor(NAN);
+  x += 8; ex_tick(h, x, x + 6, x + 34);
+  { int y = 4 * 66; double a = x + 128 - 4 + 3, b = x + 128 + 40 - 4 - 3; /* o meio do caminho de cada uma */
+    CHECK(hr_px(h, (int)(4 * a), y) == HR_GREEN && hr_px(h, (int)(4 * (a - 4) + 2), y) == HR_GREEN && hr_px(h, (int)(4 * (a - 4) - 2), y) != HR_GREEN && hr_px(h, (int)(4 * (b + 4) - 2), y) == HR_GREEN && hr_px(h, (int)(4 * (b + 4) + 2), y) != HR_GREEN,
+          "duas coisas iguais: cada uma casa com a mais perto, e aparece no meio do caminho dela"); }
+  ex_floor(NAN);
+
+  /* o jogo carrega mais um pedaço do mapa: ele tem mais polígonos que tudo o que havia, e isso não é outra tela */
+  ex_floor(x += 8); ex_floor(NAN);
+  ex_more = 60;
+  x += 8; CHECK(ex_floor(x) == x - 4, "um pedaço novo do mapa não interrompe o movimento");
+  ex_floor(NAN);
+  ex_more = 0;
+  x += 8; CHECK(ex_floor(x) == x - 4, "...nem um que sai");
+  last = ex_floor(NAN);
+
+  /* o jogo atrasa: a imagem não pode parar de repente, nem saltar quando ele volta */
+  double lo = 99, hi = 0;
+  p = last;
+  static const int GAP[] = {5, 2, 2, 2, 2, 2, 2, 2};
+  x -= 100; ex_floor(x); ex_floor(NAN); ex_floor(x += 8); ex_floor(NAN); ex_floor(x += 8); p = ex_floor(NAN);
+  for (int i = 1; i < 4; i++) { double q = ex_floor(NAN); lo = fmin(lo, q - p); hi = fmax(hi, q - p); p = q; }
+  CHECK(p > x, "a cena seguinte atrasou: a imagem segue adiante da última");
+  for (size_t i = 1; i < sizeof GAP / sizeof *GAP; i++) for (int k = 0; k < GAP[i]; k++) { double q = ex_floor(k ? NAN : (x += 8)); lo = fmin(lo, q - p); hi = fmax(hi, q - p); p = q; }
+  CHECK(lo >= 2.5 && hi <= 4.25, "...mais devagar, sem parar e sem saltar");
+  CHECK(p == x, "...e volta ao passo normal");
+
+  /* parado de verdade: o jogo manda a mesma cena */
+  ex_floor(x); CHECK(ex_floor(NAN) == x, "a mesma cena de novo não anda");
+  for (int i = 0; i < 4; i++) p = ex_floor(NAN);
+  CHECK(p == x, "e com o jogo parado a imagem não segue adiante");
+  ex_floor(x += 8); ex_floor(NAN);
+  CHECK(ex_floor(NAN) == x && ex_floor(NAN) == x, "nem quando o movimento só começou: ainda não se sabe se ele continua");
+
+  x -= 90; CHECK(ex_floor(x) == x, "a câmera mudou de lugar: a cena nova aparece logo, sem caminho até ela");
+  for (int i = 0; i < 6; i++) p = ex_floor(x += 4);
+  CHECK(p == x, "um jogo que já manda uma cena por quadro não é atrasado");
+  g3_extra(&G, false);
+  for (int i = 0; i < 6; i++) { ex_floor(x += 8); ex_floor(NAN); }
+  x += 8; CHECK(!G.g3.mid && ex_floor(x) == x, "desligado, a cena nova aparece logo");
+  g3_extra(&G, true);
+  ex_floor(x += 8);
+  CHECK(G.g3.mid && ex_floor(NAN) == x, "ligado no meio do jogo, começa pela cena de verdade");
+  hr_end(h);
+  g3_extra(&G, false);
+}
+
 static void hires_tests(void) {
   puts("== alta resolução: a mesma imagem do aparelho onde nada muda");
   { /* a resolução sozinha não pode mudar nada: polígonos retos em pixels inteiros, com tudo o que o 3D e o 2D fazem */
@@ -5058,6 +5142,7 @@ int main(void) {
   ppu_other_tests();
   gpu3d_tests();
   hires_tests();
+  extra_tests();
   spu_tests();
   bios_tests();
   review_tests();

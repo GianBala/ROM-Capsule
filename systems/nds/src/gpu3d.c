@@ -218,12 +218,13 @@ static int clip_plane(Vtx *v, int n, int comp, int start, uint32_t attr) {
   return c;
 }
 
-/* ---------------- quadro extra (protótipo) ----------------
+/* ---------------- quadro extra ----------------
  * Vários jogos desenham 30 cenas por segundo e repetem cada uma. Com o quadro extra ligado, a repetição dá lugar a uma cena no meio do caminho entre a anterior e a nova, só na imagem em alta
  * resolução da janela: o motor, a captura e o jogo não veem nada disto. Os polígonos são guardados antes do recorte, com a posição no modelo, que não muda de um quadro para o outro; os que usam a
  * mesma matriz formam um grupo, cada grupo é casado com o seu na cena anterior, e a posição de recorte de cada vértice anda em linha reta de uma à outra. A cena do meio passa pela montagem normal
- * (submit_polygon). O preço é mostrar a cena nova um quadro depois. */
-enum { MID_POLYS = 6000, MID_GROUPS = 2048 };
+ * (submit_polygon). O preço é mostrar a cena nova um quadro depois.
+ * Um jogo que já desenha uma cena por quadro fica como está (mid_cadence). */
+enum { MID_POLYS = 6000, MID_GROUPS = 2048, MID_GAPS = 5, MID_ONE = 1 << 16 };
 typedef struct {
   int32_t pos[4][4], from[4][4], col[4][3];
   int16_t tc[4][2], obj[4][3];
@@ -235,11 +236,17 @@ typedef struct { MidPoly *p; MidGroup *g; int n, ng; bool over; uint64_t sum; } 
 struct Mid {
   MidBank bank[4];
   int cur, pend, a, b;            /* em montagem, à espera do VBlank, a cena anterior e a da vez (-1 = nenhuma) */
-  int age, step, steps;           /* VBlanks desde que a cena da vez chegou; a parte do caminho mostrada (step/steps; iguais = a cena de verdade) */
+  int t, sched;                   /* a parte do caminho mostrada e a que caberia agora (MID_ONE = a cena da vez, a de verdade; mais que isso, adiante dela) */
+  int gap[MID_GAPS], ngap, since; /* as últimas distâncias entre cenas, em VBlanks, e a que está correndo */
+  double off[4];                  /* quanto o cenário andou da cena anterior para a da vez, no espaço de recorte */
+  bool ahead;                     /* andou o mesmo tanto da outra vez: se a próxima cena atrasar, dá para seguir adiante */
   Gpu3D tmp;                      /* o motor de mentira que monta a cena do meio */
   Vtx tv[4], *vram;
   Poly *pram, **rlist;
 };
+
+static int mid_min(int a, int b) { return a < b ? a : b; }
+static int mid_max(int a, int b) { return a > b ? a : b; }
 
 static uint64_t mid_mix(uint64_t h, uint64_t v) { h = (h ^ v) * 0x9E3779B97F4A7C15u; return h ^ (h >> 29); }
 
@@ -304,8 +311,9 @@ static bool mid_match(struct Mid *m) {
   if (A->over || B->over || !A->n || !B->n) return false;
   static bool used[MID_GROUPS];
   memset(used, 0, sizeof used);
-  double off[4] = {0};
+  double *off = m->off;
   int best = 0, moved = 0;
+  memset(m->off, 0, sizeof m->off);
   for (int i = 0; i < B->ng; i++) { /* os que só têm um candidato; o maior deles, o chão, dá o deslocamento da câmera */
     MidGroup *q = &B->g[i];
     int c = -1, na = 0, nb = 0;
@@ -340,24 +348,57 @@ static bool mid_match(struct Mid *m) {
       else for (int v = 0; v < p->nv; v++) for (int k = 0; k < 4; k++) p->from[v][k] = (int32_t)(p->pos[v][k] - off[k]); /* acabou de aparecer: anda com a câmera */
     }
   }
-  return moved * 2 >= B->n;
+  return moved * 2 >= mid_min(A->n, B->n); /* um pedaço novo do mapa pode ter mais polígonos que todo o resto */
 }
 
-/* No VBlank, antes de montar a cena da alta resolução: que parte do caminho o próximo quadro mostra. true = a cena tem de ser montada mesmo que o jogo não tenha mandado outra */
+/* A distância entre as cenas em VBlanks: a segunda menor das últimas. Uma que atrasou não muda a conta, e uma que veio cedo também não. */
+static int mid_cadence(const struct Mid *m) {
+  int lo = 9, next = 9;
+  for (int i = 0; i < MID_GAPS; i++) {
+    if (m->gap[i] < lo) { next = lo; lo = m->gap[i]; }
+    else if (m->gap[i] < next) next = m->gap[i];
+  }
+  return next;
+}
+
+/* No VBlank, antes de montar a cena da alta resolução: que parte do caminho o próximo quadro mostra. true = ela mudou, e a cena tem de ser montada mesmo que o jogo não tenha mandado outra.
+ * Em dia, t acompanha sched: com uma cena a cada dois quadros, metade do caminho e depois o fim. Quando a cena seguinte atrasa (o jogo carregando mais um pedaço do mapa), parar de repente no fim
+ * do caminho é um tranco: se a câmera vinha em velocidade constante, a imagem segue adiante, mais devagar, e continua devagar até o jogo ficar de novo uma cena à frente. */
 static bool mid_vblank(struct Mid *m, bool swapped) {
-  bool moving = m->step < m->steps;
-  if (moving) m->step++;
-  m->age++;
+  int before = m->t, inc = MID_ONE / mid_cadence(m), slow = inc * 7 / 10;
+  bool fresh = false;
+  m->since++;
   if (swapped && m->pend >= 0) {
     int p = m->pend;
+    const MidBank *P = &m->bank[p], *B = m->b >= 0 ? &m->bank[m->b] : NULL;
     m->pend = -1;
-    if (m->b >= 0 && m->bank[p].sum == m->bank[m->b].sum && m->bank[p].n == m->bank[m->b].n) return moving; /* o jogo mandou a mesma cena de novo */
-    m->a = m->b; m->b = p;
-    m->steps = m->age == 1 ? 1 : m->age == 3 || m->age == 4 ? m->age : 2;
-    m->step = m->steps > 1 && m->a >= 0 && mid_match(m) ? 1 : m->steps;
-    m->age = 0;
+    if (m->since <= 4) { m->gap[m->ngap++ % MID_GAPS] = m->since; inc = MID_ONE / mid_cadence(m); slow = inc * 7 / 10; }
+    m->since = 0;
+    if (B && !P->over && !B->over && P->sum == B->sum && P->n == B->n) { m->ahead = false; memset(m->off, 0, sizeof m->off); } /* a mesma cena de novo: o jogo não atrasou, está parado */
+    else {
+      double old[4];
+      memcpy(old, m->off, sizeof old);
+      m->a = m->b; m->b = p;
+      fresh = true;
+      if (m->a < 0 || !mid_match(m)) { m->ahead = false; m->t = m->sched = MID_ONE; memset(m->off, 0, sizeof m->off); return true; }
+      double size = 0, diff = 0;
+      for (int k = 0; k < 4; k++) { size = fmax(size, fabs(m->off[k])); diff = fmax(diff, fabs(m->off[k] - old[k])); }
+      m->ahead = size > 0 && diff <= size / 8;
+      m->t -= MID_ONE; m->sched = 0;
+    }
   }
-  return moving;
+  int limit = m->ahead ? 2 * MID_ONE : MID_ONE;
+  if (m->sched < MID_ONE) {
+    int x = m->t - m->sched;
+    m->sched += inc;
+    if (m->sched > MID_ONE - 8) m->sched = MID_ONE; /* um terço não é exato */
+    m->t += x > 0 ? slow : inc * 13 / 10;
+    if (x > 0 ? m->t < m->sched : m->t > m->sched) m->t = m->sched;
+    if (m->t < 0) m->t = 0;
+    if (m->t > limit) m->t = limit;
+  } else if (m->t < limit) m->t = m->t < MID_ONE ? mid_min(m->t + inc, MID_ONE) : mid_min(m->t + slow, limit);
+  else if (m->t > limit) m->t = mid_max(m->t - slow, limit);
+  return fresh || m->t != before;
 }
 
 /* ---------------- vértices e polígonos ---------------- */
@@ -2013,7 +2054,8 @@ void g3_extra(NDS *n, bool on) {
       mid_clear(b);
     }
     m->pend = m->a = m->b = -1;
-    m->step = m->steps = 1;
+    m->t = m->sched = MID_ONE;
+    for (int i = 0; i < MID_GAPS; i++) m->gap[i] = 2;
     m->bank[0].over = true; /* a cena que já está sendo montada chegaria pela metade */
     g->mid = m;
     if (ok) return;
@@ -2028,7 +2070,7 @@ void g3_extra(NDS *n, bool on) {
 static void hires_pick(NDS *n) {
   Gpu3D *g = &n->g3;
   struct Mid *m = g->mid;
-  if (!m || m->step >= m->steps) { hires_build(n); return; }
+  if (!m || m->t == MID_ONE) { hires_build(n); return; }
   const MidBank *b = &m->bank[m->b];
   Gpu3D *t = &m->tmp;
   memset(t, 0, sizeof *t);
@@ -2040,7 +2082,7 @@ static void hires_pick(NDS *n) {
     t->polymode = p->nv == 4;
     for (int v = 0; v < p->nv; v++) {
       Vtx *o = &m->tv[v];
-      for (int k = 0; k < 4; k++) o->pos[k] = (int32_t)(p->from[v][k] + ((int64_t)p->pos[v][k] - p->from[v][k]) * m->step / m->steps);
+      for (int k = 0; k < 4; k++) o->pos[k] = (int32_t)(p->from[v][k] + ((int64_t)p->pos[v][k] - p->from[v][k]) * m->t / MID_ONE);
       memcpy(o->col, p->col[v], sizeof o->col); memcpy(o->tc, p->tc[v], sizeof o->tc);
       o->clipped = false;
     }

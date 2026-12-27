@@ -67,11 +67,14 @@ O núcleo reproduz o hardware o bastante para rodar o jogo sem boot ROM, com tem
 | UI-10 | Modo do turbo | Segurar ou Alternar; indicador no canto fora de 1x | todos |
 | UI-11 | Som fora da velocidade normal | acompanha a velocidade; o áudio é o relógio; fila de cerca de 4 quadros (~67 ms), até 8 depois de uma falta | todos |
 | UI-12 | Volume | 0 a 100% em passos de 10; curva quadrática; bipe de 100 ms a 440 Hz a cada ajuste | todos |
-| UI-13 | Velocidades altas | desenha 1 de cada v/2 quadros (Máx: 1 de cada 8) | todos |
+| UI-13 | Taxa do monitor | em qualquer velocidade, no máximo um quadro por atualização do monitor em que a janela está: com o jogo mais lento que o monitor todos aparecem; com ele mais rápido (turbo), um por atualização, e os outros não são desenhados | todos |
 | UI-14 | Texto do menu | fonte bitmap 8x16 de 1 bit (Latin-1) em escala inteira; painel de 38 colunas | todos |
 | UI-15 | Toque pelo mouse | o botão esquerdo, dentro da tela de baixo, é um toque; acompanha o mouse apertado, preso à borda | nds |
 | UI-16 | Disposição das telas | empilhadas ou lado a lado; nítido ou suave; trocar as telas | nds |
 | UI-17 | Idioma do menu | o menu (Esc), as dicas e os avisos têm duas línguas: inglês (o padrão) e português; o item "Language" ("Idioma") troca na hora, sem reiniciar o jogo, e grava `language=en` ou `language=pt`; "Restaurar padrões" não muda o idioma; o título da janela e os avisos da conexão seguem o mesmo idioma | todos |
+| UI-18 | G-Sync e FreeSync | no Windows, sem opção no menu: Direct3D 11 com a imagem sincronizada, só na janela em foco e só se todos os quadros cabem no monitor; em tela cheia e em janela | todos |
+| UI-19 | Tamanho da janela ao abrir | padrão, último usado, pequena, média, grande (50, 70 e 90% do que cabe), maximizada ou tela cheia; escolhido no launcher (`--janela`) e guardado nas configurações do jogo; `--scale` e o grupo de janelas mandam mais | todos |
+| UI-20 | Quadro extra | opção do menu Vídeo, desligada por padrão; ligada, só muda a imagem da janela: a do aparelho, a memória e o save são os mesmos | gb, gbc, nds, 3ds |
 
 ## PER: persistência
 

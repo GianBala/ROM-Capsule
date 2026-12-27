@@ -798,16 +798,17 @@ static Key2 leave_one(Con *c, uint32_t sp, uint32_t sex, uint32_t range, uint32_
   return k;
 }
 typedef struct { uint32_t total, given, version; uint64_t id; uint32_t species; } Hit;
-static Hit seek(Con *c, uint32_t sp, uint32_t sex, uint32_t range, uint32_t plain, uint32_t off, uint32_t size) {
+static Hit seek_by(Con *c, uint32_t method, uint32_t sp, uint32_t sex, uint32_t range, uint32_t plain, uint32_t off, uint32_t size) {
   uint32_t cond[16] = {sp, sex, range, 0, 0, 0, plain}, n;
   Hit h; memset(&h, 0, sizeof h);
   Wr w = args(); uint32_t e = mark(c, &w); wr_k(c, &w, (Key2){0, 0}); wr32(&w, 16); for (int i = 0; i < 16; i++) wr32(&w, cond[i]);
   wr8(&w, 0); wr8(&w, 0); wr64(&w, 0); wr64(&w, 0); uint32_t e2 = mark(c, &w); wr32(&w, off); wr32(&w, size); done(&w, e2); done(&w, e);
-  Rd r = rmc(c, 115, GTS(c, 42), &w); skip(c, &r); h.total = rd32(&r); h.given = rd32(&r);
+  Rd r = rmc(c, 115, method, &w); skip(c, &r); h.total = rd32(&r); h.given = rd32(&r);
   if (h.given) { skip(c, &r); h.id = rd64(&r); (void)rd32(&r); (void)rd64(&r); const uint8_t *i = rd_qbuf(&r, &n); h.version = rd32(&r); if (i) h.species = i[0] | (uint32_t)i[1] << 8; }
   if (r.bad) h.total = 0xFFFFFFFF;
   return h;
 }
+static Hit seek(Con *c, uint32_t sp, uint32_t sex, uint32_t range, uint32_t plain, uint32_t off, uint32_t size) { return seek_by(c, GTS(c, 42), sp, sex, range, plain, off, size); }
 static Key2 look(Con *c, Hit h, char *poke) { /* vê o Pokémon e recebe a senha da troca */
   uint32_t n; Wr w = args(); uint32_t e = mark(c, &w), e2 = mark(c, &w); wr64(&w, h.id); wr32(&w, h.version); done(&w, e2); wr_k(c, &w, (Key2){0, 0}); done(&w, e);
   Rd r = rmc(c, 115, GTS(c, 43), &w); skip(c, &r); skip(c, &r); (void)rd64(&r); rd_qbuf(&r, &n); const uint8_t *p = rd_qbuf(&r, &n); poke[0] = 0; if (p) { memcpy(poke, p, n); poke[n] = 0; }
@@ -866,6 +867,9 @@ static void test_gts(bool headers, const char *path) {
   CHECK(!c[0]->err && a.id, "deposita");
   Hit h = seek(c[1], 59, 0, 0, 0, 0, 10);
   CHECK(h.total == 1 && h.given == 1 && h.id == a.id && h.species == 59, "e o outro acha");
+  Hit v2 = seek_by(c[1], 55, 59, 0, 0, 0, 0, 10); /* o Ultra Sun e o Ultra Moon buscam por outro método, que a 6ª geração não tem */
+  CHECK(headers ? !c[1]->err && v2.total == 1 && v2.given == 1 && v2.id == a.id && v2.species == 59 && v2.version == h.version : c[1]->err == 0x80010002, "a busca do Ultra: %08X, %u", c[1]->err, v2.total);
+  CHECK(!headers || (seek_by(c[1], 55, 60, 0, 0, 0, 0, 10).total == 0 && !c[1]->err), "e ela também filtra");
   CHECK(seek(c[0], 59, 0, 0, 0, 0, 10).total == 0, "quem deixou não vê o próprio");
   CHECK(seek(c[1], 60, 0, 0, 0, 0, 10).total == 0 && seek(c[1], 59, 2, 0, 0, 0, 10).total == 0 && seek(c[1], 59, 1, 9, 1, 0, 10).total == 1 && seek(c[1], 59, 1, 8, 0, 0, 10).total == 0, "espécie, sexo e nível");
   Key2 s = leave_one(c[2], 300, 2, 1, 1, "quer um especial");

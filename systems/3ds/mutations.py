@@ -1021,6 +1021,8 @@ M = [
  ('jogo-senha-do-deposito', 'src/nexgame.c', 'return r && r->kind == GTS_DEPOSIT && r->password == k.password ? r : NULL;', 'return r && r->kind == GTS_DEPOSIT ? r : NULL;'),
  ('jogo-ficha-escondida', 'src/nexgame.c', 'if (s == me || !p->session || !p->shown) continue;', 'if (s == me || !p->session) continue;'),
  # depósito e vídeos (gts.c, video.c)
+ ('gts-busca-do-ultra', 'src/nexgame.c', 'if (nex_headers(n) && method == 55) method = first + 2;', ''),
+ ('gts-busca-do-ultra-na-6', 'src/nexgame.c', 'if (nex_headers(n) && method == 55)', 'if (method == 55)'),
  ('gts-arquivo-de-outro', 'src/gts.c', 'if (d->magic != k->magic || d->size != k->size || d->count > k->max) return false;', 'if (d->count > k->max) return false;'),
  ('gts-tamanho-errado', 'src/gts.c', 's->d->count <= kind->max && got == bytes(kind, s->d->count) &&', 's->d->count <= kind->max &&'),
  ('gts-apaga-pokemon', 'src/gts.c', 'if (g->d->rec[i].kind == GTS_CARD) { gts_remove', 'if (1) { gts_remove'),

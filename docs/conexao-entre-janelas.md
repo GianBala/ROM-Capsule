@@ -296,7 +296,7 @@ Todas as linhas foram jogadas com os jogos de verdade, sem janela, com saves de 
 - **Um jogo, uma identidade.** Cada par jogo e perfil é um console: duas janelas do mesmo jogo precisam estar em perfis diferentes.
 - **Sun ou Moon com Ultra Sun ou Ultra Moon:** quem escolhe as regras da batalha tem de ser a janela de Ultra Sun ou Ultra Moon; é regra dos jogos.
 - **Battle Spot separa os jogos:** X e Y só encontram X e Y; Omega Ruby só encontra Alpha Sapphire; o mesmo vale para Sun/Moon e Ultra Sun/Ultra Moon. Cada jogo pede uma sala de número diferente.
-- **O GTS** só deixa pedir espécies já vistas. O depósito fica no computador, num arquivo por geração (`gts-*.dat` na pasta de dados do usuário), e vale com a outra janela fechada.
+- **O GTS** só deixa pedir espécies já vistas. O depósito fica no computador, num arquivo por geração (`gts-*.dat` na pasta de dados do usuário), e vale com a outra janela fechada. O Ultra Sun e o Ultra Moon procuram por um método próprio (`SearchPokemonV2`, 115.55), que o Sun e o Moon não têm; é a única diferença entre os dois pares na definição dos protocolos que os jogos trazem.
 - **Os vídeos de batalha** publicados também ficam no computador (`gts-*-videos.dat`, ao lado do depósito do GTS), até 12 por jogador. O código de busca vale para qualquer janela da mesma geração, e o jogo só deixa retirar o
   vídeo no dia seguinte.
 - **O tempo da batalha livre:** na geração 6 o cartucho traz as regras prontas (60 minutos de partida, 60 segundos por golpe e para montar o time). O da 7 não traz: valem os tempos da batalha entre amigos (60 minutos e 99

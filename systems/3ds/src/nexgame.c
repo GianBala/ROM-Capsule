@@ -805,6 +805,7 @@ static uint32_t datastore(N3DS *n, uint32_t method, Rd *r, Wr *o) {
   if (!n->gts_path[0] && !n->nexgame->store && !(n->nexgame->store = calloc(1, sizeof(GtsData)))) return ERR_STORE;
   if (!gts_begin(&g, n->gts_path, n->nexgame->store)) return ERR_STORE;
   uint32_t first = nex_headers(n) ? 47 : 40; /* os oito do GTS vêm depois dos comuns, que na versão da 7ª geração são sete a mais */
+  if (nex_headers(n) && method == 55) method = first + 2; /* SearchPokemonV2, só do Ultra Sun e do Ultra Moon: mesmos parâmetros e mesma resposta da busca comum */
   uint32_t res = method >= first && method < first + 8 ? gts_do(n, &g, method - first + 40, r, o) : store_do(n, &g, method, r, o);
   gts_end(&g);
   return res;

@@ -11,6 +11,7 @@
 #include "../core/assets.h"
 #include "../core/catalog.h"
 #include "../core/hash.h"
+#include "../core/lang.h"
 #include "../core/pack.h"
 #include "../core/paths.h"
 #include "../core/plat.h"
@@ -639,6 +640,7 @@ static void test_rom_danificada_e_afins(void) {
   CHECK(pkn_rom_header(gba, 0x4000, n, &id) == 1 && id.family == PKN_FAM_GBA && !strcmp(id.code, "BPEE"));
   CHECK(pkn_rom_header(gba, 0x4000, 100 << 10, &id) == 0 && id.verdict == PKN_ROM_DAMAGED && strstr(id.detail, "fora do normal"));
   CHECK(pkn_rom_header(gba, 0x4000, 33u << 20, &id) == 0 && id.verdict == PKN_ROM_DAMAGED);
+  { int l = pkn_lang; pkn_lang = 1; pkn_rom_header(gba, 0x4000, 100 << 10, &id); pkn_lang = l; CHECK(strstr(id.detail, "Unusual") && strstr(id.detail, "100 KiB")); }  // e em inglês
   gba[0xBD] ^= 1;
   CHECK(pkn_rom_header(gba, 0x4000, n, &id) == 0 && id.verdict == PKN_ROM_DAMAGED && strstr(id.detail, "checksum"));
   free(gba);

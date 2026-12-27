@@ -105,7 +105,7 @@ int pkn_rom_header(const uint8_t *h, size_t n, uint64_t size, PknRomId *o) {
     for (int i = 0xA0; i <= 0xBC; i++) x = (uint8_t)(x - h[i]);
     x = (uint8_t)(x - 0x19);
     if (x != h[0xBD]) { damaged(o, PKN_T("O cabeçalho do Game Boy Advance está com o checksum errado: ROM danificada.", "The Game Boy Advance header has a wrong checksum: damaged ROM.")); return 0; }
-    if (size < (1u << 20) || size > (32u << 20)) { char a[32]; fmt_size(size, a, sizeof a); damaged(o, "Tamanho de ROM de Game Boy Advance fora do normal (%s): ROM incompleta ou danificada.", a); return 0; }
+    if (size < (1u << 20) || size > (32u << 20)) { char a[32]; fmt_size(size, a, sizeof a); damaged(o, PKN_T("Tamanho de ROM de Game Boy Advance fora do normal (%s): ROM incompleta ou danificada.", "Unusual Game Boy Advance ROM size (%s): incomplete or damaged ROM."), a); return 0; }
     return 1;
   }
 

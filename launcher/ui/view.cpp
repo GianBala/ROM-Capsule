@@ -248,11 +248,11 @@ void View::ask_rom() {
     native_kind = 0;
     native_game = gi;
   }
-  filter_label = std::string("ROM de ") + g.g->name;
+  filter_label = std::string(T("ROM de ", "ROM for ")) + g.g->name;
   filter_pat = g.g->rom_ext;
   static SDL_DialogFileFilter filters[2];
   filters[0] = {filter_label.c_str(), filter_pat.c_str()};
-  filters[1] = {"Todos os arquivos", "*"};
+  filters[1] = {T("Todos os arquivos", "All files"), "*"};
   SDL_ShowOpenFileDialog(on_native, this, win, filters, 2, app.last_rom_dir.empty() ? nullptr : app.last_rom_dir.c_str(), false);
 }
 
@@ -360,7 +360,7 @@ void View::draw_appbar(float W, float h) {
   } else draw_search(tx + S(14), std::min(S(420), W - tx - S(14) * 2 - S(36) * 2 - S(10) * 3));
   ImGui::SetCursorPos(ImVec2(W - S(14) - S(36) * 2 - S(10), S(10)));
   bool dark = theme().dark;
-  if (IconBtn("##tema", dark ? Icon::Sun : Icon::Moon, "Alternar tema claro e escuro")) {
+  if (IconBtn("##tema", dark ? Icon::Sun : Icon::Moon, T("Alternar tema claro e escuro", "Switch between light and dark theme"))) {
     app.theme_pref = dark ? 1 : 2;
     app.save_state();
   }
@@ -529,7 +529,7 @@ void View::draw_list(float w, float h) {
     Gap(6 + 18);
   }
   if (!any) {
-    std::string m = "Nenhum jogo encontrado para “" + trim(query) + "”.";
+    std::string m = T("Nenhum jogo encontrado para “", "No game found for “") + trim(query) + "”.";
     Para(m.c_str(), 14, t.muted);
   }
   if (pad_edge && nav_list) { ImGui::SetScrollY(pad_edge < 0 ? 0 : ImGui::GetScrollMaxY()); pad_edge = 0; }

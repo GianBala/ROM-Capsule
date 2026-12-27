@@ -7,6 +7,7 @@
 typedef uint16_t Buttons; /* máscara de botões do aparelho */
 #define HAS_LINK 1      /* conexão entre janelas (dslink.h): item "Sem fio local" no menu e opção "link" no arquivo de configurações */
 #define HAS_SLOT2 1     /* cartucho de GBA no slot 2 (Pal Park) e recepção do Poké Transfer: itens "Cartucho de GBA" e "Enviar pelo Poké Transfer" no menu, opções slot2 e slot2_dir no arquivo */
+#define HAS_EXTRA 1     /* o quadro extra (g3_extra, protótipo): item "Quadro extra" no menu e opção extra_frame no arquivo */
 #define HAS_HIRES 1     /* o 3D em alta resolução (hires.h): itens "Resolução 3D" e "Suavizar bordas" no menu, opções resolution e smooth_edges no arquivo */
 #define HIRES_OFF_EN "Not enough memory" /* a ajuda dos dois itens quando ela não pode ligar (é feita no processador: só a falta de memória impede) */
 #define HIRES_OFF_PT "Falta mem\xc3\xb3ria no computador"

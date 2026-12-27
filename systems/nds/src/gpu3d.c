@@ -32,6 +32,7 @@ typedef struct Vtx {
   int32_t col[3];
   int16_t tc[2];
   bool clipped;
+  int16_t obj[3];                 /* a posição no modelo, antes das matrizes (quadro extra) */
   int32_t fx, fy;
   int32_t fcol[3];
   double hx, hy;                  /* a posição de tela sem arredondar, só para a alta resolução (hires.h) */
@@ -66,6 +67,7 @@ static void clip_update(Gpu3D *g) {
   memcpy(g->clip, g->proj, sizeof g->clip); /* vértice x posição x projeção */
   mtx_mul(g->clip, g->pos);
   g->clip_dirty = false;
+  g->mtx_count++;
 }
 
 static void mtx_changed(Gpu3D *g) { if (g->mode != 3) g->clip_dirty = true; } /* a matriz de textura não entra na de recorte */
@@ -118,6 +120,7 @@ bool g3_init(NDS *n) {
 void g3_free(NDS *n) {
   Gpu3D *g = &n->g3;
   for (int b = 0; b < 2; b++) { free(g->vram[b]); free(g->pram[b]); g->vram[b] = NULL; g->pram[b] = NULL; }
+  g3_extra(n, false);
   free(g->rlist);
   free(g->tvtx);
   g->rlist = NULL;
@@ -215,6 +218,148 @@ static int clip_plane(Vtx *v, int n, int comp, int start, uint32_t attr) {
   return c;
 }
 
+/* ---------------- quadro extra (protótipo) ----------------
+ * Vários jogos desenham 30 cenas por segundo e repetem cada uma. Com o quadro extra ligado, a repetição dá lugar a uma cena no meio do caminho entre a anterior e a nova, só na imagem em alta
+ * resolução da janela: o motor, a captura e o jogo não veem nada disto. Os polígonos são guardados antes do recorte, com a posição no modelo, que não muda de um quadro para o outro; os que usam a
+ * mesma matriz formam um grupo, cada grupo é casado com o seu na cena anterior, e a posição de recorte de cada vértice anda em linha reta de uma à outra. A cena do meio passa pela montagem normal
+ * (submit_polygon). O preço é mostrar a cena nova um quadro depois. */
+enum { MID_POLYS = 6000, MID_GROUPS = 2048 };
+typedef struct {
+  int32_t pos[4][4], from[4][4], col[4][3];
+  int16_t tc[4][2], obj[4][3];
+  uint32_t attr, tex, pltt, vp[6], zdw, flush;
+  int nv;
+} MidPoly;
+typedef struct { uint64_t key; uint32_t mtx; int first, count, pair; } MidGroup;
+typedef struct { MidPoly *p; MidGroup *g; int n, ng; bool over; uint64_t sum; } MidBank;
+struct Mid {
+  MidBank bank[4];
+  int cur, pend, a, b;            /* em montagem, à espera do VBlank, a cena anterior e a da vez (-1 = nenhuma) */
+  int age, step, steps;           /* VBlanks desde que a cena da vez chegou; a parte do caminho mostrada (step/steps; iguais = a cena de verdade) */
+  Gpu3D tmp;                      /* o motor de mentira que monta a cena do meio */
+  Vtx tv[4], *vram;
+  Poly *pram, **rlist;
+};
+
+static uint64_t mid_mix(uint64_t h, uint64_t v) { h = (h ^ v) * 0x9E3779B97F4A7C15u; return h ^ (h >> 29); }
+
+static void mid_record(Gpu3D *g, int nv) {
+  struct Mid *m = g->mid;
+  MidBank *b = &m->bank[m->cur];
+  if (b->over || b->n >= MID_POLYS) { b->over = true; return; }
+  if (!b->ng || b->g[b->ng - 1].mtx != g->mtx_count) {
+    if (b->ng >= MID_GROUPS) { b->over = true; return; }
+    b->g[b->ng++] = (MidGroup){7, g->mtx_count, b->n, 0, -1};
+  }
+  MidGroup *q = &b->g[b->ng - 1];
+  MidPoly *p = &b->p[b->n++];
+  q->count++;
+  p->nv = nv;
+  p->attr = g->cur_polyattr; p->tex = g->texparam; p->pltt = g->pltt_base; p->zdw = g->zero_dot_w; p->flush = g->flush_attr;
+  memcpy(p->vp, g->viewport, sizeof p->vp);
+  q->key = mid_mix(q->key, (uint64_t)nv);
+  for (int i = 0; i < nv; i++) {
+    const Vtx *v = &g->tvtx[i];
+    memcpy(p->pos[i], v->pos, sizeof p->pos[i]); memcpy(p->col[i], v->col, sizeof p->col[i]);
+    memcpy(p->tc[i], v->tc, sizeof p->tc[i]); memcpy(p->obj[i], v->obj, sizeof p->obj[i]);
+    q->key = mid_mix(q->key, (uint64_t)(uint16_t)v->obj[0] << 32 | (uint64_t)(uint16_t)v->obj[1] << 16 | (uint16_t)v->obj[2]);
+    b->sum = mid_mix(mid_mix(b->sum, (uint64_t)(uint32_t)v->pos[0] << 32 | (uint32_t)v->pos[1]), (uint64_t)(uint32_t)v->pos[2] << 32 | (uint32_t)v->pos[3]);
+  }
+  b->sum = mid_mix(mid_mix(b->sum, (uint64_t)p->tex << 32 | p->pltt), p->attr);
+}
+
+static void mid_clear(MidBank *b) { b->n = b->ng = 0; b->over = false; b->sum = 3; }
+
+static void mid_swap(struct Mid *m) { /* SWAP_BUFFERS */
+  m->pend = m->cur;
+  for (int i = 0; i < 4; i++) if (i != m->pend && i != m->a && i != m->b) { m->cur = i; break; }
+  mid_clear(&m->bank[m->cur]);
+}
+
+static bool mid_screen(const MidPoly *p, int i, const double *off, double *x, double *y) { /* onde o vértice cai na tela, em pixels */
+  double w = p->pos[i][3] - (off ? off[3] : 0);
+  if (w < 16) return false;
+  *x = (p->pos[i][0] - (off ? off[0] : 0)) * p->vp[4] / (2 * w);
+  *y = (p->pos[i][1] - (off ? off[1] : 0)) * p->vp[5] / (2 * w);
+  return true;
+}
+
+/* A maior distância na tela entre os cantos do primeiro polígono dos dois grupos, com o deslocamento da câmera descontado do novo */
+static double mid_far(const MidPoly *a, const MidPoly *b, const double *off) {
+  double d = 0;
+  int seen = 0;
+  for (int i = 0; i < b->nv; i++) {
+    double xa, ya, xb, yb;
+    if (!mid_screen(a, i, NULL, &xa, &ya) || !mid_screen(b, i, off, &xb, &yb)) continue;
+    d = fmax(d, hypot(xa - xb, ya - yb));
+    seen++;
+  }
+  return seen ? d : 1e9;
+}
+
+/* Casa os grupos da cena nova com os da anterior e anota de onde vem cada vértice; false = não dá para ligar uma à outra (a tela mudou de lugar) */
+static bool mid_match(struct Mid *m) {
+  enum { JUMP = 40 };             /* pixels: mais que isto entre duas cenas não é movimento */
+  MidBank *A = &m->bank[m->a], *B = &m->bank[m->b];
+  if (A->over || B->over || !A->n || !B->n) return false;
+  static bool used[MID_GROUPS];
+  memset(used, 0, sizeof used);
+  double off[4] = {0};
+  int best = 0, moved = 0;
+  for (int i = 0; i < B->ng; i++) { /* os que só têm um candidato; o maior deles, o chão, dá o deslocamento da câmera */
+    MidGroup *q = &B->g[i];
+    int c = -1, na = 0, nb = 0;
+    q->pair = -1;
+    for (int j = 0; j < A->ng; j++) if (A->g[j].key == q->key && A->g[j].count == q->count) { c = j; na++; }
+    for (int j = 0; j < B->ng; j++) nb += B->g[j].key == q->key && B->g[j].count == q->count;
+    if (na != 1 || nb != 1 || mid_far(&A->p[A->g[c].first], &B->p[q->first], NULL) > JUMP) continue;
+    q->pair = c; used[c] = true; moved += q->count;
+    if (q->count > best) {
+      best = q->count;
+      for (int k = 0; k < 4; k++) off[k] = (double)B->p[q->first].pos[0][k] - A->p[A->g[c].first].pos[0][k];
+    }
+  }
+  for (int pass = 0; pass < 2; pass++) /* os repetidos (árvores, personagens): primeiro os parados no cenário, depois o mais perto */
+    for (int i = 0; i < B->ng; i++) {
+      MidGroup *q = &B->g[i];
+      if (q->pair >= 0) continue;
+      double lim = pass ? 24 : 0.75;
+      int c = -1;
+      for (int j = 0; j < A->ng; j++) {
+        if (used[j] || A->g[j].key != q->key || A->g[j].count != q->count) continue;
+        double d = mid_far(&A->p[A->g[j].first], &B->p[q->first], off);
+        if (d < lim) { lim = d; c = j; }
+      }
+      if (c >= 0) { q->pair = c; used[c] = true; moved += q->count; }
+    }
+  for (int i = 0; i < B->ng; i++) {
+    const MidGroup *q = &B->g[i];
+    for (int j = 0; j < q->count; j++) {
+      MidPoly *p = &B->p[q->first + j];
+      if (q->pair >= 0) memcpy(p->from, A->p[A->g[q->pair].first + j].pos, sizeof p->from);
+      else for (int v = 0; v < p->nv; v++) for (int k = 0; k < 4; k++) p->from[v][k] = (int32_t)(p->pos[v][k] - off[k]); /* acabou de aparecer: anda com a câmera */
+    }
+  }
+  return moved * 2 >= B->n;
+}
+
+/* No VBlank, antes de montar a cena da alta resolução: que parte do caminho o próximo quadro mostra. true = a cena tem de ser montada mesmo que o jogo não tenha mandado outra */
+static bool mid_vblank(struct Mid *m, bool swapped) {
+  bool moving = m->step < m->steps;
+  if (moving) m->step++;
+  m->age++;
+  if (swapped && m->pend >= 0) {
+    int p = m->pend;
+    m->pend = -1;
+    if (m->b >= 0 && m->bank[p].sum == m->bank[m->b].sum && m->bank[p].n == m->bank[m->b].n) return moving; /* o jogo mandou a mesma cena de novo */
+    m->a = m->b; m->b = p;
+    m->steps = m->age == 1 ? 1 : m->age == 3 || m->age == 4 ? m->age : 2;
+    m->step = m->steps > 1 && m->a >= 0 && mid_match(m) ? 1 : m->steps;
+    m->age = 0;
+  }
+  return moving;
+}
+
 /* ---------------- vértices e polígonos ---------------- */
 
 static void submit_polygon(Gpu3D *g) {
@@ -224,6 +369,7 @@ static void submit_polygon(Gpu3D *g) {
   int nverts = (g->polymode & 1) ? 4 : 3;
   Vtx *t = g->tvtx;
   uint32_t attr = g->cur_polyattr;
+  if (g->mid) mid_record(g, nverts);
 
   /* descarte pela face: o vetor normal da face no espaço de recorte, reduzido de 4 em 4 bits até caber em 32 bits */
   int64_t nx = ((int64_t)(t[0].pos[1] - t[1].pos[1]) * (t[2].pos[3] - t[1].pos[3])) - ((int64_t)(t[0].pos[3] - t[1].pos[3]) * (t[2].pos[1] - t[1].pos[1]));
@@ -383,6 +529,7 @@ static void submit_vertex(Gpu3D *g) {
     v->tc[1] = (int16_t)(((x * g->tex[1] + y * g->tex[5] + z * g->tex[9]) >> 24) + g->raw_tc[1]);
   } else { v->tc[0] = g->tc[0]; v->tc[1] = g->tc[1]; }
   v->clipped = false;
+  for (int k = 0; k < 3; k++) v->obj[k] = g->cur_vtx[k];
   g->vnum_in_poly++;
   Vtx *tv = g->tvtx;
   switch (g->polymode) {
@@ -816,6 +963,7 @@ static void exec_cmd(NDS *n, int cmd, const uint32_t *p) {
     g->sw_bank = g->cur_bank;
     g->sw_npoly = g->npoly;
     g->sw_nopaque = g->nopaque;
+    if (g->mid) mid_swap(g->mid);
     g->cur_bank ^= 1; /* um SWAP_BUFFERS antes do VBlank que consumiu o anterior o substitui */
     g->nvert = 0;
     g->npoly = 0;
@@ -1833,13 +1981,86 @@ static void hires_build(NDS *n) {
   hires_scene_end(n);
 }
 
+static void sort_list(Poly *list, int np, int nopaque, bool manual, Poly **out) {
+  int io = 0, it = nopaque;
+  for (int i = 0; i < np; i++) {
+    if (list[i].translucent) out[it++] = &list[i];
+    else out[io++] = &list[i];
+  }
+  int nsort = manual ? nopaque : np;
+  /* ordenação estável: os opacos (que vêm antes) e depois os translúcidos pela chave */
+  for (int i = 1; i < nsort; i++) {
+    Poly *k = out[i];
+    int j = i - 1;
+    while (j >= 0 && out[j]->sortkey > k->sortkey) { out[j + 1] = out[j]; j--; }
+    out[j + 1] = k;
+  }
+}
+
+/* Liga ou desliga o quadro extra; sem memória ele fica desligado */
+void g3_extra(NDS *n, bool on) {
+  Gpu3D *g = &n->g3;
+  if (on == (g->mid != NULL)) return;
+  struct Mid *m = g->mid;
+  if (on) {
+    m = calloc(1, sizeof *m);
+    if (!m) return;
+    bool ok = (m->vram = calloc(MAX_VERTS, sizeof(Vtx))) && (m->pram = calloc(MAX_POLYS, sizeof(Poly))) && (m->rlist = calloc(MAX_POLYS, sizeof(Poly *)));
+    for (int i = 0; i < 4; i++) {
+      MidBank *b = &m->bank[i];
+      b->p = malloc(MID_POLYS * sizeof *b->p); b->g = malloc(MID_GROUPS * sizeof *b->g);
+      ok = ok && b->p && b->g;
+      mid_clear(b);
+    }
+    m->pend = m->a = m->b = -1;
+    m->step = m->steps = 1;
+    m->bank[0].over = true; /* a cena que já está sendo montada chegaria pela metade */
+    g->mid = m;
+    if (ok) return;
+  }
+  for (int i = 0; i < 4; i++) { free(m->bank[i].p); free(m->bank[i].g); }
+  free(m->vram); free(m->pram); free(m->rlist);
+  free(m);
+  g->mid = NULL;
+}
+
+/* A cena do quadro seguinte: a de verdade ou uma do caminho até ela */
+static void hires_pick(NDS *n) {
+  Gpu3D *g = &n->g3;
+  struct Mid *m = g->mid;
+  if (!m || m->step >= m->steps) { hires_build(n); return; }
+  const MidBank *b = &m->bank[m->b];
+  Gpu3D *t = &m->tmp;
+  memset(t, 0, sizeof *t);
+  t->tvtx = m->tv; t->vram[0] = m->vram; t->pram[0] = m->pram;
+  for (int i = 0; i < b->n; i++) {
+    const MidPoly *p = &b->p[i];
+    t->cur_polyattr = p->attr; t->texparam = p->tex; t->pltt_base = p->pltt; t->zero_dot_w = p->zdw; t->flush_attr = p->flush;
+    memcpy(t->viewport, p->vp, sizeof p->vp);
+    t->polymode = p->nv == 4;
+    for (int v = 0; v < p->nv; v++) {
+      Vtx *o = &m->tv[v];
+      for (int k = 0; k < 4; k++) o->pos[k] = (int32_t)(p->from[v][k] + ((int64_t)p->pos[v][k] - p->from[v][k]) * m->step / m->steps);
+      memcpy(o->col, p->col[v], sizeof o->col); memcpy(o->tc, p->tc[v], sizeof o->tc);
+      o->clipped = false;
+    }
+    submit_polygon(t);
+  }
+  sort_list(m->pram, t->npoly, t->nopaque, g->flush_attr & 1, m->rlist);
+  Poly **rl = g->rlist;
+  int nr = g->nrender;
+  g->rlist = m->rlist; g->nrender = t->npoly;
+  hires_build(n);
+  g->rlist = rl; g->nrender = nr;
+}
+
 /* A mesma cena continua (nada mudou desde o VBlank anterior), mas a alta resolução acabou de ser ligada e ainda não a tem */
-static void hires_scene(NDS *n) { clear_buffers(n); hires_build(n); }
+static void hires_scene(NDS *n) { clear_buffers(n); hires_pick(n); }
 
 void g3_render(NDS *n) {
   Gpu3D *g = &n->g3;
   clear_buffers(n);
-  if (n->hr) hires_build(n);
+  if (n->hr) hires_pick(n);
   static RPoly rps[MAX_POLYS];
   int j = 0;
   for (int i = 0; i < g->nrender; i++) {
@@ -1874,28 +2095,15 @@ void g3_vblank(NDS *n) {
                    ((g->rclear_depth ^ g->clear_depth) & 0x7FFF) == 0 && g->rclear_off == g->clear_off && g->rfog_color == g->fog_color &&
                    g->rfog_offset == (g->fog_offset & 0x7FFF) * 0x200 && !memcmp(g->rfog_table, g->fog_table, 32) && !memcmp(g->rtoon, g->toon, 64) &&
                    !memcmp(g->redge, g->edge, 16);
+  bool step = g->mid && mid_vblank(g->mid, g->swap_pending);
   if (g->swap_pending) {
     Poly *list = g->pram[g->sw_bank];
-    if (g->sw_npoly) {
-      int io = 0, it = g->sw_nopaque;
-      for (int i = 0; i < g->sw_npoly; i++) {
-        if (list[i].translucent) g->rlist[it++] = &list[i];
-        else g->rlist[io++] = &list[i];
-      }
-      int nsort = (g->flush_attr & 1) ? g->sw_nopaque : g->sw_npoly;
-      /* ordenação estável: os opacos (que vêm antes) e depois os translúcidos pela chave */
-      for (int i = 1; i < nsort; i++) {
-        Poly *k = g->rlist[i];
-        int jj = i - 1;
-        while (jj >= 0 && g->rlist[jj]->sortkey > k->sortkey) { g->rlist[jj + 1] = g->rlist[jj]; jj--; }
-        g->rlist[jj + 1] = k;
-      }
-    }
+    sort_list(list, g->sw_npoly, g->sw_nopaque, g->flush_attr & 1, g->rlist);
     g->nrender = g->sw_npoly;
     regs_same = false;
   }
   g->swap_pending = false;
-  if (regs_same && n->fb3d_valid) { if (n->hr && !hires_has_scene(n->hr)) hires_scene(n); return; }
+  if (regs_same && n->fb3d_valid) { if (n->hr && (step || !hires_has_scene(n->hr))) hires_scene(n); return; }
   g->rdisp = dcnt;
   g->ralpha_ref = (dcnt & 4) ? g->alpha_ref : 0;
   g->rclear_color = g->clear_color;

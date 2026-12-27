@@ -271,6 +271,12 @@ static MenuResult video_adjust(Menu *m, Settings *s, int dir, const char *cfg_pa
     if (m->hires_off) return MR_NONE;
     s->smooth_edges = !s->smooth_edges;
     break;
+#if HAS_EXTRA
+  case VI_EXTRA:
+    if (m->hires_off) return MR_NONE;
+    s->extra_frame = !s->extra_frame;
+    break;
+#endif
 #endif
   case VI_MENU_SIZE: s->menu_size = cycle(s->menu_size, dir, MENU_SIZE_COUNT); break;
   default: return MR_NONE;
@@ -573,6 +579,9 @@ static int build_rows(const Menu *m, const Settings *s, Row *rows) {
           [VI_SCALE] = TR(lang, "Image size", "Tamanho da imagem"), [VI_FILTER] = TR(lang, "Image filter", "Filtro da imagem"),
 #if HAS_HIRES
           [VI_RES] = TR(lang, "3D resolution", "Resolu\xc3\xa7\xc3\xa3o 3D"), [VI_SMOOTH] = TR(lang, "Smooth edges", "Suavizar bordas"),
+#if HAS_EXTRA
+          [VI_EXTRA] = TR(lang, "Extra frame (test)", "Quadro extra (teste)"),
+#endif
 #endif
           [VI_MENU_SIZE] = TR(lang, "Menu size", "Tamanho do menu"), [VI_BACK] = TR(lang, "Back", "Voltar")};
       snprintf(r->label, sizeof r->label, "%s", V[item]);
@@ -585,7 +594,13 @@ static int build_rows(const Menu *m, const Settings *s, Row *rows) {
       case VI_FILTER: set_value(r, "< %s >", FILTER_LABEL[lang][s->filter]); break;
 #if HAS_HIRES
       case VI_RES:
+#if HAS_EXTRA
+      case VI_EXTRA:
+#endif
       case VI_SMOOTH:
+#if HAS_EXTRA
+        if (item == VI_EXTRA && !m->hires_off) { set_value(r, "< %s >", s->extra_frame ? TR(lang, "Yes", "Sim") : TR(lang, "No", "N\xc3\xa3o")); break; }
+#endif
         if (m->hires_off) snprintf(r->value, sizeof r->value, "%s", TR(lang, "Unavailable", "Indispon\xc3\xadvel"));
         else if (item == VI_SMOOTH) set_value(r, "< %s >", s->smooth_edges ? TR(lang, "Yes", "Sim") : TR(lang, "No", "N\xc3\xa3o"));
         else if (s->resolution == 0) set_value(r, "< %s >", TR(lang, "Automatic", "Autom\xc3\xa1tica"));
@@ -702,6 +717,9 @@ const char *menu_help(const Menu *m, int lang) {
     case VI_SMOOTH:
       if (m->hires_off) return TR(lang, HIRES_OFF_EN, HIRES_OFF_PT);
       return TR(lang, "Removes the jagged edges of 3D models", "Tira o serrilhado dos modelos 3D");
+#if HAS_EXTRA
+    case VI_EXTRA: return TR(lang, "One more image between two of the game's, for smoother motion", "Uma imagem a mais entre duas do jogo: movimento mais liso");
+#endif
 #endif
     case VI_MENU_SIZE: return TR(lang, "Size of this menu's letters", "Tamanho das letras deste menu");
     default: return NULL;

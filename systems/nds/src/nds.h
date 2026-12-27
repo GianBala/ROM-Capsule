@@ -149,6 +149,8 @@ typedef struct {
   int32_t proj[16], pos[16], vec[16], tex[16];
   int32_t clip[16];
   bool clip_dirty;
+  uint32_t mtx_count;             /* quantas matrizes de recorte já houve (quadro extra) */
+  struct Mid *mid;                /* o quadro extra (gpu3d.c); NULL = desligado */
   int32_t pos_stack[32][16], vec_stack[32][16];
   int32_t proj_stack[16], tex_stack[16];
   int sp, proj_sp, tex_sp;        /* ponteiros das pilhas: 6 bits na de posição/vetor (32 entradas, a de índice 31 só existe como erro) e 1 bit nas de projeção e textura */
@@ -475,6 +477,7 @@ void g3_dma7_try(NDS *n);
 bool nds_dma7_active(const NDS *n);
 void nds_dma7_burst(NDS *n);
 void g3_render(NDS *n);
+void g3_extra(NDS *n, bool on); /* o quadro extra entre duas cenas, na imagem em alta resolução (protótipo) */
 /* spu.c */
 void wifi_reset(NDS *n);
 void wifi_power_changed(NDS *n, uint16_t old_powcnt2); /* chamado depois de escrever POWCNT2: o relógio do chip anda ou para; old_powcnt2 = o valor de antes */

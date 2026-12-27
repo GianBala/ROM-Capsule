@@ -63,6 +63,8 @@ static Uint64 pool_waited;      /* o tempo (contador do SDL) em que a principal 
 static Hires *g_hires;
 static int hl_hires;            /* --hires N[s] (só com --headless) */
 static bool hl_smooth;
+static bool hl_extra;           /* --extra (com --hires): o quadro extra */
+static bool normal_speed = true; /* fora dela não há quadro extra: o turbo já dá mais cenas por segundo */
 
 static bool pool_step(void) { /* faz uma tarefa, com a trava na mão; false = não há mais nenhuma para começar */
   if (pool_job.next >= pool_job.count) return false;
@@ -537,6 +539,7 @@ static void draw_screens(View *v, SDL_Texture *tex, NDS *g, const Settings *s, c
     hires_config(g_hires, s->resolution, s->smooth_edges, fmax((double)a->w / SCREEN_W, (double)a->h / SCREEN_H));
     hires_attach(g_hires, g);
   }
+  g3_extra(g, s->extra_frame && normal_speed && g->hr);
   static uint32_t frame[SCREEN_W * SCREEN_H * 2];
   memcpy(frame, screen_fb(g, true, false), sizeof(uint32_t) * SCREEN_W * SCREEN_H);
   memcpy(frame + SCREEN_W * SCREEN_H, screen_fb(g, false, false), sizeof(uint32_t) * SCREEN_W * SCREEN_H);
@@ -965,6 +968,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
     double spd = dslink_connected(&g->link) ? 1.0 : speed_factor(&cfg, turbo_on); /* conectado, o turbo fica de fora: o outro jogo não acompanharia */
 
     bool draw_after;
+    normal_speed = spd == 1.0;
     bool draw_now = pace_draw_next(&pace, spd, &draw_after); /* o que o monitor não mostraria nem é composto */
     nds_set_draw(g, draw_now, draw_after);
 #ifdef POKE_LINKSTAT
@@ -1131,6 +1135,7 @@ int main(int argc, char **argv) {
   for (int i = 1; i < argc; i++) {
     const char *a = argv[i];
     if (!strcmp(a, "--headless")) hl = true;
+    else if (!strcmp(a, "--extra")) hl_extra = true;
     else if (!strcmp(a, "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
     else if (!strcmp(a, "--restart") && i + 1 < argc) restart_at = atoi(argv[++i]);
     else if (!strcmp(a, "--hires") && i + 1 < argc) { char c = 0; if (sscanf(argv[++i], "%d%c", &hl_hires, &c) < 1 || hl_hires < 1 || hl_hires > 6) hl_hires = 1; hl_smooth = c == 's'; }
@@ -1241,6 +1246,7 @@ int main(int argc, char **argv) {
     if (!g_hires) { fprintf(stderr, "[hires] sem memoria\n"); return 1; }
     hires_config(g_hires, hl_hires, hl_smooth, hl_hires);
     hires_attach(g_hires, &g);
+    g3_extra(&g, hl_extra);
   }
   int rc = hl ? (g_remote_dir ? remote_loop(&g, g_remote_dir) : headless(&g, frames, press, np, touch, nt, shot, ns, rom, sav, restart_at)) : window_loop(&g, rom, sav, scale, frames, config);
   if (hl && hl_hires) hires_close(g_dead ? NULL : &g);

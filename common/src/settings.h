@@ -66,6 +66,7 @@ typedef struct {
   FilterMode filter;  /* filtro da ampliação */
 #if HAS_HIRES
   int resolution;     /* quantas vezes a resolução do aparelho (RESOLUTIONS); 0 = automática, pelo tamanho da janela */
+  bool extra_frame;   /* DS (HAS_EXTRA): uma cena a mais entre duas do jogo */
   bool smooth_edges;  /* desenha no dobro da resolução em cada eixo e reduz: bordas sem serrilhado */
 #endif
   int turbo_audio;    /* TurboAudio */

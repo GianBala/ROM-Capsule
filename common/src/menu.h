@@ -22,6 +22,9 @@ enum {
   VI_SCALE, VI_FILTER,
 #if HAS_HIRES
   VI_RES, VI_SMOOTH,
+#if HAS_EXTRA
+  VI_EXTRA,
+#endif
 #endif
   VI_MENU_SIZE, VI_BACK, VI_COUNT };
 typedef enum { SCR_MAIN, SCR_KEYS, SCR_PAD, SCR_CLOCK, SCR_VIDEO, SCR_TURBO } Screen;

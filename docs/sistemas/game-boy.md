@@ -62,6 +62,8 @@ O código é um só para o Game Boy e o Color, `common/src/halfstep.h`.
 
 - **A rolagem, e não os pixels.** O PPU guarda a rolagem de cada linha e a OAM dos últimos quadros. No VBlank, o que acabou de andar depois de um quadro parado é desenhado de novo na metade do passo. O que já
   anda todo quadro fica como está, e um salto de mais de 8 pixels não é um passo.
+- **Um personagem é seguido inteiro** (`half_find`). Para trocar a perna de quem anda, os jogos o espelham, e as metades trocam de lugar na OAM: seguida só pelo lugar, cada uma parecia andar 8 pixels, e o personagem saía
+  partido por um quadro. Vale o passo que explica o maior número de partes do corpo. Conferido em 27/12/2026 nos seis jogos, e no Yellow também com o Pikachu por cima do personagem.
 - **Só vale se o quadro se refaz igual.** Antes, o mesmo código redesenha o quadro como ele é; se o resultado não for idêntico à imagem do aparelho (a VRAM mudou no meio da tela), a janela mostra a do aparelho.
 - **O preço é meio passo de atraso** na câmera. A imagem do aparelho, a memória e o `--shot` não mudam.
 - Na geração 1 a câmera ainda para um quadro a cada 17: é do próprio jogo, entre um passo e o outro.

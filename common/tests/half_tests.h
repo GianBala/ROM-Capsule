@@ -8,6 +8,12 @@ static int ht_x(const uint32_t *p, int y) { for (int x = 0; x < SCREEN_W; x++) i
 static int ht_y(const uint32_t *p, int x) { for (int y = 0; y < SCREEN_H; y++) if (p[y * SCREEN_W + x] != p[SCREEN_W * SCREEN_H - 1]) return y; return -1; }
 static void ht_sprite(int i, int x, int y, int tile) { g.oam[i * 4] = (uint8_t)(y + 16); g.oam[i * 4 + 1] = (uint8_t)(x + 8); g.oam[i * 4 + 2] = (uint8_t)tile; g.oam[i * 4 + 3] = 0; }
 
+/* um personagem de 16 pixels de largura em x, como os jogos o põem na OAM a partir do lugar i; espelhado, a primeira metade é a da direita */
+static void ht_body(int i, int x, int y, int tile, bool flip) {
+  for (int k = 0; k < 2; k++) { ht_sprite(i + k, x + 8 * (flip ? 1 - k : k), y, tile + k); g.oam[(i + k) * 4 + 3] = flip ? 0x20 : 0; }
+}
+static int ht_wide(const uint32_t *p, int y) { int n = 0; for (int x = 0; x < SCREEN_W; x++) n += p[y * SCREEN_W + x] != p[SCREEN_W * SCREEN_H - 1]; return n; }
+
 static void half_tests(void) {
   puts("== quadro extra: a câmera e os sprites no meio do passo");
   gb_write(&g, 0xFF40, 0);
@@ -39,6 +45,31 @@ static void half_tests(void) {
   g.oam[9 * 4 + 2] = 1; ht_sprite(9, 46, 64, 1); ht_run(12);
   CHECK(ht_x(ht_img(), 66) == 45, "e um que trocou de desenho (a perna de quem anda), pelo lugar na OAM");
   ht_run(12);
+  { /* quem anda é espelhado para trocar a perna: as duas metades trocam de lugar na OAM (o personagem saía partido por um quadro) */
+    memset(g.oam, 0, sizeof g.oam); ht_body(0, 64, 100, 1, false);
+    for (int i = 0; i < 3; i++) ht_run(12);
+    ht_body(0, 64, 100, 1, true); ht_run(14);
+    CHECK(ht_half.moved && ht_x(ht_img(), 102) == 64 && ht_wide(ht_img(), 102) == 16, "o personagem do meio, espelhado enquanto a câmera anda, não sai do lugar");
+    ht_run(14);
+    ht_body(0, 66, 100, 1, false); ht_run(14);
+    CHECK(ht_x(ht_img(), 102) == 65 && ht_wide(ht_img(), 102) == 16, "um que anda 2 e é espelhado aparece inteiro, com 1");
+    ht_run(14);
+    bool whole = true;
+    for (int d = 4, x = 66; d <= 6; d += 2) /* a 6, a outra metade é a que está mais perto (o Pikachu do Yellow) */
+      for (int f = 0; f < 4; f++) {
+        x += d;
+        ht_body(0, x, 100, 1, f == 0 || f == 3); g.oam[2] = (uint8_t)(1 + (f & 1)); g.oam[6] = (uint8_t)(2 - (f & 1)); ht_run(14);
+        whole &= ht_x(ht_img(), 102) == x - d / 2 && ht_wide(ht_img(), 102) == 16;
+        ht_run(14);
+      }
+    CHECK(whole, "...e os que andam 4 ou 6, com outro desenho, espelhados ou não");
+    memset(g.oam, 0, sizeof g.oam); ht_body(0, 64, 100, 1, false); ht_body(2, 70, 100, 1, false);
+    for (int i = 0; i < 3; i++) ht_run(14);
+    ht_body(0, 64, 100, 1, true); ht_body(2, 74, 100, 1, false); ht_run(14);
+    CHECK(ht_x(ht_img(), 102) == 64 && ht_wide(ht_img(), 102) == 24, "...e com um em cima do outro, cada um segue o seu passo");
+    ht_run(14); ht_run(12); ht_run(12); ht_run(12);
+    memset(g.oam, 0, sizeof g.oam); ht_sprite(9, 46, 64, 1); ht_run(12); ht_run(12); ht_run(12);
+  }
   ht_sprite(9, 100, 64, 1); ht_run(12);
   CHECK(!ht_half.moved && ht_x(g.fb, 66) == 100, "um salto não é um passo");
   ht_run(12); ht_run(52);

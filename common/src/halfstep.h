@@ -44,21 +44,37 @@ static inline uint8_t half_mid(uint8_t now, uint8_t was, uint8_t before) {
 
 static inline bool half_near(const uint8_t *a, const uint8_t *b) { return abs(a[0] - b[0]) <= HALF_JUMP && abs(a[1] - b[1]) <= HALF_JUMP; }
 
-/* Os sprites no meio do passo. Cada um é procurado no quadro anterior pelo lugar na OAM; se a ordem mudou (um personagem entrou ou saiu da tela), pelo mesmo desenho mais perto. */
+static inline int half_max(int a, int b) { return a > b ? a : b; }
+
+/* O sprite do quadro anterior que é o sprite i deste (-1 = nenhum). O lugar na OAM sozinho não serve: para trocar a perna de quem anda, os jogos espelham o personagem, e a metade da esquerda passa
+ * para a direita. Os 8 pixels entre as duas não são um passo: no meio dele uma ficaria em cima da outra. Vale o passo que explica mais partes do corpo (até quatro sprites encostados, em lugares seguidos da OAM: dois personagens podem
+ * estar um em cima do outro); no empate, o que tem o mesmo desenho, depois o mais curto, depois o do mesmo lugar. */
+static inline int half_find(const uint8_t *now, const uint8_t *was, int i) {
+  const uint8_t *s = now + i;
+  int best = -1, top = 0;
+  for (int k = 0; k < 160; k += 4) {
+    const uint8_t *o = was + k;
+    if (!half_near(s, o)) continue;
+    int dy = s[0] - o[0], dx = s[1] - o[1], parts = 0;
+    for (int a = half_max(i - 12, 0); a < 160 && a <= i + 12; a += 4) {
+      if (!half_near(now + a, s)) continue;
+      for (int b = half_max(k - 12, 0); b < 160 && b <= k + 12; b += 4) if (now[a] - was[b] == dy && now[a + 1] - was[b + 1] == dx) { parts++; break; }
+    }
+    bool same = s[2] == o[2] && s[3] == o[3];
+    if (parts < 2 && !same && k != i) continue; /* um sprite solto, com outro desenho e noutro lugar da OAM: é outro */
+    int score = parts * 256 + same * 128 - 2 * (abs(dy) + abs(dx)) + (k == i);
+    if (score > top) { top = score; best = k; }
+  }
+  return best;
+}
+
+/* Os sprites no meio do passo */
 static inline void half_oam(const Half *h, uint8_t out[160]) {
   const uint8_t *now = h->f[h->cur].oam, *was = h->f[(h->cur + 2) % 3].oam, *before = h->f[(h->cur + 1) % 3].oam;
   memcpy(out, now, 160);
   for (int i = 0; i < 160; i += 4) {
-    int j = i;
-    if (!half_near(now + i, was + i)) {
-      int best = 2 * HALF_JUMP + 1;
-      j = -1;
-      for (int k = 0; k < 160; k += 4) {
-        int d = abs(now[i] - was[k]) + abs(now[i + 1] - was[k + 1]);
-        if (now[i + 2] == was[k + 2] && now[i + 3] == was[k + 3] && half_near(now + i, was + k) && d < best) { best = d; j = k; }
-      }
-      if (j < 0) continue;
-    }
+    int j = half_find(now, was, i);
+    if (j < 0) continue;
     if (was[j] != before[j] || was[j + 1] != before[j + 1]) continue; /* os dois eixos são do mesmo passo */
     out[i] = half_mid(now[i], was[j], was[j]);
     out[i + 1] = half_mid(now[i + 1], was[j + 1], was[j + 1]);

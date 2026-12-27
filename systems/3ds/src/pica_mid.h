@@ -187,7 +187,7 @@ static inline void mid_parts(const CV *a, const CV *b, uint32_t nv, const uint32
   for (uint32_t i = 0; i < nv; i++) up[i] = i;
   const uint32_t step = topo == 0 || topo == 3 ? 3 : 1;
   for (uint32_t i = 0; i + 2 < count; i += step) {
-    const uint32_t x = slot[topo == 2 ? 0 : i], y = slot[i + 1], z = slot[i + 2];
+    const uint32_t c[3] = {topo == 2 ? 0 : i, i + 1, i + 2}, x = slot ? slot[c[0]] : c[0], y = slot ? slot[c[1]] : c[1], z = slot ? slot[c[2]] : c[2]; /* sem índices, cada vértice é o da vez */
     if (x == y || y == z || x == z) continue; /* as emendas de uma tira */
     up[mid_root(up, x)] = mid_root(up, y); up[mid_root(up, y)] = mid_root(up, z);
   }

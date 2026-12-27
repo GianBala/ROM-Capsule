@@ -484,6 +484,20 @@ static void test_mid_scenery(void) {
   mid_mix(from, grass[1], NV, o);
   mid_parts(from, grass[1], NV, slot, NI, 0, &go, false, o);
   CHECK(o[4 * NOVO].p[3] > 5, "quadro extra: sem a conta desta cena, o recolhido também sai da frente da câmera (%g)", o[4 * NOVO].p[3]);
+  { /* o mesmo num desenho sem índices, em que cada vértice é o da vez (slot = NULL): dois triângulos soltos trocam de lugar no buffer */
+    CV v[2][24], w[24];
+    memset(v, 0, sizeof v);
+    for (int t = 0; t < 2; t++) for (int i = 0; i < 24; i++) {
+      int at = i / 3 - 4;
+      if (t && (at == 1 || at == 2)) at = 3 - at;
+      mid_cam((float)at * 0.4f + 0.1f * (float)(i % 3 == 1), 0.2f * (float)(i % 3 == 2), 6, t, v[t][i].p);
+    }
+    CHECK(mid_mix(v[0], v[1], 24, w), "quadro extra: um desenho sem índices também anda");
+    mid_parts(v[0], v[1], 24, NULL, 24, 0, &go, true, w);
+    mid_cam(2 * 0.4f, 0, 6, 0, p); mid_cam(2 * 0.4f, 0, 6, 1, q);
+    for (int k = 0; k < 4; k++) want[k] = (p[k] + q[k]) * 0.5f;
+    CHECK(mid_off(w[15].p, want, &(MidGo){0}) < 0.004f, "quadro extra: ...e cada pedaço fica no meio do caminho dele (%g e %g)", w[15].p[0], want[0]);
+  }
   /* a câmera andou a distância entre duas estacas da cerca: a que entrou não rouba o par da vizinha */
   mid_next(m, 0); memset(&m->go, 0, sizeof m->go); m->go.m[0][3] = -0.3f * 8;
   const CV *g[2][6];

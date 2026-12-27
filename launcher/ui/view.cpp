@@ -532,6 +532,7 @@ void View::draw_list(float w, float h) {
     std::string m = "Nenhum jogo encontrado para “" + trim(query) + "”.";
     Para(m.c_str(), 14, t.muted);
   }
+  if (pad_edge && nav_list) { ImGui::SetScrollY(pad_edge < 0 ? 0 : ImGui::GetScrollMaxY()); pad_edge = 0; }
   ImGui::EndChild();
   ImGui::PopStyleVar();
   ImGui::PopStyleColor();
@@ -569,6 +570,7 @@ void View::draw_pane(float w, float h) {
   draw_content(g);
   if (pad_content) { focus_on(""); pad_content = false; }
   Gap(4);
+  if (pad_edge && ImGui::IsWindowFocused()) { ImGui::SetScrollY(pad_edge < 0 ? 0 : ImGui::GetScrollMaxY()); pad_edge = 0; }
   content_scrolls = ImGui::GetScrollMaxY() > 0.5f;
   ImGui::EndChild();
   ImGui::PopStyleVar();
@@ -978,7 +980,9 @@ void View::sec_summary(Game &g) {
       Chip(al, 2);
       ImVec2 ca = ImGui::GetItemRectMin(), cb = ImGui::GetItemRectMax();
       ImGui::SetCursorScreenPos(ca);
-      ImGui::InvisibleButton("##aviso_rom", ImVec2(cb.x - ca.x, cb.y - ca.y));
+      Hit("##aviso_rom", ImVec2(cb.x - ca.x, cb.y - ca.y));
+      track("aviso:rom");
+      if (Focused()) focus_ring(dl, ca, cb, S(12));
       if (ImGui::IsItemHovered()) { ImGui::SetMouseCursor(ImGuiMouseCursor_Hand); ImGui::SetItemTooltip("%s", g.rom.detail); }
     }
     ImGui::SetCursorScreenPos(ImVec2(bx, cy - bh * 0.5f));
@@ -1690,6 +1694,86 @@ bool View::pad_resolve() {
   return false;
 }
 
+// Um passo do direcional na aba Jogos. A tela tem cinco áreas (a barra de cima, a lista, o conteúdo e as ações do painel, o rodapé), e cada uma é lida em linhas: para cima e para baixo vão à linha
+// vizinha, sem pular nenhuma, e só saem da área na ponta dela; para os lados, ao vizinho da mesma linha. Assim, tudo o que se clica é alcançado, com as seções abertas ou fechadas.
+void View::pad_step(unsigned dir) {
+  enum Zone { Top, List, Body, Act, Foot };
+  const std::vector<Live> &all = track_live();  // o quadro anterior
+  const float mid = ImGui::GetIO().DisplaySize.y * 0.5f;
+  auto zone = [&](const Live &l) {
+    if (strstr(l.win->Name, "##lista_")) return List;
+    if (strstr(l.win->Name, "##conteudo_")) return Body;
+    if (strstr(l.win->Name, "##acoes_")) return Act;
+    return l.a.y < mid ? Top : Foot;
+  };
+  auto same_row = [](const Live &p, const Live &q) { return std::min(p.b.y, q.b.y) - std::max(p.a.y, q.a.y) >= std::min(p.b.y - p.a.y, q.b.y - q.a.y) * 0.5f; };
+  const ImGuiID id = ImGui::GetCurrentContext()->NavId;
+  const Live *cur = nullptr;
+  for (const Live &l : all) if (l.id == id) cur = &l;
+  if (!cur) return pad_goto(PadGo::Home);
+  const Zone z = zone(*cur);
+  if (pad_x_id != id) pad_x = (cur->a.x + cur->b.x) * 0.5f;
+  // de uma linha, o item mais perto da coluna
+  auto in_row = [&](Zone to, const Live &row) {
+    const Live *best = nullptr;
+    float bd = 0, bc = 0;
+    for (const Live &l : all) {
+      if (zone(l) != to || !same_row(l, row)) continue;
+      float d = std::max(0.0f, std::max(l.a.x - pad_x, pad_x - l.b.x)), c = fabsf((l.a.x + l.b.x) * 0.5f - pad_x);
+      if (!best || d < bd - 0.5f || (d < bd + 0.5f && c < bc)) best = &l, bd = d, bc = c;
+    }
+    return best;
+  };
+  // a primeira linha da área (down) ou a última, depois de `from` se ele for desta área
+  auto next_row = [&](Zone to, bool down, const Live *from, bool visible) {
+    const Live *row = nullptr;
+    for (const Live &l : all) {
+      if (zone(l) != to || (visible && !l.visible)) continue;
+      if (from && (same_row(l, *from) || (down ? l.a.y + l.b.y <= from->a.y + from->b.y : l.a.y + l.b.y >= from->a.y + from->b.y))) continue;
+      if (!row || (down ? l.a.y < row->a.y : l.b.y > row->b.y)) row = &l;
+    }
+    return row ? in_row(to, *row) : nullptr;
+  };
+  const Live *to = nullptr;
+  bool side = false;
+  if (dir & (Pad::Up | Pad::Down)) {
+    const bool down = (dir & Pad::Down) != 0;
+    to = next_row(z, down, cur, false);
+    float split = 0;  // onde a lista acaba e o painel começa
+    for (const Live &l : all) if (zone(l) == List) split = std::max(split, l.b.x);
+    const bool left = pad_x <= split;
+    if (!to) switch (z) {
+      case Top: if (down) { to = left ? next_row(List, true, nullptr, true) : next_row(Body, true, nullptr, true); if (!to) to = next_row(left ? Body : Act, true, nullptr, true); if (!to) to = next_row(List, true, nullptr, true); } break;
+      case List: to = next_row(down ? Foot : Top, down, nullptr, false); break;
+      case Body: to = next_row(down ? Act : Top, down, nullptr, false); if (!to && down) to = next_row(Foot, down, nullptr, false); break;
+      case Act: to = next_row(down ? Foot : Body, down, nullptr, false); if (!to && !down) to = next_row(Top, down, nullptr, false); break;
+      case Foot: if (!down) { to = left ? next_row(List, false, nullptr, true) : next_row(Act, false, nullptr, true); if (!to) to = next_row(Body, false, nullptr, true); if (!to) to = next_row(List, false, nullptr, true); } break;
+    }
+  } else {
+    const bool right = (dir & Pad::Right) != 0;
+    for (const Live &l : all)
+      if (&l != cur && zone(l) == z && same_row(l, *cur) && (right ? l.a.x >= cur->b.x - 1 : l.b.x <= cur->a.x + 1) && (!to || (right ? l.a.x < to->a.x : l.b.x > to->b.x))) to = &l;
+    side = true;
+    if (!to && !right && (z == Body || z == Act)) return pad_goto(PadGo::Home);  // de volta ao jogo escolhido
+    if (!to && right && z == List) {  // para o que está à vista no painel na mesma altura, a começar pela esquerda
+      const float cy = (cur->a.y + cur->b.y) * 0.5f;
+      const Live *row = nullptr;
+      auto dist = [&](const Live &l) { return fabsf((l.a.y + l.b.y) * 0.5f - cy); };
+      for (const Live &l : all) if ((zone(l) == Body || zone(l) == Act) && l.visible && (!row || dist(l) < dist(*row))) row = &l;
+      if (row) { pad_x = -1e6f; to = in_row(zone(*row), *row); }
+    }
+  }
+  if (!to) return;
+  if (side || (to->b.x - to->a.x > S(300) && zone(*to) == Body)) pad_x = side ? (to->a.x + to->b.x) * 0.5f : to->a.x;  // um título de seção ocupa a linha toda: dali se desce pela esquerda
+  pad_x_id = to->id;
+  if (dir & (Pad::Up | Pad::Down) && zone(*to) <= Body && zone(*to) != Top) {
+    const float h = to->win->InnerRect.GetHeight(), y0 = to->win->DC.CursorStartPos.y, y1 = to->win->DC.CursorMaxPos.y;  // o conteúdo inteiro, rolado como está
+    if (!next_row(zone(*to), false, to, false) && to->b.y - y0 < h * 0.9f) pad_edge = -1;
+    else if (!next_row(zone(*to), true, to, false) && y1 - to->a.y < h * 0.9f) pad_edge = 1;
+  }
+  focus_on(to->name);
+}
+
 void View::pad_frame() {
   ImGuiIO &io = ImGui::GetIO();
   ImGuiContext &g = *ImGui::GetCurrentContext();
@@ -1722,20 +1806,26 @@ void View::pad_frame() {
   }
   if (pad_go != PadGo::None && (over || pad_resolve() || ++pad_tries > 120)) { pad_go = PadGo::None; pad_lost = 0; }
 
-  // entre a lista e o painel: a ImGui só passa de um para o outro se houver algo na mesma altura; senão, vai para o jogo escolhido ou para o botão principal dele
-  if (pad_side && ++pad_side_n > 2) {
-    if (g.NavId != pad_side_id) {}
-    else if (pad_side == Pad::Up) focus_on(T("Ver os textos das licenças", "View the license texts"));  // no Sobre, o link pode estar abaixo do que se vê
-    else if (!over && tab == 0 && nav_list == (pad_side == Pad::Right)) pad_goto(nav_list ? PadGo::Main : PadGo::Home);
+  if (pad_side && ++pad_side_n > 2) {  // no Sobre, o link pode estar abaixo do que se vê, e a ImGui não o acha
+    if (g.NavId == pad_side_id) focus_on(T("Ver os textos das licenças", "View the license texts"));
     pad_side = 0;
   }
-  if (tab == 0 && !over) if (unsigned d = pad_hit & ~pad_eat & (Pad::Left | Pad::Right)) { pad_side = d; pad_side_n = 0; pad_side_id = g.NavId; }
   if (dlg == Dlg::About && !about_lic && (pad_hit & ~pad_eat & Pad::Up)) { pad_side = Pad::Up; pad_side_n = 0; pad_side_id = g.NavId; }
   if (dlg == Dlg::About && about_lic && pad_dy == 0) pad_dy = (float)((int)((pad.down & Pad::Down) != 0) - (int)((pad.down & Pad::Up) != 0)) * S(900) * std::min(io.DeltaTime, 0.05f);  // só há o Voltar: as setas rolam o texto
 
+  // na aba Jogos quem anda é pad_step, e não a ImGui: ela escolhe o vizinho pela distância e, com as seções do painel fechadas, o vão no meio fazia as setas pularem para a lista
+  unsigned off = pad_eat;  // o que a ImGui não recebe
+  if (tab == 0 && !over && pad_on) {
+    unsigned d = pad.down & ~pad_eat & Pad::Dirs, h = pad_hit & ~pad_eat & Pad::Dirs;
+    float t0 = pad_held, delay = io.KeyRepeatDelay, rate = io.KeyRepeatRate;
+    pad_held = h || !d ? 0 : pad_held + io.DeltaTime;
+    if (h || (d && pad_held >= delay && floorf((pad_held - delay) / rate) != floorf((t0 - delay) / rate))) pad_step(h ? h : d);
+    off |= Pad::Dirs;
+  } else pad_held = 0;
+
   auto key = [&](ImGuiKey k, unsigned b) {
-    if ((pad_hit | pad.down) & b & ~pad_eat) io.AddKeyEvent(k, true);
-    if (!(pad.down & b) || (pad_eat & b)) io.AddKeyEvent(k, false);
+    if ((pad_hit | pad.down) & b & ~off) io.AddKeyEvent(k, true);
+    if (!(pad.down & b) || (off & b)) io.AddKeyEvent(k, false);
   };
   key(ImGuiKey_GamepadDpadUp, Pad::Up);
   key(ImGuiKey_GamepadDpadDown, Pad::Down);

@@ -2645,6 +2645,235 @@ void run_pad(const std::string &dir, const char *synth) {
   g_real = false;
 }
 
+// Tudo o que se clica com o mouse, em cada tela e estado do launcher, tem de receber o contorno pelas setas e ficar à vista. A lista não é escrita à mão: é o que a tela registrou neste quadro.
+void run_pad_tudo(const std::string &dir, const char *synth) {
+  sandbox(dir);
+  pkn_mkdir_p(dir.c_str());
+  std::error_code ec;
+  for (auto &e : fs::directory_iterator(fs::u8path(synth), ec)) fs::copy_file(e.path(), fs::u8path(dir) / e.path().filename(), fs::copy_options::overwrite_existing, ec);
+  App app;
+  char err[300] = "";
+  CHECK(app.init(err, sizeof err), "%s", err);
+  set_lang(Lang::Pt);
+  app.no_spawn = true;
+  Gfx gx;
+  if (!gfx_init(gx, 1320, 780)) return;
+  app.theme_pref = 1;
+  {
+    View view(app, gx.win, gx.ren);
+    view.force_builtin = true;
+    UiPad ui{gx, app, view};
+    const auto CIMA = SDL_GAMEPAD_BUTTON_DPAD_UP, BAIXO = SDL_GAMEPAD_BUTTON_DPAD_DOWN, DIREITA = SDL_GAMEPAD_BUTTON_DPAD_RIGHT, ESQUERDA = SDL_GAMEPAD_BUTTON_DPAD_LEFT, OK = SDL_GAMEPAD_BUTTON_SOUTH, VOLTA = SDL_GAMEPAD_BUTTON_EAST;
+    CHECK(monta_transferencia(app, dir));
+    for (const char *k : {"Red", "Emerald", "Platinum", "HeartGold", "Black", "White2", "X", "Y"}) {
+      Game &g = app.games[(size_t)app.find(k)];
+      if (!g.built) { g.built = true; g.built_exe = J(dir, "g.gbc"); g.built_saves_dir = g.built_data_dir = dir; }
+      g.build = Build::Ready;
+      for (auto &p : g.prof) p.exists = true;
+      g.prof_time = 1e9;
+    }
+    CHECK(view.pad.init(true) && ui.liga(), "%s", SDL_GetError());
+    ui.bt(BAIXO);  // o primeiro toque só mostra o contorno
+    int telas = 0, itens = 0;
+    // o que se clica agora; com um menu ou um diálogo aberto, só o que está nele
+    auto clicaveis = [&] {
+      ImGuiContext &c = *ImGui::GetCurrentContext();
+      std::vector<Live> v;
+      for (auto &l : track_live()) if (!c.OpenPopupStack.Size || (c.OpenPopupStack.back().Window && l.win->RootWindow == c.OpenPopupStack.back().Window)) v.push_back(l);
+      return v;
+    };
+    // as setas têm de chegar a tudo, a partir de onde a pessoa entra na tela, e cada parada tem de estar à vista
+    auto varre = [&](std::vector<std::string> fila, const std::string &estado) {
+      telas++;
+      ui.run(4);
+      std::string orfaos = track_orphans(), erro, falta;
+      std::vector<std::string> todos;
+      for (auto &l : clicaveis()) todos.push_back(l.name);
+      itens += (int)todos.size();
+      if (fila.empty()) { ui.bt(BAIXO); fila.push_back(ui.foco()); }
+      g_blind = true;
+      bool lista = false;
+      for (size_t i = 0; i < fila.size() && erro.empty(); i++) {
+        if (!fila[i].compare(0, 5, "card:")) { if (lista && i) continue; lista = true; }  // a lista por dentro é conferida em run_pad
+        for (auto d : {CIMA, BAIXO, ESQUERDA, DIREITA}) {
+          focus_on(fila[i]);
+          ui.run(3);
+          if (ui.foco() != fila[i]) { erro = "o foco não foi para " + fila[i]; break; }
+          ui.bt(d);
+          std::string f = ui.foco();
+          if (f.empty()) { erro = "o contorno sumiu a partir de " + fila[i]; break; }
+          bool vista = false;
+          for (auto &l : clicaveis()) vista |= l.name == f && l.visible;
+          if (!vista) { erro = "de " + fila[i] + " foi para " + f + ", fora da vista"; break; }
+          if (std::find(fila.begin(), fila.end(), f) == fila.end()) fila.push_back(f);
+        }
+      }
+      g_blind = false;
+      for (auto &t : todos) if (t.compare(0, 5, "card:") && std::find(fila.begin(), fila.end(), t) == fila.end()) falta += (falta.empty() ? "" : ", ") + t;
+      CHECK(!todos.empty() && orfaos.empty() && falta.empty() && erro.empty(), "%s: o controle não chega a: %s %s %s", estado.c_str(), falta.c_str(), erro.c_str(), orfaos.c_str());
+    };
+    auto abre = [&](int gi, int m) { for (int s = 0; s < 4; s++) view.open_section(gi, s, (m >> s) & 1); };
+    auto cheio = [&](int gi) {
+      Game &g = app.games[(size_t)gi];
+      for (int k = 0; k < 3; k++) app.set_group_game(gi, k, g.g->key);
+      if (app.supports_gba_slot(g)) app.set_slot2(gi, "Emerald");
+    };
+    const int cry = app.find("Crystal"), red = app.find("Red"), pt = app.find("Platinum");
+    auto rr = synth_rom(&pkn_games[cry], 71), ro = synth_rom(&pkn_games[red], 72);
+    std::string rom_c = J(dir, "Pokemon - Crystal Version.gbc"), rom_r = J(dir, "outro.gb");
+    write_all(rom_c, rr.data(), rr.size());
+    write_all(rom_r, ro.data(), ro.size());
+
+    struct Tam { int w, h; };
+    for (Tam tam : {Tam{1320, 780}, Tam{1080, 660}}) {
+      resize(gx, tam.w, tam.h);
+      std::string ts = std::to_string(tam.w) + "x" + std::to_string(tam.h) + " ";
+      // jogo pronto: cada combinação de seções abertas e fechadas, com e sem as escolhas que fazem aparecer os perfis
+      for (const char *key : {"Red", "Platinum", "Black", "X"}) {
+        int gi = app.find(key);
+        Game &g = app.games[(size_t)gi];
+        view.select(gi);
+        for (int k = 0; k < 3; k++) if (app.supports_group(g)) app.set_group_game(gi, k, "");
+        if (app.supports_gba_slot(g)) app.set_slot2(gi, "");
+        for (int c = 0; c < 2; c++) {
+          if (c && !app.supports_group(g)) continue;
+          if (c) cheio(gi);
+          for (int m = 0; m < 16; m++) {
+            if ((m & 1 && !app.supports_group(g)) || (m & 2 && !app.supports_gba_slot(g)) || (m & 8 && !(m & 2))) continue;
+            abre(gi, m);
+            varre({std::string("card:") + key, "Jogar"}, ts + key + (c ? " com grupo" : "") + ", seções " + std::to_string(m));
+          }
+        }
+      }
+      // os menus que se abrem por cima
+      view.select(pt);
+      abre(pt, 7);
+      ui.run(4);
+      for (const char *n : {"##menu", "janela", "cartucho", "grupo:janela2"}) {
+        focus_on(n); ui.run(3);
+        ui.bt(OK);
+        CHECK(ImGui::GetCurrentContext()->OpenPopupStack.Size == 1, "%s%s não abriu", ts.c_str(), n);
+        varre({}, ts + "menu " + n);
+        ui.bt(VOLTA);
+        CHECK(ImGui::GetCurrentContext()->OpenPopupStack.Size == 0 && ui.foco() == n, "%s%s não fechou, ou o foco se perdeu: \"%s\"", ts.c_str(), n, ui.foco().c_str());
+      }
+      for (auto d : {View::Dlg::Remove, View::Dlg::Migrate, View::Dlg::About}) {
+        view.open_dialog(d);
+        ui.run(6);
+        varre({}, ts + "diálogo " + std::to_string((int)d));
+        ui.bt(VOLTA);
+        CHECK(view.dlg == View::Dlg::None, "%so diálogo %d não fechou", ts.c_str(), (int)d);
+        ui.run(3);
+      }
+      // jogo sem build: sem ROM, com a ROM de outro jogo (o aviso tem um atalho para ele), com a ROM certa; e com outra pasta
+      view.select(cry);
+      Game &g = app.games[(size_t)cry];
+      const std::string cc = "card:Crystal";
+      for (int p = 0; p < 2; p++) {
+        app.set_custom(cry, p == 1);
+        std::string ps = p ? ", outra pasta" : "";
+        g.has_rom = false;
+        varre({cc}, ts + "sem ROM" + ps);
+        pick_and_wait(app, cry, rom_r);
+        CHECK(g.rom.verdict == PKN_ROM_OTHER_GAME, "veredito %s", pkn_verdict_name(g.rom.verdict));
+        varre({cc}, ts + "ROM de outro jogo" + ps);
+        pick_and_wait(app, cry, rom_c);
+        varre({cc}, ts + "ROM certa" + ps);
+      }
+      app.set_custom(cry, false);
+      // a build em andamento, com erro e desatualizada; o jogo pronto com a ROM aceita com aviso
+      g.job = std::make_unique<BuildJob>();
+      g.build = Build::Building;
+      g.job->step = 1;
+      varre({cc}, ts + "criando a build");
+      g.job->step = 3;
+      varre({cc}, ts + "conferindo a build");
+      g.job.reset();
+      g.build = Build::Error;
+      g.err = "erro de teste";
+      varre({cc, "Tentar de novo"}, ts + "build com erro");
+      g.err.clear();
+      g.built = true; g.built_exe = J(dir, "g.gbc"); g.built_saves_dir = g.built_data_dir = dir;
+      g.build = Build::Outdated;
+      varre({cc, "Atualizar build"}, ts + "build desatualizada");
+      g.build = Build::Ready;
+      abre(cry, 4);
+      CHECK(g.rom.verdict == PKN_ROM_RECOGNIZED);
+      varre({cc, "Jogar"}, ts + "ROM com aviso");
+      // o que o mouse parado mostra aparece também com o contorno
+      for (const char *n : {"aviso:rom", "##tema"}) {
+        focus_on(n); ui.run(60);
+        bool dica = false;
+        for (ImGuiWindow *w : ImGui::GetCurrentContext()->Windows) dica |= (w->Flags & ImGuiWindowFlags_Tooltip) && w->Active && !w->Hidden;
+        CHECK(dica, "%s%s não mostra o texto com o contorno nele", ts.c_str(), n);
+      }
+      g.built = false; g.build = Build::None; g.has_rom = false; g.built_exe.clear();
+    }
+
+    // o caminho de verdade, só com os botões: da lista ao painel, cada seção fechada abre e fecha por conta própria, e as outras não se mexem
+    resize(gx, 1320, 780);
+    view.select(pt);
+    abre(pt, 0);
+    ui.run(4);
+    focus_on("card:Platinum"); ui.run(3);
+    ui.bt(OK);
+    CHECK(ui.foco() == "Jogar", "A no jogo da lista leva ao Jogar: \"%s\"", ui.foco().c_str());
+    const char *secs[3] = {"sec:grupo", "sec:conexao", "sec:config"};
+    for (int s = 0; s < 3; s++) {
+      for (int i = 0; i < 40 && ui.foco() != "Jogar"; i++) ui.bt(BAIXO);
+      for (int i = 0; i < 40 && ui.foco() != secs[s]; i++) ui.bt(CIMA);
+      CHECK(ui.foco() == secs[s], "subindo do Jogar até %s: \"%s\"", secs[s], ui.foco().c_str());
+      ui.bt(OK);
+      for (int k = 0; k < 3; k++) CHECK(view.section_open(pt, k) == (k == s), "abrir %s mexeu na seção %d", secs[s], k);
+      CHECK(ui.foco() == secs[s], "o foco fica no título: \"%s\"", ui.foco().c_str());
+      ui.bt(BAIXO);
+      CHECK(ui.foco() != secs[s] && ui.foco().compare(0, 4, "sec:") != 0, "para baixo entra em %s: \"%s\"", secs[s], ui.foco().c_str());
+      ui.bt(CIMA);
+      ui.bt(OK);
+      for (int k = 0; k < 3; k++) CHECK(!view.section_open(pt, k), "fechar %s: a seção %d ficou aberta", secs[s], k);
+    }
+    // da lista para a direita também se chega ao painel, e para a esquerda se volta ao jogo
+    focus_on("card:Platinum"); ui.run(3);
+    for (int i = 0; i < 6 && !ui.foco().compare(0, 5, "card:"); i++) ui.bt(DIREITA);
+    CHECK(ui.foco().compare(0, 5, "card:") != 0, "direita da lista: \"%s\"", ui.foco().c_str());
+    for (int i = 0; i < 6 && ui.foco().compare(0, 5, "card:"); i++) ui.bt(ESQUERDA);
+    CHECK(ui.foco() == "card:Platinum", "esquerda do painel: \"%s\"", ui.foco().c_str());
+    // a direção segurada anda sozinha, e para quando é solta
+    focus_on("card:Red"); ui.run(3);
+    ui.aperta(BAIXO); ui.run(40); ui.larga(BAIXO); ui.run(3);
+    std::string f = ui.foco();
+    CHECK(f != "card:Red" && f != "card:Gold" && !f.empty(), "segurar para baixo: \"%s\"", f.c_str());
+    ui.run(40);
+    CHECK(ui.foco() == f, "soltou e continuou andando: \"%s\"", ui.foco().c_str());
+
+    // a aba Transferir, com os perfis à vista, a conferência e o resultado
+    for (auto &g : app.games) { g.built = false; g.build = Build::None; for (auto &p : g.prof) p.exists = false; }
+    CHECK(monta_transferencia(app, dir));
+    g_real = true;
+    view.select(app.find("Black"));
+    view.set_tab(1);
+    ui.run(4);
+    ui.espera();
+    varre({"de:0"}, "Transferir");
+    focus_on("tr:para"); ui.run(3);
+    ui.bt(OK);
+    varre({}, "Transferir, lista de jogos");
+    ui.bt(VOLTA);
+    focus_on("de:0"); ui.run(3);
+    ui.bt(SDL_GAMEPAD_BUTTON_WEST);
+    CHECK(view.tr.staged.size() == 1);
+    varre({"de:0"}, "Transferir, com um a caminho");
+    focus_on("Transferir…"); ui.run(3);
+    ui.bt(OK);
+    CHECK(view.dlg == View::Dlg::Transfer);
+    varre({}, "Transferir, conferência");
+    ui.bt(VOLTA);
+    g_real = false;
+    CHECK(telas > 100 && itens > 5000, "a varredura encolheu: %d telas, %d itens", telas, itens);
+  }
+  gfx_done(gx);
+}
+
 }  // namespace
 
 
@@ -2666,7 +2895,7 @@ int run_selftest(const char *dir, bool shots) {
     run_gba_slot(J(root, "slot2"));
     run_group(J(root, "grupo"));
     run_interaction(J(root, "ui"));
-    if (const char *tr = getenv("PKN_TRANSF_SYNTH")) { run_transfer(J(root, "transferir"), tr); run_pad(J(root, "controle"), tr); }
+    if (const char *tr = getenv("PKN_TRANSF_SYNTH")) { run_transfer(J(root, "transferir"), tr); run_pad(J(root, "controle"), tr); run_pad_tudo(J(root, "controle-tudo"), tr); }
 #ifdef _WIN32
     if (getenv("PKN_SELFTEST_DIALOGO")) {  // abre de verdade o seletor moderno do Windows por um instante (e o fecha): só quando pedido
       std::string rel;

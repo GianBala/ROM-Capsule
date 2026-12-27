@@ -72,7 +72,7 @@ Os jogos e perfis escolhidos ficam no `launcher.ini` (`transferir_de`, `transfer
 
 | Controle | No launcher |
 | --- | --- |
-| Direcional ou analógico esquerdo | anda entre os itens |
+| Direcional ou analógico esquerdo | anda entre os itens; segurado, continua andando |
 | Botão de baixo (A / Cruz) | escolhe; num jogo da lista, abre o jogo e leva ao botão principal dele (Jogar, Criar build...) |
 | Botão da direita (B / Círculo) | volta: fecha o diálogo ou o menu, desfaz a escolha de Pokémon ou volta ao jogo na lista |
 | Botão da esquerda (X / Quadrado) | na aba Transferir, leva os Pokémon escolhidos (ou o do contorno) e devolve um já separado |
@@ -82,7 +82,9 @@ Os jogos e perfis escolhidos ficam no `launcher.ini` (`transferir_de`, `transfer
 | Analógico direito | rola a lista, o painel, o cartão do Pokémon ou os textos do Sobre |
 
 O item da vez tem um contorno, que some quando o mouse volta a ser usado; o primeiro toque no controle só o mostra. O controle só vale com a janela do launcher em uso: ao abrir um jogo, o launcher o solta, e um botão que já vinha apertado de outra janela não conta.
-A leitura está em `launcher/ui/pad.cpp`, e o que cada botão faz, em `View::pad_frame` e `View::handle_pad`.
+Na aba Jogos, para cima e para baixo vão de linha em linha, sem pular nenhuma: o alto do painel, cada seção (fechada ou aberta) e o que há dentro dela, os perfis, os botões e o rodapé. Para os lados, vai-se ao vizinho da mesma linha; da lista para a direita entra-se no painel, e do painel para a esquerda volta-se ao jogo.
+Num título de seção, o botão de baixo a abre ou fecha sem mexer nas outras. O que só aparecia com o mouse parado em cima de um botão ou da etiqueta "Com aviso" aparece também com o contorno nele.
+A leitura está em `launcher/ui/pad.cpp`, e o que cada botão faz, em `View::pad_frame`, `View::pad_step` (o direcional na aba Jogos; na Transferir, nos menus e nos diálogos quem anda é a ImGui) e `View::handle_pad`.
 
 Atalhos do teclado: Ctrl+1 e Ctrl+2 trocam de aba; na aba Jogos, Ctrl+O escolhe a ROM, Ctrl+B cria a build, Ctrl+F busca, Tab e setas navegam, Esc fecha. O menu (canto superior direito)
 tem o idioma (inglês ou português do Brasil), a opção de minimizar o launcher enquanto o jogo roda (no Windows ele só se minimiza quando a janela do jogo já apareceu, para o jogo não abrir atrás de outro programa) e o acesso ao `launcher.ini`. **Sobre** (rodapé)
@@ -120,7 +122,7 @@ make -j6 stubs-windows        # (ou stubs-linux) os motores dos 28 jogos
 make launcher-windows         # build/launcher/RomCapsuleLauncher.exe (para com erro se algum motor for mais velho que o código dele: rode antes o stubs-windows)
 make launcher-appimage        # no contêiner de launcher/docker
 make launcher-test            # o núcleo, com a transferência em ROMs e saves sintéticos (queda em cada passo da gravação, saves danificados)
-make launcher-ui-test         # a interface sem janela, com ROMs sintéticas (inclusive de DS) e entrada sintética: 509 verificações no Windows, entre elas o passo 4, a aba Transferir e o controle (um controle virtual da SDL, que passa por cada item clicável das duas abas) (os jogos dela são montados por `pkm_test --montar`)
+make launcher-ui-test         # a interface sem janela, com ROMs sintéticas (inclusive de DS) e entrada sintética: 706 verificações no Windows, entre elas o passo 4, a aba Transferir e o controle (um controle virtual da SDL, que passa por cada item clicável das duas abas, dos menus e dos diálogos, em 124 telas; a lista de itens vem da própria tela) (os jogos dela são montados por `pkm_test --montar`)
 make launcher-ui-shots        # as capturas de cada estado (PKN_SHOTS_LANG=en para inglês; PKN_TRANSF_REAL=<pasta com lista.txt> fotografa a aba Transferir com cópias de verdade)
 ```
 

@@ -133,7 +133,10 @@ class View {
   enum class PadGo { None, Home, Main } pad_go = PadGo::None;  // para onde levar o foco: o começo da tela ou o botão principal do jogo escolhido
   int pad_tries = 0, pad_lost = 0;
   bool pad_content = false;                // o primeiro item do painel recebe o foco (o jogo ainda não tem o que fazer no botão principal)
-  unsigned pad_side = 0, pad_side_id = 0;  // esquerda ou direita acabou de ser apertada, e de que item
+  unsigned pad_side = 0, pad_side_id = 0;  // para cima acabou de ser apertado no Sobre, e de que item
+  float pad_x = 0, pad_held = 0;           // a coluna em que o contorno sobe e desce; há quanto tempo a direção está apertada
+  unsigned pad_x_id = 0;                   // o item para o qual pad_x vale
+  int pad_edge = 0;                        // o contorno chegou à primeira (-1) ou à última (1) linha da área: ela rola até o fim, para o título ou o texto em volta aparecer
   int pad_side_n = 0;
   bool nav_tab = false;                    // o foco está numa das abas de cima: é onde a ImGui o deixa ao abrir, sem ninguém ter pedido
   bool nav_list = false;                   // o foco está na lista de jogos
@@ -142,6 +145,7 @@ class View {
   void handle_pad();
   void pad_goto(PadGo g) { pad_go = g; pad_tries = 0; }
   bool pad_resolve();
+  void pad_step(unsigned dir);             // um passo do direcional na aba Jogos
   void pad_scroll(bool here);              // dentro de uma área que rola: o analógico direito move esta
   std::string main_button(const Game &g) const;
 };

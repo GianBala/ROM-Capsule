@@ -2,9 +2,12 @@
 // Os componentes visuais do protótipo aprovado, desenhados com a ImDrawList: ícones, botões, caixas de seleção, selos de estado, avisos, barra de progresso.
 // Toda medida em pixels do layout passa por S() (escala do monitor); os tamanhos de fonte também.
 #include <string>
+#include <vector>
 
 #include "imgui.h"
 #include "theme.hpp"
+
+struct ImGuiWindow;
 
 enum class Icon { Check, Warn, X, Info, Folder, File, Play, Explore, Sun, Moon, Search, Menu, ChevronRight, ChevronLeft, ChevronDown, Group, Block, Bag, Star };
 void draw_icon(ImDrawList *dl, Icon ic, ImVec2 center, float size, ImU32 col, ImU32 bg = 0);
@@ -49,6 +52,10 @@ std::string focused_name();                                                    /
 void focus_on(const std::string &name);                                       // o próximo item com este nome recebe o foco da navegação ("*": o primeiro que puder; "": desiste)
 bool tracked(const std::string &name, ImVec2 *center);
 std::string track_dups();                                                       // os nomes registrados mais de uma vez no quadro (a ImGui reclama de itens com o mesmo ID): vazio se não há
+// O que se clica neste quadro, na ordem em que foi desenhado: é a isto que o controle tem de chegar.
+struct Live { std::string name; ImGuiID id; ImVec2 a, b; const ImGuiWindow *win; bool visible; };  // visible: o meio dele está na parte à vista da área que rola
+const std::vector<Live> &track_live();
+std::string track_orphans();                                                   // clicáveis sem nome: o controle e os testes não os veriam
 bool Hit(const char *id, ImVec2 size);                                           // o botão invisível dos itens que desenham o próprio contorno (Focused e focus_ring): sem o da ImGui, que sairia como uma segunda linha
 void focus_ring(ImDrawList *dl, ImVec2 a, ImVec2 b, float rounding);                 // o contorno de quem tem o foco: na cor do texto, com uma folga, para não se confundir com o vermelho do que está escolhido nem sumir em volta do Jogar
 bool Focused();                                                                 // o item anterior tem o foco do teclado e o cursor de navegação está visível

@@ -77,23 +77,34 @@ float text_draw(ImDrawList *dl, ImFont *f, float px, ImVec2 pos, ImU32 col, cons
 }
 
 static std::map<std::string, std::pair<ImVec2, ImVec2>> g_rects;
+static std::vector<Live> g_live;
+static std::vector<ImGuiID> g_hits;
 static std::string g_dups, g_focus, g_focused;
 void focus_on(const std::string &name) { g_focus = name; }
 void track(const std::string &name) {
   if (g_rects.count(name)) g_dups += (g_dups.empty() ? "" : ", ") + name;
   g_rects[name] = {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()};
+  if (!g_hits.empty() && g_hits.back() == ImGui::GetItemID()) g_hits.pop_back();
+  if (ImGui::GetItemID() && !(ImGui::GetItemFlags() & (ImGuiItemFlags_Disabled | ImGuiItemFlags_NoNav))) {
+    ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+    const ImGuiWindow *w = ImGui::GetCurrentWindow();
+    g_live.push_back({name, ImGui::GetItemID(), a, b, w, w->ClipRect.Contains(ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f))});
+  }
   if (!g_focus.empty() && (g_focus == name || (g_focus == "*" && !(ImGui::GetItemFlags() & (ImGuiItemFlags_Disabled | ImGuiItemFlags_NoNav))))) {
     // na hora, e não com ImGui::FocusItem(): o pedido dela se perde se o item que tinha o foco for desenhado depois, em outra área da janela
     g_focus.clear();
     ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
     ImGui::GetCurrentContext()->NavIdIsAlive = true;
     ImGui::SetNavCursorVisible(true);
+    ImGui::GetCurrentContext()->NavHighlightItemUnderNav = true;  // o mouse parado noutro item não o acende, e a dica que aparece é a do contorno
     ImGui::ScrollToItem(ImGuiScrollFlags_KeepVisibleEdgeX | ImGuiScrollFlags_KeepVisibleEdgeY);
   }
   if (Focused()) g_focused = name;
 }
 std::string focused_name() { return g_focused; }
-void track_clear() { g_rects.clear(); g_dups.clear(); g_focused.clear(); }
+const std::vector<Live> &track_live() { return g_live; }
+std::string track_orphans() { return g_hits.empty() ? "" : std::to_string(g_hits.size()) + " sem nome"; }
+void track_clear() { g_live.clear(); g_hits.clear(); g_rects.clear(); g_dups.clear(); g_focused.clear(); }
 std::string track_dups() { return g_dups; }
 bool tracked(const std::string &name, ImVec2 *center) {
   auto it = g_rects.find(name);
@@ -108,6 +119,7 @@ bool Hit(const char *id, ImVec2 size) {
   ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
   bool c = ImGui::InvisibleButton(id, size, ImGuiButtonFlags_EnableNav);
   ImGui::PopStyleColor();
+  g_hits.push_back(ImGui::GetItemID());
   return c;
 }
 

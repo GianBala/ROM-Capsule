@@ -113,13 +113,17 @@ struct Game {
   std::string window;                        // o tamanho em que a janela abre: um dos nomes de --janela (window_modes); vazio = nunca escolhido, o jogo decide
   std::string window_known;                  // o executável já conferido por knows_window, com a data da build
   bool window_ok = false;                    // e a resposta
+  bool grid_ok = false;                      // a mesma pergunta para o --grupo (as janelas lado a lado)
 
   // DS de geração 4: o jogo de GBA do slot 2 (a chave do catálogo, "Emerald"; vazio = sem cartucho). Vale para o Pal Park
   std::string slot2;
   int slot2_profile = 0;  // o perfil do jogo de GBA que vai de cartucho (1 a 4); 0 = o perfil escolhido no próprio jogo de GBA (o padrão)
 
-  // DS: as janelas extras do grupo de até 4 janelas. Cada uma é um jogo da mesma geração (pode ser este mesmo, em outro perfil) e o perfil em que abre
+  // as janelas extras do grupo (até 3; pelo cabo, só a primeira conta: group_slots). Cada uma é um jogo da mesma geração (pode ser este mesmo, em outro perfil) e o perfil em que abre
   GroupSlot grupo[3];
+
+  // Red a Crystal: o jogo da outra geração que abre com este na Time Capsule, e o perfil dele
+  GroupSlot capsula;
 
   // jogar
   int profile = 1;
@@ -169,9 +173,11 @@ class App {
   int slot2_profile_of(const Game &g) const;                     // o perfil do cartucho de agora (1 a 4), resolvido; 0 sem cartucho
   void cycle_slot2(int gi, int dir);                             // "Nenhum" e cada jogo de GBA com build pronta, em ordem; dir = +1 ou -1
   std::string slot2_note(const Game &g, int *kind) const;        // o que dizer sobre o cartucho escolhido (kind como em status_chip: 0 neutro, 1 ok, 2 aviso)
-  // DS: jogar em grupo (2 a 4 janelas da mesma geração, plano de até 4 janelas, F7)
-  bool supports_group(const Game &g) const;                      // jogo de DS (geração 4 ou 5)
-  std::vector<int> group_choices(const Game &g) const;           // os jogos de DS da mesma geração com build pronta, INCLUSIVE este: o mesmo jogo pode entrar de novo, em outro perfil
+  // jogar em grupo: 2 a 4 janelas da mesma geração no DS e no 3DS, 2 no GB, GBC e GBA (o cabo link liga dois jogos)
+  bool by_cable(const Game &g) const;                            // jogo de GB, GBC ou GBA: liga-se pelo cabo link
+  int group_slots(const Game &g) const;                          // quantas janelas extras cabem no grupo: 1 pelo cabo, 3 pelo sem fio
+  bool supports_group(const Game &g) const;                      // tem a seção "Jogar em grupo"
+  std::vector<int> group_choices(const Game &g) const;           // os jogos da mesma geração com build pronta, INCLUSIVE este: o mesmo jogo pode entrar de novo, em outro perfil
   int group_profile(const Game &g, int slot) const;              // o perfil em que a janela extra `slot` (0 a 2) abre (1 a 4); 0 se está em Nenhum
   bool group_profile_taken(const Game &g, int slot, const std::string &key, int profile) const;  // (jogo, perfil) já é o da janela principal ou o de outra janela extra
   void set_group_game(int gi, int slot, const std::string &key); // "" = Nenhum; escolhe o perfil livre mais perto do escolhido nesse jogo (e que não esteja aberto agora)
@@ -181,8 +187,19 @@ class App {
   bool knows_window(Game &g);                                    // a build deste jogo tem a opção (as de antes a recusariam)
   int group_count(const Game &g) const;                          // quantas janelas abre: esta mais as extras com build pronta
   bool group_conflict(const Game &g) const;                      // duas janelas abririam o mesmo perfil do mesmo jogo
+  bool knows_grid(Game &g);                                      // a build deste jogo sabe tomar o seu lugar ao lado da outra janela (--grupo)
+  std::string cable_grid_note(int gi, const std::string &outro);  // os dois jogos de um par pelo cabo: vazio, ou qual build atualizar para as janelas abrirem lado a lado
   std::string group_note(const Game &g, int *kind) const;        // o que dizer do grupo escolhido (quantas janelas, o aviso de CPU, o conflito); kind como em status_chip
-  void play_group(int gi, int profile);                          // abre este jogo no perfil dado e as janelas extras, cada uma no seu perfil, com o sem fio local ligado
+  void play_group(int gi, int profile);                          // abre este jogo no perfil dado e as janelas extras, cada uma no seu perfil, com a conexão ligada
+  // Time Capsule: um jogo da geração 1 e um da 2, pelo cabo link, num ponto de encontro próprio (cada geração tem o seu, então o "Cabo link" do menu não os junta)
+  bool supports_capsule(const Game &g) const;
+  std::vector<int> capsule_choices(const Game &g) const;         // os jogos da outra geração com build pronta
+  int capsule_profile(const Game &g) const;                      // o perfil em que o outro jogo abre (1 a 4); 0 se está em Nenhum
+  void set_capsule_game(int gi, const std::string &key);         // "" = Nenhum; o perfil escolhido nesse jogo, ou o primeiro com save que não esteja aberto agora
+  void set_capsule_profile(int gi, int profile);
+  bool capsule_ready(const Game &g) const;                       // há um jogo escolhido, com build pronta
+  std::string capsule_note(const Game &g, int *kind) const;      // kind como em status_chip
+  void play_capsule(int gi, int profile);                        // abre os dois, com o cabo ligado
   bool opening() const { return open_job != nullptr; }           // há um Jogar em curso (de qualquer jogo)
   double opening_for() const { return open_job ? now - open_job->t0 : 0; }
   bool waiting_window() const { return !awaited.empty(); }       // o jogo começou e a janela dele ainda não apareceu
@@ -196,6 +213,7 @@ class App {
   std::vector<std::pair<int, int>> cart_taken;                   // (jogo de GBA, perfil) já entregues a uma janela do grupo que está sendo aberto: o segundo jogo que escolheu o mesmo cartucho abre sem ele
   bool grouping = false;                                         // true só enquanto play_group abre as janelas (é quando launch anota em cart_taken o cartucho entregue)
   int group_pos = -1, group_n = 0;  // a janela do grupo que está abrindo (0 a n-1) e o total: o motor põe cada uma no seu lugar da grade (--grupo I/N)
+  std::string link_sock;            // o ponto de encontro do par que está abrindo (Time Capsule); vazio: o da geração
   static bool exe_knows(const std::string &path, const char *needle);  // o executável contém esse texto? (builds antigas não conhecem opções novas do motor: --grupo)
   std::vector<std::string> last_args;                            // os argumentos da última abertura (o autoteste, com no_spawn, confere por aqui)
   void explore(int gi);            // abre a pasta dos saves e das configurações

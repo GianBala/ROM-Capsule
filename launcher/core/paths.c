@@ -8,8 +8,14 @@
 #include <windows.h>
 #include <shlobj.h>
 #else
+#include <errno.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
+
+#include "plat.h"
+
+#define SOCK_MAX 107 /* sun_path tem 108 bytes, com o zero */
 
 void pkn_join(char *out, size_t n, const char *dir, const char *name) { snprintf(out, n, "%s%c%s", dir, PKN_SEP, name); }
 
@@ -51,6 +57,13 @@ int pkn_path_default_rom_dir(const char *game_dir, char *out, size_t n) {
   char a[1500];
   return pkn_getenv("LOCALAPPDATA", a, sizeof a) == 0 ? put(out, n, "%s\\%s", a, game_dir) : -1;
 }
+int pkn_path_link_sock(const char *name, char *out, size_t n) {
+  char a[1500], d[1600];
+  if (pkn_getenv("LOCALAPPDATA", a, sizeof a) != 0) return -1;
+  snprintf(d, sizeof d, "%s\\rom-capsule", a);
+  if (strlen(d) + strlen(name) + 11 > SOCK_MAX || pkn_mkdir_p(d) != 0) return -1; /* 11 = "\link-" e ".sock" */
+  return put(out, n, "%s\\link-%s.sock", d, name);
+}
 int pkn_path_desktop_dir(char *out, size_t n) {
   if (pkn_getenv("PKN_DESKTOP_DIR", out, n) == 0) return 0;
   return known_folder(&FOLDERID_Desktop, out, n); /* respeita a Área de Trabalho redirecionada pelo OneDrive */
@@ -67,6 +80,17 @@ int pkn_getenv(const char *name, char *out, size_t n) {
   if (!v || !*v || strlen(v) >= n) return -1;
   snprintf(out, n, "%s", v);
   return 0;
+}
+
+int pkn_path_link_sock(const char *name, char *out, size_t n) {
+  char x[1500], d[1600];
+  struct stat st;
+  if (pkn_getenv("XDG_RUNTIME_DIR", x, sizeof x) == 0 && strlen(x) < 60) snprintf(d, sizeof d, "%s/rom-capsule", x);
+  else snprintf(d, sizeof d, "/tmp/rom-capsule-%u", (unsigned)getuid());
+  if (strlen(d) + strlen(name) + 11 > SOCK_MAX) return -1;
+  if (mkdir(d, 0700) != 0 && errno != EEXIST) return -1;
+  if (lstat(d, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != getuid() || (st.st_mode & 077)) return -1; /* em /tmp outra pessoa poderia ter plantado a pasta */
+  return put(out, n, "%s/link-%s.sock", d, name);
 }
 
 static int xdg(const char *var, const char *fallback_under_home, char *out, size_t n) {

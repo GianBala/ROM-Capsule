@@ -132,7 +132,7 @@ bool is_gbfam(const PknGame *g) { return !strcmp(g->system, "gb") || !strcmp(g->
 // ---------------------------------------------------------------- construção
 
 View::View(App &a, SDL_Window *w, SDL_Renderer *r) : tr(a), app(a), win(w), ren(r), tex(r), fronts(r) {
-  sec_state.assign(app.games.size(), std::array<signed char, 4>{0, 0, 0, 0});
+  sec_state.assign(app.games.size(), std::array<signed char, SecCount>{});
   for (int i = 0; i < (int)app.games.size(); i++) {
     int gen = app.games[(size_t)i].gen;
     if (groups.empty() || groups.back().gen != gen) groups.push_back({gen, {}});
@@ -150,9 +150,9 @@ SDL_Surface *View::window_icon() {
 }
 
 void View::open_section(int gi, int sec, bool open) {
-  if (gi >= 0 && gi < (int)sec_state.size() && sec >= 0 && sec < 4) sec_state[(size_t)gi][(size_t)sec] = open ? 1 : 0;
+  if (gi >= 0 && gi < (int)sec_state.size() && sec >= 0 && sec < SecCount) sec_state[(size_t)gi][(size_t)sec] = open ? 1 : 0;
 }
-bool View::section_open(int gi, int sec) const { return gi >= 0 && gi < (int)sec_state.size() && sec >= 0 && sec < 4 && sec_state[(size_t)gi][(size_t)sec] > 0; }
+bool View::section_open(int gi, int sec) const { return gi >= 0 && gi < (int)sec_state.size() && sec >= 0 && sec < SecCount && sec_state[(size_t)gi][(size_t)sec] > 0; }
 
 void View::select(int gi) {
   app.selected = gi;
@@ -630,6 +630,7 @@ void View::draw_content(Game &g) {
     // jogo pronto: o que importa fica à vista (a ROM e os saves) e o resto abre e fecha, cada um com o resumo do que tem dentro
     sec_summary(g);
     if (app.supports_group(g)) sec_group(g);
+    if (app.supports_capsule(g)) sec_capsule(g);
     if (app.supports_gba_slot(g)) sec_connect(g);
     sec_config(g);
   } else {
@@ -638,7 +639,7 @@ void View::draw_content(Game &g) {
     sec_shortcuts(g, true);
     if (app.supports_group(g) && !g.g->soon) {
       sec_line();
-      Hint((std::string(T("Depois da build: jogar em grupo (2 a 4 janelas)", "After the build: play in a group (2 to 4 windows)")) + (app.supports_gba_slot(g) ? T(", Pal Park e Poké Transfer.", ", Pal Park and Poké Transfer.") : ".")).c_str());
+      Hint((std::string(app.by_cable(g) ? T("Depois da build: jogar em grupo (2 janelas, pelo cabo link)", "After the build: play in a group (2 windows, over the link cable)") : T("Depois da build: jogar em grupo (2 a 4 janelas)", "After the build: play in a group (2 to 4 windows)")) + (app.supports_gba_slot(g) ? T(", Pal Park e Poké Transfer.", ", Pal Park and Poké Transfer.") : app.supports_capsule(g) ? T(" e Time Capsule.", " and the Time Capsule.") : ".")).c_str());
     }
   }
   if (veil) ImGui::EndDisabled();
@@ -998,7 +999,7 @@ void View::sec_summary(Game &g) {
 static std::string group_summary(App &app, const Game &g) {
   if (app.group_count(g) == 1) return T("Nenhuma janela extra", "No extra windows");
   std::string s = g.short_name + " " + std::to_string(g.profile);
-  for (int k = 0; k < 3; k++) {
+  for (int k = 0; k < app.group_slots(g); k++) {
     int bi = g.grupo[k].key.empty() ? -1 : app.find(g.grupo[k].key.c_str());
     if (bi < 0 || !app.games[(size_t)bi].built) continue;
     s += " · " + app.games[(size_t)bi].short_name + " " + std::to_string(app.group_profile(g, k));
@@ -1006,85 +1007,128 @@ static std::string group_summary(App &app, const Game &g) {
   return s;
 }
 
-// o grupo de 2 a 4 janelas: a janela 1 é este jogo no perfil escolhido embaixo; cada uma das outras (até 3) é um jogo da mesma geração (pode ser este mesmo) e o perfil dele
-void View::sec_group(Game &g) {
+// as medidas de uma linha "Janela N | jogo | perfis"
+View::RowDims View::row_dims() const {
+  RowDims d;
+  d.W = ImGui::GetContentRegionAvail().x;
+  d.labw = std::max(S(70), text_w(g_bold, 14, T("Janela 4", "Window 4")) + S(12));  // o rótulo "Window 4" é mais largo que "Janela 4": a largura segue o texto do idioma
+  d.gapx = S(10);
+  d.chipw = S(4 * 46 + 3 * 6);
+  d.wide = d.W >= d.labw + S(180) + d.gapx + d.chipw + d.gapx;
+  d.fh = S(38);
+  d.fw = d.wide ? d.W - d.labw - d.gapx - d.chipw - d.gapx : d.W - d.labw;
+  return d;
+}
+
+static void row_label(ImVec2 p, float fh, int num, ImU32 col) {
+  char lab[40];
+  snprintf(lab, sizeof lab, T("Janela %d", "Window %d"), num);
+  ImGui::GetWindowDrawList()->AddText(g_bold, F(14), ImVec2(p.x, p.y + (fh - F(14)) * 0.5f - F(14) * 0.07f), col, lab);
+}
+
+// a janela 1: este jogo, no perfil que se escolhe nas abas de baixo
+void View::row_self(const Game &g, const RowDims &d) {
   const Theme &t = theme();
   ImDrawList *dl = ImGui::GetWindowDrawList();
-  int gi = g.idx;
-  hline(dl, ImGui::GetCursorScreenPos().x, ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x, ImGui::GetCursorScreenPos().y, t.line);
-  Gap(6);
-  bool open = section_open(gi, SecGroup);
-  std::string sum = group_summary(app, g);
-  float y0 = ImGui::GetCursorPosY();
-  if (SectionToggle("sec:grupo", T("Jogar em grupo", "Play in a group"), sum.c_str(), open)) { open_section(gi, SecGroup, !open); open = !open; if (open) scroll_to_sec = SecGroup; }
-  if (scroll_to_sec == SecGroup) { ImGui::SetScrollY(std::max(0.0f, y0 - S(12))); scroll_to_sec = -1; }
-  if (!open) return;
-  Gap(8);
-  float W = ImGui::GetContentRegionAvail().x, labw = std::max(S(70), text_w(g_bold, 14, T("Janela 4", "Window 4")) + S(12)), gapx = S(10), chipw = S(4 * 46 + 3 * 6);  // o rótulo "Window 4" é mais largo que "Janela 4": a largura segue o texto do idioma
-  bool wide = W >= labw + S(180) + gapx + chipw + gapx;
-  std::vector<int> ch = app.group_choices(g);
-  std::vector<std::pair<std::string, std::string>> opts{{std::string(), T("Nenhum", "None")}};
-  for (int c : ch) {
-    const Game &o = app.games[(size_t)c];
-    opts.push_back({o.g->key, o.short_name});
-  }
-  for (int k = -1; k < 3; k++) {  // k = -1: a janela deste jogo; 0 a 2: as extras
-    char lab[40];
-    snprintf(lab, sizeof lab, T("Janela %d", "Window %d"), k + 2);
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    float fh = S(38), fw = wide ? W - labw - gapx - chipw - gapx : W - labw;
-    dl->AddText(g_bold, F(14), ImVec2(p.x, p.y + (fh - F(14)) * 0.5f - F(14) * 0.07f), k < 0 ? t.muted : t.fg, lab);
-    ImGui::SetCursorScreenPos(ImVec2(p.x + labw, p.y));
-    if (k < 0) {  // este jogo: o perfil se escolhe nas abas de baixo
-      ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + fw, a.y + fh);
-      ImGui::Dummy(ImVec2(fw, fh));
-      dl->AddRectFilled(a, b, t.inset, S(8));
-      dl->AddRect(a, b, t.line, S(8), 0, S(1));
-      game_icon(dl, g.g->key, ImVec2(a.x + S(10), a.y + (fh - S(24)) * 0.5f), S(24));
-      std::string nm = ellipsize(g_font, 14, g.short_name, fw - S(10 + 24 + 9 + 10));
-      dl->AddText(g_font, F(14), ImVec2(a.x + S(10 + 24 + 9), a.y + (fh - F(14)) * 0.5f - F(14) * 0.07f), t.fg, nm.c_str());
-      char pr[80];
-      snprintf(pr, sizeof pr, T("Perfil %d", "Profile %d"), g.profile);
-      float cx = wide ? b.x + gapx : a.x;
-      float cy = wide ? a.y : b.y + S(6);
-      if (!wide) { ImGui::SetCursorScreenPos(ImVec2(a.x, cy)); ImGui::Dummy(ImVec2(W - labw, line_h(13))); }
-      dl->AddText(g_font, F(13), ImVec2(cx, cy + (wide ? (fh - F(13)) * 0.5f : 0)), t.muted, pr);
-      ImGui::SetCursorScreenPos(ImVec2(p.x, wide ? p.y + fh : cy + line_h(13)));
-      ImGui::Dummy(ImVec2(0, 0));
-      Gap(10);
-      continue;
+  ImVec2 p = ImGui::GetCursorScreenPos();
+  row_label(p, d.fh, 1, t.muted);
+  ImGui::SetCursorScreenPos(ImVec2(p.x + d.labw, p.y));
+  ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + d.fw, a.y + d.fh);
+  ImGui::Dummy(ImVec2(d.fw, d.fh));
+  dl->AddRectFilled(a, b, t.inset, S(8));
+  dl->AddRect(a, b, t.line, S(8), 0, S(1));
+  game_icon(dl, g.g->key, ImVec2(a.x + S(10), a.y + (d.fh - S(24)) * 0.5f), S(24));
+  std::string nm = ellipsize(g_font, 14, g.short_name, d.fw - S(10 + 24 + 9 + 10));
+  dl->AddText(g_font, F(14), ImVec2(a.x + S(10 + 24 + 9), a.y + (d.fh - F(14)) * 0.5f - F(14) * 0.07f), t.fg, nm.c_str());
+  char pr[80];
+  snprintf(pr, sizeof pr, T("Perfil %d", "Profile %d"), g.profile);
+  float cx = d.wide ? b.x + d.gapx : a.x;
+  float cy = d.wide ? a.y : b.y + S(6);
+  if (!d.wide) { ImGui::SetCursorScreenPos(ImVec2(a.x, cy)); ImGui::Dummy(ImVec2(d.W - d.labw, line_h(13))); }
+  dl->AddText(g_font, F(13), ImVec2(cx, cy + (d.wide ? (d.fh - F(13)) * 0.5f : 0)), t.muted, pr);
+  ImGui::SetCursorScreenPos(ImVec2(p.x, d.wide ? p.y + d.fh : cy + line_h(13)));
+  ImGui::Dummy(ImVec2(0, 0));
+  Gap(10);
+}
+
+// uma das outras janelas: a lista de jogos e, com um escolhido, as abas de perfil dele. pick recebe o índice escolhido agora na lista (-1 = nenhum) e o retorno é a aba clicada (0 = nenhuma)
+int View::row_other(const char *fid, int num, const std::string &key, const std::vector<std::pair<std::string, std::string>> &opts, int profile, const std::function<bool(int)> &taken, const RowDims &d, int *pick) {
+  ImVec2 p = ImGui::GetCursorScreenPos();
+  row_label(p, d.fh, num, theme().fg);
+  ImGui::SetCursorScreenPos(ImVec2(p.x + d.labw, p.y));
+  *pick = GameField(fid, key, opts, d.fw);
+  int bi = key.empty() ? -1 : app.find(key.c_str()), hit = 0;
+  if (bi >= 0) {
+    Game &b = app.games[(size_t)bi];
+    bool off[4], saved[4];
+    static char tipb[4][96];
+    const char *tip[4];
+    for (int n = 1; n <= 4; n++) {
+      bool tk = taken(n), opn = b.prof[n - 1].open;
+      off[n - 1] = tk || opn;
+      saved[n - 1] = b.prof[n - 1].exists;
+      snprintf(tipb[n - 1], sizeof tipb[0], "%s", tk ? T("Já está em outra janela do grupo", "Already in another window of the group") : opn ? T("Aberto agora em outra janela", "Open now in another window") : b.prof[n - 1].exists ? T("Perfil com save", "Profile with a save") : T("Perfil vazio: começa um jogo novo", "Empty profile: starts a new game"));
+      tip[n - 1] = tipb[n - 1];
     }
+    float cy;
+    if (d.wide) { ImGui::SetCursorScreenPos(ImVec2(p.x + d.W - d.chipw, p.y + (d.fh - S(36)) * 0.5f)); cy = p.y + d.fh; }
+    else { ImGui::SetCursorScreenPos(ImVec2(p.x + d.labw, p.y + d.fh + S(6))); cy = p.y + d.fh + S(6) + S(36); }
+    hit = ProfileChips(fid, profile, off, saved, tip);
+    ImGui::SetCursorScreenPos(ImVec2(p.x, cy));
+  } else ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + d.fh));
+  ImGui::Dummy(ImVec2(0, 0));
+  Gap(10);
+  return hit;
+}
+
+std::vector<std::pair<std::string, std::string>> View::game_options(const std::vector<int> &ch) const {
+  std::vector<std::pair<std::string, std::string>> opts{{std::string(), T("Nenhum", "None")}};
+  for (int c : ch) opts.push_back({app.games[(size_t)c].g->key, app.games[(size_t)c].short_name});
+  return opts;
+}
+
+// um par pelo cabo com uma build de antes de as janelas abrirem lado a lado
+void View::grid_hint(int gi, const std::string &outro) {
+  std::string s = app.cable_grid_note(gi, outro);
+  if (s.empty()) return;
+  Gap(4);
+  Hint(s.c_str(), theme().warn);
+}
+
+// o título de uma seção que abre e fecha, com a linha acima; true = aberta (desenhar o que tem dentro)
+bool View::section_head(Game &g, int sec, const char *id, const char *title, const char *summary) {
+  float x = ImGui::GetCursorScreenPos().x;
+  hline(ImGui::GetWindowDrawList(), x, x + ImGui::GetContentRegionAvail().x, ImGui::GetCursorScreenPos().y, theme().line);
+  Gap(6);
+  bool open = section_open(g.idx, sec);
+  float y0 = ImGui::GetCursorPosY();
+  if (SectionToggle(id, title, summary, open)) { open_section(g.idx, sec, !open); open = !open; if (open) scroll_to_sec = sec; }
+  if (scroll_to_sec == sec) { ImGui::SetScrollY(std::max(0.0f, y0 - S(12))); scroll_to_sec = -1; }
+  if (open) Gap(8);
+  return open;
+}
+
+// o grupo de 2 a 4 janelas (2 nos jogos de cabo link): a janela 1 é este jogo no perfil escolhido embaixo; cada uma das outras (até 3) é um jogo da mesma geração (pode ser este mesmo) e o perfil dele
+void View::sec_group(Game &g) {
+  int gi = g.idx;
+  std::string sum = group_summary(app, g);
+  if (!section_head(g, SecGroup, "sec:grupo", T("Jogar em grupo", "Play in a group"), sum.c_str())) return;
+  const RowDims d = row_dims();
+  const auto opts = game_options(app.group_choices(g));
+  row_self(g, d);
+  for (int k = 0; k < app.group_slots(g); k++) {
     char fid[40];
     snprintf(fid, sizeof fid, "grupo:janela%d", k + 2);
-    const std::string &cur = g.grupo[k].key;
-    int pick = GameField(fid, cur, opts, fw);
+    int pick = -1;
+    const std::string key = g.grupo[k].key;
+    int hit = row_other(fid, k + 2, key, opts, app.group_profile(g, k), [&](int n) { return app.group_profile_taken(g, k, key, n); }, d, &pick);
+    if (hit) app.set_group_profile(gi, k, hit);
     if (pick >= 0) app.set_group_game(gi, k, opts[(size_t)pick].first);
-    int bi = g.grupo[k].key.empty() ? -1 : app.find(g.grupo[k].key.c_str());
-    if (bi >= 0) {
-      Game &b = app.games[(size_t)bi];
-      bool off[4], saved[4];
-      static char tipb[4][96];
-      const char *tip[4];
-      for (int n = 1; n <= 4; n++) {
-        bool taken = app.group_profile_taken(g, k, g.grupo[k].key, n), opn = b.prof[n - 1].open;
-        off[n - 1] = taken || opn;
-        saved[n - 1] = b.prof[n - 1].exists;
-        snprintf(tipb[n - 1], sizeof tipb[0], "%s", taken ? T("Já está em outra janela do grupo", "Already in another window of the group") : opn ? T("Aberto agora em outra janela", "Open now in another window") : b.prof[n - 1].exists ? T("Perfil com save", "Profile with a save") : T("Perfil vazio: começa um jogo novo", "Empty profile: starts a new game"));
-        tip[n - 1] = tipb[n - 1];
-      }
-      float cy;
-      if (wide) { ImGui::SetCursorScreenPos(ImVec2(p.x + W - chipw, p.y + (fh - S(36)) * 0.5f)); cy = p.y + fh; }
-      else { ImGui::SetCursorScreenPos(ImVec2(p.x + labw, p.y + fh + S(6))); cy = p.y + fh + S(6) + S(36); }
-      int hit = ProfileChips(fid, app.group_profile(g, k), off, saved, tip);
-      if (hit) app.set_group_profile(gi, k, hit);
-      ImGui::SetCursorScreenPos(ImVec2(p.x, cy));
-    } else ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + fh));
-    ImGui::Dummy(ImVec2(0, 0));
-    Gap(10);
   }
   int kind = 0;
   std::string note = app.group_note(g, &kind);
   Hint(note.c_str(), kind ? kind_color(kind) : 0);
+  if (app.by_cable(g)) grid_hint(gi, g.grupo[0].key);
   Gap(8);
   BtnOpt pb;
   pb.small = true;
@@ -1092,6 +1136,45 @@ void View::sec_group(Game &g) {
   pb.icon = Icon::Group;
   pb.disabled = g.build != Build::Ready || app.group_count(g) < 2 || app.group_conflict(g) || app.opening();
   if (Btn(T("Jogar em grupo", "Play in a group"), pb)) app.play_group(gi, g.profile);
+  Gap(10);
+}
+
+// Time Capsule: este jogo e um da outra geração (a 1 com a 2), ligados pelo cabo; quem leva até a atendente e troca é o jogador, dentro dos jogos
+void View::sec_capsule(Game &g) {
+  const Theme &t = theme();
+  int gi = g.idx;
+  std::string sum = T("Nenhum jogo escolhido", "No game chosen");
+  if (app.capsule_ready(g)) sum = g.short_name + " " + std::to_string(g.profile) + " · " + app.games[(size_t)app.find(g.capsula.key.c_str())].short_name + " " + std::to_string(app.capsule_profile(g));
+  if (!section_head(g, SecCapsule, "sec:capsula", "Time Capsule", sum.c_str())) return;
+  const RowDims d = row_dims();
+  const auto opts = game_options(app.capsule_choices(g));
+  row_self(g, d);
+  int pick = -1;
+  int hit = row_other("capsula:janela2", 2, g.capsula.key, opts, app.capsule_profile(g), [](int) { return false; }, d, &pick);
+  if (hit) app.set_capsule_profile(gi, hit);
+  if (pick >= 0) app.set_capsule_game(gi, opts[(size_t)pick].first);
+  int kind = 0;
+  std::string note = app.capsule_note(g, &kind);
+  Hint(note.c_str(), kind ? kind_color(kind) : 0);
+  grid_hint(gi, g.capsula.key);
+  Gap(6);
+  Para(T("Geração 1: no Centro Pokémon, fale com a atendente do cabo e escolha TRADE CENTER.", "Generation 1: at the Pokémon Center, talk to the cable attendant and choose TRADE CENTER."), 13, t.muted);
+  Gap(2);
+  Para(T("Geração 2: fale com a atendente da Time Capsule, no andar de cima. A história precisa já tê-la liberado, e o grupo não pode ter Pokémon ou golpe da geração 2, nem carta.",
+         "Generation 2: talk to the Time Capsule attendant, upstairs. The story must have unlocked it already, and the party cannot have a generation 2 Pokémon or move, or Mail."), 13, t.muted);
+  Gap(8);
+  BtnOpt pb;
+  pb.small = true;
+  pb.has_icon = true;
+  pb.icon = Icon::Group;
+  pb.disabled = g.build != Build::Ready || !app.capsule_ready(g) || app.opening();
+  if (Btn(T("Abrir Time Capsule", "Open Time Capsule"), pb)) app.play_capsule(gi, g.profile);
+  ImGui::SameLine(0, S(16));
+  if (LinkBtn(T("Levar pela aba Transferir", "Use the Transfer tab instead"))) {  // o mesmo resultado sem jogar: este jogo já vai como origem
+    set_tab(1);
+    tr.set_game(0, gi);
+    if (app.capsule_ready(g)) tr.set_game(1, app.find(g.capsula.key.c_str()));
+  }
   Gap(10);
 }
 

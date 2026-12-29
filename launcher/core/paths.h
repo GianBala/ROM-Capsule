@@ -17,6 +17,9 @@ int pkn_path_launcher_config_dir(char *out, size_t n);               /* onde o l
 int pkn_path_default_exe_dir(char *out, size_t n);                   /* onde ficam os executáveis montados no caminho padrão: %LOCALAPPDATA%\ROM-Capsule\games | ~/.local/share/rom-capsule/games */
 int pkn_path_default_data_dir(const char *game_dir, char *out, size_t n); /* saves e configurações no caminho padrão: %APPDATA%\<DIR> | ~/.local/share/<DIR> (o mesmo que o motor usa) */
 int pkn_path_default_rom_dir(const char *game_dir, char *out, size_t n);  /* onde builds de antes extraíam a ROM no caminho padrão (só para limpar as sobras): %LOCALAPPDATA%\<DIR> | ~/.local/share/<DIR> */
+int pkn_path_link_sock(const char *name, char *out, size_t n);       /* um ponto de encontro do cabo link: <pasta>/link-<name>.sock, na mesma pasta que o motor usa (make_path em common/src/link.c).
+                                                                      * Cria a pasta, porque o motor não a cria quando recebe o caminho (--link-sock); -1 também se ela não é só do usuário (Linux) ou
+                                                                      * se o caminho passa de 107 bytes, o máximo de um socket */
 int pkn_path_desktop_dir(char *out, size_t n);                       /* a área de trabalho */
 int pkn_path_menu_dir(char *out, size_t n);                          /* Windows: Programas\ROM Capsule (menu Iniciar); Linux: ~/.local/share/applications */
 

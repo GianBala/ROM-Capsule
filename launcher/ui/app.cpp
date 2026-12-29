@@ -331,6 +331,8 @@ void App::load_state() {
       int gp = atoi(sget(state, sec, (nome + "_perfil").c_str()).c_str());
       g.grupo[k].profile = gp >= 1 && gp <= 4 ? gp : 0;
     }
+    g.capsula.key = sget(state, sec, "capsula");
+    { int cp = atoi(sget(state, sec, "capsula_perfil").c_str()); g.capsula.profile = cp >= 1 && cp <= 4 ? cp : 0; }
     // a ROM de origem (só se foi aceita; o SHA-1 não se recalcula a cada abertura)
     std::string rp = sget(state, sec, "rom_origem"), ver = sget(state, sec, "rom_veredito");
     PknRomVerdict vv = PKN_ROM_UNKNOWN;
@@ -382,7 +384,7 @@ void App::load_trailer(Game &g) {
 void App::save_game(const Game &g) {
   if (!state || g.g->soon) return;
   const char *sec = g.g->key;
-  if (!g.has_rom && !g.built && !g.custom && g.desk && !g.menu && g.folder.empty() && g.profile == 1 && g.slot2.empty() && g.grupo[0].key.empty() && g.grupo[1].key.empty() && g.grupo[2].key.empty()) {  // nada a lembrar: o jogo não tem seção no launcher.ini
+  if (!g.has_rom && !g.built && !g.custom && g.desk && !g.menu && g.folder.empty() && g.profile == 1 && g.slot2.empty() && g.grupo[0].key.empty() && g.grupo[1].key.empty() && g.grupo[2].key.empty() && g.capsula.key.empty()) {  // nada a lembrar: o jogo não tem seção no launcher.ini
     pkn_state_del_section(state, sec);
     return;
   }
@@ -416,6 +418,8 @@ void App::save_game(const Game &g) {
     sset(state, sec, nome.c_str(), g.grupo[k].key);
     sset(state, sec, (nome + "_perfil").c_str(), g.grupo[k].key.empty() || !g.grupo[k].profile ? std::string() : std::to_string(g.grupo[k].profile));
   }
+  sset(state, sec, "capsula", g.capsula.key);
+  sset(state, sec, "capsula_perfil", g.capsula.key.empty() || !g.capsula.profile ? std::string() : std::to_string(g.capsula.profile));
 }
 
 void App::save_state() {
@@ -973,17 +977,32 @@ void App::set_window(int gi, const std::string &mode) {
 bool App::knows_window(Game &g) {
   if (!g.built) return true;
   std::string id = g.built_exe + "|" + g.built_motor + "|" + std::to_string((long long)g.built_at);
-  if (id != g.window_known) { g.window_known = id; g.window_ok = exe_knows(g.built_exe, "--janela"); }  // lê o executável: uma vez por build
+  if (id != g.window_known) { g.window_known = id; g.window_ok = exe_knows(g.built_exe, "--janela"); g.grid_ok = exe_knows(g.built_exe, "--grupo"); }  // lê o executável: uma vez por build
   return g.window_ok;
+}
+
+bool App::knows_grid(Game &g) { knows_window(g); return !g.built || g.grid_ok; }
+
+std::string App::cable_grid_note(int gi, const std::string &outro) {
+  int bi = outro.empty() ? -1 : find(outro.c_str());
+  if (bi < 0 || !by_cable(games[(size_t)gi])) return "";
+  std::string quais;
+  for (int i = 0; i < (bi == gi ? 1 : 2); i++) {  // o mesmo jogo dos dois lados é uma build só
+    int x = i ? bi : gi;
+    if (knows_grid(games[(size_t)x])) continue;
+    quais += (quais.empty() ? "" : T(" e ", " and ")) + games[(size_t)x].short_name;
+  }
+  return quais.empty() ? "" : std::string(T("Para as janelas abrirem lado a lado, atualize a build de ", "For the windows to open side by side, update the build of ")) + quais + ".";
 }
 
 bool App::play_args(int gi, int profile, bool receive, std::vector<std::string> &args, std::string &err, bool link, std::string *note) {
   Game &g = games[(size_t)gi];
   if (note) note->clear();
   args = {"--perfil", std::to_string(profile)};
-  if (link && !receive) args.push_back("--link");  // jogar em grupo: o sem fio local ligado
-  if (link && !receive && group_n >= 2 && group_pos >= 0 && (no_spawn || exe_knows(g.built_exe, "--grupo"))) { args.push_back("--grupo"); args.push_back(std::to_string(group_pos + 1) + "/" + std::to_string(group_n)); }  // o lugar desta janela na grade da tela (build antiga não tem a opção e fecharia com erro: abre sem grade)
-  if (!link && !g.window.empty() && (no_spawn || knows_window(g))) { args.push_back("--janela"); args.push_back(g.window); }  // no grupo, quem decide é a grade
+  if (link && !receive) args.push_back("--link");  // jogar em grupo: o sem fio local (ou o cabo link) ligado
+  if (link && !link_sock.empty()) { args.push_back("--link-sock"); args.push_back(link_sock); }
+  if (link && !receive && group_n >= 2 && group_pos >= 0 && (no_spawn || knows_grid(g))) { args.push_back("--grupo"); args.push_back(std::to_string(group_pos + 1) + "/" + std::to_string(group_n)); }  // o lugar desta janela na grade da tela (build antiga não tem a opção e fecharia com erro: abre sem grade)
+  if ((!link || by_cable(g)) && !g.window.empty() && (no_spawn || knows_window(g))) { args.push_back("--janela"); args.push_back(g.window); }  // no grupo do DS e do 3DS, quem decide o tamanho é a grade; pelo cabo, cada janela fica com o seu, no lugar dela
   if (receive) {
     if (!supports_gba_slot(g)) { err = T("Só os jogos de geração 4 do DS recebem o Poké Transfer.", "Only generation 4 DS games can receive Poké Transfer."); return false; }
     args.push_back("--link");              // a conexão ligada: o distribuidor (geração 5) a procura
@@ -1021,9 +1040,11 @@ bool App::play_args(int gi, int profile, bool receive, std::vector<std::string> 
   return true;
 }
 
-// ---------------------------------------------------------------- DS e 3DS: jogar em grupo (2 a 4 janelas da mesma geração)
+// ---------------------------------------------------------------- jogar em grupo: 2 a 4 janelas da mesma geração no DS e no 3DS (sem fio local), 2 no GB, GBC e GBA (cabo link)
 
-bool App::supports_group(const Game &g) const { return !g.g->soon && ((!strcmp(g.g->system, "nds") && (g.gen == 4 || g.gen == 5)) || (!strcmp(g.g->system, "3ds") && (g.gen == 6 || g.gen == 7))); }
+bool App::by_cable(const Game &g) const { return !strcmp(g.g->system, "gb") || !strcmp(g.g->system, "gbc") || !strcmp(g.g->system, "gba"); }
+int App::group_slots(const Game &g) const { return by_cable(g) ? 1 : 3; }
+bool App::supports_group(const Game &g) const { return !g.g->soon && (by_cable(g) || (!strcmp(g.g->system, "nds") && (g.gen == 4 || g.gen == 5)) || (!strcmp(g.g->system, "3ds") && (g.gen == 6 || g.gen == 7))); }
 
 std::vector<int> App::group_choices(const Game &g) const {
   std::vector<int> v;
@@ -1033,7 +1054,7 @@ std::vector<int> App::group_choices(const Game &g) const {
 }
 
 int App::group_profile(const Game &g, int slot) const {
-  if (slot < 0 || slot > 2 || g.grupo[slot].key.empty()) return 0;
+  if (slot < 0 || slot >= group_slots(g) || g.grupo[slot].key.empty()) return 0;
   int bi = find(g.grupo[slot].key.c_str());
   if (bi < 0) return 0;
   int p = g.grupo[slot].profile;
@@ -1043,14 +1064,14 @@ int App::group_profile(const Game &g, int slot) const {
 
 bool App::group_profile_taken(const Game &g, int slot, const std::string &key, int profile) const {
   if (key == g.g->key && profile == g.profile) return true;  // a janela principal
-  for (int k = 0; k < 3; k++)
+  for (int k = 0; k < group_slots(g); k++)
     if (k != slot && !g.grupo[k].key.empty() && g.grupo[k].key == key && group_profile(g, k) == profile) return true;
   return false;
 }
 
 void App::set_group_game(int gi, int slot, const std::string &key) {
   Game &g = games[(size_t)gi];
-  if (slot < 0 || slot > 2 || !supports_group(g)) return;
+  if (slot < 0 || slot >= group_slots(g) || !supports_group(g)) return;
   if (key.empty()) {
     g.grupo[slot] = GroupSlot();
     save_state();
@@ -1078,7 +1099,7 @@ void App::set_group_game(int gi, int slot, const std::string &key) {
 
 void App::set_group_profile(int gi, int slot, int profile) {
   Game &g = games[(size_t)gi];
-  if (slot < 0 || slot > 2 || profile < 1 || profile > 4 || g.grupo[slot].key.empty()) return;
+  if (slot < 0 || slot >= group_slots(g) || profile < 1 || profile > 4 || g.grupo[slot].key.empty()) return;
   if (group_profile_taken(g, slot, g.grupo[slot].key, profile)) return;
   g.grupo[slot].profile = profile;
   save_state();
@@ -1086,7 +1107,7 @@ void App::set_group_profile(int gi, int slot, int profile) {
 
 int App::group_count(const Game &g) const {
   int n = 1;
-  for (int k = 0; k < 3; k++) {
+  for (int k = 0; k < group_slots(g); k++) {
     int bi = g.grupo[k].key.empty() ? -1 : find(g.grupo[k].key.c_str());
     if (bi >= 0 && games[(size_t)bi].built && games[(size_t)bi].build == Build::Ready) n++;
   }
@@ -1094,7 +1115,7 @@ int App::group_count(const Game &g) const {
 }
 
 bool App::group_conflict(const Game &g) const {
-  for (int k = 0; k < 3; k++) {
+  for (int k = 0; k < group_slots(g); k++) {
     int p = group_profile(g, k);
     if (!p) continue;
     if (group_profile_taken(g, k, g.grupo[k].key, p)) return true;  // a principal ou outra extra já abre esse (jogo, perfil)
@@ -1105,7 +1126,7 @@ bool App::group_conflict(const Game &g) const {
 std::string App::group_note(const Game &g, int *kind) const {
   *kind = 0;
   int n = group_count(g);
-  if (n == 1) return T("Escolha as janelas extras do grupo.", "Choose the extra windows of the group.");
+  if (n == 1) return by_cable(g) ? T("Escolha o jogo da outra janela: os dois abrem com o cabo link já ligado.", "Choose the game of the other window: both open with the link cable already on.") : T("Escolha as janelas extras do grupo.", "Choose the extra windows of the group.");
   if (group_conflict(g)) { *kind = 3; return T("Duas janelas abririam o mesmo perfil do mesmo jogo: troque um deles.", "Two windows would open the same profile of the same game: change one of them."); }
   char buf[500];
   unsigned hw = std::thread::hardware_concurrency();
@@ -1122,7 +1143,7 @@ std::string App::group_note(const Game &g, int *kind) const {
 void App::play_group(int gi, int profile) {
   Game &g = games[(size_t)gi];
   std::vector<std::pair<int, int>> m{{gi, profile}};  // (jogo, perfil)
-  for (int k = 0; k < 3; k++) {
+  for (int k = 0; k < group_slots(g); k++) {
     if (g.grupo[k].key.empty()) continue;
     int bi = find(g.grupo[k].key.c_str());
     if (bi < 0) continue;
@@ -1156,6 +1177,115 @@ void App::play_group(int gi, int profile) {
   cart_taken.clear();
   if (g.play_msg.empty()) start_open();
   else open_next.reset();  // uma das janelas não pode abrir: nenhuma abre
+}
+
+// ---------------------------------------------------------------- Time Capsule: um jogo da geração 1 com um da 2
+
+bool App::supports_capsule(const Game &g) const { return !g.g->soon && (g.gen == 1 || g.gen == 2); }
+
+std::vector<int> App::capsule_choices(const Game &g) const {
+  std::vector<int> v;
+  if (!supports_capsule(g)) return v;
+  for (const auto &o : games)
+    if (supports_capsule(o) && o.gen != g.gen && o.built && o.build == Build::Ready) v.push_back(o.idx);
+  return v;
+}
+
+int App::capsule_profile(const Game &g) const {
+  int bi = !supports_capsule(g) || g.capsula.key.empty() ? -1 : find(g.capsula.key.c_str());
+  if (bi < 0) return 0;
+  int p = g.capsula.profile;
+  if (p < 1 || p > 4) p = games[(size_t)bi].profile;  // 0: o perfil escolhido nesse jogo
+  return p >= 1 && p <= 4 ? p : 1;
+}
+
+void App::set_capsule_game(int gi, const std::string &key) {
+  Game &g = games[(size_t)gi];
+  if (!supports_capsule(g)) return;
+  if (key.empty()) {
+    g.capsula = GroupSlot();
+    save_state();
+    return;
+  }
+  int bi = find(key.c_str());
+  bool ok = false;
+  for (int c : capsule_choices(g)) ok = ok || c == bi;
+  if (bi < 0 || !ok) return;
+  Game &b = games[(size_t)bi];
+  refresh_profiles(b);
+  int pick = b.profile;
+  for (int i = 0; i < 4; i++) {
+    int p = (b.profile - 1 + i) % 4 + 1;  // começa pelo escolhido nesse jogo
+    if (b.prof[p - 1].exists && !b.prof[p - 1].open) { pick = p; break; }
+  }
+  g.capsula.key = key;
+  g.capsula.profile = pick;
+  save_state();
+}
+
+void App::set_capsule_profile(int gi, int profile) {
+  Game &g = games[(size_t)gi];
+  if (!supports_capsule(g) || g.capsula.key.empty() || profile < 1 || profile > 4) return;
+  g.capsula.profile = profile;
+  save_state();
+}
+
+bool App::capsule_ready(const Game &g) const {
+  int bi = !supports_capsule(g) || g.capsula.key.empty() ? -1 : find(g.capsula.key.c_str());
+  return bi >= 0 && games[(size_t)bi].gen != g.gen && games[(size_t)bi].built && games[(size_t)bi].build == Build::Ready;
+}
+
+std::string App::capsule_note(const Game &g, int *kind) const {
+  *kind = 0;
+  char buf[500];
+  int outra = g.gen == 1 ? 2 : 1;
+  if (!capsule_ready(g)) {
+    if (capsule_choices(g).empty()) snprintf(buf, sizeof buf, T("Nenhum jogo da geração %d com build pronta.", "No generation %d game with a ready build."), outra);
+    else snprintf(buf, sizeof buf, T("Escolha o jogo da geração %d.", "Choose the generation %d game."), outra);
+    return buf;
+  }
+  const Game &b = games[(size_t)find(g.capsula.key.c_str())];
+  int p = capsule_profile(g);
+  const Game *sem = !g.prof[g.profile - 1].exists ? &g : !b.prof[p - 1].exists ? &b : nullptr;
+  if (sem) {
+    *kind = 2;
+    snprintf(buf, sizeof buf, T("%s no perfil %d ainda não tem save: a Time Capsule precisa de um jogo já avançado dos dois lados.", "%s in profile %d has no save yet: the Time Capsule needs a game well under way on both sides."), sem->short_name.c_str(), sem == &g ? g.profile : p);
+    return buf;
+  }
+  *kind = 1;
+  return T("Abre os dois jogos, já ligados pelo cabo.", "Opens both games, already linked by the cable.");
+}
+
+void App::play_capsule(int gi, int profile) {
+  Game &g = games[(size_t)gi];
+  if (!supports_capsule(g) || open_job) return;
+  int bi = g.capsula.key.empty() ? -1 : find(g.capsula.key.c_str());
+  if (bi < 0) { g.play_msg = T("Escolha o jogo da outra geração.", "Choose the game of the other generation."); return; }
+  if (!capsule_ready(g)) { g.play_msg = games[(size_t)bi].short_name + T(" não tem build pronta: crie a build dele ou escolha outro.", " has no ready build: build it or choose another."); return; }
+  const std::pair<int, int> par[2] = {{gi, profile}, {bi, capsule_profile(g)}};
+  for (const auto &x : par) {  // confere os dois antes de abrir qualquer janela
+    Game &b = games[(size_t)x.first];
+    refresh_profiles(b);
+    if (b.prof[x.second - 1].open) { g.play_msg = b.short_name + T(" já está aberto no perfil ", " is already open in profile ") + std::to_string(x.second) + T(": feche-o ou escolha outro perfil.", ": close it or choose another profile."); return; }
+  }
+  char s[512];
+  if (pkn_path_link_sock("capsula", s, sizeof s) != 0) { g.play_msg = T("Não deu para preparar a conexão: a pasta do ponto de encontro não pode ser usada (o caminho é longo demais ou ela não é só sua).", "Could not prepare the connection: the meeting-point folder cannot be used (its path is too long, or it is not only yours)."); return; }
+  g.play_msg.clear();
+  link_sock = s;
+  grouping = true;
+  group_n = 2;
+  group_pos = 0;
+  for (const auto &x : par) {
+    launch(x.first, x.second, false, true);
+    group_pos++;
+    if (!games[(size_t)x.first].play_msg.empty()) { g.play_msg = games[(size_t)x.first].play_msg; break; }
+  }
+  grouping = false;
+  group_pos = -1;
+  group_n = 0;
+  link_sock.clear();
+  if (g.play_msg.empty()) start_open();
+  else open_next.reset();
 }
 
 void App::play(int gi, int profile) { launch(gi, profile, false); start_open(); }

@@ -35,7 +35,7 @@ class View {
   SDL_Surface *window_icon();
 
   // as seções que abrem e fecham no painel de um jogo pronto; o estado é por jogo e começa tudo fechado
-  enum Sec { SecGroup = 0, SecConnect = 1, SecConfig = 2, SecHow = 3 };
+  enum Sec { SecGroup = 0, SecConnect = 1, SecConfig = 2, SecHow = 3, SecCapsule = 4, SecCount = 5 };
   void open_section(int gi, int sec, bool open);
   bool section_open(int gi, int sec) const;
 
@@ -74,7 +74,7 @@ class View {
   char rm_text[64] = "";
   float actions_h = 100;
   int scroll_to_sec = -1;  // a seção que acabou de abrir: o painel rola até o título dela
-  std::vector<std::array<signed char, 4>> sec_state;  // por jogo: 0 fechada, 1 aberta (Sec)
+  std::vector<std::array<signed char, SecCount>> sec_state;  // por jogo: 0 fechada, 1 aberta (Sec)
   bool content_scrolls = false;  // o conteúdo do painel tem barra de rolagem (a barra de ação respeita a largura que ela tira)
   // diálogos nativos (a resposta chega de outra thread)
   std::mutex mu;
@@ -118,7 +118,15 @@ class View {
   void sec_shortcuts(Game &g, bool step);
   void sec_summary(Game &g);             // jogo pronto: a ROM e a pasta dos saves, numa linha cada
   void sec_connect(Game &g);             // jogo de DS de geração 4: o cartucho de GBA (Pal Park) e o Poké Transfer
-  void sec_group(Game &g);               // jogo de DS: o grupo de 2 a 4 janelas
+  void sec_group(Game &g);               // o grupo: 2 a 4 janelas (DS e 3DS) ou 2 (GB, GBC e GBA)
+  void sec_capsule(Game &g);             // Red a Crystal: este jogo com um da outra geração, pela Time Capsule
+  struct RowDims { float W, labw, gapx, chipw, fh, fw; bool wide; };
+  RowDims row_dims() const;
+  void row_self(const Game &g, const RowDims &d);
+  int row_other(const char *fid, int num, const std::string &key, const std::vector<std::pair<std::string, std::string>> &opts, int profile, const std::function<bool(int)> &taken, const RowDims &d, int *pick);
+  std::vector<std::pair<std::string, std::string>> game_options(const std::vector<int> &ch) const;
+  void grid_hint(int gi, const std::string &outro);
+  bool section_head(Game &g, int sec, const char *id, const char *title, const char *summary);
   void sec_config(Game &g);              // jogo pronto: onde guardar, atalhos e a build (recriar, remover)
   int GameField(const char *id, const std::string &cur, const std::vector<std::pair<std::string, std::string>> &opts, float w, bool icons = true);  // a lista de jogos (chave, rótulo) que abre num menu; devolve o índice escolhido ou -1
   void game_icon(ImDrawList *dl, const std::string &key, ImVec2 a, float sz);

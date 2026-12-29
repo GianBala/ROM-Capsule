@@ -398,6 +398,196 @@ void run_gba_slot(const std::string &root) {
 
 // ---------------------------------------------------------------- a máquina de estados, sem janela
 
+// ---------------------------------------------------------------- GB, GBC e GBA: jogar em grupo pelo cabo link (2 janelas), sem janela
+
+void run_cable(const std::string &root) {
+  sandbox(root);
+  std::string roms = J(root, "roms");
+  pkn_mkdir_p(roms.c_str());
+  App app;
+  char err[300] = "";
+  CHECK(app.init(err, sizeof err), "%s", err);
+  set_lang(Lang::Pt);
+  app.no_spawn = true;
+  int red = app.find("Red"), yel = app.find("Yellow"), gol = app.find("Gold"), rub = app.find("Ruby"), lg = app.find("LeafGreen");
+  CHECK(red >= 0 && yel >= 0 && gol >= 0 && rub >= 0 && lg >= 0);
+  if (red < 0 || yel < 0 || gol < 0 || rub < 0 || lg < 0) return;
+  const struct { int gi; const char *ext; } J5[] = {{red, "gb"}, {yel, "gbc"}, {gol, "gbc"}, {rub, "gba"}, {lg, "gba"}};
+  for (const auto &x : J5) {
+    auto r = synth_rom(&pkn_games[x.gi], 60 + x.gi);
+    std::string p = J(roms, std::string(pkn_games[x.gi].key) + "." + x.ext);
+    write_all(p, r.data(), r.size());
+    pick_and_wait(app, x.gi, p);
+    CHECK(build_and_wait(app, x.gi), "a build do %s: %s", pkn_games[x.gi].key, app.games[(size_t)x.gi].err.c_str());
+  }
+  Game &g = app.games[(size_t)red], &gr = app.games[(size_t)rub];
+  auto depois = [](const std::vector<std::string> &a, const char *v) { auto i = std::find(a.begin(), a.end(), v); return i == a.end() || i + 1 == a.end() ? std::string() : *(i + 1); };
+  // o que cada lista oferece: a geração do launcher, com o Yellow (motor do Color) junto do Red
+  CHECK(app.group_choices(g) == (std::vector<int>{red, yel}), "no Red: ele mesmo e o Yellow; o Gold não (%zu)", app.group_choices(g).size());
+  CHECK(app.group_choices(app.games[(size_t)yel]) == (std::vector<int>{red, yel}) && app.group_choices(app.games[(size_t)gol]) == (std::vector<int>{gol}) && app.group_choices(gr) == (std::vector<int>{std::min(rub, lg), std::max(rub, lg)}), "Yellow, Gold e Ruby");
+  int kind = -1;
+  CHECK(app.group_note(g, &kind).find("cabo link") != std::string::npos && kind == 0, "sem escolha, a nota fala do cabo: %s", app.group_note(g, &kind).c_str());
+  // só a primeira janela extra existe
+  app.set_group_game(red, 1, "Yellow");
+  app.set_group_game(red, 2, "Yellow");
+  CHECK(g.grupo[1].key.empty() && g.grupo[2].key.empty() && app.group_count(g) == 1, "a 3ª e a 4ª janela não existem pelo cabo");
+  app.set_group_game(red, 0, "Gold");
+  CHECK(g.grupo[0].key.empty(), "o Gold não entra no grupo do Red: é a Time Capsule");
+  app.set_group_game(red, 0, "Yellow");
+  CHECK(g.grupo[0].key == "Yellow" && g.grupo[0].profile == 1 && app.group_count(g) == 2 && app.group_note(g, &kind).find("Abre 2 janelas") != std::string::npos, "%s", app.group_note(g, &kind).c_str());
+  // um launcher.ini mexido à mão, com uma 3ª janela, não conta
+  g.grupo[1].key = "Red"; g.grupo[1].profile = 1;
+  CHECK(app.group_count(g) == 2 && !app.group_conflict(g) && app.group_profile(g, 1) == 0, "a 3ª janela que não existe não conta nem dá conflito");
+  // o que cada janela recebe: o cabo ligado, o lugar dela na tela e o tamanho escolhido
+  app.set_window(red, "pequena");
+  app.group_log.clear();
+  app.play_group(red, 2);
+  CHECK(app.group_log.size() == 2 && app.group_log[0] == (std::vector<std::string>{"--perfil", "2", "--link", "--grupo", "1/2", "--janela", "pequena"}) && app.group_log[1] == (std::vector<std::string>{"--perfil", "1", "--link", "--grupo", "2/2"}), "os argumentos das duas janelas (%zu)", app.group_log.size());
+  g.grupo[1] = GroupSlot();
+  // o mesmo jogo nos dois lados pega outro perfil; o perfil da principal é recusado
+  app.set_profile(rub, 1);
+  app.set_group_game(rub, 0, "Ruby");
+  CHECK(gr.grupo[0].key == "Ruby" && gr.grupo[0].profile == 2, "Ruby com Ruby: perfil %d", gr.grupo[0].profile);
+  app.set_group_profile(rub, 0, 1);
+  CHECK(gr.grupo[0].profile == 2, "o perfil 1 é o da janela principal");
+  app.set_profile(rub, 2);
+  int antes = app.play_calls;
+  app.play_group(rub, 2);
+  CHECK(app.group_conflict(gr) && app.play_calls == antes && gr.play_msg.find("mesmo perfil") != std::string::npos, "o mesmo perfil dos dois lados: recusa: %s", gr.play_msg.c_str());
+  app.set_profile(rub, 1);
+  gr.play_msg.clear();
+  app.group_log.clear();
+  app.play_group(rub, 1);
+  CHECK(app.group_log.size() == 2 && depois(app.group_log[0], "--perfil") == "1" && depois(app.group_log[1], "--perfil") == "2" && tem(app.group_log[1], "--link"), "Ruby no 1 e Ruby no 2");
+  {  // volta na abertura seguinte
+    App app2;
+    char er2[300] = "";
+    CHECK(app2.init(er2, sizeof er2));
+    CHECK(app2.games[(size_t)red].grupo[0].key == "Yellow" && app2.games[(size_t)rub].grupo[0].key == "Ruby" && app2.games[(size_t)rub].grupo[0].profile == 2, "a escolha fica no launcher.ini");
+  }
+  app.remove_build(yel, false);
+  antes = app.play_calls;
+  app.play_group(red, 2);
+  CHECK(app.play_calls == antes && g.play_msg.find("build pronta") != std::string::npos, "sem a build do outro, nenhuma janela abre: %s", g.play_msg.c_str());
+}
+
+// ---------------------------------------------------------------- Time Capsule: um jogo da geração 1 com um da 2, sem janela
+
+void run_capsule(const std::string &root) {
+  sandbox(root);
+  std::string roms = J(root, "roms");
+  pkn_mkdir_p(roms.c_str());
+  App app;
+  char err[300] = "";
+  CHECK(app.init(err, sizeof err), "%s", err);
+  set_lang(Lang::Pt);
+  app.no_spawn = true;
+  int yel = app.find("Yellow"), blu = app.find("Blue"), gol = app.find("Gold"), cry = app.find("Crystal"), rub = app.find("Ruby"), pt = app.find("Platinum");
+  CHECK(yel >= 0 && blu >= 0 && gol >= 0 && cry >= 0 && rub >= 0 && pt >= 0);
+  if (yel < 0 || blu < 0 || gol < 0 || cry < 0 || rub < 0 || pt < 0) return;
+  Game &g = app.games[(size_t)yel], &go = app.games[(size_t)gol];
+  int kind = -1;
+  for (const auto &o : app.games) CHECK(app.supports_capsule(o) == (o.gen == 1 || o.gen == 2), "a Time Capsule é só das gerações 1 e 2: %s", o.g->key);
+  CHECK(app.capsule_choices(g).empty() && app.capsule_note(g, &kind).find("Nenhum jogo da geração 2") != std::string::npos && kind == 0, "%s", app.capsule_note(g, &kind).c_str());
+  const struct { int gi; const char *ext; } J4[] = {{yel, "gbc"}, {blu, "gb"}, {gol, "gbc"}, {cry, "gbc"}};
+  for (const auto &x : J4) {
+    auto r = synth_rom(&pkn_games[x.gi], 80 + x.gi);
+    std::string p = J(roms, std::string(pkn_games[x.gi].key) + "." + x.ext);
+    write_all(p, r.data(), r.size());
+    pick_and_wait(app, x.gi, p);
+    CHECK(build_and_wait(app, x.gi), "a build do %s: %s", pkn_games[x.gi].key, app.games[(size_t)x.gi].err.c_str());
+  }
+  CHECK(app.capsule_choices(g) == (std::vector<int>{gol, cry}) && app.capsule_choices(go) == (std::vector<int>{blu, yel}), "o Yellow (motor do Color) é da geração 1");
+  CHECK(app.capsule_choices(go).size() == 2 && app.capsule_choices(app.games[(size_t)rub]).empty() && app.capsule_choices(app.games[(size_t)pt]).empty());
+  CHECK(app.capsule_note(g, &kind).find("Escolha o jogo da geração 2") != std::string::npos && app.capsule_note(go, &kind).find("geração 1") != std::string::npos && kind == 0);
+  // o que não pode ser escolhido
+  for (const char *k : {"Blue", "Yellow", "Silver", "Ruby", "nada"}) { app.set_capsule_game(yel, k); CHECK(g.capsula.key.empty(), "%s não entra na Time Capsule do Yellow", k); }
+  app.set_capsule_game(rub, "Gold");
+  CHECK(app.games[(size_t)rub].capsula.key.empty());
+  int antes = app.play_calls;
+  app.play_capsule(yel, 1);
+  CHECK(app.play_calls == antes && !g.play_msg.empty(), "sem escolha, não abre nada: %s", g.play_msg.c_str());
+  // o perfil: o escolhido nesse jogo ou, se ele não tem save, o primeiro que tenha
+  auto save = [&](Game &x, int p, bool tem_save) {
+    char s[2048];
+    pkn_mkdir_p(x.built_saves_dir.c_str());
+    pkn_profile_save_path(x.built_saves_dir.c_str(), x.g->id, p, s, sizeof s);
+    std::vector<uint8_t> v(32768, 0xFF);
+    if (tem_save) write_all(s, v.data(), v.size()); else pkn_remove(s);
+    x.prof_time = -100;
+    app.poll(clock_s());  // o launcher vê o save novo sozinho
+  };
+  app.set_capsule_game(yel, "Gold");
+  CHECK(g.capsula.key == "Gold" && app.capsule_profile(g) == 1 && app.capsule_ready(g), "sem save nenhum: o perfil escolhido (%d)", app.capsule_profile(g));
+  CHECK(app.capsule_note(g, &kind).find("ainda não tem save") != std::string::npos && kind == 2, "%s", app.capsule_note(g, &kind).c_str());
+  save(go, 3, true);
+  app.set_capsule_game(yel, "Gold");
+  CHECK(app.capsule_profile(g) == 3, "o primeiro perfil com save: %d", app.capsule_profile(g));
+  CHECK(app.capsule_note(g, &kind).find("Yellow no perfil 1") != std::string::npos && kind == 2, "falta o save deste jogo: %s", app.capsule_note(g, &kind).c_str());
+  save(g, 1, true);
+  CHECK(app.capsule_note(g, &kind).find("já ligados pelo cabo") != std::string::npos && kind == 1, "%s", app.capsule_note(g, &kind).c_str());
+  app.set_capsule_profile(yel, 5);
+  app.set_capsule_profile(yel, 0);
+  CHECK(app.capsule_profile(g) == 3, "um perfil fora de 1 a 4 não vale");
+  // o que cada janela recebe: o cabo e o MESMO ponto de encontro, que não é o de nenhuma geração
+  char sock[512];
+  CHECK(pkn_path_link_sock("capsula", sock, sizeof sock) == 0, "o caminho de testes é longo demais? %s", J(root, "localappdata").c_str());
+  app.set_window(gol, "media");
+  app.group_log.clear();
+  app.play_capsule(yel, 1);
+  CHECK(app.group_log.size() == 2 && app.group_log[0] == (std::vector<std::string>{"--perfil", "1", "--link", "--link-sock", sock, "--grupo", "1/2"}) && app.group_log[1] == (std::vector<std::string>{"--perfil", "3", "--link", "--link-sock", sock, "--grupo", "2/2", "--janela", "media"}), "os argumentos dos dois: %s", g.play_msg.c_str());
+  CHECK(std::string(sock).find("link-gb") == std::string::npos && app.link_sock.empty() && g.profile == 1 && go.profile == 1, "o ponto de encontro é só da Time Capsule, e não fica para a próxima abertura");
+  // ela e o grupo não se misturam
+  app.set_group_game(yel, 0, "Blue");
+  CHECK(g.capsula.key == "Gold" && g.grupo[0].key == "Blue");
+  app.group_log.clear();
+  app.play_group(yel, 1);
+  CHECK(app.group_log.size() == 2 && !tem(app.group_log[0], "--link-sock") && !tem(app.group_log[1], "--link-sock"), "o grupo usa o ponto de encontro da geração");
+  std::vector<std::string> a;
+  std::string e;
+  CHECK(app.play_args(yel, 1, false, a, e) && !tem(a, "--link"), "o Jogar comum não liga o cabo");
+  CHECK(!tem(a, "--grupo") && app.group_n == 0, "nem põe a janela de um lado da tela");
+  {  // uma build de antes: abre sem a opção (o motor velho a recusaria) e o painel diz qual atualizar
+    CHECK(app.cable_grid_note(yel, "Gold").empty() && app.cable_grid_note(yel, "").empty(), "as duas builds de agora sabem abrir lado a lado: %s", app.cable_grid_note(yel, "Gold").c_str());
+    std::string velho = J(root, "motor-velho.bin"), certo = go.built_exe;
+    write_all(velho, "xx--janelaxx", 12);
+    go.built_exe = velho;
+    CHECK(app.cable_grid_note(yel, "Gold").find("atualize a build de Gold.") != std::string::npos, "%s", app.cable_grid_note(yel, "Gold").c_str());
+    CHECK(app.cable_grid_note(gol, "Gold").find("de Gold.") != std::string::npos, "o mesmo jogo dos dois lados aparece uma vez: %s", app.cable_grid_note(gol, "Gold").c_str());
+    app.no_spawn = false;
+    app.group_n = 2;
+    app.group_pos = 1;
+    CHECK(app.play_args(gol, 3, false, a, e, true) && !tem(a, "--grupo") && app.play_args(yel, 1, false, a, e, true) && tem(a, "--grupo"), "a velha abre sem a opção, a nova com ela");
+    app.group_n = 0;
+    app.group_pos = -1;
+    app.no_spawn = true;
+    go.built_exe = certo;
+  }
+#ifdef _WIN32
+  {  // a pasta do ponto de encontro com um caminho que não cabe num socket: recusa e explica, sem abrir janela
+    std::string la = getenv("LOCALAPPDATA") ? getenv("LOCALAPPDATA") : "", comprida = J(root, std::string(100, 'z').c_str());
+    SDL_setenv_unsafe("LOCALAPPDATA", comprida.c_str(), 1);
+    antes = app.play_calls;
+    app.play_capsule(yel, 1);
+    CHECK(app.play_calls == antes && g.play_msg.find("longo demais") != std::string::npos, "caminho longo: %s", g.play_msg.c_str());
+    SDL_setenv_unsafe("LOCALAPPDATA", J(root, "localappdata").c_str(), 1);
+  }
+#endif
+  {  // volta na abertura seguinte
+    App app2;
+    char er2[300] = "";
+    CHECK(app2.init(er2, sizeof er2));
+    const Game &q = app2.games[(size_t)yel];
+    CHECK(q.capsula.key == "Gold" && q.capsula.profile == 3 && q.grupo[0].key == "Blue", "as duas escolhas ficam no launcher.ini: %s %d %s", q.capsula.key.c_str(), q.capsula.profile, q.grupo[0].key.c_str());
+  }
+  app.remove_build(gol, false);
+  antes = app.play_calls;
+  app.play_capsule(yel, 1);
+  CHECK(!app.capsule_ready(g) && app.play_calls == antes && g.play_msg.find("build pronta") != std::string::npos, "sem a build do outro: %s", g.play_msg.c_str());
+  app.set_capsule_game(yel, "");
+  CHECK(g.capsula.key.empty() && app.capsule_profile(g) == 0, "Nenhum limpa a escolha");
+}
+
 // ---------------------------------------------------------------- DS: jogar em grupo (2 a 4 janelas), sem janela
 
 void run_group(const std::string &root) {
@@ -413,7 +603,8 @@ void run_group(const std::string &root) {
   CHECK(pt >= 0 && hg >= 0 && dia >= 0 && bl >= 0 && red >= 0);
   if (pt < 0 || hg < 0 || dia < 0 || bl < 0 || red < 0) return;
   Game &gpt = app.games[(size_t)pt];
-  CHECK(app.supports_group(gpt) && app.supports_group(app.games[(size_t)bl]) && !app.supports_group(app.games[(size_t)red]), "os jogos de DS (geração 4 e 5) jogam em grupo; os do Game Boy não");
+  CHECK(app.supports_group(gpt) && app.supports_group(app.games[(size_t)bl]) && app.supports_group(app.games[(size_t)red]), "os jogos de DS e os do Game Boy jogam em grupo");
+  CHECK(app.group_slots(gpt) == 3 && app.group_slots(app.games[(size_t)red]) == 1, "até 4 janelas no DS, 2 pelo cabo link");
   int kind = -1;
   CHECK(app.group_choices(gpt).empty() && app.group_note(gpt, &kind).find("Escolha as janelas extras") != std::string::npos && kind == 0, "sem build nenhuma, não há o que escolher");
   auto rp = synth_rom(&pkn_games[pt], 51), rh = synth_rom(&pkn_games[hg], 52), rd = synth_rom(&pkn_games[dia], 53);
@@ -815,6 +1006,8 @@ void run_logic(const std::string &root) {
 
 // ---------------------------------------------------------------- imagens
 
+static bool g_show = false;  // ver show_frame
+
 struct Gfx {
   SDL_Window *win = nullptr;
   SDL_Renderer *ren = nullptr;
@@ -861,7 +1054,7 @@ void resize(Gfx &gx, int w, int h) {
 bool allow_system_font = false;  // as capturas usam a fonte do sistema; a interação (coordenadas fixas) a da ImGui
 
 bool gfx_init(Gfx &gx, int w, int h) {
-  SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+  if (!g_show) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
   gx.win = SDL_CreateWindow("teste", w, h, SDL_WINDOW_HIDDEN);
   gx.ren = gx.win ? SDL_CreateRenderer(gx.win, "software") : nullptr;
   CHECK(gx.win && gx.ren, "%s", SDL_GetError());
@@ -898,6 +1091,30 @@ double g_now = 1000;
 bool g_blind = false;  // só a lógica, sem desenhar: a varredura do controle passa por milhares de quadros
 bool g_focus = true;  // a janela está em uso (é o que o controle olha)
 
+// PKN_PAR_VISIVEL=1 (só em run_par_real): a janela do launcher aparece, no ritmo de quem usa, com o ponteiro do teste desenhado. Ela não toma o foco: o mouse e o teclado de quem está no computador ficam livres
+void show_frame(Gfx &gx) {
+  SDL_SetRenderTarget(gx.ren, nullptr);
+  SDL_RenderTexture(gx.ren, gx.target, nullptr, nullptr);
+  ImVec2 m = ImGui::GetIO().MousePos;
+  bool dn = ImGui::GetIO().MouseDown[0];
+  for (int y = 0; y < 22; y++) {  // uma seta: contorno escuro e miolo claro (vermelho enquanto aperta)
+    int w = y < 16 ? y * 3 / 4 + 1 : 22 - y;
+    SDL_SetRenderDrawColor(gx.ren, 20, 20, 20, 255);
+    SDL_FRect r{m.x - 1, m.y + (float)y - 1, (float)w + 3, 3};
+    SDL_RenderFillRect(gx.ren, &r);
+  }
+  for (int y = 1; y < 20; y++) {
+    int w = y < 15 ? y * 3 / 4 : 20 - y;
+    if (dn) SDL_SetRenderDrawColor(gx.ren, 230, 40, 20, 255); else SDL_SetRenderDrawColor(gx.ren, 255, 255, 255, 255);
+    SDL_FRect r{m.x + 1, m.y + (float)y, (float)w, 1};
+    SDL_RenderFillRect(gx.ren, &r);
+  }
+  SDL_RenderPresent(gx.ren);
+  SDL_PumpEvents();
+  SDL_SetRenderTarget(gx.ren, gx.target);
+  SDL_Delay(16);
+}
+
 void frames(Gfx &gx, App &app, View &view, int n = 3) {
   struct Dups { ~Dups() { std::string d = track_dups(); if (!d.empty()) CHECK(false, "itens com o mesmo nome (ID repetido na ImGui) na tela: %s", d.c_str()); } } confere_dups;  // no fim de cada quadro desenhado
   SDL_SetRenderTarget(gx.ren, gx.target);
@@ -916,6 +1133,7 @@ void frames(Gfx &gx, App &app, View &view, int n = 3) {
     SDL_SetRenderDrawColor(gx.ren, 20, 24, 32, 255);
     SDL_RenderClear(gx.ren);
     ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), gx.ren);
+    if (g_show) show_frame(gx);
   }
 }
 
@@ -1164,6 +1382,50 @@ void run_shots(const std::string &root, const std::string &out) {
         view.open_section(pt, View::SecHow, false);
       }
     }
+    // a Time Capsule e o grupo pelo cabo, no painel do Red
+    {
+      int red = app.find("Red"), blue = app.find("Blue"), gold = app.find("Gold");
+      const struct { int gi; const char *ext; } J3[] = {{red, "gb"}, {blue, "gb"}, {gold, "gbc"}};
+      for (const auto &x : J3) {
+        Game &q = app.games[(size_t)x.gi];
+        if (q.build != Build::Ready) {
+          auto r = synth_rom(&pkn_games[x.gi], 65 + x.gi);
+          std::string p = J(roms, std::string("Pokemon - ") + pkn_games[x.gi].key + " Version." + x.ext);
+          write_all(p, r.data(), r.size());
+          pick_and_wait(app, x.gi, p);
+          CHECK(build_and_wait(app, x.gi), "a build do %s para a captura da Time Capsule", pkn_games[x.gi].key);
+        }
+        char spp[2048];
+        pkn_profile_save_path(q.built_saves_dir.c_str(), q.g->id, 1, spp, sizeof spp);
+        std::vector<uint8_t> svx(32768, 0xFF);
+        write_all(spp, svx.data(), svx.size());
+        q.prof_time = -100;
+      }
+      app.poll(g_now + 10);
+      g_now += 10;
+      for (const auto &x : J3) app.games[(size_t)x.gi].prof_time = g_now + 100;
+      app.set_group_game(red, 0, "Blue");
+      app.set_capsule_game(red, "Gold");
+      app.toast_text.clear();
+      view.select(red);
+      frames(gx, app, view, 4);
+      shot(gx, app, view, out, "24-pronto-gb-secoes.png");
+      view.open_section(red, View::SecCapsule, true);
+      view.scroll_bottom = true;
+      frames(gx, app, view, 4);
+      shot(gx, app, view, out, "25-time-capsule.png");
+      resize(gx, (int)(1080 * gx.scale), (int)(660 * gx.scale));
+      shot(gx, app, view, out, "25b-time-capsule-900x600.png");
+      resize(gx, (int)(sw * gx.scale), (int)(sh * gx.scale));
+      view.open_section(red, View::SecCapsule, false);
+      view.open_section(red, View::SecGroup, true);
+      frames(gx, app, view, 4);
+      shot(gx, app, view, out, "26-grupo-cabo.png");
+      view.scroll_bottom = false;
+      view.open_section(red, View::SecGroup, false);
+      app.set_group_game(red, 0, "");
+      app.set_capsule_game(red, "");
+    }
     // o idioma padrão (inglês) e, por último (o menu aberto fica aberto), o menu com a troca de idioma no idioma das capturas
     const Lang base_lang = (getenv("PKN_SHOTS_LANG") && !strcmp(getenv("PKN_SHOTS_LANG"), "en")) ? Lang::En : Lang::Pt;
     set_lang(Lang::En);
@@ -1222,6 +1484,12 @@ struct Ui {
     for (int k = 0; k < 8 && !tracked(name, &c); k++) run(2);  // nos primeiros quadros as janelas internas ainda não têm tamanho
     if (!tracked(name, &c)) { CHECK(false, "item não encontrado na tela: %s", name.c_str()); return false; }
     ImGuiIO &io = ImGui::GetIO();
+    if (g_show) {  // o ponteiro vai até o item, para, e só então clica
+      ImVec2 o = io.MousePos;
+      if (o.x < 0 || o.x > (float)gx.w || o.y < 0 || o.y > (float)gx.h) o = ImVec2((float)gx.w * 0.5f, (float)gx.h * 0.4f);
+      for (int k = 1; k <= 30; k++) { float f = (float)k / 30, e = f * f * (3 - 2 * f); io.AddMousePosEvent(o.x + (c.x - o.x) * e, o.y + (c.y - o.y) * e); run(1); }
+      run(25);
+    }
     for (int k = 0; k < 6; k++) {  // a tela pode se reorganizar entre ver o item e chegar o mouse: só clica quando o item parou
       io.AddMousePosEvent(c.x, c.y);
       run(3);
@@ -1232,9 +1500,9 @@ struct Ui {
       if (igual) break;
     }
     io.AddMouseButtonEvent(0, true);
-    run(2);
+    run(g_show ? 8 : 2);
     io.AddMouseButtonEvent(0, false);
-    run(3);
+    run(g_show ? 45 : 3);
     return true;
   }
   void type(const char *utf8) { ImGui::GetIO().AddInputCharactersUTF8(utf8); run(3); }
@@ -1358,7 +1626,7 @@ void run_interaction(const std::string &root) {
         CHECK(g.window == m.first && app.play_args(red, 2, false, a, e) && pos("--janela") != a.end() && *(pos("--janela") + 1) == m.first, "escolher %s na lista: [%s]", m.first.c_str(), g.window.c_str());
         CHECK(std::string(pkn_state_get(app.state, g.g->key, "janela", "")) == m.first, "a escolha é gravada");
       }
-      CHECK(app.play_args(red, 1, false, a, e, true) && pos("--janela") == a.end(), "no grupo quem decide é a grade");
+      CHECK(app.play_args(red, 1, false, a, e, true) && pos("--janela") != a.end(), "pelo cabo link o tamanho escolhido vale também no grupo");
       // uma build de antes da opção fecharia com erro ao recebê-la: o launcher não a passa, e avisa
       std::string real_exe = g.built_exe, falso = J(root, "falso.exe");
       write_all(falso, "nada aqui", 9);
@@ -2699,7 +2967,8 @@ void run_pad(const std::string &dir, const char *synth) {
 }
 
 // Tudo o que se clica com o mouse, em cada tela e estado do launcher, tem de receber o contorno pelas setas e ficar à vista. A lista não é escrita à mão: é o que a tela registrou neste quadro.
-void run_pad_tudo(const std::string &dir, const char *synth, Lang lang) {
+// largura = 0: os dois tamanhos de janela; 1320 ou 1080: só esse (para rodar as duas metades ao mesmo tempo)
+void run_pad_tudo(const std::string &dir, const char *synth, Lang lang, int largura = 0) {
   sandbox(dir);
   pkn_mkdir_p(dir.c_str());
   std::error_code ec;
@@ -2718,7 +2987,7 @@ void run_pad_tudo(const std::string &dir, const char *synth, Lang lang) {
     UiPad ui{gx, app, view};
     const auto CIMA = SDL_GAMEPAD_BUTTON_DPAD_UP, BAIXO = SDL_GAMEPAD_BUTTON_DPAD_DOWN, DIREITA = SDL_GAMEPAD_BUTTON_DPAD_RIGHT, ESQUERDA = SDL_GAMEPAD_BUTTON_DPAD_LEFT, OK = SDL_GAMEPAD_BUTTON_SOUTH, VOLTA = SDL_GAMEPAD_BUTTON_EAST;
     CHECK(monta_transferencia(app, dir));
-    for (const char *k : {"Red", "Emerald", "Platinum", "HeartGold", "Black", "White2", "X", "Y"}) {
+    for (const char *k : {"Red", "Gold", "Emerald", "Platinum", "HeartGold", "Black", "White2", "X", "Y"}) {
       Game &g = app.games[(size_t)app.find(k)];
       if (!g.built) { g.built = true; g.built_exe = J(dir, "g.gbc"); g.built_saves_dir = g.built_data_dir = dir; }
       g.build = Build::Ready;
@@ -2765,11 +3034,12 @@ void run_pad_tudo(const std::string &dir, const char *synth, Lang lang) {
       for (auto &t : todos) if (t.compare(0, 5, "card:") && std::find(fila.begin(), fila.end(), t) == fila.end()) falta += (falta.empty() ? "" : ", ") + t;
       CHECK(!todos.empty() && orfaos.empty() && falta.empty() && erro.empty(), "%s: o controle não chega a: %s %s %s", estado.c_str(), falta.c_str(), erro.c_str(), orfaos.c_str());
     };
-    auto abre = [&](int gi, int m) { for (int s = 0; s < 4; s++) view.open_section(gi, s, (m >> s) & 1); };
+    auto abre = [&](int gi, int m) { for (int s = 0; s < View::SecCount; s++) view.open_section(gi, s, (m >> s) & 1); };
     auto cheio = [&](int gi) {
       Game &g = app.games[(size_t)gi];
       for (int k = 0; k < 3; k++) app.set_group_game(gi, k, g.g->key);
       if (app.supports_gba_slot(g)) app.set_slot2(gi, "Emerald");
+      if (app.supports_capsule(g)) app.set_capsule_game(gi, "Gold");
     };
     const int cry = app.find("Crystal"), red = app.find("Red"), pt = app.find("Platinum");
     auto rr = synth_rom(&pkn_games[cry], 71), ro = synth_rom(&pkn_games[red], 72);
@@ -2779,6 +3049,7 @@ void run_pad_tudo(const std::string &dir, const char *synth, Lang lang) {
 
     struct Tam { int w, h; };
     for (Tam tam : {Tam{1320, 780}, Tam{1080, 660}}) {
+      if (largura && tam.w != largura) continue;
       if (lang == Lang::En && tam.w != 1080) continue;  // em inglês só muda a largura dos textos: basta a janela em que eles mais apertam
       resize(gx, tam.w, tam.h);
       std::string ts = (lang == Lang::En ? "em inglês, " : "") + std::to_string(tam.w) + "x" + std::to_string(tam.h) + " ";
@@ -2789,11 +3060,12 @@ void run_pad_tudo(const std::string &dir, const char *synth, Lang lang) {
         view.select(gi);
         for (int k = 0; k < 3; k++) if (app.supports_group(g)) app.set_group_game(gi, k, "");
         if (app.supports_gba_slot(g)) app.set_slot2(gi, "");
+        if (app.supports_capsule(g)) app.set_capsule_game(gi, "");
         for (int c = 0; c < 2; c++) {
           if (c && !app.supports_group(g)) continue;
           if (c) cheio(gi);
-          for (int m = 0; m < 16; m++) {
-            if ((m & 1 && !app.supports_group(g)) || (m & 2 && !app.supports_gba_slot(g)) || (m & 8 && !(m & 2))) continue;
+          for (int m = 0; m < 32; m++) {
+            if ((m & 1 && !app.supports_group(g)) || (m & 2 && !app.supports_gba_slot(g)) || (m & 8 && !(m & 2)) || (m & 16 && !app.supports_capsule(g))) continue;
             abre(gi, m);
             varre({std::string("card:") + key, T("Jogar", "Play")}, ts + key + (c ? " com grupo" : "") + ", seções " + std::to_string(m));
           }
@@ -2945,7 +3217,195 @@ void run_pad_tudo(const std::string &dir, const char *synth, Lang lang) {
     varre({}, "Transferir, resultado");
     ui.bt(VOLTA);
     g_real = false;
-    CHECK(telas > (lang == Lang::En ? 50 : 100) && itens > (lang == Lang::En ? 2500 : 5000), "a varredura encolheu: %d telas, %d itens", telas, itens);
+    const bool uma = lang == Lang::En || largura;
+    CHECK(telas > (uma ? 50 : 100) && itens > (uma ? 2500 : 5000), "a varredura encolheu: %d telas, %d itens", telas, itens);
+  }
+  gfx_done(gx);
+}
+
+// a mesma coisa pela tela: abrir a seção, escolher o jogo e o perfil, os botões, e o atalho para a aba Transferir
+void run_capsule_ui(const std::string &root) {
+  sandbox(root);
+  std::string roms = J(root, "roms");
+  pkn_mkdir_p(roms.c_str());
+  App app;
+  char err[300] = "";
+  CHECK(app.init(err, sizeof err), "%s", err);
+  set_lang(Lang::Pt);
+  app.no_spawn = true;
+  int red = app.find("Red"), blu = app.find("Blue"), cry = app.find("Crystal"), rub = app.find("Ruby");
+  if (red < 0 || blu < 0 || cry < 0 || rub < 0) return;
+  const struct { int gi; const char *ext; } J4[] = {{red, "gb"}, {blu, "gb"}, {cry, "gbc"}, {rub, "gba"}};
+  for (const auto &x : J4) {
+    auto r = synth_rom(&pkn_games[x.gi], 90 + x.gi);
+    std::string p = J(roms, std::string(pkn_games[x.gi].key) + "." + x.ext);
+    write_all(p, r.data(), r.size());
+    pick_and_wait(app, x.gi, p);
+    CHECK(build_and_wait(app, x.gi));
+  }
+  Gfx gx;
+  if (!gfx_init(gx, 1320, 780)) return;
+  {
+    View view(app, gx.win, gx.ren);
+    Ui ui{gx, app, view};
+    Game &g = app.games[(size_t)red];
+    view.select(red);
+    ui.run(4);
+    CHECK(tracked("sec:grupo", nullptr) && tracked("sec:capsula", nullptr) && tracked("sec:config", nullptr) && !tracked("Abrir Time Capsule", nullptr) && !tracked("Jogar em grupo", nullptr), "o Red pronto tem as três seções, fechadas");
+    // o grupo pelo cabo: uma lista só
+    ui.click_on("sec:grupo");
+    CHECK(tracked("grupo:janela2", nullptr) && !tracked("grupo:janela3", nullptr) && !tracked("grupo:janela4", nullptr), "pelo cabo há só a janela 2");
+    ui.click_on("grupo:janela2");
+    CHECK(tracked("grupo:janela2:Blue", nullptr) && tracked("grupo:janela2:Red", nullptr) && !tracked("grupo:janela2:Crystal", nullptr), "a lista: Red e Blue, sem o Crystal");
+    ui.click_on("grupo:janela2:Blue");
+    app.group_log.clear();
+    ui.click_on("Jogar em grupo");
+    CHECK(app.group_log.size() == 2 && tem(app.group_log[1], "--link") && !tem(app.group_log[1], "--link-sock"), "o botão do grupo (%zu)", app.group_log.size());
+    app.group_log.clear();
+    ui.click_on("Em grupo · 2 janelas");
+    CHECK(app.group_log.size() == 2, "o do rodapé faz o mesmo (%zu)", app.group_log.size());
+    ui.click_on("sec:grupo");
+    // a Time Capsule
+    ui.click_on("sec:capsula");
+    CHECK(view.section_open(red, View::SecCapsule) && !view.section_open(red, View::SecGroup) && tracked("capsula:janela2", nullptr));
+    app.group_log.clear();
+    ui.click_on("Abrir Time Capsule");
+    CHECK(app.group_log.empty(), "sem escolha o botão está apagado");
+    ui.click_on("capsula:janela2");
+    CHECK(tracked("capsula:janela2:Crystal", nullptr) && !tracked("capsula:janela2:Blue", nullptr) && !tracked("capsula:janela2:Ruby", nullptr), "a lista: só a geração 2");
+    ui.click_on("capsula:janela2:Crystal");
+    ui.click_on("capsula:janela2:perfil4");
+    CHECK(g.capsula.key == "Crystal" && g.capsula.profile == 4 && g.grupo[0].key == "Blue", "%s no %d; o grupo continua com %s", g.capsula.key.c_str(), g.capsula.profile, g.grupo[0].key.c_str());
+    ui.click_on("Abrir Time Capsule");
+    CHECK(app.group_log.size() == 2 && app.group_log[1][1] == "4" && tem(app.group_log[0], "--link-sock") && tem(app.group_log[1], "--link-sock"), "o botão abre os dois (%zu): %s", app.group_log.size(), g.play_msg.c_str());
+    // o atalho leva os dois jogos para a aba Transferir
+    ui.click_on("Levar pela aba Transferir");
+    ui.run(3);
+    CHECK(view.tab == 1 && view.tr.side[0].gi == red && view.tr.side[1].gi == cry, "aba %d, de %d para %d", view.tab, view.tr.side[0].gi, view.tr.side[1].gi);
+    view.set_tab(0);
+    // um jogo de GBA tem o grupo, mas não a Time Capsule
+    view.select(rub);
+    ui.run(4);
+    CHECK(tracked("sec:grupo", nullptr) && !tracked("sec:capsula", nullptr), "o Ruby não tem Time Capsule");
+    // e tudo cabe na janela mínima, nos dois idiomas
+    view.select(red);
+    view.open_section(red, View::SecGroup, true);
+    for (Lang l : {Lang::Pt, Lang::En}) {
+      set_lang(l);
+      resize(gx, 1080, 660);
+      ui.run(6);
+      ImVec2 c;
+      for (const char *n : {T("Abrir Time Capsule", "Open Time Capsule"), T("Levar pela aba Transferir", "Use the Transfer tab instead"), T("Jogar em grupo", "Play in a group")}) CHECK(tracked(n, &c) && c.x > 0 && c.x < 1080, "%s em x = %.0f", n, c.x);
+      resize(gx, 1320, 780);
+    }
+    set_lang(Lang::Pt);
+  }
+  gfx_done(gx);
+}
+
+// ---------------------------------------------------------------- um par de verdade (launcher/tests/par_real.sh): ROMs reais, builds reais e os cliques na interface; os jogos abrem mesmo
+// PKN_PAR_REAL = duas linhas "JOGO|ROM|SAVE|PERFIL|ARQUIVO_DE_ARGUMENTOS" separadas por ';'. A primeira é a janela 1. O save é copiado para o perfil na pasta de testes; o que está no arquivo
+// (--headless, --press...) vai depois do que o launcher passou. PKN_PAR_MODO: a seção (grupo ou capsula). PKN_PAR_SEG: quanto esperar os jogos saírem; PKN_PAR_ATRASO: ms entre as duas aberturas.
+
+static std::vector<std::vector<std::string>> g_par_extra;
+static size_t g_par_n = 0;
+static int g_par_atraso = 0;
+static PknProc *open_par(const char *exe, const char *const *args, const char *workdir, char *err, size_t errn) {
+  if (g_par_n && g_par_atraso) std::this_thread::sleep_for(std::chrono::milliseconds(g_par_atraso));
+  printf("abre %s", exe);
+  std::vector<const char *> av;
+  for (; args && *args; args++) { av.push_back(*args); printf(" %s", *args); }
+  putchar(0x0A);
+  fflush(stdout);
+  if (g_par_n < g_par_extra.size()) for (const auto &s : g_par_extra[g_par_n]) av.push_back(s.c_str());
+  g_par_n++;
+  av.push_back(nullptr);
+  return pkn_spawn(exe, av.data(), workdir, err, errn);
+}
+
+static std::vector<std::string> split(const std::string &s, char c) {
+  std::vector<std::string> v;
+  size_t a = 0;
+  for (size_t b; (b = s.find(c, a)) != std::string::npos; a = b + 1) v.push_back(s.substr(a, b - a));
+  v.push_back(s.substr(a));
+  return v;
+}
+
+void run_par_real(const std::string &root, const std::string &par) {
+  sandbox(root);
+  App app;
+  char err[300] = "";
+  CHECK(app.init(err, sizeof err), "%s", err);
+  set_lang(Lang::Pt);
+  const std::string modo = getenv("PKN_PAR_MODO") ? getenv("PKN_PAR_MODO") : "grupo";
+  const double seg = getenv("PKN_PAR_SEG") ? atof(getenv("PKN_PAR_SEG")) : 60;
+  g_par_atraso = getenv("PKN_PAR_ATRASO") ? atoi(getenv("PKN_PAR_ATRASO")) : 0;
+  CHECK(J(root, "localappdata").size() <= 60, "a pasta de testes é longa demais: o motor recusa o ponto de encontro do cabo (make_path em link.c)");
+  auto lados = split(par, ';');
+  CHECK(lados.size() == 2);
+  if (lados.size() != 2) return;
+  int gi[2], pf[2];
+  for (int i = 0; i < 2; i++) {
+    auto c = split(lados[(size_t)i], '|');
+    CHECK(c.size() == 5, "lado %d: %zu campos", i, c.size());
+    if (c.size() != 5) return;
+    gi[i] = app.find(c[0].c_str());
+    pf[i] = atoi(c[3].c_str());
+    CHECK(gi[i] >= 0 && pf[i] >= 1 && pf[i] <= 4, "%s, perfil %s", c[0].c_str(), c[3].c_str());
+    if (gi[i] < 0) return;
+    Game &g = app.games[(size_t)gi[i]];
+    if (!g.built) {
+      pick_and_wait(app, gi[i], c[1]);
+      CHECK(g.rom.verdict == PKN_ROM_VERIFIED && build_and_wait(app, gi[i]), "a build do %s: %s %s", c[0].c_str(), pkn_verdict_name(g.rom.verdict), g.err.c_str());
+    }
+    char sv[2048];
+    pkn_mkdir_p(g.built_saves_dir.c_str());
+    pkn_profile_save_path(g.built_saves_dir.c_str(), g.g->id, pf[i], sv, sizeof sv);
+    CHECK(pkn_copy_file(c[2].c_str(), sv) == 0, "copiar %s para %s", c[2].c_str(), sv);
+    printf("save%d=%s\n", i + 1, sv);
+    g.prof_time = -100;
+    std::vector<std::string> ex;
+    if (FILE *f = c[4].empty() ? nullptr : pkn_fopen(c[4].c_str(), "rb")) {
+      char w[512];
+      while (fscanf(f, "%511s", w) == 1) ex.push_back(w);
+      fclose(f);
+    }
+    g_par_extra.push_back(ex);
+  }
+  Gfx gx;
+  if (!gfx_init(gx, 1320, 780)) return;
+  {
+    View view(app, gx.win, gx.ren);
+    Ui ui{gx, app, view};
+    open_fn = open_par;
+    for (int i = 0; i < 2; i++) if (const char *t = getenv(i ? "PKN_PAR_JANELA2" : "PKN_PAR_JANELA1")) app.set_window(gi[i], t);  // o tamanho da janela escolhido para cada jogo
+    if (g_show) {
+      SDL_SetWindowTitle(gx.win, "ROM Capsule");
+      SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
+      SDL_ShowWindow(gx.win);
+    }
+    view.select(gi[0]);
+    ui.run(g_show ? 60 : 4);
+    const std::string k2 = app.games[(size_t)gi[1]].g->key, lista = modo + ":janela2";
+    ui.click_on("tab:" + std::to_string(pf[0]));
+    ui.click_on("sec:" + modo);
+    ui.click_on(lista);
+    ui.click_on(lista + ":" + k2);
+    const bool cap = modo == "capsula";
+    if ((cap ? app.capsule_profile(app.games[(size_t)gi[0]]) : app.games[(size_t)gi[0]].grupo[0].profile) != pf[1]) ui.click_on(lista + ":perfil" + std::to_string(pf[1]));
+    save_png(gx, J(root, "painel.png"));
+    if (g_show) ui.run(90);
+    ui.click_on(cap ? "Abrir Time Capsule" : "Jogar em grupo");
+    CHECK(wait_for(app, [&] { return !app.opening(); }, 30) && g_par_n == 2, "abriu %zu janelas: %s", g_par_n, app.games[(size_t)gi[0]].play_msg.c_str());
+    if (g_show) { ui.run(40); SDL_MinimizeWindow(gx.win); }  // como o launcher faz quando os jogos aparecem
+    bool sairam = wait_for(app, [&] { if (g_show) SDL_PumpEvents(); return !app.running(); }, seg);
+    printf("%s\n", sairam ? "os dois jogos sairam" : "o tempo acabou com jogo aberto");
+    for (int i = 0; i < 2; i++) {
+      Game &g = app.games[(size_t)gi[i]];
+      if (g.proc) pkn_proc_kill(g.proc);
+      for (PknProc *p : g.extras) pkn_proc_kill(p);
+    }
+    open_fn = pkn_spawn;
   }
   gfx_done(gx);
 }
@@ -2955,7 +3415,9 @@ void run_pad_tudo(const std::string &dir, const char *synth, Lang lang) {
 
 int run_selftest(const char *dir, bool shots) {
   set_lang(Lang::Pt);  // os testes conferem os textos em português (os rótulos dos botões são o nome com que se clica neles); o padrão do launcher é o inglês
-  SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+  g_show = getenv("PKN_PAR_REAL") && getenv("PKN_PAR_VISIVEL");
+  if (g_show) allow_system_font = true;  // o que o usuário vê
+  if (!g_show) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
   if (!SDL_Init(SDL_INIT_VIDEO)) { fprintf(stderr, "SDL_Init falhou: %s\n", SDL_GetError()); return 2; }
   std::string root = dir;
   if (shots) {
@@ -2965,13 +3427,26 @@ int run_selftest(const char *dir, bool shots) {
     const char *tr = getenv("PKN_TRANSF_REAL") ? getenv("PKN_TRANSF_REAL") : getenv("PKN_TRANSF_SYNTH");
     if (!getenv("PKN_TRANSF_REAL")) run_shots(sb, J(root, "capturas"));
     if (tr) run_transfer_shots(sb, tr, J(root, "capturas"));
+  } else if (const char *par = getenv("PKN_PAR_REAL")) {
+    run_par_real(root, par);
   } else {
+    // PKN_SELFTEST_PARTES=logica,grupo,...: só essas partes (o Makefile as roda em processos separados, ao mesmo tempo); sem a variável, todas
+    auto parte = [](const char *n) { const char *v = getenv("PKN_SELFTEST_PARTES"); return !v || !*v || (std::string(",") + v + ",").find(std::string(",") + n + ",") != std::string::npos; };
     sandbox(root);
-    run_logic(root);
-    run_gba_slot(J(root, "slot2"));
-    run_group(J(root, "grupo"));
-    run_interaction(J(root, "ui"));
-    if (const char *tr = getenv("PKN_TRANSF_SYNTH")) { run_transfer(J(root, "transferir"), tr); run_pad(J(root, "controle"), tr); run_pad_tudo(J(root, "controle-tudo"), tr, Lang::Pt); run_pad_tudo(J(root, "controle-tudo-en"), tr, Lang::En); set_lang(Lang::Pt); }
+    if (parte("logica")) run_logic(root);
+    if (parte("slot2")) run_gba_slot(J(root, "slot2"));
+    if (parte("grupo")) run_group(J(root, "grupo"));
+    if (parte("cabo")) run_cable(J(root, "cabo"));
+    if (parte("capsula")) { run_capsule(J(root, "capsula")); run_capsule_ui(J(root, "capsula-ui")); }
+    if (parte("ui")) run_interaction(J(root, "ui"));
+    if (const char *tr = getenv("PKN_TRANSF_SYNTH")) {
+      if (parte("transferir")) run_transfer(J(root, "transferir"), tr);
+      if (parte("controle")) run_pad(J(root, "controle"), tr);
+      if (parte("controle-tudo-1320")) run_pad_tudo(J(root, "controle-tudo-1320"), tr, Lang::Pt, 1320);
+      if (parte("controle-tudo-1080")) run_pad_tudo(J(root, "controle-tudo-1080"), tr, Lang::Pt, 1080);
+      if (parte("controle-tudo-en")) run_pad_tudo(J(root, "controle-tudo-en"), tr, Lang::En);
+      set_lang(Lang::Pt);
+    }
 #ifdef _WIN32
     if (getenv("PKN_SELFTEST_DIALOGO")) {  // abre de verdade o seletor moderno do Windows por um instante (e o fecha): só quando pedido
       std::string rel;

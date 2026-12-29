@@ -39,7 +39,8 @@ no second emulator to pair, no network to configure and no port to open: the win
 | Nintendo 3DS, 7th generation | Sun, Moon, Ultra Sun, Ultra Moon |
 
 Any pair inside a generation works, including the same game twice (Red ↔ Blue, Yellow ↔ Yellow, Ruby ↔ FireRed...), and the Time Capsule between
-the first and second generations works too (from the command line only: both windows need the same `--link-sock`). Every pair up to the DS was tested by trading on screen with real ROMs, and
+the first and second generations works too. In the launcher, **Play in a group** and
+**Time Capsule** open both games with the cable already connected. Every pair up to the DS was tested by trading on screen with real ROMs, and
 every pair of the Game Boy, Color and Game Boy Advance also by battling over the cable: see
 [the verification](docs/conexao-entre-janelas.md) (in Portuguese).
 
@@ -132,8 +133,9 @@ What the launcher does for you:
   `settings.cfg` next to it, so the whole game can be moved as one folder. The ROM is read from inside the executable: it is never
   extracted, so there is no second copy of it on your disk.
 - **Adopts a build that is already there**: pointing a game to a folder that holds its executable uses it instead of building again.
-- **Opens a DS group** (Play in a group): pick up to three more games of the same generation, each with its profile, and the windows
-  open connected and side by side.
+- **Opens the games already connected** (Play in a group): one more game of the same generation on the Game Boy, Color and Game Boy
+  Advance, or up to three more on the DS and the 3DS, side by side, each with its profile.
+- **Opens the Time Capsule**: a first-generation game and a second-generation one, joined by the cable, ready to trade.
 - **Sets up the Pal Park and the Poké Transfer** for the 4th-generation DS games: it picks the Game Boy Advance cartridge (and which of
   its profiles), or opens the game that sends Pokémon to a 5th-generation one.
 - **Creates shortcuts** on the desktop and in the start/applications menu, if you want them.

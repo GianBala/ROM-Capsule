@@ -40,7 +40,8 @@ um segundo emulador para parear, rede para configurar nem porta para abrir: as j
 | Nintendo 3DS, sétima geração | Sun, Moon, Ultra Sun, Ultra Moon |
 
 Qualquer par dentro de uma geração funciona, inclusive o mesmo jogo duas vezes (Red ↔ Blue, Yellow ↔ Yellow, Ruby ↔ FireRed...), e a Time
-Capsule entre a primeira e a segunda geração também (só pela linha de comando: as duas janelas precisam do mesmo `--link-sock`). Cada par até o DS foi testado trocando na tela, com ROMs de
+Capsule entre a primeira e a segunda geração também. No launcher, **Jogar em grupo** e
+**Time Capsule** abrem os dois jogos com o cabo já ligado. Cada par até o DS foi testado trocando na tela, com ROMs de
 verdade, e cada par de Game Boy, Color e Game Boy Advance também batalhando pelo cabo: veja
 [a verificação](docs/conexao-entre-janelas.md).
 
@@ -132,8 +133,9 @@ O que o launcher faz por você:
   para o jogo inteiro poder ser movido como uma pasta só. A ROM é lida de dentro do executável: nunca é extraída, então não existe uma
   segunda cópia dela no seu disco.
 - **Adota a build que já existe**: apontar um jogo para uma pasta que já tem o executável dele usa esse executável em vez de montar de novo.
-- **Abre um grupo do DS** (Jogar em grupo): escolha até três outros jogos da mesma geração, cada um com o seu perfil, e as janelas abrem
-  conectadas e lado a lado.
+- **Abre os jogos já conectados** (Jogar em grupo): mais um jogo da mesma geração no Game Boy, no Color e no Game Boy Advance, ou até
+  três no DS e no 3DS, lado a lado, cada um com o seu perfil.
+- **Abre a Time Capsule**: um jogo da primeira geração e um da segunda, ligados pelo cabo, prontos para trocar.
 - **Prepara o Pal Park e o Poké Transfer** nos jogos de DS de quarta geração: escolhe o cartucho de Game Boy Advance (e qual perfil dele)
   ou abre o jogo que envia Pokémon para um de quinta geração.
 - **Cria atalhos** na área de trabalho e no menu, se você quiser.

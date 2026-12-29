@@ -179,7 +179,7 @@ ui-test ui-shots: export PKN_TRANSF_SYNTH := $(TRSYNTH)
 ui-test: $(UIEXE) $(B)/pkm_test$(EXE)
 	@rm -rf ../build/tmp/launcher-ui $(TRSYNTH) && mkdir -p ../build/tmp
 	$(B)/pkm_test --montar $(TRSYNTH)
-	$(UIEXE) --selftest ../build/tmp/launcher-ui > ../build/tmp/launcher-ui.log 2>&1; r=$$?; cat ../build/tmp/launcher-ui.log; exit $$r
+	sh tests/ui-partes.sh $(UIEXE) ../build/tmp/launcher-ui $(TRSYNTH)
 ui-shots: $(UIEXE) $(B)/pkm_test$(EXE)
 	@rm -rf ../build/tmp/launcher-ui-shots $(TRSYNTH) && mkdir -p ../build/tmp
 	$(B)/pkm_test --montar $(TRSYNTH)

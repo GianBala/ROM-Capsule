@@ -754,10 +754,48 @@ static void test_paths(void) {
   snprintf(esp, sizeof esp, "%s\\ROM-Capsule\\games", lo);
   CHECK(pkn_path_default_exe_dir(buf, sizeof buf) == 0 && !strcmp(buf, esp));
   CHECK(pkn_path_launcher_config_dir(buf, sizeof buf) == 0 && !strcmp(buf, junta(esp, sizeof esp, ro, "rom-capsule-launcher")));
+  /* o ponto de encontro do cabo: a pasta do motor, criada aqui, e nunca mais longo do que cabe num socket (107 bytes) */
+  char curta[1024], longa[1200], dir[1300];
+  snprintf(curta, sizeof curta, "%s/Jos\xC3\xA9", T);
+  pkn_mkdir_p(curta);
+  wchar_t wc[1024];
+  MultiByteToWideChar(CP_UTF8, 0, curta, -1, wc, 1024);
+  SetEnvironmentVariableW(L"LOCALAPPDATA", wc); /* com acento: o set_env não serve */
+  snprintf(dir, sizeof dir, "%s\\rom-capsule", curta);
+  snprintf(esp, sizeof esp, "%s\\link-capsula.sock", dir);
+  if (strlen(esp) <= 107) CHECK(!pkn_is_dir(dir) && pkn_path_link_sock("capsula", buf, sizeof buf) == 0 && !strcmp(buf, esp) && pkn_is_dir(dir));
+  for (int i = 90; i <= 110; i++) { /* o limite exato, contado no caminho inteiro */
+    int n = i - 12 - 18; /* "\\rom-capsule" e "\\link-capsula.sock" */
+    if (n <= (int)strlen(T) + 1) continue;
+    snprintf(longa, sizeof longa, "%s/", T);
+    size_t l = strlen(longa);
+    memset(longa + l, 'x', (size_t)n - l); longa[n] = 0;
+    set_env("LOCALAPPDATA", longa);
+    int r = pkn_path_link_sock("capsula", buf, sizeof buf);
+    CHECK(i <= 107 ? r == 0 && (int)strlen(buf) == i : r == -1);
+  }
+  set_env("LOCALAPPDATA", NULL);
+  CHECK(pkn_path_link_sock("capsula", buf, sizeof buf) == -1);
+  set_env("LOCALAPPDATA", lo);
   set_env("APPDATA", NULL);
   CHECK(pkn_path_default_data_dir("x", buf, sizeof buf) == -1); /* sem APPDATA não há como saber */
   set_env("APPDATA", ro);
 #else
+  { /* o ponto de encontro do cabo: a pasta do motor, criada aqui, só do usuário (0700) */
+    char run[64] = "/tmp/pkn-run-XXXXXX", dir[128];
+    CHECK(mkdtemp(run) != NULL);
+    set_env("XDG_RUNTIME_DIR", run);
+    snprintf(dir, sizeof dir, "%s/rom-capsule", run);
+    snprintf(esp, sizeof esp, "%s/link-capsula.sock", dir);
+    struct stat st;
+    CHECK(pkn_path_link_sock("capsula", buf, sizeof buf) == 0 && !strcmp(buf, esp) && stat(dir, &st) == 0 && (st.st_mode & 0777) == 0700);
+    chmod(dir, 0755); /* aberta aos outros: o motor a recusaria, e aqui também */
+    CHECK(pkn_path_link_sock("capsula", buf, sizeof buf) == -1);
+    pkn_rmdir(dir); pkn_rmdir(run);
+    set_env("XDG_RUNTIME_DIR", NULL);
+    snprintf(esp, sizeof esp, "/tmp/rom-capsule-%u/link-capsula.sock", (unsigned)getuid());
+    CHECK(pkn_path_link_sock("capsula", buf, sizeof buf) == 0 && !strcmp(buf, esp));
+  }
   set_env("HOME", hm); set_env("XDG_DATA_HOME", NULL); set_env("XDG_CONFIG_HOME", NULL);
   snprintf(esp, sizeof esp, "%s/.local/share/pokered-native", hm);
   CHECK(pkn_path_default_data_dir("pokered-native", buf, sizeof buf) == 0 && !strcmp(buf, esp));

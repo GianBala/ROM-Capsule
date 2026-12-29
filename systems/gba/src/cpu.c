@@ -45,6 +45,7 @@ void cpu_reset(GBA *g) {
   g->bank_sp[3] = 0x03007FE0; /* svc */
   g->pc = 0x08000000;
   g->last_prefetch_pc = 0;
+  g->bios_n = 0; /* o SoftReset pode vir de um tratador: as chamadas que ele interrompeu não voltam */
   g->halted = false;
 }
 

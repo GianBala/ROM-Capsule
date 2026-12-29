@@ -485,6 +485,72 @@ int main(void) {
     CHECK(r[1].tempo > t_swi && r[1].tempo < t_swi + (int)r[1].entradas * 120, "...e o tempo gasto nos tratadores soma ao da chamada, sem perder nem repetir o resto");
   }
 
+  puts("== chamada longa da BIOS dentro de um tratador (a interrompida espera, sem deixar interrupção de lado)");
+  {
+    /* O tratador do TM2 passa ao modo System com as interrupções ligadas, como o dos jogos, e faz outra chamada pela mesma rotina (0x03000200): as duas voltam ao
+     * mesmo pc com o mesmo cpsr. O TM0 pede interrupção a cada 4.096 ciclos, bem menos que o resto da chamada de fora, e o tratador conta as entradas. */
+    static const uint32_t rotina[] = {0xEF0C0000, 0xE12FFF1E};             /* CpuFastSet; bx lr */
+    static const uint32_t prog[] = {0xE5983000, 0xEB00007D, 0xE5984000, 0xE5995000, 0xEAFFFFFE}; /* r3 = TM1; bl rotina; r4 = TM1; r5 = entradas; fim */
+    static const uint32_t handler[] = {
+      0xE3A01301, 0xE2811C02, 0xE1D100B2, 0xE1C100B2,                      /* r0 = IF; confirma */
+      0xE3A03403, 0xE2833C0F,                                              /* r3 = 0x03000F00 */
+      0xE3100008, 0x15932000, 0x12822001, 0x15832000,                      /* TM0: conta uma entrada */
+      0xE3100020, 0x012FFF1E,                                              /* sem TM2: volta */
+      0xE3A02301, 0xE2822C01, 0xE3A00000, 0xE1C200BA,                      /* desliga o TM2 (uma vez só) */
+      0xE92D4000, 0xE14F0000, 0xE92D0001, 0xE329F01F, 0xE92D4008,          /* guarda lr e spsr; modo System, interrupções ligadas; guarda r3 e lr */
+      0xE3A00402, 0xE2800902, 0xE1A01000, 0xE3A02401, 0xE2822C01,          /* preenche 0x100 palavras em 0x02008000 */
+      0xE1D8C0B0, 0xEBFFFF63, 0xE1D800B0, 0xE040000C,                      /* r0 = TM1 depois - TM1 antes da chamada */
+      0xE8BD4008, 0xE5830004, 0xE321F092, 0xE8BD0001, 0xE16FF000, 0xE8BD4000, 0xE12FFF1E};
+    int custo[2];
+    for (int k = 0; k < 2; k++) { /* o que cada chamada custa sozinha: a de fora e a de dentro */
+      reset();
+      bus_write32(&g, 0x03000000, rotina[0]); cpu_set_cpsr(&g, 0x1F);
+      g.r[0] = 0x02000000; g.r[1] = 0x02001000; g.r[2] = 0x01000000u | (k ? 0x100 : 0x1800); g.pc = 0x03000000;
+      custo[k] = cpu_step(&g) + g.extra_cycles;
+    }
+    reset();
+    for (unsigned i = 0; i < sizeof prog / 4; i++) bus_write32(&g, 0x03000000 + 4 * i, prog[i]);
+    for (unsigned i = 0; i < sizeof rotina / 4; i++) bus_write32(&g, 0x03000200 + 4 * i, rotina[i]);
+    for (unsigned i = 0; i < sizeof handler / 4; i++) bus_write32(&g, 0x03000400 + 4 * i, handler[i]);
+    bus_write32(&g, 0x03007FFC, 0x03000400);
+    W16(&g, 0x104, 0); W16(&g, 0x106, 0x80);           /* TM1 livre, conta ciclos */
+    W16(&g, 0x100, 0xF000); W16(&g, 0x102, 0xC0);      /* TM0: a cada 4.096 */
+    W16(&g, 0x108, 0xF700); W16(&g, 0x10A, 0xC0);      /* TM2: uma vez, no começo da chamada de fora */
+    W16(&g, 0x200, 0x0028); W16(&g, 0x208, 1);
+    cpu_set_cpsr(&g, 0x1F);
+    g.r[0] = 0x02000000; g.r[1] = 0x02001000; g.r[2] = 0x01000000u | 0x1800; g.r[8] = 0x04000104; g.r[9] = 0x03000F00;
+    g.pc = 0x03000000;
+    for (int q = 0; q < 2 && g.pc != 0x03000010; q++) gba_run_frame(&g);
+    int tempo = (int)((g.r[4] - g.r[3]) & 0xFFFF), entradas = (int)g.r[5], dentro = (int)bus_read32(&g, 0x03000F04);
+    char msg[200];
+    snprintf(msg, sizeof msg, "a chamada de fora custa %d ciclos, a de dentro %d, e as duas são longas", custo[0], custo[1]);
+    CHECK(custo[0] > 30000 && custo[1] > 1024 && g.pc == 0x03000010 && g.bios_n == 0, msg);
+    snprintf(msg, sizeof msg, "com o TM0 pedindo interrupção a cada 4.096 ciclos, o tratador entra %d vezes em %d ciclos: nenhuma se perde", entradas, tempo);
+    CHECK(entradas >= tempo / 4096 && entradas <= tempo / 4096 + 1, msg);
+    snprintf(msg, sizeof msg, "a chamada de dentro volta em %d ciclos: não espera pelo resto da que o tratador interrompeu", dentro);
+    CHECK(dentro >= custo[1] && dentro < custo[1] + 400, msg);
+    snprintf(msg, sizeof msg, "as duas somam %d ciclos, sem perder nem repetir tempo", tempo);
+    CHECK(tempo > custo[0] + custo[1] && tempo < custo[0] + custo[1] + 300 + entradas * 120, msg);
+
+    /* tantas chamadas largadas no meio que a pilha enche: a mais velha sai, e o resto dela é gasto */
+    int t[2];
+    for (int k = 0; k < 2; k++) {
+      reset();
+      for (unsigned i = 0; i < sizeof prog / 4; i++) bus_write32(&g, 0x03000000 + 4 * i, prog[i]);
+      for (unsigned i = 0; i < sizeof rotina / 4; i++) bus_write32(&g, 0x03000200 + 4 * i, rotina[i]);
+      W16(&g, 0x104, 0); W16(&g, 0x106, 0x80);
+      cpu_set_cpsr(&g, 0x1F);
+      g.r[0] = 0x02000000; g.r[1] = 0x02001000; g.r[2] = 0x01000100u; g.r[8] = 0x04000104; g.r[9] = 0x03000F00; g.pc = 0x03000000;
+      if (k) for (g.bios_n = 0; g.bios_n < BIOS_NEST; g.bios_n++) g.bios_call[g.bios_n] = (BiosCall){g.bios_n ? 7000 : 5000, 0x08000000, 0x1F, 0};
+      gba_run_frame(&g);
+      t[k] = (int)((g.r[4] - g.r[3]) & 0xFFFF);
+    }
+    CHECK(t[1] == t[0] + 5000 && g.bios_n == BIOS_NEST - 1 && g.bios_call[0].left == 7000, "com a pilha cheia, a chamada mais velha sai e o resto dela é gasto uma vez");
+    bus_write32(&g, 0x03000000, 0xEF000000u); g.pc = 0x03000000;
+    cpu_step(&g);
+    CHECK(g.bios_n == 0, "o SoftReset larga as chamadas que estavam em curso");
+  }
+
   puts("== barramento sem nada (open bus)");
   reset();
   cpu_set_cpsr(&g, 0x1F | F_I | F_F);

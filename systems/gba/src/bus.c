@@ -478,11 +478,28 @@ void gba_advance(GBA *g, int cycles) {
 
 /* A BIOS de verdade roda cada chamada em modo System com o bit I de quem chamou, então uma interrupção (o cabo, um temporizador, o VBlank) entra no meio de uma
  * descompressão. Aqui a chamada roda inteira de uma vez, mas o custo das longas (BIOS_BUSY_MIN ciclos ou mais) corre depois, em fatias de BIOS_SLICE ciclos,
- * com a CPU parada no retorno dela: se uma interrupção chegar, ela entra, e o resto do custo volta quando o tratador devolve a CPU ao mesmo ponto. O total de
+ * com a CPU parada no retorno dela: se uma interrupção chegar, ela entra, e o resto do custo volta quando o tratador devolve a CPU ao mesmo ponto. O tratador
+ * pode fazer outra chamada longa: a interrompida fica guardada embaixo dela e continua depois (gastar o resto dela na hora deixava até 54 mil ciclos sem atender
+ * a ninguém; o cabo entrega uma palavra a cada 18.600, uma se perdia e a batalha caía com "Link error"). O total de
  * ciclos não muda; só deixa de haver um quadro inteiro sem atender a ninguém (o Ruby/Sapphire/Emerald acusam "Link error" por LAG_MASTER quando o cabo
  * fica um quadro sem transferir, e a troca entrando na sala era uma dessas). */
 #define BIOS_SLICE 32
 #define BIOS_BUSY_MIN 1024
+
+static bool bios_waiting(const GBA *g) { /* a CPU está parada no retorno da chamada longa de dentro */
+  if (!g->bios_n) return false;
+  const BiosCall *b = &g->bios_call[g->bios_n - 1];
+  return g->pc == b->pc && g->cpsr == b->cpsr && g->r[13] == b->sp;
+}
+
+static void bios_begin(GBA *g, int cost) {
+  if (g->bios_n == BIOS_NEST) { /* tantas assim só se tratadores não voltaram ao ponto interrompido: a mais velha sai e gasta o resto já, sem perder tempo */
+    g->extra_cycles += g->bios_call[0].left;
+    memmove(g->bios_call, g->bios_call + 1, (BIOS_NEST - 1) * sizeof g->bios_call[0]);
+    g->bios_n--;
+  }
+  g->bios_call[g->bios_n++] = (BiosCall){cost, g->pc, g->cpsr, g->r[13]};
+}
 
 void gba_run_frame(GBA *g) {
   g->frame_ready = false;
@@ -494,19 +511,19 @@ void gba_run_frame(GBA *g) {
       if (ie & flags) { g->halted = false; continue; }
       int dist = (g->flags_hblank ? LINE_CYCLES : HDRAW_CYCLES) - g->ppu_cycle;
       c = dist < 1 ? 1 : dist > 512 ? 512 : dist;
-    } else if (g->bios_busy > 0 && g->pc == g->bios_ret_pc && g->cpsr == g->bios_ret_cpsr && !cpu_irq_pending(g)) {
+    } else if (bios_waiting(g) && !cpu_irq_pending(g)) {
       /* ainda dentro de uma chamada da BIOS: o tempo corre em fatias, e uma interrupção que chegar entra entre elas */
-      c = g->bios_busy < BIOS_SLICE ? g->bios_busy : BIOS_SLICE;
-      g->bios_busy -= c;
+      BiosCall *b = &g->bios_call[g->bios_n - 1];
+      c = b->left < BIOS_SLICE ? b->left : BIOS_SLICE;
+      b->left -= c;
+      if (!b->left) g->bios_n--;
     } else {
       c = cpu_step(g);
       int bios = g->bios_extra;
       g->bios_extra = 0;
       if (bios >= BIOS_BUSY_MIN) { /* uma chamada longa acabou de rodar: o custo dela corre depois desta instrução, com as interrupções liberadas */
-        g->extra_cycles += g->bios_busy - bios; /* uma chamada que ainda estava em curso (esta rodou dentro de uma interrupção) gasta o resto já, sem perder tempo */
-        g->bios_busy = bios;
-        g->bios_ret_pc = g->pc;
-        g->bios_ret_cpsr = g->cpsr;
+        g->extra_cycles -= bios;
+        bios_begin(g, bios);
       }
     }
     c += g->extra_cycles;

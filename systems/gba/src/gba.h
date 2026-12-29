@@ -68,6 +68,11 @@ typedef struct {
 enum { SIO_HIST = 16 };
 typedef struct { uint64_t t; uint16_t send; bool multi; } SioState;
 
+/* Uma chamada longa da BIOS cujo custo ainda corre: o que falta dele e onde a CPU a espera. O sp entra porque os jogos chamam a BIOS por uma rotina comum:
+ * a chamada de um tratador em modo System pode voltar ao mesmo pc, com o mesmo cpsr, que a chamada que ele interrompeu; a pilha é que é outra. */
+typedef struct { int left; uint32_t pc, cpsr, sp; } BiosCall;
+enum { BIOS_NEST = 8 };
+
 typedef struct GBA {
   /* ---- CPU ---- */
   uint32_t r[16];                 /* r[15] não é usado: o pc fica em `pc` (endereço da instrução em execução) */
@@ -84,8 +89,8 @@ typedef struct GBA {
   int sio_hn, sio_pn;
   int extra_cycles;               /* DMA e afins que roubam tempo da CPU */
   int bios_extra;                 /* a parte de extra_cycles que é o custo de uma chamada da BIOS (o laço de quadros a separa: ver bios_busy) */
-  int bios_busy;                  /* o que falta do custo de uma chamada da BIOS que já rodou; a BIOS de verdade deixa as interrupções entrarem no meio dela */
-  uint32_t bios_ret_pc, bios_ret_cpsr; /* onde a CPU fica parada enquanto bios_busy corre: o retorno da chamada */
+  BiosCall bios_call[BIOS_NEST];  /* as chamadas longas em curso, a de dentro por último: um tratador que interrompe uma pode fazer outra (bus.c: gba_run_frame) */
+  int bios_n;
   uint32_t dma_bus, dma_bus_pc;   /* o barramento durante o DMA e, para a instrução seguinte à que o disparou (dma_bus_pc), nas leituras sem nada */
   bool in_dma;
   uint32_t last_prefetch_pc;      /* até onde o buffer de pré-busca da ROM já buscou (cpu.c: prefetch_stall) */

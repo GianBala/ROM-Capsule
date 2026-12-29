@@ -72,9 +72,12 @@ void window_track(WindowTrack *t, SDL_Window *win, Uint32 now);
 void window_remember(const WindowTrack *t, const Settings *cfg, const char *path);
 
 /* --grupo I/N: esta é a janela I (de 1 a N; *i recebe de 0 a N-1) de um grupo de N janelas (2 a 4) lado a lado. false, já com a mensagem, se o texto não vale. */
-#if HAS_SCREENS
 bool parse_group_arg(const char *a, int *i, int *n);
+/* Põe a janela (criada oculta) no lugar dela no grupo. Nos aparelhos de uma tela, com o tamanho escolhido em cfg->window, se couber (def_w x def_h: o padrão; o resto como em window_open). */
+#if HAS_SCREENS
 void group_place(SDL_Window *win, const Settings *cfg, int i, int n);
+#else
+void group_place(SDL_Window *win, const Settings *cfg, int i, int n, int lw, int lh, int mw, int mh, int def_w, int def_h);
 #endif
 
 

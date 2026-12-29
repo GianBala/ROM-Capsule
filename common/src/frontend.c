@@ -320,8 +320,10 @@ static void window_set(SDL_Window *win, Rect r) {
   SDL_SetWindowPosition(win, r.x, r.y);
 }
 
+static int window_pct(int window) { return window == WINDOW_SMALL ? WINDOW_PCT_SMALL : window == WINDOW_MEDIUM ? WINDOW_PCT_MEDIUM : window == WINDOW_LARGE ? WINDOW_PCT_LARGE : 0; }
+
 bool window_refit(SDL_Window *win, const Settings *cfg, int lw, int lh, int mw, int mh) {
-  int pct = cfg->window == WINDOW_SMALL ? WINDOW_PCT_SMALL : cfg->window == WINDOW_MEDIUM ? WINDOW_PCT_MEDIUM : cfg->window == WINDOW_LARGE ? WINDOW_PCT_LARGE : 0;
+  int pct = window_pct(cfg->window);
   Rect u;
   if (!pct || !window_usable(win, &u)) return false;
   int bt = 0, bl = 0, bb = 0, br = 0;
@@ -369,34 +371,56 @@ void window_remember(const WindowTrack *t, const Settings *cfg, const char *path
   settings_save(&s, path);
 }
 
-#if HAS_SCREENS /* só os aparelhos de duas telas abrem em grupo */
-/* --grupo I/N: põe esta janela no lugar dela na grade do grupo, na tela onde está o mouse (quem acabou de clicar em Jogar), dentro da área útil (sem a barra de tarefas): todas do mesmo tamanho, em simetria,
- * inteiras, num tamanho intermediário (GROUP_WINDOW_PCT do maior que cabe, com folga em volta) e com a proporção exata do jogo (sem faixa preta: a imagem as preenche, mesmo que a escala das configurações seja a inteira). A conta é a de layout.c (group_cell e
- * group_window, testadas sem janela); aqui só se medem as bordas da janela e a tela. Vale a disposição das telas das configurações; o tamanho vem da grade, então --scale não conta. */
+/* --grupo I/N: põe esta janela no lugar dela na grade do grupo, na tela onde está o mouse (quem acabou de clicar em Jogar), dentro da área útil (sem a barra de tarefas). A conta é a de layout.c
+ * (group_cell, group_window e group_sized, testadas sem janela); aqui só se medem as bordas da janela e a tela. */
 #ifdef _WIN32
 enum { GROUP_GAP = 0 };  /* o Windows já deixa cerca de 14 pixels invisíveis entre duas janelas coladas (as bordas de redimensionar) */
 #else
 enum { GROUP_GAP = 6 };
 #endif
-void group_place(SDL_Window *win, const Settings *cfg, int i, int n) {
+static bool group_usable(Rect *u) {
   int mx = 0, my = 0, disp = 0;
   SDL_GetGlobalMouseState(&mx, &my);
   for (int d = 0, nd = SDL_GetNumVideoDisplays(); d < nd; d++) {
     SDL_Rect b;
     if (SDL_GetDisplayBounds(d, &b) == 0 && mx >= b.x && mx < b.x + b.w && my >= b.y && my < b.y + b.h) { disp = d; break; }
   }
-  SDL_Rect u;
-  if (SDL_GetDisplayUsableBounds(disp, &u) != 0 || u.w < 1 || u.h < 1) return;
+  SDL_Rect r;
+  if (SDL_GetDisplayUsableBounds(disp, &r) != 0 || r.w < 1 || r.h < 1) return false;
+  *u = (Rect){r.x, r.y, r.w, r.h};
+  return true;
+}
+
+#if HAS_SCREENS
+/* Duas telas: todas do mesmo tamanho, em simetria, num tamanho intermediário (GROUP_WINDOW_PCT do maior que cabe, com folga em volta) e com a proporção exata do jogo (sem faixa preta: a imagem as preenche,
+ * mesmo que a escala das configurações seja a inteira). Vale a disposição das telas das configurações; o tamanho vem da grade, então --scale e --janela não contam. */
+void group_place(SDL_Window *win, const Settings *cfg, int i, int n) {
+  Rect u;
+  if (!group_usable(&u)) return;
   int bt = 0, bl = 0, bb = 0, br = 0;
   window_borders(win, &bt, &bl, &bb, &br);
   int lw, lh, mw, mh;
   layout_logical(cfg->layout, cfg->swap, &lw, &lh);
   layout_min_window(cfg->layout, cfg->swap, &mw, &mh);
-  Rect cell = group_cell((Rect){u.x, u.y, u.w, u.h}, n, i, lw, lh, bl + br, bt + bb, GROUP_GAP);
-  Rect w = group_window(cell, lw, lh, bl, bt, br, bb, mw, mh, GROUP_WINDOW_PCT);
-  SDL_SetWindowSize(win, w.w, w.h);
-  SDL_SetWindowPosition(win, w.x, w.y);
+  Rect cell = group_cell(u, n, i, lw, lh, bl + br, bt + bb, GROUP_GAP);
+  window_set(win, group_window(cell, lw, lh, bl, bt, br, bb, mw, mh, GROUP_WINDOW_PCT));
 }
+#else
+/* Uma tela só: cada janela no centro da sua parte da tela, com o tamanho que o jogador escolheu para o jogo (as frações são da tela inteira, como na janela solta; def_w x def_h é o tamanho padrão). */
+void group_place(SDL_Window *win, const Settings *cfg, int i, int n, int lw, int lh, int mw, int mh, int def_w, int def_h) {
+  Rect u;
+  if (!group_usable(&u)) return;
+  int bt = 0, bl = 0, bb = 0, br = 0;
+  window_borders(win, &bt, &bl, &bb, &br);
+  int w = def_w, h = def_h, pct = window_pct(cfg->window);
+  bool last = cfg->window == WINDOW_LAST;
+  bool fill = cfg->window == WINDOW_MAXIMIZED || cfg->window == WINDOW_FULLSCREEN || (last && cfg->win_state != WSTATE_NORMAL);
+  if (pct) { Rect r = group_window(u, lw, lh, bl, bt, br, bb, mw, mh, pct); w = r.w; h = r.h; }
+  else if (last && cfg->win_w > 0 && cfg->win_h > 0) { w = cfg->win_w; h = cfg->win_h; }
+  Rect cell = group_cell(u, n, i, lw, lh, bl + br, bt + bb, GROUP_GAP);
+  window_set(win, group_sized(cell, w, h, fill, lw, lh, bl, bt, br, bb, mw, mh));
+}
+#endif
 
 bool parse_group_arg(const char *a, int *i, int *n) {
   int gi = 0, gn = 0;
@@ -405,4 +429,3 @@ bool parse_group_arg(const char *a, int *i, int *n) {
   *i = gi - 1; *n = gn;
   return true;
 }
-#endif

@@ -154,6 +154,7 @@ static void link_overlay(SDL_Window *win, SDL_Renderer *ren, const Menu *menu, b
   else if (SDL_GetTicks() < until) hud_draw(ren, menu, notice, w, h);
 }
 
+static int g_group_i, g_group_n; /* --grupo I/N: o lugar desta janela no par que o launcher abriu; 0 = janela solta */
 static int window_loop(Machine *g, const char *rom, const char *sav, int scale, int max_frames, const char *config_arg) {
   /* ID da janela (antes do SDL_Init, que é quando o SDL lê isso) = <GAME_ID>.desktop, para a barra de tarefas achar o ícone */
   SDL_setenv("SDL_VIDEO_WAYLAND_WMCLASS", GAME_ID, 0);
@@ -167,16 +168,17 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
   settings_defaults(&cfg);
   if (cfg_path) settings_load(&cfg, cfg_path);
   window_choice(&cfg, cfg_path);
-  bool own_size = scale <= 0; /* sem --scale: vale o tamanho escolhido no launcher */
+  bool own_size = scale <= 0 && !g_group_n; /* sem --scale nem --grupo: vale o tamanho escolhido no launcher, e o do fim da sessão é lembrado (o do grupo pode ter encolhido para caber: não é uma escolha) */
   if (scale <= 0) scale = 4;
   bool sized = own_size && cfg.window != WINDOW_DEFAULT;
   SDL_Window *win = SDL_CreateWindow(window_title(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                                     SCREEN_W * scale, SCREEN_H * scale, SDL_WINDOW_RESIZABLE | (sized ? SDL_WINDOW_HIDDEN : 0)); /* oculta até estar no tamanho escolhido */
+                                     SCREEN_W * scale, SCREEN_H * scale, SDL_WINDOW_RESIZABLE | (g_group_n || sized ? SDL_WINDOW_HIDDEN : 0)); /* oculta até estar no lugar e no tamanho dela */
   if (win) {
     SDL_SetWindowMinimumSize(win, M_MIN_W, M_MIN_H);
     SDL_Surface *ic = SDL_CreateRGBSurfaceWithFormatFrom((void *)ICON_RGBA, 64, 64, 32, 64 * 4, SDL_PIXELFORMAT_RGBA32);
     if (ic) { SDL_SetWindowIcon(win, ic); SDL_FreeSurface(ic); }
-    if (sized) window_open(win, &cfg, SCREEN_W, SCREEN_H, M_MIN_W, M_MIN_H);
+    if (g_group_n) { group_place(win, &cfg, g_group_i, g_group_n, SCREEN_W, SCREEN_H, M_MIN_W, M_MIN_H, SCREEN_W * scale, SCREEN_H * scale); SDL_ShowWindow(win); }
+    else if (sized) window_open(win, &cfg, SCREEN_W, SCREEN_H, M_MIN_W, M_MIN_H);
   }
   SDL_Renderer *ren = win ? view_create_renderer(win) : NULL; /* sem exigir aceleração: o SDL prefere o acelerado e cai para o de software (VM sem 3D, desktop remoto) */
   if (!ren) { fprintf(stderr, "SDL window/renderer: %s\n", SDL_GetError()); return 1; }
@@ -377,6 +379,7 @@ static void usage(void) {
           "--perfil N (1 a 4): outro save, para abrir duas copias do mesmo jogo ao mesmo tempo (ex.: trocar Pokemon entre elas).\n"
           "--perfil auto: o primeiro perfil (1 a 4) cujo save nao esta aberto em outra janela.\n"
           "--janela padrao|ultimo|pequena|media|grande|maximizada|cheia: o tamanho em que a janela abre (o launcher passa); fica nas configuracoes.\n"
+          "--grupo I/N: esta e a janela I (1 a N) de um grupo de N janelas: cada uma no centro da sua parte da tela, com o tamanho escolhido se ele couber (o launcher passa).\n"
           "--clock AAAA-MM-DDTHH:MM: relogio do console so nesta sessao (nao vai para o arquivo; no Game Boy Color muda o contador do save).\n"
           "--draw-every N (so com --headless): compoe a imagem de 1 quadro a cada N (e dos de --shot); os outros so mantem o estado, como o turbo faz (para testar).\n"
 #if HAS_EXTRA
@@ -421,6 +424,7 @@ int main(int argc, char **argv) {
       if (!parse_clock_arg(argv[++i], &g_clock_cli_target)) { fprintf(stderr, "--clock espera AAAA-MM-DDTHH:MM (2000 a 2099)\n"); return 2; }
       g_clock_cli = true;
     } else if (!strcmp(a, "--janela") && i + 1 < argc) { if (!parse_window_arg(argv[++i])) return 2;
+    } else if (!strcmp(a, "--grupo") && i + 1 < argc) { if (!parse_group_arg(argv[++i], &g_group_i, &g_group_n)) return 2;
     } else if (!strcmp(a, "--perfil") && i + 1 < argc) {
       if (!parse_profile_arg(argv[++i], &profile, &profile_auto)) { fprintf(stderr, "--perfil vai de 1 a 4, ou auto\n"); return 2; }
     }

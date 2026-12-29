@@ -397,4 +397,11 @@ M = [
  ('extra-ritmo-tres-quartos', 'src/pace.c', 'even_at(p, spd, t, 0.92, 1.5)', 'even_at(p, spd, t, 0.75, 1.5)', ('gb', 'gbc', 'gba', 'nds', '3ds')),
  ('extra-ritmo-sem-atraso', 'src/pace.c', 'if (to > 0 && late > 0) to =', 'if (0) to =', ('gb', 'gbc', 'gba', 'nds', '3ds')),
  ('extra-ritmo-atraso-sem-teto', 'src/pace.c', 'to = fmin(to + late * p->frame_s * (double)p->freq, (double)p->due + 1.2 * p->frame_s * (double)p->freq);', 'to = to + late * p->frame_s * (double)p->freq;', ('gb', 'gbc', 'gba', 'nds', '3ds')),
+ # --grupo nos sistemas de uma tela: o par lado a lado, com o tamanho escolhido
+ ('fe-par-nao-encolhe', 'src/layout.c', 'if (!fill && w <= bw && h <= bh) return', 'if (!fill) return', ('gb', 'gbc', 'gba')),
+ ('fe-par-sempre-enche', 'src/layout.c', 'if (!fill && w <= bw && h <= bh) return', 'if (0) return', ('gb', 'gbc', 'gba')),
+ ('fe-par-cheia-nao-cabe', 'src/layout.c', 'if (fill || (int64_t)w * lh', 'if ((int64_t)w * lh', ('gb', 'gbc', 'gba')),
+ ('fe-par-tamanho-ignorado', 'src/frontend.c', '  if (pct) { Rect r = group_window(u, lw', '  if (0) { Rect r = group_window(u, lw', ('gb', 'gbc', 'gba')),
+ ('fe-par-ultimo-ignorado', 'src/frontend.c', 'else if (last && cfg->win_w > 0 && cfg->win_h > 0) { w = cfg->win_w', 'else if (0) { w = cfg->win_w', ('gb', 'gbc', 'gba')),
+ ('fe-par-maximizada-fica', 'src/frontend.c', 'bool fill = cfg->window == WINDOW_MAXIMIZED || cfg->window == WINDOW_FULLSCREEN ||', 'bool fill = cfg->window == WINDOW_FULLSCREEN ||', ('gb', 'gbc', 'gba')),
 ]

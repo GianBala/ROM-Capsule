@@ -980,6 +980,85 @@ static SDL_Event wheel(int dy) { SDL_Event e; memset(&e, 0, sizeof e); e.type = 
 static SDL_Event cbtn(int type, int b) { SDL_Event e; memset(&e, 0, sizeof e); e.type = type; e.cbutton.button = b; return e; }
 static MenuResult ev(Menu *m, Settings *s, SDL_Event e) { return menu_event(m, s, &e, NULL, true); }
 
+/* Duas janelas pelo cabo, lado a lado, com cada tamanho que o launcher oferece (a conta: group_sized). */
+static bool cruza(Rect a, Rect b) { return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h; }
+static void test_pair(void) {
+  puts("== duas janelas lado a lado, com o tamanho escolhido");
+  enum { L = 8, T_ = 31, R = 8, B = 8 };
+  static const Rect TELA[] = {{0, 0, 1920, 1040}, {0, 0, 2560, 1400}, {0, 0, 3840, 2120}, {0, 0, 1366, 728}, {-1920, 40, 1920, 1040}, {0, 0, 1080, 1880}, {0, 0, 3440, 1400}};
+  static const int JOGO[][4] = {{160, 144, 160, 144}, {240, 160, 320, 312}};
+  static const int PCT[] = {0, WINDOW_PCT_SMALL, WINDOW_PCT_MEDIUM, WINDOW_PCT_LARGE, 100}; /* 0: o tamanho padrão (4x); 100: maximizada ou tela cheia */
+  bool dentro = true, separadas = true, escolhido = true, proporcao = true;
+  for (size_t t = 0; t < sizeof TELA / sizeof *TELA; t++) for (int ja = 0; ja < 2; ja++) for (int a = 0; a < 5; a++) for (int b = 0; b < 5; b++) {
+    int lw = JOGO[ja][0], lh = JOGO[ja][1], mw = JOGO[ja][2], mh = JOGO[ja][3];
+    Rect fora[2];
+    for (int i = 0; i < 2; i++) {
+      int p = PCT[i ? b : a];
+      Rect cel = group_cell(TELA[t], 2, i, lw, lh, L + R, T_ + B, 0), q = {0, 0, lw * 4, lh * 4};
+      if (p && p < 100) q = group_window(TELA[t], lw, lh, L, T_, R, B, mw, mh, p);
+      Rect w = group_sized(cel, q.w, q.h, p == 100, lw, lh, L, T_, R, B, mw, mh);
+      fora[i] = (Rect){w.x - L, w.y - T_, w.w + L + R, w.h + T_ + B};
+      dentro = dentro && fora[i].x >= cel.x && fora[i].y >= cel.y && fora[i].x + fora[i].w <= cel.x + cel.w && fora[i].y + fora[i].h <= cel.y + cel.h;
+      proporcao = proporcao && w.w * lh == w.h * lw;
+      bool cabe = q.w <= (cel.w - L - R) * GROUP_FIT_PCT / 100 && q.h <= (cel.h - T_ - B) * GROUP_FIT_PCT / 100;
+      if (p < 100 && cabe) escolhido = escolhido && w.w == q.w && w.h == q.h; else escolhido = escolhido && w.w <= (p == 100 ? cel.w : q.w);
+    }
+    Rect folga = {fora[0].x - 8, fora[0].y - 8, fora[0].w + 16, fora[0].h + 16}; /* uma folga à vista entre as duas, além das bordas */
+    separadas = separadas && !cruza(folga, fora[1]);
+  }
+  CHECK(dentro, "em 7 telas, 2 formatos e 25 pares de tamanhos, cada janela fica inteira na sua parte da tela");
+  CHECK(separadas, "e as duas nunca se tocam");
+  CHECK(escolhido, "o tamanho escolhido vale quando cabe, e só encolhe quem não cabe");
+  CHECK(proporcao, "sempre na proporção exata do jogo");
+  Rect c = {960, 0, 960, 1040}; /* a metade direita de uma tela de 1920 */
+  Rect w = group_sized(c, 640, 576, false, 160, 144, L, T_, R, B, 160, 144);
+  CHECKF(w.w == 640 && w.h == 576 && w.x == 960 + (960 - 656) / 2 + 8 && w.y == (1040 - 615) / 2 + 31, "o padrão do Game Boy (4x), no centro da metade (deu %dx%d em %d,%d)", w.w, w.h, w.x, w.y);
+  w = group_sized(c, 960, 640, false, 240, 160, L, T_, R, B, 320, 312);
+  CHECKF(w.w == 894 && w.h == 596, "o padrão do GBA (4x) não cabe na metade: encolhe (deu %dx%d)", w.w, w.h);
+  w = group_sized(c, 700, 500, false, 160, 144, L, T_, R, B, 160, 144);
+  CHECKF(w.w == 700 && w.h == 500, "o último tamanho usado, numa proporção livre que cabe, fica como estava (deu %dx%d)", w.w, w.h);
+  w = group_sized(c, 1500, 500, false, 160, 144, L, T_, R, B, 160, 144);
+  CHECKF(w.w == 896 && w.h == 298 && w.x >= 968 && w.x + w.w <= 1912, "e, se não cabe, encolhe sem mudar de proporção (deu %dx%d em %d)", w.w, w.h, w.x);
+  w = group_sized(c, 1500, 500, true, 160, 144, L, T_, R, B, 160, 144);
+  CHECKF(w.w * 144 == w.h * 160 && w.w > 850, "maximizada: o maior que cabe, na proporção do jogo, seja qual for o tamanho guardado (deu %dx%d)", w.w, w.h);
+  w = group_sized((Rect){0, 0, 200, 200}, 640, 576, false, 160, 144, L, T_, R, B, 160, 144);
+  CHECKF(w.w == 160 && w.h == 144, "nunca abaixo da janela mínima (deu %dx%d)", w.w, w.h);
+  int gi = 9, gn = 9;
+  CHECK(parse_group_arg("1/2", &gi, &gn) && gi == 0 && gn == 2 && parse_group_arg("2/2", &gi, &gn) && gi == 1 && gn == 2, "--grupo I/N: a janela conta de 1 a N, e aqui de 0");
+  CHECK(!parse_group_arg("0/2", &gi, &gn) && !parse_group_arg("3/2", &gi, &gn) && !parse_group_arg("2", &gi, &gn) && !parse_group_arg("1/2x", &gi, &gn) && !parse_group_arg("1/5", &gi, &gn), "e o resto é recusado");
+#if !HAS_SCREENS
+  SDL_setenv("SDL_VIDEODRIVER", "dummy", 1); /* e a janela de verdade, no vídeo que não mostra nada */
+  if (SDL_InitSubSystem(SDL_INIT_VIDEO) == 0) {
+    bool lado = true;
+    int deu[WINDOW_COUNT + 1][2]; /* o tamanho em que cada escolha abriu; o último é "Último usado" de quem fechou maximizado */
+    Settings s;
+    settings_defaults(&s);
+    s.win_w = 210; s.win_h = 200;
+    for (int m = 0; m <= WINDOW_COUNT; m++) {
+      Rect r[2];
+      for (int i = 0; i < 2; i++) {
+        SDL_Window *win = SDL_CreateWindow("t", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 320, 288, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN);
+        s.window = m < WINDOW_COUNT ? m : WINDOW_LAST;
+        s.win_state = m < WINDOW_COUNT ? WSTATE_NORMAL : WSTATE_MAXIMIZED;
+        group_place(win, &s, i, 2, 80, 72, 40, 36, 320, 288);
+        SDL_GetWindowPosition(win, &r[i].x, &r[i].y);
+        SDL_GetWindowSize(win, &r[i].w, &r[i].h);
+        lado = lado && !(SDL_GetWindowFlags(win) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED));
+        SDL_DestroyWindow(win);
+      }
+      lado = lado && !cruza(r[0], r[1]) && r[0].x + r[0].w < r[1].x;
+      deu[m][0] = r[0].w; deu[m][1] = r[0].h;
+    }
+    int *pd = deu[WINDOW_DEFAULT], *ul = deu[WINDOW_LAST], *pq = deu[WINDOW_SMALL], *mx = deu[WINDOW_MAXIMIZED], *ch = deu[WINDOW_FULLSCREEN], *um = deu[WINDOW_COUNT];
+    CHECKF(pd[0] == 320 && pd[1] == 288 && ul[0] == 210 && ul[1] == 200, "o padrão e o último usado abrem no tamanho exato (deu %dx%d e %dx%d)", pd[0], pd[1], ul[0], ul[1]);
+    CHECKF(pq[0] > 320 && pq[0] < mx[0], "a pequena é a metade do que cabe na tela inteira, e cabe no lugar dela (deu %dx%d)", pq[0], pq[1]);
+    CHECKF(mx[0] >= 460 && mx[0] < 512 && ch[0] == mx[0] && um[0] == mx[0], "maximizada, tela cheia e quem fechou maximizado enchem o lugar, com folga (deu %d, %d e %d de 512)", mx[0], ch[0], um[0]);
+    CHECK(lado, "com cada um dos sete tamanhos do launcher, a primeira janela fica à esquerda e a segunda à direita");
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
+  }
+#endif
+}
+
 /* O tamanho em que a janela abre: o arquivo, a conta e a janela de verdade (no vídeo "dummy" do SDL, que não mostra nada). */
 static void test_window(void) {
   puts("== tamanho da janela ao abrir");
@@ -2326,6 +2405,7 @@ int main(int argc, char **argv) {
   test_pace();
   test_pace_resize();
   test_settings();
+  test_pair();
   test_window();
   test_menu();
   test_pad_menu();

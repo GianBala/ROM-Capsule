@@ -26,6 +26,12 @@ Rect fit_rect(int cw, int ch, ScaleMode mode, int win_w, int win_h);
 Rect group_cell(Rect usable, int n, int idx, int lw, int lh, int extra_w, int extra_h, int gap);
 Rect group_window(Rect cell, int lw, int lh, int bl, int bt, int br, int bb, int min_w, int min_h, int pct);
 
+/* O mesmo lugar, para os aparelhos de uma tela só (duas janelas ligadas pelo cabo), que ficam com o tamanho escolhido pelo jogador: o CONTEÚDO de w x h no centro da célula. Só encolhe quem não cabe em
+ * GROUP_FIT_PCT da célula (a folga entre as duas): na proporção exata do jogo, se era essa a de w x h, ou na que o jogador deixou (o último tamanho usado). fill: não há tamanho (maximizada ou tela
+ * cheia, que esconderiam a outra janela): o maior que cabe com a folga. */
+#define GROUP_FIT_PCT 95
+Rect group_sized(Rect cell, int w, int h, bool fill, int lw, int lh, int bl, int bt, int br, int bb, int min_w, int min_h);
+
 /* A janela solta, com a mesma conta: group_window na área útil inteira, com uma destas frações do maior tamanho que cabe. */
 #define WINDOW_PCT_SMALL 50
 #define WINDOW_PCT_MEDIUM 70

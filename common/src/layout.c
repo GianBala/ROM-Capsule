@@ -75,6 +75,14 @@ Rect window_restore(Rect u, int w, int h, int bl, int bt, int br, int bb, int mi
   return (Rect){u.x + (u.w - w - bl - br) / 2 + bl, u.y + (u.h - h - bt - bb) / 2 + bt, w, h};
 }
 
+Rect group_sized(Rect cell, int w, int h, bool fill, int lw, int lh, int bl, int bt, int br, int bb, int min_w, int min_h) {
+  int bw = (cell.w - bl - br) * GROUP_FIT_PCT / 100, bh = (cell.h - bt - bb) * GROUP_FIT_PCT / 100;
+  if (!fill && w <= bw && h <= bh) return window_restore(cell, w, h, bl, bt, br, bb, min_w, min_h);
+  if (fill || (int64_t)w * lh == (int64_t)h * lw) return group_window(cell, lw, lh, bl, bt, br, bb, min_w, min_h, GROUP_FIT_PCT);
+  Rect in = {cell.x + (cell.w - bw - bl - br) / 2, cell.y + (cell.h - bh - bt - bb) / 2, bw + bl + br, bh + bt + bb};
+  return window_restore(in, w, h, bl, bt, br, bb, min_w, min_h);
+}
+
 #if HAS_SCREENS
 typedef struct { int x, y, w, h; } IRect; /* em pixels lógicos do aparelho */
 

@@ -32,8 +32,9 @@ Atualizado em 23/12/2026. O que existe está em [nintendo-3ds.md](nintendo-3ds.m
 
 1. **Agudos do X e do Y:** 3,5 dB abaixo do Azahar acima de 10 kHz. Usamos a interpolação polifásica com as tabelas do firmware; essa versão do Azahar usa a linear. Só uma gravação de um console decide.
 2. **Canal direito do Ultra Sun** entre 1,6 e 3,2 kHz: 2,35 dB abaixo. Não investigado.
-3. **Arredondamento da GPU:** seguimos os renderizadores de hardware do Azahar (o valor mais próximo). Nada foi medido num console.
+3. **Arredondamento da GPU:** seguimos os renderizadores de hardware do Azahar (o valor mais próximo). Nada foi medido num console. A posição dos vértices é a exceção: usamos 1/1024 de pixel, porque o 1/16 suposto pelo Azahar abre frestas nas emendas do cenário.
 4. **Endereço de textura nulo** (bochechas do personagem no X e no Y): a textura sai transparente; no console a unidade repete a última cor lida.
+5. **Tempo de leitura do cartucho:** cada leitura custa 0,6 ms mais 95 ns por byte, a [média medida por terceiros](https://gist.github.com/B3n30/ac40eac20603f519ff106107f4ac9182) em consoles O3DS e O2DS. O tempo de cada cartucho varia, e nós não medimos nenhum. Sem custo nenhum, o Ultra Sun travava em tela preta em dois lugares.
 
 ## Não existe no motor
 

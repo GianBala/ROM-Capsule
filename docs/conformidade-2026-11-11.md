@@ -144,7 +144,7 @@ Pedido: corrigir o erro já documentado, montar um roteiro para as demais limita
 
 **Impossível aqui:** aparelho real, jogo terminado, controle físico, o protocolo do Pokéwalker, Windows anterior ao 10 1803, outras distribuições Linux, ouvir o som.
 
-**Ainda "não verificado" no Windows:** batalha do DS igual ao melonDS quadro a quadro (o combate do White rodou, mas o HP difere pelo RNG) e as batalhas por cabo (a troca jogada na tela foi **feita em todos os pares** das três gerações e na Time Capsule, em 12 e 13/11/2026, ver [conexao-entre-janelas.md](conexao-entre-janelas.md#verificação) e o roteiro).
+**Ainda "não verificado" no Windows:** batalha do DS igual ao melonDS quadro a quadro (o combate do White rodou, mas o HP difere pelo RNG). As batalhas por cabo foram verificadas em 29/12/2026 (a troca jogada na tela foi **feita em todos os pares** das três gerações e na Time Capsule, em 12 e 13/11/2026, ver [conexao-entre-janelas.md](conexao-entre-janelas.md#verificação) e o roteiro).
 
 ## Ferramentas de `cpu/` refeitas no Windows (12/11/2026)
 

@@ -96,8 +96,10 @@ automática com as bordas suavizadas.
 - **O quadro.** No VBlank o `gpu3d.c` entrega a cena (`hires_build`: as posições de tela **sem arredondar**, as texturas, a névoa, o contorno e a tabela de realce) e o desenho começa em outras threads,
   enquanto o motor roda o quadro seguinte. A cada linha o `ppu.c` anota o que fica por cima e por baixo do 3D em cada pixel e com que mistura (`hires_line`). No VBlank seguinte as duas partes se juntam
   (`hires_frame`). A imagem não atrasa em relação à do aparelho.
+- **A hora do desenho (29/12/2026).** A lista de polígonos e os registradores valem a partir da linha 192, mas o 3D só começa a desenhar na linha 214 (`g3_start`), como no aparelho. É nesse intervalo que os jogos trocam as
+  texturas e as paletas; desenhando já na linha 192, a troca aparecia um quadro atrasada, e os Pokémon piscavam fora de ordem nos golpes. Vale para a imagem do aparelho e para a de alta resolução.
 - **As regras são as do aparelho:** profundidade por Z ou W, IDs de polígono, sombras com estêncil, decalque, realce, névoa, translúcidos, janelas, misturas e brilho mestre. O contorno mantém a largura de um
-  pixel do aparelho. Uma linha ou um ponto (polígono sem área) mantém a espessura de um pixel.
+  pixel do aparelho, e na beira da tela se mistura com a cor do próprio ponto, como no aparelho (até 29/12/2026 ele se misturava com preto, e aparecia uma moldura). Uma linha ou um ponto (polígono sem área) mantém a espessura de um pixel.
 - **Processador, e não placa de vídeo.** As regras do DS (o estêncil por linha, a comparação de IDs, a mistura do 3D com o 2D por pixel) não cabem no pipeline fixo da placa sem aproximação, e a cena do DS é pequena. O
   desenho usa vetores (8 pontos por vez com AVX2, 4 sem) e até 8 threads, além da do motor; num grupo de janelas, cada uma fica com a sua parte. As duas versões dão a mesma imagem.
 - **Se a máquina não dá conta,** a automática desce. O limitador (`common/src/reslimit.h`, o mesmo do 3DS) olha a espera pelo desenho (até 5 ms) **e** o que sobra do quadro: antes só a espera contava, e com 4 threads

@@ -46,12 +46,15 @@ typedef struct {
   int cx0, cy0, cx1, cy1;         /* os pixels que o desenho pode tocar (alvo, janela e recorte) */
 } RState;
 
+/* A posição dos vértices é arredondada para 1/SUBPX de pixel. Com 1/16, onde um vértice de uma malha cai no meio da aresta de outra, o arredondamento abria frestas: pontinhos escuros nas emendas do
+ * chão do Sun e do Ultra Sun. Mais que isto não cabe: num triângulo de 1026 x 1026 pixels a função de aresta chega a 2^30. */
+enum { SUBPX_BITS = 10, SUBPX = 1 << SUBPX_BITS };
 typedef struct {
-  int32_t x[3], y[3];             /* em 1/16 de pixel */
+  int32_t x[3], y[3];             /* em 1/SUBPX de pixel */
   float fx[3], fy[3];             /* a posição sem arredondar, em pixels (alta resolução) */
   int16_t x0, x1, y0, y1;         /* os pixels que a caixa cobre, já cortada pelo alvo, pela janela e pelo recorte */
   uint32_t st;                    /* o estado, na fila */
-  float inv;                      /* 1 / (dobro da área) */
+  float inv;                      /* SUBPX / (dobro da área) */
   float z[3], w[3];               /* profundidade e 1/w */
   bool persp, flat;               /* precisa de correção de perspectiva; a cor é a mesma nos três vértices */
   float a0[A_N], d1[A_N], d2[A_N]; /* os atributos no vértice 0 e as diferenças para os outros dois */

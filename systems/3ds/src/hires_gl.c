@@ -223,7 +223,8 @@ typedef struct {
 enum { MAX_SURF = 64, TEX_CAP = 8192, SMP_CAP = 256, RING_V = 24 << 20, RING_U = 4 << 20, MAX_S = 12 };
 typedef struct { uint64_t key; GLuint tex; uint32_t bytes, used; } TexGl;
 typedef struct { uint64_t key; uint32_t border; GLuint id; } SmpGl;
-typedef struct { GLuint buf; GLenum target; uint32_t size, at; } Ring;
+enum { RING_PARTS = 4 };
+typedef struct { GLuint buf; GLenum target; uint32_t size, at; bool used[RING_PARTS]; GLsync done[RING_PARTS]; } Ring; /* de cada parte: se recebeu dados desde que o anel entrou nela, e o sinal de que a placa já os leu */
 /* a parte do estado que escolhe o programa: o que muda de quadro em quadro (cores, posições, tabelas) fica de fora */
 typedef struct { uint32_t tev[6][3], fl, kind, atest, wbuf, g[4], ua[4], ub[4], lf[8][2]; } Spec;
 typedef struct { Spec k; SDL_atomic_t state; GLuint prog; } SpecP; /* state: 0 = na fila, 1 = pronto, 2 = o driver recusou */
@@ -311,13 +312,29 @@ static GLuint program(const char *vs, const char *fa, const char *fb) {
   return p;
 }
 
-/* um pedaço do anel, para escrever. Os dados de um desenho ainda em uso pela placa nunca são sobrescritos: na volta o anel troca de memória */
+static void ring_seal(Ring *r, int from, int to) { /* o anel saiu das partes fora de from..to: elas ficam livres quando a placa acabar o que já foi pedido */
+  for (int i = 0; i < RING_PARTS; i++) if (r->used[i] && (i < from || i > to)) { r->done[i] = pFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0); r->used[i] = false; }
+}
+/* Um pedaço do anel, para escrever. Os dados de um desenho ainda em uso pela placa nunca são sobrescritos: o anel só entra numa parte depois de a placa a ter lido, o que
+ * quase sempre já aconteceu (é a parte de uma volta atrás). Sem GL_MAP_INVALIDATE_RANGE_BIT: com ele o driver da NVIDIA guarda uma cópia por pedaço (mais de 1,3 GB num voo do Alpha Sapphire). */
 static void *ring_map(Ring *r, uint32_t n, uint32_t align, uint32_t *off) {
   uint32_t at = (r->at + align - 1) / align * align;
   pBindBuffer(r->target, r->buf);
-  if (n > r->size) { r->size = n; at = 0; pBufferData(r->target, r->size, NULL, GL_STREAM_DRAW); }
-  else if (at + n > r->size) { at = 0; pBufferData(r->target, r->size, NULL, GL_STREAM_DRAW); }
-  void *p = pMapBufferRange(r->target, at, n, GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_RANGE_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
+  if (n > r->size) { /* não cabe no anel inteiro: outra memória, maior */
+    for (int i = 0; i < RING_PARTS; i++) { if (r->done[i]) pDeleteSync(r->done[i]); r->done[i] = 0; r->used[i] = false; }
+    r->size = n; at = 0;
+    pBufferData(r->target, r->size, NULL, GL_STREAM_DRAW);
+  } else if (at + n > r->size) { ring_seal(r, RING_PARTS, 0); at = 0; }
+  uint32_t part = (r->size + RING_PARTS - 1) / RING_PARTS;
+  int from = (int)(at / part), to = (int)((at + (n ? n - 1 : 0)) / part);
+  ring_seal(r, from, to);
+  for (int i = from; i <= to; i++) {
+    r->used[i] = true;
+    if (!r->done[i]) continue;
+    while (pClientWaitSync(r->done[i], GL_SYNC_FLUSH_COMMANDS_BIT, 100000000) == GL_TIMEOUT_EXPIRED) {}
+    pDeleteSync(r->done[i]); r->done[i] = 0;
+  }
+  void *p = pMapBufferRange(r->target, at, n, GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
   *off = at; r->at = at + n;
   return p;
 }
@@ -742,19 +759,22 @@ static void fixed_state(const RState *s) {
 }
 
 static void put_tri(const Tri *t, const RState *s, const FB *f, Vtx *o) {
-  float yy[3], r[4];
+  float yy[3], r[4], nudge[6];
+  hires_nudge(s, nudge);
   for (int i = 0; i < 3; i++) yy[i] = f->flip ? t->fy[i] : (float)f->h - t->fy[i];
   if (t->persp) { r[0] = r[1] = 1; r[2] = r[3] = 0; } /* só nos desenhos 2D */
   else if (!hires_edges(t, s, yy, r)) { r[0] = r[1] = -1e6f; r[2] = r[3] = 1e6f; }
   bool snap = H.S == 1; /* em 1x as mesmas posições do motor, para comparar as duas imagens */
   for (int i = 0; i < 3; i++, o++) {
-    float x = snap ? (float)t->x[i] / 16.0f : t->fx[i], y = snap ? (float)t->y[i] / 16.0f : t->fy[i], w = t->w[i] > 0 ? 1.0f / t->w[i] : 1.0f;
+    float x = snap ? (float)t->x[i] / SUBPX : t->fx[i], y = snap ? (float)t->y[i] / SUBPX : t->fy[i], w = t->w[i] > 0 ? 1.0f / t->w[i] : 1.0f;
+    if (!snap && !t->persp) { x = hires_reach(x, s->cx0, s->cx1); y = hires_reach(y, s->cy0, s->cy1); }
     float nx = x * 2.0f / (float)f->w - 1.0f, ny = y * 2.0f / (float)f->h - 1.0f;
     o->p[0] = nx * w; o->p[1] = (f->flip ? ny : -ny) * w; o->p[2] = (t->z[i] * 2.0f - 1.0f) * w; o->p[3] = w;
     o->z = t->z[i];
     float a[A_N];
     memcpy(a, t->a0, sizeof a);
     if (i) { const float *d = i == 1 ? t->d1 : t->d2; for (int k = 0; k < A_N; k++) a[k] += d[k]; }
+    for (int k = 0; k < 6; k++) a[A_T0 + k] += nudge[k];
     memcpy(o->c, a + A_COL, 16); memcpy(o->t, a + A_T0, 24); o->tw = a[A_TW]; memcpy(o->q, a + A_Q, 16); memcpy(o->v, a + A_V, 12); memcpy(o->r, r, 16);
   }
 }
@@ -1194,7 +1214,7 @@ static bool build(void) {
   pGenVertexArrays(1, &H.vao0);
   pGenVertexArrays(1, &H.vao);
   pBindVertexArray(H.vao);
-  H.v = (Ring){0, GL_ARRAY_BUFFER, RING_V, 0}; H.u = (Ring){0, GL_UNIFORM_BUFFER, RING_U, 0};
+  H.v = (Ring){.target = GL_ARRAY_BUFFER, .size = RING_V}; H.u = (Ring){.target = GL_UNIFORM_BUFFER, .size = RING_U};
   pGenBuffers(1, &H.v.buf); pGenBuffers(1, &H.u.buf);
   pBindBuffer(GL_ARRAY_BUFFER, H.v.buf); pBufferData(GL_ARRAY_BUFFER, RING_V, NULL, GL_STREAM_DRAW);
   pBindBuffer(GL_UNIFORM_BUFFER, H.u.buf); pBufferData(GL_UNIFORM_BUFFER, RING_U, NULL, GL_STREAM_DRAW);

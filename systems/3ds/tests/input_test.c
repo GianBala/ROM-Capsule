@@ -391,6 +391,25 @@ int main(void) {
     s.tex[1].mag = false; CHECK(!hires_weighted(&s, 1), "sem filtro na ampliação: idem"); s.tex[1].mag = true;
     s.tex[1].min = false; CHECK(!hires_weighted(&s, 1), "sem filtro na redução: idem");
   }
+  {
+    RState s; float d[6];
+    memset(&s, 0, sizeof s);
+    s.tex_used = 7; s.coord2 = 2;
+    for (int u = 0; u < 3; u++) { s.tex[u].w = 128; s.tex[u].h = 512; }
+    s.tex[0].mag = true; s.tex[1].type = 3;
+    hires_nudge(&s, d);
+    CHECK(!d[0] && !d[1] && !d[2] && !d[3], "com filtro, ou projetada, a textura é lida onde o jogo pediu");
+    float u = -1.0f + d[4], v = 0.125f + d[5];
+    bool same = true;
+    for (int i = -3; i <= 3; i++) { float e = (float)i * 2.4e-7f; same &= floorf((u + e) * 128) == -128 && floorf((v + e) * 512) == 64; }
+    CHECK(same && d[4] * 128 < 0.02f && d[5] * 512 < 0.02f, "sem filtro e bem na divisa de dois texels, um erro na última casa não troca o texel (o chuvisco das pedras de Poni)");
+    s.coord2 = 1; hires_nudge(&s, d);
+    CHECK(d[2] > 0 && d[3] > 0 && !d[4] && !d[5], "a unidade 2 pode usar a coordenada da unidade 1");
+    s.tex_used = 3; hires_nudge(&s, d);
+    CHECK(!d[2] && !d[3] && !d[4], "a textura que ninguém lê não conta");
+    CHECK(hires_reach(239.5f, 0, 239) == 240 && hires_reach(239.9f, 0, 239) == 240 && hires_reach(0.5f, 0, 239) == 0 && hires_reach(8.1f, 8, 20) == 8, "a figura que pinta o último pixel vai até a beira da tela (a linha preta da tela de apelido)");
+    CHECK(hires_reach(239.4f, 0, 239) == 239.4f && hires_reach(0.6f, 0, 239) == 0.6f && hires_reach(240.5f, 0, 239) == 240.5f && hires_reach(-0.2f, 0, 239) == -0.2f && hires_reach(100.7f, 0, 239) == 100.7f, "a que não o pinta, a que passa da tela e a que está longe da beira ficam no lugar");
+  }
 
   puts("== janela: sem aceleração de vídeo, sem som, --scale absurdo");
   CHECK(scale_arg("3") == 3 && scale_arg("0") == 0 && scale_arg("-3") == 0 && scale_arg("abc") == 0, "--scale: número normal passa; negativo e texto viram 0");

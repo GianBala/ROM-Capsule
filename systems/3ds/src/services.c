@@ -842,6 +842,14 @@ static void fs_request(Cpu *c, KObj *s, uint32_t *cmd) {
   }
 }
 
+/* A leitura do cartucho leva tempo, e a thread que pediu dorme até ela acabar: 0,6 ms por pedido mais 95 ns por byte (uns 10 MB/s), a média medida em consoles
+ * O3DS e O2DS (https://gist.github.com/B3n30/ac40eac20603f519ff106107f4ac9182). Sem isso, a thread do Ultra Sun que carrega uma cena lia 15 arquivos (4,9 MB) de
+ * uma vez, a que os descomprime e libera a memória, de prioridade pior, não rodava nunca, e o jogo parava por falta de memória (Photo Club e Hall da Fama). */
+enum { READ_NS = 600000, READ_NS_BYTE = 95 };
+static void read_takes_time(N3DS *n, uint32_t bytes) {
+  if (n->running) kernel_sleep_ns(n, n->running, READ_NS + (int64_t)bytes * READ_NS_BYTE);
+}
+
 static void fsfile_request(Cpu *c, KObj *s, uint32_t *cmd) {
   N3DS *n = c->sys;
   uint32_t id = cmd[0] >> 16;
@@ -875,6 +883,7 @@ static void fsfile_request(Cpu *c, KObj *s, uint32_t *cmd) {
     cmd[2] = done;
     cmd[3] = desc;
     cmd[4] = dst;
+    read_takes_time(n, done);
     return;
   }
   case 0x0804: if (n->trace_services) fprintf(stderr, "[fs:file] GetSize de arquivo off=%llX -> %llX\n", (unsigned long long)s->f_off, (unsigned long long)s->f_size); reply(cmd, id, 3, 0, RES_OK); cmd[2] = (uint32_t)s->f_size; cmd[3] = (uint32_t)(s->f_size >> 32); return; /* GetSize */

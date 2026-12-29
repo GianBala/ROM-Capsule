@@ -400,7 +400,7 @@ static void hrec_fl(const RQueue *q) {
     const Tri *t = &q->tri[i];
     if (t->st >= q->nst) { g_hrec.ruim++; continue; }
     g_hrec.fora += t->x1 < t->x0;
-    for (int k = 0; k < 3; k++) if (!(fabsf(t->fx[k] - (float)t->x[k] / 16.0f) <= 0.07f && fabsf(t->fy[k] - (float)t->y[k] / 16.0f) <= 0.07f)) g_hrec.ruim++;
+    for (int k = 0; k < 3; k++) if (!(fabsf(t->fx[k] - (float)t->x[k] / SUBPX) <= 0.0006f && fabsf(t->fy[k] - (float)t->y[k] / SUBPX) <= 0.0006f)) g_hrec.ruim++;
   }
 }
 static const HrOps HREC = {hrec_lb, hrec_fl, hrec_le, hrec_fi, hrec_tr, hrec_co};
@@ -2301,6 +2301,22 @@ static void test_services(void) {
   CHECK(f && file_read(n, f, 0x100, 5, BUF + 0x300, &got) == 0 && got == 5 && sys_read(n, BUF + 0x300, buf, 5) && !memcmp(buf, "HELLO", 5), "leitura dos dados do arquivo pelo deslocamento do RomFS");
   CHECK(f && file_read(n, f, 0xFFE, 100, BUF + 0x300, &got) == 0 && got == 2, "leitura além do fim devolve só o que sobra (%u)", got);
   CHECK(f && file_read(n, f, 0x2000, 16, BUF + 0x300, &got) == 0 && got == 0, "leitura depois do fim devolve 0 bytes");
+  if (f) { /* o cartão demora: quem pede dorme até os dados chegarem, e as outras threads trabalham (sem isso o Ultra Sun parava no Photo Club e no Hall da Fama) */
+    Thread *old = n->running, *t = &n->thread[MAX_THREADS - 1], keep = *t;
+    static const uint32_t LEN[3] = {5, 0x800, 0x1000}, GOT[3] = {5, 0x800, 0xF00}; /* a última passa do fim do arquivo: conta o que veio */
+    for (int k = 0; k < 3; k++) {
+      memset(t, 0, sizeof *t);
+      t->used = true; t->wake_at = ~(uint64_t)0; t->id = 9999; t->prio = 0x30;
+      n->running = t;
+      uint32_t rr = file_read(n, f, 0x100, LEN[k], BUF + 0x300, &got);
+      double ms = (double)(int64_t)(t->wake_at - n->now) / 268111.856, want = 0.6 + 95e-6 * GOT[k];
+      CHECK(rr == 0 && got == GOT[k] && t->state == TS_SLEEP && ms > want - 0.001 && ms < want + 0.001, "a leitura de %u bytes faz a thread dormir %.3f ms (esperado %.3f)", GOT[k], ms, want);
+    }
+    uint32_t sz[IPC_WORDS] = {0x08040000};
+    memset(t, 0, sizeof *t); t->used = true; t->wake_at = ~(uint64_t)0; t->state = TS_READY; n->running = t;
+    CHECK(req(n, f, sz) == 0 && t->state == TS_READY, "...e perguntar o tamanho não espera pelo cartão");
+    *t = keep; n->running = old;
+  }
   uint32_t size_cmd[IPC_WORDS] = {0x08040000};
   CHECK(f && req(n, f, size_cmd) == 0 && size_cmd[2] == 0x1000 && size_cmd[3] == 0, "GetSize");
 
@@ -3786,6 +3802,13 @@ static void test_services(void) {
       if (!ok) { ruins++; CHECK(0, "pica: teste de profundidade função %d com o fragmento %s do buffer: cor R = %d, profundidade %06X (esperado %s)", fn, rel < 0 ? "menor" : rel == 0 ? "igual" : "maior", px[3], dep, passa ? "desenhado e profundidade nova" : "intacto"); }
     }
     CHECK(ruins == 0, "pica: as 8 funções do teste de profundidade (menor, igual e maior) desenham e gravam a profundidade só quando devem (%d de %d erradas)", ruins, total);
+    for (int k = 0; k < 4; k++) {                                       /* no limite distante e além dele, em D24S8 e em D24: a conta em float passa de 24 bits por um */
+      BASE_D();
+      c.dold = DNEW; c.zoff = k & 1 ? 1.076f : 1.0f;
+      if (k & 2) { c.dbuf = false; c.dfmt1 = 2 + 1; }
+      px_run_ex(n, &c, px, &dep, &sten);
+      CHECK(px[3] == S[0] && dep == 0xFFFFFF, "pica: a profundidade %g grava o valor mais distante, e não zero (o fundo da faixa do Surf escondia o Pokémon) (%06X)", c.zoff, dep);
+    }
     ruins = 0; total = 0;
     BASE_D();
     c.dold = DNEW + 5;
@@ -5375,8 +5398,8 @@ static void test_gpu_recursos(N3DS *n) {
     n->hr = &HREC; memset(&g_hrec, 0, sizeof g_hrec);
     c.all = com; px_run(n, &c, px);
     CHECK(!memcmp(ref, com, 256) && g_hrec.fl == 1 && g_hrec.lb == 1 && g_hrec.le == 1 && g_hrec.tri == 2 && !g_hrec.ruim && !memcmp(g_hrec.antes, &c.dst, 4) && memcmp(g_hrec.antes, com, 4), "alta resolução: mesmo resultado, com um aviso antes do desenho (%d avisos, %u triângulos)", g_hrec.fl, g_hrec.tri);
-    /* um triângulo menor que 1/16 de pixel, e outro entre dois centros: o aparelho não desenha nada, mas a alta resolução tem de vê-los */
-    const float a = 0.26f, m = 0.002f, p = 0.03f;
+    /* um triângulo menor que 1/1024 de pixel, e outro entre dois centros: o aparelho não desenha nada, mas a alta resolução tem de vê-los */
+    const float a = 0.26f, m = 0.00005f, p = 0.03f;
     float v[6][12] = {{a, a}, {a + m, a}, {a, a + m}, {a, a}, {a + p, a}, {a, a + p}};
     for (int i = 0; i < 6; i++) { v[i][3] = 1; for (int k = 4; k < 8; k++) v[i][k] = 1; }
     c.vtx = &v[0][0]; c.nv = 6;
@@ -5386,6 +5409,23 @@ static void test_gpu_recursos(N3DS *n) {
     n->hr = NULL; memset(&g_hrec, 0, sizeof g_hrec);
     px_run(n, &c, px);
     CHECK(!g_hrec.fl && !g_hrec.lb && !memcmp(com, com + 4, 252), "alta resolução: desligada, eles são descartados como sempre");
+    { /* duas malhas que se encontram: um vértice de uma cai no meio da aresta da outra (o chão do Sun). O arredondamento não pode abrir uma fresta entre as duas */
+      int fresta = 0;
+      uint32_t seed = 12345;
+      #define AZAR() (seed = seed * 1664525u + 1013904223u, (float)(seed >> 8) / 16777216.0f)
+      for (int k = 0; k < 2000; k++) {
+        float xa = AZAR() * 1.2f - 0.6f, xb = AZAR() * 1.2f - 0.6f, u = 0.1f + 0.8f * AZAR(), xm = xa + (xb - xa) * u, ym = -1 + 2 * u;
+        float q[15][12] = {{xa, -1}, {2, -1}, {xb, 1}, {xb, 1}, {2, -1}, {2, 1}, {-2, -1}, {xa, -1}, {xm, ym}, {-2, -1}, {xm, ym}, {-2, 1}, {-2, 1}, {xm, ym}, {xb, 1}};
+        for (int i = 0; i < 15; i++) { q[i][3] = 1; for (int j = 4; j < 8; j++) q[i][j] = 1; }
+        c.vtx = &q[0][0]; c.nv = 15;
+        memset(com, 0, 256); c.all = com;
+        px_run(n, &c, px);
+        for (int i = 0; i < 64; i++) fresta += !memcmp(com + 4 * i, &c.dst, 4);
+      }
+      #undef AZAR
+      CHECK(fresta <= 1, "pica: a emenda de duas malhas não deixa pontos sem pintar (%d em 2000 emendas)", fresta);
+      c.vtx = &v[0][0]; c.nv = 6;
+    }
     test_mid(n);
     { /* o resumo da memória: cada bit, a ordem e o tamanho contam */
       static uint8_t b[512 + 5];

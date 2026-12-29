@@ -372,6 +372,7 @@ uint32_t kobj_handle(N3DS *n, KObj *o);   /* insere na tabela e devolve o handle
 KObj *kobj_get(N3DS *n, uint32_t handle, int type);
 void kobj_signal(N3DS *n, KObj *o);
 void kernel_sleep(N3DS *n, Thread *t);    /* a thread do pedido em andamento dorme até kernel_wake: é como um serviço deixa a resposta para depois */
+void kernel_sleep_ns(N3DS *n, Thread *t, int64_t ns); /* idem, e ela acorda sozinha depois desse tempo */
 void kernel_wake(N3DS *n, Thread *t);
 Thread *kernel_current(Cpu *c);
 

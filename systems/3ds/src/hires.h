@@ -75,6 +75,26 @@ static inline bool hires_edges(const Tri *t, const RState *s, const float y[3], 
   }
   return any && r[0] <= r[2] && r[1] <= r[3];
 }
+/* A coordenada `v` de um vértice 2D, na área que o desenho pode tocar (pixels `lo` a `hi`). Uma figura que acaba no meio do último pixel o pinta inteiro no aparelho; na alta resolução sobraria uma
+ * fresta na beira da tela, da cor do que está atrás (a linha preta em cima da tela de apelido do X e do Y). O vértice que passa do centro desse pixel vai até a beira. */
+static inline float hires_reach(float v, int lo, int hi) {
+  if (v > (float)lo && v <= (float)lo + 0.5f) return (float)lo;
+  if (v >= (float)hi + 0.5f && v < (float)hi + 1.0f) return (float)hi + 1.0f;
+  return v;
+}
+/* Uma textura sem filtro lida exatamente na divisa entre dois texels: a conta do motor cai sempre no texel seguinte, e a da placa erra na última casa e escolhe um dos dois ao acaso, pixel a pixel (o
+ * chuvisco das pedras de Poni, no Sun e no Moon: a máscara entre a pedra e a terra é lida num ponto só, u = -1). Quanto somar às coordenadas 0, 1 e 2 (`d`: u e v de cada uma) para as duas concordarem;
+ * 1/64 de texel não muda mais nada na imagem. */
+static inline void hires_nudge(const RState *s, float d[6]) {
+  for (int k = 0; k < 6; k++) d[k] = 0;
+  for (int u = 0; u < 3; u++) {
+    const RTex *x = &s->tex[u];
+    if (!(s->tex_used >> u & 1) || x->type || x->mag || x->w < 1 || x->h < 1) continue;
+    int c = u == 2 && s->coord2 == 1 ? 1 : u;
+    d[c * 2] = 1.0f / (64.0f * (float)x->w); d[c * 2 + 1] = 1.0f / (64.0f * (float)x->h);
+  }
+}
+
 /* A cor da textura `u` só vale pela opacidade dela, e o desenho mistura as duas com o fundo? Os jogos guardam uma cor qualquer (quase sempre branco) nos texels transparentes, e no meio de um texel ela
  * não aparece; entre dois, o filtro a mistura e contorna de cinza as molduras escuras. Nesses desenhos o espelho pesa a cor de cada texel pela opacidade. */
 static inline bool hires_weighted(const RState *s, int u) {

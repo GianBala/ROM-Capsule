@@ -814,12 +814,12 @@ void pica_out_cv(const Pica *g, const Asm *a, const float out[16][4], CV *cv, Cv
 /* o triângulo vai para a fila, ou para `to` (o quadro extra, montado em várias threads: aí nada de `g` pode mudar) */
 static void emit_tri(Pica *g, TriList *to, const Asm *a, const CV *v0, const CV *v1, const CV *v2) {
   RQueue *q = g->q;
-  int32_t x[3] = {(int32_t)lrintf(v0->x * 16), (int32_t)lrintf(v1->x * 16), (int32_t)lrintf(v2->x * 16)}, y[3] = {(int32_t)lrintf(v0->y * 16), (int32_t)lrintf(v1->y * 16), (int32_t)lrintf(v2->y * 16)};
+  int32_t x[3] = {(int32_t)lrintf(v0->x * SUBPX), (int32_t)lrintf(v1->x * SUBPX), (int32_t)lrintf(v2->x * SUBPX)}, y[3] = {(int32_t)lrintf(v0->y * SUBPX), (int32_t)lrintf(v1->y * SUBPX), (int32_t)lrintf(v2->y * SUBPX)};
   int64_t area = (int64_t)(x[2] - x[0]) * (y[1] - y[0]) - (int64_t)(y[2] - y[0]) * (x[1] - x[0]);
   /* area > 0 é sentido HORÁRIO com y para cima. 1 = manter horário, 2 = manter anti-horário (medido: com os sentidos ao contrário todo modelo 3D com culling sumia e só ficavam as peças
    * sem culling, como a bola e os logotipos) */
   bool tiny = false; /* só a alta resolução o vê */
-  if (!area && g->hires) { /* pequeno demais em 1/16 de pixel: o sentido sai da posição exata */
+  if (!area && g->hires) { /* pequeno demais em 1/SUBPX de pixel: o sentido sai da posição exata */
     float fa = (v2->x - v0->x) * (v1->y - v0->y) - (v2->y - v0->y) * (v1->x - v0->x);
     area = fa > 0 ? 1 : fa < 0 ? -1 : 0;
     tiny = true;
@@ -827,10 +827,10 @@ static void emit_tri(Pica *g, TriList *to, const Asm *a, const CV *v0, const CV 
   if (!area || (a->cull == 1 && area < 0) || (a->cull == 2 && area > 0)) return;
   if (area < 0) { const CV *t = v1; v1 = v2; v2 = t; int32_t k = x[1]; x[1] = x[2]; x[2] = k; k = y[1]; y[1] = y[2]; y[2] = k; area = -area; }
   int mnx = imin(x[0], imin(x[1], x[2])), mxx = imax(x[0], imax(x[1], x[2])), mny = imin(y[0], imin(y[1], y[2])), mxy = imax(y[0], imax(y[1], y[2]));
-  if (mxx - mnx > 1026 * 16 || mxy - mny > 1026 * 16) return; /* maior que qualquer janela: as contas das arestas passariam de 32 bits */
-  int x0 = imax((mnx + 7) >> 4, a->x0), x1 = imin((mxx - 8) >> 4, a->x1), y0 = imax((mny + 7) >> 4, a->y0), y1 = imin((mxy - 8) >> 4, a->y1);
+  if (mxx - mnx > 1026 * SUBPX || mxy - mny > 1026 * SUBPX) return; /* maior que qualquer janela: as contas das arestas passariam de 32 bits */
+  int x0 = imax((mnx + SUBPX / 2 - 1) >> SUBPX_BITS, a->x0), x1 = imin((mxx - SUBPX / 2) >> SUBPX_BITS, a->x1), y0 = imax((mny + SUBPX / 2 - 1) >> SUBPX_BITS, a->y0), y1 = imin((mxy - SUBPX / 2) >> SUBPX_BITS, a->y1);
   if (tiny || x0 > x1 || y0 > y1) { /* nenhum centro de pixel na caixa */
-    if (!g->hires || a->x0 > a->x1 || a->y0 > a->y1 || mxx < a->x0 * 16 || mxy < a->y0 * 16 || mnx > (a->x1 + 1) * 16 || mny > (a->y1 + 1) * 16) return;
+    if (!g->hires || a->x0 > a->x1 || a->y0 > a->y1 || mxx < a->x0 * SUBPX || mxy < a->y0 * SUBPX || mnx > (a->x1 + 1) * SUBPX || mny > (a->y1 + 1) * SUBPX) return;
     x0 = y0 = INT16_MAX; x1 = y1 = -1; /* nenhuma faixa de linhas o encontra */
   }
   if (to ? to->n == to->cap : q->ntri == q->ctri) {
@@ -844,7 +844,7 @@ static void emit_tri(Pica *g, TriList *to, const Asm *a, const CV *v0, const CV 
   t->x0 = (int16_t)x0; t->x1 = (int16_t)x1; t->y0 = (int16_t)y0; t->y1 = (int16_t)y1;
   t->fx[0] = v0->x; t->fx[1] = v1->x; t->fx[2] = v2->x; t->fy[0] = v0->y; t->fy[1] = v1->y; t->fy[2] = v2->y;
   t->st = a->st;
-  t->inv = 1.0f / (float)area;
+  t->inv = (float)SUBPX / (float)area;
   const CV *v[3] = {v0, v1, v2};
   for (int i = 0; i < 3; i++) { t->w[i] = 1.0f / v[i]->p[3]; t->z[i] = v[i]->p[2] * t->w[i] * a->zs + a->zo; }
   t->persp = fabsf(t->w[1] - t->w[0]) > 1e-6f * t->w[0] || fabsf(t->w[2] - t->w[0]) > 1e-6f * t->w[0];

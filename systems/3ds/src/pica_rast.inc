@@ -608,7 +608,7 @@ AI int shade8(const RState *s, const Tri *t, Grad *g, F l0, F l1, F l2, I m, uin
     if (s->wbuf) z *= t->persp ? iw : splatf(1.0f / t->w[0]);
     z = clamp8(z, 0, 1.0f);
     if (dp) {
-      di = s->fb.dfmt == 0 ? toi(z * 65535.0f + 0.5f) : toi(z * 16777215.0f + 0.5f);
+      di = s->fb.dfmt == 0 ? toi(z * 65535.0f + 0.5f) : imin8(toi(z * 16777215.0f + 0.5f), II(0xFFFFFF)); /* em 1,0 a soma arredonda para 0x1000000, que gravado em 24 bits seria 0: o fundo viraria o mais perto */
       if (s->dt_on || s->st_on) {
         if (s->fb.dfmt == 3) dold = load32(dp);
         else if (s->fb.dfmt == 0) for (int i = 0; i < 8; i++) { const uint8_t *q = dp + MX[i] * 2; dold[i] = q[0] | ((uint32_t)q[1] << 8); }
@@ -715,15 +715,19 @@ AI int shade8(const RState *s, const Tri *t, Grad *g, F l0, F l1, F l2, I m, uin
 static uint32_t tri_strip(const RState *s, const Tri *t, int sy0, int sy1) {
   int y0 = t->y0 > sy0 ? t->y0 : sy0, y1 = t->y1 < sy1 - 1 ? t->y1 : sy1 - 1, x0 = t->x0, x1 = t->x1, xb = x0 & ~7;
   /* as funções de aresta são inteiras e exatas: lineares em (x, y), um passo por coluna e um por linha. A do vértice i é a da aresta oposta a ele. */
-  int32_t ex[3], ey[3], e0[3], bias[3];
+  int32_t ex[3], ey[3], e0[3];
+  float fr[3];
   for (int i = 0; i < 3; i++) {
     int a = (i + 1) % 3, b = (i + 2) % 3;
     int32_t dx = t->x[b] - t->x[a], dy = t->y[b] - t->y[a];
-    ex[i] = dy * 16; ey[i] = -dx * 16;
-    /* a conta pode passar de 32 bits longe do triângulo; nos pixels da caixa não passa, e a soma em módulo 2^32 chega certa até eles */
-    e0[i] = (int32_t)(uint32_t)((int64_t)(xb * 16 + 8 - t->x[a]) * dy - (int64_t)(y0 * 16 + 8 - t->y[a]) * dx);
+    int64_t e = (int64_t)(xb * SUBPX + SUBPX / 2 - t->x[a]) * dy - (int64_t)(y0 * SUBPX + SUBPX / 2 - t->y[a]) * dx;
     /* regra de cobertura: o centro que cai exatamente sobre uma aresta fica com um só dos dois triângulos que a compartilham: o que a tem à esquerda, ou embaixo se ela é horizontal */
-    bias[i] = dy > 0 || (dy == 0 && dx < 0) ? 0 : -1;
+    int bias = dy > 0 || (dy == 0 && dx < 0) ? 0 : -1;
+    /* de um pixel a outro a função anda um múltiplo de SUBPX: o que sobra da divisão por SUBPX é o mesmo em todos eles, e só conta nos pesos (`fr`). O sinal da parte inteira diz a cobertura exata, e ela
+     * cabe em 32 bits nos pixels da caixa; longe do triângulo não cabe, mas a soma em módulo 2^32 chega certa até eles */
+    ex[i] = dy; ey[i] = -dx;
+    e0[i] = (int32_t)(uint32_t)((e + bias) >> SUBPX_BITS);
+    fr[i] = (float)(((e + bias) & (SUBPX - 1)) - bias) / SUBPX;
   }
   static const I LANE = {0, 1, 2, 3, 4, 5, 6, 7};
   I s0 = LANE * ex[0], s1 = LANE * ex[1], s2 = LANE * ex[2];
@@ -746,7 +750,7 @@ static uint32_t tri_strip(const RState *s, const Tri *t, int sy0, int sy1) {
     uint32_t fy = fb->flip ? fb->h - 1 - (uint32_t)y : (uint32_t)y, row = (fy >> 3) * (fb->w >> 3), my = MX[fy & 7] * 2u;
     bool seen = false, exrow = s->scis_out && y >= s->ey0 && y <= s->ey1;
     for (int x = xb; x <= x1; x += 8, r0 += (uint32_t)ex[0] * 8, r1 += (uint32_t)ex[1] * 8, r2 += (uint32_t)ex[2] * 8) {
-      I a = (I)((U)s0 + r0), b = (I)((U)s1 + r1), c = (I)((U)s2 + r2), out = (a + bias[0]) | (b + bias[1]) | (c + bias[2]);
+      I a = (I)((U)s0 + r0), b = (I)((U)s1 + r1), c = (I)((U)s2 + r2), out = a | b | c;
       I m = out >= 0;
       if (x == xb) m &= first;
       if (x + 7 > x1) m &= LANE + x <= lastx;
@@ -754,7 +758,7 @@ static uint32_t tri_strip(const RState *s, const Tri *t, int sy0, int sy1) {
       seen = true;
       if (exrow) { I px = LANE + x; m &= ~((px >= s->ex0) & (px <= s->ex1)); if (!mm(m)) continue; }
       size_t off = (size_t)(row + ((uint32_t)x >> 3)) * 64 + my;
-      n += (uint32_t)shade8(s, t, &g, tof(a) * t->inv, tof(b) * t->inv, tof(c) * t->inv, m, fb->color + off * (size_t)fb->cbytes, fb->depth ? fb->depth + off * (size_t)dbytes : NULL);
+      n += (uint32_t)shade8(s, t, &g, (tof(a) + fr[0]) * t->inv, (tof(b) + fr[1]) * t->inv, (tof(c) + fr[2]) * t->inv, m, fb->color + off * (size_t)fb->cbytes, fb->depth ? fb->depth + off * (size_t)dbytes : NULL);
     }
   }
   return n;

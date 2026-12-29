@@ -269,6 +269,10 @@ void kernel_sleep(N3DS *n, Thread *t) {
   t->wake_at = NEVER;
   CPU_STOP(&t->cpu);
 }
+void kernel_sleep_ns(N3DS *n, Thread *t, int64_t ns) {
+  kernel_sleep(n, t);
+  t->wake_at = n->now + ns_to_ticks(ns);
+}
 void kernel_wake(N3DS *n, Thread *t) { if (t->used && t->state == TS_SLEEP) wake(n, t, RES_OK, 0); }
 
 static void wake_timeouts(N3DS *n) {

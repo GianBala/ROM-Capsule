@@ -374,6 +374,7 @@ void nds_ev_line(NDS *n, int64_t when) {   /* o começo de uma linha de vídeo (
   LP_LINE(n);
   n->ev[EV_LINE] = when + LINE_CYCLES;
   n->ev[EV_HBLANK] = when + HBLANK_AT;
+  if (n->line == G3_START || (n->fb3d_due && n->line < SCREEN_H)) g3_start(n); /* o jogo que escreve no VCOUNT pode pular a linha */
   dispstat_line(n);
   uint32_t dispcnt_a; memcpy(&dispcnt_a, n->eng_io[0], 4);
   if (n->line < SCREEN_H) n->dfifo_run = ((dispcnt_a >> 16) & 3) == 3 || ((n->dispcapcnt & (1u << 25)) && ((n->dispcapcnt >> 29) & 3) != 0) || dma_in_mode(n, 0, 4);
@@ -474,8 +475,8 @@ static void run_frame_core(NDS *n);
 void nds_run_frame(NDS *n) { LP_ENTER(n); run_frame_core(n); LP_LEAVE(n); }
 static void run_frame_core(NDS *n) {
   n->frame_ready = false;
-  if (n->fb3d_stale && !n->skip_draw) g3_render(n); /* quadro desenhado depois de um 3D pulado (depois de uma pausa, por exemplo): renderiza antes de rodar */
-  if (!n->skip_draw) hires_kick(n);
+  if (n->fb3d_stale && !n->skip_draw) n->fb3d_due = G3_DUE_ALL; /* quadro desenhado depois de um 3D pulado (depois de uma pausa, por exemplo) */
+  if (n->line < SCREEN_H || n->line >= G3_START) g3_start(n); /* de volta no meio de um quadro: a linha de desenhar já passou */
   n->link_waiting = false;
   while (!n->frame_ready && !n->reset_requested) { run_slice(n); if (n->link_waiting) break; } /* no limite do par: volta no meio do quadro; o laço espera o par e chama de novo */
   if (n->frame_ready) n->link_waiting = false;  /* o quadro fechou e depois um evento pediu espera (a decisão de transmitir): vale o quadro; o evento é despachado no começo do próximo, antes das CPUs */

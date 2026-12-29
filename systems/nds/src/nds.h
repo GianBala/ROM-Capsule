@@ -300,6 +300,7 @@ typedef struct NDS {
   Gpu3D g3;
   uint32_t fb3d[SCREEN_W * SCREEN_H];    /* saída do 3D: 6 bits por canal (R | G << 8 | B << 16) e alfa de 5 bits em 0..31 no byte alto */
   bool fb3d_valid;
+  uint8_t fb3d_due;                     /* o que g3_start tem a desenhar (G3_DUE_*), pedido por g3_vblank */
   struct Hires *hr;                      /* a imagem em alta resolução para a janela (hires.h); NULL = desligada. O motor só avisa: nada volta dela */
   /* ---- cartucho ---- */
   uint32_t romctrl, aux_spicnt;
@@ -469,7 +470,9 @@ void g3_fifo_write(NDS *n, uint32_t v);
 void g3_cmd_write(NDS *n, int cmd, uint32_t v);
 uint32_t g3_read(NDS *n, uint32_t a);
 void g3_write(NDS *n, uint32_t a, uint32_t v, uint32_t mask);
-void g3_vblank(NDS *n);
+void g3_vblank(NDS *n);                /* linha 192: a lista e os registradores do quadro seguinte ficam valendo */
+enum { G3_START = 214, G3_DUE_ALL = 1, G3_DUE_HIRES = 2 };
+void g3_start(NDS *n);                 /* linha G3_START: desenha */
 void g3_event(NDS *n, int64_t when); /* EV_GX: a FIFO cruzou um limite que o jogo espera (interrupção ou DMA de modo 7) */
 void g3_irq_check(NDS *n);
 void g3_irq_acked(NDS *n); /* o jogo limpou o pedido da FIFO: a próxima retirada que reabastece o PIPE pode pedir de novo */

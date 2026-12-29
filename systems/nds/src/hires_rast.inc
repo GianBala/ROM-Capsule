@@ -247,7 +247,7 @@ static void shade_row(const HrFinal *f, int y, uint32_t *out) {
   if (!edge && !fog) { memcpy(out, c, (size_t)W * 4); return; }
   if (edge) {
     uint32_t pz[256 * HR_MAX_R + 2 * HR_MAX_R], pa[256 * HR_MAX_R + 2 * HR_MAX_R], pc[256 * HR_MAX_R + 2 * HR_MAX_R];
-    for (int i = 0; i < R; i++) { pz[i] = pz[W + R + i] = sc->border_z; pa[i] = pa[W + R + i] = sc->border_a; pc[i] = pc[W + R + i] = 0; }
+    for (int i = 0; i < R; i++) { pz[i] = pz[W + R + i] = sc->border_z; pa[i] = pa[W + R + i] = sc->border_a; pc[i] = c[i]; pc[W + R + i] = c[W - R + i]; } /* fora da tela não há vizinho: a cor do próprio ponto, que é também a que costuma estar embaixo dele */
     memcpy(pz + R, z, (size_t)W * 4); memcpy(pa + R, a, (size_t)W * 4); memcpy(pc + R, c, (size_t)W * 4);
     const ptrdiff_t up = (ptrdiff_t)R * W;
     const bool hu = y >= R, hd = y + R < H, soft = sc->disp & 16;
@@ -258,8 +258,8 @@ static void shade_row(const HrFinal *f, int y, uint32_t *out) {
 #define LOOK(A, Z, C) do { I hit = (I)(((A) >> 24 & 0x3Fu) != id) & ((I)vz < (I)(Z)) & ~e; nb = sel(hit, (C), nb); e |= hit; } while (0)
         LOOK(ldu(pa + x), ldu(pz + x), ldu(pc + x));
         LOOK(ldu(pa + x + 2 * R), ldu(pz + x + 2 * R), ldu(pc + x + 2 * R));
-        if (hu) LOOK(ldu(a + x - up), ldu(z + x - up), ldu(c + x - up)); else LOOK(splatu(sc->border_a), splatu(sc->border_z), UI(0));
-        if (hd) LOOK(ldu(a + x + up), ldu(z + x + up), ldu(c + x + up)); else LOOK(splatu(sc->border_a), splatu(sc->border_z), UI(0));
+        if (hu) LOOK(ldu(a + x - up), ldu(z + x - up), ldu(c + x - up)); else LOOK(splatu(sc->border_a), splatu(sc->border_z), v);
+        if (hd) LOOK(ldu(a + x + up), ldu(z + x + up), ldu(c + x + up)); else LOOK(splatu(sc->border_a), splatu(sc->border_z), v);
         e &= drawn;
         if (any(e)) {
           U ec = gather(sc->edge, (I)(id >> 3));

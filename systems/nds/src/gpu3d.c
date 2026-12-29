@@ -2125,6 +2125,16 @@ void g3_render(NDS *n) {
   n->fb3d_stale = false;
 }
 
+/* Na linha G3_START, 22 depois do começo do VBlank: o 3D começa a desenhar o quadro seguinte com o que houver na VRAM nessa hora. É no VBlank que os jogos
+ * trocam as texturas: desenhando já na linha 192, a troca aparecia um quadro atrasada em relação à cena (os Pokémon piscavam fora de hora nos golpes). */
+void g3_start(NDS *n) {
+  int due = n->fb3d_due;
+  n->fb3d_due = 0;
+  if (due == G3_DUE_ALL) g3_render(n);
+  else if (due && n->hr) hires_scene(n);
+  if (!n->skip_draw) hires_kick(n);
+}
+
 /* No VBlank: se houve SWAP_BUFFERS a lista montada passa a ser a renderizada (opacos primeiro, depois os translúcidos; cada grupo em ordem
  * estável pela chave Y, a não ser que o troca-buffers peça a ordem manual dos translúcidos); os registradores são copiados na hora. */
 void g3_vblank(NDS *n) {
@@ -2145,7 +2155,7 @@ void g3_vblank(NDS *n) {
     regs_same = false;
   }
   g->swap_pending = false;
-  if (regs_same && n->fb3d_valid) { if (n->hr && (step || !hires_has_scene(n->hr))) hires_scene(n); return; }
+  if (regs_same && n->fb3d_valid) { if (n->hr && (step || !hires_has_scene(n->hr))) n->fb3d_due = G3_DUE_HIRES; return; }
   g->rdisp = dcnt;
   g->ralpha_ref = (dcnt & 4) ? g->alpha_ref : 0;
   g->rclear_color = g->clear_color;
@@ -2156,6 +2166,6 @@ void g3_vblank(NDS *n) {
   memcpy(g->rfog_table, g->fog_table, 32);
   memcpy(g->rtoon, g->toon, 64);
   memcpy(g->redge, g->edge, 16);
-  if (!n->defer_3d || n->next_draw || n->cap_recent) g3_render(n);
+  if (!n->defer_3d || n->next_draw || n->cap_recent) n->fb3d_due = G3_DUE_ALL;
   else { n->fb3d_valid = false; n->fb3d_stale = true; } /* ninguém verá o quadro seguinte: não renderiza, e o próximo VBlank não pode achar que a imagem de antes serve */
 }

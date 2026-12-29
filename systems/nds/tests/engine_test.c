@@ -2607,7 +2607,8 @@ static void tri(uint32_t attr, uint32_t color, int z, bool reversed) {
   else { vtx(0x800, -0x800, z); vtx(0, 0x800, z); }
   G3(OP_END, 0);
 }
-static void g3_frame(void) { G3(OP_SWAP, 0); g3_vblank(&G); }
+static void g3_next(NDS *n) { g3_vblank(n); g3_start(n); } /* o VBlank e, 22 linhas depois, o desenho */
+static void g3_frame(void) { G3(OP_SWAP, 0); g3_next(&G); }
 static uint32_t px3(int x, int y) { return G.fb3d[y * 256 + x]; }
 static int alpha3(int x, int y) { return (int)(px3(x, y) >> 24); }
 /* a saída 3D tem 6 bits por canal; col3 a mostra em 5 bits (o bit baixo some) para comparar com as cores de 15 bits dos testes */
@@ -2766,7 +2767,7 @@ static void gpu3d_tests(void) {
   for (int i = 0; i < 4; i++) G3(OP_COLOR, 0x03E0);
   G.c9.time += 100000;
   CHECK((rd9(0x04000600) >> 27 & 1) && G.g3.gx_cnt == 4, "depois do SWAP_BUFFERS o motor fica ocupado até o VBlank e as quatro entradas que vieram depois esperam na fila");
-  g3_vblank(&G);
+  g3_next(&G);
   CHECK(col3(128, 96) == 0x001F, "o triângulo do quadro que acabou de ser trocado é o desenhado");
   G.c9.time += 100000;
   CHECK(!(rd9(0x04000600) >> 27 & 1), "depois do VBlank o motor retira o que esperava e termina");
@@ -2775,10 +2776,10 @@ static void gpu3d_tests(void) {
   tri(ATTR_BOTH, 0x001F, 0, false);
   G3(OP_SWAP, 0);
   tri(ATTR_BOTH, 0x7C00, 0, false); /* escrito antes do VBlank, mas é do quadro seguinte (no aparelho esperaria na FIFO) */
-  g3_vblank(&G);
+  g3_next(&G);
   CHECK(col3(128, 96) == 0x001F, "o triângulo escrito depois do SWAP_BUFFERS e antes do VBlank não entra no quadro que está sendo trocado");
   G3(OP_SWAP, 0);
-  g3_vblank(&G);
+  g3_next(&G);
   CHECK(col3(128, 96) == 0x7C00, "...e aparece no quadro seguinte");
 
   puts("== 3D: rasterização");
@@ -2801,13 +2802,42 @@ static void gpu3d_tests(void) {
   g3_frame();
   CHECK(G.fb3d_stale && !G.fb3d_valid && col3(0, 0) == 0x7C00, "com o seguinte pulado, o VBlank não renderiza (a camada 3D fica como estava) e marca a imagem como velha");
   G.next_draw = true;
-  g3_vblank(&G);
+  g3_next(&G);
   CHECK(G.fb3d_valid && !G.fb3d_stale && col3(0, 0) == 0x03E0, "o VBlank seguinte a um pulado renderiza mesmo sem troca de buffers nem de registradores (a imagem de antes não serve)");
   G.next_draw = false; G.cap_recent = 2;
   W9(0x04000350, 0x001F | (31u << 16));
   g3_frame();
   CHECK(G.fb3d_valid && col3(0, 0) == 0x001F && G.cap_recent == 1, "com a captura ligada há pouco o 3D é renderizado sempre, e o prazo corre a cada VBlank");
   G.defer_3d = false; G.cap_recent = 0;
+
+  puts("== o 3D desenha na linha 214: vale a textura que o jogo trocou durante o VBlank");
+  for (int volta = 0; volta < 2; volta++) { /* 0: a contagem passa pela linha 214; 1: o jogo escreve no VCOUNT e a pula */
+    g3_setup();
+    W9(0x04000060, 1);
+    W9B(0x04000240, 0x80); W9H(0x06800000, 0x801F); W9B(0x04000240, 0x83); /* textura de um ponto vermelho */
+    G3(OP_TEXIMAGE, 7u << 26); G3(OP_TEXCOORD, 0);
+    tri(ATTR_BOTH, 0x7FFF, 0, false);
+    G3(OP_SWAP, 0);
+    G.line = 191; nds_ev_line(&G, G.ev[EV_LINE]);
+    bool espera = G.line == 192 && G.fb3d_due == G3_DUE_ALL;
+    W9B(0x04000240, 0x80); W9H(0x06800000, 0xFC00); W9B(0x04000240, 0x83); /* no VBlank ela vira azul */
+    while (G.line != 213) nds_ev_line(&G, G.ev[EV_LINE]);
+    espera &= G.fb3d_due == G3_DUE_ALL;
+    if (volta) G.vcount_next = 262 + 1;
+    nds_ev_line(&G, G.ev[EV_LINE]);
+    CHECK(espera && G.line == (volta ? 0 : 214) && !G.fb3d_due && col3(128, 100) == 0x7C00,
+          volta ? "...também se a contagem pular a linha 214: desenha antes da primeira linha visível" : "a cena entregue no VBlank só é desenhada na linha 214, com a textura nova");
+  }
+  g3_setup();
+  G.defer_3d = true; G.next_draw = false; G.skip_draw = true;
+  W9(0x04000350, 0x03E0 | (31u << 16)); G3(OP_SWAP, 0);
+  G.line = 191; nds_ev_line(&G, G.ev[EV_LINE]);
+  while (G.line != 220) nds_ev_line(&G, G.ev[EV_LINE]);
+  CHECK(G.fb3d_stale && !G.fb3d_valid, "um quadro que ninguém verá passa da linha 214 sem desenhar");
+  nds_set_draw(&G, true, true);
+  nds_run_frame(&G);
+  CHECK(G.fb3d_valid && col3(0, 0) == 0x03E0, "...e o quadro mostrado depois dele desenha o 3D antes de rodar");
+  G.defer_3d = false; G.skip_draw = false;
 
   g3_setup();
   tri(ATTR_BOTH, 0x001F, 0, false);
@@ -2895,7 +2925,7 @@ static void gpu3d_tests(void) {
   W9(0x04000400, 0xF8000800u); W9(0x04000400, 0);
   W9(0x04000400, 0x08000000u); W9(0x04000400, 0);
   W9(0x04000400, 0);
-  g3_vblank(&G);
+  g3_next(&G);
   CHECK(alpha3(128, 100) == 31 && col3(128, 100) == 0x001F, "comandos empacotados: 4 comandos por palavra seguidos dos seus parâmetros");
 }
 
@@ -2917,7 +2947,7 @@ static uint32_t g_rs = 1;
 static uint32_t rn(uint32_t n) { g_rs ^= g_rs << 13; g_rs ^= g_rs >> 17; g_rs ^= g_rs << 5; return g_rs % n; }
 
 /* um quadro como o motor o faz: as 192 linhas (o que o 2D mostra), a imagem do quadro e o VBlank do 3D com a cena que acabou de ser enviada */
-static void hr_swap(uint32_t how) { G3(OP_SWAP, how); g3_vblank(&G); }
+static void hr_swap(uint32_t how) { G3(OP_SWAP, how); g3_next(&G); }
 static void hr_lines(void) {
   for (int y = 0; y < 192; y++) { ppu_latch_dispcnt(&G); ppu_update_windows(&G, y); ppu_render_line(&G, y); ppu_prerender_objs(&G, y + 1); }
 }
@@ -3102,10 +3132,23 @@ static void hires_shape_tests(void) {
     for (int x = 0; x < 512; x++) w += hr_px(h, x, 384) == HR_GREEN;
     CHECK(w == 4 && hr_px(h, 512, 384) == HR_RED, "o contorno tem um pixel do aparelho de largura");
   }
-  W9(0x04000060, 0x30); g3_vblank(&G); hr_show(); /* com o anti-serrilhado o contorno se mistura com o que está atrás; atrás aqui não há nada */
+  W9(0x04000060, 0x30); g3_next(&G); hr_show(); /* com o anti-serrilhado o contorno se mistura com o que está atrás; atrás aqui não há nada */
   CHECK(hr_count(h, HR_GREEN, 0, 380, 512, 381) == 4, "com o anti-serrilhado e nada atrás, o contorno fica inteiro");
-  W9(0x04000350, 0x7FFF | 31u << 16 | 9u << 24); g3_vblank(&G); hr_show();
+  W9(0x04000350, 0x7FFF | 31u << 16 | 9u << 24); g3_next(&G); hr_show();
   { uint32_t c = hr_px(h, 341, 384); CHECK((c >> 16 & 255) > 100 && (c >> 16 & 255) < 140 && (c >> 8 & 255) == 255, "...e com um fundo atrás dele, mistura 17/32"); }
+  hr_end(h);
+
+  h = hr_start(4, false, 4); /* um plano que passa da tela: na beira dela não há vizinho com que misturar o contorno, e ele se mistura com o próprio plano (o preto puro fazia uma moldura) */
+  W9(0x04000060, 0x30); W9(0x04000330, 0); W9(0x04000350, 0x7FFF | 31u << 16 | 9u << 24);
+  static const int CHEIO[4][2] = {{-0x1000, 0x1000}, {-0x1000, -0x1000}, {0x1000, -0x1000}, {0x1000, 0x1000}};
+  hr_poly(ATTR_BOTH | 1u << 24, 0x001F, 4, CHEIO, 0);
+  g3_frame(); hr_show();
+  {
+    static const int P[4][2] = {{0, 384}, {1023, 384}, {512, 0}, {512, 767}};
+    bool meio = true;
+    for (int i = 0; i < 4; i++) { uint32_t c = hr_px(h, P[i][0], P[i][1]); meio &= (c >> 16 & 255) > 90 && (c >> 16 & 255) < 150 && (c & 0xFFFF) == 0; }
+    CHECK(meio && hr_px(h, 5, 384) == HR_RED && hr_px(h, 1018, 384) == HR_RED && hr_px(h, 512, 5) == HR_RED && hr_px(h, 512, 762) == HR_RED, "o contorno na beira da tela é misturado nos quatro lados, com um pixel do aparelho de largura");
+  }
   hr_end(h);
 
   h = hr_start(2, false, 2); /* perspectiva: a textura no meio de um quadrado inclinado não fica no meio da tela */
@@ -3188,19 +3231,19 @@ static void hires_flow_tests(void) {
   G.defer_3d = true; G.next_draw = true; G.skip_draw = false;
   g_job.begun = 0;
   hr_flat(0x001F);
-  CHECK(g_job.begun == 1 && g_job.fn, "com o quadro seguinte desenhado, o desenho da cena começa no VBlank e corre por fora");
+  CHECK(g_job.begun == 1 && g_job.fn, "num quadro mostrado, o desenho da cena começa na linha 214 e corre por fora");
   hr_show();
   CHECK(hr_px(h, 5, 5) == HR_RED && !g_job.fn, "...e a montagem do quadro espera por ele");
-  G.next_draw = false; G.cap_recent = 100; /* com a captura ligada o motor desenha até os quadros que ninguém vê */
+  G.next_draw = false; G.skip_draw = true; G.cap_recent = 100; /* com a captura ligada o motor desenha até os quadros que ninguém vê */
   g_job.begun = 0;
   hr_flat(0x03E0);
   CHECK(g_job.begun == 0, "a cena de um quadro que ninguém verá espera");
   ser = hires_serial(h);
-  G.skip_draw = true; hr_show();
+  hr_show();
   CHECK(g_job.begun == 0 && hires_serial(h) == ser && hr_px(h, 5, 5) == HR_RED, "...e a imagem na tela fica como estava");
-  hires_kick(&G); hires_kick(&G);
+  G.skip_draw = false; g3_start(&G); g3_start(&G);
   CHECK(g_job.begun == 1, "o desenho começa quando um quadro visível vai rodar, uma vez só");
-  G.skip_draw = false; hr_show();
+  hr_show();
   CHECK(hr_px(h, 5, 5) == HR_GREEN, "...e aparece nele");
   G.defer_3d = false; G.cap_recent = 0;
   W9(0x04000000, 0x00010100); for (int i = 0; i < 3; i++) hr_show();
@@ -3228,9 +3271,9 @@ static void hires_flow_tests(void) {
   /* ligar e desligar com a cena parada, e outro motor */
   hires_detach(h, &G);
   CHECK(!G.hr && !hires_image(h, &w, &hh), "desligada, o motor não a avisa e a imagem some");
-  hr_show(); g3_vblank(&G);
+  hr_show(); g3_next(&G);
   hires_attach(h, &G); hires_attach(h, &G);
-  g3_vblank(&G); hr_show();
+  g3_next(&G); hr_show();
   CHECK(hires_image(h, &w, &hh) && hr_px(h, 5, 5) == HR_GREEN, "ligada de novo com a cena parada, ela volta no quadro seguinte");
   hr_flat(0x001F); /* há um desenho correndo */
   { /* a cena nova só é escrita depois de o desenho da anterior acabar, também quando a imagem dela não foi pedida (um quadro pulado) */
@@ -3347,7 +3390,7 @@ static double ex_tick(Hires *h, double floor, double a, double b) {
     if (ex_more) { ex_at(floor + 500); for (int i = 0; i < ex_more; i++) { int q[4][2] = {{i, 0}, {i + 9, 0}, {i + 9, 9}, {i, 9}}; hr_poly(ATTR_BOTH, 0x7C00, 4, q, 0); } }
     G3(OP_SWAP, 0);
   }
-  g3_vblank(&G); hr_show();
+  g3_next(&G); hr_show();
   for (int x = 0; x < 1024; x++) if (hr_px(h, x, 440) == HR_RED) return x / 4.0 - 96;
   return NAN;
 }
@@ -3708,6 +3751,20 @@ static bool bytes_are(uint32_t a, const uint8_t *p, int n) { for (int i = 0; i <
 
 static void bios_tests(void) {
   puts("== BIOS simulado: chamadas SWI");
+  reset();
+  for (int k = 0; k < 2; k++) { /* no GBA uma chamada longa, cobrada de uma vez, deixava as interrupções esperando (N5-23). Aqui a mais longa medida em jogo leva menos de uma linha de vídeo */
+    reset();
+    Cpu *c = k ? A7 : A9;
+    G.bus_timing = 0;
+    put_arm(c, 0x02001000, (uint32_t[]){0xEF0B0000, 0xE1A00000, 0xE1A00000, 0xEAFFFFFE}, 4); /* swi CpuSet; nop; nop; b . */
+    c->r[0] = 0x02010000; c->r[1] = 0x02100000; c->r[2] = 0x04000400; /* 1024 palavras */
+    W9(0x02010FFC, 0); W9(0x02100FFC, 0x9ABCDEF0);
+    start(c, 0x02001000, false);
+    c->time = 0; step(c, 1);
+    CHECK(bus9_rd32(&G, 0x02100FFC) == 0 && c->time < 1065, k ? "ARM7: uma cópia de 4 KB pela BIOS leva menos de um quarto de linha de vídeo" : "ARM9: uma cópia de 4 KB pela BIOS leva menos de um quarto de linha de vídeo");
+    c->irq_line = true; step(c, 1);
+    CHECK((c->cpsr & 31) == 0x12, k ? "ARM7: ...e a interrupção que chegou nela entra logo depois" : "ARM9: ...e a interrupção que chegou nela entra logo depois");
+  }
   reset();
   swi9(0x09, 100, 7, 0);
   CHECK(A9->r[0] == 14 && A9->r[1] == 2 && A9->r[3] == 14, "Div 100 / 7: quociente 14, resto 2, |quociente| em r3");

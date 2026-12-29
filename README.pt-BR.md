@@ -8,7 +8,7 @@
 
 </div>
 
-O ROM Capsule roda os jogos de Pokémon de Game Boy, Game Boy Color, Game Boy Advance e Nintendo DS no Windows e no Linux. Um
+O ROM Capsule roda os jogos de Pokémon de Game Boy, Game Boy Color, Game Boy Advance, Nintendo DS e Nintendo 3DS no Windows e no Linux. Um
 launcher pequeno transforma **a sua própria ROM** num executável independente para cada jogo: é só abrir e jogar, com saves próprios,
 quatro perfis independentes e nenhum emulador para instalar ou configurar.
 
@@ -36,11 +36,13 @@ um segundo emulador para parear, rede para configurar nem porta para abrir: as j
 | Game Boy Advance | Ruby, Sapphire, Emerald, FireRed, LeafGreen |
 | Nintendo DS, quarta geração | Diamond, Pearl, Platinum, HeartGold, SoulSilver |
 | Nintendo DS, quinta geração | Black, White, Black 2, White 2 |
+| Nintendo 3DS, sexta geração | X, Y, Omega Ruby, Alpha Sapphire |
+| Nintendo 3DS, sétima geração | Sun, Moon, Ultra Sun, Ultra Moon |
 
 Qualquer par dentro de uma geração funciona, inclusive o mesmo jogo duas vezes (Red ↔ Blue, Yellow ↔ Yellow, Ruby ↔ FireRed...), e a Time
-Capsule entre a primeira e a segunda geração também (só pela linha de comando: as duas janelas precisam do mesmo `--link-sock`). Cada par foi testado trocando na tela, com ROMs de
-verdade: veja [a verificação](docs/conexao-entre-janelas.md). As batalhas por cabo do Game Boy, do Color e do Game Boy Advance ainda não
-foram verificadas.
+Capsule entre a primeira e a segunda geração também (só pela linha de comando: as duas janelas precisam do mesmo `--link-sock`). Cada par até o DS foi testado trocando na tela, com ROMs de
+verdade, e cada par de Game Boy, Color e Game Boy Advance também batalhando pelo cabo: veja
+[a verificação](docs/conexao-entre-janelas.md).
 
 ### Jogue junto no DS, com até quatro janelas
 
@@ -62,6 +64,19 @@ Quase tudo isso foi conferido por roteiros de teste automáticos, mais uma rodad
 mas não jogada até o fim. Não são simulados: rede de verdade, o Pokéwalker e a Wi-Fi Connection. Detalhes e o que foi verificado:
 [a conexão do DS](docs/conexao-entre-janelas.md#nintendo-ds).
 
+### Jogue junto no 3DS também, até nos modos online
+
+Ligue **Sem fio local** em cada janela (ou use **Jogar em grupo**, de 2 a 4 janelas). Os jogos da mesma geração se veem pelo sem fio local, pelo
+infravermelho (sexta geração), pelo StreetPass e pelo modo **internet** dos próprios jogos, que o programa mesmo atende para as janelas abertas
+no seu computador; nada sai dele. Trocas, batalhas, Wonder Trade, GTS, Battle Spot, vídeos de batalha e missões da Festival Plaza foram jogados com os
+jogos de verdade e saves de teste: veja [a conexão do 3DS](docs/conexao-entre-janelas.md#nintendo-3ds-x-a-ultra-moon).
+
+### Leve Pokémon de um jogo para outro no launcher
+
+A aba **Transferir** leva Pokémon entre as caixas de duas builds suas, arrastando, sem minijogo nem segunda janela: dentro da mesma geração e do
+Game Boy até o 3DS (1 ↔ 2, 1 e 2 → 7, 2 → 3, 3 → 4, 4 → 5, 5 → 6 e 7, 6 → 7). Cada Pokémon aparece com os stats, os golpes, os IVs e os EVs. Para uma
+geração mais nova é só de ida, como era nos consoles, e os dois saves são copiados antes da primeira gravação.
+
 ### Quatro perfis por jogo, e saves que não se corrompem
 
 Cada jogo tem quatro perfis independentes, cada um com o seu save e sem uma segunda cópia do jogo. Abrir um save que já está aberto em outra
@@ -77,6 +92,9 @@ janela é recusado com uma mensagem que explica como usar outro perfil, e os sav
   esticado no tempo mantendo o tom (entre 0,25x e 4x), ou pode acompanhar a velocidade (mais agudo ou mais grave) ou ficar mudo.
 - **Controles sem complicação.** Até quatro ao mesmo tempo, ligados ou desligados com o jogo rodando, com remapeamento completo de teclado e
   controle.
+- **3D em alta resolução.** Os jogos de DS e de 3DS são desenhados acima da resolução do console (ligada por padrão; dá para desligar no menu).
+- **Movimento mais suave, se você quiser.** O **Quadro extra**, opcional (desligado por padrão), transforma em 60 as 30 imagens por segundo dos jogos de
+  Game Boy, Color, DS e 3DS, e os monitores G-Sync e FreeSync são acompanhados no Windows.
 - **A imagem do seu jeito.** Ampliação inteira ou fracionária, um filtro "nítido suave" que mantém os pixels firmes sem tamanhos desiguais e
   tela cheia no `F11`. No DS: três disposições de tela (empilhadas, lado a lado, tela grande), troca das telas e o mouse como caneta onde a
   tela de toque estiver desenhada.
@@ -92,12 +110,12 @@ janela é recusado com uma mensagem que explica como usar outro perfil, e os sav
 | Game Boy Color | Gold, Silver, Crystal | `systems/gbc` | jogável |
 | Game Boy Advance | FireRed, LeafGreen, Ruby, Sapphire, Emerald | `systems/gba` | jogável |
 | Nintendo DS | Diamond, Pearl, Platinum, HeartGold, SoulSilver, Black, White, Black 2, White 2 | `systems/nds` | jogável |
-| Nintendo 3DS | X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun, Ultra Moon | `systems/3ds` | **em construção**: os 8 jogos chegam à seleção de idioma, desenham as duas telas, aceitam entrada e gravam o save; as cenas 3D não estão completas, ele só compila no Windows e o launcher ainda não o oferece |
+| Nintendo 3DS | X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Sun, Ultra Moon | `systems/3ds` | jogável, e o motor mais novo: cada jogo foi levado da abertura ao mundo, salvo e continuado, mas nenhuma história foi jogada até o fim ([o que foi conferido, jogo a jogo](docs/jogos.md#painel-de-status-do-3ds-23122026)) |
 
 Todos os jogos jogáveis têm: teclado e controle com remapeamento, menu no jogo (Esc, ou R3 no controle), turbo e câmera lenta, volume, quatro perfis por
 jogo com trava do save, relógio configurável (nos jogos que têm relógio) e modo sem janela para testes. Game Boy, Game Boy Color e
-Game Boy Advance também têm cabo link entre duas janelas (troca de Pokémon); o DS tem as duas telas, o mouse como caneta e o Wi-Fi local
-e o infravermelho descritos acima.
+Game Boy Advance também têm cabo link entre duas janelas (trocas e batalhas); o DS e o 3DS têm as duas telas, o mouse como caneta e a
+conexão sem fio descrita acima.
 
 ## Início rápido: o launcher
 
@@ -162,7 +180,7 @@ Testes (nenhum usa ROM comercial):
 
 ```
 games/Pokemon-<Jogo>/   só o que é do jogo: game.conf e os seus recursos (rom/, build/ e dist/ ficam fora do git)
-systems/<console>/      um motor de emulação por console: gb, gbc, gba, nds, 3ds (em construção)
+systems/<console>/      um motor de emulação por console: gb, gbc, gba, nds, 3ds
 common/                 tudo o que não depende do console: janela, entrada, menu, configurações, relógio, link, empacotamento
 launcher/               o launcher: núcleo em C, interface Dear ImGui, testes, empacotamento
 docs/                   a documentação (em português por enquanto)
@@ -183,7 +201,7 @@ A documentação completa está em [`docs/`](docs/README.md), por enquanto em po
 Achou algo errado? [Abra uma issue](https://github.com/GianBala/ROM-Capsule/issues/new/choose), em português ou inglês. O formulário
 pede:
 
-- **A versão**: aperte `Esc` no jogo; a linha abaixo dos itens do menu a mostra (por exemplo `ROM Capsule 1.0`). É a versão
+- **A versão**: aperte `Esc` no jogo; a linha abaixo dos itens do menu a mostra (por exemplo `ROM Capsule 2.0`). É a versão
   do launcher que montou aquele jogo; a do próprio launcher fica em **Sobre**.
 - **O log da sessão**: um jogo aberto pelo launcher ou pelo atalho grava `<jogo>.log` ao lado do save (`pokemon-red.log`, e
   `pokemon-red-perfil2.log` no perfil 2). No launcher, selecione o jogo e clique em **Explorar arquivos**. Copie-o antes de abrir o jogo de
@@ -199,7 +217,8 @@ pede:
 - Jogar entre janelas (cabo link, sem fio e infravermelho do DS) só funciona entre janelas do mesmo computador: nada de rede local nem
   internet.
 - Sem serviços online: a Wi-Fi Connection (GTS, batalhas online, Global Link), o Pokéwalker e redes sem fio de verdade não são simulados.
-- Os jogos do 3DS ainda não são jogáveis.
+- 3DS: a ROM precisa ser uma imagem `.3ds`/`.cci` descriptografada; sem 3D estereoscópico e sem conversa por voz. O sem fio local, o infravermelho, o StreetPass e os modos online só funcionam entre janelas do mesmo computador. É o
+  motor mais pesado: pede um processador com vários núcleos rápidos (as medidas estão na [página do 3DS](docs/sistemas/nintendo-3ds.md#tempo-por-quadro)).
 - Os executáveis não são assinados, então o SmartScreen do Windows pode avisar na primeira vez (**Mais informações** → **Executar
   assim mesmo**). No Linux, torne o AppImage executável; se ele não abrir (algumas distribuições não têm o FUSE), rode-o com
   `--appimage-extract-and-run`.

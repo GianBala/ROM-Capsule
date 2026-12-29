@@ -18,6 +18,7 @@ body:
         - In a game (picture, sound, controls, menu, crash...)
         - Playing between windows (trade, battle, group, infrared)
         - Pal Park or Poké Transfer
+        - The Transfer tab of the launcher
         - The launcher (ROM check, build, profiles, folders)
         - Something else
     validations:
@@ -50,6 +51,14 @@ body:
         - White
         - Black 2
         - White 2
+        - X
+        - Y
+        - Omega Ruby
+        - Alpha Sapphire
+        - Sun
+        - Moon
+        - Ultra Sun
+        - Ultra Moon
     validations:
       required: true
   - type: dropdown
@@ -68,7 +77,7 @@ body:
       description: |
         For a problem in a game: press Esc in that game and read the line below the menu items. It is the version of the launcher that built that game, so a game built with an older launcher keeps the older version until you build it again.
         For a problem in the launcher: click About, at the bottom right.
-      placeholder: ROM Capsule 1.0
+      placeholder: ROM Capsule 2.0
     validations:
       required: true
   - type: input

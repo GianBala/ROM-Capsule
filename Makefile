@@ -103,7 +103,7 @@ WIN_CC     ?= x86_64-w64-mingw32-gcc
 WIN_SDL    ?= build/tools/sdl2-mingw/SDL2-2.30.11/x86_64-w64-mingw32
 WIN_SUBSYS ?= -mwindows   # -mconsole para ver a saída de --headless e dos testes
 WINDIR      = $(GDIR)/build/win
-$(WINDIR)/res.o: $(GDIR)/game.conf $(GDIR)/assets/$(BIN).png common/scripts/winres.sh
+$(WINDIR)/res.o: $(GDIR)/game.conf $(GDIR)/assets/$(BIN).png common/scripts/winres.sh VERSION
 	common/scripts/winres.sh $(GAME)
 $(WINDIR)/$(BIN).exe: $(SRC) $(HDR) $(WINDIR)/res.o
 	$(WIN_CC) $(CFLAGS) -D__USE_MINGW_ANSI_STDIO=1 $(INC) $(call SYS_CC_FLAGS,$(WIN_CC)) $(shell $(WIN_SDL)/bin/sdl2-config --cflags) $(SRC) $(WINDIR)/res.o -o $@ -static -static-libgcc -s $(shell $(WIN_SDL)/bin/sdl2-config --static-libs) -lws2_32 $(WIN_SUBSYS)

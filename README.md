@@ -8,7 +8,7 @@
 
 </div>
 
-ROM Capsule plays the Game Boy, Game Boy Color, Game Boy Advance and Nintendo DS Pokémon games on Windows and Linux. A small
+ROM Capsule plays the Game Boy, Game Boy Color, Game Boy Advance, Nintendo DS and Nintendo 3DS Pokémon games on Windows and Linux. A small
 launcher turns **your own ROM** into a standalone executable for each game: double-click it and play, with its own save files, four
 independent profiles and no emulator to install or configure.
 
@@ -35,11 +35,13 @@ no second emulator to pair, no network to configure and no port to open: the win
 | Game Boy Advance | Ruby, Sapphire, Emerald, FireRed, LeafGreen |
 | Nintendo DS, 4th generation | Diamond, Pearl, Platinum, HeartGold, SoulSilver |
 | Nintendo DS, 5th generation | Black, White, Black 2, White 2 |
+| Nintendo 3DS, 6th generation | X, Y, Omega Ruby, Alpha Sapphire |
+| Nintendo 3DS, 7th generation | Sun, Moon, Ultra Sun, Ultra Moon |
 
 Any pair inside a generation works, including the same game twice (Red ↔ Blue, Yellow ↔ Yellow, Ruby ↔ FireRed...), and the Time Capsule between
-the first and second generations works too (from the command line only: both windows need the same `--link-sock`). Every pair was tested by trading on screen with real ROMs: see
-[the verification](docs/conexao-entre-janelas.md) (in Portuguese). Cable battles of the Game Boy, Color and Game Boy Advance have not been
-verified yet.
+the first and second generations works too (from the command line only: both windows need the same `--link-sock`). Every pair up to the DS was tested by trading on screen with real ROMs, and
+every pair of the Game Boy, Color and Game Boy Advance also by battling over the cable: see
+[the verification](docs/conexao-entre-janelas.md) (in Portuguese).
 
 ### Play together on the DS, with up to four windows
 
@@ -61,6 +63,19 @@ Most of this was checked by scripted test runs, plus a manual run-through with t
 played to the end. Not simulated: real networks, the Pokéwalker and Wi-Fi Connection. Details and what was verified:
 [the DS connection](docs/conexao-entre-janelas.md#nintendo-ds) (in Portuguese).
 
+### Play together on the 3DS too, even the online modes
+
+Turn on **Local wireless** in each window (or use **Play in a group**, 2 to 4 windows). Games of the same generation see each other by local
+wireless, infrared (6th generation), StreetPass and the games' own **internet** mode, which is answered by the program itself for the
+windows open on your computer; nothing leaves it. Trades, battles, Wonder Trade, GTS, Battle Spot, battle videos and Festival Plaza missions
+were played with the real games and test saves: see [the 3DS connection](docs/conexao-entre-janelas.md#nintendo-3ds-x-a-ultra-moon) (in Portuguese).
+
+### Move Pokémon from game to game in the launcher
+
+The **Transfer** tab moves Pokémon between the boxes of two of your builds by drag and drop, with no minigame and no second window: inside a
+generation, and forward from the Game Boy to the 3DS (1 ↔ 2, 1 and 2 → 7, 2 → 3, 3 → 4, 4 → 5, 5 → 6 and 7, 6 → 7). Each Pokémon is shown with its
+stats, moves, IVs and EVs. Moving to a newer generation is one way, as it was on the consoles, and both saves are backed up before the first write.
+
 ### Four profiles per game, and saves that do not get corrupted
 
 Each game has four independent profiles, each one with its own save and no second copy of the game. Opening a save that is already open in
@@ -75,6 +90,9 @@ another window is refused with a message that explains how to use another profil
 - **Turbo and slow motion that sound right.** From 0.1x to 16x (2x by default), plus a maximum-speed mode; by default the sound is
   stretched in time keeping its pitch (between 0.25x and 4x), or it can follow the speed (higher or lower) or be muted.
 - **Controllers without fuss.** Up to four at once, plugged or unplugged while the game runs, with full remapping of keyboard and controller.
+- **3D in high resolution.** The DS and 3DS games are drawn above the console's resolution (on by default; it can be turned off in the menu).
+- **Smoother motion, if you want it.** An optional **Extra frame** (off by default) turns the 30 images per second of the Game Boy, Color, DS and 3DS
+  games into 60, and G-Sync and FreeSync monitors are followed on Windows.
 - **Your picture, your way.** Integer or fractional scaling, a "sharp smooth" filter that keeps pixels crisp without uneven sizes, and
   fullscreen on `F11`. On the DS: three screen arrangements (stacked, side by side, big screen), swapping the screens, and the mouse as the
   stylus wherever the touch screen is drawn.
@@ -94,8 +112,8 @@ another window is refused with a message that explains how to use another profil
 
 Every playable game has: keyboard and controller with remapping, an in-game menu (Esc, or R3 on the controller), turbo and slow motion, volume, four
 profiles per game with a save lock, a configurable clock (in the games that have one) and a windowless mode for testing. Game Boy,
-Game Boy Color and Game Boy Advance games also have a link cable between two windows (Pokémon trading); the DS has both screens, the
-mouse as the stylus, and the local Wi-Fi and infrared described above.
+Game Boy Color and Game Boy Advance games also have a link cable between two windows (trades and battles); the DS and the 3DS have both
+screens, the mouse as the stylus, and the wireless connection described above.
 
 ## Quick start: the launcher
 
@@ -184,7 +202,7 @@ the [testing and verification](docs/testes-e-verificacao.md) approach, the [deci
 Found something wrong? [Open an issue](https://github.com/GianBala/ROM-Capsule/issues/new/choose), in English or Portuguese. The form
 asks for:
 
-- **The version**: press `Esc` in the game; the line below the menu items shows it (for example `ROM Capsule 1.0`). It is the
+- **The version**: press `Esc` in the game; the line below the menu items shows it (for example `ROM Capsule 2.0`). It is the
   version of the launcher that built that game; the launcher's own is in **About**.
 - **The log of the session**: a game opened by the launcher or by its shortcut writes `<game>.log` next to its save (`pokemon-red.log`, and
   `pokemon-red-perfil2.log` for profile 2). In the launcher, select the game and click **Explore files**. Copy it before opening the game

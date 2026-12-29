@@ -20,6 +20,7 @@ elif command -v x86_64-w64-mingw32-windres >/dev/null 2>&1; then WINDRES=x86_64-
 elif command -v windres >/dev/null 2>&1; then WINDRES=windres
 else echo "windres não encontrado (pacote mingw-w64; no MSYS2, mingw-w64-x86_64-binutils)" >&2; exit 1; fi
 
+VER="$(tr -d '\r\n' < VERSION)" # a versão da release (duas partes, como 2.0)
 W="$D/build/win"
 mkdir -p "$W"
 "$PYTHON" - "$D/assets/$BIN.png" "$W/icon.ico" <<'PY'
@@ -54,8 +55,8 @@ cat > "$W/res.rc" <<EOF
 1 ICON "icon.ico"
 1 24 "app.manifest"
 1 VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION ${VER%.*},${VER#*.},0,0
+PRODUCTVERSION ${VER%.*},${VER#*.},0,0
 FILEOS 0x4
 FILETYPE 0x1
 BEGIN
@@ -67,8 +68,8 @@ BEGIN
       VALUE "ProductName", "$NAME"
       VALUE "InternalName", "$BIN"
       VALUE "OriginalFilename", "$BIN.exe"
-      VALUE "FileVersion", "1.0.0.0"
-      VALUE "ProductVersion", "1.0.0.0"
+      VALUE "FileVersion", "$VER.0.0"
+      VALUE "ProductVersion", "$VER.0.0"
     END
   END
   BLOCK "VarFileInfo"

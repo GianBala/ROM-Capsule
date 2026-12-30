@@ -6,6 +6,7 @@
 
 FILE *pkn_fopen(const char *utf8_path, const char *mode);
 int pkn_file_size(const char *utf8_path, uint64_t *size);   /* 0 ok, -1 erro */
+int pkn_read_at(FILE *f, uint64_t off, void *out, size_t n);  /* lê n bytes a partir de off (64 bits também no Windows); 0 ok, -1 não há tudo isso ou erro */
 int pkn_remove(const char *utf8_path);                      /* 0 ok, -1 erro */
 int pkn_replace(const char *tmp_path, const char *dst_path); /* renomeia tmp por cima de dst (troca atômica quando o sistema permite); 0 ok, -1 erro */
 int pkn_make_executable(const char *utf8_path);             /* Linux/macOS: chmod 755 (o fopen cria 644 e o jogo não abriria); Windows: não faz nada; 0 ok, -1 erro */

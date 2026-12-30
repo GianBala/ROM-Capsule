@@ -1,5 +1,5 @@
 /* Leitor da ROM do 3DS: contêiner NCSD (.3ds/.cci) ou NCCH (.cxi), ExHeader, ExeFS (".code", com a compressão LZ de trás para frente) e RomFS (IVFC).
- * Só imagens descriptografadas (flag NoCrypto do NCCH): o motor não tem nem usa chaves. O formato segue a documentação pública (3dbrew);
+ * Só imagens descriptografadas (flag NoCrypto do NCCH ou, sem ela, o conteúdo legível: ncch_plain): o motor não tem nem usa chaves. O formato segue a documentação pública (3dbrew);
  * o que não é documentado foi conferido nas ROMs reais pelo teste (systems/3ds/tests/engine_test.c). */
 #include <stdlib.h>
 #include <string.h>
@@ -90,6 +90,19 @@ static bool media_unit(uint8_t shift, uint32_t *mu) {
   return true;
 }
 
+/* Há ferramentas que descriptografam a imagem e deixam a flag NoCrypto desligada. Sem ela, vale o conteúdo: cifrados, estes três seriam bytes sem sentido.
+ * O ExHeader repete o ID do programa do NCCH (que nunca é cifrado), o ExeFS lista o ".code" e o RomFS começa por "IVFC". */
+static bool ncch_plain(const N3DS *n, const uint8_t *ncch, const uint8_t *exheader) {
+  const Ncch *x = &n->ncch;
+  uint8_t h[0xA0];
+  if (memcmp(exheader + 0x200, ncch + 0x118, 8) != 0) return false;
+  if (!x->exefs_size || !rom_read(&n->rom, x->ncch_off + x->exefs_off, h, sizeof h)) return false;
+  bool code = false;
+  for (int i = 0; i < 10; i++) if (!memcmp(h + 16 * i, ".code\0\0\0", 8)) code = true;
+  if (!code) return false;
+  return !x->romfs_size || (rom_read(&n->rom, x->ncch_off + x->romfs_off, h, 4) && !memcmp(h, "IVFC", 4));
+}
+
 bool ncch_parse(N3DS *n, const char *path, uint64_t offset, uint64_t size, char *err, size_t errn) {
   memset(&n->ncch, 0, sizeof n->ncch);
   if (!rom_open(&n->rom, path, offset, size)) { fail(err, errn, "não foi possível abrir a ROM"); return false; }
@@ -109,10 +122,6 @@ bool ncch_parse(N3DS *n, const char *path, uint64_t offset, uint64_t size, char 
   uint8_t c[0x200];
   if (!rom_read(&n->rom, ncch_off, c, sizeof c) || memcmp(c + 0x100, "NCCH", 4) != 0) { fail(err, errn, "cabeçalho NCCH inválido"); return false; }
   const uint8_t *fl = c + 0x188;
-  if (!(fl[7] & 4)) {
-    fail(err, errn, "ROM criptografada: este motor só abre imagens descriptografadas (o motor não usa chaves)");
-    return false;
-  }
   Ncch *x = &n->ncch;
   uint32_t mu;
   if (!media_unit(fl[6], &mu)) { fail(err, errn, "NCCH com unidade de mídia inválida"); return false; }
@@ -126,6 +135,10 @@ bool ncch_parse(N3DS *n, const char *path, uint64_t offset, uint64_t size, char 
   if (le32(c + 0x180) < 0x400) { fail(err, errn, "ROM sem ExHeader"); return false; }
   uint8_t e[0x400];
   if (!rom_read(&n->rom, ncch_off + 0x200, e, sizeof e)) { fail(err, errn, "ExHeader truncado"); return false; }
+  if (!(fl[7] & 4) && !ncch_plain(n, c, e)) {
+    fail(err, errn, "ROM criptografada: este motor só abre imagens descriptografadas (o motor não usa chaves)");
+    return false;
+  }
   memcpy(x->app_name, e, 8);
   x->app_name[8] = 0;
   x->code_compressed = e[0x0D] & 1;

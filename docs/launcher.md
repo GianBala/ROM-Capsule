@@ -10,7 +10,8 @@ O launcher é o programa com janela que transforma a sua ROM num executável ind
 1. Escolha o jogo na lista (agrupada por geração; um ponto colorido mostra o estado: cinza ainda sem build, verde pronto, âmbar
    desatualizado, vermelho com erro).
 2. **Passo 1, a ROM:** escolha o arquivo ou arraste-o para a janela. O launcher lê o cabeçalho e confere o jogo, o tamanho e o SHA-1: uma cópia
-   verificada é aceita, outra região ou revisão é aceita com aviso, e uma ROM de outro jogo, danificada ou compactada é recusada.
+   verificada é aceita, outra região ou revisão é aceita com aviso, e uma ROM de outro jogo, danificada ou compactada (`.zip`, `.7z`, `.rar`) é recusada.
+   Uma ROM "aparada" (sem o espaço vazio do fim do cartucho) é aceita em todos os sistemas; no Game Boy e no Color, a soma do cartucho prova que só falta esse espaço, e a montagem o devolve.
 3. **Passo 2, onde guardar:** o caminho padrão ou uma pasta sua (a pasta é conferida: permissão, espaço livre, caminho curto, aviso para
    pastas na nuvem). "Explorar arquivos" abre a pasta dos saves e das configurações. No caminho padrão o executável fica em outra pasta, e então aparece também "Abrir a pasta do executável"; na pasta escolhida é tudo uma pasta só, e o primeiro botão já a abre.
 4. **Passo 3, atalhos:** área de trabalho e menu, se quiser.
@@ -131,7 +132,7 @@ make launcher-ui-shots        # as capturas de cada estado (PKN_SHOTS_LANG=en pa
 
 A versão vem do arquivo `VERSION` da raiz, que o launcher (janela "Sobre" e recursos do `.exe`) e os motores (menu do jogo e log da sessão)
 leem. Numa release, passe a etiqueta como `BUILD_ID` aos dois passos, para que a compilação mostrada seja ela e não o `git describe`:
-`make -j6 stubs-windows BUILD_ID=v2.1` e `make launcher-windows BUILD_ID=v2.1` (e o mesmo com `stubs-linux` e `launcher-appimage`).
+`make -j6 stubs-windows BUILD_ID=v2.2` e `make launcher-windows BUILD_ID=v2.2` (e o mesmo com `stubs-linux` e `launcher-appimage`).
 
 O `common/scripts/ci.sh` tem a etapa `launcher` (e `CI_LAUNCHER_PACOTE=1` monta os pacotes). A interface não conversa com leitores de tela
 (limitação da Dear ImGui). Os executáveis não são assinados: o SmartScreen do Windows pode avisar na primeira vez ("Mais informações", "Executar

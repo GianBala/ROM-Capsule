@@ -8,6 +8,7 @@
 
 #include "hash.h"
 #include "plat.h"
+#include "romid.h"
 
 #define CHUNK (1u << 20)
 #define HDR_3DS 0x4000
@@ -98,6 +99,10 @@ int pkn_build(const PknBuildOpts *o, PknBuildResult *r, char *err, size_t errn) 
     pkn_sha256_final(&h3, id_digest);
     rewind(rom);
   }
+  /* Game Boy aparada: o motor espera o cartucho inteiro, então o espaço vazio do fim volta aqui */
+  uint8_t fill = 0;
+  uint64_t miss = 0;
+  if (!strcmp(o->ext, "gb") || !strcmp(o->ext, "gbc")) { miss = pkn_gb_trimmed(rom, rom_file_size, &fill); rom_size += miss; rewind(rom); }
 
   stub = pkn_fopen(o->stub_path, "rb");
   if (!stub) { seterr(err, errn, PKN_T("não foi possível abrir o motor: %s", "could not open the engine: %s"), o->stub_path); goto done; }
@@ -106,7 +111,13 @@ int pkn_build(const PknBuildOpts *o, PknBuildResult *r, char *err, size_t errn) 
 
   Sink s = {out, 0, stub_size + rom_size, o->progress, o->user, 0, 0, NULL};
   int c = sink_copy(&s, stub, stub_size);
-  if (c == PKN_OK) { s.h = is3ds ? NULL : &sha; c = sink_copy(&s, rom, rom_size); s.h = NULL; }
+  if (c == PKN_OK) { s.h = is3ds ? NULL : &sha; c = sink_copy(&s, rom, rom_size - miss); }
+  if (c == PKN_OK && miss) {
+    uint8_t vazio[4096];
+    memset(vazio, fill, sizeof vazio);
+    for (uint64_t m = miss; m && c == PKN_OK;) { size_t n = m < sizeof vazio ? (size_t)m : sizeof vazio; if (sink_write(&s, vazio, n)) c = PKN_ERR; m -= n; }
+  }
+  s.h = NULL;
   if (c == PKN_CANCELED) { rc = PKN_CANCELED; goto done; }
   if (c != PKN_OK) { seterr(err, errn, PKN_T("falha ao copiar o motor e a ROM (disco cheio ou arquivo mudou durante a cópia)", "failed to copy the engine and the ROM (disk full or the file changed during the copy)")); goto done; }
   if (!is3ds) pkn_sha256_final(&sha, id_digest);

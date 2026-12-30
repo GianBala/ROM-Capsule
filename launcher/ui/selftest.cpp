@@ -743,6 +743,17 @@ void run_logic(const std::string &root) {
     write_all(cif, r3.data(), r3.size());
     pick_and_wait(app, x, cif);
     CHECK(gx3.has_rom && gx3.rom.verdict == PKN_ROM_ENCRYPTED && !app.can_build(gx3), "veredito %s", pkn_verdict_name(gx3.rom.verdict));
+    // descriptografada, mas sem a marca no cabeçalho: o conteúdo legível (ID do programa no ExHeader, ".code" no ExeFS, "IVFC" no RomFS) basta
+    std::string sem = J(roms, "x-sem-marca.3ds");
+    std::copy_n(r3.begin() + 0x4118, 8, r3.begin() + 0x4400);
+    const uint8_t onde[] = {5, 0, 0, 0, 1, 0, 0, 0}, onde_fs[] = {8, 0, 0, 0, 16, 0, 0, 0}, lista[8] = {'.', 'c', 'o', 'd', 'e'}, ivfc[] = {'I', 'V', 'F', 'C'};
+    std::copy_n(onde, 8, r3.begin() + 0x41A0);
+    std::copy_n(onde_fs, 8, r3.begin() + 0x41B0);
+    std::copy_n(lista, 8, r3.begin() + 0x4A00);
+    std::copy_n(ivfc, 4, r3.begin() + 0x5000);
+    write_all(sem, r3.data(), r3.size());
+    pick_and_wait(app, x, sem);
+    CHECK(gx3.rom.verdict == PKN_ROM_RECOGNIZED && app.can_build(gx3), "veredito %s", pkn_verdict_name(gx3.rom.verdict));
     pick_and_wait(app, x, boa);
     CHECK(gx3.rom.verdict == PKN_ROM_RECOGNIZED && app.can_build(gx3), "veredito %s", pkn_verdict_name(gx3.rom.verdict));
     CHECK(build_and_wait(app, x), "X: %s", gx3.err.c_str());

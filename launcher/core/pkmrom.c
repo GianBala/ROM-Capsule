@@ -9,6 +9,7 @@
 #include "pkmgb.h"
 #include "pkmold.h"
 #include "plat.h"
+#include "romid.h"
 
 static uint16_t r16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
 static uint32_t r32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
@@ -44,15 +45,7 @@ PknGroup pkn_group_of_game(const char *id) {
 void pkn_buf_free(PknBuf *b) { free(b->d); b->d = NULL; b->n = 0; }
 void pkn_pack_free(PknPack *p) { free(p->d); free(p->at); memset(p, 0, sizeof *p); }
 
-static int rd_at(FILE *f, uint64_t off, void *out, size_t n) {
-#ifdef _WIN32
-  if (_fseeki64(f, (long long)off, SEEK_SET)) return -1;
-#else
-  if (fseeko(f, (off_t)off, SEEK_SET)) return -1;
-#endif
-  return fread(out, 1, n, f) == n ? 0 : -1;
-}
-static int rd(PknRom *r, uint64_t off, void *out, size_t n) { return off > r->size || n > r->size - off ? -1 : rd_at(r->f, r->base + off, out, n); }
+static int rd(PknRom *r, uint64_t off, void *out, size_t n) { return off > r->size || n > r->size - off ? -1 : pkn_read_at(r->f, r->base + off, out, n); }
 static uint8_t *rd_new(PknRom *r, uint64_t off, uint64_t n) {
   if (!n || n > LIMITE_ARQUIVO) return NULL;
   uint8_t *b = malloc((size_t)n);
@@ -283,7 +276,7 @@ int pkn_index_read(const PknIndex *x, int i, PknBuf *out) {
   uint64_t z; int e = -1; FILE *f;
   out->d = NULL; out->n = 0;
   if (i < 0 || i >= x->count || !x->at[i][1] || x->at[i][1] > LIMITE_ARQUIVO || pkn_file_size(x->path, &z) || z != x->size || !(f = pkn_fopen(x->path, "rb"))) return -1; /* outro tamanho = o jogo foi montado de novo */
-  if ((out->d = malloc((size_t)x->at[i][1])) && !(e = rd_at(f, x->at[i][0], out->d, (size_t)x->at[i][1]))) out->n = (size_t)x->at[i][1];
+  if ((out->d = malloc((size_t)x->at[i][1])) && !(e = pkn_read_at(f, x->at[i][0], out->d, (size_t)x->at[i][1]))) out->n = (size_t)x->at[i][1];
   fclose(f);
   if (e) pkn_buf_free(out);
   return e;
@@ -368,7 +361,7 @@ static int open_3ds(PknRom *r, const uint8_t *ncsd) {
   memcpy(r->code, h + 0x150, 16);
   r->code[16] = 0;
   for (size_t i = 0; i < sizeof T / sizeof *T; i++) if (!memcmp(r->code + 6, T[i].c, 3)) r->group = T[i].g;
-  if (!r->group || !(h[0x18F] & 4)) return -1; /* bit 2 = sem criptografia: os motores também só aceitam assim */
+  if (!r->group || !(h[0x18F] & 4 || pkn_ncch_plain(r->f, r->base + p, h))) return -1; /* bit 2 = sem criptografia; sem ele, vale o conteúdo: a mesma regra dos motores */
   r->exefs = p + (uint64_t)r32(h + 0x1A0) * 0x200;
   uint64_t fs = p + (uint64_t)r32(h + 0x1B0) * 0x200;
   if (rd(r, p + 0x200, x, 16)) return -1;

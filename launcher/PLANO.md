@@ -232,7 +232,7 @@ O nome e a extensão do arquivo são ignorados. (1) Se começar com `PK\3\4`, `7
 | GB/GBC (Yellow é `gbc` com `LINK_SYSTEM=gb`) | logotipo Nintendo em 0x104–0x133 | 0x134–0x142 sem NUL: `POKEMON RED`, `POKEMON BLUE`, `POKEMON YELLOW`, `POKEMON_GLDAAUE`, `POKEMON_SLVAAXE`, `PM_CRYSTALBYTE` (**lidos das ROMs**); 0x143 = 00/80/C0; 0x14A destino | 0x14D: `x = x - b - 1` sobre 0x134..0x14C | `32 KiB << rom[0x148]` == tamanho do arquivo |
 | GBA | 0xB2 == 0x96 e logotipo em 0x04 | 0xAC, 4 caracteres: `BPRE BPGE AXVE AXPE BPEE` (**lidos**); comparar os 3 primeiros, o 4º é a região; 0xBC é a revisão | 0xBD = `(-(Σ0xA0..0xBC) - 0x19) & 0xFF` | 1 a 32 MiB |
 | NDS | CRC16 do cabeçalho válido | 0x0C, 4 caracteres: `ADAE APAE CPUE IPKE IPGE IRBO IRAO IREO IRDO` (**lidos**); 0x1E é a versão | CRC16 (0xA001, início 0xFFFF) de 0x000..0x15D == u16 em 0x15E | ≥ fim do ARM9/ARM7 e ≤ `128 KiB << rom[0x14]`; ROM aparada é aceita (`nds/src/sys.c:556-564`) |
-| 3DS | `NCSD` em 0x100; `NCCH` na partição 0 | ID do título em 0x108 (Y = `0004000000055E00`, **lido**); código do produto em NCCH+0x150; os IDs dos outros 7 são suposição a preencher com as ROMs | NoCrypto: NCCH+0x18F bit 0x04; criptografada é bloqueada | fim da última partição ≤ arquivo |
+| 3DS | `NCSD` em 0x100; `NCCH` na partição 0 | ID do título em 0x108 (Y = `0004000000055E00`, **lido**); código do produto em NCCH+0x150; os IDs dos outros 7 são suposição a preencher com as ROMs | NoCrypto: NCCH+0x18F bit 0x04 ou, sem ele, o conteúdo legível (`pkn_ncch_plain`); criptografada é bloqueada | fim da última partição ≤ arquivo |
 
 (3) Identificar o jogo contra o **catálogo inteiro**, não só o selecionado. (4) Calcular SHA-1 e SHA-256 numa só leitura, numa thread, com progresso acima de 64 MiB; o SHA-256 é
 reaproveitado na montagem.
@@ -243,8 +243,8 @@ reaproveitado na montagem.
 | Reconhecida | código bate e checksum está certo, SHA-1 desconhecido | "Pokémon Ruby, revisão 1.0 (código AXVE). Esta versão não foi testada no projeto; pode haver diferenças." | sim (padrão; K.3) |
 | Outro jogo | código de outro jogo do catálogo | "Esta ROM é de Pokémon FireRed (BPRE), não de Pokémon Ruby." + botão "Ir para FireRed" | não |
 | Outro sistema ou desconhecida | cabeçalho válido, código fora do catálogo | "ROM de Game Boy Advance não reconhecida (código XXXX)." | não |
-| Danificada | checksum errado, tamanho diferente do cabeçalho, truncada | "O cabeçalho diz 1 MiB, o arquivo tem 786 KiB: ROM incompleta." | não |
-| Criptografada (3DS) | sem NoCrypto | "Imagem de 3DS criptografada: o motor só abre imagens descriptografadas." | não |
+| Danificada | checksum errado, tamanho diferente do cabeçalho (menos a aparada de Game Boy, que `pkn_gb_trimmed` reconhece pela soma do cartucho), truncada | "O cabeçalho diz 1 MiB, o arquivo tem 786 KiB: ROM incompleta." | não |
+| Criptografada (3DS) | sem NoCrypto e com o conteúdo ilegível | "Imagem de 3DS criptografada: o motor só abre imagens descriptografadas." | não |
 
 Onde o motor diverge ou limita: o motor **não valida a identidade** (detecta save do GBA por assinatura, `gba/src/bus.c:574`; relógio por `SIIRTC_V001`, `gba/src/rtc.c:40`), então
 outras regiões provavelmente rodam, mas nenhuma foi verificada; o motor **não recusa ROM truncada** em GB/GBC (`docs/criterios-de-criacao.md`, princípio 5), então o launcher é a

@@ -687,6 +687,16 @@ static void test_rom_danificada_e_afins(void) {
   free(ds3);
 }
 
+/* o que o conteúdo descriptografado tem de reconhecível: o ID do programa repetido no ExHeader, o ".code" no ExeFS e o "IVFC" no RomFS */
+static void poe_conteudo_3ds(uint8_t *r) {
+  memcpy(r + 0x4400, r + 0x4118, 8);
+  static const uint32_t v[] = {0x41A0, 5, 0x41A4, 1, 0x41B0, 8, 0x41B4, 16}; /* em unidades de 512 bytes, a partir de 0x4000 */
+  for (int i = 0; i < 8; i += 2) for (int b = 0; b < 4; b++) r[v[i] + b] = (uint8_t)(v[i + 1] >> (8 * b));
+  memset(r + 0x4A00, 0, 0xA0);
+  memcpy(r + 0x4A00, ".code", 5);
+  memcpy(r + 0x5000, "IVFC", 4);
+}
+
 static void test_identificar_arquivos(void) {
   PknRomId id;
   char err[64];
@@ -706,6 +716,60 @@ static void test_identificar_arquivos(void) {
   write_file(P("rom.zip"), zip, sizeof zip);
   CHECK(pkn_identify_rom(pkn_games, pkn_ngames, -1, P("rom.zip"), &id, NULL, NULL) == PKN_OK && id.verdict == PKN_ROM_ARCHIVE);
   CHECK(pkn_identify_rom(pkn_games, pkn_ngames, -1, P("nao-existe.gba"), &id, NULL, NULL) == PKN_OK && id.verdict == PKN_ROM_UNREADABLE);
+
+  /* 3DS sem a marca de "sem criptografia" (0x418F): o conteúdo decide. Legível, é aceita; com o ExHeader, o ExeFS ou o RomFS cifrado, é recusada */
+  size_t n3;
+  const int px = idx_de("X");
+  uint8_t *d3 = rom_sintetica(&pkn_games[px], &n3, 7);
+  char sha_marcada[41];
+  poe_conteudo_3ds(d3);
+  write_file(P("marcada.3ds"), d3, n3);
+  CHECK(pkn_identify_rom(pkn_games, pkn_ngames, px, P("marcada.3ds"), &id, NULL, NULL) == PKN_OK && id.verdict == PKN_ROM_RECOGNIZED);
+  strcpy(sha_marcada, id.sha1);
+  d3[0x418F] = 0;
+  write_file(P("sem-marca.3ds"), d3, n3);
+  CHECK(pkn_identify_rom(pkn_games, pkn_ngames, px, P("sem-marca.3ds"), &id, NULL, NULL) == PKN_OK && id.verdict == PKN_ROM_RECOGNIZED && id.game == px && !strcmp(id.code, "EKJA"));
+  char sha_arquivo[41], sha256[65];
+  CHECK(pkn_hash_file(P("sem-marca.3ds"), sha_arquivo, sha256, NULL, NULL, err, sizeof err) == PKN_OK && !strcmp(sha_arquivo, id.sha1) && strcmp(sha_marcada, id.sha1) != 0); /* o SHA-1 é o do arquivo como ele está */
+  CHECK(pkn_identify_rom(pkn_games, pkn_ngames, idx_de("Y"), P("sem-marca.3ds"), &id, NULL, NULL) == PKN_OK && id.verdict == PKN_ROM_OTHER_GAME && id.game == px);
+  static const int CIF[3] = {0x4400, 0x4A00, 0x5000}; /* o ID do programa no ExHeader, a lista do ExeFS e o começo do RomFS */
+  for (int k = 0; k < 3; k++) {
+    for (int i = 0; i < 0xA0; i++) d3[CIF[k] + i] ^= (uint8_t)(0x5A + 7 * i);
+    write_file(P("cifrada.3ds"), d3, n3);
+    CHECK(pkn_identify_rom(pkn_games, pkn_ngames, px, P("cifrada.3ds"), &id, NULL, NULL) == PKN_OK && id.verdict == PKN_ROM_ENCRYPTED && strstr(id.detail, "criptografada"));
+    for (int i = 0; i < 0xA0; i++) d3[CIF[k] + i] ^= (uint8_t)(0x5A + 7 * i);
+  }
+  free(d3);
+
+  /* Game Boy aparada (sem o espaço vazio do fim): a soma do cartucho (0x14E) prova que só falta isso, e a montagem devolve a ROM inteira; um corte no meio dos dados é recusado */
+  for (int k = 0; k < 4; k++) {
+    const int jg = idx_de(k & 2 ? "Crystal" : "Red");
+    const uint8_t vazio = k & 1 ? 0xFF : 0x00;
+    size_t ng, util;
+    uint8_t *g = rom_sintetica(&pkn_games[jg], &ng, 11 + (uint32_t)k);
+    util = ng - 300001;
+    g[util - 1] = 0x77;
+    memset(g + util, vazio, ng - util);
+    unsigned soma = 0;
+    for (size_t i = 0; i < ng; i++) if (i != 0x14E && i != 0x14F) soma += g[i];
+    g[0x14E] = (uint8_t)(soma >> 8); g[0x14F] = (uint8_t)soma;
+    const char *ext = k & 2 ? "gbc" : "gb";
+    char sha_inteira[41], sha_exe[65], sha256b[65], e2[300];
+    write_file(P("gb-inteira.gb"), g, ng);
+    CHECK(pkn_identify_rom(pkn_games, pkn_ngames, jg, P("gb-inteira.gb"), &id, NULL, NULL) == PKN_OK && id.verdict == PKN_ROM_RECOGNIZED);
+    strcpy(sha_inteira, id.sha1);
+    write_file(P("gb-aparada.gb"), g, util);
+    CHECK(pkn_identify_rom(pkn_games, pkn_ngames, jg, P("gb-aparada.gb"), &id, NULL, NULL) == PKN_OK && id.verdict == PKN_ROM_RECOGNIZED && id.game == jg && !strcmp(id.sha1, sha_inteira) && id.expected_size == 0);
+    /* os dois executáveis saem iguais: o motor recebe a ROM inteira */
+    write_file(P("gb-motor.exe"), g, 5000);
+    PknBuildResult br;
+    PknBuildOpts oi = opts(P("gb-motor.exe"), P("gb-inteira.gb"), ext, P("gb-i.exe"), 2), oa = opts(P("gb-motor.exe"), P("gb-aparada.gb"), ext, P("gb-a.exe"), 2);
+    CHECK(pkn_build(&oi, &br, e2, sizeof e2) == PKN_OK && pkn_build(&oa, &br, e2, sizeof e2) == PKN_OK);
+    CHECK(pkn_hash_file(P("gb-i.exe"), sha_inteira, sha_exe, NULL, NULL, e2, sizeof e2) == PKN_OK && pkn_hash_file(P("gb-a.exe"), sha_inteira, sha256b, NULL, NULL, e2, sizeof e2) == PKN_OK && !strcmp(sha_exe, sha256b));
+    write_file(P("gb-cortada.gb"), g, util - 1); /* um byte de dados a menos */
+    CHECK(pkn_identify_rom(pkn_games, pkn_ngames, jg, P("gb-cortada.gb"), &id, NULL, NULL) == PKN_OK && id.verdict == PKN_ROM_DAMAGED && id.expected_size == ng && strstr(id.detail, "incompleta"));
+    free(g);
+  }
 
   /* a leitura do SHA-1 pode ser cancelada (arquivo grande, com barra de progresso) */
   r[0xAC] = 'B'; r[0xAD] = 'P'; r[0xAE] = 'E'; gba_checksum(r);

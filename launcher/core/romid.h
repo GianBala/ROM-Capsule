@@ -3,6 +3,7 @@
  * Sem SDL, sem C++, testável com cabeçalhos sintéticos. Os resultados e as mensagens seguem a seção D do launcher/PLANO.md. */
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #include "catalog.h"
 #include "pack.h"
@@ -37,8 +38,16 @@ typedef struct {
 #define PKN_ROM_HDR_N 0x4200
 
 /* Só o cabeçalho (os primeiros PKN_ROM_HDR_N bytes bastam; `size` é o tamanho do arquivo inteiro). Preenche family, code, raw, size e, se a ROM está
- * danificada ou é um arquivo compactado, verdict e detail. Devolve 1 quando o cabeçalho é aceitável e falta casar com o catálogo, 0 se já há veredito. */
+ * danificada ou é um arquivo compactado, verdict e detail. ENCRYPTED aqui só diz que falta a marca: quem tem o arquivo confere o conteúdo (pkn_ncch_plain). Devolve 1 quando o cabeçalho é aceitável e falta casar com o catálogo, 0 se já há veredito. */
 int pkn_rom_header(const uint8_t *hdr, size_t n, uint64_t size, PknRomId *out);
+
+/* 1 se o conteúdo do NCCH que começa em `off` está legível, mesmo sem a marca de "sem criptografia" (0x18F, bit 2): há ferramentas que descriptografam a imagem e
+ * não ligam a marca. `ncch` é o cabeçalho dele (0x200 bytes). É a mesma regra do motor (ncch_plain, systems/3ds/src/loader.c). */
+int pkn_ncch_plain(FILE *f, uint64_t off, const uint8_t *ncch);
+
+/* ROM de Game Boy "aparada" (sem o espaço vazio do fim do cartucho): devolve quantos bytes faltam e, em *fill, o valor deles (0x00 ou 0xFF), ou 0 se ela está inteira ou se
+ * foi cortada de verdade. Quem separa as duas é a soma de todos os bytes do cartucho, guardada em 0x14E. Com esses bytes de volta a ROM fica igual à original. */
+uint64_t pkn_gb_trimmed(FILE *f, uint64_t size, uint8_t *fill);
 
 /* Índice do jogo de `games` cujo rom_code é prefixo de `raw` na família dada, ou -1. */
 int pkn_rom_match(const PknGame *games, int ngames, PknFamily fam, const uint8_t *raw, int raw_len);

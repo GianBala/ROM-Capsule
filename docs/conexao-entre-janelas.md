@@ -326,7 +326,7 @@ Todas as linhas foram jogadas com os jogos de verdade, sem janela, com saves de 
 | `frd.c` | a identidade de cada console e a lista de amigos |
 | `ac.c`, `soc.c`, `http.c`, `boss.c` | a ligação com a internet, os sockets, o validador de Pokémon e o SpotPass |
 | `nex.c`, `nexgame.c`, `gts.c`, `video.c` | o servidor de jogos: transporte e entrada; presença, convites, mensagens, salas, Wonder Trade e Battle Spot; GTS e vídeos de batalha, cada um com o seu arquivo |
-| `nexp2p.c` | X e Y mandam as mensagens entre consoles abertas, e Omega Ruby e Alpha Sapphire, cifradas (no aparelho uma atualização resolvia isso); aqui uma é traduzida para a outra |
+| `nexp2p.c` | X e Y mandam as mensagens entre consoles abertas, e Omega Ruby e Alpha Sapphire, cifradas (no aparelho uma atualização resolvia isso); aqui uma é traduzida para a outra. A cifra é contínua: a conversa pode ficar minutos calada (a sala de quatro) e segue de onde parou; só uma sala nova recomeça a conta |
 
 - **Não há servidor à parte.** Cada janela traz o seu, e o que precisa ser comum (quem está presente, salas, depósitos) mora na área dividida de `air.c`, que uma janela mexe por vez.
 - **O que vem do cartucho não vai para o repositório.** A chave de acesso ao servidor é achada na memória do jogo, e as regras do Battle Spot são lidas da ROM, sempre na hora.

@@ -612,7 +612,8 @@ static void test_direct(void) {
     for (int i = 0; i < 2; i++) { memcpy(opt + 2, sig[i], 16); n = direct(d, i ? 0xE1 : 0x90, i ? SESS_O : 0, 0, 0, (char *)opt, 18, "", 0, NULL, key); CHECK(cross(c, i, fd, d, n) == n && !memcmp(in[!i], d, n), "a apresentação passa como está"); }
     Rc4 st; uint8_t k[32]; memcpy(k, key, 32); k[16] = (uint8_t)(k[16] + SESS_X); rc4_init(&st, k, 32);
     uint8_t first[1400]; uint32_t first_n = 0;
-    for (uint16_t q = 1; q <= 40; q++) { /* de X para o outro: um fluxo só */
+    for (uint16_t q = 1; q <= 40; q++) { /* de X para o outro: um fluxo só, mesmo com muito tempo calado no meio (os quatro parados na sala da Multi) */
+      if (q == 20) c[0]->n->frames += 5000;
       uint8_t t[sizeof TEXT]; memcpy(t, TEXT, len); t[0] = (uint8_t)q;
       n = direct(d, 0xE2, SESS_X, 0, q, OPT, 3, t, len, sig[1], key);
       if (change) rc4_run(&st, t, len);

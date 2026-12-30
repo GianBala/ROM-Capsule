@@ -382,12 +382,44 @@ static void wav_pull(N3DS *n) {
   while ((k = n3ds_take_audio(n, tmp, 2048)) > 0) if (wav_n + k < WAV_MAX) { memcpy(wav_buf + 2 * wav_n, tmp, (size_t)k * 4); wav_n += k; }
 }
 
+/* PN_RITMO=1: o modo remoto anda no tempo real, como a janela, e mede o que a pessoa sentiria: "v" escreve e zera a conta */
+static struct { int on; uint64_t due, t0, wait, worst, run; int n, late, hist[64]; } g_real;
+static uint64_t real_us(void) { return SDL_GetPerformanceCounter() * 1000000ull / SDL_GetPerformanceFrequency(); }
+static void real_report(void) {
+  double s = (double)(real_us() - g_real.t0) / 1e6;
+  int p99 = 0, sum = 0;
+  while (p99 < 63 && (sum += g_real.hist[p99]) < g_real.n - g_real.n / 100) p99++;
+  if (g_real.n) fprintf(stderr, "[ritmo] %d quadros em %.1f s: %.2f q/s; espera pelo outro %.2f ms por quadro; 99 em 100 quadros em ate %d ms, o pior %.0f ms; %d acima de 33 ms; emulacao %.1f ms\n", g_real.n, s, g_real.n / s, (double)g_real.wait / 1000 / g_real.n, p99 + 1, (double)g_real.worst / 1000, g_real.late, (double)g_real.run / 1000 / g_real.n);
+  fflush(stderr);
+  int on = g_real.on;
+  memset(&g_real, 0, sizeof g_real);
+  g_real.on = on;
+}
+static void real_pace(uint64_t begin, uint64_t ready) { /* begin: o quadro anterior acabou; ready: o outro já não segura este */
+  uint64_t now = real_us(), step = 16713; /* 59,83 quadros por segundo */
+  static uint64_t last;
+  if (!g_real.t0) { g_real.t0 = begin; g_real.due = now; last = begin; }
+  if (begin - last > 4000) { g_real.t0 += begin - last; last = begin; g_real.due = now; } /* entre dois comandos ninguém joga */
+  g_real.wait += ready - begin; g_real.run += now - ready;
+  g_real.due += step;
+  if (g_real.due < now) g_real.due = now;
+  while (now < g_real.due) { if (g_real.due - now > 2500) SDL_Delay(1); now = real_us(); }
+  uint64_t d = now - last;
+  last = now; g_real.n++;
+  if (d > g_real.worst) g_real.worst = d;
+  g_real.late += d > 33000;
+  g_real.hist[d / 1000 > 63 ? 63 : d / 1000]++;
+}
+
 static void remote_frame(N3DS *n, uint32_t keys, int cx, int cy, bool td, int tx, int ty) {
   int16_t fora[4096];
+  uint64_t begin = g_real.on ? real_us() : 0;
   n3ds_set_input(n, keys, (int16_t)cx, (int16_t)cy, td, tx, ty);
   link_hold(n, 20000);
-  for (int ms = 0; ms < 20000 && n3ds_net_near(n, false); ms++) { SDL_Delay(1); uds_tick(n); if (ms % 2000 == 1999) { fprintf(stderr, "[remoto] espera um vizinho ha %d passos\n", ms); air_debug(n3ds_air(n)); fflush(stderr); } }
+  for (int ms = 0; ms < 20000 && !g_real.on && n3ds_net_near(n, false); ms++) { SDL_Delay(1); uds_tick(n); if (ms % 2000 == 1999) { fprintf(stderr, "[remoto] espera um vizinho ha %d passos\n", ms); air_debug(n3ds_air(n)); fflush(stderr); } }
+  uint64_t ready = g_real.on ? real_us() : 0;
   if (!run_frame(n, NULL)) exit(1);
+  if (g_real.on) real_pace(begin, ready);
   wav_pull(n);
   while (n3ds_take_audio(n, fora, 2048) > 0) {}
 }
@@ -439,6 +471,7 @@ static bool show_picture(N3DS *n, const char *path) {
 static int remote_loop(N3DS *n, const char *dir) {
   char cmd[600], done[600], line[600];
   g_remote = true;
+  g_real.on = getenv("PN_RITMO") != NULL;
   snprintf(cmd, sizeof cmd, "%s/cmd", dir); snprintf(done, sizeof done, "%s/feito", dir);
   for (bool quit = false; !quit && !n->exited;) {
     FILE *f = fopen(cmd, "r");
@@ -450,6 +483,7 @@ static int remote_loop(N3DS *n, const char *dir) {
       unsigned lo, hi;
       line[strcspn(line, "\r\n")] = 0;
       if (line[0] == 'q') quit = true;
+      else if (!strcmp(line, "v")) real_report();
       else if (!strcmp(line, "i")) { threads_report(n); svc_miss_report(n, stderr); dsp_report(n, stderr); }
       else if (sscanf(line, "a %399[^\n]", path) == 1) { /* som: "a ARQUIVO" começa a gravar, "a 0" fecha o arquivo */
         static char wav_name[400];
@@ -744,13 +778,27 @@ static void link_overlay(SDL_Window *win, SDL_Renderer *ren, const Menu *menu, b
     } else if (seen[k]) { snprintf(notice, sizeof notice, TR(lang, "%s left", "%s saiu"), who[k]); until = SDL_GetTicks() + 3000; }
     seen[k] = s;
   }
-  if (a && air_seat(a) < 0) snprintf(title, sizeof title, "%s - %s", window_title(), TR(lang, "four games are already connected", "já há quatro jogos conectados"));
-  else if (count) snprintf(title, sizeof title, TR(lang, "%s - in range of %s", "%s - perto de %s"), window_title(), names);
-  else if (a) snprintf(title, sizeof title, "%s - %s", window_title(), TR(lang, "waiting for another game", "aguardando outro jogo"));
+  static Uint32 odd;
+  int bad = air_trouble(a);
+  if (bad != AIR_ODD) odd = SDL_GetTicks();
+  char meter[40] = "";
+#ifdef LAN_PROTO
+  static Uint32 t0, shown; static int fps; /* o que o título mostra durante o teste: os quadros do jogo por segundo */
+  static uint64_t f0;
+  if (SDL_GetTicks() - t0 >= 1000) { fps = (int)((n->frames - f0) * 1000 / (SDL_GetTicks() - t0)); if (count && fps < 58 && t0) { fprintf(stderr, "rede: %d quadros/s\n", fps); shown++; } t0 = SDL_GetTicks(); f0 = n->frames; }
+  if (count) snprintf(meter, sizeof meter, TR(lang, " | %d fps", " | %d q/s"), fps);
+#endif
+  if (bad == AIR_ODD) snprintf(title, sizeof title, "%s - %s", window_title(), TR(lang, "there is a game from another version on the network", "há um jogo de outra versão na rede"));
+  else if (bad == AIR_DOWN) snprintf(title, sizeof title, "%s - %s", window_title(), TR(lang, "connection lost, trying again", "a conexão caiu, tentando de novo"));
+  else if (a && air_seat(a) < 0 && (!air_is_lan(a) || n->frames > 600)) snprintf(title, sizeof title, "%s - %s", window_title(), TR(lang, "four games are already connected", "já há quatro jogos conectados"));
+  else if (count) snprintf(title, sizeof title, TR(lang, "%s - in range of %s%s", "%s - perto de %s%s"), window_title(), names, meter);
+  else if (a) snprintf(title, sizeof title, "%s - %s", window_title(), air_is_lan(a) ? TR(lang, "looking for games on the network", "procurando jogos na rede") : TR(lang, "waiting for another game", "aguardando outro jogo"));
   else snprintf(title, sizeof title, "%s", window_title());
   if (strcmp(title, last_title)) { snprintf(last_title, sizeof last_title, "%s", title); SDL_SetWindowTitle(win, title); }
   if (!menu_ok) return;
-  if (waiting && n3ds_net_peers(n) && n3ds_net_wait(n, true)) hud_draw(ren, menu, TR(lang, "Waiting for the other game (menu open)", "Aguardando o outro jogo (menu aberto)"), w, h);
+  if (bad == AIR_DOWN) hud_draw(ren, menu, TR(lang, "Connection lost, trying again", "A conexão caiu, tentando de novo"), w, h);
+  else if (bad == AIR_ODD && SDL_GetTicks() - odd < 8000) hud_draw(ren, menu, TR(lang, "The other game is from another version: update both", "O outro jogo é de outra versão: atualize os dois"), w, h);
+  else if (waiting && n3ds_net_peers(n) && n3ds_net_wait(n, true)) hud_draw(ren, menu, TR(lang, "Waiting for the other game (menu open)", "Aguardando o outro jogo (menu aberto)"), w, h);
   else if (SDL_GetTicks() < until) hud_draw(ren, menu, notice, w, h);
 }
 
@@ -1120,6 +1168,10 @@ int main(int argc, char **argv) {
     sav = sav_buf;
   }
   char sav_prof[1100];
+#ifdef LAN_PROTO
+  if (g_link_cli < 0 && !hl) g_link_cli = 1;
+  if (hl && g_link_cli != 1) g_lan = false;
+#endif
 
   static N3DS n;
   g_boot.rom = rom; g_boot.lang = lang; g_boot.off = rom_offset; g_boot.size = rom_size; g_boot.trace = trace;

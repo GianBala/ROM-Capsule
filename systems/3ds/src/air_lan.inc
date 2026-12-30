@@ -95,6 +95,7 @@ struct AirNet {
   int coast;                   /* por quantos milésimos o vizinho conta como andando sem notícia dele */
   uint32_t rnd;
   unsigned drops, backs;       /* quedas e voltas, para o relatório */
+  int64_t odd_ms;              /* quando se ouviu por último um jogo do mesmo grupo feito para outra versão da conexão */
 };
 
 static bool g_lan;
@@ -269,7 +270,8 @@ static void net_hello(const Air *a, NetHello *h) {
   h->who.id = w->id; h->who.tag = w->tag; h->who.port = w->port; h->who.version = NET_VERSION;
   memcpy(h->who.gen, w->gen, sizeof h->who.gen);
 }
-static bool net_mine(const struct AirNet *w, const NetCall *c) { /* do mesmo grupo de jogos, e não eu mesmo */
+static bool net_mine(struct AirNet *w, const NetCall *c) { /* do mesmo grupo de jogos, e não eu mesmo */
+  if (!memcmp(c->magic, NET_MAGIC, 8) && c->version != NET_VERSION && c->tag == w->tag && !memcmp(c->gen, w->gen, sizeof c->gen)) w->odd_ms = ms_now();
   return !memcmp(c->magic, NET_MAGIC, 8) && c->version == NET_VERSION && c->id && c->id != w->id && c->tag == w->tag && c->port && !memcmp(c->gen, w->gen, sizeof c->gen);
 }
 
@@ -904,6 +906,13 @@ static void net_close(Air *a) {
   free(w);
   free(a->shm);
   a->net = NULL; a->shm = NULL;
+}
+
+int air_trouble(const Air *a) {
+  const struct AirNet *w = a ? a->net : NULL;
+  if (!w) return AIR_FINE;
+  for (int k = 0; k < AIR_SEATS; k++) if (w->at[k] >= 0 && w->peer[w->at[k]].s == NO_SOCK && w->peer[w->at[k]].lim_ms - ms_now() < NET_LOST_MS - 500) return AIR_DOWN; /* a queda de um instante não se conta */
+  return w->odd_ms && ms_now() - w->odd_ms < 10000 && !air_count(a) ? AIR_ODD : AIR_FINE;
 }
 
 void air_debug(Air *a) {

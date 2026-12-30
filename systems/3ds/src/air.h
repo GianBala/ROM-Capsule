@@ -37,6 +37,8 @@ void air_unlock(Air *a);
 bool air_area(Air *a);                            /* air_lock daria certo agora? Pela rede a área tem um dono por vez: se é outro, pede a ele e devolve false; tente de novo no próximo passo */
 const void *air_look(Air *a);                     /* pela rede: a última versão que se conhece da área, só para ler; NULL entre janelas (use air_lock) */
 bool air_is_lan(const Air *a);
+enum { AIR_FINE, AIR_DOWN, AIR_ODD };              /* a rede vai bem; caiu a conexão com alguém, que ainda pode voltar; há um jogo na rede, mas de outra versão do programa */
+int air_trouble(const Air *a);
 void air_debug(Air *a);                           /* ensaio: escreve o estado da conexão pela rede */
 uint32_t air_my_session(const Air *a);
 uint32_t air_read(const Air *a, int seat, int board, uint8_t *data);          /* o tamanho, ou 0; data: AIR_BOARD_MAX bytes */

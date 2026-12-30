@@ -104,6 +104,9 @@ void air_use_lan(bool on, const char *ip) { g_lan = on; snprintf(g_lan_ip, sizeo
 static int64_t g_lan_cut; /* ensaios: até esta hora, o cabo de rede deste computador está fora: nada entra nem sai */
 void air_lan_cut(int ms) { g_lan_cut = ms_now() + ms; }
 static bool net_cut(void) { return g_lan_cut && ms_now() < g_lan_cut; }
+static Sock g_cut_s[16];
+static int g_cut_n;
+static void net_shut(Sock s) { if (net_cut() && g_cut_n < 16) g_cut_s[g_cut_n++] = s; else sock_close(s); } /* com o cabo fora, o outro não fica sabendo que fechei */
 
 static uint64_t us_now(void) {
 #ifdef _WIN32
@@ -210,7 +213,7 @@ static void net_say_walk(Air *a, NetPeer *p, int64_t t) {
 /* ---------- a conexão com cada um ---------- */
 static void net_down(struct AirNet *w, NetPeer *p, bool gone) { /* a rede falhou: a conversa espera */
   int64_t t = ms_now();
-  if (p->s != NO_SOCK) { sock_close(p->s); p->s = NO_SOCK; p->lim_ms = t + NET_LOST_MS; w->drops++; }
+  if (p->s != NO_SOCK) { net_shut(p->s); p->s = NO_SOCK; p->lim_ms = t + NET_LOST_MS; w->drops++; }
   if (gone && p->lim_ms > t + NET_GONE_MS) p->lim_ms = t + NET_GONE_MS; /* a rede está de pé e foi ele quem fechou: ou volta logo, ou saiu */
   p->rx_n = p->rx_ok = p->out_n = p->out_at = 0;
   p->late_n = p->late_h = 0;
@@ -803,6 +806,7 @@ static void net_step(Air *a, bool walk) {
   int64_t t = ms_now(), gap = t - w->poll_ms;
   if (gap > 1000) for (int i = 0; i < NET_PEERS; i++) { w->peer[i].lim_ms += gap; w->peer[i].rx_ms += gap; } /* fui eu que parei: esse tempo não conta contra ninguém */
   w->poll_ms = t;
+  while (g_cut_n && !net_cut()) sock_close(g_cut_s[--g_cut_n]);
   net_conns(a, t);
   net_seek(a, t);
   for (int i = 0; i < NET_PEERS; i++) {

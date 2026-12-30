@@ -68,6 +68,36 @@ typedef struct {
 enum { SIO_HIST = 16 };
 typedef struct { uint64_t t; uint16_t send; bool multi; } SioState;
 
+/* PROTÓTIPO: o cabo pela rede local (serial.c: lan_step). */
+enum { LAN_SIO_Q = 256, LAN_RING = 128, LAN_DMAX = 6 };
+typedef struct {
+  uint64_t next;           /* até este ciclo não há nada a fazer */
+  uint64_t pub;            /* anfitrião: quando informou o próprio tempo pela última vez */
+  uint32_t seq;            /* número da transferência */
+  bool need;               /* anfitrião: o outro jogo está no modo multijogador e participa da transferência em curso */
+  bool aligned;            /* filho: o meu tempo está preso ao do anfitrião */
+  bool had_off;            /* filho: off já foi medido */
+  uint64_t off, peer_t;    /* filho: o meu tempo menos o dele; até onde sei que ele não começou outra */
+  struct { uint64_t t0; uint32_t seq, len, src; uint16_t send; } q[LAN_SIO_Q]; /* filho: partidas recebidas */
+  int qn;
+  /* a folga (serial.c: lan_plan): os blocos de 9 palavras do protocolo dos jogos são entregues aos DOIS lados com o mesmo atraso de `d` blocos */
+  struct { uint32_t seq; uint16_t m, c; bool have; } ring[LAN_RING]; /* as últimas transferências: a palavra do pai e a do filho */
+  uint64_t last_end;       /* filho: quando terminou a última transferência */
+  uint32_t src;            /* de onde sai a transferência em curso (LAN_NOW...) */
+  uint64_t blk_t;          /* pai: quando começou a última transferência */
+  int blk_i, conf, d, want; /* palavra do bloco; blocos seguidos reconhecidos; folga em uso; folga desejada */
+  bool blk_zero, blk_good, armed; /* bloco vazio; o anterior serve de referência; o jogo está com o cabo aberto */
+  uint16_t blk_sum, blk_prev; /* soma do que foi entregue neste bloco e no anterior: é a palavra 0 do bloco seguinte */
+  double conf_us; int bad; uint64_t bad_t, t_wait;
+  uint32_t lost;           /* medida: interrupções do cabo perdidas */
+  uint32_t echo_bad, resets; /* medidas: palavra de conferência diferente nos dois lados; vezes em que a folga foi desfeita */
+  uint64_t late_max;       /* medida: o pior atraso (ciclos) com que o filho atendeu uma partida */
+  /* medidas (relógio real) */
+  uint64_t wait_us, wait_max, frame_wait, wait0, nx; /* esperando o outro: total, o pior quadro, o quadro em curso, desde quando; transferências */
+  uint64_t last, near_t;    /* a última transferência que valeu; onde o filho está, no tempo do pai (ele o informa a cada quadro) */
+  bool near_ok;
+} LanSio;
+
 /* Uma chamada longa da BIOS cujo custo ainda corre: o que falta dele e onde a CPU a espera. O sp entra porque os jogos chamam a BIOS por uma rotina comum:
  * a chamada de um tratador em modo System pode voltar ao mesmo pc, com o mesmo cpsr, que a chamada que ele interrompeu; a pilha é que é outra. */
 typedef struct { int left; uint32_t pc, cpsr, sp; } BiosCall;
@@ -87,6 +117,7 @@ typedef struct GBA {
   uint16_t sio_parent_send, sio_child_send, sio_last_send;
   SioState sio_hist[SIO_HIST], sio_peer[SIO_HIST];
   int sio_hn, sio_pn;
+  LanSio lan;                     /* PROTÓTIPO: o cabo pela rede local (serial.c) */
   int extra_cycles;               /* DMA e afins que roubam tempo da CPU */
   int bios_extra;                 /* a parte de extra_cycles que é o custo de uma chamada da BIOS (o laço de quadros a separa: ver bios_busy) */
   BiosCall bios_call[BIOS_NEST];  /* as chamadas longas em curso, a de dentro por último: um tratador que interrompe uma pode fazer outra (bus.c: gba_run_frame) */
@@ -189,6 +220,7 @@ void bios_init(GBA *g);
 uint8_t sio_read_cnt(GBA *g);  /* SIOCNT (byte baixo) como o jogo lê */
 void sio_written(GBA *g);       /* depois de uma escrita nos registradores 0x120-0x135 */
 void sio_nolink_done(GBA *g);   /* fim de uma transferência sem par */
+void sio_frame_end(GBA *g);     /* rede local: manda o que o quadro juntou */
 bool sio_link_step(GBA *g);     /* true: o par ainda não chegou ao tempo permitido, parar e tentar de novo */
 /* rtc.c */
 void rtc_reset(GBA *g);

@@ -530,6 +530,7 @@ void gba_run_frame(GBA *g) {
     g->extra_cycles = 0;
     gba_advance(g, c);
   }
+  if (g->link.lan) sio_frame_end(g);
 }
 
 void gba_set_keys(GBA *g, uint16_t pressed) {

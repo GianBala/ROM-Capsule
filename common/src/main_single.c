@@ -64,7 +64,18 @@ static bool restart_machine(Machine *g, const char *rom, const char *sav, ClockC
 
 static int headless(Machine *g, int frames, Press *p, int np, Shot *s, int ns, const char *rom, const char *sav, int restart_at) {
   Buttons keys = 0;
+  /* PROTÓTIPO, ensaio: POKE_RITMO=N roda sem janela a N vezes a velocidade real e conta os quadros que passaram da folga do som (67 ms) */
+  double ritmo = getenv("POKE_RITMO") ? atof(getenv("POKE_RITMO")) : 0, prazo = (double)link_us(), pior = 0;
+  int atrasos = 0;
   for (int f = 0; f < frames; f++) {
+    if (ritmo > 0) {
+      prazo += M_FRAME_SECONDS * 1e6 / ritmo;
+      double agora = (double)link_us(), falta = prazo - agora;
+      if (-falta > pior) pior = -falta;
+      if (falta < -67000) { atrasos++; prazo = agora; if (atrasos < 20) fprintf(stderr, "ritmo: quadro %d atrasou %.0f ms (host=%d par=%d espera=%.0f ms transf=%llu)\n", f, -falta / 1000, g->link.host, link_connected(&g->link), g->lan.frame_wait / 1000.0, (unsigned long long)g->lan.nx); }
+      if (falta > 2500) SDL_Delay((Uint32)((falta - 1500) / 1000));
+      while ((double)link_us() < prazo) SDL_Delay(0);
+    }
     if (f == restart_at) { /* --restart: o mesmo reinício do item "Reiniciar o jogo" do menu, para testar sem janela */
       ClockCfg pc = {false, 0}, want = g_clock_cli ? (ClockCfg){true, clock_offset_for(g_clock_cli_target, (int64_t)time(NULL))} : pc;
       if (!restart_machine(g, rom, sav, &pc, &want, false)) return 1;
@@ -92,6 +103,7 @@ static int headless(Machine *g, int frames, Press *p, int np, Shot *s, int ns, c
     g->apu.nbuf = 0;
     for (int i = 0; i < ns; i++) if (f == s[i].frame) write_ppm(g, s[i].path);
   }
+  if (ritmo > 0) fprintf(stderr, "ritmo: %.2fx, %d falhas de som, pior atraso %.1f ms\n", ritmo, atrasos, pior / 1000);
   m_report(g, frames);
   return 0;
 }
@@ -109,9 +121,33 @@ static void draw_game(View *v, SDL_Texture *tex, const Machine *g, const Setting
 /* Conexão com outro jogo da mesma geração (link.h). --link / --no-link valem mais que o arquivo de configurações. */
 static int g_link_cli = -1; /* -1 = segue o arquivo; 0 = --no-link; 1 = --link */
 static char g_link_sock[108];
+/* PROTÓTIPO: --lan, --lan-ip; compilado com LAN_PROTO, o jogo com janela já abre procurando na rede local */
+#ifdef LAN_PROTO
+static bool g_lan = true;
+#else
+static bool g_lan;
+#endif
+static const char *g_lan_ip;
+static bool g_lan_tc; /* --time-capsule: geração 1 com a 2 (só entre dois jogos abertos assim) */
+static char g_lan_info[80]; /* o que o título mostra durante o teste */
+
+/* uma vez por segundo: quadros por segundo e quanto do quadro se gastou esperando o outro computador */
+static void lan_meter(const Machine *g) {
+  static Uint32 t0; static uint64_t w0, n0; static int q; static int quiet;
+  Uint32 t = SDL_GetTicks();
+  q++;
+  if (t - t0 < 1000) return;
+  if (g->link.lan && link_connected(&g->link) && g->lan.frame_wait >= w0 && g->lan.nx >= n0) {
+    double fps = q * 1000.0 / (t - t0), w = (g->lan.frame_wait - w0) / 1000.0 / q, tr = (double)(g->lan.nx - n0) / q;
+    snprintf(g_lan_info, sizeof g_lan_info, TR(g->link.lang, " | %.0f fps | wait %.1f ms/frame | delay %d", " | %.0f q/s | espera %.1f ms/quadro | folga %d"), fps, w, g->lan.d);
+    if (tr > 0 && (fps < 58 || ++quiet % 5 == 0)) fprintf(stderr, "rede: %.1f q/s, espera %.2f ms por quadro, %.1f transferencias por quadro, folga %d, desfeita %u, conferencia %u\n", fps, w, tr, g->lan.d, g->lan.resets, g->lan.echo_bad);
+  } else g_lan_info[0] = 0;
+  w0 = g->lan.frame_wait; n0 = g->lan.nx; t0 = t; q = 0;
+}
 static void link_setup(Machine *g, bool wanted) {
-  link_init(&g->link, GAME_GEN, GAME_NAME, g_profile, GAME_LINK_WINDOW);
+  link_init(&g->link, g_lan_tc && !strncmp(GAME_GEN, "gb", 2) && GAME_GEN[2] != 'a' ? "gbtc" : GAME_GEN, GAME_NAME, g_profile, GAME_LINK_WINDOW);
   if (g_link_sock[0]) link_set_path(&g->link, g_link_sock);
+  if (g_lan) link_set_lan(&g->link, g_lan_ip);
   link_enable(&g->link, g_link_cli >= 0 ? g_link_cli == 1 : wanted);
 }
 
@@ -142,15 +178,16 @@ static bool link_wait_peer(Machine *g, Uint32 max_ms) {
 
 /* Título da janela com o estado da conexão e um aviso de 3 s no canto (conectou, desconectou, esperando o outro jogo). */
 static void link_overlay(SDL_Window *win, SDL_Renderer *ren, const Menu *menu, bool menu_ok, Link *lk, int w, int h, int lang) {
-  static char last_title[160], notice[96];
+  static char last_title[256], notice[96];
   static Uint32 until;
-  char st[80], title[160];
-  if (lk->enabled) snprintf(title, sizeof title, "%s - %s", window_title(), link_status(lk, st, sizeof st));
+  char st[80], title[256];
+  if (lk->enabled) snprintf(title, sizeof title, "%s - %s%s", window_title(), link_status(lk, st, sizeof st), lk->state == LINK_CONNECTED ? g_lan_info : "");
   else snprintf(title, sizeof title, "%s", window_title());
   if (strcmp(title, last_title)) { snprintf(last_title, sizeof last_title, "%s", title); SDL_SetWindowTitle(win, title); }
   if (lk->notice_new) { snprintf(notice, sizeof notice, "%s", lk->notice); lk->notice_new = false; until = SDL_GetTicks() + 3000; }
   if (!menu_ok) return;
-  if (lk->state == LINK_CONNECTED && lk->peer_paused) hud_draw(ren, menu, TR(lang, "Waiting for the other game (menu open)", "Aguardando o outro jogo (menu aberto)"), w, h);
+  if (lk->state == LINK_CONNECTED && lk->susp_ms) hud_draw(ren, menu, TR(lang, "Network problem: reconnecting...", "Falha na rede: reconectando..."), w, h);
+  else if (lk->state == LINK_CONNECTED && lk->peer_paused && (!lk->lan || lk->lan_held)) hud_draw(ren, menu, TR(lang, "Waiting for the other game (menu open)", "Aguardando o outro jogo (menu aberto)"), w, h);
   else if (SDL_GetTicks() < until) hud_draw(ren, menu, notice, w, h);
 }
 
@@ -322,6 +359,7 @@ static int window_loop(Machine *g, const char *rom, const char *sav, int scale, 
       if (SDL_GetTicks() - last_draw > 100) { last_draw = SDL_GetTicks(); draw_game(&view, tex, g, &cfg, ww, wh); link_overlay(win, ren, &menu, menu_ok, lk, ww, wh, cfg.lang); SDL_RenderPresent(ren); }
       continue;
     }
+    lan_meter(g);
     apply_volume(g->apu.buf, g->apu.nbuf, cfg.volume);
     if (m_save_dirty(g)) { if (++dirty_frames >= 60) { m_save(g); dirty_frames = 0; } } /* a Flash é escrita aos poucos: grava no disco quando assenta (cerca de 1 s) */
     else dirty_frames = 0;
@@ -386,6 +424,7 @@ static void usage(void) {
           "--extra (so com --headless): as imagens de --shot saem com o quadro extra do menu, como na janela.\n"
 #endif
           "--restart FRAME (so com --headless): reinicia o jogo nesse quadro, como o item \"Reiniciar o jogo\" do menu (para testar).\n"
+          "--lan: a conexao procura o outro jogo em outro computador da rede local (experimental, so Game Boy, Color e Advance); --lan-ip IP: procura direto naquele endereco; --time-capsule: geracao 1 com a 2 pela rede, nos dois jogos.\n"
           "--link / --no-link: liga ou desliga a conexao com outro jogo da mesma geracao (padrao: o do menu, desligado); --link-sock CAMINHO: outro ponto de encontro.\n"
           M_USAGE_KEYS);
 }
@@ -418,6 +457,9 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--rom-size") && i + 1 < argc) g_rom_range.size = strtoull(argv[++i], NULL, 10);
     else if (!strcmp(a, "--link")) g_link_cli = 1;
     else if (!strcmp(a, "--no-link")) g_link_cli = 0;
+    else if (!strcmp(a, "--lan")) { g_lan = true; g_link_cli = 1; }
+    else if (!strcmp(a, "--time-capsule")) { g_lan = true; g_link_cli = 1; g_lan_tc = true; }
+    else if (!strcmp(a, "--lan-ip") && i + 1 < argc) { g_lan = true; g_link_cli = 1; g_lan_ip = argv[++i]; }
     else if (!strcmp(a, "--speed") && i + 1 < argc) { if (!parse_speed_arg(argv[++i])) { fprintf(stderr, "--speed espera um numero de 0.05 a 1000 ou max\n"); return 2; } }
     else if (!strcmp(a, "--link-sock") && i + 1 < argc) snprintf(g_link_sock, sizeof g_link_sock, "%s", argv[++i]);
     else if (!strcmp(a, "--clock") && i + 1 < argc) {
@@ -454,6 +496,10 @@ int main(int argc, char **argv) {
     sav = sav_buf;
   }
   char sav_prof[1100];
+#ifdef LAN_PROTO
+  if (g_link_cli < 0 && !hl) g_link_cli = 1;
+  if (hl && g_link_cli != 1) g_lan = false;
+#endif
   static Machine g; /* grande: fora da pilha */
   for (;;) { /* com --perfil auto, um save aberto em outra janela manda para o perfil seguinte; o m_load que falha por trava ocupada já liberou tudo */
     profile_path(sav_prof, sizeof sav_prof, sav, profile);

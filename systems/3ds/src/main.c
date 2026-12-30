@@ -488,6 +488,7 @@ static int remote_loop(N3DS *n, const char *dir) {
       line[strcspn(line, "\r\n")] = 0;
       if (line[0] == 'q') quit = true;
       else if (!strcmp(line, "v")) real_report();
+      else if (sscanf(line, "corta %u", &lo) == 1) { fprintf(stderr, "[ritmo] sem rede por %u ms\n", lo); air_lan_cut((int)lo); }
       else if (!strcmp(line, "i")) { threads_report(n); svc_miss_report(n, stderr); dsp_report(n, stderr); }
       else if (sscanf(line, "a %399[^\n]", path) == 1) { /* som: "a ARQUIVO" começa a gravar, "a 0" fecha o arquivo */
         static char wav_name[400];

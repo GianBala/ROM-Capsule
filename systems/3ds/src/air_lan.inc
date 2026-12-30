@@ -101,6 +101,9 @@ struct AirNet {
 static bool g_lan;
 static char g_lan_ip[48];
 void air_use_lan(bool on, const char *ip) { g_lan = on; snprintf(g_lan_ip, sizeof g_lan_ip, "%s", ip ? ip : ""); }
+static int64_t g_lan_cut; /* ensaios: até esta hora, o cabo de rede deste computador está fora: nada entra nem sai */
+void air_lan_cut(int ms) { g_lan_cut = ms_now() + ms; }
+static bool net_cut(void) { return g_lan_cut && ms_now() < g_lan_cut; }
 
 static uint64_t us_now(void) {
 #ifdef _WIN32
@@ -138,6 +141,7 @@ static void net_tune(Sock s) {
 static void net_down(struct AirNet *w, NetPeer *p, bool gone);
 
 static void net_flush(struct AirNet *w, NetPeer *p) {
+  if (net_cut()) return;
   while (p->s != NO_SOCK && p->out_n) {
     int r = (int)send(p->s, (const char *)p->out + p->out_at, (int)p->out_n, SEND_FLAGS);
     if (r < 0) { if (!sock_later()) net_down(w, p, false); return; }
@@ -409,6 +413,7 @@ static bool net_take(Air *a, NetPeer *p, const NetHead *h, const uint8_t *d, int
 }
 
 static void net_read(Air *a, NetPeer *p, int64_t t) {
+  if (net_cut()) return;
   struct AirNet *w = a->net;
   bool end = false, gone = false;
   while (p->rx_n < NET_RX) {
@@ -451,6 +456,7 @@ static void net_read(Air *a, NetPeer *p, int64_t t) {
 }
 
 static void net_conns(Air *a, int64_t t) {
+  if (net_cut()) return;
   struct AirNet *w = a->net;
   for (;;) {
     struct sockaddr_in from;
@@ -529,6 +535,7 @@ static void net_call(Air *a) {
   if (w->ip) net_shout(w, w->ip, &h.who);
 }
 static void net_seek(Air *a, int64_t t) {
+  if (net_cut()) return;
   struct AirNet *w = a->net;
   int up = 0;
   for (int i = 0; i < NET_PEERS; i++) up += w->peer[i].used && w->peer[i].s != NO_SOCK;

@@ -4,6 +4,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#ifdef _WIN32
+#include <process.h>
+#define getpid _getpid
+#else
+#include <unistd.h>
+#endif
 
 #include "compat.h"
 #include "depot.h"
@@ -13,10 +19,12 @@ static bool g_net;
 static N3DS *g_all[16];
 
 static void net_start(void) {
+#ifndef ENSAIO_REDE /* net_lan_test e server_lan_test já nascem pela rede */
   const char *e = getenv("POKE_AIR_LAN");
   if (!e || !*e) return;
+#endif
   char port[16];
-  snprintf(port, sizeof port, "%d", 20000 + (int)((unsigned)time(NULL) * 2654435761u >> 8) % 3000 * 8);
+  snprintf(port, sizeof port, "%d", 20000 + (int)(((unsigned)time(NULL) ^ (unsigned)getpid() * 40503u) * 2654435761u >> 8) % 3000 * 8);
 #ifdef _WIN32
   _putenv_s("POKE_AIR_PORTS", port); _putenv_s("POKE_AIR_COAST", "0");
 #else
@@ -41,10 +49,10 @@ static void net_settle(void) {
     if (b.tv_sec - a.tv_sec > 8) { printf("os consoles nao se acharam (%d)\n", k); exit(3); }
   }
 }
-static void net_sync(void) { /* o que cada um disse chega a todos, sem o tempo dos consoles andar */
+static inline void net_sync(void) { /* o que cada um disse chega a todos, sem o tempo dos consoles andar */
   for (int r = 0; g_net && r < 3; r++) { net_nap(3200); for (int i = 0; i < 16; i++) if (g_all[i] && n3ds_air(g_all[i])) air_poll(n3ds_air(g_all[i]), g_all[i]->now); }
 }
-static bool net_own(N3DS *n) { /* a área comum vem para este; sem isto a resposta do servidor chega alguns passos depois */
+static inline bool net_own(N3DS *n) { /* a área comum vem para este; sem isto a resposta do servidor chega alguns passos depois */
   struct timespec a, b;
   clock_gettime(CLOCK_MONOTONIC, &a); b = a;
   for (; g_net && n3ds_air(n) && b.tv_sec - a.tv_sec < 4; clock_gettime(CLOCK_MONOTONIC, &b)) {
@@ -54,7 +62,7 @@ static bool net_own(N3DS *n) { /* a área comum vem para este; sem isto a respos
   if (g_net && n3ds_air(n)) for (int i = 0; i < 16; i++) if (g_all[i] && n3ds_air(g_all[i])) air_debug(n3ds_air(g_all[i]));
   return !g_net || !n3ds_air(n);
 }
-static void net_even(void) { /* os armários de todos ficam iguais, e nenhuma troca à espera */
+static inline void net_even(void) { /* os armários de todos ficam iguais, e nenhuma troca à espera */
   struct timespec a, b;
   clock_gettime(CLOCK_MONOTONIC, &a);
   for (int calm = 0; g_net && calm < 3;) {

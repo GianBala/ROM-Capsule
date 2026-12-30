@@ -1231,7 +1231,7 @@ static uint32_t addresses(Con *c, const uint64_t *id, uint32_t k, uint64_t *got,
 static void test_news(const char *gts) {
   new_tag();
   char path[400], url[4][200]; snprintf(path, sizeof path, "%.*s-videos.dat", (int)strlen(gts) - 4, gts); remove(path);
-  Con *c[2] = {con_new("b/1", true), con_new("b/2", true)}; KObj *s[2]; uint64_t got[4]; uint32_t size[4], st;
+  Con *c[2] = {con_new("b/1", true), con_new("b/2", true)}; KObj *s[2]; uint64_t got[4] = {0}; uint32_t size[4], st;
   static uint8_t d[4096], o[70000]; for (uint32_t i = 0; i < sizeof d; i++) d[i] = (uint8_t)rnd();
   meet(c, 2);
   for (int i = 0; i < 2; i++) { shelf_path(c[i], gts, i); CHECK(login(c[i], false), "entra"); s[i] = ses(c[i], "http:C"); }

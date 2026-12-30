@@ -14,6 +14,7 @@ typedef struct Air Air;
 Air *air_open(const char *gen, const char *tag, const char *name, int profile); /* gen: só as janelas do mesmo grupo se veem; tag: outro ponto de encontro (testes), ou NULL */
 void air_close(Air *a);
 void air_use_lan(bool on, const char *ip);        /* antes de air_open: os outros estão em outros computadores da rede local (air_lan.inc); ip: procura direto naquele endereço, ou NULL */
+void air_lan_cut(int ms);                         /* ensaios: tira o cabo de rede deste computador por esse tempo */
 void air_idle(Air *a);                            /* o jogo está parado (menu aberto): só mantém a conexão da rede viva */
 int air_seat(const Air *a);                       /* 0 a 3; -1 = as quatro vagas estão tomadas (tenta de novo sozinho) */
 void air_poll(Air *a, uint64_t now);              /* a cada tique: o tempo desta janela, a vaga e quem morreu */

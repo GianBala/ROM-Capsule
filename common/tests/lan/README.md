@@ -34,4 +34,6 @@ Uso: `python <pasta>/trg3.py nome:Ruby:Emerald`. O resultado fica em `r/nome/`.
 | `lote.py MODO TAG SIMULTÂNEOS J1:J2...` | vários pares pela rede de verdade; a porta sai da TAG |
 | `caos.sh`, `trava.sh`, `ifdown.sh` | Linux, como root: quedas e engasgos sorteados, um lado congelado, a interface de rede que cai |
 
+O `trg3.py` lê o mapa e o menu de troca na memória, em vez de contar quadros: com `caos.sh`, um roteiro de horário fixo aperta o botão errado e parece defeito da conexão. Aceita `nome:J1:J2:evo` (evolução) e `nome:J1:J2:2` (duas trocas seguidas).
+
 No Berry Blender, "VER" com sabores diferentes não é defeito: quando sai o Pokéblock preto, cada jogo sorteia os seus, e no cabo local é igual.

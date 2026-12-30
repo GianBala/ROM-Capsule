@@ -3,6 +3,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+int pkn_read_at(FILE *f, uint64_t off, void *out, size_t n) {
+#ifdef _WIN32
+  if (_fseeki64(f, (long long)off, SEEK_SET)) return -1;
+#else
+  if (fseeko(f, (off_t)off, SEEK_SET)) return -1;
+#endif
+  return fread(out, 1, n, f) == n ? 0 : -1;
+}
+
 #ifdef _WIN32
 #include <io.h>
 #include <windows.h>

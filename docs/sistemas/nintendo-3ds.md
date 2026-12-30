@@ -18,7 +18,7 @@ Este documento separa o que foi **verificado** (por teste ou por execução, com
 | --- | --- | --- |
 | Aparelho | 3DS "antigo": 2 núcleos ARM11 de 268,11 MHz, 128 MiB de FCRAM. Sem New 3DS | os 8 jogos rodam nele |
 | Sistema operacional | HLE: kernel e serviços escritos em C, sem Process9 nem firmware | como os outros motores (o DS e o GBA já usam BIOS simulada) |
-| ROM | só imagens **descriptografadas** (flag `NoCrypto` do NCCH); as criptografadas são recusadas com mensagem clara | o motor não usa nem guarda chaves; as 8 ROMs deste projeto já estão descriptografadas |
+| ROM | só imagens **descriptografadas**: com a flag `NoCrypto` do NCCH ou, sem ela, com o conteúdo legível (há ferramentas que descriptografam e não ligam a flag; `ncch_plain` confere o ExHeader, o ExeFS e o RomFS); as criptografadas são recusadas com mensagem clara | o motor não usa nem guarda chaves; as 8 ROMs deste projeto já estão descriptografadas |
 | Código de terceiros | nada do Citra é copiado: o comportamento vem da documentação pública e de medições; o Citra (nightly de 03/03/2024), o Azahar e o core libretro do Citra (`citra_libretro.dll`, de 07/06/2025, que dá para carregar num programa de teste e capturar os quadros de vídeo) são o oráculo dos testes diferenciais; nenhum deles vai para o repositório (a pasta `3ds/` é ignorada) | o Citra é GPL-2.0 e o projeto ainda não tem licença ([decisoes.md](../decisoes.md)) |
 | CPU | interpretador em C, portátil (mesmo estilo dos outros motores) | decisão do projeto; um JIT não foi necessário (veja "Desempenho da CPU") |
 | Telas | superior 400x240 (sem 3D estereoscópico) e inferior 320x240, com toque | o que os jogos usam |
@@ -122,7 +122,7 @@ sem compressão), começa por um `bl`, e 73 a 74% dos alvos de `bl` caem em iní
 descompressor errado são menos de 5%, e foi assim que se achou um erro de rodapé no primeiro rascunho); o RomFS tem de 653 a 747 arquivos e de
 1,8 a 3,7 GiB; a lista de serviços do ExHeader (28 a 33) sai correta. Com um contêiner sintético completo (NCSD, NCCH, ExHeader, ExeFS, RomFS):
 todos os campos, `lookup` de arquivos e pastas, nomes que só começam iguais, leitura além do fim, e carregar e **rodar** o programa do ExeFS. Recusas:
-imagem criptografada (mensagem clara), formato desconhecido, arquivo inexistente ou menor que o cabeçalho, `.code` comprimido corrompido e
+imagem descriptografada sem a flag `NoCrypto`, imagem com o ExHeader, o ExeFS ou o RomFS criptografado (mensagem clara), formato desconhecido, arquivo inexistente ou menor que o cabeçalho, `.code` comprimido corrompido e
 ROM dentro de outro arquivo (deslocamento e tamanho, o que o `.exe` do Windows usa).
 
 ### Desempenho da CPU

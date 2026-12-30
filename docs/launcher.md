@@ -10,7 +10,8 @@ O launcher é o programa com janela que transforma a sua ROM num executável ind
 1. Escolha o jogo na lista (agrupada por geração; um ponto colorido mostra o estado: cinza ainda sem build, verde pronto, âmbar
    desatualizado, vermelho com erro).
 2. **Passo 1, a ROM:** escolha o arquivo ou arraste-o para a janela. O launcher lê o cabeçalho e confere o jogo, o tamanho e o SHA-1: uma cópia
-   verificada é aceita, outra região ou revisão é aceita com aviso, e uma ROM de outro jogo, danificada ou compactada é recusada.
+   verificada é aceita, outra região ou revisão é aceita com aviso, e uma ROM de outro jogo, danificada ou compactada (`.zip`, `.7z`, `.rar`) é recusada.
+   Uma ROM "aparada" (sem o espaço vazio do fim do cartucho) é aceita em todos os sistemas; no Game Boy e no Color, a soma do cartucho prova que só falta esse espaço, e a montagem o devolve.
 3. **Passo 2, onde guardar:** o caminho padrão ou uma pasta sua (a pasta é conferida: permissão, espaço livre, caminho curto, aviso para
    pastas na nuvem). "Explorar arquivos" abre a pasta dos saves e das configurações. No caminho padrão o executável fica em outra pasta, e então aparece também "Abrir a pasta do executável"; na pasta escolhida é tudo uma pasta só, e o primeiro botão já a abre.
 4. **Passo 3, atalhos:** área de trabalho e menu, se quiser.

@@ -261,6 +261,7 @@ static void rom_3ds(const char *path, const char *code, PknGroup g, int embutida
   while ((r.n - z) % 512) poe(&r, NULL, 1);
   p32(r.d + NCCH + 0x1A0, (uint32_t)((r.n - NCCH) / 512));
   size_t ex = r.n; poe(&r, NULL, 0x200); memcpy(r.d + ex, ".code", 5); p32(r.d + ex + 12, (uint32_t)c.n); poe(&r, c.d, c.n);
+  p32(r.d + NCCH + 0x1A4, (uint32_t)((r.n - ex + 511) / 512)); memcpy(r.d + NCCH + 0x118, "\0\x5E\x05\0\0\0\4", 8); memcpy(r.d + NCCH + 0x400, r.d + NCCH + 0x118, 8); /* o ID do programa, repetido no ExHeader */
   p32(r.d + NCCH + 0x1B0, (uint32_t)((r.n - NCCH) / 512));
   size_t fs = r.n; poe(&r, NULL, 0x1000); memcpy(r.d + fs, "IVFC", 4); p32(r.d + fs + 8, 0x20); p32(r.d + fs + 0x4C, 12);
   size_t l3 = r.n; poe(&r, NULL, 0x28); uint32_t o = 0x28;
@@ -387,6 +388,16 @@ static void test_roms(void) {
   CHECK(pkn_group_of_game("pokemon-rede") == PKN_G_NONE);
   CHECK(pkn_route(PKN_G_RB, PKN_G_C) && pkn_route(PKN_G_GS, PKN_G_Y) && pkn_route(PKN_G_RB, PKN_G_Y) && pkn_route(PKN_G_GS, PKN_G_C) && pkn_route(PKN_G_C, PKN_G_E) && !pkn_route(PKN_G_RB, PKN_G_E) && !pkn_route(PKN_G_C, PKN_G_DP) && pkn_route(PKN_G_Y, PKN_G_SM) && pkn_route(PKN_G_C, PKN_G_USUM) && !pkn_route(PKN_G_RB, PKN_G_XY) && !pkn_route(PKN_G_GS, PKN_G_ORAS) && !pkn_route(PKN_G_SM, PKN_G_RB) && !pkn_route(PKN_G_E, PKN_G_C));
   CHECK(!pkn_rom_open(P("nao-existe"), e, sizeof e) && strstr(e, "nao-existe"));
+  /* 3DS sem a marca de "sem criptografia": abre se o conteúdo está legível (solta e dentro do executável), e não abre se está cifrado */
+  for (int i = 2; i < 4; i++) {
+    B b = le(P(J[i].rom)); size_t z = i & 1 ? 777 : 0; PknRom *r;
+    CHECK(b.n > z + 0x4400 && b.d[z + 0x418F] == 4);
+    b.d[z + 0x418F] = 0; grava(P("sem-marca"), &b);
+    CHECK((r = pkn_rom_open(P("sem-marca"), e, sizeof e)) != NULL && pkn_rom_group(r) == J[i].g); pkn_rom_close(r);
+    b.d[z + 0x4401] ^= 0x5A; grava(P("sem-marca"), &b);
+    CHECK((r = pkn_rom_open(P("sem-marca"), e, sizeof e)) == NULL); pkn_rom_close(r);
+    pkn_remove(P("sem-marca")); free(b.d);
+  }
   CHECK(pkn_route(PKN_G_BW, PKN_G_XY) && pkn_route(PKN_G_B2W2, PKN_G_USUM) && !pkn_route(PKN_G_XY, PKN_G_BW) && pkn_route(PKN_G_XY, PKN_G_SM)->item_back && !pkn_route(PKN_G_SM, PKN_G_XY) && !pkn_route(PKN_G_BW, PKN_G_BW)->item_back);
   CHECK(pkn_route(PKN_G_E, PKN_G_DP) && pkn_route(PKN_G_PT, PKN_G_B2W2) && !pkn_route(PKN_G_E, PKN_G_BW) && pkn_route(PKN_G_DP, PKN_G_HGSS) && !pkn_route(PKN_G_DP, PKN_G_E) && !pkn_route(PKN_G_DP, PKN_G_XY));
 }

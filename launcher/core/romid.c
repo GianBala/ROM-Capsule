@@ -160,6 +160,40 @@ int pkn_rom_header(const uint8_t *h, size_t n, uint64_t size, PknRomId *o) {
   return 0;
 }
 
+int pkn_ncch_plain(FILE *f, uint64_t off, const uint8_t *c) {
+  uint8_t b[0xA0];
+  /* o ExHeader repete o ID do programa do NCCH (que nunca é cifrado), o ExeFS lista o ".code" e o RomFS começa por "IVFC": cifrados, seriam bytes sem sentido */
+  if (pkn_read_at(f, off + 0x400, b, 8) || memcmp(b, c + 0x118, 8) != 0) return 0;
+  if (!rd32(c + 0x1A4) || pkn_read_at(f, off + (uint64_t)rd32(c + 0x1A0) * 0x200, b, sizeof b)) return 0;
+  int code = 0;
+  for (int i = 0; i < 10; i++) if (!memcmp(b + 16 * i, ".code\0\0\0", 8)) code = 1;
+  if (!code) return 0;
+  return !rd32(c + 0x1B4) || (!pkn_read_at(f, off + (uint64_t)rd32(c + 0x1B0) * 0x200, b, 4) && !memcmp(b, "IVFC", 4));
+}
+
+uint64_t pkn_gb_trimmed(FILE *f, uint64_t size, uint8_t *fill) {
+  uint8_t h[0x150], *buf;
+  if (size < 0x4000 || pkn_read_at(f, 0, h, sizeof h) || memcmp(h + 0x104, GB_LOGO, sizeof GB_LOGO) != 0 || h[0x148] > 8) return 0;
+  const uint64_t full = (uint64_t)(32u << 10) << h[0x148];
+  if (size >= full || !(buf = malloc(1u << 20))) return 0;
+  uint32_t sum = 0u - h[0x14E] - h[0x14F]; /* a soma não inclui os dois bytes dela */
+  uint64_t pos = 0;
+  while (pos < size) {
+    size_t n = size - pos < (1u << 20) ? (size_t)(size - pos) : 1u << 20;
+    if (pkn_read_at(f, pos, buf, n)) break;
+    for (size_t i = 0; i < n; i++) sum += buf[i];
+    pos += n;
+  }
+  free(buf);
+  if (pos < size) return 0;
+  const uint64_t miss = full - size;
+  const uint16_t want = (uint16_t)(h[0x14E] << 8 | h[0x14F]);
+  if ((uint16_t)sum == want) *fill = 0x00;
+  else if ((uint16_t)(sum + (uint32_t)miss * 0xFF) == want) *fill = 0xFF;
+  else return 0;
+  return miss;
+}
+
 int pkn_rom_match(const PknGame *games, int ngames, PknFamily fam, const uint8_t *raw, int raw_len) {
   for (int i = 0; i < ngames; i++) {
     const PknGame *g = &games[i];
@@ -193,6 +227,15 @@ int pkn_identify_rom(const PknGame *games, int ngames, int selected, const char 
   if (!hdr) { fclose(f); o->verdict = PKN_ROM_UNREADABLE; snprintf(o->detail, sizeof o->detail, PKN_T("Sem memória.", "Out of memory.")); return PKN_OK; }
   size_t got = fread(hdr, 1, HDR_N, f);
   int ok = pkn_rom_header(hdr, got, size, o);
+  if (!ok && o->verdict == PKN_ROM_ENCRYPTED) { /* sem a marca de descriptografada: o conteúdo decide (o resto do cabeçalho já foi conferido) */
+    const uint32_t p0 = rd32(hdr + 0x120) * 0x200;
+    if (pkn_ncch_plain(f, p0, hdr + p0)) { ok = 1; o->verdict = PKN_ROM_UNKNOWN; o->detail[0] = 0; }
+  }
+  uint8_t fill = 0;
+  uint64_t miss = 0;
+  if (!ok && o->verdict == PKN_ROM_DAMAGED && o->family == PKN_FAM_GB && size < o->expected_size && (miss = pkn_gb_trimmed(f, size, &fill)) > 0) { /* só falta o espaço vazio do fim: a montagem o devolve */
+    ok = 1; o->verdict = PKN_ROM_UNKNOWN; o->expected_size = 0; o->detail[0] = 0;
+  }
   if (ok) {
     int idx = pkn_rom_match(games, ngames, o->family, o->raw, o->raw_len);
     if (idx < 0) {
@@ -209,6 +252,7 @@ int pkn_identify_rom(const PknGame *games, int ngames, int selected, const char 
       pkn_sha1_init(&h);
       pkn_sha1_update(&h, hdr, got);
       uint64_t done = got;
+      fseek(f, (long)got, SEEK_SET); /* a conferência do conteúdo pode ter andado no arquivo */
       uint8_t *buf = malloc(1u << 20);
       size_t n;
       int canceled = 0;
@@ -216,6 +260,10 @@ int pkn_identify_rom(const PknGame *games, int ngames, int selected, const char 
         pkn_sha1_update(&h, buf, n);
         done += n;
         if (progress && progress(user, done, size)) { canceled = 1; break; }
+      }
+      if (buf && miss && !canceled) { /* o SHA-1 é o da ROM inteira, como ela vai para o executável */
+        memset(buf, fill, 1u << 20);
+        for (uint64_t m = miss; m;) { n = m < (1u << 20) ? (size_t)m : 1u << 20; pkn_sha1_update(&h, buf, n); m -= n; }
       }
       free(buf);
       if (canceled) { free(hdr); fclose(f); return PKN_CANCELED; }

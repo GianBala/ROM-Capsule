@@ -1380,6 +1380,7 @@ static uint8_t *build_image(void) {
   put32(e + 0x30, 0x00102000); put32(e + 0x34, 1); put32(e + 0x38, 0x100);
   put32(e + 0x3C, 0x1000);
   put64(e + 0x1C0, 0x20000);
+  put64(e + 0x200, 0x0004000000ABCDEFull); /* o ID do programa, igual ao do NCCH */
   e[0x20E] = 0; e[0x20F] = 0x30;
   e[0x370] = 0x32; e[0x371] = 0x02; e[0x373] = 0xFC; /* descritor do kernel: versão mínima 2.50 */
   memcpy(e + 0x250, "srv:", 4); memcpy(e + 0x258, "APT:U", 5); memcpy(e + 0x260, "gsp::Gpu", 8);
@@ -1455,11 +1456,22 @@ static void test_container(void) {
   n3ds_free(n);
 
   /* recusas */
-  img[NCCH_AT + 0x188 + 7] = 0; /* criptografada */
+  /* sem a flag NoCrypto vale o conteúdo: legível, abre (há ferramentas que descriptografam e não ligam a flag); com o ExHeader, o ExeFS ou o RomFS cifrado, é recusada */
+  img[NCCH_AT + 0x188 + 7] = 0;
   write_file(path, img, IMG_SIZE);
   n3ds_init(n);
-  CHECK(!ncch_parse(n, path, 0, 0, err, sizeof err) && strstr(err, "criptografada"), "imagem criptografada é recusada com mensagem clara: %s", err);
+  CHECK(ncch_parse(n, path, 0, 0, err, sizeof err) && romfs_lookup(n, "/hello.txt", &e) && e.size == 5, "imagem descriptografada sem a flag NoCrypto abre: %s", err);
   n3ds_free(n);
+  static const struct { uint32_t at, n; const char *what; } CIF[] = {{0x200, 0x400, "ExHeader"}, {0xA00, 0x200, "ExeFS"}, {0x4000, 0x200, "RomFS"}};
+  for (int k = 0; k < 3; k++) {
+    for (uint32_t i = 0; i < CIF[k].n; i++) img[NCCH_AT + CIF[k].at + i] ^= (uint8_t)(0x5A + 7 * i);
+    write_file(path, img, IMG_SIZE);
+    n3ds_init(n);
+    err[0] = 0;
+    CHECK(!ncch_parse(n, path, 0, 0, err, sizeof err) && strstr(err, "criptografada"), "imagem com o %s criptografado é recusada com mensagem clara: %s", CIF[k].what, err);
+    n3ds_free(n);
+    for (uint32_t i = 0; i < CIF[k].n; i++) img[NCCH_AT + CIF[k].at + i] ^= (uint8_t)(0x5A + 7 * i);
+  }
   img[NCCH_AT + 0x188 + 7] = 4;
   memcpy(img + 0x100, "XXXX", 4);
   memcpy(img + NCCH_AT + 0x100, "YYYY", 4);

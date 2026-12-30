@@ -25,16 +25,17 @@ static bool sock_later(void) { return errno == EAGAIN || errno == EWOULDBLOCK ||
 #define SEND_FLAGS MSG_NOSIGNAL
 #endif
 
-enum { NET_PORT = 47813, NET_VERSION = 1, NET_PEERS = 8, NET_KNOWN = 24, NET_CONNS = 12, NET_PORTS = 8 };
+enum { NET_PORT = 47813, NET_VERSION = 2, NET_PEERS = 8, NET_KNOWN = 24, NET_CONNS = 12, NET_PORTS = 8 };
 enum { NET_QUIET_MS = 2500, NET_LOST_MS = 60000, NET_GONE_MS = 10000, NET_HELLO_MS = 3000, NET_LOOK_MS = 1000, NET_COAST_MS = 250 };
 enum { NET_RX = 256 << 10, NET_OUT = 512 << 10, NET_KEEP = 384 << 10, NET_ROOM = 64 << 10, NET_CALM = 12 << 10, NET_FRAME = 150 << 10, NET_CELL = 64, NET_CELLS = AIR_COMMON / NET_CELL, NET_LATE = 512 };
-enum { N_HELLO = 1, N_SEAT, N_BOARD, N_WALK, N_KNOWN, N_BYE, N_ASK, N_NOT, N_MSG = 16, N_AREA }; /* a partir de N_MSG: numeradas, guardadas até a confirmação */
+enum { N_HELLO = 1, N_SEAT, N_BOARD, N_WALK, N_KNOWN, N_BYE, N_ASK, N_NOT, N_CONV, N_MSG = 16, N_AREA }; /* a partir de N_MSG: numeradas, guardadas até a confirmação */
 
 static const char NET_MAGIC[8] = {'R', 'C', 'A', 'P', 'A', 'I', 'R', '1'};
 typedef struct { char magic[8]; uint64_t id; uint32_t tag; uint16_t port, version; char gen[24]; uint8_t pad[16]; } NetCall; /* o anúncio */
 _Static_assert(sizeof(NetCall) == 64, "o anúncio tem 64 bytes");
 typedef struct { uint32_t len, type, seq; } NetHead;
-typedef struct { NetCall who; uint32_t have, got; } NetHello; /* have: ainda guardo a conversa com você; got: quantas numeradas suas recebi */
+typedef struct { NetCall who; } NetHello;
+typedef struct { uint32_t mine, his, got; } NetConv; /* o começo de cada conexão: o número da minha conversa, o da sua que eu acompanho (0 = nenhuma) e quantas numeradas dela recebi */
 typedef struct { int32_t seat, profile; uint32_t session, met, paused, owner; int64_t claim; char name[32]; uint32_t area, pad; } NetSeat; /* owner: tem a área comum; area: a versão dela */
 typedef struct { uint64_t walk; uint32_t got, pad; } NetWalk;
 typedef struct { uint64_t id; uint32_t ip; uint16_t port, pad; } NetKnown;
@@ -51,6 +52,8 @@ typedef struct {
   int hold;                    /* conversa nova: só aparece depois de um passo, para o jogo notar que a anterior acabou */
   int64_t rx_ms, lim_ms, seat_ms, walk_ms, up_ms;
   uint64_t walk;
+  uint32_t mine, his;          /* o número da conversa de cada lado: se um recomeçou do zero, o outro também recomeça */
+  bool fit;                    /* nesta conexão os dois já falam da mesma conversa: só então as numeradas valem */
   uint32_t got, sent, kept;    /* numeradas: recebidas; mandadas; a última que ele confirmou */
   bool denied;                 /* disse que não tem a área que eu procuro */
   uint32_t gave;               /* a numerada em que lhe entreguei a área */
@@ -191,6 +194,7 @@ static void net_say_seat(Air *a, NetPeer *p) {
   net_say(w, p, N_SEAT, &s, sizeof s, NULL, 0);
 }
 static void net_say_board(Air *a, NetPeer *p, uint32_t b) { net_say(a->net, p, N_BOARD, &b, 4, a->net->mine[b], a->net->mine_n[b]); }
+static void net_say_conv(Air *a, NetPeer *p) { NetConv c = {p->mine, p->his, p->got}; net_say(a->net, p, N_CONV, &c, sizeof c, NULL, 0); }
 static void net_say_walk(Air *a, NetPeer *p, int64_t t) {
   NetWalk m = {a->now - a->shift, p->got, 0};
   p->walk_ms = t;
@@ -223,19 +227,47 @@ static NetPeer *net_new(struct AirNet *w, uint64_t id) {
     p->s = NO_SOCK;
     p->rx = malloc(NET_RX); p->out = malloc(NET_OUT); p->keep = malloc(NET_KEEP);
     if (!p->rx || !p->out || !p->keep) { net_forget(w, p); return NULL; }
-    p->used = true; p->id = id; p->seat.seat = -1; p->hold = 2;
+    p->used = true; p->id = id; p->seat.seat = -1; p->hold = 2; p->mine = net_rnd(w);
     return p;
   }
   return NULL;
 }
 
-static void net_hello(const Air *a, NetHello *h, const NetPeer *p) {
+/* a conversa recomeça do zero na mesma conexão; para o jogo, ele saiu e voltou */
+static void net_renew(Air *a, NetPeer *p, uint32_t his) {
+  struct AirNet *w = a->net;
+  for (int k = 0; k < AIR_SEATS; k++) if (w->at[k] == (int)(p - w->peer)) w->at[k] = -1;
+  memset(&p->seat, 0, sizeof p->seat);
+  memset(p->board_n, 0, sizeof p->board_n);
+  p->seat.seat = -1; p->hold = 2; p->walk = 0;
+  p->mine = net_rnd(w); p->his = his;
+  p->got = p->sent = p->kept = p->gave = p->fence = p->owe = p->keep_n = 0;
+  p->denied = false;
+  net_say_conv(a, p);
+  net_say_seat(a, p);
+  for (uint32_t b = 0; b < AIR_BOARDS; b++) net_say_board(a, p, b);
+}
+static void net_conv(Air *a, NetPeer *p, const NetConv *c) {
+  bool knows = c->his == p->mine;
+  if (c->his && !knows) { /* ele fala de uma conversa que já esqueci: ao ouvir a minha, recomeça e avisa */
+    p->fit = false;
+    if (p->his && p->his != c->mine) net_renew(a, p, 0);
+    return;
+  }
+  if (p->his != c->mine) {
+    if (p->his && !knows) net_renew(a, p, c->mine);
+    else { p->his = c->mine; p->got = 0; }
+  }
+  p->fit = true;
+  if (knows) net_ack(p, c->got);
+}
+
+static void net_hello(const Air *a, NetHello *h) {
   const struct AirNet *w = a->net;
   memset(h, 0, sizeof *h);
   memcpy(h->who.magic, NET_MAGIC, 8);
   h->who.id = w->id; h->who.tag = w->tag; h->who.port = w->port; h->who.version = NET_VERSION;
   memcpy(h->who.gen, w->gen, sizeof h->who.gen);
-  if (p) { h->have = 1; h->got = p->got; }
 }
 static bool net_mine(const struct AirNet *w, const NetCall *c) { /* do mesmo grupo de jogos, e não eu mesmo */
   return !memcmp(c->magic, NET_MAGIC, 8) && c->version == NET_VERSION && c->id && c->id != w->id && c->tag == w->tag && c->port && !memcmp(c->gen, w->gen, sizeof c->gen);
@@ -269,11 +301,11 @@ static void net_dial(struct AirNet *w, uint64_t id, uint32_t ip, uint16_t port, 
 }
 static void net_conn_end(NetConn *c, bool shut) { if (shut) sock_close(c->s); c->used = false; }
 
-static bool net_greet(Air *a, NetConn *c) { /* a primeira mensagem de cada conexão */
+static bool net_greet(Air *a, NetConn *c) { /* a primeira mensagem de cada conexão: só diz quem é, porque até ela valer a conversa pode mudar */
   NetHello h;
   NetHead k = {sizeof h, N_HELLO, 0};
   uint8_t b[sizeof k + sizeof h];
-  net_hello(a, &h, c->id ? net_find(a->net, c->id) : NULL);
+  net_hello(a, &h);
   memcpy(b, &k, sizeof k); memcpy(b + sizeof k, &h, sizeof h);
   return send(c->s, (const char *)b, sizeof b, SEND_FLAGS) == (int)sizeof b;
 }
@@ -290,14 +322,15 @@ static void net_join(Air *a, NetConn *slot, const NetHello *h, int64_t t) {
     sock_close(p->s); p->s = NO_SOCK;
     p->rx_n = p->rx_ok = p->out_n = p->out_at = 0; p->late_n = p->late_h = 0;
   }
-  if (p && !h->have) { net_forget(w, p); p = NULL; } /* ele já não guarda a conversa: recomeça do zero */
   bool had = p != NULL;
   if (!p && !(p = net_new(w, h->who.id))) { net_conn_end(c, true); return; }
   p->s = c->s; p->dialed = c->dialed; p->ip = c->ip; p->port = h->who.port;
   p->rx_ms = p->up_ms = t;
   net_conn_end(c, false);
   net_know(w, p->id, p->ip, p->port, t);
-  if (had) { net_ack(p, h->got); w->backs++; }
+  if (had) w->backs++;
+  p->fit = false;
+  net_say_conv(a, p);
   net_say_seat(a, p);
   for (uint32_t b = 0; b < AIR_BOARDS; b++) net_say_board(a, p, b);
   if (p->keep_n) { net_put(p, p->keep, p->keep_n); net_flush(w, p); } /* o que ele não chegou a receber */
@@ -312,6 +345,7 @@ static bool net_msg(Air *a, NetPeer *p, const NetHead *h, const uint8_t *d); /* 
 static bool net_take(Air *a, NetPeer *p, const NetHead *h, const uint8_t *d, int64_t t) {
   struct AirNet *w = a->net;
   if (h->type >= N_MSG) {
+    if (!p->fit) return true; /* da conversa que ele está para recomeçar */
     if ((int32_t)(h->seq - p->got) <= 0) return true; /* já tinha chegado antes da queda */
     if (h->seq != p->got + 1) { net_down(w, p, false); return false; }
     if (!net_msg(a, p, h, d)) return false;
@@ -345,8 +379,15 @@ static bool net_take(Air *a, NetPeer *p, const NetHead *h, const uint8_t *d, int
     if (h->len != sizeof m) break;
     memcpy(&m, d, sizeof m);
     p->walk = m.walk;
-    net_ack(p, m.got);
+    if (p->fit) net_ack(p, m.got);
     for (int k = 0; k < AIR_SEATS; k++) if (w->at[k] == (int)(p - w->peer)) { atomic_store_explicit(&a->shm->seat[k].walk, m.walk, memory_order_release); a->beat_ms[k] = t; }
+    break;
+  }
+  case N_CONV: {
+    NetConv c;
+    if (h->len != sizeof c) break;
+    memcpy(&c, d, sizeof c);
+    net_conv(a, p, &c);
     break;
   }
   case N_KNOWN:
@@ -397,6 +438,7 @@ static void net_read(Air *a, NetPeer *p, int64_t t) {
     if (h.len > NET_FRAME || h.type <= N_HELLO) { net_down(w, p, false); return; }
     if (p->rx_ok - at < sizeof h + h.len) break;
     if (!net_take(a, p, &h, p->rx + at + sizeof h, t)) { if (!p->used || p->s == NO_SOCK) return; break; }
+    if (p->s == NO_SOCK) return; /* a resposta não coube, e a conexão caiu */
     at += (uint32_t)sizeof h + h.len;
   }
   memmove(p->rx, p->rx + at, p->rx_n - at);
@@ -445,7 +487,6 @@ static void net_conns(Air *a, int64_t t) {
     memcpy(&k, c->b, sizeof k); memcpy(&h, c->b + sizeof k, sizeof h);
     if (k.type != N_HELLO || k.len != sizeof h || !net_mine(w, &h.who)) { net_conn_end(c, true); continue; }
     if (!c->dialed) { c->id = h.who.id; if (!net_greet(a, c)) { net_conn_end(c, true); continue; } }
-    else if (!c->id && net_find(w, h.who.id)) { net_conn_end(c, true); continue; } /* discou sem saber de quem era e disse que não o conhecia, mas conhece: a próxima já vai certa */
     c->id = h.who.id;
     net_join(a, c, &h, t);
   }
@@ -467,7 +508,7 @@ static void net_card(struct AirNet *w, uint32_t ip, uint32_t mask, const NetCall
 static void net_call(Air *a) {
   struct AirNet *w = a->net;
   NetHello h;
-  net_hello(a, &h, NULL);
+  net_hello(a, &h);
 #ifdef _WIN32
   INTERFACE_INFO ii[32];
   DWORD got = 0;
@@ -871,6 +912,6 @@ void air_debug(Air *a) {
   fprintf(stderr, "[air] lugar %d, sessao %08X, area %u%s%s%s%s, quedas %u, voltas %u\n", a->seat, a->session, w->area, w->owner ? " dono" : "", w->fresh ? " nova" : "", w->want ? " quer" : "", w->wait ? " pedida" : "", w->drops, w->backs);
   for (int i = 0; i < NET_PEERS; i++) {
     const NetPeer *p = &w->peer[i];
-    if (p->used) fprintf(stderr, "[air]   aparelho %08X no lugar %d%s: %s, recebidas %u, mandadas %u, confirmadas %u, cerca %u, guardado %u, na fila %u\n", (unsigned)p->id, p->seat.seat, p->seat.owner ? " (dono)" : "", p->s == NO_SOCK ? "caido" : "ligado", p->got, p->sent, p->kept, p->fence, p->keep_n, p->out_n);
+    if (p->used) fprintf(stderr, "[air]   aparelho %08X no lugar %d%s: %s, recebidas %u, mandadas %u, confirmadas %u, cerca %u, guardado %u, na fila %u, notícia há %lld ms, adiantado %lld ms (eu em %lld, ele em %lld), parado %d\n", (unsigned)p->id, p->seat.seat, p->seat.owner ? " (dono)" : "", p->s == NO_SOCK ? "caido" : "ligado", p->got, p->sent, p->kept, p->fence, p->keep_n, p->out_n, (long long)(ms_now() - p->rx_ms), (long long)(air_lead(a, p->seat.seat) / AIR_HZ_MS), (long long)((a->now - a->shift) / AIR_HZ_MS), (long long)(p->walk / AIR_HZ_MS), p->seat.paused);
   }
 }

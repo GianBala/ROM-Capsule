@@ -386,7 +386,7 @@ static void remote_frame(N3DS *n, uint32_t keys, int cx, int cy, bool td, int tx
   int16_t fora[4096];
   n3ds_set_input(n, keys, (int16_t)cx, (int16_t)cy, td, tx, ty);
   link_hold(n, 20000);
-  for (int ms = 0; ms < 20000 && n3ds_net_near(n, false); ms++) { SDL_Delay(1); uds_tick(n); }
+  for (int ms = 0; ms < 20000 && n3ds_net_near(n, false); ms++) { SDL_Delay(1); uds_tick(n); if (ms % 2000 == 1999) { fprintf(stderr, "[remoto] espera um vizinho ha %d passos\n", ms); air_debug(n3ds_air(n)); fflush(stderr); } }
   if (!run_frame(n, NULL)) exit(1);
   wav_pull(n);
   while (n3ds_take_audio(n, fora, 2048) > 0) {}

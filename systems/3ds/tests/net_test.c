@@ -832,16 +832,33 @@ static void test_frd(void) {
   }
   c[0].cmd[1] = 2; c[0].cmd[2] = 24 << 14 | 1 << 10 | 2; c[0].cmd[3] = MEM + 0x3000; c[0].cmd[65] = OUT; memset(out, 0x5A, 24);
   CHECK(!ircall(&c[0], s[0], 0x1C0042)[1] && !memcmp(out, c[1].n->ident.console_id, 8) && !rd(out + 8) && !rd(out + 12) && out[16] == 0x5A, "o amigo por perto é reconhecido, o estranho não");
+  { /* o cartão de apresentação: o que uma janela pede, a outra lê e guarda; o jogo só segue quando o evento avisa */
+    Con x = con_new("cartao/1", true); KObj *sx, *e = kobj_new(c[0].n, KT_EVENT); uint32_t h = kobj_handle(c[0].n, e), before = (uint32_t)frd_count(c[0].n);
+    if (service_connect(x.n, "frd:u", &sx)) { printf("sem frd:u\n"); exit(2); }
+    memset(x.mem + (OUT - MEM), 0x5A, 0x1C4); x.cmd[65] = OUT;
+    CHECK(!ircall(&x, sx, 0x330000)[1] && x.cmd[2] == (0x1C0 << 14 | 2) && x.cmd[3] == OUT && x.mem[OUT - MEM + 0x1C0] == 0x5A, "o meu cartão, só do tamanho certo");
+    memcpy(key, x.mem + (OUT - MEM), 0x1C0);
+    c[0].cmd[1] = 1; c[0].cmd[2] = 0; c[0].cmd[3] = 0x1C0 << 14 | 3 << 10 | 2; c[0].cmd[4] = MEM + 0x3000; c[0].cmd[65] = OUT; frd_key(want, &x); memset(out, 0x5A, 0x1C4);
+    CHECK(!ircall(&c[0], s[0], 0x350082)[1] && !memcmp(out + 8, want, 16) && out[128] == 'P' && out[0x1C0] == 0x5A, "o cartão aberto diz de quem é");
+#define ADD (c[0].cmd[1] = 0, c[0].cmd[2] = 0, c[0].cmd[3] = h, c[0].cmd[4] = 0x1C0 << 14 | 3 << 10 | 2, c[0].cmd[5] = MEM + 0x3000, c[0].cmd[6] = 4 << 10 | 2, c[0].cmd[7] = 0, ircall(&c[0], s[0], 0x340046)[1])
+    CHECK(!frd_is_friend(c[0].n, x.n->ident.principal) && !e->signaled, "antes do cartão, um estranho");
+    CHECK(!ADD && e->signaled && frd_is_friend(c[0].n, x.n->ident.principal) && (uint32_t)frd_count(c[0].n) == before + 1, "o cartão vira amizade e o evento avisa");
+    e->signaled = false; CHECK(!ADD && e->signaled && (uint32_t)frd_count(c[0].n) == before + 1, "o mesmo cartão de novo não repete o amigo, mas avisa");
+    e->signaled = false; memset(key, 0xEE, 0x1C0); CHECK(!ADD && e->signaled && (uint32_t)frd_count(c[0].n) == before + 1, "cartão ilegível: ninguém novo, e o jogo não fica preso");
+#undef ADD
+    if (--sx->refs == 0) free(sx);
+    e->refs--; con_free(&x);
+  }
   /* guardada com o save: continua lá com as outras fechadas e o jogo reaberto */
   for (int i = 1; i < 3; i++) { if (--s[i]->refs == 0) free(s[i]); con_free(&c[i]); }
   frd_free(c[0].n); run(&c[0], 2000);
-  CHECK(frd_count(c[0].n) == 2, "a lista volta do save: %d", frd_count(c[0].n));
+  CHECK(frd_count(c[0].n) == 3, "a lista volta do save: %d", frd_count(c[0].n));
   int at; uint32_t err, w; uint8_t junk[200]; memset(junk, 0xEE, sizeof junk);
   frd_free(c[0].n); at = fsstore_open_file(c[0].n, "frd:", "list", 0, &err); fsstore_write(c[0].n, at, 64, junk, 200, &w); run(&c[0], 2000);
   CHECK(frd_count(c[0].n) == 1, "lista estragada: fica o que presta (%d)", frd_count(c[0].n));
   for (int it = 0; it < 60000; it++) {
     for (int j = 1; j < 68; j++) c[0].cmd[j] = rnd() % 3 == 0 ? MEM + rnd() % (MEMN + 64) : rnd() % 3 == 0 ? rnd() << 16 | rnd() : rnd() % 110;
-    ircall(&c[0], s[0], (rnd() % 0x34) << 16);
+    ircall(&c[0], s[0], (rnd() % 0x37) << 16);
   }
   CHECK(1, "comandos ao acaso");
   if (--s[0]->refs == 0) free(s[0]);

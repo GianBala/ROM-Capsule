@@ -8,6 +8,7 @@
 
 #include "svcutil.h"
 #include "cecd.h"
+#include "depot.h"
 #include "frd.h"
 #include "boss.h"
 #include "http.h"
@@ -66,6 +67,7 @@ struct Uds {
   /* a resposta que ainda vai ser dada: a thread dorme até lá */
   struct { int kind; Thread *t; uint64_t at; uint32_t cmd[IPC_WORDS]; uint8_t join; } wait[4];
   uint32_t lost;
+  uint32_t my_sess;             /* o lugar que esta janela ocupava no último passo */
 };
 enum { W_NONE = 0, W_SCAN, W_CONNECT };
 
@@ -289,7 +291,7 @@ static void pump(N3DS *n) {
     case M_LEAVE: if (len == 4 && u->status == ST_HOST && get32(buf) == u->net) drop_seat(n, from); break;
     case M_EJECT: if (len == 4 && (u->status == ST_CLIENT || u->status == ST_SPECTATOR) && from == u->host_seat && get32(buf) == u->net) net_end(n, WHY_LOST); break;
     case M_DATA: if (len >= sizeof(MsgData)) { MsgData m; memcpy(&m, buf, sizeof m); on_data(n, &m, buf + sizeof m, len - (uint32_t)sizeof m); } break;
-    default: if (type >= SOC_MSG_FIRST) soc_message(n, from, type, buf, len); else if (type >= CEC_MSG_FIRST) cecd_message(n, from, type, buf, len); else if (type >= IR_MSG_FIRST) ir_message(n, from, type, buf, len); break;
+    default: if (type >= DEP_MSG_FIRST) depot_message(n, from, type, buf, len); else if (type >= SOC_MSG_FIRST) soc_message(n, from, type, buf, len); else if (type >= CEC_MSG_FIRST) cecd_message(n, from, type, buf, len); else if (type >= IR_MSG_FIRST) ir_message(n, from, type, buf, len); break;
     }
   }
 }
@@ -298,6 +300,20 @@ static void check_peers(N3DS *n) { /* janelas que fecharam sem se despedir */
   Uds *u = n->uds;
   if (u->status == ST_HOST) { for (int s = 0; s < AIR_SEATS; s++) if (u->sess[s] && air_session(u->air, s) != u->sess[s]) drop_seat(n, s); }
   else if ((u->status == ST_CLIENT || u->status == ST_SPECTATOR) && air_session(u->air, u->host_seat) != u->sess[u->host_seat]) net_end(n, WHY_LOST);
+}
+
+/* O lugar pode chegar depois de ligar (a quinta janela, a rede local que ainda procura os outros) e até mudar (dois grupos que se encontram): o que valia no anterior acabou. */
+static void new_seat(N3DS *n) {
+  Uds *u = n->uds;
+  uint32_t s = air_my_session(u->air);
+  if (s == u->my_sess) return;
+  bool had = u->my_sess != 0;
+  u->my_sess = s;
+  if (had) {
+    if (u->status == ST_HOST) { for (int k = 0; k < AIR_SEATS; k++) if (u->sess[k]) drop_seat(n, k); }
+    else if (u->status == ST_CLIENT || u->status == ST_SPECTATOR) net_end(n, WHY_LOST);
+  }
+  if (s && u->status == ST_HOST) { u->host_seat = air_seat(u->air); u->seat[0] = (int8_t)u->host_seat; publish(n); }
 }
 
 static void leave(N3DS *n) {
@@ -346,7 +362,7 @@ static bool defer(N3DS *n, int kind, const uint32_t *cmd, uint32_t ms) {
 void uds_tick(N3DS *n) {
   Uds *u = n->uds;
   if (!u) return;
-  if (u->air) { air_poll(u->air, n->now); pump(n); check_peers(n); ir_tick(n); cecd_tick(n); frd_tick(n); }
+  if (u->air) { air_poll(u->air, n->now); new_seat(n); pump(n); check_peers(n); ir_tick(n); cecd_tick(n); frd_tick(n); depot_tick(n); }
   soc_tick(n); /* depois de pump: quem espera um datagrama acorda no mesmo passo em que ele chega */
   for (int i = 0; i < 4; i++) if (u->wait[i].kind && n->now >= u->wait[i].at) finish(n, i, u->wait[i].kind == W_CONNECT ? ERR_TIMEOUT : RES_OK);
 }
@@ -717,6 +733,7 @@ void uds_free(N3DS *n) {
   soc_free(n);
   http_free(n);
   boss_free(n);
+  depot_free(n);
   leave(n);
   air_close(u->air);
   for (int i = 0; i < BINDS; i++) { kobj_keep(&u->bind[i].ev, NULL); bind_flush(&u->bind[i]); }
@@ -750,4 +767,5 @@ bool n3ds_net_near(N3DS *n, bool restart) {
   for (int s = 0; s < AIR_SEATS; s++) if (air_present(u->air, s) && !air_paused(u->air, s) && air_lead(u->air, s) > (int64_t)30 * FRAME_CYCLES) return true;
   return false;
 }
+void n3ds_net_idle(N3DS *n) { if (n->uds) air_idle(n->uds->air); }
 void n3ds_net_paused(N3DS *n, bool paused) { if (n->uds) air_set_paused(n->uds->air, paused); }

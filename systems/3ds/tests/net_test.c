@@ -8,6 +8,7 @@
 #include "cecd.h"
 #include "frd.h"
 #include "ir.h"
+#include "lan_ensaio.h"
 #include "svcutil.h"
 #include "uds.h"
 
@@ -101,20 +102,23 @@ static Con con_new(const char *who, bool link) {
   c.t->used = true; c.t->state = TS_READY; c.t->tls_va = VA_TLS; c.t->cpu.sys = c.n;
   if (service_connect(c.n, "nwm::UDS", &c.ses)) { printf("sem o serviço\n"); exit(2); }
   if (link && !n3ds_net_open(c.n, "t6", g_tag, who, 1)) { printf("sem o meio\n"); exit(2); }
+  net_add(c.n);
   return c;
 }
 static void con_free(Con *c) {
+  net_del(c->n);
   c->t->used = false;
   if (--c->ses->refs == 0) free(c->ses);
   n3ds_free(c->n); free(c->n); free(c->mem);
   memset(c, 0, sizeof *c);
 }
-static void run(Con *c, unsigned ms) { c->n->now += (uint64_t)ms * (ARM11_HZ / 1000); uds_tick(c->n); }
+static void run(Con *c, unsigned ms) { c->n->now += (uint64_t)ms * (ARM11_HZ / 1000); net_tick(c->n); }
 static int g_nap_bad;
 static uint32_t *call(Con *c, uint32_t head) {
   bool was = c->t->state == TS_SLEEP;
   c->cmd[0] = head;
   c->n->running = c->t;
+  if (g_net) net_nap(120);
   service_request(&c->t->cpu, c->ses, c->cmd);
   c->n->running = NULL;
   if (head >> 16 == 0x14 && !was) { /* sem dados a consulta custa tempo: as outras threads andam */
@@ -239,7 +243,7 @@ static void test_uds(void) {
   CHECK(bev0 && bev1, "liga o canal");
   join(&c[1], net, 1, "senha");
   CHECK(ASLEEP(c[1]), "entrar espera a resposta");
-  uds_tick(c[0].n); uds_tick(c[1].n);
+  net_tick(c[0].n); net_tick(c[1].n);
   CHECK(!ASLEEP(c[1]) && answer(&c[1])[1] == 0, "entrou");
   s = status(&c[1]);
   CHECK(s.status == 9 && s.why == 1 && s.id == 2 && s.total == 2 && s.mask == 3 && signaled(&c[1], ev[1]), "sou o nó 2: %u %u", s.status, s.id);
@@ -253,7 +257,7 @@ static void test_uds(void) {
   uint16_t src = 0;
   CHECK(pull(&c[1], 2, 0x5DC, &src) == 0, "nada ainda");
   CHECK(send_(&c[0], 2, 0xF3, "ola", 3) == 0 && send_(&c[0], 0xFFFF, 0xF3, "para todos", 10) == 0, "envia");
-  uds_tick(c[1].n);
+  net_tick(c[1].n);
   CHECK(signaled(&c[1], bev1), "o evento do canal avisa");
   CHECK(pull(&c[1], 2, 0x5DC, &src) == 3 && src == 1 && !memcmp(c[1].mem + 0x8000, "ola", 3), "primeiro pacote");
   CHECK(pull(&c[1], 2, 4, &src) == -1, "o buffer pequeno demais não consome o pacote");
@@ -267,11 +271,11 @@ static void test_uds(void) {
   CHECK(send_(&c[1], 1, 0x44, "x", 1) == 0 && pull(&c[0], 2, 0x5DC, &src) == 0, "outro canal não chega aqui");
   /* terceira janela, rede cheia, dados novos do anfitrião */
   CHECK(bind(&c[2], 2, 0xF3, 1) != 0, "o canal só do anfitrião");
-  join(&c[2], net, 1, "senha"); for (int k = 0; k < 3; k++) uds_tick(c[k].n); uds_tick(c[2].n);
+  join(&c[2], net, 1, "senha"); for (int k = 0; k < 3; k++) net_tick(c[k].n); net_tick(c[2].n);
   CHECK(status(&c[2]).id == 3 && status(&c[1]).mask == 7 && status(&c[0]).total == 3, "três na rede");
   CHECK(send_(&c[1], 3, 0xF3, "do dois", 7) == 0 && pull(&c[2], 2, 0x5DC, &src) == 0, "o canal ligado só ao nó 1 não recebe do 2");
   CHECK(send_(&c[0], 3, 0xF3, "do um", 5) == 0 && pull(&c[2], 2, 0x5DC, &src) == 5 && src == 1, "e recebe do 1");
-  join(&c[3], net, 1, "senha"); uds_tick(c[0].n); uds_tick(c[3].n);
+  join(&c[3], net, 1, "senha"); net_tick(c[0].n); net_tick(c[3].n);
   CHECK(answer(&c[3])[1] != 0 && status(&c[3]).status == 3, "rede cheia");
   memcpy(c[0].mem, "novo", 4); c[0].cmd[1] = 4; c[0].cmd[2] = 4 << 14 | 0x1002; c[0].cmd[3] = MEM;
   CHECK(call(&c[0], 0x100042)[1] == 0, "muda os dados do anúncio");
@@ -280,57 +284,62 @@ static void test_uds(void) {
   /* fechar a rede a novos: o assistente e o cliente */
   c[0].cmd[1] = 1; c[0].cmd[2] = 0; CHECK(call(&c[0], 0x70080)[1] == 0, "abre a quem só assiste");
   CHECK(bind(&c[3], 2, 0xF3, 0xFFFF) != 0, "liga o canal de quem assiste");
-  join(&c[3], net, 2, "senha"); uds_tick(c[0].n); uds_tick(c[3].n);
+  join(&c[3], net, 2, "senha"); net_tick(c[0].n); net_tick(c[3].n);
   CHECK(status(&c[3]).status == 10 && status(&c[0]).total == 3, "quem assiste não é nó");
-  for (int k = 0; k < 4; k++) uds_tick(c[k].n);
+  for (int k = 0; k < 4; k++) net_tick(c[k].n);
   CHECK(send_(&c[1], 0xFFFF, 0xF3, "a todos", 7) == 0 && pull(&c[3], 2, 0x5DC, &src) == 7 && src == 2 && send_(&c[3], 1, 0xF3, "x", 1) != 0, "quem assiste recebe e não envia");
-  call(&c[0], 0x60000); uds_tick(c[3].n);
+  call(&c[0], 0x60000); net_tick(c[3].n);
   CHECK(status(&c[3]).status == 3 && status(&c[3]).why == 4, "tirado da rede");
   /* andar juntas */
-  for (int k = 0; k < 3; k++) uds_tick(c[k].n);
+  for (int k = 0; k < 3; k++) net_tick(c[k].n);
   CHECK(!n3ds_net_wait(c[0].n, true), "ninguém adiantado");
-  c[0].n->now += 6ull * FRAME_CYCLES; uds_tick(c[0].n);
+  c[0].n->now += 6ull * FRAME_CYCLES; net_tick(c[0].n);
   CHECK(n3ds_net_wait(c[0].n, true) && !n3ds_net_wait(c[1].n, true), "a adiantada espera, a atrasada não");
   n3ds_net_paused(c[1].n, true); n3ds_net_paused(c[2].n, true);
+  net_sync();
   CHECK(!n3ds_net_wait(c[0].n, false) && n3ds_net_wait(c[0].n, true), "a que está no menu conta só para quem pede");
-  c[1].n->now += 6ull * FRAME_CYCLES; c[2].n->now += 6ull * FRAME_CYCLES; uds_tick(c[1].n); uds_tick(c[2].n);
+  c[1].n->now += 6ull * FRAME_CYCLES; c[2].n->now += 6ull * FRAME_CYCLES; net_tick(c[1].n); net_tick(c[2].n);
+  net_sync();
   CHECK(!n3ds_net_wait(c[0].n, true), "alcançada, anda de novo");
   n3ds_net_paused(c[1].n, false); n3ds_net_paused(c[2].n, false);
   /* o mesmo entre vizinhos de fora da rede, no modo sem janela: folga maior, contada de quando se pede */
   CHECK(!n3ds_net_near(c[3].n, true), "a contagem começa agora");
-  c[3].n->now += 20ull * FRAME_CYCLES; uds_tick(c[3].n);
+  c[3].n->now += 20ull * FRAME_CYCLES; net_tick(c[3].n);
   CHECK(!n3ds_net_near(c[3].n, false), "vinte quadros ainda cabem na folga");
-  c[3].n->now += 20ull * FRAME_CYCLES; uds_tick(c[3].n);
+  c[3].n->now += 20ull * FRAME_CYCLES; net_tick(c[3].n);
   CHECK(n3ds_net_near(c[3].n, false) && !n3ds_net_near(c[0].n, true), "quarenta não; a atrasada não espera ninguém");
   for (int k = 0; k < 3; k++) n3ds_net_paused(c[k].n, true);
+  net_sync();
   CHECK(!n3ds_net_near(c[3].n, false), "parada não segura quem anda");
   for (int k = 0; k < 3; k++) n3ds_net_paused(c[k].n, false);
   CHECK(!n3ds_net_near(c[3].n, true), "e a contagem recomeça");
+  net_sync();
   bool circle = false;
   for (int r = 0; r < 2000; r++) { /* andem como andarem, uma das quatro sempre pode seguir: esperar em círculo travaria todas */
     bool free_ = false;
     for (int k = 0; k < 4; k++) {
       if (rand() % 40 == 0) n3ds_net_near(c[k].n, true);
-      if (!n3ds_net_wait(c[k].n, true) && !n3ds_net_near(c[k].n, false)) { free_ = true; c[k].n->now += (uint64_t)(rand() % 9) * FRAME_CYCLES; uds_tick(c[k].n); }
+      if (!n3ds_net_wait(c[k].n, true) && !n3ds_net_near(c[k].n, false)) { free_ = true; c[k].n->now += (uint64_t)(rand() % 9) * FRAME_CYCLES; net_tick(c[k].n); }
     }
+    if (!free_ && g_net) { net_sync(); for (int k = 0; k < 4; k++) free_ |= !n3ds_net_wait(c[k].n, true) && !n3ds_net_near(c[k].n, false); }
     circle |= !free_;
   }
   CHECK(!circle, "nunca as quatro esperam ao mesmo tempo");
   /* um sai, outro é tirado, o anfitrião fecha */
   call(&c[1], 0xA0000);
   CHECK(status(&c[1]).status == 3 && pull(&c[1], 2, 0x5DC, &src) == -1, "saiu, e os canais fecharam");
-  uds_tick(c[0].n); s = status(&c[0]); uds_tick(c[2].n);
+  net_tick(c[0].n); s = status(&c[0]); net_tick(c[2].n);
   CHECK(s.total == 2 && s.mask == 5 && (s.changed & 2) && status(&c[2]).mask == 5, "os outros veem a saída: %X", s.mask);
   scan(&c[1], COMM, 0xFF); run(&c[1], 400);
   CHECK(parse(&c[1], 12, net, nodes), "ainda no ar");
-  join(&c[1], net, 1, "senha"); uds_tick(c[0].n); uds_tick(c[1].n);
+  join(&c[1], net, 1, "senha"); net_tick(c[0].n); net_tick(c[1].n);
   CHECK(status(&c[1]).id == 2, "volta para a vaga");
   c[0].cmd[1] = 3; CHECK(call(&c[0], 0x50040)[1] == 0, "tira o nó 3");
-  uds_tick(c[2].n);
+  net_tick(c[2].n);
   CHECK(status(&c[2]).status == 3 && status(&c[0]).mask == 3, "tirado");
   CHECK(call(&c[0], 0xA0000)[1] != 0, "o anfitrião não se desconecta: fecha a rede");
   CHECK(call(&c[0], 0x80000)[1] == 0 && call(&c[0], 0x80000)[1] != 0, "fecha uma vez só");
-  uds_tick(c[1].n);
+  net_tick(c[1].n);
   CHECK(status(&c[1]).status == 3 && status(&c[1]).why == 4, "a rede acabou para quem estava nela");
   scan(&c[1], COMM, 0xFF); run(&c[1], 400); CHECK(entries(&c[1]) == 0, "saiu do ar");
   join(&c[1], net, 1, "senha"); run(&c[1], 400);
@@ -340,26 +349,26 @@ static void test_uds(void) {
     CHECK(host(&c[0], 2, 2, "", "s") == 0, "hospeda de novo");
     scan(&c[1], COMM, 0xFF); run(&c[1], 400);
     CHECK(parse(&c[1], 12, net, nodes), "no ar");
-    join(&c[1], net, 1, "s"); uds_tick(c[0].n); uds_tick(c[1].n);
+    join(&c[1], net, 1, "s"); net_tick(c[0].n); net_tick(c[1].n);
     CHECK(status(&c[1]).status == 9, "conectados");
     int fica = !quem;
     con_free(&c[quem]);
-    uds_tick(c[fica].n); uds_tick(c[fica].n);
+    net_tick(c[fica].n); net_tick(c[fica].n);
     s = status(&c[fica]);
     CHECK(fica ? s.status == 3 && s.why == 4 : s.status == 6 && s.total == 1, "a que ficou percebe (%d): %u %u", quem, s.status, s.total);
     c[quem] = con_new(quem ? "C1" : "C0", true);
     CHECK(uds_start(&c[quem]), "volta");
     if (!fica) call(&c[0], 0x80000);
-    for (int r = 0; r < 2; r++) for (int k = 0; k < 4; k++) uds_tick(c[k].n);
+    for (int r = 0; r < 2; r++) for (int k = 0; k < 4; k++) net_tick(c[k].n);
   }
   /* desligar a conexão no meio */
   CHECK(host(&c[0], 2, 2, "", "s") == 0, "hospeda");
   scan(&c[1], COMM, 0xFF); run(&c[1], 400); parse(&c[1], 12, net, nodes);
-  join(&c[1], net, 1, "s"); uds_tick(c[0].n); uds_tick(c[1].n);
-  n3ds_net_close(c[1].n); uds_tick(c[0].n);
+  join(&c[1], net, 1, "s"); net_tick(c[0].n); net_tick(c[1].n);
+  n3ds_net_close(c[1].n); net_tick(c[0].n);
   CHECK(status(&c[1]).status == 3 && status(&c[0]).total == 1 && !n3ds_air(c[1].n), "desligar tira da rede");
   scan(&c[1], COMM, 0xFF); run(&c[1], 400); CHECK(entries(&c[1]) == 0, "desligada, não acha ninguém");
-  CHECK(n3ds_net_open(c[1].n, "t6", g_tag, "C1", 1), "liga de novo"); uds_tick(c[1].n);
+  CHECK(n3ds_net_open(c[1].n, "t6", g_tag, "C1", 1), "liga de novo"); net_settle(); net_tick(c[1].n);
   scan(&c[1], COMM, 0xFF); run(&c[1], 400); CHECK(entries(&c[1]) == 1, "e volta a achar");
   call(&c[1], 0x30000);
   CHECK(call(&c[1], 0xB0000)[1] != 0, "encerrado");
@@ -375,14 +384,14 @@ static void test_uds_edges(void) { /* os limites da rede, e o pacote de uma rede
   for (int r = 0; r < 3; r++) for (int i = 0; i < 2; i++) run(&c[i], 5);
   CHECK(host(&c[0], 0, 1, "x", "senha") && host(&c[0], 17, 1, "x", "senha"), "rede de nenhum ou de 17 lugares não existe");
   CHECK(!host(&c[0], 2, 1, "x", "senha"), "a de dois, sim");
-  uds_tick(c[1].n); scan(&c[1], COMM, 0xFF); run(&c[1], 400);
+  net_tick(c[1].n); scan(&c[1], COMM, 0xFF); run(&c[1], 400);
   CHECK(parse(&c[1], 12, net, nodes), "o anúncio");
-  join(&c[1], net, 1, "senha"); uds_tick(c[0].n); uds_tick(c[1].n);
+  join(&c[1], net, 1, "senha"); net_tick(c[0].n); net_tick(c[1].n);
   CHECK(status(&c[1]).status == 9 && status(&c[0]).total == 2, "entrou");
   call(&c[0], 0x80000);
   CHECK(!host(&c[0], 2, 1, "x", "senha") && bind(&c[0], 7, 5, 0xFFFF), "o anfitrião abre outra rede");
   struct { uint32_t net; uint16_t src, dst; uint8_t channel, pad[3]; char d[8]; } old = {0xABCD, 2, 1, 5, {0}, "velho"}; /* já estava a caminho */
-  CHECK(air_send(n3ds_air(c[1].n), 0, 7, &old, sizeof old), "manda"); uds_tick(c[0].n);
+  CHECK(air_send(n3ds_air(c[1].n), 0, 7, &old, sizeof old), "manda"); net_tick(c[0].n);
   CHECK(pull(&c[0], 7, 0x5DC, NULL) == 0, "o pacote da rede anterior não entra na nova");
   for (int i = 0; i < 2; i++) con_free(&c[i]);
 }
@@ -401,7 +410,7 @@ static void test_fuzz(void) {
     if (ASLEEP(*k)) { run(k, 50); continue; }
     uint32_t q = rnd() % 12;
     if (q == 0) { hosts += host(k, 1 + (int)(rnd() % 17), 2, "abc", "s") == 0; continue; }
-    if (q == 1) { uint8_t b[AIR_BOARD_MAX]; Air *a = n3ds_air(k->n); int s = (int)(rnd() % 4); if (air_read(a, s, AIR_BEACON, b)) { join(k, b + 4, 1 + (int)(rnd() % 2), "s"); for (int i = 0; i < 3; i++) uds_tick(c[i].n); uds_tick(k->n); joins++; } continue; }
+    if (q == 1) { uint8_t b[AIR_BOARD_MAX]; Air *a = n3ds_air(k->n); int s = (int)(rnd() % 4); if (air_read(a, s, AIR_BEACON, b)) { join(k, b + 4, 1 + (int)(rnd() % 2), "s"); for (int i = 0; i < 3; i++) net_tick(c[i].n); net_tick(k->n); joins++; } continue; }
     if (q == 2) { uint8_t z[AIR_MSG_MAX]; for (size_t i = 0; i < sizeof z; i++) z[i] = (uint8_t)rnd(); air_send(n3ds_air(k->n), (int)(rnd() % 4), rnd() % 9, z, rnd() % (AIR_MSG_MAX + 1)); continue; } /* lixo no meio */
     for (int i = 1; i < 66; i++) k->cmd[i] = rnd() % 3 == 0 ? MEM + (rnd() % (MEMN + 0x100)) : rnd() % 3 == 0 ? rnd() << 16 | rnd() : rnd() % 40;
     call(k, IDS[rnd() % (sizeof IDS / sizeof IDS[0])] << 16 | (rnd() & 0xFFF));
@@ -749,7 +758,7 @@ static void test_cec(void) {
   for (int it = 0; it < 30000; it++) {
     Con *k = &c[rnd() % 3];
     int i = (int)(k - c);
-    if (!(rnd() % 6)) { k->n->now += (rnd() % 400) * (uint64_t)ARM11_HZ; uds_tick(k->n); continue; }
+    if (!(rnd() % 6)) { k->n->now += (rnd() % 400) * (uint64_t)ARM11_HZ; net_tick(k->n); continue; }
     if (!(rnd() % 6)) { uint32_t z[64]; for (int j = 0; j < 64; j++) z[j] = rnd() % 2 ? BOX : rnd() % 9000; z[2] = rnd(); uint32_t t = 96 + rnd() % 3; air_send(n3ds_air(k->n), (int)(rnd() % 4), t, z, t == 96 ? 16 : rnd() % 257); continue; }
     for (int j = 1; j < 66; j++) k->cmd[j] = rnd() % 3 == 0 ? MEM + rnd() % (MEMN + 64) : rnd() % 3 == 0 ? rnd() << 16 | rnd() : rnd() % 700;
     uint32_t q = IDS[rnd() % (sizeof IDS / sizeof IDS[0])], ty = TYPES[rnd() % (sizeof TYPES / sizeof TYPES[0])];
@@ -897,7 +906,8 @@ static void test_sd(void) {
 
 static void test_nap(void) { CHECK(!g_nap_bad, "a consulta sem dados solta o processador, e só ela: %d", g_nap_bad); }
 int main(void) {
-  test_air();
+  net_start();
+  if (!g_net) test_air();
   test_uds();
   test_uds_edges();
   test_fuzz();

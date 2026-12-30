@@ -35,6 +35,8 @@ void nexp2p_free(N3DS *n);
 void nexgame_free(N3DS *n);
 void nexgame_leave(N3DS *n);                                  /* o jogo saiu do servidor */
 void nexgame_tick(N3DS *n);
+#define NEX_WAIT 0xFFFFFFFFu                                  /* nexgame_call: ainda não dá para responder; chame outra vez com o mesmo pedido (só a troca do GTS com outro computador) */
+bool nexgame_ready(N3DS *n);                                 /* o servidor pode atender agora? pela rede local, a área comum pode estar com outro aparelho */
 void nexgame_station(N3DS *n, const char *url);              /* o endereço em que os outros jogos acham este */
 void nexgame_message(N3DS *n, int from, const uint8_t *d, uint32_t len);
 

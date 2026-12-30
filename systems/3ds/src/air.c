@@ -12,6 +12,8 @@
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #else
 #include <errno.h>
@@ -22,6 +24,7 @@
 #include <unistd.h>
 #endif
 
+#define AIR_HZ_MS 268112 /* ciclos do ARM11 por milésimo */
 enum { RING = 1 << 16, DEAD_MS = 1500, RETRY_MS = 1000 };
 #define AIR_LAYOUT 5 /* muda quando a memória compartilhada muda de formato: versões diferentes não se veem */
 
@@ -47,6 +50,7 @@ struct Air {
   uint32_t beat[AIR_SEATS]; int64_t beat_ms[AIR_SEATS]; /* o último sinal de vida de cada um e quando ele mudou */
   bool live[AIR_SEATS];
   bool paused;
+  struct AirNet *net; /* pela rede local (air_lan.inc); NULL = entre janelas deste computador */
   uint64_t now, shift; /* o tempo desta janela, e o que se tira dele para dar o avanço (air_align) */
 #ifdef _WIN32
   HANDLE map, lock, gate; /* gate: a trava da área comum, tomada por instantes */
@@ -159,6 +163,30 @@ static uint32_t new_session(const Air *a) {
   return (uint32_t)x ? (uint32_t)x : 1;
 }
 
+static void board_put(Board *d, const void *data, uint32_t n) {
+  uint32_t s = atomic_load_explicit(&d->seq, memory_order_relaxed);
+  atomic_store_explicit(&d->seq, s + 1, memory_order_relaxed);
+  atomic_thread_fence(memory_order_release);
+  if (n) memcpy(d->data, data, n);
+  atomic_store_explicit(&d->len, n, memory_order_relaxed);
+  atomic_store_explicit(&d->seq, s + 2, memory_order_release);
+}
+static uint32_t rec_size(uint32_t n) { return (uint32_t)sizeof(MsgHead) + ((n + 7) & ~7u); }
+static void ring_put(Ring *r, uint32_t at, const void *d, uint32_t n) {
+  uint32_t p = at % RING, k = RING - p < n ? RING - p : n;
+  memcpy(r->buf + p, d, k);
+  memcpy(r->buf, (const uint8_t *)d + k, n - k);
+}
+static bool ring_push(Ring *r, const MsgHead *m, const void *data) {
+  uint32_t h = atomic_load_explicit(&r->head, memory_order_relaxed);
+  if (RING - (h - atomic_load_explicit(&r->tail, memory_order_acquire)) < rec_size(m->len)) return false;
+  ring_put(r, h, m, sizeof *m);
+  if (m->len) ring_put(r, h + (uint32_t)sizeof *m, data, m->len);
+  atomic_store_explicit(&r->head, h + rec_size(m->len), memory_order_release);
+  return true;
+}
+#include "air_lan.inc"
+
 static void take_seat(Air *a) {
   a->retry_ms = ms_now() + RETRY_MS;
   for (int k = 0; k < AIR_SEATS; k++) {
@@ -193,6 +221,7 @@ Air *air_open(const char *gen, const char *tag, const char *name, int profile) {
 #endif
   a->profile = profile;
   snprintf(a->name, sizeof a->name, "%s", name ? name : "");
+  if (g_lan) { if (net_open(a, gen, tag)) return a; net_close(a); free(a); return NULL; }
   char id[80];
   uint32_t h = 2166136261u; /* a marca pode ser um caminho: vai só o resumo dela */
   for (const char *p = tag ? tag : ""; *p; p++) h = (h ^ (uint8_t)*p) * 16777619u;
@@ -205,6 +234,7 @@ Air *air_open(const char *gen, const char *tag, const char *name, int profile) {
 
 void air_close(Air *a) {
   if (!a) return;
+  if (a->net) { net_close(a); free(a); return; }
   if (a->seat >= 0) { atomic_store(&a->shm->seat[a->seat].session, 0); lock_drop(a); }
   gate_close(a);
   shm_close_(a);
@@ -217,6 +247,7 @@ void air_poll(Air *a, uint64_t now) {
   if (!a) return;
   int64_t t = ms_now();
   a->now = now;
+  if (a->net) { if (a->seat >= 0) atomic_store(&a->shm->seat[a->seat].walk, now - a->shift); net_step(a, true); return; }
   if (a->seat < 0) { if (t >= a->retry_ms) take_seat(a); if (a->seat < 0) return; }
   Seat *me = &a->shm->seat[a->seat];
   atomic_store_explicit(&me->walk, now - a->shift, memory_order_release);
@@ -234,10 +265,14 @@ void air_poll(Air *a, uint64_t now) {
   }
 }
 
+void air_idle(Air *a) { if (a && a->net) net_step(a, false); }
+
 void air_set_paused(Air *a, bool paused) {
   if (!a) return;
+  bool change = a->paused != paused;
   a->paused = paused;
   if (a->seat >= 0) atomic_store(&a->shm->seat[a->seat].paused, paused);
+  if (a->net && change) for (int i = 0; i < NET_PEERS; i++) if (a->net->peer[i].used) net_say_seat(a, &a->net->peer[i]);
 }
 
 bool air_present(const Air *a, int k) { return a && a->seat >= 0 && k >= 0 && k < AIR_SEATS && k != a->seat && a->live[k]; }
@@ -245,7 +280,14 @@ int air_count(const Air *a) { int c = 0; for (int k = 0; k < AIR_SEATS; k++) c +
 uint32_t air_session(const Air *a, int k) { return air_present(a, k) ? atomic_load_explicit(&a->shm->seat[k].session, memory_order_acquire) : 0; }
 bool air_paused(const Air *a, int k) { return air_present(a, k) && atomic_load(&a->shm->seat[k].paused); }
 static uint64_t walk(const Air *a, int k) { return atomic_load_explicit(&a->shm->seat[k].walk, memory_order_acquire); }
-int64_t air_lead(const Air *a, int k) { return air_present(a, k) ? (int64_t)(a->now - a->shift - walk(a, k)) : 0; }
+int64_t air_lead(const Air *a, int k) {
+  if (!air_present(a, k)) return 0;
+  int64_t d = (int64_t)(a->now - a->shift - walk(a, k));
+  if (!a->net || d <= 0 || atomic_load(&a->shm->seat[k].paused)) return d;
+  /* pela rede o horário dele chega atrasado e às vezes aos trancos; ele continuou andando nesse meio-tempo, então conta como se tivesse andado (até um quarto de segundo) */
+  int64_t ms = ms_now() - a->beat_ms[k], go = (ms > a->net->coast ? a->net->coast : ms) * AIR_HZ_MS;
+  return d > go ? d - go : 0;
+}
 void air_align(Air *a, int k) {
   if (!air_present(a, k)) return;
   a->shift = a->now - walk(a, k);
@@ -261,19 +303,15 @@ const char *air_name(const Air *a, int k, int *profile) {
   return nm;
 }
 
-static uint32_t rec_size(uint32_t n) { return (uint32_t)sizeof(MsgHead) + ((n + 7) & ~7u); }
-
 bool air_room(const Air *a, int k, uint32_t n) {
   if (!air_present(a, k) || n > AIR_MSG_MAX) return false;
+  if (a->net) return net_room((Air *)a, k, n);
   const Ring *r = &a->shm->seat[k].from[a->seat];
   return RING - (atomic_load_explicit(&r->head, memory_order_relaxed) - atomic_load_explicit(&r->tail, memory_order_acquire)) >= rec_size(n);
 }
 
-static void ring_put(Ring *r, uint32_t at, const void *d, uint32_t n) {
-  uint32_t p = at % RING, k = RING - p < n ? RING - p : n;
-  memcpy(r->buf + p, d, k);
-  memcpy(r->buf, (const uint8_t *)d + k, n - k);
-}
+bool air_idle_to(Air *a, int k) { return a && a->net && air_present(a, k) && net_calm(a, k); }
+
 static void ring_get(const Ring *r, uint32_t at, void *d, uint32_t n) {
   uint32_t p = at % RING, k = RING - p < n ? RING - p : n;
   memcpy(d, r->buf + p, k);
@@ -283,17 +321,14 @@ static void ring_get(const Ring *r, uint32_t at, void *d, uint32_t n) {
 bool air_send(Air *a, int k, uint32_t type, const void *data, uint32_t n) {
   uint32_t to = air_session(a, k);
   if (!to || !air_room(a, k, n)) return false;
-  Ring *r = &a->shm->seat[k].from[a->seat];
-  uint32_t h = atomic_load_explicit(&r->head, memory_order_relaxed);
-  MsgHead m = {n, type, a->session, to};
-  ring_put(r, h, &m, sizeof m);
-  if (n) ring_put(r, h + (uint32_t)sizeof m, data, n);
-  atomic_store_explicit(&r->head, h + rec_size(n), memory_order_release);
-  return true;
+  if (a->net) return net_send(a, k, type, data, n);
+  return ring_push(&a->shm->seat[k].from[a->seat], &(MsgHead){n, type, a->session, to}, data);
 }
 
 bool air_recv(Air *a, int *seat, uint32_t *type, uint8_t *data, uint32_t *n) {
   if (!a || a->seat < 0) return false;
+  if (a->net) net_peek(a);
+  if (a->seat < 0) return false;
   for (int k = 0; k < AIR_SEATS; k++) {
     if (k == a->seat) continue;
     Ring *r = &a->shm->seat[a->seat].from[k];
@@ -315,18 +350,21 @@ bool air_recv(Air *a, int *seat, uint32_t *type, uint8_t *data, uint32_t *n) {
 }
 
 void air_publish(Air *a, int b, const void *data, uint32_t n) {
-  if (!a || a->seat < 0 || n > AIR_BOARD_MAX) return;
-  Board *d = &a->shm->seat[a->seat].board[b];
-  uint32_t s = atomic_load_explicit(&d->seq, memory_order_relaxed);
-  atomic_store_explicit(&d->seq, s + 1, memory_order_relaxed);
-  atomic_thread_fence(memory_order_release);
-  if (n) memcpy(d->data, data, n);
-  atomic_store_explicit(&d->len, n, memory_order_relaxed);
-  atomic_store_explicit(&d->seq, s + 2, memory_order_release);
+  if (!a || n > AIR_BOARD_MAX) return;
+  if (a->net) { /* só vai pela rede o que mudou */
+    if (a->net->mine_n[b] == n && (!n || !memcmp(a->net->mine[b], data, n))) return;
+    a->net->mine_n[b] = n;
+    if (n) memcpy(a->net->mine[b], data, n);
+    for (int i = 0; i < NET_PEERS; i++) if (a->net->peer[i].used) net_say_board(a, &a->net->peer[i], (uint32_t)b);
+  }
+  if (a->seat >= 0) board_put(&a->shm->seat[a->seat].board[b], data, n);
 }
 
-void *air_lock(Air *a) { return a && a->seat >= 0 && gate_take(a) ? a->shm->common : NULL; }
-void air_unlock(Air *a) { gate_drop(a); }
+bool air_area(Air *a) { return !a || !a->net || net_area(a); }
+const void *air_look(Air *a) { if (!a || !a->net) return NULL; net_peek(a); return a->seat >= 0 ? a->shm->common : NULL; }
+bool air_is_lan(const Air *a) { return a && a->net; }
+void *air_lock(Air *a) { if (a && a->net) return net_area(a) ? (a->net->inside = true, a->shm->common) : NULL; return a && a->seat >= 0 && gate_take(a) ? a->shm->common : NULL; }
+void air_unlock(Air *a) { if (a->net) net_area_done(a); else gate_drop(a); }
 uint32_t air_my_session(const Air *a) { return a && a->seat >= 0 ? a->session : 0; }
 
 uint32_t air_read(const Air *a, int k, int b, uint8_t *data) {

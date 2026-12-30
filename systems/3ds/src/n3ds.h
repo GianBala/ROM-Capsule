@@ -278,6 +278,8 @@ struct N3DS {
   struct Soc *soc;               /* os sockets (soc.c) */
   struct Nex *nex;               /* o servidor de jogos (nex.c) */
   char gts_path[600];            /* o depósito do GTS (gts.h); vazio = só em memória */
+  struct Depot *depot;           /* os armários entre computadores (depot.c) */
+  void *gts_store;               /* o depósito do GTS, quando não há arquivo */
   void *videos;                  /* os vídeos de batalha, quando não há arquivo (video.c) */
   struct NexGame *nexgame;       /* o que os métodos guardam (nexgame.c) */
   struct NexP2p *nexp2p;         /* a tradução da conversa direta entre os jogos (nexp2p.c) */

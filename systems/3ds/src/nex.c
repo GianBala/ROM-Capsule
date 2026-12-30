@@ -9,6 +9,7 @@
 #include <time.h>
 
 #include "digest.h"
+#include "depot.h"
 #include "nex.h"
 #include "soc.h"
 #include "svcutil.h"
@@ -33,16 +34,18 @@ typedef struct {
   uint16_t in_seq, out_seq;
   Rc4 in, out;
   uint8_t *msg; uint32_t len;      /* a mensagem que chega em pedaços */
-  uint32_t calls;
+  uint32_t calls, serial;          /* serial: qual das conexões desta vaga é esta */
 } Conn;
+typedef struct Late { struct Late *next; int conn; uint32_t serial, len; uint8_t m[]; } Late; /* um pedido que espera o servidor poder atender; len 0 = o jogo saiu */
 struct Nex {
   char key[9];
   uint8_t mac[16], sum[4], user_key[16], ticket_key[SESSION_KEY];
   bool have_user_key, have_ticket;
   Conn c[CONNS];
   uint8_t reply[NEX_REPLY_MAX];
-  uint32_t rng;
+  uint32_t rng, serial;
   bool headers;
+  Late *late, *late_end;
 };
 
 /* ---------- leitura e escrita ---------- */
@@ -271,26 +274,39 @@ static void dump(const char *what, const uint8_t *d, uint32_t n) {
 }
 
 /* ---------- a chamada de um método (RMC) ---------- */
-static void call(N3DS *n, Conn *c, const uint8_t *m, uint32_t len) {
+static bool later(N3DS *n, const Conn *c, const uint8_t *m, uint32_t len, bool must) { /* true = ficou na fila; nenhum passa à frente de outro */
+  struct Nex *x = n->nex;
+  if (!must && !x->late && nexgame_ready(n)) return false;
+  Late *l = calloc(1, sizeof *l + len);
+  if (!l) return false;
+  l->conn = (int)(c - x->c); l->serial = c->serial; l->len = len;
+  if (len) memcpy(l->m, m, len);
+  if (x->late) x->late_end->next = l; else x->late = l;
+  x->late_end = l;
+  return true;
+}
+static bool call(N3DS *n, Conn *c, const uint8_t *m, uint32_t len, bool now) { /* false = continua na fila (só com now) */
   struct Nex *x = n->nex;
   Rd r = {m, len, 0, false};
   uint32_t size = rd32(&r), proto = rd8(&r);
-  if (r.bad || size != len - 4) return;
+  if (r.bad || size != len - 4) return true;
   bool request = (proto & 0x80) != 0;
   proto &= 0x7F;
   if (proto == 0x7F) proto = rd16(&r);
-  if (!request) { if (TRACE(n)) dump("resposta do jogo", m, len); return; }
+  if (!request) { if (TRACE(n)) dump("resposta do jogo", m, len); return true; }
   uint32_t id = rd32(&r), method = rd32(&r);
-  if (r.bad) return;
+  if (r.bad || (!now && c->secure && proto != P_SECURE && later(n, c, m, len, false))) return true;
   if (TRACE(n)) { fprintf(stderr, "[nex] %u pede %u.%u", (unsigned)n->frames, proto, method); dump("", m + r.at, len - r.at); }
   Wr w = {x->reply, 0, NEX_REPLY_MAX, false};
   wr32(&w, 0); wr8(&w, proto); wr8(&w, 1); wr32(&w, id); wr32(&w, method | 0x8000);
   uint32_t err = !c->secure ? (proto == P_AUTH ? auth_call(n, method, &r, &w) : ERR_NOT_IMPLEMENTED) : proto == P_SECURE ? secure_call(n, c, method, &w) : nexgame_call(n, proto, method, &r, &w);
+  if (err == NEX_WAIT) return now ? false : later(n, c, m, len, true);
   if (r.bad || w.full) err = ERR_ACCESS;
   if (err) { w.n = 5; w.full = false; wr8(&w, 0); wr32(&w, err); wr32(&w, id); }
   for (int i = 0; i < 4; i++) x->reply[i] = (uint8_t)((w.n - 4) >> (8 * i));
   if (TRACE(n)) { if (err) fprintf(stderr, "[nex]   recusado: %08X\n", err); else dump("  responde", x->reply, w.n); }
   send_msg(n, c, x->reply, w.n);
+  return true;
 }
 
 void nex_push(N3DS *n, uint32_t proto, uint32_t method, const Wr *body) {
@@ -365,7 +381,7 @@ static void on_data(N3DS *n, Conn *c, uint32_t flags, uint16_t seq, uint8_t frag
   if (frag) return;
   uint32_t len = c->len;
   c->len = 0;
-  if (len) call(n, c, c->msg, len);
+  if (len) call(n, c, c->msg, len, false);
 }
 
 void nex_input(N3DS *n, uint32_t ip, uint16_t port, uint16_t from, const uint8_t *d, uint32_t len) {
@@ -391,7 +407,7 @@ void nex_input(N3DS *n, uint32_t ip, uint16_t port, uint16_t from, const uint8_t
     for (int i = 0; !c && i < CONNS; i++) if (!x->c[i].used) c = &x->c[i];
     if (!c) c = &x->c[0];
     drop(c);
-    c->used = true; c->secure = port == NEX_GAME_PORT; c->from = from; c->port = port; c->src = d[6]; c->dst = d[7]; c->functions = functions & 0xFF; /* só a versão menor: com o resto do que o Sun oferece devolvido, ele desiste */
+    c->used = true; c->serial = ++x->serial; c->secure = port == NEX_GAME_PORT; c->from = from; c->port = port; c->src = d[6]; c->dst = d[7]; c->functions = functions & 0xFF; /* só a versão menor: com o resto do que o Sun oferece devolvido, ele desiste */
     fill(x, c->mine, 16);
     uint8_t o[64];
     send_raw(n, c, T_SYN, F_ACK | F_SIZE, seq, o, options(c, o, true, true), NULL, 0);
@@ -415,19 +431,31 @@ void nex_input(N3DS *n, uint32_t ip, uint16_t port, uint16_t from, const uint8_t
     if (flags & F_ACK) break;
     for (int i = 0; i < 3; i++) ack(n, c, T_DISCONNECT, seq, NULL, 0);
     if (TRACE(n)) fprintf(stderr, "[nex] o jogo saiu do servidor %u\n", port);
-    if (c->secure) nexgame_leave(n);
+    if (c->secure && !later(n, c, NULL, 0, false)) nexgame_leave(n);
     drop(c);
     break;
   default: break;
   }
 }
 
-void nex_tick(N3DS *n) { nexgame_tick(n); }
+void nex_tick(N3DS *n) {
+  struct Nex *x = n->nex;
+  while (x && x->late && !depot_waiting(n) && nexgame_ready(n)) {
+    Late *l = x->late;
+    Conn *c = &x->c[l->conn];
+    if (!l->len) nexgame_leave(n);
+    else if (c->used && c->serial == l->serial && !call(n, c, l->m, l->len, true)) break;
+    x->late = l->next;
+    free(l);
+  }
+  nexgame_tick(n);
+}
 
 void nex_free(N3DS *n) {
   nexgame_free(n);
   nexp2p_free(n);
   if (!n->nex) return;
+  while (n->nex->late) { Late *l = n->nex->late; n->nex->late = l->next; free(l); }
   for (int i = 0; i < CONNS; i++) drop(&n->nex->c[i]);
   free(n->nex);
   n->nex = NULL;

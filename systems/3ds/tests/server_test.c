@@ -12,6 +12,7 @@
 #include "soc.h"
 #include "video.h"
 #include "svcutil.h"
+#include "lan_ensaio.h"
 #include "uds.h"
 #include "valkey.h"
 
@@ -48,11 +49,12 @@ static Con *con_new(const char *who, bool link) {
   c->t->used = true; c->t->state = TS_READY; c->t->tls_va = VA_TLS; c->t->cpu.sys = c->n;
   if (service_connect(c->n, "soc:U", &c->soc)) { printf("sem soc:U\n"); exit(2); }
   if (link && !n3ds_net_open(c->n, "t6", g_tag, who, 1)) { printf("sem o meio\n"); exit(2); }
+  net_add(c->n);
   return c;
 }
 static KObj *ses(Con *c, const char *name) { KObj *s = NULL; if (service_connect(c->n, name, &s)) { printf("sem %s\n", name); exit(2); } return s; }
 static void ses_free(KObj *s) { if (--s->refs == 0) free(s); }
-static void con_free(Con *c) { c->t->used = false; ses_free(c->soc); n3ds_free(c->n); free(c->n); free(c->mem); free(c->code); free(c); }
+static void con_free(Con *c) { net_del(c->n); c->t->used = false; ses_free(c->soc); n3ds_free(c->n); free(c->n); free(c->mem); free(c->code); free(c); }
 static uint32_t *call(Con *c, KObj *s, uint32_t head) {
   c->cmd[0] = head;
   c->n->running = c->t;
@@ -61,7 +63,7 @@ static uint32_t *call(Con *c, KObj *s, uint32_t head) {
   return c->cmd;
 }
 static void awake(Con *c) { c->t->state = TS_READY; c->t->wake_at = ~(uint64_t)0; }
-static void run(Con *c, unsigned ms) { c->n->now += (uint64_t)ms * (ARM11_HZ / 1000); uds_tick(c->n); }
+static void run(Con *c, unsigned ms) { c->n->now += (uint64_t)ms * (ARM11_HZ / 1000); net_tick(c->n); }
 
 /* ---------- sockets ---------- */
 static uint32_t put_addr(Con *c, uint32_t ip, uint16_t port) { uint8_t a[8] = {8, 2, (uint8_t)(port >> 8), (uint8_t)port, (uint8_t)(ip >> 24), (uint8_t)(ip >> 16), (uint8_t)(ip >> 8), (uint8_t)ip}; memcpy(c->mem + 0x100, a, 8); return MEM + 0x100; }
@@ -95,7 +97,7 @@ static uint32_t packet(Con *c, uint8_t *d, uint32_t type, uint32_t flags, uint16
   sign(c, d, c->secure && type > CONNECT, type != SYN, on, pn, c->theirs, d + 14);
   return 30 + on + pn;
 }
-static void send_packet(Con *c, const uint8_t *d, uint32_t n) { sk_send(c, c->fd, SOC_SERVER_IP, c->secure ? NEX_GAME_PORT : NEX_AUTH_PORT, d, n); }
+static void send_packet(Con *c, const uint8_t *d, uint32_t n) { if (!net_own(c->n)) { printf("sem a area\n"); exit(4); } sk_send(c, c->fd, SOC_SERVER_IP, c->secure ? NEX_GAME_PORT : NEX_AUTH_PORT, d, n); }
 static uint32_t options(uint8_t *o, const uint8_t *sig, bool syn) {
   uint32_t k = 0;
   o[k++] = 0; o[k++] = 4; o[k++] = 2; o[k++] = 1; o[k++] = 0; o[k++] = 0;
@@ -161,6 +163,15 @@ static void send_data(Con *c, const uint8_t *m, uint32_t len, uint32_t piece) {
     at += part;
   }
 }
+/* Pela rede, cada console do teste tem o próprio arquivo, como cada computador: o que um guarda precisa chegar aos outros antes do pedido seguinte (no jogo chega em alguns quadros). */
+static void shelf_path(Con *c, const char *path, int i) {
+  if (!g_net || !i) { snprintf(c->n->gts_path, sizeof c->n->gts_path, "%s", path); return; }
+  snprintf(c->n->gts_path, sizeof c->n->gts_path, "%.*s-pc%d.dat", (int)strlen(path) - 4, path, i);
+}
+static void shelf_clean(const char *path) {
+  for (int i = 1; g_net && i < 4; i++) for (int k = 0; k < 4; k++) { char p[400]; snprintf(p, sizeof p, "%.*s-pc%d%s.dat%s", (int)strlen(path) - 4, path, i, k & 1 ? "-videos" : "", k & 2 ? ".lock" : ""); remove(p); }
+}
+static bool g_apart; /* os consoles têm arquivos separados */
 static Rd rmc(Con *c, uint32_t proto, uint32_t method, const Wr *a) { /* c->err leva a recusa; o que volta é a leitura da resposta */
   static uint8_t m[70000];
   Wr w = {m, 0, sizeof m, false};
@@ -168,7 +179,9 @@ static Rd rmc(Con *c, uint32_t proto, uint32_t method, const Wr *a) { /* c->err 
   wr32(&w, an + 9); wr8(&w, proto | 0x80); wr32(&w, id); wr32(&w, method);
   if (an) wr_bytes(&w, a->p, an);
   c->len = 0; c->err = 0xFFFFFFFF;
+  if (g_apart) net_even();
   send_data(c, m, w.n, 1000);
+  if (g_apart) net_even();
   Rd r = {c->msg, 0, 0, true};
   if (!collect(c, true)) return r;
   r = (Rd){c->msg, c->len, 4, false};
@@ -554,6 +567,29 @@ static uint32_t cross(Con **c, int from, const uint32_t *fd, const uint8_t *d, u
   int32_t k = sk_recv(c[!from], fd[!from], SOC_DGRAM_MAX, 4);
   return k < 0 ? 0 : (uint32_t)k;
 }
+static void test_computer(void) { /* o número do computador: nasce uma vez, é o mesmo para todas as janelas, e o que ficou pela metade é refeito */
+  char dir[200], path[260], a[40] = "", b[40] = "", c[40] = "";
+  const char *was = getenv("XDG_DATA_HOME"), *was_w = getenv("APPDATA");
+  char keep_x[600] = "", keep_w[600] = "";
+  snprintf(keep_x, sizeof keep_x, "%s", was ? was : ""); snprintf(keep_w, sizeof keep_w, "%s", was_w ? was_w : "");
+  snprintf(dir, sizeof dir, "%s/rc-pc-%d", getenv("TMPDIR") ? getenv("TMPDIR") : ".", (int)getpid());
+#ifdef _WIN32
+  mkdir(dir);
+  char set[260]; snprintf(set, sizeof set, "APPDATA=%s", dir); putenv(set);
+#else
+  setenv("XDG_DATA_HOME", dir, 1);
+#endif
+  CHECK(gts_computer(a, sizeof a) && strlen(a) == 32 && gts_computer(b, sizeof b) && !strcmp(a, b), "o mesmo número sempre");
+  snprintf(path, sizeof path, "%s/rom-capsule/computador.txt", dir);
+  FILE *f = fopen(path, "wb"); if (f) { fputs("0123", f); fclose(f); }
+  CHECK(gts_computer(c, sizeof c) && strlen(c) == 32 && strcmp(a, c) && gts_computer(b, sizeof b) && !strcmp(b, c), "o que ficou pela metade é refeito");
+  remove(path);
+#ifdef _WIN32
+  char back[620]; snprintf(back, sizeof back, "APPDATA=%s", keep_w); putenv(back);
+#else
+  if (keep_x[0]) setenv("XDG_DATA_HOME", keep_x, 1); else unsetenv("XDG_DATA_HOME");
+#endif
+}
 static void test_direct(void) {
   static const uint64_t X = 0x0004000000055D00, Y = 0x0004000000055E00, O = 0x000400000011C400;
   static const char TEXT[] = "mensagem com garantia", OPT[] = {2, 1, 0};
@@ -861,7 +897,7 @@ static void test_gts(bool headers, const char *path) {
   Con *c[3] = {con_new("g/1", true), con_new("g/2", true), con_new("g/3", true)};
   char p[600];
   meet(c, 3);
-  for (int i = 0; i < 3; i++) { snprintf(c[i]->n->gts_path, sizeof c[i]->n->gts_path, "%s", path); CHECK(login(c[i], headers), "entra %d", i); }
+  for (int i = 0; i < 3; i++) { shelf_path(c[i], path, i); CHECK(login(c[i], headers), "entra %d", i); }
   CHECK(seek(c[1], 0, 0, 0, 0, 0, 10).total == 0, "vazio");
   Key2 a = leave_one(c[0], 59, 1, 9, 0, "arcanine");
   CHECK(!c[0]->err && a.id, "deposita");
@@ -942,7 +978,7 @@ static void test_gts(bool headers, const char *path) {
   char lock[400]; snprintf(lock, sizeof lock, "%s.lock", path); remove(lock);
 }
 static void test_gts_full(void) { /* cheio: as fichas cedem o lugar, os Pokémon nunca */
-  GtsData *mem = calloc(1, sizeof *mem); Gts g;
+  GtsData *mem = calloc(1, sizeof *mem + GTS_RECORDS * sizeof(GtsRec)); Gts g;
   CHECK(gts_begin(&g, "", mem), "na memória");
   for (int i = 0; i < GTS_RECORDS; i++) { GtsRec *r = gts_add(&g); r->kind = i % 2 ? GTS_CARD : GTS_DEPOSIT; r->owner = (uint32_t)i; }
   gts_end(&g); CHECK(gts_begin(&g, "", mem) && g.d->count == 0, "sem gravar, nada fica");
@@ -1083,7 +1119,7 @@ static void test_videos(bool headers, const char *gts) {
   for (uint32_t i = 0; i < sizeof d; i++) d[i] = (uint8_t)rnd();
   memcpy(d + 100, "\r\n\r\n\r\n--------BOUNDARY--AB1", 28); /* nada no meio do vídeo pode ser tomado pelo fim dele */
   meet(c, 2);
-  for (int i = 0; i < 2; i++) { snprintf(c[i]->n->gts_path, sizeof c[i]->n->gts_path, "%s", gts); CHECK(login(c[i], headers), "entra"); pid[i] = c[i]->n->ident.principal; s[i] = ses(c[i], "http:C"); }
+  for (int i = 0; i < 2; i++) { shelf_path(c[i], gts, i); CHECK(login(c[i], headers), "entra"); pid[i] = c[i]->n->ident.principal; s[i] = ses(c[i], "http:C"); }
   CHECK(!in_slot(c[0], pid[0], 10), "nada publicado");
   uint64_t a = announce(c[0], 11840, "ficha", "R0", 10, 1, url), b, first;
   CHECK(a >= 1 << 28 && !strncmp(url, "http://", 7), "o anúncio");
@@ -1141,7 +1177,7 @@ static void test_news(const char *gts) {
   Con *c[2] = {con_new("b/1", true), con_new("b/2", true)}; KObj *s[2]; uint64_t got[4]; uint32_t size[4], st;
   static uint8_t d[4096], o[70000]; for (uint32_t i = 0; i < sizeof d; i++) d[i] = (uint8_t)rnd();
   meet(c, 2);
-  for (int i = 0; i < 2; i++) { snprintf(c[i]->n->gts_path, sizeof c[i]->n->gts_path, "%s", gts); CHECK(login(c[i], false), "entra"); s[i] = ses(c[i], "http:C"); }
+  for (int i = 0; i < 2; i++) { shelf_path(c[i], gts, i); CHECK(login(c[i], false), "entra"); s[i] = ses(c[i], "http:C"); }
   CHECK(!addresses(c[0], got, 0, got, url, size), "sem ninguém à vista, a pergunta vai vazia");
   for (uint32_t i = 0; i < 12; i++) CHECK(publish(c[0], s[0], d, 100, "R0", i), "os doze vídeos dele");
   kind = 400;
@@ -1159,7 +1195,7 @@ static void test_news(const char *gts) {
     char who[16]; snprintf(who, sizeof who, "b/x%d", i); Con *z = con_new(who, false); snprintf(z->n->gts_path, sizeof z->n->gts_path, "%s", gts); CHECK(login(z, false), "entra"); KObj *q = ses(z, "http:C");
     last = publish(z, q, d + i, 60, "", 20); CHECK(last, "a notícia do jogador %d", i); ses_free(q); con_free(z);
   }
-  CHECK(!addresses(c[1], &a2, 1, got, url, size) && addresses(c[1], &last, 1, got, url, size) == 1 && hunt(c[1], 0, NULL, 0, 10, &first) == 12, "a mais velha cedeu o lugar, os vídeos não");
+  CHECK(!addresses(c[!g_net], &a2, 1, got, url, size) && addresses(c[!g_net], &last, 1, got, url, size) == 1 && hunt(c[!g_net], 0, NULL, 0, 10, &first) == 12, "a mais velha cedeu o lugar, os vídeos não"); /* pela rede, eles estão no computador do primeiro */
   { Wr w = args(); wr32(&w, 101); for (int i = 0; i < 101; i++) wr64(&w, last); rmc(c[1], 115, 48, &w); CHECK(c[1]->err, "lista grande demais"); w = args(); wr32(&w, 2); wr64(&w, a2); rmc(c[1], 115, 48, &w); CHECK(c[1]->err, "ou cortada"); }
   kind = 200;
   for (int i = 0; i < 2; i++) { ses_free(s[i]); con_free(c[i]); }
@@ -1314,17 +1350,18 @@ static void test_fuzz(void) {
 }
 
 int main(void) {
+  net_start();
   char path[300]; const char *t = getenv("TMPDIR"); if (!t) t = getenv("TEMP");
   snprintf(path, sizeof path, "%s/rc-gts-%lld-%u.dat", t && strlen(t) < 200 ? t : ".", (long long)time(NULL), (unsigned)((uintptr_t)&path >> 4));
   test_digest();
   test_soc();
   test_login();
   test_presence(false); test_presence(true);
-  test_rooms(false); test_rooms(true); test_letters(false); test_letters(true); test_quick(); test_direct();
-  test_gts(false, path); test_gts(true, path); test_gts_full();
+  test_rooms(false); test_rooms(true); test_letters(false); test_letters(true); test_quick(); test_computer(); test_direct();
+  g_apart = g_net; test_gts(false, path); shelf_clean(path); test_gts(true, path); shelf_clean(path); test_gts_full();
   CHECK(!g_bad, "nenhum pacote do servidor veio errado");
   test_http();
-  test_videos(false, path); test_videos(true, path); test_news(path);
+  test_videos(false, path); shelf_clean(path); test_videos(true, path); shelf_clean(path); test_news(path); shelf_clean(path);
   test_boss();
   test_fuzz();
   printf("server_test: %d verificações, %d falhas\n", checks, fails);

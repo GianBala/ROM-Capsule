@@ -45,8 +45,16 @@ static const char *g_link_sock, *g_who, *g_gts;
 static int g_group_i, g_group_n; /* --grupo I/N: o lugar desta janela no grupo que o launcher abriu; 0 = janela solta */
 static bool g_remote;       /* PN_REMOTO: a janela parada à espera de comandos conta como pausada, e quem está andando não a espera */
 static bool g_windowed;     /* sem janela e sem --link nem --aparelho, o console é o padrão: as capturas de referência não mudam */
+/* PROTÓTIPO: --lan, --lan-ip: os outros jogos estão em outros computadores da rede local (air_lan.inc); compilado com LAN_PROTO, o jogo com janela já abre procurando neles */
+#ifdef LAN_PROTO
+static bool g_lan = true;
+#else
+static bool g_lan;
+#endif
+static const char *g_lan_ip;
 static bool link_on(void) { return g_link_cli >= 0 ? g_link_cli == 1 : g_link_want; }
 static void link_apply(N3DS *n) {
+  air_use_lan(g_lan, g_lan_ip);
   if (!link_on()) n3ds_net_close(n);
   else if (!n3ds_net_open(n, GAME_GEN, g_link_sock, GAME_NAME, g_profile)) fprintf(stderr, "sem fio local: sem o ponto de encontro com as outras janelas\n");
 }
@@ -70,8 +78,9 @@ static bool boot_begin(N3DS *n) {
   return true;
 }
 static bool boot_load(N3DS *n) {
-  char err[300] = "", who[120];
-  snprintf(who, sizeof who, "%s/%d", GAME_ID, g_profile);
+  char err[300] = "", who[160], pc[40] = "";
+  if (g_lan && !g_who) gts_computer(pc, sizeof pc); /* dois amigos com o mesmo jogo no mesmo perfil não podem ser o mesmo console */
+  snprintf(who, sizeof who, "%s%s%s/%d", GAME_ID, *pc ? "@" : "", pc, g_profile);
   if (g_who || g_windowed || g_link_cli == 1) n3ds_set_identity(n, g_who ? g_who : who);
   if (g_gts) snprintf(n->gts_path, sizeof n->gts_path, "%s", g_gts); else if (g_windowed) gts_default_path(n->gts_path, sizeof n->gts_path, GAME_GEN);
   if (n3ds_load_at(n, g_boot.rom, g_boot.off, g_boot.size, err, sizeof err)) { link_apply(n); return true; }
@@ -884,6 +893,7 @@ static int window_loop(N3DS *n, const char *rom, const char *sav, int scale, int
     }
     if (in_menu) {
       pace.later = 0;
+      n3ds_net_idle(n);
       menu_update(&menu, &cfg, SDL_GetTicks(), cfg_path, pad_count() > 0); /* repete a direção segurada no controle... */
       if (menu.volume_changed && dev) { /* ...e o que a repetição mudou vale como se fosse um evento: bipe do volume e tamanho da janela */
         static int16_t beep[2 * 3300];
@@ -990,6 +1000,7 @@ static void usage(void) {
           "--hires N[s]: so com --headless: desenha tambem em N vezes a resolucao (s: com as bordas suavizadas) e grava cada --shot tambem em ARQUIVO.hr.ppm (para comparar).\n"
           "--extra: so com --hires: com o quadro extra do menu, como na janela.\n"
           "--link / --no-link: liga ou desliga a conexao com os outros jogos da mesma geracao (mandam mais que o menu); --link-sock NOME: outro ponto de encontro;\n"
+          "--lan: os outros jogos estao em outros computadores da rede local (experimental); --lan-ip IP: procura direto naquele endereco;\n"
           "                    --aparelho NOME: a identidade do console no lugar da do jogo e do perfil (testes).\n"
           "--gts ARQUIVO: outro lugar para o deposito do GTS (com janela, o padrao e a pasta de dados do usuario; sem janela, so na memoria).\n"
           "--grupo I/N: esta e a janela I (1 a N) de um grupo de N janelas (2 a 4) lado a lado na tela (o launcher passa).\n"
@@ -1025,6 +1036,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--link")) g_link_cli = 1;
     else if (!strcmp(a, "--no-link")) g_link_cli = 0;
     else if (!strcmp(a, "--grupo") && i + 1 < argc) { if (!parse_group_arg(argv[++i], &g_group_i, &g_group_n)) return 2; }
+    else if (!strcmp(a, "--lan")) { g_lan = true; g_link_cli = 1; }
+    else if (!strcmp(a, "--lan-ip") && i + 1 < argc) { g_lan = true; g_link_cli = 1; g_lan_ip = argv[++i]; }
     else if (!strcmp(a, "--link-sock") && i + 1 < argc) g_link_sock = argv[++i];
     else if (!strcmp(a, "--aparelho") && i + 1 < argc) g_who = argv[++i];
     else if (!strcmp(a, "--gts") && i + 1 < argc) g_gts = argv[++i];

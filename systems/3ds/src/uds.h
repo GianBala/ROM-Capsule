@@ -17,6 +17,7 @@ int n3ds_net_peers(N3DS *n);                                      /* quantas jan
 bool n3ds_net_wait(N3DS *n, bool paused_too);                     /* esta janela está adiantada em relação a uma da mesma rede (paused_too: também conta a que está no menu): não roda o próximo quadro ainda */
 bool n3ds_net_near(N3DS *n, bool restart); /* sem janela: esta está adiantada em relação a um vizinho que está andando; restart = passa a contar daqui */
 void n3ds_net_paused(N3DS *n, bool paused);
+void n3ds_net_idle(N3DS *n);                                      /* com o jogo parado: mantém viva a conexão da rede local */
 
 void uds_request(Cpu *c, KObj *s, uint32_t *cmd);
 void uds_tick(N3DS *n);                                           /* a cada quadro de áudio (4,9 ms do console): recebe, entrega e responde o que estava esperando */

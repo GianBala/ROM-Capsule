@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "gts.h"
+#include "depot.h"
 #include "video.h"
 
 #define OK 0u
@@ -29,21 +29,24 @@ typedef struct {
 
 static bool sane(const void *p) {
   const Video *v = p;
-  return v->size <= VIDEO_BODY && v->name_len <= NAME && v->meta_len <= META && v->tags_len <= TAGS && v->rates <= RATES && v->id >= VIDEO_FIRST;
+  uint32_t tags = 0;
+  for (uint32_t at = 0; v->tags_len <= TAGS && at < v->tags_len; tags++) { /* tantas quantas diz, e cada uma inteira */
+    if (at + 2 > v->tags_len) return false;
+    at += 2 + (v->tag[at] | (uint32_t)v->tag[at + 1] << 8);
+    if (at > v->tags_len) return false;
+  }
+  return tags == v->tags && v->size <= VIDEO_BODY && v->name_len <= NAME && v->meta_len <= META && v->tags_len <= TAGS && v->rates <= RATES && v->id >= VIDEO_FIRST;
 }
-static const ShelfKind KIND = {0x56445652u /* "RVDV" */, sizeof(Video), ROOM, sane, "o arquivo dos videos de batalha"};
+const ShelfKind VIDEO_KIND = {0x56445652u /* "RVDV" */, sizeof(Video), ROOM, sane, "o arquivo dos videos de batalha", offsetof(Video, id)};
 
-static bool open_shelf(N3DS *n, Shelf *s) {
-  char path[640] = "";
-  if (n->gts_path[0]) {
-    size_t k = strlen(n->gts_path);
-    if (k > 4 && !strcmp(n->gts_path + k - 4, ".dat")) k -= 4;
-    if (k + 12 >= sizeof s->path) return false;
-    snprintf(path, sizeof path, "%.*s-videos.dat", (int)k, n->gts_path);
-  } else if (!n->videos && !(n->videos = calloc(1, sizeof(ShelfHead) + ROOM * sizeof(Video)))) return false;
-  if (!shelf_begin(s, &KIND, path, n->videos)) return false;
-  if (s->d->next < VIDEO_FIRST) s->d->next = VIDEO_FIRST;
-  return true;
+static bool open_shelf(N3DS *n, Shelf *s) { return depot_open(n, DEPOT_VIDEO, s); }
+bool video_ready(const void *rec) { return ((const Video *)rec)->ready != 0; }
+bool video_only_rates(const void *a, const void *b) {
+  const Video *x = a, *y = b;
+  if (x->rates != y->rates) return false;
+  for (uint32_t i = 0; i < x->rates; i++) if (x->rate[i].slot != y->rate[i].slot || x->rate[i].initial != y->rate[i].initial) return false;
+  size_t to = offsetof(Video, referred), from = to + sizeof x->referred; /* quantas vezes foi baixado também muda */
+  return !memcmp(x, y, to) && !memcmp((const char *)x + from, (const char *)y + from, offsetof(Video, rate) - from) && !memcmp(x->name, y->name, sizeof *x - offsetof(Video, name));
 }
 
 static Video *by_id(Shelf *s, uint64_t id) { for (uint32_t i = 0; i < s->d->count; i++) { Video *v = shelf_at(s, i); if (v->id == id) return v; } return NULL; }
@@ -60,7 +63,7 @@ static Video *add(Shelf *s, uint32_t owner, uint32_t type) { /* os vídeos e as 
     Video *old = NULL, *oldest = NULL;
     for (uint32_t i = 0; i < s->d->count; i++) {
       Video *v = shelf_at(s, i);
-      if ((v->type == NEWS) != news) continue;
+      if ((v->type == NEWS) != news || shelf_guest_of(s, i)) continue; /* os de outros computadores não ocupam lugar aqui */
       all++;
       if (!oldest) oldest = v; /* estão na ordem em que chegaram */
       if (v->owner != owner) continue;
@@ -172,7 +175,7 @@ static uint32_t post(N3DS *n, Shelf *s, Rd *r, Wr *o, bool only_meta) {
   memcpy(v->tag, tag, len); v->tags_len = len;
   uint64_t id = v->id;
   if (only_meta) { v->ready = 1; v->size = 0; v->referred = 0; }
-  if (!shelf_commit(s)) return ERR_STORE;
+  if (!depot_commit(n, DEPOT_VIDEO, s)) return ERR_STORE;
   if (only_meta) { wr64(o, id); return OK; }
   char url[96];
   snprintf(url, sizeof url, "http://" NEX_AUTH_HOST VIDEO_PAGE "%llu", (unsigned long long)id);
@@ -210,7 +213,7 @@ static uint32_t get(N3DS *n, Shelf *s, Rd *r, Wr *o, bool meta) {
   wr_file(n, o, v);
   if (meta) { e = wr_begin(n, o, 0); wr32(o, v->owner); wr16(o, v->type); wr16(o, 1); wr_qbuf(o, v->meta, v->meta_len); wr_end(o, e); }
   v->referred++;
-  shelf_commit(s);
+  depot_commit(n, DEPOT_VIDEO, s);
   return OK;
 }
 static uint32_t search(N3DS *n, Shelf *s, Rd *r, Wr *o) {
@@ -276,7 +279,7 @@ static uint32_t change(N3DS *n, Shelf *s, Rd *r) {
   if (flags & 0x100) v->referred = referred;
   if (flags & 0x200) v->status = status;
   v->changed = nex_time(n);
-  return shelf_commit(s) ? OK : ERR_STORE;
+  return depot_commit(n, DEPOT_VIDEO, s) ? OK : ERR_STORE;
 }
 
 /* As notas que os outros dão; os jogos as usam para contar quantas vezes um vídeo foi visto. */
@@ -305,7 +308,7 @@ static uint32_t rate_many(N3DS *n, Shelf *s, Rd *r, Wr *o) {
   (void)rd8(r);
   bool fetch = r->at < r->n ? rd8(r) : true;
   if (r->bad) return ERR_ARGUMENT;
-  if (!shelf_commit(s)) return ERR_STORE;
+  if (!depot_commit(n, DEPOT_VIDEO, s)) return ERR_STORE;
   wr32(o, fetch ? k : 0);
   for (uint32_t i = 0; fetch && i < k; i++) { const Rate *q = rate_of(s, t[i]); wr_rate(n, o, q ? q : &none); }
   wr32(o, k);
@@ -325,7 +328,7 @@ static uint32_t run(N3DS *n, Shelf *s, uint32_t method, Rd *r, Wr *o) {
     if (!v) return ERR_GONE;
     if (v->owner != me) return ERR_DENIED;
     drop(s, v);
-    return shelf_commit(s) ? OK : ERR_STORE;
+    return depot_commit(n, DEPOT_VIDEO, s) ? OK : ERR_STORE;
   }
   case 8: { /* GetMeta */
     Ask a = rd_ask(n, r);
@@ -357,7 +360,7 @@ static uint32_t run(N3DS *n, Shelf *s, uint32_t method, Rd *r, Wr *o) {
     Rate *q = r->bad ? NULL : rate_of(s, t);
     if (!q) return r->bad ? ERR_ARGUMENT : ERR_GONE;
     q->total += score; q->count++;
-    if (!shelf_commit(s)) return ERR_STORE;
+    if (!depot_commit(n, DEPOT_VIDEO, s)) return ERR_STORE;
     wr_rate(n, o, q);
     return OK;
   }
@@ -387,7 +390,7 @@ static uint32_t run(N3DS *n, Shelf *s, uint32_t method, Rd *r, Wr *o) {
     if (!(v = by_id(s, id)) || v->owner != me || v->ready) return ERR_GONE;
     if (!good || v->status) drop(s, v); /* não chegou inteiro */
     else { uint32_t slot = v->slot; bool erase = v->referred; v->slot = NO_SLOT; v->referred = 0; v->ready = 1; settle(s, &v, slot, erase); }
-    return shelf_commit(s) ? OK : ERR_STORE;
+    return depot_commit(n, DEPOT_VIDEO, s) ? OK : ERR_STORE;
   }
   case 29: { /* GetPersistenceInfo */
     uint32_t who = rd32(r), slot = rd16(r);
@@ -416,7 +419,7 @@ static uint32_t run(N3DS *n, Shelf *s, uint32_t method, Rd *r, Wr *o) {
     if (!(v = by_id(s, id)) || !v->ready) return ERR_GONE;
     if (v->owner != me) return ERR_DENIED;
     settle(s, &v, slot, erase);
-    return shelf_commit(s) ? OK : ERR_STORE;
+    return depot_commit(n, DEPOT_VIDEO, s) ? OK : ERR_STORE;
   }
   case 32: { /* UnperpetuateObject */
     uint32_t slot = rd16(r);
@@ -425,7 +428,7 @@ static uint32_t run(N3DS *n, Shelf *s, uint32_t method, Rd *r, Wr *o) {
     if (!(v = by_slot(s, me, slot))) return ERR_GONE;
     v->slot = NO_SLOT;
     if (erase) drop(s, v);
-    return shelf_commit(s) ? OK : ERR_STORE;
+    return depot_commit(n, DEPOT_VIDEO, s) ? OK : ERR_STORE;
   }
   case 34: case 35: { /* GetPasswordInfo e GetPasswordInfos: só o dono as recebe */
     uint64_t id[LIST];
@@ -486,7 +489,7 @@ bool video_put(N3DS *n, uint64_t id, const uint8_t *d, uint32_t len) {
   if (!open_shelf(n, &s)) return false;
   Video *v = by_id(&s, id);
   bool ok = v && !v->ready && v->owner == n->ident.principal && len == v->size;
-  if (ok) { memcpy(v->body, d, len); ok = shelf_commit(&s); }
+  if (ok) { memcpy(v->body, d, len); ok = depot_commit(n, DEPOT_VIDEO, &s); }
   shelf_end(&s);
   return ok;
 }

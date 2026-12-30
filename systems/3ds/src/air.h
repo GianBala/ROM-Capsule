@@ -13,6 +13,8 @@ enum { AIR_BEACON = 0, AIR_IR, AIR_CEC, AIR_FRD, AIR_BOARDS };
 typedef struct Air Air;
 Air *air_open(const char *gen, const char *tag, const char *name, int profile); /* gen: só as janelas do mesmo grupo se veem; tag: outro ponto de encontro (testes), ou NULL */
 void air_close(Air *a);
+void air_use_lan(bool on, const char *ip);        /* antes de air_open: os outros estão em outros computadores da rede local (air_lan.inc); ip: procura direto naquele endereço, ou NULL */
+void air_idle(Air *a);                            /* o jogo está parado (menu aberto): só mantém a conexão da rede viva */
 int air_seat(const Air *a);                       /* 0 a 3; -1 = as quatro vagas estão tomadas (tenta de novo sozinho) */
 void air_poll(Air *a, uint64_t now);              /* a cada tique: o tempo desta janela, a vaga e quem morreu */
 void air_set_paused(Air *a, bool paused);
@@ -26,10 +28,15 @@ int64_t air_lead(const Air *a, int seat);         /* quanto esta janela está à
 void air_align(Air *a, int seat);                 /* esta passa a contar do mesmo ponto que aquela (ao entrar na rede dela) */
 const char *air_name(const Air *a, int seat, int *profile);
 bool air_room(const Air *a, int seat, uint32_t n); /* cabe uma mensagem de n bytes? */
+bool air_idle_to(Air *a, int seat);               /* pela rede: a fila para ele está quase vazia? (o que não tem pressa só usa a sobra) */
 bool air_send(Air *a, int seat, uint32_t type, const void *data, uint32_t n);
 bool air_recv(Air *a, int *seat, uint32_t *type, uint8_t *data, uint32_t *n); /* data: AIR_MSG_MAX bytes */
 void air_publish(Air *a, int board, const void *data, uint32_t n);            /* n = 0: retira o aviso */
 void *air_lock(Air *a);                           /* a área comum (AIR_COMMON bytes, zerada quando a primeira janela chega), só para esta janela até air_unlock; NULL = sem vaga ou ocupada demais */
 void air_unlock(Air *a);
+bool air_area(Air *a);                            /* air_lock daria certo agora? Pela rede a área tem um dono por vez: se é outro, pede a ele e devolve false; tente de novo no próximo passo */
+const void *air_look(Air *a);                     /* pela rede: a última versão que se conhece da área, só para ler; NULL entre janelas (use air_lock) */
+bool air_is_lan(const Air *a);
+void air_debug(Air *a);                           /* ensaio: escreve o estado da conexão pela rede */
 uint32_t air_my_session(const Air *a);
 uint32_t air_read(const Air *a, int seat, int board, uint8_t *data);          /* o tamanho, ou 0; data: AIR_BOARD_MAX bytes */

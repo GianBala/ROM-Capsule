@@ -6,7 +6,7 @@
 #include <time.h>
 
 #include "frd.h"
-#include "gts.h"
+#include "depot.h"
 #include "nex.h"
 #include "soc.h"
 #include "svcutil.h"
@@ -57,7 +57,7 @@ typedef struct { uint32_t kind, source, type, p1, p2; union { char url[URL_MAX];
 enum { K_NOTICE = 1, K_PROBE, K_LETTER };
 static uint32_t event_size(const Event *e) { return (uint32_t)offsetof(Event, u) + (e->kind != K_LETTER ? URL_MAX : e->p1 < LETTER_MAX ? e->p1 : LETTER_MAX); }
 _Static_assert(sizeof(Event) <= AIR_MSG_MAX, "um aviso tem de caber numa mensagem do meio");
-struct NexGame { World *alone; GtsData *store; uint32_t target[100]; int targets; Event ev[EVENTS]; int evs; int shape; char url[URL_MAX]; };
+struct NexGame { Who me; World *alone; uint32_t target[100]; int targets; Event ev[EVENTS]; int evs; int shape; char url[URL_MAX]; };
 
 static struct NexGame *get(N3DS *n) { if (!n->nexgame) n->nexgame = calloc(1, sizeof *n->nexgame); return n->nexgame; }
 
@@ -71,8 +71,13 @@ void nexgame_message(N3DS *n, int from, const uint8_t *d, uint32_t len) {
   if (e.kind == K_PROBE) e.u.url[URL_MAX - 1] = 0;
   event_add(n, &e);
 }
+static int seat(N3DS *n);
+static World *enter(N3DS *n);
+static void leave(N3DS *n);
 void nexgame_tick(N3DS *n) {
   struct NexGame *g = n->nexgame;
+  const World *far_ = g && g->me.shown ? air_look(n3ds_air(n)) : NULL;
+  if (far_ && far_->who[seat(n)].session != air_my_session(n3ds_air(n)) && nexgame_ready(n) && enter(n)) leave(n); /* sumi da área (dois grupos se encontraram): volto sem esperar o jogo pedir algo */
   if (!g || !g->evs) return;
   int k = g->evs;
   g->evs = 0;
@@ -116,6 +121,26 @@ static void news(N3DS *n, const World *w, uint32_t type, uint32_t pid) {
   for (int s = 0; s < AIR_SEATS; s++) if (w->who[s].session && w->who[s].shown && w->who[s].pid != pid) notice(n, s, type, 0, pid);
 }
 static bool open_talk(const N3DS *n) { return n->ncch.title_id == 0x0004000000055D00 || n->ncch.title_id == 0x0004000000055E00; }
+/* o que veio de outro computador não é de confiança: tamanhos, textos e sim/não voltam ao que podem ser */
+static void yes_no(bool *b) { uint8_t v; memcpy(&v, b, 1); v = v != 0; memcpy(b, &v, 1); }
+static void tidy(World *w) {
+  for (int s = 0; s < AIR_SEATS; s++) {
+    Who *p = &w->who[s];
+    yes_no(&p->open_talk); yes_no(&p->shown);
+    if (p->sub_len > SUB_MAX) p->sub_len = 0;
+    if (p->card_len > CARD_MAX) p->card_len = 0;
+    if (p->wait_len > sizeof p->wait_key) p->wait_len = 0;
+    p->url[URL_MAX - 1] = 0;
+  }
+  for (int i = 0; i < ROOMS; i++) {
+    Room *m = &w->room[i];
+    if (m->attrs > ATTRS) m->attrs = 0;
+    if (m->app_len > APP_MAX) m->app_len = 0;
+    if (m->tail_len > TAIL) m->tail_len = 0;
+    for (int s = 0; s < AIR_SEATS; s++) m->in[s] = m->in[s] != 0;
+    m->desc[DESC_MAX - 1] = 0;
+  }
+}
 static World *enter(N3DS *n) {
   Air *a = n3ds_air(n);
   struct NexGame *g = get(n);
@@ -124,6 +149,7 @@ static World *enter(N3DS *n) {
   if (a && air_seat(a) >= 0) w = air_lock(a);
   else { if (!g->alone) g->alone = calloc(1, sizeof *g->alone); w = g->alone; }
   if (!w) return NULL;
+  if (air_is_lan(a)) tidy(w);
   uint32_t mine = a ? air_my_session(a) : 1;
   for (int s = 0; s < AIR_SEATS; s++) { /* quem fechou não deixa nada para trás */
     Who *p = &w->who[s];
@@ -135,11 +161,22 @@ static World *enter(N3DS *n) {
     if (pid) news(n, w, EV_GONE, pid);
   }
   Who *me = &w->who[seat(n)];
+  if (air_is_lan(a) && me->session != mine && g->me.shown) { /* a área é a de outro grupo, ou mudei de lugar: apresento-me de novo */
+    *me = g->me;
+    me->waiting = W_NO;
+    me->pid = n->ident.principal;
+    news(n, w, EV_ARRIVED, me->pid);
+  }
   me->session = mine; me->pid = n->ident.principal; me->open_talk = open_talk(n);
   memcpy(me->url, g->url, sizeof me->url);
   return w;
 }
-static void leave(N3DS *n) { Air *a = n3ds_air(n); if (a && air_seat(a) >= 0) air_unlock(a); }
+static void leave(N3DS *n) {
+  Air *a = n3ds_air(n);
+  if (air_is_lan(a)) { const World *w = air_look(a); if (w) n->nexgame->me = w->who[seat(n)]; }
+  if (a && air_seat(a) >= 0) air_unlock(a);
+}
+bool nexgame_ready(N3DS *n) { Air *a = n3ds_air(n); return !a || air_area(a); }
 
 void nexgame_leave(N3DS *n) {
   World *w = enter(n);
@@ -149,19 +186,23 @@ void nexgame_leave(N3DS *n) {
   n->nexgame->evs = 0;
   memset(&w->who[seat(n)], 0, sizeof(Who));
   leave(n);
+  memset(&n->nexgame->me, 0, sizeof(Who));
 }
 void nexgame_station(N3DS *n, const char *url) { struct NexGame *g = get(n); if (g) snprintf(g->url, sizeof g->url, "%s", url); }
-void nexgame_free(N3DS *n) { free(n->videos); n->videos = NULL; if (!n->nexgame) return; free(n->nexgame->alone); free(n->nexgame->store); free(n->nexgame); n->nexgame = NULL; }
+void nexgame_free(N3DS *n) { if (!n->nexgame) return; free(n->nexgame->alone); free(n->nexgame); n->nexgame = NULL; }
 
 bool nexgame_translate(N3DS *n, int seat_, uint8_t key[32], bool *known) {
-  World *w = enter(n);
+  static World far_;
+  const void *look = air_look(n3ds_air(n));
+  if (look) { memcpy(&far_, look, sizeof far_); tidy(&far_); }
+  World *w = look ? &far_ : enter(n);
   const Room *m = NULL;
   if (!w) return false;
   int me = seat(n);
   for (int i = 0; i < ROOMS; i++) if (w->room[i].id && w->room[i].in[me] && w->room[i].in[seat_] && (!m || w->room[i].id > m->id)) m = &w->room[i];
   bool differ = m && w->who[me].open_talk != w->who[seat_].open_talk;
   if (m) { memcpy(key, m->key, KEY); *known = true; }
-  leave(n);
+  if (!look) leave(n);
   return differ;
 }
 
@@ -595,7 +636,7 @@ static uint32_t gts_do(N3DS *n, Gts *g, uint32_t method, Rd *r, Wr *o) {
   switch (method) {
   case 40: { /* PrepareUploadPokemon: só reserva o número e a senha; o depósito nasce no 41 */
     wr_key(n, o, (Key){g->d->next++, new_password(n)});
-    return gts_commit(g) ? OK : ERR_STORE;
+    return depot_commit(n, DEPOT_GTS, &g->shelf) ? OK : ERR_STORE;
   }
   case 41: { /* UploadPokemon */
     Key k = rd_key(n, r);
@@ -608,7 +649,7 @@ static uint32_t gts_do(N3DS *n, Gts *g, uint32_t method, Rd *r, Wr *o) {
     uint32_t sig;
     rd_qbuf(r, &sig);
     if (r->bad) return ERR_ARGUMENT;
-    return gts_commit(g) ? OK : ERR_STORE;
+    return depot_commit(n, DEPOT_GTS, &g->shelf) ? OK : ERR_STORE;
   }
   case 42: { /* SearchPokemon */
     uint32_t cond[32], total = 0, given = 0;
@@ -650,8 +691,13 @@ static uint32_t gts_do(N3DS *n, Gts *g, uint32_t method, Rd *r, Wr *o) {
   case 44: { /* TradePokemon: os dois lados ficam guardados até cada dono buscar e apagar o seu */
     uint32_t e2 = rd_begin(n, r);
     uint64_t id = rd64(r);
-    GtsRec *d = gts_by_id(g, id);
+    GtsRec *d = gts_by_id(g, id), was;
+    const GtsRec *held = depot_held(n, id); /* o depósito é de outro computador, e já lhe pedi a troca: vale o que ele era então, mesmo que a cópia daqui já tenha mudado */
+    bool far = held || (d && shelf_guest_of(&g->shelf, (uint32_t)(d - g->d->rec)));
+    if (held) { was = *held; d = &was; }
     if (!d || d->kind != GTS_DEPOSIT || d->traded || d->owner == me || rd32(r) != d->version) return ERR_GONE;
+    static GtsRec trade_of; /* fora da pilha das threads do jogo */
+    if (far) { trade_of = *d; was = *d; d = &trade_of; }
     rd_end(r, e2);
     Key trade = rd_key(n, r), mine = rd_key(n, r);
     if (trade.id != d->id || trade.password != (d->password ^ me)) return ERR_DENIED;
@@ -667,18 +713,23 @@ static uint32_t gts_do(N3DS *n, Gts *g, uint32_t method, Rd *r, Wr *o) {
     bool data = rd8(r) != 0;
     if (r->bad) return ERR_ARGUMENT; /* sem gts_commit, nada do que mudou aqui fica */
     d->traded = 1; d->traded_when = nex_time(n); d->version++;
+    if (far) { /* o dono grava primeiro; só então a troca vale aqui */
+      int deal = depot_deal(n, &g->shelf, &was, d);
+      if (deal == DEAL_WAIT) return NEX_WAIT;
+      if (deal != DEAL_OK) return deal == DEAL_NO ? ERR_GONE : ERR_STORE;
+    }
     uint64_t got = mine.id;
     if (!got) got = g->d->next++; /* quem não tem depósito manda a chave zerada, já recebeu o Pokémon no 43 e não pede mais nada: o lado dele não é guardado */
     else if (!keeps) {
       GtsRec *m = gts_add(g);
-      if (!m) return ERR_STORE;
-      d = gts_by_id(g, id); /* acrescentar pode ter mudado o lugar dele */
+      if (!m) { if (far) depot_undo(n); return ERR_STORE; }
+      if (!far) d = gts_by_id(g, id); /* acrescentar pode ter mudado o lugar dele */
       m->id = mine.id; g->d->next--;
       m->password = mine.password; m->kind = GTS_DEPOSIT; m->owner = me; m->when = m->traded_when = d->traded_when; m->period = period; m->traded = 1;
       m->index_len = d->other_index_len; memcpy(m->index, d->other_index, GTS_INDEX); m->poke_len = d->other_len; memcpy(m->poke, d->other, GTS_POKE);
       m->other_index_len = d->index_len; memcpy(m->other_index, d->index, GTS_INDEX); m->other_len = d->poke_len; memcpy(m->other, d->poke, GTS_POKE);
     }
-    if (!gts_commit(g)) return ERR_STORE;
+    if (!depot_commit(n, DEPOT_GTS, &g->shelf)) { if (far) depot_undo(n); return ERR_STORE; }
     uint32_t a = wr_begin(n, o, 0);
     wr_download(n, o, d->id, d->index, data ? d->index_len : 0, d->poke, data ? d->poke_len : 0);
     wr64(o, got);
@@ -707,7 +758,7 @@ static uint32_t gts_do(N3DS *n, Gts *g, uint32_t method, Rd *r, Wr *o) {
     GtsRec *d = by_key(g, rd_key(n, r));
     if (!d || (rd8(r) != 0) != (d->traded != 0) || r->bad) return ERR_GONE; /* 0 = retirar o que deixei; 1 = já recebi a troca. Quem retira o que acabou de ser trocado precisa receber antes */
     gts_remove(g, d);
-    return gts_commit(g) ? OK : ERR_STORE;
+    return depot_commit(n, DEPOT_GTS, &g->shelf) ? OK : ERR_STORE;
   }
   default: return ERR_NOT_IMPLEMENTED;
   }
@@ -742,11 +793,11 @@ static uint32_t store_do(N3DS *n, Gts *g, uint32_t method, Rd *r, Wr *o) {
     if (!d) return ERR_STORE;
     d->kind = GTS_CARD; d->owner = me; d->type = type; d->period = period; d->when = nex_time(n); d->poke_len = k;
     if (k) memcpy(d->poke, m, k);
-    if (!gts_commit(g)) return ERR_STORE;
+    if (!depot_commit(n, DEPOT_GTS, &g->shelf)) return ERR_STORE;
     wr64(o, d->id);
     return OK;
   }
-  case 4: { uint32_t e = rd_begin(n, r); GtsRec *d = gts_by_id(g, rd64(r)); rd_end(r, e); if (d && d->kind == GTS_CARD && d->owner == n->ident.principal) { gts_remove(g, d); gts_commit(g); } return OK; } /* DeleteObject */
+  case 4: { uint32_t e = rd_begin(n, r); GtsRec *d = gts_by_id(g, rd64(r)); rd_end(r, e); if (d && d->kind == GTS_CARD && d->owner == n->ident.principal) { gts_remove(g, d); depot_commit(n, DEPOT_GTS, &g->shelf); } return OK; } /* DeleteObject */
   case 8: { uint32_t e = rd_begin(n, r); const GtsRec *d = gts_by_id(g, rd64(r)); (void)e; if (!d || d->kind != GTS_CARD) return ERR_GONE; wr_card(n, o, d); return OK; } /* GetMeta */
   case 9: { /* GetMetas */
     uint64_t id[100];
@@ -791,7 +842,7 @@ static uint32_t store_do(N3DS *n, Gts *g, uint32_t method, Rd *r, Wr *o) {
       res[i] = 0x00690001u;
     }
     if (r->bad) return ERR_ARGUMENT;
-    if (!gts_commit(g)) return ERR_STORE;
+    if (!depot_commit(n, DEPOT_GTS, &g->shelf)) return ERR_STORE;
     wr32(o, count);
     for (uint32_t i = 0; i < count; i++) wr32(o, res[i]);
     return OK;
@@ -802,8 +853,8 @@ static uint32_t store_do(N3DS *n, Gts *g, uint32_t method, Rd *r, Wr *o) {
 static uint32_t datastore(N3DS *n, uint32_t method, Rd *r, Wr *o) {
   Gts g;
   if (video_method(method, r, nex_headers(n))) return video_call(n, method, r, o);
-  if (!n->gts_path[0] && !n->nexgame->store && !(n->nexgame->store = calloc(1, sizeof(GtsData)))) return ERR_STORE;
-  if (!gts_begin(&g, n->gts_path, n->nexgame->store)) return ERR_STORE;
+  if (!depot_open(n, DEPOT_GTS, &g.shelf)) return ERR_STORE;
+  g.d = (GtsData *)g.shelf.d;
   uint32_t first = nex_headers(n) ? 47 : 40; /* os oito do GTS vêm depois dos comuns, que na versão da 7ª geração são sete a mais */
   if (nex_headers(n) && method == 55) method = first + 2; /* SearchPokemonV2, só do Ultra Sun e do Ultra Moon: mesmos parâmetros e mesma resposta da busca comum */
   uint32_t res = method >= first && method < first + 8 ? gts_do(n, &g, method - first + 40, r, o) : store_do(n, &g, method, r, o);

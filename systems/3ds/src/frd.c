@@ -14,7 +14,7 @@
 
 #define RES_OK 0u
 #define PREFIX "frd:"
-enum { FRIENDS_MAX = 100, KEY_SIZE = 16, MII_SIZE = 0x60, INFO_SIZE = 0xE0, PRESENCE_SIZE = 0x30, PLAYING_SIZE = 0x110, REL_COMPLETE = 1, REL_NOT_FOUND = 2, ATTR_FRIEND = 3 };
+enum { FRIENDS_MAX = 100, KEY_SIZE = 16, MII_SIZE = 0x60, INFO_SIZE = 0xE0, PRESENCE_SIZE = 0x30, PLAYING_SIZE = 0x110, REL_COMPLETE = 1, REL_NOT_FOUND = 2, ATTR_FRIEND = 3, CARD_SIZE = 0x1C0, CARD_AT = 0x10 };
 
 /* o que cada janela anuncia, e o que fica guardado */
 typedef struct { uint32_t magic, principal, local[2], title[2], code[2]; uint16_t name[FRD_NAME], pad; uint32_t when[2]; } Friend;
@@ -117,6 +117,21 @@ void frd_free(N3DS *n) {
   kobj_keep(&n->frd->news, NULL);
   free(n->frd);
   n->frd = NULL;
+}
+
+/* O cartão de apresentação: depois de uma troca ou batalha com alguém de "Passersby", a geração 6 oferece pôr a pessoa entre os amigos do console. Cada jogo pede o seu cartão (0x33), manda-o ao outro
+ * pela rede e entrega o que recebeu (0x34), e só segue quando o evento avisa que acabou. No aparelho o miolo vai cifrado e só o console o lê; aqui leva a mesma ficha que as janelas anunciam. */
+static void put_card(uint8_t o[CARD_SIZE], const Friend *f) {
+  memset(o, 0, CARD_SIZE);
+  put32(o + 4, f->principal); put32(o + 8, f->code[0]); put32(o + 12, f->code[1]);
+  memcpy(o + CARD_AT, f, sizeof *f);
+}
+static bool read_card(N3DS *n, uint32_t at, Friend *f) {
+  uint8_t b[CARD_SIZE] = {0};
+  sys_read(n, at, b, sizeof b);
+  memcpy(f, b + CARD_AT, sizeof *f);
+  f->name[FRD_NAME - 1] = 0;
+  return usable(f);
 }
 
 /* ---------- o serviço ---------- */
@@ -295,6 +310,27 @@ void frd_request(Cpu *c, KObj *s, uint32_t *cmd) {
     uint64_t code = cmd[1] | (uint64_t)cmd[2] << 32;
     bool good = code && friend_code_of((uint32_t)code) == code;
     reply(cmd, id, 2, 0, RES_OK); cmd[2] = id == 0x26 ? good : good ? (uint32_t)code : 0;
+    return;
+  }
+  case 0x0033: { /* GetMyApproachContext */
+    uint8_t card[CARD_SIZE];
+    put_card(card, &me);
+    send_buf(n, cmd, id, out, card, sizeof card);
+    return;
+  }
+  case 0x0034: { /* AddFriendWithApproach(evento, cartão do outro): o evento vem mesmo com um cartão ilegível, porque o jogo não sai da tela sem ele */
+    KObj *e = kobj_get(n, cmd[3], KT_EVENT);
+    Friend f;
+    if (read_card(n, cmd[5], &f)) meet(n, d, f);
+    if (e) kobj_signal(n, e);
+    reply(cmd, id, 1, 0, RES_OK);
+    return;
+  }
+  case 0x0035: { /* DecryptApproachContext: o cartão aberto, com a chave, o perfil e o nome */
+    uint8_t card[CARD_SIZE] = {0};
+    Friend f;
+    if (read_card(n, cmd[4], &f)) { put_key(card + 8, &f); profile(card + 24); put_name(card + 128, f.name); }
+    send_buf(n, cmd, id, out, card, sizeof card);
     return;
   }
   case 0x001D: case 0x0032: reply(cmd, id, 1, 0, RES_OK); return; /* UpdateGameModeDescription, SetClientSdkVersion */

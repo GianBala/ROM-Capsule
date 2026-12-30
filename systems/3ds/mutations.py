@@ -1004,6 +1004,10 @@ M = [
  # lista de amigos (frd.c)
  ('frd-amigo-de-si', 'src/frd.c', 'if (!usable(&f) || f.principal == n->ident.principal) return;', 'if (!usable(&f)) return;'),
  ('frd-hora-refeita', 'src/frd.c', ' else memcpy(f.when, d->f[at].when, sizeof f.when);', ' else { f.when[0] = (uint32_t)when; f.when[1] = (uint32_t)(when >> 32); }'),
+ ('frd-cartao-sem-evento', 'src/frd.c', 'if (e) kobj_signal(n, e);\n    reply(cmd, id, 1, 0, RES_OK);\n    return;\n  }\n  case 0x0035', 'reply(cmd, id, 1, 0, RES_OK);\n    return;\n  }\n  case 0x0035'),
+ ('frd-cartao-sem-amigo', 'src/frd.c', 'if (read_card(n, cmd[5], &f)) meet(n, d, f);', ''),
+ ('frd-cartao-vazio', 'src/frd.c', 'memcpy(o + CARD_AT, f, sizeof *f);', ''),
+ ('frd-cartao-aberto-sem-chave', 'src/frd.c', 'put_key(card + 8, &f); profile', 'profile'),
  ('frd-sem-guardar-novo', 'src/frd.c', 'if (fresh) d->count++;', ''),
  # sockets e http (soc.c, http.c)
  ('soc-porta-ocupada', 'src/soc.c', 'if (port && taken(k, port)) { word(cmd, id, E_ADDRINUSE); return; }', ''),

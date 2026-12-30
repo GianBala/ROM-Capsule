@@ -1061,6 +1061,8 @@ M = [
  ('video-limite-por-jogador', 'src/video.c', 'if (mine < EACH && all <', 'if (all <'),
  # X/Y com Omega Ruby/Alpha Sapphire (nexp2p.c)
  ('p2p-pacote-repetido', 'src/nexp2p.c', 'if (s->past[i].used && s->past[i].seq == seq) { Rc4 r = s->past[i].at; rc4_run(&r, d, len); return; }', ';'),
+ ('p2p-silencio-recomeca', 'src/nexp2p.c', 'if (known && memcmp(key, f->key, KEY)) {', 'if (1) {'),
+ ('p2p-sala-nova-chave-velha', 'src/nexp2p.c', 'if (known && memcmp(key, f->key, KEY)) {', 'if (0) {'),
  ('p2p-canal', 'src/nexp2p.c', 'else if (d[11] < CHANNELS) stream_run(f, d[11], seq,', 'else if (d[11] < CHANNELS) stream_run(f, 0, seq,'),
  # SpotPass, regras do Battle Spot e câmera (boss.c, cam.c, picture.c)
  ('boss-regras-incompletas', 'src/boss.c', ' || cart_rules(n, q, out + (packed ? PACK : 0)) != q->count) continue;', ' || !cart_rules(n, q, out + (packed ? PACK : 0))) continue;'),

@@ -17,7 +17,7 @@
 #include "n3ds.h"
 #include "soc.h"
 
-enum { HEAD = 30, KEY = 32, FLOWS = 16, CHANNELS = 2, PAST = 32, QUIET = 600 /* quadros sem mensagem: a conversa acabou, e a próxima pode usar outra sala */ };
+enum { HEAD = 30, KEY = 32, FLOWS = 16, CHANNELS = 2, PAST = 32, QUIET = 600 /* quadros sem mensagem: confere se a sala ainda é a mesma */ };
 enum { T_SYN = 0, T_CONNECT = 1, T_DATA = 2, T_USER = 5, O_CONNECTION = 1, SIG = 16, F_ACK = 1, F_RELIABLE = 2, F_MULTI_ACK = 0x200 };
 
 /* um sentido de uma conversa. Um pacote repetido usa a mesma parte do fluxo de antes, por isso o estado de cada um dos últimos fica guardado */
@@ -109,8 +109,14 @@ static void send_one(N3DS *n, int seat, uint16_t from, uint16_t to, uint8_t *d, 
     if (q->used && q->seat == seat && q->from == from && q->to == to && q->session == d[10]) f = q;
     if (!q->used || (old->used && q->last < old->last)) old = q;
   }
-  if (!f || n->frames - f->frame > QUIET) {
-    if (!f) f = old;
+  if (f && f->ready && n->frames - f->frame > QUIET) { /* o silêncio sozinho não diz nada: na sala de quatro os jogos passam minutos calados na mesma conversa, e a cifra dela continua de onde parou. Só outra sala é outra conversa */
+    uint8_t key[KEY];
+    bool known = false;
+    nexgame_translate(n, seat, key, &known);
+    if (known && memcmp(key, f->key, KEY)) { old = f; f = NULL; }
+  }
+  if (!f) {
+    f = old;
     memset(f, 0, sizeof *f);
     f->used = true; f->seat = seat; f->from = from; f->to = to; f->session = d[10];
   }

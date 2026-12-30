@@ -46,6 +46,15 @@ static void raw_send(int fd, int type, uint64_t t, uint32_t a, uint32_t b) {
   if (send(fd, &m, sizeof m, MSG_NOSIGNAL) != (ssize_t)sizeof m) perror("raw_send");
 }
 
+/* rede local, no próprio computador: a escuta na porta e b conecta nela (o papel vem do ambiente, lido a cada volta) */
+static void lan_turn(Link *a, Link *b) {
+  char h[16], c[16];
+  int port = 21000 + (int)getpid() % 20000;
+  snprintf(h, sizeof h, "H:%d", port); snprintf(c, sizeof c, "C:%d", port);
+  if (a) { setenv("POKE_LAN_DIRECT", h, 1); link_poll(a, 0); }
+  if (b) { setenv("POKE_LAN_DIRECT", c, 1); link_poll(b, 0); }
+}
+
 int main(void) {
   snprintf(SOCK, sizeof SOCK, PN_TMP GAME_BIN "_link_test_%d.sock", (int)getpid());
   unlink(SOCK);
@@ -290,6 +299,47 @@ int main(void) {
       link_close(&a, NULL);
     }
     CHECK(sobreviveu, "300 rodadas de lixo: nenhuma derrubou o programa nem estragou a fila");
+  }
+
+  puts("== rede local: a sessão sobrevive a quedas com o cabo aberto e parado");
+  {
+    static Link a, b;
+    link_init(&a, "teste", "Jogo A", 1, 2048); link_set_lan(&a, NULL); link_enable(&a, true); lan_turn(&a, NULL);
+    link_init(&b, "teste", "Jogo B", 2, 2048); link_set_lan(&b, NULL); link_enable(&b, true);
+    for (int i = 0; i < 1000 && !(link_connected(&a) && link_connected(&b)); i++) { lan_turn(&a, &b); link_wait(&a, 2); }
+    CHECK(link_connected(&a) && link_connected(&b) && a.host && !b.host, "as duas janelas se ligam por TCP");
+    uint64_t t = 0;
+    uint32_t dados = 0, lidos = 0;
+    int ordem = 1, voltas = 0;
+    for (int q = 0; q < 3; q++) { /* três quedas seguidas; entre elas, avisos que saem e o outro não lê */
+      for (int i = 0; i < 6000; i++) link_send(&a, LINK_TIME, ++t, 0, 0, 0);
+      PN_SOCK_CLOSE(b.fd); b.fd = -1; b.rx_n = 0; b.susp_ms = 1; b.susp_lim = INT64_MAX; /* a rede some: b fecha a conexão muda, como faz depois de LAN_QUIET_MS */
+      for (int i = 0; i < 100 && !a.susp_ms; i++) { lan_turn(&a, NULL); link_wait(&a, 2); }
+      for (int i = 0; i < 20000; i++) {
+        link_send(&a, LINK_TIME, ++t, 0, 0, 0);
+        if (i % 5000 == 2500) link_send(&a, LINK_DATA, t, ++dados, 0, 0);
+      }
+      for (int i = 0; i < 2000 && link_connected(&a) && (a.susp_ms || b.susp_ms); i++) { lan_turn(&a, &b); link_wait(&a, 1); }
+      if (link_connected(&a) && !a.susp_ms && !b.susp_ms) voltas++;
+    }
+    for (int i = 0; i < 500 && b.peer_t < t; i++) { lan_turn(&a, &b); link_wait(&b, 2); }
+    LinkMsg m;
+    while (link_pop(&b, &m)) if (m.a != ++lidos) ordem = 0;
+    CHECK(voltas == 3 && link_connected(&a) && link_connected(&b), "três quedas com 26 mil avisos de horário cada: a conexão volta em todas");
+    CHECK(ordem && lidos == dados && dados == 12, "nenhum evento do aparelho se perde, se repete ou troca de lugar");
+    CHECK(b.peer_t == t, "o último horário chega");
+    for (int q = 0; q < 4; q++) { /* a rede volta e cai de novo antes de b ler o que a mandou */
+      for (int i = 0; i < 6000; i++) link_send(&a, LINK_TIME, ++t, 0, 0, 0);
+      link_send(&a, LINK_DATA, t, ++dados, 0, 0);
+      PN_SOCK_CLOSE(b.fd); b.fd = -1; b.rx_n = 0; b.resuming = false; b.susp_ms = 1; b.susp_lim = INT64_MAX;
+      for (int i = 0; i < 100 && !a.susp_ms; i++) { lan_turn(&a, NULL); link_wait(&a, 2); }
+      for (int i = 0; i < 2000 && a.susp_ms && b.fd < 0; i++) { lan_turn(NULL, &b); link_wait(&a, 1); }
+      for (int i = 0; i < 100 && a.susp_ms; i++) { lan_turn(&a, NULL); link_wait(&a, 1); }
+    }
+    for (int i = 0; i < 1000 && link_connected(&a) && b.peer_t < t; i++) { lan_turn(&a, &b); link_wait(&b, 2); }
+    while (link_pop(&b, &m)) if (m.a != ++lidos) ordem = 0;
+    CHECK(link_connected(&a) && link_connected(&b) && ordem && lidos == dados && dados == 16 && b.peer_t == t, "quatro quedas seguidas, sem tempo de ler entre elas: a conexão volta e nada se perde");
+    link_enable(&a, false); link_enable(&b, false);
   }
 
   unlink(SOCK);

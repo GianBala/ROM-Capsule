@@ -249,9 +249,13 @@ static void lan_pump(Link *l) {
   }
 }
 
+static LinkMsg *lan_at(Link *l, uint32_t n) { return &l->hist[n % LAN_HIST]; }
+
 static bool lan_queue(Link *l, const LinkMsg *m) {
   if (!l->hist) return false;
-  l->hist[l->tx_seq++ % LAN_HIST] = *m;
+  uint32_t left = l->tx_seq - l->tx_next;
+  if (m->type == LINK_TIME && left && (left > 1 || !l->tx_off) && lan_at(l, l->tx_seq - 1)->type == LINK_TIME) l->tx_seq--; /* só o último horário importa: o que ainda não saiu dá lugar a este. São uns 1500 por segundo com o cabo aberto e parado, e numa queda eles encheriam a sessão em 5 s */
+  *lan_at(l, l->tx_seq++) = *m;
   if (!l->cork || (m->type < LINK_DATA && m->type != LINK_TIME) || l->tx_seq - l->tx_next >= 64) lan_pump(l);
   return true;
 }
@@ -266,6 +270,12 @@ static bool lan_say_back(Link *l) {
 /* a conexão nova está de pé e sei o que ele recebeu */
 static bool lan_restart(Link *l, uint32_t got, int64_t now) {
   if (l->tx_seq - got > LAN_HIST) { link_close(l, TR(l->lang, "Connection lost", "Conexão perdida")); return false; }
+  uint32_t w = got; /* o que ele não recebeu, sem os horários já superados: quedas seguidas também não enchem a sessão */
+  for (uint32_t i = got; i != l->tx_seq; i++) {
+    if (w != got && lan_at(l, i)->type == LINK_TIME && lan_at(l, w - 1)->type == LINK_TIME) w--;
+    *lan_at(l, w++) = *lan_at(l, i);
+  }
+  l->tx_seq = w;
   l->tx_next = got;
   l->tx_off = 0;
   l->resuming = false;

@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "gpuload.h"
 #include "hires.h"
 #include "pica_rast.h"
 #include "reslimit.h"
@@ -36,6 +37,7 @@
   X(PFNGLCHECKFRAMEBUFFERSTATUSPROC, CheckFramebufferStatus) X(PFNGLBLITFRAMEBUFFERPROC, BlitFramebuffer) X(PFNGLCLEARBUFFERFVPROC, ClearBufferfv) X(PFNGLCLEARBUFFERFIPROC, ClearBufferfi) \
   X(PFNGLGENSAMPLERSPROC, GenSamplers) X(PFNGLDELETESAMPLERSPROC, DeleteSamplers) X(PFNGLBINDSAMPLERPROC, BindSampler) X(PFNGLSAMPLERPARAMETERIPROC, SamplerParameteri) \
   X(PFNGLSAMPLERPARAMETERFPROC, SamplerParameterf) X(PFNGLSAMPLERPARAMETERFVPROC, SamplerParameterfv) \
+  X(PFNGLGETSTRINGIPROC, GetStringi) X(PFNGLGENQUERIESPROC, GenQueries) X(PFNGLBEGINQUERYPROC, BeginQuery) X(PFNGLENDQUERYPROC, EndQuery) X(PFNGLGETQUERYOBJECTIVPROC, GetQueryObjectiv) X(PFNGLGETQUERYOBJECTUI64VPROC, GetQueryObjectui64v) \
   X(PFNGLFENCESYNCPROC, FenceSync) X(PFNGLDELETESYNCPROC, DeleteSync) X(PFNGLCLIENTWAITSYNCPROC, ClientWaitSync)
 
 /* as do OpenGL 1.1 não têm tipo pronto em SDL_opengl_glext.h */
@@ -187,12 +189,18 @@ static const char FS2[] =
   "  s += textureLod(t, vec2(b.x - p.y * b.z, b.y - p.x * b.w), 0.0).rgb; } o = vec4(s / float(k * k), 1.0); }\n";
 
 /* A profundidade e o estêncil lidos como uma imagem RGBA8 (todos os jogos fazem isto para achar as bordas e desenhar o contorno dos personagens): R é o estêncil, e G, B e A os três bytes da
- * profundidade, do mais alto ao mais baixo. O OpenGL 3.3 não lê o estêncil num programa, então cada bit dele é uma passada com o teste de estêncil, somada às outras. */
+ * profundidade, do mais alto ao mais baixo. O estêncil é outra passada (FS4), com a extensão ARB_stencil_texturing, que todo driver atual tem. Sem ela o OpenGL 3.3 não lê o estêncil num programa, e cada
+ * bit dele vira uma passada com o teste de estêncil, somada às outras: com os 8 bits em uso, a tela dos iniciais do X e do Y fazia mais de cem passadas de tela cheia por imagem. */
 static const char FS3[] =
   "#version 330 core\n"
   "uniform sampler2D t; uniform vec4 a; out vec4 o;\n"
   "void main() { if (a.x > 0.0) { o = vec4(a.x, 0.0, 0.0, 0.0); return; } uint d = uint(texelFetch(t, ivec2(gl_FragCoord.xy), 0).r * 16777215.0 + 0.5);\n"
   "  o = vec4(0.0, vec3(uvec3(d >> 16, d >> 8, d) & 255u) / 255.0); }\n";
+
+static const char FS4[] =
+  "#version 330 core\n"
+  "uniform usampler2D t; out vec4 o;\n"
+  "void main() { o = vec4(float(texelFetch(t, ivec2(gl_FragCoord.xy), 0).r) / 255.0, 0.0, 0.0, 0.0); }\n";
 
 /* ------------------------------------------------------------------ estado */
 typedef struct { uint32_t tev[6][4], m[4]; int32_t ex[4]; float fogc[4]; uint32_t bord[4]; int32_t dim[4]; } StU;
@@ -227,9 +235,11 @@ enum { RING_PARTS = 4 };
 typedef struct { GLuint buf; GLenum target; uint32_t size, at; bool used[RING_PARTS]; GLsync done[RING_PARTS]; } Ring; /* de cada parte: se recebeu dados desde que o anel entrou nela, e o sinal de que a placa já os leu */
 /* a parte do estado que escolhe o programa: o que muda de quadro em quadro (cores, posições, tabelas) fica de fora */
 typedef struct { uint32_t tev[6][3], fl, kind, atest, wbuf, g[4], ua[4], ub[4], lf[8][2]; } Spec;
-typedef struct { Spec k; SDL_atomic_t state; GLuint prog; } SpecP; /* state: 0 = na fila, 1 = pronto, 2 = o driver recusou */
+typedef struct { Spec k; SDL_atomic_t state, px, taken; GLuint prog; } SpecP; /* state: 0 = na fila, 1 = pronto, 2 = o driver recusou; px: a área que ele desenharia no último quadro que o pediu */
+enum { TIMERS = 256 };
+typedef struct { GLuint id; uint64_t frame; int s; GpuPx px; } Timer; /* uma fila cujo tempo a placa ainda vai dizer */
 enum { SPEC_CAP = 1024 };
-#define COARSE_S 4
+#define COARSE_S 4 /* a escala das cenas novas; menos (H.rough) na placa que não a sustenta */
 #define LIMIT_MS 4.0 /* a espera pela imagem que cabe num quadro */
 #define LATE_MS 5.0 /* quanto um quadro espera pela imagem antes de repetir a anterior; mais que o limite de hires_paced, para o limitador enxergar o atraso */
 enum { STEADY = 15 }; /* em quantos quadros sem programa por compilar a cena deixa de ser nova */
@@ -239,7 +249,7 @@ static struct {
   char why[200];
   SDL_Window *win; SDL_GLContext ctx;
   SDL_Window *old_win; SDL_GLContext old_ctx;
-  GLuint prog[2], prog2, prog3, vao, vao0, fbo, fbo2, dummy, out_tex, scratch[2]; /* o rascunho de cada escala: a cheia e a de COARSE_S */
+  GLuint prog[2], prog2, prog3, prog4 /* 0 = sem ARB_stencil_texturing */, vao, vao0, fbo, fbo2, dummy, out_tex, scratch[2]; /* o rascunho de cada escala: a cheia e a das cenas novas */
   GLint u_a, u_b, u_k, u_a3;
   int out_w, out_h, scratch_w[2], scratch_h[2];
   int S, full, cap, max_tex, uba;
@@ -257,12 +267,15 @@ static struct {
   double left;                    /* o que sobrava do quadro antes de a janela ser desenhada (hires_left) */
   struct { Surf *s; uint32_t seq; } owed[2]; /* a imagem que a tela deixou de mostrar por não estar pronta */
   int want; ResLimit limit;
+  GpuLoad load; Timer timer[TIMERS]; uint32_t timer_a, timer_b; /* o tempo da placa (gpuload.h) */
+  GpuPx px, scene; uint64_t px_frame; double spent; /* a área deste quadro do jogo e a do último inteiro que desenhou, e o custo previsto do que já foi mandado neste */
+  int rough; bool in_rough; uint64_t skipped;    /* a escala das cenas novas nesta placa, e as filas que ficaram com a imagem do aparelho */
   bool automatic, coarse; int pending, steady; /* pouca resolução enquanto os programas da cena não ficam prontos; os desenhos deste quadro que esperam por um, e há quantos quadros nenhum espera */
   uint64_t flushes, natives, uploads, screens, misses, generic, repeats, mids;
   HrLate late[2];                 /* quantas vezes seguidas a imagem da tela não chegou a tempo */
   /* os programas por configuração, compilados por uma thread com o seu próprio contexto, que divide os objetos com o principal */
   SpecP *spec; uint32_t spec_n, spec_asked; int16_t *spec_at;
-  SDL_Window *cwin; SDL_GLContext cctx; SDL_Thread *cth; SDL_sem *csem; SDL_atomic_t cquit;
+  SDL_Window *cwin; SDL_GLContext cctx; SDL_Thread *cth; SDL_sem *csem; SDL_atomic_t cquit, spec_ready; /* spec_ready: quantas configurações a thread já pode ver */
 } H;
 
 const char *hires_reason(void) { return H.why; }
@@ -375,7 +388,7 @@ static Surf *surf_get(const uint8_t *p, uint32_t w, uint32_t h, int fmt, bool li
     s->p = p; s->w = w; s->h = h; s->fmt = fmt; s->linear = linear;
     s->bytes = w * h * (uint32_t)bpp_of(fmt);
     s->tex = image((int)w * H.S, (int)h * H.S, fmt < 0, NULL);
-    if (H.S > COARSE_S) { s->alt_s = COARSE_S; s->alt = image((int)w * COARSE_S, (int)h * COARSE_S, fmt < 0, NULL); }
+    if (H.S > H.rough) { s->alt_s = H.rough; s->alt = image((int)w * H.rough, (int)h * H.rough, fmt < 0, NULL); }
   }
   s->used = H.gen;
   return s;
@@ -536,17 +549,29 @@ static GLuint sampler(const RTex *t, bool one) { /* one: a imagem só tem um ní
 /* uma cópia de um pedaço de `s` (linhas de memória `row` a `row + h`): a textura que o jogo lê é o próprio alvo do desenho, ou só uma parte da imagem */
 static GLuint scratch_copy(const Surf *s, uint32_t row, uint32_t h) {
   int w = (int)s->w * H.S, hh = (int)h * H.S;
-  int k = H.S == COARSE_S;
+  int k = H.in_rough;
   if (H.scratch_w[k] != w || H.scratch_h[k] != hh) { drop(&H.scratch[k]); H.scratch[k] = image(w, hh, false, NULL); H.scratch_w[k] = w; H.scratch_h[k] = hh; }
   int y0 = (int)(s->h - row - h) * H.S;
   blit(s->tex, H.scratch[k], false, (int[]){0, y0, w, y0 + hh}, (int[]){0, 0, w, hh}, GL_NEAREST);
   return H.scratch[k];
 }
 
+/* o tempo da placa até timer_end entra na conta do quadro (gpuload.h); NULL = a placa está atrasada demais para mais uma medida */
+static Timer *timer_begin(GpuPx px) {
+  if (H.timer_b - H.timer_a >= TIMERS) return NULL;
+  Timer *t = &H.timer[H.timer_b % TIMERS];
+  if (!t->id) pGenQueries(1, &t->id);
+  t->frame = H.n ? H.n->frames : 0; t->s = H.S; t->px = px;
+  pBeginQuery(GL_TIME_ELAPSED, t->id);
+  return t;
+}
+static void timer_end(Timer *t) { if (t) { pEndQuery(GL_TIME_ELAPSED); H.timer_b++; } }
+
 static GLuint depth_image(Surf *s) {
   if (s->alias_ok) return s->alias;
   int w = (int)s->w * H.S, h = (int)s->h * H.S;
   if (!s->alias) s->alias = image(w, h, false, NULL);
+  Timer *tm = timer_begin((GpuPx){0});
   attach(H.fbo, &(Surf){.tex = s->alias}, NULL);
   pViewport(0, 0, w, h);
   pDisable(GL_SCISSOR_TEST); pDisable(GL_DEPTH_TEST); pDisable(GL_STENCIL_TEST); pDisable(GL_BLEND); pDisable(GL_COLOR_LOGIC_OP);
@@ -558,7 +583,15 @@ static GLuint depth_image(Surf *s) {
   pUniform4f(H.u_a3, 0, 0, 0, 0);
   pDrawArrays(GL_TRIANGLES, 0, 3);
   pBindTexture(GL_TEXTURE_2D, H.dummy);
-  if (s->st_bits) {
+  if (s->st_bits && H.prog4) {
+    pBindTexture(GL_TEXTURE_2D, s->tex);
+    pTexParameteri(GL_TEXTURE_2D, GL_DEPTH_STENCIL_TEXTURE_MODE, GL_STENCIL_INDEX);
+    pUseProgram(H.prog4);
+    pColorMask(1, 0, 0, 0);
+    pDrawArrays(GL_TRIANGLES, 0, 3);
+    pTexParameteri(GL_TEXTURE_2D, GL_DEPTH_STENCIL_TEXTURE_MODE, GL_DEPTH_COMPONENT);
+    pBindTexture(GL_TEXTURE_2D, H.dummy);
+  } else if (s->st_bits) {
     attach(H.fbo, &(Surf){.tex = s->alias}, s);
     pDepthMask(0); pStencilMask(0); pColorMask(1, 0, 0, 0);
     pEnable(GL_STENCIL_TEST); pStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
@@ -571,6 +604,7 @@ static GLuint depth_image(Surf *s) {
     pDisable(GL_STENCIL_TEST); pDisable(GL_BLEND);
   }
   pActiveTexture(GL_TEXTURE0 + 5);
+  timer_end(tm);
   s->alias_ok = true;
   return s->alias;
 }
@@ -604,6 +638,13 @@ static void list_begin(void) {
 }
 static void seal_all(void) { for (int i = 0; i < MAX_SURF; i++) if (H.surf[i].p && H.surf[i].touched) surf_seal(&H.surf[i]); }
 static void list_end(void) { BOTH(seal_all()); }
+
+/* a fila fica só na memória: o par em alta resolução é refeito de lá quando fizer falta */
+static void draw_native(const FB *f, int df) {
+  Surf *c = surf_find(f->color, f->w, f->h, f->cfmt, false), *d = f->depth ? surf_find(f->depth, f->w, f->h, df, false) : NULL;
+  if (c) { c->ok = false; clobber(c); }
+  if (d) { d->ok = false; clobber(d); }
+}
 
 static bool supported(const RQueue *q) {
   for (uint32_t i = 0; i < q->nst; i++) {
@@ -673,10 +714,16 @@ static int spec_thread(void *u) {
   (void)u;
   SDL_SetThreadPriority(SDL_THREAD_PRIORITY_LOW);
   bool ok = SDL_GL_MakeCurrent(H.cwin, H.cctx) == 0;
-  for (uint32_t i = 0;; i++) {
+  for (;;) {
     SDL_SemWait(H.csem);
     if (SDL_AtomicGet(&H.cquit)) break;
-    SpecP *s = &H.spec[i];
+    SpecP *s = NULL; /* o que cobre mais da tela primeiro: poucos programas fazem quase toda a cena */
+    for (int i = 0, n = SDL_AtomicGet(&H.spec_ready), best = -1; i < n; i++) {
+      int px = SDL_AtomicGet(&H.spec[i].px);
+      if (px > best && !SDL_AtomicGet(&H.spec[i].taken)) best = px, s = &H.spec[i];
+    }
+    if (!s) continue;
+    SDL_AtomicSet(&s->taken, 1);
     char src[2048];
     if (ok) {
       spec_source(&s->k, src, sizeof src);
@@ -694,7 +741,7 @@ static int spec_thread(void *u) {
 }
 
 /* o programa da configuração, ou 0 enquanto ele não existe */
-static GLuint spec_program(const StU *st, const LtU *l, bool wbuf) {
+static GLuint spec_program(const StU *st, const LtU *l, bool wbuf, double px) {
   if (!H.cth) return 0;
   Spec k;
   spec_key(st, l, wbuf, &k);
@@ -703,12 +750,13 @@ static GLuint spec_program(const StU *st, const LtU *l, bool wbuf) {
     SpecP *s = &H.spec[H.spec_at[h] - 1];
     if (memcmp(&s->k, &k, sizeof k)) continue;
     int state = SDL_AtomicGet(&s->state);
-    H.pending += state == 0;
+    if (state == 0) { H.pending++; SDL_AtomicSet(&s->px, (int)(px < 1e9 ? px : 1e9)); }
     return state == 1 ? s->prog : 0;
   }
   if (H.spec_n == SPEC_CAP) return 0;
   H.pending++;
   H.spec[H.spec_n].k = k;
+  SDL_AtomicSet(&H.spec[H.spec_n].px, (int)(px < 1e9 ? px : 1e9));
   H.spec_at[h] = (int16_t)++H.spec_n;
   return 0;
 }
@@ -728,6 +776,12 @@ static void spec_stop(void) {
   if (H.cctx) SDL_GL_DeleteContext(H.cctx);
   if (H.cwin) SDL_DestroyWindow(H.cwin);
   free(H.spec); free(H.spec_at);
+}
+
+/* só depois do envio: compilando durante o das texturas, a thread seguraria o driver */
+static void spec_ask(void) {
+  SDL_AtomicSet(&H.spec_ready, (int)H.spec_n);
+  for (; H.spec_asked < H.spec_n; H.spec_asked++) SDL_SemPost(H.csem);
 }
 
 static void enable(GLenum cap, bool on) { if (on) pEnable(cap); else pDisable(cap); }
@@ -789,21 +843,35 @@ void hires_paced(double frame) {
   /* uma cena nova traz dezenas de programas por compilar, e o geral na resolução cheia prenderia a placa por vários quadros: até eles ficarem prontos (menos de um segundo) desenha-se em pouca resolução.
    * O limitador não vê esse tempo, que não diz nada sobre a máquina */
   H.steady = H.pending ? 0 : H.steady + 1;
-  if (H.pending && hires_behind(ms > LIMIT_MS, H.late)) H.coarse = true;
+  const double period = 1000.0 * 4481136 / 268111856;
+  GpuPx px = H.px.own + H.px.gen > 0 ? H.px : H.scene;
+  if (H.pending) { /* a escala desta cena sai do que ela custa nesta placa */
+    if (H.coarse || hires_behind(ms > LIMIT_MS, H.late) || gpuload_cost(&H.load, px, H.S) > GPULOAD_FIT) {
+      int s = gpuload_fit(&H.load, px, 2, COARSE_S, GPULOAD_FIT);
+      if (!H.coarse || s < H.rough) H.rough = s;
+      H.coarse = true;
+    }
+  }
   H.pending = 0;
   if (H.coarse) {
-    if (H.steady >= STEADY) { H.coarse = false; H.limit = (ResLimit){0}; H.steady = 0; } /* a volta é cara para a placa: a tolerância de cena nova continua */
+    if (H.steady >= STEADY) { /* a volta é cara para a placa: a tolerância de cena nova continua. E a escala é a que a cena permite, agora com os programas dela */
+      H.coarse = false; H.limit = (ResLimit){0}; H.steady = 0;
+      if (H.automatic) H.cap = gpuload_fit(&H.load, (GpuPx){px.own + px.gen, 0}, 2, H.cap, GPULOAD_FIT);
+    }
     return; /* a resolução de antes volta no próximo quadro */
   }
   if (!H.automatic) return;
-  H.cap = reslimit_step(&H.limit, H.S, 2, H.want < MAX_S ? H.want : MAX_S, ms, frame, 1000.0 * 4481136 / 268111856, LIMIT_MS); /* vale no próximo hires_config */
+  H.cap = reslimit_step(&H.limit, H.S, 2, H.want < MAX_S ? H.want : MAX_S, ms, frame, period, LIMIT_MS); /* vale no próximo hires_config */
+  int hold = gpuload_hold(&H.load, H.S, 2, period);
+  if (hold < H.S && hold < H.cap) { H.cap = hold; H.limit = (ResLimit){.hold = H.limit.up && H.limit.hold < RESLIMIT_HOLD_MAX ? H.limit.hold * 2 : H.limit.hold}; }
+  else if (H.cap == H.S + 1 && !gpuload_room(&H.load, H.S, period)) { H.cap = H.S; H.limit.up = 0; }
 }
 
 static void set_scale(int s) {
-  if (s == H.S) return;
+  if (s == H.S) { H.in_rough = H.coarse; return; }
   enter();
   /* na pouca resolução de uma cena nova as imagens cheias ficam guardadas, e depois dela as pequenas */
-  bool keep = s == COARSE_S ? H.coarse : H.S == COARSE_S;
+  bool keep = s == H.rough ? H.coarse && !H.in_rough : H.in_rough;
   /* as imagens que valem passam para a escala nova: com o menu aberto o jogo não desenha outras */
   for (int i = 0; i < 2 * MAX_SURF; i++) {
     Surf *o = &H.sets[i / MAX_SURF][i % MAX_SURF];
@@ -818,6 +886,7 @@ static void set_scale(int s) {
     o->tex = t; o->alias = a; o->alias_ok = o->sent = false;
   }
   H.S = s;
+  H.in_rough = H.coarse;
 }
 
 /* os triângulos de um conjunto, em pedaços que as threads copiam para a placa ao mesmo tempo */
@@ -830,19 +899,36 @@ static void copy_part(void *p, int i) {
   for (; a < b; s++) for (; a < b && a - c->at[s] < c->seg[s].n; a++) { const Tri *t = &c->seg[s].t[a - c->at[s]]; put_tri(t, &c->q->st[t->st], &c->q->st[0].fb, c->v + 3 * a); }
 }
 
+/* as filas que a placa já acabou */
+static void timers_read(void) {
+  for (; H.timer_a != H.timer_b; H.timer_a++) {
+    Timer *t = &H.timer[H.timer_a % TIMERS];
+    GLint ok = 0;
+    GLuint64 ns = 0;
+    pGetQueryObjectiv(t->id, GL_QUERY_RESULT_AVAILABLE, &ok);
+    if (!ok) return;
+    pGetQueryObjectui64v(t->id, GL_QUERY_RESULT, &ns);
+    gpuload_add(&H.load, t->frame, t->s, t->px, (double)ns / 1e6);
+  }
+}
+/* A cena nova que a placa não desenharia a tempo com o programa geral fica com a imagem do aparelho, que já existe: melhor que parar o jogo */
+static bool too_heavy(GpuPx px) {
+  uint64_t f = H.n ? H.n->frames : 0;
+  if (f != H.px_frame) { if (H.px.own + H.px.gen > 0) H.scene = H.px; H.px = (GpuPx){0}; H.spent = 0; H.px_frame = f; }
+  H.px.own += px.own; H.px.gen += px.gen;
+  double c = gpuload_cost(&H.load, px, H.S);
+  bool heavy = px.gen > 0 && H.spent + c > (H.in_rough ? GPULOAD_HEAVY : GPULOAD_FIRST);
+  if (heavy) H.skipped++; else H.spent += c;
+  return heavy;
+}
+
 static void draw_queue(const RQueue *q, const TriSeg *seg, uint32_t nseg, uint32_t ntri) {
   const FB *f = &q->st[0].fb;
   int df = -1 - f->dfmt;
   bool ok = supported(q) && (int)f->w * H.S <= H.max_tex && (int)f->h * H.S <= H.max_tex && !(f->w & 7) && !(f->h & 7);
   H.flushes++;
   enter();
-  if (!ok) { /* fica só na memória: o par é refeito de lá quando fizer falta */
-    H.natives++;
-    Surf *c = surf_find(f->color, f->w, f->h, f->cfmt, false), *d = f->depth ? surf_find(f->depth, f->w, f->h, df, false) : NULL;
-    if (c) { c->ok = false; clobber(c); }
-    if (d) { d->ok = false; clobber(d); }
-    return;
-  }
+  if (!ok) { H.natives++; draw_native(f, df); return; }
   bool z = false; /* os desenhos de tela cheia deixam a profundidade no lugar sem usá-la: contá-la refaria a imagem dela, que outro alvo ocupou, a cada quadro */
   for (uint32_t i = 0; i < q->nst; i++) z |= q->st[i].dt_on || q->st[i].st_on || q->st[i].wdepth || q->st[i].wsten;
   Surf *c = surf_get(f->color, f->w, f->h, f->cfmt, false), *d = f->depth && z ? surf_get(f->depth, f->w, f->h, df, false) : NULL;
@@ -865,16 +951,17 @@ static void draw_queue(const RQueue *q, const TriSeg *seg, uint32_t nseg, uint32
   /* as texturas primeiro: uma cópia do próprio alvo troca o framebuffer */
   typedef struct { GLuint t[3], s[3], lut, fog, prog; } Bind;
   Bind *bind = calloc(q->nst, sizeof *bind);
-  bool *used = calloc(q->nst, 1);
-  uint8_t *ub = bind && used ? ring_map(&H.u, su * q->nst + lu * (q->nlight ? q->nlight : 1), (uint32_t)H.uba, &uo) : NULL;
-  if (!ub) { free(bind); free(used); return; }
-  for (uint32_t k = 0; k < nseg; k++) for (uint32_t i = 0; i < seg[k].n; i++) used[seg[k].t[i].st] = true;
+  double *area = calloc(q->nst, sizeof *area); /* de cada estado, em pixels do aparelho; 0 = nenhum triângulo */
+  uint8_t *ub = bind && area ? ring_map(&H.u, su * q->nst + lu * (q->nlight ? q->nlight : 1), (uint32_t)H.uba, &uo) : NULL;
+  if (!ub) { free(bind); free(area); return; }
+  for (uint32_t k = 0; k < nseg; k++) for (uint32_t i = 0; i < seg[k].n; i++) { const Tri *t = &seg[k].t[i]; area[t->st] += t->x1 < t->x0 || t->y1 < t->y0 ? 1 : 0.5 * (t->x1 - t->x0 + 1) * (t->y1 - t->y0 + 1); }
   LtU *lt = calloc(q->nlight + 1, sizeof *lt); /* a memória da placa é só de escrita: a configuração é lida desta cópia */
-  if (!lt) { pUnmapBuffer(GL_UNIFORM_BUFFER); free(bind); free(used); return; }
+  if (!lt) { pUnmapBuffer(GL_UNIFORM_BUFFER); free(bind); free(area); return; }
   for (uint32_t i = 0; i < q->nlight; i++) { light_block(q->light[i], &lt[i]); memcpy(ub + su * q->nst + lu * i, &lt[i], sizeof *lt); }
   pActiveTexture(GL_TEXTURE0 + 5); /* uma unidade só para criar imagens */
   bool copied = false;
-  for (uint32_t i = 0; i < q->nst; i++) if (used[i]) {
+  GpuPx px = {0};
+  for (uint32_t i = 0; i < q->nst; i++) if (area[i]) {
     const RState *s = &q->st[i];
     uint32_t kind[3] = {0, 0, 0};
     for (int k = 0; k < 3; k++) if ((s->tex_used >> k) & 1) {
@@ -894,12 +981,15 @@ static void draw_queue(const RQueue *q, const TriSeg *seg, uint32_t nseg, uint32
     memcpy(ub + su * i, &st, sizeof st);
     uint32_t li = 0;
     if (s->light_on) while (li + 1 < q->nlight && q->light[li] != s->light) li++;
-    bind[i].prog = spec_program(&st, &lt[li], s->wbuf);
-    if (!bind[i].prog) { bind[i].prog = H.prog[s->wbuf]; H.generic++; }
+    bind[i].prog = spec_program(&st, &lt[li], s->wbuf, area[i]);
+    if (bind[i].prog) px.own += area[i]; else { bind[i].prog = H.prog[s->wbuf]; H.generic++; px.gen += area[i]; }
   }
   free(lt);
   pBindBuffer(GL_UNIFORM_BUFFER, H.u.buf);
   pUnmapBuffer(GL_UNIFORM_BUFFER);
+  timers_read();
+  if (too_heavy(px)) { free(bind); free(area); draw_native(f, df); spec_ask(); return; }
+  Timer *tm = timer_begin(px);
   attach(H.fbo, c, d);
   pViewport(0, 0, (int)f->w * H.S, (int)f->h * H.S);
   pBindVertexArray(H.vao);
@@ -934,16 +1024,20 @@ static void draw_queue(const RQueue *q, const TriSeg *seg, uint32_t nseg, uint32
     i = e;
   }
   for (GLuint k = 0; k < 3; k++) { pBindSampler(k, 0); pActiveTexture(GL_TEXTURE0 + k); pBindTexture(GL_TEXTURE_2D, H.dummy); } /* nenhuma imagem fica presa: ela pode ser o próximo alvo */
-  pFlush(); /* a placa trabalha enquanto o motor rasteriza */
-  for (; H.spec_asked < H.spec_n; H.spec_asked++) SDL_SemPost(H.csem); /* só agora: compilando durante o envio das texturas, a thread seguraria o driver */
-  free(bind); free(used);
+  timer_end(tm);
+  uint64_t t0 = SDL_GetPerformanceCounter();
+  pFlush(); /* a placa trabalha enquanto o motor rasteriza. Com a fila dela cheia é aqui que o driver segura o jogo */
+  H.wait += (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
+  spec_ask();
+  free(bind); free(area);
 done:
   clobber(c); if (d) clobber(d);
   c->ok = c->rich = c->touched = true; c->gen = H.gen; c->sent = false;
   if (d) {
-    d->ok = d->rich = d->touched = true; d->gen = H.gen; d->alias_ok = false;
+    d->ok = d->rich = d->touched = true; d->gen = H.gen;
     for (uint32_t i = 0; i < q->nst; i++) {
       const RState *s = &q->st[i];
+      if (s->wdepth || s->wsten) d->alias_ok = false; /* só com o teste ligado a imagem continua a mesma */
       if (s->wsten) d->st_bits |= s->st_op[0] > 2 || s->st_op[1] > 2 || s->st_op[2] > 2 ? s->st_wm : s->st_ref & s->st_wm;
     }
   }
@@ -1181,7 +1275,7 @@ void hires_config(int res, bool aa, double ratio) {
   if (lim > MAX_S) lim = MAX_S;
   if (H.automatic && lim > H.cap) lim = H.cap;
   H.full = s > lim ? lim : s;
-  if (H.coarse && lim > COARSE_S) lim = COARSE_S;
+  if (H.coarse && lim > H.rough) lim = H.rough;
   set_scale(s > lim ? lim : s);
 }
 
@@ -1195,6 +1289,13 @@ void hires_attach(N3DS *n) {
   n->hr = &OPS; H.n = n;
 }
 
+static bool has(const char *ext) {
+  GLint n = 0;
+  pGetIntegerv(GL_NUM_EXTENSIONS, &n);
+  for (GLint i = 0; i < n; i++) { const char *e = (const char *)pGetStringi(GL_EXTENSIONS, (GLuint)i); if (e && !strcmp(e, ext)) return true; }
+  return false;
+}
+
 static bool build(void) {
   for (int i = 0; i < 2; i++) {
     char head[1024];
@@ -1204,6 +1305,8 @@ static bool build(void) {
   H.prog2 = program(VS2, FS2, "");
   H.prog3 = program(VS2, FS3, "");
   if (!H.prog[0] || !H.prog[1] || !H.prog2 || !H.prog3) return fail("o driver recusou os programas da placa de video");
+  if (has("GL_ARB_stencil_texturing")) H.prog4 = program(VS2, FS4, "");
+  if (H.prog4) { pUseProgram(H.prog4); pUniform1i(pGetUniformLocation(H.prog4, "t"), 0); }
   prepare(H.prog[0]); prepare(H.prog[1]);
   pUseProgram(H.prog3);
   pUniform1i(pGetUniformLocation(H.prog3, "t"), 0);
@@ -1260,7 +1363,7 @@ bool hires_start(N3DS *n) {
       pGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &H.uba);
       if (H.uba < 16) H.uba = 16;
       H.tex = calloc(TEX_CAP, sizeof *H.tex);
-      H.S = 1; H.cap = MAX_S;
+      H.S = 1; H.cap = MAX_S; H.rough = COARSE_S;
       ok = H.tex && build();
       if (ok) spec_start();
     }
@@ -1296,7 +1399,7 @@ void hires_report(FILE *f) {
   int ns = 0;
   for (int i = 0; i < MAX_SURF; i++) ns += (H.sets[0][i].p != NULL) + (H.sets[1][i].p != NULL);
   enter();
-  fprintf(f, "[hires] %s, %dx, %.2f ms de espera pela placa de video por quadro; %llu filas (%llu so em 1x), %llu recargas da memoria, telas: %llu em alta e %llu do aparelho; %d imagens, %u texturas (%.0f MiB), %u programas (%llu usos do geral), %llu imagens repetidas, %llu quadros extras, erro GL %04X\n",
+  fprintf(f, "[hires] %s, %dx, %.2f ms de espera pela placa de video por quadro; %llu filas (%llu so em 1x), %llu recargas da memoria, telas: %llu em alta e %llu do aparelho; %d imagens, %u texturas (%.0f MiB), %u programas (%llu usos do geral), %llu imagens repetidas, %llu quadros extras, placa: %.2f ns por pixel (%.2f no programa geral), %llu filas do aparelho em cena nova, erro GL %04X\n",
           (const char *)pGetString(GL_RENDERER), H.S, H.wait_ms, (unsigned long long)H.flushes, (unsigned long long)H.natives, (unsigned long long)H.uploads, (unsigned long long)H.screens,
-          (unsigned long long)H.misses, ns, H.tex_n, (double)H.tex_bytes / 1048576.0, H.spec_n, (unsigned long long)H.generic, (unsigned long long)H.repeats, (unsigned long long)H.mids, pGetError());
+          (unsigned long long)H.misses, ns, H.tex_n, (double)H.tex_bytes / 1048576.0, H.spec_n, (unsigned long long)H.generic, (unsigned long long)H.repeats, (unsigned long long)H.mids, H.load.own, H.load.gen, (unsigned long long)H.skipped, pGetError());
 }

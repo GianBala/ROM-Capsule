@@ -15,7 +15,8 @@ enum { SH_DONE = 0, SH_END = 1, SH_BREAK = 2 };
 enum { SH_MAX_STEPS = 100000, SH_MAX_DEPTH = 32 }; /* a profundidade conta CALL, IF e LOOP aninhados (os do hardware são poucos); sem limite, um IF com destino para trás recursa até estourar a pilha */
 
 typedef struct ShState {
-  const ShUnit *u;                /* a unidade que roda: o programa, os descritores e os uniformes dela */
+  const ShProg *p;                /* o programa */
+  const ShUni *c;                 /* os uniformes e o ponto de entrada (os dela, ou a cópia de um desenho que espera a vez) */
   V4 in[16], out[16], tmp[16];
   int a0[2], al;
   bool cx, cy;
@@ -25,6 +26,9 @@ typedef struct ShState {
   void *ctx;
 } ShState;
 
-void sh_prepare(ShUnit *u); /* decodifica o programa, se mudou; antes de sh_run, fora das threads */
+void sh_prepare(ShUnit *u); /* acha em u->prog o programa que está na unidade, e o decodifica se ele é novo; antes de sh_run, fora das threads */
+/* Um desenho que espera a vez usa o programa de quando chegou. Nenhum programa pedido desde o último sh_release perde o lugar enquanto sh_full for falso. */
+bool sh_full(void);
+void sh_release(void);
 void sh_run(ShState *s);    /* roda do ponto de entrada até o END */
 #endif

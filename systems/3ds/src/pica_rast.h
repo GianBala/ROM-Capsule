@@ -61,8 +61,11 @@ typedef struct {
 } Tri;
 
 /* uma lista de triângulos que cresce, e um trecho de uma */
-typedef struct { Tri *t; uint32_t n, cap; } TriList;
+typedef struct { Tri *t; uint32_t n, cap; uint64_t area; } TriList;
 typedef struct { const Tri *t; uint32_t n; } TriSeg;
+
+/* um vértice em coordenadas de recorte com os atributos na ordem acima, a projeção na tela e os planos de que está fora (bits PL_*; o bit PL_N marca uma projeção sem uso) */
+typedef struct { float p[4], a[A_N], x, y; uint32_t out; } CV;
 
 /* os desenhos à espera de rasterização */
 typedef struct RQueue {
@@ -74,6 +77,14 @@ typedef struct RQueue {
   TriSeg *mid; uint32_t nseg, nmid;
   struct MidJob *job; uint32_t njob, cjob; /* o que falta montar: queue_flush monta todos de uma vez, repartidos entre as threads */
   uint64_t area;                  /* a soma das áreas das caixas: o trabalho estimado */
+  /* os desenhos cujos vértices ainda não foram processados (vtx_run, em pica.c), na ordem deles; os índices de todos ficam em `vidx` */
+  struct VtxDraw *vd; uint32_t nvd, cvd, vtri; /* vtri: quantos triângulos eles podem dar */
+  uint32_t *vidx; uint32_t nvidx, cvidx;
+  CV *vcv; uint32_t cvcv;
+  struct VtxPart *part; uint32_t cpart;
+  TriList *vout; uint32_t cvout;
+  Tri *old; uint32_t cold;        /* a lista que `tri` substituiu: a memória serve à próxima */
+  int16_t (*rows)[2]; uint32_t nrows, crows; /* as linhas (y0, y1) dos primeiros `nrows` triângulos: cada faixa procura os seus aqui, sem passar pela lista, 60 vezes maior */
   LightS **light; uint32_t nlight, clight;
   float (**lut)[256][2]; uint32_t nlut, clut;
   ProcS **proc; uint32_t nproc, cproc;
@@ -81,8 +92,6 @@ typedef struct RQueue {
 } RQueue;
 
 /* ------------------------------------------------------------------ vértices */
-/* um vértice em coordenadas de recorte com os atributos na ordem acima, a projeção na tela e os planos de que está fora (bits PL_*; o bit PL_N marca uma projeção sem uso) */
-typedef struct { float p[4], a[A_N], x, y; uint32_t out; } CV;
 /* o que a projeção usa dos registradores, decodificado uma vez por desenho */
 typedef struct { float hw, hh, vx, vy, zs, zo, user[4]; int x0, y0, x1, y1, cull; bool uclip; uint32_t st; } Asm;
 enum { PL_W, PL_NEAR, PL_FAR, PL_USER, PL_X0, PL_X1, PL_Y0, PL_Y1, PL_N };
@@ -94,7 +103,7 @@ typedef struct {
   void (*strip)(const RQueue *q, int y0, int y1, Worker *w); /* rasteriza as linhas y0 a y1 - 1 de todos os triângulos da fila */
   void (*light1)(const LightS *l, const float quat[4], const float view[3], uint8_t out[8]);
   /* o shader de vértices de 8 vértices de uma vez, [registrador][componente][vértice] (alinhados em 32 bytes); false = os vértices tomaram caminhos diferentes e `out` não vale */
-  bool (*sh8)(const ShUnit *u, const float in[16][4][8], float out[16][4][8]);
+  bool (*sh8)(const ShProg *p, const ShUni *c, const float in[16][4][8], float out[16][4][8]);
   void (*cv8)(const CvMap *m, const Asm *a, const float out[16][4][8], CV *cv, int n); /* as saídas de sh8 viram n vértices prontos para a montagem */
   const char *name;
 } RastOps;

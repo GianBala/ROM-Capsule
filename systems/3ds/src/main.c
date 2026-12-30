@@ -93,56 +93,76 @@ static int16_t *wav_buf;
 static int wav_n;
 enum { WAV_MAX = 32728 * 120 };
 
-/* Laço paralelo para a rasterização da GPU: threads de trabalho fixas, que pegam os índices de um trabalho um a um; a thread do motor também trabalha. */
-typedef struct { void (*fn)(void *, int); void *ctx; int count, next, done; } PoolJob;
+/* Laço paralelo da GPU: threads de trabalho fixas, que pegam os índices de um trabalho um a um; a thread do motor também trabalha.
+ * Um quadro tem dezenas de trabalhos de fração de milissegundo, e dormir e acordar entre um e outro custava mais do que eles, sobretudo no Linux. O trabalho atual vai num número só (`ticket`: o
+ * próximo índice nos 24 bits de baixo e a quantidade nos 24 seguintes), que cada thread soma sem trava, e quem fica sem trabalho ainda o espera acordado por POOL_SPIN_US antes de dormir. */
+enum { POOL_BITS = 24, POOL_SPIN_US = 60 };
+#define POOL_NEXT ((1u << POOL_BITS) - 1)
+static struct { void (*fn)(void *, int); void *ctx; } pool_job;
+static uint64_t pool_ticket;
+static int pool_done, pool_asleep; /* índices terminados; threads dormindo */
 static SDL_mutex *pool_mx;
-static SDL_cond *pool_work, *pool_idle;
-static PoolJob pool_job;
+static SDL_cond *pool_work;
 static bool pool_quit;
 static SDL_Thread *pool_th[8];
 static int pool_n;
 
+static inline void cpu_relax(void) {
+#if defined(__x86_64__) || defined(__i386__)
+  __builtin_ia32_pause();
+#endif
+}
+static bool pool_has(void) { uint64_t t = __atomic_load_n(&pool_ticket, __ATOMIC_SEQ_CST); return (t & POOL_NEXT) < (t >> POOL_BITS & POOL_NEXT); }
+/* um índice do trabalho atual, ou -1. Com ele na mão o trabalho não acaba, e fn e ctx são os dele */
+static int pool_take(void) {
+  if (!pool_has()) return -1; /* sem trabalho nada é somado: a soma nunca chega à quantidade */
+  uint64_t t = __atomic_fetch_add(&pool_ticket, 1, __ATOMIC_ACQ_REL);
+  return (t & POOL_NEXT) < (t >> POOL_BITS & POOL_NEXT) ? (int)(t & POOL_NEXT) : -1;
+}
+
 static int pool_main(void *arg) {
   if (arg) pace_thread();
-  SDL_LockMutex(pool_mx);
-  for (;;) {
-    while (!pool_quit && pool_job.next >= pool_job.count) SDL_CondWait(pool_work, pool_mx);
-    if (pool_quit) break;
-    int i = pool_job.next++;
-    void (*fn)(void *, int) = pool_job.fn;
-    void *ctx = pool_job.ctx;
-    SDL_UnlockMutex(pool_mx);
-    fn(ctx, i);
+  const Uint64 spin = SDL_GetPerformanceFrequency() * POOL_SPIN_US / 1000000;
+  while (!__atomic_load_n(&pool_quit, __ATOMIC_ACQUIRE)) {
+    int i = pool_take();
+    if (i >= 0) {
+      pool_job.fn(pool_job.ctx, i);
+      __atomic_add_fetch(&pool_done, 1, __ATOMIC_RELEASE);
+      continue;
+    }
+    Uint64 t0 = SDL_GetPerformanceCounter();
+    while (!pool_has() && SDL_GetPerformanceCounter() - t0 < spin) for (int k = 0; k < 16; k++) cpu_relax();
+    if (pool_has()) continue;
     SDL_LockMutex(pool_mx);
-    if (++pool_job.done == pool_job.count) SDL_CondSignal(pool_idle);
+    __atomic_add_fetch(&pool_asleep, 1, __ATOMIC_SEQ_CST); /* antes de olhar de novo: pool_for publica o trabalho antes de contar quem dorme */
+    while (!pool_quit && !pool_has()) SDL_CondWait(pool_work, pool_mx);
+    __atomic_sub_fetch(&pool_asleep, 1, __ATOMIC_SEQ_CST);
+    SDL_UnlockMutex(pool_mx);
   }
-  SDL_UnlockMutex(pool_mx);
   return 0;
 }
 
 static void (*pool_between)(void); /* na thread da janela, entre uma fatia e outra (N3DS.between) */
 static void pool_for(void (*fn)(void *, int), void *ctx, int count) {
-  SDL_LockMutex(pool_mx);
-  pool_job = (PoolJob){fn, ctx, count, 0, 0};
-  SDL_CondBroadcast(pool_work);
-  while (pool_job.next < pool_job.count) {
-    int i = pool_job.next++;
-    SDL_UnlockMutex(pool_mx);
+  if (count <= 0) return;
+  pool_job.fn = fn; pool_job.ctx = ctx;
+  __atomic_store_n(&pool_done, 0, __ATOMIC_RELAXED);
+  __atomic_store_n(&pool_ticket, (uint64_t)count << POOL_BITS, __ATOMIC_SEQ_CST);
+  if (count > 1 && __atomic_load_n(&pool_asleep, __ATOMIC_SEQ_CST)) { SDL_LockMutex(pool_mx); SDL_CondBroadcast(pool_work); SDL_UnlockMutex(pool_mx); }
+  for (int i; (i = pool_take()) >= 0;) {
     fn(ctx, i);
     if (pool_between) pool_between();
-    SDL_LockMutex(pool_mx);
-    pool_job.done++;
+    __atomic_add_fetch(&pool_done, 1, __ATOMIC_RELEASE);
   }
-  while (pool_job.done < pool_job.count) SDL_CondWait(pool_idle, pool_mx);
-  pool_job.count = pool_job.next = pool_job.done = 0;
-  SDL_UnlockMutex(pool_mx);
+  /* o que falta já está na mão das outras; com menos núcleos do que threads, a que falta pode estar esperando a vez */
+  for (int k = 0; __atomic_load_n(&pool_done, __ATOMIC_ACQUIRE) < count; k++) if (k < 2000) cpu_relax(); else SDL_Delay(0);
 }
 
 static void pool_start(N3DS *n, bool window) {
   int cpus = getenv("PN_THREADS") ? atoi(getenv("PN_THREADS")) : SDL_GetCPUCount(); /* PN_THREADS força o número de threads de rasterização (1 = tudo na thread do motor) */
   pool_n = cpus > 8 ? 8 : cpus < 1 ? 1 : cpus;
   if (pool_n < 2) return;
-  pool_mx = SDL_CreateMutex(); pool_work = SDL_CreateCond(); pool_idle = SDL_CreateCond();
+  pool_mx = SDL_CreateMutex(); pool_work = SDL_CreateCond();
   for (int i = 0; i < pool_n - 1; i++) pool_th[i] = SDL_CreateThread(pool_main, "raster", window ? n : NULL);
   n3ds_set_parallel(n, pool_for, pool_n);
 }
@@ -176,11 +196,11 @@ static void pool_stop(N3DS *n) {
   if (pool_n < 2) return;
   if (!g_dead) n3ds_set_parallel(n, NULL, 0);
   SDL_LockMutex(pool_mx);
-  pool_quit = true;
+  __atomic_store_n(&pool_quit, true, __ATOMIC_RELEASE);
   SDL_CondBroadcast(pool_work);
   SDL_UnlockMutex(pool_mx);
   for (int i = 0; i < pool_n - 1; i++) SDL_WaitThread(pool_th[i], NULL);
-  SDL_DestroyCond(pool_work); SDL_DestroyCond(pool_idle); SDL_DestroyMutex(pool_mx);
+  SDL_DestroyCond(pool_work); SDL_DestroyMutex(pool_mx);
   pool_n = 0;
 }
 

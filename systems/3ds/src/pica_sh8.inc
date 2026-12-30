@@ -4,7 +4,8 @@
  * (JMPC) que separa o grupo, e o que mais não couber nisso (`fail`), faz sh8 desistir (devolver false), e quem chamou refaz o grupo um por um. */
 
 typedef struct {
-  const ShUnit *u;
+  const ShProg *p;
+  const ShUni *c;
   const F (*in)[4];
   F (*out)[4], tmp[16][4];
   I a0[2], cx, cy;
@@ -37,7 +38,7 @@ AI void src8(S8 *s, const ShSrc *c, unsigned need, F o[4]) {
       I off = s->a0[c->idx - 1];
       I i = (ci + (off & ~((off < -128) | (off > 127)))) & 0x7F, one = i > 95;
       i = (i & ~one) * 4;
-      for (int k = 0; k < 4; k++) if ((need >> k) & 1) o[k] = sel(one, FI(1.0f), (F)gather((const uint32_t *)&s->u->fconst[0][c->sw[k]], i));
+      for (int k = 0; k < 4; k++) if ((need >> k) & 1) o[k] = sel(one, FI(1.0f), (F)gather((const uint32_t *)&s->c->fconst[0][c->sw[k]], i));
     } else {
       if (c->idx) {
         int off = c->idx == 3 ? s->al : s->a0[c->idx - 1][0];
@@ -45,7 +46,7 @@ AI void src8(S8 *s, const ShSrc *c, unsigned need, F o[4]) {
         if (off < -128 || off > 127) off = 0;
         ci = (ci + off) & 0x7F;
       }
-      for (int k = 0; k < 4; k++) if ((need >> k) & 1) o[k] = splatf(ci > 95 ? 1.0f : s->u->fconst[ci][c->sw[k]]);
+      for (int k = 0; k < 4; k++) if ((need >> k) & 1) o[k] = splatf(ci > 95 ? 1.0f : s->c->fconst[ci][c->sw[k]]);
     }
   }
   if (c->neg) for (int k = 0; k < 4; k++) if ((need >> k) & 1) o[k] = (F)((I)o[k] ^ (int32_t)0x80000000u);
@@ -76,11 +77,11 @@ AI I cmp_op8(uint32_t op, F a, F b) {
 
 static int run8(S8 *s, uint32_t pc, uint32_t end, int depth) {
   if (depth > SH_MAX_DEPTH) ENDED;
-  const ShUnit *u = s->u;
-  if (end > u->code_top) end = u->code_top;
+  const ShProg *p = s->p;
+  if (end > p->top) end = p->top;
   while (pc < end) {
     if (++s->steps > SH_MAX_STEPS) { s->fail |= s->split; ENDED; } /* separados, os dois caminhos contam: quem decide é a conta de um por um */
-    const ShOp *o = &u->ops[pc++];
+    const ShOp *o = &p->ops[pc++];
     const unsigned wm = o->wm;
     F a[4], b[4], c[4], r[4];
 #define EACH(e) for (int k = 0; k < 4; k++) if ((wm >> k) & 1) r[k] = (e)
@@ -127,7 +128,7 @@ static int run8(S8 *s, uint32_t pc, uint32_t end, int depth) {
     case O_BREAKC: { I y; if (cond8(s, o->ins, &y)) { s->out_loop |= y; live8(s, s->live & ~y); if (!any8(s->live)) return SH_BREAK; } continue; }
     case O_CALL: {
       I y = s->live, was = s->live;
-      int go = o->kind == 0 ? 1 : o->kind == 1 ? cond8(s, o->ins, &y) : (int)((u->bools >> ((o->ins >> 22) & 15)) & 1);
+      int go = o->kind == 0 ? 1 : o->kind == 1 ? cond8(s, o->ins, &y) : (int)((s->c->bools >> ((o->ins >> 22) & 15)) & 1);
       if (go && depth < 8) {
         I out = s->out_loop;
         live8(s, y);
@@ -139,7 +140,7 @@ static int run8(S8 *s, uint32_t pc, uint32_t end, int depth) {
     }
     case O_IFU: case O_IFC: {
       I y, was = s->live;
-      int go = o->op == O_IFU ? (int)((u->bools >> ((o->ins >> 22) & 15)) & 1) : cond8(s, o->ins, &y), k;
+      int go = o->op == O_IFU ? (int)((s->c->bools >> ((o->ins >> 22) & 15)) & 1) : cond8(s, o->ins, &y), k;
       if (go < 0) {
         live8(s, y);
         if (run8(s, pc, o->to, depth + 1) == S8_SPLIT) return S8_SPLIT;
@@ -152,7 +153,7 @@ static int run8(S8 *s, uint32_t pc, uint32_t end, int depth) {
       continue;
     }
     case O_LOOP: {
-      uint32_t iv = u->ints[(o->ins >> 22) & 3];
+      uint32_t iv = s->c->ints[(o->ins >> 22) & 3];
       int count = (int)(iv & 0xFF), step = (int)((iv >> 16) & 0xFF);
       I was = s->live, out = s->out_loop;
       bool part = false;
@@ -172,7 +173,7 @@ static int run8(S8 *s, uint32_t pc, uint32_t end, int depth) {
       continue;
     }
     case O_JMPC: { I y; int go = cond8(s, o->ins, &y); if (go < 0) return go; if (go) pc = o->to; continue; }
-    case O_JMPU: if (((u->bools >> ((o->ins >> 22) & 15)) & 1) ^ (o->ins & 1)) pc = o->to; continue;
+    case O_JMPU: if (((s->c->bools >> ((o->ins >> 22) & 15)) & 1) ^ (o->ins & 1)) pc = o->to; continue;
     default: continue; /* EMIT e SETEMIT só existem no shader de geometria */
     }
 #undef EACH
@@ -185,17 +186,17 @@ static int run8(S8 *s, uint32_t pc, uint32_t end, int depth) {
   return SH_DONE;
 }
 
-static bool sh8(const ShUnit *u, const float in[16][4][8], float out[16][4][8]) {
+static bool sh8(const ShProg *p, const ShUni *c, const float in[16][4][8], float out[16][4][8]) {
   S8 s;
   memset(out, 0, sizeof(float[16][4][8]));
   memset(s.tmp, 0, sizeof s.tmp);
-  s.u = u; s.in = (const F (*)[4])in; s.out = (F (*)[4])out;
+  s.p = p; s.c = c; s.in = (const F (*)[4])in; s.out = (F (*)[4])out;
   s.a0[0] = s.a0[1] = s.cx = s.cy = II(0);
   s.a0u[0] = s.a0u[1] = true;
   s.al = 0; s.steps = 0;
   s.live = II(-1); s.gone = s.out_loop = II(0);
   s.all = true; s.split = s.al_bad = s.fail = false;
-  return run8(&s, u->entry, 4096, 0) != S8_SPLIT && !s.fail;
+  return run8(&s, c->entry, 4096, 0) != S8_SPLIT && !s.fail;
 }
 
 AI void turn8(F v[8]) { /* transposta 8x8: a linha i passa a ser a coluna i */

@@ -5,10 +5,16 @@
 #include <unistd.h>
 #define main app_main
 #include "../src/main.c"
+#include "../src/gpuload.h"
 #undef main
 
 static int fails;
 #define CHECK(cond, msg) do { if (!(cond)) { printf("FALHOU: %s\n", msg); fails++; } else printf("ok: %s\n", msg); } while (0)
+#define CHECKF(cond, ...) do { char m_[300]; snprintf(m_, sizeof m_, __VA_ARGS__); CHECK(cond, m_); } while (0)
+
+typedef struct { int want; } LoopJob;
+static int loop_seen[1000];
+static void loop_job(void *p, int i) { __atomic_add_fetch(&loop_seen[i], ((LoopJob *)p)->want + 1, __ATOMIC_RELAXED); }
 
 static SDL_Event mbtn(int type, int button, int x, int y) { SDL_Event e; memset(&e, 0, sizeof e); e.type = type; e.button.button = button; e.button.x = x; e.button.y = y; return e; }
 static SDL_Event mmove(int x, int y) { SDL_Event e; memset(&e, 0, sizeof e); e.type = SDL_MOUSEMOTION; e.motion.x = x; e.motion.y = y; return e; }
@@ -320,6 +326,75 @@ int main(void) {
     CHECK(hires_behind(true, on_time), "cena nova: o jogo esperou demais pela imagem, e a resolução cai");
     CHECK(hires_behind(false, top) && hires_behind(false, bottom), "cena nova: sem espera, mas com a imagem repetida em qualquer das telas, a resolução também cai");
     CHECK(!hires_behind(false, on_time) && !hires_behind(false, one), "cena nova: um atraso só não derruba a resolução");
+  }
+
+  puts("== o laço paralelo da GPU");
+  {
+    /* milhares de trabalhos seguidos, com pausas mais longas que a espera acordada: cada índice roda uma vez só, e pool_for só volta com todos terminados */
+    static N3DS m;
+    setenv("PN_THREADS", "6", 1);
+    pool_start(&m, false);
+    int errados = 0;
+    unsigned s = 7;
+    for (int t = 0; t < 20000; t++) {
+      s = s * 1103515245u + 12345u;
+      int k = (int)(s >> 16) % (t % 50 ? 12 : 1000);
+      LoopJob j = {.want = t};
+      memset(loop_seen, 0, sizeof loop_seen);
+      pool_for(loop_job, &j, k);
+      int uma = 0;
+      for (int i = 0; i < 1000; i++) uma += loop_seen[i] == (i < k ? t + 1 : 0);
+      errados += uma != 1000;
+      if (t % 997 == 0) SDL_Delay(2);
+    }
+    CHECK(pool_n == 6 && errados == 0, "20 mil trabalhos: cada índice roda uma vez, com os dados do trabalho dele");
+    pool_stop(&m);
+    CHECK(pool_asleep == 0, "as threads terminam");
+    unsetenv("PN_THREADS");
+  }
+
+  puts("== alta resolução: o que a placa aguenta");
+  {
+    /* uma placa de verdade: 0,7 ns por pixel com o programa próprio e 20 com o geral (a Intel integrada) */
+    #define COST(p, s) (((p).own * 0.7 + (p).gen * 20) * (s) * (s) / 1e6)
+    GpuLoad l = {0};
+    const GpuPx cena = {0, 1.6e6}, pronta = {1.6e6, 0}, mista = {0.6e6, 1e6}, pouca = {0, 5000};
+    CHECK(gpuload_cost(&l, cena, 6) == 0 && gpuload_fit(&l, cena, 2, 6, GPULOAD_FIT) == 6, "sem nenhuma medida nada é barrado");
+    gpuload_add(&l, 1, 6, pouca, 50);
+    CHECK(l.gen == 0, "uma fila pequena demais não serve de medida");
+    gpuload_add(&l, 2, 6, (GpuPx){172e3, 0}, COST(((GpuPx){172e3, 0}), 6));
+    gpuload_add(&l, 3, 4, mista, COST(mista, 4));
+    CHECKF(fabs(l.own - 0.7) < 0.01 && fabs(l.gen - 20) < 0.01, "uma fila mista: o que passa do programa próprio é do geral (%.2f e %.2f ns)", l.own, l.gen);
+    for (int i = 4; i < 30; i++) gpuload_add(&l, (uint64_t)i, 2, (GpuPx){0, 25e3}, 5 * COST(((GpuPx){0, 25e3}), 2));
+    CHECKF(l.gen < 40, "as filas pequenas, caras por pixel, quase não mudam a medida (%.1f ns)", l.gen);
+    l = (GpuLoad){.own = 0.7, .gen = 20};
+    CHECK(fabs(gpuload_cost(&l, cena, 4) - 512) < 1, "o custo cresce com o quadrado da escala");
+    CHECK(gpuload_cost(&l, cena, 2) > GPULOAD_HEAVY && gpuload_fit(&l, cena, 2, 4, GPULOAD_FIT) == 2, "a cena nova não cabe nem na menor escala: fica a imagem do aparelho");
+    CHECK(gpuload_fit(&l, pronta, 2, 6, GPULOAD_FIT) == 4, "com os programas prontos a mesma cena cabe em 4x, e não em 6x");
+    const GpuLoad rtx = {.own = 0.05, .gen = 0.8};
+    CHECK(gpuload_cost(&rtx, cena, 6) < GPULOAD_FIRST && gpuload_fit(&rtx, cena, 2, 4, GPULOAD_FIT) == 4, "uma placa rápida desenha a cena nova inteira, na escala de sempre");
+
+    /* em andamento: uma cena a cada dois quadros */
+    const double T = 16.7;
+    l = (GpuLoad){0};
+    for (int i = 0; i < 8; i += 2) gpuload_add(&l, 100 + (uint64_t)i, 6, pronta, 50);
+    CHECK(gpuload_hold(&l, 6, 2, T) == 6, "a média espera 8 quadros");
+    gpuload_add(&l, 108, 6, pronta, 50);
+    CHECKF(fabs(gpuload_now(&l) - 25) < 0.01 && gpuload_hold(&l, 6, 2, T) == 4, "50 ms a cada dois quadros não cabem: 6x cai para 4x (%.1f ms por quadro)", gpuload_now(&l));
+    CHECK(gpuload_hold(&l, 4, 2, T) == 4, "a medida de uma escala não vale para outra");
+    for (int i = 110; i < 160; i += 2) gpuload_add(&l, (uint64_t)i, 6, pronta, 26);
+    CHECKF(gpuload_hold(&l, 6, 2, T) == 6 && !gpuload_room(&l, 6, T), "13 ms por quadro cabem, mas um degrau acima não (%.1f)", gpuload_now(&l));
+    for (int i = 160; i < 200; i += 2) gpuload_add(&l, (uint64_t)i, 6, pronta, 10);
+    CHECK(gpuload_room(&l, 6, T), "com 5 ms por quadro há lugar para subir");
+    GpuLoad e = l;
+    gpuload_add(&e, 199, 6, pronta, 900);
+    CHECK(gpuload_hold(&e, 6, 2, T) == 6, "um engasgo só não derruba a resolução");
+    gpuload_add(&l, 200, 2, pronta, 4000);
+    for (int i = 201; i < 220; i++) gpuload_add(&l, (uint64_t)i, 2, pronta, 4000);
+    CHECK(gpuload_hold(&l, 2, 2, T) == 2 && gpuload_hold(&l, 3, 2, T) == 3, "não passa do mínimo");
+    gpuload_add(&l, 5000, 2, pronta, 1);
+    CHECK(gpuload_now(&l) == 0, "depois de uma pausa a média começa de novo");
+    #undef COST
   }
 
   puts("== alta resolução: a borda das texturas nos desenhos 2D");

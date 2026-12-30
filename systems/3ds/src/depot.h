@@ -17,6 +17,7 @@ void depot_undo(N3DS *n);                        /* a última troca feita não p
 bool depot_waiting(const N3DS *n);               /* há uma troca à espera do dono? */
 bool depot_even(const N3DS *n);                  /* nada por mandar nem por chegar (ensaios) */
 
+extern bool depot_test_mute;                     /* ensaios: o dono grava o que lhe pedem e some sem responder */
 void depot_debug(const N3DS *n);                 /* ensaios: escreve o estado */
 void depot_tick(N3DS *n);
 void depot_message(N3DS *n, int from, uint32_t type, const uint8_t *d, uint32_t len);

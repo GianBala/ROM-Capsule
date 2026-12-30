@@ -24,9 +24,11 @@ typedef struct { uint32_t req, ok; } Done;
 
 typedef struct Copy { struct Copy *next; uint32_t home; uint64_t id, alias, hash; uint8_t rec[]; } Copy; /* id: o do dono; alias: o que vale aqui, quando o número já é de outro */
 typedef struct { uint32_t session, home[DEPOTS]; bool list[DEPOTS]; Blob *out, *out_end; Blob *in; Entry *want[DEPOTS]; uint32_t wants[DEPOTS]; uint32_t asked; } Side;
-typedef struct { int state; uint32_t req, session; int seat; int64_t until; uint64_t id, far_id; GtsRec was, now; } Deal;
+typedef struct { int state; uint32_t req, session, home; int seat; int64_t until; uint64_t id, far_id; GtsRec was, now; } Deal;
 enum { D_NONE, D_ASKED, D_YES, D_NO, D_LOST };
 struct Depot { uint32_t home[DEPOTS]; bool ready[DEPOTS]; Copy *copy[DEPOTS]; Side side[AIR_SEATS]; Deal deal, last; Deal stray[4]; uint32_t strays, req; uint64_t frame; };
+
+bool depot_test_mute;
 
 static const ShelfKind *kind_of(int which) { return which == DEPOT_GTS ? &GTS_KIND : &VIDEO_KIND; }
 static struct Depot *get(N3DS *n) { if (!n->depot) n->depot = calloc(1, sizeof *n->depot); return n->depot; }
@@ -134,19 +136,20 @@ int depot_deal(N3DS *n, const Shelf *s, const GtsRec *was, const GtsRec *now) {
   for (uint32_t i = 0; i < s->d->count && !c; i++) if (((GtsRec *)shelf_at((Shelf *)(uintptr_t)s, i))->id == was->id) c = shelf_guest_of(s, i);
   if (!c) return DEAL_LOST;
   int seat = seat_of(p, DEPOT_GTS, c->home);
-  *d = (Deal){.state = D_ASKED, .req = ++p->req, .seat = seat, .session = seat < 0 ? 0 : p->side[seat].session, .until = (int64_t)n->frames + DEAL_FRAMES, .id = was->id, .far_id = c->id, .was = *was, .now = *now};
+  *d = (Deal){.state = D_ASKED, .req = ++p->req, .seat = seat, .home = c->home, .session = seat < 0 ? 0 : p->side[seat].session, .until = (int64_t)n->frames + DEAL_FRAMES, .id = was->id, .far_id = c->id, .was = *was, .now = *now};
   if (put(p, DEPOT_GTS, c, (const uint8_t *)now, d->req, c->hash)) return DEAL_WAIT;
   d->state = D_NONE;
   return DEAL_LOST;
 }
-static void undo(struct Depot *p, const Deal *d) {
-  Side *q = &p->side[d->seat];
-  GtsRec was = d->was, now = d->now;
-  if (q->session != d->session) return;
-  was.id = now.id = d->far_id;
-  queue(q, OP_PUT, DEPOT_GTS, &(PutHead){0, 0, was.id, hash((uint8_t *)&now, sizeof now)}, sizeof(PutHead), &was, trim((uint8_t *)&was, sizeof was));
+static uint64_t done_hash(const Deal *d) { GtsRec now = d->now; now.id = d->far_id; return hash((uint8_t *)&now, sizeof now); } /* como o depósito fica no arquivo do dono depois da troca */
+static void undo(struct Depot *p, const Deal *d, int seat) {
+  Side *q = &p->side[seat];
+  GtsRec was = d->was;
+  if (!q->session || q->home[DEPOT_GTS] != d->home) return;
+  was.id = d->far_id;
+  queue(q, OP_PUT, DEPOT_GTS, &(PutHead){0, 0, was.id, done_hash(d)}, sizeof(PutHead), &was, trim((uint8_t *)&was, sizeof was));
 }
-void depot_undo(N3DS *n) { if (n->depot && n->depot->last.state == D_YES) { undo(n->depot, &n->depot->last); n->depot->last.state = D_NONE; } }
+void depot_undo(N3DS *n) { if (n->depot && n->depot->last.state == D_YES) { undo(n->depot, &n->depot->last, n->depot->last.seat); n->depot->last.state = D_NONE; } }
 
 /* ---------- receber ---------- */
 static void copy_drop(struct Depot *p, int which, uint32_t home, const Entry *keep, uint32_t keeps) {
@@ -202,6 +205,11 @@ static void on_blob(N3DS *n, int from, int op, int which, const uint8_t *d, uint
       if (q->home[which] && q->home[which] != h.home) { uint32_t was = q->home[which]; q->home[which] = 0; if (seat_of(p, which, was) < 0) copy_drop(p, which, was, NULL, 0); }
       q->home[which] = h.home;
       copy_drop(p, which, h.home, e, c);
+      for (uint32_t i = 0; which == DEPOT_GTS && i < c; i++) { /* a troca que ele gravou, mas cuja resposta se perdeu */
+        Deal *a = &p->deal;
+        if (a->state == D_ASKED && a->home == h.home && a->far_id == e[i].id && e[i].hash == done_hash(a)) a->state = D_YES;
+        for (int j = 0; j < 4; j++) { Deal *y = &p->stray[j]; if (y->state && y->home == h.home && y->far_id == e[i].id && e[i].hash == done_hash(y)) { undo(p, y, from); y->state = D_NONE; } } /* o jogo já desistiu dela */
+      }
       for (uint32_t i = 0; i < c; i++) { const Copy *x = copy_of(p, which, h.home, e[i].id); if (!x || x->hash != e[i].hash) want[w++] = e[i]; }
       if (w) queue(q, OP_WANT, which, want, w * (uint32_t)sizeof *want, NULL, 0);
       q->asked = w;
@@ -239,13 +247,14 @@ static void on_blob(N3DS *n, int from, int op, int which, const uint8_t *d, uint
     memcpy(now, d + sizeof h, len - sizeof h);
     Done r = {h.req, apply(n, which, &h, now)};
     free(now);
+    if (depot_test_mute) { for (int s = 0; s < AIR_SEATS; s++) p->side[s].list[0] = p->side[s].list[1] = false; return; }
     if (!r.ok) q->list[which] = true; /* a cópia dele não vale mais: que veja o que há aqui */
     if (h.req) queue(q, OP_DONE, which, &r, sizeof r, NULL, 0);
   } else if (op == OP_DONE && len == sizeof(Done)) {
     Done r;
     memcpy(&r, d, sizeof r);
     if (p->deal.state == D_ASKED && p->deal.req == r.req && p->deal.seat == from) { p->deal.state = r.ok ? D_YES : D_NO; return; }
-    for (uint32_t i = 0; i < 4; i++) if (p->stray[i].state && p->stray[i].req == r.req && p->stray[i].seat == from) { if (r.ok) undo(p, &p->stray[i]); p->stray[i].state = D_NONE; } /* a resposta chegou tarde: o jogo já desistiu */
+    for (uint32_t i = 0; i < 4; i++) if (p->stray[i].state && p->stray[i].req == r.req && p->stray[i].seat == from && p->stray[i].session == q->session) { if (r.ok) undo(p, &p->stray[i], from); p->stray[i].state = D_NONE; } /* a resposta chegou tarde: o jogo já desistiu */
   }
 }
 static void side_reset(Side *q) {
@@ -332,7 +341,8 @@ void depot_tick(N3DS *n) {
   Deal *d = &p->deal;
   if (d->state == D_ASKED && (p->side[d->seat].session != d->session || (int64_t)n->frames >= d->until)) {
     d->state = D_LOST;
-    if (p->side[d->seat].session == d->session) { Deal *x = &p->stray[p->strays++ % 4]; *x = *d; x->state = D_ASKED; }
+    Deal *x = &p->stray[p->strays++ % 4]; /* ele pode ter gravado: se a resposta ainda vier, ou se ele voltar com a troca feita, ela se desfaz */
+    *x = *d; x->state = D_ASKED;
   }
   if (p->frame == n->frames + 1) return; /* uma vez por quadro: nas esperas a rede é lida muitas vezes */
   p->frame = n->frames + 1;

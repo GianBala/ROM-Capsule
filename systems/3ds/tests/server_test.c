@@ -977,6 +977,63 @@ static void test_gts(bool headers, const char *path) {
   remove(path);
   char lock[400]; snprintf(lock, sizeof lock, "%s.lock", path); remove(lock);
 }
+/* entre computadores: o dono grava a troca e some antes de responder. Quem trocou desiste e continua com o próprio Pokémon; quando o dono volta, o depósito dele também tem de voltar a ser o que era. */
+static void test_gts_lost(const char *path) {
+  if (!g_net) return;
+  new_tag();
+  Con *c[2] = {con_new("p/1", true), con_new("p/2", true)};
+  char p[600];
+  meet(c, 2);
+  for (int i = 0; i < 2; i++) { shelf_path(c[i], path, i); CHECK(login(c[i], true), "entra"); }
+  Key2 a = leave_one(c[0], 59, 1, 9, 0, "arcanine");
+  Hit h = seek(c[1], 59, 0, 0, 0, 0, 10);
+  Key2 t = look(c[1], h, p);
+  depot_test_mute = true;
+  CHECK(!swap(c[1], h, t, (Key2){0, 0}, "bulbasaur") && c[1]->err, "sem resposta do dono, a troca não vale");
+  depot_test_mute = false;
+  CHECK(mine_is(c[0], a, 46, p) == 1, "mas ele a tinha gravado");
+  con_free(c[0]);
+  meet(c + 1, 1);
+  CHECK(seek(c[1], 59, 0, 0, 0, 0, 10).total == 0, "sem o dono, o depósito some da busca");
+  c[0] = con_new("p/1", true); shelf_path(c[0], path, 0);
+  meet(c, 2); net_even();
+  CHECK(login(c[0], true), "volta");
+  CHECK(mine_is(c[0], a, 46, p) == 0 && !strcmp(p, "arcanine"), "e a troca que ninguém recebeu se desfaz: %s", p);
+  h = seek(c[1], 59, 0, 0, 0, 0, 10); t = look(c[1], h, p);
+  CHECK(h.total == 1 && swap(c[1], h, t, (Key2){0, 0}, "squirtle") && !c[1]->err, "e ele pode ser trocado de novo");
+  CHECK(mine_is(c[0], a, 45, p) == 1 && !strcmp(p, "squirtle") && !erase(c[0], a, 1), "agora de verdade");
+  con_free(c[0]); con_free(c[1]);
+}
+/* o que chega da rede pode ser qualquer coisa: nada disso derruba o jogo nem mexe no que é do dono do arquivo */
+static void test_depot_fuzz(const char *path) {
+  if (!g_net) return;
+  new_tag();
+  Con *c[2] = {con_new("q/1", true), con_new("q/2", true)};
+  char p[600];
+  meet(c, 2);
+  for (int i = 0; i < 2; i++) { shelf_path(c[i], path, i); CHECK(login(c[i], true), "entra"); }
+  Key2 a = leave_one(c[0], 59, 1, 9, 0, "arcanine");
+  net_even();
+  int from = air_seat(n3ds_air(c[1]->n));
+  static uint8_t d[1600];
+  for (int it = 0; it < 40000; it++) {
+    uint32_t op = rnd() % 7, which = rnd() % 8 ? rnd() % 2 : rnd() % 256, body = rnd() % 4 ? (uint32_t[]){0, 8, 16, 24, 32, 40, 56, 72, 200, 1000, sizeof(GtsRec), sizeof(GtsRec) + 24, sizeof(GtsRec) + 16}[rnd() % 13] : rnd() % 1500, len = rnd() % 5 ? body : rnd(), at = rnd() % 6 ? 0 : rnd() % 2000;
+    if (body > sizeof d - 12) body = sizeof d - 12;
+    d[0] = (uint8_t)op; d[1] = (uint8_t)which; d[2] = d[3] = 0; memcpy(d + 4, &len, 4); memcpy(d + 8, &at, 4);
+    for (uint32_t j = 12; j < 12 + body; j++) d[j] = rnd() % 3 ? 0 : (uint8_t)(rnd() % 3 ? rnd() % 8 : rnd());
+    if (rnd() % 3 == 0 && body >= 24) memcpy(d + 12 + 8, &a.id, 8);
+    depot_message(c[0]->n, rnd() % 50 ? from : (int)(rnd() % 4), rnd() % 40 ? DEP_MSG_FIRST : rnd(), d, rnd() % 40 ? 12 + body : rnd() % (12 + body));
+    if (!(it % 64)) { c[0]->n->frames++; uds_tick(c[0]->n); uds_tick(c[1]->n); }
+  }
+  meet(c, 2);
+  con_free(c[1]);
+  c[1] = con_new("q/2", true); shelf_path(c[1], path, 1); meet(c, 2); net_even();
+  CHECK(login(c[1], true), "entra de novo");
+  CHECK(mine_is(c[0], a, 46, p) == 0 && !strcmp(p, "arcanine"), "o depósito segue como estava");
+  Hit h = seek(c[1], 59, 0, 0, 0, 0, 10);
+  CHECK(h.total == 1 && !strcmp((look(c[1], h, p), p), "arcanine"), "e o outro ainda o acha: %u", h.total);
+  con_free(c[0]); con_free(c[1]);
+}
 static void test_gts_full(void) { /* cheio: as fichas cedem o lugar, os Pokémon nunca */
   GtsData *mem = calloc(1, sizeof *mem + GTS_RECORDS * sizeof(GtsRec)); Gts g;
   CHECK(gts_begin(&g, "", mem), "na memória");
@@ -1358,7 +1415,7 @@ int main(void) {
   test_login();
   test_presence(false); test_presence(true);
   test_rooms(false); test_rooms(true); test_letters(false); test_letters(true); test_quick(); test_computer(); test_direct();
-  g_apart = g_net; test_gts(false, path); shelf_clean(path); test_gts(true, path); shelf_clean(path); test_gts_full();
+  g_apart = g_net; test_gts(false, path); shelf_clean(path); test_gts(true, path); shelf_clean(path); test_gts_lost(path); shelf_clean(path); test_depot_fuzz(path); shelf_clean(path); test_gts_full();
   CHECK(!g_bad, "nenhum pacote do servidor veio errado");
   test_http();
   test_videos(false, path); shelf_clean(path); test_videos(true, path); shelf_clean(path); test_news(path); shelf_clean(path);

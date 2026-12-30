@@ -1034,6 +1034,79 @@ static void test_depot_fuzz(const char *path) {
   CHECK(h.total == 1 && !strcmp((look(c[1], h, p), p), "arcanine"), "e o outro ainda o acha: %u", h.total);
   con_free(c[0]); con_free(c[1]);
 }
+static uint64_t rec_hash(const GtsRec *r) { uint64_t h = 0xCBF29CE484222325ull; for (size_t i = 0; i < sizeof *r; i++) h = (h ^ ((const uint8_t *)r)[i]) * 0x100000001B3ull; return h; }
+static GtsRec rec_of(const char *path, uint64_t id) { /* o registro como está no arquivo */
+  GtsRec r; Gts g; memset(&r, 0, sizeof r);
+  if (gts_begin(&g, path, NULL)) { GtsRec *q = gts_by_id(&g, id); if (q) r = *q; gts_end(&g); }
+  return r;
+}
+static void ask_put(Con *c, int from, uint64_t id, uint64_t was, const GtsRec *now, uint32_t extra) { /* o pedido de mudança como outro computador o manda (depot.c, OP_PUT), com sobra no último pedaço */
+  static uint8_t b[24 + sizeof *now + 64], d[12 + 1400];
+  uint32_t len = 24 + (uint32_t)sizeof *now;
+  memset(b, 0, sizeof b); memcpy(b + 8, &id, 8); memcpy(b + 16, &was, 8); memcpy(b + 24, now, sizeof *now);
+  for (uint32_t at = 0; at < len;) {
+    uint32_t k = len - at > 1400 ? 1400 : len - at, more = at + k == len ? extra : 0;
+    memset(d, 0, 12); d[0] = 4; memcpy(d + 4, &len, 4); memcpy(d + 8, &at, 4); memcpy(d + 12, b + at, k + more);
+    depot_message(c->n, from, DEP_MSG_FIRST, d, 12 + k + more);
+    at += k;
+  }
+}
+/* o que outro computador pode pedir ao dono de um depósito: trocar aquele que ele viu, e só */
+static void test_depot_ask(const char *path) {
+  if (!g_net) return;
+  new_tag();
+  Con *c[2] = {con_new("r/1", true), con_new("r/2", true)};
+  meet(c, 2);
+  for (int i = 0; i < 2; i++) { shelf_path(c[i], path, i); CHECK(login(c[i], true), "entra"); }
+  Key2 a = leave_one(c[0], 59, 1, 9, 0, "arcanine");
+  net_even();
+  int from = air_seat(n3ds_air(c[1]->n));
+  const GtsRec was = rec_of(path, a.id);
+  GtsRec now = was, bad, r;
+  CHECK(was.id == a.id && was.kind == GTS_DEPOSIT && !was.traded, "o depósito está no arquivo");
+  now.traded = 1; now.traded_when = was.when; now.other_len = 9; memcpy(now.other, "bulbasaur", 9);
+  bad = now; bad.poke[0] ^= 1;
+  ask_put(c[0], from, a.id, rec_hash(&was), &bad, 0); r = rec_of(path, a.id); CHECK(!memcmp(&r, &was, sizeof r), "trocar o Pokémon do dono por outro, não");
+  bad = now; bad.password ^= 1;
+  ask_put(c[0], from, a.id, rec_hash(&was), &bad, 0); r = rec_of(path, a.id); CHECK(!memcmp(&r, &was, sizeof r), "nem a senha dele");
+  ask_put(c[0], from, a.id, rec_hash(&was), &now, 32); r = rec_of(path, a.id); CHECK(!memcmp(&r, &was, sizeof r), "com bytes a mais no pedaço, nada");
+  ask_put(c[0], from, a.id, rec_hash(&was) ^ 1, &now, 0); r = rec_of(path, a.id); CHECK(!memcmp(&r, &was, sizeof r), "quem viu o depósito de outro jeito não o troca");
+  ask_put(c[0], from, a.id, rec_hash(&was), &now, 0); r = rec_of(path, a.id); CHECK(!memcmp(&r, &now, sizeof r), "a troca certa vale");
+  bad = now; bad.other[0] ^= 1; /* alguém desiste de uma troca que não foi esta */
+  ask_put(c[0], from, a.id, rec_hash(&bad), &was, 0); r = rec_of(path, a.id); CHECK(!memcmp(&r, &now, sizeof r), "desfazer a troca de outro, não");
+  ask_put(c[0], from, a.id, rec_hash(&now), &was, 0); r = rec_of(path, a.id); CHECK(!memcmp(&r, &was, sizeof r), "a própria, sim");
+  con_free(c[0]); con_free(c[1]);
+}
+/* os números de dois computadores começam sorteados, mas podem coincidir: quem vê os dois não pode confundi-los */
+static void test_depot_same(const char *path) {
+  if (!g_net) return;
+  new_tag();
+  Con *c[3] = {con_new("s/1", true), NULL, NULL};
+  char p[600], q[600];
+  static uint8_t all[4096];
+  meet(c, 1); shelf_path(c[0], path, 0); CHECK(login(c[0], true), "entra");
+  Key2 a = leave_one(c[0], 1, 1, 1, 0, "x"); CHECK(!erase(c[0], a, 0), "o arquivo nasce, vazio");
+  con_free(c[0]);
+  for (int i = 0; i < 3; i++) c[i] = con_new(i == 0 ? "s/1" : i == 1 ? "s/2" : "s/3", true);
+  for (int i = 0; i < 3; i++) shelf_path(c[i], path, i);
+  FILE *f = fopen(path, "rb"); size_t have = f ? fread(all, 1, sizeof all, f) : 0; if (f) fclose(f);
+  CHECK(have == sizeof(ShelfHead), "só o cabeçalho: %u", (unsigned)have);
+  ShelfHead h; memcpy(&h, all, sizeof h); h.pad ^= 0x10; /* outro computador, com o mesmo próximo número */
+  f = fopen(c[1]->n->gts_path, "wb"); if (f) { fwrite(&h, 1, sizeof h, f); fclose(f); }
+  meet(c, 3);
+  for (int i = 0; i < 3; i++) CHECK(login(c[i], true), "entra %d", i);
+  a = leave_one(c[0], 59, 1, 9, 0, "arcanine"); Key2 b = leave_one(c[1], 61, 1, 9, 0, "poliwhirl");
+  CHECK(a.id == b.id && a.id, "os dois com o mesmo número");
+  net_even();
+  Hit x = seek(c[2], 59, 0, 0, 0, 0, 10), y = seek(c[2], 61, 0, 0, 0, 0, 10);
+  if (y.total != 1) for (int i = 0; i < 3; i++) depot_debug(c[i]->n);
+  CHECK(x.total == 1 && y.total == 1 && x.id != y.id, "o terceiro os vê com números diferentes: %u e %u, %llx e %llx", x.total, y.total, (unsigned long long)x.id, (unsigned long long)y.id);
+  Key2 tx = look(c[2], x, p), ty = look(c[2], y, q); (void)tx;
+  CHECK(!strcmp(p, "arcanine") && !strcmp(q, "poliwhirl"), "e cada um mostra o seu: %s, %s", p, q);
+  CHECK(swap(c[2], y, ty, (Key2){0, 0}, "squirtle") && !c[2]->err, "troca com o segundo");
+  CHECK(mine_is(c[1], b, 46, p) == 1 && mine_is(c[0], a, 46, q) == 0, "e só o dele muda");
+  for (int i = 0; i < 3; i++) con_free(c[i]);
+}
 static void test_gts_full(void) { /* cheio: as fichas cedem o lugar, os Pokémon nunca */
   GtsData *mem = calloc(1, sizeof *mem + GTS_RECORDS * sizeof(GtsRec)); Gts g;
   CHECK(gts_begin(&g, "", mem), "na memória");
@@ -1415,7 +1488,7 @@ int main(void) {
   test_login();
   test_presence(false); test_presence(true);
   test_rooms(false); test_rooms(true); test_letters(false); test_letters(true); test_quick(); test_computer(); test_direct();
-  g_apart = g_net; test_gts(false, path); shelf_clean(path); test_gts(true, path); shelf_clean(path); test_gts_lost(path); shelf_clean(path); test_depot_fuzz(path); shelf_clean(path); test_gts_full();
+  g_apart = g_net; test_gts(false, path); shelf_clean(path); test_gts(true, path); shelf_clean(path); test_gts_lost(path); shelf_clean(path); test_depot_fuzz(path); shelf_clean(path); test_depot_ask(path); shelf_clean(path); remove(path); test_depot_same(path); shelf_clean(path); test_gts_full();
   CHECK(!g_bad, "nenhum pacote do servidor veio errado");
   test_http();
   test_videos(false, path); shelf_clean(path); test_videos(true, path); shelf_clean(path); test_news(path); shelf_clean(path);

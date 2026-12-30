@@ -62,6 +62,7 @@ static bool open_mine(N3DS *n, int which, Shelf *s) {
   return true;
 }
 static bool taken(Shelf *s, uint64_t id) { for (uint32_t i = 0; i < s->d->count; i++) if (id_of(s->kind, shelf_at(s, i)) == id) return true; return false; }
+static bool ours(const Shelf *s, uint64_t id) { return id + 1024 > s->d->next && id < s->d->next + 1024; } /* perto dos números que este arquivo está dando: um deles pode já estar reservado, sem registro ainda */
 bool depot_open(N3DS *n, int which, Shelf *s) {
   if (!open_mine(n, which, s)) return false;
   struct Depot *p = n->depot;
@@ -71,7 +72,7 @@ bool depot_open(N3DS *n, int which, Shelf *s) {
   if (!shelf_guests(s, extra)) { shelf_end(s); return false; }
   for (Copy *c = p->copy[which]; c; c = c->next) {
     if (!c->alias) c->alias = c->id;
-    while (taken(s, c->alias)) c->alias = c->alias * 2 % (1u << 27) + (which == DEPOT_VIDEO ? 1u << 28 : 1u << 27) + shelf_dice() % 4096;
+    while (taken(s, c->alias) || ours(s, c->alias)) c->alias = c->alias * 2 % (1u << 27) + (which == DEPOT_VIDEO ? 1u << 28 : 1u << 27) + shelf_dice() % 4096;
     uint8_t *r = shelf_guest(s, c);
     memcpy(r, c->rec, s->kind->size);
     memcpy(r + s->kind->id_at, &c->alias, 8);

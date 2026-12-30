@@ -1170,6 +1170,7 @@ M = [
  ('armario-copia-do-que-acabou', 'src/depot.c', '      copy_drop(p, which, h.home, e, c);\n', ''),
  ('armario-fica-sem-o-dono', 'src/depot.c', 'if (home[k] && seat_of(p, k, home[k]) < 0) copy_drop(p, k, home[k], NULL, 0);', ';'),
  ('armario-pedaco-a-mais', 'src/depot.c', ' || len > b->len - b->at) {', ') {'),
- ('armario-numeros-iguais', 'src/depot.c', 'while (taken(s, c->alias))', 'while (0)'),
+ ('armario-numeros-iguais', 'src/depot.c', 'while (taken(s, c->alias) || ours(s, c->alias))', 'while (0)'),
+ ('armario-numero-reservado', 'src/depot.c', 'while (taken(s, c->alias) || ours(s, c->alias))', 'while (taken(s, c->alias))'),
  ('armario-nota-do-video-nao-vai', 'src/depot.c', 'video_only_rates(c->rec, r)) { put(', '0) { put('),
 ]

@@ -176,8 +176,80 @@ static void test_noise(int rounds) {
   stop();
 }
 
+static NetHead first_kept(NetPeer *p) { NetHead h = {0, 0, 0}; if (p->keep_n) memcpy(&h, p->keep, sizeof h); return h; }
+/* cada proteção da conversa sozinha: nas quedas a esmo, a falta de uma delas só aparece de vez em quando, ou vira uma queda a mais que se conserta */
+static void test_guards(void) {
+  static const uint8_t junk[64];
+  start(2);
+  OK(settle(2, 4000), "nao se acharam");
+  for (int j = 0; j < 5; j++) { say(0, 1); say(1, 0); }
+  OK(arrive(2, 2000), "as primeiras nao chegaram");
+  NetPeer *p = peer(0, 1);
+  /* a repetida é ignorada, e a conexão fica */
+  OK(p->got >= 5, "contou %u", p->got);
+  uint32_t got = p->got;
+  for (uint32_t back = 0; back < 3; back++) OK(net_take(g_a[0], p, &(NetHead){8, N_MSG, got - back}, junk, ms()) && p->s != NO_SOCK && p->got == got, "a repetida %u derrubou ou contou", back);
+  /* enquanto os dois não falam da mesma conversa, uma numerada não conta */
+  p->fit = false;
+  OK(net_take(g_a[0], p, &(NetHead){8, N_MSG, got + 1}, junk, ms()) && p->got == got, "a da conversa velha contou");
+  p->fit = true;
+  /* só sai do guardado o que ele confirmou */
+  net_down(g_a[0]->net, p, false);
+  uint32_t base = p->sent;
+  for (int j = 0; j < 3; j++) OK(say(0, 1), "com a rede fora, guarda");
+  OK(p->sent == base + 3 && p->keep_n, "guardou %u", p->sent - base);
+  net_ack(p, base + 1);
+  OK(first_kept(p).seq == base + 2, "confirmada a %u, a primeira guardada e a %u", base + 1, first_kept(p).seq);
+  net_ack(p, base + 9);
+  OK(first_kept(p).seq == base + 2 && p->kept == base + 1, "confirmou o que nao mandei");
+  stop();
+  /* ele fala de uma conversa que esqueci, e eu acompanhava outra dele: recomeça, em vez de os dois ficarem mudos */
+  start(2);
+  OK(settle(2, 4000) && say(0, 1) && say(1, 0) && arrive(2, 2000), "nao se acharam");
+  p = peer(0, 1);
+  net_conv(g_a[0], p, &(NetConv){p->his + 1, p->mine + 1, 0});
+  int64_t t = ms();
+  while (ms() - t < 60) { step(0); step(1); }
+  OK(settle(2, 4000), "nao voltaram a se ver");
+  for (int i = 0; i < 2; i++) g_got[1 - i][i] = g_sent[i][1 - i];
+  g_order = true;
+  OK(say(0, 1) && say(1, 0) && arrive(2, 2000) && g_order, "ficaram mudos");
+  /* um tamanho impossível derruba na hora, sem esperar os bytes que não virão */
+  p = peer(0, 1);
+  if (p && p->s != NO_SOCK) {
+    NetHead h = {NET_FRAME + 1, N_MSG, p->got + 1};
+    memcpy(p->rx, &h, sizeof h); p->rx_n = p->rx_ok = sizeof h;
+    net_read(g_a[0], p, ms());
+    OK(p->s == NO_SOCK, "esperou uma mensagem grande demais");
+  } else OK(false, "sem conexao para o tamanho");
+  stop();
+}
+/* quem acabou de entregar a área comum não pode dizer que não a tem antes de ela chegar: o terceiro assumiria uma cópia velha, e haveria dois donos */
+static void test_given(void) {
+  start(3);
+  OK(settle(3, 4000), "nao se acharam");
+  int64_t t = ms();
+  while (!net_area(g_a[0]) && ms() - t < 6000) for (int i = 0; i < 3; i++) step(i);
+  OK(g_a[0]->net->owner, "o primeiro nao ficou com a area");
+  net_area_done(g_a[0]);
+  for (t = ms(); ms() - t < 60;) for (int i = 0; i < 3; i++) step(i);
+  for (t = ms(); g_a[0]->net->owner && ms() - t < 3000;) { if (!g_a[1]->net->owner) net_area(g_a[1]); step(1); step(2); step(0); }
+  OK(!g_a[0]->net->owner && !g_a[1]->net->owner, "a entrega nao ficou no caminho"); /* o segundo ainda não leu */
+  net_area(g_a[2]);
+  for (t = ms(); ms() - t < 40;) { step(0); net_read(g_a[2], peer(2, 0), ms()); }
+  OK(!peer(2, 0)->denied, "disse que nao a tem com a entrega no caminho");
+  for (t = ms(); !g_a[1]->net->owner && ms() - t < 2000;) step(1);
+  OK(g_a[1]->net->owner, "a entrega nao chegou");
+  net_area_done(g_a[1]);
+  for (t = ms(); !g_a[2]->net->owner && ms() - t < 3000;) { net_area(g_a[2]); for (int i = 0; i < 3; i++) step(i); }
+  OK(g_a[2]->net->owner && !g_a[0]->net->owner && !g_a[1]->net->owner, "o terceiro nao a recebeu, ou ha dois donos");
+  stop();
+}
+
 int main(void) {
   air_use_lan(true, NULL);
+  test_guards();
+  test_given();
   test_forget();
   test_cross(40);
   test_drops(9);

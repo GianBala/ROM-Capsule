@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <string.h>
 
 #include "gb.h"
@@ -31,6 +32,18 @@ static SerState hist_at(const SerState *h, int n, uint64_t t) {
   return best;
 }
 
+#ifdef LAN_TRACE
+#include <stdlib.h>
+static uint32_t tfase[256];
+#define TFASE(g) (uint32_t)((g)->io[0x44] * 456 + (g)->ppu_dot)
+#define TGUARDA(s, v) tfase[(s) & 255] = (v)
+#define TMOSTRA(s, ok) fprintf(stderr, "FASE %u quadro %llu dif %d %s\n", (unsigned)(s), (unsigned long long)(g->dots / 70224), (int)((TFASE(g) + 70224 - tfase[(s) & 255]) % 70224), (ok) ? "ok" : "perdeu")
+#else
+#define TFASE(g) 0u
+#define TGUARDA(s, v) (void)0
+#define TMOSTRA(s, ok) (void)0
+#endif
+static void ser_lan_start(GB *g, uint64_t len);
 static bool is_armed(const GB *g) { return (g->io[2] & 0x81) == 0x80; }
 static uint64_t xfer_len(const GB *g, uint8_t sc) {
   uint64_t len = (sc & 2) && g->cgb ? 128 : 4096; /* o Color tem o relógio rápido (262144 Hz) */
@@ -39,6 +52,7 @@ static uint64_t xfer_len(const GB *g, uint8_t sc) {
 }
 
 static void publish_state(GB *g, uint64_t t) {
+  if (g->link.lan) return; /* pela rede local o outro só pergunta quando começa uma transferência */
   hist_add(g->ser_hist, &g->ser_hn, t, g->io[1], is_armed(g));
   link_send(&g->link, LINK_DATA + SER_STATE, t, g->io[1], is_armed(g), 0);
 }
@@ -58,10 +72,11 @@ void serial_sc_write(GB *g, uint8_t v) {
   publish_state(g, t);
   if (!master) return;
   uint64_t len = xfer_len(g, v);
+  if (g->link.lan) { ser_lan_start(g, len); return; }
   g->ser_master = true;
   g->ser_t0 = t;
   g->ser_end = t + len;
-  link_send(&g->link, LINK_DATA + SER_START, t, g->io[1], (uint32_t)len, 0);
+  link_send(&g->link, LINK_DATA + SER_START, t, g->io[1], (uint32_t)len, TFASE(g));
 }
 
 static void complete(GB *g, uint8_t in, uint64_t t) {
@@ -76,6 +91,7 @@ static void handle(GB *g, const LinkMsg *m) {
   case SER_STATE: hist_add(g->ser_peer, &g->ser_pn, m->t, (uint8_t)m->a, m->b != 0); break;
   case SER_START: /* o escravo só decide se estava armado quando chegar ao instante t0 (serial_link_step): antes disso o estado dele em t0 ainda não é o final */
     if (g->ser_qn < SER_QN) g->ser_q[g->ser_qn++] = (SerPending){m->t, m->b, (uint8_t)m->a};
+    TGUARDA(m->t / 64, m->c);
     break;
   default: break;
   }
@@ -89,16 +105,22 @@ static void unlink_now(GB *g) {
   g->ser_linked = false;
 }
 
+#include "gb_lan.inc"
+
 /* Chamado antes de cada instrução enquanto a conexão está ligada. true = o par ainda não chegou ao tempo que a janela permite: parar. */
 bool serial_link_step(GB *g) {
   Link *l = &g->link;
   g->link_waiting = false;
+  if (l->lan) return ser_lan_step(g);
   if (l->state != LINK_CONNECTED) {
     if (g->ser_linked) unlink_now(g);
     if (l->state == LINK_OFF && !l->enabled) return false;
     return false;
   }
   if (!g->ser_linked) { /* acabou de conectar: o tempo do link começa agora */
+#ifdef LAN_TRACE
+    if (getenv("POKE_FASE") && l->host) l->base += (uint64_t)atoi(getenv("POKE_FASE"));
+#endif
     g->ser_linked = true;
     g->ser_master = g->ser_slave = false;
     g->ser_qn = 0;
@@ -129,6 +151,7 @@ bool serial_link_step(GB *g) {
     if (!g->ser_qn || lt < g->ser_q[0].t0) break;
     SerPending p = g->ser_q[0];
     memmove(g->ser_q, g->ser_q + 1, (size_t)(--g->ser_qn) * sizeof g->ser_q[0]);
+    TMOSTRA(p.t0 / 64, hist_at(g->ser_hist, g->ser_hn, p.t0).armed);
     if (hist_at(g->ser_hist, g->ser_hn, p.t0).armed) { g->ser_slave = true; g->ser_slave_end = p.t0 + p.len; g->ser_slave_in = p.in; }
   }
   if (link_blocked(l, g->dots)) {

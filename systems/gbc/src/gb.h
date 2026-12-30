@@ -5,6 +5,7 @@
 
 #include "clock.h"
 #include "bandlimit.h"
+#include "gb_lan.h"
 #include "link.h"
 
 enum { SCREEN_W = 160, SCREEN_H = 144, T_PER_FRAME = 70224, DOTS_PER_SEC = 4194304 };
@@ -110,6 +111,7 @@ typedef struct GB {
   SerPending ser_q[SER_QN];
   int ser_qn;
   int ser_hn, ser_pn;
+  LanSer lan;         /* PROTÓTIPO: o cabo pela rede local (gb_lan.inc) */
   char serial_log[256]; /* bytes enviados pela porta serial (as ROMs de teste imprimem o resultado assim) */
   int serial_n;
 
@@ -143,6 +145,7 @@ void gb_hdma_block(GB *g);
 /* serial.c */
 void serial_sb_write(GB *g, uint8_t v);
 void serial_sc_write(GB *g, uint8_t v);
+void serial_frame_end(GB *g); /* rede local: informa o tempo ao outro jogo */
 bool serial_link_step(GB *g); /* true: o par ainda não chegou ao tempo permitido, parar e tentar de novo */
 /* cpu.c */
 int cpu_step(GB *g);

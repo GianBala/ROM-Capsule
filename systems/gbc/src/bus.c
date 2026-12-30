@@ -511,4 +511,5 @@ void gb_run_frame(GB *g) {
     if (g->link.enabled && serial_link_step(g)) return; /* esperando o outro jogo (cabo link) */
     gb_step(g);
   }
+  if (g->link.lan) serial_frame_end(g);
 }

@@ -1170,8 +1170,9 @@ void g3_write(NDS *n, uint32_t a, uint32_t v, uint32_t mask) {
 enum { SW = 258, SH = 194, BUFSZ = SW * SH, FIRSTPX = SW + 1 };
 #define COV_FLAG ((int32_t)0x80000000)
 static uint32_t cbuf[BUFSZ * 2], zbuf[BUFSZ * 2], abuf[BUFSZ * 2];
-static uint8_t stencil[256 * 2];
-static bool prev_shadow_mask;
+/* O estêncil das sombras: uma linha par e uma ímpar. A primeira máscara depois de outro polígono apaga a linha dela; o que não se apaga fica para as linhas (e os quadros) seguintes. */
+typedef struct { uint8_t line[2][256]; bool prev_mask; } Stencil;
+static Stencil g_stencil;
 
 /* ---- texturas ---- */
 
@@ -1188,20 +1189,19 @@ static inline uint16_t palp(NDS *n, uint32_t off) {
   return p ? (uint16_t)(p[off & 0x3FFF] | p[(off & 0x3FFF) + 1] << 8) : 0;
 }
 
+/* uma coordenada de textura (12.4) para o texel dela: presa à borda, repetida ou repetida em espelho */
+static inline int tex_wrap(int c, int size, bool repeat, bool mirror) {
+  c >>= 4;
+  if (!repeat) return c < 0 ? 0 : c >= size ? size - 1 : c;
+  return mirror && (c & size) ? (size - 1) - (c & (size - 1)) : c & (size - 1);
+}
+static inline int tex_s(uint32_t tp, int16_t s) { return tex_wrap(s, 8 << ((tp >> 20) & 7), tp & (1u << 16), tp & (1u << 18)); }
+static inline int tex_t(uint32_t tp, int16_t t) { return tex_wrap(t, 8 << ((tp >> 23) & 7), tp & (1u << 17), tp & (1u << 19)); }
+
 /* cor RGB555 e alfa de 5 bits de um texel; s e t em 12.4 */
-static void tex_lookup(NDS *n, uint32_t tp, uint32_t pltt, int16_t s, int16_t t, uint16_t *color, uint8_t *alpha) {
+static void tex_lookup(NDS *n, uint32_t tp, uint32_t pltt, int16_t s12, int16_t t12, uint16_t *color, uint8_t *alpha) {
   uint32_t addr = (tp & 0xFFFF) << 3;
-  int32_t w = 8 << ((tp >> 20) & 7), h = 8 << ((tp >> 23) & 7);
-  s >>= 4;
-  t >>= 4;
-  if (tp & (1u << 16)) {
-    if (tp & (1u << 18)) s = (s & w) ? (int16_t)((w - 1) - (s & (w - 1))) : (int16_t)(s & (w - 1));
-    else s &= w - 1;
-  } else s = s < 0 ? 0 : s >= w ? (int16_t)(w - 1) : s;
-  if (tp & (1u << 17)) {
-    if (tp & (1u << 19)) t = (t & h) ? (int16_t)((h - 1) - (t & (h - 1))) : (int16_t)(t & (h - 1));
-    else t &= h - 1;
-  } else t = t < 0 ? 0 : t >= h ? (int16_t)(h - 1) : t;
+  int32_t w = 8 << ((tp >> 20) & 7), s = tex_s(tp, s12), t = tex_t(tp, t12);
   uint8_t alpha0 = (tp & (1u << 29)) ? 0 : 31;
   switch ((tp >> 26) & 7) {
   case 1: { /* A3I5 */
@@ -1439,6 +1439,7 @@ typedef struct {
   Slope l, r;
   int32_t xl, xr;
   uint32_t curvl, curvr, nextvl, nextvr;
+  const uint32_t *px;             /* a textura já decodificada (hires_texture), ou NULL: cada ponto a lê da VRAM */
 } RPoly;
 
 static void setup_left(RPoly *rp, int32_t y) {
@@ -1511,7 +1512,7 @@ static uint32_t alpha_blend(uint32_t dispcnt, uint32_t src, uint32_t dst, uint32
   return sr | sg << 8 | sb << 16 | dalpha << 24;
 }
 
-static uint32_t render_pixel(NDS *n, const Poly *p, uint8_t vr, uint8_t vg, uint8_t vb, int16_t s, int16_t t) {
+static uint32_t render_pixel(NDS *n, const Poly *p, const uint32_t *px, uint8_t vr, uint8_t vg, uint8_t vb, int16_t s, int16_t t) {
   Gpu3D *g = &n->g3;
   uint32_t dc = g->rdisp;
   uint32_t blendmode = (p->attr >> 4) & 3, polyalpha = (p->attr >> 16) & 31;
@@ -1527,12 +1528,18 @@ static uint32_t render_pixel(NDS *n, const Poly *p, uint8_t vr, uint8_t vg, uint
     }
   }
   if ((dc & 1) && ((p->tex >> 26) & 7) != 0) {
-    uint16_t tcol; uint8_t ta;
-    tex_lookup(n, p->tex, p->pltt, s, t, &tcol, &ta);
-    uint32_t tr = (tcol << 1) & 0x3E, tg = (tcol >> 4) & 0x3E, tb = (tcol >> 9) & 0x3E;
-    if (tr) tr++;
-    if (tg) tg++;
-    if (tb) tb++;
+    uint32_t tr, tg, tb, ta;
+    if (px) {
+      uint32_t c = px[(tex_t(p->tex, t) << (3 + ((p->tex >> 20) & 7))) + tex_s(p->tex, s)];
+      tr = c & 63; tg = (c >> 8) & 63; tb = (c >> 16) & 63; ta = c >> 24;
+    } else {
+      uint16_t tcol; uint8_t al;
+      tex_lookup(n, p->tex, p->pltt, s, t, &tcol, &al);
+      tr = (tcol << 1) & 0x3E; tg = (tcol >> 4) & 0x3E; tb = (tcol >> 9) & 0x3E; ta = al;
+      if (tr) tr++;
+      if (tg) tg++;
+      if (tb) tb++;
+    }
     if (blendmode & 1) { /* decalque */
       if (ta == 0) { r = vr; gg = vg; b = vb; }
       else if (ta == 31) { r = tr; gg = tg; b = tb; }
@@ -1585,6 +1592,8 @@ typedef struct {
   Gpu3D *g;
   NDS *n;
   Poly *poly;
+  const uint32_t *px;
+  const uint8_t *stencil;         /* a linha do estêncil, para as sombras */
   uint32_t polyattr;
   DepthFn depth;
   Interp ix;
@@ -1599,7 +1608,7 @@ static void plot_point(Span *sp, int32_t x, int32_t y, int edge, int part, int32
   uint32_t addr = FIRSTPX + y * SW + x;
   uint32_t dattr = abuf[addr];
   if (poly->shadow) {
-    uint8_t st = stencil[256 * (y & 1) + x];
+    uint8_t st = sp->stencil[x];
     if (!st) return;
     if (!(st & 1)) addr += BUFSZ;
     if (!(st & 2)) dattr &= ~0xFu;
@@ -1614,7 +1623,7 @@ static void plot_point(Span *sp, int32_t x, int32_t y, int edge, int part, int32
   }
   uint32_t vr = interp_val(&sp->ix, sp->rl, sp->rr), vg = interp_val(&sp->ix, sp->gl, sp->gr), vb = interp_val(&sp->ix, sp->bl, sp->br);
   int16_t s = (int16_t)interp_val(&sp->ix, sp->sl, sp->sr), t = (int16_t)interp_val(&sp->ix, sp->tl, sp->tr);
-  uint32_t color = render_pixel(sp->n, poly, vr >> 3, vg >> 3, vb >> 3, s, t);
+  uint32_t color = render_pixel(sp->n, poly, sp->px, vr >> 3, vg >> 3, vb >> 3, s, t);
   uint32_t alpha = color >> 24;
   if (alpha <= g->ralpha_ref) return;
   if (alpha == 31) {
@@ -1705,18 +1714,18 @@ static void line_ends(RPoly *rp, int32_t y, Ends *E, uint32_t dispcnt) {
   }
 }
 
-static void render_poly_line(NDS *n, RPoly *rp, int32_t y) {
+static void render_poly_line(NDS *n, Stencil *st, RPoly *rp, int32_t y) {
   Gpu3D *g = &n->g3;
   Poly *poly = rp->poly;
   Span sp;
-  sp.g = g; sp.n = n; sp.poly = poly;
+  sp.g = g; sp.n = n; sp.poly = poly; sp.px = rp->px; sp.stencil = st->line[y & 1];
   sp.polyattr = poly->attr & 0x3F008000;
   if (!poly->facing) sp.polyattr |= 1u << 4;
   uint32_t polyalpha = (poly->attr >> 16) & 31;
   bool wire = polyalpha == 0;
   if (poly->attr & (1u << 14)) sp.depth = poly->wbuf ? df_eq_w : df_eq_z;
   else sp.depth = poly->facing ? df_lt_front : df_lt;
-  prev_shadow_mask = false;
+  st->prev_mask = false;
   Ends E;
   line_ends(rp, y, &E, g->rdisp);
   const Interp *is = &E.ss->interp, *ie = &E.se->interp;
@@ -1755,7 +1764,7 @@ static void render_poly_line(NDS *n, RPoly *rp, int32_t y) {
 }
 
 /* Máscara de sombra: nada é desenhado; onde o teste de profundidade falha o estêncil é marcado (bit 0 pelo pixel de cima, bit 1 pelo de baixo). */
-static void render_shadow_mask_line(NDS *n, RPoly *rp, int32_t y) {
+static void render_shadow_mask_line(NDS *n, Stencil *st, RPoly *rp, int32_t y) {
   Gpu3D *g = &n->g3;
   Poly *poly = rp->poly;
   uint32_t polyalpha = (poly->attr >> 16) & 31;
@@ -1763,8 +1772,9 @@ static void render_shadow_mask_line(NDS *n, RPoly *rp, int32_t y) {
   DepthFn depth;
   if (poly->attr & (1u << 14)) depth = poly->wbuf ? df_eq_w : df_eq_z;
   else depth = poly->facing ? df_lt_front : df_lt;
-  if (!prev_shadow_mask) memset(&stencil[256 * (y & 1)], 0, 256);
-  prev_shadow_mask = true;
+  uint8_t *stencil = st->line[y & 1];
+  if (!st->prev_mask) memset(stencil, 0, 256);
+  st->prev_mask = true;
   Ends E;
   line_ends(rp, y, &E, g->rdisp);
   if (wire) polyalpha = 31;
@@ -1778,8 +1788,8 @@ static void render_shadow_mask_line(NDS *n, RPoly *rp, int32_t y) {
   if (x < 0) x = 0;
   int32_t xlimit;
 #define MARK(X) do { uint32_t addr = FIRSTPX + y * SW + (X); interp_setx(&ix, X); int32_t z = interp_z(&ix, E.zl, E.zr); uint32_t da = abuf[addr]; \
-    if (!depth((int32_t)zbuf[addr], z, da)) stencil[256 * (y & 1) + (X)] = 1; \
-    if (da & 0xF) { addr += BUFSZ; if (!depth((int32_t)zbuf[addr], z, abuf[addr])) stencil[256 * (y & 1) + (X)] |= 2; } } while (0)
+    if (!depth((int32_t)zbuf[addr], z, da)) stencil[X] = 1; \
+    if (da & 0xF) { addr += BUFSZ; if (!depth((int32_t)zbuf[addr], z, abuf[addr])) stencil[X] |= 2; } } while (0)
   xlimit = E.xstart + E.l_len;
   if (xlimit > E.xend + 1) xlimit = E.xend + 1;
   if (xlimit > 256) xlimit = 256;
@@ -2099,6 +2109,88 @@ static void hires_pick(NDS *n) {
 /* A mesma cena continua (nada mudou desde o VBlank anterior), mas a alta resolução acabou de ser ligada e ainda não a tem */
 static void hires_scene(NDS *n) { clear_buffers(n); hires_pick(n); }
 
+/* ---- o desenho ----
+ * Cada linha depende só dela mesma: os pontos, o estêncil da paridade dela (apagado na primeira máscara) e, na passada final, dos vizinhos de cima e de baixo já desenhados. Por isso a tela pode ser
+ * feita em faixas de linhas, cada uma numa thread, com o resultado idêntico ao da ordem do aparelho. Se uma sombra usa o que o estêncil guardou de outra linha, a cena é feita em ordem. */
+enum { BAND_H = 16, BANDS = 192 / BAND_H, BAND_FEW = 6000 }; /* BAND_FEW: até tantos pontos, acordar as threads custa mais que desenhar */
+static void (*g_parallel)(void (*fn)(void *, int), void *ctx, int count);
+void g3_set_parallel(void (*run)(void (*fn)(void *, int), void *ctx, int count)) { g_parallel = run; }
+
+typedef struct { NDS *n; const RPoly *rp; int count; RPoly (*own)[MAX_POLYS]; Stencil *st; } Bands;
+
+static bool on_line(const Poly *p, int y) { return y >= p->ytop && (y < p->ybot || (y == p->ytop && p->ybot == p->ytop)); }
+
+static void draw_line(NDS *n, Stencil *st, RPoly *rp, int count, int y) {
+  for (int i = 0; i < count; i++) {
+    const Poly *p = rp[i].poly;
+    if (!on_line(p, y)) continue;
+    if (p->shadow_mask) render_shadow_mask_line(n, st, &rp[i], y);
+    else render_poly_line(n, st, &rp[i], y);
+  }
+}
+
+static void band_job(void *ctx, int b) {
+  const Bands *c = ctx;
+  RPoly *own = c->own[b];
+  int y0 = b * BAND_H, y1 = y0 + BAND_H, k = 0;
+  for (int i = 0; i < c->count; i++) {
+    const Poly *p = c->rp[i].poly;
+    if (p->ytop >= y1 || (p->ybot <= y0 && !on_line(p, y0))) continue;
+    RPoly *r = &own[k++];
+    *r = c->rp[i];
+    if (p->ytop < y0) { setup_left(r, y0); setup_right(r, y0); } /* começou em outra faixa: as arestas vão direto para a primeira linha desta */
+  }
+  c->st[b].prev_mask = false;
+  for (int y = y0; y < y1; y++) {
+    draw_line(c->n, &c->st[b], own, k, y);
+    if (y > y0 + 1) final_pass(&c->n->g3, y - 1); /* a primeira e a última linha da faixa dependem das vizinhas: ficam para o fim */
+  }
+}
+
+/* As faixas dão o mesmo que a ordem do aparelho? Percorre as linhas como o desenho faria e procura uma máscara ou uma sombra que use o estêncil sem que ele tenha sido apagado na própria linha.
+ * `last` recebe a última linha de cada paridade em que ele foi apagado (-1: nenhuma), e `prev` como a marca fica no fim. */
+static bool bands_free(const RPoly *rp, int count, int last[2], bool *prev) {
+  bool any = false;
+  last[0] = last[1] = -1;
+  for (int i = 0; i < count && !any; i++) any = rp[i].poly->shadow_mask || rp[i].poly->shadow;
+  if (!any) { if (count) *prev = false; return true; }
+  for (int y = 0; y < 192; y++) {
+    bool clean = false;
+    for (int i = 0; i < count; i++) {
+      const Poly *p = rp[i].poly;
+      if (!on_line(p, y)) continue;
+      if (p->shadow_mask) {
+        if (!*prev) { clean = true; last[y & 1] = y; }
+        *prev = true;
+      } else *prev = false;
+      if ((p->shadow_mask || p->shadow) && !clean) return false;
+    }
+  }
+  return true;
+}
+
+static int poly_area(const Poly *p) { /* por alto: a metade da caixa */
+  int x0 = p->v[0]->fx, x1 = x0;
+  for (int i = 1; i < p->nv; i++) { if (p->v[i]->fx < x0) x0 = p->v[i]->fx; if (p->v[i]->fx > x1) x1 = p->v[i]->fx; }
+  return (x1 - x0 + 1) * (p->ybot - p->ytop + 1) / 2;
+}
+
+static bool render_bands(NDS *n, const RPoly *rp, int count) {
+  static RPoly own[BANDS][MAX_POLYS];
+  static Stencil st[BANDS];
+  int area = 0, last[2];
+  bool prev = g_stencil.prev_mask;
+  if (!g_parallel) return false;
+  for (int i = 0; i < count; i++) area += poly_area(rp[i].poly);
+  if (area <= BAND_FEW || !bands_free(rp, count, last, &prev)) return false;
+  Bands c = {n, rp, count, own, st};
+  g_parallel(band_job, &c, BANDS);
+  for (int b = 0; b < BANDS; b++) { final_pass(&n->g3, b * BAND_H); final_pass(&n->g3, b * BAND_H + BAND_H - 1); }
+  for (int k = 0; k < 2; k++) if (last[k] >= 0) memcpy(g_stencil.line[k], st[last[k] / BAND_H].line[k], 256); /* o que o quadro seguinte pode encontrar */
+  g_stencil.prev_mask = prev;
+  return true;
+}
+
 void g3_render(NDS *n) {
   Gpu3D *g = &n->g3;
   clear_buffers(n);
@@ -2106,20 +2198,19 @@ void g3_render(NDS *n) {
   static RPoly rps[MAX_POLYS];
   int j = 0;
   for (int i = 0; i < g->nrender; i++) {
-    if (g->rlist[i]->degenerate) continue;
-    setup_poly(&rps[j++], g->rlist[i]);
+    Poly *p = g->rlist[i];
+    if (p->degenerate) continue;
+    RPoly *r = &rps[j++];
+    setup_poly(r, p);
+    r->px = n->hr && (g->rdisp & 1) && ((p->tex >> 26) & 7) != 0 && !p->shadow_mask ? hires_texture(n, p->tex, p->pltt) : NULL; /* a alta resolução já a decodificou para esta cena */
   }
-  for (int y = 0; y < 192; y++) {
-    for (int i = 0; i < j; i++) {
-      Poly *p = rps[i].poly;
-      if (y >= p->ytop && (y < p->ybot || (y == p->ytop && p->ybot == p->ytop))) {
-        if (p->shadow_mask) render_shadow_mask_line(n, &rps[i], y);
-        else render_poly_line(n, &rps[i], y);
-      }
+  if (!render_bands(n, rps, j)) {
+    for (int y = 0; y < 192; y++) {
+      draw_line(n, &g_stencil, rps, j, y);
+      if (y > 0) final_pass(g, y - 1);
     }
-    if (y > 0) final_pass(g, y - 1);
+    final_pass(g, 191);
   }
-  final_pass(g, 191);
   for (int y = 0; y < 192; y++) memcpy(&n->fb3d[y * 256], &cbuf[FIRSTPX + y * SW], 256 * sizeof(uint32_t));
   n->fb3d_valid = true;
   n->fb3d_stale = false;

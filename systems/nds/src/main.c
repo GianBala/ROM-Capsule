@@ -94,19 +94,25 @@ static void pool_begin(void (*fn)(void *, int), void *ctx, int count) {
   SDL_UnlockMutex(pool_mx);
 }
 
-static void pool_wait(void) {
-  Uint64 t = SDL_GetPerformanceCounter();
+static void pool_finish(void) {
   SDL_LockMutex(pool_mx);
   while (pool_step()) {}
   while (pool_job.done < pool_job.count) SDL_CondWait(pool_idle, pool_mx);
   SDL_UnlockMutex(pool_mx);
+}
+
+static void pool_wait(void) {
+  Uint64 t = SDL_GetPerformanceCounter();
+  pool_finish();
   pool_waited += SDL_GetPerformanceCounter() - t;
 }
+
+/* o desenho da imagem do aparelho (g3_set_parallel): o motor espera por ele, e nenhum da alta resolução está correndo nessa hora */
+static void pool_run(void (*fn)(void *, int), void *ctx, int count) { pool_begin(fn, ctx, count); pool_finish(); }
 
 /* PN_THREADS força o número de threads do desenho (1 = tudo na thread do motor); com um grupo de janelas (--grupo) cada uma fica com a parte dela */
 static void hires_open(int windows) {
   g_hires = hires_new();
-  if (!g_hires) return;
   int cpus = SDL_getenv("PN_THREADS") ? atoi(SDL_getenv("PN_THREADS")) : SDL_GetCPUCount() / (windows > 1 ? windows : 1);
   int want = cpus > 9 ? 8 : cpus - 1;
   if (want < 1) return;
@@ -114,13 +120,16 @@ static void hires_open(int windows) {
   if (!pool_mx || !pool_work || !pool_idle) return;
   pool_quit = false;
   for (pool_n = 0; pool_n < want; pool_n++) if (!(pool_th[pool_n] = SDL_CreateThread(pool_main, "hires", NULL))) break;
-  if (pool_n) hires_set_pool(g_hires, pool_begin, pool_wait);
+  if (!pool_n) return;
+  if (g_hires) hires_set_pool(g_hires, pool_begin, pool_wait);
+  g3_set_parallel(pool_run);
 }
 
 static void hires_close(NDS *g) { /* g: NULL quando o motor já foi liberado */
   if (g) hires_detach(g_hires, g);
   hires_free(g_hires); /* espera o que estiver correndo */
   g_hires = NULL;
+  g3_set_parallel(NULL);
   if (pool_n) {
     SDL_LockMutex(pool_mx);
     pool_quit = true;

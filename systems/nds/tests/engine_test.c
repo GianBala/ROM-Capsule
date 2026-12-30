@@ -3537,6 +3537,115 @@ static void extra_tests(void) {
   g3_extra(&G, false);
 }
 
+/* ---------------- o desenho em faixas (g3_set_parallel) ---------------- */
+
+static int g_bands;
+static void bands_back(void (*fn)(void *, int), void *ctx, int count) { g_bands++; for (int i = count; i-- > 0;) fn(ctx, i); } /* de trás para a frente: uma faixa que dependa da anterior sai errada */
+#ifdef PN_THREAD_TEST /* threads de verdade: com o ThreadSanitizer, procura corridas entre as faixas */
+#include <pthread.h>
+typedef struct { void (*fn)(void *, int); void *ctx; int count, next; } ThrJob;
+static void *thr_main(void *a) { ThrJob *j = a; for (int i; (i = __atomic_fetch_add(&j->next, 1, __ATOMIC_RELAXED)) < j->count;) j->fn(j->ctx, i); return NULL; }
+static void bands_run(void (*fn)(void *, int), void *ctx, int count) {
+  pthread_t th[4];
+  ThrJob j = {fn, ctx, count, 0};
+  g_bands++;
+  for (int i = 0; i < 4; i++) pthread_create(&th[i], NULL, thr_main, &j);
+  for (int i = 0; i < 4; i++) pthread_join(th[i], NULL);
+}
+#else
+#define bands_run bands_back
+#endif
+
+/* polígonos de 3 e 4 lados em qualquer posição e inclinação, com todos os modos, texturas, sombras, contorno, névoa e anti-serrilhado; kind 0: sem sombras, 1: uma máscara cobre a tela, 2: máscaras e sombras soltas */
+static void bands_scene(uint32_t seed, int kind) {
+  g_rs = seed * 2654435761u + 99;
+  hr_random_scene();                                       /* registradores, VRAM e paletas ao acaso; os polígonos dela saem de cena no primeiro SWAP */
+  hr_swap(1);
+  W9(0x04000060, rd9(0x04000060) | rn(2) << 4);
+  G3(OP_MTX_MODE, 2);
+  int np = 8 + (int)rn(40);
+  for (int i = 0; i < np; i++) {
+    uint32_t mode = i == 0 ? 0 : i == 1 && kind == 1 ? 3 : rn(kind ? 4 : 3), alpha = mode == 3 ? 1 + rn(30) : i == 0 || rn(3) ? 31 : rn(32), id = mode == 3 && (i == 1 || rn(2)) ? 0 : 1 + rn(6);
+    G3(OP_POLYATTR, mode << 4 | 0xC0 | rn(2) << 11 | (uint32_t)(rn(6) == 0) << 14 | rn(2) << 15 | alpha << 16 | id << 24);
+    G3(OP_TEXIMAGE, rn(0x4000) | rn(16) << 16 | rn(4) << 20 | rn(4) << 23 | rn(8) << 26 | rn(2) << 29);
+    G3(0x2B, rn(0x800));
+    int nv = i < 2 || rn(2) ? 4 : 3, big = rn(4) == 0 ? 0x2800 : 0x900, cx = (int)rn(0x2400) - 0x1200, cy = (int)rn(0x2400) - 0x1200, z = (int)rn(0x1800) - 0xC00;
+    static const int DX[] = {-1, -1, 1, 1}, DY[] = {1, -1, -1, 1};
+    G3(OP_BEGIN, nv == 4);
+    for (int k = 0; k < nv; k++) {
+      G3(OP_COLOR, rn(0x8000));
+      G3(OP_TEXCOORD, rn(0x10000) | rn(0x10000) << 16);
+      if (i < 2 && (kind || !i)) vtx(DX[k] * 0x1000, DY[k] * 0x1000, i ? 0 : 0x800);
+      else vtx(cx + DX[k] * (int)rn((uint32_t)big), cy + DY[k] * (int)rn((uint32_t)big), z + (int)rn(0x300));
+    }
+    G3(OP_END, 0);
+  }
+  hr_swap(rn(2) | (uint32_t)(rn(4) == 0) << 1);
+}
+
+static void bands_tests(void) {
+  puts("== o 3D em faixas: a mesma imagem do desenho em ordem");
+  enum { NSC = 240 };
+  static uint32_t ref[NSC][256 * 192];
+  int bad = 0, used[3] = {0}, drawn = 0, tex = 0;
+  for (int pass = 0; pass < 3; pass++) { /* em ordem; em faixas; em faixas com as texturas decodificadas pela alta resolução */
+    Hires *h = pass == 2 ? hires_new() : NULL;
+    if (h) hires_config(h, 1, false, 1);
+    g3_set_parallel(NULL);
+    bands_scene(1, 1);                                     /* apaga as duas linhas do estêncil: as três passadas partem do mesmo ponto, e cada cena herda o que a anterior deixou */
+    for (int i = 0; i < NSC; i++) {
+      g3_set_parallel(pass ? bands_run : NULL);
+      if (h) hires_attach(h, &G);
+      bands_scene(100 + (uint32_t)i, i % 3);
+      g_bands = 0;
+      G.fb3d_valid = false;
+      g3_render(&G);
+      if (h) hires_detach(h, &G);
+      if (!pass) { memcpy(ref[i], G.fb3d, sizeof ref[i]); int k = 0; for (int p = 1; p < 256 * 192; p++) k += ref[i][p] != ref[i][p - 1]; drawn += k > 2000; }
+      else if (memcmp(ref[i], G.fb3d, sizeof ref[i])) { if (pass == 2) tex++; else bad++; }
+      if (pass == 1) used[i % 3] += g_bands > 0;
+    }
+    if (h) hires_free(h);
+  }
+  CHECK(drawn > NSC * 3 / 4, "as cenas ao acaso enchem a tela");
+  CHECK(bad == 0, "em 240 cenas ao acaso, desenhar em faixas dá a imagem do desenho em ordem");
+  CHECK(tex == 0, "...e também com as texturas já decodificadas");
+  printf("   em faixas: %d de 80 sem sombra, %d com o estêncil apagado em toda a tela, %d com sombras soltas\n", used[0], used[1], used[2]);
+  CHECK(used[0] == 80 && used[1] > 30 && used[1] < 80 && used[2] > 0 && used[2] < 40, "a cena vai em faixas, menos quando uma sombra usa o estêncil de outra linha");
+  g3_set_parallel(bands_run);
+  g3_setup();
+  W9(0x04000060, 0);
+  g_bands = 0;
+  G3(OP_POLYATTR, 0x1F00C0); G3(OP_COLOR, 0x001F); hr_quad(100, 90, 130, 120, 0, 0, 0, 0); hr_swap(1);
+  CHECK(g_bands == 0 && col3(110, 100) == 0x001F, "um desenho pequeno não acorda as threads");
+  hr_quad(0, 0, 256, 192, 0, 0, 0, 0); hr_swap(1);
+  CHECK(g_bands == 1 && col3(5, 5) == 0x001F && col3(250, 190) == 0x001F, "...um grande sim");
+  { /* polígono de uma linha só, na primeira linha de uma faixa */
+    int ok = 0;
+    for (int y = 45; y <= 51; y += 3) { G3(OP_COLOR, 0x001F); hr_quad(0, 0, 256, 192, 0x400, 0, 0, 0); G3(OP_COLOR, 0x7C00); hr_quad(20, y, 120, y, 0, 0, 0, 0); hr_swap(1); ok += col3(60, y) == 0x7C00 && col3(60, y + 1) == 0x001F && col3(60, y - 1) == 0x001F; }
+    CHECK(ok == 3, "um polígono de uma linha aparece também na primeira linha de uma faixa");
+  }
+  { /* uma cena que termina numa máscara deixa a marca e o estêncil para a seguinte: a máscara que a abre não apaga a linha 0, e a sombra aparece só nela */
+    uint32_t img[2][2];
+    W9(0x04000060, 8);
+    for (int k = 0; k < 2; k++) {
+      g3_set_parallel(k ? bands_run : NULL);
+      G3(OP_POLYATTR, 0x011F00C0); G3(OP_COLOR, 0x001F); hr_quad(0, 0, 256, 192, 0, 0, 0, 0); hr_swap(1); /* um opaco: a marca parte apagada */
+      hr_quad(0, 0, 256, 192, 0, 0, 0, 0);
+      G3(OP_POLYATTR, 0x000F00F0); hr_quad(0, 0, 256, 192, 0x400, 0, 0, 0);  /* a máscara, atrás do opaco, marca a tela toda */
+      g_bands = 0; hr_swap(1);
+      CHECK(g_bands == k, "uma máscara depois do opaco em toda linha: a cena vai em faixas");
+      hr_quad(0, 0, 256, 192, 0, 0, 0, 0);                                   /* na frente do fundo: não marca nada */
+      G3(OP_POLYATTR, 0x050F00F0); G3(OP_COLOR, 0x7FFF); hr_quad(0, 0, 256, 192, 0, 0, 0, 0);
+      g_bands = 0; hr_swap(1);
+      CHECK(g_bands == 0, "uma sombra que usa o estêncil da cena anterior: em ordem");
+      img[k][0] = px3(128, 0); img[k][1] = px3(128, 100);
+    }
+    CHECK(img[0][0] != img[0][1] && !memcmp(img[0], img[1], sizeof img[0]), "o que uma cena em faixas deixa no estêncil é o que a cena em ordem deixaria");
+  }
+  g3_set_parallel(NULL);
+}
+
 static void hires_tests(void) {
   puts("== alta resolução: a mesma imagem do aparelho onde nada muda");
   { /* a resolução sozinha não pode mudar nada: polígonos retos em pixels inteiros, com tudo o que o 3D e o 2D fazem */
@@ -3568,6 +3677,7 @@ static void hires_tests(void) {
     CHECK(none > 10, "e as cenas com o BG0 desligado ficam com a do aparelho");
     CHECK(native == 0, "o que o motor desenha é o mesmo com e sem ela");
   }
+  bands_tests();
   hires_shape_tests();
   hires_flow_tests();
   hires_texture_tests();

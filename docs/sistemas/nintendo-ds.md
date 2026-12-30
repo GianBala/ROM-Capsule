@@ -135,6 +135,15 @@ O tempo do motor caiu de 16 a 20% nos jogos de Pokémon (8% no Mario 64), com a 
 - com os dois processadores parados à espera de uma interrupção, o motor vai direto ao próximo evento (`run_slice`); com um só parado não pode, porque o outro o acorda a qualquer momento;
 - a composição das camadas 2D (`ppu.c`) faz vermelho e azul numa conta só e pula as prioridades sem objeto na linha.
 
+**O 3D do aparelho em várias threads (30/12/2026).** A imagem de 256x192 ainda era desenhada na thread do motor, de 3 a 6 ms por cena. Agora `g3_render` a divide em 12 faixas de 16 linhas nas threads da alta resolução
+(`g3_set_parallel`, em `main.c`), e o desenho cai para perto de 1 ms. No quadro com cena, medido em 3x com 4 threads (Ryzen 7 5800X3D, mediana de três rodadas): Black 2 de 8,0 para 6,8 ms, HeartGold de 12,8 para 10,2.
+
+- **O resultado é o mesmo, bit a bit.** Cada linha só depende dela e, na passada final, das vizinhas: a primeira e a última linha de cada faixa ficam para o fim. A exceção é o estêncil das sombras, que o aparelho não
+  apaga em toda linha. `bands_free` percorre a cena antes, e se uma sombra usa o que ficou de outra linha, o desenho é feito em ordem (nos jogos medidos, menos de 1 em 10 cenas).
+- **Texturas prontas:** com a alta resolução ligada, cada ponto lê a textura que ela já decodificou (`hires_texture`), em vez de decodificar o texel da VRAM. O desenho em alta só começa depois do original.
+- Um desenho pequeno (`BAND_FEW`) não acorda as threads, e num grupo de janelas cada uma usa a sua parte delas. Sem threads (`PN_THREADS=1`, `--headless` sem `--hires`) tudo segue na do motor.
+- **Prova:** tela, 3D e imagem em alta iguais aos da versão anterior nos 9 jogos (2.800 quadros cada); 240 cenas ao acaso no `engine_test` (`bands_tests`), também com threads de verdade (`-DPN_THREAD_TEST`).
+
 ## Testes
 
 | Teste | O que cobre | Checagens |

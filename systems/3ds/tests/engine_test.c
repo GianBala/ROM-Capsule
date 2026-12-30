@@ -29,14 +29,13 @@ static N3DS g_n; /* reaproveitado em cada caso (n3ds_init zera tudo) */
  * verificações têm de passar; sob o ThreadSanitizer isso procura corridas de dados nas faixas. Sem a macro nada muda (o laço paralelo é o serial). */
 #ifdef PN_THREAD_TEST
 #include <pthread.h>
-typedef struct { void (*fn)(void *, int); void *ctx; int i; } PJob;
-static void *pjob_main(void *a) { PJob *j = a; j->fn(j->ctx, j->i); return NULL; }
+typedef struct { void (*fn)(void *, int); void *ctx; int count, next; } PJob;
+static void *pjob_main(void *a) { PJob *j = a; for (int i; (i = __atomic_fetch_add(&j->next, 1, __ATOMIC_RELAXED)) < j->count;) j->fn(j->ctx, i); return NULL; }
 static void pthread_for(void (*fn)(void *, int), void *ctx, int count) {
-  pthread_t th[16];
-  PJob jobs[16];
-  if (count > 16) count = 16;
-  for (int i = 0; i < count; i++) { jobs[i] = (PJob){fn, ctx, i}; pthread_create(&th[i], NULL, pjob_main, &jobs[i]); }
-  for (int i = 0; i < count; i++) pthread_join(th[i], NULL);
+  pthread_t th[4];
+  PJob job = {fn, ctx, count, 0};
+  for (int i = 0; i < 4; i++) pthread_create(&th[i], NULL, pjob_main, &job);
+  for (int i = 0; i < 4; i++) pthread_join(th[i], NULL);
 }
 static void pica_process_list_thr(N3DS *n, uint32_t va, uint32_t size) {
   bool own = !n->parallel_for;
@@ -3972,6 +3971,11 @@ static void test_services(void) {
     #define SH_NOP (0x21u << 26)
     #define SH_MOV(dst, src, d, idx) SH_A(0x13, dst, src, 0, d, idx)
     #define SHT(nm, e0, e1, e2, e3, ...) do { const uint32_t cd_[] = {__VA_ARGS__}; float o_[4], ex_[4] = {e0, e1, e2, e3}; sh_run_test(&SP, cd_, (int)(sizeof cd_ / 4), in, o_); CHECK(sh_eq(o_, ex_), "shader: %s (veio %g %g %g %g)", nm, o_[0], o_[1], o_[2], o_[3]); } while (0)
+    /* o programa decodificado leva os descritores dentro: o mesmo código com outro descritor é outro programa */
+    SP.vs.desc[90] = 0x36F; SP.vs.dirty = true;
+    SHT("MOV com o descritor na ordem", in[0][0], in[0][1], in[0][2], in[0][3], SH_MOV(0, V(0), 90, 0), SH_END);
+    SP.vs.desc[90] = 0x00F; SP.vs.dirty = true;
+    SHT("o mesmo MOV depois de o jogo trocar só o descritor", in[0][0], in[0][0], in[0][0], in[0][0], SH_MOV(0, V(0), 90, 0), SH_END);
     /* aritméticas de dois operandos */
     SHT("ADD", 6, 8, 10, 12, SH_A(0x00, 0, V(0), V(1), 0, 0), SH_END);
     SHT("MUL", 5, 12, 21, 32, SH_A(0x08, 0, V(0), V(1), 0, 0), SH_END);
@@ -4234,6 +4238,66 @@ static void test_services(void) {
     PUSH(0, 0x2D5); PUSH(0x36F, 0x2D6);
     PUSH(0, 0x65);                                                          /* sem recorte de tesoura (os testes anteriores podem ter deixado um ligado) */
     const int cfg_words = nw;
+    /* Uma lista com muitos desenhos ao acaso, que trocam de programa (mais do que os que ficam guardados), de uniformes, de topologia, de faces e de índices, com triângulos do modo imediato no meio.
+     * Os vértices da fila inteira são feitos de uma vez, e cada um tem de sair com o estado que valia no seu desenho: a imagem é a do caminho que faz um desenho por vez. */
+    {
+      static uint8_t mbuf[0x20000] __attribute__((aligned(4096)));
+      static uint8_t want[0x10000];
+      mem_map(n, 0x0B0C0000, mbuf, sizeof mbuf, PERM_R | PERM_W);
+      static float mv[1024][8];
+      static uint16_t mi[2048];
+      uint32_t *lista = w;
+      const int cfg = nw;
+      int iguais = 0, pintados = 0;
+      enum { LISTAS = 12 };
+      for (int l = 0; l < LISTAS; l++) {
+        for (int i = 0; i < 1024; i++) for (int k = 0; k < 8; k++) mv[i][k] = k < 2 ? (float)rnd_n(2001) / 1000 - 1 : k == 2 ? 0 : k == 3 || k == 7 ? 1 : (float)rnd_n(256) / 255;
+        for (int i = 0; i < 2048; i++) mi[i] = (uint16_t)rnd_n(rnd_n(4) ? 40 : 1024);
+        sys_write(n, 0x1F040000, mv, sizeof mv);
+        sys_write(n, 0x1F048000, mi, sizeof mi);
+        w = (uint32_t *)mbuf; nw = cfg;
+        memcpy(w, lista, (size_t)cfg * 4);
+        PUSH(0, 0x2D5); PUSH(0x36F | 0x1Bu << 14, 0x2D6); PUSH(0x36F | 0x1Bu << 14, 0x2D6);
+        const int progs = l & 1 ? 90 : 6;
+        for (int d = 0; d < 150; d++) {
+          if (l & 1 || !rnd_n(2)) { PUSH(1, 0x2CB); PUSH(((rnd_n(2) ? 0x08u : 0x00u) << 26) | (1u << 21) | ((0x20u + rnd_n((uint32_t)progs)) << 12) | (1u << 7) | 1u, 0x2CC); } /* mul ou add o1, c[k], v1: cada k é outro programa */
+          if (!rnd_n(4)) { PUSH(1, 0x2D5); PUSH(0x36F | (rnd_n(64) << 2 | 3u) << 14, 0x2D6); } /* a ordem dos componentes de v1 também faz parte do programa */
+          if (!rnd_n(3)) {
+            PUSH(0x80000000u | rnd_n((uint32_t)progs), 0x2C0);
+            for (int k = 0; k < 4; k++) { float f = k ? (float)rnd_n(256) / 255 : 1; uint32_t b; memcpy(&b, &f, 4); PUSH(b, 0x2C1); }
+          }
+          if (!rnd_n(4)) PUSH(rnd_n(3), 0x40);
+          uint32_t topo = rnd_n(3), nvt = 3 + rnd_n(rnd_n(5) ? 30 : 400);
+          PUSH(topo << 8, 0x25E); PUSH(nvt, 0x228);
+          uint32_t modo = rnd_n(8);
+          if (modo < 4) { PUSH(rnd_n(1024 - nvt), 0x22A); PUSH(1, 0x22E); }
+          else if (modo < 7) { PUSH(0x80008000u + 2 * rnd_n(2048 - nvt), 0x227); PUSH(1, 0x22F); }
+          else {
+            PUSH(0, 0x25E); PUSH(1, 0x25F); PUSH(15, 0x232);
+            for (int v = 0; v < 3; v++) for (int at = 0; at < 2; at++) {
+              const float *s = &mv[rnd_n(1024)][4 * at];
+              uint32_t q[4];
+              for (int k = 0; k < 4; k++) q[k] = s[k] == 0 ? 0 : F24(s[k]);
+              PUSH(q[3] << 8 | q[2] >> 16, 0x233); PUSH(q[2] << 16 | q[1] >> 8, 0x234); PUSH(q[1] << 24 | q[0], 0x235);
+            }
+          }
+        }
+        CHECK((size_t)nw * 4 < sizeof mbuf, "pica: a lista de desenhos ao acaso cabe na memória");
+        void (*const LACO[4])(void (*)(void *, int), void *, int) = {NULL, NULL, rev_for, serial_for}; /* a primeira só deixa os registradores como a lista os termina: todas as outras partem daí */
+        bool ok = true;
+        for (int k = 0; k < 4; k++) {
+          memset(n->vram, 0, 0x10000);
+          n3ds_set_parallel(n, LACO[k], LACO[k] ? 8 : 0);
+          pica_process_list(n, 0x0B0C0000, (uint32_t)nw * 4);
+          if (k < 2) memcpy(want, n->vram, sizeof want); else ok &= !memcmp(want, n->vram, sizeof want);
+        }
+        n3ds_set_parallel(n, NULL, 0);
+        iguais += ok;
+        for (int i = 0; i < 0x10000; i += 4) pintados += want[i] == 255;
+        nw = cfg; w = lista;
+      }
+      CHECK(iguais == LISTAS && pintados > LISTAS * 8000, "pica: os vértices de 150 desenhos feitos de uma vez dão a imagem dos desenhos feitos um a um, em qualquer ordem dos blocos (%d de %d listas, %d pixels)", iguais, LISTAS, pintados);
+    }
     PUSH(900, 0x228); PUSH(0, 0x22A); PUSH(1, 0x22E);
     #undef PUSH
     #undef F24
@@ -4267,13 +4331,14 @@ static void test_services(void) {
     pica_process_list(n, 0x0B070000, (uint32_t)nw * 4);
     n3ds_set_parallel(n, NULL, 0);
     CHECK(vistos > 8000 && memcmp(ref, n->vram, sizeof ref) == 0, "pica: 300 triângulos em 128x128 com faixas e blocos de vértices em ordem inversa dão o mesmo alvo do desenho serial (%d pixels opacos)", vistos);
-    CHECK(rev_calls == 2, "pica: o desenho grande usa o laço paralelo duas vezes (vértices e faixas): %d", rev_calls);
+    CHECK(rev_calls == 3, "pica: o desenho grande usa o laço paralelo três vezes (vértices, montagem e faixas): %d", rev_calls);
     /* um desenho de 3 vértices e caixa pequena (um quadrado de 16x16 pixels) roda sem acordar o laço paralelo */
     nw = cfg_words;
-    w[nw++] = 3; w[nw++] = 0x228u | (0xFu << 16);
+    w[nw++] = 180; w[nw++] = 0x228u | (0xFu << 16);
     w[nw++] = 0; w[nw++] = 0x22Au | (0xFu << 16);
     w[nw++] = 1; w[nw++] = 0x22Eu | (0xFu << 16);
-    const float pq[3][8] = {{-0.1f, -0.1f, 0, 1, 1, 0, 0, 1}, {0.1f, -0.1f, 0, 1, 1, 0, 0, 1}, {-0.1f, 0.1f, 0, 1, 1, 0, 0, 1}};
+    float pq[180][8] = {{-0.1f, -0.1f, 0, 1, 1, 0, 0, 1}, {0.1f, -0.1f, 0, 1, 1, 0, 0, 1}, {-0.1f, 0.1f, 0, 1, 1, 0, 0, 1}}; /* 180 vértices são dois blocos; os outros triângulos são um ponto só */
+    for (int i = 3; i < 180; i++) memcpy(pq[i], pq[0], sizeof pq[0]);
     sys_write(n, 0x1F040000, pq, sizeof pq);
     memset(n->vram, 0, 0x10000);
     rev_calls = 0;
@@ -5701,12 +5766,12 @@ static void test_shader8(void) {
     }
     for (int v = 0; v < 2; v++) {
       if (!vs[v]) continue;
-      if (!vs[v]->sh8(u, (const float (*)[4][8])in, out)) { separados++; if (!cond || it % 2 || (!salto && !laco)) indevidos++; continue; } /* só um salto, ou o contador de um laço de que os vértices saem em voltas diferentes, faz desistir */
+      if (!vs[v]->sh8(u->prog, &u->uni, (const float (*)[4][8])in, out)) { separados++; if (!cond || it % 2 || (!salto && !laco)) indevidos++; continue; } /* só um salto, ou o contador de um laço de que os vértices saem em voltas diferentes, faz desistir */
       juntos++;
       partidos += cond && !(it % 2);
       for (int l = 0; l < 8; l++) {
         memset(&st, 0, sizeof st);
-        st.u = u;
+        st.p = u->prog; st.c = &u->uni;
         for (int r = 0; r < 16; r++) for (int c = 0; c < 4; c++) st.in[r].v[c] = in[r][c][l];
         sh_run(&st);
         for (int r = 0; r < 16; r++) for (int c = 0; c < 4; c++) {

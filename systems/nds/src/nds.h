@@ -480,6 +480,9 @@ void g3_dma7_try(NDS *n);
 bool nds_dma7_active(const NDS *n);
 void nds_dma7_burst(NDS *n);
 void g3_render(NDS *n);
+/* Um laço paralelo para o desenho do 3D (faixas de linhas): chama fn(ctx, i) para i de 0 a count - 1, em qualquer ordem e em qualquer thread, e volta quando todas terminaram. NULL: na thread do motor.
+ * Vale para o processo, como os buffers do desenho. */
+void g3_set_parallel(void (*run)(void (*fn)(void *, int), void *ctx, int count));
 void g3_extra(NDS *n, bool on); /* o quadro extra entre duas cenas, na imagem em alta resolução */
 /* spu.c */
 void wifi_reset(NDS *n);

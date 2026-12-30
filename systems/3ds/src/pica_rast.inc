@@ -767,8 +767,8 @@ static uint32_t tri_strip(const RState *s, const Tri *t, int sy0, int sy1) {
 static void strip(const RQueue *q, int y0, int y1, Worker *w) {
   uint32_t n = 0;
   for (uint32_t i = 0; i < q->ntri; i++) {
+    if (q->rows[i][1] < y0 || q->rows[i][0] >= y1) continue;
     const Tri *t = &q->tri[i];
-    if (t->y1 < y0 || t->y0 >= y1) continue;
     n += tri_strip(&q->st[t->st], t, y0, y1);
   }
   w->frags += n;

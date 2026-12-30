@@ -312,8 +312,7 @@ HrScene *hires_scene_begin(NDS *n) {
 
 void hires_scene_end(NDS *n) {
   Hires *h = n->hr;
-  h->have = h->pending = true;
-  if (!n->skip_draw) run_raster(h); /* senão espera o próximo quadro desenhado (hires_kick) */
+  h->have = h->pending = true; /* o desenho começa em hires_kick, depois do da imagem do aparelho, que usa as mesmas threads */
 }
 
 bool hires_has_scene(const Hires *h) { return h->have; }

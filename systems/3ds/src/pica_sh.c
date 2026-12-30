@@ -1,6 +1,7 @@
 /* O interpretador dos shaders da PICA200 (vértices e geometria). O programa é decodificado uma vez (sh_prepare) em instruções com os operandos já resolvidos; a execução trabalha nos
  * registradores de 4 componentes com os vetores do GCC. As instruções vêm da documentação pública (3dbrew: GPU/Shader Instruction Set). */
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "pica_sh.h"
@@ -70,12 +71,40 @@ static void decode(const ShUnit *u, uint32_t pc, ShOp *o) {
   o->full = o->wm == 15;
 }
 
+/* os programas decodificados. A thread do motor os procura e os troca; as outras só leem os que ela entregou */
+enum { SH_PROGS = 64 };
+static ShProg progs[SH_PROGS];
+static uint32_t prog_use, prog_round = 1;
+
+bool sh_full(void) {
+  for (int i = 0; i < SH_PROGS; i++) if (progs[i].held != prog_round) return false;
+  return true;
+}
+void sh_release(void) { prog_round++; }
+
 void sh_prepare(ShUnit *u) {
-  if (!u->dirty) return;
-  uint32_t end = u->code_top < 4096 ? u->code_top : 4096;
-  for (uint32_t i = 0; i < end; i++) decode(u, i, &u->ops[i]);
-  if (end < 4096) decode(u, end, &u->ops[end]); /* o resto do programa é zero (ADD de zeros): sh_run para em code_top */
-  u->dirty = false;
+  if (u->dirty || !u->prog || u->prog->key != u->key) { /* mudou, ou o lugar dele foi para outro */
+    uint32_t end = u->code_top < 4096 ? u->code_top : 4096;
+    uint64_t key = pica_mem_hash((const uint8_t *)u->code, end * 4) * 0x9E3779B97F4A7C15ull ^ pica_mem_hash((const uint8_t *)u->desc, sizeof u->desc) ^ end;
+    ShProg *p = NULL;
+    for (int i = 0; i < SH_PROGS && !p; i++) if (progs[i].ops && progs[i].key == key && progs[i].top == end) p = &progs[i];
+    if (!p) {
+      p = &progs[0];
+      for (int i = 1; i < SH_PROGS; i++) { /* o que não é pedido há mais tempo; um seguro, só se todos estiverem */
+        bool a = progs[i].held == prog_round, b = p->held == prog_round;
+        if (a != b ? b : progs[i].used < p->used) p = &progs[i];
+      }
+      if (p->cap < end + 1) {
+        ShOp *o = realloc(p->ops, (end + 1) * sizeof *o);
+        if (!o) { if (!p->ops) abort(); end = p->cap - 1; } else { p->ops = o; p->cap = end + 1; }
+      }
+      for (uint32_t i = 0; i < end; i++) decode(u, i, &p->ops[i]);
+      p->key = key; p->top = end;
+    }
+    u->prog = p; u->key = key; u->dirty = false;
+  }
+  ShProg *p = &progs[u->prog - progs];
+  p->used = ++prog_use; p->held = prog_round;
 }
 
 static inline __attribute__((always_inline)) V fetch(const ShState *s, const ShSrc *c) {
@@ -90,7 +119,7 @@ static inline __attribute__((always_inline)) V fetch(const ShState *s, const ShS
       if (off < -128 || off > 127) off = 0;
       ci = (ci + off) & 0x7F;
     }
-    r = ci > 95 ? ONE : s->u->fconst[ci];
+    r = ci > 95 ? ONE : s->c->fconst[ci];
   }
   V v;
   if (c->plain) memcpy(&v, r, 16); else v = (V){r[c->sw[0]], r[c->sw[1]], r[c->sw[2]], r[c->sw[3]]};
@@ -110,11 +139,11 @@ static int to_addr(float v) { return v != v ? 0 : v < -1000.0f ? -1000 : v > 100
 
 static int run(ShState *s, uint32_t pc, uint32_t end, int depth) {
   if (depth > SH_MAX_DEPTH) return SH_END;
-  const ShUnit *u = s->u;
-  if (end > u->code_top) end = u->code_top;
+  const ShProg *p = s->p;
+  if (end > p->top) end = p->top;
   while (pc < end) {
     if (++s->steps > SH_MAX_STEPS) return SH_END;
-    const ShOp *o = &u->ops[pc++];
+    const ShOp *o = &p->ops[pc++];
     V r;
 #define A fetch(s, &o->s[0])
 #define B fetch(s, &o->s[1])
@@ -149,19 +178,19 @@ static int run(ShState *s, uint32_t pc, uint32_t end, int depth) {
     case O_END: return SH_END;
     case O_BREAKC: if (cond(s, o->ins)) return SH_BREAK; continue;
     case O_CALL: {
-      bool go = o->kind == 0 || (o->kind == 1 ? cond(s, o->ins) : (u->bools >> ((o->ins >> 22) & 15)) & 1);
+      bool go = o->kind == 0 || (o->kind == 1 ? cond(s, o->ins) : (s->c->bools >> ((o->ins >> 22) & 15)) & 1);
       if (go && depth < 8 && run(s, o->to, (uint32_t)o->to + o->num, depth + 1) == SH_END) return SH_END;
       continue;
     }
     case O_IFU: case O_IFC: {
-      bool go = o->op == O_IFU ? (u->bools >> ((o->ins >> 22) & 15)) & 1 : cond(s, o->ins);
+      bool go = o->op == O_IFU ? (s->c->bools >> ((o->ins >> 22) & 15)) & 1 : cond(s, o->ins);
       int k = go ? run(s, pc, o->to, depth + 1) : run(s, o->to, (uint32_t)o->to + o->num, depth + 1);
       if (k != SH_DONE) return k;
       pc = (uint32_t)o->to + o->num;
       continue;
     }
     case O_LOOP: {
-      uint32_t iv = u->ints[(o->ins >> 22) & 3];
+      uint32_t iv = s->c->ints[(o->ins >> 22) & 3];
       int count = (int)(iv & 0xFF), step = (int)((iv >> 16) & 0xFF);
       s->al = (int)((iv >> 8) & 0xFF);
       for (int i = 0; i <= count; i++) {
@@ -174,7 +203,7 @@ static int run(ShState *s, uint32_t pc, uint32_t end, int depth) {
       continue;
     }
     case O_JMPC: if (cond(s, o->ins)) pc = o->to; continue;
-    case O_JMPU: if (((u->bools >> ((o->ins >> 22) & 15)) & 1) ^ (o->ins & 1)) pc = o->to; continue; /* o bit 0 de NUM inverte o teste */
+    case O_JMPU: if (((s->c->bools >> ((o->ins >> 22) & 15)) & 1) ^ (o->ins & 1)) pc = o->to; continue; /* o bit 0 de NUM inverte o teste */
     case O_EMIT: if (s->emit) s->emit(s); continue;           /* entrega as saídas atuais à montagem da geometria */
     case O_SETEMIT: if (s->emit) s->set_emit(s, o->ins); continue; /* o vértice de destino, se fecha a primitiva e se inverte o sentido */
     default: continue;
@@ -188,4 +217,4 @@ static int run(ShState *s, uint32_t pc, uint32_t end, int depth) {
   return SH_DONE;
 }
 
-void sh_run(ShState *s) { run(s, s->u->entry, 4096, 0); }
+void sh_run(ShState *s) { run(s, s->c->entry, 4096, 0); }

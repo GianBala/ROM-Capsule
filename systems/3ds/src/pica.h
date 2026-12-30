@@ -16,15 +16,18 @@ typedef struct { uint32_t frags; uint64_t ns; } Worker; /* de uma faixa de linha
 typedef struct { uint8_t reg, idx, sw[4]; bool plain; uint32_t neg; } ShSrc; /* plain: xyzw, sem permutação */
 typedef struct { uint8_t op, dst, kind, num; uint16_t to; bool full; uint8_t wm; uint32_t ins; int32_t mask[4]; ShSrc s[3]; } ShOp; /* wm: a máscara de escrita, com x no bit 0 */
 
+/* Um programa de shader decodificado. Os jogos trocam de programa dezenas de vezes por cena, sempre entre os mesmos: cada um é decodificado uma vez e fica guardado pelo resumo do conteúdo. */
+typedef struct { uint64_t key; uint32_t top, cap, used, held; ShOp *ops; } ShProg; /* top: uma posição depois da última instrução; used: a última vez em que foi pedido; held: a rodada que o segura (sh_release) */
+
 /* uma unidade de shader (a de vértices e a de geometria são iguais): programa, descritores de operando, uniformes e o estado das escritas que os carregam */
+typedef struct { float fconst[96][4]; uint32_t bools, ints[4], entry; } ShUni; /* os uniformes de ponto flutuante c0..c95, os booleanos, os inteiros e o ponto de entrada: o que muda de um desenho para outro */
 typedef struct {
   uint32_t code[4096], desc[128];
-  float fconst[96][4];            /* uniformes de ponto flutuante c0..c95 */
-  uint32_t bools, ints[4], entry;
+  union { struct { float fconst[96][4]; uint32_t bools, ints[4], entry; }; ShUni uni; };
   uint32_t fu_idx, fu_n, fu_buf[4], code_idx, desc_idx;
   bool fu_f32, dirty;             /* dirty: o programa ou os descritores mudaram desde a última decodificação */
   uint32_t code_top;              /* uma posição depois da última instrução já escrita */
-  ShOp ops[4097];
+  const ShProg *prog; uint64_t key; /* o programa atual (sh_prepare) */
 } ShUnit;
 
 /* os parâmetros de uma luz já decodificados dos registradores (pica_light_prepare), para não refazer a conversão de ponto flutuante a cada fragmento */

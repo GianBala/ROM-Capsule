@@ -162,6 +162,11 @@ alternam quadros leves e pesados (o mundo anda a 30 desenhos por segundo), por i
 - **A cena mais pesada conhecida é a escolha do Pokémon inicial** (Alpha Sapphire): três modelos grandes, quadro sim, quadro não. Duas mudanças de 24/12/2026 pesam nela. O shader de vértices faz 8 vértices de cada vez também
   quando eles tomam lados diferentes de um desvio (`pica_sh8.inc`, com uma máscara por vértice; antes o grupo voltava a um por vez). E as instruções de ponto flutuante têm tratadores próprios no executor rápido
   (`arm11_fast.inc`, `vfp_pick`). Na janela, com a imagem em 12x, a cena foi de 47 a 49 para 59 a 60 quadros por segundo e, no trecho de 3.400 quadros, as faltas de som foram de 114 para nenhuma.
+- **Os vértices de uma cena de uma vez** (30/12/2026, relato de quedas no portão da primeira cidade e na escolha do inicial do Y, num notebook com Linux). O quadro com cena tem de 100 a 300 desenhos de poucos vértices,
+  feitos um a um: quase tudo numa thread, com as outras acordando a cada um. Agora o desenho só guarda o que os seus vértices usam (`VtxDraw`, em `pica.c`), e `vtx_run` faz os da fila inteira em paralelo. Os programas de
+  shader decodificados ficam guardados (`ShProg`, em `pica_sh.c`: os jogos trocam entre os mesmos dezenas de vezes por cena), e o laço paralelo distribui o trabalho sem trava, com as threads acordadas por mais 60
+  microssegundos (`pool_for`, em `main.c`). Os vértices da tela do inicial foram de 4,4 para 1,4 ms por quadro no Ryzen e de 4,2 para 1,5 num notebook com Linux. Tela, memória de vídeo e memória principal são
+  idênticas às da versão anterior em 3.500 quadros, e idênticas entre o Linux e o Windows.
 - **Com menos threads de desenho** (o mesmo processador): com 4, o X faz 93 quadros por segundo no mundo e o Ultra Sun, 80; com **2, eles caem para 56 e 54, abaixo do tempo real**. O 3DS pede um processador de quatro
   núcleos ou mais.
 - **No Linux** (WSL, o motor que vai no launcher, compilado com o GCC 9): X 99 e Ultra Sun 81 quadros por segundo.
@@ -279,7 +284,9 @@ A alta resolução é um espelho só para a janela: o motor avisa (`HrOps`, em `
 os alvos N vezes maiores.
 
 - **Confere com a memória:** cada imagem em alta guarda o resumo (hash) da memória que representa. Se o jogo escreveu ali por outro caminho, o par é refeito a partir da memória, em 1x, em vez de mostrar algo velho.
-- **O contorno dos personagens** sai de uma leitura da profundidade e do estêncil como se fossem uma imagem RGBA8; o espelho faz a mesma conversão na placa (`depth_image`).
+- **O contorno dos personagens** sai de uma leitura da profundidade e do estêncil como se fossem uma imagem RGBA8; o espelho faz a mesma conversão na placa (`depth_image`). A tela do
+  inicial do X e do Y pede essa leitura 14 a 16 vezes por cena, e cada bit do estêncil era uma passada de tela cheia: mais de cem por imagem, 48 ms numa Intel integrada em 3x. Com a `ARB_stencil_texturing` são duas
+  passadas, com o mesmo resultado; sem ela, o caminho antigo.
 - **A leitura não segura o jogo:** a imagem é pedida quando o jogo termina a tela, antes de exibi-la, e já chegou quando a janela a quer. Se em 5 ms
   ela não chegou, a janela repete a anterior (no máximo duas vezes seguidas), em vez de parar o jogo e o som.
 - **Um programa por configuração:** o shader que interpreta os registradores a cada pixel serve para tudo, mas custava de 13 a 16 ms por quadro em 6x com as bordas suavizadas. Agora cada combinação de
@@ -300,6 +307,13 @@ os alvos N vezes maiores.
   resolução que cabe, em cerca de 20 quadros (4, se o quadro já passa do tempo); um pequeno desce um degrau depois de 50. Depois de dez segundos com folga ele tenta subir um degrau, e espera o dobro se não der certo. No turbo ele não age.
 - **Uma cena nova não para o jogo.** O primeiro uso do programa geral pode prender a placa por até 200 ms. Enquanto há programas por compilar a janela repete a imagem por até 20 quadros, e o jogo e o som seguem; fora
   disso são 2, e depois a placa é esperada. O atraso que começou numa cena nova conserva os 20 até a imagem chegar, mesmo que os programas fiquem prontos antes. A regra fica em `hires.h`.
+- **O custo da cena nova é previsto** (30/12/2026, `gpuload.h`). O programa geral custa por pixel de 10 a 30 vezes o próprio: 20 ns contra 0,7 numa Intel integrada, 0,8 contra 0,05 numa RTX 4060. Na Intel, uma cena nova em 4x
+  chegava a 400 ms por imagem; a fila da placa enchia, e o driver segurava o jogo no envio, por até 2,2 segundos na primeira entrada na vila. Agora a placa mede cada fila (`GL_TIME_ELAPSED`), e o motor
+  sabe o custo antes de mandar: a cena nova sai na maior escala que cabe (4x, 3x ou 2x) e, se nem 2x cabe, com a imagem do aparelho, que já existe, por cerca de um segundo. Os programas que cobrem mais da tela são compilados primeiro.
+  Depois, a mesma medida segura a resolução automática quando a placa passa de 85% do tempo ocupada, antes de o atraso aparecer. Numa placa rápida nada disso atua.
+- **Armadilha: a espera no envio.** Com a fila cheia o driver segura o jogo em `glFlush`, e não na leitura da imagem. O limitador só via a leitura: o relatório dizia 0,01 ms de espera, e o jogo engasgava. O envio agora conta.
+- **Medido no notebook** (Intel integrada, Linux, janela em 3x, sem nada no cache do driver): a tela do inicial foi de 32 para 58 a 60 quadros por segundo; o portão, de 57 para 60; e os quadros acima de 50 ms nos 110
+  segundos até o inicial, de 46 para 5.
 - **Armadilha: espera zero não quer dizer placa folgada.** Num quadro que já passou da hora a janela não espera pela imagem, e a queda para 4x, que só olhava a espera, não vinha: a cena da escolha do Pokémon inicial ia
   inteira para a placa em 12x com o programa geral, e o jogo parava de 100 a 300 ms por ela. Por isso as repetições também contam.
 - **Traços nos desenhos 2D** (26/12/2026, relato do usuário no Alpha Sapphire): um fio escuro em cima do balão pontudo, que o aparelho não mostra. O jogo monta balões e botões em escala 1, e ali cada pixel lê no meio de

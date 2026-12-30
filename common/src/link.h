@@ -13,10 +13,12 @@
  * exemplo, o mestre começar a transferir um byte) demora mais que W para chegar ao outro lado, então quem recebe nunca já passou do
  * instante em que o evento precisa valer. */
 
-enum { LINK_MAGIC = 0x4E4C4B50 /* "PKLN" */, LINK_VERSION = 1 };
+enum { LINK_MAGIC = 0x4E4C4B50 /* "PKLN" */, LINK_VERSION = 1, LAN_VERSION = 103 /* protótipo de rede local */ };
 /* tipos de mensagem; a partir de LINK_DATA são do aparelho (serial, SIO, infravermelho...) e vão para a fila do dispositivo */
-enum { LINK_HELLO = 1, LINK_TIME, LINK_PAUSE, LINK_RESUME, LINK_BYE, LINK_BUSY, LINK_DATA = 16 };
-enum { LINK_QUEUE = 64, LINK_TIMEOUT_MS = 10000 };
+enum { LINK_HELLO = 1, LINK_TIME, LINK_PAUSE, LINK_RESUME, LINK_BYE, LINK_BUSY, LINK_BEAT, LINK_BACK /* rede local: retoma a sessão {a: sessão, b: mensagens recebidas} */, LINK_DATA = 16 };
+enum { LINK_QUEUE = 64, LAN_QUEUE = 512 /* pela rede as mensagens chegam em blocos */, LINK_TIMEOUT_MS = 10000 };
+/* rede local: sem notícia por LAN_QUIET_MS, a conexão é refeita (o TCP, depois de uma falha, demora tanto quanto ela para voltar); a sessão espera LAN_LOST_MS, ou LAN_GONE_MS se quem a refaz a fechou e não volta */
+enum { LAN_HIST = 8192, LAN_QUIET_MS = 2500, LAN_LOST_MS = 60000, LAN_GONE_MS = 10000 };
 
 /* A mensagem do fio: tamanho fixo (SOCK_SEQPACKET preserva as fronteiras; no Windows, que só tem fluxo, o link.c junta os bytes até completar uma); qualquer outro tamanho derruba a conexão. */
 typedef struct {
@@ -46,16 +48,44 @@ typedef struct Link {
   bool peer_paused, paused;
   int64_t last_rx_ms;
   int64_t retry_ms;      /* quando tentar de novo se nada conectou */
-  LinkMsg q[LINK_QUEUE];
+  LinkMsg q[LAN_QUEUE];
   int qh, qn;            /* fila de mensagens do aparelho recebidas */
   char notice[96];       /* aviso para a tela ("Connected to ...", "Connection lost"); a casca mostra e zera */
   bool notice_new;
   int lang;              /* LANG_EN (padrão) ou LANG_PT: a língua dos avisos e do título da janela; a casca põe a do menu a cada volta do laço */
   bool no_net;           /* Windows: o Winsock não iniciou */
+  /* PROTÓTIPO de rede local (link_lan.c): os dois jogos se acham por anúncios UDP e conversam por TCP; o sincronismo é do aparelho (serial.c do GBA), não o de passos travados */
+  bool lan;              /* conecta pela rede local em vez do socket da máquina */
+  bool lan_held;         /* o motor está parado à espera do outro lado (só então vale o aviso "menu aberto") */
+  int ufd, cfd;          /* anúncios; conexão TCP em andamento */
+  uint32_t lan_id;       /* sorteado: o de número menor é quem conecta */
+  uint16_t lan_port;     /* a porta TCP em que esta janela escuta */
+  char lan_ip[48];       /* endereço digitado (--lan-ip): recebe o anúncio direto, para redes que não repassam difusão */
+  int64_t lan_ann_ms, lan_conn_ms, lan_beat_ms, lan_skip_ms;
+  uint32_t lan_own[32];  /* os endereços deste computador: os jogos dele não contam (senão, com vários abertos, dois da mesma máquina se conectariam); POKE_LAN_LOCAL=1 os aceita */
+  int lan_own_n;
+  bool cork;             /* junta as mensagens do aparelho num pacote só (link_flush o manda): por Wi-Fi, 30 pacotes por quadro atrasam uns aos outros */
+  int rx_n, prx_n;       /* bytes de uma mensagem ainda incompleta em rx e prx */
+  LinkMsg rx, prx;
+  /* a sessão sobrevive a uma falha da rede: tudo o que foi mandado fica em hist, e a conexão nova recomeça do que o outro lado recebeu */
+  LinkMsg *hist;         /* as últimas LAN_HIST mensagens; a de número n está em n % LAN_HIST */
+  uint32_t tx_seq, tx_next, rx_seq; /* criadas; a próxima a sair; recebidas */
+  size_t tx_off;         /* bytes da próxima que já saíram */
+  uint32_t ses, ses_mine; /* a sessão: os dois números sorteados juntos */
+  uint32_t peer_ip;      /* onde o anfitrião escuta (quem conectou é que refaz a conexão) */
+  uint16_t peer_port;
+  int pfd;               /* conexão que chegou com a sessão aberta: pode ser o outro lado voltando */
+  bool resuming;         /* reconectei e espero o LINK_BACK dele */
+  int64_t pfd_ms, back_ms, susp_ms, susp_lim, poll_ms; /* poll_ms: a última vez que olhei a rede; susp_ms: desde quando a sessão está sem conexão (0 = não está) */
+  uint64_t lan_lat_us;   /* ensaio: atraso acrescentado a cada mensagem recebida (POKE_LAN_LAT_US) */
+  uint64_t lan_jit_us;   /* ensaio: oscilação máxima somada a ele (POKE_LAN_JIT_US) */
+  struct LanLate *late;  /* ensaio: as mensagens atrasadas */
 } Link;
 
 void link_init(Link *l, const char *gen, const char *game_name, int profile, uint64_t window);
 void link_enable(Link *l, bool on);                        /* liga/desliga; ligado, tenta conectar (ou abrir o ponto de encontro) */
+void link_flush(Link *l);                                     /* manda o que cork juntou */
+void link_set_lan(Link *l, const char *ip);                 /* antes de link_enable: usa a rede local; ip = endereço do outro computador, ou NULL para só anunciar */
 void link_set_path(Link *l, const char *path);             /* --link-sock: outro ponto de encontro (testes) */
 bool link_attach(Link *l, int fd, uint64_t local_now, bool host); /* usa um par já conectado (testes); troca o HELLO como de costume */
 void link_poll(Link *l, uint64_t local_now);               /* sem bloquear: aceita, lê mensagens, confere o tempo limite */
@@ -64,6 +94,7 @@ void link_close(Link *l, const char *why);                 /* derruba a conexão
 bool link_send(Link *l, int type, uint64_t t, uint32_t a, uint32_t b, uint32_t c);
 bool link_pop(Link *l, LinkMsg *m);                        /* próxima mensagem do aparelho */
 
+uint64_t link_us(void);                                     /* relógio real em µs */
 static inline bool link_connected(const Link *l) { return l->state == LINK_CONNECTED; }
 uint64_t link_time(const Link *l, uint64_t local_now);     /* tempo local em tempo do link */
 bool link_blocked(const Link *l, uint64_t local_now);      /* já chegou ao limite que o par permite? */

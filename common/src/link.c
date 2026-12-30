@@ -55,7 +55,7 @@ static int pn_recv(int fd, void *p, size_t n, int flags) {
   if (got == 0) { r->n = 0; return 0; }
   if (got < 0) {
     int e = WSAGetLastError();
-    errno = e == WSAEWOULDBLOCK ? EAGAIN : EIO;
+    errno = e == WSAEWOULDBLOCK ? EAGAIN : e == WSAECONNRESET ? ECONNRESET : EIO;
     return -1;
   }
   r->n += (size_t)got;
@@ -84,6 +84,20 @@ static int64_t now_ms(void) {
 #endif
 }
 
+uint64_t link_us(void) {
+#ifdef _WIN32
+  static LARGE_INTEGER f;
+  LARGE_INTEGER q;
+  if (!f.QuadPart) QueryPerformanceFrequency(&f);
+  QueryPerformanceCounter(&q);
+  return (uint64_t)q.QuadPart / (uint64_t)f.QuadPart * 1000000ull + (uint64_t)q.QuadPart % (uint64_t)f.QuadPart * 1000000ull / (uint64_t)f.QuadPart;
+#else
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (uint64_t)t.tv_sec * 1000000ull + (uint64_t)t.tv_nsec / 1000;
+#endif
+}
+
 static void note(Link *l, const char *fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
@@ -98,7 +112,7 @@ void link_init(Link *l, const char *gen, const char *game_name, int profile, uin
   WSADATA wsa;
   if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) l->no_net = true;
 #endif
-  l->fd = l->lfd = -1;
+  l->fd = l->lfd = l->ufd = l->cfd = l->pfd = -1;
   snprintf(l->gen, sizeof l->gen, "%s", gen);
   snprintf(l->name, sizeof l->name, "%s", game_name);
   l->profile = profile;
@@ -133,23 +147,38 @@ static bool make_path(Link *l) {
 }
 #endif
 
+static bool lan_queue(Link *l, const LinkMsg *m);
+static void lan_pump(Link *l);
+static void lan_suspend(Link *l, bool gone);
+static void lan_session(Link *l);
+static void lan_check(Link *l, int64_t now);
+static bool lan_back(Link *l, const LinkMsg *m, int64_t now);
+
 bool link_send(Link *l, int type, uint64_t t, uint32_t a, uint32_t b, uint32_t c) {
-  if (l->fd < 0) return false;
+  bool ses = l->lan && l->state == LINK_CONNECTED;
+  if (l->fd < 0 && !ses) return false;
   LinkMsg m;
   memset(&m, 0, sizeof m);
-  m.magic = LINK_MAGIC; m.type = (uint8_t)type; m.version = LINK_VERSION; m.t = t; m.a = a; m.b = b; m.c = c;
+  m.magic = LINK_MAGIC; m.type = (uint8_t)type; m.version = l->lan ? LAN_VERSION : LINK_VERSION; m.t = t; m.a = a; m.b = b; m.c = c;
   if (type == LINK_HELLO) snprintf(m.text, sizeof m.text, "%s", l->name);
   if (type == LINK_BUSY) snprintf(m.text, sizeof m.text, "%s", l->peer_name);
+  if (ses && type != LINK_BYE) return lan_queue(l, &m);
+  if (ses) lan_pump(l);
+  if (l->fd < 0) return false;
   if (send(l->fd, &m, sizeof m, MSG_NOSIGNAL | MSG_DONTWAIT) == (ssize_t)sizeof m) return true;
   if (type >= LINK_DATA || type == LINK_HELLO) link_close(l, TR(l->lang, "Connection lost", "Conexão perdida")); /* um evento do aparelho não pode se perder */
   return false;
 }
 
+void link_flush(Link *l) { if (l->lan && l->state == LINK_CONNECTED) lan_pump(l); }
+
 static void send_hello(Link *l) {
   if (l->hello_sent) return;
   l->hello_sent = true;
-  link_send(l, LINK_HELLO, 0, (uint32_t)l->profile, 0, 0);
+  link_send(l, LINK_HELLO, 0, (uint32_t)l->profile, l->lan ? l->ses_mine : 0, 0);
 }
+
+#include "link_lan.inc"
 
 #ifdef _WIN32
 static int win_socket(void) {
@@ -227,6 +256,7 @@ static void start(Link *l) {
 void link_enable(Link *l, bool on) {
   if (!on) {
     if (l->fd >= 0) link_close(l, NULL);
+    if (l->lan) lan_stop(l);
     if (l->lfd >= 0) { close(l->lfd); l->lfd = -1; unlink(l->path); }
     l->state = LINK_OFF;
     l->enabled = false;
@@ -255,6 +285,14 @@ void link_close(Link *l, const char *why) {
     l->fd = -1;
   }
   bool was = l->state == LINK_CONNECTED;
+  if (l->late) l->late->n = 0;
+  if (l->pfd >= 0) { close(l->pfd); l->pfd = -1; }
+  if (l->lan && was && l->cfd >= 0) { close(l->cfd); l->cfd = -1; }
+  l->rx_n = 0;
+  l->resuming = false;
+  l->susp_ms = 0;
+  l->cork = false;
+  l->lan_held = false;
   l->state = l->lfd >= 0 ? LINK_LISTENING : LINK_OFF;
   l->hello_sent = l->peer_hello = false;
   l->peer_paused = l->paused = false;
@@ -266,14 +304,14 @@ void link_close(Link *l, const char *why) {
 }
 
 static void queue_push(Link *l, const LinkMsg *m) {
-  if (l->qn == LINK_QUEUE) { link_close(l, TR(l->lang, "Connection lost (queue full)", "Conexão perdida (fila cheia)")); return; }
-  l->q[(l->qh + l->qn++) % LINK_QUEUE] = *m;
+  if (l->qn == (l->lan ? LAN_QUEUE : LINK_QUEUE)) { link_close(l, TR(l->lang, "Connection lost (queue full)", "Conexão perdida (fila cheia)")); return; }
+  l->q[(l->qh + l->qn++) % LAN_QUEUE] = *m;
 }
 
 bool link_pop(Link *l, LinkMsg *m) {
   if (!l->qn) return false;
   *m = l->q[l->qh];
-  l->qh = (l->qh + 1) % LINK_QUEUE;
+  l->qh = (l->qh + 1) % LAN_QUEUE;
   l->qn--;
   return true;
 }
@@ -285,6 +323,7 @@ static void handle(Link *l, const LinkMsg *m, uint64_t local_now) {
     l->peer_hello = true;
     snprintf(l->peer_name, sizeof l->peer_name, "%s", m->text);
     l->peer_profile = (int)m->a;
+    l->ses = l->ses_mine ^ m->b;
     send_hello(l);
     if (l->fd < 0) return;
     l->state = LINK_CONNECTED;
@@ -297,6 +336,8 @@ static void handle(Link *l, const LinkMsg *m, uint64_t local_now) {
   case LINK_PAUSE: l->peer_paused = true; return;
   case LINK_RESUME: l->peer_paused = false; return;
   case LINK_BYE: link_close(l, TR(l->lang, "The other game was closed", "O outro jogo foi fechado")); return;
+  case LINK_BEAT: return;
+  case LINK_BACK: link_close(l, NULL); return; /* o outro lado quer retomar uma sessão que esta janela já encerrou */
   case LINK_BUSY: link_close(l, NULL); note(l, TR(l->lang, "Connection busy: %s is already connected to another game", "Conexão ocupada: %s já está conectado a outro jogo"), m->text); l->retry_ms = now_ms() + 3000; return;
   default:
     if (m->type < LINK_DATA || l->state != LINK_CONNECTED) { if (m->type < LINK_DATA) link_close(l, TR(l->lang, "Invalid message from the other game", "Mensagem inválida do outro jogo")); return; }
@@ -308,7 +349,8 @@ static void handle(Link *l, const LinkMsg *m, uint64_t local_now) {
 void link_poll(Link *l, uint64_t local_now) {
   if (!l->enabled) return;
   int64_t now = now_ms();
-  if (l->fd < 0 && l->lfd < 0 && now >= l->retry_ms) { start(l); l->retry_ms = now + 2000; }
+  if (l->lan) lan_poll(l, now);
+  else if (l->fd < 0 && l->lfd < 0 && now >= l->retry_ms) { start(l); l->retry_ms = now + 2000; }
   while (l->lfd >= 0) {
 #ifdef _WIN32
     SOCKET ws = accept((SOCKET)l->lfd, NULL, NULL);
@@ -320,8 +362,16 @@ void link_poll(Link *l, uint64_t local_now) {
     if (c < 0) break;
     struct ucred cr;
     socklen_t len = sizeof cr;
-    if (getsockopt(c, SOL_SOCKET, SO_PEERCRED, &cr, &len) != 0 || cr.uid != getuid()) { close(c); continue; } /* só o mesmo usuário */
+    if (!l->lan && (getsockopt(c, SOL_SOCKET, SO_PEERCRED, &cr, &len) != 0 || cr.uid != getuid())) { close(c); continue; } /* só o mesmo usuário */
 #endif
+    if (l->lan && !lan_peer_ok(c)) { close(c); continue; } /* só endereços de rede local */
+    if (l->lan && l->state == LINK_CONNECTED) { /* pode ser o outro lado voltando de uma falha da rede: a primeira mensagem dirá */
+      if (l->pfd >= 0) close(l->pfd);
+      l->pfd = c;
+      l->pfd_ms = now;
+      l->prx_n = 0;
+      continue;
+    }
     if (l->fd >= 0) { /* já há um par: avisa quem chegou e fecha */
       int keep = l->fd;
       l->fd = c;
@@ -336,39 +386,56 @@ void link_poll(Link *l, uint64_t local_now) {
     l->host = true;
     l->hello_sent = l->peer_hello = false;
     l->last_rx_ms = now;
+    if (l->lan) {
+      struct sockaddr_in a;
+      socklen_t n = sizeof a;
+      l->peer_ip = getpeername((LanSock)c, (struct sockaddr *)&a, &n) == 0 ? a.sin_addr.s_addr : 0;
+      lan_session(l);
+    }
     send_hello(l);
   }
+  if (l->lan) lan_check(l, now);
   while (l->fd >= 0) {
     LinkMsg m;
-    ssize_t r = recv(l->fd, &m, sizeof m, MSG_DONTWAIT);
+    ssize_t r = l->lan ? lan_recv(l->fd, &m, &l->rx, &l->rx_n) : recv(l->fd, &m, sizeof m, MSG_DONTWAIT);
     if (r < 0) {
       if (errno == EAGAIN || errno == EWOULDBLOCK) break;
       if (errno == EINTR) continue;
+      if (l->lan && l->state == LINK_CONNECTED) { lan_suspend(l, errno == ECONNRESET); break; } /* ECONNRESET: o computador dele respondeu, então a rede está de pé */
       link_close(l, TR(l->lang, "Connection lost", "Conexão perdida"));
       break;
     }
+    if (r == 0 && l->lan && l->state == LINK_CONNECTED) { lan_suspend(l, true); break; }
     if (r == 0) { link_close(l, l->state == LINK_CONNECTED ? TR(l->lang, "Connection closed by the other game", "Conexão encerrada pelo outro jogo") : NULL); break; }
-    if (r != (ssize_t)sizeof m || m.magic != LINK_MAGIC || m.version != LINK_VERSION) { link_close(l, TR(l->lang, "Invalid message from the other game", "Mensagem inválida do outro jogo")); break; }
+    if (r != (ssize_t)sizeof m || m.magic != LINK_MAGIC || m.version != (l->lan ? LAN_VERSION : LINK_VERSION)) { link_close(l, TR(l->lang, "Invalid message from the other game", "Mensagem inválida do outro jogo")); break; }
     m.text[sizeof m.text - 1] = 0;
     l->last_rx_ms = now;
+    if (l->resuming) { if (!lan_back(l, &m, now)) break; continue; }
+    if (l->lan && m.type != LINK_HELLO && m.type != LINK_BACK && m.type != LINK_BYE && m.type != LINK_BUSY) l->rx_seq++;
+    if (l->lan_lat_us) { late_push(l, &m); continue; }
     handle(l, &m, local_now);
   }
-  if (l->fd >= 0 && l->state == LINK_CONNECTED && !l->peer_paused && now - l->last_rx_ms > LINK_TIMEOUT_MS) link_close(l, TR(l->lang, "No response from the other game", "Sem resposta do outro jogo"));
+  if (l->lan_lat_us) { LinkMsg m; while ((l->fd >= 0 || l->state == LINK_CONNECTED) && late_pop(l, &m)) handle(l, &m, local_now); }
+  if (l->lan) { if (l->fd >= 0 && l->state == LINK_CONNECTED && (l->resuming || !l->peer_paused) && now - l->last_rx_ms > LAN_QUIET_MS) lan_suspend(l, false); }
+  else if (l->fd >= 0 && l->state == LINK_CONNECTED && !l->peer_paused && now - l->last_rx_ms > LINK_TIMEOUT_MS) link_close(l, TR(l->lang, "No response from the other game", "Sem resposta do outro jogo"));
 }
 
 void link_wait(Link *l, int ms) {
+  if (l->lan_lat_us && l->late && late_wait(l, ms)) return;
 #ifdef _WIN32
-  WSAPOLLFD p[2];
+  WSAPOLLFD p[3];
   int n = 0;
   if (l->fd >= 0) p[n++] = (WSAPOLLFD){(SOCKET)l->fd, POLLIN, 0};
   if (l->lfd >= 0) p[n++] = (WSAPOLLFD){(SOCKET)l->lfd, POLLIN, 0};
+  if (l->pfd >= 0) p[n++] = (WSAPOLLFD){(SOCKET)l->pfd, POLLIN, 0};
   if (n) WSAPoll(p, (ULONG)n, ms);
   else if (ms > 0) Sleep((DWORD)ms);
 #else
-  struct pollfd p[2];
+  struct pollfd p[3];
   int n = 0;
   if (l->fd >= 0) p[n++] = (struct pollfd){l->fd, POLLIN, 0};
   if (l->lfd >= 0) p[n++] = (struct pollfd){l->lfd, POLLIN, 0};
+  if (l->pfd >= 0) p[n++] = (struct pollfd){l->pfd, POLLIN, 0};
   if (n) poll(p, (nfds_t)n, ms);
   else if (ms > 0) usleep((useconds_t)ms * 1000);
 #endif
@@ -377,11 +444,11 @@ void link_wait(Link *l, int ms) {
 uint64_t link_time(const Link *l, uint64_t local_now) { return local_now >= l->base ? local_now - l->base : 0; }
 
 bool link_blocked(const Link *l, uint64_t local_now) {
-  return l->state == LINK_CONNECTED && link_time(l, local_now) >= l->peer_t + l->window;
+  return l->state == LINK_CONNECTED && !l->lan && link_time(l, local_now) >= l->peer_t + l->window;
 }
 
 void link_publish(Link *l, uint64_t local_now, bool force) {
-  if (l->state != LINK_CONNECTED || l->paused) return;
+  if (l->state != LINK_CONNECTED || l->paused || l->lan) return; /* na rede local quem informa o tempo é o aparelho */
   uint64_t t = link_time(l, local_now);
   if (force ? t != l->sent_t || t == 0 : t - l->sent_t >= l->window / 2) {
     if (link_send(l, LINK_TIME, t, 0, 0, 0)) l->sent_t = t;
@@ -399,7 +466,8 @@ void link_set_paused(Link *l, bool paused, uint64_t local_now) {
 }
 
 const char *link_status(const Link *l, char *buf, size_t n) {
-  if (l->state == LINK_CONNECTED) snprintf(buf, n, TR(l->lang, "connected to %s%s", "conectado com %s%s"), l->peer_name, l->peer_paused ? TR(l->lang, " (menu open)", " (menu aberto)") : "");
+  if (l->lan && l->state != LINK_CONNECTED && l->enabled) snprintf(buf, n, "%s", TR(l->lang, "looking for another game on the local network", "procurando outro jogo na rede local"));
+  else if (l->state == LINK_CONNECTED) snprintf(buf, n, TR(l->lang, "connected to %s%s", "conectado com %s%s"), l->peer_name, l->peer_paused ? TR(l->lang, " (menu open)", " (menu aberto)") : "");
   else if (l->state == LINK_LISTENING) snprintf(buf, n, "%s", TR(l->lang, "waiting for another game", "aguardando outro jogo"));
   else if (l->enabled) snprintf(buf, n, "%s", TR(l->lang, "looking for another game", "procurando outro jogo"));
   else snprintf(buf, n, "%s", TR(l->lang, "connection off", "conexão desligada"));

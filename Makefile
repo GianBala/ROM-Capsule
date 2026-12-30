@@ -73,7 +73,7 @@ COMMON_SRC := common/src/compat.c common/src/winpack.c common/src/linuxpack.c co
               common/src/layout.c common/src/view.c common/src/pace.c common/src/sound.c common/src/sessionlog.c common/src/winpump.c \
               $(if $(SYS_OWN_LINK),,$(if $(SYS_GEN),common/src/link.c common/src/main_single.c))
 SRC     := $(SYS_SRC) $(COMMON_SRC)
-HDR     := $(wildcard systems/$(SYS)/src/*.h systems/$(SYS)/src/*.inc common/src/*.h) $(GENDIR)/game.h $(GDIR)/icon.h
+HDR     := $(wildcard systems/$(SYS)/src/*.h systems/$(SYS)/src/*.inc common/src/*.h common/src/*.inc) $(GENDIR)/game.h $(GDIR)/icon.h
 # o motor não depende do SDL: testes e ROMs de teste rodam sem janela
 INPUT_TEST := $(or $(SYS_INPUT_TEST),systems/$(SYS)/tests/input_test.c)
 ENGINE  := $(filter-out %/main.c %/hires_gl.c %/main_single.c %/frontend.c %/menu.c %/settings.c %/resample.c %/layout.c %/view.c %/pace.c %/sound.c %/sessionlog.c %/winpump.c %/winpack.c %/linuxpack.c %/packfmt.c %/packrun.c,$(SRC))

@@ -383,13 +383,13 @@ static void wav_pull(N3DS *n) {
 }
 
 /* PN_RITMO=1: o modo remoto anda no tempo real, como a janela, e mede o que a pessoa sentiria: "v" escreve e zera a conta */
-static struct { int on; uint64_t due, t0, wait, worst, run; int n, late, hist[64]; } g_real;
+static struct { int on; uint64_t due, t0, wait, worst, worst_wait, run; int n, worst_at, late, heavy, hist[64]; } g_real;
 static uint64_t real_us(void) { return SDL_GetPerformanceCounter() * 1000000ull / SDL_GetPerformanceFrequency(); }
 static void real_report(void) {
   double s = (double)(real_us() - g_real.t0) / 1e6;
   int p99 = 0, sum = 0;
   while (p99 < 63 && (sum += g_real.hist[p99]) < g_real.n - g_real.n / 100) p99++;
-  if (g_real.n) fprintf(stderr, "[ritmo] %d quadros em %.1f s: %.2f q/s; espera pelo outro %.2f ms por quadro; 99 em 100 quadros em ate %d ms, o pior %.0f ms; %d acima de 33 ms; emulacao %.1f ms\n", g_real.n, s, g_real.n / s, (double)g_real.wait / 1000 / g_real.n, p99 + 1, (double)g_real.worst / 1000, g_real.late, (double)g_real.run / 1000 / g_real.n);
+  if (g_real.n) fprintf(stderr, "[ritmo] %d quadros em %.1f s: %.2f q/s; espera pelo outro %.2f ms por quadro; 99 em 100 quadros em ate %d ms, o pior %.0f ms (o %d, com %.0f ms de espera); %d acima de 33 ms; emulacao %.1f ms, em %d quadros mais que um quadro\n", g_real.n, s, g_real.n / s, (double)g_real.wait / 1000 / g_real.n, p99 + 1, (double)g_real.worst / 1000, g_real.worst_at, (double)g_real.worst_wait / 1000, g_real.late, (double)g_real.run / 1000 / g_real.n, g_real.heavy);
   fflush(stderr);
   int on = g_real.on;
   memset(&g_real, 0, sizeof g_real);
@@ -402,11 +402,15 @@ static void real_pace(uint64_t begin, uint64_t ready) { /* begin: o quadro anter
   if (begin - last > 4000) { g_real.t0 += begin - last; last = begin; g_real.due = now; } /* entre dois comandos ninguém joga */
   g_real.wait += ready - begin; g_real.run += now - ready;
   g_real.due += step;
-  if (g_real.due < now) g_real.due = now;
-  while (now < g_real.due) { if (g_real.due - now > 2500) SDL_Delay(1); now = real_us(); }
+  if (g_real.due + 3 * step < now) g_real.due = now; /* como na janela, um atraso curto se recupera nos quadros seguintes (a fila de som tem uns 3) */
+  g_real.heavy += now - ready > step;
+#ifndef _WIN32 /* sem janela, o Windows 11 não dá o relógio de 1 ms: ali a espera é ativa */
+  while (now + 2500 < g_real.due) { SDL_Delay(1); now = real_us(); }
+#endif
+  while (now < g_real.due) now = real_us();
   uint64_t d = now - last;
   last = now; g_real.n++;
-  if (d > g_real.worst) g_real.worst = d;
+  if (d > g_real.worst) { g_real.worst = d; g_real.worst_at = g_real.n; g_real.worst_wait = ready - begin; }
   g_real.late += d > 33000;
   g_real.hist[d / 1000 > 63 ? 63 : d / 1000]++;
 }

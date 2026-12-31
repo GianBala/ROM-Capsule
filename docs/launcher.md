@@ -133,7 +133,7 @@ make launcher-ui-shots        # as capturas de cada estado (PKN_SHOTS_LANG=en pa
 
 A versão vem do arquivo `VERSION` da raiz, que o launcher (janela "Sobre" e recursos do `.exe`) e os motores (menu do jogo e log da sessão)
 leem. Numa release, passe a etiqueta como `BUILD_ID` aos dois passos, para que a compilação mostrada seja ela e não o `git describe`:
-`make -j6 stubs-windows BUILD_ID=v2.2` e `make launcher-windows BUILD_ID=v2.2` (e o mesmo com `stubs-linux` e `launcher-appimage`).
+`make -j6 stubs-windows BUILD_ID=v2.3` e `make launcher-windows BUILD_ID=v2.3` (e o mesmo com `stubs-linux` e `launcher-appimage`).
 
 O `common/scripts/ci.sh` tem a etapa `launcher` (e `CI_LAUNCHER_PACOTE=1` monta os pacotes). A interface não conversa com leitores de tela
 (limitação da Dear ImGui). Os executáveis não são assinados: o SmartScreen do Windows pode avisar na primeira vez ("Mais informações", "Executar

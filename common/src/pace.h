@@ -58,6 +58,7 @@ typedef struct {
 void pace_init(Pace *p, SDL_AudioDeviceID dev, double frame_s, int rate, double present_hz);
 void pace_timer(void);  /* esperas de 1 ms de verdade no Windows, mesmo com a janela coberta ou sem janela (pace_thread já chama) */
 void pace_thread(void); /* a thread que chama passa à frente dos outros programas (a do jogo e as que desenham para ele): com o computador ocupado, um quadro que espera a vez é som que falta */
+void pace_timer(void);  /* esperas de 1 ms de verdade no Windows, mesmo com a janela coberta ou sem janela (pace_thread já chama) */
 /* Recomeça o ritmo (depois do menu ou de um reinício do jogo): zera os reamostradores e o relógio, e limpa a fila de som. */
 void pace_reset(Pace *p);
 /* O tamanho da área de desenho, a cada volta do laço: enquanto ele muda (a borda sendo puxada), pace_present_due protege o som. */

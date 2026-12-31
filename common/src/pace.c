@@ -1,3 +1,6 @@
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #include "pace.h"
 #include "sound.h"
 #include "winpump.h"
@@ -6,7 +9,18 @@
 #include <stdio.h>
 #include <string.h>
 
-void pace_thread(void) { SDL_SetThreadPriority(SDL_THREAD_PRIORITY_HIGH); } /* sem permissão no Linux nada muda, e o jogo segue como antes */
+/* O SDL pede ao Windows esperas de 1 ms, mas o Windows 11 ignora o pedido de um programa sem janela à vista: com o jogo minimizado ou coberto por outra janela, cada espera durava 15,6 ms (medido em
+ * 30/12/2026), e os quadros saíam em pares, com 30 ms de buraco. Esta chamada diz a ele para valer sempre; num Windows que não a conhece, falha sem efeito. */
+void pace_timer(void) {
+#ifdef _WIN32
+  struct { ULONG version, control, state; } s = {1, 4 /* IGNORE_TIMER_RESOLUTION */, 0};
+  union { FARPROC p; BOOL (WINAPI *f)(HANDLE, int, void *, DWORD); } set = {GetProcAddress(GetModuleHandleA("kernel32.dll"), "SetProcessInformation")};
+  SDL_InitSubSystem(SDL_INIT_TIMER);
+  if (set.p) set.f(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &s, sizeof s);
+#endif
+}
+
+void pace_thread(void) { pace_timer(); SDL_SetThreadPriority(SDL_THREAD_PRIORITY_HIGH); } /* sem permissão no Linux nada muda, e o jogo segue como antes */
 
 void pace_init(Pace *p, SDL_AudioDeviceID dev, double frame_s, int rate, double present_hz) {
   *p = (Pace){0};

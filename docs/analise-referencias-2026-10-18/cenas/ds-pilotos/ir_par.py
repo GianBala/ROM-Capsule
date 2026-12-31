@@ -53,10 +53,22 @@ if opc == "battle":                                            # os textos de ab
 if opc == "trade" and os.environ.get("IR_FICA"):
     print("sessão aberta em", pasta, flush=True); sys.exit(0)
 if opc == "trade":
+    lista = lambda im: min(im.convert("RGB").crop((130, 310, 165, 335)).resize((1, 1)).getpixel((0, 0))) > 200
+    for _ in range(60):                                         # pela rede a tela da troca pode demorar mais a abrir: espera a lista de Pokémon nos dois lados
+        a, b = L.shot()
+        if lista(a) and lista(b): break
+        L.run(100)
     T.POS_LADO.update({"a": T.POS_JOGO[ga], "b": T.POS_JOGO[gb]}); T.MESMO_JOGO = (ga == gb)
     feitos = T.oferece(L); res["ofereceram"] = feitos; foto("5oferta")
-    L.tap("ab", 190, 157, 8); L.run(600)                       # OFFER
-    L.tap("ab", 190, 132, 8); L.run(6000)                      # TRADE e a animação
+    def corta(nome):                                            # IR_CORTA=oferta:300,troca:300,anim:20000: a rede do lado A cai por MS nesse ponto
+        for kv in filter(None, os.environ.get("IR_CORTA", "").split(",")):
+            k, v = kv.split(":")
+            if k == nome: L._wait("a", L._send("a", f"corta {v}"))
+    def filma(n, passo=100):
+        if not os.environ.get("IR_FILME"): L.run(n); return
+        for k in range(0, n, passo): L.run(passo); filma.n = getattr(filma, "n", 0) + 1; foto(f"f{filma.n:03d}")
+    L.tap("ab", 190, 157, 8); corta("oferta"); filma(600)       # OFFER
+    L.tap("ab", 190, 132, 8); corta("troca"); filma(1500); corta("anim"); filma(4500)   # TRADE e a animação
     foto("6fim"); L.save()
 elif opc == "battle":
     res["luta"] = (g5.luta(a), g5.luta(b))

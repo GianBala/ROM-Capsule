@@ -9,7 +9,7 @@ O roteiro foi achado com a sessão (grupo_sessao.py) e vale para este layout da 
   os três escolhem o Ovo (o 6º da equipe), a mesa gira com um arrasto da caneta num deles, e os Ovos são trocados; os saves são gravados.
 Confere pelos bytes (save45.py compare): cada janela perdeu exatamente o próprio Ovo e ganhou exatamente um Ovo de OUTRA janela, e os três Ovos que saíram são os três que entraram (uma rotação).
 Saída: PASTA/final.png (as telas no fim) e uma linha por janela; o código de saída é 0 se tudo passou."""
-import sys, os, time, subprocess
+import sys, os, time, random, subprocess
 D = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, D)
 sys.path.insert(0, os.path.join(D, ".."))
 import dspaths
@@ -17,6 +17,7 @@ import save4_ovo
 import grupo_ds as gd
 import grupo_sessao as gs
 import g4hg
+from g4trade import verde
 R = dspaths.REPO
 RESERVA = f"{R}/build/tmp/saves-roteiro"
 
@@ -57,11 +58,26 @@ def main(a):
         print(f"entrada na Union Room: {rets} ({t} quadros)", flush=True)
         t, rets = gd.drive(G, [parada(), g4hg.persegue_hg("HeartGold")] + [parada()] * (n - 2))
         print(f"o HeartGold falou com o avatar mais próximo: {rets[1]}", flush=True)
-        for _ in range(3): k(0, "a", 4, 200)                       # o Platinum aceita o contato ("Hello!")
+        def convite(im): r, g, b = im.convert("RGB").getpixel((40, 12)); return r > 200 and 100 < g < 190 and b < 90   # a faixa laranja "Seeking a Spin Trade!"
+        # com quem ele falou é o líder: com 3 na mesma janela de tempo é o Platinum; com 4, ou pela rede, os avatares ficam em outros lugares
+        fala = []
+        for q in range(8):                                         # o convite leva alguns quadros para chegar ao outro
+            fala = [i for i, im in enumerate(G.shot_all("contato")) if i != 1 and g4hg.dialogo(im)]
+            if fala: break
+            G.run(60)
+        lider = fala[0] if fala else 0
+        print(f"o líder é o {jogos[lider]} (janela {lider}); com diálogo: {fala}", flush=True)
+        for q in range(3): k(lider, "a", 4, 200)                   # ele aceita o contato ("Hello!")
+        for q in range(30):                                        # pela rede o menu do HeartGold pode demorar mais a abrir
+            if g4hg.menu_hg(G.shot_all("menu")[1]): break
+            G.run(100)
         for _ in range(5): k(1, "down", 4, 20)                     # GREET, DRAW, BATTLE, TRADE, RECORDS, SPIN
         k(1, "a", 4, 300)
-        k(0, "a", 4, 250); k(0, "a", 4, 300)                       # o convite e o SIM do Platinum: os dois entram no giro
-        if not quatro:
+        for q in range(10):                                        # o convite e o SIM do Platinum: os dois entram no giro
+            if q >= 2 and all(convite(im) for i, im in enumerate(G.shot_all("par")) if i in (1, lider)): break
+            k(lider, "a", 4, 300)
+        if os.environ.get("LAN") or lider: pass                    # os outros procuram o líder logo abaixo
+        elif not quatro:
             for d in ("up", "up", "up", "right", "right", "right", "left"): k(2, d, 16, 40)   # o SoulSilver anda até o par
             k(2, "left", 4, 30); k(2, "a", 4, 200)
             k(2, "down", 4, 30); k(2, "a", 4, 250)                 # fala com o do HeartGold ("We're going to do a Spin Trade now")
@@ -80,7 +96,23 @@ def main(a):
             k(3, "up", 16, 40)
             k(3, "right", 4, 30); k(3, "a", 4, 250)                # o líder: "We're going to do a Spin Trade now."
             k(3, "a", 4, 200); k(3, "a", 4, 300)                   # SIM
-        k(0, "a", 4, 300); k(0, "a", 4, 400)                       # o líder (Platinum): "Is this group OK?" SIM
+        sorte = random.Random(7)
+        for vez in range(40):                                      # pela rede os avatares não ficam onde o roteiro espera: quem não entrou procura alguém do grupo e fala; só o líder convida
+            fora = [i for i, im in enumerate(G.shot_all("entrou")) if i not in (1, lider) and not convite(im)]
+            if not fora: break
+            i = fora[0]                                            # um de cada vez
+            gd.drive(G, [g4hg.procura_grupo(jogos[i], sorte) if j == i else parada() for j in range(n)])
+            for _ in range(4): k(i, "a", 4, 250)
+            for _ in range(14):                                    # se falou com outro que também estava de fora, os dois ficam presos no contato: saem com B
+                ims = G.shot_all()
+                presos = [j for j in fora if not convite(ims[j]) and (g4hg.dialogo(ims[j]) or g4hg.menu_hg(ims[j]) or not verde(ims[j]))]
+                if not presos: break
+                for j in presos: G.key(j, "b", 4)
+                G.run(150)
+        for _ in range(12):                                        # o líder (Platinum): A e SIM em "Is this group OK?", até os Ovos aparecerem (pela rede o tempo varia)
+            if not any(convite(im) for im in G.shot_all("convite")): break
+            k(lider, "a", 4, 350)
+        G.run(300)
         G.shot_all("giro_formado")
         for i in range(n):                                         # o 6º da equipe é o Ovo: direita, baixo, baixo
             for d in ("right", "down", "down"): k(i, d, 4, 15)
@@ -91,7 +123,7 @@ def main(a):
         G.shot_all("mesa")
         for i in range(n): G.tap(i, 128, 96, 8); G.run(10)
         G.run(850)
-        G.drag(0, 80, 96, 180, 96, 10); G.run(700)                 # a mesa gira e para (o arrasto da caneta)
+        G.drag(lider, 80, 96, 180, 96, 10); G.run(700)                 # a mesa gira e para (o arrasto da caneta)
         for _ in range(6):
             for i in range(n): G.key(i, "a", 4)
             G.run(250)

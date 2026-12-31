@@ -15,6 +15,7 @@ D = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, D)
 import grupo_ds as gd
 import grupo_sessao as gs
 import g5
+from g4trade import dialogo
 
 JOGOS = ["White"] * 4
 PERFIS = [1, 2, 3, 4]
@@ -50,8 +51,13 @@ def main(a):
         L("a janela 0 fala com o avatar mais próximo (a janela 2)")
         t, rets = gd.drive(G, [g5.ate_avatar(G.jogos[k]) if k == 0 else parada() for k in range(4)])
         if not rets[0]: print("a janela 0 não conseguiu falar com ninguém"); return 1
-        G.run(100)
-        G.key(2, 'a', 4); G.key(0, 'a', 4); G.run(200)
+        q = 2                                                          # quem respondeu: entre janelas é sempre a 2; pela rede os avatares mudam de lugar
+        for _ in range(8):
+            G.run(60); fala = [k for k, im in enumerate(G.shot_all()) if k and dialogo(im)]
+            if fala: q = fala[0]; break
+        fora = [k for k in (1, 2, 3) if k != q]
+        L(f"quem respondeu foi a janela {q}")
+        G.key(q, 'a', 4); G.key(0, 'a', 4); G.run(200)
         G.key(0, 'a', 4); G.run(200)
         shot = G.shot_all("draw5_menu")
         L("a janela 0 escolhe Draw (3 vezes para baixo) e as duas avançam as mensagens")
@@ -60,26 +66,26 @@ def main(a):
         aberta = False
         for k in range(12):
             ims = G.shot_all()
-            if lousa_aberta(ims[0]) and lousa_aberta(ims[2]): aberta = True; break
-            for i in (2, 0): G.key(i, 'a', 4)
+            if lousa_aberta(ims[0]) and lousa_aberta(ims[q]): aberta = True; break
+            for i in (q, 0): G.key(i, 'a', 4)
             G.run(250)
         ims = G.shot_all("draw5_aberta")
-        ok["a lousa abriu nas janelas 0 e 2 e as outras duas seguem na sala"] = aberta and g5.sala(ims[1]) and g5.sala(ims[3]) and not lousa_aberta(ims[1]) and not lousa_aberta(ims[3])
+        ok["a lousa abriu nas janelas 0 e 2 e as outras duas seguem na sala"] = aberta and g5.sala(ims[fora[0]]) and g5.sala(ims[fora[1]]) and not lousa_aberta(ims[fora[0]]) and not lousa_aberta(ims[fora[1]])
         antes = [traco(im) for im in ims]
         L("a janela 0 faz um traço")
         G.drag(0, 30, 40, 200, 100, 40, 20); G.run(400)
         ims = G.shot_all("draw5_traco0")
         t1 = [traco(im) for im in ims]
-        ok["o traço da janela 0 aparece na lousa da 2"] = t1[0] == t1[2] and t1[0] > antes[0] + 300
+        ok["o traço da janela 0 aparece na lousa da 2"] = t1[0] == t1[q] and t1[0] > antes[0] + 300
         L("a janela 2 faz outro traço")
-        G.drag(2, 60, 110, 190, 30, 40, 20); G.run(400)
+        G.drag(q, 60, 110, 190, 30, 40, 20); G.run(400)
         ims = G.shot_all("draw5_traco2")
         t2 = [traco(im) for im in ims]
-        ok["o traço da janela 2 aparece na lousa da 0"] = t2[0] == t2[2] and t2[2] > t1[2] + 300
-        print(f"  pixels na lousa (janelas 0 e 2): antes {antes[0], antes[2]}, depois do traço da 0 {t1[0], t1[2]}, depois do traço da 2 {t2[0], t2[2]}", flush=True)
+        ok["o traço da janela 2 aparece na lousa da 0"] = t2[0] == t2[q] and t2[q] > t1[q] + 300
+        print(f"  pixels na lousa (janelas 0 e 2): antes {antes[0], antes[q]}, depois do traço da 0 {t1[0], t1[q]}, depois do traço da 2 {t2[0], t2[q]}", flush=True)
         L("a janela 2 sai (QUIT e YES); a 0 avança a mensagem e volta à sala")
-        G.tap(2, 228, 168, 8); G.run(150)
-        G.tap(2, 222, 68, 8); G.run(250)
+        G.tap(q, 228, 168, 8); G.run(150)
+        G.tap(q, 222, 68, 8); G.run(250)
         for k in range(8):                                             # só aperta A enquanto a lousa está aberta: na sala o A volta a falar com o avatar da frente
             ims = G.shot_all()
             if not lousa_aberta(ims[0]): break

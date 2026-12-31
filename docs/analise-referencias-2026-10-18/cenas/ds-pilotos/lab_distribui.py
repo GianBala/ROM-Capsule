@@ -31,6 +31,7 @@ def main(a):
     for i in range(60):
         im, n = foto()
         if teal(im): print("tela do Download Play (captura %s)" % n, flush=True); break
+        if i in (4, 6, 8): key("up", 6); run(60)                 # um save gravado depois de uma transferência fica de costas para o cientista
         key("a"); run(150)
     else:
         print("não chegou à tela do Download Play (última captura %s)" % n, flush=True); return 1

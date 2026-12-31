@@ -71,12 +71,18 @@ def falta(img, alvo):
     return desejado_x - CX, desejado_y - CY
 
 
+def pergunta(img):
+    """a caixa branca de texto embaixo da tela de cima: quem pisa numa marca recebe o pedido de escolher os Pokémon"""
+    c = img.convert("L").crop((20, 150, 200, 186)); h = c.histogram(); return sum(h[225:]) > 0.6 * c.width * c.height
+
+
 def ir(G, i, alvo, max_it=80, log=None):
     """leva a janela i até a marca alvo, um passo por vez, conferindo a imagem a cada passo; devolve True se chegou. Se fica preso (outro avatar na frente: eles não se atravessam),
     dá dois passos de lado, para o centro da arena, e sobe ou desce primeiro; depois a correção horizontal o traz de volta"""
     ult, rep, vert_primeiro = None, 0, False
     for it in range(max_it):
         img = G.shot_all()[i]
+        if pergunta(img): return True                  # já está numa marca
         pos = onde(img)
         if pos is not None and pos[0] == alvo[0] and pos[1] in (alvo[1], "?"): return True
         f = falta(img, alvo)

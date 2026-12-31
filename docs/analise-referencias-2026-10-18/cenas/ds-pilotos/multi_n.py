@@ -59,7 +59,8 @@ def main(a):
         for i in range(4): G.key(i, "up", 60)
         G.run(90)
         for i, alvo in enumerate((("L", "T"), ("L", "B"), ("R", "T"), ("R", "B"))):
-            ok = an.ir(G, i, alvo)
+            ok = an.ir(G, i, alvo, 30)
+            if not ok: alvo = (alvo[0], "T" if alvo[1] == "B" else "B"); ok = an.ir(G, i, alvo, 30)   # o companheiro ficou na marca dele: vai à outra
             print(f"  janela {i} ({JOGOS[i]}) na marca {alvo}: {ok}", flush=True)
         G.run(400)
         for i in range(4): K(i, "a", 200)                          # "Please choose the Pokémon to be entered" e a lista
@@ -73,6 +74,9 @@ def main(a):
         G.run(2100)
         ims = G.shot_all("fight")
         fight = [g4.fight_menu(im) for im in ims]
+        for _ in range(12):                                         # pela rede a apresentação das equipes pode demorar mais
+            if all(fight): break
+            G.run(250); ims = G.shot_all("fight"); fight = [g4.fight_menu(im) for im in ims]
         print(f"o menu FIGHT apareceu nas 4: {fight}", flush=True)
         antes = [im.crop((0, 0, 256, 140)).copy() for im in ims]
         for i in range(4):                                          # um turno: FIGHT, o primeiro golpe e o primeiro alvo

@@ -36,8 +36,11 @@ def vizinhos(G):
     return dict(zip(G.vivos(), G.peers()))
 
 
-def cenario_a(pasta):
-    G = gd.Grupo(pasta, ["Diamond", "Pearl", "HeartGold"])
+def cenario_a(pasta, jogos=None):
+    """jogos: os três do começo e o quarto, que entra depois; o segundo cai e volta (os saves têm de estar de frente para a atendente da Union Room)"""
+    jogos = jogos or ["Diamond", "Pearl", "HeartGold", "SoulSilver"]
+    cai, novo = jogos[1], jogos[3]
+    G = gd.Grupo(pasta, jogos[:3])
     ok = True
     try:
         def passo(nome, esperado, vivas):
@@ -53,37 +56,49 @@ def cenario_a(pasta):
         ok &= all(rets)
         passo("1_tres_na_sala", 2, [0, 1, 2])
         G.matar(1)
-        passo("2_queda_do_Pearl", 1, [0, 2])
-        j = G.adicionar("SoulSilver", 1)
-        t, rets = gd.drive(G, [parada() for _ in range(j)] + [gs.roteiro_entrar("SoulSilver")])
-        print(f"  o SoulSilver entrou com a sessão em andamento: {rets[j]} ({t} quadros)", flush=True)
+        passo(f"2_queda_do_{cai}", 1, [0, 2])
+        j = G.adicionar(novo, 1)
+        t, rets = gd.drive(G, [parada() for _ in range(j)] + [gs.roteiro_entrar(novo)])
+        print(f"  o {novo} entrou com a sessão em andamento: {rets[j]} ({t} quadros)", flush=True)
         ok &= bool(rets[j])
-        passo("3_entrada_do_SoulSilver", 2, [0, 2, j])
+        passo(f"3_entrada_do_{novo}", 2, [0, 2, j])
         G.matar(j)
-        passo("4_queda_do_SoulSilver", 1, [0, 2])
-        j2 = G.adicionar("Pearl", 1)
-        t, rets = gd.drive(G, [parada() for _ in range(j2)] + [gs.roteiro_entrar("Pearl")])
-        print(f"  um Pearl novo entrou no lugar dele: {rets[j2]} ({t} quadros)", flush=True)
+        passo(f"4_queda_do_{novo}", 1, [0, 2])
+        j2 = G.adicionar(cai, 1)
+        t, rets = gd.drive(G, [parada() for _ in range(j2)] + [gs.roteiro_entrar(cai)])
+        print(f"  um {cai} novo entrou no lugar dele: {rets[j2]} ({t} quadros)", flush=True)
         ok &= bool(rets[j2])
-        passo("5_entrada_do_Pearl", 2, [0, 2, j2])
+        passo(f"5_entrada_do_{cai}", 2, [0, 2, j2])
     finally:
         G.quit()
     return ok
 
 
-def cenario_b(pasta):
-    jogos = ["Pearl", "Diamond", "HeartGold"]
+def cenario_b(pasta, jogos=None):
+    """jogos: quem inicia a troca, quem responde e quem cai no meio dela"""
+    jogos = jogos or ["Pearl", "Diamond", "HeartGold"]
     G = gd.Grupo(pasta, jogos)
-    ok = True
+    ok = True; caiu = []
     try:
-        ini = g4trade.iniciador_dp("Pearl")
-        resp = g4trade.responder_dp("Diamond", 0)
-        # o Pearl persegue o avatar mais próximo (o do Diamond, como em troca_n.py); o Diamond só aceita; o HeartGold entra na sala e é derrubado no meio da troca
-        def ocioso_e_cai(g):
+        import g4hg
+        ini = g4hg.iniciador_hg(jogos[0]) if jogos[0] in ("HeartGold", "SoulSilver") else g4trade.iniciador_dp(jogos[0])
+        resp = g4trade.responder_dp(jogos[1], 0)
+        # o 1º procura o avatar mais próximo e fala; o 2º só aceita; o 3º entra na sala com a troca em andamento e é derrubado no meio dela
+        fala = []
+        def avisa(gen):                                            # os iniciadores esperam 900 quadros logo depois de falar com o par: é o aviso para o terceiro entrar
+            r = None
+            while True:
+                try: req = gen.send(r)
+                except StopIteration: return
+                if req == ("wait", 900): fala.append(1)
+                r = yield req
+        def ocioso_e_cai(g):                                       # só entra depois disso: se já estivesse na sala, quem inicia poderia trocar justamente com ele
+            while not fala: yield ("wait", 60)
             yield from gs.roteiro_entrar(g)
-            yield ("wait", 3500)
+            yield ("wait", 300)
+            caiu.append((yield ("t",)))
             G.matar(2)
-        t, _ = gd.drive(G, [ini, resp, ocioso_e_cai("HeartGold")], limite=100000)
+        t, _ = gd.drive(G, [avisa(ini), resp, ocioso_e_cai(jogos[2])], limite=60000)
         G.run(300)
         v = vizinhos(G)
         G.save()
@@ -98,14 +113,14 @@ def cenario_b(pasta):
         print(f"  janela {i} {jogos[i]}: saiu {sai}, entrou {entra} (esperado 1, 1) -> {'ok' if bom else 'FALHOU'}; vizinhos={v[i][0]} (esperado 1) rxq_perdidos={v[i][2]}", flush=True)
         ok &= v[i][0] == 1 and v[i][2] == 0
     ok &= sorted(v) == [0, 1]
-    print(f"  o HeartGold caiu no meio da troca ({t} quadros); janelas vivas {sorted(v)}", flush=True)
+    print(f"  o {jogos[2]} caiu no meio da troca (no quadro {caiu} de {t}); janelas vivas {sorted(v)}", flush=True)
     return ok
 
 
 def main(a):
     pasta, qual = a[0], a[1].upper()
     t0 = time.time()
-    ok = cenario_a(pasta) if qual == "A" else cenario_b(pasta)
+    ok = cenario_a(pasta, a[2:6] if len(a) >= 6 else None) if qual == "A" else cenario_b(pasta, a[2:5] if len(a) >= 5 else None)
     print(f"QUEDA {qual}:", "ok" if ok else "FALHOU", f"({time.time() - t0:.0f} s)", flush=True)
     return 0 if ok else 1
 

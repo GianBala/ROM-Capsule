@@ -27,7 +27,7 @@ VAGAS = [(192, 68), (236, 82), (192, 100), (236, 114), (192, 133), (236, 146)]  
 XS = [21, 45, 70, 94, 119, 143]; YS = [46, 71, 96, 120, 145]                         # as 6 colunas e 5 linhas da caixa na tela de toque
 
 
-def exe(g): return f"{dspaths.REPO}/games/Pokemon-{g}/build/poke{g.lower()}.exe"
+def exe(g): return f"{os.environ['EXE_DIR']}/poke{g.lower()}.exe" if os.environ.get("EXE_DIR") else f"{dspaths.REPO}/games/Pokemon-{g}/build/poke{g.lower()}.exe"
 
 
 def sess(pasta, q): return par_transfer.sess(pasta, q)

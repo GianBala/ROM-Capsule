@@ -26,7 +26,7 @@ def roteiro(jogo):
 def main(a):
     pasta, jogos = a[0], a[1:]
     t0 = time.time()
-    G = gd.Grupo(pasta, jogos)
+    G = gd.Grupo(pasta, jogos, sav_de={int(k): v for k, v in (x.split("=", 1) for x in os.environ.get("UR_SAVES", "").split("|") if x)})   # UR_SAVES="0=save|1=save": outras cópias, com o boneco no balcão da sala
     try:
         t, rets = gd.drive(G, [roteiro(j) for j in jogos])
         print(f"quadros ate todas terminarem a entrada: {t}; entraram na sala: {rets}", flush=True)

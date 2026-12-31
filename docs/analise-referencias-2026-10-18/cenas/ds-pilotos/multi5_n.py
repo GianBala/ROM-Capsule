@@ -15,7 +15,7 @@ O roteiro foi achado com a sessão e com o vídeo, e é determinístico (relógi
 Confere: (1) as 4 chegaram à arena e a escolha de Pokémon abriu nas 4 (a tela de cima troca a arena pelo resumo dos 4 times); (2) o menu FIGHT apareceu nas 4; (3) um turno rodou (a tela de baixo passou pela bola e voltou ao menu) nas 4; (4) a luta terminou (o piso verde-água da quadra volta nas 4) e as 4 voltaram à arena;
 (5) cada janela tem as outras 3 no grupo (peers=3) e o chip não perdeu quadro (rxq_perdidos=0).
 Saída: PASTA/arena5_*.png e uma linha por conferência; o código de saída é 0 se tudo passou."""
-import sys, os, time
+import sys, os, time, random
 D = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, D)
 import numpy as np
 import grupo_ds as gd
@@ -70,52 +70,80 @@ def fluxo(G, L, shot):
     L("o líder (janela 0) anda até um avatar e fala com ele (a janela 2)")
     t, rets = gd.drive(G, [g5.ate_avatar(G.jogos[k]) if k == 0 else parada() for k in range(4)])
     if not rets[0]: print("o líder não conseguiu falar com ninguém"); return None
-    G.run(100)
+    lan = bool(os.environ.get("LAN"))
+    if lan:                                                        # pela rede local os avatares mudam de lugar: descobre quem é o parceiro e os outros procuram o líder
+        q = gd.quem_respondeu(G, 0, g5.dialogo, 2)
+        outros = [k for k in (1, 2, 3) if k != q]
+        L(f"o parceiro é a janela {q}")
+        G = gd.Papeis(G, [0, outros[0], q, outros[1]])
+        shot = G.shot_all
+    else: G.run(100)
     L("a janela 2 aceita; o líder escolhe Battle > Battles for four > Confirm")
     G.key(2, 'a', 4); G.key(0, 'a', 4); G.run(200)
     G.key(0, 'a', 4); G.run(200)
-    G.key(0, 'down', 6); G.run(40); G.key(0, 'a', 4); G.run(300)
-    G.key(0, 'down', 6); G.run(40); G.key(0, 'a', 4); G.run(300)
-    for r in (1, 2): G.key(0, 'down', 6); G.run(30)
-    G.key(0, 'a', 4); G.run(400)
+    for _ in range(12):                                            # pela rede o menu pode demorar mais
+        if g5.menu(G.shot_all()[0]): G.run(80); break              # com o menu ainda abrindo a tecla se perdia, e o líder cumprimentava em vez de convidar
+        G.run(100)
+    def desce(vezes):                                              # cada tecla só vale quando o cursor andou: com o menu ainda abrindo ela se perdia
+        from PIL import ImageChops
+        for _ in range(vezes):
+            for _ in range(6):
+                a = G.shot_all()[0].crop((0, 0, 256, 192)).convert("L"); G.key(0, 'down', 6); G.run(40)
+                d = ImageChops.difference(a, G.shot_all()[0].crop((0, 0, 256, 192)).convert("L")).crop((2, 2, 120, 140))
+                if sum(d.histogram()[60:]) >= 12: break            # a seta saiu de uma linha e foi para a outra
+    desce(1); G.key(0, 'a', 4); G.run(300)
+    desce(1); G.key(0, 'a', 4); G.run(300)
+    desce(2); G.key(0, 'a', 4); G.run(400)
     for r in range(6): G.key(2, 'a', 4); G.run(220)
-    L("a janela 1 vai até o líder e fala com ele")
-    for _ in range(8): P(1, 'left', 16)
-    for d in ('right', 'up', 'up', 'left', 'left', 'down'): P(1, d, 16)
-    for d in ('up', 'up', 'left', 'left', 'down'): P(1, d, 16)
-    for d in ('down', 'right'): P(1, d, 16)
-    G.key(1, 'a', 10); G.run(300)
-    P(1, 'up', 8)
-    G.key(1, 'a', 10); G.run(300)
-    for _ in range(3): G.key(1, 'a', 10); G.run(250)
-    G.tap(1, 74, 181, 10); G.run(300)
-    G.key(1, 'a', 10); G.run(300)
-    G.key(1, 'a', 10); G.run(200)
-    G.key(1, 'a', 10); G.run(200)
-    G.run(300)
-    G.key(0, 'a', 10); G.run(400)
-    L("a janela 3 também vai até o líder")
-    G.tap(3, 74, 181, 10); G.run(300)
-    for d in ('left', 'left', 'left', 'up', 'up', 'left'): P(3, d, 16)
-    for d in ('up', 'up', 'right', 'right', 'right', 'right'): P(3, d, 16)
-    P(3, 'up', 16); P(3, 'right', 8)
-    G.key(3, 'a', 10); G.run(300)
-    for _ in range(2): G.key(3, 'b', 8); G.run(120)
-    for d, h in (('up', 16), ('right', 16), ('right', 16), ('down', 8)): P(3, d, h)
-    for _ in range(2): G.key(3, 'a', 10); G.run(220)
-    for h in (16, 8, 8, 8, 8, 8): G.key(3, 'left', h); G.run(40)
-    for _ in range(2): G.key(3, 'right', 8); G.run(40)
-    G.key(3, 'up', 3); G.run(30); G.key(3, 'a', 6); G.run(300)
-    G.key(3, 'a', 10); G.run(300)
-    G.key(3, 'a', 10); G.run(200)
-    G.key(3, 'a', 10); G.run(200)
-    for d in ('right', 'right', 'up', 'up', 'left', 'left'): P(3, d, 8)
-    for d in ('up', 'up', 'left', 'left', 'left'): P(3, d, 8)
-    P(3, 'right', 8); P(3, 'down', 8)
-    for _ in range(2): G.key(3, 'a', 10); G.run(250)
-    for _ in range(2): G.key(3, 'a', 10); G.run(220)
-    for _ in range(2): G.key(3, 'a', 10); G.run(220)
-    G.run(300)
+    if lan:
+        sorte = random.Random(7)
+        dentro = [0, G.papel[2]]
+        for vez in range(8):                                       # quem parece ter entrado pode ter só passado por uma tela de conversa: confere os quatro antes de seguir
+            faltam = [G.papel[i] for i in (1, 3) if G.papel[i] not in dentro]
+            if not faltam: break
+            L(f"a janela {faltam[0]} procura o líder e fala com ele")
+            g5.junta(G.real, faltam[0], (74, 181), sorte, lider=0, grupo=tuple(dentro)); G.run(400)
+            ims = G.real.shot_all(); dentro = [0, G.papel[2]] + [k for k in (G.papel[1], G.papel[3]) if not g5.na_sala(ims[k]) and not g5.cartao(ims[k])]
+        else: print(f"nem todas entraram no grupo: {dentro}"); return None
+        G.run(300)
+    else:
+        L("a janela 1 vai até o líder e fala com ele")
+        for _ in range(8): P(1, 'left', 16)
+        for d in ('right', 'up', 'up', 'left', 'left', 'down'): P(1, d, 16)
+        for d in ('up', 'up', 'left', 'left', 'down'): P(1, d, 16)
+        for d in ('down', 'right'): P(1, d, 16)
+        G.key(1, 'a', 10); G.run(300)
+        P(1, 'up', 8)
+        G.key(1, 'a', 10); G.run(300)
+        for _ in range(3): G.key(1, 'a', 10); G.run(250)
+        G.tap(1, 74, 181, 10); G.run(300)
+        G.key(1, 'a', 10); G.run(300)
+        G.key(1, 'a', 10); G.run(200)
+        G.key(1, 'a', 10); G.run(200)
+        G.run(300)
+        G.key(0, 'a', 10); G.run(400)
+        L("a janela 3 também vai até o líder")
+        G.tap(3, 74, 181, 10); G.run(300)
+        for d in ('left', 'left', 'left', 'up', 'up', 'left'): P(3, d, 16)
+        for d in ('up', 'up', 'right', 'right', 'right', 'right'): P(3, d, 16)
+        P(3, 'up', 16); P(3, 'right', 8)
+        G.key(3, 'a', 10); G.run(300)
+        for _ in range(2): G.key(3, 'b', 8); G.run(120)
+        for d, h in (('up', 16), ('right', 16), ('right', 16), ('down', 8)): P(3, d, h)
+        for _ in range(2): G.key(3, 'a', 10); G.run(220)
+        for h in (16, 8, 8, 8, 8, 8): G.key(3, 'left', h); G.run(40)
+        for _ in range(2): G.key(3, 'right', 8); G.run(40)
+        G.key(3, 'up', 3); G.run(30); G.key(3, 'a', 6); G.run(300)
+        G.key(3, 'a', 10); G.run(300)
+        G.key(3, 'a', 10); G.run(200)
+        G.key(3, 'a', 10); G.run(200)
+        for d in ('right', 'right', 'up', 'up', 'left', 'left'): P(3, d, 8)
+        for d in ('up', 'up', 'left', 'left', 'left'): P(3, d, 8)
+        P(3, 'right', 8); P(3, 'down', 8)
+        for _ in range(2): G.key(3, 'a', 10); G.run(250)
+        for _ in range(2): G.key(3, 'a', 10); G.run(220)
+        for _ in range(2): G.key(3, 'a', 10); G.run(220)
+        G.run(300)
     L("o líder aceita a janela 3 e confirma o grupo de 4: as 4 vão para a arena")
     G.key(0, 'a', 10); G.run(500)
     G.key(0, 'a', 10); G.run(1500)
@@ -129,27 +157,44 @@ def fluxo(G, L, shot):
     if os.environ.get('TROCA13'): m[1], m[3] = 3, 1
     if os.environ.get('TROCA02'): m[0], m[2] = 2, 0
     alta, baixa = tuple(m[i] for i in (2, 1)), tuple(m[i] for i in (0, 3))
-    for k in range(4):
-        for i in alta: G.key(i, 'up', 8)
-        if k < 2:
-            for i in baixa: G.key(i, 'up', 8)
-        G.run(40)
-    G.run(60)
-    for k in range(3):
-        G.key(2, 'left', 8)
-        if k < 2: G.key(0, 'left', 8)
-        if k < 2: G.key(1, 'right', 8)
-        if k < 1: G.key(3, 'right', 8)
-        G.run(40)
-    G.run(60)
-    G.key(0, 'left', 8); G.key(1, 'right', 8); G.run(60)
-    G.run(60)
-    L("todas uma casa mais acima: EM CIMA da base verde (aqui o jogo abre a escolha de Pokémon)")
-    for i in range(4): G.key(i, 'up', 8)
-    G.run(60); G.run(60)
-    G.key(0, 'up', 8); G.key(1, 'up', 8)          # J2 e J3 sobem na 1ª tecla; J0 e J1 só viram para cima
-    G.run(60); G.run(60)
-    G.run(300)
+    if lan:                                                        # os avatares mudam de lugar e os passos dos outros aparecem atrasados: um de cada vez, olhando a tela a cada passo
+        import arena5
+        espera = lambda im: sum(1 for x in range(8, 250, 6) for y in range(150, 188, 4) if min(im.getpixel((x, y))[:3]) > 225) > 250
+        sorte = random.Random(3); passos = 0
+        for i, alvo in ((2, (-6, 2)), (1, (0, 2)), (0, (-6, 4)), (3, (0, 4))):
+            for k in range(70):
+                im = G.shot_all()[i]
+                if espera(im) or vermelho(im) < 0.02: break
+                r = arena5.le(im)
+                d = r if isinstance(r, str) else arena5.passo(r[0], r[1], alvo)
+                if d is None or (isinstance(r, str) and k % 4 == 3): d = sorte.choice(("up", "left", "right", "down"))
+                G.key(i, d, 8); passos += 1; G.run(60)
+            else: print(f"a janela {i} não chegou à marca {alvo}: {r}")
+        L(f"cada um na sua marca, em {passos} teclas")
+        G.run(400)
+    else:
+        def anda(i, d):                                                # um de cada vez: pela LAN os outros veem o passo um pouco depois, e a casa ainda ocupada na tela deles barraria quem vem atrás
+            G.key(i, d, 8); G.run(40)
+        for k in range(4):
+            for i in alta: anda(i, 'up')
+            if k < 2:
+                for i in baixa: anda(i, 'up')
+        G.run(60)
+        for k in range(3):
+            anda(2, 'left')
+            if k < 2: anda(0, 'left')
+            if k < 2: anda(1, 'right')
+            if k < 1: anda(3, 'right')
+        G.run(60)
+        anda(0, 'left'); anda(1, 'right'); G.run(60)
+        shot("arena5_antes")
+        L("todas uma casa mais acima: EM CIMA da base verde (aqui o jogo abre a escolha de Pokémon)")
+        for i in range(4): G.key(i, 'up', 8)
+        G.run(60); G.run(60)
+        G.key(0, 'up', 8); G.key(1, 'up', 8)          # J2 e J3 sobem na 1ª tecla; J0 e J1 só viram para cima
+        G.run(60); G.run(60)
+        G.run(300)
+    G.run(200)
     ims = shot("arena5_marcas")
     ok["escolha de Pokémon abriu nas 4"] = all(vermelho(im) < 0.02 for im in ims)          # a tela de cima troca a arena pelo resumo dos 4 times
     # ---- 3: escolha dos Pokémon, FIGHT, um turno, desistência

@@ -9,6 +9,7 @@ Confere: (1) o menu FIGHT apareceu nos dois que lutam; (2) o turno rodou nos doi
 (peers) e o chip não perdeu quadro (rxq_perdidos). Saída: PASTA/fight.png, PASTA/final.png e uma linha por janela; o código de saída é 0 se tudo passou."""
 import sys, os, time
 D = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, D)
+import numpy as np
 import grupo_ds as gd
 import grupo_sessao as gs
 import g4, g4hg
@@ -18,6 +19,13 @@ from g4trade import verde
 def parada():
     return
     yield
+
+
+def escolha(img):
+    """a escolha dos Pokémon: o botão CONFIRM azul no canto (no Platinum na tela de cima, no HeartGold e no SoulSilver na de baixo)"""
+    a = np.asarray(img.convert("RGB"), dtype=int)
+    def azul(y): q = a[y:y + 28, 200:254]; r, g, b = q[..., 0], q[..., 1], q[..., 2]; return float(((b > 120) & (r < 90) & (b > g + 30)).mean())
+    return max(azul(161), azul(161 + 192)) > 0.3
 
 
 def main(a):
@@ -31,16 +39,29 @@ def main(a):
         print(f"as 4 janelas entraram na Union Room: {rets} ({t} quadros)", flush=True)
         t, rets = gd.drive(G, [parada(), g4hg.persegue_hg(jogos[1]), parada(), parada()])
         print(f"o {jogos[1]} falou com o avatar mais próximo: {rets[1]}", flush=True)
+        G, jogos = gd.par_primeiro(G, 1, g4hg.dialogo, jogos)
         for _ in range(3):                                          # o contatado (o Diamond) aceita; os outros não fazem nada
             for i in (0, 2, 3): G.key(i, "a", 4)
             G.run(200)
+        for _ in range(20 if os.environ.get("LAN") else 0):         # pela rede o menu pode demorar mais a abrir
+            if g4hg.menu_hg(G.shot_all()[1]): break
+            G.run(100)
         for _ in range(2): K(1, "down", 20)                         # GREET, DRAW, BATTLE
         K(1, "a", 300)
-        for _ in range(3): K(0, "a", 250)                           # o Diamond aceita o convite de batalha
-        for i, passos in ((0, ((), ("down",))), (1, ((), ("right",)))):
+        if os.environ.get("LAN"):                                   # pela rede a escolha dos Pokémon demora um tempo que varia: aceita só até ela abrir, e espera nos dois
+            for _ in range(40):
+                e = [escolha(im) for im in G.shot_all("escolha")[:2]]
+                if all(e): break
+                if not e[0]: G.key(0, "a", 4)
+                G.run(200)
+            G.run(100)
+        else:
+            for _ in range(3): K(0, "a", 250)                       # o Diamond aceita o convite de batalha
+        for i, passos in ((0, ((), ("down",) if jogos[0] == "Diamond" else ("right",))), (1, ((), ("right",)))):
             for mov in passos:
                 for m in mov: K(i, m, 30)
                 K(i, "a", 60); K(i, "a", 60)                        # abre o menu do Pokémon e ENTER
+        G.shot_all("confirma")
         K(0, "a", 100); K(1, "a", 100)                              # CONFIRM
         G.run(1800)
         for _ in range(10):                                         # os dois chegam ao FIGHT em momentos um pouco diferentes: espera os dois

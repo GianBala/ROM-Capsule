@@ -53,8 +53,13 @@ class Grupo:
             a = [exe_de(g), dspaths.rom(g), "--headless", "--remote", d, "--perfil", str(perfil), "--save", base, "--clock", os.environ.get("CLOCK", "2026-12-02T12:00"),
                  "--link", "--link-sock", self.sock, "--link-peers", str(peers if peers is not None else self.n - 1)] + (["--show"] if os.environ.get("SHOW") else [])
             e2 = dict(env, POKE_AIR_LOG=f"{self.p}/air_{i}.log", POKE_IR_LOG=f"{self.p}/ir_{i}.log") if os.environ.get("GRUPO_AR") else env
+            a, e2 = dspaths.lan(a, e2, self.sock, i)
             for kv in filter(None, os.environ.get(f"GRUPO_ENV_{i}", "").split("|")):   # GRUPO_ENV_<i>="CHAVE=valor|CHAVE=valor": variáveis só da janela i (por exemplo POKE_WATCHR de uma janela, em build -DPOKE_TRACE)
                 k, _, v = kv.partition("="); e2 = dict(e2, **{k: v})
+            if os.environ.get("REMOTO_N"):                          # REMOTO_N="2,3" (com LAN=1): essas janelas rodam em outro computador (ponte.py), e todas se acham pela rede de verdade
+                e2 = {k: v for k, v in e2.items() if k != "POKE_AIR_PORTS"}
+                if str(i) in os.environ["REMOTO_N"].split(","):
+                    a = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "ponte.py"), self.p, g, destino, self.sock, f"r{i}", str(perfil), str(self.n - 1), f"j{i}.err"]; e2 = dict(os.environ, MSYS2_ARG_CONV_EXCL="*")
             self.procs.append(subprocess.Popen(a, env=e2, stderr=open(f"{self.p}/j{i}.err", "w"), stdout=subprocess.DEVNULL))
 
     @classmethod
@@ -84,7 +89,7 @@ class Grupo:
                 for l in open(f"{self.p}/r{i}/out.txt", errors="replace").read().splitlines():
                     if l.startswith(f"{k} "): return l
             except FileNotFoundError: pass
-            if self.procs[i] is not None and self.procs[i].poll() is not None: raise RuntimeError(f"a janela {i} ({self.jogos[i]}) morreu: veja {self.p}/j{i}.err")
+            if self.procs[i] is not None and self.procs[i].poll() is not None: raise RuntimeError(f"a janela {i} ({self.jogos[i]}) morreu (saída {self.procs[i].returncode}): veja {self.p}/j{i}.err")
             time.sleep(0.01)
         raise RuntimeError(f"tempo esgotado esperando a janela {i}")
 
@@ -113,11 +118,16 @@ class Grupo:
         a = [exe_de(jogo), dspaths.rom(jogo), "--headless", "--remote", d, "--perfil", str(perfil), "--save", base, "--clock", os.environ.get("CLOCK", "2026-12-02T12:00"),
              "--link", "--link-sock", self.sock, "--link-peers", str(peers)]
         self.jogos.append(jogo); self.perfis.append(perfil); self.n += 1
-        self.procs.append(subprocess.Popen(a, env=self.env, stderr=open(f"{self.p}/j{i}.err", "w"), stdout=subprocess.DEVNULL))
+        a, e2 = dspaths.lan(a, self.env, self.sock, i)
+        self.procs.append(subprocess.Popen(a, env=e2, stderr=open(f"{self.p}/j{i}.err", "w"), stdout=subprocess.DEVNULL))
         return i
 
-    def run(self, n): return self.todas(f"run {n}")
-    def key(self, i, btn, hold=4): self._wait(i, self._send(i, f"key {btn} {hold}"))
+    def run(self, n):
+        r = self.todas(f"run {n}")
+        if os.environ.get("GRUPO_FILME") and n >= 100:              # GRUPO_FILME=1: uma captura das N telas depois de cada espera, com o que foi apertado antes (PASTA/filme.txt)
+            self.shot_all(); open(f"{self.p}/filme.txt", "a").write(f"{self.nshot} {getattr(self, 'ult', '')} run {n}\n"); self.ult = ""
+        return r
+    def key(self, i, btn, hold=4): self.ult = getattr(self, "ult", "") + f" {i}:{btn}"; self._wait(i, self._send(i, f"key {btn} {hold}"))
     def tap(self, i, x, y, hold=8): self._wait(i, self._send(i, f"tap {x} {y} {hold}"))
     def drag(self, i, x0, y0, x1, y1, q=8, parada=0): self._wait(i, self._send(i, f"drag {x0} {y0} {x1} {y1} {q} {parada}"))   # a caneta anda em linha reta de (x0, y0) a (x1, y1) em q quadros
     def save(self): return self.todas("save")
@@ -127,6 +137,7 @@ class Grupo:
         """quantas janelas cada uma tem no grupo, e as contas da fila de recepção do chip: [(peers, rxq_max, rxq_perdidos)]"""
         saida = []
         for l in self.info():
+            if " volta=" in l and "volta=0.00" not in l: print("    o pai do ciclo:", l[l.index("volta="):], flush=True)      # pela rede local: em quantos ciclos a resposta de um convidado volta
             def campo(nome):
                 for tok in l.split():
                     if tok.startswith(nome + "="): return int(tok.split("=")[1])
@@ -162,6 +173,36 @@ class Grupo:
 
 class Lado:
     def __init__(s, i, gen): s.i, s.gen, s.wake, s.done, s.send, s.ret = i, gen, 0, False, None, None
+
+
+class Papeis:
+    """o Grupo visto pelo papel de cada um, qualquer que seja a janela: papel[p] = a janela que faz o papel p. Pela rede local os avatares mudam de lugar, e quem responde a um contato não é sempre a mesma"""
+    def __init__(self, G, papel): self.real, self.papel, self.n = G, papel, G.n
+    def __getattr__(self, nome): return getattr(self.real, nome)
+    def key(self, i, *a): self.real.key(self.papel[i], *a)
+    def tap(self, i, *a): self.real.tap(self.papel[i], *a)
+    def drag(self, i, *a): self.real.drag(self.papel[i], *a)
+    def peers(self): ps = self.real.peers(); return [ps[i] for i in self.papel]
+    def shot_all(self, nome=None): ims = self.real.shot_all(nome); return [ims[i] for i in self.papel]
+
+
+def quem_respondeu(G, eu, dialogo, padrao):
+    """depois de um contato da janela eu: a janela que mostra a caixa de diálogo. Entre janelas é sempre a do roteiro (padrao)"""
+    if not (os.environ.get("LAN") or os.environ.get("PROCURA")): return padrao   # PROCURA=1: descobre também entre janelas
+    for _ in range(8):
+        G.run(60)
+        fala = [k for k, im in enumerate(G.shot_all()) if k != eu and dialogo(im)]
+        if fala: return fala[0]
+    return padrao
+
+
+def par_primeiro(G, eu, dialogo, jogos):
+    """(grupo, jogos) com quem respondeu a um contato da janela eu no papel 0"""
+    q = quem_respondeu(G, eu, dialogo, 0)
+    if q == 0: return G, jogos
+    papel = [q, eu] + [k for k in range(G.n) if k not in (q, eu)]
+    print(f"quem respondeu foi a janela {q} ({jogos[q]})", flush=True)
+    return Papeis(G, papel), [jogos[k] for k in papel]
 
 
 def drive(G, gens, limite=80000):

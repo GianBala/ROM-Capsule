@@ -30,5 +30,5 @@ if __name__ == "__main__":
         ga, gb = par.split("-"); tag = f"{ga}_{gb}"; t0 = time.time()
         pasta = rodar(ga, gb, tag)
         if pasta is None: print(f"TROCA4 {ga} x {gb}: sessão não subiu", flush=True); continue
-        sa = comparar(ds_paths.orig_sav(ga), f"{pasta}/a.sav"); sb = comparar(ds_paths.orig_sav(gb), f"{pasta}/b-perfil2.sav")
+        sa = comparar(os.environ.get("SAV_A") or ds_paths.orig_sav(ga), f"{pasta}/a.sav"); sb = comparar(os.environ.get("SAV_B") or ds_paths.orig_sav(gb), f"{pasta}/b-perfil2.sav")
         print(f"TROCA4 {ga} (inicia) x {gb} (responde): A={sa} B={sb} ({time.time()-t0:.0f}s)", flush=True)

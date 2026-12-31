@@ -11,7 +11,7 @@ arrasto da caneta; "Saving...".
   N = 4: as janelas 3, 2 e 1 entram no grupo do líder (0); N = 3: a janela 1 fica na sala, de fora (3 participantes + 1 de fora); N = 2: só as janelas 0 e 1, no caminho mais curto.
 Confere pelos bytes: cada janela perdeu o próprio Ovo e ganhou o de OUTRA, e os Ovos que saíram são os que entraram (uma rotação); peers = 3 (ou 1 no N = 2) e nenhum quadro perdido.
 Saída: PASTA/final.png e uma linha por janela; o código de saída é 0 se tudo passou."""
-import sys, os, time
+import sys, os, time, random
 D = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, D); sys.path.insert(0, os.path.join(D, ".."))
 import dspaths
 import grupo_ds as gd
@@ -61,6 +61,21 @@ def main(a):
             k(0, "a", 4, 300)
             for r in (250, 250, 300): k(1, "a", 4, r)      # o convite, "Would you like to take part?", SIM
             k(0, "a", 4, 300); k(0, "a", 4, 500)           # Proceed e "Is this group OK?" SIM
+        elif os.environ.get("LAN"):                       # pela rede local os avatares mudam de lugar: descobre quem é o par e os outros procuram o líder
+            t, rets = persegue(0); print(f"a janela 0 falou com o avatar mais próximo: {rets[0]}", flush=True)
+            q = gd.quem_respondeu(G, 0, g5.dialogo, 3)
+            G.key(q, "a", 4); G.key(0, "a", 4); G.run(200); k(0, "a", 4, 250)
+            for _ in range(12):
+                if g5.menu(G.shot_all("menu")[0]): break
+                G.run(100)
+            for _ in range(4): k(0, "down", 6, 30)
+            k(0, "a", 4, 300)
+            for r in (250, 250, 300): k(q, "a", 4, r)
+            part = [0, q] + [w for w in (1, 2, 3) if w != q][:n - 2]
+            sorte = random.Random(7)
+            print(f"o par é 0 e {q}; entram {part[2:]}", flush=True)
+            for v, w in enumerate(part[2:]): print(f"a janela {w} entrou no grupo: {g5.junta(G, w, (224, 180), sorte, grupo=part[:2 + v])}", flush=True)
+            k(0, "a", 4, 300); k(0, "a", 4, 500)           # o líder: Proceed e "Is this group OK?" SIM
         else:
             # a sequência gravada da sessão de 4 janelas (as janelas 0 e 3 formam o par; 2 e depois 1 entram)
             t, rets = persegue(0); print(f"a janela 0 falou com o avatar mais próximo: {rets[0]}", flush=True)

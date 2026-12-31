@@ -24,7 +24,7 @@ def sobe(pasta, exe_d, rom_d, sav_d, exe_r, rom_r, sav_r, quadros):
     sd, sr = sess(pasta, "d"), sess(pasta, "r")
     env = dict(os.environ, POKE_DL_LOG="1")
     # o distribuidor (o Laboratório até a tela do Download Play: o lab_distribui.py abre a sessão e fica de pé)
-    pd = subprocess.Popen([sys.executable, f"{D}/lab_distribui.py", sd, exe_d, rom_d, sav_d, "-" if os.environ.get("PAR_SEM_SOCK") == "1" else sock], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+    pd = subprocess.Popen([sys.executable, f"{D}/lab_distribui.py", sd, exe_d, rom_d, sav_d, "-" if os.environ.get("PAR_SEM_SOCK") == "1" else sock], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=dict(env, POKE_MPLOG=f"{pasta}/mp_d.log"))
     l = pd.stdout.readline(); print("distribuidor:", l.strip(), flush=True)
     l2 = pd.stdout.readline(); print("distribuidor:", l2.strip(), flush=True)
     if "pronto" not in l2: raise SystemExit("o distribuidor não chegou à tela do Download Play")
@@ -32,8 +32,15 @@ def sobe(pasta, exe_d, rom_d, sav_d, exe_r, rom_r, sav_r, quadros):
     i = solo.send(sd, f"run {quadros}")
     sem_sock = os.environ.get("PAR_SEM_SOCK") == "1"          # PAR_SEM_SOCK=1: nenhum --link-sock, o ponto de encontro padrão de cada jogo (o receptor procura o nds5 sozinho), como no launcher
     perfil_rx = os.environ.get("PAR_PERFIL_RX", "2")           # PAR_PERFIL_RX: o perfil do receptor (padrão 2; com o MAC próprio do receptor pode ser o mesmo do distribuidor); o save é <SAVE_GEN4> no perfil 1 e <SAVE_GEN4>-perfilN nos outros
-    pr = subprocess.Popen([sys.executable, f"{D}/solo.py", "serve", sr, exe_r, rom_r, sav_r, "--perfil", perfil_rx, "--link"] + ([] if sem_sock else ["--link-sock", sock]) + ["--receber-download"],
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+    if os.environ.get("REMOTO_R"):                             # REMOTO_R=1 (com LAN=1): o receptor roda em outro computador (ponte.py), pela rede de verdade
+        for f in ("cmd.txt", "out.txt"):
+            if os.path.exists(f"{sr}/{f}"): os.remove(f"{sr}/{f}")
+        os.makedirs(f"{sr}/shots", exist_ok=True); open(f"{sr}/id.txt", "w").write("0")
+        jogo = next(j for j in ("HeartGold", "SoulSilver", "Diamond", "Pearl", "Platinum") if j.lower() in os.path.basename(exe_r).lower())
+        pr = subprocess.Popen([sys.executable, f"{D}/ponte.py", os.path.abspath(pasta), jogo, sav_r.replace(".sav", f"-perfil{perfil_rx}.sav"), sock, "rx", perfil_rx, "1", "rx/err.txt"],
+                              env=dict(env, PONTE_EXTRA="--receber-download", MSYS2_ARG_CONV_EXCL="*"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else: pr = subprocess.Popen([sys.executable, f"{D}/solo.py", "serve", sr, exe_r, rom_r, sav_r, "--perfil", perfil_rx, "--link"] + ([] if sem_sock else ["--link-sock", sock]) + ["--receber-download"],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(env, POKE_MPLOG=f"{pasta}/mp_r.log"))
     for _ in range(300):
         if os.path.exists(f"{sr}/out.txt") and "pronto" in open(f"{sr}/out.txt", errors="replace").read(): break
         time.sleep(0.2)

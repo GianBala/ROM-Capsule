@@ -21,3 +21,11 @@ def rom(g):
 
 def orig_sav(g):
     return f"{SAVES}/Pokémon {g.replace('2', ' 2')}/saves/pokemon-{g.lower()}.sav"
+
+
+def lan(args, env, sock, quem):
+    """LAN=1: o jogo pela rede local (ds_net.h) em vez de entre janelas, cada um em um "computador" (quem), por TCP em 127.0.0.1.
+    POKE_LAN_LAT_US e POKE_LAN_JIT_US põem atraso e oscilação, POKE_LAN_VEL a velocidade (1 = a do jogo)."""
+    import hashlib
+    if not os.environ.get("LAN"): return args, env
+    return args + ["--lan"], dict(env, POKE_LAN_MACHINE=str(quem), POKE_AIR_PORTS=str(20000 + int(hashlib.md5(sock.encode()).hexdigest()[:6], 16) % 3400 * 8))

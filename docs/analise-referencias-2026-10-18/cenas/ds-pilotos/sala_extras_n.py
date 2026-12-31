@@ -42,9 +42,13 @@ def main(a):
         print(f"as 4 janelas entraram na Union Room: {rets} ({t} quadros)", flush=True)
         t, rets = gd.drive(G, [parada(), g4hg.persegue_hg(jogos[1]), parada(), parada()])
         print(f"o {jogos[1]} falou com o avatar mais próximo: {rets[1]}", flush=True)
+        G, jogos = gd.par_primeiro(G, 1, g4hg.dialogo, jogos)
         for _ in range(3):                                          # o contatado (o Diamond) aceita
             for i in (0, 2, 3): G.key(i, "a", 4)
             G.run(200)
+        for _ in range(20 if os.environ.get("LAN") else 0):         # pela rede o menu pode demorar mais a abrir
+            if g4hg.menu_hg(G.shot_all()[1]): break
+            G.run(100)
         menu = G.shot_all("menu")[1]
         for _ in range(OPCAO[opc]): K(1, "down", 20)
         K(1, "a", 300)
@@ -61,7 +65,7 @@ def main(a):
             G.drag(0, 60, 110, 190, 30, 40, 20); G.run(400)
             ims = G.shot_all("lousa")
             depois = [traco(im) for im in ims[:2]]
-            igual = depois[0] == depois[1] and depois[0] > antes[0] + 300
+            igual = depois[0] == depois[1] and depois[0] > antes[0] + 1200        # entre janelas são 1346: com menos o traço saiu picotado
             print(f"traços na lousa antes {antes} e depois {depois}: o desenho de um aparece no outro e são iguais: {igual}", flush=True)
             ok &= igual
             G.tap(1, 225, 175, 8); G.run(150); G.tap(1, 222, 65, 8); G.run(250)          # o Pearl (que não é o líder): QUIT e "Would you like to stop drawing?" YES

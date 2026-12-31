@@ -35,6 +35,9 @@ def serve(pasta, ga, gb):
         a = [exe, rom(g), "--headless", "--remote", f"{os.path.abspath(pasta)}/r{t}".replace("\\", "/"), "--perfil", str(perfil), "--save", f"{os.path.abspath(pasta)}/{sv}".replace("\\", "/"),
              "--clock", os.environ.get("CLOCK", "2026-11-18T12:00")] + ([] if os.environ.get("NOLINK") else ["--link", "--link-sock", sock]) + (["--show"] if os.environ.get("SHOW") else [])   # NOLINK=1: sem conexão (linha de base de desempenho)
         e2 = dict(env, POKE_AIR_LOG=f"{os.path.abspath(pasta)}/air_{t}.log".replace("\\", "/")) if os.environ.get("AIRLOG") else env   # AIRLOG=1: registro dos quadros do ar (só nos executáveis -DPOKE_TRACE)
+        if os.environ.get("LAN"):   # LAN=1: pela rede local (ds_net.h), cada um em um "computador", por TCP em 127.0.0.1; POKE_LAN_LAT_US e POKE_LAN_JIT_US põem atraso, POKE_LAN_VEL a velocidade
+            a.append("--lan"); e2 = dict(e2, POKE_LAN_MACHINE=t, POKE_AIR_PORTS=str(20000 + int(hashlib.md5(os.path.abspath(pasta).encode()).hexdigest()[:6], 16) % 3400 * 8))
+        if os.environ.get("MPLOG"): e2 = dict(e2, POKE_MPLOG=f"{os.path.abspath(pasta)}/mp_{t}.log".replace("\\", "/"))
         if os.environ.get("WEV"): e2 = dict(e2, POKE_WIFI_EV_FILE=f"{os.path.abspath(pasta)}/wev_{t}.log".replace("\\", "/"), POKE_WIFI_EV_FROM=os.environ.get("WEV_FROM", "0"), POKE_WIFI_EV_MAX=os.environ.get("WEV_MAX", "6000"))   # WEV=1: rastro temporizado do chip
         if os.environ.get("WATCH_SPEC"):   # WATCH_SPEC="inicio:fim:max:tempo": vigia de escrita (executáveis -DPOKE_TRACE); um arquivo por instância
             lo, hi, mx, tf = os.environ["WATCH_SPEC"].split(":"); e2 = dict(e2, POKE_WATCH=f"{lo}:{hi}:{mx}:{tf}:{os.path.abspath(pasta)}/watch_{t}.log".replace("\\", "/"))
@@ -44,9 +47,13 @@ def serve(pasta, ga, gb):
         if os.environ.get("USOFF_" + t.upper()): e2 = dict(e2, POKE_US_OFFSET=os.environ["USOFF_" + t.upper()])   # USOFF_A / USOFF_B: defasagem do contador de µs copiado do beacon (-DPOKE_TRACE)
         if os.environ.get("PXI_MAX"): e2 = dict(e2, POKE_PXI_LOG=f"{os.path.abspath(pasta)}/pxi_{t}.log|{os.environ['PXI_MAX']}".replace("\\", "/"))   # PXI_MAX=N: registro das palavras da FIFO IPC (-DPOKE_TRACE)
         if os.environ.get("WATCHIO_SPEC"): e2 = dict(e2, POKE_WATCHIO=f"{os.environ['WATCHIO_SPEC']}:{os.path.abspath(pasta)}/watchio_{t}.log".replace("\\", "/"))   # WATCHIO_SPEC="inicio:fim:max:tempo" (E/S do ARM9)
+        if t == "b" and os.environ.get("REMOTO_B"):   # REMOTO_B=1: o lado B roda em outro computador (ponte.py), e os dois se acham pela rede de verdade
+            P.append(subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "ponte.py"), os.path.abspath(pasta), g, f"{pasta}/b-perfil2.sav", sock], env=dict(os.environ, MSYS2_ARG_CONV_EXCL="*"))); continue
+        if os.environ.get("REMOTO_B"): e2 = {k: v for k, v in e2.items() if k != "POKE_AIR_PORTS"}
         P.append(subprocess.Popen(a, env=e2, stderr=open(f"{pasta}/{t}.err", "w"), stdout=subprocess.DEVNULL))
     print("pronto", flush=True)
     while all(p.poll() is None for p in P) and not os.path.exists(f"{pasta}/stop"): time.sleep(0.5)
+    if os.environ.get("REMOTO_B"): time.sleep(6)   # a ponte ainda traz o save e o registro
     for p in P:
         if p.poll() is None: p.kill()
 

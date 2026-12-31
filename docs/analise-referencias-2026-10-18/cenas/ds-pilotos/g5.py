@@ -9,6 +9,9 @@ def sala(img):             # piso verde-água da Union Room (tela de cima)
     a = _reg(img, (0, 0, 256, 120)); r, g, b = a[..., 0], a[..., 1], a[..., 2]
     return float(((g > r + 35) & (b > r + 25) & (g > 150)).mean()) >= 0.5
 
+def na_sala(img):          # a faixa verde ao lado da lista de mensagens (tela de baixo) existe em toda a sala, até perto das paredes e falando com a atendente; na espera do grupo a tela é azul
+    a = _reg(img, (236, 230, 250, 340)); return float((a[..., 1] > a[..., 2] + 4).mean()) >= 0.4
+
 def dialogo(img):          # caixa de diálogo branca embaixo da tela de cima
     a = _reg(img, (8, 148, 248, 186)); return float((a.min(axis=2) > 225).mean()) >= 0.5
 
@@ -388,3 +391,54 @@ def par_troca(pasta, ga, gb):
     drive(L, {"a": iniciador(ga, troca_a), "b": responder(gb, troca_b)}, limit=60000)
     a, b = L.shot()
     return msg_oferta(a) and msg_oferta(b), L
+
+
+def casas(img):
+    """as casas da sala com alguém, relativas ao próprio (g4hg.casas para a sala da geração 5): calibrado em 30/12/2026 com três avatares lado a lado"""
+    a = _reg(img, (0, 0, 256, 192)); r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    piso = (g > r + 8) & (b > r + 8) & (g > 100)
+    m = ~piso & (a.max(axis=2) > 60) & ~(a.min(axis=2) > 170) & ~_marca_entrada(r, g, b)
+    saida = []
+    for dy in range(-5, 6):
+        for dx in range(-6, 7):
+            x, y = int(round(128 + (17 + 0.4 * dy) * dx)), 86 + 13 * dy
+            if (dx, dy) == (0, 0) or x < 9 or x > 246 or y < 28 or y > 150: continue
+            if m[y - 10:y + 8, x - 6:x + 7].mean() > 0.36: saida.append((dx, dy))
+    return saida
+
+
+def porta(img):
+    """a marca verde da entrada, em casas relativas ao próprio (g4hg.porta para a sala da geração 5)"""
+    a = _reg(img, (0, 0, 256, 192)); r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    ys, xs = np.nonzero((g > 150) & (g > r + 60) & (g > b + 60))
+    return (float(np.median(xs) - 128) / 17, float(np.median(ys) - 111) / 13) if len(ys) >= 20 else None
+
+
+def cartao(img):           # o cartão de treinador (roxo, na tela de baixo): dois que estavam fora do grupo se cumprimentaram
+    a = _reg(img, (0, 192, 256, 384)); r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    return float(((r > 120) & (b > 170) & (g < 110)).mean()) >= 0.2
+
+def junta(G, i, icone, sorte, lider=None, grupo=()):
+    """grupo_ds: a janela i toca no ícone da atividade (batalha ou giro), procura gente pela sala e fala, até entrar no grupo. Um membro comum só dá uma fala; quem convida é o líder.
+    lider: a janela que precisa aceitar cada um (na batalha de 4). grupo: as janelas que já estão no grupo (nelas não se aperta nada). Devolve True quando a tela de cima deixa de ser a sala (a espera do grupo)."""
+    import grupo_ds as gd, g4hg
+    def nada():
+        return
+        yield
+    G.tap(i, *icone, 10); G.run(300)
+    for vez in range(20):
+        gd.drive(G, [g4hg.procura_grupo("", sorte, casas, dialogo, porta) if k == i else nada() for k in range(G.n)])
+        for _ in range(5):
+            for k, im in enumerate(G.shot_all()):                      # quem ouviu pode ser outro que também está sozinho na sala: ele tem de responder, senão os dois ficam esperando
+                if k != i and k not in grupo and na_sala(im) and dialogo(im): G.key(k, "a", 4)
+            G.key(i, "a", 4); G.run(250)
+        if lider is not None: G.key(lider, "a", 10); G.run(400)
+        G.run(200)
+        for _ in range(14):                                            # os dois de fora podem ter parado no cartão de treinador um do outro: saem dele e da conversa (não é o grupo)
+            ims = G.shot_all()
+            if not na_sala(ims[i]) and not cartao(ims[i]): return True
+            presos = [k for k in range(G.n) if k not in grupo and (cartao(ims[k]) or (na_sala(ims[k]) and (dialogo(ims[k]) or menu(ims[k]))))]
+            if not presos: break
+            for k in presos: G.key(k, "b", 4)
+            G.run(150)
+    return False

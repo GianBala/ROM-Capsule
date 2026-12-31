@@ -25,6 +25,8 @@ def serve(pasta, exe, rom, sav, extra):
     for kv in filter(None, os.environ.get("SOLO_ENV", "").split(",")):
         k, v = kv.split("=", 1); env[k] = v
     a = [exe, rom, "--headless", "--remote", os.path.abspath(pasta).replace("\\", "/"), "--save", sav, "--clock", os.environ.get("CLOCK", "2026-11-18T12:00")] + extra
+    if "--link-sock" in extra: a, env = dspaths.lan(a, env, extra[extra.index("--link-sock") + 1], os.path.basename(pasta))
+    if os.environ.get("REMOTO_R"): env.pop("POKE_AIR_PORTS", None)   # o par está em outro computador: valem as portas de sempre
     p = subprocess.Popen(a, env=env, stderr=open(f"{pasta}/err.txt", "w"), stdout=subprocess.DEVNULL)
     print("pronto", flush=True)
     while p.poll() is None and not os.path.exists(f"{pasta}/stop"): time.sleep(0.5)

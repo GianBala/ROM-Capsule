@@ -1737,7 +1737,11 @@ static void wifi_tests(void) {
     rx_up(M_MY, M_BSS, 0x0080, 0x0008); W7H(0x048080BC, 7); W7H(0x04808028, 0x0001); W7H(0x04808094, 0x8180);
     rx_frame(&c, t0, 0x0228, M_CMD, M_BSS, M_BSS, 68, 0x0230); c.data[24] = 0x06; c.data[25] = 0x01; c.data[26] = 0x04; c.data[27] = 0x00;
     wifi_air_rx(&G, &c); rx_run();
-    CHECK(g_ncap == 0 && wr16(0x04808098) == 0x8180 && wr16(0x04808214) == 1, "o bit do filho não está na máscara do CMD: nada vai ao ar (a resposta preparada vai para REPLY2 do mesmo jeito)");
+    CHECK(g_ncap == 0 && wr16(0x04808094) == 0x8180 && wr16(0x04808098) == 0 && wr16(0x04808214) == 1, "o bit do filho não está na máscara do CMD (o pai repete só para quem faltou): nada vai ao ar e a resposta preparada continua em REPLY1");
+    WifiAirFrame q; rx_frame(&q, 0, 0x0108, M_BSS, M_MY, M_REP, 40, 0); ram_load(0x180, &q, 0x14);
+    c.data[26] = 0x02; c.data[22] ^= 0x10; c.t0 = 40000; wifi_air_rx(&G, &c); rx_run();
+    CHECK(g_ncap == 1 && g_cap[0].len == 40 && wr16(0x04808098) == 0x8180 && wr16(0x04808094) == 0, "...e sai no ciclo seguinte que o chama");
+    c.data[22] ^= 0x10; c.t0 = t0;
     rx_up(M_MY, M_BSS, 0x0080, 0x0008); W7H(0x048080BC, 7); W7H(0x04808028, 0x0002); W7H(0x04808094, 0x8180);
     c.data[26] = 0x06; wifi_air_rx(&G, &c); ev_step(); ev_step();
     CHECK(G.ev[EV_WIFI] == tC + W_US2C(16 + 272), "dois filhos na máscara: o de AID 2 responde no segundo intervalo, tC + 16 + (10 + T) x 1");

@@ -457,6 +457,7 @@ static void mp_child_cmd(NDS *n, const WifiAirFrame *f, int64_t tf) {
   unsigned aid = REG(W_AID_LOW) & 0x000F;
   if (!aid || f->len < 28) return;
   unsigned Tc = (unsigned)(f->data[24] | f->data[25] << 8), mask = (unsigned)(f->data[26] | f->data[27] << 8) & 0xFFFE;
+  if (!(mask & (1u << aid))) return;                                                  /* o pai repete o ciclo só para quem faltou: quem não foi chamado guarda a resposta preparada para a sua vez */
   if (REG(W_TXBUF_REPLY2) & 0x8000) { uint32_t old = (uint32_t)(REG(W_TXBUF_REPLY2) & 0x0FFF) * 2; wb(w, old + 0, 0x01); }   /* a resposta antiga fica marcada como feita */
   REG(W_TXBUF_REPLY2) = REG(W_TXBUF_REPLY1);
   REG(W_TXBUF_REPLY1) = 0;
@@ -474,12 +475,10 @@ static void mp_child_cmd(NDS *n, const WifiAirFrame *f, int64_t tf) {
     if (96 + (uint64_t)len * 4 <= Tc) { vazia = false; m->rep_hdr = hdr; m->rep_len = (uint16_t)len; }   /* resposta que não cabe no tempo do filho: sai a vazia */
   }
   if (g_wifilog) wifi_logf(n, tf, "filho: aid=%u Tc=%u mask=%04X resposta=%s len=%u cmd_len=%u", aid, Tc, mask, vazia ? "vazia" : "dados", vazia ? 0u : (unsigned)m->rep_len, (unsigned)f->len);
-  if (mask & (1u << aid)) {
-    unsigned k = popcnt(mask & ((1u << aid) - 2));                                    /* quantos filhos de AID menor vão responder antes */
-    m->rep_on = true; m->rep_empty = vazia;
-    m->rep_at = tf + us2cyc(16 + (uint64_t)(10 + Tc) * k);
-    wifi_tr_state(w, WS_E6);                                                          /* W_RF_STATUS 5: esperando a sua vez */
-  }
+  unsigned k = popcnt(mask & ((1u << aid) - 2));                                    /* quantos filhos de AID menor vão responder antes */
+  m->rep_on = true; m->rep_empty = vazia;
+  m->rep_at = tf + us2cyc(16 + (uint64_t)(10 + Tc) * k);
+  wifi_tr_state(w, WS_E6);                                                          /* W_RF_STATUS 5: esperando a sua vez */
 }
 
 /* o pai ouviu uma resposta na janela: o k-ésimo intervalo conta para o k-ésimo filho da máscara (recomendação [H] da ficha) */

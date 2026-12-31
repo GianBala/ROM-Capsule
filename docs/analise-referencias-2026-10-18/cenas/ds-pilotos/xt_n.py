@@ -120,6 +120,9 @@ def main(a):
         for b, r in (("start", 150), ("a", 150), ("a", 150), ("a", 250), ("a", 250), ("a", 300)):
             for i in range(n): G.key(i, b, 4)
             G.run(r)
+        for _ in range(5):                                # em dois aparelhos os quadros não andam juntos, e o último A pode ter puxado conversa com a atendente: B fecha a fala
+            for i in range(n): G.key(i, "b", 4)
+            G.run(100)
         G.shot_all("xt_mundo")
         if not os.environ.get("XT_SEM_IR"):
             for b in outras:
@@ -183,7 +186,10 @@ def main(a):
                             G.run(6)
                         G.shot_all("xt_partida")
                         fim = all([espera(G, i, resultado, max=40) for i in range(n)])
-                        ims = G.shot_all("xt_resultado")
+                        ims = G.shot_all("xt_resultado0")
+                        for _ in range(12):                   # os pontos sobem na tela, e em dois aparelhos cada um conta na sua hora: compara quando pararem em todas
+                            G.run(60); antes, ims = ims, G.shot_all("xt_resultado")
+                            if all(np.array_equal(rgb(x)[344:384], rgb(y)[344:384]) for x, y in zip(antes, ims)): break
                         igual = all(np.array_equal(rgb(ims[0])[344:384], rgb(im)[344:384]) for im in ims[1:])
                         ok["o minijogo chega ao resultado em todas e o placar é igual"] = fim and igual
         ps = G.peers()

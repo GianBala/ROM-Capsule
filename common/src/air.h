@@ -1,5 +1,6 @@
 #pragma once
-/* O "ar" entre as janelas do 3DS no mesmo PC: uma região de memória compartilhada com 4 lugares, um por janela. Nada passa pela rede.
+/* (Também é a rede local do DS: systems/nds/src/ds_net.c usa só a parte de air_lan.inc.)
+ * O "ar" entre as janelas do 3DS no mesmo PC: uma região de memória compartilhada com 4 lugares, um por janela. Nada passa pela rede.
  * Cada lugar tem quadros de aviso (o anúncio de rede local, o infravermelho...), que os outros leem quando quiserem, e uma fila de mensagens por vizinho (um só escreve, um só lê).
  * O lugar se pega com uma trava que o sistema solta sozinho se a janela morrer. Os tempos das janelas não andam travados como no DS: aqui o jogo entrega pacotes prontos ao sistema e
  * espera por eles, então basta que uma não se adiante demais (n3ds_net_wait, em uds.c). */
@@ -7,7 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum { AIR_SEATS = 4, AIR_MSG_MAX = 1600, AIR_BOARD_MAX = 1024, AIR_COMMON = 1 << 17 };
+enum { AIR_SEATS = 4, AIR_MSG_MAX = 2592, AIR_BOARD_MAX = 1024, AIR_COMMON = 1 << 17 };
 enum { AIR_BEACON = 0, AIR_IR, AIR_CEC, AIR_FRD, AIR_BOARDS };
 
 typedef struct Air Air;
@@ -27,6 +28,7 @@ bool air_paused(const Air *a, int seat);
  * assim a mais atrasada de todas nunca espera. */
 int64_t air_lead(const Air *a, int seat);         /* quanto esta janela está à frente daquela, em ciclos do ARM11 (negativo = atrás) */
 void air_align(Air *a, int seat);                 /* esta passa a contar do mesmo ponto que aquela (ao entrar na rede dela) */
+uint64_t air_walk(const Air *a, int seat);        /* o último tempo que se conhece daquela janela, como ela o deu a air_poll */
 const char *air_name(const Air *a, int seat, int *profile);
 bool air_room(const Air *a, int seat, uint32_t n); /* cabe uma mensagem de n bytes? */
 bool air_idle_to(Air *a, int seat);               /* pela rede: a fila para ele está quase vazia? (o que não tem pressa só usa a sobra) */

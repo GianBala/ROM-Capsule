@@ -71,7 +71,8 @@ INC     := -Icommon/src -Icommon/tests -Isystems/$(SYS)/src -I$(GENDIR) -I$(GDIR
 SYS_SRC := $(wildcard systems/$(SYS)/src/*.c)
 COMMON_SRC := common/src/compat.c common/src/winpack.c common/src/linuxpack.c common/src/packfmt.c common/src/packrun.c common/src/clock.c common/src/bandlimit.c common/src/resample.c common/src/settings.c common/src/menu.c common/src/frontend.c \
               common/src/layout.c common/src/view.c common/src/pace.c common/src/sound.c common/src/sessionlog.c common/src/winpump.c \
-              $(if $(SYS_OWN_LINK),,$(if $(SYS_GEN),common/src/link.c common/src/main_single.c))
+              $(if $(SYS_OWN_LINK),,$(if $(SYS_GEN),common/src/link.c common/src/main_single.c)) \
+              $(if $(filter nds 3ds,$(SYS)),common/src/air.c)
 SRC     := $(SYS_SRC) $(COMMON_SRC)
 HDR     := $(wildcard systems/$(SYS)/src/*.h systems/$(SYS)/src/*.inc common/src/*.h common/src/*.inc) $(GENDIR)/game.h $(GDIR)/icon.h
 # o motor não depende do SDL: testes e ROMs de teste rodam sem janela
@@ -158,7 +159,7 @@ $(T)/net_test: systems/3ds/tests/net_test.c $(ENGINE) $(HDR)
 	@mkdir -p $(T)
 	$(CC) $(CFLAGS) $(INC) systems/3ds/tests/net_test.c $(ENGINE) -o $@ -lm $(WINLIBS)
 # a conexão do 3DS pela rede local (air_lan.inc, incluído por air.c): os aparelhos falam por TCP em 127.0.0.1
-$(T)/lan_test: systems/3ds/tests/lan_test.c systems/3ds/src/air.c systems/3ds/src/air_lan.inc $(HDR)
+$(T)/lan_test: systems/3ds/tests/lan_test.c common/src/air.c common/src/air_lan.inc $(HDR)
 	@mkdir -p $(T)
 	$(CC) $(CFLAGS) $(INC) -Wno-unused-function systems/3ds/tests/lan_test.c common/src/compat.c -o $@ -lm $(WINLIBS)
 # a "internet" do 3DS, que mora dentro do programa (soc.c, nex.c, nexgame.c, nexp2p.c, http.c, gts.c, video.c, boss.c): um jogo de mentira entra no servidor e chama os métodos

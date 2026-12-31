@@ -288,6 +288,7 @@ int64_t air_lead(const Air *a, int k) {
   int64_t ms = ms_now() - a->beat_ms[k], go = (ms > a->net->coast ? a->net->coast : ms) * AIR_HZ_MS;
   return d > go ? d - go : 0;
 }
+uint64_t air_walk(const Air *a, int k) { return air_present(a, k) ? walk(a, k) : 0; }
 void air_align(Air *a, int k) {
   if (!air_present(a, k)) return;
   a->shift = a->now - walk(a, k);

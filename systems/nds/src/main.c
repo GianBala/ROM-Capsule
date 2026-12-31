@@ -202,12 +202,7 @@ static bool g_dl_receive;   /* --receber-download: esta janela é o outro aparel
 static int g_group_i = -1, g_group_n; /* --grupo I/N: esta é a janela I (0 a N-1 aqui; 1 a N na linha de comando) de um grupo de N janelas lado a lado (o launcher passa); 0 = janela solta */
 static const char *g_slot2_rom, *g_slot2_sav; /* --slot2 e --slot2-save: o cartucho de GBA do slot 2 (Pal Park) e o save dele */
 static uint64_t g_slot2_off, g_slot2_size;    /* --slot2-offset e --slot2-size: a ROM do GBA é essa faixa do arquivo (o executável do jogo de GBA com a ROM embutida) */
-/* PROTÓTIPO: --lan, --lan-ip: os outros jogos estão em outros computadores da rede local (ds_net.h); compilado com LAN_PROTO, o jogo com janela já abre procurando neles */
-#ifdef LAN_PROTO
-static bool g_lan = true;
-#else
-static bool g_lan;
-#endif
+static bool g_lan; /* --lan, --lan-ip: os outros jogos estão em outros aparelhos da rede local (ds_net.h) */
 static const char *g_lan_ip;
 static void link_setup(NDS *g) { dsnet_use(g_lan, g_lan_ip); nds_group_init(g, g_dl_receive ? "nds5" : GAME_GEN, GAME_NAME, GAME_LINK_WINDOW, g_link_sock, g_link_cli >= 0 ? g_link_cli == 1 : g_link_want); } /* quem recebe o Poké Transfer procura o distribuidor, que é de geração 5: o ponto de encontro dele (nds5) */
 static bool restart_machine(NDS *g, const char *rom, const char *sav, ClockCfg *applied, const ClockCfg *want);
@@ -775,24 +770,11 @@ static void apply_size(SDL_Window *win, const Settings *cfg) {
 }
 
 /* Título da janela com o estado da conexão e um aviso de 3 s no canto (conectou, desconectou, esperando o outro jogo). */
-static unsigned long g_win_frames; /* quadros do jogo desde que a janela abriu */
 static void link_overlay(SDL_Window *win, SDL_Renderer *ren, const Menu *menu, bool menu_ok, DsLink *lk, int w, int h, int lang) {
   static char last_title[260], notice[96];
   static Uint32 until;
   char st[160], title[260];
-  char meter[40] = "";
-#ifdef LAN_PROTO
-  static Uint32 t0, slow;                                          /* o que o título mostra durante o teste: os quadros do jogo por segundo */
-  static unsigned long f0;
-  static int fps;
-  if (SDL_GetTicks() - t0 >= 1000) {
-    fps = (int)((g_win_frames - f0) * 1000.0 / (SDL_GetTicks() - t0) + 0.5);
-    if (lk->state == DSLINK_CONNECTED && fps < 58 && t0) { fprintf(stderr, "rede: %d quadros/s (%u)\n", fps, ++slow); }
-    t0 = SDL_GetTicks(); f0 = g_win_frames;
-  }
-  if (lk->state == DSLINK_CONNECTED) snprintf(meter, sizeof meter, TR(lang, " | %d fps", " | %d q/s"), fps);
-#endif
-  if (lk->enabled) snprintf(title, sizeof title, "%s - %s%s", window_title(), g_lan && lk->state != DSLINK_CONNECTED ? TR(lang, "looking for games on the network", "procurando jogos na rede") : dslink_status(lk, st, sizeof st), meter);
+  if (lk->enabled) snprintf(title, sizeof title, "%s - %s", window_title(), g_lan && lk->state != DSLINK_CONNECTED ? TR(lang, "looking for games on the network", "procurando jogos na rede") : dslink_status(lk, st, sizeof st));
   else snprintf(title, sizeof title, "%s", window_title());
   if (strcmp(title, last_title)) { snprintf(last_title, sizeof last_title, "%s", title); SDL_SetWindowTitle(win, title); }
   if (lk->notice_new) { snprintf(notice, sizeof notice, "%s", lk->notice); lk->notice_new = false; until = SDL_GetTicks() + 3000; }
@@ -1048,7 +1030,6 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
 #ifdef POKE_LINKSTAT
     wl_run += WL_NOW() - wl_a; wl_fr += WL_NOW() - wl_a;
 #endif
-    g_win_frames += !g->link_waiting;
     if (g->link_waiting) { /* o par ainda não chegou ao tempo que a janela permite: espera um instante sem contar nem desenhar o quadro */
       static Uint32 last_draw;
       if (!wait_ms) wait_ms = SDL_GetTicks() | 1;
@@ -1187,7 +1168,7 @@ static void usage(void) {
           "--show (so com --headless --remote): abre uma janela so para ver o piloto (desenha todos os quadros no tempo real; POKE_SHOW_SPEED=N muda a velocidade; ignora teclado e mouse).\n"
           "--grupo I/N: esta e a janela I (1 a N) de um grupo de N janelas (2 a 4) lado a lado: cada uma toma o seu lugar numa grade simetrica da tela, inteira e com a proporcao do jogo (o launcher passa; --scale nao conta).\n"
           "--link / --no-link: liga ou desliga a conexao com outro jogo da mesma geracao (padrao: desligada; ainda sem item no menu); --link-sock CAMINHO: outro ponto de encontro.\n"
-          "--lan: os outros jogos estao em outros computadores da rede local (experimental); --lan-ip IP: procura direto naquele endereco.\n"
+          "--lan: os outros jogos estao em outros computadores da rede local; --lan-ip IP: procura direto naquele endereco.\n"
           "--speed N|max: roda sempre na velocidade N (0.05 a 1000) ou o mais rapido possivel, so nesta sessao (para medir o turbo).\n"
           "Esc (ou R3 no controle) abre o menu (disposicao das telas, remapear teclas/botoes, turbo, volume). F11 = tela cheia.\n"
           "A tela de baixo e a tela de toque: clique e arraste com o botao esquerdo do mouse.\n"

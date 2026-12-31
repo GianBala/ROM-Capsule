@@ -80,7 +80,7 @@ typedef struct GB {
   SerPending ser_q[SER_QN];
   int ser_qn;
   int ser_hn, ser_pn;
-  LanSer lan;         /* PROTÓTIPO: o cabo pela rede local (gb_lan.inc) */
+  LanSer lan;         /* o cabo pela rede local (gb_lan.inc) */
   uint64_t dots;      /* tempo emulado, em ciclos de 4,19 MHz (o relógio do link) */
 
   int ppu_dot, ppu_mode, win_line, frame_cycles;

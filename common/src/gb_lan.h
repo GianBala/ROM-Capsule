@@ -1,5 +1,5 @@
 #pragma once
-/* PROTÓTIPO: o cabo do Game Boy pela rede local (gb_lan.inc, incluído pelo serial.c do gb e do gbc). */
+/* O cabo do Game Boy pela rede local (gb_lan.inc, incluído pelo serial.c do gb e do gbc). */
 #include <stdbool.h>
 #include <stdint.h>
 

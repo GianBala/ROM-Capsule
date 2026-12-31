@@ -1,4 +1,4 @@
-/* PROTÓTIPO: o ponto de encontro pela rede local (incluído por link.c).
+/* O ponto de encontro pela rede local (incluído por link.c).
  *
  * Cada janela escuta em TCP numa porta livre e anuncia, por difusão UDP a cada meio segundo, a geração, um número sorteado e essa porta. Quem ouve um anúncio da mesma geração e tem o número menor
  * conecta; se em 2 s nada chegou (o firewall do outro lado barrou a conexão dele, por exemplo), o de número maior também tenta. Quem aceitou é o anfitrião (o "pai" do cabo).

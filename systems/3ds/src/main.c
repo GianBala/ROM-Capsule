@@ -45,12 +45,7 @@ static const char *g_link_sock, *g_who, *g_gts;
 static int g_group_i, g_group_n; /* --grupo I/N: o lugar desta janela no grupo que o launcher abriu; 0 = janela solta */
 static bool g_remote;       /* PN_REMOTO: a janela parada à espera de comandos conta como pausada, e quem está andando não a espera */
 static bool g_windowed;     /* sem janela e sem --link nem --aparelho, o console é o padrão: as capturas de referência não mudam */
-/* PROTÓTIPO: --lan, --lan-ip: os outros jogos estão em outros computadores da rede local (air_lan.inc); compilado com LAN_PROTO, o jogo com janela já abre procurando neles */
-#ifdef LAN_PROTO
-static bool g_lan = true;
-#else
-static bool g_lan;
-#endif
+static bool g_lan; /* --lan, --lan-ip: os outros jogos estão em outros aparelhos da rede local (air_lan.inc) */
 static const char *g_lan_ip;
 static bool link_on(void) { return g_link_cli >= 0 ? g_link_cli == 1 : g_link_want; }
 static void link_apply(N3DS *n) {
@@ -786,17 +781,10 @@ static void link_overlay(SDL_Window *win, SDL_Renderer *ren, const Menu *menu, b
   static Uint32 odd;
   int bad = air_trouble(a);
   if (bad != AIR_ODD) odd = SDL_GetTicks();
-  char meter[40] = "";
-#ifdef LAN_PROTO
-  static Uint32 t0, shown; static int fps; /* o que o título mostra durante o teste: os quadros do jogo por segundo */
-  static uint64_t f0;
-  if (SDL_GetTicks() - t0 >= 1000) { fps = (int)((n->frames - f0) * 1000 / (SDL_GetTicks() - t0)); if (count && fps < 58 && t0) { fprintf(stderr, "rede: %d quadros/s\n", fps); shown++; } t0 = SDL_GetTicks(); f0 = n->frames; }
-  if (count) snprintf(meter, sizeof meter, TR(lang, " | %d fps", " | %d q/s"), fps);
-#endif
   if (bad == AIR_ODD) snprintf(title, sizeof title, "%s - %s", window_title(), TR(lang, "there is a game from another version on the network", "há um jogo de outra versão na rede"));
   else if (bad == AIR_DOWN) snprintf(title, sizeof title, "%s - %s", window_title(), TR(lang, "connection lost, trying again", "a conexão caiu, tentando de novo"));
   else if (a && air_seat(a) < 0 && (!air_is_lan(a) || n->frames > 600)) snprintf(title, sizeof title, "%s - %s", window_title(), TR(lang, "four games are already connected", "já há quatro jogos conectados"));
-  else if (count) snprintf(title, sizeof title, TR(lang, "%s - in range of %s%s", "%s - perto de %s%s"), window_title(), names, meter);
+  else if (count) snprintf(title, sizeof title, TR(lang, "%s - in range of %s", "%s - perto de %s"), window_title(), names);
   else if (a) snprintf(title, sizeof title, "%s - %s", window_title(), air_is_lan(a) ? TR(lang, "looking for games on the network", "procurando jogos na rede") : TR(lang, "waiting for another game", "aguardando outro jogo"));
   else snprintf(title, sizeof title, "%s", window_title());
   if (strcmp(title, last_title)) { snprintf(last_title, sizeof last_title, "%s", title); SDL_SetWindowTitle(win, title); }
@@ -1073,7 +1061,7 @@ static void usage(void) {
           "--hires N[s]: so com --headless: desenha tambem em N vezes a resolucao (s: com as bordas suavizadas) e grava cada --shot tambem em ARQUIVO.hr.ppm (para comparar).\n"
           "--extra: so com --hires: com o quadro extra do menu, como na janela.\n"
           "--link / --no-link: liga ou desliga a conexao com os outros jogos da mesma geracao (mandam mais que o menu); --link-sock NOME: outro ponto de encontro;\n"
-          "--lan: os outros jogos estao em outros computadores da rede local (experimental); --lan-ip IP: procura direto naquele endereco;\n"
+          "--lan: os outros jogos estao em outros computadores da rede local; --lan-ip IP: procura direto naquele endereco;\n"
           "                    --aparelho NOME: a identidade do console no lugar da do jogo e do perfil (testes).\n"
           "--gts ARQUIVO: outro lugar para o deposito do GTS (com janela, o padrao e a pasta de dados do usuario; sem janela, so na memoria).\n"
           "--grupo I/N: esta e a janela I (1 a N) de um grupo de N janelas (2 a 4) lado a lado na tela (o launcher passa).\n"
@@ -1173,10 +1161,6 @@ int main(int argc, char **argv) {
     sav = sav_buf;
   }
   char sav_prof[1100];
-#ifdef LAN_PROTO
-  if (g_link_cli < 0 && !hl) g_link_cli = 1;
-  if (hl && g_link_cli != 1) g_lan = false;
-#endif
 
   static N3DS n;
   g_boot.rom = rom; g_boot.lang = lang; g_boot.off = rom_offset; g_boot.size = rom_size; g_boot.trace = trace;

@@ -111,7 +111,7 @@ typedef struct GB {
   SerPending ser_q[SER_QN];
   int ser_qn;
   int ser_hn, ser_pn;
-  LanSer lan;         /* PROTÓTIPO: o cabo pela rede local (gb_lan.inc) */
+  LanSer lan;         /* o cabo pela rede local (gb_lan.inc) */
   char serial_log[256]; /* bytes enviados pela porta serial (as ROMs de teste imprimem o resultado assim) */
   int serial_n;
 

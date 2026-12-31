@@ -1,4 +1,4 @@
-/* PROTÓTIPO: o cabo do Game Boy pela rede local (link.h: lan). Vale para o gb e o gbc.
+/* O cabo do Game Boy pela rede local (link.h: lan). Vale para o gb e o gbc.
  *
  * O sincronismo de passos travados do link.c troca mensagens a cada fração de milissegundo, o que nenhuma rede acompanha. Aqui só se espera pelo outro jogo quando há um byte em curso:
  *

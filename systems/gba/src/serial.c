@@ -97,7 +97,7 @@ void sio_nolink_done(GBA *g) {
   }
 }
 
-/* ---- PROTÓTIPO: o cabo pela rede local ----
+/* ---- O cabo pela rede local ----
  *
  * Os passos travados (abaixo) exigem que o tempo de cada lado chegue ao outro a cada 30 µs, o que uma rede não faz. Aqui cada lado só espera quando precisa do outro:
  *  - o pai manda SIO_START{t0, valor, duração, número} e segue; só ao completar (t0 + duração, 0,3 ms do jogo) é que precisa da resposta, e aí para até ela chegar: uma ida e volta por transferência;

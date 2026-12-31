@@ -68,7 +68,7 @@ typedef struct {
 enum { SIO_HIST = 16 };
 typedef struct { uint64_t t; uint16_t send; bool multi; } SioState;
 
-/* PROTÓTIPO: o cabo pela rede local (serial.c: lan_step). */
+/* o cabo pela rede local (serial.c: lan_step). */
 enum { LAN_SIO_Q = 256, LAN_RING = 128, LAN_DMAX = 6 };
 typedef struct {
   uint64_t next;           /* até este ciclo não há nada a fazer */
@@ -117,7 +117,7 @@ typedef struct GBA {
   uint16_t sio_parent_send, sio_child_send, sio_last_send;
   SioState sio_hist[SIO_HIST], sio_peer[SIO_HIST];
   int sio_hn, sio_pn;
-  LanSio lan;                     /* PROTÓTIPO: o cabo pela rede local (serial.c) */
+  LanSio lan;                     /* o cabo pela rede local (serial.c) */
   int extra_cycles;               /* DMA e afins que roubam tempo da CPU */
   int bios_extra;                 /* a parte de extra_cycles que é o custo de uma chamada da BIOS (o laço de quadros a separa: ver bios_busy) */
   BiosCall bios_call[BIOS_NEST];  /* as chamadas longas em curso, a de dentro por último: um tratador que interrompe uma pode fazer outra (bus.c: gba_run_frame) */

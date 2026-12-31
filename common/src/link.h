@@ -54,7 +54,7 @@ typedef struct Link {
   bool notice_new;
   int lang;              /* LANG_EN (padrão) ou LANG_PT: a língua dos avisos e do título da janela; a casca põe a do menu a cada volta do laço */
   bool no_net;           /* Windows: o Winsock não iniciou */
-  /* PROTÓTIPO de rede local (link_lan.c): os dois jogos se acham por anúncios UDP e conversam por TCP; o sincronismo é do aparelho (serial.c do GBA), não o de passos travados */
+  /* Rede local (link_lan.inc): os dois jogos se acham por anúncios UDP e conversam por TCP; o sincronismo é do aparelho (serial.c do GBA), não o de passos travados */
   bool lan;              /* conecta pela rede local em vez do socket da máquina */
   bool lan_held;         /* o motor está parado à espera do outro lado (só então vale o aviso "menu aberto") */
   int ufd, cfd;          /* anúncios; conexão TCP em andamento */

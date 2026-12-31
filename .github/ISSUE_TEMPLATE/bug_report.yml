@@ -77,7 +77,7 @@ body:
       description: |
         For a problem in a game: press Esc in that game and read the line below the menu items. It is the version of the launcher that built that game, so a game built with an older launcher keeps the older version until you build it again.
         For a problem in the launcher: click About, at the bottom right.
-      placeholder: ROM Capsule 2.3
+      placeholder: ROM Capsule 3.0
     validations:
       required: true
   - type: input

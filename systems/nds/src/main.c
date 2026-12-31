@@ -202,10 +202,32 @@ static bool g_dl_receive;   /* --receber-download: esta janela é o outro aparel
 static int g_group_i = -1, g_group_n; /* --grupo I/N: esta é a janela I (0 a N-1 aqui; 1 a N na linha de comando) de um grupo de N janelas lado a lado (o launcher passa); 0 = janela solta */
 static const char *g_slot2_rom, *g_slot2_sav; /* --slot2 e --slot2-save: o cartucho de GBA do slot 2 (Pal Park) e o save dele */
 static uint64_t g_slot2_off, g_slot2_size;    /* --slot2-offset e --slot2-size: a ROM do GBA é essa faixa do arquivo (o executável do jogo de GBA com a ROM embutida) */
-static void link_setup(NDS *g) { nds_group_init(g, g_dl_receive ? "nds5" : GAME_GEN, GAME_NAME, GAME_LINK_WINDOW, g_link_sock, g_link_cli >= 0 ? g_link_cli == 1 : g_link_want); } /* quem recebe o Poké Transfer procura o distribuidor, que é de geração 5: o ponto de encontro dele (nds5) */
+/* PROTÓTIPO: --lan, --lan-ip: os outros jogos estão em outros computadores da rede local (ds_net.h); compilado com LAN_PROTO, o jogo com janela já abre procurando neles */
+#ifdef LAN_PROTO
+static bool g_lan = true;
+#else
+static bool g_lan;
+#endif
+static const char *g_lan_ip;
+static void link_setup(NDS *g) { dsnet_use(g_lan, g_lan_ip); nds_group_init(g, g_dl_receive ? "nds5" : GAME_GEN, GAME_NAME, GAME_LINK_WINDOW, g_link_sock, g_link_cli >= 0 ? g_link_cli == 1 : g_link_want); } /* quem recebe o Poké Transfer procura o distribuidor, que é de geração 5: o ponto de encontro dele (nds5) */
 static bool restart_machine(NDS *g, const char *rom, const char *sav, ClockCfg *applied, const ClockCfg *want);
 
+void air_lan_cut(int ms); /* air.h (os nomes dos tipos de quadro de lá são os do 3DS e não cabem junto com os do chip) */
 static const char *g_remote_dir; /* --remote DIR (só com --headless): o motor obedece a comandos de DIR/cmd.txt (remote_loop) */
+/* sem janela e pela rede local: os dois aparelhos não andam travados um no outro, então cada um tem de andar na velocidade do jogo (POKE_LAN_VEL: quantas vezes ela) */
+static void lan_beat(NDS *g) {
+  static double next, vel, fase;
+  if (!g->lan.on) return;
+  if (vel <= 0) { pace_timer(); const char *e = getenv("POKE_LAN_VEL"); vel = e && atof(e) > 0 ? atof(e) : 1; }
+  double t = (double)SDL_GetPerformanceCounter() * 1000.0 / (double)SDL_GetPerformanceFrequency();
+  if (t - next > 34) next = t; /* depois de uma espera não corre atrás do que perdeu: passaria do outro e pararia de novo */
+  double um = (double)FRAME_CYCLES * 1000.0 / ARM9_HZ / vel, passo = (g->wlan.fase - fase) * 0.03; /* na mesma medida em que pace.c mexe no ritmo */
+  fase += passo;
+  next += um * (1 + passo);
+  while (t < next) { SDL_Delay(next - t > 2 && !nds_lan_idle(g) ? (Uint32)(next - t - 1) : 1); t = (double)SDL_GetPerformanceCounter() * 1000.0 / (double)SDL_GetPerformanceFrequency(); }
+  g->wlan.hora = dsnet_us() + (int64_t)((next + um - t) * 1000) - 500; /* a contar da hora marcada, não de agora: senão um quadro que passou dela atrasaria todos os outros */
+}
+
 static int g_draw_every; /* --draw-every N (só com --headless): compõe a imagem de 1 quadro a cada N, e dos quadros de --shot; os outros só mantêm o estado (para testar o turbo) */
 
 static int headless(NDS *g, int frames, Press *p, int np, Touch *t, int nt, Shot *s, int ns, const char *rom, const char *sav, int restart_at) {
@@ -246,6 +268,7 @@ static int headless(NDS *g, int frames, Press *p, int np, Touch *t, int nt, Shot
 #endif
     if (g->reset_requested) { fprintf(stderr, "o jogo pediu reinício no quadro %d (sem janela, segue com o estado atual)\n", f); g->reset_requested = false; }
     g->spu.nbuf = 0;
+    lan_beat(g);
     for (int i = 0; i < ns; i++) if (f == s[i].frame) { write_ppm(g, s[i].path); if (hl_hires) write_hires(g, s[i].path); }
     do_dumps(g, f);
   }
@@ -350,13 +373,16 @@ static int remote_loop(NDS *g, const char *dir) {
   if (g->link.enabled && !nds_link_wait_peers(g, g_link_peers, 20000)) fprintf(stderr, "%s", TR(g->link.lang, "link: no other game in 20 s, going on alone\n", "link: nenhum outro jogo em 20 s, segue sozinho\n"));
   remote_reply(outp, "0 pronto");
   for (;;) {
+    bool idle = false;
     if (!remote_poll(cmdp, &off, line, sizeof line)) {
       /* Ocioso entre dois comandos (quem dirige pode levar segundos): avisa o par que está parado (como o menu aberto), para ele não contar o tempo limite e derrubar a conexão, e
        * continua atendendo o socket (aceita, lê, nota o fechamento do outro lado). */
-      if (g->link.enabled) { nds_link_set_paused(g, true); nds_link_poll(g); }
+      /* Pela rede local, não: lá cada aparelho anda no próprio relógio, e ninguém fica parado esperando quem dirige. */
+      idle = g->lan.on;
+      if (!idle && g->link.enabled) { nds_link_set_paused(g, true); nds_link_poll(g); }
       if (show) rv_events();
-      SDL_Delay(2);
-      continue;
+      if (!idle) { SDL_Delay(2); continue; }
+      strcpy(line, "0 run 1");
     }
     char cmd[32] = "", a1[300] = "";
     unsigned id = 0;
@@ -376,19 +402,27 @@ static int remote_loop(NDS *g, const char *dir) {
           if (k > den) k = den;
           nds_set_touch(g, true, dg_x0 + (int)(((long)dg_x1 - dg_x0) * (long)k / (long)den), dg_y0 + (int)(((long)dg_y1 - dg_y0) * (long)k / (long)den));
         } else if (frame < touch_until) nds_set_touch(g, true, tx, ty); else nds_set_touch(g, false, 0, 0);
-        if (show) nds_set_draw(g, true, true); else nds_set_draw(g, i + 1 == n, i + 2 == n); /* só o último quadro (e o 3D do anterior) é composto: o resto só mantém o estado; com --show, todos */
+        if (show) nds_set_draw(g, true, true); else nds_set_draw(g, !idle && i + 1 == n, i + 2 == n); /* só o último quadro (e o 3D do anterior) é composto: o resto só mantém o estado; com --show, todos */
         nds_run_frame(g);
         if (g->link.enabled) {
           nds_link_poll(g);
-          for (int tries = 0; g->link_waiting && tries < 200000; tries++) { nds_link_wait(g); nds_run_frame(g); }
+          for (int tries = 0; g->link_waiting && tries < (idle && !g->wlan.dormindo ? 5 : 200000); tries++) { nds_link_wait(g); nds_run_frame(g); }
           if (g->link.notice_new) { fprintf(stderr, "link: %s\n", g->link.notice); g->link.notice_new = false; }
+          if (idle && g->link_waiting) break;
         }
         if (g->reset_requested) { fprintf(stderr, "o jogo pediu reinício no quadro %lu (segue com o estado atual)\n", frame); g->reset_requested = false; }
         g->spu.nbuf = 0;
         if (show) rv_frame(&rv, g);
+        lan_beat(g);
+#ifdef POKE_TRACE
+        { static const char *cut; static bool seen; /* POKE_LAN_CORTA=QUADRO:MS,...: sem a rede por MS a partir daquele quadro */
+          if (!seen) { seen = true; cut = getenv("POKE_LAN_CORTA"); }
+          unsigned long at; int ms, used;
+          if (cut && sscanf(cut, "%lu:%d%n", &at, &ms, &used) == 2 && frame >= at) { fprintf(stderr, "corte de %d ms no quadro %lu\n", ms, frame); air_lan_cut(ms); cut += used; cut += *cut == ','; } }
+#endif
         frame++;
       }
-      remote_reply(outp, "%u ok f=%lu", id, frame);
+      if (!idle) remote_reply(outp, "%u ok f=%lu", id, frame);
     } else if (!strcmp(cmd, "key")) {
       uint16_t m = button_by_name(a1);
       if (sscanf(line, "%u %31s %299s %d", &id, cmd, a1, &h) < 4) h = 4;
@@ -414,12 +448,16 @@ static int remote_loop(NDS *g, const char *dir) {
       write_ppm(g, a1);
       if (hl_hires) write_hires(g, a1);
       remote_reply(outp, "%u ok f=%lu", id, frame);
+    } else if (!strcmp(cmd, "corta")) { /* ensaio: sem a rede por MS */
+      unsigned ms = 0;
+      if (sscanf(line, "%*u %*s %u", &ms) == 1) air_lan_cut((int)ms);
+      remote_reply(outp, "%u ok f=%lu", id, frame);
     } else if (!strcmp(cmd, "save")) {
       nds_save(g);
       remote_reply(outp, "%u ok f=%lu", id, frame);
     } else if (!strcmp(cmd, "info")) {
-      remote_reply(outp, "%u ok f=%lu now=%lld arm9=%08X arm7=%08X link=%d pow=%04X peers=%d rxmax=%u rxlost=%u", id, frame, (long long)g->now, g->c9.pc, g->c7.pc, (int)g->link.state, (unsigned)g->powcnt1,
-                   g->grp_on ? dsgroup_nup(&g->grp) : (dslink_connected(&g->link) ? 1 : 0), g->wifi.mac.rxq_max, g->wifi.mac.rxq_lost); /* peers: quantas janelas estão no grupo; rxmax e rxlost: a fila de recepção do chip (o máximo e o que se perdeu) */
+      remote_reply(outp, "%u ok f=%lu now=%lld arm9=%08X arm7=%08X link=%d pow=%04X peers=%d rxmax=%u rxlost=%u volta=%.2f max=%u n=%u vazias=%u ciclos=%u", id, frame, (long long)g->now, g->c9.pc, g->c7.pc, (int)g->link.state, (unsigned)g->powcnt1,
+                   g->lan.on ? dsnet_count(&g->lan) : g->grp_on ? dsgroup_nup(&g->grp) : (dslink_connected(&g->link) ? 1 : 0), g->wifi.mac.rxq_max, g->wifi.mac.rxq_lost, g->wlan.volta_n ? (double)g->wlan.volta_soma / g->wlan.volta_n : 0, g->wlan.volta_max, g->wlan.volta_n, g->wlan.vazias, g->wlan.ciclos); /* volta: em quantos ciclos a resposta de um convidado chega ao pai (LAN); peers: quantas janelas estão no grupo; rxmax e rxlost: a fila de recepção do chip (o máximo e o que se perdeu) */
     } else if (!strcmp(cmd, "dump")) { /* dump CPU ENDERECO TAMANHO ARQUIVO (CPU 9 ou 7; endereço e tamanho em decimal ou 0x...) */
       int cpu = 9;
       char addr_s[40] = "", size_s[40] = "", path[300] = "";
@@ -470,6 +508,7 @@ static int remote_loop(NDS *g, const char *dir) {
   }
   if (g_wifilog) wifi_log_dump(g);
   fprintf(stderr, "remote: %lu quadros, arm9 pc=%08X arm7 pc=%08X\n", frame, g->c9.pc, g->c7.pc);
+  nds_link_close(g);
   return 0;
 }
 
@@ -736,11 +775,24 @@ static void apply_size(SDL_Window *win, const Settings *cfg) {
 }
 
 /* Título da janela com o estado da conexão e um aviso de 3 s no canto (conectou, desconectou, esperando o outro jogo). */
+static unsigned long g_win_frames; /* quadros do jogo desde que a janela abriu */
 static void link_overlay(SDL_Window *win, SDL_Renderer *ren, const Menu *menu, bool menu_ok, DsLink *lk, int w, int h, int lang) {
   static char last_title[160], notice[96];
   static Uint32 until;
   char st[80], title[160];
-  if (lk->enabled) snprintf(title, sizeof title, "%s - %s", window_title(), dslink_status(lk, st, sizeof st));
+  char meter[40] = "";
+#ifdef LAN_PROTO
+  static Uint32 t0, slow;                                          /* o que o título mostra durante o teste: os quadros do jogo por segundo */
+  static unsigned long f0;
+  static int fps;
+  if (SDL_GetTicks() - t0 >= 1000) {
+    fps = (int)((g_win_frames - f0) * 1000.0 / (SDL_GetTicks() - t0) + 0.5);
+    if (lk->state == DSLINK_CONNECTED && fps < 58 && t0) { fprintf(stderr, "rede: %d quadros/s (%u)\n", fps, ++slow); }
+    t0 = SDL_GetTicks(); f0 = g_win_frames;
+  }
+  if (lk->state == DSLINK_CONNECTED) snprintf(meter, sizeof meter, TR(lang, " | %d fps", " | %d q/s"), fps);
+#endif
+  if (lk->enabled) snprintf(title, sizeof title, "%s - %s%s", window_title(), g_lan && lk->state != DSLINK_CONNECTED ? TR(lang, "looking for games on the network", "procurando jogos na rede") : dslink_status(lk, st, sizeof st), meter);
   else snprintf(title, sizeof title, "%s", window_title());
   if (strcmp(title, last_title)) { snprintf(last_title, sizeof last_title, "%s", title); SDL_SetWindowTitle(win, title); }
   if (lk->notice_new) { snprintf(notice, sizeof notice, "%s", lk->notice); lk->notice_new = false; until = SDL_GetTicks() + 3000; }
@@ -972,6 +1024,7 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
     }
     nds_set_touch(g, tdown, tdx, tdy);
     turbo_on = turbo_update(cfg.turbo_toggle, kb_turbo || pad_turbo, &turbo_was_down, turbo_on);
+    static Uint32 wait_ms; /* desde quando este quadro espera pelos outros */
     double spd = dslink_connected(&g->link) ? 1.0 : speed_factor(&cfg, turbo_on); /* conectado, o turbo fica de fora: o outro jogo não acompanharia */
 
     bool draw_after;
@@ -984,11 +1037,21 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
     Uint64 frame_t = SDL_GetPerformanceCounter();
     pool_waited = 0;
     nds_run_frame(g);
+    while (g->link_waiting && g->wlan.dormindo) { /* pela rede, o convidado espera aqui a hora do quadro, e não depois dele (wifi_lan.h): não é trabalho do motor */
+      Uint64 t0 = SDL_GetPerformanceCounter();
+      pump_wait(1);
+      nds_lan_idle(g);
+      t0 = SDL_GetPerformanceCounter() - t0;
+      pace.held += t0; frame_t += t0;
+      nds_run_frame(g);
+    }
 #ifdef POKE_LINKSTAT
     wl_run += WL_NOW() - wl_a; wl_fr += WL_NOW() - wl_a;
 #endif
+    g_win_frames += !g->link_waiting;
     if (g->link_waiting) { /* o par ainda não chegou ao tempo que a janela permite: espera um instante sem contar nem desenhar o quadro */
       static Uint32 last_draw;
+      if (!wait_ms) wait_ms = SDL_GetTicks() | 1;
 #ifdef POKE_LINKSTAT
       Uint64 wl_w = WL_NOW();
 #endif
@@ -999,6 +1062,8 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
       if (SDL_GetTicks() - last_draw > 100) { last_draw = SDL_GetTicks(); draw_screens(&view, tex, g, &cfg, &rect); link_overlay(win, ren, &menu, menu_ok, &g->link, ww, wh, cfg.lang); SDL_RenderPresent(ren); }
       continue;
     }
+    if (wait_ms && g->lan.on && SDL_GetTicks() - wait_ms > 34) pace_reset(&pace); /* uma parada da rede não se recupera correndo: o ritmo recomeça daqui */
+    wait_ms = 0;
     if (g->reset_requested) { /* L+R+Start+Select nos jogos: o jogo chama o SoftReset do BIOS, que reinicia o aparelho com o mesmo cartão e save */
       if (!restart_machine(g, rom, sav, &applied, &cfg.clock)) { running = false; continue; }
       kb = 0; kb_turbo = false; pen_release(&pen); blocked = 0;
@@ -1041,8 +1106,11 @@ static int window_loop(NDS *g, const char *rom, const char *sav, int scale, int 
     }
 #endif
 
+    pace.phase = g->wlan.fase;
+    for (Uint64 t0 = SDL_GetPerformanceCounter(); spd == 1.0 && pace_left(&pace, spd) > 2 && nds_lan_idle(g); ) { pump_wait(1); pace.held += SDL_GetPerformanceCounter() - t0; t0 = SDL_GetPerformanceCounter(); }
     pace_audio(&pace, &cfg, spd, g->spu.buf, g->spu.nbuf); /* entrega o som no modo do turbo e espera o tempo do quadro */
     g->spu.nbuf = 0;
+    g->wlan.hora = g->lan.on ? dsnet_us() + (int64_t)(pace_left(&pace, spd) * 1000) - 500 : 0;
 #ifdef POKE_LINKSTAT
     wl_pace += WL_NOW() - wl_p; wl_t_pace_end = WL_NOW();
     if (wl_frames < WL_TRACE_MAX) {
@@ -1119,6 +1187,7 @@ static void usage(void) {
           "--show (so com --headless --remote): abre uma janela so para ver o piloto (desenha todos os quadros no tempo real; POKE_SHOW_SPEED=N muda a velocidade; ignora teclado e mouse).\n"
           "--grupo I/N: esta e a janela I (1 a N) de um grupo de N janelas (2 a 4) lado a lado: cada uma toma o seu lugar numa grade simetrica da tela, inteira e com a proporcao do jogo (o launcher passa; --scale nao conta).\n"
           "--link / --no-link: liga ou desliga a conexao com outro jogo da mesma geracao (padrao: desligada; ainda sem item no menu); --link-sock CAMINHO: outro ponto de encontro.\n"
+          "--lan: os outros jogos estao em outros computadores da rede local (experimental); --lan-ip IP: procura direto naquele endereco.\n"
           "--speed N|max: roda sempre na velocidade N (0.05 a 1000) ou o mais rapido possivel, so nesta sessao (para medir o turbo).\n"
           "Esc (ou R3 no controle) abre o menu (disposicao das telas, remapear teclas/botoes, turbo, volume). F11 = tela cheia.\n"
           "A tela de baixo e a tela de toque: clique e arraste com o botao esquerdo do mouse.\n"
@@ -1166,6 +1235,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(a, "--show")) g_remote_show = true;
     else if (!strcmp(a, "--link")) g_link_cli = 1;
     else if (!strcmp(a, "--no-link")) g_link_cli = 0;
+    else if (!strcmp(a, "--lan")) { g_lan = true; g_link_cli = 1; }
+    else if (!strcmp(a, "--lan-ip") && i + 1 < argc) { g_lan = true; g_link_cli = 1; g_lan_ip = argv[++i]; }
     else if (!strcmp(a, "--grupo") && i + 1 < argc) { if (!parse_group_arg(argv[++i], &g_group_i, &g_group_n)) return 2; }
     else if (!strcmp(a, "--link-sock") && i + 1 < argc) snprintf(g_link_sock, sizeof g_link_sock, "%s", argv[++i]);
     else if (!strcmp(a, "--link-peers") && i + 1 < argc) { g_link_peers = atoi(argv[++i]); if (g_link_peers < 1) g_link_peers = 1; if (g_link_peers > 3) g_link_peers = 3; }

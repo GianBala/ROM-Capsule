@@ -32,6 +32,7 @@ typedef struct {
   int prev_mode;
   double fill;            /* a fila de som pretendida, em quadros de jogo */
   double cushion;         /* o que se soma a ela a 1x: cresce a cada falta de som e diminui com o tempo sem faltar */
+  double phase;           /* quanto a hora dos quadros anda deslocada, em quadros (positivo = mais tarde): dois jogos em rede acertam o ritmo assim (DS); sai da reserva de som, sem mudar a velocidade */
   bool beat;              /* o próximo quadro tem hora marcada (next) */
   double level;           /* fora de 1x: quanto a fila de som está acima da pretendida, em quadros, suavizado (o esticamento entrega o som em blocos) */
   int16_t hist[2 * STRETCH_H]; /* o último som entregue a 1x, para o turbo continuar a onda (hist_n: quantos quadros valem) */
@@ -55,8 +56,8 @@ typedef struct {
 } Pace;
 
 void pace_init(Pace *p, SDL_AudioDeviceID dev, double frame_s, int rate, double present_hz);
-void pace_thread(void); /* a thread que chama passa à frente dos outros programas (a do jogo e as que desenham para ele): com o computador ocupado, um quadro que espera a vez é som que falta */
 void pace_timer(void);  /* esperas de 1 ms de verdade no Windows, mesmo com a janela coberta ou sem janela (pace_thread já chama) */
+void pace_thread(void); /* a thread que chama passa à frente dos outros programas (a do jogo e as que desenham para ele): com o computador ocupado, um quadro que espera a vez é som que falta */
 /* Recomeça o ritmo (depois do menu ou de um reinício do jogo): zera os reamostradores e o relógio, e limpa a fila de som. */
 void pace_reset(Pace *p);
 /* O tamanho da área de desenho, a cada volta do laço: enquanto ele muda (a borda sendo puxada), pace_present_due protege o som. */

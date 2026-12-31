@@ -59,6 +59,7 @@ typedef struct {
   uint8_t *img9, *img7;
   uint8_t *got;                        /* um byte por pacote: já chegou */
   unsigned psize, n_hdr, n9, n7, n_packets, n_got, next_wanted;
+  bool adianta; unsigned pedir;        /* pela rede local (wifi_ar.c): pedir a cada comando um pacote ainda não pedido, sem esperar o anterior; o próximo da volta */
   unsigned name_snip;                  /* o próximo trecho do nome a responder (0 a 4) */
   uint8_t last_cmd;
   bool final_seen;

@@ -210,7 +210,7 @@ static void on_mgmt(DlPlay *d, const WifiAirFrame *f) {
     if (st == 0 && aid >= 1 && aid <= 15) { d->aid = (uint16_t)aid; d->state = DL_RUN; d->name_snip = 0; }
     else if (st != 0) d->state = DL_FAIL;
   } else if ((fc == 0x00C0 || fc == 0x00A0) && d->state == DL_RUN && !d->final_seen) {
-    dlog(d, "o distribuidor desautenticou (razão %u) antes do fim", f->len >= 28 + 4 ? get16(b + 24) : 0);
+    dlog(d, "o distribuidor desautenticou (razão %u) antes do fim (%u de %u pacotes, %u comandos, %u respostas)", f->len >= 28 + 4 ? get16(b + 24) : 0, d->n_got, d->n_packets, (unsigned)d->cmds, (unsigned)d->replies);
     d->state = DL_FAIL;
   }
 }
@@ -251,7 +251,19 @@ static void take_packet(DlPlay *d, unsigned pkt, const uint8_t *data, unsigned a
   if (n > avail) n = avail;
   memcpy(dst + off, data, n);
   d->got[pkt] = 1; d->n_got++;
+  if (d->n_got % 500 == 0) dlog(d, "%u de %u pacotes (%u repetidos, %u comandos)", d->n_got, d->n_packets, d->dup_packets, (unsigned)d->cmds);
   while (d->next_wanted < d->n_packets && d->got[d->next_wanted]) d->next_wanted++;
+}
+
+/* o pacote a pedir nesta resposta. O distribuidor manda o que o último pedido diz: no rádio o pedido chega no ciclo seguinte, então basta o primeiro que falta. Pela rede local ele leva vários ciclos,
+ * e pedir só depois de receber custaria uma ida e volta por pacote (60 s em vez de 10): cada resposta pede um diferente, e no fim da volta recomeça pelos que ficaram faltando */
+static unsigned a_pedir(DlPlay *d) {
+  if (!d->adianta) return d->next_wanted;
+  unsigned p = d->pedir > d->next_wanted ? d->pedir : d->next_wanted;
+  while (p < d->n_packets && d->got[p]) p++;
+  if (p >= d->n_packets) p = d->next_wanted;
+  d->pedir = p + 1;
+  return p;
 }
 
 /* o CMD do pai: pelo comando, a resposta dessa vez */
@@ -285,7 +297,7 @@ static void on_cmd(DlPlay *d, const WifiAirFrame *f, int64_t tf) {
     if (35 + datalen + 4 > f->len) datalen = f->len > 39 ? f->len - 39 : 0;
     take_packet(d, pkt, b + 35, datalen);
     if (d->have_rsa && d->n_got == d->n_packets) send_reply(d, at, 10, NULL);
-    else { pl[0] = (uint8_t)d->next_wanted; pl[1] = (uint8_t)(d->next_wanted >> 8); pl[2] = (uint8_t)d->n_got; pl[3] = (uint8_t)(d->n_got >> 8); send_reply(d, at, 9, pl); }
+    else { unsigned q = d->have_rsa ? a_pedir(d) : d->next_wanted; pl[0] = (uint8_t)q; pl[1] = (uint8_t)(q >> 8); pl[2] = (uint8_t)d->n_got; pl[3] = (uint8_t)(d->n_got >> 8); send_reply(d, at, 9, pl); }
     break;
   }
   case 5:                                                             /* Final */

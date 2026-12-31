@@ -186,6 +186,34 @@ roda fatias inteiras, então duas execuções iguais dão o mesmo resultado. **O
 `--link-sock CAMINHO` escolhe outro ponto de encontro. Jogos de geração 4 (Diamond, Pearl, Platinum, HeartGold, SoulSilver) conectam em `nds4` e os de geração 5 em `nds5`. Para repetir uma execução, use `POKE_CLOCK_EMU=1`
 (o relógio do aparelho anda com o tempo emulado, não com o do PC). `POKE_WIFI_LOG=1` imprime o inventário do Wi-Fi e o tráfego do ar (linhas `air`).
 
+**Entre computadores, pela rede local (30/12/2026, protótipo, com `--lan`):** cada pessoa só com o próprio jogo, até 4 aparelhos da mesma geração. O transporte é o do 3DS (`common/src/air.c` e `air_lan.inc`);
+`ds_net.c` traz as mensagens, o relógio do outro convertido para o daqui e a espera; `wifi_lan.c` adapta o ciclo multijogador do chip. O que muda em relação às janelas:
+
+- **Cada aparelho anda no próprio relógio.** Entre janelas, elas se esperam a cada 2.048 ciclos; pela rede isso pararia o jogo mil vezes por quadro. A resposta que um convidado dá ao ciclo do líder já está
+  pronta antes de o ciclo chegar (o programa a escreve na linha 240), então ela sai na hora em que é escrita, e o líder a ouve no ciclo seguinte. O CMD e o ACK do líder vão numa mensagem só.
+- **Nada se perde, só atrasa.** Uma resposta que não chegou a tempo vira, para o líder, a vazia que a biblioteca do convidado escreve quando não tem o que dizer (30 bytes); a que vale chega no ciclo seguinte. A do
+  chip (28 bytes) diz outra coisa, que o programa do convidado não leu o ciclo, e o líder repetia o pedaço (74 de 74 vezes; com a da biblioteca, 0 de 24). As respostas sem dados podem ser puladas quando há
+  outra depois, no máximo uma a cada 16 ciclos; as com dados, nunca (o jogo já as deu por entregues). Um quadro que acha o chip ocupado, ou o anel de recepção cheio, espera a vez.
+- **Quando a rede cai no meio de uma conversa** os aparelhos param (uns 200 ms depois) e continuam de onde estavam. Se um espera o outro em círculo, por erro na conta do relógio, os dois recomeçam a conta juntos.
+- **O que chega em rajada é ouvido no compasso em que saiu** (`wifi_lan_quando`). Quando um computador engasga, vários ciclos chegam juntos. Ouvidos de uma vez, adiantam a conversa em relação ao que o jogo
+  combinou, e ele não está pronto: no cartão de treinador da geração 4 o convidado limpa o lugar do cartão uns 2,8 quadros antes de o primeiro pedaço chegar; adiantado, o pedaço era apagado, a conferência do
+  próprio jogo falhava e aparecia "communication error" (1 em cada 13 cartões com o processador apertado). Agora o atraso só se desfaz com um crédito de 1 quadro, que volta 1/32 por ciclo. Depois disso, 41
+  cartões seguidos nas mesmas condições, nenhum erro, e folga mínima de 1,0 quadro. No Download Play, que não combina quadros, o atraso se desfaz logo.
+- **Quem espera não pode deixar de ler a rede.** O chip guarda até 128 quadros (`WIFI_RXQ`), e com menos de 16 lugares livres nada mais é tirado da rede. Um aparelho parado não esvazia essa fila: com ela
+  cheia, a notícia que acabaria com a espera ficava presa atrás dos quadros, e ele travava para sempre (31/12/2026, geração 5 com 4 aparelhos; o limite ainda era o da fila antiga, 10 quadros). Por isso ele
+  não espera enquanto a fila estiver cheia (`dsnet_hold`, `cheia`).
+- **O que não se pode fazer:** dar um convidado por mudo e repetir o ciclo só para ele, como o rádio faria. Com três aparelhos, a repetição esgotava o limite do jogo e o dado se perdia.
+- **Janela de tempo do próprio jogo (Spin Trade com 3 ou mais, geração 4):** quando a tela do terceiro termina de clarear, o jogo dele olha uma vez se já tem as fichas dos três; se não tem, nunca avisa o líder, e o
+  A do líder não faz nada. Por isso a volta de uma resposta tem de caber em poucos quadros; `volta` no resumo (`rede: ...`) e no comando `info` do modo remoto diz em quantos ciclos ela chega (1 = como no rádio).
+- **Os dois acertam o passo.** Cada computador faz o quadro inteiro em poucos ms e dorme até o seguinte. Se acordam numa ordem ruim, a resposta espera quase um quadro na fila e o jogo troca dados em metade dos
+  quadros: na lousa da geração 4 o traço saía picotado, até sem atraso nenhum. O líder diz em cada ciclo quanto a resposta de cada convidado esperou, e o convidado desloca o próprio ritmo até as duas folgas
+  ficarem iguais (`wifi_lan_escrevi`). Ele também dorme na linha 150, e não na 192, porque o jogo lê o que chegou logo no VBlank. Entre janelas o traço tem 1.346 pontos; pela rede tinha 500 a 800 e passou a
+  cerca de 1.340 com 1 a 4 ms de atraso.
+- **Download Play (Poké Transfer):** cada resposta pede um pacote diferente, sem esperar o anterior (`a_pedir`, em `dlplay.c`); pedir um por vez custava uma ida e volta da rede por pacote.
+- **Windows 11 e o relógio:** ele ignora o pedido de esperas de 1 ms de um programa sem janela à vista, e cada espera durava 15,6 ms. `pace_timer` (`common/src/pace.c`) corrige; vale para todos os consoles.
+- **Testar:** `--lan` nos dois; no mesmo computador, `POKE_AIR_PORTS`, `POKE_LAN_MACHINE`, `POKE_LAN_LAT_US` e `POKE_LAN_JIT_US` (os pilotos fazem isso com `LAN=1`). Prove sempre a 1x: a 2x cada milissegundo da
+  rede vale dois para o jogo, e várias janelas ao mesmo tempo deixam o computador mais lento que a rede.
+
 **Na Union Room:** a atendente da Union Room fica no balcão do segundo andar do Centro Pokémon; dentro da sala os jogadores aparecem pelos beacons, uma conversa abre o menu (cumprimentar, desenhar, batalhar,
 trocar, recordes, girar) e a troca segue o fluxo normal do jogo. A Union Room só aceita batalha com dois Pokémon de nível 30 ou menos; a batalha com qualquer nível é no Coliseu (outro atendente do balcão).
 O mesmo treinador nos dois lados (o caso dos perfis 1 e 2 do mesmo jogo) funciona: troca e batalha passam com saves iguais ou diferentes. As falhas que apareceram no Black contra si mesmo em 25/11/2026 eram do piloto de teste, não do link (ver o estado abaixo).
@@ -320,7 +348,7 @@ Todas as linhas foram jogadas com os jogos de verdade, sem janela, com saves de 
 
 | Arquivo (`systems/3ds/src`) | Papel |
 | --- | --- |
-| `air.c` | o meio entre as janelas: quadro de avisos, caixas de mensagens, a hora comum e a área que o servidor divide entre elas |
+| `common/src/air.c` | (também do DS pela rede local) o meio entre as janelas: quadro de avisos, caixas de mensagens, a hora comum e a área que o servidor divide entre elas |
 | `uds.c` | `nwm::UDS`, a rede local: anúncio, busca, entrada, nós e pacotes |
 | `ir.c`, `cecd.c`, `cam.c` e `picture.c`, `applet.c` | infravermelho, StreetPass, câmera (com leitura própria de PNG, JPEG e BMP) e o aviso de erro do console |
 | `frd.c` | a identidade de cada console e a lista de amigos |

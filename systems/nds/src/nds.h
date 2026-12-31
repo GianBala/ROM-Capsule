@@ -8,6 +8,8 @@
 #include "wifi_mac.h"
 #include "dslink.h"
 #include "dsgroup.h"
+#include "ds_net.h"
+#include "wifi_lan.h"
 #include "slot2.h"
 #include "dlplay.h"
 
@@ -353,6 +355,8 @@ typedef struct NDS {
   DsGroup grp;
   DlPlay dl;           /* o cliente do Download Play (--receber-download): enquanto dl_on, a máquina não roda jogo e os quadros do ar vão para ele (dlplay.h) */
   bool dl_on;
+  DsNet lan;           /* a conexão pela rede local (ds_net.h): com lan.on, no lugar de grp */
+  WifiLan wlan;        /* o sem fio local por uma rede de verdade (wifi_lan.h); desligado entre janelas */
   bool link_waiting;   /* o par ainda não chegou ao tempo que a janela permite: nds_run_frame voltou no meio do quadro */
   bool link_mac_sent;  /* o MAC já foi para o par nesta conexão */
   uint64_t link_poll_tick; /* sem par, tenta conectar no máximo uma vez a cada 2^20 ciclos */
@@ -503,6 +507,18 @@ uint16_t wifi_cmd_count_at(const NDS *n, int64_t t);      /* wifi.c: W_CMD_COUNT
 uint64_t wifi_us_get(const NDS *n, int64_t t);            /* wifi.c: o contador de µs (W_US_COUNT) no ciclo t */
 void wifi_us_set(NDS *n, uint64_t us, int64_t at);        /* wifi.c: acerta o contador de µs */
 uint8_t wifi_channel(const NDS *n);                       /* wifi.c: o canal deduzido do que a WM programou no rádio (1 a 14; 0 = desconhecido, nada vai ao ar nem se ouve) */
+/* wifi_lan.c */
+void wifi_lan_set(NDS *n, bool on);
+void wifi_lan_reply_rx(NDS *n, unsigned aid, const uint8_t *d, unsigned len, uint8_t rate, bool estado, uint16_t ciclo);
+bool wifi_lan_falta(NDS *n, unsigned mask, int64_t t);
+void wifi_lan_respostas(NDS *n, unsigned mask, unsigned T, int64_t t0, int64_t tc);
+void wifi_lan_gestao(NDS *n, const uint8_t *d, unsigned len, bool saindo);
+void wifi_lan_ouvi(NDS *n, unsigned folga);
+void wifi_lan_escrevi(NDS *n);
+bool wifi_lan_dorme(NDS *n);
+int64_t wifi_lan_quando(NDS *n, int seat, int64_t t, int64_t dur, bool ciclo);
+void nds_lan_reply1(NDS *n, unsigned aid, const uint8_t *d, unsigned len, uint8_t rate, int64_t t); /* wifi_ar.c: manda ao grupo a resposta que o programa acabou de deixar pronta */
+void wifi_mac_reply1(NDS *n, int64_t t);                  /* wifi_mac.c: o programa escreveu W_TXBUF_REPLY1 */
 void wifi_air_rx(NDS *n, const WifiAirFrame *f);          /* o ar entrega ao chip um quadro de outro aparelho (o chip decide em t0 + preâmbulo se o ouve) */
 void wifi_raise(NDS *n, uint16_t bits); /* liga bits de W_IF e levanta a linha IRQ_WIFI do ARM7 na borda de (W_IF & W_IE): passo 2 da ficha do chip */
 /* F0.5 (docs/plano-conexao-ds-2026-11-17.md): inventário do uso do Wi-Fi pelos jogos; só com POKE_WIFI_LOG=1 (g_wifilog vale depois de wifi_reset). */

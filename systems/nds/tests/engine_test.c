@@ -4707,6 +4707,18 @@ static void dlplay_tests(void) {
   sk.n = 0; dlt_cmd(&f, t, 262, 0x0002, 1, NULL, 0, 3); dlplay_rx(&d, &f);
   CHECK(sk.n == 0, "dlplay: depois de pronto o cliente não responde mais");
   dlplay_free(&d);
+  /* pela rede local (adianta) o pedido leva vários ciclos: cada resposta pede um pacote diferente, em volta, sem pedir o que já tem */
+  memset(&sk, 0, sizeof sk);
+  dlplay_init(&d, DLT_ME, name, 6, 3, dlt_sink, &sk);
+  d.state = DL_RUN; d.aid = 1; d.host.cmd_size = DLT_PSIZE + 6; memcpy(d.host.bssid, DLT_HOST, 6); d.host.channel = 7; d.have_host = true; d.adianta = true;
+  dlt_cmd(&f, t, 262, 0x0002, 3, rsa, sizeof rsa, 0x74); dlplay_rx(&d, &f);
+  { static const uint8_t pede[7] = {1, 2, 3, 4, 5, 1, 3}; int certos = 0;
+    for (int k = 0; k < 6; k++) { PKT(0, hdr, 0, 250); certos += dlt_reply_type(&sk.f[0]) == 9 && sk.f[0].data[27] == pede[k]; }
+    PKT(2, a9, 0, 250); certos += dlt_reply_type(&sk.f[0]) == 9 && sk.f[0].data[27] == pede[6];
+    CHECK(certos == 7, "dlplay: pela rede local pede 1 a 5 sem esperar, recomeça no primeiro que falta e pula o que já tem"); }
+  PKT(1, hdr, 250, 50); PKT(3, a9, 250, 250); PKT(4, a9, 500, 100); PKT(5, a7, 0, 250);
+  CHECK(d.n_got == 6 && dlt_reply_type(&sk.f[0]) == 10 && !memcmp(dlplay_arm9(&d), a9, 600), "dlplay: ...e o programa chega inteiro");
+  dlplay_free(&d);
   /* um Final antes de tudo chegar não termina */
   memset(&sk, 0, sizeof sk);
   dlplay_init(&d, DLT_ME, name, 6, 3, dlt_sink, &sk);
@@ -4952,11 +4964,35 @@ static void fila_tests(void) {
   for (int i = 0; i < 3; i++) { rx_frame(&f, 2000000, 0x0108, M_BSS, M_MY, M_REP, 40, 0); f.data[30] = (uint8_t)(0x40 + i); f.from = 0; wifi_air_rx(&G, &f); }
   CHECK(G.wifi.mac.rxq[0].f.data[30] == 0x40 && G.wifi.mac.rxq[1].f.data[30] == 0x41 && G.wifi.mac.rxq[2].f.data[30] == 0x42, "no par de sempre (emissor 0 em todos) o desempate continua sendo a ordem de chegada");
   G.wifi.mac.rxq_n = 0; G.wifi.mac.rxq_max = G.wifi.mac.rxq_lost = 0;
-  for (int i = 0; i < 16; i++) { rx_frame(&f, 3000000 + 10 * i, 0x0108, M_BSS, M_MY, M_REP, 40, 0); f.from = (uint32_t)i; wifi_air_rx(&G, &f); }
-  CHECK(G.wifi.mac.rxq_n == 16 && G.wifi.mac.rxq_max == 16 && G.wifi.mac.rxq_lost == 0, "a fila guarda 16 quadros e anota o máximo que já teve");
+  for (int i = 0; i < WIFI_RXQ; i++) { rx_frame(&f, 3000000 + 10 * i, 0x0108, M_BSS, M_MY, M_REP, 40, 0); f.from = (uint32_t)i; wifi_air_rx(&G, &f); }
+  CHECK(G.wifi.mac.rxq_n == WIFI_RXQ && G.wifi.mac.rxq_max == WIFI_RXQ && G.wifi.mac.rxq_lost == 0, "a fila guarda WIFI_RXQ quadros e anota o máximo que já teve");
   rx_frame(&f, 3000500, 0x0108, M_BSS, M_MY, M_REP, 40, 0); wifi_air_rx(&G, &f);
-  CHECK(G.wifi.mac.rxq_n == 16 && G.wifi.mac.rxq_lost == 1, "o 17º quadro não cabe: some, mas agora é contado (rxq_lost)");
+  CHECK(G.wifi.mac.rxq_n == WIFI_RXQ && G.wifi.mac.rxq_lost == 1, "o seguinte não cabe: some, mas agora é contado (rxq_lost)");
   G.wifi.mac.rxq_n = 0;
+  /* pela rede quem manda não sente o meio daqui: o quadro que não cabe entre o que o programa ainda não leu, ou que acha o chip ocupado, espera a vez (wifi_mac.c, lan_adia) */
+  for (int lan = 0; lan < 2; lan++) {
+    rx_up(M_MY, M_BSS, 0x0000, 0x0008);
+    wifi_lan_set(&G, lan);
+    W7H(0x04808050, 0x4C00); W7H(0x04808052, 0x4E00); W7H(0x04808056, 0x600); W7H(0x04808030, 0x8001); W7H(0x0480805A, 0x600);   /* 256 meias-palavras: cabem 4 quadros de 56 */
+    int ok = 0;
+    for (int i = 0; i < 4; i++) ok += rx_go(10000 + i * 200000, 0x0080, M_BC, M_BSS, M_BSS, 100, i << 4) & 1;
+    unsigned wr = wr16(0x04808054);
+    rx_frame(&f, 1000000, 0x0080, M_BC, M_BSS, M_BSS, 100, 0x40);
+    W7H(0x04808010, 0xFFFF); wifi_air_rx(&G, &f);
+    for (int i = 0; i < 40 && G.ev[EV_WIFI] != INT64_MAX; i++) wifi_event(&G, G.ev[EV_WIFI]);
+    bool cheio = ok == 4 && wr16(0x04808054) == wr && !(wr16(0x04808010) & 1);
+    W7H(0x0480805A, 0x600 + 56);                                    /* o programa leu o primeiro */
+    for (int i = 0; i < 40 && G.ev[EV_WIFI] != INT64_MAX; i++) wifi_event(&G, G.ev[EV_WIFI]);
+    if (!lan) CHECK(cheio && !(wr16(0x04808010) & 1), "entre janelas: com o anel cheio o quadro se perde, como no aparelho");
+    else CHECK(cheio && (wr16(0x04808010) & 1) && wr16(0x04808054) != wr && G.wlan.adiados >= 40, "pela rede: ele espera o programa ler e entra em seguida");
+    if (!lan) continue;
+    wr = wr16(0x04808054);
+    rx_frame(&f, 9000000, 0x0080, M_BC, M_BSS, M_BSS, 100, 0x50); wifi_air_rx(&G, &f);
+    int n = 0;
+    while (n < 5000 && G.wifi.mac.rxq_n) { wifi_event(&G, G.ev[EV_WIFI]); n++; }
+    CHECK(n > 1900 && n < 2100 && wr16(0x04808054) == wr, "...mas não para sempre: depois de 200 ms sem ninguém ler, ele se perde");
+  }
+  wifi_lan_set(&G, false);
 }
 
 /* a ligação começa no VCOUNT 0 mais recente de cada janela: com as duas em fase, o trabalho de fim de quadro de uma não trava a outra em série (Black 2 x White 2: 50% das rodadas
@@ -5232,7 +5268,7 @@ static void fuzz_wifi_tests(void) {
           for (int i = 0; i < 3 && G.ev[EV_WIFI] != INT64_MAX; i++) { if (G.c7.time < G.ev[EV_WIFI]) G.c7.time = G.ev[EV_WIFI]; wifi_event(&G, G.ev[EV_WIFI]); avancos++; }
         }
       }
-      if (G.wifi.mac.rxq_n < 0 || G.wifi.mac.rxq_n > 16 || G.wifi.mac.tx_phase < 0 || G.wifi.mac.tx_phase > 2) ok = 0;
+      if (G.wifi.mac.rxq_n < 0 || G.wifi.mac.rxq_n > WIFI_RXQ || G.wifi.mac.tx_phase < 0 || G.wifi.mac.tx_phase > 2) ok = 0;
     }
   }
   CHECK(ok, "fuzz do chip: 80 rodadas de acessos (8, 16 e 32 bits), quadros e saltos de tempo: nenhuma queda e a fila de recepção e a fase de transmissão ficam em faixa");

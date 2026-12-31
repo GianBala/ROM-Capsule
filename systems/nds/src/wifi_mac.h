@@ -11,6 +11,7 @@
 /* estados do transceptor (ficha 3.a): E0 recém-ligado, E1 desligado, E2 ligando, E3 recepção ociosa, E4 recebendo, E5 transmitindo, E6 esperando no ciclo multijogador (o pai, as respostas; o filho, a sua vez) */
 enum { WS_E0, WS_E1, WS_E2, WS_E3, WS_E4, WS_E5, WS_E6 };
 
+enum { WIFI_RXQ = 128 };                                         /* pela rede local, um computador que engasga até 100 ms deve ao programa os ciclos desse tempo (CMD e ACK, até seis por quadro) */
 enum { WIFI_AIR_MAXLEN = 2400 };                                /* o maior quadro do transporte local do aparelho é 2.376 bytes */
 enum { AIR_COMMON, AIR_BEACON, AIR_CMD, AIR_REPLY, AIR_ACK };   /* o tipo é só informativo (logs e testes): o receptor classifica pelo próprio quadro */
 enum { TXK_LOC, TXK_BEACON, TXK_CMD, TXK_REPLY, TXK_ACK };      /* o que está sendo transmitido */
@@ -23,6 +24,8 @@ typedef struct {
   uint16_t preamble_us;     /* 96 (curto, só a 2 Mbit/s) ou 192 */
   uint32_t dur_us;          /* duração no ar: preâmbulo + dados */
   uint16_t len;             /* bytes do quadro IEEE: cabeçalho + corpo + FCS (sem o TXHDR de 12 bytes) */
+  int64_t atraso;           /* só na LAN (wifi_lan.h): quantos ciclos depois de t0 de quem mandou ele vale aqui; 0 entre janelas */
+  int64_t espera;     /* LAN: quanto disso foi esperando o chip daqui ficar livre */
   uint32_t from;            /* os 24 bits baixos do MAC do emissor (0 no par de sempre): desempata quadros que começam no mesmo instante */
   uint8_t data[WIFI_AIR_MAXLEN];
 } WifiAirFrame;
@@ -64,7 +67,7 @@ typedef struct {
   uint32_t rep_hdr;
   uint16_t rep_len;
   /* recepção: quadros que chegaram do ar e ainda não começaram a ser ouvidos (ordenados por início), e o que está sendo recebido */
-  struct { WifiAirFrame f; int64_t tr, tf; } rxq[16];
+  struct { WifiAirFrame f; int64_t tr, tf; } rxq[WIFI_RXQ];
   int rxq_n;
   unsigned rxq_max, rxq_lost; /* o máximo que a fila já teve e quantos quadros se perderam por ela estar cheia */
   bool rx_on;               /* recebendo um quadro (E4) */

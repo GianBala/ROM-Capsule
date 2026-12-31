@@ -597,6 +597,7 @@ void wifi_write(NDS *n, uint32_t a, uint16_t v) {
   case W_TXREQ_RESET: REG(W_TXREQ_READ) &= (uint16_t)~(v & 0x000F); wifi_mac_kick(n, n->c7.time); return;
   case W_TXBUF_LOC1: case W_TXBUF_LOC2: case W_TXBUF_LOC3: REG(a) = v; wifi_mac_kick(n, n->c7.time); wifi_sched(n, n->c7.time); return;
   case 0x090: if ((v & 0x8000) && !wifi_cmd_count(n)) v &= 0x7FFF; REG(a) = v; wifi_mac_kick(n, n->c7.time); wifi_sched(n, n->c7.time); return;   /* W_TXBUF_CMD: o bit 15 só vale com W_CMD_COUNT ≠ 0 */
+  case 0x094: REG(a) = v; if (n->wlan.on && (v & 0x8000)) wifi_mac_reply1(n, n->c7.time); return;   /* W_TXBUF_REPLY1 */
   case W_TXBUF_RESET:                                                                                                      /* limpa o bit 15 das posições: LOC1 (b0), CMD (b1), LOC2 (b2), LOC3 (b3), REPLY2 (b6), REPLY1 (b7) */
     if (v & 0x01) REG(W_TXBUF_LOC1) &= 0x7FFF;
     if (v & 0x02) REG(0x090) &= 0x7FFF;

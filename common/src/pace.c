@@ -264,7 +264,7 @@ static Uint64 beat_reach(Pace *p, double debt) {
 
 static void beat_wait(Pace *p) {
   Uint64 now = beat_reach(p, 1.5);
-  double level = snd_queued_now(p->dev) + ((double)now - (double)p->next) / (double)p->freq * p->rate, err = level / p->unit - p->fill, k = err < -1 ? -0.5 : err > 8 ? 0 : fmin(0.03 * err, 0.1);
+  double level = snd_queued_now(p->dev) + ((double)now - (double)p->next) / (double)p->freq * p->rate, err = level / p->unit - p->fill + p->phase, k = err < -1 ? -0.5 : err > 8 ? 0 : fmin(0.03 * err, 0.1);
   p->due = p->next;
   p->next += (Uint64)(p->frame_s * (double)p->freq * (1 + k)); /* mais de 8 quadros de sobra: a placa parou de tocar, e a fila não serve de relógio */
   if (p->beat_last) { double e = ((double)(now - p->beat_last) / (double)p->freq - p->frame_s) * 1000; p->beat_sq += e * e; p->beat_n++; }

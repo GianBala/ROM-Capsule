@@ -138,6 +138,7 @@ static void cmd_begin(NDS *n, int64_t t) {
   }
   m->mp_parent = true; m->mp_mask = (uint16_t)mask; m->mp_replied = 0; m->mp_T = (uint16_t)T; m->mp_two = two;
   tx_go(n, TXK_CMD, 0, t, hdr, two, len, rb(w, hdr + 4) == 0 && !(REG(W_TX_HDR_CNT) & 4));
+  if (n->wlan.on) wifi_lan_respostas(n, mask, T, t, m->tx_t_end);
 }
 
 static void cmd_fail(NDS *n, int64_t t) {                                             /* o CMD não coube: TXHDR[00h] = 0005, W_TX_SEQNO + 1, IRQ12, nada no ar */
@@ -177,6 +178,7 @@ static void rep_begin(NDS *n, int64_t t) {
   WifiMac *m = &w->mac;
   m->rep_on = false;
   if (w->tstate != WS_E6) return;                                                    /* algo mudou (desligou, por exemplo): a vez passou */
+  n->wlan.respondi = true;
   if (!m->rep_empty) { tx_go(n, TXK_REPLY, 0, t, m->rep_hdr, true, m->rep_len, false); return; }
   uint8_t *s = m->synth;
   memset(s, 0, sizeof m->synth);
@@ -369,7 +371,7 @@ static void tx_f3(NDS *n, int64_t quando) {                                     
 /* o ar entrega um quadro de outro aparelho: o chip o ouve a partir de tr = t0 + preâmbulo (decide então, olhando o próprio estado) e o recebe até t0 + duração */
 void wifi_air_rx(NDS *n, const WifiAirFrame *f) {
   WifiMac *m = &n->wifi.mac;
-  if (m->rxq_n >= 16) { m->rxq_lost++; return; }                  /* fila cheia: o quadro some, mas agora conta (não deveria acontecer no lockstep) */
+  if (m->rxq_n >= WIFI_RXQ) { m->rxq_lost++; return; }                  /* fila cheia: o quadro some, mas agora conta (não deveria acontecer no lockstep) */
   int64_t tr = f->t0 + us2cyc(f->preamble_us), tf = f->t0 + us2cyc(f->dur_us);
   int k = m->rxq_n++;
   while (k > 0 && (m->rxq[k - 1].tr > tr || (m->rxq[k - 1].tr == tr && m->rxq[k - 1].f.from > f->from))) { m->rxq[k] = m->rxq[k - 1]; k--; } /* ordenado por início; os de mesmo início, pelo emissor (no par, todos com 0: a ordem de chegada) */
@@ -380,10 +382,34 @@ void wifi_air_rx(NDS *n, const WifiAirFrame *f) {
 
 static bool addr_is(const uint8_t *a, uint8_t last) { static const uint8_t p[5] = {0x03, 0x09, 0xBF, 0x00, 0x00}; return !memcmp(a, p, 5) && a[5] == last; }
 
+/* Na LAN, um quadro que chega com o chip ocupado (transmitindo, ouvindo outro ou no meio do ciclo do pai) espera e tenta de novo, com os seguintes do mesmo emissor: quem mandou não tinha como sentir
+ * o meio daqui. As respostas do ciclo são do próprio pai (wifi_lan.c) e já vêm na hora certa. */
+/* o quadro cabe entre o que o programa ainda não leu? (a mesma conta de rx_end) */
+static bool lan_cabe(const Wifi *w, unsigned len) {
+  unsigned beg = (REG(W_RXBUF_BEGIN) & 0x1FFE) >> 1, end = (REG(W_RXBUF_END) & 0x1FFE) >> 1;
+  unsigned wr = REG(W_RXBUF_WRCSR) & 0x0FFF, rd = REG(W_RXBUF_READCSR) & 0x0FFF, total = (12 + len + 3) / 4 * 2;
+  if (end <= beg || wr < beg || wr >= end || total >= end - beg) return true;       /* anel desligado ou pequeno demais: esperar não ajuda */
+  return wr == rd || total < (rd + (end - beg) - wr) % (end - beg);
+}
+static bool lan_adia(NDS *n) {
+  Wifi *w = &n->wifi;
+  WifiMac *m = &w->mac;
+  bool ocupado = m->tx_phase || m->rx_on || w->tstate == WS_E6 || m->mp_parent || !lan_cabe(w, m->rxq[0].f.len);
+  if (!ocupado || m->rxq[0].f.kind == AIR_REPLY || m->rxq[0].f.espera > us2cyc(200000)) return false;
+  int64_t d = us2cyc(100);
+  uint32_t de = m->rxq[0].f.from;
+  for (int k = 0; k < m->rxq_n; k++) if (m->rxq[k].f.from == de && m->rxq[k].f.kind != AIR_REPLY) { m->rxq[k].f.t0 += d; m->rxq[k].f.atraso += d; m->rxq[k].f.espera += d; m->rxq[k].tr += d; m->rxq[k].tf += d; }
+  for (int k = 1; k < m->rxq_n; k++)                                                  /* volta a ordenar pelo início */
+    for (int i = k; i > 0 && m->rxq[i - 1].tr > m->rxq[i].tr; i--) { WifiAirFrame f = m->rxq[i].f; int64_t tr = m->rxq[i].tr, tf = m->rxq[i].tf; m->rxq[i] = m->rxq[i - 1]; m->rxq[i - 1].f = f; m->rxq[i - 1].tr = tr; m->rxq[i - 1].tf = tf; }
+  n->wlan.adiados++;
+  return true;
+}
+
 /* R1: no instante tr o chip decide se ouve; só ouve parado em E3 (o pai do MP também, esperando as respostas em E6), com a recepção habilitada, o anel válido e no mesmo canal */
 static void rx_start(NDS *n) {
   Wifi *w = &n->wifi;
   WifiMac *m = &w->mac;
+  if (n->wlan.on && lan_adia(n)) return;
   uint8_t ch = channel_of(n);
   bool livre = w->tstate == WS_E3 || (w->tstate == WS_E6 && m->mp_parent);
   bool ouve = livre && (REG(W_RXCNT) & 0x8000) && (REG(W_RXBUF_BEGIN) & 0x1FFE) != (REG(W_RXBUF_END) & 0x1FFE) && ch && m->rxq[0].f.channel == ch;
@@ -448,6 +474,17 @@ static int rx_filter(const Wifi *w, const WifiAirFrame *f, bool *bssid_igual) {
   }
   *bssid_igual = igual;
   return reply ? (sub == 5 ? 0xF : 0xE) : cmd ? 0xC : ack ? 0xD : 8;
+}
+
+/* LAN: o programa do filho deixou pronta a resposta do próximo ciclo: ela sai já pela rede (wifi_lan.h) */
+void wifi_mac_reply1(NDS *n, int64_t t) {
+  Wifi *w = &n->wifi;
+  static uint8_t d[WIFI_AIR_MAXLEN];
+  uint32_t hdr = (uint32_t)(REG(W_TXBUF_REPLY1) & 0x0FFF) * 2;
+  unsigned aid = REG(W_AID_LOW) & 0x000F, len = (rb(w, hdr + 10) | rb(w, hdr + 11) << 8) & 0x3FFF;
+  if (!aid || len < 28 || len > WIFI_AIR_MAXLEN) return;
+  for (unsigned k = 0; k < len; k++) d[k] = rb(w, hdr + 12 + k);
+  nds_lan_reply1(n, aid, d, len, 2, t);
 }
 
 /* o filho recebeu um CMD do seu pai (ficha 3.f, "O filho"): passa a resposta preparada de REPLY1 para REPLY2 e agenda a sua vez na janela */
@@ -518,6 +555,7 @@ static void rx_end(NDS *n, int64_t tf) {
 #ifdef POKE_TRACE
     { static long off = -1; if (off == -1) { const char *e = getenv("POKE_US_OFFSET"); off = e && *e ? atol(e) : 0; } stamp += (uint64_t)off; }   /* experimento (só -DPOKE_TRACE): soma uma defasagem fixa, em µs, ao contador que o filho copia do beacon do pai */
 #endif
+    if (n->wlan.on) stamp += (uint64_t)(f->atraso * 1000000 / ARM9_HZ);                 /* o tempo que a rede levou também passou no relógio do pai */
     wifi_us_set(n, stamp + (f->dur_us - f->preamble_us), tf);
   }
   unsigned wep = (f->data[1] >> 6) & 1;                                              /* FC.14, o bit WEP */
@@ -527,6 +565,12 @@ static void rx_end(NDS *n, int64_t tf) {
     unsigned seq = f->data[22] | f->data[23] << 8;
     if (m->cmd_seen && m->cmd_seq == seq) { code = -1; if (g_wifilog) wifi_logf(n, tf, "CMD repetido ignorado: seq=%04X fc=%02X%02X len=%u", seq, f->data[1], f->data[0], f->len); }
     m->cmd_seen = true; m->cmd_seq = (uint16_t)seq;
+  }
+  if (n->wlan.on) {
+    unsigned aid = REG(W_AID_LOW) & 0x000F;
+    if (cmd_para_mim) n->wlan.respondi = false;
+    if (code == 0xD && igual && aid && n->wlan.respondi && f->len >= 28) { m->rx_f.data[26 + aid / 8] &= (uint8_t)~(1u << (aid & 7)); }   /* a minha resposta já foi, pela rede, e não se perde: o ACK não manda repetir */
+    wifi_lan_gestao(n, f->data, f->len, false);
   }
   if (code >= 0) {
     unsigned beg = (REG(W_RXBUF_BEGIN) & 0x1FFE) >> 1, end = (REG(W_RXBUF_END) & 0x1FFE) >> 1, size = end - beg;

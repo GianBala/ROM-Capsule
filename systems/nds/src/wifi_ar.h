@@ -12,7 +12,9 @@
  * carga = os bytes como o jogo os escreveu). Os dois aparelhos estão sempre "de frente um para o outro". O quadro leva `comprimento * 5.818` ciclos no ar (115.200 bit/s) e nunca menos que 2W:
  * é o mesmo invariante do ar do Wi-Fi, que garante que quem recebe ainda não passou do instante em que o quadro passa a existir. */
 
-enum { DSLINK_WIFI_TX = DSLINK_DATA, DSLINK_WIFI_MAC = DSLINK_DATA + 1, DSLINK_IR_TX = DSLINK_DATA + 2 };
+enum { DSLINK_WIFI_TX = DSLINK_DATA, DSLINK_WIFI_MAC = DSLINK_DATA + 1, DSLINK_IR_TX = DSLINK_DATA + 2,
+       DSLINK_WIFI_MP = DSLINK_DATA + 3,    /* só na LAN: um ciclo do pai (a e b como no WIFI_TX, do CMD; c = bytes do CMD | bytes do ACK << 16; carga = 4 bytes com a distância do ACK ao CMD, em ciclos, o CMD e o ACK) */
+       DSLINK_WIFI_REP = DSLINK_DATA + 4 }; /* só na LAN: a resposta que o programa do filho deixou pronta (a = AID | taxa << 8; carga = o quadro) */
 
 void nds_group_init(NDS *n, const char *gen, const char *game_name, uint64_t window, const char *sock, bool enable); /* o modo grupo (até 4 janelas, dsgroup.h): o que a casca usa; n->link vira o espelho */
 void nds_link_enable(NDS *n, bool on);            /* liga ou desliga a conexão (no modo de sempre, dslink_enable; no grupo, dsgroup_enable e o espelho) */
@@ -22,6 +24,7 @@ bool nds_link_wait_peers(NDS *n, int count, unsigned max_ms); /* espera até `co
 void nds_link_init(NDS *n, const char *gen, const char *game_name, uint64_t window, const char *sock, bool enable);   /* depois de cada carga do motor: liga o ar ao link; window = W em ciclos do ARM9; enable = ligar a conexão */
 void nds_link_close(NDS *n);                                                                         /* antes de liberar o motor: solta a conexão */
 int64_t nds_link_limit(NDS *n, int64_t target);   /* chamada por run_slice com a conexão ligada: o alvo da fatia limitado ao tempo do par + W (<= now = bloqueado: n->link_waiting) */
+bool nds_lan_idle(NDS *n);                        /* pela rede local, enquanto a casca espera a hora do quadro: lê o que chegou (a hora de chegada conta); false = não há conversa, pode dormir direto */
 void nds_link_wait(NDS *n);                       /* o laço, com n->link_waiting: avisa o tempo na hora e espera um instante o par */
 bool nds_link_wait_peer(NDS *n, unsigned max_ms); /* sem janela, antes do primeiro quadro: espera o par conectar (relógio real) */
 void nds_dl_start(NDS *n);                      /* --receber-download: a máquina fica parada e o cliente do Download Play (dlplay.c) trabalha no ar, no lugar do firmware */

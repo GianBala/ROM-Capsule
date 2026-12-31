@@ -217,9 +217,9 @@ asks for:
 ### Known limitations
 
 - Windows 10 (1803 or newer) and 11, and Linux, on x86-64. No macOS.
-- Playing between windows (link cable, DS wireless and infrared) works only between windows on the same computer: no LAN, no internet.
+- Playing with others (link cable, DS and 3DS wireless and infrared) works between windows on the same computer or between devices on the same local network (**Play over the network** in the launcher): 2 devices for Game Boy, Color and Advance, up to 4 for DS and 3DS. Not over the internet. Pal Park works on one computer only.
 - No online services: Wi-Fi Connection (GTS, online battles, Global Link), the Pokéwalker and real wireless networks are not simulated.
-- 3DS: the ROM must be a decrypted `.3ds`/`.cci` image; no stereoscopic 3D, no voice chat. Local wireless, infrared, StreetPass and the online modes work between windows on the same computer only. It is the
+- 3DS: the ROM must be a decrypted `.3ds`/`.cci` image; no stereoscopic 3D, no voice chat. Local wireless, infrared, StreetPass and the online modes work only between windows on the same computer or devices on the same local network. It is the
   heaviest engine: it needs a processor with several fast cores (the measurements are in the [3DS page](docs/sistemas/nintendo-3ds.md#tempo-por-quadro), in Portuguese).
 - The executables are not signed, so Windows SmartScreen may warn the first time (**More info** → **Run anyway**). On Linux, make the
   AppImage executable; if it does not start (some distributions lack FUSE), run it with `--appimage-extract-and-run`.

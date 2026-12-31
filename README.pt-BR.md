@@ -216,10 +216,9 @@ pede:
 ### Limitações conhecidas
 
 - Windows 10 (1803 ou mais novo) e 11, e Linux, em x86-64. Sem macOS.
-- Jogar entre janelas (cabo link, sem fio e infravermelho do DS) só funciona entre janelas do mesmo computador: nada de rede local nem
-  internet.
+- Jogar com outras pessoas (cabo link, sem fio e infravermelho do DS e do 3DS) funciona entre janelas do mesmo computador ou entre aparelhos da mesma rede local (**Jogar em rede**, no launcher): 2 aparelhos no Game Boy, Color e Advance, até 4 no DS e no 3DS. Pela internet, não. O Pal Park só funciona num computador só.
 - Sem serviços online: a Wi-Fi Connection (GTS, batalhas online, Global Link), o Pokéwalker e redes sem fio de verdade não são simulados.
-- 3DS: a ROM precisa ser uma imagem `.3ds`/`.cci` descriptografada; sem 3D estereoscópico e sem conversa por voz. O sem fio local, o infravermelho, o StreetPass e os modos online só funcionam entre janelas do mesmo computador. É o
+- 3DS: a ROM precisa ser uma imagem `.3ds`/`.cci` descriptografada; sem 3D estereoscópico e sem conversa por voz. O sem fio local, o infravermelho, o StreetPass e os modos online só funcionam entre janelas do mesmo computador ou aparelhos da mesma rede local. É o
   motor mais pesado: pede um processador com vários núcleos rápidos (as medidas estão na [página do 3DS](docs/sistemas/nintendo-3ds.md#tempo-por-quadro)).
 - Os executáveis não são assinados, então o SmartScreen do Windows pode avisar na primeira vez (**Mais informações** → **Executar
   assim mesmo**). No Linux, torne o AppImage executável; se ele não abrir (algumas distribuições não têm o FUSE), rode-o com

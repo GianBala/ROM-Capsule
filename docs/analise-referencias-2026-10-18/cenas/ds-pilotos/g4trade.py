@@ -33,7 +33,11 @@ def dialogo(img):          # caixa de diálogo branca embaixo da tela de cima
 def entrar_union(g):
     """do mundo, diante do atendente da Union Room, até estar dentro (família DPPt)"""
     yield from entrar(g)
+    yield from key("up", 4, 40)                      # o save pode ter ficado de costas para o balcão
     yield from key("a", 4, 200)
+    img = yield ("shot",)
+    if not dialogo(img) and not verde(img):               # ninguém respondeu: o save parou um passo à direita da atendente
+        yield from passos("left", 1, 16, 40); yield from key("up", 4, 40); yield from key("a", 4, 200)
     for i in range(30):
         img = yield ("shot",)
         if verde(img): return

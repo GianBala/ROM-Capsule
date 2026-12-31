@@ -14,7 +14,21 @@ entre elas. Vale para Game Boy, Game Boy Color e Game Boy Advance. **No Nintendo
 3. Dentro do jogo, vá ao local de troca (Cable Club, sala de troca, balcão da troca) nas duas janelas e siga o fluxo da geração (abaixo).
 4. `--no-link` desliga a conexão naquela janela; `--link` a liga e vale mais que o arquivo de configurações.
 
+**Em aparelhos diferentes:** ver [Pela rede local](#pela-rede-local).
+
 **Pelo launcher:** a seção **Jogar em grupo** faz os passos 1 e 2 (abre as duas janelas, cada uma no seu perfil, com o cabo ligado), e a seção **Time Capsule** abre um jogo da geração 1 com um da geração 2 no mesmo ponto de encontro (ver [launcher.md](launcher.md)).
+
+## Pela rede local
+
+Desde 31/12/2026 os 28 jogos também se conectam com os de **outros aparelhos da mesma rede local** (Windows ou Linux). Cada pessoa só precisa do próprio jogo e do próprio save.
+
+- **Como usar:** no launcher, cada pessoa abre o seu jogo em **Jogar em rede**; pela linha de comando, `--lan`. Os jogos se acham sozinhos. Se a rede não deixa passar os anúncios, `--lan-ip IP` procura direto naquele endereço (basta um dos lados).
+- **Quantos aparelhos:** 2 no Game Boy, no Color e no Advance; até 4 no DS e no 3DS. Cada geração só se conecta com a própria, como entre janelas. A **Time Capsule** (geração 1 com a 2) pede `--time-capsule` nos dois; o **Poké Transfer** pede `--lan --receber-download` no jogo de geração 4 e `--lan` no de geração 5.
+- **Mecânicas:** as mesmas que entre janelas do mesmo computador, inclusive os modos "Internet" do 3DS, que continuam sendo atendidos pelos próprios jogos, sem servidor de fora. Fica de fora o **Pal Park**, que lê o cartucho de GBA do próprio computador.
+- **Quedas da rede:** os jogos param, esperam e continuam de onde estavam por até cerca de 1 minuto; depois disso a conexão se desfaz, como no aparelho. Se a rede cai enquanto um jogador ainda está chamando o outro, o jogo recusa: é só falar de novo.
+- **Versões:** use a mesma versão do launcher nos dois lados.
+- **Segurança:** só com `--lan` o jogo abre uma porta, e só aceita jogos da mesma geração. A conversa não é cifrada: use numa rede em que você confia. O firewall do Windows pergunta na primeira vez; permita nas redes privadas.
+- **Por dentro:** `link_lan.inc` (encontro) com `gb_lan.inc` e o `serial.c` do GBA (o cabo de cada aparelho); `ds_net.c` e `wifi_lan.c` no DS; `air_lan.inc` no 3DS.
 
 ## Desenho
 
@@ -186,7 +200,7 @@ roda fatias inteiras, então duas execuções iguais dão o mesmo resultado. **O
 `--link-sock CAMINHO` escolhe outro ponto de encontro. Jogos de geração 4 (Diamond, Pearl, Platinum, HeartGold, SoulSilver) conectam em `nds4` e os de geração 5 em `nds5`. Para repetir uma execução, use `POKE_CLOCK_EMU=1`
 (o relógio do aparelho anda com o tempo emulado, não com o do PC). `POKE_WIFI_LOG=1` imprime o inventário do Wi-Fi e o tráfego do ar (linhas `air`).
 
-**Entre computadores, pela rede local (30/12/2026, protótipo, com `--lan`):** cada pessoa só com o próprio jogo, até 4 aparelhos da mesma geração. O transporte é o do 3DS (`common/src/air.c` e `air_lan.inc`);
+**Entre computadores, pela rede local (30/12/2026, com `--lan`):** cada pessoa só com o próprio jogo, até 4 aparelhos da mesma geração. O transporte é o do 3DS (`common/src/air.c` e `air_lan.inc`);
 `ds_net.c` traz as mensagens, o relógio do outro convertido para o daqui e a espera; `wifi_lan.c` adapta o ciclo multijogador do chip. O que muda em relação às janelas:
 
 - **Cada aparelho anda no próprio relógio.** Entre janelas, elas se esperam a cada 2.048 ciclos; pela rede isso pararia o jogo mil vezes por quadro. A resposta que um convidado dá ao ciclo do líder já está

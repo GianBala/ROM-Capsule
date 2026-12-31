@@ -53,7 +53,7 @@ O que o projeto **não** faz, o que **não** foi verificado e o que seria o pró
 
 ## Fora do escopo
 
-macOS; save states; trapaças; gravação de vídeo; distribuição de ROMs, BIOS ou AppImages; Super Game Boy; rede de verdade do DS (a conexão Wi-Fi local, de até 4 janelas, e o infravermelho da geração 5 funcionam só entre janelas do mesmo computador);
+macOS; save states; trapaças; gravação de vídeo; distribuição de ROMs, BIOS ou AppImages; Super Game Boy; internet de verdade e rede sem fio dos próprios consoles (as conexões funcionam entre janelas do mesmo computador ou entre aparelhos da mesma rede local, com `--lan`; ver [conexao-entre-janelas.md](conexao-entre-janelas.md#pela-rede-local));
 EEPROM e sensor solar do GBA; no 3DS, o microfone (o Game Chat não tem voz), os serviços oficiais que dependiam do site (Global Link, Rating Battles, competições), o 3D
 estereoscópico e o New 3DS ([sistemas/nintendo-3ds.md](sistemas/nintendo-3ds.md#o-que-não-existe)).
 

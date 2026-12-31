@@ -777,9 +777,9 @@ static void apply_size(SDL_Window *win, const Settings *cfg) {
 /* Título da janela com o estado da conexão e um aviso de 3 s no canto (conectou, desconectou, esperando o outro jogo). */
 static unsigned long g_win_frames; /* quadros do jogo desde que a janela abriu */
 static void link_overlay(SDL_Window *win, SDL_Renderer *ren, const Menu *menu, bool menu_ok, DsLink *lk, int w, int h, int lang) {
-  static char last_title[160], notice[96];
+  static char last_title[260], notice[96];
   static Uint32 until;
-  char st[80], title[160];
+  char st[160], title[260];
   char meter[40] = "";
 #ifdef LAN_PROTO
   static Uint32 t0, slow;                                          /* o que o título mostra durante o teste: os quadros do jogo por segundo */

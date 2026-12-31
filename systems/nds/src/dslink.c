@@ -449,7 +449,7 @@ bool dslink_send_payload(DsLink *l, int type, uint64_t t, uint32_t a, uint32_t b
   memset(&m, 0, sizeof m);
   m.magic = DSLINK_MAGIC; m.type = (uint8_t)type; m.version = DSLINK_VERSION; m.t = t; m.a = a; m.b = b; m.c = c; m.len = n;
   if (type == DSLINK_HELLO) snprintf(m.text, sizeof m.text, "%s", l->name);
-  if (type == DSLINK_BUSY) snprintf(m.text, sizeof m.text, "%s", l->peer_name);
+  if (type == DSLINK_BUSY) snprintf(m.text, sizeof m.text, "%.31s", l->peer_name);
   memcpy(buf, &m, sizeof m);
   if (n) memcpy(buf + sizeof m, data, n);
   size_t total = sizeof m + n;

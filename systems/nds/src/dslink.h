@@ -44,7 +44,7 @@ typedef struct DsLink {
   int fd, lfd;           /* par e socket de escuta (-1 = nenhum) */
   char path[108], gen[16], name[32];
   int profile;
-  char peer_name[32];
+  char peer_name[104];
   int peer_profile;
   bool hello_sent, peer_hello;
   uint64_t base;         /* tempo local no instante da conexão: o tempo 0 do link */

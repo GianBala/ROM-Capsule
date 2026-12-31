@@ -647,7 +647,9 @@ no aparelho** e o nosso "ar" não leva nada parecido.
    quantos bits da máscara estão ligados entre os AID 1 e n−1 (L: Wifi.cpp:884–891) [G para "espera a sua vez", L para a conta]; em `+P`, **IRQ07**,
    `W_RF_STATUS` = 8; no fim, `W_RF_STATUS` = 1, e com `W_TXSTATCNT.12`, `W_TXSTAT` = `0401` e IRQ01 (o GBATEK: só se `REPLY2.15` = 1); se a resposta foi a
    vazia, `W_TX_SEQNO` + 1 aqui [G][L];
-6. se o bit n **não** está na máscara: nada vai ao ar [H] (o melonDS manda ao transporte um aviso vazio só para o pai não esperar, L: Wifi.cpp:1496–1504;
+6. se o bit n **não** está na máscara: nada vai ao ar [H] e os passos 2 a 4 também não acontecem, isto é, a resposta preparada continua em `REPLY1` para o
+   próximo ciclo que o chamar (L: Wifi.cpp:1492, `SendMPReply` só é chamada com o bit n ligado; corrigido em 30/12/2026: até então a ficha e o nosso chip
+   gastavam a resposta, e numa repetição do ciclo só para outro filho ela sumia, o jogo ficava esperando o fim do envio e o líder o expulsava do grupo) (o melonDS manda ao transporte um aviso vazio só para o pai não esperar, L: Wifi.cpp:1496–1504;
    artefato do transporte dele);
 7. depois recebe o ACK como quadro comum (código `D`, precisa de `W_RXFILTER.7`; o HeartGold liga esse bit) [L][R]. O GBATEK diz que o software da
    Nintendo precisa de pelo menos `100h` µs depois do ACK antes do próximo CMD.

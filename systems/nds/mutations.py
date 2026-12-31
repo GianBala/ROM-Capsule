@@ -324,6 +324,7 @@ M = [
  ('dsgroup-grupo-cheio-sem-aviso', 'src/dsgroup.c', '      if (!g->full_noted) gnote(g, "%s", TR(g->lang, "Group full (4 windows)", "Grupo cheio (4 janelas)"));', ''),
  ('dsgroup-pausa-sem-nome-do-perfil', 'src/dsgroup.c', '"%s P%d", g->peer[paused_seat].peer_name, g->peer[paused_seat].peer_profile);', '"%s", g->peer[paused_seat].peer_name);'),
  ('dsgroup-pausa-nao-chega-ao-espelho', 'src/dsgroup.c', '    if (g->peer[j].peer_paused && paused_seat < 0) paused_seat = j;', '    if (0) paused_seat = j;'),
+ ('chip-resposta-gasta-sem-ser-chamado', 'src/wifi_mac.c', '  if (!(mask & (1u << aid))) return;', ''),
  ('chip-fila-de-recepcao-so-4', 'src/wifi_mac.c', '  if (m->rxq_n >= 16) { m->rxq_lost++; return; }', '  if (m->rxq_n >= 4) { m->rxq_lost++; return; }'),
  ('chip-fila-perdidos-sem-conta', 'src/wifi_mac.c', '  if (m->rxq_n >= 16) { m->rxq_lost++; return; }', '  if (m->rxq_n >= 16) { return; }'),
  ('chip-fila-sem-desempate-por-emissor', 'src/wifi_mac.c', '(m->rxq[k - 1].tr == tr && m->rxq[k - 1].f.from > f->from)', '(0)'),

@@ -977,11 +977,12 @@ void App::set_window(int gi, const std::string &mode) {
 bool App::knows_window(Game &g) {
   if (!g.built) return true;
   std::string id = g.built_exe + "|" + g.built_motor + "|" + std::to_string((long long)g.built_at);
-  if (id != g.window_known) { g.window_known = id; g.window_ok = exe_knows(g.built_exe, "--janela"); g.grid_ok = exe_knows(g.built_exe, "--grupo"); }  // lê o executável: uma vez por build
+  if (id != g.window_known) { g.window_known = id; g.window_ok = exe_knows(g.built_exe, "--janela"); g.grid_ok = exe_knows(g.built_exe, "--grupo"); g.lan_ok = exe_knows(g.built_exe, "--lan-ip"); }  // lê o executável: uma vez por build
   return g.window_ok;
 }
 
 bool App::knows_grid(Game &g) { knows_window(g); return !g.built || g.grid_ok; }
+bool App::knows_lan(Game &g) { knows_window(g); return !g.built || no_spawn || g.lan_ok; }  // procura --lan-ip: "--lan" sozinho casaria com o --lang do 3DS
 
 std::string App::cable_grid_note(int gi, const std::string &outro) {
   int bi = outro.empty() ? -1 : find(outro.c_str());
@@ -1000,6 +1001,7 @@ bool App::play_args(int gi, int profile, bool receive, std::vector<std::string> 
   if (note) note->clear();
   args = {"--perfil", std::to_string(profile)};
   if (link && !receive) args.push_back("--link");  // jogar em grupo: o sem fio local (ou o cabo link) ligado
+  if (lan_mode != Lan::Off) args.push_back(lan_mode == Lan::Capsule ? "--time-capsule" : "--lan");  // já liga a conexão; os outros jogos estão em outros aparelhos
   if (link && !link_sock.empty()) { args.push_back("--link-sock"); args.push_back(link_sock); }
   if (link && !receive && group_n >= 2 && group_pos >= 0 && (no_spawn || knows_grid(g))) { args.push_back("--grupo"); args.push_back(std::to_string(group_pos + 1) + "/" + std::to_string(group_n)); }  // o lugar desta janela na grade da tela (build antiga não tem a opção e fecharia com erro: abre sem grade)
   if ((!link || by_cable(g)) && !g.window.empty() && (no_spawn || knows_window(g))) { args.push_back("--janela"); args.push_back(g.window); }  // no grupo do DS e do 3DS, quem decide o tamanho é a grade; pelo cabo, cada janela fica com o seu, no lugar dela
@@ -1286,6 +1288,28 @@ void App::play_capsule(int gi, int profile) {
   link_sock.clear();
   if (g.play_msg.empty()) start_open();
   else open_next.reset();
+}
+
+// ---------------------------------------------------------------- jogar em rede: cada pessoa no próprio aparelho, só com o próprio jogo
+
+std::string App::lan_partners(const Game &g) const {
+  std::string s;
+  for (const auto &o : games)
+    if (supports_group(o) && o.gen == g.gen) s += (s.empty() ? "" : ", ") + o.short_name;
+  return s;
+}
+
+void App::play_lan(int gi, int profile, Lan mode) {
+  Game &g = games[(size_t)gi];
+  if (mode == Lan::Off || !supports_group(g) || (mode == Lan::Capsule && !supports_capsule(g)) || (mode == Lan::Send && !supports_gba_slot(g)) || open_job) return;
+  if (!knows_lan(g)) {  // uma build antiga recusaria a opção e fecharia com erro
+    g.play_msg = T("Esta build é de antes do jogo em rede: recrie-a na Configuração do jogo (os saves ficam).", "This build is from before network play: rebuild it under Game settings (your saves are kept).");
+    return;
+  }
+  lan_mode = mode;
+  launch(gi, profile, mode == Lan::Send);
+  lan_mode = Lan::Off;
+  start_open();
 }
 
 void App::play(int gi, int profile) { launch(gi, profile, false); start_open(); }

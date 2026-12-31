@@ -114,6 +114,7 @@ struct Game {
   std::string window_known;                  // o executável já conferido por knows_window, com a data da build
   bool window_ok = false;                    // e a resposta
   bool grid_ok = false;                      // a mesma pergunta para o --grupo (as janelas lado a lado)
+  bool lan_ok = false;                       // e para o --lan (a conexão com jogos de outros aparelhos)
 
   // DS de geração 4: o jogo de GBA do slot 2 (a chave do catálogo, "Emerald"; vazio = sem cartucho). Vale para o Pal Park
   std::string slot2;
@@ -200,6 +201,13 @@ class App {
   bool capsule_ready(const Game &g) const;                       // há um jogo escolhido, com build pronta
   std::string capsule_note(const Game &g, int *kind) const;      // kind como em status_chip
   void play_capsule(int gi, int profile);                        // abre os dois, com o cabo ligado
+  // Jogar em rede: abre SÓ este jogo, que procura sozinho os de outros aparelhos da mesma rede local; cada pessoa faz o mesmo no seu
+  // Capsule: Time Capsule pela rede (a geração 1 com a 2), nos dois aparelhos; Send: este jogo de geração 4 ENVIA Pokémon pelo Poké Transfer a um de geração 5 de outro aparelho
+  enum class Lan { Off, Play, Capsule, Send };
+  bool knows_lan(Game &g);                                       // a build deste jogo sabe conectar pela rede (--lan)
+  int lan_devices(const Game &g) const { return by_cable(g) ? 2 : 4; }  // quantos aparelhos se ligam, contando este
+  std::string lan_partners(const Game &g) const;                 // os jogos com que este se conecta, separados por vírgula
+  void play_lan(int gi, int profile, Lan mode);
   bool opening() const { return open_job != nullptr; }           // há um Jogar em curso (de qualquer jogo)
   double opening_for() const { return open_job ? now - open_job->t0 : 0; }
   bool waiting_window() const { return !awaited.empty(); }       // o jogo começou e a janela dele ainda não apareceu
@@ -213,6 +221,7 @@ class App {
   std::vector<std::pair<int, int>> cart_taken;                   // (jogo de GBA, perfil) já entregues a uma janela do grupo que está sendo aberto: o segundo jogo que escolheu o mesmo cartucho abre sem ele
   bool grouping = false;                                         // true só enquanto play_group abre as janelas (é quando launch anota em cart_taken o cartucho entregue)
   int group_pos = -1, group_n = 0;  // a janela do grupo que está abrindo (0 a n-1) e o total: o motor põe cada uma no seu lugar da grade (--grupo I/N)
+  Lan lan_mode = Lan::Off;          // o que está abrindo é pela rede local (só enquanto play_lan prepara a abertura)
   std::string link_sock;            // o ponto de encontro do par que está abrindo (Time Capsule); vazio: o da geração
   static bool exe_knows(const std::string &path, const char *needle);  // o executável contém esse texto? (builds antigas não conhecem opções novas do motor: --grupo)
   std::vector<std::string> last_args;                            // os argumentos da última abertura (o autoteste, com no_spawn, confere por aqui)

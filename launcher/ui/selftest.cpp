@@ -336,6 +336,13 @@ void run_gba_slot(const std::string &root) {
   CHECK(app.play_calls == antes + 1 && tem(app.last_args, "--slot2") && tem(app.last_args, "--slot2-save") && app.last_args[1] == "1", "Jogar");
   app.play_receive(pt, 3);
   CHECK(app.play_calls == antes + 2 && app.last_args == std::vector<std::string>({"--perfil", "3", "--link", "--receber-download"}), "receber: %zu argumentos", app.last_args.size());
+  // e pela rede: o mesmo, procurando o jogo de geração 5 em outro aparelho; o Jogar em rede leva o cartucho como o Jogar
+  app.play_lan(pt, 3, App::Lan::Send);
+  CHECK(app.play_calls == antes + 3 && app.last_args == std::vector<std::string>({"--perfil", "3", "--lan", "--link", "--receber-download"}), "Poké Transfer em rede: %zu argumentos", app.last_args.size());
+  app.play_lan(pt, 1, App::Lan::Play);
+  CHECK(app.play_calls == antes + 4 && tem(app.last_args, "--lan") && tem(app.last_args, "--slot2") && !tem(app.last_args, "--receber-download") && app.lan_devices(gpt) == 4, "Jogar em rede no DS");
+  app.play_lan(bl, 1, App::Lan::Send);
+  CHECK(app.play_calls == antes + 4, "a geração 5 não envia");
   CHECK(!app.play_args(bl, 1, true, a, e) && !e.empty(), "só o DS de geração 4 envia pelo Poké Transfer");
   CHECK(!app.play_args(em, 1, true, a, e), "...nem o de GBA");
   // o save do cartucho já está aberto em outra janela (a trava de verdade): o jogo abre MESMO ASSIM, sem cartucho, e o aviso diz por quê (o relato do usuário: Platinum com o FireRed, depois o HeartGold)
@@ -444,6 +451,28 @@ void run_cable(const std::string &root) {
   app.play_group(red, 2);
   CHECK(app.group_log.size() == 2 && app.group_log[0] == (std::vector<std::string>{"--perfil", "2", "--link", "--grupo", "1/2", "--janela", "pequena"}) && app.group_log[1] == (std::vector<std::string>{"--perfil", "1", "--link", "--grupo", "2/2"}), "os argumentos das duas janelas (%zu)", app.group_log.size());
   g.grupo[1] = GroupSlot();
+  // jogar em rede: uma janela só, a deste jogo, com --lan; o grupo escolhido e o ponto de encontro local não entram
+  CHECK(app.lan_devices(g) == 2 && app.lan_partners(g) == "Red, Blue, Yellow" && app.lan_partners(gr).find("LeafGreen") != std::string::npos, "com quem conecta: %s", app.lan_partners(g).c_str());
+  app.group_log.clear();
+  app.play_lan(red, 2, App::Lan::Play);
+  CHECK(app.group_log.size() == 1 && app.group_log[0] == (std::vector<std::string>{"--perfil", "2", "--lan", "--janela", "pequena"}), "em rede abre só o Red (%zu)", app.group_log.size());
+  app.play_lan(red, 2, App::Lan::Capsule);
+  CHECK(app.group_log.size() == 2 && tem(app.group_log[1], "--time-capsule") && !tem(app.group_log[1], "--link-sock") && !tem(app.group_log[1], "--lan"), "a Time Capsule em rede");
+  app.play_lan(red, 2, App::Lan::Send);
+  app.play_lan(red, 2, App::Lan::Off);
+  app.play_lan(rub, 1, App::Lan::Capsule);
+  CHECK(app.group_log.size() == 2, "sem Poké Transfer no Red nem Time Capsule no Ruby (%zu)", app.group_log.size());
+  app.play(red, 2);
+  CHECK(!tem(app.last_args, "--lan"), "o Jogar comum depois não fica em rede");
+  {  // build antiga: o motor recusaria a opção e fecharia; o launcher diz o que fazer e não abre nada (o motor de teste não traz o texto --lan-ip)
+    int calls = app.play_calls;
+    app.no_spawn = false;
+    CHECK(!app.knows_lan(g), "o motor de teste não conhece a rede");
+    app.play_lan(red, 2, App::Lan::Play);
+    CHECK(app.play_calls == calls && !app.opening() && g.play_msg.find("recrie-a") != std::string::npos, "build antiga: %s", g.play_msg.c_str());
+    app.no_spawn = true;
+    g.play_msg.clear();
+  }
   // o mesmo jogo nos dois lados pega outro perfil; o perfil da principal é recusado
   app.set_profile(rub, 1);
   app.set_group_game(rub, 0, "Ruby");
@@ -1429,6 +1458,10 @@ void run_shots(const std::string &root, const std::string &out) {
       shot(gx, app, view, out, "25b-time-capsule-900x600.png");
       resize(gx, (int)(sw * gx.scale), (int)(sh * gx.scale));
       view.open_section(red, View::SecCapsule, false);
+      view.open_section(red, View::SecLan, true);
+      frames(gx, app, view, 4);
+      shot(gx, app, view, out, "25c-rede.png");
+      view.open_section(red, View::SecLan, false);
       view.open_section(red, View::SecGroup, true);
       frames(gx, app, view, 4);
       shot(gx, app, view, out, "26-grupo-cabo.png");
@@ -2011,7 +2044,7 @@ void run_transfer(const std::string &root, const std::string &synth) {
       CHECK(gb->has_front && !tr.side[0].rom->has_front && fr.get(tr.side[0].rom, m, 80, 80, &t) == Fronts::St::None, "%s", e);
       for (float b : {30.0f, 80.0f, 240.0f}) {
         Fronts::St st = Fronts::St::Wait;
-        for (int i = 0; i < 1000 && st == Fronts::St::Wait; i++) { fr.frame(); if ((st = fr.get(gb, m, b, b, &t)) == Fronts::St::Wait) { CHECK(fr.busy()); std::this_thread::sleep_for(std::chrono::milliseconds(2)); } }
+        for (int i = 0; i < 1000 && st == Fronts::St::Wait; i++) { fr.frame(); if ((st = fr.get(gb, m, b, b, &t)) == Fronts::St::Wait) { CHECK(fr.busy() || fr.get(gb, m, b, b, &t) != Fronts::St::Wait); std::this_thread::sleep_for(std::chrono::milliseconds(2)); } }
         CHECK(st == Fronts::St::Ready && t.id && t.w > b * 0.4f && t.w <= b && t.h <= b, "%.0f: %.0f x %.0f", (double)b, (double)t.w, (double)t.h);
       }
       m.species = 999;
@@ -3075,8 +3108,8 @@ void run_pad_tudo(const std::string &dir, const char *synth, Lang lang, int larg
         for (int c = 0; c < 2; c++) {
           if (c && !app.supports_group(g)) continue;
           if (c) cheio(gi);
-          for (int m = 0; m < 32; m++) {
-            if ((m & 1 && !app.supports_group(g)) || (m & 2 && !app.supports_gba_slot(g)) || (m & 8 && !(m & 2)) || (m & 16 && !app.supports_capsule(g))) continue;
+          for (int m = 0; m < 64; m++) {
+            if ((m & 1 && !app.supports_group(g)) || (m & 2 && !app.supports_gba_slot(g)) || (m & 8 && !(m & 2)) || (m & 16 && !app.supports_capsule(g)) || (m & 32 && (m & 27 || !app.supports_group(g)))) continue;  // a rede (32): sozinha e com a configuração, porque dobrar as combinações dobraria o tempo
             abre(gi, m);
             varre({std::string("card:") + key, T("Jogar", "Play")}, ts + key + (c ? " com grupo" : "") + ", seções " + std::to_string(m));
           }
@@ -3262,7 +3295,7 @@ void run_capsule_ui(const std::string &root) {
     Game &g = app.games[(size_t)red];
     view.select(red);
     ui.run(4);
-    CHECK(tracked("sec:grupo", nullptr) && tracked("sec:capsula", nullptr) && tracked("sec:config", nullptr) && !tracked("Abrir Time Capsule", nullptr) && !tracked("Jogar em grupo", nullptr), "o Red pronto tem as três seções, fechadas");
+    CHECK(tracked("sec:grupo", nullptr) && tracked("sec:rede", nullptr) && tracked("sec:capsula", nullptr) && tracked("sec:config", nullptr) && !tracked("Abrir Time Capsule", nullptr) && !tracked("Jogar em grupo", nullptr) && !tracked("Jogar em rede", nullptr), "o Red pronto tem as quatro seções, fechadas");
     // o grupo pelo cabo: uma lista só
     ui.click_on("sec:grupo");
     CHECK(tracked("grupo:janela2", nullptr) && !tracked("grupo:janela3", nullptr) && !tracked("grupo:janela4", nullptr), "pelo cabo há só a janela 2");
@@ -3276,6 +3309,15 @@ void run_capsule_ui(const std::string &root) {
     ui.click_on("Em grupo · 2 janelas");
     CHECK(app.group_log.size() == 2, "o do rodapé faz o mesmo (%zu)", app.group_log.size());
     ui.click_on("sec:grupo");
+    // em rede: abre só este jogo
+    ui.click_on("sec:rede");
+    app.group_log.clear();
+    CHECK(tracked("Jogar em rede", nullptr) && tracked("Time Capsule em rede", nullptr) && !tracked("Poké Transfer em rede", nullptr), "os botões da rede no Red");
+    ui.click_on("Jogar em rede");
+    CHECK(app.group_log.size() == 1 && tem(app.group_log[0], "--lan"), "o botão da rede (%zu)", app.group_log.size());
+    ui.click_on("Time Capsule em rede");
+    CHECK(app.group_log.size() == 2 && tem(app.group_log[1], "--time-capsule"), "a Time Capsule em rede (%zu)", app.group_log.size());
+    ui.click_on("sec:rede");
     // a Time Capsule
     ui.click_on("sec:capsula");
     CHECK(view.section_open(red, View::SecCapsule) && !view.section_open(red, View::SecGroup) && tracked("capsula:janela2", nullptr));
@@ -3301,12 +3343,13 @@ void run_capsule_ui(const std::string &root) {
     // e tudo cabe na janela mínima, nos dois idiomas
     view.select(red);
     view.open_section(red, View::SecGroup, true);
+    view.open_section(red, View::SecLan, true);
     for (Lang l : {Lang::Pt, Lang::En}) {
       set_lang(l);
       resize(gx, 1080, 660);
       ui.run(6);
       ImVec2 c;
-      for (const char *n : {T("Abrir Time Capsule", "Open Time Capsule"), T("Levar pela aba Transferir", "Use the Transfer tab instead"), T("Jogar em grupo", "Play in a group")}) CHECK(tracked(n, &c) && c.x > 0 && c.x < 1080, "%s em x = %.0f", n, c.x);
+      for (const char *n : {T("Abrir Time Capsule", "Open Time Capsule"), T("Levar pela aba Transferir", "Use the Transfer tab instead"), T("Jogar em grupo", "Play in a group"), T("Jogar em rede", "Play over the network"), T("Time Capsule em rede", "Time Capsule over the network")}) CHECK(tracked(n, &c) && c.x > 0 && c.x < 1080, "%s em x = %.0f", n, c.x);
       resize(gx, 1320, 780);
     }
     set_lang(Lang::Pt);

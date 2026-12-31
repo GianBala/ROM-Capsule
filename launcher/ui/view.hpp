@@ -35,7 +35,7 @@ class View {
   SDL_Surface *window_icon();
 
   // as seções que abrem e fecham no painel de um jogo pronto; o estado é por jogo e começa tudo fechado
-  enum Sec { SecGroup = 0, SecConnect = 1, SecConfig = 2, SecHow = 3, SecCapsule = 4, SecCount = 5 };
+  enum Sec { SecGroup = 0, SecConnect = 1, SecConfig = 2, SecHow = 3, SecCapsule = 4, SecLan = 5, SecCount = 6 };
   void open_section(int gi, int sec, bool open);
   bool section_open(int gi, int sec) const;
 
@@ -119,6 +119,7 @@ class View {
   void sec_summary(Game &g);             // jogo pronto: a ROM e a pasta dos saves, numa linha cada
   void sec_connect(Game &g);             // jogo de DS de geração 4: o cartucho de GBA (Pal Park) e o Poké Transfer
   void sec_group(Game &g);               // o grupo: 2 a 4 janelas (DS e 3DS) ou 2 (GB, GBC e GBA)
+  void sec_lan(Game &g);                 // jogar em rede: só este jogo, com os de outros aparelhos da rede local
   void sec_capsule(Game &g);             // Red a Crystal: este jogo com um da outra geração, pela Time Capsule
   struct RowDims { float W, labw, gapx, chipw, fh, fw; bool wide; };
   RowDims row_dims() const;

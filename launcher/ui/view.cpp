@@ -630,6 +630,7 @@ void View::draw_content(Game &g) {
     // jogo pronto: o que importa fica à vista (a ROM e os saves) e o resto abre e fecha, cada um com o resumo do que tem dentro
     sec_summary(g);
     if (app.supports_group(g)) sec_group(g);
+    if (app.supports_group(g)) sec_lan(g);
     if (app.supports_capsule(g)) sec_capsule(g);
     if (app.supports_gba_slot(g)) sec_connect(g);
     sec_config(g);
@@ -1136,6 +1137,51 @@ void View::sec_group(Game &g) {
   pb.icon = Icon::Group;
   pb.disabled = g.build != Build::Ready || app.group_count(g) < 2 || app.group_conflict(g) || app.opening();
   if (Btn(T("Jogar em grupo", "Play in a group"), pb)) app.play_group(gi, g.profile);
+  Gap(10);
+}
+
+// jogar em rede: abre só este jogo, que acha sozinho os de outros aparelhos da mesma rede; cada pessoa faz o mesmo no seu, com o próprio jogo
+void View::sec_lan(Game &g) {
+  const Theme &t = theme();
+  int gi = g.idx;
+  const bool cabo = app.by_cable(g);
+  const char *sum = cabo ? T("2 aparelhos na mesma rede", "2 devices on the same network") : T("até 4 aparelhos na mesma rede", "up to 4 devices on the same network");
+  if (!section_head(g, SecLan, "sec:rede", T("Jogar em rede", "Play over the network"), sum)) return;
+  Para(cabo ? T("Cada pessoa abre o próprio jogo por aqui, no próprio aparelho. Os dois se acham sozinhos: depois é só falar com a atendente do cabo, como nos portáteis.",
+                "Each person opens their own game here, on their own device. The two find each other: then just talk to the cable attendant, as on the handhelds.")
+            : T("Cada pessoa abre o próprio jogo por aqui, no próprio aparelho. Eles se acham sozinhos: depois é só usar as conexões do jogo, como nos portáteis.",
+                "Each person opens their own game here, on their own device. They find each other: then just use the connections in the game, as on the handhelds."), 13, t.muted);
+  Gap(2);
+  Para((std::string(T("Conecta com: ", "Connects with: ")) + app.lan_partners(g) + ".").c_str(), 13, t.muted);
+  Gap(2);
+#ifdef _WIN32
+  Para(T("Na primeira vez, o Windows pode perguntar se o jogo pode usar a rede: permita nas redes privadas.", "The first time, Windows may ask whether the game can use the network: allow it on private networks."), 13, t.muted);
+#else
+  Para(T("Se os jogos não se acharem, veja se o firewall deixa passar a rede local.", "If the games do not find each other, check that the firewall allows the local network."), 13, t.muted);
+#endif
+  if (!app.knows_lan(g)) {
+    Gap(4);
+    Hint(T("Recrie a build na Configuração do jogo para jogar em rede (os saves ficam).", "Rebuild it under Game settings to play over the network (your saves are kept)."), kind_color(2));
+  }
+  Gap(8);
+  BtnOpt pb;
+  pb.small = true;
+  pb.has_icon = true;
+  pb.icon = Icon::Group;
+  pb.disabled = g.build != Build::Ready || app.opening() || !app.knows_lan(g);
+  if (Btn(T("Jogar em rede", "Play over the network"), pb)) app.play_lan(gi, g.profile, App::Lan::Play);
+  BtnOpt xb;
+  xb.small = true;
+  xb.disabled = pb.disabled;
+  if (app.supports_capsule(g)) {
+    ImGui::SameLine(0, S(10));
+    if (Btn(T("Time Capsule em rede", "Time Capsule over the network"), xb)) app.play_lan(gi, g.profile, App::Lan::Capsule);
+    ImGui::SetItemTooltip("%s", T("Troca entre a geração 1 e a 2: os dois aparelhos abrem por este botão.", "Trades between generations 1 and 2: both devices open with this button."));
+  } else if (app.supports_gba_slot(g)) {
+    ImGui::SameLine(0, S(10));
+    if (Btn(T("Poké Transfer em rede", "Poké Transfer over the network"), xb)) app.play_lan(gi, g.profile, App::Lan::Send);
+    ImGui::SetItemTooltip("%s", T("Envia Pokémon a um jogo da geração 5 aberto em rede em outro aparelho.", "Sends Pokémon to a generation 5 game opened over the network on another device."));
+  }
   Gap(10);
 }
 

@@ -399,10 +399,10 @@ def casas(img):
     piso = (g > r + 8) & (b > r + 8) & (g > 100)
     m = ~piso & (a.max(axis=2) > 60) & ~(a.min(axis=2) > 170) & ~_marca_entrada(r, g, b)
     saida = []
-    for dy in range(-5, 6):
+    for dy in range(-5, 8):
         for dx in range(-6, 7):
             x, y = int(round(128 + (17 + 0.4 * dy) * dx)), 86 + 13 * dy
-            if (dx, dy) == (0, 0) or x < 9 or x > 246 or y < 28 or y > 150: continue
+            if (dx, dy) == (0, 0) or x < 9 or x > 246 or y < 28 or y > 178: continue
             if m[y - 10:y + 8, x - 6:x + 7].mean() > 0.36: saida.append((dx, dy))
     return saida
 

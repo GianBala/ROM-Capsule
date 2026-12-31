@@ -414,7 +414,7 @@ static int remote_loop(NDS *g, const char *dir) {
         g->spu.nbuf = 0;
         if (show) rv_frame(&rv, g);
         lan_beat(g);
-#ifdef POKE_TRACE
+#if defined POKE_TRACE || defined POKE_LANLOG
         { static const char *cut; static bool seen; /* POKE_LAN_CORTA=QUADRO:MS,...: sem a rede por MS a partir daquele quadro */
           if (!seen) { seen = true; cut = getenv("POKE_LAN_CORTA"); }
           unsigned long at; int ms, used;

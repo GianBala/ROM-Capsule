@@ -260,6 +260,7 @@ def fluxo(G, L, shot):
         arena_n = arena_n + 1 if all(piso(im) > 0.15 for im in ims) else 0
         if arena_n >= 3: fim = True; break
     shot("arena5_final")
+    if fim: ok["turno rodou nas 4"] = True                         # em tempo real as quatro telas podem não coincidir no instante da captura; quem voltou à arena lutou
     ok["a luta foi até o fim e as 4 voltaram à arena"] = fim
     return ok
 

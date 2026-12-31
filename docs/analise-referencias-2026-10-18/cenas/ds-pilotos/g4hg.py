@@ -150,7 +150,7 @@ def caminho(ocupadas, alvo, proibida=()):
 def procura_grupo(g, sorte, casas=casas, dialogo=dialogo, porta=porta):
     """anda até alguém da sala (sorteado) e fala; devolve True quando abre um diálogo. Quem chama confere se era o líder do grupo e, se não era, chama de novo"""
     from PIL import ImageChops, ImageStat
-    alvo = None; rumo = None; resta = 0; segue = 0; antes = None
+    alvo = None; rumo = None; resta = 0; segue = 0; antes = None; longe = [0, 0]; ultimo = None   # longe: quanto já andou desde a última vez que viu alguém
     for i in range(80):
         img = yield ("shot",)
         if dialogo(img): return True
@@ -171,9 +171,17 @@ def procura_grupo(g, sorte, casas=casas, dialogo=dialogo, porta=porta):
         agora = img.convert("L").crop((0, 0, 256, 192))
         parado = antes is not None and ImageStat.Stat(ImageChops.difference(agora, antes)).mean[0] < 3   # o último passo não mexeu a câmera: bateu em algo
         antes = agora
+        if c: longe = [0, 0]
+        elif ultimo and not parado: longe = [longe[0] + DIR[ultimo][0], longe[1] + DIR[ultimo][1]]
+        ultimo = None
+        if not c and any(longe):                                   # ninguém à vista: volta por onde veio, em vez de rodar pelos cantos
+            volta = [d for k, eixo in ((0, ("left", "right")), (1, ("up", "down"))) if longe[k] for d in [eixo[0] if longe[k] > 0 else eixo[1]]]
+            volta.sort(key=lambda d: -abs(longe[0] if DIR[d][0] else longe[1])); ultimo = volta[-1 if parado else 0]
+            if not sai(ultimo): resta = 0; yield from passos(ultimo, 1, 16, 40); continue
+            ultimo = None
         if resta:
             if rumo is None or parado or sai(rumo) or DIR[rumo] in c: rumo = sorte.choice([x for x in DIR if not sai(x) and DIR[x] not in c] or ["up"])
-            yield from passos(rumo, 1, 16, 40); resta -= 1; alvo = None
+            yield from passos(rumo, 1, 16, 40); resta -= 1; alvo = None; ultimo = rumo
             continue
         if alvo and abs(alvo[0]) + abs(alvo[1]) == 1:
             yield from key({v: k for k, v in DIR.items()}[alvo], 4, 30); yield from key("a", 4, 120)
@@ -181,8 +189,8 @@ def procura_grupo(g, sorte, casas=casas, dialogo=dialogo, porta=porta):
             if dialogo(img): return True
             alvo = None
         d = caminho(c, alvo, [(round(e[0]), round(e[1]))] if e else ()) if alvo and sorte.random() < 0.9 else None
-        if not d: d = sorte.choice(("up", "up", "left", "right"))   # sem descer às cegas: a entrada fica embaixo
+        if not d: d = sorte.choice(("up", "up", "left", "right") if c or e else ("up", "left", "right", "down", "down"))   # só desce às cegas longe da entrada, que fica embaixo
         if sai(d): d = "up" if not sai("up") else sorte.choice([x for x in ("left", "right", "down") if not sai(x)])
-        yield from passos(d, 1, sorte.choice((8, 10, 16)), 40)
+        yield from passos(d, 1, sorte.choice((8, 10, 16)), 40); ultimo = d
         if alvo: alvo = (alvo[0] - DIR[d][0], alvo[1] - DIR[d][1])
     return False

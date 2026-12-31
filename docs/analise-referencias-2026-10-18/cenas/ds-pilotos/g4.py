@@ -69,6 +69,10 @@ def ate_npc(g):
     else:
         yield from passos("right", 5, 16, 60)
     yield from key("up", 12, 40); yield from key("a", 4, 160)
+    if FAM[g] == "dp":
+        r = _reg((yield ("shot",)), (20, 150, 230, 184))
+        if (r.min(axis=2) > 225).mean() < 0.4:                    # ninguém respondeu (sem a caixa de fala): este save parte um passo mais à direita
+            yield from passos("left", 1, 16, 40); yield from key("up", 4, 40); yield from key("a", 4, 160)
 
 def colisseu(g, role):
     """do mundo até estar dentro da arena (role 'leader' ou 'joiner')"""

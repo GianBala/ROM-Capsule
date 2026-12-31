@@ -464,10 +464,11 @@ void run_cable(const std::string &root) {
   CHECK(app.group_log.size() == 2, "sem Poké Transfer no Red nem Time Capsule no Ruby (%zu)", app.group_log.size());
   app.play(red, 2);
   CHECK(!tem(app.last_args, "--lan"), "o Jogar comum depois não fica em rede");
-  {  // build antiga: o motor recusaria a opção e fecharia; o launcher diz o que fazer e não abre nada (o motor de teste não traz o texto --lan-ip)
+  {  // build antiga: o motor recusaria a opção e fecharia; o launcher diz o que fazer e não abre nada
     int calls = app.play_calls;
     app.no_spawn = false;
-    CHECK(!app.knows_lan(g), "o motor de teste não conhece a rede");
+    CHECK(app.knows_lan(g), "o motor desta versão conhece a rede (stubs antigos? make stubs-windows ou stubs-linux)");
+    g.lan_ok = false;  // como a leitura de uma build antiga deixaria
     app.play_lan(red, 2, App::Lan::Play);
     CHECK(app.play_calls == calls && !app.opening() && g.play_msg.find("recrie-a") != std::string::npos, "build antiga: %s", g.play_msg.c_str());
     app.no_spawn = true;
@@ -3359,7 +3360,7 @@ void run_capsule_ui(const std::string &root) {
 
 // ---------------------------------------------------------------- um par de verdade (launcher/tests/par_real.sh): ROMs reais, builds reais e os cliques na interface; os jogos abrem mesmo
 // PKN_PAR_REAL = duas linhas "JOGO|ROM|SAVE|PERFIL|ARQUIVO_DE_ARGUMENTOS" separadas por ';'. A primeira é a janela 1. O save é copiado para o perfil na pasta de testes; o que está no arquivo
-// (--headless, --press...) vai depois do que o launcher passou. PKN_PAR_MODO: a seção (grupo ou capsula). PKN_PAR_SEG: quanto esperar os jogos saírem; PKN_PAR_ATRASO: ms entre as duas aberturas.
+// (--headless, --press...) vai depois do que o launcher passou. PKN_PAR_MODO: a seção (grupo ou capsula) ou, pela rede local, rede, rede-capsula ou rede-transfer (o 2º jogo envia). PKN_PAR_SEG: quanto esperar os jogos saírem; PKN_PAR_ATRASO: ms entre as duas aberturas.
 
 static std::vector<std::vector<std::string>> g_par_extra;
 static size_t g_par_n = 0;
@@ -3394,7 +3395,7 @@ void run_par_real(const std::string &root, const std::string &par) {
   const std::string modo = getenv("PKN_PAR_MODO") ? getenv("PKN_PAR_MODO") : "grupo";
   const double seg = getenv("PKN_PAR_SEG") ? atof(getenv("PKN_PAR_SEG")) : 60;
   g_par_atraso = getenv("PKN_PAR_ATRASO") ? atoi(getenv("PKN_PAR_ATRASO")) : 0;
-  CHECK(J(root, "localappdata").size() <= 60, "a pasta de testes é longa demais: o motor recusa o ponto de encontro do cabo (make_path em link.c)");
+  CHECK(modo.compare(0, 4, "rede") == 0 || J(root, "localappdata").size() <= 60, "a pasta de testes é longa demais: o motor recusa o ponto de encontro do cabo (make_path em link.c)");
   auto lados = split(par, ';');
   CHECK(lados.size() == 2);
   if (lados.size() != 2) return;
@@ -3417,6 +3418,7 @@ void run_par_real(const std::string &root, const std::string &par) {
     pkn_profile_save_path(g.built_saves_dir.c_str(), g.g->id, pf[i], sv, sizeof sv);
     CHECK(pkn_copy_file(c[2].c_str(), sv) == 0, "copiar %s para %s", c[2].c_str(), sv);
     printf("save%d=%s\n", i + 1, sv);
+    write_all(J(g.built_data_dir, "settings.cfg"), "volume=10\n", 10);  // o som do teste sai no computador de quem está trabalhando
     g.prof_time = -100;
     std::vector<std::string> ex;
     if (FILE *f = c[4].empty() ? nullptr : pkn_fopen(c[4].c_str(), "rb")) {
@@ -3442,6 +3444,18 @@ void run_par_real(const std::string &root, const std::string &par) {
     ui.run(g_show ? 60 : 4);
     const std::string k2 = app.games[(size_t)gi[1]].g->key, lista = modo + ":janela2";
     ui.click_on("tab:" + std::to_string(pf[0]));
+    if (modo.compare(0, 4, "rede") == 0) {  // cada jogo abre sozinho, como em dois aparelhos (POKE_LAN_LOCAL=1 deixa os dois se acharem no mesmo computador)
+      const char *botao[2] = {"Jogar em rede", "Jogar em rede"};
+      if (modo == "rede-capsula") botao[0] = botao[1] = "Time Capsule em rede";
+      if (modo == "rede-transfer") botao[1] = "Poké Transfer em rede";
+      for (int i = 0; i < 2; i++) {
+        if (i) { view.select(gi[1]); ui.run(4); ui.click_on("tab:" + std::to_string(pf[1])); }
+        if (!view.section_open(gi[i], View::SecLan)) ui.click_on("sec:rede");
+        if (!i) save_png(gx, J(root, "painel.png"));
+        ui.click_on(botao[i]);
+        CHECK(wait_for(app, [&] { return !app.opening(); }, 30) && g_par_n == (size_t)i + 1, "em rede: abriu %zu: %s", g_par_n, app.games[(size_t)gi[i]].play_msg.c_str());
+      }
+    } else {
     ui.click_on("sec:" + modo);
     ui.click_on(lista);
     ui.click_on(lista + ":" + k2);
@@ -3451,6 +3465,7 @@ void run_par_real(const std::string &root, const std::string &par) {
     if (g_show) ui.run(90);
     ui.click_on(cap ? "Abrir Time Capsule" : "Jogar em grupo");
     CHECK(wait_for(app, [&] { return !app.opening(); }, 30) && g_par_n == 2, "abriu %zu janelas: %s", g_par_n, app.games[(size_t)gi[0]].play_msg.c_str());
+    }
     if (g_show) { ui.run(40); SDL_MinimizeWindow(gx.win); }  // como o launcher faz quando os jogos aparecem
     bool sairam = wait_for(app, [&] { if (g_show) SDL_PumpEvents(); return !app.running(); }, seg);
     printf("%s\n", sairam ? "os dois jogos sairam" : "o tempo acabou com jogo aberto");
